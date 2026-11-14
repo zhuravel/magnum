@@ -1,6 +1,7 @@
 package factory
 
 import (
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -60,6 +61,37 @@ func TestTheKeptRefsOfAPRGoFourteenDaysAfterItClosed(t *testing.T) {
 	h.e.pruneKept(h.ctx, later)
 	if got := kept(); strings.Contains(got, "factory-kept/6/") || !strings.Contains(got, "factory-kept/9/") {
 		t.Fatalf("kept refs two days later %q, want PR 6's gone too and the open PR's kept", got)
+	}
+}
+
+// The fixer's own session blocks a claim of its checkout (the T3b ruling
+// for T4a): a claim of a new cycle switches the checkout's HEAD, and the
+// guard cannot tell whether the fixer works there, so a live session of the
+// PR's fix work in the checkout is a wait (ErrPaneInCopy), and the claim
+// goes once the session is parked.
+func TestTheFixersOwnSessionBlocksAClaimOfItsCheckout(t *testing.T) {
+	r := newFixRig(t, 1, 0)
+	shop := r.addShop()
+	r.pushPR(shop, 5, "fix.txt", "v1\n")
+	w := r.prWork("example/shop", 5)
+	pc := r.claimFix(w)
+	owner, err := r.c.fixOwnerOf(r.ctx, w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := r.st.CreateSession(r.ctx, store.Session{PRID: owner.ID, Role: "fx-fixer", State: store.SessionLive, Cwd: new(pc.Path)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer := r.pushPR(shop, 5, "fix.txt", "v2\n")
+	if _, err := r.c.ClaimFix(r.ctx, r.work(w.ID)); !errors.Is(err, ErrPaneInCopy) || !strings.Contains(err.Error(), "fx-fixer") {
+		t.Fatalf("a claim of the checkout the PR's fixer works in = %v, want ErrPaneInCopy naming it", err)
+	}
+	if err := r.st.TransitionSession(r.ctx, s.ID, nil, store.SessionParked, nil); err != nil {
+		t.Fatal(err)
+	}
+	if fc := r.claimFix(r.work(w.ID)); fc.Head != newer {
+		t.Fatalf("the claim once the fixer was parked = %+v, want it at %s", fc, newer)
 	}
 }
 
