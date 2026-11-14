@@ -19822,8 +19822,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
     its attention read as the calls alone; with the rule above, the look would have started a loop on the cap's
     leftovers, and a decision on those calls already did. Now `continueFixLoop` ends it as `fix.capped` with the
     cap's words before the calls ("1 fix cycle (2 on this PR), 1 finding left: <report>; decide …"), which holds
-    the start. If the live PR's loop ended at its cap, its stored words still read as the call alone, and the look
-    now starts on the new P2 beside it.
+    the start. The live PR's loop did end at its cap (talkable#12230 at cycle 5 of 5, its cap's words dropped), and
+    no PR holds such words now, so none starts a loop past its cap after the deploy.
   - Port debt: every engine part above is on the freeze's list, with its test. T4a.2 must carry `FixState.Waits`
     (rule 9's waiting items and the calls' keys) and `FixState.Carried` into the factory's fixer, which has neither
     today. No migration, no new key.
@@ -19853,6 +19853,16 @@ skill versions); people add theirs to the sections before it, at the end of the 
     thread as magnum's (its threads file lists it, so the loop's end would ask "decide magnum's finding"), and the
     call is in words this build would not write (a `magnum fix` of another reference). Only the last two fail
     without the round-trip check (proved); the first is the check's other half.
+    Nits. The cap case of `continueFixLoop` (`calls && (remains || optional > 0) && st.Cycle >= st.Cap`) had no row
+    where optional work alone is left beside the calls: without `optional > 0` the loop ended as `fix.needs_you`
+    with the cap's words dropped, and the look started a loop on the optional work past the cap. A row of
+    TestADecisionCallStillOpenAfterTheLoopPutsThePRBackInNeedsYou has the re-review post a simplification alone at
+    the cap ("1 fix cycle (2 on this PR), 1 optional finding left: …; decide …", no third run), and fails on that
+    mutant (proved). The sentence of "The cap names itself" that began "If the live PR's loop ended at its cap" is
+    now the fact: it did (talkable#12230, cycle 5 of 5), and no PR holds such words now. And, said outright: after
+    a cap that carried calls, your decisions on those calls start no loop by themselves, as after any cap (the
+    attention is the cap's words and then the calls, no longer the calls alone, so `callsDecided` does not take it
+    for decisions to build): `f` starts the loop that builds them. The cap's row of the same test holds it.
 
 ## The factory (2026-11-03)
 

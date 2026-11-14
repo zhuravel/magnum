@@ -319,6 +319,43 @@ func TestADecisionCallStillOpenAfterTheLoopPutsThePRBackInNeedsYou(t *testing.T)
 		if n := len(h.fixRuns(h.pr(2).ID)); n != 2 {
 			t.Errorf("fix runs = %d: a loop started past the cap", n)
 		}
+		h.decide("Leave stderr dropped: reply won't fix.") // after a cap, your decision starts no loop by itself: `f` does
+		h.pastSettle()
+		h.tick()
+		h.wantOpen(OpenNeedsYou, "needs your attention (fix)")
+		if n := len(h.fixRuns(h.pr(2).ID)); n != 2 {
+			t.Errorf("fix runs = %d: your decision started a loop past the cap", n)
+		}
+	})
+	t.Run("the cap, with only optional work left", func(t *testing.T) {
+		h := callAtOlderHead(t, true, 1, map[string]map[string]int{fixPushed2: {}}, []besideRun{pushes(fixPushed2)}, nil)
+		h.rd.mu.Lock()
+		inner := h.rd.script
+		h.rd.script = func(in pipeline.RoundInput) (pipeline.RoundResult, error) { // the re-review posts a simplification alone
+			res, err := inner(in)
+			if err != nil || in.TargetSHA != fixPushed2 {
+				return res, err
+			}
+			if _, err := h.st.DB().ExecContext(h.ctx, `UPDATE runs SET result_json = ? WHERE pr_id = ? AND target_sha = ? AND outcome = 'posted'`,
+				`{"event":"COMMENTED","findings":{},"candidates":{"claude-simplify":{"suggested":1}}}`, in.PR.ID, fixPushed2); err != nil {
+				return failRound(h.t, err)
+			}
+			return res, nil
+		}
+		h.rd.mu.Unlock()
+		h.tick()
+		h.advance(time.Minute)
+		reqPoll(h, prSpec{n: 2, head: fixPushed2, author: "zhuravel"}) // the re-review's simplification at the cap
+		wantCallOnce(t, h, "1 fix cycle (2 on this PR), 1 optional finding left")
+		if _, ok := h.fixEvent("fix.capped"); !ok {
+			t.Error("no fix.capped: the loop ended without the cap's words")
+		}
+		h.pastSettle()
+		h.tick()
+		h.wantOpen(OpenNeedsYou, "needs your attention (fix)")
+		if n := len(h.fixRuns(h.pr(2).ID)); n != 2 {
+			t.Errorf("fix runs = %d: a loop started past the cap", n)
+		}
 	})
 	t.Run("a failed run", func(t *testing.T) {
 		silent := func(_ *harness, _ string) (string, string) { return "", "" } // it writes no report
