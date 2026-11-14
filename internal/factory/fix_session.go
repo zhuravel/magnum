@@ -381,15 +381,12 @@ func (e *Engine) endTurn(ctx context.Context, w registry.PRWork, t fixerTurn, st
 			t.HeadAfter = head
 		}
 	}
-	switch {
-	case e.d.GitHub == nil:
+	if e.d.GitHub == nil {
 		t.Unread = "no GitHub in this build"
-	default:
-		if v, err := e.d.GitHub.ViewPR(ctx, w.Repo, w.Number); err != nil {
-			t.Unread = textx.Clip(err.Error(), 200)
-		} else {
-			t.PRHead = v.HeadSHA
-		}
+	} else if v, err := e.d.GitHub.ViewPR(ctx, w.Repo, w.Number); err != nil {
+		t.Unread = textx.Clip(err.Error(), 200)
+	} else {
+		t.PRHead = v.HeadSHA
 	}
 	if t.PRHead != "" && t.PRHead != t.HeadBefore {
 		t.Pushed = t.PRHead

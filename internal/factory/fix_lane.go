@@ -222,7 +222,7 @@ func (e *Engine) fixAskable(ctx context.Context, pr PRRef) (FixPR, registry.PRWo
 	o, ok, err := e.d.Fixes.FixOwner(ctx, pr)
 	switch {
 	case err != nil:
-		return FixPR{}, registry.PRWork{}, fmt.Errorf("magnum's owner row of %s cannot be read (%v): nothing was done; ask again", prLabel(pr), err)
+		return FixPR{}, registry.PRWork{}, fmt.Errorf("magnum's owner row of %s cannot be read (%w): nothing was done; ask again", prLabel(pr), err)
 	case !ok:
 		return FixPR{}, registry.PRWork{}, fmt.Errorf("magnum fixes %s: hand it over first (`magnum fix --handover %s`)", prLabel(pr), prLabel(pr))
 	case !o.Factory():
@@ -249,7 +249,7 @@ func (e *Engine) fixAskable(ctx context.Context, pr PRRef) (FixPR, registry.PRWo
 	fp, err := e.d.Fixes.FixPR(ctx, pr)
 	switch {
 	case err != nil:
-		return FixPR{}, w, fmt.Errorf("magnum's registry cannot read %s (%v): nothing was done; ask again", prLabel(pr), err)
+		return FixPR{}, w, fmt.Errorf("magnum's registry cannot read %s (%w): nothing was done; ask again", prLabel(pr), err)
 	case !fp.Found:
 		return FixPR{}, w, fmt.Errorf("magnum's registry has no %s", prLabel(pr))
 	case !fp.Open:
@@ -351,7 +351,7 @@ func (e *Engine) stopFix(ctx context.Context, pr PRRef) (string, error) {
 		return fmt.Sprintf("no fix loop runs on %s", prLabel(pr)), nil
 	}
 	if err := e.d.Runtime.ParkFixer(ctx, w.ID); err != nil {
-		return "", fmt.Errorf("the fixer of %s could not be parked (%v): its loop runs on", prLabel(pr), err)
+		return "", fmt.Errorf("the fixer of %s could not be parked (%w): its loop runs on", prLabel(pr), err)
 	}
 	if err := e.reg.UpdatePRWork(ctx, w.ID, []string{w.Phase}, registry.PRWorkIdle, nil); err != nil {
 		return "", err
