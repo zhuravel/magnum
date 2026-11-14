@@ -20107,6 +20107,16 @@ func AnswerOf(replies []agents.ThreadReply) string
 func AnsweredOf(entries []string, answered map[string]bool) []string
     AnsweredOf are the comment ids of entries that answered holds, sorted.
 
+func AttentionMessage(why string) string
+    AttentionMessage is the message magnum stores as the PR's attention (its
+    last_error, which `magnum status` shows and magnum's own `fix --done`
+    sends as what you saw) for a ReqFixAttention's why: the why on one line
+    (its whitespace collapsed), redacted (execx.Redact), clipped to 500 runes,
+    and after "fix: " unless it starts so; "" for a why with no words, which
+    magnum refuses. Magnum's daemon stores it (a raise) and compares it (a lift)
+    in these words, and the factory compares what you saw with them (the review
+    of T4a.2, its P2-1).
+
 func CICannotOf(needs []string) (class string, ci bool, rest []string)
     CICannotOf reads the fixer's ci entries under Needs you (needsYouEntryRe,
     place `ci`) apart from the rest: the class word of the first (unfixed for

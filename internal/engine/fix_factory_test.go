@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/herdr"
@@ -837,6 +838,46 @@ func TestTheFactoryRaisesAndLiftsAPRsAttentionSilently(t *testing.T) {
 	h.e.delKV(h.ctx, fixwork.KVPRFixOwner(pr.ID))
 	if r := ask(true); r.State != store.RequestFailed || !strings.Contains(deref(r.Result), "the factory does not fix this PR") {
 		t.Errorf("raise on a PR magnum fixes: %s %q", r.State, deref(r.Result))
+	}
+	h.wantState(2, store.PRReviewed)
+}
+
+// Magnum stores the factory's attention in fixwork.AttentionMessage's
+// words, which the factory compares what you saw with (the review of
+// T4a.2, its P2-1): a why of 600 runes over lines, with a token in it, is
+// the PR's message on one line, redacted, clipped to 500 runes after
+// "fix: ", and the lift with the same why takes it down. The words are the
+// ones magnum stored before the function moved into fixwork.
+func TestMagnumStoresTheFactorysAttentionInFixworksWords(t *testing.T) {
+	h := newHarness(t)
+	h.reviewedPR(2, "b1")
+	factoryOwns(h)
+	why := "token ghs_0123456789abcdefghij in it\n" + strings.Repeat("abcd\n", 112) + "end"
+	if n := utf8.RuneCountInString(why); n != 600 {
+		t.Fatalf("the why has %d runes, want 600", n)
+	}
+	ask := func(raise bool) store.Request {
+		t.Helper()
+		id := h.enqueue(fixwork.ReqFixAttention, fixwork.AttentionPayload{Repo: "talkable/talkable", Number: 2, Raise: raise, Cause: "needs_you",
+			Why: why})
+		h.handle()
+		return h.request(id)
+	}
+	if r := ask(true); r.State != store.RequestDone {
+		t.Fatalf("raise: %s %q", r.State, deref(r.Result))
+	}
+	pr := h.wantState(2, store.PRNeedsAttention)
+	msg := deref(pr.LastError)
+	if want := fixwork.AttentionMessage(why); msg != want {
+		t.Fatalf("last_error = %q, want fixwork's words %q", msg, want)
+	}
+	if !strings.HasPrefix(msg, "fix: token <redacted> in it abcd abcd") || !strings.HasSuffix(msg, "…") ||
+		utf8.RuneCountInString(msg) != 505 || strings.ContainsAny(msg, "\n") || strings.Contains(msg, "ghs_") {
+		t.Fatalf("last_error = %q (%d runes), want the why on one line, redacted, clipped to 500 runes after \"fix: \"", msg,
+			utf8.RuneCountInString(msg))
+	}
+	if r := ask(false); r.State != store.RequestDone || !strings.Contains(deref(r.Result), "the attention is lifted") {
+		t.Fatalf("lift: %s %q", r.State, deref(r.Result))
 	}
 	h.wantState(2, store.PRReviewed)
 }

@@ -28612,6 +28612,20 @@ skill versions); people add theirs to the sections before it, at the end of the 
     the fixer ran, each at cycle 1: one fixer start, the new loop's turn not the old one's), with the reviewer's three
     probes failing before and passing after; `TestALoopWhoseLastTurnCannotBeRetiredStartsNoFixer` (proved on the
     mutant that ignores the removal's error).
+  - `fix_done` compares what you saw with the words magnum stores (the review of T4a.2, its P2-1). Magnum keeps the
+    factory's why as the PR's message on one line (its whitespace collapsed), redacted, clipped to 500 runes, after
+    `fix: `, and its own `--done` sends that message (the PR's `last_error`) as what you saw; the factory compared it
+    with `fix: ` and the whole why, so a why over 500 runes (the review counted 3 of 49 live `fix.needs_you` messages over 495 characters)
+    was refused for good as "something else since you looked". One function now says those words,
+    `fixwork.AttentionMessage`: the engine stores (a raise) and compares (a lift) its attention in them, a move of its
+    `oneLine(why, 500)` and its prefix with the same words, and the factory's `doneFix` compares `Seen` with them
+    (the factory's `attentionWords` is gone). The factory still sends the whole why in its requests, raise and lift
+    alike, since magnum clips it itself and a clipped why clipped again would differ. Tests:
+    `TestFixDoneLiftsTheAttentionTheLoopRaised`'s row of a 600-rune why with `Seen` as magnum stores it (failing
+    first: the whole why was taken, and the stored words would have been refused), and
+    `TestMagnumStoresTheFactorysAttentionInFixworksWords` (internal/engine: the stored message is exactly the
+    function's for a 600-rune why with a token in it, which passes on the engine's code before the move too, and
+    fails on the mutant that clips at 400).
 
 ## Learned rules
 

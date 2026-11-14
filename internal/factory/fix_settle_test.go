@@ -580,43 +580,69 @@ func (r *settleRig) reReviewPosts(w registry.PRWork, head string, counts [4]int)
 
 // `magnum fix --done` lifts the attention the loop's end raised for its
 // calls, by request with the same why (Raise false), and the loop held for
-// you goes idle; it takes only the attention you saw, and never a cap's or
-// a failure's, as magnum's own --done.
+// you goes idle; it takes only the attention you saw, in the words magnum
+// shows it in (the PR's last_error, which magnum's own --done sends as
+// Seen: the why on one line, redacted, clipped to 500 runes, after "fix: ";
+// the review of T4a.2, its P2-1), and never a cap's or a failure's, as
+// magnum's own --done. A why of 600 runes is seen clipped, and the words
+// magnum never showed (the whole why) are something else.
 func TestFixDoneLiftsTheAttentionTheLoopRaised(t *testing.T) {
-	r := newSettleRig(t)
-	w, run := r.fixerAtWork(r.fixes, shopPR)
-	r.report(run, nil, "2101 P1 app/models/offer.rb:42: not fixed. contested")
-	r.rt.endFixer(run, store.RunEnded, "", false)
-	r.fixTick()
-	raised := r.reqs.attentions(t)
-	if len(raised) != 1 {
-		t.Fatalf("attention requests %+v, want the calls raised", raised)
-	}
-	if q := r.ask(ReqFixDone, FixDonePayload{PRRef: shopPR, Seen: "fix: something else"}); q.State != registry.RequestFailed ||
-		!strings.Contains(q.Result, "something else since you looked") {
-		t.Fatalf("a done over an attention you did not see: %s %q", q.State, q.Result)
-	}
-	q := r.ask(ReqFixDone, FixDonePayload{PRRef: shopPR, Seen: attentionWords(raised[0].Why)})
-	if q.State != registry.RequestDone {
-		t.Fatalf("fix --done: %s %q", q.State, q.Result)
-	}
-	a := r.reqs.attentions(t)
-	if len(a) != 2 || a[1].Raise || a[1].Why != raised[0].Why || a[1].Cause != causeNeedsYou {
-		t.Fatalf("attention requests %+v, want the raise lifted with its words", a)
-	}
-	if got := r.work(w.ID).Phase; got != registry.PRWorkIdle {
-		t.Fatalf("after fix --done the loop is %s, want idle", got)
-	}
-	if evs := r.eventsWith("fix.acknowledged", "you did what the fixer left"); len(evs) != 1 {
-		t.Fatalf("fix.acknowledged %+v", r.events(0, "fix.acknowledged"))
+	long := strings.Repeat("abcd\n", 120) // 600 runes on 120 lines
+	for _, tc := range []struct {
+		name   string
+		why    string // the loop's end's words; "" keeps the calls'
+		seen   func(why string) string
+		unseen string // words you did not see, refused
+	}{
+		{"the calls' words", "", fixwork.AttentionMessage, "fix: something else"},
+		{"a why of 600 runes", long, func(string) string { return "fix: " + strings.Repeat("abcd ", 99) + "abcd…" }, "fix: " + long},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newSettleRig(t)
+			w, run := r.fixerAtWork(r.fixes, shopPR)
+			r.report(run, nil, "2101 P1 app/models/offer.rb:42: not fixed. contested")
+			r.rt.endFixer(run, store.RunEnded, "", false)
+			r.fixTick()
+			raised := r.reqs.attentions(t)
+			if len(raised) != 1 {
+				t.Fatalf("attention requests %+v, want the calls raised", raised)
+			}
+			why := raised[0].Why
+			if tc.why != "" { // the end's words were longer: as a loop with more calls would say them
+				why = tc.why
+				l := r.loop(w.ID)
+				l.Attention.Why = why
+				if err := r.e.writeLoop(r.work(w.ID), l); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if q := r.ask(ReqFixDone, FixDonePayload{PRRef: shopPR, Seen: tc.unseen}); q.State != registry.RequestFailed ||
+				!strings.Contains(q.Result, "something else since you looked") {
+				t.Fatalf("a done over an attention you did not see: %s %q", q.State, q.Result)
+			}
+			q := r.ask(ReqFixDone, FixDonePayload{PRRef: shopPR, Seen: tc.seen(why)})
+			if q.State != registry.RequestDone {
+				t.Fatalf("fix --done: %s %q", q.State, q.Result)
+			}
+			a := r.reqs.attentions(t)
+			if len(a) != 2 || a[1].Raise || a[1].Why != why || a[1].Cause != causeNeedsYou {
+				t.Fatalf("attention requests %+v, want the raise lifted with its words", a)
+			}
+			if got := r.work(w.ID).Phase; got != registry.PRWorkIdle {
+				t.Fatalf("after fix --done the loop is %s, want idle", got)
+			}
+			if evs := r.eventsWith("fix.acknowledged", "you did what the fixer left"); len(evs) != 1 {
+				t.Fatalf("fix.acknowledged %+v", r.events(0, "fix.acknowledged"))
+			}
+		})
 	}
 
-	r = newSettleRig(t)
-	w, run = r.fixerAtWork(r.fixes, shopPR)
+	r := newSettleRig(t)
+	w, run := r.fixerAtWork(r.fixes, shopPR)
 	r.rt.endFixer(run, store.RunFailed, "the prompt was rejected", false)
 	r.fixTick()
 	failed := r.reqs.attentions(t)
-	if q := r.ask(ReqFixDone, FixDonePayload{PRRef: shopPR, Seen: attentionWords(failed[0].Why)}); q.State != registry.RequestFailed ||
+	if q := r.ask(ReqFixDone, FixDonePayload{PRRef: shopPR, Seen: fixwork.AttentionMessage(failed[0].Why)}); q.State != registry.RequestFailed ||
 		!strings.Contains(q.Result, "something else than calls you can mark done") {
 		t.Fatalf("a done over a failure: %s %q", q.State, q.Result)
 	}

@@ -20,7 +20,14 @@ package fixwork
 // stop that ended it, is the fix.factory_round event, which names the
 // FixRef.
 
-import "time"
+import (
+	"strings"
+	"time"
+
+	"github.com/zhuravel/magnum/internal/attention"
+	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/textx"
+)
 
 // ReqFixAttention raises or lifts a PR's attention for the factory
 // (AttentionPayload): silently, with no toast, since the factory alerts
@@ -65,4 +72,24 @@ type AttentionPayload struct {
 	Cause  string    `json:"cause"`
 	Why    string    `json:"why"`
 	At     time.Time `json:"at,omitzero"`
+}
+
+// attentionWhyRunes is how many runes of a ReqFixAttention's Why magnum
+// keeps in the PR's message.
+const attentionWhyRunes = 500
+
+// AttentionMessage is the message magnum stores as the PR's attention (its
+// last_error, which `magnum status` shows and magnum's own `fix --done`
+// sends as what you saw) for a ReqFixAttention's why: the why on one line
+// (its whitespace collapsed), redacted (execx.Redact), clipped to 500
+// runes, and after "fix: " unless it starts so; "" for a why with no words,
+// which magnum refuses. Magnum's daemon stores it (a raise) and compares it
+// (a lift) in these words, and the factory compares what you saw with them
+// (the review of T4a.2, its P2-1).
+func AttentionMessage(why string) string {
+	msg := textx.Clip(strings.TrimSpace(execx.Redact(strings.Join(strings.Fields(why), " "))), attentionWhyRunes)
+	if msg == "" || strings.HasPrefix(msg, attention.KindFix+": ") {
+		return msg
+	}
+	return attention.KindFix + ": " + msg
 }

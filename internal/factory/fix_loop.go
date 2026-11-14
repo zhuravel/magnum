@@ -34,7 +34,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/fsx"
@@ -254,22 +253,15 @@ func (e *Engine) askMagnum(ctx context.Context, kind string, payload any) (int64
 	return id, nil
 }
 
-// attentionWords is a loop's attention why as magnum shows it on the PR
-// (its message starts with "fix: ").
-func attentionWords(why string) string {
-	if strings.HasPrefix(why, attention.KindFix+": ") {
-		return why
-	}
-	return attention.KindFix + ": " + why
-}
-
 // doneFix serves `magnum fix --done` on a PR the factory fixes: you did
 // what the fixer's calls asked, so the attention the loop's end raised
 // (needs_you) is lifted by request with the same why (Raise false), and
 // the loop held for you goes idle (fix.acknowledged). As magnum's own
 // --done, it takes the fixer's calls alone, never the cap or a failed run
 // (`magnum fix` starts a new loop on those), only the attention you saw
-// (p.Seen, as magnum shows it), and only on a loop held for you.
+// (p.Seen, in the words magnum stores and shows: fixwork.AttentionMessage
+// of the why, clipped as magnum clips it; the review of T4a.2, its P2-1),
+// and only on a loop held for you.
 func (e *Engine) doneFix(ctx context.Context, p FixDonePayload) (string, error) {
 	label := prLabel(p.PRRef)
 	w, err := e.reg.PRWorkOf(ctx, p.Repo, p.Number)
@@ -291,7 +283,7 @@ func (e *Engine) doneFix(ctx context.Context, p FixDonePayload) (string, error) 
 			"a new loop", label, l.Attention.Cause, label)
 	case p.Seen == "":
 		return "", fmt.Errorf("%s needs you for something you did not see: `magnum status %s` says what; nothing changed", label, label)
-	case p.Seen != attentionWords(l.Attention.Why):
+	case p.Seen != fixwork.AttentionMessage(l.Attention.Why):
 		return "", fmt.Errorf("%s needs you for something else since you looked: `magnum status %s` says what; nothing changed", label, label)
 	}
 	now := e.now().UTC()

@@ -412,10 +412,11 @@ var attentionCauseRe = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
 // requestFixAttention raises or lifts the attention of a PR the factory
 // fixes (fixwork.AttentionPayload), silently: no toast and no reveal, since
 // the factory alerts the operator itself. A raise moves a reviewed PR to
-// needs attention, kind fix, with the factory's why as its message, and
-// marks it as the factory's (kvPRAttentionBy), which `magnum fix --done`
-// refuses (factoryAttentionRefusal); a lift puts it back while its
-// attention is still that one. Both say so in an event
+// needs attention, kind fix, with the factory's why as its message (in the
+// words fixwork.AttentionMessage gives, which the factory compares what
+// you saw with), and marks it as the factory's (kvPRAttentionBy), which
+// `magnum fix --done` refuses (factoryAttentionRefusal); a lift puts it
+// back while its attention is still that one. Both say so in an event
 // (fix.factory_attention), with the cause.
 func (e *Engine) requestFixAttention(ctx context.Context, p fixwork.AttentionPayload) (string, error) {
 	repo, pr, err := e.resolve(ctx, PRTarget{Repo: p.Repo, Number: p.Number})
@@ -423,7 +424,7 @@ func (e *Engine) requestFixAttention(ctx context.Context, p fixwork.AttentionPay
 		return "", err
 	}
 	label := fmt.Sprintf("%s#%d", repo.FullName(), pr.Number)
-	why := oneLine(strings.TrimSpace(p.Why), 500)
+	msg := fixwork.AttentionMessage(p.Why)
 	switch o, _, ok, err := e.fixOwner(ctx, pr.ID); {
 	case err != nil:
 		return "", fmt.Errorf("%s: who fixes this PR cannot be read (%w)", label, err)
@@ -431,12 +432,8 @@ func (e *Engine) requestFixAttention(ctx context.Context, p fixwork.AttentionPay
 		return "", fmt.Errorf("%s: the factory does not fix this PR: its attention is magnum's", label)
 	case !attentionCauseRe.MatchString(p.Cause):
 		return "", fmt.Errorf("%s: the attention's cause %q is no short word", label, p.Cause)
-	case why == "":
+	case msg == "":
 		return "", fmt.Errorf("%s: the attention names no why", label)
-	}
-	msg := why
-	if !strings.HasPrefix(msg, attention.KindFix+": ") {
-		msg = attention.KindFix + ": " + msg
 	}
 	if !p.Raise {
 		return e.liftFactoryAttention(ctx, repo, pr, msg, p)

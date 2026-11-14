@@ -13,6 +13,7 @@ import (
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/factory/runtime"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/store"
 )
@@ -425,7 +426,7 @@ func TestASecondLoopOnAPRStartsItsOwnFixer(t *testing.T) {
 			if len(raised) != 1 || raised[0].Cause != causeNeedsYou {
 				t.Fatalf("the first loop's attention requests %+v, want one needs_you", raised)
 			}
-			if q := r.ask(ReqFixDone, FixDonePayload{PRRef: shopPR, Seen: attentionWords(raised[0].Why)}); q.State != registry.RequestDone {
+			if q := r.ask(ReqFixDone, FixDonePayload{PRRef: shopPR, Seen: fixwork.AttentionMessage(raised[0].Why)}); q.State != registry.RequestDone {
 				t.Fatalf("fix --done: %s %q", q.State, q.Result)
 			}
 			return w
