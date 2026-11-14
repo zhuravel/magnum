@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -50,9 +51,7 @@ func callAtOlderHead(t *testing.T, bot bool, cycles int, plan map[string]map[str
 	mods ...func(*harness)) *harness {
 	t.Helper()
 	heads := map[string]map[string]int{fixHead: {"P2": 1}, fixPushed: {"P2": 1}}
-	for head, f := range plan {
-		heads[head] = f
-	}
+	maps.Copy(heads, plan)
 	h, git := openHarness(t, byHead(heads), append([]func(*harness){func(h *harness) { h.cfg.Pipeline.FixCycles = 1 }}, mods...)...)
 	call := callThread(h, bot)
 	h.setThreads(call)
