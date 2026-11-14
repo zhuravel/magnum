@@ -4791,7 +4791,8 @@ stages = [
   doctor reads the Redis with it, as the claims' flush does, and gives the verdict above (a PASS says "so its claims
   flush"); a WARN, whatever the `env` names, when doctor has to rebuild that PATH and your login shell does not
   answer, since the daemon's PATH is then unknown; else, with its install as the fix, a FAIL when the
-  `env` names `REDIS_DB_OFFSET`, since each claim's flush needs it too, a WARN otherwise. Its highest copy is
+  `env` names `REDIS_DB_OFFSET`, since each claim's flush needs it too, a WARN otherwise. Each of the last two names
+  the PATH doctor checked: the factory daemon's, or launchd's alone when your login shell did not answer. Its highest copy is
   also one the factory already made past
   `max_copies + fix_copies` (a pool slot of its agents store): a lower `max_copies` or `fix_copies` retires no
   copy, and a task's claim takes such a copy, so the check counts it, and its FAIL offers lower keys as a fix
@@ -4842,8 +4843,9 @@ stages = [
   Each is a step of `slot:<checkout>:fix:<n>:<head>` with begin and ok or fail events, after the checkout's
   guard: a claim a restart cut runs only the steps it left undone, and a restart keeps the checkout the PR's.
   The switch's guard keeps the commits on no remote that the checkout's HEAD carries, the fixer's or yours, under
-  `refs/magnum/factory-kept/<N>/<sha>` of the main clone (a `factory.fix_kept` event names the ref; nothing
-  deletes it, so `git update-ref -d` it once you looked), those of the commit a rebase or a sequence of
+  `refs/magnum/factory-kept/<N>/<sha>` of the main clone (a `factory.fix_kept` event names the ref; it goes 14
+  days after the PR closed or merged, with a `fix.kept_pruned` event, or sooner with `git update-ref -d` once you
+  looked), those of the commit a rebase or a sequence of
   picks left in progress started from (`magnum fix-sync` killed mid-replay), which its abort puts HEAD back on
   before the switch or the release moves it away, and those of the newest commit marked bad and of the start of
   a `git bisect` left in progress, past the midpoint HEAD waits at, then takes that HEAD as the checkout's own,

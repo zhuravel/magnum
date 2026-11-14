@@ -146,15 +146,15 @@ func redisCLIMissing(ctx context.Context, d doctorDeps, rc redisCheck) doctorChe
 	case !look.known:
 		return doctorWarned(rc.name, fmt.Sprintf("%s; redis-cli is not on doctor's PATH, so how many the Redis at %s has is unknown, "+
 			"and whether the factory daemon's PATH finds it is unknown: the login shell, whose PATH [daemon] shell_path adds to it, "+
-			"did not answer%s", rc.needs, rc.addr, look.note()), fix)
+			"did not answer%s%s", rc.needs, rc.addr, look.note(), look.checked()), fix)
 	}
 	detail := fmt.Sprintf("%s; redis-cli is not on PATH, neither doctor's nor the factory daemon's, so how many the Redis at %s has is unknown",
 		rc.needs, rc.addr)
 	if _, flushes := rc.repo.Env[config.RedisOffsetEnv]; flushes {
-		return doctorFailed(rc.name, detail+fmt.Sprintf(", and each claim of %s's copies flushes their Redis databases with it: those claims fail%s",
-			rc.repo.Repo, look.note()), fix)
+		return doctorFailed(rc.name, detail+fmt.Sprintf(", and each claim of %s's copies flushes their Redis databases with it: those claims fail%s%s",
+			rc.repo.Repo, look.note(), look.checked()), fix)
 	}
-	return doctorWarned(rc.name, detail+look.note(), fix)
+	return doctorWarned(rc.name, detail+look.note()+look.checked(), fix)
 }
 
 // daemonLook is where the PATH the factory daemon runs with finds a file
@@ -168,6 +168,28 @@ type daemonLook struct {
 	// recorded is true when the PATH is the running daemon's own record
 	// (factoryDaemonPATH), false when doctor rebuilt it.
 	recorded bool
+	// path is the PATH doctor looked in: the daemon's (recorded or
+	// rebuilt) when known, else launchd's alone.
+	path string
+}
+
+// checked names the PATH l looked in, for a check that did not find the
+// file there: the factory daemon's when known, else launchd's, which is all
+// doctor could read (the login shell did not answer).
+func (l daemonLook) checked() string {
+	if !l.known {
+		return "; launchd's PATH doctor checked: " + tildePATH(l.path)
+	}
+	return "; the factory daemon's PATH doctor checked: " + tildePATH(l.path)
+}
+
+// tildePATH is path with each directory under your home shown from ~.
+func tildePATH(path string) string {
+	dirs := strings.Split(path, ":")
+	for i, d := range dirs {
+		dirs[i] = inspTilde(d)
+	}
+	return strings.Join(dirs, ":")
 }
 
 // note is what a check says when the PATH it weighed was rebuilt: the
@@ -202,11 +224,11 @@ func doctorDaemonLookPath(ctx context.Context, d doctorDeps, file string) daemon
 		return ""
 	}
 	if path, ok := doctorRecordedDaemonPATH(ctx, d); ok {
-		return daemonLook{at: lookIn(path), known: true, recorded: true}
+		return daemonLook{at: lookIn(path), known: true, recorded: true, path: path}
 	}
 	own := launchdPATH(d.UserHome)
 	if at := lookIn(own); at != "" || d.Config == nil || !d.Config.Daemon.ShellPath {
-		return daemonLook{at: at, known: true}
+		return daemonLook{at: at, known: true, path: own}
 	}
 	shell := "zsh"
 	if d.Getenv != nil {
@@ -216,10 +238,10 @@ func doctorDaemonLookPath(ctx context.Context, d doctorDeps, file string) daemon
 		Label: "doctor"})
 	line, ok := lastPATHLine(out)
 	if err != nil || !ok {
-		return daemonLook{}
+		return daemonLook{path: own}
 	}
-	_, added := mergePATH(own, line)
-	return daemonLook{at: lookIn(strings.Join(added, ":")), known: true}
+	merged, added := mergePATH(own, line)
+	return daemonLook{at: lookIn(strings.Join(added, ":")), known: true, path: merged}
 }
 
 // doctorRecordedDaemonPATH is the PATH the running factory daemon recorded:

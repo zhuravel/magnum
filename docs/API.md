@@ -15153,6 +15153,7 @@ type Copies interface {
 	ClaimFix(ctx context.Context, w registry.PRWork) (FixCheckout, error)
 	ReleaseFix(ctx context.Context, w registry.PRWork, reason string) error
 	FixReserved(ctx context.Context) ([]FixReservation, error)
+	PruneFixKept(ctx context.Context, w registry.PRWork) ([]string, error)
 	StartServer(ctx context.Context, c Copy) error
 	StopServer(ctx context.Context, c Copy) error
 	ServerRunning(ctx context.Context, c Copy) (bool, error)
@@ -27978,7 +27979,8 @@ func (l Layout) FactoryPRWork(repo string, number int) string
     (owner/name), <owner>/<name>/pr-<number> under factory/pr-work,
     nested as FactoryCheckout is. The factory daemon prunes the saves in it
     past 14 days (FactorySaveFolders, slots.PruneSaves); the PR's kept refs
-    (refs/magnum/factory-kept/<number>/) stay until a person deletes them.
+    (refs/magnum/factory-kept/<number>/) go 14 days after the PR closed or
+    merged.
 
 func (l Layout) FactoryPRWorkSaves(repo string, number int) string
     FactoryPRWorkSaves is where the saves of the fix checkouts of PR number of

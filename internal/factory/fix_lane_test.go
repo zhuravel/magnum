@@ -79,6 +79,12 @@ func (f *fakeRuntime) ParkFixer(_ context.Context, work int64) error {
 	return nil
 }
 
+// PruneFixKept deletes nothing: the copies' prune is tested over git
+// (fix_kept_test.go).
+func (f *fakeCopies) PruneFixKept(context.Context, registry.PRWork) ([]string, error) {
+	return nil, nil
+}
+
 // fixerStarts are the StartFixer calls.
 func (f *fakeRuntime) fixerStarts() []runtime.FixerStart {
 	f.mu.Lock()

@@ -464,6 +464,44 @@ func TestDoctorWeighsAMissingRedisCLIAgainstThePATHTheRunningFactoryDaemonRecord
 	}
 }
 
+// Doctor finds redis-cli on the factory daemon's login-shell PATH, or says
+// which PATH it checked (the engine owner's ruling for T4a): a redis-cli on
+// no PATH names the factory daemon's PATH it looked in, launchd's with the
+// login shell's directories (shell_path on), the one the running daemon
+// recorded, or launchd's alone when the shell did not answer, so you can
+// tell where to install it.
+func TestDoctorSaysWhichPATHItCheckedForRedisCLI(t *testing.T) {
+	_, d, _, _ := doctorFixture(t)
+	fake := d.Run.(*execx.Fake)
+	base := fake.Rules
+	cfg := *d.Config
+	cfg.Factory.Repos = redisRepos()[:1]
+	cfg.Daemon.ShellPath = true
+	d.Config = &cfg
+	missing := &execx.RunError{Cmd: execx.Cmd{Name: "redis-cli"}, Err: &exec.Error{Name: "redis-cli", Err: exec.ErrNotFound}}
+	d.Executable = func(string) bool { return false }
+	check := func(shell execx.Rule) doctorCheck {
+		t.Helper()
+		fake.Rules = append([]execx.Rule{{Prefix: []string{"redis-cli"}, Err: missing}, shell}, base...)
+		for _, c := range doctorRun(context.Background(), d) {
+			if c.Name == "redis talkable/talkable" {
+				return c
+			}
+		}
+		t.Fatal("no redis check of talkable/talkable")
+		return doctorCheck{}
+	}
+	own := launchdPATH(d.UserHome)
+	c := check(execx.Rule{Prefix: []string{"zsh", "-ilc"}, Result: execx.Result{Stdout: []byte("/usr/bin:/opt/redis/bin\n")}})
+	if c.Status != doctorFail || !strings.Contains(c.Detail, "the factory daemon's PATH doctor checked: "+inspTilde(own)+":/opt/redis/bin") {
+		t.Fatalf("redis-cli on no PATH = %+v, want a FAIL that names the daemon's PATH it checked, launchd's and the shell's", c)
+	}
+	c = check(execx.Rule{Prefix: []string{"zsh", "-ilc"}, Err: context.DeadlineExceeded})
+	if c.Status != doctorWarn || !strings.Contains(c.Detail, "launchd's PATH doctor checked: "+inspTilde(own)) {
+		t.Fatalf("redis-cli on no PATH, the shell silent = %+v, want a WARN that names launchd's PATH it checked", c)
+	}
+}
+
 // `magnum config` names, for each [[factory.repo]] whose copies use Redis
 // offsets, how many Redis databases its copies need: it cannot read Redis,
 // so it states the number, (max_copies + fix_copies + 1) × 16.

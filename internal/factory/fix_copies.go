@@ -506,7 +506,8 @@ func (c *copySet) switchFix(ctx context.Context, sl store.Slot, a store.Assignme
 // carries when a claim's switch or a release would leave them on no ref
 // (keepUnpushed): fixKeptRef, apart from the fix refs
 // (refs/magnum/factory-fix/<N>, which a release deletes) and the review's
-// refs/magnum/pr/<N>. Nothing deletes them: they are yours to look at.
+// refs/magnum/pr/<N>. They are yours to look at until 14 days after their PR
+// closed or merged, when they go (pruneKept).
 const fixKeptPrefix = "refs/magnum/factory-kept/"
 
 // fixKeptRef is where commit sha of PR number's fix checkout is kept.
@@ -917,7 +918,22 @@ func (c *copySet) removePerPR(ctx context.Context, w registry.PRWork, sl store.S
 			return err
 		}
 	}
+	c.dropEmptyFolders(sl.Path)
 	return nil
+}
+
+// dropEmptyFolders removes the folders of per-PR checkout path's repository
+// and owner under the factory's checkouts folder (Layout.FactoryCheckouts)
+// once its removal left them empty, from the innermost out, and stops at the
+// first that holds anything; the checkouts folder itself stays, and a path
+// outside it is left alone.
+func (c *copySet) dropEmptyFolders(path string) {
+	root := filepath.Clean(c.cfg.Layout.FactoryCheckouts())
+	for dir := filepath.Dir(filepath.Clean(path)); dir != root && strings.HasPrefix(dir, root+string(filepath.Separator)); dir = filepath.Dir(dir) {
+		if err := os.Remove(dir); err != nil {
+			return // not empty, or gone: the folders above it are not empty either
+		}
+	}
 }
 
 // removeWorktree removes per-PR checkout sl's worktree (removePerPR): none

@@ -28292,6 +28292,19 @@ skill versions); people add theirs to the sections before it, at the end of the 
     was T3b's (`TestAFixClaimSurvivesAFactoryRestart`). Left to T4a.2: the settle's, the re-review's, the
     decisions', the other reviewers' and the compaction's tests (fix_compact_test: a loop's first cycle starts its
     fixer fresh), and those of the held fixes' start paths (fix_held_test but the import).
+  - Housekeeping from the T3b and T3c rulings. The fixers' kept commits (`refs/magnum/factory-kept/<N>/<sha>` of the
+    main clone) go 14 days after their PR closed or merged, as the saves of its checkouts (`slots.SaveKeep`), with a
+    `fix.kept_pruned` event that names how many and where (`pruneKept`, at most once an hour; a PR magnum's registry
+    cannot read keeps them). The removal of a per-PR checkout removes the folders of its repository and its owner
+    under `factory/checkouts` once they hold nothing, and never the checkouts' root (`dropEmptyFolders`). Doctor
+    finds `redis-cli` on the factory daemon's login-shell PATH, as T3b built it, and where it does not, says which
+    PATH it checked: the daemon's (recorded, or rebuilt with the shell's directories), or launchd's alone when the
+    login shell did not answer. Tests, each failing first: `TestTheKeptRefsOfAPRGoFourteenDaysAfterItClosed`,
+    `TestTheRemovalOfAPerPRCheckoutRemovesItsEmptyFolders` (internal/factory),
+    `TestDoctorSaysWhichPATHItCheckedForRedisCLI` (internal/cli).
+  - The fixwork moves T4a.1 has no reader for stay where they are, each with T4a.2's first factory reader: the
+    external-threads writer (`fix_external`), readThreadOwners, needsYouCalls and FixCalls are all the settle's,
+    the decisions' or the other reviewers' (T4a.2); T4a.1 moves none of them.
 
 ## Learned rules
 

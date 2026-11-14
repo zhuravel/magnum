@@ -152,6 +152,7 @@ type Copies interface {
 	ClaimFix(ctx context.Context, w registry.PRWork) (FixCheckout, error)
 	ReleaseFix(ctx context.Context, w registry.PRWork, reason string) error
 	FixReserved(ctx context.Context) ([]FixReservation, error)
+	PruneFixKept(ctx context.Context, w registry.PRWork) ([]string, error)
 	StartServer(ctx context.Context, c Copy) error
 	StopServer(ctx context.Context, c Copy) error
 	ServerRunning(ctx context.Context, c Copy) (bool, error)
@@ -438,8 +439,9 @@ type Engine struct {
 	holdsWritten []byte
 	holdsSaved   bool
 	// pruned is when the screen's own requests were last pruned
-	// (pruneScreenRequests), savesPruned the checkouts' saves (pruneSaves).
-	pruned, savesPruned time.Time
+	// (pruneScreenRequests), savesPruned the checkouts' saves (pruneSaves),
+	// keptPruned the fixers' kept commits (pruneKept).
+	pruned, savesPruned, keptPruned time.Time
 	// lastReveal is when a herdr hold last opened herdr's session;
 	// reviewRevealed when the local review last opened magnum's review
 	// session (reviewHerdrDown).
@@ -1132,7 +1134,8 @@ func (e *Engine) Tick(ctx context.Context) error {
 		e.fixLane(ctx) // fix_lane.go: the fixes of your PRs, after their requests
 	}
 	e.pruneScreenRequests(ctx, now)
-	e.pruneSaves(now) // saves_prune.go
+	e.pruneSaves(now)     // saves_prune.go
+	e.pruneKept(ctx, now) // fix_kept.go
 	e.admit(ctx)
 	var refs map[int64]PRRef // the published tasks' PRs, read once for the passes that follow them
 	if e.d.Magnum != nil || e.d.Staging != nil {
