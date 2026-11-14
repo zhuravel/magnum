@@ -19563,7 +19563,14 @@ skill versions); people add theirs to the sections before it, at the end of the 
     self-healing fixes still land: before T1 in the engine, after it in internal/fixwork where the code lives,
     else in the engine and onto the port-debt list below, with the name of the test that protects it. The factory's
     port of the loop carries every test on that list. Port debt (engine-only fixes after T1, each with its test):
-    none yet.
+    the look's start of a loop beside the fixer's calls, the calls and their carry passed on (`openLookRead`,
+    `besideCarry`, `lookOpen`) and startFix letting autofix start over that attention (`callsLetStart`), held by
+    TestADecisionCallLeftToYouDoesNotHoldMagnumsNewFindings; the external file's waiting mark of a call's thread
+    by its first comment (`externalItems.waiting`, `fixwork.CallRoots`), held by
+    TestTheFixerOfALoopBesideADecisionCallLeavesItsThreadAlone; the carry of those calls to every end of the loop
+    and the cap that names itself before the calls it carries (startFix's new loop keeping `Carried`,
+    `continueFixLoop`), held by TestADecisionCallStillOpenAfterTheLoopPutsThePRBackInNeedsYou ("A decision call
+    left to you holds no start on other work", under Operations).
   - The engine owner's rules. The review side fails open and the fixer side fails closed: the arbiter is
     `pr.<id>.fix_owner` in magnum.db, which magnum reads locally and the factory across processes, and a failed or
     stale read refuses a fixer start in either daemon (no fix without a fresh owner = factory). The round hold and
@@ -19768,6 +19775,66 @@ skill versions); people add theirs to the sections before it, at the end of the 
     factory ever took, grew with each, hid the PRs that do lack a fixer, and never cleared. A PR gone from
     the registry, or not open on GitHub, or in a closing state, needs no fixer and is left out; one whose
     read fails is still named, by its id.
+- **A decision call left to you holds no start on other work** (2026-11-14, a self-healing fix of the loop under
+  the freeze above; amends rule 2 of "`autofix = "open"`: a fix loop starts on anything open on your own PR once
+  the reviewers settle" and extends "Your decision on the fixer's call is the fixer's work, not an answer" and "The
+  look starts on work never handed while a person's handed items wait, and its fixer leaves them alone"). On an own
+  PR the fixer declined a bot reviewer's P2 at 05:41 and left you its call ("decide another reviewer's finding on
+  <place>: the fixer declined it; …"); magnum's re-review of the fixer's push posted a new P2 and a simplification
+  at 06:33, and DecideOpen's first case (an attention that is not decided) said needs you, so no loop started on the
+  new P2 for ten hours, until you answered the call.
+  - The rule (internal/fixwork, beside.go). An attention that is the fixer's decision calls alone
+    (`attention.FixDecisionCalls`), each in another reviewer's thread, a person's or a bot's, with at least one you
+    have not decided, passes those calls on (`CallsBeside`, `Facts.Calls`). Rule 2 then lets the rules after it
+    decide without the calls' threads, matched by their first comment whoever started them and whatever their
+    latest comment (`withoutCalls`: they are neither work nor what rule 8 raises), and keeps their verdict when it is
+    a loop's start on work or what holds that start (a pause, quiet hours, the hands off, the settle), or a loop that
+    runs beside the calls (its waits hold their keys, `besideLoop`): its words name the calls ("starts a fix loop
+    on 1 review of magnum's; 1 call waits for you: <link>") and its needs list them. At `autofix_max_loops` no loop
+    starts that day, and the work and the calls need you ("1 loop today: f starts another; 1 call waits for you:
+    …"). Every other verdict is rule 2's, as before: no other work, red CI alone (no CI fix starts beside a call:
+    its first cycle reads no other reviewer), what rule 8 raises beside them, a stalemate, magnum's replies alone.
+    Anything else holds as before: the cap, a failed run, a round's attention, a call beside other words or a call
+    of another kind, the look's own raise, and a call in magnum's own thread (magnum's review that stands keeps that
+    finding open, and its fixer would be handed it again; nothing tells a fixer to leave magnum's own finding alone).
+  - The fixer leaves the calls alone (engine). The look's start puts a key per call in the loop's waits
+    (`fixwork.CallKeys`, `call:<id>`), and every cycle's external file marks that thread `waits` by its first
+    comment (`externalItems.waiting`), unless it holds your decision, so the fixer gives it no verdict, no fix and no
+    reply, and the start counts no work in it (`autofix starts a fix loop on 1 review of magnum's`). Rejected:
+    marking it by the look's key of the thread, as a person's waiting item is marked (the reviewer's next word in
+    that thread would make it the fixer's).
+  - The calls come back (engine). The start carries them in the loop's row (`FixState.Carried`, one group under
+    the report the attention names, the entries that make each call again: `fixwork.CallEntry`; `besideCarry`
+    checks that the group asks exactly the attention's calls again, else the attention holds as before), startFix
+    lets autofix start over such an attention when each call it asks is decided or carried (`callsLetStart`), and a
+    new loop keeps prev's carried calls. The PR stays in needs_attention with the attention as it was while the
+    loop's first cycle runs; the fixer's first push forces the re-review, which moves it through the round's states
+    (queued, reviewing, reviewed: forceReview clears the attention's words), and from then on the calls ride the
+    loop's row. Wherever the loop ends, the existing carry (fix_carry.go) asks them again with the loop's own words,
+    each once: after a clean re-review, at a settle that pushed nothing, beside a call of its own (a fixer that named
+    the call again is that call now), on a failed run, a next cycle that could not start, a PR that moved on, so the
+    PR is back in needs_attention with them, kind fix, and they hold what they held: the PR is never idle with them,
+    so no "approved, merge is yours" and no merge move on the screens. A call you decided while the loop ran is a decision once it is back (dated
+    at the run that made it): the look starts the loop that builds it, and that loop lifts the attention
+    (`callsDecided`, `liftDecided`), as before. A stop ends the loop quietly as before, its carried calls with it;
+    the call's thread, handed, is then rule 8's.
+  - The cap names itself. A loop at its cap that carried calls ended as "fix: <calls>", the cap's words dropped, so
+    its attention read as the calls alone; with the rule above, the look would have started a loop on the cap's
+    leftovers, and a decision on those calls already did. Now `continueFixLoop` ends it as `fix.capped` with the
+    cap's words before the calls ("1 fix cycle (2 on this PR), 1 finding left: <report>; decide …"), which holds
+    the start. If the live PR's loop ended at its cap, its stored words still read as the call alone, and the look
+    now starts on the new P2 beside it.
+  - Port debt: every engine part above is on the freeze's list, with its test. T4a.2 must carry `FixState.Waits`
+    (rule 9's waiting items and the calls' keys) and `FixState.Carried` into the factory's fixer, which has neither
+    today. No migration, no new key.
+  - Tests, failing first: TestADecisionCallLeftToYouDoesNotHoldMagnumsNewFindings (a person's call, a bot's, the
+    day's cap of loops), TestTheFixerOfALoopBesideADecisionCallLeavesItsThreadAlone (a person's and a bot's, the
+    reviewer's new word in the thread), TestADecisionCallStillOpenAfterTheLoopPutsThePRBackInNeedsYou (a clean
+    re-review after a push, a next cycle, the cap, a failed run, a call of the loop's own, your decision during the
+    loop) in engine; TestAnAttentionThatIsNotTheFixersCallsStillHoldsTheStart and
+    TestTheLookStartsBesideTheFixersCallOnTheRest in fixwork. TestADecisionCallAloneStillWaitsForYou held before,
+    and fails with a CI fix or any other verdict let through beside the call; the cap's row fails without the cap's
+    words, and the thread rows fail without the mark by its first comment (proved by mutation).
 
 ## The factory (2026-11-03)
 

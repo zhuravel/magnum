@@ -236,6 +236,8 @@ func (e *Engine) continueFixLoop(ctx context.Context, job *fixJob, raw string, r
 			msg += "; " + callsText()
 		}
 		e.endLoopForAttention(ctx, job, raw, "fix.failed", msg)
+	case calls && (remains || optional > 0) && st.Cycle >= st.Cap: // the cap's words before the calls: the cap holds the look's start (fix_beside.go)
+		e.endLoopForAttention(ctx, job, raw, "fix.capped", e.capMessage(ctx, job, res, found, left)+"; "+callsText())
 	case calls && !next:
 		e.endLoopForAttention(ctx, job, raw, "fix.needs_you", "fix: "+callsText())
 	case !remains && optional == 0:

@@ -3966,7 +3966,21 @@ lifted by the look: you act on it as before (`f`, a push, `r`), and on the fixer
 with `magnum fix --done` (the board's `d`). One exception: when every call it names asks you to decide another
 reviewer's thread and you replied in each one with your decision (Your decisions, above), those decisions are
 work, and the look starts the loop that builds them once the PR settled, over the attention, which that loop
-lifts once it built them all. Magnum's review of a head later than
+lifts once it built them all. A second one: such an attention whose calls you have not all decided, each in
+another reviewer's thread (a person's or a bot's), holds no start on other work the look's read shows open
+(Magnum's new findings, a thread never handed, your decision on another of the calls). The look starts the
+loop on that work once the PR settled, and the calls wait beside it, named in the verdict and in the start's
+words ("starts a fix loop on 1 review of magnum's; 1 call waits for you: <link>"). Its fixer leaves their
+threads alone (each cycle's file marks the thread `waits` by its first comment, also once its reviewer wrote
+there again) and counts them as no work of its own. The PR stays in needs attention with the calls until the
+fixer's first push, whose re-review takes it through its round; the loop carries the calls in its row, and
+wherever it ends (clean, at its cap, on a failed run, with calls of its own) the PR is back in needs attention
+with them, each once, so they hold what they held. A call you decided while the loop ran is then a decision,
+which the next loop builds. Anything else still holds the start: the cap (it names itself before the calls it
+carries), a failed run, a round's attention, a stalemate, a call in Magnum's own thread (its review keeps that
+finding open, so its fixer would be handed it again), a call beside other words, red CI alone (no CI fix
+starts beside a call), and no other work; at `autofix_max_loops` the work and the calls need you ("1 loop
+today: f starts another; 1 call waits for you: <link>"). Magnum's review of a head later than
 `magnum_late_after` past its due time is toasted once per head (`fix.open_magnum_late`). `[daemon]
 quiet_hours` and `magnum pause` (which holds every round you did not force) move that clock, never the review's
 wait: while they hold, no review is late, so no toast goes out at night or while you paused (the wait says

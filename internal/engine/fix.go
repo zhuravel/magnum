@@ -850,7 +850,10 @@ func (e *Engine) reviewStood(ctx context.Context, pr store.PR, sum store.ReviewS
 // unless that attention is the fixer's decision calls alone and the other
 // reviewers' items prepareFix read show your decision in each one's thread
 // (callsDecided, fix_decide.go): nothing else is asked of you, and the
-// loop builds them; a `magnum fix` runs on both.
+// loop builds them; or each call you did not decide waits beside the loop,
+// which prev carries (callsLetStart, fix_beside.go: the look's start on
+// other work); a `magnum fix` runs on both. A new loop keeps prev's waits
+// and carried calls.
 func (e *Engine) startFix(ctx context.Context, pr store.PR, by string, prev FixState, carried *externalRead) (*fixJob, error) {
 	pin := fixPinRefuses
 	if by == fixBy && prev.Cycle == 0 {
@@ -877,7 +880,7 @@ func (e *Engine) startFix(ctx context.Context, pr store.PR, by string, prev FixS
 	if err != nil {
 		return nil, err
 	}
-	if overAttention && (job.others == nil || !callsDecided(deref(pr.LastError), job.others.decided)) {
+	if overAttention && !callsLetStart(deref(pr.LastError), job.others, prev.Carried) {
 		return nil, fmt.Errorf("PR #%d needs attention: autofix starts no loop over it (`magnum fix` does)", pr.Number)
 	}
 	if job.budget != nil { // github_floor.go: prepared without reads; held until the budget recovers
@@ -888,7 +891,7 @@ func (e *Engine) startFix(ctx context.Context, pr store.PR, by string, prev FixS
 	}
 	st := job.state
 	if prev.Cycle == 0 {
-		st = FixState{Cycle: 1, Cap: job.state.Cap, Since: job.head, By: by, StartedAt: e.now().UTC(), Waits: prev.Waits}
+		st = FixState{Cycle: 1, Cap: job.state.Cap, Since: job.head, By: by, StartedAt: e.now().UTC(), Waits: prev.Waits, Carried: prev.Carried}
 		if job.mode == FixModeCI { // ci_fix.go: the first cycle fixes the failed CI
 			st.Mode, st.CIChecks = FixModeCI, prev.CIChecks
 		}

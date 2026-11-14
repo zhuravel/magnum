@@ -9,6 +9,12 @@ package fixwork
 //  2. a PR that needs attention needs you, unless its attention is the
 //     fixer's decision calls alone and the whole read shows your decision
 //     in each one's thread (decided, fix_decide.go): the decisions are work;
+//     or unless the calls you did not decide, each in another reviewer's
+//     thread, wait beside other work (Calls, beside.go): the rules below
+//     then decide without their threads, and a loop's start on that work,
+//     what holds it (the day's cap of loops among them) or a loop that runs
+//     beside the calls stands, naming them; any other verdict is this
+//     rule's;
 //  3. a running fix loop is fixing; a held one waits; an unreadable one
 //     needs you (`magnum abort` clears it);
 //  4. a stalemate needs you;

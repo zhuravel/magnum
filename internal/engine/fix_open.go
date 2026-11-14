@@ -32,6 +32,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/gitx"
 	"github.com/zhuravel/magnum/internal/store"
@@ -55,8 +56,10 @@ const (
 )
 
 // openCand is an own PR the look covers this tick: its row, repository,
-// watch and ledger (raw: as stored, "" for none), and magnum's last review
-// that stands at its head (openSummary).
+// watch and ledger (raw: as stored, "" for none), magnum's last review
+// that stands at its head (openSummary), and what a loop beside the
+// fixer's calls of its attention carries of them (beside: besideCarry,
+// with openFacts.Calls; fix_beside.go).
 type openCand struct {
 	pr     store.PR
 	repo   store.Repo
@@ -64,6 +67,7 @@ type openCand struct {
 	ledger openLedger
 	raw    string
 	sum    *store.ReviewSummary
+	beside []FixCarry
 }
 
 // autofixOpen is the tick's look (this file's comment). A PR of a watch
@@ -289,6 +293,10 @@ func (e *Engine) lookOpen(ctx context.Context, c *openCand, pauses []openHold, r
 	switch {
 	case ci: // ci_fix.go: the record first, so a restart never starts a fourth; its next cycles, on findings, read the other reviewers too
 		v = e.openStart(ctx, repo, pr, &l, v, work, FixState{Mode: FixModeCI, CIChecks: ciEntries(f.CI.FailedRuns), Waits: waits}, fp)
+	case v.Verdict == OpenFixing && len(work) > 0 && f.Attention != "" && len(f.Calls) > 0:
+		// fix_beside.go: the fixer's calls wait beside the loop, which leaves their threads alone and carries them to its end
+		prev := FixState{Waits: slices.Concat(waits, fixwork.CallKeys(f.Calls)), Carried: c.beside}
+		v = e.openStart(ctx, repo, pr, &l, v, work, prev, fp)
 	case v.Verdict == OpenFixing && len(work) > 0:
 		v = e.openStart(ctx, repo, pr, &l, v, work, FixState{Waits: waits}, fp)
 	}
@@ -356,7 +364,14 @@ func (e *Engine) openLookRead(ctx context.Context, c *openCand, l *openLedger, f
 		f.Items = append(slices.Clone(l.Read.Others), magnumItemsOf(l.Read.Mine, f.Sum, handed, openFixConflict(l.Conflict, pr.HeadSHA), pr.HeadSHA, optional,
 			f.Described)...)
 		if f.Attention == attention.KindFix && !f.Failed && len(f.Cut) == 0 { // fix_decide.go: your decisions answer the fixer's calls
-			f.Decided = callsDecided(deref(pr.LastError), func(root int64) bool { return decisionOf(f.Items, root) })
+			msg, decided := deref(pr.LastError), func(root int64) bool { return decisionOf(f.Items, root) }
+			f.Decided = callsDecided(msg, decided)
+			// fix_beside.go: the calls you did not decide wait beside a loop on other work, which carries them to its end
+			if calls, ok := fixwork.CallsBeside(msg, decided); ok && !f.Decided {
+				if carry, ok := besideCarry(repo, pr, calls); ok {
+					f.Calls, c.beside = calls, carry
+				}
+			}
 		}
 	}
 }

@@ -213,15 +213,18 @@ func (x externalItems) unanswered() (threads, conversation int) {
 // pushback key among keys (pushbackKey) marks the change requests of its
 // reviewer made after its time, as the look's sort holds them for you
 // (pushback): a later cycle reads GitHub again, and one that came while
-// the loop ran waits for you too.
+// the loop ran waits for you too. A call's key among keys
+// (fixwork.CallKeys: the fixer's call that waits beside the loop,
+// fix_beside.go) marks its thread by its first comment, whatever its latest
+// comment is, unless the thread holds your decision, the fixer's to build.
 func (x externalItems) waiting(keys []string) externalItems {
 	if len(keys) == 0 {
 		return x
 	}
-	pushbacks := pushbacksOf(keys) // fix_open_needs.go
+	pushbacks, calls := pushbacksOf(keys), fixwork.CallRoots(keys) // fix_open_needs.go, fix_beside.go
 	x.Threads, x.Conversation = slices.Clone(x.Threads), slices.Clone(x.Conversation)
 	for i, t := range x.Threads {
-		if len(t.Comments) > 0 && slices.Contains(keys, threadKey(t.CommentID, t.Comments[len(t.Comments)-1].ID)) {
+		if len(t.Comments) > 0 && slices.Contains(keys, threadKey(t.CommentID, t.Comments[len(t.Comments)-1].ID)) || calls[t.CommentID] && !t.Decision {
 			x.Threads[i].Waits = true
 		}
 	}

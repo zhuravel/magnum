@@ -179,6 +179,14 @@ func TestTheLookStartsBesideTheFixersCallOnTheRest(t *testing.T) {
 			}
 
 			f.Pause = ""
+			f.Fix = &FixState{Cycle: 1, Cap: 3, Phase: FixPhaseFixing, Waits: CallKeys(f.Calls)} // the loop beside the call runs
+			v, _, _ = DecideOpen(f)
+			wantVerdict(t, v, OpenFixing, "fixing, cycle 1 of 3; 1 call waits for you: "+prPage+"#discussion_r4100")
+			f.Fix.Waits = nil // a loop by hand over the attention, whose fixer has the call again
+			v, _, _ = DecideOpen(f)
+			wantVerdict(t, v, OpenNeedsYou, "needs your attention (fix)")
+
+			f.Fix = nil
 			f.Items = append(f.Items, Item{Key: "rthread:5000", Class: ClassMagnum, Kind: ItemFinding, URL: prPage + "#discussion_r5000"})
 			v, work, _ = DecideOpen(f)
 			wantVerdict(t, v, OpenNeedsYou, "needs your attention (fix)")
