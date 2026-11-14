@@ -28327,6 +28327,16 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `TestAnImportedHeldFixStartsOnlyWhereMagnumWouldHaveStartedIt` (no review, the PR moved off the held head; the
     held head with findings starts; a fix you ask after the drop starts at the newest head). The reviewer's two
     probes failed on 05911978 and pass.
+  - The interlock's tests read the lease as magnum does (P3-1 of the same review). The fake magnum registry took a
+    read for one under the lease when the row had a holder, but magnum's return reads the factory as fixing the PR
+    only in a busy phase under a lease that still runs (factoryread's `Lease.Fixing`), so a start that read the
+    owner row after taking the lease and before phase fixing, the window in which magnum sees no work, passed
+    every test. The fake now reads `PRWorkBusy(phase) && Leased(now)` on the harness's clock, and
+    `TestAReturnDuringTheStartLeavesOneFixer` fails on that mutant (worked_at set by a read magnum saw no work at).
+    The second owner read, right before the pane, had no test: `TestAReturnBeforeThePaneStartsNoFixer` (factory at
+    the start's read, returning at every read after the claim began: no StartFixer call, the lease released, idle,
+    `fix.refused`). The code was right, so neither could fail first: each was seen failing on its mutant (the read
+    moved before phase fixing; startTurn's read dropped). Test only.
 
 ## Learned rules
 

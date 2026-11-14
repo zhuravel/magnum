@@ -102,12 +102,14 @@ func (f *fakeRuntime) endFixer(id, state, why string, lost bool) {
 
 // fakeMagnumFixes is magnum's registry as the fix lane reads it: the owner rows
 // (owners; ownerErr fails every read), the PRs and the records the import
-// takes. Each FixOwner call is recorded with whether the PR's work held
-// the factory's lease when it came (reads), and answer, when set, decides
-// the read instead (a flip that lands in between).
+// takes. Each FixOwner call is recorded with whether magnum, reading the
+// factory's lease then, would see the factory fixing the PR (reads), and
+// answer, when set, decides the read instead (a flip that lands in
+// between).
 type fakeMagnumFixes struct {
 	mu       sync.Mutex
 	reg      *registry.Registry
+	now      func() time.Time
 	owners   map[PRRef]fixwork.FixOwner
 	ownerErr error
 	prs      map[PRRef]FixPR
@@ -117,21 +119,27 @@ type fakeMagnumFixes struct {
 	imported int
 }
 
-// ownerRead is one read of an owner row: the PR, and whether its work held
-// the factory's lease then.
+// ownerRead is one read of an owner row: the PR, and whether its work
+// showed the factory fixing it then (leased: the condition under which
+// magnum's return keeps the row, factoryread's Lease.Fixing).
 type ownerRead struct {
 	ref    PRRef
 	leased bool
 }
 
 func newFakeMagnumFixes(reg *registry.Registry) *fakeMagnumFixes {
-	return &fakeMagnumFixes{reg: reg, owners: map[PRRef]fixwork.FixOwner{}, prs: map[PRRef]FixPR{}, imports: map[PRRef]FixImport{}}
+	return &fakeMagnumFixes{reg: reg, now: time.Now, owners: map[PRRef]fixwork.FixOwner{}, prs: map[PRRef]FixPR{},
+		imports: map[PRRef]FixImport{}}
 }
 
 func (f *fakeMagnumFixes) FixOwner(ctx context.Context, ref PRRef) (fixwork.FixOwner, bool, error) {
+	// magnum's condition, not the holder alone (the reviewer's P3-1 on
+	// T4a.1): its return reads the factory as fixing the PR only in a busy
+	// phase under a lease that still runs, so a read after the lease's
+	// write but before phase fixing is a read magnum sees no work at.
 	leased := false
 	if w, err := f.reg.PRWorkOf(ctx, ref.Repo, ref.Number); err == nil {
-		leased = w.LeaseHolder != ""
+		leased = registry.PRWorkBusy(w.Phase) && w.Leased(f.now())
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -195,7 +203,7 @@ func fixHarness(t *testing.T, edit ...func(d *Deps)) (*harness, *fakeMagnumFixes
 		fixes = newFakeMagnumFixes(d.Registry)
 		d.Fixes = fixes
 	}}, edit...)...)
-	fixes.reg = h.reg
+	fixes.reg, fixes.now = h.reg, h.clock.Now
 	h.cfg.Factory.Fix = config.FactoryFixOn
 	h.cfg.Identities = append(h.cfg.Identities,
 		config.Identity{Name: "zhuravel", Kind: "gh", Login: "zhuravel"},

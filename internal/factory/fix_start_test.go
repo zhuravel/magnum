@@ -116,6 +116,40 @@ func TestAReturnDuringTheStartLeavesOneFixer(t *testing.T) {
 	}
 }
 
+// A return that lands between the start and the fixer's pane starts no
+// fixer (the reviewer's P3-1 on T4a.1): the claim of the checkout may take
+// a fetch's time, so the owner row is read once more, under the lease,
+// right before the pane starts (startTurn). magnum's registry here answers
+// factory to the start's read and returning to every read after the claim
+// began: no StartFixer call, the lease released, the work idle, and
+// fix.refused naming the return.
+func TestAReturnBeforeThePaneStartsNoFixer(t *testing.T) {
+	h, fixes := fixHarness(t)
+	fixes.answer = func(PRRef, bool) (fixwork.FixOwner, bool, error) {
+		if h.copies.fixClaims() > 0 {
+			return fixwork.FixOwner{Owner: fixwork.OwnerReturning, At: flipAt.Add(time.Minute), Flipped: flipAt}, true, nil
+		}
+		return fixwork.FixOwner{Owner: fixwork.OwnerFactory, At: flipAt}, true, nil
+	}
+	w := h.queueFix(shopPR, headA)
+	h.fixTick()
+	if n := h.copies.fixClaims(); n == 0 {
+		t.Fatal("no claim: the start did not get past its first owner read")
+	}
+	if got := h.rt.fixerStarts(); len(got) != 0 {
+		t.Fatalf("%d fixers started over a return that landed after the claim", len(got))
+	}
+	if got := h.work(w.ID); got.LeaseHolder != "" || got.Phase != registry.PRWorkIdle {
+		t.Fatalf("after the refusal before the pane: phase %s, lease %q; want idle with no lease", got.Phase, got.LeaseHolder)
+	}
+	if evs := h.eventsWith("fix.refused", "names returning: the PR goes back to magnum"); len(evs) != 1 {
+		t.Fatalf("fix.refused events %+v, want the return named once", h.events(0, "fix.refused"))
+	}
+	if reads := fixes.ownerReads(); len(reads) < 2 || !reads[len(reads)-1].leased {
+		t.Fatalf("owner reads %+v, want the read before the pane made under the factory's lease", reads)
+	}
+}
+
 // The fixer acts as its watch's fix identity, else as the poll identity
 // (magnum's fallback, the engine owner's ruling for T4a), and a poll
 // identity that is a review App is refused, with why: the fixer would push
