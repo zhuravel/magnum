@@ -98,17 +98,17 @@ var (
 // validPRRequests are a request of each PR kind as a screen sends it, each
 // one the factory would take.
 func validPRRequests(at time.Time) map[string]any {
-	merge := &FixAsked{Head: headA, Base: "master", Tip: headB, At: at}
+	merge := &FixAsked{Ref: "example/shop#7", Kind: ReqMergeParent, Head: headA, Base: "master", Tip: headB, At: at}
 	return map[string]any{
 		ReqFix:         FixPayload{PRRef: shopPR, Surface: "cli"},
 		ReqFixOff:      FixSwitchPayload{PRRef: shopPR},
 		ReqFixOn:       FixSwitchPayload{PRRef: shopPR},
 		ReqFixDone:     FixDonePayload{PRRef: shopPR, Seen: "a1b2c3"},
 		ReqFixDecide:   FixDecidePayload{PRRef: shopPR, Decide: []FixDecision{{Thread: 11, Reply: "Keep it as it is."}}},
-		ReqFixCI:       FixCIPayload{PRRef: shopPR, Asked: &FixAsked{Head: headA, Entries: []string{"Completion"}, Count: 1, At: at}},
+		ReqFixCI:       FixCIPayload{PRRef: shopPR, Asked: &FixAsked{Ref: "example/shop#7", Kind: ReqFixCI, Head: headA, Entries: []string{"Completion"}, Count: 1, At: at}},
 		ReqMergeParent: MergeParentPayload{PRRef: shopPR, Asked: merge},
 		ReqFixStop:     FixStopPayload{PRRef: shopPR},
-		ReqHandoff:     HandoffPayload{PRRef: shopPR, Asked: &FixAsked{Head: headA, Assignee: "rev-ann", At: at}},
+		ReqHandoff:     HandoffPayload{PRRef: shopPR, Asked: &FixAsked{Ref: "example/shop#7", Kind: ReqHandoff, Head: headA, Assignee: "rev-ann", At: at}},
 	}
 }
 
@@ -258,12 +258,12 @@ func TestADryRunAnswersThePlanAndTheYIsBoundToIt(t *testing.T) {
 	}
 
 	work.plan = FixAsked{Head: headA, Entries: []string{"Completion", "Lint"}, Count: 1, At: t0}
-	q = h.ask(ReqFixCI, FixCIPayload{PRRef: shopPR, Asked: &FixAsked{Head: headA, Entries: []string{"Completion"}, Count: 1, At: h.clock.Now()}})
+	q = h.ask(ReqFixCI, FixCIPayload{PRRef: shopPR, Asked: &FixAsked{Ref: "example/shop#7", Kind: ReqFixCI, Head: headA, Entries: []string{"Completion"}, Count: 1, At: h.clock.Now()}})
 	if !strings.Contains(q.Result, "the failed checks are Completion, Lint (CI fix 1) now, and you were asked about Completion (CI fix 1)") {
 		t.Errorf("a CI fix whose failed checks moved: %q", q.Result)
 	}
 	work.plan = FixAsked{Head: headA, Assignee: "rev-bob", At: t0}
-	q = h.ask(ReqHandoff, HandoffPayload{PRRef: shopPR, Asked: &FixAsked{Head: headA, Assignee: "rev-ann", At: h.clock.Now()}})
+	q = h.ask(ReqHandoff, HandoffPayload{PRRef: shopPR, Asked: &FixAsked{Ref: "example/shop#7", Kind: ReqHandoff, Head: headA, Assignee: "rev-ann", At: h.clock.Now()}})
 	if !strings.Contains(q.Result, "it goes to rev-bob now, and you were asked about rev-ann") {
 		t.Errorf("a hand-off whose assignee moved: %q", q.Result)
 	}
@@ -355,5 +355,61 @@ func TestAPRRequestNamesItsRepositoryAsGitHubSpellsIt(t *testing.T) {
 	}
 	if got := work.kinds(); len(got) != 4 {
 		t.Errorf("the lane was asked %v, want the 4 stops", got)
+	}
+}
+
+// A plan's y is bound to the PR and the kind its y/N asked about (R2 of
+// the engine owner's T3a review): the dry run's plan names them
+// (FixAsked.Ref, Kind), and a y whose plan names another PR, another kind
+// or none is refused before the fix lane is asked for the plan, so a y
+// meant for one PR never confirms a hand-off, a CI fix or a merge of
+// another that shares its head and its checks.
+func TestAFixYWhoseRefOrKindDiffersIsRefused(t *testing.T) {
+	work := &fakePRWork{}
+	h := newHarness(t, func(d *Deps) { d.PRWork = work })
+	h.cfg.Factory.Fix = config.FactoryFixOn
+	work.plan = FixAsked{Head: headA, Assignee: "rev-ann", Entries: []string{"Completion"}, Count: 1, Base: "master", Tip: headB, At: t0}
+
+	q := h.ask(ReqHandoff, HandoffPayload{PRRef: shopPR, DryRun: true})
+	plan, ok := ParseFixPlan(q.Result)
+	if !ok || plan.Asked.Ref != "example/shop#7" || plan.Asked.Kind != ReqHandoff {
+		t.Fatalf("the dry run's plan asks about %+v (%v), want example/shop#7 and %s", plan.Asked, ok, ReqHandoff)
+	}
+	asked := plan.Asked
+	other := PRRef{Repo: "example/shop", Number: 8}
+	for name, tc := range map[string]struct {
+		kind string
+		p    any
+		want string
+	}{
+		"another PR": {ReqHandoff, HandoffPayload{PRRef: other, Asked: &asked},
+			"the y was asked about example/shop#7 (handoff), not example/shop#8 (handoff)"},
+		"another kind": {ReqFixCI, FixCIPayload{PRRef: shopPR, Asked: &asked},
+			"the y was asked about example/shop#7 (handoff), not example/shop#7 (fix_ci)"},
+		"no PR and no kind": {ReqMergeParent, MergeParentPayload{PRRef: shopPR,
+			Asked: &FixAsked{Head: headA, Base: "master", Tip: headB, At: t0}},
+			"the y names no PR and no kind it was asked about"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			work.mu.Lock()
+			work.calls = nil
+			work.mu.Unlock()
+			q := h.ask(tc.kind, tc.p)
+			if q.State != registry.RequestFailed || !strings.Contains(q.Result, tc.want) || !strings.Contains(q.Result, "nothing was done") {
+				t.Fatalf("%s %q, want a refusal with %q", q.State, q.Result, tc.want)
+			}
+			if got := work.kinds(); len(got) != 0 {
+				t.Fatalf("the lane was asked %v: the refusal comes before the plan", got)
+			}
+		})
+	}
+	work.mu.Lock()
+	work.calls = nil
+	work.mu.Unlock()
+	if q := h.ask(ReqHandoff, HandoffPayload{PRRef: shopPR, Asked: &asked}); q.State != registry.RequestDone {
+		t.Fatalf("the y of the plan it was asked about: %s %q", q.State, q.Result)
+	}
+	if got := work.kinds(); strings.Join(got, ",") != "plan "+ReqHandoff+","+ReqHandoff {
+		t.Fatalf("the lane was asked %v, want the plan, then the hand-off", got)
 	}
 }

@@ -15393,6 +15393,8 @@ type FinishReviewPayload struct {
     now. Surface is where you asked (the screen, the CLI), for the record.
 
 type FixAsked struct {
+	Ref       string    `json:"ref,omitempty"`
+	Kind      string    `json:"kind,omitempty"`
 	Head      string    `json:"head"`
 	Base      string    `json:"base,omitempty"`
 	Tip       string    `json:"tip,omitempty"`
@@ -15404,12 +15406,13 @@ type FixAsked struct {
 	At        time.Time `json:"at"`
 }
     FixAsked is what the y/N of a PR request's plan asked about, which the
-    request it confirms is bound to: the PR's head and when the factory planned
-    it, and by kind the parent (Base: the PR's base branch), the tip of it the
-    plan read, how many files its merge conflicts in and the merge the factory
-    holds for your y (Merge) of a merge of the parent, the failed required
-    entries and the count of the CI fix (Count: the n of "CI fix n of 3") of a
-    CI fix, and the login the PR goes to (Assignee) of a hand-off.
+    request it confirms is bound to: the PR (Ref, owner/name#N) and the
+    request's kind it was planned for, the PR's head and when the factory
+    planned it, and by kind the parent (Base: the PR's base branch), the tip
+    of it the plan read, how many files its merge conflicts in and the merge
+    the factory holds for your y (Merge) of a merge of the parent, the failed
+    required entries and the count of the CI fix (Count: the n of "CI fix n of
+    3") of a CI fix, and the login the PR goes to (Assignee) of a hand-off.
 
 type FixCIPayload struct {
 	PRRef

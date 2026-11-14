@@ -28159,6 +28159,17 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `insteadOf` made as the read runs sent the task to you over the pane's branch) in internal/factory;
     `TestLsRemoteApartReadsTheURLItWasGiven` and `TestLsRemoteApartGoesOverHTTPSAsPushesDo` in internal/gitx (no such
     method). No migration, no new key, no new dependencies.
+- **The factory's fix lane up to the fixer's turn** (2026-11-14, task T4a.1 of the move above; the controller split
+  T4a in two branches, each reviewed alone: T4a.1 the lane, the import, the start and the session; T4a.2 the settle,
+  the re-review with FixRef, the decisions, the other reviewers' threads, the held fixes and the readers split at
+  `flipped_at`).
+  - A plan's y is bound to its PR and its kind (R2 of the engine owner's review of T3a). `FixAsked` names the PR
+    (`Ref`, owner/name#N) and the request's kind, which the factory sets on the plan a dry run answers; a y whose
+    binding names another PR or another kind, or neither, is refused before the fix lane is asked for the plan
+    (`askedFor`): two PRs that share a head, a reviewer and a failed check could otherwise take each other's y.
+    A plain fix's y still binds nothing (R3 of the same review: whether it binds was T4a's to decide). It is not
+    bound: as a plain `magnum fix`, it starts on the PR's head as the start reads it, and the claim fetches that
+    head again. Test, failing first: `TestAFixYWhoseRefOrKindDiffersIsRefused`.
 
 ## Learned rules
 

@@ -10,9 +10,11 @@ package factory
 // answer's first line, then the plan in words). The y of a CI fix, a merge
 // of the parent or a hand-off that sends the plan back binds the request
 // to it (FixAsked), as magnum's MergeAsked binds a merge of the parent: a
-// binding that names no plan of its kind, one asked fixAskedWait or longer
-// ago, and one whose head, base, tip, conflicts, held merge, failed checks
-// or assignee moved since is refused, and nothing is done (askedRefusal).
+// binding that names another PR or another kind than the request's, or
+// neither (askedFor, before the plan is read), one that names no plan of
+// its kind, one asked fixAskedWait or longer ago, and one whose head, base,
+// tip, conflicts, held merge, failed checks or assignee moved since is
+// refused, and nothing is done (askedRefusal).
 // A hand-off takes no y without its plan; a CI fix and a merge of the
 // parent take a y with none (`--yes`). A fix's y binds nothing (FixPayload
 // carries no plan), as a plain `magnum fix` binds nothing on magnum's
@@ -144,7 +146,8 @@ type HandoffPayload struct {
 }
 
 // FixAsked is what the y/N of a PR request's plan asked about, which the
-// request it confirms is bound to: the PR's head and when the factory
+// request it confirms is bound to: the PR (Ref, owner/name#N) and the
+// request's kind it was planned for, the PR's head and when the factory
 // planned it, and by kind the parent (Base: the PR's base branch), the tip
 // of it the plan read, how many files its merge conflicts in and the merge
 // the factory holds for your y (Merge) of a merge of the parent, the failed
@@ -152,6 +155,8 @@ type HandoffPayload struct {
 // of 3") of a CI fix, and the login the PR goes to (Assignee) of a
 // hand-off.
 type FixAsked struct {
+	Ref       string    `json:"ref,omitempty"`
+	Kind      string    `json:"kind,omitempty"`
 	Head      string    `json:"head"`
 	Base      string    `json:"base,omitempty"`
 	Tip       string    `json:"tip,omitempty"`
@@ -297,7 +302,11 @@ func prDo(e *Engine, pr PRRef, check error, do func(PRWorker) (string, error)) (
 // takes no y without its plan (a hand-off); a dry run binds nothing.
 func (e *Engine) boundRequest(ctx context.Context, kind string, pr PRRef, dry bool, asked *FixAsked, need bool,
 	do func(PRWorker) (string, error)) (string, error) {
-	return prDo(e, pr, askedCheck(kind, dry, asked, need), func(w PRWorker) (string, error) {
+	check := askedCheck(kind, dry, asked, need)
+	if check == nil {
+		check = askedFor(kind, pr, asked)
+	}
+	return prDo(e, pr, check, func(w PRWorker) (string, error) {
 		if !dry && asked == nil {
 			return do(w)
 		}
@@ -306,6 +315,7 @@ func (e *Engine) boundRequest(ctx context.Context, kind string, pr PRRef, dry bo
 			return "", err
 		}
 		plan.Ref, plan.Kind = prLabel(pr), kind
+		plan.Asked.Ref, plan.Asked.Kind = plan.Ref, kind
 		if dry {
 			return plan.result()
 		}
@@ -400,6 +410,31 @@ func askedCheck(kind string, dry bool, a *FixAsked, need bool) error {
 	}
 	if short != "" {
 		return fmt.Errorf("the y names no plan it was asked about (no %s): nothing was done; ask again", short)
+	}
+	return nil
+}
+
+// askedFor refuses a y bound to the plan of another PR or another kind
+// than the request's (kind on pr): its FixAsked names the PR and the kind
+// its y/N asked about (the dry run's plan sets them), and one that names
+// neither is refused too, since nothing then says it was asked about this
+// PR. A request with no binding passes. It runs before the fix lane is
+// asked for the plan, so a y meant for one PR never confirms another's
+// hand-off, CI fix or merge that shares its head and its checks (R2 of the
+// engine owner's review of T3a).
+func askedFor(kind string, pr PRRef, a *FixAsked) error {
+	const nothing = ": nothing was done; ask again from the screen"
+	switch {
+	case a == nil:
+		return nil
+	case a.Ref == "" && a.Kind == "":
+		return errors.New("the y names no PR and no kind it was asked about" + nothing)
+	case !strings.EqualFold(a.Ref, prLabel(pr)) || a.Kind != kind:
+		kindOf := a.Kind
+		if kindOf == "" {
+			kindOf = "no kind"
+		}
+		return fmt.Errorf("the y was asked about %s (%s), not %s (%s)"+nothing, a.Ref, kindOf, prLabel(pr), kind)
 	}
 	return nil
 }
