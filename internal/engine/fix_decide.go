@@ -228,7 +228,7 @@ func (e *Engine) decisionThreads(ctx context.Context, pr store.PR) (threads []in
 			if !ok || n.FixedIn != "" || !strings.Contains(n.Place, ":") {
 				continue // a fix asks for a reply, not a decision; the description, a remark and a conflict have no thread
 			}
-			if magnums, known := owners.owner(n); known && !magnums {
+			if magnums, known := owners.Owner(n); known && !magnums {
 				add(n.ID)
 			}
 		}

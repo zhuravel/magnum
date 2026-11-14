@@ -9940,15 +9940,9 @@ func FileModTime(path string) (time.Time, bool)
     FileModTime is SkewNote's reader of a binary's mtime on disk.
 
 func FixCalls(st FixState, prURL, ref string) []attention.FixCall
-    FixCalls are the calls of the findings the fixer of the loop st left to
-    the author when it pushed (FixState.NeedsYou, kept while the loop waits
-    for the re-review of its push), with those its earlier cycles left and
-    the loop carries (FixState.Carried, each call once: loopCalls), as the
-    loop's end names them: the files beside each report place their threads,
-    prURL is the PR's page and ref how `magnum fix` names it, and a thread the
-    settle found answered (FixState.Answered) asks only for the resolution,
-    as the settle's toast said: no thread is read again here. None for entries
-    magnum cannot read so.
+    FixCalls are the calls of the findings the fixer of the loop st left to the
+    author, with those its earlier cycles carry, as the loop's end names them
+    (fixwork.FixCalls).
 
 func FixLeaseUnreads(ctx context.Context, st *store.Store) (map[int64]LeaseUnread, error)
     FixLeaseUnreads are the PRs whose factory lease magnum could not read
@@ -15566,6 +15560,20 @@ func ParseFixPlan(result string) (FixPlan, bool)
     ParseFixPlan reads the answer to a dry run of a PR request (its first line);
     false when it is none (a refusal's words).
 
+type FixReReview struct {
+	Request int64
+	Gone    bool
+	State   string
+	Answer  string
+	End     *FixRoundEnd
+}
+    FixReReview is magnum's side of the forced re-review the fix lane asked of
+    a fixer's push (a review request with its FixRef): the request (Request, 0
+    when none is found; Gone when the id the lane knows is no longer in magnum's
+    table), its state (store.RequestPending, Done or Failed) and magnum's
+    answer, and the end of the round that took it (End, nil while none came),
+    read only from magnum's fix.factory_round event that names the same FixRef.
+
 type FixRecord struct {
 	Loops, Cycle, Pushes, Threads int
 	LeftToYou                     bool
@@ -15590,6 +15598,19 @@ type FixReservation struct {
     from its claim until its release: the checkout's name, whether it is a
     per-PR checkout, and the PR as the checkout's owner row names it (Repo,
     owner/name, and Number), which a release of work whose row is gone reads.
+
+type FixRoundEnd struct {
+	Outcome   string
+	Round     int
+	TargetSHA string
+	ReviewURL string
+	By        string
+	At        time.Time
+}
+    FixRoundEnd is the end of the round that re-reviewed the factory's fix,
+    as magnum's fix.factory_round says it: its outcome (posted, stopped, closed,
+    error, ...), the round, the head it reviewed, its review's link, who stopped
+    it (By, for a stop) and when magnum wrote it.
 
 type FixStopPayload struct {
 	PRRef
@@ -15774,6 +15795,7 @@ type MagnumFixes interface {
 	FactoryOwned(ctx context.Context) ([]FixOwned, error)
 	FixImport(ctx context.Context, ref PRRef) (FixImport, error)
 	FixPR(ctx context.Context, ref PRRef) (FixPR, error)
+	FixReReview(ctx context.Context, ref PRRef, fix fixwork.FixRef, request int64, since time.Time) (FixReReview, error)
 }
     MagnumFixes is magnum's registry as the fix lane reads it: FixOwner,
     the PR's owner row (ok false: none, so magnum fixes the PR; an error:
@@ -16656,6 +16678,7 @@ type Runtime interface {
 	Workspaces(ctx context.Context, t registry.Task) ([]string, error)
 	Talk(ctx context.Context, t registry.Task, prompt string) (pane string, err error)
 	StartFixer(ctx context.Context, f runtime.FixerStart) (runtime.FixerTurn, error)
+	ContinueFixer(ctx context.Context, f runtime.FixerContinue) (runtime.FixerTurn, error)
 	FixerRun(ctx context.Context, id string) (runtime.FixerRunState, error)
 	TellFixer(ctx context.Context, id, text string) error
 	ParkFixer(ctx context.Context, work int64) error
@@ -18381,6 +18404,10 @@ var ErrDraining = errors.New("factory runtime: the daemon drains: no new launch"
     ErrDraining is a launch the daemon's drain stopped while it waited for the
     stagger (BeginDrain): no agent started.
 
+var ErrFixerGone = errors.New("its session is gone")
+    ErrFixerGone is ContinueFixer's answer when the fixer's session is no longer
+    live: its turn cannot go on in it.
+
 var ErrLiaisonLeftLive = errors.New("your liaison pane, left live")
     ErrLiaisonLeftLive is in ParkForReboot's answer when it left the task's
     liaison live, idle, because you are in its pane: alone when the task's
@@ -18643,6 +18670,20 @@ const (
 )
     The kinds of Event.
 
+type FixerContinue struct {
+	Work   int64
+	Key    string
+	Role   config.Role
+	Cycle  int
+	Text   func(run store.Run) string
+	Record func(ctx context.Context, run store.Run) error
+}
+    FixerContinue is a fixer's turn that goes on in its live session after its
+    run paused on its kind's pause (ContinueFixer): the PR's fix work and its
+    PR (Work, Key), the fixer role, the loop's cycle, the prompt as the new
+    run's (Text: its report and marker are the new run's) and Record, the lane's
+    record of the new run before its prompt goes out.
+
 type FixerRunState struct {
 	State, Why string
 	Lost       bool
@@ -18729,6 +18770,15 @@ func (r *Runtime) BeginDrain()
     BeginDrain stops the launches that wait for the stagger, and any that would:
     the daemon drains on SIGTERM, and launchd kills it ExitTimeOut after, so a
     tick must not sleep Stagger per role meanwhile. A second call does nothing.
+
+func (r *Runtime) ContinueFixer(ctx context.Context, f FixerContinue) (FixerTurn, error)
+    ContinueFixer goes on with a fixer's turn whose run paused (a usage limit,
+    a logout, an overload: the run was abandoned as paused) once its kind's
+    pause is over, in the same live session, which keeps the conversation (the
+    reviewer's P2-3 on T4a.2): a new run of kind fix in it, recorded by the lane
+    (f.Record) before its prompt (f.Text) goes out. Under the holds of a start
+    (a pause still in force, the drain: a *WaitError); a session that is no
+    longer live is ErrFixerGone.
 
 func (r *Runtime) DBLockCommand(copyPath string, role config.Role) string
     DBLockCommand is the command prefix a role runs every command that touches
@@ -19994,6 +20044,11 @@ const ConflictPlace = "conflict"
     ConflictPlace is the place of a "## Needs you" entry for a conflict of the
     base merge (needsYouEntryRe), which has no comment id.
 
+const ExternalFile = "external-threads.json"
+    ExternalFile is the file of the other reviewers' open items beside a
+    fixer's report (the engine's fix_external.go writes it), whose threads
+    ReadThreadOwners counts as another reviewer's.
+
 const FixModeCI = "ci"
     FixModeCI is the mode of a fix loop's first cycle that fixes the PR's failed
     required CI (FixState.Mode, FixPayload.Mode).
@@ -20160,6 +20215,17 @@ func EscapeControls(s string) string
     hide a line, and a "Trojan Source" override could show a line in another
     order than git runs it. A byte that is no UTF-8 stays.
 
+func FixCalls(st FixState, prURL, ref string) []attention.FixCall
+    FixCalls are the calls of the findings the fixer of the loop st left to
+    the author when it pushed (FixState.NeedsYou, kept while the loop waits
+    for the re-review of its push), with those its earlier cycles left and
+    the loop carries (FixState.Carried, each call once: LoopCalls), as the
+    loop's end names them: the files beside each report place their threads,
+    prURL is the PR's page and ref how `magnum fix` names it, and a thread the
+    settle found answered (FixState.Answered) asks only for the resolution,
+    as the settle's toast said: no thread is read again here. None for entries
+    magnum cannot read so.
+
 func FixNeedsAsked(msg string, entries []string) []string
     FixNeedsAsked keeps of entries, the "## Needs you" of the fixer's report
     that msg (a fix job's message, a PR's last_error) names, those that
@@ -20215,6 +20281,17 @@ func KVPRFixOwner(prID int64) string
     KVPRFixOwner holds who fixes the PR prID when it is not magnum (FixOwner as
     JSON); no row: magnum.
 
+func LoopCalls(carried []FixCarry, entries []string, answered map[string]bool, report, prURL, ref string) ([]attention.FixCall, []string)
+    LoopCalls are the calls of a loop's end: those carried from its earlier
+    cycles (carried, oldest first), then the last cycle's entries at report
+    with the threads answered names, each by NeedsYouCallsOf, with the entries
+    magnum cannot read as calls (left). A call is named once, by its comment id:
+    a later cycle's entry for it wins.
+
+func LoopNeedsText(carried []FixCarry, entries []string, answered map[string]bool, report, prURL, ref string, named bool) string
+    LoopNeedsText is NeedsYouText over a loop's calls (LoopCalls): the carried
+    ones and the last cycle's, each once, with the last report as the details.
+
 func MagnumDue(f Facts) (why string, late bool, until time.Time)
     MagnumDue is rule 5: magnum has not reviewed the head (its reviewed head
     is another, or a round is due or running): the wait's words, whether it
@@ -20234,6 +20311,47 @@ func MissingWhat(missing []string) string
     workflow CI" for a workflow entry), and how many more ("and 1 more"). An
     entry is the repository's configuration or GitHub's rulesets, never PR text;
     one that is not plain text (ShownCheckName) is "a required check".
+
+func NeedYourCall(entries []string) string
+    NeedYourCall counts entries as findings and conflicts of the base merge,
+    with the verb: "2 findings need your call", "1 conflict needs your call",
+    "1 finding and 1 conflict need your call". An entry magnum cannot read
+    counts as a finding.
+
+func NeedsYouCalls(entries []string, answered map[string]bool, report, prURL, ref string) ([]attention.FixCall, string)
+    NeedsYouCalls are the calls of the entries magnum can read so, with the
+    files beside report and the threads answered names by comment id (nil for
+    none), and the older words for the rest ("2 more findings need your call
+    (2101 P1 app/models/offer.rb:42, 1 entry magnum could not read)"; "" when
+    none is left).
+
+func NeedsYouCallsOf(entries []string, answered map[string]bool, report, prURL, ref string) (calls []attention.FixCall, left []string)
+    NeedsYouCallsOf is NeedsYouCalls with the entries magnum cannot read as
+    calls themselves (left), not yet in words.
+
+func NeedsYouNames(entries []string) []string
+    NeedsYouNames names the entries by what magnum can read of them (their id,
+    priority and place), and counts the others ("1 entry magnum could not
+    read").
+
+func NeedsYouText(entries []string, answered map[string]bool, report, prURL, ref string, named bool) string
+    NeedsYouText says, after "fix: ", what the findings a fixer left the
+    author (entries, its report's "## Needs you", with the threads it found
+    answered) ask of them: a call per finding magnum can read so, the rest in
+    the older words, and the report last ("details: <report>"), joined by ";
+    " (attention.FixCallsText); prURL is the PR's page and ref how `magnum fix`
+    names it. When magnum can read no call, the older words alone: each finding
+    named (NeedsYourCall) when named, else counted ("2 findings need your call:
+    <report>", the settle's; a conflict counts as one).
+
+func NeedsYourCall(entries []string, report string) string
+    NeedsYourCall says which findings the fixer left to the author and where
+    its report is: "2 findings need your call (2101 P1 app/a.rb:42, 2102 P2
+    app/b.rb:7): <report>". Each entry is named by its comment id, priority
+    and place alone, a conflict of the base merge by its paths ("1 finding and
+    1 conflict need your call (conflict in app/a.rb, 2101 P1 app/b.rb:3)");
+    an entry magnum cannot read so is only counted ("1 entry magnum could not
+    read").
 
 func OpenMergeIsYours(g *store.ReviewGate) bool
     OpenMergeIsYours reports whether GitHub's review gate g leaves the merge of
@@ -20301,6 +20419,12 @@ func RefusedHeadBranch(repo store.Repo, pr store.PR, base string) string
     (internal/cli/push.go). A PR from main into production is not the bot's to
     push to.
 
+func ReviewDescribes(dir string) bool
+    ReviewDescribes reports whether the review file in dir (the judge's
+    agents.PostReviewFile, the file the fixer is handed) has a `Description:
+    ✗` line in its body, which is the next cycle's work; false when it is
+    missing or cannot be read.
+
 func ReviewKey(run string) string
     ReviewKey is the key of magnum's review of run.
 
@@ -20337,6 +20461,10 @@ func ShownCheckName(name string) bool
 func ThreadKey(root, latest int64) string
     ThreadKey is the key of another reviewer's thread: its first comment and its
     latest.
+
+func TransientRead(err error) bool
+    TransientRead is transientRead, for the factory's settle, which confirms a
+    push one read a tick rather than with ConfirmPush's waits.
 
 func WaitClock(t, now time.Time) string
     WaitClock is t as a screen shows it relative to now: "14:09" today or
@@ -20813,6 +20941,11 @@ func CarriedLeft(carried []FixCarry, entries []string, took LaterWork, heldOpen 
     entry was never handed again, and goes on: a call in magnum's own thread,
     and another reviewer's item the file lists answered, waiting, or not at all.
     A group left with no entry goes.
+
+func CarryOn(carried []FixCarry, report string, needs []string, answered map[string]bool) []FixCarry
+    CarryOn is carried with the calls of the cycle at report (needs, and the
+    threads among them answered asks only to resolve) after it, as the next
+    cycle takes them on; carried itself when that cycle left none.
 
 func (c FixCarry) AnsweredSet() map[string]bool
     AnsweredSet is Answered as a set (nil for none).
@@ -21443,6 +21576,13 @@ type OptionalCall struct {
     the thread after it is a decision on it, as on any call the fixer left
     (fixerCalls), which `magnum fix --decide` posts.
 
+type OwnComment struct {
+	Path string `json:"path"`
+	Line int    `json:"line"`
+	Body string `json:"body"`
+}
+    OwnComment is a comment of the review file: a finding of magnum's review.
+
 type P3Calls struct{ Fresh, Kept int }
     P3Calls counts the operator's open optional calls against a review's P3s
     (ReviewWork): fresh are those in threads of the review's own new P3s,
@@ -21577,7 +21717,7 @@ type Settle struct {
 	// QuietHours is [daemon] quiet_hours ("" = none).
 	QuietHours string
 }
-    Settle are the [pipeline] keys of autofix = "open".
+    Settle are the pipeline keys of autofix = "open".
 
 type Spell struct {
 	Start time.Time `json:"start,omitzero"`
@@ -21605,6 +21745,37 @@ type ThreadNow struct {
 }
     ThreadNow is one of magnum's threads as it is now: whether it is resolved,
     and the class its answer carries ("" for none; the engine's answerOf).
+
+type ThreadOwners struct {
+	Comments []OwnComment
+	// Has unexported fields.
+}
+    ThreadOwners says whose the threads of the review a fix report answers are,
+    from the files beside the report: magnum's threads by their first comments
+    (the threads file) with where each one is (path:line), whether that file
+    was read (then a thread neither in it nor of the review's own comments is
+    another reviewer's), the review's own comments (Comments, the review file),
+    whose threads the threads file predates, and the first comments of the open
+    threads other reviewers started (the external file).
+
+func ReadThreadOwners(dir string) ThreadOwners
+    ReadThreadOwners reads the threads file, the review file and the external
+    file in dir; a file that is missing or cannot be read says nothing.
+
+func (o ThreadOwners) Owner(n NeedsYouEntry) (magnums, known bool)
+    Owner says whether n's finding is in magnum's thread (magnums) and whether
+    the files can tell (known): a thread the external file lists is another
+    reviewer's; a thread the threads file lists, or a comment of the review
+    at n's place whose priority is n's, is magnum's; any other is another
+    reviewer's once the threads file was read, and unknown without it.
+
+func (o ThreadOwners) Place(id int64) (place string, listed bool)
+    Place is where the threads file places magnum's thread whose first comment
+    is id (path:line); listed is false when it does not list it.
+
+func (o ThreadOwners) Theirs(id int64) bool
+    Theirs reports whether the external file lists the thread whose first
+    comment is id: another reviewer's.
 
 ```
 
@@ -35619,6 +35790,11 @@ func (s *Store) RepoByID(ctx context.Context, id int64) (Repo, error)
 
 func (s *Store) RequestByID(ctx context.Context, id int64) (Request, error)
     RequestByID looks up a request by id.
+
+func (s *Store) RequestsSince(ctx context.Context, kind string, since time.Time) ([]Request, error)
+    RequestsSince returns the requests of kind created at or after since,
+    whatever their state, oldest first: the factory finds by it a request of its
+    own whose id a restart cut from its record.
 
 func (s *Store) RequiredChecks(ctx context.Context, fullName string, configured []string) (RequiredChecks, error)
     RequiredChecks returns the checks PRs of repository fullName must pass:

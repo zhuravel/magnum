@@ -1,0 +1,626 @@
+package factory
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/zhuravel/magnum/internal/agents"
+	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/fixwork"
+	"github.com/zhuravel/magnum/internal/github"
+	"github.com/zhuravel/magnum/internal/gitx"
+	"github.com/zhuravel/magnum/internal/pipeline"
+	"github.com/zhuravel/magnum/internal/store"
+)
+
+// fakeMagnumRequests is magnum's requests table as the fix lane writes it
+// (MagnumRequests): each request, its kind and payload, and the kicks. A
+// review request with a FixRef registers its re-review in the fake
+// registry (pending, unless answer says otherwise). cut makes that many
+// next writes land and then fail, as a restart between the insert and the
+// lane's record of the id; err fails every write, writing nothing;
+// onEnqueue runs at each write, before it.
+type fakeMagnumRequests struct {
+	mu        sync.Mutex
+	fixes     *fakeMagnumFixes
+	reqs      []magnumRequest
+	kicks     int
+	cut       int
+	err       error
+	answer    func(kind string) (state, words string)
+	onEnqueue func(kind string)
+}
+
+// magnumRequest is one request the fix lane wrote: its id, kind and
+// payload as JSON.
+type magnumRequest struct {
+	id      int64
+	kind    string
+	payload string
+}
+
+func (m *fakeMagnumRequests) EnqueueRequest(_ context.Context, kind string, payload any) (int64, error) {
+	m.mu.Lock()
+	on := m.onEnqueue
+	m.mu.Unlock()
+	if on != nil {
+		on(kind)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.err != nil {
+		return 0, m.err
+	}
+	b, err := json.Marshal(payload)
+	if err != nil {
+		return 0, err
+	}
+	id := int64(100 + len(m.reqs))
+	m.reqs = append(m.reqs, magnumRequest{id: id, kind: kind, payload: string(b)})
+	if p, ok := payload.(engine.ReviewPayload); ok && kind == engine.ReqReview && p.FixRef != nil {
+		state, words := store.RequestPending, ""
+		if m.answer != nil {
+			state, words = m.answer(kind)
+		}
+		m.fixes.mu.Lock()
+		m.fixes.rereviews[*p.FixRef] = &fakeReReview{request: id, state: state, answer: words}
+		m.fixes.mu.Unlock()
+	}
+	if m.cut > 0 {
+		m.cut--
+		return 0, errors.New("signal: killed (the restart cut the write's answer)")
+	}
+	return id, nil
+}
+
+func (m *fakeMagnumRequests) KickDaemon() (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.kicks++
+	return 4242, nil
+}
+
+// ofKind are the requests of kind the lane wrote.
+func (m *fakeMagnumRequests) ofKind(kind string) []magnumRequest {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []magnumRequest
+	for _, r := range m.reqs {
+		if r.kind == kind {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// attentions are the fix_attention requests the lane wrote, decoded.
+func (m *fakeMagnumRequests) attentions(t *testing.T) []fixwork.AttentionPayload {
+	t.Helper()
+	var out []fixwork.AttentionPayload
+	for _, r := range m.ofKind(fixwork.ReqFixAttention) {
+		var p fixwork.AttentionPayload
+		if err := json.Unmarshal([]byte(r.payload), &p); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// settleRig is a fix harness with what the settle reads and writes: the
+// checkout's HEAD as git answers it (head; the fixer's push headB unless a
+// test moves it), the PR's head on GitHub (gh) and magnum's requests table
+// (reqs), the checkout's folder on disk.
+type settleRig struct {
+	*harness
+	fixes *fakeMagnumFixes
+	gh    *fixGitHub
+	reqs  *fakeMagnumRequests
+	mu    sync.Mutex
+	head  string
+}
+
+func newSettleRig(t *testing.T, edit ...func(d *Deps)) *settleRig {
+	t.Helper()
+	r := &settleRig{gh: &fixGitHub{head: headA}, head: headB}
+	git := gitx.New(&execx.Fake{Rules: []execx.Rule{{Prefix: []string{"git"}, Fn: func(c execx.Cmd) (execx.Result, error) {
+		if !slices.Contains(c.Args, "rev-parse") {
+			return execx.Result{}, fmt.Errorf("the fix lane's settle runs no git %v", c.Args)
+		}
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return execx.Result{Stdout: []byte(r.head + "\n")}, nil
+	}}}})
+	r.harness, r.fixes = fixHarness(t, append([]func(d *Deps){func(d *Deps) {
+		d.GitHub = r.gh
+		d.Git = git
+	}}, edit...)...)
+	r.reqs = &fakeMagnumRequests{fixes: r.fixes}
+	r.deps.MagnumRequests = r.reqs
+	r.e.d.MagnumRequests = r.reqs
+	if err := os.MkdirAll(r.layout.FactoryCheckout("example/shop", 7), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r.magnumThreads(headA, 2101)
+	return r
+}
+
+// magnumThreads writes magnum's threads file of its review at head: one
+// thread of its own per comment id, at app/models/offer.rb:42 and on.
+func (r *settleRig) magnumThreads(head string, ids ...int64) {
+	r.t.Helper()
+	var threads []agents.ReviewThread
+	for i, id := range ids {
+		threads = append(threads, agents.ReviewThread{CommentID: id, Location: fmt.Sprintf("app/models/offer.rb:%d", 42+i)})
+	}
+	b, err := json.Marshal(threads)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	dir := r.layout.ReviewDir("example", "shop", 7, head)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		r.t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, pipeline.ThreadsFile), b, 0o600); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// restart is the harness's restart, the writer kept.
+func (r *settleRig) restart() {
+	r.t.Helper()
+	r.harness.restart()
+	r.e.d.MagnumRequests = r.reqs
+}
+
+// setPRHead makes GitHub show head as the PR's head, err fail its reads.
+func (r *settleRig) setPRHead(head string, err error) {
+	r.gh.mu.Lock()
+	defer r.gh.mu.Unlock()
+	r.gh.head, r.gh.headErr = head, err
+}
+
+// report writes the report of the fixer's run: the commits it lists as
+// pushed ("" for nothing), its replied line and its Needs you entries.
+func (r *settleRig) report(run string, pushed []string, needs ...string) string {
+	r.t.Helper()
+	path := r.reportOf(run)
+	p := "nothing"
+	if len(pushed) > 0 {
+		var lines []string
+		for _, c := range pushed {
+			lines = append(lines, c+" Fix the finding")
+		}
+		p = strings.Join(lines, "\n")
+	}
+	n := "none"
+	if len(needs) > 0 {
+		n = "- " + strings.Join(needs, "\n- ")
+	}
+	text := agents.ReportMarker(run) + "\n## Pushed\n" + p + "\n## Replied\n2 threads (2 fixed, 0 already fixed, 0 not a bug, 0 won't fix)\n" +
+		"## Needs you\n" + n + "\n"
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		r.t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		r.t.Fatal(err)
+	}
+	return path
+}
+
+// reportOf is the report path of the fixer's run (the fake runtime's).
+func (r *settleRig) reportOf(run string) string {
+	return r.rt.fixer.reportDir + "/reviews/factory-fix/fix/" + run + "/fix-report.md"
+}
+
+// pushedTurn starts the fixer's turn on shopPR, writes its report of a push
+// of headB, ends its run and moves GitHub's head to headB; it returns the
+// work and the run.
+func (r *settleRig) pushedTurn(needs ...string) (registry.PRWork, string) {
+	r.t.Helper()
+	w, run := r.fixerAtWork(r.fixes, shopPR)
+	r.report(run, []string{headB[:7]}, needs...)
+	r.setPRHead(headB, nil)
+	r.rt.endFixer(run, store.RunEnded, "", false)
+	return w, run
+}
+
+// loop is PR work id's loop record.
+func (r *settleRig) loop(id int64) fixLoop {
+	r.t.Helper()
+	l, ok, err := r.e.readLoop(r.work(id))
+	if err != nil || !ok {
+		r.t.Fatalf("PR work %d has no loop record: %v, %v", id, ok, err)
+	}
+	return l
+}
+
+// The settle of a turn T4a.1's build left held, waiting for its settle
+// (turn.json in state settle_pending, the work held with no lease): the
+// new build settles it from its record once, after a restart too, under
+// the lease and a fresh read of the owner row: the push confirmed, one
+// fix.pushed, one forced re-review asked of magnum with its FixRef, the
+// loop in reviewing; a second restart and more ticks settle nothing again.
+func TestAFixersTurnSettlesOnceAcrossARestart(t *testing.T) {
+	r := newSettleRig(t)
+	r.fixes.handOver(shopPR)
+	w := r.queueFix(shopPR, headA)
+	run := "r-fix-legacy"
+	report := r.report(run, []string{headB[:7]})
+	if err := r.reg.UpdatePRWork(r.ctx, w.ID, []string{registry.PRWorkQueued}, registry.PRWorkHeld, func(u *registry.PRWorkUpdate) { u.Worked() }); err != nil {
+		t.Fatal(err)
+	}
+	legacy := map[string]any{"work": w.ID, "cycle": 1, "run": run, "report": report, "checkout": "fix-example/shop#7",
+		"checkout_path": r.layout.FactoryCheckout("example/shop", 7), "head_before": headA, "identity": "fixer-app", "timeout": int64(time.Hour),
+		"started": t0.Add(-time.Hour), "ended": t0.Add(-time.Minute), "state": "settle_pending", "head_after": headB, "pr_head": headB, "pushed": headB}
+	b, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(r.e.turnPath(w)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(r.e.turnPath(w), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.setPRHead(headB, nil)
+	r.restart()
+	r.fixTick()
+	r.restart()
+	r.fixTick()
+	r.clock.Add(r.e.fixAnswerWait())
+	r.fixTick()
+	r.restart()
+	r.fixTick()
+	if evs := r.eventsWith("fix.pushed", "the head is bbbbbbb"); len(evs) != 1 {
+		t.Fatalf("fix.pushed %+v, want the legacy turn's push settled once", r.events(0, "fix.pushed"))
+	}
+	reqs := r.reqs.ofKind(engine.ReqReview)
+	want := fixwork.FixRef{Work: w.ID, Cycle: 1, Head: headB}
+	if len(reqs) != 1 || !strings.Contains(reqs[0].payload, `"fix_ref":{"work":`+fmt.Sprint(w.ID)+`,"cycle":1,"head":"`+headB+`"}`) {
+		t.Fatalf("review requests %+v, want one naming %+v", reqs, want)
+	}
+	if got := r.work(w.ID); got.Phase != registry.PRWorkReviewing || got.Head != headB || got.LeaseHolder != "" {
+		t.Fatalf("the settled loop is %s at %s, lease %q; want reviewing at the push, no lease", got.Phase, got.Head, got.LeaseHolder)
+	}
+	if len(r.rt.fixerStarts()) != 0 {
+		t.Fatalf("%d fixers started over a turn that only waited for its settle", len(r.rt.fixerStarts()))
+	}
+}
+
+// A push GitHub does not confirm settles late (the engine's late settle):
+// GitHub not answering keeps the loop in fixing, said once
+// (fix.push_confirming), for fixConfirmCap; then the fix fails as
+// unconfirmed, the loop held for you with the attention raised. A tick
+// that then finds exactly the pushed head as the PR's head settles it as
+// pushed, once (fix.push_confirmed_late): the attention lifted, the forced
+// re-review asked, the loop in reviewing.
+func TestAPushTheFactoryCannotConfirmSettlesLate(t *testing.T) {
+	r := newSettleRig(t)
+	w, _ := r.pushedTurn()
+	blip := &github.APIError{Status: 502, Message: "Bad Gateway"}
+	r.setPRHead("", blip)
+	r.fixTick()
+	if got := r.work(w.ID); got.Phase != registry.PRWorkFixing || !got.Leased(r.clock.Now()) {
+		t.Fatalf("while GitHub does not answer the loop is %s, lease %q; want fixing under the lease", got.Phase, got.LeaseHolder)
+	}
+	if evs := r.eventsWith("fix.push_confirming", "GitHub does not answer"); len(evs) != 1 {
+		t.Fatalf("fix.push_confirming %+v, want it said once", r.events(0, "fix.push_confirming"))
+	}
+	for range 4 {
+		r.clock.Add(8 * time.Minute)
+		r.fixTick()
+	}
+	if got := r.work(w.ID); got.Phase != registry.PRWorkHeld {
+		t.Fatalf("past the confirmation's cap the loop is %s, want held for you", got.Phase)
+	}
+	if evs := r.eventsWith("fix.failed", "push not confirmed on GitHub"); len(evs) != 1 {
+		t.Fatalf("fix.failed %+v, want the unconfirmed push named", r.events(0, "fix.failed"))
+	}
+	if a := r.reqs.attentions(t); len(a) != 1 || !a[0].Raise || a[0].Cause != causeFailed {
+		t.Fatalf("attention requests %+v, want the failure raised", a)
+	}
+	if n := len(r.reqs.ofKind(engine.ReqReview)); n != 0 {
+		t.Fatalf("%d re-reviews asked of an unconfirmed push", n)
+	}
+	r.setPRHead(headA, nil) // GitHub answers again, still at the head the turn began at: the push may come yet
+	r.clock.Add(time.Hour)
+	r.fixTick()
+	r.setPRHead(headB, nil)
+	r.restart()
+	r.fixTick()
+	r.clock.Add(r.e.fixAnswerWait())
+	r.fixTick()
+	r.fixTick()
+	if evs := r.eventsWith("fix.push_confirmed_late", "after the fix failed for want of it"); len(evs) != 1 {
+		t.Fatalf("fix.push_confirmed_late %+v, want one", r.events(0, "fix.push_confirmed_late"))
+	}
+	if a := r.reqs.attentions(t); len(a) != 2 || a[1].Raise || a[1].Why != a[0].Why {
+		t.Fatalf("attention requests %+v, want the failure's lifted with its words", a)
+	}
+	if n := len(r.reqs.ofKind(engine.ReqReview)); n != 1 {
+		t.Fatalf("%d re-reviews asked after the late settle, want one", n)
+	}
+	if got := r.work(w.ID); got.Phase != registry.PRWorkReviewing || got.Head != headB {
+		t.Fatalf("after the late settle the loop is %s at %s, want reviewing at the push", got.Phase, got.Head)
+	}
+}
+
+// The forced re-review the settle asks of magnum names the fixer's push by
+// its FixRef (the work, the cycle and the pushed head): a review request
+// for the PR with that FixRef, magnum's daemon woken, the loop's record
+// keeping the request, and the loop in reviewing once magnum answered it.
+func TestTheReReviewOfTheFixersPushNamesItsFixRef(t *testing.T) {
+	r := newSettleRig(t)
+	w, _ := r.pushedTurn()
+	r.fixTick()
+	reqs := r.reqs.ofKind(engine.ReqReview)
+	if len(reqs) != 1 {
+		t.Fatalf("review requests %+v, want one", r.reqs.reqs)
+	}
+	var p engine.ReviewPayload
+	if err := json.Unmarshal([]byte(reqs[0].payload), &p); err != nil {
+		t.Fatal(err)
+	}
+	want := fixwork.FixRef{Work: w.ID, Cycle: 1, Head: headB}
+	if p.Repo != "example/shop" || p.Number != 7 || p.FixRef == nil || *p.FixRef != want {
+		t.Fatalf("the re-review request %+v, want example/shop#7 with FixRef %+v", p, want)
+	}
+	if r.reqs.kicks == 0 {
+		t.Fatal("magnum's daemon was not woken for the request")
+	}
+	l := r.loop(w.ID)
+	if l.ReReview == nil || l.ReReview.Ref != want || l.ReReview.Request != reqs[0].id {
+		t.Fatalf("the loop's record of its re-review %+v, want request %d of %+v", l.ReReview, reqs[0].id, want)
+	}
+	r.fixes.mu.Lock()
+	r.fixes.rereviews[want].state = store.RequestDone
+	r.fixes.mu.Unlock()
+	r.fixTick()
+	if got := r.work(w.ID); got.Phase != registry.PRWorkReviewing || got.Head != headB || got.LeaseHolder != "" {
+		t.Fatalf("after magnum took the request the loop is %s at %s, lease %q", got.Phase, got.Head, got.LeaseHolder)
+	}
+}
+
+// magnum holds its rounds on a PR the factory fixes only while the factory's
+// work is in phase fixing under a lease that runs (engine's holds(), which
+// does not change), so the loop stays in fixing, its lease renewed, at
+// every step from the fixer's push to the request of its re-review: each
+// read of GitHub's head that confirms the push, each read of magnum's
+// requests, and the write of the request itself see the phase magnum's
+// holds() reads as fixing (the reviewer's P1 on T4a.2: a path that set
+// pushing or local_review before the request would let the poll start a
+// plain round on the push, with no FixRef and the own-PR interval).
+func TestMagnumStartsNoPlainRoundOnTheFixersPushBeforeItsReReview(t *testing.T) {
+	r := newSettleRig(t)
+	w, _ := r.pushedTurn()
+	type seen struct {
+		step  string
+		holds bool
+	}
+	var mu sync.Mutex
+	var steps []seen
+	enqueued := false
+	look := func(step string) {
+		cur, err := r.reg.PRWorkByID(context.Background(), w.ID)
+		holds := err == nil && cur.Phase == registry.PRWorkFixing && cur.Leased(r.clock.Now())
+		mu.Lock()
+		defer mu.Unlock()
+		if !enqueued {
+			steps = append(steps, seen{step, holds})
+		}
+	}
+	r.gh.mu.Lock()
+	r.gh.onView = func() { look("GitHub's head") }
+	r.gh.mu.Unlock()
+	r.fixes.mu.Lock()
+	r.fixes.onReReview = func() { look("magnum's requests") }
+	r.fixes.mu.Unlock()
+	r.reqs.mu.Lock()
+	r.reqs.onEnqueue = func(kind string) {
+		look("the request " + kind)
+		if kind == engine.ReqReview {
+			mu.Lock()
+			enqueued = true
+			mu.Unlock()
+		}
+	}
+	r.reqs.mu.Unlock()
+	blip := &github.APIError{Status: 503, Message: "Service Unavailable"}
+	r.setPRHead("", blip) // a confirmation over several ticks: every one of them holds
+	r.fixTick()
+	r.clock.Add(time.Minute)
+	r.setPRHead(headB, nil)
+	r.fixTick()
+	mu.Lock()
+	defer mu.Unlock()
+	if !enqueued {
+		t.Fatalf("no re-review requested; steps %+v", steps)
+	}
+	if !slices.ContainsFunc(steps, func(s seen) bool { return s.step == "the request "+engine.ReqReview }) ||
+		!slices.ContainsFunc(steps, func(s seen) bool { return s.step == "GitHub's head" }) {
+		t.Fatalf("steps %+v, want the confirmation's reads and the request among them", steps)
+	}
+	for _, s := range steps {
+		if !s.holds {
+			t.Fatalf("at %q magnum's holds() read no fixing under a lease (steps %+v): a plain round could start on the push", s.step, steps)
+		}
+	}
+}
+
+// The re-review's request is an effect keyed by its FixRef (the work, the
+// cycle and the pushed head): a restart that cut the write's answer, after
+// magnum's table took the request and before the loop's record had its
+// id, finds the request in magnum's table and asks no second one.
+func TestTheReReviewRequestIsSentOnceAcrossAFactoryRestart(t *testing.T) {
+	r := newSettleRig(t)
+	w, _ := r.pushedTurn()
+	r.reqs.mu.Lock()
+	r.reqs.cut = 1
+	r.reqs.mu.Unlock()
+	r.fixTick()
+	r.restart()
+	r.fixTick()
+	r.clock.Add(r.e.fixAnswerWait())
+	r.fixTick()
+	reqs := r.reqs.ofKind(engine.ReqReview)
+	if len(reqs) != 1 {
+		t.Fatalf("%d review requests across the restart, want one", len(reqs))
+	}
+	if l := r.loop(w.ID); l.ReReview == nil || l.ReReview.Request != reqs[0].id {
+		t.Fatalf("the loop's record of its re-review %+v, want the request %d found in magnum's table", l.ReReview, reqs[0].id)
+	}
+	if got := r.work(w.ID).Phase; got != registry.PRWorkReviewing {
+		t.Fatalf("the loop is %s, want reviewing", got)
+	}
+}
+
+// Every end of a loop that needs you raises the PR's attention on magnum's
+// row by request (fixwork.ReqFixAttention: Raise, the end's words as its
+// why, and its cause), with the factory's own alert (the reviewer's P2-4 on
+// T4a.2): the fixer's calls (needs_you), the cap (capped, its words before
+// the calls), a failed run (failed) and a re-review that did not post
+// (failed).
+func TestEveryEndThatNeedsYouRaisesThePRsAttentionByRequest(t *testing.T) {
+	call := "2101 P1 app/models/offer.rb:42: not fixed. The author's call: a schema change"
+	for _, tc := range []struct {
+		name, cause, words string
+		end                func(r *settleRig) registry.PRWork
+	}{
+		{"calls", causeNeedsYou, "fix: ", func(r *settleRig) registry.PRWork {
+			w, run := r.fixerAtWork(r.fixes, shopPR)
+			r.report(run, nil, call)
+			r.rt.endFixer(run, store.RunEnded, "", false)
+			r.fixTick()
+			return w
+		}},
+		{"the cap", causeCapped, "1 fix cycle, 1 finding left: ", func(r *settleRig) registry.PRWork {
+			w, _ := r.pushedTurn(call)
+			if err := r.reg.UpdatePRWork(r.ctx, w.ID, nil, "", func(u *registry.PRWorkUpdate) { u.Set("cap", 1) }); err != nil {
+				r.t.Fatal(err)
+			}
+			r.reReviewPosts(w, headB, [4]int{0, 0, 1, 0})
+			return w
+		}},
+		{"a failed run", causeFailed, "the fixer's turn failed: its run is failed", func(r *settleRig) registry.PRWork {
+			w, run := r.fixerAtWork(r.fixes, shopPR)
+			r.rt.endFixer(run, store.RunFailed, "the prompt was rejected", false)
+			r.fixTick()
+			return w
+		}},
+		{"a re-review that did not post", causeFailed, "the re-review did not post (error)", func(r *settleRig) registry.PRWork {
+			w, _ := r.pushedTurn()
+			r.fixTick()
+			r.fixes.endReReview(fixwork.FixRef{Work: w.ID, Cycle: 1, Head: headB}, "error", "")
+			r.clock.Add(r.e.fixAnswerWait())
+			r.fixTick()
+			r.fixTick()
+			return w
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newSettleRig(t)
+			w := tc.end(r)
+			if got := r.work(w.ID).Phase; got != registry.PRWorkHeld {
+				t.Fatalf("the loop is %s, want held for you", got)
+			}
+			a := r.reqs.attentions(t)
+			if len(a) != 1 || !a[0].Raise || a[0].Cause != tc.cause || a[0].Repo != "example/shop" || a[0].Number != 7 ||
+				!strings.Contains(a[0].Why, tc.words) {
+				t.Fatalf("attention requests %+v, want one raise of cause %s whose why holds %q", a, tc.cause, tc.words)
+			}
+			if tc.cause != causeFailed && !strings.Contains(a[0].Why, "#discussion_r2101") {
+				t.Fatalf("the why %q, want the call named by its thread's link", a[0].Why)
+			}
+			if tc.cause == causeCapped && !strings.HasPrefix(a[0].Why, tc.words) {
+				t.Fatalf("the why %q, want the cap's words first", a[0].Why)
+			}
+			if evs := r.eventsWith("alert", "example/shop#7 needs you"); len(evs) != 1 {
+				t.Fatalf("alerts %+v, want one", r.events(0, "alert"))
+			}
+			if l := r.loop(w.ID); l.Attention == nil || l.Attention.Why != a[0].Why || l.Attention.Request == 0 {
+				t.Fatalf("the loop's record of its attention %+v", l.Attention)
+			}
+		})
+	}
+}
+
+// reReviewPosts makes magnum's re-review of head on PR work w post, with
+// counts its findings by priority, and runs the ticks that read it.
+func (r *settleRig) reReviewPosts(w registry.PRWork, head string, counts [4]int) {
+	r.t.Helper()
+	r.fixTick() // the settle asks the re-review
+	r.fixes.mu.Lock()
+	fp := r.fixes.prs[shopPR]
+	fp.Head, fp.HasReview = head, true
+	event := "REQUEST_CHANGES"
+	if counts == [4]int{} {
+		event = "APPROVE"
+	}
+	fp.Review = store.ReviewSummary{RunID: "r-rereview", SHA: head, URL: fp.URL + "#pullrequestreview-2", Counts: counts, Event: event, At: r.clock.Now()}
+	r.fixes.prs[shopPR] = fp
+	r.fixes.mu.Unlock()
+	cur := r.work(w.ID)
+	r.fixes.endReReview(fixwork.FixRef{Work: w.ID, Cycle: cur.Cycle, Head: head}, "posted", "")
+	r.clock.Add(r.e.fixAnswerWait())
+	r.fixTick()
+	r.fixTick()
+}
+
+// `magnum fix --done` lifts the attention the loop's end raised for its
+// calls, by request with the same why (Raise false), and the loop held for
+// you goes idle; it takes only the attention you saw, and never a cap's or
+// a failure's, as magnum's own --done.
+func TestFixDoneLiftsTheAttentionTheLoopRaised(t *testing.T) {
+	r := newSettleRig(t)
+	w, run := r.fixerAtWork(r.fixes, shopPR)
+	r.report(run, nil, "2101 P1 app/models/offer.rb:42: not fixed. contested")
+	r.rt.endFixer(run, store.RunEnded, "", false)
+	r.fixTick()
+	raised := r.reqs.attentions(t)
+	if len(raised) != 1 {
+		t.Fatalf("attention requests %+v, want the calls raised", raised)
+	}
+	if q := r.ask(ReqFixDone, FixDonePayload{PRRef: shopPR, Seen: "fix: something else"}); q.State != registry.RequestFailed ||
+		!strings.Contains(q.Result, "something else since you looked") {
+		t.Fatalf("a done over an attention you did not see: %s %q", q.State, q.Result)
+	}
+	q := r.ask(ReqFixDone, FixDonePayload{PRRef: shopPR, Seen: attentionWords(raised[0].Why)})
+	if q.State != registry.RequestDone {
+		t.Fatalf("fix --done: %s %q", q.State, q.Result)
+	}
+	a := r.reqs.attentions(t)
+	if len(a) != 2 || a[1].Raise || a[1].Why != raised[0].Why || a[1].Cause != causeNeedsYou {
+		t.Fatalf("attention requests %+v, want the raise lifted with its words", a)
+	}
+	if got := r.work(w.ID).Phase; got != registry.PRWorkIdle {
+		t.Fatalf("after fix --done the loop is %s, want idle", got)
+	}
+	if evs := r.eventsWith("fix.acknowledged", "you did what the fixer left"); len(evs) != 1 {
+		t.Fatalf("fix.acknowledged %+v", r.events(0, "fix.acknowledged"))
+	}
+
+	r = newSettleRig(t)
+	w, run = r.fixerAtWork(r.fixes, shopPR)
+	r.rt.endFixer(run, store.RunFailed, "the prompt was rejected", false)
+	r.fixTick()
+	failed := r.reqs.attentions(t)
+	if q := r.ask(ReqFixDone, FixDonePayload{PRRef: shopPR, Seen: attentionWords(failed[0].Why)}); q.State != registry.RequestFailed ||
+		!strings.Contains(q.Result, "something else than calls you can mark done") {
+		t.Fatalf("a done over a failure: %s %q", q.State, q.Result)
+	}
+	if got := r.work(w.ID).Phase; got != registry.PRWorkHeld {
+		t.Fatalf("after a refused done the loop is %s, want held", got)
+	}
+}

@@ -30,20 +30,9 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/agents"
-	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/github"
 )
-
-// carryOn is carried with the calls of the cycle at report (needs, and the
-// threads among them answered asks only to resolve) after it, as the next
-// cycle takes them on; carried itself when that cycle left none.
-func carryOn(carried []FixCarry, report string, needs []string, answered map[string]bool) []FixCarry {
-	if len(needs) == 0 {
-		return carried
-	}
-	return append(slices.Clone(carried), FixCarry{Report: report, NeedsYou: slices.Clone(needs), Answered: answeredOf(needs, answered)})
-}
 
 // carriedLeft is carried without what the cycle whose report is report,
 // and whose fixer left entries, asks again or was handed again (took), by
@@ -60,7 +49,7 @@ func carriedLeft(carried []FixCarry, report string, entries []string, took later
 		heldOpen = x.heldOpen
 	}
 	return fixwork.CarriedLeft(carried, entries, took, heldOpen, func(report string) func(needsYouEntry) (bool, bool) {
-		return readThreadOwners(filepath.Dir(report)).owner
+		return readThreadOwners(filepath.Dir(report)).Owner
 	})
 }
 
@@ -130,69 +119,6 @@ func (e *Engine) carriedCallTimes(ctx context.Context, job *fixJob) map[int64]ti
 		}
 	}
 	return out
-}
-
-// loopCalls are the calls of a loop's end: those carried from its earlier
-// cycles (carried, oldest first), then the last cycle's entries at report
-// with the threads answered names, each by needsYouCallsOf, with the
-// entries magnum cannot read as calls (left). A call is named once, by its
-// comment id: a later cycle's entry for it wins.
-func loopCalls(carried []FixCarry, entries []string, answered map[string]bool, report, prURL, ref string) ([]attention.FixCall, []string) {
-	if len(carried) == 0 {
-		return needsYouCallsOf(entries, answered, report, prURL, ref)
-	}
-	groups := append(slices.Clone(carried), FixCarry{Report: report, NeedsYou: entries})
-	seen := map[string]bool{}
-	type part struct {
-		calls []attention.FixCall
-		left  []string
-	}
-	parts := make([]part, len(groups))
-	for i := len(groups) - 1; i >= 0; i-- { // the newest first, so that its entry of a call wins
-		g := groups[i]
-		ans := g.AnsweredSet()
-		if i == len(groups)-1 {
-			ans = answered
-		}
-		calls, left := needsYouCallsOf(g.NeedsYou, ans, g.Report, prURL, ref)
-		calls = slices.DeleteFunc(calls, func(c attention.FixCall) bool { return c.Thread != "" && seen[c.Thread] })
-		left = slices.DeleteFunc(left, func(entry string) bool {
-			n, ok := readNeedsYouEntry(entry)
-			return ok && n.ID != "" && seen[n.ID]
-		})
-		for _, c := range calls {
-			seen[c.Thread] = c.Thread != "" || seen[c.Thread]
-		}
-		for _, entry := range left {
-			if n, ok := readNeedsYouEntry(entry); ok && n.ID != "" {
-				seen[n.ID] = true
-			}
-		}
-		parts[i] = part{calls: calls, left: left}
-	}
-	var calls []attention.FixCall
-	var left []string
-	for _, p := range parts {
-		calls, left = append(calls, p.calls...), append(left, p.left...)
-	}
-	return calls, left
-}
-
-// loopNeedsText is needsYouText over a loop's calls (loopCalls): the
-// carried ones and the last cycle's, each once, with the last report as the
-// details.
-func loopNeedsText(carried []FixCarry, entries []string, answered map[string]bool, report, prURL, ref string, named bool) string {
-	if len(carried) == 0 {
-		return needsYouText(entries, answered, report, prURL, ref, named)
-	}
-	calls, left := loopCalls(carried, entries, answered, report, prURL, ref)
-	switch {
-	case len(calls) > 0:
-		return attention.FixCallsText(calls, moreWords(left), report)
-	case named:
-		return needsYourCall(left, report)
-	}
-	return needYourCall(left) + ": " + report
 }
 
 // carriedText is the calls the job's loop carries (FixState.Carried) in a

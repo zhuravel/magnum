@@ -113,6 +113,7 @@ type Runtime interface {
 	Workspaces(ctx context.Context, t registry.Task) ([]string, error)
 	Talk(ctx context.Context, t registry.Task, prompt string) (pane string, err error)
 	StartFixer(ctx context.Context, f runtime.FixerStart) (runtime.FixerTurn, error)
+	ContinueFixer(ctx context.Context, f runtime.FixerContinue) (runtime.FixerTurn, error)
 	FixerRun(ctx context.Context, id string) (runtime.FixerRunState, error)
 	TellFixer(ctx context.Context, id, text string) error
 	ParkFixer(ctx context.Context, work int64) error

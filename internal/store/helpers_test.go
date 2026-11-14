@@ -35,6 +35,35 @@ func TestPendingRequests(t *testing.T) {
 	}
 }
 
+// The factory finds a request of its own whose id a restart cut from its
+// record by its kind and the time it was asked: every state, the kind's
+// alone, from that time on.
+func TestRequestsSinceFindsAKindsRequestsInAnyState(t *testing.T) {
+	st, c := newStore(t)
+	ctx := context.Background()
+	old, err := st.EnqueueRequest(ctx, "review", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Add(time.Minute)
+	since := c.Now()
+	var ids []int64
+	for _, k := range []string{"review", "abort", "review"} {
+		id, err := st.EnqueueRequest(ctx, k, map[string]int{"n": 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	if err := st.CompleteRequest(ctx, ids[0], RequestFailed, "refused"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.RequestsSince(ctx, "review", since)
+	if err != nil || len(got) != 2 || got[0].ID != ids[0] || got[0].State != RequestFailed || got[1].ID != ids[2] {
+		t.Fatalf("RequestsSince = %+v, %v; want the two review requests since, the answered one too (not %d)", got, err, old)
+	}
+}
+
 func TestSlotByPRAndAssignSlot(t *testing.T) {
 	st, _ := newStore(t)
 	ctx := context.Background()

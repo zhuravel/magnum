@@ -1,0 +1,394 @@
+package fixwork
+
+// What the findings a fixer left the author ask of them, in the words a
+// loop's end names them (DECISIONS "The fix loop moves into the factory";
+// moved from the engine's fix_calls.go, fix_carry.go and fix_loop.go with
+// the factory's settle, their first reader there). The fix skill starts
+// each "## Needs you" entry's reason with "fixed in <sha>." for a finding
+// the fixer fixed and pushed but did not answer, or "not fixed." for one it
+// did not fix (skills/magnum-fix/SKILL.md, section 7); the files beside its
+// report say whose thread the finding is in (ReadThreadOwners): the round's
+// threads file lists magnum's threads as the round that posted the review
+// found them, the review file that review's own comments, and the external
+// file the open threads other reviewers started. A fixed finding in
+// magnum's thread asks the author to reply and resolve it; one in another
+// reviewer's thread asks for the reply alone, since that reviewer resolves
+// it; a finding the fixer did not fix asks for the author's decision. A
+// conflict of the base merge the fixer aborted asks the author to merge the
+// base by hand and decide it. Each is a call with the thread's link
+// (attention.FixCall), and the message names the calls one by one with the
+// report last (NeedsYouText). An entry magnum cannot read so keeps the
+// older words. The fixer's reasons are never read: they stay in the report.
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/zhuravel/magnum/internal/agents"
+	"github.com/zhuravel/magnum/internal/attention"
+	"github.com/zhuravel/magnum/internal/pipeline"
+	"github.com/zhuravel/magnum/internal/textx"
+)
+
+// ExternalFile is the file of the other reviewers' open items beside a
+// fixer's report (the engine's fix_external.go writes it), whose threads
+// ReadThreadOwners counts as another reviewer's.
+const ExternalFile = "external-threads.json"
+
+// ThreadOwners says whose the threads of the review a fix report answers
+// are, from the files beside the report: magnum's threads by their first
+// comments (the threads file) with where each one is (path:line), whether
+// that file was read (then a thread neither in it nor of the review's own
+// comments is another reviewer's), the review's own comments (Comments, the
+// review file), whose threads the threads file predates, and the first
+// comments of the open threads other reviewers started (the external
+// file).
+type ThreadOwners struct {
+	magnums  map[int64]bool
+	places   map[int64]string
+	listed   bool
+	Comments []OwnComment
+	others   map[int64]bool
+}
+
+// OwnComment is a comment of the review file: a finding of magnum's review.
+type OwnComment struct {
+	Path string `json:"path"`
+	Line int    `json:"line"`
+	Body string `json:"body"`
+}
+
+// ReadThreadOwners reads the threads file, the review file and the
+// external file in dir; a file that is missing or cannot be read says
+// nothing.
+func ReadThreadOwners(dir string) ThreadOwners {
+	o := ThreadOwners{magnums: map[int64]bool{}, places: map[int64]string{}, others: map[int64]bool{}}
+	if b, err := os.ReadFile(filepath.Join(dir, ExternalFile)); err == nil {
+		var x struct {
+			Threads []struct {
+				CommentID int64 `json:"comment_id"`
+			} `json:"threads"`
+		}
+		if json.Unmarshal(b, &x) == nil {
+			for _, t := range x.Threads {
+				o.others[t.CommentID] = true
+			}
+		}
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, pipeline.ThreadsFile)); err == nil {
+		var threads []agents.ReviewThread
+		if json.Unmarshal(b, &threads) == nil {
+			o.listed = true
+			for _, t := range threads {
+				o.magnums[t.CommentID], o.places[t.CommentID] = true, t.Location
+			}
+		}
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, agents.PostReviewFile)); err == nil {
+		var review struct {
+			Comments []OwnComment `json:"comments"`
+		}
+		if json.Unmarshal(b, &review) == nil {
+			o.Comments = review.Comments
+		}
+	}
+	return o
+}
+
+// Place is where the threads file places magnum's thread whose first
+// comment is id (path:line); listed is false when it does not list it.
+func (o ThreadOwners) Place(id int64) (place string, listed bool) {
+	place, listed = o.places[id]
+	return place, listed
+}
+
+// Theirs reports whether the external file lists the thread whose first
+// comment is id: another reviewer's.
+func (o ThreadOwners) Theirs(id int64) bool { return o.others[id] }
+
+// Owner says whether n's finding is in magnum's thread (magnums) and
+// whether the files can tell (known): a thread the external file lists is
+// another reviewer's; a thread the threads file lists, or a comment of the
+// review at n's place whose priority is n's, is magnum's; any other is
+// another reviewer's once the threads file was read, and unknown without
+// it.
+func (o ThreadOwners) Owner(n NeedsYouEntry) (magnums, known bool) {
+	id, err := strconv.ParseInt(n.ID, 10, 64)
+	if err == nil && o.others[id] {
+		return false, true
+	}
+	if err == nil && o.magnums[id] {
+		return true, true
+	}
+	if i := strings.LastIndexByte(n.Place, ':'); i > 0 {
+		path, line := n.Place[:i], n.Place[i+1:]
+		if slices.ContainsFunc(o.Comments, func(c OwnComment) bool {
+			return c.Path == path && strconv.Itoa(c.Line) == line && (n.Priority == "" || strings.HasPrefix(c.Body, "**["+n.Priority+"]"))
+		}) {
+			return true, true
+		}
+	}
+	return false, o.listed
+}
+
+// entryCall is n's call (ok false when magnum cannot read one: the entry
+// does not say what the fixer did, names the description or another
+// reviewer's review body or comment, which have no thread, or its thread
+// cannot be placed): the thread's link on the PR's page prURL, and `magnum
+// fix ref` to send a declined finding back to the fixer, or, for an
+// author's call (in magnum's thread, or a product choice in another
+// reviewer's), `magnum fix ref --decide` with your choice
+// (attention.AuthorsCall). answered (one of magnum's threads that shows
+// its answer) asks only to resolve it. A conflict of the base merge asks
+// the author to merge the base on the PR's page and decide the conflict
+// (attention.ConflictCall).
+func entryCall(n NeedsYouEntry, o ThreadOwners, prURL, ref string, answered bool) (attention.FixCall, bool) {
+	if n.Place == ConflictPlace && prURL != "" {
+		return attention.ConflictCall(n.Paths, prURL), true
+	}
+	if !n.Asks() || prURL == "" {
+		return attention.FixCall{}, false
+	}
+	magnums, known := o.Owner(n)
+	if !known {
+		return attention.FixCall{}, false
+	}
+	url := prURL + "#discussion_r" + n.ID
+	switch {
+	case magnums && answered:
+		return attention.ResolveCall(n.ID, url), true
+	case n.FixedIn != "":
+		return attention.FixedCall(n.ID, url, n.FixedIn, magnums), true
+	case n.AuthorsCall:
+		return attention.AuthorsCall(n.ID, url, n.Priority, n.Place, ref, magnums), true
+	}
+	return attention.DeclinedCall(n.ID, url, n.Priority, n.Place, ref, magnums), true
+}
+
+// NeedsYouCalls are the calls of the entries magnum can read so, with the
+// files beside report and the threads answered names by comment id (nil
+// for none), and the older words for the rest ("2 more findings need your
+// call (2101 P1 app/models/offer.rb:42, 1 entry magnum could not read)";
+// "" when none is left).
+func NeedsYouCalls(entries []string, answered map[string]bool, report, prURL, ref string) ([]attention.FixCall, string) {
+	calls, left := NeedsYouCallsOf(entries, answered, report, prURL, ref)
+	return calls, moreWords(left)
+}
+
+// NeedsYouCallsOf is NeedsYouCalls with the entries magnum cannot read as
+// calls themselves (left), not yet in words.
+func NeedsYouCallsOf(entries []string, answered map[string]bool, report, prURL, ref string) (calls []attention.FixCall, left []string) {
+	owners := ReadThreadOwners(filepath.Dir(report))
+	for _, entry := range entries {
+		n, ok := ReadNeedsYouEntry(entry)
+		if ok {
+			if c, ok := entryCall(n, owners, prURL, ref, answered[n.ID]); ok {
+				calls = append(calls, c)
+				continue
+			}
+		}
+		left = append(left, entry)
+	}
+	return calls, left
+}
+
+// moreWords are the older words of the entries left beside the calls ("2
+// more findings need your call (…)"; "" for none).
+func moreWords(left []string) string {
+	if len(left) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%d more %s %s your call (%s)", len(left), textx.Plural(len(left), "finding", "findings"),
+		textx.Plural(len(left), "needs", "need"), strings.Join(NeedsYouNames(left), ", "))
+}
+
+// NeedsYouText says, after "fix: ", what the findings a fixer left the
+// author (entries, its report's "## Needs you", with the threads it found
+// answered) ask of them: a call per finding magnum can read so, the rest in
+// the older words, and the report last ("details: <report>"), joined by
+// "; " (attention.FixCallsText); prURL is the PR's page and ref how `magnum
+// fix` names it. When magnum can read no call, the older words alone: each
+// finding named (NeedsYourCall) when named, else counted ("2 findings need
+// your call: <report>", the settle's; a conflict counts as one).
+func NeedsYouText(entries []string, answered map[string]bool, report, prURL, ref string, named bool) string {
+	calls, more := NeedsYouCalls(entries, answered, report, prURL, ref)
+	switch {
+	case len(calls) > 0:
+		return attention.FixCallsText(calls, more, report)
+	case named:
+		return NeedsYourCall(entries, report)
+	}
+	return NeedYourCall(entries) + ": " + report
+}
+
+// NeedsYourCall says which findings the fixer left to the author and where
+// its report is: "2 findings need your call (2101 P1 app/a.rb:42, 2102 P2
+// app/b.rb:7): <report>". Each entry is named by its comment id, priority
+// and place alone, a conflict of the base merge by its paths ("1 finding
+// and 1 conflict need your call (conflict in app/a.rb, 2101 P1
+// app/b.rb:3)"); an entry magnum cannot read so is only counted ("1 entry
+// magnum could not read").
+func NeedsYourCall(entries []string, report string) string {
+	s := NeedYourCall(entries)
+	if names := NeedsYouNames(entries); len(names) > 0 {
+		s += " (" + strings.Join(names, ", ") + ")"
+	}
+	return s + ": " + report
+}
+
+// NeedYourCall counts entries as findings and conflicts of the base merge,
+// with the verb: "2 findings need your call", "1 conflict needs your call",
+// "1 finding and 1 conflict need your call". An entry magnum cannot read
+// counts as a finding.
+func NeedYourCall(entries []string) string {
+	conflicts := 0
+	for _, entry := range entries {
+		if n, ok := ReadNeedsYouEntry(entry); ok && n.Place == ConflictPlace {
+			conflicts++
+		}
+	}
+	findings := len(entries) - conflicts
+	var s string
+	switch {
+	case conflicts == 0:
+		s = textx.Count(findings, "finding", "findings")
+	case findings == 0:
+		s = textx.Count(conflicts, "conflict", "conflicts")
+	default:
+		s = textx.Count(findings, "finding", "findings") + " and " + textx.Count(conflicts, "conflict", "conflicts")
+	}
+	return s + " " + textx.Plural(len(entries), "needs", "need") + " your call"
+}
+
+// NeedsYouNames names the entries by what magnum can read of them (their
+// id, priority and place), and counts the others ("1 entry magnum could not
+// read").
+func NeedsYouNames(entries []string) []string {
+	var names []string
+	other := 0
+	for _, entry := range entries {
+		n, ok := ReadNeedsYouEntry(entry)
+		if !ok {
+			other++
+			continue
+		}
+		names = append(names, n.Name())
+	}
+	if other > 0 {
+		names = append(names, textx.Count(other, "entry", "entries")+" magnum could not read")
+	}
+	return names
+}
+
+// CarryOn is carried with the calls of the cycle at report (needs, and the
+// threads among them answered asks only to resolve) after it, as the next
+// cycle takes them on; carried itself when that cycle left none.
+func CarryOn(carried []FixCarry, report string, needs []string, answered map[string]bool) []FixCarry {
+	if len(needs) == 0 {
+		return carried
+	}
+	return append(slices.Clone(carried), FixCarry{Report: report, NeedsYou: slices.Clone(needs), Answered: AnsweredOf(needs, answered)})
+}
+
+// LoopCalls are the calls of a loop's end: those carried from its earlier
+// cycles (carried, oldest first), then the last cycle's entries at report
+// with the threads answered names, each by NeedsYouCallsOf, with the
+// entries magnum cannot read as calls (left). A call is named once, by its
+// comment id: a later cycle's entry for it wins.
+func LoopCalls(carried []FixCarry, entries []string, answered map[string]bool, report, prURL, ref string) ([]attention.FixCall, []string) {
+	if len(carried) == 0 {
+		return NeedsYouCallsOf(entries, answered, report, prURL, ref)
+	}
+	groups := append(slices.Clone(carried), FixCarry{Report: report, NeedsYou: entries})
+	seen := map[string]bool{}
+	type part struct {
+		calls []attention.FixCall
+		left  []string
+	}
+	parts := make([]part, len(groups))
+	for i := len(groups) - 1; i >= 0; i-- { // the newest first, so that its entry of a call wins
+		g := groups[i]
+		ans := g.AnsweredSet()
+		if i == len(groups)-1 {
+			ans = answered
+		}
+		calls, left := NeedsYouCallsOf(g.NeedsYou, ans, g.Report, prURL, ref)
+		calls = slices.DeleteFunc(calls, func(c attention.FixCall) bool { return c.Thread != "" && seen[c.Thread] })
+		left = slices.DeleteFunc(left, func(entry string) bool {
+			n, ok := ReadNeedsYouEntry(entry)
+			return ok && n.ID != "" && seen[n.ID]
+		})
+		for _, c := range calls {
+			seen[c.Thread] = c.Thread != "" || seen[c.Thread]
+		}
+		for _, entry := range left {
+			if n, ok := ReadNeedsYouEntry(entry); ok && n.ID != "" {
+				seen[n.ID] = true
+			}
+		}
+		parts[i] = part{calls: calls, left: left}
+	}
+	var calls []attention.FixCall
+	var left []string
+	for _, p := range parts {
+		calls, left = append(calls, p.calls...), append(left, p.left...)
+	}
+	return calls, left
+}
+
+// LoopNeedsText is NeedsYouText over a loop's calls (LoopCalls): the
+// carried ones and the last cycle's, each once, with the last report as
+// the details.
+func LoopNeedsText(carried []FixCarry, entries []string, answered map[string]bool, report, prURL, ref string, named bool) string {
+	if len(carried) == 0 {
+		return NeedsYouText(entries, answered, report, prURL, ref, named)
+	}
+	calls, left := LoopCalls(carried, entries, answered, report, prURL, ref)
+	switch {
+	case len(calls) > 0:
+		return attention.FixCallsText(calls, moreWords(left), report)
+	case named:
+		return NeedsYourCall(left, report)
+	}
+	return NeedYourCall(left) + ": " + report
+}
+
+// FixCalls are the calls of the findings the fixer of the loop st left to
+// the author when it pushed (FixState.NeedsYou, kept while the loop waits
+// for the re-review of its push), with those its earlier cycles left and
+// the loop carries (FixState.Carried, each call once: LoopCalls), as the
+// loop's end names them: the files beside each report place their threads,
+// prURL is the PR's page and ref how `magnum fix` names it, and a thread
+// the settle found answered (FixState.Answered) asks only for the
+// resolution, as the settle's toast said: no thread is read again here.
+// None for entries magnum cannot read so.
+func FixCalls(st FixState, prURL, ref string) []attention.FixCall {
+	calls, _ := LoopCalls(st.Carried, st.NeedsYou, st.AnsweredSet(), st.Report, prURL, ref)
+	return calls
+}
+
+// descriptionLineRe finds a review body's `Description: ✗` line: a claim of
+// the PR description the review found untrue with no impact
+// (skills/magnum-review/SKILL.md, section 2; eval's scorer reads the same).
+var descriptionLineRe = regexp.MustCompile(`(?m)^[ \t]*(?:[-*][ \t]+)?Description:[ \t]*[✗✘❌]`)
+
+// ReviewDescribes reports whether the review file in dir (the judge's
+// agents.PostReviewFile, the file the fixer is handed) has a
+// `Description: ✗` line in its body, which is the next cycle's work; false
+// when it is missing or cannot be read.
+func ReviewDescribes(dir string) bool {
+	b, err := os.ReadFile(filepath.Join(dir, agents.PostReviewFile))
+	if err != nil {
+		return false
+	}
+	var review struct {
+		Body string `json:"body"`
+	}
+	return json.Unmarshal(b, &review) == nil && descriptionLineRe.MatchString(review.Body)
+}

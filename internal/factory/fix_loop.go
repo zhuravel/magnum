@@ -1,0 +1,304 @@
+package factory
+
+// A fix loop's own record and its ends (DECISIONS "The factory's fix loop
+// settles and cycles"). pr_work holds where the loop is (its phase, head,
+// cycle and cap, its lease); what the loop carries from cycle to cycle,
+// which 0009 has no column for, is loop.json in the PR work's folder (no
+// migration): when it started and who asked, the fixer's turns on the PR,
+// the last cycle's report and the calls its fixer left you (NeedsYou,
+// Answered) while its push is re-reviewed, the calls earlier cycles left
+// and the loop carries to its end (Carried, fixwork.FixCarry, as the
+// engine's FixState.Carried), the keys of the items its fixer leaves alone
+// (Waits, as FixState.Waits: T4a.3's external file marks them), the
+// optional calls its fixers left you, which hold nothing (Optional), the forced
+// re-review it asked of magnum (ReReview: the effect keyed by its FixRef)
+// and the attention its end raised on magnum's PR row (Attention), which
+// `magnum fix --done` lifts. A loop ends (endFixLoop) quietly, done or moved
+// on (idle), or needing you (held), and every end that needs you raises
+// the PR's attention by request (fixwork.ReqFixAttention: Raise, the end's
+// words as its why, the cap's words before any calls it carries, and the
+// cause needs_you, capped or failed; the reviewer's P2-4 on T4a.2), with
+// the factory's own alert. The fixer is parked and its checkout let go at
+// every end, so a loop that waits for you holds no fix copy and counts
+// toward no fix_max_active.
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/zhuravel/magnum/internal/attention"
+	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/fixwork"
+	"github.com/zhuravel/magnum/internal/fsx"
+)
+
+// fixLoopFile is the loop's record in the PR work's folder.
+const fixLoopFile = "loop.json"
+
+// The causes of an attention a loop's end raises on magnum's PR row
+// (fixwork.AttentionPayload.Cause).
+const (
+	causeNeedsYou = "needs_you"
+	causeCapped   = "capped"
+	causeFailed   = "failed"
+)
+
+// fixLoop is a fix loop's record (loop.json): the file's doc.
+type fixLoop struct {
+	Work      int64                  `json:"work"`
+	StartedAt time.Time              `json:"started_at"`
+	By        string                 `json:"by,omitempty"`
+	Runs      int                    `json:"runs,omitempty"`
+	Report    string                 `json:"report,omitempty"`
+	NeedsYou  []string               `json:"needs_you,omitempty"`
+	Answered  []string               `json:"answered,omitempty"`
+	Carried   []fixwork.FixCarry     `json:"carried,omitempty"`
+	Waits     []string               `json:"waits,omitempty"`
+	Optional  []fixwork.OptionalCall `json:"optional,omitempty"`
+	ReReview  *fixReReview           `json:"rereview,omitempty"`
+	Attention *loopAttention         `json:"attention,omitempty"`
+	Ended     string                 `json:"ended,omitempty"`
+}
+
+// fixReReview is the forced re-review a loop asked of magnum for its
+// fixer's push: its FixRef (the work, the cycle and the pushed head: the
+// effect's key), when the lane began to ask it (Intent, written before the
+// request, so a restart that cut the request's id finds it in magnum's
+// table from then on), the request's id once EnqueueRequest returned and
+// when (Asked), and when magnum answered it (Answered: done, or past the
+// wait the lane gives the answer).
+type fixReReview struct {
+	Ref      fixwork.FixRef `json:"ref"`
+	Intent   time.Time      `json:"intent"`
+	Request  int64          `json:"request,omitempty"`
+	Asked    time.Time      `json:"asked,omitzero"`
+	Answered time.Time      `json:"answered,omitzero"`
+}
+
+// loopAttention is the attention a loop's end asked magnum to raise on the
+// PR (fixwork.ReqFixAttention): its why, its cause, the request and when,
+// and when you lifted it (`magnum fix --done`).
+type loopAttention struct {
+	Why     string    `json:"why"`
+	Cause   string    `json:"cause"`
+	Request int64     `json:"request,omitempty"`
+	At      time.Time `json:"at"`
+	Lifted  time.Time `json:"lifted,omitzero"`
+}
+
+// state is the loop as fixwork's loop row has it, for its calls
+// (fixwork.FixCalls, LoopNeedsText).
+func (l fixLoop) state() fixwork.FixState {
+	return fixwork.FixState{Report: l.Report, NeedsYou: l.NeedsYou, Answered: l.Answered, Carried: l.Carried, Waits: l.Waits,
+		StartedAt: l.StartedAt, By: l.By}
+}
+
+// calls says whether the loop has calls of yours to ask at its end: its
+// last cycle's or carried ones.
+func (l fixLoop) calls() bool { return len(l.NeedsYou) > 0 || len(l.Carried) > 0 }
+
+// loopPath is loop.json of PR work w.
+func (e *Engine) loopPath(w registry.PRWork) string {
+	return filepath.Join(e.d.Layout.FactoryPRWork(w.Repo, w.Number), fixLoopFile)
+}
+
+// readLoop is PR work w's loop record; false when it has none.
+func (e *Engine) readLoop(w registry.PRWork) (fixLoop, bool, error) {
+	b, err := os.ReadFile(e.loopPath(w))
+	if errors.Is(err, fs.ErrNotExist) {
+		return fixLoop{}, false, nil
+	}
+	if err != nil {
+		return fixLoop{}, false, err
+	}
+	var l fixLoop
+	if err := json.Unmarshal(b, &l); err != nil {
+		return fixLoop{}, false, fmt.Errorf("%s: %w", e.loopPath(w), err)
+	}
+	return l, true, nil
+}
+
+// writeLoop writes PR work w's loop record l.
+func (e *Engine) writeLoop(w registry.PRWork, l fixLoop) error {
+	if err := os.MkdirAll(filepath.Dir(e.loopPath(w)), 0o700); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(l, "", "  ")
+	if err != nil {
+		return err
+	}
+	return fsx.WriteFileAtomic(e.loopPath(w), b, 0o600)
+}
+
+// loopOf is PR work w's loop record, a fresh one for a loop with none (a
+// record that cannot be read is logged, and the loop goes on without what
+// it carried).
+func (e *Engine) loopOf(w registry.PRWork) fixLoop {
+	l, ok, err := e.readLoop(w)
+	if err != nil {
+		e.log.Warn("fix lane: read a loop's record", "work", w.ID, "err", err)
+	}
+	if !ok || err != nil {
+		l = fixLoop{Work: w.ID}
+	}
+	return l
+}
+
+// beginLoop writes the record of a loop that starts on PR work w (its
+// cycle 1), keeping of an earlier loop only its count of the fixer's turns
+// on the PR, for the cap's words.
+func (e *Engine) beginLoop(w registry.PRWork, by string) {
+	prev, _, _ := e.readLoop(w)
+	l := fixLoop{Work: w.ID, StartedAt: e.now().UTC(), By: by, Runs: prev.Runs}
+	if err := e.writeLoop(w, l); err != nil {
+		e.log.Warn("fix lane: record a loop's start", "work", w.ID, "err", err)
+	}
+}
+
+// loopEnding is how a loop ends: its event's kind (fix.done, fix.needs_you,
+// fix.capped, fix.failed, fix.ended), the cause of the attention it raises
+// ("" for an end that needs nothing of you: the loop goes idle) and its
+// words.
+type loopEnding struct {
+	kind, cause, msg string
+}
+
+// endFixLoop ends PR work w's loop as end says (the file's doc): its phase
+// idle, or held for an end that needs you, compared against w's (a stop
+// that ended it meanwhile wins), its lease released, its fixer parked and
+// its checkout let go, the end's event, and for an end that needs you the
+// PR's attention raised by request and an alert.
+func (e *Engine) endFixLoop(ctx context.Context, w registry.PRWork, end loopEnding) {
+	to := registry.PRWorkIdle
+	if end.cause != "" {
+		to = registry.PRWorkHeld
+	}
+	if err := e.reg.UpdatePRWork(ctx, w.ID, []string{w.Phase}, to, nil); err != nil {
+		e.log.Warn("fix lane: end a loop", "work", w.ID, "err", err)
+		return
+	}
+	e.releaseLease(ctx, w)
+	if err := e.d.Runtime.ParkFixer(ctx, w.ID); err != nil {
+		e.log.Warn("fix lane: park the fixer of a loop that ended", "work", w.ID, "err", err)
+	}
+	e.releaseFix(ctx, w, "", "its fix loop ended")
+	delete(e.fixRuns, w.ID)
+	delete(e.fixNotes, w.ID)
+	l := e.loopOf(w)
+	l.Ended = cmp.Or(end.cause, strings.TrimPrefix(end.kind, "fix."))
+	phase := registry.PhaseInfo
+	if end.kind == "fix.failed" {
+		phase = registry.PhaseFail
+	}
+	e.event(ctx, w.TaskID, end.kind, phase, workKey(w)+": "+end.msg)
+	if end.cause != "" {
+		l.Attention = e.raiseAttention(ctx, w, end.cause, end.msg)
+		e.alert(ctx, w.TaskID, workKey(w)+" needs you: "+end.msg)
+	}
+	if err := e.writeLoop(w, l); err != nil {
+		e.log.Warn("fix lane: record a loop's end", "work", w.ID, "err", err)
+	}
+}
+
+// raiseAttention asks magnum to raise PR work w's attention (cause, why)
+// on its PR row, silently: the factory alerts you itself. A request that
+// cannot be written is said in the work's events; the attention it would
+// have raised is recorded all the same, for `magnum fix --done`'s words.
+func (e *Engine) raiseAttention(ctx context.Context, w registry.PRWork, cause, why string) *loopAttention {
+	now := e.now().UTC()
+	a := &loopAttention{Why: why, Cause: cause, At: now}
+	id, err := e.askMagnum(ctx, fixwork.ReqFixAttention, fixwork.AttentionPayload{Repo: w.Repo, Number: w.Number, Raise: true,
+		Cause: cause, Why: why, At: now})
+	if err != nil {
+		e.event(ctx, w.TaskID, "fix.attention", registry.PhaseFail, fmt.Sprintf("%s: magnum could not be asked to raise the PR's "+
+			"attention (%s): %v", workKey(w), cause, err))
+		return a
+	}
+	a.Request = id
+	return a
+}
+
+// askMagnum writes a request of kind to magnum's daemon (Deps.MagnumRequests)
+// and wakes it; a daemon that does not run answers it when it starts.
+func (e *Engine) askMagnum(ctx context.Context, kind string, payload any) (int64, error) {
+	if e.d.MagnumRequests == nil {
+		return 0, errors.New("this factory daemon writes magnum no request")
+	}
+	id, err := e.d.MagnumRequests.EnqueueRequest(ctx, kind, payload)
+	if err != nil {
+		return 0, err
+	}
+	if _, err := e.d.MagnumRequests.KickDaemon(); err != nil {
+		e.log.Info("fix lane: wake magnum's daemon for a request", "kind", kind, "request", id, "err", err)
+	}
+	return id, nil
+}
+
+// attentionWords is a loop's attention why as magnum shows it on the PR
+// (its message starts with "fix: ").
+func attentionWords(why string) string {
+	if strings.HasPrefix(why, attention.KindFix+": ") {
+		return why
+	}
+	return attention.KindFix + ": " + why
+}
+
+// doneFix serves `magnum fix --done` on a PR the factory fixes: you did
+// what the fixer's calls asked, so the attention the loop's end raised
+// (needs_you) is lifted by request with the same why (Raise false), and
+// the loop held for you goes idle (fix.acknowledged). As magnum's own
+// --done, it takes the fixer's calls alone, never the cap or a failed run
+// (`magnum fix` starts a new loop on those), only the attention you saw
+// (p.Seen, as magnum shows it), and only on a loop held for you.
+func (e *Engine) doneFix(ctx context.Context, p FixDonePayload) (string, error) {
+	label := prLabel(p.PRRef)
+	w, err := e.reg.PRWorkOf(ctx, p.Repo, p.Number)
+	if errors.Is(err, registry.ErrNotFound) {
+		return "", fmt.Errorf("no fix loop of the factory's left you anything on %s", label)
+	}
+	if err != nil {
+		return "", err
+	}
+	l, ok, err := e.readLoop(w)
+	switch {
+	case err != nil:
+		return "", fmt.Errorf("the fix loop's record of %s cannot be read (%w): nothing changed", label, err)
+	case w.Phase != registry.PRWorkHeld || !ok || l.Attention == nil || !l.Attention.Lifted.IsZero():
+		return "", fmt.Errorf("the factory's fix loop on %s needs nothing of you (%s): `magnum fix --done` answers what a fix loop left you",
+			label, w.Phase)
+	case l.Attention.Cause != causeNeedsYou:
+		return "", fmt.Errorf("the factory's fix loop on %s asks for something else than calls you can mark done (%s): `magnum fix %s` starts "+
+			"a new loop", label, l.Attention.Cause, label)
+	case p.Seen == "":
+		return "", fmt.Errorf("%s needs you for something you did not see: `magnum status %s` says what; nothing changed", label, label)
+	case p.Seen != attentionWords(l.Attention.Why):
+		return "", fmt.Errorf("%s needs you for something else since you looked: `magnum status %s` says what; nothing changed", label, label)
+	}
+	now := e.now().UTC()
+	if _, err := e.askMagnum(ctx, fixwork.ReqFixAttention, fixwork.AttentionPayload{Repo: w.Repo, Number: w.Number, Cause: causeNeedsYou,
+		Why: l.Attention.Why, At: now}); err != nil {
+		return "", fmt.Errorf("magnum could not be asked to lift the attention of %s (%w): nothing changed", label, err)
+	}
+	if err := e.reg.UpdatePRWork(ctx, w.ID, []string{registry.PRWorkHeld}, registry.PRWorkIdle, nil); err != nil {
+		return "", err
+	}
+	l.Attention.Lifted = now
+	if err := e.writeLoop(w, l); err != nil {
+		e.log.Warn("fix lane: record a lifted attention", "work", w.ID, "err", err)
+	}
+	by := "magnum fix --done"
+	if p.Surface != "" {
+		by += " (" + p.Surface + ")"
+	}
+	e.event(ctx, w.TaskID, "fix.acknowledged", registry.PhaseInfo, fmt.Sprintf("%s: you did what the fixer left (%s): magnum lifts the PR's "+
+		"attention", workKey(w), by))
+	return fmt.Sprintf("you did what the fixer left on %s: magnum lifts its attention, with no new round", label), nil
+}

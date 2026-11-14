@@ -163,22 +163,91 @@ func (r *Runtime) StartFixer(ctx context.Context, f FixerStart) (FixerTurn, erro
 		r.endRun(ctx, run.ID, err.Error())
 		return FixerTurn{}, fmt.Errorf("the fixer of %s: %w", f.Key, err)
 	}
-	if serr := r.mgr.Submit(ctx, run, text); serr != nil {
-		cur, err := r.st.RunByID(context.WithoutCancel(ctx), run.ID)
-		switch {
-		case err != nil:
-			return FixerTurn{}, errors.Join(serr, err)
-		case cur.State == store.RunPending: // refused before it was sent
-			r.endRun(ctx, run.ID, serr.Error())
-			return FixerTurn{}, fmt.Errorf("the fixer of %s: its prompt: %w", f.Key, serr)
-		case cur.State == store.RunFailed || cur.State == store.RunAbandoned || ctx.Err() != nil:
-			return FixerTurn{}, fmt.Errorf("the fixer of %s: its prompt: %w", f.Key, serr)
-		}
-		// Submitted, not acknowledged: the text may be in the agent, so the
-		// turn is watched and never sent again.
-		r.log.Warn("a fixer's prompt was not acknowledged as working; its turn is watched", "work", f.Work, "run", run.ID, "err", serr)
+	if err := r.submitFixer(ctx, f.Key, f.Work, run, text); err != nil {
+		return FixerTurn{}, err
 	}
 	return FixerTurn{Run: run.ID, Report: store.Deref(run.ReportPath), Pane: pane}, nil
+}
+
+// submitFixer sends text as the prompt of the fixer's run (its turn on the
+// PR key, work's): a prompt refused before it was sent abandons the run and
+// fails, one that may have arrived (stalled, unacknowledged) is a turn the
+// lane watches, never sent again.
+func (r *Runtime) submitFixer(ctx context.Context, key string, work int64, run store.Run, text string) error {
+	serr := r.mgr.Submit(ctx, run, text)
+	if serr == nil {
+		return nil
+	}
+	cur, err := r.st.RunByID(context.WithoutCancel(ctx), run.ID)
+	switch {
+	case err != nil:
+		return errors.Join(serr, err)
+	case cur.State == store.RunPending: // refused before it was sent
+		r.endRun(ctx, run.ID, serr.Error())
+		return fmt.Errorf("the fixer of %s: its prompt: %w", key, serr)
+	case cur.State == store.RunFailed || cur.State == store.RunAbandoned || ctx.Err() != nil:
+		return fmt.Errorf("the fixer of %s: its prompt: %w", key, serr)
+	}
+	// Submitted, not acknowledged: the text may be in the agent, so the
+	// turn is watched and never sent again.
+	r.log.Warn("a fixer's prompt was not acknowledged as working; its turn is watched", "work", work, "run", run.ID, "err", serr)
+	return nil
+}
+
+// ErrFixerGone is ContinueFixer's answer when the fixer's session is no
+// longer live: its turn cannot go on in it.
+var ErrFixerGone = errors.New("its session is gone")
+
+// FixerContinue is a fixer's turn that goes on in its live session after
+// its run paused on its kind's pause (ContinueFixer): the PR's fix work and
+// its PR (Work, Key), the fixer role, the loop's cycle, the prompt as the
+// new run's (Text: its report and marker are the new run's) and Record, the
+// lane's record of the new run before its prompt goes out.
+type FixerContinue struct {
+	Work   int64
+	Key    string
+	Role   config.Role
+	Cycle  int
+	Text   func(run store.Run) string
+	Record func(ctx context.Context, run store.Run) error
+}
+
+// ContinueFixer goes on with a fixer's turn whose run paused (a usage
+// limit, a logout, an overload: the run was abandoned as paused) once its
+// kind's pause is over, in the same live session, which keeps the
+// conversation (the reviewer's P2-3 on T4a.2): a new run of kind fix in it,
+// recorded by the lane (f.Record) before its prompt (f.Text) goes out.
+// Under the holds of a start (a pause still in force, the drain: a
+// *WaitError); a session that is no longer live is ErrFixerGone.
+func (r *Runtime) ContinueFixer(ctx context.Context, f FixerContinue) (FixerTurn, error) {
+	pr, err := fixRowIn(ctx, r.st, f.Work)
+	if err != nil {
+		return FixerTurn{}, fmt.Errorf("the fixer of %s: %w", f.Key, err)
+	}
+	if _, err := r.mayStart(ctx, f.Role); err != nil {
+		return FixerTurn{}, err
+	}
+	s, err := r.st.LiveSessionByPRRole(ctx, pr.ID, f.Role.Name)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return FixerTurn{}, fmt.Errorf("the fixer of %s: %w", f.Key, ErrFixerGone)
+	case err != nil:
+		return FixerTurn{}, fmt.Errorf("the fixer of %s: %w", f.Key, err)
+	}
+	run, err := r.mgr.NewRun(ctx, pr, agents.Role(f.Role.Name), store.RunFix, max(f.Cycle, 1))
+	if err != nil {
+		return FixerTurn{}, fmt.Errorf("the fixer of %s: %w", f.Key, err)
+	}
+	if f.Record != nil {
+		if err := f.Record(ctx, run); err != nil {
+			r.endRun(ctx, run.ID, "the fix lane could not record the run: "+err.Error())
+			return FixerTurn{}, fmt.Errorf("the fixer of %s: record its run: %w", f.Key, err)
+		}
+	}
+	if err := r.submitFixer(ctx, f.Key, f.Work, run, f.Text(run)); err != nil {
+		return FixerTurn{}, err
+	}
+	return FixerTurn{Run: run.ID, Report: store.Deref(run.ReportPath), Pane: store.Deref(s.HerdrPaneID)}, nil
 }
 
 // FixerRunState is a fixer's run as the agents store keeps it (FixerRun):

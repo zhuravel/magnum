@@ -92,6 +92,14 @@ func (e *Engine) startFix(ctx context.Context, w registry.PRWork) bool {
 		e.alert(ctx, w.TaskID, workKey(w)+": no fixer starts: "+why)
 		return false
 	}
+	// The fixer's kind paused (a usage limit, a logout, an overload): the
+	// start waits it out in line, taking no lease, which would hold
+	// magnum's rounds for the pause's hours (the engine's held paused fix,
+	// heldPause; the reviewer's P2-3 on T4a.2).
+	if p := e.d.Runtime.Paused(run.role.AgentKind()); p != nil {
+		e.fixNote(ctx, w, "kind paused", "the fix waits out its fixer's pause: "+p.Error())
+		return false
+	}
 	now := e.now()
 	if err := e.reg.TakePRWorkLease(ctx, w.ID, e.fixHolder, now.Add(e.fixLeaseFor())); err != nil {
 		e.log.Warn("fix lane: take a queued fix's lease", "work", w.ID, "err", err)
@@ -122,6 +130,9 @@ func (e *Engine) startFix(ctx context.Context, w registry.PRWork) bool {
 	}
 	e.fixRuns[w.ID] = run
 	delete(e.fixNotes, w.ID)
+	if w.Cycle <= 1 { // a loop's first cycle; a next one keeps the loop's record (fix_rereview.go)
+		e.beginLoop(w, "magnum fix")
+	}
 	e.event(ctx, w.TaskID, "fix.claim", registry.PhaseInfo, fmt.Sprintf("%s: the factory fixes magnum's review at %s (cycle %d of %d), as %s: "+
 		"it claims a checkout", workKey(w), textx.ShortSHA(fp.Head), w.Cycle, w.Cap, run.role.Identity))
 	w, err := e.reg.PRWorkByID(ctx, w.ID)
@@ -194,6 +205,12 @@ func (e *Engine) fixStartable(ctx context.Context, w registry.PRWork, ref PRRef)
 // once the work stayed idle for fixIdleEnd (payFixDebts), and a retry of
 // the same cycle gets the checkout it holds (claimFix).
 func (e *Engine) refuseStart(ctx context.Context, w registry.PRWork, why string, retry bool) {
+	if !retry && w.Cycle > 1 { // a loop's next cycle: the loop ends, its calls with it
+		w.Phase = registry.PRWorkFixing
+		e.releaseLease(ctx, w)
+		e.cycleNotStarted(ctx, w, why)
+		return
+	}
 	to := registry.PRWorkIdle
 	if retry {
 		to = registry.PRWorkQueued
@@ -209,10 +226,28 @@ func (e *Engine) refuseStart(ctx context.Context, w registry.PRWork, why string,
 // dropQueued moves PR work w's queued fix back to idle, saying why
 // (fix.refused).
 func (e *Engine) dropQueued(ctx context.Context, w registry.PRWork, why string) {
+	if w.Cycle > 1 { // a loop's next cycle: the loop ends, its calls with it
+		e.cycleNotStarted(ctx, w, why)
+		return
+	}
 	if err := e.reg.UpdatePRWork(ctx, w.ID, []string{registry.PRWorkQueued}, registry.PRWorkIdle, nil); err != nil {
 		e.log.Warn("fix lane: drop a queued fix", "work", w.ID, "err", err)
 	}
 	e.fixRefused(ctx, w, why)
+}
+
+// cycleNotStarted ends PR work w's loop whose next cycle (w.Cycle) cannot
+// start, for why (the PR went back to magnum or closed, your opt-out, no
+// fixer to start): with the calls the loop carries, as needs you, since
+// they stay yours at every end; without, quietly (fix.ended).
+func (e *Engine) cycleNotStarted(ctx context.Context, w registry.PRWork, why string) {
+	l := e.loopOf(w)
+	msg := fmt.Sprintf("the fix loop ends before cycle %d: %s", w.Cycle, why)
+	if l.calls() {
+		e.endFixLoop(ctx, w, loopEnding{kind: "fix.needs_you", cause: causeNeedsYou, msg: withCalls(msg, l, e.prURLOf(ctx, w), workKey(w))})
+		return
+	}
+	e.endFixLoop(ctx, w, loopEnding{kind: "fix.ended", msg: msg})
 }
 
 // releaseLease ends this daemon's lease on PR work w.

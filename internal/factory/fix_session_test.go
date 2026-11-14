@@ -2,93 +2,172 @@ package factory
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/factory/runtime"
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/store"
 )
 
-// The interim rule while the settle is not built (T4a.1): the fixer's pane
-// pushes and replies inside its turn, and when its turn ends the daemon
-// pushes nothing itself and settles nothing: the loop waits in phase held
-// with fix.settle_pending and an alert that says the settle lands with the
-// next build of the fix lane. The lease goes, the checkout stays, and no
-// fixer starts on the held loop.
-func TestAFixersEndedTurnWaitsForTheSettleWithoutAPush(t *testing.T) {
-	gh := &fixGitHub{head: headB}
-	h, fixes := fixHarness(t, func(d *Deps) { d.GitHub = gh })
-	w, run := h.fixerAtWork(fixes, shopPR)
-	h.rt.endFixer(run, store.RunEnded, "", false)
+// A fix asked while its fixer's kind is paused (a usage limit, a logout, an
+// overload) waits the pause out in line (the engine's held paused fix; the
+// reviewer's P2-3 on T4a.2): no lease, which would hold magnum's rounds for
+// the pause's hours, no claim and no fixer, fix.waits naming the pause
+// once; once the pause is over, the fix starts.
+func TestAFixStartWaitsOutItsFixersPause(t *testing.T) {
+	h, fixes := fixHarness(t)
+	fixes.handOver(shopPR)
+	h.rt.setPaused("claude", &runtime.WaitError{Who: "usage", What: "claude limit until 16:00"})
+	w := h.queueFix(shopPR, headA)
+	h.fixTick()
 	h.fixTick()
 	got := h.work(w.ID)
-	if got.Phase != registry.PRWorkHeld || got.LeaseHolder != "" {
-		t.Fatalf("after the fixer's turn: phase %s, lease %q; want held with no lease", got.Phase, got.LeaseHolder)
+	if got.Phase != registry.PRWorkQueued || got.LeaseHolder != "" || len(h.rt.fixerStarts()) != 0 || h.copies.fixClaims() != 0 {
+		t.Fatalf("under the fixer's pause: phase %s, lease %q, %d fixers, %d claims; want queued with nothing taken", got.Phase,
+			got.LeaseHolder, len(h.rt.fixerStarts()), h.copies.fixClaims())
 	}
-	if evs := h.eventsWith("fix.settle_pending", "lands with the next build of the fix lane"); len(evs) != 1 {
-		t.Fatalf("fix.settle_pending events %+v", h.events(0, "fix.settle_pending"))
+	if evs := h.eventsWith("fix.waits", "waits out its fixer's pause"); len(evs) != 1 || !strings.Contains(evs[0].Text, "claude limit until 16:00") {
+		t.Fatalf("fix.waits %+v, want the pause named once", h.events(0, "fix.waits"))
 	}
-	if evs := h.eventsWith("alert", "its settle lands with the next build of the fix lane"); len(evs) != 1 {
-		t.Fatalf("alerts %+v, want the held turn named", h.events(0, "alert"))
-	}
-	if released := h.copies.fix.released; len(released) != 0 {
-		t.Fatalf("the checkout was let go (%v): the settle reads it", released)
-	}
-	for _, kind := range []string{"fix.pushed", "fix.done", "fix.rereview", "fix.replied"} {
-		if evs := h.events(0, kind); len(evs) != 0 {
-			t.Fatalf("%s %+v: the daemon pushed or settled", kind, evs)
-		}
-	}
+	h.rt.setPaused("claude", nil)
 	h.fixTick()
 	if n := len(h.rt.fixerStarts()); n != 1 {
-		t.Fatalf("%d fixers started on a held loop", n)
-	}
-	if q := h.ask(ReqFix, FixPayload{PRRef: shopPR}); q.State != registry.RequestFailed || !strings.Contains(q.Result, "waits for its settle") {
-		t.Fatalf("a fix asked on the held loop: %s %q", q.State, q.Result)
+		t.Fatalf("%d fixers once the pause was over, want one", n)
 	}
 }
 
-// What a held loop that waits for its settle keeps (P3-b of the reviewer's
-// T4a.1 brief), across a restart: turn.json in the PR work's folder names
-// the run, its report, the head before the turn and the pushed head (the
-// PR's head on GitHub after it), with the checkout; the row is held with
-// no lease and its head is the head before; and it counts toward
-// fix_max_active while it keeps its checkout.
-func TestAHeldSettlePendingRowKeepsItsRunAndHeads(t *testing.T) {
-	gh := &fixGitHub{head: headB}
-	h, fixes := fixHarness(t, func(d *Deps) { d.GitHub = gh })
-	h.cfg.Factory.FixMaxActive = 1
+// A fixer's turn its kind's pause cuts short partway (the runtime abandons
+// its run as paused) waits, in phase fixing with its lease renewed so
+// magnum's rounds stay held, and its time does not run: no time-up line
+// however long the pause. Once the pause is over it goes on in the same
+// session (Runtime.ContinueFixer), its prompt naming the new run's report
+// and marker, the turn's record naming the new run, and its time counts on
+// from where the pause stopped it.
+func TestAFixersTurnPausedPartwayContinuesWithoutItsTimeoutRunning(t *testing.T) {
+	h, fixes := fixHarness(t)
 	w, run := h.fixerAtWork(fixes, shopPR)
-	h.rt.endFixer(run, store.RunEnded, "", false)
-	h.fixTick()
-	h.restart()
-	h.copies.mu.Lock()
-	h.copies.fix.reserved = []FixReservation{{WorkID: w.ID, Checkout: "fix-example/shop#7", PerPR: true, Repo: "example/shop", Number: 7}}
-	h.copies.mu.Unlock()
+	h.clock.Add(10 * time.Minute)
+	h.rt.setPaused("claude", &runtime.WaitError{Who: "usage", What: "claude limit until 16:00"})
+	h.rt.endFixer(run, store.RunAbandoned, runtime.PausedPrefix+"usage: claude limit until 16:00", false)
+	h.tick()
+	for range 8 {
+		h.clock.Add(15 * time.Minute)
+		h.tick()
+	}
 	got := h.work(w.ID)
-	turn, ok, err := h.e.readTurn(got)
-	if err != nil || !ok {
-		t.Fatalf("the held loop's turn record after a restart: %v, %v", ok, err)
+	if got.Phase != registry.PRWorkFixing || !got.Leased(h.clock.Now()) {
+		t.Fatalf("while its fixer is paused the loop is %s, lease %q until %v; want fixing under a lease that runs", got.Phase,
+			got.LeaseHolder, got.LeaseUntil)
 	}
-	if turn.Run != run || turn.Report == "" || turn.HeadBefore != headA || turn.Pushed != headB || turn.PRHead != headB ||
-		turn.State != turnSettlePending || turn.Checkout != "fix-example/shop#7" {
-		t.Fatalf("the held turn's record %+v, want run %s, its report, head before %s and pushed %s", turn, run, headA, headB)
+	if tells := h.rt.fixer.tells; len(tells) != 0 {
+		t.Fatalf("time-up lines %q during a pause of 2 hours: its time ran", tells)
 	}
-	if got.Phase != registry.PRWorkHeld || got.Head != headA || got.LeaseHolder != "" {
-		t.Fatalf("the held row: phase %s, head %s, lease %q", got.Phase, got.Head, got.LeaseHolder)
+	if evs := h.eventsWith("fix.paused", "claude limit until 16:00"); len(evs) != 1 {
+		t.Fatalf("fix.paused %+v, want one", h.events(0, "fix.paused"))
 	}
-	other := PRRef{Repo: "example/shop", Number: 8}
-	fixes.prs[other] = fixes.prs[shopPR]
-	fixes.handOver(other)
-	h.queueFix(other, headA)
-	h.fixTick()
+	if evs := h.events(0, "fix.failed"); len(evs) != 0 {
+		t.Fatalf("the paused turn failed: %+v", evs)
+	}
+	h.rt.setPaused("claude", nil)
+	h.tick()
+	h.rt.mu.Lock()
+	continues := slices.Clone(h.rt.fixer.continues)
+	h.rt.mu.Unlock()
+	turn, ok, err := h.e.readTurn(h.work(w.ID))
+	if err != nil || !ok || turn.Run == run || !slices.Contains(turn.Runs, run) || turn.State != turnRunning {
+		t.Fatalf("the turn after its pause %+v (%v, %v), want a new run after %s", turn, ok, err, run)
+	}
+	if len(continues) != 1 || !strings.Contains(continues[0], "Your turn stopped (usage: claude limit until 16:00)") ||
+		!strings.Contains(continues[0], turn.Report) || !strings.Contains(continues[0], agents.ReportMarker(turn.Run)) {
+		t.Fatalf("the continue prompts %q, want one naming the pause, the new report and its marker", continues)
+	}
 	if n := len(h.rt.fixerStarts()); n != 1 {
-		t.Fatalf("%d fixers started with fix_max_active 1 and a held loop keeping its checkout, want none more", n-1)
+		t.Fatalf("%d fixer starts, want the paused one gone on in its session", n)
+	}
+	h.clock.Add(45 * time.Minute) // 55 minutes of its hour in all
+	h.tick()
+	if tells := h.rt.fixer.tells; len(tells) != 0 {
+		t.Fatalf("time-up lines %q before its hour ran, its pause not counted", tells)
+	}
+	h.clock.Add(10 * time.Minute)
+	h.tick()
+	if tells := h.rt.fixer.tells; len(tells) != 1 || !strings.HasPrefix(tells[0], turn.Run+": Time is up") {
+		t.Fatalf("time-up lines %q, want one to %s once its hour ran", tells, turn.Run)
+	}
+}
+
+// A fixer's turn whose session is gone ends as failed (the engine's "fix
+// run lost in a daemon restart"; the reviewer's P2-3 on T4a.2): "its
+// session is gone", the loop held for you with the PR's attention raised,
+// and no new turn; so does a paused turn whose session is gone once its
+// pause is over.
+func TestALostFixersSessionEndsTheTurnAsFailed(t *testing.T) {
+	r := newSettleRig(t)
+	w, run := r.fixerAtWork(r.fixes, shopPR)
+	r.rt.endFixer(run, store.RunWorking, "", true)
+	r.fixTick()
+	r.fixTick()
+	if got := r.work(w.ID).Phase; got != registry.PRWorkHeld {
+		t.Fatalf("the loop of a lost fixer is %s, want held for you", got)
+	}
+	if evs := r.eventsWith("fix.failed", "its session is gone"); len(evs) != 1 {
+		t.Fatalf("fix.failed %+v", r.events(0, "fix.failed"))
+	}
+	if a := r.reqs.attentions(t); len(a) != 1 || a[0].Cause != causeFailed || !strings.Contains(a[0].Why, "its session is gone") {
+		t.Fatalf("attention requests %+v", a)
+	}
+	if n := len(r.rt.fixerStarts()); n != 1 {
+		t.Fatalf("%d fixers: the lost turn was started again", n)
+	}
+
+	r = newSettleRig(t)
+	w, run = r.fixerAtWork(r.fixes, shopPR)
+	r.rt.setPaused("claude", &runtime.WaitError{Who: "usage", What: "claude limit until 16:00"})
+	r.rt.endFixer(run, store.RunAbandoned, runtime.PausedPrefix+"usage: claude limit until 16:00", false)
+	r.tick()
+	r.rt.mu.Lock()
+	r.rt.fixer.continueGone = true
+	r.rt.mu.Unlock()
+	r.rt.setPaused("claude", nil)
+	r.tick()
+	if evs := r.eventsWith("fix.failed", "its session is gone"); len(evs) != 1 || r.work(w.ID).Phase != registry.PRWorkHeld {
+		t.Fatalf("a paused turn whose session is gone: fix.failed %+v, phase %s", r.events(0, "fix.failed"), r.work(w.ID).Phase)
+	}
+}
+
+// A fixer's turn that fails ends the loop as the engine's does (the
+// reviewer's P2-3 on T4a.2): fix.failed naming why, the loop held for you
+// with the PR's attention raised by request, and no new turn, however many
+// ticks follow.
+func TestAFailedFixersTurnEndsTheLoopWithWhy(t *testing.T) {
+	r := newSettleRig(t)
+	w, run := r.fixerAtWork(r.fixes, shopPR)
+	r.rt.endFixer(run, store.RunFailed, "the prompt was rejected", false)
+	for range 4 {
+		r.fixTick()
+	}
+	if got := r.work(w.ID); got.Phase != registry.PRWorkHeld || got.LeaseHolder != "" {
+		t.Fatalf("after the failed turn: phase %s, lease %q; want held, no lease", got.Phase, got.LeaseHolder)
+	}
+	if evs := r.eventsWith("fix.failed", "its run is failed: the prompt was rejected"); len(evs) != 1 {
+		t.Fatalf("fix.failed %+v, want one naming why", r.events(0, "fix.failed"))
+	}
+	if a := r.reqs.attentions(t); len(a) != 1 || !a[0].Raise || a[0].Cause != causeFailed || !strings.Contains(a[0].Why, "the prompt was rejected") {
+		t.Fatalf("attention requests %+v", a)
+	}
+	if n := len(r.rt.fixerStarts()); n != 1 {
+		t.Fatalf("%d fixers: the failed turn was started again", n)
+	}
+	if parks := r.rt.fixer.parks; !slices.Contains(parks, w.ID) {
+		t.Fatalf("parks %v: the failed loop's fixer was not parked", parks)
 	}
 }
 
@@ -148,13 +227,14 @@ func TestAFactoryRestartDuringTheFixersTurnKeepsItsPane(t *testing.T) {
 	if got := h.work(w.ID); got.Phase != registry.PRWorkFixing || got.LeaseHolder != h.e.fixHolder {
 		t.Fatalf("after the restart the loop is %s, lease %q; want fixing under the restarted daemon", got.Phase, got.LeaseHolder)
 	}
+	writeFixReport(t, h.rt.fixer.reportDir+"/reviews/factory-fix/fix/"+run+"/fix-report.md", run)
 	h.rt.endFixer(run, store.RunEnded, "", false)
 	h.fixTick()
-	if got := h.work(w.ID).Phase; got != registry.PRWorkHeld {
-		t.Fatalf("the run's end after the restart left the loop %s, want held", got)
+	if got := h.work(w.ID).Phase; got != registry.PRWorkIdle {
+		t.Fatalf("the run's end after the restart left the loop %s, want it settled and ended", got)
 	}
-	if evs := h.eventsWith("fix.settle_pending", run); len(evs) != 1 {
-		t.Fatalf("fix.settle_pending %+v, want the run %s's", h.events(0, "fix.settle_pending"), run)
+	if evs := h.eventsWith("fix.replied", "the fixer replied in 2 threads"); len(evs) != 1 {
+		t.Fatalf("fix.replied %+v, want the run %s settled once", h.events(0, "fix.replied"), run)
 	}
 }
 
@@ -265,7 +345,9 @@ func TestAFixThatTimesOutIsAskedForItsReportThenFails(t *testing.T) {
 }
 
 // A fixer's run that fails, or whose session is lost, ends the turn as
-// failed: held for you, with why, never retried by itself.
+// failed: held for you, with why, never retried by itself. A run its kind's
+// pause cut short goes on instead
+// (TestAFixersTurnPausedPartwayContinuesWithoutItsTimeoutRunning).
 func TestAFixWhoseRunFailsWaitsForYou(t *testing.T) {
 	for _, tc := range []struct {
 		name, state, why string
@@ -273,7 +355,6 @@ func TestAFixWhoseRunFailsWaitsForYou(t *testing.T) {
 		want             string
 	}{
 		{"failed", store.RunFailed, "the prompt was rejected", false, "its run is failed: the prompt was rejected"},
-		{"paused", store.RunAbandoned, "paused: usage: claude limit until 16:00", false, "paused: usage: claude limit until 16:00"},
 		{"lost", store.RunWorking, "", true, "its session is gone"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -291,5 +372,19 @@ func TestAFixWhoseRunFailsWaitsForYou(t *testing.T) {
 				t.Fatalf("%d fixers: the failed turn was retried", n)
 			}
 		})
+	}
+}
+
+// writeFixReport writes the report of the fixer's run at path: nothing
+// pushed, two threads replied, nothing left.
+func writeFixReport(t *testing.T, path, run string) {
+	t.Helper()
+	text := agents.ReportMarker(run) + "\n## Pushed\nnothing\n## Replied\n2 threads (2 fixed, 0 already fixed, 0 not a bug, 0 won't fix)\n" +
+		"## Needs you\nnone\n"
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
 	}
 }

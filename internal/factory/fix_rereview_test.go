@@ -1,0 +1,396 @@
+package factory
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/factory/runtime"
+	"github.com/zhuravel/magnum/internal/fixwork"
+	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/textx"
+)
+
+// inReview runs the ticks that settle the pushed turn on PR work w and
+// move its loop to reviewing, magnum having taken its request; it returns
+// the re-review's FixRef.
+func (r *settleRig) inReview(w registry.PRWork) fixwork.FixRef {
+	r.t.Helper()
+	r.fixTick()
+	cur := r.work(w.ID)
+	ref := fixwork.FixRef{Work: w.ID, Cycle: cur.Cycle, Head: headB}
+	r.fixes.mu.Lock()
+	if rr := r.fixes.rereviews[ref]; rr != nil {
+		rr.state = store.RequestDone
+	}
+	r.fixes.mu.Unlock()
+	r.fixTick()
+	if got := r.work(w.ID).Phase; got != registry.PRWorkReviewing {
+		r.t.Fatalf("the loop is %s, want reviewing", got)
+	}
+	return ref
+}
+
+// magnumReviews makes magnum's last review of the PR the one at head with
+// counts its new findings (an approval with none).
+func (r *settleRig) magnumReviews(head string, counts [4]int) {
+	r.fixes.mu.Lock()
+	defer r.fixes.mu.Unlock()
+	fp := r.fixes.prs[shopPR]
+	fp.Head, fp.HasReview = head, true
+	event := "REQUEST_CHANGES"
+	if counts == [4]int{} {
+		event = "APPROVE"
+	}
+	fp.Review = store.ReviewSummary{RunID: "r-rereview-" + head[:4], SHA: head, URL: fp.URL + "#pullrequestreview-2", Counts: counts,
+		Event: event, At: r.clock.Now()}
+	r.fixes.prs[shopPR] = fp
+}
+
+// The loop reads its re-review's end only from magnum's fix.factory_round
+// that names its FixRef, after a restart too (the reviewer's P1 on T4a.2):
+// posted with nothing found ends it as done; stopped ends it saying who
+// stopped it; error ends it as failed; and a request magnum answers as
+// unknown (an older build) ends the cycle with why, starting nothing.
+func TestTheLoopReadsItsReReviewsEndByFixRefAcrossARestart(t *testing.T) {
+	for _, tc := range []struct {
+		name, kind, words string
+		phase             string
+		end               func(r *settleRig, ref fixwork.FixRef)
+	}{
+		{"posted", "fix.done", "the fix loop ends clean after 1 fix cycle", registry.PRWorkIdle, func(r *settleRig, ref fixwork.FixRef) {
+			r.magnumReviews(headB, [4]int{})
+			r.fixes.endReReview(ref, "posted", "")
+		}},
+		{"stopped", "fix.ended", "was stopped (magnum abort)", registry.PRWorkIdle, func(r *settleRig, ref fixwork.FixRef) {
+			r.fixes.endReReview(ref, "stopped", "magnum abort")
+		}},
+		{"error", "fix.failed", "the re-review did not post (error)", registry.PRWorkHeld, func(r *settleRig, ref fixwork.FixRef) {
+			r.fixes.endReReview(ref, "error", "")
+		}},
+		{"unknown", "fix.failed", "runs a build older than the factory's", registry.PRWorkHeld, func(r *settleRig, ref fixwork.FixRef) {
+			r.fixes.mu.Lock()
+			r.fixes.rereviews[ref].state, r.fixes.rereviews[ref].answer = store.RequestFailed, `review: json: unknown field "fix_ref"`
+			r.fixes.mu.Unlock()
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newSettleRig(t)
+			w, _ := r.pushedTurn()
+			ref := r.inReview(w)
+			r.restart()
+			r.fixTick()
+			if got := r.work(w.ID).Phase; got != registry.PRWorkReviewing {
+				t.Fatalf("with no end the loop is %s, want still reviewing", got)
+			}
+			other := ref
+			other.Cycle = 9 // another fix's round: not this loop's end
+			r.fixes.endReReview(other, "posted", "")
+			r.fixTick()
+			if got := r.work(w.ID).Phase; got != registry.PRWorkReviewing {
+				t.Fatalf("another FixRef's end moved the loop to %s", got)
+			}
+			tc.end(r, ref)
+			r.restart()
+			r.fixTick()
+			if evs := r.eventsWith(tc.kind, tc.words); len(evs) != 1 {
+				t.Fatalf("%s %+v, want one saying %q", tc.kind, r.events(0, tc.kind), tc.words)
+			}
+			if got := r.work(w.ID).Phase; got != tc.phase {
+				t.Fatalf("the loop is %s, want %s", got, tc.phase)
+			}
+			if n := len(r.rt.fixerStarts()); n != 1 {
+				t.Fatalf("%d fixers started, want no new one", n)
+			}
+		})
+	}
+}
+
+// A re-review magnum never ends needs you after [pipeline]
+// magnum_late_after of its request, with the factory's alert and the PR's
+// attention raised; 0 waits for good.
+func TestAReReviewThatNeverComesNeedsYouAfterMagnumLateAfter(t *testing.T) {
+	r := newSettleRig(t)
+	r.cfg.Pipeline.MagnumLateAfter = config.Duration{Duration: 2 * time.Hour}
+	w, _ := r.pushedTurn()
+	r.inReview(w)
+	r.clock.Add(90 * time.Minute)
+	r.fixTick()
+	if got := r.work(w.ID).Phase; got != registry.PRWorkReviewing {
+		t.Fatalf("within magnum_late_after the loop is %s, want reviewing", got)
+	}
+	r.clock.Add(45 * time.Minute)
+	r.fixTick()
+	if got := r.work(w.ID).Phase; got != registry.PRWorkHeld {
+		t.Fatalf("past magnum_late_after the loop is %s, want held for you", got)
+	}
+	if evs := r.eventsWith("fix.failed", "did not come within 2 hours"); len(evs) != 1 {
+		t.Fatalf("fix.failed %+v", r.events(0, "fix.failed"))
+	}
+	if a := r.reqs.attentions(t); len(a) != 1 || !a[0].Raise || !strings.Contains(a[0].Why, "magnum_late_after") {
+		t.Fatalf("attention requests %+v", a)
+	}
+	if evs := r.eventsWith("alert", "needs you"); len(evs) != 1 {
+		t.Fatalf("alerts %+v", r.events(0, "alert"))
+	}
+
+	r = newSettleRig(t)
+	r.cfg.Pipeline.MagnumLateAfter = config.Duration{}
+	w, _ = r.pushedTurn()
+	r.inReview(w)
+	r.clock.Add(48 * time.Hour)
+	r.fixTick()
+	if got := r.work(w.ID).Phase; got != registry.PRWorkReviewing {
+		t.Fatalf("with magnum_late_after 0 the loop is %s, want still reviewing", got)
+	}
+}
+
+// A loop cycles on its re-review's findings up to its cap (fix_cycles: the
+// PR's [[watch]]'s, else [pipeline]'s; never autofix_max_loops, the look's
+// daily cap of loop starts, the reviewer's P2-1 on T4a.2): each posted
+// re-review with findings queues the next cycle, at the re-review's head,
+// which starts its fixer on magnum's last review; at the cap the loop ends
+// as capped, saying what is left.
+func TestALoopCyclesOnTheReReviewsFindingsUpToItsCap(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		pipeline  int
+		watch     *int
+		wantTurns int
+	}{
+		{"[pipeline] fix_cycles", 3, nil, 3},
+		{"the watch's fix_cycles over [pipeline]'s", 3, new(2), 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newSettleRig(t)
+			r.cfg.Pipeline.FixCycles = tc.pipeline
+			r.cfg.Watches[len(r.cfg.Watches)-1].FixCycles = tc.watch
+			r.fixes.handOver(shopPR)
+			w, err := r.reg.EnsurePRWork(r.ctx, shopPR.Repo, shopPR.Number)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := r.reg.UpdatePRWork(r.ctx, w.ID, nil, "", func(u *registry.PRWorkUpdate) {
+				u.Set("flipped_at", flipAt)
+				u.Set("imported_at", flipAt)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if q := r.ask(ReqFix, FixPayload{PRRef: shopPR}); q.State != registry.RequestDone {
+				t.Fatalf("fix: %s %q", q.State, q.Result)
+			}
+			heads := []string{headB, strings.Repeat("c", 40), strings.Repeat("d", 40), strings.Repeat("e", 40)}
+			for cycle := 1; cycle <= tc.wantTurns; cycle++ {
+				r.fixTick()
+				cur, run := r.turnOf(w.ID)
+				if cur.Cycle != cycle {
+					t.Fatalf("turn %d runs cycle %d", cycle, cur.Cycle)
+				}
+				push := heads[cycle-1]
+				r.mu.Lock()
+				r.head = push
+				r.mu.Unlock()
+				r.report(run, []string{push[:7]})
+				r.setPRHead(push, nil)
+				r.rt.endFixer(run, store.RunEnded, "", false)
+				r.fixTick()
+				ref := fixwork.FixRef{Work: w.ID, Cycle: cycle, Head: push}
+				r.magnumReviews(push, [4]int{0, 1, 0, 0})
+				r.fixes.endReReview(ref, "posted", "")
+				r.clock.Add(r.e.fixAnswerWait())
+				r.fixTick()
+				r.fixTick()
+			}
+			if n := len(r.rt.fixerStarts()); n != tc.wantTurns {
+				t.Fatalf("%d fixer turns, want %d", n, tc.wantTurns)
+			}
+			starts := r.rt.fixerStarts()
+			if last := starts[len(starts)-1]; last.Cycle != tc.wantTurns || !strings.Contains(last.Input.ReviewURL, "#pullrequestreview-2") {
+				t.Fatalf("the last turn %+v, want cycle %d fixing magnum's re-review", last, tc.wantTurns)
+			}
+			if got := r.work(w.ID); got.Phase != registry.PRWorkHeld || got.Cap != tc.wantTurns {
+				t.Fatalf("at the cap the loop is %s, cap %d", got.Phase, got.Cap)
+			}
+			if evs := r.eventsWith("fix.capped", textx.Count(tc.wantTurns, "fix cycle", "fix cycles")+", 1 finding left"); len(evs) != 1 {
+				t.Fatalf("fix.capped %+v", r.events(0, "fix.capped"))
+			}
+		})
+	}
+}
+
+// The calls a fixer left you come back at every end of its loop (the
+// engine's Carried; after the newest DECISIONS entry, the cap's words
+// before them): a cycle that pushed with a call carries it on through the
+// next cycle, and the loop's end asks it, by its thread, at a clean
+// re-review, at the cap, at a failed run and at a next cycle that could not
+// start.
+func TestTheFactorysFixerCarriesTheCallsBackAtEveryEnd(t *testing.T) {
+	call := "2101 P1 app/models/offer.rb:42: not fixed. The author's call: a schema change"
+	for _, tc := range []struct {
+		name, kind string
+		then       func(r *settleRig, w registry.PRWork)
+	}{
+		{"a clean re-review", "fix.needs_you", func(r *settleRig, w registry.PRWork) {
+			r.magnumReviews(strings.Repeat("c", 40), [4]int{})
+			r.fixes.endReReview(fixwork.FixRef{Work: w.ID, Cycle: 2, Head: strings.Repeat("c", 40)}, "posted", "")
+			r.clock.Add(r.e.fixAnswerWait())
+			r.fixTick()
+			r.fixTick()
+		}},
+		{"the cap", "fix.capped", func(r *settleRig, w registry.PRWork) {
+			r.magnumReviews(strings.Repeat("c", 40), [4]int{0, 0, 1, 0})
+			r.fixes.endReReview(fixwork.FixRef{Work: w.ID, Cycle: 2, Head: strings.Repeat("c", 40)}, "posted", "")
+			r.clock.Add(r.e.fixAnswerWait())
+			r.fixTick()
+			r.fixTick()
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newSettleRig(t)
+			w, _ := r.pushedTurn(call)
+			if err := r.reg.UpdatePRWork(r.ctx, w.ID, nil, "", func(u *registry.PRWorkUpdate) { u.Set("cap", 2) }); err != nil {
+				t.Fatal(err)
+			}
+			r.inReview(w)
+			r.magnumReviews(headB, [4]int{0, 1, 0, 0})
+			r.magnumThreads(headB, 3101)
+			r.fixes.endReReview(fixwork.FixRef{Work: w.ID, Cycle: 1, Head: headB}, "posted", "")
+			r.fixTick()
+			if l := r.loop(w.ID); len(l.Carried) != 1 || len(l.NeedsYou) != 0 {
+				t.Fatalf("the next cycle's loop record %+v, want the call carried", l)
+			}
+			r.fixTick()
+			_, run := r.turnOf(w.ID)
+			r.mu.Lock()
+			r.head = strings.Repeat("c", 40)
+			r.mu.Unlock()
+			r.report(run, []string{"ccccccc"})
+			r.setPRHead(strings.Repeat("c", 40), nil)
+			r.rt.endFixer(run, store.RunEnded, "", false)
+			r.fixTick()
+			tc.then(r, w)
+			a := r.reqs.attentions(t)
+			if len(a) != 1 || !strings.Contains(a[0].Why, "#discussion_r2101") {
+				t.Fatalf("attention requests %+v, want the carried call asked", a)
+			}
+			evs := r.eventsWith(tc.kind, "#discussion_r2101")
+			if len(evs) == 0 || strings.Contains(evs[len(evs)-1].Text, "runs first") {
+				t.Fatalf("%s %+v, want the loop's end naming the carried call", tc.kind, r.events(0, tc.kind))
+			}
+			if tc.kind == "fix.capped" && !strings.HasPrefix(a[0].Why, "2 fix cycles") {
+				t.Fatalf("the cap's why %q, want its words before the calls", a[0].Why)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name string
+		then func(r *settleRig, w registry.PRWork, run string)
+	}{
+		{"a failed run", func(r *settleRig, _ registry.PRWork, run string) {
+			r.rt.endFixer(run, store.RunFailed, "the prompt was rejected", false)
+			r.fixTick()
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newSettleRig(t)
+			w, _ := r.pushedTurn(call)
+			r.inReview(w)
+			r.magnumReviews(headB, [4]int{0, 1, 0, 0})
+			r.fixes.endReReview(fixwork.FixRef{Work: w.ID, Cycle: 1, Head: headB}, "posted", "")
+			r.fixTick()
+			r.fixTick()
+			_, run := r.turnOf(w.ID)
+			tc.then(r, w, run)
+			if a := r.reqs.attentions(t); len(a) != 1 || !strings.Contains(a[0].Why, "#discussion_r2101") || a[0].Cause != causeFailed {
+				t.Fatalf("attention requests %+v, want the failure with the carried call", a)
+			}
+		})
+	}
+	r := newSettleRig(t)
+	w, _ := r.pushedTurn(call)
+	r.inReview(w)
+	r.magnumReviews(headB, [4]int{0, 1, 0, 0})
+	r.fixes.endReReview(fixwork.FixRef{Work: w.ID, Cycle: 1, Head: headB}, "posted", "")
+	r.rt.setPaused("claude", &runtime.WaitError{Who: "usage", What: "claude limit until 16:00"}) // the next cycle waits in line
+	r.fixTick()
+	if got := r.work(w.ID); got.Phase != registry.PRWorkQueued || got.Cycle != 2 {
+		t.Fatalf("the next cycle is %s at cycle %d, want queued at 2", got.Phase, got.Cycle)
+	}
+	if q := r.ask(ReqFixOff, FixSwitchPayload{PRRef: shopPR}); q.State != registry.RequestDone {
+		t.Fatalf("fix --off: %s %q", q.State, q.Result)
+	}
+	r.rt.setPaused("claude", nil)
+	r.fixTick()
+	if a := r.reqs.attentions(t); len(a) != 1 || !strings.Contains(a[0].Why, "before cycle 2") || !strings.Contains(a[0].Why, "#discussion_r2101") {
+		t.Fatalf("a next cycle that could not start: attention requests %+v, want the carried call asked", a)
+	}
+}
+
+// A factory loop keeps its Waits (the keys of the items its fixer leaves
+// alone, which T4a.3's external file marks) and its carried calls in the
+// PR work's record across its cycles and a restart (the reviewer's P2-2 on
+// T4a.2).
+func TestAFactoryLoopKeepsItsWaitsAndCarriedCallsAcrossCyclesAndARestart(t *testing.T) {
+	r := newSettleRig(t)
+	w, _ := r.pushedTurn("2101 P1 app/models/offer.rb:42: not fixed. contested")
+	l := r.loop(w.ID)
+	l.Waits = []string{"call:4100", "thread:9001"}
+	if err := r.e.writeLoop(r.work(w.ID), l); err != nil {
+		t.Fatal(err)
+	}
+	r.inReview(w)
+	r.restart()
+	r.magnumReviews(headB, [4]int{0, 1, 0, 0})
+	r.fixes.endReReview(fixwork.FixRef{Work: w.ID, Cycle: 1, Head: headB}, "posted", "")
+	r.fixTick()
+	r.restart()
+	r.fixTick()
+	got := r.loop(w.ID)
+	if len(got.Waits) != 2 || got.Waits[0] != "call:4100" || got.Waits[1] != "thread:9001" {
+		t.Fatalf("the loop's waits after a cycle and two restarts %v", got.Waits)
+	}
+	if len(got.Carried) != 1 || len(got.Carried[0].NeedsYou) != 1 || !strings.HasPrefix(got.Carried[0].NeedsYou[0], "2101 ") {
+		t.Fatalf("the loop's carried calls %+v", got.Carried)
+	}
+	if cur, _ := r.turnOf(w.ID); cur.Cycle != 2 {
+		t.Fatalf("the loop runs cycle %d, want 2", cur.Cycle)
+	}
+}
+
+// Stopping a loop that waits for magnum's re-review takes the re-review
+// back (the reviewer's P3-3 on T4a.2): an abort request with the loop's
+// FixRef, which stops only a round of that fix or takes back its re-review
+// still in line; the round's stopped end that follows is no end of the
+// loop's.
+func TestStoppingALoopInReviewTakesBackItsReReview(t *testing.T) {
+	r := newSettleRig(t)
+	w, _ := r.pushedTurn()
+	ref := r.inReview(w)
+	if q := r.ask(ReqFixStop, FixStopPayload{PRRef: shopPR}); q.State != registry.RequestDone ||
+		!strings.Contains(q.Result, "take back its re-review") {
+		t.Fatalf("fix stop: %s %q", q.State, q.Result)
+	}
+	aborts := r.reqs.ofKind(engine.ReqAbort)
+	if len(aborts) != 1 {
+		t.Fatalf("abort requests %+v, want one", r.reqs.reqs)
+	}
+	var p engine.TargetPayload
+	if err := json.Unmarshal([]byte(aborts[0].payload), &p); err != nil {
+		t.Fatal(err)
+	}
+	if p.Repo != "example/shop" || p.Number != 7 || p.FixRef == nil || *p.FixRef != ref {
+		t.Fatalf("the abort %+v, want example/shop#7 with FixRef %+v", p, ref)
+	}
+	r.fixes.endReReview(ref, "stopped", "the factory's abort")
+	r.fixTick()
+	if got := r.work(w.ID).Phase; got != registry.PRWorkIdle {
+		t.Fatalf("the stopped loop is %s, want idle", got)
+	}
+	if evs := r.events(0, "fix.ended"); len(evs) != 0 {
+		t.Fatalf("the stopped round's end ended the loop again: %+v", evs)
+	}
+}

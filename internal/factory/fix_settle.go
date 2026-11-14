@@ -1,0 +1,483 @@
+package factory
+
+// The settle of a fixer's ended turn (DECISIONS "The factory's fix loop
+// settles and cycles"; the port of the engine's fix_settle.go and
+// fix_confirm.go). The fixer pushes (`magnum push`) and replies (`magnum
+// fix-reply`) inside its own turn; once its run ended, the settle reads its
+// report and decides the cycle, in phase fixing under the factory's lease,
+// so magnum's dispatch holds its rounds on the PR (it waits on the factory
+// only in phase fixing) from the push until magnum's requests table holds
+// the forced re-review of it (fix_rereview.go): no path writes pushing or
+// local_review in between.
+//
+//   - No report, one of another run or a broken one, and a push the fixer
+//     says failed, end the loop as failed.
+//   - A push: the checkout's HEAD must be one of the commits the report
+//     lists, and GitHub must show it as the PR's head (the confirmation,
+//     one read a tick). A head GitHub shows otherwise is looked at again
+//     on the next ticks, fixPushLooks times; a read that fails as GitHub or
+//     the network failing to answer (fixwork.TransientRead) is tried again
+//     each tick for fixConfirmCap from the first failure, the turn's record
+//     saying meanwhile which head it confirms (fix.push_confirming, once);
+//     any other failed read, or the cap, fails the fix as unconfirmed
+//     (fix.failed, the loop held for you with the attention raised), and
+//     the record keeps the push for fixPushKeep: a tick that then finds
+//     exactly the pushed head as the PR's head settles it late, once
+//     (fix.push_confirmed_late), under the lease and a fresh read of the
+//     owner row, as a start (lateSettle). A PR that moved on, closed, or
+//     that magnum reviewed at the push since, is settled late no more.
+//   - The needs-you filters: an entry of "## Optional calls" that the
+//     review file beside the report shows to be a P3 whose Fix is the
+//     author's call holds nothing (it is recorded as an optional call), any
+//     other holds as a Needs you entry; what earlier cycles left and this
+//     one asked again or was handed again goes from what the loop carries
+//     (fixwork.CarriedLeft).
+//   - A confirmed push goes on to the forced re-review of it, with the
+//     calls the fixer left you kept for that round's end (fix.needs_you
+//     says so at once); no push with calls, its own or carried, ends the
+//     loop as needs you; no push and nothing left ends it quietly.
+//
+// The turn's record moves to settled before the side effects (the events,
+// the re-review's request, the end), so a restart does none of it twice:
+// the effects go on from the loop's record (afterSettle). A turn that
+// T4a.1's build left held, waiting for its settle (turn.json in state
+// settle_pending), settles so too, from its record, after a restart.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/fixwork"
+	"github.com/zhuravel/magnum/internal/textx"
+)
+
+const (
+	// fixConfirmCap bounds the confirmation of a push GitHub does not
+	// answer about, from the first failure: past it, the fix fails as
+	// unconfirmed (the engine's fixConfirmCap).
+	fixConfirmCap = 30 * time.Minute
+	// fixPushKeep is how long a fix that failed for want of its push's
+	// confirmation waits for a tick to find the push as the PR's head
+	// (the engine's fixPushKeep).
+	fixPushKeep = 24 * time.Hour
+	// fixPushLooks bounds the ticks that find another head than the push
+	// on GitHub before the push is not confirmed: GitHub moves a PR's head
+	// a moment after the push to its branch.
+	fixPushLooks = 3
+)
+
+// The outcomes of a settled turn (fixerTurn.Outcome).
+const (
+	settledPushed   = "pushed"
+	settledNeedsYou = "needs_you"
+	settledReplied  = "replied"
+	settledFailed   = "failed"
+)
+
+// settleTurn settles the fixer's ended turn t on PR work w, in phase fixing
+// under the lease (the file's doc): the report, the push's confirmation,
+// then the cycle's decision (decideTurn).
+func (e *Engine) settleTurn(ctx context.Context, w registry.PRWork, t fixerTurn) {
+	rep, err := e.readFixReport(t)
+	switch {
+	case err != nil:
+		e.failTurn(ctx, w, t, "fix run failed: "+err.Error())
+		return
+	case rep.PushFailed:
+		e.failTurn(ctx, w, t, "fix run failed: the fixer's push failed: "+t.Report)
+		return
+	}
+	pushed := len(rep.Pushed) > 0
+	if pushed && t.Confirmed == "" {
+		head, ok := e.confirmTurnPush(ctx, w, &t, rep)
+		if !ok {
+			return
+		}
+		t.Confirmed = head
+	}
+	e.decideTurn(ctx, w, t, rep, pushed)
+}
+
+// readFixReport reads the report of the fixer's turn t. Its errors name the
+// path and what is wrong, never a line of it: the fixer's text may carry
+// the PR's.
+func (e *Engine) readFixReport(t fixerTurn) (fixwork.FixReport, error) {
+	b, err := os.ReadFile(t.Report)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return fixwork.FixReport{}, fmt.Errorf("the fixer wrote no report at %s", t.Report)
+	case err != nil:
+		return fixwork.FixReport{}, err
+	}
+	rep, err := fixwork.ParseFixReport(string(b), t.Run)
+	switch {
+	case err == nil:
+		return rep, nil
+	case errors.Is(err, fixwork.ErrFixReportMarker), errors.Is(err, fixwork.ErrFixReportPartial):
+		return fixwork.FixReport{}, fmt.Errorf("%w: %s", err, t.Report)
+	}
+	return fixwork.FixReport{}, fmt.Errorf("the report at %s has a line that does not fit the fix skill's format", t.Report)
+}
+
+// confirmTurnPush confirms the push of the fixer's turn t (the file's doc):
+// the checkout's HEAD, once it is one of the commits rep lists and GitHub
+// shows it as the PR's head (ok). Not yet: t is kept as it stands, and the
+// next tick reads again; a push that cannot be confirmed fails the fix as
+// unconfirmed.
+func (e *Engine) confirmTurnPush(ctx context.Context, w registry.PRWork, t *fixerTurn, rep fixwork.FixReport) (string, bool) {
+	if e.d.Git == nil {
+		e.failTurn(ctx, w, *t, "fix settle failed: no git to read the checkout's HEAD")
+		return "", false
+	}
+	head, err := e.d.Git.RevParse(ctx, t.CheckoutPath, "HEAD")
+	if err != nil {
+		e.failTurn(ctx, w, *t, "fix settle failed: the checkout's HEAD: "+err.Error())
+		return "", false
+	}
+	if !slices.ContainsFunc(rep.Pushed, func(c fixwork.FixCommit) bool { return strings.HasPrefix(head, c.SHA) }) {
+		e.failTurn(ctx, w, *t, fmt.Sprintf("fix settle failed: the checkout's HEAD %s is none of the %s the report lists", textx.ShortSHA(head),
+			textx.Count(len(rep.Pushed), "commit", "commits")))
+		return "", false
+	}
+	if e.d.GitHub == nil {
+		e.unconfirmed(ctx, w, *t, head, errors.New("no GitHub in this build"))
+		return "", false
+	}
+	v, err := e.d.GitHub.ViewPR(ctx, w.Repo, w.Number)
+	now := e.now()
+	switch {
+	case err == nil && v.HeadSHA == head:
+		if t.Confirm != nil {
+			e.event(ctx, w.TaskID, "fix.push_confirmed", registry.PhaseInfo, fmt.Sprintf("%s: GitHub shows the push of %s as the PR's head %s "+
+				"after the settle began to confirm it: the settle goes on", workKey(w), textx.ShortSHA(head),
+				textx.DurationWords(now.Sub(t.Confirm.Since).Round(time.Second))))
+		}
+		t.Confirm, t.Looks = nil, 0
+		return head, true
+	case err == nil:
+		if t.Looks++; t.Looks >= fixPushLooks {
+			e.unconfirmed(ctx, w, *t, head, fmt.Errorf("the PR's head is %s, not the pushed %s", textx.ShortSHA(v.HeadSHA), textx.ShortSHA(head)))
+			return "", false
+		}
+		e.saveTurn(w, *t)
+		e.fixNote(ctx, w, "confirm look", fmt.Sprintf("GitHub shows %s as the PR's head, not yet the fixer's push of %s: the next tick looks "+
+			"again", textx.ShortSHA(v.HeadSHA), textx.ShortSHA(head)))
+		return "", false
+	case !fixwork.TransientRead(err):
+		e.unconfirmed(ctx, w, *t, head, err)
+		return "", false
+	}
+	if t.Confirm == nil {
+		t.Confirm = &fixwork.FixConfirm{Head: head, Since: now.UTC()}
+		e.saveTurn(w, *t)
+		e.event(ctx, w.TaskID, "fix.push_confirming", registry.PhaseInfo, fmt.Sprintf("%s: GitHub does not answer while the settle confirms "+
+			"the push of %s (%s): the next ticks try again, for at most %s in all", workKey(w), textx.ShortSHA(head), textx.Clip(err.Error(), 200),
+			textx.DurationWords(fixConfirmCap)))
+	}
+	if now.Sub(t.Confirm.Since) >= fixConfirmCap {
+		e.unconfirmed(ctx, w, *t, head, fmt.Errorf("GitHub did not answer for %s", textx.DurationWords(fixConfirmCap)))
+	}
+	return "", false
+}
+
+// saveTurn writes the turn's record t, logging a write that failed (the
+// next tick works from the record as it was).
+func (e *Engine) saveTurn(w registry.PRWork, t fixerTurn) {
+	if err := e.writeTurn(w, t); err != nil {
+		e.log.Warn("fix lane: record a fixer's turn", "work", w.ID, "err", err)
+	}
+}
+
+// unconfirmed fails the fix of PR work w, whose turn t pushed head that
+// GitHub did not confirm (why), as unconfirmed: the turn's record keeps the
+// push (Unconfirmed, Failed) for the late settle, and the loop ends as
+// failed, held for you with the PR's attention raised.
+func (e *Engine) unconfirmed(ctx context.Context, w registry.PRWork, t fixerTurn, head string, why error) {
+	t.State, t.Outcome, t.Unconfirmed, t.Failed, t.Settled = turnUnconfirmed, settledFailed, head, e.now().UTC(), e.now().UTC()
+	t.Why = "fix settle failed: " + fixwork.PushNotConfirmed{Head: head, Err: why}.Error()
+	if err := e.writeTurn(w, t); err != nil {
+		e.log.Warn("fix lane: record an unconfirmed push", "work", w.ID, "err", err)
+		return // the next tick settles the turn again
+	}
+	e.endFixLoop(ctx, w, loopEnding{kind: "fix.failed", cause: causeFailed, msg: withCarried(t.Why, e.loopOf(w), e.prURLOf(ctx, w), workKey(w))})
+}
+
+// failTurn ends PR work w's loop, whose fixer's turn t failed for why (its
+// report, its push, its run, its session), as failed: the turn's record
+// settled first, then the end, with the calls the loop carries.
+func (e *Engine) failTurn(ctx context.Context, w registry.PRWork, t fixerTurn, why string) {
+	t.State, t.Outcome, t.Why, t.Settled = turnSettled, settledFailed, why, e.now().UTC()
+	if err := e.writeTurn(w, t); err != nil {
+		e.log.Warn("fix lane: record a failed turn", "work", w.ID, "err", err)
+		return
+	}
+	e.afterSettle(ctx, w, t)
+}
+
+// withCarried is msg, an end's words, with the calls loop l carries, which
+// stay yours at every end ("; 1 finding needs your call (…): <report>").
+func withCarried(msg string, l fixLoop, prURL, ref string) string {
+	if len(l.Carried) == 0 {
+		return msg
+	}
+	last := l.Carried[len(l.Carried)-1].Report
+	return msg + "; " + fixwork.LoopNeedsText(l.Carried, nil, nil, last, prURL, ref, true)
+}
+
+// prURLOf is PR work w's page on GitHub: magnum's registry's, else the one
+// its repository and number make.
+func (e *Engine) prURLOf(ctx context.Context, w registry.PRWork) string {
+	if run := e.fixRuns[w.ID]; run != nil && run.pr.URL != "" {
+		return run.pr.URL
+	}
+	if e.d.Fixes != nil {
+		if fp, err := e.d.Fixes.FixPR(ctx, PRRef{Repo: w.Repo, Number: w.Number}); err == nil && fp.URL != "" {
+			return fp.URL
+		}
+	}
+	return fmt.Sprintf("https://github.com/%s/pull/%d", w.Repo, w.Number)
+}
+
+// decideTurn decides the cycle of PR work w whose fixer's turn t ended with
+// report rep (pushed: its push, t.Confirmed, is confirmed): the needs-you
+// filters, the turn settled, its events, then what follows (afterSettle).
+func (e *Engine) decideTurn(ctx context.Context, w registry.PRWork, t fixerTurn, rep fixwork.FixReport, pushed bool) {
+	l := e.loopOf(w)
+	prURL := e.prURLOf(ctx, w)
+	needs, optional := e.settleOptional(t, rep.Optional, slices.Clone(rep.NeedsYou), prURL)
+	carried := fixwork.CarriedLeft(l.Carried, needs, fixwork.LaterWork{}, nil, func(report string) func(fixwork.NeedsYouEntry) (bool, bool) {
+		return fixwork.ReadThreadOwners(filepath.Dir(report)).Owner
+	})
+	now := e.now().UTC()
+	l.Ended, l.Report, l.NeedsYou, l.Answered, l.Carried = "", t.Report, needs, nil, carried
+	l.Optional = mergeOptional(l.Optional, optional)
+	t.State, t.Settled = turnSettled, now
+	switch {
+	case pushed:
+		t.Outcome = settledPushed
+		l.ReReview = &fixReReview{Ref: fixwork.FixRef{Work: w.ID, Cycle: w.Cycle, Head: t.Confirmed}, Intent: now}
+	case len(needs) > 0 || len(carried) > 0:
+		t.Outcome = settledNeedsYou
+	default:
+		t.Outcome = settledReplied
+	}
+	if err := e.writeLoop(w, l); err != nil {
+		e.fixNote(ctx, w, "loop record", "the loop's record cannot be written ("+err.Error()+"): the settle waits")
+		return
+	}
+	if err := e.writeTurn(w, t); err != nil {
+		e.fixNote(ctx, w, "turn record", "the turn's record cannot be written ("+err.Error()+"): the settle waits")
+		return
+	}
+	e.settleEvents(ctx, w, t, rep, needs, optional, prURL)
+	e.afterSettle(ctx, w, t)
+}
+
+// settleEvents says what the fixer's turn t did: its description changes
+// (fix.description), its push (fix.pushed), its replies (fix.replied), the
+// optional calls it left (fix.optional) and, after a push, the calls it
+// left you, which the re-review runs before (fix.needs_you). Counts, SHAs
+// and links only, never the fixer's words.
+func (e *Engine) settleEvents(ctx context.Context, w registry.PRWork, t fixerTurn, rep fixwork.FixReport, needs []string,
+	optional []fixwork.OptionalCall, prURL string) {
+	key := workKey(w)
+	if n := len(rep.Description); n > 0 {
+		e.event(ctx, w.TaskID, "fix.description", registry.PhaseInfo, fmt.Sprintf("%s: the fixer updated the PR description (%s)", key,
+			textx.Count(n, "change", "changes")))
+	}
+	if t.Outcome == settledPushed {
+		e.event(ctx, w.TaskID, "fix.pushed", registry.PhaseInfo, fmt.Sprintf("%s: the fixer pushed %s: the head is %s (cycle %d of %d)", key,
+			textx.Count(len(rep.Pushed), "commit", "commits"), textx.ShortSHA(t.Confirmed), w.Cycle, w.Cap))
+	}
+	replied := "the fixer replied"
+	if n, ok := fixThreads(rep.Replied); ok {
+		replied = "the fixer replied in " + textx.Count(n, "thread", "threads")
+	}
+	e.event(ctx, w.TaskID, "fix.replied", registry.PhaseInfo, key+": "+replied)
+	if len(optional) > 0 {
+		e.event(ctx, w.TaskID, "fix.optional", registry.PhaseInfo, fmt.Sprintf("%s: the fixer left you %s, which %s nothing before the merge: %s",
+			key, textx.Count(len(optional), "optional call", "optional calls"), textx.Plural(len(optional), "holds", "hold"),
+			strings.Join(fixwork.OptionalLinks(optional), ", ")))
+	}
+	if t.Outcome == settledPushed && len(needs) > 0 {
+		e.event(ctx, w.TaskID, "fix.needs_you", registry.PhaseInfo, fmt.Sprintf("%s: fix: %s; the re-review of %s runs first", key,
+			fixwork.NeedsYouText(needs, nil, t.Report, prURL, key, false), textx.ShortSHA(t.Confirmed)))
+	}
+}
+
+// afterSettle does what the settled turn t of PR work w decided, from the
+// loop's record, so a restart in the middle goes on where it stopped: the
+// re-review of a confirmed push (reReview), or the loop's end: as needs
+// you for the calls left, quietly when nothing is, as failed for why.
+func (e *Engine) afterSettle(ctx context.Context, w registry.PRWork, t fixerTurn) {
+	l := e.loopOf(w)
+	prURL, key := e.prURLOf(ctx, w), workKey(w)
+	switch t.Outcome {
+	case settledPushed:
+		e.reReview(ctx, w, l)
+	case settledNeedsYou:
+		e.endFixLoop(ctx, w, loopEnding{kind: "fix.needs_you", cause: causeNeedsYou,
+			msg: "fix: " + fixwork.LoopNeedsText(l.Carried, l.NeedsYou, l.answeredSet(), l.Report, prURL, key, len(l.Carried) > 0)})
+	case settledReplied:
+		e.endFixLoop(ctx, w, loopEnding{kind: "fix.ended", msg: "the fixer pushed nothing and left you nothing: the fix loop ends"})
+	default:
+		e.endFixLoop(ctx, w, loopEnding{kind: "fix.failed", cause: causeFailed, msg: withCarried(t.Why, l, prURL, key)})
+	}
+}
+
+// answeredSet is l.Answered as a set (nil for none).
+func (l fixLoop) answeredSet() map[string]bool { return l.state().AnsweredSet() }
+
+// fixThreads reads the thread count off a report's "## Replied" line ("3
+// threads (2 fixed, …)"; ok false when it does not start with one).
+func fixThreads(line string) (int, bool) {
+	var n int
+	var word string
+	if _, err := fmt.Sscanf(strings.TrimSpace(line), "%d %s", &n, &word); err != nil || !strings.HasPrefix(word, "thread") {
+		return 0, false
+	}
+	return n, true
+}
+
+// settleOptional is needs, the fixer's "## Needs you", with the entries of
+// its "## Optional calls" (entries) that are no optional call (the port of
+// the engine's settleOptional): an entry that is not a P3 of a thread, or
+// that magnum's own comment in the review file beside the turn's report
+// does not show to be a P3 whose Fix is the author's call, holds as a Needs
+// you entry does. The others hold nothing, and come back as the optional
+// calls they are (their thread's link). This build reads no GitHub thread:
+// a P3 the review file does not hold (an earlier review's, kept open) holds
+// as a Needs you entry.
+func (e *Engine) settleOptional(t fixerTurn, entries, needs []string, prURL string) ([]string, []fixwork.OptionalCall) {
+	if len(entries) == 0 {
+		return needs, nil
+	}
+	owners := fixwork.ReadThreadOwners(filepath.Dir(t.Report))
+	var found []fixwork.OptionalCall
+	for _, entry := range entries {
+		n, id, ok := fixwork.OptionalEntry(entry)
+		if !ok || prURL == "" || !optionalInReview(owners, n, id) {
+			needs = append(needs, entry)
+			continue
+		}
+		found = append(found, fixwork.OptionalCall{Thread: id, URL: prURL + "#discussion_r" + n.ID, At: e.now().UTC()})
+	}
+	return needs, found
+}
+
+// optionalInReview reports whether the review file (owners.Comments) shows
+// n, an optional call the fixer listed in thread id, to be a P3 whose Fix
+// ends with the author's call, at its place, in a thread no other reviewer
+// started and the threads file does not place elsewhere.
+func optionalInReview(owners fixwork.ThreadOwners, n fixwork.NeedsYouEntry, id int64) bool {
+	at, listed := owners.Place(id)
+	i := strings.LastIndexByte(n.Place, ':')
+	if i <= 0 || owners.Theirs(id) || (listed && at != n.Place) {
+		return false
+	}
+	path, line := n.Place[:i], n.Place[i+1:]
+	return slices.ContainsFunc(owners.Comments, func(c fixwork.OwnComment) bool {
+		return c.Path == path && fmt.Sprint(c.Line) == line && fixwork.OptionalBody(c.Body)
+	})
+}
+
+// mergeOptional is calls with found added, by thread.
+func mergeOptional(calls, found []fixwork.OptionalCall) []fixwork.OptionalCall {
+	for _, c := range found {
+		if !slices.ContainsFunc(calls, func(o fixwork.OptionalCall) bool { return o.Thread == c.Thread }) {
+			calls = append(calls, c)
+		}
+	}
+	return calls
+}
+
+// lateSettle looks at the held loop of PR work w whose fixer's push t could
+// not be confirmed (turnUnconfirmed): within fixPushKeep of the failure, a
+// tick that finds exactly the pushed head as the PR's head on GitHub
+// settles it as pushed, once (the file's doc): the lease first, then
+// magnum's owner row read afresh (the fixer side fails closed), the
+// attention the failure raised lifted by request, fix.push_confirmed_late,
+// and the settle of the push. GitHub showing the head the turn began at or
+// an earlier push of the fixer's waits; any other head, a PR magnum has
+// closed, or a review of magnum's at the push since the failure, ends the
+// watch (the turn's record says so).
+func (e *Engine) lateSettle(ctx context.Context, w registry.PRWork, t fixerTurn) {
+	now := e.now()
+	ref := PRRef{Repo: w.Repo, Number: w.Number}
+	gone := func(why string) {
+		t.State, t.Why = turnSettled, t.Why+"; settled late no more: "+why
+		e.saveTurn(w, t)
+		e.event(ctx, w.TaskID, "fix.late_dropped", registry.PhaseInfo, fmt.Sprintf("%s: the unconfirmed push of %s is settled late no more: %s",
+			workKey(w), textx.ShortSHA(t.Unconfirmed), why))
+	}
+	if now.Sub(t.Failed) >= fixPushKeep {
+		gone("GitHub did not show it as the PR's head within " + textx.DurationWords(fixPushKeep))
+		return
+	}
+	if e.d.GitHub == nil {
+		return
+	}
+	v, err := e.d.GitHub.ViewPR(ctx, w.Repo, w.Number)
+	switch {
+	case err != nil, v.HeadSHA == t.HeadBefore:
+		return // the next tick reads again
+	case v.HeadSHA != t.Unconfirmed:
+		gone("the PR's head moved on to " + textx.ShortSHA(v.HeadSHA))
+		return
+	}
+	fp, err := e.d.Fixes.FixPR(ctx, ref)
+	switch {
+	case err != nil:
+		return
+	case !fp.Found || !fp.Open:
+		gone("magnum's registry has the PR closed or has no row of it")
+		return
+	case fp.HasReview && fp.Review.SHA == t.Unconfirmed && !fp.Review.At.Before(t.Failed):
+		gone("magnum posted a review of " + textx.ShortSHA(t.Unconfirmed) + " since")
+		return
+	}
+	if err := e.reg.TakePRWorkLease(ctx, w.ID, e.fixHolder, now.Add(e.fixLeaseFor())); err != nil {
+		e.log.Warn("fix lane: take the lease of a late settle", "work", w.ID, "err", err)
+		return
+	}
+	if err := e.reg.UpdatePRWork(ctx, w.ID, []string{registry.PRWorkHeld}, registry.PRWorkFixing, nil); err != nil {
+		e.releaseLease(ctx, w)
+		return
+	}
+	if w, err = e.reg.PRWorkByID(ctx, w.ID); err != nil {
+		return
+	}
+	if why, _ := e.ownerRefusal(ctx, w, ref); why != "" {
+		if err := e.reg.UpdatePRWork(ctx, w.ID, []string{registry.PRWorkFixing}, registry.PRWorkHeld, nil); err != nil {
+			e.log.Warn("fix lane: put back a refused late settle", "work", w.ID, "err", err)
+		}
+		e.releaseLease(ctx, w)
+		e.fixRefused(ctx, w, "the late settle of the push of "+textx.ShortSHA(t.Unconfirmed)+": "+why)
+		return
+	}
+	l := e.loopOf(w)
+	if a := l.Attention; a != nil && a.Lifted.IsZero() {
+		if _, err := e.askMagnum(ctx, fixwork.ReqFixAttention, fixwork.AttentionPayload{Repo: w.Repo, Number: w.Number, Cause: a.Cause,
+			Why: a.Why, At: now.UTC()}); err != nil {
+			e.log.Warn("fix lane: lift the attention of a fix settled late", "work", w.ID, "err", err)
+		}
+		a.Lifted = now.UTC()
+		if err := e.writeLoop(w, l); err != nil {
+			e.log.Warn("fix lane: record a lifted attention", "work", w.ID, "err", err)
+		}
+	}
+	e.event(ctx, w.TaskID, "fix.push_confirmed_late", registry.PhaseInfo, fmt.Sprintf("%s: GitHub shows the push of %s as the PR's head %s "+
+		"after the fix failed for want of it: the factory settles the fix as pushed", workKey(w), textx.ShortSHA(t.Unconfirmed),
+		textx.DurationWords(now.Sub(t.Failed).Round(time.Second))))
+	t.State, t.Confirmed, t.Late, t.Why, t.Outcome = turnSettlePending, t.Unconfirmed, true, "", ""
+	e.saveTurn(w, t)
+	e.settleTurn(ctx, w, t)
+}

@@ -1,32 +1,33 @@
 package factory
 
 // The fixer's turn on a loop at work (DECISIONS "The factory's fix lane up
-// to the fixer's turn"): each tick renews the factory's lease on the PR's
-// work, and a loop whose lease is no longer this daemon's is reconciled
-// once that lease ran out (R7 of the engine owner's review of T3a: the
-// daemon that held it stopped): this daemon takes the lease and goes on
-// from the turn's record, so a restart during the fixer's turn keeps its
-// pane and its run. Before the fixer's run exists, the loop claims its
-// checkout (claimFix: a fix copy or a per-PR checkout at the PR's remote
-// head; a new cycle claims again), reads magnum's owner row once more,
-// then starts the fixer's turn (Runtime.StartFixer: fx-fixer with the fix
-// prompt and the snapshotted magnum-fix skill, in the factory's herdr
-// session, as its watch's fix identity) and records it in turn.json in the
-// PR work's folder before its prompt goes out. While the turn runs, the
-// token of the fixer's identity is kept fresh (Deps.RefreshIdentity), since
-// a turn may run past the App token's hour, and the turn is bounded by the
-// fixer's timeout (the time-up line, then pipeline.TimeUpGrace more).
+// to the fixer's turn" and "The factory's fix loop settles and cycles"):
+// each tick renews the factory's lease on the PR's work, and a loop whose
+// lease is no longer this daemon's is reconciled once that lease ran out
+// (R7 of the engine owner's review of T3a: the daemon that held it
+// stopped): this daemon takes the lease and goes on from the turn's record,
+// so a restart during the fixer's turn keeps its pane and its run. Before
+// the fixer's run exists, the loop claims its checkout (claimFix: a fix
+// copy or a per-PR checkout at the PR's remote head; a new cycle claims
+// again), reads magnum's owner row once more, then starts the fixer's turn
+// (Runtime.StartFixer: fx-fixer with the fix prompt and the snapshotted
+// magnum-fix skill, in the factory's herdr session, as its watch's fix
+// identity) and records it in turn.json in the PR work's folder before its
+// prompt goes out. While the turn runs, the token of the fixer's identity
+// is kept fresh (Deps.RefreshIdentity), since a turn may run past the App
+// token's hour, and the turn is bounded by the fixer's timeout (the time-up
+// line, then pipeline.TimeUpGrace more), which does not run while the
+// fixer's kind is paused.
 //
-// The interim rule until the settle lands (T4a.2): the pane pushes and
-// replies inside its turn, and when the turn ends the loop waits in phase
-// held with a fix.settle_pending event and an alert. The held loop keeps
-// its checkout (the settle reads the fixer's report and the checkout's
-// head), counts toward fix_max_active (it holds a checkout and its settle
-// resumes it at work), and turn.json keeps what the settle reads: the run,
-// its report, the head before the turn, the PR's head on GitHub after it
-// (the pushed head when it moved) and the checkout's HEAD. The fixer's
-// commits on no remote are the checkout's guard's to keep, as always
-// (refs/magnum/factory-kept/<N>/<sha>, at the next switch or the release).
+// The turn's end (the reviewer's P2-3 on T4a.2, one rule per case): a run
+// that ended is settled (fix_settle.go); a run its kind's pause cut short
+// (a usage limit, a logout, an overload: abandoned as paused) waits, its
+// time stopped and the lease renewed so magnum's rounds stay held, and goes
+// on in the same session once the pause is over (Runtime.ContinueFixer); a
+// run whose session is gone, or that failed, ends the loop as failed, with
+// no new turn. The fixer's commits on no remote are the checkout's guard's
+// to keep, as always (refs/magnum/factory-kept/<N>/<sha>, at the next
+// switch or the release).
 
 import (
 	"cmp"
@@ -38,6 +39,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -45,6 +47,7 @@ import (
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/factory/runtime"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/gitx"
 	"github.com/zhuravel/magnum/internal/pipeline"
@@ -60,43 +63,73 @@ type fixRun struct {
 	pr   FixPR
 }
 
-// The states of a fixer's turn (fixerTurn.State).
+// The states of a fixer's turn (fixerTurn.State): running; paused (its
+// run was cut short by its kind's pause, and it goes on in the same
+// session once the pause is over); settle_pending (its run ended: the
+// settle reads its report; T4a.1's build left its ended turns so, held);
+// settled (the settle decided: Outcome); unconfirmed (the fix failed for
+// want of its push's confirmation, which a late settle may still find);
+// failed (T4a.1's build: the turn failed, held for you).
 const (
 	turnRunning        = "running"
+	turnPaused         = "paused"
 	turnSettlePending  = "settle_pending"
+	turnSettled        = "settled"
+	turnUnconfirmed    = "unconfirmed"
 	turnFailed         = "failed"
 	fixTurnFile        = "turn.json"
 	fixTimeUpTextLocal = "Time is up: this fix had %s. Stop every background task you started with TaskStop and start nothing new. " +
 		"Write your report to %s now, its first line `%s`, and end your turn."
+	fixContinueText = "Your turn stopped (%s), and that is over now. Go on with the fix where you stopped: your first prompt still holds. " +
+		"Write your report to %s as the last step, its first line `%s`, and end your turn."
 )
 
 // fixerTurn is a fixer's turn as turn.json in the PR work's folder keeps it:
-// the work and its cycle, the run (its id and report), the checkout (its
-// name and path), the head the turn fixed (HeadBefore: the PR's remote head
-// the claim fetched), the identity the fixer acts as and its timeout, when
-// it started, when it was told its time is up and when it ended, how
-// (State, Why), and at its end the checkout's HEAD (HeadAfter), the PR's
-// head on GitHub (PRHead; "" when it could not be read, Unread says why)
-// and Pushed, PRHead when it moved off HeadBefore.
+// the work and its cycle, the run (its id and report; Runs the runs before
+// it, which a pause cut short), the checkout (its name and path), the head
+// the turn fixed (HeadBefore: the PR's remote head the claim fetched), the
+// identity the fixer acts as and its timeout, when it started, when it was
+// told its time is up and when it ended, how (State, Why), and at its end
+// the checkout's HEAD (HeadAfter), the PR's head on GitHub (PRHead; "" when
+// it could not be read, Unread says why) and Pushed, PRHead when it moved
+// off HeadBefore. A pause: since when (Paused), its words (PauseWhy) and
+// the time the turn's pauses took (PausedFor), which its timeout does not
+// count. The settle: the push it confirms while GitHub does not answer
+// (Confirm), the ticks GitHub showed another head (Looks), the head GitHub
+// confirmed (Confirmed), a push it could not confirm (Unconfirmed, failed
+// at Failed, which the late settle watches; Late once it settled it),
+// when it decided (Settled) and what (Outcome).
 type fixerTurn struct {
-	Work         int64         `json:"work"`
-	Cycle        int           `json:"cycle"`
-	Run          string        `json:"run"`
-	Report       string        `json:"report"`
-	Checkout     string        `json:"checkout"`
-	CheckoutPath string        `json:"checkout_path"`
-	HeadBefore   string        `json:"head_before"`
-	Identity     string        `json:"identity"`
-	Timeout      time.Duration `json:"timeout"`
-	Started      time.Time     `json:"started"`
-	TimeUp       time.Time     `json:"time_up,omitzero"`
-	Ended        time.Time     `json:"ended,omitzero"`
-	State        string        `json:"state"`
-	Why          string        `json:"why,omitempty"`
-	HeadAfter    string        `json:"head_after,omitempty"`
-	PRHead       string        `json:"pr_head,omitempty"`
-	Unread       string        `json:"unread,omitempty"`
-	Pushed       string        `json:"pushed,omitempty"`
+	Work         int64               `json:"work"`
+	Cycle        int                 `json:"cycle"`
+	Run          string              `json:"run"`
+	Report       string              `json:"report"`
+	Runs         []string            `json:"runs,omitempty"`
+	Checkout     string              `json:"checkout"`
+	CheckoutPath string              `json:"checkout_path"`
+	HeadBefore   string              `json:"head_before"`
+	Identity     string              `json:"identity"`
+	Timeout      time.Duration       `json:"timeout"`
+	Started      time.Time           `json:"started"`
+	TimeUp       time.Time           `json:"time_up,omitzero"`
+	Ended        time.Time           `json:"ended,omitzero"`
+	State        string              `json:"state"`
+	Why          string              `json:"why,omitempty"`
+	HeadAfter    string              `json:"head_after,omitempty"`
+	PRHead       string              `json:"pr_head,omitempty"`
+	Unread       string              `json:"unread,omitempty"`
+	Pushed       string              `json:"pushed,omitempty"`
+	Paused       time.Time           `json:"paused,omitzero"`
+	PauseWhy     string              `json:"pause_why,omitempty"`
+	PausedFor    time.Duration       `json:"paused_for,omitempty"`
+	Confirm      *fixwork.FixConfirm `json:"confirm,omitempty"`
+	Looks        int                 `json:"looks,omitempty"`
+	Confirmed    string              `json:"confirmed,omitempty"`
+	Unconfirmed  string              `json:"unconfirmed,omitempty"`
+	Failed       time.Time           `json:"failed,omitzero"`
+	Late         bool                `json:"late,omitempty"`
+	Settled      time.Time           `json:"settled,omitzero"`
+	Outcome      string              `json:"outcome,omitempty"`
 }
 
 // turnPath is turn.json of PR work w.
@@ -168,8 +201,16 @@ func (e *Engine) tendFix(ctx context.Context, w registry.PRWork) {
 		switch t.State {
 		case turnRunning:
 			e.watchTurn(ctx, w, t)
-		default:
-			e.holdTurn(ctx, w, t)
+		case turnPaused:
+			e.pausedTurn(ctx, w, t)
+		case turnSettlePending:
+			e.settleTurn(ctx, w, t)
+		case turnSettled:
+			e.afterSettle(ctx, w, t)
+		case turnUnconfirmed: // its end did not land: a restart cut it
+			e.endFixLoop(ctx, w, loopEnding{kind: "fix.failed", cause: causeFailed, msg: withCarried(t.Why, e.loopOf(w), e.prURLOf(ctx, w), workKey(w))})
+		default: // T4a.1's failed turn, at work after a restart
+			e.failTurn(ctx, w, t, "the fixer's turn failed: "+t.Why)
 		}
 		return
 	}
@@ -242,6 +283,7 @@ func (e *Engine) startTurn(ctx context.Context, w registry.PRWork) {
 	started, err := e.d.Runtime.StartFixer(ctx, runtime.FixerStart{Work: w.ID, Key: workKey(w), Checkout: fc.Path, Env: e.fixerEnv(run, fc),
 		Role: run.role, Cycle: w.Cycle, Input: e.fixerInput(w, run, fc), Record: func(_ context.Context, r store.Run) error {
 			turn.Run, turn.Report, turn.Started = r.ID, store.Deref(r.ReportPath), e.now()
+			e.placeReview(w, run, turn.Report)
 			return e.writeTurn(w, turn)
 		}})
 	var wait *runtime.WaitError
@@ -254,8 +296,49 @@ func (e *Engine) startTurn(ctx context.Context, w registry.PRWork) {
 		return
 	}
 	delete(e.fixNotes, w.ID)
+	if l, ok, err := e.readLoop(w); err == nil { // the fixer's turns on the PR, for the cap's words
+		if !ok {
+			l = fixLoop{Work: w.ID, StartedAt: e.now().UTC()}
+		}
+		l.Runs++
+		if err := e.writeLoop(w, l); err != nil {
+			e.log.Warn("fix lane: count a fixer's turn", "work", w.ID, "err", err)
+		}
+	}
 	e.event(ctx, w.TaskID, "fix.start", registry.PhaseInfo, fmt.Sprintf("%s: %s fixes magnum's review in %s at %s as %s (run %s, cycle %d of %d)",
 		workKey(w), run.role.Name, fc.Name, textx.ShortSHA(fc.Head), run.role.Identity, started.Run, w.Cycle, w.Cap))
+}
+
+// placeReview copies magnum's files of the review the fixer's turn fixes
+// (its round's threads file and the review file, in magnum's review
+// directory of the reviewed head) beside the turn's report, where the
+// settle and the loop's end read whose thread each call the fixer left is
+// in (fixwork.ReadThreadOwners), as they lie beside magnum's own fixer's
+// report: without them a call is named in the older words, with no link.
+// A file magnum does not have, or a copy that fails (logged), places
+// nothing.
+func (e *Engine) placeReview(w registry.PRWork, run *fixRun, report string) {
+	if report == "" || run.pr.Review.SHA == "" {
+		return
+	}
+	owner, name, _ := strings.Cut(w.Repo, "/")
+	from := e.d.Layout.ReviewDir(owner, name, w.Number, run.pr.Review.SHA)
+	to := filepath.Dir(report)
+	for _, f := range []string{pipeline.ThreadsFile, agents.PostReviewFile} {
+		b, err := os.ReadFile(filepath.Join(from, f))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err == nil {
+			err = os.MkdirAll(to, 0o700)
+		}
+		if err == nil {
+			err = fsx.WriteFileAtomic(filepath.Join(to, f), b, 0o600)
+		}
+		if err != nil {
+			e.log.Warn("fix lane: place magnum's review beside the fixer's report", "work", w.ID, "file", f, "err", err)
+		}
+	}
 }
 
 // fixerEnv is the env of the fixer's pane in checkout fc: the checkout's
@@ -308,10 +391,12 @@ func (e *Engine) fixerInput(w registry.PRWork, run *fixRun, fc FixCheckout) agen
 }
 
 // watchTurn watches the fixer's turn t on PR work w: the token of its
-// identity kept fresh while it runs, its end (the run ended: endTurn as
-// settle pending), its failure (failed, abandoned, its session gone:
-// endTurn as failed), and its time: past its timeout the fixer is told to
-// write its report now, and pipeline.TimeUpGrace after that the turn fails.
+// identity kept fresh while it runs, its end (the run ended: the settle),
+// its pause (a run its kind's pause cut short: pauseTurn), its failure
+// (failed, abandoned otherwise, its session gone: the loop ends as failed),
+// and its time, which its pauses do not count: past its timeout the fixer
+// is told to write its report now, and pipeline.TimeUpGrace after that the
+// turn fails.
 func (e *Engine) watchTurn(ctx context.Context, w registry.PRWork, t fixerTurn) {
 	st, err := e.d.Runtime.FixerRun(ctx, t.Run)
 	if err != nil {
@@ -321,6 +406,9 @@ func (e *Engine) watchTurn(ctx context.Context, w registry.PRWork, t fixerTurn) 
 	switch {
 	case st.State == store.RunEnded || st.State == store.RunVerified:
 		e.endTurn(ctx, w, t, turnSettlePending, "")
+		return
+	case st.State == store.RunAbandoned && strings.HasPrefix(st.Why, runtime.PausedPrefix):
+		e.pauseTurn(ctx, w, t, strings.TrimPrefix(st.Why, runtime.PausedPrefix))
 		return
 	case st.State == store.RunFailed || st.State == store.RunAbandoned:
 		e.endTurn(ctx, w, t, turnFailed, "its run is "+st.State+": "+textx.Clip(st.Why, 200))
@@ -334,11 +422,11 @@ func (e *Engine) watchTurn(ctx context.Context, w registry.PRWork, t fixerTurn) 
 	if t.Timeout <= 0 {
 		return
 	}
-	switch {
-	case t.TimeUp.IsZero() && !now.Before(t.Started.Add(t.Timeout)):
-		budget := textx.DurationWords(t.Timeout)
-		if err := e.d.Runtime.TellFixer(ctx, t.Run, fmt.Sprintf(fixTimeUpTextLocal, budget, t.Report, agents.ReportMarker(t.Run))); err != nil {
-			e.endTurn(ctx, w, t, turnFailed, fmt.Sprintf("it ran out of its %s and could not be asked for its report: %v", budget, err))
+	switch budget := t.Timeout + t.PausedFor; {
+	case t.TimeUp.IsZero() && !now.Before(t.Started.Add(budget)):
+		words := textx.DurationWords(t.Timeout)
+		if err := e.d.Runtime.TellFixer(ctx, t.Run, fmt.Sprintf(fixTimeUpTextLocal, words, t.Report, agents.ReportMarker(t.Run))); err != nil {
+			e.endTurn(ctx, w, t, turnFailed, fmt.Sprintf("it ran out of its %s and could not be asked for its report: %v", words, err))
 			return
 		}
 		t.TimeUp = now
@@ -346,11 +434,74 @@ func (e *Engine) watchTurn(ctx context.Context, w registry.PRWork, t fixerTurn) 
 			e.log.Warn("fix lane: record a fixer's time-up", "work", w.ID, "err", err)
 		}
 		e.event(ctx, w.TaskID, "fix.time_up", registry.PhaseInfo, fmt.Sprintf("%s: the fixer ran out of its %s: asked it to write its "+
-			"report now, waiting %s more (run %s)", workKey(w), budget, textx.DurationWords(pipeline.TimeUpGrace), t.Run))
+			"report now, waiting %s more (run %s)", workKey(w), words, textx.DurationWords(pipeline.TimeUpGrace), t.Run))
 	case !t.TimeUp.IsZero() && !now.Before(t.TimeUp.Add(pipeline.TimeUpGrace)):
 		e.endTurn(ctx, w, t, turnFailed, fmt.Sprintf("it ran out of its %s and wrote no report in %s more", textx.DurationWords(t.Timeout),
 			textx.DurationWords(pipeline.TimeUpGrace)))
 	}
+}
+
+// pauseTurn records that the fixer's turn t on PR work w paused (why: the
+// pause's words, a usage limit's, a logout's, an overload's): the turn
+// waits, its time stopped, in phase fixing with its lease renewed, so
+// magnum's rounds stay held as during the engine's loop, and goes on in the
+// same session once the pause is over (pausedTurn). fix.paused says so
+// once.
+func (e *Engine) pauseTurn(ctx context.Context, w registry.PRWork, t fixerTurn, why string) {
+	t.State, t.Paused, t.PauseWhy = turnPaused, e.now().UTC(), why
+	if err := e.writeTurn(w, t); err != nil {
+		e.log.Warn("fix lane: record a fixer's pause", "work", w.ID, "err", err)
+		return
+	}
+	e.event(ctx, w.TaskID, "fix.paused", registry.PhaseInfo, fmt.Sprintf("%s: the fixer's turn paused (%s, run %s): it goes on in the same "+
+		"session once the pause is over, and its time does not run meanwhile", workKey(w), why, t.Run))
+}
+
+// pausedTurn tends the fixer's turn t on PR work w that its kind's pause
+// cut short: while the kind is paused it waits (said once, the token of
+// its identity still kept fresh); once the pause is over the turn goes on
+// in the same session (Runtime.ContinueFixer: a new run, recorded before
+// its prompt, naming its report), its paused time added to what its
+// timeout does not count. A session that is gone ends the loop as failed;
+// a start's hold (the drain) waits.
+func (e *Engine) pausedTurn(ctx context.Context, w registry.PRWork, t fixerTurn) {
+	run, why := e.fixRunOf(ctx, w)
+	if why != "" {
+		e.endTurn(ctx, w, t, turnFailed, "it cannot go on after its pause: "+why)
+		return
+	}
+	if p := e.d.Runtime.Paused(run.role.AgentKind()); p != nil {
+		e.refreshFixer(ctx, w, t)
+		e.fixNote(ctx, w, "paused", fmt.Sprintf("the fixer's turn waits out its pause (%s): its time does not run", p.Error()))
+		return
+	}
+	now := e.now().UTC()
+	next := t
+	next.Runs = append(slices.Clone(t.Runs), t.Run)
+	next.State, next.PausedFor, next.Paused, next.PauseWhy = turnRunning, t.PausedFor+now.Sub(t.Paused), time.Time{}, ""
+	turn, err := e.d.Runtime.ContinueFixer(ctx, runtime.FixerContinue{Work: w.ID, Key: workKey(w), Role: run.role, Cycle: w.Cycle,
+		Text: func(r store.Run) string {
+			return fmt.Sprintf(fixContinueText, t.PauseWhy, store.Deref(r.ReportPath), agents.ReportMarker(r.ID))
+		},
+		Record: func(_ context.Context, r store.Run) error {
+			next.Run, next.Report = r.ID, store.Deref(r.ReportPath)
+			return e.writeTurn(w, next)
+		}})
+	var wait *runtime.WaitError
+	switch {
+	case errors.As(err, &wait) || errors.Is(err, runtime.ErrDraining):
+		e.fixNote(ctx, w, "continue: "+err.Error(), "the fixer's turn waits to go on: "+err.Error())
+		return
+	case errors.Is(err, runtime.ErrFixerGone):
+		e.endTurn(ctx, w, t, turnFailed, "its session is gone")
+		return
+	case err != nil:
+		e.endTurn(ctx, w, t, turnFailed, "it could not go on after its pause: "+err.Error())
+		return
+	}
+	delete(e.fixNotes, w.ID)
+	e.event(ctx, w.TaskID, "fix.resumed", registry.PhaseInfo, fmt.Sprintf("%s: the fixer's pause is over: its turn goes on in the same session "+
+		"(run %s after %s)", workKey(w), turn.Run, t.Run))
 }
 
 // refreshFixer keeps the token of the identity fixer's turn t acts as
@@ -374,7 +525,8 @@ func (e *Engine) refreshFixer(ctx context.Context, w registry.PRWork, t fixerTur
 // endTurn ends the fixer's turn t on PR work w in state (turnSettlePending:
 // its run ended; turnFailed: it did not, for why): the checkout's HEAD and
 // the PR's head on GitHub after the turn are recorded with it (the pushed
-// head when it moved), then the loop moves to held (holdTurn).
+// head when it moved), then the settle reads it (settleTurn), or the loop
+// ends as failed (failTurn), with no new turn.
 func (e *Engine) endTurn(ctx context.Context, w registry.PRWork, t fixerTurn, state, why string) {
 	t.State, t.Why, t.Ended = state, why, e.now()
 	if e.d.Git != nil && t.CheckoutPath != "" && fsx.Exists(t.CheckoutPath) {
@@ -396,42 +548,51 @@ func (e *Engine) endTurn(ctx context.Context, w registry.PRWork, t fixerTurn, st
 		e.log.Warn("fix lane: record a fixer's turn's end", "work", w.ID, "err", err)
 		return // the next tick ends it again
 	}
-	e.holdTurn(ctx, w, t)
+	if state == turnFailed {
+		e.failTurn(ctx, w, t, "the fixer's turn failed: "+why)
+		return
+	}
+	e.settleTurn(ctx, w, t)
 }
 
-// holdTurn moves PR work w, whose fixer's turn t ended (its record says
-// how), to held: its lease released, its checkout kept, with
-// fix.settle_pending (the run, its report, the head before the turn and the
-// pushed head) or fix.failed, and an alert. The settle lands with the next
-// build of the fix lane.
-func (e *Engine) holdTurn(ctx context.Context, w registry.PRWork, t fixerTurn) {
-	if err := e.reg.UpdatePRWork(ctx, w.ID, []string{registry.PRWorkFixing, registry.PRWorkLocalReview, registry.PRWorkPushing},
-		registry.PRWorkHeld, nil); err != nil {
-		e.log.Warn("fix lane: hold a loop whose turn ended", "work", w.ID, "err", err)
+// tendHeld is the lane's pass over PR work w, whose loop waits for you
+// (held): a turn T4a.1's build left waiting for its settle (settle_pending)
+// settles now, under the lease and a fresh read of the owner row, as a
+// start (the fixer side fails closed); a push the settle could not confirm
+// is watched for its late settle (lateSettle). Anything else waits for you.
+func (e *Engine) tendHeld(ctx context.Context, w registry.PRWork) {
+	t, ok, err := e.readTurn(w)
+	if err != nil || !ok || t.Cycle != w.Cycle || t.Run == "" {
 		return
 	}
-	e.releaseLease(ctx, w)
-	delete(e.fixRuns, w.ID)
-	delete(e.fixNotes, w.ID)
-	pushed := "no push (the PR's head on GitHub is the head before)"
-	switch {
-	case t.Pushed != "":
-		pushed = "the PR's head on GitHub moved to " + textx.ShortSHA(t.Pushed)
-	case t.PRHead == "":
-		pushed = "the PR's head on GitHub could not be read (" + t.Unread + ")"
+	switch t.State {
+	case turnUnconfirmed:
+		e.lateSettle(ctx, w, t)
+	case turnSettlePending:
+		ref := PRRef{Repo: w.Repo, Number: w.Number}
+		if err := e.reg.TakePRWorkLease(ctx, w.ID, e.fixHolder, e.now().Add(e.fixLeaseFor())); err != nil {
+			e.log.Warn("fix lane: take the lease of a held settle", "work", w.ID, "err", err)
+			return
+		}
+		if err := e.reg.UpdatePRWork(ctx, w.ID, []string{registry.PRWorkHeld}, registry.PRWorkFixing, nil); err != nil {
+			e.releaseLease(ctx, w)
+			return
+		}
+		if w, err = e.reg.PRWorkByID(ctx, w.ID); err != nil {
+			return
+		}
+		if why, _ := e.ownerRefusal(ctx, w, ref); why != "" {
+			if err := e.reg.UpdatePRWork(ctx, w.ID, []string{registry.PRWorkFixing}, registry.PRWorkHeld, nil); err != nil {
+				e.log.Warn("fix lane: put back a refused held settle", "work", w.ID, "err", err)
+			}
+			e.releaseLease(ctx, w)
+			e.fixRefused(ctx, w, "the settle of the fixer's turn "+t.Run+" waits: "+why)
+			return
+		}
+		e.event(ctx, w.TaskID, "fix.settle", registry.PhaseInfo, fmt.Sprintf("%s: the fixer's turn %s that waited for its settle settles now "+
+			"(cycle %d of %d)", workKey(w), t.Run, w.Cycle, w.Cap))
+		e.settleTurn(ctx, w, t)
 	}
-	where := fmt.Sprintf("run %s, report %s, head before %s, %s; the checkout %s is kept", t.Run, t.Report, textx.ShortSHA(t.HeadBefore),
-		pushed, t.Checkout)
-	if t.State == turnSettlePending {
-		e.event(ctx, w.TaskID, "fix.settle_pending", registry.PhaseInfo, fmt.Sprintf("%s: the fixer's turn ended (%s). Its settle (the push's "+
-			"confirmation and the re-review it asks for) lands with the next build of the fix lane: the loop waits for it, held", workKey(w), where))
-		e.alert(ctx, w.TaskID, fmt.Sprintf("%s: the fixer's turn ended; its settle lands with the next build of the fix lane, so look at its "+
-			"report %s and the PR yourself", workKey(w), t.Report))
-		return
-	}
-	e.event(ctx, w.TaskID, "fix.failed", registry.PhaseFail, fmt.Sprintf("%s: the fixer's turn failed: %s (%s)", workKey(w), t.Why, where))
-	e.alert(ctx, w.TaskID, fmt.Sprintf("%s: the fixer's turn failed (%s); look at the PR and its checkout %s, then stop its loop", workKey(w),
-		t.Why, t.Checkout))
 }
 
 // fixObserved tells you what the runtime saw of a PR's fixer that its

@@ -63,6 +63,10 @@ func (p PushUnanswered) Error() string {
 // Unwrap is the last failure.
 func (p PushUnanswered) Unwrap() error { return p.Err }
 
+// TransientRead is transientRead, for the factory's settle, which confirms
+// a push one read a tick rather than with ConfirmPush's waits.
+func TransientRead(err error) bool { return transientRead(err) }
+
 // transientRead reports whether err, a failed read of the PR's head
 // (remoteHead), is GitHub or the network failing to answer, which a retry
 // may get past: a connection error (no connection, a reset, a DNS

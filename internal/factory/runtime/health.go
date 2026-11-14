@@ -499,6 +499,9 @@ func (r *Runtime) blocked(ctx context.Context, o agents.Observation) []Event {
 			until = *h.ResetAt
 		}
 		ev.Kind, ev.Reason = EventPaused, r.pause(ctx, kind, who, until).Error()
+		if ev.Work != 0 && o.Run != nil { // a fixer's run is abandoned as paused, as on its end (fixerCompleted): the lane waits the pause out
+			r.endRun(ctx, o.Run.ID, PausedPrefix+ev.Reason)
+		}
 	case agents.HealthBlocked, agents.HealthTrustDialog:
 		ev.Kind, ev.Reason = EventBlocked, "dialog: "+cmpText(h.Detail, lastLine(screen))
 	default:

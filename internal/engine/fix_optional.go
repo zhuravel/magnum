@@ -121,10 +121,12 @@ func (e *Engine) settleOptional(ctx context.Context, job *fixJob, entries, needs
 // that fails, or a thread it does not list, shows nothing.
 func (e *Engine) optionalFinding(ctx context.Context, job *fixJob, n needsYouEntry, id int64, read func() ([]github.Thread, error)) bool {
 	owners := readThreadOwners(filepath.Dir(deref(job.run.ReportPath)))
-	at, listed := owners.places[id]
-	if i := strings.LastIndexByte(n.Place, ':'); i > 0 && !owners.others[id] && (!listed || at == n.Place) {
+	at, listed := owners.Place(id)
+	if i := strings.LastIndexByte(n.Place, ':'); i > 0 && !owners.Theirs(id) && (!listed || at == n.Place) {
 		path, line := n.Place[:i], n.Place[i+1:]
-		if slices.ContainsFunc(owners.comments, func(c ownComment) bool { return c.Path == path && strconv.Itoa(c.Line) == line && optionalBody(c.Body) }) {
+		if slices.ContainsFunc(owners.Comments, func(c fixwork.OwnComment) bool {
+			return c.Path == path && strconv.Itoa(c.Line) == line && optionalBody(c.Body)
+		}) {
 			return true
 		}
 	}

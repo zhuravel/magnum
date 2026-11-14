@@ -8,6 +8,7 @@ package engine
 import (
 	"context"
 
+	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/store"
 )
@@ -293,3 +294,22 @@ var (
 	answeredOf   = fixwork.AnsweredOf
 	optionalBody = fixwork.OptionalBody
 )
+
+// What the calls a fixer left ask, in the words a loop's end names them
+// (fixwork's calls_text.go, moved with the factory's settle, its first
+// reader there), under the engine's names.
+var (
+	readThreadOwners = fixwork.ReadThreadOwners
+	needsYouCallsOf  = fixwork.NeedsYouCallsOf
+	needsYouText     = fixwork.NeedsYouText
+	needsYourCall    = fixwork.NeedsYourCall
+	carryOn          = fixwork.CarryOn
+	loopNeedsText    = fixwork.LoopNeedsText
+)
+
+// FixCalls are the calls of the findings the fixer of the loop st left to
+// the author, with those its earlier cycles carry, as the loop's end names
+// them (fixwork.FixCalls).
+func FixCalls(st FixState, prURL, ref string) []attention.FixCall {
+	return fixwork.FixCalls(st, prURL, ref)
+}

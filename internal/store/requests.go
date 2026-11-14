@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 )
 
 // EnqueueRequest inserts a pending request with payload marshalled as JSON
@@ -44,6 +45,22 @@ func (s *Store) PendingRequests(ctx context.Context, limit int) ([]Request, erro
 	reqs, err := collect(rows, scanRequest)
 	if err != nil {
 		return nil, fmt.Errorf("pending requests: %w", err)
+	}
+	return reqs, nil
+}
+
+// RequestsSince returns the requests of kind created at or after since,
+// whatever their state, oldest first: the factory finds by it a request
+// of its own whose id a restart cut from its record.
+func (s *Store) RequestsSince(ctx context.Context, kind string, since time.Time) ([]Request, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT "+cols("", requestColumns)+" FROM requests WHERE kind = ? AND created_at >= ? ORDER BY id",
+		kind, FormatTime(since))
+	if err != nil {
+		return nil, fmt.Errorf("requests since %s: %w", FormatTime(since), err)
+	}
+	reqs, err := collect(rows, scanRequest)
+	if err != nil {
+		return nil, fmt.Errorf("requests since %s: %w", FormatTime(since), err)
 	}
 	return reqs, nil
 }

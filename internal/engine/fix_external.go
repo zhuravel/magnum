@@ -57,8 +57,9 @@ import (
 
 const (
 	// externalFile is the file of the other reviewers' open items, beside
-	// the fixer's report (FixPromptInput.ExternalFile).
-	externalFile = "external-threads.json"
+	// the fixer's report (FixPromptInput.ExternalFile); fixwork reads its
+	// threads by the same name (ReadThreadOwners).
+	externalFile = fixwork.ExternalFile
 	// externalBodyMax bounds a body in the file, in characters, as the
 	// threads file bounds a reply (pipeline's replyExcerptMax).
 	externalBodyMax = 600

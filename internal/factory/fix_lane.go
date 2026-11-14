@@ -67,8 +67,26 @@ func (e *Engine) fixLane(ctx context.Context) {
 	for _, w := range busy {
 		e.tendFix(ctx, w)
 	}
+	// A loop that waits for magnum's re-review reads its end with the key
+	// off too: its next cycle only goes back in line, where it waits.
+	reviewing, err := e.reg.PRWorkIn(ctx, registry.PRWorkReviewing)
+	if err != nil {
+		e.log.Warn("fix lane: read the loops in re-review", "err", err)
+		return
+	}
+	for _, w := range reviewing {
+		e.tendReviewing(ctx, w)
+	}
 	if !e.cfg.Factory.Fixes() {
 		return
+	}
+	held, err := e.reg.PRWorkIn(ctx, registry.PRWorkHeld)
+	if err != nil {
+		e.log.Warn("fix lane: read the loops held for you", "err", err)
+		return
+	}
+	for _, w := range held {
+		e.tendHeld(ctx, w)
 	}
 	e.importFixes(ctx)
 	e.startFixes(ctx)
@@ -180,8 +198,10 @@ func (l fixLane) StopFix(ctx context.Context, p FixStopPayload) (string, error) 
 	return l.e.stopFix(ctx, p.PRRef)
 }
 
-func (l fixLane) FixDone(context.Context, FixDonePayload) (string, error) {
-	return "", errLaterBuild("a fix loop's done (it lifts what the loop's settle left you)")
+// FixDone lifts the attention the PR's fix loop raised for its calls, once
+// you did what they asked (doneFix).
+func (l fixLane) FixDone(ctx context.Context, p FixDonePayload) (string, error) {
+	return l.e.doneFix(ctx, p)
 }
 
 func (l fixLane) FixDecide(context.Context, FixDecidePayload) (string, error) {
@@ -240,9 +260,9 @@ func (e *Engine) fixAskable(ctx context.Context, pr PRRef) (FixPR, registry.PRWo
 			w.FixOff.Since.Local().Format("Jan 2 15:04"))
 	case registry.PRWorkBusy(w.Phase):
 		return FixPR{}, w, fmt.Errorf("a fix loop is at work on %s (%s, cycle %d): ask again after it ends", prLabel(pr), w.Phase, w.Cycle)
-	case w.Phase == registry.PRWorkHeld:
-		return FixPR{}, w, fmt.Errorf("the fixer's last turn on %s waits for its settle, which lands with the next build of the fix lane: "+
-			"stop its loop first", prLabel(pr))
+	case w.Phase == registry.PRWorkHeld && e.settleDue(w):
+		return FixPR{}, w, fmt.Errorf("the fixer's last turn on %s waits for its settle, which runs at the factory's next tick: ask again after it",
+			prLabel(pr))
 	case w.Phase == registry.PRWorkReviewing:
 		return FixPR{}, w, fmt.Errorf("the fix loop on %s waits for magnum's re-review of its push", prLabel(pr))
 	}
@@ -261,6 +281,15 @@ func (e *Engine) fixAskable(ctx context.Context, pr PRRef) (FixPR, registry.PRWo
 			"of the fix lane", prLabel(pr))
 	}
 	return fp, w, nil
+}
+
+// settleDue reports whether held PR work w holds a fixer's turn that waits
+// for its settle (T4a.1's build left it so): tendHeld settles it, and no new
+// fix is asked over it. A loop held for you (its calls, its cap, a failure)
+// takes a new fix, which starts a new loop.
+func (e *Engine) settleDue(w registry.PRWork) bool {
+	t, ok, err := e.readTurn(w)
+	return err != nil || (ok && t.Cycle == w.Cycle && t.Run != "" && t.State == turnSettlePending)
 }
 
 // fixQueue queues a fix of pr: idle work moves to queued at the PR's head,
@@ -315,7 +344,8 @@ func (e *Engine) switchFix(ctx context.Context, p FixSwitchPayload, off bool) (s
 		return fmt.Sprintf("the factory's fixes of %s were off", prLabel(p.PRRef)), nil
 	}
 	to := ""
-	if w.Phase == registry.PRWorkQueued {
+	next := w.Phase == registry.PRWorkQueued && w.Cycle > 1 // a loop's next cycle in line: the loop ends, its calls with it
+	if w.Phase == registry.PRWorkQueued && !next {
 		to = registry.PRWorkIdle
 	}
 	by := "magnum fix --off"
@@ -328,6 +358,9 @@ func (e *Engine) switchFix(ctx context.Context, p FixSwitchPayload, off bool) (s
 		return "", err
 	}
 	e.event(ctx, w.TaskID, "fix.off", registry.PhaseInfo, workKey(w)+": you took the PR out of the factory's fixes")
+	if next {
+		e.cycleNotStarted(ctx, w, "you took the PR out of the factory's fixes")
+	}
 	answer := fmt.Sprintf("the factory no longer fixes %s", prLabel(p.PRRef))
 	if registry.PRWorkBusy(w.Phase) || w.Phase == registry.PRWorkHeld {
 		answer += fmt.Sprintf("; the loop at work (%s) runs on: stop it to end it now", w.Phase)
@@ -353,8 +386,17 @@ func (e *Engine) stopFix(ctx context.Context, pr PRRef) (string, error) {
 	if err := e.d.Runtime.ParkFixer(ctx, w.ID); err != nil {
 		return "", fmt.Errorf("the fixer of %s could not be parked (%w): its loop runs on", prLabel(pr), err)
 	}
+	settling := w.Phase == registry.PRWorkHeld && e.settleDue(w)
 	if err := e.reg.UpdatePRWork(ctx, w.ID, []string{w.Phase}, registry.PRWorkIdle, nil); err != nil {
 		return "", err
+	}
+	l := e.loopOf(w)
+	if w.Phase == registry.PRWorkReviewing { // its forced re-review goes too, in line or in its round (the reviewer's P3-3)
+		e.abortReReview(ctx, w, l)
+	}
+	l.Ended = "stopped"
+	if err := e.writeLoop(w, l); err != nil {
+		e.log.Warn("fix lane: record a stopped loop", "work", w.ID, "err", err)
 	}
 	if err := e.reg.ReleasePRWorkLease(ctx, w.ID, w.LeaseHolder); err != nil {
 		e.log.Warn("fix lane: release a stopped loop's lease", "work", w.ID, "err", err)
@@ -364,7 +406,11 @@ func (e *Engine) stopFix(ctx context.Context, pr PRRef) (string, error) {
 	released := e.releaseFix(ctx, w, "", "its fix loop was stopped")
 	what := fmt.Sprintf("%s: you stopped its fix loop (%s, cycle %d)", workKey(w), w.Phase, w.Cycle)
 	answer := fmt.Sprintf("stopped the fix loop on %s", prLabel(pr))
-	if w.Phase == registry.PRWorkHeld {
+	if w.Phase == registry.PRWorkReviewing {
+		what += "; magnum is asked to take back its re-review"
+		answer += "; magnum is asked to take back its re-review"
+	}
+	if settling {
 		what += "; the fixer's ended turn that waited for its settle is dropped"
 		answer += ": the fixer's ended turn that waited for its settle is dropped (its record stays in " +
 			e.d.Layout.FactoryPRWork(w.Repo, w.Number) + ")"

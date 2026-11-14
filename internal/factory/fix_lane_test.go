@@ -22,12 +22,15 @@ import (
 // the parks (ParkFixer). StartFixer records its run as the runtime does
 // (FixerStart.Record, before the prompt) and leaves it working.
 type fakeFixer struct {
-	starts   []runtime.FixerStart
-	runs     map[string]runtime.FixerRunState
-	tells    []string
-	parks    []int64
-	startErr error
-	seq      int
+	starts       []runtime.FixerStart
+	runs         map[string]runtime.FixerRunState
+	tells        []string
+	parks        []int64
+	startErr     error
+	seq          int
+	continues    []string // the prompts of the ContinueFixer calls
+	continueGone bool     // ContinueFixer finds the fixer's session gone
+	reportDir    string   // where the runs' reports go ("" : the root, never written)
 }
 
 func (f *fakeRuntime) StartFixer(ctx context.Context, s runtime.FixerStart) (runtime.FixerTurn, error) {
@@ -39,7 +42,7 @@ func (f *fakeRuntime) StartFixer(ctx context.Context, s runtime.FixerStart) (run
 	}
 	f.fixer.seq++
 	id := fmt.Sprintf("r-fix-%d", f.fixer.seq)
-	report := "/reviews/factory-fix/fix/" + id + "/fix-report.md"
+	report := f.fixer.reportDir + "/reviews/factory-fix/fix/" + id + "/fix-report.md"
 	f.mu.Unlock()
 	if s.Record != nil {
 		if err := s.Record(ctx, store.Run{ID: id, ReportPath: &report, Kind: store.RunFix}); err != nil {
@@ -51,6 +54,36 @@ func (f *fakeRuntime) StartFixer(ctx context.Context, s runtime.FixerStart) (run
 	if f.fixer.runs == nil {
 		f.fixer.runs = map[string]runtime.FixerRunState{}
 	}
+	f.fixer.runs[id] = runtime.FixerRunState{State: store.RunWorking}
+	return runtime.FixerTurn{Run: id, Report: report, Pane: "p_fix_" + id}, nil
+}
+
+// ContinueFixer goes on with a paused fixer's turn as the runtime does: a
+// new working run recorded before its prompt, unless the fixer's session is
+// gone (continueGone) or a pause holds the kind.
+func (f *fakeRuntime) ContinueFixer(ctx context.Context, c runtime.FixerContinue) (runtime.FixerTurn, error) {
+	f.mu.Lock()
+	if w := f.pauses[c.Role.AgentKind()]; w != nil {
+		f.mu.Unlock()
+		return runtime.FixerTurn{}, w
+	}
+	if f.fixer.continueGone {
+		f.mu.Unlock()
+		return runtime.FixerTurn{}, fmt.Errorf("the fixer of %s: %w", c.Key, runtime.ErrFixerGone)
+	}
+	f.fixer.seq++
+	id := fmt.Sprintf("r-fix-%d", f.fixer.seq)
+	report := f.fixer.reportDir + "/reviews/factory-fix/fix/" + id + "/fix-report.md"
+	f.mu.Unlock()
+	run := store.Run{ID: id, ReportPath: &report, Kind: store.RunFix}
+	if c.Record != nil {
+		if err := c.Record(ctx, run); err != nil {
+			return runtime.FixerTurn{}, err
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.fixer.continues = append(f.fixer.continues, c.Text(run))
 	f.fixer.runs[id] = runtime.FixerRunState{State: store.RunWorking}
 	return runtime.FixerTurn{Run: id, Report: report, Pane: "p_fix_" + id}, nil
 }
@@ -117,6 +150,62 @@ type fakeMagnumFixes struct {
 	reads    []ownerRead
 	answer   func(ref PRRef, leased bool) (fixwork.FixOwner, bool, error)
 	imported int
+	// rereviews are magnum's side of the factory's re-reviews, by FixRef
+	// (fakeMagnumRequests registers each review request it takes);
+	// rereviewErr fails every read of them, onReReview runs at each.
+	rereviews   map[fixwork.FixRef]*fakeReReview
+	rereviewErr error
+	onReReview  func()
+}
+
+// fakeReReview is a re-review the factory asked of magnum: its request,
+// magnum's answer (state, its words) and the end of its round (nil: none
+// yet).
+type fakeReReview struct {
+	request       int64
+	state, answer string
+	end           *FixRoundEnd
+}
+
+func (f *fakeMagnumFixes) FixReReview(_ context.Context, _ PRRef, fix fixwork.FixRef, request int64, _ time.Time) (FixReReview, error) {
+	f.mu.Lock()
+	on := f.onReReview
+	f.mu.Unlock()
+	if on != nil {
+		on()
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.rereviewErr != nil {
+		return FixReReview{}, f.rereviewErr
+	}
+	rr := f.rereviews[fix]
+	if rr == nil {
+		if request > 0 {
+			return FixReReview{Request: request, Gone: true}, nil
+		}
+		return FixReReview{}, nil
+	}
+	out := FixReReview{Request: rr.request, State: rr.state, Answer: rr.answer}
+	if rr.end != nil {
+		end := *rr.end
+		out.End = &end
+	}
+	return out, nil
+}
+
+// endReReview makes magnum's round of the re-review of fix end with
+// outcome, at target.
+func (f *fakeMagnumFixes) endReReview(fix fixwork.FixRef, outcome, by string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	rr := f.rereviews[fix]
+	if rr == nil {
+		rr = &fakeReReview{}
+		f.rereviews[fix] = rr
+	}
+	rr.state = store.RequestDone
+	rr.end = &FixRoundEnd{Outcome: outcome, TargetSHA: fix.Head, By: by, Round: 2}
 }
 
 // ownerRead is one read of an owner row: the PR, and whether its work
@@ -129,7 +218,7 @@ type ownerRead struct {
 
 func newFakeMagnumFixes(reg *registry.Registry) *fakeMagnumFixes {
 	return &fakeMagnumFixes{reg: reg, now: time.Now, owners: map[PRRef]fixwork.FixOwner{}, prs: map[PRRef]FixPR{},
-		imports: map[PRRef]FixImport{}}
+		imports: map[PRRef]FixImport{}, rereviews: map[fixwork.FixRef]*fakeReReview{}}
 }
 
 func (f *fakeMagnumFixes) FixOwner(ctx context.Context, ref PRRef) (fixwork.FixOwner, bool, error) {
@@ -204,6 +293,7 @@ func fixHarness(t *testing.T, edit ...func(d *Deps)) (*harness, *fakeMagnumFixes
 		d.Fixes = fixes
 	}}, edit...)...)
 	fixes.reg, fixes.now = h.reg, h.clock.Now
+	h.rt.fixer.reportDir = t.TempDir()
 	h.cfg.Factory.Fix = config.FactoryFixOn
 	h.cfg.Identities = append(h.cfg.Identities,
 		config.Identity{Name: "zhuravel", Kind: "gh", Login: "zhuravel"},

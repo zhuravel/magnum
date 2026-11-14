@@ -26,9 +26,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -36,6 +34,7 @@ import (
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/gitx"
 	"github.com/zhuravel/magnum/internal/notify"
@@ -292,25 +291,10 @@ func (j *fixJob) work() string {
 		textx.Count(n, "finding", "findings"), sha, open, where)
 }
 
-// descriptionLineRe finds a review body's `Description: ✗` line: a claim of
-// the PR description the review found untrue with no impact
-// (skills/magnum-review/SKILL.md, section 2; eval's scorer reads the same).
-var descriptionLineRe = regexp.MustCompile(`(?m)^[ \t]*(?:[-*][ \t]+)?Description:[ \t]*[✗✘❌]`)
-
-// reviewDescribes reports whether the review file in dir (the judge's
-// agents.PostReviewFile, the file the fixer is handed) has a
-// `Description: ✗` line in its body; false when it is missing or cannot be
-// read.
-func reviewDescribes(dir string) bool {
-	b, err := os.ReadFile(filepath.Join(dir, agents.PostReviewFile))
-	if err != nil {
-		return false
-	}
-	var review struct {
-		Body string `json:"body"`
-	}
-	return json.Unmarshal(b, &review) == nil && descriptionLineRe.MatchString(review.Body)
-}
+// reviewDescribes reports whether the review file in dir has a
+// `Description: ✗` line in its body (fixwork.ReviewDescribes, which the
+// factory's loop reads too).
+var reviewDescribes = fixwork.ReviewDescribes
 
 // reviewDescribed is reviewDescribes of magnum's review of PR number of repo
 // at sha, in that head's review directory, where the fixer finds it.

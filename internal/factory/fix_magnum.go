@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/store"
 )
@@ -34,7 +35,41 @@ type MagnumFixes interface {
 	FactoryOwned(ctx context.Context) ([]FixOwned, error)
 	FixImport(ctx context.Context, ref PRRef) (FixImport, error)
 	FixPR(ctx context.Context, ref PRRef) (FixPR, error)
+	FixReReview(ctx context.Context, ref PRRef, fix fixwork.FixRef, request int64, since time.Time) (FixReReview, error)
 }
+
+// FixReReview is magnum's side of the forced re-review the fix lane asked
+// of a fixer's push (a review request with its FixRef): the request
+// (Request, 0 when none is found; Gone when the id the lane knows is no
+// longer in magnum's table), its state (store.RequestPending, Done or
+// Failed) and magnum's answer, and the end of the round that took it (End,
+// nil while none came), read only from magnum's fix.factory_round event
+// that names the same FixRef.
+type FixReReview struct {
+	Request int64
+	Gone    bool
+	State   string
+	Answer  string
+	End     *FixRoundEnd
+}
+
+// FixRoundEnd is the end of the round that re-reviewed the factory's fix,
+// as magnum's fix.factory_round says it: its outcome (posted, stopped,
+// closed, error, ...), the round, the head it reviewed, its review's link,
+// who stopped it (By, for a stop) and when magnum wrote it.
+type FixRoundEnd struct {
+	Outcome   string
+	Round     int
+	TargetSHA string
+	ReviewURL string
+	By        string
+	At        time.Time
+}
+
+// fixReReviewSlack is how much earlier than the lane's own record of a
+// re-review magnum's rows are read from: both daemons' clocks are the
+// Mac's, and the margin covers a write whose time came just before.
+const fixReReviewSlack = time.Minute
 
 // magnum's registry is the fix lane's: the factory daemon wires Deps.Fixes
 // from NewMagnum's value by this interface, so a method it loses fails the
@@ -244,6 +279,80 @@ func (m *magnumRegistry) FixImport(ctx context.Context, ref PRRef) (FixImport, e
 	}
 	return out, nil
 }
+
+// FixReReview reads magnum's side of the re-review of fix the fix lane
+// asked on PR ref (FixReReview): the request by its id, or, with request
+// 0, the review request since since that carries fix (a restart that cut
+// the lane's record of the id finds it so, and asks no second one), and
+// the fix.factory_round event since since that names fix. No registry has
+// neither.
+func (m *magnumRegistry) FixReReview(ctx context.Context, ref PRRef, fix fixwork.FixRef, request int64, since time.Time) (FixReReview, error) {
+	st, err := m.open()
+	if st == nil || err != nil {
+		return FixReReview{}, err
+	}
+	defer st.Close()
+	since = since.Add(-fixReReviewSlack)
+	var out FixReReview
+	if request > 0 {
+		r, err := st.RequestByID(ctx, request)
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			out.Request, out.Gone = request, true
+		case err != nil:
+			return FixReReview{}, fmt.Errorf("magnum's registry: %w", err)
+		default:
+			out.Request, out.State, out.Answer = r.ID, r.State, store.Deref(r.Result)
+		}
+	} else {
+		reqs, err := st.RequestsSince(ctx, engine.ReqReview, since)
+		if err != nil {
+			return FixReReview{}, fmt.Errorf("magnum's registry: %w", err)
+		}
+		for _, r := range reqs {
+			var p struct {
+				FixRef *fixwork.FixRef `json:"fix_ref"`
+			}
+			if json.Unmarshal(r.Payload, &p) == nil && p.FixRef != nil && *p.FixRef == fix {
+				out.Request, out.State, out.Answer = r.ID, r.State, store.Deref(r.Result)
+			}
+		}
+	}
+	repo, err := st.RepoByFullName(ctx, ref.Repo)
+	if errors.Is(err, store.ErrNotFound) {
+		return out, nil
+	} else if err != nil {
+		return FixReReview{}, fmt.Errorf("magnum's registry: %w", err)
+	}
+	evs, err := st.EventsOfKindsSince(ctx, since, fixFactoryRound)
+	if err != nil {
+		return FixReReview{}, fmt.Errorf("magnum's registry: %w", err)
+	}
+	subject := engine.PRSubject(repo, ref.Number)
+	for _, ev := range evs {
+		if store.Deref(ev.Subject) != subject {
+			continue
+		}
+		var d struct {
+			FixRef    *fixwork.FixRef `json:"fix_ref"`
+			Round     int             `json:"round"`
+			Outcome   string          `json:"outcome"`
+			TargetSHA string          `json:"target_sha"`
+			ReviewURL string          `json:"review_url"`
+			By        string          `json:"by"`
+		}
+		if json.Unmarshal(ev.Data, &d) != nil || d.FixRef == nil || *d.FixRef != fix {
+			continue
+		}
+		out.End = &FixRoundEnd{Outcome: d.Outcome, Round: d.Round, TargetSHA: d.TargetSHA, ReviewURL: d.ReviewURL, By: d.By, At: ev.At}
+		break // one end per fix: magnum writes it once
+	}
+	return out, nil
+}
+
+// fixFactoryRound is magnum's event of the end of a round of the factory's
+// fix (engine's fix_factory.go), which names its FixRef.
+const fixFactoryRound = "fix.factory_round"
 
 // FixPR reads PR ref as the fixer's start needs it (FixPR); no PR and no
 // registry are a PR not found.

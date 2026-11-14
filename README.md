@@ -4569,11 +4569,11 @@ stages = [
   [DECISIONS](docs/DECISIONS.md), "The factory becomes the only fixer"). `fix` is `"off"` (the default) or `"on"`;
   any other word is refused, naming the key. While it is off, every PR request of the fix lane (a fix, its off, on,
   done and decide, a CI fix, a merge of the parent, a stop of a fix loop, a hand-off) is answered that the factory
-  does not fix PRs yet, naming `[factory] fix`, and nothing starts. This build refuses `"on"`: its fixer pushes and
-  replies inside its turn, and the settle of that turn (the confirmation of the push, the re-review it asks for)
-  lands with the next build of the fix lane, so `magnum config` (which `magnum install`, `daemon-restart` and
-  `factory install` run with the build that will run) fails on it, and a daemon that starts on it anyway takes it as
-  `"off"` and says so in its log. What the lane does once the key is on: it imports, once per handover, the records
+  does not fix PRs yet, naming `[factory] fix`, and nothing starts. This build still refuses `"on"`: it settles the
+  fixer's turn and cycles the loop, but the other reviewers' threads, your decisions on the fixer's calls, the start
+  of held fixes and the readers of the factory's fix records come with the next build of the fix lane, so `magnum
+  config` (which `magnum install`, `daemon-restart` and `factory install` run with the build that will run) fails on
+  it, and a daemon that starts on it anyway takes it as `"off"` and says so in its log. What the lane does once the key is on: it imports, once per handover, the records
   Magnum kept of its fix loop on each PR handed over (your opt-out, the open ledger, the CI records, the calls; a
   held fix becomes a queued fix), queues a fix per PR (a second one asked while it is queued fixes the newest
   head), and starts it only under the factory's lease on the PR and a fresh read of Magnum's owner row that names
@@ -4582,10 +4582,24 @@ stages = [
   nothing to fix drops the fix, saying why (`fix.refused`), and a held fix Magnum left is dropped too once the PR
   moved off the head it was held at, as Magnum drops one. The fixer `fx-fixer`
   runs in the factory's herdr session in a workspace named `factory fix <owner>/<name>#<N>`, in the PR's fix
-  checkout, with that identity's token alone, kept fresh while its turn runs; its turn is bounded by its timeout.
-  When the turn ends the loop waits, held, for the settle, with an alert, keeping its checkout and its record
-  (`turn.json` in the PR's folder under `factory/pr-work`). A restart keeps the fixer's pane: the next daemon takes
-  the loop's lease once it ran out, and `magnum factory status` lists the fix loops at work. `fix_max_active` (at
+  checkout, with that identity's token alone, kept fresh while its turn runs; its turn is bounded by its timeout,
+  which does not run while its agent kind is paused (a usage limit, a logout): a fix asked then waits in line, and a
+  turn the pause cut short waits, holding Magnum's rounds, and goes on in the same session once the pause is over.
+  A turn whose session is gone, or that failed, ends the loop as failed, with no new turn. When the turn ends the
+  factory settles it (`turn.json` and `loop.json` in the PR's folder under `factory/pr-work`, read again after a
+  restart): a push must be the checkout's HEAD, one of the commits its report lists, and GitHub's head of the PR (a
+  GitHub that does not answer is tried each tick for 30 minutes, then the fix fails as unconfirmed, and a tick that
+  finds the push on GitHub within a day settles it late); the loop stays in phase `fixing`, holding Magnum's rounds,
+  until Magnum's requests table holds the forced re-review of the push (its FixRef: the work, the cycle and the
+  head) and Magnum answered it, then waits in `reviewing`. It reads the re-review's end only from Magnum's
+  `fix.factory_round` naming that FixRef: findings start the next cycle, in line, up to `fix_cycles` (the PR's
+  `[[watch]]`'s, else `[pipeline]`'s), a clean review ends the loop, the cap, the fixer's calls, a failed run, a
+  re-review that did not post or that Magnum refused (an older build), and no end within `[pipeline]
+  magnum_late_after`, end it held for you: each raises the PR's attention in Magnum by request, the cap's words
+  before any calls the loop carries, with the factory's alert; a `fix_done` request to the factory lifts the
+  fixer's calls by request (`magnum fix --done` sends one once the CLI's fix commands move to the factory). Stopping a loop that waits for its re-review asks Magnum to take that round back. A restart keeps the
+  fixer's pane: the next daemon takes the loop's lease once it ran out, and `magnum factory status` lists the fix
+  loops at work. `fix_max_active` (at
   least 1, default 2) bounds
   the fix loops that run at once across your PRs, in fix copies and per-PR checkouts alike, apart from
   `max_active`; `fix_local_review` (default `true`) has a fix cycle run the local review on the fixer's change

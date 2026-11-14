@@ -254,4 +254,20 @@ func TestAFixerStuckOnADialogRaisesABlockedEvent(t *testing.T) {
 	if again := only(g.observeN(2), EventBlocked); len(again) != 1 || again[0].Work != 5 {
 		t.Fatalf("a second blocked spell gave %+v, want one more event", again)
 	}
+
+	// An overload on a fixer's blocked screen is its kind's pause, as for a
+	// task's role: the fix work's paused event, and its run abandoned as
+	// paused, which the fix lane waits out and goes on from.
+	turn = g.startFixerTurn(6, 8)
+	g.observe()
+	other := fixerAgent(6)
+	g.h.screen(other, `  ⎿  API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`+"\n")
+	g.h.setStatus(other, herdr.StatusBlocked)
+	paused := only(g.observeN(3), EventPaused)
+	if len(paused) != 1 || paused[0].Work != 6 || !strings.Contains(paused[0].Reason, "overload") {
+		t.Fatalf("paused events %+v, want the fix work 6's", paused)
+	}
+	if run := g.storeRun(turn.Run); run.State != store.RunAbandoned || !strings.HasPrefix(store.Deref(run.Error), PausedPrefix) {
+		t.Fatalf("the paused fixer's run is %s (%s), want abandoned as paused", run.State, store.Deref(run.Error))
+	}
 }

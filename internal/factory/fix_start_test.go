@@ -22,9 +22,16 @@ type fixGitHub struct {
 	head    string
 	headErr error
 	views   int
+	onView  func() // runs at each read, without the lock
 }
 
 func (g *fixGitHub) ViewPR(_ context.Context, _ string, number int) (PRView, error) {
+	g.mu.Lock()
+	on := g.onView
+	g.mu.Unlock()
+	if on != nil {
+		on()
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.views++
