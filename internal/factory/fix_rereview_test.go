@@ -79,7 +79,8 @@ func TestTheLoopReadsItsReReviewsEndByFixRefAcrossARestart(t *testing.T) {
 		}},
 		{"unknown", "fix.failed", "runs a build older than the factory's", registry.PRWorkHeld, func(r *settleRig, ref fixwork.FixRef) {
 			r.fixes.mu.Lock()
-			r.fixes.rereviews[ref].state, r.fixes.rereviews[ref].answer = store.RequestFailed, `review: json: unknown field "fix_ref"`
+			r.fixes.rereviews[ref].state, r.fixes.rereviews[ref].answer = store.RequestFailed,
+				"request 100 (review): this daemon predates \"fix_ref\": restart it (`magnum daemon-restart`), then retry"
 			r.fixes.mu.Unlock()
 		}},
 	} {

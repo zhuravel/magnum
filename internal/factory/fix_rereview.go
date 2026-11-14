@@ -161,7 +161,8 @@ func (e *Engine) toReviewing(ctx context.Context, w registry.PRWork, rr *fixReRe
 func (e *Engine) reReviewRefused(ctx context.Context, w registry.PRWork, l fixLoop, answer string) {
 	head := textx.ShortSHA(l.ReReview.Ref.Head)
 	why := fmt.Sprintf("fix loop ended: magnum refused the re-review of %s: %s", head, textx.Clip(textx.FirstLine(answer), 300))
-	if strings.Contains(answer, "unknown request kind") || strings.Contains(answer, "unknown field") {
+	if strings.Contains(answer, "unknown request kind") || strings.Contains(answer, "this daemon predates") ||
+		strings.Contains(answer, "unknown field") {
 		why = fmt.Sprintf("fix loop ended: magnum's daemon runs a build older than the factory's and does not know its re-review of %s (%s): "+
 			"restart it on this build (`magnum daemon-restart --drain`)", head, textx.Clip(textx.FirstLine(answer), 200))
 	}
