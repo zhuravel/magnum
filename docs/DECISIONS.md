@@ -28454,6 +28454,130 @@ skill versions); people add theirs to the sections before it, at the end of the 
     is: it checks what the wired lease reader returns for an unowned PR, not that the reader is never called (the
     review's mutant w), which the reviewer found enough. The reviewer's two conditions on T4a.2 are in this entry's
     opening, beside what T4a.2 owns.
+- **The factory's fix loop settles and cycles** (2026-11-14, task T4a.2 of the move above; the controller split T4a's
+  rest in two: T4a.2 the settle, the re-review with FixRef, the cycles to the cap, the resume of a paused, failed or
+  lost turn, the fixer's blocked event, Waits and Carried; T4a.3 the decisions, the other reviewers' threads with the
+  four fixwork moves left, the held fixes' starts and the readers split at `flipped_at`). A loop the factory runs now
+  reaches the ends magnum's does, and nothing is held for a settle that never comes.
+  - The refusal of `[factory] fix = "on"` stays in this build (T4a.1's P2): T4a.3 lifts it in its last commit, once
+    the loop is whole, and lifting it switches nothing on, since the operator's config keeps `fix = "off"` until he
+    says otherwise. The owner's rule that the readers of fix data move in the same commits as the data holds here
+    only because the refusal keeps the factory from writing live fix data: T4a.3's reader commits (magnum stats FIX
+    CYCLES, the factory's FixRecords and FixLoopsOf, evidence.sh "Fixer trial", prstatus FixLoop, the status
+    comment's fixing stage) land before the commit that lifts the refusal (the reviewer's P3-1 on T4a.2).
+  - The settle (`fix_settle.go`, the port of the engine's fix_settle.go and fix_confirm.go). The fixer pushes and
+    replies inside its turn; once its run ended the settle reads its report and decides the cycle, in phase fixing
+    under the factory's lease. No report, another run's, a broken one, or a push the fixer says failed, end the loop
+    as failed. A push must be the checkout's HEAD, one of the commits the report lists, and GitHub's head of the PR:
+    one read a tick (the engine sleeps in its settle; the factory's tick does not), a head GitHub shows otherwise
+    looked at again on the next ticks (`fixPushLooks`, 3), a read that fails as GitHub or the network failing to
+    answer (`fixwork.TransientRead`, exported for it) tried each tick for `fixConfirmCap` (30 minutes) from the first
+    failure (`fix.push_confirming`, once), any other failure or the cap failing the fix as unconfirmed, held for you
+    with the attention raised. The turn's record keeps the push, and a tick within `fixPushKeep` (24 hours) that finds
+    exactly it as the PR's head settles it late, once (`fix.push_confirmed_late`): under the lease and a fresh read of
+    the owner row, as a start, the failure's attention lifted by request with its words; a PR that moved on or closed,
+    or a review of magnum's at the push since the failure, ends the watch (`fix.late_dropped`). An entry of "##
+    Optional calls" the review file beside the report shows to be a P3 whose Fix is the author's call holds nothing
+    and is kept as an optional call (`loop.json`); this build reads no GitHub thread, so one only an earlier review
+    holds is a Needs you entry. What earlier cycles left and this one asked or was handed again goes from the carry
+    (`fixwork.CarriedLeft`). The turn's record moves to settled before the side effects, so a restart does none of
+    them twice: they go on from the loop's record (`afterSettle`). A turn T4a.1's build left held, waiting for its
+    settle, settles so from its record (`tendHeld`), after a restart too. magnum's files of the review the turn fixes
+    (its round's threads file and the review file) are copied beside the turn's report at its start
+    (`placeReview`), where the calls are placed, as they lie beside magnum's own fixer's report.
+  - The re-review hand-off, by the contract of the reviewer's P1 on T4a.2 and the controller's ruling (the factory
+    side; the engine's `holds()` does not change). magnum's dispatch waits on the factory only in phase fixing, so the
+    loop stays in fixing, its lease renewed, from the fixer's push through the confirmation and the replies until
+    magnum's requests table holds the forced re-review (a review request with its FixRef: the work, the cycle and the
+    pushed head), and then until magnum's daemon answered it, for `fixAnswerWait` (a lease's span) at most, which
+    narrows the window in which a tick of magnum's between its requests and its dispatch could start a plain round
+    on the push. No path writes `pushing` or `local_review` in between (`TestMagnumStartsNoPlainRoundOnTheFixersPushBeforeItsReReview`
+    reads the phase `holds()` reads at every read of GitHub's head, of magnum's requests, and at the request's write,
+    and fails on the mutant that sets `pushing` before the request). The request is an effect keyed by its FixRef:
+    the loop's record names it before the request is written, so a restart that cut the request's id finds the
+    request in magnum's table (`store.RequestsSince`, a new read on magnum's registry, query only) and asks no second
+    one. The end is read only from magnum's `fix.factory_round` naming the FixRef (`MagnumFixes.FixReReview`), after a
+    restart too: posted goes on by the engine's rules, stopped ends the loop saying who stopped it (with calls: needs
+    you), closed ends it quietly, error and any other outcome end it as failed, and a request magnum answers as failed
+    ends the cycle with why and starts nothing: an older build's unknown kind or field is named as such, with the
+    restart that cures it. No end within `[pipeline] magnum_late_after` of the request (0: never) needs you, with the
+    factory's alert. Stopping a loop in reviewing asks magnum to take its re-review back (an abort with the FixRef,
+    the reviewer's P3-3), and the stopped end that follows is no end of the loop's. The drain (`install --drain`)
+    waits for fixing, not for reviewing.
+  - The cycles (`fix_rereview.go`, the port of `continueFixLoop`). Findings, or a `Description: ✗` line in the
+    re-review's body (`fixwork.ReviewDescribes`, moved from the engine), run the next cycle while cycles are left;
+    nothing found and nothing kept open ends the loop as done; at the cap it ends as capped, the cap's words before
+    any calls it carries (the newest entry under Operations); calls and no next cycle end it as needs you. The cap is
+    `fix_cycles`, the PR's `[[watch]]`'s, else `[pipeline]`'s (`pr_work.cap`, set when the loop is queued; the
+    reviewer's P2-1: `autofix_max_loops` is the look's daily cap of loop starts, T4d's). The next cycle goes back in
+    line (queued, its cycle counted, at the re-review's head), so it starts as any fix does: within `fix_max_active`,
+    under a fresh lease and owner row, on magnum's last review, claiming its checkout again at the PR's remote head
+    (the engine started it at once; the factory's limit counts it). A next cycle that cannot start ends the loop with
+    its calls (needs you), else quietly. The cap's words name the PR's fixer turns across loops (`loop.json` Runs) but
+    no split of the findings by origin, which needs magnum's findings' titles: no split is better than a guessed one.
+  - The loop's record (`loop.json` in the PR work's folder; no migration: 0009 and the folder hold everything). It
+    keeps the calls the last cycle's fixer left while its push is re-reviewed, the calls the loop carries to its end
+    (`Carried`, `fixwork.FixCarry`), the keys of the items its fixer leaves alone (`Waits`, which T4a.3's external
+    file marks), the optional calls, the re-review's effect and the attention the loop's end raised, across cycles
+    and restarts (the reviewer's P2-2; `TestAFactoryLoopKeepsItsWaitsAndCarriedCallsAcrossCyclesAndARestart`).
+  - The ends (`fix_loop.go`). A loop ends quietly (idle: done, a stop, a PR that moved on) or needing you (held), its
+    fixer parked and its checkout let go, so a loop that waits for you holds no fix copy and counts toward no
+    `fix_max_active`. Every end that needs you raises the PR's attention on magnum's row by request
+    (`fixwork.ReqFixAttention`: Raise, the end's words, the cause `needs_you`, `capped` or `failed`), with the
+    factory's alert (the reviewer's P2-4). The factory's `fix_done` request lifts the attention of the fixer's calls
+    by request with the same words, only the attention you saw, never a cap's or a failure's (a new `magnum fix` loop
+    answers those), as magnum's own `--done`; the CLI sends it once its fix commands move to the factory (T7).
+  - The turn's pause, loss and failure, one rule each (the reviewer's P2-3; T4a.1's review's condition 3). A start
+    while the fixer's kind is paused waits it out in line, taking no lease, which would hold magnum's rounds for the
+    pause's hours (the engine's held paused fix). A turn its kind's pause cuts short (the runtime abandons its run as
+    paused, on its end or on a blocked screen) waits in fixing, its lease renewed so magnum's rounds stay held, its
+    timeout not running, and goes on in the same session once the pause is over (`runtime.ContinueFixer`: a new run
+    in the live session, recorded before its prompt, which names its report and marker; the turn's record keeps the
+    earlier runs). A turn whose session is gone, or that failed, ends the loop as failed, with no new turn.
+  - The fixer's blocked event (T4a.1's review's condition 4): the runtime's blocked observation gives the fix work's
+    event (`Event.Work`) for a fix row, and the lane writes `fix.blocked` with an alert, once per blocked spell.
+  - fixwork moves, in this commit as their first factory reader (the reviewer's P2-2): `ReadThreadOwners` (with
+    `ThreadOwners.Owner`, `Place` and `Theirs`, and the external file's name, `ExternalFile`), `NeedsYouCallsOf`,
+    `NeedsYouCalls`, `FixCalls`, and the words they need (`NeedsYouText`, `NeedsYourCall`, `NeedYourCall`,
+    `NeedsYouNames`, `CarryOn`, `LoopCalls`, `LoopNeedsText`), with `ReviewDescribes`. The engine calls them under
+    its names (engine/fixwork.go), with no change of behavior. The external-threads writer stays in the engine for
+    T4a.3, and `TestTheFactorysFixerLeavesAWaitingThreadAlone` with it (the waits mark lives in that file).
+  - Port debt (the freeze's list; the reviewer's P3-2): the carry of the calls to every end of the loop and the cap
+    that names itself before them are ported here (`TestTheFactorysFixerCarriesTheCallsBackAtEveryEnd`, its cap row);
+    the external file's waiting mark of a call's thread (`externalItems.waiting`, `fixwork.CallRoots`) is T4a.3's,
+    with that file's writer; the look's start beside the fixer's calls (`openLookRead`, `besideCarry`, `lookOpen`,
+    `callsLetStart`) and the new loop that keeps the calls it carries are T4d's, the open verdict's.
+  - Not in this build (the brief's items 5 and 6, which the brief lets go after items 3 and 4): each cycle still
+    starts its fixer fresh (StartFixer parks a live fixer and starts a new session), so there is no conversation to
+    compact across cycles yet (the engine's fix_compact, which never compacts a fresh fixer), and the App token's
+    pane renewal and the replies' identity (the rest of fix_app_test) wait with the resume of one fixer across a
+    loop's cycles. Both land before the refusal is lifted, or are ruled out by then.
+  - Tests, each seen failing on T4a.1's behavior (the settle held, no re-review read, no pause check, `fix_done` a
+    later build's): `TestAFixersTurnSettlesOnceAcrossARestart` (replaces T4a.1's
+    `TestAFixersEndedTurnWaitsForTheSettleWithoutAPush` and `TestAHeldSettlePendingRowKeepsItsRunAndHeads`: a T4a.1
+    turn record decodes and settles once), `TestAPushTheFactoryCannotConfirmSettlesLate`,
+    `TestTheReReviewOfTheFixersPushNamesItsFixRef`, `TestMagnumStartsNoPlainRoundOnTheFixersPushBeforeItsReReview`,
+    `TestTheReReviewRequestIsSentOnceAcrossAFactoryRestart`, `TestTheLoopReadsItsReReviewsEndByFixRefAcrossARestart`
+    (posted, stopped, error, unknown), `TestAReReviewThatNeverComesNeedsYouAfterMagnumLateAfter`,
+    `TestALoopCyclesOnTheReReviewsFindingsUpToItsCap` (with the watch's `fix_cycles` row),
+    `TestTheFactorysFixerCarriesTheCallsBackAtEveryEnd`, `TestAFactoryLoopKeepsItsWaitsAndCarriedCallsAcrossCyclesAndARestart`,
+    `TestEveryEndThatNeedsYouRaisesThePRsAttentionByRequest`, `TestFixDoneLiftsTheAttentionTheLoopRaised`,
+    `TestStoppingALoopInReviewTakesBackItsReReview`, `TestAFixStartWaitsOutItsFixersPause`,
+    `TestAFixersTurnPausedPartwayContinuesWithoutItsTimeoutRunning` (replaces the paused row of
+    `TestAFixWhoseRunFailsWaitsForYou`), `TestALostFixersSessionEndsTheTurnAsFailed`,
+    `TestAFailedFixersTurnEndsTheLoopWithWhy`, `TestAFixerStuckOnADialogRaisesABlockedEvent` (internal/factory and
+    internal/factory/runtime, with the overload on a fixer's blocked screen), `TestRequestsSinceFindsAKindsRequestsInAnyState`
+    (internal/store) and `TestTheFactoryDaemonWiresTheFixLane` (the writer, internal/cli).
+  - Ports from the engine, by their replacement: fix_loop_test's clean end, its next cycle, its cap, its needs you,
+    the re-review that did not post, the aborted re-review and the loop stranded in reviewing at startup, and
+    fix_rereview_test's own re-review against a reply round's or the scheduler's (only the FixRef's end counts), are in
+    the tests above; fix_confirm_test and fix_confirm_late_test in the late settle's and the hand-off's;
+    fix_carry_test in the carry's; fix_cap_test's words in the cap's row (no split); fix_done_test in
+    `TestFixDoneLiftsTheAttentionTheLoopRaised`; fix_held_test's wait for the fixer's pause in
+    `TestAFixStartWaitsOutItsFixersPause`. Left: fix_compact_test and the rest of fix_app_test (above), fix_state_test
+    (the loop's record is the factory's own, `loop.json`), fix_optional_test (no thread is read), fix_read_hold_test,
+    fix_notes_test, fix_needs_asked_test (unchanged in fixwork), the drain's and autofix's rows of fix_loop_test (T4d),
+    fix_round_test's typed-into-the-pane line, and the held fixes' starts of fix_held_test (T4a.3).
 
 ## Learned rules
 
