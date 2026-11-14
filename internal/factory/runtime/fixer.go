@@ -15,20 +15,26 @@ package runtime
 // PR (FixerLabel), in the checkout the claim gave the PR, with the pane
 // env its fix identity gives it (agents.Manager.PaneEnv: that identity's
 // GitHub token alone, onlyIdentityToken). The fix lane (package factory)
-// starts its turn (StartFixer), reads it (FixerRun), tells it its time is up
-// (TellFixer) and parks it (ParkFixer); the runtime's watchdog and its
-// recoveries are the tasks' and leave the fixer alone, so the lane bounds
-// its turn itself.
+// starts a loop's first turn (StartFixer), brings the loop's fixer back for
+// a next cycle (ResumeFixer: a pane of another identity parked first) and
+// prompts it (PromptFixer), reads its pane's context figure (FixerPane),
+// compacts it or starts it fresh in its pane (CompactFixer, FreshFixer),
+// goes on with a paused turn (ContinueFixer, never as another identity),
+// reads a run (FixerRun), tells it its time is up (TellFixer) and parks it
+// (ParkFixer); the runtime's watchdog and its recoveries are the tasks' and
+// leave the fixer alone, so the lane bounds its turn itself.
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/store"
 )
 
@@ -99,20 +105,48 @@ type FixerStart struct {
 	Record   func(ctx context.Context, run store.Run) error
 }
 
-// FixerTurn is a fixer's turn StartFixer started: its run, the report the
-// run writes and the fixer's pane.
+// FixerTurn is a fixer's turn StartFixer or PromptFixer started: its run,
+// the report the run writes and the fixer's pane, and Renewed: the live
+// fixer StartFixer parked first acted as another identity than the turn's
+// (its pane's gh selection or its commits' author: fixRenewKeys).
 type FixerTurn struct {
 	Run, Report, Pane string
+	Renewed           bool
+}
+
+// fixRenewKeys are the pane env keys that tell which identity a fixer pane
+// acts as: its gh selection and its commits' author (the engine's
+// fixRenewKeys). The MAGNUM_* keys do not count: a pane made before they
+// were set is the same identity.
+var fixRenewKeys = []string{"GH_CONFIG_DIR", "GIT_AUTHOR_EMAIL"}
+
+// ErrFixerIdentity is ContinueFixer's answer when the fixer's live pane was
+// made as another identity than its role resolves now (a change of the
+// watch's fix_identity or of the App's user_id while its turn paused, which
+// a daemon restart brings): its turn must not go on as the old one.
+var ErrFixerIdentity = errors.New("its pane acts as another identity than its fix identity now")
+
+// otherIdentity reports whether live session s's pane was made as another
+// identity than role's pane from env would act as (agents.Manager.PaneEnv,
+// on fixRenewKeys, a missing key counting as ""). An identity that does not
+// resolve is an error: no pane would be made for it.
+func (r *Runtime) otherIdentity(s store.Session, env map[string]string, role config.Role) (bool, error) {
+	want, err := r.mgr.PaneEnv(env, role)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(fixRenewKeys, func(k string) bool { return s.Env[k] != want[k] }), nil
 }
 
 // StartFixer starts a fixer's turn on PR work f.Work: under the holds of a
 // start (mayStart: the daemon's drain, the engine's holds, the fixer kind's
 // pause, the Mac's critical memory, a CLI logged out; a *WaitError then),
 // a live fixer of the PR an earlier loop left is parked, so the loop's
-// fixer starts fresh (its first cycle needs no compaction: a fixer resumed
-// across cycles comes with the cycles), then its workspace in the factory's
-// herdr session (FixerLabel, the fixer's pane alone, in f.Checkout), its
-// agent, a run of kind fix (store.RunFix) and its prompt (the fix prompt,
+// fixer starts fresh (its first cycle needs no compaction; a next cycle
+// resumes it, ResumeFixer), saying whether it acted as another identity
+// (FixerTurn.Renewed), then its workspace in the factory's herdr session
+// (FixerLabel, the fixer's pane alone, in f.Checkout), its agent, a run of
+// kind fix (store.RunFix) and its prompt (the fix prompt,
 // agents.Manager.FixPrompt, with f.Input), after f.Record. A prompt refused
 // before it was sent abandons the run and fails; one that may have arrived
 // (stalled, unacknowledged) is a turn the lane watches, never sent again.
@@ -127,27 +161,50 @@ func (r *Runtime) StartFixer(ctx context.Context, f FixerStart) (FixerTurn, erro
 	if _, err := r.mayStart(ctx, f.Role); err != nil {
 		return FixerTurn{}, err
 	}
+	renewed := false
 	if s, err := r.st.LiveSessionByPRRole(ctx, pr.ID, f.Role.Name); err == nil {
+		renewed, _ = r.otherIdentity(s, f.Env, f.Role) // an identity that does not resolve fails at its pane below
 		if _, err := r.mgr.ParkSessions(ctx, pr, []int64{s.ID}); err != nil {
 			return FixerTurn{}, fmt.Errorf("the fixer of %s: park the fixer an earlier loop left: %w", f.Key, err)
 		}
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return FixerTurn{}, fmt.Errorf("the fixer of %s: %w", f.Key, err)
 	}
-	ws, err := r.mgr.EnsureWorkspace(ctx, pr, f.Checkout, f.Env, FixerLabel(f.Key), []config.Role{f.Role})
+	pane, err := r.fixerPane(ctx, pr, f.Key, f.Checkout, f.Env, f.Role)
 	if err != nil {
-		return FixerTurn{}, fmt.Errorf("the fixer of %s: %w", f.Key, err)
-	}
-	pane := ws.Panes[agents.Role(f.Role.Name)]
-	if pane == "" {
-		if ws, err = r.mgr.EnsurePane(ctx, pr, ws, f.Checkout, f.Env, f.Role); err != nil {
-			return FixerTurn{}, fmt.Errorf("the fixer of %s: its pane: %w", f.Key, err)
-		}
-		pane = ws.Panes[agents.Role(f.Role.Name)]
+		return FixerTurn{}, err
 	}
 	if err := r.mgr.StartAgent(ctx, pr, f.Role, pane, ""); err != nil {
 		return FixerTurn{}, fmt.Errorf("the fixer of %s: %w", f.Key, err)
 	}
+	turn, err := r.promptFixer(ctx, pr, f)
+	turn.Pane, turn.Renewed = pane, renewed
+	return turn, err
+}
+
+// fixerPane is the fixer's pane of PR row pr (its fix work's PR key), in
+// its workspace of the factory's herdr session (FixerLabel, the fixer's
+// pane alone, in checkout, with env), made when it has none.
+func (r *Runtime) fixerPane(ctx context.Context, pr store.PR, key, checkout string, env map[string]string, role config.Role) (string, error) {
+	ws, err := r.mgr.EnsureWorkspace(ctx, pr, checkout, env, FixerLabel(key), []config.Role{role})
+	if err != nil {
+		return "", fmt.Errorf("the fixer of %s: %w", key, err)
+	}
+	pane := ws.Panes[agents.Role(role.Name)]
+	if pane == "" {
+		if ws, err = r.mgr.EnsurePane(ctx, pr, ws, checkout, env, role); err != nil {
+			return "", fmt.Errorf("the fixer of %s: its pane: %w", key, err)
+		}
+		pane = ws.Panes[agents.Role(role.Name)]
+	}
+	return pane, nil
+}
+
+// promptFixer sends the fix prompt of f to the fixer of PR row pr, whose
+// agent is up: a run of kind fix in f.Cycle's round, f.Record before the
+// prompt (an error there abandons the run, with nothing sent), and the
+// prompt (agents.Manager.FixPrompt with f.Input), as StartFixer's doc says.
+func (r *Runtime) promptFixer(ctx context.Context, pr store.PR, f FixerStart) (FixerTurn, error) {
 	run, err := r.mgr.NewRun(ctx, pr, agents.Role(f.Role.Name), store.RunFix, max(f.Cycle, 1))
 	if err != nil {
 		return FixerTurn{}, fmt.Errorf("the fixer of %s: %w", f.Key, err)
@@ -166,7 +223,226 @@ func (r *Runtime) StartFixer(ctx context.Context, f FixerStart) (FixerTurn, erro
 	if err := r.submitFixer(ctx, f.Key, f.Work, run, text); err != nil {
 		return FixerTurn{}, err
 	}
-	return FixerTurn{Run: run.ID, Report: store.Deref(run.ReportPath), Pane: pane}, nil
+	return FixerTurn{Run: run.ID, Report: store.Deref(run.ReportPath)}, nil
+}
+
+// FixerResume is a next cycle's fixer as the fix lane brings it back
+// (ResumeFixer): the PR's fix work and its PR (Work, Key), the checkout its
+// pane works in and the pane's env (as FixerStart's), and the fixer role as
+// the PR's watch resolves it now.
+type FixerResume struct {
+	Work     int64
+	Key      string
+	Checkout string
+	Env      map[string]string
+	Role     config.Role
+}
+
+// FixerResumed is the fixer ResumeFixer brought back: its pane; Resumed,
+// its conversation goes on (its live session kept, or its parked one
+// resumed), false for a fixer started fresh with nothing to resume; Live,
+// its session was live before the cycle (its status line drawn long ago);
+// and Renewed, its live pane acted as another identity and was parked
+// first.
+type FixerResumed struct {
+	Pane                   string
+	Resumed, Live, Renewed bool
+}
+
+// ResumeFixer brings back the fixer of PR work f.Work for a next cycle of
+// its loop, before the cycle's prompt (PromptFixer), under the holds of a
+// start (mayStart: a *WaitError): a live fixer acting as f.Role's identity
+// is kept as it is; one acting as another (fixRenewKeys: a fixer App's
+// change, or its user_id's) is parked first (Renewed: the engine's
+// fixRenewPane), and the conversation toReviewing's park kept (the agents
+// store's resume id of the fix row and role, agents.Manager.ResumeID) goes
+// on in its workspace's pane, made with f.Env when it has none; a resume
+// that fails, or nothing to resume, starts the fixer fresh (Resumed false),
+// as the engine's ensureAgent does.
+func (r *Runtime) ResumeFixer(ctx context.Context, f FixerResume) (FixerResumed, error) {
+	if !f.Role.Fix {
+		return FixerResumed{}, fmt.Errorf("the fixer of %s: %s is no fix role", f.Key, f.Role.Name)
+	}
+	pr, err := fixRowIn(ctx, r.st, f.Work)
+	if err != nil {
+		return FixerResumed{}, fmt.Errorf("the fixer of %s: %w", f.Key, err)
+	}
+	if _, err := r.mayStart(ctx, f.Role); err != nil {
+		return FixerResumed{}, err
+	}
+	var out FixerResumed
+	switch s, err := r.st.LiveSessionByPRRole(ctx, pr.ID, f.Role.Name); {
+	case errors.Is(err, store.ErrNotFound):
+	case err != nil:
+		return FixerResumed{}, fmt.Errorf("the fixer of %s: %w", f.Key, err)
+	default:
+		other, err := r.otherIdentity(s, f.Env, f.Role)
+		switch {
+		case err != nil:
+			return FixerResumed{}, fmt.Errorf("the fixer of %s: %w", f.Key, err)
+		case !other && s.State == store.SessionLive && store.Deref(s.AgentName) != "":
+			return FixerResumed{Pane: store.Deref(s.HerdrPaneID), Resumed: true, Live: true}, nil
+		case other:
+			if _, err := r.mgr.ParkSessions(ctx, pr, []int64{s.ID}); err != nil {
+				return FixerResumed{}, fmt.Errorf("the fixer of %s acts as another identity than %s and could not be parked: %w", f.Key,
+					f.Role.Identity, err)
+			}
+			out.Renewed = true
+		}
+	}
+	pane, err := r.fixerPane(ctx, pr, f.Key, f.Checkout, f.Env, f.Role)
+	if err != nil {
+		return FixerResumed{}, err
+	}
+	out.Pane = pane
+	resume, err := r.mgr.ResumeID(ctx, pr.ID, agents.Role(f.Role.Name))
+	if err != nil {
+		return FixerResumed{}, fmt.Errorf("the fixer of %s: %w", f.Key, err)
+	}
+	if resume != "" {
+		if err := r.mgr.StartAgent(ctx, pr, f.Role, pane, resume); err == nil {
+			out.Resumed = true
+			return out, nil
+		} else {
+			r.log.Warn("a fixer's resume failed; it starts fresh", "work", f.Work, "err", err)
+		}
+	}
+	if err := r.mgr.StartAgent(ctx, pr, f.Role, pane, ""); err != nil {
+		return FixerResumed{}, fmt.Errorf("the fixer of %s: %w", f.Key, err)
+	}
+	return out, nil
+}
+
+// PromptFixer sends a next cycle's fix prompt (f, as StartFixer's: Input
+// and Record; its Checkout and Env are not read) to the fixer of PR work
+// f.Work that ResumeFixer brought back, under the holds of a start
+// (mayStart: a *WaitError): a run of kind fix, recorded by the lane before
+// its prompt goes out, as StartFixer's. A fixer with no live session is
+// ErrFixerGone.
+func (r *Runtime) PromptFixer(ctx context.Context, f FixerStart) (FixerTurn, error) {
+	pr, err := fixRowIn(ctx, r.st, f.Work)
+	if err != nil {
+		return FixerTurn{}, fmt.Errorf("the fixer of %s: %w", f.Key, err)
+	}
+	if _, err := r.mayStart(ctx, f.Role); err != nil {
+		return FixerTurn{}, err
+	}
+	s, err := r.liveFixer(ctx, pr, f.Key, f.Role.Name)
+	if err != nil {
+		return FixerTurn{}, err
+	}
+	turn, err := r.promptFixer(ctx, pr, f)
+	turn.Pane = store.Deref(s.HerdrPaneID)
+	return turn, err
+}
+
+// liveFixer is the live session of role, the fixer of PR row pr (its fix
+// work's PR key); none is ErrFixerGone.
+func (r *Runtime) liveFixer(ctx context.Context, pr store.PR, key, role string) (store.Session, error) {
+	s, err := r.st.LiveSessionByPRRole(ctx, pr.ID, role)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return store.Session{}, fmt.Errorf("the fixer of %s: %w", key, ErrFixerGone)
+	case err != nil:
+		return store.Session{}, fmt.Errorf("the fixer of %s: %w", key, err)
+	}
+	return s, nil
+}
+
+// FixerPane is what the pane of a PR's live fixer shows: how full its
+// context is (Used, percent, its kind's context_pattern on its status
+// lines: agents.Manager.ContextUsed; Shown false for no figure) and whether
+// its agent is idle, between two turns (Idle).
+type FixerPane struct {
+	Used        int
+	Shown, Idle bool
+}
+
+// FixerPane reads the pane of the live fixer of PR work work (role, its
+// role's name) once: no session is ErrFixerGone, and a pane herdr cannot
+// read shows no figure and no idle agent.
+func (r *Runtime) FixerPane(ctx context.Context, work int64, role string) (FixerPane, error) {
+	pr, err := fixRowIn(ctx, r.st, work)
+	if err != nil {
+		return FixerPane{}, err
+	}
+	s, err := r.liveFixer(ctx, pr, FixNode(work), role)
+	if err != nil {
+		return FixerPane{}, err
+	}
+	var out FixerPane
+	out.Used, out.Shown = r.mgr.ContextUsed(ctx, s)
+	if p, err := r.d.Herdr.PaneGet(ctx, store.Deref(s.HerdrPaneID)); err == nil {
+		out.Idle = p.AgentStatus == herdr.StatusIdle || p.AgentStatus == herdr.StatusDone
+	}
+	return out, nil
+}
+
+// CompactFixer compacts the conversation of the live fixer of PR work work
+// (agents.Manager.Compact: /compact typed between two turns, the wait for
+// its turn's end, at most agents.CompactTimeout), which the fix lane runs
+// off its tick; no session is ErrFixerGone.
+func (r *Runtime) CompactFixer(ctx context.Context, work int64, role string) error {
+	pr, err := fixRowIn(ctx, r.st, work)
+	if err != nil {
+		return err
+	}
+	s, err := r.liveFixer(ctx, pr, FixNode(work), role)
+	if err != nil {
+		return err
+	}
+	return r.mgr.Compact(ctx, s)
+}
+
+// FreshFixer starts the fixer of PR work work fresh in its own pane, its
+// conversation kept but no longer resumed (the engine's fixFresh: a fixer
+// still too full after its compaction, or whose /compact did not finish):
+// a live one is quit first (agents.Manager.Quit, which parks it), then a
+// fresh agent of role starts in the pane its newest session had, once
+// herdr lists no agent in it. A live fixer that does not quit (it works, a
+// dialog holds it) goes on in its conversation: fresh false, no error, as
+// the engine's quitToRenew. Errors fail the fresh start: herdr still lists
+// an agent in the pane, which a start would adopt (agents.ErrBusy), and no
+// pane to start in (ErrFixerGone).
+func (r *Runtime) FreshFixer(ctx context.Context, work int64, role config.Role) (fresh bool, err error) {
+	pr, err := fixRowIn(ctx, r.st, work)
+	if err != nil {
+		return false, err
+	}
+	key := FixNode(work)
+	if s, err := r.st.LiveSessionByPRRole(ctx, pr.ID, role.Name); err == nil {
+		if err := r.mgr.Quit(ctx, s); err != nil {
+			r.log.Warn("a fixer could not be quit for a fresh session; it goes on in its conversation", "work", work, "err", err)
+			return false, nil
+		}
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return false, fmt.Errorf("the fixer of %s: %w", key, err)
+	}
+	s, ok := r.newestSession(ctx, pr.ID, role.Name)
+	pane := store.Deref(s.HerdrPaneID)
+	if !ok || pane == "" {
+		return false, fmt.Errorf("the fixer of %s: no pane to start it fresh in: %w", key, ErrFixerGone)
+	}
+	snap, err := r.d.Herdr.Snapshot(ctx)
+	if err != nil {
+		return false, fmt.Errorf("the fixer of %s: %w", key, err)
+	}
+	found := false
+	for _, p := range snap.Panes {
+		if p.ID != pane {
+			continue
+		}
+		if found = true; p.Agent != "" {
+			return false, fmt.Errorf("the fixer of %s: herdr still lists an agent in its pane, which a fresh start would adopt: %w", key, agents.ErrBusy)
+		}
+	}
+	if !found {
+		return false, fmt.Errorf("the fixer of %s: its pane is gone: %w", key, ErrFixerGone)
+	}
+	if err := r.mgr.StartAgent(ctx, pr, role, pane, ""); err != nil {
+		return false, fmt.Errorf("the fixer of %s: %w", key, err)
+	}
+	return true, nil
 }
 
 // submitFixer sends text as the prompt of the fixer's run (its turn on the
@@ -200,13 +476,16 @@ var ErrFixerGone = errors.New("its session is gone")
 
 // FixerContinue is a fixer's turn that goes on in its live session after
 // its run paused on its kind's pause (ContinueFixer): the PR's fix work and
-// its PR (Work, Key), the fixer role, the loop's cycle, the prompt as the
-// new run's (Text: its report and marker are the new run's) and Record, the
-// lane's record of the new run before its prompt goes out.
+// its PR (Work, Key), the fixer role as the PR's watch resolves it now, the
+// pane env its identity is read from (Env, as FixerStart's), the loop's
+// cycle, the prompt as the new run's (Text: its report and marker are the
+// new run's) and Record, the lane's record of the new run before its prompt
+// goes out.
 type FixerContinue struct {
 	Work   int64
 	Key    string
 	Role   config.Role
+	Env    map[string]string
 	Cycle  int
 	Text   func(run store.Run) string
 	Record func(ctx context.Context, run store.Run) error
@@ -218,7 +497,11 @@ type FixerContinue struct {
 // conversation (the reviewer's P2-3 on T4a.2): a new run of kind fix in it,
 // recorded by the lane (f.Record) before its prompt (f.Text) goes out.
 // Under the holds of a start (a pause still in force, the drain: a
-// *WaitError); a session that is no longer live is ErrFixerGone.
+// *WaitError); a session that is no longer live is ErrFixerGone, and one
+// whose pane acts as another identity than f.Role's now (fixRenewKeys: the
+// fix identity or the App's user_id changed during the pause, the
+// reviewer's B5 on T4a.2b) is ErrFixerIdentity, with nothing sent: the turn
+// must not go on as the old identity.
 func (r *Runtime) ContinueFixer(ctx context.Context, f FixerContinue) (FixerTurn, error) {
 	pr, err := fixRowIn(ctx, r.st, f.Work)
 	if err != nil {
@@ -227,12 +510,15 @@ func (r *Runtime) ContinueFixer(ctx context.Context, f FixerContinue) (FixerTurn
 	if _, err := r.mayStart(ctx, f.Role); err != nil {
 		return FixerTurn{}, err
 	}
-	s, err := r.st.LiveSessionByPRRole(ctx, pr.ID, f.Role.Name)
-	switch {
-	case errors.Is(err, store.ErrNotFound):
-		return FixerTurn{}, fmt.Errorf("the fixer of %s: %w", f.Key, ErrFixerGone)
+	s, err := r.liveFixer(ctx, pr, f.Key, f.Role.Name)
+	if err != nil {
+		return FixerTurn{}, err
+	}
+	switch other, err := r.otherIdentity(s, f.Env, f.Role); {
 	case err != nil:
 		return FixerTurn{}, fmt.Errorf("the fixer of %s: %w", f.Key, err)
+	case other:
+		return FixerTurn{}, fmt.Errorf("the fixer of %s: %w, %s", f.Key, ErrFixerIdentity, f.Role.Identity)
 	}
 	run, err := r.mgr.NewRun(ctx, pr, agents.Role(f.Role.Name), store.RunFix, max(f.Cycle, 1))
 	if err != nil {

@@ -18407,6 +18407,12 @@ var ErrFixerGone = errors.New("its session is gone")
     ErrFixerGone is ContinueFixer's answer when the fixer's session is no longer
     live: its turn cannot go on in it.
 
+var ErrFixerIdentity = errors.New("its pane acts as another identity than its fix identity now")
+    ErrFixerIdentity is ContinueFixer's answer when the fixer's live pane was
+    made as another identity than its role resolves now (a change of the watch's
+    fix_identity or of the App's user_id while its turn paused, which a daemon
+    restart brings): its turn must not go on as the old one.
+
 var ErrLiaisonLeftLive = errors.New("your liaison pane, left live")
     ErrLiaisonLeftLive is in ParkForReboot's answer when it left the task's
     liaison live, idle, because you are in its pane: alone when the task's
@@ -18673,15 +18679,48 @@ type FixerContinue struct {
 	Work   int64
 	Key    string
 	Role   config.Role
+	Env    map[string]string
 	Cycle  int
 	Text   func(run store.Run) string
 	Record func(ctx context.Context, run store.Run) error
 }
     FixerContinue is a fixer's turn that goes on in its live session after its
     run paused on its kind's pause (ContinueFixer): the PR's fix work and its
-    PR (Work, Key), the fixer role, the loop's cycle, the prompt as the new
-    run's (Text: its report and marker are the new run's) and Record, the lane's
-    record of the new run before its prompt goes out.
+    PR (Work, Key), the fixer role as the PR's watch resolves it now, the pane
+    env its identity is read from (Env, as FixerStart's), the loop's cycle,
+    the prompt as the new run's (Text: its report and marker are the new run's)
+    and Record, the lane's record of the new run before its prompt goes out.
+
+type FixerPane struct {
+	Used        int
+	Shown, Idle bool
+}
+    FixerPane is what the pane of a PR's live fixer shows: how full its
+    context is (Used, percent, its kind's context_pattern on its status lines:
+    agents.Manager.ContextUsed; Shown false for no figure) and whether its agent
+    is idle, between two turns (Idle).
+
+type FixerResume struct {
+	Work     int64
+	Key      string
+	Checkout string
+	Env      map[string]string
+	Role     config.Role
+}
+    FixerResume is a next cycle's fixer as the fix lane brings it back
+    (ResumeFixer): the PR's fix work and its PR (Work, Key), the checkout its
+    pane works in and the pane's env (as FixerStart's), and the fixer role as
+    the PR's watch resolves it now.
+
+type FixerResumed struct {
+	Pane                   string
+	Resumed, Live, Renewed bool
+}
+    FixerResumed is the fixer ResumeFixer brought back: its pane; Resumed,
+    its conversation goes on (its live session kept, or its parked one resumed),
+    false for a fixer started fresh with nothing to resume; Live, its session
+    was live before the cycle (its status line drawn long ago); and Renewed,
+    its live pane acted as another identity and was parked first.
 
 type FixerRunState struct {
 	State, Why string
@@ -18712,9 +18751,12 @@ type FixerStart struct {
 
 type FixerTurn struct {
 	Run, Report, Pane string
+	Renewed           bool
 }
-    FixerTurn is a fixer's turn StartFixer started: its run, the report the run
-    writes and the fixer's pane.
+    FixerTurn is a fixer's turn StartFixer or PromptFixer started: its run,
+    the report the run writes and the fixer's pane, and Renewed: the live fixer
+    StartFixer parked first acted as another identity than the turn's (its
+    pane's gh selection or its commits' author: fixRenewKeys).
 
 type Orphan struct {
 	Workspace, Label, Attempt string
@@ -18770,14 +18812,23 @@ func (r *Runtime) BeginDrain()
     the daemon drains on SIGTERM, and launchd kills it ExitTimeOut after, so a
     tick must not sleep Stagger per role meanwhile. A second call does nothing.
 
+func (r *Runtime) CompactFixer(ctx context.Context, work int64, role string) error
+    CompactFixer compacts the conversation of the live fixer of PR work work
+    (agents.Manager.Compact: /compact typed between two turns, the wait for its
+    turn's end, at most agents.CompactTimeout), which the fix lane runs off its
+    tick; no session is ErrFixerGone.
+
 func (r *Runtime) ContinueFixer(ctx context.Context, f FixerContinue) (FixerTurn, error)
     ContinueFixer goes on with a fixer's turn whose run paused (a usage limit,
     a logout, an overload: the run was abandoned as paused) once its kind's
     pause is over, in the same live session, which keeps the conversation (the
-    reviewer's P2-3 on T4a.2): a new run of kind fix in it, recorded by the lane
-    (f.Record) before its prompt (f.Text) goes out. Under the holds of a start
-    (a pause still in force, the drain: a *WaitError); a session that is no
-    longer live is ErrFixerGone.
+    reviewer's P2-3 on T4a.2): a new run of kind fix in it, recorded by the
+    lane (f.Record) before its prompt (f.Text) goes out. Under the holds of a
+    start (a pause still in force, the drain: a *WaitError); a session that is
+    no longer live is ErrFixerGone, and one whose pane acts as another identity
+    than f.Role's now (fixRenewKeys: the fix identity or the App's user_id
+    changed during the pause, the reviewer's B5 on T4a.2b) is ErrFixerIdentity,
+    with nothing sent: the turn must not go on as the old identity.
 
 func (r *Runtime) DBLockCommand(copyPath string, role config.Role) string
     DBLockCommand is the command prefix a role runs every command that touches
@@ -18791,9 +18842,26 @@ func (r *Runtime) Ended() <-chan struct{}
     loop takes a turn's end that a later look of Wake's found at once (each pass
     takes a fresh one).
 
+func (r *Runtime) FixerPane(ctx context.Context, work int64, role string) (FixerPane, error)
+    FixerPane reads the pane of the live fixer of PR work work (role, its role's
+    name) once: no session is ErrFixerGone, and a pane herdr cannot read shows
+    no figure and no idle agent.
+
 func (r *Runtime) FixerRun(ctx context.Context, id string) (FixerRunState, error)
     FixerRun is the fixer's run id as the agents store keeps it, which a restart
     keeps too.
+
+func (r *Runtime) FreshFixer(ctx context.Context, work int64, role config.Role) (fresh bool, err error)
+    FreshFixer starts the fixer of PR work work fresh in its own pane,
+    its conversation kept but no longer resumed (the engine's fixFresh:
+    a fixer still too full after its compaction, or whose /compact did not
+    finish): a live one is quit first (agents.Manager.Quit, which parks it),
+    then a fresh agent of role starts in the pane its newest session had,
+    once herdr lists no agent in it. A live fixer that does not quit (it works,
+    a dialog holds it) goes on in its conversation: fresh false, no error,
+    as the engine's quitToRenew. Errors fail the fresh start: herdr still
+    lists an agent in the pane, which a start would adopt (agents.ErrBusy),
+    and no pane to start in (ErrFixerGone).
 
 func (r *Runtime) HerdrUp(ctx context.Context) error
     HerdrUp asks the factory's herdr session whether it answers (a snapshot):
@@ -18877,6 +18945,13 @@ func (r *Runtime) Paused(kind string) *WaitError
     paused on its usage limit, a stage launches a Codex role's codex_fallback in
     its place rather than wait for the limit's reset.
 
+func (r *Runtime) PromptFixer(ctx context.Context, f FixerStart) (FixerTurn, error)
+    PromptFixer sends a next cycle's fix prompt (f, as StartFixer's: Input
+    and Record; its Checkout and Env are not read) to the fixer of PR work
+    f.Work that ResumeFixer brought back, under the holds of a start (mayStart:
+    a *WaitError): a run of kind fix, recorded by the lane before its prompt
+    goes out, as StartFixer's. A fixer with no live session is ErrFixerGone.
+
 func (r *Runtime) Proving(id int64) bool
     Proving reports whether the proof that ledger entry id never arrived
     is under way: a read (Reconcile) found no such turn in a transcript
@@ -18945,6 +19020,17 @@ func (r *Runtime) RecoverLost(ctx context.Context, t registry.Task, a registry.A
     in its pane, a failure) is due it, and the watchdog takes it once it may.
     One a heal of the factory's herdr server is to relaunch is left to the heal.
 
+func (r *Runtime) ResumeFixer(ctx context.Context, f FixerResume) (FixerResumed, error)
+    ResumeFixer brings back the fixer of PR work f.Work for a next cycle of its
+    loop, before the cycle's prompt (PromptFixer), under the holds of a start
+    (mayStart: a *WaitError): a live fixer acting as f.Role's identity is kept
+    as it is; one acting as another (fixRenewKeys: a fixer App's change, or its
+    user_id's) is parked first (Renewed: the engine's fixRenewPane), and the
+    conversation toReviewing's park kept (the agents store's resume id of the
+    fix row and role, agents.Manager.ResumeID) goes on in its workspace's pane,
+    made with f.Env when it has none; a resume that fails, or nothing to resume,
+    starts the fixer fresh (Resumed false), as the engine's ensureAgent does.
+
 func (r *Runtime) RunState(ctx context.Context, id string) (state, why string, err error)
     RunState is run id as the agents store keeps it: its state (store.Run*:
     pending, submitted or working while in flight, then ended, verified,
@@ -19011,14 +19097,15 @@ func (r *Runtime) Shift(gap time.Duration)
     slept (the engine's wake): no run counts as hung for a sleep.
 
 func (r *Runtime) StartFixer(ctx context.Context, f FixerStart) (FixerTurn, error)
-    StartFixer starts a fixer's turn on PR work f.Work: under the holds of a
-    start (mayStart: the daemon's drain, the engine's holds, the fixer kind's
-    pause, the Mac's critical memory, a CLI logged out; a *WaitError then),
-    a live fixer of the PR an earlier loop left is parked, so the loop's
-    fixer starts fresh (its first cycle needs no compaction: a fixer resumed
-    across cycles comes with the cycles), then its workspace in the factory's
-    herdr session (FixerLabel, the fixer's pane alone, in f.Checkout),
-    its agent, a run of kind fix (store.RunFix) and its prompt (the fix prompt,
+    StartFixer starts a fixer's turn on PR work f.Work: under the holds
+    of a start (mayStart: the daemon's drain, the engine's holds,
+    the fixer kind's pause, the Mac's critical memory, a CLI logged out;
+    a *WaitError then), a live fixer of the PR an earlier loop left is parked,
+    so the loop's fixer starts fresh (its first cycle needs no compaction;
+    a next cycle resumes it, ResumeFixer), saying whether it acted as another
+    identity (FixerTurn.Renewed), then its workspace in the factory's herdr
+    session (FixerLabel, the fixer's pane alone, in f.Checkout), its agent,
+    a run of kind fix (store.RunFix) and its prompt (the fix prompt,
     agents.Manager.FixPrompt, with f.Input), after f.Record. A prompt refused
     before it was sent abandons the run and fails; one that may have arrived
     (stalled, unacknowledged) is a turn the lane watches, never sent again.
