@@ -265,8 +265,7 @@ func (e *Engine) continueLoop(ctx context.Context, w registry.PRWork, l fixLoop,
 		return
 	}
 	sum := fp.Review
-	owner, name, _ := strings.Cut(w.Repo, "/")
-	described := fixwork.ReviewDescribes(e.d.Layout.ReviewDir(owner, name, w.Number, head))
+	described := e.reviewDescribes(w.Repo, w.Number, head)
 	found, open := sum.Findings(), sum.OpenProblems()
 	remains := found > 0 || sum.Event == "REQUEST_CHANGES" || open > 0 || described
 	left := textx.Count(found, "finding", "findings") + " left"

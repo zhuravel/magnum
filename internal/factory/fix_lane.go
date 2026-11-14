@@ -276,7 +276,7 @@ func (e *Engine) fixAskable(ctx context.Context, pr PRRef) (FixPR, registry.PRWo
 		return FixPR{}, w, fmt.Errorf("%s is not open", prLabel(pr))
 	case !fp.HasReview:
 		return FixPR{}, w, fmt.Errorf("magnum has posted no review on %s: nothing to fix", prLabel(pr))
-	case fp.Review.Findings() == 0 && fp.Review.OpenProblems() == 0:
+	case fp.Review.Findings() == 0 && fp.Review.OpenProblems() == 0 && !e.reviewDescribes(pr.Repo, pr.Number, fp.Review.SHA):
 		return FixPR{}, w, fmt.Errorf("magnum's last review of %s found nothing to fix; the other reviewers' items come with the next build "+
 			"of the fix lane", prLabel(pr))
 	}

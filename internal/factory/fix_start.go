@@ -30,8 +30,10 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/textx"
 )
 
@@ -190,10 +192,18 @@ func (e *Engine) fixStartable(ctx context.Context, w registry.PRWork, ref PRRef)
 			held.At.Local().Format("Jan 2 15:04")), false
 	case !fp.HasReview:
 		return FixPR{}, "magnum has posted no review of the PR: nothing to fix", false
-	case fp.Review.Findings() == 0 && fp.Review.OpenProblems() == 0:
+	case fp.Review.Findings() == 0 && fp.Review.OpenProblems() == 0 && !e.reviewDescribes(w.Repo, w.Number, fp.Review.SHA):
 		return FixPR{}, fmt.Sprintf("magnum's last review of the PR, at %s, found nothing to fix", textx.ShortSHA(fp.Review.SHA)), false
 	}
 	return fp, "", false
+}
+
+// reviewDescribes reports whether magnum's review of PR number of repo at
+// sha has a `Description: ✗` line in its body: the fixer's work as a
+// finding is (the engine's reviewDescribed), with no finding.
+func (e *Engine) reviewDescribes(repo string, number int, sha string) bool {
+	owner, name, _ := strings.Cut(repo, "/")
+	return sha != "" && fixwork.ReviewDescribes(e.d.Layout.ReviewDir(owner, name, number, sha))
 }
 
 // refuseStart ends PR work w's start that was refused for why: its lease

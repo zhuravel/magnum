@@ -28578,6 +28578,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
     (the loop's record is the factory's own, `loop.json`), fix_optional_test (no thread is read), fix_read_hold_test,
     fix_notes_test, fix_needs_asked_test (unchanged in fixwork), the drain's and autofix's rows of fix_loop_test (T4d),
     fix_round_test's typed-into-the-pane line, and the held fixes' starts of fix_held_test (T4a.3).
+  - A re-review whose body says the PR's description is untrue (`Description: ✗`), with no finding, is the next
+    cycle's work, as in the engine: the start (`fixStartable`) and the ask (`fixAskable`) take such a review now,
+    where they refused it as one that found nothing to fix, so a next cycle queued on the description line ended
+    before it started. Ported by name, failing first on that row: `TestACleanReReviewEndsTheLoop` and
+    `TestAChangesRequestedReReviewWithNoNewFindingsIsNotClean` (below the cap, at the cap, the description line).
 
 ## Learned rules
 

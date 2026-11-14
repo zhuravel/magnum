@@ -2,10 +2,13 @@ package factory
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/factory/registry"
@@ -105,6 +108,95 @@ func TestTheLoopReadsItsReReviewsEndByFixRefAcrossARestart(t *testing.T) {
 			}
 			if n := len(r.rt.fixerStarts()); n != 1 {
 				t.Fatalf("%d fixers started, want no new one", n)
+			}
+		})
+	}
+}
+
+// A clean re-review of the fixer's push ends the loop as done (the port of
+// the engine's test of this name): fix.done naming its one cycle, the loop
+// idle, one fixer turn, nothing raised on magnum's row.
+func TestACleanReReviewEndsTheLoop(t *testing.T) {
+	r := newSettleRig(t)
+	w, _ := r.pushedTurn()
+	ref := r.inReview(w)
+	r.magnumReviews(headB, [4]int{})
+	r.fixes.endReReview(ref, "posted", "")
+	r.fixTick()
+	if got := r.work(w.ID).Phase; got != registry.PRWorkIdle {
+		t.Fatalf("after a clean re-review the loop is %s, want idle", got)
+	}
+	if evs := r.eventsWith("fix.done", "clean after 1 fix cycle"); len(evs) != 1 {
+		t.Fatalf("fix.done %+v", r.events(0, "fix.done"))
+	}
+	if n := len(r.rt.fixerStarts()); n != 1 {
+		t.Fatalf("%d fixer turns, want 1", n)
+	}
+	if a := r.reqs.attentions(t); len(a) != 0 {
+		t.Fatalf("a clean end raised %+v", a)
+	}
+}
+
+// A re-review that requests changes with no new findings is not clean (the
+// port of the engine's test of this name): the earlier findings it keeps
+// open remain. Below the cap the next cycle runs, on that review; at the
+// cap the loop ends as capped, saying the earlier findings are still open.
+// A re-review whose body says the PR's description is untrue
+// (`Description: ✗`) is the next cycle's work too, with no finding.
+func TestAChangesRequestedReReviewWithNoNewFindingsIsNotClean(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		cap        int
+		describes  bool
+		wantTurns  int
+		wantCapped string
+	}{
+		{name: "below the cap", cap: 3, wantTurns: 2},
+		{name: "at the cap", cap: 1, wantTurns: 1, wantCapped: "1 fix cycle, 1 earlier finding still open: "},
+		{name: "a description line below the cap", cap: 3, describes: true, wantTurns: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newSettleRig(t)
+			w, _ := r.pushedTurn()
+			if err := r.reg.UpdatePRWork(r.ctx, w.ID, nil, "", func(u *registry.PRWorkUpdate) { u.Set("cap", tc.cap) }); err != nil {
+				t.Fatal(err)
+			}
+			ref := r.inReview(w)
+			r.fixes.mu.Lock()
+			fp := r.fixes.prs[shopPR]
+			fp.Head, fp.HasReview = headB, true
+			fp.Review = store.ReviewSummary{RunID: "r-rereview", SHA: headB, URL: fp.URL + "#pullrequestreview-2", Event: "REQUEST_CHANGES",
+				At: r.clock.Now(), Open: 1, OpenCounts: &[4]int{0, 0, 1, 0}}
+			if tc.describes {
+				fp.Review.Event, fp.Review.Open, fp.Review.OpenCounts = "COMMENT", 0, nil
+			}
+			r.fixes.prs[shopPR] = fp
+			r.fixes.mu.Unlock()
+			if tc.describes {
+				dir := r.layout.ReviewDir("example", "shop", 7, headB)
+				if err := os.MkdirAll(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, agents.PostReviewFile), []byte(`{"body":"Description: ✗ the PR says it adds a test"}`), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r.fixes.endReReview(ref, "posted", "")
+			r.fixTick()
+			if evs := r.events(0, "fix.done"); len(evs) != 0 {
+				t.Fatalf("the loop ended as clean: %+v", evs)
+			}
+			if n := len(r.rt.fixerStarts()); n != tc.wantTurns {
+				t.Fatalf("%d fixer turns, want %d", n, tc.wantTurns)
+			}
+			if tc.wantCapped == "" {
+				if cur, _ := r.turnOf(w.ID); cur.Cycle != 2 {
+					t.Fatalf("the next cycle runs cycle %d", cur.Cycle)
+				}
+				return
+			}
+			if evs := r.eventsWith("fix.capped", tc.wantCapped); len(evs) != 1 {
+				t.Fatalf("fix.capped %+v, want %q", r.events(0, "fix.capped"), tc.wantCapped)
 			}
 		})
 	}
