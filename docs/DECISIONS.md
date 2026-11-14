@@ -28626,6 +28626,18 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `TestMagnumStoresTheFactorysAttentionInFixworksWords` (internal/engine: the stored message is exactly the
     function's for a 600-rune why with a token in it, which passes on the engine's code before the move too, and
     fails on the mutant that clips at 400).
+  - The real reader of the re-review has its test (the review of T4a.2, its P2-2). The hand-off's contract rests on
+    `magnumRegistry.FixReReview`, which every other factory test replaces with a fake keyed by FixRef:
+    `TestTheFixLaneReadsItsReReviewFromMagnumsRegistry` reads magnum's own registry file (`storetest.OpenFile` under
+    the layout `NewMagnum` opens, read only, as the import's test does): by id, a pending, a done and a failed
+    request with magnum's answer, and an id the table no longer holds (gone); with request 0, the review request
+    whose payload names this FixRef (within `fixReReviewSlack` before since), never another cycle's asked after it,
+    nor one created before since minus the slack; and the round's end from this PR's `fix.factory_round` naming
+    this FixRef, its outcome, round, target, review URL and who stopped it, never an earlier cycle's end or another
+    PR's with the same FixRef, both written before it. The code was right, so the test is proved by mutation: the
+    review's m11 (no subject filter), m12 (the end matched by the work alone) and m13 (no search by FixRef after a
+    restart cut the id) each fail it, as do a request matched by the work alone, the since bound dropped, and the
+    slack dropped. Test only.
 
 ## Learned rules
 

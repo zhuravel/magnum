@@ -17,6 +17,7 @@ import (
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/postreview"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/store/storetest"
 	"github.com/zhuravel/magnum/internal/textx"
 )
 
@@ -568,4 +569,121 @@ func TestStoppingALoopInReviewTakesBackItsReReview(t *testing.T) {
 	if evs := r.events(0, "fix.ended"); len(evs) != 0 {
 		t.Fatalf("the stopped round's end ended the loop again: %+v", evs)
 	}
+}
+
+// The fix lane reads its re-review from magnum's registry itself
+// (magnumRegistry.FixReReview over the registry's file, read only; the
+// review of T4a.2, its P2-2), as the hand-off's contract rests on it: by the
+// request's id, its state and magnum's answer (pending, done, failed with
+// its answer) and an id the table no longer holds (gone); with request 0
+// (a restart cut the id from the loop's record), the review request whose
+// payload names this FixRef, never another cycle's, and none created
+// before since minus fixReReviewSlack; and the round's end only from the
+// fix.factory_round event of this PR that names this FixRef (its outcome,
+// round, target, review URL and who stopped it), never an earlier cycle's
+// or another PR's.
+func TestTheFixLaneReadsItsReReviewFromMagnumsRegistry(t *testing.T) {
+	l, st := magnumLayout(t)
+	clock := storetest.NewClock(t0)
+	st.Clock = clock.Now
+	ctx := t.Context()
+	repo, err := st.UpsertRepo(ctx, store.Repo{NodeID: "R_shop", Owner: "example", Name: "shop", DefaultBranch: "master", Mode: store.RepoModePerPR})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := NewMagnum(l, config.Defaults()).(MagnumFixes)
+	since := t0
+	fix := fixwork.FixRef{Work: 3, Cycle: 2, Head: headB}
+	ask := func(at time.Time, ref *fixwork.FixRef) int64 {
+		t.Helper()
+		clock.Set(at)
+		id, err := st.EnqueueRequest(ctx, engine.ReqReview, engine.ReviewPayload{PRTarget: engine.PRTarget{Repo: "example/shop", Number: 7}, FixRef: ref})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	read := func(ref fixwork.FixRef, request int64) FixReReview {
+		t.Helper()
+		got, err := m.FixReReview(ctx, shopPR, ref, request, since)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+
+	t.Run("by id", func(t *testing.T) {
+		byID := fixwork.FixRef{Work: 3, Cycle: 7, Head: headA} // a FixRef of its own: the read by id reads no payload
+		pending, done, failed := ask(t0, &byID), ask(t0, &byID), ask(t0, &byID)
+		answer := "request 103 (review): this daemon predates \"fix_ref\": restart it (`magnum daemon-restart`), then retry"
+		if err := st.CompleteRequest(ctx, done, store.RequestDone, "queued a forced re-review of example/shop#7"); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.CompleteRequest(ctx, failed, store.RequestFailed, answer); err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			name, state, answer string
+			id                  int64
+			gone                bool
+		}{
+			{"pending", store.RequestPending, "", pending, false},
+			{"done", store.RequestDone, "queued a forced re-review of example/shop#7", done, false},
+			{"failed with its answer", store.RequestFailed, answer, failed, false},
+			{"gone", "", "", 9999, true},
+		} {
+			if got := read(byID, tc.id); got.Request != tc.id || got.Gone != tc.gone || got.State != tc.state || got.Answer != tc.answer {
+				t.Errorf("%s: %+v, want request %d, gone %v, state %q, answer %q", tc.name, got, tc.id, tc.gone, tc.state, tc.answer)
+			}
+		}
+	})
+
+	t.Run("by FixRef with request 0", func(t *testing.T) {
+		older := fixwork.FixRef{Work: 3, Cycle: 5, Head: headA}
+		ask(since.Add(-2*fixReReviewSlack), &older) // before since minus the slack
+		own := ask(since.Add(-fixReReviewSlack/2), &fix)
+		earlier := fixwork.FixRef{Work: 3, Cycle: 1, Head: headB}
+		ask(since.Add(time.Minute), &earlier) // another cycle's, asked after this one's
+		ask(since.Add(2*time.Minute), nil)    // a plain review, naming no fix
+		if got := read(fix, 0); got.Request != own || got.State != store.RequestPending || got.Gone {
+			t.Errorf("this FixRef's request: %+v, want request %d, pending", got, own)
+		}
+		if got := read(fixwork.FixRef{Work: 3, Cycle: 3, Head: headB}, 0); got.Request != 0 {
+			t.Errorf("a cycle with no request of its own found request %d, another cycle's", got.Request)
+		}
+		if got := read(older, 0); got.Request != 0 {
+			t.Errorf("a request older than since minus the slack was found: %+v", got)
+		}
+	})
+
+	t.Run("the round's end", func(t *testing.T) {
+		if got := read(fix, 0); got.End != nil {
+			t.Fatalf("an end with no fix.factory_round: %+v", got.End)
+		}
+		end := func(at time.Time, number int, ref fixwork.FixRef, data map[string]any) {
+			t.Helper()
+			data["fix_ref"] = ref
+			b, err := json.Marshal(data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			subject := engine.PRSubject(repo, number)
+			if _, err := st.AppendEvent(ctx, store.Event{At: at, Subject: &subject, Kind: "fix.factory_round", Message: "the round ended",
+				Data: b}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		end(since.Add(time.Minute), 7, fixwork.FixRef{Work: 3, Cycle: 1, Head: headB}, map[string]any{"round": 2, "outcome": "posted",
+			"target_sha": headA}) // an earlier cycle's end, first
+		end(since.Add(2*time.Minute), 8, fix, map[string]any{"round": 3, "outcome": "error", "target_sha": headA}) // another PR's, same FixRef
+		at := since.Add(3 * time.Minute)
+		end(at, 7, fix, map[string]any{"round": 4, "outcome": "stopped", "target_sha": headB,
+			"review_url": "https://github.com/example/shop/pull/7#pullrequestreview-9", "by": "magnum abort"})
+		got := read(fix, 0)
+		want := FixRoundEnd{Outcome: "stopped", Round: 4, TargetSHA: headB, ReviewURL: "https://github.com/example/shop/pull/7#pullrequestreview-9",
+			By: "magnum abort", At: at}
+		if got.End == nil || *got.End != want {
+			t.Fatalf("the round's end %+v, want %+v", got.End, want)
+		}
+	})
 }
