@@ -28182,6 +28182,13 @@ skill versions); people add theirs to the sections before it, at the end of the 
     review daemon on "on", `magnum fix --handover` would hand PRs to a factory that fixes none. The tests still
     drive the lane with `Fix = "on"` set in the config struct, which `config.Defaults` builds unchecked. T4a.2
     lifts the refusal in its settle's commit. Test, failing first (both halves): `TestThisBuildRefusesFixOnUntilTheSettleLands`.
+  - The lease wiring was on master before T4a.1 (T2's commit c0a350c2: `engine.FromApp` sets `Deps.FixLeaseOf`
+    over the factory's registry, and `magnum daemon` builds its engine with `FromApp`), so T4a.1 adds no wiring
+    commit; the reviewer's P3-a read `internal/app` alone. Its test, `TestAWiredLeaseReaderReadsNoFactoryRegistryForAnUnownedPR`,
+    pins what the wiring does in the live configuration: through `FromApp`, with a factory registry that cannot be
+    read, a PR with no owner row reads nothing and records no failed read, and the same PR once it has an owner row
+    gets the read's error. The code was right, so the test could not fail first: it was seen failing on the mutant
+    that reads the lease before the owner row.
 
 ## Learned rules
 
