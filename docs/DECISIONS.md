@@ -28308,6 +28308,25 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - The fixwork moves T4a.1 has no reader for stay where they are, each with T4a.2's first factory reader: the
     external-threads writer (`fix_external`), readThreadOwners, needsYouCalls and FixCalls are all the settle's,
     the decisions' or the other reviewers' (T4a.2); T4a.1 moves none of them.
+  - A queued fix reads magnum's review again at its start (P2-1 of the reviewer's review of T4a.1). The review was
+    read only when the fix was asked (`fixAskable`), and an imported held fix was never read: a fix waits for
+    `fix_max_active`, maybe long, and the review it was asked on may no longer be magnum's last, so a fixer started
+    on a clean APPROVE of a new head ("Fix the findings of the review") and, for a held fix on a PR magnum had no
+    review of, with no review URL and a review file of no head. Now the start reads the PR in magnum's registry
+    under the factory's lease, after the owner row and before worked_at (`fixStartable`, the one read of it, moved
+    from before the lease): a PR closed or gone, no review of magnum's and a last review that found nothing to fix
+    refuse the start as an owner row does (the lease released, worked_at unset, idle, `fix.refused` naming why), so
+    a fix that never ran blocks no later return to magnum (the reviewer's addition). A read that fails is tried at
+    the next tick, as before, now with `fix.refused` in place of `fix.waits`. The held fix magnum left at the switch
+    keeps magnum's own rule of its start (`startHeldFix`): once the PR moved off the head it was held at, it is
+    dropped, naming both heads. The start knows that fix by `imported.json`, which now keeps the held fix the import
+    queued (`fixImported.Held`, no migration) and names it only for its flip, while the queued fix stays at the held
+    head and before the factory first worked the PR (`queuedHeld`): a fix you ask since at a newer head is yours.
+    Tests, failing first: `TestAQueuedFixWhoseReviewHasNothingToFixAtItsStartStartsNoFixer` (a clean review of a
+    new head, no review; and a last review with a finding starts the fixer on it) and
+    `TestAnImportedHeldFixStartsOnlyWhereMagnumWouldHaveStartedIt` (no review, the PR moved off the held head; the
+    held head with findings starts; a fix you ask after the drop starts at the newest head). The reviewer's two
+    probes failed on 05911978 and pass.
 
 ## Learned rules
 

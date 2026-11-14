@@ -12,14 +12,22 @@ package factory
 // back in two steps, returning, then a later tick that takes the row away
 // only while the factory's lease shows no work, so a start that read the
 // factory under its lease is seen by that tick, and one that read returning
-// starts nothing. Only a read that names the factory, for the flip the PR's
-// records were imported with, sets worked_at (a PR the factory worked
+// starts nothing. After a read that names the factory, for the flip the
+// PR's records were imported with, the start reads the PR in magnum's
+// registry, still under its lease and before worked_at, as a fix is asked
+// (fixStartable, the reviewer's P2-1 on T4a.1): a queued fix may wait long
+// for a free loop, so a PR closed, no review of magnum's, or a last review
+// that found nothing to fix refuses the start as an owner row does, and
+// the held fix magnum left at the switch keeps magnum's own rule of its
+// start (startHeldFix: the PR moved off the head it was held at drops it).
+// Only a start that passed both sets worked_at (a PR the factory worked
 // stays the factory's) and goes on to the claim; the row is read once more
 // right before the fixer's pane starts (startTurn). The fixer acts as its
 // watch's fix identity, else as its poll identity (magnum's fallback), and a
 // start whose identity is a review App is refused with why (fixerRoleOf).
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 
@@ -60,7 +68,8 @@ func (e *Engine) startFixes(ctx context.Context) {
 
 // startFix starts the queued fix of PR work w, under the order the file's
 // doc names; true once its loop is at work (the lease taken, the owner row
-// read naming the factory, worked_at set).
+// read naming the factory, the PR read with something to fix, worked_at
+// set).
 func (e *Engine) startFix(ctx context.Context, w registry.PRWork) bool {
 	ref := PRRef{Repo: w.Repo, Number: w.Number}
 	if w.FixOff != nil {
@@ -83,16 +92,6 @@ func (e *Engine) startFix(ctx context.Context, w registry.PRWork) bool {
 		e.alert(ctx, w.TaskID, workKey(w)+": no fixer starts: "+why)
 		return false
 	}
-	fp, err := e.d.Fixes.FixPR(ctx, ref)
-	switch {
-	case err != nil:
-		e.fixNote(ctx, w, "pr", "the fix waits: magnum's registry cannot read the PR ("+err.Error()+")")
-		return false
-	case !fp.Found || !fp.Open:
-		e.dropQueued(ctx, w, "magnum's registry has the PR closed or has no row of it")
-		return false
-	}
-	run.pr = fp
 	now := e.now()
 	if err := e.reg.TakePRWorkLease(ctx, w.ID, e.fixHolder, now.Add(e.fixLeaseFor())); err != nil {
 		e.log.Warn("fix lane: take a queued fix's lease", "work", w.ID, "err", err)
@@ -107,6 +106,12 @@ func (e *Engine) startFix(ctx context.Context, w registry.PRWork) bool {
 		e.refuseStart(ctx, w, why, retry)
 		return false
 	}
+	fp, why, retry := e.fixStartable(ctx, w, ref)
+	if why != "" {
+		e.refuseStart(ctx, w, why, retry)
+		return false
+	}
+	run.pr = fp
 	if err := e.reg.UpdatePRWork(ctx, w.ID, []string{registry.PRWorkFixing}, "", func(u *registry.PRWorkUpdate) {
 		u.Worked()
 		u.Set("head", fp.Head)
@@ -119,7 +124,7 @@ func (e *Engine) startFix(ctx context.Context, w registry.PRWork) bool {
 	delete(e.fixNotes, w.ID)
 	e.event(ctx, w.TaskID, "fix.claim", registry.PhaseInfo, fmt.Sprintf("%s: the factory fixes magnum's review at %s (cycle %d of %d), as %s: "+
 		"it claims a checkout", workKey(w), textx.ShortSHA(fp.Head), w.Cycle, w.Cap, run.role.Identity))
-	w, err = e.reg.PRWorkByID(ctx, w.ID)
+	w, err := e.reg.PRWorkByID(ctx, w.ID)
 	if err != nil {
 		return true
 	}
@@ -145,6 +150,39 @@ func (e *Engine) ownerRefusal(ctx context.Context, w registry.PRWork, ref PRRef)
 		return "its records from magnum's handover at " + o.At.Local().Format("Jan 2 15:04") + " are not imported yet", true
 	}
 	return "", false
+}
+
+// fixStartable is PR ref as magnum's registry has it at the start of PR
+// work w's queued fix, read under the factory's lease and before worked_at
+// is set, or why no fixer starts on it (retry as ownerRefusal's): a read
+// that failed is tried again; a PR closed or gone, no review of magnum's
+// and a last review that found nothing to fix refuse it, as fixAskable
+// refuses the ask (the review a fix was asked on may no longer be magnum's
+// last when a free loop starts it); and the held fix magnum left at the
+// switch (queuedHeld) is dropped once the PR moved off the head it was
+// held at, as magnum's startHeldFix drops it.
+func (e *Engine) fixStartable(ctx context.Context, w registry.PRWork, ref PRRef) (fp FixPR, why string, retry bool) {
+	fp, err := e.d.Fixes.FixPR(ctx, ref)
+	switch {
+	case err != nil:
+		return FixPR{}, "magnum's registry cannot read the PR (" + err.Error() + ")", true
+	case !fp.Found || !fp.Open:
+		return FixPR{}, "magnum's registry has the PR closed or has no row of it", false
+	}
+	held, err := e.queuedHeld(w)
+	switch {
+	case err != nil:
+		return FixPR{}, "the held fix imported from magnum cannot be read (" + err.Error() + ")", true
+	case held != nil && fp.Head != held.Head:
+		return FixPR{}, fmt.Sprintf("the PR's head moved to %s since the fix magnum held was asked on %s (%s at %s): the held fix is "+
+			"dropped, as magnum drops it", textx.ShortSHA(fp.Head), textx.ShortSHA(held.Head), cmp.Or(held.By, "magnum fix"),
+			held.At.Local().Format("Jan 2 15:04")), false
+	case !fp.HasReview:
+		return FixPR{}, "magnum has posted no review of the PR: nothing to fix", false
+	case fp.Review.Findings() == 0 && fp.Review.OpenProblems() == 0:
+		return FixPR{}, fmt.Sprintf("magnum's last review of the PR, at %s, found nothing to fix", textx.ShortSHA(fp.Review.SHA)), false
+	}
+	return fp, "", false
 }
 
 // refuseStart ends PR work w's start that was refused for why: its lease

@@ -259,3 +259,158 @@ func TestNothingStartsWhileFixIsOff(t *testing.T) {
 		t.Fatalf("%d fixers started once fix went off", len(got))
 	}
 }
+
+// refusedBeforeWork checks that PR work id's start was refused before it
+// worked the PR (P2-1 of the reviewer's T4a.1 review): no fixer and no
+// claim, the work back to idle with no lease and worked_at unset (a fix
+// that never ran must not block a return to magnum), and one fix.refused
+// that says want.
+func (h *harness) refusedBeforeWork(id int64, want string) {
+	h.t.Helper()
+	if got := h.rt.fixerStarts(); len(got) != 0 {
+		h.t.Fatalf("a fixer started: review %q, file %q", got[0].Input.ReviewURL, got[0].Input.ReviewFile)
+	}
+	if n := h.copies.fixClaims(); n != 0 {
+		h.t.Fatalf("%d checkouts claimed for a fix with nothing to fix", n)
+	}
+	if got := h.work(id); got.Phase != registry.PRWorkIdle || got.LeaseHolder != "" || !got.WorkedAt.IsZero() {
+		h.t.Fatalf("the refused fix: phase %s, lease %q, worked %v; want idle, no lease, never worked", got.Phase, got.LeaseHolder,
+			got.WorkedAt)
+	}
+	if evs := h.eventsWith("fix.refused", want); len(evs) != 1 {
+		h.t.Fatalf("fix.refused events %+v, want one that says %q", h.events(0, "fix.refused"), want)
+	}
+}
+
+// setFixPR changes PR ref as magnum's registry has it.
+func (f *fakeMagnumFixes) setFixPR(ref PRRef, edit func(pr *FixPR)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	pr := f.prs[ref]
+	edit(&pr)
+	f.prs[ref] = pr
+}
+
+// A queued fix reads magnum's review again at its start, under the
+// factory's lease, as fixAskable reads it when the fix is asked (P2-1 of
+// the reviewer's T4a.1 review): a fix waits for fix_max_active, maybe
+// long, and the review it was asked on may no longer be magnum's last. A
+// last review that found nothing to fix (a clean APPROVE of a new head)
+// and no review at all each start no fixer: the fix goes back to idle with
+// fix.refused naming why, its lease released and worked_at unset. A last
+// review that still has findings starts the fixer on that review.
+func TestAQueuedFixWhoseReviewHasNothingToFixAtItsStartStartsNoFixer(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		review func(pr *FixPR)
+		want   string
+	}{
+		{"a clean review of a new head", func(pr *FixPR) {
+			pr.Head = headB
+			pr.Review = store.ReviewSummary{RunID: "r-review-2", SHA: headB, URL: "https://github.com/example/shop/pull/7#pullrequestreview-2",
+				Event: "APPROVE"}
+		}, "magnum's last review of the PR, at bbbbbbb, found nothing to fix"},
+		{"no review", func(pr *FixPR) { pr.HasReview, pr.Review = false, store.ReviewSummary{} },
+			"magnum has posted no review of the PR: nothing to fix"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, fixes := fixHarness(t)
+			fixes.handOver(shopPR)
+			h.tick() // the import
+			if _, err := h.e.fixQueue(h.ctx, shopPR); err != nil {
+				t.Fatal(err)
+			}
+			w, err := h.reg.PRWorkOf(h.ctx, shopPR.Repo, shopPR.Number)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fixes.setFixPR(shopPR, tc.review)
+			h.fixTick()
+			h.refusedBeforeWork(w.ID, tc.want)
+		})
+	}
+
+	h, fixes := fixHarness(t)
+	fixes.handOver(shopPR)
+	h.tick()
+	if _, err := h.e.fixQueue(h.ctx, shopPR); err != nil {
+		t.Fatal(err)
+	}
+	const last = "https://github.com/example/shop/pull/7#pullrequestreview-2"
+	fixes.setFixPR(shopPR, func(pr *FixPR) {
+		pr.Head = headB
+		pr.Review = store.ReviewSummary{RunID: "r-review-2", SHA: headB, URL: last, Counts: [4]int{0, 0, 1, 0}, Event: "REQUEST_CHANGES"}
+	})
+	h.fixTick()
+	if got := h.rt.fixerStarts(); len(got) != 1 || got[0].Input.ReviewURL != last {
+		t.Fatalf("fixer starts %+v, want one on magnum's last review, which has a finding", got)
+	}
+}
+
+// An imported held fix starts only where magnum would have started it
+// (startHeldFix, P2-1 of the reviewer's T4a.1 review): a held fix left at
+// the switch becomes a queued fix at the head it was asked on, and its
+// start keeps magnum's rule. With no review of the PR, no fixer starts;
+// with the PR moved off the head the fix was held at, the fix is dropped,
+// naming both heads; each goes back to idle with fix.refused, its lease
+// released and worked_at unset. With findings at the held head, the fixer
+// starts on that review.
+func TestAnImportedHeldFixStartsOnlyWhereMagnumWouldHaveStartedIt(t *testing.T) {
+	held := FixImport{Held: &fixwork.HeldFix{At: flipAt.Add(-time.Minute), Head: headA, By: "magnum fix"}}
+	for _, tc := range []struct {
+		name string
+		pr   func(pr *FixPR)
+		want string
+	}{
+		{"no review", func(pr *FixPR) { pr.HasReview, pr.Review = false, store.ReviewSummary{} },
+			"magnum has posted no review of the PR: nothing to fix"},
+		{"the PR moved off the held head", func(pr *FixPR) {
+			pr.Head = headB
+			pr.Review = store.ReviewSummary{RunID: "r-review-2", SHA: headB, URL: "https://github.com/example/shop/pull/7#pullrequestreview-2",
+				Counts: [4]int{0, 1, 0, 0}, Event: "REQUEST_CHANGES"}
+		}, "the PR's head moved to bbbbbbb since the fix magnum held was asked on aaaaaaa"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, fixes := fixHarness(t)
+			fixes.handOver(shopPR)
+			fixes.imports[shopPR] = held
+			fixes.setFixPR(shopPR, tc.pr)
+			h.fixTick()
+			w, err := h.reg.PRWorkOf(h.ctx, shopPR.Repo, shopPR.Number)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if evs := h.eventsWith("fix.imported", "the held fix is queued at aaaaaaa"); len(evs) != 1 {
+				t.Fatalf("fix.imported %+v, want the held fix queued", h.events(0, "fix.imported"))
+			}
+			h.refusedBeforeWork(w.ID, tc.want)
+		})
+	}
+
+	h, fixes := fixHarness(t)
+	fixes.handOver(shopPR)
+	fixes.imports[shopPR] = held
+	h.fixTick()
+	if got := h.rt.fixerStarts(); len(got) != 1 || got[0].Input.ReviewURL != fixes.prs[shopPR].Review.URL {
+		t.Fatalf("fixer starts %+v, want one on the review with findings at the held head", got)
+	}
+
+	// A fix you ask after the held one was dropped is yours, at the
+	// newest head: the held fix's rule is not its.
+	h, fixes = fixHarness(t)
+	fixes.handOver(shopPR)
+	fixes.imports[shopPR] = held
+	fixes.setFixPR(shopPR, func(pr *FixPR) {
+		pr.Head = headB
+		pr.Review = store.ReviewSummary{RunID: "r-review-2", SHA: headB, URL: "https://github.com/example/shop/pull/7#pullrequestreview-2",
+			Counts: [4]int{0, 1, 0, 0}, Event: "REQUEST_CHANGES"}
+	})
+	h.fixTick()
+	if _, err := h.e.fixQueue(h.ctx, shopPR); err != nil {
+		t.Fatal(err)
+	}
+	h.fixTick()
+	if got := h.rt.fixerStarts(); len(got) != 1 || got[0].Input.ReviewURL != "https://github.com/example/shop/pull/7#pullrequestreview-2" {
+		t.Fatalf("fixer starts %+v, want one for the fix you asked at the newest head", got)
+	}
+}

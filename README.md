@@ -4563,7 +4563,10 @@ stages = [
   Magnum kept of its fix loop on each PR handed over (your opt-out, the open ledger, the CI records, the calls; a
   held fix becomes a queued fix), queues a fix per PR (a second one asked while it is queued fixes the newest
   head), and starts it only under the factory's lease on the PR and a fresh read of Magnum's owner row that names
-  the factory, as the watch's fix identity (a poll identity that is a review App is refused). The fixer `fx-fixer`
+  the factory, as the watch's fix identity (a poll identity that is a review App is refused). At its start, under
+  that lease, it reads Magnum's review again: a PR closed, no review of Magnum's, or a last review that found
+  nothing to fix drops the fix, saying why (`fix.refused`), and a held fix Magnum left is dropped too once the PR
+  moved off the head it was held at, as Magnum drops one. The fixer `fx-fixer`
   runs in the factory's herdr session in a workspace named `factory fix <owner>/<name>#<N>`, in the PR's fix
   checkout, with that identity's token alone, kept fresh while its turn runs; its turn is bounded by its timeout.
   When the turn ends the loop waits, held, for the settle, with an alert, keeping its checkout and its record

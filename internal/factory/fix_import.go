@@ -8,12 +8,15 @@ package factory
 // the look's starts and re-runs of the PR's CI ci_dispatch and ci_rerun,
 // the times of the fixer's calls fix_calls and the optional calls
 // optional_calls) with internal/fixwork's types, so each keeps its format,
-// and a held fix left at the switch (fix_held) becomes a queued fix. The
+// and a held fix left at the switch (fix_held) becomes a queued fix, whose
+// start keeps magnum's rule of a held fix's start (fixStartable: it is
+// dropped once the PR moved off the head it was held at). The
 // import is one effect keyed by the flip: the PR's work row takes the
 // records, flipped_at (the flip) and imported_at in one write, so a restart
 // before it reads them again and one after it finds the flip imported and
 // reads nothing. The calls, which the row has no column for, go first to
-// imported.json in the PR work's folder (the settle's, T4a.2). The import
+// imported.json in the PR work's folder (the settle's, T4a.2), and so does
+// the held fix it queues (queuedHeld, its start's). The import
 // only reads magnum's rows, which stay as they are (the one-way rollback),
 // and never sets worked_at: a PR the factory has not worked since may go
 // back to magnum. A PR handed over again after a return has a new flip, and
@@ -23,7 +26,9 @@ package factory
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,7 +42,9 @@ import (
 
 // fixImportedFile holds, in a PR work's folder, the records of magnum's the
 // pr_work row has no column for: the times of the fixer's calls and the
-// optional calls, as magnum wrote them, with the flip they came with.
+// optional calls, as magnum wrote them, and the held fix the import
+// queued (when it was asked, on which head, by whom), with the flip they
+// came with.
 const fixImportedFile = "imported.json"
 
 // fixImported is fixImportedFile's content.
@@ -45,6 +52,35 @@ type fixImported struct {
 	Flipped  time.Time              `json:"flipped"`
 	Calls    map[string]time.Time   `json:"calls,omitempty"`
 	Optional []fixwork.OptionalCall `json:"optional,omitempty"`
+	Held     *fixwork.HeldFix       `json:"held,omitempty"`
+}
+
+// queuedHeld is the held fix magnum left at the switch when PR work w's
+// queued fix is that fix (the import queued it, fixImported.Held), nil when
+// it is another: one of a file from an earlier flip, one you asked on
+// another head since (fixQueue moves a queued fix to the newest head), and
+// every fix after the factory first worked the PR. Its start keeps
+// magnum's rule of a held fix's start (fixStartable).
+func (e *Engine) queuedHeld(w registry.PRWork) (*fixwork.HeldFix, error) {
+	if !w.WorkedAt.IsZero() {
+		return nil, nil
+	}
+	path := filepath.Join(e.d.Layout.FactoryPRWork(w.Repo, w.Number), fixImportedFile)
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var in fixImported
+	if err := json.Unmarshal(b, &in); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	if in.Held == nil || !in.Flipped.Equal(w.FlippedAt) || in.Held.Head != w.Head {
+		return nil, nil
+	}
+	return in.Held, nil
 }
 
 // importFixes imports, once per flip, the records of each PR magnum handed
@@ -81,12 +117,17 @@ func (e *Engine) importFix(ctx context.Context, w registry.PRWork, o FixOwned) e
 	if err != nil {
 		return err
 	}
-	if len(in.Calls) > 0 || len(in.Optional) > 0 {
+	queue := in.Held != nil && in.Off == nil && w.Phase == registry.PRWorkIdle
+	if len(in.Calls) > 0 || len(in.Optional) > 0 || queue {
 		dir := e.d.Layout.FactoryPRWork(w.Repo, w.Number)
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return err
 		}
-		b, err := json.MarshalIndent(fixImported{Flipped: o.Owner.At.UTC(), Calls: in.Calls, Optional: in.Optional}, "", "  ")
+		rec := fixImported{Flipped: o.Owner.At.UTC(), Calls: in.Calls, Optional: in.Optional}
+		if queue {
+			rec.Held = in.Held
+		}
+		b, err := json.MarshalIndent(rec, "", "  ")
 		if err != nil {
 			return err
 		}
@@ -94,7 +135,6 @@ func (e *Engine) importFix(ctx context.Context, w registry.PRWork, o FixOwned) e
 			return err
 		}
 	}
-	queue := in.Held != nil && in.Off == nil && w.Phase == registry.PRWorkIdle
 	from, to := []string(nil), ""
 	if queue {
 		from, to = []string{registry.PRWorkIdle}, registry.PRWorkQueued
