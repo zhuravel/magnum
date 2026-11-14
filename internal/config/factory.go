@@ -646,21 +646,21 @@ const FactoryFixerRole = "fx-fixer"
 func (f Factory) Fixes() bool { return f.Fix == FactoryFixOn }
 
 // FixOnRefused is why this build refuses [factory] fix = "on", "" while it
-// is off. This build starts the factory's fixer, whose pane pushes (`magnum
-// push`) and replies (`magnum fix-reply`) inside its own turn, and leaves
-// the ended turn for a settle (the confirmation of its push, the re-review
-// it asks for) that lands with the next build of the fix lane (DECISIONS
-// "The factory's fix lane up to the fixer's turn"): `magnum config` fails
-// on it, so no daemon is installed or restarted on it, and a daemon that
-// starts on it anyway treats the key as off and says so. The build of the
-// settle drops this.
+// is off. This build settles the factory's fixer's turn and cycles its loop
+// (DECISIONS "The factory's fix loop settles and cycles"), but the other
+// reviewers' threads, your decisions on the fixer's calls, the start of
+// held fixes and the readers of the factory's fix records land with the
+// next build of the fix lane (T4a.3), whose last commit drops this:
+// `magnum config` fails on it, so no daemon is installed or restarted on
+// it, and a daemon that starts on it anyway treats the key as off and says
+// so.
 func (f Factory) FixOnRefused() string {
 	if f.Fix != FactoryFixOn {
 		return ""
 	}
-	return `[factory] fix = "on" is refused by this build: its fixer would push and reply in its turn, and the settle of that turn ` +
-		`(the confirmation of the push and the re-review it asks for) lands with the next build of the fix lane; set it to "off" ` +
-		`until then (the daemons treat it as off)`
+	return `[factory] fix = "on" is refused by this build: it settles the fixer's turn and cycles its loop, but the other reviewers' ` +
+		`threads, your decisions on the fixer's calls and the start of held fixes land with the next build of the fix lane; set it to ` +
+		`"off" until then (the daemons treat it as off)`
 }
 
 // FactoryFixerFor is the factory's fixer (FactoryFixerRole) for the PRs of

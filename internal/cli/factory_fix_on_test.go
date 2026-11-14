@@ -124,14 +124,15 @@ func TestTheReviewDaemonTakesFixOnAsOff(t *testing.T) {
 		"this daemon treats it as off")
 }
 
-// This build starts the factory's fixer and leaves its ended turn for a
-// settle that lands with the next build of the fix lane (T4a.2), while the
-// fixer's pane pushes (`magnum push`) and replies (`magnum fix-reply`)
-// inside its own turn. So it refuses [factory] fix = "on" (the reviewer's
-// P2 on T4a.1): `magnum config`, which daemon-restart, install and factory
-// install run with the build that will run, fails on it with words that
-// say why, and a daemon that starts on it anyway (a crash restart by
-// launchd) treats the key as off and says so in its log.
+// This build settles the factory's fixer's turn and cycles its loop
+// (T4a.2), but the other reviewers' threads, your decisions on the fixer's
+// calls and the start of held fixes come with the next build of the fix
+// lane (T4a.3), whose last commit lifts this. So it still refuses [factory]
+// fix = "on" (the reviewer's P2 on T4a.1): `magnum config`, which
+// daemon-restart, install and factory install run with the build that will
+// run, fails on it with words that say why, and a daemon that starts on it
+// anyway (a crash restart by launchd) treats the key as off and says so in
+// its log.
 func TestThisBuildRefusesFixOnUntilTheSettleLands(t *testing.T) {
 	storetest.Serial(t)
 	f := newInspFixture(t)
