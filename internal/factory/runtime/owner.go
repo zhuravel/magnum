@@ -254,6 +254,9 @@ func ownerRowIn(ctx context.Context, st *store.Store, id int64) (store.PR, error
 // task's key ("PR-12345", "task 12"), from the last Owner call (the row's
 // number otherwise).
 func (r *Runtime) ownerName(pr store.PR) string {
+	if _, ok := FixWorkOf(pr.NodeID); ok { // a PR's fixer: its PR, owner/name#N (the row's title), never a task's key
+		return "fix " + store.Deref(pr.Title)
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if k, ok := r.keys[int64(pr.Number)]; ok {
@@ -269,7 +272,8 @@ func (r *Runtime) ownerName(pr store.PR) string {
 var errLiaisonRow = errors.New("the liaison's row: no role of the task's")
 
 // ownerOf is the task and the current attempt of owner row prID (its
-// number, its head); errLiaisonRow for a liaison's row.
+// number, its head); errLiaisonRow for a liaison's row, errFixRow, with the
+// row, for a PR's fix work's (fixer.go).
 func (r *Runtime) ownerOf(ctx context.Context, prID int64) (registry.Task, store.PR, error) {
 	pr, err := r.st.PRByID(ctx, prID)
 	if err != nil {
@@ -277,6 +281,9 @@ func (r *Runtime) ownerOf(ctx context.Context, prID int64) (registry.Task, store
 	}
 	if _, ok := LiaisonTask(pr.NodeID); ok {
 		return registry.Task{}, pr, errLiaisonRow
+	}
+	if _, ok := FixWorkOf(pr.NodeID); ok {
+		return registry.Task{}, pr, errFixRow
 	}
 	t, err := r.reg.TaskByID(ctx, int64(pr.Number))
 	if err != nil {

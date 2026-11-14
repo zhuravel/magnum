@@ -338,6 +338,9 @@ func (r *Runtime) completed(ctx context.Context, s store.Session, run store.Run)
 		r.settleLiaisonRun(ctx, run)
 		return nil
 	}
+	if errors.Is(err, errFixRow) {
+		return r.fixerCompleted(ctx, s, pr, run)
+	}
 	if err != nil {
 		return nil
 	}
@@ -713,7 +716,8 @@ func (r *Runtime) restartIdleCodex(ctx context.Context) {
 		}) {
 			continue
 		}
-		if err := r.relaunch(ctx, s); err != nil && !errors.Is(err, errRefusedRole) && !errors.Is(err, errLiaisonRow) {
+		if err := r.relaunch(ctx, s); err != nil && !errors.Is(err, errRefusedRole) && !errors.Is(err, errLiaisonRow) &&
+			!errors.Is(err, errFixRow) {
 			r.log.Warn("restart an idle Codex session after a login change", "role", s.Role, "err", err)
 		}
 	}

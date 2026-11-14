@@ -28189,6 +28189,25 @@ skill versions); people add theirs to the sections before it, at the end of the 
     read, a PR with no owner row reads nothing and records no failed read, and the same PR once it has an owner row
     gets the read's error. The code was right, so the test could not fail first: it was seen failing on the mutant
     that reads the lease before the owner row.
+  - The fixer's owner row is no task's (the T3b ruling for T4a). The copies' fix claim hangs a PR's checkout on a row
+    of repository `factory-fix/fix` numbered by the `pr_work` id (node id `factory:fix:<id>`), and the fixer's
+    sessions and runs hang on it too. The runtime's `ownerOf` took that number for a task's id: the end of a
+    fixer's turn on work 1 came out as an event of task 1, and its titles named that task. It now tells the row
+    apart (`errFixRow`, as `errLiaisonRow` for a liaison's): the observe pass reports a fixer's turn as the fix
+    work's (`runtime.Event.Work`; TaskID 0), with its pause (a usage limit, a logout, an overload or a model's own
+    limit abandons the run as paused) or its refusal, and no task's event, recovery, watchdog step or Codex
+    restart takes the fixer for a task's role. The runtime's watchdog and recoveries stay the tasks': the fix lane
+    bounds the fixer's turn itself. The row's constants move to the runtime (`runtime.FixRowOwner`, `FixNode`,
+    `FixWorkOf`), which the copies use.
+  - The fixer's session (`runtime.StartFixer`, the port of the engine's `fixStart`): in the factory's herdr session,
+    in a workspace of its own named for the PR (`factory fix <owner/name>#<N>`, which `SettleWorkspaces` leaves
+    alone), with the fixer's pane alone, in the checkout the claim gave the PR, as its watch's fix identity (the
+    pane's env: that identity's GitHub token alone, as T3a built it); a run of kind fix (`store.RunFix`), recorded
+    by the lane before its prompt goes out (a record that fails abandons the run and sends nothing), and the fix
+    prompt with the lane's input. A live fixer an earlier loop left is parked first, so a loop's fixer starts
+    fresh: its first cycle needs no compaction, and the compaction of a fixer resumed across cycles comes with the
+    cycles (T4a.2). Tests, the first failing first: `TestAFixRowsSessionsAreNoTasksRoles` (the turn's end was task
+    1's), `TestAFixersTurnRunsInItsOwnWorkspaceAsItsFixIdentity` (new API).
 
 ## Learned rules
 

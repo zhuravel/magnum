@@ -18207,6 +18207,14 @@ before the runtime itself exists.
 CONSTANTS
 
 const (
+	FixRowOwner   = "factory-fix"
+	FixRowName    = "fix"
+	FixNodePrefix = "factory:fix:"
+)
+    The owner rows of the PRs' fix work: their repository's owner and name,
+    and the node id prefix of a row (FixNode).
+
+const (
 	// Stagger is how far apart launches start while the Mac's memory
 	// pressure is at warn.
 	Stagger = 20 * time.Second
@@ -18317,6 +18325,18 @@ func DeniedLine(volume, app string) string
     the server from, when it is one) and where, as macOS names the setting:
     Removable Volumes under Files & Folders for a mounted volume, Full Disk
     Access where that toggle is absent; then your retry.
+
+func FixNode(id int64) string
+    FixNode is the node id of PR work id's owner row.
+
+func FixWorkOf(nodeID string) (int64, bool)
+    FixWorkOf is the pr_work id an owner row's node id names (FixNode), false
+    for a row that is no fix work's.
+
+func FixerLabel(key string) string
+    FixerLabel is the herdr workspace label of the fixer of a PR, key its
+    owner/name#N: "factory fix owner/name#N". No attempt's or liaison's label
+    reads as it, so SettleWorkspaces leaves it alone.
 
 func IsUnknownReason(what string) bool
     IsUnknownReason reports whether a task's wait is UnknownReason's, as this
@@ -18464,6 +18484,7 @@ type Deps struct {
 
 type Event struct {
 	TaskID  int64
+	Work    int64
 	Role    string
 	RunID   string
 	Kind    EventKind
@@ -18472,8 +18493,9 @@ type Event struct {
 	Surface string
 }
     Event is one thing the runtime saw on a run of a task's role. Turns are
-    an EventTyped's, and Surface where they were typed: SurfaceLiaison for the
-    task's liaison's pane, "" for a pane of the task's roles.
+    an EventTyped's, and Surface where they were typed: SurfaceLiaison for
+    the task's liaison's pane, "" for a pane of the task's roles. Work is the
+    pr_work id of an event of a PR's fixer (fixer.go), whose TaskID is 0.
 
 type EventKind string
     EventKind is what happened to a run of a factory agent.
@@ -18532,6 +18554,39 @@ const (
 	EventHerdrStopped EventKind = "herdr_stopped"
 )
     The kinds of Event.
+
+type FixerRunState struct {
+	State, Why string
+	Lost       bool
+}
+    FixerRunState is a fixer's run as the agents store keeps it (FixerRun):
+    its state (store.Run*) and its error, and Lost, its session is no longer
+    live (its pane was lost, or it was parked or quit).
+
+type FixerStart struct {
+	Work     int64
+	Key      string
+	Checkout string
+	Env      map[string]string
+	Role     config.Role
+	Cycle    int
+	Input    agents.FixPromptInput
+	Record   func(ctx context.Context, run store.Run) error
+}
+    FixerStart is a fixer's turn as the fix lane starts it (StartFixer):
+    the PR's fix work (Work, its pr_work id, whose owner row the claim made)
+    and its PR (Key, owner/name#N), the checkout its pane works in and the
+    pane's env (the checkout's and the fixer's commands' MAGNUM_* variables),
+    the fixer role as the PR's watch's fix identity resolves it, the loop's
+    cycle (the run's round), what the fix prompt names besides the run (Input),
+    and Record, the lane's record of the run before its prompt goes out:
+    an error there abandons the run, with nothing sent.
+
+type FixerTurn struct {
+	Run, Report, Pane string
+}
+    FixerTurn is a fixer's turn StartFixer started: its run, the report the run
+    writes and the fixer's pane.
 
 type Orphan struct {
 	Workspace, Label, Attempt string
@@ -18599,6 +18654,10 @@ func (r *Runtime) Ended() <-chan struct{}
     loop takes a turn's end that a later look of Wake's found at once (each pass
     takes a fresh one).
 
+func (r *Runtime) FixerRun(ctx context.Context, id string) (FixerRunState, error)
+    FixerRun is the fixer's run id as the agents store keeps it, which a restart
+    keeps too.
+
 func (r *Runtime) HerdrUp(ctx context.Context) error
     HerdrUp asks the factory's herdr session whether it answers (a snapshot):
     the engine's herdr hold.
@@ -18665,6 +18724,10 @@ func (r *Runtime) Park(ctx context.Context, t registry.Task) error
     (parkLiaison): their conversations stay resumable, their panes are released.
     A run in flight or an agent at work on the task's row refuses with
     agents.ErrBusy; the liaison never stops the task's own park.
+
+func (r *Runtime) ParkFixer(ctx context.Context, id int64) error
+    ParkFixer parks the fixer of PR work id (its live sessions: a stop of its
+    loop); a fix work whose row was never made has none.
 
 func (r *Runtime) ParkForReboot(ctx context.Context, t registry.Task) error
     ParkForReboot is Park for a drain for a reboot (drain.go): a liaison at work
@@ -18810,6 +18873,19 @@ func (r *Runtime) Shift(gap time.Duration)
     Shift moves every turn deadline and progress window by gap, the time the Mac
     slept (the engine's wake): no run counts as hung for a sleep.
 
+func (r *Runtime) StartFixer(ctx context.Context, f FixerStart) (FixerTurn, error)
+    StartFixer starts a fixer's turn on PR work f.Work: under the holds of a
+    start (mayStart: the daemon's drain, the engine's holds, the fixer kind's
+    pause, the Mac's critical memory, a CLI logged out; a *WaitError then),
+    a live fixer of the PR an earlier loop left is parked, so the loop's
+    fixer starts fresh (its first cycle needs no compaction: a fixer resumed
+    across cycles comes with the cycles), then its workspace in the factory's
+    herdr session (FixerLabel, the fixer's pane alone, in f.Checkout),
+    its agent, a run of kind fix (store.RunFix) and its prompt (the fix prompt,
+    agents.Manager.FixPrompt, with f.Input), after f.Record. A prompt refused
+    before it was sent abandons the run and fails; one that may have arrived
+    (stalled, unacknowledged) is a turn the lane watches, never sent again.
+
 func (r *Runtime) StartOver(ctx context.Context, t registry.Task, a registry.Attempt, role config.Role, why string) error
     StartOver starts the recoveries and the ladders of role in attempt a of
     task t over (why: your answer to its lost pane's question, for a role that
@@ -18845,6 +18921,10 @@ func (r *Runtime) Talk(ctx context.Context, t registry.Task, prompt string) (str
     start two liaisons, and a park of the task that comes meanwhile leaves its
     liaison alone (parkLiaison; the engine parks it again when the task ended
     while Talk ran, and an observe pass once it may: parkLeftLiaisons).
+
+func (r *Runtime) TellFixer(ctx context.Context, id, text string) error
+    TellFixer types text into the turn of the fixer's run id (the time-up line),
+    as part of that turn.
 
 func (r *Runtime) TouchedSince(ctx context.Context, t registry.Task, since time.Time) (string, error)
     TouchedSince names who could have changed task t's copy since the time

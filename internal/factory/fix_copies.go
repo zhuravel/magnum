@@ -30,6 +30,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/factory/runtime"
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/gitx"
 	"github.com/zhuravel/magnum/internal/slots"
@@ -43,11 +44,12 @@ import (
 // its pr_work id, its node id factory:fix:<id>. A slot release leaves the
 // review's refs/magnum/pr/N alone for a row of another repository than the
 // slot's, as it does for a task's row.
+// The runtime knows the same rows (runtime.FixRowOwner, FixNode): the
+// fixer's sessions hang on them, and no task's role is theirs.
 const (
-	fixOwnerRepo       = "factory-fix"
-	fixOwnerName       = "fix"
-	fixOwnerNodePrefix = "factory:fix:"
-	fixOwnerIdentity   = "factory"
+	fixOwnerRepo     = runtime.FixRowOwner
+	fixOwnerName     = runtime.FixRowName
+	fixOwnerIdentity = "factory"
 )
 
 // fixRefPrefix holds the PR heads a fix claim fetches (fixRef), apart from
@@ -59,18 +61,11 @@ const fixRefPrefix = "refs/magnum/factory-fix/"
 // fixRef is where a fix claim fetches PR number's head in its main clone.
 func fixRef(number int) string { return fixRefPrefix + strconv.Itoa(number) }
 
-func fixOwnerNode(id int64) string { return fixOwnerNodePrefix + strconv.FormatInt(id, 10) }
+func fixOwnerNode(id int64) string { return runtime.FixNode(id) }
 
 // fixOwnerWork is the pr_work row an owner row's node id names (fixOwner),
 // false for a row that is no fix work's.
-func fixOwnerWork(nodeID string) (int64, bool) {
-	rest, ok := strings.CutPrefix(nodeID, fixOwnerNodePrefix)
-	if !ok {
-		return 0, false
-	}
-	id, err := strconv.ParseInt(rest, 10, 64)
-	return id, err == nil && id > 0
-}
+func fixOwnerWork(nodeID string) (int64, bool) { return runtime.FixWorkOf(nodeID) }
 
 // fixOwnerPR is the PR an owner row stands for, owner/name and its number,
 // read from the URL fixOwner gives it (https://github.com/<owner>/<name>/
