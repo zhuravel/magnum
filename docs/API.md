@@ -20072,6 +20072,36 @@ func CIRunNow(runs []github.WorkflowRun, c CIFailedCheck) (github.WorkflowRun, b
     or c.Run's newest attempt has not ended or ended without failing. No rollup
     shows a dispatched run, so only the head's runs tell.
 
+func CallEntry(c attention.FixCall) (string, bool)
+    CallEntry is a "## Needs you" entry that makes c, a decision call in
+    another reviewer's thread, again, as the fix skill writes one (no word of
+    the fixer's in it): "4322458360 lib/sandbox.rb:185: not fixed.", with its
+    priority before the place when it has one, and " The author's call." after
+    it for a choice the review leaves to you. A loop that starts beside the call
+    carries it so (FixState.Carried) to its end. ok is false for any other call,
+    and for one in the older words.
+
+func CallKeys(calls []attention.FixCall) []string
+    CallKeys are the keys, among a loop's FixState.Waits, of the threads
+    of calls (by the id of each one's first comment, "call:4322458360"):
+    every cycle's external file marks such a thread waiting whatever its latest
+    comment is (a reviewer's new reply does not make the call the fixer's),
+    unless it holds your decision, which is the fixer's to build.
+
+func CallRoots(keys []string) map[int64]bool
+    CallRoots are the threads, by the id of each one's first comment, that the
+    CallKeys among keys name; nil for none.
+
+func CallsBeside(msg string, decided func(int64) bool) ([]attention.FixCall, bool)
+    CallsBeside are the calls of msg, a PR's attention of kind fix, that wait
+    beside a loop the look starts on other work: ok when msg asks for the
+    fixer's decision calls alone (attention.FixDecisionCalls: none of a loop's
+    own words before them, nothing under them), each in another reviewer's
+    thread, and the calls are those of them you have not decided (decided,
+    by the id of the thread's first comment: the loop builds a decided one).
+    A call in magnum's own thread holds the start: magnum's review that stands
+    keeps that finding open, and its fixer would be handed it again.
+
 func ConfirmPush(ctx context.Context, c PushConfirm, head string) error
     ConfirmPush checks that GitHub has head, the commit the fixer says it
     pushed, as the head of the PR's branch (c.Read). A head GitHub shows
@@ -20714,6 +20744,12 @@ type Facts struct {
 	// whole read shows your decision in each one's thread (callsDecided),
 	// so it stops no start (rule 2).
 	Decided bool
+	// Calls are the fixer's decision calls of the attention, each in
+	// another reviewer's thread, that the whole read shows you have not
+	// decided, when the attention is those calls alone (CallsBeside): they
+	// wait beside a loop on other work (rule 2), which the engine carries
+	// them through to its end.
+	Calls []attention.FixCall
 	// Optional are the operator's optional calls the whole read shows open
 	// (openOptional, fix_optional.go): no work, and named at the merge;
 	// OptionalP3 counts them against Sum's P3s (OptionalSplit).

@@ -66,6 +66,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/eligibility"
 	"github.com/zhuravel/magnum/internal/store"
@@ -132,6 +133,12 @@ type Facts struct {
 	// whole read shows your decision in each one's thread (callsDecided),
 	// so it stops no start (rule 2).
 	Decided bool
+	// Calls are the fixer's decision calls of the attention, each in
+	// another reviewer's thread, that the whole read shows you have not
+	// decided, when the attention is those calls alone (CallsBeside): they
+	// wait beside a loop on other work (rule 2), which the engine carries
+	// them through to its end.
+	Calls []attention.FixCall
 	// Optional are the operator's optional calls the whole read shows open
 	// (openOptional, fix_optional.go): no work, and named at the merge;
 	// OptionalP3 counts them against Sum's P3s (OptionalSplit).
@@ -181,82 +188,158 @@ type Hold struct{ From, To time.Time }
 // comment, and returns it with the work a loop would start on (only for
 // the fixing verdict of rule 9, a start) and what needs the operator.
 func DecideOpen(f Facts) (OpenVerdict, []Item, []Item) {
-	head := f.PR.HeadSHA
-	short := textx.ShortSHA(head)
-	v := OpenVerdict{Head: head, At: f.Now, ReadAt: f.Ledger.Read.At, Approved: f.Approved, AfterApproval: f.AfterCount}
+	v := OpenVerdict{Head: f.PR.HeadSHA, At: f.Now, ReadAt: f.Ledger.Read.At, Approved: f.Approved, AfterApproval: f.AfterCount}
 	if v.Approved == "" {
 		v.AfterApproval = 0
 	}
-	say := func(verdict, why string) OpenVerdict {
-		v.Verdict, v.Why = verdict, why
-		return v
-	}
 	if f.Off != "" {
 		v.Off = f.Off
-		return say(OpenOff, offWords(f.Off)), nil, nil
+		v.Verdict, v.Why = OpenOff, offWords(f.Off)
+		return v, nil, nil
 	}
+	if f.Attention != "" && !f.Decided { // rule 2
+		if bv, work, needs, ok := decideBeside(f, v); ok {
+			return bv, work, needs
+		}
+		work, needs := openWorkOf(f)
+		v.Open, v.Needs = len(work)+len(needs), openNeeds(needs)
+		v.Verdict, v.Why = OpenNeedsYou, "needs your attention ("+f.Attention+")"
+		return v, nil, needs
+	}
+	v, work, needs, _ := decideOn(f, v)
+	return v, work, needs
+}
+
+// What decideOn's verdict is on, for a loop beside the fixer's calls
+// (decideBeside): a fix loop that runs (onLoop), a loop's start on work or
+// what holds it (onWork, decideWork), a CI fix's (onCI), or none of these
+// (onNothing).
+const (
+	onNothing = iota
+	onLoop
+	onWork
+	onCI
+)
+
+// decideBeside is rule 2's verdict on a PR whose attention is the fixer's
+// calls alone, each in another reviewer's thread, that wait for you
+// (f.Calls, beside.go): the rules after it decide without them (their
+// threads are neither work nor needs: withoutCalls), and their verdict
+// stands when it is on a loop's start on work or what holds it (the day's
+// cap of loops among them: the work and the calls need you then), or on a
+// loop that runs beside the calls (besideLoop), with the calls named in
+// its words and listed among its needs. ok is false for any other verdict
+// (no work, a CI fix, what rule 8 raises, a stalemate, magnum's replies),
+// which leaves rule 2's. v is DecideOpen's verdict so far.
+func decideBeside(f Facts, v OpenVerdict) (OpenVerdict, []Item, []Item, bool) {
+	if len(f.Calls) == 0 {
+		return v, nil, nil, false
+	}
+	g := f
+	g.Attention, g.Items = "", withoutCalls(f.Items, f.Calls)
+	bv, work, needs, on := decideOn(g, v)
+	switch {
+	case on == onWork:
+	case on == onLoop && besideLoop(f.Fix, f.Calls):
+	default:
+		return v, nil, nil, false
+	}
+	bv.Open += len(f.Calls)
+	for _, c := range f.Calls {
+		bv.Needs = append(bv.Needs, OpenNeed{Kind: ItemThread, URL: c.URL})
+	}
+	bv.Why += "; " + callsWaitWords(f.Calls)
+	return bv, work, needs, true
+}
+
+// decideOn is DecideOpen's verdict by the rules after rule 2, v as
+// DecideOpen made it so far, with what the verdict is on (onLoop, onWork,
+// onCI or onNothing).
+func decideOn(f Facts, v OpenVerdict) (OpenVerdict, []Item, []Item, int) {
 	work, needs := openWorkOf(f)
 	v.Open = len(work) + len(needs)
 	v.Needs = openNeeds(needs)
 	switch {
-	case f.Attention != "" && !f.Decided:
-		return say(OpenNeedsYou, "needs your attention ("+f.Attention+")"), nil, needs
 	case f.FixBad:
-		return say(OpenNeedsYou, fmt.Sprintf("the fix row of #%d cannot be read: `magnum abort` clears it", f.PR.Number)), nil, needs
-	case f.Fix != nil && f.Fix.Phase == FixPhaseReviewing && f.Fix.Mode == FixModeCI:
-		return say(OpenFixing, "fixing, re-review of "+textx.ShortSHA(f.Fix.Head)+" (the CI fix's push)"), nil, needs
-	case f.Fix != nil && f.Fix.Phase == FixPhaseReviewing:
-		return say(OpenFixing, "fixing, re-review of "+textx.ShortSHA(f.Fix.Head)), nil, needs
-	case f.Fix != nil && f.Fix.Confirm != nil: // fix_confirm.go: GitHub does not answer the settle
-		return say(OpenFixing, "fixing, "+f.Fix.Confirming()), nil, needs
-	case f.Fix != nil && f.Fix.Mode == FixModeCI:
-		return say(OpenFixing, ciRunning(f)), nil, needs
+		v.Verdict, v.Why = OpenNeedsYou, fmt.Sprintf("the fix row of #%d cannot be read: `magnum abort` clears it", f.PR.Number)
+		return v, nil, needs, onNothing
 	case f.Fix != nil:
-		return say(OpenFixing, fmt.Sprintf("fixing, cycle %d of %d", f.Fix.Cycle, f.Fix.Cap)), nil, needs
+		v.Verdict, v.Why = OpenFixing, fixingWords(f)
+		return v, nil, needs, onLoop
+	}
+	return decideAfterLoop(f, v, work, needs)
+}
+
+// fixingWords are rule 3's words on the fix loop that runs (f.Fix).
+func fixingWords(f Facts) string {
+	switch st := f.Fix; {
+	case st.Phase == FixPhaseReviewing && st.Mode == FixModeCI:
+		return "fixing, re-review of " + textx.ShortSHA(st.Head) + " (the CI fix's push)"
+	case st.Phase == FixPhaseReviewing:
+		return "fixing, re-review of " + textx.ShortSHA(st.Head)
+	case st.Confirm != nil: // fix_confirm.go: GitHub does not answer the settle
+		return "fixing, " + st.Confirming()
+	case st.Mode == FixModeCI:
+		return ciRunning(f)
+	}
+	return fmt.Sprintf("fixing, cycle %d of %d", f.Fix.Cycle, f.Fix.Cap)
+}
+
+// decideAfterLoop is decideOn's verdict on a PR with no loop's row (a held
+// fix, rules 4 to 12), work and needs openWorkOf's; on is onWork for a
+// verdict of decideWork's but magnum's replies alone (rule 9), and
+// onNothing otherwise.
+func decideAfterLoop(f Facts, v OpenVerdict, work, needs []Item) (OpenVerdict, []Item, []Item, int) {
+	short := textx.ShortSHA(f.PR.HeadSHA)
+	say := func(verdict, why string) OpenVerdict {
+		v.Verdict, v.Why = verdict, why
+		return v
+	}
+	switch {
 	case f.Held == HeldBudget:
-		return say(OpenWaits, "a fix waits for the GitHub budget"), nil, needs
+		return say(OpenWaits, "a fix waits for the GitHub budget"), nil, needs, onNothing
 	case f.Held == HeldPause:
-		return say(OpenWaits, "a fix waits for the fixer's pause to end"), nil, needs
+		return say(OpenWaits, "a fix waits for the fixer's pause to end"), nil, needs, onNothing
 	case f.Held != "":
-		return say(OpenWaits, "a fix waits for the restart"), nil, needs
+		return say(OpenWaits, "a fix waits for the restart"), nil, needs, onNothing
 	}
 	if len(f.Stalemate) > 0 {
 		v.Needs = append(v.Needs, linkNeeds("thread", f.Stalemate)...)
-		return say(OpenNeedsYou, fmt.Sprintf("magnum stopped arguing in %s", textx.Count(len(f.Stalemate), "thread", "threads"))), nil, needs
+		return say(OpenNeedsYou, fmt.Sprintf("magnum stopped arguing in %s", textx.Count(len(f.Stalemate), "thread", "threads"))), nil, needs, onNothing
 	}
 	if why, late, until := MagnumDue(f); why != "" {
 		if late {
 			v.Needs = append(v.Needs, OpenNeed{Kind: "magnum_late", URL: f.PR.URL})
 			v.Late = true
-			return say(OpenNeedsYou, why), nil, needs
+			return say(OpenNeedsYou, why), nil, needs, onNothing
 		}
 		v.Until = until
-		return say(OpenWaits, why), nil, needs
+		return say(OpenWaits, why), nil, needs, onNothing
 	}
 	if f.Sum == nil {
 		v.Needs = append(v.Needs, OpenNeed{Kind: "magnum", URL: f.PR.URL})
-		return say(OpenNeedsYou, "no review of magnum's stands at "+short+": `magnum review` reviews it"), nil, needs
+		return say(OpenNeedsYou, "no review of magnum's stands at "+short+": `magnum review` reviews it"), nil, needs, onNothing
 	}
 	if f.Pending > 0 {
-		return say(OpenWaits, "magnum re-decides "+textx.Count(f.Pending, "reply", "replies")), nil, needs
+		return say(OpenWaits, "magnum re-decides "+textx.Count(f.Pending, "reply", "replies")), nil, needs, onNothing
 	}
 	switch {
 	case len(f.Cut) > 0:
-		return say(OpenNeedsYou, "GitHub cut the read short ("+strings.Join(f.Cut, ", ")+"): answer the open items by hand"), nil, needs
+		return say(OpenNeedsYou, "GitHub cut the read short ("+strings.Join(f.Cut, ", ")+"): answer the open items by hand"), nil, needs, onNothing
 	case f.Low && (!f.Whole || f.Failed || f.PollStale):
-		return say(OpenWaits, "GitHub budget: reading the PR waits for it"), nil, needs
+		return say(OpenWaits, "GitHub budget: reading the PR waits for it"), nil, needs, onNothing
 	case f.PollStale:
-		return say(OpenUnknown, "the poll of GitHub is behind: the PR's row may be old"), nil, needs
+		return say(OpenUnknown, "the poll of GitHub is behind: the PR's row may be old"), nil, needs, onNothing
 	case f.Failed:
-		return say(OpenUnknown, "reading GitHub failed; trying again shortly"), nil, needs
+		return say(OpenUnknown, "reading GitHub failed; trying again shortly"), nil, needs, onNothing
 	case !f.Whole:
-		return say(OpenUnknown, "reading GitHub"), nil, needs
+		return say(OpenUnknown, "reading GitHub"), nil, needs, onNothing
 	}
 	onlyRebuttals := len(work) > 0 && !slices.ContainsFunc(work, func(it Item) bool { return it.Kind != ItemMagnum }) &&
 		!ReviewWork(*f.Sum, f.OptionalP3, f.Described)
 	if len(needs) > 0 && (len(work) == 0 || onlyRebuttals || !personsAlone(needs)) { // rule 8; a person's items alone wait beside work (rule 9)
 		v.Leftovers = true
-		return say(OpenNeedsYou, needsWords(needs)), nil, needs
+		return say(OpenNeedsYou, needsWords(needs)), nil, needs, onNothing
 	}
 	settled, until := settleDone(f)
 	if len(work) > 0 {
@@ -264,7 +347,7 @@ func DecideOpen(f Facts) (OpenVerdict, []Item, []Item) {
 	}
 	if !settled {
 		v.Until = until
-		return say(OpenWaits, "settling until "+WaitClock(until, f.Now)+": a reviewer can still be at work"), nil, needs
+		return say(OpenWaits, "settling until "+WaitClock(until, f.Now)+": a reviewer can still be at work"), nil, needs, onNothing
 	}
 	switch {
 	case f.CI.Failed != "": // ci_fix.go: no CI fix starts now
@@ -273,17 +356,17 @@ func DecideOpen(f Facts) (OpenVerdict, []Item, []Item) {
 			v.Needs = append(v.Needs, OpenNeed{Kind: "ci", URL: f.PR.URL})
 		}
 		v.Until, v.ReadCIBase, v.RecheckCIRead = until, readBase, recheck
-		return say(verdict, why), nil, needs
+		return say(verdict, why), nil, needs, onNothing
 	case len(f.CI.Missing) > 0:
-		return openMissingCI(f, v), nil, needs
+		return openMissingCI(f, v), nil, needs, onNothing
 	case f.CI.Pending:
-		return say(OpenWaits, "CI at "+short+ciAfter(f)), nil, needs
+		return say(OpenWaits, "CI at "+short+ciAfter(f)), nil, needs, onNothing
 	case f.MergeUnchecked != "":
-		return say(OpenUnknown, "the merge with "+f.MergeUnchecked+" could not be checked; trying again shortly"), nil, needs
+		return say(OpenUnknown, "the merge with "+f.MergeUnchecked+" could not be checked; trying again shortly"), nil, needs, onNothing
 	}
 	why, optional := idleWords(f, short)
 	v.Optional = optional
-	return say(OpenIdle, why), nil, nil
+	return say(OpenIdle, why), nil, nil, onNothing
 }
 
 // openWorkOf sorts f's items into work and needs (SortOpen), none of
@@ -306,17 +389,19 @@ func openWorkOf(f Facts) (work, needs []Item) {
 // pause`, quiet hours, the hands off after your push and the settle
 // (settled and until are settleDone's) hold the start; else a CI fix or a
 // loop starts on work. A person's handed items (needs) wait beside the
-// work, named in the words of each wait and of the loop's start.
-func decideWork(f Facts, v OpenVerdict, work, needs []Item, onlyRebuttals, settled bool, until time.Time) (OpenVerdict, []Item, []Item) {
+// work, named in the words of each wait and of the loop's start. on is
+// onCI for a CI fix's verdict, onNothing for magnum's replies alone, and
+// onWork otherwise.
+func decideWork(f Facts, v OpenVerdict, work, needs []Item, onlyRebuttals, settled bool, until time.Time) (OpenVerdict, []Item, []Item, int) {
 	head := f.PR.HeadSHA
 	short := textx.ShortSHA(head)
 	say := func(verdict, why string) OpenVerdict {
 		v.Verdict, v.Why = verdict, why
 		return v
 	}
-	ww, ci := WorkWords(work), len(work) == 1 && work[0].Kind == ItemCI
+	ww, ci, on := WorkWords(work), len(work) == 1 && work[0].Kind == ItemCI, onWork
 	if ci {
-		ww = ciWorkWords(f)
+		ww, on = ciWorkWords(f), onCI
 	}
 	handsOff := f.PR.HeadChangedAt.Add(f.Settle.HandsOff)
 	quietEnd, quiet := quietHoursNow(f.Settle.QuietHours, f.Now)
@@ -333,38 +418,38 @@ func decideWork(f Facts, v OpenVerdict, work, needs []Item, onlyRebuttals, settl
 	switch {
 	case onlyRebuttals:
 		v.Needs = append(v.Needs, openNeeds(work)...)
-		return say(OpenNeedsYou, "magnum's reply waits for your answer: "+work[0].URL), nil, work
+		return say(OpenNeedsYou, "magnum's reply waits for your answer: "+work[0].URL), nil, work, onNothing
 	case f.Ledger.StartsSince(f.Now.Add(-24*time.Hour)) >= f.Settle.MaxLoops:
 		if len(needs) > 0 { // no loop starts today: rule 8, as with no work beside them
 			v.Leftovers = true
-			return say(OpenNeedsYou, needsWords(needs)), nil, needs
+			return say(OpenNeedsYou, needsWords(needs)), nil, needs, on
 		}
 		v.Needs = append(v.Needs, OpenNeed{Kind: "loop", URL: f.PR.URL})
 		capped := fmt.Sprintf("%s today: f starts another", textx.Count(f.Settle.MaxLoops, "loop", "loops"))
 		if ci { // the factory reads "f starts another"; c starts a CI fix by hand
 			capped += ", c a CI fix"
 		}
-		return say(OpenNeedsYou, capped), nil, needs
+		return say(OpenNeedsYou, capped), nil, needs, on
 	case f.Pause != "" && f.PauseUntil.After(f.Now):
 		v.Until = f.PauseUntil
-		return say(OpenWaits, waiting(f.Pause+": "+ww+" waits until "+WaitClock(f.PauseUntil, f.Now))), nil, needs
+		return say(OpenWaits, waiting(f.Pause+": "+ww+" waits until "+WaitClock(f.PauseUntil, f.Now))), nil, needs, on
 	case f.Pause != "":
-		return say(OpenWaits, waiting(f.Pause+": "+ww+" waits for `magnum resume`")), nil, needs
+		return say(OpenWaits, waiting(f.Pause+": "+ww+" waits for `magnum resume`")), nil, needs, on
 	case quiet:
 		v.Until = quietEnd
 		return say(OpenWaits, waiting(fmt.Sprintf("quiet hours (%s): %s waits until %s", f.Settle.QuietHours, ww,
-			WaitClock(quietEnd, f.Now)))), nil, needs
+			WaitClock(quietEnd, f.Now)))), nil, needs, on
 	case !slices.Contains(f.Ledger.FixerHeads, head) && f.Now.Before(handsOff):
 		v.Until = handsOff
 		return say(OpenWaits, waiting(fmt.Sprintf("you pushed %s at %s; hands off until %s", short, WaitClock(f.PR.HeadChangedAt, f.Now),
-			WaitClock(handsOff, f.Now)))), nil, needs
+			WaitClock(handsOff, f.Now)))), nil, needs, on
 	case !settled:
 		v.Until = until
-		return say(OpenWaits, waiting("settling: "+ww+" waits until "+WaitClock(until, f.Now))), nil, needs
+		return say(OpenWaits, waiting("settling: "+ww+" waits until "+WaitClock(until, f.Now))), nil, needs, on
 	case ci:
-		return say(OpenFixing, fmt.Sprintf("starts a CI fix of %s at %s (CI fix %d of %d)", f.CI.Failed, short, f.CIFix.Starts+1, CIFixMax)), work, needs
+		return say(OpenFixing, fmt.Sprintf("starts a CI fix of %s at %s (CI fix %d of %d)", f.CI.Failed, short, f.CIFix.Starts+1, CIFixMax)), work, needs, on
 	}
-	return say(OpenFixing, waiting("starts a fix loop on "+WorkWords(work))), work, needs // the loop leaves the person's items alone
+	return say(OpenFixing, waiting("starts a fix loop on "+WorkWords(work))), work, needs, on // the loop leaves the person's items alone
 }
 
 // idleWords are rule 12's words on a PR with nothing open: the head, who
@@ -449,7 +534,7 @@ func offWords(off string) string {
 func MagnumDue(f Facts) (why string, late bool, until time.Time) {
 	pr := f.PR
 	due, running := slices.Contains(store.DueStates, pr.State), slices.Contains(store.InFlightStates, pr.State)
-	if f.Decided { // needs attention for the fixer's calls alone, which you decided: no round is due (rule 2)
+	if f.Decided || len(f.Calls) > 0 { // needs attention for the fixer's calls alone, which you decided or which wait beside work: no round is due (rule 2)
 		due = false
 	}
 	if store.Deref(pr.ReviewedSHA) == pr.HeadSHA && !due && !running {
