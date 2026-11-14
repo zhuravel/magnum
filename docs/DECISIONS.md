@@ -28162,7 +28162,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
 - **The factory's fix lane up to the fixer's turn** (2026-11-14, task T4a.1 of the move above; the controller split
   T4a in two branches, each reviewed alone: T4a.1 the lane, the import, the start and the session; T4a.2 the settle,
   the re-review with FixRef, the decisions, the other reviewers' threads, the held fixes and the readers split at
-  `flipped_at`).
+  `flipped_at`). The reviewer's two conditions on T4a.2 (its review of T4a.1): two more parts of it land before the
+  `fix = "on"` refusal is lifted. The resume of a paused fixer's turn (the engine's held paused fix): T4a.1 sends a
+  turn whose run pauses, fails or loses its session to held with an alert, and resumes none. And a blocked event
+  for a fixer: the runtime's blocked observation returns nothing for a fix row (health.go, the `ownerOf` error
+  returns nil), so a fixer stuck on a dialog says nothing for the fixer's 60 minutes.
   - A plan's y is bound to its PR and its kind (R2 of the engine owner's review of T3a). `FixAsked` names the PR
     (`Ref`, owner/name#N) and the request's kind, which the factory sets on the plan a dry run answers; a y whose
     binding names another PR or another kind, or neither, is refused before the fix lane is asked for the plan
@@ -28348,6 +28352,13 @@ skill versions); people add theirs to the sections before it, at the end of the 
     runs its engine with the key off and says so on its stderr. The code was right, so they could not fail first:
     each was seen failing on its mutant (the review daemon's `fixOnOff` removed, `deps.RefreshIdentity` removed,
     `deps.Fixes` removed). No change of behavior.
+  - The review's nits. The prune of the kept commits logged nothing when its read of the PRs' fix work failed, and
+    now says why at warn, as its read of magnum's registry does (`TestAKeptPruneThatCannotReadTheFixWorkLogsWhy`,
+    failing first). `refuseStart`'s doc says that it lets go of no checkout: a refusal at the owner row's second
+    read, after the claim, leaves the claimed checkout to the idle sweep (`fixIdleEnd`). The P3-a pin stays as it
+    is: it checks what the wired lease reader returns for an unowned PR, not that the reader is never called (the
+    review's mutant w), which the reviewer found enough. The reviewer's two conditions on T4a.2 are in this entry's
+    opening, beside what T4a.2 owns.
 
 ## Learned rules
 

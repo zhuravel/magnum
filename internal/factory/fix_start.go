@@ -188,7 +188,11 @@ func (e *Engine) fixStartable(ctx context.Context, w registry.PRWork, ref PRRef)
 // refuseStart ends PR work w's start that was refused for why: its lease
 // released, worked_at left as it was (unset for a first start), and its work
 // back to queued when retry (tried at a later tick) or to idle, with a
-// fix.refused event once while why stays the same.
+// fix.refused event once while why stays the same. It lets go of no
+// checkout: a refusal at the owner row's second read (startTurn, after the
+// claim) leaves the claimed checkout to the idle sweep, which lets it go
+// once the work stayed idle for fixIdleEnd (payFixDebts), and a retry of
+// the same cycle gets the checkout it holds (claimFix).
 func (e *Engine) refuseStart(ctx context.Context, w registry.PRWork, why string, retry bool) {
 	to := registry.PRWorkIdle
 	if retry {

@@ -1,7 +1,9 @@
 package factory
 
 import (
+	"bytes"
 	"errors"
+	"log/slog"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -120,5 +122,25 @@ func TestTheRemovalOfAPerPRCheckoutRemovesItsEmptyFolders(t *testing.T) {
 	}
 	if !fsx.Exists(checkouts) {
 		t.Fatalf("the checkouts' root %s went", checkouts)
+	}
+}
+
+// A prune of the kept commits that cannot read the PRs' fix work says why
+// in the log (a nit of the reviewer's review of T4a.1), as its read of
+// magnum's registry does, instead of returning without a word: the kept
+// commits stay until a later prune reads them.
+func TestAKeptPruneThatCannotReadTheFixWorkLogsWhy(t *testing.T) {
+	var log bytes.Buffer
+	h := newHarness(t, func(d *Deps) {
+		d.Magnum = &fakeMagnum{}
+		d.Log = slog.New(slog.NewTextHandler(&log, nil))
+	})
+	if err := h.reg.Close(); err != nil {
+		t.Fatal(err)
+	}
+	h.e.pruneKept(h.ctx, h.clock.Now())
+	if got := log.String(); !strings.Contains(got, "level=WARN") || !strings.Contains(got, "prune the fixers' kept commits: read the PRs' fix work") ||
+		!strings.Contains(got, "database is closed") {
+		t.Fatalf("the log after a prune whose read of the fix work failed: %q", got)
 	}
 }

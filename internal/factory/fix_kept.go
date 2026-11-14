@@ -30,7 +30,8 @@ const fixKeptKeep = slots.SaveKeep
 // closed or merged fixKeptKeep or longer ago, as magnum's registry says
 // (Magnum.PRStates; a PR it cannot read keeps them), at most once per
 // pruneEvery, with a fix.kept_pruned event per PR that names how many and
-// where. A clone the copies cannot reach keeps them, logged.
+// where. A read of the fix work or of magnum's registry that fails, and a
+// clone the copies cannot reach, keep them, logged.
 func (e *Engine) pruneKept(ctx context.Context, now time.Time) {
 	if e.d.Copies == nil || e.d.Magnum == nil || !e.keptPruned.IsZero() && now.Sub(e.keptPruned) < pruneEvery {
 		return
@@ -38,7 +39,11 @@ func (e *Engine) pruneKept(ctx context.Context, now time.Time) {
 	e.keptPruned = now
 	rows, err := e.reg.PRWorkIn(ctx, registry.PRWorkIdle, registry.PRWorkQueued, registry.PRWorkFixing, registry.PRWorkLocalReview,
 		registry.PRWorkPushing, registry.PRWorkReviewing, registry.PRWorkHeld)
-	if err != nil || len(rows) == 0 {
+	if err != nil {
+		e.log.Warn("prune the fixers' kept commits: read the PRs' fix work", "err", err)
+		return
+	}
+	if len(rows) == 0 {
 		return
 	}
 	refs := make([]PRRef, len(rows))
