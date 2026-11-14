@@ -19835,6 +19835,17 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestTheLookStartsBesideTheFixersCallOnTheRest in fixwork. TestADecisionCallAloneStillWaitsForYou held before,
     and fails with a CI fix or any other verdict let through beside the call; the cap's row fails without the cap's
     words, and the thread rows fail without the mark by its first comment (proved by mutation).
+  - Follow-up (2026-11-14, the review of fa1b0632: two test gaps and nits; tests and words, no code changed).
+    P3-1: `externalItems.waiting` marks no thread waiting that holds your decision (`&& !t.Decision`), and with the
+    guard removed every package passed. The review's row (you decide while a re-review with findings is due, and
+    cycle 2's file shows the call's thread as your decision, not waiting) cannot be true of the engine: out of
+    needs attention the PR records no call (`fixerCalls`), so no file dates your word against one, and cycle 2's
+    file keeps the thread waiting with no decision; your word is a decision once the call is back, as above. Nor can
+    cycle 1's file hold both: it is the look's own read (`openReads`), whose decided calls are not among the loop's
+    keys. So the guard is held at the rule of the marks, TestACallKeyMarksNoThreadThatHoldsYourDecisionWaiting
+    (fails with the guard removed, proved), and the review's scenario is pinned as it runs, the "you decided while a
+    re-review with findings was due" row of TestADecisionCallStillOpenAfterTheLoopPutsThePRBackInNeedsYou: cycle 2's
+    file marks the thread waiting, the call comes back at the loop's end, and the next loop builds your decision.
 
 ## The factory (2026-11-03)
 
