@@ -28208,6 +28208,90 @@ skill versions); people add theirs to the sections before it, at the end of the 
     fresh: its first cycle needs no compaction, and the compaction of a fixer resumed across cycles comes with the
     cycles (T4a.2). Tests, the first failing first: `TestAFixRowsSessionsAreNoTasksRoles` (the turn's end was task
     1's), `TestAFixersTurnRunsInItsOwnWorkspaceAsItsFixIdentity` (new API).
+  - The lane (`factory/fix_lane.go`). Each tick while `[factory] fix` is "on" and magnum's registry is wired
+    (`Deps.Fixes`, `MagnumFixes`: read only, as every read of it), the lane imports the PRs magnum handed over,
+    tends its loops at work and starts the queued fixes it may. One `pr_work` row per PR is the serial queue: a fix
+    asked while one is queued moves it to the newest head, one asked while a loop is at work, held or waits for a
+    re-review is refused until it ends. `fix_max_active` counts the loops in fixing, local_review or pushing and the
+    held ones that keep a checkout (`Copies.FixReserved`), across fix copies and per-PR checkouts. With the key off
+    nothing starts: no import, no lease, no claim, no pane; a loop at work is tended, and one before its fixer's
+    turn goes back in line. The lane is the engine's `PRWorker` (`fixLane`) unless `Deps.PRWork` names another: a
+    fix (its dry run's plan, the queue), `--off` and `--on` (the PR work's `fix_off`; a queued fix goes back to idle,
+    a loop at work runs on), and the stop (fix_stop, in place of the engine's `magnum abort` of a fix: the fixer
+    parked, the checkout let go, the work idle; a held turn that waits for its settle is dropped, its record kept).
+    A fix's done, decide, CI fix, merge of the parent and hand-off answer that they come with a later build. A fix
+    is refused, with why, on a PR the factory does not fix, whose records are not imported yet, that you took out,
+    that magnum's registry has closed or never reviewed, and whose last review found nothing (the other reviewers'
+    items are T4a.2's).
+  - The start (`fix_start.go`) fails closed in the order of P1 of the reviewer's brief. It writes the factory's lease
+    first (phase fixing, this daemon its holder, until `fixLeaseFor`, at least 5 minutes or three polls, which covers
+    the claim's fetch; renewed each tick), and only then reads magnum's owner row afresh (`MagnumFixes.FixOwner`,
+    never a poll's cache). A read that fails, no row, a returning row, one that does not parse, and a row whose flip
+    the PR's records were not imported with refuse the start: the lease released, worked_at left unset, the work
+    back to queued (a failed read, an import still due) or idle, and a `fix.refused` event once while the cause
+    stays. Only a read that names the factory sets worked_at and goes on to the claim, and the row is read once more
+    right before the pane starts. magnum gives a PR back in two steps (returning, then a tick that takes the row away
+    only while the lease shows no work), so a start that read the factory under its lease is seen by that tick.
+    `TestTheFactoryStartsNoFixerWithoutAFreshOwnerRow` (written first, failing first: no lane started a fixer) and
+    `TestAReturnDuringTheStartLeavesOneFixer` (a fake registry answers factory before the lease's write and
+    returning after it; and the order of the calls).
+  - The fixer's identity keeps magnum's fallback (the engine owner's ruling for T4a): the watch's fix_identity, else
+    the fixer role's, else the poll identity. A start whose identity is a GitHub App magnum reviews, polls or
+    approves as (not `DedicatedFixApp`; a watch with no fix_identity polling as an App is that case) is refused with
+    why and its remedy, an alert and `fix.refused`; a gh poll identity starts the fixer as you, who push with git
+    push. `TestAFixStartRefusesAPollIdentityThatIsAReviewApp`, failing first.
+  - The turn (`fix_session.go`). After the start, the loop claims its checkout (`claimFix`: a fix copy or a per-PR
+    checkout at the PR's remote head; a claim that runs or waits keeps the loop, said once; one that fails ends it,
+    idle, with `fix.failed` and an alert), starts the fixer (`runtime.StartFixer`) with the pane env its commands read
+    (the checkout's env, `MAGNUM_PR_URL`, the PR's branch, its base and the default branch, and the daemon's
+    `MAGNUM_HOME` under the checkout layout) and the fix prompt's input (magnum's review it fixes and its file,
+    magnum's login, the db-lock, fix-reply and fix-sync lines, a fixer App's push line and login, `OwnPR`), and
+    records the turn in `turn.json` of the PR work's folder before the prompt goes out. While the turn runs, each tick
+    refreshes the token of the fixer's identity (`Deps.RefreshIdentity`, the daemon's identity source: an App's
+    `EnsureConfigDir`, which mints only when the token runs out within 15 minutes), since a turn may run past the
+    token's hour (the engine owner's ruling for T4a; `TestTheFixersAppTokenIsRefreshedPastItsHour`), and bounds it by
+    the fixer's timeout: the time-up line, then `pipeline.TimeUpGrace` more (`TestAFixThatTimesOutIsAskedForItsReportThenFails`,
+    the engine's name). A run that fails, pauses or loses its session ends the turn as failed, held for you
+    (`TestAFixWhoseRunFailsWaitsForYou`): the resume of a paused fixer comes with T4a.2.
+  - The interim rule's held loop (P3-b of the reviewer's brief). A turn that ends moves the loop to held: its lease
+    released, `fix.settle_pending` (the run, its report, the head before the turn and the pushed head) and an alert
+    that the settle lands with the next build. It keeps its checkout claim, so the settle reads the report and the
+    checkout's head; it counts toward `fix_max_active` while it does, since it holds a checkout (per-PR checkouts
+    are bounded by nothing else) and its settle resumes it at work; its commits on no remote are the checkout's
+    guard's to keep, as always (`refs/magnum/factory-kept/<N>/<sha>` at the next switch or the release); and
+    `turn.json` keeps the run id, the report path, the head before the turn (`pr_work.head` too), the PR's head on
+    GitHub after it (`pr_head`; `pushed` when it moved) and the checkout's HEAD, across a restart. Tests:
+    `TestAFixersEndedTurnWaitsForTheSettleWithoutAPush`, `TestAHeldSettlePendingRowKeepsItsRunAndHeads`.
+  - Restarts and stale leases (R7 of the engine owner's review of T3a). Each daemon holds its leases under a name of
+    its own (pid, engine number, start). A loop at work whose lease is another's is left while that lease runs, and
+    taken once it ran out (`fix.reconciled`): the loop goes on from its turn's record, so a restart during the
+    fixer's turn keeps its pane and its run, and a loop cut before its turn claims and starts it. So no busy row
+    stays busy for nobody, which `magnum factory install --drain` would wait on for good; `magnum factory status`
+    lists the fix loops at work in its in-flight lines and its JSON (`WorkFix`), with no daemon running too. Tests:
+    `TestAStartReconcilesABusyRowWhoseLeaseRanOut`, `TestAFactoryRestartDuringTheFixersTurnKeepsItsPane`,
+    `TestFactoryStatusListsTheFixLoopsInFlight` (in internal/cli).
+  - The import (`fix_import.go`, plan section 3), once per flip: the records of magnum's fix loop (fix_off, fix_seen,
+    ci_fix, ci_dispatch, ci_rerun, fix_calls and optional_calls) read with fixwork's types, a record that does not
+    decode failing the whole import (said once; no fix starts until it imports), and a held fix left at the switch
+    queued at the head it was asked at, unless your opt-out came with it. The row takes the records, `flipped_at`
+    and `imported_at` in one write, which is the effect's key: the factory's effects table needs a task, so the
+    flip in the row keys it. The calls, which 0009 has no column for, go first to `imported.json` in the PR work's
+    folder, for the settle (T4a.2); no migration. The import never sets worked_at. A new handover after a return
+    imports again; a PR put back under its first flip does not. Tests: `TestTheImportRunsOnceAcrossARestart`,
+    `TestAHeldFixLeftAtTheSwitchIsImportedAsAQueuedFix` (the port of the engine's
+    `TestAFixAskedDuringADrainStartsAfterTheRestartWhenTheReviewStands`, the drain's restart now the switch),
+    `TestTheFixLaneReadsMagnumsRecordsReadOnly`.
+  - Ports from the engine, by name or with their replacement named: `TestAFixRequestQueuesItsPRAndTheNewestHeadWins`
+    (for `TestAFixRequestStartsTheJobAndHoldsThePR`: the start is the lane's tick, the hold the lease), `TestFixRefusals`,
+    `TestFixOffAndOnToggleTheFlag`, `TestAStopEndsAFixLoop` (for `TestAbortEndsAFix`: the factory's stop),
+    `TestAFixThatTimesOutIsAskedForItsReportThenFails`, `TestTheFixJobLaysOutOnlyTheFixersPane` (in the runtime's
+    `TestAFixersTurnRunsInItsOwnWorkspaceAsItsFixIdentity`), `TestPrepareFixRunsAsADedicatedApp` and
+    `TestPrepareFixRefusesTheReviewApp` (in `TestAFixStartRefusesAPollIdentityThatIsAReviewApp`),
+    `TestAFixRunLostInARestartEndsTheLoop` (replaced by `TestAFactoryRestartDuringTheFixersTurnKeepsItsPane`: the
+    factory keeps the pane), `TestAFixingRowHoldsDispatch` (the lease, factoryread's tests). The claim at a new cycle
+    was T3b's (`TestAFixClaimSurvivesAFactoryRestart`). Left to T4a.2: the settle's, the re-review's, the
+    decisions', the other reviewers' and the compaction's tests (fix_compact_test: a loop's first cycle starts its
+    fixer fresh), and those of the held fixes' start paths (fix_held_test but the import).
 
 ## Learned rules
 

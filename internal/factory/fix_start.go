@@ -1,0 +1,181 @@
+package factory
+
+// The start of a fix loop (DECISIONS "The factory's fix lane up to the
+// fixer's turn"): a queued fix starts while fewer than [factory]
+// fix_max_active loops are at work, oldest first. The fixer side fails
+// closed, in this order (P1 of the reviewer's brief): the start first takes
+// the factory's lease on the PR's work (phase fixing, this daemon its
+// holder, until a lease span past now, which covers the claim's fetch), and
+// only then reads magnum's owner row, afresh: a read that fails, no row,
+// a row that names returning or one this build cannot parse refuses the
+// start, releases the lease and leaves worked_at unset. magnum gives a PR
+// back in two steps, returning, then a later tick that takes the row away
+// only while the factory's lease shows no work, so a start that read the
+// factory under its lease is seen by that tick, and one that read returning
+// starts nothing. Only a read that names the factory, for the flip the PR's
+// records were imported with, sets worked_at (a PR the factory worked
+// stays the factory's) and goes on to the claim; the row is read once more
+// right before the fixer's pane starts (startTurn). The fixer acts as its
+// watch's fix identity, else as its poll identity (magnum's fallback), and a
+// start whose identity is a review App is refused with why (fixerRoleOf).
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/textx"
+)
+
+// startFixes starts the queued fixes it may, oldest first: while fewer
+// than fix_max_active loops are at work (fixActive), each queued fix that
+// waits for nothing else starts (startFix); the others wait, said once
+// (fix.waits).
+func (e *Engine) startFixes(ctx context.Context) {
+	rows, err := e.reg.PRWorkIn(ctx, registry.PRWorkQueued, registry.PRWorkFixing, registry.PRWorkLocalReview, registry.PRWorkPushing,
+		registry.PRWorkHeld)
+	if err != nil {
+		e.log.Warn("fix lane: read the queue", "err", err)
+		return
+	}
+	reserved := e.fixReserved(ctx)
+	if reserved == nil {
+		return // the loops at work cannot be counted: none starts
+	}
+	active, limit := fixActive(rows, reserved), max(e.cfg.Factory.FixMaxActive, 1)
+	for _, w := range rows {
+		if w.Phase != registry.PRWorkQueued {
+			continue
+		}
+		if active >= limit {
+			e.fixNote(ctx, w, "fix_max_active", fmt.Sprintf("the fix waits for a free loop: %d of [factory] fix_max_active = %d are at work",
+				active, limit))
+			continue
+		}
+		if e.startFix(ctx, w) {
+			active++
+		}
+	}
+}
+
+// startFix starts the queued fix of PR work w, under the order the file's
+// doc names; true once its loop is at work (the lease taken, the owner row
+// read naming the factory, worked_at set).
+func (e *Engine) startFix(ctx context.Context, w registry.PRWork) bool {
+	ref := PRRef{Repo: w.Repo, Number: w.Number}
+	if w.FixOff != nil {
+		e.dropQueued(ctx, w, "you took the PR out of the factory's fixes")
+		return false
+	}
+	if who, what, ok := e.mayLaunch(); !ok {
+		e.fixNote(ctx, w, "launch: "+who, "the fix waits: "+who+": "+what)
+		return false
+	}
+	watch := e.cfg.WatchFor(w.Repo)
+	if watch == nil {
+		e.dropQueued(ctx, w, "no [[watch]] covers "+w.Repo)
+		return false
+	}
+	run := &fixRun{}
+	var why string
+	if run.role, why = e.fixerRoleOf(watch); why != "" {
+		e.dropQueued(ctx, w, why)
+		e.alert(ctx, w.TaskID, workKey(w)+": no fixer starts: "+why)
+		return false
+	}
+	fp, err := e.d.Fixes.FixPR(ctx, ref)
+	switch {
+	case err != nil:
+		e.fixNote(ctx, w, "pr", "the fix waits: magnum's registry cannot read the PR ("+err.Error()+")")
+		return false
+	case !fp.Found || !fp.Open:
+		e.dropQueued(ctx, w, "magnum's registry has the PR closed or has no row of it")
+		return false
+	}
+	run.pr = fp
+	now := e.now()
+	if err := e.reg.TakePRWorkLease(ctx, w.ID, e.fixHolder, now.Add(e.fixLeaseFor())); err != nil {
+		e.log.Warn("fix lane: take a queued fix's lease", "work", w.ID, "err", err)
+		return false
+	}
+	if err := e.reg.UpdatePRWork(ctx, w.ID, []string{registry.PRWorkQueued}, registry.PRWorkFixing, nil); err != nil {
+		e.releaseLease(ctx, w)
+		e.log.Warn("fix lane: start a queued fix", "work", w.ID, "err", err)
+		return false
+	}
+	if why, retry := e.ownerRefusal(ctx, w, ref); why != "" {
+		e.refuseStart(ctx, w, why, retry)
+		return false
+	}
+	if err := e.reg.UpdatePRWork(ctx, w.ID, []string{registry.PRWorkFixing}, "", func(u *registry.PRWorkUpdate) {
+		u.Worked()
+		u.Set("head", fp.Head)
+	}); err != nil {
+		e.log.Warn("fix lane: note the start of a fix", "work", w.ID, "err", err)
+		e.refuseStart(ctx, w, "its start could not be recorded ("+err.Error()+")", true)
+		return false
+	}
+	e.fixRuns[w.ID] = run
+	delete(e.fixNotes, w.ID)
+	e.event(ctx, w.TaskID, "fix.claim", registry.PhaseInfo, fmt.Sprintf("%s: the factory fixes magnum's review at %s (cycle %d of %d), as %s: "+
+		"it claims a checkout", workKey(w), textx.ShortSHA(fp.Head), w.Cycle, w.Cap, run.role.Identity))
+	w, err = e.reg.PRWorkByID(ctx, w.ID)
+	if err != nil {
+		return true
+	}
+	e.startTurn(ctx, w)
+	return true
+}
+
+// ownerRefusal reads PR work w's owner row in magnum's registry now, under
+// the factory's lease, and says why no fixer starts on it ("" when the
+// row names the factory for the flip w's records were imported with);
+// retry says the start is tried again (a read that failed, an import not
+// done yet) rather than dropped (the PR is magnum's, or returning).
+func (e *Engine) ownerRefusal(ctx context.Context, w registry.PRWork, ref PRRef) (why string, retry bool) {
+	o, ok, err := e.d.Fixes.FixOwner(ctx, ref)
+	switch {
+	case err != nil:
+		return "magnum's owner row of the PR cannot be read (" + err.Error() + "): no fixer starts on a PR whose owner is not known", true
+	case !ok:
+		return "magnum fixes the PR: its registry has no owner row that names the factory", false
+	case !o.Factory():
+		return "magnum's owner row of the PR names " + o.Owner + ": the PR goes back to magnum", false
+	case !o.At.Equal(w.FlippedAt) || w.ImportedAt.IsZero():
+		return "its records from magnum's handover at " + o.At.Local().Format("Jan 2 15:04") + " are not imported yet", true
+	}
+	return "", false
+}
+
+// refuseStart ends PR work w's start that was refused for why: its lease
+// released, worked_at left as it was (unset for a first start), and its work
+// back to queued when retry (tried at a later tick) or to idle, with a
+// fix.refused event once while why stays the same.
+func (e *Engine) refuseStart(ctx context.Context, w registry.PRWork, why string, retry bool) {
+	to := registry.PRWorkIdle
+	if retry {
+		to = registry.PRWorkQueued
+	}
+	if err := e.reg.UpdatePRWork(ctx, w.ID, []string{registry.PRWorkFixing}, to, nil); err != nil {
+		e.log.Warn("fix lane: put back a refused start", "work", w.ID, "err", err)
+	}
+	e.releaseLease(ctx, w)
+	delete(e.fixRuns, w.ID)
+	e.fixRefused(ctx, w, why)
+}
+
+// dropQueued moves PR work w's queued fix back to idle, saying why
+// (fix.refused).
+func (e *Engine) dropQueued(ctx context.Context, w registry.PRWork, why string) {
+	if err := e.reg.UpdatePRWork(ctx, w.ID, []string{registry.PRWorkQueued}, registry.PRWorkIdle, nil); err != nil {
+		e.log.Warn("fix lane: drop a queued fix", "work", w.ID, "err", err)
+	}
+	e.fixRefused(ctx, w, why)
+}
+
+// releaseLease ends this daemon's lease on PR work w.
+func (e *Engine) releaseLease(ctx context.Context, w registry.PRWork) {
+	if err := e.reg.ReleasePRWorkLease(ctx, w.ID, e.fixHolder); err != nil {
+		e.log.Warn("fix lane: release a lease", "work", w.ID, "err", err)
+	}
+}

@@ -280,10 +280,11 @@ func (e *Engine) fixRequest(ctx context.Context, p FixPayload) (string, error) {
 // PR the request does not name and for check's refusal (nil: none); else
 // do on the fix lane.
 func prDo(e *Engine, pr PRRef, check error, do func(PRWorker) (string, error)) (string, error) {
+	w := e.prWorker()
 	switch {
 	case !e.cfg.Factory.Fixes():
 		return "", errFixOff
-	case e.d.PRWork == nil:
+	case w == nil:
 		return "", errNoFixLane
 	}
 	if err := prCheck(pr); err != nil {
@@ -292,7 +293,7 @@ func prDo(e *Engine, pr PRRef, check error, do func(PRWorker) (string, error)) (
 	if check != nil {
 		return "", check
 	}
-	return do(e.d.PRWork)
+	return do(w)
 }
 
 // boundRequest is prDo for a request of kind that has a plan: a dry run

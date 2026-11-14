@@ -189,6 +189,28 @@ func (r *Registry) BusyPRWork(ctx context.Context) ([]PRWork, error) {
 	return out, nil
 }
 
+// PRWorkIn are the PR work rows in one of phases, the longest in its phase
+// first (phase_at, then id): the fix lane's queue and its loops at work.
+func (r *Registry) PRWorkIn(ctx context.Context, phases ...string) ([]PRWork, error) {
+	if len(phases) == 0 {
+		return nil, nil
+	}
+	args := make([]any, len(phases))
+	for i, p := range phases {
+		args[i] = p
+	}
+	rows, err := r.db.QueryContext(ctx, "SELECT "+prWorkColumns+" FROM pr_work WHERE phase IN ("+placeholders(len(phases))+
+		") ORDER BY phase_at, id", args...)
+	if err != nil {
+		return nil, fmt.Errorf("pr work in %v: %w", phases, err)
+	}
+	out, err := collect(rows, scanPRWork)
+	if err != nil {
+		return nil, fmt.Errorf("pr work in %v: %w", phases, err)
+	}
+	return out, nil
+}
+
 // PRWorkUpdate collects the changes of UpdatePRWork. Settable columns
 // (Set): head, cycle, cap, flipped_at and imported_at; the task, your
 // opt-out and the JSON records through their own setters, worked_at

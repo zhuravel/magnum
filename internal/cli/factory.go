@@ -15,6 +15,7 @@ import (
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/factoryread"
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/launchd"
 	"github.com/zhuravel/magnum/internal/paths"
@@ -308,6 +309,16 @@ func runFactoryStatusCmd(c *Context, asJSON bool, pos []string) int {
 	}
 	daemons := factoryStatusDaemons(context.Background(), c, pid) // status_daemons.go
 	now := time.Now()
+	// The fix loops at work (R7): what install waits for beside the
+	// daemon's own work, from the factory's registry, read only.
+	jobs, err := factoryread.FixJobs(context.Background(), c.Layout.FactoryDB())
+	if err != nil {
+		fmt.Fprintf(c.Stderr, "magnum factory status: warning: %v\n", err)
+	}
+	for _, j := range jobs {
+		work = append(work, factory.WorkItem{Kind: factory.WorkFix, Since: j.Since,
+			What: fmt.Sprintf("fix loop of %s#%d (%s, cycle %d)", j.Repo, j.Number, j.Phase, j.Cycle)})
+	}
 	if asJSON {
 		out := factoryStatusJSON{Daemon: factoryDaemonJSON{Running: pid > 0, PID: pid}, Daemons: daemons, Tasks: []factoryTaskJSON{}}
 		for _, h := range holds {
@@ -347,6 +358,9 @@ func runFactoryStatusCmd(c *Context, asJSON bool, pos []string) int {
 		}
 	} else {
 		fmt.Fprintln(c.Stdout, "factory daemon: not running (`magnum factory install` loads it)")
+		for _, w := range work { // the fix loops a daemon that stopped left at work: the next one goes on from them
+			fmt.Fprintf(c.Stdout, "in flight, no daemon runs it: %s (the next daemon takes it once its lease ran out)\n", w.What)
+		}
 	}
 	if len(tasks) == 0 {
 		fmt.Fprintln(c.Stdout, "no tasks")

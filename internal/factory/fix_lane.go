@@ -1,0 +1,405 @@
+package factory
+
+// The fix lane (DECISIONS "The factory's fix lane up to the fixer's turn"):
+// the factory's fixes of your PRs, each PR's fix work a pr_work row with no
+// task. One row per PR makes a serial queue per PR: a fix asked while one
+// is queued moves the queued fix to the newest head (the newest head wins),
+// and one asked while a loop is at work is refused until it ends. At most
+// [factory] fix_max_active loops are at work at once, across the fix copies
+// and the per-PR checkouts together: a loop in a phase that holds an agent
+// or a push (fixing, local_review, pushing), and a held one that keeps its
+// checkout (a fixer's ended turn that waits for its settle). Each tick,
+// while [factory] fix is "on" and magnum's registry is wired (Deps.Fixes),
+// the lane imports the records of the PRs magnum handed over
+// (fix_import.go), tends the loops at work (fix_session.go: the lease, the
+// claim, the fixer's turn) and starts the queued ones it may
+// (fix_start.go). With the key off it tends the loops at work and starts
+// nothing: no claim, no pane and no lease of a queued fix. The lane is the
+// engine's PRWorker (fixLane) unless Deps.PRWork names another.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"strconv"
+	"sync/atomic"
+	"time"
+
+	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/fixwork"
+	"github.com/zhuravel/magnum/internal/textx"
+)
+
+// fixLeaseSpan is how long the factory's lease on a PR's fix work runs past
+// each tick that renews it: magnum holds its rounds on the PR while it runs,
+// and a factory that stopped holds them no longer than this
+// (fixLeaseFor: at least three polls).
+const fixLeaseSpan = 5 * time.Minute
+
+// fixLeaseFor is the lease's span under the factory's poll: fixLeaseSpan, or
+// three polls when that is longer.
+func (e *Engine) fixLeaseFor() time.Duration { return max(fixLeaseSpan, 3*e.poll()) }
+
+// newFixHolder is this daemon's name as the holder of its leases: its pid,
+// when it started and its engine's number in the process, so a restarted
+// daemon takes a lease of its own predecessor's only once it ran out
+// (tendFix).
+func newFixHolder(now time.Time) string {
+	return "factory pid " + strconv.Itoa(os.Getpid()) + " #" + strconv.FormatInt(fixEngines.Add(1), 10) + " since " +
+		now.UTC().Format(time.RFC3339)
+}
+
+// fixEngines counts the engines this process built (newFixHolder).
+var fixEngines atomic.Int64
+
+// fixLane is one pass of the fix lane (the file's doc).
+func (e *Engine) fixLane(ctx context.Context) {
+	if e.d.Fixes == nil || e.d.Runtime == nil {
+		return
+	}
+	busy, err := e.reg.PRWorkIn(ctx, registry.PRWorkFixing, registry.PRWorkLocalReview, registry.PRWorkPushing)
+	if err != nil {
+		e.log.Warn("fix lane: read the loops at work", "err", err)
+		return
+	}
+	for _, w := range busy {
+		e.tendFix(ctx, w)
+	}
+	if !e.cfg.Factory.Fixes() {
+		return
+	}
+	e.importFixes(ctx)
+	e.startFixes(ctx)
+}
+
+// fixActive counts the fix loops at work among rows, for fix_max_active: a
+// phase that holds an agent or a push, and a held loop whose work still
+// holds a checkout (reserved, by pr_work id).
+func fixActive(rows []registry.PRWork, reserved map[int64]bool) int {
+	n := 0
+	for _, w := range rows {
+		if registry.PRWorkBusy(w.Phase) || (w.Phase == registry.PRWorkHeld && reserved[w.ID]) {
+			n++
+		}
+	}
+	return n
+}
+
+// fixReserved are the pr_work ids whose work holds a checkout now; nil when
+// the copies cannot say (every held loop then counts).
+func (e *Engine) fixReserved(ctx context.Context) map[int64]bool {
+	if e.d.Copies == nil {
+		return map[int64]bool{}
+	}
+	res, err := e.d.Copies.FixReserved(ctx)
+	if err != nil {
+		e.log.Warn("fix lane: read the fix checkouts reserved", "err", err)
+		return nil
+	}
+	out := make(map[int64]bool, len(res))
+	for _, r := range res {
+		out[r.WorkID] = true
+	}
+	return out
+}
+
+// fixNote writes what PR work w waits on as a fix.waits event, once while it
+// stays the same (by its cause, which the words of a wait with a clock in
+// them would change every tick).
+func (e *Engine) fixNote(ctx context.Context, w registry.PRWork, cause, what string) {
+	if e.fixNotes[w.ID] == cause {
+		return
+	}
+	e.fixNotes[w.ID] = cause
+	e.event(ctx, w.TaskID, "fix.waits", registry.PhaseInfo, workKey(w)+": "+what)
+}
+
+// fixRefused writes why the start of PR work w was refused, as fix.refused,
+// once while it stays the same.
+func (e *Engine) fixRefused(ctx context.Context, w registry.PRWork, why string) {
+	if e.fixNotes[w.ID] == "refused: "+why {
+		return
+	}
+	e.fixNotes[w.ID] = "refused: " + why
+	e.event(ctx, w.TaskID, "fix.refused", registry.PhaseInfo, workKey(w)+": no fixer starts: "+why)
+}
+
+// fixLane is the engine's PRWorker: the PR requests' work on the fix lane.
+type fixLane struct{ e *Engine }
+
+// prWorker is the work behind the PR requests: Deps.PRWork when set, else
+// the engine's own fix lane when magnum's registry is wired (Deps.Fixes),
+// else none.
+func (e *Engine) prWorker() PRWorker {
+	switch {
+	case e.d.PRWork != nil:
+		return e.d.PRWork
+	case e.d.Fixes != nil:
+		return fixLane{e}
+	}
+	return nil
+}
+
+// errLaterBuild is the answer of a PR request whose work comes with a later
+// build of the fix lane.
+func errLaterBuild(what string) error {
+	return fmt.Errorf("%s comes with a later build of the factory's fix lane: nothing was done", what)
+}
+
+// Plan answers what a fix of pr would do now; the other kinds come later.
+func (l fixLane) Plan(ctx context.Context, kind string, pr PRRef) (FixPlan, error) {
+	if kind != ReqFix {
+		return FixPlan{}, errLaterBuild("a plan of " + kind)
+	}
+	fp, w, err := l.e.fixAskable(ctx, pr)
+	if err != nil {
+		return FixPlan{}, err
+	}
+	text := fmt.Sprintf("would queue a fix of magnum's review %s on %s at %s (cycle 1 of %d): %d of %d fix loops at work",
+		fp.Review.URL, prLabel(pr), textx.ShortSHA(fp.Head), l.e.fixCap(pr.Repo), l.e.fixAtWork(ctx), max(l.e.cfg.Factory.FixMaxActive, 1))
+	if w.Phase == registry.PRWorkQueued {
+		text = fmt.Sprintf("a fix of %s is queued: it would fix the newest head, %s", prLabel(pr), textx.ShortSHA(fp.Head))
+	}
+	return FixPlan{Asked: FixAsked{Head: fp.Head, At: l.e.now().UTC()}, Text: text}, nil
+}
+
+// Fix queues a fix of the PR (fixQueue).
+func (l fixLane) Fix(ctx context.Context, p FixPayload) (string, error) {
+	return l.e.fixQueue(ctx, p.PRRef)
+}
+
+// SwitchFix sets your opt-out of the factory's fixes on the PR, or clears it.
+func (l fixLane) SwitchFix(ctx context.Context, p FixSwitchPayload, off bool) (string, error) {
+	return l.e.switchFix(ctx, p, off)
+}
+
+// StopFix stops the fix loop on the PR (stopFix).
+func (l fixLane) StopFix(ctx context.Context, p FixStopPayload) (string, error) {
+	return l.e.stopFix(ctx, p.PRRef)
+}
+
+func (l fixLane) FixDone(context.Context, FixDonePayload) (string, error) {
+	return "", errLaterBuild("a fix loop's done (it lifts what the loop's settle left you)")
+}
+
+func (l fixLane) FixDecide(context.Context, FixDecidePayload) (string, error) {
+	return "", errLaterBuild("a fix --decide")
+}
+
+func (l fixLane) FixCI(context.Context, FixCIPayload) (string, error) {
+	return "", errLaterBuild("a CI fix")
+}
+
+func (l fixLane) MergeParent(context.Context, MergeParentPayload) (string, error) {
+	return "", errLaterBuild("a merge of the parent")
+}
+
+func (l fixLane) Handoff(context.Context, HandoffPayload) (string, error) {
+	return "", errLaterBuild("a hand-off")
+}
+
+// fixCap is the cycles a fix loop of repo's PRs may run (the watch's
+// fix_cycles, [pipeline]'s else).
+func (e *Engine) fixCap(repo string) int { return max(e.cfg.FixCyclesFor(e.cfg.WatchFor(repo)), 1) }
+
+// fixAtWork counts the fix loops at work now, as startFixes does.
+func (e *Engine) fixAtWork(ctx context.Context) int {
+	rows, err := e.reg.PRWorkIn(ctx, registry.PRWorkFixing, registry.PRWorkLocalReview, registry.PRWorkPushing, registry.PRWorkHeld)
+	if err != nil {
+		return 0
+	}
+	return fixActive(rows, e.fixReserved(ctx))
+}
+
+// fixAskable is PR pr as a fix of it may be asked: magnum's owner row read
+// now names the factory, its records are imported for that handover, you
+// did not take it out of the factory's fixes, magnum's registry has it open
+// with a review whose findings the fixer fixes, and no loop is at work on
+// it; else why not, as the refusal says it.
+func (e *Engine) fixAskable(ctx context.Context, pr PRRef) (FixPR, registry.PRWork, error) {
+	o, ok, err := e.d.Fixes.FixOwner(ctx, pr)
+	switch {
+	case err != nil:
+		return FixPR{}, registry.PRWork{}, fmt.Errorf("magnum's owner row of %s cannot be read (%v): nothing was done; ask again", prLabel(pr), err)
+	case !ok:
+		return FixPR{}, registry.PRWork{}, fmt.Errorf("magnum fixes %s: hand it over first (`magnum fix --handover %s`)", prLabel(pr), prLabel(pr))
+	case !o.Factory():
+		return FixPR{}, registry.PRWork{}, fmt.Errorf("%s is %s to magnum: the factory starts no fix on it", prLabel(pr), o.Owner)
+	}
+	w, err := e.reg.EnsurePRWork(ctx, pr.Repo, pr.Number)
+	if err != nil {
+		return FixPR{}, registry.PRWork{}, err
+	}
+	switch {
+	case !w.FlippedAt.Equal(o.At) || w.ImportedAt.IsZero():
+		return FixPR{}, w, fmt.Errorf("%s's records from magnum are not imported yet: ask again after the factory's next tick", prLabel(pr))
+	case w.FixOff != nil:
+		return FixPR{}, w, fmt.Errorf("you took %s out of the factory's fixes (since %s): switch them on first", prLabel(pr),
+			w.FixOff.Since.Local().Format("Jan 2 15:04"))
+	case registry.PRWorkBusy(w.Phase):
+		return FixPR{}, w, fmt.Errorf("a fix loop is at work on %s (%s, cycle %d): ask again after it ends", prLabel(pr), w.Phase, w.Cycle)
+	case w.Phase == registry.PRWorkHeld:
+		return FixPR{}, w, fmt.Errorf("the fixer's last turn on %s waits for its settle, which lands with the next build of the fix lane: "+
+			"stop its loop first", prLabel(pr))
+	case w.Phase == registry.PRWorkReviewing:
+		return FixPR{}, w, fmt.Errorf("the fix loop on %s waits for magnum's re-review of its push", prLabel(pr))
+	}
+	fp, err := e.d.Fixes.FixPR(ctx, pr)
+	switch {
+	case err != nil:
+		return FixPR{}, w, fmt.Errorf("magnum's registry cannot read %s (%v): nothing was done; ask again", prLabel(pr), err)
+	case !fp.Found:
+		return FixPR{}, w, fmt.Errorf("magnum's registry has no %s", prLabel(pr))
+	case !fp.Open:
+		return FixPR{}, w, fmt.Errorf("%s is not open", prLabel(pr))
+	case !fp.HasReview:
+		return FixPR{}, w, fmt.Errorf("magnum has posted no review on %s: nothing to fix", prLabel(pr))
+	case fp.Review.Findings() == 0 && fp.Review.OpenProblems() == 0:
+		return FixPR{}, w, fmt.Errorf("magnum's last review of %s found nothing to fix; the other reviewers' items come with the next build "+
+			"of the fix lane", prLabel(pr))
+	}
+	return fp, w, nil
+}
+
+// fixQueue queues a fix of pr: idle work moves to queued at the PR's head,
+// cycle 1 of its cap; a fix already queued moves to the newest head.
+func (e *Engine) fixQueue(ctx context.Context, pr PRRef) (string, error) {
+	fp, w, err := e.fixAskable(ctx, pr)
+	if err != nil {
+		return "", err
+	}
+	if w.Phase == registry.PRWorkQueued {
+		if err := e.reg.UpdatePRWork(ctx, w.ID, []string{registry.PRWorkQueued}, "", func(u *registry.PRWorkUpdate) { u.Set("head", fp.Head) }); err != nil {
+			return "", err
+		}
+		e.event(ctx, w.TaskID, "fix.queued", registry.PhaseInfo, fmt.Sprintf("%s: the queued fix moves to the newest head, %s", workKey(w),
+			textx.ShortSHA(fp.Head)))
+		return fmt.Sprintf("a fix of %s was queued: it fixes the newest head, %s", prLabel(pr), textx.ShortSHA(fp.Head)), nil
+	}
+	cycles := e.fixCap(pr.Repo)
+	if err := e.reg.UpdatePRWork(ctx, w.ID, []string{w.Phase}, registry.PRWorkQueued, func(u *registry.PRWorkUpdate) {
+		u.Set("head", fp.Head)
+		u.Set("cycle", 1)
+		u.Set("cap", cycles)
+	}); err != nil {
+		return "", err
+	}
+	delete(e.fixNotes, w.ID)
+	e.event(ctx, w.TaskID, "fix.queued", registry.PhaseInfo, fmt.Sprintf("%s: a fix of magnum's review at %s is queued (cycle 1 of %d)",
+		workKey(w), textx.ShortSHA(fp.Head), cycles))
+	e.Kick()
+	return fmt.Sprintf("queued a fix of %s at %s: it starts when one of %d fix loops is free", prLabel(pr), textx.ShortSHA(fp.Head),
+		max(e.cfg.Factory.FixMaxActive, 1)), nil
+}
+
+// switchFix sets your opt-out of the factory's fixes on pr (off), or clears
+// it. A loop at work runs on; a queued fix goes back to idle.
+func (e *Engine) switchFix(ctx context.Context, p FixSwitchPayload, off bool) (string, error) {
+	w, err := e.reg.EnsurePRWork(ctx, p.Repo, p.Number)
+	if err != nil {
+		return "", err
+	}
+	if !off {
+		if w.FixOff == nil {
+			return fmt.Sprintf("the factory's fixes of %s were on", prLabel(p.PRRef)), nil
+		}
+		if err := e.reg.UpdatePRWork(ctx, w.ID, nil, "", func(u *registry.PRWorkUpdate) { u.FixOff(nil) }); err != nil {
+			return "", err
+		}
+		e.event(ctx, w.TaskID, "fix.on", registry.PhaseInfo, workKey(w)+": your fixes of the PR are on again")
+		return fmt.Sprintf("the factory fixes %s again", prLabel(p.PRRef)), nil
+	}
+	if w.FixOff != nil {
+		return fmt.Sprintf("the factory's fixes of %s were off", prLabel(p.PRRef)), nil
+	}
+	to := ""
+	if w.Phase == registry.PRWorkQueued {
+		to = registry.PRWorkIdle
+	}
+	by := "magnum fix --off"
+	if p.Surface != "" {
+		by += " (" + p.Surface + ")"
+	}
+	if err := e.reg.UpdatePRWork(ctx, w.ID, []string{w.Phase}, to, func(u *registry.PRWorkUpdate) {
+		u.FixOff(&fixwork.FixOff{Since: e.now().UTC(), By: by})
+	}); err != nil {
+		return "", err
+	}
+	e.event(ctx, w.TaskID, "fix.off", registry.PhaseInfo, workKey(w)+": you took the PR out of the factory's fixes")
+	answer := fmt.Sprintf("the factory no longer fixes %s", prLabel(p.PRRef))
+	if registry.PRWorkBusy(w.Phase) || w.Phase == registry.PRWorkHeld {
+		answer += fmt.Sprintf("; the loop at work (%s) runs on: stop it to end it now", w.Phase)
+	}
+	return answer, nil
+}
+
+// stopFix stops the fix loop on pr: its fixer parked, its checkout let go,
+// its lease released and its work back to idle, with fix.stopped. A held
+// fixer's turn that waits for its settle is dropped with it: the answer
+// says so, and the turn's record stays in the PR work's folder.
+func (e *Engine) stopFix(ctx context.Context, pr PRRef) (string, error) {
+	w, err := e.reg.PRWorkOf(ctx, pr.Repo, pr.Number)
+	if errors.Is(err, registry.ErrNotFound) {
+		return fmt.Sprintf("no fix loop runs on %s", prLabel(pr)), nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if w.Phase == registry.PRWorkIdle {
+		return fmt.Sprintf("no fix loop runs on %s", prLabel(pr)), nil
+	}
+	if err := e.d.Runtime.ParkFixer(ctx, w.ID); err != nil {
+		return "", fmt.Errorf("the fixer of %s could not be parked (%v): its loop runs on", prLabel(pr), err)
+	}
+	if err := e.reg.UpdatePRWork(ctx, w.ID, []string{w.Phase}, registry.PRWorkIdle, nil); err != nil {
+		return "", err
+	}
+	if err := e.reg.ReleasePRWorkLease(ctx, w.ID, w.LeaseHolder); err != nil {
+		e.log.Warn("fix lane: release a stopped loop's lease", "work", w.ID, "err", err)
+	}
+	delete(e.fixRuns, w.ID)
+	delete(e.fixNotes, w.ID)
+	released := e.releaseFix(ctx, w, "", "its fix loop was stopped")
+	what := fmt.Sprintf("%s: you stopped its fix loop (%s, cycle %d)", workKey(w), w.Phase, w.Cycle)
+	answer := fmt.Sprintf("stopped the fix loop on %s", prLabel(pr))
+	if w.Phase == registry.PRWorkHeld {
+		what += "; the fixer's ended turn that waited for its settle is dropped"
+		answer += ": the fixer's ended turn that waited for its settle is dropped (its record stays in " +
+			e.d.Layout.FactoryPRWork(w.Repo, w.Number) + ")"
+	}
+	if !released {
+		answer += "; its checkout goes once nothing holds it"
+	}
+	e.event(ctx, w.TaskID, "fix.stopped", registry.PhaseInfo, what)
+	return answer, nil
+}
+
+// fixerRoleOf is the fixer of the PRs of watch w (FactoryFixerFor: the
+// watch's fix_identity, else the role's identity, else the poll identity),
+// or why it may not start: no fixer role, no identity, or an identity that
+// is a GitHub App magnum reviews, polls or approves as (a review App: the
+// fixer's replies would read as magnum's own; config.DedicatedFixApp), which
+// the poll identity of a watch with no fix_identity is when it is an App.
+func (e *Engine) fixerRoleOf(w *config.Watch) (config.Role, string) {
+	role, ok := e.cfg.FactoryFixerFor(w)
+	if !ok {
+		return config.Role{}, "no fixer role (" + config.FactoryFixerRole + ") is configured"
+	}
+	id := e.cfg.IdentityByName(role.Identity)
+	switch {
+	case role.Identity == "":
+		return config.Role{}, "the fixer has no identity to act as"
+	case id == nil:
+		return config.Role{}, "the fixer's identity " + role.Identity + " is not declared"
+	case id.Kind == "app" && !e.cfg.DedicatedFixApp(role.Identity):
+		why := "its fix identity " + role.Identity + " is a GitHub App magnum reviews, polls or approves as, and the fixer would post as magnum"
+		if w != nil && w.FixIdentity == "" {
+			why = "the watch " + w.Owner + " has no fix_identity, and its poll identity " + role.Identity + " is a GitHub App magnum " +
+				"reviews or polls as (a review App), as which the fixer would post as magnum"
+		}
+		return config.Role{}, why + ": set the watch's fix_identity to a fixer App of its own"
+	}
+	return role, ""
+}

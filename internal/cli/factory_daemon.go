@@ -388,6 +388,13 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 		return nil, fmt.Errorf("factory: review candidate: %w", err)
 	}
 	deps.Magnum, deps.ReviewCandidate = magnum, candidate
+	// The fix lane (factory/fix_lane.go): magnum's registry for the owner
+	// rows, the handovers and the records it imports, read only, and the
+	// fixer's identity's token kept fresh while its turn runs.
+	if fixes, ok := magnum.(factory.MagnumFixes); ok {
+		deps.Fixes = fixes
+	}
+	deps.RefreshIdentity = ids.refresh
 	// Its rounds open their panes in magnum's review session: a round waits
 	// while that does not answer, and the factory opens a named one.
 	deps.ReviewHerdrUp, deps.ReviewReveal = factoryReviewSession(reviewCfg, run,
@@ -449,19 +456,48 @@ func newFixerIdentities(cfg *config.Config, l paths.Layout, run execx.Runner, lo
 	return &fixerIdentities{cfg: cfg, l: l, run: run, log: log, src: map[string]identity.Source{}}
 }
 
-// env is the GitHub env of the identity called name (Deps.IdentityEnv).
-func (f *fixerIdentities) env(name string) (map[string]string, bool) {
+// source is the identity called name's source, made at its first use;
+// false for an identity not declared.
+func (f *fixerIdentities) source(name string) (identity.Source, bool) {
 	id := f.cfg.IdentityByName(name)
 	if id == nil {
 		return nil, false
 	}
 	f.mu.Lock()
+	defer f.mu.Unlock()
 	src, ok := f.src[name]
 	if !ok {
 		src, _ = app.NewIdentity(f.cfg, f.l, f.run, *id)
 		f.src[name] = src
 	}
-	f.mu.Unlock()
+	return src, src != nil
+}
+
+// refresh keeps the token of the identity called name fresh while a fixer
+// acts as it (factory.Deps.RefreshIdentity): its env made again, which for
+// an App rewrites its gh config dir, where the fixer's pane reads the
+// token, minting a token only when the one it has runs out within 15
+// minutes (identity.App.EnsureConfigDir). A fixer's turn may run past the
+// token's hour.
+func (f *fixerIdentities) refresh(ctx context.Context, name string) error {
+	src, ok := f.source(name)
+	if !ok {
+		return fmt.Errorf("identity %s is not declared", name)
+	}
+	ctx, cancel := context.WithTimeout(ctx, stagingIdentityTimeout)
+	defer cancel()
+	if _, err := src.Env(ctx); err != nil {
+		return errors.New(execx.Redact(err.Error()))
+	}
+	return nil
+}
+
+// env is the GitHub env of the identity called name (Deps.IdentityEnv).
+func (f *fixerIdentities) env(name string) (map[string]string, bool) {
+	src, ok := f.source(name)
+	if !ok {
+		return nil, false
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), stagingIdentityTimeout)
 	defer cancel()
 	env, err := src.Env(ctx)

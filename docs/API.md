@@ -14618,6 +14618,10 @@ const (
 	WorkTalk   = "talk"   // a talk with a task's liaison
 	WorkQA     = "qa"     // a QA run: its server, its browser and its walk
 	WorkRepair = "repair" // a broken copy's repair on its backoff
+	// WorkFix is a fix loop at work on one of your PRs, as `magnum factory
+	// status` lists it from the factory's registry (factoryread.FixJobs):
+	// the daemon's own record never holds one.
+	WorkFix = "fix"
 )
     The kinds of WorkItem.
 
@@ -15276,9 +15280,18 @@ type Deps struct {
 	Staging Staging
 	// PRWork is the work behind the factory's PR requests (fix_requests.go:
 	// a fix, its switches, a CI fix, a merge of the parent, a stop, a
-	// hand-off), the fix lane's; nil answers each that this build does not
-	// fix PRs yet. While [factory] fix is off no request reaches it.
+	// hand-off): nil takes the engine's own fix lane (fix_lane.go) when
+	// Fixes is set, and answers each that this build does not fix PRs yet
+	// when it is not. While [factory] fix is off no request reaches it.
 	PRWork PRWorker
+	// Fixes is magnum's registry as the fix lane reads it (MagnumFixes:
+	// the owner rows, the records it imports, the PR); nil runs no fix
+	// lane. RefreshIdentity keeps the token of a fixer's identity fresh
+	// while its turn runs (an App's gh config dir: identity.App's
+	// EnsureConfigDir, which mints a token only when the one it has runs
+	// out within 15 minutes); nil refreshes none.
+	Fixes           MagnumFixes
+	RefreshIdentity func(ctx context.Context, name string) error
 	// Build is the build the daemon runs (engine.Build.Label), which
 	// work.json names for the CLI's status; Boot reads the Mac's boot at the
 	// start (engine.ReadBoot), which ends a drain for a reboot begun on
@@ -15475,6 +15488,25 @@ type FixDonePayload struct {
     and Seen is the digest of what the screen showed you it left (one that
     changed since is refused, by the worker).
 
+type FixImport struct {
+	Off        *fixwork.FixOff
+	Ledger     *fixwork.Ledger
+	CIFix      *fixwork.CIFixRecord
+	CIDispatch *fixwork.CIStart
+	CIRerun    *fixwork.CIRerun
+	Calls      map[string]time.Time
+	Optional   []fixwork.OptionalCall
+	Held       *fixwork.HeldFix
+}
+    FixImport are the records of magnum's fix loop on a PR that the factory
+    imports once per flip (plan section 3), each in fixwork's type and nil
+    or zero when magnum has none: your opt-out (fix_off), the open ledger
+    (fix_seen), the CI fixes (ci_fix), the look's starts and re-runs of the
+    PR's CI (ci_dispatch, ci_rerun), when the fixer made each call you were
+    asked to decide (fix_calls: a thread's first comment id, as magnum keys it,
+    and the time) and the optional calls (optional_calls), and a held fix left
+    at the switch (fix_held), which becomes a queued fix.
+
 type FixLoops struct {
 	ByHand, ByAutofix int
 	Pushes, Commits   int
@@ -15482,6 +15514,26 @@ type FixLoops struct {
     FixLoops counts the fix loops magnum started on a PR: by hand (`magnum fix`,
     f on the board) and by autofix; and the fixers' pushes on it (fix.pushed)
     and the commits they pushed.
+
+type FixOwned struct {
+	Ref   PRRef
+	Owner fixwork.FixOwner
+}
+    FixOwned is a PR magnum handed to the factory: the PR and its owner row.
+
+type FixPR struct {
+	Found, Open                 bool
+	URL, Head, HeadRef, BaseRef string
+	DefaultBranch, Author       string
+	Identity                    string
+	HasReview                   bool
+	Review                      store.ReviewSummary
+}
+    FixPR is one of your PRs as magnum's registry says it, for the fixer's
+    start: whether magnum has it (Found) and GitHub has it open, its URL,
+    its head and branches, its repository's default branch, and magnum's last
+    posted review (HasReview: its summary, with the reviewed head and its URL),
+    which the fixer fixes.
 
 type FixPayload struct {
 	PRRef
@@ -15709,6 +15761,19 @@ type Magnum interface {
 func NewMagnum(l paths.Layout, cfg *config.Config) Magnum
     NewMagnum is magnum's review daemon of layout l, configured by cfg, as the
     factory's local review sees it (Magnum).
+
+type MagnumFixes interface {
+	FixOwner(ctx context.Context, ref PRRef) (fixwork.FixOwner, bool, error)
+	FactoryOwned(ctx context.Context) ([]FixOwned, error)
+	FixImport(ctx context.Context, ref PRRef) (FixImport, error)
+	FixPR(ctx context.Context, ref PRRef) (FixPR, error)
+}
+    MagnumFixes is magnum's registry as the fix lane reads it: FixOwner,
+    the PR's owner row (ok false: none, so magnum fixes the PR; an error:
+    a read that failed or a row that does not parse, which refuses a start),
+    FactoryOwned, the PRs whose row names the factory, with their flips,
+    FixImport, the records of magnum's fix loop the import takes once per flip,
+    and FixPR, the PR as the fixer's start reads it.
 
 type MagnumWriter struct {
 	// Has unexported fields.
@@ -16575,6 +16640,10 @@ type Runtime interface {
 	PaneFocus() runtime.PaneFocus
 	Workspaces(ctx context.Context, t registry.Task) ([]string, error)
 	Talk(ctx context.Context, t registry.Task, prompt string) (pane string, err error)
+	StartFixer(ctx context.Context, f runtime.FixerStart) (runtime.FixerTurn, error)
+	FixerRun(ctx context.Context, id string) (runtime.FixerRunState, error)
+	TellFixer(ctx context.Context, id, text string) error
+	ParkFixer(ctx context.Context, work int64) error
 	UseHookSocket(path string)
 	Wake(ctx context.Context, ev agenthooks.Event)
 	WaitWakes()
@@ -17754,6 +17823,10 @@ func (r *Registry) OpenSuspension(ctx context.Context, taskID int64) (Suspension
 
 func (r *Registry) PRWorkByID(ctx context.Context, id int64) (PRWork, error)
     PRWorkByID is PR work row id; ErrNotFound when there is none.
+
+func (r *Registry) PRWorkIn(ctx context.Context, phases ...string) ([]PRWork, error)
+    PRWorkIn are the PR work rows in one of phases, the longest in its phase
+    first (phase_at, then id): the fix lane's queue and its loops at work.
 
 func (r *Registry) PRWorkOf(ctx context.Context, repo string, number int) (PRWork, error)
     PRWorkOf is the PR work row of PR number of repo (any case); ErrNotFound

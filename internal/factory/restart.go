@@ -51,6 +51,10 @@ const (
 	WorkTalk   = "talk"   // a talk with a task's liaison
 	WorkQA     = "qa"     // a QA run: its server, its browser and its walk
 	WorkRepair = "repair" // a broken copy's repair on its backoff
+	// WorkFix is a fix loop at work on one of your PRs, as `magnum factory
+	// status` lists it from the factory's registry (factoryread.FixJobs):
+	// the daemon's own record never holds one.
+	WorkFix = "fix"
 )
 
 // WorkItem is one piece of work a restart would cut: its kind (Work*), its

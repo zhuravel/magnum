@@ -4559,7 +4559,17 @@ stages = [
   replies inside its turn, and the settle of that turn (the confirmation of the push, the re-review it asks for)
   lands with the next build of the fix lane, so `magnum config` (which `magnum install`, `daemon-restart` and
   `factory install` run with the build that will run) fails on it, and a daemon that starts on it anyway takes it as
-  `"off"` and says so in its log. `fix_max_active` (at least 1, default 2) bounds
+  `"off"` and says so in its log. What the lane does once the key is on: it imports, once per handover, the records
+  Magnum kept of its fix loop on each PR handed over (your opt-out, the open ledger, the CI records, the calls; a
+  held fix becomes a queued fix), queues a fix per PR (a second one asked while it is queued fixes the newest
+  head), and starts it only under the factory's lease on the PR and a fresh read of Magnum's owner row that names
+  the factory, as the watch's fix identity (a poll identity that is a review App is refused). The fixer `fx-fixer`
+  runs in the factory's herdr session in a workspace named `factory fix <owner>/<name>#<N>`, in the PR's fix
+  checkout, with that identity's token alone, kept fresh while its turn runs; its turn is bounded by its timeout.
+  When the turn ends the loop waits, held, for the settle, with an alert, keeping its checkout and its record
+  (`turn.json` in the PR's folder under `factory/pr-work`). A restart keeps the fixer's pane: the next daemon takes
+  the loop's lease once it ran out, and `magnum factory status` lists the fix loops at work. `fix_max_active` (at
+  least 1, default 2) bounds
   the fix loops that run at once across your PRs, in fix copies and per-PR checkouts alike, apart from
   `max_active`; `fix_local_review` (default `true`) has a fix cycle run the local review on the fixer's change
   before its push. A `[[factory.repo]]`'s `fix_copies` (0 to 10, default 0) sets copies of the repository apart for

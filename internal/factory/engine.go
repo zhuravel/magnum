@@ -112,6 +112,10 @@ type Runtime interface {
 	PaneFocus() runtime.PaneFocus
 	Workspaces(ctx context.Context, t registry.Task) ([]string, error)
 	Talk(ctx context.Context, t registry.Task, prompt string) (pane string, err error)
+	StartFixer(ctx context.Context, f runtime.FixerStart) (runtime.FixerTurn, error)
+	FixerRun(ctx context.Context, id string) (runtime.FixerRunState, error)
+	TellFixer(ctx context.Context, id, text string) error
+	ParkFixer(ctx context.Context, work int64) error
 	UseHookSocket(path string)
 	Wake(ctx context.Context, ev agenthooks.Event)
 	WaitWakes()
@@ -321,9 +325,18 @@ type Deps struct {
 	Staging Staging
 	// PRWork is the work behind the factory's PR requests (fix_requests.go:
 	// a fix, its switches, a CI fix, a merge of the parent, a stop, a
-	// hand-off), the fix lane's; nil answers each that this build does not
-	// fix PRs yet. While [factory] fix is off no request reaches it.
+	// hand-off): nil takes the engine's own fix lane (fix_lane.go) when
+	// Fixes is set, and answers each that this build does not fix PRs yet
+	// when it is not. While [factory] fix is off no request reaches it.
 	PRWork PRWorker
+	// Fixes is magnum's registry as the fix lane reads it (MagnumFixes:
+	// the owner rows, the records it imports, the PR); nil runs no fix
+	// lane. RefreshIdentity keeps the token of a fixer's identity fresh
+	// while its turn runs (an App's gh config dir: identity.App's
+	// EnsureConfigDir, which mints a token only when the one it has runs
+	// out within 15 minutes); nil refreshes none.
+	Fixes           MagnumFixes
+	RefreshIdentity func(ctx context.Context, name string) error
 	// Build is the build the daemon runs (engine.Build.Label), which
 	// work.json names for the CLI's status; Boot reads the Mac's boot at the
 	// start (engine.ReadBoot), which ends a drain for a reboot begun on
@@ -507,6 +520,13 @@ type Engine struct {
 	fixWaits  map[int64]*claimWait
 	fixHeld   map[int64]heldFix
 	fixDebts  map[int64]*releaseDebt
+	// The fix lane's own (fix_lane.go), by pr_work id: what each loop at
+	// work runs as (fixRuns, rebuilt after a restart), the cause of the
+	// last wait or refusal each said (fixNotes: said once), and this
+	// daemon's name as the holder of the loops' leases (fixHolder).
+	fixRuns   map[int64]*fixRun
+	fixNotes  map[int64]string
+	fixHolder string
 
 	// talking are the tasks whose talk request runs off the loop
 	// (talkRequest); talkMu guards the set.
@@ -684,6 +704,8 @@ func New(d Deps) *Engine {
 		fixWaits:     map[int64]*claimWait{},
 		fixHeld:      map[int64]heldFix{},
 		fixDebts:     map[int64]*releaseDebt{},
+		fixRuns:      map[int64]*fixRun{},
+		fixNotes:     map[int64]string{},
 		statusErrs:   map[int64]bool{},
 		statusFinal:  map[int64]bool{},
 		stg:          newStagingReads(),
@@ -710,6 +732,7 @@ func New(d Deps) *Engine {
 		trackSendWait:   sendWait,
 	}
 	e.trk.done = make(chan trackBatch, 1)
+	e.fixHolder = newFixHolder(e.now())
 	e.overrule = &runtime.CodexOverrule{Read: e.readOverrule, Log: log}
 	e.drainerAlive, e.procStart = e.liveDrainer, processStart
 	e.runners[config.FactoryStageAgents] = e.runAgents
@@ -1105,6 +1128,9 @@ func (e *Engine) Tick(ctx context.Context) error {
 	}
 
 	e.handleRequests(ctx)
+	if herdrUp {
+		e.fixLane(ctx) // fix_lane.go: the fixes of your PRs, after their requests
+	}
 	e.pruneScreenRequests(ctx, now)
 	e.pruneSaves(now) // saves_prune.go
 	e.admit(ctx)
@@ -1367,6 +1393,10 @@ func (e *Engine) observe(ctx context.Context) {
 		}
 		if ev.Kind == runtime.EventHerdrStopped {
 			e.lastReveal = time.Time{} // the heal's stop: the session opens again on the next tick
+			e.Kick()
+			continue
+		}
+		if ev.Work != 0 { // a PR's fixer: the fix lane reads its run's state at the next tick (fix_session.go)
 			e.Kick()
 			continue
 		}

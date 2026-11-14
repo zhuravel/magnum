@@ -156,6 +156,8 @@ type fakeRuntime struct {
 	budget   func(ctx context.Context, now time.Time) (usage.Snapshot, error)
 	overrule *runtime.CodexOverrule
 	now      func() time.Time
+	// fixer is the fixers' side (fix_lane_test.go).
+	fixer fakeFixer
 }
 
 // Paused is the pause in force of agent kind, nil for none.
