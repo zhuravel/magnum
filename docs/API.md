@@ -6614,14 +6614,16 @@ func DefaultFactory() Factory
     holds the two together). The roles are not normalized: Normalize does.
 
 func (f Factory) FixOnRefused() string
-    FixOnRefused is why this build refuses [factory] fix = "on", "" while
-    it is off. This build settles the factory's fixer's turn and cycles
-    its loop (DECISIONS "The factory's fix loop settles and cycles"),
-    but the other reviewers' threads, your decisions on the fixer's calls,
-    the start of held fixes and the readers of the factory's fix records land
-    with the next build of the fix lane (T4a.3), whose last commit drops this:
-    `magnum config` fails on it, so no daemon is installed or restarted on it,
-    and a daemon that starts on it anyway treats the key as off and says so.
+    FixOnRefused is why this build refuses [factory] fix = "on", "" while it
+    is off. This build settles the factory's fixer's turn and cycles its loop
+    on one fixer, resumed and compacted across the loop's cycles (DECISIONS
+    "The factory's fix loop settles and cycles", "One fixer across a fix loop's
+    cycles, and the App fixer's pane"), but the other reviewers' threads,
+    your replies and decisions on the fixer's calls, the start of held fixes and
+    the readers of the factory's fix records land with the next build of the fix
+    lane (T4a.3), whose last commit drops this: `magnum config` fails on it,
+    so no daemon is installed or restarted on it, and a daemon that starts on it
+    anyway treats the key as off and says so.
 
 func (f Factory) Fixes() bool
     Fixes reports whether the factory fixes your own PRs ([factory] fix = "on").
@@ -16677,6 +16679,11 @@ type Runtime interface {
 	Workspaces(ctx context.Context, t registry.Task) ([]string, error)
 	Talk(ctx context.Context, t registry.Task, prompt string) (pane string, err error)
 	StartFixer(ctx context.Context, f runtime.FixerStart) (runtime.FixerTurn, error)
+	ResumeFixer(ctx context.Context, f runtime.FixerResume) (runtime.FixerResumed, error)
+	PromptFixer(ctx context.Context, f runtime.FixerStart) (runtime.FixerTurn, error)
+	FixerPane(ctx context.Context, work int64, role string) (runtime.FixerPane, error)
+	CompactFixer(ctx context.Context, work int64, role string) error
+	FreshFixer(ctx context.Context, work int64, role config.Role) (bool, error)
 	ContinueFixer(ctx context.Context, f runtime.FixerContinue) (runtime.FixerTurn, error)
 	FixerRun(ctx context.Context, id string) (runtime.FixerRunState, error)
 	TellFixer(ctx context.Context, id, text string) error
@@ -16714,7 +16721,12 @@ type Runtime interface {
     pane, and a task's sidebar token goes on its workspaces (alerts.go).
     UseHookSocket has the panes it makes from then on name the factory's hook
     socket, Wake looks at the pane an agent's hook event names, and WaitWakes
-    waits for the later looks a Wake started (hooks.go).
+    waits for the later looks a Wake started (hooks.go). The fixers of your
+    PRs (runtime fixer.go): a loop's first turn (StartFixer), a next cycle's
+    fixer brought back (ResumeFixer) and its prompt (PromptFixer), its pane's
+    context figure (FixerPane), its compaction (CompactFixer) and fresh start
+    (FreshFixer), a paused turn's continue (ContinueFixer), a run's state,
+    the time-up line and the park.
 
 type ScreenOptions struct {
 	Config *config.Config

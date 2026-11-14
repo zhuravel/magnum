@@ -190,7 +190,7 @@ func TestAChangesRequestedReReviewWithNoNewFindingsIsNotClean(t *testing.T) {
 			if evs := r.events(0, "fix.done"); len(evs) != 0 {
 				t.Fatalf("the loop ended as clean: %+v", evs)
 			}
-			if n := len(r.rt.fixerStarts()); n != tc.wantTurns {
+			if n := len(r.rt.fixerTurns()); n != tc.wantTurns {
 				t.Fatalf("%d fixer turns, want %d", n, tc.wantTurns)
 			}
 			if tc.wantCapped == "" {
@@ -392,11 +392,14 @@ func TestALoopCyclesOnTheReReviewsFindingsUpToItsCap(t *testing.T) {
 				r.fixTick()
 				r.fixTick()
 			}
-			if n := len(r.rt.fixerStarts()); n != tc.wantTurns {
+			turns := r.rt.fixerTurns()
+			if n := len(turns); n != tc.wantTurns {
 				t.Fatalf("%d fixer turns, want %d", n, tc.wantTurns)
 			}
-			starts := r.rt.fixerStarts()
-			if last := starts[len(starts)-1]; last.Cycle != tc.wantTurns || !strings.Contains(last.Input.ReviewURL, "#pullrequestreview-2") {
+			if n := len(r.rt.fixerStarts()); n != 1 {
+				t.Fatalf("%d fresh fixer starts, want the loop's one fixer across its cycles", n)
+			}
+			if last := turns[len(turns)-1]; last.Cycle != tc.wantTurns || !strings.Contains(last.Input.ReviewURL, "#pullrequestreview-2") {
 				t.Fatalf("the last turn %+v, want cycle %d fixing magnum's re-review", last, tc.wantTurns)
 			}
 			if got := r.work(w.ID); got.Phase != registry.PRWorkHeld || got.Cap != tc.wantTurns {

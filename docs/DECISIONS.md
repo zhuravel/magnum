@@ -28693,6 +28693,109 @@ skill versions); people add theirs to the sections before it, at the end of the 
     loop's start (`beginLoop` writes a record with none) or `magnum fix --done` (idle, lifted) drops it, and no late
     raise lands over a newer state. Test, failing first: `TestAnAttentionRaiseThatFailsIsSentAgain` (a later tick
     sends it, across a restart; a new loop before the resend and your `fix --done` before it send none).
+- **One fixer across a fix loop's cycles, and the App fixer's pane** (2026-11-15, task T4a.2b: T4a.2's items 5 and
+  6, with the reviewer's amendments B1 to B9 on its brief). T4a.2 started every cycle's fixer fresh (StartFixer
+  parks a live fixer and starts a new session), so the fixer kept nothing of what it learned, ran or declined in
+  the cycles before; now a loop's cycles run one fixer, as magnum's do, and that fixer is compacted when its
+  context is nearly full. The refusal of `[factory] fix = "on"` stays; its words, the defaults comment and the
+  README now say what this build still lacks (the other reviewers' threads, your replies and decisions on the
+  fixer's calls, the start of held fixes, the readers of the fix records: T4a.3's).
+  - The rule (B4). A loop's first cycle starts its fixer fresh: `runtime.StartFixer` parks a fixer an earlier loop
+    left (T4a.1's). A next cycle brings back the fixer `toReviewing` parked while its push was re-reviewed
+    (`runtime.ResumeFixer`: the agents store's resume id of the fix row and role, which P1-1's retire of
+    `turn.json` does not touch; a live fixer of the same identity is kept as it is; a resume that fails, or nothing
+    to resume, starts it fresh, as the engine's `ensureAgent`), then prompts it (`runtime.PromptFixer`: a run of kind
+    fix recorded before its prompt, the second half of `StartFixer`). The factory resumes within a loop only, where
+    the engine resumes one fixer across every loop of a PR: a loop's end lets its checkout go (`endFixLoop`), so the
+    next loop may claim another fix copy, while Claude Code finds a conversation by its working directory and the
+    conversation names files under the old one; a new loop starts on a new ask, often days later, on a review the
+    last conversation did not fix; and the loop's start is the one place that bounds the conversation's growth,
+    which nothing else rotates. fix.start says how a next cycle found its fixer ("its conversation goes on",
+    compacted or in a fresh session). Tests, failing first: `TestANextCycleResumesTheLoopsFixer` and
+    `TestANewLoopStartsItsFixerFresh` (internal/factory), `TestResumeFixerGoesOnInTheParkedConversation`
+    (internal/factory/runtime: the parked conversation's id in the start, the prompt to the resumed pane, a live
+    fixer kept).
+  - The compaction (the port of the engine's fix_compact.go, `factory/fix_compact.go`), across ticks (B1): the
+    engine's job blocks up to a minute for the figure and then for `/compact`, and the factory's tick must not. It
+    runs in phase fixing under the lease, after the start's fresh read of the owner row and before the cycle's
+    prompt, with the turn's record in state `resuming`, which records each step before it acts (`fixerResume`):
+    since when the figure is awaited, when `/compact` was sent and from which figure, when the fresh start began,
+    and that the fixer is ready. The pane is read once a tick (`runtime.FixerPane`: the figure the kind's
+    `context_pattern` reads, and whether the agent is idle), for `fixContextAwait` (a minute) from the resume at
+    most, for a fixer resumed from a park while the PR's warning is not remembered; a live one, and one resumed
+    while it is, is read once. Under `[pipeline] fix_compact_at` it is left as it is; at or above it, `/compact`
+    runs off the loop (`runtime.CompactFixer`, `agents.Manager.Compact`, which keeps the observer from taking its
+    turn for yours), and the pane it left decides as the engine does: under the key `fix.compacted` ("from 82% to
+    31%"), no figure `fix.compacted` from the figure before it and the warning once, still at or above it or a
+    `/compact` that did not finish a fresh start in the fixer's own pane (`runtime.FreshFixer`: quit, its
+    conversation kept, and a fresh agent in the pane; one that does not quit goes on in its conversation, logged,
+    as the engine's `quitToRenew`; a fresh start that fails ends the loop as failed) with `fix.fresh_session`. The
+    turn's record keeps the engine's words for the cycle (`Context`: "compacted 82% → 31%", "compacted from 82%",
+    "fresh session (82% after /compact)", "fresh session (/compact failed)"). A restart that cut `/compact` never
+    sends it again and sends no prompt into a pane that still compacts: the restarted daemon reads the pane once a
+    tick until its agent is idle (at most `agents.CompactTimeout` from the send; past it, a compaction that did not
+    finish), then reads the figure it left. A pause of the fixer's kind holds each step (the cycle waits in fixing,
+    its lease renewed, P2-3 of T4a.2), its span not counted toward the wait for the figure; the turn's own time
+    starts at its prompt. A fixer started fresh is never read, nor is a kind with no `context_pattern`, and
+    `fix_compact_at = 0` turns it all off: no new key. Tests, failing first: `TestAFactoryRestartDuringTheCompactionCompactsOnce`
+    and `TestAPauseDuringTheCompactionWaitsWithItsTimeStopped`, and the runtime's
+    `TestTheFixersCompactionAndFreshStartStayInItsPane` (new API).
+  - The once-per-PR warning is the factory's own (B3): `fix.context_unknown` is remembered in `loop.json`
+    (`context_unknown`), never in magnum's KV (the engine's `kvPRFixContextUnknown`), which the factory writes only by
+    request; `beginLoop` keeps it as it keeps the fixer's turns, so it survives a restart and a new loop, and a figure
+    read forgets it. `TestNoContextFigureWarnsOncePerPR` (with a factory restart between the two cycles, and a new
+    loop that keeps the mark).
+  - Every way a run starts places magnum's review beside its report (B2): `PromptFixer`'s Record calls
+    `placeReview`, as `StartFixer`'s and `ContinueFixer`'s do. `TestAResumedTurnPlacesItsCalls`, its row of a next
+    cycle's resumed fixer (failing first: no call named by its link).
+  - The App fixer's pane (item 6). A pane keeps the env it was made with, so the identity it acts as is checked
+    where a live fixer would go on (`fixRenewKeys`: `GH_CONFIG_DIR` and `GIT_AUTHOR_EMAIL` against
+    `agents.Manager.PaneEnv` of the cycle's env, the MAGNUM_* keys not counted, as the engine's `fixRenewPane`): a
+    next cycle's resume parks a live pane of another identity first and resumes the conversation in a new pane
+    (`FixerResumed.Renewed`, `fix.pane_renewed` naming the identity, never the env), and a loop's first start, which
+    parks any live fixer anyway, says so too (`FixerTurn.Renewed`). A paused turn's continue checks it as well (B5:
+    a pause can last hours, and a config change brought by a restart would push as the old identity):
+    `runtime.ContinueFixer` refuses a pane of another identity (`ErrFixerIdentity`), sending nothing, and the turn
+    ends as failed, held for you, saying "its pane acts as <old>, and its fix identity is <new> now (the
+    configuration changed during the pause); `magnum fix` starts a new loop as <new>". Chosen over starting it fresh:
+    the turn is midway, and its prompt and its run's half-done work would go to a session that never saw them,
+    while a new loop starts the right identity's fixer fresh by itself. The App token's refresh while a turn runs
+    was T4a.1's (`Deps.RefreshIdentity`). A fixer App whose `token_repositories` leave out the PR's repository is
+    refused at the ask and at the start (`fixerRoleOf`, the engine's words: "the fixer App <app>'s tokens do not reach
+    <repo>: add <name> to its token_repositories"); the ask now refuses every fixer the start would refuse, a review
+    App poll identity too, as magnum's `prepareFix` refuses it at `magnum fix`.
+  - fix_app_test's split (B8). Ported here: `TestAFixerPaneOfAnotherIdentityIsParkedBeforeTheCycle`,
+    `TestAFixerPaneOfAnotherCommitEmailIsParkedBeforeTheCycle` and `TestAGhFixPaneIsNotRenewedForTheNewMagnumVariables`
+    (internal/factory/runtime, failing first on the new API; the first also in internal/factory for the lane's
+    `fix.pane_renewed`), `TestPrepareFixRefusesARepositoryTheFixerAppsTokensDoNotReach` (internal/factory, failing
+    first), `TestAnAppFixersPromptNamesMagnumPushAndItsLogin` (its push line and login; T4a.1's code was right, so it
+    is proved by the mutant that drops the push line's base) and `TestAnAppFixersPushLineNamesThePRsBaseOfTheCycle`
+    (failing first: cycle 2 started fresh, with no prompt to read). Named with T4a.1's replacements:
+    `TestPrepareFixRunsAsADedicatedApp` (`TestAFixStartRefusesAPollIdentityThatIsAReviewApp`'s fixer App row and the
+    runtime's `TestAFixersTurnRunsInItsOwnWorkspaceAsItsFixIdentity`: the App's gh config dir in the pane) and
+    `TestPrepareFixRefusesTheReviewApp` (`TestAFixStartRefusesAPollIdentityThatIsAReviewApp`). T4a.3's, with the
+    external file and the replies' readers: `TestTheAppFixersRepliesAnswerExternalItems`,
+    `TestUnderAnAppFixerTheAuthorsHandRepliesAreNotUnmarked`, `TestAnAppFixersReplyInMagnumsThreadStartsAReplyRound`,
+    `TestTheRetroTagsTheFixerAppsRepliesAsTheFixers`, and the external file's `fixer` field of
+    `TestAnAppFixersPromptNamesMagnumPushAndItsLogin`.
+  - fix_compact_test's eleven tests are ported by name (B9), in internal/factory/fix_cycles_test.go:
+    `TestTheFixerCompactsBeforeACycleWhenItsContextIsHigh`, `TestAFixerStillFullAfterCompactionStartsFresh`,
+    `TestAFixerBelowTheKeyIsNotCompacted` (with a row of a kind with no `context_pattern`),
+    `TestAFreshFixerIsNeverCompacted` (a loop's first cycle and a next cycle with nothing to resume; the old lane never
+    compacted, so it is proved by the mutant that compacts a fixer started fresh), `TestNoContextFigureWarnsOncePerPR`,
+    `TestAFailedCompactionStartsTheFixerFresh`, `TestAFigureMissingAfterCompactionKeepsTheSession`,
+    `TestTheContextFigureIsAwaitedAfterAResume` (as reads over ticks: one read a tick, never a sleep),
+    `TestNoFigureWithinTheWaitWarnsOnceAndKeepsTheSession`, `TestASecondResumeWithoutAFigureDoesNotWait` and
+    `TestALiveFixerIsReadOnce`, failing first but for the one named. Where they differ from the engine's: every
+    next cycle's fixer is resumed from `toReviewing`'s park, so a live one comes only when that park did not take it
+    (`TestALiveFixerIsReadOnce`), and the cycle 4 of `TestNoFigureWithinTheWaitWarnsOnceAndKeepsTheSession`, which ran
+    a live fixer in the engine, waits and warns naming the wait here; the factory's events carry their text alone, so
+    the tests read the words the engine kept as event data.
+  - Engine tests T4a.2b ports or leaves: fix_compact_test whole (above) and fix_app_test but T4a.3's four (above);
+    T4a.2's left list stands otherwise (fix_state_test, fix_optional_test, fix_read_hold_test, fix_notes_test,
+    fix_needs_asked_test, the drain's and autofix's rows of fix_loop_test for T4d, fix_round_test's typed line, the
+    held fixes' starts of fix_held_test for T4a.3). No engine code or test is deleted (T8). No migration: turn.json
+    and loop.json hold the new records.
 
 ## Learned rules
 

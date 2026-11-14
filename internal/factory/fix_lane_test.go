@@ -20,7 +20,21 @@ import (
 // fakeFixer is the fixers' side of fakeRuntime: the StartFixer calls, the
 // state of each fixer's run (FixerRun), the time-up lines (TellFixer) and
 // the parks (ParkFixer). StartFixer records its run as the runtime does
-// (FixerStart.Record, before the prompt) and leaves it working.
+// (FixerStart.Record, before the prompt) and leaves it working. A next
+// cycle's side: the ResumeFixer calls (resumed scripts what the n-th
+// answers, from 0; nil: the parked conversation resumed), the PromptFixer
+// calls, the reads of the fixer's pane (pane scripts what the n-th shows;
+// nil: 20% shown, idle; reads are the clock's times of them), the
+// CompactFixer calls (onCompact runs at each, compactErr is their answer,
+// compactHang has them wait for their context's end, as a compaction a
+// restart cuts) and the FreshFixer calls (freshErr their answer). turns
+// are every turn's first prompt, StartFixer's and PromptFixer's, in order;
+// calls the order of the fixer's calls ("start", "resume", "pane",
+// "compact", "fresh", "prompt", "continue"). identity is the identity each
+// work's fixer pane acts as (StartFixer's role, a renewed resume's), which
+// ContinueFixer refuses to go on as another (ErrFixerIdentity), as the
+// runtime does; startRenewed has StartFixer say the fixer it parked acted
+// as another identity.
 type fakeFixer struct {
 	starts       []runtime.FixerStart
 	runs         map[string]runtime.FixerRunState
@@ -31,18 +45,55 @@ type fakeFixer struct {
 	continues    []string // the prompts of the ContinueFixer calls
 	continueGone bool     // ContinueFixer finds the fixer's session gone
 	reportDir    string   // where the runs' reports go ("" : the root, never written)
+	resumes      []runtime.FixerResume
+	resumed      func(n int) runtime.FixerResumed
+	prompts      []runtime.FixerStart
+	pane         func(n int) runtime.FixerPane
+	reads        []time.Time
+	compacts     int
+	onCompact    func()
+	compactErr   error
+	compactHang  bool
+	freshes      int
+	freshErr     error
+	turns        []runtime.FixerStart
+	calls        []string
+	identity     map[int64]string
+	startRenewed bool // StartFixer parked an earlier loop's fixer of another identity
+}
+
+// newFixerRun records a new working run of the fake fixer and returns its
+// id and report (with f.mu held).
+func (f *fakeRuntime) newFixerRunLocked() (string, string) {
+	f.fixer.seq++
+	id := fmt.Sprintf("r-fix-%d", f.fixer.seq)
+	return id, f.fixer.reportDir + "/reviews/factory-fix/fix/" + id + "/fix-report.md"
 }
 
 func (f *fakeRuntime) StartFixer(ctx context.Context, s runtime.FixerStart) (runtime.FixerTurn, error) {
 	f.mu.Lock()
 	f.fixer.starts = append(f.fixer.starts, s)
+	f.fixer.calls = append(f.fixer.calls, "start")
 	if err := f.fixer.startErr; err != nil {
 		f.mu.Unlock()
 		return runtime.FixerTurn{}, err
 	}
-	f.fixer.seq++
-	id := fmt.Sprintf("r-fix-%d", f.fixer.seq)
-	report := f.fixer.reportDir + "/reviews/factory-fix/fix/" + id + "/fix-report.md"
+	if f.fixer.identity == nil {
+		f.fixer.identity = map[int64]string{}
+	}
+	f.fixer.identity[s.Work] = s.Role.Identity
+	renewed := f.fixer.startRenewed
+	f.mu.Unlock()
+	turn, err := f.promptFixer(ctx, s)
+	turn.Renewed = renewed
+	return turn, err
+}
+
+// promptFixer is a turn's first prompt to the fake fixer: its run recorded
+// before the prompt, then at work.
+func (f *fakeRuntime) promptFixer(ctx context.Context, s runtime.FixerStart) (runtime.FixerTurn, error) {
+	f.mu.Lock()
+	id, report := f.newFixerRunLocked()
 	f.mu.Unlock()
 	if s.Record != nil {
 		if err := s.Record(ctx, store.Run{ID: id, ReportPath: &report, Kind: store.RunFix}); err != nil {
@@ -55,14 +106,122 @@ func (f *fakeRuntime) StartFixer(ctx context.Context, s runtime.FixerStart) (run
 		f.fixer.runs = map[string]runtime.FixerRunState{}
 	}
 	f.fixer.runs[id] = runtime.FixerRunState{State: store.RunWorking}
+	f.fixer.turns = append(f.fixer.turns, s)
 	return runtime.FixerTurn{Run: id, Report: report, Pane: "p_fix_" + id}, nil
+}
+
+// ResumeFixer brings the fake fixer back for a next cycle, as resumed
+// scripts it, under its kind's pause; a renewed one acts as the resume's
+// identity from then on.
+func (f *fakeRuntime) ResumeFixer(_ context.Context, r runtime.FixerResume) (runtime.FixerResumed, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.fixer.calls = append(f.fixer.calls, "resume")
+	if w := f.pauses[r.Role.AgentKind()]; w != nil {
+		return runtime.FixerResumed{}, w
+	}
+	n := len(f.fixer.resumes)
+	f.fixer.resumes = append(f.fixer.resumes, r)
+	out := runtime.FixerResumed{Pane: "p_fix_resumed", Resumed: true}
+	if f.fixer.resumed != nil {
+		out = f.fixer.resumed(n)
+	}
+	if f.fixer.identity == nil {
+		f.fixer.identity = map[int64]string{}
+	}
+	if f.fixer.identity[r.Work] == "" || out.Renewed || !out.Resumed {
+		f.fixer.identity[r.Work] = r.Role.Identity
+	}
+	return out, nil
+}
+
+// PromptFixer sends a next cycle's prompt to the fake fixer, under its
+// kind's pause.
+func (f *fakeRuntime) PromptFixer(ctx context.Context, s runtime.FixerStart) (runtime.FixerTurn, error) {
+	f.mu.Lock()
+	f.fixer.calls = append(f.fixer.calls, "prompt")
+	if w := f.pauses[s.Role.AgentKind()]; w != nil {
+		f.mu.Unlock()
+		return runtime.FixerTurn{}, w
+	}
+	f.fixer.prompts = append(f.fixer.prompts, s)
+	f.mu.Unlock()
+	return f.promptFixer(ctx, s)
+}
+
+// FixerPane is the fake fixer's pane as pane scripts it, the clock's time
+// of each read recorded.
+func (f *fakeRuntime) FixerPane(context.Context, int64, string) (runtime.FixerPane, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.fixer.calls = append(f.fixer.calls, "pane")
+	n := len(f.fixer.reads)
+	f.fixer.reads = append(f.fixer.reads, f.now())
+	if f.fixer.pane != nil {
+		return f.fixer.pane(n), nil
+	}
+	return runtime.FixerPane{Used: 20, Shown: true, Idle: true}, nil
+}
+
+// CompactFixer is the fake fixer's /compact: onCompact runs, then it
+// answers compactErr, or waits for its context's end (compactHang).
+func (f *fakeRuntime) CompactFixer(ctx context.Context, _ int64, _ string) error {
+	f.mu.Lock()
+	f.fixer.calls = append(f.fixer.calls, "compact")
+	f.fixer.compacts++
+	on, err, hang := f.fixer.onCompact, f.fixer.compactErr, f.fixer.compactHang
+	f.mu.Unlock()
+	if on != nil {
+		on()
+	}
+	if hang {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return err
+}
+
+// FreshFixer starts the fake fixer fresh, or answers freshErr.
+func (f *fakeRuntime) FreshFixer(_ context.Context, work int64, role config.Role) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.fixer.calls = append(f.fixer.calls, "fresh")
+	f.fixer.freshes++
+	if f.fixer.freshErr != nil {
+		return false, f.fixer.freshErr
+	}
+	return true, nil
+}
+
+// fixerTurns are every turn's first prompt to the fake fixer, a loop's
+// first cycle's (StartFixer) and a next cycle's (PromptFixer), in order.
+func (f *fakeRuntime) fixerTurns() []runtime.FixerStart {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.fixer.turns)
+}
+
+// fixerCalls are the fake fixer's calls in order.
+func (f *fakeRuntime) fixerCalls() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.fixer.calls)
+}
+
+// paneReads are the clock's times of the fake fixer's pane reads.
+func (f *fakeRuntime) paneReads() []time.Time {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.fixer.reads)
 }
 
 // ContinueFixer goes on with a paused fixer's turn as the runtime does: a
 // new working run recorded before its prompt, unless the fixer's session is
-// gone (continueGone) or a pause holds the kind.
+// gone (continueGone), a pause holds the kind, or its pane acts as another
+// identity than the role's now (ErrFixerIdentity).
 func (f *fakeRuntime) ContinueFixer(ctx context.Context, c runtime.FixerContinue) (runtime.FixerTurn, error) {
 	f.mu.Lock()
+	f.fixer.calls = append(f.fixer.calls, "continue")
 	if w := f.pauses[c.Role.AgentKind()]; w != nil {
 		f.mu.Unlock()
 		return runtime.FixerTurn{}, w
@@ -70,6 +229,10 @@ func (f *fakeRuntime) ContinueFixer(ctx context.Context, c runtime.FixerContinue
 	if f.fixer.continueGone {
 		f.mu.Unlock()
 		return runtime.FixerTurn{}, fmt.Errorf("the fixer of %s: %w", c.Key, runtime.ErrFixerGone)
+	}
+	if was := f.fixer.identity[c.Work]; was != "" && was != c.Role.Identity {
+		f.mu.Unlock()
+		return runtime.FixerTurn{}, fmt.Errorf("the fixer of %s: %w, %s", c.Key, runtime.ErrFixerIdentity, c.Role.Identity)
 	}
 	f.fixer.seq++
 	id := fmt.Sprintf("r-fix-%d", f.fixer.seq)

@@ -420,6 +420,7 @@ func (e *Engine) stopFix(ctx context.Context, pr PRRef) (string, error) {
 	}
 	delete(e.fixRuns, w.ID)
 	delete(e.fixNotes, w.ID)
+	e.dropCompaction(w.ID)
 	released := e.releaseFix(ctx, w, "", "its fix loop was stopped")
 	what := fmt.Sprintf("%s: you stopped its fix loop (%s, cycle %d)", workKey(w), w.Phase, w.Cycle)
 	answer := fmt.Sprintf("stopped the fix loop on %s", prLabel(pr))

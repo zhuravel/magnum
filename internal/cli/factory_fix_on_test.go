@@ -124,10 +124,11 @@ func TestTheReviewDaemonTakesFixOnAsOff(t *testing.T) {
 		"this daemon treats it as off")
 }
 
-// This build settles the factory's fixer's turn and cycles its loop
-// (T4a.2), but the other reviewers' threads, your decisions on the fixer's
-// calls and the start of held fixes come with the next build of the fix
-// lane (T4a.3), whose last commit lifts this. So it still refuses [factory]
+// This build settles the factory's fixer's turn and cycles its loop on one
+// fixer (T4a.2, T4a.2b), but the other reviewers' threads, your replies and
+// decisions on the fixer's calls, the start of held fixes and the readers of
+// its fix records come with the next build of the fix lane (T4a.3), whose
+// last commit lifts this. So it still refuses [factory]
 // fix = "on" (the reviewer's P2 on T4a.1): `magnum config`, which
 // daemon-restart, install and factory install run with the build that will
 // run, fails on it with words that say why, and a daemon that starts on it

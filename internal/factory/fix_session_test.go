@@ -516,8 +516,8 @@ func TestALoopWhoseLastTurnCannotBeRetiredStartsNoFixer(t *testing.T) {
 // (the review of T4a.2, its P3-1; the reviewer's B2 on T4a.2b): the settle
 // and the loop's end name each call by the threads file and the review file
 // beside the run's report, so a turn that went on in its session after a
-// pause settles its calls as one that did not pause, the call named by its
-// thread's link.
+// pause, and a next cycle's prompt to the fixer it resumed, settle their
+// calls as a loop's first turn does, the call named by its thread's link.
 func TestAResumedTurnPlacesItsCalls(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -532,6 +532,15 @@ func TestAResumedTurnPlacesItsCalls(t *testing.T) {
 			turn, _, _ := r.e.readTurn(r.work(w.ID))
 			if turn.Run == run {
 				r.t.Fatalf("no new run after the pause: %+v", turn)
+			}
+			return turn.Run
+		}},
+		{"a next cycle's resumed fixer", func(r *settleRig, w registry.PRWork, _ string) string {
+			r.magnumThreads(headB, 2101) // magnum's threads file of its re-review of the push, which cycle 2 fixes
+			r.toNextCycle(w, 1, headB)
+			turn, _, _ := r.e.readTurn(r.work(w.ID))
+			if turn.Cycle != 2 || turn.Run == "" || len(r.rt.fixerStarts()) != 1 {
+				r.t.Fatalf("cycle 2's turn %+v (%d fresh starts), want the resumed fixer's run", turn, len(r.rt.fixerStarts()))
 			}
 			return turn.Run
 		}},

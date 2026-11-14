@@ -65,6 +65,10 @@ type fixLoop struct {
 	ReReview  *fixReReview           `json:"rereview,omitempty"`
 	Attention *loopAttention         `json:"attention,omitempty"`
 	Ended     string                 `json:"ended,omitempty"`
+	// ContextUnknown is when the PR's fixer pane first showed no context
+	// figure (fix.context_unknown, said once per PR until a figure is
+	// read), which every loop on the PR keeps (beginLoop).
+	ContextUnknown time.Time `json:"context_unknown,omitzero"`
 }
 
 // fixReReview is the forced re-review a loop asked of magnum for its
@@ -167,7 +171,7 @@ func (e *Engine) beginLoop(w registry.PRWork, by string) error {
 		return fmt.Errorf("the last loop's turn record cannot be retired (%w)", err)
 	}
 	prev, _, _ := e.readLoop(w)
-	l := fixLoop{Work: w.ID, StartedAt: e.now().UTC(), By: by, Runs: prev.Runs}
+	l := fixLoop{Work: w.ID, StartedAt: e.now().UTC(), By: by, Runs: prev.Runs, ContextUnknown: prev.ContextUnknown}
 	if err := e.writeLoop(w, l); err != nil {
 		return fmt.Errorf("the loop's record cannot be written (%w)", err)
 	}
@@ -214,6 +218,7 @@ func (e *Engine) endFixLoop(ctx context.Context, w registry.PRWork, end loopEndi
 	e.releaseFix(ctx, w, "", "its fix loop ended")
 	delete(e.fixRuns, w.ID)
 	delete(e.fixNotes, w.ID)
+	e.dropCompaction(w.ID)
 	phase := registry.PhaseInfo
 	if end.kind == "fix.failed" {
 		phase = registry.PhaseFail

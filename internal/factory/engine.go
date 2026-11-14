@@ -81,7 +81,12 @@ const LaunchLabel = "zhuravel.magnum.factory"
 // factory pane, and a task's sidebar token goes on its workspaces
 // (alerts.go). UseHookSocket has the panes it makes from then on name the
 // factory's hook socket, Wake looks at the pane an agent's hook event names,
-// and WaitWakes waits for the later looks a Wake started (hooks.go).
+// and WaitWakes waits for the later looks a Wake started (hooks.go). The
+// fixers of your PRs (runtime fixer.go): a loop's first turn (StartFixer),
+// a next cycle's fixer brought back (ResumeFixer) and its prompt
+// (PromptFixer), its pane's context figure (FixerPane), its compaction
+// (CompactFixer) and fresh start (FreshFixer), a paused turn's continue
+// (ContinueFixer), a run's state, the time-up line and the park.
 type Runtime interface {
 	Owner(ctx context.Context, t registry.Task) (store.PR, error)
 	Launch(ctx context.Context, t registry.Task, a registry.Attempt, c Copy, roles []config.Role) error
@@ -113,6 +118,11 @@ type Runtime interface {
 	Workspaces(ctx context.Context, t registry.Task) ([]string, error)
 	Talk(ctx context.Context, t registry.Task, prompt string) (pane string, err error)
 	StartFixer(ctx context.Context, f runtime.FixerStart) (runtime.FixerTurn, error)
+	ResumeFixer(ctx context.Context, f runtime.FixerResume) (runtime.FixerResumed, error)
+	PromptFixer(ctx context.Context, f runtime.FixerStart) (runtime.FixerTurn, error)
+	FixerPane(ctx context.Context, work int64, role string) (runtime.FixerPane, error)
+	CompactFixer(ctx context.Context, work int64, role string) error
+	FreshFixer(ctx context.Context, work int64, role config.Role) (bool, error)
 	ContinueFixer(ctx context.Context, f runtime.FixerContinue) (runtime.FixerTurn, error)
 	FixerRun(ctx context.Context, id string) (runtime.FixerRunState, error)
 	TellFixer(ctx context.Context, id, text string) error
@@ -524,11 +534,14 @@ type Engine struct {
 	// claims of their checkouts off the loop, the waits of those that ended
 	// without one, the checkout each fix holds (for its cycle), and the
 	// releases of the checkouts of fix work that ended that did not go
-	// through (payFixDebts); claimMu guards the four.
-	fixClaims map[int64]*claimRun
-	fixWaits  map[int64]*claimWait
-	fixHeld   map[int64]heldFix
-	fixDebts  map[int64]*releaseDebt
+	// through (payFixDebts), and the /compact of each resumed fixer that
+	// runs off the loop (fixCompacts, fix_compact.go); claimMu guards the
+	// five.
+	fixClaims   map[int64]*claimRun
+	fixWaits    map[int64]*claimWait
+	fixHeld     map[int64]heldFix
+	fixDebts    map[int64]*releaseDebt
+	fixCompacts map[int64]*fixCompaction
 	// The fix lane's own (fix_lane.go), by pr_work id: what each loop at
 	// work runs as (fixRuns, rebuilt after a restart), the cause of the
 	// last wait or refusal each said (fixNotes: said once), and this
@@ -713,6 +726,7 @@ func New(d Deps) *Engine {
 		fixWaits:     map[int64]*claimWait{},
 		fixHeld:      map[int64]heldFix{},
 		fixDebts:     map[int64]*releaseDebt{},
+		fixCompacts:  map[int64]*fixCompaction{},
 		fixRuns:      map[int64]*fixRun{},
 		fixNotes:     map[int64]string{},
 		statusErrs:   map[int64]bool{},

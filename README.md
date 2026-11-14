@@ -4570,8 +4570,9 @@ stages = [
   any other word is refused, naming the key. While it is off, every PR request of the fix lane (a fix, its off, on,
   done and decide, a CI fix, a merge of the parent, a stop of a fix loop, a hand-off) is answered that the factory
   does not fix PRs yet, naming `[factory] fix`, and nothing starts. This build still refuses `"on"`: it settles the
-  fixer's turn and cycles the loop, but the other reviewers' threads, your decisions on the fixer's calls, the start
-  of held fixes and the readers of the factory's fix records come with the next build of the fix lane, so `magnum
+  fixer's turn and cycles the loop on one fixer, but the other reviewers' threads, your replies and decisions on the
+  fixer's calls, the start of held fixes and the readers of the factory's fix records come with the next build of
+  the fix lane, so `magnum
   config` (which `magnum install`, `daemon-restart` and `factory install` run with the build that will run) fails on
   it, and a daemon that starts on it anyway takes it as `"off"` and says so in its log. What the lane does once the key is on: it imports, once per handover, the records
   Magnum kept of its fix loop on each PR handed over (your opt-out, the open ledger, the CI records, the calls; a
@@ -4585,7 +4586,15 @@ stages = [
   checkout, with that identity's token alone, kept fresh while its turn runs; its turn is bounded by its timeout,
   which does not run while its agent kind is paused (a usage limit, a logout): a fix asked then waits in line, and a
   turn the pause cut short waits, holding Magnum's rounds, and goes on in the same session once the pause is over.
-  A turn whose session is gone, or that failed, ends the loop as failed, with no new turn. When the turn ends the
+  A turn whose session is gone, or that failed, ends the loop as failed, with no new turn. A loop's first cycle
+  starts its fixer fresh; each next cycle of the loop resumes the same fixer's conversation (it is parked while
+  its push is re-reviewed), and first compacts it as Magnum's fixer is compacted (`[pipeline] fix_compact_at`,
+  see Fixing your own PRs), reading its pane once a tick for up to a minute after the resume, never holding the
+  factory's tick; a new loop starts fresh. A fixer pane made as another identity (the watch's `fix_identity`, or
+  the App's `user_id`, changed) is parked before the cycle and the conversation resumed in a pane of the right
+  one (`fix.pane_renewed`), and a paused turn whose identity changed during its pause ends as failed, naming it,
+  rather than go on as the old one. A fix of a PR whose repository the fixer App's `token_repositories` leave out
+  is refused when it is asked and when it starts, naming the key to add. When the turn ends the
   factory settles it (`turn.json` and `loop.json` in the PR's folder under `factory/pr-work`, read again after a
   restart): a push must be the checkout's HEAD, one of the commits its report lists, and GitHub's head of the PR (a
   GitHub that does not answer is tried each tick for 30 minutes, then the fix fails as unconfirmed, and a tick that
