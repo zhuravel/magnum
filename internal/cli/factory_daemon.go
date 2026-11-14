@@ -252,6 +252,9 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 		mirror = c.Stderr
 	}
 	d.Log = app.NewLogger(logf, mirror, level)
+	if why := fixOnOff(cfg); why != "" {
+		d.Log.Warn("the factory fixes no PR: "+why, "key", "factory.fix")
+	}
 
 	// The prompts, and a copy of the fixer's skill (the fix skill), once at
 	// the start: an edit reaches the fixer at the next start, as magnum's

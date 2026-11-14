@@ -907,7 +907,9 @@ fix = "off"                       # "on": the factory fixes your own PRs (the fi
                                   # of the fix lane (a fix, its off, on, done and decide, a CI fix, a merge of the
                                   # parent, a stop, a hand-off) is answered that the factory does not fix yet, naming
                                   # this key; magnum then flips no PR to it (`magnum fix --handover` is refused, and
-                                  # one asked while the key was "on" waits for it)
+                                  # one asked while the key was "on" waits for it). This build refuses "on": its
+                                  # fixer's turn ends without a settle, which lands with the next build of the fix
+                                  # lane; `magnum config` fails on it, and the daemons take it as "off"
 fix_max_active = 2                # fix loops at once across your PRs, in fix copies and per-PR checkouts alike (at
                                   # least 1); fixes do not count toward max_active
 fix_local_review = true           # a fix cycle runs magnum's local review on the fixer's change before its push (a

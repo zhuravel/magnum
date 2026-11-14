@@ -28170,6 +28170,18 @@ skill versions); people add theirs to the sections before it, at the end of the 
     A plain fix's y still binds nothing (R3 of the same review: whether it binds was T4a's to decide). It is not
     bound: as a plain `magnum fix`, it starts on the PR's head as the start reads it, and the claim fetches that
     head again. Test, failing first: `TestAFixYWhoseRefOrKindDiffersIsRefused`.
+  - The interim rule while only T4a.1 is on master (the reviewer's P2, which replaces the brief's "never a push"):
+    the fixer's pane pushes (`magnum push`) and replies (`magnum fix-reply`) inside its own turn, as the fix prompt
+    and the magnum-fix skill tell it, so what waits after the turn is the daemon's settle (the confirmation of the
+    push, the re-review the push asks for, the needs-you entries), never the push. So this build refuses
+    `[factory] fix = "on"` (`config.Factory.FixOnRefused`): `magnum config` fails on it, naming why, and since
+    `magnum install`, `daemon-restart` and `factory install` run that command with the build that will run, no
+    daemon is installed or restarted on it; a daemon that starts on it anyway (a crash restart by launchd) takes
+    the key as off and says so (the factory daemon in its log at warn, the review daemon on its stderr), and the
+    doctor lists it among the configuration's warnings. Both daemons take it as off, not the factory alone: with the
+    review daemon on "on", `magnum fix --handover` would hand PRs to a factory that fixes none. The tests still
+    drive the lane with `Fix = "on"` set in the config struct, which `config.Defaults` builds unchecked. T4a.2
+    lifts the refusal in its settle's commit. Test, failing first (both halves): `TestThisBuildRefusesFixOnUntilTheSettleLands`.
 
 ## Learned rules
 

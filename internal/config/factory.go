@@ -645,6 +645,24 @@ const FactoryFixerRole = "fx-fixer"
 // "on").
 func (f Factory) Fixes() bool { return f.Fix == FactoryFixOn }
 
+// FixOnRefused is why this build refuses [factory] fix = "on", "" while it
+// is off. This build starts the factory's fixer, whose pane pushes (`magnum
+// push`) and replies (`magnum fix-reply`) inside its own turn, and leaves
+// the ended turn for a settle (the confirmation of its push, the re-review
+// it asks for) that lands with the next build of the fix lane (DECISIONS
+// "The factory's fix lane up to the fixer's turn"): `magnum config` fails
+// on it, so no daemon is installed or restarted on it, and a daemon that
+// starts on it anyway treats the key as off and says so. The build of the
+// settle drops this.
+func (f Factory) FixOnRefused() string {
+	if f.Fix != FactoryFixOn {
+		return ""
+	}
+	return `[factory] fix = "on" is refused by this build: its fixer would push and reply in its turn, and the settle of that turn ` +
+		`(the confirmation of the push and the re-review it asks for) lands with the next build of the fix lane; set it to "off" ` +
+		`until then (the daemons treat it as off)`
+}
+
 // FactoryFixerFor is the factory's fixer (FactoryFixerRole) for the PRs of
 // watch w, as FixRoleFor resolves magnum's fix role: it acts as w's
 // fix_identity when the watch sets one, else as the identity the role
@@ -1975,6 +1993,9 @@ func (c *Config) refusedFilesStay() []string {
 // later_without role no [[role]] has.
 func (c *Config) factoryWarnings() []string {
 	var out []string
+	if why := c.Factory.FixOnRefused(); why != "" {
+		out = append(out, why)
+	}
 	for _, r := range c.Factory.Roles {
 		if r.AgentKind() == KindCodex && c.Factory.CodexFallback[r.Name] == "" {
 			out = append(out, fmt.Sprintf("factory role %s runs on Codex and [factory] codex_fallback names no Claude role for it: after a Codex refusal its task waits for you", r.Name))

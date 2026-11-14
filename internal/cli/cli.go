@@ -256,6 +256,10 @@ func newConfigCmd(c *Context) *cobra.Command {
 				fmt.Fprintln(c.Stderr, err)
 				return 1
 			}
+			if why := c.Config.Factory.FixOnRefused(); why != "" {
+				fmt.Fprintln(c.Stderr, why)
+				return 1
+			}
 			n, _ := engine.CheckPrompts(c.Config)
 			checkout := c.Layout.Home
 			if checkout == "" {

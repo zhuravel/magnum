@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/zhuravel/magnum/internal/app"
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/fsx"
@@ -85,6 +86,9 @@ func runDaemonCmd(c *Context, f daemonFlags, pos []string) int {
 		refuseDaemonStart(c, err)
 		return 1
 	}
+	if why := fixOnOff(c.Config); why != "" { // no PR hands over to a factory that fixes none
+		fmt.Fprintf(c.Stderr, "magnum daemon: warning: %s\n", why)
+	}
 	opts.Engine = daemonEngineOptions(c, opts)
 
 	// engine.Run installs the SIGTERM/SIGINT/SIGUSR1 handlers and returns nil
@@ -102,6 +106,20 @@ func runDaemonCmd(c *Context, f daemonFlags, pos []string) int {
 		renderDaemonDryRun(c.Stdout, rep)
 	}
 	return 0
+}
+
+// fixOnOff switches cfg's [factory] fix off when this build refuses it on
+// (config.Factory.FixOnRefused) and says why ("" when it was not on): the
+// daemon that starts on it anyway, a crash restart by launchd, treats it as
+// off, so the factory starts no fixer and magnum hands no PR over to it.
+// `magnum config`, which an install and a restart run first, fails on it.
+func fixOnOff(cfg *config.Config) string {
+	why := cfg.Factory.FixOnRefused()
+	if why == "" {
+		return ""
+	}
+	cfg.Factory.Fix = config.FactoryFixOff
+	return why + "; this daemon treats it as off"
 }
 
 // refuseDaemonStart reports why the daemon will not start (an invalid

@@ -4555,7 +4555,11 @@ stages = [
   [DECISIONS](docs/DECISIONS.md), "The factory becomes the only fixer"). `fix` is `"off"` (the default) or `"on"`;
   any other word is refused, naming the key. While it is off, every PR request of the fix lane (a fix, its off, on,
   done and decide, a CI fix, a merge of the parent, a stop of a fix loop, a hand-off) is answered that the factory
-  does not fix PRs yet, naming `[factory] fix`, and nothing starts. `fix_max_active` (at least 1, default 2) bounds
+  does not fix PRs yet, naming `[factory] fix`, and nothing starts. This build refuses `"on"`: its fixer pushes and
+  replies inside its turn, and the settle of that turn (the confirmation of the push, the re-review it asks for)
+  lands with the next build of the fix lane, so `magnum config` (which `magnum install`, `daemon-restart` and
+  `factory install` run with the build that will run) fails on it, and a daemon that starts on it anyway takes it as
+  `"off"` and says so in its log. `fix_max_active` (at least 1, default 2) bounds
   the fix loops that run at once across your PRs, in fix copies and per-PR checkouts alike, apart from
   `max_active`; `fix_local_review` (default `true`) has a fix cycle run the local review on the fixer's change
   before its push. A `[[factory.repo]]`'s `fix_copies` (0 to 10, default 0) sets copies of the repository apart for

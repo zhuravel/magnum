@@ -6613,6 +6613,17 @@ func DefaultFactory() Factory
     config.defaults.toml writes out (TestFactoryGoDefaultsEqualTheEmbeddedFile
     holds the two together). The roles are not normalized: Normalize does.
 
+func (f Factory) FixOnRefused() string
+    FixOnRefused is why this build refuses [factory] fix = "on", "" while it
+    is off. This build starts the factory's fixer, whose pane pushes (`magnum
+    push`) and replies (`magnum fix-reply`) inside its own turn, and leaves
+    the ended turn for a settle (the confirmation of its push, the re-review
+    it asks for) that lands with the next build of the fix lane (DECISIONS "The
+    factory's fix lane up to the fixer's turn"): `magnum config` fails on it,
+    so no daemon is installed or restarted on it, and a daemon that starts on
+    it anyway treats the key as off and says so. The build of the settle drops
+    this.
+
 func (f Factory) Fixes() bool
     Fixes reports whether the factory fixes your own PRs ([factory] fix = "on").
 
