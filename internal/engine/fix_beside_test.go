@@ -1,16 +1,21 @@
 package engine
 
 import (
+	"encoding/json"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/github"
+	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
 )
@@ -439,5 +444,74 @@ func TestACallKeyMarksNoThreadThatHoldsYourDecisionWaiting(t *testing.T) {
 	want := map[int64]mark{100: {decision: true}, 200: {waits: true}, 300: {waits: true}}
 	if !maps.Equal(got, want) {
 		t.Errorf("marks (decision, waits) by thread = %v, want %v", got, want)
+	}
+}
+
+// A loop starts beside your call only when its end can ask the call again
+// as it is (besideCarry): the files beside the report the attention names
+// place the call's thread, and make the very call the attention holds. Where
+// they cannot, no loop starts and the attention holds the start, as it did
+// before the rule: with no file there that places the thread (no threads
+// file, so the loop's end could not say whose thread it is), with the files
+// placing it as magnum's (the end would ask "decide magnum's finding"), and
+// with a call in words this build would not write now (the end would ask it
+// in today's).
+func TestALoopStartsBesideNoCallItCannotCarryBack(t *testing.T) {
+	storetest.Parallel(t)
+	for _, tc := range []struct {
+		name string
+		prep func(t *testing.T, dir, msg string) string // changes the folder or the words; gives the attention's words
+	}{
+		{name: "the folder places no thread", prep: func(t *testing.T, dir, msg string) string {
+			t.Helper()
+			removeExternalFile(t, dir)
+			return msg
+		}},
+		{name: "the files place the thread as magnum's", prep: func(t *testing.T, dir, msg string) string {
+			t.Helper()
+			removeExternalFile(t, dir)
+			b, err := json.Marshal([]agents.ReviewThread{{CommentID: decideThread, Location: "lib/sandbox.rb:185"}})
+			if err == nil {
+				err = os.WriteFile(filepath.Join(dir, pipeline.ThreadsFile), b, 0o600)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			return msg
+		}},
+		{name: "the call is in words this build would not write", prep: func(t *testing.T, dir, msg string) string {
+			t.Helper()
+			return strings.Replace(msg, "`magnum fix talkable/talkable#2`", "`magnum fix #2`", 1)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := callAtOlderHead(t, true, 3, nil, nil, nil)
+			pr := h.pr(2)
+			msg := deref(pr.LastError)
+			dir := filepath.Dir(attention.FixReport(msg))
+			if want := tc.prep(t, dir, msg); want != msg {
+				if _, err := h.st.DB().ExecContext(h.ctx, `UPDATE prs SET last_error = ? WHERE id = ?`, want, pr.ID); err != nil {
+					t.Fatal(err)
+				}
+				msg = want
+			}
+			h.tick()
+			if n := len(h.fixRuns(pr.ID)); n != 1 {
+				t.Errorf("fix runs = %d, want the first loop's alone: a loop started beside a call it cannot carry back", n)
+			}
+			h.wantOpen(OpenNeedsYou, "needs your attention (fix)")
+			if got := deref(h.wantState(2, store.PRNeedsAttention).LastError); got != msg {
+				t.Errorf("last_error = %q, want the attention as it was", got)
+			}
+		})
+	}
+}
+
+// removeExternalFile removes the external file the fix job wrote beside
+// dir's report, which places the other reviewers' threads.
+func removeExternalFile(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.Remove(filepath.Join(dir, externalFile)); err != nil {
+		t.Fatal(err)
 	}
 }

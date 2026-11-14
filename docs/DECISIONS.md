@@ -19846,6 +19846,13 @@ skill versions); people add theirs to the sections before it, at the end of the 
     (fails with the guard removed, proved), and the review's scenario is pinned as it runs, the "you decided while a
     re-review with findings was due" row of TestADecisionCallStillOpenAfterTheLoopPutsThePRBackInNeedsYou: cycle 2's
     file marks the thread waiting, the call comes back at the loop's end, and the next loop builds your decision.
+    P3-2: `besideCarry`'s round-trip check (`!slices.Equal(again, calls)`) had no test: with it removed every package
+    passed. TestALoopStartsBesideNoCallItCannotCarryBack has three rows, each ending with no loop and rule 2's "needs
+    your attention (fix)" over the attention as it was: the report's folder places no thread (the external file
+    removed: the files cannot tell whose thread it is, which `len(left) > 0` already refuses), the files place the
+    thread as magnum's (its threads file lists it, so the loop's end would ask "decide magnum's finding"), and the
+    call is in words this build would not write (a `magnum fix` of another reference). Only the last two fail
+    without the round-trip check (proved); the first is the check's other half.
 
 ## The factory (2026-11-03)
 
