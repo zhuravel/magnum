@@ -401,61 +401,126 @@ func TestTheReReviewOfTheFixersPushNamesItsFixRef(t *testing.T) {
 // requests, and the write of the request itself see the phase magnum's
 // holds() reads as fixing (the reviewer's P1 on T4a.2: a path that set
 // pushing or local_review before the request would let the poll start a
-// plain round on the push, with no FixRef and the own-PR interval).
+// plain round on the push, with no FixRef and the own-PR interval). Once
+// the request is written the loop stays in fixing until magnum's daemon
+// answered it (the review of T4a.2, its P3-4: a magnum that answers at the
+// second tick finds the loop still in fixing at the first, and the loop
+// moves to reviewing only after the answer).
 func TestMagnumStartsNoPlainRoundOnTheFixersPushBeforeItsReReview(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		drive func(r *settleRig, w registry.PRWork)
+	}{
+		{"a confirmation over several ticks", func(r *settleRig, _ registry.PRWork) {
+			blip := &github.APIError{Status: 503, Message: "Service Unavailable"}
+			r.setPRHead("", blip) // every one of them holds
+			r.fixTick()
+			r.clock.Add(time.Minute)
+			r.setPRHead(headB, nil)
+			r.fixTick()
+		}},
+		{"magnum answers at the second tick", func(r *settleRig, w registry.PRWork) {
+			r.tick() // the settle, the confirmation and the request, in one tick
+			if got := r.work(w.ID); got.Phase != registry.PRWorkFixing || !got.Leased(r.clock.Now()) {
+				r.t.Fatalf("after its request and before magnum's answer the loop is %s, lease %q until %v; want fixing under a lease "+
+					"that runs", got.Phase, got.LeaseHolder, got.LeaseUntil)
+			}
+			ref := fixwork.FixRef{Work: w.ID, Cycle: 1, Head: headB}
+			r.fixes.mu.Lock()
+			if rr := r.fixes.rereviews[ref]; rr != nil {
+				rr.state = store.RequestDone
+			}
+			r.fixes.mu.Unlock()
+			r.clock.Add(time.Minute)
+			r.tick()
+			if got := r.work(w.ID); got.Phase != registry.PRWorkReviewing {
+				r.t.Fatalf("after magnum's answer the loop is %s, want reviewing", got.Phase)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newSettleRig(t)
+			w, _ := r.pushedTurn()
+			type seen struct {
+				step  string
+				holds bool
+			}
+			var mu sync.Mutex
+			var steps []seen
+			enqueued := false
+			look := func(step string) {
+				cur, err := r.reg.PRWorkByID(context.Background(), w.ID)
+				holds := err == nil && cur.Phase == registry.PRWorkFixing && cur.Leased(r.clock.Now())
+				mu.Lock()
+				defer mu.Unlock()
+				if !enqueued {
+					steps = append(steps, seen{step, holds})
+				}
+			}
+			r.gh.mu.Lock()
+			r.gh.onView = func() { look("GitHub's head") }
+			r.gh.mu.Unlock()
+			r.fixes.mu.Lock()
+			r.fixes.onReReview = func() { look("magnum's requests") }
+			r.fixes.mu.Unlock()
+			r.reqs.mu.Lock()
+			r.reqs.onEnqueue = func(kind string) {
+				look("the request " + kind)
+				if kind == engine.ReqReview {
+					mu.Lock()
+					enqueued = true
+					mu.Unlock()
+				}
+			}
+			r.reqs.mu.Unlock()
+			tc.drive(r, w)
+			mu.Lock()
+			defer mu.Unlock()
+			if !enqueued {
+				t.Fatalf("no re-review requested; steps %+v", steps)
+			}
+			if !slices.ContainsFunc(steps, func(s seen) bool { return s.step == "the request "+engine.ReqReview }) ||
+				!slices.ContainsFunc(steps, func(s seen) bool { return s.step == "GitHub's head" }) {
+				t.Fatalf("steps %+v, want the confirmation's reads and the request among them", steps)
+			}
+			for _, s := range steps {
+				if !s.holds {
+					t.Fatalf("at %q magnum's holds() read no fixing under a lease (steps %+v): a plain round could start on the push", s.step, steps)
+				}
+			}
+		})
+	}
+}
+
+// A push GitHub shows late is looked at again (the review of T4a.2, its
+// P3-4): GitHub moves a PR's head a moment after the push to its branch, so
+// a confirmation that finds the head the turn began at looks again on the
+// next ticks (fixPushLooks); here GitHub shows the old head twice and the
+// push the third time, and the push settles with no fix.failed.
+func TestAPushGitHubShowsLateIsLookedAtAgain(t *testing.T) {
 	r := newSettleRig(t)
 	w, _ := r.pushedTurn()
-	type seen struct {
-		step  string
-		holds bool
-	}
-	var mu sync.Mutex
-	var steps []seen
-	enqueued := false
-	look := func(step string) {
-		cur, err := r.reg.PRWorkByID(context.Background(), w.ID)
-		holds := err == nil && cur.Phase == registry.PRWorkFixing && cur.Leased(r.clock.Now())
-		mu.Lock()
-		defer mu.Unlock()
-		if !enqueued {
-			steps = append(steps, seen{step, holds})
-		}
-	}
-	r.gh.mu.Lock()
-	r.gh.onView = func() { look("GitHub's head") }
-	r.gh.mu.Unlock()
-	r.fixes.mu.Lock()
-	r.fixes.onReReview = func() { look("magnum's requests") }
-	r.fixes.mu.Unlock()
-	r.reqs.mu.Lock()
-	r.reqs.onEnqueue = func(kind string) {
-		look("the request " + kind)
-		if kind == engine.ReqReview {
-			mu.Lock()
-			enqueued = true
-			mu.Unlock()
-		}
-	}
-	r.reqs.mu.Unlock()
-	blip := &github.APIError{Status: 503, Message: "Service Unavailable"}
-	r.setPRHead("", blip) // a confirmation over several ticks: every one of them holds
-	r.fixTick()
+	r.setPRHead(headA, nil)
+	r.tick() // the turn's end and the confirmation's first look: the old head
 	r.clock.Add(time.Minute)
+	r.tick() // its second look: the old head again
+	if evs := r.events(0, "fix.failed"); len(evs) != 0 {
+		t.Fatalf("the push failed after GitHub showed the old head twice: %+v", evs)
+	}
 	r.setPRHead(headB, nil)
-	r.fixTick()
-	mu.Lock()
-	defer mu.Unlock()
-	if !enqueued {
-		t.Fatalf("no re-review requested; steps %+v", steps)
+	r.clock.Add(time.Minute)
+	r.tick() // its third look: the push
+	if evs := r.eventsWith("fix.pushed", "the head is bbbbbbb"); len(evs) != 1 {
+		t.Fatalf("fix.pushed %+v, want the push settled", r.events(0, "fix.pushed"))
 	}
-	if !slices.ContainsFunc(steps, func(s seen) bool { return s.step == "the request "+engine.ReqReview }) ||
-		!slices.ContainsFunc(steps, func(s seen) bool { return s.step == "GitHub's head" }) {
-		t.Fatalf("steps %+v, want the confirmation's reads and the request among them", steps)
+	if evs := r.events(0, "fix.failed"); len(evs) != 0 {
+		t.Fatalf("fix.failed %+v", evs)
 	}
-	for _, s := range steps {
-		if !s.holds {
-			t.Fatalf("at %q magnum's holds() read no fixing under a lease (steps %+v): a plain round could start on the push", s.step, steps)
-		}
+	if got := r.work(w.ID).Phase; got != registry.PRWorkFixing {
+		t.Fatalf("the settled push's loop is %s, want fixing until magnum answers its re-review", got)
+	}
+	if n := len(r.reqs.ofKind(engine.ReqReview)); n != 1 {
+		t.Fatalf("%d re-reviews asked, want the push's", n)
 	}
 }
 

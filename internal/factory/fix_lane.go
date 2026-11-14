@@ -369,10 +369,13 @@ func (e *Engine) switchFix(ctx context.Context, p FixSwitchPayload, off bool) (s
 }
 
 // stopFix stops the fix loop on pr: its fixer parked, its checkout let go,
-// its lease released and its work back to idle, with fix.stopped. A held
-// fixer's turn that waits for its settle is dropped with it: the answer
-// says so, and the turn's record stays in the PR work's folder until the
-// next loop's start retires it (beginLoop).
+// its lease released and its work back to idle, with fix.stopped. A loop
+// whose forced re-review may be in magnum's requests table (reReviewAsked:
+// in reviewing, or in fixing from its settle's decision on, the wait for
+// magnum's answer included) asks magnum to take it back. A held fixer's
+// turn that waits for its settle is dropped with it: the answer says so,
+// and the turn's record stays in the PR work's folder until the next loop's
+// start retires it (beginLoop).
 func (e *Engine) stopFix(ctx context.Context, pr PRRef) (string, error) {
 	w, err := e.reg.PRWorkOf(ctx, pr.Repo, pr.Number)
 	if errors.Is(err, registry.ErrNotFound) {
@@ -392,8 +395,9 @@ func (e *Engine) stopFix(ctx context.Context, pr PRRef) (string, error) {
 		return "", err
 	}
 	l := e.loopOf(w)
-	if w.Phase == registry.PRWorkReviewing { // its forced re-review goes too, in line or in its round (the reviewer's P3-3)
-		e.abortReReview(ctx, w, l)
+	asked := reReviewAsked(w, l)
+	if asked { // its forced re-review goes too, in line or in its round, from the answer wait on (the reviewer's P3-3, the review's P3-3)
+		e.abortReReview(ctx, w, l, "you stopped the loop")
 	}
 	l.Ended = "stopped"
 	if err := e.writeLoop(w, l); err != nil {
@@ -407,7 +411,7 @@ func (e *Engine) stopFix(ctx context.Context, pr PRRef) (string, error) {
 	released := e.releaseFix(ctx, w, "", "its fix loop was stopped")
 	what := fmt.Sprintf("%s: you stopped its fix loop (%s, cycle %d)", workKey(w), w.Phase, w.Cycle)
 	answer := fmt.Sprintf("stopped the fix loop on %s", prLabel(pr))
-	if w.Phase == registry.PRWorkReviewing {
+	if asked {
 		what += "; magnum is asked to take back its re-review"
 		answer += "; magnum is asked to take back its re-review"
 	}

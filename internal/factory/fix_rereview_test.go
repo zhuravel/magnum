@@ -283,21 +283,37 @@ func TestTheLoopsEndAsksNoReplyForAFixedFindingTheReReviewShowsAnswered(t *testi
 
 // A re-review magnum never ends needs you after [pipeline]
 // magnum_late_after of its request, with the factory's alert and the PR's
-// attention raised; 0 waits for good.
+// attention raised, and the re-review is taken back (an abort with the
+// loop's FixRef: the review of T4a.2, its P3-3), so a forced round that
+// runs after all is no loop's to read; 0 waits for good.
 func TestAReReviewThatNeverComesNeedsYouAfterMagnumLateAfter(t *testing.T) {
 	r := newSettleRig(t)
 	r.cfg.Pipeline.MagnumLateAfter = config.Duration{Duration: 2 * time.Hour}
 	w, _ := r.pushedTurn()
-	r.inReview(w)
+	ref := r.inReview(w)
 	r.clock.Add(90 * time.Minute)
 	r.fixTick()
 	if got := r.work(w.ID).Phase; got != registry.PRWorkReviewing {
 		t.Fatalf("within magnum_late_after the loop is %s, want reviewing", got)
 	}
+	if aborts := r.reqs.ofKind(engine.ReqAbort); len(aborts) != 0 {
+		t.Fatalf("abort requests %+v within magnum_late_after", aborts)
+	}
 	r.clock.Add(45 * time.Minute)
 	r.fixTick()
 	if got := r.work(w.ID).Phase; got != registry.PRWorkHeld {
 		t.Fatalf("past magnum_late_after the loop is %s, want held for you", got)
+	}
+	aborts := r.reqs.ofKind(engine.ReqAbort)
+	if len(aborts) != 1 {
+		t.Fatalf("abort requests %+v, want the late re-review taken back once", r.reqs.reqs)
+	}
+	var p engine.TargetPayload
+	if err := json.Unmarshal([]byte(aborts[0].payload), &p); err != nil {
+		t.Fatal(err)
+	}
+	if p.Repo != "example/shop" || p.Number != 7 || p.FixRef == nil || *p.FixRef != ref {
+		t.Fatalf("the abort %+v, want example/shop#7 with FixRef %+v", p, ref)
 	}
 	if evs := r.eventsWith("fix.failed", "did not come within 2 hours"); len(evs) != 1 {
 		t.Fatalf("fix.failed %+v", r.events(0, "fix.failed"))
@@ -537,37 +553,59 @@ func TestAFactoryLoopKeepsItsWaitsAndCarriedCallsAcrossCyclesAndARestart(t *test
 	}
 }
 
-// Stopping a loop that waits for magnum's re-review takes the re-review
-// back (the reviewer's P3-3 on T4a.2): an abort request with the loop's
-// FixRef, which stops only a round of that fix or takes back its re-review
-// still in line; the round's stopped end that follows is no end of the
-// loop's.
+// Stopping a loop whose re-review magnum's requests table holds takes the
+// re-review back (the reviewer's P3-3 on T4a.2, and the review of T4a.2,
+// its P3-3): an abort request with the loop's FixRef, which stops only a
+// round of that fix or takes back its re-review still in line, both while
+// the loop waits in reviewing and while it is still in fixing, in the wait
+// for magnum's daemon to answer its request; the round's stopped end that
+// follows is no end of the loop's.
 func TestStoppingALoopInReviewTakesBackItsReReview(t *testing.T) {
-	r := newSettleRig(t)
-	w, _ := r.pushedTurn()
-	ref := r.inReview(w)
-	if q := r.ask(ReqFixStop, FixStopPayload{PRRef: shopPR}); q.State != registry.RequestDone ||
-		!strings.Contains(q.Result, "take back its re-review") {
-		t.Fatalf("fix stop: %s %q", q.State, q.Result)
-	}
-	aborts := r.reqs.ofKind(engine.ReqAbort)
-	if len(aborts) != 1 {
-		t.Fatalf("abort requests %+v, want one", r.reqs.reqs)
-	}
-	var p engine.TargetPayload
-	if err := json.Unmarshal([]byte(aborts[0].payload), &p); err != nil {
-		t.Fatal(err)
-	}
-	if p.Repo != "example/shop" || p.Number != 7 || p.FixRef == nil || *p.FixRef != ref {
-		t.Fatalf("the abort %+v, want example/shop#7 with FixRef %+v", p, ref)
-	}
-	r.fixes.endReReview(ref, "stopped", "the factory's abort")
-	r.fixTick()
-	if got := r.work(w.ID).Phase; got != registry.PRWorkIdle {
-		t.Fatalf("the stopped loop is %s, want idle", got)
-	}
-	if evs := r.events(0, "fix.ended"); len(evs) != 0 {
-		t.Fatalf("the stopped round's end ended the loop again: %+v", evs)
+	for _, tc := range []struct {
+		name  string
+		phase string
+		to    func(r *settleRig, w registry.PRWork) fixwork.FixRef
+	}{
+		{"in reviewing", registry.PRWorkReviewing, func(r *settleRig, w registry.PRWork) fixwork.FixRef { return r.inReview(w) }},
+		{"in the wait for magnum's answer", registry.PRWorkFixing, func(r *settleRig, w registry.PRWork) fixwork.FixRef {
+			r.fixTick() // the request written, magnum's daemon yet to answer it
+			if l := r.loop(w.ID); l.ReReview == nil || l.ReReview.Request == 0 {
+				r.t.Fatalf("the loop's re-review %+v, want its request written", l.ReReview)
+			}
+			return fixwork.FixRef{Work: w.ID, Cycle: 1, Head: headB}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newSettleRig(t)
+			w, _ := r.pushedTurn()
+			ref := tc.to(r, w)
+			if got := r.work(w.ID).Phase; got != tc.phase {
+				t.Fatalf("the loop is %s, want %s", got, tc.phase)
+			}
+			if q := r.ask(ReqFixStop, FixStopPayload{PRRef: shopPR}); q.State != registry.RequestDone ||
+				!strings.Contains(q.Result, "take back its re-review") {
+				t.Fatalf("fix stop: %s %q", q.State, q.Result)
+			}
+			aborts := r.reqs.ofKind(engine.ReqAbort)
+			if len(aborts) != 1 {
+				t.Fatalf("abort requests %+v, want one", r.reqs.reqs)
+			}
+			var p engine.TargetPayload
+			if err := json.Unmarshal([]byte(aborts[0].payload), &p); err != nil {
+				t.Fatal(err)
+			}
+			if p.Repo != "example/shop" || p.Number != 7 || p.FixRef == nil || *p.FixRef != ref {
+				t.Fatalf("the abort %+v, want example/shop#7 with FixRef %+v", p, ref)
+			}
+			r.fixes.endReReview(ref, "stopped", "the factory's abort")
+			r.fixTick()
+			if got := r.work(w.ID).Phase; got != registry.PRWorkIdle {
+				t.Fatalf("the stopped loop is %s, want idle", got)
+			}
+			if evs := r.events(0, "fix.ended"); len(evs) != 0 {
+				t.Fatalf("the stopped round's end ended the loop again: %+v", evs)
+			}
+		})
 	}
 }
 

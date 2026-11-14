@@ -206,6 +206,7 @@ func (e *Engine) tendReviewing(ctx context.Context, w registry.PRWork) {
 		return
 	}
 	if late := e.cfg.Pipeline.MagnumLateAfter.Duration; late > 0 && e.now().Sub(rr.Asked) >= late {
+		e.abortReReview(ctx, w, l, fmt.Sprintf("it did not come within %s of its request", textx.DurationWords(late)))
 		e.endFixLoop(ctx, w, loopEnding{kind: "fix.failed", cause: causeFailed, msg: withCalls(fmt.Sprintf("fix loop ended: magnum's re-review of %s "+
 			"did not come within %s of its request ([pipeline] magnum_late_after)", textx.ShortSHA(rr.Ref.Head), textx.DurationWords(late)),
 			l, e.prURLOf(ctx, w), workKey(w))})
@@ -373,22 +374,34 @@ func (e *Engine) nextCycle(ctx context.Context, w registry.PRWork, l fixLoop, he
 	e.Kick()
 }
 
+// reReviewAsked reports whether PR work w's loop l may have its forced
+// re-review in magnum's requests table: in reviewing, or still in fixing
+// once its settle decided on the re-review of a push (its request written,
+// being written, or its id cut by a restart: the answer wait included).
+func reReviewAsked(w registry.PRWork, l fixLoop) bool {
+	return l.ReReview != nil && (w.Phase == registry.PRWorkReviewing || w.Phase == registry.PRWorkFixing)
+}
+
 // abortReReview asks magnum to take back the forced re-review of PR work
 // w's loop l (an abort with its FixRef, which stops only a round of that
 // fix, or takes back its re-review still in line: the reviewer's P3-3 on
-// T4a.2), when you stop a loop that waits for it. The round's "stopped"
-// end that follows is no end of the loop's: the stop ended it. A request
-// that cannot be written is logged.
-func (e *Engine) abortReReview(ctx context.Context, w registry.PRWork, l fixLoop) {
-	if l.ReReview == nil || l.ReReview.Request == 0 {
+// T4a.2, and the review of T4a.2, its P3-3), when the loop ends while it
+// may be in magnum's table (reReviewAsked), for why: you stopped the loop,
+// in reviewing or in the wait for magnum's answer, or the re-review did not
+// come within magnum_late_after. The round's end that may follow is no end
+// of the loop's: the loop ended. An abort of a re-review magnum's table
+// never took is refused by magnum, harmlessly; a request that cannot be
+// written is logged.
+func (e *Engine) abortReReview(ctx context.Context, w registry.PRWork, l fixLoop, why string) {
+	if l.ReReview == nil {
 		return
 	}
 	ref := l.ReReview.Ref
 	if _, err := e.askMagnum(ctx, engine.ReqAbort, engine.TargetPayload{PRTarget: engine.PRTarget{Repo: w.Repo, Number: w.Number},
 		FixRef: &ref}); err != nil {
-		e.log.Warn("fix lane: take back the re-review of a stopped loop", "work", w.ID, "err", err)
+		e.log.Warn("fix lane: take back the re-review of a loop that ended", "work", w.ID, "err", err)
 		return
 	}
-	e.event(ctx, w.TaskID, "fix.rereview", registry.PhaseInfo, fmt.Sprintf("%s: asked magnum to take back its re-review of %s: you stopped the loop",
-		workKey(w), textx.ShortSHA(ref.Head)))
+	e.event(ctx, w.TaskID, "fix.rereview", registry.PhaseInfo, fmt.Sprintf("%s: asked magnum to take back its re-review of %s: %s",
+		workKey(w), textx.ShortSHA(ref.Head), why))
 }
