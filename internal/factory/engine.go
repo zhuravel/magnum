@@ -338,6 +338,12 @@ type Deps struct {
 	// out within 15 minutes); nil refreshes none.
 	Fixes           MagnumFixes
 	RefreshIdentity func(ctx context.Context, name string) error
+	// MagnumRequests writes the fix lane's requests to magnum's daemon
+	// (MagnumWriter: the re-review of a fixer's push, the abort of that
+	// re-review, the PR's attention), the factory's one write into
+	// magnum's registry; nil writes none, and a loop that needs one ends
+	// saying so.
+	MagnumRequests MagnumRequests
 	// Build is the build the daemon runs (engine.Build.Label), which
 	// work.json names for the CLI's status; Boot reads the Mac's boot at the
 	// start (engine.ReadBoot), which ends a drain for a reboot begun on

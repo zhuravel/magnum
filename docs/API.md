@@ -15293,6 +15293,12 @@ type Deps struct {
 	// out within 15 minutes); nil refreshes none.
 	Fixes           MagnumFixes
 	RefreshIdentity func(ctx context.Context, name string) error
+	// MagnumRequests writes the fix lane's requests to magnum's daemon
+	// (MagnumWriter: the re-review of a fixer's push, the abort of that
+	// re-review, the PR's attention), the factory's one write into
+	// magnum's registry; nil writes none, and a loop that needs one ends
+	// saying so.
+	MagnumRequests MagnumRequests
 	// Build is the build the daemon runs (engine.Build.Label), which
 	// work.json names for the CLI's status; Boot reads the Mac's boot at the
 	// start (engine.ReadBoot), which ends a drain for a reboot begun on
@@ -15775,6 +15781,14 @@ type MagnumFixes interface {
     FactoryOwned, the PRs whose row names the factory, with their flips,
     FixImport, the records of magnum's fix loop the import takes once per flip,
     and FixPR, the PR as the fixer's start reads it.
+
+type MagnumRequests interface {
+	EnqueueRequest(ctx context.Context, kind string, payload any) (int64, error)
+	KickDaemon() (int, error)
+}
+    MagnumRequests is the factory's one write into magnum's registry, as the
+    fix lane asks it (Deps.MagnumRequests): a request of kind with payload,
+    and a wake of magnum's daemon (MagnumWriter's).
 
 type MagnumWriter struct {
 	// Has unexported fields.

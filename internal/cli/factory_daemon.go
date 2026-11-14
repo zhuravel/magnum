@@ -402,6 +402,10 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 		deps.Fixes = fixes
 	}
 	deps.RefreshIdentity = ids.refresh
+	// Its requests to magnum's daemon (the re-review of the fixer's push,
+	// its abort, the PR's attention): the factory's one write into magnum's
+	// registry, which never migrates or creates it.
+	deps.MagnumRequests = factory.NewMagnumWriter(l)
 	// Its rounds open their panes in magnum's review session: a round waits
 	// while that does not answer, and the factory opens a named one.
 	deps.ReviewHerdrUp, deps.ReviewReveal = factoryReviewSession(reviewCfg, run,

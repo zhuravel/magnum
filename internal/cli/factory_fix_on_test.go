@@ -49,6 +49,19 @@ func TestTheFactoryDaemonWiresTheFixLane(t *testing.T) {
 	if d.deps.RefreshIdentity == nil {
 		t.Fatal("the factory daemon's engine refreshes no fixer's identity (Deps.RefreshIdentity)")
 	}
+	// T4a.2: the fix lane's requests to magnum (the re-review of the fixer's
+	// push, its abort, the PR's attention) go through magnum's writer, which
+	// refuses a registry that is not there rather than make one.
+	if d.deps.MagnumRequests == nil {
+		t.Fatal("the factory daemon's engine writes magnum no request (Deps.MagnumRequests)")
+	}
+	if _, err := d.deps.MagnumRequests.EnqueueRequest(context.Background(), "review", nil); err == nil ||
+		!strings.Contains(err.Error(), "does not exist") {
+		t.Fatalf("a request to a magnum that never ran here = %v, want it refused", err)
+	}
+	if _, err := os.Stat(c.Layout.DB()); err == nil {
+		t.Fatal("the writer made magnum's registry")
+	}
 
 	var mu sync.Mutex
 	tokens := []struct {

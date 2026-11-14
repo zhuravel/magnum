@@ -23,6 +23,17 @@ import (
 	"github.com/zhuravel/magnum/internal/store"
 )
 
+// MagnumRequests is the factory's one write into magnum's registry, as the
+// fix lane asks it (Deps.MagnumRequests): a request of kind with payload,
+// and a wake of magnum's daemon (MagnumWriter's).
+type MagnumRequests interface {
+	EnqueueRequest(ctx context.Context, kind string, payload any) (int64, error)
+	KickDaemon() (int, error)
+}
+
+// The daemon wires MagnumWriter as the fix lane's writer.
+var _ MagnumRequests = (*MagnumWriter)(nil)
+
 // MagnumWriter writes the factory's requests into magnum's registry and
 // wakes magnum's daemon. It is safe for concurrent use: each write opens
 // the registry and closes it again.
