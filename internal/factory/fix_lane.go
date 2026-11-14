@@ -371,7 +371,8 @@ func (e *Engine) switchFix(ctx context.Context, p FixSwitchPayload, off bool) (s
 // stopFix stops the fix loop on pr: its fixer parked, its checkout let go,
 // its lease released and its work back to idle, with fix.stopped. A held
 // fixer's turn that waits for its settle is dropped with it: the answer
-// says so, and the turn's record stays in the PR work's folder.
+// says so, and the turn's record stays in the PR work's folder until the
+// next loop's start retires it (beginLoop).
 func (e *Engine) stopFix(ctx context.Context, pr PRRef) (string, error) {
 	w, err := e.reg.PRWorkOf(ctx, pr.Repo, pr.Number)
 	if errors.Is(err, registry.ErrNotFound) {
@@ -413,7 +414,7 @@ func (e *Engine) stopFix(ctx context.Context, pr PRRef) (string, error) {
 	if settling {
 		what += "; the fixer's ended turn that waited for its settle is dropped"
 		answer += ": the fixer's ended turn that waited for its settle is dropped (its record stays in " +
-			e.d.Layout.FactoryPRWork(w.Repo, w.Number) + ")"
+			e.d.Layout.FactoryPRWork(w.Repo, w.Number) + " until a new loop starts on the PR)"
 	}
 	if !released {
 		answer += "; its checkout goes once nothing holds it"

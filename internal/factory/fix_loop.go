@@ -154,13 +154,25 @@ func (e *Engine) loopOf(w registry.PRWork) fixLoop {
 
 // beginLoop writes the record of a loop that starts on PR work w (its
 // cycle 1), keeping of an earlier loop only its count of the fixer's turns
-// on the PR, for the cap's words.
-func (e *Engine) beginLoop(w registry.PRWork, by string) {
+// on the PR, for the cap's words, after it retired the earlier loop's turn
+// record (the reviewer's P1-1 on T4a.2): turn.json is the turn of the loop
+// at work, matched by its cycle and run, and a new loop starts at cycle 1,
+// so the last loop's turn at its cycle 1 (it ended clean, needing you, or
+// failed, or you stopped it while its fixer ran) would be read as the new
+// loop's own, which would end on it or watch its parked run. An error
+// (the turn record that cannot be removed, the loop's record that cannot
+// be written) refuses the start, which is tried again: a loop that ran on
+// the last loop's records would end on its turn or carry its calls.
+func (e *Engine) beginLoop(w registry.PRWork, by string) error {
+	if err := os.Remove(e.turnPath(w)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("the last loop's turn record cannot be retired (%w)", err)
+	}
 	prev, _, _ := e.readLoop(w)
 	l := fixLoop{Work: w.ID, StartedAt: e.now().UTC(), By: by, Runs: prev.Runs}
 	if err := e.writeLoop(w, l); err != nil {
-		e.log.Warn("fix lane: record a loop's start", "work", w.ID, "err", err)
+		return fmt.Errorf("the loop's record cannot be written (%w)", err)
 	}
+	return nil
 }
 
 // loopEnding is how a loop ends: its event's kind (fix.done, fix.needs_you,

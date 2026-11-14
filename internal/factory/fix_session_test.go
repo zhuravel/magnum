@@ -388,3 +388,125 @@ func writeFixReport(t *testing.T, path, run string) {
 		t.Fatal(err)
 	}
 }
+
+// A second loop on a PR starts its own fixer, whatever turn the first one
+// left in the PR work's folder at its cycle 1 (the reviewer's P1-1 on
+// T4a.2): turn.json is keyed by cycle and run alone, and a new loop starts
+// at cycle 1, so the record of a first loop that ended clean, ended
+// needing you (marked done), failed, or was stopped while its fixer ran
+// must not be taken as the new loop's turn. Each row ends a first loop at
+// its cycle 1, asks a fix again, and wants a second fixer's start with the
+// new loop at work on it, no fix.failed or fix.needs_you from the old turn
+// and no attention request beyond the first loop's.
+func TestASecondLoopOnAPRStartsItsOwnFixer(t *testing.T) {
+	headC := strings.Repeat("c", 40)
+	for _, tc := range []struct {
+		name  string
+		first func(r *settleRig) registry.PRWork
+	}{
+		{"a clean end", func(r *settleRig) registry.PRWork {
+			w, _ := r.pushedTurn()
+			ref := r.inReview(w)
+			r.magnumReviews(headB, [4]int{})
+			r.fixes.endReReview(ref, "posted", "")
+			r.fixTick()
+			if got := r.work(w.ID).Phase; got != registry.PRWorkIdle {
+				t.Fatalf("the first loop is %s, want idle after its clean end", got)
+			}
+			r.magnumReviews(headC, [4]int{0, 1, 0, 0}) // a later review with a finding: something to fix again
+			return w
+		}},
+		{"a needs-you end marked done", func(r *settleRig) registry.PRWork {
+			w, run := r.fixerAtWork(r.fixes, shopPR)
+			r.report(run, nil, "2101 P1 app/models/offer.rb:42: not fixed. The author's call: a schema change")
+			r.rt.endFixer(run, store.RunEnded, "", false)
+			r.fixTick()
+			raised := r.reqs.attentions(t)
+			if len(raised) != 1 || raised[0].Cause != causeNeedsYou {
+				t.Fatalf("the first loop's attention requests %+v, want one needs_you", raised)
+			}
+			if q := r.ask(ReqFixDone, FixDonePayload{PRRef: shopPR, Seen: attentionWords(raised[0].Why)}); q.State != registry.RequestDone {
+				t.Fatalf("fix --done: %s %q", q.State, q.Result)
+			}
+			return w
+		}},
+		{"a failed run", func(r *settleRig) registry.PRWork {
+			w, run := r.fixerAtWork(r.fixes, shopPR)
+			r.rt.endFixer(run, store.RunFailed, "the prompt was rejected", false)
+			r.fixTick()
+			if got := r.work(w.ID).Phase; got != registry.PRWorkHeld {
+				t.Fatalf("the first loop is %s, want held after its failed run", got)
+			}
+			return w
+		}},
+		{"a stop while the fixer ran", func(r *settleRig) registry.PRWork {
+			w, _ := r.fixerAtWork(r.fixes, shopPR)
+			if q := r.ask(ReqFixStop, FixStopPayload{PRRef: shopPR}); q.State != registry.RequestDone {
+				t.Fatalf("stop: %s %q", q.State, q.Result)
+			}
+			return w
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newSettleRig(t)
+			w := tc.first(r)
+			first := r.rt.fixerStarts()
+			failed, needs, attentions := len(r.events(0, "fix.failed")), len(r.events(0, "fix.needs_you")), len(r.reqs.attentions(t))
+			if q := r.ask(ReqFix, FixPayload{PRRef: shopPR}); q.State != registry.RequestDone {
+				t.Fatalf("the second fix: %s %q", q.State, q.Result)
+			}
+			r.fixTick()
+			r.fixTick()
+			starts := r.rt.fixerStarts()
+			if len(first) != 1 || len(starts) != 2 {
+				t.Fatalf("%d fixer starts after the first loop, %d after the second fix: want the second loop's own fixer (the work is %s; "+
+					"fix.failed %+v)", len(first), len(starts), r.work(w.ID).Phase, r.events(0, "fix.failed"))
+			}
+			if got := r.work(w.ID); got.Phase != registry.PRWorkFixing || got.Cycle != 1 || got.LeaseHolder != r.e.fixHolder {
+				t.Fatalf("the second loop: phase %s, cycle %d, lease %q; want fixing at cycle 1 under this daemon's lease", got.Phase, got.Cycle,
+					got.LeaseHolder)
+			}
+			if turn, ok, err := r.e.readTurn(r.work(w.ID)); err != nil || !ok || turn.Run != "r-fix-2" || turn.Cycle != 1 || turn.State != turnRunning {
+				t.Fatalf("the turn record %+v (%v, %v), want the second fixer's run at cycle 1", turn, ok, err)
+			}
+			if n := len(r.events(0, "fix.failed")); n != failed {
+				t.Fatalf("fix.failed %+v: the old turn ended the new loop", r.events(0, "fix.failed"))
+			}
+			if n := len(r.events(0, "fix.needs_you")); n != needs {
+				t.Fatalf("fix.needs_you %+v: the old turn ended the new loop", r.events(0, "fix.needs_you"))
+			}
+			if a := r.reqs.attentions(t); len(a) != attentions {
+				t.Fatalf("attention requests %+v, want only the first loop's %d", a, attentions)
+			}
+		})
+	}
+}
+
+// A new loop whose last loop's turn record cannot be retired starts no
+// fixer (beginLoop, the reviewer's P1-1 on T4a.2): the start is refused and
+// tried again, back in line with its lease released, saying why once, and
+// it starts once the record can go.
+func TestALoopWhoseLastTurnCannotBeRetiredStartsNoFixer(t *testing.T) {
+	h, fixes := fixHarness(t)
+	fixes.handOver(shopPR)
+	w := h.queueFix(shopPR, headA)
+	if err := os.MkdirAll(filepath.Join(h.e.turnPath(w), "kept"), 0o700); err != nil { // a turn.json os.Remove cannot remove
+		t.Fatal(err)
+	}
+	h.fixTick()
+	h.fixTick()
+	if got := h.work(w.ID); got.Phase != registry.PRWorkQueued || got.LeaseHolder != "" || len(h.rt.fixerStarts()) != 0 {
+		t.Fatalf("phase %s, lease %q, %d fixers; want the start back in line, no lease, no fixer", got.Phase, got.LeaseHolder,
+			len(h.rt.fixerStarts()))
+	}
+	if evs := h.eventsWith("fix.refused", "the last loop's turn record cannot be retired"); len(evs) != 1 {
+		t.Fatalf("fix.refused %+v, want one naming the turn record", h.events(0, "fix.refused"))
+	}
+	if err := os.RemoveAll(h.e.turnPath(w)); err != nil {
+		t.Fatal(err)
+	}
+	h.fixTick()
+	if n := len(h.rt.fixerStarts()); n != 1 {
+		t.Fatalf("%d fixers once the record could go, want 1", n)
+	}
+}

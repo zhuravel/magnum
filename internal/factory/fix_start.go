@@ -130,11 +130,15 @@ func (e *Engine) startFix(ctx context.Context, w registry.PRWork) bool {
 		e.refuseStart(ctx, w, "its start could not be recorded ("+err.Error()+")", true)
 		return false
 	}
+	if w.Cycle <= 1 { // a loop's first cycle; a next one keeps the loop's record (fix_rereview.go)
+		if err := e.beginLoop(w, "magnum fix"); err != nil {
+			e.log.Warn("fix lane: record a loop's start", "work", w.ID, "err", err)
+			e.refuseStart(ctx, w, "its start could not be recorded: "+err.Error(), true)
+			return false
+		}
+	}
 	e.fixRuns[w.ID] = run
 	delete(e.fixNotes, w.ID)
-	if w.Cycle <= 1 { // a loop's first cycle; a next one keeps the loop's record (fix_rereview.go)
-		e.beginLoop(w, "magnum fix")
-	}
 	e.event(ctx, w.TaskID, "fix.claim", registry.PhaseInfo, fmt.Sprintf("%s: the factory fixes magnum's review at %s (cycle %d of %d), as %s: "+
 		"it claims a checkout", workKey(w), textx.ShortSHA(fp.Head), w.Cycle, w.Cap, run.role.Identity))
 	w, err := e.reg.PRWorkByID(ctx, w.ID)

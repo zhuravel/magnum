@@ -28594,6 +28594,24 @@ skill versions); people add theirs to the sections before it, at the end of the 
     failing first (the resolved and the acknowledged rows):
     `TestTheLoopsEndAsksNoReplyForAFixedFindingTheReReviewShowsAnswered`; and a turn that pushed nothing ends with
     the calls the loop carries (a row of `TestTheFactorysFixerCarriesTheCallsBackAtEveryEnd`).
+  - A new loop's start retires the last loop's turn record (the review of T4a.2, its P1-1). `turn.json` is the turn
+    of the loop at work, matched by its cycle and run alone, and a new loop starts at cycle 1, so a first loop that
+    ended at its cycle 1 (clean, needing you and marked done, failed, or stopped while its fixer ran) left a turn the
+    new loop took as its own: it ended on that turn's settle (`fix.failed`, or `fix.needs_you` with no calls) or
+    watched its parked run, holding magnum's rounds, and no fixer started. `beginLoop` now removes `turn.json` before
+    it writes the new `loop.json`, and a removal or a write that fails refuses the start, which goes back in line
+    (`fix.refused`, once) and is tried again: a loop that ran on the last loop's records would end on its turn or
+    carry its calls. Chosen over keying the turn to its loop: `beginLoop` is the one place a loop begins, and it runs
+    only at a cycle-1 start that passed its checks, under the lease and before the claim, where a key would have
+    every reader (`tendFix`, `tendHeld`, `settleDue`) read `loop.json` beside the turn and rule on a loop record that
+    is missing or does not read. T4a.1's held turn in settle_pending (no key, no `loop.json`) is untouched: a held
+    loop whose turn waits for its settle takes no new fix (`settleDue`), so no `beginLoop` runs over it
+    (`TestAFixersTurnSettlesOnceAcrossARestart` stays green). The stop that drops such a turn says its record stays
+    in the PR work's folder until a new loop starts. Tests, failing first:
+    `TestASecondLoopOnAPRStartsItsOwnFixer` (a clean end, a needs-you end marked done, a failed run, a stop while
+    the fixer ran, each at cycle 1: one fixer start, the new loop's turn not the old one's), with the reviewer's three
+    probes failing before and passing after; `TestALoopWhoseLastTurnCannotBeRetiredStartsNoFixer` (proved on the
+    mutant that ignores the removal's error).
 
 ## Learned rules
 
