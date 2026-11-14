@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fixwork"
@@ -453,5 +454,83 @@ func TestAnImportedHeldFixStartsOnlyWhereMagnumWouldHaveStartedIt(t *testing.T) 
 	h.fixTick()
 	if got := h.rt.fixerStarts(); len(got) != 1 || got[0].Input.ReviewURL != "https://github.com/example/shop/pull/7#pullrequestreview-2" {
 		t.Fatalf("fixer starts %+v, want one for the fix you asked at the newest head", got)
+	}
+}
+
+// A fixer App's tokens reach its token_repositories alone: on a PR of
+// another repository the mint still works and the fixer edits and commits
+// as the bot, and then every gh call and its push fail. So a fix of such a
+// PR is refused before anything starts, naming the key to add, at its ask
+// and at its start (a queued fix the configuration changed under), and a
+// PR of a repository the list names (any case) starts as before (the port
+// of the engine's test of this name).
+func TestPrepareFixRefusesARepositoryTheFixerAppsTokensDoNotReach(t *testing.T) {
+	narrow := func(r *settleRig, repos ...string) {
+		for i := range r.cfg.Identities {
+			if r.cfg.Identities[i].Name == "fixer-app" {
+				r.cfg.Identities[i].TokenRepositories = repos
+			}
+		}
+	}
+	const want = "the fixer App fixer-app's tokens do not reach example/shop: add shop to its token_repositories"
+	r := newSettleRig(t)
+	narrow(r, "shop-esp")
+	r.fixes.handOver(shopPR)
+	w, err := r.reg.EnsurePRWork(r.ctx, shopPR.Repo, shopPR.Number)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.reg.UpdatePRWork(r.ctx, w.ID, nil, "", func(u *registry.PRWorkUpdate) {
+		u.Set("flipped_at", flipAt)
+		u.Set("imported_at", flipAt)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if q := r.ask(ReqFix, FixPayload{PRRef: shopPR}); q.State != registry.RequestFailed || q.Result != want {
+		t.Fatalf("the fix: %s %q, want failed %q", q.State, q.Result, want)
+	}
+	r.queueFix(shopPR, headA) // a fix queued before the change
+	r.fixTick()
+	if n := len(r.rt.fixerStarts()); n != 0 || r.copies.fixClaims() != 0 {
+		t.Fatalf("%d fixers and %d claims for a repository the App's tokens do not reach", n, r.copies.fixClaims())
+	}
+	if evs := r.eventsWith("fix.refused", want); len(evs) != 1 {
+		t.Fatalf("fix.refused %+v, want the start refused saying %q", r.events(0, "fix.refused"), want)
+	}
+
+	r = newSettleRig(t)
+	narrow(r, "shop-esp", "Shop")
+	r.fixerAtWork(r.fixes, shopPR)
+	if n := len(r.rt.fixerStarts()); n != 1 {
+		t.Fatalf("%d fixers for a repository the list names, want one", n)
+	}
+}
+
+// A fixer App's prompt names the `magnum push` line of its checkout, with
+// the PR's base, and the App's login; a gh fixer's names neither, since it
+// pushes with git push as you (the port of the engine's test of this name;
+// its external file's fixer field is T4a.3's, with that file).
+func TestAnAppFixersPromptNamesMagnumPushAndItsLogin(t *testing.T) {
+	for _, tc := range []struct {
+		name, identity string
+		push           bool
+		login          string
+	}{
+		{"app", "fixer-app", true, "fixer-app[bot]"},
+		{"gh", "zhuravel", false, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newSettleRig(t)
+			r.cfg.Watches[len(r.cfg.Watches)-1].FixIdentity = tc.identity
+			r.fixerAtWork(r.fixes, shopPR)
+			in := r.rt.fixerStarts()[0].Input
+			want := ""
+			if tc.push {
+				want = agents.PushLine(r.layout.Binary(), r.layout.FactoryCheckout("example/shop", 7), "master")
+			}
+			if in.PushCommand != want || in.FixerLogin != tc.login {
+				t.Fatalf("push %q, login %q; want %q, %q", in.PushCommand, in.FixerLogin, want, tc.login)
+			}
+		})
 	}
 }

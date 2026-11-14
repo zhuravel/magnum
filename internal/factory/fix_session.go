@@ -239,7 +239,7 @@ func (e *Engine) fixRunOf(ctx context.Context, w registry.PRWork) (*fixRun, stri
 	}
 	run := &fixRun{}
 	var why string
-	if run.role, why = e.fixerRoleOf(watch); why != "" {
+	if run.role, why = e.fixerRoleOf(watch, w.Repo); why != "" {
 		return nil, why
 	}
 	fp, err := e.d.Fixes.FixPR(ctx, PRRef{Repo: w.Repo, Number: w.Number})

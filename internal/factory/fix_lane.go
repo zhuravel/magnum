@@ -22,7 +22,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -253,6 +255,11 @@ func (e *Engine) fixAskable(ctx context.Context, pr PRRef) (FixPR, registry.PRWo
 	case !o.Factory():
 		return FixPR{}, registry.PRWork{}, fmt.Errorf("%s is %s to magnum: the factory starts no fix on it", prLabel(pr), o.Owner)
 	}
+	if watch := e.cfg.WatchFor(pr.Repo); watch != nil { // the fixer it would start as, refused before anything is queued
+		if _, why := e.fixerRoleOf(watch, pr.Repo); why != "" {
+			return FixPR{}, registry.PRWork{}, errors.New(why)
+		}
+	}
 	w, err := e.reg.EnsurePRWork(ctx, pr.Repo, pr.Number)
 	if err != nil {
 		return FixPR{}, registry.PRWork{}, err
@@ -434,16 +441,21 @@ func (e *Engine) stopFix(ctx context.Context, pr PRRef) (string, error) {
 
 // fixerRoleOf is the fixer of the PRs of watch w (FactoryFixerFor: the
 // watch's fix_identity, else the role's identity, else the poll identity),
-// or why it may not start: no fixer role, no identity, or an identity that
-// is a GitHub App magnum reviews, polls or approves as (a review App: the
-// fixer's replies would read as magnum's own; config.DedicatedFixApp), which
-// the poll identity of a watch with no fix_identity is when it is an App.
-func (e *Engine) fixerRoleOf(w *config.Watch) (config.Role, string) {
+// or why it may not start on a PR of repo (owner/name): no fixer role, no
+// identity, an identity that is a GitHub App magnum reviews, polls or
+// approves as (a review App: the fixer's replies would read as magnum's
+// own; config.DedicatedFixApp), which the poll identity of a watch with no
+// fix_identity is when it is an App, and a fixer App whose tokens do not
+// reach repo (its token_repositories: the mint works and the fixer edits
+// and commits as the bot, and then every gh call on the PR and its push
+// fail; the engine's prepareFix refuses it so).
+func (e *Engine) fixerRoleOf(w *config.Watch, repo string) (config.Role, string) {
 	role, ok := e.cfg.FactoryFixerFor(w)
 	if !ok {
 		return config.Role{}, "no fixer role (" + config.FactoryFixerRole + ") is configured"
 	}
 	id := e.cfg.IdentityByName(role.Identity)
+	_, name, _ := strings.Cut(repo, "/")
 	switch {
 	case role.Identity == "":
 		return config.Role{}, "the fixer has no identity to act as"
@@ -456,6 +468,8 @@ func (e *Engine) fixerRoleOf(w *config.Watch) (config.Role, string) {
 				"reviews or polls as (a review App), as which the fixer would post as magnum"
 		}
 		return config.Role{}, why + ": set the watch's fix_identity to a fixer App of its own"
+	case id.Kind == "app" && !slices.ContainsFunc(id.TokenRepositories, func(r string) bool { return strings.EqualFold(r, name) }):
+		return config.Role{}, fmt.Sprintf("the fixer App %s's tokens do not reach %s: add %s to its token_repositories", id.Name, repo, name)
 	}
 	return role, ""
 }

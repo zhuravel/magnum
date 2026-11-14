@@ -297,7 +297,7 @@ func fixHarness(t *testing.T, edit ...func(d *Deps)) (*harness, *fakeMagnumFixes
 	h.cfg.Factory.Fix = config.FactoryFixOn
 	h.cfg.Identities = append(h.cfg.Identities,
 		config.Identity{Name: "zhuravel", Kind: "gh", Login: "zhuravel"},
-		config.Identity{Name: "fixer-app", Kind: "app", Login: "fixer-app[bot]", AppID: 5, UserID: 99},
+		config.Identity{Name: "fixer-app", Kind: "app", Login: "fixer-app[bot]", AppID: 5, UserID: 99, TokenRepositories: []string{"shop"}},
 		config.Identity{Name: "talkable-app", Kind: "app", Login: "talkable[bot]", AppID: 6, UserID: 98})
 	h.cfg.Watches = append(h.cfg.Watches, config.Watch{Owner: "example", Include: []string{"*"}, Identity: "talkable-app", FixIdentity: "fixer-app"})
 	fixes.prs[shopPR] = FixPR{Found: true, Open: true, URL: "https://github.com/example/shop/pull/7", Head: headA, HeadRef: "fix-totals",

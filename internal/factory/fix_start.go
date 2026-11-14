@@ -89,7 +89,7 @@ func (e *Engine) startFix(ctx context.Context, w registry.PRWork) bool {
 	}
 	run := &fixRun{}
 	var why string
-	if run.role, why = e.fixerRoleOf(watch); why != "" {
+	if run.role, why = e.fixerRoleOf(watch, w.Repo); why != "" {
 		e.dropQueued(ctx, w, why)
 		e.alert(ctx, w.TaskID, workKey(w)+": no fixer starts: "+why)
 		return false
