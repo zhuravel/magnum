@@ -36,6 +36,11 @@ type MagnumFixes interface {
 	FixPR(ctx context.Context, ref PRRef) (FixPR, error)
 }
 
+// magnum's registry is the fix lane's: the factory daemon wires Deps.Fixes
+// from NewMagnum's value by this interface, so a method it loses fails the
+// build rather than leaving the lane unwired.
+var _ MagnumFixes = (*magnumRegistry)(nil)
+
 // FixOwned is a PR magnum handed to the factory: the PR and its owner row.
 type FixOwned struct {
 	Ref   PRRef

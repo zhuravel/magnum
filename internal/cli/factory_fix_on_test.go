@@ -2,15 +2,114 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
 	"os"
+	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/factory/registry/registrytest"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/store/storetest"
 )
+
+// The factory daemon wires the fix lane (the reviewer's P3-2 on T4a.1):
+// magnum's registry as the lane reads it (Deps.Fixes; without it the lane
+// answers that there is no fix lane) and the refresh of the fixer's
+// identity (Deps.RefreshIdentity; without it the fixer's App token runs out
+// after its hour while the turn runs on). A refresh of an App identity whose
+// token ends within 15 minutes rewrites its gh config dir, where the fixer's
+// pane reads the token: the first refresh writes the first token, which
+// ends in 10 minutes, and the next one writes a new token.
+func TestTheFactoryDaemonWiresTheFixLane(t *testing.T) {
+	home := t.TempDir()
+	keyFile := filepath.Join(t.TempDir(), "fixer-app.pem")
+	if err := os.WriteFile(keyFile, commentKey(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Defaults()
+	cfg.Identities = []config.Identity{{Name: "fixer-app", Kind: "app", Login: "fixer-app[bot]", AppID: 7, InstallationID: 8,
+		ClientID: "Iv1.fix", PrivateKeyFile: keyFile}}
+	c := &Context{Version: "test", Layout: paths.Layout{Home: home}, Config: cfg, Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}}
+	storetest.Seed(t, c.Layout.FactoryAgentsDB())
+	registrytest.Seed(t, c.Layout.FactoryDB())
+	d, err := buildFactoryDaemon(c, slog.LevelInfo)
+	if err != nil {
+		t.Fatalf("the factory daemon does not build: %v", err)
+	}
+	defer d.Close()
+	if d.deps.Fixes == nil {
+		t.Fatal("the factory daemon's engine has no magnum registry for the fix lane (Deps.Fixes)")
+	}
+	if d.deps.RefreshIdentity == nil {
+		t.Fatal("the factory daemon's engine refreshes no fixer's identity (Deps.RefreshIdentity)")
+	}
+
+	var mu sync.Mutex
+	tokens := []struct {
+		token string
+		ends  time.Duration
+	}{{"ghs_first", 10 * time.Minute}, {"ghs_second", time.Hour}}
+	mints := 0
+	d.ids.run = &execx.Fake{Rules: []execx.Rule{{Prefix: commentMint, Fn: func(execx.Cmd) (execx.Result, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		tok := tokens[min(mints, len(tokens)-1)]
+		mints++
+		return execx.Result{Stdout: []byte("HTTP/2.0 201 Created\nContent-Type: application/json\r\n\r\n" +
+			`{"token":"` + tok.token + `","expires_at":"` + time.Now().Add(tok.ends).UTC().Format(time.RFC3339) + `"}`)}, nil
+	}}}}
+	hosts := filepath.Join(c.Layout.GhConfigDir("fixer-app"), "hosts.yml")
+	holds := func(token string) bool {
+		b, err := os.ReadFile(hosts)
+		return err == nil && strings.Contains(string(b), token)
+	}
+	if err := d.deps.RefreshIdentity(context.Background(), "fixer-app"); err != nil {
+		t.Fatalf("the first refresh: %v", err)
+	}
+	if !holds("ghs_first") {
+		t.Fatalf("the gh config dir after the first refresh does not hold its token (%s)", hosts)
+	}
+	if err := d.deps.RefreshIdentity(context.Background(), "fixer-app"); err != nil {
+		t.Fatalf("the refresh within 15 minutes of the token's end: %v", err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); !holds("ghs_second"); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			mu.Lock()
+			n := mints
+			mu.Unlock()
+			t.Fatalf("a refresh within 15 minutes of the token's end did not rewrite the gh config dir with a new token (%d mints)", n)
+		}
+	}
+}
+
+// The review daemon takes [factory] fix = "on" as off on a build that
+// refuses it (the reviewer's P3-2 on T4a.1; its concern 8): a daemon that
+// starts on it anyway (a crash restart by launchd) runs its engine with the
+// key off and says so on its stderr, so `magnum fix --handover` hands no PR
+// over to a factory that fixes none.
+func TestTheReviewDaemonTakesFixOnAsOff(t *testing.T) {
+	dt := newDaemonGroupTest(t)
+	dt.ctx.preset.Factory.Fix = config.FactoryFixOn
+	ran, fix := false, ""
+	daemonSys.RunEngine = func(_ context.Context, c *Context, _ daemonOptions) (daemonDryRunReport, error) {
+		ran, fix = true, c.Config.Factory.Fix
+		return daemonDryRunReport{}, nil
+	}
+	if code := dt.run("daemon"); code != 0 {
+		t.Fatalf("exit %d, stderr: %s", code, dt.stderr)
+	}
+	if !ran || fix != config.FactoryFixOff {
+		t.Fatalf("the review daemon's engine ran %v with [factory] fix = %q, want it run with the key off", ran, fix)
+	}
+	actContains(t, dt.stderr.String(), "magnum daemon: warning:", `[factory] fix = "on" is refused by this build`,
+		"this daemon treats it as off")
+}
 
 // This build starts the factory's fixer and leaves its ended turn for a
 // settle that lands with the next build of the fix lane (T4a.2), while the

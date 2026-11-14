@@ -169,6 +169,12 @@ type factoryDaemon struct {
 	// The engine closes it as the daemon stops.
 	Staging factory.Staging
 
+	// deps are the collaborators the engine was built with (factory.New),
+	// and ids the fixer's identities behind deps.RefreshIdentity and the
+	// runtime's IdentityEnv: the wiring's tests read them.
+	deps factory.Deps
+	ids  *fixerIdentities
+
 	closers []func() error
 }
 
@@ -308,6 +314,7 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 	// The fixer (the one factory role with an identity) acts as its watch's
 	// fix identity: its pane gets that identity's env and its git env.
 	ids := newFixerIdentities(cfg, l, run, d.Log)
+	d.ids = ids
 	// Magnum's registry, read only: the local review's waits on magnum's
 	// rounds, and your overrule of Codex's reading (`magnum resume --tool
 	// codex`), which the runtime's launch gate honors as the engine does.
@@ -406,6 +413,7 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 	if d.Staging = factoryStaging(cfg, l, d.Log); d.Staging != nil {
 		deps.Staging = d.Staging
 	}
+	d.deps = deps
 	d.Engine = factory.New(deps)
 	built = true
 	return d, nil

@@ -28337,6 +28337,17 @@ skill versions); people add theirs to the sections before it, at the end of the 
     the start's read, returning at every read after the claim began: no StartFixer call, the lease released, idle,
     `fix.refused`). The code was right, so neither could fail first: each was seen failing on its mutant (the read
     moved before phase fixing; startTurn's read dropped). Test only.
+  - The daemons' wiring of the lane has tests (P3-2 of the same review). None of it is live while this build refuses
+    "on", but once T4a.2 lifts the refusal a lost `Deps.Fixes` leaves the lane answering that there is no fix lane,
+    and a lost `Deps.RefreshIdentity` lets the fixer's App token run out after its hour. `magnumRegistry` is held to
+    `MagnumFixes` at compile time, since the factory daemon wires `Deps.Fixes` by a type assertion that a lost method
+    would turn into a silent nil. `TestTheFactoryDaemonWiresTheFixLane`: the daemon's engine gets both, and a
+    refresh through the wired `RefreshIdentity` of an App whose token ends within 15 minutes rewrites its gh config
+    dir with a new token (the factory daemon keeps the deps it built and its fixer's identities, unexported, for
+    the test, which mints through a fake gh). `TestTheReviewDaemonTakesFixOnAsOff`: `magnum daemon` with fix "on"
+    runs its engine with the key off and says so on its stderr. The code was right, so they could not fail first:
+    each was seen failing on its mutant (the review daemon's `fixOnOff` removed, `deps.RefreshIdentity` removed,
+    `deps.Fixes` removed). No change of behavior.
 
 ## Learned rules
 
