@@ -82,6 +82,8 @@ const (
 		"Write your report to %s now, its first line `%s`, and end your turn."
 	fixContinueText = "Your turn stopped (%s), and that is over now. Go on with the fix where you stopped: your first prompt still holds. " +
 		"Write your report to %s as the last step, its first line `%s`, and end your turn."
+	fixContinueTimeUpText = "Your turn stopped (%s), and that is over now, but its time was up before it stopped. Stop every background task " +
+		"you started with TaskStop and start nothing new. Write your report to %s now, its first line `%s`, and end your turn."
 )
 
 // fixerTurn is a fixer's turn as turn.json in the PR work's folder keeps it:
@@ -461,9 +463,12 @@ func (e *Engine) pauseTurn(ctx context.Context, w registry.PRWork, t fixerTurn, 
 // cut short: while the kind is paused it waits (said once, the token of
 // its identity still kept fresh); once the pause is over the turn goes on
 // in the same session (Runtime.ContinueFixer: a new run, recorded before
-// its prompt, naming its report), its paused time added to what its
-// timeout does not count. A session that is gone ends the loop as failed;
-// a start's hold (the drain) waits.
+// its prompt, naming its report, with magnum's review placed beside that
+// report as at the turn's start: the review of T4a.2, its P3-1), its paused
+// time added to what its timeout does not count. A turn told its time was up
+// before the pause is asked for its report now, and its grace runs
+// pipeline.TimeUpGrace from the resume (its P3-2). A session that is gone
+// ends the loop as failed; a start's hold (the drain) waits.
 func (e *Engine) pausedTurn(ctx context.Context, w registry.PRWork, t fixerTurn) {
 	run, why := e.fixRunOf(ctx, w)
 	if why != "" {
@@ -479,12 +484,17 @@ func (e *Engine) pausedTurn(ctx context.Context, w registry.PRWork, t fixerTurn)
 	next := t
 	next.Runs = append(slices.Clone(t.Runs), t.Run)
 	next.State, next.PausedFor, next.Paused, next.PauseWhy = turnRunning, t.PausedFor+now.Sub(t.Paused), time.Time{}, ""
+	text := fixContinueText
+	if !t.TimeUp.IsZero() { // told its time is up before the pause: the report now, its grace from the resume
+		text, next.TimeUp = fixContinueTimeUpText, now
+	}
 	turn, err := e.d.Runtime.ContinueFixer(ctx, runtime.FixerContinue{Work: w.ID, Key: workKey(w), Role: run.role, Cycle: w.Cycle,
 		Text: func(r store.Run) string {
-			return fmt.Sprintf(fixContinueText, t.PauseWhy, store.Deref(r.ReportPath), agents.ReportMarker(r.ID))
+			return fmt.Sprintf(text, t.PauseWhy, store.Deref(r.ReportPath), agents.ReportMarker(r.ID))
 		},
 		Record: func(_ context.Context, r store.Run) error {
 			next.Run, next.Report = r.ID, store.Deref(r.ReportPath)
+			e.placeReview(w, run, next.Report)
 			return e.writeTurn(w, next)
 		}})
 	var wait *runtime.WaitError

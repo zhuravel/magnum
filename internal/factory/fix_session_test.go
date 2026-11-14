@@ -511,3 +511,95 @@ func TestALoopWhoseLastTurnCannotBeRetiredStartsNoFixer(t *testing.T) {
 		t.Fatalf("%d fixers once the record could go, want 1", n)
 	}
 }
+
+// Every way a fixer's run starts places magnum's review beside its report
+// (the review of T4a.2, its P3-1; the reviewer's B2 on T4a.2b): the settle
+// and the loop's end name each call by the threads file and the review file
+// beside the run's report, so a turn that went on in its session after a
+// pause settles its calls as one that did not pause, the call named by its
+// thread's link.
+func TestAResumedTurnPlacesItsCalls(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		run  func(r *settleRig, w registry.PRWork, run string) string // the run whose report names the call
+	}{
+		{"a continue after a pause", func(r *settleRig, w registry.PRWork, run string) string {
+			r.rt.setPaused("claude", &runtime.WaitError{Who: "usage", What: "claude limit until 16:00"})
+			r.rt.endFixer(run, store.RunAbandoned, runtime.PausedPrefix+"usage: claude limit until 16:00", false)
+			r.tick()
+			r.rt.setPaused("claude", nil)
+			r.tick()
+			turn, _, _ := r.e.readTurn(r.work(w.ID))
+			if turn.Run == run {
+				r.t.Fatalf("no new run after the pause: %+v", turn)
+			}
+			return turn.Run
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newSettleRig(t)
+			w, run := r.fixerAtWork(r.fixes, shopPR)
+			next := tc.run(r, w, run)
+			r.report(next, nil, "2101 P1 app/models/offer.rb:42: not fixed. The author's call: a schema change")
+			r.rt.endFixer(next, store.RunEnded, "", false)
+			r.fixTick()
+			a := r.reqs.attentions(t)
+			if len(a) != 1 || !strings.Contains(a[0].Why, "#discussion_r2101") {
+				t.Fatalf("attention requests %+v, want the call named by its thread's link (report %s)", a, r.reportOf(next))
+			}
+		})
+	}
+}
+
+// A pause that comes after the time-up line keeps the turn's grace (the
+// review of T4a.2, its P3-2): the fixer was told to write its report now,
+// then its kind paused for 2 hours; once the pause is over the turn goes on
+// in its session with a prompt that asks for the report now, and its grace
+// runs pipeline.TimeUpGrace from the resume, never from the time-up line
+// before the pause: no fix.failed at the first ticks after the resume, and
+// the turn fails only once the grace after the resume ran out.
+func TestAPauseAfterTheTimeUpLineKeepsItsGrace(t *testing.T) {
+	h, fixes := fixHarness(t)
+	w, run := h.fixerAtWork(fixes, shopPR)
+	h.clock.Add(time.Hour)
+	h.tick()
+	if tells := h.rt.fixer.tells; len(tells) != 1 || !strings.HasPrefix(tells[0], run+": Time is up") {
+		t.Fatalf("time-up lines %q, want one", tells)
+	}
+	h.clock.Add(time.Minute)
+	h.rt.setPaused("claude", &runtime.WaitError{Who: "usage", What: "claude limit until 16:00"})
+	h.rt.endFixer(run, store.RunAbandoned, runtime.PausedPrefix+"usage: claude limit until 16:00", false)
+	h.tick()
+	for range 8 {
+		h.clock.Add(15 * time.Minute)
+		h.tick()
+	}
+	h.rt.setPaused("claude", nil)
+	h.tick()
+	resumed := h.clock.Now()
+	h.tick()
+	if evs := h.events(0, "fix.failed"); len(evs) != 0 {
+		t.Fatalf("the turn failed at the first ticks after its resume: %+v", evs)
+	}
+	turn, ok, err := h.e.readTurn(h.work(w.ID))
+	if err != nil || !ok || turn.Run == run || turn.State != turnRunning {
+		t.Fatalf("the turn after its pause %+v (%v, %v), want a new run at work", turn, ok, err)
+	}
+	h.rt.mu.Lock()
+	continues := slices.Clone(h.rt.fixer.continues)
+	h.rt.mu.Unlock()
+	if len(continues) != 1 || !strings.Contains(continues[0], "its time was up before it stopped") ||
+		!strings.Contains(continues[0], "Write your report to "+turn.Report+" now") || !strings.Contains(continues[0], agents.ReportMarker(turn.Run)) {
+		t.Fatalf("the continue prompts %q, want one that asks for the new run's report now", continues)
+	}
+	h.clock.Set(resumed.Add(pipeline.TimeUpGrace - time.Second))
+	h.tick()
+	if evs := h.events(0, "fix.failed"); len(evs) != 0 {
+		t.Fatalf("the turn failed within its grace after the resume: %+v", evs)
+	}
+	h.clock.Set(resumed.Add(pipeline.TimeUpGrace))
+	h.tick()
+	if evs := h.eventsWith("fix.failed", "wrote no report in 5 minutes more"); len(evs) != 1 {
+		t.Fatalf("fix.failed %+v, want the turn failed once its grace after the resume ran out", h.events(0, "fix.failed"))
+	}
+}
