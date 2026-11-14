@@ -208,3 +208,50 @@ func TestAFixersTurnRunsInItsOwnWorkspaceAsItsFixIdentity(t *testing.T) {
 		t.Fatalf("%d agents started for a fixer whose identity does not resolve", n-starts)
 	}
 }
+
+// startFixerTurn starts a fixer's turn on PR work id (its owner row made
+// first, as the claim makes it) as the fixer App, and returns it.
+func (g *rig) startFixerTurn(id int64, number int) FixerTurn {
+	g.t.Helper()
+	g.fixRow(id, "example/shop", number, "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2")
+	role := g.role(config.FactoryFixerRole)
+	role.Identity = "fixer-app"
+	turn, err := g.r.StartFixer(g.ctx, FixerStart{Work: id, Key: "example/shop#" + strconv.Itoa(number), Checkout: g.copy, Role: role,
+		Cycle: 1, Input: agents.FixPromptInput{HeadRef: "fix-totals", ReviewURL: "https://github.com/example/shop/pull/7#pullrequestreview-1",
+			ReviewFile: "/reviews/review.json", OwnPR: true}})
+	if err != nil {
+		g.t.Fatalf("StartFixer: %v", err)
+	}
+	return turn
+}
+
+// A fixer stuck on a dialog the factory does not answer is a blocked event
+// of its fix work (Event.Work), once per blocked spell, as a task's role's
+// is (the reviewer's condition 4 on T4a.2): ownerOf's errFixRow returned
+// nothing for it, so a fixer stuck on a dialog said nothing for its whole
+// timeout. No key is sent to the dialog, and no task's event names it.
+func TestAFixerStuckOnADialogRaisesABlockedEvent(t *testing.T) {
+	g := newRig(t)
+	g.fixerIdentity()
+	turn := g.startFixerTurn(5, 7)
+	g.observe()
+	before := len(g.h.keyCalls())
+	name := fixerAgent(5)
+	g.h.screen(name, "Select a theme\n❯ 1. Dark\n  2. Light\nPress enter to confirm\n")
+	g.h.setStatus(name, herdr.StatusBlocked)
+	evs := g.observeN(3)
+	blocked := only(evs, EventBlocked)
+	if len(blocked) != 1 || blocked[0].Work != 5 || blocked[0].TaskID != 0 || blocked[0].RunID != turn.Run ||
+		blocked[0].Reason != "dialog: Press enter to confirm" {
+		t.Fatalf("events %+v, want one blocked event of the fix work 5 naming the dialog", evs)
+	}
+	if keys := g.h.keyCalls()[before:]; len(keys) != 0 {
+		t.Fatalf("keys %+v went to a dialog the factory does not answer", keys)
+	}
+	g.h.setStatus(name, herdr.StatusWorking)
+	g.observe()
+	g.h.setStatus(name, herdr.StatusBlocked)
+	if again := only(g.observeN(2), EventBlocked); len(again) != 1 || again[0].Work != 5 {
+		t.Fatalf("a second blocked spell gave %+v, want one more event", again)
+	}
+}

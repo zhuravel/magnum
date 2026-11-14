@@ -29,6 +29,7 @@ package factory
 // (refs/magnum/factory-kept/<N>/<sha>, at the next switch or the release).
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -431,6 +432,29 @@ func (e *Engine) holdTurn(ctx context.Context, w registry.PRWork, t fixerTurn) {
 	e.event(ctx, w.TaskID, "fix.failed", registry.PhaseFail, fmt.Sprintf("%s: the fixer's turn failed: %s (%s)", workKey(w), t.Why, where))
 	e.alert(ctx, w.TaskID, fmt.Sprintf("%s: the fixer's turn failed (%s); look at the PR and its checkout %s, then stop its loop", workKey(w),
 		t.Why, t.Checkout))
+}
+
+// fixObserved tells you what the runtime saw of a PR's fixer that its
+// run's state does not say (the reviewer's condition 4 on T4a.2): a dialog
+// the factory does not answer (EventBlocked) or Codex's hooks review
+// (EventHooksTrust) is a fix.blocked event naming the PR and the dialog's
+// line, with an alert, once per blocked spell (the runtime says each spell
+// once). The loop stays at work: its timeout bounds it, and the time-up
+// line waits for no dialog. Every other event of a fixer's is its run's
+// state, which the lane reads at the next tick.
+func (e *Engine) fixObserved(ctx context.Context, ev runtime.Event) {
+	if ev.Kind != runtime.EventBlocked && ev.Kind != runtime.EventHooksTrust {
+		return
+	}
+	w, err := e.reg.PRWorkByID(ctx, ev.Work)
+	if err != nil {
+		e.log.Warn("fix lane: the work of a blocked fixer", "work", ev.Work, "err", err)
+		return
+	}
+	what := fmt.Sprintf("%s: its fixer (%s, run %s) waits on a dialog the factory does not answer: %s", workKey(w), cmp.Or(ev.Role, "the fixer"),
+		cmp.Or(ev.RunID, "none"), strings.TrimPrefix(ev.Reason, "dialog: "))
+	e.event(ctx, w.TaskID, "fix.blocked", registry.PhaseInfo, what)
+	e.alert(ctx, w.TaskID, what+"; answer it in the fixer's pane, in the factory's herdr session, or stop its loop")
 }
 
 // failFix ends PR work w's loop before its fixer's turn, for why: its

@@ -465,16 +465,22 @@ func cmpText(s, fallback string) string {
 // alone: Codex's hooks review holds the task (EventHooksTrust), a usage
 // limit, a login or an overload on screen pauses as on an end (Review Focus
 // 5), anything else is EventBlocked with the dialog's line. Once per
-// blocked spell; no key is ever sent.
+// blocked spell; no key is ever sent. A PR's fixer (its fix work's row,
+// errFixRow) is told as its fix work's event (Event.Work), never a task's:
+// a fixer stuck on a dialog would otherwise say nothing for its whole
+// timeout (the reviewer's condition 4 on T4a.2).
 func (r *Runtime) blocked(ctx context.Context, o agents.Observation) []Event {
 	if !r.first(fmt.Sprintf("blocked:%d", o.Session.ID)) {
 		return nil
 	}
-	t, _, err := r.ownerOf(ctx, o.PRID)
-	if err != nil {
+	t, pr, err := r.ownerOf(ctx, o.PRID)
+	ev := Event{TaskID: t.ID, Role: o.Session.Role}
+	switch {
+	case errors.Is(err, errFixRow):
+		ev.Work, _ = FixWorkOf(pr.NodeID)
+	case err != nil:
 		return nil
 	}
-	ev := Event{TaskID: t.ID, Role: o.Session.Role}
 	if o.Run != nil {
 		ev.RunID = o.Run.ID
 	}

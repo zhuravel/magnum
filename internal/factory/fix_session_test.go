@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/factory/runtime"
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/store"
 )
@@ -154,6 +155,33 @@ func TestAFactoryRestartDuringTheFixersTurnKeepsItsPane(t *testing.T) {
 	}
 	if evs := h.eventsWith("fix.settle_pending", run); len(evs) != 1 {
 		t.Fatalf("fix.settle_pending %+v, want the run %s's", h.events(0, "fix.settle_pending"), run)
+	}
+}
+
+// A fixer stuck on a dialog the factory does not answer is told to you
+// (the reviewer's condition 4 on T4a.2): the runtime's blocked event of the
+// fix work (Event.Work) is a fix.blocked event naming the PR and the
+// dialog's line, with an alert, once per blocked spell, as a task's role's
+// is; nothing is typed into the pane and the loop stays at work.
+func TestAFixerStuckOnADialogRaisesABlockedEvent(t *testing.T) {
+	h, fixes := fixHarness(t)
+	w, run := h.fixerAtWork(fixes, shopPR)
+	h.rt.mu.Lock()
+	h.rt.events = []runtime.Event{{Work: w.ID, Role: "fx-fixer", RunID: run, Kind: runtime.EventBlocked, Reason: "dialog: Press enter to confirm"}}
+	h.rt.mu.Unlock()
+	h.e.observe(h.ctx)
+	h.rt.mu.Lock()
+	h.rt.events = nil
+	h.rt.mu.Unlock()
+	h.e.observe(h.ctx)
+	if evs := h.eventsWith("fix.blocked", "example/shop#7"); len(evs) != 1 || !strings.Contains(evs[0].Text, "Press enter to confirm") {
+		t.Fatalf("fix.blocked %+v, want one naming the PR and the dialog", h.events(0, "fix.blocked"))
+	}
+	if evs := h.eventsWith("alert", "a dialog the factory does not answer"); len(evs) != 1 {
+		t.Fatalf("alerts %+v, want the fixer's dialog told once", h.events(0, "alert"))
+	}
+	if got := h.work(w.ID).Phase; got != registry.PRWorkFixing {
+		t.Fatalf("the blocked fixer's loop is %s, want still at work", got)
 	}
 }
 

@@ -1400,6 +1400,7 @@ func (e *Engine) observe(ctx context.Context) {
 			continue
 		}
 		if ev.Work != 0 { // a PR's fixer: the fix lane reads its run's state at the next tick (fix_session.go)
+			e.fixObserved(ctx, ev)
 			e.Kick()
 			continue
 		}
