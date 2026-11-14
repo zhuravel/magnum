@@ -300,12 +300,12 @@ func (r *Runtime) ResumeFixer(ctx context.Context, f FixerResume) (FixerResumed,
 		return FixerResumed{}, fmt.Errorf("the fixer of %s: %w", f.Key, err)
 	}
 	if resume != "" {
-		if err := r.mgr.StartAgent(ctx, pr, f.Role, pane, resume); err == nil {
+		err := r.mgr.StartAgent(ctx, pr, f.Role, pane, resume)
+		if err == nil {
 			out.Resumed = true
 			return out, nil
-		} else {
-			r.log.Warn("a fixer's resume failed; it starts fresh", "work", f.Work, "err", err)
 		}
+		r.log.Warn("a fixer's resume failed; it starts fresh", "work", f.Work, "err", err)
 	}
 	if err := r.mgr.StartAgent(ctx, pr, f.Role, pane, ""); err != nil {
 		return FixerResumed{}, fmt.Errorf("the fixer of %s: %w", f.Key, err)
