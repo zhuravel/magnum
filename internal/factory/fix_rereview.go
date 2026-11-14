@@ -43,6 +43,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -227,6 +228,7 @@ func (e *Engine) tendReviewing(ctx context.Context, w registry.PRWork) {
 func (e *Engine) continueLoop(ctx context.Context, w registry.PRWork, l fixLoop, end FixRoundEnd) {
 	key, prURL := workKey(w), e.prURLOf(ctx, w)
 	head := cmp.Or(end.TargetSHA, l.ReReview.Ref.Head)
+	l = e.freshCalls(ctx, w, l, head)
 	callsText := func() string {
 		return fixwork.LoopNeedsText(l.Carried, l.NeedsYou, l.answeredSet(), l.Report, prURL, key, true)
 	}
@@ -292,6 +294,43 @@ func (e *Engine) continueLoop(ctx context.Context, w registry.PRWork, l fixLoop,
 	default:
 		e.nextCycle(ctx, w, l, head)
 	}
+}
+
+// freshCalls is loop l's calls (its last cycle's and the ones it carries)
+// as magnum's own threads show them in the threads file of the re-review
+// of head, when the round wrote it after each call's report (the engine's
+// freshNeedsYou and freshCarried on that file; this build reads no GitHub
+// thread): a thread resolved asks nothing, one with the answer its call
+// asks for asks only to resolve it. A group left with no entry goes, and a
+// fix.calls_settled event counts what changed.
+func (e *Engine) freshCalls(ctx context.Context, w registry.PRWork, l fixLoop, head string) fixLoop {
+	if !l.calls() {
+		return l
+	}
+	owner, name, _ := strings.Cut(w.Repo, "/")
+	dir := e.d.Layout.ReviewDir(owner, name, w.Number, head)
+	resolved, answered := 0, 0
+	fresh := func(entries []string, known map[string]bool, report string) ([]string, []string) {
+		needs, ans, n := fixwork.FreshFromFile(entries, known, report, dir)
+		if resolved += n; !maps.Equal(ans, known) {
+			answered += len(ans)
+		}
+		return needs, fixwork.AnsweredOf(needs, ans)
+	}
+	l.NeedsYou, l.Answered = fresh(l.NeedsYou, l.answeredSet(), l.Report)
+	var carried []fixwork.FixCarry
+	for _, c := range l.Carried {
+		if c.NeedsYou, c.Answered = fresh(c.NeedsYou, c.AnsweredSet(), c.Report); len(c.NeedsYou) > 0 {
+			carried = append(carried, c)
+		}
+	}
+	l.Carried = carried
+	if resolved > 0 || answered > 0 {
+		e.event(ctx, w.TaskID, "fix.calls_settled", registry.PhaseInfo, fmt.Sprintf("%s: magnum's re-review of %s shows %s of the calls "+
+			"left to you resolved and %s answered, asking only for the resolution", workKey(w), textx.ShortSHA(head),
+			textx.Count(resolved, "thread", "threads"), textx.Count(answered, "thread", "threads")))
+	}
+	return l
 }
 
 // capWords is what a loop that reached its cap tells you: its fix cycles

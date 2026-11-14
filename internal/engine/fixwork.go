@@ -303,6 +303,9 @@ var (
 	needsYouCallsOf  = fixwork.NeedsYouCallsOf
 	needsYouText     = fixwork.NeedsYouText
 	needsYourCall    = fixwork.NeedsYourCall
+	entryAnswered    = fixwork.EntryAnswered
+	answerOf         = fixwork.AnswerOf
+	threadsFileNow   = fixwork.ThreadsFileNow
 	carryOn          = fixwork.CarryOn
 	loopNeedsText    = fixwork.LoopNeedsText
 )

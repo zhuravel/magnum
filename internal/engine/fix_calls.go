@@ -31,9 +31,7 @@ package engine
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -48,19 +46,6 @@ import (
 	"github.com/zhuravel/magnum/internal/postreview"
 	"github.com/zhuravel/magnum/internal/textx"
 )
-
-// entryAnswered reports whether a thread whose answer has class (answerOf)
-// answers what n's call asks: "Fixed in" a fix, "Won't fix" or "Not a bug"
-// a decline.
-func entryAnswered(n needsYouEntry, class string) bool {
-	switch class {
-	case pipeline.ReplyFixed:
-		return n.FixedIn != ""
-	case pipeline.ReplyWontFix, pipeline.ReplyNotABug:
-		return n.NotFixed
-	}
-	return false
-}
 
 // threadsReader reads the review threads of the job's PR from GitHub once,
 // however often it is called, so the settle's looks at them (the author's
@@ -81,23 +66,6 @@ func (e *Engine) threadsReader(ctx context.Context, job *fixJob) func() ([]githu
 		}
 		return threads, err
 	})
-}
-
-// answerOf is the class a thread's answer carries (pipeline.ReplyFixed,
-// ReplyNotABug, ReplyWontFix or ReplyOther; "" for none), from its replies
-// oldest first: the latest reply that is not magnum's own, unless magnum
-// replied after it with anything but an acknowledgement (a rebuttal or an
-// answer argues the thread again).
-func answerOf(replies []agents.ThreadReply) string {
-	for _, r := range slices.Backward(replies) {
-		switch {
-		case !r.Own:
-			return r.Class
-		case r.Kind != postreview.ReplyAck:
-			return ""
-		}
-	}
-	return ""
 }
 
 // freshNeedsYou is entries, the "## Needs you" of the fixer's report (the
@@ -199,49 +167,6 @@ func (e *Engine) threadsNow(ctx context.Context, job *fixJob, dir string, read f
 		out[all[0].ID] = threadNow{Resolved: t.Resolved, Answer: answerOf(replies)}
 	}
 	return out, "github", true
-}
-
-// threadsFileNow reads magnum's threads from the threads file in dir, a
-// re-review's, when it was written after report (the fixer's, so after its
-// call). The replies that round's judge wrote to its replies file came
-// after the file's read, so each is magnum's last word in its thread. ok is
-// false for no dir, no file, one written before the report, or one that
-// cannot be read.
-func threadsFileNow(dir, report string) (map[int64]threadNow, bool) {
-	if dir == "" {
-		return nil, false
-	}
-	path := filepath.Join(dir, pipeline.ThreadsFile)
-	file, err := os.Stat(path)
-	if err != nil {
-		return nil, false
-	}
-	if rep, err := os.Stat(report); err != nil || !file.ModTime().After(rep.ModTime()) {
-		return nil, false
-	}
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return nil, false
-	}
-	var threads []agents.ReviewThread
-	if json.Unmarshal(b, &threads) != nil {
-		return nil, false
-	}
-	var judge postreview.RepliesFile
-	if b, err := os.ReadFile(filepath.Join(dir, agents.PostRepliesFile)); err == nil && json.Unmarshal(b, &judge) != nil {
-		judge = postreview.RepliesFile{}
-	}
-	out := make(map[int64]threadNow, len(threads))
-	for _, t := range threads {
-		replies := slices.Clone(t.Replies)
-		for _, r := range judge.Replies {
-			if r.CommentID == t.CommentID {
-				replies = append(replies, agents.ThreadReply{Own: true, Kind: r.Kind})
-			}
-		}
-		out[t.CommentID] = threadNow{Resolved: t.Resolved, Answer: answerOf(replies)}
-	}
-	return out, true
 }
 
 // attentionToast is the body of an attention toast for r: its summary, then,

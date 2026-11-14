@@ -14,6 +14,8 @@ import (
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/factory/runtime"
 	"github.com/zhuravel/magnum/internal/fixwork"
+	"github.com/zhuravel/magnum/internal/pipeline"
+	"github.com/zhuravel/magnum/internal/postreview"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
 )
@@ -202,6 +204,81 @@ func TestAChangesRequestedReReviewWithNoNewFindingsIsNotClean(t *testing.T) {
 	}
 }
 
+// The loop's end reads the calls it asks against magnum's own threads as
+// the re-review's threads file shows them, when the round wrote it after
+// the fixer's report (the port of the engine's test of this name; this
+// build reads no GitHub thread): a thread resolved asks nothing, and a
+// clean re-review then ends the loop as done; a file older than the report
+// keeps the call; a rebuttal after the answer keeps it; the judge's
+// acknowledgement of the answer leaves only the resolution to ask for.
+func TestTheLoopsEndAsksNoReplyForAFixedFindingTheReReviewShowsAnswered(t *testing.T) {
+	const entry = "2101 P1 app/models/offer.rb:42: fixed in bbbbbbb. The reply failed."
+	answered := func(resolved bool) []agents.ReviewThread {
+		return []agents.ReviewThread{{ID: "PRRT_1", CommentID: 2101, Location: "app/models/offer.rb:42", Resolved: resolved,
+			Replies: []agents.ThreadReply{{ID: 2200, Author: "zhuravel", Class: pipeline.ReplyFixed, Body: "Fixed in bbbbbbb: the owner is checked."}}}}
+	}
+	for _, tc := range []struct {
+		name    string
+		threads []agents.ReviewThread
+		mtime   time.Duration // the threads file's, from now
+		replies []postreview.Reply
+		call    string // what the loop's end asks ("" for nothing)
+	}{
+		{name: "the re-review shows the thread resolved", threads: answered(true), mtime: time.Hour},
+		{name: "a threads file older than the report", threads: answered(true), mtime: -time.Hour, call: "reply fixed in bbbbbbb in magnum's thread"},
+		{name: "a rebuttal after the answer", threads: answered(false), mtime: time.Hour, call: "reply fixed in bbbbbbb in magnum's thread",
+			replies: []postreview.Reply{{CommentID: 2101, Kind: postreview.ReplyRebuttal, Body: "The owner is still nil on the import path."}}},
+		{name: "an acknowledgement after the answer", threads: answered(false), mtime: time.Hour, call: "resolve magnum's thread, already answered",
+			replies: []postreview.Reply{{CommentID: 2101, Kind: postreview.ReplyAck, Body: "Confirmed: the owner is checked now."}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newSettleRig(t)
+			w, _ := r.pushedTurn(entry)
+			ref := r.inReview(w)
+			r.magnumReviews(headB, [4]int{})
+			dir := r.layout.ReviewDir("example", "shop", 7, headB)
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			b, err := json.Marshal(tc.threads)
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(dir, pipeline.ThreadsFile)
+			if err := os.WriteFile(path, b, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chtimes(path, time.Now().Add(tc.mtime), time.Now().Add(tc.mtime)); err != nil {
+				t.Fatal(err)
+			}
+			if tc.replies != nil {
+				rb, err := json.Marshal(postreview.RepliesFile{Replies: tc.replies})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, agents.PostRepliesFile), rb, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r.fixes.endReReview(ref, "posted", "")
+			r.fixTick()
+			a := r.reqs.attentions(t)
+			if tc.call == "" {
+				if len(a) != 0 || r.work(w.ID).Phase != registry.PRWorkIdle {
+					t.Fatalf("attention requests %+v, phase %s; want none and the loop done", a, r.work(w.ID).Phase)
+				}
+				if evs := r.eventsWith("fix.done", "clean after 1 fix cycle"); len(evs) != 1 {
+					t.Fatalf("fix.done %+v", r.events(0, "fix.done"))
+				}
+				return
+			}
+			if len(a) != 1 || !strings.Contains(a[0].Why, tc.call) || !strings.Contains(a[0].Why, "#discussion_r2101") {
+				t.Fatalf("attention requests %+v, want the call %q", a, tc.call)
+			}
+		})
+	}
+}
+
 // A re-review magnum never ends needs you after [pipeline]
 // magnum_late_after of its request, with the factory's alert and the PR's
 // attention raised; 0 waits for good.
@@ -379,11 +456,16 @@ func TestTheFactorysFixerCarriesTheCallsBackAtEveryEnd(t *testing.T) {
 		})
 	}
 	for _, tc := range []struct {
-		name string
-		then func(r *settleRig, w registry.PRWork, run string)
+		name, cause string
+		then        func(r *settleRig, w registry.PRWork, run string)
 	}{
-		{"a failed run", func(r *settleRig, _ registry.PRWork, run string) {
+		{"a failed run", causeFailed, func(r *settleRig, _ registry.PRWork, run string) {
 			r.rt.endFixer(run, store.RunFailed, "the prompt was rejected", false)
+			r.fixTick()
+		}},
+		{"a turn that pushed nothing", causeNeedsYou, func(r *settleRig, _ registry.PRWork, run string) {
+			r.report(run, nil)
+			r.rt.endFixer(run, store.RunEnded, "", false)
 			r.fixTick()
 		}},
 	} {
@@ -397,8 +479,8 @@ func TestTheFactorysFixerCarriesTheCallsBackAtEveryEnd(t *testing.T) {
 			r.fixTick()
 			_, run := r.turnOf(w.ID)
 			tc.then(r, w, run)
-			if a := r.reqs.attentions(t); len(a) != 1 || !strings.Contains(a[0].Why, "#discussion_r2101") || a[0].Cause != causeFailed {
-				t.Fatalf("attention requests %+v, want the failure with the carried call", a)
+			if a := r.reqs.attentions(t); len(a) != 1 || !strings.Contains(a[0].Why, "#discussion_r2101") || a[0].Cause != tc.cause {
+				t.Fatalf("attention requests %+v, want the end (%s) with the carried call", a, tc.cause)
 			}
 		})
 	}

@@ -28583,6 +28583,17 @@ skill versions); people add theirs to the sections before it, at the end of the 
     where they refused it as one that found nothing to fix, so a next cycle queued on the description line ended
     before it started. Ported by name, failing first on that row: `TestACleanReReviewEndsTheLoop` and
     `TestAChangesRequestedReReviewWithNoNewFindingsIsNotClean` (below the cap, at the cap, the description line).
+  - The loop's end reads the calls it asks against magnum's own threads in the re-review's threads file, when the
+    round wrote it after each call's report (the engine's freshNeedsYou and freshCarried on that file, `freshCalls`):
+    a thread resolved asks nothing (and a clean re-review then ends the loop as done), one whose answer is what its
+    call asks for asks only to resolve it, with a `fix.calls_settled` event. This build reads no GitHub thread (the
+    factory's GitHub has no thread reader; T4a.3 brings the reads as the App with the external file), so a file
+    older than the report keeps the calls as they are, and the settle's own look and dropFixerAnswered wait for
+    T4a.3. The file's readers move into fixwork with this first factory reader (`ThreadsFileNow`, `AnswerOf`,
+    `EntryAnswered`, and `FreshFromFile` over `FreshEntries`); the engine calls them under its names. Ported by name,
+    failing first (the resolved and the acknowledged rows):
+    `TestTheLoopsEndAsksNoReplyForAFixedFindingTheReReviewShowsAnswered`; and a turn that pushed nothing ends with
+    the calls the loop carries (a row of `TestTheFactorysFixerCarriesTheCallsBackAtEveryEnd`).
 
 ## Learned rules
 

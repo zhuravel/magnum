@@ -20098,6 +20098,13 @@ var (
 
 FUNCTIONS
 
+func AnswerOf(replies []agents.ThreadReply) string
+    AnswerOf is the class a thread's answer carries (pipeline.ReplyFixed,
+    ReplyNotABug, ReplyWontFix or ReplyOther; "" for none), from its replies
+    oldest first: the latest reply that is not magnum's own, unless magnum
+    replied after it with anything but an acknowledgement (a rebuttal or an
+    answer argues the thread again).
+
 func AnsweredOf(entries []string, answered map[string]bool) []string
     AnsweredOf are the comment ids of entries that answered holds, sorted.
 
@@ -20207,6 +20214,11 @@ func DecisionsLeft(entries []string, decided []Decision, replied map[int64]bool)
     magnum's entry reads as the fixer's own ("<id> <path>:<line>: not fixed.
     …"), so its call asks the author to decide again.
 
+func EntryAnswered(n NeedsYouEntry, class string) bool
+    EntryAnswered reports whether a thread whose answer has class (AnswerOf)
+    answers what n's call asks: "Fixed in" a fix, "Won't fix" or "Not a bug" a
+    decline.
+
 func EscapeControls(s string) string
     EscapeControls is s with every control character but tab and newline (C0,
     DEL and C1) and every bidi or invisible format character (hiddenFormat)
@@ -20260,6 +20272,14 @@ func FreshEntries(entries []string, mine func(entry string) (NeedsYouEntry, int6
     the answer its call asks for (answers, of the thread's answer) asks only to
     resolve it, and is in answered by its comment id. Every other entry stays as
     it is; resolved counts what went.
+
+func FreshFromFile(entries []string, known map[string]bool, report, dir string) (kept []string, answered map[string]bool, resolved int)
+    FreshFromFile is entries, a fix report's "## Needs you" at report,
+    as magnum's own threads show them in the threads file of dir, a re-review's
+    written after the report (ThreadsFileNow), with the files beside report
+    placing each entry's thread (ReadThreadOwners): FreshEntries' rule, and
+    known, the threads found answered before, kept when the file says nothing.
+    resolved counts what went.
 
 func HeldDiff(ctx context.Context, hg HeldDiffGit, dir string, h HeldMerge) ([]byte, error)
     HeldDiff is held-merge.diff of h in dir's objects: a first line that names
@@ -20461,6 +20481,14 @@ func ShownCheckName(name string) bool
 func ThreadKey(root, latest int64) string
     ThreadKey is the key of another reviewer's thread: its first comment and its
     latest.
+
+func ThreadsFileNow(dir, report string) (map[int64]ThreadNow, bool)
+    ThreadsFileNow reads magnum's threads from the threads file in dir,
+    a re-review's, when it was written after report (the fixer's, so after its
+    call). The replies that round's judge wrote to its replies file came after
+    the file's read, so each is magnum's last word in its thread. ok is false
+    for no dir, no file, one written before the report, or one that cannot be
+    read.
 
 func TransientRead(err error) bool
     TransientRead is transientRead, for the factory's settle, which confirms a

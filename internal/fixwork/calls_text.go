@@ -33,6 +33,7 @@ import (
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/pipeline"
+	"github.com/zhuravel/magnum/internal/postreview"
 	"github.com/zhuravel/magnum/internal/textx"
 )
 
@@ -391,4 +392,108 @@ func ReviewDescribes(dir string) bool {
 		Body string `json:"body"`
 	}
 	return json.Unmarshal(b, &review) == nil && descriptionLineRe.MatchString(review.Body)
+}
+
+// EntryAnswered reports whether a thread whose answer has class (AnswerOf)
+// answers what n's call asks: "Fixed in" a fix, "Won't fix" or "Not a bug"
+// a decline.
+func EntryAnswered(n NeedsYouEntry, class string) bool {
+	switch class {
+	case pipeline.ReplyFixed:
+		return n.FixedIn != ""
+	case pipeline.ReplyWontFix, pipeline.ReplyNotABug:
+		return n.NotFixed
+	}
+	return false
+}
+
+// AnswerOf is the class a thread's answer carries (pipeline.ReplyFixed,
+// ReplyNotABug, ReplyWontFix or ReplyOther; "" for none), from its replies
+// oldest first: the latest reply that is not magnum's own, unless magnum
+// replied after it with anything but an acknowledgement (a rebuttal or an
+// answer argues the thread again).
+func AnswerOf(replies []agents.ThreadReply) string {
+	for _, r := range slices.Backward(replies) {
+		switch {
+		case !r.Own:
+			return r.Class
+		case r.Kind != postreview.ReplyAck:
+			return ""
+		}
+	}
+	return ""
+}
+
+// ThreadsFileNow reads magnum's threads from the threads file in dir, a
+// re-review's, when it was written after report (the fixer's, so after its
+// call). The replies that round's judge wrote to its replies file came
+// after the file's read, so each is magnum's last word in its thread. ok is
+// false for no dir, no file, one written before the report, or one that
+// cannot be read.
+func ThreadsFileNow(dir, report string) (map[int64]ThreadNow, bool) {
+	if dir == "" {
+		return nil, false
+	}
+	path := filepath.Join(dir, pipeline.ThreadsFile)
+	file, err := os.Stat(path)
+	if err != nil {
+		return nil, false
+	}
+	if rep, err := os.Stat(report); err != nil || !file.ModTime().After(rep.ModTime()) {
+		return nil, false
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, false
+	}
+	var threads []agents.ReviewThread
+	if json.Unmarshal(b, &threads) != nil {
+		return nil, false
+	}
+	var judge postreview.RepliesFile
+	if b, err := os.ReadFile(filepath.Join(dir, agents.PostRepliesFile)); err == nil && json.Unmarshal(b, &judge) != nil {
+		judge = postreview.RepliesFile{}
+	}
+	out := make(map[int64]ThreadNow, len(threads))
+	for _, t := range threads {
+		replies := slices.Clone(t.Replies)
+		for _, r := range judge.Replies {
+			if r.CommentID == t.CommentID {
+				replies = append(replies, agents.ThreadReply{Own: true, Kind: r.Kind})
+			}
+		}
+		out[t.CommentID] = ThreadNow{Resolved: t.Resolved, Answer: AnswerOf(replies)}
+	}
+	return out, true
+}
+
+// FreshFromFile is entries, a fix report's "## Needs you" at report, as
+// magnum's own threads show them in the threads file of dir, a re-review's
+// written after the report (ThreadsFileNow), with the files beside report
+// placing each entry's thread (ReadThreadOwners): FreshEntries' rule, and
+// known, the threads found answered before, kept when the file says
+// nothing. resolved counts what went.
+func FreshFromFile(entries []string, known map[string]bool, report, dir string) (kept []string, answered map[string]bool, resolved int) {
+	owners := ReadThreadOwners(filepath.Dir(report))
+	mine := func(entry string) (NeedsYouEntry, int64, bool) {
+		n, ok := ReadNeedsYouEntry(entry)
+		if !ok || !n.Asks() {
+			return n, 0, false
+		}
+		id, err := strconv.ParseInt(n.ID, 10, 64)
+		magnums, _ := owners.Owner(n)
+		return n, id, err == nil && magnums
+	}
+	if !slices.ContainsFunc(entries, func(entry string) bool { _, _, ok := mine(entry); return ok }) {
+		return entries, known, 0
+	}
+	threads, ok := ThreadsFileNow(dir, report)
+	if !ok {
+		return entries, known, 0
+	}
+	kept, answered, resolved = FreshEntries(entries, mine, threads, EntryAnswered)
+	if resolved == 0 && len(answered) == 0 {
+		return entries, nil, 0
+	}
+	return kept, answered, resolved
 }
