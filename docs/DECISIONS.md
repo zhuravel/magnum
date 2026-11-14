@@ -28301,7 +28301,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
     PATH it checked: the daemon's (recorded, or rebuilt with the shell's directories), or launchd's alone when the
     login shell did not answer. Tests, each failing first: `TestTheKeptRefsOfAPRGoFourteenDaysAfterItClosed`,
     `TestTheRemovalOfAPerPRCheckoutRemovesItsEmptyFolders` (internal/factory),
-    `TestDoctorSaysWhichPATHItCheckedForRedisCLI` (internal/cli).
+    `TestDoctorSaysWhichPATHItCheckedForRedisCLI` (internal/cli). The fixer's own session blocks a claim of its
+    checkout (the T3b ruling for T4a: the guard cannot tell whether it works), as T3b built it; pinned by
+    `TestTheFixersOwnSessionBlocksAClaimOfItsCheckout`, seen failing on the mutant that lets the PR's own sessions
+    pass. The claim at a new cycle was T3b's and stays so.
   - The fixwork moves T4a.1 has no reader for stay where they are, each with T4a.2's first factory reader: the
     external-threads writer (`fix_external`), readThreadOwners, needsYouCalls and FixCalls are all the settle's,
     the decisions' or the other reviewers' (T4a.2); T4a.1 moves none of them.
