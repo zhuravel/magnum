@@ -28638,6 +28638,61 @@ skill versions); people add theirs to the sections before it, at the end of the 
     review's m11 (no subject filter), m12 (the end matched by the work alone) and m13 (no search by FixRef after a
     restart cut the id) each fail it, as do a request matched by the work alone, the since bound dropped, and the
     slack dropped. Test only.
+- **The P3s of T4a.2's review** (2026-11-15, task T4a.2b of the move above, the follow-up branch off the fix round's
+  landed tip, 0720bc22, which the controller ruled one branch with T4a.2's items 5 and 6, since they touch the same
+  turn and settle code). The refusal of `[factory] fix = "on"` stays (T4a.3 lifts it in its last commit).
+  - A turn that went on after its pause places its calls (P3-1). Each run of the fixer has its own report folder,
+    and the settle and the loop's end name each call by magnum's threads file and review file beside the report
+    (`placeReview`), but the continue after a pause (`pausedTurn`'s Record) placed none, so a call of the resumed
+    run came out as "1 finding needs your call: <report>", with no link, and an optional call held as needs you.
+    It places them now, as the start does (the reviewer's B2: every way a run starts does). Test, failing first
+    (the reviewer's probe): `TestAResumedTurnPlacesItsCalls`, its row of a continue after a pause.
+  - A pause that comes after the time-up line keeps its grace (P3-2). The grace ran `pipeline.TimeUpGrace` from the
+    time-up line without the pause, so a turn told its time was up and then paused for hours failed at the first
+    tick after its resume, and the continue prompt did not repeat the instruction. Now the continue of such a turn
+    asks for the report now (`fixContinueTimeUpText`: stop the background tasks, write the report now, the new
+    run's report and marker), and its grace runs `TimeUpGrace` from the resume. Test, failing first:
+    `TestAPauseAfterTheTimeUpLineKeepsItsGrace` (no `fix.failed` at the first ticks after the resume, the prompt
+    asks for the report now, the turn fails once the grace after the resume ran out).
+  - The re-review is taken back in two more cases (P3-3). A stop while the loop is still in fixing after its
+    settle decided on the re-review (its request written, or being written, or its id cut by a restart: the wait
+    for magnum's answer included; `reReviewAsked`) asks magnum to take it back with the FixRef, as a stop in
+    reviewing does; so does the end at `magnum_late_after`, so a forced round that runs after all is no loop's to
+    read. An abort of a re-review magnum's table never took is refused by magnum ("nothing to abort"), harmlessly.
+    Tests, failing first: the "in the wait for magnum's answer" row of `TestStoppingALoopInReviewTakesBackItsReReview`,
+    and the abort with the FixRef in `TestAReReviewThatNeverComesNeedsYouAfterMagnumLateAfter`.
+  - The review's two surviving mutants die (P3-4). The code was right, so the tests are proved by the named
+    mutations: the "magnum answers at the second tick" row of
+    `TestMagnumStartsNoPlainRoundOnTheFixersPushBeforeItsReReview` (the loop still in fixing under its lease after
+    the tick that wrote its request, reviewing after magnum's answer) fails on m2 (no answer wait), and
+    `TestAPushGitHubShowsLateIsLookedAtAgain` (GitHub shows the old head twice and the push the third time: the
+    push settles, no `fix.failed`) fails on m18 (`fixPushLooks` at 1), and at 2 too. Test only.
+  - The port debt the settle leaves to T4a.3 (P3-5, no code here: the reviewer ruled each gap acceptable under the
+    refusal, since each asks more of you, never less), each gap with the engine's tests that T4a.3 ports with it:
+    - `dropFixerAnswered`, the drop of the calls in other reviewers' threads the fixer answered there after all:
+      `TestAFixInAnotherReviewersThreadAsksForAReplyOnlyWhereTheFixerDidNotAnswer` (fix_external_test) and
+      `TestTheSettleReadsTheThreadsOnce` (fix_calls_test).
+    - Your replies without the fix marker (`fix.unmarked`, and an unmarked reply of a gh fixer's run that is no
+      decision): `TestSettlementNamesAnAuthorReplyWithoutTheMarker` (fix_external_test) and
+      `TestAnUnmarkedReplyOfAFixRunIsNoDecision` (fix_decide_test).
+    - Your decisions, read at the settle: `TestTheAuthorsReplyAfterTheFixersCallIsADecision` (fix_decide_test).
+    - `optionalLeft`: the engine runs a next cycle on the optional work a re-review left under autofix = "open",
+      and its cap counts it; the factory ends a loop clean on optional work alone, and at its cap, with calls and
+      only optional work, ends as needs you with the calls alone (which the look reads as calls alone once T4d
+      lands). Tests: `TestAnOpenLoopGoesOnForASimplificationItsReReviewLeft` and
+      `TestAnOpenLoopAtItsCapSaysTheOptionalWorkLeft` (fix_open_test), `TestALoopEndsAsDoneWhenItsOptionalCallIsAllThatIsLeft`
+      (fix_optional_test), and the m16 cap row, "the cap, with only optional work left", of
+      `TestADecisionCallStillOpenAfterTheLoopPutsThePRBackInNeedsYou` (fix_beside_test).
+  - An attention raise that fails is sent again (P3-6). `raiseAttention` recorded the attention with request 0 and
+    went on, and the loop's end wrote its phase before the request, so a raise magnum's table did not take, or a
+    daemon stop between the two, lost it while the factory's alert still went out. Now the loop's end records the
+    attention in `loop.json` before it asks magnum (right after the phase, before the park and the release), and
+    each lane pass sends again a held loop's raise whose request is still 0 (`resendAttention`, with the key off
+    too: it only tells magnum), once, saying so (`fix.attention`), with no second alert. The resend is bounded (the
+    reviewer's B6): only while the loop is held with that attention not lifted and its request still 0, so a new
+    loop's start (`beginLoop` writes a record with none) or `magnum fix --done` (idle, lifted) drops it, and no late
+    raise lands over a newer state. Test, failing first: `TestAnAttentionRaiseThatFailsIsSentAgain` (a later tick
+    sends it, across a restart; a new loop before the resend and your `fix --done` before it send none).
 
 ## Learned rules
 

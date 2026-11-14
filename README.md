@@ -4597,7 +4597,11 @@ stages = [
   re-review that did not post or that Magnum refused (an older build), and no end within `[pipeline]
   magnum_late_after`, end it held for you: each raises the PR's attention in Magnum by request, the cap's words
   before any calls the loop carries, with the factory's alert; a `fix_done` request to the factory lifts the
-  fixer's calls by request (`magnum fix --done` sends one once the CLI's fix commands move to the factory). Stopping a loop that waits for its re-review asks Magnum to take that round back. A restart keeps the
+  fixer's calls by request (`magnum fix --done` sends one once the CLI's fix commands move to the factory); a raise
+  Magnum's requests table did not take is asked again at the next ticks while the loop stays held for it. Stopping
+  a loop whose re-review Magnum may hold (in `reviewing`, or still in `fixing` while it waits for Magnum's answer),
+  or a loop that ends at `magnum_late_after`, asks Magnum to take that round back. A turn told its time was up
+  before a pause is asked for its report again at its resume, and gets its grace from there. A restart keeps the
   fixer's pane: the next daemon takes the loop's lease once it ran out, and `magnum factory status` lists the fix
   loops at work. `fix_max_active` (at
   least 1, default 2) bounds

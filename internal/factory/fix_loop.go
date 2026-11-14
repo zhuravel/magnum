@@ -184,9 +184,12 @@ type loopEnding struct {
 
 // endFixLoop ends PR work w's loop as end says (the file's doc): its phase
 // idle, or held for an end that needs you, compared against w's (a stop
-// that ended it meanwhile wins), its lease released, its fixer parked and
-// its checkout let go, the end's event, and for an end that needs you the
-// PR's attention raised by request and an alert.
+// that ended it meanwhile wins), the loop's record of its end, with the
+// attention it raises recorded before magnum is asked (so a raise magnum's
+// table does not take, or that a daemon stop cuts, is sent again:
+// resendAttention), its lease released, its fixer parked and its checkout
+// let go, the end's event, and for an end that needs you the PR's attention
+// raised by request and an alert.
 func (e *Engine) endFixLoop(ctx context.Context, w registry.PRWork, end loopEnding) {
 	to := registry.PRWorkIdle
 	if end.cause != "" {
@@ -196,6 +199,14 @@ func (e *Engine) endFixLoop(ctx context.Context, w registry.PRWork, end loopEndi
 		e.log.Warn("fix lane: end a loop", "work", w.ID, "err", err)
 		return
 	}
+	l := e.loopOf(w)
+	l.Ended = cmp.Or(end.cause, strings.TrimPrefix(end.kind, "fix."))
+	if end.cause != "" {
+		l.Attention = &loopAttention{Why: end.msg, Cause: end.cause, At: e.now().UTC()}
+	}
+	if err := e.writeLoop(w, l); err != nil {
+		e.log.Warn("fix lane: record a loop's end", "work", w.ID, "err", err)
+	}
 	e.releaseLease(ctx, w)
 	if err := e.d.Runtime.ParkFixer(ctx, w.ID); err != nil {
 		e.log.Warn("fix lane: park the fixer of a loop that ended", "work", w.ID, "err", err)
@@ -203,38 +214,63 @@ func (e *Engine) endFixLoop(ctx context.Context, w registry.PRWork, end loopEndi
 	e.releaseFix(ctx, w, "", "its fix loop ended")
 	delete(e.fixRuns, w.ID)
 	delete(e.fixNotes, w.ID)
-	l := e.loopOf(w)
-	l.Ended = cmp.Or(end.cause, strings.TrimPrefix(end.kind, "fix."))
 	phase := registry.PhaseInfo
 	if end.kind == "fix.failed" {
 		phase = registry.PhaseFail
 	}
 	e.event(ctx, w.TaskID, end.kind, phase, workKey(w)+": "+end.msg)
 	if end.cause != "" {
-		l.Attention = e.raiseAttention(ctx, w, end.cause, end.msg)
+		e.raiseAttention(ctx, w, l, false)
 		e.alert(ctx, w.TaskID, workKey(w)+" needs you: "+end.msg)
-	}
-	if err := e.writeLoop(w, l); err != nil {
-		e.log.Warn("fix lane: record a loop's end", "work", w.ID, "err", err)
 	}
 }
 
-// raiseAttention asks magnum to raise PR work w's attention (cause, why)
-// on its PR row, silently: the factory alerts you itself. A request that
-// cannot be written is said in the work's events; the attention it would
-// have raised is recorded all the same, for `magnum fix --done`'s words.
-func (e *Engine) raiseAttention(ctx context.Context, w registry.PRWork, cause, why string) *loopAttention {
-	now := e.now().UTC()
-	a := &loopAttention{Why: why, Cause: cause, At: now}
+// raiseAttention asks magnum to raise the attention loop l of PR work w
+// recorded at its end (l.Attention) on its PR row, silently: the factory
+// alerts you itself. Its request's id goes in the loop's record; a request
+// that cannot be written is said in the work's events (once while it fails,
+// again: a later tick's resend) and is sent again (resendAttention).
+func (e *Engine) raiseAttention(ctx context.Context, w registry.PRWork, l fixLoop, again bool) {
+	a := l.Attention
 	id, err := e.askMagnum(ctx, fixwork.ReqFixAttention, fixwork.AttentionPayload{Repo: w.Repo, Number: w.Number, Raise: true,
-		Cause: cause, Why: why, At: now})
+		Cause: a.Cause, Why: a.Why, At: a.At})
 	if err != nil {
-		e.event(ctx, w.TaskID, "fix.attention", registry.PhaseFail, fmt.Sprintf("%s: magnum could not be asked to raise the PR's "+
-			"attention (%s): %v", workKey(w), cause, err))
-		return a
+		what := fmt.Sprintf("%s: magnum could not be asked to raise the PR's attention (%s): %v; the factory asks again at its next ticks",
+			workKey(w), a.Cause, err)
+		if again {
+			e.fixNote(ctx, w, "attention", what)
+			return
+		}
+		e.event(ctx, w.TaskID, "fix.attention", registry.PhaseFail, what)
+		return
 	}
 	a.Request = id
-	return a
+	if err := e.writeLoop(w, l); err != nil {
+		e.log.Warn("fix lane: record the attention's request", "work", w.ID, "err", err)
+	}
+	if again {
+		delete(e.fixNotes, w.ID)
+		e.event(ctx, w.TaskID, "fix.attention", registry.PhaseInfo, fmt.Sprintf("%s: magnum was asked again to raise the PR's attention (%s), "+
+			"which its requests table did not take at the loop's end (magnum request %d)", workKey(w), a.Cause, id))
+	}
+}
+
+// resendAttention sends again the attention raise of PR work w's loop that
+// magnum's requests table did not take at the loop's end (the review of
+// T4a.2, its P3-6), bounded as the reviewer's B6 on T4a.2b says: only while
+// the loop is held with that attention not lifted and its request still 0,
+// so a new loop's start (beginLoop writes a record with none) or `magnum fix
+// --done` (idle, lifted) drops it, and no late raise lands over a newer
+// state.
+func (e *Engine) resendAttention(ctx context.Context, w registry.PRWork) {
+	if w.Phase != registry.PRWorkHeld {
+		return
+	}
+	l, ok, err := e.readLoop(w)
+	if err != nil || !ok || l.Attention == nil || l.Attention.Request != 0 || !l.Attention.Lifted.IsZero() {
+		return
+	}
+	e.raiseAttention(ctx, w, l, true)
 }
 
 // askMagnum writes a request of kind to magnum's daemon (Deps.MagnumRequests)

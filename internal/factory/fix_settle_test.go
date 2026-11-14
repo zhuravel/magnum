@@ -621,6 +621,86 @@ func TestEveryEndThatNeedsYouRaisesThePRsAttentionByRequest(t *testing.T) {
 	}
 }
 
+// An attention raise that fails is sent again (the review of T4a.2, its
+// P3-6): the loop's end records the attention before it asks magnum, so
+// when magnum's requests table does not take the raise (or the daemon stops
+// in between) a later tick raises it, once, across a restart too; the alert
+// went out at the end and is not said again. The resend is bounded (the
+// reviewer's B6 on T4a.2b): only while the loop is held with that attention
+// not lifted and its request still 0, so a new loop's start or your `magnum
+// fix --done` before the resend drops it, and no late raise lands over a
+// newer state.
+func TestAnAttentionRaiseThatFailsIsSentAgain(t *testing.T) {
+	call := "2101 P1 app/models/offer.rb:42: not fixed. The author's call: a schema change"
+	for _, tc := range []struct {
+		name   string
+		then   func(r *settleRig, w registry.PRWork) // after the failed raise, before the later ticks
+		raises int                                   // the raises magnum's table took in all
+	}{
+		{"a later tick sends it", func(r *settleRig, _ registry.PRWork) { r.restart() }, 1},
+		{"a new loop starts before the resend", func(r *settleRig, _ registry.PRWork) {
+			r.magnumReviews(strings.Repeat("c", 40), [4]int{0, 1, 0, 0})
+			if q := r.ask(ReqFix, FixPayload{PRRef: shopPR}); q.State != registry.RequestDone {
+				r.t.Fatalf("the new fix: %s %q", q.State, q.Result)
+			}
+		}, 0},
+		{"your fix --done before the resend", func(r *settleRig, w registry.PRWork) {
+			l := r.loop(w.ID)
+			if q := r.ask(ReqFixDone, FixDonePayload{PRRef: shopPR, Seen: fixwork.AttentionMessage(l.Attention.Why)}); q.State != registry.RequestDone {
+				r.t.Fatalf("fix --done: %s %q", q.State, q.Result)
+			}
+		}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newSettleRig(t)
+			w, run := r.fixerAtWork(r.fixes, shopPR)
+			r.report(run, nil, call)
+			r.rt.endFixer(run, store.RunEnded, "", false)
+			r.reqs.mu.Lock()
+			r.reqs.err = errors.New("database is locked")
+			r.reqs.mu.Unlock()
+			r.fixTick()
+			r.reqs.mu.Lock()
+			r.reqs.err = nil
+			r.reqs.mu.Unlock()
+			if got := r.work(w.ID).Phase; got != registry.PRWorkHeld {
+				t.Fatalf("the loop is %s, want held for you", got)
+			}
+			if a := r.reqs.attentions(t); len(a) != 0 {
+				t.Fatalf("attention requests %+v while magnum's table took none", a)
+			}
+			if l := r.loop(w.ID); l.Attention == nil || l.Attention.Request != 0 || !strings.Contains(l.Attention.Why, "#discussion_r2101") {
+				t.Fatalf("the loop's record of its attention %+v, want it kept with no request", l.Attention)
+			}
+			tc.then(r, w)
+			for range 3 {
+				r.clock.Add(time.Minute)
+				r.fixTick()
+			}
+			var raises []fixwork.AttentionPayload
+			for _, a := range r.reqs.attentions(t) {
+				if a.Raise {
+					raises = append(raises, a)
+				}
+			}
+			if len(raises) != tc.raises {
+				t.Fatalf("attention raises %+v, want %d", raises, tc.raises)
+			}
+			if tc.raises > 0 {
+				if raises[0].Cause != causeNeedsYou || !strings.Contains(raises[0].Why, "#discussion_r2101") {
+					t.Fatalf("the raise sent again %+v, want the loop's end's", raises[0])
+				}
+				if l := r.loop(w.ID); l.Attention == nil || l.Attention.Request == 0 {
+					t.Fatalf("the loop's record of its attention %+v, want the request sent again", l.Attention)
+				}
+			}
+			if evs := r.eventsWith("alert", "example/shop#7 needs you"); len(evs) != 1 {
+				t.Fatalf("alerts %+v, want the end's alone", r.events(0, "alert"))
+			}
+		})
+	}
+}
+
 // reReviewPosts makes magnum's re-review of head on PR work w post, with
 // counts its findings by priority, and runs the ticks that read it.
 func (r *settleRig) reReviewPosts(w registry.PRWork, head string, counts [4]int) {
