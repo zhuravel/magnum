@@ -246,7 +246,6 @@ func (e *Engine) settleHeld(ctx context.Context, w registry.PRWork, t fixerTurn)
 	case head == lc.Base:
 		lc.Next, lc.Skipped = localNextPush, "the fixer committed nothing, so its local review had nothing to review"
 	case last != nil && head == last.Head: // the fixer committed nothing on the last round's findings: that round is the cap
-		e.settleLocal(ctx, w, t, lc)
 		e.stopAtLocalCap(ctx, w, t, lc, *last, "the fixer committed nothing on its findings")
 		return
 	case last == nil:
@@ -708,6 +707,7 @@ func (e *Engine) stopAtLocalCap(ctx context.Context, w registry.PRWork, t fixerT
 		e.fixNote(ctx, w, "local result", fmt.Sprintf("the local round's result cannot be read (%v): the next tick reads it again", err))
 		return
 	}
+	lc.Rounds = slices.Clone(lc.Rounds)
 	at := &lc.Rounds[len(lc.Rounds)-1]
 	if !at.Ended || at.Exit != registry.ExitCap {
 		if !e.endLocalCycle(ctx, w, at, p.Head, registry.ExitCap) {

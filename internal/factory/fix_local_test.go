@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
@@ -386,6 +387,102 @@ func TestASafeStopPushesAndAnUnsafeStopNeedsYou(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A blocking round whose findings the fixer then committed nothing on is
+// the cycle's cap: no second round of the same head, its cycle closes at
+// the cap, and its safe stop pushes.
+func TestALocalRoundTheFixerCommittedNothingOnIsTheCap(t *testing.T) {
+	r := newLocalFixRig(t, blockingRound("P2", 42, store.VerdictNonBlocking))
+	w, run := r.fixerAtWork(r.fixes, shopPR)
+	r.heldTurn(run, headB)
+	_, run2 := r.turnOf(w.ID)
+	r.heldTurn(run2, headB)
+	if n := len(r.review.calls()); n != 1 {
+		t.Fatalf("%d local rounds, want none of a head reviewed already", n)
+	}
+	if cs := r.workCycles(w.ID); len(cs) != 1 || cs[0].Exit != registry.ExitCap {
+		t.Fatalf("the work's local rounds %+v, want round 1 closed at the cap", cs)
+	}
+	if conts := r.continues(); len(conts) != 2 || !strings.Contains(conts[1], "the fixer committed nothing on its findings") {
+		t.Fatalf("the cycle's later turns %q, want the safe stop's push", conts)
+	}
+}
+
+// A restart during a fix cycle's local round runs the round again in its
+// cycle: the daemon's stop ends the round with nothing written, and the
+// next daemon, once it took the loop's lease, launches it again in the same
+// review cycle of the PR work, then goes on from its result to the push.
+func TestARestartDuringALocalRoundRunsItAgainInItsCycle(t *testing.T) {
+	r := newLocalFixRig(t, cleanRound)
+	r.review.mu.Lock()
+	r.review.block = make(chan struct{})
+	r.review.mu.Unlock()
+	w, run := r.fixerAtWork(r.fixes, shopPR)
+	r.settleRig.mu.Lock()
+	r.head = headB
+	r.settleRig.mu.Unlock()
+	r.report(run, []string{headB[:7]})
+	r.rt.endFixer(run, store.RunEnded, "", false)
+	r.tick() // the round launches, and waits
+	if got := r.work(w.ID); got.Phase != registry.PRWorkLocalReview {
+		t.Fatalf("the loop is %s while its local round runs, want local_review", got.Phase)
+	}
+	r.restart()
+	r.review.mu.Lock()
+	r.review.block = nil
+	r.review.mu.Unlock()
+	r.clock.Add(r.e.fixLeaseFor() + time.Minute) // the stopped daemon's lease runs out
+	r.fixTick()
+	if n := len(r.review.calls()); n != 2 {
+		t.Fatalf("%d local rounds, want the cut one and its run again", n)
+	}
+	if cs := r.workCycles(w.ID); len(cs) != 1 || cs[0].Exit != registry.ExitClean {
+		t.Fatalf("the work's local rounds %+v, want the one cycle, ended clean by its run again", cs)
+	}
+	if conts := r.continues(); len(conts) != 1 || !strings.Contains(conts[0], "found them clean") {
+		t.Fatalf("the cycle's later turns %q, want the push", conts)
+	}
+}
+
+// You stopping a loop whose local round runs ends that round, nothing of it
+// read (it writes no result), and closes its review cycle as the
+// operator's end before the checkout is let go.
+func TestAStopOfTheLoopEndsItsLocalRound(t *testing.T) {
+	r := newLocalFixRig(t, cleanRound)
+	r.review.mu.Lock()
+	r.review.block = make(chan struct{})
+	r.review.mu.Unlock()
+	w, run := r.fixerAtWork(r.fixes, shopPR)
+	r.settleRig.mu.Lock()
+	r.head = headB
+	r.settleRig.mu.Unlock()
+	r.report(run, []string{headB[:7]})
+	r.rt.endFixer(run, store.RunEnded, "", false)
+	r.tick() // the round launches, and waits
+	if _, err := r.e.stopFix(r.ctx, shopPR); err != nil {
+		t.Fatal(err)
+	}
+	r.e.waitBackground()
+	if cs := r.workCycles(w.ID); len(cs) != 1 || cs[0].Exit != registry.ExitOperator || cs[0].Ended.IsZero() {
+		t.Fatalf("the stopped loop's local rounds %+v, want its round ended by you", cs)
+	}
+	if _, ok, err := readRoundResult(r.e.workDir(w), cs0(r, w).N); err != nil || ok {
+		t.Fatalf("the stopped round left a result (%v, %v)", ok, err)
+	}
+	if got := r.work(w.ID); got.Phase != registry.PRWorkIdle {
+		t.Fatalf("the stopped loop is %s, want idle", got.Phase)
+	}
+}
+
+// cs0 is PR work w's first local round.
+func cs0(r *localFixRig, w registry.PRWork) registry.Cycle {
+	r.t.Helper()
+	cs := r.workCycles(w.ID)
+	if len(cs) == 0 {
+		r.t.Fatal("no local round")
+	}
+	return cs[0]
 }
 
 // A fix cycle's local round runs at the lowest priority, behind a task's

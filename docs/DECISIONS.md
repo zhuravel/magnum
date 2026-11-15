@@ -29796,7 +29796,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `TestASmallP3OnlyFixSkipsTheLocalRound` (40 lines skip, 41 run; the skip names no local round),
     `TestAtMostTwoLocalRoundsPerCycle` (with Q2's marks and counts), `TestASafeStopPushesAndAnUnsafeStopNeedsYou` (a
     P2 left pushes and names the cap's round; a P1 left, and cap_go_on 0, need you), and
-    `TestAFixLocalRoundWaitsBehindATasksHeavyStage` (a task's held slot, then a task's wait); `TestTheKeyOffRunsNoLocalRound`
+    `TestAFixLocalRoundWaitsBehindATasksHeavyStage` (a task's held slot, then a task's wait), with
+    `TestALocalRoundTheFixerCommittedNothingOnIsTheCap`, `TestARestartDuringALocalRoundRunsItAgainInItsCycle` and
+    `TestAStopOfTheLoopEndsItsLocalRound` beside them; `TestTheKeyOffRunsNoLocalRound`
     and `TestACIFixsCycleRunsNoLocalRound` pass on the base's behaviour by design. Beside them:
     `TestAFactoryAndAMagnumOnTheSameBuildAgreeOnTheLocalCheck` (engine_test, B1; fails when the factory hashes the
     prompt without its shared blocks), `TestARoundOfAPRsFixWorkTakesTheWorksOwnNumber` (evalrun),
