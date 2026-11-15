@@ -85,20 +85,31 @@ type fixLoop struct {
 	// made in one may be a gh fixer's, which posts as you (busy). A cycle's
 	// span opens at its start (beginLoop for a loop's first, startFix for a
 	// next one) and closes at its push's re-review (toReviewing) or at any
-	// end of its loop (endFixLoop, stopFix, failFix, a refused start, the
-	// lane switched off), and a start closes one a crash left open
-	// (openSpan): no re-review and no ended loop holds a word of yours.
-	Spans []loopSpan `json:"spans,omitempty"`
+	// end of its loop (endFixLoop, stopFix, failFix), and a start closes one
+	// a crash left open (openSpan): no re-review and no ended loop holds a
+	// word of yours. A start that did not go out (refused, the lane
+	// switched off) leaves no span (dropStartSpan). SpansCut says the
+	// record dropped its oldest spans for the bound (fixLoopSpans): every
+	// time before the oldest it keeps is then busy.
+	Spans    []loopSpan `json:"spans,omitempty"`
+	SpansCut bool       `json:"spans_cut,omitempty"`
+	// Unstarted says no turn of this loop went out yet: beginLoop sets it
+	// and the loop's first turn clears it (turnStarted). The next loop
+	// starts from what an unstarted loop started from (beginLoop), so a
+	// start that did not go out drops no call of yours.
+	Unstarted bool `json:"unstarted,omitempty"`
 	// OthersUnread is what the fixer of the last cycle did not get of the
 	// other reviewers' items ("not read (HTTP 502)"; "" when it got all).
 	OthersUnread string `json:"others_unread,omitempty"`
 }
 
 // loopSpan is a loop's cycle at work: from its start to its push's
-// re-review or its loop's end (To zero while it runs).
+// re-review or its loop's end (To zero while it runs); Turn says the
+// cycle's turn went out in it (its prompt), so its fixer may have worked.
 type loopSpan struct {
 	From time.Time `json:"from"`
 	To   time.Time `json:"to,omitzero"`
+	Turn bool      `json:"turn,omitempty"`
 }
 
 // fixLoopSpans bounds the cycles' spans a record keeps: ten loops' worth
@@ -107,12 +118,48 @@ const fixLoopSpans = 30
 
 // openSpan starts a span at now, closing at now one still open (a crash
 // cut the end that would have closed it), so no span runs on past the
-// next one's start; the oldest beyond fixLoopSpans go.
+// next one's start; the oldest beyond fixLoopSpans go, and the record says
+// it cut them (SpansCut).
 func (l *fixLoop) openSpan(now time.Time) {
 	l.closeSpan(now)
 	l.Spans = append(slices.Clone(l.Spans), loopSpan{From: now})
 	if n := len(l.Spans); n > fixLoopSpans {
-		l.Spans = l.Spans[n-fixLoopSpans:]
+		l.Spans, l.SpansCut = l.Spans[n-fixLoopSpans:], true
+	}
+}
+
+// turnOut marks that the turn of the cycle at work went out (its prompt):
+// the loop is started, and the cycle's span holds a fixer at work.
+func (l *fixLoop) turnOut() {
+	l.Unstarted = false
+	if n := len(l.Spans); n > 0 && l.Spans[n-1].To.IsZero() {
+		l.Spans[n-1].Turn = true
+	}
+}
+
+// dropStartSpan ends the span of PR work w's start that did not go out (R-P3-1
+// of the review of T4a.3a's fix round: a start refused after its span
+// opened, the fix lane switched off before its turn): an open span whose
+// turn never went out goes, since no fixer worked in it, so the start
+// leaves no span; one a crash left open after its turn went out is closed
+// at now. A PR with no loop record has none, and a record that cannot be
+// written is logged.
+func (e *Engine) dropStartSpan(w registry.PRWork) {
+	l, ok, err := e.readLoop(w)
+	if err != nil || !ok {
+		return
+	}
+	n := len(l.Spans)
+	switch {
+	case n == 0 || !l.Spans[n-1].To.IsZero():
+		return
+	case l.Spans[n-1].Turn:
+		l.Spans[n-1].To = e.now().UTC()
+	default:
+		l.Spans = slices.Clone(l.Spans[:n-1])
+	}
+	if err := e.writeLoop(w, l); err != nil {
+		e.log.Warn("fix lane: record the end of a start that did not go out", "work", w.ID, "err", err)
 	}
 }
 
@@ -183,10 +230,19 @@ func (e *Engine) fixBusy(w registry.PRWork, l fixLoop) func(time.Time) bool {
 // cycle spans its runs and its claim, resume and settle around them, so it
 // holds a word of yours no decision more often, never less, and leaves out
 // the re-reviews between the cycles, as the runs do); now ends a span
-// still at work.
+// still at work. Once the record cut its oldest spans (SpansCut), every
+// time up to the oldest it keeps is busy too, so a span pushed out never
+// lets an old fixer's word read as yours: the bound limits only precision
+// (the controller's ruling on R-P3-1). With no span cut the rule adds
+// nothing, and the time between the PR's flip and its first factory span is
+// not busy: no fixer of the PR was at work then.
 func (l fixLoop) busy(now time.Time) func(time.Time) bool {
 	spans := slices.Clone(l.Spans)
+	cut := l.SpansCut && len(spans) > 0
 	return func(at time.Time) bool {
+		if cut && !at.After(spans[0].From) {
+			return true
+		}
 		return slices.ContainsFunc(spans, func(s loopSpan) bool {
 			to := s.To
 			if to.IsZero() {
@@ -383,23 +439,41 @@ func (e *Engine) beginLoop(w registry.PRWork, by string) error {
 	if err := os.Remove(e.turnPath(w)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("the last loop's turn record cannot be retired (%w)", err)
 	}
-	prev, had, _ := e.readLoop(w)
 	now := e.now().UTC()
-	l := fixLoop{Work: w.ID, StartedAt: now, By: by, Runs: prev.Runs, ContextUnknown: prev.ContextUnknown, Optional: prev.Optional}
-	if a := prev.Attention; a != nil && a.Lifted.IsZero() { // the calls its held end asked stay asked
-		l.Calls = prev.Calls
-	}
-	if !had { // the PR's first loop since the handover: magnum's calls, as the import took them
-		if in, ok := e.importedCalls(w); ok {
-			l.Calls, l.Optional = in.Calls, in.Optional
-		}
-	}
-	l.Spans = prev.Spans
+	l := e.nextLoop(w, by, now)
 	l.openSpan(now) // an earlier loop's span a crash left open ends here
 	if err := e.writeLoop(w, l); err != nil {
 		return fmt.Errorf("the loop's record cannot be written (%w)", err)
 	}
 	return nil
+}
+
+// nextLoop is the record a loop that starts on PR work w at now begins
+// with, before its span (beginLoop; the decide reads the calls it would
+// ask): of the earlier loop its count of the fixer's turns, its pane's
+// missing context figure and the optional calls, and the calls you are
+// asked: those the earlier loop's held end asked while that attention is
+// not lifted; magnum's, as the import took them, for the PR's first loop
+// since the handover; and, after a loop no turn of which went out (a start
+// refused, stopped or switched off before it: Unstarted, with no attention
+// of its own), what that loop started from, so a start that did not go out
+// drops no call of yours and no import (R-P3-1 of the review of T4a.3a's
+// fix round). The spans are the earlier loop's.
+func (e *Engine) nextLoop(w registry.PRWork, by string, now time.Time) fixLoop {
+	prev, had, _ := e.readLoop(w)
+	l := fixLoop{Work: w.ID, StartedAt: now, By: by, Runs: prev.Runs, ContextUnknown: prev.ContextUnknown, Optional: prev.Optional,
+		Unstarted: true, Spans: prev.Spans, SpansCut: prev.SpansCut}
+	switch a := prev.Attention; {
+	case had && prev.Unstarted && a == nil: // the start before did not go out: this one starts from where it started
+		l.Calls = prev.Calls
+	case a != nil && a.Lifted.IsZero(): // the calls its held end asked stay asked
+		l.Calls = prev.Calls
+	case !had: // the PR's first loop since the handover: magnum's calls, as the import took them
+		if in, ok := e.importedCalls(w); ok {
+			l.Calls, l.Optional = in.Calls, in.Optional
+		}
+	}
+	return l
 }
 
 // loopEnding is how a loop ends: its event's kind (fix.done, fix.needs_you,

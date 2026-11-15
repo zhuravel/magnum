@@ -242,7 +242,7 @@ func (e *Engine) refuseStart(ctx context.Context, w registry.PRWork, why string,
 	if err := e.reg.UpdatePRWork(ctx, w.ID, []string{registry.PRWorkFixing}, to, nil); err != nil {
 		e.log.Warn("fix lane: put back a refused start", "work", w.ID, "err", err)
 	} else {
-		e.endSpan(w, "") // a start refused after its loop began (the owner row's second read) is at work no more
+		e.dropStartSpan(w) // a start refused after its span opened (the owner row's second read) leaves none
 	}
 	e.releaseLease(ctx, w)
 	delete(e.fixRuns, w.ID)

@@ -411,10 +411,16 @@ func (e *Engine) stopFix(ctx context.Context, pr PRRef) (string, error) {
 	if asked { // its forced re-review goes too, in line or in its round, from the answer wait on (the reviewer's P3-3, the review's P3-3)
 		e.abortReReview(ctx, w, l, "you stopped the loop")
 	}
-	l.Ended = "stopped"
-	l.closeSpan(e.now().UTC())
-	if err := e.writeLoop(w, l); err != nil {
-		e.log.Warn("fix lane: record a stopped loop", "work", w.ID, "err", err)
+	// A queued first fix never began: it writes no loop record, so the next
+	// start begins from what this one would have (R-P3-1 of the review of
+	// T4a.3a's fix round: a record here made the next loop skip magnum's
+	// imported calls).
+	if began := w.Phase != registry.PRWorkQueued || w.Cycle > 1; began {
+		l.Ended = "stopped"
+		l.closeSpan(e.now().UTC())
+		if err := e.writeLoop(w, l); err != nil {
+			e.log.Warn("fix lane: record a stopped loop", "work", w.ID, "err", err)
+		}
 	}
 	if err := e.reg.ReleasePRWorkLease(ctx, w.ID, w.LeaseHolder); err != nil {
 		e.log.Warn("fix lane: release a stopped loop's lease", "work", w.ID, "err", err)

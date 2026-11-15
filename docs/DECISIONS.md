@@ -29156,6 +29156,57 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `fix.failed`: the row "a run that ends with no report" of `TestSettlementNamesAnAuthorReplyWithoutTheMarker`;
     mutant unmarked-failed-run-not-called). P3-12 (the CLI's gh identity env) is T4a.3a2's item 0, and
     fix_others_test stays T4d's.
+- **The factory's fix loop writes to the PR's threads** (2026-11-15, task T4a.3a2 of the move above, the write side
+  after T4a.3a's reads: the decide handler, fix_comment, fix_description, the App fixer's replies and the rest of the
+  settle's ports). The refusal of `[factory] fix = "on"` stays; it lifts in T7's last commit, once the CLI reaches the
+  factory's fix commands. First, item 0, the controller's rulings after T4a.3a's review and its fix round's:
+  - One maker of an identity's clients in the factory daemon (P3-12). `stagingIdentities.of` (the staging reads) and
+    `named` (the fix lane's clients by an identity's name, `factory.ThreadClients`: the thread reads and the replies
+    the decide posts) made an identity's source, client and gh env with the same code twice; both now take
+    `madeLocked`. Test: a row of `TestTheStagingGitEnvIsThePollIdentitysOrNone`, `named` of a gh identity first in a
+    daemon of its own: its client's Env is the one `of` makes (your gh config dir, the token variables empty). The
+    code was right: proved by the review's mutant cli-named-no-env, which fails the row.
+  - A next cycle's prompt and failFix's end get their tests (R-P3-2, R-P3-3; code that was right, each proved by the
+    review's mutant): a row of `TestAStartThatWaitsReadsGitHubOnlyWhenItGoesOut` for a prompt held on a hold while
+    the budget falls below the floor (no read, "its prompt waits" said once; promptturn-floor-dropped), a row of
+    `TestAFixJobThatCannotListTheOtherReviewersGoesOnWithoutThem` for a prompt whose read fails (the prompt goes out
+    without the file, the loop goes on; prompt-read-fails-record), and a check of `ended: failed` in the row "an
+    earlier loop whose fixer did not start" of `TestAReplyOfYoursAfterALoopThatEndedEarlyIsStillYourDecision`
+    (failfix-no-ended).
+  - A start that does not go out leaves the loop's record as it was before it (R-P3-1). A start refused after
+    `beginLoop` (the owner row's second read failing, which is tried again), a queued first fix you stopped before it
+    began, and the fix lane switched off during a start each wrote a record that no loop ran: the retry's
+    `beginLoop` read it as an earlier loop with no attention, so it dropped the calls the held loop before had left
+    you, and found a record, so it skipped magnum's imported calls; your reply after such a call was then an answer,
+    not your decision, and the fixer did not build it. Of the review's two ways, the second: `beginLoop` (now
+    `nextLoop`, which the decide reads too) starts after a loop no turn of which went out (`Unstarted`, set at its
+    start and cleared when its first turn goes out, with no attention of its own) from what that loop started from,
+    so its calls and the import carry through; `stopFix` writes no record for a queued first fix (it never began);
+    and a start that did not go out leaves no span: each span says whether its cycle's turn went out (`Turn`, set
+    as the prompt goes out), and a refused start and the key's putback drop an open span whose turn never went out
+    (`dropStartSpan`; one whose turn went out, a crash's, is closed as before), so no empty span fills the record's
+    bound and no such span holds a later word of yours. Chosen over restoring the earlier record at the refusal: a
+    restart between the start and the refusal would lose the earlier record, where `Unstarted` is in the file. A
+    loop that failed before its fixer's turn (`failFix`) keeps its closed span, as T4a.3a's test wants, and is
+    `Unstarted` too, so the next loop starts from what it started from. Test, failing first:
+    `TestAStartThatDidNotGoOutKeepsTheCallsTheLoopBeforeLeft` (the review's four rows: the owner row's second read
+    failing once after a held loop with a call, the same for the PR's first loop after the handover with the
+    import's calls, a queued first fix stopped and then asked again, the key off during a start and on again: your
+    reply marked your decision with its link in the file of the start that goes out, and every span one of a turn
+    that went out). The review's survivors refused-span-open and fixoff-span-open fail it.
+  - The bound of 30 spans limits only precision (the controller's ruling with R-P3-1). Once the record cut its oldest
+    spans for the bound (`SpansCut`), every time up to the oldest span it keeps is busy, so a span pushed out never
+    lets an old gh fixer's word read as yours; under a fixer App nothing changes, since busy is read for a gh fixer
+    alone. The ruling's words were "every time before the oldest kept span" with no condition; the condition, a cut,
+    is kept because without it the time between the PR's flip and its first factory loop would be busy, and P3-1's
+    row "a gh fixer, your reply after the handover" of `TestTheFirstLoopAfterTheHandoverTakesMagnumsCalls` (a reply
+    after the flip on a call magnum's import carried, before the first loop: your decision, as ruled) fails then
+    (proved: with the rule unconditional it reads no decision). The reviewer's last look reasoned that every call a
+    loop asks about is made after the PR's first factory span or before the flip; an imported call answered between
+    the flip and that span is the case that reasoning left out. With no span cut the rule adds nothing. Test:
+    `TestTheLoopRecordKeepsTheSpansOfItsLastTenLoops` (the loop before the last ten kept is busy now, where it was
+    not, a re-review between two kept spans is not, and a record that cut nothing holds no time before its first
+    span; with the rule dropped it fails).
 
 ## Learned rules
 

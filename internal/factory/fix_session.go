@@ -227,7 +227,7 @@ func (e *Engine) tendFix(ctx context.Context, w registry.PRWork) {
 	}
 	if !e.cfg.Factory.Fixes() { // no fixer starts with the key off: the fix waits in line
 		if err := e.reg.UpdatePRWork(ctx, w.ID, []string{w.Phase}, registry.PRWorkQueued, nil); err == nil {
-			e.endSpan(w, "")
+			e.dropStartSpan(w) // no turn of this cycle went out: it leaves no span
 			e.releaseLease(ctx, w)
 			e.fixNote(ctx, w, "fix off", `[factory] fix is not "on": the fix waits in line, and no fixer starts`)
 		}
@@ -339,6 +339,7 @@ func (e *Engine) turnStarted(ctx context.Context, w registry.PRWork, run *fixRun
 			l = fixLoop{Work: w.ID, StartedAt: e.now().UTC()}
 		}
 		l.Runs++
+		l.turnOut() // the loop is started, and its cycle's span holds a fixer at work
 		if err := e.writeLoop(w, l); err != nil {
 			e.log.Warn("fix lane: count a fixer's turn", "work", w.ID, "err", err)
 		}

@@ -644,7 +644,13 @@ func TestTheFirstLoopAfterTheHandoverTakesMagnumsCalls(t *testing.T) {
 // A span per cycle keeps the reach the record had with a span per loop:
 // the spans of the last ten loops of fix_cycles' default three cycles
 // each, so a gh fixer's word in the oldest of them is still held for the
-// fixer's (busy), and older ones go.
+// fixer's (busy), and older ones go. A span pushed out never lets an old
+// fixer's word read as yours (the controller's ruling on R-P3-1 of the
+// review of T4a.3a's fix round): once the record cut its oldest spans,
+// every time up to the oldest it keeps is busy, so the bound limits only
+// precision, while a re-review between the kept spans is still not busy.
+// A record that cut nothing holds no time before its first span: the time
+// between the PR's flip and its first factory loop is no fixer's.
 func TestTheLoopRecordKeepsTheSpansOfItsLastTenLoops(t *testing.T) {
 	var l fixLoop
 	at := t0
@@ -656,8 +662,23 @@ func TestTheLoopRecordKeepsTheSpansOfItsLastTenLoops(t *testing.T) {
 	}
 	busy := l.busy(at)
 	oldest := t0.Add(3 * 2 * time.Hour) // the first loop of the last ten, 30 minutes into its first cycle
-	if !busy(oldest.Add(30*time.Minute)) || busy(oldest.Add(-90*time.Minute)) || len(l.Spans) != 30 {
-		t.Fatalf("%d spans from %v: the last ten loops' first cycle busy %v, the loop before it %v; want 30, only the last ten loops'",
-			len(l.Spans), l.Spans[0].From, busy(oldest.Add(30*time.Minute)), busy(oldest.Add(-90*time.Minute)))
+	if !busy(oldest.Add(30*time.Minute)) || len(l.Spans) != 30 || !l.SpansCut {
+		t.Fatalf("%d spans from %v (cut %v): the last ten loops' first cycle busy %v; want 30 cut, the last ten loops'", len(l.Spans),
+			l.Spans[0].From, l.SpansCut, busy(oldest.Add(30*time.Minute)))
+	}
+	for _, at := range []time.Time{oldest.Add(-90 * time.Minute), oldest.Add(-30 * time.Minute), t0.Add(-time.Hour)} {
+		if !busy(at) {
+			t.Fatalf("%v, before the oldest span kept (%v), is not busy: a span pushed out lets an old fixer's word read as yours", at,
+				l.Spans[0].From)
+		}
+	}
+	if gap := oldest.Add(90 * time.Minute); busy(gap) {
+		t.Fatalf("%v, the re-review between two kept spans, is busy", gap)
+	}
+	var first fixLoop
+	first.openSpan(t0)
+	first.closeSpan(t0.Add(time.Hour))
+	if busy := first.busy(t0.Add(2 * time.Hour)); busy(t0.Add(-30*time.Minute)) || first.SpansCut {
+		t.Fatalf("a record that cut no span holds the time before its first span busy (cut %v)", first.SpansCut)
 	}
 }
