@@ -28882,6 +28882,7 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - The cut rows of that test, which make the PR work's folder 0500 for one tick, are skipped when the test runs as
     root, which writes through it (R3-P3-2), as notes' leftovers test, inventory's helpers and the engine's notes
     apply settle test do. Test only.
+  - runtime/fixer.go's file comment is refilled, with no line of "context figure (FixerPane)," alone (R3-P3-3).
 
 ## Learned rules
 

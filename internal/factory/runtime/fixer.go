@@ -18,12 +18,12 @@ package runtime
 // starts a loop's first turn (StartFixer), brings the loop's fixer back for
 // a next cycle (ResumeFixer: a pane of another identity parked first) and
 // prompts it (PromptFixer, never as another identity), reads its pane's
-// context figure (FixerPane),
-// compacts it or starts it fresh in its pane (CompactFixer, FreshFixer),
-// goes on with a paused turn (ContinueFixer, never as another identity),
-// reads a run (FixerRun), tells it its time is up (TellFixer) and parks it
-// (ParkFixer); the runtime's watchdog and its recoveries are the tasks' and
-// leave the fixer alone, so the lane bounds its turn itself.
+// context figure (FixerPane), compacts it or starts it fresh in its pane
+// (CompactFixer, FreshFixer), goes on with a paused turn (ContinueFixer,
+// never as another identity), reads a run (FixerRun), tells it its time is
+// up (TellFixer) and parks it (ParkFixer); the runtime's watchdog and its
+// recoveries are the tasks' and leave the fixer alone, so the lane bounds
+// its turn itself.
 
 import (
 	"context"
