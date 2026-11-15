@@ -29079,6 +29079,24 @@ skill versions); people add theirs to the sections before it, at the end of the 
     of each list as they go out; below the floor after the first tick: no read, the wait said once; below the floor
     before the first start: no read, no lease, the wait said once, which also fails the mutant that drops
     `startFix`'s floor check, a survivor of the review).
+  - P2-2: every end of a loop closes its span. `busy` counts a span with no end as at work until now, and only
+    `endFixLoop` closed one: a loop you stopped (`stopFix`), one that failed before its fixer's turn (`failFix`,
+    which wrote no loop record at all) or one whose start was refused after it began left its span open, and under
+    a gh fixer no later word of yours was a decision, until ten later loops pushed the span out of the record, with
+    nothing saying why: the external file marked your reply answered, the fixer did not build it, and the next held
+    end asked you again. Now `stopFix` closes the span, `failFix` writes the loop's end (`ended` failed) with its span
+    closed, a refused start and the lane switched off (`[factory] fix` not "on": the fix back in line) close it
+    (`endSpan`), and a loop's start closes a span a crash left open at that start (`openSpan`: busy then errs on the
+    side of more often, as the spans do). The review offered two ways, and this is its first: spans, closed at every
+    end, rather than `busy` over the fixer's runs as the engine's `fixBusy` reads them. Every end of a loop is in this
+    package, so closing the span there is local, where the runs are another store's (the factory's agents store,
+    which the lane reaches only through the runtime, and magnum's registry for the runs before the handover, which
+    T8 deletes with the engine's loop) and would be read at every cycle's file; the re-review's time, which a loop's
+    span also covered, is P3-1's. Test, failing first: `TestAReplyOfYoursAfterALoopThatEndedEarlyIsStillYourDecision`
+    (a gh fixer; rows: an earlier loop that ended through its end, which fails the mutant that drops `endFixLoop`'s
+    close, a survivor of the review; one you stopped; one whose fixer did not start: the first loop's span closed,
+    and your reply after the next held loop's call marked your decision, with its link, in the following loop's
+    file), and `TestALoopsSpanACrashLeftOpenEndsAtTheNextLoopsStart`. The reviewer's two probes pass (not committed).
 
 ## Learned rules
 

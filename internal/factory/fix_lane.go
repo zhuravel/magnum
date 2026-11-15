@@ -412,6 +412,7 @@ func (e *Engine) stopFix(ctx context.Context, pr PRRef) (string, error) {
 		e.abortReReview(ctx, w, l, "you stopped the loop")
 	}
 	l.Ended = "stopped"
+	l.closeSpan(e.now().UTC())
 	if err := e.writeLoop(w, l); err != nil {
 		e.log.Warn("fix lane: record a stopped loop", "work", w.ID, "err", err)
 	}

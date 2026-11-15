@@ -82,7 +82,10 @@ type fixLoop struct {
 	CallsAt map[string]time.Time `json:"calls_at,omitempty"`
 	// Spans are the times the PR's loops were at work, the last ones,
 	// oldest first (To zero: at work now): a word of yours made in one may
-	// be a gh fixer's, which posts as you (busy).
+	// be a gh fixer's, which posts as you (busy). Every end of a loop
+	// closes its span (endFixLoop, stopFix, failFix, a refused start, the
+	// lane switched off), and a loop's start closes one a crash left open
+	// (openSpan), so no ended loop holds a later word of yours.
 	Spans []loopSpan `json:"spans,omitempty"`
 	// OthersUnread is what the fixer of the last cycle did not get of the
 	// other reviewers' items ("not read (HTTP 502)"; "" when it got all).
@@ -98,6 +101,47 @@ type loopSpan struct {
 
 // fixLoopSpans bounds the loops' spans a record keeps.
 const fixLoopSpans = 10
+
+// openSpan starts a span at now, closing at now one still open (a crash
+// cut the end that would have closed it), so no span runs on past the
+// next one's start; the oldest beyond fixLoopSpans go.
+func (l *fixLoop) openSpan(now time.Time) {
+	l.closeSpan(now)
+	l.Spans = append(slices.Clone(l.Spans), loopSpan{From: now})
+	if n := len(l.Spans); n > fixLoopSpans {
+		l.Spans = l.Spans[n-fixLoopSpans:]
+	}
+}
+
+// closeSpan ends the span still open at now; false when none was.
+func (l *fixLoop) closeSpan(now time.Time) bool {
+	if n := len(l.Spans); n > 0 && l.Spans[n-1].To.IsZero() {
+		l.Spans[n-1].To = now
+		return true
+	}
+	return false
+}
+
+// endSpan closes the span of PR work w's loop still open, for an end of
+// the loop's at work that is not endFixLoop's (a failed start, a refused
+// one, the fix lane switched off), with ended as the loop's end when it is
+// set; a PR with no loop record has none, and a record that cannot be
+// written is logged.
+func (e *Engine) endSpan(w registry.PRWork, ended string) {
+	l, ok, err := e.readLoop(w)
+	if err != nil || !ok {
+		return
+	}
+	if !l.closeSpan(e.now().UTC()) && (ended == "" || l.Ended == ended) {
+		return
+	}
+	if ended != "" {
+		l.Ended = ended
+	}
+	if err := e.writeLoop(w, l); err != nil {
+		e.log.Warn("fix lane: record the end of a loop's time at work", "work", w.ID, "err", err)
+	}
+}
 
 // busy says whether a loop of the PR was at work at a time (the engine's
 // fixBusy over loops rather than runs: a loop spans its runs and the
@@ -313,10 +357,8 @@ func (e *Engine) beginLoop(w registry.PRWork, by string) error {
 			l.Calls, l.Optional = in.Calls, in.Optional
 		}
 	}
-	l.Spans = append(slices.Clone(prev.Spans), loopSpan{From: now})
-	if n := len(l.Spans); n > fixLoopSpans {
-		l.Spans = l.Spans[n-fixLoopSpans:]
-	}
+	l.Spans = prev.Spans
+	l.openSpan(now) // an earlier loop's span a crash left open ends here
 	if err := e.writeLoop(w, l); err != nil {
 		return fmt.Errorf("the loop's record cannot be written (%w)", err)
 	}
@@ -350,9 +392,7 @@ func (e *Engine) endFixLoop(ctx context.Context, w registry.PRWork, end loopEndi
 	}
 	l := e.loopOf(w)
 	l.Ended = cmp.Or(end.cause, strings.TrimPrefix(end.kind, "fix."))
-	if n := len(l.Spans); n > 0 && l.Spans[n-1].To.IsZero() {
-		l.Spans[n-1].To = e.now().UTC()
-	}
+	l.closeSpan(e.now().UTC())
 	if end.cause != "" {
 		l.Attention = &loopAttention{Why: end.msg, Cause: end.cause, At: e.now().UTC()}
 		l.recordCalls(e.now().UTC(), end.cause == causeFailed || end.cause == causeCapped)

@@ -227,6 +227,7 @@ func (e *Engine) tendFix(ctx context.Context, w registry.PRWork) {
 	}
 	if !e.cfg.Factory.Fixes() { // no fixer starts with the key off: the fix waits in line
 		if err := e.reg.UpdatePRWork(ctx, w.ID, []string{w.Phase}, registry.PRWorkQueued, nil); err == nil {
+			e.endSpan(w, "")
 			e.releaseLease(ctx, w)
 			e.fixNote(ctx, w, "fix off", `[factory] fix is not "on": the fix waits in line, and no fixer starts`)
 		}
@@ -676,12 +677,14 @@ func (e *Engine) fixObserved(ctx context.Context, ev runtime.Event) {
 
 // failFix ends PR work w's loop before its fixer's turn, for why: its
 // checkout let go when release (none was used), its lease released and its
-// work back to idle, with fix.failed and an alert.
+// work back to idle, the loop's record of its end (failed, its span closed),
+// with fix.failed and an alert.
 func (e *Engine) failFix(ctx context.Context, w registry.PRWork, why string, release bool) {
 	if err := e.reg.UpdatePRWork(ctx, w.ID, []string{w.Phase}, registry.PRWorkIdle, nil); err != nil {
 		e.log.Warn("fix lane: end a loop that failed", "work", w.ID, "err", err)
 		return
 	}
+	e.endSpan(w, causeFailed)
 	e.releaseLease(ctx, w)
 	delete(e.fixRuns, w.ID)
 	delete(e.fixNotes, w.ID)

@@ -16,6 +16,7 @@ import (
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/postreview"
+	"github.com/zhuravel/magnum/internal/store"
 )
 
 // externalOf reads the external file beside the report of the fixer's
@@ -354,4 +355,125 @@ func TestAStartThatWaitsReadsGitHubOnlyWhenItGoesOut(t *testing.T) {
 			r.externalOf(w.ID)
 		})
 	}
+}
+
+// heldOnACall runs a loop on PR work w (a fix queued at headA) to a held
+// end that leaves you the fixer's call in rev-ann's thread 4322458360,
+// made at at, and returns the thread as GitHub shows it.
+func (r *settleRig) heldOnACall(w registry.PRWork, at time.Time) github.Thread {
+	r.t.Helper()
+	th := thread(4322458360, "lib/sandbox.rb", 185, at, []string{"rev-ann"}, "Should this keep stderr?")
+	r.threads.set(7, th)
+	r.queueFix(shopPR, headA)
+	r.fixTick()
+	_, run := r.turnOf(w.ID)
+	r.report(run, nil, "4322458360 lib/sandbox.rb:185: not fixed. Keep stderr, or drop it?")
+	r.rt.endFixer(run, store.RunEnded, "", false)
+	r.fixTick()
+	if l := r.loop(w.ID); l.Attention == nil || l.Calls["4322458360"].IsZero() {
+		r.t.Fatalf("the held loop %+v records no call to decide", l)
+	}
+	return th
+}
+
+// yourDecisionIsMarked has you reply in thread th, an hour after its held
+// end, starts the next loop and wants its external file to mark the reply
+// your decision, with its link, for the fixer to build.
+func (r *settleRig) yourDecisionIsMarked(w registry.PRWork, th github.Thread) {
+	r.t.Helper()
+	r.clock.Add(time.Hour)
+	th.Comments = append(slices.Clone(th.Comments), github.ThreadComment{ID: 4322458361, AuthorLogin: "zhuravel", AuthorType: "User",
+		AuthorAssociation: "OWNER", Body: "Keep it, and fix the drop.", URL: shopPage + "#discussion_r4322458361", CreatedAt: r.clock.Now()})
+	r.threads.set(7, th)
+	r.clock.Add(time.Minute)
+	if _, err := r.e.fixQueue(r.ctx, shopPR); err != nil {
+		r.t.Fatal(err)
+	}
+	r.fixTick()
+	x := r.externalOf(w.ID)
+	if len(x.Threads) != 1 {
+		r.t.Fatalf("threads %+v", x.Threads)
+	}
+	if got := x.Threads[0]; !got.Decision || got.Answered || got.DecisionURL != shopPage+"#discussion_r4322458361" {
+		r.t.Fatalf("thread %+v, want your decision marked with its link, for the fixer to build (spans %+v)", got, r.loop(w.ID).Spans)
+	}
+}
+
+// A word of yours after a loop that ended early, which you stopped or
+// whose fixer did not start, is your decision as after any loop's end:
+// every end of a loop closes its span (stopFix, failFix, endFixLoop), so
+// under a gh fixer, which posts as you, no later reply of yours is held for
+// the fixer's (busy), and a crash that left a span open is closed at the
+// next loop's start (the review of T4a.3a, its P2-2).
+func TestAReplyOfYoursAfterALoopThatEndedEarlyIsStillYourDecision(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		first func(r *settleRig) registry.PRWork
+	}{
+		{name: "no earlier loop ended early", first: func(r *settleRig) registry.PRWork {
+			w, run := r.fixerAtWork(r.fixes, shopPR)
+			r.clock.Add(time.Minute)
+			r.report(run, nil)
+			r.rt.endFixer(run, store.RunEnded, "", false)
+			r.fixTick()
+			return w
+		}},
+		{name: "an earlier loop you stopped", first: func(r *settleRig) registry.PRWork {
+			w, _ := r.fixerAtWork(r.fixes, shopPR)
+			r.clock.Add(time.Minute)
+			if q := r.ask(ReqFixStop, FixStopPayload{PRRef: shopPR}); q.State != registry.RequestDone {
+				r.t.Fatalf("stop %+v", q)
+			}
+			return w
+		}},
+		{name: "an earlier loop whose fixer did not start", first: func(r *settleRig) registry.PRWork {
+			r.rt.mu.Lock()
+			r.rt.fixer.startErr = errors.New("herdr refused the pane")
+			r.rt.mu.Unlock()
+			r.fixes.handOver(shopPR)
+			w := r.queueFix(shopPR, headA)
+			r.fixTick()
+			if evs := r.eventsWith("fix.failed", "its fixer did not start"); len(evs) != 1 {
+				r.t.Fatalf("fix.failed %+v", r.events(0, "fix.failed"))
+			}
+			r.rt.mu.Lock()
+			r.rt.fixer.startErr = nil
+			r.rt.mu.Unlock()
+			return w
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newSettleRig(t)
+			r.cfg.Watches[len(r.cfg.Watches)-1].FixIdentity = "zhuravel" // a gh fixer: it posts as you
+			w := tc.first(r)
+			if got := r.work(w.ID); got.Phase != registry.PRWorkIdle {
+				t.Fatalf("the first loop is %s, want it ended", got.Phase)
+			}
+			if l := r.loop(w.ID); len(l.Spans) != 1 || l.Spans[0].To.IsZero() {
+				t.Fatalf("the first loop's spans %+v, want its one span closed at its end", l.Spans)
+			}
+			r.clock.Add(time.Hour)
+			th := r.heldOnACall(w, r.clock.Now().Add(-30*time.Minute))
+			r.yourDecisionIsMarked(w, th)
+		})
+	}
+}
+
+// A loop's span that a crash left open (its loop's record says it is at
+// work, but its work is not) is closed at the next loop's start, so it
+// holds no later word of yours.
+func TestALoopsSpanACrashLeftOpenEndsAtTheNextLoopsStart(t *testing.T) {
+	r := newSettleRig(t)
+	r.cfg.Watches[len(r.cfg.Watches)-1].FixIdentity = "zhuravel"
+	w, _ := r.fixerAtWork(r.fixes, shopPR)
+	if err := r.reg.UpdatePRWork(r.ctx, w.ID, nil, registry.PRWorkIdle, nil); err != nil { // its end cut, its span left open
+		t.Fatal(err)
+	}
+	r.clock.Add(time.Hour)
+	th := r.heldOnACall(w, r.clock.Now().Add(-30*time.Minute))
+	l := r.loop(w.ID)
+	if len(l.Spans) != 2 || l.Spans[0].To.IsZero() || !l.Spans[0].To.Equal(l.Spans[1].From) {
+		t.Fatalf("spans %+v, want the span left open closed at the next loop's start", l.Spans)
+	}
+	r.yourDecisionIsMarked(w, th)
 }
