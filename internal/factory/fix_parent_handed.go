@@ -1,0 +1,201 @@
+package factory
+
+// The fixer's merge that `magnum push` handed over (exit 4, status daemon:
+// the merge carries the base's workflow files, which the pane's token may
+// not push; the port of the engine's pushHanded and handedMerge). The
+// settle of a turn that pushed looks first, off the loop (a jobHanded
+// step, WorkMerge), whether the head the fixer left is such a merge:
+// GitHub still has the turn's HeadBefore, the head is one merge, by the
+// fixer App's bot as author and committer, with HeadBefore as its first
+// parent (exact: the daemon's Workflows token carries the merge alone,
+// never a fixer's commit beyond it), and it changes workflow files; for a
+// merge bound to its y, its second parent is the tip the question named.
+// Then the base is fetched and the merge pushed as the daemon's own merge
+// is (pushMerge), with fix.parent_pushed, and the settle confirms that
+// head as any push (notePush follows its confirmation). A refusal ends the
+// loop needing you, with the merge by hand and the calls the loop carries;
+// in this build that includes a merge that keeps the PR's own workflow
+// changes (the held merge comes with T4c.2). A push that carries the
+// fixer's commits beside a merge that brings the base's workflow changes
+// (a held cycle's push turn after a conflict: U3 of the brief check) is no
+// handed merge and is not pushed: it needs you with the merge by hand. A
+// restart during the push goes on from GitHub's head: GitHub at the merge
+// is the push confirmed, GitHub still at HeadBefore hands it over again.
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/fixwork"
+	"github.com/zhuravel/magnum/internal/gitx"
+	"github.com/zhuravel/magnum/internal/textx"
+)
+
+// settledHandRefused is a turn whose fixer's merge `magnum push` handed
+// over and the daemon would not push: its words are the turn's Why.
+const settledHandRefused = "hand_refused"
+
+// handedResult is what the push of a fixer's merge handed over found: the
+// head was one (handed) and pushed, or why nothing was (refused).
+type handedResult struct {
+	handed  bool
+	refused string
+}
+
+// handedPush is the settle's step of the fixer's turn t of PR work w,
+// whose report lists its push rep (the file's doc), before its
+// confirmation: stop says the settle waits (the step runs off the loop) or
+// ended the loop; else the settle confirms the push.
+func (e *Engine) handedPush(ctx context.Context, w registry.PRWork, t *fixerTurn, rep fixwork.FixReport) (stop bool) {
+	git := e.mergeGit()
+	if git == nil {
+		return false
+	}
+	run, why := e.fixRunOf(ctx, w)
+	if why != "" || run.pr.BaseRef == "" {
+		return false
+	}
+	id, who, app := e.fixerSignature(run.role.Identity)
+	if !app {
+		return false
+	}
+	head, err := git.RevParse(ctx, t.CheckoutPath, "HEAD")
+	if err != nil || head == t.HeadBefore || !slices.ContainsFunc(rep.Pushed, func(c fixwork.FixCommit) bool { return strings.HasPrefix(head, c.SHA) }) {
+		return false // the confirmation says what is wrong
+	}
+	if job := e.parentJobOf(w.ID, jobHanded, w.Cycle, head); job != nil {
+		if !job.ended() {
+			e.fixNote(ctx, w, "handed: runs", fmt.Sprintf("magnum pushes the fixer's merge %s off the loop: the settle waits", textx.ShortSHA(head)))
+			return true
+		}
+		e.forgetParentJob(w.ID, job)
+		switch {
+		case e.bgCtx.Err() != nil:
+			return true
+		case job.err != nil:
+			e.failTurn(ctx, w, *t, fmt.Sprintf("fix settle failed: magnum's push of %s's merge %s: %v", run.role.Name, textx.ShortSHA(head), job.err))
+			return true
+		case job.handed.refused != "":
+			e.handRefused(ctx, w, *t, run, job.handed.refused)
+			return true
+		}
+		return false
+	}
+	l := e.loopOf(w)
+	in := parentIn{w: w, role: run.role, pr: run.pr, fc: e.turnCheckout(w, *t), mode: l.Mode, asked: l.Asked, as: e.pollIdentity(w)}
+	turn := *t
+	e.goParent(w, jobHanded, head, "push of the fixer's merge of the parent of "+workKey(w), func(ctx context.Context, job *parentJob) error {
+		var err error
+		job.handed, err = e.pushHanded(ctx, git, in, turn, id.Name, who.Email, head)
+		return err
+	})
+	e.fixNote(ctx, w, "handed: runs", fmt.Sprintf("magnum pushes the fixer's merge %s off the loop: the settle waits", textx.ShortSHA(head)))
+	return true
+}
+
+// pushHanded is the handed step off the loop (the file's doc) of head, the
+// head the fixer's turn t left in its checkout, as the fixer identity name
+// whose bot's email is email.
+func (e *Engine) pushHanded(ctx context.Context, git MergeGit, in parentIn, t fixerTurn, name, email, head string) (handedResult, error) {
+	w, base := in.w, in.pr.BaseRef
+	if e.d.GitHub == nil {
+		return handedResult{}, nil
+	}
+	if v, err := e.d.GitHub.ViewPR(ctx, w.Repo, w.Number); err != nil || v.HeadSHA != t.HeadBefore { // pushed by the pane, or the branch moved
+		return handedResult{}, nil
+	}
+	dir := t.CheckoutPath
+	commits, err := git.FirstParentIdentities(ctx, dir, t.HeadBefore, head)
+	if err != nil {
+		return handedResult{}, nil
+	}
+	workflows, err := git.ChangedPaths(ctx, dir, t.HeadBefore, head, fixwork.WorkflowsPath)
+	if err != nil || len(workflows) == 0 {
+		return handedResult{}, nil
+	}
+	tip, handed := fixwork.HandedMergeOf(commits, t.HeadBefore, email)
+	if !handed {
+		if n, ok := besideMerge(commits, email); ok { // U3: the Workflows token carries the merge alone
+			return handedResult{refused: fmt.Sprintf("its push carries %s beside its merge of %s, and the merge brings workflow changes (%s), "+
+				"which magnum pushes with its own Workflows token for the merge alone", textx.Count(n, "commit", "commits"), base,
+				textx.Count(len(workflows), "file", "files"))}, nil
+		}
+		return handedResult{}, nil
+	}
+	if a := in.asked; a != nil && in.mode == FixModeMerge && !strings.EqualFold(tip, a.Tip) { // fix_parent_request.go: the tip the y named
+		return handedResult{handed: true, refused: fmt.Sprintf("it merges %s at %s, not the tip %s you were asked about", base, textx.ShortSHA(tip),
+			textx.ShortSHA(a.Tip))}, nil
+	}
+	// the tip GitHub names is in the checkout's git after this fetch, whose
+	// forced refspec also writes over any ref of the base the pane wrote
+	clone := in.fc.MainClone
+	if clone == "" && e.d.Copies != nil {
+		clone, _ = e.d.Copies.FixClone(ctx, w)
+	}
+	fctx, cancel := context.WithTimeout(ctx, e.requestFetchBound())
+	err = git.FetchBranch(fctx, cmp.Or(clone, dir), base)
+	cancel()
+	if err != nil {
+		return handedResult{}, fmt.Errorf("the fetch of %s: %w", base, err)
+	}
+	id := e.cfg.IdentityByName(name)
+	b := fixwork.Conflict{Base: base, SHA: tip}
+	push, refused, err := e.pushMerge(ctx, git, in, id, t.HeadBefore, head, b)
+	switch {
+	case err != nil:
+		return handedResult{}, err
+	case refused != "":
+		return handedResult{handed: true, refused: refused}, nil
+	}
+	err = push.run(ctx)
+	push.release()
+	if err != nil {
+		return handedResult{}, fmt.Errorf("the push of the merge %s: %w", textx.ShortSHA(head), err)
+	}
+	as := id.Login
+	if push.workflows {
+		as += " " + workflowsWord
+	}
+	e.event(ctx, w.TaskID, "fix.parent_pushed", registry.PhaseInfo, fmt.Sprintf("%s: magnum pushed %s's merge of %s at %s into %s as %s: the "+
+		"head is %s", workKey(w), in.role.Name, base, textx.ShortSHA(tip), workKey(w), as, textx.ShortSHA(head)))
+	return handedResult{handed: true}, nil
+}
+
+// besideMerge reports whether commits, a fixer's first-parent chain
+// (newest first), hold a merge by the bot (email) and n commits beside it:
+// a push of fixes with the merge they sit on.
+func besideMerge(commits []gitx.CommitIdentity, email string) (int, bool) {
+	if len(commits) < 2 {
+		return 0, false
+	}
+	merge := slices.IndexFunc(commits, func(c gitx.CommitIdentity) bool {
+		return len(c.Parents) == 2 && strings.EqualFold(c.AuthorEmail, email) && strings.EqualFold(c.CommitterEmail, email)
+	})
+	if merge < 0 {
+		return 0, false
+	}
+	return len(commits) - 1, true
+}
+
+// handRefused ends PR work w's loop whose fixer's merge, handed over in
+// turn t, the daemon would not push (why): the turn settled needing you
+// with the merge by hand (fixwork.HandRefusedWords), and the calls the
+// loop carries with it (afterSettle).
+func (e *Engine) handRefused(ctx context.Context, w registry.PRWork, t fixerTurn, run *fixRun, why string) {
+	key := workKey(w)
+	c := fixwork.Conflict{}
+	if rec, ok := e.cycleParent(w); ok {
+		c = rec.conflict()
+	}
+	t.State, t.Outcome, t.Settled = turnSettled, settledHandRefused, e.now().UTC()
+	t.Why = "fix: " + fixwork.HandRefusedWords(run.role.Name, key, why, fixwork.MergeByHand(key, run.pr.HeadRef, c, why))
+	if err := e.writeTurn(w, t); err != nil {
+		e.fixNote(ctx, w, "turn record", "the turn's record cannot be written ("+err.Error()+"): the settle waits")
+		return
+	}
+	e.afterSettle(ctx, w, t)
+}

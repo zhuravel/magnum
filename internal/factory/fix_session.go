@@ -266,6 +266,9 @@ func (e *Engine) fixRunOf(ctx context.Context, w registry.PRWork) (*fixRun, stri
 		return nil, "magnum's registry has the PR closed or has no row of it"
 	}
 	run.pr = fp
+	if rec, ok := e.cycleParent(w); ok && rec.Base != "" { // fix_parent.go: the base GitHub named at the cycle's step wins
+		run.pr.BaseRef = rec.Base
+	}
 	e.fixRuns[w.ID] = run
 	return run, ""
 }
@@ -302,18 +305,25 @@ func (e *Engine) startTurn(ctx context.Context, w registry.PRWork) {
 		e.refuseStart(ctx, w, why, retry)
 		return
 	}
+	if e.parentStep(ctx, w, run, &fc) { // fix_parent.go: the PR's parent first, off the loop
+		return
+	}
 	if w.Cycle > 1 { // a next cycle of the loop: its fixer, which toReviewing parked, goes on (fix_compact.go)
 		e.resumeTurn(ctx, w, run, fc, nil)
 		return
 	}
-	if e.threadsWait(ctx, w, "its start") { // the start reads the other reviewers' items as the poll identity
+	l := e.loopOf(w)
+	merging := l.Mode == FixModeMerge                   // fix_parent_request.go: the merge alone, no other reviewer's item
+	if !merging && e.threadsWait(ctx, w, "its start") { // the start reads the other reviewers' items as the poll identity
 		return
 	}
-	l := e.loopOf(w)
 	ci := l.CIHead != "" // fix_ci.go: the loop's first cycle fixes the failed CI, from the CI reader's file alone
 	external, ciFile := fixwork.ExternalFile, ""
-	if ci {
+	switch {
+	case ci:
 		external, ciFile = "", fixwork.CIFailuresFile
+	case merging:
+		external = ""
 	}
 	in, local := e.holdInput(e.fixerInput(w, run, fc, ci), fc.Head) // fix_local.go: its push held for the cycle's local review
 	turn := fixerTurn{Work: w.ID, Cycle: w.Cycle, Checkout: fc.Name, CheckoutPath: fc.Path, HeadBefore: fc.Head, Identity: run.role.Identity,
@@ -326,6 +336,10 @@ func (e *Engine) startTurn(ctx context.Context, w registry.PRWork) {
 				if fixwork.CopyCIFiles(w.CIFix.Read.File, filepath.Dir(turn.Report)) == "" {
 					return errors.New("the file of the failed CI, all the fixer would fix, could not be written beside the report")
 				}
+				return e.writeTurn(w, turn)
+			}
+			if merging { // the merge of the parent alone: no review, no other reviewer's item
+				turn.Run, turn.Report, turn.Started = r.ID, store.Deref(r.ReportPath), e.now()
 				return e.writeTurn(w, turn)
 			}
 			read := e.readExternal(ctx, w, run.pr, l) // fix_external.go: read once the start goes out
@@ -482,6 +496,20 @@ func (e *Engine) fixerInput(w registry.PRWork, run *fixRun, fc FixCheckout, ci b
 		}
 	}
 	in.CIOnly = ci
+	// fix_parent.go: the cycle's merge of the parent, a conflict the fixer
+	// merges or the daemon's merge it starts from, and a merge by request
+	// alone, with no review (fix_parent_request.go)
+	if rec, ok := e.cycleParent(w); ok {
+		if c := rec.conflict(); c.SHA != "" {
+			in.ConflictBase, in.ConflictSHA, in.ConflictPaths = c.Base, c.SHA, c.Paths
+		}
+		if rec.merged() {
+			in.MergedBase, in.MergedSHA = rec.Base, rec.Tip
+		}
+	}
+	if e.loopOf(w).Mode == FixModeMerge {
+		in.MergeOnly, in.OwnPR, in.ReviewURL, in.ReviewFile = true, false, "", ""
+	}
 	return in
 }
 
@@ -745,6 +773,7 @@ func (e *Engine) failFix(ctx context.Context, w registry.PRWork, why string, rel
 	e.releaseLease(ctx, w)
 	delete(e.fixRuns, w.ID)
 	delete(e.fixNotes, w.ID)
+	e.dropParent(w)       // fix_parent.go: the loop's merge of the parent ends with it
 	e.ciUnstarted(ctx, w) // fix_ci.go: a CI fix whose turn never went out does not count
 	if release {
 		e.releaseFix(ctx, w, "", "its fix loop failed before its fixer's turn")

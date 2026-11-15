@@ -4596,10 +4596,10 @@ stages = [
   fixer's turn, cycles the loop on one fixer, reads the PR's threads and posts your decisions on the fixer's calls as
   you (the request `magnum fix --decide` will send), starts the fixes held in line, fixes your PR's failed required
   CI by request (the request `magnum fix --ci` will send), starts the CI workflow after its own push, counts its
-  fix records with Magnum's, split at the handover, and runs a cycle's local rounds before its push, but the re-run
-  of a run that started no job, the merge of the
-  parent, the open verdict's fixes and the CLI's fix commands for a PR the factory fixes come with the next builds
-  of the fix lane, so `magnum
+  fix records with Magnum's, split at the handover, runs a cycle's local rounds before its push, merges the PR's
+  parent first (and by request) and pushes a fixer's merge `magnum push` handed over, but the held merge, the re-run
+  of a run that started no job, the open verdict's fixes and the CLI's fix commands for a PR the factory fixes come
+  with the next builds of the fix lane, so `magnum
   config` (which `magnum install`, `daemon-restart` and `factory install` run with the build that will run) fails on
   it, and a daemon that starts on it anyway takes it as `"off"` and says so in its log. What the lane does once the key is on: it imports, once per handover, the records
   Magnum kept of its fix loop on each PR handed over (your opt-out, the open ledger, the CI records, the calls; a
@@ -4639,7 +4639,32 @@ stages = [
   Magnum's own pushes do, with `fix` switched off since too (a push already made is the factory's to finish): once
   for the head, never while a run of it on the branch is in progress, not at all for a head a run of it ran at,
   with R47's refusals, as `ci_dispatch_as` (else the poll identity); the factory then reads
-  the run its start made into the start's record, which a CI fix reads. The fixer `fx-fixer`
+  the run its start made into the start's record, which a CI fix reads. Every loop's first cycle, a CI fix's too,
+  merges the PR's parent first, after its checkout's claim and before its fixer's turn, off the loop (the base's
+  fetch, the look, the merge and its push; `factory install --drain` waits for it and names it): the parent is the
+  base GitHub names then (read as the poll identity), else Magnum's registry's, never the default branch, and a PR
+  whose base neither names gets no merge step ("no parent merge: the PR's base branch is not known yet"). The base
+  is fetched into the checkout's main clone; a conflict is the fixer's (its prompt names the base, the tip and the
+  files), a head that lacks the tip and merges it cleanly is the factory's merge, as the fixer App's bot (commit-tree,
+  then a push with a lease on the head as the App, or with the daemon's own Workflows token for a merge that brings
+  the base's workflow changes, read in a repository of the factory's own on objects hashed again), after which the
+  checkout, the work's head and the fixer's prompt are at the merge (a fix copy reloads its databases when the base
+  brought a migration they lack), and its CI workflow starts after the grace. A gh fixer gets no merge
+  (`fix.parent_skipped`); a merge the factory refuses (master, main, the default branch or the base as the PR's
+  branch, an App without Workflows, the PR's own workflow changes, a forged object) leaves the fixer to start
+  without it, and the loop's end needs you for it with the merge by hand; a look that fails never blocks the fix
+  (`fix.conflict_unchecked`). A later cycle merges again only on a conflict, which is the fixer's. The record of the
+  merge (`parent.json` in the PR work's folder) is written before its push, so a restart goes on from GitHub's head
+  with one merge. A fixer's merge that `magnum push` handed over (exit 4: it carries the base's workflow files) is the
+  factory's to push at the settle, off the loop, only as one merge by the bot on the head GitHub still has, of the
+  base's tip, with every workflow file as that tip has it; a push of fixes beside such a merge, or any refusal,
+  needs you with the merge by hand. A merge of the parent by request (`merge_parent`, the screens' `P`) plans
+  first, fetching the base within 30 seconds: who merges what as whom, or "nothing to merge"; its y binds the merge
+  to the head, the base, its tip and the conflicts it named (refused when any moved, and its loop ends quietly
+  when the base moved before its step). It is a loop of one cycle that needs no review of Magnum's: a clean merge is
+  the factory's and ends it (`fix.ended` and an alert, no re-review), a conflict goes to the fixer with a prompt of
+  the merge alone, never held for a local round, whose push ends it; its request waits in `merge-parent.json` in
+  the PR work's folder until its loop ends. The fixer `fx-fixer`
   runs in the factory's herdr session in a workspace named `factory fix <owner>/<name>#<N>`, in the PR's fix
   checkout, with that identity's token alone, kept fresh while its turn runs; its turn is bounded by its timeout,
   which does not run while its agent kind is paused (a usage limit, a logout): a fix asked then waits in line, and a

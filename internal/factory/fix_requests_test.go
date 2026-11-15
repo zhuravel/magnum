@@ -389,6 +389,11 @@ func TestAFixYWhoseRefOrKindDiffersIsRefused(t *testing.T) {
 		"no PR and no kind": {ReqMergeParent, MergeParentPayload{PRRef: shopPR,
 			Asked: &FixAsked{Head: headA, Base: "master", Tip: headB, At: t0}},
 			"the y names no PR and no kind it was asked about"},
+		// the engine's TestAFixWithAMergesBindingIsRefused: a merge's plan
+		// confirms no other kind (a FixPayload carries no binding at all)
+		"a merge's plan": {ReqFixCI, FixCIPayload{PRRef: shopPR,
+			Asked: &FixAsked{Ref: "example/shop#7", Kind: ReqMergeParent, Head: headA, Base: "master", Tip: headB, Entries: []string{"Completion"}, At: t0}},
+			"the y was asked about example/shop#7 (merge_parent), not example/shop#7 (fix_ci)"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			work.mu.Lock()

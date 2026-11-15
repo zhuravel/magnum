@@ -52,6 +52,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/gitx"
 	"github.com/zhuravel/magnum/internal/notify"
@@ -223,7 +224,7 @@ func (e *Engine) heldAttention(ctx context.Context, job *fixJob, msg string) {
 // handRefusedWords are the operator's words for the fixer's merge the
 // daemon did not push (why): the merge by hand (mergeByHand).
 func (j *fixJob) handRefusedWords(why string) string {
-	return fmt.Sprintf("magnum did not push %s's merge of the parent of %s: %s; %s", j.role.Name, j.label(), why, j.mergeByHand(why))
+	return fixwork.HandRefusedWords(j.role.Name, j.label(), why, j.mergeByHand(why))
 }
 
 // heldMergeAttention is the PR's attention while h is held: "fix: merge ready:

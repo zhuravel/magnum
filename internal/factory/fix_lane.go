@@ -180,12 +180,14 @@ func errLaterBuild(what string) error {
 	return fmt.Errorf("%s comes with a later build of the factory's fix lane: nothing was done", what)
 }
 
-// Plan answers what a fix or a CI fix of pr would do now; the other kinds
-// come later.
+// Plan answers what a fix, a CI fix or a merge of the parent of pr would do
+// now; the other kinds come later.
 func (l fixLane) Plan(ctx context.Context, kind string, pr PRRef) (FixPlan, error) {
 	switch kind {
 	case ReqFixCI:
 		return l.e.ciFixPlan(ctx, pr) // fix_ci.go
+	case ReqMergeParent:
+		return l.e.mergeParentPlan(ctx, pr) // fix_parent_request.go
 	case ReqFix:
 	default:
 		return FixPlan{}, errLaterBuild("a plan of " + kind)
@@ -234,8 +236,9 @@ func (l fixLane) FixCI(ctx context.Context, p FixCIPayload) (string, error) {
 	return l.e.ciFixStart(ctx, p.PRRef)
 }
 
-func (l fixLane) MergeParent(context.Context, MergeParentPayload) (string, error) {
-	return "", errLaterBuild("a merge of the parent")
+// MergeParent queues a merge of the PR's parent (fix_parent_request.go).
+func (l fixLane) MergeParent(ctx context.Context, p MergeParentPayload) (string, error) {
+	return l.e.mergeParent(ctx, p)
 }
 
 func (l fixLane) Handoff(context.Context, HandoffPayload) (string, error) {
@@ -342,7 +345,10 @@ func (e *Engine) fixQueue(ctx context.Context, pr PRRef) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, ci := queuedCIFix(w); ci && w.Phase == registry.PRWorkQueued { // fix_ci.go: the queued CI fix keeps its head
+	if why := e.mergeQueuedRefusal(w); why != "" { // fix_parent_request.go: the queued merge keeps its head
+		return "", errors.New(why)
+	}
+	if _, ci := e.queuedCIFix(w); ci && w.Phase == registry.PRWorkQueued { // fix_ci.go: the queued CI fix keeps its head
 		return "", fmt.Errorf("a CI fix of %s is queued: its push gets magnum's re-review, whose findings its loop fixes; stop it to fix "+
 			"magnum's review now", prLabel(pr))
 	}
@@ -355,6 +361,7 @@ func (e *Engine) fixQueue(ctx context.Context, pr PRRef) (string, error) {
 		return fmt.Sprintf("a fix of %s was queued: it fixes the newest head, %s", prLabel(pr), textx.ShortSHA(fp.Head)), nil
 	}
 	cycles := e.fixCap(pr.Repo)
+	e.dropMergeAsk(w) // fix_parent_request.go: a merge asked before, which ended, is no part of this fix
 	if err := e.reg.UpdatePRWork(ctx, w.ID, []string{w.Phase}, registry.PRWorkQueued, func(u *registry.PRWorkUpdate) {
 		u.Set("head", fp.Head)
 		u.Set("cycle", 1)
@@ -370,8 +377,12 @@ func (e *Engine) fixQueue(ctx context.Context, pr PRRef) (string, error) {
 	if wt := e.queuedWaitOf(ctx, w); wt.after != "" {
 		starts = "it starts " + wt.after + " (" + wt.why + ")"
 	}
-	return fmt.Sprintf("queued a fix of %s at %s: %s, if the PR is still at %s", prLabel(pr), textx.ShortSHA(fp.Head), starts,
-		textx.ShortSHA(fp.Head)), nil
+	answer := fmt.Sprintf("queued a fix of %s at %s: %s, if the PR is still at %s", prLabel(pr), textx.ShortSHA(fp.Head), starts,
+		textx.ShortSHA(fp.Head))
+	if fp.BaseRef == "" && e.mergeGit() != nil { // fix_parent.go: the merge step merges a base the PR names, never the default branch
+		answer += "; no parent merge: the PR's base branch is not known yet"
+	}
+	return answer, nil
 }
 
 // switchFix sets your opt-out of the factory's fixes on pr (off), or clears
@@ -482,6 +493,7 @@ func (e *Engine) stopFix(ctx context.Context, pr PRRef) (string, error) {
 	delete(e.fixRuns, w.ID)
 	delete(e.fixNotes, w.ID)
 	e.dropCompaction(w.ID)
+	e.dropParent(w)        // fix_parent.go: a merge of the parent off the loop stops with it, quietly
 	e.stopFixRound(ctx, w) // fix_local.go: no local round runs on in a checkout let go
 	released := e.releaseFix(ctx, w, "", "its fix loop was stopped")
 	what := fmt.Sprintf("%s: you stopped its fix loop (%s, cycle %d)", workKey(w), w.Phase, w.Cycle)

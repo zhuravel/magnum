@@ -152,7 +152,7 @@ func (e *Engine) startFix(ctx context.Context, w registry.PRWork) bool {
 	begin := e.cycleSpan // a next cycle keeps the loop's record (fix_rereview.go), its span opened
 	if w.Cycle <= 1 {    // a loop's first cycle, counted by who asked it; a CI fix's fixes the failed CI (fix_ci.go)
 		var ci *fixwork.CIFixStart
-		if s, ok := queuedCIFix(w); ok {
+		if s, ok := e.queuedCIFix(w); ok {
 			ci = &s
 		}
 		begin = func(w registry.PRWork) error { return e.beginLoop(w, by, ci) }
@@ -239,16 +239,22 @@ func (e *Engine) fixStartable(ctx context.Context, w registry.PRWork, ref PRRef)
 		return FixPR{}, "", startRefusal{why: fmt.Sprintf("the head moved to %s after the re-review of %s", textx.ShortSHA(fp.Head),
 			textx.ShortSHA(w.Head))}
 	}
+	if a, ok := e.queuedMerge(w); ok { // fix_parent_request.go: a merge of the parent needs no review of magnum's
+		if no := e.mergeStartable(w, fp, a); no.why != "" {
+			return FixPR{}, "", no
+		}
+		return fp, cmp.Or(a.By, fixMergeBy), startRefusal{}
+	}
 	held, err := e.queuedHeld(w)
-	ci, isCI := queuedCIFix(w)
+	ci, isCI := e.queuedCIFix(w)
 	switch {
 	case err != nil:
 		return FixPR{}, "", startRefusal{why: "the held fix imported from magnum cannot be read (" + err.Error() + ")", retry: true}
-	case held != nil && fp.Head != held.Head:
+	case held != nil && !e.sameHead(w, fp.Head, held.Head):
 		return FixPR{}, "", startRefusal{why: fmt.Sprintf("the PR's head moved to %s since the fix magnum held was asked on %s (%s at %s): the "+
 			"held fix is dropped, as magnum drops it", textx.ShortSHA(fp.Head), textx.ShortSHA(held.Head), cmp.Or(held.By, "magnum fix"),
 			held.At.Local().Format("Jan 2 15:04"))}
-	case w.Cycle <= 1 && w.Head != "" && fp.Head != w.Head:
+	case w.Cycle <= 1 && w.Head != "" && !e.sameHead(w, fp.Head, w.Head): // fix_parent.go: the daemon's merge is the loop's head too
 		return FixPR{}, "", startRefusal{why: fmt.Sprintf("the queued fix is dropped: the head moved to %s since it was asked on %s, where "+
 			"magnum's review was; `magnum fix %s` asks one at the new head", textx.ShortSHA(fp.Head), textx.ShortSHA(w.Head), workKey(w)),
 			dropped: true}
@@ -285,6 +291,7 @@ func (e *Engine) dropStart(ctx context.Context, w registry.PRWork, why string) {
 	e.releaseLease(ctx, w)
 	delete(e.fixRuns, w.ID)
 	delete(e.fixNotes, w.ID)
+	e.dropParent(w)       // fix_parent.go: a merge of the parent a retry of the start left
 	e.ciUnstarted(ctx, w) // fix_ci.go: a CI fix whose turn never went out does not count
 	e.event(ctx, w.TaskID, "fix.dropped", registry.PhaseInfo, workKey(w)+": "+why)
 	e.alert(ctx, w.TaskID, workKey(w)+": fix dropped: "+why)
@@ -360,6 +367,7 @@ func (e *Engine) refuseStart(ctx context.Context, w registry.PRWork, why string,
 		e.dropStartSpan(w) // a start refused after its span opened (the owner row's second read) leaves none
 		if !retry {
 			e.ciUnstarted(ctx, w) // fix_ci.go: a CI fix whose turn never went out does not count
+			e.dropParent(w)       // fix_parent.go: its merge of the parent, and a merge asked, go with it
 		}
 	}
 	e.releaseLease(ctx, w)
@@ -377,6 +385,7 @@ func (e *Engine) dropQueued(ctx context.Context, w registry.PRWork, why string) 
 	if err := e.reg.UpdatePRWork(ctx, w.ID, []string{registry.PRWorkQueued}, registry.PRWorkIdle, nil); err != nil {
 		e.log.Warn("fix lane: drop a queued fix", "work", w.ID, "err", err)
 	}
+	e.dropParent(w) // fix_parent.go: a merge asked goes with it
 	e.fixRefused(ctx, w, why)
 }
 

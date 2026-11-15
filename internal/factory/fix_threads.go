@@ -134,6 +134,26 @@ func (c *ThreadClients) Reader(name string) (ThreadReader, bool) {
 	return gh, true
 }
 
+var _ PRDetails = (*ThreadClients)(nil)
+
+// Details reads PR number of owner/repo's details as the identity called
+// name (PRDetails: the base it names and that branch's tip now, for the
+// merge of the PR's parent), on the identity's client, whose reads count
+// toward its Rate.
+func (c *ThreadClients) Details(ctx context.Context, name, owner, repo string, number int) (github.PRDetails, bool, error) {
+	rd, ok := c.Reader(name)
+	if !ok {
+		return github.PRDetails{}, false, fmt.Errorf("%w for identity %q", errNoThreadReader, name)
+	}
+	gh, ok := rd.(*github.Client)
+	if !ok {
+		return github.PRDetails{}, false, fmt.Errorf("%w for identity %q", errNoThreadReader, name)
+	}
+	det, _, err := gh.Details(ctx, owner, repo, []int{number})
+	d, found := det[number]
+	return d, found, err
+}
+
 // saw keeps the rate limit call showed of identity name when it is the
 // reading to keep.
 func (c *ThreadClients) saw(name string, call github.Call) {

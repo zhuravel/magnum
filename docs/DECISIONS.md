@@ -30131,6 +30131,135 @@ skill versions); people add theirs to the sections before it, at the end of the 
   mutant (no `withoutQueued` after the read) fails the third CI fix's row. The README's sentence on the factory's
   refusal of `fix = "on"` now names the cycle's local rounds, as `FixOnRefused` does (P3-1 of the review of T4b's
   merge; 6868d840 did not have it).
+- **The factory's fix loop merges the PR's parent first** (2026-11-15, T4c.1 of the fix loop's move: the port of the
+  engine's fix_parent.go, fix_parent_bind.go, checkFixBase, behindBase, baseConflict and jobBase; inventory item 11).
+  The held merge (item 12) is T4c.2's: in this build a merge that keeps the PR's own workflow changes needs you with
+  the merge by hand, as the engine did before 2026-11-12, and `[factory] fix = "on"` stays refused until T7.
+  - **The step.** After a cycle's claim and the owner row's second read, before its fixer's turn, `parentStep`
+    runs off the loop (`goParent`, `WorkMerge` in work.json, so `factory install --drain` waits for it and names
+    it; its own context under the engine's, which a drain or the loop's end cancels): the base GitHub names then
+    (`Deps.Details`, a Details read as the watch's poll identity on `ThreadClients`; BaseRefName, and BaseTipOid for
+    the tip, never BaseRefOid), else magnum's registry's, never the default branch; a PR whose base neither names
+    gets no merge step, and the ask's answer says "no parent merge: the PR's base branch is not known yet". Below the
+    floor the registry's base stands (the engine's `jobBase`). The base is fetched into the checkout's main clone
+    (`FixCheckout.MainClone`: the [[factory.repo]]'s, else the clone a per-PR checkout was added from, which
+    magnum's slots share), then `git merge-tree` of the head with origin/<base>: a conflict is the fixer's (the
+    prompt's ConflictBase, ConflictSHA, ConflictPaths); a head that lacks the tip and merges it cleanly is the
+    daemon's merge on a loop's first cycle (merge-tree, commit-tree with the head first and the tip second by the
+    fixer App's bot, `pushMerge` with a lease on the head), then `notePush` once git push returns (S1), the
+    checkout moved to the merge (`Copies.MoveFix`), and fix.parent_merged. A gh fixer gets fix.parent_skipped. A
+    refused merge (`fixwork.RefusedHeadBranch`, an App without Workflows, the PR's own workflow changes, a forged
+    object, a base GitHub has otherwise) leaves the fixer to start without it and goes in the loop's record
+    (`fixLoop.ParentRefused`, the engine's FixState.ParentRefused); `endFixLoop` puts it under needs you at every end
+    (`withParent`: a line under an end that needs you, and a quiet end, its own event first, becomes needs you with
+    "magnum did not merge the parent of …; merge it on GitHub (Update branch)", the grant and `magnum merge-parent`
+    for Workflows). A look that fails never blocks a fix with findings (fix.conflict_unchecked). A later cycle looks
+    again and names a conflict alone. Every git call goes through gitx: `Deps.MergeGit` is the daemon's
+    `*gitx.Client` behind the narrow `MergeGit` interface (the engine's parentGit), so the tests port the engine's
+    mergeGit fake (`fakeMergeGit`); a daemon without it runs no step, and the fixer starts as before (every test of
+    T4a to T5a runs so). Every decision read of the merge's workflow files runs in `Isolated` after `VerifyObjects`
+    (`fixwork.WorkflowRead`).
+  - **Off the loop and the record.** The step's record is `parent.json` in the PR work's folder (`parentRecord`:
+    the cycle, the head it looked at, the base, the state, the conflict, the tip, the merge, whether the push
+    carries the Workflows token, why), written before the push (state pushing) and after it (merged); the stop, the
+    loop's end, a drop and a start refused for good remove it under `parentMu`, which orders them with the step's
+    writes (a stopped step writes nothing more). A restart goes on from GitHub's head: the claim fetches the PR's
+    head, and a pushing record whose merge is that head is the loop's (merged, no second merge; noted again for its
+    CI), one whose head is the head the merge was made on is made again (a new merge commit, pushed once). A record
+    of the cycle at the claim's head (or merged at it) is taken again without a new step, so a start that waits
+    after the merge (a pause, the memory, the key off) loses nothing.
+  - **Every head the factory compares is the merge** (S3). The merge moves the checkout's head (`MoveFix`, the claim's
+    protocol at the merge, the owner row's head with it; `fixHeld`'s checkout), the PR work's head, and so the turn's
+    HeadBefore, the prompt's fix-sync line and the local review's base. Magnum's registry shows the old head until
+    its next poll: `sameHead` takes the old head and the merge alike in J1's first-cycle check and the held fix's,
+    `queuedCIFix` (an Engine method now) finds the CI fix asked at the old head, and `ciAfterPush` waits while
+    magnum's registry shows `CIPush.From` (a new field: the head the push moved the PR from) and starts at the
+    merge once it shows it. The pushes the factory makes go into `pr_work.Pushed` once GitHub has them (W1 of the
+    brief check: the factory's events carry no data, so T4d.1 reads the look's fixer heads from it): the daemon's
+    merge (`mergedHead`), a merge by request's fixer push (`parentPushed`), and the fixer's pushes through
+    `toReviewing` as before. fix.parent_merged and fix.parent_pushed keep their words with the merge's short SHA.
+  - **The schema.** The factory's copies have no schema_paths: `MoveFix` runs the claim's protocol at the merge, and
+    a fix copy's data steps then run reset_db when its development database lacks a migration the merged code has
+    (`mergedSchema`: the code's newest version past the database's), which loads the merged schema, besides
+    readyData's foreign-schema check, the installs whose locks changed and the Redis flush; a per-PR checkout has no
+    databases and loads nothing. `TestAParentMergeThatChangesTheSchemaLoadsItBeforeTheFixer` replaces the engine's
+    test at the copies' level (a fix copy reset at the merge, a per-PR checkout with no reset).
+  - **The fixer's merge `magnum push` handed over** (`handedPush`, item 2). The settle of a turn that pushed looks
+    first, off the loop: GitHub (ViewPR) still at the turn's HeadBefore, the head one merge by the bot as author and
+    committer with HeadBefore first (`fixwork.HandedMergeOf`, exact), changing workflow files, and for a merge bound
+    to its y the tip the question named; then the base fetched (bounded) and `pushMerge` as the daemon's merge, with
+    fix.parent_pushed; the settle then confirms that head as any push (its `notePush`). A refusal ends the loop
+    needing you (`settledHandRefused`: `fixwork.HandRefusedWords` with the merge by hand and the calls the loop
+    carries). No record: a restart that finds GitHub at the merge confirms it as the fixer's push, one that finds
+    HeadBefore hands it over again. U3: the Workflows token carries the merge alone, and the factory takes path (a):
+    a push of fixes beside a merge that brings workflow changes (a held cycle's push turn after a conflict) is no
+    handed merge, is never pushed and needs you with the merge by hand (`besideMerge`'s refusal); pushing the merge
+    alone first in a held turn (path b) is not built.
+  - **The CI fix** (item 3, N2 of T4b's brief check). Its first cycle merges first as any; its prompt keeps CIOnly,
+    its CI file and `magnum push --ci`, with MergedSHA; a fixer that says cannot on the merge records the merged
+    outcome with its class (Pushed, the merge), and endCIFix names both; a merge refused needs you at its quiet end.
+  - **The merge by request** (item 4, `fix_parent_request.go`). Plan and its refusals in the factory's terms
+    (`mergeTargetOf`: the owner row, the import, the opt-out and a loop at work; a fixer that is no fixer App or
+    whose tokens miss the repository; a fork, a PR not open, a round of magnum's in flight; an unknown branch or
+    base; a branch the bot never pushes to; a fix queued; a drain), then the look in the main clone
+    (`Copies.FixClone`). The y binds to the plan (boundRequest's askedRefusal; with a binding the queued answer's
+    words come from it, so the base is fetched once). The request lives in `merge-parent.json` in the PR work's
+    folder until its loop ends (`queuedMerge`); the loop is queued as any fix (fix_max_active), cycle 1 of 1, by
+    "magnum merge-parent", its start needing no review of magnum's and dropped once the PR moved off the asked head.
+    Its step fetches again after the claim and ends quietly when what the y named moved (`fixwork.MergeMoved`, the
+    engine's fixAskedMoved words); a clean merge is the daemon's and ends it (fix.ended and an alert, no re-review);
+    a conflict goes to the fixer with the merge alone (MergeOnly, OwnPR false, no review, no external file), never
+    held (S2: `holdInput`), whose push ends the loop with no re-review (`parentPushed`). A refused merge needs you
+    with why and the merge by hand.
+  - **Request handlers that fetch** (U2). The lane's requests and ticks share one goroutine, so a request never
+    waits on git but in two named places, each fetching the base branch alone within `fixRequestFetch` (30 s, the
+    engine's) and so stalling the loop at most that long: the plan of a merge of the parent (`requestLook`), and,
+    with the next commit, the ask of a fix whose review found nothing but whose PR conflicts. A fetch past the bound
+    is a merge that could not be checked.
+  - **fixwork.** In the same commit as their first factory readers: `MergeMoved` and `MergeFacts`, `ConflictWords`,
+    `MergeByHand`, `ParentNote`, `HandRefusedWords`, `HandedMergeOf`, `BaseOnGitHub` and `BaseRead` (the stale checks
+    of the engine's baseOnGitHub), `NeedsWorkflowsWords`; the engine calls them through its own names, its tests
+    unchanged.
+  - **Wiring.** cli/factory_daemon.go: `MergeGit` is the daemon's gitx client, `Details` the ThreadClients its other
+    reads use, `Pushes` the fixer identities its pane acts as (`fixerIdentities.PushEnv`, the App's token;
+    `WorkflowsEnv`, `identity.App.DaemonPushEnv(ctx, true)`, released after the push, never in a file or a pane).
+  - **Port debt** (git outside gitx, left as they are): internal/factory/overlap.go:83 (the overlap line's git log
+    through Deps.Run) and internal/cli/factory_actions.go:473 (the screen's git diff).
+  - **Tests.** Ported by name: TestAFixOnAPRWithNoKnownBaseMergesNoParent, TestAFixMergesTheBaseGitHubNamesWhenItsJobStarts,
+    TestAFixRunMergesABehindParentFirstAndTheFixerStartsFromTheMerge, TestALaterCycleMergesTheParentOnlyOnAConflict,
+    TestTheDaemonNeverPushesAParentMergeToMasterMainOrTheDefaultBranch, TestTheDaemonsMergeOfARetargetedPRKeepsTheBaseGitHubNames,
+    TestAParentMergeThatChangesTheSchemaLoadsItBeforeTheFixer (at the copies' level, above), the eight of
+    fix_parent_workflows_test.go, TestTheWorkflowReadsOfAMergeRunIsolatedOnObjectsHashedAgain's push half and
+    TestAMergeWhoseWorkflowObjectsAreForgedIsNeitherPushedNorHeld's push half, TestAMergePlanAnswersTheHeadTheParentAndTheTipItAsksAbout,
+    TestAMergeBoundToItsQuestionMergesWhatItAskedAbout, TestAMergeBoundToItsQuestionIsRefusedWhenWhatItAskedAboutMoved,
+    TestAMergeWhoseBaseMovesBeforeItsJobMergesNothing, TestABoundMergesHandedMergeOfAnotherTipIsNotPushed,
+    TestAMergeOfACleanParentIsTheDaemonsAndStartsNoFixer, TestAMergeOfAConflictingParentGoesToTheFixerAlone (S2's
+    row: no HoldPush, no review cycle, one push), TestAMergeOfTheParentIsRefusedWhereItCannotRun,
+    TestAFailedBaseFetchRunsTheFixWithoutTheMergeStep, TestAFailedConflictCheckAfterTheFetchRunsTheFixWithoutTheMergeStep,
+    TestARequestFetchesTheBaseWithinItsBound (the bound shortened: `Engine.requestFetch`),
+    TestACIFixMergesTheParentFirstThenNamesCIFailuresInThePrompt, TestACIFixThatCannotOnTheParentsMergeKeepsItsClass
+    (its "merged" and "the merge refused" rows). TestAFixWithAMergesBindingIsRefused is a row of
+    `TestAFixYWhoseRefOrKindDiffersIsRefused` ("a merge's plan": a FixPayload carries no binding, and askedFor
+    refuses a merge's plan on another kind). The reboot drain's merge half is a row of `TestInstallDrainWaitsForAFixJob`
+    (its staging half stays the engine's). TestADaemonsMergeOfTheParentIsNoPushOfYours is, in the factory's meaning,
+    `TestAfterTheDaemonsMergeEveryHeadTheFactoryComparesIsTheMerge` (J1 with the registry at the old head and at the
+    merge) with `TestTheDaemonsMergeOfTheParentStartsTheCIWorkflowAfterTheGrace` (S1's row of the daemon's merge and
+    the moved-head check) and the HeadBefore, work head and pushed-head checks of the first-cycle test. New:
+    TestARestartDuringTheParentsMergeGoesOnFromGitHubsHead (cut after the push: one merge; cut before it: made again,
+    pushed once), TestAMergeOfTheParentRunsOffTheLoop (a tick and a request answered while the fetch, then the push,
+    wait), TestAGhFixerGetsNoMergeOfTheParent, TestAHandedPushOfFixesBesideTheMergeIsNeverPushedWithTheWorkflowsToken
+    (U3's row; its mutant, `HandedMergeOf` taking the chain's last commit, pushes the stack with the Workflows token
+    and fails it). Each needs the new interfaces, so none compiles on 6868d840: each was seen failing with the base's
+    behavior switched back in (`parentStep` not called at the claim: the merge, retarget, refusal and skip tests
+    fail; the MergeParent stub: every merge-by-request test fails), and the named mutants (J1 without `sameHead`,
+    a later cycle that merges a clean behind head, no `mergedSchema`) each fail their row. Left: to T4c.2 the held
+    halves of fix_parent_objects_test.go and its other two tests, and the held merge's tests; to T4d
+    TestAutofixDoesNotStartForABranchThatIsOnlyBehind, TestAutofixDoesNotStartForAConflictAlone, the ledger half of
+    TestADaemonsMergeOfTheParentIsNoPushOfYours (FixerHeads, from `pr_work.Pushed`), the "merged" row's decideOpen
+    half and the other reviewers' half of TestAConflictDoesNotStartAFixWhoseOtherReviewersReadHitTheRateLimit;
+    engine-only: TestADryRunDaemonsMergeOfTheParentFetchesNothing (the factory daemon has no --dry-run mode),
+    fix_mode_test.go's TestFixModeMergeIsTheModeThePushRecordsBeforeTheMoveHold (magnum's push record, which the
+    factory never imports), base_merge_test.go and base_merge_round_test.go (the review's own diff, not the fix's).
 
 ## Learned rules
 

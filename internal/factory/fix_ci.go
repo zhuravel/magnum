@@ -695,11 +695,22 @@ func queuedCIFix(w registry.PRWork) (fixwork.CIFixStart, bool) {
 	return s, s.Head == w.Head && s.Outcome == ""
 }
 
+// queuedCIFix is queuedCIFix of PR work w, whose head may be the daemon's
+// merge of the parent made on the head the CI fix was asked at
+// (fix_parent.go: sameHead).
+func (e *Engine) queuedCIFix(w registry.PRWork) (fixwork.CIFixStart, bool) {
+	if s, ok := queuedCIFix(w); ok || w.Cycle > 1 || len(w.CIFix.Starts) == 0 {
+		return s, ok
+	}
+	s := w.CIFix.Starts[len(w.CIFix.Starts)-1]
+	return s, s.Outcome == "" && e.sameHead(w, s.Head, w.Head)
+}
+
 // ciUnstarted records PR work w's queued CI fix, which left the queue with
 // no turn of its fixer (dropped, refused, stopped, switched off), as
 // unstarted: it does not count toward the cap.
 func (e *Engine) ciUnstarted(ctx context.Context, w registry.PRWork) {
-	if s, ok := queuedCIFix(w); ok {
+	if s, ok := e.queuedCIFix(w); ok {
 		e.noteCIFixOutcome(ctx, w.ID, s.Head, fixwork.CIOutcomeUnstarted, "", "")
 	}
 }
@@ -720,13 +731,22 @@ func (e *Engine) ciLoopEnd(ctx context.Context, w registry.PRWork, l fixLoop, ou
 // fix.ended and an alert, as magnum's daemon says it with a toast; rule 11
 // then names the head as yours.
 func (e *Engine) endCIFix(ctx context.Context, w registry.PRWork, l fixLoop) {
-	why := ""
+	why, merged := "", ""
 	if cur, err := e.reg.PRWorkByID(ctx, w.ID); err == nil {
-		if s := cur.CIFix.AtHead(l.CIHead); s.Outcome == fixwork.CIOutcomeCannot {
+		switch s := cur.CIFix.AtHead(l.CIHead); s.Outcome {
+		case fixwork.CIOutcomeCannot:
 			why = s.Why
+		case fixwork.CIOutcomeMerged: // fix_parent.go: the daemon's merge of the parent moved the head
+			why, merged = s.Why, s.Pushed
 		}
 	}
 	msg := "the CI fix ends: the CI fix found " + fixwork.CICannotWords(cmp.Or(why, "unfixed"))
+	switch {
+	case merged != "" && why != "":
+		msg += ", on magnum's merge of the parent " + textx.ShortSHA(merged)
+	case merged != "":
+		msg = "the CI fix ends: magnum merged the parent, and CI runs on the merge " + textx.ShortSHA(merged)
+	}
 	e.endFixLoop(ctx, w, loopEnding{kind: "fix.ended", msg: msg})
 	e.alert(ctx, w.TaskID, workKey(w)+": "+msg)
 }

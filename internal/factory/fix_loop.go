@@ -127,6 +127,18 @@ type fixLoop struct {
 	// findings. The next cycles fix the re-review's findings.
 	CIHead   string   `json:"ci_head,omitempty"`
 	CIChecks []string `json:"ci_checks,omitempty"`
+	// Mode is FixModeMerge for a loop that merges the PR's parent alone
+	// (fix_parent_request.go), "" for a fix; Asked is the plan its y bound
+	// it to (nil: `--yes`), which its step checks again after its fetch.
+	// ForMerge is the conflict a fix asked on a clean review starts for
+	// alone (the request's fetch), nil for none. ParentRefused is why the
+	// daemon did not push its merge of the parent in the loop's first
+	// cycle, which the loop's end puts under needs you (withParent), ""
+	// when it merged or had nothing to merge.
+	Mode          string            `json:"mode,omitempty"`
+	Asked         *FixAsked         `json:"asked,omitempty"`
+	ForMerge      *fixwork.Conflict `json:"for_merge,omitempty"`
+	ParentRefused string            `json:"parent_refused,omitempty"`
 }
 
 // fixCounts are what the factory's fix loops on a PR did, counted across
@@ -543,6 +555,9 @@ func (e *Engine) beginLoop(w registry.PRWork, by string, ci *fixwork.CIFixStart)
 		l.CIHead, l.CIChecks = ci.Head, ci.Entries
 		l.Waits = w.Ledger.LastReadWaits() // its next cycles leave alone what waits for you, as the ledger's last read sorts it
 	}
+	if a, ok := e.queuedMerge(w); ok { // fix_parent_request.go: a merge of the parent alone, bound to its y
+		l.Mode, l.Asked = FixModeMerge, a.Asked
+	}
 	l.openSpan(now) // an earlier loop's span a crash left open ends here
 	if err := e.writeLoop(w, l); err != nil {
 		return fmt.Errorf("the loop's record cannot be written (%w)", err)
@@ -730,6 +745,8 @@ type loopEnding struct {
 // let go, the end's event, and for an end that needs you the PR's attention
 // raised by request and an alert.
 func (e *Engine) endFixLoop(ctx context.Context, w registry.PRWork, end loopEnding) {
+	l := e.loopOf(w)
+	end, quiet := e.withParent(ctx, w, l, end) // fix_parent.go: the parent its first cycle did not merge is yours
 	to := registry.PRWorkIdle
 	if end.cause != "" {
 		to = registry.PRWorkHeld
@@ -738,7 +755,10 @@ func (e *Engine) endFixLoop(ctx context.Context, w registry.PRWork, end loopEndi
 		e.log.Warn("fix lane: end a loop", "work", w.ID, "err", err)
 		return
 	}
-	l := e.loopOf(w)
+	if quiet.kind != "" { // the quiet end, before the parent's needs you
+		e.event(ctx, w.TaskID, quiet.kind, registry.PhaseInfo, workKey(w)+": "+quiet.msg)
+	}
+	e.dropParent(w)
 	l.Ended = cmp.Or(end.cause, strings.TrimPrefix(end.kind, "fix."))
 	l.closeSpan(e.now().UTC())
 	// A failure or the cap keeps your decisions in its words, and no end's

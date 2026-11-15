@@ -105,6 +105,9 @@ func (e *Engine) settleTurn(ctx context.Context, w registry.PRWork, t fixerTurn)
 	}
 	pushed := len(rep.Pushed) > 0
 	if pushed && t.Confirmed == "" {
+		if e.handedPush(ctx, w, &t, rep) { // fix_parent_handed.go: a merge `magnum push` handed over is the daemon's to push
+			return
+		}
 		head, ok := e.confirmTurnPush(ctx, w, &t, rep)
 		if !ok {
 			return
@@ -282,6 +285,9 @@ func (e *Engine) decideTurn(ctx context.Context, w registry.PRWork, t fixerTurn,
 	}
 	needs, optional := e.settleOptional(ctx, w, t, rep.Optional, slices.Clone(rep.NeedsYou), prURL, read)
 	needs, built := e.decisionsLeft(ctx, w, t, needs, read) // fix_looks.go: a decision it did not build goes back to you
+	if pushed {
+		needs = e.dropMergedConflicts(ctx, w, t, needs) // fix_parent.go: a merge the fixer pushed asks nothing
+	}
 	var answered map[string]bool
 	if len(needs) > 0 {
 		needs = e.dropFixerAnswered(ctx, w, t, needs, read) // fix_looks.go
@@ -305,6 +311,8 @@ func (e *Engine) decideTurn(ctx context.Context, w registry.PRWork, t fixerTurn,
 	t.State, t.Settled = turnSettled, now
 	l.Lift = nil
 	switch {
+	case pushed && l.Mode == FixModeMerge: // fix_parent_request.go: magnum's poll judges the merge, no forced re-review
+		t.Outcome = settledPushed
 	case pushed:
 		t.Outcome = settledPushed
 		l.ReReview = &fixReReview{Ref: fixwork.FixRef{Work: w.ID, Cycle: w.Cycle, Head: t.Confirmed}, Intent: now,
@@ -325,9 +333,12 @@ func (e *Engine) decideTurn(ctx context.Context, w registry.PRWork, t fixerTurn,
 		e.fixNote(ctx, w, "turn record", "the turn's record cannot be written ("+err.Error()+"): the settle waits")
 		return
 	}
+	rec, _ := e.cycleParent(w)
 	switch { // fix_ci.go: what the CI fix ended with, before the re-review of its push or the loop's end
 	case ciFirst && pushed:
 		e.noteCIFixOutcome(ctx, w.ID, l.CIHead, fixwork.CIOutcomePushed, "", t.Confirmed)
+	case ciFirst && rec.merged(): // with the class of a ci entry: the merge's head is no new chance for the same cause
+		e.noteCIFixOutcome(ctx, w.ID, l.CIHead, fixwork.CIOutcomeMerged, ciClass, rec.Merge)
 	case ciFirst:
 		e.noteCIFixOutcome(ctx, w.ID, l.CIHead, fixwork.CIOutcomeCannot, cmp.Or(ciClass, "unfixed"), "")
 	}
@@ -460,7 +471,13 @@ func (e *Engine) afterSettle(ctx context.Context, w registry.PRWork, t fixerTurn
 	prURL, key := e.prURLOf(ctx, w), workKey(w)
 	switch t.Outcome {
 	case settledPushed:
+		if l.Mode == FixModeMerge { // fix_parent_request.go: the merge's push ends its loop, with no re-review
+			e.parentPushed(ctx, w, l, t)
+			return
+		}
 		e.reReview(ctx, w, l)
+	case settledHandRefused: // fix_parent_handed.go: the merge by hand, and the calls the loop carries
+		e.endFixLoop(ctx, w, loopEnding{kind: "fix.needs_you", cause: causeNeedsYou, msg: withCarried(t.Why, l, prURL, key)})
 	case settledNeedsYou:
 		e.endFixLoop(ctx, w, loopEnding{kind: "fix.needs_you", cause: causeNeedsYou,
 			msg: "fix: " + fixwork.LoopNeedsText(l.Carried, l.NeedsYou, l.answeredSet(), l.Report, prURL, key, len(l.Carried) > 0)})

@@ -22,10 +22,10 @@ package engine
 
 import (
 	"encoding/json"
-	"fmt"
 	"strings"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/textx"
 )
 
@@ -122,33 +122,17 @@ func askedRefusalOf(label string, asked, plan MergeAsked, now time.Time) string 
 // retarget), the base's tip, the merge's conflicts or the merge magnum
 // holds; "" when nothing did.
 func mergeMoved(label string, asked, now MergeAsked) string {
-	const nothing = " since you asked: nothing was merged; ask again"
-	short := textx.ShortSHA
-	switch {
-	case !strings.EqualFold(asked.Head, now.Head):
-		return fmt.Sprintf("%s: its head moved from %s to %s", label, short(asked.Head), short(now.Head)) + nothing
-	case asked.Base != now.Base:
-		return fmt.Sprintf("%s: its base moved from %s to %s", label, asked.Base, now.Base) + nothing
-	case !strings.EqualFold(asked.Tip, now.Tip):
-		return fmt.Sprintf("%s: %s moved from %s to %s", label, now.Base, short(asked.Tip), short(now.Tip)) + nothing
-	case asked.Conflicts != now.Conflicts:
-		return fmt.Sprintf("%s: the merge of %s at %s has %s now, and you were asked about %s: nothing was merged; ask again",
-			label, now.Base, short(now.Tip), conflictWords(now.Conflicts), conflictWords(asked.Conflicts))
-	case !strings.EqualFold(asked.Merge, now.Merge):
-		return fmt.Sprintf("%s: magnum holds the merge %s now, and you were asked about %s: nothing was merged; ask again",
-			label, short(now.Merge), short(asked.Merge))
-	}
-	return ""
+	return fixwork.MergeMoved(label, asked.facts(), now.facts())
+}
+
+// facts is a as fixwork.MergeMoved compares it.
+func (a MergeAsked) facts() fixwork.MergeFacts {
+	return fixwork.MergeFacts{Head: a.Head, Base: a.Base, Tip: a.Tip, Conflicts: a.Conflicts, Merge: a.Merge}
 }
 
 // conflictWords says how many files a merge conflicts in: "no conflict",
-// "2 conflicting files".
-func conflictWords(n int) string {
-	if n == 0 {
-		return "no conflict"
-	}
-	return textx.Count(n, "conflicting file", "conflicting files")
-}
+// "2 conflicting files" (fixwork.ConflictWords).
+func conflictWords(n int) string { return fixwork.ConflictWords(n) }
 
 // fixAskedMoved is the guard's end of a merge of the parent bound to its
 // y/N whose base moved after the request's check (askedRefusal): nothing

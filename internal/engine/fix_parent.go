@@ -38,6 +38,7 @@ import (
 	"strings"
 
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/gitx"
 	"github.com/zhuravel/magnum/internal/identity"
 	"github.com/zhuravel/magnum/internal/notify"
@@ -193,34 +194,13 @@ func (e *Engine) workflowsToken(ctx context.Context, id *config.Identity, at, fi
 // that is gone has none. It returns that tip, or why not (refused), in a
 // few words for pushMerge's refusal.
 func (e *Engine) baseOnGitHub(ctx context.Context, job *fixJob, b fixConflict, head string) (tip, refused string) {
-	gh := e.gh(job.watch.PollIdentity)
-	if gh == nil {
-		return "", fmt.Sprintf("no GitHub client of %s says where the tip of %s is", job.watch.PollIdentity, b.Base)
+	read := fixwork.BaseRead{As: job.watch.PollIdentity}
+	if gh := e.gh(job.watch.PollIdentity); gh != nil {
+		det, _, err := gh.Details(ctx, job.repo.Owner, job.repo.Name, []int{job.pr.Number})
+		d, ok := det[job.pr.Number]
+		read = fixwork.BaseRead{Client: true, As: job.watch.PollIdentity, Err: err, Found: ok, Name: d.BaseRefName, Tip: d.BaseTipOid}
 	}
-	det, _, err := gh.Details(ctx, job.repo.Owner, job.repo.Name, []int{job.pr.Number})
-	d, ok := det[job.pr.Number]
-	switch {
-	case err != nil:
-		return "", fmt.Sprintf("GitHub does not say where the tip of %s is: %s", b.Base, oneLine(err.Error(), 200))
-	case !ok || d.BaseTipOid == "":
-		return "", fmt.Sprintf("GitHub does not say where the tip of %s is", b.Base)
-	case d.BaseRefName != b.Base:
-		return "", fmt.Sprintf("the PR's base on GitHub is %s now, not %s", d.BaseRefName, b.Base)
-	}
-	dir, short := job.slot.Path, textx.ShortSHA(b.SHA)
-	switch on, err := e.d.Git.IsAncestor(ctx, dir, b.SHA, d.BaseTipOid); {
-	case err != nil:
-		return "", fmt.Sprintf("whether %s is on %s as GitHub has it (its tip is %s) could not be checked: %s", short, b.Base, textx.ShortSHA(d.BaseTipOid), oneLine(err.Error(), 200))
-	case !on:
-		return "", fmt.Sprintf("%s is not on %s as GitHub has it (its tip is %s)", short, b.Base, textx.ShortSHA(d.BaseTipOid))
-	}
-	switch in, err := e.d.Git.IsAncestor(ctx, dir, b.SHA, head); {
-	case err != nil:
-		return "", fmt.Sprintf("whether the head has %s already could not be checked: %s", short, oneLine(err.Error(), 200))
-	case in:
-		return "", fmt.Sprintf("the head has %s already: the merge brings nothing of %s", short, b.Base)
-	}
-	return d.BaseTipOid, ""
+	return fixwork.BaseOnGitHub(ctx, e.d.Git, job.slot.Path, read, b, head)
 }
 
 // fixerSignature is the identity the fix role whose identity is name acts
@@ -445,17 +425,17 @@ func (e *Engine) handedMerge(ctx context.Context, job *fixJob, pg parentGit, who
 		return "", false
 	}
 	commits, err := pg.FirstParentIdentities(ctx, dir, job.head, head)
-	if err != nil || len(commits) != 1 {
+	if err != nil {
 		return "", false
 	}
-	c := commits[0]
-	if len(c.Parents) != 2 || c.Parents[0] != job.head || !strings.EqualFold(c.AuthorEmail, who.Email) || !strings.EqualFold(c.CommitterEmail, who.Email) {
+	tip, ok := fixwork.HandedMergeOf(commits, job.head, who.Email)
+	if !ok {
 		return "", false
 	}
 	if workflows, err := pg.ChangedPaths(ctx, dir, job.head, head, workflowsPath); err != nil || len(workflows) == 0 {
 		return "", false
 	}
-	return c.Parents[1], true
+	return tip, true
 }
 
 // parentSchema marks the job's pool slot for a schema reload when the
@@ -525,13 +505,13 @@ func (e *Engine) parentRefused(ctx context.Context, job *fixJob, why string) {
 
 // needsWorkflowsWords are the words of every refusal of a push for want of
 // the Workflows permission on the fixer App (pushMerge).
-const needsWorkflowsWords = "needs Workflows on the App"
+const needsWorkflowsWords = fixwork.NeedsWorkflowsWords
 
 // parentNote is what the operator is told of a merge of the parent the
 // daemon did not push (why): "magnum did not merge the parent of
-// <PR>: <why>; " and what to do (mergeByHand).
+// <PR>: <why>; " and what to do (mergeByHand; fixwork.ParentNote).
 func (j *fixJob) parentNote(why string) string {
-	return fmt.Sprintf("magnum did not merge the parent of %s: %s; %s", j.label(), why, j.mergeByHand(why))
+	return fixwork.ParentNote(j.label(), why, j.mergeByHand(why))
 }
 
 // parentRefusedNote is parentNote of the loop's first cycle's refusal
@@ -561,18 +541,7 @@ func withParentRefused(msg string, job *fixJob) string {
 // entry of the fixer's names them. A refusal for want of Workflows on the
 // App also names the grant and `magnum merge-parent`.
 func (j *fixJob) mergeByHand(why string) string {
-	what := "merge it on GitHub (Update branch)"
-	if c := j.conflict; c.SHA != "" {
-		paths := strings.Join(c.Paths[:min(3, len(c.Paths))], ", ")
-		if more := len(c.Paths) - 3; more > 0 {
-			paths += fmt.Sprintf(" and %d more", more)
-		}
-		what = fmt.Sprintf("merge %s into %s by hand and resolve %s (GitHub offers no Update branch on a conflict)", c.Base, deref(j.pr.HeadRef), paths)
-	}
-	if strings.Contains(why, needsWorkflowsWords) {
-		what += fmt.Sprintf(", or grant Workflows on the App and run `magnum merge-parent %s` again", j.label())
-	}
-	return what
+	return fixwork.MergeByHand(j.label(), deref(j.pr.HeadRef), j.conflict, why)
 }
 
 // parentPushed settles a merge of the parent whose fixer pushed head, its

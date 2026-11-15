@@ -6660,18 +6660,20 @@ func (f Factory) FixOnRefused() string
     cycles, and the App fixer's pane", "The factory's fix loop reads the PR's
     threads"), and posts your decisions on them as you (`magnum fix --decide`'s
     request; "The factory's fix loop writes to the PR's threads"), starts the
-    fixes held in line, and its fix records are read with magnum's, split at
-    the flip ("The factory's held fixes start, and the fix data's readers split
-    at the flip"), fixes your PR's failed CI by request ("The factory's CI
-    fix by request"), starts the CI workflow after its own push ("The factory
-    starts the CI workflow after its push"), and runs a fix cycle's local rounds
-    before its push ("A fix cycle's local rounds"); but the re-run of a run that
-    started no job, the merge of the parent, the open verdict's fixes and the
-    CLI's fix commands for a PR the factory fixes (the decide's and the CI fix's
-    among them) land with the next builds of the fix lane (T4b to T4d, T7),
-    and T7's last commit drops this: `magnum config` fails on it, so no daemon
-    is installed or restarted on it, and a daemon that starts on it anyway
-    treats the key as off and says so.
+    fixes held in line, and its fix records are read with magnum's, split at the
+    flip ("The factory's held fixes start, and the fix data's readers split at
+    the flip"), fixes your PR's failed CI by request ("The factory's CI fix by
+    request"), starts the CI workflow after its own push ("The factory starts
+    the CI workflow after its push"), runs a fix cycle's local rounds before
+    its push ("A fix cycle's local rounds"), merges the PR's parent first,
+    and by request, and pushes a fixer's merge `magnum push` handed over ("The
+    factory's fix loop merges the PR's parent first"); but the held merge
+    (T4c.2), the re-run of a run that started no job, the open verdict's fixes
+    (T4d) and the CLI's fix commands for a PR the factory fixes (the decide's,
+    the CI fix's and the merge's among them; T7) land with the next builds of
+    the fix lane, and T7's last commit drops this: `magnum config` fails on it,
+    so no daemon is installed or restarted on it, and a daemon that starts on it
+    anyway treats the key as off and says so.
 
 func (f Factory) Fixes() bool
     Fixes reports whether the factory fixes your own PRs ([factory] fix = "on").
@@ -14699,6 +14701,10 @@ const (
 	WorkTalk   = "talk"   // a talk with a task's liaison
 	WorkQA     = "qa"     // a QA run: its server, its browser and its walk
 	WorkRepair = "repair" // a broken copy's repair on its backoff
+	// WorkMerge is the fix lane's merge of a PR's parent off the loop: the
+	// base's fetch and the look at it, the daemon's merge and its push, and
+	// the push of a fixer's merge `magnum push` handed over (fix_parent.go).
+	WorkMerge = "merge"
 	// WorkFix is a fix loop at work on one of your PRs, as `magnum factory
 	// status` lists it from the factory's registry (factoryread.FixJobs):
 	// the daemon's own record never holds one.
@@ -14722,6 +14728,10 @@ const DiffOrderFile = "diff-order.txt"
     DiffOrderFile is the order file (git diff -O) of a ready card's diff in
     the task's directory: its files as the card lists them, flagged first,
     so the pager shows them in that order.
+
+const FixModeMerge = "merge"
+    FixModeMerge is the mode of a fix loop that merges the PR's parent alone
+    (fixLoop.Mode; ReqMergeParent), as magnum's engine.FixModeMerge.
 
 const HandoffFile = "handoff.md"
     HandoffFile is the file of a task's directory a release writes: how the task
@@ -14812,6 +14822,10 @@ var ErrDenied = errors.New("denied")
 var ErrHeld = errors.New("held")
     ErrHeld marks a launch or an effect that the engine held back: the daemon
     drains, or a hold of the machine is on. It costs the task nothing.
+
+var ErrNoWorkflowsToken = errors.New("mints no token that may write workflows")
+    ErrNoWorkflowsToken is FixPushes.WorkflowsEnv's answer for an identity that
+    mints no token of the daemon's own that may write workflows.
 
 var FixKinds = []string{ReqFix, ReqFixOff, ReqFixOn, ReqFixDone, ReqFixDecide, ReqFixCI, ReqMergeParent, ReqFixStop, ReqHandoff}
     FixKinds are the factory's PR request kinds.
@@ -15283,6 +15297,8 @@ type Copies interface {
 	Free(ctx context.Context) (int, error)
 	Reserved(ctx context.Context) ([]Reservation, error)
 	ClaimFix(ctx context.Context, w registry.PRWork) (FixCheckout, error)
+	MoveFix(ctx context.Context, w registry.PRWork, head string) (FixCheckout, error)
+	FixClone(ctx context.Context, w registry.PRWork) (string, error)
 	ReleaseFix(ctx context.Context, w registry.PRWork, reason string) error
 	FixReserved(ctx context.Context) ([]FixReservation, error)
 	PruneFixKept(ctx context.Context, w registry.PRWork) ([]string, error)
@@ -15306,8 +15322,10 @@ type Copies interface {
     repair is due, its repair, and the repositories whose every copy broke the
     same way: repair.go). The fixes of your PRs claim checkouts of their own
     (fix_copies.go): a fix copy, set apart from the tasks', or a per-PR checkout
-    without databases, at the PR's remote head, its release (a per-PR checkout's
-    removal) and the checkouts the PRs' fix work holds.
+    without databases, at the PR's remote head, its move to the daemon's
+    merge of the PR's parent (MoveFix, the claim's protocol at the merge),
+    the main clone a fix of the PR works from (FixClone), its release (a per-PR
+    checkout's removal) and the checkouts the PRs' fix work holds.
 
 func NewCopies(cfg *config.Config, sm *slots.Manager, st *store.Store, git *gitx.Client, run execx.Runner, my slots.MySQL,
 	panes func(context.Context) (herdr.Snapshot, error), owner func(context.Context, registry.Task) (store.PR, error),
@@ -15437,6 +15455,18 @@ type Deps struct {
 	// identity; fix_ci.go), never as your gh login or the fixer's pane;
 	// nil reads none, and a CI fix waits on its reads.
 	CI PRCI
+	// MergeGit is the git of the fix lane's merge of a PR's parent
+	// (fix_parent.go: the daemon's *gitx.Client), every git call of it
+	// through gitx; nil merges no parent, and the fixer starts as before.
+	// Details reads the PR's base as GitHub names it and that branch's tip
+	// now, as the watch's poll identity (PRDetails: ThreadClients); nil
+	// takes magnum's registry's base, and a merge that brings the base's
+	// workflow changes is not pushed. Pushes is the env of the merge's push
+	// as the fixer App (FixPushes: its token, or the daemon's own Workflows
+	// token, released after the push); nil pushes no merge.
+	MergeGit MergeGit
+	Details  PRDetails
+	Pushes   FixPushes
 	// Replies posts your replies in a PR's threads for the fix lane's
 	// decide (`magnum fix --decide`, ReqFixDecide), as the gh identity
 	// whose login is the PR author's (PRReplies: a *github.Client per
@@ -15634,11 +15664,15 @@ type FixCheckout struct {
 	Head       string
 	Port       int
 	Env        map[string]string
+	MainClone  string
 }
     FixCheckout is the checkout a PR's fix works in: a fix copy of its
-    repository (Number, the copy's, with the copy's Port and Env) or its per-PR
-    checkout (Number 0, no port, no env), at Head, the PR's remote head the
-    claim fetched.
+    repository (Number, the copy's, with the copy's Port and Env) or its
+    per-PR checkout (Number 0, no port, no env), at Head, the PR's remote head
+    the claim fetched (or the daemon's merge of the parent on it: MoveFix),
+    and the main clone it shares its objects and refs with (MainClone:
+    the [[factory.repo]]'s, else the one a per-PR checkout was added from,
+    which magnum's slots share), where the base is fetched.
 
 func (f FixCheckout) PerPR() bool
     PerPR reports whether the checkout is a per-PR checkout, not a fix copy.
@@ -15752,6 +15786,19 @@ type FixPlan struct {
 func ParseFixPlan(result string) (FixPlan, bool)
     ParseFixPlan reads the answer to a dry run of a PR request (its first line);
     false when it is none (a refusal's words).
+
+type FixPushes interface {
+	PushEnv(ctx context.Context, name string) (map[string]string, error)
+	WorkflowsEnv(ctx context.Context, name string) (map[string]string, func(), error)
+}
+    FixPushes is the env a push of the fix lane's merge of a PR's parent
+    goes out with, as the fixer identity called name (Deps.Pushes;
+    the daemon's identities): PushEnv, its App's token (its gh config dir,
+    the fixer pane's too); WorkflowsEnv, a token of the daemon's own with
+    Workflows write for a merge that brings the base's workflow changes, in the
+    push's env alone, never in a file or a pane, and its release after the push
+    (identity.App.DaemonPushEnv; identity.ErrWorkflowsNotGranted for an App that
+    lacks the permission, ErrNoWorkflowsToken for an identity that mints none).
 
 type FixReReview struct {
 	Request int64
@@ -16069,6 +16116,33 @@ func ReadMemProcs(ctx context.Context, r execx.Runner) ([]MemProc, error)
     whether they name a broker leaves. It runs nothing else. A line it cannot
     read is skipped.
 
+type MergeGit interface {
+	fixwork.IsolatedGit
+	FetchBranch(ctx context.Context, mainClone, base string) error
+	RevParse(ctx context.Context, dir, ref string) (string, error)
+	IsAncestor(ctx context.Context, dir, ancestor, rev string) (bool, error)
+	MergeConflicts(ctx context.Context, dir, head, base string) ([]string, error)
+	MergeTree(ctx context.Context, dir, head, base string) (tree string, conflicts []string, err error)
+	CommitTree(ctx context.Context, dir, tree string, parents []string, message string, who gitx.Signature) (string, error)
+	ChangedPaths(ctx context.Context, dir, base, head string, pathspecs ...string) ([]string, error)
+	DifferingPaths(ctx context.Context, dir, a, b string, paths ...string) ([]string, error)
+	FirstParentIdentities(ctx context.Context, dir, from, to string) ([]gitx.CommitIdentity, error)
+	PushLeaseGitHubAs(ctx context.Context, dir, owner, repo, sha, branch, expect string, env map[string]string) error
+	Parents(ctx context.Context, dir, rev string) ([]string, error)
+	RemergeFiles(ctx context.Context, dir, merge string) ([]string, error)
+	RemergeDiff(ctx context.Context, dir, merge string, paths ...string) (string, error)
+	DiffLines(ctx context.Context, dir, base, head string, skip ...string) ([]gitx.FileLines, error)
+}
+    MergeGit is the git the fix lane's merge of a PR's parent runs (*gitx.Client
+    has it; Deps.MergeGit): the base's fetch into the main clone, the look
+    at the head's merge with its tip (rev-parse, merge-tree, is-ancestor),
+    the daemon's merge commit and its push as the fixer App, the paths a change
+    touches, the paths two commits have otherwise, a first-parent chain's
+    commits, the reads of a merge's workflow files in a repository of the
+    factory's own on objects hashed again (fixwork.IsolatedGit), and a held
+    turn's merge as the local round reads it (its parents, its remerge diff and
+    the lines of a change).
+
 type MergeMethods struct{ Merge, Squash, Rebase bool }
     MergeMethods are the ways a repository's GitHub settings let a pull request
     merge: a merge commit, a squash, a rebase.
@@ -16154,6 +16228,15 @@ type PRCI interface {
     (Actions: its CI reader and the release of the token minted for the batch,
     which revokes it; a dedicated fixer App mints one with Actions added,
     config's DaemonMintsActions, never in a file or a pane).
+
+type PRDetails interface {
+	Details(ctx context.Context, name, owner, repo string, number int) (d github.PRDetails, found bool, err error)
+}
+    PRDetails reads a PR's details on GitHub as an identity for the fix lane's
+    merge of its parent (*ThreadClients has it; Deps.Details): the base the PR
+    names (BaseRefName) and that branch's tip now (BaseTipOid, never BaseRefOid,
+    the base of the PR's last sync); found is false for a PR the answer does not
+    hold.
 
 type PRRef struct {
 	Repo   string
@@ -17088,6 +17171,12 @@ type ThreadClients struct {
 func NewThreadClients(client func(name string) (*github.Client, error), now func() time.Time, log *slog.Logger) *ThreadClients
     NewThreadClients is the fix lane's PRThreads over client (now: nil for
     time.Now).
+
+func (c *ThreadClients) Details(ctx context.Context, name, owner, repo string, number int) (github.PRDetails, bool, error)
+    Details reads PR number of owner/repo's details as the identity called name
+    (PRDetails: the base it names and that branch's tip now, for the merge of
+    the PR's parent), on the identity's client, whose reads count toward its
+    Rate.
 
 func (c *ThreadClients) Rate(name string) (github.RateLimit, bool)
     Rate is the rate limit the reads of the identity called name last showed
@@ -20582,6 +20671,11 @@ const HeldRestart = "restart"
     HeldRestart is a drain's held fix as Facts.Held carries it (its HeldFix.Why
     is "").
 
+const NeedsWorkflowsWords = "needs Workflows on the App"
+    NeedsWorkflowsWords are the words of every refusal of a push for want
+    of the Workflows permission on the fixer App (the engine's pushMerge,
+    the factory's).
+
 const OpenHoldsBack = 30 * 24 * time.Hour
     OpenHoldsBack is how far back rule 5 looks for the holds of a due review's
     round (heldSince).
@@ -20643,6 +20737,14 @@ func AttentionMessage(why string) string
     magnum refuses. Magnum's daemon stores it (a raise) and compares it (a lift)
     in these words, and the factory compares what you saw with them (the review
     of T4a.2, its P2-1).
+
+func BaseOnGitHub(ctx context.Context, git AncestorGit, dir string, read BaseRead, b Conflict, head string) (tip, refused string)
+    BaseOnGitHub checks b, the commit of the PR's base a merge into head merges,
+    against the base as GitHub has it now (read, never a ref of the clone
+    at dir, which the fixer's pane can write): the PR's base on GitHub is
+    still b.Base, b.SHA is on it (its tip has it, as dir's git knows the tip:
+    a fetch of the base brings it) and head lacks b.SHA. It returns that tip,
+    or why not (refused), in a few words for a push's refusal.
 
 func CIBaseTip(pr store.PR, l Ledger, base string) string
     CIBaseTip is the base tip the base's CI of pr is read at: the one the look's
@@ -20780,6 +20882,10 @@ func ConfirmPush(ctx context.Context, c PushConfirm, head string) error
     or ctx's error the moment ctx ends: the retry holds no shutdown or drain.
     The errors name the shas, never the fixer's words.
 
+func ConflictWords(n int) string
+    ConflictWords says how many files a merge conflicts in: "no conflict",
+    "2 conflicting files".
+
 func CopyCIFiles(from, dir string) string
     CopyCIFiles copies the CI reader's files from the folder of from (its
     ci-failures.json) into dir, the report folder of a job whose head moved (the
@@ -20916,6 +21022,20 @@ func FreshNow(entries []string, known map[string]bool, report, dir string, read 
     a look that changes nothing keeps entries with no answered threads. resolved
     counts what went.
 
+func HandRefusedWords(role, label, why, byHand string) string
+    HandRefusedWords are your words for role's merge of the parent of label that
+    the daemon did not push (why), with what to do (byHand).
+
+func HandedMergeOf(commits []gitx.CommitIdentity, head, email string) (string, bool)
+    HandedMergeOf reports whether commits, the first-parent chain from a fixer's
+    turn's head to the head it left (gitx.FirstParentIdentities, newest first),
+    are one merge `magnum push` handed over, and the commit it merges: exactly
+    one commit, of two parents whose first is head, by email (the fix identity's
+    bot) as author and committer. A chain of more (the fixer's commits beside
+    the merge) is none: the daemon's Workflows token carries the merge alone.
+    Whether it changes workflow files, and whether the commit it merges is on
+    the base as GitHub has it, are the caller's.
+
 func HeadRead(pr store.PR) bool
     HeadRead reports whether pr's stored checks are its head's, every one
     (GitHub lists 100), kept by workflow file (CIStatus.ByWorkflowFile: in an
@@ -20977,6 +21097,21 @@ func MagnumDue(f Facts) (why string, late bool, until time.Time)
     was late (heldSince): one that held the round from starting gives it
     magnum_late_after anew from its end, and a review late before one began is
     late again at its end.
+
+func MergeByHand(label, headRef string, c Conflict, why string) string
+    MergeByHand is what you do with a merge of the parent of label (its branch
+    headRef) that magnum did not push (why): GitHub's Update branch for a head
+    that merges the base cleanly; for one that conflicts (c, the conflict the
+    fixer was given: zero for none), which GitHub offers no Update branch on,
+    the merge by hand and its conflicting paths, as a conflict: entry of the
+    fixer's names them. A refusal for want of Workflows on the App also names
+    the grant and `magnum merge-parent`.
+
+func MergeMoved(label string, asked, now MergeFacts) string
+    MergeMoved says what moved between asked, what the y/N of label's merge
+    asked about, and now, the merge as it is: the PR's head, its base (a
+    retarget), the base's tip, the merge's conflicts or the merge held; "" when
+    nothing did.
 
 func MissingWhat(missing []string) string
     MissingWhat names missing, required entries with no run on a head,
@@ -21066,6 +21201,11 @@ func OwnWord(body string) bool
     comment or a review posted as the author's own login are magnum's). A magnum
     comment (postreview.CommentMarker) is the fixer App's, never the author's
     login, so it never is.
+
+func ParentNote(label, why, byHand string) string
+    ParentNote is what you are told of a merge of the parent of label the
+    daemon did not push (why): "magnum did not merge the parent of <PR>: <why>;
+    " and what to do (byHand, MergeByHand's words).
 
 func PushbacksOf(keys []string) map[string]time.Time
     PushbacksOf are the reviewers and times of the pushback keys among keys
@@ -21259,6 +21399,12 @@ func WriteHeldDiff(dir, path string, diff []byte) error
 
 TYPES
 
+type AncestorGit interface {
+	IsAncestor(ctx context.Context, dir, ancestor, rev string) (bool, error)
+}
+    AncestorGit tells whether a commit is an ancestor of another in a clone
+    (*gitx.Client has it).
+
 type ApprovalCount struct {
 	SHA   string `json:"sha,omitempty"`
 	Head  string `json:"head,omitempty"`
@@ -21282,6 +21428,19 @@ type AttentionPayload struct {
     raised with Why. Cause is the factory's short word for it ("needs_you",
     "capped", "failed"), which the event names. Magnum takes it only for a PR
     the factory fixes (OwnerFactory). At is when the factory asked.
+
+type BaseRead struct {
+	Client bool
+	As     string
+	Err    error
+	Found  bool
+	Name   string
+	Tip    string
+}
+    BaseRead is the PR's base as a Details read of GitHub showed it: the client
+    that read it (Client false: none), the read's error, whether the PR was
+    in the answer (Found), its base branch's name and that branch's tip now
+    (BaseTipOid, never BaseRefOid).
 
 type CIAttempt struct {
 	Attempt    int    `json:"attempt"`
@@ -21521,8 +21680,12 @@ func (r *CINoJob) Named() string
 type CIPush struct {
 	Head string    `json:"head"`
 	At   time.Time `json:"at"`
+	From string    `json:"from,omitempty"`
 }
-    CIPush is a head magnum pushed to a PR, and when.
+    CIPush is a head magnum pushed to a PR, and when; From is the head the push
+    moved the PR from when a check reads magnum's registry before its next poll
+    records it (the factory's merge of the PR's parent: the registry shows From
+    until then), "" for none.
 
 type CIReadClient interface {
 	HeadRuns(ctx context.Context, owner, repo, sha string) ([]github.WorkflowRun, error)
@@ -22449,6 +22612,16 @@ func MagnumThreadsOf(threads []github.Thread, own []string, author string) []Mag
 func (mt MagnumThread) AnsweredSince(at time.Time) bool
     AnsweredSince reports whether mt was answered after at (a read recorded
     before AnsweredAt was kept says answered, whenever it was).
+
+type MergeFacts struct {
+	Head, Base, Tip string
+	Conflicts       int
+	Merge           string
+}
+    MergeFacts are what a merge of the parent is about, as its y/N asked it and
+    as it is now: the PR's head, its base, the base's tip, how many files the
+    merge of that tip conflicts in and the merge held for your y ("" for a merge
+    to make).
 
 type NeedsYouEntry struct {
 	ID, Priority, Place string

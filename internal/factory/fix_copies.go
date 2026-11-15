@@ -33,6 +33,7 @@ import (
 	"github.com/zhuravel/magnum/internal/factory/runtime"
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/gitx"
+	"github.com/zhuravel/magnum/internal/mysqlx"
 	"github.com/zhuravel/magnum/internal/slots"
 	"github.com/zhuravel/magnum/internal/steps"
 	"github.com/zhuravel/magnum/internal/store"
@@ -86,13 +87,17 @@ func workKey(w registry.PRWork) string { return w.Repo + "#" + strconv.Itoa(w.Nu
 // FixCheckout is the checkout a PR's fix works in: a fix copy of its
 // repository (Number, the copy's, with the copy's Port and Env) or its
 // per-PR checkout (Number 0, no port, no env), at Head, the PR's remote
-// head the claim fetched.
+// head the claim fetched (or the daemon's merge of the parent on it:
+// MoveFix), and the main clone it shares its objects and refs with
+// (MainClone: the [[factory.repo]]'s, else the one a per-PR checkout was
+// added from, which magnum's slots share), where the base is fetched.
 type FixCheckout struct {
 	Name, Path string
 	Number     int
 	Head       string
 	Port       int
 	Env        map[string]string
+	MainClone  string
 }
 
 // PerPR reports whether the checkout is a per-PR checkout, not a fix copy.
@@ -277,7 +282,7 @@ func (c *copySet) claimFixCopy(ctx context.Context, w registry.PRWork, owner sto
 	if err := c.prepareFix(ctx, w, owner, sl, head, data); err != nil {
 		return FixCheckout{}, fmt.Errorf("claim %s for %s: %w", cp.Name, workKey(w), err)
 	}
-	return FixCheckout{Name: cp.Name, Path: cp.Path, Number: n, Head: head, Port: cp.Port, Env: cp.Env}, nil
+	return FixCheckout{Name: cp.Name, Path: cp.Path, Number: n, Head: head, Port: cp.Port, Env: cp.Env, MainClone: repo.MainClone}, nil
 }
 
 // claimPerPR is ClaimFix in PR work w's per-PR checkout of clone.
@@ -292,7 +297,115 @@ func (c *copySet) claimPerPR(ctx context.Context, w registry.PRWork, owner store
 	if err := c.prepareFix(ctx, w, owner, sl, head, nil); err != nil {
 		return FixCheckout{}, fmt.Errorf("claim %s for %s: %w", name, workKey(w), err)
 	}
-	return FixCheckout{Name: sl.Name, Path: sl.Path, Head: head}, nil
+	return FixCheckout{Name: sl.Name, Path: sl.Path, Head: head, MainClone: sl.MainClone}, nil
+}
+
+// FixClone is the main clone a fix of repo's PR number works from (its
+// fix copies' [[factory.repo]] main_clone, else the clone its per-PR
+// checkout is added from, which magnum's slots share): where the request
+// of a merge of the parent, and the ask of a fix whose only work is a
+// conflict, look at the PR's merge with its base before any claim. A
+// watched repository with no clone yet is a wait (noCopy).
+func (c *copySet) FixClone(ctx context.Context, w registry.PRWork) (string, error) {
+	place, err := c.fixPlaceOf(ctx, w)
+	if err != nil {
+		return "", err
+	}
+	return place.clone, nil
+}
+
+// MoveFix moves the checkout PR work w holds to head, a commit the factory
+// made on top of the PR's head its claim fetched (the daemon's merge of
+// the PR's parent, which it pushed), as a claim at head would: its owner
+// row's head, then the claim's protocol at head (prepareFix: the switch
+// after its guard, and in a fix copy the data steps, readyData, after
+// theirs). A fix copy whose databases lack a migration the merged code
+// brings (mergedSchema: the base's migrations, newer than the development
+// database's newest) runs reset_db first, which loads the merged schema,
+// so the fixer's specs run on it; a per-PR checkout has no databases and
+// loads nothing.
+func (c *copySet) MoveFix(ctx context.Context, w registry.PRWork, head string) (FixCheckout, error) {
+	place, err := c.fixPlaceOf(ctx, w)
+	if err != nil {
+		return FixCheckout{}, fmt.Errorf("move the fix checkout of %s: %w", workKey(w), err)
+	}
+	held, err := c.fixOwnerOf(ctx, w.ID)
+	if err != nil {
+		return FixCheckout{}, fmt.Errorf("move the fix checkout of %s: %w", workKey(w), err)
+	}
+	sl, err := c.st.SlotByPR(ctx, held.ID)
+	if err != nil {
+		return FixCheckout{}, fmt.Errorf("move the fix checkout of %s: %w", workKey(w), err)
+	}
+	owner, err := c.fixOwner(ctx, w, head)
+	if err != nil {
+		return FixCheckout{}, fmt.Errorf("move the fix checkout of %s: %w", workKey(w), err)
+	}
+	if !place.copies {
+		unlock := c.lockCopy(sl.Name)
+		defer unlock()
+		if err := c.prepareFix(ctx, w, owner, sl, head, nil); err != nil {
+			return FixCheckout{}, fmt.Errorf("move %s for %s to %s: %w", sl.Name, workKey(w), textx.ShortSHA(head), err)
+		}
+		return FixCheckout{Name: sl.Name, Path: sl.Path, Head: head, MainClone: sl.MainClone}, nil
+	}
+	repo := place.repo
+	n, ok := copyNumber(repo, sl.Name)
+	if !ok {
+		return FixCheckout{}, fmt.Errorf("move the fix checkout of %s: %s is no copy of %s (copy_name %q)", workKey(w), sl.Name, repo.Repo, repo.CopyName)
+	}
+	cp := copyOf(repo, sl, n)
+	unlock := c.lockCopy(cp.Name)
+	defer unlock()
+	data := func(step claimStep) error {
+		why, err := c.mergedSchema(ctx, repo, sl, cp)
+		if err != nil {
+			return err
+		}
+		if why != "" {
+			if err := step("reset_db", func(ctx context.Context) error { return c.resetDB(ctx, repo, cp, why) }); err != nil {
+				return err
+			}
+		}
+		return c.readyData(ctx, repo, sl, cp, step)
+	}
+	if err := c.prepareFix(ctx, w, owner, sl, head, data); err != nil {
+		return FixCheckout{}, fmt.Errorf("move %s for %s to %s: %w", cp.Name, workKey(w), textx.ShortSHA(head), err)
+	}
+	return FixCheckout{Name: cp.Name, Path: cp.Path, Number: n, Head: head, Port: cp.Port, Env: cp.Env, MainClone: repo.MainClone}, nil
+}
+
+// mergedSchema says why fix copy cp's databases need reset_db after a merge
+// of the PR's parent moved it ("" when they do not): the merged code has a
+// migration newer than the development database's newest
+// (MAX(schema_migrations.version)), which the base brought. A database the
+// copy does not have, or no reset_db, loads nothing.
+func (c *copySet) mergedSchema(ctx context.Context, repo config.FactoryRepo, sl store.Slot, cp Copy) (string, error) {
+	db := devDatabase(repo.Pool().DBNames(slots.SlotDBSlug(sl)))
+	if c.my == nil || db == "" || len(repo.ResetDB) == 0 {
+		return "", nil
+	}
+	have, err := c.my.SchemaMigrationsMax(ctx, db)
+	switch {
+	case errors.Is(err, mysqlx.ErrNotFound):
+		return "", nil
+	case err != nil:
+		return "", fmt.Errorf("the schema version of %s: %w", db, err)
+	}
+	known, err := codeVersions(cp.Path)
+	if err != nil {
+		return "", err
+	}
+	newest := ""
+	for v := range known {
+		if len(v) == len(have) && v > have && v > newest || have == "" && v > newest {
+			newest = v
+		}
+	}
+	if newest == "" {
+		return "", nil
+	}
+	return fmt.Sprintf("the merge of the parent brings migration %s, newer than %s's %s", newest, db, cmp.Or(have, "empty schema")), nil
 }
 
 // fixCheckoutName is the slot name of PR work w's per-PR checkout:

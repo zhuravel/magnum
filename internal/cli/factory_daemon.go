@@ -417,6 +417,13 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 	// over a token minted for the batch where that App mints one
 	// (DaemonMintsActions), never in a file or a pane.
 	deps.CI = factory.NewCIClients(threads.named, threads.sourceOf, cfg.DaemonMintsActions, d.Log)
+	// Its merge of a PR's parent (fix_parent.go): every git call through
+	// gitx, the PR's base as GitHub names it read as the watch's poll
+	// identity on the same clients, and the merge pushed as the fixer App,
+	// from the identities its pane acts as: the App's token, or a token of
+	// the daemon's own with Workflows for a merge that brings the base's
+	// workflow changes, in the push's env alone and released after it.
+	deps.MergeGit, deps.Details, deps.Pushes = git, clients, ids
 	// Its requests to magnum's daemon (the re-review of the fixer's push,
 	// its abort, the PR's attention): the factory's one write into magnum's
 	// registry, which never migrates or creates it.
@@ -517,6 +524,53 @@ func (f *fixerIdentities) refresh(ctx context.Context, name string) error {
 		return errors.New(execx.Redact(err.Error()))
 	}
 	return nil
+}
+
+var _ factory.FixPushes = (*fixerIdentities)(nil)
+
+// PushEnv is the env of a push of the merge of a PR's parent as the
+// fixer identity called name (factory.FixPushes): its App's token, in its
+// gh config dir, as its pane's pushes go.
+func (f *fixerIdentities) PushEnv(ctx context.Context, name string) (map[string]string, error) {
+	src, ok := f.source(name)
+	if !ok {
+		return nil, fmt.Errorf("identity %s is not declared", name)
+	}
+	ctx, cancel := context.WithTimeout(ctx, stagingIdentityTimeout)
+	defer cancel()
+	env, err := src.Env(ctx)
+	if err != nil {
+		return nil, errors.New(execx.Redact(err.Error()))
+	}
+	return env, nil
+}
+
+// daemonPusher is an identity that mints a token of the daemon's own for
+// one push (*identity.App has it).
+type daemonPusher interface {
+	DaemonPushEnv(ctx context.Context, workflows bool) (map[string]string, func(), error)
+}
+
+var _ daemonPusher = (*identity.App)(nil)
+
+// WorkflowsEnv is the env of a push of a merge of a PR's parent that
+// brings the base's workflow changes, as the fixer identity called name
+// (factory.FixPushes): a token of the daemon's own with Workflows write,
+// in the push's env alone (identity.App.DaemonPushEnv), and its release;
+// identity.ErrWorkflowsNotGranted passes through, and an identity that
+// mints none is factory.ErrNoWorkflowsToken.
+func (f *fixerIdentities) WorkflowsEnv(ctx context.Context, name string) (map[string]string, func(), error) {
+	src, ok := f.source(name)
+	if !ok {
+		return nil, nil, fmt.Errorf("identity %s is not declared", name)
+	}
+	dp, ok := src.(daemonPusher)
+	if !ok {
+		return nil, nil, factory.ErrNoWorkflowsToken
+	}
+	ctx, cancel := context.WithTimeout(ctx, stagingIdentityTimeout)
+	defer cancel()
+	return dp.DaemonPushEnv(ctx, true)
 }
 
 // env is the GitHub env of the identity called name (Deps.IdentityEnv).

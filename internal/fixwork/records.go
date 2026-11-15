@@ -298,10 +298,14 @@ func ParseHeldMerge(raw string) (HeldMerge, bool) {
 	return h, true
 }
 
-// CIPush is a head magnum pushed to a PR, and when.
+// CIPush is a head magnum pushed to a PR, and when; From is the head the
+// push moved the PR from when a check reads magnum's registry before its
+// next poll records it (the factory's merge of the PR's parent: the
+// registry shows From until then), "" for none.
 type CIPush struct {
 	Head string    `json:"head"`
 	At   time.Time `json:"at"`
+	From string    `json:"from,omitempty"`
 }
 
 // HeldFix is a held fix: when it was asked, the PR's head then (the head

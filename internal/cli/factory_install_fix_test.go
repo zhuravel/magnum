@@ -135,6 +135,41 @@ func TestInstallDrainWaitsForAFixJob(t *testing.T) {
 	if reloads(dt) != 1 {
 		t.Fatalf("bootstrap calls %d, want the job reloaded once", reloads(dt))
 	}
+
+	// The merge of a PR's parent at work, off the loop (the engine's reboot
+	// drain test's merge half): the drain waits for it and names it.
+	t.Run("a merge of the parent", func(t *testing.T) {
+		dt, _ := factoryInstallTest(t)
+		l := dt.ctx.Layout
+		merge := []factory.WorkItem{{Kind: factory.WorkMerge, What: "merge of the parent of example/shop#7", Since: time.Now()}}
+		writeFactoryWork(t, l, factory.WorkRecord{PID: 250, Work: merge})
+		reg, id := fixLoop(t, dt)
+		sleeps := 0
+		daemonSys.Sleep = func(context.Context, time.Duration) error {
+			sleeps++
+			v, _ := factory.ReadDrain(l)
+			switch sleeps {
+			case 1: // the daemon's tick took the drain; the merge runs
+				writeFactoryWork(t, l, factory.WorkRecord{PID: 250, Drain: v, Work: merge})
+			case 3: // the merge ended, and its loop with it
+				writeFactoryWork(t, l, factory.WorkRecord{PID: 250, Drain: v, Work: []factory.WorkItem{}})
+				if err := reg.UpdatePRWork(t.Context(), id, nil, registry.PRWorkIdle, nil); err != nil {
+					t.Errorf("the loop's end: %v", err)
+				}
+			}
+			if sleeps < 3 && reloads(dt) != 0 {
+				t.Errorf("sleep %d: the job was reloaded while the merge ran", sleeps)
+			}
+			return nil
+		}
+		if code := dt.run("factory", "install", "--drain"); code != 0 {
+			t.Fatalf("exit %d, stderr %s", code, dt.stderr)
+		}
+		actContains(t, dt.stdout.String(), "merge of the parent of example/shop#7", "drained after 15s: nothing in flight")
+		if reloads(dt) != 1 {
+			t.Fatalf("bootstrap calls %d, want the job reloaded once", reloads(dt))
+		}
+	})
 }
 
 // While a fix loop runs, plain install refuses and names it; a registry

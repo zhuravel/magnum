@@ -1,6 +1,7 @@
 package factory
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -26,7 +27,10 @@ import (
 // fakeFixes is what the fake copies' fix claims and releases do: a claim
 // counts itself and answers claimed, or claimErr, after block (when set)
 // is closed or its context ends; a release records its PR work and answers
-// releaseErr; FixReserved answers reserved.
+// releaseErr; FixReserved answers reserved. A move (MoveFix) records its
+// head and answers moveErr, else claimed at that head, which a later claim
+// answers too (the PR's head on GitHub is the merge then); FixClone
+// answers clone, else the claimed checkout's path.
 type fakeFixes struct {
 	claims     int
 	claimed    FixCheckout
@@ -35,6 +39,44 @@ type fakeFixes struct {
 	released   []int64
 	releaseErr error
 	reserved   []FixReservation
+	moves      []string
+	moveErr    error
+	moveBlock  chan struct{}
+	clone      string
+}
+
+func (f *fakeCopies) MoveFix(ctx context.Context, _ registry.PRWork, head string) (FixCheckout, error) {
+	f.mu.Lock()
+	block := f.fix.moveBlock
+	f.mu.Unlock()
+	if block != nil {
+		select {
+		case <-block:
+		case <-ctx.Done():
+			return FixCheckout{}, ctx.Err()
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.fix.moves = append(f.fix.moves, head)
+	if f.fix.moveErr != nil {
+		return FixCheckout{}, f.fix.moveErr
+	}
+	f.fix.claimed.Head = head
+	return f.fix.claimed, nil
+}
+
+func (f *fakeCopies) FixClone(context.Context, registry.PRWork) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return cmp.Or(f.fix.clone, f.fix.claimed.MainClone, f.fix.claimed.Path), nil
+}
+
+// fixMoves are the heads the fake copies' MoveFix calls moved to.
+func (f *fakeCopies) fixMoves() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.fix.moves)
 }
 
 func (f *fakeCopies) ClaimFix(ctx context.Context, _ registry.PRWork) (FixCheckout, error) {

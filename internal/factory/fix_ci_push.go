@@ -76,8 +76,13 @@ const ciPushedFile = "pushed.json"
 // notePush records head as a push the factory confirmed on PR work w's PR
 // just now; ciAfterPushes starts its CI. A record that cannot be written is
 // logged: the push stands, and its CI is left to the look.
-func (e *Engine) notePush(w registry.PRWork, head string) {
-	b, err := json.Marshal(fixwork.CIPush{Head: head, At: e.now().UTC()})
+func (e *Engine) notePush(w registry.PRWork, head string) { e.notePushFrom(w, head, "") }
+
+// notePushFrom is notePush of head, a push that moved the PR from from
+// (the daemon's merge of its parent: magnum's registry shows from until
+// its next poll, which ciAfterPush waits for; "" for none).
+func (e *Engine) notePushFrom(w registry.PRWork, head, from string) {
+	b, err := json.Marshal(fixwork.CIPush{Head: head, At: e.now().UTC(), From: from})
 	if err == nil {
 		dir := e.d.Layout.FactoryPRWork(w.Repo, w.Number)
 		if err = os.MkdirAll(dir, 0o700); err == nil {
@@ -149,6 +154,8 @@ func (e *Engine) ciAfterPush(ctx context.Context, w registry.PRWork, path string
 	case err != nil:
 		e.log.Info("fix lane: read magnum's PR before starting its CI", "work", w.ID, "err", err)
 		return
+	case ci.Found && ci.PR.GHState == store.GHOpen && p.From != "" && ci.PR.HeadSHA == p.From:
+		return // magnum's poll has not seen the push yet (the merge of the parent): the next tick looks again
 	case !ci.Found || ci.PR.GHState != store.GHOpen || ci.PR.HeadSHA != p.Head:
 		done()
 		return

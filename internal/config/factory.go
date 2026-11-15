@@ -665,24 +665,27 @@ func (f Factory) Fixes() bool { return f.Fix == FactoryFixOn }
 // with magnum's, split at the flip ("The factory's held fixes start, and
 // the fix data's readers split at the flip"), fixes your PR's failed CI by
 // request ("The factory's CI fix by request"), starts the CI workflow after
-// its own push ("The factory starts the CI workflow after its push"), and
+// its own push ("The factory starts the CI workflow after its push"),
 // runs a fix cycle's local rounds before its push ("A fix cycle's local
-// rounds"); but the re-run of a run that started no job, the merge of the
-// parent, the open verdict's fixes and the CLI's fix commands for a PR the
-// factory fixes (the decide's and the CI fix's among them) land with the
-// next builds of the fix lane (T4b to T4d, T7), and T7's last commit drops
-// this: `magnum
-// config` fails on it, so no daemon is installed or restarted on it, and a
-// daemon that starts on it anyway treats the key as off and says so.
+// rounds"), merges the PR's parent first, and by request, and pushes a
+// fixer's merge `magnum push` handed over ("The factory's fix loop merges
+// the PR's parent first"); but the held merge (T4c.2), the re-run of a run
+// that started no job, the open verdict's fixes (T4d) and the CLI's fix
+// commands for a PR the factory fixes (the decide's, the CI fix's and the
+// merge's among them; T7) land with the next builds of the fix lane, and
+// T7's last commit drops this: `magnum config` fails on it, so no daemon
+// is installed or restarted on it, and a daemon that starts on it anyway
+// treats the key as off and says so.
 func (f Factory) FixOnRefused() string {
 	if f.Fix != FactoryFixOn {
 		return ""
 	}
 	return `[factory] fix = "on" is refused by this build: it settles the fixer's turn, cycles its loop on one fixer, reads the PR's ` +
 		`threads, posts your decisions, starts the fixes held in line, fixes your PR's failed CI by request, starts the CI workflow ` +
-		`after its push, counts its fix records with magnum's and runs a cycle's local rounds before its push, but the re-run of a ` +
-		`run that started no job, the merge of the parent, the open verdict's fixes and the CLI's fix commands for a PR the factory ` +
-		`fixes land with the next builds of the fix lane; set it to "off" until then (the daemons treat it as off)`
+		`after its push, counts its fix records with magnum's, runs a cycle's local rounds before its push, merges the PR's parent ` +
+		`first and pushes a fixer's merge magnum push handed over, but the held merge, the re-run of a run that started no job, the ` +
+		`open verdict's fixes and the CLI's fix commands for a PR the factory fixes land with the next builds of the fix lane; set it ` +
+		`to "off" until then (the daemons treat it as off)`
 }
 
 // FactoryFixerFor is the factory's fixer (FactoryFixerRole) for the PRs of

@@ -154,14 +154,18 @@ type Copy = runtime.Copy
 // every copy broke the same way: repair.go). The fixes of your PRs claim
 // checkouts of their own (fix_copies.go): a fix copy, set apart from the
 // tasks', or a per-PR checkout without databases, at the PR's remote head,
-// its release (a per-PR checkout's removal) and the checkouts the PRs'
-// fix work holds.
+// its move to the daemon's merge of the PR's parent (MoveFix, the claim's
+// protocol at the merge), the main clone a fix of the PR works from
+// (FixClone), its release (a per-PR checkout's removal) and the checkouts
+// the PRs' fix work holds.
 type Copies interface {
 	Claim(ctx context.Context, t registry.Task) (Copy, error)
 	Release(ctx context.Context, t registry.Task, reason string) error
 	Free(ctx context.Context) (int, error)
 	Reserved(ctx context.Context) ([]Reservation, error)
 	ClaimFix(ctx context.Context, w registry.PRWork) (FixCheckout, error)
+	MoveFix(ctx context.Context, w registry.PRWork, head string) (FixCheckout, error)
+	FixClone(ctx context.Context, w registry.PRWork) (string, error)
 	ReleaseFix(ctx context.Context, w registry.PRWork, reason string) error
 	FixReserved(ctx context.Context) ([]FixReservation, error)
 	PruneFixKept(ctx context.Context, w registry.PRWork) ([]string, error)
@@ -362,6 +366,18 @@ type Deps struct {
 	// identity; fix_ci.go), never as your gh login or the fixer's pane;
 	// nil reads none, and a CI fix waits on its reads.
 	CI PRCI
+	// MergeGit is the git of the fix lane's merge of a PR's parent
+	// (fix_parent.go: the daemon's *gitx.Client), every git call of it
+	// through gitx; nil merges no parent, and the fixer starts as before.
+	// Details reads the PR's base as GitHub names it and that branch's tip
+	// now, as the watch's poll identity (PRDetails: ThreadClients); nil
+	// takes magnum's registry's base, and a merge that brings the base's
+	// workflow changes is not pushed. Pushes is the env of the merge's push
+	// as the fixer App (FixPushes: its token, or the daemon's own Workflows
+	// token, released after the push); nil pushes no merge.
+	MergeGit MergeGit
+	Details  PRDetails
+	Pushes   FixPushes
 	// Replies posts your replies in a PR's threads for the fix lane's
 	// decide (`magnum fix --decide`, ReqFixDecide), as the gh identity
 	// whose login is the PR author's (PRReplies: a *github.Client per
@@ -643,6 +659,14 @@ type Engine struct {
 	// loop, one per PR work (fix_local.go), which reviewMu guards too.
 	fixReviews map[int64]*localRound
 	roundCap   time.Duration
+	// parentJobs are the steps of the fix lane's merges of a PR's parent
+	// that run off the loop, one per PR work (fix_parent.go), which parentMu
+	// guards, with their stops and the writes of their records.
+	parentMu   sync.Mutex
+	parentJobs map[int64]*parentJob
+	// requestFetch bounds a request's fetch of a PR's base (0:
+	// fixRequestFetch; fix_parent_request.go), which a test shortens.
+	requestFetch time.Duration
 	// magnumNotes is what Magnum.Busy last said of each task's wait while
 	// not busy (said once, as an event): the loop's own.
 	magnumNotes map[int64]string
@@ -781,6 +805,7 @@ func New(d Deps) *Engine {
 		lockPoll:     specsLockPoll,
 		reviews:      map[int64]*localRound{},
 		fixReviews:   map[int64]*localRound{},
+		parentJobs:   map[int64]*parentJob{},
 		work:         map[int]WorkItem{},
 		magnumNotes:  map[int64]string{},
 		parkOwed:     map[int64]bool{},
