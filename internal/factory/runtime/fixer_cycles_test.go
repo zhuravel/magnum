@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
@@ -332,6 +333,104 @@ func TestAPausedTurnWhoseIdentityChangedDoesNotGoOnAsTheOld(t *testing.T) {
 	cont.Role = g.fixerRole("fixer-app")
 	if next, err := g.r.ContinueFixer(g.ctx, cont); err != nil || next.Run == "" {
 		t.Fatalf("ContinueFixer as the same identity = %+v, %v", next, err)
+	}
+}
+
+// A paused fixer's turn that goes on (ContinueFixer) first marks the run
+// its pause ended as continued (FixerContinued, its outcome: the run stays
+// abandoned with its pause's words), then makes the turn's new run, so the
+// readers that count the factory's fix cycles count the turn once however
+// often it paused (F1 of T4a.3b's review). A continue that a hold refuses
+// (its kind's pause still in force) marks nothing; a mark that cannot be
+// written holds the continue as a wait does (a *WaitError, with no new run
+// and no prompt), and a new run that cannot be made after the mark takes
+// the mark back (the continue fails, so the paused run is its cycle's); the
+// next try marks it and goes on; a turn paused twice leaves both of its
+// paused runs marked, and its last run unmarked.
+func TestAContinuedFixerTurnMarksTheRunItsPauseEnded(t *testing.T) {
+	g := newRig(t)
+	g.fixerIdentity()
+	turn := g.startFixerTurn(5, 7)
+	const why = PausedPrefix + "usage: claude limit until 16:00"
+	g.r.abandon(g.ctx, turn.Run, why)
+	run := func(id string) store.Run {
+		t.Helper()
+		r, err := g.st.RunByID(g.ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	cont := FixerContinue{Work: 5, Key: "example/shop#7", Role: g.fixerRole("fixer-app"), Cycle: 1, Paused: turn.Run,
+		Text: func(run store.Run) string { return "Go on: " + store.Deref(run.ReportPath) }}
+
+	g.r.pause(g.ctx, "claude", pauseUsage, g.clock.Now().Add(time.Hour))
+	if _, err := g.r.ContinueFixer(g.ctx, cont); !errors.As(err, new(*WaitError)) {
+		t.Fatalf("ContinueFixer under its kind's pause = %v, want a wait", err)
+	}
+	if r := run(turn.Run); r.Outcome != nil {
+		t.Fatalf("a continue the pause held marked the paused run %q", *r.Outcome)
+	}
+	g.clock.Add(time.Hour)
+
+	if _, err := g.st.DB().ExecContext(g.ctx, `CREATE TRIGGER no_mark BEFORE UPDATE OF outcome ON runs WHEN NEW.outcome = 'continued'
+		BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END`); err != nil {
+		t.Fatal(err)
+	}
+	runs, prompts := len(g.runsOf(5)), len(g.h.promptTexts())
+	_, err := g.r.ContinueFixer(g.ctx, cont)
+	if w, ok := errors.AsType[*WaitError](err); !ok || !strings.Contains(w.Error(), turn.Run) || !strings.Contains(w.Error(), "disk I/O error") {
+		t.Fatalf("ContinueFixer whose mark cannot be written = %v, want a wait naming the run and why", err)
+	}
+	if n, p := len(g.runsOf(5)), len(g.h.promptTexts()); n != runs || p != prompts {
+		t.Fatalf("a continue whose mark did not land made %d runs and sent %d prompts, want none", n-runs, p-prompts)
+	}
+	if _, err := g.st.DB().ExecContext(g.ctx, `DROP TRIGGER no_mark`); err != nil {
+		t.Fatal(err)
+	}
+
+	// The new run cannot be made after the mark landed: the continue fails
+	// (the lane fails the turn), so the mark is taken back and the paused
+	// run stays its cycle's.
+	if _, err := g.st.DB().ExecContext(g.ctx, `CREATE TRIGGER no_run BEFORE INSERT ON runs WHEN NEW.kind = 'fix'
+		BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.r.ContinueFixer(g.ctx, cont); err == nil || errors.As(err, new(*WaitError)) {
+		t.Fatalf("ContinueFixer whose new run cannot be made = %v, want its failure", err)
+	}
+	if r := run(turn.Run); r.Outcome != nil || r.State != store.RunAbandoned {
+		t.Fatalf("after a continue that made no run the paused run is %s, marked %q; want abandoned with no mark", r.State, *r.Outcome)
+	}
+	if _, err := g.st.DB().ExecContext(g.ctx, `DROP TRIGGER no_run`); err != nil {
+		t.Fatal(err)
+	}
+
+	next, err := g.r.ContinueFixer(g.ctx, cont)
+	if err != nil || next.Run == "" {
+		t.Fatalf("ContinueFixer = %+v, %v", next, err)
+	}
+	if r := run(turn.Run); store.Deref(r.Outcome) != FixerContinued || r.State != store.RunAbandoned || store.Deref(r.Error) != why {
+		t.Fatalf("the run the pause ended is %s, %q, %q; want abandoned with its pause, marked %q", r.State, store.Deref(r.Outcome),
+			store.Deref(r.Error), FixerContinued)
+	}
+	if r := run(next.Run); r.Outcome != nil || r.Kind != store.RunFix {
+		t.Fatalf("the turn's new run is %s marked %q, want a fix run with no mark", r.Kind, store.Deref(r.Outcome))
+	}
+
+	g.r.abandon(g.ctx, next.Run, why) // paused again
+	cont.Paused = next.Run
+	last, err := g.r.ContinueFixer(g.ctx, cont)
+	if err != nil || last.Run == "" {
+		t.Fatalf("ContinueFixer after the second pause = %+v, %v", last, err)
+	}
+	for _, id := range []string{turn.Run, next.Run} {
+		if r := run(id); store.Deref(r.Outcome) != FixerContinued {
+			t.Errorf("paused run %s is marked %q, want %q", id, store.Deref(r.Outcome), FixerContinued)
+		}
+	}
+	if r := run(last.Run); r.Outcome != nil {
+		t.Errorf("the turn's last run is marked %q, want none", *r.Outcome)
 	}
 }
 

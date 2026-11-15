@@ -29530,6 +29530,40 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `TestTheStatusCardSaysWhatToDoPerThread`, which pin magnum's board and status card of magnum's own loop,
     KVPRFix) go with the CLI's and the screens' readers of a factory-owned PR's loop to T7, with `HeldFixStarts`'
     words in `magnum fix --wait`; T4b, T4c and T4d keep their ports as the plan lists them.
+- **A factory fix cycle whose turn paused counts once** (2026-11-15, F1 of T4a.3b's review, its fix round). A fixer
+  turn its kind's pause cut goes on in a new run of kind fix in the same round (`pausedTurn`, `runtime.ContinueFixer`),
+  and the paused run stays in the agents store, abandoned with `runtime.PausedPrefix`. The loop's own record counted
+  the turn once (`pausedTurn` calls no `turnStarted`), but FIX CYCLES and the Fixer trial took every fix run, so a
+  turn counted once per run it ran in: "a turn the factory went on with after its fixer's pause is a run of its own"
+  (the readers' entry above) is replaced by this.
+  - The mark: `ContinueFixer` sets the outcome of the run its pause ended (`FixerContinue.Paused`, the turn's run) to
+    `runtime.FixerContinued` ("continued"), the run still abandoned with its pause's words, and only then makes the
+    turn's new run. Chosen over a rule of the readers over the runs alone, which cannot tell the two cases apart (the
+    reviewer's K1): a turn that paused and went on, and a loop stopped during its pause whose next loop's first cycle
+    ran on the same work row, are both an abandoned "paused: …" run of round 1 and a fix run after it; only the
+    continue knows the second run is the first one's turn. The outcome column was free: `endRun` leaves an abandoned
+    run's outcome empty and `settleRun` settles only ended runs, so no migration. The mark comes after the continue's
+    holds and checks (a pause still in force, the drain, a session that is gone, a pane of another identity: those
+    mark nothing, and a turn that fails there keeps its paused run as its cycle's) and before the new run, so a crash
+    between the two leaves a turn that the restart goes on with (the mark again, to no harm), never one counted
+    twice. A mark that cannot be written is a `*WaitError` ("agents store: the run its pause ended (…) cannot be
+    marked as continued (…)"), with no new run and no prompt: `pausedTurn` waits as for a hold, said once in
+    fix.waits, and goes on at a later tick; it never fails the turn. A new run that cannot be made after the mark
+    (the agents store refuses it) fails the continue, and `pausedTurn` fails the turn as before, so the mark is taken
+    back (compare-and-set from "continued"; a take-back that fails is logged): a turn that never went on keeps its
+    paused run as its cycle's. Past the new run nothing takes the mark back: a record or a prompt that fails leaves
+    the new run in the store, where it is the cycle. A run the agents store does not hold marks nothing (no reader
+    counts it).
+  - No backfill: until T7 lifts the refusal of `[factory] fix = "on"`, no factory fixer runs, so the agents store holds
+    no factory fix run, paused or not, that would need the mark.
+  - Tests: `TestAContinuedFixerTurnMarksTheRunItsPauseEnded` (runtime, over the agents store: a continue its kind's
+    pause holds marks nothing; a mark a trigger refuses is a wait with no run and no prompt; a new run a trigger
+    refuses fails the continue with the mark taken back; then the paused run is marked, its pause's words kept, the
+    new run not; a second pause marks the second run too and not the last) and
+    the lane's `TestAPausedTurnThatGoesOnMarksTheRunItsPauseEnded` (a turn paused twice marks both paused runs, a
+    mark that does not land keeps the turn paused with one fix.waits and no fix.failed; a turn stopped during its
+    pause marks nothing, and the new loop starts its own fixer). Both failed first with the field and the constant
+    in place and no mark, except the stop's row, which guards against a mark where no continue went out.
 
 ## Learned rules
 

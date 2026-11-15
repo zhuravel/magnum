@@ -18479,6 +18479,15 @@ const CodexOverruleRemedy = "`magnum resume --tool codex` overrules a stale read
     CodexOverruleRemedy names the command that overrules a stale Codex reading,
     the words that end each wait of the factory's on that reading.
 
+const FixerContinued = "continued"
+    FixerContinued is the outcome of a fixer's run that its kind's pause ended
+    and whose turn went on in a new run of the same cycle (ContinueFixer
+    marks it, the run still abandoned with PausedPrefix and the pause):
+    the readers that count the factory's fix cycles (`magnum stats` FIX CYCLES,
+    the improvement loop's Fixer trial) skip such a run, so a turn counts once
+    however often it paused. A paused run with no mark (the loop stopped during
+    its pause, its session gone) is its cycle's.
+
 const LetGoWhy = "its prompt was let go"
     LetGoWhy is why a run that held only prompts you let go (LetGo) was
     abandoned: its turn was never watched (RunState says it).
@@ -18809,6 +18818,7 @@ type FixerContinue struct {
 	Role   config.Role
 	Env    map[string]string
 	Cycle  int
+	Paused string
 	Text   func(run store.Run) string
 	Record func(ctx context.Context, run store.Run) error
 }
@@ -18816,8 +18826,10 @@ type FixerContinue struct {
     run paused on its kind's pause (ContinueFixer): the PR's fix work and its
     PR (Work, Key), the fixer role as the PR's watch resolves it now, the pane
     env its identity is read from (Env, as FixerStart's), the loop's cycle,
-    the prompt as the new run's (Text: its report and marker are the new run's)
-    and Record, the lane's record of the new run before its prompt goes out.
+    the run the pause ended (Paused, the turn's run: marked FixerContinued
+    before the new run is made), the prompt as the new run's (Text: its report
+    and marker are the new run's) and Record, the lane's record of the new run
+    before its prompt goes out.
 
 type FixerPane struct {
 	Used        int
@@ -18968,7 +18980,13 @@ func (r *Runtime) ContinueFixer(ctx context.Context, f FixerContinue) (FixerTurn
     no longer live is ErrFixerGone, and one whose pane acts as another identity
     than f.Role's now (fixRenewKeys: the fix identity or the App's user_id
     changed during the pause, the reviewer's B5 on T4a.2b) is ErrFixerIdentity,
-    with nothing sent: the turn must not go on as the old identity.
+    with nothing sent: the turn must not go on as the old identity. Past those,
+    the run the pause ended (f.Paused) is marked FixerContinued before the new
+    run is made (F1 of T4a.3b's review), so a crash between the two leaves a
+    turn the restart goes on with, never one counted twice; a mark that cannot
+    be written is a *WaitError, with no new run: the turn goes on at a later
+    try. A new run that cannot be made takes the mark back: the turn fails,
+    and its paused run stays its cycle's.
 
 func (r *Runtime) DBLockCommand(copyPath string, role config.Role) string
     DBLockCommand is the command prefix a role runs every command that touches

@@ -53,8 +53,10 @@ type fakeFixer struct {
 	seq          int
 	continues    []string // the prompts of the ContinueFixer calls
 	continueEnvs []map[string]string
-	continueGone bool   // ContinueFixer finds the fixer's session gone
-	reportDir    string // where the runs' reports go ("" : the root, never written)
+	continueGone bool     // ContinueFixer finds the fixer's session gone
+	marked       []string // the runs ContinueFixer marked continued (FixerContinue.Paused), in order
+	markErr      error    // ContinueFixer's answer when the mark cannot be written (the runtime's: a *runtime.WaitError)
+	reportDir    string   // where the runs' reports go ("" : the root, never written)
 	resumes      []runtime.FixerResume
 	resumed      func(n int) runtime.FixerResumed
 	prompts      []runtime.FixerStart
@@ -255,10 +257,12 @@ func (f *fakeRuntime) paneReads() []time.Time {
 	return slices.Clone(f.fixer.reads)
 }
 
-// ContinueFixer goes on with a paused fixer's turn as the runtime does: a
-// new working run recorded before its prompt, unless the fixer's session is
-// gone (continueGone), a pause holds the kind, or its pane acts as another
-// identity than the role's now (ErrFixerIdentity).
+// ContinueFixer goes on with a paused fixer's turn as the runtime does: the
+// run its pause ended marked continued (marked), then a new working run
+// recorded before its prompt, unless the fixer's session is gone
+// (continueGone), a pause holds the kind, its pane acts as another
+// identity than the role's now (ErrFixerIdentity), or the mark cannot be
+// written (markErr).
 func (f *fakeRuntime) ContinueFixer(ctx context.Context, c runtime.FixerContinue) (runtime.FixerTurn, error) {
 	f.mu.Lock()
 	f.fixer.calls = append(f.fixer.calls, "continue")
@@ -273,6 +277,13 @@ func (f *fakeRuntime) ContinueFixer(ctx context.Context, c runtime.FixerContinue
 	if was := f.fixer.identity[c.Work]; was != "" && was != c.Role.Identity {
 		f.mu.Unlock()
 		return runtime.FixerTurn{}, fmt.Errorf("the fixer of %s: %w, %s", c.Key, runtime.ErrFixerIdentity, c.Role.Identity)
+	}
+	if err := f.fixer.markErr; err != nil {
+		f.mu.Unlock()
+		return runtime.FixerTurn{}, err
+	}
+	if c.Paused != "" && !slices.Contains(f.fixer.marked, c.Paused) {
+		f.fixer.marked = append(f.fixer.marked, c.Paused)
 	}
 	f.fixer.seq++
 	id := fmt.Sprintf("r-fix-%d", f.fixer.seq)
