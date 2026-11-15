@@ -33,8 +33,8 @@ func TestARestartDuringTheParentsMergeGoesOnFromGitHubsHead(t *testing.T) {
 		if rec, ok := r.e.readParent(w); !ok || rec.State != parentPushing || rec.Merge != parentMerge {
 			t.Fatalf("the record before the restart: %+v, %v; want the merge recorded as pushing", rec, ok)
 		}
-		if got := r.gh.head; got != parentMerge {
-			t.Fatalf("GitHub's head = %s, want the merge pushed", got)
+		if got, _ := r.gh.ViewPR(r.ctx, "example/shop", 7); got.HeadSHA != parentMerge {
+			t.Fatalf("GitHub's head = %s, want the merge pushed", got.HeadSHA)
 		}
 		r.restart()
 		r.clock.Add(r.e.fixLeaseFor() + time.Minute) // the old daemon's lease runs out
