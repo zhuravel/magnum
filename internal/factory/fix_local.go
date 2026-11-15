@@ -230,8 +230,9 @@ func (e *Engine) settleHeld(ctx context.Context, w registry.PRWork, t fixerTurn)
 		return
 	}
 	if t.Pushed != "" {
-		e.failTurn(ctx, w, t, fmt.Sprintf("fix loop ended: the fixer pushed %s before the factory's local review of its commits, which its "+
-			"prompt held: no round reviewed what went out", textx.ShortSHA(t.Pushed)))
+		e.failTurn(ctx, w, t, fmt.Sprintf("fix loop ended: GitHub shows %s as the PR's head after the fixer's held turn, which pushed before the "+
+			"factory's local review of its commits (its prompt held the push), or someone pushed meanwhile: no round reviewed what went out",
+			textx.ShortSHA(t.Pushed)))
 		return
 	}
 	head, err := e.d.Git.RevParse(ctx, t.CheckoutPath, "HEAD")
