@@ -127,6 +127,7 @@ type Runtime interface {
 	FixerRun(ctx context.Context, id string) (runtime.FixerRunState, error)
 	TellFixer(ctx context.Context, id, text string) error
 	ParkFixer(ctx context.Context, work int64) error
+	FixerTyped(ctx context.Context, id string) bool
 	UseHookSocket(path string)
 	Wake(ctx context.Context, ev agenthooks.Event)
 	WaitWakes()

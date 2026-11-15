@@ -48,6 +48,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/factory/runtime"
 	"github.com/zhuravel/magnum/internal/fixwork"
@@ -307,10 +308,14 @@ func (e *Engine) startTurn(ctx context.Context, w registry.PRWork) {
 		Timeout: run.role.Timeout.Duration, State: turnRunning}
 	l := e.loopOf(w)
 	started, err := e.d.Runtime.StartFixer(ctx, runtime.FixerStart{Work: w.ID, Key: workKey(w), Checkout: fc.Path, Env: e.fixerEnv(run, fc),
-		Role: run.role, Cycle: w.Cycle, Input: e.fixerInput(w, run, fc), External: fixwork.ExternalFile, Record: func(ctx context.Context, r store.Run) error {
+		Role: run.role, Cycle: w.Cycle, Input: e.fixerInput(w, run, fc), External: fixwork.ExternalFile, Notes: e.notesOf(w), Record: func(ctx context.Context, r store.Run) error {
+			read := e.readExternal(ctx, w, run.pr, l) // fix_external.go: read once the start goes out
+			if err := e.othersWait(ctx, w, read, "its start"); err != nil {
+				return err // rate limited: no prompt without the other reviewers' items
+			}
 			turn.Run, turn.Report, turn.Started = r.ID, store.Deref(r.ReportPath), e.now()
 			e.placeReview(w, run, turn.Report)
-			e.handOthers(ctx, w, run, l, e.readExternal(ctx, w, run.pr, l), turn.Report) // fix_external.go: read once the start goes out
+			e.handOthers(ctx, w, run, l, read, turn.Report)
 			return e.writeTurn(w, turn)
 		}})
 	var wait *runtime.WaitError
@@ -401,6 +406,15 @@ func (e *Engine) fixerEnv(run *fixRun, fc FixCheckout) map[string]string {
 		env["MAGNUM_HOME"] = l.Home
 	}
 	return env
+}
+
+// notesOf is the repository notes file of PR work w's repository
+// (engine.NotesPath), which every turn's prompt freezes a copy of beside
+// its report for the fixer to read (runtime.FixerStart.Notes; the engine's
+// fix job freezes its own the same way).
+func (e *Engine) notesOf(w registry.PRWork) string {
+	owner, name, _ := strings.Cut(w.Repo, "/")
+	return engine.NotesPath(e.d.Layout, owner, name)
 }
 
 // fixerInput is what the fix prompt names for PR work w's turn in checkout

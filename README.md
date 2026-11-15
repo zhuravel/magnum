@@ -4635,7 +4635,12 @@ stages = [
   answers its plan, and a y bound to it is refused when its threads or the PR's head moved. Every refusal comes
   before any post: not your PR, the fix's own refusals (the owner row, your opt-out, the fixer and its tokens, a
   loop at work, a review with nothing to fix), a drain, no gh identity of yours, the budget floor, a thread with no
-  open call; a reply already your decision there is not posted twice (`fix.decided` names the links). A restart keeps the
+  open call; a reply already your decision there is not posted twice (`fix.decided` names the links). A start or a
+  prompt whose read of the other reviewers' items GitHub refuses for the rate limit waits for the budget, rather than
+  prompt the fixer without them; one whose fixer did not get them (another failed read, a list GitHub cut short)
+  says so at the loop's end, and `magnum fix --done` then refuses, since the fixer may have left more. Every turn's
+  prompt names a copy of the repository notes frozen beside its report, and the settle says when you typed into the
+  fixer's pane during its run. A restart keeps the
   fixer's pane: the next daemon takes the loop's lease once it ran out, and `magnum factory status` lists the fix
   loops at work. `fix_max_active` (at
   least 1, default 2) bounds

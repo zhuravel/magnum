@@ -75,6 +75,7 @@ type fakeFixer struct {
 	resumeWait   func(n int) error
 	startRenewed bool // StartFixer parked an earlier loop's fixer of another identity
 	promptErr    error
+	typed        map[string]bool // by run: someone typed into the fixer's pane during it (FixerTyped)
 }
 
 // newFixerRun records a new working run of the fake fixer and returns its
@@ -313,6 +314,14 @@ func (f *fakeRuntime) ParkFixer(_ context.Context, work int64) error {
 	defer f.mu.Unlock()
 	f.fixer.parks = append(f.fixer.parks, work)
 	return nil
+}
+
+// FixerTyped says whether someone typed into the pane of the fixer's run
+// id while it ran (fakeFixer.typed).
+func (f *fakeRuntime) FixerTyped(_ context.Context, id string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.fixer.typed[id]
 }
 
 // PruneFixKept deletes nothing: the copies' prune is tested over git

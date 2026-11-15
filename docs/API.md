@@ -16737,6 +16737,7 @@ type Runtime interface {
 	FixerRun(ctx context.Context, id string) (runtime.FixerRunState, error)
 	TellFixer(ctx context.Context, id, text string) error
 	ParkFixer(ctx context.Context, work int64) error
+	FixerTyped(ctx context.Context, id string) bool
 	UseHookSocket(path string)
 	Wake(ctx context.Context, ev agenthooks.Event)
 	WaitWakes()
@@ -18841,6 +18842,7 @@ type FixerStart struct {
 	Input    agents.FixPromptInput
 	Record   func(ctx context.Context, run store.Run) error
 	External string
+	Notes    string
 }
     FixerStart is a fixer's turn as the fix lane starts it (StartFixer):
     the PR's fix work (Work, its pr_work id, whose owner row the claim made)
@@ -18853,8 +18855,13 @@ type FixerStart struct {
     is the name of the file of the other reviewers' items that Record wrote
     beside the run's report (fixwork.ExternalFile), which the prompt names there
     (Input.ExternalFile) when Record wrote it: the report's directory is the
-    run's, made only once the turn starts, and a file the lane could not read or
-    write is named nowhere (the fixer then answers magnum's findings alone).
+    run's, made only once the turn starts, and a file the lane could not read
+    or write is named nowhere (the fixer then answers magnum's findings alone).
+    Notes, when set, is the repository's notes file, of which the fixer reads
+    a copy frozen beside the run's report as its prompt is written, in parts
+    (agents.FreezeNotes, Input.NotesParts), as a round's roles read theirs: a
+    rewrite of the live file while the fixer works changes nothing it was given,
+    and a repository without notes gives it none.
 
 type FixerTurn struct {
 	Run, Report, Pane string
@@ -18957,6 +18964,12 @@ func (r *Runtime) FixerPane(ctx context.Context, work int64, role string) (Fixer
 func (r *Runtime) FixerRun(ctx context.Context, id string) (FixerRunState, error)
     FixerRun is the fixer's run id as the agents store keeps it, which a restart
     keeps too.
+
+func (r *Runtime) FixerTyped(ctx context.Context, id string) bool
+    FixerTyped reports whether someone typed into the pane of the fixer's run
+    id while it was in flight (agents.Manager.TypedDuringRun: a claude fixer's
+    transcript), for the settle's words; a run it cannot read, and any other
+    kind, report false.
 
 func (r *Runtime) FreshFixer(ctx context.Context, work int64, role config.Role) (fresh bool, err error)
     FreshFixer starts the fixer of PR work work fresh in its own pane,

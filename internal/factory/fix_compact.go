@@ -470,12 +470,16 @@ func (e *Engine) promptTurn(ctx context.Context, w registry.PRWork, run *fixRun,
 	fc := e.turnCheckout(w, t)
 	l := e.loopOf(w)
 	turn, err := e.d.Runtime.PromptFixer(ctx, runtime.FixerStart{Work: w.ID, Key: workKey(w), Env: e.fixerEnv(run, fc), Role: run.role,
-		Cycle: w.Cycle, Input: e.fixerInput(w, run, fc), External: fixwork.ExternalFile, Record: func(ctx context.Context, r store.Run) error {
+		Cycle: w.Cycle, Input: e.fixerInput(w, run, fc), External: fixwork.ExternalFile, Notes: e.notesOf(w), Record: func(ctx context.Context, r store.Run) error {
+			read := e.readExternal(ctx, w, run.pr, l) // fix_external.go: read once the prompt goes out
+			if err := e.othersWait(ctx, w, read, "its prompt"); err != nil {
+				return err // rate limited: no prompt without the other reviewers' items
+			}
 			next := t
 			next.Run, next.Report, next.Started, next.State = r.ID, store.Deref(r.ReportPath), e.now(), turnRunning
 			next.Identity = run.role.Identity
 			e.placeReview(w, run, next.Report)
-			e.handOthers(ctx, w, run, l, e.readExternal(ctx, w, run.pr, l), next.Report) // fix_external.go: read once the prompt goes out
+			e.handOthers(ctx, w, run, l, read, next.Report)
 			return e.writeTurn(w, next)
 		}})
 	var wait *runtime.WaitError

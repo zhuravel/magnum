@@ -45,6 +45,10 @@ type fakeThreads struct {
 	reads    []threadRead
 	// onRead runs at each read, before it answers (what it reads).
 	onRead func(what string)
+	// cut has GitHub list the review threads cut short (complete false).
+	cut bool
+	// errOn, when set, has err fail only the reads of what it names.
+	errOn string
 }
 
 // threadRead is one read of the fake: the identity, what ("threads",
@@ -77,6 +81,9 @@ func (f *fakeThreads) read(ctx context.Context, id, what string) error {
 	f.mu.Lock()
 	f.reads = append(f.reads, threadRead{identity: id, what: what, bounded: bounded})
 	block, err, on := f.block, f.err, f.onRead
+	if f.errOn != "" && f.errOn != what {
+		err = nil
+	}
 	f.mu.Unlock()
 	if on != nil {
 		on(what)
@@ -113,7 +120,7 @@ func (r fakeThreadReader) AllReviewThreads(ctx context.Context, _, _ string, num
 	}
 	r.f.mu.Lock()
 	defer r.f.mu.Unlock()
-	return slices.Clone(r.f.threads[number]), true, nil
+	return slices.Clone(r.f.threads[number]), !r.f.cut, nil
 }
 
 func (r fakeThreadReader) AllReviews(ctx context.Context, _, _ string, number int) ([]github.Review, bool, error) {

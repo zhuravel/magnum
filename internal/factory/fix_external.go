@@ -35,6 +35,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/factory/runtime"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/textx"
@@ -211,6 +212,27 @@ func (e *Engine) handOthers(ctx context.Context, w registry.PRWork, run *fixRun,
 		}
 	}
 	return path
+}
+
+// othersWait is the wait of a cycle's start or prompt (what: "its start",
+// "its prompt") whose read of the other reviewers' items failed while PR
+// work w's poll identity now reads below the floor (threadsLow: GitHub
+// refused the read for the rate limit, and the answer showed the budget
+// spent, in magnum's record or the factory's own client's rate), said once
+// (threadsWait): the run's record refuses it with the wait, so the runtime
+// abandons the run with nothing sent and the start or prompt is tried
+// again, its floor checked at each tick before the runtime is called, as
+// the engine holds a fix whose read was rate limited (the port of
+// fix_read_hold_test): the fixer is never prompted without the items a
+// read at a budget that recovered would give it. A read that failed
+// otherwise, or with the floor off, waits for nothing: the fixer answers
+// magnum's findings alone (writeExternal says so).
+func (e *Engine) othersWait(ctx context.Context, w registry.PRWork, read externalRead, what string) error {
+	if read.err == nil || !e.threadsWait(ctx, w, what) {
+		return nil
+	}
+	why, _ := e.threadsLow(ctx, w)
+	return &runtime.WaitError{Who: "github budget", What: why}
 }
 
 // carryExternal copies the external file beside from, a paused run's

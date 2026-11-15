@@ -91,11 +91,11 @@ func (e *Engine) settleTurn(ctx context.Context, w registry.PRWork, t fixerTurn)
 	switch {
 	case err != nil:
 		e.nameUnmarkedReplies(ctx, w, t, e.threadsOnce(ctx, w)) // fix_looks.go: a run with no report to say may have replied
-		e.failTurn(ctx, w, t, "fix run failed: "+err.Error())
+		e.failTurn(ctx, w, t, "fix run failed: "+err.Error()+e.typedWords(ctx, t))
 		return
 	case rep.PushFailed:
 		e.nameUnmarkedReplies(ctx, w, t, e.threadsOnce(ctx, w))
-		e.failTurn(ctx, w, t, "fix run failed: the fixer's push failed: "+t.Report)
+		e.failTurn(ctx, w, t, "fix run failed: the fixer's push failed: "+t.Report+e.typedWords(ctx, t))
 		return
 	}
 	pushed := len(rep.Pushed) > 0
@@ -387,8 +387,9 @@ func (e *Engine) settleEvents(ctx context.Context, w registry.PRWork, t fixerTur
 		replied = "the fixer replied in " + textx.Count(n, "thread", "threads")
 	}
 	if unread := e.loopOf(w).OthersUnread; unread != "" { // fix_external.go: what the fixer did not get of the other reviewers
-		replied += "; the other reviewers' threads and comments were " + unread + ": `magnum fix " + key + "` reads them again"
+		replied += unreadWords(unread, key)
 	}
+	replied += e.typedWords(ctx, t)
 	e.event(ctx, w.TaskID, "fix.replied", registry.PhaseInfo, key+": "+replied)
 	if len(optional) > 0 {
 		e.event(ctx, w.TaskID, "fix.optional", registry.PhaseInfo, fmt.Sprintf("%s: the fixer left you %s, which %s nothing before the merge: %s",
@@ -399,6 +400,19 @@ func (e *Engine) settleEvents(ctx context.Context, w registry.PRWork, t fixerTur
 		e.event(ctx, w.TaskID, "fix.needs_you", registry.PhaseInfo, fmt.Sprintf("%s: fix: %s; the re-review of %s runs first", key,
 			fixwork.NeedsYouText(needs, answered, t.Report, prURL, key, false), textx.ShortSHA(t.Confirmed)))
 	}
+}
+
+// typedWords says, for the settle's words of the fixer's turn t, that
+// someone typed into the fixer's pane while its run was in flight
+// (Runtime.FixerTyped, a claude fixer's transcript; the port of the
+// engine's operatorTyped): "" when nobody did, or it cannot be told. The
+// engine's event data's operator_typed has no factory counterpart: the
+// factory's events carry words alone.
+func (e *Engine) typedWords(ctx context.Context, t fixerTurn) string {
+	if t.Run == "" || !e.d.Runtime.FixerTyped(ctx, t.Run) {
+		return ""
+	}
+	return "; the operator typed into the fixer's pane during the run"
 }
 
 // afterSettle does what the settled turn t of PR work w decided, from the

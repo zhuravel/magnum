@@ -102,7 +102,12 @@ func fixRowIn(ctx context.Context, st *store.Store, id int64) (store.PR, error) 
 // names there (Input.ExternalFile) when Record wrote it: the report's
 // directory is the run's, made only once the turn starts, and a file the
 // lane could not read or write is named nowhere (the fixer then answers
-// magnum's findings alone).
+// magnum's findings alone). Notes, when set, is the repository's notes
+// file, of which the fixer reads a copy frozen beside the run's report as
+// its prompt is written, in parts (agents.FreezeNotes, Input.NotesParts),
+// as a round's roles read theirs: a rewrite of the live file while the
+// fixer works changes nothing it was given, and a repository without notes
+// gives it none.
 type FixerStart struct {
 	Work     int64
 	Key      string
@@ -113,6 +118,7 @@ type FixerStart struct {
 	Input    agents.FixPromptInput
 	Record   func(ctx context.Context, run store.Run) error
 	External string
+	Notes    string
 }
 
 // FixerTurn is a fixer's turn StartFixer or PromptFixer started: its run,
@@ -244,6 +250,18 @@ func (r *Runtime) promptFixer(ctx context.Context, pr store.PR, f FixerStart) (F
 		if path := filepath.Join(filepath.Dir(store.Deref(run.ReportPath)), f.External); fileExists(path) {
 			in.ExternalFile = path
 		}
+	}
+	if f.Notes != "" && store.Deref(run.ReportPath) != "" { // the repository's notes, frozen as the prompt is written
+		dir := filepath.Dir(store.Deref(run.ReportPath))
+		err := os.MkdirAll(dir, 0o700)
+		var np agents.NotesParts
+		if err == nil {
+			np, err = agents.FreezeNotes(f.Notes, dir)
+		}
+		if err != nil {
+			r.log.Warn("freeze the repository notes for a fixer", "work", f.Work, "err", err)
+		}
+		in.NotesParts = np
 	}
 	text, err := r.mgr.FixPrompt(pr, agents.Role(f.Role.Name), run, in)
 	if err != nil {
@@ -597,6 +615,18 @@ func (r *Runtime) FixerRun(ctx context.Context, id string) (FixerRunState, error
 	return out, nil
 }
 
+// FixerTyped reports whether someone typed into the pane of the fixer's
+// run id while it was in flight (agents.Manager.TypedDuringRun: a claude
+// fixer's transcript), for the settle's words; a run it cannot read, and
+// any other kind, report false.
+func (r *Runtime) FixerTyped(ctx context.Context, id string) bool {
+	run, err := r.st.RunByID(ctx, id)
+	if err != nil {
+		return false
+	}
+	return r.mgr.TypedDuringRun(ctx, run)
+}
+
 // TellFixer types text into the turn of the fixer's run id (the time-up
 // line), as part of that turn.
 func (r *Runtime) TellFixer(ctx context.Context, id, text string) error {
@@ -653,6 +683,6 @@ func (r *Runtime) fixerCompleted(ctx context.Context, s store.Session, pr store.
 
 // fileExists reports whether path names a file that can be stat'ed.
 func fileExists(path string) bool {
-	_, err := os.Stat(path)
-	return err == nil
+	fi, err := os.Stat(path)
+	return err == nil && fi.Mode().IsRegular()
 }

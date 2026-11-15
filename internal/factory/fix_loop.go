@@ -657,7 +657,12 @@ func (e *Engine) endFixLoop(ctx context.Context, w registry.PRWork, end loopEndi
 	l := e.loopOf(w)
 	l.Ended = cmp.Or(end.cause, strings.TrimPrefix(end.kind, "fix."))
 	l.closeSpan(e.now().UTC())
-	end.msg = e.keptDecisions(ctx, w, l, end.cause, end.msg) // a failure or the cap keeps your decisions in its words
+	// A failure or the cap keeps your decisions in its words, and no end's
+	// all-clear covers the other reviewers' items nobody read (fix_external.go).
+	end.msg = e.keptDecisions(ctx, w, l, end.cause, end.msg)
+	if l.OthersUnread != "" && end.kind != "fix.failed" {
+		end.msg += unreadWords(l.OthersUnread, workKey(w))
+	}
 	if end.cause != "" {
 		l.Attention = &loopAttention{Why: end.msg, Cause: end.cause, At: e.now().UTC()}
 		l.recordCalls(e.now().UTC(), end.cause == causeFailed || end.cause == causeCapped)
@@ -682,6 +687,15 @@ func (e *Engine) endFixLoop(ctx context.Context, w registry.PRWork, end loopEndi
 		e.raiseAttention(ctx, w, l, false)
 		e.alert(ctx, w.TaskID, workKey(w)+" needs you: "+end.msg)
 	}
+}
+
+// unreadWords says, after an end's or a reply's words, what the fixer of PR
+// ref's last cycle did not get of the other reviewers' items (unread: "not
+// read (HTTP 502)", "not all read (over 1000 review threads)") and what
+// reads them again (the port of the engine's withUnread): a loop that ends
+// "clean" after it would be an all-clear for items nobody read.
+func unreadWords(unread, ref string) string {
+	return "; the other reviewers' threads and comments were " + unread + ": `magnum fix " + ref + "` reads them again"
 }
 
 // raiseAttention asks magnum to raise the attention loop l of PR work w
@@ -776,6 +790,9 @@ func (e *Engine) doneFix(ctx context.Context, p FixDonePayload) (string, error) 
 	case l.Attention.Cause != causeNeedsYou:
 		return "", fmt.Errorf("the factory's fix loop on %s asks for something else than calls you can mark done (%s): `magnum fix %s` starts "+
 			"a new loop", label, l.Attention.Cause, label)
+	case l.OthersUnread != "": // the engine's --done refuses an attention with items nobody read (attention.fixDoneFits)
+		return "", fmt.Errorf("the fixer of the loop on %s did not get the other reviewers' threads and comments (%s), so it may have left you "+
+			"more: `magnum fix %s` reads them again; nothing changed", label, l.OthersUnread, label)
 	case p.Seen == "":
 		return "", fmt.Errorf("%s needs you for something you did not see: `magnum status %s` says what; nothing changed", label, label)
 	case p.Seen != fixwork.AttentionMessage(l.Attention.Why):

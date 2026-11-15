@@ -29325,6 +29325,64 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `TestALoopGoesOnWhenItsReReviewFindsTheDescriptionUntrue` has T4a.2's replacement (the description rows of
     `TestACleanReReviewEndsTheLoop` and `TestAChangesRequestedReReviewWithNoNewFindingsIsNotClean`), and
     `TestTheLookStartsALoopOnAReviewsDescriptionLine` is T4d's.
+  - The rest of the settle's ports (item 4: fix_read_hold, fix_notes, fix_round's typed line), each failing first
+    with the base's behavior switched back in where it needs the new API to compile:
+    - A start or a next cycle's prompt whose read of the other reviewers' items GitHub refuses for the rate limit
+      waits for the budget, as the engine holds such a fix: the read is made in the run's record (T4a.3a's P2-1),
+      so a read that failed while the poll identity now reads below the floor (`threadsLow`: the refusal's answer
+      showed the budget spent, in the factory's client's rate or magnum's record) has the record refuse the run with
+      a wait (`othersWait`, the wait said once, "its start" or "its prompt"): the runtime abandons the run with
+      nothing sent, and the start or prompt is tried again, its floor checked before the runtime at each tick, so the
+      fixer is never prompted without the items a read at a recovered budget gives it; the engine held the cycle in
+      phase reviewing, the factory's waits in fixing, its lease renewed. Its cost: a first cycle's start had made its
+      agent, which the start that goes out parks and makes again. A read that failed otherwise, or with the floor
+      off, fails nothing (G1 of T4a.3a's fix round): the fixer answers magnum's findings alone, and `fix.external`
+      names the cause. Tests: `TestAFixWhoseOtherReviewersReadIsRateLimitedIsHeldUntilTheBudgetRecovers` (held: no
+      prompt, the wait said once, then the start with the colleague's thread in the file, the conversation read
+      once; floor off: the start goes out, the rate limit named) and `TestANextFixCycleWhoseReadIsRateLimitedIsHeld`,
+      both failing with `othersWait` switched off.
+    - A file of the other reviewers' items that cannot be written leaves the fixer on magnum's findings alone, with
+      the warning, and fails nothing (`TestAFixWithFindingsGoesOnWhenTheOtherReviewersFileCannotBeWritten`, a
+      directory where the file goes; proved by the mutant that fails the record without the file). The runtime named
+      such a directory in the prompt, as it took any path that exists for the file: `fileExists` now takes a regular
+      file alone (`TestAnExternalFileThatIsNoFileIsNamedNowhere` in the runtime, failing first).
+    - A loop whose fixer did not get the other reviewers' items says so at its end, with what reads them again: the
+      end's own words (`endFixLoop`, every end but a failed run: a clean end, a quiet one, the attention of one that
+      needs you; `unreadWords`, which fix.replied shares), and `magnum fix --done` refuses a held loop whose fixer did
+      not get them, since it may have left more (the engine's `fixDoneFits` refuses the attention's unread line). The
+      engine put the line under the attention's first one; magnum stores the factory's why on one line
+      (`fixwork.AttentionMessage`), so it follows the calls there, which also keeps such an attention from reading as
+      decision calls alone. Test: `TestALoopWhoseOthersWereNotReadSaysSoAtItsEnd` (rows: clean after the re-review,
+      replied only, cut short, needs you with --done refused, read by the next cycle, all read; the end's words and
+      the --done refusal each fail it switched off). The engine's toast of the end is the factory's alert, raised
+      for the ends that need you alone, with the same words.
+    - The fixer reads the repository notes (`TestTheFixerReadsAFrozenCopyOfTheNotesInParts`, in the runtime and the
+      factory): every turn's start and prompt name the repository's notes file (`runtime.FixerStart.Notes`,
+      `engine.NotesPath`), which the runtime freezes beside the run's report as the prompt is written
+      (`agents.FreezeNotes`, the report's folder made first) and names in parts; a rewrite of the live file after
+      changes nothing the fixer was given, and a repository without notes gives it none.
+    - The settle says that you typed into the fixer's pane during its run (fix_round_test's
+      `TestSettlementSaysTheOperatorTypedIntoTheFixersPaneDuringTheRun`): `Runtime.FixerTyped` (a claude fixer's
+      transcript, `agents.Manager.TypedDuringRun`), in fix.replied, and in the failure's words and attention of a run
+      that wrote no report or whose push failed. The engine's event data (`operator_typed`) has no factory
+      counterpart: the factory's events carry words alone.
+  - The engine's tests T4a.3a2 ports and leaves (no engine code or test is deleted: the deletion is T8). Ported, by
+    name or with the replacement named above: fix_decide_test's `TestMagnumFixHandsTheFixerYourDecision`,
+    `TestYourReplyWithNoOpenCallIsNoDecision`, `TestALoopThatBuiltEveryDecisionLiftsTheAttention`,
+    `TestADecisionTheFixerDidNotBuildGoesBackBesideWhatItLeft`, `TestADecisionTheFixerDidNotBuildGoesBackToNeedsYou`,
+    `TestAFailedRunKeepsYourDecisions`, `TestFixDecidePostsYourReplyThenStartsTheLoop`, `TestFixDecideRefusals`,
+    `TestALoopThatBuiltYourDecisionKeepsAnAttentionThatAsksMore`, `TestAnAttentionWithMoreThanDecisionsStillNeedsYou`
+    (fixwork) and `TestFixDecideTakesMagnumsOwnAuthorsCall`; fix_optional_test's `TestFixDecideTakesAnOptionalCall`
+    and `TestAnOptionalCallLiftsTheEarlierAttentionOfItsP3`; fix_comment_test's five above; fix_read_hold_test's four;
+    fix_description_test's `TestTheFixJobTellsTheFixerThatThePRIsTheOperatorsOwn` and
+    `TestAReviewsDescriptionLineIsTheFixersWork`; fix_notes_test's `TestTheFixerReadsAFrozenCopyOfTheNotesInParts`;
+    fix_app_test's four (two by their factory halves); fix_round_test's typed line. Left: fix_decide_test's
+    `TestAutofixStartsNoLoopOverACallYouDidNotDecide` and `TestTheLookStartsALoopOnYourDecisionAfterTheSettle` (the
+    look's) to T4d, with fix_comment_test's `TestAResolvedThreadTheAppAnsweredIsNoItem` and
+    fix_description_test's `TestTheLookStartsALoopOnAReviewsDescriptionLine`; fix_comment_test's
+    `TestAChatCommentStartsNoReplyRound` stays the engine's (magnum's poll); fix_held_test's held starts and the
+    readers split at `flipped_at` to T4a.3b; the CLI's routing of `magnum fix --decide` to T7. fix_test's,
+    fix_loop_test's and fix_round_test's other rows stay where T4a.2's and T4a.3a's lists put them.
 
 ## Learned rules
 
