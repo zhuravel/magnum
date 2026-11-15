@@ -1096,23 +1096,31 @@ func (e *Engine) statusEarlier(ctx context.Context, pr store.PR, v *statusView, 
 	}
 }
 
-// statusFix is the PR's fix loop (FixState), when one can be read (dispatch
-// warns of one that cannot, fixHolds); without one, the factory's fix work
-// on it, as its lease says (factoryFix, fix_lease.go).
+// statusFix is the PR's fix loop (FixState), split at the flip (DECISIONS
+// "The fix data's readers split at the flip"): for a PR the factory fixes
+// (its owner row reads and names the factory or the way back), the
+// factory's fix work, as its lease says (leaseView.fixState, fix_lease.go),
+// never magnum's loop row, which is from before the flip; for any other PR
+// (no owner row: no flip, or the way back returned it), magnum's row, when
+// one can be read (dispatch warns of one that cannot, fixHolds). An owner
+// row or a lease that cannot be read shows magnum's row, as before the
+// move.
 func (e *Engine) statusFix(ctx context.Context, prID int64) (FixState, bool) {
+	if e.d.FixLeaseOf != nil {
+		pr, err := e.st.PRByID(ctx, prID)
+		if err != nil {
+			return FixState{}, false
+		}
+		if v, ok := e.leaseOf(ctx, pr); ok && v.owned && v.err == nil {
+			return v.fixState()
+		}
+	}
 	st, ok, err := e.fixState(ctx, prID)
 	if err != nil {
 		e.log.Debug("status comment: the fix loop cannot be read", "pr", prID, "err", err)
 		return FixState{}, false
 	}
-	if ok || e.d.FixLeaseOf == nil {
-		return st, ok
-	}
-	pr, err := e.st.PRByID(ctx, prID)
-	if err != nil {
-		return FixState{}, false
-	}
-	return e.factoryFix(ctx, pr)
+	return st, ok
 }
 
 // statusEnding is the last edit of the comment of pr, which GitHub closed

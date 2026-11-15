@@ -510,11 +510,21 @@ func phaseWords(phase string) string {
 }
 
 // factoryFix is the PR's fix work of the factory's as the status comment
-// shows it: its lease's cycle in phase fixing, as a FixState (ok false:
-// the factory's fixer does not work on it, or nothing is read).
+// shows it (leaseView.fixState; ok false: the factory's fixer does not work
+// on it, or nothing is read).
 func (e *Engine) factoryFix(ctx context.Context, pr store.PR) (FixState, bool) {
 	v, ok := e.leaseOf(ctx, pr)
-	if !ok || !v.fixing() {
+	if !ok {
+		return FixState{}, false
+	}
+	return v.fixState()
+}
+
+// fixState is the factory's fix work v as the status comment shows it: its
+// lease's cycle in phase fixing, as a FixState (ok false: the factory's
+// fixer does not work on the PR).
+func (v leaseView) fixState() (FixState, bool) {
+	if !v.fixing() {
 		return FixState{}, false
 	}
 	return FixState{Cycle: max(v.lease.Cycle, 1), Cap: v.lease.Cap, Phase: v.lease.Phase, Head: v.lease.Head}, true

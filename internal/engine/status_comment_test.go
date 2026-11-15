@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/attention"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/store"
@@ -682,6 +683,52 @@ func TestAFixLoopShowsInTheStatusComment(t *testing.T) {
 		!strings.Contains(c.body, "\n\nEarlier review of `a1b2c3d`: "+reviewURL(7, *pr.LastReviewID)+"\n\n") {
 		t.Fatalf("the fixes' review:\n%s", c.body)
 	}
+
+	// The fix records split at the flip (T4a.3b's J2): a PR the factory
+	// fixes shows the factory's fix work, as its lease says, never magnum's
+	// loop row, which is from before the flip; with no owner row (no flip,
+	// or the way back returned the PR) magnum's row shows, as before.
+	t.Run("split at the flip", func(t *testing.T) {
+		lease := &fakeLease{}
+		h := newHarness(t, statusOn, func(h *harness) { h.d.FixLeaseOf = lease.reader(h.clock.Now) })
+		pr := h.statusReviewed()
+		postedLine := "Review of `a1b2c3d` posted " + utcClock(*pr.ReviewedAt) + ": " + reviewURL(7, *pr.LastReviewID)
+		magnums := FixState{Cycle: 1, Cap: 3, Phase: FixPhaseFixing, Since: statusHead, Head: statusHead, By: fixBy, StartedAt: h.clock.Now(),
+			Role: "claude-fix"}
+		if err := h.e.setFixState(h.ctx, pr.ID, magnums); err != nil {
+			t.Fatal(err)
+		}
+		owner, err := fixwork.FixOwner{Owner: fixwork.OwnerFactory, At: h.clock.Now(), By: "magnum fix --handover"}.Value()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, step := range []struct {
+			name  string
+			owned bool
+			lease FixLease
+			want  string
+		}{
+			{"no flip: magnum's loop", false, FixLease{}, "\n- [ ] Applying automatic fixes, cycle 1 of 3\n"},
+			{"the factory's fixer at work", true, FixLease{Fixing: true, Phase: FixPhaseFixing, Head: statusHead, Cycle: 2, Cap: 4},
+				"\n- [ ] Applying automatic fixes, cycle 2 of 4\n"},
+			{"the factory's work holds nothing", true, FixLease{}, ""},
+			{"the way back returned it: magnum's loop", false, FixLease{Fixing: true, Phase: FixPhaseFixing, Cycle: 2, Cap: 4},
+				"\n- [ ] Applying automatic fixes, cycle 1 of 3\n"},
+		} {
+			if step.owned {
+				h.e.setKV(h.ctx, fixwork.KVPRFixOwner(pr.ID), owner)
+			} else {
+				h.e.delKV(h.ctx, fixwork.KVPRFixOwner(pr.ID))
+			}
+			lease.set(step.lease, nil)
+			h.advance(2 * time.Minute)
+			h.tick()
+			c := h.statusComment(7)
+			if !strings.Contains(c.body, postedLine+step.want) || (step.want == "") == strings.Contains(c.body, "Applying automatic fixes") {
+				t.Errorf("%s: the comment\n%s\nwant the posted line, then %q", step.name, c.body, step.want)
+			}
+		}
+	})
 }
 
 // A PR Codex flagged, which magnum never reviews again, says the same one

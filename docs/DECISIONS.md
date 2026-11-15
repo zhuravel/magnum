@@ -29484,6 +29484,17 @@ skill versions); people add theirs to the sections before it, at the end of the 
     split (the owner row unread) fails the four magnum readers' tests and the CLI's, no factory record fails the three
     status-file tests, a returned PR read as the factory's fails its test, and no count of the loop, of the settle, or
     a settle counted twice fails the record's.
+  - The status comment's fixing stage (the engine; the brief check's J3: X1 and this are the branch's two changes of
+    the engine's behavior). It read magnum's loop row first (`KVPRFix`) and the factory's lease only when there was
+    none (T2's `factoryFix`), so a loop row of magnum's from before the flip would still show on a PR the factory
+    fixes. Now `statusFix` splits at the flip: for a PR whose owner row reads and names the factory or the way back,
+    the factory's lease alone (`leaseView.fixState`: its fixer at work, the cycle of its cap; nothing while it holds
+    nothing), never magnum's row; for any other PR (no owner row: no flip, or the way back returned it) magnum's row,
+    as before; an owner row or a lease that cannot be read shows magnum's row, as before the move. A nil
+    `Deps.FixLeaseOf` reads no owner row (`TestAnUnwiredLeaseReaderChangesNothing`). Test, failing first on the base's
+    order: `TestAFixLoopShowsInTheStatusComment`'s rows "split at the flip" (no flip: magnum's loop; the factory's
+    fixer at work, cycle 2 of 4 over magnum's stale cycle 1 of 3; the factory's work holding nothing, no fixing
+    line; the way back returned it: magnum's loop).
 
 ## Learned rules
 

@@ -1412,7 +1412,9 @@ link that turned up, your note) leaves it. The first line says where the review 
   changes within its kind (another file of the agents' configuration) edits nothing.
 - A [fix loop](#fixing-your-own-prs) shows as its own line: "Applying automatic fixes, cycle 1 of 3"
   under the posted line while the fixer works, and "Reviewing the fixes in `b2c3d4e`" for its re-review of
-  what the fixer pushed, from the loop's state (never the fixer's words).
+  what the fixer pushed, from the loop's state (never the fixer's words). For a PR the factory fixes, the
+  first line comes from the factory's lease of the PR (its fixer at work, its cycle of its cap), never from a
+  loop row of Magnum's from before the handover; a PR the way back returned shows Magnum's loop again.
 - One line replaces the list when Magnum will not review the head: "Magnum will not review this head. The
   operator was told." for a PR muted, ignored, flagged by Codex (with no fallback judge) or parked by a
   fix loop for your call, with no word of the cause. A PR Magnum's own failure parked for you
