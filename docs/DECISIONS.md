@@ -29574,6 +29574,12 @@ skill versions); people add theirs to the sections before it, at the end of the 
     with "paused: …" counts it 1). The reviewer's probe, whose paused run carries no mark (the runtime wrote none
     at 99e437e5), is that row's shape and counts 2; with the mark the continue writes now it counts 1. The README's
     FIX CYCLES line says so.
+  - evidence.sh's Fixer trial follows the same rule: its read of the factory's agents store leaves out a fix run
+    whose outcome is "continued", so the turn is one fix run with one row, and its words say so. The selftest's
+    agents store takes the outcome column (it keeps only the columns evidence.sh reads, K2), and its ffx4p, the run
+    of ffx4's turn its pause ended, marked continued and naming the same push, is no fix run and no row; failing
+    first on the old evidence.sh, whose line counted 6 fix runs, 3 pushed and 2 without a posted round after them,
+    and whose table had a row of ffx4p beside ffx4's.
 
 ## Learned rules
 

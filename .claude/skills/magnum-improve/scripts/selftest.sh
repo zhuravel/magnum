@@ -587,18 +587,21 @@ SQL
 # The factory's agents store, with only the columns evidence.sh reads: its fixers' runs on the rows of its PRs' fix work
 # (factory-fix/fix, each naming its PR by its page). PR 4's run after the flip counts (ffx4, which pushed one commit and
 # has no posted round after it); the one before the flip does not (ffx4old), nor the one on PR 5, which magnum fixes (ffx5).
+# ffx4p is the run of ffx4's turn that its fixer's pause ended (abandoned with "paused: …"), marked continued by the
+# continue that went on in ffx4: one cycle, ffx4's, though the paused run's report names the same push.
 mkdir -p "$ev/factory-fix/ffx4"
 printf '%s\n' '<!-- magnum:run=ffx4 -->' '## Pushed' 'abc1234 Fix the cache key (review comment 401)' '## Replied' '1 thread (1 fixed)' \
     '## Needs you' 'none' >"$ev/factory-fix/ffx4/fix-report.md"
 sqlite3 "$ev/agents.db" <<SQL
 create table repos (id integer primary key, owner text, name text);
 create table prs (id integer primary key, repo_id integer, number integer, url text);
-create table runs (id text primary key, pr_id integer, round integer, kind text, report_path text, created_at text);
+create table runs (id text primary key, pr_id integer, round integer, kind text, outcome text, report_path text, created_at text);
 insert into repos values (1, 'factory-fix', 'fix');
 insert into prs values (1, 1, 11, 'https://github.com/example/app/pull/4'), (2, 1, 12, 'https://github.com/example/app/pull/5');
-insert into runs values ('ffx4', 1, 1, 'fix', '$ev/factory-fix/ffx4/fix-report.md', '2026-10-12T02:00:00Z'),
-  ('ffx4old', 1, 1, 'fix', '$ev/factory-fix/ffx4/fix-report.md', '2026-10-11T23:00:00Z'),
-  ('ffx5', 2, 1, 'fix', '$ev/factory-fix/ffx4/fix-report.md', '2026-10-12T04:00:00Z');
+insert into runs values ('ffx4', 1, 1, 'fix', null, '$ev/factory-fix/ffx4/fix-report.md', '2026-10-12T02:00:00Z'),
+  ('ffx4p', 1, 1, 'fix', 'continued', '$ev/factory-fix/ffx4/fix-report.md', '2026-10-12T01:30:00Z'),
+  ('ffx4old', 1, 1, 'fix', null, '$ev/factory-fix/ffx4/fix-report.md', '2026-10-11T23:00:00Z'),
+  ('ffx5', 2, 1, 'fix', null, '$ev/factory-fix/ffx4/fix-report.md', '2026-10-12T04:00:00Z');
 SQL
 MAGNUM_DB=$ev/magnum.db MAGNUM_REVIEWS=$ev/reviews MAGNUM_FACTORY_DB=$ev/none.db MAGNUM_FACTORY_AGENTS_DB=$ev/agents.db \
     run "$scripts/evidence.sh" 2026-10-01T00:00:00Z "$ev/out"
@@ -648,6 +651,7 @@ ok "evidence.sh counts the test-gap class per repository, its first-review share
 # path j1 did not name. The runs split at PR 4's handover to the factory: magnum's mfx4a before it and the
 # factory's ffx4 after it count (ffx4 pushed, with no posted round after it), magnum's mfx4b after it and the
 # factory's ffx4old before it do not, and PR 5, which has no owner row, counts magnum's mfx5 and not the factory's ffx5.
+# ffx4p, the run of ffx4's turn its pause ended, is marked continued: no fix run of its own and no row.
 grep -Fxq 'Fixer trial: 5 fix runs, 2 pushed. Fixed-in replies to their commits: 2, 1 naming "also at". The next posted rounds (1): 3 findings, 1 "(missed earlier)" and 1 "(in the fix for", 1 of those on a path a finding of the answered round named. Without a posted round after them: 1.' "$ev_md" ||
     fail "the fixer trial line: $(grep '^Fixer trial' "$ev_md" || echo none)"
 grep -Fxq '| example/app#2 | fx1 | 2026-10-11T10:30 | 2 | 2 | 1 | j2 (r2) | 3 | 1 | 1 | 1 |' "$ev_md" ||
@@ -659,6 +663,9 @@ grep -Fxq '| example/app#4 | ffx4 | 2026-10-12T02:00 | 1 | - | - | none yet | - 
 ! grep -Eq '^\| example/app#[45] \| (mfx4b|ffx4old|ffx5) ' "$ev_md" ||
     fail "a fix run on the other side of a PR's flip has a row: $(sed -n '/^## Fixer trial/,/^## Role minutes/p' "$ev_md" | tr '\n' ';')"
 ok "evidence.sh's fixer trial splits a PR's fix runs at its handover to the factory, and counts magnum's whole without one"
+[[ $(grep -c '^| example/app#4 | ' "$ev_md") == 1 ]] ||
+    fail "the factory's turn that paused and went on has one row: $(sed -n '/^## Fixer trial/,/^## Role minutes/p' "$ev_md" | tr '\n' ';')"
+ok "evidence.sh's fixer trial counts a factory turn that paused and went on as one fix run, with one row"
 
 # Each answered thread shows when its reply was written ("-" in a file from before replies carried it) and the skill
 # hash of the run that posted the finding ("-" when no run names one, or none posted it), and the summary says how

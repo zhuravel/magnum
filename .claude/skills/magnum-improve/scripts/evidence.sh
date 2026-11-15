@@ -368,7 +368,8 @@ test_gap_posted="test_gap_words(w) as (values ('*regression*'), ('*coverage*'), 
 	echo "lists the runs with an \"also at\" reply or a tagged finding after them, and those with no posted round after them."
 	echo "The fix runs split at a PR's handover to the factory (DECISIONS \"The fix data's readers split at the flip\"): a PR"
 	echo "whose owner row names the factory counts magnum's runs before its flip and the factory's from it, from the"
-	echo "factory's agents store; a PR with none, magnum's whole."
+	echo "factory's agents store; a PR with none, magnum's whole. A factory run its fixer's pause ended, marked continued"
+	echo "because its turn went on in a new run, is no fix run of its own: the turn counts once, in the run it went on in."
 	echo
 	python3 - "$db" "$since" "$adb" <<'PY' || echo "(the fixer trial could not be read: see the error evidence.sh printed)"
 import json, os, re, subprocess, sys
@@ -454,7 +455,8 @@ fixes = [f for f in sql(f"""select r.id, r.pr_id, r.created_at, r.report_path, r
 if flip and os.path.isfile(adb):
     for f in sql(f"""select r.id, r.created_at, r.report_path, p.url from runs r join prs p on p.id = r.pr_id
                      join repos rp on rp.id = p.repo_id
-                     where r.kind = 'fix' and rp.owner = 'factory-fix' and rp.name = 'fix' and r.created_at >= '{quoted}'""", adb):
+                     where r.kind = 'fix' and rp.owner = 'factory-fix' and rp.name = 'fix' and r.created_at >= '{quoted}'
+                       and coalesce(r.outcome, '') <> 'continued'""", adb):
         m = PAGE.match(f["url"] or "")
         if not m:
             continue
