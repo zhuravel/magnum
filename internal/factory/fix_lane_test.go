@@ -37,8 +37,10 @@ import (
 // (ErrFixerIdentity; refused, the prompts PromptFixer refused), and which
 // ResumeFixer renews (Renewed) when the resume's role acts as another, as
 // the runtime does; renewStale leaves a renewed pane acting as the old
-// identity; startRenewed has StartFixer say the fixer it parked acted as
-// another identity.
+// identity; resumeWait, when it answers an error for the n-th resume (from
+// 0), has that resume answer it before it acts (a wait: the drain, a
+// memory hold, a new pause); startRenewed has StartFixer say the fixer it
+// parked acted as another identity.
 type fakeFixer struct {
 	starts       []runtime.FixerStart
 	runs         map[string]runtime.FixerRunState
@@ -66,6 +68,7 @@ type fakeFixer struct {
 	identity     map[int64]string
 	refused      []runtime.FixerStart
 	renewStale   bool
+	resumeWait   func(n int) error
 	startRenewed bool // StartFixer parked an earlier loop's fixer of another identity
 }
 
@@ -130,6 +133,11 @@ func (f *fakeRuntime) ResumeFixer(_ context.Context, r runtime.FixerResume) (run
 		return runtime.FixerResumed{}, w
 	}
 	n := len(f.fixer.resumes)
+	if f.fixer.resumeWait != nil {
+		if err := f.fixer.resumeWait(n); err != nil {
+			return runtime.FixerResumed{}, err
+		}
+	}
 	f.fixer.resumes = append(f.fixer.resumes, r)
 	out := runtime.FixerResumed{Pane: "p_fix_resumed", Resumed: true}
 	if f.fixer.resumed != nil {

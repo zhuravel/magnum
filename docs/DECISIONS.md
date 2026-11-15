@@ -28858,6 +28858,27 @@ skill versions); people add theirs to the sections before it, at the end of the 
       restart: the raise is sent once) fails on p36-resend-under-key (the resend after the key's check).
   - The gate-lock rule (R-P3-4) has no code: this branch ran `go test` and `go vet` of one package at a time without
     `-race` outside make, and every gate of several packages or with `-race` through make, under the gate lock.
+- **The factory's fix loop reads the PR's threads** (2026-11-15, task T4a.3a of the move above, the read side; the
+  controller split T4a.3 in three: T4a.3a the reads, T4a.3a2 the writes (the decide handler, fix_comment,
+  fix_description, the App fixer's replies, fix_read_hold, fix_notes, fix_round's typed line), T4a.3b the start of
+  held fixes and the readers split at `flipped_at`). The refusal of `[factory] fix = "on"` stays; it lifts in T7's
+  last commit, once the CLI reaches the factory's fix commands. First, the P3s of T4a.2c's review:
+  - A renewal whose own resume waits is tried again (R3-P3-1). `renewTurn` recorded `renewed` before it called
+    `resumeTurn`, and a `ResumeFixer` that answers a wait (the drain, a memory hold, a CLI logged out, a new pause)
+    writes no new record, so the next tick's prompt, refused again by the old pane, failed the turn saying its pane
+    "was renewed" when it never was: the cycle was lost and the loop held for you. The record before the renewal acts
+    now says `renewing`, and only the record `resumeTurn` writes once `ResumeFixer` acted says `renewed`: a refusal
+    after a renewal that acted fails the turn as C2 says, and one with the renewal only asked renews again, since
+    `ResumeFixer` parks only a live pane of another identity. The bound stays: one park per renewal that acted. This
+    also closes the window of T4a.2c's concern 3 (a restart between the record and the park failed the turn). A
+    restart that cut the record after a renewal that acted finds the renewed pane, whose prompt goes out (a new row
+    of `TestAResumedFixerWhoseIdentityChangedBeforeItsPromptIsRenewed`); when that pane is refused too, the renewal
+    runs once more, its record says it acted, and the refusal after it fails the turn (that row's want is now two
+    renewals, where it was one: nothing recorded that the first acted). A prompt's run record names the identity it
+    went as (`promptTurn`), since the turn's own record may still name the old one after such a cut, and the turn
+    refreshes the token of the identity it names. Test, failing first: `TestARenewalWhoseResumeWaitsIsTriedAgain`
+    (the reviewer's probe, with the fake's `resumeWait`: no `fix.failed`, one `fix.pane_renewed`, the cycle's prompt
+    once as the new identity).
 
 ## Learned rules
 

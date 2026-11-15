@@ -817,18 +817,23 @@ func TestAPausedTurnWhoseIdentityChangedDoesNotGoOnAsTheOld(t *testing.T) {
 // own after the restart too, and the cycle's prompt goes once to the
 // renewed pane, with that env, and no fix.failed. The renewal is bounded
 // (the reviewer's C2): a renewed pane refused again ends the turn as
-// failed, naming both identities, with no second renewal, and as the
-// renewal is recorded before it acts, so does a restart that cut the
-// renewal's own record after it.
+// failed, naming both identities, with no second renewal. A restart that
+// cut the record after the renewal acted (so only the record before it,
+// Renewing, says it was asked: R3-P3-1 of T4a.2c's review) finds the
+// renewed pane, whose prompt goes out; when that pane is refused too, it
+// renews once more, that renewal's record says it acted, and the refusal
+// after it fails the turn: one park per renewal that acted, never a loop.
 func TestAResumedFixerWhoseIdentityChangedBeforeItsPromptIsRenewed(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		stale bool // the renewed pane still acts as the old identity
-		cut   bool // the renewal's record after it is not written, and the daemon restarts
+		name     string
+		stale    bool // the renewed pane still acts as the old identity
+		cut      bool // the renewal's record after it is not written, and the daemon restarts
+		renewals int
 	}{
-		{name: "the renewed pane gets the prompt"},
-		{name: "the renewed pane is refused again", stale: true},
-		{name: "a restart after the renewal is refused again", stale: true, cut: true},
+		{name: "the renewed pane gets the prompt", renewals: 1},
+		{name: "the renewed pane is refused again", stale: true, renewals: 1},
+		{name: "a restart after the renewal finds the renewed pane", cut: true, renewals: 1},
+		{name: "a restart after the renewal is refused again", stale: true, cut: true, renewals: 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newSettleRig(t)
@@ -881,16 +886,26 @@ func TestAResumedFixerWhoseIdentityChangedBeforeItsPromptIsRenewed(t *testing.T)
 			if len(refused) == 0 || refused[0].Role.Identity != "other-app" {
 				t.Fatalf("refused prompts %+v, want the old pane's refused", refused)
 			}
-			if len(resumes) != 2 || resumes[1].Role.Identity != "other-app" || resumes[1].Env["PORT"] != "3020" ||
-				resumes[1].Env["MAGNUM_PUSH_BRANCH"] != "fix-totals" {
-				t.Fatalf("resumes %+v, want one renewal as other-app in the fix copy's env", resumes)
+			if len(resumes) != 1+tc.renewals {
+				t.Fatalf("%d resumes, want the cycle's and %d renewals", len(resumes), tc.renewals)
 			}
-			if evs := r.events(0, "fix.pane_renewed"); len(evs) != 1 || !strings.Contains(evs[0].Text, "cycle 2 runs the fixer in a new pane as other-app") {
-				t.Fatalf("fix.pane_renewed %+v, want one renewal as other-app", evs)
+			for _, rs := range resumes[1:] {
+				if rs.Role.Identity != "other-app" || rs.Env["PORT"] != "3020" || rs.Env["MAGNUM_PUSH_BRANCH"] != "fix-totals" {
+					t.Fatalf("resumes %+v, want each renewal as other-app in the fix copy's env", resumes)
+				}
+			}
+			evs := r.events(0, "fix.pane_renewed")
+			if len(evs) != tc.renewals {
+				t.Fatalf("fix.pane_renewed %+v, want %d", evs, tc.renewals)
+			}
+			for _, ev := range evs {
+				if !strings.Contains(ev.Text, "cycle 2 runs the fixer in a new pane as other-app") {
+					t.Fatalf("fix.pane_renewed %+v, want each renewal as other-app", evs)
+				}
 			}
 			if tc.stale {
-				if len(refused) != 2 || len(prompts) != 0 {
-					t.Fatalf("%d prompts refused and %d sent, want the renewed pane refused too and nothing sent", len(refused), len(prompts))
+				if len(refused) != 1+tc.renewals || len(prompts) != 0 {
+					t.Fatalf("%d prompts refused and %d sent, want each renewed pane refused too and nothing sent", len(refused), len(prompts))
 				}
 				const why = "its pane was renewed from fixer-app as other-app before cycle 2's prompt and still acts as another identity"
 				if evs := r.eventsWith("fix.failed", why); len(evs) != 1 {
@@ -915,6 +930,59 @@ func TestAResumedFixerWhoseIdentityChangedBeforeItsPromptIsRenewed(t *testing.T)
 				t.Fatalf("fix.start %+v, want cycle 2's as other-app", r.events(0, "fix.start"))
 			}
 		})
+	}
+}
+
+// A renewal whose own resume waits (the drain, a hold such as the Mac's
+// critical memory, a CLI logged out, a new pause) has not acted: the old
+// pane is still there, so the next tick's prompt is refused again, and the
+// renewal is tried again rather than failing the turn as a renewal that
+// acted and was refused (R3-P3-1 of T4a.2c's review). The record before it
+// acts says Renewing; only the record resumeTurn writes once ResumeFixer
+// acted says Renewed, which a refusal fails on.
+func TestARenewalWhoseResumeWaitsIsTriedAgain(t *testing.T) {
+	r := newSettleRig(t)
+	p := r.fixerContext(0, false, -1)
+	w := r.loopAtCycle2(3)
+	r.rt.setPaused("claude", &runtime.WaitError{Who: "usage", What: "claude limit until 16:00"})
+	r.tick() // the cycle waits out the pause in state resuming
+	r.cfg.Identities = append(r.cfg.Identities, config.Identity{Name: "other-app", Kind: "app", Login: "other-app[bot]", AppID: 9,
+		UserID: 97, TokenRepositories: []string{"shop"}})
+	r.cfg.Watches[len(r.cfg.Watches)-1].FixIdentity = "other-app"
+	r.restart() // the config change comes with a daemon restart
+	r.rt.setPaused("claude", nil)
+	p.set(20, true, false)
+	waited := false
+	r.rt.mu.Lock()
+	r.rt.fixer.resumeWait = func(n int) error {
+		if n == 1 && !waited { // the renewal's resume, once
+			waited = true
+			return &runtime.WaitError{Who: "memory", What: "the Mac's memory is critical"}
+		}
+		return nil
+	}
+	r.rt.mu.Unlock()
+	r.clock.Add(r.e.fixLeaseFor() + time.Minute) // the old daemon's lease runs out
+	r.fixTick()                                  // the prompt refused, the renewal's resume waits
+	r.clock.Add(time.Minute)
+	r.fixTick() // refused again: the renewal is tried again, and the prompt goes out
+	r.clock.Add(time.Minute)
+	r.fixTick()
+
+	if evs := r.events(0, "fix.failed"); len(evs) != 0 {
+		t.Fatalf("fix.failed %+v: a renewal whose resume waited failed the turn", evs)
+	}
+	if evs := r.events(0, "fix.pane_renewed"); len(evs) != 1 || !strings.Contains(evs[0].Text, "cycle 2 runs the fixer in a new pane as other-app") {
+		t.Fatalf("fix.pane_renewed %+v, want one renewal as other-app", evs)
+	}
+	r.rt.mu.Lock()
+	prompts := slices.Clone(r.rt.fixer.prompts)
+	r.rt.mu.Unlock()
+	if len(prompts) != 1 || prompts[0].Role.Identity != "other-app" || prompts[0].Cycle != 2 {
+		t.Fatalf("prompts %+v, want cycle 2's once, as other-app", prompts)
+	}
+	if turn := r.turnNow(w.ID); turn.State != turnRunning || turn.Identity != "other-app" {
+		t.Fatalf("the turn %+v (phase %s), want cycle 2 at work as other-app", turn, r.work(w.ID).Phase)
 	}
 }
 

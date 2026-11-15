@@ -70,10 +70,11 @@ const fixContextAwait = time.Minute
 // figure is awaited (resumed from a park, while the PR's warning is not
 // remembered); From, the figure that asked for /compact, and Sent when it
 // was sent; Fresh, when its fresh start began, Why and Words what it says;
-// Done, the fixer is ready for the cycle's prompt; Renewed, its pane was
+// Done, the fixer is ready for the cycle's prompt; Renewing, its pane is
 // renewed for the cycle's prompt, refused as another identity's, from the
-// identity RenewedFrom (renewTurn: recorded before the renewal acts, and
-// kept by the record resumeTurn writes after it).
+// identity RenewedFrom (renewTurn, recorded before the renewal acts), and
+// Renewed, that renewal acted (the record resumeTurn writes once
+// Runtime.ResumeFixer brought the fixer back; R3-P3-1 of T4a.2c's review).
 type fixerResume struct {
 	Since       time.Time `json:"since"`
 	Resumed     bool      `json:"resumed,omitempty"`
@@ -86,6 +87,7 @@ type fixerResume struct {
 	Why         string    `json:"why,omitempty"`
 	Words       string    `json:"words,omitempty"`
 	Done        bool      `json:"done,omitempty"`
+	Renewing    bool      `json:"renewing,omitempty"`
 	Renewed     bool      `json:"renewed,omitempty"`
 	RenewedFrom string    `json:"renewed_from,omitempty"`
 }
@@ -114,8 +116,10 @@ func (e *Engine) compactOn(kind string) bool {
 // state resuming, then its compaction and prompt (tendResume). A bring-back
 // that waits (a pause, the drain) is tried at the next tick; one that fails
 // ends the loop before its fixer's turn. renewed is the renewal its prompt
-// asked for (renewTurn; nil at the cycle's start), which the new record
-// keeps.
+// asked for (renewTurn; nil at the cycle's start): the new record, written
+// once the bring-back acted, says it acted (Renewed), and a bring-back that
+// waits leaves renewTurn's record, which says only that it was asked
+// (Renewing), so the next refusal renews again.
 func (e *Engine) resumeTurn(ctx context.Context, w registry.PRWork, run *fixRun, fc FixCheckout, renewed *fixerResume) {
 	res, err := e.d.Runtime.ResumeFixer(ctx, runtime.FixerResume{Work: w.ID, Key: workKey(w), Checkout: fc.Path, Env: e.fixerEnv(run, fc),
 		Role: run.role})
@@ -132,8 +136,8 @@ func (e *Engine) resumeTurn(ctx context.Context, w registry.PRWork, run *fixRun,
 		e.paneRenewed(ctx, w, run)
 	}
 	c := &fixerResume{Since: e.now().UTC(), Resumed: res.Resumed, Live: res.Live}
-	if renewed != nil { // its pane renewed for its prompt: refused again, the turn fails (renewTurn)
-		c.Renewed, c.RenewedFrom = true, renewed.RenewedFrom
+	if renewed != nil { // its pane renewed for its prompt, and the renewal acted: refused again, the turn fails (renewTurn)
+		c.Renewing, c.Renewed, c.RenewedFrom = true, true, renewed.RenewedFrom
 	}
 	switch {
 	case !res.Resumed || !e.compactOn(run.role.AgentKind()): // a fresh fixer is never compacted, nor a kind that shows no figure
@@ -450,15 +454,19 @@ func (e *Engine) forgetContextUnknown(w registry.PRWork) {
 // time starts there. Its env is the cycle's, as the resume's (the
 // checkout's, turnCheckout), which the identity its pane should act as is
 // read from: a pane of another identity gets no prompt and is renewed
-// (renewTurn). A prompt that waits (a pause, the drain) is tried at the
-// next tick; a fixer whose session is gone, or a prompt that failed, ends
-// the loop as failed.
+// (renewTurn), and the run's record names the identity the prompt went as
+// (the turn's own record may still name the old one, when a restart cut
+// the record after a renewal that acted), whose App token the turn
+// refreshes. A prompt that waits (a pause, the drain) is tried at the next
+// tick; a fixer whose session is gone, or a prompt that failed, ends the
+// loop as failed.
 func (e *Engine) promptTurn(ctx context.Context, w registry.PRWork, run *fixRun, t fixerTurn) {
 	fc := e.turnCheckout(w, t)
 	turn, err := e.d.Runtime.PromptFixer(ctx, runtime.FixerStart{Work: w.ID, Key: workKey(w), Env: e.fixerEnv(run, fc), Role: run.role,
 		Cycle: w.Cycle, Input: e.fixerInput(w, run, fc), Record: func(_ context.Context, r store.Run) error {
 			next := t
 			next.Run, next.Report, next.Started, next.State = r.ID, store.Deref(r.ReportPath), e.now(), turnRunning
+			next.Identity = run.role.Identity
 			e.placeReview(w, run, next.Report)
 			return e.writeTurn(w, next)
 		}})
@@ -489,11 +497,15 @@ func (e *Engine) promptTurn(ctx context.Context, w registry.PRWork, run *fixRun,
 // conversation resumed in a new pane as the identity now, in the env of the
 // turn's checkout, fix.pane_renewed), and the cycle goes on, the renewed
 // pane's figure read again (the reviewer's C3). The renewal is bounded (the
-// reviewer's C2): it is recorded in the turn before it acts (Renewed), and
-// a refusal with it recorded, right after the renewal or after a restart
-// that cut it, ends the turn as failed, naming both identities, with no
-// second park. A restart after the renewal acted finds the pane acting as
-// the identity now, whose prompt goes out.
+// reviewer's C2): it is recorded in the turn before it acts (Renewing), the
+// record resumeTurn writes once Runtime.ResumeFixer acted says it acted
+// (Renewed), and a refusal after a renewal that acted ends the turn as
+// failed, naming both identities, with no second park. A refusal with the
+// renewal only asked (its resume waited: the drain, a hold, a new pause;
+// or a restart cut it before the park) renews again (R3-P3-1 of T4a.2c's
+// review): ResumeFixer parks only a live pane of another identity, so a
+// renewal that never acted parks once, and one a restart cut after it
+// acted finds the pane acting as the identity now, whose prompt goes out.
 func (e *Engine) renewTurn(ctx context.Context, w registry.PRWork, run *fixRun, t fixerTurn) {
 	c := t.Resume
 	if c.Renewed {
@@ -501,8 +513,10 @@ func (e *Engine) renewTurn(ctx context.Context, w registry.PRWork, run *fixRun, 
 			"as another identity: the prompt was not sent, and the pane is not renewed twice", c.RenewedFrom, run.role.Identity, w.Cycle))
 		return
 	}
-	c.Renewed, c.RenewedFrom = true, t.Identity
-	if err := e.writeTurn(w, t); err != nil { // recorded before it acts: no second park, across a restart too
+	if !c.Renewing {
+		c.Renewing, c.RenewedFrom = true, t.Identity
+	}
+	if err := e.writeTurn(w, t); err != nil { // recorded before it acts: a restart knows the renewal was asked
 		e.fixNote(ctx, w, "turn record", "its turn's record cannot be written ("+err.Error()+"): the renewal of its pane waits")
 		return
 	}
