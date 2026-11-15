@@ -102,98 +102,94 @@ func TestResumeFixerGoesOnInTheParkedConversation(t *testing.T) {
 		{name: "the parked conversation goes on"},
 		{name: "a resume that fails starts the fixer fresh", fails: true},
 	} {
-		t.Run(tc.name, func(t *testing.T) { resumeFixerGoesOn(t, tc.fails) })
-	}
-}
-
-// resumeFixerGoesOn is a row of TestResumeFixerGoesOnInTheParkedConversation:
-// the resume's start fails when fails.
-func resumeFixerGoesOn(t *testing.T, fails bool) {
-	g := newRig(t)
-	g.fixerIdentities(noreply("99"))
-	g.fixRow(5, "example/shop", 7, "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2")
-	role := g.fixerRole("fixer-app")
-	first, err := g.r.StartFixer(g.ctx, FixerStart{Work: 5, Key: "example/shop#7", Checkout: g.copy, Role: role, Cycle: 1,
-		Input: agents.FixPromptInput{HeadRef: "fix-totals", ReviewURL: "https://github.com/example/shop/pull/7#pullrequestreview-1",
-			ReviewFile: "/reviews/review.json", OwnPR: true}})
-	if err != nil {
-		t.Fatalf("StartFixer: %v", err)
-	}
-	g.endFixerTurn(5, "fix-conversation")
-	if err := g.r.ParkFixer(g.ctx, 5); err != nil {
-		t.Fatalf("ParkFixer: %v", err)
-	}
-	runsBefore, promptsBefore := len(g.runsOf(5)), len(g.h.promptTexts())
-	if _, err := g.r.PromptFixer(g.ctx, FixerStart{Work: 5, Key: "example/shop#7", Role: role, Cycle: 2,
-		Input: agents.FixPromptInput{HeadRef: "fix-totals", OwnPR: true}}); !errors.Is(err, ErrFixerGone) {
-		t.Fatalf("PromptFixer with no live fixer = %v, want ErrFixerGone", err)
-	}
-	if n, m := len(g.runsOf(5)), len(g.h.promptTexts()); n != runsBefore || m != promptsBefore {
-		t.Fatalf("PromptFixer with no live fixer made %d runs and %d prompts", n-runsBefore, m-promptsBefore)
-	}
-	if fails {
-		g.h.mu.Lock()
-		g.h.startErr = func(o herdr.AgentStartOptions) error {
-			if slices.Contains(o.Args, "fix-conversation") {
-				return errors.New("claude: no conversation found with session ID fix-conversation")
+		t.Run(tc.name, func(t *testing.T) {
+			g := newRig(t)
+			g.fixerIdentities(noreply("99"))
+			g.fixRow(5, "example/shop", 7, "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2")
+			role := g.fixerRole("fixer-app")
+			first, err := g.r.StartFixer(g.ctx, FixerStart{Work: 5, Key: "example/shop#7", Checkout: g.copy, Role: role, Cycle: 1,
+				Input: agents.FixPromptInput{HeadRef: "fix-totals", ReviewURL: "https://github.com/example/shop/pull/7#pullrequestreview-1",
+					ReviewFile: "/reviews/review.json", OwnPR: true}})
+			if err != nil {
+				t.Fatalf("StartFixer: %v", err)
 			}
-			return nil
-		}
-		g.h.mu.Unlock()
-	}
-	starts := len(g.h.startCalls())
-	res, err := g.r.ResumeFixer(g.ctx, g.resumeOf(5, 7, nil, role))
-	if err != nil {
-		t.Fatalf("ResumeFixer: %v", err)
-	}
-	calls := g.h.startCalls()
-	if fails {
-		if res.Resumed || res.Live || res.Pane == "" {
-			t.Fatalf("the resume %+v, want the fixer started fresh in a pane", res)
-		}
-		if len(calls) != starts+1 || slices.Contains(calls[len(calls)-1].Args, "fix-conversation") || calls[len(calls)-1].PaneID != res.Pane {
-			t.Fatalf("starts after the failed resume %+v, want one fresh agent in pane %s", calls[starts:], res.Pane)
-		}
-		if s := g.fixerLive(5); store.Deref(s.HerdrPaneID) != res.Pane {
-			t.Fatalf("the live fixer is in pane %s, want %s", store.Deref(s.HerdrPaneID), res.Pane)
-		}
-		return
-	}
-	if len(calls) != starts+1 || !slices.Contains(calls[len(calls)-1].Args, "fix-conversation") {
-		t.Fatalf("starts after the resume %+v, want one with the parked conversation's id", calls[starts:])
-	}
-	if !res.Resumed || res.Live || res.Renewed || res.Pane == "" {
-		t.Fatalf("the resume %+v, want the parked conversation resumed in a pane", res)
-	}
-	var recorded string
-	turn, err := g.r.PromptFixer(g.ctx, FixerStart{Work: 5, Key: "example/shop#7", Role: role, Cycle: 2,
-		Input: agents.FixPromptInput{HeadRef: "fix-totals", ReviewURL: "https://github.com/example/shop/pull/7#pullrequestreview-2",
-			ReviewFile: "/reviews/review.json", OwnPR: true},
-		Record: func(_ context.Context, run store.Run) error { recorded = run.ID; return nil }})
-	if err != nil {
-		t.Fatalf("PromptFixer: %v", err)
-	}
-	if turn.Run == "" || turn.Run == first.Run || recorded != turn.Run || turn.Pane != res.Pane {
-		t.Fatalf("the cycle's turn %+v (recorded %q), want a new run in the resumed pane %s", turn, recorded, res.Pane)
-	}
-	if run := g.storeRun(turn.Run); run.Kind != store.RunFix || run.Round != 2 {
-		t.Fatalf("the cycle's run %+v, want a fix run of round 2", run)
-	}
-	prompts := g.h.promptTexts()
-	if len(prompts) != 2 || !strings.Contains(prompts[1], turn.Report) || !strings.Contains(prompts[1], "#pullrequestreview-2") {
-		t.Fatalf("the prompts %q, want the cycle's naming its report and review", prompts)
-	}
-	if len(g.h.startCalls()) != starts+1 {
-		t.Fatalf("the prompt started another agent: %+v", g.h.startCalls()[starts:])
-	}
+			g.endFixerTurn(5, "fix-conversation")
+			if err := g.r.ParkFixer(g.ctx, 5); err != nil {
+				t.Fatalf("ParkFixer: %v", err)
+			}
+			runsBefore, promptsBefore := len(g.runsOf(5)), len(g.h.promptTexts())
+			if _, err := g.r.PromptFixer(g.ctx, FixerStart{Work: 5, Key: "example/shop#7", Role: role, Cycle: 2,
+				Input: agents.FixPromptInput{HeadRef: "fix-totals", OwnPR: true}}); !errors.Is(err, ErrFixerGone) {
+				t.Fatalf("PromptFixer with no live fixer = %v, want ErrFixerGone", err)
+			}
+			if n, m := len(g.runsOf(5)), len(g.h.promptTexts()); n != runsBefore || m != promptsBefore {
+				t.Fatalf("PromptFixer with no live fixer made %d runs and %d prompts", n-runsBefore, m-promptsBefore)
+			}
+			if tc.fails {
+				g.h.mu.Lock()
+				g.h.startErr = func(o herdr.AgentStartOptions) error {
+					if slices.Contains(o.Args, "fix-conversation") {
+						return errors.New("claude: no conversation found with session ID fix-conversation")
+					}
+					return nil
+				}
+				g.h.mu.Unlock()
+			}
+			starts := len(g.h.startCalls())
+			res, err := g.r.ResumeFixer(g.ctx, g.resumeOf(5, 7, nil, role))
+			if err != nil {
+				t.Fatalf("ResumeFixer: %v", err)
+			}
+			calls := g.h.startCalls()
+			if tc.fails {
+				if res.Resumed || res.Live || res.Pane == "" {
+					t.Fatalf("the resume %+v, want the fixer started fresh in a pane", res)
+				}
+				if len(calls) != starts+1 || slices.Contains(calls[len(calls)-1].Args, "fix-conversation") || calls[len(calls)-1].PaneID != res.Pane {
+					t.Fatalf("starts after the failed resume %+v, want one fresh agent in pane %s", calls[starts:], res.Pane)
+				}
+				if s := g.fixerLive(5); store.Deref(s.HerdrPaneID) != res.Pane {
+					t.Fatalf("the live fixer is in pane %s, want %s", store.Deref(s.HerdrPaneID), res.Pane)
+				}
+				return
+			}
+			if len(calls) != starts+1 || !slices.Contains(calls[len(calls)-1].Args, "fix-conversation") {
+				t.Fatalf("starts after the resume %+v, want one with the parked conversation's id", calls[starts:])
+			}
+			if !res.Resumed || res.Live || res.Renewed || res.Pane == "" {
+				t.Fatalf("the resume %+v, want the parked conversation resumed in a pane", res)
+			}
+			var recorded string
+			turn, err := g.r.PromptFixer(g.ctx, FixerStart{Work: 5, Key: "example/shop#7", Role: role, Cycle: 2,
+				Input: agents.FixPromptInput{HeadRef: "fix-totals", ReviewURL: "https://github.com/example/shop/pull/7#pullrequestreview-2",
+					ReviewFile: "/reviews/review.json", OwnPR: true},
+				Record: func(_ context.Context, run store.Run) error { recorded = run.ID; return nil }})
+			if err != nil {
+				t.Fatalf("PromptFixer: %v", err)
+			}
+			if turn.Run == "" || turn.Run == first.Run || recorded != turn.Run || turn.Pane != res.Pane {
+				t.Fatalf("the cycle's turn %+v (recorded %q), want a new run in the resumed pane %s", turn, recorded, res.Pane)
+			}
+			if run := g.storeRun(turn.Run); run.Kind != store.RunFix || run.Round != 2 {
+				t.Fatalf("the cycle's run %+v, want a fix run of round 2", run)
+			}
+			prompts := g.h.promptTexts()
+			if len(prompts) != 2 || !strings.Contains(prompts[1], turn.Report) || !strings.Contains(prompts[1], "#pullrequestreview-2") {
+				t.Fatalf("the prompts %q, want the cycle's naming its report and review", prompts)
+			}
+			if len(g.h.startCalls()) != starts+1 {
+				t.Fatalf("the prompt started another agent: %+v", g.h.startCalls()[starts:])
+			}
 
-	g.endFixerTurn(5, "fix-conversation")
-	again, err := g.r.ResumeFixer(g.ctx, g.resumeOf(5, 7, nil, role))
-	if err != nil || !again.Resumed || !again.Live || again.Renewed || again.Pane != res.Pane {
-		t.Fatalf("a live fixer's resume %+v (%v), want it kept as it is", again, err)
-	}
-	if len(g.h.startCalls()) != starts+1 {
-		t.Fatalf("a live fixer was started again: %+v", g.h.startCalls()[starts:])
+			g.endFixerTurn(5, "fix-conversation")
+			again, err := g.r.ResumeFixer(g.ctx, g.resumeOf(5, 7, nil, role))
+			if err != nil || !again.Resumed || !again.Live || again.Renewed || again.Pane != res.Pane {
+				t.Fatalf("a live fixer's resume %+v (%v), want it kept as it is", again, err)
+			}
+			if len(g.h.startCalls()) != starts+1 {
+				t.Fatalf("a live fixer was started again: %+v", g.h.startCalls()[starts:])
+			}
+		})
 	}
 }
 
