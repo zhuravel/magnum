@@ -82,6 +82,10 @@ type fakeHerdr struct {
 	procs      map[string]herdr.ProcessInfo
 	// readErr, when set, is what a read of a pane answers.
 	readErr error
+	// lingers keeps listing the agent of a pane whose CLI the keys quit,
+	// with no conversation, as herdr's agent detection does a while after
+	// the CLI exited.
+	lingers bool
 
 	creates []herdr.WorkspaceCreateOptions
 	splits  []herdr.SplitOptions
@@ -250,7 +254,7 @@ func (f *fakeHerdr) PaneGet(_ context.Context, paneID string) (herdr.Pane, error
 }
 
 // keysLocked records keys to target; two ctrl+c in a row, or /exit and
-// enter, end its agent.
+// enter, end its agent (herdr still lists it when lingers).
 func (f *fakeHerdr) keysLocked(target string, keys []string) {
 	f.keys = append(f.keys, keysCall{target, keys})
 	pane := target
@@ -258,7 +262,14 @@ func (f *fakeHerdr) keysLocked(target string, keys []string) {
 		pane = f.agents[i].PaneID
 	}
 	end := func() {
-		f.agents = slices.DeleteFunc(f.agents, func(a herdr.AgentInfo) bool { return a.PaneID == pane })
+		for i := range f.agents {
+			if f.lingers && f.agents[i].PaneID == pane { // listed still, with no conversation its gone CLI shows
+				f.agents[i].AgentSession = nil
+			}
+		}
+		if !f.lingers {
+			f.agents = slices.DeleteFunc(f.agents, func(a herdr.AgentInfo) bool { return a.PaneID == pane })
+		}
 		f.ctrlC[pane] = 0
 		f.typed[pane] = ""
 	}

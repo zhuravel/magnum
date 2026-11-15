@@ -90,8 +90,25 @@ func (g *rig) fixerLive(id int64) store.Session {
 // (the agents store's resume id of the fix row and role), never fresh; the
 // cycle's prompt then goes to it (PromptFixer), as a new run of kind fix
 // recorded before it goes out, naming its report. A live fixer of the same
-// identity is kept as it is.
+// identity is kept as it is. Before the resume, PromptFixer finds no live
+// fixer (ErrFixerGone) and makes no run; a resume that fails starts the
+// fixer fresh in its pane (Resumed false), as the engine's ensureAgent
+// (R-P3-2 of T4a.2b's review).
 func TestResumeFixerGoesOnInTheParkedConversation(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		fails bool // the resume's start fails
+	}{
+		{name: "the parked conversation goes on"},
+		{name: "a resume that fails starts the fixer fresh", fails: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) { resumeFixerGoesOn(t, tc.fails) })
+	}
+}
+
+// resumeFixerGoesOn is a row of TestResumeFixerGoesOnInTheParkedConversation:
+// the resume's start fails when fails.
+func resumeFixerGoesOn(t *testing.T, fails bool) {
 	g := newRig(t)
 	g.fixerIdentities(noreply("99"))
 	g.fixRow(5, "example/shop", 7, "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2")
@@ -106,12 +123,42 @@ func TestResumeFixerGoesOnInTheParkedConversation(t *testing.T) {
 	if err := g.r.ParkFixer(g.ctx, 5); err != nil {
 		t.Fatalf("ParkFixer: %v", err)
 	}
+	runsBefore, promptsBefore := len(g.runsOf(5)), len(g.h.promptTexts())
+	if _, err := g.r.PromptFixer(g.ctx, FixerStart{Work: 5, Key: "example/shop#7", Role: role, Cycle: 2,
+		Input: agents.FixPromptInput{HeadRef: "fix-totals", OwnPR: true}}); !errors.Is(err, ErrFixerGone) {
+		t.Fatalf("PromptFixer with no live fixer = %v, want ErrFixerGone", err)
+	}
+	if n, m := len(g.runsOf(5)), len(g.h.promptTexts()); n != runsBefore || m != promptsBefore {
+		t.Fatalf("PromptFixer with no live fixer made %d runs and %d prompts", n-runsBefore, m-promptsBefore)
+	}
+	if fails {
+		g.h.mu.Lock()
+		g.h.startErr = func(o herdr.AgentStartOptions) error {
+			if slices.Contains(o.Args, "fix-conversation") {
+				return errors.New("claude: no conversation found with session ID fix-conversation")
+			}
+			return nil
+		}
+		g.h.mu.Unlock()
+	}
 	starts := len(g.h.startCalls())
 	res, err := g.r.ResumeFixer(g.ctx, g.resumeOf(5, 7, nil, role))
 	if err != nil {
 		t.Fatalf("ResumeFixer: %v", err)
 	}
 	calls := g.h.startCalls()
+	if fails {
+		if res.Resumed || res.Live || res.Pane == "" {
+			t.Fatalf("the resume %+v, want the fixer started fresh in a pane", res)
+		}
+		if len(calls) != starts+1 || slices.Contains(calls[len(calls)-1].Args, "fix-conversation") || calls[len(calls)-1].PaneID != res.Pane {
+			t.Fatalf("starts after the failed resume %+v, want one fresh agent in pane %s", calls[starts:], res.Pane)
+		}
+		if s := g.fixerLive(5); store.Deref(s.HerdrPaneID) != res.Pane {
+			t.Fatalf("the live fixer is in pane %s, want %s", store.Deref(s.HerdrPaneID), res.Pane)
+		}
+		return
+	}
 	if len(calls) != starts+1 || !slices.Contains(calls[len(calls)-1].Args, "fix-conversation") {
 		t.Fatalf("starts after the resume %+v, want one with the parked conversation's id", calls[starts:])
 	}
@@ -207,6 +254,39 @@ func TestAFixerPaneOfAnotherCommitEmailIsParkedBeforeTheCycle(t *testing.T) {
 	}
 	if s := g.fixerLive(5); s.Env["GIT_AUTHOR_EMAIL"] != noreply("99")("fixer-app") {
 		t.Fatalf("the new pane's GIT_AUTHOR_EMAIL = %q, want the corrected one", s.Env["GIT_AUTHOR_EMAIL"])
+	}
+}
+
+// A loop's first start parks any live fixer an earlier loop left and says
+// whether that fixer acted as another identity than the new loop's
+// (FixerTurn.Renewed, the lane's fix.pane_renewed: R-P3-2 of T4a.2b's
+// review): true for a fixer of another fixer App, false for the same one.
+func TestAFirstStartSaysWhetherTheFixerItParkedActedAsAnotherIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		identity string
+		renewed  bool
+	}{
+		{identity: "other-app", renewed: true},
+		{identity: "fixer-app", renewed: false},
+	} {
+		t.Run(tc.identity, func(t *testing.T) {
+			g := newRig(t)
+			g.fixerIdentities(noreply("99"))
+			g.startFixerTurn(5, 7) // an earlier loop's, as fixer-app
+			g.endFixerTurn(5, "fix-conversation")
+			old := g.fixerLive(5)
+			turn, err := g.r.StartFixer(g.ctx, FixerStart{Work: 5, Key: "example/shop#7", Checkout: g.copy, Role: g.fixerRole(tc.identity), Cycle: 1,
+				Input: agents.FixPromptInput{HeadRef: "fix-totals", ReviewURL: "https://github.com/example/shop/pull/7#pullrequestreview-2", OwnPR: true}})
+			if err != nil || turn.Run == "" {
+				t.Fatalf("StartFixer = %+v, %v", turn, err)
+			}
+			if turn.Renewed != tc.renewed {
+				t.Fatalf("the start's Renewed = %v, want %v for a fixer of fixer-app left live and a new loop as %s", turn.Renewed, tc.renewed, tc.identity)
+			}
+			if s, err := g.st.SessionByID(g.ctx, old.ID); err != nil || s.State == store.SessionLive {
+				t.Fatalf("the earlier loop's fixer is %s (%v), want it parked", s.State, err)
+			}
+		})
 	}
 }
 
@@ -323,47 +403,72 @@ func TestPromptFixerRefusesAPaneOfAnotherIdentity(t *testing.T) {
 // status line and whether its agent is idle, CompactFixer types /compact
 // into it and waits for the compaction's turn to end, and FreshFixer quits
 // it, its conversation kept, and starts a fresh agent in its own pane, with
-// no resume.
+// no resume. A pane herdr still lists the quit agent in, its CLI gone and
+// so no conversation shown, gets no fresh start (agents.ErrBusy: R-P3-2 of
+// T4a.2b's review): StartAgent refuses only an agent that shows the
+// conversation magnum parked, and would adopt this one as the fresh fixer,
+// as the engine's cold judges were lost.
 func TestTheFixersCompactionAndFreshStartStayInItsPane(t *testing.T) {
-	g := newRig(t)
-	g.fixerIdentities(noreply("99"))
-	g.startFixerTurn(5, 7)
-	g.endFixerTurn(5, "fix-conversation")
-	role := g.fixerRole("fixer-app")
-	name := fixerAgent(5)
-	rule := strings.Repeat("─", 60)
-	g.h.screen(name, "⏺ Done.\n\n"+rule+"\n  ❯\n"+rule+"\n  opus · 820k/1m (82%)\n") // its idle composer, its status line under it
-	p, err := g.r.FixerPane(g.ctx, 5, role.Name)
-	if err != nil || !p.Shown || p.Used != 82 || !p.Idle {
-		t.Fatalf("FixerPane = %+v, %v; want 82%% shown, idle", p, err)
-	}
-	if err := g.r.CompactFixer(g.ctx, 5, role.Name); err != nil {
-		t.Fatalf("CompactFixer: %v", err)
-	}
-	if runs := g.h.runCalls(); len(runs) == 0 || runs[len(runs)-1].Command != agents.CompactCommand {
-		t.Fatalf("pane runs %+v, want /compact typed", runs)
-	}
-	s := g.fixerLive(5)
-	pane := store.Deref(s.HerdrPaneID)
-	g.h.mu.Lock() // the agent's CLI in the pane's foreground, as while it runs: its quit takes its exit keys
-	if g.h.procs == nil {
-		g.h.procs = map[string]herdr.ProcessInfo{}
-	}
-	g.h.procs[pane] = herdr.ProcessInfo{PaneID: pane, ShellPID: 10, ForegroundPGID: 20,
-		Foreground: []herdr.Process{{PID: 20, Name: "claude", Argv: []string{"claude"}, Cmdline: "claude"}}}
-	g.h.mu.Unlock()
-	starts := len(g.h.startCalls())
-	if fresh, err := g.r.FreshFixer(g.ctx, 5, role); err != nil || !fresh {
-		t.Fatalf("FreshFixer = %v, %v", fresh, err)
-	}
-	calls := g.h.startCalls()
-	if len(calls) != starts+1 || calls[len(calls)-1].PaneID != store.Deref(s.HerdrPaneID) || slices.Contains(calls[len(calls)-1].Args, "fix-conversation") {
-		t.Fatalf("starts after the fresh start %+v, want one fresh agent in the fixer's pane %s", calls[starts:], store.Deref(s.HerdrPaneID))
-	}
-	if old, err := g.st.SessionByID(g.ctx, s.ID); err != nil || old.State == store.SessionLive {
-		t.Fatalf("the compacted session is %s (%v), want it quit", old.State, err)
-	}
-	if now := g.fixerLive(5); now.ID == s.ID {
-		t.Fatalf("the fresh fixer is the old session %d", s.ID)
+	for _, tc := range []struct {
+		name    string
+		lingers bool // herdr still lists the agent in the pane after its quit
+	}{
+		{name: "a fresh agent in its pane"},
+		{name: "herdr still lists the agent after its quit", lingers: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := newRig(t)
+			g.fixerIdentities(noreply("99"))
+			g.startFixerTurn(5, 7)
+			g.endFixerTurn(5, "fix-conversation")
+			role := g.fixerRole("fixer-app")
+			name := fixerAgent(5)
+			rule := strings.Repeat("─", 60)
+			g.h.screen(name, "⏺ Done.\n\n"+rule+"\n  ❯\n"+rule+"\n  opus · 820k/1m (82%)\n") // its idle composer, its status line under it
+			p, err := g.r.FixerPane(g.ctx, 5, role.Name)
+			if err != nil || !p.Shown || p.Used != 82 || !p.Idle {
+				t.Fatalf("FixerPane = %+v, %v; want 82%% shown, idle", p, err)
+			}
+			if err := g.r.CompactFixer(g.ctx, 5, role.Name); err != nil {
+				t.Fatalf("CompactFixer: %v", err)
+			}
+			if runs := g.h.runCalls(); len(runs) == 0 || runs[len(runs)-1].Command != agents.CompactCommand {
+				t.Fatalf("pane runs %+v, want /compact typed", runs)
+			}
+			s := g.fixerLive(5)
+			pane := store.Deref(s.HerdrPaneID)
+			g.h.mu.Lock() // the agent's CLI in the pane's foreground, as while it runs: its quit takes its exit keys
+			if g.h.procs == nil {
+				g.h.procs = map[string]herdr.ProcessInfo{}
+			}
+			g.h.procs[pane] = herdr.ProcessInfo{PaneID: pane, ShellPID: 10, ForegroundPGID: 20,
+				Foreground: []herdr.Process{{PID: 20, Name: "claude", Argv: []string{"claude"}, Cmdline: "claude"}}}
+			g.h.lingers = tc.lingers
+			g.h.mu.Unlock()
+			starts := len(g.h.startCalls())
+			fresh, err := g.r.FreshFixer(g.ctx, 5, role)
+			if old, err := g.st.SessionByID(g.ctx, s.ID); err != nil || old.State == store.SessionLive {
+				t.Fatalf("the compacted session is %s (%v), want it quit", old.State, err)
+			}
+			calls := g.h.startCalls()
+			if tc.lingers {
+				if !errors.Is(err, agents.ErrBusy) || fresh {
+					t.Fatalf("FreshFixer into a pane herdr lists an agent in = %v, %v; want agents.ErrBusy", fresh, err)
+				}
+				if len(calls) != starts {
+					t.Fatalf("starts %+v into a pane herdr lists an agent in", calls[starts:])
+				}
+				return
+			}
+			if err != nil || !fresh {
+				t.Fatalf("FreshFixer = %v, %v", fresh, err)
+			}
+			if len(calls) != starts+1 || calls[len(calls)-1].PaneID != pane || slices.Contains(calls[len(calls)-1].Args, "fix-conversation") {
+				t.Fatalf("starts after the fresh start %+v, want one fresh agent in the fixer's pane %s", calls[starts:], pane)
+			}
+			if now := g.fixerLive(5); now.ID == s.ID {
+				t.Fatalf("the fresh fixer is the old session %d", s.ID)
+			}
+		})
 	}
 }

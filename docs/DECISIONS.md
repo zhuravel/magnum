@@ -28828,6 +28828,21 @@ skill versions); people add theirs to the sections before it, at the end of the 
     refused again and of a restart that cut the renewal's record after it: one renewal, then `fix.failed`, no second
     park). The third row fails on the mutant that records the renewal only after it acts (a second park), and the
     first on the mutants that drop the copy's env from `turnCheckout` or the env from the prompt.
+  - Four branches of the runtime's fixer API that no test reached (R-P3-2). The code was right, so each row is proved
+    by the review's mutant, which now fails it (internal/factory/runtime):
+    - `FreshFixer`'s refusal of a pane herdr still lists an agent in (rt-fresh-agent-listed): the row "herdr still
+      lists the agent after its quit" of `TestTheFixersCompactionAndFreshStartStayInItsPane`, `agents.ErrBusy` and no
+      start. The fake herdr lists the quit agent with no conversation (`lingers`: its CLI is gone): one that still
+      showed the parked conversation is refused by `StartAgent` too, so it did not reach the branch, while this one
+      `StartAgent` would adopt as the fresh fixer, as the engine's cold judges were lost.
+    - `ResumeFixer`'s fresh start after a resume that fails (rt-resume-fail-no-fresh): the row "a resume that fails
+      starts the fixer fresh" of `TestResumeFixerGoesOnInTheParkedConversation`, `Resumed` false and one fresh agent
+      in the pane.
+    - `StartFixer`'s `Renewed` (rt-start-renewed-false): `TestAFirstStartSaysWhetherTheFixerItParkedActedAsAnotherIdentity`,
+      true when an earlier loop left a live fixer of another fixer App, false for the same one.
+    - `PromptFixer`'s `ErrFixerGone` with no live session (rt-prompt-no-gone): `PromptFixer` after the park in both rows
+      of `TestResumeFixerGoesOnInTheParkedConversation`, no run made and nothing sent; it fails both on the error
+      ignored (the identity check answers `ErrFixerIdentity` then) and with the identity check dropped too.
 
 ## Learned rules
 
