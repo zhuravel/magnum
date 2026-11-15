@@ -54,6 +54,7 @@ func (e *Engine) previewIn(ctx context.Context, text, pick string) (tui.NewTaskF
 	f.Repo, f.RepoWhy = repo.Repo, why
 	in, tracker, other := e.readStart(text, repo.Repo)
 	f.Links = previewLinks(text, e.trackers(repo.Repo))
+	linear := e.readsLinear(other, tracker)
 	switch {
 	case in.PR != nil:
 		f.Err = "a PR link: adoption comes in milestone 2"
@@ -61,14 +62,14 @@ func (e *Engine) previewIn(ctx context.Context, text, pick string) (tui.NewTaskF
 	case in.Run != nil:
 		f.Err = "an Actions run link: CI tasks come in milestone 3"
 		return f, nil
-	case other && in.Guidance == "":
+	case other && !linear && in.Guidance == "":
 		f.Err = otherAlone(in.Key, tracker).Error()
 		return f, nil
 	}
 	var tk *jira.Ticket
 	words := in.Prompt
 	switch {
-	case other:
+	case other && !linear:
 		if t, err := e.reg.TaskByKey(ctx, in.Key); err == nil {
 			f.Err = keyRuns{t}.Error()
 			return f, nil
@@ -80,11 +81,16 @@ func (e *Engine) previewIn(ctx context.Context, text, pick string) (tui.NewTaskF
 			f.Err = keyRuns{t}.Error()
 			return f, nil
 		}
-		got, err := e.readTicket(ctx, in.Key, e.previewJira(ctx))
+		r := e.jiraKeys()
+		if linear {
+			r = e.linearKeys(repo.Repo)
+			f.Tracker = r.name // the screen's row reads LINEAR
+		}
+		got, err := e.readTicket(ctx, in.Key, r, e.previewRead(ctx, r))
 		down := err != nil && (jiraDown(err) || errors.Is(err, errFoundTime))
 		switch {
 		case down:
-			f.Err = "Jira does not answer: the task waits for it, then starts"
+			f.Err = r.name + " does not answer: the task waits for it, then starts"
 		case err != nil:
 			f.Err = err.Error()
 			f.WordsOnly = unknownKey(err) // the screen offers a start from your words only
@@ -108,13 +114,14 @@ func (e *Engine) previewIn(ctx context.Context, text, pick string) (tui.NewTaskF
 	f.Kind, f.KindWhy = PickKind(e.cfg.Factory, tk, words)
 	if login, err := e.operatorLogin(repo.Repo); err == nil {
 		key, summary := in.Key, in.Prompt
+		fromWords := other && !linear // a key of another tracker, never read: its branch takes your words
 		switch {
 		case tk != nil:
 			key, summary = tk.Key, tk.Summary
-		case other:
+		case fromWords:
 			summary = in.Guidance
 		}
-		if key == "" || tk != nil || other {
+		if key == "" || tk != nil || fromWords {
 			f.Branch, _ = e.branchFor(ctx, 0, repo.Repo, login, key, summary)
 		}
 	}
@@ -274,24 +281,25 @@ func (e *Engine) jiraPreview(got jira.Ticket) *tui.JiraPreview {
 		Excerpt: excerpt, Read: e.now(), More: excerpt != desc}
 }
 
-// readTicket reads a key's ticket for the preview through read; a refusal
-// is in a start's words (jiraCause).
-func (e *Engine) readTicket(ctx context.Context, key string, read jiraReader) (jira.Ticket, error) {
-	if e.d.Jira == nil {
-		return jira.Ticket{}, fmt.Errorf("[jira] is off, so the factory cannot read %s", key)
+// readTicket reads a key's ticket for the preview through read, r's
+// tracker's (Jira's, or Linear's); a refusal is in a start's words
+// (keyCause), and r's table switched off is one.
+func (e *Engine) readTicket(ctx context.Context, key string, r keyReader, read jiraReader) (jira.Ticket, error) {
+	if r.read == nil {
+		return jira.Ticket{}, fmt.Errorf("%s, so the factory cannot read %s", r.off, key)
 	}
 	tk, err := read(ctx, key)
 	if err != nil && !jiraDown(err) && !errors.Is(err, errFoundTime) {
-		return tk, jiraCause(key, err)
+		return tk, keyCause(r, key, err)
 	}
 	return tk, err
 }
 
-// jiraReader reads a key's ticket from Jira: the client's own read for a
-// start, previewJira's for a preview.
+// jiraReader reads a key's ticket from its tracker: the client's own read
+// for a start, previewRead's for a preview.
 type jiraReader func(ctx context.Context, key string) (jira.Ticket, error)
 
-// jiraRead is Jira's answer to a preview's read of a key, a failure
+// jiraRead is a tracker's answer to a preview's read of a key, a failure
 // included, and when.
 type jiraRead struct {
 	tk  jira.Ticket
@@ -299,24 +307,30 @@ type jiraRead struct {
 	at  time.Time
 }
 
-// previewJira is the reader of the preview whose request runs on octx: it
-// reads a key from Jira once per previewOverlapTTL and keeps the answer, a
-// failure included, since the daemon answers the previews on its loop and
-// one comes after each pause in typing: a hung Jira must not hold the loop
-// once per pause. A read cut by the end of the time it shared with the
-// other keys of the text (readFound) is kept as that silence
-// (errFoundTime); one whose request was cancelled is not kept, since it
-// says nothing about Jira.
+// previewJira is previewRead of Jira's reader.
 func (e *Engine) previewJira(octx context.Context) jiraReader {
+	return e.previewRead(octx, e.jiraKeys())
+}
+
+// previewRead is the reader of the preview whose request runs on octx,
+// through r: it reads a key from r's tracker once per previewOverlapTTL and
+// keeps the answer, a failure included, by tracker and key, since the daemon
+// answers the previews on its loop and one comes after each pause in typing:
+// a hung tracker must not hold the loop once per pause. A read cut by the
+// end of the time it shared with the other keys of the text (readFound) is
+// kept as that silence (errFoundTime); one whose request was cancelled is
+// not kept, since it says nothing about the tracker. r.read is not nil
+// (readTicket and readFound's callers check it).
+func (e *Engine) previewRead(octx context.Context, r keyReader) jiraReader {
 	return func(ctx context.Context, key string) (jira.Ticket, error) {
-		now := e.now()
+		now, id := e.now(), r.name+" "+key
 		e.overlapMu.Lock()
-		kept, ok := e.jiraReads[key]
+		kept, ok := e.jiraReads[id]
 		e.overlapMu.Unlock()
 		if ok && now.Sub(kept.at) < previewOverlapTTL {
 			return kept.tk, kept.err
 		}
-		tk, err := e.d.Jira.Ticket(ctx, key)
+		tk, err := r.read(ctx, key)
 		switch {
 		case octx.Err() != nil:
 			return tk, err
@@ -329,7 +343,7 @@ func (e *Engine) previewJira(octx context.Context) jiraReader {
 			e.jiraReads = map[string]jiraRead{}
 		}
 		maps.DeleteFunc(e.jiraReads, func(_ string, r jiraRead) bool { return now.Sub(r.at) >= previewOverlapTTL })
-		e.jiraReads[key] = jiraRead{tk: tk, err: err, at: now}
+		e.jiraReads[id] = jiraRead{tk: tk, err: err, at: now}
 		return tk, err
 	}
 }

@@ -2,7 +2,7 @@
 # Your settings do not go here: put them in ~/.config/magnum/config.toml ($XDG_CONFIG_HOME/magnum/config.toml
 # when that is set; `magnum init` writes one). Its [[watch]], [[identity]], [[pool]] and [[repo]] blocks are
 # appended, any key it sets under [daemon], [herdr], [terminal], [board], [github], [pipeline], [usage], [triage],
-# [learn], [notes], [webhooks], [jira], [staging], [factory] or [kinds.<name>] overrides the value here (the factory's roles and
+# [learn], [notes], [webhooks], [jira], [linear], [staging], [factory] or [kinds.<name>] overrides the value here (the factory's roles and
 # kinds merge by name, see its section), its [[role]] blocks override the role of the same
 # name key by key (other names are appended), and its [spend.<level>] tables merge by level, role and key. App private keys are PEM files ([[identity]] private_key_file, by
 # convention ~/.config/magnum/keys/<identity>.pem); only the older private_key_env reads one from an environment
@@ -189,7 +189,7 @@ stale_after = "90s"               # no page for this long makes the stream unhea
 # Jira: a round reads the issue the PR names and hands it to the judge as ticket.md in the report directory, to
 # check the description's stated scope and the PR's behaviour against what the issue asks. The issue key is the
 # first one a [board], [[watch]] or [[repo]] tracker knows in the PR's title, else in its head branch, among the
-# trackers whose template starts with url (a Linear tracker is never read). One read a round, through curl (the
+# trackers whose template starts with url (a Linear tracker never: [linear] reads those). One read a round, through curl (the
 # REST API v2): the summary, status, type, priority, labels, parent, description (the first 20,000 bytes) and the
 # text custom fields named for acceptance criteria, requirements, the definition of done or scope (8,000 bytes
 # each); never a comment, a person or an attachment. A failure is a round.ticket warning and the round goes on.
@@ -200,6 +200,21 @@ stale_after = "90s"               # no page for this long makes the stream unhea
 # user = ""                       # the Jira account's email
 # token_file = ""                 # the account's API token alone on one line, in a file of mode 0600 (relative:
                                   # beside this config); it goes to curl on stdin, never in argv or a log
+
+# Linear: the factory and the review rounds read a Linear issue as they read a Jira ticket, for a key of a [board],
+# [[watch]] or [[repo]] tracker whose template is on linear.app. The factory's start of such a key (bare or as its
+# link; the words after it are guidance) reads the issue for the task's title, its ticket.md and its kind (the first
+# label kind_by_jira_type names), waits while Linear does not answer, and refuses an unknown key; a key your answer
+# to "Which Linear issue is this?" links is read too. A round of a PR whose title or head branch names such a key
+# hands the judge the issue as ticket.md. One GraphQL query a read (api.linear.app, through curl): the title, state,
+# priority, labels, parent, description (the first 20,000 bytes) and creator; never a comment or an attachment.
+# Off without token_file: a Linear key is then the task's key, never read. `magnum doctor` checks the key file
+# (MAGNUM_LIVE_LINEAR=1 also asks Linear whether it takes the key).
+
+[linear]
+# token_file = ""                 # a personal API key (Linear: Settings, Security & access) alone on one line, in a
+                                  # file of mode 0600 (relative: beside this config); it goes to curl on stdin, never in
+                                  # argv or a log; "" = off
 
 # Staging status: for each open PR and each staging environment of its repository ([[factory.repo.staging]]),
 # whether the PR is live there (latest), pushed but not yet confirmed by a deployment (pushed: CI running, CI

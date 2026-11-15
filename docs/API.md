@@ -62,6 +62,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [jira](#jira) | Package jira reads the Jira issue a pull request names, for a review round (DECISIONS "A round hands the judge the PR's Jira ticket"): GET <url>/rest/api/2/issue/<KEY>?expand=names&fields=*all with curl through execx, as internal/webhooks reads the relay (the operator's outbound firewall blocks Go's own HTTP client in a rebuilt, unsigned binary). |
 | [launchd](#launchd) | Package launchd writes and manages magnum's LaunchAgent (label zhuravel.magnum): rendering the plist, installing it into the user's GUI domain, and querying, restarting and removing the job. |
 | [learn](#learn) | Package learn is the deterministic half of the retro (DECISIONS "Learning loop: daily retro"): after a pull request magnum reviewed closes, Build turns what other reviewers said about it into candidates for a classifier, after dropping what cannot be a miss (the author's and magnum's own comments, short approvals, comments on code magnum never saw, findings magnum already posted or dropped as a duplicate of the comment), and ParseOutput reads the classifier's answer back, refusing anything off schema and any lesson that retells the pull request instead of teaching (ScrubLesson). |
+| [linear](#linear) | Package linear reads the Linear issue a key names, as internal/jira reads a Jira ticket: the factory's start of a key of a Linear tracker and a review round's ticket.md (DECISIONS "Magnum reads Linear issues"). |
 | [mysqlx](#mysqlx) | Package mysqlx inventories and drops the per-worktree MySQL databases that Talkable's bin/worktree-setup creates (talkable_<env>[_<role>]__<slug>) on the local DBngin server. |
 | [notes](#notes) | Package notes measures, versions and curates the repository notes (the file every review role reads first and the judge rewrites, engine.NotesPath) and their harness directory of QA scripts. |
 | [notify](#notify) | Package notify is magnum's user-facing status surface: toasts and herdr sidebar tokens. |
@@ -5762,6 +5763,7 @@ type Config struct {
 	Board      Board      `toml:"board"`
 	Webhooks   Webhooks   `toml:"webhooks"`
 	Jira       Jira       `toml:"jira"`
+	Linear     Linear     `toml:"linear"`
 	Staging    Staging    `toml:"staging"`
 	Factory    Factory    `toml:"factory"`
 	Identities []Identity `toml:"identity"`
@@ -7582,6 +7584,21 @@ func (l Learn) DailyTime(day time.Time) (time.Time, error)
     DailyTime is the daily_at time on the local calendar day of day (in day's
     location). daily_at must be "HH:MM", 00:00 to 23:59, two digits each.
 
+type Linear struct {
+	// TokenFile holds a personal API key (made in Linear's settings, Security
+	// & access) alone on one line: a regular file of mode 0600 (~ and a path
+	// relative to the user config's directory resolved). The key goes to curl
+	// on stdin, never in argv, a log or an error. "" = off.
+	TokenFile string `toml:"token_file"`
+}
+    Linear is the [linear] table: the personal API key the factory and the
+    review rounds read a Linear issue with (internal/linear), for a key of a
+    tracker whose template is on linear.app. Off by default (no token_file):
+    a Linear key is then the task's key and never read, as before.
+
+func (l Linear) On() bool
+    On reports whether the factory and the rounds read Linear issues.
+
 type LoadOptions struct {
 	// NoOverlay skips the user layer (the user config) even when it exists,
 	// so the result depends on the base alone.
@@ -8459,6 +8476,11 @@ type Tracker struct {
 func ParseTracker(tmpl string) (Tracker, error)
     ParseTracker reads a [board] trackers template: an http(s) URL with {num}
     once, right after the issue key's prefix.
+
+func (t Tracker) Linear() bool
+    Linear reports whether the tracker's issues are Linear's: its template is
+    a link on linear.app (or one of its subdomains). Such a key is read from
+    Linear with [linear] on, never from Jira.
 
 type Triage struct {
 	// Enabled turns triage on; off by default (it spends a model call per round).
@@ -15056,9 +15078,12 @@ func OperatorReadEnv(ctx context.Context, id config.Identity, run execx.Runner) 
 
 func PickKind(cfg config.Factory, t *jira.Ticket, prompt string) (kind, why string)
     PickKind picks the kind of a task: the kind kind_by_jira_type maps the
-    ticket's issue type to (the type's case ignored), else the kind whose
-    kind_words the ticket's summary and prompt use most (a word's own forms,
-    "crashes" for "crash", count; a tie goes to the kind used first), else bug.
+    ticket's issue type to (the type's case ignored); for a ticket with no type
+    (a Linear issue's), the kind it maps the ticket's first such label to (a
+    label "Bug" picks what the type Bug would, case ignored, in the order of the
+    labels); else the kind whose kind_words the ticket's summary and prompt use
+    most (a word's own forms, "crashes" for "crash", count; a tie goes to the
+    kind used first), else bug. A ticket with a type never takes a label's kind.
     Only a configured kind is picked. why says how, in the words the new-task
     screen shows.
 
@@ -15375,9 +15400,12 @@ type Deps struct {
 	Runtime  Runtime
 	Copies   Copies
 	Jira     Jira
-	GitHub   GitHub
-	Magnum   Magnum
-	Review   LocalReviewer
+	// Linear reads a key of a Linear tracker's issue (intake_reader.go): nil
+	// while [linear] is off, when such a key is never read.
+	Linear Linear
+	GitHub GitHub
+	Magnum Magnum
+	Review LocalReviewer
 	// ReviewCandidate is the directory of the review candidate the local
 	// rounds run with (WriteReviewCandidate): its skill's hash goes on each
 	// round's cycle. Usage reads Codex's budget (nil: usage.Codex of [usage]
@@ -15992,6 +16020,13 @@ type LetGoPayload struct {
 }
     LetGoPayload is a ReqLetGo: you looked at the pane of task TaskID's Role,
     whose last prompt may or may not have arrived, and let the prompt go.
+
+type Linear interface {
+	Ticket(ctx context.Context, key string) (jira.Ticket, error)
+}
+    Linear reads a Linear issue by its key as a ticket (internal/linear), when
+    [linear] is on: the start of a key of a Linear tracker, a waiting task's
+    retry, the new-task preview and the key your answer links. It only reads.
 
 type Link struct {
 	URL, Repo string
@@ -26850,11 +26885,20 @@ const MaxTime = 20 * time.Second
 
 FUNCTIONS
 
+func IsKey(s string) bool
+    IsKey reports whether s has the shape of an issue key ("PS-123"):
+    a project's or a team's key, a dash and a number. A reader checks a key with
+    it before the key goes anywhere near a request.
+
 func ReadToken(path string) (string, error)
     ReadToken reads the API token from path: a file fsx.CheckPrivate accepts,
     holding one word of printable ASCII, trimmed of surrounding white space.
     Its errors are of ClassTokenFile, name the file (Error.File) and never quote
     the token; a file that does not exist wraps fs.ErrNotExist.
+
+func ReadTokenFor(setting, path string) (string, error)
+    ReadTokenFor is ReadToken for the setting that names path
+    ("linear.token_file"), whose name its errors begin with.
 
 func SearchWords(text string) []string
     SearchWords are the words a title search asks for: the first MaxSearchWords
@@ -26950,6 +26994,14 @@ type Error struct {
     and the status code or curl's exit code, never the answer's body, the user
     or the token; a token file's names the file.
 
+func NewError(class string, code int, msg string) *Error
+    NewError is an *Error of class with code and the message msg, for another
+    tracker's reader (internal/linear), whose failures take Jira's classes so
+    that the factory's waits and refusals and a round's round.ticket read them
+    unchanged. msg names the class and the status, never an answer's body or a
+    token. A token file's error comes from ReadTokenFor, which names the file
+    and wraps the file system's cause.
+
 func (e *Error) Error() string
 
 func (e *Error) Unwrap() error
@@ -27032,10 +27084,22 @@ type Ticket struct {
 }
     Ticket is what a round hands the judge of an issue.
 
+func Shape(t Ticket) Ticket
+    Shape is t as a Ticket keeps an issue, from the fields as its tracker
+    answered them: the summary, status, type, priority, labels and parent's
+    summary on one line each (control characters as spaces, trimmed), the labels
+    left empty by that dropped, the parent only when its key is one (IsKey),
+    the reporter's name on one line and cut at MaxReporter bytes, and the
+    description trimmed and cut at MaxDescription bytes, DescriptionBytes its
+    size before the cut. Ticket reads Jira's answer through it, and another
+    tracker's reader (internal/linear) fills t from its own answer and cuts it
+    the same way. Key, URL and Fields are left as they are.
+
 func (t Ticket) Markdown() []byte
-    Markdown is ticket.md: a heading with the key and the URL, then the fields
-    as sections, the text as given, a cut text followed by a line saying how
-    much of it was kept.
+    Markdown is ticket.md: a heading with the key and the URL (the key alone
+    for an issue whose tracker gave no URL), then the fields as sections, the
+    text as given, a cut text followed by a line saying how much of it was kept.
+    It names no tracker: a Linear issue's file has the same shape.
 
 type Transition struct {
 	ID, Name             string
@@ -28206,6 +28270,74 @@ func Judge(rows []GateRow) Verdict
     whose every target is so (nothing to improve); else it holds one none of
     whose targets could be compared, and fails the rest (no target improved,
     a miss its second replay did not find again included).
+
+```
+
+## linear
+
+```text
+package linear // import "github.com/zhuravel/magnum/internal/linear"
+
+Package linear reads the Linear issue a key names, as internal/jira reads a Jira
+ticket: the factory's start of a key of a Linear tracker and a review round's
+ticket.md (DECISIONS "Magnum reads Linear issues"). One GraphQL query, POST
+https://api.linear.app/graphql, with curl through execx, as internal/jira reads
+Jira (the operator's outbound firewall blocks Go's own HTTP client in a rebuilt,
+unsigned binary).
+
+The personal API key goes to curl on stdin, as the `Authorization: <key>`
+header of the config curl reads with --config - (Linear takes a personal key
+without "Bearer"), never in argv, an environment, a log, an event or an error;
+--disable, the first argument, keeps a ~/.curlrc out. The key is read from a
+file only its owner can open (jira.ReadTokenFor). The issue's key goes into the
+query as a GraphQL variable, never into its text, after jira.IsKey checked its
+shape.
+
+An issue reads as a jira.Ticket (Markdown names no tracker): its key, URL,
+title, state, priority, labels, parent, description and creator, never a
+comment, an assignee, an attachment or an email. A failure is a *jira.Error
+of Jira's classes (jira.NewError), so the factory's waits and refusals and a
+round's round.ticket read it unchanged: its message names the class and the
+status, never the answer's body. The answer's GraphQL error code decides the
+class first, whatever the HTTP status: Linear's errors come in an errors array
+with a 200 or a 4xx alike.
+
+CONSTANTS
+
+const Endpoint = "https://api.linear.app/graphql"
+    Endpoint is Linear's GraphQL API.
+
+const MaxTime = jira.MaxTime
+    MaxTime is curl's bound on one request (its --max-time), as Jira's;
+    the command itself gets 5 seconds more.
+
+const Setting = "linear.token_file"
+    Setting is the config key that names the key file, which its token file
+    errors begin with.
+
+
+TYPES
+
+type Client struct {
+	Runner execx.Runner
+	// TokenFile holds the personal API key alone on one line, in a file only
+	// its owner can open (jira.ReadTokenFor).
+	TokenFile string
+
+	// Has unexported fields.
+}
+    Client reads issues from Linear with a personal API key.
+
+func (c *Client) Ticket(ctx context.Context, key string) (jira.Ticket, error)
+    Ticket reads the issue key ("ENG-123") from Linear.
+
+func (c *Client) Viewer(ctx context.Context) error
+    Viewer asks Linear whether it takes the key (viewer { id }), keeping nothing
+    of the answer: doctor's live check.
+
+func (c *Client) WarnTokenFile() bool
+    WarnTokenFile reports whether a key file problem is to be a warning:
+    true the first time it is asked, false after, as jira.Client.WarnTokenFile.
 
 ```
 
@@ -30862,8 +30994,10 @@ type Runner struct {
 	Keys   Keys         // optional: interrupt timed-out roles (nil = leave them running)
 	Store  *store.Store
 	// Tickets reads the PR's Jira issue for the judge (ticket.go); nil when
-	// [jira] is off.
+	// [jira] is off. Linear reads the PR's issue when its key is a Linear
+	// tracker's (*linear.Client); nil when [linear] is off.
 	Tickets Tickets
+	Linear  Tickets
 
 	Identity identity.Source // who posts: login, kind, GH_CONFIG_DIR
 	// SelfLogin is the user's own login (config.OperatorIdentity). A PR
@@ -30952,7 +31086,8 @@ type Tickets interface {
 	// warning already names it.
 	WarnTokenFile() bool
 }
-    Tickets reads Jira issues: *jira.Client, made once per daemon start.
+    Tickets reads issues: *jira.Client for Jira's, *linear.Client for Linear's,
+    each made once per daemon start.
 
 ```
 
@@ -38814,6 +38949,11 @@ type NewTaskForm struct {
 	// NotJira is the key the text starts with when its tracker is not Jira:
 	// the task's key, never read from Jira; the task starts from your words.
 	NotJira string
+	// Tracker names the tracker the daemon read the key the text starts with
+	// from, when it is not Jira: "Linear" (a key of a Linear tracker, with
+	// [linear] on). Its row is drawn under the tracker's name (LINEAR), and
+	// Jira and Err are that tracker's issue and words; "" is Jira's.
+	Tracker string `json:",omitempty"`
 	// Hints are the footer's key hints; none: the form's own (newTaskHints).
 	Hints []hint `json:"-"`
 

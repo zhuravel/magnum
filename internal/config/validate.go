@@ -39,6 +39,7 @@ func (c *Config) Warnings() []string {
 	out = append(out, c.fixRoleWarnings()...)
 	out = append(out, c.webhooksWarnings()...)
 	out = append(out, c.jiraWarnings()...)
+	out = append(out, c.linearWarnings()...)
 	out = append(out, c.factoryWarnings()...)
 	return out
 }

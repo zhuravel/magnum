@@ -746,6 +746,11 @@ type NewTaskForm struct {
 	// NotJira is the key the text starts with when its tracker is not Jira:
 	// the task's key, never read from Jira; the task starts from your words.
 	NotJira string
+	// Tracker names the tracker the daemon read the key the text starts with
+	// from, when it is not Jira: "Linear" (a key of a Linear tracker, with
+	// [linear] on). Its row is drawn under the tracker's name (LINEAR), and
+	// Jira and Err are that tracker's issue and words; "" is Jira's.
+	Tracker string `json:",omitempty"`
 	// Hints are the footer's key hints; none: the form's own (newTaskHints).
 	Hints []hint `json:"-"`
 

@@ -21,10 +21,12 @@ entries and the reverts of skill versions), and keeping out of it keeps its land
   test or an agent task, never run git, mysql, herdr or launchctl against real directories or sockets.
   Tests are hermetic: fakes for git, gh, herdr and MySQL; the live tests are read-only and opt-in by
   environment variable (`MAGNUM_LIVE_GITHUB`, `MAGNUM_LIVE_HERDR`, `MAGNUM_LIVE_MYSQL`,
-  `MAGNUM_LIVE_INVENTORY`, `MAGNUM_LIVE_ENGINE`, `MAGNUM_LIVE_JIRA`, each `=1`), never set in the gate.
-  `MAGNUM_LIVE_JIRA`'s probe of the changelog's order (`internal/jira`) also reads the site, the account, its token
+  `MAGNUM_LIVE_INVENTORY`, `MAGNUM_LIVE_ENGINE`, `MAGNUM_LIVE_JIRA`, `MAGNUM_LIVE_LINEAR`, each `=1`), never set in
+  the gate. `MAGNUM_LIVE_JIRA`'s probe of the changelog's order (`internal/jira`) also reads the site, the account, its token
   file and an issue with more than 100 changelog entries from `MAGNUM_LIVE_JIRA_URL`, `MAGNUM_LIVE_JIRA_USER`,
-  `MAGNUM_LIVE_JIRA_TOKEN_FILE` and `MAGNUM_LIVE_JIRA_KEY`.
+  `MAGNUM_LIVE_JIRA_TOKEN_FILE` and `MAGNUM_LIVE_JIRA_KEY`. `MAGNUM_LIVE_LINEAR`'s probe of the answers the client
+  classes (`internal/linear`) reads the path of a file holding a personal API key (never the key) and an issue's key
+  from `MAGNUM_LIVE_LINEAR_TOKEN_FILE` and `MAGNUM_LIVE_LINEAR_KEY`.
 - **Prompts are loaded at daemon startup.** The daemon reads `prompts/*.md` and copies
   `skills/magnum-review/SKILL.md` and `skills/magnum-fix/SKILL.md` (to `<state dir>/skill/<hash>/`; a
   binary without a checkout uses the prompts and skills it embeds) once, when it starts, right after
@@ -158,6 +160,7 @@ command loads it first (`loaded(t, c)`).
 | `internal/github`, `identity`, `herdr`, `gitx`, `mysqlx`, `execx` | the outside world, each behind a fake |
 | `internal/webhooks` | magnum-relay's journal of the GitHub App's deliveries, read with curl (the token on stdin): `[webhooks]` shadow mode's source |
 | `internal/jira` | the PR's Jira issue a round hands the judge as `ticket.md`, read with curl (the token on stdin): `[jira]`'s client |
+| `internal/linear` | a Linear issue read by its key as a `jira.Ticket` (one GraphQL query with curl, the API key on stdin), for the factory's start and a round's `ticket.md`: `[linear]`'s client |
 | `internal/factory` | the factory daemon that writes code from a Jira key or a prompt: its loop, intake, stages, copies, checks, local review, visual QA, publish, alerts and the screen's data; its own registry (`internal/factory/registry`: tasks, questions, decisions, the prompt ledger, effects, events, requests and the evidence records, with its own migrations); its runtime (`internal/factory/runtime`: a task's agents through `agents.Manager` over the factory's agents store, the ledger's delivery proof, the observe pass, the watchdog); configured by `[factory]` (config/factory.go), whose roles and prompts (`prompts/factory-*.md`) it launches |
 | `internal/factory/stats` | `magnum factory stats` and `baseline`: what the factory still asks of you per task, from the registry's evidence records, against the baseline frozen before the first task; the classifier of your messages |
 | `internal/fixwork` | the fix loop's code both daemons share while the loop moves from the engine into the factory: the JSON types of the fix records in magnum's registry and the loop's code that needs no engine state, its I/O (GitHub, git, the clock and its waits, the files' directories) passed in by the caller; it imports neither the engine nor the factory |

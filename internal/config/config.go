@@ -73,6 +73,7 @@ type Config struct {
 	Board      Board      `toml:"board"`
 	Webhooks   Webhooks   `toml:"webhooks"`
 	Jira       Jira       `toml:"jira"`
+	Linear     Linear     `toml:"linear"`
 	Staging    Staging    `toml:"staging"`
 	Factory    Factory    `toml:"factory"`
 	Identities []Identity `toml:"identity"`
@@ -988,6 +989,7 @@ func (c *Config) applyOverlay(path string, data []byte) (*layer, error) {
 	overlaySection(md, "board", &c.Board, &o.Board)
 	overlaySection(md, "webhooks", &c.Webhooks, &o.Webhooks)
 	overlaySection(md, "jira", &c.Jira, &o.Jira)
+	overlaySection(md, "linear", &c.Linear, &o.Linear)
 	overlaySection(md, "staging", &c.Staging, &o.Staging)
 	l, err := readLayerData(path, data, false, md, o.Kinds, o.Roles)
 	if err != nil {
@@ -1130,6 +1132,7 @@ func (c *Config) expand() {
 	}
 	c.Webhooks.TokenFile = c.configPath(c.Webhooks.TokenFile)
 	c.Jira.TokenFile = c.configPath(c.Jira.TokenFile)
+	c.Linear.TokenFile = c.configPath(c.Linear.TokenFile)
 	c.expandStaging()
 	c.expandFactory()
 	for i := range c.Watches {
@@ -1157,7 +1160,7 @@ func (c *Config) expand() {
 
 // configPath expands ~ in a file the user config names and resolves a
 // relative one against the user config's directory: an identity's private
-// key file, the relay's and Jira's token files.
+// key file, the relay's and Jira's token files, Linear's key file.
 func (c *Config) configPath(p string) string {
 	f := paths.Expand(p)
 	if f != "" && !filepath.IsAbs(f) && c.Layout.ConfigDir() != "" {

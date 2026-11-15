@@ -163,8 +163,8 @@ func TestFactoryStartRefusesAnUnknownKindOrRepository(t *testing.T) {
 	}
 }
 
-// The daemon builds with its Jira client when [jira] is on, and without one
-// when it is off.
+// The daemon builds with its Jira client when [jira] is on and Linear's when
+// [linear] is on, and without either when it is off.
 func TestTheFactoryDaemonBuildsWithItsJira(t *testing.T) {
 	cfg := config.Defaults()
 	c := &Context{Version: "test", Layout: paths.Layout{Home: t.TempDir()}, Config: cfg, Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}}
@@ -174,12 +174,13 @@ func TestTheFactoryDaemonBuildsWithItsJira(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the factory daemon does not build: %v", err)
 	}
-	if d.Jira != nil {
-		t.Fatalf("Jira %+v with [jira] off", d.Jira)
+	if d.Jira != nil || d.Linear != nil {
+		t.Fatalf("Jira %+v, Linear %+v with [jira] and [linear] off", d.Jira, d.Linear)
 	}
 	d.Close()
 
 	cfg.Jira = config.Jira{URL: "https://example.atlassian.net", User: "alice@example.com", TokenFile: "/run/jira.token"}
+	cfg.Linear = config.Linear{TokenFile: "/run/linear.key"}
 	d, err = buildFactoryDaemon(c, slog.LevelInfo)
 	if err != nil {
 		t.Fatalf("the factory daemon does not build: %v", err)
@@ -187,5 +188,8 @@ func TestTheFactoryDaemonBuildsWithItsJira(t *testing.T) {
 	defer d.Close()
 	if d.Jira == nil || d.Jira.URL != "https://example.atlassian.net" || d.Jira.TokenFile != "/run/jira.token" {
 		t.Fatalf("Jira %+v, want the [jira] site's client", d.Jira)
+	}
+	if d.Linear == nil || d.Linear.TokenFile != "/run/linear.key" || d.Engine == nil {
+		t.Fatalf("Linear %+v, want Linear's client with the key file", d.Linear)
 	}
 }

@@ -1742,12 +1742,22 @@ func (m factoryModel) newTaskForm() NewTaskForm {
 		}
 	}
 	f.Reading, f.Spinner = m.reading(), m.anim
+	if f.Reading && firstWord(text) != firstWord(m.form.preview.Text) {
+		f.Tracker = "" // another key is read: the last preview's tracker is not its own
+	}
 	f.Ask = m.bar.question()
 	f.rule = m.rule()
 	if strings.TrimSpace(text) != "" && f.Ask == "" {
 		f.Hints = dropHints(newCardPainter(m.viewWidth(), m.st, m.g, m.now()).newTaskHints(f), "pgdn")
 	}
 	return f
+}
+
+// firstWord is the first word of text, trimmed, as a start reads it (a
+// colon, comma or semicolon after it dropped).
+func firstWord(text string) string {
+	first, _, _ := strings.Cut(strings.TrimSpace(text)+" ", " ")
+	return strings.TrimRight(first, ":,;")
 }
 
 // reading reports whether the factory reads Jira for the text: a preview

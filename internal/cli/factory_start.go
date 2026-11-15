@@ -56,7 +56,12 @@ func newFactoryStartCmd(c *Context) *cobra.Command {
 			"the prefix to another tracker), and asks for --repo when it tells none. A key of a tracker that is not "+
 			"Jira (one whose link is no atlassian.net /browse/ link and not on the [jira] site, such as a Linear issue) "+
 			"is never read from Jira: at the start, bare or as its tracker's link, it is the task's key and the task "+
-			"starts from the words after it; alone, it is refused with what to do.",
+			"starts from the words after it; alone, it is refused with what to do. With [linear] token_file set, a key "+
+			"of a tracker on linear.app (bare or as its issue's link) is read from Linear as a Jira key is read from Jira: "+
+			"the task takes the issue's title, ticket.md and a kind from its first label that kind_by_jira_type names, "+
+			"and the words after the key are guidance, none needed; while Linear does not answer (a timeout, no "+
+			"connection, a 5xx or a rate limit) the task waits for Linear on the same schedule, and an unknown key or a "+
+			"key file problem makes no task.",
 		func(pos []string) int { return runFactoryStartCmd(c, kind, repo, wordsOnly, pos) })
 	cmd.Flags().StringVar(&kind, "kind", "", "the kind of task (a [factory.kinds] name: bug, feature, chore); default: picked")
 	cmd.Flags().StringVar(&repo, "repo", "", "the repository (owner/name of a [[factory.repo]]); default: the one your text tells, or the only one")

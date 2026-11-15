@@ -6,7 +6,10 @@ package factory
 // (inferRepo): a GitHub link of one, else a key of a tracker of exactly one.
 // A key of a tracker that is not Jira (a Linear issue) is never read from
 // Jira: at the start of the text it is the task's key, and the task starts
-// from your words (startOther); in the words it is never found.
+// from your words (startOther); in the words it is never found. With
+// [linear] on, a key of a Linear tracker at the start is read from Linear
+// instead, as a Jira key is read from Jira (intake_reader.go); its tracker
+// stays among otherTrackers all the same.
 
 import (
 	"context"
@@ -260,15 +263,9 @@ func (e *Engine) jiraRepo(repo string) bool {
 	return len(ts) == 0 || slices.ContainsFunc(ts, func(t config.Tracker) bool { return isJira(e.cfg.Jira, t) })
 }
 
-// isLinear reports whether tracker t is Linear's: its link is on linear.app.
-func isLinear(t config.Tracker) bool {
-	u, err := url.Parse(t.URL)
-	if err != nil {
-		return false
-	}
-	host := strings.ToLower(u.Hostname())
-	return host == "linear.app" || strings.HasSuffix(host, ".linear.app")
-}
+// isLinear reports whether tracker t is Linear's: its link is on linear.app
+// (config.Tracker.Linear, the rule a review round's ticket goes by too).
+func isLinear(t config.Tracker) bool { return t.Linear() }
 
 // linearTracker is the Linear tracker of repo's tasks (the first, in the
 // order of config.TrackersFor), when repo is Linear-tracked: it has one and
@@ -310,8 +307,9 @@ func (e *Engine) readStart(text, repo string) (in StartInput, other config.Track
 }
 
 // otherAlone is the refusal of a key of tracker t, which is not Jira's, with
-// no words after it: the factory reads no other tracker, so the task would
-// have nothing to start from. It says why and what to do.
+// no words after it: the factory reads no such tracker (a Linear one with
+// [linear] off), so the task would have nothing to start from. It says why
+// and what to do.
 func otherAlone(key string, t config.Tracker) error {
 	return fmt.Errorf("the factory reads no %s issue: add what to do after %s", trackerName(t), key)
 }

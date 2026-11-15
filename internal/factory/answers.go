@@ -206,11 +206,7 @@ func (e *Engine) answer(ctx context.Context, p AnswerPayload) error {
 			}
 			return err
 		}
-		next := "; its ticket is read next"
-		if trackerOf(link, e.otherTrackers(t.Repo)) {
-			next = "; the factory reads no ticket of its tracker"
-		}
-		e.event(ctx, t.ID, "intake", registry.PhaseOK, "linked to "+link+" by your answer to "+strconv.Quote(linkQ)+next)
+		e.event(ctx, t.ID, "intake", registry.PhaseOK, "linked to "+link+" by your answer to "+strconv.Quote(linkQ)+e.linkNext(t.Repo, link))
 	}
 	if len(take) > 0 {
 		if err := e.reg.AnswerBatch(ctx, t.ID, t.QuestionRev, take); errors.Is(err, registry.ErrStaleRevision) {
@@ -250,6 +246,20 @@ func (e *Engine) answer(ctx context.Context, p AnswerPayload) error {
 		e.recordAnswer(ctx, t, a.q, askPrefix+a.login, surface)
 	}
 	return e.afterAnswers(ctx, t)
+}
+
+// linkNext says, in the event of a link your answer made, what comes of key
+// in repo: its ticket is read next (a Jira key), its issue is read from
+// Linear next (a Linear key with [linear] on), or the factory reads no ticket
+// of its tracker.
+func (e *Engine) linkNext(repo, key string) string {
+	switch r, ok := e.readerOf(repo, key); {
+	case ok && r.name == waitLinear && r.read != nil:
+		return "; its issue is read from Linear next"
+	case trackerOf(key, e.otherTrackers(repo)):
+		return "; the factory reads no ticket of its tracker"
+	}
+	return "; its ticket is read next"
 }
 
 // parseAskOf is parseAsk for a task whose ticket's reporter is reporter
@@ -362,58 +372,76 @@ func (e *Engine) mayLink(ctx context.Context, t registry.Task, key string, idx i
 }
 
 // linkedTicket reads the ticket of task *t into ticket.md before its stage
-// runs, when your answer linked the task of a free prompt to a Jira key and
-// it has no ticket.md yet (a task of a key has its ticket from its start,
-// which intake's own wait for Jira holds back until it is read). ready is
-// false while the read waits:
-//   - Jira does not answer: the task waits "Jira: read <key> when Jira
-//     answers" at no cost and tries again after 2, 4, 8, 16, then every 30
-//     minutes, and needs you 6 hours after your answer, as a start's wait
-//     does (jiraTryOf, jiraDidNotAnswer);
-//   - Jira cannot show the issue (no such issue, or one the token may not
-//     see: a typo): the link is undone and you are asked again (askIssueAgain);
-//   - Jira refuses otherwise (a token file gone, a wrong token), [jira] is
-//     off, or ticket.md cannot be written: the task needs you, the link kept.
+// runs, when your answer linked the task of a free prompt to a key the
+// factory reads (a Jira key, or a key of a Linear tracker with [linear] on,
+// readerOf) and it has no ticket.md yet (a task of a key has its ticket from
+// its start, which intake's own wait for its tracker holds back until it is
+// read). ready is false while the read waits:
+//   - the tracker does not answer: the task waits "Jira: read <key> when
+//     Jira answers" ("Linear: … when Linear answers") at no cost and tries
+//     again after 2, 4, 8, 16, then every 30 minutes, and needs you 6 hours
+//     after your answer, as a start's wait does (tryOf, didNotAnswer);
+//   - the tracker cannot show the issue (no such issue, or one the token may
+//     not see: a typo): the link is undone and you are asked again
+//     (askIssueAgain);
+//   - the tracker refuses otherwise (a token file gone, a wrong token),
+//     [jira] is off, or ticket.md cannot be written: the task needs you, the
+//     link kept.
 //
 // ticket.md takes the clock's time (the amend of a report written before it
 // is due, amendDue); then the link ends (endLink). A restart reads no ticket
 // twice: ticket.md is the record, and a link it holds ends from it. A task of
-// a key of a tracker that is not Jira (startOther) has your words and no
-// ticket: nothing is read.
+// a key of another tracker (startOther), and one of a Linear key while
+// [linear] is off, has your words and no ticket: nothing is read. Nor is a
+// Linear key a start gave the task (startOther, before [linear] was on: its
+// JiraKey is the key and its prompt your words): only a key your answer to
+// intake's question linked is read (linkedByAnswer).
 func (e *Engine) linkedTicket(ctx context.Context, t *registry.Task) (ready bool, err error) {
-	if t.JiraKey == "" || t.Prompt == "" || trackerOf(t.JiraKey, e.otherTrackers(t.Repo)) {
+	if t.JiraKey == "" || t.Prompt == "" {
+		return true, nil
+	}
+	r, ok := e.readerOf(t.Repo, t.JiraKey)
+	if !ok {
 		return true, nil
 	}
 	path := filepath.Join(e.d.Layout.FactoryTaskDir(t.ID), ticketFile)
 	if b, err := os.ReadFile(path); err == nil {
 		return true, e.endLink(ctx, t, parseReport(string(b)).sections["summary"])
 	}
-	if e.d.Jira == nil {
-		e.toOperator(ctx, *t, "[jira] is off, so the factory cannot read "+t.JiraKey, "Jira is off")
+	if r.name == waitLinear {
+		if r.read == nil { // [linear] off: your words and no ticket, and a wait for the read that began while it was on ends
+			return true, e.endLink(ctx, t, "")
+		}
+		if linked, err := e.linkedByAnswer(ctx, *t); err != nil || !linked {
+			return err == nil, err
+		}
+	}
+	if r.read == nil {
+		e.toOperator(ctx, *t, r.off+", so the factory cannot read "+t.JiraKey, r.name+" is off")
 		return false, nil
 	}
 	since, err := e.linkedAt(ctx, *t)
 	if err != nil {
 		return false, err
 	}
-	w, due := e.jiraTryOf(*t, since)
+	w, due := e.tryOf(*t, since, r)
 	if !due {
 		return false, nil
 	}
-	tk, err := e.d.Jira.Ticket(ctx, t.JiraKey)
+	tk, err := r.read(ctx, t.JiraKey)
 	switch {
 	case err != nil && ctx.Err() != nil:
 		return false, ctx.Err()
 	case err != nil && jiraDown(err):
-		e.waitOn(ctx, *t, waitJira, linkReadWhat(t.JiraKey))
-		e.jiraDidNotAnswer(ctx, *t, w, since, err)
+		e.waitOn(ctx, *t, r.name, linkReadWhat(t.JiraKey, r.name))
+		e.didNotAnswer(ctx, *t, w, since, err, r)
 		return false, nil
 	case err != nil && jiraRefusesKey(err):
 		delete(e.jiraTries, t.ID)
-		return false, e.askIssueAgain(ctx, *t, jiraCause(t.JiraKey, err))
+		return false, e.askIssueAgain(ctx, *t, keyCause(r, t.JiraKey, err), r)
 	case err != nil:
 		delete(e.jiraTries, t.ID)
-		e.toOperator(ctx, *t, jiraCause(t.JiraKey, err).Error(), "Jira refused the key")
+		e.toOperator(ctx, *t, keyCause(r, t.JiraKey, err).Error(), r.name+" refused the key")
 		return false, nil
 	}
 	delete(e.jiraTries, t.ID)
@@ -428,9 +456,26 @@ func (e *Engine) linkedTicket(ctx context.Context, t *registry.Task) (ready bool
 	return true, e.endLink(ctx, t, tk.Summary)
 }
 
-// linkReadWhat is the wait of a linked task's read while Jira does not
-// answer.
-func linkReadWhat(key string) string { return "read " + key + " when Jira answers" }
+// linkedByAnswer reports whether task t's key came from your answer to
+// intake's question which issue it is: an answered question, whose answer
+// names the key (namedIssue). A key a start gave the task has none.
+func (e *Engine) linkedByAnswer(ctx context.Context, t registry.Task) (bool, error) {
+	qs, err := e.reg.Questions(ctx, t.ID)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(qs, func(q registry.Question) bool {
+		if !isWhichIssue(q) || q.State != registry.QuestionAnswered {
+			return false
+		}
+		key, err := e.namedIssue(t, q, q.Answer)
+		return err == nil && key == t.JiraKey
+	}), nil
+}
+
+// linkReadWhat is the wait of a linked task's read while its tracker (who:
+// Jira, Linear) does not answer.
+func linkReadWhat(key, who string) string { return "read " + key + " when " + who + " answers" }
 
 // endLink ends the link of task *t, whose ticket.md holds the ticket of
 // summary: the summary becomes its title and its wait for the read ends.
@@ -438,7 +483,7 @@ func linkReadWhat(key string) string { return "read " + key + " when Jira answer
 // then; once ended, it changes nothing.
 func (e *Engine) endLink(ctx context.Context, t *registry.Task, summary string) error {
 	title, who, what := cmp.Or(strings.TrimSpace(summary), t.Title), t.WaitsWho, t.WaitsWhat
-	if who == waitJira && what == linkReadWhat(t.JiraKey) {
+	if waitsForTracker(who) && what == linkReadWhat(t.JiraKey, who) {
 		who, what = "", ""
 	}
 	if title == t.Title && who == t.WaitsWho && what == t.WaitsWhat {
@@ -479,14 +524,14 @@ func jiraRefusesKey(err error) bool {
 	return ok && (je.Class == jira.ClassNotFound || je.Class == jira.ClassForbidden)
 }
 
-// askIssueAgain undoes the link of task t to a key Jira cannot show (cause
-// says why) and asks you again which Jira issue the task is: intake's
+// askIssueAgain undoes the link of task t to a key r's tracker cannot show (cause
+// says why) and asks you again which issue the task is: intake's
 // question, its options kept (a recommended option that names the refused
 // key gives way to "no issue"), in a new revision whose context gives the
 // cause, unless the newest one asks it already. The task waits for your
 // answer. Each step is safe to run again: a restart in between asks once
 // and undoes the link once.
-func (e *Engine) askIssueAgain(ctx context.Context, t registry.Task, cause error) error {
+func (e *Engine) askIssueAgain(ctx context.Context, t registry.Task, cause error, r keyReader) error {
 	qs, err := e.reg.Questions(ctx, t.ID)
 	if err != nil {
 		return err
@@ -499,7 +544,7 @@ func (e *Engine) askIssueAgain(ctx context.Context, t registry.Task, cause error
 		}
 	}
 	if last.ID == 0 { // linked with no question asked: nothing to ask again
-		e.toOperator(ctx, t, cause.Error(), "Jira refused the key")
+		e.toOperator(ctx, t, cause.Error(), r.name+" refused the key")
 		return nil
 	}
 	if last.State != registry.QuestionOpen || last.Revision != t.QuestionRev {
@@ -508,7 +553,7 @@ func (e *Engine) askIssueAgain(ctx context.Context, t registry.Task, cause error
 			Evidence: last.Evidence}
 		if q.Recommended >= 0 && q.Recommended < len(q.Options) && ParseStart(q.Options[q.Recommended].Label, e.trackers(t.Repo)).Key == t.JiraKey {
 			q.Recommended = slices.IndexFunc(q.Options, func(o registry.Option) bool { return o.Label == noIssue })
-			q.Why = "Jira cannot show the issue it named"
+			q.Why = r.name + " cannot show the issue it named"
 		}
 		if err := e.storeBatch(ctx, t, []registry.Question{q}, cause.Error()); err != nil {
 			return err

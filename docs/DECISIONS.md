@@ -19864,6 +19864,29 @@ skill versions); people add theirs to the sections before it, at the end of the 
     attention is the cap's words and then the calls, no longer the calls alone, so `callsDecided` does not take it
     for decisions to build): `f` starts the loop that builds them. The cap's row of the same test holds it.
 
+- **A round hands the judge the PR's Linear issue** (2026-11-15, beside "A round hands the judge the PR's Jira
+  ticket"; the client, the config and the factory's side are "Magnum reads Linear issues", at the end of "The
+  factory"). A PR whose title or head branch named a Linear key got no ticket.md: ticketKey took only the [jira]
+  site's trackers, and both readTicket and app.go's wiring gated on [jira].
+  - The key: the first key of the repository's trackers on the [jira] site or, with [linear] on, on linear.app
+    (config.Tracker.Linear, the one rule the factory's isLinear now calls too), in the title, else in the head
+    branch, whichever tracker it is; a tracker on both reads as Jira's. readTicket reads it from that tracker's
+    reader (Runner.Tickets, Runner.Linear), so a Linear key is read with [jira] off (L2) and never from Jira, and
+    a Jira key never from Linear. With [linear] off a Linear key is no key, whatever reader is wired, and the info
+    line with [jira] alone keeps its words ("no Jira issue key of a tracker on <site> …"); with both off there is
+    no line, as before.
+  - ticket.md, the judge prompts' `ticket` line and the skill stay as they are: the file has Jira's shape and names
+    no tracker, so no prompt and no golden changed. A Linear failure is the same round.ticket warning with its
+    class and code ("could not read the Linear issue ENG-123; the judge goes without it: …", a rate limit
+    ClassStatus 429), the round going on. app.go makes one Linear client for every identity's rounds when
+    [linear] is on. A local round still reads nothing: the factory's ticket.md, now a Linear task's too, is its
+    ticket. The eval inputs hash counts [linear] on (the judge reads another file then), never the key file.
+  - Tests, failing first (the base's reading; [linear] off ignored for the off row; the app with no Linear
+    client; the hash without it): `TestARoundHandsTheJudgeTheLinearIssue` ([jira] on and off, the Jira client at
+    0 calls, a Jira key first read from Jira, a rate limit's warning), `TestALinearKeyIsNoTicketWhenLinearIsOff`,
+    `TestEveryRoundRunnerReadsLinearIssuesWhenLinearIsOn` (app) and `TestLinearChangesTheInputsButNotTheReviewers`
+    (evalrun).
+
 ## The factory (2026-11-03)
 
 `magnum factory` and its first milestone (1a); the design is
@@ -30308,6 +30331,131 @@ skill versions); people add theirs to the sections before it, at the end of the 
   `TestBelowTheFloorTheConflictsFixWaitsInLineAndFetchesNothing` in place of
   TestAConflictDoesNotStartAFixWhoseOtherReviewersReadHitTheRateLimit's floor half (its other reviewers' half goes
   to T4d).
+
+- **Magnum reads Linear issues** (2026-11-15, the operator's design of the same day, scope "read the issue
+  only"). A Linear key or link alone at a factory task's start was refused ("the factory reads no linear.app
+  issue: add what to do after <KEY>"), a task started only from the words after it, and a review round of a PR
+  that named a Linear key handed the judge no ticket. With `[linear] token_file` set, both read the issue as they
+  read a Jira ticket. Not in scope: the Linear state on the screen, in the PR's status comment or the tracking,
+  status moves and comments, a search, the keys found in the middle of your words (words, as before), the
+  issue's comments and attachments.
+  - Config: `[linear] token_file` alone (config/linear.go), off when unset, merged as `[jira]` is, `~` and a path
+    beside the user config resolved. The key file's problems (missing, not regular, open to others) are a
+    Config.Warnings line, never a config error, as `[jira]`'s token file: the factory refuses a Linear key's
+    start with the cause, and a round goes on without the ticket. `magnum doctor`'s `linear` check: off a SKIP,
+    the key file read as the client reads it (jira.ReadTokenFor), a problem a WARN with the fix, and only
+    `MAGNUM_LIVE_LINEAR=1` asks Linear (`viewer { id }`), keeping nothing of the answer.
+  - The client (internal/linear): one GraphQL query, POST https://api.linear.app/graphql through curl via execx
+    as internal/jira reads Jira (`--disable --config -`, the config on stdin, HTTPS only, `globoff`, no redirect
+    followed, 20 s). The personal API key goes as `header = "Authorization: <key>"`, with no "Bearer"
+    (linear.app/developers/graphql: a personal key goes alone, an OAuth token with Bearer), read from a file
+    only its owner can open, so it never reaches argv, an environment, a log, an event or an error. The POST body
+    is `data-raw` (an `@` in it reads no file), quoted for curl's config. The issue's key goes in as the variable
+    `$id` of `query Issue($id: String!) { issue(id: $id) { … } }` after jira.IsKey checked it, never into the
+    query's text (`issue(id:)` takes the key, "ENG-123", by the schema). Kept: the identifier (a moved issue's
+    new key, as Jira's), the url (an https link on linear.app, else none and the heading is the key alone), the
+    title as Summary, the state's name as Status, no Type, priorityLabel as Priority ("" for "No priority"), the
+    first 50 labels (Linear's default page), the parent's identifier and title, the description (Markdown) cut
+    at jira.MaxDescription with the cut's line, and the creator's display name as Reporter (cut at MaxReporter,
+    never in ticket.md). Never a comment, an assignee, an attachment or an email. An answer with any GraphQL
+    error fails the read, a partial one included: one query reads one issue.
+  - The types stay in jira: the issue is a jira.Ticket and a failure a *jira.Error. Ticket.Markdown names no
+    tracker (its heading is the key and the URL, then Jira's sections), and the factory and the pipeline pass the
+    type everywhere; a package of its own would touch every reader for one more tracker, the general tracker
+    layer the design rejected. The error's message and cause are unexported, so jira exports what another
+    tracker's reader needs: NewError (a class, a code, a message), ReadTokenFor (ReadToken for a named setting,
+    whose errors say "linear.token_file …"; ReadToken calls it with "jira.token_file"), IsKey, and Shape (the
+    one shaping of a ticket's fields: one line each, the cuts; Jira's own parse goes through it too, its tests
+    unchanged).
+  - The class is decided by the answer's GraphQL error first, whatever the HTTP status, a 200 and a 4xx alike:
+    extensions.code RATELIMITED (or the SDK's type "ratelimited") is ClassStatus with Code 429, which the
+    factory's jiraDown and foundSilent take as no answer; AUTHENTICATION_ERROR ("authentication error") is
+    unauthorized; FORBIDDEN ("forbidden") forbidden; an error whose message begins "Entity not found" not_found;
+    then the HTTP status as Jira's (401, 403, 404, another status; a 200 with any other error is malformed);
+    then curl's exit (timeout, unreachable) and an answer that is not one (malformed). What the docs say:
+    linear.app/developers/rate-limiting, "GraphQL requests that exceed a rate limit return HTTP status code
+    429", with an errors entry whose extensions.code is RATELIMITED and a Retry-After header (the reviewer had
+    heard of a 400: the rule reads the code, and rows pin RATELIMITED with 400, 200 and 429);
+    linear.app/developers/graphql, the standard errors array with extensions "that may contain additional context
+    such as error codes", and "GraphQL queries can partially succeed with a 200 HTTP status", with no list of
+    codes; the schema, `issue(id:)` "fails if the issue does not exist or you cannot access it"; the SDK
+    (packages/sdk/src/error.ts) classes by extensions.type, falling back to the status (403 forbidden, 429 rate
+    limited, another 4xx authentication). Not in the docs: the not-found error's shape and status. "Entity not
+    found" is how Linear words it as far as we know, so both a 200 and a 400 of it are not_found, and the live
+    probe (`MAGNUM_LIVE_LINEAR=1` with the key file's path and an issue's key in MAGNUM_LIVE_LINEAR_TOKEN_FILE and
+    _KEY, linear/live_test.go) reads a key of no issue and checks its class. A message names Linear, the class,
+    the code (only one of upper-case words and underscores) and the status, never the answer's text or a key.
+  - The client's tests, each seen failing first on a stub client: `TestALinearIssueReadsAsATicket` (every field,
+    the heading and sections; an issue with nothing but a title says "(empty)" and has no Priority, Labels or
+    Parent section; a long description cut with the cut's line), `TestTheLinearKeyGoesToCurlOnStdinOnly` (argv, no
+    environment, the exact config, no Bearer, the body parsed back to the exact query and `$id`) and
+    `TestLinearAnswersTakeJirasClasses` (a row per class, RATELIMITED with 400, 200 and 429, no message with the
+    body, the key or the issue's key; the key file's errors).
+  - The factory's readers, by the key's tracker (intake_reader.go): a keyReader is a tracker's name in the words
+    of the waits and refusals (and the who of a wait for it), its read, and the tick's budget of its tries. A key
+    of a Linear tracker (otherTracker and isLinear, the factory's own rule) is read by Linear's with [linear] on,
+    any other key by Jira's, and a key of another tracker by none. The Linear tracker stays among otherTrackers
+    whatever reads it (L6): jiraKeyOf keeps dropping its keys, so the tracking, the Jira plans and comments and
+    the PR's Jira status never take one, and readStart keeps dropping its keys from the found ones (words, a
+    non-goal); taking it out to send its keys down the Jira path would have done both. The reader is picked where
+    a key is read: the start (startKey with Linear's reader when readsLinear), a waiting task's retry (readerFor:
+    its key's tracker as the config says now, whatever its wait says, so a Linear key is never sent to Jira, nor a
+    Jira key to Linear, after a config change; a key of a tracker the factory reads no more needs you), the
+    preview (readTicket), and the key your answer links (linkedTicket, L1). A Linear key's path checks Linear's
+    reader alone, so it works with [jira] off (L2). An issue moved to another team answers with its new key; one
+    no Linear tracker of the repository knows would read as a Jira key everywhere after, so the key you gave
+    stays the ticket's then.
+  - Each reader has its own budget of tries a tick (jiraLeft, linearLeft; jiraTriesPerTick each) and its own "does
+    not answer" (didNotAnswer empties its own budget alone), so a Linear outage never holds a Jira retry or the
+    tracking batch, which waits on jiraLeft, nor a Jira outage a Linear retry (L3). Shared: the backoff's shape
+    (jiraBackoff, jiraGiveUp: 1, 2, 4, 8, 16, then 30 minutes, 6 hours), the tries' map by task (a task waits
+    for one tracker at a time), jiraDown's classes, and advance's route (waitsForTracker: a who of "Jira" or
+    "Linear" goes to retryJira). The words take the tracker: `Linear: start when Linear answers`, `EX-12 waits
+    for Linear (…)`, `Linear: try 1 failed (…)`, `Linear did not answer for 6h`, `Linear answered: …`, `Linear:
+    read EX-12 when Linear answers` for a linked key, the preview's `Linear does not answer: the task waits for
+    it, then starts`, the start's answer `… waits as task N: Linear does not answer; it starts when Linear
+    answers`, `EX-99 is not in Linear` (notInTracker), `the Linear key file is missing: <path>: write a personal
+    Linear API key alone into it, chmod 600`, and `cannot read EX-12 from Linear: linear.token_file … chmod 600
+    it` for an open file (no wait: only silence waits). Jira's words are unchanged.
+  - A key your answer links (L1): with [linear] on, a Linear key your answer to the question which issue a prompt
+    is names is read into ticket.md before the next stage, as a linked Jira key's ticket is (the title from the
+    issue, the amend of the report then due), its link event says "its issue is read from Linear next", and the
+    question's words say the factory reads the issue you name. The guard of Review Focus 4: a task a start made
+    from your words before [linear] was on (startOther: its JiraKey the Linear key, its prompt your words, no
+    ticket.md) asked no such question, so linkedByAnswer (an answered question whose answer names the key) tells
+    it from a linked one and it is never read, by the start, the retry or the link.
+  - The kind (PickKind): a ticket with no type, a Linear issue's, takes the kind kind_by_jira_type names for its
+    first label that it names (case aside: a label "Bug" picks what the type Bug would), "from the label Bug" in
+    the map's own spelling, so no word of the issue reaches the intake event; else your words pick it as before. A
+    ticket with a type, a Jira ticket's, never takes a label's kind. No new key: kind_by_jira_type already names
+    the words a team uses for its issues' kinds.
+  - The creator: the client maps Linear's creator to Ticket.Reporter as the brief asks, but the factory keeps no
+    reporter for a Linear task (writeTicket), so the question card offers no ask of them. The ask flow is Jira's
+    throughout ("Ask <reporter> in Jira (the task waits)", the answer's "post … in Jira", the wait's " in Jira",
+    which the gate and the screen parse, the recap's "Jira comments"), and asking in Linear is not in scope; an
+    offer in Jira's words on a Linear task would mislead. A follow-up can make the ask the task's tracker's.
+  - The new-task screen: NewTaskForm.Tracker ("Linear") draws the row under the tracker's name, LINEAR, for the
+    issue, its error and the spinner ("the daemon reads Linear", cleared when the first word of the text changed
+    since the preview); JIRA for every other key, as before. The previews keep their reads by tracker and key.
+  - Off: with `[linear] token_file` unset (Deps.Linear nil) every path is 11b7af2b's: readsLinear is false, a
+    Linear key is the task's key and the task starts from your words (startOther), a key alone is refused ("the
+    factory reads no linear.app issue: add what to do after <KEY>"), a linked one is never read (a wait for its
+    read that began while [linear] was on ends, the task going on from your words), and the question's words say
+    the factory reads no Linear.
+  - Tests, each seen failing on the base behaviour put back (M1: readsLinear false; M1b: [linear] off ignored;
+    M2: one budget for both trackers; M3: linkedTicket skips every Linear key; M3b: no linkedByAnswer; M4: no
+    label rule; M5: Linear trackers out of otherTrackers): `TestALinearKeyAtTheStartReadsTheIssue` (M1, M4),
+    `TestALinearLinkAloneStartsATaskWhenLinearIsOn` ([jira] off; M1), `TestALinearKeyAloneIsStillRefusedWhenLinearIsOff`
+    (M1b), `TestATaskWaitsWhileLinearDoesNotAnswer` (RATELIMITED with 400, 200 and 429 as silence; the start's
+    answer; with [jira] off; 6 hours; M1), `TestLinearAndJiraWaitEachOnTheirOwn` (M2), `TestAnUnknownLinearKeyMakesNoTask`
+    (M1), `TestALinearKeyFileProblemRefusesTheStart` (M1), `TestALinearTaskIsNeverReadFromJiraOrTracked` (a tracking
+    pass, a shadow plan pass and the status file's Jira, beside a Jira task that is tracked and planned; M3b, M5),
+    `TestTheNewTaskPreviewShowsTheLinearIssue` ([jira] off; M1), `TestALinearKeyYourAnswerLinksIsRead` ([jira] off;
+    M3), `TestALinkedLinearKeysWaitEndsWhenLinearIsSwitchedOff` (failing with the off path's early return that
+    left the wait), `TestAWaitingTaskIsReadByItsKeysTrackerNow` (failing while the retry read by the wait's who:
+    "EX-12 is not in Jira"), `TestAKindFromALabelIsOnlyForATicketWithNoType` (M4; the label in the config's spelling), and
+    in tui
+    `TestTheNewTaskRowReadsLinearForALinearKey` (failing on the base painter).
 
 ## Learned rules
 

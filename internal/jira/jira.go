@@ -103,6 +103,16 @@ func failed(class string, code int, format string, args ...any) *Error {
 	return &Error{Class: class, Code: code, msg: fmt.Sprintf(format, args...)}
 }
 
+// NewError is an *Error of class with code and the message msg, for another
+// tracker's reader (internal/linear), whose failures take Jira's classes so
+// that the factory's waits and refusals and a round's round.ticket read them
+// unchanged. msg names the class and the status, never an answer's body or
+// a token. A token file's error comes from ReadTokenFor, which names the
+// file and wraps the file system's cause.
+func NewError(class string, code int, msg string) *Error {
+	return &Error{Class: class, Code: code, msg: msg}
+}
+
 // Client reads issues from one Jira site.
 type Client struct {
 	Runner execx.Runner
@@ -163,6 +173,11 @@ const MaxReporter = 64
 
 // keyPattern is an issue key: a project key, a dash and a number.
 var keyPattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*-[0-9]+$`)
+
+// IsKey reports whether s has the shape of an issue key ("PS-123"): a
+// project's or a team's key, a dash and a number. A reader checks a key with
+// it before the key goes anywhere near a request.
+func IsKey(s string) bool { return keyPattern.MatchString(s) }
 
 // requirementWords pick the custom fields a ticket keeps, by name in any case.
 var requirementWords = []string{"acceptance", "criteria", "requirement", "definition of done", "scope"}
@@ -289,9 +304,13 @@ func splitStatus(out []byte) (int, []byte, bool) {
 // white space. Its errors are of ClassTokenFile, name the file (Error.File)
 // and never quote the token; a file that does not exist wraps
 // fs.ErrNotExist.
-func ReadToken(path string) (string, error) {
+func ReadToken(path string) (string, error) { return ReadTokenFor("jira.token_file", path) }
+
+// ReadTokenFor is ReadToken for the setting that names path
+// ("linear.token_file"), whose name its errors begin with.
+func ReadTokenFor(setting, path string) (string, error) {
 	bad := func(cause error, format string, args ...any) error {
-		e := failed(ClassTokenFile, 0, "jira.token_file "+format, args...)
+		e := failed(ClassTokenFile, 0, setting+" "+format, args...)
 		e.File, e.cause = path, cause
 		return e
 	}
@@ -350,15 +369,11 @@ func (c *Client) parse(asked string, body []byte) (Ticket, error) {
 		Status: nameOf("status"), Type: nameOf("issuetype"), Priority: nameOf("priority")}
 	var s string
 	if decode(f["summary"], &s) {
-		t.Summary = line(s)
+		t.Summary = s
 	}
 	var labels []string
 	if decode(f["labels"], &labels) {
-		for _, l := range labels {
-			if l = line(l); l != "" {
-				t.Labels = append(t.Labels, l)
-			}
-		}
+		t.Labels = labels
 	}
 	var parent struct {
 		Key    string `json:"key"`
@@ -366,21 +381,20 @@ func (c *Client) parse(asked string, body []byte) (Ticket, error) {
 			Summary string `json:"summary"`
 		} `json:"fields"`
 	}
-	if decode(f["parent"], &parent) && keyPattern.MatchString(parent.Key) {
-		t.ParentKey, t.ParentSummary = parent.Key, line(parent.Fields.Summary)
+	if decode(f["parent"], &parent) {
+		t.ParentKey, t.ParentSummary = parent.Key, parent.Fields.Summary
 	}
 	var reporter struct {
 		DisplayName string `json:"displayName"`
 	}
 	if decode(f["reporter"], &reporter) {
-		t.Reporter = strings.TrimSpace(cut(line(reporter.DisplayName), MaxReporter))
+		t.Reporter = reporter.DisplayName
 	}
 	var desc string
 	if decode(f["description"], &desc) {
-		desc = strings.TrimSpace(desc)
-		t.DescriptionBytes = len(desc)
-		t.Description = cut(desc, MaxDescription)
+		t.Description = desc
 	}
+	t = Shape(t)
 	for id, raw := range f {
 		name := line(is.Names[id])
 		if !strings.HasPrefix(id, "customfield_") || !requirement(name) {
@@ -398,6 +412,35 @@ func (c *Client) parse(asked string, body []byte) (Ticket, error) {
 		return cmp.Or(strings.Compare(a.Name, b.Name), strings.Compare(a.Value, b.Value))
 	})
 	return t, nil
+}
+
+// Shape is t as a Ticket keeps an issue, from the fields as its tracker
+// answered them: the summary, status, type, priority, labels and parent's
+// summary on one line each (control characters as spaces, trimmed), the
+// labels left empty by that dropped, the parent only when its key is one
+// (IsKey), the reporter's name on one line and cut at MaxReporter bytes, and
+// the description trimmed and cut at MaxDescription bytes, DescriptionBytes
+// its size before the cut. Ticket reads Jira's answer through it, and
+// another tracker's reader (internal/linear) fills t from its own answer
+// and cuts it the same way. Key, URL and Fields are left as they are.
+func Shape(t Ticket) Ticket {
+	t.Summary, t.Status, t.Type, t.Priority = line(t.Summary), line(t.Status), line(t.Type), line(t.Priority)
+	labels := t.Labels
+	t.Labels = nil
+	for _, l := range labels {
+		if l = line(l); l != "" {
+			t.Labels = append(t.Labels, l)
+		}
+	}
+	if keyPattern.MatchString(t.ParentKey) {
+		t.ParentSummary = line(t.ParentSummary)
+	} else {
+		t.ParentKey, t.ParentSummary = "", ""
+	}
+	t.Reporter = strings.TrimSpace(cut(line(t.Reporter), MaxReporter))
+	desc := strings.TrimSpace(t.Description)
+	t.DescriptionBytes, t.Description = len(desc), cut(desc, MaxDescription)
+	return t
 }
 
 // decode unmarshals raw into v and reports whether it held a value of v's
@@ -434,12 +477,13 @@ func cut(s string, n int) string {
 	return s[:n]
 }
 
-// Markdown is ticket.md: a heading with the key and the URL, then the
-// fields as sections, the text as given, a cut text followed by a line
-// saying how much of it was kept.
+// Markdown is ticket.md: a heading with the key and the URL (the key alone
+// for an issue whose tracker gave no URL), then the fields as sections, the
+// text as given, a cut text followed by a line saying how much of it was
+// kept. It names no tracker: a Linear issue's file has the same shape.
 func (t Ticket) Markdown() []byte {
 	var b bytes.Buffer
-	fmt.Fprintf(&b, "# %s %s\n", t.Key, t.URL)
+	fmt.Fprintf(&b, "# %s\n", strings.TrimSpace(t.Key+" "+t.URL))
 	section := func(name, text string, size int) {
 		fmt.Fprintf(&b, "\n## %s\n\n%s\n", name, text)
 		if size > len(text) {

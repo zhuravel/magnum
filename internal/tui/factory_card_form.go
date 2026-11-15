@@ -120,9 +120,10 @@ func (p *cardPainter) previewRows(f NewTaskForm) []string {
 			return out
 		}
 	}
+	tracker, label := trackerOfForm(f)
 	switch {
 	case f.Reading:
-		out = append(out, p.labelRows("JIRA", x, []cell{{{p.spinnerFrame(), p.st.Accent}, {" the daemon reads Jira", p.st.Dim}}})...)
+		out = append(out, p.labelRows(label, x, []cell{{{p.spinnerFrame(), p.st.Accent}, {" the daemon reads " + tracker, p.st.Dim}}})...)
 	case severalKeys(f):
 		// No ticket is the task's: the JIRA row names the keys, and a found
 		// key Jira refused beside them is its error.
@@ -132,9 +133,9 @@ func (p *cardPainter) previewRows(f NewTaskForm) []string {
 		}
 		out = append(out, p.labelRows("JIRA", x, cells)...)
 	case f.Jira != nil:
-		out = append(out, p.jiraRows(f.Jira)...)
+		out = append(out, p.jiraRows(f.Jira, label)...)
 	case f.Err != "":
-		out = append(out, p.labelRows("JIRA", x, plainCells(wrapText(f.Err, wrapW, 2), p.st.Err))...)
+		out = append(out, p.labelRows(label, x, plainCells(wrapText(f.Err, wrapW, 2), p.st.Err))...)
 	case f.NotJira != "":
 		text := "none: " + f.NotJira + "'s tracker is not Jira, so the agents work from your words"
 		out = append(out, p.labelRows("JIRA", x, plainCells(wrapText(text, wrapW, 2), noStyle))...)
@@ -255,7 +256,17 @@ func (p *cardPainter) linkRows(links []FormLink) []string {
 	return out
 }
 
-func (p *cardPainter) jiraRows(j *JiraPreview) []string {
+// trackerOfForm is the tracker of the issue the form's row shows, in its
+// words ("Jira", "Linear") and as the row's label ("JIRA", "LINEAR"): the one
+// the daemon named (Tracker), Jira's by default.
+func trackerOfForm(f NewTaskForm) (name, label string) {
+	name = cmp.Or(f.Tracker, "Jira")
+	return name, strings.ToUpper(name)
+}
+
+// jiraRows are the rows of the issue the daemon read, under label (JIRA, or
+// the tracker's name).
+func (p *cardPainter) jiraRows(j *JiraPreview, label string) []string {
 	const x = cardFormX
 	facts := cell{{j.Key, p.st.Accent}}
 	for _, part := range []string{j.Type, j.Status, j.Priority} {
@@ -281,7 +292,7 @@ func (p *cardPainter) jiraRows(j *JiraPreview) []string {
 			cells = append(cells, cell{note})
 		}
 	}
-	out := p.labelRows("JIRA", x, cells)
+	out := p.labelRows(label, x, cells)
 	if j.Excerpt == "" {
 		return out
 	}

@@ -115,6 +115,11 @@ func inputsOf(cfg *config.Config, of func(config.Role) bool, judges bool) string
 		if cfg.Jira.On() {
 			write("jira", cfg.Jira.URL, cfg.Jira.User)
 		}
+		// The judge reads a Linear issue too with [linear] on (the account is
+		// the key's, a secret, so on is all that counts); off writes nothing.
+		if cfg.Linear.On() {
+			write("linear", "on")
+		}
 	}
 	return hex.EncodeToString(h.Sum(nil))[:12]
 }
