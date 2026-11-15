@@ -30598,6 +30598,39 @@ skill versions); people add theirs to the sections before it, at the end of the 
     magnum's first commit (17f40550, 2026-10-04), a week before the fix loop (2026-10-11): "fix" in their names
     means a bug fix, and they pin magnum's poll and dispatch, which stay in magnum. They stay in the engine for good,
     and T8 must not delete them.
+- **The merge of T4d.1 with T4c.1: one fetch of a PR's base, and the seams** (2026-11-16, the merge of T4d.1's
+  fix-round tip into master with T4c.1, with the reviewer's binding lines on V3's one off-loop fetcher and X1).
+  - **One fetch of a base, one check of a merge** (V3, the index's baseConflict line). Both branches ported the
+    engine's fetchBase and baseConflict: T4c.1 for its merge of the parent (baseConflict, requestLook, the handed
+    merge's fetch), T4d.1 for the look's base check (lookFetchBase and its merge-tree). They are one now
+    (fix_base.go): fetchBase, the engine's (the fetch of a base into the main clone a PR's fix works from, within a
+    bound its error names, "the fetch of master took over 30 seconds"), fetchBaseTip (then the tip of
+    origin/<base>) and mergeConflictsAt (a head's merge with that tip, `git merge-tree`).
+    - Off the loop they run in the merge's look at the base (baseConflict, a goParent step, gitx's own bound), the
+      push of a handed merge (pushHanded, the fetch alone within fixRequestFetch, its error wrapped as the
+      engine's) and the look's fetch (lookFetchBase on goBackground, within lookFetchFor; the heads it fetches get
+      lookFetchFor of their own after it), whose recorded tip a later tick checks with mergeConflictsAt. The look's
+      recorded tip and its rule "a fetch that started once the check was due" stay as T4d.1 has them.
+    - T4c.1's two request-handler fetches (requestLook: the plan of a merge of the parent, and the ask of a fix
+      whose review found nothing on a PR that conflicts) stay on the loop, bounded by fixRequestFetch (30 s), the
+      one stall a request may make; they run the same functions.
+    - No lock of its own: the factory daemon builds one gitx client (cli/factory_daemon.go) and wires it into
+      Deps.Git, Deps.MergeGit and the copies, and gitx's fetch holds one lock per clone in that client
+      (lockFetch), so the look's fetch and a merge step's fetch into the same main clone (FixClone's clone is the
+      claim's MainClone) run one at a time; a "cannot lock ref" from another process (magnum's daemon, the CLI)
+      is retried once.
+    - Not taken, the optional half: a merge step's fetch that lands recording its tip for the look. The look starts
+      its own fetch at the tick its check falls due, and a fetch that started before that tick never counts for it
+      (the since rule), so a recorded tip would save a fetch only by making the step's fetch enter the look's
+      one-per-clone gate, where the step would wait on the look's fetch or the look on the step's; gitx already
+      serializes them, and the look's fetch of a base just fetched is a quick one.
+    - Rows: TestTheLooksBaseFetchRunsOffTheLoop and TestAMergeOfTheParentRunsOffTheLoop pass on the shared fetch,
+      and its mutants fail rows of both sides. A fetchBase that fetches nothing fails both of them,
+      TestOneBaseFetchServesEveryPROfAClone, TestAFailedBaseFetchRunsTheFixWithoutTheMergeStep and
+      TestAHandStartedFixOnAConflictingPRWhoseReviewFoundNothingStartsAndNamesTheBase; one that drops its bound
+      hangs TestARequestFetchesTheBaseWithinItsBound; a mergeConflictsAt that finds no conflict fails
+      TestTheLookChecksTheMergeWithThePRsOwnBase, TestALaterCycleMergesTheParentOnlyOnAConflict and
+      TestAMergePlanAnswersTheHeadTheParentAndTheTipItAsksAbout.
 
 ## Learned rules
 

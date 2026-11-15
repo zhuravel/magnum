@@ -612,25 +612,19 @@ func (e *Engine) jobBase(ctx context.Context, in parentIn) string {
 // head conflicts (fixwork.Conflict with the paths; zero for a clean
 // merge): base is fetched into fc's main clone first (git's own bound), and
 // its tip (origin/<base>) merged with the head by `git merge-tree` in the
-// checkout, which writes no ref, index or work tree. The error says why it
-// could not tell: a base whose name a shell would read (the prompt names
-// it), a failed fetch, or a revision git does not know.
+// checkout, which writes no ref, index or work tree (fix_base.go: the fix
+// lane's one fetch of a base and check of a merge, the look's too). The
+// error says why it could not tell: a base whose name a shell would read
+// (the prompt names it), a failed fetch, or a revision git does not know.
 func baseConflict(ctx context.Context, git MergeGit, fc FixCheckout, base string) (fixwork.Conflict, error) {
 	if !gitx.ShellSafeRef(base) {
 		return fixwork.Conflict{}, errors.New("the base branch's name has characters magnum does not pass to a shell")
 	}
-	if err := git.FetchBranch(ctx, cmp.Or(fc.MainClone, fc.Path), base); err != nil {
-		return fixwork.Conflict{}, err
-	}
-	tip, err := git.RevParse(ctx, fc.Path, "refs/remotes/origin/"+base)
+	tip, err := fetchBaseTip(ctx, git, cmp.Or(fc.MainClone, fc.Path), fc.Path, base, 0)
 	if err != nil {
 		return fixwork.Conflict{}, err
 	}
-	paths, err := git.MergeConflicts(ctx, fc.Path, fc.Head, tip)
-	if err != nil || len(paths) == 0 {
-		return fixwork.Conflict{}, err
-	}
-	return fixwork.Conflict{Base: base, SHA: tip, Paths: paths}, nil
+	return mergeConflictsAt(ctx, git, fc.Path, fc.Head, base, tip)
 }
 
 // fixerSignature is the identity the fixer role whose identity is name acts

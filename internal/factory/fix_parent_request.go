@@ -177,9 +177,10 @@ func (e *Engine) mergeTargetOf(ctx context.Context, ref PRRef) (mergeTarget, err
 // requestLook is a request's look at whether head merges base cleanly, in
 // the main clone clone, base fetched first within fixRequestFetch (U2 of
 // T4c.1's brief check: the one stall of the lane's goroutine a request may
-// make, the base branch alone): the conflict (zero for a clean merge), the
-// tip of the base, and whether head lacks it; the error says the merge
-// could not be checked, and why.
+// make, the base branch alone; fix_base.go's fetch and check, the ones the
+// steps off the loop run): the conflict (zero for a clean merge), the tip
+// of the base, and whether head lacks it; the error says the merge could
+// not be checked, and why.
 func (e *Engine) requestLook(ctx context.Context, clone, base, head string) (c fixwork.Conflict, tip string, behind bool, err error) {
 	git := e.mergeGit()
 	if git == nil || clone == "" {
@@ -188,24 +189,11 @@ func (e *Engine) requestLook(ctx context.Context, clone, base, head string) (c f
 	if !gitx.ShellSafeRef(base) {
 		return c, "", false, errors.New("the base branch's name has characters magnum does not pass to a shell")
 	}
-	fctx, cancel := context.WithTimeout(ctx, e.requestFetchBound())
-	err = git.FetchBranch(fctx, clone, base)
-	cancel()
-	if err != nil {
-		if ctx.Err() == nil && errors.Is(fctx.Err(), context.DeadlineExceeded) {
-			err = fmt.Errorf("the fetch of %s took over %s: %w", base, textx.DurationWords(e.requestFetchBound()), err)
-		}
+	if tip, err = fetchBaseTip(ctx, git, clone, clone, base, e.requestFetchBound()); err != nil {
 		return c, "", false, err
 	}
-	if tip, err = git.RevParse(ctx, clone, "refs/remotes/origin/"+base); err != nil {
-		return c, "", false, err
-	}
-	paths, err := git.MergeConflicts(ctx, clone, head, tip)
-	if err != nil {
-		return c, tip, false, err
-	}
-	if len(paths) > 0 {
-		return fixwork.Conflict{Base: base, SHA: tip, Paths: paths}, tip, true, nil
+	if c, err = mergeConflictsAt(ctx, git, clone, head, base, tip); err != nil || c.SHA != "" {
+		return c, tip, c.SHA != "", err
 	}
 	has, err := git.IsAncestor(ctx, clone, tip, head)
 	return c, tip, !has, err

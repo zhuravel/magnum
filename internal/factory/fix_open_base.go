@@ -27,7 +27,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"strconv"
 	"sync"
 	"time"
@@ -106,10 +105,10 @@ func (e *Engine) openConflictCheck(ctx context.Context, s *lookStep) {
 		e.dropLookWait(w.ID)
 		if f.err != nil {
 			next.Unchecked = true
-		} else if paths, err := e.d.Git.MergeConflicts(ctx, clone, pr.HeadSHA, f.tip); err != nil {
+		} else if c, err := mergeConflictsAt(ctx, e.d.Git, clone, pr.HeadSHA, base, f.tip); err != nil { // fix_base.go
 			next.Unchecked = true
 		} else {
-			next.Tip, next.Paths = f.tip, paths
+			next.Tip, next.Paths = f.tip, c.Paths
 		}
 		l.Conflict = next
 		return
@@ -211,24 +210,20 @@ func (e *Engine) startLookFetch(clone, base string) {
 	})
 }
 
-// lookFetchBase fetches base into clone within lookFetchFor, reads its tip,
-// and fetches the heads (by PR number) the clone lacks (lookRef). A head
-// that cannot be fetched is no error here: its check fails at the merge,
-// and is tried again.
+// lookFetchBase fetches base into clone within lookFetchFor and reads its
+// tip (fetchBaseTip, fix_base.go: the fix lane's one fetch of a base, the
+// merge of the parent's too), then fetches, within lookFetchFor again, the
+// heads (by PR number) the clone lacks (lookRef). A head that cannot be
+// fetched is no error here: its check fails at the merge, and is tried
+// again.
 func (e *Engine) lookFetchBase(ctx context.Context, clone, base string, heads map[int]string) (string, error) {
-	fctx, cancel := context.WithTimeout(ctx, lookFetchFor)
-	defer cancel()
 	git := e.d.Git
-	if err := git.FetchBranch(fctx, clone, base); err != nil {
-		if ctx.Err() == nil && errors.Is(fctx.Err(), context.DeadlineExceeded) {
-			return "", fmt.Errorf("the fetch of %s took over %s: %w", base, lookFetchFor, err)
-		}
-		return "", err
-	}
-	tip, err := git.RevParse(fctx, clone, "refs/remotes/origin/"+base)
+	tip, err := fetchBaseTip(ctx, git, clone, clone, base, lookFetchFor)
 	if err != nil {
 		return "", err
 	}
+	fctx, cancel := context.WithTimeout(ctx, lookFetchFor)
+	defer cancel()
 	for number, head := range heads {
 		if _, err := git.RevParse(fctx, clone, head); errors.Is(err, gitx.ErrNoSuchRef) {
 			if _, err := git.FetchPRInto(fctx, clone, number, lookRef(number)); err != nil {
