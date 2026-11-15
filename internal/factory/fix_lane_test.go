@@ -384,8 +384,9 @@ type fakeMagnumFixes struct {
 	lows map[string]engine.GitHubLow
 	// answers are magnum's answers to the other requests the lane wrote,
 	// by id (fakeMagnumRequests.attention writes them); a request with
-	// none is pending.
-	answers map[int64]MagnumAnswer
+	// none is pending; answerReads counts MagnumAnswer's reads.
+	answers     map[int64]MagnumAnswer
+	answerReads int
 }
 
 // fakeReReview is a re-review the factory asked of magnum: its request,
@@ -457,6 +458,7 @@ func newFakeMagnumFixes(reg *registry.Registry) *fakeMagnumFixes {
 func (f *fakeMagnumFixes) MagnumAnswer(_ context.Context, id int64) (MagnumAnswer, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.answerReads++
 	if a, ok := f.answers[id]; ok {
 		return a, nil
 	}
