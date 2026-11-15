@@ -667,10 +667,12 @@ func (f Factory) Fixes() bool { return f.Fix == FactoryFixOn }
 // request ("The factory's CI fix by request"), starts the CI workflow after
 // its own push ("The factory starts the CI workflow after its push"), and
 // runs a fix cycle's local rounds before its push ("A fix cycle's local
-// rounds"); but the re-run of a run that started no job, the merge of the
-// parent, the open verdict's fixes and the CLI's fix commands for a PR the
-// factory fixes (the decide's and the CI fix's among them) land with the
-// next builds of the fix lane (T4b to T4d, T7), and T7's last commit drops
+// rounds") and writes the open verdict of each PR it fixes ("The factory's
+// open verdict"); but the re-run of a run that started no job, the merge of
+// the parent, the open verdict's starts, raises and CI reads and the CLI's
+// fix commands for a PR the factory fixes (the decide's and the CI fix's
+// among them) land with the next builds of the fix lane (T4c, T4d.2 to
+// T4d.6, T7), and T7's last commit drops
 // this: `magnum
 // config` fails on it, so no daemon is installed or restarted on it, and a
 // daemon that starts on it anyway treats the key as off and says so.
@@ -680,9 +682,10 @@ func (f Factory) FixOnRefused() string {
 	}
 	return `[factory] fix = "on" is refused by this build: it settles the fixer's turn, cycles its loop on one fixer, reads the PR's ` +
 		`threads, posts your decisions, starts the fixes held in line, fixes your PR's failed CI by request, starts the CI workflow ` +
-		`after its push, counts its fix records with magnum's and runs a cycle's local rounds before its push, but the re-run of a ` +
-		`run that started no job, the merge of the parent, the open verdict's fixes and the CLI's fix commands for a PR the factory ` +
-		`fixes land with the next builds of the fix lane; set it to "off" until then (the daemons treat it as off)`
+		`after its push, counts its fix records with magnum's, runs a cycle's local rounds before its push and writes the open ` +
+		`verdict of each PR it fixes, but the re-run of a run that started no job, the merge of the parent, the open verdict's ` +
+		`starts, raises and CI reads and the CLI's fix commands for a PR the factory fixes land with the next builds of the fix lane; ` +
+		`set it to "off" until then (the daemons treat it as off)`
 }
 
 // FactoryFixerFor is the factory's fixer (FactoryFixerRole) for the PRs of

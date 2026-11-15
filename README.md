@@ -4613,9 +4613,10 @@ stages = [
   fixer's turn, cycles the loop on one fixer, reads the PR's threads and posts your decisions on the fixer's calls as
   you (the request `magnum fix --decide` will send), starts the fixes held in line, fixes your PR's failed required
   CI by request (the request `magnum fix --ci` will send), starts the CI workflow after its own push, runs a
-  cycle's local review rounds before its push and counts its fix records with Magnum's, split at the handover, but the re-run of a run that started no job, the merge of the
-  parent, the open verdict's fixes and the CLI's fix commands for a PR the factory fixes come with the next builds
-  of the fix lane, so `magnum
+  cycle's local review rounds before its push, counts its fix records with Magnum's, split at the handover, and
+  writes the open verdict of each PR it fixes (below), but the re-run of a run that started no job, the merge of the
+  parent, the open verdict's starts, raises and CI reads and the CLI's fix commands for a PR the factory fixes come
+  with the next builds of the fix lane, so `magnum
   config` (which `magnum install`, `daemon-restart` and `factory install` run with the build that will run) fails on
   it, and a daemon that starts on it anyway takes it as `"off"` and says so in its log. What the lane does once the key is on: it imports, once per handover, the records
   Magnum kept of its fix loop on each PR handed over (your opt-out, the open ledger, the CI records, the calls; a
@@ -4743,6 +4744,28 @@ stages = [
   role that may take an `identity`: unset, it acts as the `fix_identity` of the PR's `[[watch]]` (else its poll
   identity), as `claude-fix` does, and its pane carries that identity's GitHub token alone (a dedicated fixer App,
   or a gh identity; never the App a watch reviews, polls or approves as).
+  The factory looks at each PR it fixes as Magnum's `autofix = "open"` looks at yours, with `fix` off too: a PR
+  whose owner row in Magnum's registry, read each tick, names the factory, whose records it imported for that
+  handover, that GitHub has open and whose watch's autofix is `"open"`. It decides the same verdict (fixing, waits,
+  needs you, idle, unknown or off, in the same words) from Magnum's registry, read only (the PR's row, Magnum's
+  review that stands at the head, the attention, the stalemate, the replies, the head's CI, the files at the head,
+  the approval, the watch's poll, and Magnum's `magnum pause` spans for the late review's clock), from the PR's
+  fix work (your opt-out, its loop at work, a queued fix in the words of what it waits for, its CI records, its
+  optional calls), from the factory's own pause (`magnum pause` sets both daemons'; it holds the start) and
+  `[daemon] quiet_hours`, and from GitHub, read as the watch's poll identity only while the read can move the
+  verdict: when the PR changed, every 30 minutes, 5 minutes after a failed read, never below the floor and at most
+  4 PRs a tick. It checks the head against the PR's own base every 30 minutes and whenever either moved, the base
+  fetched off the factory's loop into the clone the PR's fix works from (one fetch per clone at a time; a head the
+  clone lacks is fetched with it into `refs/magnum/look/<N>`), and the merge checked at a later tick against the tip
+  that fetch recorded: until such a fetch lands a new head's merge is unchecked (unknown, never idle), and a check
+  that fails is tried again 5 minutes later. It learns of its own loops from its own records: each cycle whose
+  prompt went out (`cycles.json` in the PR's folder), the items its fixer's file left unanswered and the review it
+  fixed, and the heads the factory pushed, which are never your push (no `hands_off_after_push` wait follows
+  them). The verdict goes in `open.json` in the PR's folder, rewritten only when it says something else, and the
+  ledger in the PR's fix work; the factory's screen shows that verdict for a PR the factory fixes, stale by the
+  factory's last look (`look.json`), and Magnum's for every other PR. This build starts, raises and reruns nothing
+  from the verdict: its starts, its raises and lifts of your attention, and its CI reads, re-runs and workflow
+  starts come with the next builds.
 - **Sensitive files.** `sensitive` lists the path globs (`**` matches whole directories, `*` never crosses
   `/`, as `skip_paths` reads them) of the files whose change the ready card's FLAGS line names for a second
   look; the built-in list is `Gemfile.lock`, the workflows (`.github/workflows/**`) and the config files

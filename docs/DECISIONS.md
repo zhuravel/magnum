@@ -30258,6 +30258,148 @@ skill versions); people add theirs to the sections before it, at the end of the 
     "EX-12 is not in Jira"), `TestAKindFromALabelIsOnlyForATicketWithNoType` (M4; the label in the config's spelling), and
     in tui
     `TestTheNewTaskRowReadsLinearForALinearKey` (failing on the base painter).
+- **The factory's open verdict** (2026-11-15, T4d.1 of the move above: the verdict alone; the T4d index's six
+  branches, with the reviewer's amendments V1 to V3 and W1). The factory looks at each PR it fixes as the engine's
+  `autofix = "open"` looks (internal/factory/fix_open*.go, the port of the engine's fix_open.go; the rules stay
+  fixwork's DecideOpen) and writes its verdict and its ledger. It starts nothing, raises nothing and calls no
+  Actions API: the later branches fill the hooks it leaves.
+  - The tick. The fix lane looks each tick: with `[factory] fix` on after the import and before the starts, with it
+    off beside the CI workflow after a push (the look writes with the key off too; nothing starts with the key off
+    in any T4d branch). The live daemon imports nothing with the key off, so it covers no PR until T7. A PR is
+    covered when its owner row in magnum's registry, read now, names the factory with the flip the PR's work
+    imported (imported_at set), GitHub has it open, and its watch's autofix is "open"; a read of the owner row that
+    fails, or one that does not parse, gives the PR no look in that tick. A PR whose watch is not "open" gets no
+    verdict, and its open.json is removed. At most 4 PRs read GitHub in a tick, the oldest read first.
+  - The facts. One new read of magnum's registry per PR, read only (MagnumFixes.FixLook: the owner row, the PR's
+    row, the CI as the CI fix reads it, the files at the head, magnum's last posted review and the one that stands
+    at the head, the port of openSummary with reviewStood, the attention's kind, the stalemate, the former
+    identities), and one per tick (LookPass: the watches' poll records, for pollBehind, and magnum's `magnum
+    pause` spans that ended, from daemon.paused and daemon.resumed, for rule 5's late clock). V2: the look reads no
+    fix or loop event of magnum's, ever: the imported ledger stands for magnum's loops before the flip. Rule 9's
+    pause is the factory's own pause (pause.json, which `magnum pause` sets on both daemons; the words are its
+    Words, "paused by you: … waits for `magnum resume`"); quiet hours are `[daemon] quiet_hours`. From the PR's
+    work: your opt-out (fix_off); a loop at work (fixing, local_review, pushing, reviewing, or a held turn that
+    waits for its settle) is the Fix fact, built from pr_work and loop.json (a CI fix's first cycle in CI mode, a
+    push the settle confirms named); loop.json that does not read is FixBad, at any phase, as the next start would
+    refuse it; a queued fix is Held (fixwork.HeldQueued, new: its verdict "a fix is queued: it starts <when> (<why>)"
+    in queuedWaitOf's words; the engine's held fixes never carry it); a loop held for you is no loop (its attention
+    speaks, rule 2). The commits after an approval are counted in the checkout the PR's work holds
+    (Copies.FixReserved, at its fixer's last turn's path), else -1. Low is threadsLow, the poll identity's budget,
+    and CILow the budget of the identity `ci_dispatch_as` names (identityLow, the CI workflow's start's: magnum's
+    record of that identity's run of low budget), as the engine's look reads them.
+  - The read. The fix lane's own readExternal, as the watch's poll identity under the read's bound, now keeps the
+    look's part of the same lists (externalRead.look, fixwork.LookReadOf). openItemsOf, othersItemsOf,
+    quietRules, quietOf, resolvedByFixerOf and the look's part of externalReadOf moved into fixwork
+    (open_items.go: OpenItemsOf, OthersItemsOf, QuietRules, QuietMarked, QuietOf, ResolvedThread,
+    ResolvedByFixerOf, LookRead, LookReadOf, ItemsInput) in the commit of their first factory reader; the engine
+    keeps aliases and wrappers over its externalRead, and its tests pass unchanged. The read runs only while it can
+    move the verdict (readWanted), when due (openPrint changed, 30 minutes, 5 minutes after a failed read), above
+    the floor and within the cap; a whole read prunes the ledger's handed and raised keys. Your optional calls are
+    the port of openOptional over the PR work's records (loop.json's, else those the import took), but the look
+    writes no record: the loop's record is the fix lane's, so the engine's drop of a resolved call from its row has
+    no port. Your decisions on the fixer's calls (CallsDecided, CallsBeside with besideCarry, ported) are facts
+    only; the start beside them is T4d.2's.
+  - The base check (V3). Due every 30 minutes, whenever the head or the base moved, and 5 minutes after a check
+    that failed. The base is fetched off the factory's loop (goBackground), one fetch per clone at a time, into the
+    clone the PR's fix works from (Copies.FixClone, new: fixPlaceOf's clone), its tip recorded in memory; the merge
+    is checked at a later tick against that tip through gitx (MergeConflicts, merge-tree: no ref, index or work
+    tree written), on a fetch that started once the check was due. Until such a fetch lands, the merge of a head or
+    a base the look has not checked is unchecked (no conflict item, never idle); an earlier check of the same head
+    and base stands while its next fetch runs, so a PR is not unknown every 30 minutes. A check or a fetch that
+    fails leaves it unchecked, tried again 5 minutes later. No git, no clone yet and a base name a shell would read
+    check nothing and are not unknown for it. Where the head is found: in the clone, where magnum's review fetched
+    it (a clone magnum's slots share) or the factory's claim fetched it into its fix ref; a head the clone lacks is
+    fetched by the same job off the loop, after the base, into refs/magnum/look/<number>, which each such fetch
+    moves (one ref per PR, never pruned yet: a concern for T8). The engine's baseConflict is not ported: the look's
+    check is the fetch's recorded tip and MergeConflicts. The second of T4c.1 and T4d.1 to land keeps one
+    off-loop fetcher for both (the index's baseConflict line); T4d.4's ReadCIBase takes the recorded tip
+    (the ledger's Conflict.Tip) as it stands.
+  - The loops the look sees. From the factory's own records alone: each cycle whose prompt went out is noted in
+    cycles.json in the PR work's folder (noteCycle, from turnStarted: its run, its report, beside which the fixer's
+    external file lists what it got, and magnum's review run it fixed; none for a CI fix's first cycle; the newest
+    50 kept; a record that does not read is kept as it is, never written over). Once no loop is at work, the look
+    hands the keys of the items those files left unanswered, the reviews (counted as worked) and magnum's threads
+    and the conflict of its last read, as openLoopsEnded did from fix.start events. Its cursor is a new ledger
+    field, Cycles, the factory's own: the imported Cursor is an id in magnum's events and is never compared with it.
+    The ledger's Since stays as imported; with none, the first look sets it (now, or the start of the loop at work,
+    which counts whole), and a cycle before it hands nothing. W1: the fixer heads come from pr_work.Pushed alone,
+    the last 10, never from the factory's events (which carry no data: its events table has no data column); T4c.1
+    makes every factory push, the merges of the parent included, append its head there once GitHub confirms it.
+  - The verdict and the ledger. The step runs in lookOpen's order (the facts and the read, the 24-hour prune of
+    Starts, lookLift, openPrune, SeedWaited and the spell, DecideOpen, the CI and runs hooks each followed by the
+    decision again, the acts' hooks, NoteWaited and LoopWaits, lookStart) and writes once, at its end: the verdict
+    to open.json in the PR work's folder (Layout.FactoryPRWork), rewritten only when it says something else or
+    magnum's row changed after it, keeping Since while it GoesOn; the ledger to pr_work.ledger_json when it changed.
+    A pass writes look.json (Layout.FactoryLook, new), the time of the factory's last look.
+  - worked_at (V1 refining the drafter's point 2). A ledger change marks the PR worked (PRWorkUpdate.Worked) only
+    when it is a memory of the factory's work: a key added to Handed, Reviews, FixerHeads, Raised or Starts, or a
+    waited reviewer SeedWaited wrote from a hand-off. The read's cache never does: the read, the base check, the
+    spell, the approval's count, the failed reads, the waits and refusals, the prunes, and the waited reviewers
+    NoteWaited writes (a person's item the look first saw wait, which is the read's). Else the first look at a
+    flipped PR with a colleague's item waiting would mark it worked, and it could never go back (plan section 8,
+    step 10).
+  - The hooks, each one call at the engine's place, doing nothing yet: lookLift (fix_open_needs.go, T4d.3: before
+    the decision; until it lands the look lifts nothing), lookCIBase (fix_open_ci.go, T4d.4: when the verdict asks
+    ReadCIBase; until then the base's CI is never read by the look, and red required CI stands on the PR's CI
+    record), lookRuns (fix_open_runs.go, T4d.5: ReadRuns or Rerun; no run is read or re-run), lookCIRead
+    (fix_open_ci.go, T4d.4: the CI item or RecheckCIRead; no failed job is read), lookRaise (fix_open_needs.go,
+    T4d.3: Leftovers and Late; a verdict that needs you says so in open.json alone, no attention is raised and no
+    late alert is sent), lookDispatch (fix_open_runs.go, T4d.5: Dispatch; no workflow starts, and a required check
+    that did not run needs you with how to start it), lookStart (fix_open_start.go, T4d.2, its CI mode T4d.4's:
+    last; a verdict of fixing that "starts a fix loop" queues nothing). Each that acts reports it, and the step
+    decides again.
+  - The seam for `magnum factory fix --compare` (T4d.6): the look reads a PR's work through lookInput alone
+    (lookInputOf: the row with its opt-out, ledger, CI records and pushed heads, loop.json, turn.json and the
+    optional calls) and magnum's facts through FixLook and LookPass, so T4d.6 builds a lookInput from magnum's rows
+    as the import reads them (FixImport, fixwork's types; phase idle) and runs lookFacts and DecideOpen on it with
+    the tick's read count at openReadsPerTick (no GitHub read) and no write (no lookWrite).
+  - The screens. PRState.Open and HasOpen of a PR whose owner row names the factory come from open.json in magnum.go's
+    pass (fillOpen), stale by the factory's own last look (look.json) under `[factory] poll`; a PR the factory fixes
+    with no verdict of its own yet has none, never magnum's; every other PR keeps magnum's verdict, stale by magnum's
+    last tick. magnum's board and `magnum prs` read by owner in T7, not here.
+  - FixOnRefused, the defaults comment and the README now name the open verdict among what the build does, and its
+    starts, raises and CI reads among what it still lacks; the refusal of "on" stays until T7's last commit.
+  - Ports, each under its engine name. fix_open_test.go's 26 in internal/factory (fix_open_test.go,
+    fix_open_loops_test.go, fix_open_base_test.go): TestAutofixOpenReadsGitHubOnlyWhenThePRChanged,
+    TestAutofixOpenHoldsBelowTheGitHubFloor, TestAutofixOpenStartsNothingOnAReadGitHubCutShort,
+    TestAReviewsUnansweredThreadIsNoNeedWhileItsLoopRuns, TestYourDecisionCountsOnlyFromAReadThatDidNotFail,
+    TestAutofixOpenLeavesDraftsForksFixOffAndOthersPRsAlone (another author's PR is a PR the factory does not fix),
+    TestAManualFixHandsEveryItemToTheFixer (through a real fixer turn, its cycle noted and its file read),
+    TestTheFixersPushIsNotYourPush, TestTheOpenRowIsRewrittenOnlyWhenSomethingChanged,
+    TestTheVerdictSaysSinceWhenItHasSaidTheSame, TestItemsTheFixerNeverGotAreNotHanded,
+    TestTheHandedKeysComeFromTheFixersFile, TestAutofixOpenStartsNothingWhileThePRNeedsYou,
+    TestTheLookCountsARunningLoopFromItsStartAndABadFixRowNeedsYou, TestOneBaseFetchServesEveryPROfAClone,
+    TestAtMostFourPRsReadGitHubInATick, TestAnOpenRowOfAWatchThatLeftOpenIsDeleted,
+    TestAutofixOpenStartsNothingWhileThePollIsBehind, TestTheLookKeepsTheNewestFixerHeadsAndReviews (cycles.json and
+    pr_work.Pushed in place of the events), TestALoopThatEndedBeforeTheLooksFirstLookHandsNothing,
+    TestOneFailedPollIsNotAPollBehind, TestAPushTheLookNeverSawIsStillTheFixers, TestAutofixOpenLeavesAMutedPRAlone,
+    TestAColleaguesThreadOnAnOldHeadWaitsForQuiet, TestAFailedBaseCheckIsNeverIdleAndIsTriedAgainSoon,
+    TestAnApprovalOnACleanReviewStartsNoLoop. A test whose name says the look starts nothing asserts the verdict and
+    that nothing is queued, claimed or started; where the engine's test showed its meaning by the start, its
+    verdict half is here (the verdict says "starts a fix loop on …"), and its start is T4d.2's. The ledger half of
+    ci_fix_look_test.go's TestADaemonsMergeOfTheParentIsNoPushOfYours is TestTheFixersPushIsNotYourPush's row "the
+    daemon's merge of the parent" (a seeded pr_work.Pushed head is no push of yours), named so as not to clash with
+    T4c's port of that test in the factory's meaning; a row with T4c's real merge follows whichever lands second.
+  - Moved, pure, into internal/fixwork under their names: fix_open_items_test.go's 15 (open_items_test.go: they
+    call only the code that moved) and fix_open_verdict_test.go's 7 (open_test.go, beside idleFacts and
+    wantVerdict; ghRequired and othersPassedPR moved with them); the engine's test files keep the fixtures its
+    other tests use. fix_open_staging_test.go's TestTheLookLeavesAMigrationsStagingDeployToTheScreens is ported
+    (its verdict half: StagingFirst reads magnum's registry), and its two pure tests of StagingFirst and
+    StagingNeverDeploys stay the engine's for good: magnum's staging reader stays in magnum (plan section 2).
+    fix_optional_test.go's TestAnOptionalCallWaitsUntilYouTakeIt is ported over lookOptional, without the record's
+    prune. fix_comment_test.go's TestAResolvedThreadTheAppAnsweredIsNoItem is ported through the fix lane's read as
+    the poll identity (the engine's stays: it reads the engine's wrappers), and each chat test T4a.3a2 ported gets a
+    row that the look's items agree with the fixer's file. New: TestTheLookCoversOnlyThePRsTheFactoryFixes,
+    TestTheLookWritesItsVerdictWithTheKeyOff, TestAReadOfTheLookMarksNoPRWorked,
+    TestTheFactoryScreenShowsTheFactorysVerdictOfAPRItFixes, and the guards' rows (TestTheLooksBaseFetchRunsOffTheLoop,
+    TestAFailedReadOfTheLookIsTriedAgainAfterFiveMinutes, TestTheLookReadsNoGitHubWhileTheReadCannotMoveTheVerdict,
+    TestACyclesKeysAreHandedOnce, TestAnUnreadableRecordOfCyclesIsKeptAsItIs, TestTheLookChecksTheMergeWithThePRsOwnBase,
+    TestTheLookFetchesAHeadTheCloneLacksForItsMergeCheck, TestAQueuedFixWaitsInTheWordsOfWhatHoldsIt,
+    TestTheLookWaitsForTheBudgetOfTheIdentityThatStartsTheCIWorkflow, TestTheLooksVerdictCarriesNoPRText).
+  - Not ports: fix_poll_test.go (11 tests) and fix_dispatch_test.go (9) are no fix-loop tests. They came with
+    magnum's first commit (17f40550, 2026-10-04), a week before the fix loop (2026-10-11): "fix" in their names
+    means a bug fix, and they pin magnum's poll and dispatch, which stay in magnum. They stay in the engine for good,
+    and T8 must not delete them.
 
 ## Learned rules
 
