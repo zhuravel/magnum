@@ -136,7 +136,6 @@ const (
 )
 
 var (
-	pushedBack  = fixwork.PushedBack
 	pushbacksOf = fixwork.PushbacksOf
 	sortOpen    = fixwork.SortOpen
 	threadKey   = fixwork.ThreadKey
@@ -304,7 +303,6 @@ var (
 	needsYouText     = fixwork.NeedsYouText
 	needsYourCall    = fixwork.NeedsYourCall
 	entryAnswered    = fixwork.EntryAnswered
-	answerOf         = fixwork.AnswerOf
 	threadsFileNow   = fixwork.ThreadsFileNow
 	carryOn          = fixwork.CarryOn
 	loopNeedsText    = fixwork.LoopNeedsText

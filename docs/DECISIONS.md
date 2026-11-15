@@ -28935,7 +28935,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `TrustedReplier` (from replies.go), `ReplyTarget`, `OwnWord`, `RemarkKey`, `RemarkState`, `ExcerptOf`,
     `RFC3339`, `UnreadCause`, `FixedInExternal`, `WriteExternalFile`, `ReadExternalFile`, `ExternalBodyMax` and
     `MagnumMarker`. The engine calls them under its names (engine/fixwork.go), its call sites of the methods
-    renamed, with no change of behavior; the engine's tests of them run on the moved code. The look's part of the
+    renamed, with no change of behavior; the engine's tests of them run on the moved code. `ExternalOf` moves
+    split (`externalPeople`: its threads, magnum's own thread, the author's last word, the conversation): whole, its
+    gocyclo of 52 passed the complexity ratchet only by the engine's `externalOf` in `.golangci.yml`, whose names
+    only shrink, so that name went with the move rather than moving to fixwork's path. Two engine aliases the
+    moves left with no caller go (`pushedBack`, `answerOf`: make lint's unused). The look's part of the
     read (`externalReadOf`: magnum's own threads, the quiet markers, the threads a fixer resolved) and
     `othersWaiting` stay in the engine for T4d, with the look. The factory's writer: before each cycle's prompt
     (a loop's first cycle's `StartFixer`, a next one's `PromptFixer`) the lane reads the PR's threads, reviews and
