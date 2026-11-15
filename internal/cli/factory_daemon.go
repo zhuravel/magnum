@@ -562,24 +562,42 @@ func (s *stagingIdentities) of(repo string) (identity.Source, *github.Client, ma
 		s.warnLocked(repo, "the staging status of a repository has no identity", err)
 		return nil, nil, nil, false
 	}
-	if _, ok := s.src[id.Name]; !ok {
-		src, c := app.NewIdentity(s.cfg, s.l, s.run, id)
-		if id.Kind != "app" {
-			env, err := factory.OperatorReadEnv(context.Background(), id, s.run)
-			if err != nil {
-				s.warnLocked(repo, "the staging status of a repository has no git env", err)
-				return nil, nil, nil, false
-			}
-			c.Env, s.env[id.Name] = env, env
-		}
-		s.src[id.Name], s.gh[id.Name] = src, c
+	src, c, env, err := s.madeLocked(id)
+	if err != nil {
+		s.warnLocked(repo, "the staging status of a repository has no git env", err)
+		return nil, nil, nil, false
 	}
-	return s.src[id.Name], s.gh[id.Name], s.env[id.Name], true
+	return src, c, env, true
+}
+
+// madeLocked is identity id's source and GitHub client, and its env when
+// it is a gh identity's (nil for an App's, which its source makes), made
+// at their first use and kept, for of and named alike (the review of
+// T4a.3a, its P3-12: one maker of both): an App reads as itself, a gh
+// identity as you (factory.OperatorReadEnv: your gh config dir, no
+// inherited GitHub token), which its client's Env carries. An env that
+// cannot be made makes nothing, and the next use tries again; s.mu is
+// held.
+func (s *stagingIdentities) madeLocked(id config.Identity) (identity.Source, *github.Client, map[string]string, error) {
+	if c, ok := s.gh[id.Name]; ok {
+		return s.src[id.Name], c, s.env[id.Name], nil
+	}
+	src, c := app.NewIdentity(s.cfg, s.l, s.run, id)
+	if id.Kind != "app" {
+		env, err := factory.OperatorReadEnv(context.Background(), id, s.run)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		c.Env, s.env[id.Name] = env, env
+	}
+	s.src[id.Name], s.gh[id.Name] = src, c
+	return src, c, s.env[id.Name], nil
 }
 
 // named is the GitHub client of the identity called name, made as of
-// makes it (the fix lane's reads of a PR's threads, factory.ThreadClients:
-// a client of its own, whose Meter it sets).
+// makes it (madeLocked): the fix lane's reads of a PR's threads and its
+// posts of your replies (factory.ThreadClients: a client of its own, whose
+// Meter it sets).
 func (s *stagingIdentities) named(name string) (*github.Client, error) {
 	id := s.cfg.IdentityByName(name)
 	if id == nil {
@@ -587,18 +605,10 @@ func (s *stagingIdentities) named(name string) (*github.Client, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if c, ok := s.gh[id.Name]; ok {
-		return c, nil
+	_, c, _, err := s.madeLocked(*id)
+	if err != nil {
+		return nil, errors.New(execx.Redact(err.Error()))
 	}
-	src, c := app.NewIdentity(s.cfg, s.l, s.run, *id)
-	if id.Kind != "app" {
-		env, err := factory.OperatorReadEnv(context.Background(), *id, s.run)
-		if err != nil {
-			return nil, errors.New(execx.Redact(err.Error()))
-		}
-		c.Env, s.env[id.Name] = env, env
-	}
-	s.src[id.Name], s.gh[id.Name] = src, c
 	return c, nil
 }
 

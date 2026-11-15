@@ -68,6 +68,15 @@ func TestTheStagingGitEnvIsThePollIdentitysOrNone(t *testing.T) {
 	if c := ids.client("example/shop"); c == nil || !maps.Equal(c.Env, want) {
 		t.Errorf("example/shop's GitHub client %+v, want one with the same env", c)
 	}
+	// The fix lane's client of the same gh identity, by its name (named: the
+	// thread reads and your replies, factory.ThreadClients), made first in a
+	// daemon of its own, reads as you too: the env `of` makes, your gh config
+	// dir named and every inherited token blanked (the review of T4a.3a, its
+	// P3-12).
+	fix := newStagingIdentities(cfg, paths.Layout{Home: t.TempDir()}, &execx.Fake{}, slog.New(slog.NewTextHandler(&log, nil)))
+	if c, err := fix.named("me"); err != nil || c == nil || !maps.Equal(c.Env, want) {
+		t.Errorf("the fix lane's client of me = %+v, %v; want one with the env of the staging reads, %v", c, err, want)
+	}
 	warnings := func() int { return strings.Count(log.String(), "the staging status of a repository has no identity") }
 	for range 2 {
 		if env := ids.gitEnv(t.Context(), "example/site"); env != nil {
