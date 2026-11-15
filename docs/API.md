@@ -18420,9 +18420,10 @@ var ErrFixerGone = errors.New("its session is gone")
     live: its turn cannot go on in it.
 
 var ErrFixerIdentity = errors.New("its pane acts as another identity than its fix identity now")
-    ErrFixerIdentity is ContinueFixer's answer when the fixer's live pane was
-    made as another identity than its role resolves now (a change of the watch's
-    fix_identity or of the App's user_id while its turn paused, which a daemon
+    ErrFixerIdentity is ContinueFixer's and PromptFixer's answer when the
+    fixer's live pane was made as another identity than its role resolves now
+    (a change of the watch's fix_identity or of the App's user_id while its
+    turn paused, or while a next cycle waited before its prompt, which a daemon
     restart brings): its turn must not go on as the old one.
 
 var ErrLiaisonLeftLive = errors.New("your liaison pane, left live")
@@ -18958,11 +18959,17 @@ func (r *Runtime) Paused(kind string) *WaitError
     its place rather than wait for the limit's reset.
 
 func (r *Runtime) PromptFixer(ctx context.Context, f FixerStart) (FixerTurn, error)
-    PromptFixer sends a next cycle's fix prompt (f, as StartFixer's: Input
-    and Record; its Checkout and Env are not read) to the fixer of PR work
-    f.Work that ResumeFixer brought back, under the holds of a start (mayStart:
-    a *WaitError): a run of kind fix, recorded by the lane before its prompt
-    goes out, as StartFixer's. A fixer with no live session is ErrFixerGone.
+    PromptFixer sends a next cycle's fix prompt (f, as StartFixer's:
+    Input and Record; its Checkout is not read, and Env is the cycle's env,
+    as ResumeFixer's, the identity its pane should act as is read from) to the
+    fixer of PR work f.Work that ResumeFixer brought back, under the holds of
+    a start (mayStart: a *WaitError): a run of kind fix, recorded by the lane
+    before its prompt goes out, as StartFixer's. A fixer with no live session is
+    ErrFixerGone, and one whose pane acts as another identity than f.Role's now
+    (fixRenewKeys: the fix identity or the App's user_id changed while the cycle
+    waited before its prompt, which a restart brings; R-P3-1 of T4a.2b's review)
+    is ErrFixerIdentity, as ContinueFixer's, with nothing sent and no run made:
+    no prompt goes out as the old identity.
 
 func (r *Runtime) Proving(id int64) bool
     Proving reports whether the proof that ledger entry id never arrived

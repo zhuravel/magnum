@@ -28796,6 +28796,38 @@ skill versions); people add theirs to the sections before it, at the end of the 
     fix_needs_asked_test, the drain's and autofix's rows of fix_loop_test for T4d, fix_round_test's typed line, the
     held fixes' starts of fix_held_test for T4a.3). No engine code or test is deleted (T8). No migration: turn.json
     and loop.json hold the new records.
+- **The P3s of T4a.2b's review** (2026-11-15, task T4a.2c, the follow-up branch off T4a.2b's landed tip, 35aad38c,
+  with the reviewer's amendments C1 to C4 on its brief). The refusal of `[factory] fix = "on"` stays.
+  - A next cycle's prompt never goes out as the old identity (R-P3-1). `runtime.PromptFixer` read no identity, while
+    a next cycle can wait before its prompt for hours in state `resuming` (a pause holds each step), and a restart in
+    that time can change the watch's fix_identity or the App's user_id: the prompt went to the pane `ResumeFixer` made
+    as the old identity, the class of B5, which covered `ContinueFixer` alone. `PromptFixer` now takes the cycle's
+    env, the one `ResumeFixer` got, and refuses a pane of another identity as `ContinueFixer` does (`ErrFixerIdentity`,
+    nothing sent, no run made). The controller's ruling on what the lane does then: it renews the pane, where B5
+    fails the turn (`renewTurn`). B5's turn is midway, and its half-done work would go to a session that never saw
+    its prompt; here no prompt went out, so the cycle has not started its work, and a renewed pane loses nothing. The
+    lane goes back to `resumeTurn`: the old pane parked, the conversation resumed in a new pane as the identity now
+    (`fix.pane_renewed`), and the cycle goes on. The renewal writes a new `fixerResume`, so B1's rules read the
+    renewed pane's figure again, an await while `context_unknown` is not set and a `/compact` at or above the key
+    (the reviewer's C3), which is intended: it is another pane, and no `/compact` runs during the renewal, since the
+    prompt comes only after the compaction is done. The renewal is bounded (C2): it is recorded in the turn's record
+    before it acts (`renewed`, `renewed_from`), and a refusal with it recorded ends the turn as failed, naming both
+    identities ("its pane was renewed from <old> as <new> before cycle <n>'s prompt and still acts as another
+    identity"), with no second park, so the way back to `resumeTurn` cannot loop. A restart after the renewal acted
+    finds the pane acting as the identity now, whose prompt goes out; one that cut it between its record and its
+    park fails the turn rather than renew without a record (a window of two statements, and it fails closed). The
+    renewed pane is made in the env of the turn's checkout (`turnCheckout`), and the turn's record keeps no env, so a
+    fix copy's env (its PORT, its Redis offset) is rendered again from its `[[factory.repo]]` as the claim renders it
+    (`copyOf`): a renewal after a restart, which the change of identity always brings, must not leave the fixer in a
+    copy without them. `pausedTurn`'s identity check keeps the env it had (the turn's checkout without the copy's
+    env): it makes no pane, and the identity keys come from the identity. Tests, failing first:
+    `TestPromptFixerRefusesAPaneOfAnotherIdentity` (internal/factory/runtime) and
+    `TestAResumedFixerWhoseIdentityChangedBeforeItsPromptIsRenewed` (internal/factory: a pause while resuming, a
+    restart with fix_identity changed, the end of the pause; no prompt to the old pane, the pane renewed as the new
+    identity in the fix copy's env, the prompt once to it with that env, no `fix.failed`; the rows of a renewed pane
+    refused again and of a restart that cut the renewal's record after it: one renewal, then `fix.failed`, no second
+    park). The third row fails on the mutant that records the renewal only after it acts (a second park), and the
+    first on the mutants that drop the copy's env from `turnCheckout` or the env from the prompt.
 
 ## Learned rules
 

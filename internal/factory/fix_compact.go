@@ -36,7 +36,10 @@ package factory
 // agents.CompactTimeout from the send), then reads the figure it left. A
 // pause of the fixer's kind holds every step (the cycle waits, its lease
 // renewed), and its span does not count toward the wait for the figure;
-// the turn's own time starts at its prompt.
+// the turn's own time starts at its prompt. A prompt refused because the
+// fixer's pane acts as another identity than its fix identity now (a
+// restart during that wait brought a change of it) renews the pane once
+// and goes on (renewTurn).
 
 import (
 	"context"
@@ -67,19 +70,24 @@ const fixContextAwait = time.Minute
 // figure is awaited (resumed from a park, while the PR's warning is not
 // remembered); From, the figure that asked for /compact, and Sent when it
 // was sent; Fresh, when its fresh start began, Why and Words what it says;
-// Done, the fixer is ready for the cycle's prompt.
+// Done, the fixer is ready for the cycle's prompt; Renewed, its pane was
+// renewed for the cycle's prompt, refused as another identity's, from the
+// identity RenewedFrom (renewTurn: recorded before the renewal acts, and
+// kept by the record resumeTurn writes after it).
 type fixerResume struct {
-	Since   time.Time `json:"since"`
-	Resumed bool      `json:"resumed,omitempty"`
-	Live    bool      `json:"live,omitempty"`
-	Await   bool      `json:"await,omitempty"`
-	Paused  time.Time `json:"paused,omitzero"`
-	From    int       `json:"from,omitempty"`
-	Sent    time.Time `json:"sent,omitzero"`
-	Fresh   time.Time `json:"fresh,omitzero"`
-	Why     string    `json:"why,omitempty"`
-	Words   string    `json:"words,omitempty"`
-	Done    bool      `json:"done,omitempty"`
+	Since       time.Time `json:"since"`
+	Resumed     bool      `json:"resumed,omitempty"`
+	Live        bool      `json:"live,omitempty"`
+	Await       bool      `json:"await,omitempty"`
+	Paused      time.Time `json:"paused,omitzero"`
+	From        int       `json:"from,omitempty"`
+	Sent        time.Time `json:"sent,omitzero"`
+	Fresh       time.Time `json:"fresh,omitzero"`
+	Why         string    `json:"why,omitempty"`
+	Words       string    `json:"words,omitempty"`
+	Done        bool      `json:"done,omitempty"`
+	Renewed     bool      `json:"renewed,omitempty"`
+	RenewedFrom string    `json:"renewed_from,omitempty"`
 }
 
 // fixCompaction is a /compact of a fixer that runs off the loop (goCompact):
@@ -105,8 +113,10 @@ func (e *Engine) compactOn(kind string) bool {
 // another identity parked first, fix.pane_renewed), the turn recorded in
 // state resuming, then its compaction and prompt (tendResume). A bring-back
 // that waits (a pause, the drain) is tried at the next tick; one that fails
-// ends the loop before its fixer's turn.
-func (e *Engine) resumeTurn(ctx context.Context, w registry.PRWork, run *fixRun, fc FixCheckout) {
+// ends the loop before its fixer's turn. renewed is the renewal its prompt
+// asked for (renewTurn; nil at the cycle's start), which the new record
+// keeps.
+func (e *Engine) resumeTurn(ctx context.Context, w registry.PRWork, run *fixRun, fc FixCheckout, renewed *fixerResume) {
 	res, err := e.d.Runtime.ResumeFixer(ctx, runtime.FixerResume{Work: w.ID, Key: workKey(w), Checkout: fc.Path, Env: e.fixerEnv(run, fc),
 		Role: run.role})
 	var wait *runtime.WaitError
@@ -122,6 +132,9 @@ func (e *Engine) resumeTurn(ctx context.Context, w registry.PRWork, run *fixRun,
 		e.paneRenewed(ctx, w, run)
 	}
 	c := &fixerResume{Since: e.now().UTC(), Resumed: res.Resumed, Live: res.Live}
+	if renewed != nil { // its pane renewed for its prompt: refused again, the turn fails (renewTurn)
+		c.Renewed, c.RenewedFrom = true, renewed.RenewedFrom
+	}
 	switch {
 	case !res.Resumed || !e.compactOn(run.role.AgentKind()): // a fresh fixer is never compacted, nor a kind that shows no figure
 		c.Done = true
@@ -434,13 +447,16 @@ func (e *Engine) forgetContextUnknown(w registry.PRWork) {
 // cycle brought back and readied (Runtime.PromptFixer), its run recorded in
 // the turn before the prompt goes out, with magnum's review placed beside
 // its report as at every start (the reviewer's B2 on T4a.2b); the turn's
-// time starts there. A prompt that waits (a pause, the drain) is tried at
-// the next tick; a fixer whose session is gone, or a prompt that failed,
-// ends the loop as failed.
+// time starts there. Its env is the cycle's, as the resume's (the
+// checkout's, turnCheckout), which the identity its pane should act as is
+// read from: a pane of another identity gets no prompt and is renewed
+// (renewTurn). A prompt that waits (a pause, the drain) is tried at the
+// next tick; a fixer whose session is gone, or a prompt that failed, ends
+// the loop as failed.
 func (e *Engine) promptTurn(ctx context.Context, w registry.PRWork, run *fixRun, t fixerTurn) {
-	fc := FixCheckout{Name: t.Checkout, Path: t.CheckoutPath, Head: t.HeadBefore}
-	turn, err := e.d.Runtime.PromptFixer(ctx, runtime.FixerStart{Work: w.ID, Key: workKey(w), Role: run.role, Cycle: w.Cycle,
-		Input: e.fixerInput(w, run, fc), Record: func(_ context.Context, r store.Run) error {
+	fc := e.turnCheckout(w, t)
+	turn, err := e.d.Runtime.PromptFixer(ctx, runtime.FixerStart{Work: w.ID, Key: workKey(w), Env: e.fixerEnv(run, fc), Role: run.role,
+		Cycle: w.Cycle, Input: e.fixerInput(w, run, fc), Record: func(_ context.Context, r store.Run) error {
 			next := t
 			next.Run, next.Report, next.Started, next.State = r.ID, store.Deref(r.ReportPath), e.now(), turnRunning
 			e.placeReview(w, run, next.Report)
@@ -454,11 +470,62 @@ func (e *Engine) promptTurn(ctx context.Context, w registry.PRWork, run *fixRun,
 	case errors.Is(err, runtime.ErrFixerGone):
 		e.failTurn(ctx, w, t, "the fixer's turn failed: its session is gone")
 		return
+	case errors.Is(err, runtime.ErrFixerIdentity): // R-P3-1 of T4a.2b's review: never a prompt as the old identity
+		e.renewTurn(ctx, w, run, t)
+		return
 	case err != nil:
 		e.failTurn(ctx, w, t, "the fixer's turn failed: its prompt did not go out: "+err.Error())
 		return
 	}
 	e.turnStarted(ctx, w, run, fc, turn.Run, resumeWords(t))
+}
+
+// renewTurn renews the pane of turn t's fixer, whose prompt was refused as
+// another identity's than its fix identity now (R-P3-1 of T4a.2b's review:
+// the watch's fix_identity or the App's user_id changed while the cycle
+// waited before its prompt, which a restart brings). No prompt went out, so
+// the cycle has lost nothing (unlike a paused turn's, B5, which fails): the
+// lane brings the fixer back again (resumeTurn: the old pane parked, the
+// conversation resumed in a new pane as the identity now, in the env of the
+// turn's checkout, fix.pane_renewed), and the cycle goes on, the renewed
+// pane's figure read again (the reviewer's C3). The renewal is bounded (the
+// reviewer's C2): it is recorded in the turn before it acts (Renewed), and
+// a refusal with it recorded, right after the renewal or after a restart
+// that cut it, ends the turn as failed, naming both identities, with no
+// second park. A restart after the renewal acted finds the pane acting as
+// the identity now, whose prompt goes out.
+func (e *Engine) renewTurn(ctx context.Context, w registry.PRWork, run *fixRun, t fixerTurn) {
+	c := t.Resume
+	if c.Renewed {
+		e.failTurn(ctx, w, t, fmt.Sprintf("the fixer's turn failed: its pane was renewed from %s as %s before cycle %d's prompt and still acts "+
+			"as another identity: the prompt was not sent, and the pane is not renewed twice", c.RenewedFrom, run.role.Identity, w.Cycle))
+		return
+	}
+	c.Renewed, c.RenewedFrom = true, t.Identity
+	if err := e.writeTurn(w, t); err != nil { // recorded before it acts: no second park, across a restart too
+		e.fixNote(ctx, w, "turn record", "its turn's record cannot be written ("+err.Error()+"): the renewal of its pane waits")
+		return
+	}
+	e.resumeTurn(ctx, w, run, e.turnCheckout(w, t), c)
+}
+
+// turnCheckout is the checkout of PR work w's turn t as its claim gave it:
+// the turn's record of it, with a fix copy's env rendered again from its
+// repository's [[factory.repo]] as the claim renders it (copyOf), which the
+// record does not keep and a restart drops from this daemon's memory, so a
+// pane made after the claim (renewTurn's) works in the copy as the claim's
+// did; a per-PR checkout has none.
+func (e *Engine) turnCheckout(w registry.PRWork, t fixerTurn) FixCheckout {
+	fc := FixCheckout{Name: t.Checkout, Path: t.CheckoutPath, Head: t.HeadBefore}
+	repo, ok := e.cfg.FactoryRepo(w.Repo)
+	if !ok {
+		return fc
+	}
+	if n, ok := copyNumber(repo, t.Checkout); ok {
+		cp := copyOf(repo, store.Slot{Name: t.Checkout, Path: t.CheckoutPath}, n)
+		fc.Number, fc.Port, fc.Env = n, cp.Port, cp.Env
+	}
+	return fc
 }
 
 // resumeWords says how a next cycle's turn t found its fixer, for its

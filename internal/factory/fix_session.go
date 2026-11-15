@@ -293,7 +293,7 @@ func (e *Engine) startTurn(ctx context.Context, w registry.PRWork) {
 		return
 	}
 	if w.Cycle > 1 { // a next cycle of the loop: its fixer, which toReviewing parked, goes on (fix_compact.go)
-		e.resumeTurn(ctx, w, run, fc)
+		e.resumeTurn(ctx, w, run, fc, nil)
 		return
 	}
 	turn := fixerTurn{Work: w.ID, Cycle: w.Cycle, Checkout: fc.Name, CheckoutPath: fc.Path, HeadBefore: fc.Head, Identity: run.role.Identity,

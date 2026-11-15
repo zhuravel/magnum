@@ -32,9 +32,12 @@ import (
 // calls the order of the fixer's calls ("start", "resume", "pane",
 // "compact", "fresh", "prompt", "continue"). identity is the identity each
 // work's fixer pane acts as (StartFixer's role, a renewed resume's), which
-// ContinueFixer refuses to go on as another (ErrFixerIdentity), as the
-// runtime does; startRenewed has StartFixer say the fixer it parked acted
-// as another identity.
+// ContinueFixer and PromptFixer refuse to go on as another
+// (ErrFixerIdentity; refused, the prompts PromptFixer refused), and which
+// ResumeFixer renews (Renewed) when the resume's role acts as another, as
+// the runtime does; renewStale leaves a renewed pane acting as the old
+// identity; startRenewed has StartFixer say the fixer it parked acted as
+// another identity.
 type fakeFixer struct {
 	starts       []runtime.FixerStart
 	runs         map[string]runtime.FixerRunState
@@ -59,6 +62,8 @@ type fakeFixer struct {
 	turns        []runtime.FixerStart
 	calls        []string
 	identity     map[int64]string
+	refused      []runtime.FixerStart
+	renewStale   bool
 	startRenewed bool // StartFixer parked an earlier loop's fixer of another identity
 }
 
@@ -111,8 +116,10 @@ func (f *fakeRuntime) promptFixer(ctx context.Context, s runtime.FixerStart) (ru
 }
 
 // ResumeFixer brings the fake fixer back for a next cycle, as resumed
-// scripts it, under its kind's pause; a renewed one acts as the resume's
-// identity from then on.
+// scripts it, under its kind's pause: a pane acting as another identity
+// than the resume's role is renewed (parked first, Renewed), as the
+// runtime's, and acts as the resume's identity from then on (unless
+// renewStale).
 func (f *fakeRuntime) ResumeFixer(_ context.Context, r runtime.FixerResume) (runtime.FixerResumed, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -129,6 +136,12 @@ func (f *fakeRuntime) ResumeFixer(_ context.Context, r runtime.FixerResume) (run
 	if f.fixer.identity == nil {
 		f.fixer.identity = map[int64]string{}
 	}
+	if was := f.fixer.identity[r.Work]; was != "" && was != r.Role.Identity {
+		out.Renewed, out.Live = true, false
+		if f.fixer.renewStale {
+			return out, nil
+		}
+	}
 	if f.fixer.identity[r.Work] == "" || out.Renewed || !out.Resumed {
 		f.fixer.identity[r.Work] = r.Role.Identity
 	}
@@ -136,13 +149,19 @@ func (f *fakeRuntime) ResumeFixer(_ context.Context, r runtime.FixerResume) (run
 }
 
 // PromptFixer sends a next cycle's prompt to the fake fixer, under its
-// kind's pause.
+// kind's pause, unless its pane acts as another identity than the role's
+// now (ErrFixerIdentity, nothing sent: refused), as the runtime's.
 func (f *fakeRuntime) PromptFixer(ctx context.Context, s runtime.FixerStart) (runtime.FixerTurn, error) {
 	f.mu.Lock()
 	f.fixer.calls = append(f.fixer.calls, "prompt")
 	if w := f.pauses[s.Role.AgentKind()]; w != nil {
 		f.mu.Unlock()
 		return runtime.FixerTurn{}, w
+	}
+	if was := f.fixer.identity[s.Work]; was != "" && was != s.Role.Identity {
+		f.fixer.refused = append(f.fixer.refused, s)
+		f.mu.Unlock()
+		return runtime.FixerTurn{}, fmt.Errorf("the fixer of %s: %w, %s", s.Key, runtime.ErrFixerIdentity, s.Role.Identity)
 	}
 	f.fixer.prompts = append(f.fixer.prompts, s)
 	f.mu.Unlock()

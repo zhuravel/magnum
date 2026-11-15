@@ -2,6 +2,8 @@ package factory
 
 import (
 	"fmt"
+	"maps"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -748,6 +750,118 @@ func TestAPausedTurnWhoseIdentityChangedDoesNotGoOnAsTheOld(t *testing.T) {
 	}
 	if a := r.reqs.attentions(t); len(a) != 1 || a[0].Cause != causeFailed {
 		t.Fatalf("attention requests %+v", a)
+	}
+}
+
+// A next cycle's fixer whose fix identity changed while the cycle waited
+// before its prompt (a pause in state resuming, then a restart that
+// brought the change of the watch's fix_identity) gets no prompt as the old
+// identity (R-P3-1 of T4a.2b's review): PromptFixer refuses its pane
+// (ErrFixerIdentity, nothing sent), and as no prompt went out the cycle has
+// lost nothing, so the lane brings the fixer back again (resumeTurn: the
+// old pane parked, the conversation resumed in a new pane as the identity
+// now, fix.pane_renewed) in the env of the cycle's checkout, a fix copy's
+// own after the restart too, and the cycle's prompt goes once to the
+// renewed pane, with that env, and no fix.failed. The renewal is bounded
+// (the reviewer's C2): a renewed pane refused again ends the turn as
+// failed, naming both identities, with no second renewal, and as the
+// renewal is recorded before it acts, so does a restart that cut the
+// renewal's own record after it.
+func TestAResumedFixerWhoseIdentityChangedBeforeItsPromptIsRenewed(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		stale bool // the renewed pane still acts as the old identity
+		cut   bool // the renewal's record after it is not written, and the daemon restarts
+	}{
+		{name: "the renewed pane gets the prompt"},
+		{name: "the renewed pane is refused again", stale: true},
+		{name: "a restart after the renewal is refused again", stale: true, cut: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newSettleRig(t)
+			r.cfg.Factory.Repos = append(r.cfg.Factory.Repos, config.FactoryRepo{Repo: "example/shop", CopyName: "shop-{n}",
+				Env: map[string]string{"PORT": "30{n}0"}})
+			r.copies.fix.claimed = FixCheckout{Name: "shop-2", Path: r.layout.FactoryCheckout("example/shop", 7), Number: 2, Head: headA, Port: 3020,
+				Env: map[string]string{"PORT": "3020"}}
+			p := r.fixerContext(0, false, -1) // no figure yet: cycle 2 waits for it before its prompt
+			w := r.loopAtCycle2(3)
+			r.rt.setPaused("claude", &runtime.WaitError{Who: "usage", What: "claude limit until 16:00"})
+			r.tick() // the cycle waits out the pause in state resuming
+			if turn := r.turnNow(w.ID); turn.State != turnResuming || turn.Resume == nil || turn.Resume.Paused.IsZero() {
+				t.Fatalf("the turn %+v, want cycle 2 waiting out its pause before its prompt", turn)
+			}
+			r.cfg.Identities = append(r.cfg.Identities, config.Identity{Name: "other-app", Kind: "app", Login: "other-app[bot]", AppID: 9,
+				UserID: 97, TokenRepositories: []string{"shop"}})
+			r.cfg.Watches[len(r.cfg.Watches)-1].FixIdentity = "other-app"
+			r.restart() // the config change comes with a daemon restart
+			r.rt.setPaused("claude", nil)
+			r.rt.mu.Lock()
+			r.rt.fixer.renewStale = tc.stale
+			r.rt.mu.Unlock()
+			p.set(20, true, false)
+			r.clock.Add(r.e.fixLeaseFor() + time.Minute) // the old daemon's lease runs out
+			if tc.cut {
+				dir := r.layout.FactoryPRWork("example/shop", 7)
+				t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+				r.rt.mu.Lock()
+				r.rt.fixer.resumed = func(n int) runtime.FixerResumed {
+					if n == 1 { // the renewal parked and resumed the pane: no record after it
+						if err := os.Chmod(dir, 0o500); err != nil {
+							t.Error(err)
+						}
+					}
+					return runtime.FixerResumed{Pane: "p_fix_resumed", Resumed: true}
+				}
+				r.rt.mu.Unlock()
+				r.tick()
+				if err := os.Chmod(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				r.restart()
+				r.clock.Add(r.e.fixLeaseFor() + time.Minute)
+			}
+			r.fixTick()
+
+			r.rt.mu.Lock()
+			resumes, prompts, refused := slices.Clone(r.rt.fixer.resumes), slices.Clone(r.rt.fixer.prompts), slices.Clone(r.rt.fixer.refused)
+			r.rt.mu.Unlock()
+			if len(refused) == 0 || refused[0].Role.Identity != "other-app" {
+				t.Fatalf("refused prompts %+v, want the old pane's refused", refused)
+			}
+			if len(resumes) != 2 || resumes[1].Role.Identity != "other-app" || resumes[1].Env["PORT"] != "3020" ||
+				resumes[1].Env["MAGNUM_PUSH_BRANCH"] != "fix-totals" {
+				t.Fatalf("resumes %+v, want one renewal as other-app in the fix copy's env", resumes)
+			}
+			if evs := r.events(0, "fix.pane_renewed"); len(evs) != 1 || !strings.Contains(evs[0].Text, "cycle 2 runs the fixer in a new pane as other-app") {
+				t.Fatalf("fix.pane_renewed %+v, want one renewal as other-app", evs)
+			}
+			if tc.stale {
+				if len(refused) != 2 || len(prompts) != 0 {
+					t.Fatalf("%d prompts refused and %d sent, want the renewed pane refused too and nothing sent", len(refused), len(prompts))
+				}
+				const why = "its pane was renewed from fixer-app as other-app before cycle 2's prompt and still acts as another identity"
+				if evs := r.eventsWith("fix.failed", why); len(evs) != 1 {
+					t.Fatalf("fix.failed %+v, want the turn failed saying %q", r.events(0, "fix.failed"), why)
+				}
+				if got := r.work(w.ID).Phase; got != registry.PRWorkHeld {
+					t.Fatalf("the loop is %s, want held for you", got)
+				}
+				return
+			}
+			if len(refused) != 1 || len(prompts) != 1 || prompts[0].Role.Identity != "other-app" || prompts[0].Cycle != 2 ||
+				!maps.Equal(prompts[0].Env, resumes[1].Env) {
+				t.Fatalf("prompts %+v (%d refused), want cycle 2's once, as other-app, in the renewal's env %v", prompts, len(refused), resumes[1].Env)
+			}
+			if n := len(r.events(0, "fix.failed")); n != 0 {
+				t.Fatalf("fix.failed %+v: the renewal failed the turn", r.events(0, "fix.failed"))
+			}
+			if turn := r.turnNow(w.ID); turn.Run != "r-fix-2" || turn.State != turnRunning || turn.Identity != "other-app" {
+				t.Fatalf("the turn %+v, want cycle 2's run at work as other-app", turn)
+			}
+			if evs := r.eventsWith("fix.start", "as other-app (run r-fix-2, cycle 2 of 3"); len(evs) != 1 {
+				t.Fatalf("fix.start %+v, want cycle 2's as other-app", r.events(0, "fix.start"))
+			}
+		})
 	}
 }
 

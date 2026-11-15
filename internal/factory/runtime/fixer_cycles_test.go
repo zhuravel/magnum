@@ -259,6 +259,64 @@ func TestAPausedTurnWhoseIdentityChangedDoesNotGoOnAsTheOld(t *testing.T) {
 	}
 }
 
+// runsOf are the runs of PR work id's owner row.
+func (g *rig) runsOf(id int64) []store.Run {
+	g.t.Helper()
+	pr, err := fixRowIn(g.ctx, g.st, id)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	runs, err := g.st.RunsByPR(g.ctx, pr.ID)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	return runs
+}
+
+// A next cycle's fixer whose fix identity changed before its prompt (the
+// cycle waits before it in state resuming, a pause for hours, and a restart
+// brought the config change) gets no prompt as the old identity (R-P3-1 of
+// T4a.2b's review): PromptFixer, as ContinueFixer, refuses a live pane made
+// as another identity than its role resolves now from the cycle's env
+// (ErrFixerIdentity), sending nothing and making no run; the same identity
+// gets its prompt in the resumed pane.
+func TestPromptFixerRefusesAPaneOfAnotherIdentity(t *testing.T) {
+	g := newRig(t)
+	g.fixerIdentities(noreply("99"))
+	role := g.fixerRole("fixer-app")
+	g.startFixerTurn(5, 7)
+	g.endFixerTurn(5, "fix-conversation")
+	if err := g.r.ParkFixer(g.ctx, 5); err != nil {
+		t.Fatalf("ParkFixer: %v", err)
+	}
+	env := map[string]string{"MAGNUM_PR_URL": "https://github.com/example/shop/pull/7", "MAGNUM_PUSH_BRANCH": "fix-totals"}
+	res, err := g.r.ResumeFixer(g.ctx, g.resumeOf(5, 7, env, role))
+	if err != nil || !res.Resumed {
+		t.Fatalf("ResumeFixer = %+v, %v", res, err)
+	}
+	runs, prompts := len(g.runsOf(5)), len(g.h.promptTexts())
+	next := FixerStart{Work: 5, Key: "example/shop#7", Env: env, Role: g.fixerRole("other-app"), Cycle: 2,
+		Input: agents.FixPromptInput{HeadRef: "fix-totals", ReviewURL: "https://github.com/example/shop/pull/7#pullrequestreview-2", OwnPR: true},
+		Record: func(context.Context, store.Run) error {
+			t.Error("a run of a pane of another identity was recorded")
+			return nil
+		}}
+	if _, err := g.r.PromptFixer(g.ctx, next); !errors.Is(err, ErrFixerIdentity) {
+		t.Fatalf("PromptFixer as another identity = %v, want ErrFixerIdentity", err)
+	}
+	if n := len(g.h.promptTexts()); n != prompts {
+		t.Fatalf("%d prompts went to a pane of another identity", n-prompts)
+	}
+	if n := len(g.runsOf(5)); n != runs {
+		t.Fatalf("%d runs made for a pane of another identity", n-runs)
+	}
+	next.Role, next.Record = role, nil
+	turn, err := g.r.PromptFixer(g.ctx, next)
+	if err != nil || turn.Run == "" || turn.Pane != res.Pane {
+		t.Fatalf("PromptFixer as the same identity = %+v, %v; want a run in the resumed pane %s", turn, err, res.Pane)
+	}
+}
+
 // The compaction of a resumed fixer and its fresh start (the port of the
 // engine's fixCompact's agents calls, which the fix lane runs across its
 // ticks): FixerPane reads the live fixer's context figure from its pane's

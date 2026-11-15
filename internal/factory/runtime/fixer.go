@@ -17,7 +17,8 @@ package runtime
 // GitHub token alone, onlyIdentityToken). The fix lane (package factory)
 // starts a loop's first turn (StartFixer), brings the loop's fixer back for
 // a next cycle (ResumeFixer: a pane of another identity parked first) and
-// prompts it (PromptFixer), reads its pane's context figure (FixerPane),
+// prompts it (PromptFixer, never as another identity), reads its pane's
+// context figure (FixerPane),
 // compacts it or starts it fresh in its pane (CompactFixer, FreshFixer),
 // goes on with a paused turn (ContinueFixer, never as another identity),
 // reads a run (FixerRun), tells it its time is up (TellFixer) and parks it
@@ -120,11 +121,25 @@ type FixerTurn struct {
 // were set is the same identity.
 var fixRenewKeys = []string{"GH_CONFIG_DIR", "GIT_AUTHOR_EMAIL"}
 
-// ErrFixerIdentity is ContinueFixer's answer when the fixer's live pane was
-// made as another identity than its role resolves now (a change of the
-// watch's fix_identity or of the App's user_id while its turn paused, which
-// a daemon restart brings): its turn must not go on as the old one.
+// ErrFixerIdentity is ContinueFixer's and PromptFixer's answer when the
+// fixer's live pane was made as another identity than its role resolves now
+// (a change of the watch's fix_identity or of the App's user_id while its
+// turn paused, or while a next cycle waited before its prompt, which a
+// daemon restart brings): its turn must not go on as the old one.
 var ErrFixerIdentity = errors.New("its pane acts as another identity than its fix identity now")
+
+// sameIdentity is nil when live session s, the fixer of PR key, acts as
+// role's identity from env (otherIdentity), ErrFixerIdentity when its pane
+// acts as another, and the error of an identity that does not resolve.
+func (r *Runtime) sameIdentity(s store.Session, key string, env map[string]string, role config.Role) error {
+	switch other, err := r.otherIdentity(s, env, role); {
+	case err != nil:
+		return fmt.Errorf("the fixer of %s: %w", key, err)
+	case other:
+		return fmt.Errorf("the fixer of %s: %w, %s", key, ErrFixerIdentity, role.Identity)
+	}
+	return nil
+}
 
 // otherIdentity reports whether live session s's pane was made as another
 // identity than role's pane from env would act as (agents.Manager.PaneEnv,
@@ -314,11 +329,16 @@ func (r *Runtime) ResumeFixer(ctx context.Context, f FixerResume) (FixerResumed,
 }
 
 // PromptFixer sends a next cycle's fix prompt (f, as StartFixer's: Input
-// and Record; its Checkout and Env are not read) to the fixer of PR work
-// f.Work that ResumeFixer brought back, under the holds of a start
-// (mayStart: a *WaitError): a run of kind fix, recorded by the lane before
-// its prompt goes out, as StartFixer's. A fixer with no live session is
-// ErrFixerGone.
+// and Record; its Checkout is not read, and Env is the cycle's env, as
+// ResumeFixer's, the identity its pane should act as is read from) to the
+// fixer of PR work f.Work that ResumeFixer brought back, under the holds of
+// a start (mayStart: a *WaitError): a run of kind fix, recorded by the lane
+// before its prompt goes out, as StartFixer's. A fixer with no live session
+// is ErrFixerGone, and one whose pane acts as another identity than f.Role's
+// now (fixRenewKeys: the fix identity or the App's user_id changed while the
+// cycle waited before its prompt, which a restart brings; R-P3-1 of
+// T4a.2b's review) is ErrFixerIdentity, as ContinueFixer's, with nothing
+// sent and no run made: no prompt goes out as the old identity.
 func (r *Runtime) PromptFixer(ctx context.Context, f FixerStart) (FixerTurn, error) {
 	pr, err := fixRowIn(ctx, r.st, f.Work)
 	if err != nil {
@@ -329,6 +349,9 @@ func (r *Runtime) PromptFixer(ctx context.Context, f FixerStart) (FixerTurn, err
 	}
 	s, err := r.liveFixer(ctx, pr, f.Key, f.Role.Name)
 	if err != nil {
+		return FixerTurn{}, err
+	}
+	if err := r.sameIdentity(s, f.Key, f.Env, f.Role); err != nil {
 		return FixerTurn{}, err
 	}
 	turn, err := r.promptFixer(ctx, pr, f)
@@ -514,11 +537,8 @@ func (r *Runtime) ContinueFixer(ctx context.Context, f FixerContinue) (FixerTurn
 	if err != nil {
 		return FixerTurn{}, err
 	}
-	switch other, err := r.otherIdentity(s, f.Env, f.Role); {
-	case err != nil:
-		return FixerTurn{}, fmt.Errorf("the fixer of %s: %w", f.Key, err)
-	case other:
-		return FixerTurn{}, fmt.Errorf("the fixer of %s: %w, %s", f.Key, ErrFixerIdentity, f.Role.Identity)
+	if err := r.sameIdentity(s, f.Key, f.Env, f.Role); err != nil {
+		return FixerTurn{}, err
 	}
 	run, err := r.mgr.NewRun(ctx, pr, agents.Role(f.Role.Name), store.RunFix, max(f.Cycle, 1))
 	if err != nil {
