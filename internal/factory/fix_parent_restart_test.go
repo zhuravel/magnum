@@ -30,6 +30,14 @@ func TestARestartDuringTheParentsMergeGoesOnFromGitHubsHead(t *testing.T) {
 		w := r.queueFix(shopPR, headA)
 		r.fixTick()
 		r.tick()
+		// The step runs off the loop: its record, then its push, land on its
+		// goroutine, so the test waits for the push to reach GitHub (the
+		// record is written before it) before it reads either.
+		waitFor(t, "the merge's push to reach GitHub", func() bool {
+			r.gh.mu.Lock()
+			defer r.gh.mu.Unlock()
+			return r.gh.head == parentMerge
+		})
 		if rec, ok := r.e.readParent(w); !ok || rec.State != parentPushing || rec.Merge != parentMerge {
 			t.Fatalf("the record before the restart: %+v, %v; want the merge recorded as pushing", rec, ok)
 		}
@@ -61,15 +69,28 @@ func TestARestartDuringTheParentsMergeGoesOnFromGitHubsHead(t *testing.T) {
 	})
 	t.Run("a restart cut before the push", func(t *testing.T) {
 		r := newParentRig(t)
+		started := make(chan string, 1)
 		r.git.set(func(g *fakeMergeGit) {
 			g.behind = true
 			g.gates = map[string]chan struct{}{"push": make(chan struct{})}
+			g.started = started
 		})
 		r.fixes.handOver(shopPR)
 		w := r.queueFix(shopPR, headA)
 		r.tick()
 		r.e.waitBackground()
 		r.tick() // the step starts, and its push hangs
+		// The step runs off the loop: the restart cancels it at once, so the
+		// test waits until its push has started (its record is written before
+		// it) and the restart cuts the push, never the fetch or the merge.
+		select {
+		case got := <-started:
+			if got != "push" {
+				t.Fatalf("the step waits on %s, want push", got)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("the step's push never started")
+		}
 		r.restart()
 		r.clock.Add(r.e.fixLeaseFor() + time.Minute)
 		if rec, ok := r.e.readParent(w); !ok || rec.State != parentPushing {
