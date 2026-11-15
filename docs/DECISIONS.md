@@ -29921,6 +29921,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
     whose rows read no run of the start while every required check ran at the head (await-missing-dropped), below
     the floor (await-low-dropped, one read once it recovers) and once the PR moved off the started head
     (await-headmoved-dropped).
+  - P3-5: `TestFixDecideRefusals`' row "the loop's record does not read": the decide over a damaged loop.json is
+    refused in the record's words ("… does not read (…): it is kept as it is; …; nothing was posted"), and posts
+    nothing. Kills p36-next-err-ignored, which went on with a fresh loop's calls (the code was right).
 
 ## Learned rules
 
