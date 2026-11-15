@@ -29580,6 +29580,27 @@ skill versions); people add theirs to the sections before it, at the end of the 
     of ffx4's turn its pause ended, marked continued and naming the same push, is no fix run and no row; failing
     first on the old evidence.sh, whose line counted 6 fix runs, 3 pushed and 2 without a posted round after them,
     and whose table had a row of ffx4p beside ffx4's.
+- **T4a.3b's review P3s and the fix round's P3-8** (2026-11-15, item 0 of T4b). Each finding's test, before T4b's CI
+  fix. P3-1, P3-2, P3-3, P3-5 and P3-7 pin code that was right, each proved by the mutant the review names; P3-4, P3-6
+  and P3-8 change behavior, their tests failing first.
+  - P3-1: `TestTheFactorysNewHeldEndReplacesItsEarlierAttention`'s row "the PR's words moved while the mark was
+    written" (a trigger moves the PR's last_error when the mark of Y is written): the raise is refused as moved on,
+    the moved words stay, the mark is back in X's words. Kills x1-no-cas and x1-no-putback.
+  - P3-2: `TestARaiseMagnumRefusedIsSaidOnce`'s row "magnum's table no longer holds the raise": answered once, said
+    nowhere, magnum's answer read once across the ticks. Kills att-gone-pending.
+  - P3-3, **a next cycle in line takes the PR's head at its start**: the first cycle's drop of a fix whose PR moved
+    off its asked head (J1) is not a next cycle's. A next cycle the re-review queued at the fixer's push, which waits
+    in line (behind `fix_max_active`, a hold), starts at the PR's head when it starts and fixes magnum's last review
+    of the PR then (`fixStartable`'s read; a next cycle is never a fix of nothing, so only the review's absence
+    refuses it). The engine's next cycle starts at once after the re-review, at its head, and a held one whose PR
+    moved on ends quietly (`loopMovedOn`, `recoverReviewingLoop`); the factory's waits in line, where your push may
+    land, and the push gets magnum's review of its own, which is the last review the cycle reads once magnum posted
+    it. Test: `TestANextCycleInLineTakesThePRsHeadAtItsStart` (cycle 2 behind a loop at work under fix_max_active =
+    1, your push meanwhile: once the loop frees, cycle 2 runs at the new head on magnum's last review, no fix.dropped),
+    which kills j1-any-cycle. `TestAbortingAFixTheBudgetHeldSaysSo`'s rows "a free loop" and "a hold of the factory's"
+    (the disk) check the ask's words ("it starts when one of 1 fix loops is free (1 of [factory] fix_max_active = 1
+    are at work)", "it starts once the factory's hold ends (disk: …)") and the stop's ("the fix queued while it waited
+    for a free loop is dropped", "… while the factory was held …"), which kill wait-max-dropped and wait-hold-dropped.
 
 ## Learned rules
 

@@ -156,6 +156,54 @@ func TestAFixAskedDuringADrainIsDroppedWhenTheHeadMoved(t *testing.T) {
 	})
 }
 
+// A loop's next cycle in line keeps its own rule (P3-3 of T4a.3b's review,
+// DECISIONS "A next cycle in line takes the PR's head at its start"): the
+// first cycle's drop of a fix whose PR moved off its asked head is not
+// its. The cycle the re-review queued at the fixer's push waits behind
+// fix_max_active while your push moves the PR; once a loop frees, it
+// starts at the PR's new head, on magnum's last review, as the engine's
+// next cycle starts at the head it finds: nothing is dropped.
+func TestANextCycleInLineTakesThePRsHeadAtItsStart(t *testing.T) {
+	r := newSettleRig(t)
+	r.cfg.Factory.FixMaxActive = 1
+	other := PRRef{Repo: "example/shop", Number: 8}
+	pr := r.fixes.prs[shopPR]
+	pr.URL = "https://github.com/example/shop/pull/8"
+	r.fixes.prs[other] = pr
+	w, _ := r.pushedTurn()
+	ref := r.inReview(w)
+	first, _ := r.fixerAtWork(r.fixes, other) // the one loop at work, started while the shop's loop is in review
+	r.magnumReviews(headB, [4]int{0, 1, 0, 0})
+	r.fixes.endReReview(ref, "posted", "")
+	r.clock.Add(r.e.fixAnswerWait())
+	r.fixTick()
+	r.fixTick()
+	if got := r.work(w.ID); got.Phase != registry.PRWorkQueued || got.Cycle != 2 || got.Head != headB {
+		t.Fatalf("after the re-review: %s, cycle %d at %s; want cycle 2 queued at %s", got.Phase, got.Cycle, got.Head, headB)
+	}
+	if evs := r.eventsWith("fix.waits", "1 of [factory] fix_max_active = 1 are at work"); len(evs) == 0 {
+		t.Fatalf("fix.waits %+v, want the next cycle in line behind the loop at work", r.events(0, "fix.waits"))
+	}
+	headC := strings.Repeat("c", 40)
+	// your push while it waits; magnum's review stays at headB
+	r.fixes.setFixPR(shopPR, func(pr *FixPR) { pr.Head = headC })
+	if q := r.ask(ReqFixStop, FixStopPayload{PRRef: other}); q.State != registry.RequestDone { // the loop frees
+		t.Fatalf("the stop of %d: %s %q", first.ID, q.State, q.Result)
+	}
+	r.fixTick()
+	if evs := r.events(0, "fix.dropped"); len(evs) != 0 {
+		t.Fatalf("fix.dropped %+v: a next cycle is not the first cycle's drop", evs)
+	}
+	got := r.work(w.ID)
+	if got.Phase != registry.PRWorkFixing || got.Cycle != 2 || got.Head != headC {
+		t.Fatalf("the next cycle: %s, cycle %d at %s; want cycle 2 at work on the PR's head %s", got.Phase, got.Cycle, got.Head, headC)
+	}
+	turns := r.rt.fixerTurns()
+	if last := turns[len(turns)-1]; last.Cycle != 2 || !strings.Contains(last.Input.ReviewURL, "#pullrequestreview-2") {
+		t.Fatalf("the last turn %+v, want cycle 2 on magnum's last review", last)
+	}
+}
+
 // The factory's stop of a queued fix (ReqFixStop, the engine's `magnum
 // abort` of a held fix) takes it back: nothing starts after the restart.
 func TestAbortDropsAFixHeldForTheRestart(t *testing.T) {
@@ -294,9 +342,18 @@ func TestAHeldFixPassesFromTheBudgetToThePauseAndBack(t *testing.T) {
 }
 
 // The factory's stop of a queued fix (the engine's `magnum abort` of a held
-// fix) says what the fix waited for: the drain, the GitHub budget or the
-// fixer's pause, in its answer and in fix.stopped.
+// fix) says what the fix waited for: the drain, the GitHub budget, the
+// fixer's pause, a free loop under fix_max_active or a hold of the
+// factory's that is not a drain, in its answer and in fix.stopped; the
+// ask said it in its own words (P3-3 of T4a.3b's review: the last two had
+// no row).
 func TestAbortingAFixTheBudgetHeldSaysSo(t *testing.T) {
+	askWaits := func(t *testing.T, r *settleRig, want string) {
+		t.Helper()
+		if q := r.ask(ReqFix, FixPayload{PRRef: shopPR}); q.State != registry.RequestDone || !strings.Contains(q.Result, want) {
+			t.Fatalf("magnum fix: %s %q, want it to say %q", q.State, q.Result, want)
+		}
+	}
 	for _, c := range []struct {
 		name, note string
 		hold       func(t *testing.T, r *settleRig)
@@ -321,6 +378,26 @@ func TestAbortingAFixTheBudgetHeldSaysSo(t *testing.T) {
 			r.pauseClaude()
 			r.restartAfterTheDrain()
 			r.fixTick()
+		}},
+		{"a free loop", "the fix queued while it waited for a free loop is dropped", func(t *testing.T, r *settleRig) {
+			t.Helper()
+			r.cfg.Factory.FixMaxActive = 1
+			other := PRRef{Repo: "example/shop", Number: 8}
+			pr := r.fixes.prs[shopPR]
+			pr.URL = "https://github.com/example/shop/pull/8"
+			r.fixes.prs[other] = pr
+			r.fixerAtWork(r.fixes, other) // the one loop at work
+			r.fixes.handOver(shopPR)
+			r.tick()
+			askWaits(t, r, "it starts when one of 1 fix loops is free (1 of [factory] fix_max_active = 1 are at work), if the PR is still at aaaaaaa")
+			r.fixTick()
+		}},
+		{"a hold of the factory's", "the fix queued while the factory was held is dropped", func(t *testing.T, r *settleRig) {
+			t.Helper()
+			r.fixes.handOver(shopPR)
+			r.tick()
+			r.e.holds[HoldDisk] = &Hold{Kind: HoldDisk, Reason: "the disk has 2 GB free", Since: r.clock.Now()}
+			askWaits(t, r, "it starts once the factory's hold ends ("+HoldDisk+": the disk has 2 GB free), if the PR is still at aaaaaaa")
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
