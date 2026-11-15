@@ -30631,6 +30631,23 @@ skill versions); people add theirs to the sections before it, at the end of the 
       hangs TestARequestFetchesTheBaseWithinItsBound; a mergeConflictsAt that finds no conflict fails
       TestTheLookChecksTheMergeWithThePRsOwnBase, TestALaterCycleMergesTheParentOnlyOnAConflict and
       TestAMergePlanAnswersTheHeadTheParentAndTheTipItAsksAbout.
+  - **A merge of the parent by request hands the look no review** (X1, a seam that shows only with both branches
+    in). T4d.1's noteCycle recorded magnum's review (run.pr.Review.RunID) for every cycle but a CI fix's first, and
+    T4c.1's merge by request (FixModeMerge) gives its fixer a prompt of the merge alone (MergeOnly, no review URL)
+    while run.pr.Review is still magnum's last posted review. So after such a loop's conflict cycle the look handed
+    that review's key and counted it as worked on, and magnum's findings at the head stopped being work (the
+    verdict went idle) though the fixer never saw them. The engine records none there: its merge-mode jobs carry no
+    review (fix_held_merge.go), so their fix.start has no review_run. Now noteCycle records no review for a cycle of
+    a FixModeMerge loop, as for a CI fix's first. A fix for a conflict alone (ForMerge, cycle 1, magnum's review
+    found nothing) keeps its review, as the engine's othersWaiting merge branch does: that review found nothing, so
+    handing it changes no item. The cycle's report and its fixer's external file (none for the merge) are read as
+    before, and magnum's threads and the conflict of the last read are handed after it as after any loop, as the
+    engine's openLoopsEnded hands them after a merge-mode job. Rows (fix_open_parent_test.go):
+    TestAMergeOfTheParentByRequestHandsTheLookNoReview (the merge's cycle in cycles.json has no review; after it
+    ended no review key is handed and Reviews gains nothing, and with magnum's findings open at the merge the
+    verdict starts a loop on them), failing on the merge commit (the review handed, the verdict "nothing open"), the
+    mutant that keeps the review for merge mode; TestAFixForAConflictAloneKeepsItsReviewForTheLook (the
+    conflict-alone cycle keeps the review that found nothing), which the mutant that drops ForMerge's review fails.
 
 ## Learned rules
 

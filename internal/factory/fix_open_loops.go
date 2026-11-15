@@ -88,9 +88,15 @@ func readCycles(path string) (lookCycles, error) {
 // noteCycle records PR work w's cycle whose prompt went out as run id (the
 // fix lane's turnStarted), for the look: its report as the turn's record
 // names it and magnum's review run run fixes (none for a CI fix's first
-// cycle, ci). A record that does not read is kept as it is, not written
-// over (logged): the look then hands nothing from it, and the items its
-// fixers got stay work, never needs you on a record lost.
+// cycle, ci, nor for a merge of the parent by request, FixModeMerge, whose
+// fixer's prompt is the merge alone, MergeOnly, though run still holds
+// magnum's last posted review: the engine's merge-mode jobs carry no review
+// either). A fix for a conflict alone (ForMerge, whose review found
+// nothing) keeps its review, as the engine's othersWaiting merge branch
+// does: handing a review that found nothing changes no item. A record that
+// does not read is kept as it is, not written over (logged): the look then
+// hands nothing from it, and the items its fixers got stay work, never
+// needs you on a record lost.
 func (e *Engine) noteCycle(w registry.PRWork, run *fixRun, id string, ci bool) {
 	path := e.cyclesPath(w)
 	rec, err := readCycles(path)
@@ -102,7 +108,7 @@ func (e *Engine) noteCycle(w registry.PRWork, run *fixRun, id string, ci bool) {
 	if t, ok, err := e.readTurn(w); err == nil && ok && t.Run == id {
 		c.Report = t.Report
 	}
-	if !ci {
+	if !ci && e.loopOf(w).Mode != FixModeMerge {
 		c.Review = run.pr.Review.RunID
 	}
 	rec.Seq++
