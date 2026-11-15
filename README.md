@@ -4612,8 +4612,8 @@ stages = [
   does not fix PRs yet, naming `[factory] fix`, and nothing starts. This build still refuses `"on"`: it settles the
   fixer's turn, cycles the loop on one fixer, reads the PR's threads and posts your decisions on the fixer's calls as
   you (the request `magnum fix --decide` will send), starts the fixes held in line, fixes your PR's failed required
-  CI by request (the request `magnum fix --ci` will send), starts the CI workflow after its own push and counts its
-  fix records with Magnum's, split at the handover, but the re-run of a run that started no job, the merge of the
+  CI by request (the request `magnum fix --ci` will send), starts the CI workflow after its own push, runs a
+  cycle's local review rounds before its push and counts its fix records with Magnum's, split at the handover, but the re-run of a run that started no job, the merge of the
   parent, the open verdict's fixes and the CLI's fix commands for a PR the factory fixes come with the next builds
   of the fix lane, so `magnum
   config` (which `magnum install`, `daemon-restart` and `factory install` run with the build that will run) fails on
