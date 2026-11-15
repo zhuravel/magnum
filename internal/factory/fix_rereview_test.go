@@ -14,6 +14,7 @@ import (
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/factory/runtime"
 	"github.com/zhuravel/magnum/internal/fixwork"
+	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/postreview"
 	"github.com/zhuravel/magnum/internal/store"
@@ -727,6 +728,51 @@ func TestTheFixLaneReadsItsReReviewFromMagnumsRegistry(t *testing.T) {
 			t.Fatalf("the round's end %+v, want %+v", got.End, want)
 		}
 	})
+}
+
+// The fix lane reads magnum's answer to its other requests (an attention's
+// raise) from magnum's registry itself (magnumRegistry.MagnumAnswer over
+// the registry's file, read only), by the request's id: its state and
+// magnum's words (pending, done, failed with its answer), and an id the
+// table no longer holds, or no registry, as gone.
+func TestTheFixLaneReadsMagnumsAnswerFromItsRegistry(t *testing.T) {
+	l, st := magnumLayout(t)
+	ctx := t.Context()
+	m := NewMagnum(l, config.Defaults()).(MagnumFixes)
+	raise := fixwork.AttentionPayload{Repo: "example/shop", Number: 7, Raise: true, Cause: causeNeedsYou, Why: "1 call"}
+	var ids [3]int64
+	for i := range ids {
+		id, err := st.EnqueueRequest(ctx, fixwork.ReqFixAttention, raise)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[i] = id
+	}
+	const refused = "example/shop#7 needs you for an attention of magnum's own: nothing changed"
+	if err := st.CompleteRequest(ctx, ids[1], store.RequestDone, "example/shop#7 needs you: fix: 1 call"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CompleteRequest(ctx, ids[2], store.RequestFailed, refused); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		id   int64
+		want MagnumAnswer
+	}{
+		{"pending", ids[0], MagnumAnswer{State: store.RequestPending}},
+		{"done", ids[1], MagnumAnswer{State: store.RequestDone, Answer: "example/shop#7 needs you: fix: 1 call"}},
+		{"refused", ids[2], MagnumAnswer{State: store.RequestFailed, Answer: refused}},
+		{"gone", 9999, MagnumAnswer{Gone: true}},
+	} {
+		if got, err := m.MagnumAnswer(ctx, tc.id); err != nil || got != tc.want {
+			t.Errorf("%s: %+v, %v; want %+v", tc.name, got, err, tc.want)
+		}
+	}
+	none := NewMagnum(paths.Layout{Home: t.TempDir()}, config.Defaults()).(MagnumFixes)
+	if got, err := none.MagnumAnswer(ctx, ids[0]); err != nil || !got.Gone {
+		t.Errorf("no registry: %+v, %v; want gone", got, err)
+	}
 }
 
 // A call a cycle's settle took is dated at that settle (CallsAt), not at

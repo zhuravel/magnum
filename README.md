@@ -4607,7 +4607,10 @@ stages = [
   magnum_late_after`, end it held for you: each raises the PR's attention in Magnum by request, the cap's words
   before any calls the loop carries, with the factory's alert; a `fix_done` request to the factory lifts the
   fixer's calls by request (`magnum fix --done` sends one once the CLI's fix commands move to the factory); a raise
-  Magnum's requests table did not take is asked again at the next ticks while the loop stays held for it. Stopping
+  Magnum's requests table did not take is asked again at the next ticks while the loop stays held for it. A loop
+  that started over the factory's attention and ends needing you again replaces it with its own: Magnum takes the
+  raise over an attention whose mark is the factory's and in the PR's words, and refuses it over one of its own; the
+  factory reads Magnum's answer and says a refusal once (`fix.attention`, in Magnum's words). Stopping
   a loop whose re-review Magnum may hold (in `reviewing`, or still in `fixing` while it waits for Magnum's answer),
   or a loop that ends at `magnum_late_after`, asks Magnum to take that round back. A turn told its time was up
   before a pause is asked for its report again at its resume, and gets its grace from there. The settle and the

@@ -80,14 +80,15 @@ func (e *Engine) fixLane(ctx context.Context) {
 		e.tendReviewing(ctx, w)
 	}
 	// A loop held for you whose end's attention raise magnum's table did
-	// not take asks again with the key off too: it only tells magnum.
+	// not take asks again with the key off too, and one it took reads
+	// magnum's answer: it only tells magnum, and reads it.
 	held, err := e.reg.PRWorkIn(ctx, registry.PRWorkHeld)
 	if err != nil {
 		e.log.Warn("fix lane: read the loops held for you", "err", err)
 		return
 	}
 	for _, w := range held {
-		e.resendAttention(ctx, w)
+		e.tendAttention(ctx, w)
 	}
 	if !e.cfg.Factory.Fixes() {
 		return

@@ -29383,6 +29383,26 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `TestAChatCommentStartsNoReplyRound` stays the engine's (magnum's poll); fix_held_test's held starts and the
     readers split at `flipped_at` to T4a.3b; the CLI's routing of `magnum fix --decide` to T7. fix_test's,
     fix_loop_test's and fix_round_test's other rows stay where T4a.2's and T4a.3a's lists put them.
+- **The factory's held fixes start, and the fix data's readers split at the flip** (2026-11-15, task T4a.3b of the
+  move above, the last branch of T4a.3: the held fixes' starts and the readers split at `flipped_at`). The refusal of
+  `[factory] fix = "on"` stays; it lifts in T7's last commit, once the CLI reaches the factory's fix commands (ruling
+  D5), and this branch's readers land before it, as T4a.2's entry says. First, the findings of T4a.3a2's review:
+  - The factory's new held end replaces its earlier attention (X1, a P2 of the move). A loop that started over the
+    factory's attention X and ended needing you again raised Y; magnum took a raise only on a reviewed PR or in the
+    same words, so it refused Y and kept X, the factory never read the answer, and a later loop's lift of Y found
+    "nothing to lift", so X stayed up for good, which `magnum fix --done` refuses as the factory's. Now magnum's raise
+    replaces an attention that is the factory's (`replaceFactoryAttention`): the PR needs attention, its mark
+    (`pr.<id>.attention_by`) is the factory's, and the mark's words are the PR's message. The mark is written first in
+    the new words, then the message changes by a compare with the old words, and a change that fails puts the earlier
+    mark back (C10's order). An attention of magnum's own (no mark), or a mark whose words are not the PR's (magnum's
+    own attention went up after the factory's), is refused with nothing changed. The factory reads magnum's answer to
+    its raise (`MagnumFixes.MagnumAnswer`, by the request's id, as the re-review reads `FixReReview`'s), at each tick
+    of a held loop, with the key off too, and says a refusal once in fix.attention, in magnum's words, naming that
+    magnum's PR row keeps its own attention (`loopAttention.Answered` and `Refused`, written before the event, so a
+    restart says it no second time). Tests, failing first: `TestTheFactorysNewHeldEndReplacesItsEarlierAttention`
+    (engine: the replace, `fix --done` still refusing Y, the lift of Y back to reviewed, and the two refused rows) and
+    `TestARaiseMagnumRefusedIsSaidOnce` (factory; it needs the new interface, so its failure was shown with the base's
+    behavior switched back in: no read of the answer, no event; and with the answer not recorded, an event a tick).
 
 ## Learned rules
 

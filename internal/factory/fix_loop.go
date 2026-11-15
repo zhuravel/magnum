@@ -42,6 +42,7 @@ import (
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/github"
+	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
 )
 
@@ -380,13 +381,17 @@ type fixReReview struct {
 
 // loopAttention is the attention a loop's end asked magnum to raise on the
 // PR (fixwork.ReqFixAttention): its why, its cause, the request and when,
-// and when you lifted it (`magnum fix --done`).
+// and when you lifted it (`magnum fix --done`). Answered is when the lane
+// read magnum's answer to the raise (done, refused, or no longer in its
+// table), and Refused magnum's words of a raise it refused (attentionAnswer).
 type loopAttention struct {
-	Why     string    `json:"why"`
-	Cause   string    `json:"cause"`
-	Request int64     `json:"request,omitempty"`
-	At      time.Time `json:"at"`
-	Lifted  time.Time `json:"lifted,omitzero"`
+	Why      string    `json:"why"`
+	Cause    string    `json:"cause"`
+	Request  int64     `json:"request,omitempty"`
+	At       time.Time `json:"at"`
+	Lifted   time.Time `json:"lifted,omitzero"`
+	Answered time.Time `json:"answered,omitzero"`
+	Refused  string    `json:"refused,omitempty"`
 }
 
 // state is the loop as fixwork's loop row has it, for its calls
@@ -642,7 +647,7 @@ type loopEnding struct {
 // that ended it meanwhile wins), the loop's record of its end, with the
 // attention it raises recorded before magnum is asked (so a raise magnum's
 // table does not take, or that a daemon stop cuts, is sent again:
-// resendAttention), its lease released, its fixer parked and its checkout
+// tendAttention), its lease released, its fixer parked and its checkout
 // let go, the end's event, and for an end that needs you the PR's attention
 // raised by request and an alert.
 func (e *Engine) endFixLoop(ctx context.Context, w registry.PRWork, end loopEnding) {
@@ -702,7 +707,7 @@ func unreadWords(unread, ref string) string {
 // recorded at its end (l.Attention) on its PR row, silently: the factory
 // alerts you itself. Its request's id goes in the loop's record; a request
 // that cannot be written is said in the work's events (once while it fails,
-// again: a later tick's resend) and is sent again (resendAttention).
+// again: a later tick's resend) and is sent again (tendAttention).
 func (e *Engine) raiseAttention(ctx context.Context, w registry.PRWork, l fixLoop, again bool) {
 	a := l.Attention
 	id, err := e.askMagnum(ctx, fixwork.ReqFixAttention, fixwork.AttentionPayload{Repo: w.Repo, Number: w.Number, Raise: true,
@@ -728,22 +733,64 @@ func (e *Engine) raiseAttention(ctx context.Context, w registry.PRWork, l fixLoo
 	}
 }
 
-// resendAttention sends again the attention raise of PR work w's loop that
+// tendAttention sends again the attention raise of PR work w's loop that
 // magnum's requests table did not take at the loop's end (the review of
-// T4a.2, its P3-6), bounded as the reviewer's B6 on T4a.2b says: only while
-// the loop is held with that attention not lifted and its request still 0,
-// so a new loop's start (beginLoop writes a record with none) or `magnum fix
-// --done` (idle, lifted) drops it, and no late raise lands over a newer
-// state.
-func (e *Engine) resendAttention(ctx context.Context, w registry.PRWork) {
+// T4a.2, its P3-6), and reads magnum's answer to one it took
+// (attentionAnswer), bounded as the reviewer's B6 on T4a.2b says: only
+// while the loop is held with that attention not lifted, so a new loop's
+// start (beginLoop writes a record with none) or `magnum fix --done` (idle,
+// lifted) drops it, and no late raise lands over a newer state.
+func (e *Engine) tendAttention(ctx context.Context, w registry.PRWork) {
 	if w.Phase != registry.PRWorkHeld {
 		return
 	}
 	l, ok, err := e.readLoop(w)
-	if err != nil || !ok || l.Attention == nil || l.Attention.Request != 0 || !l.Attention.Lifted.IsZero() {
+	if err != nil || !ok || l.Attention == nil || !l.Attention.Lifted.IsZero() {
+		return
+	}
+	if l.Attention.Request != 0 {
+		e.attentionAnswer(ctx, w, l)
 		return
 	}
 	e.raiseAttention(ctx, w, l, true)
+}
+
+// attentionAnswer reads magnum's answer to the raise of the attention PR
+// work w's held loop l recorded (X1 of the review of T4a.3a2: the lane
+// recorded the request's id and never read the answer, so a raise magnum
+// refused vanished), as the re-review reads FixReReview's: a raise magnum
+// refused (the PR needs you for an attention of magnum's own, or its row
+// moved on) is said once (fix.attention, in magnum's words): magnum's PR
+// row keeps its own attention, so `magnum status` shows that one and not
+// the factory's. The answer goes in the loop's record (Answered, Refused)
+// before it is said, so a restart says it no second time; a raise magnum
+// has not answered yet, and a read that fails, are read again at the next
+// tick.
+func (e *Engine) attentionAnswer(ctx context.Context, w registry.PRWork, l fixLoop) {
+	a := l.Attention
+	if !a.Answered.IsZero() {
+		return
+	}
+	got, err := e.d.Fixes.MagnumAnswer(ctx, a.Request)
+	switch {
+	case err != nil:
+		e.log.Info("fix lane: read magnum's answer to an attention's raise", "work", w.ID, "request", a.Request, "err", err)
+		return
+	case got.State == store.RequestFailed:
+		a.Refused = cmp.Or(got.Answer, "magnum gave no words")
+	case !got.Gone && got.State != store.RequestDone:
+		return // magnum answers it at its next tick
+	}
+	a.Answered = e.now().UTC()
+	if err := e.writeLoop(w, l); err != nil {
+		e.log.Warn("fix lane: record magnum's answer to an attention's raise", "work", w.ID, "err", err)
+		return
+	}
+	if a.Refused != "" {
+		e.event(ctx, w.TaskID, "fix.attention", registry.PhaseFail, fmt.Sprintf("%s: magnum refused to raise the PR's attention (%s, magnum "+
+			"request %d): %s; magnum's PR row keeps its own attention, and the factory's loop stays held for you", workKey(w), a.Cause,
+			a.Request, a.Refused))
+	}
 }
 
 // askMagnum writes a request of kind to magnum's daemon (Deps.MagnumRequests)

@@ -15821,6 +15821,15 @@ func NewMagnum(l paths.Layout, cfg *config.Config) Magnum
     NewMagnum is magnum's review daemon of layout l, configured by cfg, as the
     factory's local review sees it (Magnum).
 
+type MagnumAnswer struct {
+	State, Answer string
+	Gone          bool
+}
+    MagnumAnswer is magnum's answer to a request the fix lane wrote
+    (MagnumFixes.MagnumAnswer): its state (store.RequestPending, Done or Failed)
+    and magnum's words, or Gone when the id is no longer in magnum's table (or
+    there is no registry).
+
 type MagnumFixes interface {
 	FixOwner(ctx context.Context, ref PRRef) (fixwork.FixOwner, bool, error)
 	FactoryOwned(ctx context.Context) ([]FixOwned, error)
@@ -15828,6 +15837,7 @@ type MagnumFixes interface {
 	FixPR(ctx context.Context, ref PRRef) (FixPR, error)
 	FixReReview(ctx context.Context, ref PRRef, fix fixwork.FixRef, request int64, since time.Time) (FixReReview, error)
 	GitHubLow(ctx context.Context, identity string) (engine.GitHubLow, bool, error)
+	MagnumAnswer(ctx context.Context, id int64) (MagnumAnswer, error)
 }
     MagnumFixes is magnum's registry as the fix lane reads it: FixOwner,
     the PR's owner row (ok false: none, so magnum fixes the PR; an error:
@@ -15835,9 +15845,11 @@ type MagnumFixes interface {
     FactoryOwned, the PRs whose row names the factory, with their flips,
     FixImport, the records of magnum's fix loop the import takes once per flip,
     FixPR, the PR as the fixer's start reads it, FixReReview, the re-review
-    of a fixer's push, and GitHubLow, magnum's record of an identity's run of
+    of a fixer's push, GitHubLow, magnum's record of an identity's run of
     low GitHub budget (engine.KVGitHubLow; ok false: none, or no registry),
-    which holds the fix lane's reads of GitHub as the identity (fix_threads.go).
+    which holds the fix lane's reads of GitHub as the identity (fix_threads.go),
+    and MagnumAnswer, magnum's answer to another request the lane wrote (an
+    attention's raise), by its id.
 
 type MagnumRequests interface {
 	EnqueueRequest(ctx context.Context, kind string, payload any) (int64, error)

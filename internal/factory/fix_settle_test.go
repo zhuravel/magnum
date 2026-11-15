@@ -41,6 +41,10 @@ type fakeMagnumRequests struct {
 	err       error
 	answer    func(kind string) (state, words string)
 	onEnqueue func(kind string)
+	// attention, when set, is magnum's answer to each attention request the
+	// lane writes (fakeMagnumFixes.MagnumAnswer reads it by the request's
+	// id); without it, magnum has not answered one yet.
+	attention func(p fixwork.AttentionPayload) (state, words string)
 }
 
 // magnumRequest is one request the fix lane wrote: its id, kind and
@@ -76,6 +80,12 @@ func (m *fakeMagnumRequests) EnqueueRequest(_ context.Context, kind string, payl
 		}
 		m.fixes.mu.Lock()
 		m.fixes.rereviews[*p.FixRef] = &fakeReReview{request: id, state: state, answer: words}
+		m.fixes.mu.Unlock()
+	}
+	if p, ok := payload.(fixwork.AttentionPayload); ok && kind == fixwork.ReqFixAttention && m.attention != nil {
+		state, words := m.attention(p)
+		m.fixes.mu.Lock()
+		m.fixes.answers[id] = MagnumAnswer{State: state, Answer: words}
 		m.fixes.mu.Unlock()
 	}
 	if m.cut > 0 {
@@ -708,6 +718,62 @@ func TestAnAttentionRaiseThatFailsIsSentAgain(t *testing.T) {
 			}
 			if evs := r.eventsWith("alert", "example/shop#7 needs you"); len(evs) != 1 {
 				t.Fatalf("alerts %+v, want the end's alone", r.events(0, "alert"))
+			}
+		})
+	}
+}
+
+// The factory reads magnum's answer to its raise of a held end's attention,
+// as it reads the re-review's (X1 of the review of T4a.3a2: it recorded the
+// request's id and never read the answer, so a raise magnum refused
+// vanished): a raise magnum refuses (the PR's attention is magnum's own) is
+// said once, in fix.attention, in magnum's words, naming that magnum's PR
+// row keeps its own attention, across a restart too; one magnum takes, or
+// one still pending, says nothing.
+func TestARaiseMagnumRefusedIsSaidOnce(t *testing.T) {
+	const refusal = "example/shop#7 needs you for an attention of magnum's own: the factory raises the attention of a reviewed PR, or " +
+		"replaces its own, alone; nothing changed"
+	call := "2101 P1 app/models/offer.rb:42: not fixed. The author's call: a schema change"
+	for _, tc := range []struct {
+		name, state, answer string
+		said                int // the fix.attention events that name the refusal
+	}{
+		{"magnum refuses the raise", store.RequestFailed, refusal, 1},
+		{"magnum takes the raise", store.RequestDone, "example/shop#7 needs you: fix: …", 0},
+		{"magnum has not answered yet", store.RequestPending, "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newSettleRig(t)
+			r.reqs.mu.Lock()
+			r.reqs.attention = func(fixwork.AttentionPayload) (string, string) { return tc.state, tc.answer }
+			r.reqs.mu.Unlock()
+			w, run := r.fixerAtWork(r.fixes, shopPR)
+			r.report(run, nil, call)
+			r.rt.endFixer(run, store.RunEnded, "", false)
+			r.fixTick()
+			if got := r.work(w.ID).Phase; got != registry.PRWorkHeld {
+				t.Fatalf("the loop is %s, want held for you", got)
+			}
+			for i := range 4 {
+				if i == 2 {
+					r.restart()
+				}
+				r.clock.Add(time.Minute)
+				r.fixTick()
+			}
+			evs := r.eventsWith("fix.attention", "magnum refused to raise the PR's attention")
+			if len(evs) != tc.said {
+				t.Fatalf("fix.attention %+v, want %d naming the refusal", r.events(0, "fix.attention"), tc.said)
+			}
+			if tc.said > 0 && (evs[0].Phase != registry.PhaseFail || !strings.Contains(evs[0].Text, refusal) ||
+				!strings.Contains(evs[0].Text, "magnum's PR row keeps its own attention")) {
+				t.Errorf("fix.attention %+v, want magnum's words and that its row keeps its own attention", evs[0])
+			}
+			if a := r.loop(w.ID).Attention; a == nil || (tc.said > 0) != (a.Refused != "") {
+				t.Errorf("the loop's record of its attention %+v, want its refusal recorded only when magnum refused it", a)
+			}
+			if raises := len(r.reqs.attentions(t)); raises != 1 {
+				t.Errorf("%d attention requests, want the end's raise alone", raises)
 			}
 		})
 	}

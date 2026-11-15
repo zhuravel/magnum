@@ -472,10 +472,15 @@ func (e *Engine) liftFactoryAttention(ctx context.Context, repo store.Repo, pr s
 // lifts its attention, and `magnum fix --done` would lift one up without
 // its mark. An attention already up in the same words (magnum's own fix
 // left it before the PR handed over) gets the mark too (C9): the factory
-// takes it as its raise from then on and waits on it.
+// takes it as its raise from then on and waits on it. An attention of the
+// factory's own in other words (an earlier held end's, which a later loop
+// started over) is replaced (replaceFactoryAttention).
 func (e *Engine) raiseFactoryAttention(ctx context.Context, repo store.Repo, pr store.PR, msg string, p fixwork.AttentionPayload) (string, error) {
 	label := fmt.Sprintf("%s#%d", repo.FullName(), pr.Number)
 	already := pr.State == store.PRNeedsAttention && deref(pr.LastError) == msg
+	if !already && pr.State == store.PRNeedsAttention {
+		return e.replaceFactoryAttention(ctx, repo, pr, msg, p)
+	}
 	if !already && pr.State != store.PRReviewed {
 		return "", fmt.Errorf("%s is %s: the factory raises the attention of a reviewed PR alone", label, pr.State)
 	}
@@ -497,4 +502,46 @@ func (e *Engine) raiseFactoryAttention(ctx context.Context, repo store.Repo, pr 
 	e.event(ctx, "warn", prSubject(repo, pr.Number), "fix.factory_attention", "the factory raised the PR's attention ("+p.Cause+"): "+msg,
 		map[string]any{"cause": p.Cause, "raise": true})
 	return fmt.Sprintf("%s needs you: %s", label, msg), nil
+}
+
+// replaceFactoryAttention is raiseFactoryAttention's raise of msg over pr's
+// attention in other words (X1 of the review of T4a.3a2): a loop that
+// started over the factory's attention and ended needing you again raises
+// its own, and magnum's refusal of it kept the earlier one up for good,
+// since the factory's lift of the new words found nothing to lift and
+// `magnum fix --done` refuses the factory's attention. Only an attention
+// the factory raised is replaced: its mark is the factory's and its words
+// are the PR's message (an attention of magnum's own, or one magnum raised
+// after the factory's, is refused with nothing changed). The mark is
+// written first, in msg's words, then the message changes by a compare
+// with the words it replaces, and a change that fails puts the earlier
+// mark back (C10): no attention of the factory's stands without its mark.
+func (e *Engine) replaceFactoryAttention(ctx context.Context, repo store.Repo, pr store.PR, msg string, p fixwork.AttentionPayload) (string, error) {
+	label := fmt.Sprintf("%s#%d", repo.FullName(), pr.Number)
+	was := deref(pr.LastError)
+	by, ok, err := e.attentionByOf(ctx, pr.ID)
+	switch {
+	case err != nil:
+		return "", fmt.Errorf("%s needs you, and whether the factory raised it cannot be read (%w): nothing changed", label, err)
+	case !ok || by.By != attentionByFactory || by.Message != was:
+		return "", fmt.Errorf("%s needs you for an attention of magnum's own: the factory raises the attention of a reviewed PR, or "+
+			"replaces its own, alone; nothing changed", label)
+	}
+	if err := e.markFactoryAttention(ctx, pr.ID, msg, p.Cause); err != nil {
+		return "", fmt.Errorf("%s: the factory's mark of its attention cannot be written (%w): nothing changed", label, err)
+	}
+	err = e.st.TransitionPR(ctx, pr.ID, []string{store.PRNeedsAttention}, store.PRNeedsAttention, func(u *store.PRUpdate) {
+		u.Set("last_error", msg)
+		u.Where("last_error", was)
+	})
+	if err != nil {
+		if werr := e.st.SetKV(ctx, kvPRAttentionBy(pr.ID), rowJSON(by)); werr != nil { // the earlier attention keeps its mark
+			e.log.Warn("fix: put back the factory's mark of its attention", "pr", pr.ID, "err", werr)
+		}
+		return "", fmt.Errorf("%s moved on meanwhile: %w", label, err)
+	}
+	e.setKV(ctx, KVPRAttention(pr.ID), attention.KindFix)
+	e.event(ctx, "warn", prSubject(repo, pr.Number), "fix.factory_attention", "the factory replaced its attention of the PR ("+p.Cause+"): "+msg,
+		map[string]any{"cause": p.Cause, "raise": true, "replaced": true})
+	return fmt.Sprintf("%s needs you: %s (in place of the factory's earlier attention)", label, msg), nil
 }

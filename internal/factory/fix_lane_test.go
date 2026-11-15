@@ -371,6 +371,10 @@ type fakeMagnumFixes struct {
 	// lows is magnum's record of each identity's run of low GitHub budget
 	// (engine.KVGitHubLow).
 	lows map[string]engine.GitHubLow
+	// answers are magnum's answers to the other requests the lane wrote,
+	// by id (fakeMagnumRequests.attention writes them); a request with
+	// none is pending.
+	answers map[int64]MagnumAnswer
 }
 
 // fakeReReview is a re-review the factory asked of magnum: its request,
@@ -433,7 +437,19 @@ type ownerRead struct {
 
 func newFakeMagnumFixes(reg *registry.Registry) *fakeMagnumFixes {
 	return &fakeMagnumFixes{reg: reg, now: time.Now, owners: map[PRRef]fixwork.FixOwner{}, prs: map[PRRef]FixPR{},
-		imports: map[PRRef]FixImport{}, rereviews: map[fixwork.FixRef]*fakeReReview{}, lows: map[string]engine.GitHubLow{}}
+		imports: map[PRRef]FixImport{}, rereviews: map[fixwork.FixRef]*fakeReReview{}, lows: map[string]engine.GitHubLow{},
+		answers: map[int64]MagnumAnswer{}}
+}
+
+// MagnumAnswer is magnum's answer to request id (answers), pending when it
+// has none.
+func (f *fakeMagnumFixes) MagnumAnswer(_ context.Context, id int64) (MagnumAnswer, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if a, ok := f.answers[id]; ok {
+		return a, nil
+	}
+	return MagnumAnswer{State: store.RequestPending}, nil
 }
 
 func (f *fakeMagnumFixes) FixOwner(ctx context.Context, ref PRRef) (fixwork.FixOwner, bool, error) {
