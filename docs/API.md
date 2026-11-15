@@ -51,7 +51,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [registrytest](#registrytest) | Package registrytest gives tests a factory registry without migrating one for each of them: the first call in a test binary migrates a template database in memory, and every call starts from a copy of its bytes. |
 | [runtime](#runtime) | Package runtime is the factory's agent runtime: the owner rows of its tasks in the factory's own agents store, the launches it records before any workspace exists, the prompt ledger that never sends a prompt of unknown delivery twice, the pauses that are not failures, and a watchdog with its recovery steps (docs/superpowers/specs/2026-11-03-factory-design.md, sections 4.3, 10 and 10.1). |
 | [stats](#stats) | Package stats measures how much the factory still asks of the operator: per task, the messages typed, the messages that only start a step, the answer batches, the card decisions, the operator's time on cards and the time a task waited on them, computed from the factory registry's evidence records alone (spans, inputs, questions, decisions and review rounds) and set against the baseline frozen before the first task (milestone 1's exit test); and, for a task with a published PR, the PR's quality: what the local review missed at magnum's first posted round (the escape checks) and the PR's CI failures after the publish (its CI checks). |
-| [factoryread](#factoryread) | Package factoryread is the review side's read of what the factory keeps: the local review round of a pull request the factory published, from its registry (factory.db), and the task's plan, ticket and answers, from the task's directory, for the review retro (DECISIONS "The review retro tags factory-origin misses and their stage"); and a task's local review rounds, their heads and roles and its answered questions with every answer they had, for the replay of a round as an eval case (LocalReview, `magnum eval add --local-task`), and a task's Codex mark and published PR before its replay (TaskCodex); and the factory's hold on the fixes of one of your PRs (LeaseOf), which magnum's review side reads, and the fix loops at work (FixJobs), which `magnum factory install --drain` waits for. |
+| [factoryread](#factoryread) | Package factoryread is the review side's read of what the factory keeps: the local review round of a pull request the factory published, from its registry (factory.db), and the task's plan, ticket and answers, from the task's directory, for the review retro (DECISIONS "The review retro tags factory-origin misses and their stage"); and a task's local review rounds, their heads and roles and its answered questions with every answer they had, for the replay of a round as an eval case (LocalReview, `magnum eval add --local-task`), and a task's Codex mark and published PR before its replay (TaskCodex); and the factory's hold on the fixes of one of your PRs (LeaseOf), which magnum's review side reads, and the fix loops at work (FixJobs), which `magnum factory install --drain` waits for; and a round of the local review by its cycle's id, with the reports its folder holds (CycleOf, RoundFilesOf), which magnum's re-review of a factory fix builds on. |
 | [fixwork](#fixwork) | Package fixwork is the fix loop's code that both daemons need: magnum's engine, which runs the loop today, and the factory, which takes it over (DECISIONS "The fix loop moves into the factory"). |
 | [fsx](#fsx) | Package fsx holds the file helpers several packages share: an atomic file write, plain or confined to an os.Root, a replacement without disk syncs, a size-limited read of a regular file, plain or inside an os.Root, the check of a file holding a secret, an existence check and a canonical path. |
 | [github](#github) | Package github is magnum's GitHub access layer. |
@@ -6185,6 +6185,17 @@ func (c *Config) SkillFile(src string) string
     (SkillPath, RoleSkillPath): its startup copy when the daemon's snapshot
     holds one, else src itself.
 
+func (c *Config) SkillSum(src string) (string, error)
+    SkillSum is the SHA-256 (hex) of the skill at src (SkillPath, RoleSkillPath)
+    as a judge or fix role reads it: in the daemon the copy its snapshot took
+    at startup (SkillFile), whatever the file holds now; without a snapshot,
+    or for a skill it could not copy, the binary's own copy for EmbeddedSkill
+    and EmbeddedFixSkill, else the file as it is. It is what the factory records
+    of a local round's judge skill (registry.Cycle.SkillHash, the SHA-256 of the
+    skill file it wrote), so the two compare (DECISIONS "Magnum's re-review of
+    a factory fix builds on its local round"). A file that cannot be read is an
+    error.
+
 func (c *Config) SnapshotFactoryPrompts(skillDir string, now time.Time, extra ...string) (*PromptSnapshot, error)
     SnapshotFactoryPrompts is SnapshotPrompts for the factory daemon: the
     prompts the roles name and extra (the factory's, factory.PromptNames), and
@@ -7882,6 +7893,13 @@ type Prompt struct {
 	Shared string
 }
     Prompt is a resolved prompt template.
+
+func (p Prompt) Hash() string
+    Hash is p's hash as the factory's runtime records a role's prompt
+    (registry.RoleRun.PromptHash): the first 12 hex digits of the SHA-256 of its
+    shared blocks (Shared), a NUL and its text. Magnum's re-review of a factory
+    fix compares its judge's with the one the factory's local round ran with
+    (DECISIONS "Magnum's re-review of a factory fix builds on its local round").
 
 type PromptSnapshot struct {
 	LoadedAt time.Time
@@ -19897,14 +19915,16 @@ directory, for the review retro (DECISIONS "The review retro tags factory-origin
 misses and their stage"); and a task's local review rounds, their heads and
 roles and its answered questions with every answer they had, for the replay
 of a round as an eval case (LocalReview, `magnum eval add --local-task`),
-and a task's Codex mark and published PR before its replay (TaskCodex); and the
-factory's hold on the fixes of one of your PRs (LeaseOf), which magnum's review
-side reads, and the fix loops at work (FixJobs), which `magnum factory install
---drain` waits for. It only reads: the registry is opened read only (mode=ro,
-never created, so nothing writes its file or its WAL), with a busy timeout,
-and closed after each read; a task's files are read inside an os.Root of
-its directory. It knows the factory's schema only as far as these reads
-need (pr_links, review_findings, review_cycles, tasks, events, questions,
+and a task's Codex mark and published PR before its replay (TaskCodex);
+and the factory's hold on the fixes of one of your PRs (LeaseOf), which magnum's
+review side reads, and the fix loops at work (FixJobs), which `magnum factory
+install --drain` waits for; and a round of the local review by its cycle's id,
+with the reports its folder holds (CycleOf, RoundFilesOf), which magnum's
+re-review of a factory fix builds on. It only reads: the registry is opened
+read only (mode=ro, never created, so nothing writes its file or its WAL),
+with a busy timeout, and closed after each read; a task's files are read inside
+an os.Root of its directory. It knows the factory's schema only as far as these
+reads need (pr_links, review_findings, review_cycles, tasks, events, questions,
 question_answers, pr_work, which a factory older than it lacks) and never
 migrates it: internal/factory/registry owns it, whose types (registry.Question)
 the questions are read into.
@@ -19923,6 +19943,10 @@ const TaskFileMax = 1 << 20
 
 
 VARIABLES
+
+var ErrNoCycle = errors.New("the factory's registry has no such review cycle")
+    ErrNoCycle is CycleOf's error when the factory's registry holds no review
+    cycle of that id: the round the request named is gone.
 
 var ErrNoRegistry = errors.New("the factory's registry does not exist")
     ErrNoRegistry is Published's error when the factory's registry does not
@@ -20062,6 +20086,63 @@ func (t LocalTask) AnswersAt(at time.Time) (qs []registry.Question, left int)
     the recommendation (as the factory decides it: the recommended label,
     spaces trimmed). left counts the answers given at at or later, first answers
     and revisions alike, which are not there.
+
+type ReviewCycle struct {
+	ID, TaskID            int64
+	N                     int
+	HeadBefore, HeadAfter string
+	SkillHash             string
+	Started, Ended        time.Time
+	Exit                  string
+}
+    ReviewCycle is one round of the factory's local review (review_cycles) as
+    magnum's re-review of a factory fix reads it, by its id (DECISIONS "Magnum's
+    re-review of a factory fix builds on its local round"): the task it is of
+    and its number in the task's loop (N), the head it started on and the head
+    it left, the SHA-256 of the judge skill it ran with, when it began and ended
+    (Ended zero while it runs) and the loop's exit after it ("" when the loop
+    went on).
+
+func CycleOf(ctx context.Context, path string, id int64) (ReviewCycle, error)
+    CycleOf reads review cycle id of the factory's registry at path, read only.
+    A registry that does not exist is ErrNoRegistry, one without the cycle
+    ErrNoCycle, and one that cannot be read (not a database, a row whose time
+    does not parse) another error.
+
+func (c ReviewCycle) Clean() bool
+    Clean reports whether the round ended with the loop's exit clean
+    (registry.ExitClean): the local review found nothing more to fix.
+
+type RoundFiles struct {
+	Outcome, Verdict string
+	Counts           [4]int
+	Missing          []string
+	Reports          []RoundReport
+}
+    RoundFiles is what a local round left in its folder: the result the factory
+    keeps of it (the round's outcome, the judge's verdict, its findings' counts
+    by priority, P0 to P3, and the reviewer roles whose report the judge went
+    without) and the round's reports (RoundReport), the reviewers' first,
+    in the order asked, then the judge's result.
+
+func RoundFilesOf(dir string, n int, names []string) (RoundFiles, error)
+    RoundFilesOf reads the round of review cycle n in dir, the folder
+    the factory keeps it in (a task's directory: Layout.FactoryTaskDir),
+    read only and inside dir: the result the factory wrote at the round's
+    end (local-review-<n>.json, evalrun.LocalResultFile), then, in the report
+    directory it names, each of names that is there (the reviewers' reports,
+    config.Role.ReportFile) and the judge's result file it names. A result that
+    is missing or does not read, a report directory outside dir, no judge's
+    result, no reviewer's report, and a file larger than TaskFileMax are errors:
+    such a round cannot be built on.
+
+type RoundReport struct {
+	Name  string
+	Data  []byte
+	Judge bool
+}
+    RoundReport is one file of a local round's report directory: its name there,
+    its bytes, and whether it is the round's judge's result.
 
 type Task struct {
 	ID           int64
@@ -21984,16 +22065,25 @@ type LedgerRead struct {
     (zero: the last read did not fail).
 
 type LocalRound struct {
+	Cycle      int64  `json:"cycle,omitempty"`
 	SHA        string `json:"sha"`
 	PromptHash string `json:"prompt_hash,omitempty"`
 	SkillHash  string `json:"skill_hash,omitempty"`
 	File       string `json:"file,omitempty"`
 }
-    LocalRound is the factory's local review round of a fix at SHA, the prompt
-    and skill hashes it ran with and the file that holds its reports (File, a
-    path in the factory's task or PR work directory). A re-review whose request
-    carries it may build on it (T5b); magnum keeps it with the round's request
-    until then and does nothing with it.
+    LocalRound is the factory's local review round of a fix that the forced
+    re-review of its push builds on (DECISIONS "Magnum's re-review of a factory
+    fix builds on its local round"): Cycle, the round's id in the factory's
+    registry (review_cycles.id), by which magnum reads it, never by task; SHA,
+    the head it reviewed; and PromptHash, the hash of its judge's prompt and
+    the judge prompts' shared blocks as it ran (config.Prompt.Hash), which
+    the registry keeps nowhere. Magnum's daemon runs the judge alone on that
+    round (the local check) only when the registry says it ended clean at SHA,
+    SHA is the pushed head and the head magnum checks out, and the prompt hash
+    and the registry's skill hash are its own; any other round is the prior
+    round of a full re-review. SkillHash and File are kept from the first shape
+    and not read: the registry's skill hash is the one compared, and the round's
+    reports are read from the round's own folder.
 
 type MagnumThread struct {
 	RootID     int64     `json:"root_id"`
