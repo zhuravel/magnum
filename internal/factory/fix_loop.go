@@ -37,9 +37,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/fsx"
+	"github.com/zhuravel/magnum/internal/github"
+	"github.com/zhuravel/magnum/internal/textx"
 )
 
 // fixLoopFile is the loop's record in the PR work's folder.
@@ -67,7 +70,18 @@ type fixLoop struct {
 	Optional  []fixwork.OptionalCall `json:"optional,omitempty"`
 	ReReview  *fixReReview           `json:"rereview,omitempty"`
 	Attention *loopAttention         `json:"attention,omitempty"`
-	Ended     string                 `json:"ended,omitempty"`
+	// Over is the attention an earlier loop's held end raised on magnum's
+	// PR row that this loop started over, while it is not lifted (nil after
+	// a push: magnum's re-review of it replaces that attention). A failed or
+	// capped end keeps its decision calls in its own words
+	// (fixwork.KeepDecisions), and a quiet end that built every decision it
+	// asks lifts it (Lift, liftOver; the engine's liftDecided).
+	Over *loopAttention `json:"over,omitempty"`
+	// Lift is what the last settle found the loop built of Over's calls
+	// when it covers them all: the decisions built and the calls left as
+	// optional calls (nil: none, or not all).
+	Lift  *loopLift `json:"lift,omitempty"`
+	Ended string    `json:"ended,omitempty"`
 	// ContextUnknown is when the PR's fixer pane first showed no context
 	// figure (fix.context_unknown, said once per PR until a figure is
 	// read), which every loop on the PR keeps (beginLoop).
@@ -101,6 +115,15 @@ type fixLoop struct {
 	// OthersUnread is what the fixer of the last cycle did not get of the
 	// other reviewers' items ("not read (HTTP 502)"; "" when it got all).
 	OthersUnread string `json:"others_unread,omitempty"`
+}
+
+// loopLift is what a settle that pushed nothing and left nothing found its
+// fixer did of every call of the attention its loop started over (Over):
+// the decisions of yours it built (Built) and the calls to decide magnum's
+// P3 it left as optional calls (Optional), which hold nothing.
+type loopLift struct {
+	Built    int `json:"built,omitempty"`
+	Optional int `json:"optional,omitempty"`
 }
 
 // loopSpan is a loop's cycle at work: from its start to its push's
@@ -458,22 +481,152 @@ func (e *Engine) beginLoop(w registry.PRWork, by string) error {
 // refused, stopped or switched off before it: Unstarted, with no attention
 // of its own), what that loop started from, so a start that did not go out
 // drops no call of yours and no import (R-P3-1 of the review of T4a.3a's
-// fix round). The spans are the earlier loop's.
+// fix round). The spans are the earlier loop's. The attention the loop
+// starts over (Over) is the earlier loop's held end's, else the one that
+// loop started over and left up (it ended quietly, or did not start), while
+// it is not lifted: magnum's PR row still asks it, so its calls stay asked
+// too.
 func (e *Engine) nextLoop(w registry.PRWork, by string, now time.Time) fixLoop {
 	prev, had, _ := e.readLoop(w)
 	l := fixLoop{Work: w.ID, StartedAt: now, By: by, Runs: prev.Runs, ContextUnknown: prev.ContextUnknown, Optional: prev.Optional,
 		Unstarted: true, Spans: prev.Spans, SpansCut: prev.SpansCut}
-	switch a := prev.Attention; {
-	case had && prev.Unstarted && a == nil: // the start before did not go out: this one starts from where it started
-		l.Calls = prev.Calls
-	case a != nil && a.Lifted.IsZero(): // the calls its held end asked stay asked
-		l.Calls = prev.Calls
+	over := prev.Attention
+	if over == nil {
+		over = prev.Over
+	}
+	switch {
+	case had && prev.Unstarted && prev.Attention == nil: // the start before did not go out: this one starts from where it started
+		l.Calls, l.Over = prev.Calls, prev.Over
+	case over != nil && over.Lifted.IsZero(): // the calls its held end asked stay asked
+		l.Calls, l.Over = prev.Calls, over
 	case !had: // the PR's first loop since the handover: magnum's calls, as the import took them
 		if in, ok := e.importedCalls(w); ok {
 			l.Calls, l.Optional = in.Calls, in.Optional
 		}
 	}
 	return l
+}
+
+// keptDecisions is msg, the words of PR work w's loop l's end that raises
+// an attention of cause, with the decision calls of the attention the loop
+// started over (l.Over) that GitHub does not show built, when the end is a
+// failed run or the cap and asks no call of its own (fixwork.KeepDecisions,
+// the engine's keepDecisions): a person's decision never closes on a
+// failure, and the next fix builds it. msg as it is for any other end.
+func (e *Engine) keptDecisions(ctx context.Context, w registry.PRWork, l fixLoop, cause, msg string) string {
+	if o := l.Over; o == nil || !o.Lifted.IsZero() || (cause != causeFailed && cause != causeCapped) {
+		return msg
+	}
+	return fixwork.KeepDecisions(fixwork.AttentionMessage(l.Over.Why), msg, e.callsOpen(ctx, w, l))
+}
+
+// callsOpen says whether the fixer's call in a thread (by its first
+// comment's id) that loop l of PR work w asks you about is still open on
+// GitHub (fixwork.CallOpen; the engine's callsOpen): no fix-marked reply of
+// the fixer's came there since it was made. The PR's threads are read once,
+// when first asked, as its poll identity; a call the loop has no time for,
+// a thread the read does not list, a read that fails and a poll identity
+// below the floor (no read then) count as open: a person's decision never
+// closes on a guess.
+func (e *Engine) callsOpen(ctx context.Context, w registry.PRWork, l fixLoop) func(thread string) bool {
+	calls := e.fixerCalls(w, l)
+	read := e.threadsOnce(ctx, w)
+	pr := e.turnPR(ctx, w)
+	author := github.Account(pr.Author, pr.AuthorType)
+	own := e.magnumLogins(w, pr)
+	byAuthor := func(login, typ string) bool { return github.SameAccount(github.Account(login, typ), author) }
+	isOwn := func(login, typ string) bool {
+		a := github.Account(login, typ)
+		return slices.ContainsFunc(own, func(o string) bool { return github.SameAccount(o, a) })
+	}
+	return func(thread string) bool {
+		id, err := strconv.ParseInt(thread, 10, 64)
+		at, ok := calls[id]
+		if err != nil || !ok {
+			return true
+		}
+		if _, low := e.threadsLow(ctx, w); low {
+			return true
+		}
+		threads, err := read()
+		if err != nil {
+			return true
+		}
+		for _, t := range threads {
+			if all := t.AllComments(); len(all) > 0 && all[0].ID == id {
+				return fixwork.CallOpen(all, at, byAuthor, isOwn)
+			}
+		}
+		return true
+	}
+}
+
+// liftOver asks magnum to lift the attention PR work w's loop l started
+// over (l.Over), by request in its words, once the settle found that the
+// loop built or left as optional calls every call it asks (l.Lift) and the
+// loop pushed nothing and left you nothing (the engine's liftDecided), and
+// records it lifted, with fix.decisions_built, or fix.optional_lifted when
+// an optional call covered one of its calls. A request that cannot be
+// written is said (fix.attention) and lifts nothing: the next loop still
+// starts over the attention.
+func (e *Engine) liftOver(ctx context.Context, w registry.PRWork, l fixLoop, role string) {
+	o, lift := l.Over, l.Lift
+	if o == nil || lift == nil || !o.Lifted.IsZero() {
+		return
+	}
+	now := e.now().UTC()
+	if _, err := e.askMagnum(ctx, fixwork.ReqFixAttention, fixwork.AttentionPayload{Repo: w.Repo, Number: w.Number, Cause: o.Cause, Why: o.Why,
+		At: now}); err != nil {
+		e.event(ctx, w.TaskID, "fix.attention", registry.PhaseFail, fmt.Sprintf("%s: magnum could not be asked to lift the PR's attention, "+
+			"whose calls the fixer built (%v): it stands until `magnum fix --done`", workKey(w), err))
+		return
+	}
+	o.Lifted = now
+	if err := e.writeLoop(w, l); err != nil {
+		e.log.Warn("fix lane: record a lifted attention", "work", w.ID, "err", err)
+	}
+	kind, did := "fix.decisions_built", role+" built every decision you made"
+	if n := lift.Optional; n > 0 {
+		left := fmt.Sprintf("left %s of the attention as %s, which %s nothing before the merge", textx.Count(n, "call", "calls"),
+			textx.Plural(n, "an optional call", "optional calls"), textx.Plural(n, "holds", "hold"))
+		kind, did = "fix.optional_lifted", role+" "+left
+		if lift.Built > 0 {
+			did = role + " built every decision you made and " + left
+		}
+	}
+	e.event(ctx, w.TaskID, kind, registry.PhaseInfo, fmt.Sprintf("%s: %s: magnum lifts the PR's attention, with no new round", workKey(w), did))
+}
+
+// overLift is what the settle of PR work w's loop l finds its fixer did of
+// every call of the attention the loop started over (l.Over): the decisions
+// it built (built, decisionsLeft) and the calls to decide magnum's P3 at the
+// place where it left the call's thread as an optional call (optional, by
+// thread, its place: attention.MagnumsDecision), when they cover every call
+// of an attention of decision calls alone (fixwork.CallsDecided); nil when
+// they do not. An optional call is the fixer's word, so it covers no other
+// call, and none without the external file beside the report (handed): a
+// decision of yours in its thread was read there.
+func overLift(l fixLoop, built map[int64]bool, optional map[int64]string, handed bool) *loopLift {
+	if !handed {
+		optional = nil
+	}
+	if o := l.Over; o == nil || !o.Lifted.IsZero() || len(built) == 0 && len(optional) == 0 {
+		return nil
+	}
+	msg := fixwork.AttentionMessage(l.Over.Why)
+	covered := map[int64]bool{}
+	if calls, ok := attention.FixDecisionCalls(msg); ok {
+		for _, c := range calls {
+			id, err := strconv.ParseInt(c.Thread, 10, 64)
+			if place, ok := optional[id]; err == nil && ok && !built[id] && attention.MagnumsDecision(c, "P3", place) {
+				covered[id] = true
+			}
+		}
+	}
+	if !fixwork.CallsDecided(msg, func(id int64) bool { return built[id] || covered[id] }) {
+		return nil
+	}
+	return &loopLift{Built: len(built), Optional: len(covered)}
 }
 
 // loopEnding is how a loop ends: its event's kind (fix.done, fix.needs_you,
@@ -504,6 +657,7 @@ func (e *Engine) endFixLoop(ctx context.Context, w registry.PRWork, end loopEndi
 	l := e.loopOf(w)
 	l.Ended = cmp.Or(end.cause, strings.TrimPrefix(end.kind, "fix."))
 	l.closeSpan(e.now().UTC())
+	end.msg = e.keptDecisions(ctx, w, l, end.cause, end.msg) // a failure or the cap keeps your decisions in its words
 	if end.cause != "" {
 		l.Attention = &loopAttention{Why: end.msg, Cause: end.cause, At: e.now().UTC()}
 		l.recordCalls(e.now().UTC(), end.cause == causeFailed || end.cause == causeCapped)

@@ -346,6 +346,13 @@ var (
 	openOptionalIn  = fixwork.OpenOptionalIn
 )
 
+// Your decisions at a loop's end (fixwork's decisions.go, moved with the
+// factory's loop end, its first reader there), under the engine's names.
+var (
+	callsDecided  = fixwork.CallsDecided
+	keepDecisions = fixwork.KeepDecisions
+)
+
 // FixCalls are the calls of the findings the fixer of the loop st left to
 // the author, with those its earlier cycles carry, as the loop's end names
 // them (fixwork.FixCalls).

@@ -29207,6 +29207,39 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `TestTheLoopRecordKeepsTheSpansOfItsLastTenLoops` (the loop before the last ten kept is busy now, where it was
     not, a re-review between two kept spans is not, and a record that cut nothing holds no time before its first
     span; with the rule dropped it fails).
+  - A loop that built every decision it asks lifts the attention it started over (concern 5 of T4a.3a's review, the
+    engine's `liftDecided`). T4a.3a's new loop kept an earlier loop's calls but not its attention, so nothing knew
+    what to lift. The loop record now keeps the attention it starts over (`Over`: the earlier held end's, else the
+    one that loop started over and left up, after a quiet end or a start that did not go out, while it is not
+    lifted, its calls kept with it; nil after a push, whose forced re-review clears magnum's attention words). A
+    settle that pushed nothing and left nothing records what its fixer did of every call of `Over` (`Lift`: the
+    decisions it built, `decisionsLeft`'s, and the calls to decide magnum's P3 at the place where it left the call's
+    thread as an optional call, `attention.MagnumsDecision`, counted only with the external file read, over an
+    attention of decision calls alone, `fixwork.CallsDecided`), and the loop's quiet end asks magnum to lift `Over` by
+    request in its words (`fixwork.ReqFixAttention`, Raise false), with fix.decisions_built or fix.optional_lifted,
+    and records it lifted; a request that cannot be written is said (fix.attention) and lifts nothing. Tests:
+    `TestALoopThatBuiltEveryDecisionLiftsTheAttention` (failing first: no lift), the port of fix_optional_test's
+    `TestAnOptionalCallLiftsTheEarlierAttentionOfItsP3` (its six rows; failing first in "every call covered"; its
+    guards proved by mutants: the external file's check dropped fails "no lift without the threads read", the
+    place's check dropped fails "covers only magnum's P3 at its place"; the engine's check of the look's words at
+    the merge is T4d's), and `TestALoopThatBuiltYourDecisionKeepsAnAttentionThatAsksMore`.
+  - A failed or capped end names the decision calls of the attention it replaces still open, after its own words
+    (concern 5's second half, the engine's `keepDecisions`; T4a.3a kept them for the decision marks alone):
+    `endFixLoop` passes its words through `keptDecisions` over `Over`, and `callsOpen` reads the threads once, as
+    the poll identity, for the calls it would keep: a call the fixer built (its fix-marked reply after it) goes,
+    and a read that fails, a thread it does not list and a poll identity below the floor (no read then) count as
+    open. `keepDecisions` and `callsDecided` move into fixwork (`KeepDecisions`, `CallsDecided`, decisions.go) with
+    their first factory reader; the engine calls them under its names. Test, failing first:
+    `TestAFailedRunKeepsYourDecisions` (rows: no report, a failed push, a failed push after it built your decision,
+    and a failed run after the loop pushed, which the mutant that keeps `Over` after a push fails; your decision is
+    still marked in the next loop's file). The engine's row "a failed push over an attention raised before the
+    record" has no factory port: the factory's held end records its calls with its attention (`recordCalls`), so
+    no attention stands without its calls' times. fixwork's `TestAnAttentionWithMoreThanDecisionsStillNeedsYou`
+    (the port by name: its rule is fixwork's now; the engine's runs on the same code) and
+    `TestAFailedEndKeepsTheDecisionCallsOfTheAttentionItReplaces`.
+  - The two `decisionsLeft` tests, of code T4a.3a landed, ported as they are, each proved by the mutant that drops
+    `decisionsLeft` at the settle (both fail, and so does the lift's test): `TestADecisionTheFixerDidNotBuildGoesBackBesideWhatItLeft`
+    and `TestADecisionTheFixerDidNotBuildGoesBackToNeedsYou`.
 
 ## Learned rules
 

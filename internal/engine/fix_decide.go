@@ -273,25 +273,6 @@ func (e *Engine) recordFixCalls(ctx context.Context, prID int64, msg string, kep
 	e.setFixCallTimes(ctx, prID, calls)
 }
 
-// callsDecided reports whether msg, a PR's attention, asks for the fixer's
-// decision calls alone (attention.FixDecisionCalls) and decided says that
-// the author decided in each one's thread: nothing else is asked of them,
-// so a loop may start over it, and once the fixer built them all it is
-// lifted.
-func callsDecided(msg string, decided func(thread int64) bool) bool {
-	calls, ok := attention.FixDecisionCalls(msg)
-	if !ok {
-		return false
-	}
-	for _, c := range calls {
-		id, err := strconv.ParseInt(c.Thread, 10, 64)
-		if err != nil || !decided(id) {
-			return false
-		}
-	}
-	return true
-}
-
 // decisionsLeft is entries, the fixer's "## Needs you", with an entry of
 // magnum's for each decision of the job's external file that the fixer
 // neither built nor left there, and the decisions it built: those whose
@@ -411,38 +392,6 @@ func (e *Engine) liftDecided(ctx context.Context, job *fixJob, built map[int64]b
 		}
 	}
 	e.event(ctx, "info", job.subject(), kind, fmt.Sprintf("%s: the review of %s stands, with no new round", did, textx.ShortSHA(pr.HeadSHA)), job.eventData())
-}
-
-// keepDecisions is msg, the attention a fix job raises over old, the
-// PR's attention it replaces, with old's decision calls (attention.DecisionCall)
-// that open says are still open after msg's own words, when msg asks for no
-// call of its own (a failed run, the cap): a person's decision never closes
-// on a failure, and the next `magnum fix` finds those calls still open
-// (fixerCalls, at the time recorded for them: recordFixCalls) and builds
-// the decisions made on them. A call GitHub shows the fixer built (callsOpen)
-// is done and goes. A message with calls of its own is the fixer's last
-// word on them (decisionsLeft put back the ones it did not build), and
-// stays as it is.
-func keepDecisions(old, msg string, open func(thread string) bool) string {
-	if !attention.FixAsks(old) || attention.FixAsks(msg) {
-		return msg
-	}
-	var keep []attention.FixCall
-	for _, c := range attention.Explain(attention.KindFix, old, "").NeedsYou {
-		if attention.DecisionCall(c) && open(c.Thread) {
-			keep = append(keep, c)
-		}
-	}
-	report := attention.FixReport(old)
-	if len(keep) == 0 || report == "" {
-		return msg
-	}
-	first, rest, under := strings.Cut(msg, "\n")
-	first += "; " + attention.FixCallsText(keep, "", report)
-	if under {
-		first += "\n" + rest
-	}
-	return first
 }
 
 // callsOpen says whether the fixer's call in a thread (by its first

@@ -20376,6 +20376,12 @@ func CallsBeside(msg string, decided func(int64) bool) ([]attention.FixCall, boo
     A call in magnum's own thread holds the start: magnum's review that stands
     keeps that finding open, and its fixer would be handed it again.
 
+func CallsDecided(msg string, decided func(thread int64) bool) bool
+    CallsDecided reports whether msg, a PR's attention, asks for the fixer's
+    decision calls alone (attention.FixDecisionCalls) and decided says that
+    the author decided in each one's thread: nothing else is asked of them,
+    so a loop may start over it, and once the fixer built them all it is lifted.
+
 func ConfirmPush(ctx context.Context, c PushConfirm, head string) error
     ConfirmPush checks that GitHub has head, the commit the fixer says it
     pushed, as the head of the PR's branch (c.Read). A head GitHub shows
@@ -20531,6 +20537,17 @@ func IsConflictEntry(entry string) bool
 func KVPRFixOwner(prID int64) string
     KVPRFixOwner holds who fixes the PR prID when it is not magnum (FixOwner as
     JSON); no row: magnum.
+
+func KeepDecisions(old, msg string, open func(thread string) bool) string
+    KeepDecisions is msg, the attention a fix loop's end raises over
+    old, the PR's attention it replaces, with old's decision calls
+    (attention.DecisionCall) that open says are still open after msg's own
+    words, when msg asks for no call of its own (a failed run, the cap):
+    a person's decision never closes on a failure, and the next fix finds those
+    calls still open and builds the decisions made on them. A call GitHub shows
+    the fixer built is done and goes. A message with calls of its own is the
+    fixer's last word on them (the decisions it did not build went back under
+    them), and stays as it is.
 
 func LoopCalls(carried []FixCarry, entries []string, answered map[string]bool, report, prURL, ref string) ([]attention.FixCall, []string)
     LoopCalls are the calls of a loop's end: those carried from its earlier

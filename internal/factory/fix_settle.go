@@ -271,14 +271,15 @@ func (e *Engine) decideTurn(ctx context.Context, w registry.PRWork, t fixerTurn,
 		e.nameUnmarkedReplies(ctx, w, t, read) // fix_looks.go
 	}
 	needs, optional := e.settleOptional(ctx, w, t, rep.Optional, slices.Clone(rep.NeedsYou), prURL, read)
-	needs, _ = e.decisionsLeft(ctx, w, t, needs, read) // fix_looks.go: a decision it did not build goes back to you
+	needs, built := e.decisionsLeft(ctx, w, t, needs, read) // fix_looks.go: a decision it did not build goes back to you
 	var answered map[string]bool
 	if len(needs) > 0 {
 		needs = e.dropFixerAnswered(ctx, w, t, needs, read) // fix_looks.go
 		needs, answered = e.freshLook(ctx, w, needs, nil, t.Report, "", read)
 	}
 	var heldOpen func(fixwork.NeedsYouEntry) bool // the items of other reviewers this cycle's fixer was given open
-	if x, handed := fixwork.ReadExternalFile(filepath.Dir(t.Report)); handed {
+	x, handed := fixwork.ReadExternalFile(filepath.Dir(t.Report))
+	if handed {
 		heldOpen = x.HeldOpen
 	}
 	carried := fixwork.CarriedLeft(l.Carried, needs, fixwork.LaterWork{}, heldOpen, func(report string) func(fixwork.NeedsYouEntry) (bool, bool) {
@@ -292,14 +293,17 @@ func (e *Engine) decideTurn(ctx context.Context, w registry.PRWork, t fixerTurn,
 	l.Optional = mergeOptional(l.Optional, optional)
 	l.takeCalls(needs, now)
 	t.State, t.Settled = turnSettled, now
+	l.Lift = nil
 	switch {
 	case pushed:
 		t.Outcome = settledPushed
 		l.ReReview = &fixReReview{Ref: fixwork.FixRef{Work: w.ID, Cycle: w.Cycle, Head: t.Confirmed}, Intent: now}
+		l.Over = nil // magnum's re-review of the push replaces the attention the loop started over
 	case len(needs) > 0 || len(carried) > 0:
 		t.Outcome = settledNeedsYou
 	default:
 		t.Outcome = settledReplied
+		l.Lift = overLift(l, built, optionalPlaces(rep.Optional, optional), handed) // fix_loop.go: liftOver
 	}
 	if err := e.writeLoop(w, l); err != nil {
 		e.fixNote(ctx, w, "loop record", "the loop's record cannot be written ("+err.Error()+"): the settle waits")
@@ -411,6 +415,11 @@ func (e *Engine) afterSettle(ctx context.Context, w registry.PRWork, t fixerTurn
 		e.endFixLoop(ctx, w, loopEnding{kind: "fix.needs_you", cause: causeNeedsYou,
 			msg: "fix: " + fixwork.LoopNeedsText(l.Carried, l.NeedsYou, l.answeredSet(), l.Report, prURL, key, len(l.Carried) > 0)})
 	case settledReplied:
+		role := "the fixer"
+		if run, _ := e.fixRunOf(ctx, w); run != nil {
+			role = run.role.Name
+		}
+		e.liftOver(ctx, w, l, role) // fix_loop.go: it built every call of the attention it started over
 		e.endFixLoop(ctx, w, loopEnding{kind: "fix.ended", msg: "the fixer pushed nothing and left you nothing: the fix loop ends"})
 	default:
 		e.endFixLoop(ctx, w, loopEnding{kind: "fix.failed", cause: causeFailed, msg: withCarried(t.Why, l, prURL, key)})
@@ -503,6 +512,24 @@ func (e *Engine) optionalOnGitHub(ctx context.Context, w registry.PRWork, id int
 		root := github.Account(all[0].AuthorLogin, all[0].AuthorType)
 		return slices.ContainsFunc(own, func(o string) bool { return github.SameAccount(o, root) }) && fixwork.OptionalBody(all[0].Body)
 	})
+}
+
+// optionalPlaces are the places of found, the optional calls a settle took
+// of entries (its report's "## Optional calls"), by thread, as the
+// entries name them: an optional call covers only the call to decide
+// magnum's P3 at that place (overLift).
+func optionalPlaces(entries []string, found []fixwork.OptionalCall) map[int64]string {
+	if len(found) == 0 {
+		return nil
+	}
+	out := map[int64]string{}
+	for _, entry := range entries {
+		n, id, ok := fixwork.OptionalEntry(entry)
+		if ok && slices.ContainsFunc(found, func(c fixwork.OptionalCall) bool { return c.Thread == id }) {
+			out[id] = n.Place
+		}
+	}
+	return out
 }
 
 // mergeOptional is calls with found added, by thread.
