@@ -30648,6 +30648,35 @@ skill versions); people add theirs to the sections before it, at the end of the 
     verdict starts a loop on them), failing on the merge commit (the review handed, the verdict "nothing open"), the
     mutant that keeps the review for merge mode; TestAFixForAConflictAloneKeepsItsReviewForTheLook (the
     conflict-alone cycle keeps the review that found nothing), which the mutant that drops ForMerge's review fails.
+  - **The daemon's merge of the parent is no push of yours to the look** (W1 with T4c.1's real merge, the ledger
+    half of the engine's TestADaemonsMergeOfTheParentIsNoPushOfYours). Already wired by the two branches: T4c.1's
+    mergedHead appends the merge to pr_work.Pushed once GitHub has it, and T4d.1's lookLoop takes its fixer heads
+    from pr_work.Pushed alone. Row: TestTheDaemonsMergeOfTheParentIsNoPushOfYoursToTheLook (after the daemon's merge
+    on a loop's first cycle and the loop's stop, magnum's poll showing the PR's head moved to the merge 4 minutes
+    before the look, within hands_off_after_push: the fixer heads hold the merge, and a colleague's thread that
+    came after the loop's start starts a loop, with no "you pushed" wait). With the seam cut on either side it
+    fails with "you pushed e7e7e7e …; hands off until …": mergedHead without its Pushed (T4c.1's half) and
+    lookLoop without pr_work.Pushed (T4d.1's). T4d.1's seeded row (TestTheFixersPushIsNotYourPush's "the daemon's
+    merge of the parent") stays beside it.
+  - **The index's other seams of T4c with T4d, each named to its branch** (none is T4d.1's to act on: the look starts
+    nothing, reads no other reviewer in fixAskable and reads no CI fix's outcome):
+    - The conflict start (a loop the look starts on a conflict alone merges the parent first:
+      TestAutofixOpenStartsOnAConflictWithThePRsOwnBase, TestAConflictStartWhoseBaseFetchFailedOnceIsAskedAgain) is
+      T4d.2's, whose lookStart starts it. The look's verdict already says "starts a fix loop on a conflict with
+      <base>" and queues nothing. Its start goes through T4c.1's fix for a conflict alone (ForMerge, its record in
+      the loop, the step's guard fetch after the claim, which keeps the asked tip when it fails) with the look's
+      recorded conflict (the ledger's Conflict: head, base, tip and paths), never through the request handler's
+      askConflict, whose bounded fetch runs on the loop: a look's start must add no fetch to the tick.
+    - S5, othersWaiting's merge branch: T4c.1 put the conflict check in fixAskable's "found nothing" branch
+      (fixAskableFor, askConflict); the other reviewers' read there is T4d.2's (its "the others' items on a clean
+      review"), which wires the engine's order (prepareFix: the conflict asked only when nothing else starts the
+      job) with its row.
+    - The "merged" outcome of a CI fix (fixwork.CIOutcomeMerged, Pushed = the merge): the look starts no CI fix at
+      the merge's head (the decideOpen half of TestACIFixThatCannotOnTheParentsMergeKeepsItsClass) is T4d.4's, the
+      look's CI fix; until then the look's lookCIBase and lookCIRead read nothing and start nothing.
+    - The look's base for a PR whose base_ref is empty stays the default branch, where the engine's baseConflict
+      refused ("its base branch is not known yet") and T4c.1's jobBase merges nothing: P3-5 of T4d.1's review, for
+      T4d.2's item 0 with its row (magnum's poll always writes base_ref, so no live PR has none).
 
 ## Learned rules
 

@@ -66,6 +66,45 @@ func (r *lookRig) withFindings(head string) {
 	r.fixes.mu.Unlock()
 }
 
+// W1 with T4c.1's real merge, the ledger half of the engine's
+// TestADaemonsMergeOfTheParentIsNoPushOfYours, which T4d.1's
+// TestTheFixersPushIsNotYourPush stood in for with a seeded pushed head:
+// after the daemon's merge of the parent on a loop's first cycle, the PR
+// work's pushed heads hold the merge (mergedHead), the look's fixer heads
+// take it from there, and once the loop ended the verdict has no "you
+// pushed" wait, though magnum's poll saw the PR's head move to the merge
+// minutes ago, within hands_off_after_push: a colleague's thread that came
+// after the loop's start is work.
+func TestTheDaemonsMergeOfTheParentIsNoPushOfYoursToTheLook(t *testing.T) {
+	r := newParentRig(t)
+	look := r.lookOn()
+	r.git.set(func(g *fakeMergeGit) { g.behind = true })
+	w := r.start()
+	look.w = w
+	r.wantParentMerged(headA, "/state/gh/fixer-app")
+	if !slices.ContainsFunc(w.Pushed, func(p fixwork.CIPush) bool { return p.Head == parentMerge }) {
+		t.Errorf("pushed heads %+v, want the daemon's merge (W1)", w.Pushed)
+	}
+	if q := r.ask(ReqFixStop, FixStopPayload{PRRef: shopPR}); q.State != registry.RequestDone {
+		t.Fatalf("magnum fix --stop: %s %q", q.State, q.Result)
+	}
+	r.threads.set(7, look.colleagueThread(4322458360)) // after the fixer's start: never handed
+	r.fixes.mu.Lock()
+	l := look.lookPR(shopPR, parentMerge) // magnum's poll saw the merge a minute ago
+	moved := r.clock.Now().Add(-time.Minute)
+	l.PR.HeadChangedAt, l.PR.ActivityAt = moved, &moved
+	r.fixes.looks[shopPR] = l
+	r.fixes.mu.Unlock()
+	r.clock.Add(3 * time.Minute) // past the settle, within hands_off_after_push
+	r.e.lookOpen(r.ctx)          // the merge's head: its base's fetch off the loop
+	r.e.waitBackground()
+	r.e.lookOpen(r.ctx)
+	if heads := look.ledger().FixerHeads; !slices.Contains(heads, parentMerge) {
+		t.Errorf("fixer heads = %v, want the daemon's merge %s", heads, parentMerge[:7])
+	}
+	look.wantOpen(fixwork.OpenFixing, "starts a fix loop on 1 thread of a person")
+}
+
 // X1 of the merge's brief: a cycle of a merge of the parent by request
 // (FixModeMerge) fixes no review of magnum's. Its fixer's prompt is the
 // merge alone (MergeOnly: no review, no finding), though the loop's run
