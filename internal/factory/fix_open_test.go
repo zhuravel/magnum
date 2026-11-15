@@ -1,0 +1,650 @@
+package factory
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zhuravel/magnum/internal/attention"
+	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/fixwork"
+	"github.com/zhuravel/magnum/internal/github"
+	"github.com/zhuravel/magnum/internal/store"
+)
+
+// The factory's look (fix_open.go): the ports of the engine's
+// fix_open_test.go, under their names, and the look's own rows (DECISIONS
+// "The factory's open verdict").
+
+// FixLook is magnum's facts of ref as the fake holds them (looks), with its
+// owner row read now (owners; ownerErr fails it), lookErr failing a PR's
+// read.
+func (f *fakeMagnumFixes) FixLook(_ context.Context, ref PRRef) (FixLook, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lookReads++
+	if err := f.lookErr[ref]; err != nil {
+		return FixLook{}, err
+	}
+	if f.ownerErr != nil {
+		return FixLook{}, f.ownerErr
+	}
+	l, ok := f.looks[ref]
+	if !ok {
+		return FixLook{}, nil
+	}
+	l.Owner, l.HasOwner = f.owners[ref]
+	return l, nil
+}
+
+// LookPass is the watches' poll records (polls; nil: each owner asked
+// polled well at now) and magnum's pauses that ended.
+func (f *fakeMagnumFixes) LookPass(_ context.Context, owners []string, _ time.Time) (LookPass, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.passErr != nil {
+		return LookPass{}, f.passErr
+	}
+	polls := f.polls
+	if polls == nil {
+		polls = map[string]engine.WatchPoll{}
+		for _, o := range owners {
+			polls[strings.ToLower(o)] = engine.WatchPoll{LastOK: f.now()}
+		}
+	}
+	return LookPass{Polls: polls, Pauses: slices.Clone(f.pauses)}, nil
+}
+
+// lookRig is the fix lane's harness for the look: [factory] fix "on", the
+// watch example under autofix "open", PR example/shop#7 handed to the
+// factory and its records imported for that flip, magnum's registry
+// holding it open at headA, its head moved two hours ago, reviewed clean at
+// headA by run r-review, and GitHub's threads, reviews and comments as the
+// poll identity (threads), empty.
+type lookRig struct {
+	*harness
+	fixes   *fakeMagnumFixes
+	threads *fakeThreads
+	w       registry.PRWork
+}
+
+// newLookRig is a lookRig; edit runs on the deps before the engine is built.
+func newLookRig(t *testing.T, edit ...func(d *Deps)) *lookRig {
+	t.Helper()
+	threads := newFakeThreads()
+	h, fixes := fixHarness(t, append([]func(d *Deps){func(d *Deps) { d.Threads = threads }}, edit...)...)
+	h.cfg.Pipeline.Autofix = config.AutofixOpen
+	r := &lookRig{harness: h, fixes: fixes, threads: threads}
+	r.w = r.handedOver(shopPR, headA)
+	return r
+}
+
+// handedOver hands ref over (flipped at flipAt), imports its records and
+// makes magnum's registry hold it open at head (lookPR), reviewed clean
+// there; it returns its work.
+func (r *lookRig) handedOver(ref PRRef, head string) registry.PRWork {
+	r.t.Helper()
+	r.fixes.handOver(ref)
+	w, err := r.reg.EnsurePRWork(r.ctx, ref.Repo, ref.Number)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	if err := r.reg.UpdatePRWork(r.ctx, w.ID, nil, "", func(u *registry.PRWorkUpdate) {
+		u.Set("flipped_at", flipAt)
+		u.Set("imported_at", flipAt)
+	}); err != nil {
+		r.t.Fatal(err)
+	}
+	r.fixes.mu.Lock()
+	r.fixes.looks[ref] = r.lookPR(ref, head)
+	r.fixes.mu.Unlock()
+	return r.work(w.ID)
+}
+
+// lookPR is magnum's facts of ref at head: open, its head moved two hours
+// ago and quiet since, reviewed clean at head by run r-review (review 1),
+// which stands there.
+func (r *lookRig) lookPR(ref PRRef, head string) FixLook {
+	owner, name, _ := strings.Cut(ref.Repo, "/")
+	moved, updated := r.clock.Now().Add(-2*time.Hour), r.clock.Now().Add(-time.Hour)
+	page := fmt.Sprintf("https://github.com/%s/pull/%d", ref.Repo, ref.Number)
+	pr := store.PR{ID: int64(ref.Number) * 10, RepoID: 1, Number: ref.Number, URL: page, HeadSHA: head, ReviewedSHA: new(head), State: store.PRReviewed,
+		GHState: store.GHOpen, HeadChangedAt: moved, ActivityAt: new(moved), GHUpdatedAt: new(updated), UpdatedAt: updated,
+		AuthorLogin: new("zhuravel"), AuthorType: new("User"), Identity: "talkable-app", BaseRef: new("master"), HeadRef: new("fix-totals")}
+	sum := store.ReviewSummary{RunID: "r-review", ReviewID: 1, SHA: head, URL: page + "#pullrequestreview-1", At: moved.Add(30 * time.Minute),
+		Verdict: store.VerdictClean}
+	return FixLook{FixCIPR: FixCIPR{Found: true, Repo: store.Repo{ID: 1, Owner: owner, Name: name, DefaultBranch: "master"}, PR: pr, HasReview: true,
+		Review: sum}, Stands: &sum}
+}
+
+// edit changes magnum's facts of ref.
+func (r *lookRig) edit(ref PRRef, fn func(l *FixLook)) {
+	r.fixes.mu.Lock()
+	defer r.fixes.mu.Unlock()
+	l := r.fixes.looks[ref]
+	fn(&l)
+	r.fixes.looks[ref] = l
+}
+
+// touch makes magnum's row of ref show GitHub's updatedAt now (a comment
+// moved it).
+func (r *lookRig) touch(ref PRRef) {
+	r.edit(ref, func(l *FixLook) {
+		now := r.clock.Now()
+		l.PR.GHUpdatedAt, l.PR.UpdatedAt = new(now), now
+	})
+}
+
+// look runs the look's pass alone.
+func (r *lookRig) look() {
+	r.t.Helper()
+	r.e.lookOpen(r.ctx)
+}
+
+// verdictOf is ref's verdict (open.json; ok false: none).
+func (r *lookRig) verdictOf(ref PRRef) (fixwork.OpenVerdict, bool) {
+	r.t.Helper()
+	return readOpenFile(filepath.Join(r.layout.FactoryPRWork(ref.Repo, ref.Number), fixOpenFile))
+}
+
+// wantOpen fails unless the shop PR's verdict is verdict with why in its
+// words.
+func (r *lookRig) wantOpen(verdict, why string) fixwork.OpenVerdict {
+	r.t.Helper()
+	v, ok := r.verdictOf(shopPR)
+	if !ok || v.Verdict != verdict || !strings.Contains(v.Why, why) {
+		r.t.Fatalf("verdict = %+v, %v; want %s %q", v, ok, verdict, why)
+	}
+	return v
+}
+
+// ledger is the shop PR's ledger as the registry has it.
+func (r *lookRig) ledger() fixwork.Ledger {
+	r.t.Helper()
+	return r.work(r.w.ID).Ledger
+}
+
+// threadReads counts the reads of the PR's review threads made so far.
+func (r *lookRig) threadReads() int {
+	n := 0
+	for _, rd := range r.threads.readsOf() {
+		if rd.what == "threads" {
+			n++
+		}
+	}
+	return n
+}
+
+// colleagueThread is rev-ann's unanswered thread on the shop PR.
+func (r *lookRig) colleagueThread(id int64) github.Thread {
+	return thread(id, "lib/sandbox.rb", 185, r.clock.Now().Add(-time.Hour), []string{"rev-ann"}, "MINOR: `run` drops stderr")
+}
+
+// pushedNow makes the shop PR's head move now (a push of yours).
+func (r *lookRig) pushedNow() {
+	r.edit(shopPR, func(l *FixLook) {
+		now := r.clock.Now()
+		l.PR.HeadChangedAt, l.PR.ActivityAt = now, new(now)
+	})
+}
+
+// wantNothingQueued fails if the look queued, claimed or started anything.
+func (r *lookRig) wantNothingQueued() {
+	r.t.Helper()
+	if w := r.work(r.w.ID); w.Phase != registry.PRWorkIdle {
+		r.t.Errorf("the PR's work is %s, want idle: the look starts nothing", w.Phase)
+	}
+	if evs := r.events(0, "fix.queued"); len(evs) > 0 {
+		r.t.Errorf("fix.queued %+v: the look queues nothing", evs)
+	}
+	if n := len(r.rt.fixerStarts()); n > 0 || r.copies.fixClaims() > 0 {
+		r.t.Errorf("%d fixers started, %d claims: the look starts nothing", n, r.copies.fixClaims())
+	}
+}
+
+// The look reads GitHub only when the PR changed, or after the safety
+// interval: two looks over an unchanged PR read once, a new updatedAt reads
+// again, and 30 minutes later it reads again.
+func TestAutofixOpenReadsGitHubOnlyWhenThePRChanged(t *testing.T) {
+	r := newLookRig(t)
+	r.tick()
+	r.tick()
+	if n := r.threadReads(); n != 1 {
+		t.Fatalf("threads read %d times over two ticks of an unchanged PR, want once", n)
+	}
+	r.wantOpen(fixwork.OpenIdle, "nothing open at aaaaaaa")
+	r.clock.Add(time.Minute)
+	r.touch(shopPR)
+	r.tick()
+	if n := r.threadReads(); n != 2 {
+		t.Errorf("threads read %d times after the PR changed, want twice", n)
+	}
+	r.clock.Add(31 * time.Minute)
+	r.tick()
+	if n := r.threadReads(); n != 3 {
+		t.Errorf("threads read %d times after 30 minutes, want three times", n)
+	}
+}
+
+// Below the GitHub floor the look reads nothing and starts nothing: the
+// verdict waits for the budget.
+func TestAutofixOpenHoldsBelowTheGitHubFloor(t *testing.T) {
+	r := newLookRig(t)
+	r.threads.set(7, r.colleagueThread(4322458360))
+	r.cfg.GitHub.BudgetFloor = 500
+	r.fixes.mu.Lock()
+	r.fixes.lows["talkable-app"] = engine.GitHubLow{Remaining: 10, Until: r.clock.Now().Add(time.Hour)}
+	r.fixes.mu.Unlock()
+	r.tick()
+	if n := r.threadReads(); n != 0 {
+		t.Errorf("threads read %d times below the floor", n)
+	}
+	r.wantOpen(fixwork.OpenWaits, "GitHub budget")
+	r.wantNothingQueued()
+}
+
+// A read GitHub cut short reaches the look's facts: the colleague's thread
+// it got is not the PR's whole work, so no loop starts on it, and the PR
+// needs you to answer its items by hand, naming what GitHub cut.
+func TestAutofixOpenStartsNothingOnAReadGitHubCutShort(t *testing.T) {
+	r := newLookRig(t)
+	r.threads.set(7, r.colleagueThread(4322458360))
+	r.threads.mu.Lock()
+	r.threads.cut = true
+	r.threads.mu.Unlock()
+	r.tick()
+	v := r.wantOpen(fixwork.OpenNeedsYou, fmt.Sprintf("GitHub cut the read short (over %d review threads): answer the open items by hand",
+		github.MaxReviewThreads))
+	if v.Open != 0 || len(v.Needs) != 0 {
+		t.Errorf("open %d, needs %+v: the items of a read cut short count for nothing", v.Open, v.Needs)
+	}
+	r.wantNothingQueued()
+}
+
+// atWork puts the shop PR's work in phase, cycle 1 of 3 at head, its loop
+// started at started (loop.json).
+func (r *lookRig) atWork(phase string, started time.Time) {
+	r.t.Helper()
+	if err := r.reg.UpdatePRWork(r.ctx, r.w.ID, nil, phase, func(u *registry.PRWorkUpdate) {
+		u.Set("cycle", 1)
+		u.Set("cap", 3)
+		u.Set("head", headA)
+	}); err != nil {
+		r.t.Fatal(err)
+	}
+	if err := r.e.writeLoop(r.work(r.w.ID), fixLoop{Work: r.w.ID, StartedAt: started, By: "magnum fix"}); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// seedLedger writes l as the shop PR's ledger.
+func (r *lookRig) seedLedger(l fixwork.Ledger) {
+	r.t.Helper()
+	if err := r.reg.UpdatePRWork(r.ctx, r.w.ID, nil, "", func(u *registry.PRWorkUpdate) { u.Ledger(l) }); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// While a loop runs on magnum's review, the review's threads the whole read
+// shows unanswered are the loop's work in flight: the look keeps them out
+// of the verdict's open items and needs. Once no loop runs, the same read's
+// unanswered thread is a finding the fixer skipped, and it needs you.
+func TestAReviewsUnansweredThreadIsNoNeedWhileItsLoopRuns(t *testing.T) {
+	r := newLookRig(t)
+	now := r.clock.Now()
+	r.atWork(registry.PRWorkFixing, now)
+	pr := r.fixes.looks[shopPR].PR
+	finding := fixwork.MagnumThread{RootID: 5000, URL: shopPage + "#discussion_r5000", ReviewID: 1, LatestID: 5000, LatestAt: now.Add(-time.Minute)}
+	r.seedLedger(fixwork.Ledger{Since: now.Add(-time.Hour), Reviews: []string{fixwork.ReviewKey("r-review")},
+		Read: fixwork.LedgerRead{Print: openPrint(pr), At: now, Head: headA, Mine: []fixwork.MagnumThread{finding}}})
+	r.look()
+	if v, ok := r.verdictOf(shopPR); !ok || v.Verdict != fixwork.OpenFixing || v.Open != 0 || len(v.Needs) != 0 {
+		t.Errorf("verdict while the loop runs = %+v, %v; want fixing with nothing open or needed", v, ok)
+	}
+	if err := r.reg.UpdatePRWork(r.ctx, r.w.ID, nil, registry.PRWorkIdle, nil); err != nil {
+		t.Fatal(err)
+	}
+	r.look()
+	if v, ok := r.verdictOf(shopPR); !ok || v.Verdict != fixwork.OpenNeedsYou || v.Open != 1 || len(v.Needs) != 1 || v.Needs[0].URL != finding.URL {
+		t.Errorf("verdict after the loop = %+v, %v; want the skipped finding to need you", v, ok)
+	}
+}
+
+// lookDecideThread is the colleague's thread of the fixer's call you are
+// asked to decide on the shop PR.
+const lookDecideThread = 4322458360
+
+// lookDecideCall is that call's words, as the attention names it.
+const lookDecideCall = "decide another reviewer's finding on lib/sandbox.rb:185: the fixer declined it; reply won't fix at " +
+	shopPage + "#discussion_r4322458360, or `magnum fix example/shop#7` sends it back"
+
+// Your decision on the fixer's call counts only from a read that did not
+// fail: the last whole read showed it, but the read since failed, so the
+// attention still needs you. Once the read stands again, the decision lets
+// the attention stop nothing (here the hands off after your push holds the
+// loop).
+func TestYourDecisionCountsOnlyFromAReadThatDidNotFail(t *testing.T) {
+	r := newLookRig(t)
+	now := r.clock.Now()
+	r.pushedNow()
+	call := "fix: " + attention.FixCallsText([]attention.FixCall{{Thread: fmt.Sprint(lookDecideThread),
+		URL: shopPage + "#discussion_r" + fmt.Sprint(lookDecideThread), Action: lookDecideCall}}, "", "/state/claude-fix.md")
+	r.edit(shopPR, func(l *FixLook) {
+		l.PR.State, l.PR.LastError, l.Attention = store.PRNeedsAttention, new(call), attention.KindFix
+	})
+	pr := r.fixes.looks[shopPR].PR
+	decision := fixwork.Item{Key: fixwork.ThreadKey(lookDecideThread, lookDecideThread+2), Class: fixwork.ClassPerson, Kind: fixwork.ItemThread,
+		URL: shopPage + "#discussion_r" + fmt.Sprint(lookDecideThread), Decision: true}
+	seen := func(failedAt time.Time) {
+		t.Helper()
+		r.seedLedger(fixwork.Ledger{Since: now.Add(-time.Hour), Read: fixwork.LedgerRead{Print: openPrint(pr), At: now.Add(-2 * time.Minute),
+			Head: headA, FailedAt: failedAt, Others: []fixwork.Item{decision}}})
+		r.look()
+	}
+	seen(now.Add(-time.Minute))
+	r.wantOpen(fixwork.OpenNeedsYou, "needs your attention (fix)")
+	seen(time.Time{})
+	if v := r.wantOpen(fixwork.OpenWaits, "hands off"); v.Open != 1 {
+		t.Errorf("open = %d, want your decision as the work", v.Open)
+	}
+}
+
+// Drafts, forks and PRs taken out with F get an off verdict and no loop; a
+// PR the factory does not fix gets no verdict at all.
+func TestAutofixOpenLeavesDraftsForksFixOffAndOthersPRsAlone(t *testing.T) {
+	for _, tc := range []struct {
+		name, off string
+		edit      func(r *lookRig)
+	}{
+		{name: "draft", off: fixwork.OpenOffDraft, edit: func(r *lookRig) { r.edit(shopPR, func(l *FixLook) { l.PR.IsDraft = true }) }},
+		{name: "fork", off: fixwork.OpenOffFork, edit: func(r *lookRig) { r.edit(shopPR, func(l *FixLook) { l.PR.IsCrossRepo = true }) }},
+		{name: "fix off", off: fixwork.OpenOffFixOff, edit: func(r *lookRig) {
+			if err := r.reg.UpdatePRWork(r.ctx, r.w.ID, nil, "", func(u *registry.PRWorkUpdate) {
+				u.FixOff(&fixwork.FixOff{Since: r.clock.Now(), By: "magnum fix --off"})
+			}); err != nil {
+				r.t.Fatal(err)
+			}
+		}},
+		{name: "a PR the factory does not fix", edit: func(r *lookRig) {
+			r.fixes.mu.Lock()
+			delete(r.fixes.owners, shopPR)
+			r.fixes.mu.Unlock()
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newLookRig(t)
+			r.threads.set(7, r.colleagueThread(4322458360))
+			tc.edit(r)
+			r.tick()
+			r.wantNothingQueued()
+			v, ok := r.verdictOf(shopPR)
+			switch {
+			case tc.off == "" && ok:
+				t.Errorf("a PR the factory does not fix has a verdict: %+v", v)
+			case tc.off != "" && (!ok || v.Verdict != fixwork.OpenOff || v.Off != tc.off):
+				t.Errorf("verdict = %+v, %v; want off (%s)", v, ok, tc.off)
+			}
+		})
+	}
+}
+
+// Over idle looks the verdict is written once: an unchanged verdict on an
+// unchanged PR costs no write.
+func TestTheOpenRowIsRewrittenOnlyWhenSomethingChanged(t *testing.T) {
+	r := newLookRig(t)
+	r.tick()
+	first := r.wantOpen(fixwork.OpenIdle, "nothing open")
+	for range 3 {
+		r.clock.Add(time.Minute)
+		r.tick()
+	}
+	if v := r.wantOpen(fixwork.OpenIdle, "nothing open"); !v.At.Equal(first.At) {
+		t.Errorf("the verdict was rewritten at %s, want it kept from %s", v.At, first.At)
+	}
+}
+
+// The verdict says since when it has said what it says (Since): a change
+// of the PR's row rewrites it at a new time and keeps when that began, and
+// another verdict begins anew.
+func TestTheVerdictSaysSinceWhenItHasSaidTheSame(t *testing.T) {
+	r := newLookRig(t)
+	r.tick()
+	idle := r.wantOpen(fixwork.OpenIdle, "nothing open")
+	if !idle.Since.Equal(idle.At) {
+		t.Fatalf("a new idle verdict says since %s, want its own time %s", idle.Since, idle.At)
+	}
+	r.clock.Add(time.Minute)
+	r.touch(shopPR)
+	r.tick()
+	if v := r.wantOpen(fixwork.OpenIdle, "nothing open"); !v.At.After(idle.At) || !v.Since.Equal(idle.At) {
+		t.Errorf("idle again after a change of the PR: at %s since %s, want a new time since %s", v.At, v.Since, idle.At)
+	}
+	r.clock.Add(time.Minute)
+	r.edit(shopPR, func(l *FixLook) {
+		l.PR.State, l.PR.LastError, l.Attention, l.PR.UpdatedAt = store.PRNeedsAttention, new("the round failed"), "failed", r.clock.Now()
+	})
+	r.tick()
+	needs := r.wantOpen(fixwork.OpenNeedsYou, "needs your attention")
+	if !needs.Since.Equal(needs.At) || !needs.Since.After(idle.At) {
+		t.Errorf("a verdict that needs you after idle says since %s (at %s), want its own time", needs.Since, needs.At)
+	}
+	r.clock.Add(time.Minute)
+	r.touch(shopPR)
+	r.tick()
+	if v := r.wantOpen(fixwork.OpenNeedsYou, "needs your attention"); !v.At.After(needs.At) || !v.Since.Equal(needs.At) {
+		t.Errorf("still needs you after a change of the PR: at %s since %s, want since %s", v.At, v.Since, needs.At)
+	}
+}
+
+// A PR that needs attention, of any kind, starts no loop: the verdict
+// needs you.
+func TestAutofixOpenStartsNothingWhileThePRNeedsYou(t *testing.T) {
+	r := newLookRig(t)
+	r.edit(shopPR, func(l *FixLook) {
+		l.PR.State, l.PR.LastError, l.Attention = store.PRNeedsAttention, new("the round failed"), "failed"
+		l.Stands.Counts[2] = 1 // a P2 to fix
+	})
+	r.tick()
+	r.wantOpen(fixwork.OpenNeedsYou, "needs your attention (failed)")
+	r.wantNothingQueued()
+}
+
+// The look reads each PR's loop first (lookLoop): a loop record that cannot
+// be read needs you, and the first look at a PR whose loop already runs
+// (its import brought no ledger) counts that loop whole, from its start.
+func TestTheLookCountsARunningLoopFromItsStartAndABadFixRowNeedsYou(t *testing.T) {
+	r := newLookRig(t)
+	bad := PRRef{Repo: "example/shop", Number: 8}
+	badWork := r.handedOver(bad, headB)
+	started := r.clock.Now().Add(-time.Hour)
+	r.atWork(registry.PRWorkFixing, started)
+	if err := os.MkdirAll(r.layout.FactoryPRWork(bad.Repo, bad.Number), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(r.e.loopPath(badWork), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.look()
+	if l := r.ledger(); !l.Since.Equal(started) {
+		t.Errorf("the ledger counts loops since %s, want the running loop's start %s", l.Since, started)
+	}
+	if v, ok := r.verdictOf(shopPR); !ok || v.Verdict != fixwork.OpenFixing || v.Why != "fixing, cycle 1 of 3" {
+		t.Errorf("the running loop's verdict = %+v, %v", v, ok)
+	}
+	if v, ok := r.verdictOf(bad); !ok || v.Verdict != fixwork.OpenNeedsYou || v.Why != "the fix row of #8 cannot be read: `magnum abort` clears it" {
+		t.Errorf("the bad record's verdict = %+v, %v", v, ok)
+	}
+}
+
+// At most four PRs read GitHub in one tick; the fifth says unknown and
+// reads on the next tick.
+func TestAtMostFourPRsReadGitHubInATick(t *testing.T) {
+	r := newLookRig(t)
+	refs := []PRRef{shopPR}
+	for n := 8; n <= 11; n++ {
+		ref := PRRef{Repo: "example/shop", Number: n}
+		r.handedOver(ref, strings.Repeat(fmt.Sprintf("%x", n), 40))
+		refs = append(refs, ref)
+	}
+	r.look()
+	var unknown []int
+	for _, ref := range refs {
+		if v, ok := r.verdictOf(ref); ok && v.Verdict == fixwork.OpenUnknown {
+			unknown = append(unknown, ref.Number)
+		}
+	}
+	if len(unknown) != 1 {
+		t.Errorf("unknown after the first look: %v, want one PR", unknown)
+	}
+	if n := r.threadReads(); n != openReadsPerTick {
+		t.Errorf("threads read %d times in a look, want %d", n, openReadsPerTick)
+	}
+	r.look()
+	for _, ref := range refs {
+		if v, ok := r.verdictOf(ref); !ok || v.Verdict == fixwork.OpenUnknown {
+			t.Errorf("PR #%d: %+v, %v after the next look", ref.Number, v, ok)
+		}
+	}
+}
+
+// A watch switched back from "open" leaves no stale verdict: the look
+// removes the verdict of a PR whose watch is no longer "open".
+func TestAnOpenRowOfAWatchThatLeftOpenIsDeleted(t *testing.T) {
+	r := newLookRig(t)
+	r.tick()
+	r.wantOpen(fixwork.OpenIdle, "nothing open")
+	r.cfg.Pipeline.Autofix = config.AutofixOwn
+	r.tick()
+	if v, ok := r.verdictOf(shopPR); ok {
+		t.Errorf("the verdict outlived autofix open: %+v", v)
+	}
+}
+
+// A poll of GitHub that failed twice leaves magnum's row as it was: the
+// look starts nothing on it, and the verdict is unknown until a poll
+// answers again.
+func TestAutofixOpenStartsNothingWhileThePollIsBehind(t *testing.T) {
+	r := newLookRig(t)
+	r.threads.set(7, r.colleagueThread(4322458360))
+	r.fixes.mu.Lock()
+	r.fixes.polls = map[string]engine.WatchPoll{"example": {LastOK: r.clock.Now().Add(-2 * time.Minute), Failures: 2}}
+	r.fixes.mu.Unlock()
+	r.tick()
+	r.wantOpen(fixwork.OpenUnknown, "the poll of GitHub is behind")
+	r.wantNothingQueued()
+	r.fixes.mu.Lock()
+	r.fixes.polls = nil
+	r.fixes.mu.Unlock()
+	r.tick()
+	r.wantOpen(fixwork.OpenFixing, "starts a fix loop on 1 thread of a person")
+	r.wantNothingQueued() // T4d.2's start
+}
+
+// One failed poll of GitHub is not a poll behind: the verdict stays as it
+// was; a second failed poll in a row makes it unknown, and so does a
+// failed read of the polls.
+func TestOneFailedPollIsNotAPollBehind(t *testing.T) {
+	r := newLookRig(t)
+	r.tick()
+	r.wantOpen(fixwork.OpenIdle, "nothing open")
+	r.fixes.mu.Lock()
+	r.fixes.polls = map[string]engine.WatchPoll{"example": {LastOK: r.clock.Now().Add(-time.Minute), Failures: 1}}
+	r.fixes.mu.Unlock()
+	r.clock.Add(time.Minute)
+	r.tick()
+	r.wantOpen(fixwork.OpenIdle, "nothing open")
+	r.fixes.mu.Lock()
+	r.fixes.polls["example"] = engine.WatchPoll{LastOK: r.clock.Now().Add(-2 * time.Minute), Failures: 2}
+	r.fixes.mu.Unlock()
+	r.clock.Add(time.Minute)
+	r.tick()
+	r.wantOpen(fixwork.OpenUnknown, "the poll of GitHub is behind")
+	r.fixes.mu.Lock()
+	r.fixes.polls, r.fixes.passErr = nil, errors.New("database is locked")
+	r.fixes.mu.Unlock()
+	r.clock.Add(time.Minute)
+	r.tick()
+	r.wantOpen(fixwork.OpenUnknown, "the poll of GitHub is behind")
+}
+
+// A mute stops every automatic round, autofix = "open"'s loops included:
+// the look leaves a muted PR alone (off, muted) and starts nothing on a
+// colleague's thread there.
+func TestAutofixOpenLeavesAMutedPRAlone(t *testing.T) {
+	r := newLookRig(t)
+	r.threads.set(7, r.colleagueThread(4322458360))
+	r.edit(shopPR, func(l *FixLook) { l.PR.Muted = true })
+	r.tick()
+	if v := r.wantOpen(fixwork.OpenOff, "muted"); v.Off != fixwork.OpenOffMuted {
+		t.Errorf("off = %q, want %q", v.Off, fixwork.OpenOffMuted)
+	}
+	r.wantNothingQueued()
+}
+
+// On a head older than settle_max the look still waits for the reviewers
+// to go quiet: a colleague's thread on a head two hours old says it
+// settles while the colleague may still be at work, and says it starts a
+// loop once settle_quiet passed (T4d.2's start).
+func TestAColleaguesThreadOnAnOldHeadWaitsForQuiet(t *testing.T) {
+	r := newLookRig(t)
+	r.tick()
+	r.wantOpen(fixwork.OpenIdle, "nothing open")
+	r.threads.set(7, r.colleagueThread(4322458360))
+	r.edit(shopPR, func(l *FixLook) {
+		now := r.clock.Now()
+		l.PR.GHUpdatedAt, l.PR.UpdatedAt, l.PR.ActivityAt = new(now), now, new(now)
+	})
+	r.tick()
+	r.wantOpen(fixwork.OpenWaits, "settling")
+	r.wantNothingQueued()
+	r.clock.Add(4 * time.Minute)
+	r.tick()
+	r.wantOpen(fixwork.OpenFixing, "starts a fix loop on 1 thread of a person")
+	r.wantNothingQueued()
+}
+
+// A colleague's approval of a PR whose magnum review is clean starts no
+// loop: its body ("No blocking items") is no person's remark. The PR is
+// idle, its approval said.
+func TestAnApprovalOnACleanReviewStartsNoLoop(t *testing.T) {
+	r := newLookRig(t)
+	r.threads.mu.Lock()
+	r.threads.reviews[7] = []github.Review{{DatabaseID: 9100, State: "APPROVED", Body: "Reviewed aaaaaaa. No blocking items.",
+		URL: shopPage + "#pullrequestreview-9100", SubmittedAt: r.clock.Now(), AuthorLogin: "rev-ann", AuthorType: "User", AuthorAssociation: "MEMBER"}}
+	r.threads.mu.Unlock()
+	r.tick()
+	r.tick()
+	r.wantOpen(fixwork.OpenIdle, "nothing open at aaaaaaa")
+	r.wantNothingQueued()
+}
+
+// The look's verdict carries counts, kinds, links, short SHAs and clock
+// times, never PR text.
+func TestTheLooksVerdictCarriesNoPRText(t *testing.T) {
+	const secret = "SENTINEL-PR-TEXT"
+	r := newLookRig(t)
+	th := r.colleagueThread(4322458360)
+	th.Comments[0].Body = secret + " rename this"
+	r.threads.set(7, th)
+	r.tick()
+	b, err := os.ReadFile(filepath.Join(r.layout.FactoryPRWork("example/shop", 7), fixOpenFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), secret) {
+		t.Errorf("the verdict holds PR text: %s", b)
+	}
+	var v fixwork.OpenVerdict
+	if err := json.Unmarshal(b, &v); err != nil || v.Verdict == "" {
+		t.Errorf("the verdict does not read: %s (%v)", b, err)
+	}
+}

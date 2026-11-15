@@ -19,8 +19,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/fixwork"
+	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/store"
 )
 
@@ -33,8 +35,10 @@ import (
 // re-review of a fixer's push, GitHubLow, magnum's record of an
 // identity's run of low GitHub budget (engine.KVGitHubLow; ok false: none,
 // or no registry), which holds the fix lane's reads of GitHub as the
-// identity (fix_threads.go), and MagnumAnswer, magnum's answer to another
-// request the lane wrote (an attention's raise), by its id.
+// identity (fix_threads.go), MagnumAnswer, magnum's answer to another
+// request the lane wrote (an attention's raise), by its id, FixCI, the PR's
+// CI as the CI fix reads it, and FixLook and LookPass, what the factory's
+// look reads of each PR it covers and once per tick (fix_open.go).
 type MagnumFixes interface {
 	FixOwner(ctx context.Context, ref PRRef) (fixwork.FixOwner, bool, error)
 	FactoryOwned(ctx context.Context) ([]FixOwned, error)
@@ -44,6 +48,8 @@ type MagnumFixes interface {
 	GitHubLow(ctx context.Context, identity string) (engine.GitHubLow, bool, error)
 	MagnumAnswer(ctx context.Context, id int64) (MagnumAnswer, error)
 	FixCI(ctx context.Context, ref PRRef, configured []string) (FixCIPR, error)
+	FixLook(ctx context.Context, ref PRRef) (FixLook, error)
+	LookPass(ctx context.Context, owners []string, since time.Time) (LookPass, error)
 }
 
 // FixCIPR is one of your PRs as magnum's registry keeps its CI, for the
@@ -500,4 +506,201 @@ func (m *magnumRegistry) FixCI(ctx context.Context, ref PRRef, configured []stri
 	}
 	out.Review, out.HasReview = sums[pr.ID]
 	return out, nil
+}
+
+// FixLook is one of your PRs as magnum's registry says it, for the
+// factory's look (fix_open.go; MagnumFixes.FixLook), read in one opening of
+// the registry, read only: its owner row (HasOwner false: none, so magnum
+// fixes the PR), magnum's row and CI as the CI fix reads them (FixCIPR:
+// the PR, its repository, the required checks, the files at the head,
+// magnum's last posted review), magnum's last review that stands at the
+// head (Stands: its own head's, or an older head's whose verdict the head
+// kept, as the engine's openSummary and reviewStood say; nil when magnum
+// has not reviewed the head, or it does not stand), the attention's kind
+// while the PR needs attention (engine.KVPRAttention; "" for none), the
+// links of its stalemate's threads (engine.KVPRStalemate) and the
+// identities magnum reviewed the PR as before its own
+// (engine.KVPRFormerIdentities).
+type FixLook struct {
+	FixCIPR
+	Owner     fixwork.FixOwner
+	HasOwner  bool
+	Stands    *store.ReviewSummary
+	Attention string
+	Stalemate []string
+	Former    []string
+}
+
+// fixPR is l as the fixer's start reads a PR (FixPR), for the look's read
+// of GitHub (readExternal).
+func (l FixLook) fixPR() FixPR {
+	pr := l.PR
+	return FixPR{Found: l.Found, Open: pr.GHState == store.GHOpen, State: pr.GHState, URL: pr.URL, Head: pr.HeadSHA,
+		HeadRef: store.Deref(pr.HeadRef), BaseRef: store.Deref(pr.BaseRef), DefaultBranch: l.Repo.DefaultBranch, Author: store.Deref(pr.AuthorLogin),
+		AuthorType: store.Deref(pr.AuthorType), Identity: pr.Identity, Former: l.Former, HasReview: l.HasReview, Review: l.Review}
+}
+
+// LookPass is what the factory's look reads of magnum's registry once per
+// tick (MagnumFixes.LookPass): each watch's poll record (engine.WatchPoll,
+// store.KVWatchPoll; by its owner in lower case, missing for none or one
+// that does not read) and the `magnum pause` spans that ended since the
+// time asked, oldest first (the daemon.paused and daemon.resumed events, as
+// the engine's openPauses reads them: rule 5's late clock counts from the
+// end of each). It reads no fix or loop event of magnum's: the imported
+// ledger stands for magnum's loops.
+type LookPass struct {
+	Polls  map[string]engine.WatchPoll
+	Pauses []fixwork.Hold
+}
+
+// FixLook reads PR ref for the factory's look (FixLook), now: a PR or a
+// registry magnum does not have is not found, with no owner row; an owner
+// row that does not parse, and any read that fails, is an error (the PR
+// gets no look in this tick).
+func (m *magnumRegistry) FixLook(ctx context.Context, ref PRRef) (FixLook, error) {
+	st, err := m.open()
+	if st == nil || err != nil {
+		return FixLook{}, err
+	}
+	defer st.Close()
+	repo, pr, ok, err := magnumFixPR(ctx, st, ref)
+	if err != nil || !ok {
+		return FixLook{}, err
+	}
+	out := FixLook{FixCIPR: FixCIPR{Found: true, Repo: repo, PR: pr}}
+	fail := func(err error) (FixLook, error) { return FixLook{}, fmt.Errorf("magnum's registry: %w", err) }
+	kv := func(key string) (string, bool, error) { return st.GetKV(ctx, key) }
+	switch raw, has, err := kv(fixwork.KVPRFixOwner(pr.ID)); {
+	case err != nil:
+		return fail(err)
+	case has:
+		if out.Owner, err = fixwork.ParseFixOwner(raw); err != nil {
+			return fail(err)
+		}
+		out.HasOwner = true
+	}
+	var configured []string
+	if m.cfg != nil {
+		configured = m.cfg.RequiredChecks(repo.FullName())
+	}
+	if out.Required, err = st.RequiredChecks(ctx, repo.FullName(), configured); err != nil {
+		return fail(err)
+	}
+	if out.GitHub, _, err = st.GitHubRequiredChecks(ctx, repo.FullName()); err != nil {
+		return fail(err)
+	}
+	if out.Files, out.Listed, err = st.PRFilesOf(ctx, pr.ID); err != nil {
+		return fail(err)
+	}
+	sums, err := st.LastReviewSummaries(ctx, []int64{pr.ID})
+	if err != nil {
+		return fail(err)
+	}
+	out.Review, out.HasReview = sums[pr.ID]
+	if out.HasReview {
+		if out.Stands, err = m.standing(ctx, st, pr, out.Review); err != nil {
+			return fail(err)
+		}
+	}
+	if pr.State == store.PRNeedsAttention {
+		if out.Attention, _, err = kv(engine.KVPRAttention(pr.ID)); err != nil {
+			return fail(err)
+		}
+	}
+	raw, has, err := kv(engine.KVPRStalemate(pr.ID))
+	if err != nil {
+		return fail(err)
+	}
+	if s, ok := engine.ParseStalemate(raw); has && ok {
+		for _, t := range s.Threads {
+			out.Stalemate = append(out.Stalemate, t.URL)
+		}
+	}
+	if raw, has, err = kv(engine.KVPRFormerIdentities(pr.ID)); err != nil {
+		return fail(err)
+	} else if has {
+		out.Former = engine.FormerIdentities(raw)
+	}
+	return out, nil
+}
+
+// standing is sum, magnum's last review of pr, when it stands at the head
+// (the engine's openSummary): its own head's, or an older head's whose
+// verdict the head kept, every judge's run after it (but an own pass) in
+// the head's rounds a reply round that answered in its threads (the
+// engine's reviewStood); nil when magnum has not reviewed the head.
+func (m *magnumRegistry) standing(ctx context.Context, st *store.Store, pr store.PR, sum store.ReviewSummary) (*store.ReviewSummary, error) {
+	if store.Deref(pr.ReviewedSHA) != pr.HeadSHA {
+		return nil, nil
+	}
+	if sum.SHA == pr.HeadSHA {
+		return &sum, nil
+	}
+	runs, err := st.RunsAfter(ctx, sum.RunID)
+	if err != nil {
+		return nil, err
+	}
+	var judges []config.Role
+	if m.cfg != nil {
+		judges = m.cfg.Judges()
+	}
+	last := map[int]store.Run{}
+	for _, r := range runs {
+		if slices.ContainsFunc(judges, func(j config.Role) bool { return j.Name == r.Role }) && r.Kind != store.RunOwnPass {
+			last[r.Round] = r
+		}
+	}
+	for _, r := range last {
+		if store.Deref(r.Outcome) != pipeline.OutcomeReplied {
+			return nil, nil
+		}
+	}
+	return &sum, nil
+}
+
+// LookPass reads what the factory's look reads once per tick (LookPass):
+// the poll records of owners' watches, and the `magnum pause` spans that
+// ended since since. No registry has none.
+func (m *magnumRegistry) LookPass(ctx context.Context, owners []string, since time.Time) (LookPass, error) {
+	st, err := m.open()
+	if st == nil || err != nil {
+		return LookPass{}, err
+	}
+	defer st.Close()
+	out := LookPass{Polls: map[string]engine.WatchPoll{}}
+	for _, o := range owners {
+		raw, ok, err := st.GetKV(ctx, store.KVWatchPoll(o))
+		if err != nil {
+			return LookPass{}, fmt.Errorf("magnum's registry: %w", err)
+		}
+		if p, read := engine.ParseWatchPoll(raw); ok && read {
+			out.Polls[strings.ToLower(o)] = p
+		}
+	}
+	evs, err := st.EventsOfKindsSince(ctx, since, "daemon.paused", "daemon.resumed")
+	if err != nil {
+		return LookPass{}, fmt.Errorf("magnum's registry: %w", err)
+	}
+	out.Pauses = pauseSpans(evs)
+	return out, nil
+}
+
+// pauseSpans are the `magnum pause` spans of evs, daemon.paused and
+// daemon.resumed events in the order written (the engine's openPauses): a
+// pause renewed while it ran begins at its first event, and a resume with
+// no pause before it (one that lifted nothing, or an infrastructure pause
+// alone) is no span.
+func pauseSpans(evs []store.Event) []fixwork.Hold {
+	var holds []fixwork.Hold
+	var from time.Time
+	for _, ev := range evs {
+		switch {
+		case ev.Kind == "daemon.paused" && from.IsZero():
+			from = ev.At
+		case ev.Kind == "daemon.resumed" && !from.IsZero():
+			holds = append(holds, fixwork.Hold{From: from, To: ev.At})
+			from = time.Time{}
+		}
+	}
+	return holds
 }

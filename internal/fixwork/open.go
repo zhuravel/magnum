@@ -67,6 +67,7 @@ package fixwork
 // Unknown is never idle.
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -91,13 +92,17 @@ import (
 // CI, the approval and the commits after it, the base whose merge with
 // the head could not be checked, and `magnum pause`.
 type Facts struct {
-	Now        time.Time
-	PR         store.PR
-	Off        string
-	Attention  string
-	Fix        *FixState
-	FixBad     bool
-	Held       string
+	Now       time.Time
+	PR        store.PR
+	Off       string
+	Attention string
+	Fix       *FixState
+	FixBad    bool
+	Held      string
+	// HeldWhy is what a queued fix of the factory's waits for (Held
+	// HeldQueued): "when one of 2 fix loops is free (…)"; "" when nothing
+	// holds it.
+	HeldWhy    string
 	Stalemate  []string
 	Sum        *store.ReviewSummary
 	Pending    int
@@ -306,6 +311,8 @@ func decideAfterLoop(f Facts, v OpenVerdict, work, needs []Item) (OpenVerdict, [
 		return say(OpenWaits, "a fix waits for the GitHub budget"), nil, needs, onNothing
 	case f.Held == HeldPause:
 		return say(OpenWaits, "a fix waits for the fixer's pause to end"), nil, needs, onNothing
+	case f.Held == HeldQueued: // the factory's queued fix, in the words of what it waits for
+		return say(OpenWaits, "a fix is queued: it starts "+cmp.Or(f.HeldWhy, "at the factory's next tick")), nil, needs, onNothing
 	case f.Held != "":
 		return say(OpenWaits, "a fix waits for the restart"), nil, needs, onNothing
 	}
@@ -808,3 +815,8 @@ func WaitClock(t, now time.Time) string {
 // HeldRestart is a drain's held fix as Facts.Held carries it (its
 // HeldFix.Why is "").
 const HeldRestart = "restart"
+
+// HeldQueued is the factory's queued fix as Facts.Held carries it (a
+// pr_work row in phase queued: the factory's look), with what it waits for
+// in Facts.HeldWhy. The engine's held fixes never carry it.
+const HeldQueued = "queued"

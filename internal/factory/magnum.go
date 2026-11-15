@@ -472,12 +472,16 @@ type magnumPass struct {
 	poll      time.Duration
 	required  map[string]store.RequiredChecks
 	oldBuild  *engine.Build
+	// lookAt is the factory's last look (look.json) and lookPoll its poll:
+	// the staleness of its verdicts of the PRs it fixes (fillOpen).
+	lookAt   time.Time
+	lookPoll time.Duration
 }
 
 // passOf reads magnum's last tick and its daemon's build from st, for its
 // daemon of pid (0: none).
 func (m *magnumRegistry) passOf(ctx context.Context, st *store.Store, pid int) (*magnumPass, error) {
-	t := &magnumPass{now: m.now(), required: map[string]store.RequiredChecks{}}
+	t := &magnumPass{now: m.now(), required: map[string]store.RequiredChecks{}, lookAt: readLook(m.l), lookPoll: pollOf(m.cfg)}
 	if s, ok, err := st.GetKV(ctx, store.KVDaemonLastTick); err != nil {
 		return t, fmt.Errorf("magnum's registry: %w", err)
 	} else if ok && pid > 0 {
@@ -613,14 +617,11 @@ func (m *magnumRegistry) fillPR(ctx context.Context, st *store.Store, v *PRState
 		s, _, err := st.GetKV(ctx, key)
 		return s, err
 	}
-	s, err := kv(engine.KVPROpen(pr.ID))
-	if err != nil {
+	if err := m.fillOpen(ctx, st, v, repo, pr, pass); err != nil {
 		return err
 	}
-	if v.Open, v.HasOpen = engine.ParseOpenVerdict(s); v.HasOpen {
-		v.Stale = v.Open.Stale(pr.HeadSHA, pr.UpdatedAt, pass.last, pass.now, pass.poll)
-	}
-	if s, err = kv(engine.KVPRFix(pr.ID)); err != nil {
+	s, err := kv(engine.KVPRFix(pr.ID))
+	if err != nil {
 		return err
 	}
 	v.Fix, v.Fixing = engine.ParseFixState(s)
@@ -663,6 +664,48 @@ func (m *magnumRegistry) fillPR(ctx context.Context, st *store.Store, v *PRState
 		}
 	}
 	return nil
+}
+
+// fillOpen fills v's verdict of pr (of repo): the factory's (open.json in
+// the PR work's folder, fix_open.go) when pr's owner row in st names the
+// factory, stale by the factory's own last look (look.json) under its own
+// poll; magnum's (engine.KVPROpen), stale by magnum's last tick, for every
+// other PR. An owner row that does not parse reads as magnum's: the screen
+// is a reader, and fails open.
+func (m *magnumRegistry) fillOpen(ctx context.Context, st *store.Store, v *PRState, repo store.Repo, pr store.PR, pass *magnumPass) error {
+	raw, owned, err := st.GetKV(ctx, fixwork.KVPRFixOwner(pr.ID))
+	if err != nil {
+		return err
+	}
+	if o, perr := fixwork.ParseFixOwner(raw); owned && perr == nil && o.Factory() {
+		v.Open, v.HasOpen = readOpenFile(filepath.Join(m.l.FactoryPRWork(repo.FullName(), pr.Number), fixOpenFile))
+		if v.HasOpen {
+			v.Stale = v.Open.Stale(pr.HeadSHA, pr.UpdatedAt, pass.lookAt, pass.now, pass.lookPoll)
+		}
+		return nil
+	}
+	s, _, err := st.GetKV(ctx, engine.KVPROpen(pr.ID))
+	if err != nil {
+		return err
+	}
+	if v.Open, v.HasOpen = engine.ParseOpenVerdict(s); v.HasOpen {
+		v.Stale = v.Open.Stale(pr.HeadSHA, pr.UpdatedAt, pass.last, pass.now, pass.poll)
+	}
+	return nil
+}
+
+// readLook is when the factory daemon's look of layout l last ran
+// (look.json); zero for none, or one that does not read.
+func readLook(l paths.Layout) time.Time {
+	b, err := os.ReadFile(l.FactoryLook())
+	if err != nil {
+		return time.Time{}
+	}
+	var rec lookRecord
+	if json.Unmarshal(b, &rec) != nil {
+		return time.Time{}
+	}
+	return rec.At
 }
 
 // heldMergeDiff is the held-merge.diff of the merge of the parent magnum

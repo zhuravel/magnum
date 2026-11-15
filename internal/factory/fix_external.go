@@ -43,13 +43,16 @@ import (
 
 // externalRead is the lane's read of PR work w's other reviewers' items
 // for a cycle (readExternal): the file's content, the comments outsiders
-// wrote that it left out, the lists GitHub cut short (cut), and the read's
-// error (err: no file is written).
+// wrote that it left out, the lists GitHub cut short (cut), the read's
+// error (err: no file is written), and the look's part of the same lists
+// (look, fixwork.LookReadOf: magnum's threads, the quiet markers, the
+// threads a fixer resolved; fix_open_read.go).
 type externalRead struct {
 	items   fixwork.ExternalItems
 	outside int
 	cut     []string
 	err     error
+	look    fixwork.LookRead
 }
 
 // magnumLogins are the logins whose threads and replies on PR pr are
@@ -132,9 +135,9 @@ func (e *Engine) readExternal(ctx context.Context, w registry.PRWork, pr FixPR, 
 	if len(calls) > 0 {
 		busy = e.fixBusy(w, l)
 	}
-	x, outside := fixwork.ExternalOf(fixwork.ExternalInput{Threads: threads, Reviews: reviews, Comments: comments, CommentsComplete: complete,
+	look := fixwork.LookReadOf(fixwork.ExternalInput{Threads: threads, Reviews: reviews, Comments: comments, CommentsComplete: complete,
 		Author: author, Own: own, Markers: e.cfg.Pipeline.QuietMarkers, Resolvers: own, AppFixer: e.appFixer(w), Calls: calls, Busy: busy})
-	out := externalRead{items: x, outside: outside}
+	out := externalRead{items: look.Items, outside: look.Outside, look: look}
 	if !threadsComplete {
 		out.cut = append(out.cut, fmt.Sprintf("over %d review threads", github.MaxReviewThreads))
 	}

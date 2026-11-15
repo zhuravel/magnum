@@ -299,6 +299,11 @@ func (l Layout) FactoryStaging() string { return filepath.Join(l.factoryDir(), "
 // factory install` reads it first), beside FactoryDB.
 func (l Layout) FactoryWork() string { return filepath.Join(l.factoryDir(), "work.json") }
 
+// FactoryLook is look.json, when the factory daemon's look at the PRs it
+// fixes last ran, beside FactoryDB: its verdicts (open.json in each PR
+// work's folder) are stale by it, as magnum's are by its last tick.
+func (l Layout) FactoryLook() string { return filepath.Join(l.factoryDir(), "look.json") }
+
 // FactoryDrain is drain.json, the drain `magnum factory install --drain`
 // asks of the factory daemon (when it started and the command's pid),
 // beside FactoryDB.

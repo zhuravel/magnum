@@ -18,6 +18,7 @@ import (
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
 	"github.com/zhuravel/magnum/internal/tui"
@@ -1190,5 +1191,171 @@ func TestTheFactoryReadsYourCodexOverruleInMagnumsRegistry(t *testing.T) {
 	}
 	if fsx.Exists(none.DB()) {
 		t.Error("CodexOverrule created magnum's registry")
+	}
+}
+
+// The factory's look reads magnum's facts of a PR in magnum's registry
+// (MagnumFixes.FixLook), and once per tick the watches' polls and magnum's
+// pause spans (LookPass), as the engine's look reads them in its own: the
+// owner row (none, the factory's, magnum's, and an error for one that does
+// not parse); magnum's review that stands at the head (the head's own; an
+// older head's while every judge round after it replied, an own pass of
+// the judge and another role's run aside; none once a later judge round
+// posted, and none when magnum has not reviewed the head); the attention's
+// kind only while the PR needs attention, the stalemate's links and the
+// former identities; the polls by the owner in lower case; a pause renewed
+// while it ran from its first event, and a resume with no pause before it
+// no span. Before, every look test ran on fakeMagnumFixes, and this reader
+// had none.
+func TestTheLookReadsMagnumsFactsAsTheEnginesLookDoes(t *testing.T) {
+	l, st := magnumLayout(t)
+	ctx := t.Context()
+	cfg := openWatchConfig()
+	if !slices.ContainsFunc(cfg.Judges(), func(r config.Role) bool { return r.Name == store.RoleJudge }) {
+		t.Fatalf("the config's judges %+v name no %s: the reader would skip every run, and every review would stand", cfg.Judges(), store.RoleJudge)
+	}
+	m := NewMagnum(l, cfg).(MagnumFixes)
+	t0 := time.Date(2026, 11, 16, 9, 0, 0, 0, time.UTC)
+	older, head := strings.Repeat("a1", 20), strings.Repeat("b2", 20)
+	addRun := func(r store.Run) store.Run {
+		t.Helper()
+		r.State, r.Identity, r.ReviewerLogin, r.PromptText = store.RunVerified, "zhuravel", "zhuravel", "p"
+		run, err := st.CreateRun(ctx, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return run
+	}
+	// posted is the judge's run that posted review id at target in round 1,
+	// with a result file that reads: magnum's last review of pr.
+	posted := func(pr store.PR, target string, id int64) store.Run {
+		return addRun(store.Run{PRID: pr.ID, Round: 1, Role: store.RoleJudge, Kind: store.RunInitial, TargetSHA: target, CreatedAt: t0,
+			Outcome: new(pipeline.OutcomePosted), ReviewID: new(id), ResultJSON: new(`{"event":"COMMENTED","verdict":"blocking","findings":{"P1":1}}`)})
+	}
+	replied := func(pr store.PR, round int, at time.Time) store.Run {
+		return addRun(store.Run{PRID: pr.ID, Round: round, Role: store.RoleJudge, Kind: store.RunRereview, TargetSHA: head, CreatedAt: at,
+			Outcome: new(pipeline.OutcomeReplied)})
+	}
+	reviewedAt := func(pr store.PR, sha, state string) {
+		t.Helper()
+		if err := st.TransitionPR(ctx, pr.ID, nil, state, func(u *store.PRUpdate) { u.Set("reviewed_sha", sha) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// #7: no owner row; magnum's review of the head; the PR needs
+	// attention, with a stalemate and a former identity.
+	seven := magnumPR(t, st, 7, head, nil)
+	sevenReview := posted(seven, head, 701)
+	reviewedAt(seven, head, store.PRNeedsAttention)
+	setKV(t, st, engine.KVPRAttention(seven.ID), "blocked")
+	links := []string{"https://github.com/example/shop/pull/7#discussion_r1", "https://github.com/example/shop/pull/7#discussion_r2"}
+	setKV(t, st, engine.KVPRStalemate(seven.ID), engine.Stalemate{Threads: []engine.StalemateThread{{ID: "T1", URL: links[0]}, {ID: "T2", URL: links[1]}}})
+	setKV(t, st, engine.KVPRFormerIdentities(seven.ID), []string{"talkable-app"})
+
+	// #8: the factory's; an older head's review, every judge round after
+	// it a reply round, and in one of them an own pass of the judge and a
+	// reviewer's run after the reply, neither of which replied; an
+	// attention left from before the PR stopped needing it.
+	eight := magnumPR(t, st, 8, head, nil)
+	eightReview := posted(eight, older, 801)
+	replied(eight, 2, t0.Add(10*time.Minute))
+	addRun(store.Run{PRID: eight.ID, Round: 2, Role: store.RoleJudge, Kind: store.RunOwnPass, TargetSHA: head, CreatedAt: t0.Add(15 * time.Minute)})
+	addRun(store.Run{PRID: eight.ID, Round: 2, Role: store.RoleClaude, Kind: store.RunRereview, TargetSHA: head, CreatedAt: t0.Add(20 * time.Minute)})
+	replied(eight, 3, t0.Add(30*time.Minute))
+	reviewedAt(eight, head, store.PRReviewed)
+	setKV(t, st, engine.KVPRAttention(eight.ID), "blocked")
+	handOverAt(t, st, 8, fixwork.FixOwner{Owner: fixwork.OwnerFactory, At: t0, By: "magnum fix --handover"})
+
+	// #9: magnum's (the PR goes back to it); an older head's review, a
+	// reply round, then a judge round that posted, whose result did not
+	// read (the last review stays the older head's).
+	nine := magnumPR(t, st, 9, head, nil)
+	nineReview := posted(nine, older, 901)
+	replied(nine, 2, t0.Add(10*time.Minute))
+	addRun(store.Run{PRID: nine.ID, Round: 3, Role: store.RoleJudge, Kind: store.RunRereview, TargetSHA: head, CreatedAt: t0.Add(30 * time.Minute),
+		Outcome: new(pipeline.OutcomePosted), ReviewID: new(int64(903))})
+	reviewedAt(nine, head, store.PRReviewed)
+	handOverAt(t, st, 9, fixwork.FixOwner{Owner: fixwork.OwnerReturning, At: t0.Add(time.Hour), Flipped: t0})
+
+	// #10: an owner row that does not parse.
+	ten := magnumPR(t, st, 10, head, nil)
+	setKV(t, st, fixwork.KVPRFixOwner(ten.ID), `{"owner":"someone"}`)
+
+	// #11: magnum reviewed an older head, and the head moved since.
+	eleven := magnumPR(t, st, 11, head, nil)
+	posted(eleven, older, 1101)
+	reviewedAt(eleven, older, store.PRReviewed)
+
+	look := func(n int) FixLook {
+		t.Helper()
+		got, err := m.FixLook(ctx, PRRef{"example/shop", n})
+		if err != nil {
+			t.Fatalf("#%d: %v", n, err)
+		}
+		if !got.Found || got.PR.Number != n || !got.HasReview {
+			t.Fatalf("#%d: found %v, PR #%d, has a review %v", n, got.Found, got.PR.Number, got.HasReview)
+		}
+		return got
+	}
+	if g := look(7); g.HasOwner || g.Stands == nil || g.Stands.RunID != sevenReview.ID || g.Stands.SHA != head {
+		t.Errorf("#7, no owner row, reviewed at its head: owner %+v (has %v), stands %+v; want none, and the head's review", g.Owner, g.HasOwner, g.Stands)
+	} else if g.Attention != "blocked" || !slices.Equal(g.Stalemate, links) || !slices.Equal(g.Former, []string{"talkable-app"}) {
+		t.Errorf("#7: attention %q, stalemate %q, former %q; want blocked, its two threads and talkable-app", g.Attention, g.Stalemate, g.Former)
+	}
+	if g := look(8); !g.HasOwner || !g.Owner.Factory() || !g.Owner.At.Equal(t0) {
+		t.Errorf("#8's owner row: %+v (has %v), want the factory's since %v", g.Owner, g.HasOwner, t0)
+	} else if g.Stands == nil || g.Stands.RunID != eightReview.ID || g.Stands.SHA != older {
+		t.Errorf("#8, every judge round after the older head's review replied: stands %+v, want that review", g.Stands)
+	} else if g.Attention != "" || g.Stalemate != nil || g.Former != nil {
+		t.Errorf("#8, no longer needing attention: attention %q, stalemate %q, former %q; want none", g.Attention, g.Stalemate, g.Former)
+	}
+	if g := look(9); !g.HasOwner || g.Owner.Owner != fixwork.OwnerReturning || g.Owner.Factory() {
+		t.Errorf("#9's owner row: %+v (has %v), want magnum's (returning)", g.Owner, g.HasOwner)
+	} else if g.Review.RunID != nineReview.ID {
+		t.Errorf("#9's last review %+v, want the older head's", g.Review)
+	} else if g.Stands != nil {
+		t.Errorf("#9, a judge round posted after the older head's review: stands %+v, want none", g.Stands)
+	}
+	if g, err := m.FixLook(ctx, PRRef{"example/shop", 10}); err == nil {
+		t.Errorf("#10, an owner row that does not parse: %+v, want an error", g)
+	}
+	if g := look(11); g.Stands != nil {
+		t.Errorf("#11, magnum has not reviewed the head: stands %+v, want none", g.Stands)
+	}
+	if g, err := m.FixLook(ctx, PRRef{"example/shop", 99}); err != nil || g.Found || g.HasOwner {
+		t.Errorf("#99, a PR magnum does not have: %+v, %v; want not found", g, err)
+	}
+
+	setKV(t, st, store.KVWatchPoll("example"), engine.WatchPoll{LastOK: t0, FailingSince: t0.Add(time.Minute), Failures: 2, Error: "HTTP 502"}.Value())
+	setKV(t, st, store.KVWatchPoll("talkable"), "not a poll")
+	for _, ev := range []struct {
+		kind string
+		at   time.Time
+	}{
+		{"daemon.paused", t0.Add(-2 * time.Hour)}, // a span that ended before since
+		{"daemon.resumed", t0.Add(-time.Hour)},
+		{"daemon.resumed", t0.Add(time.Minute)}, // it lifted nothing
+		{"daemon.paused", t0.Add(2 * time.Minute)},
+		{"daemon.paused", t0.Add(3 * time.Minute)}, // renewed while it ran
+		{"daemon.resumed", t0.Add(5 * time.Minute)},
+		{"daemon.paused", t0.Add(6 * time.Minute)},
+		{"daemon.resumed", t0.Add(8 * time.Minute)},
+		{"daemon.paused", t0.Add(9 * time.Minute)}, // still on
+	} {
+		if _, err := st.AppendEvent(ctx, store.Event{Kind: ev.kind, Message: ev.kind, At: ev.at}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pass, err := m.LookPass(ctx, []string{"Example", "talkable", "nobody"}, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, ok := pass.Polls["example"]; len(pass.Polls) != 1 || !ok || !p.LastOK.Equal(t0) || p.Failures != 2 {
+		t.Errorf("polls %+v, want Example's alone, by example", pass.Polls)
+	}
+	want := []fixwork.Hold{{From: t0.Add(2 * time.Minute), To: t0.Add(5 * time.Minute)}, {From: t0.Add(6 * time.Minute), To: t0.Add(8 * time.Minute)}}
+	if !slices.EqualFunc(pass.Pauses, want, func(a, b fixwork.Hold) bool { return a.From.Equal(b.From) && a.To.Equal(b.To) }) {
+		t.Errorf("pauses %+v, want %+v: a renewed pause from its first event, a resume with no pause before it no span", pass.Pauses, want)
 	}
 }

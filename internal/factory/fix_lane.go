@@ -97,12 +97,14 @@ func (e *Engine) fixLane(ctx context.Context) {
 	// get its start (P3-8 of T4b's review).
 	e.ciAfterPushes(ctx) // fix_ci_push.go
 	if !e.cfg.Factory.Fixes() {
+		e.lookOpen(ctx) // fix_open.go: the look writes its verdicts with the key off too, and starts nothing
 		return
 	}
 	for _, w := range held {
 		e.tendHeld(ctx, w)
 	}
 	e.importFixes(ctx)
+	e.lookOpen(ctx) // fix_open.go: after the import, before the starts
 	e.startFixes(ctx)
 }
 
