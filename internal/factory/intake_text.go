@@ -205,14 +205,14 @@ func parseNumber(s string) int64 {
 // words the new-task screen shows.
 func PickKind(cfg config.Factory, t *jira.Ticket, prompt string) (kind, why string) {
 	if t != nil && t.Type != "" {
-		if k, ok := kindByType(cfg, t.Type); ok {
+		if k, _, ok := kindByType(cfg, t.Type); ok {
 			return k, "from the Jira type " + t.Type
 		}
 	}
 	if t != nil && t.Type == "" {
 		for _, l := range t.Labels {
-			if k, ok := kindByType(cfg, l); ok {
-				return k, "from the label " + l
+			if k, name, ok := kindByType(cfg, l); ok {
+				return k, "from the label " + name // the config's spelling: no word of the issue reaches an event
 			}
 		}
 	}
@@ -248,14 +248,15 @@ func PickKind(cfg config.Factory, t *jira.Ticket, prompt string) (kind, why stri
 }
 
 // kindByType is the configured kind kind_by_jira_type maps name to, case
-// ignored (its names in their order, so one of two spellings wins always).
-func kindByType(cfg config.Factory, name string) (string, bool) {
+// ignored, and the map's own spelling of the name (its names in their
+// order, so one of two spellings wins always).
+func kindByType(cfg config.Factory, name string) (kind, as string, ok bool) {
 	for _, jt := range slices.Sorted(maps.Keys(cfg.KindByJiraType)) {
 		if k := cfg.KindByJiraType[jt]; strings.EqualFold(jt, name) && hasKind(cfg, k) {
-			return k, true
+			return k, jt, true
 		}
 	}
-	return "", false
+	return "", "", false
 }
 
 // hasKind reports whether k is a configured kind of task.

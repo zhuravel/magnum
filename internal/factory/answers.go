@@ -401,7 +401,7 @@ func (e *Engine) linkedTicket(ctx context.Context, t *registry.Task) (ready bool
 		return true, nil
 	}
 	r, ok := e.readerOf(t.Repo, t.JiraKey)
-	if !ok || r.name == waitLinear && r.read == nil {
+	if !ok {
 		return true, nil
 	}
 	path := filepath.Join(e.d.Layout.FactoryTaskDir(t.ID), ticketFile)
@@ -409,6 +409,9 @@ func (e *Engine) linkedTicket(ctx context.Context, t *registry.Task) (ready bool
 		return true, e.endLink(ctx, t, parseReport(string(b)).sections["summary"])
 	}
 	if r.name == waitLinear {
+		if r.read == nil { // [linear] off: your words and no ticket, and a wait for the read that began while it was on ends
+			return true, e.endLink(ctx, t, "")
+		}
 		if linked, err := e.linkedByAnswer(ctx, *t); err != nil || !linked {
 			return err == nil, err
 		}

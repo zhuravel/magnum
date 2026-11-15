@@ -139,8 +139,8 @@ func TestALinearKeyAtTheStartReadsTheIssue(t *testing.T) {
 			t.Errorf("ticket.md lacks %q:\n%s", want, md)
 		}
 	}
-	if strings.Contains(md, "Rev Ann") || readReporter(r.layout.FactoryTaskDir(task.ID)) != "Rev Ann" {
-		t.Errorf("the issue's creator: ticket.md has them, or the reporter file does not:\n%s", md)
+	if strings.Contains(md, "Rev Ann") || readReporter(r.layout.FactoryTaskDir(task.ID)) != "" {
+		t.Errorf("the issue's creator is in ticket.md, or kept as the reporter the card offers to ask in Jira:\n%s", md)
 	}
 	if g := r.taskFile(task.ID, "guidance.md"); g != "only the referrals tab\n" {
 		t.Errorf("guidance.md = %q", g)
@@ -584,6 +584,78 @@ func TestALinearKeyYourAnswerLinksIsRead(t *testing.T) {
 	}
 }
 
+// A waiting task is read by its key's tracker as the config says now,
+// whatever its wait says: a Linear key that waited for Jira (its tracker was
+// not Linear's when it started) is read from Linear and never sent to Jira,
+// and a key of a tracker the factory reads no more needs you.
+func TestAWaitingTaskIsReadByItsKeysTrackerNow(t *testing.T) {
+	r := newIntakeRig(t)
+	r.linearRepo()
+	lin := r.linearOn()
+	lin.add("EX-12", exportTitle, exportDesc)
+	task, err := r.reg.CreateTask(r.ctx, registry.Task{JiraKey: "EX-12", Guidance: "the referrals tab", Kind: "bug", Repo: "example/site",
+		Title: "EX-12", State: registry.TaskWaiting, Branch: "zhuravel-EX-12", WaitsWho: waitJira, WaitsWhat: jiraWaitWhat})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.tick()
+	r.e.waitBackground()
+	if got := r.reload(task.ID); got.State == registry.TaskWaiting || got.Title != exportTitle || r.site.curlCalls() != 0 ||
+		!slices.Equal(lin.reads(), []string{"EX-12"}) {
+		t.Fatalf("task %+v, Jira called %d times, Linear read %q; want EX-12 read from Linear alone", got, r.site.curlCalls(), lin.reads())
+	}
+
+	other, err := r.reg.CreateTask(r.ctx, registry.Task{JiraKey: "EX-13", Guidance: "the export", Kind: "bug", Repo: "example/site",
+		Title: "EX-13", State: registry.TaskWaiting, Branch: "zhuravel-EX-13", WaitsWho: waitLinear, WaitsWhat: "start when Linear answers"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.cfg.Repos[1].Trackers = []string{"https://tracker.example.com/issues/EX-{num}"} // EX- is no Linear tracker's now
+	r.tick()
+	if got := r.reload(other.ID); got.State != registry.TaskNeedsYou || !strings.Contains(got.WaitsWhat, "EX-13") || r.site.curlCalls() != 0 ||
+		len(lin.reads()) != 1 {
+		t.Errorf("task %+v, Jira called %d times, Linear read %q; want it to need you with nothing read", got, r.site.curlCalls(), lin.reads())
+	}
+}
+
+// A linked Linear key that waits for Linear, with [linear] switched off at
+// a restart: its wait ends, nothing is read, and the task goes on from your
+// words, as a Linear key always did with [linear] off.
+func TestALinkedLinearKeysWaitEndsWhenLinearIsSwitchedOff(t *testing.T) {
+	var lin *linearSite
+	r, task := linkRigOn(t, func(r *intakeRig) {
+		r.cfg.Board.Trackers = []string{siteTracker}
+		lin = r.linearOn()
+	}, registry.Question{Text: whichLinear("EX-"), RaisedBy: intakeRole, Recommended: 0,
+		Options: []registry.Option{{Label: noIssue, Means: "the PR's title carries no issue key"}}})
+	lin.setLimited(true)
+	r.clock.Add(time.Minute)
+	r.mustAnswer(AnswerPayload{TaskID: task.ID, Revision: 1, Answers: map[int]string{0: "EX-12"}})
+	if got := r.reload(task.ID); got.WaitsWho != "Linear" {
+		t.Fatalf("task %+v, want it waiting for Linear", got)
+	}
+	r.cfg.Linear = config.Linear{}
+	r.deps.Linear = nil
+	r.restart()
+	for _, typ := range []string{config.FactoryStageAgents, config.FactoryStageGate, config.FactoryStageReview, config.FactoryStageDecision,
+		config.FactoryStageEffect, config.FactoryStageQA} {
+		r.stage(typ, idleStage) // nothing but the link's end changes the wait
+	}
+	r.clock.Add(3 * time.Minute)
+	r.tick()
+	r.e.waitBackground()
+	got := r.reload(task.ID)
+	if got.JiraKey != "EX-12" || got.WaitsWho != "" || got.WaitsWhat != "" || got.Title != task.Title {
+		t.Errorf("task %+v, want EX-12 kept, its wait for Linear ended and its title kept", got)
+	}
+	if _, err := os.Stat(filepath.Join(r.layout.FactoryTaskDir(task.ID), ticketFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("ticket.md with [linear] off: %v", err)
+	}
+	if reads := lin.reads(); len(reads) != 1 {
+		t.Errorf("Linear read %q, want the one silent read before [linear] went off", reads)
+	}
+}
+
 // The kind of a ticket with no type (a Linear issue's) comes from its first
 // label kind_by_jira_type names, case aside; a ticket with a type keeps its
 // type's kind (or your words), whatever its labels say.
@@ -595,7 +667,7 @@ func TestAKindFromALabelIsOnlyForATicketWithNoType(t *testing.T) {
 		words     string
 		kind, why string
 	}{
-		{"a Linear label", jira.Ticket{Labels: []string{"export", "bug", "Story"}}, "add an export", "bug", "from the label bug"},
+		{"a Linear label", jira.Ticket{Labels: []string{"export", "bug", "Story"}}, "add an export", "bug", "from the label Bug"}, // the config's spelling, never the label's
 		{"no label names a kind", jira.Ticket{Labels: []string{"export"}}, "add an export", "feature", `guessed from "add"`},
 		{"a Jira type wins", jira.Ticket{Type: "Story", Labels: []string{"Bug"}}, "", "feature", "from the Jira type Story"},
 		{"a Jira type of no kind", jira.Ticket{Type: "Epic", Labels: []string{"Bug"}}, "add an export", "feature", `guessed from "add"`},

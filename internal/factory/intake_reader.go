@@ -85,14 +85,16 @@ func (e *Engine) readerOf(repo, key string) (r keyReader, ok bool) {
 	return e.jiraKeys(), true
 }
 
-// readerFor is the reader of task t that waits for its tracker: the one its
-// wait names (WaitsWho), whatever the config says of its key since, so a
-// task that waits for Linear never reads Jira, nor the other way round.
-func (e *Engine) readerFor(t registry.Task) keyReader {
-	if t.WaitsWho == waitLinear {
-		return e.linearKeys(t.Repo)
+// readerFor is the reader of task t that waits for its tracker: its key's
+// as the config says now (readerOf), whatever its wait says, so a Linear key
+// is never sent to Jira, nor a Jira key to Linear, after a config change;
+// Jira's for a task that holds no key (a prompt's found keys). ok is false
+// for a key of a tracker the factory does not read.
+func (e *Engine) readerFor(t registry.Task) (keyReader, bool) {
+	if t.JiraKey == "" {
+		return e.jiraKeys(), true
 	}
-	return e.jiraKeys()
+	return e.readerOf(t.Repo, t.JiraKey)
 }
 
 // linearKey reports whether key is a key of a Linear tracker of repo.

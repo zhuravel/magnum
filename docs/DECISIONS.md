@@ -29769,7 +29769,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
     the PR's Jira status never take one, and readStart keeps dropping its keys from the found ones (words, a
     non-goal); taking it out to send its keys down the Jira path would have done both. The reader is picked where
     a key is read: the start (startKey with Linear's reader when readsLinear), a waiting task's retry (readerFor:
-    the tracker its wait names, so a task that waits for Linear never reads Jira after a config change), the
+    its key's tracker as the config says now, whatever its wait says, so a Linear key is never sent to Jira, nor a
+    Jira key to Linear, after a config change; a key of a tracker the factory reads no more needs you), the
     preview (readTicket), and the key your answer links (linkedTicket, L1). A Linear key's path checks Linear's
     reader alone, so it works with [jira] off (L2). An issue moved to another team answers with its new key; one
     no Linear tracker of the repository knows would read as a Jira key everywhere after, so the key you gave
@@ -29794,16 +29795,23 @@ skill versions); people add theirs to the sections before it, at the end of the 
     ticket.md) asked no such question, so linkedByAnswer (an answered question whose answer names the key) tells
     it from a linked one and it is never read, by the start, the retry or the link.
   - The kind (PickKind): a ticket with no type, a Linear issue's, takes the kind kind_by_jira_type names for its
-    first label that it names (case aside: a label "Bug" picks what the type Bug would), "from the label Bug";
-    else your words pick it as before. A ticket with a type, a Jira ticket's, never takes a label's kind. No new
-    key: kind_by_jira_type already names the words a team uses for its issues' kinds.
+    first label that it names (case aside: a label "Bug" picks what the type Bug would), "from the label Bug" in
+    the map's own spelling, so no word of the issue reaches the intake event; else your words pick it as before. A
+    ticket with a type, a Jira ticket's, never takes a label's kind. No new key: kind_by_jira_type already names
+    the words a team uses for its issues' kinds.
+  - The creator: the client maps Linear's creator to Ticket.Reporter as the brief asks, but the factory keeps no
+    reporter for a Linear task (writeTicket), so the question card offers no ask of them. The ask flow is Jira's
+    throughout ("Ask <reporter> in Jira (the task waits)", the answer's "post … in Jira", the wait's " in Jira",
+    which the gate and the screen parse, the recap's "Jira comments"), and asking in Linear is not in scope; an
+    offer in Jira's words on a Linear task would mislead. A follow-up can make the ask the task's tracker's.
   - The new-task screen: NewTaskForm.Tracker ("Linear") draws the row under the tracker's name, LINEAR, for the
     issue, its error and the spinner ("the daemon reads Linear", cleared when the first word of the text changed
     since the preview); JIRA for every other key, as before. The previews keep their reads by tracker and key.
   - Off: with `[linear] token_file` unset (Deps.Linear nil) every path is 11b7af2b's: readsLinear is false, a
     Linear key is the task's key and the task starts from your words (startOther), a key alone is refused ("the
-    factory reads no linear.app issue: add what to do after <KEY>"), a linked one is never read, and the
-    question's words say the factory reads no Linear.
+    factory reads no linear.app issue: add what to do after <KEY>"), a linked one is never read (a wait for its
+    read that began while [linear] was on ends, the task going on from your words), and the question's words say
+    the factory reads no Linear.
   - Tests, each seen failing on the base behaviour put back (M1: readsLinear false; M1b: [linear] off ignored;
     M2: one budget for both trackers; M3: linkedTicket skips every Linear key; M3b: no linkedByAnswer; M4: no
     label rule; M5: Linear trackers out of otherTrackers): `TestALinearKeyAtTheStartReadsTheIssue` (M1, M4),
@@ -29813,7 +29821,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
     (M1), `TestALinearKeyFileProblemRefusesTheStart` (M1), `TestALinearTaskIsNeverReadFromJiraOrTracked` (a tracking
     pass, a shadow plan pass and the status file's Jira, beside a Jira task that is tracked and planned; M3b, M5),
     `TestTheNewTaskPreviewShowsTheLinearIssue` ([jira] off; M1), `TestALinearKeyYourAnswerLinksIsRead` ([jira] off;
-    M3), `TestAKindFromALabelIsOnlyForATicketWithNoType` (M4), and in tui
+    M3), `TestALinkedLinearKeysWaitEndsWhenLinearIsSwitchedOff` (failing with the off path's early return that
+    left the wait), `TestAWaitingTaskIsReadByItsKeysTrackerNow` (failing while the retry read by the wait's who:
+    "EX-12 is not in Jira"), `TestAKindFromALabelIsOnlyForATicketWithNoType` (M4; the label in the config's spelling), and
+    in tui
     `TestTheNewTaskRowReadsLinearForALinearKey` (failing on the base painter).
 
 ## Learned rules

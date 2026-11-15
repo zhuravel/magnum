@@ -597,16 +597,22 @@ func (e *Engine) didNotAnswer(ctx context.Context, t registry.Task, w *jiraTry, 
 		r.name, w.tries, err, w.next.Local().Format("15:04")))
 }
 
-// retryJira tries the tracker a task waits for again (readerFor: Jira, or
+// retryJira tries the tracker of a waiting task's key again (readerFor: Jira, or
 // Linear), when its next try is due (jiraBackoff after each failed try).
 // The tracker's answer gives the task its ticket and starts it
 // (startTicket); one more outage moves the next try; 6 hours after the start
 // the task needs you; a refusal (an unknown key, a token file gone) sends the
 // task to you with the cause; the tracker's table switched off sends it to
-// you too. A wait for a tracker costs the task nothing. A task that holds no
+// you too, and so does a key of a tracker the factory reads no more. A wait
+// for a tracker costs the task nothing. A task that holds no
 // key waits for the keys of its words, Jira's (retryFound).
 func (e *Engine) retryJira(ctx context.Context, t registry.Task) error {
-	r := e.readerFor(t)
+	r, ok := e.readerFor(t)
+	if !ok { // its key's tracker is none the factory reads now (the config changed)
+		delete(e.jiraTries, t.ID)
+		e.toOperator(ctx, t, "the factory reads no "+t.JiraKey+" issue now: its tracker is neither Jira's nor Linear's", "its tracker is read no more")
+		return nil
+	}
 	w, due := e.tryOf(t, t.Created, r)
 	if !due {
 		return nil
@@ -771,10 +777,16 @@ func (e *Engine) restoreData(ctx context.Context, t registry.Task) bool {
 
 // writeTicket writes ticket.md, the ticket as the agents read it, and
 // beside it the ticket's reporter (reporterFile), whom the question card
-// offers to ask; a ticket without one removes it. ticket.md never has it.
+// offers to ask; a ticket without one removes it. ticket.md never has it. A
+// Linear issue's creator is not kept: the card's ask is a Jira comment you
+// post ("Ask <reporter> in Jira"), and asking in Linear is not the
+// factory's (it reads the issue only).
 func (e *Engine) writeTicket(ctx context.Context, t registry.Task, tk jira.Ticket) error {
 	if err := e.writeData(ctx, t, "ticket", ticketFile, tk.Markdown()); err != nil {
 		return err
+	}
+	if e.linearKey(t.Repo, cmp.Or(t.JiraKey, tk.Key)) {
+		tk.Reporter = ""
 	}
 	path := filepath.Join(e.d.Layout.FactoryTaskDir(t.ID), reporterFile)
 	var err error
