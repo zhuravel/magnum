@@ -30260,6 +30260,25 @@ skill versions); people add theirs to the sections before it, at the end of the 
     engine-only: TestADryRunDaemonsMergeOfTheParentFetchesNothing (the factory daemon has no --dry-run mode),
     fix_mode_test.go's TestFixModeMergeIsTheModeThePushRecordsBeforeTheMoveHold (magnum's push record, which the
     factory never imports), base_merge_test.go and base_merge_round_test.go (the review's own diff, not the fix's).
+- **A held turn's local round reviews the fixer's own change after its merge of the base** (2026-11-15, T4c.1's S4,
+  U1 of the brief check). A held cycle (T5a's HoldPush) whose prompt names a conflict has its fixer merge the base in
+  the turn, and the round and the skip rule measured from HeadBefore, the base's side of the merge included (its
+  hundreds of lines a round would review, and no P3 fix would ever skip). Now `settleHeld` reads the fixer's merge
+  from git, in a repository of the factory's own (`heldMerge`, as the task's base-merge check reads a merge, never
+  from the fixer's words): when the fixer's first-parent chain from HeadBefore starts with one merge M whose parents
+  are HeadBefore and the tip the prompt named, `cycleLocal.Merge` is M, the rounds review M..head with M's `git show
+  --remerge-diff` as `LocalCase.RemergeDiff` (`fixRemergeDiff`, in Isolated, on the files RemergeFiles names), and
+  the skip rule counts M..head plus the remerge diff's changed lines (a clean merge with no remerge change adds
+  nothing). Anything else (commits before the merge, another merge, other parents, a remerge diff git cannot
+  produce) is `cycleLocal.Full`: the rounds review from HeadBefore and nothing is skipped, more review, never less,
+  with fix.local_full saying why; a remerge diff that cannot be made at a round's start reviews that round from
+  HeadBefore too. The skip rule's diff reads through the merge's git (`diffGit`: Deps.MergeGit when wired, the same
+  gitx client as Deps.Git in the daemon). Pushing the merge alone first in a held turn is not built: settleHeld
+  fails a held turn that pushed. Test, failing with the read switched off (the base's behavior):
+  `TestAHeldTurnsLocalRoundReviewsTheFixersOwnChangeAfterItsMergeOfTheBase`, rows "a P2 fix after the merge" (the
+  round's case has BaseSHA M and the remerge diff), "a small P3 fix after the merge" (skipped: the fix's 3 lines and
+  the remerge's 2, where HeadBefore..head is 503) and "a fixer that committed before its merge" (a round from
+  HeadBefore, no skip, fix.local_full).
 
 ## Learned rules
 

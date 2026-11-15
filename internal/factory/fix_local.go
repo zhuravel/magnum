@@ -69,6 +69,7 @@ import (
 	"github.com/zhuravel/magnum/internal/factory/runtime"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/github"
+	"github.com/zhuravel/magnum/internal/gitx"
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/scrub"
 	"github.com/zhuravel/magnum/internal/store"
@@ -115,7 +116,20 @@ type cycleLocal struct {
 	Rounds  []localPass `json:"rounds,omitempty"`
 	Skipped string      `json:"skipped,omitempty"`
 	Stop    string      `json:"stop,omitempty"`
+	// Merge is the fixer's merge of the base's tip its prompt named, read
+	// from git (U1 of T4c.1's brief check: heldMerge): the rounds review
+	// Merge..Head with its remerge diff (on RemergeFiles), and the skip rule
+	// counts the same lines, so no round reviews the base's side. Full says
+	// why a cycle whose prompt named a conflict reviews from Base instead,
+	// with no skip ("" for none).
+	Merge        string   `json:"merge,omitempty"`
+	RemergeFiles []string `json:"remerge_files,omitempty"`
+	Full         string   `json:"full,omitempty"`
 }
+
+// from is where the cycle's rounds review from: the fixer's merge of the
+// base (Merge), else the cycle's base.
+func (l cycleLocal) from() string { return cmp.Or(l.Merge, l.Base) }
 
 // localPass is one local round of a cycle: its review cycle (id and number
 // in the PR work's rounds), the head it reviewed, the hash of its judge's
@@ -243,6 +257,14 @@ func (e *Engine) settleHeld(ctx context.Context, w registry.PRWork, t fixerTurn)
 	lc := *t.Local
 	lc.Head = head
 	key := workKey(w)
+	if c := e.cycleConflict(w); c.SHA != "" && head != lc.Base && lc.Merge == "" && lc.Full == "" { // U1: the fixer merged the base
+		lc.Merge, lc.RemergeFiles, lc.Full = e.heldMerge(ctx, t.CheckoutPath, lc.Base, head, c)
+		if lc.Full != "" {
+			e.event(ctx, w.TaskID, "fix.local_full", registry.PhaseInfo, fmt.Sprintf("%s: the fix's local review reviews the fixer's change "+
+				"from %s, the base's side of its merge of %s at %s included, and nothing is skipped: %s", key, textx.ShortSHA(lc.Base), c.Base,
+				textx.ShortSHA(c.SHA), lc.Full))
+		}
+	}
 	switch last := lc.last(); {
 	case head == lc.Base:
 		lc.Next, lc.Skipped = localNextPush, "the fixer committed nothing, so its local review had nothing to review"
@@ -250,7 +272,7 @@ func (e *Engine) settleHeld(ctx context.Context, w registry.PRWork, t fixerTurn)
 		e.stopAtLocalCap(ctx, w, t, lc, *last, "the fixer committed nothing on its findings")
 		return
 	case last == nil:
-		if why := e.localSkip(ctx, w, t, lc.Base, head); why != "" {
+		if why := e.localSkip(ctx, w, t, lc, head); why != "" {
 			lc.Next, lc.Skipped = localNextPush, why
 			e.event(ctx, w.TaskID, "fix.local_skipped", registry.PhaseInfo, fmt.Sprintf("%s: the fix's local review is skipped: %s", key, why))
 			break
@@ -272,16 +294,20 @@ func (e *Engine) settleLocal(_ context.Context, w registry.PRWork, t fixerTurn, 
 }
 
 // localSkip is why the skip rule skips the local round of PR work w's
-// fix from base to head (the file's doc), "" when it does not: a fix that
-// answers only P3 findings (magnum's review, the description, the other
-// reviewers' items handed beside the turn's report) and changes at most
-// fixLocalSkipLines code lines. A change git cannot measure whole runs the
-// round.
-func (e *Engine) localSkip(ctx context.Context, w registry.PRWork, t fixerTurn, base, head string) string {
+// fix from lc's start to head (the file's doc), "" when it does not: a fix
+// that answers only P3 findings (magnum's review, the description, the
+// other reviewers' items handed beside the turn's report) and changes at
+// most fixLocalSkipLines code lines. A change git cannot measure whole runs
+// the round. After the fixer's merge of the base (lc.Merge, U1) the lines
+// are those after the merge and the changed lines of its remerge diff, the
+// fixer's own; a cycle whose merge could not be read so (lc.Full) never
+// skips.
+func (e *Engine) localSkip(ctx context.Context, w registry.PRWork, t fixerTurn, lc cycleLocal, head string) string {
 	run, why := e.fixRunOf(ctx, w)
-	if why != "" {
+	if why != "" || lc.Full != "" {
 		return ""
 	}
+	base := lc.from()
 	sum := run.pr.Review
 	switch {
 	case !run.pr.HasReview, sum.Counts[0]+sum.Counts[1]+sum.Counts[2] > 0, sum.OpenProblems() > 0, sum.Verdict == store.VerdictBlocking,
@@ -294,11 +320,137 @@ func (e *Engine) localSkip(ctx context.Context, w registry.PRWork, t fixerTurn, 
 		}
 	}
 	size, err := e.fixCodeLines(ctx, t.CheckoutPath, base, head)
-	if err != nil || !size.Readable() || size.Lines > fixLocalSkipLines {
+	if err != nil || !size.Readable() {
+		return ""
+	}
+	lines := size.Lines
+	if lc.Merge != "" { // U1: the conflicts the fixer resolved are its change too
+		diff, err := e.fixRemergeDiff(ctx, t.CheckoutPath, lc)
+		if err != nil {
+			return ""
+		}
+		lines += remergeLines(diff)
+	}
+	if lines > fixLocalSkipLines {
 		return ""
 	}
 	return fmt.Sprintf("a fix of %s alone that changes %s (at most %d)", textx.Count(sum.Counts[3], "P3 finding", "P3 findings"),
-		textx.Count(size.Lines, "code line", "code lines"), fixLocalSkipLines)
+		textx.Count(lines, "code line", "code lines"), fixLocalSkipLines)
+}
+
+// cycleConflict is the conflict PR work w's cycle's prompt named (the
+// cycle's merge of the parent, fix_parent.go), zero for none.
+func (e *Engine) cycleConflict(w registry.PRWork) fixwork.Conflict {
+	if rec, ok := e.cycleParent(w); ok {
+		return rec.conflict()
+	}
+	return fixwork.Conflict{}
+}
+
+// heldMerge reads, in a repository of the factory's own on the checkout at
+// dir's objects (Isolated), the fixer's merge in its held turn of the
+// cycle whose prompt named conflict c (U1 of T4c.1's brief check, read from
+// git as the task's base merge is, never from the fixer's words): when the
+// first-parent chain from base to head starts with one merge whose parents
+// are base and c's tip, that merge and the files of its remerge diff; else
+// why the cycle's rounds review from base instead (full): commits before
+// the merge, another merge, other parents, a remerge diff git cannot
+// produce, no git that reads it.
+func (e *Engine) heldMerge(ctx context.Context, dir, base, head string, c fixwork.Conflict) (merge string, files []string, full string) {
+	git := e.mergeGit()
+	if git == nil {
+		return "", nil, "no git reads the fixer's merge"
+	}
+	err := git.Isolated(ctx, dir, func(iso string) error {
+		chain, err := git.FirstParentIdentities(ctx, iso, base, head)
+		if err != nil {
+			full = "git cannot list the fixer's commits since " + textx.ShortSHA(base)
+			return err
+		}
+		if len(chain) == 0 {
+			full = "git lists no commit of the fixer's since " + textx.ShortSHA(base)
+			return nil
+		}
+		first := chain[len(chain)-1] // newest first: the oldest commit after base
+		switch {
+		case len(first.Parents) != 2:
+			full = fmt.Sprintf("the fixer's first commit %s since %s is no merge", textx.ShortSHA(first.SHA), textx.ShortSHA(base))
+			return nil
+		case first.Parents[0] != base || !strings.EqualFold(first.Parents[1], c.SHA):
+			full = fmt.Sprintf("the fixer's merge %s is no merge of %s and the tip %s of %s", textx.ShortSHA(first.SHA), textx.ShortSHA(base),
+				textx.ShortSHA(c.SHA), c.Base)
+			return nil
+		}
+		if files, err = git.RemergeFiles(ctx, iso, first.SHA); err != nil {
+			full = "git cannot produce the remerge diff of " + textx.ShortSHA(first.SHA)
+			return err
+		}
+		if len(files) > 0 {
+			if _, err := git.RemergeDiff(ctx, iso, first.SHA, files...); err != nil {
+				full = "git cannot produce the remerge diff of " + textx.ShortSHA(first.SHA)
+				return err
+			}
+		}
+		merge = first.SHA
+		return nil
+	})
+	switch {
+	case err != nil && full == "":
+		full = "git cannot read the fixer's merge"
+	case full == "" && merge == "":
+		full = "git cannot read the fixer's merge"
+	}
+	if full != "" {
+		return "", nil, full
+	}
+	return merge, files, ""
+}
+
+// fixRemergeDiff is the remerge diff of the fixer's merge lc.Merge on its
+// files, made in a repository of the factory's own (Isolated), so none of
+// the checkout's attributes or merge drivers, which the fixer's pane can
+// write, apply; "" for a clean merge with no remerge change.
+func (e *Engine) fixRemergeDiff(ctx context.Context, dir string, lc cycleLocal) (string, error) {
+	git := e.mergeGit()
+	if lc.Merge == "" || len(lc.RemergeFiles) == 0 {
+		return "", nil
+	}
+	if git == nil {
+		return "", errors.New("no git reads the fixer's merge")
+	}
+	var diff string
+	err := git.Isolated(ctx, dir, func(iso string) error {
+		var err error
+		diff, err = git.RemergeDiff(ctx, iso, lc.Merge, lc.RemergeFiles...)
+		return err
+	})
+	return diff, err
+}
+
+// remergeLines counts the changed lines of a remerge diff (its + and -
+// lines, its file headers aside).
+func remergeLines(diff string) int {
+	n := 0
+	for line := range strings.Lines(diff) {
+		switch {
+		case strings.HasPrefix(line, "+++"), strings.HasPrefix(line, "---"):
+		case strings.HasPrefix(line, "+"), strings.HasPrefix(line, "-"):
+			n++
+		}
+	}
+	return n
+}
+
+// diffGit is the git the skip rule measures a fix with: the merge of the
+// parent's (Deps.MergeGit, the daemon's gitx client) when it is wired,
+// else Deps.Git.
+func (e *Engine) diffGit() interface {
+	DiffLines(ctx context.Context, dir, base, head string, skip ...string) ([]gitx.FileLines, error)
+} {
+	if g := e.mergeGit(); g != nil {
+		return g
+	}
+	return e.d.Git
 }
 
 // fixCodeLines measures the fix's commits from base to head in the checkout
@@ -307,7 +459,7 @@ func (e *Engine) localSkip(ctx context.Context, w registry.PRWork, t fixerTurn, 
 // an added file's lines counted as any other's; a file git shows no line
 // of (binary, a mode alone) is unread, so the measure is not readable.
 func (e *Engine) fixCodeLines(ctx context.Context, dir, base, head string) (engine.DeltaSize, error) {
-	files, err := e.d.Git.DiffLines(ctx, dir, base, head)
+	files, err := e.diffGit().DiffLines(ctx, dir, base, head)
 	if err != nil {
 		return engine.DeltaSize{}, err
 	}
@@ -504,9 +656,18 @@ func (e *Engine) startFixRound(ctx context.Context, w registry.PRWork, t fixerTu
 		p = lc.last()
 	}
 	fc := e.turnCheckout(w, t)
-	c := evalrun.LocalCase{Checkout: t.CheckoutPath, BaseSHA: lc.Base, HeadSHA: p.Head, Branch: run.pr.HeadRef,
+	c := evalrun.LocalCase{Checkout: t.CheckoutPath, BaseSHA: lc.from(), HeadSHA: p.Head, Branch: run.pr.HeadRef,
 		Title: fmt.Sprintf("%s#%d", w.Repo, w.Number), Body: fixLocalBody(run.pr, lc), Watch: *watch, Roles: roles, Round: p.N,
 		Work: w.ID, Repo: w.Repo, Base: run.pr.BaseRef, Env: fc.Env, ScratchRoot: filepath.Join(e.workDir(w), "local-review")}
+	if lc.Merge != "" { // U1: the fixer's merge of the base, its resolution in the remerge diff
+		diff, err := e.fixRemergeDiff(ctx, t.CheckoutPath, lc)
+		if err != nil { // more review, never less: from the cycle's base, the base's side included
+			c.BaseSHA = lc.Base
+			e.event(ctx, w.TaskID, "fix.local_full", registry.PhaseInfo, fmt.Sprintf("%s: the fix's local round reviews from %s: the remerge diff "+
+				"of the fixer's merge %s cannot be made (%s)", workKey(w), textx.ShortSHA(lc.Base), textx.ShortSHA(lc.Merge), textx.Clip(err.Error(), 200)))
+		}
+		c.RemergeDiff = diff
+	}
 	e.launchFixRound(ctx, w, *p, round, c, release)
 }
 
@@ -514,9 +675,14 @@ func (e *Engine) startFixRound(ctx context.Context, w registry.PRWork, t fixerTu
 // factory's own words, never the PR's, naming the review the fixer fixed
 // and the commits the round reviews.
 func fixLocalBody(pr FixPR, lc cycleLocal) string {
+	merge := ""
+	if lc.Merge != "" {
+		merge = fmt.Sprintf(" The fixer first merged the PR's base in %s; the remerge diff shows how it resolved the merge's conflicts.",
+			textx.ShortSHA(lc.Merge))
+	}
 	return fmt.Sprintf("The factory's fixer fixed the findings of magnum's review %s on the PR's head %s: the commits from %s to %s "+
-		"are the fixer's, and this round reviews them before they are pushed. This text is the factory's, not the PR's description.",
-		cmp.Or(pr.Review.URL, "of the PR"), textx.ShortSHA(lc.Base), textx.ShortSHA(lc.Base), textx.ShortSHA(lc.Head))
+		"are the fixer's, and this round reviews them before they are pushed.%s This text is the factory's, not the PR's description.",
+		cmp.Or(pr.Review.URL, "of the PR"), textx.ShortSHA(lc.Base), textx.ShortSHA(lc.from()), textx.ShortSHA(lc.Head), merge)
 }
 
 // workCycle is the review cycle a fix cycle's next local round of PR work w
