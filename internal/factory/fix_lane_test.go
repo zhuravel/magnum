@@ -49,8 +49,9 @@ type fakeFixer struct {
 	startErr     error
 	seq          int
 	continues    []string // the prompts of the ContinueFixer calls
-	continueGone bool     // ContinueFixer finds the fixer's session gone
-	reportDir    string   // where the runs' reports go ("" : the root, never written)
+	continueEnvs []map[string]string
+	continueGone bool   // ContinueFixer finds the fixer's session gone
+	reportDir    string // where the runs' reports go ("" : the root, never written)
 	resumes      []runtime.FixerResume
 	resumed      func(n int) runtime.FixerResumed
 	prompts      []runtime.FixerStart
@@ -277,6 +278,7 @@ func (f *fakeRuntime) ContinueFixer(ctx context.Context, c runtime.FixerContinue
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.fixer.continues = append(f.fixer.continues, c.Text(run))
+	f.fixer.continueEnvs = append(f.fixer.continueEnvs, c.Env)
 	f.fixer.runs[id] = runtime.FixerRunState{State: store.RunWorking}
 	return runtime.FixerTurn{Run: id, Report: report, Pane: "p_fix_" + id}, nil
 }

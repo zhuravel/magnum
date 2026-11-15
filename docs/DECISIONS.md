@@ -28883,6 +28883,12 @@ skill versions); people add theirs to the sections before it, at the end of the 
     root, which writes through it (R3-P3-2), as notes' leftovers test, inventory's helpers and the engine's notes
     apply settle test do. Test only.
   - runtime/fixer.go's file comment is refilled, with no line of "context figure (FixerPane)," alone (R3-P3-3).
+  - A paused turn's continue reads the env of the turn's checkout as its claim gave it (`turnCheckout`, a fix copy's
+    env too), where it read the checkout without the copy's env (T4a.2c's concern 2, accepted there because the
+    identity keys come from the identity and the continue makes no pane). Not all of them do: `GIT_AUTHOR_EMAIL` is
+    the identity's only for a fixer App (a gh fixer's identity sets none), so a fix copy whose `env` sets it made the
+    pane with it, and the continue's identity check, without it, refused that pane as another identity's. Test,
+    failing first: `TestAPausedTurnInAFixCopyGoesOnInTheCopysEnv` (the continue's env holds the copy's PORT).
 
 ## Learned rules
 

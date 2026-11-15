@@ -497,8 +497,10 @@ func (e *Engine) pauseTurn(ctx context.Context, w registry.PRWork, t fixerTurn, 
 // report as at the turn's start: the review of T4a.2, its P3-1), its paused
 // time added to what its timeout does not count. A turn told its time was up
 // before the pause is asked for its report now, and its grace runs
-// pipeline.TimeUpGrace from the resume (its P3-2). A session that is gone
-// ends the loop as failed; a start's hold (the drain) waits.
+// pipeline.TimeUpGrace from the resume (its P3-2). The identity check of
+// the continue reads the env the pane was made with (turnCheckout: a fix
+// copy's env too). A session that is gone ends the loop as failed; a
+// start's hold (the drain) waits.
 func (e *Engine) pausedTurn(ctx context.Context, w registry.PRWork, t fixerTurn) {
 	run, why := e.fixRunOf(ctx, w)
 	if why != "" {
@@ -519,7 +521,7 @@ func (e *Engine) pausedTurn(ctx context.Context, w registry.PRWork, t fixerTurn)
 		text, next.TimeUp = fixContinueTimeUpText, now
 	}
 	turn, err := e.d.Runtime.ContinueFixer(ctx, runtime.FixerContinue{Work: w.ID, Key: workKey(w), Role: run.role, Cycle: w.Cycle,
-		Env: e.fixerEnv(run, FixCheckout{Name: t.Checkout, Path: t.CheckoutPath, Head: t.HeadBefore}),
+		Env: e.fixerEnv(run, e.turnCheckout(w, t)),
 		Text: func(r store.Run) string {
 			return fmt.Sprintf(text, t.PauseWhy, store.Deref(r.ReportPath), agents.ReportMarker(r.ID))
 		},

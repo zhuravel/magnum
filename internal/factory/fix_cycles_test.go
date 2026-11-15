@@ -806,6 +806,33 @@ func TestAPausedTurnWhoseIdentityChangedDoesNotGoOnAsTheOld(t *testing.T) {
 	}
 }
 
+// A paused turn in a fix copy goes on in the env its pane was made with:
+// the copy's (its PORT, its Redis offset), rendered again from its
+// [[factory.repo]] as the claim renders it (turnCheckout), which the
+// identity check of ContinueFixer compares the pane with (the reviewer's
+// concern 2 on T4a.2c): a copy's env may set what tells an identity apart
+// (GIT_AUTHOR_EMAIL, for a fixer whose identity sets none), and without
+// it a pane made with it would be refused as another identity's.
+func TestAPausedTurnInAFixCopyGoesOnInTheCopysEnv(t *testing.T) {
+	r := newSettleRig(t)
+	r.cfg.Factory.Repos = append(r.cfg.Factory.Repos, config.FactoryRepo{Repo: "example/shop", CopyName: "shop-{n}",
+		Env: map[string]string{"PORT": "30{n}0"}})
+	r.copies.fix.claimed = FixCheckout{Name: "shop-2", Path: r.layout.FactoryCheckout("example/shop", 7), Number: 2, Head: headA, Port: 3020,
+		Env: map[string]string{"PORT": "3020"}}
+	_, run := r.fixerAtWork(r.fixes, shopPR)
+	r.rt.setPaused("claude", &runtime.WaitError{Who: "usage", What: "claude limit until 16:00"})
+	r.rt.endFixer(run, store.RunAbandoned, runtime.PausedPrefix+"usage: claude limit until 16:00", false)
+	r.tick()
+	r.rt.setPaused("claude", nil)
+	r.tick()
+	r.rt.mu.Lock()
+	envs := slices.Clone(r.rt.fixer.continueEnvs)
+	r.rt.mu.Unlock()
+	if len(envs) != 1 || envs[0]["PORT"] != "3020" || envs[0]["MAGNUM_PUSH_BRANCH"] != "fix-totals" {
+		t.Fatalf("the continues' envs %v, want one in the fix copy's env", envs)
+	}
+}
+
 // A next cycle's fixer whose fix identity changed while the cycle waited
 // before its prompt (a pause in state resuming, then a restart that
 // brought the change of the watch's fix_identity) gets no prompt as the old
