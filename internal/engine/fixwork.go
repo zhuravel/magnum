@@ -142,6 +142,30 @@ var (
 	reviewKey   = fixwork.ReviewKey
 )
 
+// The head's required CI and the CI fix's facts, which moved into fixwork
+// with the factory's CI fix by request (head_ci.go, ci_fix.go there).
+type requiredCI = fixwork.RequiredCI
+
+var (
+	requiredCIOf    = fixwork.RequiredCIOf
+	headRead        = fixwork.HeadRead
+	enforcedMissing = fixwork.EnforcedMissing
+	withMissing     = fixwork.WithMissing
+	seenRequired    = fixwork.SeenRequired
+	failedRequired  = fixwork.FailedRequired
+	ciEntries       = fixwork.CIEntries
+	openCIOf        = fixwork.OpenCIOf
+	checkResult     = fixwork.CheckResult
+	changesWorkflow = fixwork.ChangesWorkflow
+	changesActions  = fixwork.ChangesActions
+	ciFixRefusal    = fixwork.CIFixRefusal
+	ciShape3        = fixwork.CIShape3
+	ciBaseTip       = fixwork.CIBaseTip
+	ciKeyAt         = fixwork.CIKeyAt
+	ciChecksFor     = fixwork.CIChecksFor
+	ciBaseOf        = fixwork.CIBaseOf
+)
+
 // FixModeCI is the mode of a fix request and loop that fixes the PR's
 // failed required CI (FixPayload.Mode, FixState.Mode).
 const FixModeCI = fixwork.FixModeCI

@@ -4578,9 +4578,11 @@ stages = [
   done and decide, a CI fix, a merge of the parent, a stop of a fix loop, a hand-off) is answered that the factory
   does not fix PRs yet, naming `[factory] fix`, and nothing starts. This build still refuses `"on"`: it settles the
   fixer's turn, cycles the loop on one fixer, reads the PR's threads and posts your decisions on the fixer's calls as
-  you (the request `magnum fix --decide` will send), starts the fixes held in line and counts its fix records with
-  Magnum's, split at the handover, but the CI fix, the merge of the parent, the open verdict's fixes and the CLI's
-  fix commands for a PR the factory fixes come with the next builds of the fix lane, so `magnum
+  you (the request `magnum fix --decide` will send), starts the fixes held in line, fixes your PR's failed required
+  CI by request (the request `magnum fix --ci` will send) and counts its fix records with Magnum's, split at the
+  handover, but the CI workflow's start after its push, the re-run of a run that started no job, the merge of the
+  parent, the open verdict's fixes and the CLI's fix commands for a PR the factory fixes come with the next builds
+  of the fix lane, so `magnum
   config` (which `magnum install`, `daemon-restart` and `factory install` run with the build that will run) fails on
   it, and a daemon that starts on it anyway takes it as `"off"` and says so in its log. What the lane does once the key is on: it imports, once per handover, the records
   Magnum kept of its fix loop on each PR handed over (your opt-out, the open ledger, the CI records, the calls; a
@@ -4596,7 +4598,16 @@ stages = [
   only at the head it was asked at (a new ask or a decide moves it to the newest), so one whose PR moved on while
   it waited, for anything or behind `fix_max_active`, is dropped (`fix.dropped`, naming both heads, with an
   alert). A stop of a queued fix (`fix_stop`, Magnum's abort of its held fix) says what it waited for ("the fix
-  queued during a drain is dropped"). The fixer `fx-fixer`
+  queued during a drain is dropped"). A loop's next cycle in line keeps its own rule: it starts at the PR's head
+  then, on Magnum's last review. A CI fix by request (`fix_ci`, what `magnum fix --ci` asks) works as Magnum's: it
+  refuses with rule 11's words (nothing failed, a check that still runs or did not run, a failure red or never run
+  on the base, a PR that changes its CI config, a check that is no Actions job, three CI fixes, a review that leaves
+  work, a drain or a GitHub budget below the floor: ask again after), reads the base's CI as the watch's poll
+  identity and the failed jobs and their logs as `ci_dispatch_as` (else the poll identity) once per head, its dry
+  run too, records the CI fix before its start (so the cap of 3 holds across a restart), and queues its first
+  cycle at the head; its fixer works from `ci-failures.json` beside its report in the fix prompt's CI-only mode and
+  pushes with `magnum push --ci`. A fixer that says it cannot (a flaky test, a missing secret, ...) ends the loop
+  quietly with an alert; its push gets the forced re-review, whose findings the next cycles fix. The fixer `fx-fixer`
   runs in the factory's herdr session in a workspace named `factory fix <owner>/<name>#<N>`, in the PR's fix
   checkout, with that identity's token alone, kept fresh while its turn runs; its turn is bounded by its timeout,
   which does not run while its agent kind is paused (a usage limit, a logout): a fix asked then waits in line, and a

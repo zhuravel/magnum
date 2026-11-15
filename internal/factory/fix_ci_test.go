@@ -1,0 +1,554 @@
+package factory
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/fixwork"
+	"github.com/zhuravel/magnum/internal/github"
+	"github.com/zhuravel/magnum/internal/store"
+)
+
+// The ports of the engine's CI fix by hand (fix_ci_test and the request's
+// tests of ci_fix_look_test, DECISIONS "The factory's CI fix by request"):
+// `magnum fix --ci` on a PR the factory fixes, as ReqFixCI.
+
+// ciRunID is the run of ci.yml at the shop PR's head whose Completion failed.
+const ciRunID = 500
+
+// ciBaseTip is the shop PR's base tip.
+var ciBaseTip = strings.Repeat("c", 40)
+
+// FixCI is magnum's CI of ref as the fake has it (ci), else none.
+func (f *fakeMagnumFixes) FixCI(_ context.Context, ref PRRef, _ []string) (FixCIPR, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.ci[ref], nil
+}
+
+// setCI edits magnum's CI of the shop PR.
+func (f *fakeMagnumFixes) setCI(edit func(ci *FixCIPR)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	ci := f.ci[shopPR]
+	edit(&ci)
+	f.ci[shopPR] = ci
+}
+
+// fakeCI is the CI the fix lane reads on GitHub (PRCI): the base's commits
+// with their checks, the head's runs, each run's jobs and each job's log,
+// every call in calls ("base:<sha>", "actions:<identity>", "head_runs",
+// "run_jobs:<run>", "job_log:<job>") and each batch's release counted.
+type fakeCI struct {
+	mu       sync.Mutex
+	base     []github.CommitWithChecks
+	baseErr  error
+	runs     []github.WorkflowRun
+	jobs     map[int64][]github.WorkflowJob
+	logs     map[int64]string
+	calls    []string
+	released int
+}
+
+func (f *fakeCI) BaseChecks(_ context.Context, name, _, _, sha string) ([]github.CommitWithChecks, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, "base:"+sha+" as "+name)
+	return slices.Clone(f.base), f.baseErr
+}
+
+func (f *fakeCI) Actions(_ context.Context, name string) (fixwork.CIReadClient, func(), error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, "actions:"+name)
+	return f, func() { f.mu.Lock(); f.released++; f.mu.Unlock() }, nil
+}
+
+func (f *fakeCI) HeadRuns(context.Context, string, string, string) ([]github.WorkflowRun, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, "head_runs")
+	return slices.Clone(f.runs), nil
+}
+
+func (f *fakeCI) RunJobs(_ context.Context, _, _ string, id int64) ([]github.WorkflowJob, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, fmt.Sprintf("run_jobs:%d", id))
+	return f.jobs[id], nil
+}
+
+func (f *fakeCI) JobLogTail(_ context.Context, _, _ string, id int64, _ int) (string, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, fmt.Sprintf("job_log:%d", id))
+	return f.logs[id], false, nil
+}
+
+// callsOf are the calls of f that start with prefix.
+func (f *fakeCI) callsOf(prefix string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, prefix) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// failedRun is run ciRunID of ci.yml at head, its attempt ended failure.
+func failedRun(head string, attempt int) github.WorkflowRun {
+	return github.WorkflowRun{ID: ciRunID, Status: "completed", Conclusion: "failure", Attempt: attempt, Workflow: "ci.yml", Event: "pull_request",
+		HeadSHA: head, URL: fmt.Sprintf("https://github.com/example/shop/actions/runs/%d", ciRunID), CreatedAt: t0}
+}
+
+// ciRig is a settle rig whose shop PR the factory fixes (handed over and
+// imported), which magnum reviewed clean at headA, where its required check
+// Completion of ci.yml failed (run ciRunID, whose job rspec failed in its
+// step Run tests), and which the base's tip passed.
+type ciRig struct {
+	*settleRig
+	ci *fakeCI
+}
+
+func newCIRig(t *testing.T) *ciRig {
+	t.Helper()
+	ci := &fakeCI{base: []github.CommitWithChecks{{SHA: ciBaseTip, Checks: []github.Check{{Name: "Completion", State: github.CheckPassed,
+		Workflow: "CI", WorkflowFile: "ci.yml", At: t0.Add(-time.Hour)}}}},
+		runs: []github.WorkflowRun{failedRun(headA, 1)},
+		jobs: map[int64][]github.WorkflowJob{ciRunID: {{ID: 101, Name: "rspec", Status: "completed", Conclusion: "failure",
+			Steps: []github.JobStep{{Number: 4, Name: "Run tests", Status: "completed", Conclusion: "failure", StartedAt: t0.Add(-50 * time.Minute),
+				CompletedAt: t0.Add(-40 * time.Minute)}}}}},
+		logs: map[int64]string{101: t0.Add(-45*time.Minute).UTC().Format("2006-01-02T15:04:05.0000000Z") + " Failure: expected 1, got 2\n"}}
+	r := &ciRig{settleRig: newSettleRig(t, func(d *Deps) { d.CI = ci }), ci: ci}
+	clean := store.ReviewSummary{RunID: "r-review", SHA: headA, URL: "https://github.com/example/shop/pull/7#pullrequestreview-1", Event: "APPROVE",
+		At: t0.Add(-2 * time.Hour)}
+	r.fixes.setFixPR(shopPR, func(pr *FixPR) { pr.Review = clean })
+	r.fixes.setCI(func(c *FixCIPR) {
+		*c = FixCIPR{Found: true, Repo: store.Repo{Owner: "example", Name: "shop", DefaultBranch: "master"},
+			PR: store.PR{Number: 7, URL: "https://github.com/example/shop/pull/7", HeadSHA: headA, BaseRef: new("master"), BaseSHA: new(ciBaseTip),
+				GHState: store.GHOpen, ReviewedSHA: new(headA), CIState: new("FAILURE"), CI: &store.CIStatus{SHA: headA, State: "FAILURE", Complete: true,
+					ByWorkflowFile: true, Checks: []store.CheckResult{{Name: "Completion", State: store.CheckFailed, Workflow: "CI", WorkflowFile: "ci.yml",
+						At: t0.Add(-40 * time.Minute)}}}},
+			Required: store.RequiredChecks{Checks: []string{"Completion"}, Source: store.RequiredFromConfig},
+			Files:    store.PRFiles{HeadSHA: headA, Paths: []string{"app/models/offer.rb"}}, Listed: true, HasReview: true, Review: clean}
+	})
+	r.fixes.handOver(shopPR)
+	r.tick() // the import of the handover
+	return r
+}
+
+// shopWork is the shop PR's fix work.
+func (r *ciRig) shopWork() registry.PRWork {
+	r.t.Helper()
+	w, err := r.reg.PRWorkOf(r.ctx, shopPR.Repo, shopPR.Number)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return w
+}
+
+// askCI asks a CI fix of the shop PR (dry: its plan; asked: bound to it).
+func (r *ciRig) askCI(dry bool, asked *FixAsked) registry.Request {
+	r.t.Helper()
+	return r.ask(ReqFixCI, FixCIPayload{PRRef: shopPR, DryRun: dry, Asked: asked})
+}
+
+// wantCIFixRefused asks a CI fix of the shop PR, wants it refused with
+// words, and nothing started or recorded.
+func (r *ciRig) wantCIFixRefused(words string) {
+	r.t.Helper()
+	q := r.askCI(false, nil)
+	if q.State != registry.RequestFailed || !strings.Contains(q.Result, words) {
+		r.t.Fatalf("magnum fix --ci: %s %q, want it refused with %q", q.State, q.Result, words)
+	}
+	r.fixTick()
+	if n := len(r.rt.fixerStarts()); n != 0 {
+		r.t.Fatalf("%d fixer starts after a refused CI fix", n)
+	}
+	if w := r.shopWork(); w.Phase != registry.PRWorkIdle || slices.ContainsFunc(w.CIFix.Starts, func(s fixwork.CIFixStart) bool { return s.Outcome == "" }) {
+		r.t.Fatalf("after a refused CI fix: %s, record %+v", w.Phase, w.CIFix.Starts)
+	}
+}
+
+// `magnum fix --ci` on a PR the factory fixes refuses with reasons: a PR
+// magnum fixes (no owner row: a coworker's PR is never handed over), a head
+// where no required check failed, a failure red on the base, the cap of 3
+// CI fixes, and a head whose review leaves work, which f fixes first.
+func TestMagnumFixCIRefusesOthersPRsNothingFailedRedBaseAndTheCap(t *testing.T) {
+	for _, tc := range []struct {
+		name, want string
+		edit       func(r *ciRig)
+	}{
+		{"a PR magnum fixes", "magnum fixes example/shop#7: hand it over first", func(r *ciRig) {
+			r.fixes.mu.Lock()
+			delete(r.fixes.owners, shopPR)
+			r.fixes.mu.Unlock()
+		}},
+		{"nothing failed", "nothing to fix: no required check failed at aaaaaaa", func(r *ciRig) {
+			r.fixes.setCI(func(c *FixCIPR) {
+				c.PR.CIState = new("SUCCESS")
+				c.PR.CI.Checks[0].State = store.CheckPassed
+			})
+		}},
+		{"red on the base", "magnum fixes only a check that passes on the base", func(r *ciRig) {
+			r.ci.base[0].Checks[0].State = github.CheckFailed
+		}},
+		{"the cap", "after 3 CI fixes: the CI is yours", func(r *ciRig) {
+			w := r.shopWork()
+			rec := fixwork.CIFixRecord{}
+			for _, h := range []string{"1111111", "2222222", "3333333"} {
+				rec.Starts = append(rec.Starts, fixwork.CIFixStart{Head: strings.Repeat(h[:1], 40), Entries: []string{"Completion"}, At: t0,
+					Outcome: fixwork.CIOutcomePushed})
+			}
+			if err := r.reg.UpdatePRWork(r.ctx, w.ID, nil, "", func(u *registry.PRWorkUpdate) { u.CIFix(rec) }); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"a review that leaves work", "magnum's review of aaaaaaa leaves work: f fixes it first, then the CI after its push", func(r *ciRig) {
+			r.fixes.setCI(func(c *FixCIPR) { c.Review.Counts = [4]int{0, 0, 1, 0} })
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newCIRig(t)
+			tc.edit(r)
+			r.wantCIFixRefused(tc.want)
+		})
+	}
+}
+
+// `magnum fix --ci --dry-run` answers the plan its y/N asks about and
+// starts nothing: it reads the base and the failed jobs once, as a start
+// would, and keeps the reads in the PR work's record for the start, which
+// reads neither again; the y bound to the plan starts the CI fix, and a y
+// asked about another head is refused.
+func TestMagnumFixCIDryRunAnswersThePlan(t *testing.T) {
+	r := newCIRig(t)
+	q := r.askCI(true, nil)
+	plan, ok := ParseFixPlan(q.Result)
+	if q.State != registry.RequestDone || !ok {
+		t.Fatalf("the dry run: %s %q", q.State, q.Result)
+	}
+	if plan.Kind != ReqFixCI || plan.Asked.Head != headA || !slices.Equal(plan.Asked.Entries, []string{"Completion"}) || plan.Asked.Count != 1 {
+		t.Fatalf("the plan asks about %+v", plan.Asked)
+	}
+	if !strings.HasPrefix(plan.Text, "dry run: would fix the failed CI of example/shop#7: ") ||
+		!strings.Contains(plan.Text, "fixes required check Completion at aaaaaaa (1 failed job) in a checkout it claims as fixer-app[bot], CI fix 1 of 3") {
+		t.Fatalf("the plan's words %q", plan.Text)
+	}
+	w := r.shopWork()
+	if w.Phase != registry.PRWorkIdle || len(w.CIFix.Starts) != 0 || w.CIFix.Base.Head != headA || w.CIFix.Read.Head != headA || w.CIFix.Read.Jobs != 1 {
+		t.Fatalf("after the dry run: %s, record %+v", w.Phase, w.CIFix)
+	}
+	if b, err := os.ReadFile(w.CIFix.Read.File); err != nil || !strings.Contains(string(b), "expected 1, got 2") {
+		t.Fatalf("the CI reader's file %s: %q, %v", w.CIFix.Read.File, b, err)
+	}
+	if evs := r.eventsWith("fix.ci_read", "the failed CI at aaaaaaa: 1 job, 1 failed step"); len(evs) != 1 {
+		t.Fatalf("fix.ci_read %+v", r.events(0, "fix.ci_read"))
+	}
+	if base := r.ci.callsOf("base:"); !slices.Equal(base, []string{"base:" + ciBaseTip + " as talkable-app"}) {
+		t.Fatalf("the base's reads %v, want the tip's as the poll identity", base)
+	}
+
+	moved := plan.Asked
+	moved.Head = headB
+	if q := r.askCI(false, &moved); q.State != registry.RequestFailed || !strings.Contains(q.Result, "its head moved from bbbbbbb to aaaaaaa") {
+		t.Fatalf("a y asked about another head: %s %q", q.State, q.Result)
+	}
+	q = r.askCI(false, &plan.Asked)
+	if q.State != registry.RequestDone || !strings.HasPrefix(q.Result, "fixing the failed CI of example/shop#7: ") || !strings.Contains(q.Result, "CI fix 1 of 3") {
+		t.Fatalf("the y: %s %q", q.State, q.Result)
+	}
+	if jobs := r.ci.callsOf("run_jobs:"); len(jobs) != 1 {
+		t.Fatalf("the jobs read %d times, want the dry run's one read", len(jobs))
+	}
+	if w := r.shopWork(); w.Phase != registry.PRWorkQueued || len(w.CIFix.Starts) != 1 || w.CIFix.Starts[0].Head != headA || w.CIFix.Starts[0].Outcome != "" {
+		t.Fatalf("after the y: %s, record %+v", w.Phase, w.CIFix.Starts)
+	}
+	r.fixTick()
+	if n := len(r.rt.fixerStarts()); n != 1 {
+		t.Fatalf("%d fixer starts, want the CI fix's", n)
+	}
+}
+
+// A CI fix's fixer works in the fix prompt's CI-only mode from the CI
+// reader's file beside its report, and a fixer App pushes with `magnum push
+// --ci`, which refuses a change to CI config (N1 of the brief check of
+// T4b: the engine hands the CI fixer agents.PushLineCI); no other
+// reviewer's item is handed to it. A plain fix's push line has no --ci.
+func TestACIFixStartsInCIOnlyModeWithItsPushLine(t *testing.T) {
+	r := newCIRig(t)
+	if q := r.askCI(false, nil); q.State != registry.RequestDone {
+		t.Fatalf("magnum fix --ci: %s %q", q.State, q.Result)
+	}
+	r.fixTick()
+	starts := r.rt.fixerStarts()
+	if len(starts) != 1 {
+		t.Fatalf("%d fixer starts", len(starts))
+	}
+	s := starts[0]
+	if !s.Input.CIOnly || s.CI != fixwork.CIFailuresFile || s.External != "" || !strings.HasSuffix(s.Input.PushCommand, " --ci") {
+		t.Fatalf("the CI fix's start: CI-only %v, CI file %q, external %q, push %q", s.Input.CIOnly, s.CI, s.External, s.Input.PushCommand)
+	}
+	w, run := r.turnOf(r.shopWork().ID)
+	if b, err := os.ReadFile(filepath.Join(filepath.Dir(r.reportOf(run)), fixwork.CIFailuresFile)); err != nil || !strings.Contains(string(b), "expected 1, got 2") {
+		t.Fatalf("the CI file beside the report: %q, %v", b, err)
+	}
+	if evs := r.eventsWith("fix.start", "fixes the failed CI of Completion"); len(evs) != 1 {
+		t.Fatalf("fix.start %+v", r.events(0, "fix.start"))
+	}
+	if l := r.loop(w.ID); l.CIHead != headA || !slices.Equal(l.CIChecks, []string{"Completion"}) {
+		t.Fatalf("the loop's record %+v, want it a CI fix at %s", l, headA)
+	}
+
+	p := newSettleRig(t)
+	p.fixerAtWork(p.fixes, shopPR)
+	plain := p.rt.fixerStarts()
+	if len(plain) != 1 || plain[0].Input.CIOnly || plain[0].CI != "" || plain[0].Input.PushCommand == "" ||
+		strings.Contains(plain[0].Input.PushCommand, "--ci") {
+		t.Fatalf("a plain fix's start: %+v", plain)
+	}
+}
+
+// ciDispatched makes the shop PR's required check Completion one that did
+// not run at its head, whose run of ci.yml magnum started there (the
+// imported ci_dispatch record) ended failure: [[repo]] ci_dispatch is
+// set, so the [[repo]] list holds the missing check.
+func (r *ciRig) ciDispatched() {
+	r.t.Helper()
+	r.cfg.Repos = append(r.cfg.Repos, config.Repo{Repo: "example/shop", CIDispatch: "ci.yml", RequiredChecks: []string{"Completion"}})
+	r.fixes.setCI(func(c *FixCIPR) {
+		c.PR.CIState = new("SUCCESS")
+		c.PR.CI.State = "SUCCESS"
+		c.PR.CI.Checks = []store.CheckResult{{Name: "Pronto", State: store.CheckPassed, Workflow: "pronto", WorkflowFile: "pronto.yml", At: t0}}
+	})
+	run := failedRun(headA, 1)
+	run.Event = "workflow_dispatch"
+	r.ci.runs = []github.WorkflowRun{run}
+	w := r.shopWork()
+	if err := r.reg.UpdatePRWork(r.ctx, w.ID, nil, "", func(u *registry.PRWorkUpdate) {
+		u.CIDispatch(fixwork.CIStart{Head: headA, Workflow: "ci.yml", At: t0.Add(-time.Hour),
+			Run: &fixwork.CIRun{ID: ciRunID, Status: "completed", Conclusion: "failure"}})
+	}); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// `magnum fix --ci` reads magnum's run that ended failure as the look does:
+// a failed check it fixes, not one that did not run.
+func TestMagnumFixCIFixesARunMagnumStartedThatEndedFailure(t *testing.T) {
+	r := newCIRig(t)
+	r.ciDispatched()
+	q := r.askCI(false, nil)
+	if q.State != registry.RequestDone || !strings.HasPrefix(q.Result, "fixing the failed CI of example/shop#7: ") {
+		t.Fatalf("magnum fix --ci: %s %q", q.State, q.Result)
+	}
+	if jobs := r.ci.callsOf("run_jobs:"); !slices.Equal(jobs, []string{fmt.Sprintf("run_jobs:%d", ciRunID)}) {
+		t.Fatalf("the jobs reads %v, want magnum's run's", jobs)
+	}
+	r.fixTick()
+	if n := len(r.rt.fixerStarts()); n != 1 {
+		t.Fatalf("%d fixer starts, want the CI fix's", n)
+	}
+}
+
+// `magnum fix --ci` finds a re-run by hand of magnum's failed run as the
+// look does: nothing failed to fix while it runs, and the start's record
+// takes the run, which the look then waits for.
+func TestMagnumFixCIRefusesARunOfMagnumsThatRanAgain(t *testing.T) {
+	r := newCIRig(t)
+	r.ciDispatched()
+	attempt := failedRun(headA, 2)
+	attempt.Event, attempt.Status, attempt.Conclusion = "workflow_dispatch", "in_progress", ""
+	r.ci.runs = []github.WorkflowRun{attempt}
+	r.wantCIFixRefused("ci.yml was run again at aaaaaaa after magnum's run of it failed: nothing failed to fix")
+	if s := r.shopWork().CIDispatch; s.Moved.IsZero() || !s.Run.Running() {
+		t.Errorf("the start's record %+v, want the re-run as its run", s)
+	}
+	if n := len(r.ci.callsOf("run_jobs:")); n != 0 {
+		t.Errorf("%d jobs reads, want none", n)
+	}
+}
+
+// The CI fix is recorded before its start, so the cap holds across a
+// restart: the record names it at the head before its first cycle is
+// queued; a start whose turn never went out does not count, and a CI fix
+// asked again takes its place; three that counted refuse a fourth.
+func TestTheCIFixRecordIsWrittenBeforeTheStart(t *testing.T) {
+	r := newCIRig(t)
+	r.reqs.onEnqueue = nil
+	r.copies.mu.Lock()
+	r.copies.fix.claimErr = errors.New("the copy is gone")
+	r.copies.mu.Unlock()
+	if q := r.askCI(false, nil); q.State != registry.RequestDone {
+		t.Fatalf("magnum fix --ci: %s %q", q.State, q.Result)
+	}
+	if rec := r.shopWork().CIFix; len(rec.Starts) != 1 || rec.Starts[0].Outcome != "" || rec.Count() != 1 {
+		t.Fatalf("the record before the start %+v, want the CI fix at the head", rec.Starts)
+	}
+	r.fixTick()
+	if rec := r.shopWork().CIFix; len(rec.Starts) != 1 || rec.Starts[0].Outcome != fixwork.CIOutcomeUnstarted || rec.Count() != 0 {
+		t.Fatalf("the record after a claim that failed %+v, want it unstarted", rec.Starts)
+	}
+	r.copies.mu.Lock()
+	r.copies.fix.claimErr = nil
+	r.copies.mu.Unlock()
+	if q := r.askCI(false, nil); q.State != registry.RequestDone {
+		t.Fatalf("magnum fix --ci again: %s %q", q.State, q.Result)
+	}
+	if rec := r.shopWork().CIFix; len(rec.Starts) != 1 || rec.Starts[0].Outcome != "" {
+		t.Fatalf("the record %+v, want the new CI fix in the unstarted one's place", rec.Starts)
+	}
+	if runs := r.ci.callsOf("run_jobs:"); len(runs) != 1 {
+		t.Errorf("the jobs read %d times, want the first ask's read standing", len(runs))
+	}
+}
+
+// A CI fix whose claim lost its checkout does not count, and the next CI
+// fix starts in its place.
+func TestACIFixWhoseClaimLostItsSlotDoesNotCount(t *testing.T) {
+	r := newCIRig(t)
+	r.copies.mu.Lock()
+	r.copies.fix.claimErr = errors.New("no free fix copy of example/shop")
+	r.copies.mu.Unlock()
+	if q := r.askCI(false, nil); q.State != registry.RequestDone {
+		t.Fatalf("magnum fix --ci: %s %q", q.State, q.Result)
+	}
+	r.fixTick()
+	if rec := r.shopWork().CIFix; len(rec.Starts) != 1 || rec.Starts[0].Outcome != fixwork.CIOutcomeUnstarted || rec.Count() != 0 {
+		t.Fatalf("the record %+v, want the start unstarted", rec.Starts)
+	}
+	r.copies.mu.Lock()
+	r.copies.fix.claimErr = nil
+	r.copies.mu.Unlock()
+	if q := r.askCI(false, nil); q.State != registry.RequestDone {
+		t.Fatalf("magnum fix --ci again: %s %q", q.State, q.Result)
+	}
+	r.fixTick()
+	if rec := r.shopWork().CIFix; len(r.rt.fixerStarts()) != 1 || len(rec.Starts) != 1 || rec.Count() != 1 {
+		t.Errorf("record %+v, %d fixer starts; want the CI fix started in the unstarted one's place", rec.Starts, len(r.rt.fixerStarts()))
+	}
+}
+
+// ciAtWork asks a CI fix of the shop PR and runs the ticks that start its
+// fixer's turn; it returns the work and the turn's run.
+func (r *ciRig) ciAtWork() (registry.PRWork, string) {
+	r.t.Helper()
+	if q := r.askCI(false, nil); q.State != registry.RequestDone {
+		r.t.Fatalf("magnum fix --ci: %s %q", q.State, q.Result)
+	}
+	r.fixTick()
+	return r.turnOf(r.shopWork().ID)
+}
+
+// The stop of a CI fix's fixer records it stopped, and it counts.
+func TestAnAbortedCIFixIsStopped(t *testing.T) {
+	r := newCIRig(t)
+	r.ciAtWork()
+	if q := r.ask(ReqFixStop, FixStopPayload{PRRef: shopPR}); q.State != registry.RequestDone {
+		t.Fatalf("the stop: %s %q", q.State, q.Result)
+	}
+	if rec := r.shopWork().CIFix; len(rec.Starts) != 1 || rec.Starts[0].Outcome != fixwork.CIOutcomeStopped || rec.Count() != 1 {
+		t.Fatalf("record = %+v, want the CI fix stopped", rec.Starts)
+	}
+}
+
+// A CI fix whose run failed (here its fixer wrote no report) is recorded
+// failed, and counts; the loop ends needing you.
+func TestACIFixWhoseRunFailedIsFailed(t *testing.T) {
+	r := newCIRig(t)
+	_, run := r.ciAtWork()
+	r.rt.endFixer(run, store.RunEnded, "", false)
+	r.fixTick()
+	if rec := r.shopWork().CIFix; len(rec.Starts) != 1 || rec.Starts[0].Outcome != fixwork.CIOutcomeFailed || rec.Count() != 1 {
+		t.Fatalf("record = %+v, want the CI fix failed", rec.Starts)
+	}
+	if got := r.shopWork().Phase; got != registry.PRWorkHeld {
+		t.Fatalf("the failed CI fix's loop is %s, want held for you", got)
+	}
+}
+
+// A CI fix whose loop ends with no outcome of its own (the PR closed while
+// its fixer worked: the factory's restarts keep the fixer's turn, where a
+// restart of magnum's daemon lost it) is recorded lost, and counts: its end
+// is not known.
+func TestACIFixLostInARestartIsLost(t *testing.T) {
+	r := newCIRig(t)
+	w, _ := r.ciAtWork()
+	r.restart()
+	if got := r.work(w.ID); got.Phase != registry.PRWorkFixing {
+		t.Fatalf("after the factory's restart the CI fix is %s, want its turn kept", got.Phase)
+	}
+	r.e.endFixLoop(r.ctx, r.work(w.ID), loopEnding{kind: "fix.ended", msg: "the fix loop ends: the PR closed"})
+	if rec := r.shopWork().CIFix; len(rec.Starts) != 1 || rec.Starts[0].Outcome != fixwork.CIOutcomeLost || rec.Count() != 1 {
+		t.Fatalf("record = %+v, want the CI fix lost", rec.Starts)
+	}
+}
+
+// A CI fixer that fixes nothing and names the class of what it could not
+// fix ends the loop quietly with that class (the engine's endCIFix): the
+// record says cannot, fix.ended and an alert say what the CI fix found,
+// and no attention is raised.
+func TestACIFixThatCannotEndsQuietlyWithItsClass(t *testing.T) {
+	r := newCIRig(t)
+	w, run := r.ciAtWork()
+	r.report(run, nil, "101 ci: not fixed. flaky: rspec passes when run again")
+	r.rt.endFixer(run, store.RunEnded, "", false)
+	r.fixTick()
+	if rec := r.shopWork().CIFix; len(rec.Starts) != 1 || rec.Starts[0].Outcome != fixwork.CIOutcomeCannot || rec.Starts[0].Why != "flaky" {
+		t.Fatalf("record = %+v, want the CI fix cannot, flaky", rec.Starts)
+	}
+	const why = "the CI fix ends: the CI fix found a flaky test, not the PR's code"
+	if evs := r.eventsWith("fix.ended", why); len(evs) != 1 {
+		t.Fatalf("fix.ended %+v", r.events(0, "fix.ended"))
+	}
+	if evs := r.eventsWith("alert", why); len(evs) != 1 {
+		t.Fatalf("alerts %+v", r.events(0, "alert"))
+	}
+	if got := r.work(w.ID).Phase; got != registry.PRWorkIdle {
+		t.Fatalf("the loop is %s, want it ended", got)
+	}
+	if a := r.reqs.attentions(t); len(a) != 0 {
+		t.Fatalf("the CI fix's quiet end raised %+v", a)
+	}
+}
+
+// A CI fix's push goes to its forced re-review like any fixer's push, its
+// outcome is recorded at once, and the loop's next cycle, on the
+// re-review's findings, fixes them in findings mode: the CI fix is the
+// first cycle alone.
+func TestACIFixPushGoesToItsForcedReReviewAndTheNextCycleFixesFindings(t *testing.T) {
+	r := newCIRig(t)
+	w, run := r.ciAtWork()
+	r.report(run, []string{headB[:7]})
+	r.setPRHead(headB, nil)
+	r.rt.endFixer(run, store.RunEnded, "", false)
+	ref := r.inReview(w)
+	if rec := r.shopWork().CIFix; len(rec.Starts) != 1 || rec.Starts[0].Outcome != fixwork.CIOutcomePushed || rec.Starts[0].Pushed != headB {
+		t.Fatalf("record = %+v, want the CI fix pushed at once", rec.Starts)
+	}
+	r.magnumReviews(headB, [4]int{0, 1, 0, 0})
+	r.fixes.endReReview(ref, "posted", "")
+	r.clock.Add(r.e.fixAnswerWait())
+	r.fixTick()
+	r.fixTick()
+	turns := r.rt.fixerTurns()
+	if len(turns) != 2 || turns[1].Cycle != 2 || turns[1].Input.CIOnly || strings.Contains(turns[1].Input.PushCommand, "--ci") {
+		t.Fatalf("the turns %+v, want cycle 2 on the re-review's findings", turns)
+	}
+	if rec := r.shopWork().CIFix; rec.Starts[0].Outcome != fixwork.CIOutcomePushed {
+		t.Fatalf("record = %+v, want the push's outcome kept", rec.Starts)
+	}
+}

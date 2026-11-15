@@ -146,10 +146,11 @@ func TestTheReviewDaemonTakesFixOnAsOff(t *testing.T) {
 // This build settles the factory's fixer's turn and cycles its loop on one
 // fixer (T4a.2, T4a.2b), reads the other reviewers' threads, your replies
 // and decisions on the fixer's calls, posts your decisions and starts the
-// fixes held in line, and its fix records are read with magnum's (T4a.3),
-// but the CI fix, the merge of the parent, the open verdict's fixes and
-// the CLI's fix commands for a PR the factory fixes come later (T4b to
-// T4d, T7, whose last commit lifts this). So it still
+// fixes held in line, its fix records are read with magnum's (T4a.3) and
+// it fixes your PR's failed CI by request (T4b), but the CI workflow's
+// start after its push, the re-run, the merge of the parent, the open
+// verdict's fixes and the CLI's fix commands for a PR the factory fixes
+// come later (T4b to T4d, T7, whose last commit lifts this). So it still
 // refuses [factory] fix = "on" (the reviewer's P2 on T4a.1): `magnum config`, which
 // daemon-restart, install and factory install run with the build that will
 // run, fails on it with words that say why, and a daemon that starts on it

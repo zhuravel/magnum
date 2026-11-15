@@ -29638,6 +29638,80 @@ skill versions); people add theirs to the sections before it, at the end of the 
     row "a run made and never submitted, beside a submitted one" (2, want 1), and the selftest's agents store with the
     submitted_at column and ffx4o, a run of PR 4 after its flip with none (the old evidence.sh counted 8 fix runs, 4
     pushed). The README's FIX CYCLES line says so.
+- **The factory's CI fix by request** (2026-11-15, item 1 of T4b). The factory takes ReqFixCI (what `magnum fix
+  --ci` and the screens' c will send once T7 routes them) as the port of the engine's requestCIFix (fix_ci.go): the
+  same refusals in rule 11's words, the same dry run and bound y, the record before the start and the cap of 3.
+  - The reads. Magnum's registry gives the PR as it keeps its CI (`MagnumFixes.FixCI`: the PR's row with its stored
+    checks and reviewed head, the required checks of the [[repo]] list or GitHub's, the list GitHub enforces, the
+    PR's files at the head, magnum's last review), read only. GitHub gives the base's CI as the watch's poll identity
+    (one `FirstParentChecks` call) and the failed jobs and their logs (`fixwork.ReadCIFailures`) in a batch of Actions
+    calls as [[repo]] ci_dispatch_as, else the poll identity, over a token minted for the batch where that App mints
+    one (`DaemonMintsActions`, the engine's ci_actions rule), never as the fixer's pane (`Deps.CI`, `PRCI`,
+    `CIClients`, wired in the factory daemon from the identities its thread reads use). Each read is once per head
+    and failed set, the dry run's too, kept in the PR work's CI record (`PRWork.CIFix`'s Base and Read: the record
+    T4a.1 imported, so no migration) and ci-failures.json with ci-failures.md in the PR work's folder
+    (`ci/<head>/`); fix.ci_read says the counts and the digest, never a line; fix.ci_base_error and
+    fix.ci_read_error say a failed read once while its cause stays the same.
+  - The rules. The head's required CI (`fixwork.HeadCI`), a check that did not run failed where the run magnum
+    started or re-ran at the head ended failure (`fixwork.CIShape3`, over the PR work's CIDispatch and CIRerun
+    records), the CI fix facts (`fixwork.CIFixFactsOf`) and the verdict's words (`CIWorkOf`, `CIFixWords`) are the
+    engine's, which moved into fixwork in this commit (below). A try by hand may follow a cannot at the head, as the
+    engine's byHand; a read of a run magnum named that ran again since it failed takes the failure back
+    (`noteRunMoved`: the run goes in the start's or the re-run's record) and refuses ("ci.yml was run again at …
+    after magnum's run of it failed: nothing failed to fix"). Two refusals are the factory's own: a fix already
+    queued on the PR ("its push runs CI again; ask after it"), and, at `magnum fix`, a CI fix queued there; a drain
+    and a GitHub budget below the floor refuse at the ask ("a CI fix is never held"), as the engine's.
+  - The start. The record comes first (`noteCIFixStart`, taking an unstarted one's place at the head), then the
+    loop's first cycle is queued at the head, where it waits as any fix (fix_max_active, the factory's holds) and
+    starts only at that head (J1's drop). Where the engine starts a CI fix at once, the factory's lane is a queue;
+    the queued first cycle is a CI fix while the record's newest start at its head has no outcome
+    (`queuedCIFix`). Its start skips the nothing-to-fix refusal (the review is clean) and refuses one whose CI read
+    is not at the head. The loop record names the CI fix (`fixLoop.CIHead`, `CIChecks`) and its Waits are the
+    ledger's last read (`fixwork.Ledger.LastReadWaits`, of the ledger T4a.1 imported: the look that writes it is
+    T4d's), which the next cycles keep. The fixer works in the fix prompt's CI-only mode from ci-failures.json beside
+    its report (`runtime.FixerStart.CI`, the file Record writes there, named in Input.CIFile as External is), with no
+    other reviewer's item, and a fixer App pushes with `agents.PushLineCI` (`magnum push --ci`, which refuses a
+    change to CI config); every other fix keeps `agents.PushLine` (N1).
+  - The outcome, recorded where each end knows it (`noteCIFixOutcome`: the first that knows says it): pushed at the
+    settle that confirmed the push, before the re-review; cannot with the fixer's class word at a settle that pushed
+    nothing (`fixwork.CICannotOf`), and with nothing else left the loop ends quietly ("the CI fix ends: the CI fix
+    found a flaky test, not the PR's code", fix.ended and an alert, as magnum's toast; no attention: rule 11 names the
+    head as yours); failed at a failed end; stopped at your stop once its turn went out; lost at an end that knows
+    none; unstarted for a start whose turn never went out (dropped, refused, a claim that failed, a stop or an
+    opt-out while queued), which does not count.
+  - N2: the CI fix starts on the PR's head, as the factory's other first cycles do until T4c merges the parent first;
+    the engine's `TestACIFixMergesTheParentFirstThenNamesCIFailuresInThePrompt`,
+    `TestACIFixThatCannotOnTheParentsMergeKeepsItsClass` and `TestADaemonsMergeOfTheParentIsNoPushOfYours` go to T4c,
+    which wires the merge into every first cycle, the CI fix's included, with the CI record's merged outcome.
+  - The move into fixwork, in this commit, as the factory's CI fix is their first factory reader (the plan's rule):
+    head_ci.go (`RequiredCI`, `RequiredCIOf`, `HeadRead`, `EnforcedMissing`, `WithMissing`, `SeenRequired`,
+    `FailedRequired`, `CIEntries`, `OpenCIOf`, `HeadCI`, `CheckResult`) and ci_fix.go (`ChangesWorkflow`,
+    `ChangesActions`, `CIConfigPath`, `CIFixRefusal`, `CIShape3`, `CIBaseTip`, `CIKeyAt`, `CIChecksFor`,
+    `CIFixFactsOf`, `CIBaseOf`). The engine keeps their old names as aliases (fixwork.go; `requiredCI`'s fields are
+    exported now), its openCI and ciFixFactsOf read and call them, `engine.CIConfigPath` delegates, and its tests pass
+    unchanged; the engine's look and CI gate behave as before.
+  - Ported by name: fix_ci_test's `TestMagnumFixCIRefusesOthersPRsNothingFailedRedBaseAndTheCap` (its "another's
+    PR" row is a PR magnum fixes: a coworker's PR is never handed over, and the owner row refuses it) and
+    `TestMagnumFixCIDryRunAnswersThePlan`; ci_fix_look_test's `TestMagnumFixCIFixesARunMagnumStartedThatEndedFailure`,
+    `TestMagnumFixCIRefusesARunOfMagnumsThatRanAgain`, `TestTheCIFixRecordIsWrittenBeforeTheStart` (the request
+    shows it), `TestACIFixWhoseClaimLostItsSlotDoesNotCount`, `TestAnAbortedCIFixIsStopped`,
+    `TestACIFixWhoseRunFailedIsFailed`, `TestACIFixLostInARestartIsLost` (replaced in meaning: the factory's
+    restart keeps the fixer's turn, so the test restarts it, sees the turn kept, and a loop end that knows no
+    outcome records lost) and `TestACIFixPushGoesToItsForcedReReviewAndTheNextCycleFixesFindings` (the request
+    drives it with the same meaning). New: `TestACIFixStartsInCIOnlyModeWithItsPushLine` (N1),
+    `TestACIFixThatCannotEndsQuietlyWithItsClass` (the engine's endCIFix, which its look tests drive) and the
+    runtime's `TestACIFixersPromptNamesTheCIFileBesideItsReport`. Each failed with the base's behavior switched
+    back in (the lane's FixCI and its plan of ReqFixCI answering "comes with a later build"), and the named mutants
+    (the plain push line, no unstarted at a failed claim, no stopped, no outcome at an end, no cannot or pushed at
+    the settle, the runtime naming no CI file) each fail one.
+  - Left: ci_fix_test's other tests, the look's verdict over the CI fix (rule 11's waits and needs, the base read
+    once per head and failed set, the cap's and the cannot's verdicts, the idle words), and ci_fix_look_test's
+    look-driven tests (`TestTheLook…`, the standing reads, the reruns by hand, `TestTheBasesCIIsReadAtTheFetchedTip…`,
+    `TestAReadThatListedNoFailedJob…`) go to T4d, whose look calls `ciFixFacts`, `noteCIFixStart` and
+    `ensureCIRead`; the parent merge's three go to T4c (N2). A standing read of a run magnum named is not checked
+    against the head's runs before a start (the engine's ciRunMoved, at most once a settle_quiet): that check comes
+    with T4d's look, whose standing reads it serves; until then a CI fix asked over a standing read works from it,
+    and a read that listed no failed job refuses as the engine's does before its check.
 
 ## Learned rules
 

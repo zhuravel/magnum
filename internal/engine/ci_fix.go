@@ -41,140 +41,16 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strings"
-	"time"
 
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/github"
-	"github.com/zhuravel/magnum/internal/gitx"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
 )
 
 // kvPRCIFix holds the PR's CI fixes (ciFixRecord as JSON).
 func kvPRCIFix(prID int64) string { return fmt.Sprintf("pr.%d.ci_fix", prID) }
-
-// ciFixRefusal is why the failed runs of a PR's head whose files are files
-// (listed: the poll listed them) get no CI fix ("" = none), and whether the
-// look waits for the head's list (wait): a check that is no GitHub Actions
-// job (no log to read), a list GitHub cut short, and a PR that changes its
-// own CI config (CIConfigPath: a workflow, an action, a script of
-// .github/bin), whose CI is the
-// operator's.
-func ciFixRefusal(files store.PRFiles, listed bool, head string, runs []ciFailedCheck) (refused string, wait bool) {
-	if slices.ContainsFunc(runs, func(c ciFailedCheck) bool { return c.WorkflowFile == "" }) {
-		return "no GitHub Actions job, so magnum cannot read why", false
-	}
-	switch {
-	case !listed || files.HeadSHA != head:
-		return "", true
-	case slices.ContainsFunc(files.Paths, CIConfigPath):
-		return "the PR changes its own CI config (a workflow, an action, a script of .github/bin), so its CI is yours", false
-	case files.Truncated:
-		return "GitHub did not list every file of the PR, so magnum cannot tell whether it changes its CI", false
-	}
-	return "", false
-}
-
-// failedRequired are the failed required checks of pr's head by entries
-// (its required list) and r (requiredCIOf of them): each required run that
-// failed, under the first entry that names it, compared on the base by its
-// own name; and each entry whose runs were all skipped while a job of the
-// same workflow file failed (talkable's Completion, skipped when a job it
-// needs fails), compared on the base by those failed jobs.
-func failedRequired(pr store.PR, entries []string, r requiredCI) []ciFailedCheck {
-	var out []ciFailedCheck
-	entryOf := func(c store.CheckResult) string {
-		for _, e := range entries {
-			if store.RequiredNames(e, c) {
-				return e
-			}
-		}
-		return c.Name
-	}
-	for _, run := range r.failed {
-		out = append(out, ciFailedCheck{Entry: entryOf(run), Name: run.Name, WorkflowFile: run.WorkflowFile, At: run.At, Compare: []string{run.Name}})
-	}
-	if len(out) > 0 || pr.CI == nil {
-		return out
-	}
-	for _, entry := range entries {
-		runs := store.RequiredRuns(pr.CI.Checks, entry)
-		if len(runs) == 0 || slices.ContainsFunc(runs, func(c store.CheckResult) bool { return c.State != store.CheckSkipped }) {
-			continue
-		}
-		skipped := runs[0]
-		if skipped.WorkflowFile == "" {
-			continue
-		}
-		var compare []string
-		at := skipped.At
-		for _, c := range pr.CI.Checks {
-			if !c.Status && c.State == store.CheckFailed && c.WorkflowFile == skipped.WorkflowFile {
-				compare = append(compare, c.Name)
-				at = later(at, c.At)
-			}
-		}
-		if len(compare) > 0 {
-			out = append(out, ciFailedCheck{Entry: entry, Name: skipped.Name, WorkflowFile: skipped.WorkflowFile, At: at, Compare: compare})
-		}
-	}
-	return out
-}
-
-// ciEntries are the distinct required entries of runs, in their order.
-func ciEntries(runs []ciFailedCheck) []string {
-	var out []string
-	for _, r := range runs {
-		if !slices.Contains(out, r.Entry) {
-			out = append(out, r.Entry)
-		}
-	}
-	return out
-}
-
-// ciShape3 is ci with its missing required checks failed where the run of
-// their workflow that the look started at the head (ci_dispatch, s) or the
-// re-run's new attempt (r) ended failure or timed out: GitHub's rollup
-// leaves a dispatched run out, and talkable's Completion is posted only on
-// success, so a red CI there shows as a check that did not run. A run that
-// ended otherwise, or never came, leaves ci as it is (ci_missing). The
-// start's run may be a re-run of it by hand or a later start of the
-// workflow the look found (s.Moved, noteRunMoved): "the newest run of
-// ci.yml ended failure"; the re-run's attempt one by hand (r.Moved).
-func ciShape3(ci openCI, s ciStart, r ciRerun) openCI {
-	if len(ci.Missing) == 0 || ci.Running {
-		return ci
-	}
-	var run int64
-	var workflow, how string
-	dispatched := false
-	switch {
-	case !s.At.IsZero() && s.Failed == "" && s.Run.Ended() && runFailed(s.Run.Conclusion) && s.Run.ID != 0:
-		run, workflow, dispatched = s.Run.ID, s.Workflow, true
-		how = "magnum's run of " + workflow + " ended " + strings.ReplaceAll(s.Run.Conclusion, "_", " ")
-		if !s.Moved.IsZero() {
-			how = "the newest run of " + workflow + " ended " + strings.ReplaceAll(s.Run.Conclusion, "_", " ")
-		}
-	case r.Asked() && r.Seen.Ended() && !r.Seen.NoJob && runFailed(r.Seen.Conclusion):
-		run, workflow = r.Run.ID, r.Run.Workflow
-		how = "magnum's re-run of " + r.Run.Named() + " ended " + strings.ReplaceAll(r.Seen.Conclusion, "_", " ")
-		if !r.Moved.IsZero() {
-			how = "the newest attempt of " + r.Run.Named() + " ended " + strings.ReplaceAll(r.Seen.Conclusion, "_", " ")
-		}
-	default:
-		return ci
-	}
-	var failed []ciFailedCheck
-	for _, m := range ci.Missing {
-		c := ciFailedCheck{Entry: m, WorkflowFile: workflow, Run: run, Dispatched: dispatched}
-		if !strings.HasPrefix(m, store.RequiredWorkflowPrefix) {
-			c.Name = m
-		}
-		failed = append(failed, c)
-	}
-	return openCI{Failed: missingWhat(ci.Missing), FailedRuns: failed, How: how}
-}
 
 // ciFixRecordOf reads the PR's CI fixes (none: zero).
 func (e *Engine) ciFixRecordOf(ctx context.Context, prID int64) (ciFixRecord, error) {
@@ -198,70 +74,25 @@ func (e *Engine) updateCIFix(ctx context.Context, prID int64, fn func(r *ciFixRe
 	return writeKVJSON(ctx, e, kvPRCIFix(prID), "the PR's CI fixes", r)
 }
 
-// ciBaseTip is the base tip the look checks the CI of pr's base at: the one
-// its conflict check fetched for base (fresh, where pr.BaseSHA, the last
-// Details read, can trail by days), else pr.BaseSHA.
-func ciBaseTip(pr store.PR, l openLedger, base string) string {
-	if c := l.Conflict; c.Base == base && c.Tip != "" {
-		return c.Tip
-	}
-	return deref(pr.BaseSHA)
-}
-
-// ciKeyAt is the read key of the failed runs: their entries, runs and when
-// the rollup says each finished (ciReadKey).
-func ciKeyAt(runs []ciFailedCheck) string {
-	return ciReadKey(runs, func(c ciFailedCheck) string { return c.At.UTC().Format(time.RFC3339Nano) })
-}
-
 // ciFixFactsOf gathers f's CI fix facts for pr of repo (lookOpen): the
 // PR's record of CI fixes, its files at the head (ciFixRefusal), the base's
 // last read for the failed set at the tip the look fetched (l's conflict
 // check), and the CI reader's standing read. Only a failed required check
 // with runs the look may fix turns them on.
 func (e *Engine) ciFixFactsOf(ctx context.Context, repo store.Repo, pr store.PR, f openFacts, l openLedger) ciFixFacts {
-	var c ciFixFacts
 	rec, err := e.ciFixRecordOf(ctx, pr.ID)
 	failed := f.CI.Failed != "" && len(f.CI.FailedRuns) > 0
 	if err != nil {
 		e.warnUnlessStopped(ctx, err, "autofix open: the PR's CI fixes", "pr", pr.ID)
-		c.On, c.Refused = failed, "the record of its CI fixes cannot be read"
-		return c
+		return ciFixFacts{On: failed, Refused: "the record of its CI fixes cannot be read"}
 	}
-	c.Starts = rec.Count()
-	c.Last, c.LastN = rec.LastPushed()
-	if !failed {
-		return c
+	var files store.PRFiles
+	var listed bool
+	var ferr error
+	if failed {
+		files, listed, ferr = e.st.PRFilesOf(ctx, pr.ID)
 	}
-	c.On = true
-	files, listed, err := e.st.PRFilesOf(ctx, pr.ID)
-	if err != nil {
-		c.FilesWait = true
-	} else {
-		c.Refused, c.FilesWait = ciFixRefusal(files, listed, pr.HeadSHA, f.CI.FailedRuns)
-	}
-	c.AtHead = rec.AtHead(pr.HeadSHA)
-	base := cmp.Or(deref(pr.BaseRef), repo.DefaultBranch)
-	c.BaseName = "the base"
-	if base != "" && gitx.ShellSafeRef(base) {
-		c.BaseName = base
-	}
-	key, tip := ciKeyAt(f.CI.FailedRuns), ciBaseTip(pr, l, base)
-	b := rec.Base
-	if b.Head == pr.HeadSHA && b.Key == key && b.Tip == tip {
-		c.Base, c.BaseSHA = b.Word()
-		c.BaseFailed, c.BaseRetry = b.Failed, b.At.Add(f.Settle.Max)
-		c.BaseDue = (b.Failed || c.Base == ciBaseRunning) && !f.Now.Before(c.BaseRetry)
-		if b.Failed {
-			c.Base = ""
-		}
-	} else {
-		c.BaseDue = true
-	}
-	if r := rec.Read; r.Head == pr.HeadSHA && r.Key == key && (!r.Unread && !r.Running || f.Now.Before(r.At.Add(f.Settle.Max))) {
-		c.Read = r
-	}
-	return c
+	return fixwork.CIFixFactsOf(rec, files, listed, ferr, pr, cmp.Or(deref(pr.BaseRef), repo.DefaultBranch), f, l)
 }
 
 // firstParentChecker is the engine's GitHub client's read of a commit and
@@ -313,104 +144,6 @@ func (e *Engine) readCIBase(ctx context.Context, repo store.Repo, w config.Watch
 		e.warnUnlessStopped(ctx, err, "autofix open: record the base's CI", "pr", pr.ID)
 	}
 	return e.ciFixFactsOf(ctx, repo, pr, f, l)
-}
-
-// ciBaseOf is the base's word on c, a failed check, from commits, the base
-// tip and its first parents, newest first: for each check c is compared by
-// (its own name, or the failed jobs a skipped one's workflow had; c's entry
-// where it names none: a missing check of magnum's run), the newest commit
-// whose check runs of that name (any workflow: a reusable workflow on the
-// base names its jobs as the PR's) finished it decides: passed, or failed
-// (a run skipped beside a failed job of its workflow file counts as
-// failed). A commit where it has not ended is passed over for an older one
-// that passed it (a busy base's tip runs it while its parent finished it),
-// and it is running when no commit read finished it but one runs it, or
-// one runs it above a commit that failed it (the newer run may pass, and a
-// running word is read again settle_max later, where a failed one stands
-// until the tip moves); a skip with no failure beside it (a path filter) is
-// no run. No commit that ran it is never. The worst of
-// its names is c's word (failed, running, never, passed), each name's word
-// in Each when it compared more than one.
-func ciBaseOf(commits []github.CommitWithChecks, c ciFailedCheck) ciBaseCheck {
-	names := c.Compare
-	if len(names) == 0 {
-		names = []string{cmp.Or(c.Name, c.Entry)}
-	}
-	worst := ciBaseCheck{}
-	var each []ciBaseCheck
-	rank := map[string]int{ciBaseFailed: 4, ciBaseRunning: 3, ciBaseNever: 2, ciBasePassed: 1}
-	for _, name := range names {
-		got := ciBaseCheck{Name: name, State: ciBaseNever}
-		for _, cm := range commits {
-			state, ok := baseStateOf(cm.Checks, name, c.Name == "" && len(c.Compare) == 0)
-			switch {
-			case !ok:
-				continue
-			case state == ciBaseRunning: // an older commit that passed it decides; running when none finished it
-				if got.State == ciBaseNever {
-					got = ciBaseCheck{Name: name, SHA: cm.SHA, State: state}
-				}
-				continue
-			}
-			if state == ciBasePassed || got.State != ciBaseRunning { // a failure under a newer run that may pass: running
-				got = ciBaseCheck{Name: name, SHA: cm.SHA, State: state}
-			}
-			break
-		}
-		each = append(each, got)
-		if rank[got.State] > rank[worst.State] {
-			worst = got
-		}
-	}
-	if len(each) > 1 {
-		worst.Each = each
-	}
-	return worst
-}
-
-// baseStateOf is the word of the newest check run of checks that name
-// matches (a check run's name, or, entry, a required entry's runs:
-// store.RequiredNames), ok false when none finished it there.
-func baseStateOf(checks []github.Check, name string, entry bool) (string, bool) {
-	var best *github.Check
-	for i, ch := range checks {
-		match := !ch.Status && ch.Name == name
-		if entry {
-			match = store.RequiredNames(name, checkResult(ch))
-		}
-		if match && (best == nil || ch.At.After(best.At)) {
-			best = &checks[i]
-		}
-	}
-	if best == nil {
-		return "", false
-	}
-	switch best.State {
-	case github.CheckPassed:
-		return ciBasePassed, true
-	case github.CheckFailed:
-		return ciBaseFailed, true
-	case github.CheckPending:
-		return ciBaseRunning, true
-	}
-	if best.WorkflowFile != "" && slices.ContainsFunc(checks, func(o github.Check) bool {
-		return !o.Status && o.WorkflowFile == best.WorkflowFile && o.State == github.CheckFailed
-	}) {
-		return ciBaseFailed, true
-	}
-	return "", false
-}
-
-// ciChecksFor are f's failed runs with the base's word on each, from the
-// record's base read (the reader's file names it).
-func ciChecksFor(runs []ciFailedCheck, b ciBaseRead) []ciFailedCheck {
-	out := slices.Clone(runs)
-	if len(b.Checks) == len(out) {
-		for i := range out {
-			out[i].Base = b.Checks[i]
-		}
-	}
-	return out
 }
 
 // ensureCIRead is the CI reader's read before a CI fix starts on pr (the

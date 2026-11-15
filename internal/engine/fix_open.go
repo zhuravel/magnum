@@ -644,14 +644,7 @@ func (e *Engine) openCI(ctx context.Context, full string, pr store.PR) openCI {
 	if err != nil {
 		return openCI{Pending: true}
 	}
-	ignore := e.cfg.IgnoreChecks(full)
-	if len(required.Checks) > 0 {
-		if required.Checks = seenRequired(pr, required.Checks, ignore); len(required.Checks) == 0 {
-			required = store.RequiredChecks{}
-		}
-	}
-	strict := required.Source == store.RequiredFromConfig && e.cfg.CIDispatch(full) != ""
-	return openCIOf(pr.IgnoringChecks(ignore), required, strict, enforcedMissing(pr, g))
+	return fixwork.HeadCI(pr, required, g, e.cfg.IgnoreChecks(full), e.cfg.CIDispatch(full) != "")
 }
 
 // commitLister lists the commits of to that from lacks (gitx.Client's

@@ -121,6 +121,12 @@ type fixLoop struct {
 	// fix loops, which the readers of the fix records take from the PR's
 	// flip on (FixRecords, FixLoopsOf).
 	Counts fixCounts `json:"counts,omitzero"`
+	// CIHead is the head the loop's first cycle fixed the failed CI of (a CI
+	// fix, fix_ci.go: its record's start there takes the loop's outcome) and
+	// CIChecks the failed required entries it fixed; "" for a loop on
+	// findings. The next cycles fix the re-review's findings.
+	CIHead   string   `json:"ci_head,omitempty"`
+	CIChecks []string `json:"ci_checks,omitempty"`
 }
 
 // fixCounts are what the factory's fix loops on a PR did, counted across
@@ -510,7 +516,8 @@ func (e *Engine) loopOf(w registry.PRWork) fixLoop {
 }
 
 // beginLoop writes the record of a loop that starts on PR work w (its
-// cycle 1), keeping of an earlier loop only its count of the fixer's turns
+// cycle 1; ci, when set, is the CI fix it is: fix_ci.go), keeping of an
+// earlier loop only its count of the fixer's turns
 // on the PR, for the cap's words, after it retired the earlier loop's turn
 // record (the reviewer's P1-1 on T4a.2): turn.json is the turn of the loop
 // at work, matched by its cycle and run, and a new loop starts at cycle 1,
@@ -520,7 +527,7 @@ func (e *Engine) loopOf(w registry.PRWork) fixLoop {
 // (the turn record that cannot be removed, the loop's record that cannot
 // be written) refuses the start, which is tried again: a loop that ran on
 // the last loop's records would end on its turn or carry its calls.
-func (e *Engine) beginLoop(w registry.PRWork, by string) error {
+func (e *Engine) beginLoop(w registry.PRWork, by string, ci *fixwork.CIFixStart) error {
 	if err := os.Remove(e.turnPath(w)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("the last loop's turn record cannot be retired (%w)", err)
 	}
@@ -528,6 +535,10 @@ func (e *Engine) beginLoop(w registry.PRWork, by string) error {
 	l, err := e.nextLoop(w, by, now)
 	if err != nil {
 		return err
+	}
+	if ci != nil { // fix_ci.go: its first cycle fixes the failed CI
+		l.CIHead, l.CIChecks = ci.Head, ci.Entries
+		l.Waits = w.Ledger.LastReadWaits() // its next cycles leave alone what waits for you, as the ledger's last read sorts it
 	}
 	l.openSpan(now) // an earlier loop's span a crash left open ends here
 	if err := e.writeLoop(w, l); err != nil {
@@ -740,6 +751,7 @@ func (e *Engine) endFixLoop(ctx context.Context, w registry.PRWork, end loopEndi
 	if err := e.writeLoop(w, l); err != nil {
 		e.log.Warn("fix lane: record a loop's end", "work", w.ID, "err", err)
 	}
+	e.ciLoopEnd(ctx, w, l, ciOutcomeOf(end), "", "") // fix_ci.go: a CI fix's end, unless its settle said it
 	e.releaseLease(ctx, w)
 	if err := e.d.Runtime.ParkFixer(ctx, w.ID); err != nil {
 		e.log.Warn("fix lane: park the fixer of a loop that ended", "work", w.ID, "err", err)

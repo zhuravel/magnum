@@ -29,10 +29,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path"
 	"slices"
-	"strings"
 
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
@@ -193,24 +192,13 @@ func (e *Engine) openReadRuns(ctx context.Context, acts *ciActions, repo store.R
 	return r, true
 }
 
-// changesActions reports whether p, a path the PR changes, is a file GitHub
-// Actions runs as the PR's head has it: a workflow or a local action
-// (changesWorkflow), or an action's metadata anywhere (action.yml,
-// action.yaml, in any case).
-func changesActions(p string) bool {
-	base := strings.ToLower(path.Base(p))
-	return changesWorkflow(p) || base == "action.yml" || base == "action.yaml"
-}
-
 // CIConfigPath reports whether p, a path a PR or a push changes, is CI
 // config a CI fix never changes, in any case: a file GitHub Actions runs as
 // the head has it (changesActions) or a script of .github/bin that a
 // workflow runs. The look gives no CI fix to a PR that changes one
 // (ciFixRefusal: its fixer could only answer config, and spend one of 3),
 // and `magnum push --ci` refuses a push that changes one from the base's.
-func CIConfigPath(p string) bool {
-	return changesActions(p) || strings.HasPrefix(strings.ToLower(p), ".github/bin/")
-}
+func CIConfigPath(p string) bool { return fixwork.CIConfigPath(p) }
 
 // openRerunCI re-runs r.Run, the run of pr's head that started no job (rule
 // 11 asked: v.rerun), as startCI's identity, once for the head: the record

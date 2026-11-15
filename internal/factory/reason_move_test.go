@@ -274,9 +274,11 @@ func TestTheEnginesWordsThatTheMoveReadsAreStillTheEngines(t *testing.T) {
 	}
 	// The verdict's words moved with decideOpen into internal/fixwork, which
 	// the engine's look calls (DECISIONS "The fix loop moves into the
-	// factory"); the CI fix's refusals of a PR's files stay in ci_fix.go.
+	// factory"); the CI fix's refusals of a PR's files moved with the
+	// factory's CI fix into fixwork's ci_fix.go ("The factory's CI fix by
+	// request"), the unread record's stays in the engine's.
 	ci, verdict := read("fixwork/open_ci.go"), read("fixwork/open.go")
-	cifix := read("engine/ci_fix.go", "fixwork/open_ci.go")
+	cifix := read("engine/ci_fix.go", "fixwork/ci_fix.go", "fixwork/open_ci.go")
 	for name, c := range map[string]struct{ src, want string }{
 		"a required check that did not run": {ci, `"%s` + didNotRunWords + `%s: %s"`},
 		"a required check that failed":      {verdict, `"%s` + failedWords + `%s"`},

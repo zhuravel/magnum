@@ -411,6 +411,12 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 	threads := newStagingIdentities(cfg, l, run, d.Log)
 	clients := factory.NewThreadClients(threads.named, nil, d.Log)
 	deps.Threads, deps.Replies = clients, clients
+	// Its reads of a PR's CI for a CI fix (fix_ci.go): the base's checks as
+	// the watch's poll identity, the failed jobs and their logs in a batch
+	// of Actions calls as [[repo]] ci_dispatch_as, else the poll identity,
+	// over a token minted for the batch where that App mints one
+	// (DaemonMintsActions), never in a file or a pane.
+	deps.CI = factory.NewCIClients(threads.named, threads.sourceOf, cfg.DaemonMintsActions, d.Log)
 	// Its requests to magnum's daemon (the re-review of the fixer's push,
 	// its abort, the PR's attention): the factory's one write into magnum's
 	// registry, which never migrates or creates it.
@@ -613,6 +619,20 @@ func (s *stagingIdentities) named(name string) (*github.Client, error) {
 		return nil, errors.New(execx.Redact(err.Error()))
 	}
 	return c, nil
+}
+
+// sourceOf is the source of the identity called name, made as named makes
+// its client (madeLocked): an App's mints the CI fix's Actions token
+// (factory.CIClients); false when there is none.
+func (s *stagingIdentities) sourceOf(name string) (identity.Source, bool) {
+	id := s.cfg.IdentityByName(name)
+	if id == nil {
+		return nil, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	src, _, _, err := s.madeLocked(*id)
+	return src, err == nil && src != nil
 }
 
 // client is staging.Deps' GitHub client of repo: its identity's, nil for

@@ -356,6 +356,12 @@ type Deps struct {
 	// as your gh login; nil reads none, and what the fixer left you stays
 	// as its report says.
 	Threads PRThreads
+	// CI reads a PR's CI on GitHub for the fix lane's CI fix (PRCI: the
+	// base's checks as the watch's poll identity, the failed jobs and their
+	// logs in an Actions batch as [[repo]] ci_dispatch_as, else the poll
+	// identity; fix_ci.go), never as your gh login or the fixer's pane;
+	// nil reads none, and a CI fix waits on its reads.
+	CI PRCI
 	// Replies posts your replies in a PR's threads for the fix lane's
 	// decide (`magnum fix --decide`, ReqFixDecide), as the gh identity
 	// whose login is the PR author's (PRReplies: a *github.Client per
@@ -559,8 +565,11 @@ type Engine struct {
 	// work runs as (fixRuns, rebuilt after a restart), the cause of the
 	// last wait or refusal each said (fixNotes: said once), and this
 	// daemon's name as the holder of the loops' leases (fixHolder).
-	fixRuns   map[int64]*fixRun
-	fixNotes  map[int64]string
+	fixRuns  map[int64]*fixRun
+	fixNotes map[int64]string
+	// ciErrs are the causes the CI fix's reads of GitHub last said, by
+	// read and PR work (ciNote).
+	ciErrs    map[string]string
 	fixHolder string
 	// fixReadBound bounds one of the fix lane's reads of GitHub (0:
 	// fixThreadsReadFor; fix_threads.go), which a test shortens.

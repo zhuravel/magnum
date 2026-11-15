@@ -387,6 +387,8 @@ type fakeMagnumFixes struct {
 	// none is pending; answerReads counts MagnumAnswer's reads.
 	answers     map[int64]MagnumAnswer
 	answerReads int
+	// ci is magnum's CI of each PR as the CI fix reads it (FixCI).
+	ci map[PRRef]FixCIPR
 }
 
 // fakeReReview is a re-review the factory asked of magnum: its request,
@@ -450,7 +452,7 @@ type ownerRead struct {
 func newFakeMagnumFixes(reg *registry.Registry) *fakeMagnumFixes {
 	return &fakeMagnumFixes{reg: reg, now: time.Now, owners: map[PRRef]fixwork.FixOwner{}, prs: map[PRRef]FixPR{},
 		imports: map[PRRef]FixImport{}, rereviews: map[fixwork.FixRef]*fakeReReview{}, lows: map[string]engine.GitHubLow{},
-		answers: map[int64]MagnumAnswer{}}
+		answers: map[int64]MagnumAnswer{}, ci: map[PRRef]FixCIPR{}}
 }
 
 // MagnumAnswer is magnum's answer to request id (answers), pending when it

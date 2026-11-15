@@ -146,8 +146,12 @@ func (e *Engine) startFix(ctx context.Context, w registry.PRWork) bool {
 		return false
 	}
 	begin := e.cycleSpan // a next cycle keeps the loop's record (fix_rereview.go), its span opened
-	if w.Cycle <= 1 {    // a loop's first cycle, counted by who asked it
-		begin = func(w registry.PRWork) error { return e.beginLoop(w, by) }
+	if w.Cycle <= 1 {    // a loop's first cycle, counted by who asked it; a CI fix's fixes the failed CI (fix_ci.go)
+		var ci *fixwork.CIFixStart
+		if s, ok := queuedCIFix(w); ok {
+			ci = &s
+		}
+		begin = func(w registry.PRWork) error { return e.beginLoop(w, by, ci) }
 	}
 	if err := begin(w); err != nil {
 		e.log.Warn("fix lane: record a cycle's start", "work", w.ID, "err", err)
@@ -207,7 +211,10 @@ type startRefusal struct {
 // the brief check of T4a.3b: its start took the PR's new head and fixed it
 // against magnum's review of the old one), naming both heads. by is who
 // asked the fix: the held fix's asker for the one magnum left (autofix
-// counts as autofix's, P3-4 of T4a.3b's review), else `magnum fix`.
+// counts as autofix's, P3-4 of T4a.3b's review), the CI fix's for a CI fix,
+// else `magnum fix`. A CI fix (queuedCIFix, fix_ci.go) is no fix of
+// magnum's findings, whose review it starts on is clean: it starts only
+// where why its CI failed was read at the head (the PR work's CI record).
 func (e *Engine) fixStartable(ctx context.Context, w registry.PRWork, ref PRRef) (fp FixPR, by string, no startRefusal) {
 	fp, err := e.d.Fixes.FixPR(ctx, ref)
 	switch {
@@ -217,6 +224,7 @@ func (e *Engine) fixStartable(ctx context.Context, w registry.PRWork, ref PRRef)
 		return FixPR{}, "", startRefusal{why: "magnum's registry has the PR closed or has no row of it"}
 	}
 	held, err := e.queuedHeld(w)
+	ci, isCI := queuedCIFix(w)
 	switch {
 	case err != nil:
 		return FixPR{}, "", startRefusal{why: "the held fix imported from magnum cannot be read (" + err.Error() + ")", retry: true}
@@ -230,14 +238,20 @@ func (e *Engine) fixStartable(ctx context.Context, w registry.PRWork, ref PRRef)
 			dropped: true}
 	case !fp.HasReview:
 		return FixPR{}, "", startRefusal{why: "magnum has posted no review of the PR: nothing to fix"}
-	case w.Cycle <= 1 && fp.Review.Findings() == 0 && fp.Review.OpenProblems() == 0 && !e.reviewDescribes(w.Repo, w.Number, fp.Review.SHA):
+	case isCI && (w.CIFix.Read.Head != fp.Head || w.CIFix.Read.File == "" || w.CIFix.Read.Unread):
+		return FixPR{}, "", startRefusal{why: fmt.Sprintf("why the CI at %s failed has not been read: `magnum fix --ci %s` reads it",
+			textx.ShortSHA(fp.Head), workKey(w))}
+	case w.Cycle <= 1 && !isCI && fp.Review.Findings() == 0 && fp.Review.OpenProblems() == 0 && !e.reviewDescribes(w.Repo, w.Number, fp.Review.SHA):
 		// a loop's next cycle is never a fix of nothing (the engine's prepareFix: no job of a cycle after the first is
 		// alone): its loop's end found work in the re-review, the optional work under autofix = "open" among it
 		return FixPR{}, "", startRefusal{why: fmt.Sprintf("magnum's last review of the PR, at %s, found nothing to fix", textx.ShortSHA(fp.Review.SHA))}
 	}
 	by = "magnum fix"
-	if held != nil {
+	switch {
+	case held != nil:
 		by = cmp.Or(held.By, by)
+	case isCI:
+		by = cmp.Or(ci.By, by)
 	}
 	return fp, by, startRefusal{}
 }
@@ -254,6 +268,7 @@ func (e *Engine) dropStart(ctx context.Context, w registry.PRWork, why string) {
 	e.releaseLease(ctx, w)
 	delete(e.fixRuns, w.ID)
 	delete(e.fixNotes, w.ID)
+	e.ciUnstarted(ctx, w) // fix_ci.go: a CI fix whose turn never went out does not count
 	e.event(ctx, w.TaskID, "fix.dropped", registry.PhaseInfo, workKey(w)+": "+why)
 	e.alert(ctx, w.TaskID, workKey(w)+": fix dropped: "+why)
 }
@@ -326,6 +341,9 @@ func (e *Engine) refuseStart(ctx context.Context, w registry.PRWork, why string,
 		e.log.Warn("fix lane: put back a refused start", "work", w.ID, "err", err)
 	} else {
 		e.dropStartSpan(w) // a start refused after its span opened (the owner row's second read) leaves none
+		if !retry {
+			e.ciUnstarted(ctx, w) // fix_ci.go: a CI fix whose turn never went out does not count
+		}
 	}
 	e.releaseLease(ctx, w)
 	delete(e.fixRuns, w.ID)
