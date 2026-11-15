@@ -728,3 +728,19 @@ func TestTheFixLaneReadsItsReReviewFromMagnumsRegistry(t *testing.T) {
 		}
 	})
 }
+
+// A call a cycle's settle took is dated at that settle (CallsAt), not at
+// the loop's end that asks it, when the loop carries it on through later
+// cycles (the port of the engine's test of this name): your reply during
+// the push's re-review comes after the call, so the next loop's file
+// marks it your decision, under a fixer App, which never posts as you
+// (the review of T4a.3a, its P3-7).
+func TestACarriedCallIsDatedAtTheRunThatMadeIt(t *testing.T) {
+	r := newSettleRig(t)
+	settled := r.clock.Now() // cycle 1's settle, at the fixer's push
+	w := r.replyDuringTheReReview()
+	if at := r.loop(w.ID).Calls["4322458360"]; !at.Equal(settled) {
+		t.Fatalf("the call is dated %v, want cycle 1's settle at %v", at, settled)
+	}
+	r.nextLoopMarksYourDecision(w)
+}

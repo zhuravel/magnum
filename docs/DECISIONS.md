@@ -29133,6 +29133,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
     P3-4, the floor's edges: a rate at the floor is no wait, as the engine's `Remaining < floor` (a row of
     `TestTheFactorysThreadReadsGoAsThePollIdentity`; mutant floor-rate-boundary), and a REST call's lower rate is
     not kept, the GraphQL one is (a row of `TestThreadClientsKeepTheRateTheirReadsShowed`; mutant saw-any-call).
+    P3-7, a call a cycle's settle took is dated at that settle, not at the loop's end that asks it, so your reply
+    during the push's re-review is your decision in the next loop (`TestACarriedCallIsDatedAtTheRunThatMadeIt`, the
+    port of the engine's test of that name, under a fixer App; mutants calls-at-ignored and takecalls-dropped).
 
 ## Learned rules
 
