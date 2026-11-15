@@ -2000,6 +2000,15 @@ type JudgeData struct {
 	DeltaCheck bool
 	DeltaLines int
 	DeltaFile  string
+	// LocalRoundFile (rereview, recovery): the factory's local review round
+	// of a fix's pushed head (local-round.json in the report directory, with
+	// its reports' copies beside it: the factory's files, read as data). With
+	// LocalCheck the round is a local check: the judge alone builds on that
+	// round in place of fresh reviewers; without it, the file is the prior
+	// round of a full re-review. Rendered as one instruction that names the
+	// file, only then; no <magnum> field.
+	LocalRoundFile string
+	LocalCheck     bool
 	// SameHead (rereview, recovery): the round re-reviews the head the
 	// judge's last review covered (no new commits), the judge alone: the
 	// prompt asks it to re-decide its earlier findings from the replies and
@@ -29125,6 +29134,13 @@ const (
     since its round wrote it.
 
 const (
+	FactoryRoundFile = "local-round.json"
+	FactoryRoundDir  = "local-round"
+)
+    FactoryRoundFile is the factory's local round in the round's report
+    directory, and FactoryRoundDir the folder of its reports' copies beside it.
+
+const (
 	KindInitial  = store.RunInitial  // first review of the PR
 	KindRereview = store.RunRereview // new head after an earlier review by the same judge session
 	KindContinue = store.RunContinue // a pause (usage limit) ended: the judge finishes its turn; the other roles do not run
@@ -29552,6 +29568,36 @@ type EvidenceEntry struct {
 }
     EvidenceEntry is one behaviour the judge read or probed, or one file it did
     not read (State EvidenceUnknown, no Behaviour).
+
+type FactoryReport struct {
+	Name  string
+	Data  []byte
+	Judge bool
+}
+    FactoryReport is one report of the factory's local round: its file name in
+    the round's report directory, its bytes, and whether it is the round judge's
+    result.
+
+type FactoryRound struct {
+	Check            bool
+	Why              string
+	Cycle, Task      int64
+	N                int
+	SHA, Exit        string
+	Gone             bool
+	Outcome, Verdict string
+	Counts           [4]int
+	Missing          []string
+	Reports          []FactoryReport
+}
+    FactoryRound is the factory's local round of a re-review's head as the
+    engine read it: whether the round is the local check (Check: the judge
+    alone builds on it), else why it runs in full (Why); the round's cycle in
+    the factory's registry, its task and number there, the head it reviewed and
+    the loop's exit after it; Gone when the registry no longer holds the round,
+    which then names nothing else; the outcome, the judge's verdict, its
+    findings' counts by priority (P0 to P3) and the reviewers it went without,
+    from the result the factory kept; and its reports.
 
 type FailingChecks struct {
 	PR      string `json:"pr"`       // owner/repo#N
@@ -29989,6 +30035,15 @@ type RoundInput struct {
 	// small delta since its last review (JudgeData.DeltaCheck) at its
 	// rereview effort; nil = an ordinary round.
 	DeltaCheck *DeltaCheck
+	// FactoryRound (rereview, or recovery for a judge in a fresh session):
+	// the factory's local round of the head of a forced re-review of its
+	// push (factory_round.go), which the round writes in its report
+	// directory for the judge (JudgeData.LocalRoundFile): with Check, the
+	// round is a local check: Roles hold the judge alone, which builds on
+	// the local round's reports at its rereview effort
+	// (JudgeData.LocalCheck); without it, the prior round of a full
+	// re-review. nil = no factory round.
+	FactoryRound *FactoryRound
 	// SameHead (rereview, or recovery for a judge in a fresh session): the
 	// round re-reviews the head the judge's last review covered, with no new
 	// commits: Roles hold the judge alone, which re-decides its earlier

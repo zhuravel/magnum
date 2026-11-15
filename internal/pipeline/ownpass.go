@@ -47,10 +47,11 @@ import (
 // reviewer was dropped or logged out), or, in a round on stored reports
 // (StoredReports), a stored report is there: the judge replays a full
 // round's turns. A judge alone gets one prompt: a continued turn, a delta
-// check, a re-review of the same head, a round of the judge alone.
+// check, a local check, a re-review of the same head, a round of the judge
+// alone.
 func (rd *round) ownPassDue(runs map[string]*store.Run) bool {
 	reviewed := len(runs) > 0 || rd.in.StoredReports && rd.storedReport()
-	return rd.in.OwnPass && rd.in.Kind != KindContinue && rd.deltaCheck() == nil && !rd.sameHead() &&
+	return rd.in.OwnPass && rd.in.Kind != KindContinue && rd.deltaCheck() == nil && !rd.localCheck() && !rd.sameHead() &&
 		rd.judge.PromptFile(config.PromptOwnPass) != "" && reviewed
 }
 

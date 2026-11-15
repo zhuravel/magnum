@@ -453,6 +453,15 @@ func TestRenderGolden(t *testing.T) {
 	deltaCheck.DeltaCheck, deltaCheck.DeltaLines = true, 4
 	deltaCheck.DeltaFile = "/Users/bohdan/Projects/magnum/state/reviews/talkable/talkable/11920/d4e5f6a/delta-check.json"
 
+	// A re-review of the factory's push with its local round: the judge
+	// alone on a head the local round found clean (a local check), and the
+	// prior round of a full re-review.
+	localCheck := judgeFixture()
+	localCheck.LocalRoundFile = "/Users/bohdan/Projects/magnum/state/reviews/talkable/talkable/11920/d4e5f6a/local-round.json"
+	localCheck.LocalCheck = true
+	localRound := localCheck
+	localRound.LocalCheck = false
+
 	// A curation given the retro's misses for the repository's notes, which
 	// it reads from misses.json beside usage.json.
 	curateMisses := curateFixtureWith("max_bytes")
@@ -739,6 +748,9 @@ func TestRenderGolden(t *testing.T) {
 		// The same check by a judge in a fresh session (its old one is gone,
 		// or the PR's identity migrated): the recovery prompt carries it.
 		{"judge_recovery_delta_check", "judge-recovery.md", deltaCheck},
+		{"judge_rereview_local_check", "judge-rereview.md", localCheck},
+		{"judge_recovery_local_check", "judge-recovery.md", localCheck},
+		{"judge_rereview_local_round", "judge-rereview.md", localRound},
 		{"judge_rereview_same_head", "judge-rereview.md", sameHead},
 		{"judge_recovery_same_head", "judge-recovery.md", sameHead},
 		{"judge_rereview_ci_red", "judge-rereview.md", ciRed},

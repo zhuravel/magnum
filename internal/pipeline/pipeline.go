@@ -349,6 +349,15 @@ type RoundInput struct {
 	// small delta since its last review (JudgeData.DeltaCheck) at its
 	// rereview effort; nil = an ordinary round.
 	DeltaCheck *DeltaCheck
+	// FactoryRound (rereview, or recovery for a judge in a fresh session):
+	// the factory's local round of the head of a forced re-review of its
+	// push (factory_round.go), which the round writes in its report
+	// directory for the judge (JudgeData.LocalRoundFile): with Check, the
+	// round is a local check: Roles hold the judge alone, which builds on
+	// the local round's reports at its rereview effort
+	// (JudgeData.LocalCheck); without it, the prior round of a full
+	// re-review. nil = no factory round.
+	FactoryRound *FactoryRound
 	// SameHead (rereview, or recovery for a judge in a fresh session): the
 	// round re-reviews the head the judge's last review covered, with no new
 	// commits: Roles hold the judge alone, which re-decides its earlier

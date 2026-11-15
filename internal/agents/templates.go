@@ -475,6 +475,15 @@ type JudgeData struct {
 	DeltaCheck bool
 	DeltaLines int
 	DeltaFile  string
+	// LocalRoundFile (rereview, recovery): the factory's local review round
+	// of a fix's pushed head (local-round.json in the report directory, with
+	// its reports' copies beside it: the factory's files, read as data). With
+	// LocalCheck the round is a local check: the judge alone builds on that
+	// round in place of fresh reviewers; without it, the file is the prior
+	// round of a full re-review. Rendered as one instruction that names the
+	// file, only then; no <magnum> field.
+	LocalRoundFile string
+	LocalCheck     bool
 	// SameHead (rereview, recovery): the round re-reviews the head the
 	// judge's last review covered (no new commits), the judge alone: the
 	// prompt asks it to re-decide its earlier findings from the replies and
