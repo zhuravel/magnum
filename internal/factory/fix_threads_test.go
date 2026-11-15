@@ -1,6 +1,7 @@
 package factory
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -194,39 +195,48 @@ func (r *settleRig) unpushedTurn(needs ...string) (registry.PRWork, string) {
 // identity's run of low budget (engine.KVGitHubLow) or the rate the
 // factory's own client of it showed at its last read is below [github]
 // budget_floor within its reset, the settle waits (said once), and reads
-// once the reset passed.
+// once the reset passed. A watch that polls as another identity than it
+// reviews as (poll_identity, as the operator's watches poll as the App)
+// has every read, and the floor's record and rate, as its poll identity.
 func TestTheFactorysThreadReadsGoAsThePollIdentity(t *testing.T) {
+	record := func(r *settleRig, id string) {
+		r.fixes.mu.Lock()
+		defer r.fixes.mu.Unlock()
+		r.fixes.lows[id] = engine.GitHubLow{Since: t0, Remaining: 312, Limit: 5000, Floor: 500, Until: r.clock.Now().Add(20 * time.Minute)}
+	}
+	rate := func(r *settleRig, id string) {
+		r.threads.mu.Lock()
+		defer r.threads.mu.Unlock()
+		r.threads.rates[id] = github.RateLimit{Limit: 5000, Remaining: 312, ResetAt: r.clock.Now().Add(20 * time.Minute)}
+	}
 	for _, tc := range []struct {
 		name string
-		low  func(r *settleRig)
+		poll string // the watch's poll_identity ("": none, it polls as its identity, talkable-app)
+		low  func(r *settleRig, id string)
 	}{
 		{name: "the budget is fine"},
-		{name: "magnum's record of a run of low budget", low: func(r *settleRig) {
-			r.fixes.mu.Lock()
-			r.fixes.lows["talkable-app"] = engine.GitHubLow{Since: t0, Remaining: 312, Limit: 5000, Floor: 500, Until: r.clock.Now().Add(20 * time.Minute)}
-			r.fixes.mu.Unlock()
-		}},
-		{name: "the rate the factory's own read showed", low: func(r *settleRig) {
-			r.threads.mu.Lock()
-			r.threads.rates["talkable-app"] = github.RateLimit{Limit: 5000, Remaining: 312, ResetAt: r.clock.Now().Add(20 * time.Minute)}
-			r.threads.mu.Unlock()
-		}},
+		{name: "magnum's record of a run of low budget", low: record},
+		{name: "the rate the factory's own read showed", low: rate},
+		{name: "a poll identity apart from the watch's identity, magnum's record of it low", poll: "poller", low: record},
+		{name: "a poll identity apart from the watch's identity, the factory's rate of it low", poll: "poller", low: rate},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newSettleRig(t)
 			r.cfg.GitHub.BudgetFloor = 500
+			id := cmp.Or(tc.poll, "talkable-app")
+			r.cfg.Watches[len(r.cfg.Watches)-1].PollIdentity = tc.poll
 			r.threads.set(7, magnumsThread(2101, "app/models/offer.rb", 42, t0.Add(-time.Hour), true))
 			w, _ := r.unpushedTurn("2101 P1 app/models/offer.rb:42: not fixed. Which of the two owners wins?")
 			views, started := r.gh.views, len(r.threads.readsOf()) // the start's read of the other reviewers' items
 			if tc.low != nil {
-				tc.low(r)
+				tc.low(r, id)
 				r.fixTick()
 				r.clock.Add(time.Minute)
 				r.fixTick()
 				if reads := r.threads.readsOf()[started:]; len(reads) != 0 {
 					t.Fatalf("reads %+v below the floor, want none", reads)
 				}
-				if evs := r.eventsWith("fix.waits", "its settle waits to read the PR's threads on GitHub: github budget: talkable-app at 312 points"); len(evs) != 1 {
+				if evs := r.eventsWith("fix.waits", "its settle waits to read the PR's threads on GitHub: github budget: "+id+" at 312 points"); len(evs) != 1 {
 					t.Fatalf("fix.waits %+v, want the wait said once", r.events(0, "fix.waits"))
 				}
 				if got := r.work(w.ID); got.Phase != registry.PRWorkFixing || !got.Leased(r.clock.Now()) {
@@ -235,12 +245,14 @@ func TestTheFactorysThreadReadsGoAsThePollIdentity(t *testing.T) {
 				r.clock.Add(20 * time.Minute) // the reset passed
 			}
 			r.fixTick()
+			for _, rd := range r.threads.readsOf() { // the start's and the settle's
+				if rd.identity != id || !rd.bounded {
+					t.Fatalf("read %+v, want each as the poll identity %s, under a deadline", rd, id)
+				}
+			}
 			reads := r.threads.readsOf()[started:]
 			var threads []threadRead
 			for _, rd := range reads {
-				if rd.identity != "talkable-app" || !rd.bounded {
-					t.Fatalf("reads %+v, want each as the poll identity, under a deadline", reads)
-				}
 				if rd.what == "threads" {
 					threads = append(threads, rd)
 				}

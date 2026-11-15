@@ -29117,6 +29117,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `TestTheFirstLoopAfterTheHandoverTakesMagnumsCalls` (magnum's fixer's unmarked reply after the imported call,
     before the handover: no decision, which failed; your reply after the handover, before the first loop: your
     decision).
+  - The review's P3s on code that was right get their tests, each proved by the review's surviving mutant, with no
+    change of behavior: P3-3, a watch that polls as another identity than it reviews as (`poll_identity` poller,
+    identity talkable-app, as the operator's watches poll as the App) has every read and the floor's record and rate
+    as poller (two rows of `TestTheFactorysThreadReadsGoAsThePollIdentity`; mutant read-as-identity).
 
 ## Learned rules
 
