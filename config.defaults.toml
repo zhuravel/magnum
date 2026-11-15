@@ -189,7 +189,7 @@ stale_after = "90s"               # no page for this long makes the stream unhea
 # Jira: a round reads the issue the PR names and hands it to the judge as ticket.md in the report directory, to
 # check the description's stated scope and the PR's behaviour against what the issue asks. The issue key is the
 # first one a [board], [[watch]] or [[repo]] tracker knows in the PR's title, else in its head branch, among the
-# trackers whose template starts with url (a Linear tracker is never read). One read a round, through curl (the
+# trackers whose template starts with url (a Linear tracker never: [linear] reads those). One read a round, through curl (the
 # REST API v2): the summary, status, type, priority, labels, parent, description (the first 20,000 bytes) and the
 # text custom fields named for acceptance criteria, requirements, the definition of done or scope (8,000 bytes
 # each); never a comment, a person or an attachment. A failure is a round.ticket warning and the round goes on.

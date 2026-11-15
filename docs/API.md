@@ -8454,6 +8454,11 @@ func ParseTracker(tmpl string) (Tracker, error)
     ParseTracker reads a [board] trackers template: an http(s) URL with {num}
     once, right after the issue key's prefix.
 
+func (t Tracker) Linear() bool
+    Linear reports whether the tracker's issues are Linear's: its template is
+    a link on linear.app (or one of its subdomains). Such a key is read from
+    Linear with [linear] on, never from Jira.
+
 type Triage struct {
 	// Enabled turns triage on; off by default (it spends a model call per round).
 	Enabled bool `toml:"enabled"`
@@ -30481,8 +30486,10 @@ type Runner struct {
 	Keys   Keys         // optional: interrupt timed-out roles (nil = leave them running)
 	Store  *store.Store
 	// Tickets reads the PR's Jira issue for the judge (ticket.go); nil when
-	// [jira] is off.
+	// [jira] is off. Linear reads the PR's issue when its key is a Linear
+	// tracker's (*linear.Client); nil when [linear] is off.
 	Tickets Tickets
+	Linear  Tickets
 
 	Identity identity.Source // who posts: login, kind, GH_CONFIG_DIR
 	// SelfLogin is the user's own login (config.OperatorIdentity). A PR
@@ -30571,7 +30578,8 @@ type Tickets interface {
 	// warning already names it.
 	WarnTokenFile() bool
 }
-    Tickets reads Jira issues: *jira.Client, made once per daemon start.
+    Tickets reads issues: *jira.Client for Jira's, *linear.Client for Linear's,
+    each made once per daemon start.
 
 ```
 

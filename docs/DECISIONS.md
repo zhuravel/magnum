@@ -19864,6 +19864,29 @@ skill versions); people add theirs to the sections before it, at the end of the 
     attention is the cap's words and then the calls, no longer the calls alone, so `callsDecided` does not take it
     for decisions to build): `f` starts the loop that builds them. The cap's row of the same test holds it.
 
+- **A round hands the judge the PR's Linear issue** (2026-11-15, beside "A round hands the judge the PR's Jira
+  ticket"; the client, the config and the factory's side are "Magnum reads Linear issues", at the end of "The
+  factory"). A PR whose title or head branch named a Linear key got no ticket.md: ticketKey took only the [jira]
+  site's trackers, and both readTicket and app.go's wiring gated on [jira].
+  - The key: the first key of the repository's trackers on the [jira] site or, with [linear] on, on linear.app
+    (config.Tracker.Linear, the one rule the factory's isLinear now calls too), in the title, else in the head
+    branch, whichever tracker it is; a tracker on both reads as Jira's. readTicket reads it from that tracker's
+    reader (Runner.Tickets, Runner.Linear), so a Linear key is read with [jira] off (L2) and never from Jira, and
+    a Jira key never from Linear. With [linear] off a Linear key is no key, whatever reader is wired, and the info
+    line with [jira] alone keeps its words ("no Jira issue key of a tracker on <site> …"); with both off there is
+    no line, as before.
+  - ticket.md, the judge prompts' `ticket` line and the skill stay as they are: the file has Jira's shape and names
+    no tracker, so no prompt and no golden changed. A Linear failure is the same round.ticket warning with its
+    class and code ("could not read the Linear issue ENG-123; the judge goes without it: …", a rate limit
+    ClassStatus 429), the round going on. app.go makes one Linear client for every identity's rounds when
+    [linear] is on. A local round still reads nothing: the factory's ticket.md, now a Linear task's too, is its
+    ticket. The eval inputs hash counts [linear] on (the judge reads another file then), never the key file.
+  - Tests, failing first (the base's reading; [linear] off ignored for the off row; the app with no Linear
+    client; the hash without it): `TestARoundHandsTheJudgeTheLinearIssue` ([jira] on and off, the Jira client at
+    0 calls, a Jira key first read from Jira, a rate limit's warning), `TestALinearKeyIsNoTicketWhenLinearIsOff`,
+    `TestEveryRoundRunnerReadsLinearIssuesWhenLinearIsOn` (app) and `TestLinearChangesTheInputsButNotTheReviewers`
+    (evalrun).
+
 ## The factory (2026-11-03)
 
 `magnum factory` and its first milestone (1a); the design is

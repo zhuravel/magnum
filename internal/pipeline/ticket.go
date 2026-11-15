@@ -8,7 +8,10 @@ package pipeline
 // (`ticket`), and the skill compares the description's scope and the PR's
 // behaviour with it. The key is the first one a tracker on the [jira] site
 // knows in the PR's title, else in its head branch (the description is not
-// read: the round has no copy of it and reads none from GitHub). The issue
+// read: the round has no copy of it and reads none from GitHub). With
+// [linear] on, a tracker on linear.app counts too, and its key is read from
+// Linear (Runner.Linear, internal/linear), with [jira] off as well, as the
+// same ticket.md (DECISIONS "Magnum reads Linear issues"). The issue
 // is data, never in a prompt or an event: those carry the key, the status
 // name, the number of requirement fields and sizes. A blind replay reads
 // the ticket too: the requirements predate the PR, and no comment is read,
@@ -21,6 +24,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/fsx"
@@ -33,7 +38,8 @@ import (
 // report directory.
 const TicketFile = "ticket.md"
 
-// Tickets reads Jira issues: *jira.Client, made once per daemon start.
+// Tickets reads issues: *jira.Client for Jira's, *linear.Client for
+// Linear's, each made once per daemon start.
 type Tickets interface {
 	Ticket(ctx context.Context, key string) (jira.Ticket, error)
 	// WarnTokenFile reports whether a token file problem is a warning:
@@ -42,43 +48,54 @@ type Tickets interface {
 	WarnTokenFile() bool
 }
 
-// ticketKey is the Jira issue key pr names: the first key of one of the
-// repository's trackers (Config.TrackersFor) whose template is on the
-// [jira] site (Jira.Names; a Linear tracker never counts) in its title,
-// else in its head branch; "" when neither names one.
-func ticketKey(cfg *config.Config, repo string, pr store.PR) string {
+// ticketKey is the issue key pr names and whether it is a Linear issue's:
+// the first key of one of the repository's trackers (Config.TrackersFor)
+// whose template is on the [jira] site (Jira.Names) or, with [linear] on, on
+// linear.app (Tracker.Linear), in its title, else in its head branch; ""
+// when neither names one. A Linear tracker's key never counts while
+// [linear] is off, and a Jira key is never Linear's.
+func ticketKey(cfg *config.Config, repo string, pr store.PR) (key string, linear bool) {
 	var trackers []config.Tracker
 	for _, t := range cfg.TrackersFor(repo) {
-		if cfg.Jira.Names(t.URL) {
+		if cfg.Jira.Names(t.URL) || cfg.Linear.On() && t.Linear() {
 			trackers = append(trackers, t)
 		}
 	}
 	if len(trackers) == 0 {
-		return ""
+		return "", false
 	}
 	for _, text := range []string{store.Deref(pr.Title), store.Deref(pr.HeadRef)} {
 		if key, _ := config.Issue(text, trackers); key != "" {
-			return key
+			i := slices.IndexFunc(trackers, func(t config.Tracker) bool { return strings.HasPrefix(key, t.Prefix) })
+			return key, i >= 0 && trackers[i].Linear() && !cfg.Jira.Names(trackers[i].URL)
 		}
 	}
-	return ""
+	return "", false
 }
 
-// readTicket reads the issue the PR names (ticketKey), nil when there is
-// none: [jira] off, no key (an info line), or a failure, which warns with
-// its class (jira.Error) and goes on; a token file problem warns once per
-// daemon start (Tickets.WarnTokenFile), then is info.
+// readTicket reads the issue the PR names (ticketKey) from its tracker, nil
+// when there is none: [jira] and [linear] off, no key (an info line), or a
+// failure, which warns with its class (jira.Error, which Linear's errors are
+// too) and goes on; a token file problem warns once per daemon start
+// (Tickets.WarnTokenFile, per tracker), then is info. A Linear key is read
+// with [jira] off too, and never from Jira.
 func (rd *round) readTicket(ctx context.Context) *jira.Ticket {
-	if rd.r.Tickets == nil || !rd.r.Config.Jira.On() {
+	cfg := rd.r.Config
+	jiraOn, linearOn := rd.r.Tickets != nil && cfg.Jira.On(), rd.r.Linear != nil && cfg.Linear.On()
+	if !jiraOn && !linearOn {
 		return nil
 	}
-	key := ticketKey(rd.r.Config, rd.owner+"/"+rd.name, rd.in.PR)
-	if key == "" {
-		rd.event(ctx, "info", "round.ticket", fmt.Sprintf("no Jira issue key of a tracker on %s in the title or the head branch: no %s",
-			rd.r.Config.Jira.URL, TicketFile), nil)
+	key, isLinear := ticketKey(cfg, rd.owner+"/"+rd.name, rd.in.PR)
+	if key == "" || isLinear && !linearOn || !isLinear && !jiraOn {
+		rd.event(ctx, "info", "round.ticket", fmt.Sprintf("no %s in the title or the head branch: no %s", trackersWord(cfg, jiraOn, linearOn),
+			TicketFile), nil)
 		return nil
 	}
-	t, err := rd.r.Tickets.Ticket(ctx, key)
+	tickets, tracker := rd.r.Tickets, "Jira"
+	if isLinear {
+		tickets, tracker = rd.r.Linear, "Linear"
+	}
+	t, err := tickets.Ticket(ctx, key)
 	if err == nil {
 		return &t
 	}
@@ -91,12 +108,26 @@ func (rd *round) readTicket(ctx context.Context) *jira.Ticket {
 		if je.Code != 0 {
 			data["code"] = je.Code
 		}
-		if je.Class == jira.ClassTokenFile && !rd.r.Tickets.WarnTokenFile() {
+		if je.Class == jira.ClassTokenFile && !tickets.WarnTokenFile() {
 			level = "info"
 		}
 	}
-	rd.event(ctx, level, "round.ticket", fmt.Sprintf("could not read the Jira issue %s; the judge goes without it: %v", key, err), data)
+	rd.event(ctx, level, "round.ticket", fmt.Sprintf("could not read the %s issue %s; the judge goes without it: %v", tracker, key, err), data)
 	return nil
+}
+
+// trackersWord names the keys a round looks for, in its info line: "Jira
+// issue key of a tracker on <site>" with [jira] on alone (its words before
+// Linear), "Linear issue key of a tracker on linear.app" with [linear] on
+// alone, both with both.
+func trackersWord(cfg *config.Config, jiraOn, linearOn bool) string {
+	switch {
+	case jiraOn && linearOn:
+		return "Jira or Linear issue key of a tracker on " + cfg.Jira.URL + " or linear.app"
+	case linearOn:
+		return "Linear issue key of a tracker on linear.app"
+	}
+	return "Jira issue key of a tracker on " + cfg.Jira.URL
 }
 
 // writeTicket writes ticket.md for the head under review, beside its

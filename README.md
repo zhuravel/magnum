@@ -93,7 +93,7 @@ release cannot keep) is a finding, or one `Description: ✗ <claim>: <why>` line
 a change the base does not need (the failure it names does not happen there, or code, configuration
 or a validation every writer passes already meets its goal) is one finding that names what does it and
 leaves closing the PR, or keeping it with the true reason, to the author;
-and with `[jira]` on a requirement of the PR's Jira issue it does not meet is one `Ticket: ✗ <what>: <why>`
+and with `[jira]` (or `[linear]`) on a requirement of the PR's issue it does not meet is one `Ticket: ✗ <what>: <why>`
 line, or a finding when it has impact. [The judge skill](#the-judge-skill) has the full format.
 
 With `[pipeline] status_comment = true` the PR also gets one comment, edited in place, that says whether
@@ -2245,7 +2245,7 @@ at most, never this PR's finding, and a finding against documented behaviour nee
 description's claims but never what the task asked for. With `[jira]` on (off by default), a round
 reads the issue and writes it as `ticket.md` in the report directory. The key is the first one a
 `trackers` template on that site knows (`[board]`, `[[watch]]` or `[[repo]]`, the templates the board's `t`
-opens) in the PR's title, else in its head branch; a tracker elsewhere (Linear) is never read. The
+opens) in the PR's title, else in its head branch; a tracker elsewhere is never read from Jira (a Linear tracker's key is read from Linear with `[linear]` on, below). The
 description is not searched for a key yet: the round has no copy of it and reads none from GitHub, and
 keeping the keys a description names at poll time is the follow-up if keys turn out to live only there.
 One read a round, before the stages of its first head, through curl with the account's email and API token
@@ -2279,7 +2279,11 @@ trackers = ["https://example.atlassian.net/browse/PS-{num}"]   # "[PS-123] …" 
 
 **Linear issues.** `[linear] token_file` (off by default) names a file holding a personal Linear API key alone
 on one line (made in Linear's Settings, Security & access; chmod 600, a relative path beside `config.toml`), with
-which magnum reads the issue a key of a tracker on `linear.app` names. The key goes to curl on stdin as the
+which magnum reads the issue a key of a tracker on `linear.app` names: the factory's start of such a key (see
+`magnum factory start`), and a round of a PR whose title, else head branch, names one first (before any Jira key),
+whose judge gets the issue as `ticket.md` (the same sections: the title as Summary, the state as Status, no issue type,
+no priority for "No priority", the labels, the parent, the description's first 20,000 bytes), with `[jira]` off too; a
+failure is one `round.ticket` warning in Linear's words and the round goes on. The key goes to curl on stdin as the
 `Authorization` header (no `Bearer`), never in argv, a log or an error; one GraphQL query a read
 (`api.linear.app/graphql`), the issue's key a variable of it. A key file that is missing or open to others is a
 config warning; `magnum doctor` checks it, and `MAGNUM_LIVE_LINEAR=1 magnum doctor` also asks Linear whether it
@@ -3121,7 +3125,7 @@ What an author gets, every review alike:
   already meets the goal, the change is not needed, one finding (P2 when merging leaves code or steps to
   maintain or hides an error the base reports, else P3) whose **Fix** is to close the PR or keep it with
   the true reason, the author's call.
-- **The PR checked against its ticket** (with `[jira]` on, see [Tickets](#roles-and-kinds-the-review-pipeline)):
+- **The PR checked against its ticket** (with `[jira]` or `[linear]` on, see [Tickets](#roles-and-kinds-the-review-pipeline)):
   a requirement of the issue the PR does not meet, or a change the issue does not ask for that the
   description leaves unexplained, is a finding at its priority when it has impact, else one body line
   `Ticket: ✗ <what>: <why>`; what the issue leaves open is no finding, and a met ticket gets no line.

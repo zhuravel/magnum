@@ -263,15 +263,9 @@ func (e *Engine) jiraRepo(repo string) bool {
 	return len(ts) == 0 || slices.ContainsFunc(ts, func(t config.Tracker) bool { return isJira(e.cfg.Jira, t) })
 }
 
-// isLinear reports whether tracker t is Linear's: its link is on linear.app.
-func isLinear(t config.Tracker) bool {
-	u, err := url.Parse(t.URL)
-	if err != nil {
-		return false
-	}
-	host := strings.ToLower(u.Hostname())
-	return host == "linear.app" || strings.HasSuffix(host, ".linear.app")
-}
+// isLinear reports whether tracker t is Linear's: its link is on linear.app
+// (config.Tracker.Linear, the rule a review round's ticket goes by too).
+func isLinear(t config.Tracker) bool { return t.Linear() }
 
 // linearTracker is the Linear tracker of repo's tasks (the first, in the
 // order of config.TrackersFor), when repo is Linear-tracked: it has one and

@@ -29,6 +29,7 @@ import (
 	"github.com/zhuravel/magnum/internal/identity"
 	"github.com/zhuravel/magnum/internal/inventory"
 	"github.com/zhuravel/magnum/internal/jira"
+	"github.com/zhuravel/magnum/internal/linear"
 	"github.com/zhuravel/magnum/internal/mysqlx"
 	"github.com/zhuravel/magnum/internal/notify"
 	"github.com/zhuravel/magnum/internal/paths"
@@ -367,17 +368,21 @@ func (a *App) wire() {
 		HookSocket:   a.HookSocket, // the panes' MAGNUM_HOOK_SOCKET while the daemon listens
 		HookFailure:  a.hookFailure(),
 	})
-	// One Jira client for every identity's rounds: a token file problem
-	// warns once per daemon start (jira.Client.WarnTokenFile).
-	var tickets pipeline.Tickets
+	// One Jira client and one Linear client for every identity's rounds,
+	// each made when its table is on (either without the other): a token
+	// file problem warns once per daemon start (WarnTokenFile).
+	var tickets, linearTickets pipeline.Tickets
 	if cfg.Jira.On() {
 		tickets = &jira.Client{Runner: a.Runner, URL: cfg.Jira.URL, User: cfg.Jira.User, TokenFile: cfg.Jira.TokenFile}
+	}
+	if cfg.Linear.On() {
+		linearTickets = &linear.Client{Runner: a.Runner, TokenFile: cfg.Linear.TokenFile}
 	}
 	a.Pipeline = map[string]*pipeline.Runner{}
 	for name, src := range a.Identities {
 		a.Pipeline[name] = &pipeline.Runner{
-			Tickets: tickets,
-			Agents:  a.Agents, GitHub: a.gh[name], Git: a.Git, Exec: a.Runner, Keys: a.Herdr,
+			Tickets: tickets, Linear: linearTickets,
+			Agents: a.Agents, GitHub: a.gh[name], Git: a.Git, Exec: a.Runner, Keys: a.Herdr,
 			Store: a.Store, Identity: src, SelfLogin: selfLogin(cfg, name),
 			Config: cfg, Layout: a.Layout, AgentTag: a.AgentTag, Mise: a.Mise,
 			Logger: Printf{Logger: a.Logger, Level: slog.LevelInfo, Src: "pipeline"},

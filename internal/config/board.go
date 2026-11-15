@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -83,6 +84,18 @@ func ParseTracker(tmpl string) (Tracker, error) {
 	}
 	// A whole key only: "XPS-1" and "PS-1a" are not PS-1.
 	return Tracker{Prefix: m[1], URL: u, key: regexp.MustCompile(`\b` + regexp.QuoteMeta(m[1]) + `([0-9]+)\b`)}, nil
+}
+
+// Linear reports whether the tracker's issues are Linear's: its template
+// is a link on linear.app (or one of its subdomains). Such a key is read from
+// Linear with [linear] on, never from Jira.
+func (t Tracker) Linear() bool {
+	u, err := url.Parse(t.URL)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "linear.app" || strings.HasSuffix(host, ".linear.app")
 }
 
 // parseTrackers are the templates that parse, in order (Validate reports
