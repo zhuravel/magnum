@@ -20,6 +20,7 @@ This is an audit pass: {{.AuditFile}} lists {{.AuditAreas}} {{if eq .AuditAreas 
 {{- if .DeltaCheck}}
 Only the commits since your last review (`{{.PreviousHeadShort}}`) changed ({{.DeltaLines}} {{if eq .DeltaLines 1}}line{{else}}lines{{end}}{{if .DeltaFile}}; files listed in {{.DeltaFile}}{{end}}){{if $merged}}, counted as the change between the PR's own diff before and after them{{end}}. Read your previous review and its threads for context, then review just those changes; the rest stands as reviewed. Post one short review.
 {{- end}}
+{{- template "local-round" .}}
 {{- if .SameHead}}
 The head is unchanged (`{{.PreviousHeadShort}}`): re-read the replies and the comments since your last review, re-decide each earlier finding under the reply contract, and run no check your last review already ran on this head.{{template "replies" .}}
 {{- template "ci-red" .}}

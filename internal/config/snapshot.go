@@ -319,6 +319,32 @@ func (c *Config) SkillFile(src string) string {
 	return src
 }
 
+// SkillSum is the SHA-256 (hex) of the skill at src (SkillPath,
+// RoleSkillPath) as a judge or fix role reads it: in the daemon the copy its
+// snapshot took at startup (SkillFile), whatever the file holds now;
+// without a snapshot, or for a skill it could not copy, the binary's own
+// copy for EmbeddedSkill and EmbeddedFixSkill, else the file as it is. It is
+// what the factory records of a local round's judge skill
+// (registry.Cycle.SkillHash, the SHA-256 of the skill file it wrote), so
+// the two compare (DECISIONS "Magnum's re-review of a factory fix builds on
+// its local round"). A file that cannot be read is an error.
+func (c *Config) SkillSum(src string) (string, error) {
+	if s := c.snapshot; s != nil {
+		if sk, ok := s.skills[src]; ok {
+			return hex.EncodeToString(sk.stamp.sum[:]), nil
+		}
+	}
+	b, ok := embeddedSkills[src]
+	if !ok {
+		var err error
+		if b, err = os.ReadFile(src); err != nil {
+			return "", fmt.Errorf("skill %s: %w", src, err)
+		}
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:]), nil
+}
+
 // prompt returns the snapshot's prompt name; ok is false on a nil snapshot
 // or a name it does not hold.
 func (s *PromptSnapshot) prompt(name string) (Prompt, bool) {

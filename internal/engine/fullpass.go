@@ -136,13 +136,15 @@ const fullReReviewLabel = "re-review (full pass)"
 type fullPassWhy struct{ rule, text string }
 
 // planFullPass decides whether job, a re-review the dispatcher plans, runs
-// as a full pass (fullPassDue). One that does is no delta check: the round
-// runs in full, however small the push.
+// as a full pass (fullPassDue). One that does is no delta check and no
+// local check: the round runs in full, however small the push, with the
+// factory's local round as its prior round (local_check.go).
 func (e *Engine) planFullPass(ctx context.Context, job *roundJob) {
 	why := e.fullPassDue(ctx, job)
 	job.fullPass, job.fullPassRule = why.text, why.rule
 	if why.text != "" {
 		job.deltaCheck = false
+		job.factoryRound.runInFull(job, "a full pass of the whole PR is due ("+why.text+")")
 	}
 }
 

@@ -157,20 +157,25 @@ func (e *Engine) hasOwnReview(ctx context.Context, pr store.PR, login string) bo
 	return e.previousReview(ctx, pr, login, e.formerLogins(ctx, pr)).ID != 0
 }
 
-// checkFresh settles a delta check, or a re-review of the same head
-// (same_head.go), whose judge started without its conversation (the round's
-// kind became a recovery; why says what made the session fresh): with a
-// review of the PR's identities on record to build on (effort is
-// effortCheck, hasOwnReview) the judge runs alone with the fresh session,
-// which reads that review and its threads first (the recovery prompt with
-// delta_check: round.delta_check_fresh; round.same_head_fresh). Without one
-// it reports false, with round.delta_check_dropped (round.same_head_dropped):
-// the round runs in full.
+// checkFresh settles a delta check, a local check (local_check.go) or a
+// re-review of the same head (same_head.go) whose judge started without its
+// conversation (the round's kind became a recovery; why says what made the
+// session fresh): with a review of the PR's identities on record to build
+// on (effort is effortCheck, hasOwnReview) the judge runs alone with the
+// fresh session, which reads that review and its threads first (the
+// recovery prompt with delta_check: round.delta_check_fresh;
+// round.local_check_fresh; round.same_head_fresh). Without one it reports
+// false, with round.delta_check_dropped (round.local_check_dropped,
+// round.same_head_dropped): the round runs in full.
 func (e *Engine) checkFresh(ctx context.Context, job *roundJob, rs *roundSetup, effort startEffort, why string) bool {
 	subject := prSubject(job.repo, job.pr.Number)
 	data := map[string]any{"kind": rs.kind, "reason": why}
 	fresh, dropped, what, alone := "round.delta_check_fresh", "round.delta_check_dropped", "delta check", "the delta check"
-	if rs.delta == nil {
+	switch {
+	case rs.delta != nil:
+	case rs.localCheck:
+		fresh, dropped, what, alone = "round.local_check_fresh", "round.local_check_dropped", "local check", "the local check"
+	default:
 		fresh, dropped, what, alone = "round.same_head_fresh", "round.same_head_dropped", "same head", "the judge alone"
 	}
 	if effort == effortCheck && rs.kind == pipeline.KindRecovery {

@@ -4269,6 +4269,22 @@ or whether `--handover all` stands, `d` asks you to try again shortly.
   names the fix when it does, a post-merge round's too, and one on a PR GitHub could not find for a while
   once it lists the PR open again; on a PR that closed or merged meanwhile no continue comes, so that pause
   ends it, closed.
+- The re-review of a factory fix builds on the factory's local round. When the factory's request names the
+  local review round it ran on the pushed head (its cycle in the factory's registry and the head), Magnum
+  reads that round, read only, on your own PRs. A round that ended clean at exactly that head (the head the
+  factory pushed and the one Magnum's checkout finds), with the same judge prompt (with the shared blocks) and
+  judge skill as the ones Magnum's daemon loaded at its start, gets a local check, with no key to set: the
+  judge alone, as in a delta check (its own session at its rereview effort, no triage, no rerun, no restart on
+  a push), reading the local round's verdict and its reviewers' reports, the commits since its last review
+  and the threads. The delta check's approval rules hold it, `approve_after_full_pass` included, and quiet
+  hours do not, as they hold no forced round. Every other round, one that was not clean, reviewed another head,
+  ran with another judge prompt or skill (an edit of `prompts/` or the skill after the build counts) or that
+  the registry no longer holds, gets a full re-review whose judge reads it as the prior round. Either way the
+  round's report folder holds `local-round.json` with a copy of each report in `local-round/`: the factory's
+  files, which the judge reads as data. A factory registry or a round that cannot be read gets a plain
+  re-review, with one log line, and an older factory that names no round gets one too. The round's start event
+  says which it ran (`local check (the judge alone on the factory's local round)`, else `local_full` with
+  why), and its `fix.factory_round` ends the factory's re-review as any round's does, marked `local_check`.
 - While the factory's fixer works on a PR it fixes, the PR's next round waits for it, as for Magnum's own
   fixer ("re-review waits for the factory's fixer (fix cycle 1 of 3)"), `magnum review` is refused, and the
   status comment says the fixes are being applied. The factory's own re-review of its push goes on, and

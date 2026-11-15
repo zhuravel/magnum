@@ -83,7 +83,8 @@ func (rd *round) runJudge(ctx context.Context, run store.Run) (RoundResult, erro
 	rd.mu.Unlock()
 	rd.addThreads(ctx, &jd)
 	rd.addDeltaCheck(ctx, &jd)
-	rd.addAudit(ctx, &jd) // audit.go
+	rd.addFactoryRound(ctx, &jd) // factory_round.go
+	rd.addAudit(ctx, &jd)        // audit.go
 	rd.addRelated(ctx, &jd)
 	rd.addRepeatPaths(ctx, &jd) // repeat_paths.go
 	cur := rd.registryPR(ctx)   // one read of its checks: the failing checks' and the CI gate's
@@ -952,7 +953,7 @@ func (rd *round) judgeData(run store.Run, marker string) agents.JudgeData {
 	// reviews cover the PR up to the previous head. A lost session's
 	// recovery keeps the full effort.
 	cold := in.ColdJudge && in.Kind == KindRecovery
-	rereview := in.Kind == KindRereview || rd.deltaCheck() != nil || rd.sameHead() || cold
+	rereview := in.Kind == KindRereview || rd.deltaCheck() != nil || rd.localCheck() || rd.sameHead() || cold
 	jd := agents.JudgeData{
 		RunID: marker, Owner: rd.owner, Repo: rd.name, Number: in.PR.Number, URL: in.PR.URL,
 		HeadSHA: in.TargetSHA, BaseRef: base, BaseSHA: in.BaseSHA, Checkout: in.SlotPath,

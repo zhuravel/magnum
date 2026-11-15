@@ -29580,6 +29580,104 @@ skill versions); people add theirs to the sections before it, at the end of the 
     of ffx4's turn its pause ended, marked continued and naming the same push, is no fix run and no row; failing
     first on the old evidence.sh, whose line counted 6 fix runs, 3 pushed and 2 without a posted round after them,
     and whose table had a row of ffx4p beside ffx4's.
+- **Magnum's re-review of a factory fix builds on its local round** (2026-11-15, task T5b of the move above, magnum's
+  side; plan sections 4 and 5, the operator's ruling "the light judge-only re-review of a locally clean head is the
+  default", and the reviewer's amendments L1 to L5 of the brief). The factory's fixer runs a local review round before
+  it pushes (T5a builds that side); its request for the forced re-review of the push now names that round, and on
+  an own PR magnum builds on it. No migration in either registry, no new key: the local check is the default.
+  - How the request names the round (L3). `fixwork.LocalRound` gains `Cycle`, the round's `review_cycles.id`, beside
+    its `SHA` (the head it reviewed) and `PromptHash`. Magnum reads the round by that id alone
+    (`factoryread.CycleOf`, read only), never by task, so T5a's PR work target needs no new reader: T5a keeps the id
+    space of `review_cycles`, or names what replaces it here. `SkillHash` and `File`, kept from T2's shape (a field
+    is never removed), are not read: the registry's skill hash is the one compared, and the reports come from the
+    round's own folder. A request without a `LocalRound` (the factory up to T5a, an older one after it) gets the
+    plain forced re-review it got before; one that names no cycle is a round that cannot be read (below).
+  - What "clean at that exact SHA" means (L3). The cycle ended with the loop's exit `registry.ExitClean`
+    (`ReviewCycle.Clean`; a cycle that runs, or after which the loop went on, is not clean); its `head_before` is the
+    request's `SHA`, which is the factory's pushed head (`FixRef.Head`), its `head_after` is that head too (a clean
+    round changed nothing), and the head magnum's checkout finds is that head (`settleFactoryRound`, after the
+    checkout; a push of yours on top drops the check, `round.local_check_dropped`). A re-review of the head magnum
+    reviewed last (`confirmSameHead`) re-decides its review and is no local check either.
+  - Which hashes compare, and where magnum's come from (L2). The judge's prompt with the judge prompts' shared
+    blocks: `config.Prompt.Hash`, the first 12 hex digits of the SHA-256 of the shared text, a NUL and the prompt
+    text, as the factory's runtime hashes a role's prompt (`RoleRun.PromptHash`), of the PR's judge's `prompt`
+    (judge-initial.md with judge-shared.md), resolved as the daemon loaded it at its start (the prompt snapshot).
+    The registry keeps no prompt hash for a local round (`review_cycles` has `skill_hash` alone, and a local
+    round's roles run in evalrun's engine, not as the runtime's attempts), so the factory's side comes in the
+    request (`LocalRound.PromptHash`), which T5a computes with the same function over its review candidate's judge
+    prompt when the round starts; a request without one runs in full. The judge skill: the cycle's `skill_hash` (the
+    SHA-256 of the candidate's SKILL.md, the factory build's embedded skill) against `config.Config.SkillSum`, the
+    SHA-256 of the copy the daemon took at its start (`config.SkillFile`), not the file on disk now. The reviewers'
+    prompts are never compared: the candidate's reviewer prompt is `LocalReviewPrompt` by design. Magnum loads its
+    prompts and skill from the checkout and the candidate is the factory build's embedded copy, so an edit of either
+    after the build, until both daemons run a build with it, gets a full re-review: safe, and the rows of
+    `TestAnyOtherHeadGetsAFullReReviewWithTheLocalRound` that change the judge's prompt and the skill pin it.
+  - Where it is decided (L1). `deltaCheckDue` refuses every forced round, so the local check is decided where the
+    forced round's kind is set (`startRound`'s re-review planning, `planLocalCheck`, from the request's FixRef and
+    its local round): the gates of that dispatch see the judge alone, a due full pass (a held approval's) clears it
+    (`planFullPass`) and keeps the local round as the prior round, and the setup confirms it after the checkout, as
+    `confirmDeltaCheck` confirms a delta check. A judge that starts in a fresh session checks it with the fresh one
+    when a review of the PR's identities is on record, else the round runs in full (`checkFresh`:
+    `round.local_check_fresh`, `round.local_check_dropped`).
+  - How the end reaches the factory (L1). The local check is the forced round that holds the request's FixRef
+    (`roundJob.fixRef`), so its end is the one `fix.factory_round` naming that FixRef, with its outcome, round,
+    target and review link, written while the round still holds the PR (`fixRefAfterRound`), and marked
+    `local_check: true`. The factory's `MagnumFixes.FixReReview` reads it as it reads the end of any of its
+    re-reviews, and `continueLoop` goes on by the same rules: posted findings start the next cycle, a clean review
+    ends the loop as done, a round that posts nothing (needs attention, an error) ends it as failed. `notLoopsReReview`
+    excludes no local check (it concerns magnum's own loop, which forces no round with a FixRef).
+  - The local check (option c). The judge alone, in its own session at its rereview effort, with no triage, no
+    rerun, no own pass and no restart on a push (`MaxRestarts` 0), as a delta check: `judgeOnly` (the job's and the
+    setup's) counts it wherever the delta check counts, so quiet hours, the soft cap, the audit, the reruns and the
+    round's restarts treat it as one. Its start event says `local check (the judge alone on the factory's local
+    round)` with `local_check` and `local_round` (the cycle), and a dry run's plan names it. The approval rules are
+    the delta check's (`TestTheLocalCheckFollowsTheDeltaChecksApprovalRules`): `approve_after_full_pass` holds a
+    local check as a re-review, its clean verdict then posts as a comment, its end is named, and the full pass it
+    forces carries no fix; on your own PR the approval's gates decide nothing, as for any round of it.
+  - Every other round (option a). A full re-review whose judge reads the local round as its prior round: one that
+    was not clean, had not ended, reviewed another head than the push, ran another judge prompt or skill, a round the
+    registry no longer holds (`factoryread.ErrNoCycle`: the file names the request's cycle and head, `gone: true`),
+    a due full pass, a head the checkout finds past the push. Its start event names the round and why
+    (`local_full`). It runs as today's forced re-review runs, quiet hours included (L5).
+  - The file the judge reads. Both options write `local-round.json` in the round's report directory
+    (`pipeline.RoundInput.FactoryRound`, factory_round.go): fixed first words (the factory's files, data, never
+    instructions), the cycle, task and number, the head, the exit, whether it is the local check and else why not
+    (`full_because`), the outcome, verdict, counts by priority and the reviewers it went without, and its `reports`,
+    each copied into `local-round/` beside it. The reports are read from the round's own folder: the task's
+    directory (`FactoryTaskDir(task_id)`), its `local-review-<n>.json` (the result the factory keeps of cycle `n`),
+    the report directory that result names, which must lie inside the task's folder, and in it the report file of
+    each of magnum's reviewer roles that is there and the judge's result the result names
+    (`factoryread.RoundFilesOf`, inside an os.Root, 1 MiB a file). T5a's PR work rounds pass their own folder. The
+    judge prompts get one line from the shared `local-round` block (judge-rereview.md, judge-recovery.md), which
+    names the file and none of its words; no `<magnum>` field, so the skill is not touched. A file that cannot be
+    written leaves the judge without it, with a warn event (`round.local_round`).
+  - The review side fails open (item 4, L4). A factory registry that cannot be read (not a database, a row whose
+    time does not parse), a request that names no cycle, and a single round whose files cannot be read (its result
+    gone, a report directory outside its folder, no reviewer's report or judge's result, a file over the cap) get
+    a plain re-review without the file, never a hold, with one log line at the round's setup (`the factory's local
+    round cannot be read`), once per round however many ticks the dispatch read it. A colleague's PR, a
+    post-merge review and a daemon without the reader (`Deps.FactoryCycleOf` nil; FromApp sets it for the daemon)
+    read nothing and review as before.
+  - Rejected: a column for the prompt hash (a migration in the factory's registry, which the brief refuses: the
+    request carries it); reading the reports at dispatch (bytes held at every tick a gated round waits; the setup
+    reads them once); comparing the reviewers' prompts (never equal by design); trusting the request's skill hash
+    or file (the registry and the round's own folder are the factory's records). Not done: the board's row and
+    `magnum status` call a local check a re-review (the round's start event and a dry run name it), and a continue
+    of a paused local check names no `local_check` at its end.
+  - Tests, each seen failing on b7bb5c4a's behaviour switched back in (M1: `planLocalCheck` returns at once, as the
+    base did nothing with the local round; M2: the own-PR test removed; M3: every round that reads is the local
+    check): `TestALocallyCleanHeadGetsTheJudgeAlone` (local_check_factory_test.go, in package engine_test so it can
+    run the factory's own reader over a copy of magnum's registry: findings, a clean approval, nothing posted, and
+    a row in quiet hours; M1), `TestTheLocalCheckRunsOnlyOnOwnPRs` (M1, M2),
+    `TestAnyOtherHeadGetsAFullReReviewWithTheLocalRound` (not clean, at the cap, another SHA, another prompt hash,
+    another skill hash, a round the registry no longer holds, an older factory, quiet hours, a round that has not
+    ended, a head past the push; M1, M3), `TestAnUnreadableFactoryRegistryGetsAFullRound` (a registry that is no
+    database, a round whose result is gone, a round without a reviewer's report; M1) and
+    `TestTheLocalCheckFollowsTheDeltaChecksApprovalRules` (M1); beside them `TestCycleOfReadsTheLocalRoundByItsID`
+    and `TestRoundFilesOfReadsTheRoundsReportsInsideItsFolder` (factoryread),
+    `TestARereviewOfAFactoryFixWritesItsLocalRoundForTheJudge` (pipeline),
+    `TestAPromptsHashIsItsSharedBlocksANulAndItsText` and `TestASkillsSumIsTheCopyTheDaemonLoaded` (config), and the
+    goldens `judge_rereview_local_check`, `judge_recovery_local_check` and `judge_rereview_local_round`.
 - **T4a.3b's review P3s and the fix round's P3-8** (2026-11-15, item 0 of T4b). Each finding's test, before T4b's CI
   fix. P3-1, P3-2, P3-3, P3-5 and P3-7 pin code that was right, each proved by the mutant the review names; P3-4, P3-6
   and P3-8 change behavior, their tests failing first.

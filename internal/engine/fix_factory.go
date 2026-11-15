@@ -4,7 +4,8 @@ package engine
 // loop moves into the factory"), through magnum's requests table and the
 // payloads both share (internal/fixwork/requests.go): the forced re-review
 // of its fixer's push, a review request with FixRef (and LocalRound when a
-// local round ran at that head), and the PR's attention (fixwork.
+// local round ran at that head, which the re-review builds on:
+// local_check.go), and the PR's attention (fixwork.
 // ReqFixAttention). The abort of its forced round is magnum's abort
 // request with that FixRef (TargetPayload.FixRef, requestFactoryAbort),
 // which stops only a round of that fix, or takes back its re-review in
@@ -160,6 +161,9 @@ func (e *Engine) fixRefAfterRound(ctx context.Context, job *roundJob, res pipeli
 	data := map[string]any{"fix_ref": r.FixRef, "round": res.Round, "outcome": outcome, "target_sha": res.TargetSHA}
 	if r.LocalRound != nil {
 		data["local_round"] = r.LocalRound
+	}
+	if job.localChecked {
+		data["local_check"] = true // the judge alone built on the local round (local_check.go)
 	}
 	if res.ReviewURL != "" {
 		data["review_url"] = res.ReviewURL

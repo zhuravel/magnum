@@ -126,8 +126,11 @@ type ReviewPayload struct {
 	// it until the round that takes it ends, and that round's end names it
 	// (fix.factory_round, fix_factory.go), as ForcedAt names magnum's own
 	// loop's re-review. LocalRound is the factory's local round at that
-	// head (fixwork.LocalRound), kept and passed on with it; magnum does
-	// nothing with it yet.
+	// head (fixwork.LocalRound: its cycle's id and SHA), kept and passed on
+	// with it, on which the re-review of an own PR builds
+	// (local_check.go): the judge alone when that round found the head
+	// clean with this daemon's judge prompt and skill, else a full
+	// re-review with the round as its prior round.
 	FixRef     *fixwork.FixRef     `json:"fix_ref,omitempty"`
 	LocalRound *fixwork.LocalRound `json:"local_round,omitempty"`
 }

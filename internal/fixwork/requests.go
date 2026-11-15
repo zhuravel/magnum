@@ -45,12 +45,22 @@ type FixRef struct {
 	Head  string `json:"head"`
 }
 
-// LocalRound is the factory's local review round of a fix at SHA, the
-// prompt and skill hashes it ran with and the file that holds its reports
-// (File, a path in the factory's task or PR work directory). A re-review
-// whose request carries it may build on it (T5b); magnum keeps it with the
-// round's request until then and does nothing with it.
+// LocalRound is the factory's local review round of a fix that the forced
+// re-review of its push builds on (DECISIONS "Magnum's re-review of a
+// factory fix builds on its local round"): Cycle, the round's id in the
+// factory's registry (review_cycles.id), by which magnum reads it, never by
+// task; SHA, the head it reviewed; and PromptHash, the hash of its judge's
+// prompt and the judge prompts' shared blocks as it ran
+// (config.Prompt.Hash), which the registry keeps nowhere. Magnum's daemon
+// runs the judge alone on that round (the local check) only when the
+// registry says it ended clean at SHA, SHA is the pushed head and the head
+// magnum checks out, and the prompt hash and the registry's skill hash are
+// its own; any other round is the prior round of a full re-review. SkillHash
+// and File are kept from the first shape and not read: the registry's
+// skill hash is the one compared, and the round's reports are read from
+// the round's own folder.
 type LocalRound struct {
+	Cycle      int64  `json:"cycle,omitempty"`
 	SHA        string `json:"sha"`
 	PromptHash string `json:"prompt_hash,omitempty"`
 	SkillHash  string `json:"skill_hash,omitempty"`

@@ -223,6 +223,9 @@ func (e *Engine) prepare(ctx context.Context, job *roundJob) (pipeline.RoundInpu
 	if job.sameHead && job.kind == pipeline.KindRereview {
 		rs.sameHead = e.confirmSameHead(ctx, job, rs.target) // false: the round runs in full
 	}
+	if job.factoryRound != nil && job.kind == pipeline.KindRereview {
+		e.settleFactoryRound(ctx, job, &rs) // local_check.go: the local check, or the prior round of a full re-review
+	}
 	job.ciRed = job.ciRed && rs.sameHead // a newer head: its round reads its CI, and counts
 	switch job.kind {
 	case pipeline.KindRereview:
@@ -248,8 +251,8 @@ func (e *Engine) prepare(ctx context.Context, job *roundJob) (pipeline.RoundInpu
 		// candidates, whose reports of that review stand.
 		rs.toRun = pipeline.CompletionRoles(rs.roles, rs.toRun, rs.complete.rerun())
 	case rs.judgeOnly():
-		// A delta check, or a re-review of the same head: the judge alone,
-		// no triage.
+		// A delta check, a local check, or a re-review of the same head: the
+		// judge alone, no triage.
 		rs.roles, rs.toRun = judgeAlone(rs.roles), judgeAlone(rs.toRun)
 	case job.evalStored:
 		// A judge-only replay: the judge alone as in a same-head round, no
@@ -270,6 +273,7 @@ func (e *Engine) prepare(ctx context.Context, job *roundJob) (pipeline.RoundInpu
 	if ws, serr = e.startSessions(ctx, job, &rs); serr != nil {
 		return pipeline.RoundInput{}, ws, serr
 	}
+	job.localChecked = rs.localCheck // the round's end names it (fixRefAfterRound)
 
 	// 4. State: slot busy, PR reviewing (a new round counts for the throttle).
 	if serr := e.enterReviewing(ctx, job, rs.kind); serr != nil {
@@ -314,6 +318,7 @@ func (e *Engine) prepare(ctx context.Context, job *roundJob) (pipeline.RoundInpu
 			data["delta_partial"] = true
 		}
 	}
+	what = noteFactoryRound(rs, what, data) // local_check.go
 	what = e.noteSameHead(ctx, job, rs, what, data)
 	if rs.replies > 0 && rs.kind != kindContinue {
 		what, data["replies"] = replyLabel(rs.replies), rs.replies
@@ -363,6 +368,12 @@ type roundSetup struct {
 	// sameHead: the round re-reviews the reviewed head, the judge alone
 	// (confirmSameHead), or with the roles a completion runs.
 	sameHead bool
+	// factory is the factory's local round the round writes for its judge
+	// (settleFactoryRound, pipeline.RoundInput.FactoryRound; nil = none),
+	// and localCheck says whether the round is the local check: the judge
+	// alone builds on it (local_check.go).
+	factory    *pipeline.FactoryRound
+	localCheck bool
 	// complete: the round completes a clean review that went without some
 	// reviewers' reports (roundJob.complete; pipeline.RoundInput.Complete),
 	// or continues such a round.
@@ -395,9 +406,9 @@ type roundSetup struct {
 	audit     []pipeline.AuditArea
 }
 
-// judgeOnly reports whether the round runs its judge alone: a delta check
-// or a re-review of the same head.
-func (rs *roundSetup) judgeOnly() bool { return rs.delta != nil || rs.sameHead }
+// judgeOnly reports whether the round runs its judge alone: a delta check,
+// a local check or a re-review of the same head.
+func (rs *roundSetup) judgeOnly() bool { return rs.delta != nil || rs.localCheck || rs.sameHead }
 
 // checksOutInPlace reports whether the round's checkout happens in the slot
 // it already has (Slots.Checkout), rather than in a per-PR worktree created
@@ -553,6 +564,7 @@ func (e *Engine) startSessions(ctx context.Context, job *roundJob, rs *roundSetu
 	full := job.kind == kindContinue && rs.kind != kindContinue
 	if rs.judgeOnly() && rs.kind != pipeline.KindRereview && !e.checkFresh(ctx, job, rs, effort, cmp.Or(why, "the judge's session is gone")) {
 		rs.delta, rs.sameHead, rs.roles, full = nil, false, e.rolesForPR(ctx, &job.watch, pr.ID), true
+		rs.dropLocalCheck("its judge starts in a fresh session, with no review of this PR's identities on record to build on")
 	}
 	if full {
 		// The continued round (or the judge alone, or a completion) became a
@@ -636,7 +648,8 @@ func (e *Engine) roundInput(ctx context.Context, job *roundJob, rs roundSetup, w
 		PR: cur, Repo: job.repo, SlotPath: job.slot.Path, Round: rs.round, Kind: rs.kind,
 		TargetSHA: rs.target, BaseRef: base, Roles: rs.roles, Requested: rs.requested, MovedFrom: ws.MovedFrom,
 		ContinueRunID: job.continueRunID, DryRun: dryRun, PostMerge: job.postMerge,
-		NotesPath: e.roundNotes(job.repo), Readiness: e.readinessPlan(ctx, job, rs.kind), DeltaCheck: rs.delta, SameHead: rs.sameHead, Replies: rs.replies,
+		NotesPath: e.roundNotes(job.repo), Readiness: e.readinessPlan(ctx, job, rs.kind), DeltaCheck: rs.delta, FactoryRound: rs.factory,
+		SameHead: rs.sameHead, Replies: rs.replies,
 		CIRed:   rs.ciRed,
 		OwnPass: e.cfg.JudgeOwnPassFor(&job.watch) == config.OwnPassParallel, Related: e.cfg.RelatedFor(&job.watch),
 		ColdJudge:    rs.freshJudge && rs.kind == pipeline.KindRecovery,

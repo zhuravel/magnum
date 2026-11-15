@@ -34,6 +34,7 @@ import (
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/eval"
 	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/factoryread"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/gitx"
 	"github.com/zhuravel/magnum/internal/herdr"
@@ -468,6 +469,13 @@ type Deps struct {
 	// --handover back` refuses, since magnum cannot tell whether the
 	// factory worked the PR.
 	FixLeaseOf func(ctx context.Context, repo string, number int) (FixLease, error)
+	// FactoryCycleOf reads a round of the factory's local review by its
+	// cycle's id (review_cycles.id) from the factory's registry, read only
+	// (factoryread.CycleOf, which FromApp sets for the daemon;
+	// local_check.go): the round a forced re-review of the factory's push
+	// builds on, which its request names. nil = no reader: such a
+	// re-review runs as a plain forced one, as before it was read.
+	FactoryCycleOf func(ctx context.Context, id int64) (factoryread.ReviewCycle, error)
 
 	// Staging reads where each open PR of a repository with staging envs
 	// stands on them (internal/staging's read side, staging_status.go);
@@ -1032,6 +1040,9 @@ func FromApp(a *app.App, mods ...func(*Deps)) *Engine {
 		// registry, read only; a replay or a local review reviews no PR the
 		// factory fixes.
 		d.FixLeaseOf = factoryLeaseReader(a.Layout.FactoryDB(), time.Now)
+		// local_check.go: the local round a re-review of the factory's
+		// push builds on, by its cycle's id, read only.
+		d.FactoryCycleOf = factoryCycleReader(a.Layout.FactoryDB())
 	}
 	if a.HookFailures != nil {
 		d.HookFailures = a.HookFailures // hooks.go

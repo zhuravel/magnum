@@ -27,6 +27,7 @@ The head is unchanged: re-read the replies and the comments since your last revi
 {{- if .DeltaCheck}}
 Only the commits since your last review changed ({{.DeltaLines}} {{if eq .DeltaLines 1}}line{{else}}lines{{end}}{{if .DeltaFile}}; files listed in {{.DeltaFile}}{{end}}). Review just those changes against the PR's purpose and your earlier findings; the rest stands as reviewed. Post one short review.
 {{- end}}
+{{- template "local-round" .}}
 {{- template "moved-from" .}}
 {{- template "threads-and-stops" .}}
 {{template "rebuttals" .}}

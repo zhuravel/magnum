@@ -2,6 +2,8 @@ package config
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -74,6 +76,17 @@ type Prompt struct {
 	// {{template}} calls include; "" for a prompt that takes none.
 	// ParseTemplate parses it first.
 	Shared string
+}
+
+// Hash is p's hash as the factory's runtime records a role's prompt
+// (registry.RoleRun.PromptHash): the first 12 hex digits of the SHA-256 of
+// its shared blocks (Shared), a NUL and its text. Magnum's re-review of a
+// factory fix compares its judge's with the one the factory's local round
+// ran with (DECISIONS "Magnum's re-review of a factory fix builds on its
+// local round").
+func (p Prompt) Hash() string {
+	sum := sha256.Sum256([]byte(p.Shared + "\x00" + p.Text))
+	return hex.EncodeToString(sum[:])[:12]
 }
 
 // ResolvePrompt reads a prompt by name: <pipeline.prompts_dir>/<name> when
