@@ -29911,6 +29911,16 @@ skill versions); people add theirs to the sections before it, at the end of the 
       as the poll identity: ci-read-as-poll); `TestTheActionsBatchOfAMintingAppRunsOverATokenItsReleaseRevokes`
       (`CIClients` over a fake minter: the batch over the minted token, the release revoking it, another identity's
       own client, a minting App with no minter refused: ci-mints-ignored).
+  - P3-4, item 2's guards, each row pinning code that was right and proved by the mutant the review names:
+    `TestAPushTheLateSettleConfirmsStartsTheCIWorkflow` (a push the late settle confirms starts the workflow after
+    the grace: push-late-hook-dropped); `TestThePushsCIStartKeepsItsGuards`, whose rows are a PR closed since the
+    push (no start, pushed.json dropped: push-closed-kept), a budget below the floor (no read of the runs, no start,
+    then a start once it recovers: push-low-dropped), a start's record that cannot be written (a registry trigger:
+    no dispatch until it can, push-record-before-dropped) and a newer push noted during the decision (its record
+    kept, its head started on its own: push-done-unchecked2); `TestTheReadOfTheFactorysStartedRunWaitsOnWhatItNeeds`,
+    whose rows read no run of the start while every required check ran at the head (await-missing-dropped), below
+    the floor (await-low-dropped, one read once it recovers) and once the PR moved off the started head
+    (await-headmoved-dropped).
 
 ## Learned rules
 

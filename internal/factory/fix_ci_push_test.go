@@ -1,13 +1,20 @@
 package factory
 
 import (
+	"database/sql"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/factory/registry/registrytest"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/store"
@@ -23,7 +30,17 @@ import (
 // registry has the PR at headB.
 func pushedCIRig(t *testing.T, files ...string) *ciRig {
 	t.Helper()
-	r := newCIRig(t)
+	return pushedCIRigOn(t, nil, files...)
+}
+
+// pushedCIRigOn is pushedCIRig with edit, when set, run on its Deps.
+func pushedCIRigOn(t *testing.T, edit func(d *Deps), files ...string) *ciRig {
+	t.Helper()
+	var edits []func(d *Deps)
+	if edit != nil {
+		edits = append(edits, edit)
+	}
+	r := newCIRig(t, edits...)
 	r.cfg.Repos = append(r.cfg.Repos, config.Repo{Repo: "example/shop", CIDispatch: "ci.yml"})
 	r.fixes.setFixPR(shopPR, func(pr *FixPR) { pr.Review.Counts, pr.Review.Event = [4]int{0, 1, 1, 0}, "REQUEST_CHANGES" }) // a fix of findings
 	r.fixes.setCI(func(c *FixCIPR) {
@@ -233,4 +250,194 @@ func TestTheRunOfTheFactorysCIStartIsReadIntoItsRecord(t *testing.T) {
 	if got := r.shopWork().Phase; got == registry.PRWorkFixing {
 		t.Errorf("the loop is %s", got)
 	}
+}
+
+// pushedFile is the path of the shop PR's record of the factory's push.
+func (r *ciRig) pushedFile() string {
+	return filepath.Join(r.layout.FactoryPRWork(shopPR.Repo, shopPR.Number), ciPushedFile)
+}
+
+// A push the late settle confirms (GitHub showed the fixer's push only after
+// the fix failed for want of it) is the factory's as any confirmed push is:
+// the late settle notes it, and its CI workflow starts after the grace
+// (P3-4 of T4b's review).
+func TestAPushTheLateSettleConfirmsStartsTheCIWorkflow(t *testing.T) {
+	r := newCIRig(t)
+	r.cfg.Repos = append(r.cfg.Repos, config.Repo{Repo: "example/shop", CIDispatch: "ci.yml"})
+	r.fixes.setFixPR(shopPR, func(pr *FixPR) { pr.Review.Counts, pr.Review.Event = [4]int{0, 1, 1, 0}, "REQUEST_CHANGES" }) // a fix of findings
+	r.fixes.setCI(func(c *FixCIPR) {
+		c.PR.HeadSHA, c.PR.HeadRef = headB, new("fix-totals")
+		c.Files = store.PRFiles{HeadSHA: headB, Paths: []string{"app/models/offer.rb"}}
+	})
+	w, _ := r.pushedTurn()
+	r.setPRHead("", &github.APIError{Status: 502, Message: "Bad Gateway"})
+	r.fixTick()
+	for range 4 {
+		r.clock.Add(8 * time.Minute)
+		r.fixTick()
+	}
+	if got := r.work(w.ID).Phase; got != registry.PRWorkHeld {
+		t.Fatalf("past the confirmation's cap the loop is %s, want held for you", got)
+	}
+	r.setPRHead(headB, nil) // GitHub shows the push at last
+	r.fixTick()
+	if evs := r.eventsWith("fix.push_confirmed_late", "after the fix failed for want of it"); len(evs) != 1 {
+		t.Fatalf("fix.push_confirmed_late %+v, want one", r.events(0, "fix.push_confirmed_late"))
+	}
+	if calls := r.ci.callsOf("dispatch:"); len(calls) != 0 {
+		t.Fatalf("dispatched %q within the grace", calls)
+	}
+	r.clock.Add(ciPushGrace)
+	r.fixTick()
+	if calls := r.ci.callsOf("dispatch:"); !slices.Equal(calls, []string{"dispatch:example/shop:ci.yml@fix-totals"}) {
+		t.Fatalf("dispatches = %q, want ci.yml on the PR's branch once after the late settle's push", calls)
+	}
+}
+
+// The start of the CI workflow after the factory's push keeps its guards
+// (P3-4 of T4b's review): a PR closed since the push drops the push's record
+// and starts nothing; the start waits while its identity's budget is below
+// the floor, reading no runs, and goes once it recovers; the start's record
+// goes before the call, so one that cannot be written starts nothing until
+// it can; and a newer push noted while a push's decision runs keeps its
+// record, whose head gets a start of its own.
+func TestThePushsCIStartKeepsItsGuards(t *testing.T) {
+	t.Run("the PR closed since the push", func(t *testing.T) {
+		r := pushedCIRig(t, "app/models/offer.rb")
+		r.fixes.setCI(func(c *FixCIPR) { c.PR.GHState = store.GHClosed })
+		r.clock.Add(ciPushGrace)
+		r.fixTick()
+		if calls := r.ci.callsOf("dispatch:"); len(calls) != 0 {
+			t.Fatalf("dispatched %q on a closed PR", calls)
+		}
+		if _, err := os.Stat(r.pushedFile()); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("the push's record after the PR closed: %v, want it dropped", err)
+		}
+	})
+	t.Run("the budget below the floor", func(t *testing.T) {
+		r := pushedCIRig(t, "app/models/offer.rb")
+		r.lowBudget(300, r.clock.Now().Add(ciPushGrace+2*time.Minute))
+		r.clock.Add(ciPushGrace)
+		r.fixTick()
+		r.clock.Add(time.Minute)
+		r.fixTick()
+		if calls := append(r.ci.callsOf("recent_runs:"), r.ci.callsOf("dispatch:")...); len(calls) != 0 {
+			t.Fatalf("below the floor: %q, want no read and no start", calls)
+		}
+		r.clock.Add(2 * time.Minute) // the budget recovers
+		r.fixTick()
+		if calls := r.ci.callsOf("dispatch:"); len(calls) != 1 {
+			t.Fatalf("dispatches = %q once the budget recovered, want one", calls)
+		}
+	})
+	t.Run("the start's record cannot be written", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "factory.db")
+		r := pushedCIRigOn(t, func(d *Deps) { d.Registry = registrytest.OpenFile(t, path, registry.Options{Clock: d.Clock}) }, "app/models/offer.rb")
+		db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.Close() })
+		if _, err := db.Exec(`CREATE TRIGGER lose_ci_starts BEFORE UPDATE ON pr_work WHEN NEW.ci_dispatch_json != OLD.ci_dispatch_json
+			BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END`); err != nil {
+			t.Fatal(err)
+		}
+		r.clock.Add(ciPushGrace)
+		r.fixTick()
+		if calls := r.ci.callsOf("dispatch:"); len(calls) != 0 {
+			t.Fatalf("dispatched %q with the start unrecorded", calls)
+		}
+		if _, err := db.Exec(`DROP TRIGGER lose_ci_starts`); err != nil {
+			t.Fatal(err)
+		}
+		r.fixTick()
+		if calls := r.ci.callsOf("dispatch:"); len(calls) != 1 || r.shopWork().CIDispatch.Head != headB {
+			t.Fatalf("dispatches = %q, record %+v once the record can be written; want one, recorded", calls, r.shopWork().CIDispatch)
+		}
+	})
+	t.Run("a newer push noted during the decision", func(t *testing.T) {
+		r := pushedCIRig(t, "app/models/offer.rb")
+		var once sync.Once
+		r.ci.mu.Lock()
+		r.ci.onRecent = func() { // the factory pushes headC while it decides on headB's CI
+			once.Do(func() {
+				r.fixes.setCI(func(c *FixCIPR) { c.PR.HeadSHA, c.Files.HeadSHA = headC, headC })
+				r.e.notePush(r.shopWork(), headC)
+			})
+		}
+		r.ci.mu.Unlock()
+		r.clock.Add(ciPushGrace)
+		r.fixTick()
+		if calls := r.ci.callsOf("dispatch:"); len(calls) != 1 || r.shopWork().CIDispatch.Head != headB {
+			t.Fatalf("dispatches = %q, record %+v; want headB's start", calls, r.shopWork().CIDispatch)
+		}
+		if b, err := os.ReadFile(r.pushedFile()); err != nil || !strings.Contains(string(b), headC) {
+			t.Fatalf("the push's record after headB's decision: %q, %v; want headC's kept", b, err)
+		}
+		r.clock.Add(ciPushGrace)
+		r.fixTick()
+		if calls := r.ci.callsOf("dispatch:"); len(calls) != 2 || r.shopWork().CIDispatch.Head != headC {
+			t.Fatalf("dispatches = %q, record %+v; want headC's own start too", calls, r.shopWork().CIDispatch)
+		}
+	})
+}
+
+// The read of the run the factory's start made waits on what it needs
+// (P3-4 of T4b's review): no read while every required check has a run at
+// the head (the rollup shows it), none below the identity's budget floor
+// (one once it recovers), and none once the PR moved off the head the
+// start was made at (that start was the old head's).
+func TestTheReadOfTheFactorysStartedRunWaitsOnWhatItNeeds(t *testing.T) {
+	checks := func(head string, names ...string) func(c *FixCIPR) {
+		return func(c *FixCIPR) {
+			c.PR.HeadSHA, c.Files.HeadSHA = head, head
+			c.PR.CI = &store.CIStatus{SHA: head, State: "SUCCESS", Complete: true, ByWorkflowFile: true}
+			for _, n := range names {
+				c.PR.CI.Checks = append(c.PR.CI.Checks, store.CheckResult{Name: n, State: store.CheckPassed, Workflow: "CI", WorkflowFile: "ci.yml", At: t0})
+			}
+		}
+	}
+	started := func(t *testing.T, ci func(c *FixCIPR)) *ciRig {
+		t.Helper()
+		r := pushedCIRig(t, "app/models/offer.rb")
+		r.cfg.Repos[len(r.cfg.Repos)-1].RequiredChecks = []string{"Completion"}
+		r.fixes.setCI(ci)
+		r.clock.Add(ciPushGrace)
+		r.tick() // the start
+		if s := r.shopWork().CIDispatch; s.At.IsZero() || s.Head != headB {
+			t.Fatalf("the start's record %+v, want headB started", s)
+		}
+		return r
+	}
+	reads := func(r *ciRig) []string { return r.ci.callsOf("dispatched_runs:") }
+	t.Run("every required check ran at the head", func(t *testing.T) {
+		r := started(t, checks(headB, "Pronto", "Completion"))
+		r.fixTick()
+		r.fixTick()
+		if n := reads(r); len(n) != 0 {
+			t.Fatalf("the runs read %q, want none: Completion ran at the head", n)
+		}
+	})
+	t.Run("the budget below the floor", func(t *testing.T) {
+		r := started(t, checks(headB, "Pronto"))
+		r.lowBudget(300, r.clock.Now().Add(time.Minute))
+		r.fixTick()
+		if n := reads(r); len(n) != 0 {
+			t.Fatalf("the runs read %q below the floor, want none", n)
+		}
+		r.clock.Add(time.Minute) // the budget recovers
+		r.fixTick()
+		if n := reads(r); len(n) == 0 {
+			t.Fatalf("no read of the runs once the budget recovered")
+		}
+	})
+	t.Run("the PR moved off the started head", func(t *testing.T) {
+		r := started(t, checks(headB, "Pronto"))
+		r.fixes.setCI(checks(headC, "Pronto")) // your push since the start
+		r.fixTick()
+		r.fixTick()
+		if n := reads(r); len(n) != 0 {
+			t.Fatalf("the runs read %q for a start of the head the PR moved off, want none", n)
+		}
+	})
 }

@@ -54,7 +54,9 @@ func (f *fakeMagnumFixes) setCI(edit func(ci *FixCIPR)) {
 // fakeCI is the CI the fix lane reads on GitHub (PRCI): the base's commits
 // with their checks, the head's runs, each run's jobs and each job's log,
 // every call in calls ("base:<sha>", "actions:<identity>", "head_runs",
-// "run_jobs:<run>", "job_log:<job>") and each batch's release counted.
+// "run_jobs:<run>", "job_log:<job>") and each batch's release counted;
+// onRecent, when set, runs at each read of a workflow's recent runs, before
+// it answers.
 type fakeCI struct {
 	mu          sync.Mutex
 	base        []github.CommitWithChecks
@@ -67,6 +69,7 @@ type fakeCI struct {
 	dispatchErr error
 	calls       []string
 	released    int
+	onRecent    func()
 }
 
 func (f *fakeCI) BaseChecks(_ context.Context, name, _, _, sha string) ([]github.CommitWithChecks, error) {
@@ -105,6 +108,12 @@ func (f *fakeCI) JobLogTail(_ context.Context, _, _ string, id int64, _ int) (st
 }
 
 func (f *fakeCI) RecentRuns(_ context.Context, _, _, workflow string) ([]github.WorkflowRun, error) {
+	f.mu.Lock()
+	on := f.onRecent
+	f.mu.Unlock()
+	if on != nil {
+		on()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, "recent_runs:"+workflow)
@@ -153,7 +162,7 @@ type ciRig struct {
 	ci *fakeCI
 }
 
-func newCIRig(t *testing.T) *ciRig {
+func newCIRig(t *testing.T, edit ...func(d *Deps)) *ciRig {
 	t.Helper()
 	ci := &fakeCI{base: []github.CommitWithChecks{{SHA: ciBaseTip, Checks: []github.Check{{Name: "Completion", State: github.CheckPassed,
 		Workflow: "CI", WorkflowFile: "ci.yml", At: t0.Add(-time.Hour)}}}},
@@ -162,7 +171,7 @@ func newCIRig(t *testing.T) *ciRig {
 			Steps: []github.JobStep{{Number: 4, Name: "Run tests", Status: "completed", Conclusion: "failure", StartedAt: t0.Add(-50 * time.Minute),
 				CompletedAt: t0.Add(-40 * time.Minute)}}}}},
 		logs: map[int64]string{101: t0.Add(-45*time.Minute).UTC().Format("2006-01-02T15:04:05.0000000Z") + " Failure: expected 1, got 2\n"}}
-	r := &ciRig{settleRig: newSettleRig(t, func(d *Deps) { d.CI = ci }), ci: ci}
+	r := &ciRig{settleRig: newSettleRig(t, append([]func(d *Deps){func(d *Deps) { d.CI = ci }}, edit...)...), ci: ci}
 	clean := store.ReviewSummary{RunID: "r-review", SHA: headA, URL: "https://github.com/example/shop/pull/7#pullrequestreview-1", Event: "APPROVE",
 		At: t0.Add(-2 * time.Hour)}
 	r.fixes.setFixPR(shopPR, func(pr *FixPR) { pr.Review = clean })
