@@ -230,6 +230,9 @@ func (e *Engine) tendReviewing(ctx context.Context, w registry.PRWork) {
 func (e *Engine) continueLoop(ctx context.Context, w registry.PRWork, l fixLoop, end FixRoundEnd) {
 	key, prURL := workKey(w), e.prURLOf(ctx, w)
 	head := cmp.Or(end.TargetSHA, l.ReReview.Ref.Head)
+	if l.calls() && e.threadsWait(ctx, w, "its loop's end") {
+		return // the next pass reads its re-review's end again
+	}
 	l = e.freshCalls(ctx, w, l, head)
 	callsText := func() string {
 		return fixwork.LoopNeedsText(l.Carried, l.NeedsYou, l.answeredSet(), l.Report, prURL, key, true)
@@ -299,21 +302,28 @@ func (e *Engine) continueLoop(ctx context.Context, w registry.PRWork, l fixLoop,
 }
 
 // freshCalls is loop l's calls (its last cycle's and the ones it carries)
-// as magnum's own threads show them in the threads file of the re-review
-// of head, when the round wrote it after each call's report (the engine's
-// freshNeedsYou and freshCarried on that file; this build reads no GitHub
-// thread): a thread resolved asks nothing, one with the answer its call
-// asks for asks only to resolve it. A group left with no entry goes, and a
-// fix.calls_settled event counts what changed.
+// as magnum's own threads show them now: in the threads file of the
+// re-review of head, when the round wrote it after each call's report,
+// else as GitHub lists them, one read of the PR's threads as its poll
+// identity for every call (the engine's freshNeedsYou and freshCarried;
+// threadsOnce): a thread resolved asks nothing, one with the answer its
+// call asks for asks only to resolve it. A read that fails keeps the calls
+// as they are. A group left with no entry goes, and a fix.calls_settled
+// event counts what changed.
 func (e *Engine) freshCalls(ctx context.Context, w registry.PRWork, l fixLoop, head string) fixLoop {
 	if !l.calls() {
 		return l
 	}
 	owner, name, _ := strings.Cut(w.Repo, "/")
 	dir := e.d.Layout.ReviewDir(owner, name, w.Number, head)
+	var pr FixPR
+	if fp, err := e.d.Fixes.FixPR(ctx, PRRef{Repo: w.Repo, Number: w.Number}); err == nil {
+		pr = fp
+	}
+	read := e.magnumThreadsNow(w, pr, e.threadsOnce(ctx, w))
 	resolved, answered := 0, 0
 	fresh := func(entries []string, known map[string]bool, report string) ([]string, []string) {
-		needs, ans, n := fixwork.FreshFromFile(entries, known, report, dir)
+		needs, ans, n, _ := fixwork.FreshNow(entries, known, report, dir, read)
 		if resolved += n; !maps.Equal(ans, known) {
 			answered += len(ans)
 		}

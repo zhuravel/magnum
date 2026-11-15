@@ -349,6 +349,12 @@ type Deps struct {
 	// out within 15 minutes); nil refreshes none.
 	Fixes           MagnumFixes
 	RefreshIdentity func(ctx context.Context, name string) error
+	// Threads reads a PR's threads, reviews and conversation on GitHub for
+	// the fix lane, as the PR's watch's poll identity (PRThreads: a
+	// *github.Client per identity, ThreadClients; fix_threads.go), never
+	// as your gh login; nil reads none, and what the fixer left you stays
+	// as its report says.
+	Threads PRThreads
 	// MagnumRequests writes the fix lane's requests to magnum's daemon
 	// (MagnumWriter: the re-review of a fixer's push, the abort of that
 	// re-review, the PR's attention), the factory's one write into
@@ -549,6 +555,9 @@ type Engine struct {
 	fixRuns   map[int64]*fixRun
 	fixNotes  map[int64]string
 	fixHolder string
+	// fixReadBound bounds one of the fix lane's reads of GitHub (0:
+	// fixThreadsReadFor; fix_threads.go), which a test shortens.
+	fixReadBound time.Duration
 
 	// talking are the tasks whose talk request runs off the loop
 	// (talkRequest); talkMu guards the set.

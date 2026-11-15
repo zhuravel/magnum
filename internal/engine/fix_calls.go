@@ -38,12 +38,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/github"
-	"github.com/zhuravel/magnum/internal/pipeline"
-	"github.com/zhuravel/magnum/internal/postreview"
 	"github.com/zhuravel/magnum/internal/textx"
 )
 
@@ -148,25 +145,7 @@ func (e *Engine) threadsNow(ctx context.Context, job *fixJob, dir string, read f
 	if id := e.cfg.IdentityByName(name); id != nil && id.Kind == "app" {
 		bot = true // as the round's expectBot
 	}
-	out := make(map[int64]threadNow, len(threads))
-	for _, t := range threads {
-		all := t.AllComments()
-		if len(all) == 0 {
-			continue
-		}
-		replies := make([]agents.ThreadReply, 0, len(all)-1)
-		for _, c := range all[1:] {
-			r := agents.ThreadReply{Own: pipeline.OwnHistory(c.AuthorLogin, c.AuthorType, reviewer, bot, former)}
-			if r.Own {
-				_, r.Kind, _ = postreview.ParseReplyMarker(c.Body)
-			} else {
-				r.Class = pipeline.ClassifyReply(c.Body)
-			}
-			replies = append(replies, r)
-		}
-		out[all[0].ID] = threadNow{Resolved: t.Resolved, Answer: answerOf(replies)}
-	}
-	return out, "github", true
+	return fixwork.ThreadsNowOf(threads, reviewer, bot, former), "github", true
 }
 
 // attentionToast is the body of an attention toast for r: its summary, then,

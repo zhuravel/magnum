@@ -56,6 +56,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fixwork"
+	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/textx"
 )
 
@@ -249,15 +250,34 @@ func (e *Engine) prURLOf(ctx context.Context, w registry.PRWork) string {
 // decideTurn decides the cycle of PR work w whose fixer's turn t ended with
 // report rep (pushed: its push, t.Confirmed, is confirmed): the needs-you
 // filters, the turn settled, its events, then what follows (afterSettle).
+// The filters' reads of GitHub share one read of the PR's threads, as its
+// poll identity (threadsOnce), which waits while that identity is below
+// [github] budget_floor (threadsWait: the turn kept, its push confirmed,
+// for the next tick): magnum's threads as they are now ask nothing for a
+// thread resolved and only the resolution for one answered as the call
+// asks (freshLook), the calls of this cycle and, when the loop ends here
+// (no push), the ones it carries.
 func (e *Engine) decideTurn(ctx context.Context, w registry.PRWork, t fixerTurn, rep fixwork.FixReport, pushed bool) {
+	if e.threadsWait(ctx, w, "its settle") {
+		e.saveTurn(w, t) // the push confirmed: the next tick does not confirm it again
+		return
+	}
 	l := e.loopOf(w)
 	prURL := e.prURLOf(ctx, w)
+	read := e.threadsOnce(ctx, w)
 	needs, optional := e.settleOptional(t, rep.Optional, slices.Clone(rep.NeedsYou), prURL)
+	var answered map[string]bool
+	if len(needs) > 0 {
+		needs, answered = e.freshLook(ctx, w, needs, nil, t.Report, "", read)
+	}
 	carried := fixwork.CarriedLeft(l.Carried, needs, fixwork.LaterWork{}, nil, func(report string) func(fixwork.NeedsYouEntry) (bool, bool) {
 		return fixwork.ReadThreadOwners(filepath.Dir(report)).Owner
 	})
+	if len(carried) > 0 && !pushed { // the loop ends here: as magnum's threads show them now
+		carried = e.freshCarried(ctx, w, carried, "", read)
+	}
 	now := e.now().UTC()
-	l.Ended, l.Report, l.NeedsYou, l.Answered, l.Carried = "", t.Report, needs, nil, carried
+	l.Ended, l.Report, l.NeedsYou, l.Answered, l.Carried = "", t.Report, needs, fixwork.AnsweredOf(needs, answered), carried
 	l.Optional = mergeOptional(l.Optional, optional)
 	t.State, t.Settled = turnSettled, now
 	switch {
@@ -277,8 +297,57 @@ func (e *Engine) decideTurn(ctx context.Context, w registry.PRWork, t fixerTurn,
 		e.fixNote(ctx, w, "turn record", "the turn's record cannot be written ("+err.Error()+"): the settle waits")
 		return
 	}
-	e.settleEvents(ctx, w, t, rep, needs, optional, prURL)
+	e.settleEvents(ctx, w, t, rep, needs, answered, optional, prURL)
 	e.afterSettle(ctx, w, t)
+}
+
+// freshLook is entries, a "## Needs you" of the report at report, as
+// magnum's own threads on PR work w show them now (fixwork.FreshNow: the
+// threads file of dir when a re-review wrote it after the report, else
+// read, GitHub's): an entry whose thread is resolved asks nothing and
+// goes, one whose thread is open with the answer its call asks for asks
+// only to resolve it (answered, by its comment id); known, the threads
+// found answered before, stays what is known when nothing was read. A
+// fix.calls_settled event counts what changed, in the engine's words
+// (freshNeedsYou).
+func (e *Engine) freshLook(ctx context.Context, w registry.PRWork, entries []string, known map[string]bool, report, dir string,
+	read func() ([]github.Thread, error)) ([]string, map[string]bool) {
+	var pr FixPR
+	if run, _ := e.fixRunOf(ctx, w); run != nil {
+		pr = run.pr
+	}
+	kept, answered, resolved, from := fixwork.FreshNow(entries, known, report, dir, e.magnumThreadsNow(w, pr, read))
+	if resolved == 0 && len(answered) == 0 {
+		return kept, answered
+	}
+	var said []string
+	if resolved > 0 {
+		said = append(said, fmt.Sprintf("%s left to you %s resolved in magnum's %s and %s nothing", textx.Count(resolved, "finding", "findings"),
+			textx.Plural(resolved, "is", "are"), textx.Plural(resolved, "thread", "threads"), textx.Plural(resolved, "asks", "ask")))
+	}
+	if n := len(answered); n > 0 {
+		said = append(said, fmt.Sprintf("%s left to you %s answered in magnum's %s and %s only for the resolution", textx.Count(n, "finding", "findings"),
+			textx.Plural(n, "is", "are"), textx.Plural(n, "thread", "threads"), textx.Plural(n, "asks", "ask")))
+	}
+	e.event(ctx, w.TaskID, "fix.calls_settled", registry.PhaseInfo, fmt.Sprintf("%s: %s (read from the %s)", workKey(w), strings.Join(said, "; "),
+		from))
+	return kept, answered
+}
+
+// freshCarried is carried as magnum's own threads show it now, each group
+// by its own report's files (freshLook; dir and read are its); a group left
+// with no entry goes (the engine's freshCarried).
+func (e *Engine) freshCarried(ctx context.Context, w registry.PRWork, carried []fixwork.FixCarry, dir string,
+	read func() ([]github.Thread, error)) []fixwork.FixCarry {
+	var out []fixwork.FixCarry
+	for _, c := range carried {
+		needs, answered := e.freshLook(ctx, w, c.NeedsYou, c.AnsweredSet(), c.Report, dir, read)
+		if len(needs) == 0 {
+			continue
+		}
+		out = append(out, fixwork.FixCarry{Report: c.Report, NeedsYou: needs, Answered: fixwork.AnsweredOf(needs, answered)})
+	}
+	return out
 }
 
 // settleEvents says what the fixer's turn t did: its description changes
@@ -287,7 +356,7 @@ func (e *Engine) decideTurn(ctx context.Context, w registry.PRWork, t fixerTurn,
 // left you, which the re-review runs before (fix.needs_you). Counts, SHAs
 // and links only, never the fixer's words.
 func (e *Engine) settleEvents(ctx context.Context, w registry.PRWork, t fixerTurn, rep fixwork.FixReport, needs []string,
-	optional []fixwork.OptionalCall, prURL string) {
+	answered map[string]bool, optional []fixwork.OptionalCall, prURL string) {
 	key := workKey(w)
 	if n := len(rep.Description); n > 0 {
 		e.event(ctx, w.TaskID, "fix.description", registry.PhaseInfo, fmt.Sprintf("%s: the fixer updated the PR description (%s)", key,
@@ -309,7 +378,7 @@ func (e *Engine) settleEvents(ctx context.Context, w registry.PRWork, t fixerTur
 	}
 	if t.Outcome == settledPushed && len(needs) > 0 {
 		e.event(ctx, w.TaskID, "fix.needs_you", registry.PhaseInfo, fmt.Sprintf("%s: fix: %s; the re-review of %s runs first", key,
-			fixwork.NeedsYouText(needs, nil, t.Report, prURL, key, false), textx.ShortSHA(t.Confirmed)))
+			fixwork.NeedsYouText(needs, answered, t.Report, prURL, key, false), textx.ShortSHA(t.Confirmed)))
 	}
 }
 

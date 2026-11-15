@@ -122,19 +122,21 @@ func (m *fakeMagnumRequests) attentions(t *testing.T) []fixwork.AttentionPayload
 // settleRig is a fix harness with what the settle reads and writes: the
 // checkout's HEAD as git answers it (head; the fixer's push headB unless a
 // test moves it), the PR's head on GitHub (gh) and magnum's requests table
-// (reqs), the checkout's folder on disk.
+// (reqs), the checkout's folder on disk, and the PR's threads on GitHub as
+// the poll identity reads them (threads).
 type settleRig struct {
 	*harness
-	fixes *fakeMagnumFixes
-	gh    *fixGitHub
-	reqs  *fakeMagnumRequests
-	mu    sync.Mutex
-	head  string
+	fixes   *fakeMagnumFixes
+	gh      *fixGitHub
+	reqs    *fakeMagnumRequests
+	threads *fakeThreads
+	mu      sync.Mutex
+	head    string
 }
 
 func newSettleRig(t *testing.T, edit ...func(d *Deps)) *settleRig {
 	t.Helper()
-	r := &settleRig{gh: &fixGitHub{head: headA}, head: headB}
+	r := &settleRig{gh: &fixGitHub{head: headA}, head: headB, threads: newFakeThreads()}
 	git := gitx.New(&execx.Fake{Rules: []execx.Rule{{Prefix: []string{"git"}, Fn: func(c execx.Cmd) (execx.Result, error) {
 		if !slices.Contains(c.Args, "rev-parse") {
 			return execx.Result{}, fmt.Errorf("the fix lane's settle runs no git %v", c.Args)
@@ -146,6 +148,7 @@ func newSettleRig(t *testing.T, edit ...func(d *Deps)) *settleRig {
 	r.harness, r.fixes = fixHarness(t, append([]func(d *Deps){func(d *Deps) {
 		d.GitHub = r.gh
 		d.Git = git
+		d.Threads = r.threads
 	}}, edit...)...)
 	r.reqs = &fakeMagnumRequests{fixes: r.fixes}
 	r.deps.MagnumRequests = r.reqs

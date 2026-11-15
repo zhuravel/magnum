@@ -15288,6 +15288,12 @@ type Deps struct {
 	// out within 15 minutes); nil refreshes none.
 	Fixes           MagnumFixes
 	RefreshIdentity func(ctx context.Context, name string) error
+	// Threads reads a PR's threads, reviews and conversation on GitHub for
+	// the fix lane, as the PR's watch's poll identity (PRThreads: a
+	// *github.Client per identity, ThreadClients; fix_threads.go), never
+	// as your gh login; nil reads none, and what the fixer left you stays
+	// as its report says.
+	Threads PRThreads
 	// MagnumRequests writes the fix lane's requests to magnum's daemon
 	// (MagnumWriter: the re-review of a fixer's push, the abort of that
 	// re-review, the PR's attention), the factory's one write into
@@ -15527,15 +15533,20 @@ type FixPR struct {
 	Found, Open                 bool
 	URL, Head, HeadRef, BaseRef string
 	DefaultBranch, Author       string
+	AuthorType                  string
 	Identity                    string
+	Former                      []string
 	HasReview                   bool
 	Review                      store.ReviewSummary
 }
     FixPR is one of your PRs as magnum's registry says it, for the fixer's
-    start: whether magnum has it (Found) and GitHub has it open, its URL,
-    its head and branches, its repository's default branch, and magnum's last
-    posted review (HasReview: its summary, with the reviewed head and its URL),
-    which the fixer fixes.
+    start: whether magnum has it (Found) and GitHub has it open, its URL, its
+    head and branches, its repository's default branch, and magnum's last posted
+    review (HasReview: its summary, with the reviewed head and its URL), which
+    the fixer fixes. AuthorType is the author's __typename (github.Account),
+    and Former the identities magnum reviewed the PR as before its identity
+    (engine.KVPRFormerIdentities), whose logins' replies in magnum's threads are
+    magnum's own.
 
 type FixPayload struct {
 	PRRef
@@ -15797,13 +15808,17 @@ type MagnumFixes interface {
 	FixImport(ctx context.Context, ref PRRef) (FixImport, error)
 	FixPR(ctx context.Context, ref PRRef) (FixPR, error)
 	FixReReview(ctx context.Context, ref PRRef, fix fixwork.FixRef, request int64, since time.Time) (FixReReview, error)
+	GitHubLow(ctx context.Context, identity string) (engine.GitHubLow, bool, error)
 }
     MagnumFixes is magnum's registry as the fix lane reads it: FixOwner,
     the PR's owner row (ok false: none, so magnum fixes the PR; an error:
     a read that failed or a row that does not parse, which refuses a start),
     FactoryOwned, the PRs whose row names the factory, with their flips,
     FixImport, the records of magnum's fix loop the import takes once per flip,
-    and FixPR, the PR as the fixer's start reads it.
+    FixPR, the PR as the fixer's start reads it, FixReReview, the re-review
+    of a fixer's push, and GitHubLow, magnum's record of an identity's run of
+    low GitHub budget (engine.KVGitHubLow; ok false: none, or no registry),
+    which holds the fix lane's reads of GitHub as the identity (fix_threads.go).
 
 type MagnumRequests interface {
 	EnqueueRequest(ctx context.Context, kind string, payload any) (int64, error)
@@ -16052,6 +16067,14 @@ type PRState struct {
     restores it in a slot, which claims the slot and holds the PR for OpenHold
     ([daemon] open_hold), as the board tells it (engine.OpenWouldRestore over
     the PR's sessions); false when it focuses a live pane.
+
+type PRThreads interface {
+	Reader(name string) (ThreadReader, bool)
+	Rate(name string) (github.RateLimit, bool)
+}
+    PRThreads is the fix lane's GitHub by identity (Deps.Threads): Reader, the
+    client of the identity called name (ok false: none can be made), and Rate,
+    the rate limit its reads last showed (ok false: none yet).
 
 type PRView struct {
 	Number                     int
@@ -16834,6 +16857,35 @@ type TalkPayload struct {
 }
     TalkPayload is a ReqTalk: you want to talk with the liaison of task TaskID.
     Surface is where you asked, for the record.
+
+type ThreadClients struct {
+	// Has unexported fields.
+}
+    ThreadClients is PRThreads over a *github.Client per identity, made at its
+    first use (client) and kept, the tightest rate limit each one's GraphQL
+    answers showed kept as its Rate (github.RateLimit.Tighter, its Meter:
+    set here, before the client's first call). A client that cannot be made is
+    logged, once while its cause stays the same.
+
+func NewThreadClients(client func(name string) (*github.Client, error), now func() time.Time, log *slog.Logger) *ThreadClients
+    NewThreadClients is the fix lane's PRThreads over client (now: nil for
+    time.Now).
+
+func (c *ThreadClients) Rate(name string) (github.RateLimit, bool)
+    Rate is the rate limit the reads of the identity called name last showed
+    (PRThreads).
+
+func (c *ThreadClients) Reader(name string) (ThreadReader, bool)
+    Reader is the client of the identity called name (PRThreads).
+
+type ThreadReader interface {
+	AllReviewThreads(ctx context.Context, owner, repo string, number int) ([]github.Thread, bool, error)
+	AllReviews(ctx context.Context, owner, repo string, number int) ([]github.Review, bool, error)
+	IssueComments(ctx context.Context, owner, repo string, number int, stop func(github.PRComment) bool) ([]github.PRComment, bool, error)
+}
+    ThreadReader is GitHub as one identity reads a PR's threads, reviews and
+    conversation comments for the fix lane, each saying whether GitHub listed
+    them all (*github.Client).
 
 type WorkItem struct {
 	Kind  string    `json:"kind"`
@@ -20394,7 +20446,19 @@ func FreshFromFile(entries []string, known map[string]bool, report, dir string) 
     written after the report (ThreadsFileNow), with the files beside report
     placing each entry's thread (ReadThreadOwners): FreshEntries' rule, and
     known, the threads found answered before, kept when the file says nothing.
-    resolved counts what went.
+    resolved counts what went (FreshNow, with no read of GitHub).
+
+func FreshNow(entries []string, known map[string]bool, report, dir string, read func() (map[int64]ThreadNow, bool)) (kept []string,
+	answered map[string]bool, resolved int, from string)
+    FreshNow is entries, a fix report's "## Needs you" at report, as magnum's
+    own threads show them now (FreshEntries' rule, with the files beside report
+    placing each entry's thread: ReadThreadOwners): from the threads file of
+    dir, a re-review's written after the report (ThreadsFileNow, from "threads
+    file"), else from read, GitHub's threads as ThreadsNowOf makes them (from
+    "github"; nil, or a read that fails, reads nothing). Nothing to look at,
+    or nothing read, keeps entries and known, the threads found answered before;
+    a look that changes nothing keeps entries with no answered threads. resolved
+    counts what went.
 
 func HeldDiff(ctx context.Context, hg HeldDiffGit, dir string, h HeldMerge) ([]byte, error)
     HeldDiff is held-merge.diff of h in dir's objects: a first line that names
@@ -20604,6 +20668,16 @@ func ThreadsFileNow(dir, report string) (map[int64]ThreadNow, bool)
     the file's read, so each is magnum's last word in its thread. ok is false
     for no dir, no file, one written before the report, or one that cannot be
     read.
+
+func ThreadsNowOf(threads []github.Thread, reviewer string, bot bool, former []string) map[int64]ThreadNow
+    ThreadsNowOf is magnum's threads on a PR as GitHub lists them now (threads),
+    by the id of each one's first comment: whether each is resolved, and the
+    class its answer carries (AnswerOf). Their replies are magnum's own by the
+    rule a round's threads file marks them with (pipeline.OwnHistory): reviewer,
+    the login of the PR's identity (bot: an App's, or a login of a bot),
+    and the PR's former logins (former). The engine's threadsNow read GitHub so
+    before the move; the factory's settle and loop end read it the same way,
+    as the watch's poll identity.
 
 func TransientRead(err error) bool
     TransientRead is transientRead, for the factory's settle, which confirms a

@@ -62,6 +62,17 @@ func TestTheFactoryDaemonWiresTheFixLane(t *testing.T) {
 	if _, err := os.Stat(c.Layout.DB()); err == nil {
 		t.Fatal("the writer made magnum's registry")
 	}
+	// T4a.3a: the fix lane reads a PR's threads as the poll identity, a
+	// client of its own per identity, never as your gh login.
+	if d.deps.Threads == nil {
+		t.Fatal("the factory daemon's engine reads no PR's threads (Deps.Threads)")
+	}
+	if rd, ok := d.deps.Threads.Reader("fixer-app"); !ok || rd == nil {
+		t.Fatal("no thread reader of a declared identity")
+	}
+	if _, ok := d.deps.Threads.Reader("nobody"); ok {
+		t.Fatal("a thread reader of an identity the config does not declare")
+	}
 
 	var mu sync.Mutex
 	tokens := []struct {

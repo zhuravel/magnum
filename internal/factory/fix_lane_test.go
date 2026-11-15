@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/factory/runtime"
 	"github.com/zhuravel/magnum/internal/fixwork"
@@ -351,6 +352,9 @@ type fakeMagnumFixes struct {
 	rereviews   map[fixwork.FixRef]*fakeReReview
 	rereviewErr error
 	onReReview  func()
+	// lows is magnum's record of each identity's run of low GitHub budget
+	// (engine.KVGitHubLow).
+	lows map[string]engine.GitHubLow
 }
 
 // fakeReReview is a re-review the factory asked of magnum: its request,
@@ -413,7 +417,7 @@ type ownerRead struct {
 
 func newFakeMagnumFixes(reg *registry.Registry) *fakeMagnumFixes {
 	return &fakeMagnumFixes{reg: reg, now: time.Now, owners: map[PRRef]fixwork.FixOwner{}, prs: map[PRRef]FixPR{},
-		imports: map[PRRef]FixImport{}, rereviews: map[fixwork.FixRef]*fakeReReview{}}
+		imports: map[PRRef]FixImport{}, rereviews: map[fixwork.FixRef]*fakeReReview{}, lows: map[string]engine.GitHubLow{}}
 }
 
 func (f *fakeMagnumFixes) FixOwner(ctx context.Context, ref PRRef) (fixwork.FixOwner, bool, error) {

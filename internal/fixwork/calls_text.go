@@ -472,28 +472,8 @@ func ThreadsFileNow(dir, report string) (map[int64]ThreadNow, bool) {
 // written after the report (ThreadsFileNow), with the files beside report
 // placing each entry's thread (ReadThreadOwners): FreshEntries' rule, and
 // known, the threads found answered before, kept when the file says
-// nothing. resolved counts what went.
+// nothing. resolved counts what went (FreshNow, with no read of GitHub).
 func FreshFromFile(entries []string, known map[string]bool, report, dir string) (kept []string, answered map[string]bool, resolved int) {
-	owners := ReadThreadOwners(filepath.Dir(report))
-	mine := func(entry string) (NeedsYouEntry, int64, bool) {
-		n, ok := ReadNeedsYouEntry(entry)
-		if !ok || !n.Asks() {
-			return n, 0, false
-		}
-		id, err := strconv.ParseInt(n.ID, 10, 64)
-		magnums, _ := owners.Owner(n)
-		return n, id, err == nil && magnums
-	}
-	if !slices.ContainsFunc(entries, func(entry string) bool { _, _, ok := mine(entry); return ok }) {
-		return entries, known, 0
-	}
-	threads, ok := ThreadsFileNow(dir, report)
-	if !ok {
-		return entries, known, 0
-	}
-	kept, answered, resolved = FreshEntries(entries, mine, threads, EntryAnswered)
-	if resolved == 0 && len(answered) == 0 {
-		return entries, nil, 0
-	}
+	kept, answered, resolved, _ = FreshNow(entries, known, report, dir, nil)
 	return kept, answered, resolved
 }

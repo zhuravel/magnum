@@ -28889,6 +28889,41 @@ skill versions); people add theirs to the sections before it, at the end of the 
     the identity's only for a fixer App (a gh fixer's identity sets none), so a fix copy whose `env` sets it made the
     pane with it, and the continue's identity check, without it, refused that pane as another identity's. Test,
     failing first: `TestAPausedTurnInAFixCopyGoesOnInTheCopysEnv` (the continue's env holds the copy's PORT).
+  - The thread reader (item 1; the reviewer's D1, E1 and E2 on the brief, `fix_threads.go`). The fix lane reads a
+    PR's threads, reviews and conversation as the PR's watch's poll identity, as the engine's `fixReader` does
+    (`e.gh(watch.PollIdentity)`), through internal/github's `AllReviewThreads`, `AllReviews` and `IssueComments`
+    with their complete flags (`ThreadReader`, which `*github.Client` is), one client per identity
+    (`Deps.Threads`, `ThreadClients`, wired by the factory daemon as the staging reads' identities are made: an App
+    reads as itself, a gh identity as you without an inherited token), never through `factory.NewGitHub`, gh as
+    your own login, whose GraphQL budget is the one you use yourself; the settle's `ViewPR` stays on it. The
+    engine's floor is kept: the reads wait while the poll identity is below `[github] budget_floor`, said once
+    (`fix.waits`), the settle with its push confirmed and its turn kept, the loop's end in reviewing. The engine's
+    `githubLow` reads its own meter, which the factory does not have, so its source is magnum's record of the
+    identity's run of low budget, `engine.KVGitHubLow` (a `GitHubLow` as JSON, read only from magnum's registry:
+    `MagnumFixes.GitHubLow`), and the rate the factory's own client of the identity showed at its last read (its
+    Meter, the tightest reading kept, `github.RateLimit.Tighter`), either within its reset (E1). A read of
+    magnum's record that fails is logged and leaves the factory's own reading. One read per settle (E2): the
+    settle's looks share one read of the threads, made only when a look needs it (`threadsOnce`, the engine's
+    `sync.OnceValues`), and so do the looks of a loop's end; each read runs under a deadline
+    (`fixThreadsReadFor`, 30 seconds), so a slow GitHub never holds the factory's tick, and a read that fails or
+    times out keeps the entries, as the engine's does. Its first readers, in this commit: magnum's own threads
+    as they are now, at the settle (the engine's `freshNeedsYou` and `freshCarried` there, which the factory did
+    not run: `freshLook`, with the engine's `fix.calls_settled` words and where it read) and at the loop's end
+    when no re-review read them after the fixer's report (`freshCalls`, which read only the threads file). The
+    reading of GitHub's threads as magnum's own moves into fixwork with them (`ThreadsNowOf`, the GitHub branch of
+    the engine's `threadsNow`, which calls it; `FreshNow`, which `FreshFromFile` now is with no read). `FixPR`
+    carries the author's type and the PR's former identities (`engine.KVPRFormerIdentities`), whose logins'
+    replies are magnum's own. Tests, failing first with the base's behavior switched back in (they need the new
+    `Deps.Threads` to compile: with `freshLook`'s read dropped they fail but the failed read's):
+    `TestTheFactorysThreadReadsGoAsThePollIdentity` (one read of the threads as the poll identity, under a
+    deadline, and your gh client only at the end's look at the head; rows of magnum's record and of the factory's
+    own rate below the floor: no read, the wait said once, the read once the reset passed; mutants that read as
+    the fix identity, or drop the wait, fail it), `TestASlowThreadReadDoesNotHoldTheTick` (fails on the read
+    without its deadline), `TestTheLoopsEndReadsMagnumsThreadsOnGitHub` (fails with the loop end's read dropped),
+    `TestThreadClientsKeepTheRateTheirReadsShowed`, and the ports of fix_calls_test's
+    `TestAnAnsweredOpenThreadOfMagnumsReviewAsksOnlyToResolveIt`, `TestAThreadTheOperatorResolvedByHandDropsItsCall`
+    (with its row "every call settled", in `TestTheLoopsEndReadsMagnumsThreadsOnGitHub`) and
+    `TestAFailedThreadsReadKeepsTheCalls`. `TestTheFactoryDaemonWiresTheFixLane` checks the wiring.
 
 ## Learned rules
 

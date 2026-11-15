@@ -402,6 +402,12 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 		deps.Fixes = fixes
 	}
 	deps.RefreshIdentity = ids.refresh
+	// Its reads of a PR's threads, reviews and conversation on GitHub, as
+	// the PR's watch's poll identity (an App reads as itself, a gh identity
+	// as you without an inherited token), each client keeping the rate its
+	// reads showed for the floor (factory.ThreadClients).
+	threads := newStagingIdentities(cfg, l, run, d.Log)
+	deps.Threads = factory.NewThreadClients(threads.named, nil, d.Log)
 	// Its requests to magnum's daemon (the re-review of the fixer's push,
 	// its abort, the PR's attention): the factory's one write into magnum's
 	// registry, which never migrates or creates it.
@@ -569,6 +575,31 @@ func (s *stagingIdentities) of(repo string) (identity.Source, *github.Client, ma
 		s.src[id.Name], s.gh[id.Name] = src, c
 	}
 	return s.src[id.Name], s.gh[id.Name], s.env[id.Name], true
+}
+
+// named is the GitHub client of the identity called name, made as of
+// makes it (the fix lane's reads of a PR's threads, factory.ThreadClients:
+// a client of its own, whose Meter it sets).
+func (s *stagingIdentities) named(name string) (*github.Client, error) {
+	id := s.cfg.IdentityByName(name)
+	if id == nil {
+		return nil, fmt.Errorf("no [[identity]] named %s", name)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c, ok := s.gh[id.Name]; ok {
+		return c, nil
+	}
+	src, c := app.NewIdentity(s.cfg, s.l, s.run, *id)
+	if id.Kind != "app" {
+		env, err := factory.OperatorReadEnv(context.Background(), *id, s.run)
+		if err != nil {
+			return nil, errors.New(execx.Redact(err.Error()))
+		}
+		c.Env, s.env[id.Name] = env, env
+	}
+	s.src[id.Name], s.gh[id.Name] = src, c
+	return c, nil
 }
 
 // client is staging.Deps' GitHub client of repo: its identity's, nil for

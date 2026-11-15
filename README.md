@@ -4610,7 +4610,12 @@ stages = [
   Magnum's requests table did not take is asked again at the next ticks while the loop stays held for it. Stopping
   a loop whose re-review Magnum may hold (in `reviewing`, or still in `fixing` while it waits for Magnum's answer),
   or a loop that ends at `magnum_late_after`, asks Magnum to take that round back. A turn told its time was up
-  before a pause is asked for its report again at its resume, and gets its grace from there. A restart keeps the
+  before a pause is asked for its report again at its resume, and gets its grace from there. The settle and the
+  loop's end read the PR's review threads on GitHub as the PR's watch's poll identity (never as your gh login), once
+  each and within 30 seconds, and wait while that identity's budget is below `[github] budget_floor` (Magnum's
+  record of it, or what the factory's own last read showed): a call in a thread of Magnum's that you resolved asks
+  nothing, one whose thread shows the answer it asks for asks only for the resolution, and a read that fails keeps
+  the calls as the fixer left them. A restart keeps the
   fixer's pane: the next daemon takes the loop's lease once it ran out, and `magnum factory status` lists the fix
   loops at work. `fix_max_active` (at
   least 1, default 2) bounds

@@ -29,13 +29,18 @@ import (
 // that failed or a row that does not parse, which refuses a start),
 // FactoryOwned, the PRs whose row names the factory, with their flips,
 // FixImport, the records of magnum's fix loop the import takes once per
-// flip, and FixPR, the PR as the fixer's start reads it.
+// flip, FixPR, the PR as the fixer's start reads it, FixReReview, the
+// re-review of a fixer's push, and GitHubLow, magnum's record of an
+// identity's run of low GitHub budget (engine.KVGitHubLow; ok false: none,
+// or no registry), which holds the fix lane's reads of GitHub as the
+// identity (fix_threads.go).
 type MagnumFixes interface {
 	FixOwner(ctx context.Context, ref PRRef) (fixwork.FixOwner, bool, error)
 	FactoryOwned(ctx context.Context) ([]FixOwned, error)
 	FixImport(ctx context.Context, ref PRRef) (FixImport, error)
 	FixPR(ctx context.Context, ref PRRef) (FixPR, error)
 	FixReReview(ctx context.Context, ref PRRef, fix fixwork.FixRef, request int64, since time.Time) (FixReReview, error)
+	GitHubLow(ctx context.Context, identity string) (engine.GitHubLow, bool, error)
 }
 
 // FixReReview is magnum's side of the forced re-review the fix lane asked
@@ -105,12 +110,17 @@ type FixImport struct {
 // start: whether magnum has it (Found) and GitHub has it open, its URL, its
 // head and branches, its repository's default branch, and magnum's last
 // posted review (HasReview: its summary, with the reviewed head and its
-// URL), which the fixer fixes.
+// URL), which the fixer fixes. AuthorType is the author's __typename
+// (github.Account), and Former the identities magnum reviewed the PR as
+// before its identity (engine.KVPRFormerIdentities), whose logins' replies
+// in magnum's threads are magnum's own.
 type FixPR struct {
 	Found, Open                 bool
 	URL, Head, HeadRef, BaseRef string
 	DefaultBranch, Author       string
+	AuthorType                  string
 	Identity                    string
+	Former                      []string
 	HasReview                   bool
 	Review                      store.ReviewSummary
 }
@@ -350,6 +360,28 @@ func (m *magnumRegistry) FixReReview(ctx context.Context, ref PRRef, fix fixwork
 	return out, nil
 }
 
+// GitHubLow reads magnum's record of identity's run of low GitHub budget
+// (engine.KVGitHubLow, which magnum's daemon writes from the rate its
+// calls showed, at the tick that found it below [github] budget_floor, and
+// removes once it recovered); ok false for none, no registry, or a record
+// that does not read (engine.ParseGitHubLow).
+func (m *magnumRegistry) GitHubLow(ctx context.Context, identity string) (engine.GitHubLow, bool, error) {
+	st, err := m.open()
+	if st == nil || err != nil {
+		return engine.GitHubLow{}, false, err
+	}
+	defer st.Close()
+	raw, ok, err := st.GetKV(ctx, engine.KVGitHubLow(identity))
+	if err != nil {
+		return engine.GitHubLow{}, false, fmt.Errorf("magnum's registry: %w", err)
+	}
+	if !ok {
+		return engine.GitHubLow{}, false, nil
+	}
+	low, ok := engine.ParseGitHubLow(raw)
+	return low, ok, nil
+}
+
 // fixFactoryRound is magnum's event of the end of a round of the factory's
 // fix (engine's fix_factory.go), which names its FixRef.
 const fixFactoryRound = "fix.factory_round"
@@ -367,7 +399,15 @@ func (m *magnumRegistry) FixPR(ctx context.Context, ref PRRef) (FixPR, error) {
 		return FixPR{}, err
 	}
 	out := FixPR{Found: true, Open: pr.GHState == store.GHOpen, URL: pr.URL, Head: pr.HeadSHA, HeadRef: store.Deref(pr.HeadRef),
-		BaseRef: store.Deref(pr.BaseRef), DefaultBranch: repo.DefaultBranch, Author: store.Deref(pr.AuthorLogin), Identity: pr.Identity}
+		BaseRef: store.Deref(pr.BaseRef), DefaultBranch: repo.DefaultBranch, Author: store.Deref(pr.AuthorLogin),
+		AuthorType: store.Deref(pr.AuthorType), Identity: pr.Identity}
+	former, ok, err := st.GetKV(ctx, engine.KVPRFormerIdentities(pr.ID))
+	if err != nil {
+		return FixPR{}, fmt.Errorf("magnum's registry: %w", err)
+	}
+	if ok {
+		out.Former = engine.FormerIdentities(former)
+	}
 	sums, err := st.LastReviewSummaries(ctx, []int64{pr.ID})
 	if err != nil {
 		return FixPR{}, fmt.Errorf("magnum's registry: %w", err)
