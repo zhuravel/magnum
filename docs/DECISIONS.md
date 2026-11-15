@@ -29895,6 +29895,22 @@ skill versions); people add theirs to the sections before it, at the end of the 
     its review with work each ran a fixer turn at the new head, and a merge said "magnum's registry has the PR
     closed or has no row of it". Now each ends the loop with no fixer turn and no fix.dropped, the row with a call
     needs you with it, and a cycle whose PR is still at its own head starts on the re-review.
+  - P3-1 to P3-3, the CI fix's rows. Each pins code that was right, proved by the mutant the review names.
+    - P3-1: `TestACIFixThatLeavesTheQueueWithNoTurnDoesNotCount`, a queued CI fix recorded unstarted (Count 0) at each
+      end with no turn: dropped (J1), refused for good (magnum's review gone), your opt-out and your stop while
+      queued. Kills ci-unstarted-drop, ci-unstarted-refuse, ci-unstarted-off and ci-stop-unstarted.
+    - P3-2, the request's own refusals: `TestMagnumFixCIRefusesOthersPRsNothingFailedRedBaseAndTheCap`'s rows "a head
+      magnum has not reviewed", "a drain" and "below the floor" (ci-unreviewed-dropped, ci-drain-dropped,
+      ci-low-dropped); `TestACIFixAndAFixRefuseEachOtherWhileOneIsQueued` (ci-ask-queued-dropped,
+      ci-queue-refuse-dropped); `TestAQueuedCIFixStartsOnlyWhileItsCheckStillFails`' rows "the failed jobs' read is
+      gone" (ci-start-read-dropped, now F1's check of a read that is due) and "the base moved" (F1's due base read).
+    - P3-3, the CI fix's inputs: `TestACIFixWhoseFileCannotBeCopiedBesideTheReportGetsNoTurn` (no turn, fix.failed
+      naming the file, unstarted: ci-copy-unchecked); `TestACIFixsNextCycleLeavesAloneWhatTheLedgerLeftToYou` (a
+      thread the ledger's last read leaves to you is among the CI loop's Waits and waits in cycle 2's external file:
+      ci-waits-dropped); `TestACIFixReadsTheFailedJobsAsCIDispatchAs` (the Actions batch as ci_dispatch_as, the base
+      as the poll identity: ci-read-as-poll); `TestTheActionsBatchOfAMintingAppRunsOverATokenItsReleaseRevokes`
+      (`CIClients` over a fake minter: the batch over the minted token, the release revoking it, another identity's
+      own client, a minting App with no minter refused: ci-mints-ignored).
 
 ## Learned rules
 

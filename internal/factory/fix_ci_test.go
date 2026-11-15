@@ -13,9 +13,11 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/github"
+	"github.com/zhuravel/magnum/internal/identity"
 	"github.com/zhuravel/magnum/internal/store"
 )
 
@@ -214,7 +216,9 @@ func (r *ciRig) wantCIFixRefused(words string) {
 // `magnum fix --ci` on a PR the factory fixes refuses with reasons: a PR
 // magnum fixes (no owner row: a coworker's PR is never handed over), a head
 // where no required check failed, a failure red on the base, the cap of 3
-// CI fixes, and a head whose review leaves work, which f fixes first.
+// CI fixes, a head whose review leaves work, which f fixes first, and the
+// request's own refusals: a head magnum has not reviewed, a drain and a
+// GitHub budget below the floor (ask again after).
 func TestMagnumFixCIRefusesOthersPRsNothingFailedRedBaseAndTheCap(t *testing.T) {
 	for _, tc := range []struct {
 		name, want string
@@ -248,6 +252,18 @@ func TestMagnumFixCIRefusesOthersPRsNothingFailedRedBaseAndTheCap(t *testing.T) 
 		{"a review that leaves work", "magnum's review of aaaaaaa leaves work: f fixes it first, then the CI after its push", func(r *ciRig) {
 			r.fixes.setCI(func(c *FixCIPR) { c.Review.Counts = [4]int{0, 0, 1, 0} })
 		}},
+		// The request's own refusals (P3-2 of T4b's review): a head magnum
+		// has not reviewed, a drain and a GitHub budget below the floor,
+		// which a CI fix is never held for.
+		{"a head magnum has not reviewed", "magnum has not reviewed aaaaaaa yet: its review comes first", func(r *ciRig) {
+			r.fixes.setCI(func(c *FixCIPR) { c.PR.ReviewedSHA = new(headB) })
+		}},
+		{"a drain", "the factory daemon drains for a restart: ask again after it (a CI fix is never held)", func(r *ciRig) {
+			r.e.draining.Store(true)
+		}},
+		{"below the floor", "(magnum's poll reads it so); ask again once it recovers: a CI fix is never held", func(r *ciRig) {
+			r.lowBudget(300, r.clock.Now().Add(30*time.Minute))
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newCIRig(t)
@@ -255,6 +271,39 @@ func TestMagnumFixCIRefusesOthersPRsNothingFailedRedBaseAndTheCap(t *testing.T) 
 			r.wantCIFixRefused(tc.want)
 		})
 	}
+}
+
+// A CI fix and a fix of magnum's review never share the PR's one place in
+// line (P3-2 of T4b's review): `magnum fix --ci` refuses while a fix is
+// queued (its push runs CI again), and `magnum fix` refuses while a CI fix
+// is queued (its push gets magnum's re-review, whose findings its loop
+// fixes); the queued one keeps its place, unchanged.
+func TestACIFixAndAFixRefuseEachOtherWhileOneIsQueued(t *testing.T) {
+	t.Run("a fix queued", func(t *testing.T) {
+		r := newCIRig(t)
+		w := r.queueFix(shopPR, headA)
+		q := r.askCI(false, nil)
+		if q.State != registry.RequestFailed || !strings.Contains(q.Result, "a fix of example/shop#7 is queued: its push runs CI again; ask after it") {
+			t.Fatalf("magnum fix --ci over a queued fix: %s %q", q.State, q.Result)
+		}
+		if got := r.work(w.ID); got.Phase != registry.PRWorkQueued || len(got.CIFix.Starts) != 0 {
+			t.Fatalf("the queued fix after the refusal: %s, CI record %+v; want it queued, no CI fix", got.Phase, got.CIFix.Starts)
+		}
+	})
+	t.Run("a CI fix queued", func(t *testing.T) {
+		r := newCIRig(t)
+		if q := r.askCI(false, nil); q.State != registry.RequestDone {
+			t.Fatalf("magnum fix --ci: %s %q", q.State, q.Result)
+		}
+		r.fixes.setFixPR(shopPR, func(pr *FixPR) { pr.Review.Counts, pr.Review.Event = [4]int{0, 1, 0, 0}, "REQUEST_CHANGES" }) // work to fix
+		q := r.ask(ReqFix, FixPayload{PRRef: shopPR})
+		if q.State != registry.RequestFailed || !strings.Contains(q.Result, "a CI fix of example/shop#7 is queued: its push gets magnum's re-review") {
+			t.Fatalf("magnum fix over a queued CI fix: %s %q", q.State, q.Result)
+		}
+		if s, ok := queuedCIFix(r.shopWork()); !ok || s.Head != headA {
+			t.Fatalf("the queued CI fix after the refusal: %+v, %v; want it in line at %s", s, ok, headA)
+		}
+	})
 }
 
 // `magnum fix --ci --dry-run` answers the plan its y/N asks about and
@@ -347,6 +396,146 @@ func TestACIFixStartsInCIOnlyModeWithItsPushLine(t *testing.T) {
 	if len(plain) != 1 || plain[0].Input.CIOnly || plain[0].CI != "" || plain[0].Input.PushCommand == "" ||
 		strings.Contains(plain[0].Input.PushCommand, "--ci") {
 		t.Fatalf("a plain fix's start: %+v", plain)
+	}
+}
+
+// The CI fix's inputs (P3-3 of T4b's review). A CI fixer whose file of the
+// failed CI, all it would fix, cannot be copied beside its report gets no
+// turn: the loop ends before it, saying so, and the CI fix does not count.
+func TestACIFixWhoseFileCannotBeCopiedBesideTheReportGetsNoTurn(t *testing.T) {
+	r := newCIRig(t)
+	if q := r.askCI(false, nil); q.State != registry.RequestDone {
+		t.Fatalf("magnum fix --ci: %s %q", q.State, q.Result)
+	}
+	if err := os.Remove(r.shopWork().CIFix.Read.File); err != nil { // the PR work's folder lost it
+		t.Fatal(err)
+	}
+	r.fixTick()
+	if turns := r.rt.fixerTurns(); len(turns) != 0 {
+		t.Fatalf("%d fixer turns went out with no CI file beside the report", len(turns))
+	}
+	const why = "the file of the failed CI, all the fixer would fix, could not be written beside the report"
+	if evs := r.eventsWith("fix.failed", why); len(evs) != 1 {
+		t.Fatalf("fix.failed %+v, want one that says %q", r.events(0, "fix.failed"), why)
+	}
+	if w := r.shopWork(); w.Phase != registry.PRWorkIdle || w.CIFix.Starts[0].Outcome != fixwork.CIOutcomeUnstarted || w.CIFix.Count() != 0 {
+		t.Fatalf("after the start that failed: %s, record %+v; want idle, the CI fix unstarted", w.Phase, w.CIFix.Starts)
+	}
+}
+
+// A CI fix's next cycles leave alone what waits for you as the ledger's
+// last read sorts it (fixwork.Ledger.LastReadWaits, of the ledger T4a.1
+// imported; P3-3 of T4b's review): another reviewer's thread the fixer
+// replied in twice waits for you, so the CI loop's record keeps it among
+// its Waits and cycle 2's external file marks it waiting.
+func TestACIFixsNextCycleLeavesAloneWhatTheLedgerLeftToYou(t *testing.T) {
+	r := newCIRig(t)
+	const id = 4322458400
+	r.threads.set(7, thread(id, "app/b.rb", 9, t0.Add(-3*time.Hour), []string{"rev-ann"}, "Rename this"))
+	key := fixwork.ThreadKey(id, id)
+	w := r.shopWork()
+	l := w.Ledger
+	l.Read.Others = []fixwork.Item{{Key: key, Class: fixwork.ClassPerson, Kind: fixwork.ItemThread, URL: fmt.Sprintf("%s#discussion_r%d", shopPage, id),
+		FixerReplies: 2, By: "rev-ann"}}
+	if err := r.reg.UpdatePRWork(r.ctx, w.ID, nil, "", func(u *registry.PRWorkUpdate) { u.Ledger(l) }); err != nil {
+		t.Fatal(err)
+	}
+	w, run := r.ciAtWork()
+	if waits := r.loop(w.ID).Waits; !slices.Contains(waits, key) {
+		t.Fatalf("the CI loop's waits %v, want the thread the ledger left to you", waits)
+	}
+	r.report(run, []string{headB[:7]})
+	r.setPRHead(headB, nil)
+	r.rt.endFixer(run, store.RunEnded, "", false)
+	ref := r.inReview(w)
+	r.magnumReviews(headB, [4]int{0, 1, 0, 0})
+	r.fixes.endReReview(ref, "posted", "")
+	r.clock.Add(r.e.fixAnswerWait())
+	r.fixTick()
+	r.fixTick()
+	if cur, _ := r.turnOf(w.ID); cur.Cycle != 2 {
+		t.Fatalf("the loop runs cycle %d, want 2", cur.Cycle)
+	}
+	x := r.externalOf(w.ID)
+	if len(x.Threads) != 1 || x.Threads[0].CommentID != id || !x.Threads[0].Waits {
+		t.Fatalf("cycle 2's file %+v, want rev-ann's thread waiting for you", x.Threads)
+	}
+}
+
+// The failed jobs and their logs are read as [[repo]] ci_dispatch_as, the
+// identity the repository's Actions take, never the poll identity, which
+// reads the base's CI (P3-3 of T4b's review).
+func TestACIFixReadsTheFailedJobsAsCIDispatchAs(t *testing.T) {
+	r := newCIRig(t)
+	r.cfg.Repos = append(r.cfg.Repos, config.Repo{Repo: "example/shop", CIDispatchAs: "zhuravel"})
+	if q := r.askCI(false, nil); q.State != registry.RequestDone {
+		t.Fatalf("magnum fix --ci: %s %q", q.State, q.Result)
+	}
+	if calls := r.ci.callsOf("actions:"); !slices.Equal(calls, []string{"actions:zhuravel"}) {
+		t.Fatalf("the Actions batches %v, want one as ci_dispatch_as", calls)
+	}
+	if base := r.ci.callsOf("base:"); !slices.Equal(base, []string{"base:" + ciBaseTip + " as talkable-app"}) {
+		t.Fatalf("the base's reads %v, want the tip's as the poll identity", base)
+	}
+	if evs := r.eventsWith("fix.ci_read", "read as zhuravel"); len(evs) != 1 {
+		t.Fatalf("fix.ci_read %+v, want the read named as ci_dispatch_as's", r.events(0, "fix.ci_read"))
+	}
+}
+
+// fakeMinter is an App identity that mints a token of the daemon's own for
+// a batch of Actions calls (identity.App's ActionsEnv), counting its mints
+// and the releases that revoke them.
+type fakeMinter struct{ mints, revokes int }
+
+func (*fakeMinter) Name() string  { return "fixer-app" }
+func (*fakeMinter) Login() string { return "fixer-app[bot]" }
+func (*fakeMinter) Kind() string  { return "app" }
+func (*fakeMinter) Env(context.Context) (map[string]string, error) {
+	return map[string]string{"GH_CONFIG_DIR": "/fixer-app"}, nil
+}
+func (*fakeMinter) Check(context.Context) (identity.Report, error) {
+	return identity.Report{Pass: true}, nil
+}
+func (m *fakeMinter) ActionsEnv(context.Context) (map[string]string, func(), error) {
+	m.mints++
+	return map[string]string{"GH_TOKEN": "minted-for-the-batch"}, func() { m.revokes++ }, nil
+}
+
+// The Actions batch of an App the daemon mints a token for (config's
+// DaemonMintsActions) runs over that token, laid over the App's own client,
+// and its release revokes it; another identity's batch is its own client,
+// minting nothing; and an App that should mint but whose source cannot
+// gets no client (P3-3 of T4b's review: CIClients, the engine's ci_actions
+// rule).
+func TestTheActionsBatchOfAMintingAppRunsOverATokenItsReleaseRevokes(t *testing.T) {
+	ctx := context.Background()
+	m := &fakeMinter{}
+	clients := map[string]*github.Client{"fixer-app": {Run: &execx.Fake{}, Env: map[string]string{"GH_CONFIG_DIR": "/fixer-app"}},
+		"talkable-app": {Run: &execx.Fake{}, Env: map[string]string{"GH_CONFIG_DIR": "/talkable-app"}}}
+	client := func(name string) (*github.Client, error) { return clients[name], nil }
+	mints := func(name string) bool { return name == "fixer-app" }
+	c := NewCIClients(client, func(name string) (identity.Source, bool) { return m, name == "fixer-app" }, mints, nil)
+	gh, release, err := c.Actions(ctx, "fixer-app")
+	got, ok := gh.(*github.Client)
+	if err != nil || !ok || got == clients["fixer-app"] || got.Env["GH_TOKEN"] != "minted-for-the-batch" || got.Env["GH_CONFIG_DIR"] != "/fixer-app" ||
+		m.mints != 1 {
+		t.Fatalf("the minting App's batch: %+v, %v (%d mints); want its client over the minted token", gh, err, m.mints)
+	}
+	if clients["fixer-app"].Env["GH_TOKEN"] != "" {
+		t.Fatalf("the App's own client took the batch's token: %v", clients["fixer-app"].Env)
+	}
+	release()
+	if m.revokes != 1 {
+		t.Fatalf("%d revokes after the batch's release, want 1", m.revokes)
+	}
+	plain, release, err := c.Actions(ctx, "talkable-app")
+	if err != nil || plain != CIActionsClient(clients["talkable-app"]) || m.mints != 1 {
+		t.Fatalf("another identity's batch: %+v, %v (%d mints); want its own client, nothing minted", plain, err, m.mints)
+	}
+	release()
+	none := NewCIClients(client, func(string) (identity.Source, bool) { return nil, false }, mints, nil)
+	if _, _, err := none.Actions(ctx, "fixer-app"); err == nil || !strings.Contains(err.Error(), "no GitHub client of fixer-app over a token of its own") {
+		t.Fatalf("a minting App with no minter: %v, want it refused", err)
 	}
 }
 
@@ -470,6 +659,52 @@ func TestACIFixWhoseClaimLostItsSlotDoesNotCount(t *testing.T) {
 	}
 }
 
+// A queued CI fix that leaves the queue with no turn of its fixer is
+// recorded unstarted at each such end, so it does not count toward the cap
+// of 3 (P3-1 of T4b's review): dropped because the PR moved off the head it
+// was asked at (J1), refused for good because magnum's review of the PR is
+// gone, switched off by your opt-out, and stopped by you while it waited.
+func TestACIFixThatLeavesTheQueueWithNoTurnDoesNotCount(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		end  func(r *ciRig)
+	}{
+		{"dropped: the PR moved off its head", func(r *ciRig) {
+			r.fixes.setFixPR(shopPR, func(pr *FixPR) { pr.Head = headB })
+			r.fixTick()
+		}},
+		{"refused: magnum's review is gone", func(r *ciRig) {
+			r.fixes.setFixPR(shopPR, func(pr *FixPR) { pr.HasReview = false })
+			r.fixTick()
+		}},
+		{"your opt-out", func(r *ciRig) {
+			if q := r.ask(ReqFixOff, FixSwitchPayload{PRRef: shopPR}); q.State != registry.RequestDone {
+				r.t.Fatalf("fix --off: %s %q", q.State, q.Result)
+			}
+		}},
+		{"your stop", func(r *ciRig) {
+			if q := r.ask(ReqFixStop, FixStopPayload{PRRef: shopPR}); q.State != registry.RequestDone {
+				r.t.Fatalf("the stop: %s %q", q.State, q.Result)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newCIRig(t)
+			if q := r.askCI(false, nil); q.State != registry.RequestDone {
+				t.Fatalf("magnum fix --ci: %s %q", q.State, q.Result)
+			}
+			tc.end(r)
+			w := r.shopWork()
+			if n := len(r.rt.fixerStarts()); n != 0 || w.Phase != registry.PRWorkIdle {
+				t.Fatalf("%d fixer starts, the work %s; want none, idle", n, w.Phase)
+			}
+			if rec := w.CIFix; len(rec.Starts) != 1 || rec.Starts[0].Outcome != fixwork.CIOutcomeUnstarted || rec.Count() != 0 {
+				t.Fatalf("the record %+v (counts %d), want the CI fix unstarted, counting none", rec.Starts, rec.Count())
+			}
+		})
+	}
+}
+
 // A queued CI fix starts only while its check still fails (F1 of T4b's
 // review): it waits in line (fix_max_active, the factory's holds, its
 // fixer's pause, the GitHub budget), where the failed job is often run
@@ -510,6 +745,19 @@ func TestAQueuedCIFixStartsOnlyWhileItsCheckStillFails(t *testing.T) {
 				c.PR.CI.Checks[1].State = store.CheckFailed
 			})
 		}, dropped: "the queued CI fix is dropped: the failed required checks changed since the question: ask again"},
+		// A read the start would need again, which it never makes (P3-2 of
+		// T4b's review: the start of a CI fix whose read is not at the head).
+		{name: "the failed jobs' read is gone", meanwhile: func(r *ciRig) {
+			w := r.shopWork()
+			rec := w.CIFix
+			rec.Read = fixwork.CIFailRead{}
+			if err := r.reg.UpdatePRWork(r.ctx, w.ID, nil, "", func(u *registry.PRWorkUpdate) { u.CIFix(rec) }); err != nil {
+				t.Fatal(err)
+			}
+		}, dropped: "the queued CI fix is dropped: why the CI at aaaaaaa failed has not been read: `magnum fix --ci example/shop#7` reads it"},
+		{name: "the base moved", meanwhile: func(r *ciRig) {
+			r.fixes.setCI(func(c *FixCIPR) { c.PR.BaseSHA = new(strings.Repeat("d", 40)) })
+		}, dropped: "the queued CI fix is dropped: master's CI has not been read for the failure at aaaaaaa: `magnum fix --ci example/shop#7` reads it"},
 		{name: "still failed", starts: 1, count: 1},
 		{name: "the PR's third CI fix", before: func(r *ciRig) {
 			w := r.shopWork()
