@@ -29148,7 +29148,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
     ends as done rather than run a cycle on a call it cannot see you took (a row of
     `TestALoopEndsAsDoneWhenItsOptionalCallIsAllThatIsLeft`, your reply after the call with the read failing; mutant
     openoptional-readfail-zero, which runs that cycle). The review's words for the row ("so the loop does not end as
-    done") read the other way round; the code, the engine's and the mutant agree with the row as written.
+    done") read the other way round; the code, the engine's and the mutant agree with the row as written. P3-11, a
+    run that ends with no report has its unmarked replies named before it fails (`fix.unmarked`, then
+    `fix.failed`: the row "a run that ends with no report" of `TestSettlementNamesAnAuthorReplyWithoutTheMarker`;
+    mutant unmarked-failed-run-not-called). P3-12 (the CLI's gh identity env) is T4a.3a2's item 0, and
+    fix_others_test stays T4d's.
 
 ## Learned rules
 

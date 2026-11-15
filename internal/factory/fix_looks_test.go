@@ -123,10 +123,24 @@ func (r *settleRig) threadReads() int {
 // replies are yours and are not named; a fix-marked reply, a reply made
 // before the turn and your decision the file handed the fixer are not
 // either (the port of the engine's TestSettlementNamesAnAuthorReplyWithoutTheMarker).
+// A run that ends with no report is looked at too before it fails, as the
+// engine's settle does: it may have replied (the review of T4a.3a, its
+// P3-11).
 func TestSettlementNamesAnAuthorReplyWithoutTheMarker(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		report bool
+	}{{name: "a run with its report", report: true}, {name: "a run that ends with no report"}} {
+		t.Run(tc.name, func(t *testing.T) { unmarkedRepliesNamed(t, tc.report) })
+	}
+}
+
+// unmarkedRepliesNamed is TestSettlementNamesAnAuthorReplyWithoutTheMarker's
+// row of a run that ends with its report, or with none (report false).
+func unmarkedRepliesNamed(t *testing.T, report bool) {
 	r := newSettleRig(t)
 	at := t0.Add(-time.Hour)
-	w, run := r.fixerAtWork(r.fixes, shopPR)
+	_, run := r.fixerAtWork(r.fixes, shopPR)
 	now := r.clock.Now()
 	r.threads.set(7,
 		fixerSays(thread(4322458400, "app/b.rb", 9, at, []string{"rev-ann"}, "Rename this"), 4322458401, "Renamed it.", now.Add(time.Minute)),
@@ -142,7 +156,9 @@ func TestSettlementNamesAnAuthorReplyWithoutTheMarker(t *testing.T) {
 			AuthorLogin: "fixer-app", AuthorType: "Bot"},
 	}
 	r.threads.mu.Unlock()
-	r.report(run, nil)
+	if report {
+		r.report(run, nil)
+	}
 	r.rt.endFixer(run, store.RunEnded, "", false)
 	r.fixTick()
 	evs := r.events(0, "fix.unmarked")
@@ -152,7 +168,9 @@ func TestSettlementNamesAnAuthorReplyWithoutTheMarker(t *testing.T) {
 		strings.Contains(evs[0].Text, "Renamed") {
 		t.Fatalf("fix.unmarked %+v, want the fixer's two unmarked replies of the turn named by link alone", evs)
 	}
-	_ = w
+	if failed := r.events(0, "fix.failed"); report != (len(failed) == 0) {
+		t.Fatalf("fix.failed %+v, want the run with no report failed after its replies were named, and none with a report", failed)
+	}
 }
 
 // Under a gh fixer, which posts as you, a reply of yours without the
