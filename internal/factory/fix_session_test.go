@@ -612,3 +612,51 @@ func TestAPauseAfterTheTimeUpLineKeepsItsGrace(t *testing.T) {
 		t.Fatalf("fix.failed %+v, want the turn failed once its grace after the resume ran out", h.events(0, "fix.failed"))
 	}
 }
+
+// A paused turn goes on with the external file its first prompt named
+// (carryExternal): the file is copied beside the report of the run after
+// the pause, so the settle reads the decision it handed the fixer there,
+// and a decision the fixer did not build goes back to you (decisionsLeft;
+// the review of T4a.3a, its P3-9).
+func TestAPausedTurnKeepsItsExternalFile(t *testing.T) {
+	r := newSettleRig(t)
+	root := thread(4322458360, "lib/sandbox.rb", 185, t0.Add(-3*time.Hour), []string{"rev-ann"}, "Should this keep stderr?")
+	r.threads.set(7, root)
+	w, _ := r.unpushedTurn("4322458360 lib/sandbox.rb:185: not fixed. Keep stderr, or drop it?")
+	r.fixTick() // held: the call recorded
+	r.clock.Add(time.Hour)
+	r.threads.set(7, youSay(root, 4322458361, "Keep it, and fix the drop.", r.clock.Now()))
+	r.clock.Add(time.Minute)
+	if _, err := r.e.fixQueue(r.ctx, shopPR); err != nil {
+		t.Fatal(err)
+	}
+	r.fixTick()
+	_, paused := r.turnOf(w.ID)
+	if x := r.externalOf(w.ID); len(x.Threads) != 1 || !x.Threads[0].Decision {
+		t.Fatalf("the turn's file %+v, want your decision handed", x.Threads)
+	}
+	r.rt.setPaused("claude", &runtime.WaitError{Who: "usage", What: "claude limit until 16:00"})
+	r.rt.endFixer(paused, store.RunAbandoned, runtime.PausedPrefix+"usage: claude limit until 16:00", false)
+	r.fixTick()
+	r.clock.Add(15 * time.Minute)
+	r.rt.setPaused("claude", nil)
+	r.fixTick()
+	_, run := r.turnOf(w.ID)
+	if run == paused {
+		t.Fatalf("the turn did not go on after its pause (run %s)", run)
+	}
+	if x := r.externalOf(w.ID); len(x.Threads) != 1 || !x.Threads[0].Decision {
+		t.Fatalf("the file beside the report after the pause %+v, want the one the first prompt named", x.Threads)
+	}
+	r.report(run, []string{headB[:7]})
+	r.setPRHead(headB, nil)
+	r.rt.endFixer(run, store.RunEnded, "", false)
+	r.clock.Add(2 * time.Minute)
+	r.fixTick()
+	if evs := r.eventsWith("fix.decisions", "the fixer built none of your decisions; 1 decision goes back to you"); len(evs) != 1 {
+		t.Fatalf("fix.decisions %+v, want your decision the fixer did not build back to you", r.events(0, "fix.decisions"))
+	}
+	if l := r.loop(w.ID); len(l.NeedsYou) != 1 || !strings.HasPrefix(l.NeedsYou[0], "4322458360 ") {
+		t.Fatalf("the loop keeps %q, want your decision back for you", l.NeedsYou)
+	}
+}

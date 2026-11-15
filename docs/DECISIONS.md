@@ -29141,7 +29141,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
     (`TestACarriedCallGoesOnceALaterCycleTookItOn`, the factory's half of the engine's test; mutant heldopen-dropped),
     and a carried call in magnum's thread that you resolved by hand during the last cycle asks nothing at the settle
     where the loop ends (the row "a carried call" of `TestAThreadTheOperatorResolvedByHandDropsItsCall`; mutant
-    freshcarried-dropped).
+    freshcarried-dropped). P3-9, a paused turn goes on with the external file its first prompt named, copied beside
+    the next run's report, where the settle reads the decision it handed and sends one the fixer did not build back
+    to you (`TestAPausedTurnKeepsItsExternalFile`; mutant carry-external-dropped).
 
 ## Learned rules
 
