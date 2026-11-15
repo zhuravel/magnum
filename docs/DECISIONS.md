@@ -29712,6 +29712,15 @@ skill versions); people add theirs to the sections before it, at the end of the 
     against the head's runs before a start (the engine's ciRunMoved, at most once a settle_quiet): that check comes
     with T4d's look, whose standing reads it serves; until then a CI fix asked over a standing read works from it,
     and a read that listed no failed job refuses as the engine's does before its check.
+- **The re-run's split** (2026-11-15, item 3 of T4b). The engine's ci_rerun.go moves with its first factory reader.
+  The CI fix by request reads the re-run's record and nothing else of it: `fixwork.CIShape3` takes the PR work's
+  CIRerun (imported from magnum's ci_rerun, at the head) as the run that ended failure, and `noteRunMoved` records
+  an attempt by hand in it; the record's type and its reads (`CIRerun.Asked`, `Ended`, `Named`) were fixwork's
+  since T1, and `ChangesActions` and `CIConfigPath`, the refusals the re-run shares with the CI fix, moved into
+  fixwork in item 1. The re-run itself (the engine's openRerunCI, openReadRuns and the look's verdict on a run that
+  started no job, `openRerunVerdict`) has the look as its only caller, so it moves with the look's call
+  (fix_open.go's openCIRerun) in T4d, with ci_rerun_test's look tests; T4b ports none of ci_rerun_test, whose fix
+  parts are the look's.
 
 ## Learned rules
 
