@@ -29623,6 +29623,13 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `TestALoopRecordThatDoesNotReadIsNeverReplacedInSilence` (failing first: a second fixer started over the damaged
     record): the fix waits queued, one fix.refused names the record, a write is refused, the bytes stay, and once
     repaired the fix starts and the counts carry on.
+  - P3-7: `TestStatsCountsFixCycles`' row "a returning row and one that does not read" (a PR on its way back splits at
+    the flip it returns from: magnum's run before it and the factory's two after it count, magnum's after it does not;
+    an owner row that does not read fails the command, naming it), which kills since-at-cli and
+    stats-owner-err-ignored; the selftest's PR 6, whose owner row is returning (magnum's mfx6a and the factory's ffx6
+    count, ffx6 with its row, magnum's mfx6b has none), which kills ev-returning-at; and
+    `TestAFixLoopShowsInTheStatusComment`'s rows "the lease cannot be read" and "the owner row cannot be read"
+    (`failKVRead`), which show magnum's row and kill sc-err-ignored.
 
 ## Learned rules
 

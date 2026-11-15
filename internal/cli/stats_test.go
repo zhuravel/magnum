@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"slices"
 	"strconv"
@@ -1119,6 +1120,67 @@ func TestStatsCountsFixCycles(t *testing.T) {
 		if want := []cell{{d1, "talkable/talkable", 1}, {d2, "example/widgets", 1}, {d2, "talkable/talkable", 1}}; !reflect.DeepEqual(got, want) ||
 			r.Total.FixCycles != 3 {
 			t.Fatalf("cycles per day and repo = %+v, total %d; want %+v, 3", got, r.Total.FixCycles, want)
+		}
+	})
+
+	// A PR on its way back to magnum (an owner row "returning", At its
+	// return, Flipped the flip it returns from) splits at the flip, as one
+	// the factory fixes (fixwork.FixOwner.Since; P3-7 of T4a.3b's review):
+	// magnum's run before the flip and the factory's two after it count,
+	// magnum's after the flip does not. And an owner row that does not read
+	// fails the command: the split would be a guess.
+	t.Run("a returning row and one that does not read", func(t *testing.T) {
+		f := newInspFixture(t)
+		st := f.store()
+		_, own := inspSeedPR(t, st, "talkable/talkable", 401, store.PRReviewed, nil)
+		raw, err := fixwork.FixOwner{Owner: fixwork.OwnerReturning, At: statsOct(4, 0, 0), Flipped: statsOct(3, 0, 0),
+			By: "magnum fix --handover back"}.Value()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.SetKV(context.Background(), fixwork.KVPRFixOwner(own.ID), raw); err != nil {
+			t.Fatal(err)
+		}
+		fix := func(st *store.Store, pr store.PR, round int, at time.Time) {
+			statsMkRun(t, st, statsRunSpec{pr: pr, round: round, role: "claude-fix", kind: store.RunFix, state: store.RunVerified, outcome: "pushed",
+				created: at, submitted: at, ended: at.Add(30 * time.Minute)})
+		}
+		fix(st, own, 1, statsOct(2, 12, 0)) // magnum's, before the flip: counted
+		fix(st, own, 2, statsOct(3, 18, 0)) // magnum's, after the flip, before the return: none
+		st.Close()
+		ag := storetest.OpenFile(t, f.Ctx.Layout.FactoryAgentsDB())
+		rows, err := ag.UpsertRepo(context.Background(), store.Repo{NodeID: "factory-fix", Owner: "factory-fix", Name: "fix", Mode: store.RepoModePerPR})
+		if err != nil {
+			t.Fatal(err)
+		}
+		up, err := ag.UpsertPRFromGitHub(context.Background(), store.GitHubPR{RepoID: rows.ID, NodeID: "factory:fix:5", Number: 5,
+			URL: "https://github.com/talkable/talkable/pull/401", HeadSHA: "abcdef0123456789", GHState: store.GHOpen, InitialState: store.PRBaseline,
+			Identity: "fixer-app"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		fix(ag, up.PR, 1, statsOct(3, 10, 0)) // the factory's, after the flip: counted
+		fix(ag, up.PR, 2, statsOct(3, 14, 0)) // and its next cycle: counted
+		ag.Close()
+		if err := f.Ctx.LoadConfig(); err != nil {
+			t.Fatal(err)
+		}
+		r, err := statsGather(context.Background(), f.store(), f.Ctx.Layout, f.Ctx.Config, statsNow.Add(-7*24*time.Hour), statsNow, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Total.FixCycles != 3 {
+			t.Fatalf("FIX CYCLES = %d of a returning PR, want 3: magnum's before the flip and the factory's two after it", r.Total.FixCycles)
+		}
+
+		st = f.store()
+		if err := st.SetKV(context.Background(), fixwork.KVPRFixOwner(own.ID), `{"owner": "factory", "at": `); err != nil {
+			t.Fatal(err)
+		}
+		st.Close()
+		if _, err := statsGather(context.Background(), f.store(), f.Ctx.Layout, f.Ctx.Config, statsNow.Add(-7*24*time.Hour), statsNow, ""); err == nil ||
+			!strings.Contains(err.Error(), fmt.Sprintf("magnum's owner row of PR %d", own.ID)) {
+			t.Fatalf("stats over an owner row that does not read: %v, want it to fail naming the row", err)
 		}
 	})
 
