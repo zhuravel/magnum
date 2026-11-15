@@ -29679,6 +29679,60 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `TestAPromptsHashIsItsSharedBlocksANulAndItsText` and `TestASkillsSumIsTheCopyTheDaemonLoaded` (config), and the
     goldens `judge_rereview_local_check`, `judge_recovery_local_check` and `judge_rereview_local_round`.
 
+- **Magnum reads Linear issues** (2026-11-15, the operator's design of the same day, scope "read the issue
+  only"). A Linear key or link alone at a factory task's start was refused ("the factory reads no linear.app
+  issue: add what to do after <KEY>"), a task started only from the words after it, and a review round of a PR
+  that named a Linear key handed the judge no ticket. With `[linear] token_file` set, both read the issue as they
+  read a Jira ticket. Not in scope: the Linear state on the screen, in the PR's status comment or the tracking,
+  status moves and comments, a search, the keys found in the middle of your words (words, as before), the
+  issue's comments and attachments.
+  - The client (internal/linear): one GraphQL query, POST https://api.linear.app/graphql through curl via execx
+    as internal/jira reads Jira (`--disable --config -`, the config on stdin, HTTPS only, `globoff`, no redirect
+    followed, 20 s). The personal API key goes as `header = "Authorization: <key>"`, with no "Bearer"
+    (linear.app/developers/graphql: a personal key goes alone, an OAuth token with Bearer), read from a file
+    only its owner can open, so it never reaches argv, an environment, a log, an event or an error. The POST body
+    is `data-raw` (an `@` in it reads no file), quoted for curl's config. The issue's key goes in as the variable
+    `$id` of `query Issue($id: String!) { issue(id: $id) { … } }` after jira.IsKey checked it, never into the
+    query's text (`issue(id:)` takes the key, "ENG-123", by the schema). Kept: the identifier (a moved issue's
+    new key, as Jira's), the url (an https link on linear.app, else none and the heading is the key alone), the
+    title as Summary, the state's name as Status, no Type, priorityLabel as Priority ("" for "No priority"), the
+    first 50 labels (Linear's default page), the parent's identifier and title, the description (Markdown) cut
+    at jira.MaxDescription with the cut's line, and the creator's display name as Reporter (cut at MaxReporter,
+    never in ticket.md). Never a comment, an assignee, an attachment or an email. An answer with any GraphQL
+    error fails the read, a partial one included: one query reads one issue.
+  - The types stay in jira: the issue is a jira.Ticket and a failure a *jira.Error. Ticket.Markdown names no
+    tracker (its heading is the key and the URL, then Jira's sections), and the factory and the pipeline pass the
+    type everywhere; a package of its own would touch every reader for one more tracker, the general tracker
+    layer the design rejected. The error's message and cause are unexported, so jira exports what another
+    tracker's reader needs: NewError (a class, a code, a message), ReadTokenFor (ReadToken for a named setting,
+    whose errors say "linear.token_file …"; ReadToken calls it with "jira.token_file"), IsKey, and Shape (the
+    one shaping of a ticket's fields: one line each, the cuts; Jira's own parse goes through it too, its tests
+    unchanged).
+  - The class is decided by the answer's GraphQL error first, whatever the HTTP status, a 200 and a 4xx alike:
+    extensions.code RATELIMITED (or the SDK's type "ratelimited") is ClassStatus with Code 429, which the
+    factory's jiraDown and foundSilent take as no answer; AUTHENTICATION_ERROR ("authentication error") is
+    unauthorized; FORBIDDEN ("forbidden") forbidden; an error whose message begins "Entity not found" not_found;
+    then the HTTP status as Jira's (401, 403, 404, another status; a 200 with any other error is malformed);
+    then curl's exit (timeout, unreachable) and an answer that is not one (malformed). What the docs say:
+    linear.app/developers/rate-limiting, "GraphQL requests that exceed a rate limit return HTTP status code
+    429", with an errors entry whose extensions.code is RATELIMITED and a Retry-After header (the reviewer had
+    heard of a 400: the rule reads the code, and rows pin RATELIMITED with 400, 200 and 429);
+    linear.app/developers/graphql, the standard errors array with extensions "that may contain additional context
+    such as error codes", and "GraphQL queries can partially succeed with a 200 HTTP status", with no list of
+    codes; the schema, `issue(id:)` "fails if the issue does not exist or you cannot access it"; the SDK
+    (packages/sdk/src/error.ts) classes by extensions.type, falling back to the status (403 forbidden, 429 rate
+    limited, another 4xx authentication). Not in the docs: the not-found error's shape and status. "Entity not
+    found" is how Linear words it as far as we know, so both a 200 and a 400 of it are not_found, and the live
+    probe (`MAGNUM_LIVE_LINEAR=1` with the key file's path and an issue's key in MAGNUM_LIVE_LINEAR_TOKEN_FILE and
+    _KEY, linear/live_test.go) reads a key of no issue and checks its class. A message names Linear, the class,
+    the code (only one of upper-case words and underscores) and the status, never the answer's text or a key.
+  - Tests, each seen failing first on a stub client: `TestALinearIssueReadsAsATicket` (every field, the heading
+    and sections; an issue with nothing but a title says "(empty)" and has no Priority, Labels or Parent section;
+    a long description cut with the cut's line), `TestTheLinearKeyGoesToCurlOnStdinOnly` (argv, no environment,
+    the exact config, no Bearer, the body parsed back to the exact query and `$id`) and
+    `TestLinearAnswersTakeJirasClasses` (a row per class, RATELIMITED with 400, 200 and 429, no message with the
+    body, the key or the issue's key; the key file's errors).
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill
