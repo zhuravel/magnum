@@ -117,6 +117,62 @@ func TestTheLoopRecordCountsTheFactorysFixLoops(t *testing.T) {
 	}
 }
 
+// A loop record that does not read is never replaced in silence (P3-6 of
+// T4a.3b's review: nextLoop ignored its read error and loopOf started a
+// fresh record on one, so the next write replaced the damaged loop.json,
+// its counts, runs and spans gone, and `magnum factory stats` could go
+// down): a fix asked over it waits in line, said once in fix.refused,
+// naming the record, which stays byte for byte, and no fixer starts; no
+// write of the record replaces it either. Once you repair it, or move it
+// aside, the fix starts.
+func TestALoopRecordThatDoesNotReadIsNeverReplacedInSilence(t *testing.T) {
+	r := newSettleRig(t)
+	w, _ := r.fixerAtWork(r.fixes, shopPR)
+	if q := r.ask(ReqFixStop, FixStopPayload{PRRef: shopPR}); q.State != registry.RequestDone {
+		t.Fatalf("the stop: %s %q", q.State, q.Result)
+	}
+	path := r.e.loopPath(r.work(w.ID))
+	good, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	damaged := []byte(`{"work": 1, "counts": {"by_hand": 1`)
+	if err := os.WriteFile(path, damaged, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if q := r.ask(ReqFix, FixPayload{PRRef: shopPR}); q.State != registry.RequestDone {
+		t.Fatalf("magnum fix over a damaged record: %s %q", q.State, q.Result)
+	}
+	for range 3 {
+		r.fixTick()
+	}
+	if n := len(r.rt.fixerStarts()); n != 1 {
+		t.Fatalf("%d fixer starts, want the first loop's alone", n)
+	}
+	if got := r.work(w.ID).Phase; got != registry.PRWorkQueued {
+		t.Fatalf("the fix over a damaged record is %s, want it waiting in line", got)
+	}
+	if evs := r.eventsWith("fix.refused", "the loop's record "+path+" does not read"); len(evs) != 1 {
+		t.Fatalf("fix.refused %+v, want one naming the record", r.events(0, "fix.refused"))
+	}
+	if err := r.e.writeLoop(r.work(w.ID), fixLoop{Work: w.ID}); err == nil || !strings.Contains(err.Error(), "does not read") {
+		t.Errorf("a write over the damaged record: %v, want it refused", err)
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != string(damaged) {
+		t.Fatalf("the damaged record after the waits: %q, %v; want it as it was", b, err)
+	}
+	if err := os.WriteFile(path, good, 0o600); err != nil { // you repair it
+		t.Fatal(err)
+	}
+	r.fixTick()
+	if n := len(r.rt.fixerStarts()); n != 2 {
+		t.Fatalf("%d fixer starts after the repair, want the second loop's", n)
+	}
+	if c := r.loop(w.ID).Counts; c.ByHand != 2 {
+		t.Errorf("the counts after the repair %+v, want the first loop's carried on and one more", c)
+	}
+}
+
 // loopAtCycle2 runs a loop on shopPR, of cap cycles, to the start of its
 // cycle 2, whose fixer toReviewing parked after cycle 1.
 func (r *settleRig) loopAtCycle2(cycles int) registry.PRWork {

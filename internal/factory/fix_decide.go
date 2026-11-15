@@ -138,7 +138,11 @@ func (e *Engine) decidePlanOf(ctx context.Context, p FixDecidePayload) (decidePl
 	if why, low := e.threadsLow(ctx, w); low {
 		return decidePlan{}, fmt.Errorf("%s; nothing was posted: run it again once the budget recovers", why)
 	}
-	read := e.readExternal(ctx, w, fp, e.nextLoop(w, fixDecideBy, e.now().UTC())) // the calls the loop it queues would ask
+	next, err := e.nextLoop(w, fixDecideBy, e.now().UTC()) // the calls the loop it queues would ask
+	if err != nil {
+		return decidePlan{}, fmt.Errorf("%s: %w; nothing was posted", label, err)
+	}
+	read := e.readExternal(ctx, w, fp, next)
 	if read.err != nil {
 		return decidePlan{}, fmt.Errorf("%s: the other reviewers' threads could not be read (%s); nothing was posted", label,
 			fixwork.UnreadCause(read.err))

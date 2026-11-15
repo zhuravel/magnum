@@ -29612,6 +29612,17 @@ skill versions); people add theirs to the sections before it, at the end of the 
     rows "you stopped it while the PR still needs you" (a held loop you stop is done) and "the factory's loop ended
     done after magnum's ended on you" (the factory's newest end stands over magnum's pre-flip LeftToYou), which kill
     lefttoyou-any and wff-lefttoyou-kept.
+  - P3-6, **a loop record that does not read is never replaced in silence**: `nextLoop` ignored its read error and
+    `loopOf` started a fresh record on one, so the next write replaced the damaged loop.json, its Counts, Runs and
+    Spans gone (`magnum factory stats` could go down while the status file kept its larger counts). Now `nextLoop`
+    returns the error (a start waits in line, retried each tick and said once in fix.refused: "the loop's record
+    <path> does not read (…): it is kept as it is; repair it, or move it aside, and the fix goes on"; the decide refuses
+    with nothing posted), and `writeLoop` refuses to write over a record that does not read, whoever writes, so no
+    writer replaces it. Chosen over moving the record aside and starting afresh, which would lose the counts and the
+    calls it asks of you: the fixer side fails closed, and you choose. Atomic writes make the damage rare. Test:
+    `TestALoopRecordThatDoesNotReadIsNeverReplacedInSilence` (failing first: a second fixer started over the damaged
+    record): the fix waits queued, one fix.refused names the record, a write is refused, the bytes stay, and once
+    repaired the fix starts and the counts carry on.
 
 ## Learned rules
 
