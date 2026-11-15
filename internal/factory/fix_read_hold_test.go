@@ -148,8 +148,8 @@ func TestAFixWithFindingsGoesOnWhenTheOtherReviewersFileCannotBeWritten(t *testi
 // short) records it in the loop's record, and the loop's end says so, with
 // what reads them again: fix.replied, the end's own words (a clean end, a
 // quiet one, the attention of one that needs you, which `magnum fix
-// --done` then refuses, since the fixer may have left more), and the next
-// cycle that read them says nothing of it.
+// --done` then refuses, since the fixer may have left more; never a failed
+// run's), and the next cycle that read them says nothing of it.
 func TestALoopWhoseOthersWereNotReadSaysSoAtItsEnd(t *testing.T) {
 	const unread = "the other reviewers' threads and comments were not read (HTTP 502): `magnum fix example/shop#7` reads them again"
 	badGateway := func(r *settleRig) {
@@ -213,6 +213,22 @@ func TestALoopWhoseOthersWereNotReadSaysSoAtItsEnd(t *testing.T) {
 		q := r.ask(ReqFixDone, FixDonePayload{PRRef: shopPR, Seen: fixwork.AttentionMessage(l.Attention.Why)})
 		if q.State != registry.RequestFailed || !strings.Contains(q.Result, "`magnum fix example/shop#7` reads them again") {
 			t.Fatalf("fix --done %s %q, want it refused: the fixer may have left more", q.State, q.Result)
+		}
+	})
+	// Every end but a failed run says it (the review of T4a.3a2, its
+	// P3-5): a failed run's words carry no unread line.
+	t.Run("a failed run", func(t *testing.T) {
+		r := newSettleRig(t)
+		badGateway(r)
+		w, run := r.fixerAtWork(r.fixes, shopPR)
+		r.rt.endFixer(run, store.RunEnded, "", false) // no report: the run failed
+		r.fixTick()
+		l := r.loop(w.ID)
+		if l.Attention == nil || l.Attention.Cause != causeFailed || strings.Contains(l.Attention.Why, "other reviewers") {
+			t.Fatalf("the attention %+v, want the failure without the unread items' line", l.Attention)
+		}
+		if evs := r.events(0, "fix.failed"); len(evs) != 1 || strings.Contains(evs[0].Text, "other reviewers") {
+			t.Fatalf("fix.failed %+v, want the failure without the unread items' line", evs)
 		}
 	})
 	t.Run("read by the next cycle", func(t *testing.T) {
