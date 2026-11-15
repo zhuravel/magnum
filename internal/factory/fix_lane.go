@@ -192,12 +192,16 @@ func (l fixLane) Plan(ctx context.Context, kind string, pr PRRef) (FixPlan, erro
 	default:
 		return FixPlan{}, errLaterBuild("a plan of " + kind)
 	}
-	fp, w, err := l.e.fixAskable(ctx, pr)
+	fp, w, c, err := l.e.fixAskableFor(ctx, pr)
 	if err != nil {
 		return FixPlan{}, err
 	}
 	text := fmt.Sprintf("would queue a fix of magnum's review %s on %s at %s (cycle 1 of %d): %d of %d fix loops at work",
 		fp.Review.URL, prLabel(pr), textx.ShortSHA(fp.Head), l.e.fixCap(pr.Repo), l.e.fixAtWork(ctx), max(l.e.cfg.Factory.FixMaxActive, 1))
+	if c != nil { // fix_parent_conflict.go: the merge alone
+		text = fmt.Sprintf("would queue a fix of %s at %s (cycle 1 of %d): %s", prLabel(pr), textx.ShortSHA(fp.Head), l.e.fixCap(pr.Repo),
+			conflictWords(*c, fp.Review.SHA))
+	}
 	if w.Phase == registry.PRWorkQueued {
 		text = fmt.Sprintf("a fix of %s is queued: it would fix the newest head, %s", prLabel(pr), textx.ShortSHA(fp.Head))
 	}
@@ -320,10 +324,27 @@ func (e *Engine) fixAskable(ctx context.Context, pr PRRef) (FixPR, registry.PRWo
 	case !fp.HasReview:
 		return FixPR{}, w, fmt.Errorf("magnum has posted no review on %s: nothing to fix", prLabel(pr))
 	case fp.Review.Findings() == 0 && fp.Review.OpenProblems() == 0 && !e.reviewDescribes(pr.Repo, pr.Number, fp.Review.SHA):
-		return FixPR{}, w, fmt.Errorf("magnum's last review of %s found nothing to fix; the other reviewers' items come with the next build "+
-			"of the fix lane", prLabel(pr))
+		// fix_parent_conflict.go: a conflict with the base is work (askConflict, fixQueue and Plan's)
+		return FixPR{}, w, foundNothing{fp: fp, w: w, why: fmt.Sprintf("magnum's last review of %s found nothing to fix; the other "+
+			"reviewers' items come with the next build of the fix lane", prLabel(pr))}
 	}
 	return fp, w, nil
+}
+
+// fixAskableFor is fixAskable, a review that found nothing on a PR that
+// conflicts with its base asked for the merge alone (askConflict: the
+// conflict, nil for a fix of the review).
+func (e *Engine) fixAskableFor(ctx context.Context, pr PRRef) (FixPR, registry.PRWork, *fixwork.Conflict, error) {
+	fp, w, err := e.fixAskable(ctx, pr)
+	nothing, ok := errors.AsType[foundNothing](err)
+	if !ok {
+		return fp, w, nil, err
+	}
+	c, err := e.askConflict(ctx, nothing)
+	if err != nil {
+		return FixPR{}, w, nil, err
+	}
+	return nothing.fp, nothing.w, &c, nil
 }
 
 // settleDue reports whether held PR work w holds a fixer's turn that waits
@@ -341,7 +362,7 @@ func (e *Engine) settleDue(w registry.PRWork) bool {
 // pause, the GitHub budget, a free loop) and that it starts only while the
 // PR is still at that head (fixStartable).
 func (e *Engine) fixQueue(ctx context.Context, pr PRRef) (string, error) {
-	fp, w, err := e.fixAskable(ctx, pr)
+	fp, w, c, err := e.fixAskableFor(ctx, pr) // fix_parent_conflict.go: a conflict is work too (c)
 	if err != nil {
 		return "", err
 	}
@@ -351,6 +372,9 @@ func (e *Engine) fixQueue(ctx context.Context, pr PRRef) (string, error) {
 	if _, ci := e.queuedCIFix(w); ci && w.Phase == registry.PRWorkQueued { // fix_ci.go: the queued CI fix keeps its head
 		return "", fmt.Errorf("a CI fix of %s is queued: its push gets magnum's re-review, whose findings its loop fixes; stop it to fix "+
 			"magnum's review now", prLabel(pr))
+	}
+	if err := e.noteConflictAsk(w, fp, c); err != nil {
+		return "", fmt.Errorf("%s: the fix's conflict could not be recorded before its start (%w); nothing was queued", prLabel(pr), err)
 	}
 	if w.Phase == registry.PRWorkQueued {
 		if err := e.reg.UpdatePRWork(ctx, w.ID, []string{registry.PRWorkQueued}, "", func(u *registry.PRWorkUpdate) { u.Set("head", fp.Head) }); err != nil {
@@ -379,6 +403,9 @@ func (e *Engine) fixQueue(ctx context.Context, pr PRRef) (string, error) {
 	}
 	answer := fmt.Sprintf("queued a fix of %s at %s: %s, if the PR is still at %s", prLabel(pr), textx.ShortSHA(fp.Head), starts,
 		textx.ShortSHA(fp.Head))
+	if c != nil {
+		answer += "; " + conflictWords(*c, fp.Review.SHA)
+	}
 	if fp.BaseRef == "" && e.mergeGit() != nil { // fix_parent.go: the merge step merges a base the PR names, never the default branch
 		answer += "; no parent merge: the PR's base branch is not known yet"
 	}

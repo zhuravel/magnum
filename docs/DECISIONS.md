@@ -30185,10 +30185,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
     databases and loads nothing. `TestAParentMergeThatChangesTheSchemaLoadsItBeforeTheFixer` replaces the engine's
     test at the copies' level (a fix copy reset at the merge, a per-PR checkout with no reset).
   - **The fixer's merge `magnum push` handed over** (`handedPush`, item 2). The settle of a turn that pushed looks
-    first, off the loop: GitHub (ViewPR) still at the turn's HeadBefore, the head one merge by the bot as author and
-    committer with HeadBefore first (`fixwork.HandedMergeOf`, exact), changing workflow files, and for a merge bound
-    to its y the tip the question named; then the base fetched (bounded) and `pushMerge` as the daemon's merge, with
-    fix.parent_pushed; the settle then confirms that head as any push (its `notePush`). A refusal ends the loop
+    first: on the loop, the local reads (the head one merge by the bot as author and committer with HeadBefore first,
+    `fixwork.HandedMergeOf`, exact, changing workflow files; any other push starts no step), then off the loop
+    (WorkMerge) GitHub (ViewPR) still at the turn's HeadBefore, for a merge bound to its y the tip the question named,
+    the base fetched (bounded) and `pushMerge` as the daemon's merge, with fix.parent_pushed; the settle then confirms
+    that head as any push (its `notePush`), the step's answer kept for the head while the confirmation looks. A refusal ends the loop
     needing you (`settledHandRefused`: `fixwork.HandRefusedWords` with the merge by hand and the calls the loop
     carries). No record: a restart that finds GitHub at the merge confirms it as the fixer's push, one that finds
     HeadBefore hands it over again. U3: the Workflows token carries the merge alone, and the factory takes path (a):
@@ -30243,8 +30244,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
     refuses a merge's plan on another kind). The reboot drain's merge half is a row of `TestInstallDrainWaitsForAFixJob`
     (its staging half stays the engine's). TestADaemonsMergeOfTheParentIsNoPushOfYours is, in the factory's meaning,
     `TestAfterTheDaemonsMergeEveryHeadTheFactoryComparesIsTheMerge` (J1 with the registry at the old head and at the
-    merge) with `TestTheDaemonsMergeOfTheParentStartsTheCIWorkflowAfterTheGrace` (S1's row of the daemon's merge and
-    the moved-head check) and the HeadBefore, work head and pushed-head checks of the first-cycle test. New:
+    merge) with S1's rows of `TestAPushMagnumMadeStartsTheCIWorkflowOnceAfterAGrace`, "the daemon's merge of the
+    parent" (the moved-head check: no start while magnum's registry shows the old head, one at the merge after the
+    grace; its mutant, no notePush after the merge's push, fails it) and "the handed merge's push", and the
+    HeadBefore, work head and pushed-head checks of the first-cycle test. The held turn's check (settleHeld's
+    t.Pushed) after a merge is S4's test's (below): its held turns start from the merge. New:
     TestARestartDuringTheParentsMergeGoesOnFromGitHubsHead (cut after the push: one merge; cut before it: made again,
     pushed once), TestAMergeOfTheParentRunsOffTheLoop (a tick and a request answered while the fetch, then the push,
     wait), TestAGhFixerGetsNoMergeOfTheParent, TestAHandedPushOfFixesBesideTheMergeIsNeverPushedWithTheWorkflowsToken
@@ -30279,6 +30283,31 @@ skill versions); people add theirs to the sections before it, at the end of the 
   round's case has BaseSHA M and the remerge diff), "a small P3 fix after the merge" (skipped: the fix's 3 lines and
   the remerge's 2, where HeadBefore..head is 503) and "a fixer that committed before its merge" (a round from
   HeadBefore, no skip, fix.local_full).
+- **A conflict is work for a fix** (2026-11-15, T4c.1's item 5; the port of the engine's forMerge, requestBaseCheck
+  and dropMergedConflicts). A fix asked on a PR whose last review of magnum's found nothing but which conflicts with
+  its base starts for the merge alone: fixAskable's "found nothing" refusal is typed (`foundNothing`), and the ask
+  and its plan (`fixAskableFor`, `askConflict`) fetch the base in the request handler within `fixRequestFetch` and
+  look in the main clone (`requestLook`, the second of the two request-handler fetches U2 names, each the base
+  branch alone, each stalling the lane's goroutine at most 30 s); the answer says "the fixer merges master at c0c0c0c
+  (1 conflicting file): magnum's review of a1b2c3d found nothing". The queued fix keeps the conflict the request found
+  in `conflict.json` in the PR work's folder until its loop ends (`queuedConflict`; the start's found-nothing
+  refusal lets it through), which its loop carries (`fixLoop.ForMerge`), and its prompt says NoFindings. Its step
+  looks again after the claim: a fetch that fails keeps the tip the request fetched (fix.conflict_unchecked says
+  so), and a conflict that is gone by then ends the loop quietly (fix.ended, "nothing to fix: the head … merges …
+  cleanly now"). Below the floor the ask fetches nothing: the fix waits in line, and its step looks when it starts
+  (a look that fails then, with no tip from the request, ends the loop quietly). A stop during the step's fetch
+  stops the loop quietly (no warning, no fixer, no failure: the stop cancels the step, which writes nothing more).
+  The settle drops the conflict entries whose base tip is an ancestor of the head the fixer pushed
+  (`dropMergedConflicts`, fix.conflict_merged), and keeps them for a push without the tip. S5: the other reviewers'
+  read of such a PR is T4d's, in the same branch of fixAskable; the branch that lands second wires the engine's
+  order (othersWaiting asks for the conflict only when nothing else starts the job), with a row. Tests (each fails
+  with `askConflict` switched off, the base's refusal; the settle's row with `dropMergedConflicts` cut):
+  TestAHandStartedFixOnAConflictingPRWhoseReviewFoundNothingStartsAndNamesTheBase, TestAMergeOnlyFixWhoseGuardFetchFailsMergesTheTipTheRequestFetched,
+  TestAMergeOnlyFixWhoseConflictIsGoneEndsQuietly, TestAStopDuringTheBaseFetchStopsTheFixQuietly,
+  TestAConflictTheFixerMergedAndPushedAsksNothing (both rows), TestAPushWhoseFirstCommitMergesTheBaseSettles, and
+  `TestBelowTheFloorTheConflictsFixWaitsInLineAndFetchesNothing` in place of
+  TestAConflictDoesNotStartAFixWhoseOtherReviewersReadHitTheRateLimit's floor half (its other reviewers' half goes
+  to T4d).
 
 ## Learned rules
 

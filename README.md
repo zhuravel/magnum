@@ -4653,7 +4653,11 @@ stages = [
   (`fix.parent_skipped`); a merge the factory refuses (master, main, the default branch or the base as the PR's
   branch, an App without Workflows, the PR's own workflow changes, a forged object) leaves the fixer to start
   without it, and the loop's end needs you for it with the merge by hand; a look that fails never blocks the fix
-  (`fix.conflict_unchecked`). A later cycle merges again only on a conflict, which is the fixer's. The record of the
+  (`fix.conflict_unchecked`). A later cycle merges again only on a conflict, which is the fixer's. A fix asked on a
+  PR whose last review of Magnum's found nothing, but which conflicts with its base, starts for the merge alone: the
+  ask fetches the base within 30 seconds and says the fixer merges it (below the floor it fetches nothing and the
+  fix looks when it starts); a conflict gone by the fix's start ends it quietly, and a conflict entry of a push that
+  holds the merged tip asks nothing (`fix.conflict_merged`). The record of the
   merge (`parent.json` in the PR work's folder) is written before its push, so a restart goes on from GitHub's head
   with one merge. A fixer's merge that `magnum push` handed over (exit 4: it carries the base's workflow files) is the
   factory's to push at the settle, off the loop, only as one merge by the bot on the head GitHub still has, of the

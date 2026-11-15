@@ -85,6 +85,10 @@ func TestAPushMagnumMadeStartsTheCIWorkflowOnceAfterAGrace(t *testing.T) {
 	if calls := r.ci.callsOf("dispatch:"); len(calls) != 1 {
 		t.Errorf("dispatches = %q, want one per head", calls)
 	}
+	// S1 of T4c.1's brief: every push the merge of the parent adds reaches
+	// the push hook (fix_parent_restart_test.go).
+	t.Run("the daemon's merge of the parent", daemonsMergeStartsCI)
+	t.Run("the handed merge's push", handedMergeStartsCI)
 }
 
 // A start of ci.yml cancels a run of the same branch that is in progress

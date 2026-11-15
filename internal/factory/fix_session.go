@@ -507,8 +507,11 @@ func (e *Engine) fixerInput(w registry.PRWork, run *fixRun, fc FixCheckout, ci b
 			in.MergedBase, in.MergedSHA = rec.Base, rec.Tip
 		}
 	}
-	if e.loopOf(w).Mode == FixModeMerge {
+	switch l := e.loopOf(w); {
+	case l.Mode == FixModeMerge:
 		in.MergeOnly, in.OwnPR, in.ReviewURL, in.ReviewFile = true, false, "", ""
+	case l.ForMerge != nil && w.Cycle <= 1: // fix_parent_conflict.go: the merge alone, magnum's review found nothing
+		in.NoFindings = true
 	}
 	return in
 }

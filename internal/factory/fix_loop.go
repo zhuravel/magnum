@@ -558,6 +558,9 @@ func (e *Engine) beginLoop(w registry.PRWork, by string, ci *fixwork.CIFixStart)
 	if a, ok := e.queuedMerge(w); ok { // fix_parent_request.go: a merge of the parent alone, bound to its y
 		l.Mode, l.Asked = FixModeMerge, a.Asked
 	}
+	if a, ok := e.queuedConflict(w); ok { // fix_parent_conflict.go: a fix of a conflict alone
+		l.ForMerge = &a.Conflict
+	}
 	l.openSpan(now) // an earlier loop's span a crash left open ends here
 	if err := e.writeLoop(w, l); err != nil {
 		return fmt.Errorf("the loop's record cannot be written (%w)", err)

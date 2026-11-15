@@ -242,7 +242,8 @@ func (e *Engine) dropParent(w registry.PRWork) {
 	if err := os.Remove(e.parentPath(w)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		e.log.Warn("fix lane: drop the merge of the parent", "work", w.ID, "err", err)
 	}
-	e.dropMergeAsk(w) // fix_parent_request.go: a merge by request ends with its loop
+	e.dropMergeAsk(w)    // fix_parent_request.go: a merge by request ends with its loop
+	e.dropConflictAsk(w) // fix_parent_conflict.go: and so does a fix of a conflict alone
 }
 
 // parentJob is a step of the merge of the parent that runs off the loop
@@ -566,9 +567,14 @@ func (e *Engine) lookFailed(ctx context.Context, in parentIn, job *parentJob, re
 	}
 	then := in.role.Name + " starts without the merge step"
 	rec.State, rec.Why = parentUnchecked, textx.Clip(textx.FirstLine(execx.Redact(err.Error())), 300)
-	if c := in.forTip; c != nil {
+	switch c := in.forTip; {
+	case c != nil && c.SHA != "":
 		then = fmt.Sprintf("%s merges the tip %s that the request fetched", in.role.Name, textx.ShortSHA(c.SHA))
 		rec.State, rec.Conflict, rec.Tip = parentLooked, c, c.SHA
+	case c != nil: // asked below the floor, the request fetched nothing: no conflict to merge is known
+		rec.State = parentGone
+		rec.Why = fmt.Sprintf("nothing to fix: %s (%s), and magnum's review on %s found nothing", what, rec.Why, textx.ShortSHA(in.pr.Review.SHA))
+		return rec, e.writeParent(in.w, job, rec)
 	}
 	if werr := e.writeParent(in.w, job, rec); werr != nil {
 		return rec, werr

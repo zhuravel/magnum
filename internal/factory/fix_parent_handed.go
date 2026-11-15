@@ -72,35 +72,62 @@ func (e *Engine) handedPush(ctx context.Context, w registry.PRWork, t *fixerTurn
 			e.fixNote(ctx, w, "handed: runs", fmt.Sprintf("magnum pushes the fixer's merge %s off the loop: the settle waits", textx.ShortSHA(head)))
 			return true
 		}
-		e.forgetParentJob(w.ID, job)
 		switch {
 		case e.bgCtx.Err() != nil:
 			return true
 		case job.err != nil:
+			e.forgetParentJob(w.ID, job)
 			e.failTurn(ctx, w, *t, fmt.Sprintf("fix settle failed: magnum's push of %s's merge %s: %v", run.role.Name, textx.ShortSHA(head), job.err))
 			return true
 		case job.handed.refused != "":
+			e.forgetParentJob(w.ID, job)
 			e.handRefused(ctx, w, *t, run, job.handed.refused)
 			return true
 		}
+		return false // kept for this head: the confirmation's next looks need no new step
+	}
+	// The local reads first, on the loop: a push that is no merge carrying
+	// workflow files (every fixer's push but a handed one) starts no step.
+	commits, err := git.FirstParentIdentities(ctx, t.CheckoutPath, t.HeadBefore, head)
+	if err != nil {
 		return false
+	}
+	workflows, err := git.ChangedPaths(ctx, t.CheckoutPath, t.HeadBefore, head, fixwork.WorkflowsPath)
+	if err != nil || len(workflows) == 0 {
+		return false
+	}
+	h := handedHead{workflows: len(workflows)}
+	if h.tip, h.handed = fixwork.HandedMergeOf(commits, t.HeadBefore, who.Email); !h.handed {
+		if h.beside, h.handed = besideMerge(commits, who.Email); !h.handed {
+			return false
+		}
 	}
 	l := e.loopOf(w)
 	in := parentIn{w: w, role: run.role, pr: run.pr, fc: e.turnCheckout(w, *t), mode: l.Mode, asked: l.Asked, as: e.pollIdentity(w)}
 	turn := *t
 	e.goParent(w, jobHanded, head, "push of the fixer's merge of the parent of "+workKey(w), func(ctx context.Context, job *parentJob) error {
 		var err error
-		job.handed, err = e.pushHanded(ctx, git, in, turn, id.Name, who.Email, head)
+		job.handed, err = e.pushHanded(ctx, git, in, turn, id.Name, h, head)
 		return err
 	})
 	e.fixNote(ctx, w, "handed: runs", fmt.Sprintf("magnum pushes the fixer's merge %s off the loop: the settle waits", textx.ShortSHA(head)))
 	return true
 }
 
+// handedHead is what the loop's local reads found of a head a fixer's turn
+// left: one merge by the bot of tip (beside 0), or its merge with beside
+// commits of the fixer's on top (U3), carrying workflows workflow files.
+type handedHead struct {
+	handed    bool
+	tip       string
+	beside    int
+	workflows int
+}
+
 // pushHanded is the handed step off the loop (the file's doc) of head, the
-// head the fixer's turn t left in its checkout, as the fixer identity name
-// whose bot's email is email.
-func (e *Engine) pushHanded(ctx context.Context, git MergeGit, in parentIn, t fixerTurn, name, email, head string) (handedResult, error) {
+// head the fixer's turn t left in its checkout (h, the loop's reads of it),
+// as the fixer identity name.
+func (e *Engine) pushHanded(ctx context.Context, git MergeGit, in parentIn, t fixerTurn, name string, h handedHead, head string) (handedResult, error) {
 	w, base := in.w, in.pr.BaseRef
 	if e.d.GitHub == nil {
 		return handedResult{}, nil
@@ -108,23 +135,11 @@ func (e *Engine) pushHanded(ctx context.Context, git MergeGit, in parentIn, t fi
 	if v, err := e.d.GitHub.ViewPR(ctx, w.Repo, w.Number); err != nil || v.HeadSHA != t.HeadBefore { // pushed by the pane, or the branch moved
 		return handedResult{}, nil
 	}
-	dir := t.CheckoutPath
-	commits, err := git.FirstParentIdentities(ctx, dir, t.HeadBefore, head)
-	if err != nil {
-		return handedResult{}, nil
-	}
-	workflows, err := git.ChangedPaths(ctx, dir, t.HeadBefore, head, fixwork.WorkflowsPath)
-	if err != nil || len(workflows) == 0 {
-		return handedResult{}, nil
-	}
-	tip, handed := fixwork.HandedMergeOf(commits, t.HeadBefore, email)
-	if !handed {
-		if n, ok := besideMerge(commits, email); ok { // U3: the Workflows token carries the merge alone
-			return handedResult{refused: fmt.Sprintf("its push carries %s beside its merge of %s, and the merge brings workflow changes (%s), "+
-				"which magnum pushes with its own Workflows token for the merge alone", textx.Count(n, "commit", "commits"), base,
-				textx.Count(len(workflows), "file", "files"))}, nil
-		}
-		return handedResult{}, nil
+	dir, tip := t.CheckoutPath, h.tip
+	if h.beside > 0 { // U3: the Workflows token carries the merge alone
+		return handedResult{refused: fmt.Sprintf("its push carries %s beside its merge of %s, and the merge brings workflow changes (%s), "+
+			"which magnum pushes with its own Workflows token for the merge alone", textx.Count(h.beside, "commit", "commits"), base,
+			textx.Count(h.workflows, "file", "files"))}, nil
 	}
 	if a := in.asked; a != nil && in.mode == FixModeMerge && !strings.EqualFold(tip, a.Tip) { // fix_parent_request.go: the tip the y named
 		return handedResult{handed: true, refused: fmt.Sprintf("it merges %s at %s, not the tip %s you were asked about", base, textx.ShortSHA(tip),
@@ -137,7 +152,7 @@ func (e *Engine) pushHanded(ctx context.Context, git MergeGit, in parentIn, t fi
 		clone, _ = e.d.Copies.FixClone(ctx, w)
 	}
 	fctx, cancel := context.WithTimeout(ctx, e.requestFetchBound())
-	err = git.FetchBranch(fctx, cmp.Or(clone, dir), base)
+	err := git.FetchBranch(fctx, cmp.Or(clone, dir), base)
 	cancel()
 	if err != nil {
 		return handedResult{}, fmt.Errorf("the fetch of %s: %w", base, err)

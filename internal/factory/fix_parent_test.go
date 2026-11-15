@@ -59,7 +59,8 @@ type fakeMergeGit struct {
 	own       []string
 	schema    []string
 	chain     []gitx.CommitIdentity
-	notOnTip  string // a commit that is on no tip of the base (a forged origin ref's)
+	notOnTip  string   // a commit that is on no tip of the base (a forged origin ref's)
+	withTip   []string // heads that hold the tip: a fixer's push of its merge
 	pushErr   error
 	forged    bool
 	gates     map[string]chan struct{}
@@ -129,6 +130,8 @@ func (g *fakeMergeGit) IsAncestor(_ context.Context, _, ancestor, rev string) (b
 		return true, nil
 	case g.notOnTip != "" && ancestor == g.notOnTip:
 		return false, nil
+	case ancestor == g.tip && slices.Contains(g.withTip, rev): // a push that merged the tip
+		return true, nil
 	case ancestor == g.tip && rev == parentMerge: // the daemon's merge holds the tip
 		return true, nil
 	case ancestor == g.tip:

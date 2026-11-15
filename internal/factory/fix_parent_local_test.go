@@ -111,6 +111,37 @@ func TestAHeldTurnsLocalRoundReviewsTheFixersOwnChangeAfterItsMergeOfTheBase(t *
 	})
 }
 
+// After the daemon's merge a held cycle's turn starts from the merge (S3 of
+// T4c.1's brief): GitHub at the merge is no push of the held turn's
+// (settleHeld's check of t.Pushed does not fail the loop), and the local
+// round and the skip rule measure the fixer's commits after the merge
+// alone; and a next cycle after the fixer's push starts, F2's end of a
+// loop whose PR moved off its head not firing.
+func TestAHeldCycleAfterTheDaemonsMergeReviewsTheFixAlone(t *testing.T) {
+	r, git := heldConflict(t)
+	git.set(func(g *fakeMergeGit) { g.conflicts, g.behind = nil, true })
+	run := heldStart(r)
+	r.heldTurn(run, fixerFix)
+	calls := r.review.calls()
+	if len(calls) != 1 || calls[0].BaseSHA != parentMerge || calls[0].HeadSHA != fixerFix {
+		t.Fatalf("local rounds %+v, want one of the fixer's commits after the merge %s", calls, parentMerge[:7])
+	}
+	if evs := r.events(0, "fix.failed"); len(evs) != 0 {
+		t.Fatalf("fix.failed %+v: the merge was taken for the held turn's push", evs)
+	}
+
+	p := newParentRig(t)
+	p.git.set(func(g *fakeMergeGit) { g.behind = true })
+	w := p.start()
+	p.toNextCycle(w, 1, headB) // fails the test unless cycle 2 starts
+	for range 2 {
+		p.fixTick()
+	}
+	if evs := p.eventsWith("fix.ended", "the fix loop ends before cycle 2"); len(evs) != 0 {
+		t.Fatalf("fix.ended %+v: F2 took the merge for a move of the PR", evs)
+	}
+}
+
 // heldStart hands the shop PR over, queues its fix and runs the ticks until
 // its fixer's held turn went out (the claim, the merge of the parent off
 // the loop); it returns the turn's run.

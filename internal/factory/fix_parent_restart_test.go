@@ -194,33 +194,70 @@ func TestAfterTheDaemonsMergeEveryHeadTheFactoryComparesIsTheMerge(t *testing.T)
 	}
 }
 
-// The merge's CI workflow starts after the grace as any push the factory
-// made (S1 of T4c.1's brief): the daemon's merge is noted once git push
-// returns, and while magnum's registry still shows the head it was made on
-// the start waits for magnum's poll, then starts at the merge.
-func TestTheDaemonsMergeOfTheParentStartsTheCIWorkflowAfterTheGrace(t *testing.T) {
+// daemonsMergeStartsCI is the row "the daemon's merge of the parent" of
+// TestAPushMagnumMadeStartsTheCIWorkflowOnceAfterAGrace (S1 of T4c.1's
+// brief): the daemon's merge is noted once git push returns, and while
+// magnum's registry still shows the head it was made on the start waits for
+// magnum's poll (S3), then starts at the merge, once, after the grace.
+func daemonsMergeStartsCI(t *testing.T) {
 	r := newParentRig(t)
+	ci := r.withCIDispatch()
+	r.git.set(func(g *fakeMergeGit) { g.behind = true })
+	r.start()
+	r.wantCIStartAt(ci, parentMerge, headA)
+}
+
+// handedMergeStartsCI is the row "the handed merge's push": the settle
+// confirms the daemon's push of the fixer's merge and notes it as any push.
+func handedMergeStartsCI(t *testing.T) {
+	r := merging(t)
+	ci := r.withCIDispatch()
+	r.handedConflict(nil)
+	r.fixTick()
+	r.fixTick()
+	if _, pushes := r.git.made(); len(pushes) != 1 {
+		t.Fatalf("pushes %v, want the handed merge's", pushes)
+	}
+	r.wantCIStartAt(ci, fixerMerge, "")
+}
+
+// withCIDispatch gives the shop PR's repository ci_dispatch = "ci.yml"
+// and the rig a CI reader, which it returns.
+func (r *parentRig) withCIDispatch() *fakeCI {
 	ci := &fakeCI{}
 	r.e.d.CI, r.deps.CI = ci, ci
 	r.cfg.Repos = append(r.cfg.Repos, config.Repo{Repo: "example/shop", CIDispatch: "ci.yml"})
-	r.git.set(func(g *fakeMergeGit) { g.behind = true })
-	r.start()
-	r.clock.Add(ciPushGrace)
+	return ci
+}
+
+// wantCIStartAt checks that the factory's push of head starts ci.yml on
+// the PR's branch after the grace, once, and not while magnum's registry
+// still shows from (the head the push moved the PR from; "" for none).
+func (r *parentRig) wantCIStartAt(ci *fakeCI, head, from string) {
+	r.t.Helper()
 	r.fixTick()
 	if calls := ci.callsOf("dispatch:"); len(calls) != 0 {
-		t.Fatalf("dispatched %q while magnum's registry shows the head the merge was made on", calls)
+		r.t.Fatalf("dispatched %q within the grace", calls)
+	}
+	r.clock.Add(ciPushGrace)
+	if from != "" {
+		r.fixTick()
+		if calls := ci.callsOf("dispatch:"); len(calls) != 0 {
+			r.t.Fatalf("dispatched %q while magnum's registry shows the head the merge was made on", calls)
+		}
 	}
 	r.fixes.setCI(func(c *FixCIPR) {
-		c.PR.HeadSHA = parentMerge
-		c.Files = store.PRFiles{HeadSHA: parentMerge, Paths: []string{"app/models/offer.rb"}}
+		c.PR.HeadSHA = head
+		c.Files = store.PRFiles{HeadSHA: head, Paths: []string{"app/models/offer.rb"}}
 		c.Listed = true
 	})
 	r.fixTick()
+	r.fixTick()
 	if calls := ci.callsOf("dispatch:"); !slices.Equal(calls, []string{"dispatch:example/shop:ci.yml@fix-totals"}) {
-		t.Fatalf("dispatches = %q, want ci.yml at the merge", calls)
+		r.t.Fatalf("dispatches = %q, want ci.yml at %s once", calls, head[:7])
 	}
-	if s := r.shopWork().CIDispatch; s.Head != parentMerge {
-		t.Errorf("the start's record = %+v, want the merge", s)
+	if s := r.shopWork().CIDispatch; s.Head != head {
+		r.t.Errorf("the start's record = %+v, want %s", s, head[:7])
 	}
 }
 
