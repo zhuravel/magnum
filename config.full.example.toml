@@ -3,7 +3,7 @@
 # config.defaults.toml (embedded in the binary); set one here only to change it. App private keys are files
 # next to the config (~/.config/magnum/keys/, chmod 600). Your config's [[watch]], [[identity]], [[pool]] and
 # [[repo]] blocks are appended to the defaults, any key it sets under [daemon], [herdr], [terminal], [board],
-# [github], [pipeline], [usage], [triage], [learn], [notes], [webhooks], [jira], [staging], [factory] or [kinds.<name>] overrides the default
+# [github], [pipeline], [usage], [triage], [learn], [notes], [webhooks], [jira], [linear], [staging], [factory] or [kinds.<name>] overrides the default
 # (the factory's roles and kinds merge by name, see config.defaults.toml), its [[role]] blocks
 # override the role of the same name key by key (other names are appended), and its [spend.<level>] tables (the
 # models and efforts of a [pipeline] spend level, per role) merge by level, role and key. `magnum roles` prints the

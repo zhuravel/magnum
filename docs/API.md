@@ -5753,6 +5753,7 @@ type Config struct {
 	Board      Board      `toml:"board"`
 	Webhooks   Webhooks   `toml:"webhooks"`
 	Jira       Jira       `toml:"jira"`
+	Linear     Linear     `toml:"linear"`
 	Staging    Staging    `toml:"staging"`
 	Factory    Factory    `toml:"factory"`
 	Identities []Identity `toml:"identity"`
@@ -7559,6 +7560,21 @@ func DefaultLearn() Learn
 func (l Learn) DailyTime(day time.Time) (time.Time, error)
     DailyTime is the daily_at time on the local calendar day of day (in day's
     location). daily_at must be "HH:MM", 00:00 to 23:59, two digits each.
+
+type Linear struct {
+	// TokenFile holds a personal API key (made in Linear's settings, Security
+	// & access) alone on one line: a regular file of mode 0600 (~ and a path
+	// relative to the user config's directory resolved). The key goes to curl
+	// on stdin, never in argv, a log or an error. "" = off.
+	TokenFile string `toml:"token_file"`
+}
+    Linear is the [linear] table: the personal API key the factory and the
+    review rounds read a Linear issue with (internal/linear), for a key of a
+    tracker whose template is on linear.app. Off by default (no token_file):
+    a Linear key is then the task's key and never read, as before.
+
+func (l Linear) On() bool
+    On reports whether the factory and the rounds read Linear issues.
 
 type LoadOptions struct {
 	// NoOverlay skips the user layer (the user config) even when it exists,

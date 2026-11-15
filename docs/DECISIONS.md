@@ -29686,6 +29686,12 @@ skill versions); people add theirs to the sections before it, at the end of the 
   read a Jira ticket. Not in scope: the Linear state on the screen, in the PR's status comment or the tracking,
   status moves and comments, a search, the keys found in the middle of your words (words, as before), the
   issue's comments and attachments.
+  - Config: `[linear] token_file` alone (config/linear.go), off when unset, merged as `[jira]` is, `~` and a path
+    beside the user config resolved. The key file's problems (missing, not regular, open to others) are a
+    Config.Warnings line, never a config error, as `[jira]`'s token file: the factory refuses a Linear key's
+    start with the cause, and a round goes on without the ticket. `magnum doctor`'s `linear` check: off a SKIP,
+    the key file read as the client reads it (jira.ReadTokenFor), a problem a WARN with the fix, and only
+    `MAGNUM_LIVE_LINEAR=1` asks Linear (`viewer { id }`), keeping nothing of the answer.
   - The client (internal/linear): one GraphQL query, POST https://api.linear.app/graphql through curl via execx
     as internal/jira reads Jira (`--disable --config -`, the config on stdin, HTTPS only, `globoff`, no redirect
     followed, 20 s). The personal API key goes as `header = "Authorization: <key>"`, with no "Bearer"

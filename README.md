@@ -2277,6 +2277,19 @@ token_file = "keys/jira.token"          # its API token alone on one line, chmod
 trackers = ["https://example.atlassian.net/browse/PS-{num}"]   # "[PS-123] …" in a title names PS-123
 ```
 
+**Linear issues.** `[linear] token_file` (off by default) names a file holding a personal Linear API key alone
+on one line (made in Linear's Settings, Security & access; chmod 600, a relative path beside `config.toml`), with
+which magnum reads the issue a key of a tracker on `linear.app` names. The key goes to curl on stdin as the
+`Authorization` header (no `Bearer`), never in argv, a log or an error; one GraphQL query a read
+(`api.linear.app/graphql`), the issue's key a variable of it. A key file that is missing or open to others is a
+config warning; `magnum doctor` checks it, and `MAGNUM_LIVE_LINEAR=1 magnum doctor` also asks Linear whether it
+takes the key (`viewer { id }`). Without it a Linear key is the task's key and never read, as before.
+
+```toml
+[linear]
+token_file = "keys/linear.key"   # a personal API key alone on one line, chmod 600 (relative: beside config.toml)
+```
+
 Beside `related.json`, `history.json` and `docs.json`, the reviewers get Magnum's own reading of the diff,
 since a colleague's review tool lists the references a PR broke before any model reads code, and its
 reviewers found defects from those leads that Magnum's missed. Before the reviewers of each head, Magnum
