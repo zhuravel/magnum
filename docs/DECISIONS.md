@@ -29804,6 +29804,22 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `TestAHeldFixPromptNamesNoPushLine` and the golden `fix_hold` (agents), and Q2's rows: "two turns around a local
     round" in `TestStatsCountsFixCycles`, the loop record's in `TestTheLoopRecordCountsTheFactorysFixLoops`, and the
     selftest's `ffx4h`.
+  - The round's end (item 3, fix_escapes.go). At the posted end of a cycle's re-review, when the cycle ran a local
+    round, Magnum's first round that posted since the request, at the pushed head (`Magnum.FirstPostedRound`), is
+    matched by place against the findings of the cycle's local rounds (their results in the PR work's folder; the one
+    near rule, `internal/escapes`: the same path, within 3 lines, every head taken as comparable, since a fix's
+    commits move few lines). A posted P0 to P2 no local finding was near is an escape: the next cycle's input as every
+    finding of that review is (the next fixer fixes it), and a record of the PR work's, once per re-review by its
+    FixRef (`fix-escapes.json` in its folder: Magnum's finding id, its place, priority and the factory's title hash,
+    never a title or a body; `fix.escapes` counts them). A posted P0 to P2 near a local P0 to P2 the cycle handed the
+    fixer is a reversal of the fixer's local fix: the two reviews pull that code two ways, an oscillation, and the
+    loop ends needing you (`fix.needs_you`, the places named), with no next cycle. Why a file and not the registry:
+    the escape tables are a task's (`escape_checks.task_id` is its key), and B2 is the one migration this task may
+    add. A daemon without Magnum's registry, a read that fails and a round at another head check nothing; the loop
+    goes on by Magnum's review alone. Tests, failing first with the check switched off (the base's behaviour, no
+    check): `TestAPublicFindingTheLocalRoundMissedIsAnEscape` (an escape far from the local findings, a P3 and a P1
+    the last round's P3 was near left out, the record written once, the next cycle queued) and
+    `TestAPublicReversalOfALocalFixNeedsYou` (a P2 a line from the P2 the fixer fixed locally: held, the place named).
 
 ## Learned rules
 

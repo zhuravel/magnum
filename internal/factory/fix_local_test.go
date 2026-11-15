@@ -493,3 +493,109 @@ func TestACIFixsCycleRunsNoLocalRound(t *testing.T) {
 		t.Errorf("with the key off: held %v, local review %+v", in.HoldPush, local)
 	}
 }
+
+// reReviewed ends magnum's re-review of PR work w's push of head as posted,
+// with its posted round's findings (posted: magnum's rows of them), and runs
+// the lane to the loop's next step.
+func (r *localFixRig) reReviewed(w registry.PRWork, head string, posted ...PostedFinding) {
+	r.t.Helper()
+	var counts [4]int
+	for _, f := range posted {
+		if i := slices.Index([]string{"P0", "P1", "P2", "P3"}, f.Priority); i >= 0 {
+			counts[i]++
+		}
+	}
+	r.magnum.mu.Lock()
+	r.magnum.posted[shopPR] = append(r.magnum.posted[shopPR], PostedRound{RunID: "r-rereview", Round: 2, Head: head, Start: r.clock.Now(),
+		Findings: posted, Counts: counts, Counted: true})
+	r.magnum.mu.Unlock()
+	r.magnumReviews(head, counts)
+	r.fixes.endReReview(fixwork.FixRef{Work: w.ID, Cycle: w.Cycle, Head: head}, "posted", "")
+	r.clock.Add(r.e.fixAnswerWait())
+	r.fixTick()
+}
+
+// escapeChecks are PR work w's records of what its cycles' local rounds
+// missed.
+func (r *localFixRig) escapeChecks(w registry.PRWork) []fixEscapeCheck {
+	r.t.Helper()
+	cs, err := readFixEscapes(r.e.workDir(w))
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return cs
+}
+
+// aCycleOfTwoRounds runs PR work's first cycle on shopPR through a round
+// whose P2 at app/models/offer.rb:42 the fixer fixes, a clean round with a
+// P3 at :60 left, and the push of headC.
+func aCycleOfTwoRounds(t *testing.T) (*localFixRig, registry.PRWork) {
+	t.Helper()
+	clean := func(evalrun.LocalCase) evalrun.LocalResult {
+		return evalrun.LocalResult{Outcome: pipeline.OutcomeDryRun, Verdict: store.VerdictNonBlocking, Counts: [4]int{0, 0, 0, 1},
+			Findings: []evalrun.LocalFinding{{Severity: "P3", Title: "a nit", Path: "app/models/offer.rb", Line: 60}}}
+	}
+	r := newLocalFixRig(t, blockingRound("P2", 42, store.VerdictNonBlocking), clean)
+	w, run := r.fixerAtWork(r.fixes, shopPR)
+	r.heldTurn(run, headB)
+	_, run2 := r.turnOf(w.ID)
+	r.heldTurn(run2, headC)
+	r.pushTurn(w, headC)
+	return r, r.work(w.ID)
+}
+
+// A public P0 to P2 finding of magnum's re-review of the push that no local
+// finding of the cycle was near is an escape of the cycle's local rounds:
+// recorded once in the PR work's folder (its place, priority and title
+// hash, never its words) with fix.escapes, and the next cycle's input, as
+// every finding of the re-review is (the next cycle fixes that review). A
+// P3 is no escape, and a P1 near a local finding (the P3 the last round
+// left, which the fixer did not fix) is caught.
+func TestAPublicFindingTheLocalRoundMissedIsAnEscape(t *testing.T) {
+	r, w := aCycleOfTwoRounds(t)
+	r.reReviewed(w, headC,
+		PostedFinding{ID: 901, Path: "app/models/offer.rb", StartLine: 90, EndLine: 90, Priority: "P2", Title: "the refund is never rounded"},
+		PostedFinding{ID: 902, Path: "app/models/offer.rb", StartLine: 10, EndLine: 10, Priority: "P3", Title: "a nit of its own"},
+		PostedFinding{ID: 903, Path: "app/models/offer.rb", StartLine: 61, EndLine: 61, Priority: "P1", Title: "the nit hides a bug"})
+	cs := r.escapeChecks(w)
+	if len(cs) != 1 || cs[0].Head != headC || cs[0].Posted != 2 || len(cs[0].Rounds) != 2 || len(cs[0].Reversals) != 0 {
+		t.Fatalf("the escape checks %+v, want one of the re-review of %s: 2 P0 to P2, both rounds, no reversal", cs, headC[:7])
+	}
+	if es := cs[0].Escapes; len(es) != 1 || es[0].FindingID != 901 || es[0].Reason != "far" || es[0].TitleHash == "" {
+		t.Fatalf("escapes %+v, want magnum's P2 at :90 alone, far from the local findings", es)
+	}
+	b, err := json.Marshal(cs)
+	if err != nil || strings.Contains(string(b), "refund") {
+		t.Fatalf("the record keeps a finding's words: %s", b)
+	}
+	if evs := r.eventsWith("fix.escapes", "missed 1 of them, and 0 land"); len(evs) != 1 {
+		t.Fatalf("fix.escapes %+v", r.events(0, "fix.escapes"))
+	}
+	if got := r.work(w.ID); got.Cycle != 2 || got.Phase != registry.PRWorkFixing {
+		t.Fatalf("after the re-review the loop is %s at cycle %d, want cycle 2 fixing magnum's findings", got.Phase, got.Cycle)
+	}
+	r.fixTick()
+	if cs := r.escapeChecks(w); len(cs) != 1 {
+		t.Fatalf("the re-review was checked %d times, want once", len(cs))
+	}
+}
+
+// A public finding on the lines of a local finding the fixer fixed in the
+// cycle (round 1's P2 at app/models/offer.rb:42, handed to the fixer) is a
+// reversal of the local fix: the two reviews pull that code two ways, an
+// oscillation, and the PR needs you, the place named, with no next cycle.
+func TestAPublicReversalOfALocalFixNeedsYou(t *testing.T) {
+	r, w := aCycleOfTwoRounds(t)
+	r.reReviewed(w, headC, PostedFinding{ID: 911, Path: "app/models/offer.rb", StartLine: 43, EndLine: 43, Priority: "P2",
+		Title: "the total skips the first item"})
+	got := r.work(w.ID)
+	evs := r.eventsWith("fix.needs_you", "oscillation")
+	if got.Phase != registry.PRWorkHeld || got.Cycle != 1 || len(evs) != 1 || !strings.Contains(evs[0].Text, "P2 app/models/offer.rb:43") {
+		t.Fatalf("after a reversal the loop is %s at cycle %d, needs you %+v; want held at cycle 1, naming the place", got.Phase, got.Cycle,
+			r.events(0, "fix.needs_you"))
+	}
+	cs := r.escapeChecks(w)
+	if len(cs) != 1 || len(cs[0].Reversals) != 1 || cs[0].Reversals[0].FindingID != 911 || cs[0].Reversals[0].LocalCycle == 0 || len(cs[0].Escapes) != 0 {
+		t.Fatalf("the escape checks %+v, want the reversal of round 1's fix", cs)
+	}
+}

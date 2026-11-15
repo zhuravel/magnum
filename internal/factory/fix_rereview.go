@@ -276,6 +276,12 @@ func (e *Engine) continueLoop(ctx context.Context, w registry.PRWork, l fixLoop,
 			textx.ShortSHA(head))})
 		return
 	}
+	if t, ok, err := e.readTurn(w); err == nil && ok && t.Cycle == w.Cycle { // fix_escapes.go: what the cycle's local rounds missed
+		if why := e.localEscapes(ctx, w, l.ReReview, t); why != "" {
+			e.endFixLoop(ctx, w, loopEnding{kind: "fix.needs_you", cause: causeNeedsYou, msg: withCalls(why, l, prURL, key)})
+			return
+		}
+	}
 	sum := fp.Review
 	described := e.reviewDescribes(w.Repo, w.Number, head)
 	found, open := sum.Findings(), sum.OpenProblems()

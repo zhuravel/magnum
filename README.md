@@ -4688,8 +4688,11 @@ stages = [
   findings for a held fix and a second round; at the cap a safe stop (no P0 or P1, a verdict that does not block,
   `[factory.local_review] cap_go_on` above 0) pushes, and any other stop, or a round that did not finish, needs you,
   the commits unpushed. The re-review's request names the cycle's last local round, whatever its end, so Magnum runs
-  the judge alone on a round clean at the pushed head and builds a full re-review on any other. A CI fix and a merge
-  of the parent run no local round; `false` pushes every change without one. A
+  the judge alone on a round clean at the pushed head and builds a full re-review on any other. Magnum's public P0 to
+  P2 findings of that re-review that no local finding was near are kept as the cycle's escapes (`fix-escapes.json` in
+  the PR work's folder, `fix.escapes`; the next cycle fixes them as any finding), and one on the lines of a local
+  finding the fixer fixed in the cycle is an oscillation that needs you. A CI fix and a merge of the parent run no
+  local round; `false` pushes every change without one. A
   cycle counts once in `magnum stats` and the improvement loop however many turns its rounds took. A
   `[[factory.repo]]`'s `fix_copies` (0 to 10, default 0) sets copies of the repository apart for
   the fixes, apart from `max_copies`; with none, a fix works in a per-PR checkout without databases. The fixer is
