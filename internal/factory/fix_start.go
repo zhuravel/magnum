@@ -214,7 +214,9 @@ type startRefusal struct {
 // counts as autofix's, P3-4 of T4a.3b's review), the CI fix's for a CI fix,
 // else `magnum fix`. A CI fix (queuedCIFix, fix_ci.go) is no fix of
 // magnum's findings, whose review it starts on is clean: it starts only
-// where why its CI failed was read at the head (the PR work's CI record).
+// while rule 11 still gives it, as its ask decided, from magnum's registry
+// alone (ciStartRefusal: its check may have passed while it waited in line,
+// F1 of T4b's review), else it is dropped with rule 11's words.
 func (e *Engine) fixStartable(ctx context.Context, w registry.PRWork, ref PRRef) (fp FixPR, by string, no startRefusal) {
 	fp, err := e.d.Fixes.FixPR(ctx, ref)
 	switch {
@@ -238,10 +240,11 @@ func (e *Engine) fixStartable(ctx context.Context, w registry.PRWork, ref PRRef)
 			dropped: true}
 	case !fp.HasReview:
 		return FixPR{}, "", startRefusal{why: "magnum has posted no review of the PR: nothing to fix"}
-	case isCI && (w.CIFix.Read.Head != fp.Head || w.CIFix.Read.File == "" || w.CIFix.Read.Unread):
-		return FixPR{}, "", startRefusal{why: fmt.Sprintf("why the CI at %s failed has not been read: `magnum fix --ci %s` reads it",
-			textx.ShortSHA(fp.Head), workKey(w))}
-	case w.Cycle <= 1 && !isCI && fp.Review.Findings() == 0 && fp.Review.OpenProblems() == 0 && !e.reviewDescribes(w.Repo, w.Number, fp.Review.SHA):
+	case isCI:
+		if no := e.ciStartRefusal(ctx, w, ref, ci); no.why != "" { // fix_ci.go: rule 11 again, as the ask decided it
+			return FixPR{}, "", no
+		}
+	case w.Cycle <= 1 && fp.Review.Findings() == 0 && fp.Review.OpenProblems() == 0 && !e.reviewDescribes(w.Repo, w.Number, fp.Review.SHA):
 		// a loop's next cycle is never a fix of nothing (the engine's prepareFix: no job of a cycle after the first is
 		// alone): its loop's end found work in the re-review, the optional work under autofix = "open" among it
 		return FixPR{}, "", startRefusal{why: fmt.Sprintf("magnum's last review of the PR, at %s, found nothing to fix", textx.ShortSHA(fp.Review.SHA))}

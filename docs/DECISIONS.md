@@ -29763,8 +29763,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
     loop's first cycle is queued at the head, where it waits as any fix (fix_max_active, the factory's holds) and
     starts only at that head (J1's drop). Where the engine starts a CI fix at once, the factory's lane is a queue;
     the queued first cycle is a CI fix while the record's newest start at its head has no outcome
-    (`queuedCIFix`). Its start skips the nothing-to-fix refusal (the review is clean) and refuses one whose CI read
-    is not at the head. The loop record names the CI fix (`fixLoop.CIHead`, `CIChecks`) and its Waits are the
+    (`queuedCIFix`). Its start skips the nothing-to-fix refusal (the review is clean) and decides by rule 11 again,
+    as the ask decided it, so a check that passed while it waited in line drops it (F1 of T4b's review, in the fix
+    round's entry below). The loop record names the CI fix (`fixLoop.CIHead`, `CIChecks`) and its Waits are the
     ledger's last read (`fixwork.Ledger.LastReadWaits`, of the ledger T4a.1 imported: the look that writes it is
     T4d's), which the next cycles keep. The fixer works in the fix prompt's CI-only mode from ci-failures.json beside
     its report (`runtime.FixerStart.CI`, the file Record writes there, named in Input.CIFile as External is), with no
@@ -29850,6 +29851,31 @@ skill versions); people add theirs to the sections before it, at the end of the 
     skip, the workflows refusal, the moved head, the once per head, the grace, the clock skew and the end of the
     run's read each fail one. Left: fix_open_ci_test's tests, the look's start of the workflow and its waits, go to
     T4d with the look.
+- **T4b's review: F1, F2 and the P3s** (2026-11-15, T4b's fix round, on the review of 29d2e9ad and its brief
+  check's M1 and M2). P3-6 and P3-7 are T4d's, and so are P3-4's push-truncated-dropped and
+  push-branch-unknown-dropped (startCI's R47 refusals, which the look's tests pin).
+  - F1, **a queued CI fix starts only while its check still fails**. The engine starts a CI fix at once
+    (requestCIFix, then startFix), so its ask is its start. The factory's waits in line (fix_max_active, the
+    factory's holds, its fixer's pause, the GitHub budget), where the failed job is often run again by hand and
+    passes; its start then fixed a failure that was gone, from the ci-failures.json read before, and counted toward
+    the cap of 3. Now the start (`fixStartable`, `ciStartRefusal`) reads magnum's CI of the PR again from magnum's
+    registry alone (`MagnumFixes.FixCI`; no GitHub read) and decides by the ask's own verdict (`ciVerdict`, which
+    the ask and the start share, so they cannot drift: `ciFacts` with a try by hand's AtHead, the review that leaves
+    work, `CIWorkOf`, `CIFixWords` and the failed entries), over the record without the queued start (M1: the start
+    is in the record before it, so the cap would count it, and it would stand as the CI fix at the head). It starts
+    only while rule 11 still gives the CI item with its start's failed entries. Else it is dropped as J1's drop is
+    (`fix.dropped` and an alert, its start unstarted, which does not count): a check that passed meanwhile in the
+    ask's words ("the queued CI fix is dropped: nothing to fix: no required check failed at a1b2c3d"), another
+    failed set in the engine's movedSince words ("… the failed required checks changed since the question: ask
+    again"), a read of the base or of the failed jobs that is due again in words that name it (the start reads
+    nothing on GitHub; `magnum fix --ci` reads it), anything else in rule 11's words. A read of magnum's registry
+    that fails waits in line, tried again each tick (fix.refused, once). Rejected: reading GitHub again at the
+    start, which would put GitHub's calls into a queued start, where the ask's dry run already read them once for
+    the head. Test, failing first: `TestAQueuedCIFixStartsOnlyWhileItsCheckStillFails` (the check that passed and
+    the other failed set started the fixer, and so did a start whose registry read failed), with the rows of a
+    check that still fails, a PR's third CI fix (Count 3 after it; a re-check that counts the queued start fails
+    it) and one asked again by hand after a cannot at the head (a re-check that keeps AtHead fails it), none of
+    whose starts reads GitHub. The reviewer's probe passes.
 
 ## Learned rules
 

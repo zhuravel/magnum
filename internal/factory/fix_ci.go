@@ -26,7 +26,9 @@ package factory
 // T4a.1 imported and the factory keeps: PRWork.CIFix), so the cap holds
 // across a restart, and queues the loop's first cycle at the head, which
 // waits in line as any fix (fix_max_active, the factory's holds) and starts
-// only at that head. Its fixer works in CI-only mode (prompts/fix.md) from
+// only at that head, and only while rule 11, read again from magnum's
+// registry alone, still gives it as the ask did (ciStartRefusal: its check
+// may pass while it waits). Its fixer works in CI-only mode (prompts/fix.md) from
 // ci-failures.json beside its report, and pushes with `magnum push --ci`,
 // which refuses a change to CI config. The CI fix starts on the PR's head,
 // as the factory's other first cycles do until T4c merges the parent first.
@@ -188,30 +190,62 @@ func (e *Engine) ciFixAsk(ctx context.Context, pr PRRef) (ciAsk, error) {
 		return ciAsk{}, fmt.Errorf("%s is not open", label)
 	}
 	a := ciAsk{w: w, ci: ci, role: role}
-	a.f = e.ciFacts(ctx, ci, w)
+	if err := e.ciVerdict(ctx, &a, nil); err != nil {
+		return ciAsk{}, err
+	}
+	return a, nil
+}
+
+// ciEntriesMoved is why a queued CI fix whose failed required checks are
+// another set at its start is dropped: the engine's movedSince words of a
+// y asked about other checks.
+const ciEntriesMoved = "the failed required checks changed since the question: ask again"
+
+// ciVerdict is rule 11 on a CI fix of magnum's PR a.ci for PR work a.w,
+// whose record holds the PR's CI fixes before this one: it gathers the
+// facts (ciFacts, with a try by hand's AtHead), refuses in rule 11's words
+// a head where nothing failed, one magnum has not reviewed and one whose
+// review leaves work, decides by CIWorkOf and CIFixWords, and sets the
+// failed entries the CI fix fixes (a.entries). The ask (queued nil) reads
+// the base's CI and the failed jobs on GitHub when the record lacks them
+// for the head. The start of a queued CI fix (queued: its start, which
+// a.w's record leaves out, so it neither counts toward the cap nor stands
+// as the CI fix at the head) reads nothing on GitHub: a read that is due
+// refuses it, saying which, and the failed entries must still be its
+// start's, else the engine's movedSince words. The ask and the start share
+// it, so the two cannot drift (F1 of T4b's review; M1 of its fix round's
+// brief check).
+func (e *Engine) ciVerdict(ctx context.Context, a *ciAsk, queued *fixwork.CIFixStart) error {
+	label := prLabel(PRRef{Repo: a.w.Repo, Number: a.w.Number})
+	ci := a.ci
+	a.f = e.ciFacts(ctx, ci, a.w)
 	head := ci.PR.HeadSHA
 	short := textx.ShortSHA(head)
 	switch f := a.f; {
 	case f.CI.Failed == "" && len(f.CI.Missing) > 0:
-		return ciAsk{}, fmt.Errorf("%s did not run at %s: nothing failed to fix (ci_dispatch starts it, or you run it)", fixwork.MissingWhat(f.CI.Missing),
-			short)
+		return fmt.Errorf("%s did not run at %s: nothing failed to fix (ci_dispatch starts it, or you run it)", fixwork.MissingWhat(f.CI.Missing), short)
 	case f.CI.Failed == "" && f.CI.Pending:
-		return ciAsk{}, fmt.Errorf("CI at %s still runs: nothing failed yet", short)
+		return fmt.Errorf("CI at %s still runs: nothing failed yet", short)
 	case f.CI.Failed == "":
-		return ciAsk{}, fmt.Errorf("nothing to fix: no required check failed at %s", short)
+		return fmt.Errorf("nothing to fix: no required check failed at %s", short)
 	case len(f.CI.FailedRuns) == 0:
-		return ciAsk{}, fmt.Errorf("%s failed at %s, and no required check names the failure: magnum fixes a failed required check alone", f.CI.Failed,
-			short)
+		return fmt.Errorf("%s failed at %s, and no required check names the failure: magnum fixes a failed required check alone", f.CI.Failed, short)
 	case store.Deref(ci.PR.ReviewedSHA) != head || !ci.HasReview:
-		return ciAsk{}, fmt.Errorf("magnum has not reviewed %s yet: its review comes first", short)
+		return fmt.Errorf("magnum has not reviewed %s yet: its review comes first", short)
 	}
 	sum := ci.Review
-	if fixwork.ReviewWork(sum, fixwork.P3Calls{}, e.reviewDescribes(pr.Repo, pr.Number, sum.SHA)) {
-		return ciAsk{}, fmt.Errorf("magnum's review of %s leaves work: f fixes it first, then the CI after its push", textx.ShortSHA(sum.SHA))
+	if fixwork.ReviewWork(sum, fixwork.P3Calls{}, e.reviewDescribes(a.w.Repo, a.w.Number, sum.SHA)) {
+		return fmt.Errorf("magnum's review of %s leaves work: f fixes it first, then the CI after its push", textx.ShortSHA(sum.SHA))
 	}
 	a.f.Sum = &sum
-	if a.f.CIFix.BaseDue && !a.f.Low {
-		e.readCIBase(ctx, &a, e.pollIdentity(w))
+	if queued != nil && !slices.Equal(fixwork.CIEntries(a.f.CI.FailedRuns), queued.Entries) {
+		return errors.New(ciEntriesMoved)
+	}
+	switch c := a.f.CIFix; {
+	case c.BaseDue && queued != nil:
+		return fmt.Errorf("%s's CI has not been read for the failure at %s: `magnum fix --ci %s` reads it", c.BaseName, short, label)
+	case c.BaseDue && !a.f.Low:
+		e.readCIBase(ctx, a, e.pollIdentity(a.w))
 	}
 	refusal := func() (recheck bool, err error) {
 		if _, ok := fixwork.CIWorkOf(a.f, nil, nil); ok {
@@ -220,22 +254,57 @@ func (e *Engine) ciFixAsk(ctx context.Context, pr PRRef) (ciAsk, error) {
 		_, why, _, _, recheck := fixwork.CIFixWords(a.f, short)
 		return recheck, errors.New(why)
 	}
-	if recheck, err := refusal(); err != nil && !recheck { // a read that listed no failed job is checked again below
-		return ciAsk{}, err
+	recheck, err := refusal()
+	switch {
+	case queued != nil && err != nil:
+		return err
+	case queued != nil && (a.f.CIFix.Read.Head == "" || a.f.CIFix.Read.File == ""):
+		return fmt.Errorf("why the CI at %s failed has not been read: `magnum fix --ci %s` reads it", short, label)
+	case queued != nil:
+		a.entries = fixwork.CIEntries(a.f.CI.FailedRuns)
+		return nil
+	case err != nil && !recheck: // a read that listed no failed job is checked again below
+		return err
 	}
-	e.ensureCIRead(ctx, &a, cmp.Or(e.cfg.CIDispatchAs(pr.Repo), e.pollIdentity(w)))
+	e.ensureCIRead(ctx, a, cmp.Or(e.cfg.CIDispatchAs(a.w.Repo), e.pollIdentity(a.w)))
 	if a.f.CI.Failed == "" { // the run magnum named ran again since it failed: the failure is taken back
 		again := a.f.CIStart.Workflow + " was run again at " + short + " after magnum's run of it failed"
 		if a.f.CIStart.Moved.IsZero() && a.f.CIRerun.Run != nil {
 			again = a.f.CIRerun.Run.Named() + " was run again at " + short + " after magnum's re-run of it failed"
 		}
-		return ciAsk{}, errors.New(again + ": nothing failed to fix")
+		return errors.New(again + ": nothing failed to fix")
 	}
 	if _, err := refusal(); err != nil {
-		return ciAsk{}, err
+		return err
 	}
 	a.entries = fixwork.CIEntries(a.f.CI.FailedRuns)
-	return a, nil
+	return nil
+}
+
+// ciStartRefusal is why PR work w's queued CI fix s does not start
+// (fixStartable), read from magnum's registry alone (FixCI; no GitHub
+// read): rule 11 on the PR as it is now, by the ask's own verdict
+// (ciVerdict) over w's record without s, so s counts neither toward the
+// cap nor as the CI fix at the head. A check that passed while the CI fix
+// waited in line, another failed set, a read that is due again and
+// anything else rule 11 refuses drop it (dropStart: fix.dropped and an
+// alert, its start unstarted); a read of magnum's registry that fails
+// waits in line, tried again at a later tick.
+func (e *Engine) ciStartRefusal(ctx context.Context, w registry.PRWork, ref PRRef, s fixwork.CIFixStart) startRefusal {
+	ci, err := e.d.Fixes.FixCI(ctx, ref, e.cfg.RequiredChecks(ref.Repo))
+	switch {
+	case err != nil:
+		return startRefusal{why: "magnum's registry cannot read the PR's CI (" + err.Error() + ")", retry: true}
+	case !ci.Found || ci.PR.GHState != store.GHOpen:
+		return startRefusal{why: "magnum's registry has the PR closed or has no row of it"}
+	}
+	prior := w // queuedCIFix: s is the record's newest start
+	prior.CIFix.Starts = slices.Clone(w.CIFix.Starts[:len(w.CIFix.Starts)-1])
+	a := ciAsk{w: prior, ci: ci}
+	if err := e.ciVerdict(ctx, &a, &s); err != nil {
+		return startRefusal{why: "the queued CI fix is dropped: " + err.Error(), dropped: true}
+	}
+	return startRefusal{}
 }
 
 // ciFacts are rule 11's facts of the CI of magnum's PR ci for PR work w:

@@ -4621,7 +4621,11 @@ stages = [
   work, a drain or a GitHub budget below the floor: ask again after), reads the base's CI as the watch's poll
   identity and the failed jobs and their logs as `ci_dispatch_as` (else the poll identity) once per head, its dry
   run too, records the CI fix before its start (so the cap of 3 holds across a restart), and queues its first
-  cycle at the head; its fixer works from `ci-failures.json` beside its report in the fix prompt's CI-only mode and
+  cycle at the head. When it comes to start, after its wait in line, it reads Magnum's CI of the PR again, from
+  Magnum's registry alone, and starts only while rule 11 still gives it the same failed checks: a check that passed
+  meanwhile (a re-run by hand), another failed set, or a read of the base or of the failed jobs due again drops it
+  (`fix.dropped` with rule 11's words, and an alert), and it does not count toward the cap. Its fixer works from
+  `ci-failures.json` beside its report in the fix prompt's CI-only mode and
   pushes with `magnum push --ci`. A fixer that says it cannot (a flaky test, a missing secret, ...) ends the loop
   quietly with an alert; its push gets the forced re-review, whose findings the next cycles fix. In a repository
   with `ci_dispatch`, every push the factory confirmed starts that workflow on the PR's branch 2 minutes later, as

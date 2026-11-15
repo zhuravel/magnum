@@ -387,8 +387,10 @@ type fakeMagnumFixes struct {
 	// none is pending; answerReads counts MagnumAnswer's reads.
 	answers     map[int64]MagnumAnswer
 	answerReads int
-	// ci is magnum's CI of each PR as the CI fix reads it (FixCI).
-	ci map[PRRef]FixCIPR
+	// ci is magnum's CI of each PR as the CI fix reads it (FixCI); ciErr
+	// fails every read of it.
+	ci    map[PRRef]FixCIPR
+	ciErr error
 }
 
 // fakeReReview is a re-review the factory asked of magnum: its request,

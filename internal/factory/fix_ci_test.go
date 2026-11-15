@@ -29,10 +29,14 @@ const ciRunID = 500
 // ciBaseTip is the shop PR's base tip.
 var ciBaseTip = strings.Repeat("c", 40)
 
-// FixCI is magnum's CI of ref as the fake has it (ci), else none.
+// FixCI is magnum's CI of ref as the fake has it (ci), else none; ciErr
+// fails every read.
 func (f *fakeMagnumFixes) FixCI(_ context.Context, ref PRRef, _ []string) (FixCIPR, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.ciErr != nil {
+		return FixCIPR{}, f.ciErr
+	}
 	return f.ci[ref], nil
 }
 
@@ -464,6 +468,142 @@ func TestACIFixWhoseClaimLostItsSlotDoesNotCount(t *testing.T) {
 	if rec := r.shopWork().CIFix; len(r.rt.fixerStarts()) != 1 || len(rec.Starts) != 1 || rec.Count() != 1 {
 		t.Errorf("record %+v, %d fixer starts; want the CI fix started in the unstarted one's place", rec.Starts, len(r.rt.fixerStarts()))
 	}
+}
+
+// A queued CI fix starts only while its check still fails (F1 of T4b's
+// review): it waits in line (fix_max_active, the factory's holds, its
+// fixer's pause, the GitHub budget), where the failed job is often run
+// again by hand and passes. Its start reads magnum's CI of the PR again,
+// from magnum's registry alone (no GitHub read), and decides by rule 11 as
+// the ask did, without counting itself (M1 of the fix round's brief
+// check): a check that passed meanwhile and another failed set drop it
+// unstarted, with rule 11's words (the engine's movedSince words for the
+// other set) in fix.dropped and an alert, the cap unspent; a check that
+// still fails starts it, a PR's third CI fix too, and so does one asked
+// again by hand after a cannot at the head (the engine's byHand). A read
+// of magnum's registry that fails waits in line.
+func TestAQueuedCIFixStartsOnlyWhileItsCheckStillFails(t *testing.T) {
+	passed := func(r *ciRig) { // the failed job was run again by hand and passed; magnum's poll read it
+		r.fixes.setCI(func(c *FixCIPR) {
+			c.PR.CIState = new("SUCCESS")
+			c.PR.CI.State = "SUCCESS"
+			c.PR.CI.Checks[0].State = store.CheckPassed
+		})
+	}
+	for _, tc := range []struct {
+		name              string
+		before, meanwhile func(r *ciRig)
+		dropped           string // "": it starts
+		starts, count     int    // the fixer's starts and the record's Count() after the tick
+	}{
+		{name: "the check passed meanwhile", meanwhile: passed,
+			dropped: "the queued CI fix is dropped: nothing to fix: no required check failed at aaaaaaa"},
+		{name: "another failed set", before: func(r *ciRig) {
+			r.fixes.setCI(func(c *FixCIPR) {
+				c.Required.Checks = []string{"Completion", "Lint"}
+				c.PR.CI.Checks = append(c.PR.CI.Checks, store.CheckResult{Name: "Lint", State: store.CheckPassed, Workflow: "CI",
+					WorkflowFile: "ci.yml", At: t0.Add(-40 * time.Minute)})
+			})
+		}, meanwhile: func(r *ciRig) {
+			r.fixes.setCI(func(c *FixCIPR) {
+				c.PR.CI.Checks[0].State = store.CheckPassed
+				c.PR.CI.Checks[1].State = store.CheckFailed
+			})
+		}, dropped: "the queued CI fix is dropped: the failed required checks changed since the question: ask again"},
+		{name: "still failed", starts: 1, count: 1},
+		{name: "the PR's third CI fix", before: func(r *ciRig) {
+			w := r.shopWork()
+			rec := fixwork.CIFixRecord{}
+			for _, h := range []string{"1111111", "2222222"} {
+				rec.Starts = append(rec.Starts, fixwork.CIFixStart{Head: strings.Repeat(h[:1], 40), Entries: []string{"Completion"}, At: t0,
+					Outcome: fixwork.CIOutcomePushed, Pushed: strings.Repeat("9", 40)})
+			}
+			if err := r.reg.UpdatePRWork(r.ctx, w.ID, nil, "", func(u *registry.PRWorkUpdate) { u.CIFix(rec) }); err != nil {
+				t.Fatal(err)
+			}
+		}, starts: 1, count: 3},
+		{name: "asked again by hand after a cannot at the head", before: func(r *ciRig) {
+			_, run := r.ciAtWork()
+			r.report(run, nil, "101 ci: not fixed. flaky: rspec passes when run again")
+			r.rt.endFixer(run, store.RunEnded, "", false)
+			r.fixTick()
+			if rec := r.shopWork().CIFix; len(rec.Starts) != 1 || rec.Starts[0].Outcome != fixwork.CIOutcomeCannot || r.shopWork().Phase != registry.PRWorkIdle {
+				t.Fatalf("the first CI fix: %+v, %s; want it cannot and ended", rec.Starts, r.shopWork().Phase)
+			}
+		}, starts: 2, count: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newCIRig(t)
+			if tc.before != nil {
+				tc.before(r)
+			}
+			if q := r.askCI(false, nil); q.State != registry.RequestDone {
+				t.Fatalf("magnum fix --ci: %s %q", q.State, q.Result)
+			}
+			if w := r.shopWork(); w.Phase != registry.PRWorkQueued {
+				t.Fatalf("after the ask: %s", w.Phase)
+			}
+			if tc.meanwhile != nil {
+				tc.meanwhile(r)
+			}
+			calls := len(r.ci.callsOf(""))
+			r.fixTick()
+			if n := len(r.ci.callsOf("")); n != calls {
+				t.Errorf("the start read GitHub: %v", r.ci.callsOf("")[calls:])
+			}
+			w := r.shopWork()
+			if n := len(r.rt.fixerStarts()); n != tc.starts {
+				t.Fatalf("%d fixer starts, want %d", n, tc.starts)
+			}
+			if c := w.CIFix.Count(); c != tc.count {
+				t.Errorf("the record counts %d CI fixes (%+v), want %d", c, w.CIFix.Starts, tc.count)
+			}
+			if tc.dropped == "" {
+				if w.Phase != registry.PRWorkFixing {
+					t.Errorf("the CI fix is %s, want it at work", w.Phase)
+				}
+				if evs := r.events(0, "fix.dropped"); len(evs) != 0 {
+					t.Errorf("fix.dropped %+v", evs)
+				}
+				return
+			}
+			last := w.CIFix.Starts[len(w.CIFix.Starts)-1]
+			if w.Phase != registry.PRWorkIdle || w.LeaseHolder != "" || !w.WorkedAt.IsZero() || last.Outcome != fixwork.CIOutcomeUnstarted {
+				t.Errorf("the dropped CI fix: %s, lease %q, worked %v, record %+v; want idle, unstarted", w.Phase, w.LeaseHolder, w.WorkedAt, last)
+			}
+			if evs := r.eventsWith("fix.dropped", tc.dropped); len(evs) != 1 {
+				t.Errorf("fix.dropped %+v, want one that says %q", r.events(0, "fix.dropped"), tc.dropped)
+			}
+			if evs := r.eventsWith("alert", tc.dropped); len(evs) != 1 {
+				t.Errorf("alerts %+v, want the drop said", r.events(0, "alert"))
+			}
+		})
+	}
+	t.Run("magnum's registry cannot be read", func(t *testing.T) {
+		r := newCIRig(t)
+		if q := r.askCI(false, nil); q.State != registry.RequestDone {
+			t.Fatalf("magnum fix --ci: %s %q", q.State, q.Result)
+		}
+		r.fixes.mu.Lock()
+		r.fixes.ciErr = errors.New("database is locked")
+		r.fixes.mu.Unlock()
+		r.fixTick()
+		r.fixTick()
+		if w := r.shopWork(); w.Phase != registry.PRWorkQueued || len(r.rt.fixerStarts()) != 0 || w.CIFix.Starts[0].Outcome != "" {
+			t.Fatalf("while magnum's CI cannot be read: %s, %d fixer starts, record %+v; want it queued", w.Phase, len(r.rt.fixerStarts()),
+				w.CIFix.Starts)
+		}
+		if evs := r.eventsWith("fix.refused", "database is locked"); len(evs) != 1 {
+			t.Fatalf("fix.refused %+v, want the read said once", r.events(0, "fix.refused"))
+		}
+		r.fixes.mu.Lock()
+		r.fixes.ciErr = nil
+		r.fixes.mu.Unlock()
+		r.fixTick()
+		if n := len(r.rt.fixerStarts()); n != 1 {
+			t.Fatalf("%d fixer starts once the read works, want the CI fix's", n)
+		}
+	})
 }
 
 // ciAtWork asks a CI fix of the shop PR and runs the ticks that start its
