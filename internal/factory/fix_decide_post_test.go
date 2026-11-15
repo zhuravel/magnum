@@ -25,7 +25,8 @@ import (
 // (PRReplies): each post (posts: the identity, the thread, the body), err
 // failing every post, and each reply that goes out added to its thread on
 // the fake GitHub (threads) as the identity's login, now, as GitHub shows
-// it after the post.
+// it after the post. errFrom, when set, has err fail only the posts from
+// that one on (from 1).
 type fakeReplies struct {
 	mu      sync.Mutex
 	threads *fakeThreads
@@ -33,6 +34,7 @@ type fakeReplies struct {
 	now     func() time.Time
 	posts   []replyPost
 	err     error
+	errFrom int
 	seq     int64
 }
 
@@ -65,7 +67,7 @@ func (r fakeReplier) ReplyToReviewComment(_ context.Context, _, _ string, number
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.posts = append(f.posts, replyPost{identity: r.name, thread: commentID, body: body})
-	if f.err != nil {
+	if f.err != nil && len(f.posts) >= f.errFrom {
 		return github.ReviewCommentReply{}, f.err
 	}
 	f.seq++
@@ -158,9 +160,10 @@ func TestFixDecidePostsYourReplyThenStartsTheLoop(t *testing.T) {
 // call in, an empty or marked reply, a thread named twice, a loop at work,
 // the fixer's answer since its call, no gh identity of yours, a PR that is
 // not yours, the ask's own refusals (the fixer App's tokens, your opt-out),
-// the floor, a drain (and one that began after the checks, right before the
-// post), and a y bound to other threads or to a head that moved since its
-// dry run: each is refused, and nothing is posted.
+// the floor, a drain (its dry run too, and one that began after the checks,
+// right before the post), the threads that cannot be read, and a y bound to
+// other threads or to a head that moved since its dry run: each is refused,
+// and nothing is posted.
 func TestFixDecideRefusals(t *testing.T) {
 	keep := FixDecision{Thread: decideThread, Reply: "Keep it."}
 	for _, tc := range []struct {
@@ -171,7 +174,9 @@ func TestFixDecideRefusals(t *testing.T) {
 		bind bool
 		// asked, when set, edits the plan the y is bound to.
 		asked func(a *FixAsked)
-		want  string
+		// dry asks the dry run alone, after mod: it too is refused.
+		dry  bool
+		want string
 	}{
 		{name: "no call there", decide: []FixDecision{{Thread: 4322450001, Reply: "Keep it."}},
 			want: "the fixer left you no call in thread 4322450001 (`magnum status example/shop#7` lists what it left); nothing was posted"},
@@ -219,6 +224,14 @@ func TestFixDecideRefusals(t *testing.T) {
 		{name: "a drain", decide: []FixDecision{keep}, mod: func(r *settleRig, _ registry.PRWork) {
 			r.e.draining.Store(true)
 		}, want: "the factory drains for a restart"},
+		{name: "a drain, its dry run", decide: []FixDecision{keep}, dry: true, mod: func(r *settleRig, _ registry.PRWork) {
+			r.e.draining.Store(true)
+		}, want: "the factory drains for a restart"},
+		{name: "the threads cannot be read", decide: []FixDecision{keep}, mod: func(r *settleRig, _ registry.PRWork) {
+			r.threads.mu.Lock()
+			r.threads.err, r.threads.errOn = &github.APIError{Op: "review threads example/shop#7", Status: 502, Message: "Bad Gateway"}, "threads"
+			r.threads.mu.Unlock()
+		}, want: "example/shop#7: the other reviewers' threads could not be read (HTTP 502); nothing was posted"},
 		{name: "a drain that began after the checks", decide: []FixDecision{keep}, mod: func(r *settleRig, _ registry.PRWork) {
 			r.threads.mu.Lock()
 			r.threads.onRead = func(string) { r.e.draining.Store(true) } // at the decide's read of the threads, its last check
@@ -248,7 +261,7 @@ func TestFixDecideRefusals(t *testing.T) {
 			if tc.mod != nil {
 				tc.mod(r, w)
 			}
-			q := r.decideAsk(false, asked, tc.decide...)
+			q := r.decideAsk(tc.dry, asked, tc.decide...)
 			if q.State != registry.RequestFailed || !strings.Contains(q.Result, tc.want) {
 				t.Fatalf("the decide %s %q, want %q", q.State, q.Result, tc.want)
 			}
@@ -280,10 +293,29 @@ func TestADecideRunAgainPostsNoSecondReply(t *testing.T) {
 	if got := r.work(w.ID); got.Phase != registry.PRWorkQueued {
 		t.Fatalf("the fix is %s, want it queued", got.Phase)
 	}
+
+	// Your earlier reply in the thread, in other words, is no post of this
+	// decide's: the re-run check compares the words too, so the new reply
+	// goes out (the review of T4a.3a2, its P3-3).
+	t.Run("your earlier reply in other words", func(t *testing.T) {
+		r := newSettleRig(t)
+		r.leftADecision()
+		r.decide("Drop it: reply won't fix.")
+		r.clock.Add(time.Minute)
+		q := r.decideAsk(false, nil, keepStderr)
+		if q.State != registry.RequestDone || strings.Contains(q.Result, "#discussion_r4322458999") {
+			t.Fatalf("the decide %s %q, want your new reply posted, not the earlier one named", q.State, q.Result)
+		}
+		if posts := r.replies.postsOf(); len(posts) != 1 || posts[0].body != keepStderr.Reply {
+			t.Fatalf("posts %+v, want your new reply posted", posts)
+		}
+	})
 }
 
 // A post that fails says which replies went out before it, and no loop is
-// queued.
+// queued: with two replies whose second post fails, the first one's link
+// after "posted before it:" (D2 of the brief check; the review of
+// T4a.3a2, its P3-3).
 func TestADecideWhosePostFailsQueuesNoLoop(t *testing.T) {
 	r := newSettleRig(t)
 	w := r.leftADecision()
@@ -298,6 +330,47 @@ func TestADecideWhosePostFailsQueuesNoLoop(t *testing.T) {
 	if got := r.work(w.ID); got.Phase != registry.PRWorkHeld {
 		t.Fatalf("the fix is %s, want the loop held as it was", got.Phase)
 	}
+
+	t.Run("two replies, the second post fails", func(t *testing.T) {
+		r := newSettleRig(t)
+		w := r.leftTwoDecisions()
+		r.replies.mu.Lock()
+		r.replies.err, r.replies.errFrom = errors.New("HTTP 502"), 2
+		r.replies.mu.Unlock()
+		q := r.decideAsk(false, nil, keepStderr, FixDecision{Thread: secondThread, Reply: "Keep the flag."})
+		first := shopPage + "#discussion_r4322470001"
+		if q.State != registry.RequestFailed || !strings.Contains(q.Result, "your reply in thread 4322458370 could not be posted: HTTP 502; "+
+			"posted before it: "+first+"; no loop was queued") {
+			t.Fatalf("the decide %s %q, want the failed post and the first reply's link before it", q.State, q.Result)
+		}
+		if posts := r.replies.postsOf(); len(posts) != 2 {
+			t.Fatalf("posts %+v, want both tried", posts)
+		}
+		if got := r.work(w.ID); got.Phase != registry.PRWorkHeld {
+			t.Fatalf("the fix is %s, want the loop held as it was", got.Phase)
+		}
+	})
+}
+
+// secondThread is rev-ann's second thread on the shop PR that the fixer
+// leaves to you (leftTwoDecisions).
+const secondThread = 4322458370
+
+// leftTwoDecisions runs one loop on the shop PR whose fixer leaves rev-ann's
+// two threads to you, decideThread and secondThread, with no push: the
+// loop is held with a call to decide each.
+func (r *settleRig) leftTwoDecisions() registry.PRWork {
+	r.t.Helper()
+	second := thread(secondThread, "lib/sandbox.rb", 190, t0.Add(-3*time.Hour), []string{"rev-ann"}, "Should this keep the flag?")
+	r.threads.set(7, decideRoot(), second)
+	w, _ := r.unpushedTurn(leftDecision, "4322458370 lib/sandbox.rb:190: not fixed. keeping the flag is a product choice")
+	r.threads.set(7, decideRoot(), second)
+	r.fixTick()
+	if l := r.loop(w.ID); l.Attention == nil || len(l.Calls) != 2 {
+		r.t.Fatalf("the held loop's record %+v, want the calls to decide both threads", l)
+	}
+	r.clock.Add(10 * time.Minute)
+	return r.work(w.ID)
 }
 
 // A fix already in line is no refusal of a decide (concern 2 of the review
