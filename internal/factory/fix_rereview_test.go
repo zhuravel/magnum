@@ -744,3 +744,71 @@ func TestACarriedCallIsDatedAtTheRunThatMadeIt(t *testing.T) {
 	}
 	r.nextLoopMarksYourDecision(w)
 }
+
+// carriedToCycle2 runs a loop on shopPR whose cycle 1 pushes headB leaving
+// you the call entry, and whose re-review's P1 runs cycle 2, which carries
+// the call (before, when set, runs while magnum re-reviews); it returns the
+// work and cycle 2's run.
+func (r *settleRig) carriedToCycle2(entry string, before func()) (registry.PRWork, string) {
+	r.t.Helper()
+	w, _ := r.pushedTurn(entry)
+	ref := r.inReview(w)
+	if before != nil {
+		before()
+	}
+	r.magnumReviews(headB, [4]int{0, 1, 0, 0})
+	r.fixes.endReReview(ref, "posted", "")
+	r.fixTick()
+	r.fixTick()
+	if got := r.work(w.ID); got.Cycle != 2 || got.Phase != registry.PRWorkFixing {
+		r.t.Fatalf("after the re-review the loop is %s at cycle %d, want cycle 2 at work", got.Phase, got.Cycle)
+	}
+	if l := r.loop(w.ID); len(l.Carried) != 1 {
+		r.t.Fatalf("cycle 2's loop record %+v, want the call carried", l)
+	}
+	_, run := r.turnOf(w.ID)
+	return w, run
+}
+
+// A call carried from an earlier cycle in another reviewer's thread goes
+// once a later cycle's external file handed its fixer that item open and
+// the fixer left no entry on it (the factory's half of the engine's test of
+// this name: fixwork.CarriedLeft with the file's HeldOpen, which the
+// settle reads beside the turn's report); an item the later file lists
+// answered (your reply meanwhile) was not handed again, and the call is
+// carried on to the loop's end (the review of T4a.3a, its P3-8).
+func TestACarriedCallGoesOnceALaterCycleTookItOn(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		replied bool
+	}{{name: "handed open"}, {name: "answered meanwhile", replied: true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newSettleRig(t)
+			root := thread(4322458360, "lib/sandbox.rb", 185, t0.Add(-time.Hour), []string{"rev-ann"}, "Should this keep stderr?")
+			r.threads.set(7, root)
+			w, run := r.carriedToCycle2("4322458360 lib/sandbox.rb:185: not fixed. Keep stderr, or drop it?", func() {
+				if tc.replied {
+					r.threads.set(7, youSay(root, 4322458361, "Keep it.", r.clock.Now()))
+				}
+			})
+			x := r.externalOf(w.ID)
+			if len(x.Threads) != 1 || x.Threads[0].Answered != tc.replied {
+				t.Fatalf("cycle 2's file %+v, want the thread answered %v", x.Threads, tc.replied)
+			}
+			r.report(run, nil) // the fixer leaves no entry on it
+			r.rt.endFixer(run, store.RunEnded, "", false)
+			r.fixTick()
+			l := r.loop(w.ID)
+			if !tc.replied {
+				if len(l.Carried) != 0 || len(l.Calls) != 0 || len(r.reqs.attentions(t)) != 0 || r.work(w.ID).Phase != registry.PRWorkIdle {
+					t.Fatalf("the loop's end carries %+v, calls %v, attentions %+v, phase %s: want nothing of the call cycle 2 took on",
+						l.Carried, l.Calls, r.reqs.attentions(t), r.work(w.ID).Phase)
+				}
+				return
+			}
+			if len(l.Carried) != 1 || l.Calls["4322458360"].IsZero() || r.work(w.ID).Phase != registry.PRWorkHeld {
+				t.Fatalf("the loop's end carries %+v, calls %v, phase %s: want the call carried to you", l.Carried, l.Calls, r.work(w.ID).Phase)
+			}
+		})
+	}
+}

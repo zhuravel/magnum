@@ -415,6 +415,27 @@ func TestAThreadTheOperatorResolvedByHandDropsItsCall(t *testing.T) {
 	if evs := r.eventsWith("fix.calls_settled", "2 findings left to you are resolved in magnum's threads and ask nothing"); len(evs) != 1 {
 		t.Fatalf("fix.calls_settled %+v", r.events(0, "fix.calls_settled"))
 	}
+
+	// A call a later cycle carries is read again as magnum's threads show
+	// it at the settle where the loop ends (freshCarried): one you resolved
+	// by hand during that cycle asks nothing (the review of T4a.3a, its
+	// P3-8).
+	t.Run("a carried call", func(t *testing.T) {
+		r := newSettleRig(t)
+		r.threads.set(7, magnumsThread(2101, "app/models/offer.rb", 42, at, false))
+		w, run := r.carriedToCycle2("2101 P1 app/models/offer.rb:42: not fixed. Which of the two owners wins?", nil)
+		r.threads.set(7, magnumsThread(2101, "app/models/offer.rb", 42, at, true)) // you resolved it by hand during cycle 2
+		asked := len(r.events(0, "fix.needs_you"))                                 // cycle 1's, with its re-review to run first
+		r.report(run, nil)
+		r.rt.endFixer(run, store.RunEnded, "", false)
+		r.fixTick()
+		if evs := r.events(0, "fix.needs_you"); len(evs) != asked {
+			t.Fatalf("fix.needs_you %+v for a carried call you resolved", evs[asked:])
+		}
+		if l := r.loop(w.ID); len(l.Carried) != 0 || len(l.Calls) != 0 || len(r.reqs.attentions(t)) != 0 || r.work(w.ID).Phase != registry.PRWorkIdle {
+			t.Fatalf("the loop's end carries %+v, calls %v, phase %s: want nothing asked of the resolved thread", l.Carried, l.Calls, r.work(w.ID).Phase)
+		}
+	})
 }
 
 // When GitHub cannot list the threads at the settle, every call stays as the

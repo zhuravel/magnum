@@ -29136,6 +29136,12 @@ skill versions); people add theirs to the sections before it, at the end of the 
     P3-7, a call a cycle's settle took is dated at that settle, not at the loop's end that asks it, so your reply
     during the push's re-review is your decision in the next loop (`TestACarriedCallIsDatedAtTheRunThatMadeIt`, the
     port of the engine's test of that name, under a fixer App; mutants calls-at-ignored and takecalls-dropped).
+    P3-8, the settle's carry reads: a call carried in another reviewer's thread goes once a later cycle's file handed
+    its fixer that item open and the fixer left no entry on it, and stays when the file lists it answered
+    (`TestACarriedCallGoesOnceALaterCycleTookItOn`, the factory's half of the engine's test; mutant heldopen-dropped),
+    and a carried call in magnum's thread that you resolved by hand during the last cycle asks nothing at the settle
+    where the loop ends (the row "a carried call" of `TestAThreadTheOperatorResolvedByHandDropsItsCall`; mutant
+    freshcarried-dropped).
 
 ## Learned rules
 
