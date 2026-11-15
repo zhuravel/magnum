@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/store"
 )
@@ -283,41 +286,68 @@ func TestTheFactorysThreadReadsGoAsThePollIdentity(t *testing.T) {
 // holds the factory's tick: it runs under a deadline (fixReadFor), and a
 // read cut by it is a read that failed, so the calls stay as the fixer's
 // entries make them and nothing says a call settled (the engine's rule).
+// The start's read of the other reviewers' items is bounded so too: the
+// fixer starts without the file, answering magnum's findings alone.
 func TestASlowThreadReadDoesNotHoldTheTick(t *testing.T) {
-	r := newSettleRig(t)
-	r.e.fixReadBound = 50 * time.Millisecond
-	r.threads.set(7, magnumsThread(2101, "app/models/offer.rb", 42, t0.Add(-time.Hour), true))
-	w, run := r.unpushedTurn("2101 P1 app/models/offer.rb:42: not fixed. Which of the two owners wins?")
-	started := len(r.threads.readsOf())
-	r.threads.mu.Lock()
-	r.threads.block = true
-	r.threads.mu.Unlock()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		r.fixTick()
-	}()
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the tick waited for a read GitHub did not answer")
+	block := func(r *settleRig) {
+		r.e.fixReadBound = 50 * time.Millisecond
+		r.threads.mu.Lock()
+		defer r.threads.mu.Unlock()
+		r.threads.block = true
 	}
-	if reads := r.threads.readsOf()[started:]; len(reads) == 0 || reads[0].what != "threads" || slices.ContainsFunc(reads, func(rd threadRead) bool {
-		return !rd.bounded || rd.what == "threads" && rd != reads[0]
-	}) {
-		t.Fatalf("reads %+v, want one of the threads, each under a deadline", reads)
+	tick := func(r *settleRig) {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			r.fixTick()
+		}()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			r.t.Fatal("the tick waited for a read GitHub did not answer")
+		}
 	}
-	if evs := r.events(0, "fix.calls_settled"); len(evs) != 0 {
-		t.Fatalf("fix.calls_settled %+v on a read that timed out", evs)
-	}
-	want := "the fixer declined it; reply won't fix at " + shopShown + "#discussion_r2101, or `magnum fix example/shop#7` sends it back; " +
-		"details: " + r.reportOf(run)
-	if evs := r.eventsWith("fix.needs_you", want); len(evs) != 1 {
-		t.Fatalf("fix.needs_you %+v, want the call kept: %q", r.events(0, "fix.needs_you"), want)
-	}
-	if got := r.work(w.ID); got.Phase != registry.PRWorkHeld {
-		t.Fatalf("the loop is %s, want held for you", got.Phase)
-	}
+	t.Run("the start's read", func(t *testing.T) {
+		r := newSettleRig(t)
+		block(r)
+		r.fixes.handOver(shopPR)
+		w := r.queueFix(shopPR, headA)
+		tick(r)
+		_, run := r.turnOf(w.ID)
+		if reads := r.threads.readsOf(); len(reads) == 0 || slices.ContainsFunc(reads, func(rd threadRead) bool { return !rd.bounded }) {
+			t.Fatalf("reads %+v, want each under a deadline", reads)
+		}
+		if _, err := os.Stat(filepath.Join(filepath.Dir(r.reportOf(run)), fixwork.ExternalFile)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("external file: %v, want none", err)
+		}
+		if evs := r.eventsWith("fix.external", "fx-fixer answers magnum's findings alone"); len(evs) != 1 {
+			t.Fatalf("fix.external %+v, want the fixer started without the other reviewers' items", r.events(0, "fix.external"))
+		}
+	})
+	t.Run("the settle's read", func(t *testing.T) {
+		r := newSettleRig(t)
+		r.threads.set(7, magnumsThread(2101, "app/models/offer.rb", 42, t0.Add(-time.Hour), true))
+		w, run := r.unpushedTurn("2101 P1 app/models/offer.rb:42: not fixed. Which of the two owners wins?")
+		started := len(r.threads.readsOf())
+		block(r)
+		tick(r)
+		if reads := r.threads.readsOf()[started:]; len(reads) == 0 || reads[0].what != "threads" || slices.ContainsFunc(reads, func(rd threadRead) bool {
+			return !rd.bounded || rd.what == "threads" && rd != reads[0]
+		}) {
+			t.Fatalf("reads %+v, want one of the threads, each under a deadline", reads)
+		}
+		if evs := r.events(0, "fix.calls_settled"); len(evs) != 0 {
+			t.Fatalf("fix.calls_settled %+v on a read that timed out", evs)
+		}
+		want := "the fixer declined it; reply won't fix at " + shopShown + "#discussion_r2101, or `magnum fix example/shop#7` sends it back; " +
+			"details: " + r.reportOf(run)
+		if evs := r.eventsWith("fix.needs_you", want); len(evs) != 1 {
+			t.Fatalf("fix.needs_you %+v, want the call kept: %q", r.events(0, "fix.needs_you"), want)
+		}
+		if got := r.work(w.ID); got.Phase != registry.PRWorkHeld {
+			t.Fatalf("the loop is %s, want held for you", got.Phase)
+		}
+	})
 }
 
 // The ports of fix_calls_test's reads of magnum's threads on GitHub at the

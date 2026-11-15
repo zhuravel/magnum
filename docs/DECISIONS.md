@@ -29120,7 +29120,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - The review's P3s on code that was right get their tests, each proved by the review's surviving mutant, with no
     change of behavior: P3-3, a watch that polls as another identity than it reviews as (`poll_identity` poller,
     identity talkable-app, as the operator's watches poll as the App) has every read and the floor's record and rate
-    as poller (two rows of `TestTheFactorysThreadReadsGoAsThePollIdentity`; mutant read-as-identity).
+    as poller (two rows of `TestTheFactorysThreadReadsGoAsThePollIdentity`; mutant read-as-identity). P3-5, the
+    start's read of the other reviewers' items runs under its deadline: GitHub that does not answer it holds no tick,
+    and the fixer starts without the file, `fix.external` saying it answers magnum's findings alone (the row "the
+    start's read" of `TestASlowThreadReadDoesNotHoldTheTick`; mutant external-no-deadline).
 
 ## Learned rules
 
