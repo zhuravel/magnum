@@ -90,9 +90,11 @@ func (e *Engine) settleTurn(ctx context.Context, w registry.PRWork, t fixerTurn)
 	rep, err := e.readFixReport(t)
 	switch {
 	case err != nil:
+		e.nameUnmarkedReplies(ctx, w, t, e.threadsOnce(ctx, w)) // fix_looks.go: a run with no report to say may have replied
 		e.failTurn(ctx, w, t, "fix run failed: "+err.Error())
 		return
 	case rep.PushFailed:
+		e.nameUnmarkedReplies(ctx, w, t, e.threadsOnce(ctx, w))
 		e.failTurn(ctx, w, t, "fix run failed: the fixer's push failed: "+t.Report)
 		return
 	}
@@ -265,9 +267,14 @@ func (e *Engine) decideTurn(ctx context.Context, w registry.PRWork, t fixerTurn,
 	l := e.loopOf(w)
 	prURL := e.prURLOf(ctx, w)
 	read := e.threadsOnce(ctx, w)
+	if mayHaveReplied(rep) {
+		e.nameUnmarkedReplies(ctx, w, t, read) // fix_looks.go
+	}
 	needs, optional := e.settleOptional(t, rep.Optional, slices.Clone(rep.NeedsYou), prURL)
+	needs, _ = e.decisionsLeft(ctx, w, t, needs, read) // fix_looks.go: a decision it did not build goes back to you
 	var answered map[string]bool
 	if len(needs) > 0 {
+		needs = e.dropFixerAnswered(ctx, w, t, needs, read) // fix_looks.go
 		needs, answered = e.freshLook(ctx, w, needs, nil, t.Report, "", read)
 	}
 	var heldOpen func(fixwork.NeedsYouEntry) bool // the items of other reviewers this cycle's fixer was given open
@@ -412,6 +419,14 @@ func (e *Engine) afterSettle(ctx context.Context, w registry.PRWork, t fixerTurn
 
 // answeredSet is l.Answered as a set (nil for none).
 func (l fixLoop) answeredSet() map[string]bool { return l.state().AnsweredSet() }
+
+// mayHaveReplied reports whether the run of rep may have replied, so the
+// settle names your replies without the fix marker (nameUnmarkedReplies):
+// its report counts replies or leaves calls (the engine's).
+func mayHaveReplied(rep fixwork.FixReport) bool {
+	threads, counted := fixThreads(rep.Replied)
+	return !counted || threads > 0 || len(rep.NeedsYou) > 0
+}
 
 // fixThreads reads the thread count off a report's "## Replied" line ("3
 // threads (2 fixed, …)"; ok false when it does not start with one).

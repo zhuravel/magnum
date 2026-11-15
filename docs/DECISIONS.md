@@ -28965,6 +28965,40 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `TestTheAuthorsReplyAfterTheFixersCallIsADecision`, whose rules are `DecisionIn`'s, now fixwork's, and keep their
     engine test), and the runtime's `TestAFixersTurnRunsInItsOwnWorkspaceAsItsFixIdentity` (the prompt names the
     file beside the report).
+  - The settle's thread reads, T4a.2's P3-5 port debt (item 2, `fix_looks.go`), each gap closed with its engine
+    test ported by name, in the engine's order (`settleReport`): your replies without the fix marker named
+    (`nameUnmarkedReplies`: a reply in a review thread or on the conversation made since the turn started, by you
+    under a gh fixer or by one of magnum's logins, with no magnum marker, named by its link in `fix.unmarked`,
+    never its text; your decisions the file handed the fixer excepted; a run with no report, or whose push failed,
+    is looked at too before it fails; `TestSettlementNamesAnAuthorReplyWithoutTheMarker`), the optional calls,
+    your decisions read at the settle (`decisionsLeft`: a decision the external file marked that GitHub shows no
+    fix-marked reply of the fixer's in goes back under Needs you, `fixwork.DecisionsLeft`, `fix.decisions`;
+    `TestTheAuthorsReplyAfterTheFixersCallIsADecision`), the fixer's answers in other reviewers' threads
+    (`dropFixerAnswered`: a fix listed as unanswered there that GitHub shows its reply in asks nothing;
+    `TestAFixInAnotherReviewersThreadAsksForAReplyOnlyWhereTheFixerDidNotAnswer`), then magnum's own threads
+    (item 1's `freshLook`), all on the settle's one read (`TestTheSettleReadsTheThreadsOnce`). An unmarked reply of
+    a gh fixer's loop is no decision (`TestAnUnmarkedReplyOfAFixRunIsNoDecision`, over the loops' spans; its
+    fixer App row is a decision); for it, a loop's end that failed or hit its cap keeps the calls of the attention
+    it replaces at their times (`recordCalls`, the engine's `keepDecisions`), while a needs-you end dates its calls
+    at its own settle, as the engine's `recordFixCalls` dates them at the run's report. `optionalLeft` (with
+    `openOptionalAt`): under autofix = "open" the loop's end counts the optional work its re-review left (its
+    simplifications and the earlier P3s it keeps open, from magnum's last review summary, read only, but the
+    optional calls you hold, which magnum's threads on the end's one read show still waiting), so the loop goes on
+    with it within its cycles, its cap counts it in the cap's words ("1 optional finding left") before any calls
+    (the m16 cap row), and 0 under any other autofix: the factory ended clean on optional work alone. A loop's next
+    cycle is never refused at its start as a fix of nothing (`fixStartable` refuses so only a first cycle), as the
+    engine's prepareFix never makes a next cycle's job alone. The look at magnum's threads moves into fixwork with
+    its first factory reader (`MagnumThreadsOf`, `OpenOptionalIn`, `OptionalWaits`; the engine calls them). Ported
+    by name: `TestAnOpenLoopGoesOnForASimplificationItsReReviewLeft` (with the rows of
+    `TestAnOpenLoopAtItsCapSaysTheOptionalWorkLeft`'s cap and `TestAnOwnLoopStillEndsOnASimplificationOnlyReReview`),
+    `TestAnOpenLoopAtItsCapSaysTheOptionalWorkLeft` (the factory's is the m16 row: the cap with only optional work
+    left and a call, the cap's words first) and `TestALoopEndsAsDoneWhenItsOptionalCallIsAllThatIsLeft` (four rows).
+    The tests need this commit's code, so each is proved with the base's behavior switched back in: each look
+    dropped, the read made per look, `optionalLeft` at 0, `openOptionalAt` at 0, the start's old refusal, the
+    loops' spans ignored and the kept calls dropped each fail a named test. Left for T4a.3a2, with the writes:
+    `liftDecided` (a run that built every decision lifts the attention, a write on magnum's PR row), and the words
+    of a failed or capped end that name the earlier attention's calls (the engine's `keepDecisions` keeps them in
+    the attention's message; the factory keeps them for the decision marks alone).
 
 ## Learned rules
 

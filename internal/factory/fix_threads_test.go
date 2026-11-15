@@ -236,8 +236,17 @@ func TestTheFactorysThreadReadsGoAsThePollIdentity(t *testing.T) {
 			}
 			r.fixTick()
 			reads := r.threads.readsOf()[started:]
-			if len(reads) != 1 || reads[0] != (threadRead{identity: "talkable-app", what: "threads", bounded: true}) {
-				t.Fatalf("reads %+v, want one of the threads as the poll identity, under a deadline", reads)
+			var threads []threadRead
+			for _, rd := range reads {
+				if rd.identity != "talkable-app" || !rd.bounded {
+					t.Fatalf("reads %+v, want each as the poll identity, under a deadline", reads)
+				}
+				if rd.what == "threads" {
+					threads = append(threads, rd)
+				}
+			}
+			if len(threads) != 1 {
+				t.Fatalf("reads %+v, want one of the threads at the settle", reads)
 			}
 			r.gh.mu.Lock()
 			got := r.gh.views - views
@@ -281,8 +290,10 @@ func TestASlowThreadReadDoesNotHoldTheTick(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the tick waited for a read GitHub did not answer")
 	}
-	if reads := r.threads.readsOf()[started:]; len(reads) != 1 || !reads[0].bounded {
-		t.Fatalf("reads %+v, want one under a deadline", reads)
+	if reads := r.threads.readsOf()[started:]; len(reads) == 0 || reads[0].what != "threads" || slices.ContainsFunc(reads, func(rd threadRead) bool {
+		return !rd.bounded || rd.what == "threads" && rd != reads[0]
+	}) {
+		t.Fatalf("reads %+v, want one of the threads, each under a deadline", reads)
 	}
 	if evs := r.events(0, "fix.calls_settled"); len(evs) != 0 {
 		t.Fatalf("fix.calls_settled %+v on a read that timed out", evs)

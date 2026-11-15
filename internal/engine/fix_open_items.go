@@ -82,36 +82,6 @@ type resolvedThread struct {
 	Accepted     bool   `json:"accepted,omitempty"`
 }
 
-// magnumThreadsOf are the unresolved threads of threads that one of own
-// (magnum's logins, Account form) started; author is the PR's.
-func magnumThreadsOf(threads []github.Thread, own []string, author string) []magnumThread {
-	isOwn := func(login, typ string) bool {
-		a := github.Account(login, typ)
-		return slices.ContainsFunc(own, func(o string) bool { return github.SameAccount(o, a) })
-	}
-	byAuthor := func(login, typ string) bool { return github.SameAccount(github.Account(login, typ), author) }
-	var out []magnumThread
-	for _, t := range threads {
-		all := t.AllComments()
-		if t.Resolved || len(all) == 0 || !isOwn(all[0].AuthorLogin, all[0].AuthorType) {
-			continue
-		}
-		root, latest := all[0], all[len(all)-1]
-		mt := magnumThread{RootID: root.ID, URL: root.URL, ReviewID: root.ReviewID, LatestID: latest.ID, LatestAt: latest.CreatedAt}
-		if len(all) > 1 && isOwn(latest.AuthorLogin, latest.AuthorType) && !postreview.IsOwnAnswer(latest.Body) {
-			_, kind, marked := postreview.ParseReplyMarker(latest.Body)
-			mt.Rebuttal = !marked || kind == postreview.ReplyRebuttal
-		}
-		for _, c := range all[1:] {
-			if byAuthor(c.AuthorLogin, c.AuthorType) || (postreview.IsFixReply(c.Body) && isOwn(c.AuthorLogin, c.AuthorType)) {
-				mt.Answered, mt.AnsweredAt = true, later(mt.AnsweredAt, c.CreatedAt)
-			}
-		}
-		out = append(out, mt)
-	}
-	return out
-}
-
 // resolvedByFixerOf are the resolved threads of threads that another
 // reviewer started (a bot, or an owner, member or collaborator: what
 // externalOf counts), that one of resolvers resolved (Thread.ResolvedBy):

@@ -20607,6 +20607,10 @@ func OpenMergeIsYours(g *store.ReviewGate) bool
     The board reads it with the look's idle verdict, as the factory screen's
     wait on your merge does.
 
+func OpenOptionalIn(calls []OptionalCall, mine []MagnumThread) int
+    OpenOptionalIn is how many of calls mine shows open and waiting
+    (OptionalWaits), as the look counts them.
+
 func OpenP3(sum store.ReviewSummary) int
     OpenP3 is the earlier P3s sum keeps open; 0 when its result gave only the
     number of open findings (OpenProblems counts them all then).
@@ -20622,6 +20626,12 @@ func OptionalCallsWords(links []string) string
 
 func OptionalLinks(calls []OptionalCall) []string
     OptionalLinks are the calls' links.
+
+func OptionalWaits(c OptionalCall, mt MagnumThread) bool
+    OptionalWaits reports whether call c still waits in mt, its unresolved
+    thread: nobody answered it since the call (MagnumThread.AnsweredSince),
+    the rule DecisionIn reads a decision by. A question of the author's that
+    magnum answered before the call takes nothing.
 
 func OwnWord(body string) bool
     OwnWord reports whether a review body or comment by the author is the
@@ -21935,6 +21945,10 @@ type MagnumThread struct {
     answered: a reply by the PR author, or a fix-marked reply by one of magnum's
     logins, the latest of them made at AnsweredAt (a magnum comment answers none
     of magnum's own findings).
+
+func MagnumThreadsOf(threads []github.Thread, own []string, author string) []MagnumThread
+    MagnumThreadsOf are the unresolved threads of threads that one of own
+    (magnum's logins, Account form) started; author is the PR's.
 
 func (mt MagnumThread) AnsweredSince(at time.Time) bool
     AnsweredSince reports whether mt was answered after at (a read recorded

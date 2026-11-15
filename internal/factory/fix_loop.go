@@ -29,6 +29,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -173,13 +174,19 @@ func (l *fixLoop) takeCalls(needs []string, now time.Time) {
 
 // recordCalls sets the calls loop l's held end asks you to decide (Calls):
 // its last cycle's and the ones it carries, each dated when a settle took
-// it (CallsAt), else when an earlier end asked it, else now.
-func (l *fixLoop) recordCalls(now time.Time) {
+// it (CallsAt), else when an earlier end asked it, else now. An end that
+// failed or hit the cap (keep) keeps the calls the attention it replaces
+// asked, at their times, as the engine's keepDecisions keeps them: a word
+// of yours after such a call is still your decision on it.
+func (l *fixLoop) recordCalls(now time.Time, keep bool) {
 	needs := slices.Clone(l.NeedsYou)
 	for _, c := range l.Carried {
 		needs = append(needs, c.NeedsYou...)
 	}
 	calls := map[string]time.Time{}
+	if keep {
+		maps.Copy(calls, l.Calls)
+	}
 	for _, id := range callThreads(needs) {
 		switch at, ok := l.CallsAt[id]; {
 		case ok:
@@ -348,7 +355,7 @@ func (e *Engine) endFixLoop(ctx context.Context, w registry.PRWork, end loopEndi
 	}
 	if end.cause != "" {
 		l.Attention = &loopAttention{Why: end.msg, Cause: end.cause, At: e.now().UTC()}
-		l.recordCalls(e.now().UTC())
+		l.recordCalls(e.now().UTC(), end.cause == causeFailed || end.cause == causeCapped)
 	}
 	if err := e.writeLoop(w, l); err != nil {
 		e.log.Warn("fix lane: record a loop's end", "work", w.ID, "err", err)

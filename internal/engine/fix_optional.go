@@ -187,24 +187,6 @@ func (e *Engine) openOptional(ctx context.Context, prID int64, mine []magnumThre
 	return open, threads
 }
 
-// optionalWaits reports whether call c still waits in mt, its unresolved
-// thread: nobody answered it since the call (magnumThread.answeredSince),
-// the rule decisionIn reads a decision by. A question of the author's that
-// magnum answered before the call takes nothing.
-func optionalWaits(c optionalCall, mt magnumThread) bool { return !mt.AnsweredSince(c.At) }
-
-// openOptionalIn is how many of calls mine shows open and waiting
-// (optionalWaits), as the look counts them (openOptional).
-func openOptionalIn(calls []optionalCall, mine []magnumThread) int {
-	n := 0
-	for _, c := range calls {
-		if i := slices.IndexFunc(mine, func(mt magnumThread) bool { return mt.RootID == c.Thread }); i >= 0 && optionalWaits(c, mine[i]) {
-			n++
-		}
-	}
-	return n
-}
-
 // openOptionalAt is how many of the job's PR's optional calls a loop's
 // re-review leaves open: those that magnum's unresolved threads, as read
 // shows them now (the settle's or the loop end's one read of the PR's

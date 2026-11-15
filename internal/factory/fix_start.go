@@ -202,7 +202,9 @@ func (e *Engine) fixStartable(ctx context.Context, w registry.PRWork, ref PRRef)
 			held.At.Local().Format("Jan 2 15:04")), false
 	case !fp.HasReview:
 		return FixPR{}, "magnum has posted no review of the PR: nothing to fix", false
-	case fp.Review.Findings() == 0 && fp.Review.OpenProblems() == 0 && !e.reviewDescribes(w.Repo, w.Number, fp.Review.SHA):
+	case w.Cycle <= 1 && fp.Review.Findings() == 0 && fp.Review.OpenProblems() == 0 && !e.reviewDescribes(w.Repo, w.Number, fp.Review.SHA):
+		// a loop's next cycle is never a fix of nothing (the engine's prepareFix: no job of a cycle after the first is
+		// alone): its loop's end found work in the re-review, the optional work under autofix = "open" among it
 		return FixPR{}, fmt.Sprintf("magnum's last review of the PR, at %s, found nothing to fix", textx.ShortSHA(fp.Review.SHA)), false
 	}
 	return fp, "", false

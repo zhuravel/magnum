@@ -4618,7 +4618,11 @@ stages = [
   the calls as the fixer left them. Before each cycle's prompt it reads, the same way, the other reviewers' open
   threads, review bodies and comments, and writes them beside the fixer's report (`external-threads.json`, as
   Magnum's fixer gets them), marking what the loop leaves to you and your replies that decide a call the fixer
-  left you; a fix waits to start while that budget is below the floor. A restart keeps the
+  left you; a fix waits to start while that budget is below the floor. On the same read the settle names, by link,
+  the replies of the turn that carry no fix marker (`fix.unmarked`), drops a fix the fixer did answer in another
+  reviewer's thread after all, and puts a decision of yours it did not build back to you (`fix.decisions`); under
+  `autofix = "open"` a loop goes on, within `fix_cycles`, for the optional work its re-review left (its
+  simplifications and the P3s it keeps open, but the optional calls you hold), as Magnum's loop does. A restart keeps the
   fixer's pane: the next daemon takes the loop's lease once it ran out, and `magnum factory status` lists the fix
   loops at work. `fix_max_active` (at
   least 1, default 2) bounds

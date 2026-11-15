@@ -48,9 +48,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fixwork"
+	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
@@ -230,10 +232,11 @@ func (e *Engine) tendReviewing(ctx context.Context, w registry.PRWork) {
 func (e *Engine) continueLoop(ctx context.Context, w registry.PRWork, l fixLoop, end FixRoundEnd) {
 	key, prURL := workKey(w), e.prURLOf(ctx, w)
 	head := cmp.Or(end.TargetSHA, l.ReReview.Ref.Head)
-	if l.calls() && e.threadsWait(ctx, w, "its loop's end") {
+	if (l.calls() || len(l.Optional) > 0) && e.threadsWait(ctx, w, "its loop's end") {
 		return // the next pass reads its re-review's end again
 	}
-	l = e.freshCalls(ctx, w, l, head)
+	read := e.threadsOnce(ctx, w) // one read of the PR's threads, for every look of the end
+	l = e.freshCalls(ctx, w, l, head, read)
 	callsText := func() string {
 		return fixwork.LoopNeedsText(l.Carried, l.NeedsYou, l.answeredSet(), l.Report, prURL, key, true)
 	}
@@ -275,11 +278,17 @@ func (e *Engine) continueLoop(ctx context.Context, w registry.PRWork, l fixLoop,
 	described := e.reviewDescribes(w.Repo, w.Number, head)
 	found, open := sum.Findings(), sum.OpenProblems()
 	remains := found > 0 || sum.Event == "REQUEST_CHANGES" || open > 0 || described
+	optional := 0
+	if !remains {
+		optional = e.optionalLeft(w, l, fp, read)
+	}
 	left := textx.Count(found, "finding", "findings") + " left"
 	switch {
 	case found > 0:
 	case open > 0:
 		left = textx.Count(open, "earlier finding", "earlier findings") + " still open"
+	case optional > 0:
+		left = textx.Count(optional, "optional finding", "optional findings") + " left"
 	case described && sum.Event != "REQUEST_CHANGES":
 		left = "the description finding left"
 	default:
@@ -287,11 +296,11 @@ func (e *Engine) continueLoop(ctx context.Context, w registry.PRWork, l fixLoop,
 	}
 	next := (found > 0 || described) && w.Cycle < w.Cap
 	switch {
-	case calls && remains && w.Cycle >= w.Cap: // the cap's words before the calls: the cap holds the look's start (fix_beside.go)
+	case calls && (remains || optional > 0) && w.Cycle >= w.Cap: // the cap's words before the calls: the cap holds the look's start (fix_beside.go)
 		e.endFixLoop(ctx, w, loopEnding{kind: "fix.capped", cause: causeCapped, msg: e.capWords(w, l, left) + "; " + callsText()})
 	case calls && !next:
 		e.endFixLoop(ctx, w, loopEnding{kind: "fix.needs_you", cause: causeNeedsYou, msg: "fix: " + callsText()})
-	case !remains:
+	case !remains && optional == 0:
 		e.endFixLoop(ctx, w, loopEnding{kind: "fix.done", msg: fmt.Sprintf("the fix loop ends clean after %s: the re-review of %s found nothing",
 			textx.Count(w.Cycle, "fix cycle", "fix cycles"), textx.ShortSHA(head))})
 	case w.Cycle >= w.Cap:
@@ -310,7 +319,7 @@ func (e *Engine) continueLoop(ctx context.Context, w registry.PRWork, l fixLoop,
 // call asks for asks only to resolve it. A read that fails keeps the calls
 // as they are. A group left with no entry goes, and a fix.calls_settled
 // event counts what changed.
-func (e *Engine) freshCalls(ctx context.Context, w registry.PRWork, l fixLoop, head string) fixLoop {
+func (e *Engine) freshCalls(ctx context.Context, w registry.PRWork, l fixLoop, head string, threads func() ([]github.Thread, error)) fixLoop {
 	if !l.calls() {
 		return l
 	}
@@ -320,7 +329,7 @@ func (e *Engine) freshCalls(ctx context.Context, w registry.PRWork, l fixLoop, h
 	if fp, err := e.d.Fixes.FixPR(ctx, PRRef{Repo: w.Repo, Number: w.Number}); err == nil {
 		pr = fp
 	}
-	read := e.magnumThreadsNow(w, pr, e.threadsOnce(ctx, w))
+	read := e.magnumThreadsNow(w, pr, threads)
 	resolved, answered := 0, 0
 	fresh := func(entries []string, known map[string]bool, report string) ([]string, []string) {
 		needs, ans, n, _ := fixwork.FreshNow(entries, known, report, dir, read)
@@ -343,6 +352,39 @@ func (e *Engine) freshCalls(ctx context.Context, w registry.PRWork, l fixLoop, h
 			textx.Count(resolved, "thread", "threads"), textx.Count(answered, "thread", "threads")))
 	}
 	return l
+}
+
+// optionalLeft is how many optional items the posted re-review of PR work
+// w's loop l left, as magnum's last review (fp.Review, the re-review's: its
+// simplifications and the earlier P3s it keeps open) counts them, when the
+// PR's watch says autofix = "open" (the engine's optionalLeft): there they
+// are work as findings are (rule A1), and the loop goes on with them within
+// its cycles, its cap counting them, where an end as done would leave them
+// for a new loop. The P3s you hold as optional calls are no fixer's work
+// (openOptionalAt). 0 under any other value, whose loops end on them as
+// before.
+func (e *Engine) optionalLeft(w registry.PRWork, l fixLoop, fp FixPR, read func() ([]github.Thread, error)) int {
+	if watch := e.cfg.WatchFor(w.Repo); watch == nil || e.cfg.AutofixFor(watch) != config.AutofixOpen {
+		return 0
+	}
+	sum := fp.Review
+	return sum.Simplifications + max(fixwork.OpenP3(sum)-e.openOptionalAt(w, l, fp, read), 0)
+}
+
+// openOptionalAt is how many of loop l's optional calls the re-review
+// leaves open: those that magnum's unresolved threads, as read shows them
+// now (the loop end's one read), show waiting by the look's rule
+// (fixwork.OpenOptionalIn), or all of them when the read fails (a call
+// counted that is answered already only ends the loop as done).
+func (e *Engine) openOptionalAt(w registry.PRWork, l fixLoop, fp FixPR, read func() ([]github.Thread, error)) int {
+	if len(l.Optional) == 0 {
+		return 0
+	}
+	threads, err := read()
+	if err != nil {
+		return len(l.Optional)
+	}
+	return fixwork.OpenOptionalIn(l.Optional, fixwork.MagnumThreadsOf(threads, e.magnumLogins(w, fp), github.Account(fp.Author, fp.AuthorType)))
 }
 
 // capWords is what a loop that reached its cap tells you: its fix cycles

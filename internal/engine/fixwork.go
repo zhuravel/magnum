@@ -339,6 +339,15 @@ var (
 	trustedReplier    = fixwork.TrustedReplier
 )
 
+// The optional calls' look at magnum's threads (fixwork's optional.go,
+// moved with the factory's loop end, its first reader there), under the
+// engine's names.
+var (
+	magnumThreadsOf = fixwork.MagnumThreadsOf
+	optionalWaits   = fixwork.OptionalWaits
+	openOptionalIn  = fixwork.OpenOptionalIn
+)
+
 // FixCalls are the calls of the findings the fixer of the loop st left to
 // the author, with those its earlier cycles carry, as the loop's end names
 // them (fixwork.FixCalls).
