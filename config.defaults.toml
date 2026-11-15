@@ -912,9 +912,10 @@ fix = "off"                       # "on": the factory fixes your own PRs (the fi
                                   # this key; magnum then flips no PR to it (`magnum fix --handover` is refused, and
                                   # one asked while the key was "on" waits for it). This build refuses "on": it
                                   # settles the fixer's turn and cycles its loop on one fixer, resumed and compacted
-                                  # across the cycles, but the other reviewers' threads, your replies and decisions,
-                                  # held fixes and the readers of its fix records come with the next build of the
-                                  # fix lane; `magnum config` fails on it, and the daemons take it as "off"
+                                  # across the cycles, and reads the PR's threads as the poll identity, but the posts
+                                  # of your decisions, held fixes, the readers of its fix records and the CLI's fix
+                                  # commands for a factory PR come with the next builds of the fix lane; `magnum
+                                  # config` fails on it, and the daemons take it as "off"
 fix_max_active = 2                # fix loops at once across your PRs, in fix copies and per-PR checkouts alike (at
                                   # least 1); fixes do not count toward max_active
 fix_local_review = true           # a fix cycle runs magnum's local review on the fixer's change before its push (a

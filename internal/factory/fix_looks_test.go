@@ -274,14 +274,14 @@ const optionalEntry = "4302866759 P3 app/models/offer.rb:42: option A keeps the 
 const optionalP3 = "**[P3] The cap stays at 10 (optional, no reply needed)**\n\nA second coupon is refused.\n\n" +
 	"**Fix**: option A keeps the cap, option B lifts it. This is the author's call."
 
-// optionalReview writes magnum's review of head with its P3 author's call at
-// app/models/offer.rb:42 (its threads file names optionalThread there, and
-// its review file holds the comment).
-func (r *settleRig) optionalReview(head string) {
+// optionalReview writes magnum's review of head with its comment body at
+// app/models/offer.rb:42 (optionalP3: its P3 author's call; its threads file
+// names optionalThread there, and its review file holds the comment).
+func (r *settleRig) optionalReview(head, body string) {
 	r.t.Helper()
 	r.magnumThreads(head, optionalThread)
 	b, err := json.Marshal(map[string]any{"event": "COMMENT", "body": "**Review**", "comments": []map[string]any{
-		{"path": "app/models/offer.rb", "line": 42, "body": optionalP3}}})
+		{"path": "app/models/offer.rb", "line": 42, "body": body}}})
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -417,7 +417,7 @@ func TestALoopEndsAsDoneWhenItsOptionalCallIsAllThatIsLeft(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newSettleRig(t)
 			r.cfg.Pipeline.Autofix = config.AutofixOpen
-			r.optionalReview(headA)
+			r.optionalReview(headA, optionalP3)
 			w, run := r.fixerAtWork(r.fixes, shopPR)
 			settled := r.clock.Now()
 			th := magnumsThread(optionalThread, "app/models/offer.rb", 42, settled.Add(-time.Hour), false)

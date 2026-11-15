@@ -270,7 +270,7 @@ func (e *Engine) decideTurn(ctx context.Context, w registry.PRWork, t fixerTurn,
 	if mayHaveReplied(rep) {
 		e.nameUnmarkedReplies(ctx, w, t, read) // fix_looks.go
 	}
-	needs, optional := e.settleOptional(t, rep.Optional, slices.Clone(rep.NeedsYou), prURL)
+	needs, optional := e.settleOptional(ctx, w, t, rep.Optional, slices.Clone(rep.NeedsYou), prURL, read)
 	needs, _ = e.decisionsLeft(ctx, w, t, needs, read) // fix_looks.go: a decision it did not build goes back to you
 	var answered map[string]bool
 	if len(needs) > 0 {
@@ -445,10 +445,14 @@ func fixThreads(line string) (int, bool) {
 // that magnum's own comment in the review file beside the turn's report
 // does not show to be a P3 whose Fix is the author's call, holds as a Needs
 // you entry does. The others hold nothing, and come back as the optional
-// calls they are (their thread's link). This build reads no GitHub thread:
-// a P3 the review file does not hold (an earlier review's, kept open) holds
-// as a Needs you entry.
-func (e *Engine) settleOptional(t fixerTurn, entries, needs []string, prURL string) ([]string, []fixwork.OptionalCall) {
+// calls they are (their thread's link). A P3 the review file does not hold
+// (an earlier review's, kept open) is read on GitHub, on the settle's one
+// read of the threads (read; the engine's optionalFinding): the first
+// comment of that thread, started by one of magnum's logins, decides; a
+// read that fails, or a thread it does not list, shows nothing, and the
+// entry holds.
+func (e *Engine) settleOptional(ctx context.Context, w registry.PRWork, t fixerTurn, entries, needs []string, prURL string,
+	read func() ([]github.Thread, error)) ([]string, []fixwork.OptionalCall) {
 	if len(entries) == 0 {
 		return needs, nil
 	}
@@ -456,7 +460,7 @@ func (e *Engine) settleOptional(t fixerTurn, entries, needs []string, prURL stri
 	var found []fixwork.OptionalCall
 	for _, entry := range entries {
 		n, id, ok := fixwork.OptionalEntry(entry)
-		if !ok || prURL == "" || !optionalInReview(owners, n, id) {
+		if !ok || prURL == "" || !optionalInReview(owners, n, id) && !e.optionalOnGitHub(ctx, w, id, read) {
 			needs = append(needs, entry)
 			continue
 		}
@@ -478,6 +482,26 @@ func optionalInReview(owners fixwork.ThreadOwners, n fixwork.NeedsYouEntry, id i
 	path, line := n.Place[:i], n.Place[i+1:]
 	return slices.ContainsFunc(owners.Comments, func(c fixwork.OwnComment) bool {
 		return c.Path == path && fmt.Sprint(c.Line) == line && fixwork.OptionalBody(c.Body)
+	})
+}
+
+// optionalOnGitHub reports whether GitHub's first comment of thread id, as
+// read shows it, is magnum's (one of its logins started it) and a P3 whose
+// Fix ends with the author's call (the GitHub half of the engine's
+// optionalFinding); false when the read fails or lists no such thread.
+func (e *Engine) optionalOnGitHub(ctx context.Context, w registry.PRWork, id int64, read func() ([]github.Thread, error)) bool {
+	threads, err := read()
+	if err != nil {
+		return false
+	}
+	own := e.magnumLogins(w, e.turnPR(ctx, w))
+	return slices.ContainsFunc(threads, func(t github.Thread) bool {
+		all := t.AllComments()
+		if len(all) == 0 || all[0].ID != id {
+			return false
+		}
+		root := github.Account(all[0].AuthorLogin, all[0].AuthorType)
+		return slices.ContainsFunc(own, func(o string) bool { return github.SameAccount(o, root) }) && fixwork.OptionalBody(all[0].Body)
 	})
 }
 

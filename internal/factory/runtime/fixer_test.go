@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -138,7 +139,11 @@ func TestAFixersTurnRunsInItsOwnWorkspaceAsItsFixIdentity(t *testing.T) {
 				t.Error("the prompt went out before the lane recorded the run")
 			}
 			recorded = append(recorded, run.ID)
-			return nil
+			dir := filepath.Dir(store.Deref(run.ReportPath))
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				return err
+			}
+			return os.WriteFile(filepath.Join(dir, "external-threads.json"), []byte("{}\n"), 0o600)
 		}}
 	turn, err := g.r.StartFixer(g.ctx, start)
 	if err != nil {
@@ -194,14 +199,26 @@ func TestAFixersTurnRunsInItsOwnWorkspaceAsItsFixIdentity(t *testing.T) {
 		t.Fatalf("the fixer's prompt %q, want it to name %s", prompts, external)
 	}
 
+	// One the lane could not write is named nowhere.
+	g.fixRow(10, "example/shop", 44, head)
+	none := start
+	none.Work, none.Key, none.Record = 10, "example/shop#44", nil
+	unwritten, err := g.r.StartFixer(g.ctx, none)
+	if err != nil {
+		t.Fatalf("StartFixer: %v", err)
+	}
+	if prompts := g.h.promptTexts(); len(prompts) != 2 || strings.Contains(prompts[1], filepath.Join(filepath.Dir(unwritten.Report), "external-threads.json")) {
+		t.Fatalf("the prompt names an external file the lane did not write: %q", prompts)
+	}
+
 	g.fixRow(8, "example/shop", 42, head)
 	start.Work, start.Key = 8, "example/shop#42"
 	start.Record = func(context.Context, store.Run) error { return errors.New("disk full") }
 	if _, err := g.r.StartFixer(g.ctx, start); err == nil || !strings.Contains(err.Error(), "disk full") {
 		t.Fatalf("StartFixer whose record fails = %v", err)
 	}
-	if n := len(g.h.promptTexts()); n != 1 {
-		t.Fatalf("%d prompts went out, want none for the run the lane could not record", n-1)
+	if n := len(g.h.promptTexts()); n != 2 {
+		t.Fatalf("%d prompts went out, want none for the run the lane could not record", n-2)
 	}
 
 	g.fixRow(9, "example/shop", 43, head)

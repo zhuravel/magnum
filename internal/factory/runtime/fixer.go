@@ -29,6 +29,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -98,8 +99,10 @@ func fixRowIn(ctx context.Context, st *store.Store, id int64) (store.PR, error) 
 // out: an error there abandons the run, with nothing sent. External, when
 // set, is the name of the file of the other reviewers' items that Record
 // wrote beside the run's report (fixwork.ExternalFile), which the prompt
-// names there (Input.ExternalFile): the report's directory is the run's,
-// made only once the turn starts.
+// names there (Input.ExternalFile) when Record wrote it: the report's
+// directory is the run's, made only once the turn starts, and a file the
+// lane could not read or write is named nowhere (the fixer then answers
+// magnum's findings alone).
 type FixerStart struct {
 	Work     int64
 	Key      string
@@ -238,7 +241,9 @@ func (r *Runtime) promptFixer(ctx context.Context, pr store.PR, f FixerStart) (F
 	}
 	in := f.Input
 	if f.External != "" && store.Deref(run.ReportPath) != "" {
-		in.ExternalFile = filepath.Join(filepath.Dir(store.Deref(run.ReportPath)), f.External)
+		if path := filepath.Join(filepath.Dir(store.Deref(run.ReportPath)), f.External); fileExists(path) {
+			in.ExternalFile = path
+		}
 	}
 	text, err := r.mgr.FixPrompt(pr, agents.Role(f.Role.Name), run, in)
 	if err != nil {
@@ -644,4 +649,10 @@ func (r *Runtime) fixerCompleted(ctx context.Context, s store.Session, pr store.
 		ev.Kind = EventEnded
 	}
 	return []Event{ev}
+}
+
+// fileExists reports whether path names a file that can be stat'ed.
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }

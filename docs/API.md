@@ -6616,14 +6616,17 @@ func DefaultFactory() Factory
 func (f Factory) FixOnRefused() string
     FixOnRefused is why this build refuses [factory] fix = "on", "" while it
     is off. This build settles the factory's fixer's turn and cycles its loop
-    on one fixer, resumed and compacted across the loop's cycles (DECISIONS
-    "The factory's fix loop settles and cycles", "One fixer across a fix loop's
-    cycles, and the App fixer's pane"), but the other reviewers' threads,
-    your replies and decisions on the fixer's calls, the start of held fixes and
-    the readers of the factory's fix records land with the next build of the fix
-    lane (T4a.3), whose last commit drops this: `magnum config` fails on it,
-    so no daemon is installed or restarted on it, and a daemon that starts on it
-    anyway treats the key as off and says so.
+    on one fixer, resumed and compacted across the loop's cycles, and reads the
+    PR's threads on GitHub as the poll identity: the other reviewers' items,
+    your replies and your decisions on the fixer's calls (DECISIONS "The
+    factory's fix loop settles and cycles", "One fixer across a fix loop's
+    cycles, and the App fixer's pane", "The factory's fix loop reads the PR's
+    threads"); but the posts of your decisions (`magnum fix --decide`) and the
+    fixer App's replies' rules, the start of held fixes, the readers of the
+    factory's fix records and the CLI's fix commands for a PR the factory fixes
+    land with the next builds of the fix lane, and T7's last commit drops this:
+    `magnum config` fails on it, so no daemon is installed or restarted on it,
+    and a daemon that starts on it anyway treats the key as off and says so.
 
 func (f Factory) Fixes() bool
     Fixes reports whether the factory fixes your own PRs ([factory] fix = "on").
@@ -18807,16 +18810,18 @@ type FixerStart struct {
 	External string
 }
     FixerStart is a fixer's turn as the fix lane starts it (StartFixer):
-    the PR's fix work (Work, its pr_work id, whose owner row the claim made) and
-    its PR (Key, owner/name#N), the checkout its pane works in and the pane's
-    env (the checkout's and the fixer's commands' MAGNUM_* variables), the fixer
-    role as the PR's watch's fix identity resolves it, the loop's cycle (the
-    run's round), what the fix prompt names besides the run (Input), and Record,
-    the lane's record of the run before its prompt goes out: an error there
-    abandons the run, with nothing sent. External, when set, is the name of the
-    file of the other reviewers' items that Record wrote beside the run's report
-    (fixwork.ExternalFile), which the prompt names there (Input.ExternalFile):
-    the report's directory is the run's, made only once the turn starts.
+    the PR's fix work (Work, its pr_work id, whose owner row the claim made)
+    and its PR (Key, owner/name#N), the checkout its pane works in and the
+    pane's env (the checkout's and the fixer's commands' MAGNUM_* variables),
+    the fixer role as the PR's watch's fix identity resolves it, the loop's
+    cycle (the run's round), what the fix prompt names besides the run (Input),
+    and Record, the lane's record of the run before its prompt goes out:
+    an error there abandons the run, with nothing sent. External, when set,
+    is the name of the file of the other reviewers' items that Record wrote
+    beside the run's report (fixwork.ExternalFile), which the prompt names there
+    (Input.ExternalFile) when Record wrote it: the report's directory is the
+    run's, made only once the turn starts, and a file the lane could not read or
+    write is named nowhere (the fixer then answers magnum's findings alone).
 
 type FixerTurn struct {
 	Run, Report, Pane string

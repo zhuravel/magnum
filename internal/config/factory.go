@@ -647,22 +647,25 @@ func (f Factory) Fixes() bool { return f.Fix == FactoryFixOn }
 
 // FixOnRefused is why this build refuses [factory] fix = "on", "" while it
 // is off. This build settles the factory's fixer's turn and cycles its loop
-// on one fixer, resumed and compacted across the loop's cycles (DECISIONS
+// on one fixer, resumed and compacted across the loop's cycles, and reads
+// the PR's threads on GitHub as the poll identity: the other reviewers'
+// items, your replies and your decisions on the fixer's calls (DECISIONS
 // "The factory's fix loop settles and cycles", "One fixer across a fix
-// loop's cycles, and the App fixer's pane"), but the other reviewers'
-// threads, your replies and decisions on the fixer's calls, the start of
-// held fixes and the readers of the factory's fix records land with the
-// next build of the fix lane (T4a.3), whose last commit drops this:
-// `magnum config` fails on it, so no daemon is installed or restarted on
-// it, and a daemon that starts on it anyway treats the key as off and says
-// so.
+// loop's cycles, and the App fixer's pane", "The factory's fix loop reads
+// the PR's threads"); but the posts of your decisions (`magnum fix
+// --decide`) and the fixer App's replies' rules, the start of held fixes,
+// the readers of the factory's fix records and the CLI's fix commands for a
+// PR the factory fixes land with the next builds of the fix lane, and T7's
+// last commit drops this: `magnum config` fails on it, so no daemon is
+// installed or restarted on it, and a daemon that starts on it anyway
+// treats the key as off and says so.
 func (f Factory) FixOnRefused() string {
 	if f.Fix != FactoryFixOn {
 		return ""
 	}
-	return `[factory] fix = "on" is refused by this build: it settles the fixer's turn and cycles its loop on one fixer, but the other ` +
-		`reviewers' threads, your replies and decisions on the fixer's calls, the start of held fixes and the readers of its fix records ` +
-		`land with the next build of the fix lane; set it to "off" until then (the daemons treat it as off)`
+	return `[factory] fix = "on" is refused by this build: it settles the fixer's turn, cycles its loop on one fixer and reads the PR's ` +
+		`threads, but the posts of your decisions, the start of held fixes, the readers of its fix records and the CLI's fix commands for ` +
+		`a PR the factory fixes land with the next builds of the fix lane; set it to "off" until then (the daemons treat it as off)`
 }
 
 // FactoryFixerFor is the factory's fixer (FactoryFixerRole) for the PRs of

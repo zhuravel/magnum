@@ -4570,9 +4570,9 @@ stages = [
   any other word is refused, naming the key. While it is off, every PR request of the fix lane (a fix, its off, on,
   done and decide, a CI fix, a merge of the parent, a stop of a fix loop, a hand-off) is answered that the factory
   does not fix PRs yet, naming `[factory] fix`, and nothing starts. This build still refuses `"on"`: it settles the
-  fixer's turn and cycles the loop on one fixer, but the other reviewers' threads, your replies and decisions on the
-  fixer's calls, the start of held fixes and the readers of the factory's fix records come with the next build of
-  the fix lane, so `magnum
+  fixer's turn, cycles the loop on one fixer and reads the PR's threads, but the posts of your decisions on the
+  fixer's calls (`magnum fix --decide`), the start of held fixes, the readers of the factory's fix records and the
+  CLI's fix commands for a PR the factory fixes come with the next builds of the fix lane, so `magnum
   config` (which `magnum install`, `daemon-restart` and `factory install` run with the build that will run) fails on
   it, and a daemon that starts on it anyway takes it as `"off"` and says so in its log. What the lane does once the key is on: it imports, once per handover, the records
   Magnum kept of its fix loop on each PR handed over (your opt-out, the open ledger, the CI records, the calls; a

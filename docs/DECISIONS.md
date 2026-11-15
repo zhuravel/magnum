@@ -28999,6 +28999,64 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `liftDecided` (a run that built every decision lifts the attention, a write on magnum's PR row), and the words
     of a failed or capped end that name the earlier attention's calls (the engine's `keepDecisions` keeps them in
     the attention's message; the factory keeps them for the decision marks alone).
+  - fix_calls, fix_state and fix_optional where their code is the factory's now (item 4). The settle's optional
+    calls read an earlier review's P3, which the review file beside the report does not hold, on GitHub (the
+    engine's `optionalFinding`, `optionalOnGitHub`): the first comment of the call's thread on the settle's one
+    read, started by one of magnum's logins and a P3 whose Fix ends with your call, takes it; T4a.2 held such an
+    entry as Needs you. Ported by name, with the rows the factory has: `TestAnOptionalCallHoldsNothing` (a P3, an
+    earlier review's P3 as GitHub shows its thread, a P1 listed as a P3, a P3 that is no author's call, no comment
+    of magnum's, and another reviewer's thread in a P3's words: the last fails the mutant that drops the check of
+    magnum's login, the second the base's settle), `TestAnOtherReviewersThreadStillAsksOnlyForAReply`,
+    `TestADeclinedFindingAnsweredWontFixOrNotABugAsksOnlyToResolveIt` and
+    `TestANextCycleStartsWithoutTheLastCyclesAnsweredThreads` (the code was right: each proved by a named mutant,
+    the decline's answer not read, an other reviewer's thread taken for magnum's, the answered threads kept into
+    the next cycle). fix_state_test's tests pin the engine's KV row, whose factory replacement is `loop.json`:
+    `TestTheLoopRecordRoundTrips` replaces `TestFixStateRoundTrips` and `TestAnUnreadableFixStateIsAnError` (every
+    field this branch adds round-trips, a record that does not read is an error; proved by the mutant that drops
+    `calls` from the JSON), and `TestFixOffRoundTrips`'s opt-out is `pr_work.fix_off`, which the registry's tests
+    pin (T3a). `needsAsked` lives in fixwork's calls.go with its tests in calls_test, so no fix_needs_asked_test
+    exists; fix_report's code and tests are in internal/attention, shared by both daemons, so neither daemon has
+    anything of it to port; and only internal/engine's fix_description_test belongs to the loop (internal/agents
+    has a test file of the same name, the prompt's).
+  - The prompt names the external file only when the lane wrote it: the runtime looks for it beside the run's
+    report after Record (`FixerStart.External`), as the engine's prompt names none for a read that failed, so a
+    fixer whose file could not be read or written is not sent to a file that is not there (item 3's commit named it
+    whatever happened). Test: the row of `TestAFixersTurnRunsInItsOwnWorkspaceAsItsFixIdentity` whose Record writes
+    no file (failing on the mutant that names it anyway).
+  - The engine's tests T4a.3a ports and leaves (no engine code or test is deleted: the deletion is T8). Ported,
+    by name or with the replacement named above: fix_external_test's
+    `TestTheFixJobListsTheOtherReviewersOpenThreadsAndComments`, `TestAFixJobThatCannotListTheOtherReviewersGoesOnWithoutThem`,
+    `TestAFixInAnotherReviewersThreadAsksForAReplyOnlyWhereTheFixerDidNotAnswer` and
+    `TestSettlementNamesAnAuthorReplyWithoutTheMarker`; fix_calls_test's `TestAnAnsweredOpenThreadOfMagnumsReviewAsksOnlyToResolveIt`,
+    `TestAThreadTheOperatorResolvedByHandDropsItsCall`, `TestAnOtherReviewersThreadStillAsksOnlyForAReply`,
+    `TestADeclinedFindingAnsweredWontFixOrNotABugAsksOnlyToResolveIt`, `TestAFailedThreadsReadKeepsTheCalls`,
+    `TestTheSettleReadsTheThreadsOnce` and `TestANextCycleStartsWithoutTheLastCyclesAnsweredThreads`;
+    fix_optional_test's `TestAnOptionalCallHoldsNothing` and `TestALoopEndsAsDoneWhenItsOptionalCallIsAllThatIsLeft`;
+    fix_state_test (by `TestTheLoopRecordRoundTrips`); fix_open_test's two optionalLeft tests
+    (`TestAnOpenLoopGoesOnForASimplificationItsReReviewLeft`, `TestAnOpenLoopAtItsCapSaysTheOptionalWorkLeft`, and
+    `TestAnOwnLoopStillEndsOnASimplificationOnlyReReview` as a row of the first); fix_beside_test's m16 row (in
+    `TestAnOpenLoopAtItsCapSaysTheOptionalWorkLeft`); fix_decide_test's `TestTheAuthorsReplyAfterTheFixersCallIsADecision`
+    and `TestAnUnmarkedReplyOfAFixRunIsNoDecision` (the settle's and the file's halves); and
+    `TestTheFactorysFixerLeavesAWaitingThreadAlone`. Left: fix_external_test's pure tests of the file's content
+    (`TestTheExternalFileCutsLongBodiesAndKeepsEachCommentsID`, `TestAThreadIsAnsweredByItsLatestCommentPastTheFirstFifty`,
+    `TestAThreadThePRAuthorStartedIsNotAnExternalItem`, `TestAFixerReplyAnswersOnlyTheItemItsTargetLineNames`,
+    `TestTheConversationStopsAtTheOldestCommentWhenTheAuthorsWordIsBeyondIt`, `TestTheExternalFileLeavesOutWhatOutsidersWrote`,
+    `TestAnotherReviewersBodyOrCommentIsNamedInTheOlderWords`) run unchanged in the engine on the code that moved
+    into fixwork, which both daemons call, so they pin the factory's file too; the whole of fix_others_test (a
+    review that found nothing starts a fix only for another reviewer's waiting item, `othersWaiting`) goes to T4d
+    with the look's part of the read, since the factory's ask and start still refuse a review that found nothing;
+    fix_calls_test's `TestANeedsYouLoopSaysWhatToDoPerThread`, `TestAnUnreadableNeedsYouBulletKeepsTheOldWords`,
+    `TestTheFixedReviewsOwnCommentsAreMagnumsThreads` and `TestAnAuthorsCallAsksForYourChoiceNotADecline` pin
+    fixwork's words (`NeedsYouText`, `ReadThreadOwners`), which the factory's settle already calls and T4a.2's tests
+    read; fix_optional_test's `TestFixDecideTakesAnOptionalCall` and `TestAnOptionalCallLiftsTheEarlierAttentionOfItsP3`
+    (the decide and `liftDecided`, writes) go to T4a.3a2, and `TestTheLookLeavesAnOptionalCallToTheMerge` and
+    `TestAnOptionalCallWaitsUntilYouTakeIt` (the look) to T4d; the rest of fix_open_test stays T4d's and the rest
+    of fix_beside_test T4d's (the look's start beside the calls); fix_decide_test's other tests, fix_comment_test,
+    fix_description_test, the four App reply tests of fix_app_test, fix_read_hold_test, fix_notes_test and
+    fix_round_test's typed line go to T4a.3a2; fix_held_test's held starts and the readers split at `flipped_at` to
+    T4a.3b; and the CLI's routing of `magnum fix` to the factory to T7. fix_test's and fix_loop_test's rows whose code
+    is this branch's are the reads above (the settle's and the loop end's looks); their other rows stay where
+    T4a.2's list put them.
 
 ## Learned rules
 
