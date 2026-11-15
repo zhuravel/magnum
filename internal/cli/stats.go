@@ -580,8 +580,12 @@ func statsFlips(ctx context.Context, st *store.Store) (map[int64]time.Time, erro
 // fixes, from its flip on (flips), from its agents store in layout l: its
 // fixers' runs (kind fix) hang on the rows of its PRs' fix work (repository
 // factory-fix/fix, runtime.FixRowOwner), each naming its PR by its page; each
-// run comes as magnum's PR, with its repository and number. No agents store
-// has none; the CLI never migrates it.
+// run comes as magnum's PR, with its repository and number. A run its
+// fixer's pause ended and whose turn went on in a new run is marked
+// continued (runtime.FixerContinued) and left out, so a cycle counts once
+// however often its turn paused (F1 of T4a.3b's review); a paused run with
+// no mark (its loop stopped during the pause) is its cycle's. No agents
+// store has none; the CLI never migrates it.
 func statsFactoryFixRuns(ctx context.Context, st *store.Store, l paths.Layout, since time.Time, flips map[int64]time.Time) ([]store.RoundRun,
 	error) {
 	if !fsx.Exists(l.FactoryAgentsDB()) {
@@ -601,6 +605,9 @@ func statsFactoryFixRuns(ctx context.Context, st *store.Store, l paths.Layout, s
 	for _, rr := range runs {
 		if rr.Kind != store.RunFix || rr.Repo != runtime.FixRowOwner+"/"+runtime.FixRowName {
 			continue
+		}
+		if store.Deref(rr.Outcome) == runtime.FixerContinued {
+			continue // a run its fixer's pause ended, whose turn went on in the next: the cycle counts there
 		}
 		page, ok := pages[rr.PRID]
 		if !ok {

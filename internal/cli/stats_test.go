@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/factory/runtime"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
@@ -37,6 +38,7 @@ type statsRunSpec struct {
 	created                    time.Time
 	submitted, ended, verified time.Time
 	outcome, result            string
+	why                        string // the run's error, "" = none
 }
 
 func statsOpt(t time.Time) *time.Time {
@@ -58,7 +60,7 @@ func statsMkRun(t *testing.T, st *store.Store, s statsRunSpec) store.Run {
 	r, err := st.CreateRun(context.Background(), store.Run{PRID: s.pr.ID, Round: s.round, Role: s.role, Kind: cmp.Or(s.kind, store.RunInitial),
 		State: s.state, TargetSHA: cmp.Or(s.target, "abcdef0123456789"), Identity: "talkable-app", ReviewerLogin: "talkable[bot]", PromptText: "x",
 		CreatedAt: s.created, SubmittedAt: statsOpt(s.submitted), EndedAt: statsOpt(s.ended), VerifiedAt: statsOpt(s.verified),
-		Outcome: statsStrOpt(s.outcome), ResultJSON: statsStrOpt(s.result)})
+		Outcome: statsStrOpt(s.outcome), ResultJSON: statsStrOpt(s.result), Error: statsStrOpt(s.why)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1117,6 +1119,77 @@ func TestStatsCountsFixCycles(t *testing.T) {
 		if want := []cell{{d1, "talkable/talkable", 1}, {d2, "example/widgets", 1}, {d2, "talkable/talkable", 1}}; !reflect.DeepEqual(got, want) ||
 			r.Total.FixCycles != 3 {
 			t.Fatalf("cycles per day and repo = %+v, total %d; want %+v, 3", got, r.Total.FixCycles, want)
+		}
+	})
+
+	// A factory cycle whose fixer's turn paused counts once (F1 of T4a.3b's
+	// review): the turn goes on in a new run of the same round, and the run
+	// its pause ended stays abandoned with its pause's words, marked
+	// continued by the continue (runtime.FixerContinued), however often the
+	// turn paused. A paused run with no mark is its cycle's: the loop was
+	// stopped during its pause, and a new loop's first cycle on the same
+	// work row, round 1 too, is another.
+	t.Run("a turn whose fixer paused", func(t *testing.T) {
+		const why = runtime.PausedPrefix + "usage: claude limit until 16:00"
+		paused := func(at time.Time, mark string) statsRunSpec {
+			return statsRunSpec{round: 1, role: "claude-fix", kind: store.RunFix, state: store.RunAbandoned, outcome: mark, why: why,
+				created: at, submitted: at, ended: at.Add(20 * time.Minute)}
+		}
+		ended := func(at time.Time) statsRunSpec {
+			return statsRunSpec{round: 1, role: "claude-fix", kind: store.RunFix, state: store.RunVerified, outcome: "pushed",
+				created: at, submitted: at, ended: at.Add(30 * time.Minute)}
+		}
+		for _, c := range []struct {
+			name string
+			runs []statsRunSpec
+			want int
+		}{
+			{"paused once and continued", []statsRunSpec{paused(statsOct(3, 10, 0), runtime.FixerContinued), ended(statsOct(3, 16, 5))}, 1},
+			{"paused twice and continued", []statsRunSpec{paused(statsOct(3, 10, 0), runtime.FixerContinued),
+				paused(statsOct(3, 16, 5), runtime.FixerContinued), ended(statsOct(3, 21, 0))}, 1},
+			{"stopped during its pause, then a new loop's first cycle", []statsRunSpec{paused(statsOct(3, 10, 0), ""),
+				ended(statsOct(3, 18, 0))}, 2},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				f := newInspFixture(t)
+				st := f.store()
+				_, own := inspSeedPR(t, st, "talkable/talkable", 401, store.PRReviewed, nil)
+				raw, err := fixwork.FixOwner{Owner: fixwork.OwnerFactory, At: statsOct(3, 0, 0), By: "magnum fix --handover"}.Value()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := st.SetKV(context.Background(), fixwork.KVPRFixOwner(own.ID), raw); err != nil {
+					t.Fatal(err)
+				}
+				st.Close()
+				ag := storetest.OpenFile(t, f.Ctx.Layout.FactoryAgentsDB())
+				rows, err := ag.UpsertRepo(context.Background(), store.Repo{NodeID: "factory-fix", Owner: "factory-fix", Name: "fix",
+					Mode: store.RepoModePerPR})
+				if err != nil {
+					t.Fatal(err)
+				}
+				up, err := ag.UpsertPRFromGitHub(context.Background(), store.GitHubPR{RepoID: rows.ID, NodeID: "factory:fix:5", Number: 5,
+					URL: "https://github.com/talkable/talkable/pull/401", HeadSHA: "abcdef0123456789", GHState: store.GHOpen,
+					InitialState: store.PRBaseline, Identity: "fixer-app"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, s := range c.runs {
+					s.pr = up.PR
+					statsMkRun(t, ag, s)
+				}
+				ag.Close()
+				if err := f.Ctx.LoadConfig(); err != nil {
+					t.Fatal(err)
+				}
+				r, err := statsGather(context.Background(), f.store(), f.Ctx.Layout, f.Ctx.Config, statsNow.Add(-7*24*time.Hour), statsNow, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if r.Total.FixCycles != c.want {
+					t.Fatalf("FIX CYCLES = %d, want %d", r.Total.FixCycles, c.want)
+				}
+			})
 		}
 	})
 }

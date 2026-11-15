@@ -29564,6 +29564,16 @@ skill versions); people add theirs to the sections before it, at the end of the 
     mark that does not land keeps the turn paused with one fix.waits and no fix.failed; a turn stopped during its
     pause marks nothing, and the new loop starts its own fixer). Both failed first with the field and the constant
     in place and no mark, except the stop's row, which guards against a mark where no continue went out.
+  - `magnum stats` FIX CYCLES: `statsFactoryFixRuns` leaves out a factory fix run marked continued, so the turn
+    counts once, in the run it went on in (or the last of them); a paused run with no mark (the stop, a session gone)
+    is its cycle's, and a run with no mark is a cycle, so the rows "split at the flip" pass unchanged. Test:
+    `TestStatsCountsFixCycles`' rows "a turn whose fixer paused": paused once and continued counts 1, paused twice
+    and continued counts 1 (failing first on the reader that took every run: 2 and 3), and stopped during its
+    pause, then a new loop's first cycle on the same work row, round 1 too, counts 2. That row passes on the old
+    reader, which counted every run; it kills a rule over the runs alone (a reader that skips every run abandoned
+    with "paused: …" counts it 1). The reviewer's probe, whose paused run carries no mark (the runtime wrote none
+    at 99e437e5), is that row's shape and counts 2; with the mark the continue writes now it counts 1. The README's
+    FIX CYCLES line says so.
 
 ## Learned rules
 
