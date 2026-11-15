@@ -29678,6 +29678,36 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `TestARereviewOfAFactoryFixWritesItsLocalRoundForTheJudge` (pipeline),
     `TestAPromptsHashIsItsSharedBlocksANulAndItsText` and `TestASkillsSumIsTheCopyTheDaemonLoaded` (config), and the
     goldens `judge_rereview_local_check`, `judge_recovery_local_check` and `judge_rereview_local_round`.
+- **The local check's file, guards and mark** (2026-11-15, task T5a's item 0: the reviewer's P3-1 to P3-3 on T5b). No
+  migration, no new key.
+  - P3-1, the choice: a local check never runs its judge alone without `local-round.json`; a file that cannot be
+    written turns it into a full re-review. The engine writes the file at the round's setup
+    (`settleFactoryRound`, `pipeline.WriteFactoryRound` into the round's report directory), after the checkout and
+    before the roles are trimmed to the judge: a write that fails there runs the round in full, its local round the
+    prior round, with `round.local_check_dropped` naming why. The pipeline writes the file again before the judge's
+    prompt, as it did; a write that worked at the setup and fails there ends a local check as an error before any
+    prompt (`addFactoryRound`, its run failed, `round.local_round`), where a full re-review goes on without it.
+    Rejected: failing the setup so the forced re-review runs again: a setup that fails ends the factory's re-review
+    as an error (`fixRefAfterRound` names it), so the factory's loop would end failed where a full round answers.
+  - P3-2, a row each for six guards whose mutants survived: `lc-headafter` (a clean round that left another head
+    than the one it reviewed: `localCheckWhy`), `lc-samehead` (a re-review of the head magnum reviewed last
+    re-decides its review, the local round its prior round: `settleFactoryRound`), `lc-fullpass` (a due full pass,
+    here `magnum review --full`, runs as one with the local round as its prior round: `planFullPass`), `lc-fresh` (a
+    judge that starts in a fresh session with no review of the PR's identities on record runs every role, and the
+    file says why: `startSessions`' `dropLocalCheck`), `lc-postmerge` (a post-merge review reads no local round:
+    `planLocalCheck`), all in `TestAnyOtherHeadGetsAFullReReviewWithTheLocalRound`, and `pl-ownpass` (no own pass in a
+    local check, even with reviewers in its roles: `ownPassDue`), in the pipeline's `TestLoneJudgeGetsOnePrompt`.
+    Each mutant was run and fails its row.
+  - P3-3, the mark half: a local check whose judge paused and whose turn goes on is still the local check at its
+    end. The round that leaves the factory's fix to its continue marks the PR's fix row (`fixRefRow.LocalCheck`,
+    `keepLocalCheck`, compared against the row it took), and the continue's end names `local_check`
+    (`job.localChecked`). No code reads the mark; the evidence does. The words half (the board and `magnum status`
+    call a local check a re-review) is T7's.
+  - Tests, each failing first: the pipeline's `TestARereviewOfAFactoryFixWritesItsLocalRoundForTheJudge` (a local
+    check whose report cannot be copied posts nothing, its judge never prompted; a full re-review goes on), the
+    engine's row "a file the setup cannot write" (the local check ran the judge alone) and
+    `TestAPausedLocalCheckThatGoesOnKeepsItsMark` (the continue's end had no `local_check`). The guard rows pass on
+    the base and fail on their mutants.
 
 ## Learned rules
 

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -112,6 +113,22 @@ func ownPoll(h *harness, d time.Duration, head string) {
 	h.advance(d)
 	h.open(prSpec{n: 1, head: "base1"}, prSpec{n: 2, head: head, author: "zhuravel"})
 	h.tick()
+}
+
+// reviewedOnly runs PR #2 to its review of b1 and hands it to the factory,
+// with no push since: the factory's re-review then asks for the head magnum
+// reviewed last.
+func (r *localRig) reviewedOnly() {
+	r.t.Helper()
+	r.open(prSpec{n: 1, head: "base1"})
+	r.startup()
+	r.tick()
+	r.open(prSpec{n: 1, head: "base1"}, prSpec{n: 2, head: "b1", author: "zhuravel"})
+	r.tick()
+	r.advance(5 * time.Minute)
+	r.tick()
+	r.wantState(2, store.PRReviewed)
+	factoryOwns(r.harness)
 }
 
 // pushed runs PR #2 to its review of b1, then to its automatic re-review of
@@ -326,7 +343,68 @@ func TestAnyOtherHeadGetsAFullReReviewWithTheLocalRound(t *testing.T) {
 		running bool
 		moved   string
 		dropped bool
+		// after: the head the local round left ("": the one it reviewed);
+		// flow: in place of the review and the factory's push (pushed);
+		// setup: after them, before the request; want: in place of the
+		// full round's checks.
+		after string
+		flow  func(r *localRig)
+		setup func(r *localRig)
+		want  func(t *testing.T, r *localRig, in pipeline.RoundInput)
 	}{
+		// The local check's guards, a row each (the reviewer's P3-2 on T5b:
+		// each mutant named in its row survived the rows above).
+		{name: "a clean round that left another head", head: "b2", before: "b2", after: "b9", exit: registry.ExitClean, // lc-headafter
+			why: "the local round left b9, not the head it reviewed"},
+		{name: "the head magnum reviewed last", head: "b1", before: "b1", exit: registry.ExitClean, // lc-samehead
+			flow: func(r *localRig) { r.reviewedOnly() }, dropped: true,
+			want: func(t *testing.T, _ *localRig, in pipeline.RoundInput) {
+				fr := in.FactoryRound
+				if !in.SameHead || fr == nil || fr.Check || !strings.Contains(fr.Why, "the head is the one magnum reviewed last") {
+					t.Fatalf("same head %v, factory round %+v: want the judge to re-decide its review, the local round its prior round", in.SameHead, fr)
+				}
+			}},
+		{name: "a due full pass", head: "b2", before: "b2", exit: registry.ExitClean, // lc-fullpass
+			setup: func(r *localRig) { r.e.setKV(r.ctx, store.KVPRFresh(r.pr(2).ID), store.FreshFullPass) },
+			want: func(t *testing.T, _ *localRig, in pipeline.RoundInput) {
+				fr := in.FactoryRound
+				if !in.FullPass || len(in.Roles) < 2 || fr == nil || fr.Check || !strings.Contains(fr.Why, "a full pass of the whole PR is due") || len(fr.Reports) != 2 {
+					t.Fatalf("full pass %v with %v, factory round %+v: want the full pass, the local round its prior round", in.FullPass, roleNamesOf(in), fr)
+				}
+			}},
+		{name: "a fresh judge with no review on record", head: "b2", before: "b2", exit: registry.ExitClean, // lc-fresh
+			setup: func(r *localRig) {
+				pr := r.pr(2) // its review was posted as another login (magnum review --as): none of its identities' to build on
+				migRun(r.harness, pr, "run-z", 1, "zhuravel", "zhuravel", deref(pr.LastReviewID), "COMMENTED")
+				parkSessions(r.harness, 2)
+			}, dropped: true,
+			want: func(t *testing.T, _ *localRig, in pipeline.RoundInput) {
+				fr := in.FactoryRound
+				if len(in.Roles) < 2 || fr == nil || fr.Check || !strings.Contains(fr.Why, "its judge starts in a fresh session") {
+					t.Fatalf("round %s with %v, factory round %+v: want a full round whose file says why", in.Kind, roleNamesOf(in), fr)
+				}
+			}},
+		{name: "a post-merge review", head: "b2", before: "b2", exit: registry.ExitClean, // lc-postmerge
+			setup: func(r *localRig) { r.closeOnGitHub(2, "MERGED", prSpec{n: 1, head: "base1"}) },
+			want: func(t *testing.T, r *localRig, in pipeline.RoundInput) {
+				if !in.PostMerge || in.FactoryRound != nil || len(in.Roles) < 2 {
+					t.Fatalf("post-merge %v, factory round %+v, roles %v: want a post-merge review in full, no local round", in.PostMerge, in.FactoryRound,
+						roleNamesOf(in))
+				}
+				if n := r.reads.Load(); n != 0 {
+					t.Errorf("the factory's registry was read %d times for a post-merge review", n)
+				}
+			}},
+		// The local round's file is written at the setup, before the roles
+		// are trimmed to the judge: a write that fails there runs the round
+		// in full (the reviewer's P3-1 on T5b), never the judge alone without it.
+		{name: "a file the setup cannot write", head: "b2", before: "b2", exit: registry.ExitClean,
+			setup: func(r *localRig) {
+				dir := filepath.Join(r.layout.ReviewDir("talkable", "talkable", 2, "b2"), pipeline.FactoryRoundFile, "taken")
+				if err := os.MkdirAll(dir, 0o700); err != nil {
+					r.t.Fatal(err)
+				}
+			}, why: "the factory's local round could not be written for its judge", dropped: true},
 		{name: "not clean", head: "b2", before: "b2", exit: "", why: "the local round was not clean (the local review went on after it)"},
 		{name: "not clean at the cap", head: "b2", before: "b2", exit: registry.ExitCap, why: "the local round was not clean (it ended cap)"},
 		{name: "another SHA", head: "b3", before: "b2", exit: registry.ExitClean, why: "the local round reviewed b2, and the factory pushed b3"},
@@ -361,7 +439,11 @@ func TestAnyOtherHeadGetsAFullReReviewWithTheLocalRound(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newLocalRig(t)
-			r.pushed(tc.head)
+			if tc.flow != nil {
+				tc.flow(r)
+			} else {
+				r.pushed(tc.head)
+			}
 			if tc.moved != "" { // your push on top of the factory's, before its re-review starts
 				ownPoll(r.harness, time.Minute, tc.moved)
 			}
@@ -374,12 +456,22 @@ func TestAnyOtherHeadGetsAFullReReviewWithTheLocalRound(t *testing.T) {
 			if tc.local != nil {
 				lr = func(c registry.Cycle) *fixwork.LocalRound { return tc.local(r, c) }
 			}
-			c := r.cycle(tc.before, tc.before, tc.exit, skill, !tc.running)
+			c := r.cycle(tc.before, cmp.Or(tc.after, tc.before), tc.exit, skill, !tc.running)
 			ask := lr(c) // the factory's hash of its judge prompt, before an edit on magnum's side
 			if tc.edit != nil {
 				tc.edit(r)
 			}
+			if tc.setup != nil {
+				tc.setup(r)
+			}
 			_, in := r.ask(localFix(tc.head), ask)
+			if tc.want != nil {
+				tc.want(t, r, in)
+				if got := len(approvalEvents(t, r.harness, 2, "round.local_check_dropped")); got != map[bool]int{true: 1}[tc.dropped] {
+					t.Errorf("round.local_check_dropped events = %d, want the drop %v", got, tc.dropped)
+				}
+				return
+			}
 			wantFullRound(t, in, tc.why, tc.gone)
 			_, data := r.localStart()
 			if tc.why != "" && (data["local_check"] != false || !strings.Contains(data["local_full"].(string), tc.why)) {
@@ -395,6 +487,43 @@ func TestAnyOtherHeadGetsAFullReReviewWithTheLocalRound(t *testing.T) {
 				t.Errorf("round.local_check_dropped events = %d, want the drop %v", got, tc.dropped)
 			}
 		})
+	}
+}
+
+// A local check whose judge paused on a usage limit, and whose turn goes on
+// once the pause lifts, is still the local check at its end (the mark half
+// of the reviewer's P3-3 on T5b): the one fix.factory_round, written by the
+// continue, says local_check, as the round's start said it.
+func TestAPausedLocalCheckThatGoesOnKeepsItsMark(t *testing.T) {
+	r := newLocalRig(t)
+	r.pushed("b2")
+	c := r.cycle("b2", "b2", registry.ExitClean, skillSum(localSkill), true)
+	r.rd.mu.Lock()
+	r.rd.script = func(in pipeline.RoundInput) (pipeline.RoundResult, error) { return r.rd.posted(r.ctx, in, 0) }
+	r.rd.mu.Unlock()
+	pausedReReview(r.harness, pipeline.OutcomeUsageLimit, true)
+	_, in := r.ask(localFix("b2"), r.localRound(c))
+	r.wantJudgeAlone(in, c)
+	r.wantState(2, store.PRPaused)
+	if evs := r.fixEvents("fix.factory_round"); len(evs) != 0 {
+		t.Fatalf("fix.factory_round at the pause: %+v", evs)
+	}
+	r.advance(2 * time.Hour) // the pause lifts: the turn continues and posts
+	r.open(prSpec{n: 1, head: "base1"}, prSpec{n: 2, head: "b2", author: "zhuravel"})
+	r.tick()
+	if ins := r.rd.all(); ins[len(ins)-1].Kind != pipeline.KindContinue {
+		t.Fatalf("the round after the pause is a %s round, want the continue", ins[len(ins)-1].Kind)
+	}
+	evs := r.fixEvents("fix.factory_round")
+	if len(evs) != 1 {
+		t.Fatalf("fix.factory_round events = %d, want the continue's alone", len(evs))
+	}
+	var data struct {
+		Outcome    string `json:"outcome"`
+		LocalCheck bool   `json:"local_check"`
+	}
+	if err := json.Unmarshal(evs[0].Data, &data); err != nil || data.Outcome != pipeline.OutcomePosted || !data.LocalCheck {
+		t.Fatalf("fix.factory_round %s (%v): want the local check's posted end, marked local_check", evs[0].Data, err)
 	}
 }
 

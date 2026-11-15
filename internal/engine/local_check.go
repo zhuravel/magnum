@@ -209,6 +209,11 @@ func (e *Engine) settleFactoryRound(ctx context.Context, job *roundJob, rs *roun
 			drop = "the head is the one magnum reviewed last: the judge re-decides its review of it"
 		case rs.target != fr.cycle.HeadBefore:
 			drop = fmt.Sprintf("the checkout found %s, which the local round did not review", textx.ShortSHA(rs.target))
+		default: // the judge alone builds on the file: written now, before the roles are trimmed to it (P3-1 on T5b)
+			out.Check = true
+			if _, err := pipeline.WriteFactoryRound(e.d.Layout.ReviewDir(job.repo.Owner, job.repo.Name, job.pr.Number, rs.target), *out); err != nil {
+				drop = "the factory's local round could not be written for its judge (" + textx.Clip(err.Error(), 300) + ")"
+			}
 		}
 		if drop != "" {
 			fr.runInFull(job, drop)

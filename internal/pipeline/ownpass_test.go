@@ -172,6 +172,16 @@ func TestLoneJudgeGetsOnePrompt(t *testing.T) {
 			in.Roles, in.SameHead = []config.Role{e.judgeRole()}, true
 			return in
 		},
+		// A local check is the judge alone (the engine trims its roles); its
+		// own pass is refused by the local check itself too, so a round that
+		// came with reviewers up gets none either (P3-2's pl-ownpass on T5b).
+		"local check, with reviewers up": func(e *env) RoundInput {
+			in := e.ownInput(KindRereview)
+			in.Previous = &PreviousReview{ID: 77, Event: "COMMENTED", SHA: head2}
+			in.FactoryRound = &FactoryRound{Check: true, Cycle: 41, Task: 7, N: 2, SHA: target, Exit: "clean", Outcome: OutcomeDryRun,
+				Verdict: "clean", Reports: []FactoryReport{{Name: "codex-judge.json", Data: []byte(`{"verdict":"clean"}`), Judge: true}}}
+			return in
+		},
 		"every reviewer logged out": func(e *env) RoundInput {
 			e.ag.preflight["claude"] = agents.ErrLoginRequired
 			in := e.ownInput(KindInitial)

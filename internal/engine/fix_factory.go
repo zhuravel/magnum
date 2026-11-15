@@ -39,11 +39,14 @@ const factoryFixBy = "the factory's fix"
 func kvPRFixRef(prID int64) string { return fmt.Sprintf("pr.%d.fix_ref", prID) }
 
 // fixRefRow is a kvPRFixRef row: the factory's fix, its local round (nil:
-// none) and when the request came.
+// none) and when the request came; LocalCheck, once a round of it that ran
+// as the local check paused and left the fix to its continue
+// (keepLocalCheck), so the continue's end names it (fixRefAfterRound).
 type fixRefRow struct {
 	FixRef     fixwork.FixRef      `json:"fix_ref"`
 	LocalRound *fixwork.LocalRound `json:"local_round,omitempty"`
 	At         time.Time           `json:"at"`
+	LocalCheck bool                `json:"local_check,omitempty"`
 }
 
 // fixRefRefusal is the refusal of the factory's re-review request p of pr
@@ -147,6 +150,7 @@ func (e *Engine) fixRefAfterRound(ctx context.Context, job *roundJob, res pipeli
 		e.leaveFixToContinue(job.pr.ID)
 		var ends bool
 		if outcome, by, ends = e.pauseEnd(ctx, job.pr.ID, outcome); !ends {
+			e.keepLocalCheck(ctx, job)
 			return
 		}
 	}
@@ -175,6 +179,28 @@ func (e *Engine) fixRefAfterRound(ctx context.Context, job *roundJob, res pipeli
 	}
 	e.event(ctx, "info", prSubject(job.repo, job.pr.Number), "fix.factory_round", fmt.Sprintf("%s ended %s: the re-review of the factory's push of %s (cycle %d)",
 		roundName(res), ended, textx.ShortSHA(r.FixRef.Head), r.FixRef.Cycle), data)
+}
+
+// keepLocalCheck marks the factory's fix that job's paused round leaves to
+// its continue (its kvPRFixRef row, as the round took it) as re-reviewed by
+// the local check, when the round ran as one (the mark half of the
+// reviewer's P3-3 on T5b): a continue decides no local check of its own,
+// and its end names the mark (job.localChecked, prepare). A row that
+// changed meanwhile (another end took it) is left as it is; a write that
+// fails is logged, and the continue's end then goes without the mark.
+func (e *Engine) keepLocalCheck(ctx context.Context, job *roundJob) {
+	if !job.localChecked || job.fixRef.LocalCheck {
+		return
+	}
+	r := *job.fixRef
+	r.LocalCheck = true
+	raw := rowJSON(r)
+	switch ok, err := e.st.SetKVIf(ctx, kvPRFixRef(job.pr.ID), job.fixRefRaw, raw); {
+	case err != nil:
+		e.warnUnlessStopped(ctx, err, "mark the factory's fix of a paused local check", "pr", job.pr.ID)
+	case ok:
+		job.fixRef, job.fixRefRaw = &r, raw
+	}
 }
 
 // pauseEnd reads PR prID again after its round's judge paused, and says

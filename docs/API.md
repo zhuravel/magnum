@@ -29477,6 +29477,13 @@ func RolesToRun(ctx context.Context, st *store.Store, cfg *config.Config, pr sto
     kept. The engine uses it to lay out panes and start agents, RunRound to pick
     the roles it runs, so both agree.
 
+func WriteFactoryRound(dir string, fr FactoryRound) (string, error)
+    WriteFactoryRound writes fr as FactoryRoundFile in dir (made when it is not
+    there), its reports copied into FactoryRoundDir beside it (0600, a fresh
+    folder: a report of an earlier write goes), and returns the file's path.
+    The engine writes it at a round's setup, and the round again before its
+    judge's prompt: the same file both times.
+
 
 TYPES
 

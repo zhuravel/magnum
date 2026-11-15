@@ -83,8 +83,11 @@ func (rd *round) runJudge(ctx context.Context, run store.Run) (RoundResult, erro
 	rd.mu.Unlock()
 	rd.addThreads(ctx, &jd)
 	rd.addDeltaCheck(ctx, &jd)
-	rd.addFactoryRound(ctx, &jd) // factory_round.go
-	rd.addAudit(ctx, &jd)        // audit.go
+	if err := rd.addFactoryRound(ctx, &jd); err != nil { // factory_round.go: a local check never judges alone without it
+		rd.finishRun(ctx, run.ID, store.RunFailed, OutcomeError, err.Error())
+		return rd.done(ctx, OutcomeError, err)
+	}
+	rd.addAudit(ctx, &jd) // audit.go
 	rd.addRelated(ctx, &jd)
 	rd.addRepeatPaths(ctx, &jd) // repeat_paths.go
 	cur := rd.registryPR(ctx)   // one read of its checks: the failing checks' and the CI gate's
