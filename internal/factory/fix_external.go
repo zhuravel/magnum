@@ -100,8 +100,8 @@ func (e *Engine) appFixer(w registry.PRWork) bool {
 // (the file's doc): the threads, the reviews and the conversation back to
 // your last own word, one read of each as the poll identity under the
 // read's bound, then fixwork.ExternalOf with the loop's calls (fixerCalls)
-// and its spans (fixBusy, read under a gh fixer alone). It fills no Waits:
-// writeExternal marks them.
+// and its cycles' spans with the handover (fixBusy, read under a gh fixer
+// alone). It fills no Waits: writeExternal marks them.
 func (e *Engine) readExternal(ctx context.Context, w registry.PRWork, pr FixPR, l fixLoop) externalRead {
 	rd, _, err := e.threadReader(w)
 	if err != nil {
@@ -129,7 +129,7 @@ func (e *Engine) readExternal(ctx context.Context, w registry.PRWork, pr FixPR, 
 	calls := e.fixerCalls(w, l)
 	var busy func(time.Time) bool
 	if len(calls) > 0 {
-		busy = l.busy(e.now())
+		busy = e.fixBusy(w, l)
 	}
 	x, outside := fixwork.ExternalOf(fixwork.ExternalInput{Threads: threads, Reviews: reviews, Comments: comments, CommentsComplete: complete,
 		Author: author, Own: own, Markers: e.cfg.Pipeline.QuietMarkers, Resolvers: own, AppFixer: e.appFixer(w), Calls: calls, Busy: busy})

@@ -80,20 +80,22 @@ type fixLoop struct {
 	// loop's settles took each call (a cycle's settle reads the report).
 	Calls   map[string]time.Time `json:"calls,omitempty"`
 	CallsAt map[string]time.Time `json:"calls_at,omitempty"`
-	// Spans are the times the PR's loops were at work, the last ones,
-	// oldest first (To zero: at work now): a word of yours made in one may
-	// be a gh fixer's, which posts as you (busy). Every end of a loop
-	// closes its span (endFixLoop, stopFix, failFix, a refused start, the
-	// lane switched off), and a loop's start closes one a crash left open
-	// (openSpan), so no ended loop holds a later word of yours.
+	// Spans are the times the PR's loops were at work, a span per cycle,
+	// the last ones, oldest first (To zero: at work now): a word of yours
+	// made in one may be a gh fixer's, which posts as you (busy). A cycle's
+	// span opens at its start (beginLoop for a loop's first, startFix for a
+	// next one) and closes at its push's re-review (toReviewing) or at any
+	// end of its loop (endFixLoop, stopFix, failFix, a refused start, the
+	// lane switched off), and a start closes one a crash left open
+	// (openSpan): no re-review and no ended loop holds a word of yours.
 	Spans []loopSpan `json:"spans,omitempty"`
 	// OthersUnread is what the fixer of the last cycle did not get of the
 	// other reviewers' items ("not read (HTTP 502)"; "" when it got all).
 	OthersUnread string `json:"others_unread,omitempty"`
 }
 
-// loopSpan is a loop's time at work: from its start to its end (To zero
-// while it runs).
+// loopSpan is a loop's cycle at work: from its start to its push's
+// re-review or its loop's end (To zero while it runs).
 type loopSpan struct {
 	From time.Time `json:"from"`
 	To   time.Time `json:"to,omitzero"`
@@ -122,11 +124,30 @@ func (l *fixLoop) closeSpan(now time.Time) bool {
 	return false
 }
 
-// endSpan closes the span of PR work w's loop still open, for an end of
-// the loop's at work that is not endFixLoop's (a failed start, a refused
-// one, the fix lane switched off), with ended as the loop's end when it is
-// set; a PR with no loop record has none, and a record that cannot be
-// written is logged.
+// cycleSpan opens the span of PR work w's next cycle at its start (a
+// loop's first opens in beginLoop); an error (the loop's record that
+// cannot be read or written) refuses the start, which is tried again: a
+// cycle at work in no span would read a gh fixer's reply as your decision.
+func (e *Engine) cycleSpan(w registry.PRWork) error {
+	l, ok, err := e.readLoop(w)
+	switch {
+	case err != nil:
+		return fmt.Errorf("the loop's record cannot be read (%w)", err)
+	case !ok:
+		l = fixLoop{Work: w.ID, StartedAt: e.now().UTC()}
+	}
+	l.openSpan(e.now().UTC())
+	if err := e.writeLoop(w, l); err != nil {
+		return fmt.Errorf("the loop's record cannot be written (%w)", err)
+	}
+	return nil
+}
+
+// endSpan closes the span of PR work w's cycle still open, for its push's
+// re-review or an end of its loop that is not endFixLoop's (a failed
+// start, a refused one, the fix lane switched off), with ended as the
+// loop's end when it is set; a PR with no loop record has none, and a
+// record that cannot be written is logged.
 func (e *Engine) endSpan(w registry.PRWork, ended string) {
 	l, ok, err := e.readLoop(w)
 	if err != nil || !ok {
@@ -143,10 +164,25 @@ func (e *Engine) endSpan(w registry.PRWork, ended string) {
 	}
 }
 
-// busy says whether a loop of the PR was at work at a time (the engine's
-// fixBusy over loops rather than runs: a loop spans its runs and the
-// re-reviews between them, so it holds a word of yours no decision more
-// often, never less); now ends a span still at work.
+// fixBusy says whether a fixer of PR work w may have been at work at a
+// time, for a gh fixer, which posts as you (the engine's fixBusy): in a
+// span of one of its loop's cycles (l.busy), or at or before the PR's flip
+// to the factory (w.FlippedAt): magnum's fixer worked the PR until then,
+// posting as you under a gh fixer, and the flip waits until none of
+// magnum's fix work is in flight, so no run of magnum's comes after it.
+func (e *Engine) fixBusy(w registry.PRWork, l fixLoop) func(time.Time) bool {
+	spans, handover := l.busy(e.now()), w.FlippedAt
+	return func(at time.Time) bool {
+		return !handover.IsZero() && !at.After(handover) || spans(at)
+	}
+}
+
+// busy says whether a cycle of the PR's loops was at work at a time (the
+// engine's fixBusy over the cycles' spans rather than the fix runs: a
+// cycle spans its runs and its claim, resume and settle around them, so it
+// holds a word of yours no decision more often, never less, and leaves out
+// the re-reviews between the cycles, as the runs do); now ends a span
+// still at work.
 func (l fixLoop) busy(now time.Time) func(time.Time) bool {
 	spans := slices.Clone(l.Spans)
 	return func(at time.Time) bool {

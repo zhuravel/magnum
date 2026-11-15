@@ -477,3 +477,126 @@ func TestALoopsSpanACrashLeftOpenEndsAtTheNextLoopsStart(t *testing.T) {
 	}
 	r.yourDecisionIsMarked(w, th)
 }
+
+// replyDuringTheReReview runs a loop on shopPR whose cycle 1 pushes headB
+// and leaves you the fixer's call in rev-ann's thread 4322458360, has you
+// reply there while magnum re-reviews the push, and runs cycle 2, which
+// the re-review's P1 starts, to a held end that carries the call; it
+// returns the work.
+func (r *settleRig) replyDuringTheReReview() registry.PRWork {
+	r.t.Helper()
+	th := thread(4322458360, "lib/sandbox.rb", 185, t0.Add(-30*time.Minute), []string{"rev-ann"}, "Should this keep stderr?")
+	r.threads.set(7, th)
+	w, _ := r.pushedTurn("4322458360 lib/sandbox.rb:185: not fixed. Keep stderr, or drop it?")
+	r.inReview(w)
+	r.clock.Add(10 * time.Minute)
+	th.Comments = append(th.Comments, github.ThreadComment{ID: 4322458361, AuthorLogin: "zhuravel", AuthorType: "User",
+		AuthorAssociation: "OWNER", Body: "Keep it, and fix the drop.", URL: shopPage + "#discussion_r4322458361", CreatedAt: r.clock.Now()})
+	r.threads.set(7, th)
+	r.clock.Add(10 * time.Minute)
+	r.magnumReviews(headB, [4]int{0, 1, 0, 0})
+	r.fixes.endReReview(fixwork.FixRef{Work: w.ID, Cycle: 1, Head: headB}, "posted", "")
+	r.fixTick()
+	r.fixTick()
+	if got := r.work(w.ID); got.Cycle != 2 || got.Phase != registry.PRWorkFixing {
+		r.t.Fatalf("after the re-review the loop is %s at cycle %d, want cycle 2 at work", got.Phase, got.Cycle)
+	}
+	_, run := r.turnOf(w.ID)
+	r.clock.Add(10 * time.Minute)
+	r.report(run, nil)
+	r.rt.endFixer(run, store.RunEnded, "", false)
+	r.fixTick()
+	if l := r.loop(w.ID); l.Attention == nil || l.Calls["4322458360"].IsZero() {
+		r.t.Fatalf("the held loop %+v records no call to decide", l)
+	}
+	return w
+}
+
+// nextLoopMarksYourDecision starts the next loop on PR work w and wants
+// its external file to mark your reply 4322458361 your decision, with its
+// link, for the fixer to build.
+func (r *settleRig) nextLoopMarksYourDecision(w registry.PRWork) {
+	r.t.Helper()
+	r.clock.Add(time.Minute)
+	if _, err := r.e.fixQueue(r.ctx, shopPR); err != nil {
+		r.t.Fatal(err)
+	}
+	r.fixTick()
+	x := r.externalOf(w.ID)
+	if len(x.Threads) != 1 {
+		r.t.Fatalf("threads %+v", x.Threads)
+	}
+	if got := x.Threads[0]; !got.Decision || got.Answered || got.DecisionURL != shopPage+"#discussion_r4322458361" {
+		r.t.Fatalf("thread %+v, want your decision marked with its link, for the fixer to build (spans %+v)", got, r.loop(w.ID).Spans)
+	}
+}
+
+// A word of yours while magnum re-reviews the fixer's push is your
+// decision under a gh fixer too, as in the engine, whose fixBusy covers the
+// fix runs alone: a loop's span is one of its cycles, from the cycle's
+// start to its push's re-review (toReviewing) or the loop's end, so the
+// re-reviews between the cycles hold no word of yours for the fixer's (the
+// review of T4a.3a, its P3-1).
+func TestAReplyOfYoursDuringTheReReviewIsYourDecision(t *testing.T) {
+	r := newSettleRig(t)
+	r.cfg.Watches[len(r.cfg.Watches)-1].FixIdentity = "zhuravel" // a gh fixer: it posts as you
+	w := r.replyDuringTheReReview()
+	if l := r.loop(w.ID); len(l.Spans) != 2 || slices.ContainsFunc(l.Spans, func(s loopSpan) bool { return s.To.IsZero() }) {
+		t.Fatalf("spans %+v, want one closed span per cycle", l.Spans)
+	}
+	r.nextLoopMarksYourDecision(w)
+}
+
+// The PR's first loop after the handover takes the calls magnum's import
+// carried (beginLoop: imported.json), so a word of yours after magnum's
+// call in a thread is your decision, which the first loop's file marks.
+// Under a gh fixer, which posts as you, no word of yours from before the
+// handover is: magnum's fixer posted as you then too, and its unmarked
+// reply cannot be told from yours (P3-1); one after the handover, with no
+// loop at work, is.
+func TestTheFirstLoopAfterTheHandoverTakesMagnumsCalls(t *testing.T) {
+	called := flipAt.Add(-3 * time.Hour)
+	for _, tc := range []struct {
+		name     string
+		gh       bool
+		reply    time.Time
+		decision bool
+	}{
+		{name: "a gh fixer, magnum's fixer's unmarked reply before the handover", gh: true, reply: flipAt.Add(-time.Hour)},
+		{name: "a gh fixer, your reply after the handover", gh: true, reply: flipAt.Add(30 * time.Minute), decision: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newSettleRig(t)
+			if tc.gh {
+				r.cfg.Watches[len(r.cfg.Watches)-1].FixIdentity = "zhuravel"
+			}
+			th := thread(4322458360, "lib/sandbox.rb", 185, called.Add(-time.Hour), []string{"rev-ann"}, "Should this keep stderr?")
+			th.Comments = append(th.Comments, github.ThreadComment{ID: 4322458361, AuthorLogin: "zhuravel", AuthorType: "User",
+				AuthorAssociation: "OWNER", Body: "Keep it, and fix the drop.", URL: shopPage + "#discussion_r4322458361", CreatedAt: tc.reply})
+			r.threads.set(7, th)
+			r.fixes.mu.Lock()
+			r.fixes.imports[shopPR] = FixImport{Calls: map[string]time.Time{"4322458360": called}}
+			r.fixes.mu.Unlock()
+			r.fixes.handOver(shopPR)
+			r.tick() // the import of magnum's records
+			w, _ := r.fixerAtWork(r.fixes, shopPR)
+			if l := r.loop(w.ID); !l.Calls["4322458360"].Equal(called) {
+				t.Fatalf("the first loop's calls %v, want magnum's call as the import took it", l.Calls)
+			}
+			x := r.externalOf(w.ID)
+			if len(x.Threads) != 1 {
+				t.Fatalf("threads %+v", x.Threads)
+			}
+			got := x.Threads[0]
+			if !tc.decision {
+				if got.Decision {
+					t.Fatalf("thread %+v, want no decision of a reply made before the handover under a gh fixer", got)
+				}
+				return
+			}
+			if !got.Decision || got.Answered || got.DecisionURL != shopPage+"#discussion_r4322458361" {
+				t.Fatalf("thread %+v, want your decision on magnum's call marked with its link", got)
+			}
+		})
+	}
+}

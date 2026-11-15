@@ -131,9 +131,10 @@ func (e *Engine) reReview(ctx context.Context, w registry.PRWork, l fixLoop) {
 }
 
 // toReviewing moves PR work w's loop, whose re-review rr magnum holds, to
-// reviewing: the pushed head as the work's, with the pushed heads, its
-// lease released and its fixer parked, its conversation kept for the next
-// cycle; the checkout stays the loop's.
+// reviewing: the pushed head as the work's, with the pushed heads, the
+// cycle's span closed (fixLoop.busy), its lease released and its fixer
+// parked, its conversation kept for the next cycle; the checkout stays the
+// loop's.
 func (e *Engine) toReviewing(ctx context.Context, w registry.PRWork, rr *fixReReview) {
 	pushed := append(slices.Clone(w.Pushed), fixwork.CIPush{Head: rr.Ref.Head, At: e.now().UTC()})
 	if err := e.reg.UpdatePRWork(ctx, w.ID, []string{registry.PRWorkFixing}, registry.PRWorkReviewing, func(u *registry.PRWorkUpdate) {
@@ -144,6 +145,7 @@ func (e *Engine) toReviewing(ctx context.Context, w registry.PRWork, rr *fixReRe
 		e.log.Warn("fix lane: move a loop to its re-review", "work", w.ID, "err", err)
 		return
 	}
+	e.endSpan(w, "") // the cycle's span ends: no fixer of the loop works while magnum re-reviews
 	e.releaseLease(ctx, w)
 	if err := e.d.Runtime.ParkFixer(ctx, w.ID); err != nil {
 		e.log.Warn("fix lane: park the fixer while its push is re-reviewed", "work", w.ID, "err", err)

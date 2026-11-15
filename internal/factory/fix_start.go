@@ -136,12 +136,14 @@ func (e *Engine) startFix(ctx context.Context, w registry.PRWork) bool {
 		e.refuseStart(ctx, w, "its start could not be recorded ("+err.Error()+")", true)
 		return false
 	}
-	if w.Cycle <= 1 { // a loop's first cycle; a next one keeps the loop's record (fix_rereview.go)
-		if err := e.beginLoop(w, "magnum fix"); err != nil {
-			e.log.Warn("fix lane: record a loop's start", "work", w.ID, "err", err)
-			e.refuseStart(ctx, w, "its start could not be recorded: "+err.Error(), true)
-			return false
-		}
+	begin := e.cycleSpan // a next cycle keeps the loop's record (fix_rereview.go), its span opened
+	if w.Cycle <= 1 {    // a loop's first cycle
+		begin = func(w registry.PRWork) error { return e.beginLoop(w, "magnum fix") }
+	}
+	if err := begin(w); err != nil {
+		e.log.Warn("fix lane: record a cycle's start", "work", w.ID, "err", err)
+		e.refuseStart(ctx, w, "its start could not be recorded: "+err.Error(), true)
+		return false
 	}
 	e.fixRuns[w.ID] = run
 	delete(e.fixNotes, w.ID)

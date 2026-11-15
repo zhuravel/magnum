@@ -29097,6 +29097,26 @@ skill versions); people add theirs to the sections before it, at the end of the 
     close, a survivor of the review; one you stopped; one whose fixer did not start: the first loop's span closed,
     and your reply after the next held loop's call marked your decision, with its link, in the following loop's
     file), and `TestALoopsSpanACrashLeftOpenEndsAtTheNextLoopsStart`. The reviewer's two probes pass (not committed).
+  - P3-1: `busy` covers the fixer's cycles and the time before the handover. A loop's span also covered the
+    re-reviews between its cycles, so under a gh fixer a reply of yours while magnum re-reviewed the push was never a
+    decision, where the engine's `fixBusy`, over the fix runs, takes it; and magnum's runs before the handover were
+    in no span, so an unmarked reply of magnum's own gh fixer after one of the calls the import took read as your
+    decision in the factory's first loop, and its fixer built what magnum's fixer had said. With the spans kept
+    (P2-2), the re-review's time is left out by splitting them by cycle: a span opens at a cycle's start (`beginLoop`
+    for a loop's first, `startFix` for a next one, `cycleSpan`, whose record that cannot be written refuses the start,
+    tried again, as `beginLoop`'s does) and closes at its push's re-review (`toReviewing`) or at any end of its loop,
+    so each covers the fixer's runs and the claim, the resume and the settle around them, never the re-review. For
+    the handover, the review's second way: under a gh fixer every time up to the PR's flip to the factory
+    (`pr_work.flipped_at`) is busy (`Engine.fixBusy`). magnum's fixer worked the PR until then, posting as you, and
+    `flipToFactory` flips only once none of magnum's fix work is in flight, so no run of magnum's comes after it; the
+    rule needs no read of magnum's runs, which T8 deletes. Its cost: a reply of yours between magnum's call and the
+    flip is no decision, and the factory's first held end asks you again, the side the spans err on. Tests, failing
+    first: `TestAReplyOfYoursDuringTheReReviewIsYourDecision` (a gh fixer, a cycle that pushes with a call in another
+    reviewer's thread, your reply there during its re-review, a second cycle that ends held carrying the call: one
+    closed span per cycle, and the next loop's file marks your reply your decision, with its link) and the gh rows of
+    `TestTheFirstLoopAfterTheHandoverTakesMagnumsCalls` (magnum's fixer's unmarked reply after the imported call,
+    before the handover: no decision, which failed; your reply after the handover, before the first loop: your
+    decision).
 
 ## Learned rules
 
