@@ -405,9 +405,12 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 	// Its reads of a PR's threads, reviews and conversation on GitHub, as
 	// the PR's watch's poll identity (an App reads as itself, a gh identity
 	// as you without an inherited token), each client keeping the rate its
-	// reads showed for the floor (factory.ThreadClients).
+	// reads showed for the floor (factory.ThreadClients). The decide posts
+	// your replies with the same clients, as your gh identity
+	// (factory.PRReplies; fix_decide.go).
 	threads := newStagingIdentities(cfg, l, run, d.Log)
-	deps.Threads = factory.NewThreadClients(threads.named, nil, d.Log)
+	clients := factory.NewThreadClients(threads.named, nil, d.Log)
+	deps.Threads, deps.Replies = clients, clients
 	// Its requests to magnum's daemon (the re-review of the fixer's push,
 	// its abort, the PR's attention): the factory's one write into magnum's
 	// registry, which never migrates or creates it.

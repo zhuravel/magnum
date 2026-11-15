@@ -147,6 +147,32 @@ func (c *ThreadClients) saw(name string, call github.Call) {
 	}
 }
 
+// ThreadReplier is GitHub as one identity posts a reply in a PR's review
+// thread (the engine's threadReplier; *github.Client).
+type ThreadReplier interface {
+	ReplyToReviewComment(ctx context.Context, owner, repo string, number int, commentID int64, body string) (github.ReviewCommentReply, error)
+}
+
+var _ ThreadReplier = (*github.Client)(nil)
+
+// PRReplies is the fix lane's GitHub by identity for your replies
+// (Deps.Replies): Replier, the client of the identity called name (ok
+// false: none can be made).
+type PRReplies interface {
+	Replier(name string) (ThreadReplier, bool)
+}
+
+// Replier is the client of the identity called name (PRReplies): the same
+// client its reads use (Reader), made once per identity.
+func (c *ThreadClients) Replier(name string) (ThreadReplier, bool) {
+	gh, ok := c.Reader(name)
+	if !ok {
+		return nil, false
+	}
+	r, ok := gh.(ThreadReplier)
+	return r, ok
+}
+
 // Rate is the rate limit the reads of the identity called name last
 // showed (PRThreads).
 func (c *ThreadClients) Rate(name string) (github.RateLimit, bool) {

@@ -652,10 +652,11 @@ func (f Factory) Fixes() bool { return f.Fix == FactoryFixOn }
 // items, your replies and your decisions on the fixer's calls (DECISIONS
 // "The factory's fix loop settles and cycles", "One fixer across a fix
 // loop's cycles, and the App fixer's pane", "The factory's fix loop reads
-// the PR's threads"); but the posts of your decisions (`magnum fix
-// --decide`) and the fixer App's replies' rules, the start of held fixes,
-// the readers of the factory's fix records and the CLI's fix commands for a
-// PR the factory fixes land with the next builds of the fix lane, and T7's
+// the PR's threads"), and posts your decisions on them as you (`magnum fix
+// --decide`'s request; "The factory's fix loop writes to the PR's
+// threads"); but the start of held fixes, the readers of the factory's fix
+// records and the CLI's fix commands for a PR the factory fixes (the
+// decide's among them) land with the next builds of the fix lane, and T7's
 // last commit drops this: `magnum config` fails on it, so no daemon is
 // installed or restarted on it, and a daemon that starts on it anyway
 // treats the key as off and says so.
@@ -663,8 +664,8 @@ func (f Factory) FixOnRefused() string {
 	if f.Fix != FactoryFixOn {
 		return ""
 	}
-	return `[factory] fix = "on" is refused by this build: it settles the fixer's turn, cycles its loop on one fixer and reads the PR's ` +
-		`threads, but the posts of your decisions, the start of held fixes, the readers of its fix records and the CLI's fix commands for ` +
+	return `[factory] fix = "on" is refused by this build: it settles the fixer's turn, cycles its loop on one fixer, reads the PR's ` +
+		`threads and posts your decisions, but the start of held fixes, the readers of its fix records and the CLI's fix commands for ` +
 		`a PR the factory fixes land with the next builds of the fix lane; set it to "off" until then (the daemons treat it as off)`
 }
 

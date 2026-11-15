@@ -6620,10 +6620,11 @@ func (f Factory) FixOnRefused() string
     PR's threads on GitHub as the poll identity: the other reviewers' items,
     your replies and your decisions on the fixer's calls (DECISIONS "The
     factory's fix loop settles and cycles", "One fixer across a fix loop's
-    cycles, and the App fixer's pane", "The factory's fix loop reads the PR's
-    threads"); but the posts of your decisions (`magnum fix --decide`) and the
-    fixer App's replies' rules, the start of held fixes, the readers of the
-    factory's fix records and the CLI's fix commands for a PR the factory fixes
+    cycles, and the App fixer's pane", "The factory's fix loop reads the
+    PR's threads"), and posts your decisions on them as you (`magnum fix
+    --decide`'s request; "The factory's fix loop writes to the PR's threads");
+    but the start of held fixes, the readers of the factory's fix records and
+    the CLI's fix commands for a PR the factory fixes (the decide's among them)
     land with the next builds of the fix lane, and T7's last commit drops this:
     `magnum config` fails on it, so no daemon is installed or restarted on it,
     and a daemon that starts on it anyway treats the key as off and says so.
@@ -15297,6 +15298,12 @@ type Deps struct {
 	// as your gh login; nil reads none, and what the fixer left you stays
 	// as its report says.
 	Threads PRThreads
+	// Replies posts your replies in a PR's threads for the fix lane's
+	// decide (`magnum fix --decide`, ReqFixDecide), as the gh identity
+	// whose login is the PR author's (PRReplies: a *github.Client per
+	// identity, ThreadClients, as Threads; fix_decide.go), never an App and
+	// never the factory's bot; nil posts none, and a decide is refused.
+	Replies PRReplies
 	// MagnumRequests writes the fix lane's requests to magnum's daemon
 	// (MagnumWriter: the re-review of a fixer's push, the abort of that
 	// re-review, the PR's attention), the factory's one write into
@@ -15438,16 +15445,19 @@ type FixAsked struct {
 	Entries   []string  `json:"entries,omitempty"`
 	Count     int       `json:"count,omitempty"`
 	Assignee  string    `json:"assignee,omitempty"`
+	Threads   []int64   `json:"threads,omitempty"`
 	At        time.Time `json:"at"`
 }
-    FixAsked is what the y/N of a PR request's plan asked about, which the
-    request it confirms is bound to: the PR (Ref, owner/name#N) and the
-    request's kind it was planned for, the PR's head and when the factory
-    planned it, and by kind the parent (Base: the PR's base branch), the tip
-    of it the plan read, how many files its merge conflicts in and the merge
-    the factory holds for your y (Merge) of a merge of the parent, the failed
-    required entries and the count of the CI fix (Count: the n of "CI fix n of
-    3") of a CI fix, and the login the PR goes to (Assignee) of a hand-off.
+    FixAsked is what the y/N of a PR request's plan asked about,
+    which the request it confirms is bound to: the PR (Ref, owner/name#N)
+    and the request's kind it was planned for, the PR's head and when the
+    factory planned it, and by kind the parent (Base: the PR's base branch),
+    the tip of it the plan read, how many files its merge conflicts in and
+    the merge the factory holds for your y (Merge) of a merge of the parent,
+    the failed required entries and the count of the CI fix (Count: the n of "CI
+    fix n of 3") of a CI fix, the login the PR goes to (Assignee) of a hand-off,
+    and the threads your replies go in (Threads, by each one's first comment's
+    id, in order) of a decide.
 
 type FixCIPayload struct {
 	PRRef
@@ -15477,11 +15487,17 @@ func (f FixCheckout) PerPR() bool
 type FixDecidePayload struct {
 	PRRef
 	Decide  []FixDecision
-	Surface string `json:",omitempty"`
+	DryRun  bool      `json:",omitempty"`
+	Asked   *FixAsked `json:",omitempty"`
+	Surface string    `json:",omitempty"`
 }
-    FixDecidePayload is a ReqFixDecide: your replies (Decide) in the threads
-    the fixer left you on the PR, posted as you, then the loop that builds them.
-    Your words: the payload goes once the request is answered.
+    FixDecidePayload is a ReqFixDecide: your replies (Decide) in the threads the
+    fixer left you on the PR, posted as you, then the loop that builds them,
+    or what it would post and queue (DryRun: its plan, posting nothing),
+    or the replies bound to the plan its y/N asked about (Asked: the threads and
+    the PR's head the dry run read; a y whose threads or head differ is refused,
+    with nothing posted; nil: nothing was asked, as `--yes`). Your words:
+    the payload goes once the request is answered.
 
 type FixDecision struct {
 	Thread int64
@@ -15954,6 +15970,13 @@ type PRRef struct {
 }
     PRRef names a PR as the factory knows it: its repository (owner/name) and
     number.
+
+type PRReplies interface {
+	Replier(name string) (ThreadReplier, bool)
+}
+    PRReplies is the fix lane's GitHub by identity for your replies
+    (Deps.Replies): Replier, the client of the identity called name (ok false:
+    none can be made).
 
 type PRState struct {
 	Ref                                   PRRef
@@ -16881,6 +16904,10 @@ func (c *ThreadClients) Rate(name string) (github.RateLimit, bool)
 func (c *ThreadClients) Reader(name string) (ThreadReader, bool)
     Reader is the client of the identity called name (PRThreads).
 
+func (c *ThreadClients) Replier(name string) (ThreadReplier, bool)
+    Replier is the client of the identity called name (PRReplies): the same
+    client its reads use (Reader), made once per identity.
+
 type ThreadReader interface {
 	AllReviewThreads(ctx context.Context, owner, repo string, number int) ([]github.Thread, bool, error)
 	AllReviews(ctx context.Context, owner, repo string, number int) ([]github.Review, bool, error)
@@ -16889,6 +16916,12 @@ type ThreadReader interface {
     ThreadReader is GitHub as one identity reads a PR's threads, reviews and
     conversation comments for the fix lane, each saying whether GitHub listed
     them all (*github.Client).
+
+type ThreadReplier interface {
+	ReplyToReviewComment(ctx context.Context, owner, repo string, number int, commentID int64, body string) (github.ReviewCommentReply, error)
+}
+    ThreadReplier is GitHub as one identity posts a reply in a PR's review
+    thread (the engine's threadReplier; *github.Client).
 
 type WorkItem struct {
 	Kind  string    `json:"kind"`

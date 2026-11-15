@@ -211,8 +211,10 @@ func (l fixLane) FixDone(ctx context.Context, p FixDonePayload) (string, error) 
 	return l.e.doneFix(ctx, p)
 }
 
-func (l fixLane) FixDecide(context.Context, FixDecidePayload) (string, error) {
-	return "", errLaterBuild("a fix --decide")
+// FixDecide posts your replies in the threads the fixer left you on the PR,
+// as you, then queues the loop that builds them (fixDecide).
+func (l fixLane) FixDecide(ctx context.Context, p FixDecidePayload) (string, error) {
+	return l.e.fixDecide(ctx, p)
 }
 
 func (l fixLane) FixCI(context.Context, FixCIPayload) (string, error) {

@@ -36,6 +36,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/textx"
 )
 
@@ -93,11 +94,17 @@ type FixDonePayload struct {
 
 // FixDecidePayload is a ReqFixDecide: your replies (Decide) in the threads
 // the fixer left you on the PR, posted as you, then the loop that builds
-// them. Your words: the payload goes once the request is answered.
+// them, or what it would post and queue (DryRun: its plan, posting
+// nothing), or the replies bound to the plan its y/N asked about (Asked:
+// the threads and the PR's head the dry run read; a y whose threads or
+// head differ is refused, with nothing posted; nil: nothing was asked, as
+// `--yes`). Your words: the payload goes once the request is answered.
 type FixDecidePayload struct {
 	PRRef
 	Decide  []FixDecision
-	Surface string `json:",omitempty"`
+	DryRun  bool      `json:",omitempty"`
+	Asked   *FixAsked `json:",omitempty"`
+	Surface string    `json:",omitempty"`
 }
 
 // FixDecision is one reply of yours: the thread (its first comment's id)
@@ -152,8 +159,9 @@ type HandoffPayload struct {
 // of it the plan read, how many files its merge conflicts in and the merge
 // the factory holds for your y (Merge) of a merge of the parent, the failed
 // required entries and the count of the CI fix (Count: the n of "CI fix n
-// of 3") of a CI fix, and the login the PR goes to (Assignee) of a
-// hand-off.
+// of 3") of a CI fix, the login the PR goes to (Assignee) of a hand-off,
+// and the threads your replies go in (Threads, by each one's first
+// comment's id, in order) of a decide.
 type FixAsked struct {
 	Ref       string    `json:"ref,omitempty"`
 	Kind      string    `json:"kind,omitempty"`
@@ -165,6 +173,7 @@ type FixAsked struct {
 	Entries   []string  `json:"entries,omitempty"`
 	Count     int       `json:"count,omitempty"`
 	Assignee  string    `json:"assignee,omitempty"`
+	Threads   []int64   `json:"threads,omitempty"`
 	At        time.Time `json:"at"`
 }
 
@@ -248,9 +257,7 @@ func (e *Engine) prRequest(ctx context.Context, q registry.Request) {
 			return prDo(e, p.PRRef, seenCheck(p.Seen), func(w PRWorker) (string, error) { return w.FixDone(ctx, p) })
 		})
 	case ReqFixDecide:
-		respond(e, ctx, q, func(ctx context.Context, p FixDecidePayload) (string, error) {
-			return prDo(e, p.PRRef, decideCheck(p.Decide), func(w PRWorker) (string, error) { return w.FixDecide(ctx, p) })
-		})
+		respond(e, ctx, q, e.fixDecideRequest)
 	case ReqFixCI:
 		respond(e, ctx, q, func(ctx context.Context, p FixCIPayload) (string, error) {
 			return e.boundRequest(ctx, q.Kind, p.PRRef, p.DryRun, p.Asked, false, func(w PRWorker) (string, error) { return w.FixCI(ctx, p) })
@@ -268,6 +275,49 @@ func (e *Engine) prRequest(ctx context.Context, q registry.Request) {
 			return e.boundRequest(ctx, q.Kind, p.PRRef, p.DryRun, p.Asked, true, func(w PRWorker) (string, error) { return w.Handoff(ctx, p) })
 		})
 	}
+}
+
+// fixDecideRequest answers a ReqFixDecide: the replies' checks
+// (decideCheck), a binding's (a dry run that carries one, one that names no
+// threads, another PR or kind, or other threads than the replies':
+// askedCheck, askedFor, askedThreads), then the fix lane's, which answers
+// the plan on a dry run and checks a bound y against its plan now
+// (fix_decide.go). Every refusal comes before any post.
+func (e *Engine) fixDecideRequest(ctx context.Context, p FixDecidePayload) (string, error) {
+	check := decideCheck(p.Decide)
+	if check == nil {
+		check = askedCheck(ReqFixDecide, p.DryRun, p.Asked, false)
+	}
+	if check == nil {
+		check = askedFor(ReqFixDecide, p.PRRef, p.Asked)
+	}
+	if check == nil {
+		check = askedThreads(p.Asked, p.Decide)
+	}
+	return prDo(e, p.PRRef, check, func(w PRWorker) (string, error) { return w.FixDecide(ctx, p) })
+}
+
+// askedThreads refuses a decide's y bound to the plan of other threads than
+// the ones its replies go in (the plan's Threads, in order): your y was
+// asked about other replies. No binding passes.
+func askedThreads(a *FixAsked, ds []FixDecision) error {
+	if a == nil {
+		return nil
+	}
+	if got := decideThreads(ds); !slices.Equal(a.Threads, got) {
+		return fmt.Errorf("the y was asked about replies in threads %s, not in threads %s: nothing was posted; ask again", threadList(a.Threads),
+			threadList(got))
+	}
+	return nil
+}
+
+// threadList is ids as the answers name them ("4322458360, 4322458361").
+func threadList(ids []int64) string {
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		out = append(out, fmt.Sprint(id))
+	}
+	return strings.Join(out, ", ")
 }
 
 // fixRequest answers a ReqFix: its plan on a dry run, else the start.
@@ -359,8 +409,9 @@ func seenCheck(seen string) error {
 }
 
 // decideCheck refuses a ReqFixDecide with no reply, a reply that names no
-// thread or says nothing, a thread named twice, or a reply longer than
-// GitHub takes.
+// thread or says nothing, a thread named twice, a reply longer than GitHub
+// takes, or one that carries a magnum marker (magnum would read it as its
+// own word, not yours: the engine's checkDecisions).
 func decideCheck(ds []FixDecision) error {
 	if len(ds) == 0 {
 		return errors.New("the request carries no reply: --decide names a thread and your reply there")
@@ -374,6 +425,8 @@ func decideCheck(ds []FixDecision) error {
 			return fmt.Errorf("the reply in thread %d says nothing", d.Thread)
 		case len(d.Reply) > maxReplyBytes:
 			return fmt.Errorf("the reply in thread %d is longer than GitHub takes (%d bytes, at most %d)", d.Thread, len(d.Reply), maxReplyBytes)
+		case strings.Contains(d.Reply, fixwork.MagnumMarker):
+			return fmt.Errorf("the reply in thread %d carries a magnum marker, which would make it magnum's word, not yours", d.Thread)
 		case seen[d.Thread]:
 			return fmt.Errorf("thread %d is named twice", d.Thread)
 		}
@@ -408,6 +461,8 @@ func askedCheck(kind string, dry bool, a *FixAsked, need bool) error {
 		short = "the failed checks"
 	case kind == ReqHandoff && a.Assignee == "":
 		short = "whom the PR goes to"
+	case kind == ReqFixDecide && len(a.Threads) == 0:
+		short = "the threads your replies go in"
 	}
 	if short != "" {
 		return fmt.Errorf("the y names no plan it was asked about (no %s): nothing was done; ask again", short)
@@ -470,6 +525,9 @@ func askedRefusal(label string, asked, plan FixAsked, now time.Time) string {
 			strings.Join(plan.Entries, ", "), plan.Count, strings.Join(asked.Entries, ", "), asked.Count) + nothing
 	case !strings.EqualFold(asked.Assignee, plan.Assignee):
 		return fmt.Sprintf("%s: it goes to %s now, and you were asked about %s", label, plan.Assignee, asked.Assignee) + nothing
+	case !slices.Equal(asked.Threads, plan.Threads):
+		return fmt.Sprintf("%s: your replies go in threads %s now, and you were asked about threads %s", label, threadList(plan.Threads),
+			threadList(asked.Threads)) + nothing
 	}
 	return ""
 }

@@ -73,6 +73,14 @@ func TestTheFactoryDaemonWiresTheFixLane(t *testing.T) {
 	if _, ok := d.deps.Threads.Reader("nobody"); ok {
 		t.Fatal("a thread reader of an identity the config does not declare")
 	}
+	// T4a.3a2: the decide posts your replies with a client of its own per
+	// identity, the thread reads' (factory.ThreadClients).
+	if d.deps.Replies == nil {
+		t.Fatal("the factory daemon's engine posts no reply of yours (Deps.Replies)")
+	}
+	if rp, ok := d.deps.Replies.Replier("fixer-app"); !ok || rp == nil {
+		t.Fatal("no replier of a declared identity")
+	}
 
 	var mu sync.Mutex
 	tokens := []struct {

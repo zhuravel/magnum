@@ -29240,6 +29240,62 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - The two `decisionsLeft` tests, of code T4a.3a landed, ported as they are, each proved by the mutant that drops
     `decisionsLeft` at the settle (both fail, and so does the lift's test): `TestADecisionTheFixerDidNotBuildGoesBackBesideWhatItLeft`
     and `TestADecisionTheFixerDidNotBuildGoesBackToNeedsYou`.
+  - The factory's decide (item 1, `fix_decide.go`; the reviewer's D2 and F1 to F3 on the brief). A `fix_decide`
+    request (`ReqFixDecide`) posts your reply in each thread the fixer left you a call in, as you, then queues the
+    loop that builds them as your decisions (`fixQueue`: the factory's start only queues, so the queue is no refusal,
+    and the queued fix reads the threads at its start, after your replies). Every refusal comes before any post, in
+    this order: the replies' checks at the request (empty, twice, too long, and now a magnum marker in a reply,
+    which magnum would read as its own word: the engine's `checkDecisions`; a y bound to other threads than the
+    replies'), a PR whose author is not known or not yours (`SelfMatch`), the fix's own refusals (`fixAskable`:
+    magnum's owner row, the import, your opt-out, the fixer role, its identity and its token_repositories, a loop at
+    work, its settle due or its re-review, and a review with nothing to fix, which the factory still refuses until
+    T4d), a drain, no gh identity of yours (`decideIdentity`: the fixer's identity when it is a gh identity, else the
+    watch's operator identity, `config.OperatorIdentity`, matched to the author with `github.SameAccount`; never an
+    App, never the factory's bot), the poll identity below the floor (`threadsLow`: magnum's record of it and the
+    factory's own last rate, T4a.3a's E1 source, the engine's `githubLow(w.PollIdentity)`), a thread with no open
+    call of the fixer's (read now as the poll identity, `readExternal` over the calls the queued loop would ask,
+    `nextLoop`), then a bound y's head (F3) and the drain once more, right before the post (F1: a drain that began
+    after the checks). The owner row comes before the read of the threads, as the engine's fix request refuses a PR
+    it does not fix before its `decideCheck`, so no read goes out for a PR the factory does not fix. A fix already
+    in line is no refusal (D2's "a held fix"): the engine refuses its held fix because that fix carries the read it
+    made before your reply, while the factory's queued fix reads at its start; the decide keeps it in line, at the
+    newest head. Each reply goes out once, across a restart too (a request the daemon took runs again after a crash):
+    a reply already your decision in its thread, in the same words, is named and not posted again (the engine's
+    `decidePlan.posted`). A post that fails names the replies that went out before it, and no loop is queued.
+    `fix.decided` names the threads' links and who posted, never your words.
+  - The decide's client (F2): `Deps.Replies` (`PRReplies`, `ThreadReplier`), internal/github's
+    `ReplyToReviewComment` of the gh identity, the same client per identity as the thread reads
+    (`ThreadClients.Replier`, which the factory daemon wires from `stagingIdentities.named`: your gh config dir, no
+    inherited token), each post under the reads' bound; never `factory.NewGitHub`'s gh CLI.
+  - The decide's y is bound (F3). The dry run (`FixDecidePayload.DryRun`) posts nothing and answers its plan
+    (`FixPlan`, "would reply in 1 thread as zhuravel, then queue a fix of …"), whose `FixAsked` names the PR's head
+    and the replies' threads (`FixAsked.Threads`, new); a y that sends it back (`FixDecidePayload.Asked`, new) is
+    refused, with nothing posted, when it names other threads than its replies' (`askedThreads`, at the request), or
+    when the PR's head moved or the question is older than a y binds (`askedRefusal`, after every other refusal ran
+    again at the y). The threads are your own input, so binding them alone would add little: the head is what the
+    loop and the thread can move between the dry run and the y. No binding is a y with none (`--yes`), as a CI
+    fix's and a merge's.
+  - Your decisions after a cap wait for `f`, as the newest entry before the factory's says: the decide is your `f`
+    with your replies, nothing starts a loop on your decisions by itself (the look is T4d's), and the lift takes an
+    attention of decision calls alone, so a cap's attention (its words before the calls) is never lifted by a loop
+    that built its calls. T7 routes `magnum fix --decide` to the daemon that owns the PR, with its test there; until
+    then a `fix_decide` request reaches the factory's handler, as the tests send it.
+  - Tests, which need the new payload fields to compile, each seen failing against the base's lane (its decide
+    answered "comes with a later build"): `TestFixDecidePostsYourReplyThenStartsTheLoop` (a gh fixer: the dry run's
+    plan, the bound y, your reply as you, the loop's file marking it, and no `fix.unmarked` once the fixer built it,
+    which fails the review's mutant that names your decision's reply as unmarked, `nameUnmarkedReplies`'
+    `(c.URL == "" || !decisions[c.URL])` replaced by `true`), `TestFixDecideRefusals` (fifteen rows, each wanting
+    nothing posted: no call there, empty, marked, twice, a loop at work, the fixer's answer since its call, not as
+    you, not yours, the fixer App's tokens, your opt-out, below the floor, a drain, a drain that began after the
+    checks, a y bound to other threads, the head moved since the dry run; the last-drain and head checks each
+    proved by their mutant), `TestADecideRunAgainPostsNoSecondReply`, `TestADecideWhosePostFailsQueuesNoLoop`,
+    `TestFixDecideTakesMagnumsOwnAuthorsCall` (built: the lift; not built: the call back to you),
+    `TestYourReplyWithNoOpenCallIsNoDecision` (after `fix --done` the decide is refused and the reply is an answer)
+    and fix_optional_test's `TestFixDecideTakesAnOptionalCall`. `TestMagnumFixHandsTheFixerYourDecision` pins
+    T4a.3a's code (your reply on GitHub, then `magnum fix`), proved by the mutant that drops the held loop's calls
+    in `nextLoop`. The engine's rows that have no factory port: "with --done" (the factory's decide and done are
+    separate kinds, so no payload carries both), and "no free slot" and "a person's agent in the pinned slot" (the
+    engine's review slot and its pin; the factory's start waits in line for a fix copy, which F1 makes no refusal).
 
 ## Learned rules
 

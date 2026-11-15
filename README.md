@@ -4570,9 +4570,9 @@ stages = [
   any other word is refused, naming the key. While it is off, every PR request of the fix lane (a fix, its off, on,
   done and decide, a CI fix, a merge of the parent, a stop of a fix loop, a hand-off) is answered that the factory
   does not fix PRs yet, naming `[factory] fix`, and nothing starts. This build still refuses `"on"`: it settles the
-  fixer's turn, cycles the loop on one fixer and reads the PR's threads, but the posts of your decisions on the
-  fixer's calls (`magnum fix --decide`), the start of held fixes, the readers of the factory's fix records and the
-  CLI's fix commands for a PR the factory fixes come with the next builds of the fix lane, so `magnum
+  fixer's turn, cycles the loop on one fixer, reads the PR's threads and posts your decisions on the fixer's calls as
+  you (the request `magnum fix --decide` will send), but the start of held fixes, the readers of the factory's fix
+  records and the CLI's fix commands for a PR the factory fixes come with the next builds of the fix lane, so `magnum
   config` (which `magnum install`, `daemon-restart` and `factory install` run with the build that will run) fails on
   it, and a daemon that starts on it anyway takes it as `"off"` and says so in its log. What the lane does once the key is on: it imports, once per handover, the records
   Magnum kept of its fix loop on each PR handed over (your opt-out, the open ledger, the CI records, the calls; a
@@ -4625,7 +4625,17 @@ stages = [
   the replies of the turn that carry no fix marker (`fix.unmarked`), drops a fix the fixer did answer in another
   reviewer's thread after all, and puts a decision of yours it did not build back to you (`fix.decisions`); under
   `autofix = "open"` a loop goes on, within `fix_cycles`, for the optional work its re-review left (its
-  simplifications and the P3s it keeps open, but the optional calls you hold), as Magnum's loop does. A restart keeps the
+  simplifications and the P3s it keeps open, but the optional calls you hold), as Magnum's loop does. A loop that
+  pushed nothing and left you nothing, and built every decision the attention it started over asked (or left that
+  attention's call on Magnum's P3 as an optional call), asks Magnum to lift that attention (`fix.decisions_built`,
+  `fix.optional_lifted`); a failed run or the cap keeps that attention's decision calls still open in its own words.
+  The decide (`fix_decide`, the request `magnum fix --decide` sends once the CLI reaches the factory) posts your reply
+  in each thread the fixer left you a call in, as the gh identity whose login is the PR's author's (the fixer's when
+  it is one, else the watch's operator identity; never an App), then queues the loop that builds them; its dry run
+  answers its plan, and a y bound to it is refused when its threads or the PR's head moved. Every refusal comes
+  before any post: not your PR, the fix's own refusals (the owner row, your opt-out, the fixer and its tokens, a
+  loop at work, a review with nothing to fix), a drain, no gh identity of yours, the budget floor, a thread with no
+  open call; a reply already your decision there is not posted twice (`fix.decided` names the links). A restart keeps the
   fixer's pane: the next daemon takes the loop's lease once it ran out, and `magnum factory status` lists the fix
   loops at work. `fix_max_active` (at
   least 1, default 2) bounds

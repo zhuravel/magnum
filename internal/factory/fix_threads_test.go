@@ -43,6 +43,8 @@ type fakeThreads struct {
 	block    bool
 	rates    map[string]github.RateLimit
 	reads    []threadRead
+	// onRead runs at each read, before it answers (what it reads).
+	onRead func(what string)
 }
 
 // threadRead is one read of the fake: the identity, what ("threads",
@@ -74,8 +76,11 @@ func (f *fakeThreads) read(ctx context.Context, id, what string) error {
 	_, bounded := ctx.Deadline()
 	f.mu.Lock()
 	f.reads = append(f.reads, threadRead{identity: id, what: what, bounded: bounded})
-	block, err := f.block, f.err
+	block, err, on := f.block, f.err, f.onRead
 	f.mu.Unlock()
+	if on != nil {
+		on(what)
+	}
 	if block {
 		<-ctx.Done()
 		return ctx.Err()

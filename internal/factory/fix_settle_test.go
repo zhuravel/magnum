@@ -130,6 +130,7 @@ type settleRig struct {
 	gh      *fixGitHub
 	reqs    *fakeMagnumRequests
 	threads *fakeThreads
+	replies *fakeReplies
 	mu      sync.Mutex
 	head    string
 }
@@ -137,6 +138,7 @@ type settleRig struct {
 func newSettleRig(t *testing.T, edit ...func(d *Deps)) *settleRig {
 	t.Helper()
 	r := &settleRig{gh: &fixGitHub{head: headA}, head: headB, threads: newFakeThreads()}
+	r.replies = &fakeReplies{threads: r.threads}
 	git := gitx.New(&execx.Fake{Rules: []execx.Rule{{Prefix: []string{"git"}, Fn: func(c execx.Cmd) (execx.Result, error) {
 		if !slices.Contains(c.Args, "rev-parse") {
 			return execx.Result{}, fmt.Errorf("the fix lane's settle runs no git %v", c.Args)
@@ -149,7 +151,9 @@ func newSettleRig(t *testing.T, edit ...func(d *Deps)) *settleRig {
 		d.GitHub = r.gh
 		d.Git = git
 		d.Threads = r.threads
+		d.Replies = r.replies
 	}}, edit...)...)
+	r.replies.cfg, r.replies.now = r.cfg, r.clock.Now
 	r.reqs = &fakeMagnumRequests{fixes: r.fixes}
 	r.deps.MagnumRequests = r.reqs
 	r.e.d.MagnumRequests = r.reqs
