@@ -178,10 +178,37 @@ func (r *localRig) cycle(before, after, exit, skill string, ended bool) registry
 	return c
 }
 
+// workCycle records a fix cycle's local round of PR #2's fix work in the
+// factory's registry, begun and ended clean on head with the daemon's
+// judge skill, and its files in the PR work's folder as the factory keeps
+// them.
+func (r *localRig) workCycle(head string) registry.Cycle {
+	r.t.Helper()
+	w, err := r.reg.EnsurePRWork(r.ctx, "talkable/talkable", 2)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	c, err := r.reg.BeginWorkCycle(r.ctx, w.ID, head, skillSum(localSkill))
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	if err := r.reg.EndCycle(r.ctx, c.ID, head, "", registry.ExitClean, 0); err != nil {
+		r.t.Fatal(err)
+	}
+	r.roundFilesIn(r.layout.FactoryPRWork("talkable/talkable", 2), c.N, map[string]string{"claude-review.md": localReviewerText,
+		"codex-judge.json": `{"verdict":"clean"}`})
+	return c
+}
+
 // roundFiles writes the files of the task's cycle n in its folder.
 func (r *localRig) roundFiles(n int, files map[string]string) {
 	r.t.Helper()
-	dir := r.layout.FactoryTaskDir(r.task.ID)
+	r.roundFilesIn(r.layout.FactoryTaskDir(r.task.ID), n, files)
+}
+
+// roundFilesIn writes the files of cycle n in folder dir.
+func (r *localRig) roundFilesIn(dir string, n int, files map[string]string) {
+	r.t.Helper()
 	reports := filepath.Join(dir, "local-review", strconv.Itoa(n)+"-tag", "reviews", "talkable", "talkable", "9000071", "b2")
 	if err := os.MkdirAll(reports, 0o700); err != nil {
 		r.t.Fatal(err)
@@ -487,6 +514,24 @@ func TestAnyOtherHeadGetsAFullReReviewWithTheLocalRound(t *testing.T) {
 				t.Errorf("round.local_check_dropped events = %d, want the drop %v", got, tc.dropped)
 			}
 		})
+	}
+}
+
+// A fix cycle's local round is a cycle of the PR's fix work, its files in
+// the PR work's folder (B2 of T5a's brief): the local check reads it by its
+// id as a task's round, takes its reports from the folder the cycle names,
+// and local-round.json names the work.
+func TestALocalCheckReadsAPRWorksRoundFromItsFolder(t *testing.T) {
+	r := newLocalRig(t)
+	r.pushed("b2")
+	c := r.workCycle("b2")
+	_, in := r.ask(localFix("b2"), r.localRound(c))
+	r.wantJudgeAlone(in, c)
+	if fr := in.FactoryRound; fr.Work != c.WorkID || fr.Task != 0 || fr.N != c.N {
+		t.Fatalf("factory round %+v: want round %d of PR work %d", fr, c.N, c.WorkID)
+	}
+	if n := r.unreadLines(); n != 0 {
+		t.Errorf("%d unread lines for a PR work's round that reads", n)
 	}
 }
 

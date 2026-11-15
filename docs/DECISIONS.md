@@ -29708,6 +29708,27 @@ skill versions); people add theirs to the sections before it, at the end of the 
     engine's row "a file the setup cannot write" (the local check ran the judge alone) and
     `TestAPausedLocalCheckThatGoesOnKeepsItsMark` (the continue's end had no `local_check`). The guard rows pass on
     the base and fail on their mutants.
+- **A fix cycle's local rounds** (2026-11-15, task T5a of the move above, the factory's side of T5b; plan sections 4
+  to 6, the reviewer's binding lines B1 and B2 and amendments Q1 to Q4).
+  - The record (B2): migration `0010_review_cycles_pr_work.sql` of the factory registry, the one this task adds. A
+    fix cycle's local round is a row of `review_cycles` of the PR's fix work: `task_id` becomes nullable beside a new
+    `pr_work_id`, exactly one of them set (a CHECK), and `n` counts a work's rounds over its life (`UNIQUE
+    (pr_work_id, n)` beside `UNIQUE (task_id, n)`; SQLite's NULLs never collide). Why a migration and not a table of
+    their own: one id space, so the request names a round by its `review_cycles.id` alone and magnum's one reader
+    (`factoryread.CycleOf`, by id, never by task) reads both, as T5b's L3 kept it. SQLite cannot drop a NOT NULL, so
+    the table is rebuilt (create, copy with the ids, drop, rename); nothing references it, so the drop clears
+    nothing. `registry.BeginWorkCycle` and `WorkCycles` begin and list a work's rounds, `EndCycle` and `CloseLoop`
+    take either, `Cycles` and `SeeFinding` stay the task's (a work's round keeps no task finding: `SeeFinding`
+    refuses it). The readers move with the data, in the same commit: `factoryread.ReviewCycle` names its work, the
+    PR's repository and number (a join of `pr_work`), and its folder (`Folder`: the PR work's,
+    `Layout.FactoryPRWork`, for a fix cycle's round, else the task's directory), and `settleFactoryRound` reads the
+    round's files from that folder (`RoundFilesOf`), `local-round.json` naming the `work`. The rollback, with the
+    factory daemon stopped (`magnum factory uninstall`; the registry stays): delete the work's rounds (`DELETE FROM
+    review_cycles WHERE pr_work_id IS NOT NULL`), rebuild the table as 0002 made it (the same create, copy, drop,
+    rename, `task_id NOT NULL`), then `PRAGMA user_version = 9`. Tests: `TestAPRWorksLocalRoundsAreReviewCyclesOfItsOwn`
+    and `TestTheWorkCyclesMigrationKeepsTheTasksRounds` (registry), `TestCycleOfReadsAPRWorksLocalRoundWithItsFolder`
+    (factoryread), and the engine's `TestALocalCheckReadsAPRWorksRoundFromItsFolder`, which failed first on the
+    base's reader of the task's directory (the round could not be read: a plain re-review).
 
 ## Learned rules
 

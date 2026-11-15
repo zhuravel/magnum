@@ -33,22 +33,23 @@ const (
 // FactoryRound is the factory's local round of a re-review's head as the
 // engine read it: whether the round is the local check (Check: the judge
 // alone builds on it), else why it runs in full (Why); the round's cycle in
-// the factory's registry, its task and number there, the head it reviewed
-// and the loop's exit after it; Gone when the registry no longer holds the
-// round, which then names nothing else; the outcome, the judge's verdict,
-// its findings' counts by priority (P0 to P3) and the reviewers it went
-// without, from the result the factory kept; and its reports.
+// the factory's registry, its task, or the PR work whose fix cycle ran it
+// (Work), and its number there, the head it reviewed and the loop's exit
+// after it; Gone when the registry no longer holds the round, which then
+// names nothing else; the outcome, the judge's verdict, its findings'
+// counts by priority (P0 to P3) and the reviewers it went without, from the
+// result the factory kept; and its reports.
 type FactoryRound struct {
-	Check            bool
-	Why              string
-	Cycle, Task      int64
-	N                int
-	SHA, Exit        string
-	Gone             bool
-	Outcome, Verdict string
-	Counts           [4]int
-	Missing          []string
-	Reports          []FactoryReport
+	Check             bool
+	Why               string
+	Cycle, Task, Work int64
+	N                 int
+	SHA, Exit         string
+	Gone              bool
+	Outcome, Verdict  string
+	Counts            [4]int
+	Missing           []string
+	Reports           []FactoryReport
 }
 
 // FactoryReport is one report of the factory's local round: its file name
@@ -68,6 +69,7 @@ type factoryRoundJSON struct {
 	What        string              `json:"what"`
 	Cycle       int64               `json:"cycle"`
 	Task        int64               `json:"task,omitempty"`
+	Work        int64               `json:"work,omitempty"`
 	N           int                 `json:"n,omitempty"`
 	SHA         string              `json:"sha"`
 	Exit        string              `json:"exit,omitempty"`
@@ -143,7 +145,7 @@ func WriteFactoryRound(dir string, fr FactoryRound) (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
-	out := factoryRoundJSON{What: factoryRoundWhat, Cycle: fr.Cycle, Task: fr.Task, N: fr.N, SHA: fr.SHA, Exit: fr.Exit, LocalCheck: fr.Check,
+	out := factoryRoundJSON{What: factoryRoundWhat, Cycle: fr.Cycle, Task: fr.Task, Work: fr.Work, N: fr.N, SHA: fr.SHA, Exit: fr.Exit, LocalCheck: fr.Check,
 		FullBecause: fr.Why, Gone: fr.Gone, Outcome: fr.Outcome, Verdict: fr.Verdict, Missing: fr.Missing}
 	if !fr.Gone {
 		out.Counts = map[string]int{"p0": fr.Counts[0], "p1": fr.Counts[1], "p2": fr.Counts[2], "p3": fr.Counts[3]}

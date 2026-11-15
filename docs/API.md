@@ -17424,7 +17424,7 @@ type Check struct {
     AttemptID is empty for a check that no attempt ran, such as GitHub's.
 
 type Cycle struct {
-	ID, TaskID            int64
+	ID, TaskID, WorkID    int64
 	N                     int
 	HeadBefore, HeadAfter string
 	Delta, SkillHash      string
@@ -17432,10 +17432,12 @@ type Cycle struct {
 	Tokens                int64
 	Exit                  string
 }
-    Cycle is one round of the local magnum review of a task: the heads before
-    and after it, the change between them (the sha256 of a patch artifact, say),
-    the hash of the review skill, the time and the tokens it took, and the exit.
-    N counts the task's rounds from 1.
+    Cycle is one round of the local magnum review of a task, or of a PR's fix
+    work (a fix cycle's local round, before the fixer's push: migration 10),
+    exactly one of TaskID and WorkID set: the heads before and after it,
+    the change between them (the sha256 of a patch artifact, say), the hash of
+    the review skill, the time and the tokens it took, and the exit. N counts
+    the task's rounds from 1, or the PR work's over its life.
 
 type Decision struct {
 	TaskID                        int64
@@ -17873,6 +17875,12 @@ func (r *Registry) BeginEffect(ctx context.Context, key, kind string, taskID int
     of a failed run goes into an info event of kind effect. A key belongs to one
     kind and one task: reusing it for another is ErrConflict.
 
+func (r *Registry) BeginWorkCycle(ctx context.Context, workID int64, headBefore, skillHash string) (Cycle, error)
+    BeginWorkCycle starts the next local round of PR work workID's fix cycle (a
+    fix cycle's local review before the fixer's push), numbered after the work's
+    last one, on the head it starts from and with the review skill's hash.
+    A missing work is ErrNotFound.
+
 func (r *Registry) BusyPRWork(ctx context.Context) ([]PRWork, error)
     BusyPRWork are the PR work rows whose phase holds an agent or a push
     (PRWorkBusy: fixing, local_review or pushing), by id: the fix loops at work,
@@ -18254,6 +18262,9 @@ func (r *Registry) UpdatePRWork(ctx context.Context, id int64, from []string, to
     changes apply in the same UPDATE. A row whose phase is not one of from is
     ErrConflict, a missing one ErrNotFound. Any phase but idle needs a cycle of
     1 or more (the table's check).
+
+func (r *Registry) WorkCycles(ctx context.Context, workID int64) ([]Cycle, error)
+    WorkCycles returns a PR work's local rounds in order.
 
 type Request struct {
 	ID      int64
@@ -20151,7 +20162,9 @@ func (t LocalTask) AnswersAt(at time.Time) (qs []registry.Question, left int)
     and revisions alike, which are not there.
 
 type ReviewCycle struct {
-	ID, TaskID            int64
+	ID, TaskID, WorkID    int64
+	Repo                  string
+	Number                int
 	N                     int
 	HeadBefore, HeadAfter string
 	SkillHash             string
@@ -20160,8 +20173,10 @@ type ReviewCycle struct {
 }
     ReviewCycle is one round of the factory's local review (review_cycles) as
     magnum's re-review of a factory fix reads it, by its id (DECISIONS "Magnum's
-    re-review of a factory fix builds on its local round"): the task it is of
-    and its number in the task's loop (N), the head it started on and the head
+    re-review of a factory fix builds on its local round"): the task it is of,
+    or the PR work whose fix cycle ran it (WorkID, with the PR's repository
+    and number: DECISIONS "A fix cycle's local rounds"), and its number in the
+    task's loop or the work's rounds (N), the head it started on and the head
     it left, the SHA-256 of the judge skill it ran with, when it began and ended
     (Ended zero while it runs) and the loop's exit after it ("" when the loop
     went on).
@@ -20175,6 +20190,11 @@ func CycleOf(ctx context.Context, path string, id int64) (ReviewCycle, error)
 func (c ReviewCycle) Clean() bool
     Clean reports whether the round ended with the loop's exit clean
     (registry.ExitClean): the local review found nothing more to fix.
+
+func (c ReviewCycle) Folder(l paths.Layout) string
+    Folder is where the factory keeps the round in layout l, the folder
+    RoundFilesOf reads it in: its PR work's folder (Layout.FactoryPRWork) for a
+    fix cycle's round, else its task's directory (Layout.FactoryTaskDir).
 
 type RoundFiles struct {
 	Outcome, Verdict string
@@ -29648,25 +29668,26 @@ type FactoryReport struct {
     result.
 
 type FactoryRound struct {
-	Check            bool
-	Why              string
-	Cycle, Task      int64
-	N                int
-	SHA, Exit        string
-	Gone             bool
-	Outcome, Verdict string
-	Counts           [4]int
-	Missing          []string
-	Reports          []FactoryReport
+	Check             bool
+	Why               string
+	Cycle, Task, Work int64
+	N                 int
+	SHA, Exit         string
+	Gone              bool
+	Outcome, Verdict  string
+	Counts            [4]int
+	Missing           []string
+	Reports           []FactoryReport
 }
     FactoryRound is the factory's local round of a re-review's head as the
-    engine read it: whether the round is the local check (Check: the judge
-    alone builds on it), else why it runs in full (Why); the round's cycle in
-    the factory's registry, its task and number there, the head it reviewed and
-    the loop's exit after it; Gone when the registry no longer holds the round,
-    which then names nothing else; the outcome, the judge's verdict, its
-    findings' counts by priority (P0 to P3) and the reviewers it went without,
-    from the result the factory kept; and its reports.
+    engine read it: whether the round is the local check (Check: the judge alone
+    builds on it), else why it runs in full (Why); the round's cycle in the
+    factory's registry, its task, or the PR work whose fix cycle ran it (Work),
+    and its number there, the head it reviewed and the loop's exit after it;
+    Gone when the registry no longer holds the round, which then names nothing
+    else; the outcome, the judge's verdict, its findings' counts by priority (P0
+    to P3) and the reviewers it went without, from the result the factory kept;
+    and its reports.
 
 type FailingChecks struct {
 	PR      string `json:"pr"`       // owner/repo#N

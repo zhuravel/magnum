@@ -175,13 +175,16 @@ func (e *Engine) judgeHashes(ctx context.Context, job *roundJob) (prompt, skill 
 
 // settleFactoryRound settles, at the round's setup, the factory round
 // dispatch read for job (job.factoryRound), into rs: the file its judge
-// reads (rs.factory), with the reports read from the round's own folder in
-// the factory's task directory (factoryread.RoundFilesOf). A round that
-// cannot be read, its folder's files included, runs as a plain re-review
-// without the file, with one log line. The local check stands only on the
-// head the round reviewed: a checkout that finds another head, or a round
-// of the same head (confirmSameHead: the judge re-decides its review
-// there), runs in full (round.local_check_dropped).
+// reads (rs.factory), with the reports read from the round's own folder,
+// the one its cycle names (factoryread.ReviewCycle.Folder: the task's
+// directory, or the PR work's for a fix cycle's round), inside it
+// (factoryread.RoundFilesOf). A round that cannot be read, its folder's
+// files included, runs as a plain re-review without the file, with one log
+// line. The local check stands only on the head the round reviewed: a
+// checkout that finds another head, or a round of the same head
+// (confirmSameHead: the judge re-decides its review there), runs in full
+// (round.local_check_dropped), and so does one whose file cannot be
+// written for its judge, here before the roles are trimmed to it.
 func (e *Engine) settleFactoryRound(ctx context.Context, job *roundJob, rs *roundSetup) {
 	fr := job.factoryRound
 	if fr.unread != "" {
@@ -191,12 +194,12 @@ func (e *Engine) settleFactoryRound(ctx context.Context, job *roundJob, rs *roun
 	out := &pipeline.FactoryRound{Cycle: fr.req.Cycle, SHA: fr.req.SHA, Gone: fr.gone}
 	if !fr.gone {
 		c := fr.cycle
-		files, err := factoryread.RoundFilesOf(e.d.Layout.FactoryTaskDir(c.TaskID), c.N, e.reviewerReports())
+		files, err := factoryread.RoundFilesOf(c.Folder(e.d.Layout), c.N, e.reviewerReports())
 		if err != nil {
 			e.localRoundUnread(job, fr, err.Error())
 			return
 		}
-		out.Task, out.N, out.SHA, out.Exit = c.TaskID, c.N, c.HeadBefore, c.Exit
+		out.Task, out.Work, out.N, out.SHA, out.Exit = c.TaskID, c.WorkID, c.N, c.HeadBefore, c.Exit
 		out.Outcome, out.Verdict, out.Counts, out.Missing = files.Outcome, files.Verdict, files.Counts, files.Missing
 		for _, r := range files.Reports {
 			out.Reports = append(out.Reports, pipeline.FactoryReport{Name: r.Name, Data: r.Data, Judge: r.Judge})
