@@ -329,7 +329,7 @@ func TestAnApprovalBodyIsNoItem(t *testing.T) {
 	if got := openItemsOf(itemsInput{read: read, sum: cleanSum(), head: fixHead}); len(got) != 0 {
 		t.Errorf("items = %+v, want none for an approval", got)
 	}
-	if _, conversation := read.items.unanswered(); conversation != 0 || len(read.items.Conversation) != 0 {
+	if _, conversation := read.items.Unanswered(); conversation != 0 || len(read.items.Conversation) != 0 {
 		t.Errorf("the fixer's file lists %+v, want no approval", read.items.Conversation)
 	}
 	reviews := []github.Review{approval,

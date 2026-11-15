@@ -196,17 +196,6 @@ func (e *Engine) resolveAnswers(ctx context.Context, gh GitHub, full string, det
 	}
 }
 
-// trustedReplier reports whether an authorAssociation is one whose reply in
-// magnum's threads starts a reply round: an owner, member or collaborator
-// of the repository.
-func trustedReplier(association string) bool {
-	switch association {
-	case "OWNER", "MEMBER", "COLLABORATOR":
-		return true
-	}
-	return false
-}
-
 // replyTrigger is the PR's latest reply that starts a reply round, and how
 // many replies its judge has not re-decided: replies on (reply_debounce >
 // 0), an open PR magnum reviewed at its head (no push since: a push wins),

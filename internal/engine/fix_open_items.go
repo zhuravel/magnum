@@ -231,7 +231,7 @@ func othersItemsOf(read externalRead, quiet quietRules) []openItem {
 			continue
 		}
 		it := openItem{Key: threadKey(t.CommentID, t.Comments[len(t.Comments)-1].ID), Class: classOf(t.Comments[0].Author), Kind: itemThread, URL: t.URL,
-			Decision: t.Decision, By: t.Comments[0].Author, Accepted: t.accepted}
+			Decision: t.Decision, By: t.Comments[0].Author, Accepted: t.Accepted}
 		for _, c := range t.Comments {
 			if c.Fix {
 				it.FixerReplies++
@@ -243,8 +243,8 @@ func othersItemsOf(read externalRead, quiet quietRules) []openItem {
 		if r.Answered || quiet.login(r.Author) || read.quiet[r.ID] {
 			continue
 		}
-		out = append(out, openItem{Key: remarkKey(r), Class: classOf(r.Author), Kind: r.Kind, URL: r.URL, By: r.Author, ChangesAt: r.changesAt(),
-			Accepted: r.accepted})
+		out = append(out, openItem{Key: remarkKey(r), Class: classOf(r.Author), Kind: r.Kind, URL: r.URL, By: r.Author, ChangesAt: r.ChangesAt(),
+			Accepted: r.Accepted})
 	}
 	for _, rt := range read.resolved {
 		class := classPerson

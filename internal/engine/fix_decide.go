@@ -67,45 +67,6 @@ type FixDecision struct {
 // fixDecideBy names `magnum fix --decide` in its event.
 const fixDecideBy = "magnum fix --decide"
 
-// decisionIn reads a thread in which the fixer made a call at at, from cs,
-// the reviewers' comments of it oldest first (externalOf's): whether the
-// call is still open (callOpen), and the author's decision there, nil for
-// none: while the call is open, the last word in the thread that the fixer
-// cannot have written, when it is the author's own (ownWord: no magnum
-// marker) and came after the call. The fixer may have written a word of
-// one of magnum's logins that is not the author's, and, as busy says, one
-// of the author's made while a fix run of the PR was at work (a gh fixer
-// posts as the author, and a reply it posts without the fix marker cannot
-// be told from theirs; fixBusy): those are skipped, so a decision made
-// before them stands, and none of them is one.
-func decisionIn(cs []github.ThreadComment, at time.Time, byAuthor, isOwn func(login, typ string) bool, busy func(time.Time) bool) (bool, *github.ThreadComment) {
-	if !callOpen(cs, at, byAuthor, isOwn) {
-		return false, nil
-	}
-	for i := len(cs) - 1; i > 0; i-- { // the first comment is the reviewer's
-		c := cs[i]
-		author := byAuthor(c.AuthorLogin, c.AuthorType)
-		switch {
-		case !author && isOwn(c.AuthorLogin, c.AuthorType), author && busy(c.CreatedAt):
-			continue // the fixer's word, or maybe its
-		case author && ownWord(c.Body) && c.CreatedAt.After(at):
-			return true, &c
-		}
-		break
-	}
-	return true, nil
-}
-
-// callOpen reports whether the fixer's call made at at in a thread, cs its
-// comments oldest first, is still open: no fix-marked reply of the fixer's
-// (by the author, whom a gh fixer posts as, or by one of magnum's logins)
-// came after it.
-func callOpen(cs []github.ThreadComment, at time.Time, byAuthor, isOwn func(login, typ string) bool) bool {
-	return !slices.ContainsFunc(cs, func(c github.ThreadComment) bool {
-		return c.CreatedAt.After(at) && postreview.IsFixReply(c.Body) && (byAuthor(c.AuthorLogin, c.AuthorType) || isOwn(c.AuthorLogin, c.AuthorType))
-	})
-}
-
 // fixBusy says whether a fix run of PR prID was at work at a time: after
 // the run was made and until it ended (the later of its end and its
 // verification), or at any time since it was made for one still at work.
@@ -347,7 +308,7 @@ func (e *Engine) decisionsLeft(ctx context.Context, job *fixJob, entries []strin
 	if !ok {
 		return entries, nil
 	}
-	decided := x.decisions()
+	decided := x.AllDecisions()
 	if len(decided) == 0 {
 		return entries, nil
 	}
@@ -617,12 +578,12 @@ func (e *Engine) decideCheck(ctx context.Context, repo store.Repo, pr store.PR, 
 	plan := decidePlan{decide: decide, login: login, client: client, read: read, posted: map[int64]string{}}
 	for _, d := range decide {
 		i := slices.IndexFunc(read.items.Threads, func(t externalThread) bool { return t.CommentID == d.Thread })
-		if (i < 0 || !read.items.Threads[i].called) && !read.items.called[d.Thread] {
+		if (i < 0 || !read.items.Threads[i].Called) && !read.items.Called[d.Thread] {
 			return decidePlan{}, fmt.Errorf("PR #%d: the fixer left you no call in thread %d (`magnum status %s` lists what it left); nothing was posted",
 				pr.Number, d.Thread, ref)
 		}
-		if j := slices.IndexFunc(read.items.decisions(), func(t externalThread) bool { return t.CommentID == d.Thread }); j >= 0 {
-			t := read.items.decisions()[j]
+		if j := slices.IndexFunc(read.items.AllDecisions(), func(t externalThread) bool { return t.CommentID == d.Thread }); j >= 0 {
+			t := read.items.AllDecisions()[j]
 			body, _ := excerptOf(d.Text)
 			if slices.ContainsFunc(t.Comments, func(c externalComment) bool { return c.URL == t.DecisionURL && c.Body == body }) {
 				plan.posted[d.Thread] = t.DecisionURL // this very reply is your decision there already

@@ -55,6 +55,21 @@ type fixImported struct {
 	Held     *fixwork.HeldFix       `json:"held,omitempty"`
 }
 
+// importedCalls are the calls and optional calls the import took of
+// magnum's records of PR work w (imported.json: fix_calls by thread, and
+// optional_calls); false for none, or a file that does not read.
+func (e *Engine) importedCalls(w registry.PRWork) (fixImported, bool) {
+	b, err := os.ReadFile(filepath.Join(e.d.Layout.FactoryPRWork(w.Repo, w.Number), fixImportedFile))
+	if err != nil {
+		return fixImported{}, false
+	}
+	var in fixImported
+	if json.Unmarshal(b, &in) != nil || (len(in.Calls) == 0 && len(in.Optional) == 0) {
+		return fixImported{}, false
+	}
+	return in, true
+}
+
 // queuedHeld is the held fix magnum left at the switch when PR work w's
 // queued fix is that fix (the import queued it, fixImported.Held), nil when
 // it is another: one of a file from an earlier flip, one you asked on

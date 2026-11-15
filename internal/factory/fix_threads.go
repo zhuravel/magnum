@@ -203,8 +203,12 @@ func (e *Engine) threadsLow(ctx context.Context, w registry.PRWork) (string, boo
 
 // threadsWait reports whether PR work w's reads of GitHub wait for its poll
 // identity's budget (threadsLow), saying so once (fix.waits) with what
-// waits ("its settle", "its loop's end", "its start").
+// waits ("its settle", "its loop's end", "its start"); a daemon that reads
+// no threads (no Deps.Threads) waits for none.
 func (e *Engine) threadsWait(ctx context.Context, w registry.PRWork, what string) bool {
+	if e.d.Threads == nil {
+		return false
+	}
 	why, low := e.threadsLow(ctx, w)
 	if !low {
 		return false

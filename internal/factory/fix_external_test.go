@@ -1,0 +1,234 @@
+package factory
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zhuravel/magnum/internal/attention"
+	"github.com/zhuravel/magnum/internal/fixwork"
+	"github.com/zhuravel/magnum/internal/github"
+	"github.com/zhuravel/magnum/internal/postreview"
+)
+
+// externalOf reads the external file beside the report of the fixer's
+// turn on PR work id, which must be there.
+func (r *settleRig) externalOf(id int64) fixwork.ExternalItems {
+	r.t.Helper()
+	t := r.turnNow(id)
+	x, ok := fixwork.ReadExternalFile(filepath.Dir(t.Report))
+	if !ok {
+		r.t.Fatalf("no external file beside the report %s", t.Report)
+	}
+	return x
+}
+
+// The fixer of a loop leaves alone what waits for you (the port of the
+// engine's test of this name, which T4a.2's brief check moved here with
+// the external file's writer): the loop's Waits (FixState.Waits) mark, in
+// the external file its cycle's prompt names, the thread handed before at
+// its latest comment, the thread of a call that waits beside the loop by
+// its first comment though its reviewer wrote there again (a call key,
+// fixwork.CallKeys), and the change requests of a reviewer who pushed back
+// made after their pushback (rule 9's items: a pushback key); a thread
+// never handed is the fixer's.
+func TestTheFactorysFixerLeavesAWaitingThreadAlone(t *testing.T) {
+	r := newSettleRig(t)
+	at := t0.Add(-3 * time.Hour)
+	handed := thread(4322458400, "app/b.rb", 9, at, []string{"rev-ann"}, "Rename this")
+	called := thread(4322458367, "lib/sandbox.rb", 185, at, []string{"rev-ann", "rev-ann"}, "P2: `run` drops stderr", "Still applies after the push.")
+	fresh := thread(4322458500, "spec/a_spec.rb", 12, at, []string{"review-bot"}, "Repeated describe block")
+	r.threads.set(7, handed, called, fresh)
+	r.threads.mu.Lock()
+	r.threads.reviews[7] = []github.Review{{DatabaseID: 9003, State: "CHANGES_REQUESTED", Body: "Needs a note on the migration",
+		URL: shopPage + "#pullrequestreview-9003", SubmittedAt: at.Add(time.Hour), AuthorLogin: "alice", AuthorType: "User",
+		AuthorAssociation: "COLLABORATOR"}}
+	r.threads.mu.Unlock()
+	w, _ := r.fixerAtWork(r.fixes, shopPR)
+	l := r.loop(w.ID)
+	pushback := fixwork.Ledger{Waited: map[string]time.Time{"alice": at}}.LoopWaits(nil, nil)
+	l.Waits = append([]string{fixwork.ThreadKey(4322458400, 4322458400)}, fixwork.CallKeys([]attention.FixCall{{Thread: "4322458367"}})...)
+	l.Waits = append(l.Waits, pushback...)
+	if err := r.e.writeLoop(r.work(w.ID), l); err != nil {
+		t.Fatal(err)
+	}
+	r.toNextCycle(w, 1, headB)
+	x := r.externalOf(w.ID)
+	waits := map[int64]bool{}
+	for _, th := range x.Threads {
+		waits[th.CommentID] = th.Waits
+	}
+	if !waits[4322458400] || !waits[4322458367] || waits[4322458500] || len(waits) != 3 {
+		t.Fatalf("waits in cycle 2's file = %v, want the handed thread and the call's alone", waits)
+	}
+	if len(x.Conversation) != 1 || !x.Conversation[0].Waits {
+		t.Fatalf("the conversation %+v, want the change request of the reviewer who pushed back waiting", x.Conversation)
+	}
+	turns := r.rt.fixerTurns()
+	if last := turns[len(turns)-1]; last.External != fixwork.ExternalFile || last.Cycle != 2 {
+		t.Fatalf("cycle 2's prompt %+v names no external file", last)
+	}
+}
+
+// Before each cycle's prompt the factory writes the other reviewers' open
+// items beside the fixer's report, read as the poll identity (the port of
+// the engine's TestTheFixJobListsTheOtherReviewersOpenThreadsAndComments):
+// the unresolved threads none of magnum's logins started, each answered
+// when its last comment is yours, the review bodies and conversation
+// comments of others since your last own word, an item a later fix-marked
+// comment links answered; never magnum's own thread, its review body or
+// status comment, a resolved thread, a body-less approval, or what came
+// before your last word. The file names you as the author, magnum's logins
+// (the fixer App's among them) and the login the fixer posts as; the
+// prompt names it, and fix.external counts and quotes nothing.
+func TestTheFixJobListsTheOtherReviewersOpenThreadsAndComments(t *testing.T) {
+	r := newSettleRig(t)
+	base := t0.Add(-3 * time.Hour)
+	at := func(m int) time.Time { return base.Add(time.Duration(m) * time.Minute) }
+	resolved := thread(4322458800, "app/f.rb", 6, at(55), []string{"rev-ann"}, "Done already")
+	resolved.Resolved = true
+	r.threads.set(7,
+		thread(4322458360, "lib/sandbox.rb", 185, at(10), []string{"rev-ann"}, "MINOR: `run` drops stderr"),
+		thread(4322458400, "app/b.rb", 9, at(20), []string{"alice", "zhuravel"}, "Rename this"),
+		thread(4322458500, "app/c.rb", 3, at(30), []string{"talkable"}, "**[P2] magnum's own**"),
+		thread(4322458700, "app/e.rb", 5, at(50), []string{"review-bot", "zhuravel", "rev-ann"}, "Nit: spacing",
+			"Not a bug: the linter wants it.\n\n"+postreview.FixReplyMarker),
+		resolved)
+	r.threads.mu.Lock()
+	r.threads.reviews[7] = []github.Review{
+		{DatabaseID: 9001, State: "COMMENTED", Body: "Overall: add a spec for the sandbox", URL: shopPage + "#pullrequestreview-9001",
+			SubmittedAt: at(60), AuthorLogin: "rev-ann", AuthorType: "User", AuthorAssociation: "MEMBER"},
+		{DatabaseID: 9002, State: "CHANGES_REQUESTED", Body: "**Blocking: 1 problem**\n\n<!-- magnum:run=r1 head=a1a1a1a -->",
+			URL: shopPage + "#pullrequestreview-9002", SubmittedAt: at(80), AuthorLogin: "talkable", AuthorType: "Bot"},
+		{DatabaseID: 9003, State: "CHANGES_REQUESTED", Body: "Needs a note on the migration", URL: shopPage + "#pullrequestreview-9003",
+			SubmittedAt: at(90), AuthorLogin: "alice", AuthorType: "User", AuthorAssociation: "COLLABORATOR"},
+		{DatabaseID: 9004, State: "APPROVED", URL: shopPage + "#pullrequestreview-9004", SubmittedAt: at(95), AuthorLogin: "alice",
+			AuthorType: "User", AuthorAssociation: "OWNER"},
+	}
+	r.threads.comments[7] = []github.PRComment{
+		{ID: 701, URL: shopPage + "#issuecomment-701", Body: "Thanks all, addressing it now", CreatedAt: at(70), AuthorLogin: "zhuravel", AuthorType: "User"},
+		{ID: 702, URL: shopPage + "#issuecomment-702", Body: "<!-- magnum:status -->\nreviewed", CreatedAt: at(85), AuthorLogin: "talkable", AuthorType: "Bot"},
+		{ID: 703, URL: shopPage + "#issuecomment-703", Body: "Can we keep the old flag?", CreatedAt: at(100), AuthorLogin: "rev-ann", AuthorType: "User",
+			AuthorAssociation: "MEMBER"},
+	}
+	r.threads.mu.Unlock()
+	w, _ := r.fixerAtWork(r.fixes, shopPR)
+	x := r.externalOf(w.ID)
+	if x.Author != "zhuravel" || x.Fixer != "fixer-app[bot]" || !slices.Contains(x.FixerLogins, "talkable[bot]") ||
+		!slices.Contains(x.FixerLogins, "fixer-app[bot]") || slices.Contains(x.FixerLogins, "rev-ann") {
+		t.Fatalf("author %q, fixer %q, magnum's logins %q", x.Author, x.Fixer, x.FixerLogins)
+	}
+	var threads []string
+	for _, th := range x.Threads {
+		threads = append(threads, th.Path+" answered="+map[bool]string{true: "yes", false: "no"}[th.Answered])
+	}
+	if want := []string{"lib/sandbox.rb answered=no", "app/b.rb answered=yes", "app/e.rb answered=no"}; !slices.Equal(threads, want) {
+		t.Fatalf("threads %q, want %q", threads, want)
+	}
+	var conv []string
+	for _, c := range x.Conversation {
+		conv = append(conv, c.Kind+" "+c.Author)
+	}
+	if want := []string{"review alice", "comment rev-ann"}; !slices.Equal(conv, want) {
+		t.Fatalf("conversation %q, want %q", conv, want)
+	}
+	if turns := r.rt.fixerTurns(); len(turns) != 1 || turns[0].External != fixwork.ExternalFile {
+		t.Fatalf("the prompt %+v names no external file", turns)
+	}
+	evs := r.eventsWith("fix.external", "external-threads.json: 3 open threads of other reviewers (2 unanswered), 2 review bodies and comments since the author's last (2 unanswered)")
+	if len(evs) != 1 {
+		t.Fatalf("fix.external %+v", r.events(0, "fix.external"))
+	}
+	for _, words := range []string{"stderr", "migration", "old flag"} {
+		if strings.Contains(evs[0].Text, words) {
+			t.Fatalf("fix.external carries the PR's text %q", words)
+		}
+	}
+}
+
+// A GitHub that cannot list the other reviewers' items leaves the file
+// out (the port of the engine's test of this name): an earlier file beside
+// the report removed, the fixer answers magnum's findings alone, a
+// fix.external says so, and the cycle's fix.replied says what the fixer did
+// not get.
+func TestAFixJobThatCannotListTheOtherReviewersGoesOnWithoutThem(t *testing.T) {
+	r := newSettleRig(t)
+	r.threads.mu.Lock()
+	r.threads.err = errors.New("HTTP 502")
+	r.threads.mu.Unlock()
+	w, run := r.fixerAtWork(r.fixes, shopPR)
+	if _, err := os.Stat(filepath.Join(filepath.Dir(r.reportOf(run)), fixwork.ExternalFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("external file: %v, want none", err)
+	}
+	if evs := r.eventsWith("fix.external", "fx-fixer answers magnum's findings alone"); len(evs) != 1 {
+		t.Fatalf("fix.external %+v", r.events(0, "fix.external"))
+	}
+	r.report(run, nil)
+	r.rt.endFixer(run, "ended", "", false)
+	r.fixTick()
+	if evs := r.eventsWith("fix.replied", "the other reviewers' threads and comments were not read (a failed read): `magnum fix example/shop#7` reads them again"); len(evs) != 1 {
+		t.Fatalf("fix.replied %+v", r.events(0, "fix.replied"))
+	}
+	_ = w
+}
+
+// Your own word in another reviewer's thread after a call the fixer left
+// you there, while the held loop's attention still asks for it, is your
+// decision (fixwork.DecisionIn): the next loop's external file marks the
+// thread decision, with your reply's link, and not answered, so the fixer
+// builds it; a call the loop's held end no longer asks for (you marked it
+// done) makes no word of yours a decision.
+func TestAReplyOfYoursAfterTheFixersCallIsMarkedYourDecision(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		done bool
+	}{{name: "the call still asked"}, {name: "the call marked done", done: true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newSettleRig(t)
+			at := t0.Add(-3 * time.Hour)
+			r.threads.set(7, thread(4322458360, "lib/sandbox.rb", 185, at, []string{"rev-ann"}, "Should this keep stderr?"))
+			w, run := r.unpushedTurn("4322458360 lib/sandbox.rb:185: not fixed. Keep stderr, or drop it?")
+			r.fixTick()
+			l := r.loop(w.ID)
+			if l.Attention == nil || l.Calls["4322458360"].IsZero() {
+				t.Fatalf("the held loop %+v records no call to decide", l)
+			}
+			r.clock.Add(time.Hour)
+			reply := thread(4322458360, "lib/sandbox.rb", 185, at, []string{"rev-ann"}, "Should this keep stderr?")
+			reply.Comments = append(reply.Comments, github.ThreadComment{ID: 4322458361, AuthorLogin: "zhuravel", AuthorType: "User",
+				AuthorAssociation: "OWNER", Body: "Keep it, and fix the drop.", URL: shopPage + "#discussion_r4322458361", CreatedAt: r.clock.Now()})
+			r.threads.set(7, reply)
+			if tc.done {
+				cur := r.loop(w.ID)
+				cur.Attention.Lifted = r.clock.Now()
+				if err := r.e.writeLoop(r.work(w.ID), cur); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r.clock.Add(time.Minute)
+			if _, err := r.e.fixQueue(r.ctx, shopPR); err != nil {
+				t.Fatal(err)
+			}
+			r.fixTick()
+			x := r.externalOf(w.ID)
+			if len(x.Threads) != 1 {
+				t.Fatalf("threads %+v", x.Threads)
+			}
+			th := x.Threads[0]
+			if tc.done {
+				if th.Decision || !th.Answered {
+					t.Fatalf("thread %+v, want your reply an answer, no decision, once the call is not asked", th)
+				}
+				return
+			}
+			if !th.Decision || th.Answered || th.DecisionURL != shopPage+"#discussion_r4322458361" {
+				t.Fatalf("thread %+v, want your decision marked with its link, for the fixer to build", th)
+			}
+			_ = run
+		})
+	}
+}

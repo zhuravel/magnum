@@ -4615,7 +4615,10 @@ stages = [
   each and within 30 seconds, and wait while that identity's budget is below `[github] budget_floor` (Magnum's
   record of it, or what the factory's own last read showed): a call in a thread of Magnum's that you resolved asks
   nothing, one whose thread shows the answer it asks for asks only for the resolution, and a read that fails keeps
-  the calls as the fixer left them. A restart keeps the
+  the calls as the fixer left them. Before each cycle's prompt it reads, the same way, the other reviewers' open
+  threads, review bodies and comments, and writes them beside the fixer's report (`external-threads.json`, as
+  Magnum's fixer gets them), marking what the loop leaves to you and your replies that decide a call the fixer
+  left you; a fix waits to start while that budget is below the floor. A restart keeps the
   fixer's pane: the next daemon takes the loop's lease once it ran out, and `magnum factory status` lists the fix
   loops at work. `fix_max_active` (at
   least 1, default 2) bounds

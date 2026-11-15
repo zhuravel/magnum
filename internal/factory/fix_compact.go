@@ -51,6 +51,7 @@ import (
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/factory/runtime"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
 )
@@ -462,12 +463,15 @@ func (e *Engine) forgetContextUnknown(w registry.PRWork) {
 // loop as failed.
 func (e *Engine) promptTurn(ctx context.Context, w registry.PRWork, run *fixRun, t fixerTurn) {
 	fc := e.turnCheckout(w, t)
+	l := e.loopOf(w)
+	others := e.readExternal(ctx, w, run.pr, l) // fix_external.go: the other reviewers' items, before the cycle's prompt
 	turn, err := e.d.Runtime.PromptFixer(ctx, runtime.FixerStart{Work: w.ID, Key: workKey(w), Env: e.fixerEnv(run, fc), Role: run.role,
-		Cycle: w.Cycle, Input: e.fixerInput(w, run, fc), Record: func(_ context.Context, r store.Run) error {
+		Cycle: w.Cycle, Input: e.fixerInput(w, run, fc), External: fixwork.ExternalFile, Record: func(ctx context.Context, r store.Run) error {
 			next := t
 			next.Run, next.Report, next.Started, next.State = r.ID, store.Deref(r.ReportPath), e.now(), turnRunning
 			next.Identity = run.role.Identity
 			e.placeReview(w, run, next.Report)
+			e.handOthers(ctx, w, run, l, others, next.Report)
 			return e.writeTurn(w, next)
 		}})
 	var wait *runtime.WaitError

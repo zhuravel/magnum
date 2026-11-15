@@ -180,7 +180,7 @@ func TestTheAuthorsReplyAfterTheFixersCallIsADecision(t *testing.T) {
 		}
 	}
 	for _, th := range x.Threads {
-		g := got{answered: th.Answered, decision: th.Decision, called: th.called, url: th.DecisionURL}
+		g := got{answered: th.Answered, decision: th.Decision, called: th.Called, url: th.DecisionURL}
 		if w, ok := want[th.CommentID]; !ok || g != w {
 			t.Errorf("thread %d: %+v, want %+v", th.CommentID, g, w)
 		}
@@ -189,7 +189,7 @@ func TestTheAuthorsReplyAfterTheFixersCallIsADecision(t *testing.T) {
 	if len(want) > 0 {
 		t.Errorf("threads missing from the file: %v", want)
 	}
-	if threads, _ := x.unanswered(); threads != 4 {
+	if threads, _ := x.Unanswered(); threads != 4 {
 		t.Errorf("unanswered threads = %d, want the three decisions and rev-ann's question", threads)
 	}
 	b, err := json.Marshal(x.Threads[0])

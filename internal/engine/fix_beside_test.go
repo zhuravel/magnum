@@ -475,7 +475,7 @@ func TestACallKeyMarksNoThreadThatHoldsYourDecisionWaiting(t *testing.T) {
 	keys := fixwork.CallKeys([]attention.FixCall{{Thread: "100"}, {Thread: "200"}, {Thread: "300"}})
 	type mark struct{ decision, waits bool }
 	got := map[int64]mark{}
-	for _, th := range x.waiting(keys).Threads {
+	for _, th := range x.Waiting(keys).Threads {
 		got[th.CommentID] = mark{th.Decision, th.Waits}
 	}
 	want := map[int64]mark{100: {decision: true}, 200: {waits: true}, 300: {waits: true}}

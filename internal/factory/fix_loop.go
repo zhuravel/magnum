@@ -9,7 +9,7 @@ package factory
 // Answered) while its push is re-reviewed, the calls earlier cycles left
 // and the loop carries to its end (Carried, fixwork.FixCarry, as the
 // engine's FixState.Carried), the keys of the items its fixer leaves alone
-// (Waits, as FixState.Waits: T4a.3's external file marks them), the
+// (Waits, as FixState.Waits: the external file marks them), the
 // optional calls its fixers left you, which hold nothing (Optional), the forced
 // re-review it asked of magnum (ReReview: the effect keyed by its FixRef)
 // and the attention its end raised on magnum's PR row (Attention), which
@@ -31,6 +31,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -69,6 +71,129 @@ type fixLoop struct {
 	// figure (fix.context_unknown, said once per PR until a figure is
 	// read), which every loop on the PR keeps (beginLoop).
 	ContextUnknown time.Time `json:"context_unknown,omitzero"`
+	// Calls are the fixer's calls a loop's held end asks you to decide, by
+	// the id of each thread's first comment, with when the fixer made each
+	// (the engine's kvPRFixCalls): set at the end (recordCalls), kept by
+	// the next loop while that attention is not lifted, and read into the
+	// external file's decision marks (fixerCalls). CallsAt is when this
+	// loop's settles took each call (a cycle's settle reads the report).
+	Calls   map[string]time.Time `json:"calls,omitempty"`
+	CallsAt map[string]time.Time `json:"calls_at,omitempty"`
+	// Spans are the times the PR's loops were at work, the last ones,
+	// oldest first (To zero: at work now): a word of yours made in one may
+	// be a gh fixer's, which posts as you (busy).
+	Spans []loopSpan `json:"spans,omitempty"`
+	// OthersUnread is what the fixer of the last cycle did not get of the
+	// other reviewers' items ("not read (HTTP 502)"; "" when it got all).
+	OthersUnread string `json:"others_unread,omitempty"`
+}
+
+// loopSpan is a loop's time at work: from its start to its end (To zero
+// while it runs).
+type loopSpan struct {
+	From time.Time `json:"from"`
+	To   time.Time `json:"to,omitzero"`
+}
+
+// fixLoopSpans bounds the loops' spans a record keeps.
+const fixLoopSpans = 10
+
+// busy says whether a loop of the PR was at work at a time (the engine's
+// fixBusy over loops rather than runs: a loop spans its runs and the
+// re-reviews between them, so it holds a word of yours no decision more
+// often, never less); now ends a span still at work.
+func (l fixLoop) busy(now time.Time) func(time.Time) bool {
+	spans := slices.Clone(l.Spans)
+	return func(at time.Time) bool {
+		return slices.ContainsFunc(spans, func(s loopSpan) bool {
+			to := s.To
+			if to.IsZero() {
+				to = now
+			}
+			return at.After(s.From) && !at.After(to)
+		})
+	}
+}
+
+// fixerCalls are the calls of the fixer's that loop l still asks you about,
+// by the id of each thread's first comment, with when each was made (the
+// engine's fixerCalls): the calls an earlier loop's held end left you
+// (Calls) and the optional calls the PR's fixers left you (Optional),
+// none while there are none. Your own word after such a call in its thread
+// is your decision on it (fixwork.DecisionIn), which the external file
+// marks for the fixer to build.
+func (e *Engine) fixerCalls(_ registry.PRWork, l fixLoop) map[int64]time.Time {
+	calls := map[int64]time.Time{}
+	for id, at := range l.Calls {
+		if n, err := strconv.ParseInt(id, 10, 64); err == nil {
+			calls[n] = at
+		}
+	}
+	for _, c := range l.Optional {
+		if _, ok := calls[c.Thread]; !ok && !c.At.IsZero() {
+			calls[c.Thread] = c.At
+		}
+	}
+	if len(calls) == 0 {
+		return nil
+	}
+	return calls
+}
+
+// callThreads are the threads, by their first comment's id, of the entries
+// among needs that ask you to decide (an id of a thread, and not "fixed
+// in": a fix asks for a reply, never a decision).
+func callThreads(needs []string) []string {
+	var out []string
+	for _, entry := range needs {
+		n, ok := fixwork.ReadNeedsYouEntry(entry)
+		if !ok || n.ID == "" || n.FixedIn != "" {
+			continue
+		}
+		if _, err := strconv.ParseInt(n.ID, 10, 64); err == nil && !slices.Contains(out, n.ID) {
+			out = append(out, n.ID)
+		}
+	}
+	return out
+}
+
+// takeCalls notes when this loop's settle took each call among needs
+// (CallsAt), at now, keeping an earlier time.
+func (l *fixLoop) takeCalls(needs []string, now time.Time) {
+	for _, id := range callThreads(needs) {
+		if _, ok := l.CallsAt[id]; ok {
+			continue
+		}
+		if l.CallsAt == nil {
+			l.CallsAt = map[string]time.Time{}
+		}
+		l.CallsAt[id] = now
+	}
+}
+
+// recordCalls sets the calls loop l's held end asks you to decide (Calls):
+// its last cycle's and the ones it carries, each dated when a settle took
+// it (CallsAt), else when an earlier end asked it, else now.
+func (l *fixLoop) recordCalls(now time.Time) {
+	needs := slices.Clone(l.NeedsYou)
+	for _, c := range l.Carried {
+		needs = append(needs, c.NeedsYou...)
+	}
+	calls := map[string]time.Time{}
+	for _, id := range callThreads(needs) {
+		switch at, ok := l.CallsAt[id]; {
+		case ok:
+			calls[id] = at
+		case !l.Calls[id].IsZero():
+			calls[id] = l.Calls[id]
+		default:
+			calls[id] = now
+		}
+	}
+	l.Calls = calls
+	if len(calls) == 0 {
+		l.Calls = nil
+	}
 }
 
 // fixReReview is the forced re-review a loop asked of magnum for its
@@ -170,8 +295,21 @@ func (e *Engine) beginLoop(w registry.PRWork, by string) error {
 	if err := os.Remove(e.turnPath(w)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("the last loop's turn record cannot be retired (%w)", err)
 	}
-	prev, _, _ := e.readLoop(w)
-	l := fixLoop{Work: w.ID, StartedAt: e.now().UTC(), By: by, Runs: prev.Runs, ContextUnknown: prev.ContextUnknown}
+	prev, had, _ := e.readLoop(w)
+	now := e.now().UTC()
+	l := fixLoop{Work: w.ID, StartedAt: now, By: by, Runs: prev.Runs, ContextUnknown: prev.ContextUnknown, Optional: prev.Optional}
+	if a := prev.Attention; a != nil && a.Lifted.IsZero() { // the calls its held end asked stay asked
+		l.Calls = prev.Calls
+	}
+	if !had { // the PR's first loop since the handover: magnum's calls, as the import took them
+		if in, ok := e.importedCalls(w); ok {
+			l.Calls, l.Optional = in.Calls, in.Optional
+		}
+	}
+	l.Spans = append(slices.Clone(prev.Spans), loopSpan{From: now})
+	if n := len(l.Spans); n > fixLoopSpans {
+		l.Spans = l.Spans[n-fixLoopSpans:]
+	}
 	if err := e.writeLoop(w, l); err != nil {
 		return fmt.Errorf("the loop's record cannot be written (%w)", err)
 	}
@@ -205,8 +343,12 @@ func (e *Engine) endFixLoop(ctx context.Context, w registry.PRWork, end loopEndi
 	}
 	l := e.loopOf(w)
 	l.Ended = cmp.Or(end.cause, strings.TrimPrefix(end.kind, "fix."))
+	if n := len(l.Spans); n > 0 && l.Spans[n-1].To.IsZero() {
+		l.Spans[n-1].To = e.now().UTC()
+	}
 	if end.cause != "" {
 		l.Attention = &loopAttention{Why: end.msg, Cause: end.cause, At: e.now().UTC()}
+		l.recordCalls(e.now().UTC())
 	}
 	if err := e.writeLoop(w, l); err != nil {
 		e.log.Warn("fix lane: record a loop's end", "work", w.ID, "err", err)

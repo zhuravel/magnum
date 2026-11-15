@@ -18804,15 +18804,19 @@ type FixerStart struct {
 	Cycle    int
 	Input    agents.FixPromptInput
 	Record   func(ctx context.Context, run store.Run) error
+	External string
 }
     FixerStart is a fixer's turn as the fix lane starts it (StartFixer):
-    the PR's fix work (Work, its pr_work id, whose owner row the claim made)
-    and its PR (Key, owner/name#N), the checkout its pane works in and the
-    pane's env (the checkout's and the fixer's commands' MAGNUM_* variables),
-    the fixer role as the PR's watch's fix identity resolves it, the loop's
-    cycle (the run's round), what the fix prompt names besides the run (Input),
-    and Record, the lane's record of the run before its prompt goes out:
-    an error there abandons the run, with nothing sent.
+    the PR's fix work (Work, its pr_work id, whose owner row the claim made) and
+    its PR (Key, owner/name#N), the checkout its pane works in and the pane's
+    env (the checkout's and the fixer's commands' MAGNUM_* variables), the fixer
+    role as the PR's watch's fix identity resolves it, the loop's cycle (the
+    run's round), what the fix prompt names besides the run (Input), and Record,
+    the lane's record of the run before its prompt goes out: an error there
+    abandons the run, with nothing sent. External, when set, is the name of the
+    file of the other reviewers' items that Record wrote beside the run's report
+    (fixwork.ExternalFile), which the prompt names there (Input.ExternalFile):
+    the report's directory is the run's, made only once the turn starts.
 
 type FixerTurn struct {
 	Run, Report, Pane string
@@ -20104,6 +20108,15 @@ const (
     read ran it.
 
 const (
+	// ExternalBodyMax bounds a body in the external file, in characters,
+	// as the threads file bounds a reply (pipeline's replyExcerptMax).
+	ExternalBodyMax = 600
+	// MagnumMarker starts every hidden marker magnum writes on GitHub (a
+	// review's run marker, the status comment's, the fixer's; postreview's
+	// anyMarker).
+	MagnumMarker = "<!-- magnum:"
+)
+const (
 	OpenFixing   = "fixing"    // a fix loop runs, or the look starts one
 	OpenWaits    = "waits"     // something will move on its own: magnum's review, the settle, CI, the budget
 	OpenNeedsYou = "needs_you" // only the operator can move it
@@ -20255,6 +20268,13 @@ var (
 
 FUNCTIONS
 
+func AcceptedBy(decisions map[string]github.Review, by string, at time.Time, cs []github.ThreadComment) bool
+    AcceptedBy reports whether the decision of by (ReviewerDecisions) accepts
+    an item of theirs whose latest word came at at, with the thread comments
+    cs (none for a review body or comment): an approval submitted after it
+    that holds none of cs (an approval's own inline comments are new asks).
+    A change request after the approval takes it back.
+
 func AnswerOf(replies []agents.ThreadReply) string
     AnswerOf is the class a thread's answer carries (pipeline.ReplyFixed,
     ReplyNotABug, ReplyWontFix or ReplyOther; "" for none), from its replies
@@ -20331,6 +20351,12 @@ func CallKeys(calls []attention.FixCall) []string
     comment is (a reviewer's new reply does not make the call the fixer's),
     unless it holds your decision, which is the fixer's to build.
 
+func CallOpen(cs []github.ThreadComment, at time.Time, byAuthor, isOwn func(login, typ string) bool) bool
+    CallOpen reports whether the fixer's call made at at in a thread, cs its
+    comments oldest first, is still open: no fix-marked reply of the fixer's
+    (by the author, whom a gh fixer posts as, or by one of magnum's logins) came
+    after it.
+
 func CallRoots(keys []string) map[int64]bool
     CallRoots are the threads, by the id of each one's first comment, that the
     CallKeys among keys name; nil for none.
@@ -20368,6 +20394,19 @@ func DecideOpen(f Facts) (OpenVerdict, []Item, []Item)
     comment, and returns it with the work a loop would start on (only for the
     fixing verdict of rule 9, a start) and what needs the operator.
 
+func DecisionIn(cs []github.ThreadComment, at time.Time, byAuthor, isOwn func(login, typ string) bool, busy func(time.Time) bool) (bool, *github.ThreadComment)
+    DecisionIn reads a thread in which the fixer made a call at at, from cs,
+    the reviewers' comments of it oldest first (ExternalOf's): whether the call
+    is still open (CallOpen), and the author's decision there, nil for none:
+    while the call is open, the last word in the thread that the fixer cannot
+    have written, when it is the author's own (OwnWord: no magnum marker) and
+    came after the call. The fixer may have written a word of one of magnum's
+    logins that is not the author's, and, as busy says, one of the author's
+    made while a fix run of the PR was at work (a gh fixer posts as the author,
+    and a reply it posts without the fix marker cannot be told from theirs;
+    fixBusy): those are skipped, so a decision made before them stands, and none
+    of them is one.
+
 func DecisionOf(items []Item, root int64) bool
     DecisionOf reports whether items hold your decision in the thread whose
     first comment is root (Item.Decision).
@@ -20394,6 +20433,10 @@ func EscapeControls(s string) string
     hide a line, and a "Trojan Source" override could show a line in another
     order than git runs it. A byte that is no UTF-8 stays.
 
+func ExcerptOf(s string) (string, bool)
+    ExcerptOf is s trimmed and cut to ExternalBodyMax characters, and whether it
+    was cut.
+
 func FixCalls(st FixState, prURL, ref string) []attention.FixCall
     FixCalls are the calls of the findings the fixer of the loop st left to
     the author when it pushed (FixState.NeedsYou, kept while the loop waits
@@ -20417,6 +20460,10 @@ func FixNeedsAsked(msg string, entries []string) []string
     A message that only counts them keeps all of entries when it counts them
     all and none otherwise, since it cannot say which went; one that asks for no
     call keeps none. The factory screen draws what it keeps.
+
+func FixedInExternal(entry string, x ExternalItems) (int64, bool)
+    FixedInExternal is the thread of entry when it is a fix the fixer says it
+    did not answer ("fixed in <sha>.") in a thread x lists.
 
 func FixerReplied(threads []github.Thread, look func(root int64) bool, by func(github.ThreadComment) bool) map[int64]bool
     FixerReplied are the threads of threads, by their first comment's id,
@@ -20576,6 +20623,13 @@ func OptionalCallsWords(links []string) string
 func OptionalLinks(calls []OptionalCall) []string
     OptionalLinks are the calls' links.
 
+func OwnWord(body string) bool
+    OwnWord reports whether a review body or comment by the author is the
+    author's own word: no magnum marker in it (the fixer's replies, a status
+    comment or a review posted as the author's own login are magnum's). A magnum
+    comment (postreview.CommentMarker) is the fixer App's, never the author's
+    login, so it never is.
+
 func PushbacksOf(keys []string) map[string]time.Time
     PushbacksOf are the reviewers and times of the pushback keys among keys
     (pushbackKey), as Waited holds them; nil for none.
@@ -20597,6 +20651,9 @@ func QuietHoursHold(spec string, now time.Time, judgeAlone bool) bool
     a round nobody forced; judgeAlone: it is a re-review of the judge alone,
     which they let start (eligibility.QuietHoursHold).
 
+func RFC3339(t time.Time) string
+    RFC3339 is t in UTC ("" for the zero time).
+
 func ReadCIFailures(ctx context.Context, gh CIReadClient, owner, name string, pr store.PR, checks []CIFailedCheck,
 	now time.Time) (CIFailRead, CIFailures, error)
     ReadCIFailures reads why checks, the failed required checks of pr's head
@@ -20617,6 +20674,25 @@ func RefusedHeadBranch(repo store.Repo, pr store.PR, base string) string
     and base, the one the job merges), as `magnum push` refuses them
     (internal/cli/push.go). A PR from main into production is not the bot's to
     push to.
+
+func RemarkKey(r ExternalRemark) string
+    RemarkKey is the look's key of a remark of the file (fix_open_items.go):
+    its id, and the time of its last edit when it was edited, so an edit makes a
+    new key, as a new reply makes a thread's.
+
+func RemarkState(state string) bool
+    RemarkState reports whether a review in state asks something of the author:
+    one that comments or requests changes. A pending review is not posted,
+    a dismissed one was taken back, and an approval asks for nothing: the fix
+    skill gives it no verdict and no reply, so listed it was an item no loop
+    could answer (a loop on a clean review that pushed nothing, then a leftover
+    that needed the operator).
+
+func ReplyTarget(body string) string
+    ReplyTarget is the item a fixer's issue comment answers: the line under
+    its quote (skills/magnum-fix/SKILL.md, section 6), the first line that is
+    neither blank nor quoted ("> …"), trimmed; "" when there is none. A link to
+    another item in its quote or its reply is not its target.
 
 func ReviewDescribes(dir string) bool
     ReviewDescribes reports whether the review file in dir (the judge's
@@ -20643,6 +20719,14 @@ func ReviewWork(sum store.ReviewSummary, calls P3Calls, described bool) bool
     asked for may hand the fixer a call again), and autofix = "open" counts the
     review as an item (openItemsOf) by the same rule with the calls its read
     shows open, so the look never starts what prepareFix refuses.
+
+func ReviewerDecisions(reviews []github.Review) map[string]github.Review
+    ReviewerDecisions are each reviewer's decision on the PR, by account
+    (Account form, lower case), from reviews, every review GitHub listed (never
+    the latest-reviews list, where a later reply in a thread shows an approval
+    as a comment): their latest review that approves or requests changes.
+    A review that only comments, a dismissed one and a pending one leave it as
+    it was, as GitHub's review decision does.
 
 func RunEnd(conclusion string) string
     RunEnd is how a run of the CI workflow ended, by its conclusion, in the
@@ -20683,6 +20767,17 @@ func TransientRead(err error) bool
     TransientRead is transientRead, for the factory's settle, which confirms a
     push one read a tick rather than with ConfirmPush's waits.
 
+func TrustedReplier(association string) bool
+    TrustedReplier reports whether an authorAssociation is one whose reply in
+    magnum's threads starts a reply round: an owner, member or collaborator of
+    the repository.
+
+func UnreadCause(err error) string
+    UnreadCause is why the other reviewers' items could not be read,
+    in a few words for the loop's row and its end, never an error's text:
+    GitHub's rate limit, a time-out, an HTTP status, a GraphQL error type,
+    else "a failed read".
+
 func WaitClock(t, now time.Time) string
     WaitClock is t as a screen shows it relative to now: "14:09" today or
     within the next 24 hours (the cap's midnight is "00:00"), "Tue 14:09"
@@ -20703,6 +20798,10 @@ func WorkflowRead[T any](ctx context.Context, g IsolatedGit, dir string, commits
 
 func WriteCIFiles(dir string, b []byte, md string) error
     WriteCIFiles writes ci-failures.json (b) and ci-failures.md (md) into dir.
+
+func WriteExternalFile(path string, x ExternalItems) error
+    WriteExternalFile writes x to path as indented JSON, the directory made when
+    missing.
 
 func WriteHeldDiff(dir, path string, diff []byte) error
     WriteHeldDiff writes diff at path, in dir, made private when missing.
@@ -21053,6 +21152,199 @@ type Decision struct {
 }
     Decision is a decision of yours that the run's external file handed the
     fixer: its thread's first comment, path and line.
+
+type ExternalComment struct {
+	ID        int64  `json:"id"`
+	URL       string `json:"url,omitempty"`
+	Author    string `json:"author"`
+	Body      string `json:"body"`
+	Truncated bool   `json:"truncated,omitempty"`
+	CreatedAt string `json:"created_at,omitempty"`
+	Fix       bool   `json:"fix,omitempty"`
+	// Comment says it carries the comment marker (postreview.IsComment):
+	// a comment `magnum comment` posted for a chat session as the fixer's
+	// App, magnum's own word.
+	Comment bool `json:"comment,omitempty"`
+}
+    ExternalComment is one comment of an ExternalThread: its REST id and link,
+    its author (Account form, "ghost" for none), its body (an excerpt), when it
+    was made, and whether it carries the fixer's marker.
+
+type ExternalInput struct {
+	Threads          []github.Thread
+	Reviews          []github.Review
+	Comments         []github.PRComment
+	CommentsComplete bool
+	Author           string
+	Own              []string
+	// Markers are [pipeline] quiet_markers, and Resolvers the fixer's
+	// logins (Account form), whose resolution of another reviewer's thread
+	// does not close it: the look's part of the read (externalReadOf),
+	// which ExternalOf does not use.
+	Markers   []string
+	Resolvers []string
+	// AppFixer says the watch's fixer acts as a dedicated App, whose
+	// resolution GitHub names no one for (a review thread's resolvedBy is
+	// a User): a person's thread resolved by no one named is the fixer's.
+	AppFixer bool
+	// Calls are the threads, by their first comment's id, in which the
+	// fixer left the author a call that the loop's record still asks for,
+	// with when it made each (fixerCalls).
+	Calls map[int64]time.Time
+	// Busy says whether a fix run of the PR was at work at a time
+	// (fixBusy; nil: none ever was).
+	Busy func(time.Time) bool
+}
+    ExternalInput is what ExternalOf makes the file of: the PR's review
+    threads, its reviews and its conversation comments as GitHub listed them
+    (CommentsComplete false when the comments stop short of the oldest one that
+    matters, github.Client.IssueComments), the PR author and magnum's logins
+    (Account form; fixLogins).
+
+type ExternalItems struct {
+	Author       string           `json:"author"`
+	Fixer        string           `json:"fixer,omitempty"`
+	FixerLogins  []string         `json:"fixer_logins"`
+	Threads      []ExternalThread `json:"threads"`
+	Conversation []ExternalRemark `json:"conversation"`
+	// Decisions are magnum's own threads that hold the author's decision on
+	// a call the fixer left them there (fix_decide.go), as a thread of
+	// Threads holds one: Decision set, at DecisionURL.
+	Decisions []ExternalThread `json:"decisions,omitempty"`
+	// Called are magnum's own threads, by their first comment's id, in
+	// which the fixer's call is still open (not in the file), which `magnum
+	// fix --decide` answers.
+	Called map[int64]bool `json:"-"`
+}
+    ExternalItems is the file's content: the PR author (Account form),
+    the login the fixer posts as (Fixer: a fixer App's login, else the author),
+    and magnum's logins (FixerLogins, Account form, a fixer App's included),
+    the only ones whose comments answer an item (the skill's look right before a
+    reply checks them by name), the threads and the conversation.
+
+func ExternalOf(in ExternalInput) (ExternalItems, int)
+    ExternalOf makes the file's content from in, and counts the items it left
+    out because an outsider wrote them. Only a reviewer counts: a GitHub App,
+    or an owner, member or collaborator of the repository (TrustedReplier);
+    the author and magnum's logins always do. A thread is another reviewer's
+    when it is unresolved and a reviewer other than the author and magnum's
+    logins started it; its comments are the reviewers' among all GitHub listed
+    (its first and its newest: github.Thread.AllComments), and it is answered
+    when the latest of them is the author's, the fixer's included, or carries
+    the fixer's marker or the comment marker of a chat session's `magnum
+    comment` (postreview.IsOwnAnswer) and comes from one of magnum's logins
+    (the marker in anyone else's comment answers nothing), unless it holds the
+    author's decision (DecisionIn): their own word after the fixer's call there
+    (in.Calls) while that call is open, which no word the fixer may have written
+    since hides (in.Busy, under a gh fixer). One of magnum's own threads is no
+    item, but one holding such a call: it is called while the call is open,
+    and with the author's decision there it is one of the file's decisions
+    (Decisions), read the same way. A review body or conversation comment is
+    another reviewer's when a reviewer other than the author and magnum's logins
+    wrote it, it says something (the body of a review that comments or requests
+    changes: RemarkState) and it came after the author's last own word (OwnWord)
+    among the reviews and the comments, or, when the comments stop short of that
+    word (CommentsComplete false), after the oldest comment GitHub listed; it is
+    answered when a later comment of the author or of magnum's logins carrying
+    the fixer's marker, or of magnum's logins carrying the comment marker,
+    names it as its target (ReplyTarget). A magnum comment is never a remark
+    (magnum's logins write none) and never the author's word. A remark edited
+    in place counts from its last edit, for both (its text is new: an answer to
+    the old text answers nothing), and the file gives that time (edited_at).
+    The conversation is oldest first. Each thread and remark says, for the
+    look and not in the file, whether its reviewer (a thread's first comment's
+    author) approved the PR after its latest word (accepted, AcceptedBy).
+
+func ReadExternalFile(dir string) (ExternalItems, bool)
+    ReadExternalFile reads the external file in dir (ok false when there is
+    none, or it cannot be read).
+
+func (x ExternalItems) AllDecisions() []ExternalThread
+    AllDecisions are the threads of x that hold the author's decision on a call
+    the fixer left them: other reviewers' (Threads, Decision set), then magnum's
+    own (Decisions).
+
+func (x ExternalItems) HeldOpen(n NeedsYouEntry) bool
+    HeldOpen reports whether x, an external file, gave its fixer the item
+    of another reviewer that n names open: the thread of its comment id,
+    or the review body or comment of its id and kind, unanswered or holding the
+    author's decision, and not waiting for the author.
+
+func (x ExternalItems) Unanswered() (threads, conversation int)
+    Unanswered counts the items of x that nobody answered: threads and
+    conversation.
+
+func (x ExternalItems) Waiting(keys []string) ExternalItems
+    Waiting is x with its threads and conversation items whose key
+    (fix_open_items.go) is one of keys marked Waits (FixState.Waits), on copies
+    of its lists: the read a look hands a job is the look's too. A pushback
+    key among keys (pushbackKey) marks the change requests of its reviewer made
+    after its time, as the look's sort holds them for you (pushback): a later
+    cycle reads GitHub again, and one that came while the loop ran waits for
+    you too. A call's key among keys (fixwork.CallKeys: the fixer's call that
+    waits beside the loop, fix_beside.go) marks its thread by its first comment,
+    whatever its latest comment is, unless the thread holds your decision,
+    the fixer's to build.
+
+type ExternalRemark struct {
+	Kind      string `json:"kind"`
+	ID        int64  `json:"id"`
+	URL       string `json:"url"`
+	Author    string `json:"author"`
+	State     string `json:"state,omitempty"`
+	CreatedAt string `json:"created_at,omitempty"`
+	EditedAt  string `json:"edited_at,omitempty"`
+	Body      string `json:"body"`
+	Truncated bool   `json:"truncated,omitempty"`
+	Answered  bool   `json:"answered"`
+	Waits     bool   `json:"waits,omitempty"`
+	// Accepted (not in the file): its reviewer approved the PR after its
+	// last edit (AcceptedBy), which the look reads. Latest (not in the file
+	// either) is when it got its latest word: its last edit, else when it
+	// was made.
+	Accepted bool      `json:"-"`
+	Latest   time.Time `json:"-"`
+}
+    ExternalRemark is a review body (Kind "review", with its State) or a
+    conversation comment (Kind "comment") of another reviewer: its REST id,
+    link, author, time and body (an excerpt), whether the fixer answered it
+    already (a later comment of its links it), and whether it waits for the
+    author (Waits, as an ExternalThread's).
+
+func (r ExternalRemark) ChangesAt() time.Time
+    ChangesAt is, for a review body that requests changes, when it got its
+    latest word (openItem.ChangesAt, PushedBack); zero for any other remark,
+    and for one read back from a file.
+
+type ExternalThread struct {
+	CommentID   int64             `json:"comment_id"`
+	URL         string            `json:"url"`
+	Path        string            `json:"path"`
+	Line        int               `json:"line,omitempty"`
+	Outdated    bool              `json:"outdated"`
+	Answered    bool              `json:"answered"`
+	Decision    bool              `json:"decision,omitempty"`
+	DecisionURL string            `json:"decision_url,omitempty"`
+	Waits       bool              `json:"waits,omitempty"`
+	Comments    []ExternalComment `json:"comments"`
+	Omitted     int               `json:"omitted,omitempty"`
+	Called      bool              `json:"-"`
+	// Accepted (not in the file): its reviewer approved the PR after its
+	// latest word (AcceptedBy), which the look reads.
+	Accepted bool `json:"-"`
+}
+    ExternalThread is an unresolved review thread another reviewer started:
+    the REST id and link of its first comment (a reply goes to that id),
+    where it is (its line, else its original line), whether it is outdated and
+    answered, and its comments, oldest first: in a long thread the first and the
+    newest GitHub lists (github.Thread.AllComments), Omitted counting the ones
+    between them that the file leaves out. Decision says that the thread holds
+    the author's decision on a call the fixer left them there (fix_decide.go),
+    at DecisionURL (its last comment but for any the fixer may have written
+    since): not answered, the fixer builds it. Waits says that an earlier loop
+    was handed it and it waits for the author (FixState.Waits): the fixer leaves
+    it alone. Called (not in the file) says that the fixer's call there is still
+    open, which `magnum fix --decide` answers.
 
 type Facts struct {
 	Now        time.Time

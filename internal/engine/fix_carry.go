@@ -25,7 +25,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"time"
 
@@ -37,7 +36,7 @@ import (
 // carriedLeft is carried without what the cycle whose report is report,
 // and whose fixer left entries, asks again or was handed again (took), by
 // fixwork.CarriedLeft's rule: the cycle's external file beside report says
-// which items of other reviewers it gave its fixer open (heldOpen), and
+// which items of other reviewers it gave its fixer open (HeldOpen), and
 // the files beside each group's report whose thread an entry is in
 // (threadOwners). A group left with no entry goes.
 func carriedLeft(carried []FixCarry, report string, entries []string, took laterWork) []FixCarry {
@@ -46,29 +45,10 @@ func carriedLeft(carried []FixCarry, report string, entries []string, took later
 	}
 	var heldOpen func(needsYouEntry) bool
 	if x, handed := readExternalFile(filepath.Dir(report)); handed {
-		heldOpen = x.heldOpen
+		heldOpen = x.HeldOpen
 	}
 	return fixwork.CarriedLeft(carried, entries, took, heldOpen, func(report string) func(needsYouEntry) (bool, bool) {
 		return readThreadOwners(filepath.Dir(report)).Owner
-	})
-}
-
-// heldOpen reports whether x, an external file, gave its fixer the item of
-// another reviewer that n names open: the thread of its comment id, or the
-// review body or comment of its id and kind, unanswered or holding the
-// author's decision, and not waiting for the author.
-func (x externalItems) heldOpen(n needsYouEntry) bool {
-	id, err := strconv.ParseInt(n.ID, 10, 64)
-	if err != nil {
-		return false
-	}
-	if n.Place == remarkReview || n.Place == remarkComment {
-		return slices.ContainsFunc(x.Conversation, func(r externalRemark) bool {
-			return r.ID == id && r.Kind == n.Place && !r.Answered && !r.Waits
-		})
-	}
-	return slices.ContainsFunc(x.Threads, func(t externalThread) bool {
-		return t.CommentID == id && (!t.Answered || t.Decision) && !t.Waits
 	})
 }
 

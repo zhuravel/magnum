@@ -29,6 +29,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -94,7 +95,11 @@ func fixRowIn(ctx context.Context, st *store.Store, id int64) (store.PR, error) 
 // the fixer role as the PR's watch's fix identity resolves it, the loop's
 // cycle (the run's round), what the fix prompt names besides the run
 // (Input), and Record, the lane's record of the run before its prompt goes
-// out: an error there abandons the run, with nothing sent.
+// out: an error there abandons the run, with nothing sent. External, when
+// set, is the name of the file of the other reviewers' items that Record
+// wrote beside the run's report (fixwork.ExternalFile), which the prompt
+// names there (Input.ExternalFile): the report's directory is the run's,
+// made only once the turn starts.
 type FixerStart struct {
 	Work     int64
 	Key      string
@@ -104,6 +109,7 @@ type FixerStart struct {
 	Cycle    int
 	Input    agents.FixPromptInput
 	Record   func(ctx context.Context, run store.Run) error
+	External string
 }
 
 // FixerTurn is a fixer's turn StartFixer or PromptFixer started: its run,
@@ -230,7 +236,11 @@ func (r *Runtime) promptFixer(ctx context.Context, pr store.PR, f FixerStart) (F
 			return FixerTurn{}, fmt.Errorf("the fixer of %s: record its run: %w", f.Key, err)
 		}
 	}
-	text, err := r.mgr.FixPrompt(pr, agents.Role(f.Role.Name), run, f.Input)
+	in := f.Input
+	if f.External != "" && store.Deref(run.ReportPath) != "" {
+		in.ExternalFile = filepath.Join(filepath.Dir(store.Deref(run.ReportPath)), f.External)
+	}
+	text, err := r.mgr.FixPrompt(pr, agents.Role(f.Role.Name), run, in)
 	if err != nil {
 		r.endRun(ctx, run.ID, err.Error())
 		return FixerTurn{}, fmt.Errorf("the fixer of %s: %w", f.Key, err)

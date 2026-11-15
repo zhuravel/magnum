@@ -102,6 +102,12 @@ func (e *Engine) startFix(ctx context.Context, w registry.PRWork) bool {
 		e.fixNote(ctx, w, "kind paused", "the fix waits out its fixer's pause: "+p.Error())
 		return false
 	}
+	// The poll identity below the floor: the start, which reads the other
+	// reviewers' items as it, waits in line with no lease, as magnum holds
+	// a fix job (fix_threads.go).
+	if e.threadsWait(ctx, w, "its start") {
+		return false
+	}
 	now := e.now()
 	if err := e.reg.TakePRWorkLease(ctx, w.ID, e.fixHolder, now.Add(e.fixLeaseFor())); err != nil {
 		e.log.Warn("fix lane: take a queued fix's lease", "work", w.ID, "err", err)

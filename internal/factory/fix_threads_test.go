@@ -217,13 +217,13 @@ func TestTheFactorysThreadReadsGoAsThePollIdentity(t *testing.T) {
 			r.cfg.GitHub.BudgetFloor = 500
 			r.threads.set(7, magnumsThread(2101, "app/models/offer.rb", 42, t0.Add(-time.Hour), true))
 			w, _ := r.unpushedTurn("2101 P1 app/models/offer.rb:42: not fixed. Which of the two owners wins?")
-			views := r.gh.views
+			views, started := r.gh.views, len(r.threads.readsOf()) // the start's read of the other reviewers' items
 			if tc.low != nil {
 				tc.low(r)
 				r.fixTick()
 				r.clock.Add(time.Minute)
 				r.fixTick()
-				if reads := r.threads.readsOf(); len(reads) != 0 {
+				if reads := r.threads.readsOf()[started:]; len(reads) != 0 {
 					t.Fatalf("reads %+v below the floor, want none", reads)
 				}
 				if evs := r.eventsWith("fix.waits", "its settle waits to read the PR's threads on GitHub: github budget: talkable-app at 312 points"); len(evs) != 1 {
@@ -235,7 +235,7 @@ func TestTheFactorysThreadReadsGoAsThePollIdentity(t *testing.T) {
 				r.clock.Add(20 * time.Minute) // the reset passed
 			}
 			r.fixTick()
-			reads := r.threads.readsOf()
+			reads := r.threads.readsOf()[started:]
 			if len(reads) != 1 || reads[0] != (threadRead{identity: "talkable-app", what: "threads", bounded: true}) {
 				t.Fatalf("reads %+v, want one of the threads as the poll identity, under a deadline", reads)
 			}
@@ -265,11 +265,12 @@ func TestTheFactorysThreadReadsGoAsThePollIdentity(t *testing.T) {
 func TestASlowThreadReadDoesNotHoldTheTick(t *testing.T) {
 	r := newSettleRig(t)
 	r.e.fixReadBound = 50 * time.Millisecond
+	r.threads.set(7, magnumsThread(2101, "app/models/offer.rb", 42, t0.Add(-time.Hour), true))
+	w, run := r.unpushedTurn("2101 P1 app/models/offer.rb:42: not fixed. Which of the two owners wins?")
+	started := len(r.threads.readsOf())
 	r.threads.mu.Lock()
 	r.threads.block = true
 	r.threads.mu.Unlock()
-	r.threads.set(7, magnumsThread(2101, "app/models/offer.rb", 42, t0.Add(-time.Hour), true))
-	w, run := r.unpushedTurn("2101 P1 app/models/offer.rb:42: not fixed. Which of the two owners wins?")
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -280,7 +281,7 @@ func TestASlowThreadReadDoesNotHoldTheTick(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the tick waited for a read GitHub did not answer")
 	}
-	if reads := r.threads.readsOf(); len(reads) != 1 || !reads[0].bounded {
+	if reads := r.threads.readsOf()[started:]; len(reads) != 1 || !reads[0].bounded {
 		t.Fatalf("reads %+v, want one under a deadline", reads)
 	}
 	if evs := r.events(0, "fix.calls_settled"); len(evs) != 0 {
@@ -392,8 +393,14 @@ func TestTheLoopsEndReadsMagnumsThreadsOnGitHub(t *testing.T) {
 	if evs := r.eventsWith("fix.done", "clean after 1 fix cycle"); len(evs) != 1 {
 		t.Fatalf("fix.done %+v", r.events(0, "fix.done"))
 	}
-	if reads := r.threads.readsOf(); len(reads) != 2 || reads[1].identity != "talkable-app" {
-		t.Fatalf("reads %+v, want the settle's and the loop end's, as the poll identity", reads)
+	var threads []threadRead
+	for _, rd := range r.threads.readsOf() {
+		if rd.what == "threads" {
+			threads = append(threads, rd)
+		}
+	}
+	if len(threads) != 3 || threads[2].identity != "talkable-app" { // the start's, the settle's and the loop end's
+		t.Fatalf("reads of the threads %+v, want the start's, the settle's and the loop end's, as the poll identity", threads)
 	}
 
 	t.Run("every call settled at the settle", func(t *testing.T) {

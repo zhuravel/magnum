@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -131,6 +132,7 @@ func TestAFixersTurnRunsInItsOwnWorkspaceAsItsFixIdentity(t *testing.T) {
 		Input: agents.FixPromptInput{HeadRef: "fix-totals", PushCommand: "magnum push --checkout " + g.copy, FixerLogin: "fixer-app[bot]",
 			ReviewURL: "https://github.com/example/shop/pull/41#pullrequestreview-9", ReviewFile: "/reviews/review.json", ReviewerLogin: "talkable[bot]",
 			OwnPR: true},
+		External: "external-threads.json",
 		Record: func(_ context.Context, run store.Run) error {
 			if len(g.h.promptTexts()) != 0 {
 				t.Error("the prompt went out before the lane recorded the run")
@@ -185,6 +187,11 @@ func TestAFixersTurnRunsInItsOwnWorkspaceAsItsFixIdentity(t *testing.T) {
 	if len(prompts) != 1 || !strings.Contains(prompts[0], "magnum push --checkout "+g.copy) || !strings.Contains(prompts[0], "fixer-app[bot]") ||
 		!strings.Contains(prompts[0], turn.Report) {
 		t.Fatalf("the fixer's prompt %q, want its push line, its login and its report", prompts)
+	}
+	// T4a.3a: the external file the lane wrote beside the run's report is the
+	// one the prompt names (FixerStart.External).
+	if external := filepath.Join(filepath.Dir(turn.Report), "external-threads.json"); !strings.Contains(prompts[0], external) {
+		t.Fatalf("the fixer's prompt %q, want it to name %s", prompts, external)
 	}
 
 	g.fixRow(8, "example/shop", 42, head)

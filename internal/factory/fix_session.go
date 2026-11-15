@@ -298,10 +298,13 @@ func (e *Engine) startTurn(ctx context.Context, w registry.PRWork) {
 	}
 	turn := fixerTurn{Work: w.ID, Cycle: w.Cycle, Checkout: fc.Name, CheckoutPath: fc.Path, HeadBefore: fc.Head, Identity: run.role.Identity,
 		Timeout: run.role.Timeout.Duration, State: turnRunning}
+	l := e.loopOf(w)
+	others := e.readExternal(ctx, w, run.pr, l) // fix_external.go: the other reviewers' items, before the turn
 	started, err := e.d.Runtime.StartFixer(ctx, runtime.FixerStart{Work: w.ID, Key: workKey(w), Checkout: fc.Path, Env: e.fixerEnv(run, fc),
-		Role: run.role, Cycle: w.Cycle, Input: e.fixerInput(w, run, fc), Record: func(_ context.Context, r store.Run) error {
+		Role: run.role, Cycle: w.Cycle, Input: e.fixerInput(w, run, fc), External: fixwork.ExternalFile, Record: func(ctx context.Context, r store.Run) error {
 			turn.Run, turn.Report, turn.Started = r.ID, store.Deref(r.ReportPath), e.now()
 			e.placeReview(w, run, turn.Report)
+			e.handOthers(ctx, w, run, l, others, turn.Report)
 			return e.writeTurn(w, turn)
 		}})
 	var wait *runtime.WaitError
@@ -528,6 +531,7 @@ func (e *Engine) pausedTurn(ctx context.Context, w registry.PRWork, t fixerTurn)
 		Record: func(_ context.Context, r store.Run) error {
 			next.Run, next.Report = r.ID, store.Deref(r.ReportPath)
 			e.placeReview(w, run, next.Report)
+			e.carryExternal(w, t.Report, next.Report) // its first prompt named the file: the settle reads it beside the new report
 			return e.writeTurn(w, next)
 		}})
 	var wait *runtime.WaitError

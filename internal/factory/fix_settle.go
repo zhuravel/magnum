@@ -270,7 +270,11 @@ func (e *Engine) decideTurn(ctx context.Context, w registry.PRWork, t fixerTurn,
 	if len(needs) > 0 {
 		needs, answered = e.freshLook(ctx, w, needs, nil, t.Report, "", read)
 	}
-	carried := fixwork.CarriedLeft(l.Carried, needs, fixwork.LaterWork{}, nil, func(report string) func(fixwork.NeedsYouEntry) (bool, bool) {
+	var heldOpen func(fixwork.NeedsYouEntry) bool // the items of other reviewers this cycle's fixer was given open
+	if x, handed := fixwork.ReadExternalFile(filepath.Dir(t.Report)); handed {
+		heldOpen = x.HeldOpen
+	}
+	carried := fixwork.CarriedLeft(l.Carried, needs, fixwork.LaterWork{}, heldOpen, func(report string) func(fixwork.NeedsYouEntry) (bool, bool) {
 		return fixwork.ReadThreadOwners(filepath.Dir(report)).Owner
 	})
 	if len(carried) > 0 && !pushed { // the loop ends here: as magnum's threads show them now
@@ -279,6 +283,7 @@ func (e *Engine) decideTurn(ctx context.Context, w registry.PRWork, t fixerTurn,
 	now := e.now().UTC()
 	l.Ended, l.Report, l.NeedsYou, l.Answered, l.Carried = "", t.Report, needs, fixwork.AnsweredOf(needs, answered), carried
 	l.Optional = mergeOptional(l.Optional, optional)
+	l.takeCalls(needs, now)
 	t.State, t.Settled = turnSettled, now
 	switch {
 	case pushed:
@@ -369,6 +374,9 @@ func (e *Engine) settleEvents(ctx context.Context, w registry.PRWork, t fixerTur
 	replied := "the fixer replied"
 	if n, ok := fixThreads(rep.Replied); ok {
 		replied = "the fixer replied in " + textx.Count(n, "thread", "threads")
+	}
+	if unread := e.loopOf(w).OthersUnread; unread != "" { // fix_external.go: what the fixer did not get of the other reviewers
+		replied += "; the other reviewers' threads and comments were " + unread + ": `magnum fix " + key + "` reads them again"
 	}
 	e.event(ctx, w.TaskID, "fix.replied", registry.PhaseInfo, key+": "+replied)
 	if len(optional) > 0 {

@@ -310,6 +310,35 @@ var (
 	loopNeedsText    = fixwork.LoopNeedsText
 )
 
+// The other reviewers' open items, the external file (fixwork's
+// external.go, moved with the factory's fix start, its first reader there),
+// under the engine's names.
+type (
+	externalItems   = fixwork.ExternalItems
+	externalThread  = fixwork.ExternalThread
+	externalComment = fixwork.ExternalComment
+	externalRemark  = fixwork.ExternalRemark
+	externalInput   = fixwork.ExternalInput
+)
+
+var (
+	excerptOf         = fixwork.ExcerptOf
+	rfc3339           = fixwork.RFC3339
+	replyTarget       = fixwork.ReplyTarget
+	ownWord           = fixwork.OwnWord
+	externalOf        = fixwork.ExternalOf
+	reviewerDecisions = fixwork.ReviewerDecisions
+	acceptedBy        = fixwork.AcceptedBy
+	remarkKey         = fixwork.RemarkKey
+	unreadCause       = fixwork.UnreadCause
+	writeExternalFile = fixwork.WriteExternalFile
+	readExternalFile  = fixwork.ReadExternalFile
+	fixedInExternal   = fixwork.FixedInExternal
+	decisionIn        = fixwork.DecisionIn
+	callOpen          = fixwork.CallOpen
+	trustedReplier    = fixwork.TrustedReplier
+)
+
 // FixCalls are the calls of the findings the fixer of the loop st left to
 // the author, with those its earlier cycles carry, as the loop's end names
 // them (fixwork.FixCalls).

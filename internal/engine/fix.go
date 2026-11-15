@@ -275,7 +275,7 @@ func (j *fixJob) work() string {
 		return fmt.Sprintf("answers what the other reviewers left unanswered, read once the GitHub budget recovers, in %s (magnum's review of %s found nothing)",
 			where, textx.ShortSHA(j.review.SHA))
 	case j.alone && j.others != nil:
-		threads, conversation := j.others.items.unanswered()
+		threads, conversation := j.others.items.Unanswered()
 		return fmt.Sprintf("answers the other reviewers' %s in %s (%s)",
 			textx.Count(threads+conversation, "unanswered thread or comment", "unanswered threads and comments"), where, note)
 	case n == 0 && optional > 0:

@@ -508,7 +508,7 @@ func TestAPushbackKeyMarksTheReviewersLaterChangeRequestsWaiting(t *testing.T) {
 	comment.State, alices.AuthorLogin = "COMMENTED", "alice"
 	x, _ := externalOf(externalInput{Reviews: []github.Review{before, after, comment, alices}, CommentsComplete: true, Author: "zhuravel"})
 	waits := map[int64]bool{}
-	for _, r := range x.waiting(keys).Conversation {
+	for _, r := range x.Waiting(keys).Conversation {
 		waits[r.ID] = r.Waits
 	}
 	if want := map[int64]bool{1: false, 2: true, 3: false, 4: false}; !maps.Equal(waits, want) {

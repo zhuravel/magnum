@@ -28924,6 +28924,47 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `TestAnAnsweredOpenThreadOfMagnumsReviewAsksOnlyToResolveIt`, `TestAThreadTheOperatorResolvedByHandDropsItsCall`
     (with its row "every call settled", in `TestTheLoopsEndReadsMagnumsThreadsOnGitHub`) and
     `TestAFailedThreadsReadKeepsTheCalls`. `TestTheFactoryDaemonWiresTheFixLane` checks the wiring.
+  - The other reviewers' items (item 3, `fix_external.go`). The external file and its writer move into fixwork
+    (`external.go`) in this commit, with their first factory reader, as the plan's rule asks: the file's types
+    (`ExternalItems`, `ExternalThread`, `ExternalComment`, `ExternalRemark`, `ExternalInput`, the fields the file
+    does not hold now exported with `json:"-"`: `Called`, `Accepted`, `Latest`, so the file's JSON is the same),
+    `ExternalOf` with the reviewers' decisions and approvals (`ReviewerDecisions`, `AcceptedBy`), the waiting
+    mark (`ExternalItems.Waiting`: a key of the loop's Waits, a pushback key, and a call key's thread by its first
+    comment unless it holds your decision), `AllDecisions` (the engine's `decisions`, renamed, since the type has a
+    field of that name), `HeldOpen` (the carry's), `DecisionIn` and `CallOpen` (from fix_decide.go),
+    `TrustedReplier` (from replies.go), `ReplyTarget`, `OwnWord`, `RemarkKey`, `RemarkState`, `ExcerptOf`,
+    `RFC3339`, `UnreadCause`, `FixedInExternal`, `WriteExternalFile`, `ReadExternalFile`, `ExternalBodyMax` and
+    `MagnumMarker`. The engine calls them under its names (engine/fixwork.go), its call sites of the methods
+    renamed, with no change of behavior; the engine's tests of them run on the moved code. The look's part of the
+    read (`externalReadOf`: magnum's own threads, the quiet markers, the threads a fixer resolved) and
+    `othersWaiting` stay in the engine for T4d, with the look. The factory's writer: before each cycle's prompt
+    (a loop's first cycle's `StartFixer`, a next one's `PromptFixer`) the lane reads the PR's threads, reviews and
+    conversation back to your last own word, as the poll identity under one bound (`readExternal`), and writes
+    the file beside the turn's report from the run's record, before the prompt goes out (`handOthers`); the
+    prompt names it there (`runtime.FixerStart.External`: the report's directory is the run's, made only when
+    the turn starts), and the continue after a pause copies it beside the new run's report (`carryExternal`),
+    where the settle reads it. The file marks the loop's Waits (rule 9's items included), the login the fixer
+    posts as (`fixer`: a fixer App's, else yours) and your decisions on the fixer's calls (`decision`, with your
+    reply's link): the calls are the ones a loop's held end asked you to decide (`loop.json` `calls`, set at the
+    end from its calls and the ones it carries, each dated when a settle took it, `calls_at`), which the next loop
+    keeps while that attention is not lifted, the calls magnum's import took (imported.json, for the PR's first
+    loop), and the optional calls, which `beginLoop` now keeps across loops as magnum's record of them is kept. A
+    word of yours made while one of the PR's loops was at work is no decision under a gh fixer, which posts as
+    you (`fixLoop.busy` over the loops' spans, `spans`: the engine's `fixBusy` over loops, not runs, so it holds
+    more words no decision, never fewer); a fixer App never posts as you. A read that fails, or a file that cannot
+    be written, writes none (an earlier one removed), with `fix.external`'s warning, and the cycle's `fix.replied`
+    names what the fixer did not get (`others_unread`). The carry now gets the external file's `HeldOpen`, as the
+    engine's does. The start waits in line, with no lease, while the poll identity is below the floor. Tests,
+    each needing the new API to compile, so proved with the base's behavior switched back in (the write dropped,
+    the Waits not marked, the calls not kept or not recorded: each fails):
+    `TestTheFactorysFixerLeavesAWaitingThreadAlone` (moved here by T4a.2's brief check: the handed thread, a call's
+    thread and a pushed-back reviewer's change request waiting, a thread never handed the fixer's),
+    `TestTheFixJobListsTheOtherReviewersOpenThreadsAndComments` and
+    `TestAFixJobThatCannotListTheOtherReviewersGoesOnWithoutThem` (ports by name),
+    `TestAReplyOfYoursAfterTheFixersCallIsMarkedYourDecision` (the factory's side of the engine's
+    `TestTheAuthorsReplyAfterTheFixersCallIsADecision`, whose rules are `DecisionIn`'s, now fixwork's, and keep their
+    engine test), and the runtime's `TestAFixersTurnRunsInItsOwnWorkspaceAsItsFixIdentity` (the prompt names the
+    file beside the report).
 
 ## Learned rules
 
