@@ -29507,6 +29507,17 @@ skill versions); people add theirs to the sections before it, at the end of the 
     before it and the factory's of a PR magnum fixes not), failing first on the base (no split: magnum's run after
     the flip counted, the factory's none), and killed by the mutants that drop the factory's runs or take them
     whatever the owner row says.
+  - evidence.sh's "Fixer trial" (the improvement loop's) counted magnum's fix runs alone. It now splits them at the
+    owner rows of magnum's registry (its kv table, a returning row at the flip it returns from): a PR the factory fixes
+    counts magnum's runs before its flip and the factory's from it, read read-only from the factory's agents store
+    (`MAGNUM_FACTORY_AGENTS_DB`, by default agents.db beside the factory registry evidence.sh reads, so a run whose
+    `MAGNUM_FACTORY_DB` is a fixture reads no real store), each mapped to magnum's PR by its page; a PR with no owner
+    row counts magnum's whole. The factory's runs go through the same report and next-round reads. The selftest runs
+    evidence.sh's first registry with a fixture factory registry path and its own agents store (it read the real
+    factory registry before, when one was there): its rows "split at the flip" (magnum's run before PR 4's flip and the
+    factory's after it counted, the factory's push a row with no posted round after it; magnum's after the flip, the
+    factory's before it and the factory's of PR 5, which magnum fixes, no row), failing first on the old evidence.sh,
+    which listed magnum's push after the flip and none of the factory's.
 
 ## Learned rules
 

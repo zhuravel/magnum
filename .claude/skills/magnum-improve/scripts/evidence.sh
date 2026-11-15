@@ -40,6 +40,7 @@ dir=${args[1]}
 db=${MAGNUM_DB:-$HOME/.local/share/magnum/magnum.db}
 reviews=${MAGNUM_REVIEWS:-$HOME/.local/share/magnum/reviews}
 fdb=${MAGNUM_FACTORY_DB:-$HOME/.local/share/magnum/factory/factory.db}
+adb=${MAGNUM_FACTORY_AGENTS_DB:-$(dirname "$fdb")/agents.db}
 ftasks=${MAGNUM_FACTORY_TASKS:-$HOME/.local/share/magnum/factory/tasks}
 repo=$(cd "$(dirname "$0")/../../../.." && pwd)
 
@@ -365,16 +366,42 @@ test_gap_posted="test_gap_words(w) as (values ('*regression*'), ('*coverage*'), 
 	echo "which may hide its \"also at\"), and that round's findings tagged \"(missed earlier)\" or \"(in the fix for\", with"
 	echo "those on a path a posted finding of the round the fix answered named: a repeat where the fix worked. The table"
 	echo "lists the runs with an \"also at\" reply or a tagged finding after them, and those with no posted round after them."
+	echo "The fix runs split at a PR's handover to the factory (DECISIONS \"The fix data's readers split at the flip\"): a PR"
+	echo "whose owner row names the factory counts magnum's runs before its flip and the factory's from it, from the"
+	echo "factory's agents store; a PR with none, magnum's whole."
 	echo
-	python3 - "$db" "$since" <<'PY' || echo "(the fixer trial could not be read: see the error evidence.sh printed)"
+	python3 - "$db" "$since" "$adb" <<'PY' || echo "(the fixer trial could not be read: see the error evidence.sh printed)"
 import json, os, re, subprocess, sys
+from datetime import datetime
 
-db, since = sys.argv[1:3]
+db, since, adb = sys.argv[1:4]
 
 
-def sql(q):
-    res = subprocess.run(["sqlite3", "-readonly", "-json", db, q], capture_output=True, text=True, check=True)
+def sql(q, path=None):
+    res = subprocess.run(["sqlite3", "-readonly", "-json", path or db, q], capture_output=True, text=True, check=True)
     return json.loads(res.stdout or "[]")
+
+
+def ts(s):
+    """An RFC 3339 time as the registries write it (a Z or an offset, up to nanoseconds), as a datetime."""
+    s = re.sub(r"(\.\d{6})\d+", r"\1", (s or "").replace("Z", "+00:00"))
+    return datetime.fromisoformat(s)
+
+
+def flips():
+    """When the factory's records of each PR it fixes begin, by magnum's PR id: its owner row's flip (a returning
+    row's flip it returns from)."""
+    out = {}
+    for row in sql("select key, value from kv where key like 'pr.%.fix_owner'"):
+        m = re.fullmatch(r"pr\.(\d+)\.fix_owner", row["key"])
+        o = json.loads(row["value"])
+        at = o.get("flipped") if o.get("owner") == "returning" and o.get("flipped") else o.get("at")
+        if m and at:
+            out[int(m.group(1))] = ts(at)
+    return out
+
+
+PAGE = re.compile(r"https://github\.com/([^/]+)/([^/]+)/pull/(\d+)$")
 
 
 def read(path):
@@ -418,9 +445,27 @@ def replies(path, shas):
     return n, also
 
 
-fixes = sql(f"""select r.id, r.pr_id, r.created_at, r.report_path, rp.owner || '/' || rp.name || '#' || p.number as pr
+quoted = since.replace("'", "''")
+flip = flips()
+fixes = [f for f in sql(f"""select r.id, r.pr_id, r.created_at, r.report_path, rp.owner || '/' || rp.name || '#' || p.number as pr
                 from runs r join prs p on p.id = r.pr_id join repos rp on rp.id = p.repo_id
-                where r.kind = 'fix' and r.created_at >= '{since.replace("'", "''")}' order by r.created_at""")
+                where r.kind = 'fix' and r.created_at >= '{quoted}' order by r.created_at""")
+         if f["pr_id"] not in flip or ts(f["created_at"]) < flip[f["pr_id"]]]
+if flip and os.path.isfile(adb):
+    for f in sql(f"""select r.id, r.created_at, r.report_path, p.url from runs r join prs p on p.id = r.pr_id
+                     join repos rp on rp.id = p.repo_id
+                     where r.kind = 'fix' and rp.owner = 'factory-fix' and rp.name = 'fix' and r.created_at >= '{quoted}'""", adb):
+        m = PAGE.match(f["url"] or "")
+        if not m:
+            continue
+        owner, name, number = m.group(1), m.group(2), int(m.group(3))
+        mine = sql(f"""select p.id from prs p join repos rp on rp.id = p.repo_id
+                       where rp.owner = '{owner.replace("'", "''")}' and rp.name = '{name.replace("'", "''")}' and p.number = {number}""")
+        if not mine or mine[0]["id"] not in flip or ts(f["created_at"]) < flip[mine[0]["id"]]:
+            continue
+        fixes.append({"id": f["id"], "pr_id": mine[0]["id"], "created_at": f["created_at"], "report_path": f["report_path"],
+                      "pr": f"{owner}/{name}#{number}"})
+    fixes.sort(key=lambda f: ts(f["created_at"]))
 prs = ",".join(sorted({str(int(f["pr_id"])) for f in fixes})) or "0"
 found = {}
 for f in sql(f"select run_id, title, path from findings where verdict = 'posted' and pr_id in ({prs})"):
