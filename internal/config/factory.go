@@ -654,19 +654,20 @@ func (f Factory) Fixes() bool { return f.Fix == FactoryFixOn }
 // loop's cycles, and the App fixer's pane", "The factory's fix loop reads
 // the PR's threads"), and posts your decisions on them as you (`magnum fix
 // --decide`'s request; "The factory's fix loop writes to the PR's
-// threads"); but the start of held fixes, the readers of the factory's fix
-// records and the CLI's fix commands for a PR the factory fixes (the
-// decide's among them) land with the next builds of the fix lane, and T7's
-// last commit drops this: `magnum config` fails on it, so no daemon is
-// installed or restarted on it, and a daemon that starts on it anyway
-// treats the key as off and says so.
+// threads"), and starts the fixes held in line ("The factory's held fixes
+// start, and the fix data's readers split at the flip"); but the readers of
+// the factory's fix records and the CLI's fix commands for a PR the factory
+// fixes (the decide's among them) land with the next builds of the fix
+// lane, and T7's last commit drops this: `magnum config` fails on it, so no
+// daemon is installed or restarted on it, and a daemon that starts on it
+// anyway treats the key as off and says so.
 func (f Factory) FixOnRefused() string {
 	if f.Fix != FactoryFixOn {
 		return ""
 	}
 	return `[factory] fix = "on" is refused by this build: it settles the fixer's turn, cycles its loop on one fixer, reads the PR's ` +
-		`threads and posts your decisions, but the start of held fixes, the readers of its fix records and the CLI's fix commands for ` +
-		`a PR the factory fixes land with the next builds of the fix lane; set it to "off" until then (the daemons treat it as off)`
+		`threads, posts your decisions and starts the fixes held in line, but the readers of its fix records and the CLI's fix commands ` +
+		`for a PR the factory fixes land with the next builds of the fix lane; set it to "off" until then (the daemons treat it as off)`
 }
 
 // FactoryFixerFor is the factory's fixer (FactoryFixerRole) for the PRs of

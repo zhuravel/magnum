@@ -4571,7 +4571,7 @@ stages = [
   done and decide, a CI fix, a merge of the parent, a stop of a fix loop, a hand-off) is answered that the factory
   does not fix PRs yet, naming `[factory] fix`, and nothing starts. This build still refuses `"on"`: it settles the
   fixer's turn, cycles the loop on one fixer, reads the PR's threads and posts your decisions on the fixer's calls as
-  you (the request `magnum fix --decide` will send), but the start of held fixes, the readers of the factory's fix
+  you (the request `magnum fix --decide` will send), and starts the fixes held in line, but the readers of the factory's fix
   records and the CLI's fix commands for a PR the factory fixes come with the next builds of the fix lane, so `magnum
   config` (which `magnum install`, `daemon-restart` and `factory install` run with the build that will run) fails on
   it, and a daemon that starts on it anyway takes it as `"off"` and says so in its log. What the lane does once the key is on: it imports, once per handover, the records
@@ -4581,7 +4581,14 @@ stages = [
   the factory, as the watch's fix identity (a poll identity that is a review App is refused). At its start, under
   that lease, it reads Magnum's review again: a PR closed, no review of Magnum's, or a last review that found
   nothing to fix drops the fix, saying why (`fix.refused`), and a held fix Magnum left is dropped too once the PR
-  moved off the head it was held at, as Magnum drops one. The fixer `fx-fixer`
+  moved off the head it was held at, as Magnum drops one. A queued fix is the factory's held fix: one asked during
+  the factory's drain (`magnum factory install --drain`), its fixer's pause or a GitHub budget below the floor
+  waits in line, with no lease, and starts once nothing holds it, the answer saying what it waits for ("queued a
+  fix of … at a1b2c3d: it starts after the drain (…), if the PR is still at a1b2c3d"); a loop's first cycle starts
+  only at the head it was asked at (a new ask or a decide moves it to the newest), so one whose PR moved on while
+  it waited, for anything or behind `fix_max_active`, is dropped (`fix.dropped`, naming both heads, with an
+  alert). A stop of a queued fix (`fix_stop`, Magnum's abort of its held fix) says what it waited for ("the fix
+  queued during a drain is dropped"). The fixer `fx-fixer`
   runs in the factory's herdr session in a workspace named `factory fix <owner>/<name>#<N>`, in the PR's fix
   checkout, with that identity's token alone, kept fresh while its turn runs; its turn is bounded by its timeout,
   which does not run while its agent kind is paused (a usage limit, a logout): a fix asked then waits in line, and a

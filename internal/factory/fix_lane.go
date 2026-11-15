@@ -308,7 +308,10 @@ func (e *Engine) settleDue(w registry.PRWork) bool {
 }
 
 // fixQueue queues a fix of pr: idle work moves to queued at the PR's head,
-// cycle 1 of its cap; a fix already queued moves to the newest head.
+// cycle 1 of its cap; a fix already queued moves to the newest head. The
+// answer says what the fix waits for (queuedWaitOf: a drain, its fixer's
+// pause, the GitHub budget, a free loop) and that it starts only while the
+// PR is still at that head (fixStartable).
 func (e *Engine) fixQueue(ctx context.Context, pr PRRef) (string, error) {
 	fp, w, err := e.fixAskable(ctx, pr)
 	if err != nil {
@@ -334,8 +337,12 @@ func (e *Engine) fixQueue(ctx context.Context, pr PRRef) (string, error) {
 	e.event(ctx, w.TaskID, "fix.queued", registry.PhaseInfo, fmt.Sprintf("%s: a fix of magnum's review at %s is queued (cycle 1 of %d)",
 		workKey(w), textx.ShortSHA(fp.Head), cycles))
 	e.Kick()
-	return fmt.Sprintf("queued a fix of %s at %s: it starts when one of %d fix loops is free", prLabel(pr), textx.ShortSHA(fp.Head),
-		max(e.cfg.Factory.FixMaxActive, 1)), nil
+	starts := fmt.Sprintf("it starts when one of %d fix loops is free", max(e.cfg.Factory.FixMaxActive, 1))
+	if wt := e.queuedWaitOf(ctx, w); wt.after != "" {
+		starts = "it starts " + wt.after + " (" + wt.why + ")"
+	}
+	return fmt.Sprintf("queued a fix of %s at %s: %s, if the PR is still at %s", prLabel(pr), textx.ShortSHA(fp.Head), starts,
+		textx.ShortSHA(fp.Head)), nil
 }
 
 // switchFix sets your opt-out of the factory's fixes on pr (off), or clears
@@ -384,7 +391,9 @@ func (e *Engine) switchFix(ctx context.Context, p FixSwitchPayload, off bool) (s
 }
 
 // stopFix stops the fix loop on pr: its fixer parked, its checkout let go,
-// its lease released and its work back to idle, with fix.stopped. A loop
+// its lease released and its work back to idle, with fix.stopped. A queued
+// fix is dropped as the engine's `magnum abort` drops its held fix: the
+// answer and fix.stopped say what it waited for (queuedWaitOf). A loop
 // whose forced re-review may be in magnum's requests table (reReviewAsked:
 // in reviewing, or in fixing from its settle's decision on, the wait for
 // magnum's answer included) asks magnum to take it back. A held fixer's
@@ -401,6 +410,10 @@ func (e *Engine) stopFix(ctx context.Context, pr PRRef) (string, error) {
 	}
 	if w.Phase == registry.PRWorkIdle {
 		return fmt.Sprintf("no fix loop runs on %s", prLabel(pr)), nil
+	}
+	var waited queuedWait // read before the stop: what the queued fix waits for
+	if w.Phase == registry.PRWorkQueued {
+		waited = e.queuedWaitOf(ctx, w)
 	}
 	if err := e.d.Runtime.ParkFixer(ctx, w.ID); err != nil {
 		return "", fmt.Errorf("the fixer of %s could not be parked (%w): its loop runs on", prLabel(pr), err)
@@ -437,6 +450,14 @@ func (e *Engine) stopFix(ctx context.Context, pr PRRef) (string, error) {
 	if asked {
 		what += "; magnum is asked to take back its re-review"
 		answer += "; magnum is asked to take back its re-review"
+	}
+	if w.Phase == registry.PRWorkQueued {
+		dropped := "the queued fix is dropped"
+		if waited.during != "" {
+			dropped = "the fix queued " + waited.during + " is dropped"
+		}
+		what += ": " + dropped
+		answer += ": " + dropped
 	}
 	if settling {
 		what += "; the fixer's ended turn that waited for its settle is dropped"

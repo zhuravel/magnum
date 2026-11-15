@@ -337,21 +337,24 @@ func (f *fakeMagnumFixes) setFixPR(ref PRRef, edit func(pr *FixPR)) {
 // factory's lease, as fixAskable reads it when the fix is asked (P2-1 of
 // the reviewer's T4a.1 review): a fix waits for fix_max_active, maybe
 // long, and the review it was asked on may no longer be magnum's last. A
-// last review that found nothing to fix (a clean APPROVE of a new head)
-// and no review at all each start no fixer: the fix goes back to idle with
-// fix.refused naming why, its lease released and worked_at unset. A last
-// review that still has findings starts the fixer on that review.
+// last review that found nothing to fix (a clean APPROVE of magnum's
+// review again of the head) and no review at all each start no fixer: the
+// fix goes back to idle with fix.refused naming why, its lease released
+// and worked_at unset. A last review that still has findings starts the
+// fixer on that review. The reviews are of the head the fix was asked at:
+// a fix whose PR moved off it is dropped (T4a.3b's J1,
+// TestAFixAskedDuringADrainIsDroppedWhenTheHeadMoved), whatever magnum's
+// review of the new head found.
 func TestAQueuedFixWhoseReviewHasNothingToFixAtItsStartStartsNoFixer(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		review func(pr *FixPR)
 		want   string
 	}{
-		{"a clean review of a new head", func(pr *FixPR) {
-			pr.Head = headB
-			pr.Review = store.ReviewSummary{RunID: "r-review-2", SHA: headB, URL: "https://github.com/example/shop/pull/7#pullrequestreview-2",
+		{"a clean review again of the head", func(pr *FixPR) {
+			pr.Review = store.ReviewSummary{RunID: "r-review-2", SHA: headA, URL: "https://github.com/example/shop/pull/7#pullrequestreview-2",
 				Event: "APPROVE"}
-		}, "magnum's last review of the PR, at bbbbbbb, found nothing to fix"},
+		}, "magnum's last review of the PR, at aaaaaaa, found nothing to fix"},
 		{"no review", func(pr *FixPR) { pr.HasReview, pr.Review = false, store.ReviewSummary{} },
 			"magnum has posted no review of the PR: nothing to fix"},
 	} {
@@ -380,8 +383,7 @@ func TestAQueuedFixWhoseReviewHasNothingToFixAtItsStartStartsNoFixer(t *testing.
 	}
 	const last = "https://github.com/example/shop/pull/7#pullrequestreview-2"
 	fixes.setFixPR(shopPR, func(pr *FixPR) {
-		pr.Head = headB
-		pr.Review = store.ReviewSummary{RunID: "r-review-2", SHA: headB, URL: last, Counts: [4]int{0, 0, 1, 0}, Event: "REQUEST_CHANGES"}
+		pr.Review = store.ReviewSummary{RunID: "r-review-2", SHA: headA, URL: last, Counts: [4]int{0, 0, 1, 0}, Event: "REQUEST_CHANGES"}
 	})
 	h.fixTick()
 	if got := h.rt.fixerStarts(); len(got) != 1 || got[0].Input.ReviewURL != last {

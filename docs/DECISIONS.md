@@ -29403,6 +29403,47 @@ skill versions); people add theirs to the sections before it, at the end of the 
     (engine: the replace, `fix --done` still refusing Y, the lift of Y back to reviewed, and the two refused rows) and
     `TestARaiseMagnumRefusedIsSaidOnce` (factory; it needs the new interface, so its failure was shown with the base's
     behavior switched back in: no read of the answer, no event; and with the answer not recorded, an event a tick).
+  - The review's P3-1 to P3-5, tests of code that was right, each in its own commit and proved by the review's named
+    mutant: `TestADecideOverAQueuedFixPostsAndTheQueuedFixBuildsIt` (d-queued-refused);
+    `TestAQuietEndOverAnAttentionKeepsItsCallsForTheNextLoop` (nextloop-no-prev-over); the decide's rows "a drain, its
+    dry run" (d-drain1-dropped), "the threads cannot be read" (d-readerr-ignored), "your earlier reply in other words"
+    (d-posted-anybody) and "two replies, the second post fails" (d-before-dropped); `TestAFailedRunKeepsYourDecisions`'
+    rows "the threads read fails at the end" (callsopen-readerr-closed) and "the poll identity below the floor at the
+    end" (callsopen-low-closed); the rows "a failed run" of `TestALoopWhoseOthersWereNotReadSaysSoAtItsEnd`
+    (unread-on-failed) and "a failed push" of `TestSettlementSaysTheOperatorTypedIntoTheFixersPaneDuringTheRun`
+    (typed-push-dropped).
+- **The factory's held fix is its queued fix** (item 1 of T4a.3b; the brief check's J1). The engine holds a fix it
+  cannot start (a drain for a restart, the GitHub budget below the floor, its fixer's paused kind) in a row of its own
+  (`pr.<id>.fix_held`) and starts it when the hold ends. The factory builds no second hold: its held fix is the queued
+  pr_work row, which survives a restart, and startFix already waits each hold out in line with no lease (`mayLaunch`
+  for the drain and the reboot, the kind's pause, `threadsWait` for the floor), so a fix asked during the factory's
+  drain starts after the restart, or once the drain is lifted without one, and one the budget holds passes to the
+  fixer's pause and back. What it lacked was the engine's drop of a held fix whose head moved (`pr.HeadSHA !=
+  h.Head`): only magnum's imported held fix kept that rule, and the factory's own queued fix took the PR's head at its
+  start, so a fix queued at H, with your push of H2 while it waited, started on H2 against magnum's review of H.
+  - The rule: a loop's first cycle starts only while the PR's head is the head it was queued at (`pr_work.head`; a
+    new ask or a decide moves it to the newest, `fixQueue`), else it is dropped at its start, under the lease and
+    before worked_at, with fix.dropped naming both heads and an alert (the engine's toast: you were told it would
+    start). It holds whatever the fix waited for, `fix_max_active` included; a next cycle keeps its own rule. So
+    T4a.1's `TestAQueuedFixWhoseReviewHasNothingToFixAtItsStartStartsNoFixer` reviews the head the fix was asked at
+    (a clean review again of it, and a review again with a finding), where its rows moved the PR to a new head: a fix
+    whose PR moved on is dropped now, whatever magnum's review of the new head found, as the engine drops one.
+  - The ask says what the queued fix waits for and that it starts only at its head ("queued a fix of … at a1b2c3d: it
+    starts after the drain (the factory daemon is restarting), if the PR is still at a1b2c3d"; `queuedWaitOf`, which
+    reads the holds in startFix's order and says nothing), and the factory's stop of a queued fix, the engine's
+    `magnum abort` of its held fix, says what it waited for, in the answer and fix.stopped ("the fix queued during a
+    drain is dropped", "… while the GitHub budget was low …", "… while claude was paused …"). The drop names the
+    heads, not the hold: the queue keeps no record of what a fix waited for, and at its start nothing holds it.
+  - Ported by name from fix_held_test, all six (none was ported before: T4a.2's `TestAFixStartWaitsOutItsFixersPause`
+    waits out a pause, not a drain then a pause, and T4a.1's import test is none of them), over the factory's drain
+    (`magnum factory install --drain`, its restart or its lift): `TestAFixAskedDuringADrainStartsAfterTheRestartWhenTheReviewStands`,
+    `TestAFixAskedDuringADrainIsDroppedWhenTheHeadMoved` (failing first on b7bb5c4a; with J1's row of a fix behind
+    `fix_max_active` whose head moved before a loop freed), `TestAbortDropsAFixHeldForTheRestart`,
+    `TestAFixHeldThroughADrainWaitsOutTheFixersPause`, `TestAHeldFixPassesFromTheBudgetToThePauseAndBack` and
+    `TestAbortingAFixTheBudgetHeldSaysSo`. Each failed first on the ask's or the stop's words; the waits, which were
+    right, are proved by the mutants that drop startFix's drain, pause and floor checks, and the drop by the one that
+    drops the rule. `magnum fix --wait`'s words of a held fix (`HeldFixStarts`) stay the engine's: the CLI reaches the
+    factory's fix commands in T7.
 
 ## Learned rules
 
