@@ -4614,8 +4614,11 @@ stages = [
   only at the head it was asked at (a new ask or a decide moves it to the newest), so one whose PR moved on while
   it waited, for anything or behind `fix_max_active`, is dropped (`fix.dropped`, naming both heads, with an
   alert). A stop of a queued fix (`fix_stop`, Magnum's abort of its held fix) says what it waited for ("the fix
-  queued during a drain is dropped"). A loop's next cycle in line keeps its own rule: it starts at the PR's head
-  then, on Magnum's last review. A CI fix by request (`fix_ci`, what `magnum fix --ci` asks) works as Magnum's: it
+  queued during a drain is dropped"). A loop's next cycle in line never fixes a review of another head: when it
+  comes to start and the PR moved off the head the re-review reviewed (your push, whatever Magnum's review of it
+  says) or closed, the loop ends as Magnum's does ("the fix loop ends before cycle 2: the head moved to c3c3c3c
+  after the re-review of b2b2b2b"), quietly, or needing you with the calls it carries; your push gets Magnum's own
+  review, and `magnum fix` asks a new loop on it. A CI fix by request (`fix_ci`, what `magnum fix --ci` asks) works as Magnum's: it
   refuses with rule 11's words (nothing failed, a check that still runs or did not run, a failure red or never run
   on the base, a PR that changes its CI config, a check that is no Actions job, three CI fixes, a review that leaves
   work, a drain or a GitHub budget below the floor: ask again after), reads the base's CI as the watch's poll

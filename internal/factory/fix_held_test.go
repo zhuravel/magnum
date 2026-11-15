@@ -9,6 +9,7 @@ import (
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/factory/runtime"
+	"github.com/zhuravel/magnum/internal/store"
 )
 
 // The ports of the engine's fix_held_test (DECISIONS "The factory's held
@@ -156,51 +157,103 @@ func TestAFixAskedDuringADrainIsDroppedWhenTheHeadMoved(t *testing.T) {
 	})
 }
 
-// A loop's next cycle in line keeps its own rule (P3-3 of T4a.3b's review,
-// DECISIONS "A next cycle in line takes the PR's head at its start"): the
-// first cycle's drop of a fix whose PR moved off its asked head is not
-// its. The cycle the re-review queued at the fixer's push waits behind
-// fix_max_active while your push moves the PR; once a loop frees, it
-// starts at the PR's new head, on magnum's last review, as the engine's
-// next cycle starts at the head it finds: nothing is dropped.
-func TestANextCycleInLineTakesThePRsHeadAtItsStart(t *testing.T) {
-	r := newSettleRig(t)
-	r.cfg.Factory.FixMaxActive = 1
-	other := PRRef{Repo: "example/shop", Number: 8}
-	pr := r.fixes.prs[shopPR]
-	pr.URL = "https://github.com/example/shop/pull/8"
-	r.fixes.prs[other] = pr
-	w, _ := r.pushedTurn()
-	ref := r.inReview(w)
-	first, _ := r.fixerAtWork(r.fixes, other) // the one loop at work, started while the shop's loop is in review
-	r.magnumReviews(headB, [4]int{0, 1, 0, 0})
-	r.fixes.endReReview(ref, "posted", "")
-	r.clock.Add(r.e.fixAnswerWait())
-	r.fixTick()
-	r.fixTick()
-	if got := r.work(w.ID); got.Phase != registry.PRWorkQueued || got.Cycle != 2 || got.Head != headB {
-		t.Fatalf("after the re-review: %s, cycle %d at %s; want cycle 2 queued at %s", got.Phase, got.Cycle, got.Head, headB)
-	}
-	if evs := r.eventsWith("fix.waits", "1 of [factory] fix_max_active = 1 are at work"); len(evs) == 0 {
-		t.Fatalf("fix.waits %+v, want the next cycle in line behind the loop at work", r.events(0, "fix.waits"))
-	}
-	headC := strings.Repeat("c", 40)
-	// your push while it waits; magnum's review stays at headB
-	r.fixes.setFixPR(shopPR, func(pr *FixPR) { pr.Head = headC })
-	if q := r.ask(ReqFixStop, FixStopPayload{PRRef: other}); q.State != registry.RequestDone { // the loop frees
-		t.Fatalf("the stop of %d: %s %q", first.ID, q.State, q.Result)
-	}
-	r.fixTick()
-	if evs := r.events(0, "fix.dropped"); len(evs) != 0 {
-		t.Fatalf("fix.dropped %+v: a next cycle is not the first cycle's drop", evs)
-	}
-	got := r.work(w.ID)
-	if got.Phase != registry.PRWorkFixing || got.Cycle != 2 || got.Head != headC {
-		t.Fatalf("the next cycle: %s, cycle %d at %s; want cycle 2 at work on the PR's head %s", got.Phase, got.Cycle, got.Head, headC)
-	}
-	turns := r.rt.fixerTurns()
-	if last := turns[len(turns)-1]; last.Cycle != 2 || !strings.Contains(last.Input.ReviewURL, "#pullrequestreview-2") {
-		t.Fatalf("the last turn %+v, want cycle 2 on magnum's last review", last)
+// A loop's next cycle in line never fixes a review of another head than its
+// own (F2 of T4b's review, the port of the engine's loopMovedOn; M2 of its
+// fix round's brief check). The cycle the re-review queued at the fixer's
+// push waits behind fix_max_active while your push moves the PR; once a
+// loop frees, the loop ends before the cycle, whatever magnum's last review
+// is of (none of your push yet, a clean one, one with work): your push gets
+// magnum's own review, and `magnum fix` asks a new loop on it. With no calls
+// the loop ends quietly in loopMovedOn's words (fix.ended), with the calls
+// it carries it needs you with them, and a PR that merged meanwhile ends it
+// as loopMovedOn's first case says. No fixer turn runs at the new head, and
+// nothing is dropped as a first cycle is. A next cycle whose PR is still at
+// its own head starts as before, on the re-review.
+func TestANextCycleInLineEndsItsLoopOnceThePRMovedOffItsHead(t *testing.T) {
+	const moved = "the fix loop ends before cycle 2: the head moved to ccccccc after the re-review of bbbbbbb"
+	push := func(r *settleRig) { r.fixes.setFixPR(shopPR, func(pr *FixPR) { pr.Head = headC }) } // your push; magnum's review stays at headB
+	for _, tc := range []struct {
+		name, needs string             // needs: cycle 1's Needs you entry, which the loop carries
+		meanwhile   func(r *settleRig) // while cycle 2 waits in line
+		kind, words string             // the loop's end; no kind: cycle 2 starts
+	}{
+		{name: "no review of your push yet", meanwhile: push, kind: "fix.ended", words: moved},
+		{name: "a clean review of your push", meanwhile: func(r *settleRig) { r.magnumReviews(headC, [4]int{}) }, kind: "fix.ended", words: moved},
+		{name: "a review of your push with work", meanwhile: func(r *settleRig) { r.magnumReviews(headC, [4]int{0, 1, 0, 0}) }, kind: "fix.ended",
+			words: moved},
+		{name: "the calls left", needs: "2101 P1 app/models/offer.rb:42: not fixed. The author's call: a schema change", meanwhile: push,
+			kind: "fix.needs_you", words: moved + "; "},
+		{name: "the PR merged", meanwhile: func(r *settleRig) {
+			r.fixes.setFixPR(shopPR, func(pr *FixPR) { pr.Open, pr.State = false, store.GHMerged })
+		}, kind: "fix.ended", words: "the fix loop ends before cycle 2: the PR is merged on GitHub"},
+		{name: "at its own head"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newSettleRig(t)
+			r.cfg.Factory.FixMaxActive = 1
+			other := PRRef{Repo: "example/shop", Number: 8}
+			pr := r.fixes.prs[shopPR]
+			pr.URL = "https://github.com/example/shop/pull/8"
+			r.fixes.prs[other] = pr
+			var needs []string
+			if tc.needs != "" {
+				needs = append(needs, tc.needs)
+			}
+			w, _ := r.pushedTurn(needs...)
+			ref := r.inReview(w)
+			first, _ := r.fixerAtWork(r.fixes, other) // the one loop at work, started while the shop's loop is in review
+			r.magnumReviews(headB, [4]int{0, 1, 0, 0})
+			r.fixes.endReReview(ref, "posted", "")
+			r.clock.Add(r.e.fixAnswerWait())
+			r.fixTick()
+			r.fixTick()
+			if got := r.work(w.ID); got.Phase != registry.PRWorkQueued || got.Cycle != 2 || got.Head != headB {
+				t.Fatalf("after the re-review: %s, cycle %d at %s; want cycle 2 queued at %s", got.Phase, got.Cycle, got.Head, headB)
+			}
+			if evs := r.eventsWith("fix.waits", "1 of [factory] fix_max_active = 1 are at work"); len(evs) == 0 {
+				t.Fatalf("fix.waits %+v, want the next cycle in line behind the loop at work", r.events(0, "fix.waits"))
+			}
+			if tc.meanwhile != nil {
+				tc.meanwhile(r)
+			}
+			turns := len(r.rt.fixerTurns())
+			if q := r.ask(ReqFixStop, FixStopPayload{PRRef: other}); q.State != registry.RequestDone { // the loop frees
+				t.Fatalf("the stop of %d: %s %q", first.ID, q.State, q.Result)
+			}
+			r.fixTick()
+			if evs := r.events(0, "fix.dropped"); len(evs) != 0 {
+				t.Fatalf("fix.dropped %+v: a next cycle is not the first cycle's drop", evs)
+			}
+			got := r.work(w.ID)
+			var after []string // the turns since the loop freed: their cycle and review
+			for _, s := range r.rt.fixerTurns()[turns:] {
+				after = append(after, fmt.Sprintf("cycle %d on %s", s.Cycle, s.Input.ReviewURL))
+			}
+			if tc.kind == "" {
+				if got.Phase != registry.PRWorkFixing || got.Cycle != 2 || got.Head != headB ||
+					len(after) != 1 || after[0] != "cycle 2 on https://github.com/example/shop/pull/7#pullrequestreview-2" {
+					t.Fatalf("the next cycle at its own head: %s, cycle %d at %s, turns %q; want cycle 2 at work on the re-review of %s", got.Phase,
+						got.Cycle, got.Head, after, headB)
+				}
+				return
+			}
+			if len(after) != 0 {
+				t.Fatalf("fixer turns after the PR moved %q, want none", after)
+			}
+			if got.Phase == registry.PRWorkFixing || got.Phase == registry.PRWorkQueued || got.LeaseHolder != "" {
+				t.Fatalf("the loop after the PR moved: %s, lease %q; want it ended", got.Phase, got.LeaseHolder)
+			}
+			if evs := r.eventsWith(tc.kind, tc.words); len(evs) != 1 {
+				t.Fatalf("%s %+v, want the loop's end that says %q", tc.kind, r.events(0, tc.kind), tc.words)
+			}
+			a := r.reqs.attentions(t)
+			switch {
+			case tc.needs == "" && len(a) != 0:
+				t.Fatalf("the quiet end raised %+v", a)
+			case tc.needs != "" && (len(a) != 1 || !strings.Contains(a[0].Why, moved) || !strings.Contains(a[0].Why, "#discussion_r2101")):
+				t.Fatalf("attention requests %+v, want the end with the carried call", a)
+			}
+		})
 	}
 }
 

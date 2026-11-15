@@ -29686,16 +29686,13 @@ skill versions); people add theirs to the sections before it, at the end of the 
     the moved words stay, the mark is back in X's words. Kills x1-no-cas and x1-no-putback.
   - P3-2: `TestARaiseMagnumRefusedIsSaidOnce`'s row "magnum's table no longer holds the raise": answered once, said
     nowhere, magnum's answer read once across the ticks. Kills att-gone-pending.
-  - P3-3, **a next cycle in line takes the PR's head at its start**: the first cycle's drop of a fix whose PR moved
-    off its asked head (J1) is not a next cycle's. A next cycle the re-review queued at the fixer's push, which waits
-    in line (behind `fix_max_active`, a hold), starts at the PR's head when it starts and fixes magnum's last review
-    of the PR then (`fixStartable`'s read; a next cycle is never a fix of nothing, so only the review's absence
-    refuses it). The engine's next cycle starts at once after the re-review, at its head, and a held one whose PR
-    moved on ends quietly (`loopMovedOn`, `recoverReviewingLoop`); the factory's waits in line, where your push may
-    land, and the push gets magnum's review of its own, which is the last review the cycle reads once magnum posted
-    it. Test: `TestANextCycleInLineTakesThePRsHeadAtItsStart` (cycle 2 behind a loop at work under fix_max_active =
-    1, your push meanwhile: once the loop frees, cycle 2 runs at the new head on magnum's last review, no fix.dropped),
-    which kills j1-any-cycle. `TestAbortingAFixTheBudgetHeldSaysSo`'s rows "a free loop" and "a hold of the factory's"
+  - P3-3, **a next cycle in line ends its loop once the PR moved off its head**: the first cycle's drop of a fix
+    whose PR moved off its asked head (J1) is not a next cycle's; a next cycle whose PR moved ends its loop as the
+    engine's loopMovedOn ends it. This replaces the entry "a next cycle in line takes the PR's head at its start"
+    (its next cycle fixed magnum's review of the old head at your push): F2 of T4b's review, in the fix round's entry
+    below, which gives the rule, the reason and its test, `TestANextCycleInLineEndsItsLoopOnceThePRMovedOffItsHead`,
+    in place of `TestANextCycleInLineTakesThePRsHeadAtItsStart` (whose kill of j1-any-cycle its rows keep: no
+    fix.dropped). `TestAbortingAFixTheBudgetHeldSaysSo`'s rows "a free loop" and "a hold of the factory's"
     (the disk) check the ask's words ("it starts when one of 1 fix loops is free (1 of [factory] fix_max_active = 1
     are at work)", "it starts once the factory's hold ends (disk: …)") and the stop's ("the fix queued while it waited
     for a free loop is dropped", "… while the factory was held …"), which kill wait-max-dropped and wait-hold-dropped.
@@ -29876,6 +29873,28 @@ skill versions); people add theirs to the sections before it, at the end of the 
     check that still fails, a PR's third CI fix (Count 3 after it; a re-check that counts the queued start fails
     it) and one asked again by hand after a cannot at the head (a re-check that keeps AtHead fails it), none of
     whose starts reads GitHub. The reviewer's probe passes.
+  - F2, **a next cycle never fixes a review of another head**. T4b's item 0 let a next cycle in line start at the
+    PR's head when it started, on magnum's last review. So a push of yours while it waited (often your own fix of
+    magnum's findings) got a fixer turn at your head on magnum's review of the old one, redoing or undoing your
+    work from a review of code that is gone; the engine never runs a next cycle on a PR that moved after its
+    re-review. Now the port's rule (the controller's ruling, option (a)): a next cycle that comes to start whose PR
+    is not at the head the re-review queued it at (`w.Head`) ends its loop, whatever magnum's last review is of (M2:
+    a clean review of your push would start a turn on nothing, and a review with work would be fixed with the old
+    loop's carried calls; the engine's test is the head alone, loopMovedOn's `pr.HeadSHA != head` and
+    recoverReviewingLoop's `pr.HeadSHA == st.Head`). So does a PR closed or merged meanwhile, in loopMovedOn's first
+    case's words ("the PR is merged on GitHub", from magnum's GitHub state of the PR: `FixPR.State`). Your push gets
+    magnum's own review, and `magnum fix` asks a new loop on it. The split between ending and needing you is
+    loopMovedOn's, whatever the cycle waited for in line: with no calls the loop ends quietly (fix.ended, "the fix
+    loop ends before cycle 2: the head moved to c3c3c3c after the re-review of b2b2b2b"); with the calls it carries
+    it needs you with them (`cycleNotStarted`: the same words, then the calls, where the engine's says "fix: " and
+    the calls). recoverReviewingLoop's quiet end of a next cycle that a drain or the GitHub budget held, which drops
+    the calls it carries, is not ported: the factory's next cycle in line is one queue whatever holds it, and its
+    calls stay yours at every end. Test, failing first: `TestANextCycleInLineEndsItsLoopOnceThePRMovedOffItsHead`,
+    in place of `TestANextCycleInLineTakesThePRsHeadAtItsStart` (cycle 2 waits behind a loop at work under
+    fix_max_active = 1). On f0bb3c3d your push with no review of it yet, with magnum's clean review of it and with
+    its review with work each ran a fixer turn at the new head, and a merge said "magnum's registry has the PR
+    closed or has no row of it". Now each ends the loop with no fixer turn and no fix.dropped, the row with a call
+    needs you with it, and a cycle whose PR is still at its own head starts on the re-review.
 
 ## Learned rules
 

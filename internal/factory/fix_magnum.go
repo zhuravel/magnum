@@ -139,7 +139,8 @@ type FixImport struct {
 }
 
 // FixPR is one of your PRs as magnum's registry says it, for the fixer's
-// start: whether magnum has it (Found) and GitHub has it open, its URL, its
+// start: whether magnum has it (Found) and GitHub has it open (State,
+// GitHub's word as magnum keeps it: OPEN, CLOSED, MERGED), its URL, its
 // head and branches, its repository's default branch, and magnum's last
 // posted review (HasReview: its summary, with the reviewed head and its
 // URL), which the fixer fixes. AuthorType is the author's __typename
@@ -148,6 +149,7 @@ type FixImport struct {
 // in magnum's threads are magnum's own.
 type FixPR struct {
 	Found, Open                 bool
+	State                       string
 	URL, Head, HeadRef, BaseRef string
 	DefaultBranch, Author       string
 	AuthorType                  string
@@ -451,7 +453,7 @@ func (m *magnumRegistry) FixPR(ctx context.Context, ref PRRef) (FixPR, error) {
 	if err != nil || !ok {
 		return FixPR{}, err
 	}
-	out := FixPR{Found: true, Open: pr.GHState == store.GHOpen, URL: pr.URL, Head: pr.HeadSHA, HeadRef: store.Deref(pr.HeadRef),
+	out := FixPR{Found: true, Open: pr.GHState == store.GHOpen, State: pr.GHState, URL: pr.URL, Head: pr.HeadSHA, HeadRef: store.Deref(pr.HeadRef),
 		BaseRef: store.Deref(pr.BaseRef), DefaultBranch: repo.DefaultBranch, Author: store.Deref(pr.AuthorLogin),
 		AuthorType: store.Deref(pr.AuthorType), Identity: pr.Identity}
 	former, ok, err := st.GetKV(ctx, engine.KVPRFormerIdentities(pr.ID))

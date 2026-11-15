@@ -24,7 +24,10 @@ package factory
 // the head it was asked at (a new ask or a decide moves it there), else it
 // is dropped (fix.dropped, with an alert), whatever it waited for in line
 // (a drain, its fixer's pause, the GitHub budget, fix_max_active): the
-// engine's held fix, which the factory's queue is.
+// engine's held fix, which the factory's queue is. A loop's next cycle in
+// line ends its loop when the PR moved off the head the re-review queued
+// it at, or closed, as the engine's loopMovedOn ends it: it never fixes a
+// review of another head (F2 of T4b's review).
 // Only a start that passed both sets worked_at (a PR the factory worked
 // stays the factory's) and goes on to the claim; the row is read once more
 // right before the fixer's pane starts (startTurn). The fixer acts as its
@@ -39,6 +42,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fixwork"
+	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
 )
 
@@ -209,7 +213,12 @@ type startRefusal struct {
 // PR moved off the head it was held at, as magnum's startHeldFix drops it;
 // and so is a loop's first cycle queued at a head the PR moved off (J1 of
 // the brief check of T4a.3b: its start took the PR's new head and fixed it
-// against magnum's review of the old one), naming both heads. by is who
+// against magnum's review of the old one), naming both heads. A loop's next
+// cycle whose PR closed, or moved off the head its re-review queued it at
+// (w.Head) whatever magnum's last review is of, is refused for good, which
+// ends the loop (refuseStart, cycleNotStarted) in the engine's loopMovedOn
+// words (F2 of T4b's review, M2 of its fix round's brief check): your push
+// gets magnum's own review, and `magnum fix` asks a new loop on it. by is who
 // asked the fix: the held fix's asker for the one magnum left (autofix
 // counts as autofix's, P3-4 of T4a.3b's review), the CI fix's for a CI fix,
 // else `magnum fix`. A CI fix (queuedCIFix, fix_ci.go) is no fix of
@@ -222,8 +231,13 @@ func (e *Engine) fixStartable(ctx context.Context, w registry.PRWork, ref PRRef)
 	switch {
 	case err != nil:
 		return FixPR{}, "", startRefusal{why: "magnum's registry cannot read the PR (" + err.Error() + ")", retry: true}
+	case w.Cycle > 1 && fp.Found && !fp.Open: // the engine's loopMovedOn, its first case
+		return FixPR{}, "", startRefusal{why: fmt.Sprintf("the PR is %s on GitHub", strings.ToLower(cmp.Or(fp.State, store.GHClosed)))}
 	case !fp.Found || !fp.Open:
 		return FixPR{}, "", startRefusal{why: "magnum's registry has the PR closed or has no row of it"}
+	case w.Cycle > 1 && w.Head != "" && fp.Head != w.Head: // loopMovedOn's second case: your push gets magnum's own review (F2 of T4b's review)
+		return FixPR{}, "", startRefusal{why: fmt.Sprintf("the head moved to %s after the re-review of %s", textx.ShortSHA(fp.Head),
+			textx.ShortSHA(w.Head))}
 	}
 	held, err := e.queuedHeld(w)
 	ci, isCI := queuedCIFix(w)

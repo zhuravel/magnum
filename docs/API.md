@@ -15659,6 +15659,7 @@ type FixOwned struct {
 
 type FixPR struct {
 	Found, Open                 bool
+	State                       string
 	URL, Head, HeadRef, BaseRef string
 	DefaultBranch, Author       string
 	AuthorType                  string
@@ -15668,8 +15669,9 @@ type FixPR struct {
 	Review                      store.ReviewSummary
 }
     FixPR is one of your PRs as magnum's registry says it, for the fixer's
-    start: whether magnum has it (Found) and GitHub has it open, its URL, its
-    head and branches, its repository's default branch, and magnum's last posted
+    start: whether magnum has it (Found) and GitHub has it open (State,
+    GitHub's word as magnum keeps it: OPEN, CLOSED, MERGED), its URL, its head
+    and branches, its repository's default branch, and magnum's last posted
     review (HasReview: its summary, with the reviewed head and its URL), which
     the fixer fixes. AuthorType is the author's __typename (github.Account),
     and Former the identities magnum reviewed the PR as before its identity
