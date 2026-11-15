@@ -543,7 +543,8 @@ func TestTheActionsBatchOfAMintingAppRunsOverATokenItsReleaseRevokes(t *testing.
 	}
 	release()
 	none := NewCIClients(client, func(string) (identity.Source, bool) { return nil, false }, mints, nil)
-	if _, _, err := none.Actions(ctx, "fixer-app"); err == nil || !strings.Contains(err.Error(), "no GitHub client of fixer-app over a token of its own") {
+	if _, _, err := none.Actions(ctx, "fixer-app"); err == nil ||
+		!strings.Contains(err.Error(), "no GitHub client of fixer-app over a token of its own") {
 		t.Fatalf("a minting App with no minter: %v, want it refused", err)
 	}
 }
@@ -784,7 +785,8 @@ func TestAQueuedCIFixStartsOnlyWhileItsCheckStillFails(t *testing.T) {
 			r.report(run, nil, "101 ci: not fixed. flaky: rspec passes when run again")
 			r.rt.endFixer(run, store.RunEnded, "", false)
 			r.fixTick()
-			if rec := r.shopWork().CIFix; len(rec.Starts) != 1 || rec.Starts[0].Outcome != fixwork.CIOutcomeCannot || r.shopWork().Phase != registry.PRWorkIdle {
+			if rec := r.shopWork().CIFix; len(rec.Starts) != 1 || rec.Starts[0].Outcome != fixwork.CIOutcomeCannot ||
+				r.shopWork().Phase != registry.PRWorkIdle {
 				t.Fatalf("the first CI fix: %+v, %s; want it cannot and ended", rec.Starts, r.shopWork().Phase)
 			}
 		}, starts: 2, count: 2},
