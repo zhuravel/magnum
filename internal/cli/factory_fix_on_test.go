@@ -78,6 +78,14 @@ func TestTheFactoryDaemonWiresTheFixLane(t *testing.T) {
 	if d.deps.Replies == nil {
 		t.Fatal("the factory daemon's engine posts no reply of yours (Deps.Replies)")
 	}
+	// T4c.1 (P3-1 of its review, T4c.2's item 0): the merge of a PR's parent
+	// and the held merge run only with their git, the PR's details and the
+	// fixer App's pushes wired; without them every merge of the parent is
+	// skipped without a word, and the rigs wire their own.
+	if d.deps.MergeGit == nil || d.deps.Details == nil || d.deps.Pushes == nil {
+		t.Fatalf("the factory daemon's engine merges no parent: MergeGit %v, Details %v, Pushes %v", d.deps.MergeGit != nil,
+			d.deps.Details != nil, d.deps.Pushes != nil)
+	}
 	if rp, ok := d.deps.Replies.Replier("fixer-app"); !ok || rp == nil {
 		t.Fatal("no replier of a declared identity")
 	}

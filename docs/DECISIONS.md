@@ -30457,6 +30457,24 @@ skill versions); people add theirs to the sections before it, at the end of the 
     in tui
     `TestTheNewTaskRowReadsLinearForALinearKey` (failing on the base painter).
 
+- **T4c.1's review P3s** (2026-11-16, item 0 of T4c.2; reports/t4c1-review-109cf2d3.md). Each with its row.
+  - P3-1: `cli/factory_daemon.go` wires `Deps.MergeGit`, `Details` and `Pushes` for every build of the factory
+    daemon (the fix lane's wiring has no switch), and no test pinned it, while every rig wires its own: without the
+    line every merge of the parent is skipped without a word. `TestTheFactoryDaemonWiresTheFixLane` now checks the
+    three (mutant: the line removed fails it).
+  - P3-2: a CI fix that goes back in line after the daemon's merge of the parent (its start refused for a retry
+    once the merge was pushed, say magnum's owner row that could not be read) starts again at the merge, and rule
+    11 reads the merge's CI, where nothing failed yet: it is dropped in rule 11's words (`fix.dropped` "the queued
+    CI fix is dropped: … at e7e7e7e", an alert, no fixer). That is the right end: the fix was for the checks at the
+    head the merge moved from, the merge's own CI starts after the grace (notePush), and a new ask follows its
+    result. Row: `TestACIFixQueuedAfterTheDaemonsMergeDropsOnRule11AtTheMerge`; the code was right, so the row is
+    proved by a mutant (the start's rule 11 skipped for a CI fix: a fixer starts at the merge).
+  - P3-3: `ciAfterPush` waited, with no end, while magnum's registry showed the head a daemon's merge moved the PR
+    from (`CIPush.From`). Its bound is `ciPushUnseen`, fifteen `ciPushGrace`s (30 minutes, sixty of magnum's
+    30-second polls): past it one `fix.push_ci_unseen` names the push, the wait and the head magnum still shows
+    ("magnum's poll did not record the push, so the factory starts no ci.yml for it"), and the record drops; before
+    it the record waits. Test, failing first (no event, the record kept): `TestTheWaitForMagnumsPollOfAPushHasABound`.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

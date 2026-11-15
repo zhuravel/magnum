@@ -64,6 +64,13 @@ var _ CIActionsClient = (*github.Client)(nil)
 // whose CI runs on pushes shows by then (the engine's).
 const ciPushGrace = 2 * time.Minute
 
+// ciPushUnseen bounds the wait for magnum's poll to record a push that
+// moved the PR from CIPush.From (the merge of the parent): fifteen graces,
+// half an hour of magnum's 30-second polls. Past it the factory says so
+// once (fix.push_ci_unseen) and starts no CI workflow for the push (P3-3
+// of T4c.1's review).
+const ciPushUnseen = 15 * ciPushGrace
+
 // ciRunSkew is how long before the start GitHub may have created its run,
 // GitHub's clock against the daemon's: a run created earlier is an older
 // one of the head (someone's start by hand), not the factory's.
@@ -154,8 +161,14 @@ func (e *Engine) ciAfterPush(ctx context.Context, w registry.PRWork, path string
 	case err != nil:
 		e.log.Info("fix lane: read magnum's PR before starting its CI", "work", w.ID, "err", err)
 		return
-	case ci.Found && ci.PR.GHState == store.GHOpen && p.From != "" && ci.PR.HeadSHA == p.From:
+	case ci.Found && ci.PR.GHState == store.GHOpen && p.From != "" && ci.PR.HeadSHA == p.From && now.Before(p.At.Add(ciPushUnseen)):
 		return // magnum's poll has not seen the push yet (the merge of the parent): the next tick looks again
+	case ci.Found && ci.PR.GHState == store.GHOpen && p.From != "" && ci.PR.HeadSHA == p.From:
+		e.event(ctx, w.TaskID, "fix.push_ci_unseen", registry.PhaseFail, fmt.Sprintf("%s: the factory pushed %s %s ago, and magnum's registry "+
+			"still shows the PR at %s, the head the push moved it from: magnum's poll did not record the push, so the factory starts no %s for it",
+			workKey(w), textx.ShortSHA(p.Head), textx.DurationWords(now.Sub(p.At).Truncate(time.Minute)), textx.ShortSHA(p.From), workflow))
+		done()
+		return
 	case !ci.Found || ci.PR.GHState != store.GHOpen || ci.PR.HeadSHA != p.Head:
 		done()
 		return

@@ -1,6 +1,7 @@
 package factory
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -110,6 +111,54 @@ func TestACIFixThatCannotOnTheParentsMergeKeepsItsClass(t *testing.T) {
 			t.Fatalf("attention %+v", a)
 		}
 	})
+}
+
+// A CI fix that goes back in line after the daemon's merge of the parent
+// (its start was refused for a retry once the merge was pushed: magnum's
+// owner row could not be read) starts again at the merge, and rule 11 then
+// reads the merge's CI, where nothing failed yet: the CI fix is dropped in
+// rule 11's words, with no fixer start (P3-2 of T4c.1's review). That is the
+// right end: the fix was for the checks at the head the merge moved from,
+// the merge's own CI starts after the grace, and a new ask follows its
+// result.
+func TestACIFixQueuedAfterTheDaemonsMergeDropsOnRule11AtTheMerge(t *testing.T) {
+	r := newCIMergeRig(t)
+	r.git.set(func(g *fakeMergeGit) { g.behind = true })
+	if q := r.askCI(false, nil); q.State != registry.RequestDone {
+		t.Fatalf("magnum fix --ci: %s %q", q.State, q.Result)
+	}
+	for range 4 {
+		r.tick()
+		r.e.waitBackground()
+		if rec, ok := r.e.cycleParent(r.shopWork()); ok && rec.merged() {
+			break
+		}
+	}
+	if commits, pushes := r.git.made(); len(commits) != 1 || len(pushes) != 1 {
+		t.Fatalf("commits %v, pushes %v; want the daemon's merge", commits, pushes)
+	}
+	r.fixes.mu.Lock()
+	r.fixes.ownerErr = errors.New("database is locked")
+	r.fixes.mu.Unlock()
+	r.tick() // the start's second read of the owner row: back in line
+	if w := r.shopWork(); w.Phase != registry.PRWorkQueued || len(r.rt.fixerStarts()) != 0 {
+		t.Fatalf("after the refused start the CI fix is %s with %d fixer starts, want queued and none", w.Phase, len(r.rt.fixerStarts()))
+	}
+	r.fixes.mu.Lock()
+	r.fixes.ownerErr = nil
+	r.fixes.mu.Unlock()
+	r.fixes.setFixPR(shopPR, func(pr *FixPR) { pr.Head = parentMerge }) // magnum's poll recorded the merge
+	r.fixes.setCI(func(c *FixCIPR) { c.PR.HeadSHA, c.PR.ReviewedSHA = parentMerge, new(parentMerge) })
+	r.fixTick()
+	if evs := r.eventsWith("fix.dropped", "the queued CI fix is dropped: "); len(evs) != 1 || !strings.Contains(evs[0].Text, "at e7e7e7e") {
+		t.Fatalf("fix.dropped %+v, want rule 11's words at the merge", r.events(0, "fix.dropped"))
+	}
+	if n := len(r.rt.fixerStarts()); n != 0 {
+		t.Fatalf("%d fixer starts for a CI fix rule 11 dropped", n)
+	}
+	if w := r.shopWork(); w.Phase != registry.PRWorkIdle {
+		t.Fatalf("the CI fix is %s, want dropped to idle", w.Phase)
+	}
 }
 
 // onBranch makes the shop PR's head branch head and its repository's

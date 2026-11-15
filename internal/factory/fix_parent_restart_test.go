@@ -1,7 +1,11 @@
 package factory
 
 import (
+	"errors"
+	"io/fs"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -240,6 +244,43 @@ func handedMergeStartsCI(t *testing.T) {
 		t.Fatalf("pushes %v, want the handed merge's", pushes)
 	}
 	r.wantCIStartAt(ci, fixerMerge, "")
+}
+
+// The CI workflow after the daemon's merge of the parent waits while
+// magnum's registry still shows the head the merge moved the PR from
+// (CIPush.From), for magnum's poll to record the push. That wait has a
+// bound (P3-3 of T4c.1's review): before ciPushUnseen the record waits;
+// past it, one fix.push_ci_unseen names the push and the wait, and the
+// record drops, so a stalled poll of magnum's never leaves the merge's CI
+// unstarted in silence.
+func TestTheWaitForMagnumsPollOfAPushHasABound(t *testing.T) {
+	r := newParentRig(t)
+	ci := r.withCIDispatch()
+	r.git.set(func(g *fakeMergeGit) { g.behind = true })
+	r.start()
+	pushed := filepath.Join(r.layout.FactoryPRWork("example/shop", 7), ciPushedFile)
+	r.clock.Add(ciPushUnseen - time.Minute)
+	r.fixTick()
+	if _, err := os.Stat(pushed); err != nil {
+		t.Fatalf("the push's record before the bound: %v, want it waiting", err)
+	}
+	if evs := r.events(0, "fix.push_ci_unseen"); len(evs) != 0 {
+		t.Fatalf("fix.push_ci_unseen %+v before the bound", evs)
+	}
+	r.clock.Add(time.Minute)
+	r.fixTick()
+	r.fixTick()
+	const want = "example/shop#7: the factory pushed e7e7e7e 30 minutes ago, and magnum's registry still shows the PR at aaaaaaa, the head the " +
+		"push moved it from: magnum's poll did not record the push, so the factory starts no ci.yml for it"
+	if evs := r.events(0, "fix.push_ci_unseen"); len(evs) != 1 || evs[0].Text != want {
+		t.Errorf("fix.push_ci_unseen %+v, want one %q", evs, want)
+	}
+	if _, err := os.Stat(pushed); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the push's record past the bound: %v, want it dropped", err)
+	}
+	if calls := ci.callsOf("dispatch:"); len(calls) != 0 {
+		t.Errorf("dispatched %q", calls)
+	}
 }
 
 // withCIDispatch gives the shop PR's repository ci_dispatch = "ci.yml"
