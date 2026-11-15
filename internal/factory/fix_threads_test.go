@@ -217,8 +217,15 @@ func TestTheFactorysThreadReadsGoAsThePollIdentity(t *testing.T) {
 		name string
 		poll string // the watch's poll_identity ("": none, it polls as its identity, talkable-app)
 		low  func(r *settleRig, id string)
+		// fine sets a reading of the budget that is no wait.
+		fine func(r *settleRig, id string)
 	}{
 		{name: "the budget is fine"},
+		{name: "the factory's rate at the floor, no wait", fine: func(r *settleRig, id string) { // the engine's Remaining < floor
+			r.threads.mu.Lock()
+			defer r.threads.mu.Unlock()
+			r.threads.rates[id] = github.RateLimit{Limit: 5000, Remaining: 500, ResetAt: r.clock.Now().Add(20 * time.Minute)}
+		}},
 		{name: "magnum's record of a run of low budget", low: record},
 		{name: "the rate the factory's own read showed", low: rate},
 		{name: "a poll identity apart from the watch's identity, magnum's record of it low", poll: "poller", low: record},
@@ -248,7 +255,15 @@ func TestTheFactorysThreadReadsGoAsThePollIdentity(t *testing.T) {
 				}
 				r.clock.Add(20 * time.Minute) // the reset passed
 			}
+			if tc.fine != nil {
+				tc.fine(r, id)
+			}
 			r.fixTick()
+			if tc.low == nil {
+				if evs := r.eventsWith("fix.waits", "github budget"); len(evs) != 0 {
+					t.Fatalf("fix.waits %+v, want no wait for the budget", evs)
+				}
+			}
 			for _, rd := range r.threads.readsOf() { // the start's and the settle's
 				if rd.identity != id || !rd.bounded {
 					t.Fatalf("read %+v, want each as the poll identity %s, under a deadline", rd, id)
@@ -508,8 +523,15 @@ func TestThreadClientsKeepTheRateTheirReadsShowed(t *testing.T) {
 	if r, ok := c.Rate("talkable-app"); !ok || r.Remaining != 900 || !r.ResetAt.Equal(reset) {
 		t.Fatalf("the rate %+v (%v), want the tightest reading, 900 until the reset", r, ok)
 	}
-	if len(heard) != 3 {
-		t.Fatalf("the client's own meter heard %d calls, want 3", len(heard))
+	// The reviews and comments lists are REST calls, whose core budget is
+	// another than GraphQL's: a lower rate one shows is not kept, as the
+	// engine's meter keeps the GraphQL rate alone.
+	gh.Meter(github.Call{Kind: "rest", Rate: github.RateLimit{Limit: 5000, Remaining: 40, ResetAt: reset}})
+	if r, ok := c.Rate("talkable-app"); !ok || r.Remaining != 900 {
+		t.Fatalf("the rate %+v (%v) after a REST call showed 40, want the GraphQL reading, 900", r, ok)
+	}
+	if len(heard) != 4 {
+		t.Fatalf("the client's own meter heard %d calls, want 4", len(heard))
 	}
 }
 

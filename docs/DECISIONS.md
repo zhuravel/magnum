@@ -29130,6 +29130,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
     first loop after the handover takes the calls magnum's import carried, so your reply after magnum's call in
     another reviewer's thread is your decision in its file (the fixer App row of
     `TestTheFirstLoopAfterTheHandoverTakesMagnumsCalls`, beside P3-1's gh rows; mutant imported-calls-ignored).
+    P3-4, the floor's edges: a rate at the floor is no wait, as the engine's `Remaining < floor` (a row of
+    `TestTheFactorysThreadReadsGoAsThePollIdentity`; mutant floor-rate-boundary), and a REST call's lower rate is
+    not kept, the GraphQL one is (a row of `TestThreadClientsKeepTheRateTheirReadsShowed`; mutant saw-any-call).
 
 ## Learned rules
 
