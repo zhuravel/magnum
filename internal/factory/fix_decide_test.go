@@ -196,6 +196,10 @@ func TestAFailedRunKeepsYourDecisions(t *testing.T) {
 		built bool
 		// undecided leaves the call undecided.
 		undecided bool
+		// guessed: the run built it, but the end cannot see that on GitHub
+		// (callsOpen's guesses), so the words keep the call, and the rest
+		// is the built call's.
+		guessed bool
 	}{
 		{name: "no report", end: func(r *settleRig, _ registry.PRWork, run string) {
 			r.rt.endFixer(run, store.RunEnded, "", false)
@@ -205,13 +209,23 @@ func TestAFailedRunKeepsYourDecisions(t *testing.T) {
 			r.rt.endFixer(run, store.RunEnded, "", false)
 		}},
 		{name: "a failed push after it built your decision", built: true, end: func(r *settleRig, _ registry.PRWork, run string) {
-			r.clock.Add(time.Minute)
+			r.builtThenFailedToPush(run)
+		}},
+		// A person's decision never closes on a guess (the review of
+		// T4a.3a2, its P3-4): a read of the threads that fails at the end,
+		// and a poll identity below the floor then (no read), keep the call.
+		{name: "the threads read fails at the end", guessed: true, end: func(r *settleRig, _ registry.PRWork, run string) {
+			r.builtThenFailedToPush(run)
 			r.threads.mu.Lock()
-			r.threads.threads[7] = []github.Thread{fixerSays(r.threads.threads[7][0], 4322459000, "Fixed in 1a2b3c4: the drop is gone (decided at "+
-				shopPage+"#discussion_r4322458999).\n\n"+postreview.FixReplyMarker, r.clock.Now())}
+			r.threads.err, r.threads.errOn = &github.APIError{Op: "review threads example/shop#7", Status: 502, Message: "Bad Gateway"}, "threads"
 			r.threads.mu.Unlock()
-			r.failedPushReport(run)
-			r.rt.endFixer(run, store.RunEnded, "", false)
+		}},
+		{name: "the poll identity below the floor at the end", guessed: true, end: func(r *settleRig, _ registry.PRWork, run string) {
+			r.builtThenFailedToPush(run)
+			r.cfg.GitHub.BudgetFloor = 500
+			r.threads.mu.Lock()
+			r.threads.rates["talkable-app"] = github.RateLimit{Limit: 5000, Remaining: 312, ResetAt: r.clock.Now().Add(time.Hour)}
+			r.threads.mu.Unlock()
 		}},
 		// magnum's re-review of the loop's push replaced the attention the
 		// loop started over (forceReview clears its words), so a failure
@@ -244,7 +258,7 @@ func TestAFailedRunKeepsYourDecisions(t *testing.T) {
 			if why := l.Attention.Why; !strings.HasPrefix(why, "fix run failed: ") || strings.Contains(why, decideCall) == tc.built {
 				t.Fatalf("the failure's words %q, want the failure, and the call unless the run built it", why)
 			}
-			if tc.built {
+			if tc.built || tc.guessed {
 				return
 			}
 			r.nextLoop()
@@ -254,6 +268,20 @@ func TestAFailedRunKeepsYourDecisions(t *testing.T) {
 			}
 		})
 	}
+}
+
+// builtThenFailedToPush has the fixer of run build your decision (its
+// fix-marked reply in decideThread, which GitHub shows) and then fail its
+// push, its run ended.
+func (r *settleRig) builtThenFailedToPush(run string) {
+	r.t.Helper()
+	r.clock.Add(time.Minute)
+	r.threads.mu.Lock()
+	r.threads.threads[7] = []github.Thread{fixerSays(r.threads.threads[7][0], 4322459000, "Fixed in 1a2b3c4: the drop is gone (decided at "+
+		shopPage+"#discussion_r4322458999).\n\n"+postreview.FixReplyMarker, r.clock.Now())}
+	r.threads.mu.Unlock()
+	r.failedPushReport(run)
+	r.rt.endFixer(run, store.RunEnded, "", false)
 }
 
 // leftDescription is a "## Needs you" entry beside leftDecision that asks
