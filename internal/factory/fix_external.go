@@ -3,14 +3,16 @@ package factory
 // The other reviewers' open items a fixer's turn is handed (DECISIONS "The
 // factory's fix loop reads the PR's threads"; the port of the engine's
 // fix_external.go, whose file and writer moved into internal/fixwork with
-// this, their first factory reader). Before each cycle's prompt goes out,
-// the lane reads the PR's review threads, its reviews and its conversation
-// on GitHub as the PR's watch's poll identity, under the floor and the
-// read's bound (fix_threads.go), and writes fixwork.ExternalFile beside the
-// turn's report (fixwork.ExternalOf: every unresolved thread another
-// reviewer started, the review bodies and comments of others since your
-// last word, only the repository's owners, members and collaborators and
-// GitHub Apps counting as reviewers), which the fix prompt names. The
+// this, their first factory reader). As each cycle's prompt goes out (in
+// the run's record, which the runtime calls once the start's holds passed,
+// so a start that waits reads nothing), the lane reads the PR's review
+// threads, its reviews and its conversation on GitHub as the PR's watch's
+// poll identity, under the floor (checked before the runtime is called)
+// and the read's bound (fix_threads.go), and writes fixwork.ExternalFile
+// beside the turn's report (fixwork.ExternalOf: every unresolved thread
+// another reviewer started, the review bodies and comments of others since
+// your last word, only the repository's owners, members and collaborators
+// and GitHub Apps counting as reviewers), which the fix prompt names. The
 // file marks the items the loop leaves alone (fixwork.ExternalItems.
 // Waiting: the loop's Waits, the change requests of a reviewer who pushed
 // back and the threads of a call that waits for you, rule 9's items

@@ -4615,10 +4615,11 @@ stages = [
   each and within 30 seconds, and wait while that identity's budget is below `[github] budget_floor` (Magnum's
   record of it, or what the factory's own last read showed): a call in a thread of Magnum's that you resolved asks
   nothing, one whose thread shows the answer it asks for asks only for the resolution, and a read that fails keeps
-  the calls as the fixer left them. Before each cycle's prompt it reads, the same way, the other reviewers' open
-  threads, review bodies and comments, and writes them beside the fixer's report (`external-threads.json`, as
+  the calls as the fixer left them. As each cycle's prompt goes out it reads, the same way, the other reviewers'
+  open threads, review bodies and comments, and writes them beside the fixer's report (`external-threads.json`, as
   Magnum's fixer gets them), marking what the loop leaves to you and your replies that decide a call the fixer
-  left you; a fix waits to start while that budget is below the floor. On the same read the settle names, by link,
+  left you; a start that waits on a hold (a drain, the Mac's memory, a CLI logged out) reads nothing until it goes
+  out, and a fix's start or a cycle's prompt waits while that budget is below the floor. On the same read the settle names, by link,
   the replies of the turn that carry no fix marker (`fix.unmarked`), drops a fix the fixer did answer in another
   reviewer's thread after all, and puts a decision of yours it did not build back to you (`fix.decisions`); under
   `autofix = "open"` a loop goes on, within `fix_cycles`, for the optional work its re-review left (its

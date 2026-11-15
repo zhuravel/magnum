@@ -271,7 +271,10 @@ func (e *Engine) fixRunOf(ctx context.Context, w registry.PRWork) (*fixRun, stri
 // fix.pane_renewed), its record written before its prompt goes out
 // (fix.start), while a next cycle brings back the loop's fixer
 // (resumeTurn). A start that waits (a pause, the memory, a drain) is tried
-// at the next tick.
+// at the next tick, and reads nothing on GitHub until it goes out: the
+// other reviewers' items are read in the run's record (Record, which
+// StartFixer calls once its holds passed), and a start below the floor
+// waits before StartFixer (threadsWait, said once).
 func (e *Engine) startTurn(ctx context.Context, w registry.PRWork) {
 	run, why := e.fixRunOf(ctx, w)
 	if why != "" {
@@ -296,15 +299,17 @@ func (e *Engine) startTurn(ctx context.Context, w registry.PRWork) {
 		e.resumeTurn(ctx, w, run, fc, nil)
 		return
 	}
+	if e.threadsWait(ctx, w, "its start") { // the start reads the other reviewers' items as the poll identity
+		return
+	}
 	turn := fixerTurn{Work: w.ID, Cycle: w.Cycle, Checkout: fc.Name, CheckoutPath: fc.Path, HeadBefore: fc.Head, Identity: run.role.Identity,
 		Timeout: run.role.Timeout.Duration, State: turnRunning}
 	l := e.loopOf(w)
-	others := e.readExternal(ctx, w, run.pr, l) // fix_external.go: the other reviewers' items, before the turn
 	started, err := e.d.Runtime.StartFixer(ctx, runtime.FixerStart{Work: w.ID, Key: workKey(w), Checkout: fc.Path, Env: e.fixerEnv(run, fc),
 		Role: run.role, Cycle: w.Cycle, Input: e.fixerInput(w, run, fc), External: fixwork.ExternalFile, Record: func(ctx context.Context, r store.Run) error {
 			turn.Run, turn.Report, turn.Started = r.ID, store.Deref(r.ReportPath), e.now()
 			e.placeReview(w, run, turn.Report)
-			e.handOthers(ctx, w, run, l, others, turn.Report)
+			e.handOthers(ctx, w, run, l, e.readExternal(ctx, w, run.pr, l), turn.Report) // fix_external.go: read once the start goes out
 			return e.writeTurn(w, turn)
 		}})
 	var wait *runtime.WaitError

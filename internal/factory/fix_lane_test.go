@@ -41,7 +41,9 @@ import (
 // identity; resumeWait, when it answers an error for the n-th resume (from
 // 0), has that resume answer it before it acts (a wait: the drain, a
 // memory hold, a new pause); startRenewed has StartFixer say the fixer it
-// parked acted as another identity.
+// parked acted as another identity; startErr and promptErr are what every
+// StartFixer and PromptFixer call answers before it acts (a hold: the
+// Mac's memory, the drain).
 type fakeFixer struct {
 	starts       []runtime.FixerStart
 	runs         map[string]runtime.FixerRunState
@@ -72,6 +74,7 @@ type fakeFixer struct {
 	renewStale   bool
 	resumeWait   func(n int) error
 	startRenewed bool // StartFixer parked an earlier loop's fixer of another identity
+	promptErr    error
 }
 
 // newFixerRun records a new working run of the fake fixer and returns its
@@ -169,6 +172,10 @@ func (f *fakeRuntime) PromptFixer(ctx context.Context, s runtime.FixerStart) (ru
 	if w := f.pauses[s.Role.AgentKind()]; w != nil {
 		f.mu.Unlock()
 		return runtime.FixerTurn{}, w
+	}
+	if err := f.fixer.promptErr; err != nil {
+		f.mu.Unlock()
+		return runtime.FixerTurn{}, err
 	}
 	if was := f.fixer.identity[s.Work]; was != "" && was != s.Role.Identity {
 		f.fixer.refused = append(f.fixer.refused, s)

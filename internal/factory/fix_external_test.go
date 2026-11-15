@@ -2,6 +2,7 @@ package factory
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,6 +11,8 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/attention"
+	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/factory/runtime"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/postreview"
@@ -229,6 +232,126 @@ func TestAReplyOfYoursAfterTheFixersCallIsMarkedYourDecision(t *testing.T) {
 				t.Fatalf("thread %+v, want your decision marked with its link, for the fixer to build", th)
 			}
 			_ = run
+		})
+	}
+}
+
+// A fixer's start or a next cycle's prompt that waits (a hold of the
+// Mac's memory, the drain, a CLI logged out: the runtime's holds, which
+// StartFixer and PromptFixer answer) reads nothing on GitHub while it
+// waits, and reads the other reviewers' items once, one read of each list,
+// when the start goes out (the run's record, Record, after the holds). A
+// start that waits below the floor reads nothing either and says so once
+// (fix.waits), from the first tick on or after it; one below the floor
+// before its loop started waits in line, with no lease (the review of
+// T4a.3a, its P2-1).
+func TestAStartThatWaitsReadsGitHubOnlyWhenItGoesOut(t *testing.T) {
+	hold := &runtime.WaitError{Who: "memory", What: "the Mac's memory is critical"}
+	low := func(r *settleRig) {
+		r.threads.mu.Lock()
+		defer r.threads.mu.Unlock()
+		r.threads.rates["talkable-app"] = github.RateLimit{Limit: 5000, Remaining: 312, ResetAt: r.clock.Now().Add(2 * time.Hour)}
+	}
+	holdStart := func(r *settleRig, err error) {
+		r.rt.mu.Lock()
+		defer r.rt.mu.Unlock()
+		r.rt.fixer.startErr = err
+	}
+	queued := func(r *settleRig) registry.PRWork {
+		r.fixes.handOver(shopPR)
+		w := r.queueFix(shopPR, headA)
+		r.fixTick()
+		return w
+	}
+	const waits = "its start waits to read the PR's threads on GitHub: github budget: talkable-app at 312 points"
+	for _, tc := range []struct {
+		name string
+		// begin runs the loop up to the start (or the prompt) that waits;
+		// it returns the work.
+		begin func(r *settleRig) registry.PRWork
+		// end lets the start go out (nil: it stays waiting).
+		end func(r *settleRig)
+		// lowAfter makes the poll identity's budget low after begin.
+		lowAfter  bool
+		waits     string
+		leaseless bool
+	}{
+		{name: "a first turn's start, the budget fine", begin: func(r *settleRig) registry.PRWork {
+			holdStart(r, hold)
+			return queued(r)
+		}, end: func(r *settleRig) { holdStart(r, nil) }},
+		{name: "a next cycle's prompt, the budget fine", begin: func(r *settleRig) registry.PRWork {
+			w, _ := r.fixerAtWork(r.fixes, shopPR)
+			r.rt.mu.Lock()
+			r.rt.fixer.promptErr = hold
+			r.rt.mu.Unlock()
+			r.toNextCycle(w, 1, headB)
+			return w
+		}, end: func(r *settleRig) {
+			r.rt.mu.Lock()
+			defer r.rt.mu.Unlock()
+			r.rt.fixer.promptErr = nil
+		}},
+		{name: "below the floor after the first tick", begin: func(r *settleRig) registry.PRWork {
+			holdStart(r, hold)
+			return queued(r)
+		}, lowAfter: true, waits: waits},
+		{name: "below the floor before the first start", begin: func(r *settleRig) registry.PRWork {
+			low(r)
+			return queued(r)
+		}, waits: waits, leaseless: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newSettleRig(t)
+			r.cfg.GitHub.BudgetFloor = 500
+			w := tc.begin(r)
+			if tc.lowAfter {
+				low(r)
+			}
+			started := len(r.threads.readsOf())
+			for range 6 {
+				r.clock.Add(45 * time.Second)
+				r.fixTick()
+			}
+			if reads := r.threads.readsOf()[started:]; len(reads) != 0 {
+				t.Fatalf("%d reads of GitHub in six ticks of a start that waits: %+v", len(reads), reads)
+			}
+			if tc.waits != "" {
+				if reads := r.threads.readsOf(); len(reads) != 0 {
+					t.Fatalf("reads %+v of a start below the floor, want none", reads)
+				}
+				if evs := r.eventsWith("fix.waits", tc.waits); len(evs) != 1 {
+					t.Fatalf("fix.waits %+v, want %q said once", r.events(0, "fix.waits"), tc.waits)
+				}
+			}
+			if tc.leaseless {
+				if got := r.work(w.ID); got.Phase != registry.PRWorkQueued || got.LeaseHolder != "" {
+					t.Fatalf("below the floor the fix is %s, its lease %q, want it in line with no lease", got.Phase, got.LeaseHolder)
+				}
+				if n := len(r.rt.fixerStarts()); n != 0 {
+					t.Fatalf("%d starts of the fixer below the floor", n)
+				}
+			}
+			if tc.end == nil {
+				return
+			}
+			turns := len(r.rt.fixerTurns())
+			tc.end(r)
+			r.fixTick()
+			if got := r.rt.fixerTurns(); len(got) != turns+1 || got[len(got)-1].External != fixwork.ExternalFile {
+				t.Fatalf("the turns %+v, want the start gone out naming the external file", got)
+			}
+			count := map[string]int{}
+			for _, rd := range r.threads.readsOf()[started:] {
+				if rd.identity != "talkable-app" || !rd.bounded {
+					t.Fatalf("read %+v, want it as the poll identity, under a deadline", rd)
+				}
+				count[rd.what]++
+			}
+			if want := map[string]int{"threads": 1, "reviews": 1, "comments": 1}; !maps.Equal(count, want) {
+				t.Fatalf("reads %v as the start went out, want one of each list", count)
+			}
+			r.externalOf(w.ID)
 		})
 	}
 }

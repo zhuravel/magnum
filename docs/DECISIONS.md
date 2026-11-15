@@ -29061,6 +29061,24 @@ skill versions); people add theirs to the sections before it, at the end of the 
     T4a.3b; and the CLI's routing of `magnum fix` to the factory to T7. fix_test's and fix_loop_test's rows whose code
     is this branch's are the reads above (the settle's and the loop end's looks); their other rows stay where
     T4a.2's list put them.
+  - The fix round of T4a.3a's review, P2-1: a start or a prompt that waits reads GitHub only when it goes out. The
+    lane read the other reviewers' items (three lists as the poll identity, each paging) before `StartFixer` and
+    `PromptFixer`, whose holds (the drain, the engine's holds, a pause, the Mac's memory, a CLI logged out, the
+    gate and the preflight) come after the read, and checked no floor there: a start that waited on a memory hold
+    or a drain read all three lists again at every tick, about 240 calls an hour of the poll identity's budget,
+    magnum's polling budget, also below the floor. Now the read is made in the run's record (`Record`), which the
+    runtime calls once its holds passed, the agent started and the run made, and `startTurn` and `promptTurn`
+    check the floor before they call the runtime (`threadsWait`: "its start", "its prompt", said once), never
+    inside `Record`, where a wait would end a run whose agent already started. A read that fails or times out in
+    `Record` fails nothing: no file, and the fixer answers magnum's findings alone, as before. Chosen over an
+    exported check of the runtime's holds before the read: that check would run the holds twice and leave a hold
+    that comes between it and the start to read again at the next tick, and would add an export for one caller;
+    the cost of the record is the read's time, 30 seconds at most, between the agent's start and its prompt, where
+    the agent waits idle in its pane. Test, failing first: `TestAStartThatWaitsReadsGitHubOnlyWhenItGoesOut` (a
+    first turn's start and a next cycle's prompt held for six ticks, then let go: no read while they wait, one read
+    of each list as they go out; below the floor after the first tick: no read, the wait said once; below the floor
+    before the first start: no read, no lease, the wait said once, which also fails the mutant that drops
+    `startFix`'s floor check, a survivor of the review).
 
 ## Learned rules
 

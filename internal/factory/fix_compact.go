@@ -459,19 +459,23 @@ func (e *Engine) forgetContextUnknown(w registry.PRWork) {
 // (the turn's own record may still name the old one, when a restart cut
 // the record after a renewal that acted), whose App token the turn
 // refreshes. A prompt that waits (a pause, the drain) is tried at the next
-// tick; a fixer whose session is gone, or a prompt that failed, ends the
-// loop as failed.
+// tick, and reads nothing on GitHub until it goes out (the other reviewers'
+// items are read in the run's record, after PromptFixer's holds; below the
+// floor it waits before PromptFixer: threadsWait); a fixer whose session is
+// gone, or a prompt that failed, ends the loop as failed.
 func (e *Engine) promptTurn(ctx context.Context, w registry.PRWork, run *fixRun, t fixerTurn) {
+	if e.threadsWait(ctx, w, "its prompt") { // the prompt reads the other reviewers' items as the poll identity
+		return
+	}
 	fc := e.turnCheckout(w, t)
 	l := e.loopOf(w)
-	others := e.readExternal(ctx, w, run.pr, l) // fix_external.go: the other reviewers' items, before the cycle's prompt
 	turn, err := e.d.Runtime.PromptFixer(ctx, runtime.FixerStart{Work: w.ID, Key: workKey(w), Env: e.fixerEnv(run, fc), Role: run.role,
 		Cycle: w.Cycle, Input: e.fixerInput(w, run, fc), External: fixwork.ExternalFile, Record: func(ctx context.Context, r store.Run) error {
 			next := t
 			next.Run, next.Report, next.Started, next.State = r.ID, store.Deref(r.ReportPath), e.now(), turnRunning
 			next.Identity = run.role.Identity
 			e.placeReview(w, run, next.Report)
-			e.handOthers(ctx, w, run, l, others, next.Report)
+			e.handOthers(ctx, w, run, l, e.readExternal(ctx, w, run.pr, l), next.Report) // fix_external.go: read once the prompt goes out
 			return e.writeTurn(w, next)
 		}})
 	var wait *runtime.WaitError
