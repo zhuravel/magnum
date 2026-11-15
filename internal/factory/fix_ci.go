@@ -49,7 +49,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"slices"
-	"sync"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/factory/registry"
@@ -81,7 +81,6 @@ type CIClients struct {
 	source func(name string) (identity.Source, bool)
 	mints  func(name string) bool
 	log    *slog.Logger
-	mu     sync.Mutex
 }
 
 var _ PRCI = (*CIClients)(nil)
@@ -347,7 +346,7 @@ func (e *Engine) ensureCIRead(ctx context.Context, a *ciAsk, as string) {
 	if a.f.CIFix.Read.Head != "" {
 		return
 	}
-	pr, repo := a.ci.PR, a.ci.Repo
+	pr := a.ci.PR
 	read := fixwork.CIFailRead{Head: pr.HeadSHA, At: e.now()}
 	unread := func(err error) {
 		read.Unread = true
@@ -360,21 +359,9 @@ func (e *Engine) ensureCIRead(ctx context.Context, a *ciAsk, as string) {
 		}
 	}
 	var file fixwork.CIFailures
-	switch {
-	case e.d.CI == nil:
-		unread(errors.New("this factory build reads no CI on GitHub"))
-	default:
-		gh, release, err := e.d.CI.Actions(ctx, as)
-		if err != nil {
-			unread(err)
-			break
-		}
-		got, f, err := fixwork.ReadCIFailures(ctx, gh, repo.Owner, repo.Name, pr, fixwork.CIChecksFor(a.f.CI.FailedRuns, a.w.CIFix.Base), read.At)
-		release()
-		if err != nil {
-			unread(err)
-			break
-		}
+	if got, f, err := e.readCIFailed(ctx, a, as, read.At); err != nil {
+		unread(err)
+	} else {
 		read, file = got, f
 	}
 	if read.Moved != nil {
@@ -390,6 +377,20 @@ func (e *Engine) ensureCIRead(ctx context.Context, a *ciAsk, as string) {
 		return
 	}
 	a.f.CIFix.Read = read
+}
+
+// readCIFailed reads why a's failed checks failed at at
+// (fixwork.ReadCIFailures), in a batch of Actions calls as identity as.
+func (e *Engine) readCIFailed(ctx context.Context, a *ciAsk, as string, at time.Time) (fixwork.CIFailRead, fixwork.CIFailures, error) {
+	if e.d.CI == nil {
+		return fixwork.CIFailRead{}, fixwork.CIFailures{}, errors.New("this factory build reads no CI on GitHub")
+	}
+	gh, release, err := e.d.CI.Actions(ctx, as)
+	if err != nil {
+		return fixwork.CIFailRead{}, fixwork.CIFailures{}, err
+	}
+	defer release()
+	return fixwork.ReadCIFailures(ctx, gh, a.ci.Repo.Owner, a.ci.Repo.Name, a.ci.PR, fixwork.CIChecksFor(a.f.CI.FailedRuns, a.w.CIFix.Base), at)
 }
 
 // writeCIRead writes the CI reader's file of read (ci-failures.json and its

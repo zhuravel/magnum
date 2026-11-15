@@ -148,11 +148,9 @@ type requiredCI = fixwork.RequiredCI
 
 var (
 	requiredCIOf    = fixwork.RequiredCIOf
-	headRead        = fixwork.HeadRead
 	enforcedMissing = fixwork.EnforcedMissing
 	withMissing     = fixwork.WithMissing
 	seenRequired    = fixwork.SeenRequired
-	failedRequired  = fixwork.FailedRequired
 	ciEntries       = fixwork.CIEntries
 	openCIOf        = fixwork.OpenCIOf
 	checkResult     = fixwork.CheckResult
@@ -258,9 +256,7 @@ const (
 type ciFailuresJSON = fixwork.CIFailures
 
 var (
-	ciReadKey      = fixwork.CIReadKey
 	ciRunNow       = fixwork.CIRunNow
-	runFailed      = fixwork.RunFailed
 	writeCIFiles   = fixwork.WriteCIFiles
 	copyCIFiles    = fixwork.CopyCIFiles
 	ciFailuresText = fixwork.CIFailuresText

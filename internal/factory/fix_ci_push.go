@@ -24,6 +24,7 @@ package factory
 // CI fix reads its failure (fixwork.CIShape3).
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -123,7 +124,7 @@ func (e *Engine) ciAfterPushes(ctx context.Context) {
 // the factory's push.
 func (e *Engine) ciAfterPush(ctx context.Context, w registry.PRWork, path string, raw []byte, now time.Time) {
 	done := func() {
-		if b, err := os.ReadFile(path); err == nil && string(b) == string(raw) { // a newer push rewrote it: that one waits
+		if b, err := os.ReadFile(path); err == nil && bytes.Equal(b, raw) { // a newer push rewrote it: that one waits
 			if err := os.Remove(path); err != nil {
 				e.log.Warn("fix lane: drop the factory's push", "work", w.ID, "err", err)
 			}
