@@ -29444,6 +29444,46 @@ skill versions); people add theirs to the sections before it, at the end of the 
     right, are proved by the mutants that drop startFix's drain, pause and floor checks, and the drop by the one that
     drops the rule. `magnum fix --wait`'s words of a held fix (`HeldFixStarts`) stay the engine's: the CLI reaches the
     factory's fix commands in T7.
+- **The fix data's readers split at the flip** (item 2 of T4a.3b; the brief check's J2). The owner's rule "every reader
+  moves with its data": a PR the factory fixes (magnum's owner row names the factory, or the way back) reads magnum's
+  records from before its flip and the factory's from it, so each loop counts once, on its side, and nothing drops at
+  the flip; a PR magnum owns (no owner row, one the way back returned included, whose later loops are magnum's) reads
+  magnum's whole, and nothing of the factory's. The flip is the owner row's (`fixwork.FixOwner.Since`: its At, the
+  At of the flip a returning row returns from), which `pr_work.flipped_at` copies at the import.
+  - The factory's countable record (J2: loop.json held the newest loop alone, and the factory's events carry words
+    alone, task 0 for an own PR and no PR subject, which no reader parses): counters carried across loops in the
+    loop's record, as Runs is (`fixLoop.Counts`, `nextLoop`): the loops whose first turn went out, by who asked them
+    (`turnStarted`, as magnum counts a fix.start of cycle 1), the cycle of the newest turn, the pushes GitHub confirmed
+    with the commits each listed and the threads the fixer replied in (the settle that read the report,
+    `countSettle`, once per run: `Settled` names it, so a settle run again after a restart counts nothing twice).
+    Whether the newest end left the PR to you is the loop record's own end (an attention raised and nothing after it,
+    `leftToYou`). Chosen over a per-PR ledger beside it: the loop record is the one file every fix path already reads
+    and writes, atomically, and the counters change in the same write as the state that makes them; no migration. A
+    record the lane cannot read starts again (loopOf), and the readers that keep counts (the status file) keep the
+    larger.
+  - The factory's readers: `FixRecords` folds magnum's events of a PR the factory fixes from before its flip alone
+    and marks it `Owned` (an owner row that does not read is an error, as a failed read: the split would be a
+    guess); `Engine.withFactoryFixes` adds the factory's own record from its PR work and loop record (its counts, the
+    newest loop's cycle and whether it left the PR to you once a loop of its went out, a loop at work: a busy phase,
+    the wait for magnum's re-review, a next cycle in line, and your opt-out of its fixes), and prstatus' FixLoop
+    follows them (`fixLoopOf`: for an Owned PR, the factory's loop at work and opt-out stand in for magnum's row,
+    from before the flip); a loop record that cannot be read keeps the status file as it was, logged once.
+    `FixLoopsOf` (`magnum factory stats`) splits the same way, the factory's counts read from the PR work's
+    loop.json.
+  - Tests, each with loops on both sides of the flip, a PR with no owner row and a returned PR's row (J4, where they
+    are): `TestFixLoopsCountsTheLoopsOfAPRByWhoStartedThem`, `TestFixLoopsCountTheFixersPushesAndCommits`,
+    `TestFixRecordsFoldTheFixEventsOfAPR` (a returning row splits at the flip it returns from; an owner row that does
+    not read fails), `TestFixRecordsIgnoreCommentPosted` (the factory's record: posts on both sides count nothing),
+    `TestAChangeOfMagnumsFixLoopChangesTheStatusFile` (handed over with no loop of the factory's yet, magnum's row
+    from before the flip not read; the factory's loop at work, its push re-reviewed, its end on you, your opt-out),
+    `TestTheFixLoopsCountsInTheStatusFileNeverGoDown` (the factory's counts added, and a record that counts fewer),
+    `TestAnUnreadableFixRecordKeepsTheStatusFile` (the factory's loop record), the CLI's
+    `TestStatsCountsManualFixStartsOnFactoryPRs`, and the new `TestAReturnedPRsStatusFileReadsMagnumsFixLoopAlone`
+    and `TestTheLoopRecordCountsTheFactorysFixLoops` (fixwork's `TestTheFixRecordsSplitAtTheFlipTheOwnerRowNames`).
+    They use the new `Owned` and `Counts`, so their failure was shown with the base's behavior switched back in: no
+    split (the owner row unread) fails the four magnum readers' tests and the CLI's, no factory record fails the three
+    status-file tests, a returned PR read as the factory's fails its test, and no count of the loop, of the settle, or
+    a settle counted twice fails the record's.
 
 ## Learned rules
 

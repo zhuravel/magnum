@@ -30,6 +30,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"strings"
 	"time"
@@ -89,6 +90,9 @@ func (e *Engine) writePRStatuses(ctx context.Context, tasks []registry.Task, sta
 		}
 	}
 	fixes, err := e.d.Magnum.FixRecords(ctx, refs)
+	if err == nil {
+		fixes, err = e.withFactoryFixes(ctx, fixes)
+	}
 	if err != nil {
 		e.statusReadFailed(err)
 		return
@@ -282,16 +286,64 @@ func verdictOf(exit string) prstatus.Verdict {
 	return prstatus.VerdictNone
 }
 
-// fixLoopOf is magnum's fix loop on the PR in the file's words, from its
-// row (st: running, its cycle, or fix off) and its record (fix): none
+// withFactoryFixes adds to fixes, magnum's records of the PRs
+// (Magnum.FixRecords), the factory's own record of each PR the factory
+// fixes from its flip on (fix.Owned; the brief check's J2 on T4a.3b): its
+// loops' counts (the loop record's Counts), the newest loop's cycle and
+// whether its end left the PR to you once a loop of its went out, a loop
+// at work (a busy phase, the wait for magnum's re-review, or a next cycle
+// in line) and your opt-out of its fixes. A PR the factory has no work of
+// adds nothing; a PR magnum fixes (no owner row, one the way back returned
+// included) keeps magnum's record whole. A loop record that cannot be read
+// is an error: the file keeps its last content.
+func (e *Engine) withFactoryFixes(ctx context.Context, fixes map[PRRef]FixRecord) (map[PRRef]FixRecord, error) {
+	out := make(map[PRRef]FixRecord, len(fixes))
+	for ref, rec := range fixes {
+		out[ref] = rec
+		if !rec.Owned {
+			continue
+		}
+		w, err := e.reg.PRWorkOf(ctx, ref.Repo, ref.Number)
+		if errors.Is(err, registry.ErrNotFound) {
+			continue
+		} else if err != nil {
+			return nil, err
+		}
+		l, _, err := e.readLoop(w)
+		if err != nil {
+			return nil, fmt.Errorf("the factory's fix record of %s: %w", prLabel(ref), err)
+		}
+		c := l.Counts
+		rec.Loops, rec.Pushes, rec.Threads = rec.Loops+c.loops(), rec.Pushes+c.Pushes, rec.Threads+c.Threads
+		rec.Running = registry.PRWorkBusy(w.Phase) || w.Phase == registry.PRWorkReviewing || (w.Phase == registry.PRWorkQueued && w.Cycle > 1)
+		rec.Off = w.FixOff != nil
+		switch {
+		case rec.Running:
+			rec.Cycle, rec.LeftToYou = w.Cycle, false
+		case c.loops() > 0:
+			rec.Cycle, rec.LeftToYou = c.Cycle, l.leftToYou()
+		}
+		out[ref] = rec
+	}
+	return out, nil
+}
+
+// fixLoopOf is the fix loop on the PR in the file's words, from magnum's
+// row (st: running, its cycle, or fix off) and the record (fix): none
 // before a first loop, needs you while the newest loop's end left the PR
-// to you and it still needs your attention, else done.
+// to you and it still needs your attention, else done. For a PR the
+// factory fixes (fix.Owned), its loop at work and your opt-out of its
+// fixes stand in for magnum's row, which is from before the flip.
 func fixLoopOf(st PRState, fix FixRecord) prstatus.FixLoop {
 	fl := prstatus.FixLoop{State: prstatus.FixDone, Cycle: fix.Cycle, Pushes: fix.Pushes, ThreadsAnswered: fix.Threads}
+	running, cycle, off := st.Fixing, st.Fix.Cycle, st.FixOff
+	if fix.Owned {
+		running, cycle, off = fix.Running, fix.Cycle, fix.Off
+	}
 	switch {
-	case st.Fixing:
-		fl.State, fl.Cycle = prstatus.FixRunning, max(st.Fix.Cycle, 0)
-	case st.FixOff:
+	case running:
+		fl.State, fl.Cycle = prstatus.FixRunning, max(cycle, 0)
+	case off:
 		fl.State = prstatus.FixOff
 	case fix.Loops == 0:
 		fl.State = prstatus.FixNone

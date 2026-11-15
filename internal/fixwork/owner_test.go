@@ -63,3 +63,23 @@ func TestARowThatIsNoOwnerIsAFailedRead(t *testing.T) {
 		t.Error("Value wrote an owner this build does not know")
 	}
 }
+
+// The fix records split at the flip the owner row names (FixOwner.Since):
+// a PR the factory fixes at its At, and one going back to magnum at the
+// flip it returns from (Flipped), else its At.
+func TestTheFixRecordsSplitAtTheFlipTheOwnerRowNames(t *testing.T) {
+	flip, back := time.Date(2026, 11, 13, 9, 30, 0, 0, time.UTC), time.Date(2026, 11, 14, 8, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name string
+		o    FixOwner
+		want time.Time
+	}{
+		{"the factory's", FixOwner{Owner: OwnerFactory, At: flip}, flip},
+		{"returning, from its flip", FixOwner{Owner: OwnerReturning, At: back, Flipped: flip}, flip},
+		{"returning, with no flip named", FixOwner{Owner: OwnerReturning, At: back}, back},
+	} {
+		if got := tc.o.Since(); !got.Equal(tc.want) {
+			t.Errorf("%s: Since = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

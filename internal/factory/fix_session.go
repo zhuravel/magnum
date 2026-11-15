@@ -334,7 +334,8 @@ func (e *Engine) startTurn(ctx context.Context, w registry.PRWork) {
 }
 
 // turnStarted counts the fixer's turn on PR work w (the loop's record's
-// Runs, for the cap's words) once its prompt went out (run id, as run in
+// Runs, for the cap's words; its Counts, the loop once its first turn went
+// out and the cycle at work) once its prompt went out (run id, as run in
 // checkout fc), with fix.start; words says how a next cycle found its
 // fixer ("" for a loop's first cycle, started fresh).
 func (e *Engine) turnStarted(ctx context.Context, w registry.PRWork, run *fixRun, fc FixCheckout, id, words string) {
@@ -344,6 +345,14 @@ func (e *Engine) turnStarted(ctx context.Context, w registry.PRWork, run *fixRun
 			l = fixLoop{Work: w.ID, StartedAt: e.now().UTC()}
 		}
 		l.Runs++
+		if l.Unstarted { // the loop's first turn went out: it counts, by who asked it
+			if l.By == engine.AutofixBy {
+				l.Counts.ByAutofix++
+			} else {
+				l.Counts.ByHand++
+			}
+		}
+		l.Counts.Cycle = w.Cycle
 		l.turnOut() // the loop is started, and its cycle's span holds a fixer at work
 		if err := e.writeLoop(w, l); err != nil {
 			e.log.Warn("fix lane: count a fixer's turn", "work", w.ID, "err", err)

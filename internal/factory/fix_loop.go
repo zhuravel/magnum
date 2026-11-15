@@ -116,7 +116,42 @@ type fixLoop struct {
 	// OthersUnread is what the fixer of the last cycle did not get of the
 	// other reviewers' items ("not read (HTTP 502)"; "" when it got all).
 	OthersUnread string `json:"others_unread,omitempty"`
+	// Counts are what the factory's loops on the PR did, carried across its
+	// loops as Runs is (nextLoop): the factory's countable record of its
+	// fix loops, which the readers of the fix records take from the PR's
+	// flip on (FixRecords, FixLoopsOf).
+	Counts fixCounts `json:"counts,omitzero"`
 }
+
+// fixCounts are what the factory's fix loops on a PR did, counted across
+// its loops (fixLoop.Counts; the brief check's J2 on T4a.3b: loop.json held
+// the newest loop alone, and the factory's events carry words alone, which
+// no reader parses): the loops whose first turn went out, by who asked
+// them (engine.AutofixBy, else by hand; turnStarted), the cycle of the
+// newest turn that went out, and, from each settle that read its run's
+// report (decideTurn), the pushes GitHub confirmed with the commits each
+// listed (one at least, as magnum counts a push that names none) and the
+// review threads the fixer replied in (the report's count). Settled is the
+// run whose settle counted last, so a settle run again after a restart
+// counts nothing twice. Counts only, never an event's text.
+type fixCounts struct {
+	ByHand    int    `json:"by_hand,omitempty"`
+	ByAutofix int    `json:"by_autofix,omitempty"`
+	Cycle     int    `json:"cycle,omitempty"`
+	Pushes    int    `json:"pushes,omitempty"`
+	Commits   int    `json:"commits,omitempty"`
+	Threads   int    `json:"threads,omitempty"`
+	Settled   string `json:"settled,omitempty"`
+}
+
+// loops counts the loops whose first turn went out.
+func (c fixCounts) loops() int { return c.ByHand + c.ByAutofix }
+
+// leftToYou says whether the newest loop's end left the PR to you: it
+// raised an attention (needs you, the cap, a failure) and nothing came
+// after it (a new loop's start, a stop), as magnum's fix events say it for
+// its own loops (FixRecord.LeftToYou).
+func (l fixLoop) leftToYou() bool { return l.Attention != nil && l.Ended == l.Attention.Cause }
 
 // loopLift is what a settle that pushed nothing and left nothing found its
 // fixer did of every call of the attention its loop started over (Over):
@@ -412,7 +447,12 @@ func (e *Engine) loopPath(w registry.PRWork) string {
 
 // readLoop is PR work w's loop record; false when it has none.
 func (e *Engine) readLoop(w registry.PRWork) (fixLoop, bool, error) {
-	b, err := os.ReadFile(e.loopPath(w))
+	return readLoopFile(e.loopPath(w))
+}
+
+// readLoopFile is the loop record at path; false when there is none.
+func readLoopFile(path string) (fixLoop, bool, error) {
+	b, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return fixLoop{}, false, nil
 	}
@@ -421,7 +461,7 @@ func (e *Engine) readLoop(w registry.PRWork) (fixLoop, bool, error) {
 	}
 	var l fixLoop
 	if err := json.Unmarshal(b, &l); err != nil {
-		return fixLoop{}, false, fmt.Errorf("%s: %w", e.loopPath(w), err)
+		return fixLoop{}, false, fmt.Errorf("%s: %w", path, err)
 	}
 	return l, true, nil
 }
@@ -478,8 +518,9 @@ func (e *Engine) beginLoop(w registry.PRWork, by string) error {
 
 // nextLoop is the record a loop that starts on PR work w at now begins
 // with, before its span (beginLoop; the decide reads the calls it would
-// ask): of the earlier loop its count of the fixer's turns, its pane's
-// missing context figure and the optional calls, and the calls you are
+// ask): of the earlier loop its count of the fixer's turns and its counts
+// (Counts), its pane's missing context figure and the optional calls, and
+// the calls you are
 // asked: those the earlier loop's held end asked while that attention is
 // not lifted; magnum's, as the import took them, for the PR's first loop
 // since the handover; and, after a loop no turn of which went out (a start
@@ -494,7 +535,7 @@ func (e *Engine) beginLoop(w registry.PRWork, by string) error {
 func (e *Engine) nextLoop(w registry.PRWork, by string, now time.Time) fixLoop {
 	prev, had, _ := e.readLoop(w)
 	l := fixLoop{Work: w.ID, StartedAt: now, By: by, Runs: prev.Runs, ContextUnknown: prev.ContextUnknown, Optional: prev.Optional,
-		Unstarted: true, Spans: prev.Spans, SpansCut: prev.SpansCut}
+		Unstarted: true, Spans: prev.Spans, SpansCut: prev.SpansCut, Counts: prev.Counts}
 	over := prev.Attention
 	if over == nil {
 		over = prev.Over

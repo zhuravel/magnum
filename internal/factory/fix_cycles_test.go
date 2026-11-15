@@ -48,6 +48,43 @@ func (r *settleRig) toNextCycle(w registry.PRWork, cycle int, push string) {
 	}
 }
 
+// The factory's loop record counts its fix loops on the PR across its
+// loops (T4a.3b's J2: loop.json held the newest loop alone, and the
+// factory's events carry words alone, which no reader parses, so nothing
+// could count them): a loop once its first turn went out, by who asked
+// it, the cycle of the newest turn, the pushes GitHub confirmed with the
+// commits each listed and the threads the fixer replied in; whether the
+// newest end left the PR to you; a settle run again counts nothing twice;
+// and the next loop carries the counts on.
+func TestTheLoopRecordCountsTheFactorysFixLoops(t *testing.T) {
+	r := newSettleRig(t)
+	w, _ := r.fixerAtWork(r.fixes, shopPR)
+	if c := r.loop(w.ID).Counts; c != (fixCounts{ByHand: 1, Cycle: 1}) {
+		t.Fatalf("the counts once the loop's first turn went out: %+v", c)
+	}
+	r.toNextCycle(w, 1, headB) // cycle 1 pushed one commit and replied in 2 threads
+	if c := r.loop(w.ID).Counts; c.ByHand != 1 || c.Cycle != 2 || c.Pushes != 1 || c.Commits != 1 || c.Threads != 2 {
+		t.Fatalf("the counts at cycle 2's turn: %+v", c)
+	}
+	_, run := r.turnOf(w.ID)
+	r.report(run, nil, "2101 P1 app/models/offer.rb:42: not fixed. The author's call: a schema change")
+	r.rt.endFixer(run, store.RunEnded, "", false)
+	r.fixTick()
+	l := r.loop(w.ID)
+	if want := (fixCounts{ByHand: 1, Cycle: 2, Pushes: 1, Commits: 1, Threads: 4, Settled: run}); l.Counts != want || !l.leftToYou() {
+		t.Fatalf("the counts after cycle 2 needed you: %+v (left to you %v), want %+v left to you", l.Counts, l.leftToYou(), want)
+	}
+	again := l
+	again.countSettle(run, fixwork.FixReport{Pushed: []fixwork.FixCommit{{SHA: headC[:7]}}, Replied: "2 threads (2 fixed)"}, true)
+	if again.Counts != l.Counts {
+		t.Fatalf("a settle of the same run counted again: %+v, want %+v", again.Counts, l.Counts)
+	}
+	r.nextLoop()
+	if l := r.loop(w.ID); l.Counts.ByHand != 2 || l.Counts.Cycle != 1 || l.Counts.Pushes != 1 || l.Counts.Threads != 4 || l.leftToYou() {
+		t.Fatalf("the next loop's counts %+v (left to you %v), want the earlier loop's carried on and one more loop", l.Counts, l.leftToYou())
+	}
+}
+
 // loopAtCycle2 runs a loop on shopPR, of cap cycles, to the start of its
 // cycle 2, whose fixer toReviewing parked after cycle 1.
 func (r *settleRig) loopAtCycle2(cycles int) registry.PRWork {

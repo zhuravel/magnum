@@ -15,6 +15,7 @@ import (
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/factory/registry/registrytest"
 	"github.com/zhuravel/magnum/internal/factory/stats"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
@@ -679,6 +680,52 @@ func TestStatsCountsManualFixStartsOnFactoryPRs(t *testing.T) {
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the report lacks %q:\n%s", want, out)
+		}
+	}
+
+	// The PR hands over to the factory a day ago (T4a.3b's J2): magnum's
+	// loops before its flip and the factory's own from it (its loop record's
+	// counts), each counted once, on its side: magnum's starts above, made
+	// now, are after the flip and count no more.
+	_, pr := inspSeedPR(t, st, "example/shop", 4530, store.PRReviewed, nil)
+	flip := time.Now().UTC().Add(-24 * time.Hour).Truncate(time.Second)
+	owner, err := fixwork.FixOwner{Owner: fixwork.OwnerFactory, At: flip, By: "magnum fix --handover"}.Value()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetKV(ctx, fixwork.KVPRFixOwner(pr.ID), owner); err != nil {
+		t.Fatal(err)
+	}
+	for _, ev := range []struct {
+		at time.Time
+		by string
+	}{{flip.Add(-time.Hour), "magnum fix"}, {flip.Add(-time.Hour), engine.AutofixBy}, {flip.Add(time.Minute), "magnum fix"}} {
+		data, err := json.Marshal(map[string]any{"cycle": 1, "by": ev.by})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.AppendEvent(ctx, store.Event{At: ev.at, Subject: &subject, Kind: "fix.start", Message: "claude-fix fixes", Data: data}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := dt.ctx.Layout.FactoryPRWork("example/shop", 4530)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "loop.json"), []byte(`{"work": 1, "counts": {"by_hand": 2, "cycle": 1}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dt.stdout.Reset()
+	if code := dt.run("factory", "stats"); code != 0 {
+		t.Fatalf("exit %d after the flip, stderr: %s", code, dt.stderr)
+	}
+	out = dt.stdout.String()
+	for _, want := range []string{
+		"- PR-12316 (example/shop#4530): fix loops on its PR: 3 by hand, 1 by autofix",
+		"Fix loops started by hand on factory PRs: 3.",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("after the flip the report lacks %q:\n%s", want, out)
 		}
 	}
 }

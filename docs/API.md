@@ -14871,9 +14871,14 @@ func FixLoopsOf(ctx context.Context, l paths.Layout, refs []PRRef) (map[PRRef]Fi
     FixLoopsOf counts, per PR of refs, the fix loops magnum's registry in
     layout l recorded: its fix.start events of cycle 1 (a later cycle is
     the same loop), by who started each (engine.AutofixBy, or by hand),
-    and its fix.pushed events with the commits each names (one that names none
-    is one commit: a push carries at least one), over the whole history the
-    registry keeps ([daemon] keep_events). A PR it has no event of counts zero.
+    and its fix.pushed events with the commits each names (one that names
+    none is one commit: a push carries at least one), over the whole history
+    the registry keeps ([daemon] keep_events). The records split at the flip
+    (magnumFixSince): for a PR whose owner row names the factory (or the way
+    back), magnum's events before its flip, and the factory's own counts from
+    it (its loop record's Counts, factoryLoopAt), so a loop counts once,
+    on its side; a PR with no owner row (magnum's, a PR the way back returned
+    included) counts magnum's whole. A PR it has no event of counts zero.
     It reads and never writes or migrates the registry, as PRStates; no registry
     counts nothing and creates none.
 
@@ -15539,9 +15544,10 @@ type FixLoops struct {
 	ByHand, ByAutofix int
 	Pushes, Commits   int
 }
-    FixLoops counts the fix loops magnum started on a PR: by hand (`magnum fix`,
-    f on the board) and by autofix; and the fixers' pushes on it (fix.pushed)
-    and the commits they pushed.
+    FixLoops counts the fix loops started on a PR: by hand (`magnum fix`,
+    f on the board) and by autofix; and the fixers' pushes on it and the commits
+    they pushed: magnum's, and for a PR the factory fixes magnum's before its
+    flip and the factory's from it (FixLoopsOf).
 
 type FixOwned struct {
 	Ref   PRRef
@@ -15609,15 +15615,20 @@ type FixReReview struct {
 type FixRecord struct {
 	Loops, Cycle, Pushes, Threads int
 	LeftToYou                     bool
+	Owned, Running, Off           bool
 }
-    FixRecord is what magnum's registry recorded of the fix loops on a PR
-    (Magnum.FixRecords), from its fix events over the history it keeps ([daemon]
-    keep_events): the loops started (a fix.start of cycle 1), the cycle of the
-    newest fix.start, the fixers' pushes (fix.pushed), the review threads they
-    replied in (fix.replied's count), and whether the newest of the loop's
-    starts and ends left the PR to you (fix.needs_you, fix.capped, fix.failed)
-    rather than ending it (fix.done, fix.ended, fix.stopped) or starting a
-    cycle. Counts only, never an event's text.
+    FixRecord is what was recorded of the fix loops on a PR (Magnum.FixRecords),
+    from magnum's fix events over the history it keeps ([daemon] keep_events):
+    the loops started (a fix.start of cycle 1), the cycle of the newest
+    fix.start, the fixers' pushes (fix.pushed), the review threads they replied
+    in (fix.replied's count), and whether the newest of the loop's starts and
+    ends left the PR to you (fix.needs_you, fix.capped, fix.failed) rather than
+    ending it (fix.done, fix.ended, fix.stopped) or starting a cycle. Owned says
+    magnum's owner row of the PR names the factory (or the way back): magnum's
+    part then stops at its flip (fixwork.FixOwner.Since), and the factory
+    adds its own record from it (Engine.withFactoryFixes: its loops' counts,
+    and Running and Off, a loop of its at work and your opt-out of its fixes,
+    which then stand in for magnum's row). Counts only, never an event's text.
 
 type FixReservation struct {
 	WorkID   int64
@@ -21597,6 +21608,14 @@ func ParseFixOwner(raw string) (FixOwner, error)
 func (o FixOwner) Factory() bool
     Factory reports whether the factory fixes the PR (OwnerFactory): the only
     owner a factory's fixer may start on.
+
+func (o FixOwner) Since() time.Time
+    Since is when the factory's fix records of the PR begin: its flip to the
+    factory (At; for OwnerReturning, Flipped, the flip it returns from, else
+    At). The readers of the fix records split at it (DECISIONS "The factory's
+    held fixes start, and the fix data's readers split at the flip"): a PR with
+    an owner row reads magnum's records from before Since and the factory's from
+    it on, and a PR with none reads magnum's whole.
 
 func (o FixOwner) Value() (string, error)
     Value is the row as this build writes it.

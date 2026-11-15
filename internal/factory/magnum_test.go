@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/url"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/store"
@@ -487,6 +489,86 @@ func TestFixLoopsCountsTheLoopsOfAPRByWhoStartedThem(t *testing.T) {
 			t.Errorf("%s#%d: %+v, want %+v", ref.Repo, ref.Number, got[ref], want)
 		}
 	}
+
+	// The records split at the flip (T4a.3b's J2): a PR the factory fixes
+	// counts magnum's loops from before its flip and the factory's own
+	// from it (its loop record's counts), each loop once, on its side; one
+	// going back to magnum splits at the flip it returns from; one the way
+	// back returned counts magnum's whole, its later loops included, and
+	// nothing of the factory's.
+	t.Run("split at the flip", func(t *testing.T) {
+		l, st, flip := splitRig(t)
+		for _, n := range []int{7, 8, 9} {
+			clockAt(st, flip.Add(-time.Hour))
+			fixStart(t, st, n, 1, "magnum fix")
+			fixStart(t, st, n, 2, "magnum fix")
+			fixStart(t, st, n, 1, engine.AutofixBy)
+			clockAt(st, flip.Add(time.Minute))
+			fixStart(t, st, n, 1, "magnum fix") // after the flip: none of magnum's for a PR the factory fixes
+		}
+		handOverAt(t, st, 7, fixwork.FixOwner{Owner: fixwork.OwnerFactory, At: flip})
+		handOverAt(t, st, 9, fixwork.FixOwner{Owner: fixwork.OwnerReturning, At: flip.Add(2 * time.Hour), Flipped: flip})
+		factoryCounts(t, l, 7, fixCounts{ByHand: 2, ByAutofix: 1, Cycle: 1})
+		factoryCounts(t, l, 8, fixCounts{ByHand: 5}) // magnum's again: the factory's record is not read
+		got, err := FixLoopsOf(t.Context(), l, []PRRef{{"example/shop", 7}, {"example/shop", 8}, {"example/shop", 9}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for n, want := range map[int]FixLoops{7: {ByHand: 3, ByAutofix: 2}, 8: {ByHand: 2, ByAutofix: 1}, 9: {ByHand: 1, ByAutofix: 1}} {
+			if g := got[PRRef{"example/shop", n}]; g != want {
+				t.Errorf("#%d: %+v, want %+v", n, g, want)
+			}
+		}
+	})
+}
+
+// splitRig is magnum's registry with example/shop#7, #8 and #9, its clock
+// a test's own, and the time of the flip its split tests hand PRs over at.
+func splitRig(t *testing.T) (paths.Layout, *store.Store, time.Time) {
+	t.Helper()
+	l, st := magnumLayout(t)
+	for _, n := range []int{7, 8, 9} {
+		magnumPR(t, st, n, strings.Repeat("ab", 20), nil)
+	}
+	return l, st, time.Date(2026, 11, 13, 9, 30, 0, 0, time.UTC)
+}
+
+// clockAt sets magnum's registry's clock to at: its next events are at it.
+func clockAt(st *store.Store, at time.Time) { st.Clock = func() time.Time { return at } }
+
+// handOverAt writes magnum's owner row o of PR #n of example/shop.
+func handOverAt(t *testing.T, st *store.Store, n int, o fixwork.FixOwner) {
+	t.Helper()
+	repo, err := st.RepoByFullName(t.Context(), "example/shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr, err := st.PRByRepoNumber(t.Context(), repo.ID, n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := o.Value()
+	if err != nil {
+		t.Fatal(err)
+	}
+	setKV(t, st, fixwork.KVPRFixOwner(pr.ID), raw)
+}
+
+// factoryCounts writes the factory's loop record of PR #n of example/shop
+// in layout l with counts c (its countable record, fixLoop.Counts).
+func factoryCounts(t *testing.T, l paths.Layout, n int, c fixCounts) {
+	t.Helper()
+	b, err := json.Marshal(fixLoop{Work: int64(n), Counts: c})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := l.FactoryPRWork("example/shop", n)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, fixLoopFile), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // FixLoopsOf counts the fixers' pushes on a PR too, and the commits they
@@ -509,6 +591,30 @@ func TestFixLoopsCountTheFixersPushesAndCommits(t *testing.T) {
 	if want := (FixLoops{ByAutofix: 1, Pushes: 3, Commits: 4}); got[seven] != want {
 		t.Errorf("%+v, want %+v", got[seven], want)
 	}
+
+	// Split at the flip (T4a.3b's J2): magnum's pushes before a PR's flip
+	// to the factory, the factory's own from it; a PR with no owner row,
+	// magnum's whole.
+	t.Run("split at the flip", func(t *testing.T) {
+		l, st, flip := splitRig(t)
+		for _, n := range []int{7, 8} {
+			clockAt(st, flip.Add(-time.Hour))
+			fixEvent(t, st, n, "fix.pushed", map[string]any{"cycle": 1, "commits": 2})
+			clockAt(st, flip)
+			fixEvent(t, st, n, "fix.pushed", map[string]any{"cycle": 1, "commits": 5})
+		}
+		handOverAt(t, st, 7, fixwork.FixOwner{Owner: fixwork.OwnerFactory, At: flip})
+		factoryCounts(t, l, 7, fixCounts{ByHand: 1, Cycle: 2, Pushes: 2, Commits: 3, Threads: 4})
+		got, err := FixLoopsOf(t.Context(), l, []PRRef{{"example/shop", 7}, {"example/shop", 8}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for n, want := range map[int]FixLoops{7: {ByHand: 1, Pushes: 3, Commits: 5}, 8: {Pushes: 2, Commits: 7}} {
+			if g := got[PRRef{"example/shop", n}]; g != want {
+				t.Errorf("#%d: %+v, want %+v", n, g, want)
+			}
+		}
+	})
 }
 
 // fixEvent records a fix event of magnum's of kind on PR #n of
@@ -574,6 +680,46 @@ func TestFixRecordsFoldTheFixEventsOfAPR(t *testing.T) {
 	if again, err := NewMagnum(l, openWatchConfig()).FixRecords(t.Context(), []PRRef{seven}); err != nil || again[seven] != got[seven] {
 		t.Errorf("a fresh Magnum reads %+v (%v), want the same %+v", again[seven], err, got[seven])
 	}
+
+	// Split at the flip (T4a.3b's J2): a PR whose owner row names the
+	// factory folds magnum's events from before its flip alone, and is
+	// Owned (the factory adds its own record from the flip on); one going
+	// back to magnum splits at the flip it returns from; one with no owner
+	// row (the way back returned it) folds them all, its later loop
+	// included. An owner row that does not read is an error.
+	t.Run("split at the flip", func(t *testing.T) {
+		l, st, flip := splitRig(t)
+		for _, n := range []int{7, 8, 9} {
+			clockAt(st, flip.Add(-time.Hour))
+			fixStart(t, st, n, 1, "magnum fix")
+			fixEvent(t, st, n, "fix.pushed", map[string]any{"cycle": 1, "commits": 2})
+			fixEvent(t, st, n, "fix.replied", map[string]any{"cycle": 1, "threads": 3})
+			fixEvent(t, st, n, "fix.needs_you", map[string]any{"cycle": 1})
+			clockAt(st, flip.Add(time.Minute))
+			fixStart(t, st, n, 2, engine.AutofixBy)
+			fixEvent(t, st, n, "fix.pushed", map[string]any{"cycle": 2, "commits": 5})
+			fixEvent(t, st, n, "fix.replied", map[string]any{"cycle": 2, "threads": 7})
+			fixEvent(t, st, n, "fix.done", map[string]any{"cycle": 2})
+		}
+		handOverAt(t, st, 7, fixwork.FixOwner{Owner: fixwork.OwnerFactory, At: flip})
+		handOverAt(t, st, 9, fixwork.FixOwner{Owner: fixwork.OwnerReturning, At: flip.Add(2 * time.Hour), Flipped: flip})
+		m := NewMagnum(l, openWatchConfig())
+		refs := []PRRef{{"example/shop", 7}, {"example/shop", 8}, {"example/shop", 9}}
+		got, err := m.FixRecords(t.Context(), refs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before := FixRecord{Loops: 1, Cycle: 1, Pushes: 1, Threads: 3, LeftToYou: true, Owned: true}
+		for n, want := range map[int]FixRecord{7: before, 8: {Loops: 1, Cycle: 2, Pushes: 2, Threads: 10}, 9: before} {
+			if g := got[PRRef{"example/shop", n}]; g != want {
+				t.Errorf("#%d: %+v, want %+v", n, g, want)
+			}
+		}
+		setKV(t, st, "pr.1.fix_owner", "{")
+		if got, err := NewMagnum(l, openWatchConfig()).FixRecords(t.Context(), refs); err == nil {
+			t.Errorf("an owner row that does not read: %+v, want an error", got)
+		}
+	})
 }
 
 // selfConfig is openWatchConfig with zhuravel as the watch's identity, so

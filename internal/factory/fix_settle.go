@@ -305,6 +305,7 @@ func (e *Engine) decideTurn(ctx context.Context, w registry.PRWork, t fixerTurn,
 		t.Outcome = settledReplied
 		l.Lift = overLift(l, built, optionalPlaces(rep.Optional, optional), handed) // fix_loop.go: liftOver
 	}
+	l.countSettle(t.Run, rep, pushed)
 	if err := e.writeLoop(w, l); err != nil {
 		e.fixNote(ctx, w, "loop record", "the loop's record cannot be written ("+err.Error()+"): the settle waits")
 		return
@@ -315,6 +316,24 @@ func (e *Engine) decideTurn(ctx context.Context, w registry.PRWork, t fixerTurn,
 	}
 	e.settleEvents(ctx, w, t, rep, needs, answered, optional, prURL)
 	e.afterSettle(ctx, w, t)
+}
+
+// countSettle counts in the loop's record (Counts) what the settle of run
+// read in its report rep: its push, which GitHub confirmed (pushed), with
+// the commits it lists, and the review threads it replied in; once per run,
+// so a settle run again after a restart counts nothing twice.
+func (l *fixLoop) countSettle(run string, rep fixwork.FixReport, pushed bool) {
+	if run == "" || l.Counts.Settled == run {
+		return
+	}
+	l.Counts.Settled = run
+	if pushed {
+		l.Counts.Pushes++
+		l.Counts.Commits += max(len(rep.Pushed), 1)
+	}
+	if n, ok := fixThreads(rep.Replied); ok {
+		l.Counts.Threads += n
+	}
 }
 
 // freshLook is entries, a "## Needs you" of the report at report, as
