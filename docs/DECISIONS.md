@@ -30474,6 +30474,154 @@ skill versions); people add theirs to the sections before it, at the end of the 
     30-second polls): past it one `fix.push_ci_unseen` names the push, the wait and the head magnum still shows
     ("magnum's poll did not record the push, so the factory starts no ci.yml for it"), and the record drops; before
     it the record waits. Test, failing first (no event, the record kept): `TestTheWaitForMagnumsPollOfAPushHasABound`.
+- **The factory holds a merge that keeps the PR's own workflow changes for your y** (2026-11-16, T4c.2 of the fix
+  loop's move: the port of the engine's fix_held_merge.go, "A resolved merge that keeps the PR's own workflow
+  changes is held for your y" and its rounds H1 to H8, J1 to J3 and K1 to K5, whose rules are the port's but where
+  this entry says otherwise; inventory item 12). In T4c.1 such a handed merge needed you with the merge by hand.
+  - **The hold** (`holdMerge`, fix_held_merge.go, off the loop in the handed step). `pushMerge` returns the typed
+    refusal (`fixwork.PushRefusal`); its Own is set only for a merge of the tip GitHub names whose only fault is the
+    PR's own workflow changes. The step holds it when magnum's owner row read again names the factory (the PR is
+    yours) and the fixer App mints its Workflows token (`Pushes.WorkflowsEnv`, released at once: no merge is held
+    that no y could push; one GitHub refuses gives "needs Workflows on the App" and the merge by hand): the text of
+    held-merge.diff (`fixwork.HeldDiff` in the main clone's objects, in Isolated after VerifyObjects: a forged
+    object holds nothing, with `fixwork.ForgedWords`; a diff past execx's cap holds nothing, H1), then the ref
+    `refs/magnum/factory-held/<pr_work id>` in the checkout's main clone (`factoryHeldRef`, beside `fixRefPrefix`
+    and the kept refs, never under magnum's `refs/magnum/held/`, whose startup sweep deletes what no row of
+    magnum's names), then held-merge.diff (0600) in the PR work's folder (never magnum's reviews directory), and
+    `fix.merge_held`. Any failure removes what it wrote and needs you with the merge by hand, never "fix settle
+    failed". The daemon's own clean merge that keeps the PR's workflow changes is still refused, as the engine's.
+  - **The record's place: `held-merge.json` in the PR work's folder** (`fixwork.HeldMerge` as JSON; no migration),
+    written by the loop last: the turn is settled first with the hold in it (`fixerTurn.Held`, outcome
+    `merge_held`, so a restart before the loop's end goes on from it: `afterSettle` → `heldEnd`), then the loop ends
+    needing you (`endFixLoop`: the raise, the alert, the fixer parked, the checkout let go: the hold outlives it in
+    the main clone), and only then the record: a tick finds no record during the hold, and "merge ready" is never
+    raised over one. A record that cannot be written lets go of the ref and the file and raises the merge by hand in
+    the place of "merge ready". A crash between the raise and the record leaves "merge ready" with no record: the
+    start's sweep removes the ref and the file, and P plans a new merge (as the engine, whose row comes after its
+    attention too).
+  - **The attention's raises.** Every word of the PR's attention goes by request to magnum (T4a.3b's X1 path),
+    never by a write to magnum's PR row: "merge ready" (`fixwork.HeldMergeAttention`, with "The findings wait for
+    the next fix after the push." for a fix of findings, `heldFindings`: not a merge of the parent, a CI fix's first
+    cycle or a fix of a conflict alone) is the loop's end's raise, with the calls the loop carries after it; the
+    drop's words (`attention.MergeDroppedText`) and the push's words ("fix: magnum pushed fx-fixer's held merge …
+    after your y; the findings wait: `magnum fix …` (f on the screens) runs fx-fixer again") are each a new raise
+    (`raiseAgain`, which magnum's `replaceFactoryAttention` takes over the factory's own words), with what the
+    loop's attention said after the merge's words kept (`fixwork.HeldRest`), and only while that attention stands
+    with the merge's words. A push that leaves nothing for you lifts the merge's attention by request (`liftHeld`)
+    and ends with fix.ended and an alert. The engine's "the re-review of … runs first" clause has no factory
+    counterpart: magnum's own poll decides the re-review after the factory's push. A PR magnum never reviewed
+    (magnum refuses the raise for its state) keeps the factory's alert's "merge ready" (the engine's urgent toast),
+    and `fix.attention` says magnum's refusal.
+  - **P on a held merge** (fix_held_push.go; the engine's requestHeld). The plan (`heldPlan`) checks a drain, a push
+    at work, a round of magnum's in flight, a fixer that is no fixer App, a fork and a branch the bot never pushes to,
+    then the record against magnum's registry and GitHub's Details, and answers the push in words that name the
+    merge, the bot, the token and the workflow files (`fixwork.HeldPushWords`), its FixAsked carrying Merge. The y
+    goes through `boundRequest`, whose plan is the one it is checked against (the engine's y did not read the
+    Details again; the factory's binding re-plans, so a head or a tip that moved on GitHub before the y drops the
+    merge at the plan, and the y is refused as one that named a merge the factory no longer holds). `--yes`, a
+    binding that names no held merge ("the question named no held merge …"), one that names another merge and one 10
+    minutes old are refused and the merge stays held; one that named a held merge the factory no longer holds is
+    refused ("… which the factory no longer holds (its fix.held_dropped event says why): nothing was pushed; ask
+    again"). A merge magnum's registry or GitHub has as the PR's head is settled as pushed and answered so.
+  - **The push** (`startHeldPush`, `pushHeld`). The request takes the factory's lease and moves the work from held
+    (or idle) to phase pushing, the one path that writes pushing (a busy phase: magnum's rounds wait, and `factory
+    install --drain` waits for it), and runs the push off the loop (`goParent`, WorkMerge: "push of the held merge
+    of example/shop#7 (Workflows token)" in work.json, which install and the drain for a reboot name): the fetch of
+    the base into the main clone (bounded by `fixRequestFetch`), one Details read (the head, the base and its tip
+    must be the held ones: `fixwork.HeldStale` with them), the ref (one that is gone or names another merge drops
+    the hold; one git cannot read now keeps it, H6), the merge's parents in Isolated after VerifyObjects (a forged
+    object drops the hold), the Workflows token, then the push with a lease on the head from the main clone
+    (`PushLeaseGitHubAs` through gitx's isolated repository), bounded by `heldPushTimeout` (2 minutes) and run to
+    its end (`context.WithoutCancel`). It skips only the check that the workflow files are the tip's: you read them.
+    `magnum fix --stop` (the factory's abort) before the push acts (nothing pushed, the merge stays held, fix.stopped);
+    one during it hears "nothing to stop: magnum pushes the held merge of … already". The loop takes its end
+    (`tendHeldPush`, from tendFix for the pushing row): the phase back to held and the lease released first, then
+    what follows a push (`heldPushed`: the record, the ref and the file go; `notePushFrom` with the held head as From,
+    so its CI starts after the grace once magnum's poll saw it; the merge in `pr_work.Pushed` and as the work's head,
+    W1; fix.parent_pushed with "after your y", the factory's word for the engine's held: true; then needs you or
+    fix.ended), or fix.failed and an alert with why nothing was pushed, the merge dropped only when that is why. A
+    panic in the push keeps the held merge (goParent's recover: fix.failed "… panicked …; the merge stays held, and P
+    asks its push again"). A restart in phase pushing (no job) goes on once the stopped daemon's lease ran out
+    (tendFix): GitHub's head the merge settles it as pushed, else the work goes back to held with its attention and
+    calls unchanged (`recoverHeldPush`, fix.ended "a daemon restart cut it; the merge stays held for P").
+  - **The drains.** The drain for a reboot counts work.json's items, so it names a push at work and is quiet for a
+    cut one (its record and phase are the next start's). `factory install --drain` also waits for busy rows, so a cut
+    push's row in pushing holds it until the recovery moves it, at most the lease's span (5 minutes); install names
+    it as the fix loop in phase pushing. The y is refused under every drain ("… drains for a reboot …: nothing was
+    pushed, and … stays held for P").
+  - **The stale check and its cadence** (`dropStaleHeldMerges`, each tick, with the key off too: a drop or a settle
+    starts nothing). Each tick checks every held merge's record against magnum's registry with no GitHub read
+    (FixCI's row: merged or closed; magnum's owner row: no longer yours; the record naming another PR or another fix
+    identity than the fixer's now; the head or the base moved; a PR magnum has no row of), and reads the base's tip
+    on GitHub (Details' BaseTipOid, as the watch's poll identity, never below the floor) no more often than magnum's
+    `[daemon] poll_interval` (`heldTipDue`; a minute without one), the cadence at which magnum would have read it.
+    The engine read the Details of a PR with a held merge on every poll; the factory's tick runs every `[factory]
+    poll`, so the bound keeps it at magnum's rate. A merge magnum's registry or GitHub shows as the PR's head is
+    settled as pushed (`heldLanded`), never dropped. A drop deletes the record only if its bytes are the ones the
+    tick read, then the ref and the file, writes fix.held_dropped and raises "merge dropped … P merges the parent
+    again" in the place of "merge ready", the calls kept. A held merge in phase pushing is its job's.
+  - **J3** (`heldBlocksFix`). The ask of a fix, of a CI fix and of a decide's loop (all through `fixWorkAskable`) and
+    a queued fix's start (`fixStartable`) first settle a held merge magnum's registry has as the PR's head as pushed
+    and drop one that went stale as the registry shows it, then go on; only a held merge that is neither refuses
+    ("… the factory holds fx-fixer's merge … for your y: `magnum merge-parent …` (P on the screens) pushes it first,
+    and a push of yours to the branch drops it; a fix now would merge the base again over it"). A queued start
+    refused so goes back to idle (an autofix refused for a live hold waits for P).
+  - **The sweep** (`sweepHeldMerges`, in the start's recovery). A ref under `refs/magnum/factory-held/` in the main
+    clones the fix checkouts use (`Copies.FixClone` of every PR work, and the clones the records name) goes unless its
+    PR work's record names that clone, and a held-merge.diff in a PR work's folder goes unless the record beside it
+    names it; a record that does not read keeps its work's ref and file, and a registry that cannot say removes
+    nothing. It lists no ref under `refs/magnum/held/` and touches no file of magnum's reviews directory. A held
+    merge of magnum's is never imported: a PR with one never flips (plan section 3).
+  - **fixwork** (item 4, in this commit with their first factory readers): `HeldMergeAttention`, `WorkflowWords`,
+    `HeldMergeWords`, `HeldPushWords`, `HeldRest` (on the attention's words) and `HeldStale` with `HeldNow` (heldStale's
+    checks; whose PR it is comes in as words, the engine's "the PR is alice's, not yours", the factory's owner row's);
+    the engine keeps its names as aliases and its tests pass unchanged.
+  - **The screens.** `e` and `P` on the factory's held merge come with T7: until then `magnum.go` reads magnum's held
+    merge alone (`heldMergeDiff`), and the factory's is planned and pushed through the ReqMergeParent request.
+  - **Tests.** Ported by name from the engine's fix_held_merge_test.go, all but one:
+    TestAHandedMergeThatKeepsThePRsOwnWorkflowChangesIsHeldForYourY, TestAnAppWithoutWorkflowsHoldsNoMergeItCannotPush,
+    TestAFixRunsHeldMergeSaysTheFindingsWaitForTheNextFix, TestOnlyAFixOfFindingsSaysTheFindingsWait,
+    TestAHeldMergeWithNoConflictInAWorkflowFileWritesOneLineThenThePlainDiff, TestHeldMergeDiffEscapesTheControlsThatCouldHideALine,
+    TestPOnAHeldMergePushesItWithTheWorkflowsTokenAfterTheBoundY, TestAHeldMergesPushIsRefusedWhenWhatItsYAskedAboutMoved
+    (its head row is refused at the plan, above; its tip row moves the tip during the push's fetch),
+    TestAHeldMergeIsNeverPushedAsAnotherBot, TestAHeldMergeWhoseRowNamesAnotherPRIsDropped,
+    TestYesAndAPlanThatNamesNoHeldMergeNeverPushIt, TestAHeldMergeThatWentStaleIsDroppedAtThePoll (the factory's
+    tick), TestThePollDropsOnlyTheHeldMergeItRead (the tick drops only the record it read: a push after its read, a
+    hold again after it, and a tick during the hold, which reads no record; the tick that ends the hold looks at it
+    after the loop's end, so its drop comes in the same tick), TestAHeldMergeKeepsTheCallsTheLoopCarried,
+    TestAHoldThatFailsLeavesNothingAndNeedsYouAsBefore (a repository named .github: the ref is the pr_work id),
+    TestAHeldMergeOnAPRMagnumNeverReviewedToastsMergeReady (the alert, magnum's refusal of the raise),
+    TestAHeldMergeOfAPRRowThatIsGoneIsDropped (magnum's registry has no row), TestTheOtherRefusalsOfAHandedMergeStillNeedYouAsBefore,
+    TestAMergeIntoAPRThatIsNotYoursIsNeverHeld (the owner row), TestAnAbortDuringTheHeldPushLetsItFinishAsPushed (`magnum
+    fix --stop`, during and before the push), TestThePollLeavesTheHeldMergeOfAPushAtWork,
+    TestARestartThatCutTheHeldPushKeepsItsAttentionAndCalls (the factory's restart in phase pushing),
+    TestAPanicDuringTheHeldPushKeepsTheHeldMerge, TestAHeldMergeThePollFindsOnGitHubSettlesAsPushed,
+    TestAFailedSettleLeavesNoHeldRefOrFile (the record that cannot be written), TestTheStartRemovesHeldRefsAndFilesNoRowNames,
+    TestADiffThatCannotBeReadWholeHoldsNothing, TestTheWorkflowFilesNamesAreEscapedInTheWords,
+    TestPOnAHeldMergeGitHubTookSettlesItAsPushed, TestAGitErrorReadingTheHeldRefKeepsTheHold,
+    TestAFixIsRefusedWhileAMergeIsHeld and TestAFixDropsAStaleHeldMergeAndGoesOn; engine-only:
+    TestAnIgnoreDuringTheHeldPushMutesThePRAfterIt (`magnum ignore` is magnum's). From fix_parent_objects_test.go the
+    held halves of TestTheWorkflowReadsOfAMergeRunIsolatedOnObjectsHashedAgain (the hold's diff, the push's parents)
+    and TestAMergeWhoseWorkflowObjectsAreForgedIsNeitherPushedNorHeld (a forged object found by the hold's check),
+    TestAHeldMergeWhoseObjectsAreForgedIsDroppedAtTheY and TestAFixSettlesAHeldMergeGitHubTookAsPushed. The reboot
+    drain's three as the factory's drain for a reboot (TestTheRebootDrainNamesTheHeldMergesPushAndWaitsForIt,
+    TestARebootDrainRefusesTheYOfAHeldMerge, TestARebootDrainLeavesTheRowOfACutHeldPushToTheStart) and the row "the
+    push of a held merge" of `TestInstallDrainWaitsForAFixJob`; TestAHeldMergeAndAPushToConfirmOnOnePRLeaveEachOtherAlone
+    (a cut held push and a turn's unconfirmed push, a push settled late no more and a held merge); the row "the held
+    merge's push" of `TestAPushMagnumMadeStartsTheCIWorkflowOnceAfterAGrace` (S1). New:
+    `TestTheFactorysHeldMergeReadsIgnoreReplaceObjectsAndAttributes` (real git: a `refs/replace/` of the merge's
+    workflow blob by the tip's, an `info/grafts`, a `-diff` attribute and a NUL; held-merge.diff, pushMerge's
+    DifferingPaths and the parents read the real objects), `TestAStaleHeldMergeDropsBeforeARefusal` (J3, a row per
+    path: stale, landed, live), `TestTheFactorysHeldRefIsOutsideMagnumsSweep` (real git: magnum's listing of
+    `refs/magnum/held/` holds no factory ref, and the factory's sweep deletes its orphan alone) and
+    `TestAHeldMergesBaseTipIsReadNoMoreOftenThanMagnumsPoll`. The code came with the tests, so each was seen failing
+    with the base's behavior switched back in (no hold at the handed step: the hold's, P's and the stale tests fail;
+    no held plan: P's fail) and by named mutants, each killed: the record before the attention, a drop with no
+    compare, no landed settle at the tick, the tip read every tick, the tip read below the floor, J3 off at the ask
+    and at the start, J3 dropping nothing stale, J3 settling nothing landed, a stop that cuts the push, the factory's
+    prefix under refs/magnum/held/, no notePush after the push, no W1, a forged object that keeps the hold, H6
+    dropping on any read error, a recovery to idle, no token probe at the hold, no drop words, no named-none check, no
+    held-gone check, a hold of a PR that is not yours, no stale check at the push, a sweep that deletes nothing.
 
 ## Learned rules
 

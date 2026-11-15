@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/zhuravel/magnum/internal/agents"
+	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/github"
@@ -74,6 +76,28 @@ type fakeMergeGit struct {
 	parents   map[string][]string
 	remerge   map[string]string
 	lines     map[string][]gitx.FileLines
+	// The merge held for your y (fix_held_merge.go): the refs UpdateRef
+	// wrote ("<dir> <ref>" to the commit; refErr fails it, onRef runs in it
+	// with no lock held, and a ref with a part that starts with a dot is
+	// refused, as git refuses it), the refs deleted, PathsDiff's answer
+	// (plain; diffErr fails RemergeDiff as an output past execx's cap),
+	// refReadErr failing a read of a held ref (a cancelled context), the
+	// dirs the pushes went from, and pushPanics making the push panic.
+	refs       map[string]string
+	deleted    []string
+	plain      string
+	refErr     error
+	onRef      func()
+	diffErr    error
+	refReadErr error
+	pushDirs   []string
+	pushPanics bool
+	// ancestors answers IsAncestor of "<ancestor>..<rev>" before any other
+	// rule; forgeFrom > 0 forges the objects from that VerifyObjects call
+	// on (verifies counts them): one read passes, a later one finds it.
+	ancestors map[string]bool
+	forgeFrom int
+	verifies  int
 }
 
 func newFakeMergeGit(gh *fixGitHub, head func() string) *fakeMergeGit {
@@ -110,21 +134,92 @@ func (g *fakeMergeGit) FetchBranch(ctx context.Context, dir, base string) error 
 	return g.fetchErr
 }
 
-func (g *fakeMergeGit) RevParse(_ context.Context, _, ref string) (string, error) {
+func (g *fakeMergeGit) RevParse(_ context.Context, dir, ref string) (string, error) {
 	if ref == "HEAD" {
 		return g.head(), nil
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if strings.HasPrefix(ref, "refs/remotes/origin/") {
+	switch {
+	case strings.HasPrefix(ref, "refs/remotes/origin/"):
 		return g.tip, nil
+	case strings.HasPrefix(ref, factoryHeldPrefix) && g.refReadErr != nil:
+		return "", g.refReadErr
+	case strings.HasPrefix(ref, factoryHeldPrefix):
+		if sha, ok := g.refs[dir+" "+ref]; ok {
+			return sha, nil
+		}
+		return "", fmt.Errorf("%s: %w", ref, gitx.ErrNoSuchRef)
 	}
 	return ref, nil
+}
+
+func (g *fakeMergeGit) UpdateRef(_ context.Context, dir, ref, sha string) error {
+	g.mu.Lock()
+	hook, err := g.onRef, g.refErr
+	g.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	for part := range strings.SplitSeq(ref, "/") {
+		if strings.HasPrefix(part, ".") {
+			return fmt.Errorf("fatal: update_ref failed for ref '%s': refusing to update ref with bad name", ref)
+		}
+	}
+	if err != nil {
+		return err
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.refs == nil {
+		g.refs = map[string]string{}
+	}
+	g.refs[dir+" "+ref] = sha
+	return nil
+}
+
+func (g *fakeMergeGit) UpdateRefDelete(_ context.Context, dir, ref string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.refs, dir+" "+ref)
+	g.deleted = append(g.deleted, dir+" "+ref)
+	return nil
+}
+
+// RefsUnder lists the refs under prefix that UpdateRef wrote in dir.
+func (g *fakeMergeGit) RefsUnder(_ context.Context, dir, prefix string) ([]string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var out []string
+	for key := range g.refs {
+		if d, ref, _ := strings.Cut(key, " "); d == dir && strings.HasPrefix(ref, prefix) {
+			out = append(out, ref)
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+func (g *fakeMergeGit) PathsDiff(_ context.Context, dir, _, _ string, _ ...string) (string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.verified = append(g.verified, "paths:"+dir)
+	return g.plain, nil
+}
+
+// heldRefs are the held refs the fake holds ("<dir> <ref>" to the commit).
+func (g *fakeMergeGit) heldRefs() map[string]string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return maps.Clone(g.refs)
 }
 
 func (g *fakeMergeGit) IsAncestor(_ context.Context, _, ancestor, rev string) (bool, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if is, ok := g.ancestors[ancestor+".."+rev]; ok {
+		return is, nil
+	}
 	switch {
 	case ancestor == rev:
 		return true, nil
@@ -194,11 +289,16 @@ func (g *fakeMergeGit) FirstParentIdentities(_ context.Context, _, from, to stri
 	return []gitx.CommitIdentity{{SHA: to, Parents: []string{from, g.tip}, AuthorEmail: fixerAppEmail, CommitterEmail: fixerAppEmail}}, nil
 }
 
-func (g *fakeMergeGit) PushLeaseGitHubAs(ctx context.Context, _, owner, repo, sha, branch, expect string, env map[string]string) error {
+func (g *fakeMergeGit) PushLeaseGitHubAs(ctx context.Context, dir, owner, repo, sha, branch, expect string, env map[string]string) error {
 	if err := g.wait(ctx, "push"); err != nil {
 		return err
 	}
 	g.mu.Lock()
+	if g.pushPanics {
+		g.mu.Unlock()
+		panic("git push: the fake panics")
+	}
+	g.pushDirs = append(g.pushDirs, dir)
 	as := env["GH_CONFIG_DIR"]
 	if env["GH_TOKEN"] != "" {
 		as += "+GH_TOKEN"
@@ -225,15 +325,19 @@ func (g *fakeMergeGit) VerifyObjects(_ context.Context, dir, _ string, _ ...stri
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.verified = append(g.verified, "verify:"+dir)
-	if g.forged {
+	g.verifies++
+	if g.forged || g.forgeFrom > 0 && g.verifies >= g.forgeFrom {
 		return fmt.Errorf("object 1a2b3c4 is d4d4d4d: %w", gitx.ErrObjectMismatch)
 	}
 	return nil
 }
 
-func (g *fakeMergeGit) Parents(_ context.Context, _, rev string) ([]string, error) {
+func (g *fakeMergeGit) Parents(_ context.Context, dir, rev string) ([]string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if strings.HasPrefix(dir, "/iso") {
+		g.verified = append(g.verified, "parents:"+dir)
+	}
 	if p, ok := g.parents[rev]; ok {
 		return slices.Clone(p), nil
 	}
@@ -249,9 +353,15 @@ func (g *fakeMergeGit) RemergeFiles(_ context.Context, _, merge string) ([]strin
 	return nil, nil
 }
 
-func (g *fakeMergeGit) RemergeDiff(_ context.Context, _, merge string, _ ...string) (string, error) {
+func (g *fakeMergeGit) RemergeDiff(_ context.Context, dir, merge string, _ ...string) (string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.diffErr != nil {
+		return "", g.diffErr
+	}
+	if strings.HasPrefix(dir, "/iso") {
+		g.verified = append(g.verified, "remerge:"+dir)
+	}
 	if d, ok := g.remerge[merge]; ok {
 		return d, nil
 	}
@@ -293,6 +403,7 @@ type fakeDetails struct {
 	base   string
 	tip    string
 	refOid string
+	head   string // the PR's head on GitHub (HeadRefOid; "": the answer names none)
 	err    error
 	reads  []string
 }
@@ -307,7 +418,14 @@ func (d *fakeDetails) Details(_ context.Context, name, owner, repo string, numbe
 	if d.base == "" {
 		return github.PRDetails{}, false, nil
 	}
-	return github.PRDetails{BaseRefName: d.base, BaseTipOid: d.tip, BaseRefOid: d.refOid}, true, nil
+	return github.PRDetails{BaseRefName: d.base, BaseTipOid: d.tip, BaseRefOid: d.refOid, HeadRefOid: d.head}, true, nil
+}
+
+// set changes the fake under its lock.
+func (d *fakeDetails) set(fn func(d *fakeDetails)) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	fn(d)
 }
 
 // fakePushes is the fixer App's push envs (FixPushes): its gh config dir,
@@ -831,9 +949,28 @@ func TestTheWorkflowReadsOfAMergeRunIsolatedOnObjectsHashedAgain(t *testing.T) {
 	if !slices.Contains(r.git.isolated, fc.Path) {
 		t.Errorf("isolated = %v, want the checkout's objects", r.git.isolated)
 	}
+
+	// The held halves (T4c.2): the hold's diff reads the main clone's objects
+	// in a repository of the factory's own after they are hashed again, and
+	// so does the push after the y, of the merge's parents.
+	r = holdMerged(t)
+	iso := "/iso/clones/shop"
+	if got, want := r.git.verified[2:], []string{"verify:" + iso, "remerge:" + iso, "paths:" + iso}; !slices.Equal(got, want) {
+		t.Errorf("the hold's reads = %v, want %v after the push's checks", got, want)
+	}
+	n := len(r.git.verified)
+	if q := r.heldY(r.heldPlan().Asked); q.State != registry.RequestDone {
+		t.Fatalf("the y: %s %q", q.State, q.Result)
+	}
+	if got, want := r.git.verified[n:], []string{"verify:" + iso, "parents:" + iso}; !slices.Equal(got, want) {
+		t.Errorf("the held push's reads = %v, want %v", got, want)
+	}
 }
 
-// A merge whose workflow objects are forged is never pushed.
+// A merge whose workflow objects are forged is never pushed, and never held
+// either: the handed merge's own check passes and the hold's finds the
+// forged object, so the PR needs you to merge by hand, in words that say
+// why, and no "merge ready".
 func TestAMergeWhoseWorkflowObjectsAreForgedIsNeitherPushedNorHeld(t *testing.T) {
 	r := newParentRig(t)
 	r.git.set(func(g *fakeMergeGit) { g.behind, g.workflows, g.forged = true, ciYML, true })
@@ -843,5 +980,17 @@ func TestAMergeWhoseWorkflowObjectsAreForgedIsNeitherPushedNorHeld(t *testing.T)
 	}
 	if evs := r.eventsWith("fix.parent_refused", "is not what its name says"); len(evs) != 1 {
 		t.Fatalf("fix.parent_refused %+v", r.events(0, "fix.parent_refused"))
+	}
+
+	r = merging(t)
+	r.heldConflicts()
+	r.git.set(func(g *fakeMergeGit) { g.forgeFrom = 2 }) // the push's check passes, and the hold's finds the forged object
+	r.handHeld(nil)
+	r.fixTick()
+	r.fixTick()
+	r.wantNoPush()
+	r.wantNoHeld()
+	if got := r.lastAttention().Why; !strings.Contains(got, "is not what its name says") || !strings.Contains(got, "by hand") || attention.MergeReady(got) {
+		t.Errorf("the hold's attention = %q, want the forged object, the merge by hand and no merge ready", got)
 	}
 }

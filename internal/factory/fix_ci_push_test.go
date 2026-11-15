@@ -89,6 +89,7 @@ func TestAPushMagnumMadeStartsTheCIWorkflowOnceAfterAGrace(t *testing.T) {
 	// the push hook (fix_parent_restart_test.go).
 	t.Run("the daemon's merge of the parent", daemonsMergeStartsCI)
 	t.Run("the handed merge's push", handedMergeStartsCI)
+	t.Run("the held merge's push", heldMergeStartsCI) // T4c.2
 }
 
 // A start of ci.yml cancels a run of the same branch that is in progress

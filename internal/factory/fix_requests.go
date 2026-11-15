@@ -362,6 +362,12 @@ func (e *Engine) boundRequest(ctx context.Context, kind string, pr PRRef, dry bo
 			return do(w)
 		}
 		plan, err := w.Plan(ctx, kind, pr)
+		_, settled := errors.AsType[heldSettled](err) // fix_held_push.go: GitHub has it, and the plan said so
+		if !dry && kind == ReqMergeParent && asked.Merge != "" && !settled && (err != nil || plan.Asked.Merge == "") {
+			if _, held := e.heldOf(ctx, pr); !held {
+				return "", heldGone(pr, asked.Merge) // fix_held_push.go: the plan dropped it, or it went before
+			}
+		}
 		if err != nil {
 			return "", err
 		}
@@ -369,6 +375,11 @@ func (e *Engine) boundRequest(ctx context.Context, kind string, pr PRRef, dry bo
 		plan.Asked.Ref, plan.Asked.Kind = plan.Ref, kind
 		if dry {
 			return plan.result()
+		}
+		if kind == ReqMergeParent && asked.Merge == "" && plan.Asked.Merge != "" { // a plan from before the hold: no y pushes it
+			if read, ok := e.heldOf(ctx, pr); ok {
+				return "", heldNamedNone(pr, read.h)
+			}
 		}
 		if why := askedRefusal(prLabel(pr), *asked, plan.Asked, e.now()); why != "" {
 			return "", errors.New(why)

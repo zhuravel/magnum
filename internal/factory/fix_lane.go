@@ -96,6 +96,9 @@ func (e *Engine) fixLane(ctx context.Context) {
 	// finish, and a head that moved by the time the key came back would never
 	// get its start (P3-8 of T4b's review).
 	e.ciAfterPushes(ctx) // fix_ci_push.go
+	// A merge held for your y is checked with the key off too: a drop or a
+	// settle starts nothing (fix_held_merge.go).
+	e.tendHeldMerges(ctx)
 	if !e.cfg.Factory.Fixes() {
 		return
 	}
@@ -286,6 +289,12 @@ func (e *Engine) fixWorkAskable(ctx context.Context, pr PRRef) (registry.PRWork,
 			prLabel(pr))
 	case w.Phase == registry.PRWorkReviewing:
 		return w, fmt.Errorf("the fix loop on %s waits for magnum's re-review of its push", prLabel(pr))
+	}
+	switch acted, err := e.heldBlocksFix(ctx, w, pr); { // fix_held_merge.go: a merge held for your y is pushed first (J3)
+	case err != nil:
+		return w, err
+	case acted: // a held merge settled as pushed, or dropped: the work as it is now
+		return e.reg.PRWorkByID(ctx, w.ID)
 	}
 	return w, nil
 }
@@ -480,6 +489,11 @@ func (e *Engine) stopFix(ctx context.Context, pr PRRef) (string, error) {
 	}
 	if w.Phase == registry.PRWorkIdle {
 		return fmt.Sprintf("no fix loop runs on %s", prLabel(pr)), nil
+	}
+	if w.Phase == registry.PRWorkPushing { // fix_held_push.go: the push of a merge held for your y
+		if res, ok := e.stopHeldPush(w); ok {
+			return res, nil
+		}
 	}
 	var waited queuedWait // read before the stop: what the queued fix waits for
 	if w.Phase == registry.PRWorkQueued {

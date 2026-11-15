@@ -246,6 +246,22 @@ func handedMergeStartsCI(t *testing.T) {
 	r.wantCIStartAt(ci, fixerMerge, "")
 }
 
+// heldMergeStartsCI is the row "the held merge's push" (T4c.2): the push
+// of a merge held for your y is noted once GitHub has it, and while
+// magnum's registry still shows the head the merge was made on the start
+// waits for magnum's poll, then starts at the merge, once, after the grace.
+func heldMergeStartsCI(t *testing.T) {
+	r := holdMerged(t)
+	ci := r.withCIDispatch()
+	if q := r.heldY(r.heldPlan().Asked); q.State != registry.RequestDone {
+		t.Fatalf("the y: %s %q", q.State, q.Result)
+	}
+	if _, pushes := r.git.made(); len(pushes) != 1 {
+		t.Fatalf("pushes %v, want the held merge's", pushes)
+	}
+	r.wantCIStartAt(ci, fixerMerge, headA)
+}
+
 // The CI workflow after the daemon's merge of the parent waits while
 // magnum's registry still shows the head the merge moved the PR from
 // (CIPush.From), for magnum's poll to record the push. That wait has a

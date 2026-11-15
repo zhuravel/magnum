@@ -170,6 +170,42 @@ func TestInstallDrainWaitsForAFixJob(t *testing.T) {
 			t.Fatalf("bootstrap calls %d, want the job reloaded once", reloads(dt))
 		}
 	})
+
+	// The push of a merge held for your y, off the loop in phase pushing
+	// (T4c.2, the engine's reboot drain test of the held push): the drain
+	// waits for it and names it.
+	t.Run("the push of a held merge", func(t *testing.T) {
+		dt, _ := factoryInstallTest(t)
+		l := dt.ctx.Layout
+		push := []factory.WorkItem{{Kind: factory.WorkMerge, What: "push of the held merge of example/shop#7 (Workflows token)", Since: time.Now()}}
+		writeFactoryWork(t, l, factory.WorkRecord{PID: 250, Work: push})
+		reg, id := fixLoopIn(t, dt, registry.PRWorkPushing)
+		sleeps := 0
+		daemonSys.Sleep = func(context.Context, time.Duration) error {
+			sleeps++
+			v, _ := factory.ReadDrain(l)
+			switch sleeps {
+			case 1: // the daemon's tick took the drain; the push runs
+				writeFactoryWork(t, l, factory.WorkRecord{PID: 250, Drain: v, Work: push})
+			case 3: // the push ended, and its phase with it
+				writeFactoryWork(t, l, factory.WorkRecord{PID: 250, Drain: v, Work: []factory.WorkItem{}})
+				if err := reg.UpdatePRWork(t.Context(), id, nil, registry.PRWorkHeld, nil); err != nil {
+					t.Errorf("the push's end: %v", err)
+				}
+			}
+			if sleeps < 3 && reloads(dt) != 0 {
+				t.Errorf("sleep %d: the job was reloaded while the held merge's push ran", sleeps)
+			}
+			return nil
+		}
+		if code := dt.run("factory", "install", "--drain"); code != 0 {
+			t.Fatalf("exit %d, stderr %s", code, dt.stderr)
+		}
+		actContains(t, dt.stdout.String(), "push of the held merge of example/shop#7 (Workflows token)", "drained after 15s: nothing in flight")
+		if reloads(dt) != 1 {
+			t.Fatalf("bootstrap calls %d, want the job reloaded once", reloads(dt))
+		}
+	})
 }
 
 // While a fix loop runs, plain install refuses and names it; a registry

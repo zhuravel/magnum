@@ -142,6 +142,10 @@ type fixerTurn struct {
 	// Local is the cycle's local review (fix_local.go): nil for a cycle that
 	// runs none, whose turn pushes as before.
 	Local *cycleLocal `json:"local,omitempty"`
+	// Held is the fixer's merge `magnum push` handed over that the factory
+	// holds for your y (fix_held_merge.go; Outcome settledMergeHeld, Why
+	// pushMerge's refusal of it), until the loop's end writes its record.
+	Held *fixwork.HeldMerge `json:"held,omitempty"`
 }
 
 // turnPath is turn.json of PR work w.
@@ -203,6 +207,10 @@ func (e *Engine) tendFix(ctx context.Context, w registry.PRWork) {
 			"and goes on from the turn's record", workKey(w), w.Phase, w.Cycle, was))
 	} else if err := e.reg.TakePRWorkLease(ctx, w.ID, e.fixHolder, now.Add(e.fixLeaseFor())); err != nil {
 		e.log.Warn("fix lane: renew a loop's lease", "work", w.ID, "err", err)
+		return
+	}
+	if w.Phase == registry.PRWorkPushing { // fix_held_push.go: the push of a merge held for your y, the one path that writes pushing
+		e.tendHeldPush(ctx, w)
 		return
 	}
 	t, ok, err := e.readTurn(w)

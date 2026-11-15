@@ -68,8 +68,12 @@ import (
 // the paths a change touches, the paths two commits have otherwise, a
 // first-parent chain's commits, the reads of a merge's workflow files in a
 // repository of the factory's own on objects hashed again
-// (fixwork.IsolatedGit), and a held turn's merge as the local round reads
-// it (its parents, its remerge diff and the lines of a change).
+// (fixwork.IsolatedGit), a held turn's merge as the local round reads
+// it (its parents, its remerge diff and the lines of a change), and a
+// merge held for your y (fix_held_merge.go): the ref under
+// refs/magnum/factory-held/ that keeps it in the main clone, that ref's
+// delete, the refs a start's sweep lists there, and what its push changes
+// in the workflow files.
 type MergeGit interface {
 	fixwork.IsolatedGit
 	FetchBranch(ctx context.Context, mainClone, base string) error
@@ -86,6 +90,10 @@ type MergeGit interface {
 	RemergeFiles(ctx context.Context, dir, merge string) ([]string, error)
 	RemergeDiff(ctx context.Context, dir, merge string, paths ...string) (string, error)
 	DiffLines(ctx context.Context, dir, base, head string, skip ...string) ([]gitx.FileLines, error)
+	PathsDiff(ctx context.Context, dir, a, b string, paths ...string) (string, error)
+	UpdateRef(ctx context.Context, dir, ref, sha string) error
+	UpdateRefDelete(ctx context.Context, mainClone, ref string) error
+	RefsUnder(ctx context.Context, dir, prefix string) ([]string, error)
 }
 
 var _ MergeGit = (*gitx.Client)(nil)
@@ -261,6 +269,11 @@ type parentJob struct {
 	rec     parentRecord
 	handed  handedResult
 	err     error
+	// held is what the push of a held merge found (jobHeldPush,
+	// fix_held_push.go), and pushing says its git push began (parentMu): a
+	// stop then comes too late.
+	held    heldPushResult
+	pushing bool
 }
 
 // The kinds of a parentJob.
@@ -688,12 +701,12 @@ func (e *Engine) daemonMerge(ctx context.Context, git MergeGit, in parentIn, job
 	switch {
 	case err != nil:
 		return rec, err
-	case refused != "":
-		rec.State, rec.Why = parentRefused, refused
+	case refused.Why != "": // the daemon's own merge is never held: no agent wrote it, and Update branch merges it
+		rec.State, rec.Why = parentRefused, refused.Why
 		if err := e.writeParent(w, job, rec); err != nil {
 			return rec, err
 		}
-		e.event(ctx, w.TaskID, "fix.parent_refused", registry.PhaseInfo, in.label()+": "+refused)
+		e.event(ctx, w.TaskID, "fix.parent_refused", registry.PhaseInfo, in.label()+": "+refused.Why)
 		return rec, nil
 	}
 	rec.State, rec.Workflows = parentPushing, push.workflows
@@ -747,18 +760,24 @@ type mergePush struct {
 // the factory's own after the objects are hashed again
 // (fixwork.WorkflowRead; a forged one pushes nothing), and then with the
 // daemon's own Workflows token (FixPushes.WorkflowsEnv), released after
-// the push. refused says why nothing is pushed; in this build a merge that
-// keeps the PR's own workflow changes is refused too (it needs you, with
-// the merge by hand: the held merge comes with T4c.2).
-func (e *Engine) pushMerge(ctx context.Context, git MergeGit, in parentIn, id *config.Identity, head, merge string, b fixwork.Conflict) (mergePush, string, error) {
+// the push. refused says why nothing is pushed (Why), and for a merge of
+// the tip GitHub names whose only fault is that it keeps the PR's own
+// workflow changes, which those are (Own) and the workflow files the push
+// changes (Files): the settle of a fixer's merge `magnum push` handed over
+// holds such a merge for your y (fix_held_merge.go); the daemon's own
+// merge is refused for it.
+func (e *Engine) pushMerge(ctx context.Context, git MergeGit, in parentIn, id *config.Identity, head, merge string, b fixwork.Conflict) (mergePush, fixwork.PushRefusal, error) {
+	refuse := func(why string) (mergePush, fixwork.PushRefusal, error) {
+		return mergePush{}, fixwork.PushRefusal{Why: why}, nil
+	}
 	w, fc := in.w, in.fc
 	repo := store.Repo{DefaultBranch: in.pr.DefaultBranch}
 	pr := store.PR{HeadRef: new(in.pr.HeadRef), BaseRef: new(in.pr.BaseRef)}
 	if why := fixwork.RefusedHeadBranch(repo, pr, b.Base); why != "" {
-		return mergePush{}, why, nil
+		return refuse(why)
 	}
 	if e.d.Pushes == nil {
-		return mergePush{}, "this factory daemon has no identity to push the merge as", nil
+		return refuse("this factory daemon has no identity to push the merge as")
 	}
 	at := fmt.Sprintf("the merge of %s at %s", b.Base, textx.ShortSHA(b.SHA))
 	var workflows []string // a wrong none pushes with the App's token, which GitHub refuses for a workflow change
@@ -766,7 +785,7 @@ func (e *Engine) pushMerge(ctx context.Context, git MergeGit, in parentIn, id *c
 		workflows, err = git.ChangedPaths(ctx, iso, head, merge, fixwork.WorkflowsPath)
 		return err
 	}); err != nil {
-		return mergePush{}, "", err
+		return mergePush{}, fixwork.PushRefusal{}, err
 	}
 	owner, name, _ := strings.Cut(w.Repo, "/")
 	p := mergePush{release: func() {}}
@@ -774,35 +793,30 @@ func (e *Engine) pushMerge(ctx context.Context, git MergeGit, in parentIn, id *c
 	if len(workflows) == 0 {
 		var err error
 		if env, err = e.d.Pushes.PushEnv(ctx, id.Name); err != nil {
-			return mergePush{}, "", fmt.Errorf("the token of %s: %w", id.Name, err)
+			return mergePush{}, fixwork.PushRefusal{}, fmt.Errorf("the token of %s: %w", id.Name, err)
 		}
 	} else {
 		files := textx.Count(len(workflows), "file", "files")
 		tip, why := e.parentTipOnGitHub(ctx, git, in, b, head)
 		if why != "" {
-			return mergePush{}, fmt.Sprintf("%s brings workflow changes (%s), and %s", at, files, why), nil
+			return refuse(fmt.Sprintf("%s brings workflow changes (%s), and %s", at, files, why))
 		}
 		own, err := fixwork.WorkflowRead(ctx, git, fc.Path, []string{head, tip, merge}, func(iso string) ([]string, error) {
 			return git.DifferingPaths(ctx, iso, merge, tip, fixwork.WorkflowsPath)
 		})
 		switch {
 		case errors.Is(err, gitx.ErrObjectMismatch):
-			return mergePush{}, fixwork.ForgedWords(at, err), nil
+			return refuse(fixwork.ForgedWords(at, err))
 		case err != nil:
-			return mergePush{}, "", fmt.Errorf("whether %s keeps the PR's own workflow changes: %w", at, err)
+			return mergePush{}, fixwork.PushRefusal{}, fmt.Errorf("whether %s keeps the PR's own workflow changes: %w", at, err)
 		}
 		if r := fixwork.OwnWorkflowsRefusal(at, b, tip, id.Login, own, workflows); r.Why != "" {
-			return mergePush{}, r.Why, nil
+			return mergePush{}, r, nil
 		}
 		var release func()
 		env, release, err = e.d.Pushes.WorkflowsEnv(ctx, id.Name)
-		switch {
-		case errors.Is(err, identity.ErrWorkflowsNotGranted):
-			return mergePush{}, fmt.Sprintf("%s brings its workflow changes (%s): %s (%s lacks it)", at, files, fixwork.NeedsWorkflowsWords, id.Login), nil
-		case errors.Is(err, ErrNoWorkflowsToken):
-			return mergePush{}, fmt.Sprintf("%s brings its workflow changes (%s): %s %s", at, files, id.Name, ErrNoWorkflowsToken), nil
-		case err != nil:
-			return mergePush{}, "", fmt.Errorf("a push token with Workflows for %s: %w", id.Name, err)
+		if why, err := workflowsRefusal(err, at, files, id); why != "" || err != nil {
+			return mergePush{}, fixwork.PushRefusal{Why: why}, err
 		}
 		if release != nil {
 			p.release = release
@@ -812,7 +826,25 @@ func (e *Engine) pushMerge(ctx context.Context, git MergeGit, in parentIn, id *c
 	p.run = func(ctx context.Context) error {
 		return git.PushLeaseGitHubAs(ctx, fc.Path, owner, name, merge, in.pr.HeadRef, head, env)
 	}
-	return p, "", nil
+	return p, fixwork.PushRefusal{}, nil
+}
+
+// workflowsRefusal is why the daemon's Workflows token of the fixer
+// identity id, which FixPushes.WorkflowsEnv answered with err, pushes
+// nothing of at (the merge in words), whose push changes files (in words):
+// an App that lacks the Workflows permission ("needs Workflows on the
+// App"), an identity that mints no such token; any other failure is an
+// error; "" and nil once the token is minted.
+func workflowsRefusal(err error, at, files string, id *config.Identity) (string, error) {
+	switch {
+	case errors.Is(err, identity.ErrWorkflowsNotGranted):
+		return fmt.Sprintf("%s brings its workflow changes (%s): %s (%s lacks it)", at, files, fixwork.NeedsWorkflowsWords, id.Login), nil
+	case errors.Is(err, ErrNoWorkflowsToken):
+		return fmt.Sprintf("%s brings its workflow changes (%s): %s %s", at, files, id.Name, ErrNoWorkflowsToken), nil
+	case err != nil:
+		return "", fmt.Errorf("a push token with Workflows for %s: %w", id.Name, err)
+	}
+	return "", nil
 }
 
 // parentTipOnGitHub checks b against the base as GitHub has it now, read as the

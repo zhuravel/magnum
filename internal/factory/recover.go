@@ -63,6 +63,7 @@ func (e *Engine) startup(ctx context.Context) error {
 	e.cutRounds(ctx, tasks)
 	e.reconcileDeliveries(ctx)
 	e.openEffects(ctx)
+	e.sweepHeldMerges(ctx) // fix_held_merge.go: what a hold wrote that no record names
 	return e.adoptHeavy(ctx)
 }
 

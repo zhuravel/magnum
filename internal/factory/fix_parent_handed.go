@@ -13,9 +13,10 @@ package factory
 // Then the base is fetched and the merge pushed as the daemon's own merge
 // is (pushMerge), with fix.parent_pushed, and the settle confirms that
 // head as any push (notePush follows its confirmation). A refusal ends the
-// loop needing you, with the merge by hand and the calls the loop carries;
-// in this build that includes a merge that keeps the PR's own workflow
-// changes (the held merge comes with T4c.2). A push that carries the
+// loop needing you, with the merge by hand and the calls the loop carries,
+// but for a merge whose only fault is that it keeps the PR's own workflow
+// changes: that one is held for your y (fix_held_merge.go), and the loop
+// ends needing you with "merge ready" and the calls it carries. A push that carries the
 // fixer's commits beside a merge that brings the base's workflow changes
 // (a held cycle's push turn after a conflict: U3 of the brief check) is no
 // handed merge and is not pushed: it needs you with the merge by hand. A
@@ -40,10 +41,14 @@ import (
 const settledHandRefused = "hand_refused"
 
 // handedResult is what the push of a fixer's merge handed over found: the
-// head was one (handed) and pushed, or why nothing was (refused).
+// head was one (handed) and pushed, or why nothing was (refused), or the
+// merge held for your y in place of that refusal (held: holdMerge, its
+// refusal's words kept for the merge by hand when its record cannot be
+// written).
 type handedResult struct {
 	handed  bool
 	refused string
+	held    *fixwork.HeldMerge
 }
 
 // handedPush is the settle's step of the fixer's turn t of PR work w,
@@ -79,6 +84,10 @@ func (e *Engine) handedPush(ctx context.Context, w registry.PRWork, t *fixerTurn
 			e.forgetParentJob(w.ID, job)
 			e.failTurn(ctx, w, *t, fmt.Sprintf("fix settle failed: magnum's push of %s's merge %s: %v", run.role.Name, textx.ShortSHA(head), job.err))
 			return true
+		case job.handed.held != nil: // fix_held_merge.go: yours to read and push
+			e.forgetParentJob(w.ID, job)
+			e.mergeHeld(ctx, w, *t, *job.handed.held, job.handed.refused)
+			return true
 		case job.handed.refused != "":
 			e.forgetParentJob(w.ID, job)
 			e.handRefused(ctx, w, *t, run, job.handed.refused)
@@ -96,13 +105,13 @@ func (e *Engine) handedPush(ctx context.Context, w registry.PRWork, t *fixerTurn
 	if err != nil || len(workflows) == 0 {
 		return false
 	}
-	h := handedHead{workflows: len(workflows)}
+	l := e.loopOf(w)
+	h := handedHead{workflows: len(workflows), findings: heldFindings(w, l)}
 	if h.tip, h.handed = fixwork.HandedMergeOf(commits, t.HeadBefore, who.Email); !h.handed {
 		if h.beside, h.handed = besideMerge(commits, who.Email); !h.handed {
 			return false
 		}
 	}
-	l := e.loopOf(w)
 	in := parentIn{w: w, role: run.role, pr: run.pr, fc: e.turnCheckout(w, *t), mode: l.Mode, asked: l.Asked, as: e.pollIdentity(w)}
 	turn := *t
 	e.goParent(w, jobHanded, head, "push of the fixer's merge of the parent of "+workKey(w), func(ctx context.Context, job *parentJob) error {
@@ -116,12 +125,15 @@ func (e *Engine) handedPush(ctx context.Context, w registry.PRWork, t *fixerTurn
 
 // handedHead is what the loop's local reads found of a head a fixer's turn
 // left: one merge by the bot of tip (beside 0), or its merge with beside
-// commits of the fixer's on top (U3), carrying workflows workflow files.
+// commits of the fixer's on top (U3), carrying workflows workflow files;
+// findings says the loop's findings wait for the next fix after the push
+// of such a merge held for your y (heldFindings).
 type handedHead struct {
 	handed    bool
 	tip       string
 	beside    int
 	workflows int
+	findings  bool
 }
 
 // pushHanded is the handed step off the loop (the file's doc) of head, the
@@ -160,8 +172,14 @@ func (e *Engine) pushHanded(ctx context.Context, git MergeGit, in parentIn, t fi
 	switch {
 	case err != nil:
 		return handedResult{}, err
-	case refused != "":
-		return handedResult{handed: true, refused: refused}, nil
+	case len(refused.Own) > 0: // fix_held_merge.go: yours to read and push, or the merge by hand when it cannot be held
+		held, why := e.holdMerge(ctx, git, in, id, t.HeadBefore, head, b, refused, h.findings)
+		if why != "" {
+			return handedResult{handed: true, refused: why}, nil
+		}
+		return handedResult{handed: true, held: held, refused: refused.Why}, nil
+	case refused.Why != "":
+		return handedResult{handed: true, refused: refused.Why}, nil
 	}
 	err = push.run(ctx)
 	push.release()

@@ -227,62 +227,17 @@ func (j *fixJob) handRefusedWords(why string) string {
 	return fixwork.HandRefusedWords(j.role.Name, j.label(), why, j.mergeByHand(why))
 }
 
-// heldMergeAttention is the PR's attention while h is held: "fix: merge ready:
-// claude-fix merged master at c0c0c0c and resolved 5 conflicts. It changes
-// .github/workflows/ci.yml and pronto.yml. fixer-app[bot] pushes it only
-// after your y: P asks (e shows held-merge.diff).", and for a fix run's
-// merge " The findings wait for the next fix after the push."
-func heldMergeAttention(h HeldMerge) string {
-	merged := fmt.Sprintf("%s merged %s at %s", h.Role, h.Base, textx.ShortSHA(h.Tip))
-	if h.Conflicts > 0 {
-		merged += " and resolved " + textx.Count(h.Conflicts, "conflict", "conflicts")
-	}
-	what := fmt.Sprintf("%s. It changes %s. %s pushes it only after your y: P asks (e shows %s).", merged, workflowWords(h.Workflows), h.Login, HeldMergeFile)
-	if h.Findings {
-		what += " The findings wait for the next fix after the push."
-	}
-	return attention.MergeReadyText(what)
-}
-
-// workflowWords names files, workflow files, as a held merge's words do:
-// the first by its path, the next two by their path under
-// .github/workflows/, and how many more: ".github/workflows/ci.yml and
-// pronto.yml". The names are the fixer's merge's, so their control and
-// format characters are escaped (escapeControls) on their way to the y/N,
-// the attention and the toast.
-func workflowWords(files []string) string {
-	words := make([]string, 0, 4)
-	for i, f := range files[:min(3, len(files))] {
-		if i > 0 {
-			f = strings.TrimPrefix(f, workflowsPath+"/")
-		}
-		words = append(words, escapeControls(f)) // a name the fixer chose: no bidi control reaches the y/N
-	}
-	if more := len(files) - 3; more > 0 {
-		words = append(words, fmt.Sprintf("%d more", more))
-	}
-	return andList(words)
-}
+// The held merge's words, which hold no engine state (fixwork, held.go).
+var (
+	heldMergeAttention = fixwork.HeldMergeAttention
+	heldMergeWords     = fixwork.HeldMergeWords
+	heldPushWords      = fixwork.HeldPushWords
+)
 
 // heldAsked is what the y/N of h's push asks about at at: the PR's head, the
 // base and its tip, the conflicts and the merge (MergeAsked.Merge).
 func heldAsked(h HeldMerge, at time.Time) MergeAsked {
 	return MergeAsked{Head: h.Head, Base: h.Base, Tip: h.Tip, Conflicts: h.Conflicts, Merge: h.Merge, At: at.UTC()}
-}
-
-// heldMergeWords name h: "claude-fix's merge d3d3d3d of master at c0c0c0c".
-func heldMergeWords(h HeldMerge) string {
-	return fmt.Sprintf("%s's merge %s of %s at %s", h.Role, textx.ShortSHA(h.Merge), h.Base, textx.ShortSHA(h.Tip))
-}
-
-// heldPushWords say what h's push does, into branch: "magnum pushes
-// claude-fix's merge d3d3d3d of master at c0c0c0c into feature as
-// fixer-app[bot] with the Workflows token; it changes
-// .github/workflows/ci.yml and pronto.yml (held-merge.diff)". They name
-// the merge, so a merge held again of the same tip asks another question.
-func heldPushWords(h HeldMerge, branch string) string {
-	return fmt.Sprintf("magnum pushes %s into %s as %s with the Workflows token; it changes %s (%s)",
-		heldMergeWords(h), branch, h.Login, workflowWords(h.Workflows), HeldMergeFile)
 }
 
 // heldMergeOf is PR prID's held merge as its row reads now; false for
@@ -318,35 +273,11 @@ func (e *Engine) heldIdentity(full string) string {
 // base or its base's tip moved on GitHub, or the base branch is gone
 // there.
 func (e *Engine) heldStale(repo store.Repo, pr store.PR, h HeldMerge, d github.PRDetails, has bool) string {
-	short := textx.ShortSHA
-	switch id := e.heldIdentity(repo.FullName()); {
-	case pr.GHState == store.GHMerged:
-		return "the PR merged"
-	case pr.GHState == store.GHClosed:
-		return "the PR closed"
-	case pr.GHState != store.GHOpen:
-		return "GitHub no longer lists the PR as open"
-	case !e.ownPR(pr):
-		return fmt.Sprintf("the PR is %s's, not yours", cmp.Or(deref(pr.AuthorLogin), "someone else"))
-	case !strings.EqualFold(h.Repo, repo.FullName()) || h.Number != pr.Number:
-		return fmt.Sprintf("its row names %s#%d", h.Repo, h.Number)
-	case id != h.Identity:
-		return fmt.Sprintf("the fix identity is %s now, not %s", cmp.Or(id, "none"), h.Identity)
-	case !strings.EqualFold(pr.HeadSHA, h.Head):
-		return fmt.Sprintf("its head moved from %s to %s", short(h.Head), short(pr.HeadSHA))
-	case deref(pr.BaseRef) != h.Base:
-		return fmt.Sprintf("its base moved from %s to %s", h.Base, deref(pr.BaseRef))
-	case !has:
-	case d.HeadRefOid != "" && !strings.EqualFold(d.HeadRefOid, h.Head):
-		return fmt.Sprintf("its head moved on GitHub from %s to %s", short(h.Head), short(d.HeadRefOid))
-	case d.BaseRefName != "" && d.BaseRefName != h.Base:
-		return fmt.Sprintf("its base moved on GitHub from %s to %s", h.Base, d.BaseRefName)
-	case d.BaseTipOid == "":
-		return h.Base + " is gone on GitHub"
-	case !strings.EqualFold(d.BaseTipOid, h.Tip):
-		return fmt.Sprintf("%s moved on GitHub from %s to %s", h.Base, short(h.Tip), short(d.BaseTipOid))
+	now := fixwork.HeldNow{Repo: repo.FullName(), PR: pr, Identity: e.heldIdentity(repo.FullName()), Details: d, Has: has}
+	if !e.ownPR(pr) {
+		now.NotYours = fmt.Sprintf("the PR is %s's, not yours", cmp.Or(deref(pr.AuthorLogin), "someone else"))
 	}
-	return ""
+	return fixwork.HeldStale(h, now)
 }
 
 // dropHeldMerge drops row, the held merge of pr of repo, for why. It
@@ -397,11 +328,7 @@ func (e *Engine) unholdFiles(ctx context.Context, repo store.Repo, pr store.PR, 
 // start with h's words. A PR a push moved out of needs attention keeps the
 // words until magnum writes others, so its state does not matter here.
 func heldRest(pr store.PR, h HeldMerge) (rest string, ok bool) {
-	if h.Attention == "" {
-		return "", false
-	}
-	rest, ok = strings.CutPrefix(deref(pr.LastError), strings.TrimSuffix(h.Attention, "."))
-	return strings.TrimPrefix(rest, "."), ok
+	return fixwork.HeldRest(deref(pr.LastError), h)
 }
 
 // replaceHeldWords puts words in the place of h's at the start of PR

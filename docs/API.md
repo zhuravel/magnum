@@ -6659,18 +6659,20 @@ func (f Factory) FixOnRefused() string
     PR's threads on GitHub as the poll identity: the other reviewers' items,
     your replies and your decisions on the fixer's calls (DECISIONS "The
     factory's fix loop settles and cycles", "One fixer across a fix loop's
-    cycles, and the App fixer's pane", "The factory's fix loop reads the PR's
-    threads"), and posts your decisions on them as you (`magnum fix --decide`'s
-    request; "The factory's fix loop writes to the PR's threads"), starts the
-    fixes held in line, and its fix records are read with magnum's, split at the
-    flip ("The factory's held fixes start, and the fix data's readers split at
-    the flip"), fixes your PR's failed CI by request ("The factory's CI fix by
-    request"), starts the CI workflow after its own push ("The factory starts
-    the CI workflow after its push"), runs a fix cycle's local rounds before
-    its push ("A fix cycle's local rounds"), merges the PR's parent first,
-    and by request, and pushes a fixer's merge `magnum push` handed over ("The
-    factory's fix loop merges the PR's parent first"); but the held merge
-    (T4c.2), the re-run of a run that started no job, the open verdict's fixes
+    cycles, and the App fixer's pane", "The factory's fix loop reads the
+    PR's threads"), and posts your decisions on them as you (`magnum fix
+    --decide`'s request; "The factory's fix loop writes to the PR's threads"),
+    starts the fixes held in line, and its fix records are read with magnum's,
+    split at the flip ("The factory's held fixes start, and the fix data's
+    readers split at the flip"), fixes your PR's failed CI by request ("The
+    factory's CI fix by request"), starts the CI workflow after its own push
+    ("The factory starts the CI workflow after its push"), runs a fix cycle's
+    local rounds before its push ("A fix cycle's local rounds"), merges the
+    PR's parent first, and by request, and pushes a fixer's merge `magnum
+    push` handed over ("The factory's fix loop merges the PR's parent first"),
+    and holds one that keeps the PR's own workflow changes for your y ("The
+    factory holds a merge that keeps the PR's own workflow changes for your y");
+    but the re-run of a run that started no job, the open verdict's fixes
     (T4d) and the CLI's fix commands for a PR the factory fixes (the decide's,
     the CI fix's and the merge's among them; T7) land with the next builds of
     the fix lane, and T7's last commit drops this: `magnum config` fails on it,
@@ -16167,16 +16169,23 @@ type MergeGit interface {
 	RemergeFiles(ctx context.Context, dir, merge string) ([]string, error)
 	RemergeDiff(ctx context.Context, dir, merge string, paths ...string) (string, error)
 	DiffLines(ctx context.Context, dir, base, head string, skip ...string) ([]gitx.FileLines, error)
+	PathsDiff(ctx context.Context, dir, a, b string, paths ...string) (string, error)
+	UpdateRef(ctx context.Context, dir, ref, sha string) error
+	UpdateRefDelete(ctx context.Context, mainClone, ref string) error
+	RefsUnder(ctx context.Context, dir, prefix string) ([]string, error)
 }
     MergeGit is the git the fix lane's merge of a PR's parent runs (*gitx.Client
     has it; Deps.MergeGit): the base's fetch into the main clone, the look
     at the head's merge with its tip (rev-parse, merge-tree, is-ancestor),
-    the daemon's merge commit and its push as the fixer App, the paths a change
-    touches, the paths two commits have otherwise, a first-parent chain's
-    commits, the reads of a merge's workflow files in a repository of the
-    factory's own on objects hashed again (fixwork.IsolatedGit), and a held
+    the daemon's merge commit and its push as the fixer App, the paths a
+    change touches, the paths two commits have otherwise, a first-parent
+    chain's commits, the reads of a merge's workflow files in a repository of
+    the factory's own on objects hashed again (fixwork.IsolatedGit), a held
     turn's merge as the local round reads it (its parents, its remerge diff and
-    the lines of a change).
+    the lines of a change), and a merge held for your y (fix_held_merge.go):
+    the ref under refs/magnum/factory-held/ that keeps it in the main clone,
+    that ref's delete, the refs a start's sweep lists there, and what its push
+    changes in the workflow files.
 
 type MergeMethods struct{ Merge, Squash, Rebase bool }
     MergeMethods are the ways a repository's GitHub settings let a pull request
@@ -21089,6 +21098,36 @@ func HeldDiff(ctx context.Context, hg HeldDiffGit, dir string, h HeldMerge) ([]b
     no merge driver or attribute of the clone's runs, and a forged object is
     gitx.ErrObjectMismatch.
 
+func HeldMergeAttention(h HeldMerge) string
+    HeldMergeAttention is the PR's attention while h is held: "fix: merge ready:
+    claude-fix merged master at c0c0c0c and resolved 5 conflicts. It changes
+    .github/workflows/ci.yml and pronto.yml. fixer-app[bot] pushes it only after
+    your y: P asks (e shows held-merge.diff).", and for a fix of findings' merge
+    " The findings wait for the next fix after the push."
+
+func HeldMergeWords(h HeldMerge) string
+    HeldMergeWords name h: "claude-fix's merge d3d3d3d of master at c0c0c0c".
+
+func HeldPushWords(h HeldMerge, branch string) string
+    HeldPushWords say what h's push does, into branch: "magnum pushes
+    claude-fix's merge d3d3d3d of master at c0c0c0c into feature as
+    fixer-app[bot] with the Workflows token; it changes .github/workflows/ci.yml
+    and pronto.yml (held-merge.diff)". They name the merge, so a merge held
+    again of the same tip asks another question.
+
+func HeldRest(attention string, h HeldMerge) (rest string, ok bool)
+    HeldRest is what attention, a PR's attention as it is stored, says after h's
+    words (HeldMergeAttention): the calls the loop carried and the decisions
+    kept ("; …"), and any lines under them; ok is false when it does not start
+    with h's words.
+
+func HeldStale(h HeldMerge, now HeldNow) string
+    HeldStale says why h went stale against now, "" when it did not: the PR
+    merged or closed or is no longer yours, h names another PR than now's or
+    another fix identity than the fix role's now, or the PR's head or its base
+    moved, as its registry row has them, or, with the Details, its head, its
+    base or its base's tip moved on GitHub, or the base branch is gone there.
+
 func IsConflictEntry(entry string) bool
     IsConflictEntry reports whether entry is a conflict of the base merge the
     fixer aborted (ConflictPlace), which the settle drops once the push holds
@@ -21420,6 +21459,13 @@ func WorkflowRead[T any](ctx context.Context, g IsolatedGit, dir string, commits
     the workflow files at commits is hashed again (VerifyObjects): what decides
     or shows a push with the Workflows token is what GitHub would get of it.
     A forged object is gitx.ErrObjectMismatch (ForgedWords).
+
+func WorkflowWords(files []string) string
+    WorkflowWords names files, workflow files, as a held merge's words do:
+    the first by its path, the next two by their path under .github/workflows/,
+    and how many more: ".github/workflows/ci.yml and pronto.yml". The names
+    are the fixer's merge's, so their control and format characters are escaped
+    (EscapeControls) on their way to the y/N, the attention and the alert.
 
 func WriteCIFiles(dir string, b []byte, md string) error
     WriteCIFiles writes ci-failures.json (b) and ci-failures.md (md) into dir.
@@ -22408,6 +22454,20 @@ type HeldMerge struct {
 func ParseHeldMerge(raw string) (HeldMerge, bool)
     ParseHeldMerge reads a KVPRHeldMerge row; false for one that names no merge,
     head, base or tip.
+
+type HeldNow struct {
+	Repo     string
+	PR       store.PR
+	NotYours string
+	Identity string
+	Details  github.PRDetails
+	Has      bool
+}
+    HeldNow is what a held merge is checked against (HeldStale): the
+    repository (owner/name) and the PR's row in magnum's registry, whose the
+    PR is (NotYours: why it is not yours, "" while it is), the identity the
+    repository's fix role acts as now ("" for none), and GitHub's Details of the
+    PR (Has false when there are none: no read, or one that failed).
 
 type Hold struct{ From, To time.Time }
     Hold is a span that held a round nobody forced: a `magnum pause` that ended,

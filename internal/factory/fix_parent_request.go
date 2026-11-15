@@ -243,8 +243,12 @@ func (e *Engine) mergePlan(ctx context.Context, ref PRRef) (mergeTarget, FixAske
 	return mt, a, mergeWords(a, mt.role, store.Deref(mt.pr.HeadRef), mt.login), nil
 }
 
-// mergeParentPlan is the fix lane's Plan of a ReqMergeParent.
+// mergeParentPlan is the fix lane's Plan of a ReqMergeParent: the push of
+// the merge the factory holds for your y (fix_held_push.go), else a merge.
 func (e *Engine) mergeParentPlan(ctx context.Context, ref PRRef) (FixPlan, error) {
+	if plan, handled, err := e.heldPlan(ctx, ref); handled {
+		return plan, err
+	}
 	_, a, what, err := e.mergePlan(ctx, ref)
 	if err != nil {
 		return FixPlan{}, err
@@ -257,6 +261,12 @@ func (e *Engine) mergeParentPlan(ctx context.Context, ref PRRef) (FixPlan, error
 // now), or with no binding (`--yes`), whose look runs here and answers
 // "nothing to merge" with no job.
 func (e *Engine) mergeParent(ctx context.Context, p MergeParentPayload) (string, error) {
+	if res, handled, err := e.heldPushStart(ctx, p); handled { // fix_held_push.go: the merge the factory holds for your y
+		return res, err
+	}
+	if p.Asked != nil && p.Asked.Merge != "" { // the question named a held merge the factory no longer holds
+		return "", heldGone(p.PRRef, p.Asked.Merge)
+	}
 	var mt mergeTarget
 	var a FixAsked
 	var what string

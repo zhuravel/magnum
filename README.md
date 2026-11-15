@@ -4614,9 +4614,9 @@ stages = [
   you (the request `magnum fix --decide` will send), starts the fixes held in line, fixes your PR's failed required
   CI by request (the request `magnum fix --ci` will send), starts the CI workflow after its own push, counts its
   fix records with Magnum's, split at the handover, runs a cycle's local rounds before its push, merges the PR's
-  parent first (and by request) and pushes a fixer's merge `magnum push` handed over, but the held merge, the re-run
-  of a run that started no job, the open verdict's fixes and the CLI's fix commands for a PR the factory fixes come
-  with the next builds of the fix lane, so `magnum
+  parent first (and by request), pushes a fixer's merge `magnum push` handed over and holds one that keeps your
+  PR's own workflow changes for your y, but the re-run of a run that started no job, the open verdict's fixes and
+  the CLI's fix commands for a PR the factory fixes come with the next builds of the fix lane, so `magnum
   config` (which `magnum install`, `daemon-restart` and `factory install` run with the build that will run) fails on
   it, and a daemon that starts on it anyway takes it as `"off"` and says so in its log. What the lane does once the key is on: it imports, once per handover, the records
   Magnum kept of its fix loop on each PR handed over (your opt-out, the open ledger, the CI records, the calls; a
@@ -4679,7 +4679,22 @@ stages = [
   with one merge. A fixer's merge that `magnum push` handed over (exit 4: it carries the base's workflow files) is the
   factory's to push at the settle, off the loop, only as one merge by the bot on the head GitHub still has, of the
   base's tip, with every workflow file as that tip has it; a push of fixes beside such a merge, or any refusal,
-  needs you with the merge by hand. A merge of the parent by request (`merge_parent`, the screens' `P`) plans
+  needs you with the merge by hand, but for a merge whose only fault is that it keeps your PR's own workflow
+  changes (an agent wrote workflow content nobody read): while it merges the tip GitHub names, the PR is yours and
+  the App can mint its Workflows token, the factory holds it for your y. A ref under `refs/magnum/factory-held/`
+  (by the PR work's id, apart from Magnum's `refs/magnum/held/`) keeps it in the main clone, `held-merge.diff` in
+  the PR work's folder shows how the fixer resolved the workflow files and what the push changes in them (read in a
+  repository of the factory's own on objects hashed again, every control and format character escaped),
+  `held-merge.json` records it, and the loop ends needing you with "merge ready" and the calls it carries. `P`
+  then plans its push (naming the merge, the bot, the token and the files) and its y, bound to the merge too,
+  pushes it off the loop in phase pushing with the Workflows token and a lease on the head (`--yes`, a plan that
+  names no held merge and a question 10 minutes old push nothing, and a stop during the push comes too late);
+  after it, the findings of a fix wait for `magnum fix`. Each tick checks a held merge against Magnum's registry
+  and, no more often than Magnum's poll, the base's tip on GitHub: one whose PR merged, closed, is no longer
+  yours, or whose head, base or tip moved is dropped ("merge dropped …; P merges the parent again", the calls
+  kept), one GitHub took is settled as pushed. A fix, a CI fix or a decide asked meanwhile is refused until P
+  pushes it (after a stale one is dropped), and the factory's start removes what a hold wrote that no record names.
+  A merge of the parent by request (`merge_parent`, the screens' `P`) plans
   first, fetching the base within 30 seconds: who merges what as whom, or "nothing to merge"; its y binds the merge
   to the head, the base, its tip and the conflicts it named (refused when any moved, and its loop ends quietly
   when the base moved before its step). It is a loop of one cycle that needs no review of Magnum's: a clean merge is

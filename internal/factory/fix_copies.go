@@ -62,6 +62,19 @@ const fixRefPrefix = "refs/magnum/factory-fix/"
 // fixRef is where a fix claim fetches PR number's head in its main clone.
 func fixRef(number int) string { return fixRefPrefix + strconv.Itoa(number) }
 
+// factoryHeldPrefix holds the merges of a PR's parent the factory holds
+// for your y (fix_held_merge.go: factoryHeldRef), in the checkout's main
+// clone, apart from magnum's refs/magnum/held/<PR id>: a per-PR checkout's
+// main clone is shared with magnum's slots, magnum's startup sweep deletes
+// every ref under refs/magnum/held/ that no row of its own names, and a
+// PR id there is magnum's id space, not the factory's.
+const factoryHeldPrefix = "refs/magnum/factory-held/"
+
+// factoryHeldRef is the ref that keeps PR work id's held merge from git gc,
+// by the pr_work id (no repository's name, ".github" among them, makes a
+// name git refuses).
+func factoryHeldRef(id int64) string { return factoryHeldPrefix + strconv.FormatInt(id, 10) }
+
 func fixOwnerNode(id int64) string { return runtime.FixNode(id) }
 
 // fixOwnerWork is the pr_work row an owner row's node id names (fixOwner),

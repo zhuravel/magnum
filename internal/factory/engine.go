@@ -671,6 +671,9 @@ type Engine struct {
 	// guards, with their stops and the writes of their records.
 	parentMu   sync.Mutex
 	parentJobs map[int64]*parentJob
+	// heldTips is when the tick last read GitHub's base tip of each PR
+	// work's held merge (fix_held_merge.go: heldTipDue), the loop's own.
+	heldTips map[int64]time.Time
 	// requestFetch bounds a request's fetch of a PR's base (0:
 	// fixRequestFetch; fix_parent_request.go), which a test shortens.
 	requestFetch time.Duration
@@ -813,6 +816,7 @@ func New(d Deps) *Engine {
 		reviews:      map[int64]*localRound{},
 		fixReviews:   map[int64]*localRound{},
 		parentJobs:   map[int64]*parentJob{},
+		heldTips:     map[int64]time.Time{},
 		work:         map[int]WorkItem{},
 		magnumNotes:  map[int64]string{},
 		parkOwed:     map[int64]bool{},

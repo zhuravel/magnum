@@ -478,6 +478,8 @@ func (e *Engine) afterSettle(ctx context.Context, w registry.PRWork, t fixerTurn
 		e.reReview(ctx, w, l)
 	case settledHandRefused: // fix_parent_handed.go: the merge by hand, and the calls the loop carries
 		e.endFixLoop(ctx, w, loopEnding{kind: "fix.needs_you", cause: causeNeedsYou, msg: withCarried(t.Why, l, prURL, key)})
+	case settledMergeHeld: // fix_held_merge.go: merge ready, and the calls the loop carries
+		e.heldEnd(ctx, w, l, t)
 	case settledNeedsYou:
 		e.endFixLoop(ctx, w, loopEnding{kind: "fix.needs_you", cause: causeNeedsYou,
 			msg: "fix: " + fixwork.LoopNeedsText(l.Carried, l.NeedsYou, l.answeredSet(), l.Report, prURL, key, len(l.Carried) > 0)})

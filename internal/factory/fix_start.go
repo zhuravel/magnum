@@ -239,6 +239,9 @@ func (e *Engine) fixStartable(ctx context.Context, w registry.PRWork, ref PRRef)
 		return FixPR{}, "", startRefusal{why: fmt.Sprintf("the head moved to %s after the re-review of %s", textx.ShortSHA(fp.Head),
 			textx.ShortSHA(w.Head))}
 	}
+	if _, err := e.heldBlocksFix(ctx, w, ref); err != nil { // fix_held_merge.go: a merge held for your y is pushed first (J3)
+		return FixPR{}, "", startRefusal{why: err.Error()}
+	}
 	if a, ok := e.queuedMerge(w); ok { // fix_parent_request.go: a merge of the parent needs no review of magnum's
 		if no := e.mergeStartable(w, fp, a); no.why != "" {
 			return FixPR{}, "", no
