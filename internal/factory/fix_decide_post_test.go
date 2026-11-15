@@ -300,6 +300,48 @@ func TestADecideWhosePostFailsQueuesNoLoop(t *testing.T) {
 	}
 }
 
+// A fix already in line is no refusal of a decide (concern 2 of the review
+// of T4a.3a2, its P3-1): the queued fix only waits for a free loop, so the
+// replies go out and the queued fix builds them, its file read at its
+// start. The dry run says the fix in line builds them, the y posts once
+// and leaves the fix queued at the newest head, and the queued fix's start
+// marks your reply your decision, under a gh fixer (which posts as you).
+func TestADecideOverAQueuedFixPostsAndTheQueuedFixBuildsIt(t *testing.T) {
+	r := newSettleRig(t)
+	r.cfg.Watches[len(r.cfg.Watches)-1].FixIdentity = "zhuravel"
+	w := r.leftADecision()
+	r.clock.Add(time.Minute)
+	if _, err := r.e.fixQueue(r.ctx, shopPR); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.work(w.ID); got.Phase != registry.PRWorkQueued {
+		t.Fatalf("the fix asked over the held loop is %s, want queued", got.Phase)
+	}
+	r.clock.Add(time.Minute)
+	dry := r.decideAsk(true, nil, keepStderr)
+	plan, ok := ParseFixPlan(dry.Result)
+	if dry.State != registry.RequestDone || !ok || !strings.HasSuffix(plan.Text, "then the fix of example/shop#7 in line builds them") {
+		t.Fatalf("the dry run %s %q, want the fix in line to build them", dry.State, dry.Result)
+	}
+	q := r.decideAsk(false, &plan.Asked, keepStderr)
+	if q.State != registry.RequestDone || len(r.replies.postsOf()) != 1 || !strings.Contains(q.Result, "it fixes the newest head") {
+		t.Fatalf("the decide over a queued fix: %s %q, posts %+v; want your reply posted once and the fix kept in line", q.State, q.Result,
+			r.replies.postsOf())
+	}
+	if got := r.work(w.ID); got.Phase != registry.PRWorkQueued || got.Head != headA {
+		t.Fatalf("the queued fix is %s at %s, want it queued at the newest head", got.Phase, got.Head)
+	}
+	r.clock.Add(time.Minute)
+	r.fixTick()
+	if got := r.work(w.ID); got.Phase != registry.PRWorkFixing {
+		t.Fatalf("the queued fix is %s, want started", got.Phase)
+	}
+	x := r.externalOf(w.ID)
+	if len(x.Threads) != 1 || !x.Threads[0].Decision || !strings.HasPrefix(x.Threads[0].DecisionURL, shopPage+"#discussion_r43224700") {
+		t.Fatalf("threads %+v, want your posted reply as your decision", x.Threads)
+	}
+}
+
 // Live on an own PR: the fixer left rev-ann's thread to you, you decided in
 // that thread, and `magnum fix` ran, but your reply, the thread's last
 // comment, made it "answered", so the fixer left it. The call, still asked
