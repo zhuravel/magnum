@@ -486,6 +486,9 @@ func (e *Engine) parentLook(ctx context.Context, git MergeGit, in parentIn, job 
 		rec = *p
 		rec.State = parentMerged
 		e.notePushFrom(w, rec.Merge, rec.Head)
+		if _, err := e.d.Copies.MoveFix(ctx, w, rec.Merge); err != nil { // the claim is at it: its schema, which the claim did not load
+			return rec, fmt.Errorf("the checkout %s at the merge %s: %w", fc.Name, textx.ShortSHA(rec.Merge), err)
+		}
 		if err := e.writeParent(w, job, rec); err != nil {
 			return rec, err
 		}
