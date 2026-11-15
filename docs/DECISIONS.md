@@ -29742,7 +29742,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
     turn is (`settleTurn`: GitHub's confirmation, the needs-you filters, the re-review). The phases: `local_review`
     while a round runs (busy: magnum's rounds on the PR stay held, `factoryread.LeaseOf` counts it as fixing, `install
     --drain` waits for it), `fixing` for every fixer turn; `pushing` stays unset, since the push turn is a fixer's turn
-    and the settle confirms its push in it as before. Rejected: the factory running the push itself (the replies still
+    and the settle confirms its push in it as before. Not done: under a drain a cycle between its turns waits (no
+    round starts and no next turn is prompted while the drain holds), so `install --drain` waits for such a loop until
+    its timeout or `--now`, as it does for a paused turn's continue since T4a. Rejected: the factory running the push itself (the replies still
     need the fixer after the push, so its turn is needed anyway); `magnum push` refusing while a hold is on (it reads
     no registry, by design).
   - The skip rule (no new key: its definition is `fix_local_review`'s comment's). A fix that answers only P3 findings
