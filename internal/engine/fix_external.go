@@ -134,9 +134,8 @@ func (r *externalRead) decided(thread int64) bool {
 // (externalOf) and the look's part of it (fix_open_items.go), with no cut
 // list (readExternal adds it).
 func externalReadOf(in externalInput, head string) externalRead {
-	x, outside := externalOf(in)
-	return externalRead{items: x, outside: outside, head: head, mine: magnumThreadsOf(in.Threads, in.Own, in.Author), quiet: quietOf(in),
-		resolved: resolvedByFixerOf(in)}
+	r := fixwork.LookReadOf(in)
+	return externalRead{items: r.Items, outside: r.Outside, head: head, mine: r.Mine, quiet: r.Quiet, resolved: r.Resolved}
 }
 
 // readExternal reads the job's PR from GitHub and makes the file's content

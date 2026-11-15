@@ -380,10 +380,11 @@ func (e *Engine) turnStarted(ctx context.Context, w registry.PRWork, run *fixRun
 	if words != "" {
 		words = "; " + words
 	}
-	what := "magnum's review"
+	what, ci := "magnum's review", false
 	if l, ok, err := e.readLoop(w); err == nil && ok && l.CIHead != "" && w.Cycle <= 1 { // fix_ci.go
-		what = "the failed CI of " + strings.Join(l.CIChecks, ", ")
+		what, ci = "the failed CI of "+strings.Join(l.CIChecks, ", "), true
 	}
+	e.noteCycle(w, run, id, ci) // fix_open_loops.go: the look hands what its fixer got once the loop ends
 	e.event(ctx, w.TaskID, "fix.start", registry.PhaseInfo, fmt.Sprintf("%s: %s fixes %s in %s at %s as %s (run %s, cycle %d of %d%s)",
 		workKey(w), run.role.Name, what, fc.Name, textx.ShortSHA(fc.Head), run.role.Identity, id, w.Cycle, w.Cap, words))
 }

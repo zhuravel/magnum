@@ -986,6 +986,21 @@ func (c *copySet) removeWorktree(ctx context.Context, sl store.Slot) error {
 	return c.git.WorktreeRemove(ctx, sl.MainClone, sl.Path, dirty || len(changed) > 0)
 }
 
+// FixClone is the clone PR work w's fix works from (fixPlaceOf): the main
+// clone of its repository's fix copies, else the clone its per-PR checkout
+// is a worktree of; "" with no error for a watched repository with no clone
+// yet (magnum's review clones it).
+func (c *copySet) FixClone(ctx context.Context, w registry.PRWork) (string, error) {
+	place, err := c.fixPlaceOf(ctx, w)
+	if _, wait := errors.AsType[noCopy](err); wait {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return place.clone, nil
+}
+
 // FixReserved lists the checkouts the PRs' fix work holds (FixReservation),
 // from the agents store: a claim reserves one (one that got it, waits on a
 // guard or failed, a per-PR checkout from its making on) and the release

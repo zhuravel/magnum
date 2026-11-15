@@ -154,8 +154,9 @@ type Copy = runtime.Copy
 // every copy broke the same way: repair.go). The fixes of your PRs claim
 // checkouts of their own (fix_copies.go): a fix copy, set apart from the
 // tasks', or a per-PR checkout without databases, at the PR's remote head,
-// its release (a per-PR checkout's removal) and the checkouts the PRs'
-// fix work holds.
+// its release (a per-PR checkout's removal), the checkouts the PRs' fix
+// work holds, and the clone a PR's fix works from (FixClone: the look's
+// base check fetches into it, fix_open_base.go).
 type Copies interface {
 	Claim(ctx context.Context, t registry.Task) (Copy, error)
 	Release(ctx context.Context, t registry.Task, reason string) error
@@ -164,6 +165,7 @@ type Copies interface {
 	ClaimFix(ctx context.Context, w registry.PRWork) (FixCheckout, error)
 	ReleaseFix(ctx context.Context, w registry.PRWork, reason string) error
 	FixReserved(ctx context.Context) ([]FixReservation, error)
+	FixClone(ctx context.Context, w registry.PRWork) (string, error)
 	PruneFixKept(ctx context.Context, w registry.PRWork) ([]string, error)
 	StartServer(ctx context.Context, c Copy) error
 	StopServer(ctx context.Context, c Copy) error
@@ -587,6 +589,9 @@ type Engine struct {
 	// fixReadBound bounds one of the fix lane's reads of GitHub (0:
 	// fixThreadsReadFor; fix_threads.go), which a test shortens.
 	fixReadBound time.Duration
+	// look is the look's work off the loop: its fetches of the PRs' bases
+	// and the checks that wait for them (fix_open_base.go).
+	look lookState
 
 	// talking are the tasks whose talk request runs off the loop
 	// (talkRequest); talkMu guards the set.
@@ -820,9 +825,12 @@ func (e *Engine) now() time.Time {
 
 // poll is the interval of the main tick ([factory] poll; config keeps it
 // positive), observe the interval of the observe pass.
-func (e *Engine) poll() time.Duration {
-	if d := e.cfg.Factory.Poll.Duration; d > 0 {
-		return d
+func (e *Engine) poll() time.Duration { return pollOf(e.cfg) }
+
+// pollOf is [factory] poll of cfg, 45 seconds when unset (or no cfg).
+func pollOf(cfg *config.Config) time.Duration {
+	if cfg != nil && cfg.Factory.Poll.Duration > 0 {
+		return cfg.Factory.Poll.Duration
 	}
 	return 45 * time.Second
 }

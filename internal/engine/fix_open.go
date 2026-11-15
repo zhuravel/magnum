@@ -188,7 +188,7 @@ func (e *Engine) openSettle() openSettle {
 
 // quietRules is the configuration's.
 func (e *Engine) quietRules() quietRules {
-	return quietRules{logins: e.cfg.Pipeline.QuietLogins, markers: e.cfg.Pipeline.QuietMarkers}
+	return quietRules{Logins: e.cfg.Pipeline.QuietLogins, Markers: e.cfg.Pipeline.QuietMarkers}
 }
 
 // lookOpen is the look at one PR: its facts, the loops that ended, the

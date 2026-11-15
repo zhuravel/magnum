@@ -35,6 +35,14 @@ type fakeFixes struct {
 	released   []int64
 	releaseErr error
 	reserved   []FixReservation
+	// clone is the clone every PR's fix works from (FixClone; "" for none).
+	clone string
+}
+
+func (f *fakeCopies) FixClone(context.Context, registry.PRWork) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.fix.clone, nil
 }
 
 func (f *fakeCopies) ClaimFix(ctx context.Context, _ registry.PRWork) (FixCheckout, error) {

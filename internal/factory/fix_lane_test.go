@@ -391,6 +391,17 @@ type fakeMagnumFixes struct {
 	// fails every read of it.
 	ci    map[PRRef]FixCIPR
 	ciErr error
+	// looks are magnum's facts of each PR as the look reads them (FixLook,
+	// its owner row taken from owners), lookErr fails the reads of a PR,
+	// and lookReads counts them; polls are the watches' poll records
+	// (LookPass; nil: every watch asked polled well at the fake's now),
+	// pauses magnum's pauses that ended, passErr fails the read.
+	looks     map[PRRef]FixLook
+	lookErr   map[PRRef]error
+	lookReads int
+	polls     map[string]engine.WatchPoll
+	pauses    []fixwork.Hold
+	passErr   error
 }
 
 // fakeReReview is a re-review the factory asked of magnum: its request,
@@ -454,7 +465,7 @@ type ownerRead struct {
 func newFakeMagnumFixes(reg *registry.Registry) *fakeMagnumFixes {
 	return &fakeMagnumFixes{reg: reg, now: time.Now, owners: map[PRRef]fixwork.FixOwner{}, prs: map[PRRef]FixPR{},
 		imports: map[PRRef]FixImport{}, rereviews: map[fixwork.FixRef]*fakeReReview{}, lows: map[string]engine.GitHubLow{},
-		answers: map[int64]MagnumAnswer{}, ci: map[PRRef]FixCIPR{}}
+		answers: map[int64]MagnumAnswer{}, ci: map[PRRef]FixCIPR{}, looks: map[PRRef]FixLook{}, lookErr: map[PRRef]error{}}
 }
 
 // MagnumAnswer is magnum's answer to request id (answers), pending when it
