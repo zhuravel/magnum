@@ -58,7 +58,7 @@ func TestTheFixerReadsAFrozenCopyOfTheNotesInParts(t *testing.T) {
 			}
 			want := agents.SplitNotes(frozen, []byte(text))
 			if !strings.Contains(prompts[0], frozen) || len(want.Parts) < 2 {
-				t.Fatalf("the prompt %q, want it to name the frozen copy %s in %d parts", prompts[0][strings.Index(prompts[0], "Repository notes"):], frozen, len(want.Parts))
+				t.Fatalf("the prompt %q, want it to name the frozen copy %s in %d parts", prompts[0], frozen, len(want.Parts))
 			}
 			if got, err := os.ReadFile(frozen); err != nil || string(got) != text {
 				t.Fatalf("the fixer's copy holds %d bytes, %v; want the notes as its prompt found them", len(got), err)
