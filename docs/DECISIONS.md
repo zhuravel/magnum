@@ -29518,6 +29518,18 @@ skill versions); people add theirs to the sections before it, at the end of the 
     factory's after it counted, the factory's push a row with no posted round after it; magnum's after the flip, the
     factory's before it and the factory's of PR 5, which magnum fixes, no row), failing first on the old evidence.sh,
     which listed magnum's push after the flip and none of the factory's.
+  - The refusal of `[factory] fix = "on"` stays (ruling D5: it lifts in T7's last commit, once the CLI reaches the
+    factory's fix commands); its words, the defaults comment and the README now say what the build still lacks after
+    this branch: the CI fix, the merge of the parent, the open verdict's fixes (T4b to T4d) and the CLI's fix commands
+    for a PR the factory fixes (T7). No new key.
+  - The engine's tests T4a.3b ports and leaves (no engine code or test is deleted: the deletion is T8). Ported, by
+    name: fix_held_test's six (above). Item 0 ports none (its tests are the review's, each new or a row of a factory
+    test). The readers' tests are no engine ports (J4): they stay where they are, with their rows above. Left:
+    internal/cli/status_fix_test.go's four tests (`TestBoardRowsAndTheStatusCardCarryTheFixLoop`,
+    `TestTheStatusCardNamesTheFixersCompaction`, `TestALoopThatConfirmsItsPushSaysSoAndHoldsNoDrain`,
+    `TestTheStatusCardSaysWhatToDoPerThread`, which pin magnum's board and status card of magnum's own loop,
+    KVPRFix) go with the CLI's and the screens' readers of a factory-owned PR's loop to T7, with `HeldFixStarts`'
+    words in `magnum fix --wait`; T4b, T4c and T4d keep their ports as the plan lists them.
 
 ## Learned rules
 

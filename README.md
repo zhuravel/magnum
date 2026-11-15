@@ -4576,8 +4576,9 @@ stages = [
   done and decide, a CI fix, a merge of the parent, a stop of a fix loop, a hand-off) is answered that the factory
   does not fix PRs yet, naming `[factory] fix`, and nothing starts. This build still refuses `"on"`: it settles the
   fixer's turn, cycles the loop on one fixer, reads the PR's threads and posts your decisions on the fixer's calls as
-  you (the request `magnum fix --decide` will send), and starts the fixes held in line, but the readers of the factory's fix
-  records and the CLI's fix commands for a PR the factory fixes come with the next builds of the fix lane, so `magnum
+  you (the request `magnum fix --decide` will send), starts the fixes held in line and counts its fix records with
+  Magnum's, split at the handover, but the CI fix, the merge of the parent, the open verdict's fixes and the CLI's
+  fix commands for a PR the factory fixes come with the next builds of the fix lane, so `magnum
   config` (which `magnum install`, `daemon-restart` and `factory install` run with the build that will run) fails on
   it, and a daemon that starts on it anyway takes it as `"off"` and says so in its log. What the lane does once the key is on: it imports, once per handover, the records
   Magnum kept of its fix loop on each PR handed over (your opt-out, the open ledger, the CI records, the calls; a
