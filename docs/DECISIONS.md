@@ -29383,6 +29383,203 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `TestAChatCommentStartsNoReplyRound` stays the engine's (magnum's poll); fix_held_test's held starts and the
     readers split at `flipped_at` to T4a.3b; the CLI's routing of `magnum fix --decide` to T7. fix_test's,
     fix_loop_test's and fix_round_test's other rows stay where T4a.2's and T4a.3a's lists put them.
+- **The factory's held fixes start, and the fix data's readers split at the flip** (2026-11-15, task T4a.3b of the
+  move above, the last branch of T4a.3: the held fixes' starts and the readers split at `flipped_at`). The refusal of
+  `[factory] fix = "on"` stays; it lifts in T7's last commit, once the CLI reaches the factory's fix commands (ruling
+  D5), and this branch's readers land before it, as T4a.2's entry says. First, the findings of T4a.3a2's review:
+  - The factory's new held end replaces its earlier attention (X1, a P2 of the move). A loop that started over the
+    factory's attention X and ended needing you again raised Y; magnum took a raise only on a reviewed PR or in the
+    same words, so it refused Y and kept X, the factory never read the answer, and a later loop's lift of Y found
+    "nothing to lift", so X stayed up for good, which `magnum fix --done` refuses as the factory's. Now magnum's raise
+    replaces an attention that is the factory's (`replaceFactoryAttention`): the PR needs attention, its mark
+    (`pr.<id>.attention_by`) is the factory's, and the mark's words are the PR's message. The mark is written first in
+    the new words, then the message changes by a compare with the old words, and a change that fails puts the earlier
+    mark back (C10's order). An attention of magnum's own (no mark), or a mark whose words are not the PR's (magnum's
+    own attention went up after the factory's), is refused with nothing changed. The factory reads magnum's answer to
+    its raise (`MagnumFixes.MagnumAnswer`, by the request's id, as the re-review reads `FixReReview`'s), at each tick
+    of a held loop, with the key off too, and says a refusal once in fix.attention, in magnum's words, naming that
+    magnum's PR row keeps its own attention (`loopAttention.Answered` and `Refused`, written before the event, so a
+    restart says it no second time). Tests, failing first: `TestTheFactorysNewHeldEndReplacesItsEarlierAttention`
+    (engine: the replace, `fix --done` still refusing Y, the lift of Y back to reviewed, and the two refused rows) and
+    `TestARaiseMagnumRefusedIsSaidOnce` (factory; it needs the new interface, so its failure was shown with the base's
+    behavior switched back in: no read of the answer, no event; and with the answer not recorded, an event a tick).
+  - The review's P3-1 to P3-5, tests of code that was right, each in its own commit and proved by the review's named
+    mutant: `TestADecideOverAQueuedFixPostsAndTheQueuedFixBuildsIt` (d-queued-refused);
+    `TestAQuietEndOverAnAttentionKeepsItsCallsForTheNextLoop` (nextloop-no-prev-over); the decide's rows "a drain, its
+    dry run" (d-drain1-dropped), "the threads cannot be read" (d-readerr-ignored), "your earlier reply in other words"
+    (d-posted-anybody) and "two replies, the second post fails" (d-before-dropped); `TestAFailedRunKeepsYourDecisions`'
+    rows "the threads read fails at the end" (callsopen-readerr-closed) and "the poll identity below the floor at the
+    end" (callsopen-low-closed); the rows "a failed run" of `TestALoopWhoseOthersWereNotReadSaysSoAtItsEnd`
+    (unread-on-failed) and "a failed push" of `TestSettlementSaysTheOperatorTypedIntoTheFixersPaneDuringTheRun`
+    (typed-push-dropped).
+- **The factory's held fix is its queued fix** (item 1 of T4a.3b; the brief check's J1). The engine holds a fix it
+  cannot start (a drain for a restart, the GitHub budget below the floor, its fixer's paused kind) in a row of its own
+  (`pr.<id>.fix_held`) and starts it when the hold ends. The factory builds no second hold: its held fix is the queued
+  pr_work row, which survives a restart, and startFix already waits each hold out in line with no lease (`mayLaunch`
+  for the drain and the reboot, the kind's pause, `threadsWait` for the floor), so a fix asked during the factory's
+  drain starts after the restart, or once the drain is lifted without one, and one the budget holds passes to the
+  fixer's pause and back. What it lacked was the engine's drop of a held fix whose head moved (`pr.HeadSHA !=
+  h.Head`): only magnum's imported held fix kept that rule, and the factory's own queued fix took the PR's head at its
+  start, so a fix queued at H, with your push of H2 while it waited, started on H2 against magnum's review of H.
+  - The rule: a loop's first cycle starts only while the PR's head is the head it was queued at (`pr_work.head`; a
+    new ask or a decide moves it to the newest, `fixQueue`), else it is dropped at its start, under the lease and
+    before worked_at, with fix.dropped naming both heads and an alert (the engine's toast: you were told it would
+    start). It holds whatever the fix waited for, `fix_max_active` included; a next cycle keeps its own rule. So
+    T4a.1's `TestAQueuedFixWhoseReviewHasNothingToFixAtItsStartStartsNoFixer` reviews the head the fix was asked at
+    (a clean review again of it, and a review again with a finding), where its rows moved the PR to a new head: a fix
+    whose PR moved on is dropped now, whatever magnum's review of the new head found, as the engine drops one.
+  - The ask says what the queued fix waits for and that it starts only at its head ("queued a fix of … at a1b2c3d: it
+    starts after the drain (the factory daemon is restarting), if the PR is still at a1b2c3d"; `queuedWaitOf`, which
+    reads the holds in startFix's order and says nothing), and the factory's stop of a queued fix, the engine's
+    `magnum abort` of its held fix, says what it waited for, in the answer and fix.stopped ("the fix queued during a
+    drain is dropped", "… while the GitHub budget was low …", "… while claude was paused …"). The drop names the
+    heads, not the hold: the queue keeps no record of what a fix waited for, and at its start nothing holds it.
+  - Ported by name from fix_held_test, all six (none was ported before: T4a.2's `TestAFixStartWaitsOutItsFixersPause`
+    waits out a pause, not a drain then a pause, and T4a.1's import test is none of them), over the factory's drain
+    (`magnum factory install --drain`, its restart or its lift): `TestAFixAskedDuringADrainStartsAfterTheRestartWhenTheReviewStands`,
+    `TestAFixAskedDuringADrainIsDroppedWhenTheHeadMoved` (failing first on b7bb5c4a; with J1's row of a fix behind
+    `fix_max_active` whose head moved before a loop freed), `TestAbortDropsAFixHeldForTheRestart`,
+    `TestAFixHeldThroughADrainWaitsOutTheFixersPause`, `TestAHeldFixPassesFromTheBudgetToThePauseAndBack` and
+    `TestAbortingAFixTheBudgetHeldSaysSo`. Each failed first on the ask's or the stop's words; the waits, which were
+    right, are proved by the mutants that drop startFix's drain, pause and floor checks, and the drop by the one that
+    drops the rule. `magnum fix --wait`'s words of a held fix (`HeldFixStarts`) stay the engine's: the CLI reaches the
+    factory's fix commands in T7.
+- **The fix data's readers split at the flip** (item 2 of T4a.3b; the brief check's J2). The owner's rule "every reader
+  moves with its data": a PR the factory fixes (magnum's owner row names the factory, or the way back) reads magnum's
+  records from before its flip and the factory's from it, so each loop counts once, on its side, and nothing drops at
+  the flip; a PR magnum owns (no owner row, one the way back returned included, whose later loops are magnum's) reads
+  magnum's whole, and nothing of the factory's. The flip is the owner row's (`fixwork.FixOwner.Since`: its At, the
+  At of the flip a returning row returns from), which `pr_work.flipped_at` copies at the import.
+  - The factory's countable record (J2: loop.json held the newest loop alone, and the factory's events carry words
+    alone, task 0 for an own PR and no PR subject, which no reader parses): counters carried across loops in the
+    loop's record, as Runs is (`fixLoop.Counts`, `nextLoop`): the loops whose first turn went out, by who asked them
+    (`turnStarted`, as magnum counts a fix.start of cycle 1), the cycle of the newest turn, the pushes GitHub confirmed
+    with the commits each listed and the threads the fixer replied in (the settle that read the report,
+    `countSettle`, once per run: `Settled` names it, so a settle run again after a restart counts nothing twice).
+    Whether the newest end left the PR to you is the loop record's own end (an attention raised and nothing after it,
+    `leftToYou`). Chosen over a per-PR ledger beside it: the loop record is the one file every fix path already reads
+    and writes, atomically, and the counters change in the same write as the state that makes them; no migration. A
+    record the lane cannot read starts again (loopOf), and the readers that keep counts (the status file) keep the
+    larger.
+  - The factory's readers: `FixRecords` folds magnum's events of a PR the factory fixes from before its flip alone
+    and marks it `Owned` (an owner row that does not read is an error, as a failed read: the split would be a
+    guess); `Engine.withFactoryFixes` adds the factory's own record from its PR work and loop record (its counts, the
+    newest loop's cycle and whether it left the PR to you once a loop of its went out, a loop at work: a busy phase,
+    the wait for magnum's re-review, a next cycle in line, and your opt-out of its fixes), and prstatus' FixLoop
+    follows them (`fixLoopOf`: for an Owned PR, the factory's loop at work and opt-out stand in for magnum's row,
+    from before the flip); a loop record that cannot be read keeps the status file as it was, logged once.
+    `FixLoopsOf` (`magnum factory stats`) splits the same way, the factory's counts read from the PR work's
+    loop.json.
+  - Tests, each with loops on both sides of the flip, a PR with no owner row and a returned PR's row (J4, where they
+    are): `TestFixLoopsCountsTheLoopsOfAPRByWhoStartedThem`, `TestFixLoopsCountTheFixersPushesAndCommits`,
+    `TestFixRecordsFoldTheFixEventsOfAPR` (a returning row splits at the flip it returns from; an owner row that does
+    not read fails), `TestFixRecordsIgnoreCommentPosted` (the factory's record: posts on both sides count nothing),
+    `TestAChangeOfMagnumsFixLoopChangesTheStatusFile` (handed over with no loop of the factory's yet, magnum's row
+    from before the flip not read; the factory's loop at work, its push re-reviewed, its end on you, your opt-out),
+    `TestTheFixLoopsCountsInTheStatusFileNeverGoDown` (the factory's counts added, and a record that counts fewer),
+    `TestAnUnreadableFixRecordKeepsTheStatusFile` (the factory's loop record), the CLI's
+    `TestStatsCountsManualFixStartsOnFactoryPRs`, and the new `TestAReturnedPRsStatusFileReadsMagnumsFixLoopAlone`
+    and `TestTheLoopRecordCountsTheFactorysFixLoops` (fixwork's `TestTheFixRecordsSplitAtTheFlipTheOwnerRowNames`).
+    They use the new `Owned` and `Counts`, so their failure was shown with the base's behavior switched back in: no
+    split (the owner row unread) fails the four magnum readers' tests and the CLI's, no factory record fails the three
+    status-file tests, a returned PR read as the factory's fails its test, and no count of the loop, of the settle, or
+    a settle counted twice fails the record's.
+  - The status comment's fixing stage (the engine; the brief check's J3: X1 and this are the branch's two changes of
+    the engine's behavior). It read magnum's loop row first (`KVPRFix`) and the factory's lease only when there was
+    none (T2's `factoryFix`), so a loop row of magnum's from before the flip would still show on a PR the factory
+    fixes. Now `statusFix` splits at the flip: for a PR whose owner row reads and names the factory or the way back,
+    the factory's lease alone (`leaseView.fixState`: its fixer at work, the cycle of its cap; nothing while it holds
+    nothing), never magnum's row; for any other PR (no owner row: no flip, or the way back returned it) magnum's row,
+    as before; an owner row or a lease that cannot be read shows magnum's row, as before the move. A nil
+    `Deps.FixLeaseOf` reads no owner row (`TestAnUnwiredLeaseReaderChangesNothing`). Test, failing first on the base's
+    order: `TestAFixLoopShowsInTheStatusComment`'s rows "split at the flip" (no flip: magnum's loop; the factory's
+    fixer at work, cycle 2 of 4 over magnum's stale cycle 1 of 3; the factory's work holding nothing, no fixing
+    line; the way back returned it: magnum's loop).
+  - `magnum stats`' FIX CYCLES counts magnum's fix runs; the factory's fixer runs are in its agents store
+    (`paths.FactoryAgentsDB`, the same schema), on the rows of its PRs' fix work (repository factory-fix/fix, each
+    naming its PR by its page). `statsFixRunsAtTheFlip` splits them at magnum's owner rows (`statsFlips`; one that does
+    not read fails the command, as a guess would): a PR the factory fixes counts magnum's runs before its flip and
+    the factory's from it (`statsFactoryFixRuns`, which opens the agents store without migrating it and maps each run
+    to magnum's PR); a PR with no owner row counts magnum's whole and none of the factory's; no agents store, and no
+    owner row at all, read nothing more. A turn the factory went on with after its fixer's pause is a run of its own,
+    as each of magnum's fixer runs is. Test: `TestStatsCountsFixCycles`' rows "split at the flip" (magnum's run
+    before the flip and the factory's after it counted, each on its day; magnum's after the flip, the factory's
+    before it and the factory's of a PR magnum fixes not), failing first on the base (no split: magnum's run after
+    the flip counted, the factory's none), and killed by the mutants that drop the factory's runs or take them
+    whatever the owner row says.
+  - evidence.sh's "Fixer trial" (the improvement loop's) counted magnum's fix runs alone. It now splits them at the
+    owner rows of magnum's registry (its kv table, a returning row at the flip it returns from): a PR the factory fixes
+    counts magnum's runs before its flip and the factory's from it, read read-only from the factory's agents store
+    (`MAGNUM_FACTORY_AGENTS_DB`, by default agents.db beside the factory registry evidence.sh reads, so a run whose
+    `MAGNUM_FACTORY_DB` is a fixture reads no real store), each mapped to magnum's PR by its page; a PR with no owner
+    row counts magnum's whole. The factory's runs go through the same report and next-round reads. The selftest runs
+    evidence.sh's first registry with a fixture factory registry path and its own agents store (it read the real
+    factory registry before, when one was there): its rows "split at the flip" (magnum's run before PR 4's flip and the
+    factory's after it counted, the factory's push a row with no posted round after it; magnum's after the flip, the
+    factory's before it and the factory's of PR 5, which magnum fixes, no row), failing first on the old evidence.sh,
+    which listed magnum's push after the flip and none of the factory's.
+  - The refusal of `[factory] fix = "on"` stays (ruling D5: it lifts in T7's last commit, once the CLI reaches the
+    factory's fix commands); its words, the defaults comment and the README now say what the build still lacks after
+    this branch: the CI fix, the merge of the parent, the open verdict's fixes (T4b to T4d) and the CLI's fix commands
+    for a PR the factory fixes (T7). No new key.
+  - The engine's tests T4a.3b ports and leaves (no engine code or test is deleted: the deletion is T8). Ported, by
+    name: fix_held_test's six (above). Item 0 ports none (its tests are the review's, each new or a row of a factory
+    test). The readers' tests are no engine ports (J4): they stay where they are, with their rows above. Left:
+    internal/cli/status_fix_test.go's four tests (`TestBoardRowsAndTheStatusCardCarryTheFixLoop`,
+    `TestTheStatusCardNamesTheFixersCompaction`, `TestALoopThatConfirmsItsPushSaysSoAndHoldsNoDrain`,
+    `TestTheStatusCardSaysWhatToDoPerThread`, which pin magnum's board and status card of magnum's own loop,
+    KVPRFix) go with the CLI's and the screens' readers of a factory-owned PR's loop to T7, with `HeldFixStarts`'
+    words in `magnum fix --wait`; T4b, T4c and T4d keep their ports as the plan lists them.
+- **A factory fix cycle whose turn paused counts once** (2026-11-15, F1 of T4a.3b's review, its fix round). A fixer
+  turn its kind's pause cut goes on in a new run of kind fix in the same round (`pausedTurn`, `runtime.ContinueFixer`),
+  and the paused run stays in the agents store, abandoned with `runtime.PausedPrefix`. The loop's own record counted
+  the turn once (`pausedTurn` calls no `turnStarted`), but FIX CYCLES and the Fixer trial took every fix run, so a
+  turn counted once per run it ran in: "a turn the factory went on with after its fixer's pause is a run of its own"
+  (the readers' entry above) is replaced by this.
+  - The mark: `ContinueFixer` sets the outcome of the run its pause ended (`FixerContinue.Paused`, the turn's run) to
+    `runtime.FixerContinued` ("continued"), the run still abandoned with its pause's words, and only then makes the
+    turn's new run. Chosen over a rule of the readers over the runs alone, which cannot tell the two cases apart (the
+    reviewer's K1): a turn that paused and went on, and a loop stopped during its pause whose next loop's first cycle
+    ran on the same work row, are both an abandoned "paused: …" run of round 1 and a fix run after it; only the
+    continue knows the second run is the first one's turn. The outcome column was free: `endRun` leaves an abandoned
+    run's outcome empty and `settleRun` settles only ended runs, so no migration. The mark comes after the continue's
+    holds and checks (a pause still in force, the drain, a session that is gone, a pane of another identity: those
+    mark nothing, and a turn that fails there keeps its paused run as its cycle's) and before the new run, so a crash
+    between the two leaves a turn that the restart goes on with (the mark again, to no harm), never one counted
+    twice. A mark that cannot be written is a `*WaitError` ("agents store: the run its pause ended (…) cannot be
+    marked as continued (…)"), with no new run and no prompt: `pausedTurn` waits as for a hold, said once in
+    fix.waits, and goes on at a later tick; it never fails the turn. A new run that cannot be made after the mark
+    (the agents store refuses it) fails the continue, and `pausedTurn` fails the turn as before, so the mark is taken
+    back (compare-and-set from "continued"; a take-back that fails is logged): a turn that never went on keeps its
+    paused run as its cycle's. Past the new run nothing takes the mark back: a record or a prompt that fails leaves
+    the new run in the store, where it is the cycle. A run the agents store does not hold marks nothing (no reader
+    counts it).
+  - No backfill: until T7 lifts the refusal of `[factory] fix = "on"`, no factory fixer runs, so the agents store holds
+    no factory fix run, paused or not, that would need the mark.
+  - Tests: `TestAContinuedFixerTurnMarksTheRunItsPauseEnded` (runtime, over the agents store: a continue its kind's
+    pause holds marks nothing; a mark a trigger refuses is a wait with no run and no prompt; a new run a trigger
+    refuses fails the continue with the mark taken back; then the paused run is marked, its pause's words kept, the
+    new run not; a second pause marks the second run too and not the last) and
+    the lane's `TestAPausedTurnThatGoesOnMarksTheRunItsPauseEnded` (a turn paused twice marks both paused runs, a
+    mark that does not land keeps the turn paused with one fix.waits and no fix.failed; a turn stopped during its
+    pause marks nothing, and the new loop starts its own fixer). Both failed first with the field and the constant
+    in place and no mark, except the stop's row, which guards against a mark where no continue went out.
+  - `magnum stats` FIX CYCLES: `statsFactoryFixRuns` leaves out a factory fix run marked continued, so the turn
+    counts once, in the run it went on in (or the last of them); a paused run with no mark (the stop, a session gone)
+    is its cycle's, and a run with no mark is a cycle, so the rows "split at the flip" pass unchanged. Test:
+    `TestStatsCountsFixCycles`' rows "a turn whose fixer paused": paused once and continued counts 1, paused twice
+    and continued counts 1 (failing first on the reader that took every run: 2 and 3), and stopped during its
+    pause, then a new loop's first cycle on the same work row, round 1 too, counts 2. That row passes on the old
+    reader, which counted every run; it kills a rule over the runs alone (a reader that skips every run abandoned
+    with "paused: …" counts it 1). The reviewer's probe, whose paused run carries no mark (the runtime wrote none
+    at 99e437e5), is that row's shape and counts 2; with the mark the continue writes now it counts 1. The README's
+    FIX CYCLES line says so.
+  - evidence.sh's Fixer trial follows the same rule: its read of the factory's agents store leaves out a fix run
+    whose outcome is "continued", so the turn is one fix run with one row, and its words say so. The selftest's
+    agents store takes the outcome column (it keeps only the columns evidence.sh reads, K2), and its ffx4p, the run
+    of ffx4's turn its pause ended, marked continued and naming the same push, is no fix run and no row; failing
+    first on the old evidence.sh, whose line counted 6 fix runs, 3 pushed and 2 without a posted round after them,
+    and whose table had a row of ffx4p beside ffx4's.
 - **Magnum's re-review of a factory fix builds on its local round** (2026-11-15, task T5b of the move above, magnum's
   side; plan sections 4 and 5, the operator's ruling "the light judge-only re-review of a locally clean head is the
   default", and the reviewer's amendments L1 to L5 of the brief). The factory's fixer runs a local review round before

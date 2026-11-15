@@ -162,7 +162,7 @@ func TestStatsConvergenceCountsHeadsUntilNoSeriousFindingIsLeft(t *testing.T) {
 	}
 
 	since := statsNow.Add(-7 * 24 * time.Hour)
-	r, err := statsGather(context.Background(), f.store(), f.Ctx.Config, since, statsNow, "")
+	r, err := statsGather(context.Background(), f.store(), f.Ctx.Layout, f.Ctx.Config, since, statsNow, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +187,7 @@ func TestStatsConvergenceCountsHeadsUntilNoSeriousFindingIsLeft(t *testing.T) {
 	}
 
 	// --repo keeps one repository's rows and its total.
-	one, err := statsGather(context.Background(), f.store(), f.Ctx.Config, since, statsNow, wd)
+	one, err := statsGather(context.Background(), f.store(), f.Ctx.Layout, f.Ctx.Config, since, statsNow, wd)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -364,7 +364,7 @@ func TestStatsConvergenceSplitsReReviewFindingsByOrigin(t *testing.T) {
 		{"", statsOrigins{New: 1, MissedEarlier: 2, Fallout: 2, MissedShare: 0.4}, statsOrigins{New: 1, MissedEarlier: 1, MissedShare: 0.5}},
 		{tk, statsOrigins{New: 1, MissedEarlier: 1, Fallout: 2, MissedShare: 0.25}, statsOrigins{New: 1, MissedEarlier: 1, MissedShare: 0.5}},
 	} {
-		r, err := statsGather(context.Background(), f.store(), f.Ctx.Config, since, statsNow, tc.repo)
+		r, err := statsGather(context.Background(), f.store(), f.Ctx.Layout, f.Ctx.Config, since, statsNow, tc.repo)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -460,7 +460,7 @@ func TestStatsConvergenceTellsAFullPassByItsRoundsOwnStart(t *testing.T) {
 			if err := f.Ctx.LoadConfig(); err != nil {
 				t.Fatal(err)
 			}
-			r, err := statsGather(context.Background(), f.store(), f.Ctx.Config, since, statsNow, "")
+			r, err := statsGather(context.Background(), f.store(), f.Ctx.Layout, f.Ctx.Config, since, statsNow, "")
 			if err != nil {
 				t.Fatal(err)
 			}

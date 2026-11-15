@@ -30,10 +30,11 @@ import (
 // FactoryOwned, the PRs whose row names the factory, with their flips,
 // FixImport, the records of magnum's fix loop the import takes once per
 // flip, FixPR, the PR as the fixer's start reads it, FixReReview, the
-// re-review of a fixer's push, and GitHubLow, magnum's record of an
+// re-review of a fixer's push, GitHubLow, magnum's record of an
 // identity's run of low GitHub budget (engine.KVGitHubLow; ok false: none,
 // or no registry), which holds the fix lane's reads of GitHub as the
-// identity (fix_threads.go).
+// identity (fix_threads.go), and MagnumAnswer, magnum's answer to another
+// request the lane wrote (an attention's raise), by its id.
 type MagnumFixes interface {
 	FixOwner(ctx context.Context, ref PRRef) (fixwork.FixOwner, bool, error)
 	FactoryOwned(ctx context.Context) ([]FixOwned, error)
@@ -41,6 +42,16 @@ type MagnumFixes interface {
 	FixPR(ctx context.Context, ref PRRef) (FixPR, error)
 	FixReReview(ctx context.Context, ref PRRef, fix fixwork.FixRef, request int64, since time.Time) (FixReReview, error)
 	GitHubLow(ctx context.Context, identity string) (engine.GitHubLow, bool, error)
+	MagnumAnswer(ctx context.Context, id int64) (MagnumAnswer, error)
+}
+
+// MagnumAnswer is magnum's answer to a request the fix lane wrote
+// (MagnumFixes.MagnumAnswer): its state (store.RequestPending, Done or
+// Failed) and magnum's words, or Gone when the id is no longer in magnum's
+// table (or there is no registry).
+type MagnumAnswer struct {
+	State, Answer string
+	Gone          bool
 }
 
 // FixReReview is magnum's side of the forced re-review the fix lane asked
@@ -358,6 +369,27 @@ func (m *magnumRegistry) FixReReview(ctx context.Context, ref PRRef, fix fixwork
 		break // one end per fix: magnum writes it once
 	}
 	return out, nil
+}
+
+// MagnumAnswer reads magnum's answer to request id (MagnumAnswer): Gone
+// for an id magnum's table no longer holds, and with no registry.
+func (m *magnumRegistry) MagnumAnswer(ctx context.Context, id int64) (MagnumAnswer, error) {
+	st, err := m.open()
+	if err != nil {
+		return MagnumAnswer{}, err
+	}
+	if st == nil {
+		return MagnumAnswer{Gone: true}, nil
+	}
+	defer st.Close()
+	r, err := st.RequestByID(ctx, id)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return MagnumAnswer{Gone: true}, nil
+	case err != nil:
+		return MagnumAnswer{}, fmt.Errorf("magnum's registry: %w", err)
+	}
+	return MagnumAnswer{State: r.State, Answer: store.Deref(r.Result)}, nil
 }
 
 // GitHubLow reads magnum's record of identity's run of low GitHub budget

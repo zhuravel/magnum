@@ -35,6 +35,7 @@ import (
 	"github.com/zhuravel/magnum/internal/eligibility"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/prview"
 	"github.com/zhuravel/magnum/internal/store"
@@ -801,9 +802,10 @@ func fixerText(s string) string {
 	}, s)
 }
 
-// FixLoops counts the fix loops magnum started on a PR: by hand (`magnum
-// fix`, f on the board) and by autofix; and the fixers' pushes on it
-// (fix.pushed) and the commits they pushed.
+// FixLoops counts the fix loops started on a PR: by hand (`magnum fix`, f
+// on the board) and by autofix; and the fixers' pushes on it and the
+// commits they pushed: magnum's, and for a PR the factory fixes magnum's
+// before its flip and the factory's from it (FixLoopsOf).
 type FixLoops struct {
 	ByHand, ByAutofix int
 	Pushes, Commits   int
@@ -821,9 +823,14 @@ const (
 // same loop), by who started each (engine.AutofixBy, or by hand), and its
 // fix.pushed events with the commits each names (one that names none is
 // one commit: a push carries at least one), over the whole history the
-// registry keeps ([daemon] keep_events). A PR it has no event of counts
-// zero. It reads and never writes or migrates the registry, as PRStates;
-// no registry counts nothing and creates none.
+// registry keeps ([daemon] keep_events). The records split at the flip
+// (magnumFixSince): for a PR whose owner row names the factory (or the way
+// back), magnum's events before its flip, and the factory's own counts from
+// it (its loop record's Counts, factoryLoopAt), so a loop counts once, on
+// its side; a PR with no owner row (magnum's, a PR the way back returned
+// included) counts magnum's whole. A PR it has no event of counts zero. It
+// reads and never writes or migrates the registry, as PRStates; no
+// registry counts nothing and creates none.
 func FixLoopsOf(ctx context.Context, l paths.Layout, refs []PRRef) (map[PRRef]FixLoops, error) {
 	out := make(map[PRRef]FixLoops, len(refs))
 	st, err := (&magnumRegistry{l: l}).open()
@@ -839,12 +846,26 @@ func FixLoopsOf(ctx context.Context, l paths.Layout, refs []PRRef) (map[PRRef]Fi
 		} else if err != nil {
 			return nil, fmt.Errorf("magnum's registry: %w", err)
 		}
+		since, owned, err := magnumFixSince(ctx, st, repo, r)
+		if err != nil {
+			return nil, err
+		}
 		evs, err := st.EventsBySubject(ctx, engine.PRSubject(repo, r.Number), 0) // the whole history: a busy PR has hundreds
 		if err != nil {
 			return nil, fmt.Errorf("magnum's registry: %w", err)
 		}
 		var c FixLoops
+		if owned {
+			fl, _, err := factoryLoopAt(l, r)
+			if err != nil {
+				return nil, fmt.Errorf("the factory's fix record: %w", err)
+			}
+			c = FixLoops{ByHand: fl.Counts.ByHand, ByAutofix: fl.Counts.ByAutofix, Pushes: fl.Counts.Pushes, Commits: fl.Counts.Commits}
+		}
 		for _, ev := range evs {
+			if owned && !ev.At.Before(since) { // from the flip on, the factory's record counts
+				continue
+			}
 			var d struct {
 				Cycle   int    `json:"cycle"`
 				By      string `json:"by"`
@@ -870,17 +891,23 @@ func FixLoopsOf(ctx context.Context, l paths.Layout, refs []PRRef) (map[PRRef]Fi
 	return out, nil
 }
 
-// FixRecord is what magnum's registry recorded of the fix loops on a PR
-// (Magnum.FixRecords), from its fix events over the history it keeps
+// FixRecord is what was recorded of the fix loops on a PR
+// (Magnum.FixRecords), from magnum's fix events over the history it keeps
 // ([daemon] keep_events): the loops started (a fix.start of cycle 1), the
 // cycle of the newest fix.start, the fixers' pushes (fix.pushed), the
 // review threads they replied in (fix.replied's count), and whether the
 // newest of the loop's starts and ends left the PR to you (fix.needs_you,
 // fix.capped, fix.failed) rather than ending it (fix.done, fix.ended,
-// fix.stopped) or starting a cycle. Counts only, never an event's text.
+// fix.stopped) or starting a cycle. Owned says magnum's owner row of the
+// PR names the factory (or the way back): magnum's part then stops at its
+// flip (fixwork.FixOwner.Since), and the factory adds its own record from
+// it (Engine.withFactoryFixes: its loops' counts, and Running and Off, a
+// loop of its at work and your opt-out of its fixes, which then stand in
+// for magnum's row). Counts only, never an event's text.
 type FixRecord struct {
 	Loops, Cycle, Pushes, Threads int
 	LeftToYou                     bool
+	Owned, Running, Off           bool
 }
 
 // fixFold is a PR's FixRecord as folded so far, and the id of the last
@@ -890,9 +917,14 @@ type fixFold struct {
 	rec  FixRecord
 }
 
-// add folds magnum's event ev of the PR into f.
-func (f *fixFold) add(ev store.Event) {
+// add folds magnum's event ev of the PR into f; one at or after until
+// (the PR's flip to the factory; zero: none) is passed over: from the flip
+// on, the factory's record counts (FixRecords).
+func (f *fixFold) add(ev store.Event, until time.Time) {
 	f.last = max(f.last, ev.ID)
+	if !until.IsZero() && !ev.At.Before(until) {
+		return
+	}
 	var d struct {
 		Cycle   int `json:"cycle"`
 		Threads int `json:"threads"`
@@ -920,10 +952,15 @@ func (f *fixFold) add(ev store.Event) {
 // FixRecords reads, per PR of refs, its FixRecord from magnum's registry,
 // in one opening of the registry. m keeps each PR's record and the last
 // event it folded, so a call reads only the PR's events written since: its
-// whole kept history only the first time. A repository or a PR magnum
-// does not have, and no registry, are the zero record (nothing created).
-// It reads and never writes or migrates the registry, as PRStates; a read
-// that fails is an error, and the caller then knows no record.
+// whole kept history only the first time. The records split at the flip
+// (magnumFixSince): a PR whose owner row names the factory folds magnum's
+// events from before its flip alone, and is Owned (the factory adds its own
+// from the flip on); one with no owner row (a PR the way back returned
+// included) folds them all. A repository or a PR magnum does not have, and
+// no registry, are the zero record (nothing created). It reads and never
+// writes or migrates the registry, as PRStates; a read that fails, and an
+// owner row that does not read, is an error, and the caller then knows no
+// record.
 func (m *magnumRegistry) FixRecords(ctx context.Context, refs []PRRef) (map[PRRef]FixRecord, error) {
 	out := make(map[PRRef]FixRecord, len(refs))
 	st, err := m.open()
@@ -944,6 +981,14 @@ func (m *magnumRegistry) FixRecords(ctx context.Context, refs []PRRef) (map[PRRe
 		} else if err != nil {
 			return nil, fmt.Errorf("magnum's registry: %w", err)
 		}
+		since, owned, err := magnumFixSince(ctx, st, repo, r)
+		if err != nil {
+			return nil, err
+		}
+		until := time.Time{}
+		if owned {
+			until = since
+		}
 		subject := engine.PRSubject(repo, r.Number)
 		f := m.fixFolds[subject]
 		evs, err := st.EventsMatching(ctx, []store.SubjectMatch{{Exact: subject}}, f.last, 0)
@@ -951,15 +996,50 @@ func (m *magnumRegistry) FixRecords(ctx context.Context, refs []PRRef) (map[PRRe
 			return nil, fmt.Errorf("magnum's registry: %w", err)
 		}
 		for _, ev := range evs {
-			f.add(ev)
+			f.add(ev, until)
 		}
 		if m.fixFolds == nil {
 			m.fixFolds = map[string]fixFold{}
 		}
 		m.fixFolds[subject] = f
-		out[r] = f.rec
+		rec := f.rec
+		rec.Owned = owned
+		out[r] = rec
 	}
 	return out, nil
+}
+
+// magnumFixSince is when the factory's fix records of PR ref of repo begin,
+// as magnum's owner row of the PR names its flip (fixwork.FixOwner.Since);
+// owned false for a PR with no owner row, which magnum fixes (one the way
+// back returned included), and for a PR magnum does not have. A row that
+// does not read is an error: the split would be a guess.
+func magnumFixSince(ctx context.Context, st *store.Store, repo store.Repo, ref PRRef) (time.Time, bool, error) {
+	pr, err := st.PRByRepoNumber(ctx, repo.ID, ref.Number)
+	if errors.Is(err, store.ErrNotFound) {
+		return time.Time{}, false, nil
+	} else if err != nil {
+		return time.Time{}, false, fmt.Errorf("magnum's registry: %w", err)
+	}
+	raw, ok, err := st.GetKV(ctx, fixwork.KVPRFixOwner(pr.ID))
+	switch {
+	case err != nil:
+		return time.Time{}, false, fmt.Errorf("magnum's registry: %w", err)
+	case !ok:
+		return time.Time{}, false, nil
+	}
+	o, err := fixwork.ParseFixOwner(raw)
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("magnum's owner row of %s#%d: %w", ref.Repo, ref.Number, err)
+	}
+	return o.Since(), true, nil
+}
+
+// factoryLoopAt is the factory's loop record of PR ref in layout l
+// (loop.json in the PR work's folder; ok false: none), read only: its
+// Counts are the factory's countable record of its loops on the PR.
+func factoryLoopAt(l paths.Layout, ref PRRef) (fixLoop, bool, error) {
+	return readLoopFile(filepath.Join(l.FactoryPRWork(ref.Repo, ref.Number), fixLoopFile))
 }
 
 // PostedRound is magnum's round on a PR that posted a review

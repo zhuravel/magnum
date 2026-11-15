@@ -334,7 +334,8 @@ func (e *Engine) startTurn(ctx context.Context, w registry.PRWork) {
 }
 
 // turnStarted counts the fixer's turn on PR work w (the loop's record's
-// Runs, for the cap's words) once its prompt went out (run id, as run in
+// Runs, for the cap's words; its Counts, the loop once its first turn went
+// out and the cycle at work) once its prompt went out (run id, as run in
 // checkout fc), with fix.start; words says how a next cycle found its
 // fixer ("" for a loop's first cycle, started fresh).
 func (e *Engine) turnStarted(ctx context.Context, w registry.PRWork, run *fixRun, fc FixCheckout, id, words string) {
@@ -344,6 +345,14 @@ func (e *Engine) turnStarted(ctx context.Context, w registry.PRWork, run *fixRun
 			l = fixLoop{Work: w.ID, StartedAt: e.now().UTC()}
 		}
 		l.Runs++
+		if l.Unstarted { // the loop's first turn went out: it counts, by who asked it
+			if l.By == engine.AutofixBy {
+				l.Counts.ByAutofix++
+			} else {
+				l.Counts.ByHand++
+			}
+		}
+		l.Counts.Cycle = w.Cycle
 		l.turnOut() // the loop is started, and its cycle's span holds a fixer at work
 		if err := e.writeLoop(w, l); err != nil {
 			e.log.Warn("fix lane: count a fixer's turn", "work", w.ID, "err", err)
@@ -523,8 +532,11 @@ func (e *Engine) pauseTurn(ctx context.Context, w registry.PRWork, t fixerTurn, 
 // before the pause is asked for its report now, and its grace runs
 // pipeline.TimeUpGrace from the resume (its P3-2). The identity check of
 // the continue reads the env the pane was made with (turnCheckout: a fix
-// copy's env too). A session that is gone ends the loop as failed; a
-// start's hold (the drain) waits.
+// copy's env too). The continue marks the run the pause ended
+// (FixerContinue.Paused, runtime.FixerContinued) before the new run, so the
+// readers of the factory's fix runs count the turn once (F1 of T4a.3b's
+// review). A session that is gone ends the loop as failed; a start's hold
+// (the drain) and a mark that cannot be written wait.
 func (e *Engine) pausedTurn(ctx context.Context, w registry.PRWork, t fixerTurn) {
 	run, why := e.fixRunOf(ctx, w)
 	if why != "" {
@@ -545,7 +557,7 @@ func (e *Engine) pausedTurn(ctx context.Context, w registry.PRWork, t fixerTurn)
 		text, next.TimeUp = fixContinueTimeUpText, now
 	}
 	turn, err := e.d.Runtime.ContinueFixer(ctx, runtime.FixerContinue{Work: w.ID, Key: workKey(w), Role: run.role, Cycle: w.Cycle,
-		Env: e.fixerEnv(run, e.turnCheckout(w, t)),
+		Env: e.fixerEnv(run, e.turnCheckout(w, t)), Paused: t.Run,
 		Text: func(r store.Run) string {
 			return fmt.Sprintf(text, t.PauseWhy, store.Deref(r.ReportPath), agents.ReportMarker(r.ID))
 		},

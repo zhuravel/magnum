@@ -34,8 +34,8 @@ func TestTheFixerReadsAFrozenCopyOfTheNotesInParts(t *testing.T) {
 // settle asks the fixer's transcript (runtime.FixerTyped, which reads a
 // claude fixer's) and fix.replied says "the operator typed into the fixer's
 // pane during the run"; a run nobody typed into says nothing of it. A run
-// you drove that wrote no report matters most: its fix.failed says so too,
-// and so does the attention it leaves.
+// you drove that wrote no report, or whose push failed, matters most: its
+// fix.failed says so too, and so does the attention it leaves.
 func TestSettlementSaysTheOperatorTypedIntoTheFixersPaneDuringTheRun(t *testing.T) {
 	const said = "; the operator typed into the fixer's pane during the run"
 	for _, typed := range []bool{true, false} {
@@ -67,6 +67,25 @@ func TestSettlementSaysTheOperatorTypedIntoTheFixersPaneDuringTheRun(t *testing.
 		evs := r.events(0, "fix.failed")
 		if len(evs) != 1 || !strings.Contains(evs[0].Text, "fix run failed: ") || !strings.HasSuffix(evs[0].Text, said) {
 			t.Fatalf("fix.failed %+v, want the run's failure, then %q", evs, said)
+		}
+		if l := r.loop(w.ID); l.Attention == nil || !strings.HasSuffix(l.Attention.Why, said) {
+			t.Fatalf("the attention %+v, want it to end %q", l.Attention, said)
+		}
+	})
+	// A run whose push failed names the typing too, as one that wrote no
+	// report does (the review of T4a.3a2, its P3-5).
+	t.Run("a failed push", func(t *testing.T) {
+		r := newSettleRig(t)
+		w, run := r.fixerAtWork(r.fixes, shopPR)
+		r.rt.mu.Lock()
+		r.rt.fixer.typed = map[string]bool{run: true}
+		r.rt.mu.Unlock()
+		r.failedPushReport(run)
+		r.rt.endFixer(run, store.RunEnded, "", false)
+		r.fixTick()
+		evs := r.events(0, "fix.failed")
+		if len(evs) != 1 || !strings.Contains(evs[0].Text, "fix run failed: the fixer's push failed: ") || !strings.HasSuffix(evs[0].Text, said) {
+			t.Fatalf("fix.failed %+v, want the failed push, then %q", evs, said)
 		}
 		if l := r.loop(w.ID); l.Attention == nil || !strings.HasSuffix(l.Attention.Why, said) {
 			t.Fatalf("the attention %+v, want it to end %q", l.Attention, said)

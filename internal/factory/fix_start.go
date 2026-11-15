@@ -19,7 +19,12 @@ package factory
 // for a free loop, so a PR closed, no review of magnum's, or a last review
 // that found nothing to fix refuses the start as an owner row does, and
 // the held fix magnum left at the switch keeps magnum's own rule of its
-// start (startHeldFix: the PR moved off the head it was held at drops it).
+// start (startHeldFix: the PR moved off the head it was held at drops it),
+// and so does every queued fix of a loop's first cycle: it starts only at
+// the head it was asked at (a new ask or a decide moves it there), else it
+// is dropped (fix.dropped, with an alert), whatever it waited for in line
+// (a drain, its fixer's pause, the GitHub budget, fix_max_active): the
+// engine's held fix, which the factory's queue is.
 // Only a start that passed both sets worked_at (a PR the factory worked
 // stays the factory's) and goes on to the claim; the row is read once more
 // right before the fixer's pane starts (startTurn). The fixer acts as its
@@ -122,9 +127,13 @@ func (e *Engine) startFix(ctx context.Context, w registry.PRWork) bool {
 		e.refuseStart(ctx, w, why, retry)
 		return false
 	}
-	fp, why, retry := e.fixStartable(ctx, w, ref)
-	if why != "" {
-		e.refuseStart(ctx, w, why, retry)
+	fp, no := e.fixStartable(ctx, w, ref)
+	switch {
+	case no.dropped:
+		e.dropStart(ctx, w, no.why)
+		return false
+	case no.why != "":
+		e.refuseStart(ctx, w, no.why, no.retry)
 		return false
 	}
 	run.pr = fp
@@ -177,39 +186,107 @@ func (e *Engine) ownerRefusal(ctx context.Context, w registry.PRWork, ref PRRef)
 	return "", false
 }
 
+// startRefusal is why a queued fix does not start (fixStartable): its
+// words, whether the start is tried again at a later tick (retry, as
+// ownerRefusal's), and whether the fix is dropped because the PR moved off
+// the head it was asked at (dropped: dropStart).
+type startRefusal struct {
+	why            string
+	retry, dropped bool
+}
+
 // fixStartable is PR ref as magnum's registry has it at the start of PR
 // work w's queued fix, read under the factory's lease and before worked_at
-// is set, or why no fixer starts on it (retry as ownerRefusal's): a read
-// that failed is tried again; a PR closed or gone, no review of magnum's
-// and a last review that found nothing to fix refuse it, as fixAskable
-// refuses the ask (the review a fix was asked on may no longer be magnum's
-// last when a free loop starts it); and the held fix magnum left at the
-// switch (queuedHeld) is dropped once the PR moved off the head it was
-// held at, as magnum's startHeldFix drops it.
-func (e *Engine) fixStartable(ctx context.Context, w registry.PRWork, ref PRRef) (fp FixPR, why string, retry bool) {
+// is set, or why no fixer starts on it: a read that failed is tried again;
+// a PR closed or gone, no review of magnum's and a last review that found
+// nothing to fix refuse it, as fixAskable refuses the ask (the review a fix
+// was asked on may no longer be magnum's last when a free loop starts it);
+// the held fix magnum left at the switch (queuedHeld) is dropped once the
+// PR moved off the head it was held at, as magnum's startHeldFix drops it;
+// and so is a loop's first cycle queued at a head the PR moved off (J1 of
+// the brief check of T4a.3b: its start took the PR's new head and fixed it
+// against magnum's review of the old one), naming both heads.
+func (e *Engine) fixStartable(ctx context.Context, w registry.PRWork, ref PRRef) (FixPR, startRefusal) {
 	fp, err := e.d.Fixes.FixPR(ctx, ref)
 	switch {
 	case err != nil:
-		return FixPR{}, "magnum's registry cannot read the PR (" + err.Error() + ")", true
+		return FixPR{}, startRefusal{why: "magnum's registry cannot read the PR (" + err.Error() + ")", retry: true}
 	case !fp.Found || !fp.Open:
-		return FixPR{}, "magnum's registry has the PR closed or has no row of it", false
+		return FixPR{}, startRefusal{why: "magnum's registry has the PR closed or has no row of it"}
 	}
 	held, err := e.queuedHeld(w)
 	switch {
 	case err != nil:
-		return FixPR{}, "the held fix imported from magnum cannot be read (" + err.Error() + ")", true
+		return FixPR{}, startRefusal{why: "the held fix imported from magnum cannot be read (" + err.Error() + ")", retry: true}
 	case held != nil && fp.Head != held.Head:
-		return FixPR{}, fmt.Sprintf("the PR's head moved to %s since the fix magnum held was asked on %s (%s at %s): the held fix is "+
-			"dropped, as magnum drops it", textx.ShortSHA(fp.Head), textx.ShortSHA(held.Head), cmp.Or(held.By, "magnum fix"),
-			held.At.Local().Format("Jan 2 15:04")), false
+		return FixPR{}, startRefusal{why: fmt.Sprintf("the PR's head moved to %s since the fix magnum held was asked on %s (%s at %s): the "+
+			"held fix is dropped, as magnum drops it", textx.ShortSHA(fp.Head), textx.ShortSHA(held.Head), cmp.Or(held.By, "magnum fix"),
+			held.At.Local().Format("Jan 2 15:04"))}
+	case w.Cycle <= 1 && w.Head != "" && fp.Head != w.Head:
+		return FixPR{}, startRefusal{why: fmt.Sprintf("the queued fix is dropped: the head moved to %s since it was asked on %s, where "+
+			"magnum's review was; `magnum fix %s` asks one at the new head", textx.ShortSHA(fp.Head), textx.ShortSHA(w.Head), workKey(w)),
+			dropped: true}
 	case !fp.HasReview:
-		return FixPR{}, "magnum has posted no review of the PR: nothing to fix", false
+		return FixPR{}, startRefusal{why: "magnum has posted no review of the PR: nothing to fix"}
 	case w.Cycle <= 1 && fp.Review.Findings() == 0 && fp.Review.OpenProblems() == 0 && !e.reviewDescribes(w.Repo, w.Number, fp.Review.SHA):
 		// a loop's next cycle is never a fix of nothing (the engine's prepareFix: no job of a cycle after the first is
 		// alone): its loop's end found work in the re-review, the optional work under autofix = "open" among it
-		return FixPR{}, fmt.Sprintf("magnum's last review of the PR, at %s, found nothing to fix", textx.ShortSHA(fp.Review.SHA)), false
+		return FixPR{}, startRefusal{why: fmt.Sprintf("magnum's last review of the PR, at %s, found nothing to fix", textx.ShortSHA(fp.Review.SHA))}
 	}
-	return fp, "", false
+	return fp, startRefusal{}
+}
+
+// dropStart drops PR work w's queued fix at its start, for why (the PR
+// moved off the head it was asked at, fixStartable): its work back to idle,
+// its lease released and worked_at left unset, with fix.dropped and an
+// alert, as the engine drops its held fix with a toast: you were told it
+// would start.
+func (e *Engine) dropStart(ctx context.Context, w registry.PRWork, why string) {
+	if err := e.reg.UpdatePRWork(ctx, w.ID, []string{registry.PRWorkFixing}, registry.PRWorkIdle, nil); err != nil {
+		e.log.Warn("fix lane: drop a queued fix whose head moved", "work", w.ID, "err", err)
+	}
+	e.releaseLease(ctx, w)
+	delete(e.fixRuns, w.ID)
+	delete(e.fixNotes, w.ID)
+	e.event(ctx, w.TaskID, "fix.dropped", registry.PhaseInfo, workKey(w)+": "+why)
+	e.alert(ctx, w.TaskID, workKey(w)+": fix dropped: "+why)
+}
+
+// queuedWait is what a queued fix waits for now, before its start, in a
+// held fix's words (the engine's heldDuring and HeldFixStarts): during (the
+// stop's "the fix queued during a drain is dropped"), after (the ask's "it
+// starts after the drain") and why; the zero value when nothing holds it.
+type queuedWait struct{ during, after, why string }
+
+// queuedWaitOf is what PR work w's queued fix waits for now (queuedWait),
+// in startFix's order: a hold of the factory's (a drain first), its fixer's
+// paused kind, its poll identity's GitHub budget below the floor, then a
+// free loop under fix_max_active. It says nothing (no fix.waits).
+func (e *Engine) queuedWaitOf(ctx context.Context, w registry.PRWork) queuedWait {
+	if who, what, ok := e.mayLaunch(); !ok {
+		if who == holdRestart {
+			return queuedWait{during: "during a drain", after: "after the drain", why: what}
+		}
+		return queuedWait{during: "while the factory was held", after: "once the factory's hold ends", why: who + ": " + what}
+	}
+	if watch := e.cfg.WatchFor(w.Repo); watch != nil {
+		if role, why := e.fixerRoleOf(watch, w.Repo); why == "" {
+			if p := e.d.Runtime.Paused(role.AgentKind()); p != nil {
+				kind := role.AgentKind()
+				return queuedWait{during: "while " + kind + " was paused", after: "when " + kind + "'s pause ends", why: p.Error()}
+			}
+		}
+	}
+	if e.d.Threads != nil {
+		if why, low := e.threadsLow(ctx, w); low {
+			return queuedWait{during: "while the GitHub budget was low", after: "once the GitHub budget recovers", why: why}
+		}
+	}
+	if active, limit := e.fixAtWork(ctx), max(e.cfg.Factory.FixMaxActive, 1); active >= limit {
+		return queuedWait{during: "while it waited for a free loop", after: fmt.Sprintf("when one of %d fix loops is free", limit),
+			why: fmt.Sprintf("%d of [factory] fix_max_active = %d are at work", active, limit)}
+	}
+	return queuedWait{}
 }
 
 // reviewDescribes reports whether magnum's review of PR number of repo at

@@ -3,6 +3,9 @@ package factory
 import (
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/zhuravel/magnum/internal/fixwork"
 )
 
 // A chat session's post through `magnum comment` is recorded in magnum's
@@ -32,4 +35,25 @@ func TestFixRecordsIgnoreCommentPosted(t *testing.T) {
 	if records, err := NewMagnum(l, openWatchConfig()).FixRecords(t.Context(), []PRRef{seven}); err != nil || records[seven] != (FixRecord{Loops: 1, Cycle: 1}) {
 		t.Errorf("FixRecords after a loop = %+v, %v; want the loop alone", records[seven], err)
 	}
+
+	// The factory's record of a PR it fixes (T4a.3b's J2) is its loops'
+	// counts, which no post touches: posts on both sides of the flip
+	// count nothing.
+	t.Run("the factory's record", func(t *testing.T) {
+		l, st, flip := splitRig(t)
+		for _, at := range []time.Time{flip.Add(-time.Hour), flip.Add(time.Minute)} {
+			clockAt(st, at)
+			fixEvent(t, st, 7, "comment.posted", map[string]any{"post": "conversation", "identity": "fixer-app", "login": "fixer-app[bot]"})
+		}
+		handOverAt(t, st, 7, fixwork.FixOwner{Owner: fixwork.OwnerFactory, At: flip})
+		factoryCounts(t, l, 7, fixCounts{ByHand: 1, Cycle: 1})
+		loops, err := FixLoopsOf(t.Context(), l, []PRRef{seven})
+		if err != nil || loops[seven] != (FixLoops{ByHand: 1}) {
+			t.Errorf("FixLoopsOf = %+v, %v; want the factory's loop alone", loops[seven], err)
+		}
+		records, err := NewMagnum(l, openWatchConfig()).FixRecords(t.Context(), []PRRef{seven})
+		if err != nil || records[seven] != (FixRecord{Owned: true}) {
+			t.Errorf("FixRecords = %+v, %v; want magnum's zero record of a PR the factory fixes", records[seven], err)
+		}
+	})
 }

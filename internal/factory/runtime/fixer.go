@@ -534,18 +534,29 @@ var ErrFixerGone = errors.New("its session is gone")
 // its run paused on its kind's pause (ContinueFixer): the PR's fix work and
 // its PR (Work, Key), the fixer role as the PR's watch resolves it now, the
 // pane env its identity is read from (Env, as FixerStart's), the loop's
-// cycle, the prompt as the new run's (Text: its report and marker are the
-// new run's) and Record, the lane's record of the new run before its prompt
-// goes out.
+// cycle, the run the pause ended (Paused, the turn's run: marked
+// FixerContinued before the new run is made), the prompt as the new run's
+// (Text: its report and marker are the new run's) and Record, the lane's
+// record of the new run before its prompt goes out.
 type FixerContinue struct {
 	Work   int64
 	Key    string
 	Role   config.Role
 	Env    map[string]string
 	Cycle  int
+	Paused string
 	Text   func(run store.Run) string
 	Record func(ctx context.Context, run store.Run) error
 }
+
+// FixerContinued is the outcome of a fixer's run that its kind's pause
+// ended and whose turn went on in a new run of the same cycle
+// (ContinueFixer marks it, the run still abandoned with PausedPrefix and
+// the pause): the readers that count the factory's fix cycles (`magnum
+// stats` FIX CYCLES, the improvement loop's Fixer trial) skip such a run,
+// so a turn counts once however often it paused. A paused run with no mark
+// (the loop stopped during its pause, its session gone) is its cycle's.
+const FixerContinued = "continued"
 
 // ContinueFixer goes on with a fixer's turn whose run paused (a usage
 // limit, a logout, an overload: the run was abandoned as paused) once its
@@ -557,7 +568,13 @@ type FixerContinue struct {
 // whose pane acts as another identity than f.Role's now (fixRenewKeys: the
 // fix identity or the App's user_id changed during the pause, the
 // reviewer's B5 on T4a.2b) is ErrFixerIdentity, with nothing sent: the turn
-// must not go on as the old identity.
+// must not go on as the old identity. Past those, the run the pause ended
+// (f.Paused) is marked FixerContinued before the new run is made (F1 of
+// T4a.3b's review), so a crash between the two leaves a turn the restart
+// goes on with, never one counted twice; a mark that cannot be written is
+// a *WaitError, with no new run: the turn goes on at a later try. A new run
+// that cannot be made takes the mark back: the turn fails, and its paused
+// run stays its cycle's.
 func (r *Runtime) ContinueFixer(ctx context.Context, f FixerContinue) (FixerTurn, error) {
 	pr, err := fixRowIn(ctx, r.st, f.Work)
 	if err != nil {
@@ -573,8 +590,15 @@ func (r *Runtime) ContinueFixer(ctx context.Context, f FixerContinue) (FixerTurn
 	if err := r.sameIdentity(s, f.Key, f.Env, f.Role); err != nil {
 		return FixerTurn{}, err
 	}
+	if err := r.markContinued(ctx, f.Paused, true); err != nil {
+		return FixerTurn{}, &WaitError{Who: "agents store", What: fmt.Sprintf("the run its pause ended (%s) cannot be marked as continued (%v)",
+			f.Paused, err)}
+	}
 	run, err := r.mgr.NewRun(ctx, pr, agents.Role(f.Role.Name), store.RunFix, max(f.Cycle, 1))
 	if err != nil {
+		if uerr := r.markContinued(ctx, f.Paused, false); uerr != nil {
+			r.log.Warn("take back the mark of a paused fixer run whose turn made no new run", "work", f.Work, "run", f.Paused, "err", uerr)
+		}
 		return FixerTurn{}, fmt.Errorf("the fixer of %s: %w", f.Key, err)
 	}
 	if f.Record != nil {
@@ -587,6 +611,30 @@ func (r *Runtime) ContinueFixer(ctx context.Context, f FixerContinue) (FixerTurn
 		return FixerTurn{}, err
 	}
 	return FixerTurn{Run: run.ID, Report: store.Deref(run.ReportPath), Pane: store.Deref(s.HerdrPaneID)}, nil
+}
+
+// markContinued marks run id, which its kind's pause ended (abandoned),
+// as gone on in a new run (on: outcome FixerContinued; its state and its
+// pause's words stay), again to no harm after a crash, or takes its mark
+// back (a continue that made no new run, whose turn fails: the paused run
+// stays its cycle's); no id, and a run the agents store does not hold
+// (which no reader counts), change nothing.
+func (r *Runtime) markContinued(ctx context.Context, id string, on bool) error {
+	if id == "" {
+		return nil
+	}
+	err := r.st.TransitionRun(context.WithoutCancel(ctx), id, []string{store.RunAbandoned}, store.RunAbandoned, func(u *store.RunUpdate) {
+		if on {
+			u.Set("outcome", FixerContinued)
+			return
+		}
+		u.Where("outcome", FixerContinued)
+		u.Set("outcome", nil)
+	})
+	if errors.Is(err, store.ErrNotFound) || (!on && errors.Is(err, store.ErrConflict)) { // gone, or no mark to take back
+		return nil
+	}
+	return err
 }
 
 // FixerRunState is a fixer's run as the agents store keeps it (FixerRun):

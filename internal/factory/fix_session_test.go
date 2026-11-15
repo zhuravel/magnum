@@ -660,3 +660,80 @@ func TestAPausedTurnKeepsItsExternalFile(t *testing.T) {
 		t.Fatalf("the loop keeps %q, want your decision back for you", l.NeedsYou)
 	}
 }
+
+// A paused turn that goes on has the runtime mark the run its pause ended
+// as continued (FixerContinue.Paused, the turn's run), at each of its
+// pauses, so the readers of the factory's fix runs (`magnum stats` FIX
+// CYCLES, the improvement loop's Fixer trial) count the turn once (F1 of
+// T4a.3b's review). A mark that cannot be written holds the continue to the
+// next tick, as a wait does, and never fails the turn. A turn stopped during
+// its pause asks for no mark: its paused run is its cycle's, and a new
+// loop's first cycle is another.
+func TestAPausedTurnThatGoesOnMarksTheRunItsPauseEnded(t *testing.T) {
+	pause := func(r *settleRig, run string) {
+		r.t.Helper()
+		r.pauseClaude()
+		r.rt.endFixer(run, store.RunAbandoned, runtime.PausedPrefix+"usage: claude limit until 16:00", false)
+		r.fixTick()
+		r.clock.Add(15 * time.Minute)
+	}
+	marked := func(r *settleRig) []string {
+		r.rt.mu.Lock()
+		defer r.rt.mu.Unlock()
+		return slices.Clone(r.rt.fixer.marked)
+	}
+	t.Run("a turn paused twice goes on", func(t *testing.T) {
+		r := newSettleRig(t)
+		w, first := r.fixerAtWork(r.fixes, shopPR)
+		pause(r, first)
+		cannot := &runtime.WaitError{Who: "agents store", What: "the run its pause ended (" + first + ") cannot be marked as continued (disk I/O error)"}
+		r.rt.mu.Lock()
+		r.rt.fixer.markErr = cannot
+		r.rt.mu.Unlock()
+		r.rt.setPaused("claude", nil)
+		r.fixTick()
+		r.fixTick()
+		if turn := r.turnNow(w.ID); turn.State != turnPaused || turn.Run != first || len(marked(r)) != 0 {
+			t.Fatalf("a continue whose mark did not land left the turn %s on run %s, marks %v; want it paused on %s", turn.State, turn.Run,
+				marked(r), first)
+		}
+		if evs := r.events(0, "fix.failed"); len(evs) != 0 {
+			t.Fatalf("a mark that did not land failed the turn: %+v", evs)
+		}
+		if evs := r.eventsWith("fix.waits", "the fixer's turn waits to go on: "+cannot.Error()); len(evs) != 1 {
+			t.Fatalf("fix.waits %+v, want the held continue said once", r.events(0, "fix.waits"))
+		}
+		r.rt.mu.Lock()
+		r.rt.fixer.markErr = nil
+		r.rt.mu.Unlock()
+		r.fixTick()
+		_, second := r.turnOf(w.ID)
+		if second == first || !slices.Equal(marked(r), []string{first}) {
+			t.Fatalf("after its pause the turn is on run %s, marks %v; want a new run, %s marked", second, marked(r), first)
+		}
+		pause(r, second)
+		r.rt.setPaused("claude", nil)
+		r.fixTick()
+		_, third := r.turnOf(w.ID)
+		if third == second || !slices.Equal(marked(r), []string{first, second}) {
+			t.Fatalf("after its second pause the turn is on run %s, marks %v; want a new run, %s and %s marked", third, marked(r), first,
+				second)
+		}
+	})
+	t.Run("a turn stopped during its pause", func(t *testing.T) {
+		r := newSettleRig(t)
+		_, first := r.fixerAtWork(r.fixes, shopPR)
+		pause(r, first)
+		if q := r.ask(ReqFixStop, FixStopPayload{PRRef: shopPR}); q.State != registry.RequestDone {
+			t.Fatalf("stop: %s %q", q.State, q.Result)
+		}
+		r.rt.setPaused("claude", nil)
+		if q := r.ask(ReqFix, FixPayload{PRRef: shopPR}); q.State != registry.RequestDone {
+			t.Fatalf("fix: %s %q", q.State, q.Result)
+		}
+		r.fixTick()
+		if n, m := len(r.rt.fixerStarts()), marked(r); n != 2 || len(m) != 0 {
+			t.Fatalf("after the stop and a new fix: %d fixer starts, marks %v; want the new loop's start and no mark", n, m)
+		}
+	})
+}

@@ -842,6 +842,109 @@ func TestTheFactoryRaisesAndLiftsAPRsAttentionSilently(t *testing.T) {
 	h.wantState(2, store.PRReviewed)
 }
 
+// The factory's raise of a new held end's attention replaces the attention
+// its earlier held end raised, which is still up on the PR (X1 of the
+// review of T4a.3a2: a loop that started over X ended needing you again
+// with Y, and magnum refused Y, kept X, then answered Y's lift with
+// "nothing to lift", so X stayed up for good, and `magnum fix --done`
+// refuses it as the factory's): the PR's message is Y, marked as the
+// factory's, which `magnum fix --done` still refuses, and a lift of Y puts
+// the PR back to reviewed. Only the factory's own attention is replaced:
+// the mark must be the factory's and in the PR's words, so a raise over
+// magnum's own attention (no mark), or over a mark whose words are not the
+// PR's (magnum's own attention went up after the factory's), is refused
+// with nothing changed.
+func TestTheFactorysNewHeldEndReplacesItsEarlierAttention(t *testing.T) {
+	const (
+		x = "1 call the fixer left needs you: https://github.com/talkable/talkable/pull/2#discussion_r4100"
+		y = "1 call the fixer left needs you: https://github.com/talkable/talkable/pull/2#discussion_r4200"
+	)
+	ask := func(h *harness, raise bool, why string) store.Request {
+		t.Helper()
+		id := h.enqueue(fixwork.ReqFixAttention, fixwork.AttentionPayload{Repo: "talkable/talkable", Number: 2, Raise: raise, Cause: "needs_you",
+			Why: why})
+		h.handle()
+		return h.request(id)
+	}
+	mark := func(h *harness) attentionBy {
+		t.Helper()
+		by, ok, err := h.e.attentionByOf(h.ctx, h.pr(2).ID)
+		if err != nil || !ok {
+			t.Fatalf("the factory's mark: %+v, %v, %v", by, ok, err)
+		}
+		return by
+	}
+	h := newHarness(t)
+	h.reviewedPR(2, "b1")
+	factoryOwns(h)
+	if r := ask(h, true, x); r.State != store.RequestDone {
+		t.Fatalf("raise X: %s %q", r.State, deref(r.Result))
+	}
+	if r := ask(h, true, y); r.State != store.RequestDone {
+		t.Fatalf("raise Y over the factory's X: %s %q", r.State, deref(r.Result))
+	}
+	pr := h.wantState(2, store.PRNeedsAttention)
+	if got := deref(pr.LastError); got != fixwork.AttentionMessage(y) {
+		t.Fatalf("last_error = %q after the raise of Y, want %q", got, fixwork.AttentionMessage(y))
+	}
+	if by := mark(h); by.By != attentionByFactory || by.Message != fixwork.AttentionMessage(y) {
+		t.Fatalf("the mark after the raise of Y: %+v, want the factory's in Y's words", by)
+	}
+	if kind, _ := kvValue(h, KVPRAttention(pr.ID)); kind != "fix" {
+		t.Errorf("attention kind = %q, want fix", kind)
+	}
+	h.wantToasts("needs attention", 0)
+	id := h.fix(FixPayload{Done: true, Seen: deref(pr.LastError)})
+	h.handle()
+	if r := h.request(id); r.State != store.RequestFailed || !strings.Contains(deref(r.Result), "the factory raised it") {
+		t.Errorf("magnum fix --done of Y: %s %q, want it refused as the factory's", r.State, deref(r.Result))
+	}
+	h.wantState(2, store.PRNeedsAttention)
+	if r := ask(h, false, y); r.State != store.RequestDone || !strings.Contains(deref(r.Result), "the attention is lifted") {
+		t.Fatalf("lift Y: %s %q", r.State, deref(r.Result))
+	}
+	h.wantState(2, store.PRReviewed)
+
+	for _, tc := range []struct {
+		name string
+		mark *attentionBy // the mark on magnum's own attention (nil: none)
+	}{
+		{"magnum's own attention, no mark", nil},
+		{"a factory mark in other words than the PR's", &attentionBy{By: attentionByFactory, Message: fixwork.AttentionMessage(x), Cause: "needs_you"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			pr := h.reviewedPR(2, "b1")
+			const own = "fix: 1 finding needs your call: https://github.com/talkable/talkable/pull/2#discussion_r4300"
+			if err := h.st.TransitionPR(h.ctx, pr.ID, []string{store.PRReviewed}, store.PRNeedsAttention, func(u *store.PRUpdate) {
+				u.Set("last_error", own)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			h.e.setKV(h.ctx, KVPRAttention(pr.ID), "fix") // magnum's own attention
+			if tc.mark != nil {
+				h.e.setKV(h.ctx, kvPRAttentionBy(pr.ID), rowJSON(*tc.mark))
+			}
+			factoryOwns(h)
+			if r := ask(h, true, y); r.State != store.RequestFailed || !strings.Contains(deref(r.Result), "nothing changed") {
+				t.Errorf("raise Y over magnum's own attention: %s %q, want it refused", r.State, deref(r.Result))
+			}
+			if got := deref(h.wantState(2, store.PRNeedsAttention).LastError); got != own {
+				t.Errorf("last_error = %q, want magnum's own %q kept", got, own)
+			}
+			by, ok, err := h.e.attentionByOf(h.ctx, pr.ID)
+			switch {
+			case err != nil:
+				t.Fatal(err)
+			case tc.mark == nil && ok:
+				t.Errorf("a mark %+v on magnum's own attention after a refused raise", by)
+			case tc.mark != nil && (by.By != tc.mark.By || by.Message != tc.mark.Message || by.Cause != tc.mark.Cause):
+				t.Errorf("the mark %+v after a refused raise, want %+v as it was", by, *tc.mark)
+			}
+		})
+	}
+}
+
 // Magnum stores the factory's attention in fixwork.AttentionMessage's
 // words, which the factory compares what you saw with (the review of
 // T4a.2, its P2-1): a why of 600 runes over lines, with a token in it, is

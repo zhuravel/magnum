@@ -53,8 +53,10 @@ type fakeFixer struct {
 	seq          int
 	continues    []string // the prompts of the ContinueFixer calls
 	continueEnvs []map[string]string
-	continueGone bool   // ContinueFixer finds the fixer's session gone
-	reportDir    string // where the runs' reports go ("" : the root, never written)
+	continueGone bool     // ContinueFixer finds the fixer's session gone
+	marked       []string // the runs ContinueFixer marked continued (FixerContinue.Paused), in order
+	markErr      error    // ContinueFixer's answer when the mark cannot be written (the runtime's: a *runtime.WaitError)
+	reportDir    string   // where the runs' reports go ("" : the root, never written)
 	resumes      []runtime.FixerResume
 	resumed      func(n int) runtime.FixerResumed
 	prompts      []runtime.FixerStart
@@ -255,10 +257,12 @@ func (f *fakeRuntime) paneReads() []time.Time {
 	return slices.Clone(f.fixer.reads)
 }
 
-// ContinueFixer goes on with a paused fixer's turn as the runtime does: a
-// new working run recorded before its prompt, unless the fixer's session is
-// gone (continueGone), a pause holds the kind, or its pane acts as another
-// identity than the role's now (ErrFixerIdentity).
+// ContinueFixer goes on with a paused fixer's turn as the runtime does: the
+// run its pause ended marked continued (marked), then a new working run
+// recorded before its prompt, unless the fixer's session is gone
+// (continueGone), a pause holds the kind, its pane acts as another
+// identity than the role's now (ErrFixerIdentity), or the mark cannot be
+// written (markErr).
 func (f *fakeRuntime) ContinueFixer(ctx context.Context, c runtime.FixerContinue) (runtime.FixerTurn, error) {
 	f.mu.Lock()
 	f.fixer.calls = append(f.fixer.calls, "continue")
@@ -273,6 +277,13 @@ func (f *fakeRuntime) ContinueFixer(ctx context.Context, c runtime.FixerContinue
 	if was := f.fixer.identity[c.Work]; was != "" && was != c.Role.Identity {
 		f.mu.Unlock()
 		return runtime.FixerTurn{}, fmt.Errorf("the fixer of %s: %w, %s", c.Key, runtime.ErrFixerIdentity, c.Role.Identity)
+	}
+	if err := f.fixer.markErr; err != nil {
+		f.mu.Unlock()
+		return runtime.FixerTurn{}, err
+	}
+	if c.Paused != "" && !slices.Contains(f.fixer.marked, c.Paused) {
+		f.fixer.marked = append(f.fixer.marked, c.Paused)
 	}
 	f.fixer.seq++
 	id := fmt.Sprintf("r-fix-%d", f.fixer.seq)
@@ -371,6 +382,10 @@ type fakeMagnumFixes struct {
 	// lows is magnum's record of each identity's run of low GitHub budget
 	// (engine.KVGitHubLow).
 	lows map[string]engine.GitHubLow
+	// answers are magnum's answers to the other requests the lane wrote,
+	// by id (fakeMagnumRequests.attention writes them); a request with
+	// none is pending.
+	answers map[int64]MagnumAnswer
 }
 
 // fakeReReview is a re-review the factory asked of magnum: its request,
@@ -433,7 +448,19 @@ type ownerRead struct {
 
 func newFakeMagnumFixes(reg *registry.Registry) *fakeMagnumFixes {
 	return &fakeMagnumFixes{reg: reg, now: time.Now, owners: map[PRRef]fixwork.FixOwner{}, prs: map[PRRef]FixPR{},
-		imports: map[PRRef]FixImport{}, rereviews: map[fixwork.FixRef]*fakeReReview{}, lows: map[string]engine.GitHubLow{}}
+		imports: map[PRRef]FixImport{}, rereviews: map[fixwork.FixRef]*fakeReReview{}, lows: map[string]engine.GitHubLow{},
+		answers: map[int64]MagnumAnswer{}}
+}
+
+// MagnumAnswer is magnum's answer to request id (answers), pending when it
+// has none.
+func (f *fakeMagnumFixes) MagnumAnswer(_ context.Context, id int64) (MagnumAnswer, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if a, ok := f.answers[id]; ok {
+		return a, nil
+	}
+	return MagnumAnswer{State: store.RequestPending}, nil
 }
 
 func (f *fakeMagnumFixes) FixOwner(ctx context.Context, ref PRRef) (fixwork.FixOwner, bool, error) {

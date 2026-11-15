@@ -50,6 +50,19 @@ type FixOwner struct {
 // owner a factory's fixer may start on.
 func (o FixOwner) Factory() bool { return o.Owner == OwnerFactory }
 
+// Since is when the factory's fix records of the PR begin: its flip to the
+// factory (At; for OwnerReturning, Flipped, the flip it returns from, else
+// At). The readers of the fix records split at it (DECISIONS "The factory's
+// held fixes start, and the fix data's readers split at the flip"): a PR
+// with an owner row reads magnum's records from before Since and the
+// factory's from it on, and a PR with none reads magnum's whole.
+func (o FixOwner) Since() time.Time {
+	if o.Owner == OwnerReturning && !o.Flipped.IsZero() {
+		return o.Flipped
+	}
+	return o.At
+}
+
 // Value is the row as this build writes it.
 func (o FixOwner) Value() (string, error) {
 	if o.Owner != OwnerFactory && o.Owner != OwnerReturning {

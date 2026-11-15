@@ -6642,12 +6642,15 @@ func (f Factory) FixOnRefused() string
     factory's fix loop settles and cycles", "One fixer across a fix loop's
     cycles, and the App fixer's pane", "The factory's fix loop reads the
     PR's threads"), and posts your decisions on them as you (`magnum fix
-    --decide`'s request; "The factory's fix loop writes to the PR's threads");
-    but the start of held fixes, the readers of the factory's fix records and
-    the CLI's fix commands for a PR the factory fixes (the decide's among them)
-    land with the next builds of the fix lane, and T7's last commit drops this:
-    `magnum config` fails on it, so no daemon is installed or restarted on it,
-    and a daemon that starts on it anyway treats the key as off and says so.
+    --decide`'s request; "The factory's fix loop writes to the PR's threads"),
+    starts the fixes held in line, and its fix records are read with magnum's,
+    split at the flip ("The factory's held fixes start, and the fix data's
+    readers split at the flip"); but the CI fix, the merge of the parent, the
+    open verdict's fixes and the CLI's fix commands for a PR the factory fixes
+    (the decide's among them) land with the next builds of the fix lane (T4b
+    to T4d, T7), and T7's last commit drops this: `magnum config` fails on it,
+    so no daemon is installed or restarted on it, and a daemon that starts on it
+    anyway treats the key as off and says so.
 
 func (f Factory) Fixes() bool
     Fixes reports whether the factory fixes your own PRs ([factory] fix = "on").
@@ -14907,9 +14910,14 @@ func FixLoopsOf(ctx context.Context, l paths.Layout, refs []PRRef) (map[PRRef]Fi
     FixLoopsOf counts, per PR of refs, the fix loops magnum's registry in
     layout l recorded: its fix.start events of cycle 1 (a later cycle is
     the same loop), by who started each (engine.AutofixBy, or by hand),
-    and its fix.pushed events with the commits each names (one that names none
-    is one commit: a push carries at least one), over the whole history the
-    registry keeps ([daemon] keep_events). A PR it has no event of counts zero.
+    and its fix.pushed events with the commits each names (one that names
+    none is one commit: a push carries at least one), over the whole history
+    the registry keeps ([daemon] keep_events). The records split at the flip
+    (magnumFixSince): for a PR whose owner row names the factory (or the way
+    back), magnum's events before its flip, and the factory's own counts from
+    it (its loop record's Counts, factoryLoopAt), so a loop counts once,
+    on its side; a PR with no owner row (magnum's, a PR the way back returned
+    included) counts magnum's whole. A PR it has no event of counts zero.
     It reads and never writes or migrates the registry, as PRStates; no registry
     counts nothing and creates none.
 
@@ -15575,9 +15583,10 @@ type FixLoops struct {
 	ByHand, ByAutofix int
 	Pushes, Commits   int
 }
-    FixLoops counts the fix loops magnum started on a PR: by hand (`magnum fix`,
-    f on the board) and by autofix; and the fixers' pushes on it (fix.pushed)
-    and the commits they pushed.
+    FixLoops counts the fix loops started on a PR: by hand (`magnum fix`,
+    f on the board) and by autofix; and the fixers' pushes on it and the commits
+    they pushed: magnum's, and for a PR the factory fixes magnum's before its
+    flip and the factory's from it (FixLoopsOf).
 
 type FixOwned struct {
 	Ref   PRRef
@@ -15645,15 +15654,20 @@ type FixReReview struct {
 type FixRecord struct {
 	Loops, Cycle, Pushes, Threads int
 	LeftToYou                     bool
+	Owned, Running, Off           bool
 }
-    FixRecord is what magnum's registry recorded of the fix loops on a PR
-    (Magnum.FixRecords), from its fix events over the history it keeps ([daemon]
-    keep_events): the loops started (a fix.start of cycle 1), the cycle of the
-    newest fix.start, the fixers' pushes (fix.pushed), the review threads they
-    replied in (fix.replied's count), and whether the newest of the loop's
-    starts and ends left the PR to you (fix.needs_you, fix.capped, fix.failed)
-    rather than ending it (fix.done, fix.ended, fix.stopped) or starting a
-    cycle. Counts only, never an event's text.
+    FixRecord is what was recorded of the fix loops on a PR (Magnum.FixRecords),
+    from magnum's fix events over the history it keeps ([daemon] keep_events):
+    the loops started (a fix.start of cycle 1), the cycle of the newest
+    fix.start, the fixers' pushes (fix.pushed), the review threads they replied
+    in (fix.replied's count), and whether the newest of the loop's starts and
+    ends left the PR to you (fix.needs_you, fix.capped, fix.failed) rather than
+    ending it (fix.done, fix.ended, fix.stopped) or starting a cycle. Owned says
+    magnum's owner row of the PR names the factory (or the way back): magnum's
+    part then stops at its flip (fixwork.FixOwner.Since), and the factory
+    adds its own record from it (Engine.withFactoryFixes: its loops' counts,
+    and Running and Off, a loop of its at work and your opt-out of its fixes,
+    which then stand in for magnum's row). Counts only, never an event's text.
 
 type FixReservation struct {
 	WorkID   int64
@@ -15858,6 +15872,15 @@ func NewMagnum(l paths.Layout, cfg *config.Config) Magnum
     NewMagnum is magnum's review daemon of layout l, configured by cfg, as the
     factory's local review sees it (Magnum).
 
+type MagnumAnswer struct {
+	State, Answer string
+	Gone          bool
+}
+    MagnumAnswer is magnum's answer to a request the fix lane wrote
+    (MagnumFixes.MagnumAnswer): its state (store.RequestPending, Done or Failed)
+    and magnum's words, or Gone when the id is no longer in magnum's table (or
+    there is no registry).
+
 type MagnumFixes interface {
 	FixOwner(ctx context.Context, ref PRRef) (fixwork.FixOwner, bool, error)
 	FactoryOwned(ctx context.Context) ([]FixOwned, error)
@@ -15865,6 +15888,7 @@ type MagnumFixes interface {
 	FixPR(ctx context.Context, ref PRRef) (FixPR, error)
 	FixReReview(ctx context.Context, ref PRRef, fix fixwork.FixRef, request int64, since time.Time) (FixReReview, error)
 	GitHubLow(ctx context.Context, identity string) (engine.GitHubLow, bool, error)
+	MagnumAnswer(ctx context.Context, id int64) (MagnumAnswer, error)
 }
     MagnumFixes is magnum's registry as the fix lane reads it: FixOwner,
     the PR's owner row (ok false: none, so magnum fixes the PR; an error:
@@ -15872,9 +15896,11 @@ type MagnumFixes interface {
     FactoryOwned, the PRs whose row names the factory, with their flips,
     FixImport, the records of magnum's fix loop the import takes once per flip,
     FixPR, the PR as the fixer's start reads it, FixReReview, the re-review
-    of a fixer's push, and GitHubLow, magnum's record of an identity's run of
+    of a fixer's push, GitHubLow, magnum's record of an identity's run of
     low GitHub budget (engine.KVGitHubLow; ok false: none, or no registry),
-    which holds the fix lane's reads of GitHub as the identity (fix_threads.go).
+    which holds the fix lane's reads of GitHub as the identity (fix_threads.go),
+    and MagnumAnswer, magnum's answer to another request the lane wrote (an
+    attention's raise), by its id.
 
 type MagnumRequests interface {
 	EnqueueRequest(ctx context.Context, kind string, payload any) (int64, error)
@@ -18490,6 +18516,15 @@ const CodexOverruleRemedy = "`magnum resume --tool codex` overrules a stale read
     CodexOverruleRemedy names the command that overrules a stale Codex reading,
     the words that end each wait of the factory's on that reading.
 
+const FixerContinued = "continued"
+    FixerContinued is the outcome of a fixer's run that its kind's pause ended
+    and whose turn went on in a new run of the same cycle (ContinueFixer
+    marks it, the run still abandoned with PausedPrefix and the pause):
+    the readers that count the factory's fix cycles (`magnum stats` FIX CYCLES,
+    the improvement loop's Fixer trial) skip such a run, so a turn counts once
+    however often it paused. A paused run with no mark (the loop stopped during
+    its pause, its session gone) is its cycle's.
+
 const LetGoWhy = "its prompt was let go"
     LetGoWhy is why a run that held only prompts you let go (LetGo) was
     abandoned: its turn was never watched (RunState says it).
@@ -18820,6 +18855,7 @@ type FixerContinue struct {
 	Role   config.Role
 	Env    map[string]string
 	Cycle  int
+	Paused string
 	Text   func(run store.Run) string
 	Record func(ctx context.Context, run store.Run) error
 }
@@ -18827,8 +18863,10 @@ type FixerContinue struct {
     run paused on its kind's pause (ContinueFixer): the PR's fix work and its
     PR (Work, Key), the fixer role as the PR's watch resolves it now, the pane
     env its identity is read from (Env, as FixerStart's), the loop's cycle,
-    the prompt as the new run's (Text: its report and marker are the new run's)
-    and Record, the lane's record of the new run before its prompt goes out.
+    the run the pause ended (Paused, the turn's run: marked FixerContinued
+    before the new run is made), the prompt as the new run's (Text: its report
+    and marker are the new run's) and Record, the lane's record of the new run
+    before its prompt goes out.
 
 type FixerPane struct {
 	Used        int
@@ -18979,7 +19017,13 @@ func (r *Runtime) ContinueFixer(ctx context.Context, f FixerContinue) (FixerTurn
     no longer live is ErrFixerGone, and one whose pane acts as another identity
     than f.Role's now (fixRenewKeys: the fix identity or the App's user_id
     changed during the pause, the reviewer's B5 on T4a.2b) is ErrFixerIdentity,
-    with nothing sent: the turn must not go on as the old identity.
+    with nothing sent: the turn must not go on as the old identity. Past those,
+    the run the pause ended (f.Paused) is marked FixerContinued before the new
+    run is made (F1 of T4a.3b's review), so a crash between the two leaves a
+    turn the restart goes on with, never one counted twice; a mark that cannot
+    be written is a *WaitError, with no new run: the turn goes on at a later
+    try. A new run that cannot be made takes the mark back: the turn fails,
+    and its paused run stays its cycle's.
 
 func (r *Runtime) DBLockCommand(copyPath string, role config.Role) string
     DBLockCommand is the command prefix a role runs every command that touches
@@ -21684,6 +21728,14 @@ func ParseFixOwner(raw string) (FixOwner, error)
 func (o FixOwner) Factory() bool
     Factory reports whether the factory fixes the PR (OwnerFactory): the only
     owner a factory's fixer may start on.
+
+func (o FixOwner) Since() time.Time
+    Since is when the factory's fix records of the PR begin: its flip to the
+    factory (At; for OwnerReturning, Flipped, the flip it returns from, else
+    At). The readers of the fix records split at it (DECISIONS "The factory's
+    held fixes start, and the fix data's readers split at the flip"): a PR with
+    an owner row reads magnum's records from before Since and the factory's from
+    it on, and a PR with none reads magnum's whole.
 
 func (o FixOwner) Value() (string, error)
     Value is the row as this build writes it.

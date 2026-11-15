@@ -84,7 +84,7 @@ func TestStatsGatherListsTheTopPRsByAgentTime(t *testing.T) {
 		t.Fatal(err)
 	}
 	since := statsNow.Add(-7 * 24 * time.Hour)
-	r, err := statsGather(context.Background(), f.store(), f.Ctx.Config, since, statsNow, "")
+	r, err := statsGather(context.Background(), f.store(), f.Ctx.Layout, f.Ctx.Config, since, statsNow, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func TestStatsGatherListsTheTopPRsByAgentTime(t *testing.T) {
 		t.Fatalf("top PRs = %+v (%ds), want %+v (82260s)", r.TopPRs, r.AgentSeconds, want)
 	}
 
-	one, err := statsGather(context.Background(), f.store(), f.Ctx.Config, since, statsNow, "example/widgets")
+	one, err := statsGather(context.Background(), f.store(), f.Ctx.Layout, f.Ctx.Config, since, statsNow, "example/widgets")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestStatsGatherListsTheTopPRsByAgentTime(t *testing.T) {
 	}
 
 	// A window that holds no run has an empty list, not a missing one.
-	late, err := statsGather(context.Background(), f.store(), f.Ctx.Config, statsNow.Add(-time.Minute), statsNow, "")
+	late, err := statsGather(context.Background(), f.store(), f.Ctx.Layout, f.Ctx.Config, statsNow.Add(-time.Minute), statsNow, "")
 	if err != nil || late.TopPRs == nil || len(late.TopPRs) != 0 || late.AgentSeconds != 0 {
 		t.Fatalf("empty window: %+v, %v", late.TopPRs, err)
 	}

@@ -12,6 +12,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/prstatus"
 	"github.com/zhuravel/magnum/internal/store"
 )
@@ -236,6 +237,96 @@ func TestAChangeOfMagnumsFixLoopChangesTheStatusFile(t *testing.T) {
 			t.Errorf("%s: fix loop %+v updated %v, want %+v updated %v", s.name, got.FixLoop, got.UpdatedAt, s.want, r.clock.Now().UTC())
 		}
 	}
+
+	// The PR hands over to the factory (T4a.3b's J2): magnum's record is
+	// its loops before the flip (Owned), and the factory's own from it
+	// (its PR work and its loop record) is added, each loop counted once,
+	// on its side; the factory's loop at work and your opt-out of its
+	// fixes stand in for magnum's row, which is from before the flip.
+	magnums := FixRecord{Loops: 1, Cycle: 2, Pushes: 1, Threads: 4, LeftToYou: true, Owned: true}
+	w, err := r.reg.EnsurePRWork(r.ctx, followRef.Repo, followRef.Number)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flipped := []struct {
+		name  string
+		pr    func(*PRState)
+		phase string
+		cycle int
+		off   bool
+		loop  *fixLoop // the factory's loop record (nil: none yet)
+		want  prstatus.FixLoop
+	}{
+		{"handed over, no loop of the factory's yet (magnum's row from before the flip is not read)", func(p *PRState) {
+			fixing(1)(p)
+			p.State = store.PRNeedsAttention
+		}, registry.PRWorkIdle, 0, false, nil, prstatus.FixLoop{State: prstatus.FixNeedsYou, Cycle: 2, Pushes: 1, ThreadsAnswered: 4}},
+		{"the factory's loop runs", nil, registry.PRWorkFixing, 1, false, &fixLoop{Counts: fixCounts{ByHand: 1, Cycle: 1}},
+			prstatus.FixLoop{State: prstatus.FixRunning, Cycle: 1, Pushes: 1, ThreadsAnswered: 4}},
+		{"its push is re-reviewed", nil, registry.PRWorkReviewing, 1, false,
+			&fixLoop{Counts: fixCounts{ByHand: 1, Cycle: 1, Pushes: 2, Commits: 2, Threads: 3}},
+			prstatus.FixLoop{State: prstatus.FixRunning, Cycle: 1, Pushes: 3, ThreadsAnswered: 7}},
+		{"it ended on you", func(p *PRState) { p.State = store.PRNeedsAttention }, registry.PRWorkHeld, 2, false,
+			&fixLoop{Attention: &loopAttention{Why: "1 call", Cause: causeNeedsYou}, Ended: causeNeedsYou,
+				Counts: fixCounts{ByHand: 1, Cycle: 2, Pushes: 2, Commits: 2, Threads: 3}},
+			prstatus.FixLoop{State: prstatus.FixNeedsYou, Cycle: 2, Pushes: 3, ThreadsAnswered: 7}},
+		{"you took it out of the factory's fixes", nil, registry.PRWorkIdle, 2, true,
+			&fixLoop{Ended: "done", Counts: fixCounts{ByHand: 1, Cycle: 2, Pushes: 2, Commits: 2, Threads: 3}},
+			prstatus.FixLoop{State: prstatus.FixOff, Cycle: 2, Pushes: 3, ThreadsAnswered: 7}},
+	}
+	for _, s := range flipped {
+		pr := open
+		if s.pr != nil {
+			s.pr(&pr)
+		}
+		var off *fixwork.FixOff
+		if s.off {
+			off = &fixwork.FixOff{Since: r.clock.Now(), By: "magnum fix --off"}
+		}
+		if err := r.reg.UpdatePRWork(r.ctx, w.ID, nil, s.phase, func(u *registry.PRWorkUpdate) {
+			u.Set("cycle", s.cycle)
+			u.FixOff(off)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if s.loop != nil {
+			if err := r.e.writeLoop(r.work(w.ID), *s.loop); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r.magnum.setPR(followRef, &pr)
+		r.magnum.setFix(followRef, magnums)
+		r.clock.Add(time.Minute)
+		r.tick()
+		if got := r.mustStatus().FixLoop; got != s.want {
+			t.Errorf("%s: fix loop %+v, want %+v", s.name, got, s.want)
+		}
+	}
+}
+
+// A PR the way back returned to magnum (no owner row: magnum's record is
+// not Owned) reads magnum's record whole, as before the move, whatever the
+// factory's records of it hold (T4a.3b's J2).
+func TestAReturnedPRsStatusFileReadsMagnumsFixLoopAlone(t *testing.T) {
+	r := newFollowRig(t)
+	r.published("returned")
+	w, err := r.reg.EnsurePRWork(r.ctx, followRef.Repo, followRef.Number)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.reg.UpdatePRWork(r.ctx, w.ID, nil, registry.PRWorkFixing, func(u *registry.PRWorkUpdate) { u.Set("cycle", 1) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.e.writeLoop(r.work(w.ID), fixLoop{Counts: fixCounts{ByHand: 1, Cycle: 1, Pushes: 9, Threads: 9}}); err != nil {
+		t.Fatal(err)
+	}
+	r.magnum.setPR(followRef, &PRState{Found: true, DaemonUp: true, Watched: true, GHState: store.GHOpen, Head: prHead, State: store.PRReviewed})
+	r.magnum.setFix(followRef, FixRecord{Loops: 2, Cycle: 1, Pushes: 1, Threads: 2})
+	r.clock.Add(time.Minute)
+	r.tick()
+	if got, want := r.mustStatus().FixLoop, (prstatus.FixLoop{State: prstatus.FixDone, Cycle: 1, Pushes: 1, ThreadsAnswered: 2}); got != want {
+		t.Errorf("fix loop %+v, want magnum's %+v", got, want)
+	}
 }
 
 // A task that ends gets one last write with its end as its stage and
@@ -389,6 +480,31 @@ func TestTheFixLoopsCountsInTheStatusFileNeverGoDown(t *testing.T) {
 	if got := r.mustStatus().FixLoop; got.Pushes != 4 || got.ThreadsAnswered != 7 {
 		t.Errorf("after a new push: %+v, want 4 pushes and 7 threads", got)
 	}
+
+	// After the flip (T4a.3b's J2) the factory's counts add to magnum's,
+	// and a loop record that counts fewer (one the factory could not read
+	// and began again) keeps the file's larger counts too.
+	r.magnum.setFix(followRef, FixRecord{Loops: 2, Cycle: 1, Pushes: 4, Threads: 7, Owned: true})
+	w, err := r.reg.EnsurePRWork(r.ctx, followRef.Repo, followRef.Number)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.e.writeLoop(w, fixLoop{Counts: fixCounts{ByHand: 1, Cycle: 1, Pushes: 2, Threads: 3}}); err != nil {
+		t.Fatal(err)
+	}
+	r.clock.Add(time.Minute)
+	r.tick()
+	if got := r.mustStatus().FixLoop; got.Pushes != 6 || got.ThreadsAnswered != 10 {
+		t.Errorf("after the factory's push: %+v, want 6 pushes and 10 threads", got)
+	}
+	if err := r.e.writeLoop(w, fixLoop{Counts: fixCounts{ByHand: 1, Cycle: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	r.clock.Add(time.Minute)
+	r.tick()
+	if got := r.mustStatus().FixLoop; got.Pushes != 6 || got.ThreadsAnswered != 10 {
+		t.Errorf("after the factory's record counted fewer: %+v, want 6 pushes and 10 threads kept", got)
+	}
 }
 
 // No text of the PR, the ticket, a question, an agent or magnum's verdict
@@ -536,6 +652,44 @@ func TestAnUnreadableFixRecordKeepsTheStatusFile(t *testing.T) {
 	if n := strings.Count(r.log.String(), "disk I/O error"); n != 1 {
 		t.Errorf("the failed read is logged %d times over 2 ticks, want once:\n%s", n, r.log.String())
 	}
+
+	// The factory's own record of a PR it fixes (T4a.3b's J2) that cannot
+	// be read keeps the file too, logged once.
+	t.Run("the factory's loop record", func(t *testing.T) {
+		r := newFollowRig(t)
+		r.published("unread")
+		r.magnum.setFix(followRef, FixRecord{Loops: 1, Cycle: 1, Owned: true})
+		r.tick()
+		before, err := os.ReadFile(r.statusPath())
+		if err != nil {
+			t.Fatal(err)
+		}
+		w, err := r.reg.EnsurePRWork(r.ctx, followRef.Repo, followRef.Number)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := r.e.loopPath(w)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		r.magnum.setFix(followRef, FixRecord{Loops: 1, Cycle: 1, Pushes: 1, Owned: true})
+		r.clock.Add(time.Minute)
+		r.tick()
+		r.tick()
+		after, err := os.ReadFile(r.statusPath())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(after) != string(before) {
+			t.Errorf("an unreadable loop record changed the file:\n%s\nwas\n%s", after, before)
+		}
+		if n := strings.Count(r.log.String(), "the factory's fix record of example/shop#4530"); n != 1 {
+			t.Errorf("the failed read is logged %d times over 2 ticks, want once:\n%s", n, r.log.String())
+		}
+	})
 }
 
 // The file of a PR the factory published counts what the factory did as

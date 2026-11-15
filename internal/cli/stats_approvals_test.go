@@ -194,7 +194,7 @@ func TestStatsApprovalsCountsMergesOnMagnumsApprovalAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	r, err := statsGather(context.Background(), f.store(), f.Ctx.Config, statsNow.Add(-7*24*time.Hour), statsNow, "")
+	r, err := statsGather(context.Background(), f.store(), f.Ctx.Layout, f.Ctx.Config, statsNow.Add(-7*24*time.Hour), statsNow, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +205,7 @@ func TestStatsApprovalsCountsMergesOnMagnumsApprovalAlone(t *testing.T) {
 	if got, w := statsJSON(t, r.Approvals), statsJSON(t, want); got != w {
 		t.Fatalf("approvals =\n%s\nwant\n%s", got, w)
 	}
-	one, err := statsGather(context.Background(), f.store(), f.Ctx.Config, statsNow.Add(-7*24*time.Hour), statsNow, quiet)
+	one, err := statsGather(context.Background(), f.store(), f.Ctx.Layout, f.Ctx.Config, statsNow.Add(-7*24*time.Hour), statsNow, quiet)
 	if err != nil {
 		t.Fatal(err)
 	}
