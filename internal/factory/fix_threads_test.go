@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fixwork"
@@ -509,5 +510,82 @@ func TestThreadClientsKeepTheRateTheirReadsShowed(t *testing.T) {
 	}
 	if len(heard) != 3 {
 		t.Fatalf("the client's own meter heard %d calls, want 3", len(heard))
+	}
+}
+
+// A loop's end that has calls or optional calls to look at waits while
+// the poll identity is below [github] budget_floor, as the settle does: it
+// reads nothing, says so once (fix.waits) and stays in reviewing, and
+// once the reset passed it reads the PR's threads once and ends (the
+// review of T4a.3a, its P3-6; continueLoop's threadsWait).
+func TestALoopsEndWaitsForTheBudget(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// toEnd runs a loop to its re-review, which ends posted: the loop's
+		// end is next; it returns the work.
+		toEnd func(r *settleRig) registry.PRWork
+		ended func(r *settleRig, w registry.PRWork)
+	}{
+		{name: "a call left", toEnd: func(r *settleRig) registry.PRWork {
+			r.threads.set(7, magnumsThread(2101, "app/models/offer.rb", 42, t0.Add(-time.Hour), false))
+			w, _ := r.pushedTurn("2101 P1 app/models/offer.rb:42: not fixed. Which of the two owners wins?")
+			ref := r.inReview(w)
+			r.magnumReviews(headB, [4]int{})
+			r.fixes.endReReview(ref, "posted", "")
+			return w
+		}, ended: func(r *settleRig, w registry.PRWork) {
+			if got := r.work(w.ID).Phase; got != registry.PRWorkHeld || len(r.events(0, "fix.needs_you")) == 0 {
+				r.t.Fatalf("the loop is %s, fix.needs_you %+v: want it held for the call", got, r.events(0, "fix.needs_you"))
+			}
+		}},
+		{name: "only an optional call left", toEnd: func(r *settleRig) registry.PRWork {
+			r.cfg.Pipeline.Autofix = config.AutofixOpen
+			r.optionalReview(headA, optionalP3)
+			w, run := r.fixerAtWork(r.fixes, shopPR)
+			r.threads.set(7, magnumsThread(optionalThread, "app/models/offer.rb", 42, r.clock.Now().Add(-time.Hour), false))
+			r.report(run, []string{headB[:7]})
+			withOptional(r.t, r.reportOf(run), optionalEntry)
+			r.setPRHead(headB, nil)
+			r.rt.endFixer(run, store.RunEnded, "", false)
+			ref := r.inReview(w)
+			if l := r.loop(w.ID); len(l.Optional) != 1 || l.calls() {
+				r.t.Fatalf("the loop's record %+v, want the optional call alone", l)
+			}
+			r.reReviewLeaves(0, 1)
+			r.fixes.endReReview(ref, "posted", "")
+			return w
+		}, ended: func(r *settleRig, w registry.PRWork) {
+			if got := r.work(w.ID).Phase; got != registry.PRWorkIdle || len(r.events(0, "fix.done")) != 1 {
+				r.t.Fatalf("the loop is %s, fix.done %+v: want it done over your optional call", got, r.events(0, "fix.done"))
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newSettleRig(t)
+			r.cfg.GitHub.BudgetFloor = 500
+			w := tc.toEnd(r)
+			r.threads.mu.Lock()
+			r.threads.rates["talkable-app"] = github.RateLimit{Limit: 5000, Remaining: 312, ResetAt: r.clock.Now().Add(20 * time.Minute)}
+			r.threads.mu.Unlock()
+			started := len(r.threads.readsOf())
+			r.fixTick()
+			r.clock.Add(time.Minute)
+			r.fixTick()
+			if reads := r.threads.readsOf()[started:]; len(reads) != 0 {
+				t.Fatalf("reads %+v below the floor, want none", reads)
+			}
+			if evs := r.eventsWith("fix.waits", "its loop's end waits to read the PR's threads on GitHub: github budget: talkable-app at 312 points"); len(evs) != 1 {
+				t.Fatalf("fix.waits %+v, want the wait said once", r.events(0, "fix.waits"))
+			}
+			if got := r.work(w.ID).Phase; got != registry.PRWorkReviewing {
+				t.Fatalf("below the floor the loop is %s, want it in reviewing", got)
+			}
+			r.clock.Add(20 * time.Minute) // the reset passed
+			r.fixTick()
+			if reads := r.threads.readsOf()[started:]; len(reads) != 1 || reads[0].what != "threads" || reads[0].identity != "talkable-app" {
+				t.Fatalf("reads %+v after the reset, want one of the threads as the poll identity", reads)
+			}
+			tc.ended(r, w)
+		})
 	}
 }

@@ -29123,7 +29123,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
     as poller (two rows of `TestTheFactorysThreadReadsGoAsThePollIdentity`; mutant read-as-identity). P3-5, the
     start's read of the other reviewers' items runs under its deadline: GitHub that does not answer it holds no tick,
     and the fixer starts without the file, `fix.external` saying it answers magnum's findings alone (the row "the
-    start's read" of `TestASlowThreadReadDoesNotHoldTheTick`; mutant external-no-deadline).
+    start's read" of `TestASlowThreadReadDoesNotHoldTheTick`; mutant external-no-deadline). P3-6, a loop's end with a
+    call or only an optional call left waits below the floor, reading nothing, said once, in reviewing, and reads
+    once after the reset (`TestALoopsEndWaitsForTheBudget`, rows "a call left" and "only an optional call left";
+    mutants end-floor-dropped, which fails both, and end-floor-no-optional, which fails the second).
 
 ## Learned rules
 
