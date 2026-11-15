@@ -30078,6 +30078,38 @@ skill versions); people add theirs to the sections before it, at the end of the 
     factory's to finish. It starts nothing new of the fix lane's (no claim, no pane, no lease), and a PR work with
     no push noted and no start of the workflow within settle_max reads nothing on GitHub. Test, failing first: `TestAPushConfirmedBeforeTheKeyWentOffStillStartsTheCIWorkflow`
     (the key off after the settle's confirmation: no dispatch on f0bb3c3d's code, one after the grace now).
+- **The seams of a fix cycle's local rounds with the CI fix and the push hook** (2026-11-15, the merge of T4b's fix
+  round with T5a; P3-5 of T5a's review, binding on the branch that landed second). Two seams, each with an end-to-end
+  row; no code past the merge's resolution, since both were wired there.
+  - Every push of a cycle with local rounds reaches the push hook. The push after a clean round, after the skip and
+    after cap_go_on's safe stop is a turn of the same fixer whose record says the push goes out
+    (`cycleLocal.Pushing`, so `holds()` is false), settled in `settleTurn`, where `notePush(w, head)` follows
+    `confirmTurnPush`; a push GitHub shows only after the turn failed for want of it reaches the late settle's
+    `notePush` as any fixer's push does. So pushed.json is written at GitHub's confirmation, and `ciAfterPushes`
+    starts ci_dispatch's workflow on the PR's branch `ciPushGrace` later, once, as for a fixer's push with no local
+    round. The held turns push nothing, so they note nothing; a held turn after which GitHub shows another head is
+    no push the factory confirmed (it may be someone else's), so it fails the loop and notes nothing, and that
+    head's CI is yours, as any head's the factory did not push. Test: `TestAPushAfterALocalRoundStartsTheCIWorkflowAfterTheGrace`,
+    rows "a clean round's push" and "the safe stop's push" (on `newLocalCIRig`: the CI rig with the local reviewer
+    wired): no pushed.json before the push turn, pushed.json once GitHub confirmed it, no start within the grace and
+    one after it, the start's record and fix.push_ci_dispatch naming the pushed head. Its mutant,
+    notepush-held-skipped (`settleTurn` notes the push only for a turn with no local review), fails both rows, and
+    every push test of T4b's passes under it.
+  - A CI fix by request runs no local round. `startTurn` reads the loop's CI head before the fix prompt's input (the
+    merge's order: the loop, `ci`, then `holdInput(fixerInput(w, run, fc, ci), fc.Head)`), so `holdInput` sees the
+    CI fix's `CIOnly` and holds nothing: its turn records no local review, its push is settled at once and its
+    re-review's request names no `LocalRound`. The loop's next cycles fix magnum's findings, and are held as every
+    review fix is (`promptTurn`, `fixerInput(…, false)`). Test: `TestACIFixByRequestRunsNoLocalRound`, through
+    ReqFixCI on a daemon with its local reviewer wired: the dry run and its y; the start CI-only with `magnum push
+    --ci`, not held; no local review in the turn's record, no round, no review cycle of the PR work and no later turn
+    of the cycle; the request naming the push alone and the CI fix recorded pushed; then cycle 2, on the re-review's
+    findings, held for its local round. Its mutants: holdinput-ci-dropped (`holdInput` without its `CIOnly` check)
+    fails it, as it fails T5a's `TestACIFixsCycleRunsNoLocalRound`, which calls `holdInput` alone; merge-naive (the
+    hold read from `fixerInput(…, false)` while the prompt takes `fixerInput(…, ci)`, a resolution that kept both
+    sides' lines as they were) fails it alone: the CI fix's turn records a held local review that its prompt never
+    asked for, so its end would go to a local round. T4b's CI rig wires no local reviewer, so no test of T4b's sees
+    either seam.
+  - `newLocalFixRig`'s Deps edit is now `localFixRig.wire`, which `newLocalCIRig` shares.
 
 ## Learned rules
 

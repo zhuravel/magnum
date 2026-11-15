@@ -39,32 +39,42 @@ type localFixRig struct {
 func newLocalFixRig(t *testing.T, answers ...func(evalrun.LocalCase) evalrun.LocalResult) *localFixRig {
 	t.Helper()
 	lr := &localFixRig{review: &fakeReviewer{answers: answers}, magnum: &fakeMagnum{posted: map[PRRef][]PostedRound{}}}
-	lr.diff = smallDiff(5)
+	lr.settleRig = newSettleRig(t, lr.wire(t))
+	return lr
+}
+
+// wire is the Deps edit that gives a settle rig's daemon r's local rounds:
+// its git answers the checkout's HEAD (the head of r.settleRig, which the
+// caller sets once the settle rig is built) and the fix's diff (a fix of 5
+// code lines unless a test changes it), its local reviewer and magnum's
+// posted rounds are r's, and its review candidate is this build's.
+func (r *localFixRig) wire(t *testing.T) func(d *Deps) {
+	t.Helper()
+	r.diff = smallDiff(5)
 	git := gitx.New(&execx.Fake{Rules: []execx.Rule{{Prefix: []string{"git"}, Fn: func(c execx.Cmd) (execx.Result, error) {
 		switch {
 		case slices.Contains(c.Args, "rev-parse"):
-			lr.settleRig.mu.Lock()
-			defer lr.settleRig.mu.Unlock()
-			return execx.Result{Stdout: []byte(lr.settleRig.head + "\n")}, nil
+			r.settleRig.mu.Lock()
+			defer r.settleRig.mu.Unlock()
+			return execx.Result{Stdout: []byte(r.settleRig.head + "\n")}, nil
 		case slices.Contains(c.Args, "diff"):
-			lr.mu.Lock()
-			defer lr.mu.Unlock()
-			lr.diffs++
-			return execx.Result{Stdout: []byte(lr.diff)}, nil
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			r.diffs++
+			return execx.Result{Stdout: []byte(r.diff)}, nil
 		}
 		return execx.Result{}, fmt.Errorf("the fix lane's local review runs no git %v", c.Args)
 	}}}})
-	lr.settleRig = newSettleRig(t, func(d *Deps) {
+	return func(d *Deps) {
 		d.Git = git
-		d.Review = lr.review
-		d.Magnum = lr.magnum
+		d.Review = r.review
+		d.Magnum = r.magnum
 		dir, err := WriteReviewCandidate(d.Layout)
 		if err != nil {
 			t.Fatal(err)
 		}
 		d.ReviewCandidate = dir
-	})
-	return lr
+	}
 }
 
 // smallDiff is git's diff -U0 of a fix that changes n code lines of
