@@ -121,6 +121,12 @@ type fixLoop struct {
 	// fix loops, which the readers of the fix records take from the PR's
 	// flip on (FixRecords, FixLoopsOf).
 	Counts fixCounts `json:"counts,omitzero"`
+	// CIHead is the head the loop's first cycle fixed the failed CI of (a CI
+	// fix, fix_ci.go: its record's start there takes the loop's outcome) and
+	// CIChecks the failed required entries it fixed; "" for a loop on
+	// findings. The next cycles fix the re-review's findings.
+	CIHead   string   `json:"ci_head,omitempty"`
+	CIChecks []string `json:"ci_checks,omitempty"`
 }
 
 // fixCounts are what the factory's fix loops on a PR did, counted across
@@ -460,17 +466,34 @@ func readLoopFile(path string) (fixLoop, bool, error) {
 		return fixLoop{}, false, nil
 	}
 	if err != nil {
-		return fixLoop{}, false, err
+		return fixLoop{}, false, loopUnread(path, err)
 	}
 	var l fixLoop
 	if err := json.Unmarshal(b, &l); err != nil {
-		return fixLoop{}, false, fmt.Errorf("%s: %w", path, err)
+		return fixLoop{}, false, loopUnread(path, err)
 	}
 	return l, true, nil
 }
 
-// writeLoop writes PR work w's loop record l.
+// loopUnread is the error of a loop record at path that does not read.
+func loopUnread(path string, err error) error {
+	return fmt.Errorf("the loop's record %s does not read (%w)", path, err)
+}
+
+// keptAsItIs is what a write or a start over a loop record that does not
+// read (err) says: nothing replaces it (P3-6 of T4a.3b's review: a fresh
+// record over it lost the PR's counts, runs and spans in silence).
+func keptAsItIs(err error) error {
+	return fmt.Errorf("%w: it is kept as it is; repair it, or move it aside, and the fix goes on", err)
+}
+
+// writeLoop writes PR work w's loop record l, never over a record that
+// does not read (keptAsItIs): its loop's counts, runs and spans would be
+// gone in silence.
 func (e *Engine) writeLoop(w registry.PRWork, l fixLoop) error {
+	if _, _, err := e.readLoop(w); err != nil {
+		return keptAsItIs(err)
+	}
 	if err := os.MkdirAll(filepath.Dir(e.loopPath(w)), 0o700); err != nil {
 		return err
 	}
@@ -496,7 +519,8 @@ func (e *Engine) loopOf(w registry.PRWork) fixLoop {
 }
 
 // beginLoop writes the record of a loop that starts on PR work w (its
-// cycle 1), keeping of an earlier loop only its count of the fixer's turns
+// cycle 1; ci, when set, is the CI fix it is: fix_ci.go), keeping of an
+// earlier loop only its count of the fixer's turns
 // on the PR, for the cap's words, after it retired the earlier loop's turn
 // record (the reviewer's P1-1 on T4a.2): turn.json is the turn of the loop
 // at work, matched by its cycle and run, and a new loop starts at cycle 1,
@@ -506,12 +530,19 @@ func (e *Engine) loopOf(w registry.PRWork) fixLoop {
 // (the turn record that cannot be removed, the loop's record that cannot
 // be written) refuses the start, which is tried again: a loop that ran on
 // the last loop's records would end on its turn or carry its calls.
-func (e *Engine) beginLoop(w registry.PRWork, by string) error {
+func (e *Engine) beginLoop(w registry.PRWork, by string, ci *fixwork.CIFixStart) error {
 	if err := os.Remove(e.turnPath(w)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("the last loop's turn record cannot be retired (%w)", err)
 	}
 	now := e.now().UTC()
-	l := e.nextLoop(w, by, now)
+	l, err := e.nextLoop(w, by, now)
+	if err != nil {
+		return err
+	}
+	if ci != nil { // fix_ci.go: its first cycle fixes the failed CI
+		l.CIHead, l.CIChecks = ci.Head, ci.Entries
+		l.Waits = w.Ledger.LastReadWaits() // its next cycles leave alone what waits for you, as the ledger's last read sorts it
+	}
 	l.openSpan(now) // an earlier loop's span a crash left open ends here
 	if err := e.writeLoop(w, l); err != nil {
 		return fmt.Errorf("the loop's record cannot be written (%w)", err)
@@ -534,9 +565,13 @@ func (e *Engine) beginLoop(w registry.PRWork, by string) error {
 // starts over (Over) is the earlier loop's held end's, else the one that
 // loop started over and left up (it ended quietly, or did not start), while
 // it is not lifted: magnum's PR row still asks it, so its calls stay asked
-// too.
-func (e *Engine) nextLoop(w registry.PRWork, by string, now time.Time) fixLoop {
-	prev, had, _ := e.readLoop(w)
+// too. An earlier record that does not read is an error (keptAsItIs): a
+// loop begun without it would lose what it counted and the calls it asks.
+func (e *Engine) nextLoop(w registry.PRWork, by string, now time.Time) (fixLoop, error) {
+	prev, had, err := e.readLoop(w)
+	if err != nil {
+		return fixLoop{}, keptAsItIs(err)
+	}
 	l := fixLoop{Work: w.ID, StartedAt: now, By: by, Runs: prev.Runs, ContextUnknown: prev.ContextUnknown, Optional: prev.Optional,
 		Unstarted: true, Spans: prev.Spans, SpansCut: prev.SpansCut, Counts: prev.Counts}
 	over := prev.Attention
@@ -553,7 +588,7 @@ func (e *Engine) nextLoop(w registry.PRWork, by string, now time.Time) fixLoop {
 			l.Calls, l.Optional = in.Calls, in.Optional
 		}
 	}
-	return l
+	return l, nil
 }
 
 // keptDecisions is msg, the words of PR work w's loop l's end that raises
@@ -719,6 +754,7 @@ func (e *Engine) endFixLoop(ctx context.Context, w registry.PRWork, end loopEndi
 	if err := e.writeLoop(w, l); err != nil {
 		e.log.Warn("fix lane: record a loop's end", "work", w.ID, "err", err)
 	}
+	e.ciLoopEnd(ctx, w, l, ciOutcomeOf(end), "", "") // fix_ci.go: a CI fix's end, unless its settle said it
 	e.releaseLease(ctx, w)
 	if err := e.d.Runtime.ParkFixer(ctx, w.ID); err != nil {
 		e.log.Warn("fix lane: park the fixer of a loop that ended", "work", w.ID, "err", err)

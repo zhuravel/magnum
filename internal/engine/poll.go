@@ -674,11 +674,6 @@ func ciStatus(d github.PRDetails) *store.CIStatus {
 	return ci
 }
 
-// checkResult is the registry's view of check c.
-func checkResult(c github.Check) store.CheckResult {
-	return store.CheckResult{Name: c.Name, State: c.State, Workflow: c.Workflow, WorkflowFile: c.WorkflowFile, Status: c.Status, At: c.At, URL: c.URL}
-}
-
 // ciCountsMoved reports whether the rollup's counts read now (CIStates)
 // have other failed, pending or passed checks than the counts the stored
 // checks were read with (store.CIStatus.Rollup, the same GitHub counts, so

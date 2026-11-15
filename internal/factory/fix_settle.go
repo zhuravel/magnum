@@ -44,6 +44,7 @@ package factory
 // settle_pending), settles so too, from its record, after a restart.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -109,6 +110,7 @@ func (e *Engine) settleTurn(ctx context.Context, w registry.PRWork, t fixerTurn)
 			return
 		}
 		t.Confirmed = head
+		e.notePush(w, head) // fix_ci_push.go: its CI workflow starts after the grace
 	}
 	e.decideTurn(ctx, w, t, rep, pushed)
 }
@@ -274,6 +276,10 @@ func (e *Engine) decideTurn(ctx context.Context, w registry.PRWork, t fixerTurn,
 	if mayHaveReplied(rep) {
 		e.nameUnmarkedReplies(ctx, w, t, read) // fix_looks.go
 	}
+	ciFirst, ciClass := l.CIHead != "" && w.Cycle <= 1, "" // fix_ci.go: the CI fix's cycle
+	if ciFirst && !pushed {                                // the jobs it could not fix end the loop quietly, with their class
+		ciClass, _, rep.NeedsYou = fixwork.CICannotOf(rep.NeedsYou)
+	}
 	needs, optional := e.settleOptional(ctx, w, t, rep.Optional, slices.Clone(rep.NeedsYou), prURL, read)
 	needs, built := e.decisionsLeft(ctx, w, t, needs, read) // fix_looks.go: a decision it did not build goes back to you
 	var answered map[string]bool
@@ -318,6 +324,12 @@ func (e *Engine) decideTurn(ctx context.Context, w registry.PRWork, t fixerTurn,
 	if err := e.writeTurn(w, t); err != nil {
 		e.fixNote(ctx, w, "turn record", "the turn's record cannot be written ("+err.Error()+"): the settle waits")
 		return
+	}
+	switch { // fix_ci.go: what the CI fix ended with, before the re-review of its push or the loop's end
+	case ciFirst && pushed:
+		e.noteCIFixOutcome(ctx, w.ID, l.CIHead, fixwork.CIOutcomePushed, "", t.Confirmed)
+	case ciFirst:
+		e.noteCIFixOutcome(ctx, w.ID, l.CIHead, fixwork.CIOutcomeCannot, cmp.Or(ciClass, "unfixed"), "")
 	}
 	e.settleEvents(ctx, w, t, rep, needs, answered, optional, prURL)
 	e.afterSettle(ctx, w, t)
@@ -453,6 +465,10 @@ func (e *Engine) afterSettle(ctx context.Context, w registry.PRWork, t fixerTurn
 		e.endFixLoop(ctx, w, loopEnding{kind: "fix.needs_you", cause: causeNeedsYou,
 			msg: "fix: " + fixwork.LoopNeedsText(l.Carried, l.NeedsYou, l.answeredSet(), l.Report, prURL, key, len(l.Carried) > 0)})
 	case settledReplied:
+		if l.CIHead != "" && w.Cycle <= 1 { // fix_ci.go: the CI fix found what it could not fix
+			e.endCIFix(ctx, w, l)
+			return
+		}
 		role := "the fixer"
 		if run, _ := e.fixRunOf(ctx, w); run != nil {
 			role = run.role.Name
@@ -661,6 +677,7 @@ func (e *Engine) lateSettle(ctx context.Context, w registry.PRWork, t fixerTurn)
 		"after the fix failed for want of it: the factory settles the fix as pushed", workKey(w), textx.ShortSHA(t.Unconfirmed),
 		textx.DurationWords(now.Sub(t.Failed).Round(time.Second))))
 	t.State, t.Confirmed, t.Late, t.Why, t.Outcome = turnSettlePending, t.Unconfirmed, true, "", ""
+	e.notePush(w, t.Confirmed) // fix_ci_push.go: its CI workflow starts after the grace
 	e.saveTurn(w, t)
 	e.settleTurn(ctx, w, t)
 }

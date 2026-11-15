@@ -12,6 +12,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/factory/runtime"
 	"github.com/zhuravel/magnum/internal/fixwork"
@@ -79,6 +80,11 @@ func TestTheLoopRecordCountsTheFactorysFixLoops(t *testing.T) {
 	if again.Counts != l.Counts {
 		t.Fatalf("a settle of the same run counted again: %+v, want %+v", again.Counts, l.Counts)
 	}
+	var none fixLoop // a confirmed push whose report lists no commit is one commit, as magnum counts it (P3-5)
+	none.countSettle("r-none", fixwork.FixReport{}, true)
+	if none.Counts.Pushes != 1 || none.Counts.Commits != 1 {
+		t.Fatalf("a confirmed push that lists no commit counted %+v, want 1 push of 1 commit", none.Counts)
+	}
 	r.nextLoop()
 	if l := r.loop(w.ID); l.Counts.ByHand != 2 || l.Counts.Cycle != 1 || l.Counts.Pushes != 1 || l.Counts.Threads != 4 || l.leftToYou() {
 		t.Fatalf("the next loop's counts %+v (left to you %v), want the earlier loop's carried on and one more loop", l.Counts, l.leftToYou())
@@ -95,6 +101,88 @@ func TestTheLoopRecordCountsTheFactorysFixLoops(t *testing.T) {
 	if l := lr.loop(lw.ID); l.Counts != (fixCounts{ByHand: 1, Cycle: 1, Pushes: 1, Commits: 1, Threads: 2, Settled: l.Counts.Settled}) || l.Runs != 1 ||
 		l.Counts.Settled == lrun {
 		t.Fatalf("the counts of a cycle of two turns: %+v, %d turns; want the one cycle once, settled from its last turn", l.Counts, l.Runs)
+	}
+
+	// The held fix magnum left at the switch counts by who asked it, as
+	// magnum counts it (P3-4 of T4a.3b's review: every first cycle began as
+	// "magnum fix", so magnum's held autofix counted by hand).
+	for _, tc := range []struct {
+		by   string
+		want fixCounts
+	}{
+		{engine.AutofixBy, fixCounts{ByAutofix: 1, Cycle: 1}},
+		{"magnum fix", fixCounts{ByHand: 1, Cycle: 1}},
+	} {
+		t.Run("magnum's held fix asked by "+tc.by, func(t *testing.T) {
+			r := newSettleRig(t)
+			r.fixes.handOver(shopPR)
+			r.fixes.imports[shopPR] = FixImport{Held: &fixwork.HeldFix{At: flipAt.Add(-time.Minute), Head: headA, By: tc.by}}
+			r.fixTick()
+			w, err := r.reg.PRWorkOf(r.ctx, shopPR.Repo, shopPR.Number)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.turnOf(w.ID)
+			if l := r.loop(w.ID); l.Counts != tc.want || l.By != tc.by {
+				t.Fatalf("the counts once the imported held fix's turn went out: %+v by %q, want %+v by %q", l.Counts, l.By, tc.want, tc.by)
+			}
+		})
+	}
+}
+
+// A loop record that does not read is never replaced in silence (P3-6 of
+// T4a.3b's review: nextLoop ignored its read error and loopOf started a
+// fresh record on one, so the next write replaced the damaged loop.json,
+// its counts, runs and spans gone, and `magnum factory stats` could go
+// down): a fix asked over it waits in line, said once in fix.refused,
+// naming the record, which stays byte for byte, and no fixer starts; no
+// write of the record replaces it either. Once you repair it, or move it
+// aside, the fix starts.
+func TestALoopRecordThatDoesNotReadIsNeverReplacedInSilence(t *testing.T) {
+	r := newSettleRig(t)
+	w, _ := r.fixerAtWork(r.fixes, shopPR)
+	if q := r.ask(ReqFixStop, FixStopPayload{PRRef: shopPR}); q.State != registry.RequestDone {
+		t.Fatalf("the stop: %s %q", q.State, q.Result)
+	}
+	path := r.e.loopPath(r.work(w.ID))
+	good, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	damaged := []byte(`{"work": 1, "counts": {"by_hand": 1`)
+	if err := os.WriteFile(path, damaged, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if q := r.ask(ReqFix, FixPayload{PRRef: shopPR}); q.State != registry.RequestDone {
+		t.Fatalf("magnum fix over a damaged record: %s %q", q.State, q.Result)
+	}
+	for range 3 {
+		r.fixTick()
+	}
+	if n := len(r.rt.fixerStarts()); n != 1 {
+		t.Fatalf("%d fixer starts, want the first loop's alone", n)
+	}
+	if got := r.work(w.ID).Phase; got != registry.PRWorkQueued {
+		t.Fatalf("the fix over a damaged record is %s, want it waiting in line", got)
+	}
+	if evs := r.eventsWith("fix.refused", "the loop's record "+path+" does not read"); len(evs) != 1 {
+		t.Fatalf("fix.refused %+v, want one naming the record", r.events(0, "fix.refused"))
+	}
+	if err := r.e.writeLoop(r.work(w.ID), fixLoop{Work: w.ID}); err == nil || !strings.Contains(err.Error(), "does not read") {
+		t.Errorf("a write over the damaged record: %v, want it refused", err)
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != string(damaged) {
+		t.Fatalf("the damaged record after the waits: %q, %v; want it as it was", b, err)
+	}
+	if err := os.WriteFile(path, good, 0o600); err != nil { // you repair it
+		t.Fatal(err)
+	}
+	r.fixTick()
+	if n := len(r.rt.fixerStarts()); n != 2 {
+		t.Fatalf("%d fixer starts after the repair, want the second loop's", n)
+	}
+	if c := r.loop(w.ID).Counts; c.ByHand != 2 {
+		t.Errorf("the counts after the repair %+v, want the first loop's carried on and one more", c)
 	}
 }
 

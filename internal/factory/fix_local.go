@@ -867,7 +867,7 @@ func (e *Engine) pushText(w registry.PRWork, run *fixRun, fc FixCheckout, t fixe
 	default:
 		why = "The factory's local review of your commits is done"
 	}
-	in := e.fixerInput(w, run, fc)
+	in := e.fixerInput(w, run, fc, false)
 	line := cmp.Or(in.PushCommand, "git push origin HEAD:"+in.HeadRef)
 	sync := ""
 	if in.FixSyncCommand != "" {

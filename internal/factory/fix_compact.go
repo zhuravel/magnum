@@ -469,7 +469,7 @@ func (e *Engine) promptTurn(ctx context.Context, w registry.PRWork, run *fixRun,
 	}
 	fc := e.turnCheckout(w, t)
 	l := e.loopOf(w)
-	in, local := e.holdInput(e.fixerInput(w, run, fc), t.HeadBefore) // fix_local.go: its push held for the cycle's local review
+	in, local := e.holdInput(e.fixerInput(w, run, fc, false), t.HeadBefore) // fix_local.go: its push held for the cycle's local review
 	turn, err := e.d.Runtime.PromptFixer(ctx, runtime.FixerStart{Work: w.ID, Key: workKey(w), Env: e.fixerEnv(run, fc), Role: run.role,
 		Cycle: w.Cycle, Input: in, External: fixwork.ExternalFile, Notes: e.notesOf(w), Record: func(ctx context.Context, r store.Run) error {
 			read := e.readExternal(ctx, w, run.pr, l) // fix_external.go: read once the prompt goes out

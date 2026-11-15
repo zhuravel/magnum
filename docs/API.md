@@ -6662,13 +6662,16 @@ func (f Factory) FixOnRefused() string
     request; "The factory's fix loop writes to the PR's threads"), starts the
     fixes held in line, and its fix records are read with magnum's, split at
     the flip ("The factory's held fixes start, and the fix data's readers split
-    at the flip"), and runs a fix cycle's local rounds before its push ("A fix
-    cycle's local rounds"); but the CI fix, the merge of the parent, the open
-    verdict's fixes and the CLI's fix commands for a PR the factory fixes (the
-    decide's among them) land with the next builds of the fix lane (T4b to T4d,
-    T7), and T7's last commit drops this: `magnum config` fails on it,
-    so no daemon is installed or restarted on it, and a daemon that starts on it
-    anyway treats the key as off and says so.
+    at the flip"), fixes your PR's failed CI by request ("The factory's CI
+    fix by request"), starts the CI workflow after its own push ("The factory
+    starts the CI workflow after its push"), and runs a fix cycle's local rounds
+    before its push ("A fix cycle's local rounds"); but the re-run of a run that
+    started no job, the merge of the parent, the open verdict's fixes and the
+    CLI's fix commands for a PR the factory fixes (the decide's and the CI fix's
+    among them) land with the next builds of the fix lane (T4b to T4d, T7),
+    and T7's last commit drops this: `magnum config` fails on it, so no daemon
+    is installed or restarted on it, and a daemon that starts on it anyway
+    treats the key as off and says so.
 
 func (f Factory) Fixes() bool
     Fixes reports whether the factory fixes your own PRs ([factory] fix = "on").
@@ -15228,6 +15231,40 @@ type BaseMerge struct {
     not make) and those git's merge conflicts in (Conflicts); Why is why a full
     one is no merge of the base alone.
 
+type CIActionsClient interface {
+	fixwork.CIReadClient
+	RecentRuns(ctx context.Context, owner, repo, workflow string) ([]github.WorkflowRun, error)
+	DispatchedRuns(ctx context.Context, owner, repo, workflow, sha string) ([]github.WorkflowRun, error)
+	DispatchWorkflow(ctx context.Context, owner, repo, workflow, ref string) error
+}
+    CIActionsClient is what a batch of Actions calls reads and starts through
+    (*github.Client has it): the CI reader's calls, a workflow's newest
+    runs of every branch (RecentRuns), the runs a dispatch started at a head
+    (DispatchedRuns) and the start of a workflow on a branch (DispatchWorkflow).
+
+type CIClients struct {
+	// Has unexported fields.
+}
+    CIClients is PRCI over a *github.Client per identity (client,
+    as ThreadClients makes them) and, for an identity whose App mints a token
+    of the daemon's own with Actions added (mints), its source (source,
+    an identity.App's ActionsEnv): the batch's client is the identity's own over
+    that token's env (github.Client.WithEnv).
+
+func NewCIClients(client func(name string) (*github.Client, error), source func(name string) (identity.Source, bool), mints func(name string) bool,
+	log *slog.Logger) *CIClients
+    NewCIClients is PRCI over client (a GitHub client of an identity by name),
+    source (its identity's source) and mints (config's DaemonMintsActions).
+
+func (c *CIClients) Actions(ctx context.Context, name string) (CIActionsClient, func(), error)
+    Actions is a batch of Actions calls as identity name: its own client, or for
+    an App that mints one (mints), its client over a token minted for the batch,
+    which the release revokes.
+
+func (c *CIClients) BaseChecks(ctx context.Context, name, owner, repo, sha string) ([]github.CommitWithChecks, error)
+    BaseChecks reads sha of owner/repo and its first parents with their checks
+    as identity name.
+
 type CardFile struct {
 	Path    string `json:"path"`
 	Added   int    `json:"added,omitempty"`
@@ -15394,6 +15431,12 @@ type Deps struct {
 	// as your gh login; nil reads none, and what the fixer left you stays
 	// as its report says.
 	Threads PRThreads
+	// CI reads a PR's CI on GitHub for the fix lane's CI fix (PRCI: the
+	// base's checks as the watch's poll identity, the failed jobs and their
+	// logs in an Actions batch as [[repo]] ci_dispatch_as, else the poll
+	// identity; fix_ci.go), never as your gh login or the fixer's pane;
+	// nil reads none, and a CI fix waits on its reads.
+	CI PRCI
 	// Replies posts your replies in a PR's threads for the fix lane's
 	// decide (`magnum fix --decide`, ReqFixDecide), as the gh identity
 	// whose login is the PR author's (PRReplies: a *github.Client per
@@ -15555,6 +15598,26 @@ type FixAsked struct {
     and the threads your replies go in (Threads, by each one's first comment's
     id, in order) of a decide.
 
+type FixCIPR struct {
+	Found     bool
+	Repo      store.Repo
+	PR        store.PR
+	Required  store.RequiredChecks
+	GitHub    store.GitHubRequiredChecks
+	Files     store.PRFiles
+	Listed    bool
+	HasReview bool
+	Review    store.ReviewSummary
+}
+    FixCIPR is one of your PRs as magnum's registry keeps its CI, for the
+    factory's CI fix (MagnumFixes.FixCI, fix_ci.go): whether magnum has
+    it (Found), its repository and its row (its head, base, stored checks
+    and reviewed head), its repository's required checks (store.Store's
+    RequiredChecks of the [[repo]] list configured, else GitHub's), the list
+    GitHub enforces on the default branch, the PR's files at the head (Files;
+    Listed: the poll listed them) and magnum's last posted review (HasReview,
+    Review).
+
 type FixCIPayload struct {
 	PRRef
 	DryRun  bool      `json:",omitempty"`
@@ -15647,6 +15710,7 @@ type FixOwned struct {
 
 type FixPR struct {
 	Found, Open                 bool
+	State                       string
 	URL, Head, HeadRef, BaseRef string
 	DefaultBranch, Author       string
 	AuthorType                  string
@@ -15656,8 +15720,9 @@ type FixPR struct {
 	Review                      store.ReviewSummary
 }
     FixPR is one of your PRs as magnum's registry says it, for the fixer's
-    start: whether magnum has it (Found) and GitHub has it open, its URL, its
-    head and branches, its repository's default branch, and magnum's last posted
+    start: whether magnum has it (Found) and GitHub has it open (State,
+    GitHub's word as magnum keeps it: OPEN, CLOSED, MERGED), its URL, its head
+    and branches, its repository's default branch, and magnum's last posted
     review (HasReview: its summary, with the reviewed head and its URL), which
     the fixer fixes. AuthorType is the author's __typename (github.Account),
     and Former the identities magnum reviewed the PR as before its identity
@@ -15940,6 +16005,7 @@ type MagnumFixes interface {
 	FixReReview(ctx context.Context, ref PRRef, fix fixwork.FixRef, request int64, since time.Time) (FixReReview, error)
 	GitHubLow(ctx context.Context, identity string) (engine.GitHubLow, bool, error)
 	MagnumAnswer(ctx context.Context, id int64) (MagnumAnswer, error)
+	FixCI(ctx context.Context, ref PRRef, configured []string) (FixCIPR, error)
 }
     MagnumFixes is magnum's registry as the fix lane reads it: FixOwner,
     the PR's owner row (ok false: none, so magnum fixes the PR; an error:
@@ -16077,6 +16143,17 @@ type Outage struct {
     the copies' signature, copySignature): each copy it may have (max_copies,
     2 at least) is broken, or being repaired, with the same one. No claim gets a
     copy of it until a repair works.
+
+type PRCI interface {
+	BaseChecks(ctx context.Context, name, owner, repo, sha string) ([]github.CommitWithChecks, error)
+	Actions(ctx context.Context, name string) (CIActionsClient, func(), error)
+}
+    PRCI is the fix lane's GitHub reads of a PR's CI (Deps.CI): a commit and its
+    first parents with their checks as an identity (BaseChecks, the base's CI
+    as the watch's poll identity), and a batch of Actions calls as an identity
+    (Actions: its CI reader and the release of the token minted for the batch,
+    which revokes it; a dedicated fixer App mints one with Actions added,
+    config's DaemonMintsActions, never in a file or a pane).
 
 type PRRef struct {
 	Repo   string
@@ -18981,6 +19058,7 @@ type FixerStart struct {
 	Input    agents.FixPromptInput
 	Record   func(ctx context.Context, run store.Run) error
 	External string
+	CI       string
 	Notes    string
 }
     FixerStart is a fixer's turn as the fix lane starts it (StartFixer):
@@ -18996,11 +19074,14 @@ type FixerStart struct {
     (Input.ExternalFile) when Record wrote it: the report's directory is the
     run's, made only once the turn starts, and a file the lane could not read
     or write is named nowhere (the fixer then answers magnum's findings alone).
-    Notes, when set, is the repository's notes file, of which the fixer reads
-    a copy frozen beside the run's report as its prompt is written, in parts
-    (agents.FreezeNotes, Input.NotesParts), as a round's roles read theirs: a
-    rewrite of the live file while the fixer works changes nothing it was given,
-    and a repository without notes gives it none.
+    CI, when set, is the name of the CI reader's file that Record wrote beside
+    the run's report (fixwork.CIFailuresFile, a CI fix's), which the prompt
+    names there (Input.CIFile) when Record wrote it. Notes, when set, is the
+    repository's notes file, of which the fixer reads a copy frozen beside
+    the run's report as its prompt is written, in parts (agents.FreezeNotes,
+    Input.NotesParts), as a round's roles read theirs: a rewrite of the live
+    file while the fixer works changes nothing it was given, and a repository
+    without notes gives it none.
 
 type FixerTurn struct {
 	Run, Report, Pane string
@@ -20563,6 +20644,11 @@ func AttentionMessage(why string) string
     in these words, and the factory compares what you saw with them (the review
     of T4a.2, its P2-1).
 
+func CIBaseTip(pr store.PR, l Ledger, base string) string
+    CIBaseTip is the base tip the base's CI of pr is read at: the one the look's
+    conflict check fetched for base (fresh, where pr.BaseSHA, the last Details
+    read, can trail by days), else pr.BaseSHA.
+
 func CICannotOf(needs []string) (class string, ci bool, rest []string)
     CICannotOf reads the fixer's ci entries under Needs you (needsYouEntryRe,
     place `ci`) apart from the rest: the class word of the first (unfixed for
@@ -20572,10 +20658,29 @@ func CICannotWords(class string) string
     CICannotWords are the verdict's words of class, a class word of a fixer's ci
     entry under Needs you (ciCannotClasses); "" for another word.
 
+func CIConfigPath(p string) bool
+    CIConfigPath reports whether p, a path a PR or a push changes, is CI config
+    a CI fix never changes, in any case: a file GitHub Actions runs as the head
+    has it (ChangesActions) or a script of .github/bin that a workflow runs.
+    No CI fix goes to a PR that changes one (CIFixRefusal: its fixer could only
+    answer config, and spend one of 3), and `magnum push --ci` refuses a push
+    that changes one from the base's.
+
+func CIEntries(runs []CIFailedCheck) []string
+    CIEntries are the distinct required entries of runs, in their order.
+
 func CIFailuresText(repo store.Repo, pr store.PR, f CIFailures) string
     CIFailuresText is ci-failures.md: the failed checks of f's head of pr,
     their runs, jobs, failed steps and line counts, and the base commit each
     passed on, on one screen.
+
+func CIFixRefusal(files store.PRFiles, listed bool, head string, runs []CIFailedCheck) (refused string, wait bool)
+    CIFixRefusal is why the failed runs of a PR's head whose files are files
+    (listed: the poll listed them) get no CI fix ("" = none), and whether the
+    CI fix waits for the head's list (wait): a check that is no GitHub Actions
+    job (no log to read), a list GitHub cut short, and a PR that changes its own
+    CI config (CIConfigPath: a workflow, an action, a script of .github/bin),
+    whose CI is the operator's.
 
 func CIFixWords(f Facts, short string) (verdict, why string, until time.Time, readBase, recheck bool)
     CIFixWords is rule 11's verdict on a failed required check that is no work
@@ -20585,6 +20690,10 @@ func CIFixWords(f Facts, short string) (verdict, why string, until time.Time, re
     ciRunMoved: at most once a settle_quiet), so a re-run of it by hand is read
     again. A check the look gathered nothing for (a rollup's failure, no facts)
     needs you as before CI fix mode.
+
+func CIKeyAt(runs []CIFailedCheck) string
+    CIKeyAt is the read key of the failed runs: their entries, runs and when the
+    rollup says each finished (CIReadKey).
 
 func CIReadKey(checks []CIFailedCheck, at func(CIFailedCheck) string) string
     CIReadKey is the failed set a read is of: the entries and, for each, its run
@@ -20645,6 +20754,20 @@ func CallsDecided(msg string, decided func(thread int64) bool) bool
     the author decided in each one's thread: nothing else is asked of them,
     so a loop may start over it, and once the fixer built them all it is lifted.
 
+func ChangesActions(p string) bool
+    ChangesActions reports whether p, a path the PR changes, is a file
+    GitHub Actions runs as the PR's head has it: a workflow or a local
+    action (ChangesWorkflow), or an action's metadata anywhere (action.yml,
+    action.yaml, in any case).
+
+func ChangesWorkflow(p string) bool
+    ChangesWorkflow reports whether p, a path the PR changes, is under one of
+    workflowDirs, in any case (GitHub reads them in one; a stricter match costs
+    nothing).
+
+func CheckResult(c github.Check) store.CheckResult
+    CheckResult is the registry's view of check c.
+
 func ConfirmPush(ctx context.Context, c PushConfirm, head string) error
     ConfirmPush checks that GitHub has head, the commit the fixer says it
     pushed, as the head of the PR's branch (c.Read). A head GitHub shows
@@ -20693,6 +20816,18 @@ func DecisionsLeft(entries []string, decided []Decision, replied map[int64]bool)
     or added here. A person's decision never closes on the fixer's word alone:
     magnum's entry reads as the fixer's own ("<id> <path>:<line>: not fixed.
     …"), so its call asks the author to decide again.
+
+func EnforcedMissing(pr store.PR, g store.GitHubRequiredChecks) []string
+    EnforcedMissing are the checks g, GitHub's list of what its rulesets or
+    branch protection require on g.Branch, names that have no run at pr's head,
+    neither a check run nor a commit status of that name: GitHub will not merge
+    that head, whatever the other checks say. It reads pr's checks as GitHub
+    reported them, those ignore_checks names included (they ran; magnum only
+    does not count them), and each entry as the name GitHub gives (a context,
+    never a glob). nil where it cannot say or GitHub would merge: a list GitHub
+    would not give, a PR whose base is another branch (the list is the default
+    branch's, and a stacked PR's base may require nothing), checks not read
+    whole at the head (HeadRead).
 
 func EntryAnswered(n NeedsYouEntry, class string) bool
     EntryAnswered reports whether a thread whose answer has class (AnswerOf)
@@ -20780,6 +20915,13 @@ func FreshNow(entries []string, known map[string]bool, report, dir string, read 
     or nothing read, keeps entries and known, the threads found answered before;
     a look that changes nothing keeps entries with no answered threads. resolved
     counts what went.
+
+func HeadRead(pr store.PR) bool
+    HeadRead reports whether pr's stored checks are its head's, every one
+    (GitHub lists 100), kept by workflow file (CIStatus.ByWorkflowFile: in an
+    earlier build's read a PR's own workflow of the base's name, or a status,
+    may have replaced a run): only then does a check absent from them have no
+    run on the head.
 
 func HeldDiff(ctx context.Context, hg HeldDiffGit, dir string, h HeldMerge) ([]byte, error)
     HeldDiff is held-merge.diff of h in dir's objects: a first line that names
@@ -21031,6 +21173,16 @@ func RunEnd(conclusion string) string
 func RunFailed(conclusion string) bool
     RunFailed reports whether a run's conclusion is a failure of its jobs.
 
+func SeenRequired(pr store.PR, required, ignore []string) []string
+    SeenRequired is required, a repository's required checks, as its CI readers
+    read them beside ignore (its ignore_checks): without the entries whose every
+    run on pr's stored head checks is one ignore names. Such an entry ran on
+    the head, and magnum does not see it (the engine's seenPR): it is neither
+    passed nor missing there, so it does not count; the entries that name no run
+    at all stay, and RequiredCIOf reads them as missing where it is strict. nil
+    when none is left: the rollup derived from the checks magnum sees decides,
+    as without a list.
+
 func ShownCheckName(name string) bool
     ShownCheckName reports whether name, a check's workflow and name, is plain
     text an event or the log may carry: ASCII letters, digits, spaces and
@@ -21079,6 +21231,9 @@ func WaitClock(t, now time.Time) string
     within a week, else "Jan 2 14:09". A t within a minute is rounded up to the
     next whole minute: a wait that ends at 14:08:51 has not ended at 14:08,
     so it shows "14:09".
+
+func WithMissing(missing, more []string) []string
+    WithMissing is missing with the entries of more it lacks added.
 
 func WorkWords(items []Item) string
     WorkWords counts items by kind and class: "1 review of magnum's and 1 thread
@@ -21154,6 +21309,23 @@ type CIBaseCheck struct {
     that decided (SHA; "" for never) and the word (State), the worst of the
     names it compared, whose own words are in Each when it compared more than
     one (talkable's Completion skipped beside two failed jobs).
+
+func CIBaseOf(commits []github.CommitWithChecks, c CIFailedCheck) CIBaseCheck
+    CIBaseOf is the base's word on c, a failed check, from commits,
+    the base tip and its first parents, newest first: for each check c is
+    compared by (its own name, or the failed jobs a skipped one's workflow had;
+    c's entry where it names none: a missing check of magnum's run), the newest
+    commit whose check runs of that name (any workflow: a reusable workflow on
+    the base names its jobs as the PR's) finished it decides: passed, or failed
+    (a run skipped beside a failed job of its workflow file counts as failed).
+    A commit where it has not ended is passed over for an older one that passed
+    it (a busy base's tip runs it while its parent finished it), and it is
+    running when no commit read finished it but one runs it, or one runs it
+    above a commit that failed it (the newer run may pass, and a running word is
+    read again settle_max later, where a failed one stands until the tip moves);
+    a skip with no failure beside it (a path filter) is no run. No commit that
+    ran it is never. The worst of its names is c's word (failed, running, never,
+    passed), each name's word in Each when it compared more than one.
 
 func (b CIBaseCheck) Checks() []CIBaseCheck
     Checks is the base's word on each name b compared: Each, or b itself.
@@ -21237,6 +21409,18 @@ type CIFailedCheck struct {
     start of ci_dispatch's workflow, which no rollup shows, nor a re-run of it
     or a later start of the workflow at the head (CIRunNow).
 
+func CIChecksFor(runs []CIFailedCheck, b CIBaseRead) []CIFailedCheck
+    CIChecksFor are the failed runs with the base's word on each, from the
+    record's base read (the reader's file names it).
+
+func FailedRequired(pr store.PR, entries []string, r RequiredCI) []CIFailedCheck
+    FailedRequired are the failed required checks of pr's head by entries (its
+    required list) and r (RequiredCIOf of them): each required run that failed,
+    under the first entry that names it, compared on the base by its own name;
+    and each entry whose runs were all skipped while a job of the same workflow
+    file failed (talkable's Completion, skipped when a job it needs fails),
+    compared on the base by those failed jobs.
+
 type CIFailures struct {
 	PR     string          `json:"pr"`
 	Head   string          `json:"head"`
@@ -21276,6 +21460,16 @@ type CIFixFacts struct {
     retried at BaseRetry); the CI reader's standing read at the head (Read:
     zero when none, or one due again); and the newest CI fix that pushed (Last,
     its number LastN), whose head the waits and the idle verdict name.
+
+func CIFixFactsOf(rec CIFixRecord, files store.PRFiles, listed bool, filesErr error, pr store.PR, base string, f Facts, l Ledger) CIFixFacts
+    CIFixFactsOf are f's CI fix facts for pr (the engine's ciFixFactsOf,
+    the factory's CI fix by request): from rec, the PR's record of CI fixes,
+    the PR's files at the head (files and listed, as the registry lists them;
+    filesErr, a list that could not be read, waits for it: CIFixRefusal),
+    the base's last read for the failed set at the tip read (CIBaseTip of l),
+    and the CI reader's standing read. Only a failed required check with runs
+    a CI fix may fix turns them on. base is the PR's base branch (its base ref,
+    else the repository's default branch).
 
 type CIFixRecord struct {
 	Starts []CIFixStart `json:"starts,omitempty"`
@@ -22313,6 +22507,43 @@ type OpenCI struct {
     CI fix may fix (FailedRuns, ci_fix.go; none for the rollup's failure) and
     how a run of magnum's ended where it decided the failure (How, ciShape3).
 
+func CIShape3(ci OpenCI, s CIStart, r CIRerun) OpenCI
+    CIShape3 is ci with its missing required checks failed where the run of
+    their workflow that magnum started at the head (ci_dispatch, s) or the
+    re-run's new attempt (r) ended failure or timed out: GitHub's rollup leaves
+    a dispatched run out, and talkable's Completion is posted only on success,
+    so a red CI there shows as a check that did not run. A run that ended
+    otherwise, or never came, leaves ci as it is (ci_missing). The start's run
+    may be a re-run of it by hand or a later start of the workflow (s.Moved,
+    the engine's noteRunMoved): "the newest run of ci.yml ended failure";
+    the re-run's attempt one by hand (r.Moved).
+
+func HeadCI(pr store.PR, required store.RequiredChecks, g store.GitHubRequiredChecks, ignore []string, dispatch bool) OpenCI
+    HeadCI is rule 11's CI of pr's head (OpenCIOf) from what the
+    registry keeps of its repository: required, its required checks
+    (store.Store.RequiredChecks), and g, the list GitHub enforces on the default
+    branch (store.Store.GitHubRequiredChecks), with the checks ignore (the
+    repository's ignore_checks) names left out, and the required entries that
+    name only such checks (SeenRequired; none left: the rollup derived from
+    the rest decides, as without a list); an entry with no run at the head
+    is missing where GitHub requires it on the PR's base (EnforcedMissing,
+    which reads the checks as GitHub gave them: an ignored one ran) or the
+    repository's [[repo]] list names it and dispatch (its ci_dispatch is set)
+    holds.
+
+func OpenCIOf(pr store.PR, required store.RequiredChecks, strict bool, enforced []string) OpenCI
+    OpenCIOf is rule 11's CI of pr's head by required, its repository's required
+    checks (store.Store.RequiredChecks: the [[repo]] block's, else GitHub's for
+    the default branch), and enforced, the checks GitHub requires on the PR's
+    base with no run at the head (EnforcedMissing): a known empty list leaves
+    CI out; the head's stored checks decide where they can (RequiredCIOf, where
+    strict, the [[repo]] list of a repository that sets ci_dispatch, makes an
+    entry with no run missing, never green; a required run that failed, or one
+    skipped beside a failed job of its workflow file, FailedRequired, fails it),
+    and GitHub's rollup otherwise, a required list with no rollup at all (no
+    check has run) waiting for it. An enforced check is missing either way,
+    and goes before the rollup's failure, which may be a check nobody requires.
+
 type OpenNeed struct {
 	Kind string `json:"kind"`
 	URL  string `json:"url,omitempty"`
@@ -22534,6 +22765,29 @@ func (p PushUnanswered) Error() string
 
 func (p PushUnanswered) Unwrap() error
     Unwrap is the last failure.
+
+type RequiredCI struct {
+	Failed  []store.CheckResult
+	Running bool
+	Missing []string
+	Ignored []store.CheckResult
+}
+    RequiredCI is what a head's stored checks say of the checks required_checks
+    names (RequiredCIOf): the required runs that failed (Failed), whether a
+    required run has not finished (Running), the entries that name no check
+    on the head (Missing: it never ran there, or has not started yet) and the
+    failed checks no entry names (Ignored).
+
+func RequiredCIOf(pr store.PR, required []string, strict bool) (RequiredCI, bool)
+    RequiredCIOf reads pr's stored checks against required, its repository's
+    required checks; ok is false when they cannot decide and the rollup does,
+    as without a list: no list, checks not read whole at the head (HeadRead),
+    or an entry that names no check on the head where strict is false.
+    An entry with no run is missing there (CIStatus: the checks list every one),
+    never passed; strict says such an entry holds the head (the [[repo]] list of
+    a repository that sets ci_dispatch, whose CI may not run at a head), else it
+    may be a workflow the head's paths skip, and what it would be is unknown.
+    A run two entries name counts once.
 
 type Settle struct {
 	Quiet, Max, Late, HandsOff time.Duration

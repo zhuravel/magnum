@@ -309,12 +309,25 @@ func (e *Engine) startTurn(ctx context.Context, w registry.PRWork) {
 	if e.threadsWait(ctx, w, "its start") { // the start reads the other reviewers' items as the poll identity
 		return
 	}
-	in, local := e.holdInput(e.fixerInput(w, run, fc), fc.Head) // fix_local.go: its push held for the cycle's local review
+	l := e.loopOf(w)
+	ci := l.CIHead != "" // fix_ci.go: the loop's first cycle fixes the failed CI, from the CI reader's file alone
+	external, ciFile := fixwork.ExternalFile, ""
+	if ci {
+		external, ciFile = "", fixwork.CIFailuresFile
+	}
+	in, local := e.holdInput(e.fixerInput(w, run, fc, ci), fc.Head) // fix_local.go: its push held for the cycle's local review
 	turn := fixerTurn{Work: w.ID, Cycle: w.Cycle, Checkout: fc.Name, CheckoutPath: fc.Path, HeadBefore: fc.Head, Identity: run.role.Identity,
 		Timeout: run.role.Timeout.Duration, State: turnRunning, Local: local}
-	l := e.loopOf(w)
 	started, err := e.d.Runtime.StartFixer(ctx, runtime.FixerStart{Work: w.ID, Key: workKey(w), Checkout: fc.Path, Env: e.fixerEnv(run, fc),
-		Role: run.role, Cycle: w.Cycle, Input: in, External: fixwork.ExternalFile, Notes: e.notesOf(w), Record: func(ctx context.Context, r store.Run) error {
+		Role: run.role, Cycle: w.Cycle, Input: in, External: external, CI: ciFile, Notes: e.notesOf(w), Record: func(ctx context.Context, r store.Run) error {
+			if ci { // no other reviewer's item: the CI fix answers nobody (the engine's CI fix mode)
+				turn.Run, turn.Report, turn.Started = r.ID, store.Deref(r.ReportPath), e.now()
+				e.placeReview(w, run, turn.Report)
+				if fixwork.CopyCIFiles(w.CIFix.Read.File, filepath.Dir(turn.Report)) == "" {
+					return errors.New("the file of the failed CI, all the fixer would fix, could not be written beside the report")
+				}
+				return e.writeTurn(w, turn)
+			}
 			read := e.readExternal(ctx, w, run.pr, l) // fix_external.go: read once the start goes out
 			if err := e.othersWait(ctx, w, read, "its start"); err != nil {
 				return err // rate limited: no prompt without the other reviewers' items
@@ -367,8 +380,12 @@ func (e *Engine) turnStarted(ctx context.Context, w registry.PRWork, run *fixRun
 	if words != "" {
 		words = "; " + words
 	}
-	e.event(ctx, w.TaskID, "fix.start", registry.PhaseInfo, fmt.Sprintf("%s: %s fixes magnum's review in %s at %s as %s (run %s, cycle %d of %d%s)",
-		workKey(w), run.role.Name, fc.Name, textx.ShortSHA(fc.Head), run.role.Identity, id, w.Cycle, w.Cap, words))
+	what := "magnum's review"
+	if l, ok, err := e.readLoop(w); err == nil && ok && l.CIHead != "" && w.Cycle <= 1 { // fix_ci.go
+		what = "the failed CI of " + strings.Join(l.CIChecks, ", ")
+	}
+	e.event(ctx, w.TaskID, "fix.start", registry.PhaseInfo, fmt.Sprintf("%s: %s fixes %s in %s at %s as %s (run %s, cycle %d of %d%s)",
+		workKey(w), run.role.Name, what, fc.Name, textx.ShortSHA(fc.Head), run.role.Identity, id, w.Cycle, w.Cap, words))
 }
 
 // placeReview copies magnum's files of the review the fixer's turn fixes
@@ -437,8 +454,11 @@ func (e *Engine) notesOf(w registry.PRWork) string {
 // the db-lock, fix-reply and fix-sync lines of magnum's binary in the
 // checkout, and for a fixer App its push line and its login (a gh fixer
 // pushes with git push as you). The PR is your own: the fixer may edit its
-// description.
-func (e *Engine) fixerInput(w registry.PRWork, run *fixRun, fc FixCheckout) agents.FixPromptInput {
+// description. ci is a CI fix's first cycle (fix_ci.go): the prompt's CI-only
+// mode (its CI file is named once Record wrote it beside the report), and a
+// fixer App's push line is `magnum push --ci` (agents.PushLineCI), which
+// refuses a change to CI config.
+func (e *Engine) fixerInput(w registry.PRWork, run *fixRun, fc FixCheckout, ci bool) agents.FixPromptInput {
 	bin := e.d.Layout.Binary()
 	owner, name, _ := strings.Cut(w.Repo, "/")
 	in := agents.FixPromptInput{HeadRef: run.pr.HeadRef, ReviewURL: run.pr.Review.URL,
@@ -457,7 +477,11 @@ func (e *Engine) fixerInput(w registry.PRWork, run *fixRun, fc FixCheckout) agen
 	}
 	if e.cfg.DedicatedFixApp(run.role.Identity) {
 		in.PushCommand, in.FixerLogin = agents.PushLine(bin, fc.Path, base), e.cfg.IdentityByName(run.role.Identity).Login
+		if ci {
+			in.PushCommand = agents.PushLineCI(bin, fc.Path, base)
+		}
 	}
+	in.CIOnly = ci
 	return in
 }
 
@@ -721,6 +745,7 @@ func (e *Engine) failFix(ctx context.Context, w registry.PRWork, why string, rel
 	e.releaseLease(ctx, w)
 	delete(e.fixRuns, w.ID)
 	delete(e.fixNotes, w.ID)
+	e.ciUnstarted(ctx, w) // fix_ci.go: a CI fix whose turn never went out does not count
 	if release {
 		e.releaseFix(ctx, w, "", "its fix loop failed before its fixer's turn")
 	}

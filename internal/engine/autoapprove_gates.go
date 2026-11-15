@@ -382,18 +382,6 @@ const agentConfigWhat = "the review agents' instructions or hooks"
 // workflows or actions (changesWorkflow) to the operator.
 const workflowsRefusal = "the PR changes its own workflows or actions: approve by hand"
 
-// workflowDirs are what a repository's GitHub Actions run as the PR's head
-// has them: its workflows and its local actions, at the checkout's root.
-var workflowDirs = []string{".github/workflows/", ".github/actions/"}
-
-// changesWorkflow reports whether p, a path the PR changes, is under one of
-// workflowDirs, in any case (GitHub reads them in one; a stricter match
-// costs nothing).
-func changesWorkflow(p string) bool {
-	lower := strings.ToLower(p)
-	return slices.ContainsFunc(workflowDirs, func(dir string) bool { return strings.HasPrefix(lower, dir) })
-}
-
 // refusesForGood reports whether a refusal of class p holds the head back
 // whatever its review heard: its own workflows or actions, the review
 // agents' configuration, more files than GitHub lists. autoGateRefusal

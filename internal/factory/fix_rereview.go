@@ -34,7 +34,9 @@ package factory
 // The next cycle goes back in line (queued, its cycle counted, at the head
 // the re-review reviewed), so it starts as any fix does: within
 // fix_max_active, under a fresh lease and owner row, on magnum's last
-// review, claiming its checkout again at the PR's remote head, the push.
+// review, claiming its checkout again at the PR's remote head, the push;
+// a PR that moved off that head or closed while it waited ends the loop
+// (fixStartable, the engine's loopMovedOn).
 // The cycle cap is fix_cycles (the PR's [[watch]]'s, else [pipeline]'s:
 // pr_work.cap, set when the loop was queued); the cap's words come before
 // any calls the loop carries.

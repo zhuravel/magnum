@@ -729,23 +729,30 @@ func TestAnAttentionRaiseThatFailsIsSentAgain(t *testing.T) {
 // vanished): a raise magnum refuses (the PR's attention is magnum's own) is
 // said once, in fix.attention, in magnum's words, naming that magnum's PR
 // row keeps its own attention, across a restart too; one magnum takes, or
-// one still pending, says nothing.
+// one still pending, says nothing. A raise magnum's table no longer holds
+// (P3-2 of T4a.3b's review) is answered once and said nowhere: it is read
+// once, never again at every tick.
 func TestARaiseMagnumRefusedIsSaidOnce(t *testing.T) {
 	const refusal = "example/shop#7 needs you for an attention of magnum's own: the factory raises the attention of a reviewed PR, or " +
 		"replaces its own, alone; nothing changed"
 	call := "2101 P1 app/models/offer.rb:42: not fixed. The author's call: a schema change"
 	for _, tc := range []struct {
 		name, state, answer string
-		said                int // the fix.attention events that name the refusal
+		said                int  // the fix.attention events that name the refusal
+		gone                bool // magnum's table no longer holds the raise
 	}{
-		{"magnum refuses the raise", store.RequestFailed, refusal, 1},
-		{"magnum takes the raise", store.RequestDone, "example/shop#7 needs you: fix: …", 0},
-		{"magnum has not answered yet", store.RequestPending, "", 0},
+		{"magnum refuses the raise", store.RequestFailed, refusal, 1, false},
+		{"magnum takes the raise", store.RequestDone, "example/shop#7 needs you: fix: …", 0, false},
+		{"magnum has not answered yet", store.RequestPending, "", 0, false},
+		{"magnum's table no longer holds the raise", "", "", 0, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newSettleRig(t)
 			r.reqs.mu.Lock()
 			r.reqs.attention = func(fixwork.AttentionPayload) (string, string) { return tc.state, tc.answer }
+			if tc.gone {
+				r.reqs.attention = nil
+			}
 			r.reqs.mu.Unlock()
 			w, run := r.fixerAtWork(r.fixes, shopPR)
 			r.report(run, nil, call)
@@ -753,6 +760,16 @@ func TestARaiseMagnumRefusedIsSaidOnce(t *testing.T) {
 			r.fixTick()
 			if got := r.work(w.ID).Phase; got != registry.PRWorkHeld {
 				t.Fatalf("the loop is %s, want held for you", got)
+			}
+			if tc.gone {
+				a := r.loop(w.ID).Attention
+				if a == nil || a.Request == 0 || !a.Answered.IsZero() {
+					t.Fatalf("the loop's record of its attention %+v, want a raise sent and not answered yet", a)
+				}
+				r.fixes.mu.Lock()
+				r.fixes.answers[a.Request] = MagnumAnswer{Gone: true}
+				r.fixes.answerReads = 0
+				r.fixes.mu.Unlock()
 			}
 			for i := range 4 {
 				if i == 2 {
@@ -774,6 +791,18 @@ func TestARaiseMagnumRefusedIsSaidOnce(t *testing.T) {
 			}
 			if raises := len(r.reqs.attentions(t)); raises != 1 {
 				t.Errorf("%d attention requests, want the end's raise alone", raises)
+			}
+			if !tc.gone {
+				return
+			}
+			if a := r.loop(w.ID).Attention; a == nil || a.Answered.IsZero() || a.Refused != "" {
+				t.Errorf("the loop's record of its attention %+v, want it answered, with no refusal", a)
+			}
+			r.fixes.mu.Lock()
+			reads := r.fixes.answerReads
+			r.fixes.mu.Unlock()
+			if reads != 1 {
+				t.Errorf("magnum's answer read %d times across the ticks, want once", reads)
 			}
 		})
 	}
