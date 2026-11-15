@@ -1,6 +1,7 @@
 package evalrun
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -80,5 +81,40 @@ func TestRunLocalRunsRoundElevenUnderItsOwnNumber(t *testing.T) {
 	}
 	if len(*runs) != 1 {
 		t.Fatalf("rounds run: %d", len(*runs))
+	}
+}
+
+// A fix cycle's local round on a PR's fix work (DECISIONS "A fix cycle's local rounds") takes a number of
+// its own, 20000000 + work × 100 + round, which no task's round has (LocalRoundOf names none of them) and
+// which a work's rounds past 99 reuse (two rounds of one work never run at once), and keeps its scratch
+// directory in the folder the factory gives it (ScratchRoot, the PR work's), which such a round needs.
+func TestARoundOfAPRsFixWorkTakesTheWorksOwnNumber(t *testing.T) {
+	if n := LocalWorkNumber(3, 1); n != 20000301 {
+		t.Fatalf("round 1 of work 3 = %d, want 20000301", n)
+	}
+	if LocalWorkNumber(3, 100) != LocalWorkNumber(3, 1) || LocalWorkNumber(3, 99) != 20000399 {
+		t.Fatalf("rounds 100 and 99 of work 3 = %d, %d", LocalWorkNumber(3, 100), LocalWorkNumber(3, 99))
+	}
+	if LocalWorkNumber(0, 1) != 0 || LocalWorkNumber(MaxLocalWork+1, 1) != 0 || LocalWorkNumber(1, 0) != 0 {
+		t.Fatal("a work or a round no number is kept for has one")
+	}
+	for _, n := range []int{LocalWorkNumber(1, 1), LocalWorkNumber(MaxLocalWork, 99)} {
+		if task, round, ok := LocalRoundOf(n); ok {
+			t.Errorf("LocalRoundOf(%d) = task %d, round %d: a work's number is a task's", n, task, round)
+		}
+	}
+	d, runs := localFixture(t, cleanResult)
+	c := localCase(t, 2)
+	c.TaskID, c.Work, c.ScratchRoot = 0, 3, filepath.Join(t.TempDir(), "pr-work", "local-review")
+	res, err := RunLocal(t.Context(), d, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := (*runs)[0]; r.round.Number != 20000302 || !strings.HasPrefix(res.Scratch, c.ScratchRoot) {
+		t.Fatalf("round 2 of work 3: number %d, scratch %s (want under %s)", r.round.Number, res.Scratch, c.ScratchRoot)
+	}
+	c.ScratchRoot = ""
+	if _, err := RunLocal(t.Context(), d, c); err == nil || !strings.Contains(err.Error(), "its scratch folder") {
+		t.Fatalf("a work's round without its folder: %v", err)
 	}
 }

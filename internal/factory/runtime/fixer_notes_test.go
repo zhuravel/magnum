@@ -67,6 +67,44 @@ func TestTheFixerReadsAFrozenCopyOfTheNotesInParts(t *testing.T) {
 	}
 }
 
+// A CI fix's prompt names the CI reader's file the lane wrote beside the
+// run's report (FixerStart.CI), in the fix prompt's CI-only mode; one the
+// lane did not write is named nowhere, and the prompt is then no CI fix's
+// (the template's CI-only mode needs its file).
+func TestACIFixersPromptNamesTheCIFileBesideItsReport(t *testing.T) {
+	g := newRig(t)
+	g.fixerIdentity()
+	g.fixRow(7, "example/shop", 41, "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2")
+	role := g.role(config.FactoryFixerRole)
+	role.Identity = "fixer-app"
+	start := FixerStart{Work: 7, Key: "example/shop#41", Checkout: g.copy, Role: role, Cycle: 1,
+		Input: agents.FixPromptInput{HeadRef: "fix-totals", OwnPR: true, CIOnly: true}, CI: "ci-failures.json",
+		Record: func(_ context.Context, run store.Run) error {
+			dir := filepath.Dir(store.Deref(run.ReportPath))
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				return err
+			}
+			return os.WriteFile(filepath.Join(dir, "ci-failures.json"), []byte("{}\n"), 0o600)
+		}}
+	turn, err := g.r.StartFixer(g.ctx, start)
+	if err != nil {
+		t.Fatalf("StartFixer: %v", err)
+	}
+	file := filepath.Join(filepath.Dir(turn.Report), "ci-failures.json")
+	if prompts := g.h.promptTexts(); len(prompts) != 1 || !strings.Contains(prompts[0], "Why it failed is in "+file) {
+		t.Fatalf("the CI fixer's prompt %q, want it to name %s", prompts, file)
+	}
+
+	g.fixRow(8, "example/shop", 42, "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2")
+	start.Work, start.Key, start.Record = 8, "example/shop#42", nil
+	if _, err := g.r.StartFixer(g.ctx, start); err != nil {
+		t.Fatalf("StartFixer: %v", err)
+	}
+	if prompts := g.h.promptTexts(); len(prompts) != 2 || strings.Contains(prompts[1], "Why it failed is in") {
+		t.Fatalf("the prompt names a CI file the lane did not write: %q", prompts)
+	}
+}
+
 // A file of the other reviewers' items the lane could not write (a
 // directory stands where it goes) is named nowhere: the fixer answers
 // magnum's findings alone (the runtime's half of the engine's

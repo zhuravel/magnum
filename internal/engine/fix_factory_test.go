@@ -943,6 +943,35 @@ func TestTheFactorysNewHeldEndReplacesItsEarlierAttention(t *testing.T) {
 			}
 		})
 	}
+
+	// The replace changes the PR's words only from the ones it read (P3-1 of
+	// T4a.3b's review): magnum's own attention went up in other words while
+	// the factory's mark of Y was written, so the raise is refused, the PR
+	// keeps the moved words, and the mark is put back in X's words.
+	t.Run("the PR's words moved while the mark was written", func(t *testing.T) {
+		h := newHarness(t)
+		h.reviewedPR(2, "b1")
+		factoryOwns(h)
+		if r := ask(h, true, x); r.State != store.RequestDone {
+			t.Fatalf("raise X: %s %q", r.State, deref(r.Result))
+		}
+		const moved = "fix: 1 finding needs your call: https://github.com/talkable/talkable/pull/2#discussion_r4300"
+		id := h.pr(2).ID
+		for _, when := range []string{"INSERT", "UPDATE"} {
+			h.execSQL(fmt.Sprintf(`CREATE TRIGGER moved_%s AFTER %s ON kv WHEN NEW.key = '%s' AND instr(NEW.value, 'discussion_r4200') > 0 BEGIN
+  UPDATE prs SET last_error = '%s' WHERE id = %d;
+END`, strings.ToLower(when), when, kvPRAttentionBy(id), moved, id))
+		}
+		if r := ask(h, true, y); r.State != store.RequestFailed || !strings.Contains(deref(r.Result), "moved on meanwhile") {
+			t.Errorf("raise Y while the PR's words moved: %s %q, want it refused as moved on", r.State, deref(r.Result))
+		}
+		if got := deref(h.wantState(2, store.PRNeedsAttention).LastError); got != moved {
+			t.Errorf("last_error = %q, want the moved words %q kept", got, moved)
+		}
+		if by := mark(h); by.By != attentionByFactory || by.Message != fixwork.AttentionMessage(x) {
+			t.Errorf("the mark after the refused replace: %+v, want the factory's back in X's words", by)
+		}
+	})
 }
 
 // Magnum stores the factory's attention in fixwork.AttentionMessage's

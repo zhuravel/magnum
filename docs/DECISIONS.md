@@ -29701,6 +29701,438 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `TestARereviewOfAFactoryFixWritesItsLocalRoundForTheJudge` (pipeline),
     `TestAPromptsHashIsItsSharedBlocksANulAndItsText` and `TestASkillsSumIsTheCopyTheDaemonLoaded` (config), and the
     goldens `judge_rereview_local_check`, `judge_recovery_local_check` and `judge_rereview_local_round`.
+- **The local check's file, guards and mark** (2026-11-15, task T5a's item 0: the reviewer's P3-1 to P3-3 on T5b). No
+  migration, no new key.
+  - P3-1, the choice: a local check never runs its judge alone without `local-round.json`; a file that cannot be
+    written turns it into a full re-review. The engine writes the file at the round's setup
+    (`settleFactoryRound`, `pipeline.WriteFactoryRound` into the round's report directory), after the checkout and
+    before the roles are trimmed to the judge: a write that fails there runs the round in full, its local round the
+    prior round, with `round.local_check_dropped` naming why. The pipeline writes the file again before the judge's
+    prompt, as it did; a write that worked at the setup and fails there ends a local check as an error before any
+    prompt (`addFactoryRound`, its run failed, `round.local_round`), where a full re-review goes on without it.
+    Rejected: failing the setup so the forced re-review runs again: a setup that fails ends the factory's re-review
+    as an error (`fixRefAfterRound` names it), so the factory's loop would end failed where a full round answers.
+  - P3-2, a row each for six guards whose mutants survived: `lc-headafter` (a clean round that left another head
+    than the one it reviewed: `localCheckWhy`), `lc-samehead` (a re-review of the head magnum reviewed last
+    re-decides its review, the local round its prior round: `settleFactoryRound`), `lc-fullpass` (a due full pass,
+    here `magnum review --full`, runs as one with the local round as its prior round: `planFullPass`), `lc-fresh` (a
+    judge that starts in a fresh session with no review of the PR's identities on record runs every role, and the
+    file says why: `startSessions`' `dropLocalCheck`), `lc-postmerge` (a post-merge review reads no local round:
+    `planLocalCheck`), all in `TestAnyOtherHeadGetsAFullReReviewWithTheLocalRound`, and `pl-ownpass` (no own pass in a
+    local check, even with reviewers in its roles: `ownPassDue`), in the pipeline's `TestLoneJudgeGetsOnePrompt`.
+    Each mutant was run and fails its row.
+  - P3-3, the mark half: a local check whose judge paused and whose turn goes on is still the local check at its
+    end. The round that leaves the factory's fix to its continue marks the PR's fix row (`fixRefRow.LocalCheck`,
+    `keepLocalCheck`, compared against the row it took), and the continue's end names `local_check`
+    (`job.localChecked`). No code reads the mark; the evidence does. The words half (the board and `magnum status`
+    call a local check a re-review) is T7's.
+  - Tests, each failing first: the pipeline's `TestARereviewOfAFactoryFixWritesItsLocalRoundForTheJudge` (a local
+    check whose report cannot be copied posts nothing, its judge never prompted; a full re-review goes on), the
+    engine's row "a file the setup cannot write" (the local check ran the judge alone) and
+    `TestAPausedLocalCheckThatGoesOnKeepsItsMark` (the continue's end had no `local_check`). The guard rows pass on
+    the base and fail on their mutants.
+- **A fix cycle's local rounds** (2026-11-15, task T5a of the move above, the factory's side of T5b; plan sections 4
+  to 6, the reviewer's binding lines B1 and B2 and amendments Q1 to Q4).
+  - The record (B2): migration `0010_review_cycles_pr_work.sql` of the factory registry, the one this task adds. A
+    fix cycle's local round is a row of `review_cycles` of the PR's fix work: `task_id` becomes nullable beside a new
+    `pr_work_id`, exactly one of them set (a CHECK), and `n` counts a work's rounds over its life (`UNIQUE
+    (pr_work_id, n)` beside `UNIQUE (task_id, n)`; SQLite's NULLs never collide). Why a migration and not a table of
+    their own: one id space, so the request names a round by its `review_cycles.id` alone and magnum's one reader
+    (`factoryread.CycleOf`, by id, never by task) reads both, as T5b's L3 kept it. SQLite cannot drop a NOT NULL, so
+    the table is rebuilt (create, copy with the ids, drop, rename); nothing references it, so the drop clears
+    nothing. `registry.BeginWorkCycle` and `WorkCycles` begin and list a work's rounds, `EndCycle` and `CloseLoop`
+    take either, `Cycles` and `SeeFinding` stay the task's (a work's round keeps no task finding: `SeeFinding`
+    refuses it). The readers move with the data, in the same commit: `factoryread.ReviewCycle` names its work, the
+    PR's repository and number (a join of `pr_work`), and its folder (`Folder`: the PR work's,
+    `Layout.FactoryPRWork`, for a fix cycle's round, else the task's directory), and `settleFactoryRound` reads the
+    round's files from that folder (`RoundFilesOf`), `local-round.json` naming the `work`. The rollback, with the
+    factory daemon stopped (`magnum factory uninstall`; the registry stays): delete the work's rounds (`DELETE FROM
+    review_cycles WHERE pr_work_id IS NOT NULL`), rebuild the table as 0002 made it (the same create, copy, drop,
+    rename, `task_id NOT NULL`), then `PRAGMA user_version = 9`. Tests: `TestAPRWorksLocalRoundsAreReviewCyclesOfItsOwn`
+    and `TestTheWorkCyclesMigrationKeepsTheTasksRounds` (registry), `TestCycleOfReadsAPRWorksLocalRoundWithItsFolder`
+    (factoryread), and the engine's `TestALocalCheckReadsAPRWorksRoundFromItsFolder`, which failed first on the
+    base's reader of the task's directory (the round could not be read: a plain re-review). evidence.sh's "Factory
+    local review cycles" table stays the tasks' (`task_id is not null`; it names the PR work's rounds nowhere yet).
+  - The push hold (the brief's call). The fixer's prompt: with `[factory] fix_local_review` on and the daemon's local
+    reviewer wired (`Deps.Review`), the cycle's first turn gets the fix prompt with `HoldPush`
+    (`agents.FixPromptInput`, prompts/fix.md): no push line and no fix-sync line, "commit every fix and run its specs,
+    push nothing, post no reply, leave the description", and a report with the commits under `## Pushed` and `0
+    threads` under `## Replied`. Its end goes to the local review (`settleHeld`, before the settle reads anything of a
+    push); a held turn that pushed anyway (GitHub shows another head) fails the loop, since no round reviewed what went
+    out. The push is then a turn of the same fixer (`nextTurn`): "go on with the skill from its push", naming the
+    cycle's push line (`magnum push` as the App under the branch lock, or a gh fixer's `git push`) and fix-sync line,
+    the description, the replies and the report naming every commit the push sent; its end is settled as every fixer's
+    turn is (`settleTurn`: GitHub's confirmation, the needs-you filters, the re-review). The phases: `local_review`
+    while a round runs (busy: magnum's rounds on the PR stay held, `factoryread.LeaseOf` counts it as fixing, `install
+    --drain` waits for it), `fixing` for every fixer turn; `pushing` stays unset, since the push turn is a fixer's turn
+    and the settle confirms its push in it as before. Not done: under a drain a cycle between its turns waits (no
+    round starts and no next turn is prompted while the drain holds), so `install --drain` waits for such a loop until
+    its timeout or `--now`, as it does for a paused turn's continue since T4a. Rejected: the factory running the push itself (the replies still
+    need the fixer after the push, so its turn is needed anyway); `magnum push` refusing while a hold is on (it reads
+    no registry, by design).
+  - The skip rule (no new key: its definition is `fix_local_review`'s comment's). A fix that answers only P3 findings
+    skips the round: Magnum's review it fixes posted no P0 to P2 and keeps none open, its verdict does not block, it
+    has no Description ✗, no other reviewer's unanswered item or decision was handed beside the turn's report, and the
+    fixer's commits change at most 40 code lines (`fixLocalSkipLines`), counted as the delta check counts code lines
+    (`engine.MeasureDelta`: no blank line, comment, whitespace-only move or documentation file) over git's diff of the
+    commits in the checkout (`gitx.DiffLines`, each file's lines one run), an added file's lines counted as any other
+    file's; a file git shows no line of (binary, a mode) makes the measure unreadable, and the round runs. A fixer that
+    committed nothing has nothing to review: its push turn pushes nothing and replies.
+  - The rounds: at most 2 per cycle (`fixLocalRounds`, plan section 4), each a review cycle of the PR work (B2), run off
+    the loop through the task's local reviewer (`evalrun.RunLocal` with `LocalCase.Work`: the change from the head the
+    cycle fixes to the fixer's HEAD in the fix checkout, a description in the factory's own words, the synthetic
+    number `evalrun.LocalWorkNumber`, 20000000 + work × 100 + round, past every task's, and its scratch folder in the
+    PR work's), with `later_without` after the cycle's first round. The lowest priority: after the drain and your
+    pause, the machine's holds, Magnum's real rounds (`Magnum.Busy`), Codex's soft cap for a round that runs Codex and
+    Magnum's review session, and only in a free heavy slot no live task waited for at the tick's start
+    (`fixHeavySlot`; the fix rounds' slots count with the tasks', and a task's wait names a fix round that holds one).
+    A clean round goes to the push; a blocking one hands the fixer its P0 to P2 findings (else what the judge flagged)
+    in `review-<n>.json` in the PR work's folder for a held fix turn, then the next round; a round that left the
+    checkout at another head, or did not finish, needs you, its commits unpushed. The cap: the second round that still
+    blocks, or a blocking round the fixer then committed nothing on, ends its cycle `cap`; cap_go_on's safe stop
+    (`unsafeWhy`: no P0 or P1, a verdict that does not block, and `[factory.local_review] cap_go_on` above 0) pushes,
+    the push turn naming the findings left for Magnum's re-review; any other stop needs you (`fix.needs_you`, the
+    commits kept unpushed in the checkout as its guard keeps them). A stop of the loop, or any end of it, stops a round
+    that runs and closes its cycle `operator`; a restart runs an open cycle's round again in the same cycle.
+  - The request (Q1, B1): the forced re-review's request carries the cycle's last local round (`fixwork.LocalRound`:
+    its `review_cycles.id`, the head it reviewed, its judge prompt's hash), whatever its exit and head, and none when
+    the cycle ran no round (the skip rule, the key off). The prompt hash is `factory.LocalJudgePromptHash`:
+    `config.Prompt.Hash` of the review candidate's prompt of the watch's first judge, with the judge prompts' shared
+    blocks, as Magnum's daemon hashes its own judge's (T5b's L2); the cycle's skill hash is the candidate's
+    (`ReviewSkillHash`). Magnum decides: the judge alone on a round clean at the pushed head, a full re-review with the
+    round as its prior round otherwise (a safe stop's, a round the fixer pushed past).
+  - One cycle counts once (Q2: a mark on the turn's earlier runs). Every later turn of a cycle (the held fix of a
+    round's findings, the push) is a new run in the same session that marks the run before it continued
+    (`runtime.FixerContinued`, through `Runtime.ContinueFixer`, which now marks an ended run as it marks a run a pause
+    ended): `magnum stats` FIX CYCLES and the Fixer trial already skip a run so marked, so the cycle counts in its last
+    run; the loop's record counts the cycle's first turn alone (`turnStarted`), so the cap's words and `Counts` count
+    cycles; the settle reads the last turn's report, whose push is the cycle's.
+  - The key (Q3): `fix_local_review = false` holds no push, runs no round and sends no local round; T4a's loop as it
+    was. A daemon without its local reviewer runs none either.
+  - The seams with T4b (item 4). Every push this branch adds (a clean round's, a skip's, a safe stop's) is a fixer
+    turn's push that the settle confirms in `settleTurn`, where T4b's push hook (`notePush` after `confirmTurnPush`)
+    sits, so the CI workflow's start follows it by construction; the held turns push nothing and go to the local review
+    before that point. A CI fix's cycle runs no local round (`holdInput`: `CIOnly`, and a merge of the parent alone,
+    `MergeOnly`, push as before): its push answers a red check, which a local round does not review, as the engine's CI
+    fix ran none, so the skip rule and "at most 2 per cycle" are a review fix's alone. The branch that lands second
+    wires T4b's row: a push after a local round reaches `notePush`.
+  - Tests, failing first with the base's behaviour switched back in (`localReviewOn` false: no hold, no round), since
+    each needs a new field: `TestAP2FixRunsALocalRoundBeforeThePush` (and a held turn that pushes fails),
+    `TestASmallP3OnlyFixSkipsTheLocalRound` (40 lines skip, 41 run; the skip names no local round),
+    `TestAtMostTwoLocalRoundsPerCycle` (with Q2's marks and counts), `TestASafeStopPushesAndAnUnsafeStopNeedsYou` (a
+    P2 left pushes and names the cap's round; a P1 left, and cap_go_on 0, need you), and
+    `TestAFixLocalRoundWaitsBehindATasksHeavyStage` (a task's held slot, then a task's wait), with
+    `TestALocalRoundTheFixerCommittedNothingOnIsTheCap`, `TestARestartDuringALocalRoundRunsItAgainInItsCycle` and
+    `TestAStopOfTheLoopEndsItsLocalRound` beside them; `TestTheKeyOffRunsNoLocalRound`
+    and `TestACIFixsCycleRunsNoLocalRound` pass on the base's behaviour by design. Beside them:
+    `TestAFactoryAndAMagnumOnTheSameBuildAgreeOnTheLocalCheck` (engine_test, B1; fails when the factory hashes the
+    prompt without its shared blocks), `TestARoundOfAPRsFixWorkTakesTheWorksOwnNumber` (evalrun),
+    `TestAFixCyclesNextTurnMarksTheRunItGoesOnFrom` (runtime: the base refused to mark an ended run),
+    `TestAHeldFixPromptNamesNoPushLine` and the golden `fix_hold` (agents), and Q2's rows: "two turns around a local
+    round" in `TestStatsCountsFixCycles`, the loop record's in `TestTheLoopRecordCountsTheFactorysFixLoops`, and the
+    selftest's `ffx4h`.
+  - The round's end (item 3, fix_escapes.go). At the posted end of a cycle's re-review, when the cycle ran a local
+    round, Magnum's first round that posted since the request, at the pushed head (`Magnum.FirstPostedRound`), is
+    matched by place against the findings of the cycle's local rounds (their results in the PR work's folder; the one
+    near rule, `internal/escapes`: the same path, within 3 lines, every head taken as comparable, since a fix's
+    commits move few lines). A posted P0 to P2 no local finding was near is an escape: the next cycle's input as every
+    finding of that review is (the next fixer fixes it), and a record of the PR work's, once per re-review by its
+    FixRef (`fix-escapes.json` in its folder: Magnum's finding id, its place, priority and the factory's title hash,
+    never a title or a body; `fix.escapes` counts them). A posted P0 to P2 near a local P0 to P2 the cycle handed the
+    fixer is a reversal of the fixer's local fix: the two reviews pull that code two ways, an oscillation, and the
+    loop ends needing you (`fix.needs_you`, the places named), with no next cycle. Why a file and not the registry:
+    the escape tables are a task's (`escape_checks.task_id` is its key), and B2 is the one migration this task may
+    add. A daemon without Magnum's registry, a read that fails and a round at another head check nothing; the loop
+    goes on by Magnum's review alone. Tests, failing first with the check switched off (the base's behaviour, no
+    check): `TestAPublicFindingTheLocalRoundMissedIsAnEscape` (an escape far from the local findings, a P3 and a P1
+    the last round's P3 was near left out, the record written once, the next cycle queued) and
+    `TestAPublicReversalOfALocalFixNeedsYou` (a P2 a line from the P2 the fixer fixed locally: held, the place named).
+- **T4a.3b's review P3s and the fix round's P3-8** (2026-11-15, item 0 of T4b). Each finding's test, before T4b's CI
+  fix. P3-1, P3-2, P3-3, P3-5 and P3-7 pin code that was right, each proved by the mutant the review names; P3-4, P3-6
+  and P3-8 change behavior, their tests failing first.
+  - P3-1: `TestTheFactorysNewHeldEndReplacesItsEarlierAttention`'s row "the PR's words moved while the mark was
+    written" (a trigger moves the PR's last_error when the mark of Y is written): the raise is refused as moved on,
+    the moved words stay, the mark is back in X's words. Kills x1-no-cas and x1-no-putback.
+  - P3-2: `TestARaiseMagnumRefusedIsSaidOnce`'s row "magnum's table no longer holds the raise": answered once, said
+    nowhere, magnum's answer read once across the ticks. Kills att-gone-pending.
+  - P3-3, **a next cycle in line ends its loop once the PR moved off its head**: the first cycle's drop of a fix
+    whose PR moved off its asked head (J1) is not a next cycle's; a next cycle whose PR moved ends its loop as the
+    engine's loopMovedOn ends it. This replaces the entry "a next cycle in line takes the PR's head at its start"
+    (its next cycle fixed magnum's review of the old head at your push): F2 of T4b's review, in the fix round's entry
+    below, which gives the rule, the reason and its test, `TestANextCycleInLineEndsItsLoopOnceThePRMovedOffItsHead`,
+    in place of `TestANextCycleInLineTakesThePRsHeadAtItsStart` (whose kill of j1-any-cycle its rows keep: no
+    fix.dropped). `TestAbortingAFixTheBudgetHeldSaysSo`'s rows "a free loop" and "a hold of the factory's"
+    (the disk) check the ask's words ("it starts when one of 1 fix loops is free (1 of [factory] fix_max_active = 1
+    are at work)", "it starts once the factory's hold ends (disk: …)") and the stop's ("the fix queued while it waited
+    for a free loop is dropped", "… while the factory was held …"), which kill wait-max-dropped and wait-hold-dropped.
+  - P3-4, **magnum's held autofix counts as autofix's**: startFix began every first cycle as `magnum fix`, though the
+    import keeps the held fix's asker (`fixwork.HeldFix.By`), so a held fix autofix asked counted in Counts.ByHand,
+    where magnum counts it as autofix's. `fixStartable` now says who asked the fix it lets start: the held fix's asker
+    for the one magnum left (`queuedHeld`), else `magnum fix`; the loop's record begins with it (`beginLoop`). Test:
+    `TestTheLoopRecordCountsTheFactorysFixLoops`' rows "magnum's held fix asked by autofix" (ByAutofix 1, ByHand 0,
+    By "autofix"; failing first: ByHand 1 by "magnum fix") and "… by magnum fix" (ByHand 1).
+  - P3-5: `TestTheLoopRecordCountsTheFactorysFixLoops`' row of a confirmed push whose report lists no commit (1 push
+    of 1 commit, as magnum counts it), which kills settle-commits-raw; `TestAChangeOfMagnumsFixLoopChangesTheStatusFile`'s
+    rows "you stopped it while the PR still needs you" (a held loop you stop is done) and "the factory's loop ended
+    done after magnum's ended on you" (the factory's newest end stands over magnum's pre-flip LeftToYou), which kill
+    lefttoyou-any and wff-lefttoyou-kept.
+  - P3-6, **a loop record that does not read is never replaced in silence**: `nextLoop` ignored its read error and
+    `loopOf` started a fresh record on one, so the next write replaced the damaged loop.json, its Counts, Runs and
+    Spans gone (`magnum factory stats` could go down while the status file kept its larger counts). Now `nextLoop`
+    returns the error (a start waits in line, retried each tick and said once in fix.refused: "the loop's record
+    <path> does not read (…): it is kept as it is; repair it, or move it aside, and the fix goes on"; the decide refuses
+    with nothing posted), and `writeLoop` refuses to write over a record that does not read, whoever writes, so no
+    writer replaces it. Chosen over moving the record aside and starting afresh, which would lose the counts and the
+    calls it asks of you: the fixer side fails closed, and you choose. Atomic writes make the damage rare. Test:
+    `TestALoopRecordThatDoesNotReadIsNeverReplacedInSilence` (failing first: a second fixer started over the damaged
+    record): the fix waits queued, one fix.refused names the record, a write is refused, the bytes stay, and once
+    repaired the fix starts and the counts carry on.
+  - P3-7: `TestStatsCountsFixCycles`' row "a returning row and one that does not read" (a PR on its way back splits at
+    the flip it returns from: magnum's run before it and the factory's two after it count, magnum's after it does not;
+    an owner row that does not read fails the command, naming it), which kills since-at-cli and
+    stats-owner-err-ignored; the selftest's PR 6, whose owner row is returning (magnum's mfx6a and the factory's ffx6
+    count, ffx6 with its row, magnum's mfx6b has none), which kills ev-returning-at; and
+    `TestAFixLoopShowsInTheStatusComment`'s rows "the lease cannot be read" and "the owner row cannot be read"
+    (`failKVRead`), which show magnum's row and kill sc-err-ignored.
+  - P3-8 (the review of T4a.3b's fix round), **a factory fix run counts once its prompt went out**: StartFixer and
+    ContinueFixer make the run, the lane records it, then the prompt goes out, so a crash after the run's making and
+    before the record left a fix run no turn names, and the restart made another; both readers counted both. Now
+    `statsFactoryFixRuns` and evidence.sh's read of the factory's agents store take only a run whose submitted_at is
+    set: an orphan counts nothing, for a start and a continue alike. Tests, failing first: `TestStatsCountsFixCycles`'
+    row "a run made and never submitted, beside a submitted one" (2, want 1), and the selftest's agents store with the
+    submitted_at column and ffx4o, a run of PR 4 after its flip with none (the old evidence.sh counted 8 fix runs, 4
+    pushed). The README's FIX CYCLES line says so.
+- **The factory's CI fix by request** (2026-11-15, item 1 of T4b). The factory takes ReqFixCI (what `magnum fix
+  --ci` and the screens' c will send once T7 routes them) as the port of the engine's requestCIFix (fix_ci.go): the
+  same refusals in rule 11's words, the same dry run and bound y, the record before the start and the cap of 3.
+  - The reads. Magnum's registry gives the PR as it keeps its CI (`MagnumFixes.FixCI`: the PR's row with its stored
+    checks and reviewed head, the required checks of the [[repo]] list or GitHub's, the list GitHub enforces, the
+    PR's files at the head, magnum's last review), read only. GitHub gives the base's CI as the watch's poll identity
+    (one `FirstParentChecks` call) and the failed jobs and their logs (`fixwork.ReadCIFailures`) in a batch of Actions
+    calls as [[repo]] ci_dispatch_as, else the poll identity, over a token minted for the batch where that App mints
+    one (`DaemonMintsActions`, the engine's ci_actions rule), never as the fixer's pane (`Deps.CI`, `PRCI`,
+    `CIClients`, wired in the factory daemon from the identities its thread reads use). Each read is once per head
+    and failed set, the dry run's too, kept in the PR work's CI record (`PRWork.CIFix`'s Base and Read: the record
+    T4a.1 imported, so no migration) and ci-failures.json with ci-failures.md in the PR work's folder
+    (`ci/<head>/`); fix.ci_read says the counts and the digest, never a line; fix.ci_base_error and
+    fix.ci_read_error say a failed read once while its cause stays the same.
+  - The rules. The head's required CI (`fixwork.HeadCI`), a check that did not run failed where the run magnum
+    started or re-ran at the head ended failure (`fixwork.CIShape3`, over the PR work's CIDispatch and CIRerun
+    records), the CI fix facts (`fixwork.CIFixFactsOf`) and the verdict's words (`CIWorkOf`, `CIFixWords`) are the
+    engine's, which moved into fixwork in this commit (below). A try by hand may follow a cannot at the head, as the
+    engine's byHand; a read of a run magnum named that ran again since it failed takes the failure back
+    (`noteRunMoved`: the run goes in the start's or the re-run's record) and refuses ("ci.yml was run again at …
+    after magnum's run of it failed: nothing failed to fix"). Two refusals are the factory's own: a fix already
+    queued on the PR ("its push runs CI again; ask after it"), and, at `magnum fix`, a CI fix queued there; a drain
+    and a GitHub budget below the floor refuse at the ask ("a CI fix is never held"), as the engine's.
+  - The start. The record comes first (`noteCIFixStart`, taking an unstarted one's place at the head), then the
+    loop's first cycle is queued at the head, where it waits as any fix (fix_max_active, the factory's holds) and
+    starts only at that head (J1's drop). Where the engine starts a CI fix at once, the factory's lane is a queue;
+    the queued first cycle is a CI fix while the record's newest start at its head has no outcome
+    (`queuedCIFix`). Its start skips the nothing-to-fix refusal (the review is clean) and decides by rule 11 again,
+    as the ask decided it, so a check that passed while it waited in line drops it (F1 of T4b's review, in the fix
+    round's entry below). The loop record names the CI fix (`fixLoop.CIHead`, `CIChecks`) and its Waits are the
+    ledger's last read (`fixwork.Ledger.LastReadWaits`, of the ledger T4a.1 imported: the look that writes it is
+    T4d's), which the next cycles keep. The fixer works in the fix prompt's CI-only mode from ci-failures.json beside
+    its report (`runtime.FixerStart.CI`, the file Record writes there, named in Input.CIFile as External is), with no
+    other reviewer's item, and a fixer App pushes with `agents.PushLineCI` (`magnum push --ci`, which refuses a
+    change to CI config); every other fix keeps `agents.PushLine` (N1).
+  - The outcome, recorded where each end knows it (`noteCIFixOutcome`: the first that knows says it): pushed at the
+    settle that confirmed the push, before the re-review; cannot with the fixer's class word at a settle that pushed
+    nothing (`fixwork.CICannotOf`), and with nothing else left the loop ends quietly ("the CI fix ends: the CI fix
+    found a flaky test, not the PR's code", fix.ended and an alert, as magnum's toast; no attention: rule 11 names the
+    head as yours); failed at a failed end; stopped at your stop once its turn went out; lost at an end that knows
+    none; unstarted for a start whose turn never went out (dropped, refused, a claim that failed, a stop or an
+    opt-out while queued), which does not count.
+  - N2: the CI fix starts on the PR's head, as the factory's other first cycles do until T4c merges the parent first;
+    the engine's `TestACIFixMergesTheParentFirstThenNamesCIFailuresInThePrompt`,
+    `TestACIFixThatCannotOnTheParentsMergeKeepsItsClass` and `TestADaemonsMergeOfTheParentIsNoPushOfYours` go to T4c,
+    which wires the merge into every first cycle, the CI fix's included, with the CI record's merged outcome.
+  - The move into fixwork, in this commit, as the factory's CI fix is their first factory reader (the plan's rule):
+    head_ci.go (`RequiredCI`, `RequiredCIOf`, `HeadRead`, `EnforcedMissing`, `WithMissing`, `SeenRequired`,
+    `FailedRequired`, `CIEntries`, `OpenCIOf`, `HeadCI`, `CheckResult`) and ci_fix.go (`ChangesWorkflow`,
+    `ChangesActions`, `CIConfigPath`, `CIFixRefusal`, `CIShape3`, `CIBaseTip`, `CIKeyAt`, `CIChecksFor`,
+    `CIFixFactsOf`, `CIBaseOf`). The engine keeps their old names as aliases (fixwork.go; `requiredCI`'s fields are
+    exported now), its openCI and ciFixFactsOf read and call them, `engine.CIConfigPath` delegates, and its tests pass
+    unchanged; the engine's look and CI gate behave as before.
+  - Ported by name: fix_ci_test's `TestMagnumFixCIRefusesOthersPRsNothingFailedRedBaseAndTheCap` (its "another's
+    PR" row is a PR magnum fixes: a coworker's PR is never handed over, and the owner row refuses it) and
+    `TestMagnumFixCIDryRunAnswersThePlan`; ci_fix_look_test's `TestMagnumFixCIFixesARunMagnumStartedThatEndedFailure`,
+    `TestMagnumFixCIRefusesARunOfMagnumsThatRanAgain`, `TestTheCIFixRecordIsWrittenBeforeTheStart` (the request
+    shows it), `TestACIFixWhoseClaimLostItsSlotDoesNotCount`, `TestAnAbortedCIFixIsStopped`,
+    `TestACIFixWhoseRunFailedIsFailed`, `TestACIFixLostInARestartIsLost` (replaced in meaning: the factory's
+    restart keeps the fixer's turn, so the test restarts it, sees the turn kept, and a loop end that knows no
+    outcome records lost) and `TestACIFixPushGoesToItsForcedReReviewAndTheNextCycleFixesFindings` (the request
+    drives it with the same meaning). New: `TestACIFixStartsInCIOnlyModeWithItsPushLine` (N1),
+    `TestACIFixThatCannotEndsQuietlyWithItsClass` (the engine's endCIFix, which its look tests drive) and the
+    runtime's `TestACIFixersPromptNamesTheCIFileBesideItsReport`. Each failed with the base's behavior switched
+    back in (the lane's FixCI and its plan of ReqFixCI answering "comes with a later build"), and the named mutants
+    (the plain push line, no unstarted at a failed claim, no stopped, no outcome at an end, no cannot or pushed at
+    the settle, the runtime naming no CI file) each fail one.
+  - Left: ci_fix_test's other tests, the look's verdict over the CI fix (rule 11's waits and needs, the base read
+    once per head and failed set, the cap's and the cannot's verdicts, the idle words), and ci_fix_look_test's
+    look-driven tests (`TestTheLook…`, the standing reads, the reruns by hand, `TestTheBasesCIIsReadAtTheFetchedTip…`,
+    `TestAReadThatListedNoFailedJob…`) go to T4d, whose look calls `ciFixFacts`, `noteCIFixStart` and
+    `ensureCIRead`; the parent merge's three go to T4c (N2). A standing read of a run magnum named is not checked
+    against the head's runs before a start (the engine's ciRunMoved, at most once a settle_quiet): that check comes
+    with T4d's look, whose standing reads it serves; until then a CI fix asked over a standing read works from it,
+    and a read that listed no failed job refuses as the engine's does before its check.
+- **The re-run's split** (2026-11-15, item 3 of T4b). The engine's ci_rerun.go moves with its first factory reader.
+  The CI fix by request reads the re-run's record and nothing else of it: `fixwork.CIShape3` takes the PR work's
+  CIRerun (imported from magnum's ci_rerun, at the head) as the run that ended failure, and `noteRunMoved` records
+  an attempt by hand in it; the record's type and its reads (`CIRerun.Asked`, `Ended`, `Named`) were fixwork's
+  since T1, and `ChangesActions` and `CIConfigPath`, the refusals the re-run shares with the CI fix, moved into
+  fixwork in item 1. The re-run itself (the engine's openRerunCI, openReadRuns and the look's verdict on a run that
+  started no job, `openRerunVerdict`) has the look as its only caller, so it moves with the look's call
+  (fix_open.go's openCIRerun) in T4d, with ci_rerun_test's look tests; T4b ports none of ci_rerun_test, whose fix
+  parts are the look's.
+- **The factory starts the CI workflow after its push** (2026-11-15, item 2 of T4b; R47 and its extension of
+  2026-11-08, the port of the engine's ci_dispatch.go). Every push the factory confirmed on GitHub calls one hook,
+  `notePush` (the settle's confirmation of the fixer's push and the late settle's; T4c's merges of the parent and
+  T5a's pushes call it too, so the hook sits at the confirmation, never at the fixer's settle alone), which writes
+  the head and the time into pushed.json in the PR work's folder (the engine's kvPRPushed). The fix lane's tick
+  (`ciAfterPushes`) then decides, ciPushGrace (2 minutes) later, as the engine's ciAfterPush: a PR that is open and
+  still at that head, in a repository with ci_dispatch, whose head has no start or refusal yet (the PR work's
+  CIDispatch, the record T4a.1 imported), gets the workflow started on its branch, unless a run of the workflow ran
+  at the head already (fix.push_ci_ran); while a run of it on the branch is in progress, while the identity's
+  budget is below the floor (magnum's record of it), or while the runs cannot be read (fix.ci_runs_error, once while
+  its cause stays the same), it waits; anything else drops the record. The start is the engine's startCI: R47's
+  refusals from magnum's list of the PR's files at the head (its own workflows or actions, a list GitHub cut short,
+  an unknown branch: fix.push_ci_dispatch_refused), the record before the call (a head is started at most once, a
+  crash between the two included), and the call as [[repo]] ci_dispatch_as, else the watch's poll identity, in an
+  Actions batch of the daemon's own (`PRCI.Actions`, now a `CIActionsClient` that also lists a workflow's recent
+  and dispatched runs and dispatches one), never the fixer's pane; a failed start says GitHub's status alone
+  (fix.push_ci_dispatch_failed, a 403 naming what the identity needs). The read of the started run comes with it
+  (`ciAwaitRun`, the engine's awaitCIRuns and dispatchedRun): while the start is less than settle_max old, or its
+  run ran at the last read, and the head misses a required check, the newest run of the workflow at the head
+  created since the start (less a minute of clock skew) goes in the start's record, which the CI fix reads
+  (`fixwork.CIShape3`). The look's own start of the workflow at a head whose required check did not run
+  (openStartCI, its verdict and the look's waits) is T4d's, and calls `startCI`.
+  - Ported by name from ci_dispatch_test, all four, with the fixer's push as the push (the engine's first three
+    push magnum's merge of the parent, which is T4c's in the factory): `TestAPushMagnumMadeStartsTheCIWorkflowOnceAfterAGrace`
+    (with a row of the push noted again at a head its record names), `TestAPushMagnumMadeWaitsForTheBranchsRunAndSkipsAHeadThatRan`,
+    `TestAPushMagnumMadeKeepsR47sRefusals` and `TestAFixersPushStartsTheCIWorkflow` (with a push the settle never
+    confirmed, which starts nothing); new: `TestTheRunOfTheFactorysCIStartIsReadIntoItsRecord`. Each failed with the
+    tick's call taken out (the base's behavior); the mutants that drop the hook, the branch's wait, the ran-at-head
+    skip, the workflows refusal, the moved head, the once per head, the grace, the clock skew and the end of the
+    run's read each fail one. Left: fix_open_ci_test's tests, the look's start of the workflow and its waits, go to
+    T4d with the look.
+- **T4b's review: F1, F2 and the P3s** (2026-11-15, T4b's fix round, on the review of 29d2e9ad and its brief
+  check's M1 and M2). P3-6 and P3-7 are T4d's, and so are P3-4's push-truncated-dropped and
+  push-branch-unknown-dropped (startCI's R47 refusals, which the look's tests pin).
+  - F1, **a queued CI fix starts only while its check still fails**. The engine starts a CI fix at once
+    (requestCIFix, then startFix), so its ask is its start. The factory's waits in line (fix_max_active, the
+    factory's holds, its fixer's pause, the GitHub budget), where the failed job is often run again by hand and
+    passes; its start then fixed a failure that was gone, from the ci-failures.json read before, and counted toward
+    the cap of 3. Now the start (`fixStartable`, `ciStartRefusal`) reads magnum's CI of the PR again from magnum's
+    registry alone (`MagnumFixes.FixCI`; no GitHub read) and decides by the ask's own verdict (`ciVerdict`, which
+    the ask and the start share, so they cannot drift: `ciFacts` with a try by hand's AtHead, the review that leaves
+    work, `CIWorkOf`, `CIFixWords` and the failed entries), over the record without the queued start (M1: the start
+    is in the record before it, so the cap would count it, and it would stand as the CI fix at the head). It starts
+    only while rule 11 still gives the CI item with its start's failed entries. Else it is dropped as J1's drop is
+    (`fix.dropped` and an alert, its start unstarted, which does not count): a check that passed meanwhile in the
+    ask's words ("the queued CI fix is dropped: nothing to fix: no required check failed at a1b2c3d"), another
+    failed set in the engine's movedSince words ("… the failed required checks changed since the question: ask
+    again"), a read of the base or of the failed jobs that is due again in words that name it (the start reads
+    nothing on GitHub; `magnum fix --ci` reads it), anything else in rule 11's words. A read of magnum's registry
+    that fails waits in line, tried again each tick (fix.refused, once). Rejected: reading GitHub again at the
+    start, which would put GitHub's calls into a queued start, where the ask's dry run already read them once for
+    the head. Test, failing first: `TestAQueuedCIFixStartsOnlyWhileItsCheckStillFails` (the check that passed and
+    the other failed set started the fixer, and so did a start whose registry read failed), with the rows of a
+    check that still fails, a PR's third CI fix (Count 3 after it; a re-check that counts the queued start fails
+    it) and one asked again by hand after a cannot at the head (a re-check that keeps AtHead fails it), none of
+    whose starts reads GitHub. The reviewer's probe passes.
+  - F2, **a next cycle never fixes a review of another head**. T4b's item 0 let a next cycle in line start at the
+    PR's head when it started, on magnum's last review. So a push of yours while it waited (often your own fix of
+    magnum's findings) got a fixer turn at your head on magnum's review of the old one, redoing or undoing your
+    work from a review of code that is gone; the engine never runs a next cycle on a PR that moved after its
+    re-review. Now the port's rule (the controller's ruling, option (a)): a next cycle that comes to start whose PR
+    is not at the head the re-review queued it at (`w.Head`) ends its loop, whatever magnum's last review is of (M2:
+    a clean review of your push would start a turn on nothing, and a review with work would be fixed with the old
+    loop's carried calls; the engine's test is the head alone, loopMovedOn's `pr.HeadSHA != head` and
+    recoverReviewingLoop's `pr.HeadSHA == st.Head`). So does a PR closed or merged meanwhile, in loopMovedOn's first
+    case's words ("the PR is merged on GitHub", from magnum's GitHub state of the PR: `FixPR.State`). Your push gets
+    magnum's own review, and `magnum fix` asks a new loop on it. The split between ending and needing you is
+    loopMovedOn's, whatever the cycle waited for in line: with no calls the loop ends quietly (fix.ended, "the fix
+    loop ends before cycle 2: the head moved to c3c3c3c after the re-review of b2b2b2b"); with the calls it carries
+    it needs you with them (`cycleNotStarted`: the same words, then the calls, where the engine's says "fix: " and
+    the calls). recoverReviewingLoop's quiet end of a next cycle that a drain or the GitHub budget held, which drops
+    the calls it carries, is not ported: the factory's next cycle in line is one queue whatever holds it, and its
+    calls stay yours at every end. Test, failing first: `TestANextCycleInLineEndsItsLoopOnceThePRMovedOffItsHead`,
+    in place of `TestANextCycleInLineTakesThePRsHeadAtItsStart` (cycle 2 waits behind a loop at work under
+    fix_max_active = 1). On f0bb3c3d your push with no review of it yet, with magnum's clean review of it and with
+    its review with work each ran a fixer turn at the new head, and a merge said "magnum's registry has the PR
+    closed or has no row of it". Now each ends the loop with no fixer turn and no fix.dropped, the row with a call
+    needs you with it, and a cycle whose PR is still at its own head starts on the re-review.
+  - P3-1 to P3-3, the CI fix's rows. Each pins code that was right, proved by the mutant the review names.
+    - P3-1: `TestACIFixThatLeavesTheQueueWithNoTurnDoesNotCount`, a queued CI fix recorded unstarted (Count 0) at each
+      end with no turn: dropped (J1), refused for good (magnum's review gone), your opt-out and your stop while
+      queued. Kills ci-unstarted-drop, ci-unstarted-refuse, ci-unstarted-off and ci-stop-unstarted.
+    - P3-2, the request's own refusals: `TestMagnumFixCIRefusesOthersPRsNothingFailedRedBaseAndTheCap`'s rows "a head
+      magnum has not reviewed", "a drain" and "below the floor" (ci-unreviewed-dropped, ci-drain-dropped,
+      ci-low-dropped); `TestACIFixAndAFixRefuseEachOtherWhileOneIsQueued` (ci-ask-queued-dropped,
+      ci-queue-refuse-dropped); `TestAQueuedCIFixStartsOnlyWhileItsCheckStillFails`' rows "the failed jobs' read is
+      gone" (ci-start-read-dropped, now F1's check of a read that is due) and "the base moved" (F1's due base read).
+    - P3-3, the CI fix's inputs: `TestACIFixWhoseFileCannotBeCopiedBesideTheReportGetsNoTurn` (no turn, fix.failed
+      naming the file, unstarted: ci-copy-unchecked); `TestACIFixsNextCycleLeavesAloneWhatTheLedgerLeftToYou` (a
+      thread the ledger's last read leaves to you is among the CI loop's Waits and waits in cycle 2's external file:
+      ci-waits-dropped); `TestACIFixReadsTheFailedJobsAsCIDispatchAs` (the Actions batch as ci_dispatch_as, the base
+      as the poll identity: ci-read-as-poll); `TestTheActionsBatchOfAMintingAppRunsOverATokenItsReleaseRevokes`
+      (`CIClients` over a fake minter: the batch over the minted token, the release revoking it, another identity's
+      own client, a minting App with no minter refused: ci-mints-ignored).
+  - P3-4, item 2's guards, each row pinning code that was right and proved by the mutant the review names:
+    `TestAPushTheLateSettleConfirmsStartsTheCIWorkflow` (a push the late settle confirms starts the workflow after
+    the grace: push-late-hook-dropped); `TestThePushsCIStartKeepsItsGuards`, whose rows are a PR closed since the
+    push (no start, pushed.json dropped: push-closed-kept), a budget below the floor (no read of the runs, no start,
+    then a start once it recovers: push-low-dropped), a start's record that cannot be written (a registry trigger:
+    no dispatch until it can, push-record-before-dropped) and a newer push noted during the decision (its record
+    kept, its head started on its own: push-done-unchecked2); `TestTheReadOfTheFactorysStartedRunWaitsOnWhatItNeeds`,
+    whose rows read no run of the start while every required check ran at the head (await-missing-dropped), below
+    the floor (await-low-dropped, one read once it recovers) and once the PR moved off the started head
+    (await-headmoved-dropped).
+  - P3-5: `TestFixDecideRefusals`' row "the loop's record does not read": the decide over a damaged loop.json is
+    refused in the record's words ("… does not read (…): it is kept as it is; …; nothing was posted"), and posts
+    nothing. Kills p36-next-err-ignored, which went on with a fresh loop's calls (the code was right).
+  - P3-8, **the CI workflow after the factory's push starts with `[factory] fix` off too**. The lane returned
+    before `ciAfterPushes` with the key off, though it still settles a loop at work then, and the settle notes the
+    push (`notePush`): a push the factory confirmed with the key off got no CI start until the key was on again, and
+    none at all if the head moved by then. Now `ciAfterPushes` (the start after the grace and the read of the
+    started run) runs before the key's check, beside the lane's other key-off work: a push already made is the
+    factory's to finish. It starts nothing new of the fix lane's (no claim, no pane, no lease), and a PR work with
+    no push noted and no start of the workflow within settle_max reads nothing on GitHub. Test, failing first: `TestAPushConfirmedBeforeTheKeyWentOffStillStartsTheCIWorkflow`
+    (the key off after the settle's confirmation: no dispatch on f0bb3c3d's code, one after the grace now).
+- **The seams of a fix cycle's local rounds with the CI fix and the push hook** (2026-11-15, the merge of T4b's fix
+  round with T5a; P3-5 of T5a's review, binding on the branch that landed second). Two seams, each with an end-to-end
+  row; no code past the merge's resolution, since both were wired there.
+  - Every push of a cycle with local rounds reaches the push hook. The push after a clean round, after the skip and
+    after cap_go_on's safe stop is a turn of the same fixer whose record says the push goes out
+    (`cycleLocal.Pushing`, so `holds()` is false), settled in `settleTurn`, where `notePush(w, head)` follows
+    `confirmTurnPush`; a push GitHub shows only after the turn failed for want of it reaches the late settle's
+    `notePush` as any fixer's push does. So pushed.json is written at GitHub's confirmation, and `ciAfterPushes`
+    starts ci_dispatch's workflow on the PR's branch `ciPushGrace` later, once, as for a fixer's push with no local
+    round. The held turns push nothing, so they note nothing; a held turn after which GitHub shows another head is
+    no push the factory confirmed (it may be someone else's), so it fails the loop and notes nothing, and that
+    head's CI is yours, as any head's the factory did not push. Test: `TestAPushAfterALocalRoundStartsTheCIWorkflowAfterTheGrace`,
+    rows "a clean round's push" and "the safe stop's push" (on `newLocalCIRig`: the CI rig with the local reviewer
+    wired): no pushed.json before the push turn, pushed.json once GitHub confirmed it, no start within the grace and
+    one after it, the start's record and fix.push_ci_dispatch naming the pushed head. Its mutant,
+    notepush-held-skipped (`settleTurn` notes the push only for a turn with no local review), fails both rows, and
+    every push test of T4b's passes under it.
+  - A CI fix by request runs no local round. `startTurn` reads the loop's CI head before the fix prompt's input (the
+    merge's order: the loop, `ci`, then `holdInput(fixerInput(w, run, fc, ci), fc.Head)`), so `holdInput` sees the
+    CI fix's `CIOnly` and holds nothing: its turn records no local review, its push is settled at once and its
+    re-review's request names no `LocalRound`. The loop's next cycles fix magnum's findings, and are held as every
+    review fix is (`promptTurn`, `fixerInput(…, false)`). Test: `TestACIFixByRequestRunsNoLocalRound`, through
+    ReqFixCI on a daemon with its local reviewer wired: the dry run and its y; the start CI-only with `magnum push
+    --ci`, not held; no local review in the turn's record, no round, no review cycle of the PR work and no later turn
+    of the cycle; the request naming the push alone and the CI fix recorded pushed; then cycle 2, on the re-review's
+    findings, held for its local round. Its mutants: holdinput-ci-dropped (`holdInput` without its `CIOnly` check)
+    fails it, as it fails T5a's `TestACIFixsCycleRunsNoLocalRound`, which calls `holdInput` alone; merge-naive (the
+    hold read from `fixerInput(…, false)` while the prompt takes `fixerInput(…, ci)`, a resolution that kept both
+    sides' lines as they were) fails it alone: the CI fix's turn records a held local review that its prompt never
+    asked for, so its end would go to a local round. T4b's CI rig wires no local reviewer, so no test of T4b's sees
+    either seam.
+  - `newLocalFixRig`'s Deps edit is now `localFixRig.wire`, which `newLocalCIRig` shares.
 
 - **Magnum reads Linear issues** (2026-11-15, the operator's design of the same day, scope "read the issue
   only"). A Linear key or link alone at a factory task's start was refused ("the factory reads no linear.app

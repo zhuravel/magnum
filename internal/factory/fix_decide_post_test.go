@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -237,6 +238,14 @@ func TestFixDecideRefusals(t *testing.T) {
 			r.threads.onRead = func(string) { r.e.draining.Store(true) } // at the decide's read of the threads, its last check
 			r.threads.mu.Unlock()
 		}, want: "the factory drains for a restart"},
+		// P3-5 of T4b's review: the calls the queued loop would ask come from
+		// a record that does not read, so nothing is posted over it.
+		{name: "the loop's record does not read", decide: []FixDecision{keep}, mod: func(r *settleRig, w registry.PRWork) {
+			if err := os.WriteFile(r.e.loopPath(w), []byte(`{"work": 1, "counts": {"by_hand": 1`), 0o600); err != nil {
+				r.t.Fatal(err)
+			}
+		}, want: "does not read (unexpected end of JSON input): it is kept as it is; repair it, or move it aside, and the fix goes on; nothing " +
+			"was posted"},
 		{name: "a y bound to other threads", decide: []FixDecision{keep}, bind: true, asked: func(a *FixAsked) { a.Threads = []int64{4322450001} },
 			want: "the y was asked about replies in threads 4322450001, not in threads 4322458360"},
 		{name: "the head moved since the dry run", decide: []FixDecision{keep}, bind: true, mod: func(r *settleRig, _ registry.PRWork) {

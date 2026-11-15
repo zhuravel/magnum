@@ -270,6 +270,19 @@ func TestAChangeOfMagnumsFixLoopChangesTheStatusFile(t *testing.T) {
 			&fixLoop{Attention: &loopAttention{Why: "1 call", Cause: causeNeedsYou}, Ended: causeNeedsYou,
 				Counts: fixCounts{ByHand: 1, Cycle: 2, Pushes: 2, Commits: 2, Threads: 3}},
 			prstatus.FixLoop{State: prstatus.FixNeedsYou, Cycle: 2, Pushes: 3, ThreadsAnswered: 7}},
+		// P3-5 of T4a.3b's review: a held loop you stop is done, not left to
+		// you, while the PR still needs your attention (magnum's record from
+		// before the flip ended on you too) ...
+		{"you stopped it while the PR still needs you", func(p *PRState) { p.State = store.PRNeedsAttention }, registry.PRWorkIdle, 2, false,
+			&fixLoop{Attention: &loopAttention{Why: "1 call", Cause: causeNeedsYou}, Ended: "stopped",
+				Counts: fixCounts{ByHand: 1, Cycle: 2, Pushes: 2, Commits: 2, Threads: 3}},
+			prstatus.FixLoop{State: prstatus.FixDone, Cycle: 2, Pushes: 3, ThreadsAnswered: 7}},
+		// ... and the factory's newest end, done, stands over magnum's that
+		// left the PR to you before the flip, while the PR needs your
+		// attention for something else.
+		{"the factory's loop ended done after magnum's ended on you", func(p *PRState) { p.State = store.PRNeedsAttention },
+			registry.PRWorkIdle, 2, false, &fixLoop{Ended: "done", Counts: fixCounts{ByHand: 2, Cycle: 2, Pushes: 2, Commits: 2, Threads: 3}},
+			prstatus.FixLoop{State: prstatus.FixDone, Cycle: 2, Pushes: 3, ThreadsAnswered: 7}},
 		{"you took it out of the factory's fixes", nil, registry.PRWorkIdle, 2, true,
 			&fixLoop{Ended: "done", Counts: fixCounts{ByHand: 1, Cycle: 2, Pushes: 2, Commits: 2, Threads: 3}},
 			prstatus.FixLoop{State: prstatus.FixOff, Cycle: 2, Pushes: 3, ThreadsAnswered: 7}},

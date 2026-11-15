@@ -331,7 +331,10 @@ func TestADecisionTheFixerDidNotBuildGoesBackToNeedsYou(t *testing.T) {
 	if evs := r.eventsWith("fix.decisions", "1 decision goes back to you"); len(evs) != 1 {
 		t.Fatalf("fix.decisions %+v", r.events(0, "fix.decisions"))
 	}
-	next := r.e.nextLoop(r.work(w.ID), "magnum fix", r.clock.Now())
+	next, err := r.e.nextLoop(r.work(w.ID), "magnum fix", r.clock.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
 	if calls := r.e.fixerCalls(w, next); len(calls) != 1 {
 		t.Fatalf("open calls %v, want rev-ann's thread", calls)
 	}

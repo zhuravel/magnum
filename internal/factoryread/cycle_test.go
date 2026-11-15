@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/zhuravel/magnum/internal/paths"
 )
 
 func endedCycle(id, task, n, before, after, skill, exit string) string {
@@ -59,6 +61,38 @@ func TestCycleOfReadsTheLocalRoundByItsID(t *testing.T) {
 	}
 	if _, err := CycleOf(ctx, junk, 41); err == nil || errors.Is(err, ErrNoCycle) || errors.Is(err, ErrNoRegistry) {
 		t.Errorf("a file that is no database: %v, want a read error", err)
+	}
+}
+
+// A fix cycle's local round is a cycle of the PR's fix work (B2 of T5a's
+// brief): read by its id as a task's round is, it names its PR work and the
+// PR (its repository and number), and its folder is the PR work's
+// (Layout.FactoryPRWork), where its result and reports are; a task's round's
+// folder is the task's directory.
+func TestCycleOfReadsAPRWorksLocalRoundWithItsFolder(t *testing.T) {
+	path := fixture(t, task("7"), endedCycle("41", "7", "2", cycleOne, cycleOne, "skillsum", "clean"),
+		`INSERT INTO pr_work (id, repo, number, phase, cycle, created_at, updated_at)
+			VALUES (3, 'talkable/talkable', 812, 'local_review', 1, '2026-11-15T09:00:00Z', '2026-11-15T09:00:00Z')`,
+		`INSERT INTO review_cycles (id, pr_work_id, n, head_before, head_after, skill_hash, started_at, ended_at, exit)
+			VALUES (42, 3, 1, '`+cycleOne+`', '`+cycleOne+`', 'skillsum', '2026-11-15T10:00:00Z', '2026-11-15T10:30:00Z', 'clean')`)
+	ctx := context.Background()
+	c, err := CycleOf(ctx, path, 42)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.ID != 42 || c.TaskID != 0 || c.WorkID != 3 || c.Repo != "talkable/talkable" || c.Number != 812 || c.N != 1 || !c.Clean() {
+		t.Fatalf("the PR work's round %+v: want cycle 42, round 1 of work 3 (talkable/talkable#812), clean", c)
+	}
+	l := paths.Layout{Home: "/m"}
+	if got, want := c.Folder(l), l.FactoryPRWork("talkable/talkable", 812); got != want {
+		t.Errorf("the PR work's round's folder %s, want %s", got, want)
+	}
+	tc, err := CycleOf(ctx, path, 41)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := tc.Folder(l), l.FactoryTaskDir(7); got != want || tc.WorkID != 0 || tc.Repo != "" {
+		t.Errorf("the task's round %+v: folder %s, want %s", tc, got, want)
 	}
 }
 

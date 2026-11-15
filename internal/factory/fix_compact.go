@@ -469,8 +469,9 @@ func (e *Engine) promptTurn(ctx context.Context, w registry.PRWork, run *fixRun,
 	}
 	fc := e.turnCheckout(w, t)
 	l := e.loopOf(w)
+	in, local := e.holdInput(e.fixerInput(w, run, fc, false), t.HeadBefore) // fix_local.go: its push held for the cycle's local review
 	turn, err := e.d.Runtime.PromptFixer(ctx, runtime.FixerStart{Work: w.ID, Key: workKey(w), Env: e.fixerEnv(run, fc), Role: run.role,
-		Cycle: w.Cycle, Input: e.fixerInput(w, run, fc), External: fixwork.ExternalFile, Notes: e.notesOf(w), Record: func(ctx context.Context, r store.Run) error {
+		Cycle: w.Cycle, Input: in, External: fixwork.ExternalFile, Notes: e.notesOf(w), Record: func(ctx context.Context, r store.Run) error {
 			read := e.readExternal(ctx, w, run.pr, l) // fix_external.go: read once the prompt goes out
 			if err := e.othersWait(ctx, w, read, "its prompt"); err != nil {
 				return err // rate limited: no prompt without the other reviewers' items
@@ -478,6 +479,7 @@ func (e *Engine) promptTurn(ctx context.Context, w registry.PRWork, run *fixRun,
 			next := t
 			next.Run, next.Report, next.Started, next.State = r.ID, store.Deref(r.ReportPath), e.now(), turnRunning
 			next.Identity = run.role.Identity
+			next.Local = local
 			e.placeReview(w, run, next.Report)
 			e.handOthers(ctx, w, run, l, read, next.Report)
 			return e.writeTurn(w, next)

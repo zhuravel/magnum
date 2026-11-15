@@ -34,7 +34,9 @@ package factory
 // The next cycle goes back in line (queued, its cycle counted, at the head
 // the re-review reviewed), so it starts as any fix does: within
 // fix_max_active, under a fresh lease and owner row, on magnum's last
-// review, claiming its checkout again at the PR's remote head, the push.
+// review, claiming its checkout again at the PR's remote head, the push;
+// a PR that moved off that head or closed while it waited ends the loop
+// (fixStartable, the engine's loopMovedOn).
 // The cycle cap is fix_cycles (the PR's [[watch]]'s, else [pipeline]'s:
 // pr_work.cap, set when the loop was queued); the cap's words come before
 // any calls the loop carries.
@@ -85,7 +87,7 @@ func (e *Engine) reReview(ctx context.Context, w registry.PRWork, l fixLoop) {
 		}
 		if got.Request == 0 {
 			id, err := e.askMagnum(ctx, engine.ReqReview, engine.ReviewPayload{PRTarget: engine.PRTarget{Repo: w.Repo, Number: w.Number},
-				FixRef: &rr.Ref})
+				FixRef: &rr.Ref, LocalRound: rr.Local}) // the cycle's last local round (fix_local.go); magnum decides
 			if err != nil {
 				if now.Sub(rr.Intent) >= fixAskFor {
 					e.endFixLoop(ctx, w, loopEnding{kind: "fix.failed", cause: causeFailed, msg: withCalls(fmt.Sprintf("fix settle failed: magnum's re-review "+
@@ -275,6 +277,12 @@ func (e *Engine) continueLoop(ctx context.Context, w registry.PRWork, l fixLoop,
 		e.endFixLoop(ctx, w, loopEnding{kind: "fix.ended", msg: fmt.Sprintf("the fix loop ends: magnum's last review is no longer the re-review of %s",
 			textx.ShortSHA(head))})
 		return
+	}
+	if t, ok, err := e.readTurn(w); err == nil && ok && t.Cycle == w.Cycle { // fix_escapes.go: what the cycle's local rounds missed
+		if why := e.localEscapes(ctx, w, l.ReReview, t); why != "" {
+			e.endFixLoop(ctx, w, loopEnding{kind: "fix.needs_you", cause: causeNeedsYou, msg: withCalls(why, l, prURL, key)})
+			return
+		}
 	}
 	sum := fp.Review
 	described := e.reviewDescribes(w.Repo, w.Number, head)

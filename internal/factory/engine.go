@@ -359,6 +359,12 @@ type Deps struct {
 	// as your gh login; nil reads none, and what the fixer left you stays
 	// as its report says.
 	Threads PRThreads
+	// CI reads a PR's CI on GitHub for the fix lane's CI fix (PRCI: the
+	// base's checks as the watch's poll identity, the failed jobs and their
+	// logs in an Actions batch as [[repo]] ci_dispatch_as, else the poll
+	// identity; fix_ci.go), never as your gh login or the fixer's pane;
+	// nil reads none, and a CI fix waits on its reads.
+	CI PRCI
 	// Replies posts your replies in a PR's threads for the fix lane's
 	// decide (`magnum fix --decide`, ReqFixDecide), as the gh identity
 	// whose login is the PR author's (PRReplies: a *github.Client per
@@ -537,6 +543,12 @@ type Engine struct {
 	heavyMu   sync.Mutex
 	heavyHeld map[int64]*heavySlot
 	heavySeq  int
+	// fixHeavy are the heavy slots the fix cycles' local rounds hold, by
+	// PR work (fixHeavySlot), beside the tasks' and counted with them;
+	// heavyWanted says a live task waited for a slot at the tick's start,
+	// so no fix round takes one before it (the lowest priority).
+	fixHeavy    map[int64]*heavySlot
+	heavyWanted bool
 
 	// The claims of copies that run off the loop (claimCopy), the waits of
 	// the claims that ended without a copy and the copy each task holds once
@@ -566,8 +578,11 @@ type Engine struct {
 	// work runs as (fixRuns, rebuilt after a restart), the cause of the
 	// last wait or refusal each said (fixNotes: said once), and this
 	// daemon's name as the holder of the loops' leases (fixHolder).
-	fixRuns   map[int64]*fixRun
-	fixNotes  map[int64]string
+	fixRuns  map[int64]*fixRun
+	fixNotes map[int64]string
+	// ciErrs are the causes the CI fix's reads of GitHub last said, by
+	// read and PR work (ciNote).
+	ciErrs    map[string]string
 	fixHolder string
 	// fixReadBound bounds one of the fix lane's reads of GitHub (0:
 	// fixThreadsReadFor; fix_threads.go), which a test shortens.
@@ -631,7 +646,10 @@ type Engine struct {
 	// longer (LocalRoundCap; a seam of the tests).
 	reviewMu sync.Mutex
 	reviews  map[int64]*localRound
-	roundCap time.Duration
+	// fixReviews are the local rounds of the fix cycles that run off the
+	// loop, one per PR work (fix_local.go), which reviewMu guards too.
+	fixReviews map[int64]*localRound
+	roundCap   time.Duration
 	// magnumNotes is what Magnum.Busy last said of each task's wait while
 	// not busy (said once, as an event): the loop's own.
 	magnumNotes map[int64]string
@@ -739,6 +757,7 @@ func New(d Deps) *Engine {
 		repairCauses: map[string]string{},
 		servers:      map[int64]server{},
 		heavyHeld:    map[int64]*heavySlot{},
+		fixHeavy:     map[int64]*heavySlot{},
 		jiraTries:    map[int64]*jiraTry{},
 		talking:      map[int64]bool{},
 		claims:       map[int64]*claimRun{},
@@ -768,6 +787,7 @@ func New(d Deps) *Engine {
 		keptMem:      map[int64]keptUnwritten{},
 		lockPoll:     specsLockPoll,
 		reviews:      map[int64]*localRound{},
+		fixReviews:   map[int64]*localRound{},
 		work:         map[int]WorkItem{},
 		magnumNotes:  map[int64]string{},
 		parkOwed:     map[int64]bool{},
@@ -1146,6 +1166,7 @@ func (e *Engine) Tick(ctx context.Context) error {
 	e.tendRebootDrain(ctx, tasks) // control.go: what still runs from the ticks before, the park, the acknowledgement
 	e.sweepQA(ctx, tasks)
 	e.sweepHeavy(ctx, tasks)
+	e.heavyWanted = slices.ContainsFunc(tasks, func(t registry.Task) bool { return isLive(t) && t.WaitsWho == "heavy" }) // fix_local.go
 	e.sweepClaims(ctx, tasks)
 	e.sweepChecks(tasks)
 	e.sweepRounds(tasks)

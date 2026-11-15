@@ -693,7 +693,7 @@ func (e *Engine) takeHeavy(ctx context.Context, t registry.Task, what, stage str
 		s.adopted, s.what, s.uses = false, what, map[string]string{what: stage}
 	case s != nil:
 		s.uses[what] = stage
-	case len(e.heavyHeld) >= max(1, e.cfg.Factory.HeavyStages):
+	case len(e.heavyHeld)+len(e.fixHeavy) >= max(1, e.cfg.Factory.HeavyStages): // a fix cycle's local round holds one too (fix_local.go)
 		holder := e.oldestHeavy()
 		e.heavyMu.Unlock()
 		e.waitOn(ctx, t, "heavy", holder.key+"'s "+holder.what+" runs")
@@ -710,15 +710,50 @@ func (e *Engine) takeHeavy(ctx context.Context, t registry.Task, what, stage str
 	return func() { once.Do(func() { e.releaseHeavy(t.ID, what) }) }, true
 }
 
-// oldestHeavy is the slot taken first; heavyMu is held.
+// oldestHeavy is the slot taken first, a task's or a fix cycle's local
+// round's; heavyMu is held.
 func (e *Engine) oldestHeavy() *heavySlot {
 	var old *heavySlot
-	for _, s := range e.heavyHeld {
-		if old == nil || s.seq < old.seq {
-			old = s
+	for _, held := range []map[int64]*heavySlot{e.heavyHeld, e.fixHeavy} {
+		for _, s := range held {
+			if old == nil || s.seq < old.seq {
+				old = s
+			}
 		}
 	}
 	return old
+}
+
+// fixHeavySlot takes a slot of the heavy stages for PR work w's local
+// round (key, the work as the waits name it), at the lowest priority
+// (DECISIONS "A fix cycle's local rounds"): only a free one, and none while
+// a live task waited for one at the tick's start (heavyWanted), so a
+// task's heavy stage never waits behind a fix's round it could have run
+// before. A repeat call while the work holds its slot is the same hold.
+// wait is the fix's wait when no slot is taken ("" when one is). release
+// frees it.
+func (e *Engine) fixHeavySlot(w registry.PRWork, key string) (release func(), wait string) {
+	e.heavyMu.Lock()
+	defer e.heavyMu.Unlock()
+	if e.fixHeavy[w.ID] == nil {
+		switch {
+		case len(e.heavyHeld)+len(e.fixHeavy) >= max(1, e.cfg.Factory.HeavyStages):
+			holder := e.oldestHeavy()
+			return nil, "heavy: " + holder.key + "'s " + holder.what + " runs"
+		case e.heavyWanted:
+			return nil, "heavy: a task waits for a heavy slot, and the fix's local round runs after it"
+		}
+		e.heavySeq++
+		e.fixHeavy[w.ID] = &heavySlot{key: key, what: heavyReview, seq: e.heavySeq}
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			e.heavyMu.Lock()
+			defer e.heavyMu.Unlock()
+			delete(e.fixHeavy, w.ID)
+		})
+	}, ""
 }
 
 // releaseHeavy frees task id's use what; the slot goes with its last use.

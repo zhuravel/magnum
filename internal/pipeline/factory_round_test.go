@@ -11,6 +11,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/store"
 )
 
 // A re-review of the factory's push writes the factory's local round in its
@@ -116,6 +117,40 @@ func TestARereviewOfAFactoryFixWritesItsLocalRoundForTheJudge(t *testing.T) {
 				t.Errorf("the judge prompt carries the local round's words:\n%s", prompt)
 			}
 		})
+	}
+
+	// A local check whose file cannot be written never runs its judge alone
+	// without it (the reviewer's P3-1 on T5b): the round ends as an error
+	// before the judge's prompt goes out, its run failed, and a warn event
+	// says why. A full re-review goes on without it: its reviewers ran.
+	for _, check := range []bool{true, false} {
+		e := newEnv(t)
+		e.ag.behaviors[agents.RoleJudge] = []behavior{e.judgePosts(604, "COMMENTED", "COMMENT").behavior(t)}
+		in := e.input(KindRereview)
+		in.Round = 2
+		in.Previous = &PreviousReview{ID: 601, Event: "COMMENTED", SHA: prevSHA, SubmittedAt: t0.Add(-time.Hour), Login: "talkable[bot]"}
+		if check {
+			roles := e.r.Config.RolesFor(nil)
+			in.Roles = []config.Role{roles[slices.IndexFunc(roles, func(r config.Role) bool { return r.Judge })]}
+		}
+		in.FactoryRound = local(check)
+		in.FactoryRound.Reports = append(in.FactoryRound.Reports, FactoryReport{Name: "../outside.md", Data: []byte("x")}) // no write takes it
+		res, err := e.r.RunRound(e.ctx, in)
+		if !check {
+			if err != nil || res.Outcome != OutcomePosted {
+				t.Fatalf("a full re-review without its file: RunRound = %+v, %v", res, err)
+			}
+			continue
+		}
+		if res.Outcome != OutcomeError || !strings.Contains(res.Error, "never runs alone without the factory's local round") {
+			t.Fatalf("a local check without its file: RunRound = %+v, %v", res, err)
+		}
+		if n := len(e.ag.submitsFor(agents.RoleJudge)); n != 0 {
+			t.Fatalf("a local check without its file prompted its judge %d times", n)
+		}
+		if runs := e.runsOf(agents.RoleJudge, KindRereview); len(runs) != 1 || runs[0].State != store.RunFailed {
+			t.Fatalf("the judge's runs %+v, want one failed", runs)
+		}
 	}
 
 	// Any other round writes no such file and says nothing of it.

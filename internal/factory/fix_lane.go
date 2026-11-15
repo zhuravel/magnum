@@ -14,7 +14,8 @@ package factory
 // (fix_import.go), tends the loops at work (fix_session.go: the lease, the
 // claim, the fixer's turn) and starts the queued ones it may
 // (fix_start.go). With the key off it tends the loops at work and starts
-// nothing: no claim, no pane and no lease of a queued fix. The lane is the
+// nothing: no claim, no pane and no lease of a queued fix; the CI workflow
+// after a push it confirmed still starts (fix_ci_push.go). The lane is the
 // engine's PRWorker (fixLane) unless Deps.PRWork names another.
 
 import (
@@ -90,6 +91,11 @@ func (e *Engine) fixLane(ctx context.Context) {
 	for _, w := range held {
 		e.tendAttention(ctx, w)
 	}
+	// The CI workflow after a push the factory confirmed starts with the key
+	// off too, and its run is read: a push already made is the factory's to
+	// finish, and a head that moved by the time the key came back would never
+	// get its start (P3-8 of T4b's review).
+	e.ciAfterPushes(ctx) // fix_ci_push.go
 	if !e.cfg.Factory.Fixes() {
 		return
 	}
@@ -174,9 +180,14 @@ func errLaterBuild(what string) error {
 	return fmt.Errorf("%s comes with a later build of the factory's fix lane: nothing was done", what)
 }
 
-// Plan answers what a fix of pr would do now; the other kinds come later.
+// Plan answers what a fix or a CI fix of pr would do now; the other kinds
+// come later.
 func (l fixLane) Plan(ctx context.Context, kind string, pr PRRef) (FixPlan, error) {
-	if kind != ReqFix {
+	switch kind {
+	case ReqFixCI:
+		return l.e.ciFixPlan(ctx, pr) // fix_ci.go
+	case ReqFix:
+	default:
 		return FixPlan{}, errLaterBuild("a plan of " + kind)
 	}
 	fp, w, err := l.e.fixAskable(ctx, pr)
@@ -218,8 +229,9 @@ func (l fixLane) FixDecide(ctx context.Context, p FixDecidePayload) (string, err
 	return l.e.fixDecide(ctx, p)
 }
 
-func (l fixLane) FixCI(context.Context, FixCIPayload) (string, error) {
-	return "", errLaterBuild("a CI fix")
+// FixCI starts a CI fix of the PR (ciFixStart, fix_ci.go).
+func (l fixLane) FixCI(ctx context.Context, p FixCIPayload) (string, error) {
+	return l.e.ciFixStart(ctx, p.PRRef)
 }
 
 func (l fixLane) MergeParent(context.Context, MergeParentPayload) (string, error) {
@@ -228,6 +240,47 @@ func (l fixLane) MergeParent(context.Context, MergeParentPayload) (string, error
 
 func (l fixLane) Handoff(context.Context, HandoffPayload) (string, error) {
 	return "", errLaterBuild("a hand-off")
+}
+
+// fixWorkAskable is PR pr's work as a fix or a CI fix of it may be asked
+// (fixAskable, ciFixAsk): magnum's owner row read now names the factory,
+// its records are imported for that handover, its fixer can start as the
+// PR's watch resolves it, you did not take it out of the factory's fixes,
+// and no loop is at work on it; else why not, as the refusal says it.
+func (e *Engine) fixWorkAskable(ctx context.Context, pr PRRef) (registry.PRWork, error) {
+	o, ok, err := e.d.Fixes.FixOwner(ctx, pr)
+	switch {
+	case err != nil:
+		return registry.PRWork{}, fmt.Errorf("magnum's owner row of %s cannot be read (%w): nothing was done; ask again", prLabel(pr), err)
+	case !ok:
+		return registry.PRWork{}, fmt.Errorf("magnum fixes %s: hand it over first (`magnum fix --handover %s`)", prLabel(pr), prLabel(pr))
+	case !o.Factory():
+		return registry.PRWork{}, fmt.Errorf("%s is %s to magnum: the factory starts no fix on it", prLabel(pr), o.Owner)
+	}
+	if watch := e.cfg.WatchFor(pr.Repo); watch != nil { // the fixer it would start as, refused before anything is queued
+		if _, why := e.fixerRoleOf(watch, pr.Repo); why != "" {
+			return registry.PRWork{}, errors.New(why)
+		}
+	}
+	w, err := e.reg.EnsurePRWork(ctx, pr.Repo, pr.Number)
+	if err != nil {
+		return registry.PRWork{}, err
+	}
+	switch {
+	case !w.FlippedAt.Equal(o.At) || w.ImportedAt.IsZero():
+		return w, fmt.Errorf("%s's records from magnum are not imported yet: ask again after the factory's next tick", prLabel(pr))
+	case w.FixOff != nil:
+		return w, fmt.Errorf("you took %s out of the factory's fixes (since %s): switch them on first", prLabel(pr),
+			w.FixOff.Since.Local().Format("Jan 2 15:04"))
+	case registry.PRWorkBusy(w.Phase):
+		return w, fmt.Errorf("a fix loop is at work on %s (%s, cycle %d): ask again after it ends", prLabel(pr), w.Phase, w.Cycle)
+	case w.Phase == registry.PRWorkHeld && e.settleDue(w):
+		return w, fmt.Errorf("the fixer's last turn on %s waits for its settle, which runs at the factory's next tick: ask again after it",
+			prLabel(pr))
+	case w.Phase == registry.PRWorkReviewing:
+		return w, fmt.Errorf("the fix loop on %s waits for magnum's re-review of its push", prLabel(pr))
+	}
+	return w, nil
 }
 
 // fixCap is the cycles a fix loop of repo's PRs may run (the watch's
@@ -249,37 +302,9 @@ func (e *Engine) fixAtWork(ctx context.Context) int {
 // with a review whose findings the fixer fixes, and no loop is at work on
 // it; else why not, as the refusal says it.
 func (e *Engine) fixAskable(ctx context.Context, pr PRRef) (FixPR, registry.PRWork, error) {
-	o, ok, err := e.d.Fixes.FixOwner(ctx, pr)
-	switch {
-	case err != nil:
-		return FixPR{}, registry.PRWork{}, fmt.Errorf("magnum's owner row of %s cannot be read (%w): nothing was done; ask again", prLabel(pr), err)
-	case !ok:
-		return FixPR{}, registry.PRWork{}, fmt.Errorf("magnum fixes %s: hand it over first (`magnum fix --handover %s`)", prLabel(pr), prLabel(pr))
-	case !o.Factory():
-		return FixPR{}, registry.PRWork{}, fmt.Errorf("%s is %s to magnum: the factory starts no fix on it", prLabel(pr), o.Owner)
-	}
-	if watch := e.cfg.WatchFor(pr.Repo); watch != nil { // the fixer it would start as, refused before anything is queued
-		if _, why := e.fixerRoleOf(watch, pr.Repo); why != "" {
-			return FixPR{}, registry.PRWork{}, errors.New(why)
-		}
-	}
-	w, err := e.reg.EnsurePRWork(ctx, pr.Repo, pr.Number)
+	w, err := e.fixWorkAskable(ctx, pr)
 	if err != nil {
-		return FixPR{}, registry.PRWork{}, err
-	}
-	switch {
-	case !w.FlippedAt.Equal(o.At) || w.ImportedAt.IsZero():
-		return FixPR{}, w, fmt.Errorf("%s's records from magnum are not imported yet: ask again after the factory's next tick", prLabel(pr))
-	case w.FixOff != nil:
-		return FixPR{}, w, fmt.Errorf("you took %s out of the factory's fixes (since %s): switch them on first", prLabel(pr),
-			w.FixOff.Since.Local().Format("Jan 2 15:04"))
-	case registry.PRWorkBusy(w.Phase):
-		return FixPR{}, w, fmt.Errorf("a fix loop is at work on %s (%s, cycle %d): ask again after it ends", prLabel(pr), w.Phase, w.Cycle)
-	case w.Phase == registry.PRWorkHeld && e.settleDue(w):
-		return FixPR{}, w, fmt.Errorf("the fixer's last turn on %s waits for its settle, which runs at the factory's next tick: ask again after it",
-			prLabel(pr))
-	case w.Phase == registry.PRWorkReviewing:
-		return FixPR{}, w, fmt.Errorf("the fix loop on %s waits for magnum's re-review of its push", prLabel(pr))
+		return FixPR{}, w, err
 	}
 	fp, err := e.d.Fixes.FixPR(ctx, pr)
 	switch {
@@ -316,6 +341,10 @@ func (e *Engine) fixQueue(ctx context.Context, pr PRRef) (string, error) {
 	fp, w, err := e.fixAskable(ctx, pr)
 	if err != nil {
 		return "", err
+	}
+	if _, ci := queuedCIFix(w); ci && w.Phase == registry.PRWorkQueued { // fix_ci.go: the queued CI fix keeps its head
+		return "", fmt.Errorf("a CI fix of %s is queued: its push gets magnum's re-review, whose findings its loop fixes; stop it to fix "+
+			"magnum's review now", prLabel(pr))
 	}
 	if w.Phase == registry.PRWorkQueued {
 		if err := e.reg.UpdatePRWork(ctx, w.ID, []string{registry.PRWorkQueued}, "", func(u *registry.PRWorkUpdate) { u.Set("head", fp.Head) }); err != nil {
@@ -379,6 +408,9 @@ func (e *Engine) switchFix(ctx context.Context, p FixSwitchPayload, off bool) (s
 	}); err != nil {
 		return "", err
 	}
+	if to == registry.PRWorkIdle {
+		e.ciUnstarted(ctx, w) // fix_ci.go: the queued CI fix's turn never went out
+	}
 	e.event(ctx, w.TaskID, "fix.off", registry.PhaseInfo, workKey(w)+": you took the PR out of the factory's fixes")
 	if next {
 		e.cycleNotStarted(ctx, w, "you took the PR out of the factory's fixes")
@@ -438,12 +470,19 @@ func (e *Engine) stopFix(ctx context.Context, pr PRRef) (string, error) {
 			e.log.Warn("fix lane: record a stopped loop", "work", w.ID, "err", err)
 		}
 	}
+	switch { // fix_ci.go: a CI fix you stopped, or one whose turn never went out
+	case (w.Phase != registry.PRWorkQueued || w.Cycle > 1) && l.CIHead != "" && !l.Unstarted:
+		e.ciLoopEnd(ctx, w, l, fixwork.CIOutcomeStopped, "", "")
+	default:
+		e.ciUnstarted(ctx, w)
+	}
 	if err := e.reg.ReleasePRWorkLease(ctx, w.ID, w.LeaseHolder); err != nil {
 		e.log.Warn("fix lane: release a stopped loop's lease", "work", w.ID, "err", err)
 	}
 	delete(e.fixRuns, w.ID)
 	delete(e.fixNotes, w.ID)
 	e.dropCompaction(w.ID)
+	e.stopFixRound(ctx, w) // fix_local.go: no local round runs on in a checkout let go
 	released := e.releaseFix(ctx, w, "", "its fix loop was stopped")
 	what := fmt.Sprintf("%s: you stopped its fix loop (%s, cycle %d)", workKey(w), w.Phase, w.Cycle)
 	answer := fmt.Sprintf("stopped the fix loop on %s", prLabel(pr))

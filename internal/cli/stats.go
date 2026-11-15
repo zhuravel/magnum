@@ -584,8 +584,11 @@ func statsFlips(ctx context.Context, st *store.Store) (map[int64]time.Time, erro
 // fixer's pause ended and whose turn went on in a new run is marked
 // continued (runtime.FixerContinued) and left out, so a cycle counts once
 // however often its turn paused (F1 of T4a.3b's review); a paused run with
-// no mark (its loop stopped during the pause) is its cycle's. No agents
-// store has none; the CLI never migrates it.
+// no mark (its loop stopped during the pause) is its cycle's. A run whose
+// prompt never went out (no submitted_at: a crash between its making and
+// the lane's record orphaned it, and the restart made another) is none
+// (P3-8 of the review of T4a.3b's fix round). No agents store has none;
+// the CLI never migrates it.
 func statsFactoryFixRuns(ctx context.Context, st *store.Store, l paths.Layout, since time.Time, flips map[int64]time.Time) ([]store.RoundRun,
 	error) {
 	if !fsx.Exists(l.FactoryAgentsDB()) {
@@ -608,6 +611,9 @@ func statsFactoryFixRuns(ctx context.Context, st *store.Store, l paths.Layout, s
 		}
 		if store.Deref(rr.Outcome) == runtime.FixerContinued {
 			continue // a run its fixer's pause ended, whose turn went on in the next: the cycle counts there
+		}
+		if rr.SubmittedAt == nil {
+			continue // its prompt never went out (a crash orphaned it before the lane recorded it): no cycle
 		}
 		page, ok := pages[rr.PRID]
 		if !ok {

@@ -120,7 +120,7 @@ func (e *Engine) ciGateOf(ctx context.Context, c store.RepoPR) ciAnswer {
 	c.PR = e.seenPR(c.Repo, c.PR)
 	pr := c.PR
 	if r, ok := requiredCIOf(pr, required, e.cfg.CIDispatch(c.Repo) != ""); ok {
-		r.missing = withMissing(r.missing, enforced)
+		r.Missing = withMissing(r.Missing, enforced)
 		return e.requiredCIRefusal(ctx, c, r) // autoapprove_required.go: the rollup does not decide
 	}
 	missing := ciAnswer{why: ciMissingRefusal, waits: true, state: pipeline.CIRunning}

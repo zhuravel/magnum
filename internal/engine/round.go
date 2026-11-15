@@ -273,7 +273,9 @@ func (e *Engine) prepare(ctx context.Context, job *roundJob) (pipeline.RoundInpu
 	if ws, serr = e.startSessions(ctx, job, &rs); serr != nil {
 		return pipeline.RoundInput{}, ws, serr
 	}
-	job.localChecked = rs.localCheck // the round's end names it (fixRefAfterRound)
+	// The round's end names it (fixRefAfterRound); a continue, its paused
+	// round's (keepLocalCheck).
+	job.localChecked = rs.localCheck || (job.kind == kindContinue && job.fixRef != nil && job.fixRef.LocalCheck)
 
 	// 4. State: slot busy, PR reviewing (a new round counts for the throttle).
 	if serr := e.enterReviewing(ctx, job, rs.kind); serr != nil {

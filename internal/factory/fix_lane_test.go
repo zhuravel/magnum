@@ -384,8 +384,13 @@ type fakeMagnumFixes struct {
 	lows map[string]engine.GitHubLow
 	// answers are magnum's answers to the other requests the lane wrote,
 	// by id (fakeMagnumRequests.attention writes them); a request with
-	// none is pending.
-	answers map[int64]MagnumAnswer
+	// none is pending; answerReads counts MagnumAnswer's reads.
+	answers     map[int64]MagnumAnswer
+	answerReads int
+	// ci is magnum's CI of each PR as the CI fix reads it (FixCI); ciErr
+	// fails every read of it.
+	ci    map[PRRef]FixCIPR
+	ciErr error
 }
 
 // fakeReReview is a re-review the factory asked of magnum: its request,
@@ -449,7 +454,7 @@ type ownerRead struct {
 func newFakeMagnumFixes(reg *registry.Registry) *fakeMagnumFixes {
 	return &fakeMagnumFixes{reg: reg, now: time.Now, owners: map[PRRef]fixwork.FixOwner{}, prs: map[PRRef]FixPR{},
 		imports: map[PRRef]FixImport{}, rereviews: map[fixwork.FixRef]*fakeReReview{}, lows: map[string]engine.GitHubLow{},
-		answers: map[int64]MagnumAnswer{}}
+		answers: map[int64]MagnumAnswer{}, ci: map[PRRef]FixCIPR{}}
 }
 
 // MagnumAnswer is magnum's answer to request id (answers), pending when it
@@ -457,6 +462,7 @@ func newFakeMagnumFixes(reg *registry.Registry) *fakeMagnumFixes {
 func (f *fakeMagnumFixes) MagnumAnswer(_ context.Context, id int64) (MagnumAnswer, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.answerReads++
 	if a, ok := f.answers[id]; ok {
 		return a, nil
 	}

@@ -102,7 +102,10 @@ func fixRowIn(ctx context.Context, st *store.Store, id int64) (store.PR, error) 
 // names there (Input.ExternalFile) when Record wrote it: the report's
 // directory is the run's, made only once the turn starts, and a file the
 // lane could not read or write is named nowhere (the fixer then answers
-// magnum's findings alone). Notes, when set, is the repository's notes
+// magnum's findings alone). CI, when set, is the name of the CI reader's
+// file that Record wrote beside the run's report (fixwork.CIFailuresFile,
+// a CI fix's), which the prompt names there (Input.CIFile) when Record wrote
+// it. Notes, when set, is the repository's notes
 // file, of which the fixer reads a copy frozen beside the run's report as
 // its prompt is written, in parts (agents.FreezeNotes, Input.NotesParts),
 // as a round's roles read theirs: a rewrite of the live file while the
@@ -118,6 +121,7 @@ type FixerStart struct {
 	Input    agents.FixPromptInput
 	Record   func(ctx context.Context, run store.Run) error
 	External string
+	CI       string
 	Notes    string
 }
 
@@ -249,6 +253,11 @@ func (r *Runtime) promptFixer(ctx context.Context, pr store.PR, f FixerStart) (F
 	if f.External != "" && store.Deref(run.ReportPath) != "" {
 		if path := filepath.Join(filepath.Dir(store.Deref(run.ReportPath)), f.External); fileExists(path) {
 			in.ExternalFile = path
+		}
+	}
+	if f.CI != "" && store.Deref(run.ReportPath) != "" {
+		if path := filepath.Join(filepath.Dir(store.Deref(run.ReportPath)), f.CI); fileExists(path) {
+			in.CIFile = path
 		}
 	}
 	if f.Notes != "" && store.Deref(run.ReportPath) != "" { // the repository's notes, frozen as the prompt is written
@@ -552,10 +561,13 @@ type FixerContinue struct {
 // FixerContinued is the outcome of a fixer's run that its kind's pause
 // ended and whose turn went on in a new run of the same cycle
 // (ContinueFixer marks it, the run still abandoned with PausedPrefix and
-// the pause): the readers that count the factory's fix cycles (`magnum
-// stats` FIX CYCLES, the improvement loop's Fixer trial) skip such a run,
-// so a turn counts once however often it paused. A paused run with no mark
-// (the loop stopped during its pause, its session gone) is its cycle's.
+// the pause), or of a fix cycle's turn that ended before the cycle's next
+// turn around its local round (its run still ended): the readers that
+// count the factory's fix cycles (`magnum stats` FIX CYCLES, the
+// improvement loop's Fixer trial) skip such a run, so a cycle counts once
+// however often its turn paused and however many turns its local rounds
+// took. A paused run with no mark (the loop stopped during its pause, its
+// session gone) is its cycle's.
 const FixerContinued = "continued"
 
 // ContinueFixer goes on with a fixer's turn whose run paused (a usage
@@ -613,17 +625,19 @@ func (r *Runtime) ContinueFixer(ctx context.Context, f FixerContinue) (FixerTurn
 	return FixerTurn{Run: run.ID, Report: store.Deref(run.ReportPath), Pane: store.Deref(s.HerdrPaneID)}, nil
 }
 
-// markContinued marks run id, which its kind's pause ended (abandoned),
+// markContinued marks run id, which its kind's pause ended (abandoned), or
+// a turn of a fix cycle that ended before the cycle's next turn around its
+// local round (ended or verified: DECISIONS "A fix cycle's local rounds"),
 // as gone on in a new run (on: outcome FixerContinued; its state and its
 // pause's words stay), again to no harm after a crash, or takes its mark
-// back (a continue that made no new run, whose turn fails: the paused run
-// stays its cycle's); no id, and a run the agents store does not hold
-// (which no reader counts), change nothing.
+// back (a continue that made no new run, whose turn fails: the run stays
+// its cycle's); no id, and a run the agents store does not hold (which no
+// reader counts), change nothing.
 func (r *Runtime) markContinued(ctx context.Context, id string, on bool) error {
 	if id == "" {
 		return nil
 	}
-	err := r.st.TransitionRun(context.WithoutCancel(ctx), id, []string{store.RunAbandoned}, store.RunAbandoned, func(u *store.RunUpdate) {
+	err := r.st.TransitionRun(context.WithoutCancel(ctx), id, []string{store.RunAbandoned, store.RunEnded, store.RunVerified}, "", func(u *store.RunUpdate) {
 		if on {
 			u.Set("outcome", FixerContinued)
 			return

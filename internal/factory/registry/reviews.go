@@ -27,12 +27,14 @@ var cycleExits = map[string]bool{
 	"": true, ExitClean: true, ExitCap: true, ExitOperator: true, ExitOscillation: true, ExitUnavailable: true,
 }
 
-// Cycle is one round of the local magnum review of a task: the heads before
-// and after it, the change between them (the sha256 of a patch artifact, say),
-// the hash of the review skill, the time and the tokens it took, and the exit.
-// N counts the task's rounds from 1.
+// Cycle is one round of the local magnum review of a task, or of a PR's fix
+// work (a fix cycle's local round, before the fixer's push: migration 10),
+// exactly one of TaskID and WorkID set: the heads before and after it, the
+// change between them (the sha256 of a patch artifact, say), the hash of
+// the review skill, the time and the tokens it took, and the exit. N counts
+// the task's rounds from 1, or the PR work's over its life.
 type Cycle struct {
-	ID, TaskID            int64
+	ID, TaskID, WorkID    int64
 	N                     int
 	HeadBefore, HeadAfter string
 	Delta, SkillHash      string
@@ -41,13 +43,58 @@ type Cycle struct {
 	Exit                  string
 }
 
-const cycleColumns = "id, task_id, n, head_before, head_after, delta, skill_hash, started_at, ended_at, tokens, exit"
+const cycleColumns = "id, task_id, pr_work_id, n, head_before, head_after, delta, skill_hash, started_at, ended_at, tokens, exit"
 
 func scanCycle(sc scanner) (Cycle, error) {
 	var c Cycle
-	err := sc.Scan(&c.ID, &c.TaskID, &c.N, &c.HeadBefore, &c.HeadAfter, &c.Delta, &c.SkillHash,
+	var task, work sql.NullInt64
+	err := sc.Scan(&c.ID, &task, &work, &c.N, &c.HeadBefore, &c.HeadAfter, &c.Delta, &c.SkillHash,
 		timeCol{&c.Started}, timeCol{&c.Ended}, &c.Tokens, &c.Exit)
+	c.TaskID, c.WorkID = task.Int64, work.Int64
 	return c, err
+}
+
+// BeginWorkCycle starts the next local round of PR work workID's fix cycle
+// (a fix cycle's local review before the fixer's push), numbered after the
+// work's last one, on the head it starts from and with the review skill's
+// hash. A missing work is ErrNotFound.
+func (r *Registry) BeginWorkCycle(ctx context.Context, workID int64, headBefore, skillHash string) (Cycle, error) {
+	var out Cycle
+	err := r.tx(ctx, func(tx *sql.Tx) error {
+		var one int
+		if err := tx.QueryRowContext(ctx, "SELECT 1 FROM pr_work WHERE id = ?", workID).Scan(&one); err != nil {
+			return notFound(err, "PR work", workID)
+		}
+		res, err := tx.ExecContext(ctx, `INSERT INTO review_cycles (pr_work_id, n, head_before, skill_hash, started_at)
+			VALUES (?, (SELECT COALESCE(MAX(n), 0) + 1 FROM review_cycles WHERE pr_work_id = ?), ?, ?, ?)`,
+			workID, workID, headBefore, skillHash, store.FormatTime(r.now()))
+		if err != nil {
+			return mapErr(err)
+		}
+		id, err := res.LastInsertId()
+		if err != nil {
+			return err
+		}
+		out, err = scanCycle(tx.QueryRowContext(ctx, "SELECT "+cycleColumns+" FROM review_cycles WHERE id = ?", id))
+		return err
+	})
+	if err != nil {
+		return Cycle{}, fmt.Errorf("begin review cycle of PR work %d: %w", workID, err)
+	}
+	return out, nil
+}
+
+// WorkCycles returns a PR work's local rounds in order.
+func (r *Registry) WorkCycles(ctx context.Context, workID int64) ([]Cycle, error) {
+	rows, err := r.db.QueryContext(ctx, "SELECT "+cycleColumns+" FROM review_cycles WHERE pr_work_id = ? ORDER BY n", workID)
+	if err != nil {
+		return nil, fmt.Errorf("review cycles of PR work %d: %w", workID, err)
+	}
+	cs, err := collect(rows, scanCycle)
+	if err != nil {
+		return nil, fmt.Errorf("review cycles of PR work %d: %w", workID, err)
+	}
+	return cs, nil
 }
 
 // BeginCycle starts the next round of the task's local review, numbered after
@@ -213,11 +260,15 @@ func (r *Registry) SeeFinding(ctx context.Context, cycleID int64, f Finding) (Fi
 	}
 	var out Finding
 	err := r.tx(ctx, func(tx *sql.Tx) error {
-		var taskID int64
+		var task sql.NullInt64
 		var n int
-		if err := tx.QueryRowContext(ctx, "SELECT task_id, n FROM review_cycles WHERE id = ?", cycleID).Scan(&taskID, &n); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT task_id, n FROM review_cycles WHERE id = ?", cycleID).Scan(&task, &n); err != nil {
 			return notFound(err, "review cycle", cycleID)
 		}
+		if !task.Valid {
+			return fmt.Errorf("review cycle %d is a PR work's local round, which keeps no task's findings", cycleID)
+		}
+		taskID := task.Int64
 		if f.TaskID != 0 && f.TaskID != taskID {
 			return fmt.Errorf("the finding is of task %d, the review cycle of task %d", f.TaskID, taskID)
 		}

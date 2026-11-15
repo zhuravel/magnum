@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/store"
 )
 
@@ -24,12 +25,16 @@ var ErrNoCycle = errors.New("the factory's registry has no such review cycle")
 // ReviewCycle is one round of the factory's local review (review_cycles) as
 // magnum's re-review of a factory fix reads it, by its id (DECISIONS
 // "Magnum's re-review of a factory fix builds on its local round"): the
-// task it is of and its number in the task's loop (N), the head it started
-// on and the head it left, the SHA-256 of the judge skill it ran with, when
-// it began and ended (Ended zero while it runs) and the loop's exit after it
-// ("" when the loop went on).
+// task it is of, or the PR work whose fix cycle ran it (WorkID, with the
+// PR's repository and number: DECISIONS "A fix cycle's local rounds"), and
+// its number in the task's loop or the work's rounds (N), the head it
+// started on and the head it left, the SHA-256 of the judge skill it ran
+// with, when it began and ended (Ended zero while it runs) and the loop's
+// exit after it ("" when the loop went on).
 type ReviewCycle struct {
-	ID, TaskID            int64
+	ID, TaskID, WorkID    int64
+	Repo                  string
+	Number                int
 	N                     int
 	HeadBefore, HeadAfter string
 	SkillHash             string
@@ -40,6 +45,16 @@ type ReviewCycle struct {
 // Clean reports whether the round ended with the loop's exit clean
 // (registry.ExitClean): the local review found nothing more to fix.
 func (c ReviewCycle) Clean() bool { return !c.Ended.IsZero() && c.Exit == registry.ExitClean }
+
+// Folder is where the factory keeps the round in layout l, the folder
+// RoundFilesOf reads it in: its PR work's folder (Layout.FactoryPRWork) for
+// a fix cycle's round, else its task's directory (Layout.FactoryTaskDir).
+func (c ReviewCycle) Folder(l paths.Layout) string {
+	if c.WorkID != 0 {
+		return l.FactoryPRWork(c.Repo, c.Number)
+	}
+	return l.FactoryTaskDir(c.TaskID)
+}
 
 // CycleOf reads review cycle id of the factory's registry at path, read only.
 // A registry that does not exist is ErrNoRegistry, one without the cycle
@@ -59,9 +74,12 @@ func CycleOf(ctx context.Context, path string, id int64) (ReviewCycle, error) {
 	db.SetMaxOpenConns(1)
 	c := ReviewCycle{ID: id}
 	var started string
-	var ended sql.NullString
-	err = db.QueryRowContext(ctx, "SELECT task_id, n, head_before, head_after, skill_hash, started_at, ended_at, exit FROM review_cycles WHERE id = ?", id).
-		Scan(&c.TaskID, &c.N, &c.HeadBefore, &c.HeadAfter, &c.SkillHash, &started, &ended, &c.Exit)
+	var ended, repo sql.NullString
+	var task, work, number sql.NullInt64
+	err = db.QueryRowContext(ctx, `SELECT c.task_id, c.pr_work_id, w.repo, w.number, c.n, c.head_before, c.head_after, c.skill_hash, c.started_at,
+		c.ended_at, c.exit FROM review_cycles c LEFT JOIN pr_work w ON w.id = c.pr_work_id WHERE c.id = ?`, id).
+		Scan(&task, &work, &repo, &number, &c.N, &c.HeadBefore, &c.HeadAfter, &c.SkillHash, &started, &ended, &c.Exit)
+	c.TaskID, c.WorkID, c.Repo, c.Number = task.Int64, work.Int64, repo.String, int(number.Int64)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return ReviewCycle{}, fmt.Errorf("review cycle %d: %w", id, ErrNoCycle)

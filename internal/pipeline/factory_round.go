@@ -33,22 +33,23 @@ const (
 // FactoryRound is the factory's local round of a re-review's head as the
 // engine read it: whether the round is the local check (Check: the judge
 // alone builds on it), else why it runs in full (Why); the round's cycle in
-// the factory's registry, its task and number there, the head it reviewed
-// and the loop's exit after it; Gone when the registry no longer holds the
-// round, which then names nothing else; the outcome, the judge's verdict,
-// its findings' counts by priority (P0 to P3) and the reviewers it went
-// without, from the result the factory kept; and its reports.
+// the factory's registry, its task, or the PR work whose fix cycle ran it
+// (Work), and its number there, the head it reviewed and the loop's exit
+// after it; Gone when the registry no longer holds the round, which then
+// names nothing else; the outcome, the judge's verdict, its findings'
+// counts by priority (P0 to P3) and the reviewers it went without, from the
+// result the factory kept; and its reports.
 type FactoryRound struct {
-	Check            bool
-	Why              string
-	Cycle, Task      int64
-	N                int
-	SHA, Exit        string
-	Gone             bool
-	Outcome, Verdict string
-	Counts           [4]int
-	Missing          []string
-	Reports          []FactoryReport
+	Check             bool
+	Why               string
+	Cycle, Task, Work int64
+	N                 int
+	SHA, Exit         string
+	Gone              bool
+	Outcome, Verdict  string
+	Counts            [4]int
+	Missing           []string
+	Reports           []FactoryReport
 }
 
 // FactoryReport is one report of the factory's local round: its file name
@@ -68,6 +69,7 @@ type factoryRoundJSON struct {
 	What        string              `json:"what"`
 	Cycle       int64               `json:"cycle"`
 	Task        int64               `json:"task,omitempty"`
+	Work        int64               `json:"work,omitempty"`
 	N           int                 `json:"n,omitempty"`
 	SHA         string              `json:"sha"`
 	Exit        string              `json:"exit,omitempty"`
@@ -105,27 +107,45 @@ func (rd *round) localCheck() bool {
 }
 
 // addFactoryRound writes the round's factory round in its report directory
-// (writeFactoryRound) and names the file in jd (agents.JudgeData's
-// LocalRoundFile and LocalCheck). A write that fails leaves the prompt
-// without it, with a warn event: the judge reviews without the local round.
-func (rd *round) addFactoryRound(ctx context.Context, jd *agents.JudgeData) {
+// (WriteFactoryRound) and names the file in jd (agents.JudgeData's
+// LocalRoundFile and LocalCheck). In a full re-review a write that fails
+// leaves the prompt without it, with a warn event: its reviewers ran, and
+// the judge reviews without the local round. A local check never runs its
+// judge alone without it (the reviewer's P3-1 on T5b): the error ends the
+// round before the judge's prompt goes out. The engine writes the file at
+// the round's setup first, before it trims the roles to the judge, and runs
+// the round in full when that write fails (the engine's
+// settleFactoryRound), so only a write that worked there and fails here
+// ends a local check so.
+func (rd *round) addFactoryRound(ctx context.Context, jd *agents.JudgeData) error {
 	fr := rd.factoryRound()
 	if fr == nil {
-		return
+		return nil
 	}
-	path, err := writeFactoryRound(rd.dir, *fr)
+	path, err := WriteFactoryRound(rd.dir, *fr)
 	if err != nil {
+		if fr.Check {
+			err = fmt.Errorf("pipeline: the local check's judge never runs alone without the factory's local round, which could not be written: %w", err)
+			rd.event(ctx, "warn", "round.local_round", err.Error(), nil)
+			return err
+		}
 		rd.event(ctx, "warn", "round.local_round", fmt.Sprintf("could not write the factory's local round for the judge; it reviews without it: %v", err), nil)
-		return
+		return nil
 	}
 	jd.LocalRoundFile, jd.LocalCheck = path, fr.Check
+	return nil
 }
 
-// writeFactoryRound writes fr as FactoryRoundFile in dir, its reports
-// copied into FactoryRoundDir beside it (0600, a fresh folder: a report of
-// an earlier write goes), and returns the file's path.
-func writeFactoryRound(dir string, fr FactoryRound) (string, error) {
-	out := factoryRoundJSON{What: factoryRoundWhat, Cycle: fr.Cycle, Task: fr.Task, N: fr.N, SHA: fr.SHA, Exit: fr.Exit, LocalCheck: fr.Check,
+// WriteFactoryRound writes fr as FactoryRoundFile in dir (made when it is
+// not there), its reports copied into FactoryRoundDir beside it (0600, a
+// fresh folder: a report of an earlier write goes), and returns the file's
+// path. The engine writes it at a round's setup, and the round again before
+// its judge's prompt: the same file both times.
+func WriteFactoryRound(dir string, fr FactoryRound) (string, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	out := factoryRoundJSON{What: factoryRoundWhat, Cycle: fr.Cycle, Task: fr.Task, Work: fr.Work, N: fr.N, SHA: fr.SHA, Exit: fr.Exit, LocalCheck: fr.Check,
 		FullBecause: fr.Why, Gone: fr.Gone, Outcome: fr.Outcome, Verdict: fr.Verdict, Missing: fr.Missing}
 	if !fr.Gone {
 		out.Counts = map[string]int{"p0": fr.Counts[0], "p1": fr.Counts[1], "p2": fr.Counts[2], "p3": fr.Counts[3]}

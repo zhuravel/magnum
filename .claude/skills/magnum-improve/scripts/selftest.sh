@@ -583,25 +583,43 @@ insert into runs (id, pr_id, round, role, kind, state, outcome, report_path, cre
   ('mfx4b', 4, 2, 'claude-fix', 'fix', 'verified', 'pushed', '$ev/reviews/example/app/2/aaa111aaa111/claude-fix.md', '2026-10-12T01:00:00Z'),
   ('mfx5', 5, 1, 'claude-fix', 'fix', 'verified', 'needs_you', '$ev/reviews/example/app/2/000000000000/claude-fix.md', '2026-10-12T03:00:00Z');
 insert into kv values ('pr.4.fix_owner', '{"owner":"factory","at":"2026-10-12T00:00:00Z","by":"magnum fix --handover"}');
+-- PR 6 is on its way back to magnum: its owner row is returning (at its return, 2026-10-13T00:00Z), and its records
+-- split at the flip it returns from (flipped, 2026-10-12T00:00Z), as for a PR the factory fixes: magnum's mfx6a
+-- before the flip counts, its mfx6b after it (which pushed) does not.
+insert into prs values (6, 1, 6, 'OPEN', 'reviewed', 0, null);
+insert into runs (id, pr_id, round, role, kind, state, outcome, report_path, created_at) values
+  ('mfx6a', 6, 1, 'claude-fix', 'fix', 'verified', 'needs_you', '$ev/reviews/example/app/2/000000000000/claude-fix.md', '2026-10-11T20:30:00Z'),
+  ('mfx6b', 6, 2, 'claude-fix', 'fix', 'verified', 'pushed', '$ev/reviews/example/app/2/aaa111aaa111/claude-fix.md', '2026-10-12T06:00:00Z');
+insert into kv values ('pr.6.fix_owner',
+  '{"owner":"returning","at":"2026-10-13T00:00:00Z","flipped":"2026-10-12T00:00:00Z","by":"magnum fix --handover back"}');
 SQL
 # The factory's agents store, with only the columns evidence.sh reads: its fixers' runs on the rows of its PRs' fix work
 # (factory-fix/fix, each naming its PR by its page). PR 4's run after the flip counts (ffx4, which pushed one commit and
 # has no posted round after it); the one before the flip does not (ffx4old), nor the one on PR 5, which magnum fixes (ffx5).
 # ffx4p is the run of ffx4's turn that its fixer's pause ended (abandoned with "paused: …"), marked continued by the
-# continue that went on in ffx4: one cycle, ffx4's, though the paused run's report names the same push.
+# continue that went on in ffx4: one cycle, ffx4's, though the paused run's report names the same push. ffx4h is the
+# held turn of the same cycle, before its local round (DECISIONS "A fix cycle's local rounds"): it ended, and the push
+# turn went on from it marked continued, so a cycle whose fixer took two turns around a local round is one fix run too.
+# ffx6 is the factory's run on PR 6, which returns to magnum, after the flip it returns from: it counts. ffx4o is a run
+# a crash orphaned between its making and the lane's record, whose prompt never went out (no submitted_at): no fix run.
 mkdir -p "$ev/factory-fix/ffx4"
 printf '%s\n' '<!-- magnum:run=ffx4 -->' '## Pushed' 'abc1234 Fix the cache key (review comment 401)' '## Replied' '1 thread (1 fixed)' \
     '## Needs you' 'none' >"$ev/factory-fix/ffx4/fix-report.md"
 sqlite3 "$ev/agents.db" <<SQL
 create table repos (id integer primary key, owner text, name text);
 create table prs (id integer primary key, repo_id integer, number integer, url text);
-create table runs (id text primary key, pr_id integer, round integer, kind text, outcome text, report_path text, created_at text);
+create table runs (id text primary key, pr_id integer, round integer, kind text, outcome text, report_path text, created_at text,
+  submitted_at text);
 insert into repos values (1, 'factory-fix', 'fix');
-insert into prs values (1, 1, 11, 'https://github.com/example/app/pull/4'), (2, 1, 12, 'https://github.com/example/app/pull/5');
-insert into runs values ('ffx4', 1, 1, 'fix', null, '$ev/factory-fix/ffx4/fix-report.md', '2026-10-12T02:00:00Z'),
-  ('ffx4p', 1, 1, 'fix', 'continued', '$ev/factory-fix/ffx4/fix-report.md', '2026-10-12T01:30:00Z'),
-  ('ffx4old', 1, 1, 'fix', null, '$ev/factory-fix/ffx4/fix-report.md', '2026-10-11T23:00:00Z'),
-  ('ffx5', 2, 1, 'fix', null, '$ev/factory-fix/ffx4/fix-report.md', '2026-10-12T04:00:00Z');
+insert into prs values (1, 1, 11, 'https://github.com/example/app/pull/4'), (2, 1, 12, 'https://github.com/example/app/pull/5'),
+  (3, 1, 13, 'https://github.com/example/app/pull/6');
+insert into runs values ('ffx4', 1, 1, 'fix', null, '$ev/factory-fix/ffx4/fix-report.md', '2026-10-12T02:00:00Z', '2026-10-12T02:00:01Z'),
+  ('ffx4p', 1, 1, 'fix', 'continued', '$ev/factory-fix/ffx4/fix-report.md', '2026-10-12T01:30:00Z', '2026-10-12T01:30:01Z'),
+  ('ffx4h', 1, 1, 'fix', 'continued', '$ev/factory-fix/ffx4/fix-report.md', '2026-10-12T01:10:00Z', '2026-10-12T01:10:01Z'),
+  ('ffx4o', 1, 1, 'fix', null, '$ev/factory-fix/ffx4/fix-report.md', '2026-10-12T01:00:00Z', null),
+  ('ffx4old', 1, 1, 'fix', null, '$ev/factory-fix/ffx4/fix-report.md', '2026-10-11T23:00:00Z', '2026-10-11T23:00:01Z'),
+  ('ffx5', 2, 1, 'fix', null, '$ev/factory-fix/ffx4/fix-report.md', '2026-10-12T04:00:00Z', '2026-10-12T04:00:01Z'),
+  ('ffx6', 3, 1, 'fix', null, '$ev/factory-fix/ffx4/fix-report.md', '2026-10-12T05:00:00Z', '2026-10-12T05:00:01Z');
 SQL
 MAGNUM_DB=$ev/magnum.db MAGNUM_REVIEWS=$ev/reviews MAGNUM_FACTORY_DB=$ev/none.db MAGNUM_FACTORY_AGENTS_DB=$ev/agents.db \
     run "$scripts/evidence.sh" 2026-10-01T00:00:00Z "$ev/out"
@@ -651,8 +669,11 @@ ok "evidence.sh counts the test-gap class per repository, its first-review share
 # path j1 did not name. The runs split at PR 4's handover to the factory: magnum's mfx4a before it and the
 # factory's ffx4 after it count (ffx4 pushed, with no posted round after it), magnum's mfx4b after it and the
 # factory's ffx4old before it do not, and PR 5, which has no owner row, counts magnum's mfx5 and not the factory's ffx5.
-# ffx4p, the run of ffx4's turn its pause ended, is marked continued: no fix run of its own and no row.
-grep -Fxq 'Fixer trial: 5 fix runs, 2 pushed. Fixed-in replies to their commits: 2, 1 naming "also at". The next posted rounds (1): 3 findings, 1 "(missed earlier)" and 1 "(in the fix for", 1 of those on a path a finding of the answered round named. Without a posted round after them: 1.' "$ev_md" ||
+# ffx4p, the run of ffx4's turn its pause ended, is marked continued: no fix run of its own and no row; nor is ffx4h,
+# the held turn of ffx4's cycle before its local round. PR 6, on its way back to magnum, splits at the flip it returns
+# from: magnum's mfx6a and the factory's ffx6 (pushed, with no posted round after it) count, magnum's mfx6b does not.
+# ffx4o, whose prompt never went out, is no fix run and no row.
+grep -Fxq 'Fixer trial: 7 fix runs, 3 pushed. Fixed-in replies to their commits: 2, 1 naming "also at". The next posted rounds (1): 3 findings, 1 "(missed earlier)" and 1 "(in the fix for", 1 of those on a path a finding of the answered round named. Without a posted round after them: 2.' "$ev_md" ||
     fail "the fixer trial line: $(grep '^Fixer trial' "$ev_md" || echo none)"
 grep -Fxq '| example/app#2 | fx1 | 2026-10-11T10:30 | 2 | 2 | 1 | j2 (r2) | 3 | 1 | 1 | 1 |' "$ev_md" ||
     fail "the fixer trial's row of fx1: $(sed -n '/^## Fixer trial/,/^## Role minutes/p' "$ev_md" | tr '\n' ';')"
@@ -663,9 +684,13 @@ grep -Fxq '| example/app#4 | ffx4 | 2026-10-12T02:00 | 1 | - | - | none yet | - 
 ! grep -Eq '^\| example/app#[45] \| (mfx4b|ffx4old|ffx5) ' "$ev_md" ||
     fail "a fix run on the other side of a PR's flip has a row: $(sed -n '/^## Fixer trial/,/^## Role minutes/p' "$ev_md" | tr '\n' ';')"
 ok "evidence.sh's fixer trial splits a PR's fix runs at its handover to the factory, and counts magnum's whole without one"
+grep -Fxq '| example/app#6 | ffx6 | 2026-10-12T05:00 | 1 | - | - | none yet | - | - | - | - |' "$ev_md" &&
+    ! grep -q '^| example/app#6 | mfx6b ' "$ev_md" ||
+    fail "a returning PR splits at the flip it returns from: $(sed -n '/^## Fixer trial/,/^## Role minutes/p' "$ev_md" | tr '\n' ';')"
+ok "evidence.sh's fixer trial splits a PR on its way back to magnum at the flip it returns from"
 [[ $(grep -c '^| example/app#4 | ' "$ev_md") == 1 ]] ||
-    fail "the factory's turn that paused and went on has one row: $(sed -n '/^## Fixer trial/,/^## Role minutes/p' "$ev_md" | tr '\n' ';')"
-ok "evidence.sh's fixer trial counts a factory turn that paused and went on as one fix run, with one row"
+    fail "the factory's cycle whose turn paused and went on, and whose held turn went on in its push, has one row: $(sed -n '/^## Fixer trial/,/^## Role minutes/p' "$ev_md" | tr '\n' ';')"
+ok "evidence.sh's fixer trial counts a factory cycle as one fix run, with one row, however often its turn paused or turned around a local round, and a run whose prompt never went out as none"
 
 # Each answered thread shows when its reply was written ("-" in a file from before replies carried it) and the skill
 # hash of the run that posted the finding ("-" when no run names one, or none posted it), and the summary says how

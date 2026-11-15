@@ -3,13 +3,39 @@ package engine_test
 import (
 	"testing"
 
+	"github.com/zhuravel/magnum"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/factory"
+	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
 )
+
+// A factory and a magnum on the same build agree, so the local check runs
+// (B1 of T5a's brief): the factory hashes its review candidate's judge
+// prompt (factory.LocalJudgePromptHash, over the candidate this build
+// writes) and its judge skill (factory.ReviewSkillHash) as this daemon
+// hashes its own judge's prompt and skill, loaded from the same build.
+func TestAFactoryAndAMagnumOnTheSameBuildAgreeOnTheLocalCheck(t *testing.T) {
+	storetest.Parallel(t)
+	check, why := engine.RunALocalCheckWithTheFactorysHashes(t, magnum.Skill, func(cfg *config.Config) (string, string) {
+		l := paths.Layout{Home: t.TempDir()}
+		dir, err := factory.WriteReviewCandidate(l)
+		if err != nil {
+			t.Fatal(err)
+		}
+		prompt, err := factory.LocalJudgePromptHash(cfg, dir, cfg.WatchFor("talkable/talkable"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return prompt, factory.ReviewSkillHash(dir)
+	})
+	if !check {
+		t.Fatalf("the local check did not run on the factory's hashes of the same build: %s", why)
+	}
+}
 
 // The default for a head the factory's local round found clean at that
 // exact SHA (the head the factory pushed, the head magnum checks out), with

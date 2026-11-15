@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -702,25 +703,35 @@ func TestAFixLoopShowsInTheStatusComment(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		atWork := FixLease{Fixing: true, Phase: FixPhaseFixing, Head: statusHead, Cycle: 2, Cap: 4}
 		for _, step := range []struct {
-			name  string
-			owned bool
-			lease FixLease
-			want  string
+			name     string
+			owned    bool
+			lease    FixLease
+			leaseErr error // the lease cannot be read
+			unread   bool  // the owner row cannot be read
+			want     string
 		}{
-			{"no flip: magnum's loop", false, FixLease{}, "\n- [ ] Applying automatic fixes, cycle 1 of 3\n"},
-			{"the factory's fixer at work", true, FixLease{Fixing: true, Phase: FixPhaseFixing, Head: statusHead, Cycle: 2, Cap: 4},
-				"\n- [ ] Applying automatic fixes, cycle 2 of 4\n"},
-			{"the factory's work holds nothing", true, FixLease{}, ""},
-			{"the way back returned it: magnum's loop", false, FixLease{Fixing: true, Phase: FixPhaseFixing, Cycle: 2, Cap: 4},
+			{"no flip: magnum's loop", false, FixLease{}, nil, false, "\n- [ ] Applying automatic fixes, cycle 1 of 3\n"},
+			{"the factory's fixer at work", true, atWork, nil, false, "\n- [ ] Applying automatic fixes, cycle 2 of 4\n"},
+			{"the factory's work holds nothing", true, FixLease{}, nil, false, ""},
+			{"the way back returned it: magnum's loop", false, FixLease{Fixing: true, Phase: FixPhaseFixing, Cycle: 2, Cap: 4}, nil, false,
 				"\n- [ ] Applying automatic fixes, cycle 1 of 3\n"},
+			// P3-7 of T4a.3b's review: a lease or an owner row that cannot
+			// be read shows magnum's row, as before the move.
+			{"the lease cannot be read: magnum's loop", true, atWork, errors.New("factory.db: disk I/O error"), false,
+				"\n- [ ] Applying automatic fixes, cycle 1 of 3\n"},
+			{"the owner row cannot be read: magnum's loop", true, atWork, nil, true, "\n- [ ] Applying automatic fixes, cycle 1 of 3\n"},
 		} {
 			if step.owned {
 				h.e.setKV(h.ctx, fixwork.KVPRFixOwner(pr.ID), owner)
 			} else {
 				h.e.delKV(h.ctx, fixwork.KVPRFixOwner(pr.ID))
 			}
-			lease.set(step.lease, nil)
+			if step.unread {
+				failKVRead(h, fixwork.KVPRFixOwner(pr.ID))
+			}
+			lease.set(step.lease, step.leaseErr)
 			h.advance(2 * time.Minute)
 			h.tick()
 			c := h.statusComment(7)

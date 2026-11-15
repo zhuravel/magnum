@@ -43,6 +43,27 @@ type MagnumFixes interface {
 	FixReReview(ctx context.Context, ref PRRef, fix fixwork.FixRef, request int64, since time.Time) (FixReReview, error)
 	GitHubLow(ctx context.Context, identity string) (engine.GitHubLow, bool, error)
 	MagnumAnswer(ctx context.Context, id int64) (MagnumAnswer, error)
+	FixCI(ctx context.Context, ref PRRef, configured []string) (FixCIPR, error)
+}
+
+// FixCIPR is one of your PRs as magnum's registry keeps its CI, for the
+// factory's CI fix (MagnumFixes.FixCI, fix_ci.go): whether magnum has it
+// (Found), its repository and its row (its head, base, stored checks and
+// reviewed head), its repository's required checks (store.Store's
+// RequiredChecks of the [[repo]] list configured, else GitHub's), the list
+// GitHub enforces on the default branch, the PR's files at the head (Files;
+// Listed: the poll listed them) and magnum's last posted review
+// (HasReview, Review).
+type FixCIPR struct {
+	Found     bool
+	Repo      store.Repo
+	PR        store.PR
+	Required  store.RequiredChecks
+	GitHub    store.GitHubRequiredChecks
+	Files     store.PRFiles
+	Listed    bool
+	HasReview bool
+	Review    store.ReviewSummary
 }
 
 // MagnumAnswer is magnum's answer to a request the fix lane wrote
@@ -118,7 +139,8 @@ type FixImport struct {
 }
 
 // FixPR is one of your PRs as magnum's registry says it, for the fixer's
-// start: whether magnum has it (Found) and GitHub has it open, its URL, its
+// start: whether magnum has it (Found) and GitHub has it open (State,
+// GitHub's word as magnum keeps it: OPEN, CLOSED, MERGED), its URL, its
 // head and branches, its repository's default branch, and magnum's last
 // posted review (HasReview: its summary, with the reviewed head and its
 // URL), which the fixer fixes. AuthorType is the author's __typename
@@ -127,6 +149,7 @@ type FixImport struct {
 // in magnum's threads are magnum's own.
 type FixPR struct {
 	Found, Open                 bool
+	State                       string
 	URL, Head, HeadRef, BaseRef string
 	DefaultBranch, Author       string
 	AuthorType                  string
@@ -430,7 +453,7 @@ func (m *magnumRegistry) FixPR(ctx context.Context, ref PRRef) (FixPR, error) {
 	if err != nil || !ok {
 		return FixPR{}, err
 	}
-	out := FixPR{Found: true, Open: pr.GHState == store.GHOpen, URL: pr.URL, Head: pr.HeadSHA, HeadRef: store.Deref(pr.HeadRef),
+	out := FixPR{Found: true, Open: pr.GHState == store.GHOpen, State: pr.GHState, URL: pr.URL, Head: pr.HeadSHA, HeadRef: store.Deref(pr.HeadRef),
 		BaseRef: store.Deref(pr.BaseRef), DefaultBranch: repo.DefaultBranch, Author: store.Deref(pr.AuthorLogin),
 		AuthorType: store.Deref(pr.AuthorType), Identity: pr.Identity}
 	former, ok, err := st.GetKV(ctx, engine.KVPRFormerIdentities(pr.ID))
@@ -443,6 +466,37 @@ func (m *magnumRegistry) FixPR(ctx context.Context, ref PRRef) (FixPR, error) {
 	sums, err := st.LastReviewSummaries(ctx, []int64{pr.ID})
 	if err != nil {
 		return FixPR{}, fmt.Errorf("magnum's registry: %w", err)
+	}
+	out.Review, out.HasReview = sums[pr.ID]
+	return out, nil
+}
+
+// FixCI reads PR ref's CI as the factory's CI fix needs it (FixCIPR), with
+// configured, the [[repo]] required_checks list; no PR and no registry are
+// a PR not found.
+func (m *magnumRegistry) FixCI(ctx context.Context, ref PRRef, configured []string) (FixCIPR, error) {
+	st, err := m.open()
+	if st == nil || err != nil {
+		return FixCIPR{}, err
+	}
+	defer st.Close()
+	repo, pr, ok, err := magnumFixPR(ctx, st, ref)
+	if err != nil || !ok {
+		return FixCIPR{}, err
+	}
+	out := FixCIPR{Found: true, Repo: repo, PR: pr}
+	if out.Required, err = st.RequiredChecks(ctx, repo.FullName(), configured); err != nil {
+		return FixCIPR{}, fmt.Errorf("magnum's registry: %w", err)
+	}
+	if out.GitHub, _, err = st.GitHubRequiredChecks(ctx, repo.FullName()); err != nil {
+		return FixCIPR{}, fmt.Errorf("magnum's registry: %w", err)
+	}
+	if out.Files, out.Listed, err = st.PRFilesOf(ctx, pr.ID); err != nil {
+		return FixCIPR{}, fmt.Errorf("magnum's registry: %w", err)
+	}
+	sums, err := st.LastReviewSummaries(ctx, []int64{pr.ID})
+	if err != nil {
+		return FixCIPR{}, fmt.Errorf("magnum's registry: %w", err)
 	}
 	out.Review, out.HasReview = sums[pr.ID]
 	return out, nil

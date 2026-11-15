@@ -4194,8 +4194,9 @@ the `c` key of the board, the status dashboard and the factory screen start a CI
 - `magnum stats` counts fix cycles per day and repository in a FIX CYCLES table. They are not rounds. For a
   PR the factory fixes, the cycles are Magnum's fixer runs before its handover and the factory's from it (read
   from the factory's agents store, which the command never migrates), each cycle counted once, also when its
-  fixer's turn paused and went on in a new run (the run the pause ended is marked continued and left out); a PR
-  the way back returned counts Magnum's whole.
+  fixer's turn paused and went on in a new run (the run the pause ended is marked continued and left out), and a
+  run whose prompt never went out (a crash orphaned it) counts nothing; a PR the way back returned counts Magnum's
+  whole.
   `magnum doctor` checks that the fix skill and prompt resolve and that the identity the fix role acts as is
   a `gh` identity whose login works, one line per identity when watches poll as different ones.
 
@@ -4541,7 +4542,7 @@ provisional_lone_answer = true       # a lone question after a batch you answere
 fix_go_on = 2                        # at the cap of fix turns, 2 more fix turns this many times while the writer makes progress
 fix = "off"                          # "on": the factory fixes your own PRs (its fixer fx-fixer); "off": not yet
 fix_max_active = 2                   # fix loops at once across your PRs; fixes do not count toward max_active
-fix_local_review = true              # a fix cycle runs the local review on the fixer's change before its push
+fix_local_review = true              # a fix cycle runs at most 2 local rounds on the fixer's change before its push (a small P3-only fix skips)
 sensitive = ["Gemfile.lock", ".github/workflows/**", "config/**"]   # files the ready card flags for a second look
 
 [factory.local_review]
@@ -4610,9 +4611,11 @@ stages = [
   done and decide, a CI fix, a merge of the parent, a stop of a fix loop, a hand-off) is answered that the factory
   does not fix PRs yet, naming `[factory] fix`, and nothing starts. This build still refuses `"on"`: it settles the
   fixer's turn, cycles the loop on one fixer, reads the PR's threads and posts your decisions on the fixer's calls as
-  you (the request `magnum fix --decide` will send), starts the fixes held in line and counts its fix records with
-  Magnum's, split at the handover, but the CI fix, the merge of the parent, the open verdict's fixes and the CLI's
-  fix commands for a PR the factory fixes come with the next builds of the fix lane, so `magnum
+  you (the request `magnum fix --decide` will send), starts the fixes held in line, fixes your PR's failed required
+  CI by request (the request `magnum fix --ci` will send), starts the CI workflow after its own push and counts its
+  fix records with Magnum's, split at the handover, but the re-run of a run that started no job, the merge of the
+  parent, the open verdict's fixes and the CLI's fix commands for a PR the factory fixes come with the next builds
+  of the fix lane, so `magnum
   config` (which `magnum install`, `daemon-restart` and `factory install` run with the build that will run) fails on
   it, and a daemon that starts on it anyway takes it as `"off"` and says so in its log. What the lane does once the key is on: it imports, once per handover, the records
   Magnum kept of its fix loop on each PR handed over (your opt-out, the open ledger, the CI records, the calls; a
@@ -4628,7 +4631,28 @@ stages = [
   only at the head it was asked at (a new ask or a decide moves it to the newest), so one whose PR moved on while
   it waited, for anything or behind `fix_max_active`, is dropped (`fix.dropped`, naming both heads, with an
   alert). A stop of a queued fix (`fix_stop`, Magnum's abort of its held fix) says what it waited for ("the fix
-  queued during a drain is dropped"). The fixer `fx-fixer`
+  queued during a drain is dropped"). A loop's next cycle in line never fixes a review of another head: when it
+  comes to start and the PR moved off the head the re-review reviewed (your push, whatever Magnum's review of it
+  says) or closed, the loop ends as Magnum's does ("the fix loop ends before cycle 2: the head moved to c3c3c3c
+  after the re-review of b2b2b2b"), quietly, or needing you with the calls it carries; your push gets Magnum's own
+  review, and `magnum fix` asks a new loop on it. A CI fix by request (`fix_ci`, what `magnum fix --ci` asks) works as Magnum's: it
+  refuses with rule 11's words (nothing failed, a check that still runs or did not run, a failure red or never run
+  on the base, a PR that changes its CI config, a check that is no Actions job, three CI fixes, a review that leaves
+  work, a drain or a GitHub budget below the floor: ask again after), reads the base's CI as the watch's poll
+  identity and the failed jobs and their logs as `ci_dispatch_as` (else the poll identity) once per head, its dry
+  run too, records the CI fix before its start (so the cap of 3 holds across a restart), and queues its first
+  cycle at the head. When it comes to start, after its wait in line, it reads Magnum's CI of the PR again, from
+  Magnum's registry alone, and starts only while rule 11 still gives it the same failed checks: a check that passed
+  meanwhile (a re-run by hand), another failed set, or a read of the base or of the failed jobs due again drops it
+  (`fix.dropped` with rule 11's words, and an alert), and it does not count toward the cap. Its fixer works from
+  `ci-failures.json` beside its report in the fix prompt's CI-only mode and
+  pushes with `magnum push --ci`. A fixer that says it cannot (a flaky test, a missing secret, ...) ends the loop
+  quietly with an alert; its push gets the forced re-review, whose findings the next cycles fix. In a repository
+  with `ci_dispatch`, every push the factory confirmed starts that workflow on the PR's branch 2 minutes later, as
+  Magnum's own pushes do, with `fix` switched off since too (a push already made is the factory's to finish): once
+  for the head, never while a run of it on the branch is in progress, not at all for a head a run of it ran at,
+  with R47's refusals, as `ci_dispatch_as` (else the poll identity); the factory then reads
+  the run its start made into the start's record, which a CI fix reads. The fixer `fx-fixer`
   runs in the factory's herdr session in a workspace named `factory fix <owner>/<name>#<N>`, in the PR's fix
   checkout, with that identity's token alone, kept fresh while its turn runs; its turn is bounded by its timeout,
   which does not run while its agent kind is paused (a usage limit, a logout): a fix asked then waits in line, and a
@@ -4696,7 +4720,22 @@ stages = [
   least 1, default 2) bounds
   the fix loops that run at once across your PRs, in fix copies and per-PR checkouts alike, apart from
   `max_active`; `fix_local_review` (default `true`) has a fix cycle run the local review on the fixer's change
-  before its push. A `[[factory.repo]]`'s `fix_copies` (0 to 10, default 0) sets copies of the repository apart for
+  before its push. Its first fixer turn is then held: its prompt names no push line, and the fixer commits and
+  reports alone. A small fix that answers only P3 findings skips the round (Magnum's review posted no P0 to P2 and
+  keeps none open, no other reviewer's item was handed, and the fix changes at most 40 code lines, counted as the
+  delta check counts them); else at most 2 local rounds run on the fixer's commits in the fix checkout, as review
+  cycles of the PR's fix work, at the lowest priority (after Magnum's real rounds, and in a heavy slot no task waits
+  for). A clean round has the same fixer push, reply and report in a next turn; a blocking one hands it the round's
+  findings for a held fix and a second round; at the cap a safe stop (no P0 or P1, a verdict that does not block,
+  `[factory.local_review] cap_go_on` above 0) pushes, and any other stop, or a round that did not finish, needs you,
+  the commits unpushed. The re-review's request names the cycle's last local round, whatever its end, so Magnum runs
+  the judge alone on a round clean at the pushed head and builds a full re-review on any other. Magnum's public P0 to
+  P2 findings of that re-review that no local finding was near are kept as the cycle's escapes (`fix-escapes.json` in
+  the PR work's folder, `fix.escapes`; the next cycle fixes them as any finding), and one on the lines of a local
+  finding the fixer fixed in the cycle is an oscillation that needs you. A CI fix and a merge of the parent run no
+  local round; `false` pushes every change without one. A
+  cycle counts once in `magnum stats` and the improvement loop however many turns its rounds took. A
+  `[[factory.repo]]`'s `fix_copies` (0 to 10, default 0) sets copies of the repository apart for
   the fixes, apart from `max_copies`; with none, a fix works in a per-PR checkout without databases. The fixer is
   the factory role `fx-fixer`: magnum's fix role moved here (Claude, `fix = true`, the `fix.md` prompt and the
   magnum-fix skill, which the factory daemon copies when it starts, so an edit reaches it at `magnum factory
