@@ -4579,8 +4579,8 @@ stages = [
   does not fix PRs yet, naming `[factory] fix`, and nothing starts. This build still refuses `"on"`: it settles the
   fixer's turn, cycles the loop on one fixer, reads the PR's threads and posts your decisions on the fixer's calls as
   you (the request `magnum fix --decide` will send), starts the fixes held in line, fixes your PR's failed required
-  CI by request (the request `magnum fix --ci` will send) and counts its fix records with Magnum's, split at the
-  handover, but the CI workflow's start after its push, the re-run of a run that started no job, the merge of the
+  CI by request (the request `magnum fix --ci` will send), starts the CI workflow after its own push and counts its
+  fix records with Magnum's, split at the handover, but the re-run of a run that started no job, the merge of the
   parent, the open verdict's fixes and the CLI's fix commands for a PR the factory fixes come with the next builds
   of the fix lane, so `magnum
   config` (which `magnum install`, `daemon-restart` and `factory install` run with the build that will run) fails on
@@ -4607,7 +4607,11 @@ stages = [
   run too, records the CI fix before its start (so the cap of 3 holds across a restart), and queues its first
   cycle at the head; its fixer works from `ci-failures.json` beside its report in the fix prompt's CI-only mode and
   pushes with `magnum push --ci`. A fixer that says it cannot (a flaky test, a missing secret, ...) ends the loop
-  quietly with an alert; its push gets the forced re-review, whose findings the next cycles fix. The fixer `fx-fixer`
+  quietly with an alert; its push gets the forced re-review, whose findings the next cycles fix. In a repository
+  with `ci_dispatch`, every push the factory confirmed starts that workflow on the PR's branch 2 minutes later, as
+  Magnum's own pushes do: once for the head, never while a run of it on the branch is in progress, not at all for a
+  head a run of it ran at, with R47's refusals, as `ci_dispatch_as` (else the poll identity); the factory then reads
+  the run its start made into the start's record, which a CI fix reads. The fixer `fx-fixer`
   runs in the factory's herdr session in a workspace named `factory fix <owner>/<name>#<N>`, in the PR's fix
   checkout, with that identity's token alone, kept fresh while its turn runs; its turn is bounded by its timeout,
   which does not run while its agent kind is paused (a usage limit, a logout): a fix asked then waits in line, and a

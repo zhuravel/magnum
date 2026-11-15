@@ -68,7 +68,7 @@ import (
 // Actions added, config's DaemonMintsActions, never in a file or a pane).
 type PRCI interface {
 	BaseChecks(ctx context.Context, name, owner, repo, sha string) ([]github.CommitWithChecks, error)
-	Actions(ctx context.Context, name string) (fixwork.CIReadClient, func(), error)
+	Actions(ctx context.Context, name string) (CIActionsClient, func(), error)
 }
 
 // CIClients is PRCI over a *github.Client per identity (client, as
@@ -118,7 +118,7 @@ var _ actionsMinter = (*identity.App)(nil)
 // Actions is a batch of Actions calls as identity name: its own client, or
 // for an App that mints one (mints), its client over a token minted for
 // the batch, which the release revokes.
-func (c *CIClients) Actions(ctx context.Context, name string) (fixwork.CIReadClient, func(), error) {
+func (c *CIClients) Actions(ctx context.Context, name string) (CIActionsClient, func(), error) {
 	gh, err := c.client(name)
 	if err != nil {
 		return nil, func() {}, err

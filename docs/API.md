@@ -6625,14 +6625,15 @@ func (f Factory) FixOnRefused() string
     --decide`'s request; "The factory's fix loop writes to the PR's threads"),
     starts the fixes held in line, and its fix records are read with magnum's,
     split at the flip ("The factory's held fixes start, and the fix data's
-    readers split at the flip"), and fixes your PR's failed CI by request
-    ("The factory's CI fix by request"); but the CI workflow's start after the
-    factory's push, the re-run of a run that started no job, the merge of the
-    parent, the open verdict's fixes and the CLI's fix commands for a PR the
-    factory fixes (the decide's and the CI fix's among them) land with the next
-    builds of the fix lane (T4b to T4d, T7), and T7's last commit drops this:
-    `magnum config` fails on it, so no daemon is installed or restarted on it,
-    and a daemon that starts on it anyway treats the key as off and says so.
+    readers split at the flip"), and fixes your PR's failed CI by request ("The
+    factory's CI fix by request") and starts the CI workflow after its own push
+    ("The factory starts the CI workflow after its push"); but the re-run of a
+    run that started no job, the merge of the parent, the open verdict's fixes
+    and the CLI's fix commands for a PR the factory fixes (the decide's and the
+    CI fix's among them) land with the next builds of the fix lane (T4b to T4d,
+    T7), and T7's last commit drops this: `magnum config` fails on it,
+    so no daemon is installed or restarted on it, and a daemon that starts on it
+    anyway treats the key as off and says so.
 
 func (f Factory) Fixes() bool
     Fixes reports whether the factory fixes your own PRs ([factory] fix = "on").
@@ -15142,6 +15143,17 @@ type BaseMerge struct {
     not make) and those git's merge conflicts in (Conflicts); Why is why a full
     one is no merge of the base alone.
 
+type CIActionsClient interface {
+	fixwork.CIReadClient
+	RecentRuns(ctx context.Context, owner, repo, workflow string) ([]github.WorkflowRun, error)
+	DispatchedRuns(ctx context.Context, owner, repo, workflow, sha string) ([]github.WorkflowRun, error)
+	DispatchWorkflow(ctx context.Context, owner, repo, workflow, ref string) error
+}
+    CIActionsClient is what a batch of Actions calls reads and starts through
+    (*github.Client has it): the CI reader's calls, a workflow's newest
+    runs of every branch (RecentRuns), the runs a dispatch started at a head
+    (DispatchedRuns) and the start of a workflow on a branch (DispatchWorkflow).
+
 type CIClients struct {
 	// Has unexported fields.
 }
@@ -15156,7 +15168,7 @@ func NewCIClients(client func(name string) (*github.Client, error), source func(
     NewCIClients is PRCI over client (a GitHub client of an identity by name),
     source (its identity's source) and mints (config's DaemonMintsActions).
 
-func (c *CIClients) Actions(ctx context.Context, name string) (fixwork.CIReadClient, func(), error)
+func (c *CIClients) Actions(ctx context.Context, name string) (CIActionsClient, func(), error)
     Actions is a batch of Actions calls as identity name: its own client, or for
     an App that mints one (mints), its client over a token minted for the batch,
     which the release revokes.
@@ -16044,7 +16056,7 @@ type Outage struct {
 
 type PRCI interface {
 	BaseChecks(ctx context.Context, name, owner, repo, sha string) ([]github.CommitWithChecks, error)
-	Actions(ctx context.Context, name string) (fixwork.CIReadClient, func(), error)
+	Actions(ctx context.Context, name string) (CIActionsClient, func(), error)
 }
     PRCI is the fix lane's GitHub reads of a PR's CI (Deps.CI): a commit and its
     first parents with their checks as an identity (BaseChecks, the base's CI

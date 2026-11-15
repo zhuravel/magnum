@@ -98,6 +98,7 @@ func (e *Engine) fixLane(ctx context.Context) {
 	}
 	e.importFixes(ctx)
 	e.startFixes(ctx)
+	e.ciAfterPushes(ctx) // fix_ci_push.go: the CI workflow after the factory's pushes, and its runs
 }
 
 // fixActive counts the fix loops at work among rows, for fix_max_active: a

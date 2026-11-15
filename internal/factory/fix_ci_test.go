@@ -50,14 +50,17 @@ func (f *fakeMagnumFixes) setCI(edit func(ci *FixCIPR)) {
 // every call in calls ("base:<sha>", "actions:<identity>", "head_runs",
 // "run_jobs:<run>", "job_log:<job>") and each batch's release counted.
 type fakeCI struct {
-	mu       sync.Mutex
-	base     []github.CommitWithChecks
-	baseErr  error
-	runs     []github.WorkflowRun
-	jobs     map[int64][]github.WorkflowJob
-	logs     map[int64]string
-	calls    []string
-	released int
+	mu          sync.Mutex
+	base        []github.CommitWithChecks
+	baseErr     error
+	runs        []github.WorkflowRun
+	jobs        map[int64][]github.WorkflowJob
+	logs        map[int64]string
+	recent      []github.WorkflowRun
+	dispatched  []github.WorkflowRun
+	dispatchErr error
+	calls       []string
+	released    int
 }
 
 func (f *fakeCI) BaseChecks(_ context.Context, name, _, _, sha string) ([]github.CommitWithChecks, error) {
@@ -67,7 +70,7 @@ func (f *fakeCI) BaseChecks(_ context.Context, name, _, _, sha string) ([]github
 	return slices.Clone(f.base), f.baseErr
 }
 
-func (f *fakeCI) Actions(_ context.Context, name string) (fixwork.CIReadClient, func(), error) {
+func (f *fakeCI) Actions(_ context.Context, name string) (CIActionsClient, func(), error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, "actions:"+name)
@@ -93,6 +96,27 @@ func (f *fakeCI) JobLogTail(_ context.Context, _, _ string, id int64, _ int) (st
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, fmt.Sprintf("job_log:%d", id))
 	return f.logs[id], false, nil
+}
+
+func (f *fakeCI) RecentRuns(_ context.Context, _, _, workflow string) ([]github.WorkflowRun, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, "recent_runs:"+workflow)
+	return slices.Clone(f.recent), nil
+}
+
+func (f *fakeCI) DispatchedRuns(_ context.Context, _, _, workflow, sha string) ([]github.WorkflowRun, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, "dispatched_runs:"+workflow+"@"+sha[:7])
+	return slices.Clone(f.dispatched), nil
+}
+
+func (f *fakeCI) DispatchWorkflow(_ context.Context, owner, repo, workflow, ref string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, "dispatch:"+owner+"/"+repo+":"+workflow+"@"+ref)
+	return f.dispatchErr
 }
 
 // callsOf are the calls of f that start with prefix.

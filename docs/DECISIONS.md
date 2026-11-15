@@ -29721,6 +29721,37 @@ skill versions); people add theirs to the sections before it, at the end of the 
   started no job, `openRerunVerdict`) has the look as its only caller, so it moves with the look's call
   (fix_open.go's openCIRerun) in T4d, with ci_rerun_test's look tests; T4b ports none of ci_rerun_test, whose fix
   parts are the look's.
+- **The factory starts the CI workflow after its push** (2026-11-15, item 2 of T4b; R47 and its extension of
+  2026-11-08, the port of the engine's ci_dispatch.go). Every push the factory confirmed on GitHub calls one hook,
+  `notePush` (the settle's confirmation of the fixer's push and the late settle's; T4c's merges of the parent and
+  T5a's pushes call it too, so the hook sits at the confirmation, never at the fixer's settle alone), which writes
+  the head and the time into pushed.json in the PR work's folder (the engine's kvPRPushed). The fix lane's tick
+  (`ciAfterPushes`) then decides, ciPushGrace (2 minutes) later, as the engine's ciAfterPush: a PR that is open and
+  still at that head, in a repository with ci_dispatch, whose head has no start or refusal yet (the PR work's
+  CIDispatch, the record T4a.1 imported), gets the workflow started on its branch, unless a run of the workflow ran
+  at the head already (fix.push_ci_ran); while a run of it on the branch is in progress, while the identity's
+  budget is below the floor (magnum's record of it), or while the runs cannot be read (fix.ci_runs_error, once while
+  its cause stays the same), it waits; anything else drops the record. The start is the engine's startCI: R47's
+  refusals from magnum's list of the PR's files at the head (its own workflows or actions, a list GitHub cut short,
+  an unknown branch: fix.push_ci_dispatch_refused), the record before the call (a head is started at most once, a
+  crash between the two included), and the call as [[repo]] ci_dispatch_as, else the watch's poll identity, in an
+  Actions batch of the daemon's own (`PRCI.Actions`, now a `CIActionsClient` that also lists a workflow's recent
+  and dispatched runs and dispatches one), never the fixer's pane; a failed start says GitHub's status alone
+  (fix.push_ci_dispatch_failed, a 403 naming what the identity needs). The read of the started run comes with it
+  (`ciAwaitRun`, the engine's awaitCIRuns and dispatchedRun): while the start is less than settle_max old, or its
+  run ran at the last read, and the head misses a required check, the newest run of the workflow at the head
+  created since the start (less a minute of clock skew) goes in the start's record, which the CI fix reads
+  (`fixwork.CIShape3`). The look's own start of the workflow at a head whose required check did not run
+  (openStartCI, its verdict and the look's waits) is T4d's, and calls `startCI`.
+  - Ported by name from ci_dispatch_test, all four, with the fixer's push as the push (the engine's first three
+    push magnum's merge of the parent, which is T4c's in the factory): `TestAPushMagnumMadeStartsTheCIWorkflowOnceAfterAGrace`
+    (with a row of the push noted again at a head its record names), `TestAPushMagnumMadeWaitsForTheBranchsRunAndSkipsAHeadThatRan`,
+    `TestAPushMagnumMadeKeepsR47sRefusals` and `TestAFixersPushStartsTheCIWorkflow` (with a push the settle never
+    confirmed, which starts nothing); new: `TestTheRunOfTheFactorysCIStartIsReadIntoItsRecord`. Each failed with the
+    tick's call taken out (the base's behavior); the mutants that drop the hook, the branch's wait, the ran-at-head
+    skip, the workflows refusal, the moved head, the once per head, the grace, the clock skew and the end of the
+    run's read each fail one. Left: fix_open_ci_test's tests, the look's start of the workflow and its waits, go to
+    T4d with the look.
 
 ## Learned rules
 

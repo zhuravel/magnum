@@ -106,6 +106,7 @@ func (e *Engine) settleTurn(ctx context.Context, w registry.PRWork, t fixerTurn)
 			return
 		}
 		t.Confirmed = head
+		e.notePush(w, head) // fix_ci_push.go: its CI workflow starts after the grace
 	}
 	e.decideTurn(ctx, w, t, rep, pushed)
 }
@@ -669,6 +670,7 @@ func (e *Engine) lateSettle(ctx context.Context, w registry.PRWork, t fixerTurn)
 		"after the fix failed for want of it: the factory settles the fix as pushed", workKey(w), textx.ShortSHA(t.Unconfirmed),
 		textx.DurationWords(now.Sub(t.Failed).Round(time.Second))))
 	t.State, t.Confirmed, t.Late, t.Why, t.Outcome = turnSettlePending, t.Unconfirmed, true, "", ""
+	e.notePush(w, t.Confirmed) // fix_ci_push.go: its CI workflow starts after the grace
 	e.saveTurn(w, t)
 	e.settleTurn(ctx, w, t)
 }
