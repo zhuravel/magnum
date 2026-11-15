@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/agents"
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/factory/registry"
@@ -638,6 +639,10 @@ func TestAnAttentionRaiseThatFailsIsSentAgain(t *testing.T) {
 		raises int                                   // the raises magnum's table took in all
 	}{
 		{"a later tick sends it", func(r *settleRig, _ registry.PRWork) { r.restart() }, 1},
+		{"with [factory] fix off before the resend", func(r *settleRig, _ registry.PRWork) { // it only tells magnum (R-P3-3 of T4a.2b's review)
+			r.cfg.Factory.Fix = config.FactoryFixOff
+			r.restart()
+		}, 1},
 		{"a new loop starts before the resend", func(r *settleRig, _ registry.PRWork) {
 			r.magnumReviews(strings.Repeat("c", 40), [4]int{0, 1, 0, 0})
 			if q := r.ask(ReqFix, FixPayload{PRRef: shopPR}); q.State != registry.RequestDone {

@@ -203,57 +203,110 @@ func TestANewLoopStartsItsFixerFresh(t *testing.T) {
 // fix_compact_at (70) is compacted first (the port of the engine's test of
 // this name): the pane shows 82%, the lane sends /compact, reads 31% after
 // it, records fix.compacted from 82% to 31% and the turn's record says so,
-// and the fix prompt follows in the same session, with no fresh start.
+// and the fix prompt follows in the same session, with no fresh start. A
+// figure at the key itself, 70%, is compacted too (R-P3-3 of T4a.2b's
+// review).
 func TestTheFixerCompactsBeforeACycleWhenItsContextIsHigh(t *testing.T) {
-	r := newSettleRig(t)
-	r.fixerContext(82, true, 31)
-	w := r.loopAtCycle2(3)
-	r.fixTick()
-	if compacts, freshes := r.fixerCounts(); compacts != 1 || freshes != 0 {
-		t.Fatalf("%d compactions and %d fresh starts, want one compaction", compacts, freshes)
-	}
-	if calls := r.rt.fixerCalls(); !after(calls, "compact", "prompt") {
-		t.Fatalf("calls %v, want cycle 2's prompt after the compaction", calls)
-	}
-	evs := r.eventsWith("fix.compacted", "82% to 31%")
-	if len(evs) != 1 || !strings.Contains(evs[0].Text, "cycle 2") || !strings.Contains(evs[0].Text, "fix_compact_at 70") {
-		t.Fatalf("fix.compacted %+v", r.events(0, "fix.compacted"))
-	}
-	if n := len(r.events(0, "fix.fresh_session")) + len(r.events(0, "fix.context_unknown")); n != 0 {
-		t.Fatal("a compaction that worked also started the fixer fresh or warned")
-	}
-	if turn := r.turnNow(w.ID); turn.Context != "compacted 82% → 31%" || turn.Run != "r-fix-2" {
-		t.Fatalf("the turn record says %q of the cycle's context (run %s)", turn.Context, turn.Run)
-	}
-	if n := len(r.rt.fixerStarts()); n != 1 {
-		t.Fatalf("%d fresh starts: the compacted fixer was started anew", n)
+	for _, figure := range []int{82, 70} {
+		t.Run(fmt.Sprintf("%d%%", figure), func(t *testing.T) {
+			r := newSettleRig(t)
+			r.fixerContext(figure, true, 31)
+			w := r.loopAtCycle2(3)
+			r.fixTick()
+			if compacts, freshes := r.fixerCounts(); compacts != 1 || freshes != 0 {
+				t.Fatalf("%d compactions and %d fresh starts, want one compaction", compacts, freshes)
+			}
+			if calls := r.rt.fixerCalls(); !after(calls, "compact", "prompt") {
+				t.Fatalf("calls %v, want cycle 2's prompt after the compaction", calls)
+			}
+			evs := r.eventsWith("fix.compacted", fmt.Sprintf("%d%% to 31%%", figure))
+			if len(evs) != 1 || !strings.Contains(evs[0].Text, "cycle 2") || !strings.Contains(evs[0].Text, "fix_compact_at 70") {
+				t.Fatalf("fix.compacted %+v", r.events(0, "fix.compacted"))
+			}
+			if n := len(r.events(0, "fix.fresh_session")) + len(r.events(0, "fix.context_unknown")); n != 0 {
+				t.Fatal("a compaction that worked also started the fixer fresh or warned")
+			}
+			if turn := r.turnNow(w.ID); turn.Context != fmt.Sprintf("compacted %d%% → 31%%", figure) || turn.Run != "r-fix-2" {
+				t.Fatalf("the turn record says %q of the cycle's context (run %s)", turn.Context, turn.Run)
+			}
+			if n := len(r.rt.fixerStarts()); n != 1 {
+				t.Fatalf("%d fresh starts: the compacted fixer was started anew", n)
+			}
+		})
 	}
 }
 
 // A fixer still at or above fix_compact_at after its /compact is started
 // fresh for the cycle (the port of the engine's test of this name):
 // fix.fresh_session says why, and the cycle's prompt, which carries the
-// findings, goes to the fresh session.
+// findings, goes to the fresh session. A figure at the key itself after
+// /compact, 70%, starts it fresh too (R-P3-3 of T4a.2b's review).
 func TestAFixerStillFullAfterCompactionStartsFresh(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		after int // the figure /compact leaves; -1: 82% still
+		left  int
+	}{
+		{name: "82% after /compact", after: -1, left: 82},
+		{name: "70% after /compact", after: 70, left: 70},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newSettleRig(t)
+			r.fixerContext(82, true, tc.after)
+			w := r.loopAtCycle2(3)
+			r.fixTick()
+			if compacts, freshes := r.fixerCounts(); compacts != 1 || freshes != 1 {
+				t.Fatalf("%d compactions and %d fresh starts, want one each", compacts, freshes)
+			}
+			if calls := r.rt.fixerCalls(); !after(calls, "compact", "fresh") || !after(calls, "fresh", "prompt") {
+				t.Fatalf("calls %v, want /compact, then the fresh start, then the prompt", calls)
+			}
+			evs := r.events(0, "fix.fresh_session")
+			want := fmt.Sprintf("its context was at %d%% after /compact (82%% before; fix_compact_at 70)", tc.left)
+			if len(evs) != 1 || !strings.Contains(evs[0].Text, want) {
+				t.Fatalf("fix.fresh_session %+v, want %q", evs, want)
+			}
+			if n := len(r.events(0, "fix.compacted")); n != 0 {
+				t.Fatalf("a compaction that left %d%% is recorded as compacted", tc.left)
+			}
+			if turn := r.turnNow(w.ID); turn.Context != fmt.Sprintf("fresh session (%d%% after /compact)", tc.left) || turn.Run != "r-fix-2" {
+				t.Fatalf("the turn record says %q (run %s)", turn.Context, turn.Run)
+			}
+		})
+	}
+}
+
+// A fixer still too full after /compact that does not quit for its fresh
+// session (it works, a dialog holds it: FreshFixer's fresh false, no error)
+// goes on in its conversation, as the engine's quitToRenew: no
+// fix.fresh_session, no fix.failed, and the cycle's prompt goes to the same
+// session, its fix.start saying its conversation goes on (R-P3-3 of T4a.2b's
+// review).
+func TestAFixerThatDoesNotQuitGoesOnInItsConversation(t *testing.T) {
 	r := newSettleRig(t)
 	r.fixerContext(82, true, -1)
+	r.rt.fixer.notQuit = true
 	w := r.loopAtCycle2(3)
 	r.fixTick()
 	if compacts, freshes := r.fixerCounts(); compacts != 1 || freshes != 1 {
-		t.Fatalf("%d compactions and %d fresh starts, want one each", compacts, freshes)
+		t.Fatalf("%d compactions and %d fresh starts asked, want one each", compacts, freshes)
 	}
-	if calls := r.rt.fixerCalls(); !after(calls, "compact", "fresh") || !after(calls, "fresh", "prompt") {
-		t.Fatalf("calls %v, want /compact, then the fresh start, then the prompt", calls)
+	if calls := r.rt.fixerCalls(); !after(calls, "fresh", "prompt") {
+		t.Fatalf("calls %v, want the prompt after the fresh start it did not take", calls)
 	}
-	evs := r.events(0, "fix.fresh_session")
-	if len(evs) != 1 || !strings.Contains(evs[0].Text, "its context was at 82% after /compact (82% before; fix_compact_at 70)") {
-		t.Fatalf("fix.fresh_session %+v", evs)
+	for _, kind := range []string{"fix.fresh_session", "fix.failed"} {
+		if evs := r.events(0, kind); len(evs) != 0 {
+			t.Fatalf("%s %+v for a fixer that goes on in its conversation", kind, evs)
+		}
 	}
-	if n := len(r.events(0, "fix.compacted")); n != 0 {
-		t.Fatal("a compaction that left 82% is recorded as compacted")
+	r.rt.mu.Lock()
+	prompts := len(r.rt.fixer.prompts)
+	r.rt.mu.Unlock()
+	if turn := r.turnNow(w.ID); prompts != 1 || turn.Run != "r-fix-2" || turn.State != turnRunning || turn.Context != "" {
+		t.Fatalf("the turn %+v (%d prompts), want cycle 2's prompt once, in the same session, with no context words", turn, prompts)
 	}
-	if turn := r.turnNow(w.ID); turn.Context != "fresh session (82% after /compact)" || turn.Run != "r-fix-2" {
-		t.Fatalf("the turn record says %q (run %s)", turn.Context, turn.Run)
+	if evs := r.eventsWith("fix.start", "cycle 2 of 3; its conversation goes on"); len(evs) != 1 || len(r.rt.fixerStarts()) != 1 {
+		t.Fatalf("fix.start %+v, want cycle 2's saying its conversation goes on, with no new start", r.events(0, "fix.start"))
 	}
 }
 

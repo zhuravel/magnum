@@ -28843,6 +28843,21 @@ skill versions); people add theirs to the sections before it, at the end of the 
     - `PromptFixer`'s `ErrFixerGone` with no live session (rt-prompt-no-gone): `PromptFixer` after the park in both rows
       of `TestResumeFixerGoesOnInTheParkedConversation`, no run made and nothing sent; it fails both on the error
       ignored (the identity check answers `ErrFixerIdentity` then) and with the identity check dropped too.
+  - Four rules of the lane's compaction and resend that no test pinned (R-P3-3). The code was right, so each test is
+    proved by the review's mutant, which now fails it (internal/factory):
+    - A figure at `fix_compact_at` itself compacts, before `/compact` and after it: the "70%" row of
+      `TestTheFixerCompactsBeforeACycleWhenItsContextIsHigh` (compacted from 70% to 31%) fails on key-boundary
+      (`p.Used <= at`), and the "70% after /compact" row of `TestAFixerStillFullAfterCompactionStartsFresh` (a fresh
+      session, "its context was at 70% after /compact") on after-boundary (`p.Used > at`).
+    - A fixer that does not quit for its fresh session goes on in its conversation (`freshStep`, as the engine's
+      `quitToRenew`): `TestAFixerThatDoesNotQuitGoesOnInItsConversation` (the fake `FreshFixer` answers fresh false,
+      `notQuit`): no `fix.fresh_session`, no `fix.failed`, the cycle's prompt once with no context words and
+      fix.start saying its conversation goes on; it fails on fresh-not-quit-fails.
+    - The resend of an attention raise runs with `[factory] fix` off too, as P3-6's entry says: the row "with
+      [factory] fix off before the resend" of `TestAnAttentionRaiseThatFailsIsSentAgain` (the key off with a
+      restart: the raise is sent once) fails on p36-resend-under-key (the resend after the key's check).
+  - The gate-lock rule (R-P3-4) has no code: this branch ran `go test` and `go vet` of one package at a time without
+    `-race` outside make, and every gate of several packages or with `-race` through make, under the gate lock.
 
 ## Learned rules
 

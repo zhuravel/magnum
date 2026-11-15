@@ -27,12 +27,13 @@ import (
 // nil: 20% shown, idle; reads are the clock's times of them), the
 // CompactFixer calls (onCompact runs at each, compactErr is their answer,
 // compactHang has them wait for their context's end, as a compaction a
-// restart cuts) and the FreshFixer calls (freshErr their answer). turns
-// are every turn's first prompt, StartFixer's and PromptFixer's, in order;
-// calls the order of the fixer's calls ("start", "resume", "pane",
-// "compact", "fresh", "prompt", "continue"). identity is the identity each
-// work's fixer pane acts as (StartFixer's role, a renewed resume's), which
-// ContinueFixer and PromptFixer refuse to go on as another
+// restart cuts) and the FreshFixer calls (freshErr their answer; notQuit,
+// the fixer would not quit, so it goes on in its conversation: fresh false,
+// no error). turns are every turn's first prompt, StartFixer's and
+// PromptFixer's, in order; calls the order of the fixer's calls ("start",
+// "resume", "pane", "compact", "fresh", "prompt", "continue"). identity is
+// the identity each work's fixer pane acts as (StartFixer's role, a renewed
+// resume's), which ContinueFixer and PromptFixer refuse to go on as another
 // (ErrFixerIdentity; refused, the prompts PromptFixer refused), and which
 // ResumeFixer renews (Renewed) when the resume's role acts as another, as
 // the runtime does; renewStale leaves a renewed pane acting as the old
@@ -59,6 +60,7 @@ type fakeFixer struct {
 	compactHang  bool
 	freshes      int
 	freshErr     error
+	notQuit      bool
 	turns        []runtime.FixerStart
 	calls        []string
 	identity     map[int64]string
@@ -200,7 +202,8 @@ func (f *fakeRuntime) CompactFixer(ctx context.Context, _ int64, _ string) error
 	return err
 }
 
-// FreshFixer starts the fake fixer fresh, or answers freshErr.
+// FreshFixer starts the fake fixer fresh, or answers freshErr, or finds it
+// would not quit (notQuit: fresh false, no error).
 func (f *fakeRuntime) FreshFixer(_ context.Context, work int64, role config.Role) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -209,7 +212,7 @@ func (f *fakeRuntime) FreshFixer(_ context.Context, work int64, role config.Role
 	if f.fixer.freshErr != nil {
 		return false, f.fixer.freshErr
 	}
-	return true, nil
+	return !f.fixer.notQuit, nil
 }
 
 // fixerTurns are every turn's first prompt to the fake fixer, a loop's
