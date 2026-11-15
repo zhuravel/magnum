@@ -80,6 +80,11 @@ func TestTheLoopRecordCountsTheFactorysFixLoops(t *testing.T) {
 	if again.Counts != l.Counts {
 		t.Fatalf("a settle of the same run counted again: %+v, want %+v", again.Counts, l.Counts)
 	}
+	var none fixLoop // a confirmed push whose report lists no commit is one commit, as magnum counts it (P3-5)
+	none.countSettle("r-none", fixwork.FixReport{}, true)
+	if none.Counts.Pushes != 1 || none.Counts.Commits != 1 {
+		t.Fatalf("a confirmed push that lists no commit counted %+v, want 1 push of 1 commit", none.Counts)
+	}
 	r.nextLoop()
 	if l := r.loop(w.ID); l.Counts.ByHand != 2 || l.Counts.Cycle != 1 || l.Counts.Pushes != 1 || l.Counts.Threads != 4 || l.leftToYou() {
 		t.Fatalf("the next loop's counts %+v (left to you %v), want the earlier loop's carried on and one more loop", l.Counts, l.leftToYou())

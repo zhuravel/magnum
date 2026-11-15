@@ -29607,6 +29607,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
     for the one magnum left (`queuedHeld`), else `magnum fix`; the loop's record begins with it (`beginLoop`). Test:
     `TestTheLoopRecordCountsTheFactorysFixLoops`' rows "magnum's held fix asked by autofix" (ByAutofix 1, ByHand 0,
     By "autofix"; failing first: ByHand 1 by "magnum fix") and "… by magnum fix" (ByHand 1).
+  - P3-5: `TestTheLoopRecordCountsTheFactorysFixLoops`' row of a confirmed push whose report lists no commit (1 push
+    of 1 commit, as magnum counts it), which kills settle-commits-raw; `TestAChangeOfMagnumsFixLoopChangesTheStatusFile`'s
+    rows "you stopped it while the PR still needs you" (a held loop you stop is done) and "the factory's loop ended
+    done after magnum's ended on you" (the factory's newest end stands over magnum's pre-flip LeftToYou), which kill
+    lefttoyou-any and wff-lefttoyou-kept.
 
 ## Learned rules
 
