@@ -29143,7 +29143,12 @@ skill versions); people add theirs to the sections before it, at the end of the 
     where the loop ends (the row "a carried call" of `TestAThreadTheOperatorResolvedByHandDropsItsCall`; mutant
     freshcarried-dropped). P3-9, a paused turn goes on with the external file its first prompt named, copied beside
     the next run's report, where the settle reads the decision it handed and sends one the fixer did not build back
-    to you (`TestAPausedTurnKeepsItsExternalFile`; mutant carry-external-dropped).
+    to you (`TestAPausedTurnKeepsItsExternalFile`; mutant carry-external-dropped). P3-10, a loop end whose read of
+    the threads fails counts every optional call as still yours, as the engine's `openOptionalAt` does, so the loop
+    ends as done rather than run a cycle on a call it cannot see you took (a row of
+    `TestALoopEndsAsDoneWhenItsOptionalCallIsAllThatIsLeft`, your reply after the call with the read failing; mutant
+    openoptional-readfail-zero, which runs that cycle). The review's words for the row ("so the loop does not end as
+    done") read the other way round; the code, the engine's and the mutant agree with the row as written.
 
 ## Learned rules
 

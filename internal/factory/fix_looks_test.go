@@ -2,6 +2,7 @@ package factory
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -401,18 +402,24 @@ func TestAnOpenLoopAtItsCapSaysTheOptionalWorkLeft(t *testing.T) {
 // the call; another open P3 beside it is still work, and so is the call
 // once your reply after it takes it (the port of the engine's test of this
 // name: openOptionalAt reads magnum's threads through the loop end's read).
+// A read of the threads that fails counts every optional call as still
+// yours, as the engine's openOptionalAt does: the loop ends as done rather
+// than run a cycle on a call it cannot see you took (the review of T4a.3a,
+// its P3-10).
 func TestALoopEndsAsDoneWhenItsOptionalCallIsAllThatIsLeft(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		open  int
-		reply bool          // your reply in the call's thread
-		at    time.Duration // when, from the settle that takes the call
-		next  bool
+		name      string
+		open      int
+		reply     bool          // your reply in the call's thread
+		at        time.Duration // when, from the settle that takes the call
+		next      bool
+		readFails bool // GitHub fails the loop end's read of the threads
 	}{
 		{name: "the call alone", open: 1},
 		{name: "a question of yours before the call", open: 1, reply: true, at: -time.Minute},
 		{name: "your reply after the call", open: 1, reply: true, at: 30 * time.Second, next: true},
 		{name: "another P3 beside it", open: 2, next: true},
+		{name: "your reply after the call, the threads read fails", open: 1, reply: true, at: 30 * time.Second, readFails: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newSettleRig(t)
@@ -435,6 +442,11 @@ func TestALoopEndsAsDoneWhenItsOptionalCallIsAllThatIsLeft(t *testing.T) {
 				t.Fatalf("the loop's optional calls %+v, want the call taken", l.Optional)
 			}
 			r.reReviewLeaves(0, tc.open)
+			if tc.readFails {
+				r.threads.mu.Lock()
+				r.threads.err = errors.New("HTTP 502")
+				r.threads.mu.Unlock()
+			}
 			r.fixes.endReReview(ref, "posted", "")
 			r.fixTick()
 			got := r.work(w.ID)
