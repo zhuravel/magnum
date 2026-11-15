@@ -12,6 +12,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/factory/runtime"
 	"github.com/zhuravel/magnum/internal/fixwork"
@@ -82,6 +83,32 @@ func TestTheLoopRecordCountsTheFactorysFixLoops(t *testing.T) {
 	r.nextLoop()
 	if l := r.loop(w.ID); l.Counts.ByHand != 2 || l.Counts.Cycle != 1 || l.Counts.Pushes != 1 || l.Counts.Threads != 4 || l.leftToYou() {
 		t.Fatalf("the next loop's counts %+v (left to you %v), want the earlier loop's carried on and one more loop", l.Counts, l.leftToYou())
+	}
+
+	// The held fix magnum left at the switch counts by who asked it, as
+	// magnum counts it (P3-4 of T4a.3b's review: every first cycle began as
+	// "magnum fix", so magnum's held autofix counted by hand).
+	for _, tc := range []struct {
+		by   string
+		want fixCounts
+	}{
+		{engine.AutofixBy, fixCounts{ByAutofix: 1, Cycle: 1}},
+		{"magnum fix", fixCounts{ByHand: 1, Cycle: 1}},
+	} {
+		t.Run("magnum's held fix asked by "+tc.by, func(t *testing.T) {
+			r := newSettleRig(t)
+			r.fixes.handOver(shopPR)
+			r.fixes.imports[shopPR] = FixImport{Held: &fixwork.HeldFix{At: flipAt.Add(-time.Minute), Head: headA, By: tc.by}}
+			r.fixTick()
+			w, err := r.reg.PRWorkOf(r.ctx, shopPR.Repo, shopPR.Number)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.turnOf(w.ID)
+			if l := r.loop(w.ID); l.Counts != tc.want || l.By != tc.by {
+				t.Fatalf("the counts once the imported held fix's turn went out: %+v by %q, want %+v by %q", l.Counts, l.By, tc.want, tc.by)
+			}
+		})
 	}
 }
 

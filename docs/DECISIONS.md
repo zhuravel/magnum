@@ -29601,6 +29601,12 @@ skill versions); people add theirs to the sections before it, at the end of the 
     (the disk) check the ask's words ("it starts when one of 1 fix loops is free (1 of [factory] fix_max_active = 1
     are at work)", "it starts once the factory's hold ends (disk: …)") and the stop's ("the fix queued while it waited
     for a free loop is dropped", "… while the factory was held …"), which kill wait-max-dropped and wait-hold-dropped.
+  - P3-4, **magnum's held autofix counts as autofix's**: startFix began every first cycle as `magnum fix`, though the
+    import keeps the held fix's asker (`fixwork.HeldFix.By`), so a held fix autofix asked counted in Counts.ByHand,
+    where magnum counts it as autofix's. `fixStartable` now says who asked the fix it lets start: the held fix's asker
+    for the one magnum left (`queuedHeld`), else `magnum fix`; the loop's record begins with it (`beginLoop`). Test:
+    `TestTheLoopRecordCountsTheFactorysFixLoops`' rows "magnum's held fix asked by autofix" (ByAutofix 1, ByHand 0,
+    By "autofix"; failing first: ByHand 1 by "magnum fix") and "… by magnum fix" (ByHand 1).
 
 ## Learned rules
 

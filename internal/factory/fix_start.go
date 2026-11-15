@@ -127,7 +127,7 @@ func (e *Engine) startFix(ctx context.Context, w registry.PRWork) bool {
 		e.refuseStart(ctx, w, why, retry)
 		return false
 	}
-	fp, no := e.fixStartable(ctx, w, ref)
+	fp, by, no := e.fixStartable(ctx, w, ref)
 	switch {
 	case no.dropped:
 		e.dropStart(ctx, w, no.why)
@@ -146,8 +146,8 @@ func (e *Engine) startFix(ctx context.Context, w registry.PRWork) bool {
 		return false
 	}
 	begin := e.cycleSpan // a next cycle keeps the loop's record (fix_rereview.go), its span opened
-	if w.Cycle <= 1 {    // a loop's first cycle
-		begin = func(w registry.PRWork) error { return e.beginLoop(w, "magnum fix") }
+	if w.Cycle <= 1 {    // a loop's first cycle, counted by who asked it
+		begin = func(w registry.PRWork) error { return e.beginLoop(w, by) }
 	}
 	if err := begin(w); err != nil {
 		e.log.Warn("fix lane: record a cycle's start", "work", w.ID, "err", err)
@@ -205,35 +205,41 @@ type startRefusal struct {
 // PR moved off the head it was held at, as magnum's startHeldFix drops it;
 // and so is a loop's first cycle queued at a head the PR moved off (J1 of
 // the brief check of T4a.3b: its start took the PR's new head and fixed it
-// against magnum's review of the old one), naming both heads.
-func (e *Engine) fixStartable(ctx context.Context, w registry.PRWork, ref PRRef) (FixPR, startRefusal) {
+// against magnum's review of the old one), naming both heads. by is who
+// asked the fix: the held fix's asker for the one magnum left (autofix
+// counts as autofix's, P3-4 of T4a.3b's review), else `magnum fix`.
+func (e *Engine) fixStartable(ctx context.Context, w registry.PRWork, ref PRRef) (fp FixPR, by string, no startRefusal) {
 	fp, err := e.d.Fixes.FixPR(ctx, ref)
 	switch {
 	case err != nil:
-		return FixPR{}, startRefusal{why: "magnum's registry cannot read the PR (" + err.Error() + ")", retry: true}
+		return FixPR{}, "", startRefusal{why: "magnum's registry cannot read the PR (" + err.Error() + ")", retry: true}
 	case !fp.Found || !fp.Open:
-		return FixPR{}, startRefusal{why: "magnum's registry has the PR closed or has no row of it"}
+		return FixPR{}, "", startRefusal{why: "magnum's registry has the PR closed or has no row of it"}
 	}
 	held, err := e.queuedHeld(w)
 	switch {
 	case err != nil:
-		return FixPR{}, startRefusal{why: "the held fix imported from magnum cannot be read (" + err.Error() + ")", retry: true}
+		return FixPR{}, "", startRefusal{why: "the held fix imported from magnum cannot be read (" + err.Error() + ")", retry: true}
 	case held != nil && fp.Head != held.Head:
-		return FixPR{}, startRefusal{why: fmt.Sprintf("the PR's head moved to %s since the fix magnum held was asked on %s (%s at %s): the "+
+		return FixPR{}, "", startRefusal{why: fmt.Sprintf("the PR's head moved to %s since the fix magnum held was asked on %s (%s at %s): the "+
 			"held fix is dropped, as magnum drops it", textx.ShortSHA(fp.Head), textx.ShortSHA(held.Head), cmp.Or(held.By, "magnum fix"),
 			held.At.Local().Format("Jan 2 15:04"))}
 	case w.Cycle <= 1 && w.Head != "" && fp.Head != w.Head:
-		return FixPR{}, startRefusal{why: fmt.Sprintf("the queued fix is dropped: the head moved to %s since it was asked on %s, where "+
+		return FixPR{}, "", startRefusal{why: fmt.Sprintf("the queued fix is dropped: the head moved to %s since it was asked on %s, where "+
 			"magnum's review was; `magnum fix %s` asks one at the new head", textx.ShortSHA(fp.Head), textx.ShortSHA(w.Head), workKey(w)),
 			dropped: true}
 	case !fp.HasReview:
-		return FixPR{}, startRefusal{why: "magnum has posted no review of the PR: nothing to fix"}
+		return FixPR{}, "", startRefusal{why: "magnum has posted no review of the PR: nothing to fix"}
 	case w.Cycle <= 1 && fp.Review.Findings() == 0 && fp.Review.OpenProblems() == 0 && !e.reviewDescribes(w.Repo, w.Number, fp.Review.SHA):
 		// a loop's next cycle is never a fix of nothing (the engine's prepareFix: no job of a cycle after the first is
 		// alone): its loop's end found work in the re-review, the optional work under autofix = "open" among it
-		return FixPR{}, startRefusal{why: fmt.Sprintf("magnum's last review of the PR, at %s, found nothing to fix", textx.ShortSHA(fp.Review.SHA))}
+		return FixPR{}, "", startRefusal{why: fmt.Sprintf("magnum's last review of the PR, at %s, found nothing to fix", textx.ShortSHA(fp.Review.SHA))}
 	}
-	return fp, startRefusal{}
+	by = "magnum fix"
+	if held != nil {
+		by = cmp.Or(held.By, by)
+	}
+	return fp, by, startRefusal{}
 }
 
 // dropStart drops PR work w's queued fix at its start, for why (the PR
