@@ -29296,6 +29296,35 @@ skill versions); people add theirs to the sections before it, at the end of the 
     in `nextLoop`. The engine's rows that have no factory port: "with --done" (the factory's decide and done are
     separate kinds, so no payload carries both), and "no free slot" and "a person's agent in the pinned slot" (the
     engine's review slot and its pin; the factory's start waits in line for a fix copy, which F1 makes no refusal).
+  - fix_comment, fix_description and the App fixer's replies (items 2 and 3), ported by name in fix_comment_test.go:
+    the code is the factory's inputs to the shared readers (its logins, `magnumLogins`, carry the fixer App's, and
+    its file is fixwork's `ExternalOf`), all of it right, so each test is proved by a named mutant. The mutant that
+    drops the fixer App's logins from `magnumLogins` fails `TestAChatCommentOfTheAppAnswersAnotherReviewersThread`
+    (the App's chat comment answers rev-ann's thread in the file; the reviewer's reply after it, the marker in the
+    reviewer's own comment and an App that is not the watch's fixer answer nothing), `TestAChatCommentAnswersARemarkItLinks`,
+    `TestAChatCommentIsNoAuthorsWordAndNoRemark` (the conversation's remarks before the App's comment and review body
+    stay; your word after them moves your last word), `TestAChatCommentIsNeverTheAuthorsDecision` (the next loop's
+    file: no decision from the App's comment after the call, yours before it stands),
+    `TestTheAppFixersRepliesAnswerExternalItems` and `TestUnderAnAppFixerTheAuthorsHandRepliesAreNotUnmarked` (whose
+    own mutant, `sinceTurn` counting your reply under a fixer App, fails it too).
+    `TestAChatCommentInMagnumsThreadIsNoRebuttal` reads magnum's threads with the factory's logins (fixwork's
+    `MagnumThreadsOf`, as the optional calls' look reads them; the mutant that drops `IsOwnAnswer` there fails it).
+    `TestAnAppFixersReplyInMagnumsThreadStartsAReplyRound`: the reply round is magnum's poll (the engine's test keeps
+    pinning it); the factory's half is its read of magnum's threads now, where the App's won't-fix reply is an
+    answer, not magnum's word (failing on the mutant that reads it as magnum's reviewer's).
+    `TestTheRetroTagsTheFixerAppsRepliesAsTheFixers`: the retro's logins are magnum's (the engine's test keeps
+    pinning them); the factory's fixer posts only as a declared identity, whose login the retro lists, and an
+    undeclared fix_identity starts no fixer. `TestTheFixJobTellsTheFixerThatThePRIsTheOperatorsOwn` (every turn's
+    prompt says the PR is yours; mutant OwnPR false) and `TestAReviewsDescriptionLineIsTheFixersWork` (fixwork's
+    `ReviewDescribes` table, and the factory's ask takes a review with no finding but its `Description: ✗` line and
+    refuses one with neither; mutant: the ask's check of the line dropped). Left: fix_comment_test's
+    `TestAResolvedThreadTheAppAnsweredIsNoItem` (a thread a fixer login resolved stays an item of the look's,
+    `othersItemsOf` with its resolvers: the factory's file never lists a resolved thread) to T4d, with the look's
+    halves of the chat tests above (`othersItemsOf`, `magnumItemsOf`); `TestAChatCommentStartsNoReplyRound` stays the
+    engine's (magnum's poll, plan section 2), as does the reply-round half of the App test. fix_description_test's
+    `TestALoopGoesOnWhenItsReReviewFindsTheDescriptionUntrue` has T4a.2's replacement (the description rows of
+    `TestACleanReReviewEndsTheLoop` and `TestAChangesRequestedReReviewWithNoNewFindingsIsNotClean`), and
+    `TestTheLookStartsALoopOnAReviewsDescriptionLine` is T4d's.
 
 ## Learned rules
 
