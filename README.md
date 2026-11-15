@@ -4174,7 +4174,10 @@ the `c` key of the board, the status dashboard and the factory screen start a CI
   head already). A fixer that runs out of the
   role's `timeout` is asked once to stop its background tasks and write its report now (the `fix.time_up`
   warning); the job fails if no report comes within 5 more minutes.
-- `magnum stats` counts fix cycles per day and repository in a FIX CYCLES table. They are not rounds.
+- `magnum stats` counts fix cycles per day and repository in a FIX CYCLES table. They are not rounds. For a
+  PR the factory fixes, the cycles are Magnum's fixer runs before its handover and the factory's from it (read
+  from the factory's agents store, which the command never migrates), each cycle counted once; a PR the way back
+  returned counts Magnum's whole.
   `magnum doctor` checks that the fix skill and prompt resolve and that the identity the fix role acts as is
   a `gh` identity whose login works, one line per identity when watches poll as different ones.
 

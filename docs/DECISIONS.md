@@ -29495,6 +29495,18 @@ skill versions); people add theirs to the sections before it, at the end of the 
     order: `TestAFixLoopShowsInTheStatusComment`'s rows "split at the flip" (no flip: magnum's loop; the factory's
     fixer at work, cycle 2 of 4 over magnum's stale cycle 1 of 3; the factory's work holding nothing, no fixing
     line; the way back returned it: magnum's loop).
+  - `magnum stats`' FIX CYCLES counts magnum's fix runs; the factory's fixer runs are in its agents store
+    (`paths.FactoryAgentsDB`, the same schema), on the rows of its PRs' fix work (repository factory-fix/fix, each
+    naming its PR by its page). `statsFixRunsAtTheFlip` splits them at magnum's owner rows (`statsFlips`; one that does
+    not read fails the command, as a guess would): a PR the factory fixes counts magnum's runs before its flip and
+    the factory's from it (`statsFactoryFixRuns`, which opens the agents store without migrating it and maps each run
+    to magnum's PR); a PR with no owner row counts magnum's whole and none of the factory's; no agents store, and no
+    owner row at all, read nothing more. A turn the factory went on with after its fixer's pause is a run of its own,
+    as each of magnum's fixer runs is. Test: `TestStatsCountsFixCycles`' rows "split at the flip" (magnum's run
+    before the flip and the factory's after it counted, each on its day; magnum's after the flip, the factory's
+    before it and the factory's of a PR magnum fixes not), failing first on the base (no split: magnum's run after
+    the flip counted, the factory's none), and killed by the mutants that drop the factory's runs or take them
+    whatever the owner row says.
 
 ## Learned rules
 

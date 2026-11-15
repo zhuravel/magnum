@@ -12,6 +12,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -26,6 +27,11 @@ import (
 
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/factory/runtime"
+	"github.com/zhuravel/magnum/internal/fixwork"
+	"github.com/zhuravel/magnum/internal/fsx"
+	"github.com/zhuravel/magnum/internal/github"
+	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/tui"
 )
@@ -154,7 +160,7 @@ func runStats(c *Context, f statsFlags, pos []string) int {
 			return inspUsage(c, "stats", err.Error(), statsUsage)
 		}
 	}
-	r, err := statsGather(ctx, a.Store, c.Config, since, now, repo)
+	r, err := statsGather(ctx, a.Store, c.Layout, c.Config, since, now, repo)
 	if err != nil {
 		return cmdFail(c, "stats", err)
 	}
@@ -398,12 +404,17 @@ type statsSource struct {
 }
 
 // statsGather reads the window's runs, findings and events and computes the
-// report; repo ("owner/name", or "" for all) keeps one repository.
-func statsGather(ctx context.Context, st *store.Store, cfg *config.Config, since, now time.Time, repo string) (statsReport, error) {
+// report; repo ("owner/name", or "" for all) keeps one repository. The fix
+// cycles of a PR the factory fixes are split at its flip, the factory's read
+// from its agents store in layout l (statsFixRunsAtTheFlip).
+func statsGather(ctx context.Context, st *store.Store, l paths.Layout, cfg *config.Config, since, now time.Time, repo string) (statsReport, error) {
 	// A round kept below began at or after since, so its round.end events
 	// are not older than since either: one event query serves all kinds.
 	runs, err := st.RunsOfRoundsSince(ctx, since)
 	if err != nil {
+		return statsReport{}, err
+	}
+	if runs, err = statsFixRunsAtTheFlip(ctx, st, l, since, runs); err != nil {
 		return statsReport{}, err
 	}
 	findings, err := st.FindingsSince(ctx, since)
@@ -513,6 +524,115 @@ func (s *statsAccs) do(day, repo string, fn func(*statsAcc)) {
 	}
 	fn(g)
 	fn(s.total)
+}
+
+// statsFixRunsAtTheFlip is runs, magnum's runs of the window's rounds, with
+// the fix cycles split at the flip (DECISIONS "The fix data's readers split
+// at the flip"): for a PR whose owner row names the factory or the way back
+// (statsFlips), magnum's fix runs before its flip and the factory's from it
+// (statsFactoryFixRuns); a PR with no owner row (no flip, or the way back
+// returned it) keeps magnum's whole and none of the factory's.
+func statsFixRunsAtTheFlip(ctx context.Context, st *store.Store, l paths.Layout, since time.Time, runs []store.RoundRun) ([]store.RoundRun,
+	error) {
+	flips, err := statsFlips(ctx, st)
+	if err != nil || len(flips) == 0 {
+		return runs, err
+	}
+	out := make([]store.RoundRun, 0, len(runs))
+	for _, rr := range runs {
+		if at, ok := flips[rr.PRID]; ok && rr.Kind == store.RunFix && !rr.CreatedAt.Before(at) {
+			continue // from the flip on, the factory's fix runs count
+		}
+		out = append(out, rr)
+	}
+	theirs, err := statsFactoryFixRuns(ctx, st, l, since, flips)
+	if err != nil {
+		return nil, err
+	}
+	return append(out, theirs...), nil
+}
+
+// statsFlips are the flips of the PRs magnum's owner rows hand to the
+// factory (or take back from it), by magnum's PR id: when the factory's fix
+// records of each begin (fixwork.FixOwner.Since). A row that does not read
+// is an error: the split would be a guess.
+func statsFlips(ctx context.Context, st *store.Store) (map[int64]time.Time, error) {
+	rows, err := st.KVValues(ctx, "pr.*.fix_owner")
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int64]time.Time, len(rows))
+	for key, raw := range rows {
+		var id int64
+		if _, err := fmt.Sscanf(key, "pr.%d.fix_owner", &id); err != nil || fixwork.KVPRFixOwner(id) != key {
+			continue
+		}
+		o, err := fixwork.ParseFixOwner(raw)
+		if err != nil {
+			return nil, fmt.Errorf("magnum's owner row of PR %d: %w", id, err)
+		}
+		out[id] = o.Since()
+	}
+	return out, nil
+}
+
+// statsFactoryFixRuns are the factory's fix runs since since of the PRs it
+// fixes, from its flip on (flips), from its agents store in layout l: its
+// fixers' runs (kind fix) hang on the rows of its PRs' fix work (repository
+// factory-fix/fix, runtime.FixRowOwner), each naming its PR by its page; each
+// run comes as magnum's PR, with its repository and number. No agents store
+// has none; the CLI never migrates it.
+func statsFactoryFixRuns(ctx context.Context, st *store.Store, l paths.Layout, since time.Time, flips map[int64]time.Time) ([]store.RoundRun,
+	error) {
+	if !fsx.Exists(l.FactoryAgentsDB()) {
+		return nil, nil
+	}
+	ag, err := openFactoryAgentsStore(l)
+	if err != nil {
+		return nil, err
+	}
+	defer ag.Close()
+	runs, err := ag.RunsOfRoundsSince(ctx, since)
+	if err != nil {
+		return nil, fmt.Errorf("the factory's agents store: %w", err)
+	}
+	pages := map[int64]string{}
+	var out []store.RoundRun
+	for _, rr := range runs {
+		if rr.Kind != store.RunFix || rr.Repo != runtime.FixRowOwner+"/"+runtime.FixRowName {
+			continue
+		}
+		page, ok := pages[rr.PRID]
+		if !ok {
+			row, err := ag.PRByID(ctx, rr.PRID)
+			if err != nil {
+				return nil, fmt.Errorf("the factory's agents store: %w", err)
+			}
+			page, pages[rr.PRID] = row.URL, row.URL
+		}
+		owner, name, number, err := github.ParseRef(page, "")
+		if err != nil {
+			continue // a row that names no PR's page
+		}
+		repo, err := st.RepoByFullName(ctx, owner+"/"+name)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		} else if err != nil {
+			return nil, err
+		}
+		pr, err := st.PRByRepoNumber(ctx, repo.ID, number)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		} else if err != nil {
+			return nil, err
+		}
+		if at, ok := flips[pr.ID]; !ok || rr.CreatedAt.Before(at) {
+			continue // magnum fixes the PR, or a run from before its flip
+		}
+		rr.PRID, rr.Repo, rr.Number = pr.ID, repo.FullName(), number
+		out = append(out, rr)
+	}
+	return out, nil
 }
 
 // statsCompute builds the report. runs are the runs of the rounds that have
