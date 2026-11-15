@@ -101,8 +101,9 @@ type loopSpan struct {
 	To   time.Time `json:"to,omitzero"`
 }
 
-// fixLoopSpans bounds the loops' spans a record keeps.
-const fixLoopSpans = 10
+// fixLoopSpans bounds the cycles' spans a record keeps: ten loops' worth
+// of fix_cycles' default 3, the reach a span per loop had.
+const fixLoopSpans = 30
 
 // openSpan starts a span at now, closing at now one still open (a crash
 // cut the end that would have closed it), so no span runs on past the

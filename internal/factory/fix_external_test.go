@@ -601,3 +601,24 @@ func TestTheFirstLoopAfterTheHandoverTakesMagnumsCalls(t *testing.T) {
 		})
 	}
 }
+
+// A span per cycle keeps the reach the record had with a span per loop:
+// the spans of the last ten loops of fix_cycles' default three cycles
+// each, so a gh fixer's word in the oldest of them is still held for the
+// fixer's (busy), and older ones go.
+func TestTheLoopRecordKeepsTheSpansOfItsLastTenLoops(t *testing.T) {
+	var l fixLoop
+	at := t0
+	for range 11 * 3 {
+		l.openSpan(at)
+		at = at.Add(time.Hour)
+		l.closeSpan(at)
+		at = at.Add(time.Hour) // the re-review between the cycles
+	}
+	busy := l.busy(at)
+	oldest := t0.Add(3 * 2 * time.Hour) // the first loop of the last ten, 30 minutes into its first cycle
+	if !busy(oldest.Add(30*time.Minute)) || busy(oldest.Add(-90*time.Minute)) || len(l.Spans) != 30 {
+		t.Fatalf("%d spans from %v: the last ten loops' first cycle busy %v, the loop before it %v; want 30, only the last ten loops'",
+			len(l.Spans), l.Spans[0].From, busy(oldest.Add(30*time.Minute)), busy(oldest.Add(-90*time.Minute)))
+	}
+}

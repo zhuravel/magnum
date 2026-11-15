@@ -29116,7 +29116,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
     closed span per cycle, and the next loop's file marks your reply your decision, with its link) and the gh rows of
     `TestTheFirstLoopAfterTheHandoverTakesMagnumsCalls` (magnum's fixer's unmarked reply after the imported call,
     before the handover: no decision, which failed; your reply after the handover, before the first loop: your
-    decision).
+    decision). A span per cycle fills the record's bound faster than a span per loop did, and a span pushed out of it
+    lets a gh fixer's word in that time read as yours, so the record keeps 30 spans, ten loops of `fix_cycles`'
+    default 3, the reach its 10 loop spans had (`TestTheLoopRecordKeepsTheSpansOfItsLastTenLoops`, failing first with
+    10).
   - The review's P3s on code that was right get their tests, each proved by the review's surviving mutant, with no
     change of behavior: P3-3, a watch that polls as another identity than it reviews as (`poll_identity` poller,
     identity talkable-app, as the operator's watches poll as the App) has every read and the floor's record and rate
