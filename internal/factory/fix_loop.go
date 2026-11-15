@@ -412,6 +412,9 @@ type fixReReview struct {
 	Request  int64          `json:"request,omitempty"`
 	Asked    time.Time      `json:"asked,omitzero"`
 	Answered time.Time      `json:"answered,omitzero"`
+	// Local is the cycle's last local round, which the request names
+	// (fixwork.LocalRound: fix_local.go), nil when the cycle ran none.
+	Local *fixwork.LocalRound `json:"local,omitempty"`
 }
 
 // loopAttention is the attention a loop's end asked magnum to raise on the
@@ -720,6 +723,7 @@ func (e *Engine) endFixLoop(ctx context.Context, w registry.PRWork, end loopEndi
 	if err := e.d.Runtime.ParkFixer(ctx, w.ID); err != nil {
 		e.log.Warn("fix lane: park the fixer of a loop that ended", "work", w.ID, "err", err)
 	}
+	e.stopFixRound(ctx, w) // fix_local.go: no local round runs on in a checkout let go
 	e.releaseFix(ctx, w, "", "its fix loop ended")
 	delete(e.fixRuns, w.ID)
 	delete(e.fixNotes, w.ID)

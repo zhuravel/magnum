@@ -85,7 +85,7 @@ func (e *Engine) reReview(ctx context.Context, w registry.PRWork, l fixLoop) {
 		}
 		if got.Request == 0 {
 			id, err := e.askMagnum(ctx, engine.ReqReview, engine.ReviewPayload{PRTarget: engine.PRTarget{Repo: w.Repo, Number: w.Number},
-				FixRef: &rr.Ref})
+				FixRef: &rr.Ref, LocalRound: rr.Local}) // the cycle's last local round (fix_local.go); magnum decides
 			if err != nil {
 				if now.Sub(rr.Intent) >= fixAskFor {
 					e.endFixLoop(ctx, w, loopEnding{kind: "fix.failed", cause: causeFailed, msg: withCalls(fmt.Sprintf("fix settle failed: magnum's re-review "+

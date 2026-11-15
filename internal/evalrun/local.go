@@ -55,19 +55,43 @@ import (
 // its own (gitx.Isolated: none of the copy's attributes or merge drivers
 // apply), as the diff and the review boundary; RunLocal writes it as the
 // round's remerge.diff (engine.LocalRound.RemergeFile), and a narrow round
-// without it never starts.
+// without it never starts. Work, in place of TaskID, marks a fix cycle's
+// local round on a PR's fix work (DECISIONS "A fix cycle's local rounds"):
+// the change is the fixer's commits on the PR's head in its fix checkout,
+// the round's synthetic number is LocalWorkNumber(Work, Round), and its
+// scratch directory goes in ScratchRoot, the PR work's folder, which such a
+// round needs.
 type LocalCase struct {
 	Checkout, BaseSHA, HeadSHA, Branch, Title, Body, TicketMD, AnswersMD string
 	Watch                                                                config.Watch
 	Roles                                                                []string
 	Round                                                                int
 	TaskID                                                               int64
+	Work                                                                 int64
 	Repo, Base                                                           string
 	Env                                                                  map[string]string
 	ScratchRoot                                                          string
 	NoNotes                                                              bool
 	Remerge                                                              bool
 	RemergeDiff                                                          string
+}
+
+// number is c's synthetic PR number: its work's (LocalWorkNumber) for a fix
+// cycle's round, else its task's (LocalNumber); 0 when none is kept for it.
+func (c LocalCase) number() int {
+	if c.Work != 0 {
+		return LocalWorkNumber(c.Work, c.Round)
+	}
+	return LocalNumber(c.TaskID, c.Round)
+}
+
+// owner names whose round c is, for its errors and messages: "task <id>"
+// or "PR work <id>".
+func (c LocalCase) owner() string {
+	if c.Work != 0 {
+		return fmt.Sprintf("PR work %d", c.Work)
+	}
+	return fmt.Sprintf("task %d", c.TaskID)
 }
 
 // ConfigError is a local round that cannot run for a configuration problem
@@ -198,6 +222,27 @@ func LocalNumber(taskID int64, round int) int {
 		return localNumberBase + int(taskID)*10 + round
 	}
 	return localHighBase + int(taskID)*100 + round
+}
+
+// The bounds of a fix cycle's local rounds' synthetic numbers
+// (LocalWorkNumber): MaxLocalWork is the last PR work a number is kept
+// for, and localWorkBase where their numbers start, past every task's.
+const (
+	MaxLocalWork  = 9_999_999
+	localWorkBase = 20_000_000
+)
+
+// LocalWorkNumber is the synthetic PR number of round n of PR work work's
+// local rounds (a fix cycle's, before the fixer's push): 20000000 + work ×
+// 100 + the round's last two digits counted from 1 (round 100 takes round
+// 1's again: two rounds of one PR's fix work never run at once), past every
+// number of a task's round, so none shares one. It is 0 for a work of 1 to
+// MaxLocalWork or a round of 1 or more it is not.
+func LocalWorkNumber(work int64, n int) int {
+	if work < 1 || work > MaxLocalWork || n < 1 {
+		return 0
+	}
+	return localWorkBase + int(work)*100 + (n-1)%MaxLocalRound + 1
 }
 
 // LocalNumberFormula is the rule LocalNumber numbers round `round` by, as
@@ -350,7 +395,11 @@ func RunLocal(ctx context.Context, d Deps, c LocalCase) (LocalResult, error) {
 		return LocalResult{}, fmt.Errorf("evalrun: a local round needs the copy's absolute path, not %q", c.Checkout)
 	case !fullSHA.MatchString(c.BaseSHA) || !fullSHA.MatchString(c.HeadSHA):
 		return LocalResult{}, errors.New("evalrun: a local round needs the change's base and head as full commit ids")
-	case LocalNumber(c.TaskID, c.Round) == 0:
+	case c.Work != 0 && c.number() == 0:
+		return LocalResult{}, fmt.Errorf("evalrun: a fix cycle's local round needs its PR work (1 to %d) and a round from 1 (work %d, round %d)", MaxLocalWork, c.Work, c.Round)
+	case c.Work != 0 && c.ScratchRoot == "":
+		return LocalResult{}, fmt.Errorf("evalrun: a fix cycle's local round needs its scratch folder, the PR work's (work %d)", c.Work)
+	case c.number() == 0:
 		return LocalResult{}, fmt.Errorf("evalrun: a local round needs its task (1 to %d) and a round of 1 to %d (task %d, round %d)", MaxLocalTask, MaxLocalRound, c.TaskID, c.Round)
 	case !ok || owner == "" || name == "" || strings.Contains(name, "/"):
 		return LocalResult{}, fmt.Errorf("evalrun: a local round needs its repository as owner/name, not %q", c.Repo)
@@ -361,7 +410,7 @@ func RunLocal(ctx context.Context, d Deps, c LocalCase) (LocalResult, error) {
 	if err != nil {
 		return LocalResult{}, err
 	}
-	number := LocalNumber(c.TaskID, c.Round)
+	number := c.number()
 	tag, err := localTag()
 	if err != nil {
 		return LocalResult{}, err
@@ -395,7 +444,7 @@ func RunLocal(ctx context.Context, d Deps, c LocalCase) (LocalResult, error) {
 	notes := !c.NoNotes
 	if notes {
 		if err := copyNotes(d.Layout, layout, owner, name); err != nil {
-			d.warn("local round %d of task %d: the repository notes stay out of it: %v", c.Round, c.TaskID, err)
+			d.warn("local round %d of %s: the repository notes stay out of it: %v", c.Round, c.owner(), err)
 			notes = false
 		}
 	}
@@ -414,7 +463,7 @@ func RunLocal(ctx context.Context, d Deps, c LocalCase) (LocalResult, error) {
 	if run == nil {
 		run = d.runLocalRound
 	}
-	d.progress("local round %d of task %d in herdr workspace \"eval %s#%d\", agents tagged %s (blind, nothing is posted)", c.Round, c.TaskID, name, number, tag)
+	d.progress("local round %d of %s in herdr workspace \"eval %s#%d\", agents tagged %s (blind, nothing is posted)", c.Round, c.owner(), name, number, tag)
 	res, runErr := run(ctx, LocalReviewConfig(d.Config), layout, tag, lr)
 	out := LocalResult{Outcome: cmp.Or(res.Outcome, pipeline.OutcomeError), ReportDir: res.ReportDir, Round: c.Round, Number: number, Tag: tag,
 		Scratch: scratch, Error: res.Error}

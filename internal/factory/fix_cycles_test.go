@@ -83,6 +83,19 @@ func TestTheLoopRecordCountsTheFactorysFixLoops(t *testing.T) {
 	if l := r.loop(w.ID); l.Counts.ByHand != 2 || l.Counts.Cycle != 1 || l.Counts.Pushes != 1 || l.Counts.Threads != 4 || l.leftToYou() {
 		t.Fatalf("the next loop's counts %+v (left to you %v), want the earlier loop's carried on and one more loop", l.Counts, l.leftToYou())
 	}
+
+	// A cycle whose fixer took two turns around a local round (its held
+	// fix, then its push: DECISIONS "A fix cycle's local rounds") counts
+	// once (the reviewer's Q2 on T5a): one turn of the fixer's, the one
+	// push and its threads, from the last turn's report.
+	lr := newLocalFixRig(t, cleanRound)
+	lw, lrun := lr.fixerAtWork(lr.fixes, shopPR)
+	lr.heldTurn(lrun, headB)
+	lr.pushTurn(lw, headB)
+	if l := lr.loop(lw.ID); l.Counts != (fixCounts{ByHand: 1, Cycle: 1, Pushes: 1, Commits: 1, Threads: 2, Settled: l.Counts.Settled}) || l.Runs != 1 ||
+		l.Counts.Settled == lrun {
+		t.Fatalf("the counts of a cycle of two turns: %+v, %d turns; want the one cycle once, settled from its last turn", l.Counts, l.Runs)
+	}
 }
 
 // loopAtCycle2 runs a loop on shopPR, of cap cycles, to the start of its

@@ -139,6 +139,9 @@ type fixerTurn struct {
 	Outcome      string              `json:"outcome,omitempty"`
 	Resume       *fixerResume        `json:"resume,omitempty"`
 	Context      string              `json:"context,omitempty"`
+	// Local is the cycle's local review (fix_local.go): nil for a cycle that
+	// runs none, whose turn pushes as before.
+	Local *cycleLocal `json:"local,omitempty"`
 }
 
 // turnPath is turn.json of PR work w.
@@ -217,6 +220,8 @@ func (e *Engine) tendFix(ctx context.Context, w registry.PRWork) {
 			e.pausedTurn(ctx, w, t)
 		case turnSettlePending:
 			e.settleTurn(ctx, w, t)
+		case turnLocal: // its held fix ended: the cycle's local review (fix_local.go)
+			e.tendLocal(ctx, w, t)
 		case turnSettled:
 			e.afterSettle(ctx, w, t)
 		case turnUnconfirmed: // its end did not land: a restart cut it
@@ -304,11 +309,12 @@ func (e *Engine) startTurn(ctx context.Context, w registry.PRWork) {
 	if e.threadsWait(ctx, w, "its start") { // the start reads the other reviewers' items as the poll identity
 		return
 	}
+	in, local := e.holdInput(e.fixerInput(w, run, fc), fc.Head) // fix_local.go: its push held for the cycle's local review
 	turn := fixerTurn{Work: w.ID, Cycle: w.Cycle, Checkout: fc.Name, CheckoutPath: fc.Path, HeadBefore: fc.Head, Identity: run.role.Identity,
-		Timeout: run.role.Timeout.Duration, State: turnRunning}
+		Timeout: run.role.Timeout.Duration, State: turnRunning, Local: local}
 	l := e.loopOf(w)
 	started, err := e.d.Runtime.StartFixer(ctx, runtime.FixerStart{Work: w.ID, Key: workKey(w), Checkout: fc.Path, Env: e.fixerEnv(run, fc),
-		Role: run.role, Cycle: w.Cycle, Input: e.fixerInput(w, run, fc), External: fixwork.ExternalFile, Notes: e.notesOf(w), Record: func(ctx context.Context, r store.Run) error {
+		Role: run.role, Cycle: w.Cycle, Input: in, External: fixwork.ExternalFile, Notes: e.notesOf(w), Record: func(ctx context.Context, r store.Run) error {
 			read := e.readExternal(ctx, w, run.pr, l) // fix_external.go: read once the start goes out
 			if err := e.othersWait(ctx, w, read, "its start"); err != nil {
 				return err // rate limited: no prompt without the other reviewers' items

@@ -887,9 +887,9 @@ if [[ -f $fdb ]]; then
 		          substr(l.opened_head, 1, 12) as head
 		   from pr_links l where l.opened_at >= '$fsince' order by l.opened_at"
 		echo
-		echo "## Factory local review cycles"
+		echo "## Factory local review cycles (the tasks'; a fix cycle's local rounds, a PR work's, have no task and are left out)"
 		fq "select task_id as task, n, exit, substr(head_after, 1, 12) as head, tokens, substr(started_at, 1, 16) as started
-		   from review_cycles where started_at >= '$fsince' order by task_id, n"
+		   from review_cycles where task_id is not null and started_at >= '$fsince' order by task_id, n"
 		fq "select f.task_id as task, coalesce(f.priority, '-') as pri, f.class, f.verdict, f.outcome, f.blocking, count(*) as n
 		   from review_findings f join review_cycles c on c.task_id = f.task_id and c.n = f.first_cycle
 		   where c.started_at >= '$fsince' group by 1, 2, 3, 4, 5, 6 order by 1, 7 desc"

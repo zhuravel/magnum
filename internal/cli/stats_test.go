@@ -1149,6 +1149,14 @@ func TestStatsCountsFixCycles(t *testing.T) {
 				paused(statsOct(3, 16, 5), runtime.FixerContinued), ended(statsOct(3, 21, 0))}, 1},
 			{"stopped during its pause, then a new loop's first cycle", []statsRunSpec{paused(statsOct(3, 10, 0), ""),
 				ended(statsOct(3, 18, 0))}, 2},
+			// A cycle whose fixer took two turns around a local round (the
+			// held fix, then the push: DECISIONS "A fix cycle's local
+			// rounds") counts once (the reviewer's Q2 on T5a): the push
+			// turn goes on from the held one, which ended and is marked
+			// continued.
+			{"two turns around a local round", []statsRunSpec{{round: 1, role: "claude-fix", kind: store.RunFix, state: store.RunEnded,
+				outcome: runtime.FixerContinued, created: statsOct(3, 10, 0), submitted: statsOct(3, 10, 0), ended: statsOct(3, 10, 20)},
+				ended(statsOct(3, 11, 0))}, 1},
 		} {
 			t.Run(c.name, func(t *testing.T) {
 				f := newInspFixture(t)

@@ -1699,6 +1699,9 @@ type FixPromptInput struct {
 	// replies in no thread.
 	CIOnly bool
 	CIFile string
+	// HoldPush: the run's push waits for the factory's local review of its
+	// commits (RoleData.HoldPush).
+	HoldPush bool
 }
     FixPromptInput is what the fix job knows beyond the PR, the role and the
     run that FixPrompt reads: the PR's branch (HeadRef), the review it fixes
@@ -3470,6 +3473,13 @@ type RoleData struct {
 	// gh fixer's) and the login its commits, push and replies carry ("" =
 	// the PR author's, a gh fixer's).
 	PushCommand, FixerLogin string
+	// HoldPush is the fix prompt's too: the factory's fix cycle runs its
+	// local review on the fixer's commits before they go out (DECISIONS "A
+	// fix cycle's local rounds"), so the prompt names no push line and asks
+	// for the commits and the report alone: the fixer pushes, replies and
+	// edits the description in a later turn of the cycle, which names the
+	// push line then. false = today's prompt.
+	HoldPush bool
 	// NoFindings is the fix prompt's too: the review found nothing and left
 	// nothing open, so the fixer handles ExternalFile's unanswered items
 	// alone, and merges the base when the PR conflicts with it (the fix job
@@ -6572,8 +6582,15 @@ type Factory struct {
 	// DefaultFixMaxActive). Fixes do not count toward MaxActive.
 	FixMaxActive int `toml:"fix_max_active"`
 	// FixLocalReview has a fix cycle run magnum's local review on the
-	// fixer's change before its push (its skip rule aside); false pushes
-	// the change without one.
+	// fixer's change before its push: the cycle's first turn commits with
+	// its push held, then at most 2 local rounds run, at the lowest
+	// priority, before the same fixer pushes. Its skip rule: a fix that
+	// answers only P3 findings (magnum's review posted no P0 to P2 and keeps
+	// none open, its verdict does not block, no Description ✗, no other
+	// reviewer's item) and changes at most 40 code lines, as the delta check
+	// counts them, skips the rounds; a CI fix and a merge of the parent run
+	// none. false pushes the change without one (DECISIONS "A fix cycle's
+	// local rounds").
 	FixLocalReview bool `toml:"fix_local_review"`
 
 	// Sensitive are the path globs (MatchPath's: "**" matches whole
@@ -6640,15 +6657,16 @@ func (f Factory) FixOnRefused() string
     PR's threads on GitHub as the poll identity: the other reviewers' items,
     your replies and your decisions on the fixer's calls (DECISIONS "The
     factory's fix loop settles and cycles", "One fixer across a fix loop's
-    cycles, and the App fixer's pane", "The factory's fix loop reads the
-    PR's threads"), and posts your decisions on them as you (`magnum fix
-    --decide`'s request; "The factory's fix loop writes to the PR's threads"),
-    starts the fixes held in line, and its fix records are read with magnum's,
-    split at the flip ("The factory's held fixes start, and the fix data's
-    readers split at the flip"); but the CI fix, the merge of the parent, the
-    open verdict's fixes and the CLI's fix commands for a PR the factory fixes
-    (the decide's among them) land with the next builds of the fix lane (T4b
-    to T4d, T7), and T7's last commit drops this: `magnum config` fails on it,
+    cycles, and the App fixer's pane", "The factory's fix loop reads the PR's
+    threads"), and posts your decisions on them as you (`magnum fix --decide`'s
+    request; "The factory's fix loop writes to the PR's threads"), starts the
+    fixes held in line, and its fix records are read with magnum's, split at
+    the flip ("The factory's held fixes start, and the fix data's readers split
+    at the flip"), and runs a fix cycle's local rounds before its push ("A fix
+    cycle's local rounds"); but the CI fix, the merge of the parent, the open
+    verdict's fixes and the CLI's fix commands for a PR the factory fixes (the
+    decide's among them) land with the next builds of the fix lane (T4b to T4d,
+    T7), and T7's last commit drops this: `magnum config` fails on it,
     so no daemon is installed or restarted on it, and a daemon that starts on it
     anyway treats the key as off and says so.
 
@@ -13773,6 +13791,13 @@ const (
     The bounds of the local rounds' synthetic numbers (LocalNumber).
 
 const (
+	MaxLocalWork = 9_999_999
+)
+    The bounds of a fix cycle's local rounds' synthetic numbers
+    (LocalWorkNumber): MaxLocalWork is the last PR work a number is kept for,
+    and localWorkBase where their numbers start, past every task's.
+
+const (
 	LocalDescriptionFile = "description.md"
 	LocalTicketFile      = pipeline.TicketFile
 	LocalRemergeFile     = "remerge.diff"
@@ -13931,6 +13956,14 @@ func LocalTicket(ticketMD, answersMD string) string
     has neither. RunLocal writes it as ticket.md; it is exported so that the
     factory's tests read what a task's ticket.md and answers.md become.
 
+func LocalWorkNumber(work int64, n int) int
+    LocalWorkNumber is the synthetic PR number of round n of PR work work's
+    local rounds (a fix cycle's, before the fixer's push): 20000000 + work ×
+    100 + the round's last two digits counted from 1 (round 100 takes round
+    1's again: two rounds of one PR's fix work never run at once), past every
+    number of a task's round, so none shares one. It is 0 for a work of 1 to
+    MaxLocalWork or a round of 1 or more it is not.
+
 func Refused(ctx context.Context, d Deps, ec eval.Case) string
     Refused says why case ec is not replayed ("" = it may be): an earlier
     replay of it or of its PR, under any case name, was refused (the runs root's
@@ -14036,6 +14069,7 @@ type LocalCase struct {
 	Roles                                                                []string
 	Round                                                                int
 	TaskID                                                               int64
+	Work                                                                 int64
 	Repo, Base                                                           string
 	Env                                                                  map[string]string
 	ScratchRoot                                                          string
@@ -14043,34 +14077,39 @@ type LocalCase struct {
 	Remerge                                                              bool
 	RemergeDiff                                                          string
 }
-    LocalCase is one round of the factory's local review: magnum's full review
-    of a change in the task's copy, as a blind dry run, before any PR exists
-    (docs/superpowers/specs/2026-11-03-factory-design.md, section 6.5). Checkout
-    is the copy, BaseSHA and HeadSHA the change's ends, Branch its branch,
-    Title (with the Jira key), Body and TicketMD what the judge reads from
-    files instead of GitHub; Body is the factory's own plan, not a person's
-    description, and AnswersMD the operator's answers to the factory's
-    questions (the task's answers.md, "" when it has none), the only statement
-    of intent a person made: they follow the ticket in the ticket file under
-    one fixed heading. Watch is the repository's [[watch]], whose review roles
-    round 1 runs, Roles the roles of this round and Round its number, from 1.
-    TaskID is the task whose change it is and Repo its repository (owner/name):
-    the round's synthetic PR number (LocalNumber) and its scratch directory
-    (LocalRoot) come from them. Base is the base branch ("" = master), Env the
-    round's environment (engine.LocalRound.Env): the factory gives the copy's,
-    the one its agents get in it; the replay of a local case (RunCase) the
-    per-PR worktree env of the synthetic number, never a copy's. The factory's
-    LocalReviewer takes it. A replay of the round as an eval case (RunCase
-    of a local case) sets ScratchRoot, where the round's scratch directory
-    goes instead of the task's directory (LocalRoot), and NoNotes, which
-    withholds the repository notes (Options.NoNotes); the factory sets neither.
-    Remerge marks the factory's narrow round of a base merge: HeadSHA merges
-    the base into a head the local review passed, Roles holds the judge alone,
-    and it takes RemergeDiff, the merge's remerge diff the factory made in a
-    repository of its own (gitx.Isolated: none of the copy's attributes or merge
-    drivers apply), as the diff and the review boundary; RunLocal writes it as
-    the round's remerge.diff (engine.LocalRound.RemergeFile), and a narrow round
-    without it never starts.
+    LocalCase is one round of the factory's local review: magnum's full
+    review of a change in the task's copy, as a blind dry run, before
+    any PR exists (docs/superpowers/specs/2026-11-03-factory-design.md,
+    section 6.5). Checkout is the copy, BaseSHA and HeadSHA the change's ends,
+    Branch its branch, Title (with the Jira key), Body and TicketMD what the
+    judge reads from files instead of GitHub; Body is the factory's own plan,
+    not a person's description, and AnswersMD the operator's answers to the
+    factory's questions (the task's answers.md, "" when it has none), the only
+    statement of intent a person made: they follow the ticket in the ticket file
+    under one fixed heading. Watch is the repository's [[watch]], whose review
+    roles round 1 runs, Roles the roles of this round and Round its number,
+    from 1. TaskID is the task whose change it is and Repo its repository
+    (owner/name): the round's synthetic PR number (LocalNumber) and its scratch
+    directory (LocalRoot) come from them. Base is the base branch ("" = master),
+    Env the round's environment (engine.LocalRound.Env): the factory gives
+    the copy's, the one its agents get in it; the replay of a local case
+    (RunCase) the per-PR worktree env of the synthetic number, never a copy's.
+    The factory's LocalReviewer takes it. A replay of the round as an eval
+    case (RunCase of a local case) sets ScratchRoot, where the round's scratch
+    directory goes instead of the task's directory (LocalRoot), and NoNotes,
+    which withholds the repository notes (Options.NoNotes); the factory sets
+    neither. Remerge marks the factory's narrow round of a base merge: HeadSHA
+    merges the base into a head the local review passed, Roles holds the judge
+    alone, and it takes RemergeDiff, the merge's remerge diff the factory made
+    in a repository of its own (gitx.Isolated: none of the copy's attributes
+    or merge drivers apply), as the diff and the review boundary; RunLocal
+    writes it as the round's remerge.diff (engine.LocalRound.RemergeFile),
+    and a narrow round without it never starts. Work, in place of TaskID,
+    marks a fix cycle's local round on a PR's fix work (DECISIONS "A fix
+    cycle's local rounds"): the change is the fixer's commits on the PR's head
+    in its fix checkout, the round's synthetic number is LocalWorkNumber(Work,
+    Round), and its scratch directory goes in ScratchRoot, the PR work's folder,
+    which such a round needs.
 
 type LocalFinding struct {
 	Severity, Title, Path    string
@@ -14964,6 +15003,14 @@ func LiftRebootDrain(l paths.Layout, value string) error
     LiftRebootDrain removes the drain for a reboot asked of the factory daemon
     of layout l when it is value ("": whatever it is).
 
+func LocalJudgePromptHash(cfg *config.Config, candidate string, w *config.Watch) (string, error)
+    LocalJudgePromptHash is the hash of the judge prompt a local round of watch
+    w's repository runs with (B1 of T5a's brief): config.Prompt.Hash of the
+    review candidate's (cfg.WithCandidate(candidate)) prompt of the first judge
+    among the watch's roles, with the judge prompts' shared blocks, as magnum's
+    daemon hashes its own judge's (the local check's L2): a factory and a magnum
+    on the same build agree.
+
 func Lock(l paths.Layout) (unlock func(), err error)
     Lock takes the factory daemon's lock (Layout.FactoryLock), held for the
     daemon's whole life; another daemon holding it is ErrRunning, naming that
@@ -15063,6 +15110,10 @@ func ReplaceRebootDrain(l paths.Layout, from, to string) error
 func ReviewCandidateDir(l paths.Layout) string
     ReviewCandidateDir is where the factory writes its review candidate:
     <data>/factory/review-candidate/.
+
+func ReviewSkillHash(dir string) string
+    ReviewSkillHash is the hash of the judge skill the review candidate in dir
+    gives a local round, as the round's review cycle records it.
 
 func SaveSeen(l paths.Layout, at time.Time) error
     SaveSeen keeps that you saw home at at in seen.json of layout l, so it
@@ -18529,12 +18580,14 @@ const CodexOverruleRemedy = "`magnum resume --tool codex` overrules a stale read
 
 const FixerContinued = "continued"
     FixerContinued is the outcome of a fixer's run that its kind's pause ended
-    and whose turn went on in a new run of the same cycle (ContinueFixer
-    marks it, the run still abandoned with PausedPrefix and the pause):
-    the readers that count the factory's fix cycles (`magnum stats` FIX CYCLES,
-    the improvement loop's Fixer trial) skip such a run, so a turn counts once
-    however often it paused. A paused run with no mark (the loop stopped during
-    its pause, its session gone) is its cycle's.
+    and whose turn went on in a new run of the same cycle (ContinueFixer marks
+    it, the run still abandoned with PausedPrefix and the pause), or of a fix
+    cycle's turn that ended before the cycle's next turn around its local round
+    (its run still ended): the readers that count the factory's fix cycles
+    (`magnum stats` FIX CYCLES, the improvement loop's Fixer trial) skip such a
+    run, so a cycle counts once however often its turn paused and however many
+    turns its local rounds took. A paused run with no mark (the loop stopped
+    during its pause, its session gone) is its cycle's.
 
 const LetGoWhy = "its prompt was let go"
     LetGoWhy is why a run that held only prompts you let go (LetGo) was

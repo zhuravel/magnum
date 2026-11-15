@@ -29728,7 +29728,82 @@ skill versions); people add theirs to the sections before it, at the end of the 
     rename, `task_id NOT NULL`), then `PRAGMA user_version = 9`. Tests: `TestAPRWorksLocalRoundsAreReviewCyclesOfItsOwn`
     and `TestTheWorkCyclesMigrationKeepsTheTasksRounds` (registry), `TestCycleOfReadsAPRWorksLocalRoundWithItsFolder`
     (factoryread), and the engine's `TestALocalCheckReadsAPRWorksRoundFromItsFolder`, which failed first on the
-    base's reader of the task's directory (the round could not be read: a plain re-review).
+    base's reader of the task's directory (the round could not be read: a plain re-review). evidence.sh's "Factory
+    local review cycles" table stays the tasks' (`task_id is not null`; it names the PR work's rounds nowhere yet).
+  - The push hold (the brief's call). The fixer's prompt: with `[factory] fix_local_review` on and the daemon's local
+    reviewer wired (`Deps.Review`), the cycle's first turn gets the fix prompt with `HoldPush`
+    (`agents.FixPromptInput`, prompts/fix.md): no push line and no fix-sync line, "commit every fix and run its specs,
+    push nothing, post no reply, leave the description", and a report with the commits under `## Pushed` and `0
+    threads` under `## Replied`. Its end goes to the local review (`settleHeld`, before the settle reads anything of a
+    push); a held turn that pushed anyway (GitHub shows another head) fails the loop, since no round reviewed what went
+    out. The push is then a turn of the same fixer (`nextTurn`): "go on with the skill from its push", naming the
+    cycle's push line (`magnum push` as the App under the branch lock, or a gh fixer's `git push`) and fix-sync line,
+    the description, the replies and the report naming every commit the push sent; its end is settled as every fixer's
+    turn is (`settleTurn`: GitHub's confirmation, the needs-you filters, the re-review). The phases: `local_review`
+    while a round runs (busy: magnum's rounds on the PR stay held, `factoryread.LeaseOf` counts it as fixing, `install
+    --drain` waits for it), `fixing` for every fixer turn; `pushing` stays unset, since the push turn is a fixer's turn
+    and the settle confirms its push in it as before. Rejected: the factory running the push itself (the replies still
+    need the fixer after the push, so its turn is needed anyway); `magnum push` refusing while a hold is on (it reads
+    no registry, by design).
+  - The skip rule (no new key: its definition is `fix_local_review`'s comment's). A fix that answers only P3 findings
+    skips the round: Magnum's review it fixes posted no P0 to P2 and keeps none open, its verdict does not block, it
+    has no Description ✗, no other reviewer's unanswered item or decision was handed beside the turn's report, and the
+    fixer's commits change at most 40 code lines (`fixLocalSkipLines`), counted as the delta check counts code lines
+    (`engine.MeasureDelta`: no blank line, comment, whitespace-only move or documentation file) over git's diff of the
+    commits in the checkout (`gitx.DiffLines`, each file's lines one run), an added file's lines counted as any other
+    file's; a file git shows no line of (binary, a mode) makes the measure unreadable, and the round runs. A fixer that
+    committed nothing has nothing to review: its push turn pushes nothing and replies.
+  - The rounds: at most 2 per cycle (`fixLocalRounds`, plan section 4), each a review cycle of the PR work (B2), run off
+    the loop through the task's local reviewer (`evalrun.RunLocal` with `LocalCase.Work`: the change from the head the
+    cycle fixes to the fixer's HEAD in the fix checkout, a description in the factory's own words, the synthetic
+    number `evalrun.LocalWorkNumber`, 20000000 + work × 100 + round, past every task's, and its scratch folder in the
+    PR work's), with `later_without` after the cycle's first round. The lowest priority: after the drain and your
+    pause, the machine's holds, Magnum's real rounds (`Magnum.Busy`), Codex's soft cap for a round that runs Codex and
+    Magnum's review session, and only in a free heavy slot no live task waited for at the tick's start
+    (`fixHeavySlot`; the fix rounds' slots count with the tasks', and a task's wait names a fix round that holds one).
+    A clean round goes to the push; a blocking one hands the fixer its P0 to P2 findings (else what the judge flagged)
+    in `review-<n>.json` in the PR work's folder for a held fix turn, then the next round; a round that left the
+    checkout at another head, or did not finish, needs you, its commits unpushed. The cap: the second round that still
+    blocks, or a blocking round the fixer then committed nothing on, ends its cycle `cap`; cap_go_on's safe stop
+    (`unsafeWhy`: no P0 or P1, a verdict that does not block, and `[factory.local_review] cap_go_on` above 0) pushes,
+    the push turn naming the findings left for Magnum's re-review; any other stop needs you (`fix.needs_you`, the
+    commits kept unpushed in the checkout as its guard keeps them). A stop of the loop, or any end of it, stops a round
+    that runs and closes its cycle `operator`; a restart runs an open cycle's round again in the same cycle.
+  - The request (Q1, B1): the forced re-review's request carries the cycle's last local round (`fixwork.LocalRound`:
+    its `review_cycles.id`, the head it reviewed, its judge prompt's hash), whatever its exit and head, and none when
+    the cycle ran no round (the skip rule, the key off). The prompt hash is `factory.LocalJudgePromptHash`:
+    `config.Prompt.Hash` of the review candidate's prompt of the watch's first judge, with the judge prompts' shared
+    blocks, as Magnum's daemon hashes its own judge's (T5b's L2); the cycle's skill hash is the candidate's
+    (`ReviewSkillHash`). Magnum decides: the judge alone on a round clean at the pushed head, a full re-review with the
+    round as its prior round otherwise (a safe stop's, a round the fixer pushed past).
+  - One cycle counts once (Q2: a mark on the turn's earlier runs). Every later turn of a cycle (the held fix of a
+    round's findings, the push) is a new run in the same session that marks the run before it continued
+    (`runtime.FixerContinued`, through `Runtime.ContinueFixer`, which now marks an ended run as it marks a run a pause
+    ended): `magnum stats` FIX CYCLES and the Fixer trial already skip a run so marked, so the cycle counts in its last
+    run; the loop's record counts the cycle's first turn alone (`turnStarted`), so the cap's words and `Counts` count
+    cycles; the settle reads the last turn's report, whose push is the cycle's.
+  - The key (Q3): `fix_local_review = false` holds no push, runs no round and sends no local round; T4a's loop as it
+    was. A daemon without its local reviewer runs none either.
+  - The seams with T4b (item 4). Every push this branch adds (a clean round's, a skip's, a safe stop's) is a fixer
+    turn's push that the settle confirms in `settleTurn`, where T4b's push hook (`notePush` after `confirmTurnPush`)
+    sits, so the CI workflow's start follows it by construction; the held turns push nothing and go to the local review
+    before that point. A CI fix's cycle runs no local round (`holdInput`: `CIOnly`, and a merge of the parent alone,
+    `MergeOnly`, push as before): its push answers a red check, which a local round does not review, as the engine's CI
+    fix ran none, so the skip rule and "at most 2 per cycle" are a review fix's alone. The branch that lands second
+    wires T4b's row: a push after a local round reaches `notePush`.
+  - Tests, failing first with the base's behaviour switched back in (`localReviewOn` false: no hold, no round), since
+    each needs a new field: `TestAP2FixRunsALocalRoundBeforeThePush` (and a held turn that pushes fails),
+    `TestASmallP3OnlyFixSkipsTheLocalRound` (40 lines skip, 41 run; the skip names no local round),
+    `TestAtMostTwoLocalRoundsPerCycle` (with Q2's marks and counts), `TestASafeStopPushesAndAnUnsafeStopNeedsYou` (a
+    P2 left pushes and names the cap's round; a P1 left, and cap_go_on 0, need you), and
+    `TestAFixLocalRoundWaitsBehindATasksHeavyStage` (a task's held slot, then a task's wait); `TestTheKeyOffRunsNoLocalRound`
+    and `TestACIFixsCycleRunsNoLocalRound` pass on the base's behaviour by design. Beside them:
+    `TestAFactoryAndAMagnumOnTheSameBuildAgreeOnTheLocalCheck` (engine_test, B1; fails when the factory hashes the
+    prompt without its shared blocks), `TestARoundOfAPRsFixWorkTakesTheWorksOwnNumber` (evalrun),
+    `TestAFixCyclesNextTurnMarksTheRunItGoesOnFrom` (runtime: the base refused to mark an ended run),
+    `TestAHeldFixPromptNamesNoPushLine` and the golden `fix_hold` (agents), and Q2's rows: "two turns around a local
+    round" in `TestStatsCountsFixCycles`, the loop record's in `TestTheLoopRecordCountsTheFactorysFixLoops`, and the
+    selftest's `ffx4h`.
 
 ## Learned rules
 

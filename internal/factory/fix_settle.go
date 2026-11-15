@@ -87,6 +87,10 @@ const (
 // under the lease (the file's doc): the report, the push's confirmation,
 // then the cycle's decision (decideTurn).
 func (e *Engine) settleTurn(ctx context.Context, w registry.PRWork, t fixerTurn) {
+	if t.Local.holds() { // its push held: the cycle's local review comes first (fix_local.go)
+		e.settleHeld(ctx, w, t)
+		return
+	}
 	rep, err := e.readFixReport(t)
 	switch {
 	case err != nil:
@@ -297,7 +301,8 @@ func (e *Engine) decideTurn(ctx context.Context, w registry.PRWork, t fixerTurn,
 	switch {
 	case pushed:
 		t.Outcome = settledPushed
-		l.ReReview = &fixReReview{Ref: fixwork.FixRef{Work: w.ID, Cycle: w.Cycle, Head: t.Confirmed}, Intent: now}
+		l.ReReview = &fixReReview{Ref: fixwork.FixRef{Work: w.ID, Cycle: w.Cycle, Head: t.Confirmed}, Intent: now,
+			Local: t.Local.lastRound()} // fix_local.go: the cycle's last local round, whatever its exit and head (Q1)
 		l.Over = nil // magnum's re-review of the push replaces the attention the loop started over
 	case len(needs) > 0 || len(carried) > 0:
 		t.Outcome = settledNeedsYou
@@ -454,6 +459,8 @@ func (e *Engine) afterSettle(ctx context.Context, w registry.PRWork, t fixerTurn
 		}
 		e.liftOver(ctx, w, l, role) // fix_loop.go: it built every call of the attention it started over
 		e.endFixLoop(ctx, w, loopEnding{kind: "fix.ended", msg: "the fixer pushed nothing and left you nothing: the fix loop ends"})
+	case settledLocalStop: // the cycle's local review stopped it for you (fix_local.go)
+		e.endFixLoop(ctx, w, loopEnding{kind: "fix.needs_you", cause: causeNeedsYou, msg: withCarried(t.Why, l, prURL, key)})
 	default:
 		e.endFixLoop(ctx, w, loopEnding{kind: "fix.failed", cause: causeFailed, msg: withCarried(t.Why, l, prURL, key)})
 	}

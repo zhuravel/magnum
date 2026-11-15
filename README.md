@@ -4524,7 +4524,7 @@ provisional_lone_answer = true       # a lone question after a batch you answere
 fix_go_on = 2                        # at the cap of fix turns, 2 more fix turns this many times while the writer makes progress
 fix = "off"                          # "on": the factory fixes your own PRs (its fixer fx-fixer); "off": not yet
 fix_max_active = 2                   # fix loops at once across your PRs; fixes do not count toward max_active
-fix_local_review = true              # a fix cycle runs the local review on the fixer's change before its push
+fix_local_review = true              # a fix cycle runs at most 2 local rounds on the fixer's change before its push (a small P3-only fix skips)
 sensitive = ["Gemfile.lock", ".github/workflows/**", "config/**"]   # files the ready card flags for a second look
 
 [factory.local_review]
@@ -4679,7 +4679,19 @@ stages = [
   least 1, default 2) bounds
   the fix loops that run at once across your PRs, in fix copies and per-PR checkouts alike, apart from
   `max_active`; `fix_local_review` (default `true`) has a fix cycle run the local review on the fixer's change
-  before its push. A `[[factory.repo]]`'s `fix_copies` (0 to 10, default 0) sets copies of the repository apart for
+  before its push. Its first fixer turn is then held: its prompt names no push line, and the fixer commits and
+  reports alone. A small fix that answers only P3 findings skips the round (Magnum's review posted no P0 to P2 and
+  keeps none open, no other reviewer's item was handed, and the fix changes at most 40 code lines, counted as the
+  delta check counts them); else at most 2 local rounds run on the fixer's commits in the fix checkout, as review
+  cycles of the PR's fix work, at the lowest priority (after Magnum's real rounds, and in a heavy slot no task waits
+  for). A clean round has the same fixer push, reply and report in a next turn; a blocking one hands it the round's
+  findings for a held fix and a second round; at the cap a safe stop (no P0 or P1, a verdict that does not block,
+  `[factory.local_review] cap_go_on` above 0) pushes, and any other stop, or a round that did not finish, needs you,
+  the commits unpushed. The re-review's request names the cycle's last local round, whatever its end, so Magnum runs
+  the judge alone on a round clean at the pushed head and builds a full re-review on any other. A CI fix and a merge
+  of the parent run no local round; `false` pushes every change without one. A
+  cycle counts once in `magnum stats` and the improvement loop however many turns its rounds took. A
+  `[[factory.repo]]`'s `fix_copies` (0 to 10, default 0) sets copies of the repository apart for
   the fixes, apart from `max_copies`; with none, a fix works in a per-PR checkout without databases. The fixer is
   the factory role `fx-fixer`: magnum's fix role moved here (Claude, `fix = true`, the `fix.md` prompt and the
   magnum-fix skill, which the factory daemon copies when it starts, so an edit reaches it at `magnum factory

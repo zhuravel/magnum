@@ -530,6 +530,12 @@ type Engine struct {
 	heavyMu   sync.Mutex
 	heavyHeld map[int64]*heavySlot
 	heavySeq  int
+	// fixHeavy are the heavy slots the fix cycles' local rounds hold, by
+	// PR work (fixHeavySlot), beside the tasks' and counted with them;
+	// heavyWanted says a live task waited for a slot at the tick's start,
+	// so no fix round takes one before it (the lowest priority).
+	fixHeavy    map[int64]*heavySlot
+	heavyWanted bool
 
 	// The claims of copies that run off the loop (claimCopy), the waits of
 	// the claims that ended without a copy and the copy each task holds once
@@ -624,7 +630,10 @@ type Engine struct {
 	// longer (LocalRoundCap; a seam of the tests).
 	reviewMu sync.Mutex
 	reviews  map[int64]*localRound
-	roundCap time.Duration
+	// fixReviews are the local rounds of the fix cycles that run off the
+	// loop, one per PR work (fix_local.go), which reviewMu guards too.
+	fixReviews map[int64]*localRound
+	roundCap   time.Duration
 	// magnumNotes is what Magnum.Busy last said of each task's wait while
 	// not busy (said once, as an event): the loop's own.
 	magnumNotes map[int64]string
@@ -732,6 +741,7 @@ func New(d Deps) *Engine {
 		repairCauses: map[string]string{},
 		servers:      map[int64]server{},
 		heavyHeld:    map[int64]*heavySlot{},
+		fixHeavy:     map[int64]*heavySlot{},
 		jiraTries:    map[int64]*jiraTry{},
 		talking:      map[int64]bool{},
 		claims:       map[int64]*claimRun{},
@@ -761,6 +771,7 @@ func New(d Deps) *Engine {
 		keptMem:      map[int64]keptUnwritten{},
 		lockPoll:     specsLockPoll,
 		reviews:      map[int64]*localRound{},
+		fixReviews:   map[int64]*localRound{},
 		work:         map[int]WorkItem{},
 		magnumNotes:  map[int64]string{},
 		parkOwed:     map[int64]bool{},
@@ -1139,6 +1150,7 @@ func (e *Engine) Tick(ctx context.Context) error {
 	e.tendRebootDrain(ctx, tasks) // control.go: what still runs from the ticks before, the park, the acknowledgement
 	e.sweepQA(ctx, tasks)
 	e.sweepHeavy(ctx, tasks)
+	e.heavyWanted = slices.ContainsFunc(tasks, func(t registry.Task) bool { return isLive(t) && t.WaitsWho == "heavy" }) // fix_local.go
 	e.sweepClaims(ctx, tasks)
 	e.sweepChecks(tasks)
 	e.sweepRounds(tasks)

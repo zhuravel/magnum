@@ -886,6 +886,13 @@ type RoleData struct {
 	// gh fixer's) and the login its commits, push and replies carry ("" =
 	// the PR author's, a gh fixer's).
 	PushCommand, FixerLogin string
+	// HoldPush is the fix prompt's too: the factory's fix cycle runs its
+	// local review on the fixer's commits before they go out (DECISIONS "A
+	// fix cycle's local rounds"), so the prompt names no push line and asks
+	// for the commits and the report alone: the fixer pushes, replies and
+	// edits the description in a later turn of the cycle, which names the
+	// push line then. false = today's prompt.
+	HoldPush bool
 	// NoFindings is the fix prompt's too: the review found nothing and left
 	// nothing open, so the fixer handles ExternalFile's unanswered items
 	// alone, and merges the base when the PR conflicts with it (the fix job
@@ -1032,6 +1039,9 @@ type FixPromptInput struct {
 	// replies in no thread.
 	CIOnly bool
 	CIFile string
+	// HoldPush: the run's push waits for the factory's local review of its
+	// commits (RoleData.HoldPush).
+	HoldPush bool
 }
 
 // maxConflictPaths bounds the conflicting paths the fix prompt names: the
@@ -1075,7 +1085,7 @@ func (m *Manager) FixPrompt(pr store.PR, role Role, run store.Run, in FixPromptI
 		HeadRef: in.HeadRef, ReviewURL: in.ReviewURL, ReviewFile: in.ReviewFile, ExternalFile: in.ExternalFile, ReviewerLogin: in.ReviewerLogin,
 		DBLockCommand: in.DBLockCommand, FixReplyCommand: in.FixReplyCommand, SkillPath: m.d.Config.SkillFile(config.RoleSkillPath(spec, m.d.Layout)),
 		FixSyncCommand: in.FixSyncCommand, PushCommand: in.PushCommand, FixerLogin: in.FixerLogin, NoFindings: in.NoFindings, NotesParts: in.NotesParts,
-		OwnPR: in.OwnPR, MergeOnly: in.MergeOnly, CIOnly: in.CIOnly && in.CIFile != "", CIFile: in.CIFile,
+		OwnPR: in.OwnPR, MergeOnly: in.MergeOnly, CIOnly: in.CIOnly && in.CIFile != "", CIFile: in.CIFile, HoldPush: in.HoldPush,
 	}
 	if in.MergedSHA != "" {
 		d.MergedBase, d.MergedSHA = in.MergedBase, in.MergedSHA

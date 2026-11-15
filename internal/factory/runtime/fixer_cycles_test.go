@@ -434,6 +434,36 @@ func TestAContinuedFixerTurnMarksTheRunItsPauseEnded(t *testing.T) {
 	}
 }
 
+// A fix cycle's next turn around its local round (DECISIONS "A fix cycle's
+// local rounds") goes on from a run that ended, not one a pause cut: the
+// continue marks that run continued too, its state kept, so the readers
+// that count the factory's fix cycles count the cycle once, in its last
+// run, however many turns its local rounds took (the reviewer's Q2 on T5a).
+func TestAFixCyclesNextTurnMarksTheRunItGoesOnFrom(t *testing.T) {
+	g := newRig(t)
+	g.fixerIdentity()
+	turn := g.startFixerTurn(5, 7)
+	if err := g.st.TransitionRun(g.ctx, turn.Run, nil, store.RunEnded, nil); err != nil {
+		t.Fatal(err)
+	}
+	cont := FixerContinue{Work: 5, Key: "example/shop#7", Role: g.fixerRole("fixer-app"), Cycle: 1, Paused: turn.Run,
+		Text: func(run store.Run) string { return "Push now: " + store.Deref(run.ReportPath) }}
+	next, err := g.r.ContinueFixer(g.ctx, cont)
+	if err != nil || next.Run == "" {
+		t.Fatalf("ContinueFixer after an ended run = %+v, %v", next, err)
+	}
+	r, err := g.st.RunByID(g.ctx, turn.Run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if store.Deref(r.Outcome) != FixerContinued || r.State != store.RunEnded {
+		t.Fatalf("the run the next turn goes on from is %s, marked %q; want ended, marked %q", r.State, store.Deref(r.Outcome), FixerContinued)
+	}
+	if nr, err := g.st.RunByID(g.ctx, next.Run); err != nil || nr.Outcome != nil {
+		t.Fatalf("the cycle's last run = %+v, %v: want no mark", nr, err)
+	}
+}
+
 // runsOf are the runs of PR work id's owner row.
 func (g *rig) runsOf(id int64) []store.Run {
 	g.t.Helper()

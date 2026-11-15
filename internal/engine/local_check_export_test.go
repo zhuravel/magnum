@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/paths"
@@ -79,6 +80,27 @@ func RunALocalCheck(t *testing.T, end, quiet string) LocalCheckEnd {
 		t.Fatal(err)
 	}
 	return LocalCheckEnd{Layout: l, Fix: localFix("b2"), Request: req.ID, Since: since}
+}
+
+// RunALocalCheckWithTheFactorysHashes runs the factory's re-review of its
+// push b2 of the operator's PR #2, whose local round found b2 clean, with
+// this daemon's judge skill skill and the hashes the factory computes for
+// that round (hashes, given this daemon's config: its judge prompt's, as
+// the request carries it, and its judge skill's, as the round's review
+// cycle records it): B1 of T5a's brief. It reports whether the round ran as
+// the local check, and else why not.
+func RunALocalCheckWithTheFactorysHashes(t *testing.T, skill []byte, hashes func(cfg *config.Config) (prompt, skill string)) (bool, string) {
+	t.Helper()
+	r := newLocalRig(t)
+	r.writeSkill(string(skill))
+	r.pushed("b2")
+	prompt, sum := hashes(r.cfg)
+	c := r.cycle("b2", "b2", registry.ExitClean, sum, true)
+	_, in := r.ask(localFix("b2"), &fixwork.LocalRound{Cycle: c.ID, SHA: "b2", PromptHash: prompt})
+	if in.FactoryRound == nil {
+		return false, "the round read no local round"
+	}
+	return in.FactoryRound.Check, in.FactoryRound.Why
 }
 
 // localEnds makes r's re-reviews end as end says: a posted review with a

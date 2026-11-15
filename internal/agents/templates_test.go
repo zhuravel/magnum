@@ -666,6 +666,11 @@ func TestRenderGolden(t *testing.T) {
 	// `magnum push` line in place of git push.
 	fixApp := fixFixture()
 	fixApp.FixerLogin, fixApp.PushCommand = "example-fixer[bot]", PushLine(fixApp.Magnum, fixApp.Checkout, "master")
+	// The factory's fix cycle holds the App fixer's push for its local
+	// review (DECISIONS "A fix cycle's local rounds"): no push line, the
+	// commits and the report alone.
+	fixHold := fixApp
+	fixHold.HoldPush = true
 	// The merge of the PR's parent alone (magnum merge-parent), whose
 	// conflict the fixer App resolves: no review, no finding, no external
 	// item, no reply.
@@ -808,6 +813,7 @@ func TestRenderGolden(t *testing.T) {
 		{"fix_parent_merge", "fix.md", fixParentMerge},
 		{"fix_merged_parent", "fix.md", fixMergedParent},
 		{"fix_app", "fix.md", fixApp},
+		{"fix_hold", "fix.md", fixHold},
 		{"fix_ci", "fix.md", fixCI},
 		{"whiteboard", "whiteboard.md", whiteboardFixture("")},
 		{"whiteboard_update", "whiteboard.md", whiteboardFixture("6f0c2b9e-4d1a-4c3e-9b7a-2e5d8f1a0c3b")},

@@ -54,6 +54,39 @@ func TestTheFixPromptNamesMagnumPushForAnAppFixer(t *testing.T) {
 	}
 }
 
+// The factory's fix cycle holds the fixer's push for its local review
+// (DECISIONS "A fix cycle's local rounds"): the held prompt names no push
+// line and no fix-sync line, whichever fixer it is, and asks for the
+// commits and the report alone, with nothing replied; the cycle's next
+// prompt names the push line.
+func TestAHeldFixPromptNamesNoPushLine(t *testing.T) {
+	e := newEnv(t)
+	role := Role(config.RoleClaudeFix)
+	run, err := e.m.NewRun(e.ctx, e.pr, role, store.RunFix, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, push := range []string{"", PushLine("/opt/magnum/bin/magnum", "/slots/talkable.review3", "master")} {
+		got, err := e.m.FixPrompt(e.pr, role, run, FixPromptInput{HeadRef: "feature/coupon-expiry",
+			ReviewURL: "https://github.com/talkable/talkable/pull/11920#pullrequestreview-4100000001", ReviewFile: "/state/review.json",
+			ReviewerLogin: "talkable[bot]", PushCommand: push, FixSyncCommand: "/opt/magnum/bin/magnum fix-sync --from a1", HoldPush: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, not := range []string{"Push to the PR's branch", "git push", "magnum push", "fix-sync"} {
+			if strings.Contains(got, not) {
+				t.Errorf("the held fix prompt (push line %q) says %q:\n%s", push, not, got)
+			}
+		}
+		for _, want := range []string{"This cycle's push waits for the factory's local review of your commits", "push nothing, post no reply",
+			"`0 threads (0 fixed, 0 already fixed, 0 not a bug, 0 won't fix)` under `## Replied`"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("the held fix prompt lacks %q:\n%s", want, got)
+			}
+		}
+	}
+}
+
 // A gh fixer's prompt keeps today's words: it acts as the author and pushes
 // with git push, byte for byte as the goldens hold it.
 func TestTheFixPromptKeepsGitPushForAGhFixer(t *testing.T) {
