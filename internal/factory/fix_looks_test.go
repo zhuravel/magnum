@@ -131,45 +131,41 @@ func TestSettlementNamesAnAuthorReplyWithoutTheMarker(t *testing.T) {
 		name   string
 		report bool
 	}{{name: "a run with its report", report: true}, {name: "a run that ends with no report"}} {
-		t.Run(tc.name, func(t *testing.T) { unmarkedRepliesNamed(t, tc.report) })
-	}
-}
-
-// unmarkedRepliesNamed is TestSettlementNamesAnAuthorReplyWithoutTheMarker's
-// row of a run that ends with its report, or with none (report false).
-func unmarkedRepliesNamed(t *testing.T, report bool) {
-	r := newSettleRig(t)
-	at := t0.Add(-time.Hour)
-	_, run := r.fixerAtWork(r.fixes, shopPR)
-	now := r.clock.Now()
-	r.threads.set(7,
-		fixerSays(thread(4322458400, "app/b.rb", 9, at, []string{"rev-ann"}, "Rename this"), 4322458401, "Renamed it.", now.Add(time.Minute)),
-		fixerSays(thread(4322458500, "app/c.rb", 3, at, []string{"alice"}, "Guard the nil"), 4322458501, "Fixed in bbbbbbb.\n\n"+postreview.FixReplyMarker,
-			now.Add(time.Minute)),
-		youSay(thread(4322458600, "app/d.rb", 4, at, []string{"rev-ann"}, "Is this needed?"), 4322458601, "Yes, it is.", now.Add(time.Minute)),
-		fixerSays(thread(4322458700, "app/e.rb", 5, at, []string{"rev-ann"}, "Nit"), 4322458701, "Done.", at.Add(time.Minute)))
-	r.threads.mu.Lock()
-	r.threads.comments[7] = []github.PRComment{
-		{ID: 801, URL: shopPage + "#issuecomment-801", Body: "Answered the nits.", CreatedAt: now.Add(2 * time.Minute), AuthorLogin: "fixer-app",
-			AuthorType: "Bot"},
-		{ID: 802, URL: shopPage + "#issuecomment-802", Body: "> x\n\nAnswer.\n\n" + postreview.FixReplyMarker, CreatedAt: now.Add(3 * time.Minute),
-			AuthorLogin: "fixer-app", AuthorType: "Bot"},
-	}
-	r.threads.mu.Unlock()
-	if report {
-		r.report(run, nil)
-	}
-	r.rt.endFixer(run, store.RunEnded, "", false)
-	r.fixTick()
-	evs := r.events(0, "fix.unmarked")
-	if len(evs) != 1 || !strings.Contains(evs[0].Text, "2 replies by the PR's author since the fixer started carry no fix marker") ||
-		!strings.Contains(evs[0].Text, "#discussion_r4322458401") || !strings.Contains(evs[0].Text, "#issuecomment-801") ||
-		strings.Contains(evs[0].Text, "4322458501") || strings.Contains(evs[0].Text, "4322458601") || strings.Contains(evs[0].Text, "4322458701") ||
-		strings.Contains(evs[0].Text, "Renamed") {
-		t.Fatalf("fix.unmarked %+v, want the fixer's two unmarked replies of the turn named by link alone", evs)
-	}
-	if failed := r.events(0, "fix.failed"); report != (len(failed) == 0) {
-		t.Fatalf("fix.failed %+v, want the run with no report failed after its replies were named, and none with a report", failed)
+		t.Run(tc.name, func(t *testing.T) {
+			r := newSettleRig(t)
+			at := t0.Add(-time.Hour)
+			_, run := r.fixerAtWork(r.fixes, shopPR)
+			now := r.clock.Now()
+			r.threads.set(7,
+				fixerSays(thread(4322458400, "app/b.rb", 9, at, []string{"rev-ann"}, "Rename this"), 4322458401, "Renamed it.", now.Add(time.Minute)),
+				fixerSays(thread(4322458500, "app/c.rb", 3, at, []string{"alice"}, "Guard the nil"), 4322458501, "Fixed in bbbbbbb.\n\n"+postreview.FixReplyMarker,
+					now.Add(time.Minute)),
+				youSay(thread(4322458600, "app/d.rb", 4, at, []string{"rev-ann"}, "Is this needed?"), 4322458601, "Yes, it is.", now.Add(time.Minute)),
+				fixerSays(thread(4322458700, "app/e.rb", 5, at, []string{"rev-ann"}, "Nit"), 4322458701, "Done.", at.Add(time.Minute)))
+			r.threads.mu.Lock()
+			r.threads.comments[7] = []github.PRComment{
+				{ID: 801, URL: shopPage + "#issuecomment-801", Body: "Answered the nits.", CreatedAt: now.Add(2 * time.Minute), AuthorLogin: "fixer-app",
+					AuthorType: "Bot"},
+				{ID: 802, URL: shopPage + "#issuecomment-802", Body: "> x\n\nAnswer.\n\n" + postreview.FixReplyMarker, CreatedAt: now.Add(3 * time.Minute),
+					AuthorLogin: "fixer-app", AuthorType: "Bot"},
+			}
+			r.threads.mu.Unlock()
+			if tc.report {
+				r.report(run, nil)
+			}
+			r.rt.endFixer(run, store.RunEnded, "", false)
+			r.fixTick()
+			evs := r.events(0, "fix.unmarked")
+			if len(evs) != 1 || !strings.Contains(evs[0].Text, "2 replies by the PR's author since the fixer started carry no fix marker") ||
+				!strings.Contains(evs[0].Text, "#discussion_r4322458401") || !strings.Contains(evs[0].Text, "#issuecomment-801") ||
+				strings.Contains(evs[0].Text, "4322458501") || strings.Contains(evs[0].Text, "4322458601") || strings.Contains(evs[0].Text, "4322458701") ||
+				strings.Contains(evs[0].Text, "Renamed") {
+				t.Fatalf("fix.unmarked %+v, want the fixer's two unmarked replies of the turn named by link alone", evs)
+			}
+			if failed := r.events(0, "fix.failed"); tc.report != (len(failed) == 0) {
+				t.Fatalf("fix.failed %+v, want the run with no report failed after its replies were named, and none with a report", failed)
+			}
+		})
 	}
 }
 
