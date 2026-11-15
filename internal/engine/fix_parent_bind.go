@@ -125,14 +125,11 @@ func mergeMoved(label string, asked, now MergeAsked) string {
 	return fixwork.MergeMoved(label, asked.facts(), now.facts())
 }
 
-// facts is a as fixwork.MergeMoved compares it.
+// facts is a as fixwork.MergeMoved compares it (whose words of a merge's
+// conflicts are fixwork.ConflictWords, the engine's conflictWords moved).
 func (a MergeAsked) facts() fixwork.MergeFacts {
 	return fixwork.MergeFacts{Head: a.Head, Base: a.Base, Tip: a.Tip, Conflicts: a.Conflicts, Merge: a.Merge}
 }
-
-// conflictWords says how many files a merge conflicts in: "no conflict",
-// "2 conflicting files" (fixwork.ConflictWords).
-func conflictWords(n int) string { return fixwork.ConflictWords(n) }
 
 // fixAskedMoved is the guard's end of a merge of the parent bound to its
 // y/N whose base moved after the request's check (askedRefusal): nothing

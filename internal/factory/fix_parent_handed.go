@@ -129,10 +129,7 @@ type handedHead struct {
 // as the fixer identity name.
 func (e *Engine) pushHanded(ctx context.Context, git MergeGit, in parentIn, t fixerTurn, name string, h handedHead, head string) (handedResult, error) {
 	w, base := in.w, in.pr.BaseRef
-	if e.d.GitHub == nil {
-		return handedResult{}, nil
-	}
-	if v, err := e.d.GitHub.ViewPR(ctx, w.Repo, w.Number); err != nil || v.HeadSHA != t.HeadBefore { // pushed by the pane, or the branch moved
+	if e.gitHubHead(ctx, w) != t.HeadBefore { // pushed by the pane, the branch moved, or GitHub did not say: the confirmation judges it
 		return handedResult{}, nil
 	}
 	dir, tip := t.CheckoutPath, h.tip
@@ -178,6 +175,20 @@ func (e *Engine) pushHanded(ctx context.Context, git MergeGit, in parentIn, t fi
 	e.event(ctx, w.TaskID, "fix.parent_pushed", registry.PhaseInfo, fmt.Sprintf("%s: magnum pushed %s's merge of %s at %s into %s as %s: the "+
 		"head is %s", workKey(w), in.role.Name, base, textx.ShortSHA(tip), workKey(w), as, textx.ShortSHA(head)))
 	return handedResult{handed: true}, nil
+}
+
+// gitHubHead is PR work w's head as GitHub shows it now, "" when it cannot
+// be read (no GitHub in this build, a read that failed).
+func (e *Engine) gitHubHead(ctx context.Context, w registry.PRWork) string {
+	if e.d.GitHub == nil {
+		return ""
+	}
+	v, err := e.d.GitHub.ViewPR(ctx, w.Repo, w.Number)
+	if err != nil {
+		e.log.Info("fix lane: the PR's head on GitHub before the push of a handed merge", "work", w.ID, "err", err)
+		return ""
+	}
+	return v.HeadSHA
 }
 
 // besideMerge reports whether commits, a fixer's first-parent chain

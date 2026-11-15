@@ -136,7 +136,7 @@ func (e *Engine) askConflict(ctx context.Context, nothing foundNothing) (fixwork
 	}
 	clone, err := e.d.Copies.FixClone(ctx, w)
 	if err != nil {
-		return fixwork.Conflict{}, fmt.Errorf("%s; its merge with %s could not be checked: %v", nothing.why, fp.BaseRef, err)
+		return fixwork.Conflict{}, fmt.Errorf("%s; its merge with %s could not be checked: %w", nothing.why, fp.BaseRef, err)
 	}
 	c, _, _, err := e.requestLook(ctx, clone, fp.BaseRef, fp.Head)
 	switch {
