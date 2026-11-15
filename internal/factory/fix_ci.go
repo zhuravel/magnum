@@ -210,11 +210,17 @@ const ciEntriesMoved = "the failed required checks changed since the question: a
 // the base's CI and the failed jobs on GitHub when the record lacks them
 // for the head. The start of a queued CI fix (queued: its start, which
 // a.w's record leaves out, so it neither counts toward the cap nor stands
-// as the CI fix at the head) reads nothing on GitHub: a read that is due
-// refuses it, saying which, and the failed entries must still be its
-// start's, else the engine's movedSince words. The ask and the start share
-// it, so the two cannot drift (F1 of T4b's review; M1 of its fix round's
-// brief check).
+// as the CI fix at the head) reads the base's CI when that read is due, as
+// the ask does, in one call as the poll identity (P3-2 of the review of
+// T4b's fix round), and leaves the queued start out of the facts again
+// after it (readCIBase hands back the stored record, the start in it); a
+// read that fails, a check that still runs on the base and a due read
+// below the floor wait in line (ciStartWait), and only rule 11 on the
+// base's new tip, red or never run there, drops it. It never reads the
+// failed jobs: a read of them that is due refuses it, saying so, and the
+// failed entries must still be its start's, else the engine's movedSince
+// words. The ask and the start share it, so the two cannot drift (F1 of
+// T4b's review; M1 of its fix round's brief check).
 func (e *Engine) ciVerdict(ctx context.Context, a *ciAsk, queued *fixwork.CIFixStart) error {
 	label := prLabel(PRRef{Repo: a.w.Repo, Number: a.w.Number})
 	ci := a.ci
@@ -242,10 +248,24 @@ func (e *Engine) ciVerdict(ctx context.Context, a *ciAsk, queued *fixwork.CIFixS
 		return errors.New(ciEntriesMoved)
 	}
 	switch c := a.f.CIFix; {
-	case c.BaseDue && queued != nil:
-		return fmt.Errorf("%s's CI has not been read for the failure at %s: `magnum fix --ci %s` reads it", c.BaseName, short, label)
+	case c.BaseDue && queued != nil && a.f.Low:
+		return ciStartWait{fmt.Sprintf("reading %s's CI for the failure at %s waits for the GitHub budget", c.BaseName, short)}
 	case c.BaseDue && !a.f.Low:
 		e.readCIBase(ctx, a, e.pollIdentity(a.w))
+		if queued != nil { // readCIBase took the stored record, the queued start in it (M1's trap)
+			a.w = withoutQueued(a.w)
+			a.f.CIFix = e.ciFixFacts(a.ci, a.w, a.f)
+		}
+	}
+	if queued != nil {
+		switch c := a.f.CIFix; {
+		case c.Base == "" && c.BaseFailed:
+			return ciStartWait{fmt.Sprintf("%s's CI could not be read for the failure at %s; the start reads it again at %s", c.BaseName, short,
+				fixwork.WaitClock(c.BaseRetry, e.now()))}
+		case c.Base == fixwork.CIBaseRunning:
+			return ciStartWait{fmt.Sprintf("%s still runs on %s at %s; the start reads it again at %s", a.f.CI.Failed, c.BaseName,
+				textx.ShortSHA(c.BaseSHA), fixwork.WaitClock(c.BaseRetry, e.now()))}
+		}
 	}
 	refusal := func() (recheck bool, err error) {
 		if _, ok := fixwork.CIWorkOf(a.f, nil, nil); ok {
@@ -282,14 +302,16 @@ func (e *Engine) ciVerdict(ctx context.Context, a *ciAsk, queued *fixwork.CIFixS
 }
 
 // ciStartRefusal is why PR work w's queued CI fix s does not start
-// (fixStartable), read from magnum's registry alone (FixCI; no GitHub
-// read): rule 11 on the PR as it is now, by the ask's own verdict
-// (ciVerdict) over w's record without s, so s counts neither toward the
-// cap nor as the CI fix at the head. A check that passed while the CI fix
-// waited in line, another failed set, a read that is due again and
-// anything else rule 11 refuses drop it (dropStart: fix.dropped and an
-// alert, its start unstarted); a read of magnum's registry that fails
-// waits in line, tried again at a later tick.
+// (fixStartable), read from magnum's registry (FixCI), and the base's CI
+// on GitHub when that read is due: rule 11 on the PR as it is now, by the
+// ask's own verdict (ciVerdict) over w's record without s, so s counts
+// neither toward the cap nor as the CI fix at the head. A check that passed
+// while the CI fix waited in line, another failed set, a read of the failed
+// jobs that is due again and anything else rule 11 refuses (a base red or
+// never run at its new tip among it) drop it (dropStart: fix.dropped and an
+// alert, its start unstarted); a read of magnum's registry that fails, and
+// a read of the base that fails, still runs there or waits for the GitHub
+// budget (ciStartWait), wait in line, tried again at a later tick.
 func (e *Engine) ciStartRefusal(ctx context.Context, w registry.PRWork, ref PRRef, s fixwork.CIFixStart) startRefusal {
 	ci, err := e.d.Fixes.FixCI(ctx, ref, e.cfg.RequiredChecks(ref.Repo))
 	switch {
@@ -298,13 +320,31 @@ func (e *Engine) ciStartRefusal(ctx context.Context, w registry.PRWork, ref PRRe
 	case !ci.Found || ci.PR.GHState != store.GHOpen:
 		return startRefusal{why: "magnum's registry has the PR closed or has no row of it"}
 	}
-	prior := w // queuedCIFix: s is the record's newest start
-	prior.CIFix.Starts = slices.Clone(w.CIFix.Starts[:len(w.CIFix.Starts)-1])
-	a := ciAsk{w: prior, ci: ci}
-	if err := e.ciVerdict(ctx, &a, &s); err != nil {
+	a := ciAsk{w: withoutQueued(w), ci: ci} // queuedCIFix: s is the record's newest start
+	err = e.ciVerdict(ctx, &a, &s)
+	if wait, ok := errors.AsType[ciStartWait](err); ok {
+		return startRefusal{why: "the queued CI fix waits: " + wait.why, retry: true}
+	}
+	if err != nil {
 		return startRefusal{why: "the queued CI fix is dropped: " + err.Error(), dropped: true}
 	}
 	return startRefusal{}
+}
+
+// ciStartWait is ciVerdict's answer to the start of a queued CI fix whose
+// read of the base's CI it waits on (why): it failed, it still runs there,
+// or it waits for the GitHub budget. The CI fix stays in line.
+type ciStartWait struct{ why string }
+
+func (w ciStartWait) Error() string { return w.why }
+
+// withoutQueued is PR work w with its record's newest CI fix start, the
+// queued one (queuedCIFix), left out: what the start's verdict counts.
+func withoutQueued(w registry.PRWork) registry.PRWork {
+	if n := len(w.CIFix.Starts); n > 0 {
+		w.CIFix.Starts = slices.Clone(w.CIFix.Starts[:n-1])
+	}
+	return w
 }
 
 // ciFacts are rule 11's facts of the CI of magnum's PR ci for PR work w:

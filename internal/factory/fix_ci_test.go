@@ -719,14 +719,21 @@ func TestACIFixThatLeavesTheQueueWithNoTurnDoesNotCount(t *testing.T) {
 // review): it waits in line (fix_max_active, the factory's holds, its
 // fixer's pause, the GitHub budget), where the failed job is often run
 // again by hand and passes. Its start reads magnum's CI of the PR again,
-// from magnum's registry alone (no GitHub read), and decides by rule 11 as
-// the ask did, without counting itself (M1 of the fix round's brief
-// check): a check that passed meanwhile and another failed set drop it
-// unstarted, with rule 11's words (the engine's movedSince words for the
-// other set) in fix.dropped and an alert, the cap unspent; a check that
-// still fails starts it, a PR's third CI fix too, and so does one asked
-// again by hand after a cannot at the head (the engine's byHand). A read
-// of magnum's registry that fails waits in line.
+// from magnum's registry, and decides by rule 11 as the ask did, without
+// counting itself (M1 of the fix round's brief check): a check that passed
+// meanwhile and another failed set drop it unstarted, with rule 11's words
+// (the engine's movedSince words for the other set) in fix.dropped and an
+// alert, the cap unspent; a check that still fails starts it, a PR's third
+// CI fix too, and so does one asked again by hand after a cannot at the
+// head (the engine's byHand). A read of magnum's registry that fails waits
+// in line. The base's CI the start reads on GitHub when that read is due
+// (P3-2 of the review of T4b's fix round), as the ask does: one call as the
+// poll identity, after which the facts again leave the queued start out (a
+// PR's third CI fix whose base moved starts, counting 3); a base that moved
+// and is green starts it, one red at its new tip drops it in rule 11's
+// words, a read that fails waits in line (fix.refused once) until the read
+// is due again and works, and a budget below the floor waits in line with
+// no read until it recovers. The failed jobs are never read at the start.
 func TestAQueuedCIFixStartsOnlyWhileItsCheckStillFails(t *testing.T) {
 	passed := func(r *ciRig) { // the failed job was run again by hand and passed; magnum's poll read it
 		r.fixes.setCI(func(c *FixCIPR) {
@@ -740,6 +747,7 @@ func TestAQueuedCIFixStartsOnlyWhileItsCheckStillFails(t *testing.T) {
 		before, meanwhile func(r *ciRig)
 		dropped           string // "": it starts
 		starts, count     int    // the fixer's starts and the record's Count() after the tick
+		reads             int    // the start's reads of the base's CI on GitHub
 	}{
 		{name: "the check passed meanwhile", meanwhile: passed,
 			dropped: "the queued CI fix is dropped: nothing to fix: no required check failed at aaaaaaa"},
@@ -765,21 +773,18 @@ func TestAQueuedCIFixStartsOnlyWhileItsCheckStillFails(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, dropped: "the queued CI fix is dropped: why the CI at aaaaaaa failed has not been read: `magnum fix --ci example/shop#7` reads it"},
-		{name: "the base moved", meanwhile: func(r *ciRig) {
-			r.fixes.setCI(func(c *FixCIPR) { c.PR.BaseSHA = new(strings.Repeat("d", 40)) })
-		}, dropped: "the queued CI fix is dropped: master's CI has not been read for the failure at aaaaaaa: `magnum fix --ci example/shop#7` reads it"},
+		{name: "the base moved", meanwhile: baseMoved, starts: 1, count: 1, reads: 1},
+		{name: "the base moved and is red at its new tip", meanwhile: func(r *ciRig) {
+			baseMoved(r)
+			r.ci.mu.Lock()
+			r.ci.base = []github.CommitWithChecks{{SHA: movedTip, Checks: []github.Check{{Name: "Completion", State: github.CheckFailed,
+				Workflow: "CI", WorkflowFile: "ci.yml", At: t0.Add(-10 * time.Minute)}}}}
+			r.ci.mu.Unlock()
+		}, dropped: "the queued CI fix is dropped: required check Completion failed at aaaaaaa, and on master at ddddddd too: magnum fixes only a check that " +
+			"passes on the base", reads: 1},
 		{name: "still failed", starts: 1, count: 1},
-		{name: "the PR's third CI fix", before: func(r *ciRig) {
-			w := r.shopWork()
-			rec := fixwork.CIFixRecord{}
-			for _, h := range []string{"1111111", "2222222"} {
-				rec.Starts = append(rec.Starts, fixwork.CIFixStart{Head: strings.Repeat(h[:1], 40), Entries: []string{"Completion"}, At: t0,
-					Outcome: fixwork.CIOutcomePushed, Pushed: strings.Repeat("9", 40)})
-			}
-			if err := r.reg.UpdatePRWork(r.ctx, w.ID, nil, "", func(u *registry.PRWorkUpdate) { u.CIFix(rec) }); err != nil {
-				t.Fatal(err)
-			}
-		}, starts: 1, count: 3},
+		{name: "the PR's third CI fix", before: thirdCIFix, starts: 1, count: 3},
+		{name: "the PR's third CI fix whose base read is due", before: thirdCIFix, meanwhile: baseMoved, starts: 1, count: 3, reads: 1},
 		{name: "asked again by hand after a cannot at the head", before: func(r *ciRig) {
 			_, run := r.ciAtWork()
 			r.report(run, nil, "101 ci: not fixed. flaky: rspec passes when run again")
@@ -805,10 +810,13 @@ func TestAQueuedCIFixStartsOnlyWhileItsCheckStillFails(t *testing.T) {
 			if tc.meanwhile != nil {
 				tc.meanwhile(r)
 			}
-			calls := len(r.ci.callsOf(""))
+			calls, bases := len(r.ci.callsOf("")), len(r.ci.callsOf("base:"))
 			r.fixTick()
-			if n := len(r.ci.callsOf("")); n != calls {
-				t.Errorf("the start read GitHub: %v", r.ci.callsOf("")[calls:])
+			if n := len(r.ci.callsOf("base:")) - bases; n != tc.reads {
+				t.Errorf("the start read the base's CI %d times, want %d: %v", n, tc.reads, r.ci.callsOf("")[calls:])
+			}
+			if n := len(r.ci.callsOf("")) - calls; n != tc.reads {
+				t.Errorf("the start read GitHub beyond the base: %v", r.ci.callsOf("")[calls:])
 			}
 			w := r.shopWork()
 			if n := len(r.rt.fixerStarts()); n != tc.starts {
@@ -863,6 +871,90 @@ func TestAQueuedCIFixStartsOnlyWhileItsCheckStillFails(t *testing.T) {
 			t.Fatalf("%d fixer starts once the read works, want the CI fix's", n)
 		}
 	})
+	t.Run("a base read that fails at the start", func(t *testing.T) {
+		r := newCIRig(t)
+		if q := r.askCI(false, nil); q.State != registry.RequestDone {
+			t.Fatalf("magnum fix --ci: %s %q", q.State, q.Result)
+		}
+		baseMoved(r)
+		r.ci.mu.Lock()
+		r.ci.baseErr = errors.New("HTTP 502")
+		r.ci.mu.Unlock()
+		bases := len(r.ci.callsOf("base:"))
+		r.fixTick()
+		r.fixTick()
+		w := r.shopWork()
+		if w.Phase != registry.PRWorkQueued || len(r.rt.fixerStarts()) != 0 || w.CIFix.Starts[0].Outcome != "" || w.LeaseHolder != "" {
+			t.Fatalf("after a failed base read: %s, %d fixer starts, record %+v, lease %q; want it queued", w.Phase, len(r.rt.fixerStarts()),
+				w.CIFix.Starts, w.LeaseHolder)
+		}
+		if n := len(r.ci.callsOf("base:")) - bases; n != 1 {
+			t.Errorf("%d base reads before the read is due again, want 1", n)
+		}
+		if evs := r.eventsWith("fix.refused", "master's CI"); len(evs) != 1 {
+			t.Fatalf("fix.refused %+v, want the failed read said once", r.events(0, "fix.refused"))
+		}
+		if evs := r.events(0, "fix.dropped"); len(evs) != 0 {
+			t.Fatalf("fix.dropped %+v: a failed read dropped the CI fix", evs)
+		}
+		r.ci.mu.Lock()
+		r.ci.baseErr = nil
+		r.ci.mu.Unlock()
+		r.clock.Add(r.cfg.Pipeline.SettleMax.Duration)
+		r.fixTick()
+		if n := len(r.ci.callsOf("base:")) - bases; n != 2 {
+			t.Errorf("%d base reads once it is due again, want 2", n)
+		}
+		if n, w := len(r.rt.fixerStarts()), r.shopWork(); n != 1 || w.CIFix.Count() != 1 {
+			t.Fatalf("%d fixer starts, count %d once the read works, want the CI fix's", n, w.CIFix.Count())
+		}
+	})
+	t.Run("below the floor", func(t *testing.T) {
+		r := newCIRig(t)
+		if q := r.askCI(false, nil); q.State != registry.RequestDone {
+			t.Fatalf("magnum fix --ci: %s %q", q.State, q.Result)
+		}
+		baseMoved(r)
+		r.lowBudget(300, r.clock.Now().Add(20*time.Minute))
+		calls := len(r.ci.callsOf(""))
+		r.fixTick()
+		if w := r.shopWork(); w.Phase != registry.PRWorkQueued || len(r.rt.fixerStarts()) != 0 || len(r.ci.callsOf("")) != calls {
+			t.Fatalf("below the floor: %s, %d fixer starts, calls %v; want it queued, nothing read", w.Phase, len(r.rt.fixerStarts()),
+				r.ci.callsOf("")[calls:])
+		}
+		r.clock.Add(21 * time.Minute)
+		r.fixTick()
+		if n := len(r.ci.callsOf("")) - calls; n != 1 {
+			t.Errorf("the start read %v once the budget recovered, want the base alone", r.ci.callsOf("")[calls:])
+		}
+		if n := len(r.rt.fixerStarts()); n != 1 {
+			t.Fatalf("%d fixer starts once the budget recovered, want the CI fix's", n)
+		}
+	})
+}
+
+// movedTip is the base's tip after it moved while a CI fix waited in line.
+var movedTip = strings.Repeat("d", 40)
+
+// baseMoved moves the shop PR's base on magnum's registry to movedTip while
+// a CI fix waits in line: the base's CI read is due again.
+func baseMoved(r *ciRig) {
+	r.fixes.setCI(func(c *FixCIPR) { c.PR.BaseSHA = new(movedTip) })
+}
+
+// thirdCIFix gives the shop PR's record two CI fixes that pushed, at other
+// heads: the next is its third.
+func thirdCIFix(r *ciRig) {
+	r.t.Helper()
+	w := r.shopWork()
+	rec := fixwork.CIFixRecord{}
+	for _, h := range []string{"1111111", "2222222"} {
+		rec.Starts = append(rec.Starts, fixwork.CIFixStart{Head: strings.Repeat(h[:1], 40), Entries: []string{"Completion"}, At: t0,
+			Outcome: fixwork.CIOutcomePushed, Pushed: strings.Repeat("9", 40)})
+	}
+	if err := r.reg.UpdatePRWork(r.ctx, w.ID, nil, "", func(u *registry.PRWorkUpdate) { u.CIFix(rec) }); err != nil {
+		r.t.Fatal(err)
+	}
 }
 
 // ciAtWork asks a CI fix of the shop PR and runs the ticks that start its

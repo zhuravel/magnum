@@ -4595,8 +4595,9 @@ stages = [
   does not fix PRs yet, naming `[factory] fix`, and nothing starts. This build still refuses `"on"`: it settles the
   fixer's turn, cycles the loop on one fixer, reads the PR's threads and posts your decisions on the fixer's calls as
   you (the request `magnum fix --decide` will send), starts the fixes held in line, fixes your PR's failed required
-  CI by request (the request `magnum fix --ci` will send), starts the CI workflow after its own push and counts its
-  fix records with Magnum's, split at the handover, but the re-run of a run that started no job, the merge of the
+  CI by request (the request `magnum fix --ci` will send), starts the CI workflow after its own push, counts its
+  fix records with Magnum's, split at the handover, and runs a cycle's local rounds before its push, but the re-run
+  of a run that started no job, the merge of the
   parent, the open verdict's fixes and the CLI's fix commands for a PR the factory fixes come with the next builds
   of the fix lane, so `magnum
   config` (which `magnum install`, `daemon-restart` and `factory install` run with the build that will run) fails on
@@ -4625,9 +4626,12 @@ stages = [
   identity and the failed jobs and their logs as `ci_dispatch_as` (else the poll identity) once per head, its dry
   run too, records the CI fix before its start (so the cap of 3 holds across a restart), and queues its first
   cycle at the head. When it comes to start, after its wait in line, it reads Magnum's CI of the PR again, from
-  Magnum's registry alone, and starts only while rule 11 still gives it the same failed checks: a check that passed
-  meanwhile (a re-run by hand), another failed set, or a read of the base or of the failed jobs due again drops it
-  (`fix.dropped` with rule 11's words, and an alert), and it does not count toward the cap. Its fixer works from
+  Magnum's registry, and starts only while rule 11 still gives it the same failed checks: a check that passed
+  meanwhile (a re-run by hand), another failed set, a read of the failed jobs due again, or a base that moved and
+  is red or never ran the check at its new tip drops it (`fix.dropped` with rule 11's words, and an alert), and it
+  does not count toward the cap. A base that moved while it waited is read at the start (one call as the poll
+  identity, as the ask reads it); a read that fails, a check still running there or a budget below the floor
+  keeps it in line until the read is due again and works. Its fixer works from
   `ci-failures.json` beside its report in the fix prompt's CI-only mode and
   pushes with `magnum push --ci`. A fixer that says it cannot (a flaky test, a missing secret, ...) ends the loop
   quietly with an alert; its push gets the forced re-review, whose findings the next cycles fix. In a repository

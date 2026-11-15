@@ -30110,6 +30110,27 @@ skill versions); people add theirs to the sections before it, at the end of the 
     asked for, so its end would go to a local round. T4b's CI rig wires no local reviewer, so no test of T4b's sees
     either seam.
   - `newLocalFixRig`'s Deps edit is now `localFixRig.wire`, which `newLocalCIRig` shares.
+- **A queued CI fix reads the base's CI at its start when that read is due** (2026-11-15, T4c.1's item 0a; P3-2 of
+  the review of T4b's fix round). This replaces the base half of F1's entry above ("a read of the base … that is
+  due again … the start reads nothing on GitHub"): a base that moved while the CI fix waited in line made the
+  base's read due, and the start dropped a fix that one GraphQL call would have let start, handing a busy base's
+  PRs to you. Now the start reads it as the ask does (`readCIBase`, as the watch's poll identity, one call), then
+  decides by rule 11 on the new tip: green starts the fix, red or never run there drops it in rule 11's words (the
+  only drop the base read makes). A read that fails, a check that still runs on the base, and a due read while the
+  poll identity is below the floor wait in line (`ciStartWait`, a retry of `refuseStart`: fix.refused once while
+  its words stay, the lease released); the failed read is tried again when it is due again (settle_max after it).
+  Below the floor the start already waits before it takes the lease (`threadsWait`), so it reads nothing until
+  the budget recovers. The failed jobs' read keeps M1's rule: the start never reads them on GitHub. The trap:
+  `readCIBase` writes through `updateCIFix`, which hands back the stored row with the queued start in it, so the
+  facts after the read leave the queued start out again (`withoutQueued`), else a PR's third CI fix would hit the
+  cap at its own start (M1's bug). Tests, failing first on 6868d840: `TestAQueuedCIFixStartsOnlyWhileItsCheckStillFails`'
+  rows "the base moved" (was dropped; now one read, then the start), "the base moved and is red at its new tip"
+  (dropped in rule 11's words), "the PR's third CI fix whose base read is due" (starts, Count 3), and the subtests
+  "a base read that fails at the start" (queued, fix.refused once, then a start once the read is due again and
+  works) and "below the floor" (queued with no read, then one read and the start once it recovers). The trap's
+  mutant (no `withoutQueued` after the read) fails the third CI fix's row. The README's sentence on the factory's
+  refusal of `fix = "on"` now names the cycle's local rounds, as `FixOnRefused` does (P3-1 of the review of T4b's
+  merge; 6868d840 did not have it).
 
 ## Learned rules
 
