@@ -11186,6 +11186,13 @@ type Deps struct {
 	// --handover back` refuses, since magnum cannot tell whether the
 	// factory worked the PR.
 	FixLeaseOf func(ctx context.Context, repo string, number int) (FixLease, error)
+	// FactoryCycleOf reads a round of the factory's local review by its
+	// cycle's id (review_cycles.id) from the factory's registry, read only
+	// (factoryread.CycleOf, which FromApp sets for the daemon;
+	// local_check.go): the round a forced re-review of the factory's push
+	// builds on, which its request names. nil = no reader: such a
+	// re-review runs as a plain forced one, as before it was read.
+	FactoryCycleOf func(ctx context.Context, id int64) (factoryread.ReviewCycle, error)
 
 	// Staging reads where each open PR of a repository with staging envs
 	// stands on them (internal/staging's read side, staging_status.go);
@@ -12527,8 +12534,11 @@ type ReviewPayload struct {
 	// it until the round that takes it ends, and that round's end names it
 	// (fix.factory_round, fix_factory.go), as ForcedAt names magnum's own
 	// loop's re-review. LocalRound is the factory's local round at that
-	// head (fixwork.LocalRound), kept and passed on with it; magnum does
-	// nothing with it yet.
+	// head (fixwork.LocalRound: its cycle's id and SHA), kept and passed on
+	// with it, on which the re-review of an own PR builds
+	// (local_check.go): the judge alone when that round found the head
+	// clean with this daemon's judge prompt and skill, else a full
+	// re-review with the round as its prior round.
 	FixRef     *fixwork.FixRef     `json:"fix_ref,omitempty"`
 	LocalRound *fixwork.LocalRound `json:"local_round,omitempty"`
 }

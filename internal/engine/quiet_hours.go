@@ -16,11 +16,12 @@ import (
 )
 
 // judgeOnly reports whether the job is a re-review of the judge alone: a
-// delta check, a re-review of the same head, a reply round or a judge check
-// of red CI (both of the same head). A checkout that turns it into a full
-// round (confirmDeltaCheck, confirmSameHead) does so after it started.
+// delta check, a local check (local_check.go), a re-review of the same
+// head, a reply round or a judge check of red CI (both of the same head). A
+// checkout that turns it into a full round (confirmDeltaCheck,
+// confirmSameHead, settleFactoryRound) does so after it started.
 func (job *roundJob) judgeOnly() bool {
-	return job.deltaCheck || job.sameHead || job.replies > 0 || job.ciRed
+	return job.deltaCheck || job.localCheck || job.sameHead || job.replies > 0 || job.ciRed
 }
 
 // quietHoursGate is why [daemon] quiet_hours hold job now (the zero gate =

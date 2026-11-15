@@ -116,6 +116,19 @@ type roundJob struct {
 	// the round's end passes it on (fixRefAfterRound).
 	fixRef    *fixRefRow
 	fixRefRaw string
+	// factoryRound is the factory's local round that the request of the
+	// factory's re-review named (fixRefRow.LocalRound), as dispatch read it
+	// from the factory's registry (planLocalCheck, local_check.go; nil:
+	// none, or not an own PR's re-review), and localCheck says whether the
+	// round runs as the local check: the judge alone builds on that round,
+	// unless the checkout finds a head it did not review
+	// (settleFactoryRound), or its judge starts fresh with no review to
+	// build on (checkFresh). A due full pass clears it (planFullPass).
+	// localChecked: the round set up as the local check and ran so, which
+	// its end names (fixRefAfterRound); a setup that failed ran none.
+	factoryRound *factoryRound
+	localCheck   bool
+	localChecked bool
 
 	// The round's start (enterReviewing, refund.go): whether it recorded
 	// last_round_started_at (started) and counted against the daily cap
@@ -559,7 +572,8 @@ func (e *Engine) startRound(ctx context.Context, pr store.PR, repo store.Repo, w
 				job.replies = e.replyRoundDue(ctx, pr, job.sameHead, job.requested)
 			}
 		}
-		e.planFullPass(ctx, job)         // fullpass.go: a due full pass clears the delta check
+		e.planLocalCheck(ctx, job)       // local_check.go: the factory's re-review of its push, on its local round
+		e.planFullPass(ctx, job)         // fullpass.go: a due full pass clears the delta check and the local check
 		job.audit = e.auditDue(ctx, job) // audit.go: never with a full pass
 	}
 	from := store.ClaimableStates
@@ -626,7 +640,7 @@ func (e *Engine) startRound(ctx context.Context, pr store.PR, repo store.Repo, w
 	switch {
 	case job.complete != nil:
 		toRun = pipeline.CompletionRoles(roles, toRun, job.complete.rerun())
-	case job.deltaCheck || job.sameHead:
+	case job.deltaCheck || job.sameHead || job.localCheck:
 		toRun = judgeAlone(toRun)
 	}
 	if kind, why := e.kindPause(ctx, agentKinds(toRun)); why != "" { // the wait's sentence names the command (Wait.Sentence)
@@ -829,6 +843,8 @@ func (e *Engine) planStart(ctx context.Context, job *roundJob, subject string) b
 	switch {
 	case job.deltaCheck:
 		what = "delta check"
+	case job.localCheck:
+		what = localCheckWords
 	case job.complete != nil:
 		what = completionWords(job.complete)
 	case job.ciRed:
