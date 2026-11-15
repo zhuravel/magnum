@@ -4177,8 +4177,9 @@ the `c` key of the board, the status dashboard and the factory screen start a CI
 - `magnum stats` counts fix cycles per day and repository in a FIX CYCLES table. They are not rounds. For a
   PR the factory fixes, the cycles are Magnum's fixer runs before its handover and the factory's from it (read
   from the factory's agents store, which the command never migrates), each cycle counted once, also when its
-  fixer's turn paused and went on in a new run (the run the pause ended is marked continued and left out); a PR
-  the way back returned counts Magnum's whole.
+  fixer's turn paused and went on in a new run (the run the pause ended is marked continued and left out), and a
+  run whose prompt never went out (a crash orphaned it) counts nothing; a PR the way back returned counts Magnum's
+  whole.
   `magnum doctor` checks that the fix skill and prompt resolve and that the identity the fix role acts as is
   a `gh` identity whose login works, one line per identity when watches poll as different ones.
 

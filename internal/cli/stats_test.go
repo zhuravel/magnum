@@ -1211,6 +1211,12 @@ func TestStatsCountsFixCycles(t *testing.T) {
 				paused(statsOct(3, 16, 5), runtime.FixerContinued), ended(statsOct(3, 21, 0))}, 1},
 			{"stopped during its pause, then a new loop's first cycle", []statsRunSpec{paused(statsOct(3, 10, 0), ""),
 				ended(statsOct(3, 18, 0))}, 2},
+			// P3-8 of T4a.3b's fix round's review: a run made whose prompt never
+			// went out (a crash between NewRun and the lane's record orphaned
+			// it, and the restart made another) is no cycle.
+			{"a run made and never submitted, beside a submitted one", []statsRunSpec{{round: 1, role: "claude-fix", kind: store.RunFix,
+				state: store.RunAbandoned, why: "the factory daemon restarted", created: statsOct(3, 10, 0), ended: statsOct(3, 10, 1)},
+				ended(statsOct(3, 10, 5))}, 1},
 		} {
 			t.Run(c.name, func(t *testing.T) {
 				f := newInspFixture(t)

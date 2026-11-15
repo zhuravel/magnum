@@ -29630,6 +29630,14 @@ skill versions); people add theirs to the sections before it, at the end of the 
     count, ffx6 with its row, magnum's mfx6b has none), which kills ev-returning-at; and
     `TestAFixLoopShowsInTheStatusComment`'s rows "the lease cannot be read" and "the owner row cannot be read"
     (`failKVRead`), which show magnum's row and kill sc-err-ignored.
+  - P3-8 (the review of T4a.3b's fix round), **a factory fix run counts once its prompt went out**: StartFixer and
+    ContinueFixer make the run, the lane records it, then the prompt goes out, so a crash after the run's making and
+    before the record left a fix run no turn names, and the restart made another; both readers counted both. Now
+    `statsFactoryFixRuns` and evidence.sh's read of the factory's agents store take only a run whose submitted_at is
+    set: an orphan counts nothing, for a start and a continue alike. Tests, failing first: `TestStatsCountsFixCycles`'
+    row "a run made and never submitted, beside a submitted one" (2, want 1), and the selftest's agents store with the
+    submitted_at column and ffx4o, a run of PR 4 after its flip with none (the old evidence.sh counted 8 fix runs, 4
+    pushed). The README's FIX CYCLES line says so.
 
 ## Learned rules
 
