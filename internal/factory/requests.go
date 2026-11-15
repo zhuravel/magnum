@@ -422,8 +422,8 @@ func (e *Engine) startRequest(ctx context.Context, id int64, p StartPayload) (st
 	name := startName(t)
 	var answer string
 	switch {
-	case t.State == registry.TaskWaiting && t.WaitsWho == waitJira:
-		answer = fmt.Sprintf("%s waits as task %d: Jira does not answer; it starts when Jira answers", name, t.ID)
+	case t.State == registry.TaskWaiting && waitsForTracker(t.WaitsWho):
+		answer = fmt.Sprintf("%s waits as task %d: %s does not answer; it starts when %s answers", name, t.ID, t.WaitsWho, t.WaitsWho)
 	case t.State == registry.TaskQueued:
 		answer = fmt.Sprintf("queued %s as task %d: %s: %s", name, t.ID, t.WaitsWho, t.WaitsWhat)
 	default:

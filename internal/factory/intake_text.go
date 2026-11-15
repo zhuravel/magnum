@@ -195,16 +195,24 @@ func parseNumber(s string) int64 {
 }
 
 // PickKind picks the kind of a task: the kind kind_by_jira_type maps the
-// ticket's issue type to (the type's case ignored), else the kind whose
-// kind_words the ticket's summary and prompt use most (a word's own forms,
-// "crashes" for "crash", count; a tie goes to the kind used first), else
-// bug. Only a configured kind is picked. why says how, in the words the
-// new-task screen shows.
+// ticket's issue type to (the type's case ignored); for a ticket with no
+// type (a Linear issue's), the kind it maps the ticket's first such label to
+// (a label "Bug" picks what the type Bug would, case ignored, in the order
+// of the labels); else the kind whose kind_words the ticket's summary and
+// prompt use most (a word's own forms, "crashes" for "crash", count; a tie
+// goes to the kind used first), else bug. A ticket with a type never takes
+// a label's kind. Only a configured kind is picked. why says how, in the
+// words the new-task screen shows.
 func PickKind(cfg config.Factory, t *jira.Ticket, prompt string) (kind, why string) {
 	if t != nil && t.Type != "" {
-		for _, jt := range slices.Sorted(maps.Keys(cfg.KindByJiraType)) {
-			if k := cfg.KindByJiraType[jt]; strings.EqualFold(jt, t.Type) && hasKind(cfg, k) {
-				return k, "from the Jira type " + t.Type
+		if k, ok := kindByType(cfg, t.Type); ok {
+			return k, "from the Jira type " + t.Type
+		}
+	}
+	if t != nil && t.Type == "" {
+		for _, l := range t.Labels {
+			if k, ok := kindByType(cfg, l); ok {
+				return k, "from the label " + l
 			}
 		}
 	}
@@ -237,6 +245,17 @@ func PickKind(cfg config.Factory, t *jira.Ticket, prompt string) (kind, why stri
 		return best, fmt.Sprintf("guessed from %q", bestWord)
 	}
 	return defaultKind(cfg), "no hint; tab changes it"
+}
+
+// kindByType is the configured kind kind_by_jira_type maps name to, case
+// ignored (its names in their order, so one of two spellings wins always).
+func kindByType(cfg config.Factory, name string) (string, bool) {
+	for _, jt := range slices.Sorted(maps.Keys(cfg.KindByJiraType)) {
+		if k := cfg.KindByJiraType[jt]; strings.EqualFold(jt, name) && hasKind(cfg, k) {
+			return k, true
+		}
+	}
+	return "", false
 }
 
 // hasKind reports whether k is a configured kind of task.

@@ -224,7 +224,7 @@ func (e *Engine) retryFound(ctx context.Context, t registry.Task, w *jiraTry) er
 		e.event(ctx, t.ID, "intake", registry.PhaseInfo, "Jira did not answer for "+shortAge(jiraGiveUp)+"; "+goesOnNote)
 		return e.goOnFromWords(ctx, t, nil, "Jira did not answer")
 	case err != nil:
-		e.jiraDidNotAnswer(ctx, t, w, t.Created, err)
+		e.didNotAnswer(ctx, t, w, t.Created, err, e.jiraKeys())
 		return nil
 	}
 	delete(e.jiraTries, t.ID)
@@ -265,7 +265,7 @@ func (e *Engine) linkFound(ctx context.Context, t registry.Task, tk jira.Ticket,
 	}
 	t.JiraKey = tk.Key
 	e.noteFound(ctx, t.ID, tk.Key)
-	return e.startTicket(ctx, t, tk, picked)
+	return e.startTicket(ctx, t, tk, picked, e.jiraKeys())
 }
 
 // goesOnNote ends the info event of a text that goes on from its words

@@ -12,6 +12,8 @@ package factory
 // makes a task that waits for Jira; an unknown key or a missing token file
 // makes none. A key or a Jira link elsewhere in a free prompt counts too,
 // when Jira knows the key (startFound): the whole text is then the guidance.
+// With [linear] on, a key of a Linear tracker, or its issue's link, is read
+// from Linear the same way (intake_reader.go), waits included.
 
 import (
 	"cmp"
@@ -112,9 +114,13 @@ func (l laterError) Is(target error) bool { return target == ErrLater }
 
 // The waits and the words of intake.
 const (
-	// waitJira is a task's wait for Jira, jiraWaitWhat what it waits for.
+	// waitJira is a task's wait for Jira, jiraWaitWhat what it waits for;
+	// waitLinear is a task's wait for Linear (a key of a Linear tracker,
+	// read with [linear] on). Each is also its tracker's name in the words of
+	// the waits and refusals (keyReader).
 	waitJira     = "Jira"
 	jiraWaitWhat = "start when Jira answers"
+	waitLinear   = "Linear"
 	// waitMemory is a queued task's wait for memory.
 	waitMemory = "memory"
 	// startSurface is where a start without one came from.
@@ -215,7 +221,9 @@ const (
 // unless [jira] is off, when they are words. The repository is the one p
 // names, else the one the text tells (startRepo); a key whose tracker is
 // not Jira's for that repository is never read from Jira (otherTrackers,
-// readStart, startOther).
+// readStart, startOther), and one of a Linear tracker is read from Linear
+// with [linear] on (readsLinear, startKey with Linear's reader), the words
+// after it guidance, none needed.
 func (e *Engine) start(ctx context.Context, p StartPayload) (registry.Task, error) {
 	t, _, err := e.startNoted(ctx, p)
 	return t, err
@@ -237,12 +245,13 @@ func (e *Engine) startNoted(ctx context.Context, p StartPayload) (registry.Task,
 	if p.WordsOnly { // your words, whole: no key of them is read as the ticket or found
 		in, other = StartInput{Prompt: text}, false
 	}
+	linear := e.readsLinear(other, tracker) // a key of a Linear tracker, read from Linear: its words are guidance
 	switch {
 	case in.PR != nil:
 		return registry.Task{}, "", laterError{"a PR link: adoption comes in milestone 2"}
 	case in.Run != nil:
 		return registry.Task{}, "", laterError{"an Actions run link: CI tasks come in milestone 3"}
-	case other && in.Guidance == "":
+	case other && !linear && in.Guidance == "":
 		return registry.Task{}, "", otherAlone(in.Key, tracker)
 	}
 	if p.Kind != "" && !hasKind(e.cfg.Factory, p.Kind) {
@@ -268,10 +277,12 @@ func (e *Engine) startNoted(ctx context.Context, p StartPayload) (registry.Task,
 	var t registry.Task
 	var note string
 	switch {
+	case linear:
+		t, err = e.startKey(ctx, p, repo, login, in, e.linearKeys(repo.Repo))
 	case other:
 		t, err = e.startOther(ctx, p, repo, login, in, text)
 	case in.Key != "":
-		t, err = e.startKey(ctx, p, repo, login, in)
+		t, err = e.startKey(ctx, p, repo, login, in, e.jiraKeys())
 	case len(in.Found) > 0:
 		t, note, err = e.startFound(ctx, p, repo, login, in)
 	default:
@@ -435,47 +446,30 @@ func jiraDown(err error) bool {
 	return false
 }
 
-// notInJira is the refusal of a key Jira does not know: its words are the
-// start's ("PR-12399 is not in Jira"), and Jira's error stays in its chain.
-type notInJira struct {
-	key string
-	err error
-}
-
-func (e notInJira) Error() string { return e.key + " is not in Jira" }
-func (e notInJira) Unwrap() error { return e.err }
-
-// unknownKey reports whether err says Jira does not know the key.
+// unknownKey reports whether err says the tracker does not know the key.
 func unknownKey(err error) bool {
 	je, ok := errors.AsType[*jira.Error](err)
 	return ok && je.Class == jira.ClassNotFound
 }
 
-// jiraCause is a refusal of Jira's for key in the words of a start.
-func jiraCause(key string, err error) error {
-	je, ok := errors.AsType[*jira.Error](err)
-	switch {
-	case ok && je.Class == jira.ClassNotFound:
-		return notInJira{key: key, err: err}
-	case ok && je.Class == jira.ClassTokenFile && errors.Is(err, fs.ErrNotExist):
-		return fmt.Errorf("the Jira token file is missing: %s", je.File)
+// startKey starts a task of a key no task holds, read by r: Jira's, or
+// Linear's for a key of a Linear tracker with [linear] on.
+func (e *Engine) startKey(ctx context.Context, p StartPayload, repo config.FactoryRepo, login string, in StartInput, r keyReader) (registry.Task, error) {
+	if r.read == nil {
+		set := "set [jira] url, user and token_file"
+		if r.name == waitLinear {
+			set = "set [linear] token_file"
+		}
+		return registry.Task{}, fmt.Errorf("%s, so the factory cannot read %s: %s, or start from your words", r.off, in.Key, set)
 	}
-	return fmt.Errorf("cannot read %s from Jira: %w", key, err)
-}
-
-// startKey starts a task of a Jira key no task holds.
-func (e *Engine) startKey(ctx context.Context, p StartPayload, repo config.FactoryRepo, login string, in StartInput) (registry.Task, error) {
-	if e.d.Jira == nil {
-		return registry.Task{}, fmt.Errorf("[jira] is off, so the factory cannot read %s: set [jira] url, user and token_file, or start from your words", in.Key)
-	}
-	tk, err := e.d.Jira.Ticket(ctx, in.Key)
+	tk, err := r.read(ctx, in.Key)
 	switch {
 	case err != nil && ctx.Err() != nil:
 		return registry.Task{}, ctx.Err()
 	case err != nil && jiraDown(err):
-		return e.startWaiting(ctx, p, repo, login, in, err)
+		return e.startWaiting(ctx, p, repo, login, in, err, r)
 	case err != nil:
-		return registry.Task{}, jiraCause(in.Key, err)
+		return registry.Task{}, keyCause(r, in.Key, err)
 	}
 	return e.startTicketed(ctx, p, repo, login, in, tk, false)
 }
@@ -530,14 +524,15 @@ func (e *Engine) heldBy(ctx context.Context, key string, err error) (registry.Ta
 	return registry.Task{}, err
 }
 
-// startWaiting makes the task of a key Jira does not answer for: waiting
-// for Jira (retryJira tries it), with your guidance, a kind from the start
-// (yours, else the one your words pick, PickKind without a ticket) and a
-// branch named by the key (<login>-<KEY>), so a task you take over and let
-// go on has both; the title and ticket.md come when Jira answers, a picked
-// kind follows its type, and the summary's words join the branch's name.
+// startWaiting makes the task of a key its tracker (r: Jira, or Linear) does
+// not answer for: waiting for that tracker (retryJira tries it), with your
+// guidance, a kind from the start (yours, else the one your words pick,
+// PickKind without a ticket) and a branch named by the key (<login>-<KEY>),
+// so a task you take over and let go on has both; the title and ticket.md
+// come when the tracker answers, a picked kind follows its ticket, and the
+// summary's words join the branch's name.
 func (e *Engine) startWaiting(ctx context.Context, p StartPayload, repo config.FactoryRepo, login string, in StartInput,
-	cause error) (registry.Task, error) {
+	cause error, r keyReader) (registry.Task, error) {
 	kind := p.Kind
 	if kind == "" {
 		kind, _ = PickKind(e.cfg.Factory, nil, in.Guidance)
@@ -547,106 +542,110 @@ func (e *Engine) startWaiting(ctx context.Context, p StartPayload, repo config.F
 		return registry.Task{}, err
 	}
 	t, err := e.reg.CreateTask(ctx, registry.Task{RequestID: p.request, JiraKey: in.Key, Guidance: in.Guidance, Kind: kind, Repo: repo.Repo,
-		Title: in.Key, State: registry.TaskWaiting, Branch: branch, WaitsWho: waitJira, WaitsWhat: jiraWaitWhat})
+		Title: in.Key, State: registry.TaskWaiting, Branch: branch, WaitsWho: r.name, WaitsWhat: "start when " + r.name + " answers"})
 	if err != nil {
 		return e.heldBy(ctx, in.Key, err)
 	}
 	next := e.now().Add(jiraBackoff(0))
 	e.jiraTries[t.ID] = &jiraTry{next: next, picked: p.Kind == ""}
 	e.recordStart(ctx, t, p, in)
-	e.event(ctx, t.ID, "intake", registry.PhaseFail, fmt.Sprintf("%s waits for Jira (%v) and tries again at %s",
-		in.Key, cause, next.Local().Format("15:04")))
+	e.event(ctx, t.ID, "intake", registry.PhaseFail, fmt.Sprintf("%s waits for %s (%v) and tries again at %s",
+		in.Key, r.name, cause, next.Local().Format("15:04")))
 	return t, nil
 }
 
-// jiraTryOf is task t's next try of Jira, a wait that began at since (a
+// tryOf is task t's next try of r's tracker, a wait that began at since (a
 // restart: at once), and whether it is due: its time came, or the time to
 // give up did (since + jiraGiveUp), which takes one more try, and the tick
-// has a try left (jiraLeft): a restart makes every waiting task due at
-// once, so the tries go a few a tick, oldest task first, and each one that
-// fails backs off from its own tick, which keeps them apart.
-func (e *Engine) jiraTryOf(t registry.Task, since time.Time) (*jiraTry, bool) {
+// has a try of that tracker left (r.left): a restart makes every waiting
+// task due at once, so the tries go a few a tick, oldest task first, and
+// each one that fails backs off from its own tick, which keeps them apart.
+func (e *Engine) tryOf(t registry.Task, since time.Time, r keyReader) (*jiraTry, bool) {
 	now := e.now()
 	w := e.jiraTries[t.ID]
 	if w == nil {
 		w = &jiraTry{next: now}
 		e.jiraTries[t.ID] = w
 	}
-	if now.Before(w.next) && now.Before(since.Add(jiraGiveUp)) || e.jiraLeft <= 0 {
+	if now.Before(w.next) && now.Before(since.Add(jiraGiveUp)) || *r.left <= 0 {
 		return w, false
 	}
-	e.jiraLeft--
+	*r.left--
 	return w, true
 }
 
-// jiraDidNotAnswer records try w of Jira for task t that Jira did not answer
-// (err), in a wait that began at since: the next try comes after the backoff
-// (jiraBackoff), never after the time to give up (since + jiraGiveUp); once
-// that time came, the task needs you, "Jira did not answer for 6h".
-func (e *Engine) jiraDidNotAnswer(ctx context.Context, t registry.Task, w *jiraTry, since time.Time, err error) {
+// didNotAnswer records try w of r's tracker for task t that it did not
+// answer (err), in a wait that began at since: the next try comes after the
+// backoff (jiraBackoff), never after the time to give up (since +
+// jiraGiveUp); once that time came, the task needs you, "Jira did not answer
+// for 6h" ("Linear did not answer …"). The tick tries that tracker no more;
+// the other's tries go on.
+func (e *Engine) didNotAnswer(ctx context.Context, t registry.Task, w *jiraTry, since time.Time, err error, r keyReader) {
 	now, giveUp := e.now(), since.Add(jiraGiveUp)
 	w.tries++
-	e.jiraLeft = 0 // the other waiting tasks would wait for a Jira that does not answer too
+	*r.left = 0 // the other tasks that wait for this tracker would wait for one that does not answer too
 	if !now.Before(giveUp) {
 		delete(e.jiraTries, t.ID)
-		e.toOperator(ctx, t, "Jira did not answer for "+shortAge(jiraGiveUp), "Jira did not answer")
+		e.toOperator(ctx, t, r.name+" did not answer for "+shortAge(jiraGiveUp), r.name+" did not answer")
 		return
 	}
 	w.next = now.Add(jiraBackoff(w.tries))
 	if w.next.After(giveUp) {
 		w.next = giveUp
 	}
-	e.event(ctx, t.ID, "intake", registry.PhaseInfo, fmt.Sprintf("Jira: try %d failed (%v); tries again at %s",
-		w.tries, err, w.next.Local().Format("15:04")))
+	e.event(ctx, t.ID, "intake", registry.PhaseInfo, fmt.Sprintf("%s: try %d failed (%v); tries again at %s",
+		r.name, w.tries, err, w.next.Local().Format("15:04")))
 }
 
-// retryJira tries Jira again for a task that waits for it, when its next
-// try is due (jiraBackoff after each failed try). Jira's answer gives the
-// task its ticket and starts it (startTicket); one more outage moves the
-// next try; 6 hours after the start the task needs you; a refusal (an
-// unknown key, a token file gone) sends the task to you with the cause. A
-// wait for Jira costs the task nothing. A task that holds no key waits for
-// the keys of its words (retryFound).
+// retryJira tries the tracker a task waits for again (readerFor: Jira, or
+// Linear), when its next try is due (jiraBackoff after each failed try).
+// The tracker's answer gives the task its ticket and starts it
+// (startTicket); one more outage moves the next try; 6 hours after the start
+// the task needs you; a refusal (an unknown key, a token file gone) sends the
+// task to you with the cause; the tracker's table switched off sends it to
+// you too. A wait for a tracker costs the task nothing. A task that holds no
+// key waits for the keys of its words, Jira's (retryFound).
 func (e *Engine) retryJira(ctx context.Context, t registry.Task) error {
-	w, due := e.jiraTryOf(t, t.Created)
+	r := e.readerFor(t)
+	w, due := e.tryOf(t, t.Created, r)
 	if !due {
 		return nil
 	}
-	if e.d.Jira == nil {
+	if r.read == nil {
 		delete(e.jiraTries, t.ID)
 		if t.JiraKey == "" { // the keys of its words are words, as at a start
 			e.event(ctx, t.ID, "intake", registry.PhaseInfo, "[jira] is off; "+goesOnNote)
 			return e.goOnFromWords(ctx, t, nil, "[jira] is off")
 		}
-		e.toOperator(ctx, t, "[jira] is off, so the factory cannot read "+t.JiraKey, "Jira is off")
+		e.toOperator(ctx, t, r.off+", so the factory cannot read "+t.JiraKey, r.name+" is off")
 		return nil
 	}
 	if t.JiraKey == "" {
 		return e.retryFound(ctx, t, w)
 	}
-	tk, err := e.d.Jira.Ticket(ctx, t.JiraKey)
+	tk, err := r.read(ctx, t.JiraKey)
 	switch {
 	case err != nil && ctx.Err() != nil:
 		return ctx.Err()
 	case err != nil && jiraDown(err):
-		e.jiraDidNotAnswer(ctx, t, w, t.Created, err)
+		e.didNotAnswer(ctx, t, w, t.Created, err, r)
 		return nil
 	case err != nil:
 		delete(e.jiraTries, t.ID)
-		e.toOperator(ctx, t, jiraCause(t.JiraKey, err).Error(), "Jira refused the key")
+		e.toOperator(ctx, t, keyCause(r, t.JiraKey, err).Error(), r.name+" refused the key")
 		return nil
 	}
 	delete(e.jiraTries, t.ID)
-	return e.startTicket(ctx, t, tk, w.picked)
+	return e.startTicket(ctx, t, tk, w.picked, r)
 }
 
-// startTicket starts a task that waited for Jira with the ticket Jira gave:
-// its title, its kind (picked again with the ticket when intake picked it
-// and no stage has started), its branch (named again with the summary's
+// startTicket starts a task that waited for r's tracker with the ticket it
+// gave: its title, its kind (picked again with the ticket when intake picked
+// it and no stage has started), its branch (named again with the summary's
 // words while no stage has started and the branch does not exist yet: a
 // claim never loses the branch it made) and ticket.md, then queued or
 // active as a start's gate says.
-func (e *Engine) startTicket(ctx context.Context, t registry.Task, tk jira.Ticket, picked bool) error {
+func (e *Engine) startTicket(ctx context.Context, t registry.Task, tk jira.Ticket, picked bool, r keyReader) error {
 	login, err := e.operatorLogin(t.Repo)
 	if err != nil {
 		e.toOperator(ctx, t, err.Error(), "no login for the branch")
@@ -675,12 +674,12 @@ func (e *Engine) startTicket(ctx context.Context, t registry.Task, tk jira.Ticke
 		u.Set("branch", branch)
 		u.Set("waits_who", who)
 		u.Set("waits_what", what)
-		u.Because("Jira answered")
+		u.Because(r.name + " answered")
 	}); err != nil {
 		return err
 	}
 	t.State, t.Kind, t.Branch = state, kind, branch
-	e.event(ctx, t.ID, "intake", registry.PhaseOK, fmt.Sprintf("Jira answered: %s %s, %s (%s), on %s", startVerb(t), t.JiraKey, kind, why, branch))
+	e.event(ctx, t.ID, "intake", registry.PhaseOK, fmt.Sprintf("%s answered: %s %s, %s (%s), on %s", r.name, startVerb(t), t.JiraKey, kind, why, branch))
 	e.noteOverlap(ctx, t)
 	return nil
 }
@@ -918,16 +917,20 @@ func (e *Engine) askWhichIssue(ctx context.Context, t registry.Task, prompt stri
 
 // askWhichLinear asks which Linear issue task t's prompt is, as its first
 // question (whichLinear, with the key prefix of tracker): a plain question,
-// since the factory reads no Linear and searches none, so "no issue" is its
-// only option, recommended, and a key or an issue's link is typed. It needs
-// no Jira and no search, so it is stored at once, whatever a drain does
-// (nothing asks it again). The key you name becomes the task's key (the
-// registry's Jira key column holds any tracker's key), which the PR's title
-// and branch carry.
+// since the factory searches no Linear, so "no issue" is its only option,
+// recommended, and a key or an issue's link is typed. It needs no Jira and
+// no search, so it is stored at once, whatever a drain does (nothing asks it
+// again). The key you name becomes the task's key (the registry's Jira key
+// column holds any tracker's key), which the PR's title and branch carry;
+// with [linear] on, its issue is read into ticket.md too (linkedTicket).
 func (e *Engine) askWhichLinear(ctx context.Context, t registry.Task, prompt string, tracker config.Tracker) {
-	q := whichIssueQuestion(prompt,
-		"You started this task from your words. A Linear issue gives its PR the key; type its key or link, or answer "+noIssue+".",
-		"the repository's tracker is "+trackerName(tracker)+" (keys "+tracker.Prefix+"\u2026); the factory reads no Linear and searches none")
+	why, reads := "You started this task from your words. A Linear issue gives its PR the key", "the factory reads no Linear and searches none"
+	if e.d.Linear != nil {
+		why, reads = "You started this task from your words. A Linear issue gives its agents the issue and its PR the key",
+			"the factory reads the issue you name from Linear and searches none"
+	}
+	q := whichIssueQuestion(prompt, why+"; type its key or link, or answer "+noIssue+".",
+		"the repository's tracker is "+trackerName(tracker)+" (keys "+tracker.Prefix+"\u2026); "+reads)
 	q.Text = whichLinear(tracker.Prefix)
 	q.Options = []registry.Option{{Label: noIssue, Means: "the PR's title carries no issue key"}}
 	q.Recommended, q.Why = 0, "the factory cannot look a Linear issue up: name it yourself if there is one"

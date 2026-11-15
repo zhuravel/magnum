@@ -282,9 +282,12 @@ type Deps struct {
 	Runtime  Runtime
 	Copies   Copies
 	Jira     Jira
-	GitHub   GitHub
-	Magnum   Magnum
-	Review   LocalReviewer
+	// Linear reads a key of a Linear tracker's issue (intake_reader.go): nil
+	// while [linear] is off, when such a key is never read.
+	Linear Linear
+	GitHub GitHub
+	Magnum Magnum
+	Review LocalReviewer
 	// ReviewCandidate is the directory of the review candidate the local
 	// rounds run with (WriteReviewCandidate): its skill's hash goes on each
 	// round's cycle. Usage reads Codex's budget (nil: usage.Codex of [usage]
@@ -497,17 +500,21 @@ type Engine struct {
 	// beforeMark runs right before codexRefused writes its mark (a test's
 	// seam: another writer moving the task meanwhile); nil in a daemon.
 	beforeMark func()
-	// jiraTries are the next tries of the tasks that wait for Jira
-	// (retryJira).
+	// jiraTries are the next tries of the tasks that wait for Jira or for
+	// Linear (retryJira, linkedTicket), by task: a task waits for one at a
+	// time.
 	jiraTries map[int64]*jiraTry
-	// jiraLeft is how many of those tries the tick may still make
+	// jiraLeft is how many of the Jira tries the tick may still make
 	// (jiraTriesPerTick, none after a try Jira did not answer); the batch of
 	// reads of the tasks' issues takes what the tries leave (trackJira).
-	// trk is that tracking (the loop's own, but for its batch's answers and
-	// marks); trackReadBound and trackBatchBound bound one read and one
+	// linearLeft is the same of Linear's tries, a budget of its own: Linear's
+	// silence never holds a Jira read or the tracking, nor Jira's a Linear
+	// read. trk is that tracking (the loop's own, but for its batch's answers
+	// and marks); trackReadBound and trackBatchBound bound one read and one
 	// batch, and trackSendWait how long a batch's answers wait for their
 	// place (trackBound, batchBound, sendWait; a test's seams).
 	jiraLeft        int
+	linearLeft      int
 	trk             trackState
 	trackReadBound  time.Duration
 	trackBatchBound time.Duration
@@ -1124,7 +1131,7 @@ func (e *Engine) Tick(ctx context.Context) error {
 	e.tickAt = now
 	e.ticks++
 	e.holdTry = false
-	e.jiraLeft = jiraTriesPerTick
+	e.jiraLeft, e.linearLeft = jiraTriesPerTick, jiraTriesPerTick
 	e.wake(now)
 	defer e.alive()
 	defer e.saveHolds() // the screen draws the holds in force
@@ -1265,7 +1272,7 @@ func live(tasks []registry.Task) []registry.Task {
 // stage passes (nextStage: a qa stage of a repository without
 // [factory.repo.qa], and an agents stage for the other width of plan, are
 // skipped, a stage event says so). The last stage's own effect ends the
-// task. A task that waits for Jira before its first stage tries Jira
+// task. A task that waits for Jira or Linear before its first stage tries it
 // instead (retryJira), and one whose key has no ticket.md yet (your answer
 // linked it) reads its ticket first (linkedTicket). A task past its coding
 // stage whose answer changed the plan after coding went on the recommended
@@ -1277,7 +1284,7 @@ func live(tasks []registry.Task) []registry.Task {
 // check left in the copy for you is settled (settleKept): put back under
 // its guard, or the task needs you again for it, never the writer.
 func (e *Engine) advance(ctx context.Context, t registry.Task) error {
-	if t.Stage == "" && t.State == registry.TaskWaiting && t.WaitsWho == waitJira {
+	if t.Stage == "" && t.State == registry.TaskWaiting && waitsForTracker(t.WaitsWho) {
 		return e.retryJira(ctx, t)
 	}
 	if err := e.resumeDetached(ctx, t); err != nil {

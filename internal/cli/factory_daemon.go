@@ -35,6 +35,7 @@ import (
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/identity"
 	"github.com/zhuravel/magnum/internal/jira"
+	"github.com/zhuravel/magnum/internal/linear"
 	"github.com/zhuravel/magnum/internal/mysqlx"
 	"github.com/zhuravel/magnum/internal/notify"
 	"github.com/zhuravel/magnum/internal/paths"
@@ -152,6 +153,8 @@ type factoryDaemon struct {
 	// yours.
 	Guard herdr.GuardView
 	Jira  *jira.Client
+	// Linear reads the issues of Linear keys when [linear] is on (nil off).
+	Linear *linear.Client
 	// GitHub opens the PRs the factory publishes and reads them back: gh as
 	// your gh identity (factory.NewGitHub).
 	GitHub factory.GitHub
@@ -217,7 +220,7 @@ func (d *factoryDaemon) Close() error {
 // is the herdr ping, the reveal of that session, and the copies (a second
 // slot manager over the agents store, whose guard sees the panes of the
 // factory's herdr session and of yours, herdr.GuardView, with the
-// runtime's owner rows), the [jira] site's client when [jira] is on (intake's
+// runtime's owner rows), the [jira] site's client when [jira] is on and Linear's when [linear] is on (intake's
 // tickets), and the runner of the overlap line's git and gh reads and of the
 // coding stage's proof and precheck, and the local review: magnum's
 // registry read for its real rounds (factory.NewMagnum, never migrated) and
@@ -342,6 +345,12 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 	if cfg.Jira.On() {
 		d.Jira = &jira.Client{Runner: run, URL: cfg.Jira.URL, User: cfg.Jira.User, TokenFile: cfg.Jira.TokenFile}
 		deps.Jira = d.Jira
+	}
+	// The issues of Linear keys: Linear's client when [linear] is on, the
+	// key on curl's stdin too; off, a Linear key is never read.
+	if cfg.Linear.On() {
+		d.Linear = &linear.Client{Runner: run, TokenFile: cfg.Linear.TokenFile}
+		deps.Linear = d.Linear
 	}
 	var copyDBs slots.MySQL
 	if my := factoryMySQL(cfg, d.Log); my != nil {

@@ -15009,9 +15009,12 @@ func OperatorReadEnv(ctx context.Context, id config.Identity, run execx.Runner) 
 
 func PickKind(cfg config.Factory, t *jira.Ticket, prompt string) (kind, why string)
     PickKind picks the kind of a task: the kind kind_by_jira_type maps the
-    ticket's issue type to (the type's case ignored), else the kind whose
-    kind_words the ticket's summary and prompt use most (a word's own forms,
-    "crashes" for "crash", count; a tie goes to the kind used first), else bug.
+    ticket's issue type to (the type's case ignored); for a ticket with no type
+    (a Linear issue's), the kind it maps the ticket's first such label to (a
+    label "Bug" picks what the type Bug would, case ignored, in the order of the
+    labels); else the kind whose kind_words the ticket's summary and prompt use
+    most (a word's own forms, "crashes" for "crash", count; a tie goes to the
+    kind used first), else bug. A ticket with a type never takes a label's kind.
     Only a configured kind is picked. why says how, in the words the new-task
     screen shows.
 
@@ -15286,9 +15289,12 @@ type Deps struct {
 	Runtime  Runtime
 	Copies   Copies
 	Jira     Jira
-	GitHub   GitHub
-	Magnum   Magnum
-	Review   LocalReviewer
+	// Linear reads a key of a Linear tracker's issue (intake_reader.go): nil
+	// while [linear] is off, when such a key is never read.
+	Linear Linear
+	GitHub GitHub
+	Magnum Magnum
+	Review LocalReviewer
 	// ReviewCandidate is the directory of the review candidate the local
 	// rounds run with (WriteReviewCandidate): its skill's hash goes on each
 	// round's cycle. Usage reads Codex's budget (nil: usage.Codex of [usage]
@@ -15846,6 +15852,13 @@ type LetGoPayload struct {
 }
     LetGoPayload is a ReqLetGo: you looked at the pane of task TaskID's Role,
     whose last prompt may or may not have arrived, and let the prompt go.
+
+type Linear interface {
+	Ticket(ctx context.Context, key string) (jira.Ticket, error)
+}
+    Linear reads a Linear issue by its key as a ticket (internal/linear), when
+    [linear] is on: the start of a key of a Linear tracker, a waiting task's
+    retry, the new-task preview and the key your answer links. It only reads.
 
 type Link struct {
 	URL, Repo string
@@ -38420,6 +38433,11 @@ type NewTaskForm struct {
 	// NotJira is the key the text starts with when its tracker is not Jira:
 	// the task's key, never read from Jira; the task starts from your words.
 	NotJira string
+	// Tracker names the tracker the daemon read the key the text starts with
+	// from, when it is not Jira: "Linear" (a key of a Linear tracker, with
+	// [linear] on). Its row is drawn under the tracker's name (LINEAR), and
+	// Jira and Err are that tracker's issue and words; "" is Jira's.
+	Tracker string `json:",omitempty"`
 	// Hints are the footer's key hints; none: the form's own (newTaskHints).
 	Hints []hint `json:"-"`
 
