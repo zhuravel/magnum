@@ -836,6 +836,9 @@ func TestAResumedFixerWhoseIdentityChangedBeforeItsPromptIsRenewed(t *testing.T)
 		{name: "a restart after the renewal is refused again", stale: true, cut: true, renewals: 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.cut && os.Geteuid() == 0 {
+				t.Skip("root writes through a read-only folder, so the record after the renewal is not cut")
+			}
 			r := newSettleRig(t)
 			r.cfg.Factory.Repos = append(r.cfg.Factory.Repos, config.FactoryRepo{Repo: "example/shop", CopyName: "shop-{n}",
 				Env: map[string]string{"PORT": "30{n}0"}})

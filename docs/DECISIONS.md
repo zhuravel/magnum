@@ -28879,6 +28879,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
     refreshes the token of the identity it names. Test, failing first: `TestARenewalWhoseResumeWaitsIsTriedAgain`
     (the reviewer's probe, with the fake's `resumeWait`: no `fix.failed`, one `fix.pane_renewed`, the cycle's prompt
     once as the new identity).
+  - The cut rows of that test, which make the PR work's folder 0500 for one tick, are skipped when the test runs as
+    root, which writes through it (R3-P3-2), as notes' leftovers test, inventory's helpers and the engine's notes
+    apply settle test do. Test only.
 
 ## Learned rules
 
