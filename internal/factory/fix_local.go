@@ -401,7 +401,7 @@ func (e *Engine) tendLocalRound(ctx context.Context, w registry.PRWork, t fixerT
 			e.fixNote(ctx, w, "local result", "the local round's result cannot be read ("+err.Error()+"): the next tick reads it again")
 			return
 		case ok:
-			e.decideLocal(ctx, w, t, run, *p, res)
+			e.decideLocal(ctx, w, t, *p, res)
 			return
 		}
 	}
@@ -619,7 +619,7 @@ func (e *Engine) stopFixRound(ctx context.Context, w registry.PRWork) {
 // is res (the file's doc): the round's cycle ended with its exit first, then
 // the next step recorded. A round that left the checkout at another head
 // than the one it reviewed needs you.
-func (e *Engine) decideLocal(ctx context.Context, w registry.PRWork, t fixerTurn, run *fixRun, p localPass, res evalrun.LocalResult) {
+func (e *Engine) decideLocal(ctx context.Context, w registry.PRWork, t fixerTurn, p localPass, res evalrun.LocalResult) {
 	head, err := e.d.Git.RevParse(ctx, t.CheckoutPath, "HEAD")
 	if err != nil {
 		e.fixNote(ctx, w, "local head", "the checkout's HEAD cannot be read after the local round ("+err.Error()+"): the next tick reads it again")

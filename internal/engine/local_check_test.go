@@ -386,6 +386,7 @@ func TestAnyOtherHeadGetsAFullReReviewWithTheLocalRound(t *testing.T) {
 		{name: "the head magnum reviewed last", head: "b1", before: "b1", exit: registry.ExitClean, // lc-samehead
 			flow: func(r *localRig) { r.reviewedOnly() }, dropped: true,
 			want: func(t *testing.T, _ *localRig, in pipeline.RoundInput) {
+				t.Helper()
 				fr := in.FactoryRound
 				if !in.SameHead || fr == nil || fr.Check || !strings.Contains(fr.Why, "the head is the one magnum reviewed last") {
 					t.Fatalf("same head %v, factory round %+v: want the judge to re-decide its review, the local round its prior round", in.SameHead, fr)
@@ -394,6 +395,7 @@ func TestAnyOtherHeadGetsAFullReReviewWithTheLocalRound(t *testing.T) {
 		{name: "a due full pass", head: "b2", before: "b2", exit: registry.ExitClean, // lc-fullpass
 			setup: func(r *localRig) { r.e.setKV(r.ctx, store.KVPRFresh(r.pr(2).ID), store.FreshFullPass) },
 			want: func(t *testing.T, _ *localRig, in pipeline.RoundInput) {
+				t.Helper()
 				fr := in.FactoryRound
 				if !in.FullPass || len(in.Roles) < 2 || fr == nil || fr.Check || !strings.Contains(fr.Why, "a full pass of the whole PR is due") || len(fr.Reports) != 2 {
 					t.Fatalf("full pass %v with %v, factory round %+v: want the full pass, the local round its prior round", in.FullPass, roleNamesOf(in), fr)
@@ -406,6 +408,7 @@ func TestAnyOtherHeadGetsAFullReReviewWithTheLocalRound(t *testing.T) {
 				parkSessions(r.harness, 2)
 			}, dropped: true,
 			want: func(t *testing.T, _ *localRig, in pipeline.RoundInput) {
+				t.Helper()
 				fr := in.FactoryRound
 				if len(in.Roles) < 2 || fr == nil || fr.Check || !strings.Contains(fr.Why, "its judge starts in a fresh session") {
 					t.Fatalf("round %s with %v, factory round %+v: want a full round whose file says why", in.Kind, roleNamesOf(in), fr)
@@ -414,6 +417,7 @@ func TestAnyOtherHeadGetsAFullReReviewWithTheLocalRound(t *testing.T) {
 		{name: "a post-merge review", head: "b2", before: "b2", exit: registry.ExitClean, // lc-postmerge
 			setup: func(r *localRig) { r.closeOnGitHub(2, "MERGED", prSpec{n: 1, head: "base1"}) },
 			want: func(t *testing.T, r *localRig, in pipeline.RoundInput) {
+				t.Helper()
 				if !in.PostMerge || in.FactoryRound != nil || len(in.Roles) < 2 {
 					t.Fatalf("post-merge %v, factory round %+v, roles %v: want a post-merge review in full, no local round", in.PostMerge, in.FactoryRound,
 						roleNamesOf(in))

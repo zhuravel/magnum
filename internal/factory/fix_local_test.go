@@ -638,7 +638,8 @@ func aCycleOfTwoRounds(t *testing.T) (*localFixRig, registry.PRWork) {
 	_, run2 := r.turnOf(w.ID)
 	r.heldTurn(run2, headC)
 	r.pushTurn(w, headC)
-	return r, r.work(w.ID)
+	w = r.work(w.ID)
+	return r, w
 }
 
 // A public P0 to P2 finding of magnum's re-review of the push that no local
