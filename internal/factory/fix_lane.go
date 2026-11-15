@@ -14,7 +14,8 @@ package factory
 // (fix_import.go), tends the loops at work (fix_session.go: the lease, the
 // claim, the fixer's turn) and starts the queued ones it may
 // (fix_start.go). With the key off it tends the loops at work and starts
-// nothing: no claim, no pane and no lease of a queued fix. The lane is the
+// nothing: no claim, no pane and no lease of a queued fix; the CI workflow
+// after a push it confirmed still starts (fix_ci_push.go). The lane is the
 // engine's PRWorker (fixLane) unless Deps.PRWork names another.
 
 import (
@@ -90,6 +91,11 @@ func (e *Engine) fixLane(ctx context.Context) {
 	for _, w := range held {
 		e.tendAttention(ctx, w)
 	}
+	// The CI workflow after a push the factory confirmed starts with the key
+	// off too, and its run is read: a push already made is the factory's to
+	// finish, and a head that moved by the time the key came back would never
+	// get its start (P3-8 of T4b's review).
+	e.ciAfterPushes(ctx) // fix_ci_push.go
 	if !e.cfg.Factory.Fixes() {
 		return
 	}
@@ -98,7 +104,6 @@ func (e *Engine) fixLane(ctx context.Context) {
 	}
 	e.importFixes(ctx)
 	e.startFixes(ctx)
-	e.ciAfterPushes(ctx) // fix_ci_push.go: the CI workflow after the factory's pushes, and its runs
 }
 
 // fixActive counts the fix loops at work among rows, for fix_max_active: a

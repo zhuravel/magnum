@@ -441,3 +441,21 @@ func TestTheReadOfTheFactorysStartedRunWaitsOnWhatItNeeds(t *testing.T) {
 		}
 	})
 }
+
+// A push the factory confirmed is the factory's to finish with `[factory]
+// fix` off too (P3-8 of T4b's review): the key goes off after the settle's
+// confirmation, and the CI workflow still starts after the grace, as the
+// lane still settles and tends the loops at work with the key off; a head
+// that moved by the time the key came back would never get its start.
+func TestAPushConfirmedBeforeTheKeyWentOffStillStartsTheCIWorkflow(t *testing.T) {
+	r := pushedCIRig(t, "app/models/offer.rb")
+	r.cfg.Factory.Fix = config.FactoryFixOff
+	r.clock.Add(ciPushGrace)
+	r.fixTick()
+	if calls := r.ci.callsOf("dispatch:"); !slices.Equal(calls, []string{"dispatch:example/shop:ci.yml@fix-totals"}) {
+		t.Fatalf("dispatches = %q with the key off, want ci.yml on the PR's branch once", calls)
+	}
+	if s := r.shopWork().CIDispatch; s.Head != headB || s.At.IsZero() {
+		t.Fatalf("the start's record = %+v, want the push's", s)
+	}
+}

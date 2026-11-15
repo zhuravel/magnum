@@ -29924,6 +29924,14 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - P3-5: `TestFixDecideRefusals`' row "the loop's record does not read": the decide over a damaged loop.json is
     refused in the record's words ("… does not read (…): it is kept as it is; …; nothing was posted"), and posts
     nothing. Kills p36-next-err-ignored, which went on with a fresh loop's calls (the code was right).
+  - P3-8, **the CI workflow after the factory's push starts with `[factory] fix` off too**. The lane returned
+    before `ciAfterPushes` with the key off, though it still settles a loop at work then, and the settle notes the
+    push (`notePush`): a push the factory confirmed with the key off got no CI start until the key was on again, and
+    none at all if the head moved by then. Now `ciAfterPushes` (the start after the grace and the read of the
+    started run) runs before the key's check, beside the lane's other key-off work: a push already made is the
+    factory's to finish. It starts nothing new of the fix lane's (no claim, no pane, no lease), and a PR work with
+    no push noted and no start of the workflow within settle_max reads nothing on GitHub. Test, failing first: `TestAPushConfirmedBeforeTheKeyWentOffStillStartsTheCIWorkflow`
+    (the key off after the settle's confirmation: no dispatch on f0bb3c3d's code, one after the grace now).
 
 ## Learned rules
 

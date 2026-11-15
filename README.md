@@ -4632,8 +4632,9 @@ stages = [
   pushes with `magnum push --ci`. A fixer that says it cannot (a flaky test, a missing secret, ...) ends the loop
   quietly with an alert; its push gets the forced re-review, whose findings the next cycles fix. In a repository
   with `ci_dispatch`, every push the factory confirmed starts that workflow on the PR's branch 2 minutes later, as
-  Magnum's own pushes do: once for the head, never while a run of it on the branch is in progress, not at all for a
-  head a run of it ran at, with R47's refusals, as `ci_dispatch_as` (else the poll identity); the factory then reads
+  Magnum's own pushes do, with `fix` switched off since too (a push already made is the factory's to finish): once
+  for the head, never while a run of it on the branch is in progress, not at all for a head a run of it ran at,
+  with R47's refusals, as `ci_dispatch_as` (else the poll identity); the factory then reads
   the run its start made into the start's record, which a CI fix reads. The fixer `fx-fixer`
   runs in the factory's herdr session in a workspace named `factory fix <owner>/<name>#<N>`, in the PR's fix
   checkout, with that identity's token alone, kept fresh while its turn runs; its turn is bounded by its timeout,
