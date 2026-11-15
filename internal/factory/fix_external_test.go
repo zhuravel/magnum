@@ -562,6 +562,7 @@ func TestTheFirstLoopAfterTheHandoverTakesMagnumsCalls(t *testing.T) {
 		reply    time.Time
 		decision bool
 	}{
+		{name: "under a fixer App", reply: flipAt.Add(-time.Hour), decision: true},
 		{name: "a gh fixer, magnum's fixer's unmarked reply before the handover", gh: true, reply: flipAt.Add(-time.Hour)},
 		{name: "a gh fixer, your reply after the handover", gh: true, reply: flipAt.Add(30 * time.Minute), decision: true},
 	} {

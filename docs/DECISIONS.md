@@ -29126,7 +29126,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
     start's read" of `TestASlowThreadReadDoesNotHoldTheTick`; mutant external-no-deadline). P3-6, a loop's end with a
     call or only an optional call left waits below the floor, reading nothing, said once, in reviewing, and reads
     once after the reset (`TestALoopsEndWaitsForTheBudget`, rows "a call left" and "only an optional call left";
-    mutants end-floor-dropped, which fails both, and end-floor-no-optional, which fails the second).
+    mutants end-floor-dropped, which fails both, and end-floor-no-optional, which fails the second). P3-2, the PR's
+    first loop after the handover takes the calls magnum's import carried, so your reply after magnum's call in
+    another reviewer's thread is your decision in its file (the fixer App row of
+    `TestTheFirstLoopAfterTheHandoverTakesMagnumsCalls`, beside P3-1's gh rows; mutant imported-calls-ignored).
 
 ## Learned rules
 
