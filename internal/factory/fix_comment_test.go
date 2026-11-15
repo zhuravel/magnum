@@ -14,6 +14,7 @@ import (
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/postreview"
+	"github.com/zhuravel/magnum/internal/store"
 )
 
 // The ports of the engine's fix_comment_test, fix_description_test and the
@@ -87,6 +88,7 @@ func TestAChatCommentOfTheAppAnswersAnotherReviewersThread(t *testing.T) {
 			if len(x.Threads) != 1 || x.Threads[0].Answered != tc.answered {
 				t.Fatalf("threads %+v, want it answered %v", x.Threads, tc.answered)
 			}
+			r.wantLookAgrees(x) // fix_open_read.go: the look's items of the same read
 			if c := x.Threads[0].Comments[1]; tc.answered && (!c.Comment || c.Fix) {
 				t.Fatalf("the App's comment %+v, want it read as a comment of magnum's, not a fix", c)
 			}
@@ -114,6 +116,7 @@ func TestAChatCommentAnswersARemarkItLinks(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newSettleRig(t)
 			x := r.fileOf(nil, nil, []github.PRComment{remark, tc.answer})
+			r.wantLookAgrees(x) // fix_open_read.go: the look's items of the same read
 			i := slices.IndexFunc(x.Conversation, func(c fixwork.ExternalRemark) bool { return c.ID == 1 })
 			if i < 0 || x.Conversation[i].Answered != tc.answered {
 				t.Fatalf("conversation %+v, want remark 1 answered %v", x.Conversation, tc.answered)
@@ -150,6 +153,7 @@ func TestAChatCommentIsNoAuthorsWordAndNoRemark(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newSettleRig(t)
 			x := r.fileOf(nil, tc.reviews, tc.comments)
+			r.wantLookAgrees(x) // fix_open_read.go: the look's items of the same read
 			var got []int64
 			for _, c := range x.Conversation {
 				got = append(got, c.ID)
@@ -182,9 +186,25 @@ func TestAChatCommentInMagnumsThreadIsNoRebuttal(t *testing.T) {
 	if mine := fixwork.MagnumThreadsOf([]github.Thread{th}, own, "zhuravel"); len(mine) != 1 || mine[0].Rebuttal || mine[0].Answered {
 		t.Fatalf("magnum's threads %+v, want neither a rebuttal nor an answer", mine)
 	}
+	sum := &store.ReviewSummary{RunID: "r-review", ReviewID: 101, SHA: headA, At: at}
+	lookItems := func() []fixwork.Item { // fix_open_read.go: the look's items of magnum's threads, as the look reads them
+		t.Helper()
+		r.threads.set(7, th)
+		read := r.e.readExternal(r.ctx, w, fp, r.e.loopOf(w))
+		if read.err != nil {
+			t.Fatal(read.err)
+		}
+		return fixwork.MagnumItemsOf(read.look.Mine, sum, false, fixwork.Conflict{}, headA, nil, false)
+	}
+	if items := lookItems(); len(items) != 0 {
+		t.Fatalf("the look's items %+v: the App's chat comment is no rebuttal that waits for you", items)
+	}
 	th.Comments[1] = github.ThreadComment{ID: 202, AuthorLogin: "talkable", AuthorType: "Bot", Body: "Still wrong.", CreatedAt: at.Add(time.Hour)}
 	if mine := fixwork.MagnumThreadsOf([]github.Thread{th}, own, "zhuravel"); len(mine) != 1 || !mine[0].Rebuttal {
 		t.Fatalf("the judge's reply: magnum's threads %+v, want a rebuttal", mine)
+	}
+	if items := lookItems(); len(items) != 1 || items[0].Kind != fixwork.ItemMagnum || items[0].Key != "mthread:200@202" {
+		t.Fatalf("the judge's reply: the look's items %+v, want magnum's rebuttal that waits for you", items)
 	}
 }
 
@@ -375,5 +395,86 @@ func writeReviewBody(t *testing.T, dir, body string) {
 	}
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// wantLookAgrees fails unless the look's items of the shop PR's other
+// reviewers, as the fix lane reads its lists now (readExternal's look part,
+// fixwork.OthersItemsOf), are the threads and remarks the fixer's file x
+// leaves unanswered: the look and the fixer agree on what is open.
+func (r *settleRig) wantLookAgrees(x fixwork.ExternalItems) {
+	r.t.Helper()
+	w, err := r.reg.PRWorkOf(r.ctx, shopPR.Repo, shopPR.Number)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	fp, err := r.fixes.FixPR(r.ctx, shopPR)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	read := r.e.readExternal(r.ctx, w, fp, r.e.loopOf(w))
+	if read.err != nil {
+		r.t.Fatal(read.err)
+	}
+	var want, got []string
+	for _, th := range x.Threads {
+		if !th.Answered && len(th.Comments) > 0 {
+			want = append(want, fixwork.ThreadKey(th.CommentID, th.Comments[len(th.Comments)-1].ID))
+		}
+	}
+	for _, c := range x.Conversation {
+		if !c.Answered {
+			want = append(want, fixwork.RemarkKey(c))
+		}
+	}
+	for _, it := range fixwork.OthersItemsOf(read.look, r.e.quietRules()) {
+		got = append(got, it.Key)
+	}
+	slices.Sort(want)
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		r.t.Fatalf("the look's items %v, the fixer's file leaves %v unanswered: they disagree", got, want)
+	}
+}
+
+// Another reviewer's thread a fixer login resolved stays an item of the
+// look's until it is answered; the App's chat comment as its latest word
+// answers it, as the fixer's reply does (the port of the engine's test of
+// this name, through the fix lane's read as the poll identity).
+func TestAResolvedThreadTheAppAnsweredIsNoItem(t *testing.T) {
+	at := t0.Add(-3 * time.Hour)
+	root := github.ThreadComment{ID: 10, AuthorLogin: "rev-ann", AuthorType: "User", AuthorAssociation: "MEMBER", Body: "MINOR: rename",
+		URL: shopPage + "#discussion_r10", CreatedAt: at}
+	for name, tc := range map[string]struct {
+		comments []github.ThreadComment
+		want     []string
+	}{
+		"the App's chat comment": {[]github.ThreadComment{root, chatComment(11, at.Add(time.Minute), "Renamed in abc1234.")}, nil},
+		"no word":                {[]github.ThreadComment{root}, []string{"thread:10@10"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newSettleRig(t)
+			r.fixes.handOver(shopPR)
+			w, err := r.reg.EnsurePRWork(r.ctx, shopPR.Repo, shopPR.Number)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.threads.set(7, github.Thread{Resolved: true, ResolvedBy: "fixer-app[bot]", Comments: tc.comments})
+			fp, err := r.fixes.FixPR(r.ctx, shopPR)
+			if err != nil {
+				t.Fatal(err)
+			}
+			read := r.e.readExternal(r.ctx, w, fp, r.e.loopOf(w))
+			if read.err != nil {
+				t.Fatal(read.err)
+			}
+			var got []string
+			for _, it := range fixwork.OthersItemsOf(read.look, r.e.quietRules()) {
+				got = append(got, it.Key)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("items = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
