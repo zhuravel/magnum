@@ -158,26 +158,54 @@ func TestTheFixJobListsTheOtherReviewersOpenThreadsAndComments(t *testing.T) {
 // out (the port of the engine's test of this name): an earlier file beside
 // the report removed, the fixer answers magnum's findings alone, a
 // fix.external says so, and the cycle's fix.replied says what the fixer did
-// not get.
+// not get. A next cycle's prompt whose read fails goes out so too, and the
+// loop goes on (R-P3-2 of the fix round's review: the read in the prompt's
+// record fails nothing).
 func TestAFixJobThatCannotListTheOtherReviewersGoesOnWithoutThem(t *testing.T) {
-	r := newSettleRig(t)
-	r.threads.mu.Lock()
-	r.threads.err = errors.New("HTTP 502")
-	r.threads.mu.Unlock()
-	w, run := r.fixerAtWork(r.fixes, shopPR)
-	if _, err := os.Stat(filepath.Join(filepath.Dir(r.reportOf(run)), fixwork.ExternalFile)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("external file: %v, want none", err)
+	fail := func(r *settleRig) {
+		r.threads.mu.Lock()
+		defer r.threads.mu.Unlock()
+		r.threads.err = errors.New("HTTP 502")
 	}
-	if evs := r.eventsWith("fix.external", "fx-fixer answers magnum's findings alone"); len(evs) != 1 {
-		t.Fatalf("fix.external %+v", r.events(0, "fix.external"))
-	}
-	r.report(run, nil)
-	r.rt.endFixer(run, "ended", "", false)
-	r.fixTick()
-	if evs := r.eventsWith("fix.replied", "the other reviewers' threads and comments were not read (a failed read): `magnum fix example/shop#7` reads them again"); len(evs) != 1 {
-		t.Fatalf("fix.replied %+v", r.events(0, "fix.replied"))
-	}
-	_ = w
+	t.Run("a loop's first cycle", func(t *testing.T) {
+		r := newSettleRig(t)
+		fail(r)
+		_, run := r.fixerAtWork(r.fixes, shopPR)
+		if _, err := os.Stat(filepath.Join(filepath.Dir(r.reportOf(run)), fixwork.ExternalFile)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("external file: %v, want none", err)
+		}
+		if evs := r.eventsWith("fix.external", "fx-fixer answers magnum's findings alone"); len(evs) != 1 {
+			t.Fatalf("fix.external %+v", r.events(0, "fix.external"))
+		}
+		r.report(run, nil)
+		r.rt.endFixer(run, "ended", "", false)
+		r.fixTick()
+		if evs := r.eventsWith("fix.replied", "the other reviewers' threads and comments were not read (a failed read): `magnum fix example/shop#7` reads them again"); len(evs) != 1 {
+			t.Fatalf("fix.replied %+v", r.events(0, "fix.replied"))
+		}
+	})
+	t.Run("a next cycle's prompt", func(t *testing.T) {
+		r := newSettleRig(t)
+		w, _ := r.fixerAtWork(r.fixes, shopPR)
+		fail(r)
+		r.toNextCycle(w, 1, headB)
+		got, run := r.turnOf(w.ID)
+		if got.Cycle != 2 || got.Phase != registry.PRWorkFixing || run == "" {
+			t.Fatalf("the loop is %s at cycle %d with run %q, want cycle 2's prompt gone out", got.Phase, got.Cycle, run)
+		}
+		if turns := r.rt.fixerTurns(); len(turns) != 2 || turns[1].Cycle != 2 {
+			t.Fatalf("the fixer's turns %+v, want cycle 2's prompt sent", turns)
+		}
+		if _, err := os.Stat(filepath.Join(filepath.Dir(r.reportOf(run)), fixwork.ExternalFile)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("external file beside cycle 2's report: %v, want none", err)
+		}
+		if evs := r.eventsWith("fix.external", "fx-fixer answers magnum's findings alone"); len(evs) != 1 {
+			t.Fatalf("fix.external %+v", r.events(0, "fix.external"))
+		}
+		if evs := r.events(0, "fix.failed"); len(evs) != 0 {
+			t.Fatalf("fix.failed %+v: a read that failed at the prompt failed the loop", evs)
+		}
+	})
 }
 
 // Your own word in another reviewer's thread after a call the fixer left
@@ -265,6 +293,14 @@ func TestAStartThatWaitsReadsGitHubOnlyWhenItGoesOut(t *testing.T) {
 		return w
 	}
 	const waits = "its start waits to read the PR's threads on GitHub: github budget: talkable-app at 312 points"
+	holdPrompt := func(r *settleRig) registry.PRWork {
+		w, _ := r.fixerAtWork(r.fixes, shopPR)
+		r.rt.mu.Lock()
+		r.rt.fixer.promptErr = hold
+		r.rt.mu.Unlock()
+		r.toNextCycle(w, 1, headB)
+		return w
+	}
 	for _, tc := range []struct {
 		name string
 		// begin runs the loop up to the start (or the prompt) that waits;
@@ -276,23 +312,23 @@ func TestAStartThatWaitsReadsGitHubOnlyWhenItGoesOut(t *testing.T) {
 		lowAfter  bool
 		waits     string
 		leaseless bool
+		// prompt says the wait is a next cycle's prompt, whose loop's
+		// first cycle read the threads at its start.
+		prompt bool
 	}{
 		{name: "a first turn's start, the budget fine", begin: func(r *settleRig) registry.PRWork {
 			holdStart(r, hold)
 			return queued(r)
 		}, end: func(r *settleRig) { holdStart(r, nil) }},
-		{name: "a next cycle's prompt, the budget fine", begin: func(r *settleRig) registry.PRWork {
-			w, _ := r.fixerAtWork(r.fixes, shopPR)
-			r.rt.mu.Lock()
-			r.rt.fixer.promptErr = hold
-			r.rt.mu.Unlock()
-			r.toNextCycle(w, 1, headB)
-			return w
-		}, end: func(r *settleRig) {
+		{name: "a next cycle's prompt, the budget fine", begin: holdPrompt, end: func(r *settleRig) {
 			r.rt.mu.Lock()
 			defer r.rt.mu.Unlock()
 			r.rt.fixer.promptErr = nil
-		}},
+		}, prompt: true},
+		// R-P3-2 of the fix round's review: promptTurn's own check of the
+		// floor, for a budget that falls while the prompt waits on a hold.
+		{name: "a next cycle's prompt, below the floor after the first tick", begin: holdPrompt, lowAfter: true,
+			waits: "its prompt waits to read the PR's threads on GitHub: github budget: talkable-app at 312 points", prompt: true},
 		{name: "below the floor after the first tick", begin: func(r *settleRig) registry.PRWork {
 			holdStart(r, hold)
 			return queued(r)
@@ -318,7 +354,7 @@ func TestAStartThatWaitsReadsGitHubOnlyWhenItGoesOut(t *testing.T) {
 				t.Fatalf("%d reads of GitHub in six ticks of a start that waits: %+v", len(reads), reads)
 			}
 			if tc.waits != "" {
-				if reads := r.threads.readsOf(); len(reads) != 0 {
+				if reads := r.threads.readsOf(); len(reads) != 0 && !tc.prompt {
 					t.Fatalf("reads %+v of a start below the floor, want none", reads)
 				}
 				if evs := r.eventsWith("fix.waits", tc.waits); len(evs) != 1 {
@@ -435,6 +471,9 @@ func TestAReplyOfYoursAfterALoopThatEndedEarlyIsStillYourDecision(t *testing.T) 
 			r.fixTick()
 			if evs := r.eventsWith("fix.failed", "its fixer did not start"); len(evs) != 1 {
 				r.t.Fatalf("fix.failed %+v", r.events(0, "fix.failed"))
+			}
+			if l := r.loop(w.ID); l.Ended != causeFailed { // R-P3-3 of the fix round's review: failFix records its end
+				r.t.Fatalf("the loop's record says it ended %q, want %q", l.Ended, causeFailed)
 			}
 			r.rt.mu.Lock()
 			r.rt.fixer.startErr = nil
