@@ -4858,7 +4858,8 @@ stages = [
   clone lacks is fetched with it into `refs/magnum/look/<N>`), and the merge checked at a later tick against the tip
   that fetch recorded: until such a fetch lands a new head's merge is unchecked (unknown, never idle), and a check
   that fails is tried again 5 minutes later. It learns of its own loops from its own records: each cycle whose
-  prompt went out (`cycles.json` in the PR's folder), the items its fixer's file left unanswered and the review it
+  prompt went out (`cycles.json` in the PR's folder; each handover's import starts the look at its last cycle, so
+  the cycles of an earlier handover hand nothing), the items its fixer's file left unanswered and the review it
   fixed, and the heads the factory pushed, which are never your push (no `hands_off_after_push` wait follows
   them). The verdict goes in `open.json` in the PR's folder, rewritten only when it says something else, and the
   ledger in the PR's fix work; the factory's screen shows that verdict for a PR the factory fixes, stale by the

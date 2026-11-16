@@ -88,6 +88,20 @@ func recordDigest(v any) string {
 	return hex.EncodeToString(sum[:])[:16]
 }
 
+// ledgerDigested is ledger l as its digest takes it: without the look's
+// cursor of the factory's cycles (Cycles), the factory's own, which the
+// import sets (atCycles) and a ledger of magnum's never holds, so the
+// ledger the import wrote is magnum's on both sides of the check (E1 of
+// the brief check of T4d.6's follow-up). nil for none.
+func ledgerDigested(l *fixwork.Ledger) *fixwork.Ledger {
+	if l == nil {
+		return nil
+	}
+	c := *l
+	c.Cycles = 0
+	return &c
+}
+
 // tookOf are the digests, by kind, of the records of in that it has (a
 // kind it lacks is absent): magnum's rows, as the check reads them now.
 func tookOf(in FixImport) map[string]string {
@@ -98,7 +112,7 @@ func tookOf(in FixImport) map[string]string {
 		}
 	}
 	add("fix_off", in.Off != nil, in.Off)
-	add("fix_seen", in.Ledger != nil, in.Ledger)
+	add("fix_seen", in.Ledger != nil, ledgerDigested(in.Ledger))
 	add("ci_fix", in.CIFix != nil, in.CIFix)
 	add("ci_dispatch", in.CIDispatch != nil, in.CIDispatch)
 	add("ci_rerun", in.CIRerun != nil, in.CIRerun)
@@ -291,7 +305,7 @@ func movedSince(w registry.PRWork, took map[string]string) []string {
 		}
 	}
 	add("fix_off", w.FixOff, (*fixwork.FixOff)(nil))
-	add("fix_seen", &w.Ledger, &fixwork.Ledger{})
+	add("fix_seen", ledgerDigested(&w.Ledger), &fixwork.Ledger{}) // as the import took it: the cursor the import set is no move
 	add("ci_fix", &w.CIFix, &fixwork.CIFixRecord{})
 	add("ci_dispatch", &w.CIDispatch, &fixwork.CIStart{})
 	add("ci_rerun", &w.CIRerun, &fixwork.CIRerun{})

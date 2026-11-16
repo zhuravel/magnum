@@ -546,3 +546,36 @@ func TestTheComparesPassEndsAtMagnumsVerdict(t *testing.T) {
 		t.Fatalf("pauses %+v, want %+v: the span that ended after the verdict left out", p.pauses, want)
 	}
 }
+
+// A PR the factory fixed before, whose cycles.json from that flip is still
+// in the factory's folder and that magnum fixes again, compares as
+// magnum's rows say: the compare decides on the ledger as the import
+// writes it, its cursor of the factory's cycles at the record's last one,
+// so no cycle of the earlier flip hands magnum's review (the factory's
+// verdict would be idle where magnum's starts a loop on it). A record that
+// does not read is a failure: the import refuses it too.
+func TestTheCompareReadsNoCyclesTheFactoryLeftFromAnEarlierFlip(t *testing.T) {
+	r := newCompareRig(t)
+	pr := r.pr(4, blockingResult, "", nil, nil)
+	r.looked(pr, fixwork.OpenVerdict{Verdict: fixwork.OpenWaits, Why: "1 review of magnum's waits for a free example/shop slot", Open: 1},
+		fixwork.Ledger{})
+	runs, err := r.st.RunsByPR(t.Context(), pr.ID)
+	if err != nil || len(runs) == 0 {
+		t.Fatal(runs, err)
+	}
+	clean := r.compare()
+	ref := PRRef{Repo: "example/shop", Number: 4}
+	writeCycles(t, r.l, ref, lookCycle{Seq: 1, Run: "run-old", Cycle: 1, Review: runs[0].ID, At: time.Now().Add(-time.Hour).UTC()})
+	got := r.compare()
+	if p, was := compared(t, got, 4), compared(t, clean, 4); got.Unexplained != 0 || clean.Unexplained != 0 ||
+		p.Factory.Verdict != was.Factory.Verdict || p.Factory.Why != was.Factory.Why {
+		t.Fatalf("the factory's old cycles.json changed the compare: %d unexplained (was %d), the factory's %s: %s (was %s: %s), diffs %+v",
+			got.Unexplained, clean.Unexplained, p.Factory.Verdict, p.Factory.Why, was.Factory.Verdict, was.Factory.Why, p.Diffs)
+	}
+	writeCyclesRaw(t, r.l, ref, "{not json")
+	got = r.compare()
+	if why := apartWhy(got, 4); !strings.Contains(why, "its records do not import (the factory's record of its cycles on the PR does not read") ||
+		got.Unexplained != 1 || len(got.PRs) != 0 {
+		t.Fatalf("apart %+v, compared %+v, %d unexplained; want the PR apart as a failure, the record named", got.Apart, got.PRs, got.Unexplained)
+	}
+}
