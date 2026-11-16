@@ -74,6 +74,53 @@ func TestTheBoardCardSaysAFixLoopThatCannotBeRead(t *testing.T) {
 	}
 }
 
+// A PR whose fixer's pane works on a prompt of yours after its loop ended
+// needing you (Fixing set, no loop: FixLoop false) says "fixing ·
+// claude-fix" in its state cell ("fixing" when narrow) and keeps its
+// attention: the title's mark, the card's attention pill and words beside
+// the fixer at work, and d, which asks to mark the fixer's calls done. With
+// no loop, K has nothing to stop and says so before asking, and P is not
+// refused as if a loop worked on it.
+func TestAFixerAtWorkOnYourPromptKeepsTheRowsAttention(t *testing.T) {
+	const fixing = "fixing · claude-fix"
+	needs := func(r *PRBoardRow) {
+		r.Ref, r.Owner, r.Repo = "example/shop#5", "example", "shop"
+		r.State, r.AttentionKind, r.LastError = "needs_attention", "fix", "fix: 1 finding needs your call"
+		r.AttentionSum, r.Fixing = "4f1c2a9b7e3d5a60", fixing
+	}
+	m, act := fixBoard(t, needs)
+	p := m.painter()
+	r := actPR(needs)
+	if cell := strings.TrimSpace(ansi.Strip(p.stateWaitCell(r).render(nil))); cell != fixing {
+		t.Errorf("state cell = %q, want %q", cell, fixing)
+	}
+	if cell := strings.TrimSpace(ansi.Strip(p.cells(r, [3]int{}).stateFit(len(" fixing ")).render(nil))); cell != "fixing" {
+		t.Errorf("narrow state cell = %q", cell)
+	}
+	if title := ansi.Strip(p.titleCell(r).render(nil)); !strings.HasPrefix(title, p.g.errMark+" ") {
+		t.Errorf("title cell = %q, want the attention's mark first", title)
+	}
+	card, _ := send(t, m, keyMsg("enter"))
+	for _, want := range []string{fixing, "attention", "1 finding needs your call", "d fixer's calls done"} {
+		mustContain(t, viewOf(card), want)
+	}
+	m, _ = send(t, m, keyMsg("d"))
+	if m.confirm == nil || m.confirm.what != "fix --done example/shop#5" || len(act.calls) != 0 {
+		t.Errorf("d asked %+v, ran %v; want its question", m.confirm, act.calls)
+	}
+	m, act = fixBoard(t, needs)
+	m, _ = send(t, m, keyMsg("K"))
+	if m.confirm != nil || len(act.calls) != 0 {
+		t.Errorf("K on a fixer at work with no loop asked %+v, ran %v", m.confirm, act.calls)
+	}
+	mustContain(t, viewOf(m), "no review of shop#5 is running or queued")
+	m, _ = fixBoard(t, needs)
+	m, _ = send(t, m, keyMsg("P"))
+	if strings.Contains(viewOf(m), "a fix loop works on it") {
+		t.Errorf("P on a fixer at work with no loop:\n%s", viewOf(m))
+	}
+}
+
 // fixBoard is a board of one reviewed PR (talkable#5, one finding) edited by
 // edit, with the cursor on it.
 func fixBoard(t *testing.T, edit func(r *PRBoardRow)) (prBoardModel, *fakeActions) {

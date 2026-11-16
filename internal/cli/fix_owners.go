@@ -38,19 +38,25 @@ type fixPR struct {
 // of those it fixes: owned (by magnum's id) are the PRs whose owner rows a
 // reader takes as the factory's (fixwork.FactoryFixed), loops their loops
 // in the factory's registry, and err why that registry could not be read
-// (each such PR then says so, never magnum's rows of it).
+// (each such PR then says so, never magnum's rows of it). look is the
+// factory's clock (its last look under its poll, fixer_panes.go), which
+// its verdicts and its fixers' statuses are read by, read with the loops
+// when the factory has work of a PR of the refresh; zero (a clock that
+// never looks) otherwise.
 type fixOwners struct {
 	owned map[int64]bool
 	loops *factoryread.FixLoops
 	err   error
+	look  daemonClock
 }
 
 // fixOwnersOf reads who fixes each of prs: every owner row of st in one
 // read (a registry that cannot say leaves every PR magnum's, as a PR whose
 // row does not parse is: fixwork.FactoryFixes), then the factory's loops of
 // the PRs it fixes in one read of its registry in layout l
-// (readFactoryLoops), none when it fixes none of them.
-func fixOwnersOf(ctx context.Context, st *store.Store, l paths.Layout, prs []fixPR) fixOwners {
+// (readFactoryLoops), none when it fixes none of them, and, when it has
+// work of one of them, its clock under cfg (factoryClock).
+func fixOwnersOf(ctx context.Context, st *store.Store, l paths.Layout, cfg *config.Config, prs []fixPR) fixOwners {
 	var o fixOwners
 	if st == nil {
 		return o
@@ -68,6 +74,9 @@ func fixOwnersOf(ctx context.Context, st *store.Store, l paths.Layout, prs []fix
 	}
 	if len(asked) > 0 {
 		o.loops, o.err = readFactoryLoops(ctx, l, asked)
+	}
+	if o.loops.Len() > 0 {
+		o.look = factoryClock(l, cfg)
 	}
 	return o
 }

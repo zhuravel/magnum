@@ -772,7 +772,7 @@ func statusGatherPRs(ctx context.Context, d statusDeps, now time.Time, r *status
 	for _, pr := range prs {
 		fixPRs = append(fixPRs, fixPR{id: pr.ID, repo: repoByID[pr.RepoID].FullName(), number: pr.Number})
 	}
-	r.fixOwners = fixOwnersOf(ctx, st, d.Layout, fixPRs) // fix_owners.go: one read of the factory's registry
+	r.fixOwners = fixOwnersOf(ctx, st, d.Layout, d.Config, fixPRs) // fix_owners.go: one read of the factory's registry
 	loops, offs := statusFixMarks(ctx, st)
 	r.fixLoops, r.fixOffs = statusFactoryMarks(r.fixOwners, prs, repoByID, loops, offs)
 	r.heldMerges = statusHeldMerges(ctx, st, d.Layout, prs, repoByID, r.fixOwners)
@@ -1196,23 +1196,41 @@ func statusFix(ctx context.Context, st *store.Store, prID int64) (*engine.FixSta
 	return loop, off
 }
 
+// statusFixerPanes are the fixers' panes at work as the card reads them
+// (fixer_panes.go): magnum's open sessions while its daemon's last tick
+// (r's) holds, and the factory's when it has work of a PR of r, while its
+// look holds.
+func statusFixerPanes(ctx context.Context, d statusDeps, r statusReport, now time.Time) fixerPanes {
+	var tick time.Time
+	if r.Daemon.LastTick != nil {
+		tick = *r.Daemon.LastTick
+	}
+	return readFixerPanes(ctx, d.Store, d.Layout, r.fixOwners, magnumClock(d.Config, tick), now)
+}
+
 // statusFixBy is the card's fix loop of pr (of repository repo) and its
 // opt-out, by who fixes it (owners): for a PR the factory fixes, the
 // factory's loop while it runs (as magnum's row would have it, with the
 // factory's fixer role: factoryread.FixLoop.State) and your opt-out of its
 // fixes, marked Factory, and the words when its loop cannot be read
 // (Unread); for every other PR, magnum's rows (statusFix). Either way the
-// calls of an attention that ended a loop are the attention's (why).
-func statusFixBy(ctx context.Context, d statusDeps, owners fixOwners, why *attention.Reason, pr store.PR, repo string) (*statusFixLoop,
-	*engine.FixOff) {
+// calls of an attention that ended a loop are the attention's (why), and
+// the owner's fixer at work with no loop at work (panes) works on a prompt
+// of yours (OnYourPrompt).
+func statusFixBy(ctx context.Context, d statusDeps, owners fixOwners, panes fixerPanes, why *attention.Reason, pr store.PR,
+	repo string) (*statusFixLoop, *engine.FixOff) {
 	loop, factory, unread := owners.of(pr.ID, repo, pr.Number)
 	if !factory {
 		row, off := statusFix(ctx, d.Store, pr.ID)
-		return statusFixView(row, why, pr, repo), off
+		view := statusFixView(row, why, pr, repo)
+		if role := magnumFixer(d.Config, repo); (row == nil || row.Phase != engine.FixPhaseFixing) && panes.magnums(pr.ID, role) {
+			view = onYourPrompt(view, role)
+		}
+		return view, off
 	}
+	role, _ := factoryFixer(d.Config, repo)
 	var row *engine.FixState
 	if loop.Running() {
-		role, _ := factoryFixer(d.Config, repo)
 		st := loop.State(role)
 		row = &st
 	}
@@ -1220,10 +1238,23 @@ func statusFixBy(ctx context.Context, d statusDeps, owners fixOwners, why *atten
 	if view == nil && unread != "" {
 		view = &statusFixLoop{}
 	}
+	if !loop.Busy() && panes.factorys(loop.Work, role) {
+		view = onYourPrompt(view, role)
+	}
 	if view != nil {
 		view.Factory, view.Unread = true, unread
 	}
 	return view, loop.Off
+}
+
+// onYourPrompt is view (a new one for none) with role's pane at work on a
+// prompt of yours.
+func onYourPrompt(view *statusFixLoop, role string) *statusFixLoop {
+	if view == nil {
+		view = &statusFixLoop{}
+	}
+	view.OnYourPrompt = role
+	return view
 }
 
 // statusFixView is the card's fix loop of pr, whose repository is repo
@@ -1441,7 +1472,7 @@ func statusGatherDetail(ctx context.Context, d statusDeps, r statusReport, ref s
 	if h, ok := engine.OpenHoldOf(ctx, d.Store, pr.ID); ok {
 		det.HeldUntil = statusHeldUntil(d.Config, h, pr)
 	}
-	det.Fix, det.FixOff = statusFixBy(ctx, d, r.fixOwners, det.Attention, pr, det.Repo)
+	det.Fix, det.FixOff = statusFixBy(ctx, d, r.fixOwners, statusFixerPanes(ctx, d, r, now), det.Attention, pr, det.Repo)
 	det.Next = statusNextWithGate(ctx, d.Store, pr, now)
 	if w, ok := statusWait(ctx, d.Store, pr); ok && t.Repo != nil {
 		det.Next = w.Sentence(actRefLabel(defRepo, t.Repo.FullName(), pr.Number), now)

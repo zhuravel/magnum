@@ -186,7 +186,8 @@ type actRow struct {
 	// false: not switched out, or the screen does not know), which F
 	// toggles; fixLoop says the PR has a fix loop in either phase
 	// (PRBoardRow.FixLoop, PRRow.FixLoop), which K aborts although the PR
-	// stays reviewed while its fixer works.
+	// stays reviewed while its fixer works. A fixer at work with no loop (a
+	// prompt of yours: PRBoardRow.Fixing without FixLoop) is none.
 	fixOff, fixLoop bool
 	// fixer is the login the PR's fixer pushes and replies as
 	// (PRBoardRow.Fixer, PRRow.Fixer; "" when the screen does not know),
@@ -970,7 +971,7 @@ func boardActRow(r PRBoardRow, label string, now time.Time) actRow {
 		pinned: r.Pinned, pinKnown: true, starred: r.Starred, muted: r.Muted || normState(r.State) == "ignored", mutedKnown: true,
 		hold: r.SlotHold, holdSlot: r.Slot, inSlot: r.Slot != "", slotKnown: true, mergedUnreviewed: r.MergedUnreviewed, flagDismissed: r.FlagDismissed,
 		auto: r.AutoApproved, autoKnown: true, snoozedUntil: r.SnoozedUntil, releaseAfter: r.ReleaseAfter, now: now,
-		needsMe: r.NeedsMe, approveAs: r.ApproveAs, flag: r.CodexFlag, fixOff: r.FixOff, fixLoop: r.FixLoop || r.Fixing != "",
+		needsMe: r.NeedsMe, approveAs: r.ApproveAs, flag: r.CodexFlag, fixOff: r.FixOff, fixLoop: r.FixLoop,
 		attentionKind: r.AttentionKind, seen: r.AttentionSum, fixer: r.Fixer, stagings: r.Stagings}
 	if r.LastReview != nil {
 		row.reviewed = r.LastReview.CommitSHA
