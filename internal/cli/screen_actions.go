@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/factory"
+	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/tui"
 )
@@ -29,6 +31,10 @@ type screenActions struct {
 	errs actCapture // stderr only
 	d    *actDeps
 	sent []tui.Request // the requests the action in flight queued
+	// fsent are the requests the action in flight sent the factory daemon
+	// (a fix action on a PR it fixes: fix_route.go), as last read: the
+	// sender waited for each, so the screens follow none of them.
+	fsent []registry.Request
 	// retired are the act deps a move of magnum's panes replaced (deps):
 	// a reader that took them before (Runtime, daemonState) may still use
 	// them, so they close with the screens.
@@ -80,6 +86,7 @@ func (s *screenActions) deps() (*actDeps, error) {
 	// The screen owns the terminal: no prompt, confirmation or key wait.
 	d.Stdin, d.in, d.StdinTTY, d.StdoutTTY = strings.NewReader(""), nil, false, false
 	d.sent = func(o reqOutcome) { s.sent = append(s.sent, screenRequest(o.Req)) } // under s.mu, as the action runs
+	d.factorySent = func(q registry.Request) { s.fsent = append(s.fsent, q) }
 	s.d = d
 	s.stMu.Lock()
 	s.st = d.Store
@@ -123,21 +130,29 @@ func (s *screenActions) Requests(ctx context.Context, ids []int64) ([]tui.Reques
 // queued; a failure's error is its last stderr line, without the
 // "magnum <cmd>: " prefix.
 func (s *screenActions) do(ctx context.Context, cmd string, body func(ctx context.Context, c *Context, d *actDeps) int) (tui.ActionResult, error) {
+	res, _, err := s.run(ctx, cmd, body)
+	return res, err
+}
+
+// run is do, which also returns the requests the action sent the factory
+// daemon (fsent), as last read: a plan's answer is in them.
+func (s *screenActions) run(ctx context.Context, cmd string, body func(ctx context.Context, c *Context, d *actDeps) int) (tui.ActionResult,
+	[]registry.Request, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	d, err := s.deps()
 	if err != nil {
-		return tui.ActionResult{}, err
+		return tui.ActionResult{}, nil, err
 	}
 	s.all.take()
 	s.errs.take()
-	s.sent = nil
+	s.sent, s.fsent = nil, nil
 	code := body(ctx, s.c, d)
 	all, errs := s.all.take(), s.errs.take()
-	res := tui.ActionResult{Text: strings.TrimSpace(all), Requests: s.sent}
-	s.sent = nil
+	res, fsent := tui.ActionResult{Text: strings.TrimSpace(all), Requests: s.sent}, s.fsent
+	s.sent, s.fsent = nil, nil
 	if code == 0 {
-		return res, nil
+		return res, fsent, nil
 	}
 	msg := lastLine(errs)
 	if msg == "" {
@@ -146,7 +161,7 @@ func (s *screenActions) do(ctx context.Context, cmd string, body func(ctx contex
 	if msg == "" {
 		msg = fmt.Sprintf("exit status %d", code)
 	}
-	return res, errors.New(strings.TrimPrefix(msg, "magnum "+cmd+": "))
+	return res, fsent, errors.New(strings.TrimPrefix(msg, "magnum "+cmd+": "))
 }
 
 func (s *screenActions) Open(ctx context.Context, ref string) (tui.ActionResult, error) {
@@ -235,7 +250,7 @@ func (s *screenActions) Unapprove(ctx context.Context, ref string) (tui.ActionRe
 // screen asked first.
 func (s *screenActions) Fix(ctx context.Context, ref string) (tui.ActionResult, error) {
 	return s.do(ctx, "fix", func(ctx context.Context, c *Context, d *actDeps) int {
-		return fixMain(ctx, c, d, ref, fixOpts{yes: true})
+		return fixMain(ctx, c, d, ref, fixOpts{yes: true, surface: screenSurface})
 	})
 }
 
@@ -248,8 +263,8 @@ func (s *screenActions) Fix(ctx context.Context, ref string) (tui.ActionResult, 
 // neither, and the words of a daemon from before the plan are the error
 // (errMergePlanPredates), as on the command's terminal.
 func (s *screenActions) MergeParentPlan(ctx context.Context, ref string) (tui.ActionResult, error) {
-	res, err := s.do(ctx, "merge-parent", func(ctx context.Context, c *Context, d *actDeps) int {
-		return fixMain(ctx, c, d, ref, fixOpts{merge: true, dryRun: true, yes: true})
+	res, fsent, err := s.run(ctx, "merge-parent", func(ctx context.Context, c *Context, d *actDeps) int {
+		return fixMain(ctx, c, d, ref, fixOpts{merge: true, dryRun: true, yes: true, surface: screenSurface})
 	})
 	if err != nil {
 		return res, err
@@ -260,11 +275,16 @@ func (s *screenActions) MergeParentPlan(ctx context.Context, ref string) (tui.Ac
 		case r.State != tui.RequestDone:
 		case ok:
 			a := plan.Asked
-			res.Ask, res.Parent = mergeParentQuestion(plan), &tui.MergeAsked{Head: a.Head, Base: a.Base, Tip: a.Tip, Conflicts: a.Conflicts,
-				Merge: a.Merge, At: a.At}
+			res.Ask, res.Parent = mergeParentQuestion(plan), &tui.MergeAsked{Ref: plan.Ref, Head: a.Head, Base: a.Base, Tip: a.Tip,
+				Conflicts: a.Conflicts, Merge: a.Merge, At: a.At}
 		case mergePlanPredates(r.Result):
 			return res, errMergePlanPredates
 		}
+	}
+	if plan, ok := factoryPlanOf(fsent); ok { // a PR the factory fixes: its plan, with its own Ref and Kind
+		a := plan.Asked
+		res.Ask, res.Parent = factoryQuestion(plan.Kind, plan), &tui.MergeAsked{Ref: a.Ref, Kind: a.Kind, Head: a.Head, Base: a.Base, Tip: a.Tip,
+			Conflicts: a.Conflicts, Merge: a.Merge, At: a.At}
 	}
 	return res, nil
 }
@@ -275,8 +295,10 @@ func (s *screenActions) MergeParentPlan(ctx context.Context, ref string) (tui.Ac
 // refuses the merge when that moved since.
 func (s *screenActions) MergeParent(ctx context.Context, ref string, asked tui.MergeAsked) (tui.ActionResult, error) {
 	a := engine.MergeAsked{Head: asked.Head, Base: asked.Base, Tip: asked.Tip, Conflicts: asked.Conflicts, Merge: asked.Merge, At: asked.At}
+	fa := factory.FixAsked{Ref: asked.Ref, Kind: asked.Kind, Head: asked.Head, Base: asked.Base, Tip: asked.Tip, Conflicts: asked.Conflicts,
+		Merge: asked.Merge, At: asked.At}
 	return s.do(ctx, "merge-parent", func(ctx context.Context, c *Context, d *actDeps) int {
-		return fixMain(ctx, c, d, ref, fixOpts{merge: true, yes: true, asked: &a})
+		return fixMain(ctx, c, d, ref, fixOpts{merge: true, yes: true, asked: &a, factoryAsked: &fa, surface: screenSurface})
 	})
 }
 
@@ -289,8 +311,8 @@ func (s *screenActions) MergeParent(ctx context.Context, ref string, asked tui.M
 // request's failure, and the words of a daemon from before the plan the
 // error (errCIFixPlanPredates).
 func (s *screenActions) FixCIPlan(ctx context.Context, ref string) (tui.ActionResult, error) {
-	res, err := s.do(ctx, "fix", func(ctx context.Context, c *Context, d *actDeps) int {
-		return fixMain(ctx, c, d, ref, fixOpts{ci: true, dryRun: true, yes: true})
+	res, fsent, err := s.run(ctx, "fix", func(ctx context.Context, c *Context, d *actDeps) int {
+		return fixMain(ctx, c, d, ref, fixOpts{ci: true, dryRun: true, yes: true, surface: screenSurface})
 	})
 	if err != nil {
 		return res, err
@@ -301,12 +323,28 @@ func (s *screenActions) FixCIPlan(ctx context.Context, ref string) (tui.ActionRe
 		case r.State != tui.RequestDone:
 		case ok:
 			a := plan.Asked
-			res.Ask, res.CIFix = ciFixQuestion(plan), &tui.CIFixAsked{Head: a.Head, Entries: a.Entries, Count: a.Count, At: a.At}
+			res.Ask, res.CIFix = ciFixQuestion(plan), &tui.CIFixAsked{Ref: plan.Ref, Head: a.Head, Entries: a.Entries, Count: a.Count, At: a.At}
 		default:
 			return res, errCIFixPlanPredates
 		}
 	}
+	if plan, ok := factoryPlanOf(fsent); ok { // a PR the factory fixes: its plan, with its own Ref and Kind
+		a := plan.Asked
+		res.Ask, res.CIFix = factoryQuestion(plan.Kind, plan), &tui.CIFixAsked{Ref: a.Ref, Kind: a.Kind, Head: a.Head, Entries: a.Entries,
+			Count: a.Count, At: a.At}
+	}
 	return res, nil
+}
+
+// factoryPlanOf is the factory daemon's plan among the requests an action
+// sent it (the dry run it answered), false for none.
+func factoryPlanOf(sent []registry.Request) (factory.FixPlan, bool) {
+	for _, q := range sent {
+		if plan, ok := factory.ParseFixPlan(q.Result); ok && q.State == registry.RequestDone {
+			return plan, true
+		}
+	}
+	return factory.FixPlan{}, false
 }
 
 // FixCI starts the CI fix of the PR (magnum fix --ci), bound to asked, what
@@ -314,8 +352,9 @@ func (s *screenActions) FixCIPlan(ctx context.Context, ref string) (tui.ActionRe
 // the daemon refuses it when that moved since.
 func (s *screenActions) FixCI(ctx context.Context, ref string, asked tui.CIFixAsked) (tui.ActionResult, error) {
 	a := engine.CIFixAsked{Head: asked.Head, Entries: asked.Entries, Count: asked.Count, At: asked.At}
+	fa := factory.FixAsked{Ref: asked.Ref, Kind: asked.Kind, Head: asked.Head, Entries: asked.Entries, Count: asked.Count, At: asked.At}
 	return s.do(ctx, "fix", func(ctx context.Context, c *Context, d *actDeps) int {
-		return fixMain(ctx, c, d, ref, fixOpts{ci: true, yes: true, ciAsked: &a})
+		return fixMain(ctx, c, d, ref, fixOpts{ci: true, yes: true, ciAsked: &a, factoryAsked: &fa, surface: screenSurface})
 	})
 }
 
@@ -323,7 +362,7 @@ func (s *screenActions) FixCI(ctx context.Context, ref string, asked tui.CIFixAs
 // and --on); the screen asked first.
 func (s *screenActions) FixOff(ctx context.Context, ref string, off bool) (tui.ActionResult, error) {
 	return s.do(ctx, "fix", func(ctx context.Context, c *Context, d *actDeps) int {
-		return fixMain(ctx, c, d, ref, fixOpts{yes: true, off: off, on: !off})
+		return fixMain(ctx, c, d, ref, fixOpts{yes: true, off: off, on: !off, surface: screenSurface})
 	})
 }
 
@@ -334,7 +373,7 @@ func (s *screenActions) FixOff(ctx context.Context, ref string, off bool) (tui.A
 // first.
 func (s *screenActions) FixDone(ctx context.Context, ref, seen string) (tui.ActionResult, error) {
 	return s.do(ctx, "fix", func(ctx context.Context, c *Context, d *actDeps) int {
-		return fixMain(ctx, c, d, ref, fixOpts{yes: true, done: true, seenSum: &seen})
+		return fixMain(ctx, c, d, ref, fixOpts{yes: true, done: true, seenSum: &seen, surface: screenSurface})
 	})
 }
 
@@ -366,7 +405,7 @@ func (s *screenActions) Ignore(ctx context.Context, ref string) (tui.ActionResul
 
 func (s *screenActions) stop(ctx context.Context, k stopKind, ref string) (tui.ActionResult, error) {
 	return s.do(ctx, k.name, func(ctx context.Context, c *Context, d *actDeps) int {
-		return stopMain(ctx, c, d, k, ref, stopOpts{timeout: stopTimeout})
+		return stopMain(ctx, c, d, k, ref, stopOpts{timeout: stopTimeout, surface: screenSurface})
 	})
 }
 

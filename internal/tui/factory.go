@@ -33,7 +33,9 @@ package tui
 // your own PR (FactoryRow.yourPR) opens its PR's card: the task card's view
 // with the PR's lines alone (CardPR) and the PR's keys. f, F, K, r, R, z, M
 // and U act on a row or a card whose PR magnum's registry has, yours or a
-// task's (FactoryRow.PR), y/N, through magnum's own request paths; on a
+// task's (FactoryRow.PR), y/N, through the board's own calls: f, F and K go
+// to whoever fixes the PR (the factory daemon for a PR the factory fixes),
+// the others through magnum's own request paths; on a
 // task's without one they say so and start nothing. r, R, z, M and U are
 // the board's row actions (rowacts.go): the board's refusals and questions
 // over the facts magnum's registry has of the PR (FactoryPR.Facts).
@@ -197,11 +199,12 @@ func (e *QuestionsChangedError) Is(target error) bool { return target == ErrQues
 //     there is no diff to show. It is called on the screen's own turn, so
 //     it only builds the command: it reads and waits for nothing.
 //   - Fix, FixOff and Abort act on your own PR ref ("owner/name#4512", a
-//     row's FactoryPR) through magnum's request paths, as the board's f, F
-//     and K do: Fix has magnum's fixer take what is open, FixOff switches
-//     the PR out of autofix (off) or back in, and Abort stops what magnum
-//     runs on it (its fix loop, the re-review the loop forced). They never
-//     go through the factory daemon.
+//     row's FactoryPR) through the board's calls, as the board's f, F and
+//     K do: Fix has the fixer take what is open, FixOff switches the PR out
+//     of autofix (off) or back in, and Abort stops what runs on it (its fix
+//     loop, the re-review the loop forced). The board's calls send each to
+//     whoever fixes the PR: the factory daemon for a PR the factory fixes,
+//     magnum's for every other.
 //   - OpenPR steps into magnum's pane of PR ref, as the board's o does
 //     (magnum open): the judge's, or the fixer's while its loop works,
 //     restoring a parked one in a slot (the screen asked y/N first then,

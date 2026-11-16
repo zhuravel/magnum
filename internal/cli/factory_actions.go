@@ -9,10 +9,13 @@ package cli
 // home and the terminal's focus carry no words and no decision: they record
 // no input. The screen asks y/N before each action but a rating, which is
 // undoable; the adapter confirms nothing itself. f, F, K, P, E, o, r, R, z, M and U on a row with a PR
-// (your own PR's, or a task's) are not the factory's: they run the board's
-// own code (screenActions: magnum's fix, fix off, abort, merge-parent,
-// staging deploy, review, snooze, mute and unmute requests in magnum's
-// registry, and magnum's open), never the factory daemon's.
+// (your own PR's, or a task's) run the board's own code (screenActions):
+// f, F, K, P and c are the fix actions, which go to whoever fixes the PR
+// (fix_route.go: the factory daemon's fix, fix_off and fix_on, fix_stop,
+// merge_parent and fix_ci for a PR the factory fixes, magnum's fix and
+// abort requests for every other); E, r, R, z, M and U are magnum's
+// staging deploy, review, snooze, mute and unmute requests, and o magnum's
+// open, whoever fixes the PR.
 
 import (
 	"cmp"
@@ -54,8 +57,8 @@ type factoryActions struct {
 	pid           int
 	focusPane     func(ctx context.Context, target string) error
 	revealSession func(ctx context.Context) (string, error)
-	// board runs f, F, K, P, E, o, r, R, z, M and U on a row with a PR:
-	// the PR board's actions.
+	// board runs f, F, K, P, c, E, o, r, R, z, M and U on a row with a PR:
+	// the PR board's actions, which route the fix actions by owner.
 	board *screenActions
 }
 
@@ -286,8 +289,9 @@ func paneToOpen(ss []store.Session) (store.Session, bool) {
 	return best, rank >= 0
 }
 
-// Fix has magnum's fixer take what is open on your PR ref, as the board's f
-// does (magnum fix: magnum's fix request); the screen asked first.
+// Fix has the fixer take what is open on your PR ref, as the board's f
+// does (magnum fix: the factory's fix request for a PR it fixes, magnum's
+// for every other); the screen asked first.
 func (a *factoryActions) Fix(ctx context.Context, ref string) (tui.ActionResult, error) {
 	if a.board == nil {
 		return tui.ActionResult{}, errNoBoard
@@ -341,9 +345,9 @@ func (a *factoryActions) FixOff(ctx context.Context, ref string, off bool) (tui.
 	return a.board.FixOff(ctx, ref, off)
 }
 
-// Abort stops what magnum runs on your PR ref (its fix loop, the re-review
-// the loop forced), as the board's K does (magnum abort); the screen asked
-// first.
+// Abort stops what runs on your PR ref (its fix loop, the re-review the
+// loop forced), as the board's K does (magnum abort: the factory's stop of
+// its loop for a PR it fixes); the screen asked first.
 func (a *factoryActions) Abort(ctx context.Context, ref string) (tui.ActionResult, error) {
 	if a.board == nil {
 		return tui.ActionResult{}, errNoBoard

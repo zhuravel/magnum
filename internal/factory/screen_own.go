@@ -14,12 +14,11 @@ package factory
 // (tui.GroupYours, LEFT ALONE, where a task's PR in that state sits too),
 // oldest first, and asks nothing. Fix off is no reason to leave a PR
 // alone: magnum still reviews it. The rows are read
-// only: f, F, K and o on them, as on a task's row with a PR (screenPR), go
-// through magnum's own request paths, as the board's keys do, never
-// through the factory daemon. A PR the factory fixes shows the factory's
-// loop, your opt-out of its fixes and its held merge (fillFactoryFixes),
-// and until the CLI's fix commands reach the factory its keys still go to
-// magnum, which refuses them in its own words.
+// only: f, F, K and o on them, as on a task's row with a PR (screenPR), run
+// the board's own code, as the board's keys do. A PR the factory fixes
+// shows the factory's loop, your opt-out of its fixes and its held merge
+// (fillFactoryFixes), and its f, F, K and P go to the factory daemon (the
+// CLI's fix route, cli/fix_route.go); o still opens magnum's pane.
 
 import (
 	"cmp"

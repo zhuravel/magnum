@@ -7,9 +7,8 @@ package cli
 // its fixes, its fixer and the merge it holds for your y), and magnum's
 // rows of every other PR. One refresh reads every owner row once and the
 // factory's registry once, for the PRs it fixes alone (fixOwnersOf). The
-// readers change no action: until the CLI's fix commands reach the
-// factory, the keys they offer on such a PR still go to magnum, which
-// refuses them in its own words.
+// keys they offer on such a PR go to the factory daemon (fix_route.go),
+// which reads the owner row again for each action.
 
 import (
 	"context"

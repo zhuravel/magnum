@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"slices"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/store"
@@ -180,6 +182,62 @@ func TestFixAsksAndQueuesTheRequest(t *testing.T) {
 	}
 }
 
+// factoryFixAnswer is what the factory daemon answers a fix it queues.
+const factoryFixAnswer = "queued a fix of magnum's review https://github.com/zhuravel/trial/pull/5#pullrequestreview-1 on zhuravel/trial#5 " +
+	"at abc1234 (cycle 1 of 3): 0 of 2 fix loops at work"
+
+// On a PR the factory fixes, fix asks the same y/N, naming the factory's
+// fixer (fixer-app[bot], not magnum's), and only y sends the factory
+// daemon's fix request (factory.ReqFix, the PR, cli), whose answer it
+// prints; magnum's registry gets nothing. --yes and a script do not ask.
+func TestFixOnAFactoryPRAsksAndQueuesTheFactorysRequest(t *testing.T) {
+	fh := newFactoryHarness(t)
+	withFactoryFixer(t, fh.d.Cfg)
+	fh.ownPR(store.PRReviewed)
+	fh.d.StdinTTY, fh.d.StdoutTTY = true, true
+	fh.answerAll(registry.RequestDone, factoryFixAnswer)
+	for _, in := range []string{"n\n", ""} {
+		fh.stdin(in)
+		fh.out.Reset()
+		if code := fh.cmd("fix", shopRef); code != 1 {
+			t.Fatalf("exit %d after %q: %s", code, in, fh.errb.String())
+		}
+		actContains(t, fh.out.String(), "Fix the findings of zhuravel/trial#5 as fixer-app[bot]? [y/N]")
+		actContains(t, fh.errb.String(), "nothing queued")
+		if reqs := fh.freqs(); len(reqs) != 0 {
+			t.Fatalf("queued without a y: %v", freqKinds(reqs))
+		}
+	}
+	fh.stdin("y\n")
+	fh.out.Reset()
+	if code := fh.cmd("fix", shopRef); code != 0 {
+		t.Fatalf("exit %d: %s", code, fh.errb.String())
+	}
+	reqs := fh.freqs()
+	if len(reqs) != 1 || reqs[0].Kind != factory.ReqFix {
+		t.Fatalf("the factory's requests %v", freqKinds(reqs))
+	}
+	if p := actDecode[factory.FixPayload](t, reqs[0].Payload); p.Repo != trialRepo || p.Number != 5 || p.DryRun || p.Surface != "cli" {
+		t.Fatalf("payload = %+v", p)
+	}
+	if fh.fkicks != 1 {
+		t.Errorf("factory kicks = %d", fh.fkicks)
+	}
+	actContains(t, fh.out.String(), factoryFixAnswer)
+	fh.stdin("")
+	fh.d.StdinTTY = false
+	fh.out.Reset()
+	if code := fh.cmd("fix", shopRef); code != 0 || strings.Contains(fh.out.String(), "[y/N]") {
+		t.Fatalf("script: exit %d: %s%s", code, fh.out.String(), fh.errb.String())
+	}
+	if n := len(fh.freqs()); n != 2 {
+		t.Fatalf("the factory's requests = %d, want 2", n)
+	}
+	if mreqs := fh.requests(); len(mreqs) != 0 {
+		t.Errorf("magnum's requests %+v, want none", mreqs)
+	}
+}
+
 // --json prints the request's outcome as one JSON document; on a terminal
 // the question would land in it, so --json there needs --yes and asks and
 // queues nothing without it.
@@ -234,6 +292,32 @@ func TestFixPrintsTheDaemonsRefusal(t *testing.T) {
 	}
 }
 
+// On a PR the factory fixes the factory daemon's refusal is the command's:
+// its sentence on stderr, exit 1, and as JSON the error field with the
+// factory's request (daemon "factory").
+func TestFixOnAFactoryPRPrintsTheFactorysRefusal(t *testing.T) {
+	fh := newFactoryHarness(t)
+	fh.ownPR(store.PRReviewed)
+	const refusal = "zhuravel/trial#5: magnum's last review found nothing to fix, and no other reviewer waits for an answer"
+	fh.answerAll(registry.RequestFailed, refusal)
+	if code := fh.cmd("fix", shopRef); code != 1 {
+		t.Fatalf("exit %d", code)
+	}
+	actContains(t, fh.errb.String(), "magnum fix: "+refusal)
+	fh.out.Reset()
+	if code := fh.cmd("fix", shopRef, "--json"); code != 1 {
+		t.Fatalf("--json exit %d", code)
+	}
+	var doc fixJSON
+	if err := json.Unmarshal(fh.out.Bytes(), &doc); err != nil {
+		t.Fatalf("%v\n%s", err, fh.out.String())
+	}
+	if doc.Error != refusal || doc.Request == nil || doc.Request.State != registry.RequestFailed || doc.Request.Daemon != "factory" ||
+		doc.Request.Kind != factory.ReqFix || doc.Request.DaemonPID != 4300 {
+		t.Fatalf("json = %+v", doc)
+	}
+}
+
 // A loop that starts must not start later, when nobody waits for it: with no
 // daemon nothing is queued.
 func TestFixWithoutADaemonQueuesNothing(t *testing.T) {
@@ -248,6 +332,27 @@ func TestFixWithoutADaemonQueuesNothing(t *testing.T) {
 	}
 	if reqs := h.requests(); len(reqs) != 0 {
 		t.Fatalf("queued %+v", reqs)
+	}
+}
+
+// On a PR the factory fixes a loop must not start later either: with no
+// factory daemon running (as `magnum factory install` trusts it), a fix,
+// its off and its on refuse, saying so, and nothing is queued in either
+// registry, though magnum's daemon runs (ruling R1 of T7).
+func TestFixOnAFactoryPRWithoutAFactoryDaemonQueuesNothing(t *testing.T) {
+	fh := newFactoryHarness(t)
+	fh.ownPR(store.PRReviewed)
+	fh.fpid = 0
+	for _, args := range [][]string{{shopRef}, {shopRef, "--off"}, {shopRef, "--on", "--yes"}} {
+		fh.errb.Reset()
+		if code := fh.cmd("fix", args...); code != 1 {
+			t.Fatalf("fix %v: exit %d", args, code)
+		}
+		actContains(t, fh.errb.String(), "zhuravel/trial#5: the factory fixes this PR, and no factory daemon is running: nothing was queued "+
+			"(`magnum factory install` loads it)")
+	}
+	if reqs, mreqs := fh.freqs(), fh.requests(); len(reqs) != 0 || len(mreqs) != 0 {
+		t.Fatalf("queued %v in the factory's and %+v in magnum's", freqKinds(reqs), mreqs)
 	}
 }
 
@@ -312,6 +417,48 @@ func TestFixDryRunPrintsTheRequest(t *testing.T) {
 		t.Fatalf("%v\n%s", err, h.out.String())
 	}
 	if !doc.DryRun || doc.Payload == nil || !doc.Payload.DryRun || doc.Request == nil || doc.Request.Result != dry {
+		t.Fatalf("json = %+v", doc)
+	}
+}
+
+// On a PR the factory fixes --dry-run prints the factory's request and
+// sends it with DryRun, asking nothing; the factory's plan comes back as
+// its words (never its JSON line), and --json gives the payload and the
+// plan.
+func TestFixDryRunOnAFactoryPRPrintsTheFactorysPlan(t *testing.T) {
+	fh := newFactoryHarness(t)
+	fh.ownPR(store.PRReviewed)
+	fh.d.StdinTTY, fh.d.StdoutTTY = true, true
+	fh.stdin("")
+	const plan = "would queue a fix of magnum's review https://github.com/zhuravel/trial/pull/5#pullrequestreview-1 on zhuravel/trial#5 at " +
+		"abc1234 (cycle 1 of 3): 0 of 2 fix loops at work"
+	fh.answerAll(registry.RequestDone, planResult(t, factory.ReqFix, factory.FixAsked{Head: "abc1234def5678", At: fh.now}, plan))
+	if code := fh.cmd("fix", shopRef, "--dry-run"); code != 0 {
+		t.Fatalf("exit %d: %s", code, fh.errb.String())
+	}
+	reqs := fh.freqs()
+	if len(reqs) != 1 || reqs[0].Kind != factory.ReqFix {
+		t.Fatalf("the factory's requests %v", freqKinds(reqs))
+	}
+	if p := actDecode[factory.FixPayload](t, reqs[0].Payload); p.Repo != trialRepo || p.Number != 5 || !p.DryRun {
+		t.Fatalf("payload = %+v", p)
+	}
+	out := fh.out.String()
+	actContains(t, out, `dry run: the factory daemon is asked what would happen (request fix {"Repo":"zhuravel/trial","Number":5,"DryRun":true,`+
+		`"Surface":"cli"}); nothing is changed`, plan)
+	if strings.Contains(out, "[y/N]") || strings.Contains(out, `{"ref"`) {
+		t.Errorf("a dry run asked, or printed the plan's JSON line:\n%s", out)
+	}
+	fh.out.Reset()
+	if code := fh.cmd("fix", shopRef, "--dry-run", "--json"); code != 0 {
+		t.Fatalf("--json exit %d: %s", code, fh.errb.String())
+	}
+	var doc fixJSON
+	if err := json.Unmarshal(fh.out.Bytes(), &doc); err != nil {
+		t.Fatalf("%v\n%s", err, fh.out.String())
+	}
+	if !doc.DryRun || doc.FactoryPayload == nil || doc.FactoryPlan == nil || doc.FactoryPlan.Text != plan || doc.Request == nil ||
+		doc.Request.Result != plan || doc.Payload != nil {
 		t.Fatalf("json = %+v", doc)
 	}
 }
@@ -409,6 +556,63 @@ func TestFixOffAndOnQueueTheirRequests(t *testing.T) {
 	}
 }
 
+// On a PR the factory fixes, --off and --on ask the same y/N and send the
+// factory's switches (ReqFixOff, ReqFixOn), and their dry runs the
+// factory's dry runs (FixSwitchPayload.DryRun), asking nothing.
+func TestFixOffAndOnOnAFactoryPRQueueTheFactorysSwitches(t *testing.T) {
+	fh := newFactoryHarness(t)
+	fh.ownPR(store.PRReviewed)
+	fh.d.StdinTTY, fh.d.StdoutTTY = true, true
+	fh.answer = func(q registry.Request) (string, string) {
+		if dryRun(t, q) {
+			return registry.RequestDone, "dry run: would switch fix off for " + shopRef
+		}
+		return registry.RequestDone, "the factory no longer fixes " + shopRef
+	}
+	fh.stdin("n\n")
+	if code := fh.cmd("fix", shopRef, "--off"); code != 1 {
+		t.Fatalf("exit %d: %s", code, fh.errb.String())
+	}
+	actContains(t, fh.out.String(), "Leave the findings of zhuravel/trial#5 to you (no autofix)? [y/N]")
+	actContains(t, fh.errb.String(), "nothing changed")
+	fh.stdin("\n")
+	if code := fh.cmd("fix", shopRef, "--on"); code != 1 {
+		t.Fatalf("exit %d: %s", code, fh.errb.String())
+	}
+	actContains(t, fh.out.String(), "Autofix zhuravel/trial#5 again? [y/N]")
+	if reqs := fh.freqs(); len(reqs) != 0 {
+		t.Fatalf("queued without a y: %v", freqKinds(reqs))
+	}
+	fh.stdin("y\ny\n")
+	fh.out.Reset()
+	if code := fh.cmd("fix", shopRef, "--off"); code != 0 {
+		t.Fatalf("--off exit %d: %s", code, fh.errb.String())
+	}
+	actContains(t, fh.out.String(), "the factory no longer fixes "+shopRef)
+	if code := fh.cmd("fix", shopRef, "--on"); code != 0 {
+		t.Fatalf("--on exit %d: %s", code, fh.errb.String())
+	}
+	fh.stdin("")
+	fh.d.StdinTTY = false
+	fh.out.Reset()
+	if code := fh.cmd("fix", shopRef, "--off", "--dry-run"); code != 0 {
+		t.Fatalf("--off --dry-run exit %d: %s", code, fh.errb.String())
+	}
+	actContains(t, fh.out.String(), "dry run: would switch fix off for "+shopRef)
+	reqs := fh.freqs()
+	if got := strings.Join(freqKinds(reqs), ","); got != "fix_off,fix_on,fix_off" {
+		t.Fatalf("the factory's requests %s, want off, on and off's dry run", got)
+	}
+	for i, dry := range []bool{false, false, true} {
+		if p := actDecode[factory.FixSwitchPayload](t, reqs[i].Payload); p.DryRun != dry || p.Number != 5 || p.Repo != trialRepo {
+			t.Errorf("request %d: payload %+v", i, p)
+		}
+	}
+	if mreqs := fh.requests(); len(mreqs) != 0 {
+		t.Errorf("magnum's requests %+v, want none", mreqs)
+	}
+}
+
 // --done says you did what a fix loop left you: it shows the attention you
 // mark done, asks its own y/N (only y confirms), sends the payload's Done
 // with that attention as Seen (the daemon refuses a PR whose attention
@@ -466,6 +670,59 @@ func TestFixDoneShowsAsksAndSendsTheAttentionYouSaw(t *testing.T) {
 	}
 	if got := len(h.requests()); got != 1 {
 		t.Errorf("a usage error queued %d requests", got-1)
+	}
+}
+
+// On a PR the factory fixes, --done on the attention the factory's loop
+// raised shows that attention and asks the same y/N, and only y sends the
+// factory's ReqFixDone, Seen the attention as magnum stores it; its dry run
+// sends the factory's dry run (FixDonePayload.DryRun), asking nothing.
+func TestFixDoneOnAFactoryPRShowsAsksAndSendsTheAttentionYouSaw(t *testing.T) {
+	fh := newFactoryHarness(t)
+	pr := fh.ownPR(store.PRNeedsAttention)
+	const msg = "fix: 1 finding needs your call (5808905525 description): /state/reviews/factory-fix/fix/1/c3c3c3c/fx-fixer.md"
+	fh.setPR(pr.ID, store.PRNeedsAttention, func(u *store.PRUpdate) { u.Set("last_error", msg) })
+	fh.f.work(trialRepo, 5, registry.PRWorkHeld, 1, nil)
+	fh.loopRecord(msg)
+	fh.d.StdinTTY, fh.d.StdoutTTY = true, true
+	const answer = "the factory lifted the attention of zhuravel/trial#5: you did what the fixer left"
+	fh.answer = func(q registry.Request) (string, string) {
+		if dryRun(t, q) {
+			return registry.RequestDone, "dry run: would have magnum lift the attention of " + shopRef
+		}
+		return registry.RequestDone, answer
+	}
+	fh.stdin("n\n")
+	if code := fh.cmd("fix", shopRef, "--done"); code != 1 {
+		t.Fatalf("exit %d: %s", code, fh.errb.String())
+	}
+	actContains(t, fh.out.String(), "  needs you: "+msg, "Mark what the fixer left on zhuravel/trial#5 done (back to reviewed, no review)? [y/N]")
+	actContains(t, fh.errb.String(), "nothing changed")
+	if reqs := fh.freqs(); len(reqs) != 0 {
+		t.Fatalf("queued without a y: %v", freqKinds(reqs))
+	}
+	fh.stdin("y\n")
+	fh.out.Reset()
+	if code := fh.cmd("fix", shopRef, "--done"); code != 0 {
+		t.Fatalf("exit %d: %s", code, fh.errb.String())
+	}
+	actContains(t, fh.out.String(), answer)
+	fh.out.Reset()
+	if code := fh.cmd("fix", shopRef, "--done", "--dry-run"); code != 0 {
+		t.Fatalf("--dry-run exit %d: %s", code, fh.errb.String())
+	}
+	actContains(t, fh.out.String(), "dry run: would have magnum lift the attention of "+shopRef)
+	reqs := fh.freqs()
+	if got := strings.Join(freqKinds(reqs), ","); got != "fix_done,fix_done" {
+		t.Fatalf("the factory's requests %s, want the done and its dry run", got)
+	}
+	for i, dry := range []bool{false, true} {
+		if p := actDecode[factory.FixDonePayload](t, reqs[i].Payload); p.Seen != msg || p.DryRun != dry || p.Number != 5 {
+			t.Errorf("request %d: payload %+v", i, p)
+		}
+	}
+	if mreqs := fh.requests(); len(mreqs) != 0 {
+		t.Errorf("magnum's requests %+v, want none", mreqs)
 	}
 }
 
@@ -529,6 +786,72 @@ func TestFixDecideShowsAsksAndSendsYourReplies(t *testing.T) {
 	}
 	if got := len(h.requests()); got != 1 {
 		t.Errorf("a usage error queued %d requests", got-1)
+	}
+}
+
+// On a PR the factory fixes, --decide shows each reply and asks the same
+// y/N after the factory's plan of the decide (a dry run, which posts
+// nothing), and only y sends the factory's ReqFixDecide: magnum's
+// {Thread, Text} as the factory's {Thread, Reply}, bound to the plan's
+// threads and head (Asked, naming the PR and the kind as the plan does).
+// --yes asks nothing and binds nothing; a refused plan sends nothing.
+func TestFixDecideOnAFactoryPRBindsTheYToTheFactorysPlan(t *testing.T) {
+	fh := newFactoryHarness(t)
+	fh.ownPR(store.PRNeedsAttention)
+	fh.d.StdinTTY, fh.d.StdoutTTY = true, true
+	asked := factory.FixAsked{Head: "abc1234def5678", Threads: []int64{4322458360, 4322458400}, At: fh.now}
+	const answer = "replied in 2 threads as zhuravel; queued a fix of zhuravel/trial#5"
+	fh.answer = func(q registry.Request) (string, string) {
+		if dryRun(t, q) {
+			return registry.RequestDone, planResult(t, factory.ReqFixDecide, asked, "would reply in 2 threads as zhuravel, then queue a fix")
+		}
+		return registry.RequestDone, answer
+	}
+	args := []string{shopRef, "--decide", "4322458360=Keep stderr, fix the drop: a=b", "--decide",
+		"https://github.com/zhuravel/trial/pull/5#discussion_r4322458400=Won't fix."}
+	fh.stdin("n\n")
+	if code := fh.cmd("fix", args...); code != 1 {
+		t.Fatalf("exit %d: %s", code, fh.errb.String())
+	}
+	actContains(t, fh.out.String(), "  reply in thread 4322458360: Keep stderr, fix the drop: a=b", "  reply in thread 4322458400: Won't fix.",
+		"Post these 2 replies as you in zhuravel/trial#5 and fix it? [y/N]")
+	if reqs := fh.freqs(); len(reqs) != 1 || !dryRun(t, reqs[0]) {
+		t.Fatalf("the factory's requests %+v, want the plan alone", reqs)
+	}
+	fh.stdin("y\n")
+	fh.out.Reset()
+	if code := fh.cmd("fix", args...); code != 0 {
+		t.Fatalf("exit %d: %s", code, fh.errb.String())
+	}
+	actContains(t, fh.out.String(), answer)
+	reqs := fh.freqs()
+	if len(reqs) != 3 || reqs[2].Kind != factory.ReqFixDecide || dryRun(t, reqs[2]) {
+		t.Fatalf("the factory's requests %v, want a plan and the decide more", freqKinds(reqs))
+	}
+	want := []factory.FixDecision{{Thread: 4322458360, Reply: "Keep stderr, fix the drop: a=b"}, {Thread: 4322458400, Reply: "Won't fix."}}
+	p := actDecode[factory.FixDecidePayload](t, reqs[2].Payload)
+	if !slices.Equal(p.Decide, want) || p.Asked == nil || p.Asked.Ref != shopRef || p.Asked.Kind != factory.ReqFixDecide ||
+		!slices.Equal(p.Asked.Threads, asked.Threads) || p.Asked.Head != asked.Head {
+		t.Fatalf("the decide's payload %+v (asked %+v), want the replies bound to the plan", p, p.Asked)
+	}
+	if code := fh.cmd("fix", append(args, "--yes")...); code != 0 {
+		t.Fatalf("--yes exit %d: %s", code, fh.errb.String())
+	}
+	if reqs := fh.freqs(); len(reqs) != 4 || actDecode[factory.FixDecidePayload](t, reqs[3].Payload).Asked != nil {
+		t.Fatalf("--yes sent %v, want the decide alone, bound to nothing", freqKinds(reqs))
+	}
+	fh.answerAll(registry.RequestFailed, "zhuravel/trial#5: the fixer made no call in thread 4322458360; nothing was posted")
+	fh.stdin("y\n")
+	fh.errb.Reset()
+	if code := fh.cmd("fix", args...); code != 1 {
+		t.Fatalf("a refused plan: exit %d", code)
+	}
+	actContains(t, fh.errb.String(), "the fixer made no call in thread 4322458360; nothing was posted")
+	if n := len(fh.freqs()); n != 5 {
+		t.Errorf("the factory's requests = %d, want the refused plan alone more", n)
+	}
+	if mreqs := fh.requests(); len(mreqs) != 0 {
+		t.Errorf("magnum's requests %+v, want none", mreqs)
 	}
 }
 
@@ -983,17 +1306,15 @@ func TestFixWaitOnAFixTheFactoryHoldsInLineSaysWhenItStarts(t *testing.T) {
 		{"no verdict", "", fixwork.QueuedFixNextTick},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h := newActHarness(t)
-			h.pid = 1
-			pr := h.seedPR(trialRepo, 5, store.PRReviewed)
-			f := newFixFactory(t, h.st, h.c.Layout)
-			f.own(pr)
+			fh := newFactoryHarness(t) // the fix goes to the factory daemon (fix_route.go)
+			h, f := fh.actHarness, fh.f
+			pr := fh.ownPR(store.PRReviewed)
 			f.kv(engine.KVPRFixHeld(pr.ID), `{"at":"2026-10-17T18:00:00Z","head":"abc1234","by":"magnum fix","why":"github_budget"}`)
 			f.work(trialRepo, 5, registry.PRWorkQueued, 1, nil)
 			if tc.verdict != "" {
 				f.file(trialRepo, 5, "open.json", fixwork.OpenVerdict{Verdict: fixwork.OpenWaits, Why: tc.verdict, Head: "abc1234", At: time.Now()})
 			}
-			h.onSleep = func(h *actHarness) { h.completePending(store.RequestDone, "queued a fix of zhuravel/trial#5") }
+			fh.answerAll(registry.RequestDone, "queued a fix of zhuravel/trial#5")
 			if code := h.cmd("fix", trialRepo+"#5", "--wait", "--yes"); code != 0 {
 				t.Fatalf("exit %d: %s", code, h.errb.String())
 			}
@@ -1039,6 +1360,46 @@ func TestFixMainTakesTheScreensOptions(t *testing.T) {
 		if p.Off != o.off || p.On != o.on || p.Done != o.done || p.Number != 5 {
 			t.Errorf("%+v: payload %+v", o, p)
 		}
+	}
+}
+
+// fixOpts has the flags the screens set, and on a PR the factory fixes each
+// goes to the factory's request of its kind, with the screen as its
+// surface when a screen sets it.
+func TestFixMainTakesTheScreensOptionsForAFactoryPR(t *testing.T) {
+	fh := newFactoryHarness(t)
+	pr := fh.ownPR(store.PRNeedsAttention)
+	const msg = "fix: 1 finding needs your call: /state/reviews/factory-fix/fix/1/c3c3c3c/fx-fixer.md"
+	fh.setPR(pr.ID, store.PRNeedsAttention, func(u *store.PRUpdate) { u.Set("last_error", msg) })
+	fh.f.work(trialRepo, 5, registry.PRWorkHeld, 1, nil)
+	fh.loopRecord(msg)
+	fh.d.StdinTTY, fh.d.StdoutTTY = true, true
+	fh.stdin("")
+	fh.answerAll(registry.RequestDone, "ok")
+	for _, tc := range []struct {
+		o    fixOpts
+		kind string
+	}{
+		{fixOpts{yes: true, surface: screenSurface}, factory.ReqFix},
+		{fixOpts{yes: true, off: true, surface: screenSurface}, factory.ReqFixOff},
+		{fixOpts{yes: true, on: true}, factory.ReqFixOn},
+		{fixOpts{yes: true, done: true, surface: screenSurface}, factory.ReqFixDone},
+	} {
+		n := len(fh.freqs())
+		if code := fixMain(fh.ctx, fh.c, fh.d, shopRef, tc.o); code != 0 {
+			t.Fatalf("%+v: exit %d: %s", tc.o, code, fh.errb.String())
+		}
+		reqs := fh.freqs()
+		if len(reqs) != n+1 || reqs[n].Kind != tc.kind {
+			t.Fatalf("%+v: the factory's requests %v, want %s more", tc.o, freqKinds(reqs), tc.kind)
+		}
+		var p struct{ Surface string }
+		if err := json.Unmarshal(reqs[n].Payload, &p); err != nil || p.Surface != cmp.Or(tc.o.surface, "cli") {
+			t.Errorf("%s: surface %q, %v", tc.kind, p.Surface, err)
+		}
+	}
+	if mreqs := fh.requests(); len(mreqs) != 0 {
+		t.Errorf("magnum's requests %+v, want none", mreqs)
 	}
 }
 
@@ -1089,6 +1450,54 @@ func TestScreenFixAndFixOff(t *testing.T) {
 	}
 }
 
+// On a PR the factory fixes the board's f and F go to the factory daemon as
+// the command does, as the screen: the factory's fix, then its off and on,
+// each answered before the action returns, so no request is left for the
+// screen to follow in magnum's registry; the factory's refusal comes back
+// as the error, without the command's prefix.
+func TestScreenFixAndFixOffOnAFactoryPR(t *testing.T) {
+	fh := newFactoryHarness(t)
+	fh.ownPR(store.PRReviewed)
+	fh.answerAll(registry.RequestDone, factoryFixAnswer)
+	acts := newScreenActions(fh.c)
+	defer acts.Close()
+	ctx := context.Background()
+	res, err := acts.Fix(ctx, shopRef)
+	if err != nil {
+		t.Fatalf("fix: %v (%s)", err, fh.errb.String())
+	}
+	if !strings.Contains(res.Text, factoryFixAnswer) || len(res.Requests) != 0 {
+		t.Errorf("fix returned %q with requests %+v, want the factory's answer and nothing to follow", res.Text, res.Requests)
+	}
+	if _, err := acts.FixOff(ctx, shopRef, true); err != nil {
+		t.Fatalf("fix off: %v", err)
+	}
+	if _, err := acts.FixOff(ctx, shopRef, false); err != nil {
+		t.Fatalf("fix on: %v", err)
+	}
+	reqs := fh.freqs()
+	if got := strings.Join(freqKinds(reqs), ","); got != "fix,fix_off,fix_on" {
+		t.Fatalf("the factory's requests %s, want fix, fix_off and fix_on", got)
+	}
+	for i, q := range reqs {
+		var p struct {
+			factory.PRRef
+			DryRun  bool
+			Surface string
+		}
+		if err := json.Unmarshal(q.Payload, &p); err != nil || p.Repo != trialRepo || p.Number != 5 || p.DryRun || p.Surface != screenSurface {
+			t.Errorf("request %d: %+v, %v", i, p, err)
+		}
+	}
+	fh.answerAll(registry.RequestFailed, "zhuravel/trial#5: a fix loop is at work already (fixing, cycle 1)")
+	if _, err = acts.Fix(ctx, shopRef); err == nil || err.Error() != "zhuravel/trial#5: a fix loop is at work already (fixing, cycle 1)" {
+		t.Fatalf("a refused fix returned %v, want the factory's sentence", err)
+	}
+	if mreqs := fh.requests(); len(mreqs) != 0 {
+		t.Errorf("magnum's requests %+v, want none", mreqs)
+	}
+}
+
 // The board's d sends `magnum fix --done` as the command does, without
 // asking again (the screen asked): the payload's Done with the attention
 // the row showed as Seen (the digest the row carries matches the PR's
@@ -1127,5 +1536,45 @@ func TestScreenFixDone(t *testing.T) {
 	}
 	if p := actDecode[engine.FixPayload](t, reqs[0].Payload); !p.Done || p.Seen != msg || p.Off || p.On || p.Number != 5 {
 		t.Errorf("payload = %+v, want Seen the attention the row showed", p)
+	}
+}
+
+// On a PR the factory fixes the board's d sends the factory's --done as the
+// command does, without asking again: Seen the attention the row showed
+// (the factory's raise, which its loop record names), and the factory's
+// answer goes back to the screen. A row read before the attention changed
+// is refused before anything is sent, as for magnum's.
+func TestScreenFixDoneOnAFactoryPR(t *testing.T) {
+	fh := newFactoryHarness(t)
+	pr := fh.ownPR(store.PRNeedsAttention)
+	const msg = "fix: 2 findings need your call: /state/reviews/factory-fix/fix/1/c3c3c3c/fx-fixer.md"
+	fh.setPR(pr.ID, store.PRNeedsAttention, func(u *store.PRUpdate) { u.Set("last_error", msg) })
+	fh.f.work(trialRepo, 5, registry.PRWorkHeld, 1, nil)
+	fh.loopRecord(msg)
+	const answer = "the factory lifted the attention of zhuravel/trial#5: you did what the fixer left"
+	fh.answerAll(registry.RequestDone, answer)
+	acts := newScreenActions(fh.c)
+	defer acts.Close()
+	const older = "fix: 1 finding needs your call: /state/reviews/factory-fix/fix/1/c3c3c3c/fx-fixer.md"
+	_, err := acts.FixDone(context.Background(), shopRef, attentionSum(older))
+	if err == nil || err.Error() != "PR #5 needs you for something else since you looked: `magnum status zhuravel/trial#5` says what; nothing changed" {
+		t.Errorf("d on a row read before the attention changed returned %v", err)
+	}
+	if reqs := fh.freqs(); len(reqs) != 0 {
+		t.Fatalf("a changed attention queued %v", freqKinds(reqs))
+	}
+	res, err := acts.FixDone(context.Background(), shopRef, attentionSum(msg))
+	if err != nil || !strings.Contains(res.Text, answer) {
+		t.Fatalf("fix --done returned %q, %v (%s)", res.Text, err, fh.errb.String())
+	}
+	reqs := fh.freqs()
+	if len(reqs) != 1 || reqs[0].Kind != factory.ReqFixDone {
+		t.Fatalf("the factory's requests %v", freqKinds(reqs))
+	}
+	if p := actDecode[factory.FixDonePayload](t, reqs[0].Payload); p.Seen != msg || p.DryRun || p.Surface != screenSurface {
+		t.Errorf("payload = %+v, want Seen the attention the row showed", p)
+	}
+	if mreqs := fh.requests(); len(mreqs) != 0 {
+		t.Errorf("magnum's requests %+v, want none", mreqs)
 	}
 }

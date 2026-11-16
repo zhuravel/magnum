@@ -48,7 +48,11 @@ func newMergeParentCmd(c *Context) *cobra.Command {
 			"is no fixer App, a base it does not know, a round or fix loop in flight, a pinned PR or slot, a snooze, a person "+
 			"typing in its panes and a paused agent kind. --wait follows the merge to its end; --timeout (default 2h, 0 = no "+
 			"limit) stops following it after that long; `magnum abort` stops it. --dry-run only asks the daemon what would happen "+
-			"(with --json, the plan as \"plan\", its words as the request's result).",
+			"(with --json, the plan as \"plan\", its words as the request's result).\n\n"+
+			"On a PR the factory fixes the merge, its plan, the push of a merge the factory holds for your y and --drop go to the "+
+			"factory daemon instead (with --json its plan is \"factory_plan\"), with the same questions; the y is bound to the "+
+			"factory's plan, which names the PR and the request's kind. With no factory daemon running nothing is queued, and "+
+			"--wait does not follow the factory's loop yet.",
 		func(pos []string) int { return runMergeParent(c, o, pos) })
 	fs := cmd.Flags()
 	fs.BoolVar(&o.wait, "wait", false, "follow the merge until it ends: merged, needs you, aborted or ended")

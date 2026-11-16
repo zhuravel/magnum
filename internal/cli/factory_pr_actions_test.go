@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -9,6 +10,8 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/factory"
+	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/tui"
@@ -64,6 +67,52 @@ func TestFOnAnOwnPRRowAsksAndQueuesMagnumsFix(t *testing.T) {
 	}
 	if fsx.Exists(h.c.Layout.FactoryDB()) {
 		t.Error("the screen's PR keys made the factory's registry")
+	}
+}
+
+// On a PR the factory fixes, f, F and K on its row of the factory screen
+// run the board's own code, which routes them by owner: the factory's fix,
+// its off and on, and its stop of the loop, each answered by the factory
+// daemon and sent as the screen (surface "screen"), none of them in
+// magnum's registry (the twin of TestFOnAnOwnPRRowAsksAndQueuesMagnumsFix,
+// whose PR magnum fixes).
+func TestFOnAFactoryPRRowAsksAndQueuesTheFactorysFix(t *testing.T) {
+	fh := newFactoryHarness(t)
+	fh.ownPR(store.PRReviewed)
+	fh.answerAll(registry.RequestDone, factoryFixAnswer)
+	board := newScreenActions(fh.c)
+	defer board.Close()
+	act := newFactoryActions(loaded(t, fh.c), &factoryScreenSource{c: loaded(t, fh.c), now: inspNow}, board)
+	ctx := context.Background()
+	res, err := act.Fix(ctx, shopRef)
+	if err != nil || !strings.Contains(res.Text, factoryFixAnswer) {
+		t.Fatalf("fix: %q, %v (%s)", res.Text, err, fh.errb.String())
+	}
+	if _, err := act.FixOff(ctx, shopRef, true); err != nil {
+		t.Fatalf("fix off: %v", err)
+	}
+	if _, err := act.FixOff(ctx, shopRef, false); err != nil {
+		t.Fatalf("fix on: %v", err)
+	}
+	fh.f.work(trialRepo, 5, registry.PRWorkFixing, 1, nil)
+	if _, err := act.Abort(ctx, shopRef); err != nil {
+		t.Fatalf("abort: %v (%s)", err, fh.errb.String())
+	}
+	reqs := fh.freqs()
+	if got := strings.Join(freqKinds(reqs), ","); got != "fix,fix_off,fix_on,fix_stop" {
+		t.Fatalf("the factory's requests %s, want fix, fix_off, fix_on and fix_stop", got)
+	}
+	for i, q := range reqs {
+		var p struct {
+			factory.PRRef
+			Surface string
+		}
+		if err := json.Unmarshal(q.Payload, &p); err != nil || p.Repo != trialRepo || p.Number != 5 || p.Surface != screenSurface {
+			t.Errorf("request %d (%s): %+v, %v", i, q.Kind, p, err)
+		}
+	}
+	if mreqs := fh.requests(); len(mreqs) != 0 {
+		t.Errorf("magnum's requests %+v, want none", mreqs)
 	}
 }
 
@@ -123,6 +172,51 @@ func TestCOnAPRRowOfTheFactoryScreenIsTheBoardsCIFix(t *testing.T) {
 	}
 	if n := len(h.requests()); n != len(reqs) {
 		t.Errorf("%d requests after the refusals, want %d", n, len(reqs))
+	}
+}
+
+// On a PR the factory fixes, c on its row of the factory screen runs the
+// board's own CI fix, which routes it by owner: the factory's plan in a dry
+// run, whose words are the question and whose binding (the plan's own Ref
+// and Kind with it) y sends, then the factory's start so bound, none of it
+// in magnum's registry (the twin of
+// TestCOnAPRRowOfTheFactoryScreenIsTheBoardsCIFix).
+func TestCOnAFactoryPRRowOfTheFactoryScreenIsTheFactorysCIFix(t *testing.T) {
+	fh := newFactoryHarness(t)
+	fh.ownPR(store.PRReviewed)
+	const answer = "queued a CI fix of zhuravel/trial#5 at a1a1a1a (CI fix 1 of 3)"
+	fh.ciFactory(answer)
+	board := newScreenActions(fh.c)
+	defer board.Close()
+	act := newFactoryActions(loaded(t, fh.c), &factoryScreenSource{c: loaded(t, fh.c), now: inspNow}, board)
+	ctx := context.Background()
+	plan, err := act.FixCIPlan(ctx, shopRef)
+	if err != nil {
+		t.Fatalf("plan: %v (%s)", err, fh.errb.String())
+	}
+	if want := "Fix the failed CI of zhuravel/trial#5: fx-fixer fixes required check Completion at a1a1a1a (2 failed jobs) in a checkout it " +
+		"claims as fixer-app[bot], CI fix 1 of 3: 0 of 2 fix loops at work?"; plan.Ask != want {
+		t.Errorf("the plan asks %q, want %q", plan.Ask, want)
+	}
+	a := factoryCIAsked
+	if c := plan.CIFix; c == nil || c.Ref != shopRef || c.Kind != factory.ReqFixCI || c.Head != a.Head || !slices.Equal(c.Entries, a.Entries) ||
+		c.Count != a.Count || !c.At.Equal(a.At) {
+		t.Fatalf("the plan binds %+v, want %+v named %s (%s)", plan.CIFix, a, shopRef, factory.ReqFixCI)
+	}
+	res, err := act.FixCI(ctx, shopRef, *plan.CIFix)
+	if err != nil || !strings.Contains(res.Text, answer) {
+		t.Fatalf("the start = %+v, %v; want the factory's answer", res, err)
+	}
+	reqs := fh.freqs()
+	if len(reqs) != 2 || !dryRun(t, reqs[0]) || dryRun(t, reqs[1]) {
+		t.Fatalf("the factory's requests %+v, want the plan and the start", reqs)
+	}
+	if p := actDecode[factory.FixCIPayload](t, reqs[1].Payload); p.Asked == nil || p.Asked.Ref != shopRef || p.Asked.Kind != factory.ReqFixCI ||
+		p.Asked.Head != a.Head || p.Surface != screenSurface {
+		t.Errorf("the start's payload = %+v (asked %+v), want a CI fix bound to the plan", p, p.Asked)
+	}
+	if mreqs := fh.requests(); len(mreqs) != 0 {
+		t.Errorf("magnum's requests %+v, want none", mreqs)
 	}
 }
 

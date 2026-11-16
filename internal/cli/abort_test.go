@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/factory"
+	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/store"
 )
 
@@ -65,6 +67,28 @@ func TestAbortReachesAFixLoopInEitherPhase(t *testing.T) {
 			t.Fatalf("%s: requests %+v", phase, reqs)
 		}
 		actContains(t, h.out.String(), "aborted the fix of talkable/talkable#5")
+	}
+}
+
+// On a PR the factory fixes, its loop is a target of abort in every phase
+// but idle, though magnum's PR is reviewed meanwhile: the factory's stop
+// (ReqFixStop) goes to the factory daemon, which stops the fixer or ends
+// the loop, and nothing goes to magnum's (the twin of
+// TestAbortReachesAFixLoopInEitherPhase, whose PR magnum fixes).
+func TestAbortReachesAFactoryFixLoopInAnyPhase(t *testing.T) {
+	for _, phase := range []string{registry.PRWorkQueued, registry.PRWorkFixing, registry.PRWorkLocalReview, registry.PRWorkPushing,
+		registry.PRWorkReviewing, registry.PRWorkHeld} {
+		fh := newFactoryHarness(t)
+		fh.ownPR(store.PRReviewed)
+		fh.f.work(trialRepo, 5, phase, 1, nil)
+		fh.answerAll(registry.RequestDone, "stopped the fix loop on zhuravel/trial#5")
+		if code := fh.cmd("abort", shopRef); code != 0 {
+			t.Fatalf("%s: exit %d: %s", phase, code, fh.errb.String())
+		}
+		if reqs, mreqs := fh.freqs(), fh.requests(); len(reqs) != 1 || reqs[0].Kind != factory.ReqFixStop || len(mreqs) != 0 {
+			t.Fatalf("%s: the factory's %v and magnum's %+v, want the factory's stop alone", phase, freqKinds(reqs), mreqs)
+		}
+		actContains(t, fh.out.String(), "stopped the fix loop on zhuravel/trial#5")
 	}
 }
 

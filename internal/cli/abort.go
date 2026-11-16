@@ -28,6 +28,9 @@ var (
 type stopOpts struct {
 	timeout time.Duration
 	json    bool
+	// surface is where the stop was asked, as the factory records its stop
+	// of a loop ("screen" from the screens; "" is the CLI).
+	surface string
 }
 
 // stopTimeout bounds the wait for the daemon: interrupting the agents,
@@ -47,8 +50,10 @@ func newAbortCmd(c *Context) *cobra.Command {
 			"and the next push queues it again. A fix loop (`magnum fix`) is stopped too, whether its fixer works (the PR "+
 			"stays reviewed meanwhile) or the loop waits for its re-review or next cycle: the fixer is interrupted, its "+
 			"slot put back and the loop ended. A whiteboard job (`magnum whiteboard`, or the one after a posted review) is "+
-			"stopped the same way: the writer is interrupted, its run abandoned and the slot put back. Exits 1 when no "+
-			"review of the PR runs or waits and it has no fix loop or whiteboard job.")
+			"stopped the same way: the writer is interrupted, its run abandoned and the slot put back. On a PR the factory "+
+			"fixes, its fix loop (in any phase but idle, or whose record does not read) is stopped by the factory daemon, "+
+			"which must run (nothing is queued without it), and magnum's abort goes too only for a round of magnum's that is "+
+			"not the loop's re-review. Exits 1 when no review of the PR runs or waits and it has no fix loop or whiteboard job.")
 }
 
 func newStopCmd(c *Context, k stopKind, short, long string) *cobra.Command {
@@ -89,10 +94,11 @@ func runStop(c *Context, k stopKind, o stopOpts, pos []string) int {
 // too (hasFixLoop).
 var abortable = []string{store.PRClaiming, store.PRReviewing, store.PRVerifying, store.PRPaused, store.PRQueued, store.PRRereviewPending}
 
-// hasFixLoop reports whether the PR has a fix loop in either phase: its
-// engine.KVPRFix row exists (an unreadable one too, which the daemon's abort
-// clears). The PR stays reviewed while the fixer works, so its state alone
-// would refuse the abort that stops the loop.
+// hasFixLoop reports whether the PR has a fix loop of magnum's in either
+// phase: its engine.KVPRFix row exists (an unreadable one too, which the
+// daemon's abort clears). The PR stays reviewed while the fixer works, so
+// its state alone would refuse the abort that stops the loop. A PR the
+// factory fixes is a target by its factory loop too (factoryLoopTarget).
 func hasFixLoop(ctx context.Context, st *store.Store, prID int64) bool {
 	if st == nil {
 		return false
@@ -104,53 +110,94 @@ func hasFixLoop(ctx context.Context, st *store.Store, prID int64) bool {
 // stopMain hands an abort or ignore of ref to the daemon and waits for it.
 // An abort of a PR with no review running or waiting and no fix loop fails
 // here, before any request; without a daemon nothing runs, so an abort fails, and an ignore is
-// queued for the next start (like mute).
+// queued for the next start (like mute). On a PR the factory fixes whose
+// factory loop is a target (fix_route.go: factoryLoopTarget), the factory's
+// stop of its loop goes first (stopFactoryLoop); an owner row that does not
+// parse refuses either (fixOwnerOf).
 func stopMain(ctx context.Context, c *Context, d *actDeps, k stopKind, ref string, o stopOpts) int {
 	t, err := d.resolve(ctx, ref, "", "")
 	if err != nil {
 		return cmdFail(c, k.name, verbFix(k.name, err))
 	}
 	label := d.actLabel(t.full(), t.PR.Number)
+	owned, err := fixOwnerOf(ctx, d.Store, t.PR.ID)
+	if err != nil {
+		return cmdFail(c, k.name, fmt.Errorf("%s: %w", label, err))
+	}
+	if owned {
+		if loop, lerr := factoryLoopOf(ctx, d, t); factoryLoopTarget(loop, lerr) {
+			return stopFactoryLoop(ctx, c, d, k, t, label, abortsRound(t, loop), o)
+		}
+	}
 	if k.running && !slices.Contains(abortable, t.PR.State) && !hasFixLoop(ctx, d.Store, t.PR.ID) {
 		return cmdFail(c, k.name, fmt.Errorf("no review of %s is running or queued (state %s)", label, t.PR.State))
 	}
-	// Nothing runs without a daemon: an abort is refused then (the next
-	// daemon must not act on it); an ignore is queued for its start.
+	code, _, err := stopMagnum(ctx, c, d, k, t, label, o, false)
+	if err != nil {
+		return cmdFail(c, k.name, err)
+	}
+	return code
+}
+
+// stopMagnum sends magnum's daemon the abort or ignore of PR t and waits for
+// it, printing its answer (as JSON with o.json, unless half: stopFactoryLoop
+// prints the requests of both halves). Its error is a failure not printed
+// yet (code 1); view is the request as --json gives it, when one was
+// queued. Nothing runs without a daemon: an abort is refused then (the next
+// daemon must not act on it); an ignore is queued for its start.
+func stopMagnum(ctx context.Context, c *Context, d *actDeps, k stopKind, t actTarget, label string, o stopOpts, half bool) (int, *actRequestJSON, error) {
 	rc := d.reqs()
 	out, err := rc.send(ctx, k.req, engine.TargetPayload{PRTarget: t.prTarget()}, reqSend{NeedDaemon: k.running})
 	switch {
 	case errors.Is(err, errNoDaemon):
-		return cmdFail(c, k.name, fmt.Errorf("nothing was queued for %s: %w", label, err))
+		return 1, nil, fmt.Errorf("nothing was queued for %s: %w", label, err)
 	case err != nil:
-		return cmdFail(c, k.name, err)
+		return 1, nil, err
+	}
+	writeOut := func() {
+		if !half {
+			_ = writeJSON(c.Stdout, out.view())
+		}
 	}
 	id := out.ID()
 	if out.PID == 0 && out.Pending() {
 		if o.json {
-			_ = writeJSON(c.Stdout, out.view())
-			return 0
+			writeOut()
+		} else {
+			out.printNotes(c.Stderr)
+			fmt.Fprintf(c.Stderr, "%s %s is queued as request %d and applies when the daemon starts: %s\n", k.name, label, id, actDaemonFix)
 		}
-		out.printNotes(c.Stderr)
-		fmt.Fprintf(c.Stderr, "%s %s is queued as request %d and applies when the daemon starts: %s\n", k.name, label, id, actDaemonFix)
-		return 0
+		v := out.view()
+		return 0, &v, nil
 	}
 	if !o.json {
 		fmt.Fprintf(c.Stderr, "asked the daemon (pid %d) to %s %s (request %d)…\n", out.PID, k.name, label, id)
 	}
 	if out.Pending() {
 		if err := rc.wait(ctx, &out, o.timeout, d.quickPoll()); err != nil && out.Pending() {
-			return cmdFail(c, k.name, err)
+			v := out.view()
+			return 1, &v, err
 		}
 	}
+	v := out.view()
 	if o.json {
-		_ = writeJSON(c.Stdout, out.view())
-		if out.Req.State != store.RequestDone {
-			return 1
+		writeOut()
+		switch {
+		case out.Req.State == store.RequestDone:
+			return 0, &v, nil
+		case !half: // the JSON says why
+			return 1, &v, nil
+		case out.Pending():
+			return 1, &v, fmt.Errorf("request %d is still running after %s", id, o.timeout)
 		}
-		return 0
+		return 1, &v, errors.New(out.Result())
 	}
 	if out.Pending() {
-		return cmdFail(c, k.name, fmt.Errorf("request %d is still running after %s (`magnum logs request:%d` follows it)", id, o.timeout, id))
+		return 1, &v, fmt.Errorf("request %d is still running after %s (`magnum logs request:%d` follows it)", id, o.timeout, id)
 	}
-	return out.print(c.Stdout, c.Stderr)
+	if half && out.Failed() {
+		out.printNotes(c.Stderr)
+		return 1, &v, errors.New(out.Result())
+	}
+	return out.print(c.Stdout, c.Stderr), &v, nil
 }

@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/factory"
+	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/tui"
 )
@@ -106,6 +108,74 @@ func sameAsked(a, b engine.MergeAsked) bool {
 	return a.Head == b.Head && a.Base == b.Base && a.Tip == b.Tip && a.Conflicts == b.Conflicts && a.At.Equal(b.At)
 }
 
+const (
+	// factoryMergePlan is the factory daemon's plan of a merge of the shop
+	// PR's parent, and factoryMergeAnswer its answer to the merge.
+	factoryMergePlan   = "would merge the parent of zhuravel/trial#5: fx-fixer merges master at c0c0c0c into feature as fixer-app[bot], with no conflict"
+	factoryMergeAnswer = "queued a merge of the parent of zhuravel/trial#5: fx-fixer merges master at c0c0c0c into feature as fixer-app[bot]"
+	factoryMergeAsk    = "Merge the parent of zhuravel/trial#5: fx-fixer merges master at c0c0c0c into feature as fixer-app[bot], with no conflict?"
+)
+
+// factoryMergeAsked is what the factory's plan (factoryMergePlan) asks
+// about.
+var factoryMergeAsked = factory.FixAsked{Head: mergeAsked.Head, Base: "master", Tip: mergeAsked.Tip, At: mergeAsked.At}
+
+// mergeFactory answers each pending request of the factory's as its daemon
+// does: a dry run with plan (the merge's plan, binding asked), the merge
+// with factoryMergeAnswer.
+func (fh *factoryHarness) mergeFactory(asked factory.FixAsked, plan string) {
+	fh.answer = func(q registry.Request) (string, string) {
+		if dryRun(fh.t, q) {
+			return registry.RequestDone, planResult(fh.t, factory.ReqMergeParent, asked, plan)
+		}
+		return registry.RequestDone, factoryMergeAnswer
+	}
+}
+
+// sameFactoryAsked reports whether binding a names the plan of a merge of
+// the shop PR's parent that b asks about, with the plan's own Ref and Kind.
+func sameFactoryAsked(a *factory.FixAsked, b factory.FixAsked) bool {
+	return a != nil && a.Ref == shopRef && a.Kind == factory.ReqMergeParent && a.Head == b.Head && a.Base == b.Base && a.Tip == b.Tip &&
+		a.Conflicts == b.Conflicts && a.Merge == b.Merge && a.At.Equal(b.At)
+}
+
+// On a PR the factory fixes `magnum merge-parent` asks y/N on the factory's
+// plan, asked in a dry run first, and only y sends the factory's
+// ReqMergeParent bound to it, the plan's own Ref and Kind with it (which
+// the factory checks, askedFor); n sends the plan alone, and magnum's
+// registry gets nothing.
+func TestMergeParentOnAFactoryPRAsksWithTheFactorysPlanThenQueuesTheMerge(t *testing.T) {
+	fh := newFactoryHarness(t)
+	fh.ownPR(store.PRReviewed)
+	fh.d.StdinTTY, fh.d.StdoutTTY = true, true
+	fh.mergeFactory(factoryMergeAsked, factoryMergePlan)
+	fh.stdin("n\n")
+	if code := fh.cmd("merge-parent", shopRef); code != 1 {
+		t.Fatalf("exit %d: %s%s", code, fh.out.String(), fh.errb.String())
+	}
+	actContains(t, fh.out.String(), factoryMergeAsk+" [y/N]")
+	actContains(t, fh.errb.String(), "nothing queued")
+	if reqs := fh.freqs(); len(reqs) != 1 || reqs[0].Kind != factory.ReqMergeParent || !dryRun(t, reqs[0]) {
+		t.Fatalf("the factory's requests %+v, want the dry run alone", reqs)
+	}
+	fh.stdin("y\n")
+	fh.out.Reset()
+	if code := fh.cmd("merge-parent", shopRef); code != 0 {
+		t.Fatalf("exit %d: %s", code, fh.errb.String())
+	}
+	reqs := fh.freqs()
+	if len(reqs) != 3 || dryRun(t, reqs[2]) {
+		t.Fatalf("the factory's requests %v, want a dry run and the merge more", freqKinds(reqs))
+	}
+	if p := actDecode[factory.MergeParentPayload](t, reqs[2].Payload); p.Drop || !sameFactoryAsked(p.Asked, factoryMergeAsked) {
+		t.Errorf("the merge is bound to %+v, want the plan's %+v with its Ref and Kind", p.Asked, factoryMergeAsked)
+	}
+	actContains(t, fh.out.String(), factoryMergeAsk, factoryMergeAnswer)
+	if mreqs := fh.requests(); len(mreqs) != 0 {
+		t.Errorf("magnum's requests %+v, want none", mreqs)
+	}
+}
+
 // --yes asks nothing and sends the merge alone, bound to nothing (the
 // daemon merges the tip its fetch brings); --dry-run asks the daemon what
 // would happen and asks nothing.
@@ -133,6 +203,30 @@ func TestMergeParentWithYesSendsTheMergeAloneAndADryRunAsksNothing(t *testing.T)
 	}
 	if code := h.cmd("merge-parent"); code != 2 {
 		t.Errorf("no PR: exit %d", code)
+	}
+}
+
+// On a PR the factory fixes --yes asks nothing and sends the factory's
+// merge alone, bound to nothing (which never pushes a held merge); --dry-run
+// asks the factory's plan and prints its words, asking nothing.
+func TestMergeParentOnAFactoryPRWithYesSendsTheMergeAloneAndADryRunAsksNothing(t *testing.T) {
+	fh := newFactoryHarness(t)
+	fh.ownPR(store.PRReviewed)
+	fh.d.StdinTTY, fh.d.StdoutTTY = true, true
+	fh.mergeFactory(factoryMergeAsked, factoryMergePlan)
+	if code := fh.cmd("merge-parent", shopRef, "--yes"); code != 0 || strings.Contains(fh.out.String(), "[y/N]") {
+		t.Fatalf("--yes: exit %d: %s%s", code, fh.out.String(), fh.errb.String())
+	}
+	if reqs := fh.freqs(); len(reqs) != 1 || dryRun(t, reqs[0]) || actDecode[factory.MergeParentPayload](t, reqs[0].Payload).Asked != nil {
+		t.Fatalf("the factory's requests %+v, want the merge alone, bound to nothing", reqs)
+	}
+	fh.out.Reset()
+	if code := fh.cmd("merge-parent", shopRef, "--dry-run"); code != 0 || strings.Contains(fh.out.String(), "[y/N]") {
+		t.Fatalf("--dry-run: exit %d: %s", code, fh.out.String())
+	}
+	actContains(t, fh.out.String(), factoryMergePlan)
+	if strings.Contains(fh.out.String(), `{"ref"`) {
+		t.Errorf("--dry-run printed the plan's JSON line:\n%s", fh.out.String())
 	}
 }
 
@@ -167,6 +261,36 @@ func TestMergeParentWithoutATerminalNeedsYes(t *testing.T) {
 	}
 }
 
+// On a PR the factory fixes a merge without a terminal needs --yes too:
+// nothing is sent to the factory without it; --dry-run asks its plan, and
+// --yes sends the merge.
+func TestMergeParentOnAFactoryPRWithoutATerminalNeedsYes(t *testing.T) {
+	fh := newFactoryHarness(t)
+	fh.ownPR(store.PRReviewed)
+	fh.mergeFactory(factoryMergeAsked, factoryMergePlan)
+	for _, args := range [][]string{{shopRef}, {shopRef, "--json"}} {
+		fh.errb.Reset()
+		if code := fh.cmd("merge-parent", args...); code != 2 {
+			t.Errorf("%v: exit %d, want 2: %s%s", args, code, fh.out.String(), fh.errb.String())
+		}
+		actContains(t, fh.errb.String(), "pass --yes to merge without asking, or --dry-run to see the plan; nothing queued")
+	}
+	if reqs := fh.freqs(); len(reqs) != 0 {
+		t.Fatalf("the factory's requests %v, want none", freqKinds(reqs))
+	}
+	fh.out.Reset()
+	if code := fh.cmd("merge-parent", shopRef, "--dry-run"); code != 0 {
+		t.Fatalf("--dry-run: exit %d: %s", code, fh.errb.String())
+	}
+	actContains(t, fh.out.String(), factoryMergePlan)
+	if code := fh.cmd("merge-parent", shopRef, "--yes"); code != 0 {
+		t.Fatalf("--yes: exit %d: %s", code, fh.errb.String())
+	}
+	if reqs := fh.freqs(); len(reqs) != 2 || !dryRun(t, reqs[0]) || dryRun(t, reqs[1]) {
+		t.Errorf("the factory's requests %+v, want the plan and the merge", reqs)
+	}
+}
+
 // --wait follows the merge to its end: a merge the daemon made, or the
 // fixer pushed, ends the loop with fix.ended, which is a success (exit 0,
 // "merged"), not a loop that ended otherwise.
@@ -190,6 +314,26 @@ func TestMergeParentWaitSaysTheParentWasMerged(t *testing.T) {
 		t.Fatalf("exit %d: %s%s", code, h.out.String(), h.errb.String())
 	}
 	actContains(t, h.out.String(), "talkable#5: merged master at c0c0c0c with no conflict: the head is e7e7e7e")
+}
+
+// On a PR the factory fixes `merge-parent --wait` sends the merge and
+// prints the factory's answer, then follows nothing of magnum's records
+// (amendment C2 of T7c: magnum's loop row, from before the flip, would
+// wait for an end the factory never writes there): it says the factory's
+// loop is not followed yet, and exits 0 as the request did.
+func TestMergeParentWaitOnAFactoryPRFollowsNothingOfMagnums(t *testing.T) {
+	fh := newFactoryHarness(t)
+	pr := fh.ownPR(store.PRReviewed)
+	fh.setFixRow(pr, engine.FixPhaseFixing, 1)
+	fh.mergeFactory(factoryMergeAsked, factoryMergePlan)
+	if code := fh.cmd("merge-parent", shopRef, "--wait", "--yes"); code != 0 {
+		t.Fatalf("exit %d: %s%s", code, fh.out.String(), fh.errb.String())
+	}
+	actContains(t, fh.out.String()+fh.errb.String(), factoryMergeAnswer,
+		"zhuravel/trial#5: the factory's fix loop is not followed yet: `magnum status zhuravel/trial#5` shows it")
+	if fh.sleeps > 3 {
+		t.Errorf("slept %d times: it followed magnum's records", fh.sleeps)
+	}
 }
 
 // The screens' P runs the command's own path: its plan hands back the
@@ -232,6 +376,50 @@ func TestScreenMergeParentPlansThenMerges(t *testing.T) {
 	}
 	if res, err := acts.MergeParentPlan(ctx, "talkable#5"); err == nil || res.Ask != "" || res.Parent != nil {
 		t.Errorf("a refused plan = %+v, %v; want the error and no question", res, err)
+	}
+}
+
+// On a PR the factory fixes the screens' P hands back the factory's plan as
+// the question and its binding (Parent, with the plan's own Ref and Kind),
+// and the merge the screen then asked y/N for sends the factory's merge
+// bound to it, Ref and Kind included, so the factory's check of them
+// (askedFor) sees what the plan named; a refused plan is the screen's
+// error, with no question.
+func TestScreenMergeParentOnAFactoryPRPlansThenMerges(t *testing.T) {
+	fh := newFactoryHarness(t)
+	fh.ownPR(store.PRReviewed)
+	fh.mergeFactory(factoryMergeAsked, factoryMergePlan)
+	acts := newScreenActions(fh.c)
+	defer acts.Close()
+	ctx := context.Background()
+	res, err := acts.MergeParentPlan(ctx, shopRef)
+	if err != nil || res.Ask != factoryMergeAsk {
+		t.Fatalf("the plan = %q, %v; want the question %q", res.Ask, err, factoryMergeAsk)
+	}
+	a := factoryMergeAsked
+	if p := res.Parent; p == nil || p.Ref != shopRef || p.Kind != factory.ReqMergeParent || p.Head != a.Head || p.Base != a.Base || p.Tip != a.Tip ||
+		!p.At.Equal(a.At) {
+		t.Fatalf("the plan binds %+v, want %+v named %s (%s)", res.Parent, a, shopRef, factory.ReqMergeParent)
+	}
+	if strings.Contains(res.Text, `{"ref"`) || len(res.Requests) != 0 {
+		t.Errorf("the plan's text shows its JSON line, or requests to follow: %q %+v", res.Text, res.Requests)
+	}
+	if res, err = acts.MergeParent(ctx, shopRef, *res.Parent); err != nil || res.Ask != "" || !strings.Contains(res.Text, factoryMergeAnswer) {
+		t.Fatalf("the merge = %+v, %v", res, err)
+	}
+	reqs := fh.freqs()
+	if len(reqs) != 2 || !dryRun(t, reqs[0]) || dryRun(t, reqs[1]) {
+		t.Fatalf("the factory's requests %+v, want the plan and the merge", reqs)
+	}
+	if p := actDecode[factory.MergeParentPayload](t, reqs[1].Payload); !sameFactoryAsked(p.Asked, a) || p.Surface != screenSurface {
+		t.Errorf("the merge is bound to %+v (surface %q), want the plan's %+v with its Ref and Kind", p.Asked, p.Surface, a)
+	}
+	fh.answerAll(registry.RequestFailed, "nothing to merge: zhuravel/trial#5 has the tip of master already")
+	if res, err := acts.MergeParentPlan(ctx, shopRef); err == nil || res.Ask != "" || res.Parent != nil {
+		t.Errorf("a refused plan = %+v, %v; want the error and no question", res, err)
+	}
+	if mreqs := fh.requests(); len(mreqs) != 0 {
+		t.Errorf("magnum's requests %+v, want none", mreqs)
 	}
 }
 
@@ -298,6 +486,31 @@ func TestMergeParentAnsweredWithAPlanPrintsItsWords(t *testing.T) {
 	}
 }
 
+// On a PR the factory fixes, a factory run with --dry-run answers the
+// merge the y sends with its plan too: `magnum merge-parent` and the
+// screens' P print the plan's words, never its JSON line.
+func TestMergeParentOnAFactoryPRAnsweredWithAPlanPrintsItsWords(t *testing.T) {
+	fh := newFactoryHarness(t)
+	fh.ownPR(store.PRReviewed)
+	fh.d.StdinTTY, fh.d.StdoutTTY = true, true
+	fh.answerAll(registry.RequestDone, planResult(t, factory.ReqMergeParent, factoryMergeAsked, factoryMergePlan))
+	fh.stdin("y\n")
+	if code := fh.cmd("merge-parent", shopRef); code != 0 {
+		t.Fatalf("exit %d: %s%s", code, fh.out.String(), fh.errb.String())
+	}
+	if _, after, _ := strings.Cut(fh.out.String(), "[y/N]"); strings.Contains(fh.out.String(), `{"ref"`) || !strings.Contains(after, factoryMergePlan) {
+		t.Errorf("the merge's answer, want the plan's words after the y/N and no JSON line:\n%s", fh.out.String())
+	}
+	acts := newScreenActions(fh.c)
+	defer acts.Close()
+	a := factoryMergeAsked
+	res, err := acts.MergeParent(context.Background(), shopRef, tui.MergeAsked{Ref: shopRef, Kind: factory.ReqMergeParent, Head: a.Head,
+		Base: a.Base, Tip: a.Tip, At: a.At})
+	if err != nil || strings.Contains(res.Text, `{"ref"`) || !strings.Contains(res.Text, factoryMergePlan) {
+		t.Errorf("the screens' merge = %q, %v; want the plan's words and no JSON line", res.Text, err)
+	}
+}
+
 // `magnum merge-parent --dry-run --json` gives the plan as JSON (plan: the
 // PR, what its y/N asks about and its words), and its request's result is
 // the plan's words, never JSON inside a string.
@@ -323,5 +536,127 @@ func TestMergeParentDryRunJSONGivesThePlan(t *testing.T) {
 	}
 	if p := out.Plan; p == nil || p.Ref != "talkable/talkable#5" || !sameAsked(p.Asked, mergeAsked) || p.Text != mergePlan {
 		t.Errorf("plan = %+v, want talkable/talkable#5 asking about %+v", p, mergeAsked)
+	}
+}
+
+// On a PR the factory fixes `magnum merge-parent --dry-run --json` gives the
+// factory's plan as JSON (factory_plan: the PR, the kind, what its y/N asks
+// about and its words) with the factory's dry run as factory_payload, and
+// its request (daemon "factory") has the plan's words as its result.
+func TestMergeParentDryRunJSONOnAFactoryPRGivesTheFactorysPlan(t *testing.T) {
+	fh := newFactoryHarness(t)
+	fh.ownPR(store.PRReviewed)
+	fh.mergeFactory(factoryMergeAsked, factoryMergePlan)
+	if code := fh.cmd("merge-parent", shopRef, "--dry-run", "--json"); code != 0 {
+		t.Fatalf("exit %d: %s%s", code, fh.out.String(), fh.errb.String())
+	}
+	var out struct {
+		Request struct {
+			Result string `json:"result"`
+			Daemon string `json:"daemon"`
+		} `json:"request"`
+		Payload *factory.MergeParentPayload `json:"factory_payload"`
+		Plan    *factory.FixPlan            `json:"factory_plan"`
+	}
+	if err := json.Unmarshal(fh.out.Bytes(), &out); err != nil {
+		t.Fatalf("%v: %s", err, fh.out.String())
+	}
+	if out.Request.Result != factoryMergePlan || out.Request.Daemon != "factory" {
+		t.Errorf("request = %+v, want the plan's words %q from the factory", out.Request, factoryMergePlan)
+	}
+	if p := out.Payload; p == nil || !p.DryRun || p.Repo != trialRepo || p.Number != 5 {
+		t.Errorf("factory_payload = %+v, want the dry run of #5", p)
+	}
+	if p := out.Plan; p == nil || p.Ref != shopRef || p.Kind != factory.ReqMergeParent || !sameFactoryAsked(&p.Asked, factoryMergeAsked) ||
+		p.Text != factoryMergePlan {
+		t.Errorf("factory_plan = %+v", p)
+	}
+}
+
+// P on the merge the factory holds for your y pushes it after the y
+// (carry-over 8, its P half): the factory's plan names the held merge
+// (Merge), its question says the push, and the y sends the merge bound to
+// that merge (Asked.Merge, with the plan's Ref and Kind), from the command
+// and from the screens; --drop drops it instead (MergeParentPayload.Drop,
+// alone, bound to nothing), after its own y/N, and its dry run asks the
+// factory what it would drop.
+func TestPOnTheFactorysHeldMergePushesItAfterTheYAndDropDropsIt(t *testing.T) {
+	fh := newFactoryHarness(t)
+	fh.ownPR(store.PRNeedsAttention)
+	fh.f.held(trialRepo, 5)
+	fh.d.StdinTTY, fh.d.StdoutTTY = true, true
+	held := factoryMergeAsked
+	held.Conflicts, held.Merge = 5, heldMergeSHA
+	const heldPlan = "would merge the parent of zhuravel/trial#5: fixer-app[bot] pushes fx-fixer's merge d3d3d3d of master at c0c0c0c into " +
+		"feature with the Workflows token; it changes .github/workflows/ci.yml (held-merge.diff)"
+	const heldAsk = "Merge the parent of zhuravel/trial#5: fixer-app[bot] pushes fx-fixer's merge d3d3d3d of master at c0c0c0c into " +
+		"feature with the Workflows token; it changes .github/workflows/ci.yml (held-merge.diff)?"
+	const dropped = "dropped the held merge d3d3d3d of master at c0c0c0c on zhuravel/trial#5: nothing was pushed"
+	fh.answer = func(q registry.Request) (string, string) {
+		p := actDecode[factory.MergeParentPayload](t, q.Payload)
+		switch {
+		case p.Drop && p.DryRun:
+			return registry.RequestDone, "dry run: would drop the held merge d3d3d3d of master at c0c0c0c on " + shopRef
+		case p.Drop:
+			return registry.RequestDone, dropped
+		case p.DryRun:
+			return registry.RequestDone, planResult(t, factory.ReqMergeParent, held, heldPlan)
+		}
+		return registry.RequestDone, "pushing fx-fixer's merge d3d3d3d of master at c0c0c0c into feature"
+	}
+	fh.stdin("y\n")
+	if code := fh.cmd("merge-parent", shopRef); code != 0 {
+		t.Fatalf("exit %d: %s%s", code, fh.out.String(), fh.errb.String())
+	}
+	actContains(t, fh.out.String(), heldAsk+" [y/N]", "pushing fx-fixer's merge d3d3d3d")
+	reqs := fh.freqs()
+	if p := actDecode[factory.MergeParentPayload](t, reqs[len(reqs)-1].Payload); len(reqs) != 2 || p.DryRun || !sameFactoryAsked(p.Asked, held) {
+		t.Fatalf("the push is bound to %+v, want the held merge %s", p.Asked, heldMergeSHA)
+	}
+	acts := newScreenActions(fh.c)
+	defer acts.Close()
+	res, err := acts.MergeParentPlan(fh.ctx, shopRef)
+	if err != nil || res.Ask != heldAsk || res.Parent == nil || res.Parent.Merge != heldMergeSHA {
+		t.Fatalf("the screens' plan = %q %+v, %v; want %q bound to %s", res.Ask, res.Parent, err, heldAsk, heldMergeSHA)
+	}
+	if _, err := acts.MergeParent(fh.ctx, shopRef, *res.Parent); err != nil {
+		t.Fatal(err)
+	}
+	reqs = fh.freqs()
+	if p := actDecode[factory.MergeParentPayload](t, reqs[len(reqs)-1].Payload); !sameFactoryAsked(p.Asked, held) {
+		t.Errorf("the screens' push is bound to %+v, want the held merge %s", p.Asked, heldMergeSHA)
+	}
+
+	n := len(reqs)
+	fh.out.Reset()
+	fh.d.StdinTTY, fh.d.StdoutTTY = true, true // the screens' actions took the terminal off the shared deps
+	fh.stdin("n\n")
+	if code := fh.cmd("merge-parent", shopRef, "--drop"); code != 1 {
+		t.Fatalf("--drop, n: exit %d", code)
+	}
+	actContains(t, fh.out.String(), "Drop the merge of the parent the factory holds for your y on zhuravel/trial#5 (nothing is pushed)? [y/N]")
+	if len(fh.freqs()) != n {
+		t.Fatal("a drop declined was sent")
+	}
+	fh.stdin("y\n")
+	fh.out.Reset()
+	if code := fh.cmd("merge-parent", shopRef, "--drop"); code != 0 {
+		t.Fatalf("--drop: exit %d: %s", code, fh.errb.String())
+	}
+	actContains(t, fh.out.String(), dropped)
+	if code := fh.cmd("merge-parent", shopRef, "--drop", "--dry-run"); code != 0 {
+		t.Fatalf("--drop --dry-run: exit %d: %s", code, fh.errb.String())
+	}
+	reqs = fh.freqs()
+	if len(reqs) != n+2 {
+		t.Fatalf("the factory's requests %v, want the drop and its dry run more", freqKinds(reqs))
+	}
+	for i, dry := range []bool{false, true} {
+		if p := actDecode[factory.MergeParentPayload](t, reqs[n+i].Payload); !p.Drop || p.DryRun != dry || p.Asked != nil {
+			t.Errorf("drop request %d: %+v, want the drop alone, bound to nothing", i, p)
+		}
+	}
+	if mreqs := fh.requests(); len(mreqs) != 0 {
+		t.Errorf("magnum's requests %+v, want none", mreqs)
 	}
 }

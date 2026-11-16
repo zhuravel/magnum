@@ -222,6 +222,10 @@ type actRequestJSON struct {
 	DaemonPID int    `json:"daemon_pid"`
 	// Skew is the daemon's build skew (engine.SkewNote).
 	Skew string `json:"daemon_skew,omitempty"`
+	// Daemon is "factory" for a request the factory daemon answers (a fix
+	// action on a PR the factory fixes: fix_route.go), its id the factory
+	// registry's; "" for magnum's.
+	Daemon string `json:"daemon,omitempty"`
 }
 
 // view is the outcome as --json prints it.

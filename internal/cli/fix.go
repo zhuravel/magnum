@@ -9,6 +9,8 @@ package cli
 // the loop that builds it (engine/fix_decide.go). The daemon decides and answers with the
 // sentence this prints, the refusals included; --wait follows the loop with
 // the review follower until the loop's row is gone and says how it ended.
+// On a PR the factory fixes each of them goes to the factory daemon
+// instead (fix_route.go), and --wait follows nothing yet.
 
 import (
 	"cmp"
@@ -28,6 +30,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
 )
@@ -73,6 +76,14 @@ type fixOpts struct {
 	drained        bool
 	handover       string
 	dropPush, drop bool
+	// factoryAsked is the plan a screen's y/N named (its P or c) as the
+	// factory binds a request to it (fix_route.go: its Ref and Kind are the
+	// plan's own), for a PR the factory fixes; asked and ciAsked are the
+	// same plan as magnum binds it.
+	factoryAsked *factory.FixAsked
+	// surface is where the action was asked, as the factory records it
+	// ("screen" from the screens; "" is the CLI).
+	surface string
 }
 
 func newFixCmd(c *Context) *cobra.Command {
@@ -130,6 +141,12 @@ func newFixCmd(c *Context) *cobra.Command {
 			"budget (a CI fix is never held); its plan reads why the check failed (the base's CI, the failed jobs and the end of "+
 			"their logs, once for the head) and keeps it for the start. "+
 			"--dry-run only asks the daemon what would happen.\n\n"+
+			"On a PR the factory fixes (handed over: --handover), fix and its flags go to the factory daemon instead, with the "+
+			"same questions and its answer: --ci and --decide ask y/N on the factory's plan and bind the y to it, and --done "+
+			"goes to the factory for the attention its loop raised (one magnum raised itself before the handover stays "+
+			"magnum's). With no factory daemon running nothing is queued, a PR whose owner row does not read is refused, an "+
+			"answer that has not come stays queued (the factory drops a request 30 minutes old), and --wait does not follow "+
+			"the factory's loop yet (`magnum status` shows it). --drop-push, --handover and --drained stay magnum's.\n\n"+
 			"The factory takes the fix loop over (the handover): --handover <pr> hands one own PR's fixes to the factory, at "+
 			"once when none of magnum's fix work is in flight on it, else once that ends (magnum starts no new loop on it "+
 			"meanwhile, and a loop in flight ends at its cycle boundary, with no next cycle); --handover all does so for every "+
@@ -266,9 +283,14 @@ type fixJSON struct {
 	// CIPlan is the daemon's plan of a CI fix (its answer to `magnum fix
 	// --ci --dry-run`).
 	CIPlan *engine.CIFixPlan `json:"ci_plan,omitempty"`
-	State  string            `json:"state"`
-	End    *fixEnding        `json:"end,omitempty"` // with --wait: how the loop ended
-	Error  string            `json:"error,omitempty"`
+	// FactoryPayload is the request a dry run asks the factory daemon,
+	// for a PR the factory fixes (Request names the factory then), and
+	// FactoryPlan the factory's plan in its answer (factory.ParseFixPlan).
+	FactoryPayload any              `json:"factory_payload,omitempty"`
+	FactoryPlan    *factory.FixPlan `json:"factory_plan,omitempty"`
+	State          string           `json:"state"`
+	End            *fixEnding       `json:"end,omitempty"` // with --wait: how the loop ended
+	Error          string           `json:"error,omitempty"`
 }
 
 // fixProgress is where progress lines go: stdout, or stderr with --json.
@@ -299,6 +321,10 @@ func fixMain(ctx context.Context, c *Context, d *actDeps, ref string, o fixOpts)
 	}
 	label := d.actLabel(t.full(), t.PR.Number)
 	out := fixJSON{PR: label, URL: t.PR.URL, DryRun: o.dryRun, State: t.PR.State}
+	toFactory, err := fixRouteOf(ctx, d, t, o) // fix_route.go: who fixes the PR, and who raised what --done lifts
+	if err != nil {
+		return fixFail(c, o, out, fmt.Errorf("%s: %w", label, err))
+	}
 	if !o.json {
 		reviewDescribe(ctx, c.Stdout, d, t, label, false, o.dryRun)
 	}
@@ -323,6 +349,9 @@ func fixMain(ctx context.Context, c *Context, d *actDeps, ref string, o fixOpts)
 		if !o.json && payload.Seen != "" {
 			fmt.Fprintln(c.Stdout, "  needs you: "+payload.Seen)
 		}
+	}
+	if toFactory {
+		return factoryFixMain(ctx, c, d, t, label, o, out, payload.Seen)
 	}
 	if o.dryRun {
 		out.Payload = &payload
@@ -610,8 +639,9 @@ func fixConfirm(ctx context.Context, c *Context, d *actDeps, label, login, quest
 		question, declined = fmt.Sprintf("Mark what the fixer left on %s done (back to reviewed, no review)?", label), "nothing changed"
 	case o.dropPush:
 		question, declined = fmt.Sprintf("Drop the record of the fixer's push on %s (magnum settles it no more)?", label), "nothing changed"
-	case o.drop:
-		question, declined = fmt.Sprintf("Drop the merge of the parent magnum holds for your y on %s (nothing is pushed)?", label), "nothing changed"
+	case o.drop: // the factory's route names its own holder (fix_route.go)
+		question, declined = cmp.Or(question, fmt.Sprintf("Drop the merge of the parent magnum holds for your y on %s (nothing is pushed)?", label)),
+			"nothing changed"
 	case len(o.decisions) == 1:
 		question = fmt.Sprintf("Post this reply as you in %s and fix it?", label)
 	case len(o.decisions) > 1:

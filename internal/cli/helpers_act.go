@@ -28,6 +28,7 @@ import (
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/paths"
@@ -93,6 +94,12 @@ type actDeps struct {
 	// compared with the daemon's (engine.SkewNote).
 	Running func() (int, error)
 	Version string
+	// FactoryRunning is the factory daemon's pid as `magnum factory
+	// install` trusts it (factoryDaemonRuns: its pidfile's process, which
+	// ps shows as a factory daemon, and its work record naming it; 0 =
+	// none), for a fix action on a PR the factory fixes (fix_route.go);
+	// nil reads it so.
+	FactoryRunning func(ctx context.Context) (int, error)
 
 	Now   func() time.Time
 	Sleep func(ctx context.Context, d time.Duration) error
@@ -112,6 +119,13 @@ type actDeps struct {
 	// sent hears every request the commands queue (reqClient.sent): the
 	// screens follow the ones still pending.
 	sent func(reqOutcome)
+	// factorySent hears every request a fix action sends the factory daemon
+	// (sendFactory), as last read: the screens read a plan's answer from
+	// it, and follow none of them (the sender waits for the answer).
+	factorySent func(registry.Request)
+	// freg is the factory's registry, opened by the first request sent to
+	// the factory daemon (factoryRegistry) and closed with d.
+	freg *registry.Registry
 }
 
 // actMode selects how much actNewDeps builds.
@@ -210,10 +224,18 @@ func actHerdrSession(cfg *config.Config, socket string) herdr.Session {
 var actKickDaemon = engine.KickDaemon
 
 func (d *actDeps) Close() error {
-	if d == nil || d.close == nil {
+	if d == nil {
 		return nil
 	}
-	return d.close()
+	var errs []error
+	if d.freg != nil {
+		errs = append(errs, d.freg.Close())
+		d.freg = nil
+	}
+	if d.close != nil {
+		errs = append(errs, d.close())
+	}
+	return errors.Join(errs...)
 }
 
 func (d *actDeps) now() time.Time {

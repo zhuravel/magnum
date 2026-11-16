@@ -291,8 +291,10 @@ func (m *factoryModel) openMagnum(r FactoryRow) tea.Cmd {
 // (F; a PR magnum leaves alone for another reason says why and runs
 // nothing), the stop of its fix loop (K; with no loop it says so) and the
 // merge of its parent (P, home's rows: the daemon's plan first, a dry run,
-// then its sentence as the y/N), each behind y/N and through magnum's own
-// request paths; on a row without one nothing but a note of the keys that
+// then its sentence as the y/N), each behind y/N and through the board's
+// own calls, which send it to whoever fixes the PR (the factory daemon for
+// a PR the factory fixes, magnum's for every other; the words stay the
+// same where the act is); on a row without one nothing but a note of the keys that
 // act on one (home's P among them). x is no key of home's: it drops a
 // task, on its card, and says that K stops magnum's loop.
 func (m *factoryModel) prKey(k string, r FactoryRow) tea.Cmd {

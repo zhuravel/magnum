@@ -15,12 +15,16 @@ import (
 
 // CIFixAsked is what a CI fix's y/N binds its start to: the PR's head, the
 // failed required entries, the CI fixes the PR had, and when the daemon
-// planned it.
+// planned it. Ref and Kind are the PR (owner/name#N) and the request's kind
+// the plan names, as its daemon gave them: the factory refuses a y whose
+// plan names another PR or kind, or neither (a PR the factory fixes); a
+// plan of magnum's names its PR alone.
 type CIFixAsked struct {
-	Head    string
-	Entries []string
-	Count   int
-	At      time.Time
+	Ref, Kind string
+	Head      string
+	Entries   []string
+	Count     int
+	At        time.Time
 }
 
 // fixCIRun is what c runs on ref on the board and the dashboard: the

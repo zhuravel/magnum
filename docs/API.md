@@ -38735,14 +38735,18 @@ type Badge struct {
     the title, Label names it on the card.
 
 type CIFixAsked struct {
-	Head    string
-	Entries []string
-	Count   int
-	At      time.Time
+	Ref, Kind string
+	Head      string
+	Entries   []string
+	Count     int
+	At        time.Time
 }
     CIFixAsked is what a CI fix's y/N binds its start to: the PR's head,
     the failed required entries, the CI fixes the PR had, and when the daemon
-    planned it.
+    planned it. Ref and Kind are the PR (owner/name#N) and the request's kind
+    the plan names, as its daemon gave them: the factory refuses a y whose plan
+    names another PR or kind, or neither (a PR the factory fixes); a plan of
+    magnum's names its PR alone.
 
 type CIInfo struct {
 	// State is "passed" | "failed" | "pending" | "skipped" (every check
@@ -39210,11 +39214,12 @@ type FactoryActions interface {
         there is no diff to show. It is called on the screen's own turn,
         so it only builds the command: it reads and waits for nothing.
       - Fix, FixOff and Abort act on your own PR ref ("owner/name#4512", a row's
-        FactoryPR) through magnum's request paths, as the board's f, F and K do:
-        Fix has magnum's fixer take what is open, FixOff switches the PR out of
-        autofix (off) or back in, and Abort stops what magnum runs on it (its
-        fix loop, the re-review the loop forced). They never go through the
-        factory daemon.
+        FactoryPR) through the board's calls, as the board's f, F and K do:
+        Fix has the fixer take what is open, FixOff switches the PR out of
+        autofix (off) or back in, and Abort stops what runs on it (its fix loop,
+        the re-review the loop forced). The board's calls send each to whoever
+        fixes the PR: the factory daemon for a PR the factory fixes, magnum's
+        for every other.
       - OpenPR steps into magnum's pane of PR ref, as the board's o does
         (magnum open): the judge's, or the fixer's while its loop works,
         restoring a parked one in a slot (the screen asked y/N first then,
@@ -39611,16 +39616,20 @@ type ManualRow struct {
     ManualRow is a manual worktree (read-only, not selectable).
 
 type MergeAsked struct {
+	Ref, Kind       string
 	Head, Base, Tip string
 	Conflicts       int
 	Merge           string
 	At              time.Time
 }
-    MergeAsked is what a merge of the parent's y/N binds its merge to:
-    the PR's head, the parent (its base branch) and the tip of it the plan read,
-    how many files the merge conflicts in (0: none), the merge magnum holds
-    for your y whose push the plan names (Merge; "" for a merge to make,
-    held_merge.go) and when the daemon planned it.
+    MergeAsked is what a merge of the parent's y/N binds its merge to: the PR's
+    head, the parent (its base branch) and the tip of it the plan read, how many
+    files the merge conflicts in (0: none), the merge magnum holds for your y
+    whose push the plan names (Merge; "" for a merge to make, held_merge.go) and
+    when the daemon planned it. Ref and Kind are the PR (owner/name#N) and the
+    request's kind the plan names, as its daemon gave them: the factory refuses
+    a y whose plan names another PR or kind, or neither (a PR the factory fixes,
+    whose held merge's push P sends too); a plan of magnum's names its PR alone.
 
 type NewTaskForm struct {
 	Text string

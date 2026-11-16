@@ -16,8 +16,13 @@ import (
 // PR's head, the parent (its base branch) and the tip of it the plan read,
 // how many files the merge conflicts in (0: none), the merge magnum holds
 // for your y whose push the plan names (Merge; "" for a merge to make,
-// held_merge.go) and when the daemon planned it.
+// held_merge.go) and when the daemon planned it. Ref and Kind are the PR
+// (owner/name#N) and the request's kind the plan names, as its daemon gave
+// them: the factory refuses a y whose plan names another PR or kind, or
+// neither (a PR the factory fixes, whose held merge's push P sends too); a
+// plan of magnum's names its PR alone.
 type MergeAsked struct {
+	Ref, Kind       string
 	Head, Base, Tip string
 	Conflicts       int
 	Merge           string
