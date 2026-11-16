@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/postreview"
 	"github.com/zhuravel/magnum/internal/store"
@@ -195,6 +196,71 @@ func TestAFixerReplyIsNotTheAuthors(t *testing.T) {
 	}
 	if got[0].Replies[0].Body != declined {
 		t.Errorf("o1's reply = %q, want the fixer's text as posted", got[0].Replies[0].Body)
+	}
+}
+
+// TestTheRetroKnowsAFactoryFixersReplyByItsMarker: on a PR the factory
+// fixes, its fixer replies as the fix identity config.FactoryFixerFor gives
+// the PR's watch (here a fixer App of its own, neither the author nor
+// magnum's review App), through `magnum fix-reply`, so each reply carries
+// the fix marker. That identity is a configured one, and the retro's own
+// logins are every configured identity's (the engine's retroOwnLogins), so
+// a marked reply of it is the fixer's (FixerAuthor), not the author's and
+// no person's, as magnum's fixer's is. The same App's reply without the
+// marker is magnum's own, and the marker in the reply of a login no
+// identity has makes no fixer of it.
+func TestTheRetroKnowsAFactoryFixersReplyByItsMarker(t *testing.T) {
+	cfg := config.Defaults()
+	cfg.Identities = []config.Identity{{Name: "zhuravel", Kind: "gh", Login: "zhuravel"},
+		{Name: "talkable-app", Kind: "app", Login: "talkable[bot]"}, {Name: "fixer-app", Kind: "app", Login: "fixer-app[bot]"}}
+	i := slices.IndexFunc(cfg.Factory.Roles, func(r config.Role) bool { return r.Name == config.FactoryFixerRole })
+	if i < 0 {
+		t.Fatalf("no factory role %s", config.FactoryFixerRole)
+	}
+	cfg.Factory.Roles[i].Identity = "fixer-app"
+	fixer, ok := cfg.FactoryFixerFor(&config.Watch{Owner: "talkable", Identity: "talkable-app", PollIdentity: "zhuravel"})
+	if !ok || cfg.IdentityByName(fixer.Identity) == nil {
+		t.Fatalf("the factory's fixer %+v has no configured identity", fixer)
+	}
+	login := cfg.IdentityByName(fixer.Identity).Login // fixer-app[bot]
+	by := func(th github.Thread, who, typ string) github.Thread {
+		th.Comments[1].AuthorLogin, th.Comments[1].AuthorType = who, typ
+		return th
+	}
+	declined := fixerSays("Won't fix: the caller checks the site at `app/a.rb:12`.")
+	threads := []github.Thread{
+		by(ownThread(1, "app/a.rb", 10, shaA, 501, [2]string{"x", declined}), strings.TrimSuffix(login, "[bot]"), "Bot"),
+		by(ownThread(2, "app/a.rb", 20, shaA, 501, [2]string{"x", declined}, [2]string{"alice", "The caller does not run on import."}),
+			strings.TrimSuffix(login, "[bot]"), "Bot"),
+		by(ownThread(3, "app/a.rb", 30, shaA, 501, [2]string{"x", "Won't fix: the caller checks the site."},
+			[2]string{"alice", "It does not."}), strings.TrimSuffix(login, "[bot]"), "Bot"),
+		ownThread(4, "app/a.rb", 40, shaA, 501, [2]string{"rev-ann", declined}),
+	}
+	in := ownInput(threads)
+	in.Own = nil
+	for _, id := range cfg.Identities { // every configured identity's login, as the engine's retroOwnLogins
+		in.Own = append(in.Own, id.Login)
+	}
+	got := OwnThreads(in)
+	if ids := threadIDs(got); !slices.Equal(ids, []string{"o1", "o2", "o3", "o4"}) {
+		t.Fatalf("own threads = %v, want all four", ids)
+	}
+	for i, want := range []struct {
+		fixer   bool
+		authors []string
+	}{
+		{true, []string{FixerAuthor}},
+		{false, []string{FixerAuthor, "alice"}},
+		{false, []string{OwnAuthor, "alice"}},
+		{false, []string{"rev-ann"}},
+	} {
+		var authors []string
+		for _, r := range got[i].Replies {
+			authors = append(authors, r.Author)
+		}
+		if got[i].Fixer != want.fixer || !slices.Equal(authors, want.authors) {
+			t.Errorf("%s: fixer %v, authors %v; want %v, %v", got[i].ID, got[i].Fixer, authors, want.fixer, want.authors)
+		}
 	}
 }
 
