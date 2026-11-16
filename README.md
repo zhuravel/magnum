@@ -4615,9 +4615,9 @@ stages = [
   CI by request (the request `magnum fix --ci` will send), starts the CI workflow after its own push, counts its
   fix records with Magnum's, split at the handover, runs a cycle's local rounds before its push, merges the PR's
   parent first (and by request), pushes a fixer's merge `magnum push` handed over, holds one that keeps the PR's
-  own workflow changes for your y and writes the open verdict of each PR it fixes (below), but the re-run of a run
-  that started no job, the open verdict's starts, raises and CI reads and the CLI's fix commands for a PR the
-  factory fixes come with the next builds of the fix lane, so `magnum
+  own workflow changes for your y and writes the open verdict of each PR it fixes and raises and lifts its needs you
+  by request (below), but the re-run of a run that started no job, the open verdict's starts and CI reads and the
+  CLI's fix commands for a PR the factory fixes come with the next builds of the fix lane, so `magnum
   config` (which `magnum install`, `daemon-restart` and `factory install` run with the build that will run) fails on
   it, and a daemon that starts on it anyway takes it as `"off"` and says so in its log. What the lane does once the key is on: it imports, once per handover, the records
   Magnum kept of its fix loop on each PR handed over (your opt-out, the open ledger, the CI records, the calls; a
@@ -4811,9 +4811,18 @@ stages = [
   fixed, and the heads the factory pushed, which are never your push (no `hands_off_after_push` wait follows
   them). The verdict goes in `open.json` in the PR's folder, rewritten only when it says something else, and the
   ledger in the PR's fix work; the factory's screen shows that verdict for a PR the factory fixes, stale by the
-  factory's last look (`look.json`), and Magnum's for every other PR. This build starts, raises and reruns nothing
-  from the verdict: its starts, its raises and lifts of your attention, and its CI reads, re-runs and workflow
-  starts come with the next builds.
+  factory's last look (`look.json`), and Magnum's for every other PR. What loops left you (a person's item, a
+  thread of a bot's, a finding the fixer skipped, a reply of Magnum's, a conflict) it raises on Magnum's PR row as
+  Magnum's look did, by request (the factory never writes Magnum's row) and silently, in the same words ("fix: 1
+  item the fixer left needs you: <link>"), once per set of items, only on a reviewed PR and only with `fix` on; it
+  alerts you once per set within a day, once Magnum took the raise. It asks Magnum to lift it once you answered each
+  item on GitHub, or its reviewer approved the PR since, on a whole fresh read with no loop at work and Magnum's
+  review at the head, also with `fix` off; Magnum lifts only while the PR still needs you in those words, and then
+  gives the replies that waited behind the raise their round. `magnum fix --done` does not take that raise, on
+  either daemon: the look lifts it. A late review of Magnum's is alerted once per head. Your move on the factory's
+  screen follows each need's typed reason, never the verdict's words (a verdict of an older build, with none, sends
+  you to the PR's page). This build starts and reruns nothing from the verdict: its starts, and its CI reads,
+  re-runs and workflow starts come with the next builds.
 - **Sensitive files.** `sensitive` lists the path globs (`**` matches whole directories, `*` never crosses
   `/`, as `skip_paths` reads them) of the files whose change the ready card's FLAGS line names for a second
   look; the built-in list is `Gemfile.lock`, the workflows (`.github/workflows/**`) and the config files

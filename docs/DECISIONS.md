@@ -30872,6 +30872,155 @@ skill versions); people add theirs to the sections before it, at the end of the 
   held merge among what the build does, in one wording ("holds one that keeps the PR's own workflow changes for your
   y"), beside the open verdict, and no longer among what it lacks: the re-run of a run that started no job, the open
   verdict's starts, raises and CI reads, and the CLI's fix commands for a PR the factory fixes.
+- **The factory's look raises and lifts its needs you by request** (2026-11-16, T4d.3 of the open verdict's six
+  branches). This fills the hooks lookLift and lookRaise that T4d.1 left (internal/factory/fix_open_needs.go). It
+  ports the engine's fix_open_needs.go. The factory never writes magnum's PR row (plan section 2, coupling point 3).
+  So each raise and each lift is a silent request (fixwork.ReqFixAttention), and magnum's handler makes it
+  (requestFixAttention, from T2 and X1 of T4a.3b). The look decides again on magnum's row at its next look.
+  - The raise (rule 8's Leftovers, the engine's openRaise). It asks with Raise true and the cause "open", the look's
+    own short word. Magnum's fix.factory_attention event names that word. The words are the engine's:
+    attention.LookRaiseText of the items' count and links, never PR text. So magnum's board and `magnum status`
+    explain it with attention.LookLift, as they did for the engine's raise. The look raises a set of keys once. It
+    does not raise a set again that Ledger.Raised holds, as in the engine. After magnum's row went back to reviewed
+    by a step of its own, that stays true. The look raises only a reviewed PR. It checks the state before it asks,
+    and magnum refuses any other state. The verdict lists the leftovers in every case. With `[factory] fix` off the
+    look raises nothing new. Its lift still goes, as the lane's own attention requests do.
+  - Where the request is kept: in the ledger, as Ledger.Asked (fixwork.LookAsk). It holds the kind (raise or lift),
+    the keys, the words, the request's id and the time. It also holds the PR's fingerprint and state at that time,
+    the error of a write that failed, magnum's refusal and the refusal said before. The step writes it with the
+    ledger, once, at its end.
+  - Magnum's answer. The look reads it at a later tick (MagnumFixes.MagnumAnswer). It reads it in the facts, right
+    before RaisedHere (lookAnswer, a call that T4d.3 adds to lookFacts). The reason: readWanted and the lift read
+    Raised, so the answer must come first. Once magnum took a raise (done), the look records it, and not before.
+    Then Raised holds the keys, and RaisedMsg holds the words that magnum stores (fixwork.AttentionMessage). So
+    RaisedHere matches magnum's row.
+  - The other answers. A raise that magnum's table did not take (the write failed) is asked again at the next
+    ticks. The look says that once while it fails (fix.attention). A raise that magnum refused is said once, in
+    magnum's words. The look asks it again only after the PR changed (openPrint and the state). So a row that does
+    not change costs one request. A request that magnum's table no longer holds (Gone) is read on magnum's row. If
+    the row shows the raise in those words, the raise is taken. If not, the look drops it and asks again.
+  - The alert. The engine's toast had a key per set of keys, within fixAttentionWindow. The factory alerts you
+    (Engine.alert) once per set of keys within a day. Ledger.Alerted keeps the sets, by fixwork.LookKeysID (the
+    same twelve hex digits), for fixwork.LookAlertWindow. Once magnum took the raise, the alert goes out with
+    fix.open_needs_you. The event names the count and the links. The engine also toasted only a raise that went up.
+  - The lift (the engine's openLift). The look lifts only its own raise (RaisedHere: kind fix, magnum's words its
+    stored message, and keys raised). It needs no loop at work (Fix, FixBad) and a whole fresh read that did not
+    fail and was not cut. It needs magnum's review at the head. And it needs all raised items closed: you answered
+    them, or their reviewer approved the PR since (Item.Accepted). The event fix.open_answered tells these apart
+    (liftWords, ported).
+  - The lift's words. The look asks with Raise false and the cause "open", in the words that magnum stored
+    (RaisedMsg). AttentionMessage keeps a message that starts with "fix: " as it is. This is true for a message
+    clipped at 500 runes too. Magnum compares these words. It lifts only while the PR needs you in those words. So
+    the look never lifts a loop's Needs you, a round's, a failed run's, or one written during its read. Where
+    RaisedHere fails, the look does not even ask.
+  - The lift's answer. The look waits for magnum's answer. The answer that magnum lifted the raise
+    (fixwork.AttentionLifted, the words of magnum's answer, now a constant that both daemons read) is the one case
+    in which the look forgets it. Then it writes fix.open_answered. The answer "nothing to lift" keeps the raise.
+    The look says a refusal once and asks again openReadRetry later. After the raise is no longer up, it drops a
+    refused lift. While a lift is asked, a whole read keeps the raised keys (openPrune). Your answer changes the key
+    of a thread, and the next ask needs the keys. The lift goes with the key off too.
+  - Magnum gives the replies that waited behind the raise their round. This is an engine change. No reply round
+    starts on a PR in needs attention. The engine's look ran considerReplies after its own lift. Now magnum's
+    handler of the factory's lift (liftFactoryAttention) runs considerReplies after each lift (repliesAfterLift).
+    A PR back to reviewed with replies pending goes in line for their round. Before, the reply waited until GitHub
+    changed the PR again, because the poll reads replies only then. Row (engine):
+    TestTheRepliesThatWaitedBehindTheFactorysRaiseGetTheirRoundAfterItsLift.
+  - The late alert (rule 5's Late, the engine's openLate). It goes once per head (Ledger.LateToasted), with
+    fix.open_magnum_late, the verdict's words and the head, and an alert. It goes with the key off too. It raises
+    nothing on magnum's row. Magnum's own look leaves a PR that the factory fixes alone, so nobody else says it.
+  - `magnum fix --done`. The look's raise is the factory's. Magnum's `magnum fix --done` refuses it as the factory's
+    (factoryAttentionRefusal, from T2: "it lifts it once you answer it there"). A row of the engine's
+    TestTheLooksRaiseSaysHowItLifts pins it. The factory's own fix_done refuses it too. Its words end with
+    attention.LookLift. It refuses a Seen in the look's words (attention.LookRaise) or the message the ledger raised.
+  - lookRaise reports false. The raise lands on magnum's row later. Until then the step's verdict lists the
+    leftovers, in rule 8's words. The engine raised in place, so it said "needs your attention (fix)" in the same
+    step. The ask of lookLift changes no fact either. The verdict says that the attention needs you until magnum's
+    lift shows.
+  - A fix found while building. The look's step now works on a copy of the ledger it read (fixwork.Ledger.Clone).
+    Before, the step changed the ledger in place (a prune, a seed, an answer, an alert). Then lookWrite compared it
+    with the ledger it read. The two shared their maps, slices and request. So such a change was in both, and only a
+    change of another field got it written. The compare of worked_at (ledgerWorked) read both the same way. Rows:
+    TestALedgersCloneSharesNothingWithIt (fixwork), and the refusal rows below, which failed without the copy.
+  - Ports of fix_open_needs_test.go, all 13, under their names, in internal/factory/fix_open_needs_test.go. A loop
+    that leaves items is a cycle of the factory's whose fixer's file listed them (cycles.json, as in T4d.1's rows).
+    Magnum's handler is the fake registry's answer to each request (magnumTakesAttention). The engine tests the
+    handler itself. The late alerts' rows use the factory's pause and magnum's pause spans.
+    TestALoopsNeedsYouEventSaysFixOnce ports as the factory's loop end: its fix.needs_you event and the words that
+    magnum stores say "fix: " once.
+  - Ports of fix_open_lift_test.go, 14 of 15, under their names. These eight are in
+    internal/factory/fix_open_lift_test.go:
+    - TestYourConversationReplyLiftsTheLooksOwnNeedsYou
+    - TestALoopsNeedsYouWithAReplyKeepsItsRules
+    - TestOnlyTheLooksOwnRaiseIsReadDespiteAReply (the port of readWanted, and RaisedHere)
+    - TestTheReviewersLaterApprovalLiftsWhatTheyAsked
+    - TestACIFixByHandLeavesWhatWaitsForYouAlone (through ReqFixCI, on the ledger of the look's raise)
+    - TestAChangeRequestAfterTheLoopHandedHerItemWaitsForYouBeforeAnyReadSawIt
+    - TestTheReviewersPlainReplyIsItsOwnItemAndAChangeRequestWaitsForYou
+    - TestTheLiftSaysWhoClosedWhatTheFixerLeft
+  - Ports by their verdict half, in the same file: TestALaterLoopLeavesAnAcceptedItemAlone,
+    TestAChangeRequestMadeBeforeTheReviewersItemWaitedIsWork and TestAChangeRequestDuringALoopWaitsForYouIn-
+    ItsNextCycle. Each checks the verdict's work and needs, and the ledger's Waited. Their later loop is the look's
+    own start: its waits (LoopWaits) reach the loop's file. A loop by hand (ReqFix) carries no waits, as in the
+    engine. So the halves about the start are T4d.2's: the second loop's file marks the accepted thread, leaves the
+    earlier change request unmarked, and marks the pushback in the next cycle. The second of T4d.2 and T4d.3 to
+    land adds them.
+  - Moved, pure, into internal/fixwork/open_lift_test.go: TestAnApprovalAcceptsTheReviewersEarlierItemsOnly,
+    TestAChangeRequestWaitsForYouOnceTheReviewersItemWaited and TestAPushbackKeyMarksTheReviewersLaterChange-
+    RequestsWaiting. They call only fixwork's code. The engine keeps changeRequest, which its other tests use.
+    TestALaterCIFixLeavesAnAcceptedItemAndThePushbackAlone is T4d.4's (the look's CI fix).
+  - New rows: TestALookRaiseMagnumDidNotTakeIsAskedAgain and TestTheLookAlertsOncePerSetOfKeys. The guards' rows:
+    - TestTheLookRaisesOnlyAReviewedPRWithTheKeyOn
+    - TestASetTheLookRaisedIsNotRaisedAgain
+    - TestARaiseWaitsForMagnumsAnswer
+    - TestARaiseMagnumRefusedIsSaidOnceAndAskedAgainOnceThePRChanged
+    - TestARequestMagnumNoLongerHasIsReadOnItsRow
+    - TestTheLookLiftsOnlyOnAWholeFreshReadWithNoLoopAndMagnumsReviewAtTheHead
+    - TestALiftMagnumRefusedIsAskedAgainShortly
+    - TestARefusedLiftOfARaiseNoLongerUpIsDropped
+    - TestTheLookLiftsInTheWordsMagnumStored
+    - TestMagnumLateAlertsWithTheKeyOff
+  - FixOnRefused, the defaults comment and the README now name the raise and the lift among what the build does.
+    The build still lacks three things. The first is the re-run of a run that started no job. The second is the
+    open verdict's starts and CI reads. The third is the CLI's fix commands for a PR that the factory fixes.
+- **Your move on typed data** (2026-11-16, T4d.3, item 6). The factory's screens give your move on a PR that needs
+  you (reasonMove, "Your move on a PR that needs you follows the reason magnum's look gave"). It read the reasons of
+  one need kind from the verdict's words. A test read the engine's source to keep those words. Each need of a
+  verdict now carries a typed reason (fixwork.OpenNeed.Reason, a fixwork.NeedReason). The JSON leaves out an empty
+  one. The code sets the reason where it makes the need and its words. reasonMove reads the reason alone
+  (reasonClass). The word lists are gone: didNotRunWords, failedWords, ciRefusalWords, ciCannotClassWords,
+  noReviewWords, replyWaitsWords, loopsUsedWords, loopCIFixWords and ciFixFoundWords.
+  - ci_missing: a required check that did not run at the head (the needs of openMissingCI and of its re-run).
+  - ci_fix: a failed required check that the CI fix can take. That is its first try, one stopped, ended or failed,
+    a flaky test, a failure that it did not fix, and a check with no CI fix facts.
+  - ci_yours: a failed required check that the CI fix does not take. That is a refusal of CIFixRefusal or the
+    unread record, and the cap of 3 CI fixes. It is a check red on the base, or one its last commits never ran. It
+    is a log or a run that magnum cannot read. It is also a cannot class that a second try finds again: a missing
+    secret, an infrastructure failure, a change of the CI config, and a failure on the base.
+  - no_review and magnum_late: no review of magnum's at the head, and magnum's late review.
+  - reply: a reply of magnum's that waits for you, alone or among the items. thread: another reviewer's thread, a
+    stalemate's thread, or the fixer's call beside work. remark: another reviewer's review body or comment.
+    conflict: a conflict with the base. findings: a finding the fixer skipped, or magnum's review with work.
+  - loops_used and loops_used_ci: the day's loops used up, with findings or a CI fix as the work. refused: a start
+    that the fix job refused.
+  - An item's need takes the reason of its kind (itemReason). The CI's need takes its reason from ciFixSay, which is
+    CIFixWords' verdict with the reason of its need. CIFixWords keeps its signature, so its callers in the engine and
+    the factory do not change.
+  - Where the reasons are set: in DecideOpen's rules, and in the engine's openStart. The two needs of kind loop in
+    openStart carry refused: a refusal of the fix job, and that refusal while it stands at the same fingerprint. This
+    is the second engine change of T4d.3: the same needs, with their reason. T4d.2's refused start adds a need of
+    kind loop too. It carries refused. The second of T4d.2 and T4d.3 to land sets it, with a row.
+  - A need with no reason gives the PR's page, never a wrong key, whatever its kind and words. Such a need comes
+    from a verdict that a build before this one wrote. Magnum's verdicts of the PRs that the factory does not fix
+    are such verdicts until magnum runs this build. Three rows show it:
+    - "a ci need with no reason, in the words of a failure (never c)"
+    - "a magnum need with no reason, in a review's words (never r)"
+    - "a thread with no reason (an older build's)"
+  - The verdict's JSON gains this one field, left out while empty. T1's round-trip fixtures
+    (TestFixRecordsWrittenBeforeTheMoveStillDecode) decode as before.
+  - Tests. The rows of reason_move_test.go are rewritten on typed needs, under their names.
+    TestEveryNeedOfTheVerdictCarriesItsReason replaces TestTheEnginesWordsThatTheMoveReadsAreStillTheEngines. In
+    internal/fixwork it has a row per rule of DecideOpen that makes a need. In internal/engine it has the rows of
+    the two needs of openStart. Each row kills the mutant that drops its reason.
 
 ## Learned rules
 
