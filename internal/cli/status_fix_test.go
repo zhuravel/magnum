@@ -14,7 +14,10 @@ import (
 
 	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/store/storetest"
 	"github.com/zhuravel/magnum/internal/tui"
 )
 
@@ -126,6 +129,151 @@ func TestBoardRowsAndTheStatusCardCarryTheFixLoop(t *testing.T) {
 	}
 	if !strings.Contains(js.String(), `"phase": "fixing"`) || !strings.Contains(js.String(), `"role": "claude-fix"`) {
 		t.Errorf("JSON lacks the loop:\n%s", js.String())
+	}
+}
+
+// The board reads the fix loop of a PR the factory fixes from the factory
+// (the twin of tui/prboard_fix_test's reader rows, at the row's source):
+// the state cell says its fixer at work in magnum's words
+// ("fixing 1/3 · fx-fixer"), its local round and its push in its own
+// ("fixing 1/3 · local review", "fixing 2/3 · pushing"), a loop waiting for
+// magnum's re-review or with its next cycle in line is a loop K aborts (a
+// first cycle in line is a held fix, no loop yet, as magnum's), your
+// opt-out is the factory's (pr_work.fix_off), f's question names the
+// factory's fixer, and e opens the factory's held-merge.diff. Magnum's own
+// rows of such a PR (its loop, its opt-out, from before the flip) show
+// nothing. A PR magnum fixes, one whose owner row does not parse and one
+// going back to magnum read magnum's rows; a PR the factory fixes that it
+// has no work of shows no loop. One refresh reads the factory's registry
+// once, for the PRs it fixes alone.
+func TestTheBoardReadsTheFactorysLoopOfAPRItFixes(t *testing.T) {
+	storetest.Serial(t)
+	_, st, d, _ := statusFixture(t)
+	withFactoryFixer(t, d.Config)
+	reads := countLoopReads(t)
+	f := newFixFactory(t, st, d.Layout)
+	prs := map[int]store.PR{}
+	for n := 1; n <= 12; n++ {
+		_, prs[n] = inspSeedPR(t, st, trialRepo, n, store.PRReviewed, nil)
+	}
+	for _, n := range []int{1, 2, 3, 4, 5, 6, 9, 11, 12} {
+		f.own(prs[n])
+	}
+	f.work(trialRepo, 11, registry.PRWorkQueued, 2, nil)
+	f.work(trialRepo, 12, registry.PRWorkQueued, 1, nil)
+	f.work(trialRepo, 1, registry.PRWorkFixing, 1, nil)
+	f.work(trialRepo, 2, registry.PRWorkLocalReview, 1, nil)
+	f.work(trialRepo, 3, registry.PRWorkPushing, 2, nil)
+	f.work(trialRepo, 4, registry.PRWorkReviewing, 2, nil)
+	f.work(trialRepo, 5, registry.PRWorkIdle, 0, func(u *registry.PRWorkUpdate) {
+		u.FixOff(&fixwork.FixOff{Since: time.Now(), By: "magnum fix --off"})
+	})
+	f.work(trialRepo, 6, registry.PRWorkHeld, 1, nil)
+	diff := f.held(trialRepo, 6)
+	f.fixRow(prs[4], engine.FixPhaseFixing, 1) // magnum's, from before the flip
+	f.kv(engine.KVPRFixOff(prs[1].ID), engine.FixOff{Since: time.Now(), By: "magnum fix --off"})
+	f.fixRow(prs[7], engine.FixPhaseFixing, 1)
+	f.kv(engine.KVPRFixOff(prs[7].ID), engine.FixOff{Since: time.Now(), By: "magnum fix --off"})
+	f.kv(fixwork.KVPRFixOwner(prs[8].ID), "{")
+	f.fixRow(prs[8], engine.FixPhaseFixing, 2)
+	f.ownRow(prs[10], fixwork.FixOwner{Owner: fixwork.OwnerReturning, At: time.Now(), Flipped: time.Now().Add(-time.Hour)})
+	f.fixRow(prs[10], engine.FixPhaseReviewing, 1)
+
+	rows, err := prsSource(st, d.Config, store.BoardFilter{}, nil, d.Layout)(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	byNum := map[int]tui.PRBoardRow{}
+	for _, r := range rows {
+		if r.Owner+"/"+r.Repo == trialRepo {
+			byNum[r.Number] = r
+		}
+	}
+	for _, tc := range []struct {
+		n             int
+		fixing        string
+		loop, off     bool
+		fixer, merged string
+	}{
+		{1, "fixing 1/3 · fx-fixer", true, false, "fixer-app[bot]", ""},
+		{2, "fixing 1/3 · local review", true, false, "fixer-app[bot]", ""},
+		{3, "fixing 2/3 · pushing", true, false, "fixer-app[bot]", ""},
+		{4, "", true, false, "fixer-app[bot]", ""},
+		{5, "", false, true, "fixer-app[bot]", ""},
+		{6, "", false, false, "fixer-app[bot]", diff},
+		{7, "fixing 1/3 · claude-fix", true, true, "zhuravel", ""},
+		{8, "fixing 2/3 · claude-fix", true, false, "zhuravel", ""},
+		{9, "", false, false, "fixer-app[bot]", ""},
+		{10, "", true, false, "zhuravel", ""},
+		{11, "", true, false, "fixer-app[bot]", ""},
+		{12, "", false, false, "fixer-app[bot]", ""},
+	} {
+		r := byNum[tc.n]
+		if r.Fixing != tc.fixing || r.FixLoop != tc.loop || r.FixOff != tc.off || r.Fixer != tc.fixer || r.HeldMerge != tc.merged || r.FixUnread != "" {
+			t.Errorf("#%d: Fixing %q, FixLoop %v, FixOff %v, Fixer %q, HeldMerge %q, FixUnread %q; want %q, %v, %v, %q, %q", tc.n, r.Fixing,
+				r.FixLoop, r.FixOff, r.Fixer, r.HeldMerge, r.FixUnread, tc.fixing, tc.loop, tc.off, tc.fixer, tc.merged)
+		}
+	}
+	if len(*reads) != 1 {
+		t.Fatalf("one refresh read the factory's fix loops %d times, want once", len(*reads))
+	}
+	var asked []int
+	for _, p := range (*reads)[0] {
+		asked = append(asked, p.Number)
+	}
+	slices.Sort(asked)
+	if !slices.Equal(asked, []int{1, 2, 3, 4, 5, 6, 9, 11, 12}) {
+		t.Errorf("the read asked for %v, want the PRs the factory fixes alone", asked)
+	}
+}
+
+// A PR the factory fixes whose factory registry cannot be read says so on
+// its board row in the factory's words (factoryread.Unreadable), shown on
+// its card and in `magnum tui --json` (fix_unread), and shows no loop, no
+// opt-out and no held merge: never magnum's rows of it, which are from
+// before the flip. A PR magnum fixes still shows magnum's loop.
+func TestTheBoardSaysWhenTheFactorysLoopCannotBeRead(t *testing.T) {
+	_, st, d, now := statusFixture(t)
+	if err := os.MkdirAll(filepath.Dir(d.Layout.FactoryDB()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(d.Layout.FactoryDB(), []byte("not a database"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := &fixFactory{t: t, st: st, l: d.Layout}
+	_, owned := inspSeedPR(t, st, trialRepo, 1, store.PRReviewed, nil)
+	_, magnums := inspSeedPR(t, st, trialRepo, 2, store.PRReviewed, nil)
+	f.own(owned)
+	f.fixRow(owned, engine.FixPhaseFixing, 1)
+	f.kv(engine.KVPRFixOff(owned.ID), engine.FixOff{Since: now, By: "magnum fix --off"})
+	f.fixRow(magnums, engine.FixPhaseFixing, 1)
+	rows, err := prsSource(st, d.Config, store.BoardFilter{}, nil, d.Layout)(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var one, two tui.PRBoardRow
+	for _, r := range rows {
+		switch {
+		case r.Owner+"/"+r.Repo != trialRepo:
+		case r.Number == 1:
+			one = r
+		case r.Number == 2:
+			two = r
+		}
+	}
+	if one.Fixing != "" || one.FixLoop || one.FixOff || one.HeldMerge != "" ||
+		!strings.HasPrefix(one.FixUnread, "the factory fixes this PR, and its fix loop cannot be read (") {
+		t.Errorf("the PR the factory fixes: %+v", one)
+	}
+	if two.Fixing != "fixing 1/3 · claude-fix" || two.FixUnread != "" {
+		t.Errorf("the PR magnum fixes: Fixing %q, FixUnread %q", two.Fixing, two.FixUnread)
+	}
+	var js bytes.Buffer
+	if err := writeJSON(&js, prsJSONOf(one)); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(js.String(), `"fix_unread": "the factory fixes this PR, and its fix loop cannot be read (`) {
+		t.Errorf("tui --json lacks fix_unread:\n%s", js.String())
 	}
 }
 

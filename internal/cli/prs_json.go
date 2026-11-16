@@ -77,11 +77,12 @@ type prsJSONRow struct {
 	CodexFlag        string            `json:"codex_flag"`             // "Codex flagged · never reviewed again" (magnum codex-flag); "" while not flagged
 	CodexFlagDetail  string            `json:"codex_flag_detail"`      // when and where it was flagged, and how to lift the flag
 	MuteReason       string            `json:"mute_reason"`            // the latest mute's reason; "" when none was given
-	Fixing           string            `json:"fixing"`                 // "fixing 1/3 · claude-fix" while its fixer works (magnum fix, autofix); "" otherwise
+	Fixing           string            `json:"fixing"`                 // "fixing 1/3 · claude-fix" while its fixer works (magnum fix, autofix; the factory's loop also "fixing 1/3 · local review", "· pushing"); "" otherwise
 	FixLoop          bool              `json:"fix_loop"`               // has a fix loop in either phase, the fixer at work or waiting for its re-review (magnum abort ends it)
 	FixOff           bool              `json:"fix_off"`                // switched out of autofix (magnum fix --off)
-	Fixer            string            `json:"fixer,omitempty"`        // the login its fixer pushes and replies as (a fixer App's bot, or yours)
-	HeldMerge        string            `json:"held_merge,omitempty"`   // held-merge.diff of the merge of the parent magnum holds for your y
+	Fixer            string            `json:"fixer,omitempty"`        // the login its fixer pushes and replies as (a fixer App's bot, or yours; the factory's fixer for a PR it fixes)
+	FixUnread        string            `json:"fix_unread,omitempty"`   // why its fix loop cannot be read (the factory's registry of a PR it fixes); the fields above then say nothing of it
+	HeldMerge        string            `json:"held_merge,omitempty"`   // held-merge.diff of the merge of the parent held for your y (magnum's, or the factory's for a PR it fixes)
 	Note             string            `json:"note"`
 	ProjectNote      string            `json:"project_note"` // the agents ran without the PR's own agent config changes or, for a record of residue, the checkout's files the PR's commits do not change (agents.ProjectSentences)
 	RequestedToMe    *prsJSONRequest   `json:"requested_to_me"`
@@ -414,7 +415,7 @@ func prsJSONOf(r tui.PRBoardRow) prsJSONRow {
 		OpenRestores: r.OpenRestores, OpenHoldSeconds: wholeSeconds(r.OpenHold), ReleaseAfter: r.ReleaseAfter, DeltaCheck: r.DeltaCheck, Note: r.Note, ProjectNote: r.ProjectNote,
 		SnoozedUntil: r.SnoozedUntil, SnoozedAt: r.SnoozedAt, SnoozedBy: r.SnoozedBy,
 		CodexFlag: r.CodexFlag, CodexFlagDetail: r.CodexFlagSentence, MuteReason: r.MuteReason, Fixing: r.Fixing, FixLoop: r.FixLoop, FixOff: r.FixOff, Fixer: r.Fixer,
-		HeldMerge:     r.HeldMerge,
+		FixUnread: r.FixUnread, HeldMerge: r.HeldMerge,
 		Whiteboard:    mapPtr(r.Whiteboard, func(w tui.PRWhiteboard) prsJSONWhiteboard { return prsJSONWhiteboard{Session: w.Session, Head: w.Head} }),
 		RequestedToMe: mapPtr(r.RequestedToMe, prsJSONRequestOf), LastRequest: mapPtr(r.LastRequest, prsJSONRequestOf),
 		Requests: mapList(r.Requests, prsJSONRequestOf), ClosedAt: r.ClosedAt, Recent: r.Recent, MergedUnreviewed: r.MergedUnreviewed, FlagDismissed: r.FlagDismissed,

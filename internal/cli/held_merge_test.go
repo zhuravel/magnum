@@ -11,6 +11,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/store"
 )
@@ -164,6 +165,56 @@ func TestTheBoardRowOfAHeldMergeSaysMergeReadyAndNamesItsDiff(t *testing.T) {
 	}
 	if got := rows[12511].HeldMerge; got != "" {
 		t.Errorf("#12511: HeldMerge = %q, want none", got)
+	}
+	if line := boardLine(t, rows, 12510); !strings.Contains(line, "merge ready") {
+		t.Errorf("the row = %q, want it to say merge ready", line)
+	}
+}
+
+// The board's row of a PR whose merge of the parent the factory holds for
+// your y (the twin of TestTheBoardRowOfAHeldMergeSaysMergeReadyAndNamesItsDiff)
+// names the factory's held-merge.diff in the PR work's folder (never the
+// path its record names), which e opens, and its state cell says "merge
+// ready"; one whose diff is a link names none, and magnum's held merge of a
+// PR the factory fixes is not read.
+func TestTheBoardRowOfAFactorysHeldMergeSaysMergeReadyAndNamesItsDiff(t *testing.T) {
+	h := newActHarness(t)
+	f := newFixFactory(t, h.st, h.c.Layout)
+	ready, linked, magnums := h.seedPR(trialRepo, 12510, store.PRNeedsAttention), h.seedPR(trialRepo, 12512, store.PRNeedsAttention),
+		h.seedPR(trialRepo, 12513, store.PRNeedsAttention)
+	for _, pr := range []store.PR{ready, linked, magnums} {
+		f.own(pr)
+		h.setPR(pr.ID, store.PRNeedsAttention, func(u *store.PRUpdate) {
+			u.Set("last_error", attention.MergeReadyText("fx-fixer merged master at c0c0c0c. It changes .github/workflows/ci.yml. "+
+				"fixer-app[bot] pushes it only after your y: P asks (e shows held-merge.diff)."))
+		})
+		f.kv(engine.KVPRAttention(pr.ID), attention.KindFix)
+		f.work(trialRepo, pr.Number, registry.PRWorkHeld, 1, nil)
+	}
+	diff := f.held(trialRepo, 12510)
+	link := f.held(trialRepo, 12512)
+	outside := filepath.Join(t.TempDir(), "elsewhere.diff")
+	if err := os.WriteFile(outside, []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	f.kv(engine.KVPRHeldMerge(magnums.ID), engine.HeldMerge{Repo: trialRepo, Number: 12513, Merge: heldMergeSHA, Head: heldAsked.Head,
+		Base: "master", Tip: heldAsked.Tip})
+	writeDiffAt(t, filepath.Join(h.c.Layout.PRReviews("zhuravel", "trial", 12513), engine.HeldMergeFile))
+	rows := boardRowsOf(t, h)
+	if got := rows[12510].HeldMerge; got != diff {
+		t.Errorf("#12510: HeldMerge = %q, want the factory's %q", got, diff)
+	}
+	if got := rows[12512].HeldMerge; got != "" {
+		t.Errorf("#12512: HeldMerge = %q, want none for a link", got)
+	}
+	if got := rows[12513].HeldMerge; got != "" {
+		t.Errorf("#12513: HeldMerge = %q, want none: magnum's held merge of a PR the factory fixes", got)
 	}
 	if line := boardLine(t, rows, 12510); !strings.Contains(line, "merge ready") {
 		t.Errorf("the row = %q, want it to say merge ready", line)

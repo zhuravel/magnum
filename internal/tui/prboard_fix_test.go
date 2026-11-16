@@ -51,6 +51,29 @@ func TestTheBoardCellReadsFixing(t *testing.T) {
 	}
 }
 
+// A PR whose fix loop cannot be read (the factory's registry of a PR the
+// factory fixes: the row's FixUnread, which its source fills) says so on its
+// card, its control characters cleaned, and its state cell says no fixer
+// at work; a PR whose loop reads says nothing of it.
+func TestTheBoardCardSaysAFixLoopThatCannotBeRead(t *testing.T) {
+	m, _ := snoozeBoard(t, snzOpen, time.Time{})
+	p := m.painter()
+	r := PRBoardRow{Ref: "zhuravel/trial#3", Owner: "zhuravel", Repo: "trial", Number: 3, State: "reviewed", GHState: "OPEN", Title: "Guard the owner",
+		FixUnread: "the factory fixes this PR, and its fix loop cannot be read (file is not a database\x1b[2J)"}
+	raw := strings.Join(p.cardContent(sanitizeRow(r), 160), "\n")
+	if card := ansi.Strip(raw); !strings.Contains(card, "fix: the factory fixes this PR, and its fix loop cannot be read (file is not a database") ||
+		strings.Contains(raw, "\x1b[2J") {
+		t.Errorf("the card:\n%q", raw)
+	}
+	if cell := ansi.Strip(p.stateWaitCell(r).render(nil)); strings.Contains(cell, "fixing") {
+		t.Errorf("state cell = %q", cell)
+	}
+	r.FixUnread = ""
+	if card := ansi.Strip(strings.Join(p.cardContent(r, 160), "\n")); strings.Contains(card, "fix:") {
+		t.Errorf("a loop that reads: the card says\n%s", card)
+	}
+}
+
 // fixBoard is a board of one reviewed PR (talkable#5, one finding) edited by
 // edit, with the cursor on it.
 func fixBoard(t *testing.T, edit func(r *PRBoardRow)) (prBoardModel, *fakeActions) {

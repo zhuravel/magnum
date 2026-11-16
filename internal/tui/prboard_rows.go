@@ -240,23 +240,33 @@ type PRBoardRow struct {
 	// reason), for the card; "" when it was muted without one or is not.
 	MuteReason string
 	// Fixing is the PR's fix loop while its fixer works, as the state cell
-	// shows it ("fixing 1/3 · claude-fix", engine.FixState.Short); "" when
-	// no fixer works on it (a loop waiting for its re-review shows the PR's
-	// state). FixLoop: the PR has a fix loop in either phase, the fixer at
-	// work or the loop waiting for its re-review or next cycle (its
-	// engine.KVPRFix row exists): K aborts it, although the PR may be
-	// reviewed. FixOff: the PR was switched out of autofix (`magnum fix
-	// --off`); its tags and the card say "fix off".
+	// shows it ("fixing 1/3 · claude-fix", engine.FixState.Short; the
+	// factory's loop also says "fixing 1/3 · local review" and "fixing 1/3
+	// · pushing"); "" when no fixer works on it (a loop waiting for its
+	// re-review shows the PR's state). FixLoop: the PR has a fix loop in
+	// either phase, the fixer at work or the loop waiting for its re-review
+	// or next cycle: K aborts it, although the PR may be reviewed. FixOff:
+	// the PR was switched out of autofix (`magnum fix --off`); its tags and
+	// the card say "fix off". The board's source fills them from whoever
+	// fixes the PR, magnum's loop row (engine.KVPRFix) or the factory's
+	// loop of a PR it fixes; the screen does not know which.
 	Fixing  string
 	FixLoop bool
 	// Fixer is the login the PR's fixer pushes and replies as (its watch's
-	// fix role's identity: a fixer App's bot, or yours), which f's
-	// question names; "" when the config does not say.
+	// fix role's identity, or the factory's fixer's for a PR the factory
+	// fixes: a fixer App's bot, or yours), which f's question names; ""
+	// when the config does not say.
 	Fixer  string
 	FixOff bool
+	// FixUnread says, in words, that the PR's fix loop cannot be read (the
+	// factory's registry of a PR it fixes, or its record of the loop), so
+	// the fields above say nothing of it; the card shows it. "" when it
+	// reads.
+	FixUnread string
 	// HeldMerge is the held-merge.diff (absolute) of the merge of the
-	// parent magnum holds for your y on the PR (the engine's HeldMerge),
-	// which e opens in the pager and P's question pushes; "" for none.
+	// parent held for your y on the PR (magnum's, or the factory's for a PR
+	// it fixes: fixwork.HeldMerge), which e opens in the pager and P's
+	// question pushes; "" for none.
 	HeldMerge string
 	// Whiteboard is the PR's whiteboard, the Whiteboard session that holds
 	// it and the head it describes (engine.KVPRWhiteboard, written after a
@@ -887,7 +897,7 @@ func sanitizeRow(r PRBoardRow) PRBoardRow {
 	r.WaitNarrow, r.PinnedBy = cleanText(r.WaitNarrow), cleanText(r.PinnedBy)
 	r.CodexFlag, r.CodexFlagSentence, r.MuteReason = cleanText(r.CodexFlag), cleanText(r.CodexFlagSentence), cleanText(r.MuteReason)
 	r.Fixing, r.AttentionSum, r.Fixer = cleanText(r.Fixing), cleanText(r.AttentionSum), cleanText(r.Fixer)
-	r.HeldMerge = cleanText(r.HeldMerge)
+	r.HeldMerge, r.FixUnread = cleanText(r.HeldMerge), cleanText(r.FixUnread)
 	if r.Open != nil {
 		o := *r.Open
 		o.Verdict, o.Why, o.Head = cleanText(o.Verdict), cleanText(o.Why), cleanText(o.Head)

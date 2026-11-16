@@ -3,7 +3,10 @@ package cli
 // The merge of the parent that magnum holds for your y (the engine's
 // fix_held_merge.go), as the screens show it: its held-merge.diff, which
 // e opens in the pager, and the "merge ready" of the row that needs you
-// for it.
+// for it. For a PR the factory fixes, the readers name the factory's held
+// merge instead (held-merge.json and held-merge.diff in the PR work's
+// folder: factoryread.FixLoop.HeldDiff, fix_owners.go), never magnum's
+// rows of it.
 
 import (
 	"context"

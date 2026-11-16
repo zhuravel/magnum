@@ -404,6 +404,11 @@ func prsSource(st *store.Store, cfg *config.Config, f store.BoardFilter, self []
 		ignored := map[string][]string{}              // per repository, for this load
 		trackers := map[string][]config.Tracker{}     // per repository, for this load
 		held := heldMergeIDs(ctx, st)                 // held_merge.go: the merges magnum holds for your y
+		fixPRs := make([]fixPR, 0, len(rows))
+		for _, r := range rows {
+			fixPRs = append(fixPRs, fixPR{id: r.PRID, repo: r.Owner + "/" + r.Name, number: r.Number})
+		}
+		owners := fixOwnersOf(ctx, st, layout, fixPRs) // fix_owners.go: who fixes each PR, one read of the factory's registry
 		out := make([]tui.PRBoardRow, 0, len(rows))
 		ids := make([]int64, 0, len(rows))
 		for _, r := range rows {
@@ -487,11 +492,7 @@ func prsSource(st *store.Store, cfg *config.Config, f store.BoardFilter, self []
 					row.SnoozedUntil, row.SnoozedAt, row.SnoozedBy = s.Until, s.At, s.By
 				}
 			}
-			row.Fixing, row.FixLoop, row.FixOff = boardFix(ctx, st, r.PRID)
-			row.Fixer = fixerLogin(cfg, full) // f's question names it
-			if held[r.PRID] {                 // e opens its diff, P pushes it
-				row.HeldMerge = heldMergeDiff(layout, r.Owner, r.Name, r.Number)
-			}
+			boardFixOf(ctx, st, cfg, layout, owners, held, r, &row)
 			row.Whiteboard = boardWhiteboard(ctx, st, r.PRID)
 			if f, ok := codexFlagOf(ctx, st, r.PRID); ok { // codex_flag.go
 				row.CodexFlag, row.CodexFlagSentence = f.Short(), f.Sentence(actRefLabel(defaultRepo(cfg), full, r.Number))
@@ -739,6 +740,31 @@ func readStagingRecord(ctx context.Context, st *store.Store, prID int64) (engine
 		return engine.StagingRecord{}, false
 	}
 	return engine.ParseStagingRecord(v)
+}
+
+// boardFixOf fills row's fix fields (the board's PR r), by who fixes the PR
+// (owners, fix_owners.go): for a PR the factory fixes, its loop at work
+// (factoryread.FixLoop.Short: "fixing 1/3 · fx-fixer", "fixing 1/3 · local
+// review", "fixing 1/3 · pushing"), a loop it runs (K aborts it), your
+// opt-out of its fixes, its fixer's login (factoryFixer) and the factory's
+// held-merge.diff, and the words when its loop cannot be read (FixUnread),
+// never magnum's rows of the PR, which are from before the flip; for every
+// other PR, magnum's (boardFix, fixerLogin, and its held merge when held
+// names it).
+func boardFixOf(ctx context.Context, st *store.Store, cfg *config.Config, layout paths.Layout, owners fixOwners, held map[int64]bool,
+	r store.BoardRow, row *tui.PRBoardRow) {
+	full := r.Owner + "/" + r.Name
+	if loop, factory, unread := owners.of(r.PRID, full, r.Number); factory {
+		role, login := factoryFixer(cfg, full)
+		row.Fixing, row.FixLoop, row.FixOff = loop.Short(role), loop.Running(), loop.Off != nil
+		row.Fixer, row.HeldMerge, row.FixUnread = login, loop.HeldDiff, unread
+		return
+	}
+	row.Fixing, row.FixLoop, row.FixOff = boardFix(ctx, st, r.PRID)
+	row.Fixer = fixerLogin(cfg, full) // f's question names it
+	if held[r.PRID] {                 // e opens its diff, P pushes it
+		row.HeldMerge = heldMergeDiff(layout, r.Owner, r.Name, r.Number)
+	}
 }
 
 // boardFix is the PR's fix loop as the board shows it: fixing is its state
