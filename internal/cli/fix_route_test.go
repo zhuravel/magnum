@@ -267,20 +267,20 @@ func TestAFactoryDaemonThatStoppedSinceTheCheckGetsItsRequestWithdrawn(t *testin
 // refused (it kept its own) or that you lifted, and no attention at all
 // (magnum says the PR needs nothing of you).
 func TestFixDoneOnAFactoryPRGoesToWhoRaisedTheAttention(t *testing.T) {
-	const factorys = "fix: 1 finding needs your call (5808905525 description): /state/reviews/factory-fix/fix/1/c3c3c3c/fx-fixer.md"
-	const magnums = "fix: 1 finding needs your call (5808905000 description): /state/reviews/zhuravel/trial/5/abc1234/claude-fix.md"
+	const factoryRaise = "fix: 1 finding needs your call (5808905525 description): /state/reviews/factory-fix/fix/1/c3c3c3c/fx-fixer.md"
+	const magnumRaise = "fix: 1 finding needs your call (5808905000 description): /state/reviews/zhuravel/trial/5/abc1234/claude-fix.md"
 	for _, tc := range []struct {
 		name, attention, raised string
 		edit                    func(l map[string]any)
 		factory                 bool
 		record                  string // loop.json as written, when set
 	}{
-		{"the factory's raise", factorys, factorys, nil, true, ""},
-		{"magnum's own from before the flip", magnums, factorys, nil, false, ""},
-		{"a raise magnum refused", factorys, factorys, func(l map[string]any) { l["refused"] = "PR #5 needs you for something else" }, false, ""},
-		{"a raise you lifted", factorys, factorys, func(l map[string]any) { l["lifted"] = time.Now() }, false, ""},
-		{"no attention", "", factorys, nil, false, ""},
-		{"a loop record that does not read", factorys, factorys, nil, false, "{not json"},
+		{"the factory's raise", factoryRaise, factoryRaise, nil, true, ""},
+		{"magnum's own from before the flip", magnumRaise, factoryRaise, nil, false, ""},
+		{"a raise magnum refused", factoryRaise, factoryRaise, func(l map[string]any) { l["refused"] = "PR #5 needs you for something else" }, false, ""},
+		{"a raise you lifted", factoryRaise, factoryRaise, func(l map[string]any) { l["lifted"] = time.Now() }, false, ""},
+		{"no attention", "", factoryRaise, nil, false, ""},
+		{"a loop record that does not read", factoryRaise, factoryRaise, nil, false, "{not json"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fh := newFactoryHarness(t)
@@ -333,6 +333,7 @@ func TestFixDoneOnAFactoryPRGoesToWhoRaisedTheAttention(t *testing.T) {
 func TestIgnoreOnAFactoryPRStopsItsLoopAndNeverLeavesASilentHalf(t *testing.T) {
 	const stopped = "stopped the fix loop on zhuravel/trial#5"
 	setup := func(t *testing.T, phase string) *factoryHarness {
+		t.Helper()
 		fh := newFactoryHarness(t)
 		fh.ownPR(store.PRReviewed)
 		fh.f.work(trialRepo, 5, phase, 1, nil)

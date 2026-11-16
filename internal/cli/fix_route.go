@@ -479,7 +479,7 @@ type stopFactoryJSON struct {
 // the factory's stop, it says that the loop is stopped and the PR not
 // ignored or aborted, and how to finish it. Either way it exits 1.
 func stopFactoryLoop(ctx context.Context, c *Context, d *actDeps, k stopKind, t actTarget, label string, round bool, o stopOpts) int {
-	out := stopFactoryJSON{PR: label}
+	out := stopFactoryJSON{PR: label, Requests: []actRequestJSON{}}
 	fail := func(err error) int {
 		if o.json {
 			out.Error = err.Error()
