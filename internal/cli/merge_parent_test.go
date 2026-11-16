@@ -316,24 +316,30 @@ func TestMergeParentWaitSaysTheParentWasMerged(t *testing.T) {
 	actContains(t, h.out.String(), "talkable#5: merged master at c0c0c0c with no conflict: the head is e7e7e7e")
 }
 
-// On a PR the factory fixes `merge-parent --wait` sends the merge and
-// prints the factory's answer, then follows nothing of magnum's records
-// (amendment C2 of T7c: magnum's loop row, from before the flip, would
-// wait for an end the factory never writes there): it says the factory's
-// loop is not followed yet, and exits 0 as the request did.
-func TestMergeParentWaitOnAFactoryPRFollowsNothingOfMagnums(t *testing.T) {
+// The twin for a PR the factory fixes: `merge-parent --wait` sends the
+// merge, prints the factory's answer and follows the factory's loop of the
+// merge from its records, never magnum's loop row of the PR from before
+// the flip: its merge, the factory's own or its fixer's push, ends the
+// loop with fix.ended in magnum's words, a success (exit 0).
+func TestMergeParentWaitOnAFactoryPRSaysTheParentWasMerged(t *testing.T) {
 	fh := newFactoryHarness(t)
 	pr := fh.ownPR(store.PRReviewed)
 	fh.setFixRow(pr, engine.FixPhaseFixing, 1)
 	fh.mergeFactory(factoryMergeAsked, factoryMergePlan)
+	step := 0
+	fh.magnum = func(*actHarness) {
+		switch step++; step {
+		case 1:
+			fh.loopAt(registry.PRWorkFixing, 1)
+		case 3:
+			fh.loopAt(registry.PRWorkIdle, 1)
+			fh.factoryEvent("fix.ended", "the merge of the parent ends: merged master at c0c0c0c with no conflict: the head is e7e7e7e")
+		}
+	}
 	if code := fh.cmd("merge-parent", shopRef, "--wait", "--yes"); code != 0 {
 		t.Fatalf("exit %d: %s%s", code, fh.out.String(), fh.errb.String())
 	}
-	actContains(t, fh.out.String()+fh.errb.String(), factoryMergeAnswer,
-		"zhuravel/trial#5: the factory's fix loop is not followed yet: `magnum status zhuravel/trial#5` shows it")
-	if fh.sleeps > 3 {
-		t.Errorf("slept %d times: it followed magnum's records", fh.sleeps)
-	}
+	actContains(t, fh.out.String(), factoryMergeAnswer, "zhuravel/trial#5: merged master at c0c0c0c with no conflict: the head is e7e7e7e")
 }
 
 // The screens' P runs the command's own path: its plan hands back the

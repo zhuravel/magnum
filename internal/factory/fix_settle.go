@@ -470,6 +470,14 @@ func (e *Engine) typedWords(ctx context.Context, t fixerTurn) string {
 	return "; the operator typed into the fixer's pane during the run"
 }
 
+// PushedNothingEnd is how the fix.ended of a loop whose fixer pushed
+// nothing and left you nothing starts (the words after the work's key; what
+// the fixer did not get of the other reviewers' items may follow): the end
+// magnum's loop gives with fix.replied and the run's outcome "replied",
+// which `magnum fix --wait` tells by these words alone and says as
+// magnum's, "pushed nothing: " and the cycle's replies.
+const PushedNothingEnd = "the fixer pushed nothing and left you nothing: the fix loop ends"
+
 // afterSettle does what the settled turn t of PR work w decided, from the
 // loop's record, so a restart in the middle goes on where it stopped: the
 // re-review of a confirmed push (reReview), or the loop's end: as needs
@@ -501,7 +509,7 @@ func (e *Engine) afterSettle(ctx context.Context, w registry.PRWork, t fixerTurn
 			role = run.role.Name
 		}
 		e.liftOver(ctx, w, l, role) // fix_loop.go: it built every call of the attention it started over
-		e.endFixLoop(ctx, w, loopEnding{kind: "fix.ended", msg: "the fixer pushed nothing and left you nothing: the fix loop ends"})
+		e.endFixLoop(ctx, w, loopEnding{kind: "fix.ended", msg: PushedNothingEnd})
 	case settledLocalStop: // the cycle's local review stopped it for you (fix_local.go)
 		e.endFixLoop(ctx, w, loopEnding{kind: "fix.needs_you", cause: causeNeedsYou, msg: withCarried(t.Why, l, prURL, key)})
 	default:

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -13,7 +14,9 @@ import (
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/factoryread"
 	"github.com/zhuravel/magnum/internal/fixwork"
+	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
 	"github.com/zhuravel/magnum/internal/tui"
@@ -121,6 +124,68 @@ func (h *actHarness) fixLoopGone(pr store.PR) {
 	h.t.Helper()
 	if err := h.st.DeleteKV(h.ctx, engine.KVPRFix(pr.ID)); err != nil {
 		h.t.Fatal(err)
+	}
+}
+
+// factoryReport is the report of the factory's fixer of the shop PR.
+const factoryReport = "/state/reviews/factory-fix/fix/1/c3c3c3c/fx-fixer.md"
+
+// loopAt moves the shop PR's fix work to phase at cycle (of cap 3), as the
+// factory daemon does.
+func (fh *factoryHarness) loopAt(phase string, cycle int) { fh.f.work(trialRepo, 5, phase, cycle, nil) }
+
+// factoryEvent appends an event of the shop PR's fix work to the factory's
+// audit log, its key in front, at the registry's clock.
+func (fh *factoryHarness) factoryEvent(kind, words string) {
+	fh.t.Helper()
+	if err := fh.f.reg.AppendEvent(fh.ctx, 0, kind, registry.PhaseInfo, shopRef+": "+words); err != nil {
+		fh.t.Fatal(err)
+	}
+}
+
+// loopEnded writes the shop PR's loop record as the factory's end writes it:
+// its end, the attention it raised (why, of cause; none for ""), now, and
+// what of the other reviewers' items its last fixer did not get.
+func (fh *factoryHarness) loopEnded(ended, cause, why, othersUnread string) {
+	fh.t.Helper()
+	l := map[string]any{"started_at": time.Now().Add(-time.Hour), "by": "magnum fix", "ended": ended, "others_unread": othersUnread}
+	if why != "" {
+		l["attention"] = map[string]any{"why": why, "cause": cause, "at": time.Now()}
+	}
+	fh.f.file(trialRepo, 5, "loop.json", l)
+}
+
+// factoryLoop plays the factory daemon around a loop of the shop PR (pr):
+// the first poll answers the fix and queues it (cycle 1 of 3), the next
+// ones have its fixer work (atWork, when set, plays a moment then), the
+// cycle's local review and its push run and magnum's re-review run on
+// magnum's PR row, and at step 8 end plays the loop's last moment.
+func (fh *factoryHarness) factoryLoop(pr store.PR, atWork, end func(fh *factoryHarness)) {
+	fh.answerAll(registry.RequestDone, factoryFixAnswer)
+	step := 0
+	fh.magnum = func(h *actHarness) {
+		switch step++; step {
+		case 1:
+			fh.loopAt(registry.PRWorkQueued, 1)
+		case 2:
+			fh.loopAt(registry.PRWorkFixing, 1)
+			if atWork != nil {
+				atWork(fh)
+			}
+		case 3:
+			fh.loopAt(registry.PRWorkLocalReview, 1)
+		case 4:
+			fh.loopAt(registry.PRWorkPushing, 1)
+		case 5:
+			fh.loopAt(registry.PRWorkReviewing, 1)
+			h.setPR(pr.ID, store.PRRereviewPending, nil)
+		case 6:
+			h.setPR(pr.ID, store.PRReviewing, nil)
+		case 7:
+			h.setPR(pr.ID, store.PRReviewed, nil)
+		case 8:
+			end(fh)
+		}
 	}
 }
 
@@ -917,6 +982,89 @@ func TestFixWaitFollowsToTheLoopsEnd(t *testing.T) {
 	}
 }
 
+// The twin for a PR the factory fixes: --wait follows the factory's loop
+// from the factory's records until its work rests with an end after it,
+// printing where the loop is in the factory's words ("fx-fixer fix cycle
+// 1 of 3: local review") and magnum's PR states (its re-review is magnum's
+// round), then says how the loop ended in magnum's words: a clean end exits
+// 0 and counts the loop's cycles. An end of an earlier loop, written before
+// the request, is not this one's, and magnum's loop row and fix events of
+// the PR, from before the flip, are never read.
+func TestFixWaitOnAFactoryPRFollowsToTheLoopsEnd(t *testing.T) {
+	fh := newFactoryHarness(t)
+	pr := fh.ownPR(store.PRReviewed)
+	fh.loopAt(registry.PRWorkIdle, 1)
+	fh.factoryEvent("fix.done", "the fix loop ends clean after 1 fix cycle: an earlier loop")
+	fh.setFixRow(pr, engine.FixPhaseFixing, 1)
+	subject := "pr:" + shopRef
+	if _, err := fh.st.AppendEvent(fh.ctx, store.Event{Level: "info", Subject: &subject, Kind: "fix.done",
+		Message: "the fix loop ends clean after 9 fix cycles: magnum's from before the flip"}); err != nil {
+		t.Fatal(err)
+	}
+	fh.factoryLoop(pr, nil, func(fh *factoryHarness) {
+		fh.loopAt(registry.PRWorkIdle, 2)
+		fh.loopEnded("done", "", "", "")
+		fh.factoryEvent("fix.done", "the fix loop ends clean after 2 fix cycles: the re-review of b2b2b2b found nothing")
+	})
+	if code := fh.cmd("fix", shopRef, "--wait", "--yes"); code != 0 {
+		t.Fatalf("exit %d: %s%s", code, fh.out.String(), fh.errb.String())
+	}
+	out := fh.out.String()
+	actContains(t, out, factoryFixAnswer, "state reviewed", "fx-fixer fix cycle 1 of 3: in line", "fx-fixer fix cycle 1 of 3: fixing",
+		"fx-fixer fix cycle 1 of 3: local review", "fx-fixer fix cycle 1 of 3: pushing", "fx-fixer fix cycle 1 of 3: magnum's re-review",
+		"reviewed → rereview_pending", "rereview_pending → reviewing", "reviewing → reviewed", "zhuravel/trial#5: clean after 2 fix cycles")
+	all := out + fh.errb.String()
+	if strings.Contains(all, "an earlier loop") || strings.Contains(all, "9 fix cycles") || strings.Contains(all, "claude-fix") {
+		t.Errorf("an earlier loop's end or magnum's records were read:\n%s", all)
+	}
+}
+
+// Amendment N6 of T7d: the follower reads the factory's events by an id
+// cursor, the newest before its request went out, and each poll reads only
+// those after the last it read: the work's events from before the request
+// are never read, and no poll reads one twice.
+func TestFixWaitOnAFactoryPRReadsTheWorksEventsAfterItsRequestOnce(t *testing.T) {
+	storetest.Serial(t) // swaps readFactoryEvents
+	fh := newFactoryHarness(t)
+	pr := fh.ownPR(store.PRReviewed)
+	for range 3 {
+		fh.factoryEvent("fix.waits", "the fix waits for a free loop: an earlier loop's")
+	}
+	var reads []int64
+	seen := map[int64]int{}
+	prev := readFactoryEvents
+	readFactoryEvents = func(ctx context.Context, l paths.Layout, p factoryread.PR, after int64) ([]factoryread.FixEvent, error) {
+		evs, err := prev(ctx, l, p, after)
+		reads = append(reads, after)
+		for _, ev := range evs {
+			seen[ev.ID]++
+		}
+		return evs, err
+	}
+	t.Cleanup(func() { readFactoryEvents = prev })
+	fh.factoryLoop(pr, func(fh *factoryHarness) {
+		fh.factoryEvent("fix.waits", "the fix waits out its fixer's pause: claude is paused until 13:00")
+	}, func(fh *factoryHarness) {
+		fh.loopAt(registry.PRWorkIdle, 1)
+		fh.factoryEvent("fix.done", "the fix loop ends clean after 1 fix cycle: the re-review of b2b2b2b found nothing")
+	})
+	if code := fh.cmd("fix", shopRef, "--wait", "--yes"); code != 0 {
+		t.Fatalf("exit %d: %s%s", code, fh.out.String(), fh.errb.String())
+	}
+	actContains(t, fh.out.String(), "waiting: the fix waits out its fixer's pause: claude is paused until 13:00", "zhuravel/trial#5: clean after 1 fix cycle")
+	if len(reads) == 0 || reads[0] != 3 {
+		t.Fatalf("the reads started after %v, want after event 3, the newest before the request", reads)
+	}
+	for id, n := range seen {
+		if id <= 3 || n > 1 {
+			t.Errorf("event %d was read %d times; want only the events after the request, each once", id, n)
+		}
+	}
+	if strings.Contains(fh.out.String(), "an earlier loop's") {
+		t.Errorf("an event from before the request was said:\n%s", fh.out.String())
+	}
+}
+
 // A loop whose last fixer did not get the other reviewers' items ends clean
 // for magnum's findings only, and --wait says so with what reads them again
 // (talkable#12054 ended "clean" with a colleague's thread never read).
@@ -934,6 +1082,25 @@ func TestFixWaitSaysACleanLoopDidNotReadTheOtherReviewers(t *testing.T) {
 	}
 	actContains(t, h.out.String()+h.errb.String(), "talkable#5: clean after 1 fix cycle for magnum's findings; the other reviewers' threads and comments "+
 		"were not read (HTTP 502): `magnum fix talkable/talkable#5` reads them again")
+}
+
+// The twin for a PR the factory fixes: what its loop's last fixer did not
+// get of the other reviewers' items is in its loop record, and the clean
+// end says it in magnum's words.
+func TestFixWaitOnAFactoryPRSaysACleanLoopDidNotReadTheOtherReviewers(t *testing.T) {
+	fh := newFactoryHarness(t)
+	pr := fh.ownPR(store.PRReviewed)
+	fh.factoryLoop(pr, nil, func(fh *factoryHarness) {
+		fh.loopAt(registry.PRWorkIdle, 1)
+		fh.loopEnded("done", "", "", "not read (HTTP 502)")
+		fh.factoryEvent("fix.done", "the fix loop ends clean after 1 fix cycle: the re-review of b2b2b2b found nothing; the other reviewers' "+
+			"threads and comments were not read (HTTP 502): `magnum fix zhuravel/trial#5` reads them again")
+	})
+	if code := fh.cmd("fix", shopRef, "--wait", "--yes"); code != 0 {
+		t.Fatalf("exit %d: %s", code, fh.errb.String())
+	}
+	actContains(t, fh.out.String()+fh.errb.String(), "zhuravel/trial#5: clean after 1 fix cycle for magnum's findings; the other reviewers' "+
+		"threads and comments were not read (HTTP 502): `magnum fix zhuravel/trial#5` reads them again")
 }
 
 // How a loop ended is read from the registry once its row is gone: the latest
@@ -1052,6 +1219,118 @@ func TestFixWaitSaysHowTheLoopEnded(t *testing.T) {
 	}
 }
 
+// The twin for a PR the factory fixes: how its loop ended is read from the
+// factory's records once its work rests: the latest of the work's end
+// events since it rested, with the attention its loop record says the end
+// raised. Clean and pushed nothing exit 0; everything else exits 1, in
+// magnum's words where the end is the same. The factory's own: an end
+// event before the rest (a cycle's needs-you after a push, its replies
+// alone) is no end, so a rest with none says the factory recorded no end;
+// pushed nothing is the factory's end in PushedNothingEnd's words, with
+// the cycle's replies; and a queued fix dropped or refused at its start
+// never started.
+func TestFixWaitOnAFactoryPRSaysHowTheLoopEnded(t *testing.T) {
+	const gone = "zhuravel/trial#5: the fix loop ended, but the factory recorded no end for it (`magnum status zhuravel/trial#5` shows what it left)"
+	ended := func(phase string, cycle int, end, cause, why string, events ...[2]string) func(fh *factoryHarness) {
+		return func(fh *factoryHarness) {
+			fh.loopAt(phase, cycle)
+			fh.loopEnded(end, cause, why, "")
+			for _, ev := range events {
+				fh.factoryEvent(ev[0], ev[1])
+			}
+		}
+	}
+	for _, tc := range []struct {
+		name   string
+		atWork func(fh *factoryHarness)
+		end    func(fh *factoryHarness)
+		code   int
+		out    []string // on stdout
+		err    []string // on stderr
+		not    string   // not on stderr
+		stale  bool     // an earlier loop's end, before the request
+	}{
+		{name: "clean", code: 0, out: []string{"zhuravel/trial#5: clean after 3 fix cycles"}, end: ended(registry.PRWorkIdle, 3, "done", "", "",
+			[2]string{"fix.done", "the fix loop ends clean after 3 fix cycles: the re-review of b2b2b2b found nothing"})},
+		{name: "a clean end of a row that carries no cycle", code: 0, out: []string{"zhuravel/trial#5: clean\n"},
+			end: ended(registry.PRWorkIdle, 0, "done", "", "", [2]string{"fix.done", "the fix loop ends clean"})},
+		{name: "pushed nothing", code: 0, out: []string{"zhuravel/trial#5: pushed nothing: the fixer replied in 2 threads"},
+			end: ended(registry.PRWorkIdle, 1, "ended", "", "", [2]string{"fix.replied", "the fixer replied in 2 threads"},
+				[2]string{"fix.ended", factory.PushedNothingEnd})},
+		{name: "a cycle's needs-you before the loop rests is no end", code: 1, err: []string{gone},
+			atWork: func(fh *factoryHarness) {
+				fh.factoryEvent("fix.replied", "the fixer replied in 2 threads")
+				fh.factoryEvent("fix.needs_you", "fix: 2 findings need your call: "+factoryReport+"; the re-review of b2b2b2b runs first")
+			}, end: ended(registry.PRWorkHeld, 1, "", "", "")},
+		{name: "replies alone are no end", code: 1, err: []string{gone},
+			end: ended(registry.PRWorkIdle, 1, "", "", "", [2]string{"fix.replied", "the fixer replied in 2 threads"})},
+		{name: "the fixer left findings to the author", code: 1,
+			err: []string{"zhuravel/trial#5: needs you: 2 findings need your call (2101 P1 app/models/offer.rb:42): " + factoryReport,
+				"fix: read fx-fixer's report " + factoryReport},
+			end: ended(registry.PRWorkHeld, 1, "needs_you", "needs_you", "fix: 2 findings need your call (2101 P1 app/models/offer.rb:42): "+factoryReport,
+				[2]string{"fix.needs_you", "fix: 2 findings need your call (2101 P1 app/models/offer.rb:42): " + factoryReport})},
+		{name: "the fixer said what each finding left to the author asks", code: 1,
+			err: []string{"zhuravel/trial#5: needs you: reply in 1 thread\nfix: reply fixed in b2b2b2b in another reviewer's thread: " +
+				"https://github.com/zhuravel/trial/pull/5#discussion_r2101\n     details: " + factoryReport + "\n"},
+			end: func(fh *factoryHarness) {
+				msg := "fix: " + attention.FixCallsText([]attention.FixCall{
+					attention.FixedCall("2101", "https://github.com/zhuravel/trial/pull/5#discussion_r2101", "b2b2b2b", false)}, "", factoryReport)
+				ended(registry.PRWorkHeld, 1, "needs_you", "needs_you", msg, [2]string{"fix.needs_you", msg})(fh)
+			}},
+		{name: "the cap", code: 1, err: []string{"zhuravel/trial#5: needs you: 3 fix cycles, 2 findings left: " + factoryReport},
+			end: ended(registry.PRWorkHeld, 3, "capped", "capped", "3 fix cycles, 2 findings left: "+factoryReport,
+				[2]string{"fix.capped", "3 fix cycles, 2 findings left: " + factoryReport})},
+		{name: "a failed run", code: 1, err: []string{"zhuravel/trial#5: ended: fix run failed: fx-fixer wrote no report at " + factoryReport},
+			end: ended(registry.PRWorkHeld, 1, "failed", "failed", "fix run failed: fx-fixer wrote no report at "+factoryReport,
+				[2]string{"fix.failed", "fix run failed: fx-fixer wrote no report at " + factoryReport})},
+		{name: "a re-review that did not post", code: 1, err: []string{"zhuravel/trial#5: ended: the re-review did not post (error)"},
+			end: ended(registry.PRWorkHeld, 1, "failed", "failed", "fix loop ended: the re-review did not post (error)",
+				[2]string{"fix.failed", "fix loop ended: the re-review did not post (error)"})},
+		{name: "a PR that closed", code: 1, err: []string{"zhuravel/trial#5: ended: the PR closed during the re-review of b2b2b2b"},
+			end: ended(registry.PRWorkIdle, 1, "ended", "", "", [2]string{"fix.ended", "the fix loop ends: the PR closed during the re-review of b2b2b2b"})},
+		{name: "an abort", code: 1, err: []string{"zhuravel/trial#5: aborted"},
+			end: ended(registry.PRWorkIdle, 1, "stopped", "", "", [2]string{"fix.stopped", "you stopped its fix loop (reviewing, cycle 1)"})},
+		// a queued fix stopped before its start writes no loop record: the
+		// one there is the loop's before, with the attention its end raised
+		{name: "an earlier loop's attention is not this end's", code: 1, err: []string{"zhuravel/trial#5: aborted\n"}, not: "fix: ",
+			end: func(fh *factoryHarness) {
+				fh.loopAt(registry.PRWorkIdle, 1)
+				fh.factoryEvent("fix.stopped", "you stopped its fix loop (queued, cycle 1): the queued fix is dropped")
+			}},
+		{name: "a pushed cycle's replies are not an end", code: 1, err: []string{gone},
+			atWork: func(fh *factoryHarness) {
+				fh.factoryEvent("fix.pushed", "the fixer pushed 1 commit: the head is b2b2b2b (cycle 1 of 3)")
+				fh.factoryEvent("fix.replied", "the fixer replied in 2 threads")
+			}, end: ended(registry.PRWorkIdle, 1, "", "", "")},
+		{name: "no event at all", code: 1, err: []string{gone}, end: ended(registry.PRWorkIdle, 1, "", "", "")},
+		{name: "an earlier loop's end is not this loop's", code: 1, stale: true, err: []string{gone}, end: ended(registry.PRWorkIdle, 1, "", "", "")},
+		{name: "a fix dropped at its start", code: 1, err: []string{"zhuravel/trial#5: not started: the PR moved to d4d4d4d since the fix was asked at abc1234"},
+			end: ended(registry.PRWorkIdle, 1, "", "", "", [2]string{"fix.dropped", "the PR moved to d4d4d4d since the fix was asked at abc1234"})},
+		{name: "a fix refused at its start", code: 1, err: []string{"zhuravel/trial#5: not started: no fixer starts: no [[watch]] covers zhuravel/trial"},
+			end: ended(registry.PRWorkIdle, 1, "", "", "", [2]string{"fix.refused", "no fixer starts: no [[watch]] covers zhuravel/trial"})},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fh := newFactoryHarness(t)
+			pr := fh.ownPR(store.PRReviewed)
+			fh.loopAt(registry.PRWorkHeld, 1) // an earlier loop's end, which raised its attention
+			fh.loopEnded("needs_you", "needs_you", "fix: 1 finding needs your call (2100 P2 app/a.rb:1): "+factoryReport, "")
+			if tc.stale {
+				fh.factoryEvent("fix.done", "the fix loop ends clean after 1 fix cycle")
+			}
+			fh.factoryLoop(pr, tc.atWork, tc.end)
+			code := fh.cmd("fix", shopRef, "--wait", "--yes")
+			if code != tc.code {
+				t.Fatalf("exit %d, want %d: %s%s", code, tc.code, fh.out.String(), fh.errb.String())
+			}
+			actContains(t, fh.out.String(), tc.out...)
+			actContains(t, fh.errb.String(), tc.err...)
+			if tc.not != "" && strings.Contains(fh.errb.String(), tc.not) {
+				t.Errorf("stderr says %q:\n%s", tc.not, fh.errb.String())
+			}
+		})
+	}
+}
+
 // The fix job's abort while the fixer works (stopFix) records pr.aborted, or
 // pr.ignored for an ignore, with fix: true, and no fix.stopped (that one is
 // the reviewing phase's): both are the loop's abort. The abort of a review
@@ -1096,6 +1375,66 @@ func TestFixWaitSeesAnAbortWhileTheFixerWorks(t *testing.T) {
 			}
 			if doc.End == nil || doc.End.Kind != tc.kindOut || !strings.Contains(doc.End.Text, tc.text) || doc.Error == "" {
 				t.Fatalf("json = %+v end %+v", doc, doc.End)
+			}
+		})
+	}
+}
+
+// The twin for a PR the factory fixes: the factory's stop of its loop
+// while the fixer works (`magnum abort`, and `magnum ignore`, whose first
+// half it is) rests the work idle with fix.stopped: the loop's abort. The
+// factory's stop is the same for both, so an ignore says "aborted" alone:
+// the factory holds no ignore of its own, and magnum's pr.ignored, which
+// says it, is magnum's event, not the factory's. Magnum's abort of a
+// review round is no end of the factory's loop: a rest with no end of the
+// factory's after it says the factory recorded none.
+func TestFixWaitOnAFactoryPRSeesAStopWhileTheFixerWorks(t *testing.T) {
+	for _, tc := range []struct {
+		name, kind, msg string
+		magnum          string // an event of magnum's on the PR as the loop rests
+		kindOut, text   string
+	}{
+		{name: "abort", kind: "fix.stopped", msg: "you stopped its fix loop (fixing, cycle 1)", kindOut: "aborted", text: "aborted"},
+		{name: "ignore", kind: "fix.stopped", msg: "you stopped its fix loop (fixing, cycle 1)", magnum: "pr.ignored", kindOut: "aborted",
+			text: "aborted"},
+		{name: "magnum's abort of a review round", magnum: "pr.aborted", kindOut: "gone",
+			text: "the fix loop ended, but the factory recorded no end for it"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fh := newFactoryHarness(t)
+			fh.ownPR(store.PRReviewed)
+			fh.answerAll(registry.RequestDone, factoryFixAnswer)
+			step := 0
+			fh.magnum = func(h *actHarness) {
+				switch step++; step {
+				case 1:
+					fh.loopAt(registry.PRWorkFixing, 1)
+				case 3: // the fixer still works when the stop ends the loop
+					fh.loopAt(registry.PRWorkIdle, 1)
+					if tc.kind != "" {
+						fh.factoryEvent(tc.kind, tc.msg)
+					}
+					if tc.magnum != "" {
+						subject := "pr:" + shopRef
+						if _, err := h.st.AppendEvent(h.ctx, store.Event{Level: "info", Subject: &subject, Kind: tc.magnum, Message: "magnum's",
+							Data: []byte(`{"queued":true}`)}); err != nil {
+							t.Error(err)
+						}
+					}
+				}
+			}
+			if code := fh.cmd("fix", shopRef, "--wait", "--yes", "--json"); code != 1 {
+				t.Fatalf("exit %d, want 1: %s%s", code, fh.out.String(), fh.errb.String())
+			}
+			var doc fixJSON
+			if err := json.Unmarshal(fh.out.Bytes(), &doc); err != nil {
+				t.Fatalf("%v\n%s", err, fh.out.String())
+			}
+			if doc.End == nil || doc.End.Kind != tc.kindOut || !strings.HasPrefix(doc.End.Text, tc.text) || doc.Error == "" {
+				t.Fatalf("json = %+v end %+v", doc, doc.End)
+			}
+			if strings.Contains(doc.End.Text, "ignored") {
+				t.Errorf("the factory's stop said the PR was ignored: %q", doc.End.Text)
 			}
 		})
 	}
@@ -1160,6 +1499,98 @@ func TestFixWaitGivesTheDaemonAMomentToRecordTheEnd(t *testing.T) {
 	actContains(t, h.out.String(), "talkable#5: clean after 1 fix cycle")
 }
 
+// The twins for a PR the factory fixes of the two above: the factory's
+// end rests the work first, then writes its end, so a follower that finds
+// the work at rest with no end after it looks again before it says the
+// factory recorded none. A turn that pushed nothing and left you its calls
+// rests held with its replies before the needs-you end comes: the end said
+// is that needs you, never "pushed nothing" from the replies.
+func TestFixWaitOnAFactoryPRGivesTheFactoryAMomentToRecordTheEnd(t *testing.T) {
+	const needs = "fix: 2 findings need your call (2101 P1 app/models/offer.rb:42): " + factoryReport
+	for _, tc := range []struct {
+		name     string
+		rest     func(fh *factoryHarness)
+		late     func(fh *factoryHarness)
+		code     int
+		want     string
+		notWords string
+	}{
+		{name: "the end comes a poll after the rest", code: 0, want: "zhuravel/trial#5: clean after 1 fix cycle",
+			rest: func(fh *factoryHarness) { fh.loopAt(registry.PRWorkIdle, 1) },
+			late: func(fh *factoryHarness) {
+				fh.factoryEvent("fix.done", "the fix loop ends clean after 1 fix cycle: the re-review of b2b2b2b found nothing")
+			}},
+		{name: "replies before a needs-you end are no success", code: 1, want: "zhuravel/trial#5: needs you: 2 findings need your call",
+			notWords: "pushed nothing",
+			rest: func(fh *factoryHarness) {
+				fh.factoryEvent("fix.replied", "the fixer replied in 2 threads")
+				fh.loopAt(registry.PRWorkHeld, 1)
+			},
+			late: func(fh *factoryHarness) {
+				fh.loopEnded("needs_you", "needs_you", needs, "")
+				fh.factoryEvent("fix.needs_you", needs)
+			}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fh := newFactoryHarness(t)
+			pr := fh.ownPR(store.PRReviewed)
+			rested := false
+			fh.factoryLoop(pr, nil, func(fh *factoryHarness) { tc.rest(fh); rested = true })
+			daemon := fh.magnum
+			late := false
+			fh.magnum = func(h *actHarness) {
+				daemon(h)
+				switch {
+				case rested && !late:
+					late = true // the poll that found the work at rest saw no end yet
+				case late:
+					tc.late(fh)
+					fh.magnum = daemon
+				}
+			}
+			if code := fh.cmd("fix", shopRef, "--wait", "--yes"); code != tc.code {
+				t.Fatalf("exit %d, want %d: %s%s", code, tc.code, fh.out.String(), fh.errb.String())
+			}
+			all := fh.out.String() + fh.errb.String()
+			actContains(t, all, tc.want)
+			if tc.notWords != "" && strings.Contains(all, tc.notWords) {
+				t.Errorf("it says %q:\n%s", tc.notWords, all)
+			}
+		})
+	}
+}
+
+// A factory registry that does not read while the loop is followed is no
+// end of it: the follower says so once and reads again at the next poll,
+// as magnum's follower takes a registry that cannot say for no end.
+func TestFixWaitOnAFactoryPRReadsAgainARegistryThatDidNotRead(t *testing.T) {
+	storetest.Serial(t) // swaps readFactoryLoops
+	fh := newFactoryHarness(t)
+	pr := fh.ownPR(store.PRReviewed)
+	fails := 0
+	prev := readFactoryLoops
+	readFactoryLoops = func(ctx context.Context, l paths.Layout, prs []factoryread.PR) (*factoryread.FixLoops, error) {
+		if fh.sleeps >= 3 && fails < 3 { // three polls of the follower
+			fails++
+			return nil, errors.New("database is locked")
+		}
+		return prev(ctx, l, prs)
+	}
+	t.Cleanup(func() { readFactoryLoops = prev })
+	fh.factoryLoop(pr, nil, func(fh *factoryHarness) {
+		fh.loopAt(registry.PRWorkIdle, 1)
+		fh.factoryEvent("fix.done", "the fix loop ends clean after 1 fix cycle: the re-review of b2b2b2b found nothing")
+	})
+	if code := fh.cmd("fix", shopRef, "--wait", "--yes"); code != 0 {
+		t.Fatalf("exit %d: %s%s", code, fh.out.String(), fh.errb.String())
+	}
+	out := fh.out.String()
+	actContains(t, out, "the factory fixes this PR, and its fix loop cannot be read (database is locked)", "zhuravel/trial#5: clean after 1 fix cycle")
+	if n := strings.Count(out, "cannot be read"); fails != 3 || n != 1 {
+		t.Errorf("%d reads failed and it said so %d times, want 3 and once:\n%s", fails, n, out)
+	}
+}
+
 // hasEvent reports whether the loop's PR has an event of kind.
 func (h *actHarness) hasEvent(kind string) bool {
 	h.t.Helper()
@@ -1193,6 +1624,27 @@ func TestFixWaitStopsFollowingAfterTheTimeout(t *testing.T) {
 	}
 }
 
+// The twin for a PR the factory fixes (amendment N6 of T7d): the follower
+// of the factory's loop honors --timeout as magnum's does, with the same
+// words when the time runs out: a loop that waits for magnum's re-review
+// goes on, and its work is left as it was.
+func TestFixWaitOnAFactoryPRStopsFollowingAfterTheTimeout(t *testing.T) {
+	fh := newFactoryHarness(t)
+	pr := fh.ownPR(store.PRReviewed)
+	fh.factoryLoop(pr, nil, func(*factoryHarness) {}) // the re-review ends, the loop still waits in reviewing
+	if code := fh.cmd("fix", shopRef, "--wait", "--yes", "--timeout", "1m"); code != 1 {
+		t.Fatalf("exit %d: %s%s", code, fh.out.String(), fh.errb.String())
+	}
+	actContains(t, fh.errb.String(), "zhuravel/trial#5: stopped following after 1m0s; the fix loop goes on (`magnum status zhuravel/trial#5` "+
+		"shows it, `magnum abort zhuravel/trial#5` stops it)")
+	if loop := readShopLoop(t, fh); loop.Phase != registry.PRWorkReviewing {
+		t.Errorf("the loop is %s after the timeout, want it left in reviewing", loop.Phase)
+	}
+	if freqs := fh.freqs(); len(freqs) != 1 {
+		t.Errorf("the factory's requests %v, want the fix alone", freqKinds(freqs))
+	}
+}
+
 // --wait on a request the daemon refuses ends with its sentence at once.
 func TestFixWaitOnARefusedRequestEndsAtOnce(t *testing.T) {
 	h := newActHarness(t)
@@ -1207,6 +1659,22 @@ func TestFixWaitOnARefusedRequestEndsAtOnce(t *testing.T) {
 	actContains(t, h.errb.String(), "magnum fix: PR #5 is alice's, not yours")
 	if h.sleeps > 3 {
 		t.Errorf("slept %d times: it followed a refused request", h.sleeps)
+	}
+}
+
+// The twin for a PR the factory fixes: --wait on a fix the factory daemon
+// refuses ends with its words at once, following nothing.
+func TestFixWaitOnAFactoryPRsRefusedRequestEndsAtOnce(t *testing.T) {
+	fh := newFactoryHarness(t)
+	fh.ownPR(store.PRReviewed)
+	fh.loopAt(registry.PRWorkFixing, 1)
+	fh.answerAll(registry.RequestFailed, "a fix loop is at work on zhuravel/trial#5 (fixing, cycle 1): ask again after it ends")
+	if code := fh.cmd("fix", shopRef, "--wait", "--yes"); code != 1 {
+		t.Fatalf("exit %d: %s%s", code, fh.out.String(), fh.errb.String())
+	}
+	actContains(t, fh.errb.String(), "magnum fix: a fix loop is at work on zhuravel/trial#5 (fixing, cycle 1)")
+	if fh.sleeps > 3 || strings.Contains(fh.out.String(), "fx-fixer fix cycle") {
+		t.Errorf("slept %d times: it followed a refused request:\n%s", fh.sleeps, fh.out.String())
 	}
 }
 
@@ -1233,6 +1701,33 @@ func TestFixWaitJSONCarriesTheEnding(t *testing.T) {
 	actContains(t, h.errb.String(), "claude-fix fix round 1: working")
 	if strings.Contains(h.out.String(), "claude-fix fix round") {
 		t.Errorf("progress on stdout:\n%s", h.out.String())
+	}
+}
+
+// The twin for a PR the factory fixes: one JSON document at the end, with
+// the factory's request (its daemon named) and how its loop ended; the
+// loop's lines go to stderr.
+func TestFixWaitJSONOnAFactoryPRCarriesTheEnding(t *testing.T) {
+	fh := newFactoryHarness(t)
+	pr := fh.ownPR(store.PRReviewed)
+	fh.factoryLoop(pr, nil, func(fh *factoryHarness) {
+		fh.loopAt(registry.PRWorkIdle, 2)
+		fh.factoryEvent("fix.done", "the fix loop ends clean after 2 fix cycles: the re-review of b2b2b2b found nothing")
+	})
+	if code := fh.cmd("fix", shopRef, "--wait", "--yes", "--json"); code != 0 {
+		t.Fatalf("exit %d: %s", code, fh.errb.String())
+	}
+	var doc fixJSON
+	if err := json.Unmarshal(fh.out.Bytes(), &doc); err != nil {
+		t.Fatalf("stdout is not one JSON document: %v\n%s", err, fh.out.String())
+	}
+	if doc.End == nil || doc.End.Kind != "clean" || doc.End.Text != "clean after 2 fix cycles" || doc.State != store.PRReviewed || doc.Error != "" ||
+		doc.Request == nil || doc.Request.Daemon != daemonFactoryWord || doc.Request.Kind != factory.ReqFix {
+		t.Fatalf("json = %+v end %+v request %+v", doc, doc.End, doc.Request)
+	}
+	actContains(t, fh.errb.String(), "fx-fixer fix cycle 1 of 3: fixing")
+	if strings.Contains(fh.out.String(), "fx-fixer fix cycle") {
+		t.Errorf("progress on stdout:\n%s", fh.out.String())
 	}
 }
 
@@ -1310,19 +1805,24 @@ func TestFixWaitOnAFixHeldForTheFixersPauseSaysWhenItEnds(t *testing.T) {
 }
 
 // The twin of the held fixes above for a PR the factory fixes: the
-// factory's held fix is its first cycle in line (pr_work queued), and
-// --wait says when it starts in the words of the factory's verdict, which
-// reads what holds it ("a fix is queued: it starts when one of 2 fix loops
-// is free (…)"), else the verdict's own words when it names no hold ("at
-// the factory's next tick"); magnum's held fix row of the PR from before
-// the flip is not read, and a next cycle in line is a loop, not a held fix.
+// factory's held fix is its first cycle in line (pr_work queued) whose
+// verdict reads what holds it ("a fix is queued: it starts when one of 2
+// fix loops is free (…)"), and --wait says when it starts in those words;
+// magnum's held fix row of the PR from before the flip is not read, and a
+// next cycle in line is a loop, not a held fix. A first cycle in line that
+// nothing names held (no verdict, or one that says it starts at the
+// factory's next tick) is no held fix: --wait follows the loop from it to
+// its end (T7d; before the follower it said that the fix starts at the
+// factory's next tick, and followed nothing).
 func TestFixWaitOnAFixTheFactoryHoldsInLineSaysWhenItStarts(t *testing.T) {
 	when := "when one of 2 fix loops is free (2 of [factory] fix_max_active = 2 are at work)"
 	for _, tc := range []struct {
 		name, verdict, want string
+		follows             bool
 	}{
-		{"its verdict says what holds it", fixwork.QueuedFixWords + when, when},
-		{"no verdict", "", fixwork.QueuedFixNextTick},
+		{name: "its verdict says what holds it", verdict: fixwork.QueuedFixWords + when, want: when},
+		{name: "no verdict", follows: true},
+		{name: "a verdict that says it starts at the factory's next tick", verdict: fixwork.QueuedFixWords + fixwork.QueuedFixNextTick, follows: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fh := newFactoryHarness(t) // the fix goes to the factory daemon (fix_route.go)
@@ -1334,14 +1834,31 @@ func TestFixWaitOnAFixTheFactoryHoldsInLineSaysWhenItStarts(t *testing.T) {
 				f.file(trialRepo, 5, "open.json", fixwork.OpenVerdict{Verdict: fixwork.OpenWaits, Why: tc.verdict, Head: "abc1234", At: time.Now()})
 			}
 			fh.answerAll(registry.RequestDone, "queued a fix of zhuravel/trial#5")
+			step := 0
+			fh.magnum = func(*actHarness) { // the factory's next ticks start the fix, then its loop ends clean
+				switch step++; step {
+				case 3:
+					fh.loopAt(registry.PRWorkFixing, 1)
+				case 5:
+					fh.loopAt(registry.PRWorkIdle, 1)
+					fh.factoryEvent("fix.done", "the fix loop ends clean after 1 fix cycle: the re-review of b2b2b2b found nothing")
+				}
+			}
 			if code := h.cmd("fix", trialRepo+"#5", "--wait", "--yes"); code != 0 {
 				t.Fatalf("exit %d: %s", code, h.errb.String())
 			}
 			out := h.out.String() + h.errb.String()
-			actContains(t, out, "zhuravel/trial#5: nothing to follow yet: the fix starts "+tc.want+" (`magnum status zhuravel/trial#5` shows it then)")
 			if strings.Contains(out, "GitHub budget") {
 				t.Errorf("magnum's held fix row of a PR the factory fixes was read:\n%s", out)
 			}
+			if tc.follows {
+				actContains(t, out, "fx-fixer fix cycle 1 of 3: in line", "fx-fixer fix cycle 1 of 3: fixing", "zhuravel/trial#5: clean after 1 fix cycle")
+				if strings.Contains(out, "nothing to follow yet") {
+					t.Errorf("a fix nothing holds was not followed:\n%s", out)
+				}
+				return
+			}
+			actContains(t, out, "zhuravel/trial#5: nothing to follow yet: the fix starts "+tc.want+" (`magnum status zhuravel/trial#5` shows it then)")
 			if h.sleeps > 3 {
 				t.Errorf("slept %d times: it followed a held fix", h.sleeps)
 			}
@@ -1360,6 +1877,21 @@ func TestFixDryRunDoesNotFollow(t *testing.T) {
 	}
 	if h.sleeps > 3 {
 		t.Errorf("slept %d times: a dry run was followed", h.sleeps)
+	}
+}
+
+// The twin for a PR the factory fixes: its dry run starts no loop either,
+// so --wait follows nothing, however the factory's work stands.
+func TestFixDryRunOnAFactoryPRDoesNotFollow(t *testing.T) {
+	fh := newFactoryHarness(t)
+	fh.ownPR(store.PRReviewed)
+	fh.loopAt(registry.PRWorkReviewing, 1)
+	fh.answerAll(registry.RequestDone, "dry run: would queue a fix of zhuravel/trial#5")
+	if code := fh.cmd("fix", shopRef, "--dry-run", "--wait"); code != 0 {
+		t.Fatalf("exit %d: %s", code, fh.errb.String())
+	}
+	if fh.sleeps > 3 || strings.Contains(fh.out.String()+fh.errb.String(), "fx-fixer fix cycle") {
+		t.Errorf("slept %d times: a dry run was followed:\n%s", fh.sleeps, fh.out.String())
 	}
 }
 

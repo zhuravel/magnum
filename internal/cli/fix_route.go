@@ -429,10 +429,10 @@ func factoryNothingToMerge(res factoryOutcome) bool {
 // dry run first, and y sends the request bound to it (the plan's own Ref
 // and Kind with it, which the factory checks: askedFor); --yes and a
 // script bind nothing. A dry run, and the answer to any request of a
-// factory run with --dry-run, prints the plan's words. --wait follows
-// nothing of magnum's records, which say nothing of the factory's loop
-// (amendment C2 of T7c): it says when a fix held in line starts, or that
-// the factory's loop is not followed yet, and exits as the request did.
+// factory run with --dry-run, prints the plan's words. --wait follows the
+// factory's loop from the factory's records (factoryFollow), never from
+// magnum's, which say nothing of it; a fix the factory holds in line says
+// when it starts instead (fixHeldForRestart).
 func factoryFixMain(ctx context.Context, c *Context, d *actDeps, t actTarget, label string, o fixOpts, out fixJSON, seen string) int {
 	r := factoryFixRequest(factory.PRRef{Repo: t.full(), Number: t.PR.Number}, o, seen)
 	if o.dryRun {
@@ -464,6 +464,14 @@ func factoryFixMain(ctx context.Context, c *Context, d *actDeps, t actTarget, la
 	if code, ok := fixConfirm(ctx, c, d, label, cmp.Or(login, "you"), question, o); !ok {
 		return code
 	}
+	// --wait follows the loop from the factory's events after the newest
+	// one before the request: what the request starts comes after it. A
+	// registry that does not read leaves the cursor at its start; only an
+	// end after the loop came to rest ends it (factoryEndOf).
+	start, cursor := d.now(), int64(0)
+	if o.wait && !o.dryRun {
+		cursor, _ = factoryread.LastEvent(ctx, d.Layout)
+	}
 	res, err := d.sendFactory(ctx, r.kind, r.payload, d.Quick)
 	if err != nil {
 		return fixFail(c, o, out, fmt.Errorf("%s: %w", label, err))
@@ -492,7 +500,7 @@ func factoryFixMain(ctx context.Context, c *Context, d *actDeps, t actTarget, la
 		}
 	}
 	if o.wait && !o.dryRun && !planned && !nothing && !res.Pending() && !fixHeldForRestart(ctx, c, d, t, label, o) {
-		fmt.Fprintf(fixProgress(c, o), "%s: the factory's fix loop is not followed yet: `magnum status %s` shows it\n", label, label)
+		return factoryFollow(ctx, c, d, t, label, cursor, start, o, out)
 	}
 	if o.json {
 		if pr, err := d.Store.PRByID(ctx, t.PR.ID); err == nil {

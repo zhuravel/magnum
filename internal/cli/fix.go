@@ -10,7 +10,8 @@ package cli
 // sentence this prints, the refusals included; --wait follows the loop with
 // the review follower until the loop's row is gone and says how it ended.
 // On a PR the factory fixes each of them goes to the factory daemon
-// instead (fix_route.go), and --wait follows nothing yet.
+// instead (fix_route.go), and --wait follows the factory's loop from its
+// records (fix_follow.go).
 
 import (
 	"cmp"
@@ -28,9 +29,11 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/factory"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
 )
@@ -145,8 +148,10 @@ func newFixCmd(c *Context) *cobra.Command {
 			"same questions and its answer: --ci and --decide ask y/N on the factory's plan and bind the y to it, and --done "+
 			"goes to the factory for the attention its loop raised (one magnum raised itself before the handover stays "+
 			"magnum's). With no factory daemon running nothing is queued, a PR whose owner row does not read is refused, an "+
-			"answer that has not come stays queued (the factory drops a request 30 minutes old), and --wait does not follow "+
-			"the factory's loop yet (`magnum status` shows it). --drop-push, --handover and --drained stay magnum's.\n\n"+
+			"answer that has not come stays queued (the factory drops a request 30 minutes old), and --wait follows the "+
+			"factory's loop from its records (its phase, its loop record and its events) and says how it ended in magnum's "+
+			"words (\"not started\" for a queued fix the factory dropped or refused at its start, which only it has). "+
+			"--drop-push, --handover and --drained stay magnum's.\n\n"+
 			"The factory takes the fix loop over (the handover): --handover <pr> hands one own PR's fixes to the factory, at "+
 			"once when none of magnum's fix work is in flight on it, else once that ends (magnum starts no new loop on it "+
 			"meanwhile, and a loop in flight ends at its cycle boundary, with no next cycle); --handover all does so for every "+
@@ -486,14 +491,19 @@ func attentionSum(msg string) string {
 // role's agent kind is paused (engine.KVPRFixHeld): no loop runs before the
 // restart, the budget's recovery or the pause's end, so --wait has nothing
 // to follow yet, and it says when the fix starts. For a PR the factory
-// fixes, the factory's held fix is its first cycle in line, which starts
-// when its verdict says (factoryread.FixLoop.Starts); magnum's held fix row
-// of such a PR, from before its flip, is not read.
+// fixes, the factory's held fix is its first cycle in line whose verdict
+// names what holds it (factoryread.FixLoop.Starts: a drain, a pause, the
+// GitHub budget, a free loop); one that nothing names held (no verdict,
+// or one that says it starts at the factory's next tick) is the loop
+// --wait follows from its start (factoryFollow). Magnum's held fix row of
+// such a PR, from before its flip, is not read.
 func fixHeldForRestart(ctx context.Context, c *Context, d *actDeps, t actTarget, label string, o fixOpts) bool {
 	when := ""
 	owners := fixOwnersOf(ctx, d.Store, d.Layout, d.Cfg, []fixPR{{id: t.PR.ID, repo: t.full(), number: t.PR.Number}})
 	if loop, factory, _ := owners.of(t.PR.ID, t.full(), t.PR.Number); factory {
-		when = loop.Starts()
+		if s := loop.Starts(); s != fixwork.QueuedFixNextTick {
+			when = s
+		}
 	} else if raw, held, err := d.Store.GetKV(ctx, engine.KVPRFixHeld(t.PR.ID)); err == nil && held {
 		when = engine.HeldFixStarts(raw)
 	}
@@ -729,8 +739,20 @@ func (w *fixWatch) done(ctx context.Context, pr store.PR) (code int, done bool) 
 		fmt.Fprintf(f.progress, "%s: %s\n", f.label, end.Text)
 		return 0, true
 	}
-	ew := f.c.Stderr
 	why, ok := prAttention(ctx, f.d.Store, pr, f.label)
+	return sayFixEnd(f, end, why, ok), true
+}
+
+// sayFixEnd says how the followed loop ended, end, one that failed with
+// the attention it left you (why, when ok): a call per finding counted on
+// the end's line and each on a line of its own below, else the end and
+// its fix. It is the exit code.
+func sayFixEnd(f *reviewFollower, end fixEnding, why attention.Reason, ok bool) int {
+	if end.code() == 0 {
+		fmt.Fprintf(f.progress, "%s: %s\n", f.label, end.Text)
+		return 0
+	}
+	ew := f.c.Stderr
 	switch {
 	case ok && end.Kind == fixEndNeedsYou && len(why.Steps) > 0:
 		// A call per finding: counted on the end's line, each on its own below.
@@ -747,7 +769,7 @@ func (w *fixWatch) done(ctx context.Context, pr store.PR) (code int, done bool) 
 	default:
 		fmt.Fprintf(ew, "%s: %s\n", f.label, end.Text)
 	}
-	return end.code(), true
+	return end.code()
 }
 
 // fixEndOf reads how the PR's loop ended from the events at or after start:

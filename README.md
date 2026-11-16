@@ -4229,8 +4229,22 @@ the `c` key of the board, the status dashboard and the factory screen start a CI
   fix is on. With no factory daemon running (as `magnum factory
   install` trusts it: its pidfile's process and its `work.json`) nothing is queued; an owner row that does not read
   refuses the action; an answer that has not come within the wait stays queued, says so, and expires 30 minutes
-  after it was queued. `--drop-push`, `--handover` and `--drained` stay Magnum's, and `--wait` does not follow the
-  factory's loop yet (it says so; `magnum status` shows it). `--json` names such a request `"daemon": "factory"`.
+  after it was queued. `--drop-push`, `--handover` and `--drained` stay Magnum's. `--json` names such a request
+  `"daemon": "factory"`.
+- `magnum fix --wait` and `magnum merge-parent --wait` on a PR the factory fixes follow the factory's loop from its
+  own records, read only: its PR work's phase and cycle (`fx-fixer fix cycle 1 of 3: local review`), what its
+  queued fix waits for (`waiting: the fix waits for a free loop: …`, its `fix.waits`), its loop record and the
+  work's events written after the request (by the newest event's id before it, each poll reading only the later
+  ones), beside Magnum's own PR states and the re-review's runs. The loop is over once its work rests (idle, or
+  held for you) and an end of the factory's came after that, and the end is said in Magnum's words: `clean after
+  2 fix cycles` (with what the last fixer did not read of the other reviewers' items), `pushed nothing: the fixer
+  replied in 2 threads`, `needs you: …` with its `fix:` line, a merge of the parent, `ended: …` and `aborted`
+  (the factory's stop serves `magnum abort` and `magnum ignore` alike, so an ignore says `aborted` alone). The
+  factory's own: `not started: …` for a queued fix it dropped or refused at its start, and a rest with no end
+  says "the fix loop ended, but the factory recorded no end for it". A fix it holds in line under a verdict that
+  names the hold says when it starts, as before; one that nothing names held (no verdict, or "at the factory's
+  next tick") is followed from its start. `--timeout` and `--json` work as for Magnum's loop, and a registry that
+  does not read is said and read again at the next poll.
 - `magnum logs <ref>` shows `fix.start`, `fix.conflict_unchecked`, `fix.compacted`, `fix.fresh_session`, `fix.context_unknown`,
   `fix.pushed`, `fix.push_confirming`, `fix.push_confirmed`, `fix.push_confirmed_late`, `fix.replied`, `fix.waiting`,
   `fix.round_ignored`, `fix.needs_you`, `fix.time_up`,
@@ -4721,8 +4735,8 @@ stages = [
   loop of a PR it fixes (below), and it answers the drop of its held merge, the dry runs of fix off, on and done,
   `magnum fix` on a next cycle still waiting in line, `--done` on a merge ready, the stop of a loop record that does not
   read and the drain, which a loop that waits on it does not hold, and the CLI's fix commands and the screens' keys
-  reach it for a PR it fixes (above), but `magnum fix --wait` and `magnum open` on its loop come with the next build
-  of the fix lane, so
+  reach it for a PR it fixes (above) and `magnum fix --wait` follows its loop, but `magnum open` on its loop comes
+  with the next build of the fix lane, so
   `magnum config` (which `magnum install`, `daemon-restart` and `factory install` run with the build that will run)
   fails on it, and a daemon that starts on it anyway takes it as `"off"` and says so in its log. What the lane does
   once the key is on: it imports, once per handover, the records

@@ -14,7 +14,9 @@
 // (CycleOf, RoundFilesOf), which magnum's re-review of a factory fix builds
 // on; and the fix loops of the PRs the factory fixes, with your opt-out,
 // the loop's record and the merge it holds for your y (ReadFixLoops), which
-// the board, `magnum status` and the factory screen show. It only reads:
+// the board, `magnum status` and the factory screen show, and the events of
+// such a loop's work after a cursor (LastEvent, FixEventsAfter), which
+// `magnum fix --wait` follows. It only reads:
 // the registry is opened read only
 // (mode=ro, never created, so nothing writes its file or its WAL), with a
 // busy timeout, and closed after each read; a task's files are read inside

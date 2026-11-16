@@ -610,30 +610,6 @@ func readShopLoop(t *testing.T, fh *factoryHarness) factoryread.FixLoop {
 	return loop
 }
 
-// Amendment C2 of T7c: until `magnum fix --wait` follows the factory's
-// loop (T7d), --wait on a PR the factory fixes sends the request, prints
-// its answer and follows nothing of magnum's (its loop row, from before
-// the flip, says nothing of the factory's loop): it says the factory's loop
-// is not followed yet and exits as the request did.
-func TestFixWaitOnAFactoryPRFollowsNothingOfMagnums(t *testing.T) {
-	fh := newFactoryHarness(t)
-	pr := fh.ownPR(store.PRReviewed)
-	fh.setFixRow(pr, engine.FixPhaseFixing, 1) // magnum's row from before the flip, which a follow would wait on
-	fh.f.work(trialRepo, 5, registry.PRWorkFixing, 1, nil)
-	fh.answerAll(registry.RequestDone, "queued a fix of "+shopRef)
-	if code := fh.cmd("fix", shopRef, "--wait", "--yes"); code != 0 {
-		t.Fatalf("exit %d: %s", code, fh.errb.String())
-	}
-	actContains(t, fh.out.String()+fh.errb.String(), "queued a fix of "+shopRef,
-		"zhuravel/trial#5: the factory's fix loop is not followed yet: `magnum status zhuravel/trial#5` shows it")
-	if fh.sleeps > 3 {
-		t.Errorf("slept %d times: it followed magnum's records", fh.sleeps)
-	}
-	if mreqs := fh.requests(); len(mreqs) != 0 {
-		t.Errorf("magnum's requests %+v, want none", mreqs)
-	}
-}
-
 // `magnum abort` on a PR the factory fixes stops its loop in any phase but
 // idle with the factory's stop, which takes back the re-review it forced
 // itself; magnum's abort goes too only for a round of magnum's that is not

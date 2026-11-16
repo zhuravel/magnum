@@ -32327,6 +32327,57 @@ skill versions); people add theirs to the sections before it, at the end of the 
     the fixer's (FixerAuthor), not the author's. TestTheRetroKnowsAFactoryFixersReplyByItsMarker pins it. It passed
     on the base, as the inventory inferred, so learn did not change. prompts/retro.md's "(magnum fix)" stays: it is
     the literal tag the retro gives either owner's fixer, and its words say what that tag is.
+  - `--wait` on the factory's loop (item 1, N6). C2's interim (send, print the answer, "the factory's fix loop is not
+    followed yet") and its two rows are gone. The follower reads the factory's records alone, read only: the PR
+    work's phase and cycle, its loop record (loop.json: the attention its end raised, OthersUnread) and the work's
+    events. The new reader factoryread.FixEventsAfter opens the registry read only, never makes it and never
+    migrates it. It reads the events whose words start with the work's key, after an id cursor, with bound
+    parameters, at most 200 a poll. The cursor is the newest event's id before the request goes out
+    (factoryread.LastEvent), so no poll reads the whole table or an event twice. Magnum's PR states and runs still
+    show, since the re-review is magnum's round. Magnum's loop row and fix events of the PR, from before the flip,
+    are never read.
+  - When the loop is over. The factory never removes its work row: its loop rests (idle, or held for you). It rests
+    first and writes its end after, so the end is the newest end event that came once the work rested
+    (pr_work.phase_at). The settle's fix.needs_you after a push comes while the loop is at work, so it ends nothing.
+    A rest with no end after it gets magnum's three polls of grace.
+  - The ends, in magnum's words where the end is the same (R5). fix.done is "clean after N fix cycles", N the
+    work's cycle, and the clean end names what the last fixer did not read of the other reviewers' items (from
+    loop.json). The factory's quiet end of a turn that pushed nothing and left nothing (fix.ended in the exported
+    words factory.PushedNothingEnd) is "pushed nothing: " and that cycle's fix.replied words. fix.needs_you and
+    fix.capped are "needs you: …", with the `fix:` lines of the attention loop.json says this end raised (one raised
+    before the rest is an earlier loop's: none then). A merge of the parent is said as magnum says it. fix.failed and
+    the other fix.ended are "ended: …". fix.stopped is "aborted". The factory's stop serves `magnum abort` and
+    `magnum ignore` alike, so an ignore says "aborted" alone: the factory holds no ignore of its own.
+  - The factory's own ends, which only its loop has. "not started: <why>" is a queued fix the factory dropped
+    (fix.dropped) or refused (fix.refused) at its start; magnum refuses such a fix in the request's answer, or holds
+    it. A rest with no end after the grace says "the fix loop ended, but the factory recorded no end for it
+    (`magnum status <ref>` shows what it left)"; magnum's "the fix loop is gone" names a row the factory never
+    removes. The JSON kind of the first is `not_started`.
+  - A held fix. `HeldFixStarts`' words for a fix the factory holds in line stay as T7a left them: its verdict's words
+    (FixLoop.Starts), "nothing to follow yet: the fix starts …". The factory queues every fix, and its next tick
+    starts it. So a first cycle in line that nothing names held (no verdict, or one that says it starts at the
+    factory's next tick) is no held fix: --wait follows it from its start. T7a's "no verdict" row said "nothing to
+    follow yet: the fix starts at the factory's next tick", from before there was a follower; it now follows the
+    loop, and a row for a next-tick verdict joins it.
+  - --timeout (N6). The follower is magnum's reviewFollower with the factory's end, so --timeout stops it in
+    magnum's words ("stopped following after 1m0s; the fix loop goes on …") and the loop goes on. A registry that
+    does not read is no end: the follower says so once and reads again at the next poll.
+  - Rows, each failing first with the follower cut (C2's interim), beside their magnum tests in fix_test.go:
+    TestFixWaitOnAFactoryPRFollowsToTheLoopsEnd, TestFixWaitOnAFactoryPRSaysACleanLoopDidNotReadTheOtherReviewers,
+    TestFixWaitOnAFactoryPRSaysHowTheLoopEnded (magnum's 17 rows, the factory's own and an earlier loop's
+    attention), TestFixWaitOnAFactoryPRSeesAStopWhileTheFixerWorks (an ignore says "aborted": a row that pins what
+    the factory says), TestFixWaitOnAFactoryPRGivesTheFactoryAMomentToRecordTheEnd (the twin of both
+    TestFixWaitDoesNotCallUnpushedRepliesASuccessWhenFindingsAreLeftToYou and
+    TestFixWaitGivesTheDaemonAMomentToRecordTheEnd), TestFixWaitOnAFactoryPRStopsFollowingAfterTheTimeout,
+    TestFixWaitOnAFactoryPRsRefusedRequestEndsAtOnce, TestFixWaitJSONOnAFactoryPRCarriesTheEnding,
+    TestFixWaitOnAFixTheFactoryHoldsInLineSaysWhenItStarts (T7a's, the twin of the three held fixes, with its follow
+    rows), TestFixDryRunOnAFactoryPRDoesNotFollow and, in merge_parent_test.go,
+    TestMergeParentWaitOnAFactoryPRSaysTheParentWasMerged; and TestFixWaitOnAFactoryPRReadsTheWorksEventsAfterItsRequestOnce
+    and TestFixWaitOnAFactoryPRReadsAgainARegistryThatDidNotRead. In factoryread:
+    TestFixEventsAfterReadTheWorksEventsAfterTheCursor and TestFixEventsAfterWritesNothing. In the factory:
+    TestAQuietEndSaysItPushedNothingInTheFollowersWords (the words the follower tells that end by). The refusal of
+    `[factory] fix = "on"` stays; FixOnRefused, the defaults comment and the README drop `--wait` from what the build
+    lacks.
 
 ## Learned rules
 

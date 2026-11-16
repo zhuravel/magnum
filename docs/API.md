@@ -51,7 +51,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [registrytest](#registrytest) | Package registrytest gives tests a factory registry without migrating one for each of them: the first call in a test binary migrates a template database in memory, and every call starts from a copy of its bytes. |
 | [runtime](#runtime) | Package runtime is the factory's agent runtime: the owner rows of its tasks in the factory's own agents store, the launches it records before any workspace exists, the prompt ledger that never sends a prompt of unknown delivery twice, the pauses that are not failures, and a watchdog with its recovery steps (docs/superpowers/specs/2026-11-03-factory-design.md, sections 4.3, 10 and 10.1). |
 | [stats](#stats) | Package stats measures how much the factory still asks of the operator: per task, the messages typed, the messages that only start a step, the answer batches, the card decisions, the operator's time on cards and the time a task waited on them, computed from the factory registry's evidence records alone (spans, inputs, questions, decisions and review rounds) and set against the baseline frozen before the first task (milestone 1's exit test); and, for a task with a published PR, the PR's quality: what the local review missed at magnum's first posted round (the escape checks) and the PR's CI failures after the publish (its CI checks). |
-| [factoryread](#factoryread) | Package factoryread is the review side's read of what the factory keeps: the local review round of a pull request the factory published, from its registry (factory.db), and the task's plan, ticket and answers, from the task's directory, for the review retro (DECISIONS "The review retro tags factory-origin misses and their stage"); and a task's local review rounds, their heads and roles and its answered questions with every answer they had, for the replay of a round as an eval case (LocalReview, `magnum eval add --local-task`), and a task's Codex mark and published PR before its replay (TaskCodex); and the factory's hold on the fixes of one of your PRs (LeaseOf), which magnum's review side reads, and the fix loops at work (FixJobs), which `magnum factory install --drain` waits for, and its CI records of such a PR (CIOf), which magnum's poll reads; and a round of the local review by its cycle's id, with the reports its folder holds (CycleOf, RoundFilesOf), which magnum's re-review of a factory fix builds on; and the fix loops of the PRs the factory fixes, with your opt-out, the loop's record and the merge it holds for your y (ReadFixLoops), which the board, `magnum status` and the factory screen show. |
+| [factoryread](#factoryread) | Package factoryread is the review side's read of what the factory keeps: the local review round of a pull request the factory published, from its registry (factory.db), and the task's plan, ticket and answers, from the task's directory, for the review retro (DECISIONS "The review retro tags factory-origin misses and their stage"); and a task's local review rounds, their heads and roles and its answered questions with every answer they had, for the replay of a round as an eval case (LocalReview, `magnum eval add --local-task`), and a task's Codex mark and published PR before its replay (TaskCodex); and the factory's hold on the fixes of one of your PRs (LeaseOf), which magnum's review side reads, and the fix loops at work (FixJobs), which `magnum factory install --drain` waits for, and its CI records of such a PR (CIOf), which magnum's poll reads; and a round of the local review by its cycle's id, with the reports its folder holds (CycleOf, RoundFilesOf), which magnum's re-review of a factory fix builds on; and the fix loops of the PRs the factory fixes, with your opt-out, the loop's record and the merge it holds for your y (ReadFixLoops), which the board, `magnum status` and the factory screen show, and the events of such a loop's work after a cursor (LastEvent, FixEventsAfter), which `magnum fix --wait` follows. |
 | [fixwork](#fixwork) | Package fixwork is the fix loop's code that both daemons need: magnum's engine, which runs the loop today, and the factory, which takes it over (DECISIONS "The fix loop moves into the factory"). |
 | [fsx](#fsx) | Package fsx holds the file helpers several packages share: an atomic file write, plain or confined to an os.Root, a replacement without disk syncs, a size-limited read of a regular file, plain or inside an os.Root, the check of a file holding a secret, an existence check and a canonical path. |
 | [github](#github) | Package github is magnum's GitHub access layer. |
@@ -6693,13 +6693,14 @@ func (f Factory) FixOnRefused() string
     on a next cycle still waiting in line, `--done` on a merge ready, the stop
     of a loop record that does not read and the drain, which a loop that waits
     on it does not hold ("The factory daemon's answers the routed fix commands
-    will reach"), and the CLI's fix commands and the screens' keys reach it
-    for a PR it fixes (the decide's, the CI fix's and the merge's among them;
-    T7c: "The fix actions on a PR the factory fixes go to the factory daemon");
-    but `magnum fix --wait` and `magnum open` on its loop (T7d) land with the
-    next build of the fix lane, and T7's last commit drops this: `magnum config`
-    fails on it, so no daemon is installed or restarted on it, and a daemon that
-    starts on it anyway treats the key as off and says so.
+    will reach"), and the CLI's fix commands and the screens' keys reach it for
+    a PR it fixes (the decide's, the CI fix's and the merge's among them; T7c:
+    "The fix actions on a PR the factory fixes go to the factory daemon"), and
+    `magnum fix --wait` follows its loop (T7d: "`magnum fix --wait` and `magnum
+    open` on a PR the factory fixes"); but `magnum open` on its loop (T7d)
+    lands with the next build of the fix lane, and T7's last commit drops this:
+    `magnum config` fails on it, so no daemon is installed or restarted on it,
+    and a daemon that starts on it anyway treats the key as off and says so.
 
 func (f Factory) Fixes() bool
     Fixes reports whether the factory fixes your own PRs ([factory] fix = "on").
@@ -14826,6 +14827,14 @@ const LocalRoundCap = 3 * time.Hour
     a round takes 39 minutes at the median, its roles' own timeouts end within
     the hour. `magnum factory install --drain` waits longer.
 
+const PushedNothingEnd = "the fixer pushed nothing and left you nothing: the fix loop ends"
+    PushedNothingEnd is how the fix.ended of a loop whose fixer pushed nothing
+    and left you nothing starts (the words after the work's key; what the fixer
+    did not get of the other reviewers' items may follow): the end magnum's loop
+    gives with fix.replied and the run's outcome "replied", which `magnum fix
+    --wait` tells by these words alone and says as magnum's, "pushed nothing:
+    " and the cycle's replies.
+
 const QAFixPrompt = "factory-qa-fix.md"
     QAFixPrompt is the prompt of the writer's fix turn of QA's defects:
     the coding stage's roles get it in place of their own prompt.
@@ -20516,21 +20525,23 @@ misses and their stage"); and a task's local review rounds, their heads and
 roles and its answered questions with every answer they had, for the replay
 of a round as an eval case (LocalReview, `magnum eval add --local-task`),
 and a task's Codex mark and published PR before its replay (TaskCodex);
-and the factory's hold on the fixes of one of your PRs (LeaseOf), which magnum's
-review side reads, and the fix loops at work (FixJobs), which `magnum factory
-install --drain` waits for, and its CI records of such a PR (CIOf), which
-magnum's poll reads; and a round of the local review by its cycle's id, with the
-reports its folder holds (CycleOf, RoundFilesOf), which magnum's re-review of a
-factory fix builds on; and the fix loops of the PRs the factory fixes, with your
-opt-out, the loop's record and the merge it holds for your y (ReadFixLoops),
-which the board, `magnum status` and the factory screen show. It only reads:
-the registry is opened read only (mode=ro, never created, so nothing writes
-its file or its WAL), with a busy timeout, and closed after each read; a task's
-files are read inside an os.Root of its directory. It knows the factory's schema
-only as far as these reads need (pr_links, review_findings, review_cycles,
-tasks, events, questions, question_answers, pr_work, which a factory older than
-it lacks) and never migrates it: internal/factory/registry owns it, whose types
-(registry.Question) the questions are read into.
+and the factory's hold on the fixes of one of your PRs (LeaseOf), which
+magnum's review side reads, and the fix loops at work (FixJobs), which `magnum
+factory install --drain` waits for, and its CI records of such a PR (CIOf),
+which magnum's poll reads; and a round of the local review by its cycle's id,
+with the reports its folder holds (CycleOf, RoundFilesOf), which magnum's
+re-review of a factory fix builds on; and the fix loops of the PRs the factory
+fixes, with your opt-out, the loop's record and the merge it holds for your y
+(ReadFixLoops), which the board, `magnum status` and the factory screen show,
+and the events of such a loop's work after a cursor (LastEvent, FixEventsAfter),
+which `magnum fix --wait` follows. It only reads: the registry is opened
+read only (mode=ro, never created, so nothing writes its file or its WAL),
+with a busy timeout, and closed after each read; a task's files are read inside
+an os.Root of its directory. It knows the factory's schema only as far as these
+reads need (pr_links, review_findings, review_cycles, tasks, events, questions,
+question_answers, pr_work, which a factory older than it lacks) and never
+migrates it: internal/factory/registry owns it, whose types (registry.Question)
+the questions are read into.
 
 CONSTANTS
 
@@ -20540,6 +20551,10 @@ const (
 	KindAnswers = "answers" // the operator's answers to the task's questions
 )
     The kinds of a task's files the retro's classifier reads (TaskFile.Kind).
+
+const FixEventsMax = 200
+    FixEventsMax bounds the events one FixEventsAfter returns: a follower that
+    reads them each poll reads the rest at the next.
 
 const TaskFileMax = 1 << 20
     TaskFileMax is the largest task file read, in bytes.
@@ -20561,6 +20576,13 @@ var ErrNoTask = errors.New("the factory's registry has no such task")
 
 
 FUNCTIONS
+
+func LastEvent(ctx context.Context, l paths.Layout) (int64, error)
+    LastEvent is the id of the newest event in the factory's registry of layout
+    l (read only, never created, never migrated): the cursor a follower reads
+    before its request goes out, so that what the request starts comes after it.
+    0 when the registry does not exist, has no fix work (a factory older than
+    it) or holds no event.
 
 func PhaseDoing(phase string, cycle int) string
     PhaseDoing is what a fix loop in phase at cycle does now, in the factory's
@@ -20621,6 +20643,26 @@ type FixAttention struct {
     when you lifted it (`magnum fix --done`; zero while it stands), when the
     factory read magnum's answer to the raise and the words of a raise magnum
     refused (Refused: magnum's PR row then keeps an attention of its own).
+
+type FixEvent struct {
+	ID   int64
+	At   time.Time
+	Kind string
+	Text string
+}
+    FixEvent is one event of a PR's fix work in the factory's audit log: its id
+    (a follower's cursor), when the factory wrote it, its kind and its words
+    after the work's key (Text: "the fix loop ends clean after 2 fix cycles:
+    …").
+
+func FixEventsAfter(ctx context.Context, l paths.Layout, pr PR, after int64) ([]FixEvent, error)
+    FixEventsAfter reads the events of the fix work of PR pr (its repository
+    as the factory stores it, FixLoop.PR) written after event after (an id),
+    oldest first, at most FixEventsMax: the ones whose words start with the
+    work's key ("<repo>#<n>: "), the key cut off. The registry of layout l is
+    opened read only, never created and never migrated, and read with one query
+    of bound parameters over the ids after the cursor; none when it does not
+    exist or has no fix work.
 
 type FixJob struct {
 	ID     int64

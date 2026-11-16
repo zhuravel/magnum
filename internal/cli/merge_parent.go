@@ -52,7 +52,7 @@ func newMergeParentCmd(c *Context) *cobra.Command {
 			"On a PR the factory fixes the merge, its plan, the push of a merge the factory holds for your y and --drop go to the "+
 			"factory daemon instead (with --json its plan is \"factory_plan\"), with the same questions; the y is bound to the "+
 			"factory's plan, which names the PR and the request's kind. With no factory daemon running nothing is queued, and "+
-			"--wait does not follow the factory's loop yet.",
+			"--wait follows the factory's loop from its records to its end, as it follows magnum's.",
 		func(pos []string) int { return runMergeParent(c, o, pos) })
 	fs := cmd.Flags()
 	fs.BoolVar(&o.wait, "wait", false, "follow the merge until it ends: merged, needs you, aborted or ended")

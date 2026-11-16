@@ -317,6 +317,31 @@ func TestAFixersTurnSettlesOnceAcrossARestart(t *testing.T) {
 	}
 }
 
+// A fixer's turn that pushed nothing and left you nothing ends its loop
+// quietly, idle, with fix.ended in the words `magnum fix --wait` tells
+// that end by (PushedNothingEnd, after the work's key), after the turn's
+// fix.replied, whose words it says beside "pushed nothing".
+func TestAQuietEndSaysItPushedNothingInTheFollowersWords(t *testing.T) {
+	r := newSettleRig(t)
+	w, run := r.fixerAtWork(r.fixes, shopPR)
+	r.report(run, nil)
+	r.rt.endFixer(run, store.RunEnded, "", false)
+	r.fixTick()
+	if got := r.work(w.ID).Phase; got != registry.PRWorkIdle {
+		t.Fatalf("the loop is %s, want it ended quietly", got)
+	}
+	ended, replied := r.events(0, "fix.ended"), r.events(0, "fix.replied")
+	if len(ended) != 1 || !strings.HasPrefix(ended[0].Text, workKey(w)+": "+PushedNothingEnd) {
+		t.Fatalf("fix.ended %+v, want one starting %q", ended, workKey(w)+": "+PushedNothingEnd)
+	}
+	if len(replied) != 1 || replied[0].ID > ended[0].ID || !strings.HasPrefix(replied[0].Text, workKey(w)+": the fixer replied in 2 threads") {
+		t.Fatalf("fix.replied %+v, want the turn's replies before the end", replied)
+	}
+	if l := r.loop(w.ID); l.Ended != "ended" {
+		t.Errorf("the loop's record says it ended %q, want ended", l.Ended)
+	}
+}
+
 // A push GitHub does not confirm settles late (the engine's late settle):
 // GitHub not answering keeps the loop in fixing, said once
 // (fix.push_confirming), for fixConfirmCap; then the fix fails as
