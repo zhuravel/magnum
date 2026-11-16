@@ -102,6 +102,13 @@ func (e *Engine) heldMergeOf(w registry.PRWork) (heldRead, bool) {
 	return heldRead{w: w, h: h, raw: raw}, ok
 }
 
+// heldStands reports whether the factory holds a merge for your y on PR
+// work w now (heldMergeOf: its record reads).
+func (e *Engine) heldStands(w registry.PRWork) bool {
+	_, ok := e.heldMergeOf(w)
+	return ok
+}
+
 // heldOf is the merge the factory holds for PR pr now (heldMergeOf of its
 // work), false for none.
 func (e *Engine) heldOf(ctx context.Context, pr PRRef) (heldRead, bool) {

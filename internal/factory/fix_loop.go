@@ -936,7 +936,12 @@ func (e *Engine) askMagnum(ctx context.Context, kind string, payload any) (int64
 // (`magnum fix` starts a new loop on those), only the attention you saw
 // (p.Seen, in the words magnum stores and shows: fixwork.AttentionMessage
 // of the why, clipped as magnum clips it; the review of T4a.2, its P2-1),
-// and only on a loop held for you.
+// and only on a loop held for you. Never a merge held for your y: an
+// attention that says "merge ready" (attention.MergeReady), or any while a
+// held merge's record stands (heldStands), is refused in the engine's words
+// (its fixDone: attention.FixAsks is false for it), since P pushes the
+// merge and `magnum merge-parent --drop` drops it (the review of T4c.2, its
+// ruling 1).
 func (e *Engine) doneFix(ctx context.Context, p FixDonePayload) (string, error) {
 	label := prLabel(p.PRRef)
 	w, err := e.reg.PRWorkOf(ctx, p.Repo, p.Number)
@@ -957,6 +962,11 @@ func (e *Engine) doneFix(ctx context.Context, p FixDonePayload) (string, error) 
 	case w.Phase != registry.PRWorkHeld || !ok || l.Attention == nil || !l.Attention.Lifted.IsZero():
 		return "", fmt.Errorf("the factory's fix loop on %s needs nothing of you (%s): `magnum fix --done` answers what a fix loop left you",
 			label, w.Phase)
+	case attention.MergeReady(l.Attention.Why) || e.heldStands(w):
+		// fix_held_merge.go: a merge held for your y asks P's y, never --done
+		// (the engine's fixDone: attention.FixAsks is false for "merge ready")
+		return "", fmt.Errorf("the factory's fix loop on %s asks for something else than calls you can mark done (%s): `magnum status %s` "+
+			"says what; nothing changed", label, textx.Clip(strings.Join(strings.Fields(textx.FirstLine(l.Attention.Why)), " "), 200), label)
 	case l.Attention.Cause != causeNeedsYou:
 		return "", fmt.Errorf("the factory's fix loop on %s asks for something else than calls you can mark done (%s): `magnum fix %s` starts "+
 			"a new loop", label, l.Attention.Cause, label)
