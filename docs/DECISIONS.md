@@ -31692,6 +31692,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
     findings now, read from magnum's registry at the start. A reviewer's comment cannot reach that branch (A2): the
     look reads no GitHub while a fix waits in line (readWanted: the queued fix holds the PR), and the start reads
     none, so a comment stays unseen, or moves the read's fingerprint and the decision says unknown.
+  - P3-2: TestACIFixAskOfABuildWithNoCIClientSaysItReadsNoCI pins ciBatch's guard (errNoCIClient; mutant: the guard
+    cut, a nil-pointer panic the request's answer reports). A read of the failed jobs that failed for no CI client now
+    says so as UnreadWhy, as a refused token does, so the ask answers "magnum cannot read why (this factory build
+    reads no CI on GitHub)", not a retry no later read can pass. Production always wires Deps.CI; the look calls no
+    Actions API without it (lookActs).
 
 ## Learned rules
 

@@ -127,7 +127,9 @@ type ciReader struct {
 // and the file's digest, never a line of it), and records the read in the
 // PR work's CI record (its Read). A read that failed (no client, a refused
 // token, the runs or the jobs unread) is Unread with no file, said once
-// (fix.ci_read_error, readFailed's words); a run whose newest attempt has
+// (fix.ci_read_error, readFailed's words); a refused token, and a build
+// with no CI client, say why (UnreadWhy: no later read works either, and
+// rule 11 names the CI as yours); a run whose newest attempt has
 // not ended is Running; a check of a run magnum named (its start or
 // re-run) that ran again since it failed (Moved) takes the failure back out
 // of r's facts: that run goes in the start's or the re-run's record
@@ -143,8 +145,11 @@ func (e *Engine) ensureCIRead(ctx context.Context, r ciReader) bool {
 	switch {
 	case err != nil:
 		read.Unread = true
-		if errors.Is(err, identity.ErrActionsNotGranted) {
+		switch {
+		case errors.Is(err, identity.ErrActionsNotGranted):
 			read.UnreadWhy = actionsNotGranted(as)
+		case errors.Is(err, errNoCIClient): // a build that reads no CI on GitHub (P3-2 of T4d.4's review)
+			read.UnreadWhy = errNoCIClient.Error()
 		}
 		if e.ciNote(*r.w, "ci_read", err.Error()) {
 			e.event(ctx, r.w.TaskID, "fix.ci_read_error", registry.PhaseFail, fmt.Sprintf("%s: the failed CI at %s, read as %s: %s", workKey(*r.w),

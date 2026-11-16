@@ -849,6 +849,25 @@ func TestAQueuedRequestCIFixStartsOnItsReadBeforeItsRunsCheckIsDue(t *testing.T)
 	}
 }
 
+// A factory build with no CI client (Deps.CI nil) answers a CI fix's ask,
+// its dry run too, that it reads no CI on GitHub, and does not panic (P3-2
+// of T4d.4's review: ciBatch's guard, errNoCIClient). The PR's record holds
+// the base's read of an earlier ask, whose failed jobs could not be read,
+// so the ask goes on to read them.
+func TestACIFixAskOfABuildWithNoCIClientSaysItReadsNoCI(t *testing.T) {
+	r := newCIRig(t)
+	r.ci.actionsErr = errors.New("connection reset by peer")
+	if q := r.askCI(true, nil); q.State != registry.RequestFailed || !strings.Contains(q.Result, "reading the failed jobs failed") {
+		t.Fatalf("the first dry run: %s %q", q.State, q.Result)
+	}
+	r.e.d.CI = nil
+	r.clock.Add(r.cfg.Pipeline.SettleMax.Duration) // the failed read stands no longer
+	q := r.askCI(true, nil)
+	if q.State != registry.RequestFailed || !strings.Contains(q.Result, "magnum cannot read why (this factory build reads no CI on GitHub)") {
+		t.Fatalf("the dry run with no CI client: %s %q", q.State, q.Result)
+	}
+}
+
 // The CI fix is recorded before its start, so the cap holds across a
 // restart: the record names it at the head before its first cycle is
 // queued; a start whose turn never went out does not count, and a CI fix
