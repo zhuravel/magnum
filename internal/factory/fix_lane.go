@@ -546,7 +546,11 @@ func (e *Engine) switchFix(ctx context.Context, p FixSwitchPayload, off bool) (s
 // magnum's answer included) asks magnum to take it back. A held fixer's
 // turn that waits for its settle is dropped with it: the answer says so,
 // and the turn's record stays in the PR work's folder until the next loop's
-// start retires it (beginLoop).
+// start retires it (beginLoop). In any phase, idle included, a loop record
+// that does not read is cleared (loopAside: moved aside, its bytes kept),
+// as the engine's abort clears a fix row it cannot read, so the open
+// verdict's "`magnum abort` clears it" holds once abort reaches the
+// factory's stop (T7c); one that reads is left alone when no loop runs.
 func (e *Engine) stopFix(ctx context.Context, pr PRRef) (string, error) {
 	w, err := e.reg.PRWorkOf(ctx, pr.Repo, pr.Number)
 	if errors.Is(err, registry.ErrNotFound) {
@@ -556,7 +560,7 @@ func (e *Engine) stopFix(ctx context.Context, pr PRRef) (string, error) {
 		return "", err
 	}
 	if w.Phase == registry.PRWorkIdle {
-		return fmt.Sprintf("no fix loop runs on %s", prLabel(pr)), nil
+		return e.stopIdle(ctx, w)
 	}
 	if w.Phase == registry.PRWorkPushing { // fix_held_push.go: the push of a merge held for your y
 		if res, ok := e.stopHeldPush(w); ok {
@@ -575,6 +579,7 @@ func (e *Engine) stopFix(ctx context.Context, pr PRRef) (string, error) {
 		return "", err
 	}
 	e.noteDrainWait(w, "", "") // restart.go: a stopped loop waits on no drain
+	cleared := e.clearUnreadLoop(w)
 	l := e.loopOf(w)
 	asked := reReviewAsked(w, l)
 	if asked { // its forced re-review goes too, in line or in its round, from the answer wait on (the reviewer's P3-3, the review's P3-3)
@@ -628,8 +633,43 @@ func (e *Engine) stopFix(ctx context.Context, pr PRRef) (string, error) {
 	if !released {
 		answer += "; its checkout goes once nothing holds it"
 	}
+	what, answer = what+cleared, answer+cleared
 	e.event(ctx, w.TaskID, "fix.stopped", registry.PhaseInfo, what)
 	return answer, nil
+}
+
+// stopIdle is your stop of PR work w that no loop runs on (idle): nothing
+// stops, and only a loop record that does not read is cleared
+// (clearUnreadLoop), as fix.stopped says; one that reads, or none, is left
+// as it is, and the answer is that no fix loop runs.
+func (e *Engine) stopIdle(ctx context.Context, w registry.PRWork) (string, error) {
+	none := "no fix loop runs on " + workKey(w)
+	if _, _, err := e.readLoop(w); err == nil {
+		return none, nil
+	}
+	cleared := e.clearUnreadLoop(w)
+	if cleared == "" {
+		return "", fmt.Errorf("%s, and its loop record, which does not read, could not be cleared: it stays as it is (the factory's log says "+
+			"why); ask again", none)
+	}
+	e.event(ctx, w.TaskID, "fix.stopped", registry.PhaseInfo, workKey(w)+": no fix loop runs"+cleared)
+	return none + cleared, nil
+}
+
+// clearUnreadLoop clears PR work w's loop record that does not read
+// (loopAside) at your stop, and says so after the stop's words ("; the
+// fix loop's unreadable record is cleared: moved aside to <path>"), "" when
+// it reads, there is none, or it could not be moved (logged).
+func (e *Engine) clearUnreadLoop(w registry.PRWork) string {
+	aside, err := e.loopAside(w)
+	switch {
+	case err != nil:
+		e.log.Warn("fix lane: clear an unreadable loop record at a stop", "work", w.ID, "err", err)
+		return ""
+	case aside == "":
+		return ""
+	}
+	return "; the fix loop's unreadable record is cleared: moved aside to " + aside
 }
 
 // fixerRoleOf is the fixer of the PRs of watch w (FactoryFixerFor: the

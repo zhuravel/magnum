@@ -523,6 +523,25 @@ func (e *Engine) writeLoop(w registry.PRWork, l fixLoop) error {
 	return fsx.WriteFileAtomic(e.loopPath(w), b, 0o600)
 }
 
+// loopAside moves PR work w's loop record aside when it does not read, to
+// loop.json.unread-<UTC time> beside it (its bytes kept for a repair): your
+// stop clears it so (stopFix), as the engine's abort clears a fix row it
+// cannot read, and the PR's open verdict no longer needs you for it
+// (FixBad: "`magnum abort` clears it"), and the next loop begins a record of
+// its own. aside is where it went, "" when the record reads or there is
+// none.
+func (e *Engine) loopAside(w registry.PRWork) (aside string, err error) {
+	if _, _, err := e.readLoop(w); err == nil {
+		return "", nil
+	}
+	path := e.loopPath(w)
+	aside = path + ".unread-" + e.now().UTC().Format("20060102T150405Z")
+	if err := os.Rename(path, aside); err != nil {
+		return "", err
+	}
+	return aside, nil
+}
+
 // loopOf is PR work w's loop record, a fresh one for a loop with none (a
 // record that cannot be read is logged, and the loop goes on without what
 // it carried).
