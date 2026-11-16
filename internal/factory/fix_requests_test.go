@@ -127,7 +127,9 @@ func (h *harness) ask(kind string, p any) registry.Request {
 // While [factory] fix is off (the default until the switch day), every PR
 // request of the fix lane, each kind with a payload the factory would take
 // and a dry run alike, is answered that the factory does not fix PRs yet,
-// naming the setting, and the fix lane is never asked.
+// naming the setting, and the fix lane is never asked. The answer is
+// FixOffRefusal's words alone, by which the CLI tells it (a stop of
+// `magnum ignore` or abort refused while fix is off names the way out).
 func TestEveryFixRequestIsAnsweredWhileFixIsOff(t *testing.T) {
 	work := &fakePRWork{}
 	h := newHarness(t, func(d *Deps) { d.PRWork = work })
@@ -146,7 +148,7 @@ func TestEveryFixRequestIsAnsweredWhileFixIsOff(t *testing.T) {
 				continue
 			}
 			q := h.ask(kind, p)
-			if q.State != registry.RequestFailed || !strings.Contains(q.Result, "the factory does not fix PRs yet") ||
+			if q.State != registry.RequestFailed || q.Result != FixOffRefusal || !strings.Contains(q.Result, "the factory does not fix PRs yet") ||
 				!strings.Contains(q.Result, `[factory] fix is "off"`) {
 				t.Errorf("%s %+v: %s %q, want the answer that the factory does not fix yet, naming [factory] fix", kind, p, q.State, q.Result)
 			}

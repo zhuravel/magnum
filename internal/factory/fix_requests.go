@@ -245,8 +245,16 @@ const fixAskedWait = 10 * time.Minute
 // bound on a comment's body.
 const maxReplyBytes = 65536
 
+// FixOffRefusal is every PR request's answer while [factory] fix is off
+// (errFixOff), the stop of a loop among them. The CLI tells this refusal
+// from any other by these words alone, never by a part of them: a stop of
+// `magnum ignore` or `magnum abort` it refuses names the way out (mute
+// now, ignore or abort once fix is on), and the refusal of a factory of
+// another build, whose words differ, is said as it comes.
+const FixOffRefusal = `the factory does not fix PRs yet: [factory] fix is "` + config.FactoryFixOff + `", so nothing was done`
+
 // errFixOff is every PR request's answer while [factory] fix is off.
-var errFixOff = fmt.Errorf("the factory does not fix PRs yet: [factory] fix is %q, so nothing was done", config.FactoryFixOff)
+var errFixOff = errors.New(FixOffRefusal)
 
 // errNoFixLane is a PR request's answer from a factory with [factory] fix
 // on and no fix lane (Deps.PRWork nil).

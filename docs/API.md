@@ -14804,6 +14804,14 @@ const FixModeMerge = "merge"
     FixModeMerge is the mode of a fix loop that merges the PR's parent alone
     (fixLoop.Mode; ReqMergeParent), as magnum's engine.FixModeMerge.
 
+const FixOffRefusal = `the factory does not fix PRs yet: [factory] fix is "` + config.FactoryFixOff + `", so nothing was done`
+    FixOffRefusal is every PR request's answer while factory fix is off
+    (errFixOff), the stop of a loop among them. The CLI tells this refusal from
+    any other by these words alone, never by a part of them: a stop of `magnum
+    ignore` or `magnum abort` it refuses names the way out (mute now, ignore
+    or abort once fix is on), and the refusal of a factory of another build,
+    whose words differ, is said as it comes.
+
 const HandoffFile = "handoff.md"
     HandoffFile is the file of a task's directory a release writes: how the task
     left its copy, for whoever claims a copy for it next.

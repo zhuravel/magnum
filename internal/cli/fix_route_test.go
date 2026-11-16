@@ -508,6 +508,57 @@ func TestIgnoreOnAFactoryPRStopsItsLoopAndNeverLeavesASilentHalf(t *testing.T) {
 	})
 }
 
+// P3-3 of T7c's review, amendment N3 of T7d: with [factory] fix = "off" the
+// factory refuses every PR request, its stop of a loop that rests (held,
+// queued, reviewing) among them (factory.FixOffRefusal). `magnum ignore`
+// and `magnum abort` of such a loop keep T7c's whole refusal: exit 1, and
+// nothing of magnum's is sent, since magnum's ignore alone would leave the
+// factory's queued fix or next cycle to start on the ignored PR once fix
+// is on, and a loop in reviewing to wait on its re-review; the refusal
+// names the way out: `magnum mute` stops magnum's reviews now, and ignore
+// or abort works once fix is on. A refusal of another kind, the words of a
+// factory of another build among them, carries no such words.
+func TestIgnoreAndAbortOfAFactoryLoopWhileFixIsOffNameTheWayOut(t *testing.T) {
+	const wayOut = "; `magnum mute zhuravel/trial#5` stops magnum's reviews now; `magnum ignore zhuravel/trial#5` (or abort) works once " +
+		"[factory] fix is on"
+	for _, tc := range []struct {
+		name, cmd, phase, answer string
+		round                    bool // magnum's own round in flight, which abort would abort too
+		wayOut                   bool
+	}{
+		{name: "ignore of a held loop", cmd: "ignore", phase: registry.PRWorkHeld, answer: factory.FixOffRefusal, wayOut: true},
+		{name: "abort of a held loop", cmd: "abort", phase: registry.PRWorkHeld, answer: factory.FixOffRefusal, round: true, wayOut: true},
+		{name: "abort of a queued fix", cmd: "abort", phase: registry.PRWorkQueued, answer: factory.FixOffRefusal, wayOut: true},
+		{name: "ignore of a loop in reviewing", cmd: "ignore", phase: registry.PRWorkReviewing, answer: factory.FixOffRefusal, wayOut: true},
+		{name: "another refusal", cmd: "ignore", phase: registry.PRWorkHeld,
+			answer: "the fixer of zhuravel/trial#5 could not be parked (herdr: no answer): its loop runs on"},
+		{name: "a factory of another build", cmd: "ignore", phase: registry.PRWorkHeld,
+			answer: "the factory does not fix PRs yet: [factory] fix is off, so nothing was done (an older build)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fh := newFactoryHarness(t)
+			state := store.PRReviewed
+			if tc.round {
+				state = store.PRReviewing
+			}
+			fh.ownPR(state)
+			fh.f.work(trialRepo, 5, tc.phase, 1, nil)
+			fh.answerAll(registry.RequestFailed, tc.answer)
+			fh.magnum = func(h *actHarness) { h.completePending(store.RequestDone, "done") }
+			if code := fh.cmd(tc.cmd, shopRef); code != 1 {
+				t.Fatalf("exit %d, want 1: %s%s", code, fh.out.String(), fh.errb.String())
+			}
+			actContains(t, fh.errb.String(), "magnum "+tc.cmd+": the factory did not stop the fix loop of zhuravel/trial#5: "+tc.answer)
+			if got := strings.Contains(fh.errb.String(), wayOut); got != tc.wayOut {
+				t.Errorf("the way out named %v, want %v:\n%s", got, tc.wayOut, fh.errb.String())
+			}
+			if freqs, mreqs := fh.freqs(), fh.requests(); len(freqs) != 1 || freqs[0].Kind != factory.ReqFixStop || len(mreqs) != 0 {
+				t.Fatalf("the factory's %v and magnum's %+v, want the factory's stop alone, nothing of magnum's", freqKinds(freqs), mreqs)
+			}
+		})
+	}
+}
+
 // Amendment C1 of T7c (carry-over 4, the CLI half): `magnum abort` takes a
 // PR the factory fixes as a target when its loop's record does not read,
 // though its work is idle and magnum's PR is reviewed, so FixBad's

@@ -4223,7 +4223,10 @@ the `c` key of the board, the status dashboard and the factory screen start a CI
   so "the fix row … cannot be read: `magnum abort` clears it" holds; Magnum's abort goes too only for a round of
   Magnum's that is not that re-review. `magnum ignore` and `I` stop the factory's loop first, then ignore the PR:
   when the factory's half does not happen nothing of Magnum's is sent, when Magnum's does not the command says the
-  loop is stopped and the PR not ignored, and either exits 1. With no factory daemon running (as `magnum factory
+  loop is stopped and the PR not ignored, and either exits 1. With `[factory] fix = "off"` the factory refuses its
+  stop of a loop that rests (held, queued, reviewing), so `magnum ignore` and `magnum abort` exit 1 with nothing of
+  Magnum's sent, and say the way out: `magnum mute <ref>` stops Magnum's reviews now, and ignore or abort works once
+  fix is on. With no factory daemon running (as `magnum factory
   install` trusts it: its pidfile's process and its `work.json`) nothing is queued; an owner row that does not read
   refuses the action; an answer that has not come within the wait stays queued, says so, and expires 30 minutes
   after it was queued. `--drop-push`, `--handover` and `--drained` stay Magnum's, and `--wait` does not follow the

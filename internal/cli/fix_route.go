@@ -563,7 +563,7 @@ func stopFactoryLoop(ctx context.Context, c *Context, d *actDeps, k stopKind, t 
 	}
 	switch {
 	case res.Failed():
-		return fail(fmt.Errorf("the factory did not stop the fix loop of %s: %s%s", label, res.Result(), notSent))
+		return fail(fmt.Errorf("the factory did not stop the fix loop of %s: %s%s%s", label, res.Result(), notSent, fixOffWayOut(res, label)))
 	case res.Pending():
 		return fail(fmt.Errorf("%s%s", res.pendingWords(label), notSent))
 	}
@@ -588,6 +588,23 @@ func stopFactoryLoop(ctx context.Context, c *Context, d *actDeps, k stopKind, t 
 		_ = writeJSON(c.Stdout, out)
 	}
 	return 0
+}
+
+// fixOffWayOut is the way out of the factory's refusal of its stop while
+// [factory] fix is off (P3-3 of T7c's review, amendment N3 of T7d): told by
+// factory.FixOffRefusal's words alone, so a factory of another build, whose
+// words differ, gets the plain refusal. Its loop stays as it is until fix
+// is on, and magnum's half is not sent either: magnum's ignore alone would
+// leave the factory's queued fix, or its next cycle, to start on the PR
+// magnum ignored once fix is on (the factory's start reads no mute), and a
+// loop in reviewing to wait on its re-review, which runs on a muted PR. So
+// `magnum mute` stops magnum's reviews now, and ignore or abort works once
+// fix is on. "" for any other refusal.
+func fixOffWayOut(res factoryOutcome, label string) string {
+	if res.Result() != factory.FixOffRefusal {
+		return ""
+	}
+	return fmt.Sprintf("; `magnum mute %s` stops magnum's reviews now; `magnum ignore %s` (or abort) works once [factory] fix is on", label, label)
 }
 
 // abortsRound says whether `magnum abort` on PR t, which the factory fixes

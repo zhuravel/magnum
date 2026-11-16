@@ -32303,6 +32303,31 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - No engine or factory code changed. There is no migration and no new key. The refusal of `[factory] fix = "on"`
     stays, and its list does not change.
 
+- **`magnum fix --wait` and `magnum open` on a PR the factory fixes, ignore and abort while fix is off, and the
+  retro's marker** (2026-11-17, T7d of the fix loop's move, with the brief check's amendments N1 to N6).
+  - ignore and abort while `[factory] fix = "off"` (P3-3 of T7c's review, N3). With the key off the factory refuses
+    every PR request, its stop of a loop that rests (held, queued or reviewing) among them. After the lift, you can
+    switch fix off with such loops left. Then `magnum ignore` and `magnum abort` of the PR keep T7c's whole
+    refusal: exit 1, and nothing of magnum's is sent. The refusal names the way out: "`magnum mute <ref>` stops
+    magnum's reviews now; `magnum ignore <ref>` (or abort) works once [factory] fix is on".
+  - Why magnum's half does not go on alone. With magnum's ignore alone, the factory's loop could still act on a PR
+    magnum ignored. The factory's start of a queued fix (fixStartable) reads no mute. Only the look's own queued fix
+    checks it (openOff, through lookStands). So once fix is on again, a queued fix or a next cycle would start on the
+    ignored PR. A loop in reviewing waits on a forced re-review, which runs on a muted PR too. A factory guard that
+    drops queued fixes on a muted PR would be a rule for every mute, and it is not this branch's.
+  - How the CLI tells it. The factory builds that refusal from an exported constant (factory.FixOffRefusal), and the
+    CLI adds the way out only when the answer is those words. A factory of another build, whose words differ, and
+    any other refusal get T7c's plain refusal. Rows: TestIgnoreAndAbortOfAFactoryLoopWhileFixIsOffNameTheWayOut (fix
+    off with a held loop, then `magnum ignore`; the same with `magnum abort`; a queued fix and a loop in reviewing;
+    a refusal of another kind and the words of another build), and TestEveryFixRequestIsAnsweredWhileFixIsOff, which
+    now holds every PR request's answer to FixOffRefusal's words.
+  - The retro's marker (item 3). The factory's fixer of a PR replies as the fix identity config.FactoryFixerFor gives
+    its watch, through `magnum fix-reply`, so its replies carry the fix marker. That identity is a configured one, and
+    the retro's own logins are every configured identity's (the engine's retroOwnLogins). So a marked reply of it is
+    the fixer's (FixerAuthor), not the author's. TestTheRetroKnowsAFactoryFixersReplyByItsMarker pins it. It passed
+    on the base, as the inventory inferred, so learn did not change. prompts/retro.md's "(magnum fix)" stays: it is
+    the literal tag the retro gives either owner's fixer, and its words say what that tag is.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill
