@@ -196,6 +196,23 @@ func TestMagnumFixKeepsANextCycleAtItsHeadAndMovesAQueuedFirstCycle(t *testing.T
 			t.Fatalf("fix.ended %+v", evs)
 		}
 	})
+	t.Run("a loop you stopped before its next cycle", func(t *testing.T) {
+		r, w, _ := cycle2InLine(t)
+		if q := r.ask(ReqFixStop, FixStopPayload{PRRef: shopPR}); q.State != registry.RequestDone {
+			t.Fatalf("the stop: %s %q", q.State, q.Result)
+		}
+		r.yourPush()
+		q := r.ask(ReqFix, FixPayload{PRRef: shopPR})
+		if q.State != registry.RequestDone || !strings.HasPrefix(q.Result, "queued a fix of example/shop#7 at ccccccc: ") {
+			t.Fatalf("magnum fix: %s %q, want a new loop queued, nothing ended", q.State, q.Result)
+		}
+		if got := r.work(w.ID); got.Phase != registry.PRWorkQueued || got.Cycle != 1 || got.Head != headC {
+			t.Fatalf("after magnum fix: %s, cycle %d at %s; want cycle 1 in line at %s", got.Phase, got.Cycle, got.Head, headC)
+		}
+		if evs := r.events(0, "fix.ended"); len(evs) != 0 {
+			t.Fatalf("fix.ended %+v: a stopped loop ends no second time", evs)
+		}
+	})
 	t.Run("a first cycle", func(t *testing.T) {
 		r := newSettleRig(t)
 		r.cfg.Factory.FixMaxActive = 1
