@@ -4,10 +4,14 @@ import (
 	"bytes"
 	"encoding/json"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/zhuravel/magnum/internal/attention"
+	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/factory/runtime"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/store"
 )
@@ -143,5 +147,61 @@ func TestTheStartsDecisionStartsNoFetchAndMakesNoRead(t *testing.T) {
 	r.e.waitBackground()
 	if got, n := git.fetchesOf(), r.threadReads(); len(got) != 1 || n != 1 {
 		t.Errorf("the look fetched %v and read GitHub %d times, want its base fetched and the PR read once: both were due", got, n)
+	}
+}
+
+// The look's Actions calls for a PR in a tick go over one batch, released
+// before any fixer starts (T4d.5's concern 1, for T4d.2's start). In the
+// tick the look reads the shop PR's head runs (a token minted for its
+// batch) and queues its loop on PR #8, and every batch minted is released
+// by the time that loop's fixer starts: the fake runtime counts the fake
+// CI's mints and releases at the fixer's start. startFixes runs only after
+// the whole look (fix_lane.go: lookOpen, autofixOwn, startFixes), and no
+// step that mints a batch reaches lookStart's queue (the runs read, the
+// re-run and the CI workflow's start come on a verdict with no work), so
+// the step's release before lookStart and its release at the step's end
+// are the same today: T4d.4's CI read, the first Actions call beside a
+// start, is the first to tell them apart. Mutant: the batch never ended
+// (both of lookOpenPR's endActs dropped).
+func TestTheLooksActionsBatchIsReleasedBeforeItsFixerStarts(t *testing.T) {
+	r := rerunLook(t)
+	eight := PRRef{Repo: "example/shop", Number: 8}
+	r.handedOver(eight, headB)
+	r.threads.set(8, r.colleagueThread(4322458370))
+	type batches struct{ minted, released int }
+	var mu sync.Mutex
+	var atStart []batches
+	r.rt.mu.Lock()
+	r.rt.fixer.onStart = func(runtime.FixerStart) {
+		r.ci.mu.Lock()
+		b := batches{released: r.ci.released}
+		for _, c := range r.ci.calls {
+			if strings.HasPrefix(c, "actions:") {
+				b.minted++
+			}
+		}
+		r.ci.mu.Unlock()
+		mu.Lock()
+		atStart = append(atStart, b)
+		mu.Unlock()
+	}
+	r.rt.mu.Unlock()
+	r.tick() // the shop PR's head runs read in its batch; PR #8's loop queued
+	if n := len(r.ci.callsOf("head_runs")); n != 1 {
+		t.Fatalf("the head's runs read %d times in the look's tick, want the shop PR's once", n)
+	}
+	if w, err := r.reg.PRWorkOf(r.ctx, eight.Repo, eight.Number); err != nil || w.Phase == registry.PRWorkIdle {
+		t.Fatalf("PR #8's work is %s (%v), want the look's loop queued in the same tick", w.Phase, err)
+	}
+	r.e.waitBackground()
+	r.tick()
+	r.e.waitBackground()
+	if n := r.fixersOf(eight); n != 1 {
+		t.Fatalf("%d fixers on PR #8, want the look's loop", n)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(atStart) != 1 || atStart[0].minted == 0 || atStart[0].released != atStart[0].minted {
+		t.Errorf("at the fixer's start the CI batches were %+v (minted, released), want every minted batch released", atStart)
 	}
 }

@@ -77,7 +77,8 @@ type fakeFixer struct {
 	resumeWait   func(n int) error
 	startRenewed bool // StartFixer parked an earlier loop's fixer of another identity
 	promptErr    error
-	typed        map[string]bool // by run: someone typed into the fixer's pane during it (FixerTyped)
+	typed        map[string]bool          // by run: someone typed into the fixer's pane during it (FixerTyped)
+	onStart      func(runtime.FixerStart) // runs at each StartFixer call, before it acts (with f.mu free)
 }
 
 // newFixerRun records a new working run of the fake fixer and returns its
@@ -89,6 +90,12 @@ func (f *fakeRuntime) newFixerRunLocked() (string, string) {
 }
 
 func (f *fakeRuntime) StartFixer(ctx context.Context, s runtime.FixerStart) (runtime.FixerTurn, error) {
+	f.mu.Lock()
+	on := f.fixer.onStart
+	f.mu.Unlock()
+	if on != nil {
+		on(s)
+	}
 	f.mu.Lock()
 	f.fixer.starts = append(f.fixer.starts, s)
 	f.fixer.calls = append(f.fixer.calls, "start")
