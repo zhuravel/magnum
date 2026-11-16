@@ -312,7 +312,7 @@ func readFixLoops(ctx context.Context, l paths.Layout, prs []PR) (*FixLoops, err
 			sel[i] = c
 		}
 	}
-	q := "SELECT " + strings.Join(sel, ", ") + " FROM pr_work"
+	q := "SELECT " + strings.Join(sel, ", ") + " FROM pr_work" //nolint:gosec // G202: fixLoopColumns or NULL, never input
 	if cols["number"] && len(numbers) > 0 {
 		q += " WHERE number IN (" + strings.TrimSuffix(strings.Repeat("?, ", len(numbers)), ", ") + ")"
 	} else {
