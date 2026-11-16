@@ -931,6 +931,10 @@ func (e *Engine) doneFix(ctx context.Context, p FixDonePayload) (string, error) 
 	if err != nil {
 		return "", err
 	}
+	if lookRaisedSeen(w.Ledger, p.Seen) { // fix_open_needs.go: the look lifts its own raise once you answer on GitHub
+		return "", fmt.Errorf("%s needs you for what the fixer left, which the factory's look raised, so `magnum fix --done` does not "+
+			"apply and nothing changed: %s", label, attention.LookLift)
+	}
 	l, ok, err := e.readLoop(w)
 	switch {
 	case err != nil:

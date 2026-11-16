@@ -1,23 +1,301 @@
 package factory
 
-// The look's needs you, by request to magnum (T4d.3 fills these hooks;
-// DECISIONS "The factory's open verdict"): the lift of the attention the
-// look's own raise holds, and the raise of what loops left you and the
-// alert of magnum's late review. Until T4d.3 lands the look lifts nothing,
-// raises nothing and alerts nothing: a verdict that needs you says so in
-// open.json alone, and the PR's row stays as magnum keeps it.
+// The look's needs you, by request to magnum (DECISIONS "The factory's
+// look raises and lifts its needs you by request"; the port of the
+// engine's fix_open_needs.go). What loops left open on a PR the factory
+// fixes (the verdict's Leftovers, rule 8) is raised on magnum's PR row by
+// request (fixwork.ReqFixAttention, Raise, cause "open"), silently, in the
+// engine's words (attention.LookRaiseText: the items' count and links,
+// never PR text), once per set of keys, only on a reviewed PR and only
+// with [factory] fix "on": the factory never writes magnum's PR row. The
+// ledger keeps the request (Ledger.Asked) until the look reads magnum's
+// answer at a later tick (lookAnswer, before the facts' Raised): a raise
+// magnum took is recorded (Raised, RaisedMsg: the message magnum stores,
+// fixwork.AttentionMessage of the words, so RaisedHere matches its row),
+// with a fix.open_needs_you event and an alert once per set of keys within
+// a day (Ledger.Alerted); one its table did not take is asked again at the
+// next ticks; one it refused is said once and asked again only once the PR
+// changed. The look lifts only its own raise (RaisedHere), with no loop at
+// work, on a whole fresh read that did not fail and was not cut, and with
+// magnum's review at the head, once none of the raised items is open: you
+// answered them, or their reviewer approved the PR since. It asks magnum
+// to lift by request in the raise's words (Raise false), which magnum
+// does only while the PR's attention is still those words, and forgets
+// the raise only once magnum's answer says it lifted
+// (fixwork.AttentionLifted), with fix.open_answered (liftWords); a lift
+// magnum refused is asked again openReadRetry later. A lift goes with the
+// key off too. magnum's late review of a head (Late, rule 5) is alerted
+// once per head, with fix.open_magnum_late.
 
-import "context"
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/zhuravel/magnum/internal/attention"
+	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/fixwork"
+	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/textx"
+)
+
+// causeOpen is the cause of the look's raise and lift of a PR's attention
+// (fixwork.AttentionPayload.Cause), which magnum's event names.
+const causeOpen = "open"
+
+// openKeys are the sorted keys of items.
+func openKeys(items []fixwork.Item) []string {
+	keys := make([]string, 0, len(items))
+	for _, it := range items {
+		keys = append(keys, it.Key)
+	}
+	slices.Sort(keys)
+	return slices.Compact(keys)
+}
+
+// openLinks are the links of items.
+func openLinks(items []fixwork.Item) []string {
+	var out []string
+	for _, it := range items {
+		if it.URL != "" && !slices.Contains(out, it.URL) {
+			out = append(out, it.URL)
+		}
+	}
+	return out
+}
+
+// lookRaisedSeen reports whether seen, the attention you saw (`magnum fix
+// --done`'s Seen), is the look's raise (attention.LookRaise, or the message
+// magnum stored for the one l recorded): the look lifts it itself once you
+// answer each item on GitHub, so the factory's fix_done refuses it.
+func lookRaisedSeen(l fixwork.Ledger, seen string) bool {
+	return seen != "" && (attention.LookRaise(seen) || seen == l.RaisedMsg)
+}
+
+// askPrint is what a refused raise waits to see change before it is asked
+// again: the PR's fingerprint (openPrint) and state.
+func askPrint(pr store.PR) string { return openPrint(pr) + "|" + pr.State }
+
+// lookAnswer reads magnum's answer to the step's request (s.l.Asked), in
+// the facts before Raised is read: a raise magnum took is recorded
+// (lookRaised), a lift it made forgets the raise (lookLifted), a refusal is
+// said once (lookRefused); a request magnum has not answered yet, and a
+// read that fails, are read again at the next tick. A request no longer in
+// magnum's table (Gone) is a raise taken when magnum's row shows it, and is
+// otherwise dropped, so the look asks again where it still applies.
+func (e *Engine) lookAnswer(ctx context.Context, s *lookStep) {
+	a := s.l.Asked
+	if !a.Waiting() {
+		return
+	}
+	got, err := e.d.Fixes.MagnumAnswer(ctx, a.Request)
+	pr := s.c.look.PR
+	switch {
+	case err != nil:
+		e.log.Info("fix lane: the look: read magnum's answer to its request", "work", s.c.in.w.ID, "request", a.Request, "err", err)
+	case got.State == store.RequestFailed:
+		e.lookRefused(ctx, s, cmp.Or(got.Answer, "magnum gave no words"))
+	case !got.Gone && got.State != store.RequestDone: // magnum answers it at its next tick
+	case a.Lift && !got.Gone && strings.Contains(got.Answer, fixwork.AttentionLifted):
+		e.lookLifted(ctx, s)
+	case a.Lift: // nothing to lift (the PR's attention is another one now), or gone: the raise is kept
+		s.l.Asked = nil
+	case !got.Gone || pr.State == store.PRNeedsAttention && store.Deref(pr.LastError) == fixwork.AttentionMessage(a.Why):
+		e.lookRaised(ctx, s)
+	default: // gone, and magnum's row does not show it: asked again
+		s.l.Asked = nil
+	}
+}
+
+// lookRaised records the raise magnum took (s.l.Asked): its keys and the
+// message magnum stores, with fix.open_needs_you and an alert, once per set
+// of keys within fixwork.LookAlertWindow.
+func (e *Engine) lookRaised(ctx context.Context, s *lookStep) {
+	a, w, now := s.l.Asked, s.c.in.w, e.now().UTC()
+	s.l.Asked = nil
+	s.l.Raised, s.l.RaisedMsg = a.Keys, fixwork.AttentionMessage(a.Why)
+	e.event(ctx, w.TaskID, "fix.open_needs_you", registry.PhaseInfo, workKey(w)+": "+s.l.RaisedMsg)
+	maps.DeleteFunc(s.l.Alerted, func(_ string, at time.Time) bool { return now.Sub(at) >= fixwork.LookAlertWindow })
+	id := fixwork.LookKeysID(a.Keys)
+	if _, ok := s.l.Alerted[id]; ok {
+		return
+	}
+	if s.l.Alerted == nil {
+		s.l.Alerted = map[string]time.Time{}
+	}
+	s.l.Alerted[id] = now
+	e.alert(ctx, w.TaskID, workKey(w)+" needs you: "+strings.TrimPrefix(s.l.RaisedMsg, attention.KindFix+": "))
+}
+
+// lookLifted forgets the raise magnum lifted, with fix.open_answered in the
+// lift's words (liftWords).
+func (e *Engine) lookLifted(ctx context.Context, s *lookStep) {
+	a, w := s.l.Asked, s.c.in.w
+	s.l.Asked = nil
+	s.l.Raised, s.l.RaisedMsg = nil, ""
+	e.event(ctx, w.TaskID, "fix.open_answered", registry.PhaseInfo, workKey(w)+": "+a.Words)
+}
+
+// lookRefused records magnum's refusal of the step's request, and says it
+// once (fix.attention), unless an earlier ask of the same was refused in
+// the same words.
+func (e *Engine) lookRefused(ctx context.Context, s *lookStep, why string) {
+	a, w := s.l.Asked, s.c.in.w
+	a.Refused = why
+	if a.Said == why {
+		return
+	}
+	a.Said = why
+	what := "raise the PR's attention for what the fixer left; the look's verdict lists it"
+	if a.Lift {
+		what = "lift the attention the look raised; the look asks again shortly"
+	}
+	e.event(ctx, w.TaskID, "fix.attention", registry.PhaseFail, fmt.Sprintf("%s: magnum refused to %s (%s, magnum request %d): %s",
+		workKey(w), what, causeOpen, a.Request, why))
+}
+
+// lookAsk asks magnum, by request, to raise (lift false) or lift the step's
+// PR's attention with why (the raise's keys; a lift's fix.open_answered
+// words), and keeps the request in the ledger (s.l.Asked). A request
+// magnum's table does not take is kept with why it failed, said once while
+// it fails, and asked again at the next ticks; prev is the ask it follows,
+// whose refusal is not said again in the same words.
+func (e *Engine) lookAsk(ctx context.Context, s *lookStep, lift bool, keys []string, why, words string) {
+	w, pr, prev := s.c.in.w, s.f.PR, s.l.Asked
+	a := &fixwork.LookAsk{Lift: lift, Keys: slices.Clone(keys), Why: why, Words: words, At: e.now().UTC(), Print: askPrint(pr)}
+	if prev != nil && prev.Lift == lift && slices.Equal(prev.Keys, keys) {
+		a.Said = prev.Said
+	}
+	id, err := e.askMagnum(ctx, fixwork.ReqFixAttention, fixwork.AttentionPayload{Repo: w.Repo, Number: w.Number, Raise: !lift, Cause: causeOpen,
+		Why: why, At: a.At})
+	s.l.Asked = a
+	if err == nil {
+		a.Request = id
+		return
+	}
+	a.Unsent = err.Error()
+	if prev != nil && prev.Unsent == a.Unsent && prev.Lift == lift && slices.Equal(prev.Keys, keys) {
+		return
+	}
+	verb := "raise the PR's attention for what the fixer left"
+	if lift {
+		verb = "lift the attention the look raised"
+	}
+	e.event(ctx, w.TaskID, "fix.attention", registry.PhaseFail, fmt.Sprintf("%s: magnum could not be asked to %s (%s): %s; the look asks "+
+		"again at its next ticks", workKey(w), verb, causeOpen, err))
+}
 
 // lookLift lifts, before the decision and after the facts, the attention
-// the look's own raise holds on the PR once you answered what it raised or
-// its reviewer approved it (the engine's openLift, about line 240 of its
-// fix_open.go): T4d.3's. It does nothing yet.
-func (e *Engine) lookLift(context.Context, *lookStep) {}
+// the look's own raise holds on the PR (RaisedHere) once none of the items
+// it raised is open (the engine's openLift): you answered them, or their
+// reviewer approved the PR since (fixwork.Item.Accepted), which its
+// fix.open_answered tells apart (liftWords). Only with no loop at work, on
+// a whole fresh read that did not fail and was not cut, and with magnum's
+// review at the head: a loop's, a round's or a failed run's Needs you, one
+// written during the look's read (magnum compares the words), and one
+// whose items the look cannot read are never lifted. A lift waits for
+// magnum's answer to the last one, and one magnum refused is asked again
+// openReadRetry after it; the key off lifts too. The PR's row stays as
+// magnum keeps it until magnum lifts: the next look decides on it.
+func (e *Engine) lookLift(ctx context.Context, s *lookStep) {
+	f, l := s.f, &s.l
+	if a := l.Asked; a != nil && a.Lift {
+		switch {
+		case a.Waiting():
+			return // magnum answers it at its next tick
+		case !l.RaisedHere(f.PR, f.Attention):
+			l.Asked = nil // the raise is no longer up: nothing to lift
+			return
+		case a.Refused != "" && e.now().Sub(a.At) < openReadRetry:
+			return
+		}
+	}
+	switch {
+	case !l.RaisedHere(f.PR, f.Attention), f.Fix != nil || f.FixBad, !f.Whole || f.Failed || len(f.Cut) > 0,
+		store.Deref(f.PR.ReviewedSHA) != f.PR.HeadSHA:
+		return
+	}
+	open, accepted := map[string]bool{}, map[string]string{}
+	for _, it := range f.Items {
+		if it.Accepted { // its reviewer approved since: it waits for no one (SortOpen)
+			accepted[it.Key] = strings.ToLower(it.By)
+		} else {
+			open[it.Key] = true
+		}
+	}
+	if slices.ContainsFunc(l.Raised, func(k string) bool { return open[k] }) {
+		return
+	}
+	var approvers []string
+	for _, k := range l.Raised {
+		if by, ok := accepted[k]; ok {
+			approvers = append(approvers, by)
+		}
+	}
+	e.lookAsk(ctx, s, true, l.Raised, l.RaisedMsg, liftWords(len(l.Raised), approvers))
+}
+
+// liftWords is what the lift of n raised items says, approvers the
+// reviewers (one per item) whose later approval accepted some of them
+// (lookLift): you answered the others.
+func liftWords(n int, approvers []string) string {
+	who := "the reviewer"
+	if len(slices.Compact(slices.Sorted(slices.Values(approvers)))) > 1 {
+		who = "the reviewers"
+	}
+	switch {
+	case len(approvers) == 0:
+		return "you answered what the fixer left; autofix goes on"
+	case len(approvers) == n:
+		return who + " approved what the fixer left; autofix goes on"
+	}
+	return "you answered what the fixer left, and " + who + " approved the rest; autofix goes on"
+}
 
 // lookRaise raises the PR's attention for what loops left you (the
-// verdict's Leftovers) or alerts magnum's late review once per head (Late),
-// in the acts after the decision (the engine's openRaise and openLate,
-// about lines 276-281), and reports whether it acted, for the decision
-// again: T4d.3's. It does nothing yet and reports false.
-func (e *Engine) lookRaise(context.Context, *lookStep) bool { return false }
+// verdict's Leftovers: the engine's openRaise) or alerts magnum's late
+// review once per head (Late: openLate), in the acts after the decision.
+// The raise is magnum's to make, by request (lookAsk), at its next tick:
+// the look decides again on magnum's row at its next look, so it reports
+// false, and the verdict meanwhile lists the leftovers.
+func (e *Engine) lookRaise(ctx context.Context, s *lookStep) bool {
+	if s.v.Late {
+		e.lookLate(ctx, s)
+		return false
+	}
+	keys, pr := openKeys(s.needs), s.f.PR
+	switch {
+	case !e.cfg.Factory.Fixes(): // the key off raises nothing new: the verdict lists the leftovers
+		return false
+	case pr.State != store.PRReviewed, len(keys) == 0, slices.Equal(keys, s.l.Raised):
+		return false
+	}
+	if a := s.l.Asked; a != nil && !a.Lift && slices.Equal(a.Keys, keys) {
+		switch {
+		case a.Waiting():
+			return false // magnum answers it at its next tick
+		case a.Refused != "" && a.Print == askPrint(pr):
+			return false // refused, and the PR did not change since
+		}
+	}
+	e.lookAsk(ctx, s, false, keys, attention.LookRaiseText(len(keys), openLinks(s.needs)), "")
+	return false
+}
+
+// lookLate alerts, once per head (Ledger.LateToasted), that magnum's review
+// of the step's head is late (rule 5's needs you), with a
+// fix.open_magnum_late event in the verdict's words and the head.
+func (e *Engine) lookLate(ctx context.Context, s *lookStep) {
+	w, pr := s.c.in.w, s.f.PR
+	if s.l.LateToasted == pr.HeadSHA {
+		return
+	}
+	s.l.LateToasted = pr.HeadSHA
+	e.event(ctx, w.TaskID, "fix.open_magnum_late", registry.PhaseInfo, fmt.Sprintf("%s: %s (head %s)", workKey(w), s.v.Why, pr.HeadSHA))
+	e.alert(ctx, w.TaskID, fmt.Sprintf("%s needs you: magnum's review of %s is late: %s %s", workKey(w), textx.ShortSHA(pr.HeadSHA), s.v.Why,
+		pr.URL))
+}

@@ -20769,6 +20769,11 @@ const HeldRestart = "restart"
     HeldRestart is a drain's held fix as Facts.Held carries it (its HeldFix.Why
     is "").
 
+const LookAlertWindow = 24 * time.Hour
+    LookAlertWindow is how long the factory's look alerts a set of raised
+    keys once (Ledger.Alerted): the window of the engine's toast of a fix's
+    attention.
+
 const NeedsWorkflowsWords = "needs Workflows on the App"
     NeedsWorkflowsWords are the words of every refusal of a push for want
     of the Workflows permission on the fixer App (the engine's pushMerge,
@@ -21201,6 +21206,11 @@ func KeepDecisions(old, msg string, open func(thread string) bool) string
     the fixer built is done and goes. A message with calls of its own is the
     fixer's last word on them (the decisions it did not build went back under
     them), and stays as it is.
+
+func LookKeysID(keys []string) string
+    LookKeysID names a set of raised keys (sorted, as Ledger.Raised keeps them)
+    in Ledger.Alerted: the first twelve hex digits of the SHA-256 of the keys,
+    one a line, as the engine's toast key of a raise named it.
 
 func LoopCalls(carried []FixCarry, entries []string, answered map[string]bool, report, prURL, ref string) ([]attention.FixCall, []string)
     LoopCalls are the calls of a loop's end: those carried from its earlier
@@ -22675,6 +22685,16 @@ type Ledger struct {
 	// magnum's events, as imported), which it never compares with it. 0 in a
 	// ledger of magnum's.
 	Cycles int64 `json:"cycles,omitempty"`
+	// Asked is the factory's look's request to magnum to raise or lift the
+	// PR's attention (ReqFixAttention: the factory never writes magnum's PR
+	// row), kept until the look read magnum's answer, and after a refusal
+	// until it asks again; nil in a ledger of magnum's, whose look raises
+	// and lifts in place.
+	Asked *LookAsk `json:"asked,omitempty"`
+	// Alerted are the sets of raised keys the factory's look alerted you
+	// of (by LookKeysID), with when: once a set within LookAlertWindow, as
+	// the engine's toast had a key per set. Empty in a ledger of magnum's.
+	Alerted map[string]time.Time `json:"alerted,omitempty"`
 }
     Ledger is what the look remembers of a PR (kvPRFixSeen): the keys the
     fixers of finished loops had (Handed, with when the look saw that loop end),
@@ -22692,6 +22712,11 @@ type Ledger struct {
     changes), and when the fix job last refused it otherwise, with its sentence
     (WaitAt, WaitWhy: tried again openReadRetry later), and the PR's current
     spell of activity (Spell, the settle's).
+
+func (l Ledger) Clone() Ledger
+    Clone is a copy of l that shares no map, slice or request with it:
+    the factory's look changes its step's ledger in place (a prune, a seed,
+    a request's answer) and compares it with the one it read before it writes.
 
 func (l Ledger) HandedReview(run string) bool
     HandedReview reports whether a loop worked on magnum's review of run.
@@ -22780,6 +22805,33 @@ type LocalRound struct {
     round of a full re-review. SkillHash and File are kept from the first shape
     and not read: the registry's skill hash is the one compared, and the round's
     reports are read from the round's own folder.
+
+type LookAsk struct {
+	Lift    bool      `json:"lift,omitempty"`
+	Keys    []string  `json:"keys,omitempty"`
+	Why     string    `json:"why"`
+	Words   string    `json:"words,omitempty"`
+	Request int64     `json:"request,omitempty"`
+	At      time.Time `json:"at"`
+	Print   string    `json:"print,omitempty"`
+	Unsent  string    `json:"unsent,omitempty"`
+	Refused string    `json:"refused,omitempty"`
+	Said    string    `json:"said,omitempty"`
+}
+    LookAsk is the factory's look's request to magnum of a raise (Lift false)
+    or a lift of the PR's attention (Ledger.Asked): the keys raised, the words
+    asked (Why: a raise's attention.LookRaiseText, a lift the message magnum
+    stored for the raise, which AttentionMessage keeps as it is), the words of a
+    lift's fix.open_answered once magnum lifted (Words), the request in magnum's
+    table (Request; 0 when the table did not take it, with why in Unsent,
+    said once while it fails), when the look asked, the PR's fingerprint and
+    state then (Print: a refused raise is asked again only once the PR changed),
+    and magnum's refusal (Refused), said once: Said is the refusal an earlier
+    ask of the same was said with.
+
+func (a *LookAsk) Waiting() bool
+    Waiting reports whether a is a request magnum has not answered yet:
+    its table took it, and no refusal was read.
 
 type LookRead struct {
 	Items    ExternalItems
