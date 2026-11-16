@@ -423,6 +423,36 @@ func TestKAbortsAFixLoop(t *testing.T) {
 	mustContain(t, viewOf(m), "no review of talkable#5 is running or queued (reviewed)")
 }
 
+// K reaches a PR the factory fixes whose fix loop record does not read
+// (PRBoardRow.FixUnread with FixLoop false, as the board fills an idle
+// work's loop.json that does not read), as `magnum abort` does (the CLI's
+// factoryLoopTarget): it asks, and y sends the abort, which the CLI routes
+// to the factory's stop. A record that does not read is no loop at work,
+// so P and c on the row are not refused as one: the daemon decides them.
+func TestKStopsAFactoryLoopWhoseRecordDoesNotRead(t *testing.T) {
+	unread := func(r *PRBoardRow) {
+		r.Author = "zhuravel"
+		r.FixUnread = "the factory fixes this PR, and its fix loop cannot be read (loop.json: unexpected end of JSON input)"
+	}
+	m, act := fixBoard(t, unread)
+	m, _ = send(t, m, keyMsg("K"))
+	if m.confirm == nil || len(act.calls) != 0 {
+		t.Fatalf("K on a PR whose fix loop record does not read asked %+v, ran %v\n%s", m.confirm, act.calls, viewOf(m))
+	}
+	mustContain(t, viewOf(m), m.confirm.question+" y/N")
+	if _, _ = boardAct(t, m, "y"); !slices.Equal(act.calls, []string{"abort talkable/talkable#5"}) {
+		t.Errorf("y called %v, want the abort of the row's ref", act.calls)
+	}
+	for _, key := range []string{"P", "c"} {
+		m, _, act := newBoard(t, 170, 40, PRBoardOptions{SelfLogins: boardSelf})
+		m, _ = send(t, m, prbDataMsg{rows: []PRBoardRow{actPR(unread)}})
+		m, _ = boardAct(t, m, key)
+		if strings.Contains(viewOf(m), "a fix loop works on it") || len(act.calls) != 1 || m.confirm == nil {
+			t.Errorf("%s on a PR whose fix loop record does not read called %v, asked %+v:\n%s", key, act.calls, m.confirm, viewOf(m))
+		}
+	}
+}
+
 // The dashboard knows a PR's fix loop from the status gather, on its slot's
 // row (where a PR whose fixer works shows: it is reviewed, so in no queue)
 // and on a queue row: K asks there and y sends the abort.

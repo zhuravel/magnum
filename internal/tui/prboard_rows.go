@@ -263,8 +263,9 @@ type PRBoardRow struct {
 	FixOff bool
 	// FixUnread says, in words, that the PR's fix loop cannot be read (the
 	// factory's registry of a PR it fixes, or its record of the loop), so
-	// the fields above say nothing of it; the card shows it. "" when it
-	// reads.
+	// the fields above say nothing of it; the card shows it, and K asks to
+	// stop it, as `magnum abort` reaches the factory's stop of such a loop.
+	// "" when it reads.
 	FixUnread string
 	// HeldMerge is the held-merge.diff (absolute) of the merge of the
 	// parent held for your y on the PR (magnum's, or the factory's for a PR

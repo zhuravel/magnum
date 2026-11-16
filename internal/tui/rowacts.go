@@ -188,7 +188,12 @@ type actRow struct {
 	// (PRBoardRow.FixLoop, PRRow.FixLoop), which K aborts although the PR
 	// stays reviewed while its fixer works. A fixer at work with no loop (a
 	// prompt of yours: PRBoardRow.Fixing without FixLoop) is none.
-	fixOff, fixLoop bool
+	// fixUnread says the PR's fix loop record cannot be read
+	// (PRBoardRow.FixUnread; false: it reads, or the screen does not know),
+	// which K stops too, as `magnum abort` reaches the factory's stop of a
+	// loop record that does not read (the CLI's factoryLoopTarget); it is no
+	// loop at work, so P and c do not refuse on it.
+	fixOff, fixLoop, fixUnread bool
 	// fixer is the login the PR's fixer pushes and replies as
 	// (PRBoardRow.Fixer, PRRow.Fixer; "" when the screen does not know),
 	// which f's question names.
@@ -365,7 +370,7 @@ func actionRefusal(a rowAct, r actRow) string {
 			return l + ": round in progress (" + stateLabel(r.state) + ")" + r.orKey(actAbort, "; %k kills it")
 		}
 	case actAbort:
-		if r.state != "" && !r.running() && !r.queued() && !r.paused() && !r.fixLoop {
+		if r.state != "" && !r.running() && !r.queued() && !r.paused() && !r.fixLoop && !r.fixUnread {
 			return "no review of " + l + " is running or queued (" + stateLabel(r.state) + ")"
 		}
 	case actIgnore:
@@ -971,7 +976,7 @@ func boardActRow(r PRBoardRow, label string, now time.Time) actRow {
 		pinned: r.Pinned, pinKnown: true, starred: r.Starred, muted: r.Muted || normState(r.State) == "ignored", mutedKnown: true,
 		hold: r.SlotHold, holdSlot: r.Slot, inSlot: r.Slot != "", slotKnown: true, mergedUnreviewed: r.MergedUnreviewed, flagDismissed: r.FlagDismissed,
 		auto: r.AutoApproved, autoKnown: true, snoozedUntil: r.SnoozedUntil, releaseAfter: r.ReleaseAfter, now: now,
-		needsMe: r.NeedsMe, approveAs: r.ApproveAs, flag: r.CodexFlag, fixOff: r.FixOff, fixLoop: r.FixLoop,
+		needsMe: r.NeedsMe, approveAs: r.ApproveAs, flag: r.CodexFlag, fixOff: r.FixOff, fixLoop: r.FixLoop, fixUnread: r.FixUnread != "",
 		attentionKind: r.AttentionKind, seen: r.AttentionSum, fixer: r.Fixer, stagings: r.Stagings}
 	if r.LastReview != nil {
 		row.reviewed = r.LastReview.CommitSHA
