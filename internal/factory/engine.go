@@ -678,6 +678,10 @@ type Engine struct {
 	// heldTips is when the tick last read GitHub's base tip of each PR
 	// work's held merge (fix_held_merge.go: heldTipDue), the loop's own.
 	heldTips map[int64]time.Time
+	// heldNoRegistry says the tick logged that magnum's registry file does
+	// not exist while the factory holds a merge (once per run;
+	// dropStaleHeldMerges), the loop's own.
+	heldNoRegistry bool
 	// requestFetch bounds a request's fetch of a PR's base (0:
 	// fixRequestFetch; fix_parent_request.go), which a test shortens.
 	requestFetch time.Duration

@@ -31029,6 +31029,127 @@ skill versions); people add theirs to the sections before it, at the end of the 
     switched off. T4d.4 has the other five (which identity mints, the push's token). New:
     TestARefusedStartMintsNoToken (the batch is had after the start's record: a start the factory refuses mints
     nothing; it fails with the client asked before startCI).
+- **The held push's guards, each with its row, and the fetch's words once** (2026-11-16, FU1, the follow-ups of
+  T4c.2's review P3-1 and of the T4d.1 merge review's P3-1). The held push writes workflow files with the fixer App's
+  Workflows token, and seven of its guards had no row; the code was right, so each row is proved by the mutant its
+  review names (each was run and fails its row, then the code was put back), in fix_held_guards_test.go:
+  - push-parents-unchecked: `TestAHeldMergeWhoseParentsAreNotTheHeldHeadAndTipIsDroppedAtThePush` (the merge's
+    parents, read in Isolated, are another head, another tip, one parent or the two swapped: refused, the hold
+    dropped, no Workflows token minted);
+  - push-landed-pushes: `TestAHeldMergeGitHubTookBetweenThePlanAndThePushSettlesAsPushed` (the push's Details read
+    shows the merge as the head: settled as pushed "as the push found it on GitHub", never "its head moved on
+    GitHub", nothing pushed);
+  - push-ref-gone-kept: `TestAHeldMergeWhoseRefIsGoneAtThePushIsDropped` (the ref gone, or naming another merge:
+    dropped; its other half, a read git cannot make, stays `TestAGitErrorReadingTheHeldRefKeepsTheHold`'s);
+  - push-token-ignored: `TestAHeldMergeWhoseAppLostWorkflowsIsRefusedAndStaysHeld` (the App lost Workflows between
+    the hold and the y: refused in the token's words, the merge kept for P);
+  - round-inflight-allows: `TestAHeldMergesYDuringARoundOfMagnumsIsRefused` (a round of magnum's in flight, or the
+    PR paused: the y refused, the merge kept);
+  - push-cancellable: `TestADrainDuringTheHeldPushLetsItRunToItsEnd` (the daemon's stop cancels the work off the
+    loop during git push: the push runs to its end, and the next daemon settles it as pushed);
+  - recover-landed-ignored: `TestARestartAfterGitHubTookTheHeldPushSettlesItAtTheRecovery` (a restart after GitHub
+    took the push settles it at the recovery, never "the merge stays held for P").
+  - The fetch's words: pushHanded and pushHeld wrapped fetchBase's error in "the fetch of master: …", whose own
+    error past the bound already says "the fetch of master took over 30 seconds: …", so the words named the fetch
+    twice. Both pass fetchBase's error as it is now (a fetch that fails within its bound keeps gitx's own words,
+    which name the fetch). This takes the place of "wrapped as the engine's and as pushHanded's" in the entry
+    above; the engine's words stay as they are. Rows, each failing first (the fetch named twice):
+    `TestAHandedPushsFetchPastItsBoundNamesTheFetchOnce` and the held push's
+    `TestTheHeldPushFetchesTheBaseThroughTheLanesOneFetcher`.
+- **The held merge's sweep and its two edges** (2026-11-16, FU1, T4c.2's review P3-2 and P3-3, with the brief check's
+  F3).
+  - P3-2, four rows of code that was right, each proved by its mutant (fix_held_sweep_test.go):
+    `TestARestartsStartupSweepsTheHeldRefsAndFilesNoRecordNames` (the start's own call of the sweep in recover.go;
+    sweep-dropped fails it, where the old test called the sweep itself), `TestTheSweepKeepsTheRefAndFileOfARecordThatDoesNotRead`
+    (a cut record and one that cannot be read keep their work's ref and held-merge.diff; sweep-unreadable, on the
+    refs' half and on the files' half, fails both rows), `TestTheSweepRemovesAHeldRefInAnotherCloneThanItsRecordNames`
+    (sweep-other-clone fails it) and `TestAHeldPushOfAFixOfFindingsWithNoCallSaysTheFindingsWait` (a fix of findings
+    whose loop carried no call: the push needs you with "the findings wait", fix.needs_you, no fix.ended;
+    pushed-findings-ends fails it, while the old row with a carried call passes it).
+  - P3-3, a restart between the hold's turn and its record. mergeHeld writes the turn with its hold (`heldTurn`,
+    outcome merge_held) before heldEnd's raise and record, so a restart in between ran the start's sweep over a
+    ref and a diff no record named yet, and P later dropped the record heldEnd wrote ("no longer holds the merge").
+    The sweep now keeps the ref and held-merge.diff a work's turn names (`turnHold`) when the work has no record,
+    the turn settled with the hold in it at the work's cycle, and its loop is still at work (a busy phase), the
+    one state the next daemon goes on from (afterSettle, heldEnd, the record). A crash after the loop's end (the
+    phase held) and before the record keeps the old rule: no record, so the sweep removes the ref and the file and
+    P plans a new merge (`TestTheStartRemovesHeldRefsAndFilesNoRowNames`, which the busy check's mutant fails).
+    Row, failing first (the start's sweep removed the ref): `TestARestartBetweenTheHoldsTurnAndItsRecordKeepsTheHeldMerge`
+    (merge ready, then the record, then P pushes it).
+  - P3-3 with F3, magnum's registry file gone. `FixCI` answered a missing registry as a PR not found, and the
+    three paths that drop a held merge on a PR row that is gone (the tick's dropStaleHeldMerges, J3's
+    heldBlocksFix and P's heldTargetOf) dropped every held merge. The answer tells them apart now:
+    `FixCIPR.NoRegistry` (magnumRegistry.FixCI, when the file does not exist; Found stays false, so every other
+    reader of FixCI is unchanged), never a guess from Found alone, and the held merge's paths read it through
+    `heldCI`, which turns it into a read that failed (errNoMagnumRegistry, "its file does not exist"). So the tick
+    keeps every held merge and logs it once per daemon run (`Engine.heldNoRegistry`), heldBlocksFix refuses as on
+    a read error ("magnum's registry cannot read … (its file does not exist), whose merge the factory holds for
+    your y: nothing was done; ask again") and P the same way ("… nothing was pushed; ask again"), each keeping the
+    record, the ref and the file. A PR row that is gone in a registry that is there still drops
+    (`TestAHeldMergeOfAPRRowThatIsGoneIsDropped`). Rows, each failing first (dropped): `TestAMissingMagnumRegistryDropsNoHeldMerge`
+    (the tick, with its one log line; a fix's refusal; P), and the reader's `TestFixCITellsAMissingRegistryFromAPRRowThatIsGone`.
+- **The Fixer trial counts a held turn of a cycle that stopped before its push as no push** (2026-11-16, FU1, T5a's
+  review P3-2). A fix cycle's held turn lists its commits under `## Pushed` though nothing went out (the held prompt
+  asks it), and a cycle that stops before its push turn (an unsafe stop at its local review's cap, a round that did
+  not finish, a round that moved the checkout) leaves that run unmarked, the cycle's run: evidence.sh counted it as
+  pushed and looked for its "Fixed in" replies. The choice: evidence.sh skips such a run's push, by the run's own
+  prompt, which the agents store keeps (`runs.prompt_text`): a factory fix run whose prompt held the push ("push
+  nothing, post no reply", the words of prompts/fix.md's HoldPush branch and of localFixText, each pinned by a test)
+  and that no later turn went on from (not marked continued) is a fix run that pushed nothing, with no row. Rejected:
+  a report section of the held turn's own (`nothing` under `## Pushed`, the commits under a later section): it moves
+  the held turns' report away from the skill's format (section 7), which fixwork's parser shares with magnum's
+  fixer, for one reader that can tell a held run by its prompt. A held turn that pushed
+  anyway (it fails the loop: no round reviewed what went out) also counts as no push; it broke its prompt, and the
+  loop's fix.failed names it. Row, failing first on f382363e's evidence.sh (8 fix runs, 4 pushed, a row of its
+  own): the selftest's ffx4u.
+- **A fix cycle's local rounds: the held prompt's replies, the guards' rows and three named limits** (2026-11-16,
+  FU1, T5a's review P3-1, P3-3, P3-6, P3-8 and P3-9, with the brief check's F1 and F2).
+  - P3-1, the held prompt names no reply line. fix.md's held branch said "push nothing, post no reply", then two
+    sentences on "Post every reply with `… fix-reply --comment <comment id>` …": a held turn that replied anyway
+    posts "Fixed in <sha>" for commits that are not on GitHub, and stays on the PR when the cycle stops unpushed;
+    unlike a push, nothing catches a reply. The sentence is now `{{if not .HoldPush}}`'s alone, and the held branch
+    says the factory's next prompt names the push line "and how to post your replies". The push turn's prompt
+    (`pushText`) names the fix-reply line itself ("posting every reply with `<fix-reply> --comment <comment id>` …
+    or `<fix-reply> --issue` …, never with `gh`"). F1: prompts/fix.md is magnum's fix prompt too (the engine
+    renders it), so the change stays inside HoldPush and every prompt rendered without it is byte for byte as
+    before: of internal/agents' goldens only fix_hold.golden changed, and the engine's prompt tests pass unchanged.
+    prompts/README.md's `.HoldPush` row says the reply line is the push turn's. Rows: fix_hold.golden without the
+    sentence, `TestAHeldFixPromptNamesNoPushLine` (no "fix-reply", no "Post every reply", in the rendered prompt and
+    the golden), failing first on f382363e's fix.md, and `TestAP2FixRunsALocalRoundBeforeThePush` (the push turn
+    names the reply line). The prompt reaches rounds only after both daemons restart on the build (magnum's
+    `daemon-restart`, the factory's `factory install --drain`).
+  - P3-8, beside P3-1: only a held turn's push is caught (settleHeld: GitHub shows another head, and the loop
+    fails). A held turn that edits the PR's description, or posts a reply, is a GitHub write the factory does not
+    catch; the push turn's prompt owns the description, the push and the replies, and the held turn's prompt asks
+    for none of them (no push line, no reply line, "leave the description as it is"). No row beyond P3-1's.
+  - P3-3 (F2): a reversal is read by place alone. A posted P0 to P2 within escapes.NearLines of a local P0 to P2 the
+    cycle handed the fixer ends the loop needing you as an oscillation; the same place also catches the public
+    review's ordinary fallout of the fix (a new bug in the lines the fixer just wrote) and a fix of the local
+    finding that is incomplete, which the next cycle would take as its input. So the rule fails toward you, as the
+    fixer's side should, and it may stop a loop the next cycle would have fixed. fix-escapes.json keeps every
+    reversal (its place, priority, title hash and the local cycle), and the branch that builds the trial's fix
+    metrics (T5a's P3-7) counts them there, so the trial can tune the rule. No code change.
+  - P3-9: `evalrun.LocalWorkNumber` takes the round's last two digits ((n-1) mod 99 + 1), so a PR work's 100th local
+    round (n counts the work's rounds over its life, at most 2 a cycle) reuses round 1's synthetic number and its
+    report folder. That is right while two rounds of one work never run at once, which holds (one loop per PR
+    work, one round of a cycle at a time); a round that reuses the number writes over the folder of a round long
+    ended, whose result the work's own folder keeps (local-review-<n>.json by the work's n). No row.
+  - P3-6, a row each for the guards whose mutants survived (fix_local_guards_test.go), each mutant run and failing
+    its row: held-nothing-dropped (`TestAHeldTurnThatCommittedNothingRunsNoLocalRound`); the skip rule's conditions,
+    each alone on an otherwise skippable P3 fix of 5 lines, with the skip itself as the control row (a P2, an open
+    problem, a blocking verdict, a Description ✗, another reviewer's unanswered item, your decision, and a file git
+    shows no line of whose type the measure does not know: `TestEachConditionOfTheSkipRuleAloneRunsTheLocalRound`,
+    failed by skip-p2-ignored, skip-open-ignored, skip-blocking-ignored, skip-described-ignored,
+    skip-external-ignored and skip-unreadable-ignored); moved-head-dropped
+    (`TestALocalRoundThatMovedTheCheckoutNeedsYouUnpushed`); unavailable-dropped, an error and a timeout
+    (`TestALocalRoundThatDidNotFinishNeedsYouUnpushed`: such a round never reads as clean); heavy-task-ignores-fix
+    (`TestATasksHeavyStageWaitsForAFixRoundsSlot`, the task's wait naming the fix's round); roundwait-drain-dropped
+    and roundwait-busy-dropped (`TestAFixRoundWaitsForTheDrainThePauseAndMagnumsRounds`: your pause, magnum's
+    round); endloop-round-dropped (`TestALoopsEndStopsItsLocalRound`: a failure and a needs-you end the round,
+    its cycle closed `operator`; the row waits for the round 30 seconds at most, so its mutant fails there rather
+    than at the test binary's timeout); escape-once-dropped (`TestASecondReadOfTheSameReReviewWritesNoSecondEscapeRecord`);
+    escape-handed-any (`TestAPublicFindingNearALocalFindingNeverHandedIsNoReversal`: the cap's round's P2 the safe
+    stop pushed was handed to nobody, so a posted P2 beside it is caught, no reversal).
 
 ## Learned rules
 

@@ -222,6 +222,11 @@ func TestAP2FixRunsALocalRoundBeforeThePush(t *testing.T) {
 	if len(conts) != 1 || !strings.Contains(conts[0], "found them clean") || !strings.Contains(conts[0], "push once with `") {
 		t.Fatalf("the cycle's later turns %q, want the push", conts)
 	}
+	// the held prompt named no reply line (fix.md's HoldPush): the push turn's names it (T5a's review, P3-1)
+	if !strings.Contains(conts[0], " fix-reply --comment <comment id>` (in a review thread) or `") ||
+		!strings.Contains(conts[0], " fix-reply --issue` (a PR comment), the reply on standard input, never with `gh`") {
+		t.Fatalf("the push turn's prompt %q names no reply line", conts[0])
+	}
 	if got := r.work(w.ID); got.Phase != registry.PRWorkFixing {
 		t.Fatalf("the loop is %s while its fixer pushes, want fixing", got.Phase)
 	}
@@ -300,7 +305,8 @@ func TestAtMostTwoLocalRoundsPerCycle(t *testing.T) {
 	w, run := r.fixerAtWork(r.fixes, shopPR)
 	r.heldTurn(run, headB)
 	conts := r.continues()
-	if len(conts) != 1 || !strings.Contains(conts[0], "review-1.json") || !strings.Contains(conts[0], "push nothing") {
+	// "push nothing, post no reply" is the words evidence.sh's Fixer trial reads a held run's prompt by (its HELD)
+	if len(conts) != 1 || !strings.Contains(conts[0], "review-1.json") || !strings.Contains(conts[0], "push nothing, post no reply") {
 		t.Fatalf("after round 1 the cycle's later turns %q, want the held fix of its findings", conts)
 	}
 	_, run2 := r.turnOf(w.ID)

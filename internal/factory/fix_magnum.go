@@ -59,17 +59,21 @@ type MagnumFixes interface {
 // RequiredChecks of the [[repo]] list configured, else GitHub's), the list
 // GitHub enforces on the default branch, the PR's files at the head (Files;
 // Listed: the poll listed them) and magnum's last posted review
-// (HasReview, Review).
+// (HasReview, Review). NoRegistry says magnum's registry file does not
+// exist, so nothing was read (Found is false then too): no answer about the
+// PR, never a PR row that is gone (the held merge's checks keep the merge
+// for it: fix_held_merge.go).
 type FixCIPR struct {
-	Found     bool
-	Repo      store.Repo
-	PR        store.PR
-	Required  store.RequiredChecks
-	GitHub    store.GitHubRequiredChecks
-	Files     store.PRFiles
-	Listed    bool
-	HasReview bool
-	Review    store.ReviewSummary
+	Found      bool
+	NoRegistry bool
+	Repo       store.Repo
+	PR         store.PR
+	Required   store.RequiredChecks
+	GitHub     store.GitHubRequiredChecks
+	Files      store.PRFiles
+	Listed     bool
+	HasReview  bool
+	Review     store.ReviewSummary
 }
 
 // MagnumAnswer is magnum's answer to a request the fix lane wrote
@@ -478,12 +482,15 @@ func (m *magnumRegistry) FixPR(ctx context.Context, ref PRRef) (FixPR, error) {
 }
 
 // FixCI reads PR ref's CI as the factory's CI fix needs it (FixCIPR), with
-// configured, the [[repo]] required_checks list; no PR and no registry are
-// a PR not found.
+// configured, the [[repo]] required_checks list; no PR is a PR not found,
+// and so is no registry, which NoRegistry says.
 func (m *magnumRegistry) FixCI(ctx context.Context, ref PRRef, configured []string) (FixCIPR, error) {
 	st, err := m.open()
-	if st == nil || err != nil {
+	switch {
+	case err != nil:
 		return FixCIPR{}, err
+	case st == nil:
+		return FixCIPR{NoRegistry: true}, nil
 	}
 	defer st.Close()
 	repo, pr, ok, err := magnumFixPR(ctx, st, ref)

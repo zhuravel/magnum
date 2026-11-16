@@ -160,8 +160,8 @@ func (e *Engine) pushHanded(ctx context.Context, git MergeGit, in parentIn, t fi
 	if clone == "" && e.d.Copies != nil {
 		clone, _ = e.d.Copies.FixClone(ctx, w)
 	}
-	if err := fetchBase(ctx, git, cmp.Or(clone, dir), base, e.requestFetchBound()); err != nil { // fix_base.go
-		return handedResult{}, fmt.Errorf("the fetch of %s: %w", base, err)
+	if err := fetchBase(ctx, git, cmp.Or(clone, dir), base, e.requestFetchBound()); err != nil { // fix_base.go, its error as it is
+		return handedResult{}, err
 	}
 	id := e.cfg.IdentityByName(name)
 	b := fixwork.Conflict{Base: base, SHA: tip}

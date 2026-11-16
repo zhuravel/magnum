@@ -73,17 +73,27 @@ func TestAHeldFixPromptNamesNoPushLine(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, not := range []string{"Push to the PR's branch", "git push", "magnum push", "fix-sync"} {
+		// no reply line either: the held turn posts no reply, and the push turn's
+		// prompt names fix-reply itself (T5a's review, P3-1)
+		for _, not := range []string{"Push to the PR's branch", "git push", "magnum push", "fix-sync", "fix-reply", "Post every reply"} {
 			if strings.Contains(got, not) {
 				t.Errorf("the held fix prompt (push line %q) says %q:\n%s", push, not, got)
 			}
 		}
+		// "push nothing, post no reply" is also the words evidence.sh's Fixer trial reads a held run's prompt by (its HELD)
 		for _, want := range []string{"This cycle's push waits for the factory's local review of your commits", "push nothing, post no reply",
 			"`0 threads (0 fixed, 0 already fixed, 0 not a bug, 0 won't fix)` under `## Replied`"} {
 			if !strings.Contains(got, want) {
 				t.Errorf("the held fix prompt lacks %q:\n%s", want, got)
 			}
 		}
+	}
+	b, err := os.ReadFile(filepath.Join("testdata", "fix_hold.golden"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "fix-reply") || !strings.Contains(string(b), "post no reply") {
+		t.Errorf("fix_hold.golden names a reply line, or no longer holds the replies:\n%s", b)
 	}
 }
 

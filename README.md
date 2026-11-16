@@ -4698,8 +4698,10 @@ stages = [
   after it, the findings of a fix wait for `magnum fix`. Each tick checks a held merge against Magnum's registry
   and, no more often than Magnum's poll, the base's tip on GitHub: one whose PR merged, closed, is no longer
   yours, or whose head, base or tip moved is dropped ("merge dropped …; P merges the parent again", the calls
-  kept), one GitHub took is settled as pushed. A fix, a CI fix or a decide asked meanwhile is refused until P
-  pushes it (after a stale one is dropped), and the factory's start removes what a hold wrote that no record names.
+  kept), one GitHub took is settled as pushed; with Magnum's registry file gone nothing is dropped (the tick logs
+  it once, and a fix or `P` is refused until it reads again). A fix, a CI fix or a decide asked meanwhile is
+  refused until P pushes it (after a stale one is dropped), and the factory's start removes what a hold wrote that
+  no record names (but a hold whose turn settled before a restart cut its record).
   A merge of the parent by request (`merge_parent`, the screens' `P`) plans
   first, fetching the base within 30 seconds: who merges what as whom, or "nothing to merge"; its y binds the merge
   to the head, the base, its tip and the conflicts it named (refused when any moved, and its loop ends quietly
@@ -4774,8 +4776,8 @@ stages = [
   least 1, default 2) bounds
   the fix loops that run at once across your PRs, in fix copies and per-PR checkouts alike, apart from
   `max_active`; `fix_local_review` (default `true`) has a fix cycle run the local review on the fixer's change
-  before its push. Its first fixer turn is then held: its prompt names no push line, and the fixer commits and
-  reports alone. A small fix that answers only P3 findings skips the round (Magnum's review posted no P0 to P2 and
+  before its push. Its first fixer turn is then held: its prompt names no push line and no reply line, and the
+  fixer commits and reports alone (the push turn's prompt names both). A small fix that answers only P3 findings skips the round (Magnum's review posted no P0 to P2 and
   keeps none open, no other reviewer's item was handed, and the fix changes at most 40 code lines, counted as the
   delta check counts them); else at most 2 local rounds run on the fixer's commits in the fix checkout, as review
   cycles of the PR's fix work, at the lowest priority (after Magnum's real rounds, and in a heavy slot no task waits
