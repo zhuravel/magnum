@@ -207,10 +207,28 @@ func (l fixLane) Plan(ctx context.Context, kind string, pr PRRef) (FixPlan, erro
 	if words := a.words(fp.Review.SHA); words != "" { // fix_others.go: the other reviewers' items, or the merge alone
 		text = fmt.Sprintf("would queue a fix of %s at %s (cycle 1 of %d): %s", prLabel(pr), textx.ShortSHA(fp.Head), l.e.fixCap(pr.Repo), words)
 	}
-	if w.Phase == registry.PRWorkQueued {
+	switch {
+	case nextCycleMoved(w, fp.Head): // fixQueue: the loop ends in F2's words, and a new one queues
+		text = fmt.Sprintf("would end the fix loop on %s before cycle %d (%s), and %s", prLabel(pr), w.Cycle, headMovedWords(fp.Head, w.Head),
+			text)
+	case w.Phase == registry.PRWorkQueued:
 		text = fmt.Sprintf("a fix of %s is queued: it would fix the newest head, %s", prLabel(pr), textx.ShortSHA(fp.Head))
 	}
 	return FixPlan{Asked: FixAsked{Head: fp.Head, At: l.e.now().UTC()}, Text: text}, nil
+}
+
+// nextCycleMoved reports whether PR work w is a loop's next cycle in line
+// (cycle > 1, queued at the head its re-review reviewed) whose PR moved off
+// that head to head: F2's rule ends such a loop (fixStartable), and a fix
+// asked on it ends it too, then queues a new loop (fixQueue).
+func nextCycleMoved(w registry.PRWork, head string) bool {
+	return w.Phase == registry.PRWorkQueued && w.Cycle > 1 && w.Head != "" && head != w.Head
+}
+
+// headMovedWords are F2's words of a next cycle whose PR moved from the head
+// its re-review reviewed (reviewed) to head: the engine's loopMovedOn's.
+func headMovedWords(head, reviewed string) string {
+	return fmt.Sprintf("the head moved to %s after the re-review of %s", textx.ShortSHA(head), textx.ShortSHA(reviewed))
 }
 
 // Fix queues a fix of the PR (fixQueue).
@@ -369,10 +387,20 @@ func (e *Engine) settleDue(w registry.PRWork) bool {
 }
 
 // fixQueue queues a fix of pr: idle work moves to queued at the PR's head,
-// cycle 1 of its cap; a fix already queued moves to the newest head. The
-// answer says what the fix waits for (queuedWaitOf: a drain, its fixer's
-// pause, the GitHub budget, a free loop) and that it starts only while the
-// PR is still at that head (fixStartable).
+// cycle 1 of its cap; a loop's first cycle already queued moves to the
+// newest head. A loop's next cycle in line whose PR moved off the head its
+// re-review reviewed (nextCycleMoved: your push) is never moved there, which
+// would fix the old head's re-review on the new one with the loop's carried
+// calls, past F2's rule (P3-1 of the review of T4b's fix round): the loop
+// ends in F2's words first, as its start would end it (cycleNotStarted:
+// quietly, or needing you with the calls it carries), and the fix you asked
+// queues a new loop's first cycle on magnum's review of the new head, with
+// no calls carried; beside an end that needs you it starts as any fix asked
+// on a loop held for you starts, over that attention (nextLoop: the calls
+// stay asked until you lift them). The answer says what the fix waits for
+// (queuedWaitOf: a drain, its fixer's pause, the GitHub budget, a free loop)
+// and that it starts only while the PR is still at that head
+// (fixStartable).
 func (e *Engine) fixQueue(ctx context.Context, pr PRRef) (string, error) {
 	fp, w, a, err := e.fixAskableFor(ctx, pr) // fix_others.go: the other reviewers' items, then a conflict, are work too
 	if err != nil {
@@ -384,6 +412,12 @@ func (e *Engine) fixQueue(ctx context.Context, pr PRRef) (string, error) {
 	if _, ci := e.queuedCIFix(w); ci && w.Phase == registry.PRWorkQueued { // fix_ci.go: the queued CI fix keeps its head
 		return "", fmt.Errorf("a CI fix of %s is queued: its push gets magnum's re-review, whose findings its loop fixes; stop it to fix "+
 			"magnum's review now", prLabel(pr))
+	}
+	ended := ""
+	if nextCycleMoved(w, fp.Head) {
+		if w, ended, err = e.endMovedCycle(ctx, w, fp.Head); err != nil {
+			return "", err
+		}
 	}
 	if err := e.noteConflictAsk(w, fp, a.conflict); err != nil {
 		return "", fmt.Errorf("%s: the fix's conflict could not be recorded before its start (%w); nothing was queued", prLabel(pr), err)
@@ -416,7 +450,7 @@ func (e *Engine) fixQueue(ctx context.Context, pr PRRef) (string, error) {
 	if wt := e.queuedWaitOf(ctx, w); wt.after != "" {
 		starts = "it starts " + wt.after + " (" + wt.why + ")"
 	}
-	answer := fmt.Sprintf("queued a fix of %s at %s: %s, if the PR is still at %s", prLabel(pr), textx.ShortSHA(fp.Head), starts,
+	answer := ended + fmt.Sprintf("queued a fix of %s at %s: %s, if the PR is still at %s", prLabel(pr), textx.ShortSHA(fp.Head), starts,
 		textx.ShortSHA(fp.Head))
 	if words := a.words(fp.Review.SHA); words != "" {
 		answer += "; " + words
@@ -425,6 +459,34 @@ func (e *Engine) fixQueue(ctx context.Context, pr PRRef) (string, error) {
 		answer += "; no parent merge: the PR's base branch is not known yet"
 	}
 	return answer, nil
+}
+
+// endMovedCycle ends PR work w's loop, whose next cycle waits in line at
+// the head its re-review reviewed while the PR is at head now
+// (nextCycleMoved), in F2's words (cycleNotStarted, as its start would end
+// it), for a fix asked on the new head: w as the end left it (idle, or held
+// for the calls the loop carries), and the end in the answer's words, which
+// go before the new fix's. An end that did not land (the registry did not
+// take it: the loop stays in line) is refused, and nothing is queued: a
+// new loop's cycle 1 over the old loop's unended record would carry its
+// calls.
+func (e *Engine) endMovedCycle(ctx context.Context, w registry.PRWork, head string) (registry.PRWork, string, error) {
+	why := headMovedWords(head, w.Head)
+	e.cycleNotStarted(ctx, w, why)
+	now, err := e.reg.PRWorkByID(ctx, w.ID)
+	switch {
+	case err != nil:
+		return w, "", err
+	case now.Phase != registry.PRWorkIdle && now.Phase != registry.PRWorkHeld:
+		return w, "", fmt.Errorf("the fix loop on %s could not end before cycle %d (%s): it is %s, cycle %d; nothing was queued; ask again",
+			workKey(w), w.Cycle, why, now.Phase, now.Cycle)
+	}
+	ended := fmt.Sprintf("the fix loop on %s ends before cycle %d: %s; ", workKey(w), w.Cycle, why)
+	if now.Phase == registry.PRWorkHeld {
+		ended = fmt.Sprintf("the fix loop on %s ends before cycle %d: %s, and the calls it carries stay yours (`magnum status %s`); ",
+			workKey(w), w.Cycle, why, workKey(w))
+	}
+	return now, ended, nil
 }
 
 // switchFix sets your opt-out of the factory's fixes on pr (off), or clears

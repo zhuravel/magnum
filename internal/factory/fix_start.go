@@ -236,8 +236,7 @@ func (e *Engine) fixStartable(ctx context.Context, w registry.PRWork, ref PRRef)
 	case !fp.Found || !fp.Open:
 		return FixPR{}, "", startRefusal{why: "magnum's registry has the PR closed or has no row of it"}
 	case w.Cycle > 1 && w.Head != "" && fp.Head != w.Head: // loopMovedOn's second case: your push gets magnum's own review (F2 of T4b's review)
-		return FixPR{}, "", startRefusal{why: fmt.Sprintf("the head moved to %s after the re-review of %s", textx.ShortSHA(fp.Head),
-			textx.ShortSHA(w.Head))}
+		return FixPR{}, "", startRefusal{why: headMovedWords(fp.Head, w.Head)} // fix_lane.go
 	}
 	if _, err := e.heldBlocksFix(ctx, w, ref); err != nil { // fix_held_merge.go: a merge held for your y is pushed first (J3)
 		return FixPR{}, "", startRefusal{why: err.Error()}
