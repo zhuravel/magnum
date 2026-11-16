@@ -325,6 +325,55 @@ func TestAQueuedRunIsNoStartThatFailed(t *testing.T) {
 	}
 }
 
+// A run that started no job beside an older run of another workflow that
+// is still queued is not re-run either (P3-3 of T4d.5's review): the read
+// of the head's runs records no run to re-run beside the queued one (the
+// verdict's wait on the queued run comes first, so the record shows it),
+// the look waits beside it and reads the head's runs again settle_max
+// later, and re-runs the run that started no job once the other ended. A
+// queued run newer than the run that started no job leaves that run's jobs
+// unread.
+func TestARunThatStartedNoJobBesideAQueuedRunIsNotReRun(t *testing.T) {
+	r := rerunLook(t)
+	queued := github.WorkflowRun{ID: liveRunID - 7, Status: "queued", Workflow: "lint.yml", Event: "pull_request", HeadSHA: headA}
+	r.setHeadRuns(headA, noJobRun(), queued)
+	for range 3 {
+		r.tick()
+		r.clock.Add(time.Minute)
+		r.touch(shopPR)
+	}
+	r.wantOpen(fixwork.OpenWaits, "CI at aaaaaaa: run 42673098075 has started no job yet")
+	if calls := r.reruns(); len(calls) != 0 {
+		t.Fatalf("re-ran %q beside a queued run", calls)
+	}
+	if calls := r.ci.callsOf("head_runs"); len(calls) != 1 {
+		t.Fatalf("head runs read %d times in 3 looks, want once", len(calls))
+	}
+	if rec := r.rerunRecord(); rec.Run != nil || rec.Queued != queued.ID {
+		t.Fatalf("the record beside a queued run = %+v, want the queued run and no run to re-run", rec)
+	}
+	queued.Status, queued.Conclusion = "completed", "success"
+	r.setHeadRuns(headA, noJobRun(), queued)
+	r.clock.Add(20 * time.Minute)
+	r.touch(shopPR)
+	r.tick()
+	if calls := r.reruns(); !slices.Equal(calls, []string{"rerun:example/shop#42673098082"}) {
+		t.Fatalf("reruns = %q once the queued run ended, want the run that started no job", calls)
+	}
+	t.Run("a queued run newer than it", func(t *testing.T) {
+		r := rerunLook(t)
+		queued.Status, queued.Conclusion = "queued", ""
+		r.setHeadRuns(headA, queued, noJobRun())
+		r.tick()
+		if rec := r.rerunRecord(); rec.Run != nil || rec.Queued != queued.ID || len(r.reruns()) != 0 {
+			t.Fatalf("the record beside a newer queued run = %+v, reruns %q; want the queued run alone", rec, r.reruns())
+		}
+		if calls := r.ci.callsOf("run_jobs:"); len(calls) != 0 {
+			t.Errorf("jobs read %q beside a queued run: nothing is re-run there", calls)
+		}
+	})
+}
+
 // Only a run of a .github/workflows file, for a pull_request or a push,
 // that ended with no job started is re-run: GitHub's startup_failure (no
 // jobs read), or a failure or a cancel whose latest attempt has no job.
@@ -428,6 +477,30 @@ func TestAFailedReadOfTheHeadsRunsIsSaidOnceAndReadAgainAfterSettleMax(t *testin
 	r.tick()
 	if calls := r.reruns(); !slices.Equal(calls, []string{"rerun:example/shop#42673098082"}) {
 		t.Fatalf("reruns = %q after the read again", calls)
+	}
+}
+
+// A failed read of the head's runs is said once per cause (P3-2 of T4d.5's
+// review): the read settle_max later that fails with the same status says
+// nothing more, and one that fails with another status says it again.
+func TestAFailedReadOfTheHeadsRunsIsSaidOncePerCause(t *testing.T) {
+	r := rerunLook(t)
+	r.setHeadRuns(headA, noJobRun())
+	for i, c := range []struct {
+		status, said int
+	}{{502, 1}, {502, 1}, {503, 2}} {
+		r.ci.mu.Lock()
+		r.ci.headRunsErr = &github.APIError{Op: "head runs", Status: c.status, Message: "Bad Gateway: <html>"}
+		r.ci.mu.Unlock()
+		r.tick()
+		if calls := r.ci.callsOf("head_runs"); len(calls) != i+1 {
+			t.Fatalf("read %d: head runs read %d times, want %d", i+1, len(calls), i+1)
+		}
+		if evs := r.events(0, "fix.open_ci_runs_error"); len(evs) != c.said {
+			t.Fatalf("read %d (HTTP %d): fix.open_ci_runs_error said %d times, want %d", i+1, c.status, len(evs), c.said)
+		}
+		r.clock.Add(21 * time.Minute) // past settle_max: the read is due again
+		r.touch(shopPR)
 	}
 }
 

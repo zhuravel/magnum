@@ -31504,6 +31504,36 @@ skill versions); people add theirs to the sections before it, at the end of the 
     file marks the pushback waiting). No lift test of T4d.3's started its later loop through ReqFix.
   - The three ledger rows and Z1's reflection test are master's, from T4d.3's merge; T4d.2 adds no ledger field.
     fix_open.go's file comment now names lookStart's start and leaves only the CI fix's hooks to T4d.4.
+- **T4d.5's review P3s, the CI errors' words and a missing registry at the push's CI start** (2026-11-16, item 0 of
+  T4d.4; reports/t4d5-review-a925bfec.md, B2 of T4d.4's brief check, and FU1's review). Each with its row.
+  - P3-1, magnum's poll of a PR whose owner row names magnum again (returning, a PR that went back from the factory):
+    it keeps magnum's own records and the read of its own start's run, and never reads the factory's. The code was
+    right; the row (TestThePollReadsTheChecksOfAPRWhoseFactoryStartWaits' "a PR that went back to magnum") kills
+    the mutant with `!o.Factory()` cut from factoryCIWaits, which read the factory's stale records and none of
+    magnum's runs.
+  - P3-2: TestAFailedReadOfTheHeadsRunsIsSaidOncePerCause, three failed reads of the head's runs settle_max apart
+    (HTTP 502, 502, 503): said once for the two 502s, again for the 503. Kills read-err-said-always.
+  - P3-3: TestARunThatStartedNoJobBesideAQueuedRunIsNotReRun. A run that started no job, newest, beside an older run
+    of another workflow still queued: no re-run, the record names the queued run and no run to re-run, the head's
+    runs read once in three looks and again settle_max later, and the re-run once the queued run ended; with the
+    queued run newer, the other run's jobs are not read. The verdict's wait on the queued run comes first
+    (openRerunVerdict), so with noJobRunAt's final clear cut the verdict and the calls are the same, and only the
+    record shows it: the row reads the record. Kills both forms of queued-rerun (the final clear cut, the in-loop
+    `queued != 0` cut).
+  - P3-4, widened by B2: every CI error event of the fix lane says readFailed's words (GitHub's status, "GitHub
+    answered HTTP 502"; else the network's cause; else "the call failed"; what to grant for a refused mint), never
+    GitHub's message, which can carry a page or the PR's text: fix.ci_runs_error at the push's batch and at its
+    read of the workflow's recent runs (ciAfterPush) and at the read of its start's run (ciAwaitRun),
+    fix.ci_read_error at the CI fix's read of the failed jobs and fix.ci_base_error at its read of the base's CI
+    (GraphQL: its status, else the network's cause). The once-per-cause key (ciNote) keeps the whole error. Test,
+    failing first: TestEveryCIErrorSaysGitHubsStatusNeverItsMessage, one row each (each said "github read (HTTP
+    502): Bad Gateway: <html>").
+  - FU1's rule for the push's CI start: magnum's registry file that does not exist (FixCI's NoRegistry) is no answer
+    about the PR. ciAfterPush took it as a PR that is gone and dropped pushed.json, so the CI workflow after that
+    push never started; it now takes it as a read that failed (errNoMagnumRegistry, the held merge's), keeps the
+    record and starts the workflow once the registry reads again. Test, failing first:
+    TestAPushsCIStartWaitsOutAMissingMagnumRegistry (pushed.json was gone). ciAwaitRun and ciAwaitRerun drop no
+    record on any read of FixCI (they return, and read again a tick later), so they need no change and no row.
 
 ## Learned rules
 

@@ -156,6 +156,25 @@ func TestThePollReadsTheChecksOfAPRWhoseFactoryStartWaits(t *testing.T) {
 			t.Errorf("the factory's records read %d times for a PR magnum fixes, want none", n)
 		}
 	})
+	// P3-1 of T4d.5's review: a PR whose owner row names magnum again (it
+	// went back from the factory: returning) keeps magnum's own records,
+	// and magnum's own start at its head is awaited, its run read, as
+	// before the flip; the factory's stale records are not read.
+	t.Run("a PR that went back to magnum", func(t *testing.T) {
+		fake := &fakeFactoryCI{}
+		h := factoryCIHarness(t, "ci.yml", fake, false)
+		setOwner(h, fixwork.OwnerReturning)
+		if !h.e.writeCIStart(h.ctx, h.pr(2), ciStart{Head: fixHead, Workflow: "ci.yml", At: h.clock.Now()}) { // magnum's own start
+			t.Fatal("magnum's own start was not recorded")
+		}
+		if n, runs := h.polls(3); n != 3 || runs != 3 {
+			t.Errorf("magnum's own start of a PR that went back to it: details of #2 read %d times and runs %d times in 3 polls, want 3 each",
+				n, runs)
+		}
+		if n := fake.count(); n != 0 {
+			t.Errorf("the factory's records read %d times for a PR whose owner row names magnum, want none", n)
+		}
+	})
 }
 
 // A factory registry that cannot be read leaves a PR the factory fixes as

@@ -404,8 +404,8 @@ func (e *Engine) readCIBase(ctx context.Context, a *ciAsk, identity string) {
 		if commits, err = e.d.CI.BaseChecks(ctx, identity, repo.Owner, repo.Name, tip); err != nil {
 			read.Failed = true
 			if e.ciNote(a.w, "ci_base", err.Error()) {
-				e.event(ctx, a.w.TaskID, "fix.ci_base_error", registry.PhaseFail, fmt.Sprintf("%s: the CI of %s's base at %s, read as %s: %v",
-					workKey(a.w), textx.ShortSHA(pr.HeadSHA), textx.ShortSHA(tip), identity, err))
+				e.event(ctx, a.w.TaskID, "fix.ci_base_error", registry.PhaseFail, fmt.Sprintf("%s: the CI of %s's base at %s, read as %s: %s",
+					workKey(a.w), textx.ShortSHA(pr.HeadSHA), textx.ShortSHA(tip), identity, readFailed(identity, err)))
 			}
 		} else {
 			e.ciNote(a.w, "ci_base", "")
@@ -463,8 +463,8 @@ func (e *Engine) ensureCIRead(ctx context.Context, a *ciAsk, as string) {
 			read.UnreadWhy = as + " may not use Actions: grant Actions: write on the App and accept it on the installation"
 		}
 		if e.ciNote(a.w, "ci_read", err.Error()) {
-			e.event(ctx, a.w.TaskID, "fix.ci_read_error", registry.PhaseFail, fmt.Sprintf("%s: the failed CI at %s, read as %s: %v", workKey(a.w),
-				textx.ShortSHA(pr.HeadSHA), as, err))
+			e.event(ctx, a.w.TaskID, "fix.ci_read_error", registry.PhaseFail, fmt.Sprintf("%s: the failed CI at %s, read as %s: %s", workKey(a.w),
+				textx.ShortSHA(pr.HeadSHA), as, readFailed(as, err)))
 		}
 	}
 	var file fixwork.CIFailures

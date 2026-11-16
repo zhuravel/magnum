@@ -160,6 +160,9 @@ func (e *Engine) ciAfterPush(ctx context.Context, w registry.PRWork, path string
 		return
 	}
 	ci, err := e.d.Fixes.FixCI(ctx, PRRef{Repo: w.Repo, Number: w.Number}, e.cfg.RequiredChecks(full))
+	if err == nil && ci.NoRegistry { // magnum's registry file does not exist: no answer about the PR, never a PR that is gone (FU1)
+		err = errNoMagnumRegistry
+	}
 	switch {
 	case err != nil:
 		e.log.Info("fix lane: read magnum's PR before starting its CI", "work", w.ID, "err", err)
@@ -190,7 +193,7 @@ func (e *Engine) ciAfterPush(ctx context.Context, w registry.PRWork, path string
 	if ghErr != nil && !refused {
 		if e.ciNote(w, "ci_recent_runs", ghErr.Error()) {
 			e.event(ctx, w.TaskID, "fix.ci_runs_error", registry.PhaseFail, fmt.Sprintf("%s: the newest runs of %s, before starting it after "+
-				"the factory's push, as %s: %v", workKey(w), workflow, as, ghErr))
+				"the factory's push, as %s: %s", workKey(w), workflow, as, readFailed(as, ghErr)))
 		}
 		return
 	}
@@ -200,7 +203,7 @@ func (e *Engine) ciAfterPush(ctx context.Context, w registry.PRWork, path string
 		if runs, err = gh.RecentRuns(ctx, owner, name, workflow); err != nil {
 			if e.ciNote(w, "ci_recent_runs", err.Error()) {
 				e.event(ctx, w.TaskID, "fix.ci_runs_error", registry.PhaseFail, fmt.Sprintf("%s: the newest runs of %s, before starting it "+
-					"after the factory's push, as %s: %v", workKey(w), workflow, as, err))
+					"after the factory's push, as %s: %s", workKey(w), workflow, as, readFailed(as, err)))
 			}
 			return
 		}
@@ -390,7 +393,7 @@ func (e *Engine) ciAwaitRun(ctx context.Context, w registry.PRWork, now time.Tim
 	if err != nil {
 		if e.ciNote(w, "ci_runs", err.Error()) {
 			e.event(ctx, w.TaskID, "fix.ci_runs_error", registry.PhaseFail, fmt.Sprintf("%s: the runs of %s that the factory started at %s, read "+
-				"as %s: %v", workKey(w), s.Workflow, textx.ShortSHA(s.Head), as, err))
+				"as %s: %s", workKey(w), s.Workflow, textx.ShortSHA(s.Head), as, readFailed(as, err)))
 		}
 		return
 	}

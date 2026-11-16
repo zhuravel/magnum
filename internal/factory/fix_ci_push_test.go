@@ -464,3 +464,102 @@ func TestAPushConfirmedBeforeTheKeyWentOffStillStartsTheCIWorkflow(t *testing.T)
 		t.Fatalf("the start's record = %+v, want the push's", s)
 	}
 }
+
+// A magnum registry file that does not exist (FixCI's NoRegistry) says
+// nothing of the PR (FU1's rule): the start after the factory's push takes
+// it as a read that failed, keeps its record of the push and starts the CI
+// workflow once the registry reads again, never dropping the push as a PR
+// that is gone. The read of the start's run already waits on it (it drops
+// no record).
+func TestAPushsCIStartWaitsOutAMissingMagnumRegistry(t *testing.T) {
+	r := pushedCIRig(t, "app/models/offer.rb")
+	var kept FixCIPR
+	r.fixes.setCI(func(c *FixCIPR) { kept, *c = *c, FixCIPR{NoRegistry: true} })
+	r.clock.Add(ciPushGrace)
+	r.fixTick()
+	r.fixTick()
+	if calls := r.ci.callsOf("dispatch:"); len(calls) != 0 {
+		t.Fatalf("dispatched %q with no registry to read", calls)
+	}
+	if _, err := os.Stat(filepath.Join(r.layout.FactoryPRWork(shopPR.Repo, shopPR.Number), ciPushedFile)); err != nil {
+		t.Fatalf("the push's record with no registry to read: %v, want it kept", err)
+	}
+	r.fixes.setCI(func(c *FixCIPR) { *c = kept })
+	r.fixTick()
+	if calls := r.ci.callsOf("dispatch:"); !slices.Equal(calls, []string{"dispatch:example/shop:ci.yml@fix-totals"}) {
+		t.Fatalf("dispatches = %q once the registry reads again, want ci.yml on the PR's branch once", calls)
+	}
+}
+
+// Every CI error event of the fix lane says GitHub's status, never its
+// message (P3-4 of T4d.5's review and B2 of T4d.4's brief check: the
+// message can carry a page or the PR's text): readFailed's words, "GitHub
+// answered HTTP 502", in the push's two reads of the workflow's runs and in
+// the read of its start's run (fix.ci_runs_error), the CI fix's read of the
+// failed jobs (fix.ci_read_error) and of the base's CI (fix.ci_base_error).
+func TestEveryCIErrorSaysGitHubsStatusNeverItsMessage(t *testing.T) {
+	bad := func() error { return &github.APIError{Op: "read", Status: 502, Message: "Bad Gateway: <html>"} }
+	for _, c := range []struct {
+		name, kind string
+		run        func(t *testing.T) *ciRig
+	}{
+		{"the push's batch", "fix.ci_runs_error", func(t *testing.T) *ciRig {
+			t.Helper()
+			r := pushedCIRig(t, "app/models/offer.rb")
+			r.ci.mu.Lock()
+			r.ci.actionsErr = bad()
+			r.ci.mu.Unlock()
+			r.clock.Add(ciPushGrace)
+			r.fixTick()
+			return r
+		}},
+		{"the push's read of the workflow's runs", "fix.ci_runs_error", func(t *testing.T) *ciRig {
+			t.Helper()
+			r := pushedCIRig(t, "app/models/offer.rb")
+			r.ci.mu.Lock()
+			r.ci.recentErr = bad()
+			r.ci.mu.Unlock()
+			r.clock.Add(ciPushGrace)
+			r.fixTick()
+			return r
+		}},
+		{"the read of the start's run", "fix.ci_runs_error", func(t *testing.T) *ciRig {
+			t.Helper()
+			r := pushedCIRig(t, "app/models/offer.rb")
+			r.cfg.Repos[len(r.cfg.Repos)-1].RequiredChecks = []string{"Completion"}
+			r.fixes.setCI(func(c *FixCIPR) {
+				c.PR.CI = &store.CIStatus{SHA: headB, State: "SUCCESS", Complete: true, ByWorkflowFile: true, Checks: []store.CheckResult{
+					{Name: "Pronto", State: store.CheckPassed, Workflow: "pronto", WorkflowFile: "pronto.yml", At: t0}}}
+			})
+			r.clock.Add(ciPushGrace)
+			r.fixTick() // the start
+			r.ci.mu.Lock()
+			r.ci.dispatchedErr = bad()
+			r.ci.mu.Unlock()
+			r.fixTick()
+			return r
+		}},
+		{"the CI fix's read of the failed jobs", "fix.ci_read_error", func(t *testing.T) *ciRig {
+			t.Helper()
+			r := newCIRig(t)
+			r.ci.headRunsErr = bad()
+			r.askCI(true, nil)
+			return r
+		}},
+		{"the CI fix's read of the base's CI", "fix.ci_base_error", func(t *testing.T) *ciRig {
+			t.Helper()
+			r := newCIRig(t)
+			r.ci.baseErr = bad()
+			r.askCI(true, nil)
+			return r
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := c.run(t)
+			evs := r.events(0, c.kind)
+			if len(evs) != 1 || !strings.Contains(evs[0].Text, "GitHub answered HTTP 502") || strings.Contains(evs[0].Text, "Bad Gateway") {
+				t.Fatalf("%s = %+v, want one saying GitHub's status and not its message", c.kind, evs)
+			}
+		})
+	}
+}

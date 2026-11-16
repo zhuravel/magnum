@@ -79,6 +79,10 @@ type fakeCI struct {
 	calls       []string
 	released    int
 	onRecent    func()
+	// actionsErr fails every batch; recentErr fails the reads of a
+	// workflow's recent runs.
+	actionsErr error
+	recentErr  error
 }
 
 func (f *fakeCI) BaseChecks(_ context.Context, name, _, _, sha string) ([]github.CommitWithChecks, error) {
@@ -92,6 +96,9 @@ func (f *fakeCI) Actions(_ context.Context, name string) (CIActionsClient, func(
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, "actions:"+name)
+	if f.actionsErr != nil {
+		return nil, func() {}, f.actionsErr
+	}
 	return f, func() { f.mu.Lock(); f.released++; f.mu.Unlock() }, nil
 }
 
@@ -145,6 +152,9 @@ func (f *fakeCI) RecentRuns(_ context.Context, _, _, workflow string) ([]github.
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, "recent_runs:"+workflow)
+	if f.recentErr != nil {
+		return nil, f.recentErr
+	}
 	return slices.Clone(f.recent), nil
 }
 
