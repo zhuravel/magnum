@@ -4190,8 +4190,24 @@ the `c` key of the board, the status dashboard and the factory screen start a CI
   when one of 2 fix loops is free (…)"). `--json` of `magnum status` marks such a loop `"factory": true` with the
   factory's phase. A factory registry that cannot be read says so instead of any loop ("the factory fixes this PR,
   and its fix loop cannot be read (…)": the board's card, `fix_unread` in `magnum tui --json`, the status card's
-  `fix:` line, `unread` in its JSON). Until the CLI's fix commands reach the factory, `K`, `F`, `d` and `P` on such a
-  PR still go to Magnum, which refuses them, saying the factory fixes the PR; `e` works.
+  `fix:` line, `unread` in its JSON).
+- The fix commands of a PR handed to the factory go to the factory daemon: `magnum fix` and `f` (its `fix`
+  request), `--dry-run`, `--off`/`--on` and `F` (`fix_off`, `fix_on`, their dry runs too), `--ci` and `c`
+  (`fix_ci`), `--decide` (`fix_decide`), `magnum merge-parent` and `P` (`merge_parent`, the push of a merge the
+  factory holds for your y among them) and `--drop` (its drop), with the same questions; `--ci`, `--decide` and the
+  merge ask their y/N on the factory's plan and bind the y to it, the plan's own PR and kind with it (the factory
+  refuses a y asked about another PR or kind). `--done` and `d` go to the factory for the attention its loop raised
+  and still stands; any other (Magnum's own from before the handover, a raise Magnum refused, none) stays Magnum's,
+  whose daemon lifts its own and refuses the factory's. `magnum abort` and `K` stop the factory's loop
+  (`fix_stop`, which takes back the re-review it forced) in any phase but idle, and when its record does not read,
+  so "the fix row … cannot be read: `magnum abort` clears it" holds; Magnum's abort goes too only for a round of
+  Magnum's that is not that re-review. `magnum ignore` and `I` stop the factory's loop first, then ignore the PR:
+  when the factory's half does not happen nothing of Magnum's is sent, when Magnum's does not the command says the
+  loop is stopped and the PR not ignored, and either exits 1. With no factory daemon running (as `magnum factory
+  install` trusts it: its pidfile's process and its `work.json`) nothing is queued; an owner row that does not read
+  refuses the action; an answer that has not come within the wait stays queued, says so, and expires 30 minutes
+  after it was queued. `--drop-push`, `--handover` and `--drained` stay Magnum's, and `--wait` does not follow the
+  factory's loop yet (it says so; `magnum status` shows it). `--json` names such a request `"daemon": "factory"`.
 - `magnum logs <ref>` shows `fix.start`, `fix.conflict_unchecked`, `fix.compacted`, `fix.fresh_session`, `fix.context_unknown`,
   `fix.pushed`, `fix.push_confirming`, `fix.push_confirmed`, `fix.push_confirmed_late`, `fix.replied`, `fix.waiting`,
   `fix.round_ignored`, `fix.needs_you`, `fix.time_up`,
@@ -4681,8 +4697,9 @@ stages = [
   `--fault confirm`, under Handing PRs to the factory), the board, `magnum status` and the factory screen read its
   loop of a PR it fixes (below), and it answers the drop of its held merge, the dry runs of fix off, on and done,
   `magnum fix` on a next cycle still waiting in line, `--done` on a merge ready, the stop of a loop record that does not
-  read and the drain, which a loop that waits on it does not hold, but the CLI's fix commands for a PR the
-  factory fixes, and `magnum fix --wait` and `magnum open` on its loop, come with the next builds of the fix lane, so
+  read and the drain, which a loop that waits on it does not hold, and the CLI's fix commands and the screens' keys
+  reach it for a PR it fixes (above), but `magnum fix --wait` and `magnum open` on its loop come with the next build
+  of the fix lane, so
   `magnum config` (which `magnum install`, `daemon-restart` and `factory install` run with the build that will run)
   fails on it, and a daemon that starts on it anyway takes it as `"off"` and says so in its log. What the lane does
   once the key is on: it imports, once per handover, the records
@@ -4770,7 +4787,7 @@ stages = [
   yours, or whose head, base or tip moved is dropped ("merge dropped …; P merges the parent again", the calls
   kept), one GitHub took is settled as pushed; with Magnum's registry file gone nothing is dropped (the tick logs
   it once, and a fix or `P` is refused until it reads again). A drop by request (`merge_parent` with `Drop`, what
-  `magnum merge-parent --drop` sends once the CLI's fix commands move to the factory) drops it as Magnum's drop does:
+  `magnum merge-parent --drop` sends) drops it as Magnum's drop does:
   its record, ref and `held-merge.diff` go, `fix.held_dropped` says "dropped by magnum merge-parent --drop", and
   "merge dropped" takes the place of "merge ready" in the PR's attention, the calls kept; it goes alone (no plan, no
   y), is refused while the PR's fix loop is at work or the held merge's push runs, and its dry run drops nothing. A fix, a CI fix or a decide asked meanwhile is
@@ -4807,7 +4824,7 @@ stages = [
   re-review that did not post or that Magnum refused (an older build), and no end within `[pipeline]
   magnum_late_after`, end it held for you: each raises the PR's attention in Magnum by request, the cap's words
   before any calls the loop carries, with the factory's alert; a `fix_done` request to the factory lifts the
-  fixer's calls by request (`magnum fix --done` sends one once the CLI's fix commands move to the factory), but never
+  fixer's calls by request (`magnum fix --done` sends one), but never
   a merge held for your y: an attention that says "merge ready", or any while a held merge's record stands, is
   refused in Magnum's words (P pushes it, `merge-parent --drop` drops it); its dry run answers after the same
   refusals and lifts nothing, and `fix_off` and `fix_on` answer theirs as Magnum's do ("dry run: would switch fix
@@ -4837,7 +4854,7 @@ stages = [
   pushed nothing and left you nothing, and built every decision the attention it started over asked (or left that
   attention's call on Magnum's P3 as an optional call), asks Magnum to lift that attention (`fix.decisions_built`,
   `fix.optional_lifted`); a failed run or the cap keeps that attention's decision calls still open in its own words.
-  The decide (`fix_decide`, the request `magnum fix --decide` sends once the CLI reaches the factory) posts your reply
+  The decide (`fix_decide`, the request `magnum fix --decide` sends) posts your reply
   in each thread the fixer left you a call in, as the gh identity whose login is the PR's author's (the fixer's when
   it is one, else the watch's operator identity; never an App), then queues the loop that builds them; its dry run
   answers its plan, and a y bound to it is refused when its threads or the PR's head moved. Every refusal comes

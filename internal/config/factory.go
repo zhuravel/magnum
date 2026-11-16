@@ -688,11 +688,12 @@ func (f Factory) Fixes() bool { return f.Fix == FactoryFixOn }
 // off, on and done, `magnum fix` on a next cycle still waiting in line,
 // `--done` on a merge ready, the stop of a loop record that does not read and
 // the drain, which a loop that waits on it does not hold ("The factory
-// daemon's answers the routed fix commands will reach"); but the CLI's fix
-// commands for a PR the factory fixes (the decide's, the CI fix's and the
-// merge's among them; T7c), and `magnum fix --wait` and `magnum open` on its
-// loop (T7d), land with the next builds of the fix lane, and T7's last
-// commit drops this: `magnum config` fails on it, so no daemon is installed
+// daemon's answers the routed fix commands will reach"), and the CLI's fix
+// commands and the screens' keys reach it for a PR it fixes (the decide's,
+// the CI fix's and the merge's among them; T7c: "The fix actions on a PR
+// the factory fixes go to the factory daemon"); but `magnum fix --wait` and
+// `magnum open` on its loop (T7d) land with the next build of the fix lane,
+// and T7's last commit drops this: `magnum config` fails on it, so no daemon is installed
 // or restarted on it, and a daemon that starts on it anyway treats the key as
 // off and says so.
 func (f Factory) FixOnRefused() string {
@@ -708,9 +709,9 @@ func (f Factory) FixOnRefused() string {
 		`starts autofix = "own"'s loops and has the switch day's checks of its fixes against magnum's and the sandbox's fault, ` +
 		`the board, magnum status and the factory screen read its loop of a PR it fixes, and it answers the drop of its held ` +
 		`merge, the dry runs of fix off, on and done, magnum fix on a next cycle still waiting in line, --done on a merge ready, ` +
-		`the stop of a loop record that does not read and the drain, which a loop that waits on it does not hold, but the CLI's ` +
-		`fix commands for a PR the factory fixes, and magnum fix --wait and magnum open on its loop, land with the next builds ` +
-		`of the fix lane; set it to "off" until then (the daemons treat it as off)`
+		`the stop of a loop record that does not read and the drain, which a loop that waits on it does not hold, and the CLI's ` +
+		`fix commands and the screens' keys reach it for a PR it fixes, but magnum fix --wait and magnum open on its loop land ` +
+		`with the next build of the fix lane; set it to "off" until then (the daemons treat it as off)`
 }
 
 // FactoryFixerFor is the factory's fixer (FactoryFixerRole) for the PRs of

@@ -32104,6 +32104,101 @@ skill versions); people add theirs to the sections before it, at the end of the 
     and the README said what the build lacks with the move's branch codes, which the merge of T7a put there (its
     review's P3-1): they say it in words now, and TestThisBuildRefusesFixOnUntilTheSettleLands checks that no "T7"
     is in the string; FixOnRefused's doc comment keeps naming the branches.
+  - The route (cli/fix_route.go). Each fix action reads the PR's owner row again (fixOwnerOf) and goes to the factory
+    daemon when the row names the factory: `magnum fix` and `f` send `fix`, `--dry-run` its dry run, `--off`/`--on`
+    and `F` `fix_off`/`fix_on` (T7b's DryRun with `--dry-run`), `--ci` and `c` `fix_ci`, `--decide` `fix_decide`
+    (magnum's `{Thread, Text}` as the factory's `{Thread, Reply}`), `magnum merge-parent` and `P` `merge_parent` (the
+    push of a merge the factory holds when its plan names it, carry-over 8's P half) and `--drop` its Drop (T7b),
+    `magnum abort` and `K` `fix_stop`. Magnum's paths are whole for every other PR: the route is one test before
+    them. The screens' keys run the same code (screenActions), so the factory screen's PR keys reach the factory too;
+    their words stay (R5), but the drop's question names the factory as the holder. `--drop-push`, `--handover`
+    and `--drained` stay magnum's, the arbiter's. A row that does not parse refuses the action (R3): "<ref>: who
+    fixes this PR cannot be read: its owner row does not parse (…): nothing was sent to either daemon"; a reader
+    still takes it as magnum's.
+  - `--done` by who raised the attention. It goes to the factory's `fix_done` when the PR's attention (last_error)
+    is the one the factory's loop raised and that still stands: loop.json's attention (factoryread.FixAttention),
+    not lifted and not refused by magnum, its words as magnum stores them (fixwork.AttentionMessage), which is also
+    the Seen the factory checks. Any other attention stays magnum's: its own from before the flip (engine/fix.go
+    lifts it on a PR the factory fixes), a raise magnum refused (it kept its own), none (magnum says the PR needs
+    nothing of you), and an attention when the factory's record of its loop cannot be read. Magnum's daemon is the
+    arbiter of its PR rows: its own mark (attention_by) refuses any raise of the factory's, the look's among them,
+    so nothing of the factory's is lifted on that side. The CLI reads the factory's record, not magnum's
+    attention_by row, which the engine keeps unexported; so the look's raise reaches magnum's refusal, in magnum's
+    words, rather than the factory's.
+  - A factory daemon must run (R1, C3). The sender (actDeps.sendFactory) checks before it writes the request what
+    `magnum factory install` trusts (factoryDaemonRuns): the pidfile's process, which ps shows as a factory daemon
+    (controlSys.FactoryPID), and work.json naming that pid (factory.ReadWork; the daemon writes it as it starts and
+    removes it as it stops). With none, or a record of another pid or none, nothing is queued: "<ref>: the factory
+    fixes this PR, and no factory daemon is running: nothing was queued (`magnum factory install` loads it)"; a
+    record that does not read fails closed. A daemon that stopped between the check and the kick has its request
+    withdrawn (failed, "no factory daemon answered, so nothing runs it"), as magnum's NeedDaemon send does.
+  - The answer. The sender waits for the factory's answer as fixMain waits for magnum's (actDeps.Quick; a stop
+    waits `--timeout`) and prints it: done on stdout, a refusal on stderr (exit 1). One that has not come (C4)
+    stays queued and says so: "the factory daemon (pid N) has not answered request M (kind) within 30s: it stays
+    queued and runs when the factory takes it, unless it expires 30 minutes after it was queued (`magnum status
+    <ref>` shows what it did)"; nothing is withdrawn or said to be done. A late run is safe where a y binds the
+    request: the factory checks a bound merge, CI fix or decide against its plan now (askedFor, askedRefusal) and
+    refuses one asked about another PR or kind, or 10 minutes old. These carry no binding, as on magnum's side: a
+    plain fix, off and on, a stop, a drop, and any request sent with `--yes`; `--done` carries the attention you saw
+    (Seen), which the factory checks, so a late lift of a changed attention is refused.
+  - The y's binding (the brief's choice). tui.MergeAsked and tui.CIFixAsked gain Ref and Kind, filled from the plan
+    as its daemon gave them (the factory's plan sets them; magnum's names its PR alone), and the screens send them
+    on as the factory's FixAsked; the CLI's own y uses the plan's FixAsked whole. They come from the plan, never
+    from the PR the CLI acts on: filled by the CLI, they would always match, and the factory's askedFor (R2 of the
+    engine owner's review of T3a) would check nothing. A plan of magnum's whose y reaches the factory after a flip
+    names no kind, and the factory refuses it.
+  - The screens. A factory request is answered within the action (the sender waits), so it is never in
+    ActionResult.Requests, whose ids the screens follow in magnum's table; a plan's answer reaches MergeParentPlan
+    and FixCIPlan through the requests the action sent the factory (actDeps.factorySent, screenActions.run). An
+    answer still pending is the action's text (C4's words), with nothing to follow. `--json` names a factory request
+    `"daemon": "factory"`; fixJSON adds factory_payload and factory_plan.
+  - `--wait` before T7d (C2). On a PR the factory fixes, `magnum fix --wait` and `merge-parent --wait` send the
+    request, print its answer and follow nothing of magnum's (its loop row and events say nothing of the factory's
+    loop): a fix held in line says when it starts (fixHeldForRestart, T7a), anything else "<ref>: the factory's fix
+    loop is not followed yet: `magnum status <ref>` shows it"; the command exits as the request did.
+  - abort and K (carry-over 4's CLI half, C1). The factory's loop is a target in any phase but idle, when its
+    loop.json does not read (FixLoop.Unread), so FixBad's "`magnum abort` clears it" holds through T7b's stop, and
+    when the factory's registry cannot be read (only the factory can tell, and its stop of no loop changes
+    nothing). The factory's stop takes back the re-review it forced; magnum's abort goes too only for a round of
+    magnum's in flight or in line that is not that re-review (the loop's phase is not reviewing), after the
+    factory's stop. A loop that is idle and reads leaves the PR to magnum's abort as before.
+  - ignore and I (R4). On a PR the factory fixes whose loop is a target, the factory's stop goes first, since it is
+    the half that can fail (no factory daemon, its refusal, no answer within `--timeout`): then nothing of magnum's
+    is sent, and the command says "the factory's fix loop of <ref> was not stopped: …; magnum's ignore of <ref> was
+    not sent" (or "the factory did not stop the fix loop of <ref>: <its words>; …") and exits 1. Once the stop is
+    done magnum's ignore follows (queued for magnum's start when its daemon is down, as ignore always was); a
+    refusal of it says "the factory's fix loop of <ref> is stopped, but magnum's ignore of it did not happen (…):
+    `magnum ignore <ref>` again finishes it" and exits 1, the second ask finding no loop to stop. The same two
+    halves serve abort. `--json` gives both requests, the factory's first. A loop that is idle and reads needs no
+    stop: the ignore is magnum's alone, with no factory daemon needed.
+  - The refusal of `[factory] fix = "on"` stays: FixOnRefused, the defaults comment and the README now count the
+    CLI's fix commands and the screens' keys as reaching the factory, and name `magnum fix --wait` and `magnum open`
+    on its loop as what still lacks (T7d).
+  - Rows, each failing first with the route cut (the base's behaviour: every action went to magnum), in
+    internal/cli: TestAFixActionOnAFactoryPRWithoutAFactoryDaemonQueuesNothing (R1, C3; a stale record and none),
+    TestAFixActionOnAPRWhoseOwnerRowDoesNotParseRefuses (R3), TestAFactoryRequestNotAnsweredInTimeStaysQueuedAndSaysSo
+    (C4), TestAFactoryDaemonThatStoppedSinceTheCheckGetsItsRequestWithdrawn, TestFixDoneOnAFactoryPRGoesToWhoRaisedTheAttention,
+    TestFixDoneWithNoAttentionReadsNoFactoryLoop, TestDropPushOnAFactoryPRStaysMagnums,
+    TestIgnoreOnAFactoryPRStopsItsLoopAndNeverLeavesASilentHalf (R4), TestAStopTheFactoryHasNotAnsweredSendsNothingOfMagnums,
+    TestAbortReachesAFactoryLoopWhoseRecordDoesNotRead (C1), TestAbortOnAFactoryPRWhoseLoopsCannotBeReadAsksTheFactorysStop,
+    TestAbortOnAFactoryPRStopsItsLoopAndAbortsOnlyMagnumsOwnRound, TestFixWaitOnAFactoryPRFollowsNothingOfMagnums (C2),
+    TestPOnTheFactorysHeldMergePushesItAfterTheYAndDropDropsIt; and the twins beside their magnum tests: in fix_test
+    TestFixOnAFactoryPRAsksAndQueuesTheFactorysRequest, TestFixOnAFactoryPRPrintsTheFactorysRefusal,
+    TestFixOnAFactoryPRWithoutAFactoryDaemonQueuesNothing, TestFixDryRunOnAFactoryPRPrintsTheFactorysPlan,
+    TestFixOffAndOnOnAFactoryPRQueueTheFactorysSwitches, TestFixDoneOnAFactoryPRShowsAsksAndSendsTheAttentionYouSaw,
+    TestFixDecideOnAFactoryPRBindsTheYToTheFactorysPlan, TestFixMainTakesTheScreensOptionsForAFactoryPR,
+    TestScreenFixAndFixOffOnAFactoryPR, TestScreenFixDoneOnAFactoryPR (and T7a's
+    TestFixWaitOnAFixTheFactoryHoldsInLineSaysWhenItStarts, whose fix now goes to the factory); in fix_ci_test
+    TestFixCIOnAFactoryPRAsksWithTheFactorysPlanAndGoesAlone, TestFixCIDryRunOnAFactoryPRSaysNothingStarts; in
+    merge_parent_test TestMergeParentOnAFactoryPRAsksWithTheFactorysPlanThenQueuesTheMerge,
+    TestMergeParentOnAFactoryPRWithYesSendsTheMergeAloneAndADryRunAsksNothing,
+    TestMergeParentOnAFactoryPRWithoutATerminalNeedsYes, TestMergeParentWaitOnAFactoryPRFollowsNothingOfMagnums,
+    TestScreenMergeParentOnAFactoryPRPlansThenMerges, TestMergeParentOnAFactoryPRAnsweredWithAPlanPrintsItsWords,
+    TestMergeParentDryRunJSONOnAFactoryPRGivesTheFactorysPlan; in factory_pr_actions_test
+    TestFOnAFactoryPRRowAsksAndQueuesTheFactorysFix, TestCOnAFactoryPRRowOfTheFactoryScreenIsTheFactorysCIFix (o's
+    twin waits for T7d's `magnum open`); in abort_test TestAbortReachesAFactoryFixLoopInAnyPhase. The joint harness
+    (factoryHarness) is the act harness beside a factory registry and a fake factory daemon in controlSys with its
+    work.json. No migration, no new key, no new request kind, no file of internal/engine changed.
 
 ## Learned rules
 
