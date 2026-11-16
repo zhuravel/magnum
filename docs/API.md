@@ -15083,6 +15083,13 @@ func LastCopyMade(repo config.FactoryRepo, names []string) int
     and a task's claim takes one numbered past both as its own (ownsCopy),
     so its Redis offset still counts.
 
+func LastLook(l paths.Layout, cfg *config.Config) (at time.Time, poll time.Duration)
+    LastLook is when the factory daemon's look at the PRs it fixes last ran
+    in layout l (look.json; zero for none, or one that does not read) and
+    the factory's poll under cfg (factory poll): the clock a reader takes the
+    factory's verdicts' staleness by (fixwork.OpenVerdict.Stale), as fillOpen
+    does, and the factory's records of its PRs' fixers with them.
+
 func LiftDrain(l paths.Layout, value string) error
     LiftDrain removes the drain asked of the factory daemon of layout l when it
     is value; a drain asked since by another command, or none, is left alone.
@@ -39910,8 +39917,11 @@ type PRBoardRow struct {
 	// Fixing is the PR's fix loop while its fixer works, as the state cell
 	// shows it ("fixing 1/3 · claude-fix", engine.FixState.Short; the
 	// factory's loop also says "fixing 1/3 · local review" and "fixing 1/3
-	// · pushing"); "" when no fixer works on it (a loop waiting for its
-	// re-review shows the PR's state). FixLoop: the PR has a fix loop in
+	// · pushing"), and "fixing · claude-fix" while the fixer's pane works
+	// with no loop at work (a prompt of yours, after a loop ended needing
+	// you: the row keeps its state and its attention, and K has no loop to
+	// stop); "" when no fixer works on it (a loop waiting for its re-review
+	// shows the PR's state). FixLoop: the PR has a fix loop in
 	// either phase, the fixer at work or the loop waiting for its re-review
 	// or next cycle: K aborts it, although the PR may be reviewed. FixOff:
 	// the PR was switched out of autofix (`magnum fix --off`); its tags and

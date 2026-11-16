@@ -509,7 +509,8 @@ type magnumPass struct {
 // passOf reads magnum's last tick and its daemon's build from st, for its
 // daemon of pid (0: none).
 func (m *magnumRegistry) passOf(ctx context.Context, st *store.Store, pid int) (*magnumPass, error) {
-	t := &magnumPass{now: m.now(), required: map[string]store.RequiredChecks{}, lookAt: readLook(m.l), lookPoll: pollOf(m.cfg)}
+	t := &magnumPass{now: m.now(), required: map[string]store.RequiredChecks{}}
+	t.lookAt, t.lookPoll = LastLook(m.l, m.cfg)
 	if s, ok, err := st.GetKV(ctx, store.KVDaemonLastTick); err != nil {
 		return t, fmt.Errorf("magnum's registry: %w", err)
 	} else if ok && pid > 0 {
@@ -847,6 +848,15 @@ func readLook(l paths.Layout) time.Time {
 		return time.Time{}
 	}
 	return rec.At
+}
+
+// LastLook is when the factory daemon's look at the PRs it fixes last ran
+// in layout l (look.json; zero for none, or one that does not read) and
+// the factory's poll under cfg ([factory] poll): the clock a reader takes
+// the factory's verdicts' staleness by (fixwork.OpenVerdict.Stale), as
+// fillOpen does, and the factory's records of its PRs' fixers with them.
+func LastLook(l paths.Layout, cfg *config.Config) (at time.Time, poll time.Duration) {
+	return readLook(l), pollOf(cfg)
 }
 
 // heldMergeDiff is the held-merge.diff of the merge of the parent magnum

@@ -625,12 +625,15 @@ type statusDetail struct {
 // loop (factoryread.FixLoop.State), whose phase may be one only it has
 // (local_review, pushing, a next cycle queued), and Unread says, in words,
 // that the factory's loop cannot be read (factoryread.Unreadable), never
-// magnum's row of the PR in its place.
+// magnum's row of the PR in its place. OnYourPrompt is the fixer role
+// whose pane works with no run of its loop in flight, on a prompt of yours
+// (the board's "fixing · <role>", fixer_panes.go); "" otherwise.
 type statusFixLoop struct {
 	*engine.FixState
-	NeedsYou []attention.FixCall `json:"needs_you,omitempty"`
-	Factory  bool                `json:"factory,omitempty"`
-	Unread   string              `json:"unread,omitempty"`
+	NeedsYou     []attention.FixCall `json:"needs_you,omitempty"`
+	Factory      bool                `json:"factory,omitempty"`
+	Unread       string              `json:"unread,omitempty"`
+	OnYourPrompt string              `json:"on_your_prompt,omitempty"`
 }
 
 type statusSession struct {

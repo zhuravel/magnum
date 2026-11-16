@@ -408,7 +408,9 @@ func prsSource(st *store.Store, cfg *config.Config, f store.BoardFilter, self []
 		for _, r := range rows {
 			fixPRs = append(fixPRs, fixPR{id: r.PRID, repo: r.Owner + "/" + r.Name, number: r.Number})
 		}
-		owners := fixOwnersOf(ctx, st, layout, fixPRs) // fix_owners.go: who fixes each PR, one read of the factory's registry
+		owners := fixOwnersOf(ctx, st, layout, cfg, fixPRs) // fix_owners.go: who fixes each PR, one read of the factory's registry
+		mc := magnumClock(cfg, stagingTick)
+		panes := readFixerPanes(ctx, st, layout, owners, mc, inspNow()) // fixer_panes.go: one read of each daemon's sessions
 		out := make([]tui.PRBoardRow, 0, len(rows))
 		ids := make([]int64, 0, len(rows))
 		for _, r := range rows {
@@ -492,7 +494,7 @@ func prsSource(st *store.Store, cfg *config.Config, f store.BoardFilter, self []
 					row.SnoozedUntil, row.SnoozedAt, row.SnoozedBy = s.Until, s.At, s.By
 				}
 			}
-			boardFixOf(ctx, st, cfg, layout, owners, held, r, &row)
+			boardFixOf(ctx, st, cfg, layout, owners, panes, held, r, &row)
 			row.Whiteboard = boardWhiteboard(ctx, st, r.PRID)
 			if f, ok := codexFlagOf(ctx, st, r.PRID); ok { // codex_flag.go
 				row.CodexFlag, row.CodexFlagSentence = f.Short(), f.Sentence(actRefLabel(defaultRepo(cfg), full, r.Number))
@@ -531,7 +533,7 @@ func prsSource(st *store.Store, cfg *config.Config, f store.BoardFilter, self []
 			}
 		}
 		prsOpenFacts(ctx, st, cfg, rows, out)
-		prsOpenVerdicts(ctx, st, cfg, rows, out, textx.MatchLogins(self))
+		prsOpenVerdicts(ctx, st, owners, mc, rows, out, textx.MatchLogins(self))
 		sums, err := st.LastReviewSummaries(ctx, ids)
 		if err == nil {
 			for i := range out {
@@ -599,43 +601,62 @@ func prsOpenFacts(ctx context.Context, st *store.Store, cfg *config.Config, rows
 }
 
 // prsOpenVerdicts marks your own open PRs (mine: their author is one of
-// your logins) with autofix = "open"'s verdict (engine.KVPROpen), stale
-// (OpenVerdict.Stale) when magnum's last tick is four poll intervals old,
-// the PR's head moved past it or its row changed after it, and Merge when
-// it is idle with the merge yours (engine.OpenMergeIsYours over the PR's
-// review gate, which the verdict read: a later row is stale), where the
-// board puts a staging deploy first (tui.PRBoardRow.DeployNeedsYou). A
-// registry that cannot say leaves them unmarked rather than the board.
-func prsOpenVerdicts(ctx context.Context, st *store.Store, cfg *config.Config, rows []store.BoardRow, out []tui.PRBoardRow, mine func(string) bool) {
-	var lastTick time.Time
-	if s, ok, err := st.GetKV(ctx, store.KVDaemonLastTick); err == nil && ok {
-		lastTick, _ = store.ParseTime(s)
-	}
-	var poll time.Duration
-	if cfg != nil {
-		poll = cfg.Daemon.PollInterval.Duration
-	}
+// your logins) with autofix = "open"'s verdict, by who fixes the PR
+// (owners, fix_owners.go): the factory's of a PR it fixes (open.json in its
+// PR work's folder, factoryread.FixLoop.Verdict), stale by the factory's
+// clock (owners.look: its last look under its poll, factory.LastLook), as the
+// factory screen's fillOpen marks it, and none when the factory has none,
+// never magnum's, which no daemon updates after the flip; magnum's
+// (engine.KVPROpen) of every other PR, stale by magnum's clock (mc: its
+// last tick under its poll interval). Stale (OpenVerdict.Stale) is a clock
+// four polls old, the PR's head moved past the verdict or its row changed
+// after it; Merge marks a verdict idle with the merge yours
+// (engine.OpenMergeIsYours over the PR's review gate, which the verdict
+// read: a later row is stale), where the board puts a staging deploy first
+// (tui.PRBoardRow.DeployNeedsYou). A registry that cannot say leaves them
+// unmarked rather than the board.
+func prsOpenVerdicts(ctx context.Context, st *store.Store, owners fixOwners, mc daemonClock, rows []store.BoardRow, out []tui.PRBoardRow,
+	mine func(string) bool) {
 	now := inspNow()
 	for i, r := range rows {
 		if r.GHState != store.GHOpen || !mine(r.Author) {
 			continue
 		}
-		s, ok, err := st.GetKV(ctx, engine.KVPROpen(r.PRID))
-		if err != nil || !ok {
-			continue
-		}
-		v, ok := engine.ParseOpenVerdict(s)
+		v, owned, ok := ownVerdict(ctx, st, owners, r)
 		if !ok {
 			continue
+		}
+		clock := mc
+		if owned {
+			clock = owners.look
 		}
 		pr, err := st.PRByID(ctx, r.PRID)
 		if err != nil {
 			continue
 		}
 		out[i].Open = &tui.PROpen{Verdict: v.Verdict, Why: v.Why, Head: v.Head,
-			Stale: v.Stale(pr.HeadSHA, pr.UpdatedAt, lastTick, now, poll),
+			Stale: v.Stale(pr.HeadSHA, pr.UpdatedAt, clock.at, now, clock.poll),
 			Merge: v.Verdict == engine.OpenIdle && engine.OpenMergeIsYours(pr.ReviewGate)}
 	}
+}
+
+// ownVerdict is the verdict of your PR r by who fixes it (owners): the
+// factory's for a PR it fixes (owned; ok is false when it has none, its
+// registry cannot be read or its open.json does not read), magnum's for
+// every other PR (ok is false for none, or a row that does not read).
+func ownVerdict(ctx context.Context, st *store.Store, owners fixOwners, r store.BoardRow) (v engine.OpenVerdict, owned, ok bool) {
+	if loop, theFactory, _ := owners.of(r.PRID, r.Owner+"/"+r.Name, r.Number); theFactory {
+		if loop.Verdict == nil {
+			return engine.OpenVerdict{}, true, false
+		}
+		return *loop.Verdict, true, true
+	}
+	s, ok, err := st.GetKV(ctx, engine.KVPROpen(r.PRID))
+	if err != nil || !ok {
+		return engine.OpenVerdict{}, false, false
+	}
+	v, ok = engine.ParseOpenVerdict(s)
+	return v, false, ok
 }
 
 // daemonLastTick is the daemon's last tick (store.KVDaemonLastTick); zero
@@ -750,17 +771,25 @@ func readStagingRecord(ctx context.Context, st *store.Store, prID int64) (engine
 // held-merge.diff, and the words when its loop cannot be read (FixUnread),
 // never magnum's rows of the PR, which are from before the flip; for every
 // other PR, magnum's (boardFix, fixerLogin, and its held merge when held
-// names it).
-func boardFixOf(ctx context.Context, st *store.Store, cfg *config.Config, layout paths.Layout, owners fixOwners, held map[int64]bool,
-	r store.BoardRow, row *tui.PRBoardRow) {
+// names it). With no loop at work, the fixer's pane at work on a prompt of
+// yours (panes, fixer_panes.go: the owner's fixer role alone) says
+// "fixing · <role>"; the row keeps its state and its attention.
+func boardFixOf(ctx context.Context, st *store.Store, cfg *config.Config, layout paths.Layout, owners fixOwners, panes fixerPanes,
+	held map[int64]bool, r store.BoardRow, row *tui.PRBoardRow) {
 	full := r.Owner + "/" + r.Name
 	if loop, factory, unread := owners.of(r.PRID, full, r.Number); factory {
 		role, login := factoryFixer(cfg, full)
 		row.Fixing, row.FixLoop, row.FixOff = loop.Short(role), loop.Running(), loop.Off != nil
+		if row.Fixing == "" && panes.byFactory(loop.Work, role) {
+			row.Fixing = fixerAtWork(role)
+		}
 		row.Fixer, row.HeldMerge, row.FixUnread = login, loop.HeldDiff, unread
 		return
 	}
 	row.Fixing, row.FixLoop, row.FixOff = boardFix(ctx, st, r.PRID)
+	if role := magnumFixer(cfg, full); row.Fixing == "" && panes.byMagnum(r.PRID, role) {
+		row.Fixing = fixerAtWork(role)
+	}
 	row.Fixer = fixerLogin(cfg, full) // f's question names it
 	if held[r.PRID] {                 // e opens its diff, P pushes it
 		row.HeldMerge = heldMergeDiff(layout, r.Owner, r.Name, r.Number)

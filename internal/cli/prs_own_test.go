@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/tui"
 )
@@ -182,6 +184,86 @@ func TestTheBoardMarksOwnPRsWithTheVerdict(t *testing.T) {
 	}
 	if o := by[21].Open; o != nil {
 		t.Errorf("your draft #21 carries a verdict %+v, though it has none", o)
+	}
+}
+
+// The twin of TestTheBoardMarksOwnPRsWithTheVerdict for a PR the factory
+// fixes: its verdict line is the factory's (open.json in its PR work's
+// folder), stale by the factory's last look (look.json) under [factory]
+// poll, as the factory screen's fillOpen marks it, never by magnum's last
+// tick; magnum's verdict of it, from before the flip, shows nowhere, and a
+// PR the factory fixes with no verdict of the factory's shows none. A PR
+// magnum fixes keeps magnum's verdict, stale by magnum's last tick alone.
+func TestTheBoardsVerdictOfAPRTheFactoryFixesIsTheFactorys(t *testing.T) {
+	_, st, d, _ := statusFixture(t)
+	ctx := context.Background()
+	f := newFixFactory(t, st, d.Layout)
+	mine := func(u *store.PRUpdate) { u.Set("author_login", "zhuravel") }
+	_, both := inspSeedPR(t, st, trialRepo, 1, store.PRReviewed, mine)
+	_, magnumsOnly := inspSeedPR(t, st, trialRepo, 2, store.PRReviewed, mine)
+	_, magnums := inspSeedPR(t, st, trialRepo, 3, store.PRReviewed, mine)
+	f.own(both)
+	f.own(magnumsOnly)
+	f.work(trialRepo, 1, registry.PRWorkIdle, 0, nil)
+	f.work(trialRepo, 2, registry.PRWorkIdle, 0, nil)
+	later := time.Now().Add(time.Minute)
+	stale := engine.OpenVerdict{Verdict: engine.OpenNeedsYou, Why: "1 item needs you: magnum's, from before the flip", Head: both.HeadSHA, At: later}
+	for _, pr := range []store.PR{both, magnumsOnly} {
+		f.kv(engine.KVPROpen(pr.ID), stale)
+	}
+	f.kv(engine.KVPROpen(magnums.ID), engine.OpenVerdict{Verdict: engine.OpenWaits, Why: "settling until 21:13", Head: magnums.HeadSHA, At: later})
+	f.file(trialRepo, 1, "open.json", fixwork.OpenVerdict{Verdict: fixwork.OpenIdle, Why: "nothing open at abcdef0", Head: both.HeadSHA, At: later})
+	look := func(at time.Time) {
+		if at.IsZero() {
+			if err := os.Remove(d.Layout.FactoryLook()); err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+		b, _ := json.Marshal(map[string]time.Time{"at": at.UTC()})
+		if err := os.WriteFile(d.Layout.FactoryLook(), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tick := func(at time.Time) {
+		if err := st.SetKV(ctx, store.KVDaemonLastTick, store.FormatTime(at)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gone := time.Now().Add(-time.Hour) // past four polls of either daemon
+	for _, tc := range []struct {
+		name                    string
+		tick, look              time.Time
+		factoryStale, magnumOld bool
+	}{
+		{"both daemons look", time.Now(), time.Now(), false, false},
+		{"magnum's daemon stopped", gone, time.Now(), false, true},
+		{"the factory's look stopped", time.Now(), gone, true, false},
+		{"the factory never looked", time.Now(), time.Time{}, true, false},
+	} {
+		tick(tc.tick)
+		look(tc.look)
+		rows, err := prsSource(st, d.Config, store.BoardFilter{}, []string{"zhuravel"}, d.Layout)(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		by := map[int]tui.PRBoardRow{}
+		for _, r := range rows {
+			if r.Owner+"/"+r.Repo == trialRepo {
+				by[r.Number] = r
+			}
+		}
+		want := tui.PROpen{Verdict: fixwork.OpenIdle, Why: "nothing open at abcdef0", Head: both.HeadSHA, Stale: tc.factoryStale}
+		if o := by[1].Open; o == nil || *o != want {
+			t.Errorf("%s: the factory's PR with both verdicts shows %+v, want the factory's %+v", tc.name, o, want)
+		}
+		if o := by[2].Open; o != nil {
+			t.Errorf("%s: the factory's PR with magnum's verdict alone shows %+v, want none", tc.name, o)
+		}
+		want = tui.PROpen{Verdict: engine.OpenWaits, Why: "settling until 21:13", Head: magnums.HeadSHA, Stale: tc.magnumOld}
+		if o := by[3].Open; o == nil || *o != want {
+			t.Errorf("%s: magnum's PR shows %+v, want magnum's %+v", tc.name, o, want)
+		}
 	}
 }
 

@@ -491,7 +491,7 @@ func attentionSum(msg string) string {
 // of such a PR, from before its flip, is not read.
 func fixHeldForRestart(ctx context.Context, c *Context, d *actDeps, t actTarget, label string, o fixOpts) bool {
 	when := ""
-	owners := fixOwnersOf(ctx, d.Store, d.Layout, []fixPR{{id: t.PR.ID, repo: t.full(), number: t.PR.Number}})
+	owners := fixOwnersOf(ctx, d.Store, d.Layout, d.Cfg, []fixPR{{id: t.PR.ID, repo: t.full(), number: t.PR.Number}})
 	if loop, factory, _ := owners.of(t.PR.ID, t.full(), t.PR.Number); factory {
 		when = loop.Starts()
 	} else if raw, held, err := d.Store.GetKV(ctx, engine.KVPRFixHeld(t.PR.ID)); err == nil && held {

@@ -622,15 +622,23 @@ func TestDaemonRestartReloadKeepsTheRegistryAsItIs(t *testing.T) {
 // migrations, as a magnum of that schema left it, and returns it open.
 func olderSchemaRegistry(t *testing.T, dt *daemonGroupTest, n int) *sql.DB {
 	t.Helper()
+	if err := dt.ctx.Layout.EnsureDirs(); err != nil {
+		t.Fatal(err)
+	}
+	return olderSchemaAt(t, dt.ctx.Layout.DB(), n)
+}
+
+// olderSchemaAt builds a store of magnum's schema at path from this build's
+// first n migrations, as a build of that schema left it, and returns it
+// open.
+func olderSchemaAt(t *testing.T, path string, n int) *sql.DB {
+	t.Helper()
 	files, err := filepath.Glob("../store/migrations/*.sql")
 	if err != nil || len(files) != store.LatestSchemaVersion() {
 		t.Fatalf("migrations: %d files (%v), want %d", len(files), err, store.LatestSchemaVersion())
 	}
 	slices.Sort(files)
-	if err := dt.ctx.Layout.EnsureDirs(); err != nil {
-		t.Fatal(err)
-	}
-	db, err := sql.Open("sqlite", dt.ctx.Layout.DB()+"?"+sqlitetest.FastFile)
+	db, err := sql.Open("sqlite", path+"?"+sqlitetest.FastFile)
 	if err != nil {
 		t.Fatal(err)
 	}

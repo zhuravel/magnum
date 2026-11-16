@@ -831,8 +831,11 @@ func inspDedupe(ss []string) []string {
 // fixes reads the same, with its own words after the role for the states
 // only it has ("fx-fixer · local review", "· pushing", "· waits in line":
 // factoryread.PhaseDoing; a push it confirms says "confirming" as magnum's
-// does), and a line of its own first when it cannot be read.
-func statusRenderFix(w io.Writer, view *statusFixLoop, off *engine.FixOff, now time.Time) {
+// does), and a line of its own first when it cannot be read. A fixer whose
+// pane works with no run of its loop in flight works on your prompt: "claude-fix
+// works on your prompt", and, when the PR needs you (waits), "; the attention
+// below still waits for you", as the card's why and fix lines go on saying.
+func statusRenderFix(w io.Writer, view *statusFixLoop, off *engine.FixOff, waits bool, now time.Time) {
 	label := "  fix:       "
 	if view != nil && view.Unread != "" { // the factory's loop: nothing of magnum's in its place
 		fmt.Fprintf(w, "%s%s\n", label, statusSafe(view.Unread, 0))
@@ -867,6 +870,14 @@ func statusRenderFix(w io.Writer, view *statusFixLoop, off *engine.FixOff, now t
 		for _, c := range view.NeedsYou {
 			fmt.Fprintf(w, "%s%s\n", label, statusSafe(c.Action, 0))
 		}
+	}
+	if view != nil && view.OnYourPrompt != "" { // the fixer's pane at work, no loop's run in flight
+		s := view.OnYourPrompt + " works on your prompt"
+		if waits {
+			s += "; the attention below still waits for you"
+		}
+		fmt.Fprintf(w, "%s%s\n", label, statusSafe(s, 0))
+		label = "             "
 	}
 	if o := off; o != nil {
 		s := "off"
@@ -915,7 +926,7 @@ func statusRenderDetail(w io.Writer, d statusDetail, now time.Time) {
 	}
 	fmt.Fprintf(w, "  state:     %s\n", state)
 	fmt.Fprintf(w, "  next:      %s\n", statusSafe(d.Next, 0))
-	statusRenderFix(w, d.Fix, d.FixOff, now)
+	statusRenderFix(w, d.Fix, d.FixOff, d.Attention != nil, now)
 	if a := d.Attention; a != nil {
 		fmt.Fprintf(w, "  why:       %s\n", statusSafe(a.Cause, 0))
 		if a.Step != "" {
