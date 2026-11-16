@@ -562,7 +562,7 @@ func (e *Engine) claimFix(ctx context.Context, w registry.PRWork) (FixCheckout, 
 // after wait, the claim before it that waited (nil for a first claim),
 // named in the record of the work a restart would cut.
 func (e *Engine) beginFixClaim(ctx context.Context, w registry.PRWork, wait *claimWait) error {
-	if who, what, ok := e.mayLaunch(); !ok {
+	if who, what, ok := e.launchHold(w); !ok { // fix_open_start.go: the pause holds no fix you asked
 		return heldError{who: who, what: what}
 	}
 	if e.d.Copies == nil {

@@ -369,7 +369,7 @@ func TestAReviewsDescriptionLineIsTheFixersWork(t *testing.T) {
 	r.fixes.handOver(shopPR)
 	r.tick() // the import
 	r.fixes.setFixPR(shopPR, func(pr *FixPR) { pr.Review.Counts, pr.Review.Event = [4]int{}, "COMMENT" })
-	if _, err := r.e.fixQueue(r.ctx, shopPR); err == nil || !strings.Contains(err.Error(), "found nothing to fix") {
+	if _, err := r.e.fixQueue(r.ctx, shopPR); err == nil || !strings.Contains(err.Error(), "nothing to fix: the review on aaaaaaa found nothing") {
 		t.Fatalf("a fix of a review that found nothing: %v, want it refused", err)
 	}
 	writeReviewBody(t, r.layout.ReviewDir("example", "shop", 7, headA), "No problems found.\n\nDescription: ✗ the Solution names the old class")

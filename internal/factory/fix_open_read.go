@@ -32,7 +32,7 @@ import (
 func (e *Engine) lookRead(ctx context.Context, s *lookStep, reads *int) {
 	f, l := &s.f, &s.l
 	pr, now := f.PR, f.Now
-	if readWanted(*f) {
+	if readWanted(*f) && !s.again { // a queued fix's decision at its start reads nothing (lookStands)
 		if openReadDue(l.Read, s.fp, pr.HeadSHA, now) && !f.Low && *reads < openReadsPerTick {
 			*reads++
 			e.openRead(ctx, s)

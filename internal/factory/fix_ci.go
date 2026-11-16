@@ -603,6 +603,7 @@ func (e *Engine) ciFixStart(ctx context.Context, pr PRRef) (string, error) {
 		return "", fmt.Errorf("%s: the CI fix could not be recorded before its start (%w); nothing started", prLabel(pr), err)
 	}
 	cycles := e.fixCap(pr.Repo)
+	e.dropAsk(a.w) // fix_open_start.go: the fix is the CI fix you asked, no other's
 	if err := e.reg.UpdatePRWork(ctx, a.w.ID, []string{a.w.Phase}, registry.PRWorkQueued, func(u *registry.PRWorkUpdate) {
 		u.Set("head", head)
 		u.Set("cycle", 1)

@@ -110,6 +110,7 @@ func (r *lookRig) handedOver(ref PRRef, head string) registry.PRWork {
 	}
 	r.fixes.mu.Lock()
 	r.fixes.looks[ref] = r.lookPR(ref, head)
+	r.fixes.prs[ref] = r.fixes.looks[ref].fixPR() // the start reads the PR the look read
 	r.fixes.mu.Unlock()
 	return r.work(w.ID)
 }
@@ -137,6 +138,7 @@ func (r *lookRig) edit(ref PRRef, fn func(l *FixLook)) {
 	l := r.fixes.looks[ref]
 	fn(&l)
 	r.fixes.looks[ref] = l
+	r.fixes.prs[ref] = l.fixPR()
 }
 
 // touch makes magnum's row of ref show GitHub's updatedAt now (a comment
@@ -207,8 +209,8 @@ func (r *lookRig) wantNothingQueued() {
 	if w := r.work(r.w.ID); w.Phase != registry.PRWorkIdle {
 		r.t.Errorf("the PR's work is %s, want idle: the look starts nothing", w.Phase)
 	}
-	if evs := r.events(0, "fix.queued"); len(evs) > 0 {
-		r.t.Errorf("fix.queued %+v: the look queues nothing", evs)
+	if evs := append(r.events(0, "fix.queued"), r.events(0, "autofix.open")...); len(evs) > 0 {
+		r.t.Errorf("%+v: the look queues nothing", evs)
 	}
 	if n := len(r.rt.fixerStarts()); n > 0 || r.copies.fixClaims() > 0 {
 		r.t.Errorf("%d fixers started, %d claims: the look starts nothing", n, r.copies.fixClaims())
@@ -535,7 +537,7 @@ func TestAnOpenRowOfAWatchThatLeftOpenIsDeleted(t *testing.T) {
 
 // A poll of GitHub that failed twice leaves magnum's row as it was: the
 // look starts nothing on it, and the verdict is unknown until a poll
-// answers again.
+// answers again; then the loop starts.
 func TestAutofixOpenStartsNothingWhileThePollIsBehind(t *testing.T) {
 	r := newLookRig(t)
 	r.threads.set(7, r.colleagueThread(4322458360))
@@ -548,9 +550,8 @@ func TestAutofixOpenStartsNothingWhileThePollIsBehind(t *testing.T) {
 	r.fixes.mu.Lock()
 	r.fixes.polls = nil
 	r.fixes.mu.Unlock()
-	r.tick()
-	r.wantOpen(fixwork.OpenFixing, "starts a fix loop on 1 thread of a person")
-	r.wantNothingQueued() // T4d.2's start
+	r.fixTick()
+	r.wantAutofixLoop() // the look's start, once the poll answered
 }
 
 // One failed poll of GitHub is not a poll behind: the verdict stays as it
@@ -596,8 +597,8 @@ func TestAutofixOpenLeavesAMutedPRAlone(t *testing.T) {
 
 // On a head older than settle_max the look still waits for the reviewers
 // to go quiet: a colleague's thread on a head two hours old says it
-// settles while the colleague may still be at work, and says it starts a
-// loop once settle_quiet passed (T4d.2's start).
+// settles while the colleague may still be at work, and starts a loop once
+// settle_quiet passed.
 func TestAColleaguesThreadOnAnOldHeadWaitsForQuiet(t *testing.T) {
 	r := newLookRig(t)
 	r.tick()
@@ -613,7 +614,9 @@ func TestAColleaguesThreadOnAnOldHeadWaitsForQuiet(t *testing.T) {
 	r.clock.Add(4 * time.Minute)
 	r.tick()
 	r.wantOpen(fixwork.OpenFixing, "starts a fix loop on 1 thread of a person")
-	r.wantNothingQueued()
+	r.e.waitBackground()
+	r.tick()
+	r.wantAutofixLoop()
 }
 
 // A colleague's approval of a PR whose magnum review is clean starts no

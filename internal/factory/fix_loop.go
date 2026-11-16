@@ -139,6 +139,13 @@ type fixLoop struct {
 	Asked         *FixAsked         `json:"asked,omitempty"`
 	ForMerge      *fixwork.Conflict `json:"for_merge,omitempty"`
 	ParentRefused string            `json:"parent_refused,omitempty"`
+	// Look says the look queued the loop (fix_open_start.go): its first
+	// turn counts toward autofix_max_loops (the ledger's Starts). Others says
+	// its first cycle answers the other reviewers' items alone, magnum's
+	// review having found nothing (fix_others.go): a turn whose read of them
+	// fails, or shows nothing waiting, gets no prompt.
+	Look   bool `json:"look,omitempty"`
+	Others bool `json:"others,omitempty"`
 }
 
 // fixCounts are what the factory's fix loops on a PR did, counted across
@@ -560,6 +567,12 @@ func (e *Engine) beginLoop(w registry.PRWork, by string, ci *fixwork.CIFixStart)
 	}
 	if a, ok := e.queuedConflict(w); ok { // fix_parent_conflict.go: a fix of a conflict alone
 		l.ForMerge = &a.Conflict
+	}
+	if a, ok := e.queuedAsk(w); ok { // fix_open_start.go: the look's start, or a fix of the other reviewers' items alone
+		l.Look, l.Others = a.Look, a.Others
+		if len(a.Waits) > 0 || len(a.Carried) > 0 { // what its fixer leaves alone, and the calls beside it, carried to its end
+			l.Waits, l.Carried = a.Waits, a.Carried
+		}
 	}
 	l.openSpan(now) // an earlier loop's span a crash left open ends here
 	if err := e.writeLoop(w, l); err != nil {

@@ -367,12 +367,14 @@ func TestALoopThatEndedBeforeTheLooksFirstLookHandsNothing(t *testing.T) {
 	r := newLookRig(t)
 	r.threads.set(7, r.colleagueThread(4322458360))
 	r.cycleWith("run-f1", "r-review", r.clock.Now().Add(-time.Minute), fileWith(fileThread(4322458360)))
-	r.tick() // the look's first look
-	r.tick()
+	r.tick() // the look's first look, which starts a loop on the thread
 	if l := r.ledger(); len(l.Handed) > 0 || len(l.Reviews) > 0 || l.Cycles != 1 || l.Since.IsZero() {
 		t.Errorf("ledger = %+v: a loop before the first look handed its keys", l)
 	}
 	r.wantOpen(fixwork.OpenFixing, "starts a fix loop on 1 thread of a person")
+	r.e.waitBackground()
+	r.tick()
+	r.wantAutofixLoop()
 }
 
 // The heads the factory pushed are not your pushes: a head in the PR

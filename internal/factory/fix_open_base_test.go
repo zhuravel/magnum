@@ -26,7 +26,8 @@ const lookBaseTip = "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
 // waits for gate when set and fails with fetchErr; a rev-parse of
 // origin/<base> answers lookBaseTip and of a head answers it, but for the
 // heads the clone lacks (missing); merge-tree answers conflicts (none: a
-// clean merge).
+// clean merge), or fails with mergeErr; rev-list (the commits after an
+// approval) answers after, each call counted (revLists).
 type lookGit struct {
 	mu        sync.Mutex
 	fetches   []string
@@ -35,6 +36,9 @@ type lookGit struct {
 	gate      chan struct{}
 	conflicts []string
 	missing   map[string]bool
+	mergeErr  error
+	after     []string
+	revLists  int
 }
 
 func (g *lookGit) run(c execx.Cmd) (execx.Result, error) {
@@ -70,9 +74,21 @@ func (g *lookGit) run(c execx.Cmd) (execx.Result, error) {
 			return execx.Result{Code: 1}, &execx.ExitError{Cmd: c, Code: 1}
 		}
 		return execx.Result{Stdout: []byte(ref + "\n")}, nil
+	case slices.Contains(args, "rev-list"):
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		g.revLists++
+		var out strings.Builder
+		for _, c := range g.after {
+			out.WriteString(c + "\n")
+		}
+		return execx.Result{Stdout: []byte(out.String())}, nil
 	case slices.Contains(args, "merge-tree"):
 		g.mu.Lock()
 		defer g.mu.Unlock()
+		if g.mergeErr != nil {
+			return execx.Result{Code: 128}, &execx.ExitError{Cmd: c, Code: 128, Stderr: g.mergeErr.Error()}
+		}
 		tree := strings.Repeat("e", 40)
 		if len(g.conflicts) == 0 {
 			return execx.Result{Stdout: []byte(tree + "\x00")}, nil

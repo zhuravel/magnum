@@ -53,7 +53,7 @@ func TestAHandStartedFixOnAConflictingPRWhoseReviewFoundNothingStartsAndNamesThe
 	}
 	r = merging(t)
 	r.magnumReviews(headA, [4]int{})
-	if q := r.askFix(false); q.State != registry.RequestFailed || !strings.Contains(q.Result, "found nothing to fix") {
+	if q := r.askFix(false); q.State != registry.RequestFailed || !strings.Contains(q.Result, "found nothing and no other reviewer's thread or comment waits") {
 		t.Fatalf("a clean PR's fix: %s %q, want refused", q.State, q.Result)
 	}
 }
@@ -141,7 +141,7 @@ func TestBelowTheFloorTheConflictsFixWaitsInLineAndFetchesNothing(t *testing.T) 
 	r := conflicting(t)
 	r.lowBudget(300, r.clock.Now().Add(20*time.Minute))
 	q := r.askFix(false)
-	if q.State != registry.RequestDone || !strings.Contains(q.Result, "the fixer merges master if the PR conflicts with it when the fix starts") {
+	if q.State != registry.RequestDone || !strings.Contains(q.Result, "merges master if the PR conflicts with it when the fix starts") {
 		t.Fatalf("magnum fix below the floor: %s %q", q.State, q.Result)
 	}
 	r.fixTick()

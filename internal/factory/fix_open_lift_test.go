@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/attention"
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/github"
@@ -252,7 +253,6 @@ func TestALaterLoopLeavesAnAcceptedItemAlone(t *testing.T) {
 	if v := r.wantOpen(fixwork.OpenFixing, "starts a fix loop on 1 thread of a bot"); v.Open != 1 || len(v.Needs) != 0 {
 		t.Errorf("verdict open %d, needs %+v; want the bot's thread alone, the accepted one left alone", v.Open, v.Needs)
 	}
-	r.wantNothingQueued() // T4d.2's start
 }
 
 // A CI fix by hand (`magnum fix --ci`, the screens' c) carries the look's
@@ -325,8 +325,6 @@ func TestTheReviewersPlainReplyIsItsOwnItemAndAChangeRequestWaitsForYou(t *testi
 			CreatedAt: r.clock.Now(), AuthorLogin: "rev-ann", AuthorType: "User", AuthorAssociation: "MEMBER"})
 		r.threads.mu.Unlock()
 		r.readAgain()
-		r.clock.Add(5 * time.Minute)
-		r.tick()
 		r.wantOpen(fixwork.OpenFixing, "starts a fix loop on 1 comment of a person")
 		if n := len(r.raises()); n != 1 {
 			t.Errorf("raises = %d: the reviewer's comment was raised, want it as work", n)
@@ -426,6 +424,7 @@ func TestAChangeRequestAfterTheLoopHandedHerItemWaitsForYouBeforeAnyReadSawIt(t 
 func TestAChangeRequestDuringALoopWaitsForYouInItsNextCycle(t *testing.T) {
 	r := newLookRig(t)
 	r.magnumTakesAttention()
+	r.cfg.Factory.Fix = config.FactoryFixOff // the look decides, and starts no loop on the lint thread before the change requests
 	person := colleague(4322458360, "rev-ann", "Why does it run twice?")
 	lint := thread(4322458500, "spec/a_spec.rb", 12, t0.Add(-time.Hour), []string{"lint-bot"}, "Repeated describe block")
 	r.tick()

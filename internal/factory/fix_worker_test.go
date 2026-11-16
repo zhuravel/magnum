@@ -94,7 +94,7 @@ func TestFixRefusals(t *testing.T) {
 			pr := f.prs[shopPR]
 			pr.Review = store.ReviewSummary{SHA: headA, Event: "APPROVE"}
 			f.prs[shopPR] = pr
-		}, "found nothing to fix"},
+		}, "the review on aaaaaaa found nothing"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, fixes := fixHarness(t)

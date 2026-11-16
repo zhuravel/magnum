@@ -1,17 +1,333 @@
 package factory
 
-// The look's start of a fix loop (T4d.2 fills this hook; DECISIONS "The
-// factory's open verdict"): autofix = "open"'s start on the work the
-// verdict found, beside your calls, under the waits and the drain, and the
-// CI fix's start (T4d.4's mode of it). Until T4d.2 lands the look starts
-// nothing: a verdict of fixing that "starts a fix loop" stands in open.json
-// alone, and nothing is queued.
+// The look's start of a fix loop (DECISIONS "The look's starts"; the port
+// of the engine's openStart, slotWait and fix_beside.go's start). On a
+// verdict of fixing on work, with [factory] fix on, the look queues the
+// loop's first cycle at the PR's head as fixQueue does, asked by autofix
+// (lookQueue): beside your calls (the fixer's decision calls alone, each in
+// another reviewer's thread, which you did not decide), the loop marks
+// their threads waiting and carries the calls to its end. What the start
+// carries beyond the pr_work row (who asked, the look's, the keys its fixer
+// leaves alone, the calls it carries, the other reviewers' items as its
+// whole work) is written to ask.json in the PR work's folder before the
+// queue moves (fixAsk), and the start reads it. The queued fix starts only
+// while its work stands: at its start it decides the verdict again from the
+// look's last whole read, its own queued fix left out, with no GitHub read
+// (lookStands), and leaves the queue unstarted otherwise. A look's start
+// counts toward autofix_max_loops once its fixer's turn went out
+// (Ledger.Starts, at the loop's start; turnStarted). The CI fix's start
+// (T4d.4's) goes through lookQueue too, in CI mode (fixAsk's Mode and
+// CIChecks): until T4d.4 lands the look queues no CI fix.
 
-import "context"
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"time"
 
-// lookStart starts the loop the verdict decided on the step's work, last
-// in the step after NoteWaited and LoopWaits (the engine's openStart,
-// about lines 290-302 of its fix_open.go; the step's waits, its read and
-// what a loop beside your calls carries are its input), and sets the
-// verdict it starts on or what refused it: T4d.2's. It does nothing yet.
-func (e *Engine) lookStart(context.Context, *lookStep) {}
+	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/fixwork"
+	"github.com/zhuravel/magnum/internal/fsx"
+	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/textx"
+)
+
+// fixAskFile holds, in a PR work's folder, what a queued loop's first cycle
+// was asked for beyond the pr_work row (fixAsk).
+const fixAskFile = "ask.json"
+
+// fixAsk is ask.json: the head the fix was queued at and when; who asked it
+// (By: engine.AutofixBy for autofix's, the look's and autofix = "own"'s;
+// "" for yours); whether the look queued it (Look: its start decides the
+// verdict again, lookStands); whether its whole work is the other
+// reviewers' items on a review of magnum's that found nothing (Others: the
+// fixer answers them alone); the keys of the items its fixer leaves alone
+// (Waits) and the calls it carries to its end (Carried), which its loop's
+// record takes at its start (beginLoop); and the mode and failed checks of
+// a CI fix the look starts (T4d.4's seam: nothing reads them yet). It
+// stands for the PR work's queued first cycle at its head alone (queuedAsk),
+// and another ask, of yours or of a CI fix or a merge, replaces it.
+type fixAsk struct {
+	Head     string             `json:"head"`
+	At       time.Time          `json:"at"`
+	By       string             `json:"by,omitempty"`
+	Look     bool               `json:"look,omitempty"`
+	Others   bool               `json:"others,omitempty"`
+	Waits    []string           `json:"waits,omitempty"`
+	Carried  []fixwork.FixCarry `json:"carried,omitempty"`
+	Mode     string             `json:"mode,omitempty"`
+	CIChecks []string           `json:"ci_checks,omitempty"`
+}
+
+// askPath is ask.json of PR work w.
+func (e *Engine) askPath(w registry.PRWork) string {
+	return filepath.Join(e.d.Layout.FactoryPRWork(w.Repo, w.Number), fixAskFile)
+}
+
+// queuedAsk is what PR work w's loop's first cycle was asked for (ok false:
+// nothing beyond its row: a fix of yours on magnum's findings, or a next
+// cycle), at w's head.
+func (e *Engine) queuedAsk(w registry.PRWork) (fixAsk, bool) {
+	if w.Cycle > 1 {
+		return fixAsk{}, false
+	}
+	b, err := os.ReadFile(e.askPath(w))
+	if err != nil {
+		return fixAsk{}, false
+	}
+	var a fixAsk
+	if json.Unmarshal(b, &a) != nil || a.Head == "" || !e.sameHead(w, a.Head, w.Head) {
+		return fixAsk{}, false
+	}
+	return a, true
+}
+
+// writeAsk records a for PR work w's queued fix.
+func (e *Engine) writeAsk(w registry.PRWork, a fixAsk) error {
+	b, err := json.MarshalIndent(a, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(e.askPath(w)), 0o700); err != nil {
+		return err
+	}
+	return fsx.WriteFileAtomic(e.askPath(w), b, 0o600)
+}
+
+// noteAsk records the ask of your fix of PR work w at head (fixQueue): one
+// whose whole work is the other reviewers' items (others), or drops the ask
+// a fix of the look's or of autofix's left (a fix of magnum's findings
+// needs none): the fix is yours now.
+func (e *Engine) noteAsk(w registry.PRWork, head string, others bool) error {
+	if !others {
+		e.dropAsk(w)
+		return nil
+	}
+	return e.writeAsk(w, fixAsk{Head: head, At: e.now().UTC(), Others: true})
+}
+
+// dropAsk removes PR work w's ask: another ask replaced it, or its loop's
+// first turn went out.
+func (e *Engine) dropAsk(w registry.PRWork) {
+	if err := os.Remove(e.askPath(w)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		e.log.Warn("fix lane: drop a queued fix's ask", "work", w.ID, "err", err)
+	}
+}
+
+// autofixQueued reports whether PR work w's queued first cycle is
+// autofix's (its ask's, or the held fix magnum's autofix left at the
+// switch): nobody asked it.
+func (e *Engine) autofixQueued(w registry.PRWork) bool {
+	if w.Cycle > 1 {
+		return false
+	}
+	if a, ok := e.queuedAsk(w); ok {
+		return a.By == engine.AutofixBy
+	}
+	held, err := e.queuedHeld(w)
+	return err == nil && held != nil && held.By == engine.AutofixBy
+}
+
+// launchHold is what holds the start of PR work w's queued fix (mayLaunch:
+// a drain, a hold of the machine, the factory's pause), ok when nothing
+// does. The pause holds what starts by itself, never a fix you asked: a
+// first cycle autofix did not queue starts under it, as the engine's `f`
+// does under `magnum pause` (its loop's next cycles, and its cycles' local
+// rounds, wait for the pause as before).
+func (e *Engine) launchHold(w registry.PRWork) (who, what string, ok bool) {
+	who, what, ok = e.mayLaunch()
+	if !ok && who == HoldPause && w.Cycle <= 1 && !e.autofixQueued(w) {
+		return "", "", true
+	}
+	return who, what, ok
+}
+
+// lookStart queues the loop the verdict decided on the step's work, last in
+// the step after NoteWaited and LoopWaits (the engine's openStart's switch at
+// the end of lookOpen), with [factory] fix on: beside your calls, the
+// calls' threads marked waiting (fixwork.CallKeys in its Waits) and the
+// calls carried to its end (the step's beside: besideCarry); else with the
+// step's waits. The CI fix's start is T4d.4's (in CI mode, through
+// lookQueue); until then the look queues no CI fix.
+func (e *Engine) lookStart(ctx context.Context, s *lookStep) {
+	if !e.cfg.Factory.Fixes() || s.v.Verdict != fixwork.OpenFixing || len(s.work) == 0 {
+		return
+	}
+	switch {
+	case s.ciWork(): // T4d.4's
+	case s.f.Attention != "" && len(s.f.Calls) > 0: // the fixer's calls wait beside the loop, which leaves their threads alone and carries them to its end
+		s.v = e.lookQueue(ctx, s, fixAsk{Waits: slices.Concat(s.waits, fixwork.CallKeys(s.f.Calls)), Carried: s.beside})
+	default:
+		s.v = e.lookQueue(ctx, s, fixAsk{Waits: s.waits})
+	}
+}
+
+// lookQueue queues the loop the step's verdict decided, with ask (the port
+// of the engine's openStart): a start the fix lane refused as nothing to
+// fix needs you and is not tried again until the PR changes (Refused); any
+// other refusal waits with its words and is asked again openReadRetry later
+// (WaitAt, WaitWhy). magnum's row of the PR is read again right before the
+// queue: a PR whose state, mute, reviewed head or read fingerprint moved
+// since the look began waits for the next look. A review of magnum's that
+// found nothing starts on the other reviewers' items that wait for an
+// answer, else on the conflict the look's last check recorded (lookAlone:
+// the engine's othersWaiting, no fetch). The ask is recorded before the
+// queue moves; the queue's own wait (queuedWaitOf, with this tick's earlier
+// queues under fix_max_active) is the verdict's, in its words.
+func (e *Engine) lookQueue(ctx context.Context, s *lookStep, ask fixAsk) fixwork.OpenVerdict {
+	v, l, pr, now := s.v, &s.l, s.f.PR, s.f.Now
+	ref := PRRef{Repo: s.c.in.w.Repo, Number: s.c.in.w.Number}
+	if l.Refused != "" && l.Refused == s.fp {
+		v.Verdict, v.Why = fixwork.OpenNeedsYou, l.RefusedWhy
+		v.Needs = append(v.Needs, fixwork.OpenNeed{Kind: "loop", URL: pr.URL})
+		return v
+	}
+	if !l.WaitAt.IsZero() && now.Sub(l.WaitAt) < openReadRetry {
+		v.Verdict, v.Why, v.Until = fixwork.OpenWaits, l.WaitWhy, l.WaitAt.Add(openReadRetry)
+		return v
+	}
+	refused := func(why string) fixwork.OpenVerdict {
+		v.Verdict, v.Why = fixwork.OpenWaits, textx.Clip(oneLine(why), 300)
+		l.WaitAt, l.WaitWhy = now, v.Why
+		e.log.Info("fix lane: the look: no fix loop queued", "pr", prLabel(ref), "why", v.Why)
+		return v
+	}
+	switch cur, err := e.d.Fixes.FixLook(ctx, ref); {
+	case err != nil:
+		v.Verdict, v.Why = fixwork.OpenWaits, "the PR's row could not be read again before the start; the next look tries again"
+		return v
+	case !cur.Found || lookMoved(pr, cur.PR, s.fp):
+		v.Verdict, v.Why = fixwork.OpenWaits, "the PR changed during the look; the next look decides on it"
+		return v
+	}
+	w, err := e.fixWorkAskable(ctx, ref) // magnum's owner row now, the import, the fixer, your opt-out, no loop at work, a held merge
+	if err != nil {
+		return refused(err.Error())
+	}
+	ask.Head, ask.At, ask.By, ask.Look = pr.HeadSHA, now.UTC(), engine.AutofixBy, true
+	var conflict *fixwork.Conflict
+	if sum := s.f.Sum; sum != nil && !fixwork.ReviewWork(*sum, fixwork.P3Calls{}, s.f.Described) { // magnum's review found nothing
+		others, c, err := e.lookAlone(ctx, s, w)
+		var nothing nothingToFix
+		switch {
+		case errors.As(err, &nothing) && !nothing.unchecked:
+			e.log.Warn("fix lane: the look found work that the fix lane refuses", "pr", prLabel(ref), "why", err.Error())
+			l.Refused, l.RefusedWhy = s.fp, textx.Clip(oneLine(err.Error()), 300)
+			v.Verdict, v.Why = fixwork.OpenNeedsYou, l.RefusedWhy
+			v.Needs = append(v.Needs, fixwork.OpenNeed{Kind: "loop", URL: pr.URL})
+			return v
+		case err != nil:
+			return refused(err.Error())
+		}
+		ask.Others, conflict = others, c
+	}
+	if err := e.writeAsk(w, ask); err != nil {
+		return refused("the start could not be recorded before the queue (" + err.Error() + "); the next look tries again")
+	}
+	if err := e.noteConflictAsk(w, FixPR{Head: pr.HeadSHA}, conflict); err != nil {
+		return refused("the start's conflict could not be recorded before the queue (" + err.Error() + "); the next look tries again")
+	}
+	cycles := e.fixCap(w.Repo)
+	e.dropMergeAsk(w) // fix_parent_request.go: a merge asked before, which ended, is no part of this fix
+	if err := e.reg.UpdatePRWork(ctx, w.ID, []string{w.Phase}, registry.PRWorkQueued, func(u *registry.PRWorkUpdate) {
+		u.Set("head", pr.HeadSHA)
+		u.Set("cycle", 1)
+		u.Set("cap", cycles)
+	}); err != nil {
+		return refused("the fix could not be queued (" + err.Error() + "); the next look tries again")
+	}
+	delete(e.fixNotes, w.ID)
+	l.Refused, l.RefusedWhy, l.WaitAt, l.WaitWhy = "", "", time.Time{}, ""
+	e.event(ctx, w.TaskID, "autofix.open", registry.PhaseInfo, workKey(w)+": autofix starts a fix loop on "+fixwork.WorkWords(s.work))
+	w.Phase = registry.PRWorkQueued
+	if wt := e.lookQueuedWait(ctx, w); wt.after != "" { // what the queue waits for is the verdict's wait
+		v.Verdict, v.Why = fixwork.OpenWaits, "a fix is queued: it starts "+wt.after+" ("+wt.why+")"
+	}
+	e.lookQueued++
+	return v
+}
+
+// noteLookStart counts a start of the look's on PR work w toward
+// autofix_max_loops, once its loop's first turn went out (turnStarted), at
+// the loop's own start (at): the ledger's Starts, a memory of the
+// factory's work (worked_at). A queued start that never got its turn out
+// counts nothing, as the engine's loop that found no slot did not.
+func (e *Engine) noteLookStart(ctx context.Context, w registry.PRWork, at time.Time) {
+	cur, err := e.reg.PRWorkByID(ctx, w.ID)
+	if err == nil {
+		l := cur.Ledger
+		l.Starts = append(l.Starts, at)
+		err = e.reg.UpdatePRWork(ctx, w.ID, nil, "", func(u *registry.PRWorkUpdate) {
+			u.Ledger(l)
+			u.Worked()
+		})
+	}
+	if err != nil {
+		e.log.Warn("fix lane: count the look's start", "work", w.ID, "err", err)
+	}
+}
+
+// lookMoved reports whether magnum's row of a PR moved from pr, as the look
+// read it at the read fingerprint fp, to cur, read again before the start:
+// its state, its mute, its reviewed head or its fingerprint.
+func lookMoved(pr, cur store.PR, fp string) bool {
+	return cur.State != pr.State || cur.Muted != pr.Muted || store.Deref(cur.ReviewedSHA) != store.Deref(pr.ReviewedSHA) || openPrint(cur) != fp
+}
+
+// lookQueuedWait is what PR work w's fix the look just queued waits for
+// (queuedWaitOf), with the fixes the look queued earlier in this tick
+// counted at work under fix_max_active: startFixes starts them first, and
+// the look starts no more loops in a tick than fix_max_active lets run.
+func (e *Engine) lookQueuedWait(ctx context.Context, w registry.PRWork) queuedWait {
+	if wt := e.queuedWaitOf(ctx, w); wt.after != "" {
+		return wt
+	}
+	if e.lookQueued == 0 {
+		return queuedWait{}
+	}
+	if active, limit := e.fixAtWork(ctx)+e.lookQueued, max(e.cfg.Factory.FixMaxActive, 1); active >= limit {
+		return queuedWait{during: "while it waited for a free loop", after: fmt.Sprintf("when one of %d fix loops is free", limit),
+			why: fmt.Sprintf("%d of [factory] fix_max_active = %d are at work or start first", active, limit)}
+	}
+	return queuedWait{}
+}
+
+// lookStands decides the verdict of PR work w's queued fix the look queued
+// again at its start (item 2 of T4d.2's brief; F1's re-check, for the
+// look): from the look's last whole read (the ledger's), with the queued
+// fix left out (the work as if idle) and no GitHub read, no fetch and no
+// act. The fix starts only while that verdict still says fixing on work of
+// a loop (no CI fix's: T4d.4's) at w's head; else it is dropped, with that
+// verdict's words. A read of magnum's registry that fails is tried again.
+func (e *Engine) lookStands(ctx context.Context, w registry.PRWork) startRefusal {
+	watch := e.cfg.WatchFor(w.Repo)
+	if watch == nil || e.cfg.AutofixFor(watch) != config.AutofixOpen {
+		return startRefusal{why: "the look's queued fix is dropped: its watch's autofix is no longer \"open\"", dropped: true}
+	}
+	look, err := e.d.Fixes.FixLook(ctx, PRRef{Repo: w.Repo, Number: w.Number})
+	switch {
+	case err != nil:
+		return startRefusal{why: "magnum's registry cannot read the PR (" + err.Error() + ")", retry: true}
+	case !look.Found || !look.HasOwner || !look.Owner.Factory() || look.PR.GHState != store.GHOpen:
+		return startRefusal{why: "the look's queued fix is dropped: the factory no longer fixes the PR, or GitHub closed it", dropped: true}
+	}
+	idle := w
+	idle.Phase = registry.PRWorkIdle // its own queued fix left out
+	c := openCand{in: e.lookInputOf(idle), watch: watch, look: look}
+	s := &lookStep{c: &c, l: idle.Ledger, again: true}
+	reads := openReadsPerTick // no read of GitHub
+	e.lookFacts(ctx, s, e.lookPassOf(ctx, []string{watch.Owner}, e.now()), &reads)
+	s.pruneStarts()
+	e.lookDecide(s)
+	if s.v.Verdict == fixwork.OpenFixing && len(s.work) > 0 && !s.ciWork() && e.sameHead(w, s.v.Head, w.Head) {
+		return startRefusal{}
+	}
+	return startRefusal{why: "the look's queued fix is dropped: the look says " + s.v.Verdict + ": " + s.v.Why, dropped: true}
+}

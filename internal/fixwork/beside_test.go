@@ -1,12 +1,14 @@
 package fixwork
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/zhuravel/magnum/internal/attention"
+	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/store"
 )
 
@@ -194,6 +196,47 @@ func TestTheLookStartsBesideTheFixersCallOnTheRest(t *testing.T) {
 				t.Errorf("work = %v beside magnum's skipped finding and the call", work)
 			}
 		})
+	}
+}
+
+// A call's key among a loop's waits marks that thread waiting by its first
+// comment, whatever its latest comment is (a reviewer's new reply does not
+// make the call the fixer's), unless the thread holds your decision, which
+// the fixer builds: a thread whose call you answered after it was made is
+// marked a decision and never waiting, while the call you did not answer, or
+// one a reviewer wrote in again, is marked waiting and no decision. An
+// engine loop never has both at once (the file of a loop beside a call is
+// its look's own read, which excludes a call you decided from the loop's
+// keys, and a later cycle's file dates no call), so this holds the rule of
+// the marks themselves. (Moved from the engine's fix_beside_test.go with
+// T4d.2: it calls only fixwork's code.)
+func TestACallKeyMarksNoThreadThatHoldsYourDecisionWaiting(t *testing.T) {
+	call := time.Date(2026, 10, 5, 12, 0, 0, 0, time.UTC)
+	root := func(id int64) github.Thread {
+		return extThread(id, "lib/sandbox.rb", 185, call.Add(-time.Hour), "P2: `run` drops stderr", "review-bot")
+	}
+	reviewerAgain := root(200)
+	reviewerAgain.Comments = append(reviewerAgain.Comments, github.ThreadComment{ID: 202, AuthorLogin: "review-bot", AuthorType: "Bot",
+		Body: "Still applies.", CreatedAt: call.Add(time.Minute)})
+	decided := root(100) // your decision
+	decided.Comments = append(slices.Clone(decided.Comments), github.ThreadComment{ID: 101, AuthorLogin: "zhuravel", AuthorType: "User",
+		AuthorAssociation: "OWNER", Body: "Leave stderr dropped: reply won't fix.", URL: prPage + "#discussion_r101", CreatedAt: call.Add(time.Minute)})
+	threads := []github.Thread{
+		decided,
+		reviewerAgain, // the reviewer wrote again, you did not answer
+		root(300),     // untouched
+	}
+	calls := map[int64]time.Time{100: call, 200: call, 300: call}
+	x, _ := ExternalOf(ExternalInput{Threads: threads, Author: "zhuravel", Own: []string{"talkable[bot]"}, Calls: calls})
+	keys := CallKeys([]attention.FixCall{{Thread: "100"}, {Thread: "200"}, {Thread: "300"}})
+	type mark struct{ decision, waits bool }
+	got := map[int64]mark{}
+	for _, th := range x.Waiting(keys).Threads {
+		got[th.CommentID] = mark{th.Decision, th.Waits}
+	}
+	want := map[int64]mark{100: {decision: true}, 200: {waits: true}, 300: {waits: true}}
+	if !maps.Equal(got, want) {
+		t.Errorf("marks (decision, waits) by thread = %v, want %v", got, want)
 	}
 }
 

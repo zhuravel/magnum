@@ -13,10 +13,9 @@ package factory
 // waits in line, and its step looks when it starts. Its step (fix_parent.go)
 // looks again after the claim: a fetch that fails keeps the tip the
 // request fetched, and a conflict that is gone by then ends the loop
-// quietly. The other reviewers' items of such a PR are T4d's (S5 of
-// T4c.1's brief: the branch that lands second wires the engine's order,
-// in which the conflict is asked for only when nothing else starts the
-// job).
+// quietly. The other reviewers' items of such a PR come first
+// (fix_others.go: S5 of T4c.1's brief, the engine's order, in which the
+// conflict is asked for only when nothing else starts the job).
 
 import (
 	"context"
@@ -119,34 +118,27 @@ type foundNothing struct {
 func (f foundNothing) Error() string { return f.why }
 
 // askConflict is the ask's look at whether PR work w's head (fp, magnum's
-// registry's) conflicts with its base, for a fix whose review found
-// nothing: the conflict and true when the fix starts for the merge alone;
-// below the floor true with the base alone (SHA ""), the step looking at
-// its start; else the refusal, with why the merge could not be checked when
-// the look failed.
-func (e *Engine) askConflict(ctx context.Context, nothing foundNothing) (fixwork.Conflict, error) {
-	fp, w := nothing.fp, nothing.w
+// registry's) conflicts with its base, for a fix whose review found nothing
+// and whose other reviewers wait for nothing (askNothing, fix_others.go:
+// the engine's order): the conflict, when the fix starts for the merge
+// alone; nil for none, or for nothing to look with (no merge git, no base
+// name, no copies); else why the merge could not be checked.
+func (e *Engine) askConflict(ctx context.Context, fp FixPR, w registry.PRWork) (*fixwork.Conflict, error) {
 	if e.mergeGit() == nil || fp.BaseRef == "" || e.d.Copies == nil {
-		return fixwork.Conflict{}, nothing
-	}
-	if e.d.Threads != nil {
-		if _, low := e.threadsLow(ctx, w); low { // the step looks when the fix starts
-			return fixwork.Conflict{Base: fp.BaseRef}, nil
-		}
+		return nil, nil
 	}
 	clone, err := e.d.Copies.FixClone(ctx, w)
 	if err != nil {
-		return fixwork.Conflict{}, fmt.Errorf("%s; its merge with %s could not be checked: %w", nothing.why, fp.BaseRef, err)
+		return nil, fmt.Errorf("its merge with %s could not be checked: %w", fp.BaseRef, err)
 	}
 	c, _, _, err := e.requestLook(ctx, clone, fp.BaseRef, fp.Head)
 	switch {
 	case err != nil:
-		return fixwork.Conflict{}, fmt.Errorf("%s; its merge with %s could not be checked: %s", nothing.why, fp.BaseRef,
-			textx.Clip(textx.FirstLine(err.Error()), 300))
+		return nil, fmt.Errorf("its merge with %s could not be checked: %s", fp.BaseRef, textx.Clip(textx.FirstLine(err.Error()), 300))
 	case c.SHA == "":
-		return fixwork.Conflict{}, nothing
+		return nil, nil
 	}
-	return c, nil
+	return &c, nil
 }
 
 // conflictWords says what a fix for the merge alone does, in its answer:

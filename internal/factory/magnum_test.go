@@ -1243,7 +1243,7 @@ func TestTheLookReadsMagnumsFactsAsTheEnginesLookDoes(t *testing.T) {
 		}
 	}
 
-	// #7: no owner row; magnum's review of the head; the PR needs
+	// #7: the factory's; magnum's review of the head; the PR needs
 	// attention, with a stalemate and a former identity.
 	seven := magnumPR(t, st, 7, head, nil)
 	sevenReview := posted(seven, head, 701)
@@ -1252,6 +1252,21 @@ func TestTheLookReadsMagnumsFactsAsTheEnginesLookDoes(t *testing.T) {
 	links := []string{"https://github.com/example/shop/pull/7#discussion_r1", "https://github.com/example/shop/pull/7#discussion_r2"}
 	setKV(t, st, engine.KVPRStalemate(seven.ID), engine.Stalemate{Threads: []engine.StalemateThread{{ID: "T1", URL: links[0]}, {ID: "T2", URL: links[1]}}})
 	setKV(t, st, engine.KVPRFormerIdentities(seven.ID), []string{"talkable-app"})
+	handOverAt(t, st, 7, fixwork.FixOwner{Owner: fixwork.OwnerFactory, At: t0, By: "magnum fix --handover"})
+
+	// #12: no owner row (magnum fixes it), and #13: the factory's, closed on
+	// GitHub; each with magnum's review standing at its head and an
+	// attention: the look covers neither, so the read stops at the owner
+	// row, and at the closed PR's row (P3-3 of T4d.1's review).
+	twelve := magnumPR(t, st, 12, head, nil)
+	posted(twelve, head, 1201)
+	reviewedAt(twelve, head, store.PRNeedsAttention)
+	setKV(t, st, engine.KVPRAttention(twelve.ID), "blocked")
+	thirteen := magnumPR(t, st, 13, head, func(g *store.GitHubPR) { g.GHState = store.GHClosed })
+	posted(thirteen, head, 1301)
+	reviewedAt(thirteen, head, store.PRNeedsAttention)
+	setKV(t, st, engine.KVPRAttention(thirteen.ID), "blocked")
+	handOverAt(t, st, 13, fixwork.FixOwner{Owner: fixwork.OwnerFactory, At: t0, By: "magnum fix --handover"})
 
 	// #8: the factory's; an older head's review, every judge round after
 	// it a reply round, and in one of them an own pass of the judge and a
@@ -1267,16 +1282,23 @@ func TestTheLookReadsMagnumsFactsAsTheEnginesLookDoes(t *testing.T) {
 	setKV(t, st, engine.KVPRAttention(eight.ID), "blocked")
 	handOverAt(t, st, 8, fixwork.FixOwner{Owner: fixwork.OwnerFactory, At: t0, By: "magnum fix --handover"})
 
-	// #9: magnum's (the PR goes back to it); an older head's review, a
-	// reply round, then a judge round that posted, whose result did not
-	// read (the last review stays the older head's).
+	// #9: the factory's; an older head's review, a reply round, then a judge
+	// round that posted, whose result did not read (the last review stays
+	// the older head's).
 	nine := magnumPR(t, st, 9, head, nil)
 	nineReview := posted(nine, older, 901)
 	replied(nine, 2, t0.Add(10*time.Minute))
 	addRun(store.Run{PRID: nine.ID, Round: 3, Role: store.RoleJudge, Kind: store.RunRereview, TargetSHA: head, CreatedAt: t0.Add(30 * time.Minute),
 		Outcome: new(pipeline.OutcomePosted), ReviewID: new(int64(903))})
 	reviewedAt(nine, head, store.PRReviewed)
-	handOverAt(t, st, 9, fixwork.FixOwner{Owner: fixwork.OwnerReturning, At: t0.Add(time.Hour), Flipped: t0})
+	handOverAt(t, st, 9, fixwork.FixOwner{Owner: fixwork.OwnerFactory, At: t0, By: "magnum fix --handover"})
+
+	// #14: magnum's again (the PR goes back to it), its review standing at
+	// the head.
+	fourteen := magnumPR(t, st, 14, head, nil)
+	posted(fourteen, head, 1401)
+	reviewedAt(fourteen, head, store.PRReviewed)
+	handOverAt(t, st, 14, fixwork.FixOwner{Owner: fixwork.OwnerReturning, At: t0.Add(time.Hour), Flipped: t0})
 
 	// #10: an owner row that does not parse.
 	ten := magnumPR(t, st, 10, head, nil)
@@ -1286,6 +1308,7 @@ func TestTheLookReadsMagnumsFactsAsTheEnginesLookDoes(t *testing.T) {
 	eleven := magnumPR(t, st, 11, head, nil)
 	posted(eleven, older, 1101)
 	reviewedAt(eleven, older, store.PRReviewed)
+	handOverAt(t, st, 11, fixwork.FixOwner{Owner: fixwork.OwnerFactory, At: t0, By: "magnum fix --handover"})
 
 	look := func(n int) FixLook {
 		t.Helper()
@@ -1298,8 +1321,9 @@ func TestTheLookReadsMagnumsFactsAsTheEnginesLookDoes(t *testing.T) {
 		}
 		return got
 	}
-	if g := look(7); g.HasOwner || g.Stands == nil || g.Stands.RunID != sevenReview.ID || g.Stands.SHA != head {
-		t.Errorf("#7, no owner row, reviewed at its head: owner %+v (has %v), stands %+v; want none, and the head's review", g.Owner, g.HasOwner, g.Stands)
+	if g := look(7); !g.HasOwner || !g.Owner.Factory() || g.Stands == nil || g.Stands.RunID != sevenReview.ID || g.Stands.SHA != head {
+		t.Errorf("#7, the factory's, reviewed at its head: owner %+v (has %v), stands %+v; want the factory's, and the head's review", g.Owner,
+			g.HasOwner, g.Stands)
 	} else if g.Attention != "blocked" || !slices.Equal(g.Stalemate, links) || !slices.Equal(g.Former, []string{"talkable-app"}) {
 		t.Errorf("#7: attention %q, stalemate %q, former %q; want blocked, its two threads and talkable-app", g.Attention, g.Stalemate, g.Former)
 	}
@@ -1310,12 +1334,33 @@ func TestTheLookReadsMagnumsFactsAsTheEnginesLookDoes(t *testing.T) {
 	} else if g.Attention != "" || g.Stalemate != nil || g.Former != nil {
 		t.Errorf("#8, no longer needing attention: attention %q, stalemate %q, former %q; want none", g.Attention, g.Stalemate, g.Former)
 	}
-	if g := look(9); !g.HasOwner || g.Owner.Owner != fixwork.OwnerReturning || g.Owner.Factory() {
-		t.Errorf("#9's owner row: %+v (has %v), want magnum's (returning)", g.Owner, g.HasOwner)
-	} else if g.Review.RunID != nineReview.ID {
+	// rowAlone reads PR n, which the look does not cover: its row, and no
+	// fact past it.
+	rowAlone := func(n int) FixLook {
+		t.Helper()
+		g, err := m.FixLook(ctx, PRRef{"example/shop", n})
+		if err != nil || !g.Found || g.PR.Number != n {
+			t.Fatalf("#%d: %+v, %v; want its row", n, g, err)
+		}
+		if g.HasReview || g.Stands != nil || g.Attention != "" || g.Listed || g.Required.Source != "" {
+			t.Errorf("#%d, which the look does not cover: review %v, stands %+v, attention %q, files listed %v; want its row alone", n, g.HasReview,
+				g.Stands, g.Attention, g.Listed)
+		}
+		return g
+	}
+	if g := look(9); g.Review.RunID != nineReview.ID {
 		t.Errorf("#9's last review %+v, want the older head's", g.Review)
 	} else if g.Stands != nil {
 		t.Errorf("#9, a judge round posted after the older head's review: stands %+v, want none", g.Stands)
+	}
+	if g := rowAlone(14); !g.HasOwner || g.Owner.Owner != fixwork.OwnerReturning || g.Owner.Factory() {
+		t.Errorf("#14's owner row: %+v (has %v), want magnum's (returning)", g.Owner, g.HasOwner)
+	}
+	if g := rowAlone(12); g.HasOwner {
+		t.Errorf("#12's owner row: %+v, want none", g.Owner)
+	}
+	if g := rowAlone(13); !g.HasOwner || !g.Owner.Factory() || g.PR.GHState != store.GHClosed {
+		t.Errorf("#13: owner %+v (has %v), state %s; want the factory's, closed", g.Owner, g.HasOwner, g.PR.GHState)
 	}
 	if g, err := m.FixLook(ctx, PRRef{"example/shop", 10}); err == nil {
 		t.Errorf("#10, an owner row that does not parse: %+v, want an error", g)

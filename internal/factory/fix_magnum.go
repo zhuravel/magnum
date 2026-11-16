@@ -563,7 +563,11 @@ type LookPass struct {
 // FixLook reads PR ref for the factory's look (FixLook), now: a PR or a
 // registry magnum does not have is not found, with no owner row; an owner
 // row that does not parse, and any read that fails, is an error (the PR
-// gets no look in this tick).
+// gets no look in this tick). A PR whose owner row names no flip to the
+// factory (none, magnum's, returning) is read no further than that row, and
+// one GitHub has closed no further than its row (P3-3 of T4d.1's review):
+// the look covers neither, and pr_work rows are never deleted, so every
+// PR ever handed over would cost all of the reads below at each tick.
 func (m *magnumRegistry) FixLook(ctx context.Context, ref PRRef) (FixLook, error) {
 	st, err := m.open()
 	if st == nil || err != nil {
@@ -585,6 +589,9 @@ func (m *magnumRegistry) FixLook(ctx context.Context, ref PRRef) (FixLook, error
 			return fail(err)
 		}
 		out.HasOwner = true
+	}
+	if !out.HasOwner || !out.Owner.Factory() || pr.GHState != store.GHOpen {
+		return out, nil
 	}
 	var configured []string
 	if m.cfg != nil {

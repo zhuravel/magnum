@@ -37,8 +37,13 @@ import (
 )
 
 // lookFetchFor bounds the look's fetch of a base (and of a PR's head) off
-// the loop.
+// the loop, unless a test shortens it (Engine.lookFetch; P3-4 of T4d.1's
+// review).
 const lookFetchFor = 2 * time.Minute
+
+// lookFetchBound is the bound of the look's fetch: lookFetchFor, or the
+// engine's lookFetch when a test set one.
+func (e *Engine) lookFetchBound() time.Duration { return cmp.Or(e.lookFetch, lookFetchFor) }
 
 // lookRef is the ref the look fetches PR number's head into when the
 // clone lacks the head's commit.
@@ -94,6 +99,16 @@ func (e *Engine) openConflictCheck(ctx context.Context, s *lookStep) {
 	clone := e.lookClone(ctx, s)
 	if e.d.Git == nil || clone == "" || !gitx.ShellSafeRef(base) { // nothing can check it: no conflict, and not unknown
 		e.dropLookWait(w.ID)
+		l.Conflict = next
+		return
+	}
+	// The engine's baseConflict refuses a PR whose base magnum's poll has not
+	// written yet ("its base branch is not known yet"), and its look keeps the
+	// merge unchecked (P3-5 of T4d.1's review): no check against the default
+	// branch, no fetch for it, tried again openReadRetry later.
+	if store.Deref(pr.BaseRef) == "" {
+		e.dropLookWait(w.ID)
+		next.Unchecked = true
 		l.Conflict = next
 		return
 	}
@@ -218,11 +233,12 @@ func (e *Engine) startLookFetch(clone, base string) {
 // again.
 func (e *Engine) lookFetchBase(ctx context.Context, clone, base string, heads map[int]string) (string, error) {
 	git := e.d.Git
-	tip, err := fetchBaseTip(ctx, git, clone, clone, base, lookFetchFor)
+	tip, err := fetchBaseTip(ctx, git, clone, clone, base, e.lookFetchBound())
 	if err != nil {
+		e.log.Info("fix lane: the look: the base's fetch failed; the merge stays unchecked and is checked again soon", "base", base, "err", err)
 		return "", err
 	}
-	fctx, cancel := context.WithTimeout(ctx, lookFetchFor)
+	fctx, cancel := context.WithTimeout(ctx, e.lookFetchBound())
 	defer cancel()
 	for number, head := range heads {
 		if _, err := git.RevParse(fctx, clone, head); errors.Is(err, gitx.ErrNoSuchRef) {
