@@ -349,7 +349,10 @@ func (fo *factoryOpen) fixerAt(t *testing.T, state, agent string) {
 // in ruling R3's words (amendment N2), and so is magnum's fix role named.
 func TestOpenOfAFactoryPRFocusesTheFactorysFixerPane(t *testing.T) {
 	const back = "`magnum fix zhuravel/trial#5` brings it back"
-	live := func(t *testing.T, fo *factoryOpen) { fo.fixerAt(t, store.SessionLive, "fx-fix-trial-5") }
+	live := func(t *testing.T, fo *factoryOpen) {
+		t.Helper()
+		fo.fixerAt(t, store.SessionLive, "fx-fix-trial-5")
+	}
 	for _, tc := range []struct {
 		name  string
 		args  []string
@@ -364,15 +367,23 @@ func TestOpenOfAFactoryPRFocusesTheFactorysFixerPane(t *testing.T) {
 		{name: "a gone pane", work: true, code: 1, want: "zhuravel/trial#5: the factory's fixer pane is gone (herdr's fx-panes session has no agent " +
 			"fx-fix-trial-5); " + back,
 			setup: func(t *testing.T, fo *factoryOpen) {
+				t.Helper()
 				live(t, fo)
 				fo.fake.focusErr = map[string]error{"fx-fix-trial-5": &herdr.Error{Code: herdr.CodeAgentNotFound, Message: "no agent"}}
 			}},
 		{name: "a fixer not at work", work: true, code: 1, want: "zhuravel/trial#5: the factory's fixer fx-fixer is not at work: no pane of it is open; " +
-			back, setup: func(t *testing.T, fo *factoryOpen) { fo.fixerAt(t, store.SessionParked, "") }},
+			back, setup: func(t *testing.T, fo *factoryOpen) {
+			t.Helper()
+			fo.fixerAt(t, store.SessionParked, "")
+		}},
 		{name: "a fixer starting with no pane yet", work: true, code: 1, want: "the factory's fixer fx-fixer is not at work: no pane of it is open",
-			setup: func(t *testing.T, fo *factoryOpen) { fo.fixerAt(t, store.SessionStarting, "") }},
+			setup: func(t *testing.T, fo *factoryOpen) {
+				t.Helper()
+				fo.fixerAt(t, store.SessionStarting, "")
+			}},
 		{name: "a task's row numbered like the work", work: true, code: 1, want: "the factory's fixer fx-fixer is not at work",
 			setup: func(t *testing.T, fo *factoryOpen) {
+				t.Helper()
 				as := fixerStore(t, fo.c.Layout)
 				_, task := inspSeedPR(t, as, "factory/tasks", int(fo.w.ID), store.PRReviewed, nil)
 				namedPane(t, as, paneAt(t, as, task.ID, config.FactoryFixerRole, store.SessionLive, herdr.StatusWorking), "fx-task-agent")
@@ -384,6 +395,7 @@ func TestOpenOfAFactoryPRFocusesTheFactorysFixerPane(t *testing.T) {
 		{name: "an owner row that does not parse", work: true, code: 1,
 			want: "zhuravel/trial#5: who fixes this PR cannot be read: its owner row does not parse",
 			setup: func(t *testing.T, fo *factoryOpen) {
+				t.Helper()
 				live(t, fo)
 				fo.f.kv(fixwork.KVPRFixOwner(fo.pr.ID), "{not json")
 			}},
