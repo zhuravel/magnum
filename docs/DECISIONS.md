@@ -31026,7 +31026,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
     pause: failed with the grant words, never asked again). The engine's checks that the App's own client makes no
     Actions call have no factory half: every Actions call of the fix lane goes through PRCI.Actions, whose client
     for a minting App is the one over the batch's token. Each failed with lookRuns, lookDispatch and ciAwaitRerun
-    switched off. T4d.4 has the other five (which identity mints, the push's token).
+    switched off. T4d.4 has the other five (which identity mints, the push's token). New:
+    TestARefusedStartMintsNoToken (the batch is had after the start's record: a start the factory refuses mints
+    nothing; it fails with the client asked before startCI).
 
 ## Learned rules
 

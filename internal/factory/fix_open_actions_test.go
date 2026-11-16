@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/identity"
@@ -256,5 +257,25 @@ func TestAReRunAsAnAppThatMayNotUseActionsFailsWithWhatToGrant(t *testing.T) {
 	if evs := r.events(0, "fix.open_ci_rerun_failed"); len(evs) != 1 || strings.Contains(evs[0].Text, "403") ||
 		!strings.Contains(evs[0].Text, grantWords) {
 		t.Errorf("fix.open_ci_rerun_failed = %+v", evs)
+	}
+}
+
+// The batch's client is had after the start's record, as the engine's
+// startCI asks for it (a mint is no start): a start the factory refuses
+// (the PR changes its own workflows) mints no token at all, where the
+// head's runs were read already.
+func TestARefusedStartMintsNoToken(t *testing.T) {
+	r, m := actionsAsFixerApp(t, "ci.yml")
+	r.magnumCI(func(c *FixCIPR) { c.Files.Paths = []string{"app/models/order.rb", ".github/workflows/ci.yml"} })
+	w := r.work(r.w.ID)
+	if err := r.reg.UpdatePRWork(r.ctx, w.ID, nil, "", func(u *registry.PRWorkUpdate) {
+		u.CIRerun(fixwork.CIRerun{Head: headA, ReadAt: r.clock.Now()}) // read: no run started without a job
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r.look()
+	r.wantOpen(fixwork.OpenNeedsYou, "magnum does not start ci.yml (the PR changes its own workflows or actions)")
+	if _, _, asked := m.counts(); asked != 0 {
+		t.Errorf("%d batches of fixer-app asked for a refused start, want none", asked)
 	}
 }
