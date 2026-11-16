@@ -481,6 +481,25 @@ func TestFixSaysItUnpinsAPinnedPR(t *testing.T) {
 	actContains(t, h.out.String(), "talkable#5 is pinned: this fix unpins it")
 }
 
+// On a PR the factory fixes a pinned PR stays pinned: the factory's fix
+// works in a checkout of its own and unpins no slot of magnum's, so the
+// command says nothing of unpinning (the negative twin of
+// TestFixSaysItUnpinsAPinnedPR).
+func TestFixOnAFactoryPRSaysNothingOfUnpinning(t *testing.T) {
+	fh := newFactoryHarness(t)
+	pr := fh.ownPR(store.PRReviewed)
+	if err := fh.st.UpdatePR(fh.ctx, pr.ID, func(u *store.PRUpdate) { u.Set("pinned", true) }); err != nil {
+		t.Fatal(err)
+	}
+	fh.answerAll(registry.RequestDone, factoryFixAnswer)
+	if code := fh.cmd("fix", shopRef, "--yes"); code != 0 {
+		t.Fatalf("exit %d: %s", code, fh.errb.String())
+	}
+	if out := fh.out.String() + fh.errb.String(); strings.Contains(out, "unpins") {
+		t.Errorf("a factory's fix said it unpins the PR:\n%s", out)
+	}
+}
+
 // --off and --on ask their own y/N, send the payload's Off or On, and exclude
 // --wait (they start no loop to follow) and each other.
 func TestFixOffAndOnQueueTheirRequests(t *testing.T) {

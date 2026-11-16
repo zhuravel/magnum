@@ -32185,6 +32185,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestPOnTheFactorysHeldMergePushesItAfterTheYAndDropDropsIt; and the twins beside their magnum tests: in fix_test
     TestFixOnAFactoryPRAsksAndQueuesTheFactorysRequest, TestFixOnAFactoryPRPrintsTheFactorysRefusal,
     TestFixOnAFactoryPRWithoutAFactoryDaemonQueuesNothing, TestFixDryRunOnAFactoryPRPrintsTheFactorysPlan,
+    TestFixOnAFactoryPRSaysNothingOfUnpinning (the negative twin of TestFixSaysItUnpinsAPinnedPR: the factory's fix
+    unpins no slot of magnum's),
     TestFixOffAndOnOnAFactoryPRQueueTheFactorysSwitches, TestFixDoneOnAFactoryPRShowsAsksAndSendsTheAttentionYouSaw,
     TestFixDecideOnAFactoryPRBindsTheYToTheFactorysPlan, TestFixMainTakesTheScreensOptionsForAFactoryPR,
     TestScreenFixAndFixOffOnAFactoryPR, TestScreenFixDoneOnAFactoryPR (and T7a's
