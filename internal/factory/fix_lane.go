@@ -263,8 +263,13 @@ func (l fixLane) FixCI(ctx context.Context, p FixCIPayload) (string, error) {
 	return l.e.ciFixStart(ctx, p.PRRef)
 }
 
-// MergeParent queues a merge of the PR's parent (fix_parent_request.go).
+// MergeParent queues a merge of the PR's parent (fix_parent_request.go), or
+// drops the merge the factory holds for your y (Drop: dropHeldRequest,
+// fix_held_merge.go).
 func (l fixLane) MergeParent(ctx context.Context, p MergeParentPayload) (string, error) {
+	if p.Drop {
+		return l.e.dropHeldRequest(ctx, p)
+	}
 	return l.e.mergeParent(ctx, p)
 }
 
@@ -490,15 +495,23 @@ func (e *Engine) endMovedCycle(ctx context.Context, w registry.PRWork, head stri
 }
 
 // switchFix sets your opt-out of the factory's fixes on pr (off), or clears
-// it. A loop at work runs on; a queued fix goes back to idle.
+// it. A loop at work runs on; a queued fix goes back to idle. A dry run
+// (p.DryRun) answers in the words of magnum's (engine/fix.go: "dry run:
+// would switch fix off for …"; on, "would switch fix on again", since the
+// factory's opt-out holds every fix, not autofix alone) and changes
+// nothing, a PR work row included (switchWork); a switch that would change
+// nothing answers as the switch itself.
 func (e *Engine) switchFix(ctx context.Context, p FixSwitchPayload, off bool) (string, error) {
-	w, err := e.reg.EnsurePRWork(ctx, p.Repo, p.Number)
+	w, err := e.switchWork(ctx, p)
 	if err != nil {
 		return "", err
 	}
 	if !off {
 		if w.FixOff == nil {
 			return fmt.Sprintf("the factory's fixes of %s were on", prLabel(p.PRRef)), nil
+		}
+		if p.DryRun {
+			return "dry run: would switch fix on again for " + prLabel(p.PRRef), nil
 		}
 		if err := e.reg.UpdatePRWork(ctx, w.ID, nil, "", func(u *registry.PRWorkUpdate) { u.FixOff(nil) }); err != nil {
 			return "", err
@@ -508,6 +521,9 @@ func (e *Engine) switchFix(ctx context.Context, p FixSwitchPayload, off bool) (s
 	}
 	if w.FixOff != nil {
 		return fmt.Sprintf("the factory's fixes of %s were off", prLabel(p.PRRef)), nil
+	}
+	if p.DryRun {
+		return "dry run: would switch fix off for " + prLabel(p.PRRef), nil
 	}
 	to := ""
 	next := w.Phase == registry.PRWorkQueued && w.Cycle > 1 // a loop's next cycle in line: the loop ends, its calls with it
@@ -535,6 +551,20 @@ func (e *Engine) switchFix(ctx context.Context, p FixSwitchPayload, off bool) (s
 		answer += fmt.Sprintf("; the loop at work (%s) runs on: stop it to end it now", w.Phase)
 	}
 	return answer, nil
+}
+
+// switchWork is the PR work a switch of your opt-out (p) acts on: the PR's
+// row, made when it has none, but for a dry run, which makes none (no row:
+// an idle work with no opt-out).
+func (e *Engine) switchWork(ctx context.Context, p FixSwitchPayload) (registry.PRWork, error) {
+	if !p.DryRun {
+		return e.reg.EnsurePRWork(ctx, p.Repo, p.Number)
+	}
+	w, err := e.reg.PRWorkOf(ctx, p.Repo, p.Number)
+	if errors.Is(err, registry.ErrNotFound) {
+		return registry.PRWork{Repo: p.Repo, Number: p.Number, Phase: registry.PRWorkIdle}, nil
+	}
+	return w, err
 }
 
 // stopFix stops the fix loop on pr: its fixer parked, its checkout let go,

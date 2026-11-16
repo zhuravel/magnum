@@ -960,7 +960,8 @@ func (e *Engine) askMagnum(ctx context.Context, kind string, payload any) (int64
 // held merge's record stands (heldStands), is refused in the engine's words
 // (its fixDone: attention.FixAsks is false for it), since P pushes the
 // merge and `magnum merge-parent --drop` drops it (the review of T4c.2, its
-// ruling 1).
+// ruling 1). A dry run (p.DryRun) answers after the same refusals, as the
+// engine's dry run of --done, and lifts nothing.
 func (e *Engine) doneFix(ctx context.Context, p FixDonePayload) (string, error) {
 	label := prLabel(p.PRRef)
 	w, err := e.reg.PRWorkOf(ctx, p.Repo, p.Number)
@@ -996,6 +997,8 @@ func (e *Engine) doneFix(ctx context.Context, p FixDonePayload) (string, error) 
 		return "", fmt.Errorf("%s needs you for something you did not see: `magnum status %s` says what; nothing changed", label, label)
 	case p.Seen != fixwork.AttentionMessage(l.Attention.Why):
 		return "", fmt.Errorf("%s needs you for something else since you looked: `magnum status %s` says what; nothing changed", label, label)
+	case p.DryRun: // after every refusal, as the engine's dry run of --done
+		return fmt.Sprintf("dry run: would have magnum lift the attention of %s: you did what the fixer left, with no new round", label), nil
 	}
 	now := e.now().UTC()
 	if _, err := e.askMagnum(ctx, fixwork.ReqFixAttention, fixwork.AttentionPayload{Repo: w.Repo, Number: w.Number, Cause: causeNeedsYou,

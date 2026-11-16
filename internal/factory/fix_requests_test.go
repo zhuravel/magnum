@@ -285,7 +285,8 @@ func TestADryRunAnswersThePlanAndTheYIsBoundToIt(t *testing.T) {
 // named without its owner or number, a done that names no attention you
 // saw, a decide with no reply, an empty one, one with no thread or one
 // thread twice, a dry run that carries a binding, a hand-off without one,
-// a binding that names no plan of its kind, and a field this build does not
+// a binding that names no plan of its kind, a drop of the held merge with a
+// binding (it goes alone), and a field this build does not
 // know (a newer CLI's) are refused, and the lane is never asked.
 func TestThePRRequestsCheckTheirPayloads(t *testing.T) {
 	work := &fakePRWork{}
@@ -314,6 +315,8 @@ func TestThePRRequestsCheckTheirPayloads(t *testing.T) {
 		{ReqHandoff, HandoffPayload{PRRef: shopPR, Asked: &FixAsked{Head: headA, At: t0}}, "no whom the PR goes to"},
 		{ReqFixCI, FixCIPayload{PRRef: shopPR, Asked: &FixAsked{Entries: []string{"Completion"}}}, "no its head and its time"},
 		{ReqFixStop, map[string]any{"Repo": "example/shop", "Number": 7, "Force": true}, "this factory daemon predates"},
+		{ReqMergeParent, MergeParentPayload{PRRef: shopPR, Drop: true, Asked: &FixAsked{Head: headA, Base: "master", Tip: headB, At: t0}},
+			"magnum merge-parent --drop goes alone"},
 	} {
 		q := h.ask(tc.kind, tc.p)
 		if q.State != registry.RequestFailed || !strings.Contains(q.Result, tc.want) {

@@ -15837,11 +15837,13 @@ type FixDecision struct {
 type FixDonePayload struct {
 	PRRef
 	Seen    string
+	DryRun  bool   `json:",omitempty"`
 	Surface string `json:",omitempty"`
 }
     FixDonePayload is a ReqFixDone: you did what a fix loop left you on the PR,
     and Seen is the digest of what the screen showed you it left (one that
-    changed since is refused, by the worker).
+    changed since is refused, by the worker); DryRun says what it would do after
+    the same refusals, lifting nothing.
 
 type FixFaultPayload struct {
 	PRRef
@@ -16030,10 +16032,13 @@ type FixStopPayload struct {
 
 type FixSwitchPayload struct {
 	PRRef
+	DryRun  bool   `json:",omitempty"`
 	Surface string `json:",omitempty"`
 }
     FixSwitchPayload is a ReqFixOff or a ReqFixOn: take the PR out of the
-    factory's fixes, or put it back. Neither starts a loop.
+    factory's fixes, or put it back, or say what it would do (DryRun,
+    as magnum's dry run of `magnum fix --off` and `--on`: nothing changes).
+    Neither starts a loop.
 
 type Flags struct {
 	Migrations                         []MigrationFlag
@@ -16395,12 +16400,16 @@ type MergeParentPayload struct {
 	PRRef
 	DryRun  bool      `json:",omitempty"`
 	Asked   *FixAsked `json:",omitempty"`
+	Drop    bool      `json:",omitempty"`
 	Surface string    `json:",omitempty"`
 }
     MergeParentPayload is a ReqMergeParent: merge the PR's parent into it (a
     merge the factory holds for your y is pushed: Asked.Merge names it), answer
     its plan (DryRun), or merge bound to the plan its y/N asked about (Asked;
-    nil: nothing was asked, as `--yes`, which never pushes a held merge).
+    nil: nothing was asked, as `--yes`, which never pushes a held merge). Drop
+    drops the merge the factory holds for your y instead (`magnum merge-parent
+    --drop`, magnum's FixPayload.Drop with its merge mode: dropHeldRequest),
+    alone, never with a binding; its dry run says what it would drop.
 
 type MigrationFlag struct {
 	Path                                   string

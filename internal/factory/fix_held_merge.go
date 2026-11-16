@@ -352,6 +352,44 @@ func (e *Engine) dropHeldMerge(ctx context.Context, read heldRead, why string, p
 	return true
 }
 
+// dropHeldRequest drops the merge of PR p's parent that the factory holds
+// for your y (`magnum merge-parent --drop`, MergeParentPayload's Drop; the
+// engine's dropHeldRequest): its record, ref and held-merge.diff go
+// (dropHeldMerge), fix.held_dropped says so, and "merge dropped" takes the
+// place of "merge ready" in the PR's attention (the calls after it kept),
+// as magnum's drop does. It is refused while the PR's fix loop is at work,
+// as magnum refuses while a round holds the PR (the push of the held merge
+// itself, in phase pushing, in its own words), and when the factory holds
+// no merge for it; a dry run says what it would drop and drops nothing.
+func (e *Engine) dropHeldRequest(ctx context.Context, p MergeParentPayload) (string, error) {
+	label := prLabel(p.PRRef)
+	w, err := e.reg.PRWorkOf(ctx, p.Repo, p.Number)
+	switch {
+	case errors.Is(err, registry.ErrNotFound):
+		return "", fmt.Errorf("%s: the factory holds no merge of its parent", label)
+	case err != nil:
+		return "", err
+	}
+	read, ok := e.heldMergeOf(w)
+	switch {
+	case w.Phase == registry.PRWorkPushing && ok:
+		return "", fmt.Errorf("%s: the factory pushes %s already: nothing dropped", label, fixwork.HeldMergeWords(read.h))
+	case registry.PRWorkBusy(w.Phase):
+		return "", fmt.Errorf("a fix loop is at work on %s (%s, cycle %d): ask again after it ends", label, w.Phase, w.Cycle)
+	case !ok:
+		return "", fmt.Errorf("%s: the factory holds no merge of its parent", label)
+	}
+	h := read.h
+	what := fmt.Sprintf("the held merge %s of %s at %s on %s", textx.ShortSHA(h.Merge), h.Base, textx.ShortSHA(h.Tip), label)
+	if p.DryRun {
+		return "dry run: would drop " + what, nil
+	}
+	if !e.dropHeldMerge(ctx, read, "dropped by magnum merge-parent --drop", false) {
+		return "", fmt.Errorf("%s: the held merge changed meanwhile; nothing dropped, ask again", label)
+	}
+	return "dropped " + what + ": nothing was pushed", nil
+}
+
 // heldNow is what PR work w's held merge h is checked against (HeldStale),
 // as magnum's registry has the PR now (ci: FixCI's read) and its owner row:
 // whose it is and the fix identity of the repository's fixer now, with d,
