@@ -4615,9 +4615,10 @@ stages = [
   CI by request (the request `magnum fix --ci` will send), starts the CI workflow after its own push, counts its
   fix records with Magnum's, split at the handover, runs a cycle's local rounds before its push, merges the PR's
   parent first (and by request), pushes a fixer's merge `magnum push` handed over, holds one that keeps the PR's
-  own workflow changes for your y and writes the open verdict of each PR it fixes (below), but the re-run of a run
-  that started no job, the open verdict's starts, raises and CI reads and the CLI's fix commands for a PR the
-  factory fixes come with the next builds of the fix lane, so `magnum
+  own workflow changes for your y, writes the open verdict of each PR it fixes and starts its loops (below), and
+  starts autofix = "own"'s loops, but the re-run of a run that started no job, the open verdict's raises, CI fixes
+  and CI reads and the CLI's fix commands for a PR the factory fixes come with the next builds of the fix lane, so
+  `magnum
   config` (which `magnum install`, `daemon-restart` and `factory install` run with the build that will run) fails on
   it, and a daemon that starts on it anyway takes it as `"off"` and says so in its log. What the lane does once the key is on: it imports, once per handover, the records
   Magnum kept of its fix loop on each PR handed over (your opt-out, the open ledger, the CI records, the calls; a
@@ -4811,9 +4812,28 @@ stages = [
   fixed, and the heads the factory pushed, which are never your push (no `hands_off_after_push` wait follows
   them). The verdict goes in `open.json` in the PR's folder, rewritten only when it says something else, and the
   ledger in the PR's fix work; the factory's screen shows that verdict for a PR the factory fixes, stale by the
-  factory's last look (`look.json`), and Magnum's for every other PR. This build starts, raises and reruns nothing
-  from the verdict: its starts, its raises and lifts of your attention, and its CI reads, re-runs and workflow
-  starts come with the next builds.
+  factory's last look (`look.json`), and Magnum's for every other PR. With `fix` on, a verdict that starts a fix
+  loop queues it, asked by autofix (`autofix.open`): beside the fixer's calls you did not decide, the loop leaves
+  their threads alone and asks them again at its end; on a review of Magnum's that found nothing, it starts on the
+  other reviewers' items that wait for an answer, else on the conflict the look's last check found (no fetch of
+  its own). What it carries (`ask.json` in the PR's folder) is written before the queue moves. The queued fix
+  starts only while its work stands: at its start it decides the verdict again from the look's last read, its
+  own queued fix left out, with no GitHub read, and is dropped quietly (`fix.dropped`, the verdict's words) when it
+  no longer says fixing. A start counts toward `autofix_max_loops` once its fixer's turn went out; a fix that
+  waits (`fix_max_active`, a fix copy, a drain, the fixer's pause, the GitHub budget) spends none, and the verdict
+  says what the queue waits for ("a fix is queued: it starts when one of 2 fix loops is free (…)"; a loop whose
+  claim waits for a fix copy is at work, and its `fix.waits` names the copy's wait). A start the fix lane
+  refuses as nothing to fix needs you until the PR changes; any other refusal waits and is asked again 5 minutes
+  later. The factory's pause and `[daemon] quiet_hours` hold the look's starts (the pause also holds one queued
+  before it), and `f` still starts a fix under the pause. Its raises and lifts of your attention, and its CI
+  fixes, reads, re-runs and workflow starts, come with the next builds. Under a watch's `autofix = "own"` the
+  factory queues one loop by autofix on each review of Magnum's with findings at the head of a PR it fixes (no
+  approval), once per review (`autofix.json` in the PR's folder), never over your opt-out, a loop record that does
+  not read, a loop at work, queued or held, a review a loop of its own fixed or a loop's own re-review; a watch
+  with no fixer is logged once per PR. A fix you ask (`f`) on a review of Magnum's that found nothing starts on the
+  other reviewers' items that wait for an answer, else on a conflict with the base, and is refused in Magnum's
+  words otherwise ("nothing to fix: the review on a1b2c3d found nothing and no other reviewer's thread or comment
+  waits for an answer").
 - **Sensitive files.** `sensitive` lists the path globs (`**` matches whole directories, `*` never crosses
   `/`, as `skip_paths` reads them) of the files whose change the ready card's FLAGS line names for a second
   look; the built-in list is `Gemfile.lock`, the workflows (`.github/workflows/**`) and the config files

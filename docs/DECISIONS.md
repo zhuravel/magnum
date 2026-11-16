@@ -30904,6 +30904,120 @@ skill versions); people add theirs to the sections before it, at the end of the 
     tried again 5 minutes later; a PR nothing can check (no git, no clone) stays not unknown for it. Row:
     TestAPRWhoseBaseIsNotKnownHasItsMergeUnchecked (mutant: the empty base read as the default branch). The poll
     always writes base_ref, so no live PR has none.
+- **The look's starts** (2026-11-16, T4d.2 of the move above: the port of the engine's openStart, slotWait,
+  fix_beside.go's start, othersWaiting and autofix after a round; lookStart filled). With `[factory] fix` on, the look
+  starts the loop its verdict decides; with it off it queues nothing (TestTheLookWritesItsVerdictWithTheKeyOff).
+  - The start (fix_open_start.go, lookQueue). On a verdict of fixing with work, the look queues the loop's first cycle
+    at the PR's head as fixQueue does, asked by autofix (engine.AutofixBy), with an `autofix.open` event in the
+    engine's words ("autofix starts a fix loop on 1 thread of a person"). Before the queue: a start refused as nothing
+    to fix needs you, kind loop, and is not tried again until the PR's fingerprint moves (Ledger.Refused); any other
+    refusal waits with its words and is asked again 5 minutes later (WaitAt, WaitWhy); magnum's row is read again
+    (FixLook) and a PR whose state, mute, reviewed head or fingerprint moved waits ("the PR changed during the look;
+    the next look decides on it"); fixWorkAskable's refusals (the owner row read now, the import, the fixer, your
+    opt-out, a loop at work, a held merge) wait with their words. The CI fix's start is T4d.4's: lookStart skips the
+    CI item alone, and the record below carries the mode and the failed checks it will set (Mode, CIChecks; nothing
+    reads them yet).
+  - Where the start's Waits and Carried are kept: ask.json in the PR work's folder (fixAsk; no migration), written
+    before the queue moves (a write that fails queues nothing and waits), and read by the start: beginLoop puts its
+    Waits and Carried into loop.json, its Look and Others too, and turnStarted removes it once the loop's first turn
+    went out. It stands for the queued first cycle at its head alone (queuedAsk); a fix you ask (fixQueue), a CI fix
+    or a merge by request and the import's held fix replace or drop it. Who asked (By) is the ask's: autofix's
+    starts count as autofix's in loop.json's Counts (TestTheLoopRecordCountsTheFactorysFixLoops' row "the look's
+    start", ByAutofix 1).
+  - The start beside your calls (the port of fix_beside.go): the look's facts already had the calls and their
+    carry (T4d.1's besideCarry); the start marks the calls' threads waiting (fixwork.CallKeys in its Waits) and
+    carries the calls (Carried), which the loop's end asks again with its own, each once (withCalls, T4a.2's).
+  - A queued look start starts only while its work stands (F1 and F2 of T4b's review, for the look). While it waits
+    in line the verdict says it waits (rule 3: a queued fix is Held), so the look queues nothing more. At its start
+    (fixStartable) it decides the verdict again (lookStands): FixLook, the PR work as if idle (its own queued fix left
+    out), the look's last whole read in the ledger, no GitHub read, no base check, no act, no write. It starts only
+    while that verdict says fixing on work, no CI fix's, at its head; else it is dropped with fix.dropped and that
+    verdict's words, and no alert: autofix's drops (the look's and autofix = "own"'s) are said to nobody, as the
+    engine's autofix logs its refusals, and the next look decides on the PR. A PR moved off its queued head is
+    dropped as any first cycle (J1). Under quiet hours, which hold no start of the factory's, the decision again
+    says waits and the fix is dropped, to be queued again by the first look after the window.
+  - The day's cap (autofix_max_loops): a look start counts once its fixer's turn went out (turnStarted: the loop's
+    first turn, at its StartedAt, into Ledger.Starts, which is work: worked_at), never at the queue or the claim, and
+    a next cycle's turn adds none. A queued start that never started counts nothing.
+  - What the queue waits for is the verdict's wait, in the queue's words (queuedWaitOf), which replace the engine's
+    slot words: fix_max_active ("a fix is queued: it starts when one of 2 fix loops is free (…)", with the fixes this
+    tick's look queued before it counted as at work or starting first, so the look starts no more loops in a tick
+    than fix_max_active lets run), the factory's holds (a drain: "after the drain (the factory daemon is
+    restarting)"), the fixer's paused kind and the GitHub budget; a fix copy that is not free is the loop's claim's
+    wait (the loop is at work, "fixing, cycle 1 of 3", and fix.waits names the copy's wait). The slot tests'
+    replacements: TestAStartThatFoundNoFixCopySpendsNoStart, TestALaterCycleThatFoundNoFixCopyKeepsItsLoopsStart,
+    TestTheLookStartsNoMoreLoopsInATickThanFixMaxActiveAllows, TestADrainHoldsTheLooksQueuedFixAndClaimsNothing (for
+    TestAFullPoolLeavesTheFixJobsRefusalsFirst).
+  - The other reviewers' items on a clean review (fix_others.go, the port of othersWaiting). The ask (fixAskable's
+    "found nothing", now in the engine's words "nothing to fix: the review on a1b2c3d found nothing"), the look and
+    the start take a review that found nothing when another reviewer's thread or comment waits for an answer: the
+    ask reads them as the poll identity (askNothing), the look takes this tick's read or reads once (lookAlone), and
+    the ask's record (Others) lets the start past the found-nothing refusal; the fixer answers them alone (the
+    prompt's no findings), and its turn reads them again at its prompt, as every factory cycle does (the engine's
+    job took the request's or the look's read: one read more, a queued fix can wait long). A read that fails, one
+    GitHub cut short and nothing waiting refuse in the engine's words; at the turn, a read that fails, nothing that
+    waits any more and a file that cannot be written give no prompt, and the loop fails saying so. "The other
+    reviewers' items come with the next build of the fix lane" is gone.
+  - S5 (T4c.1's seam, wired by this branch, the second to land): in fixAskable's found-nothing branch the others are
+    read first and the merge is asked for only when nothing else starts the job (othersOrMerge, the engine's
+    prepareFix order); a read the rate limit refused, or the poll identity below the floor, holds the fix as the
+    floor holds it (queued, the others read and the base looked at when it starts), never started for the merge.
+    Rows: TestAFixOnAConflictingPRAnswersTheOtherReviewersFirst (mutant: the merge asked first) and the other
+    reviewers' half of TestAConflictDoesNotStartAFixWhoseOtherReviewersReadHitTheRateLimit.
+  - The conflict starts (T4c on master, so this branch ports them): the look's start on a conflict alone uses the
+    look's recorded conflict (the ledger's Conflict: base, tip, paths; fix_base.go's mergeConflictsAt), written to
+    conflict.json for the loop's ForMerge, never the request handler's fetch. TestAutofixOpenStartsOnAConflictWithThePRsOwnBase
+    (the PR's own base fetched once, by the look). TestAConflictStartWhoseBaseFetchFailedOnceIsAskedAgain in the
+    factory's meaning: the look's own fetch failed once, so the merge is unknown (never needs you), checked again 5
+    minutes later, and then the loop starts for the conflict; the engine's start fetched the base itself.
+  - autofix = "own" (fix_autofix.go, the port of the engine's autofix after a round): each tick, a review of
+    magnum's with findings at the head of a PR the factory fixes, whose watch's autofix is "own" and whose event is
+    no approval, queues one loop by autofix, once per review (autofix.json, written before the queue). Never under
+    "open", over your opt-out, without a fixer (logged once per PR), over a loop record that does not read, on a
+    review a loop of the factory's fixed (cycles.json), on a loop's own re-review (a review of a head in
+    pr_work.Pushed), nor while a loop is at work, queued or held (idle work alone). TestAutofixIgnoresAnotherAuthorsPR's
+    replacement is TestAutofixLeavesAPRTheFactoryDoesNotFixAlone: a coworker's PR is never handed over, and the owner
+    row read at the queue refuses one that went back to magnum.
+  - The pause and your fix: the engine's rule is ported. `magnum pause` (the factory's pause.json) holds what starts
+    by itself and never a fix you ask: a queued first cycle autofix did not queue starts under it, its claim too
+    (launchHold); autofix's first cycles (the look's, "own"'s, magnum's held autofix) wait, a look start queued before
+    the pause began included, and a loop's next cycle and a cycle's local round wait as before. Rows:
+    TestFStartsALoopUnderThePause, TestThePauseHoldsTheLooksQueuedFix, TestAPausedLookStartsNothingUntilThePauseEnds.
+  - The drain: the factory's drain holds a fix the look queued and a loop's next cycle in line, and one lifted
+    without a restart (its command gone, or ended by the CLI) lets them start at the next tick; the factory did so
+    before this branch, and the engine's three drain tests pin it.
+  - Ports, under their names: fix_open_test.go's TestAutofixOpenStartsForAColleaguesThreadAfterACleanReview (the
+    turn reads at its prompt: two reads in the start's ticks, the look's and the turn's), TestTheRoundEndStartsNothingUnderOpen,
+    TestAutofixOpenStartsOnceForOneMagnumReview, TestANothingToFixRefusalNeedsYou,
+    TestARefusedStartIsTriedAgainAfterFiveMinutes, TestTheLookStartsNothingOnAPRThatChangedDuringIt,
+    TestAPausedLookStartsNothingUntilThePauseEnds, TestQuietHoursHoldTheLooksStartsUntilTheirEnd,
+    TestFStartsALoopUnderThePause, the four slot replacements above and the two conflict starts; fix_others_test.go's
+    5; fix_beside_test.go's TestADecisionCallLeftToYouDoesNotHoldMagnumsNewFindings,
+    TestTheFixerOfALoopBesideADecisionCallLeavesItsThreadAlone, TestADecisionCallStillOpenAfterTheLoopPutsThePRBackInNeedsYou
+    (its rows a push then a clean re-review, the cap, a failed run, a call of the loop's own; the rows of your
+    decision made while the loop ran or its re-review was due are the settle's decision marks, T4a.3a's) and
+    TestALoopStartsBesideNoCallItCannotCarryBack; fix_open_waits_test.go's TestTheLoopOverAPersonsWaitingItemLeavesItAlone
+    (the first loop's hand-off seeded); fix_loop_test.go's seven autofix tests and three drain tests;
+    fix_parent_test.go's TestAutofixDoesNotStartForABranchThatIsOnlyBehind; fix_merge_test.go's
+    TestAutofixDoesNotStartForAConflictAlone and the other reviewers' half of its rate-limit test; fix_decide_test.go's
+    TestAutofixStartsNoLoopOverACallYouDidNotDecide and TestTheLookStartsALoopOnYourDecisionAfterTheSettle;
+    fix_description_test.go's TestTheLookStartsALoopOnAReviewsDescriptionLine; fix_optional_test.go's
+    TestTheLookLeavesAnOptionalCallToTheMerge (the loop's end with its optional call is T4a.3a's; its record is
+    seeded). New: TestALookQueuedFixStartsOnlyWhileItsWorkStands, TestAutofixOwnStartsOncePerReview. The T4d.1 ports
+    whose names say the look starts nothing keep passing, their "nothing queued" check now also counting autofix.open;
+    TestAutofixOpenStartsNothingWhileThePollIsBehind and TestAColleaguesThreadOnAnOldHeadWaitsForQuiet end on the start
+    their engine tests end on. Moved, pure, into internal/fixwork: fix_beside_test.go's
+    TestACallKeyMarksNoThreadThatHoldsYourDecisionWaiting (beside_test.go; it calls only fixwork's ExternalOf and
+    CallKeys; mutant: the decision exempted from no call's wait).
+  - Guards with no port, each with its row (fix_open_start_guards_test.go): the fix lane's refusal before the queue
+    (TestTheLookQueuesNoLoopTheFixLaneWouldRefuse), the record before the queue
+    (TestALookStartThatCannotBeRecordedQueuesNothing), the pause over the look's queued fix
+    (TestThePauseHoldsTheLooksQueuedFix), one start per loop (TestALaterCycleOfTheLooksLoopAddsNoStart) and the turn's
+    check of the others (TestAnOthersFixWhoseItemsWereAnsweredBeforeItsTurnGetsNoPrompt). Double guards, equal under
+    their mutants: autofixOwn's opt-out and import checks (fixWorkAskable refuses both) and its idle rows (the
+    queue's compare-and-set from idle refuses a held row).
+  - Left: the typed reason of the need the refused start adds (kind loop) is T4d.3's, the second of T4d.2 and T4d.3
+    to land setting it; the look's CI fix start is T4d.4's, through lookQueue in CI mode.
 
 ## Learned rules
 

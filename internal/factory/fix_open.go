@@ -107,8 +107,11 @@ type openCand struct {
 // would carry of them (beside: besideCarry), this tick's read of GitHub
 // (read; nil when none was made), and whether the waited reviewers changed
 // from a hand-off (seeded: SeedWaited). The hooks change it in memory; the
-// step writes it once, at its end (lookWrite).
+// step writes it once, at its end (lookWrite). again marks the decision a
+// queued fix of the look's makes again at its start (lookStands): no read
+// of GitHub, no check of the base and no write.
 type lookStep struct {
+	again       bool
 	c           *openCand
 	f           fixwork.Facts
 	l           fixwork.Ledger
@@ -144,6 +147,7 @@ func (e *Engine) lookOpen(ctx context.Context) {
 		return
 	}
 	now := e.now()
+	e.lookQueued = 0 // fix_open_start.go: the fixes this tick's look queued
 	var cands []openCand
 	owners := map[string]bool{}
 	for _, w := range rows {
@@ -231,21 +235,10 @@ func (e *Engine) lookPassOf(ctx context.Context, owners []string, now time.Time)
 func (e *Engine) lookOpenPR(ctx context.Context, c *openCand, pass lookPass, reads *int) {
 	s := &lookStep{c: c, l: c.in.w.Ledger}
 	e.lookFacts(ctx, s, pass, reads)
-	now, pr := s.f.Now, s.f.PR
-	s.l.Starts = slices.DeleteFunc(s.l.Starts, func(at time.Time) bool { return now.Sub(at) >= 24*time.Hour })
+	now := s.f.Now
+	s.pruneStarts()
 	e.lookLift(ctx, s) // fix_open_needs.go
-	if s.f.Whole && !s.f.Failed && len(s.f.Cut) == 0 {
-		openPrune(&s.l, s.f.Items)
-	}
-	waited := maps.Clone(s.l.Waited)
-	s.l.SeedWaited(s.f.Items) // pushback counts from the loop's hand-off, however late the look reads it
-	s.seeded = !maps.Equal(waited, s.l.Waited)
-	gap := max(s.f.Settle.Quiet, fixwork.OpenStalePolls*e.cfg.Daemon.PollInterval.Duration)
-	s.l.Spell = s.l.Spell.Next(pr, s.f.Settle.Quiet, gap, now, s.f.Fix != nil || s.f.FixBad || s.f.Held != "")
-	s.f.Ledger = s.l
-	s.f.CIFix = fixwork.CIFixFactsOf(c.in.w.CIFix, c.look.Files, c.look.Listed, nil, pr, cmp.Or(store.Deref(pr.BaseRef), c.look.Repo.DefaultBranch),
-		s.f, s.l)
-	s.decide()
+	e.lookDecide(s)
 	if s.v.ReadCIBase && e.lookCIBase(ctx, s) { // fix_open_ci.go
 		s.decide()
 	}
@@ -265,6 +258,34 @@ func (e *Engine) lookOpenPR(ctx context.Context, c *openCand, pass lookPass, rea
 	s.waits = s.l.LoopWaits(s.f.Items, s.needs)
 	e.lookStart(ctx, s) // fix_open_start.go
 	e.lookWrite(ctx, s)
+}
+
+// pruneStarts drops from the step's ledger the look's starts of more than
+// 24 hours ago.
+func (s *lookStep) pruneStarts() {
+	now := s.f.Now
+	s.l.Starts = slices.DeleteFunc(s.l.Starts, func(at time.Time) bool { return now.Sub(at) >= 24*time.Hour })
+}
+
+// lookDecide is the step's decision on its facts (lookOpenPR, and a queued
+// fix's at its start, lookStands): a whole read prunes the handed and raised
+// keys, pushback counts from a loop's hand-off (SeedWaited), the spell of
+// activity moves on, rule 11's CI fix facts are read from the PR work's CI
+// record, and fixwork.DecideOpen decides.
+func (e *Engine) lookDecide(s *lookStep) {
+	c, now, pr := s.c, s.f.Now, s.f.PR
+	if s.f.Whole && !s.f.Failed && len(s.f.Cut) == 0 {
+		openPrune(&s.l, s.f.Items)
+	}
+	waited := maps.Clone(s.l.Waited)
+	s.l.SeedWaited(s.f.Items) // pushback counts from the loop's hand-off, however late the look reads it
+	s.seeded = !maps.Equal(waited, s.l.Waited)
+	gap := max(s.f.Settle.Quiet, fixwork.OpenStalePolls*e.cfg.Daemon.PollInterval.Duration)
+	s.l.Spell = s.l.Spell.Next(pr, s.f.Settle.Quiet, gap, now, s.f.Fix != nil || s.f.FixBad || s.f.Held != "")
+	s.f.Ledger = s.l
+	s.f.CIFix = fixwork.CIFixFactsOf(c.in.w.CIFix, c.look.Files, c.look.Listed, nil, pr, cmp.Or(store.Deref(pr.BaseRef), c.look.Repo.DefaultBranch),
+		s.f, s.l)
+	s.decide()
 }
 
 // ciWork reports whether the step's verdict starts a CI fix: fixing, on
@@ -305,7 +326,9 @@ func (e *Engine) lookFacts(ctx context.Context, s *lookStep, pass lookPass, read
 	if cf := s.l.Conflict; cf.Unchecked && cf.Head == pr.HeadSHA {
 		f.MergeUnchecked = cf.Base
 	}
-	f.Approved, f.AfterCount = e.openApproval(ctx, s)
+	if !s.again { // the approval moves no start
+		f.Approved, f.AfterCount = e.openApproval(ctx, s)
+	}
 }
 
 // lookCI is rule 11's facts of the CI of magnum's PR ci for PR work w

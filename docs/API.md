@@ -6671,10 +6671,11 @@ func (f Factory) FixOnRefused() string
     PR's parent first, and by request, and pushes a fixer's merge `magnum
     push` handed over ("The factory's fix loop merges the PR's parent first"),
     holds one that keeps the PR's own workflow changes for your y ("The factory
-    holds a merge that keeps the PR's own workflow changes for your y"), and
-    writes the open verdict of each PR it fixes ("The factory's open verdict");
-    but the re-run of a run that started no job, the open verdict's starts,
-    raises and CI reads (T4d.2 to T4d.6) and the CLI's fix commands for a PR the
+    holds a merge that keeps the PR's own workflow changes for your y"),
+    writes the open verdict of each PR it fixes ("The factory's open verdict")
+    and starts its loops, and starts autofix = "own"'s ("The look's starts");
+    but the re-run of a run that started no job, the open verdict's raises, CI
+    fixes and CI reads (T4d.3 to T4d.6) and the CLI's fix commands for a PR the
     factory fixes (the decide's, the CI fix's and the merge's among them; T7)
     land with the next builds of the fix lane, and T7's last commit drops this:
     `magnum config` fails on it, so no daemon is installed or restarted on it,

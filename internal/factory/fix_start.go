@@ -87,7 +87,7 @@ func (e *Engine) startFix(ctx context.Context, w registry.PRWork) bool {
 		e.dropQueued(ctx, w, "you took the PR out of the factory's fixes")
 		return false
 	}
-	if who, what, ok := e.mayLaunch(); !ok {
+	if who, what, ok := e.launchHold(w); !ok { // fix_open_start.go: the pause holds no fix you asked
 		e.fixNote(ctx, w, "launch: "+who, "the fix waits: "+who+": "+what)
 		return false
 	}
@@ -250,6 +250,7 @@ func (e *Engine) fixStartable(ctx context.Context, w registry.PRWork, ref PRRef)
 	}
 	held, err := e.queuedHeld(w)
 	ci, isCI := e.queuedCIFix(w)
+	ask, asked := e.queuedAsk(w) // fix_open_start.go
 	switch {
 	case err != nil:
 		return FixPR{}, "", startRefusal{why: "the held fix imported from magnum cannot be read (" + err.Error() + ")", retry: true}
@@ -261,6 +262,10 @@ func (e *Engine) fixStartable(ctx context.Context, w registry.PRWork, ref PRRef)
 		return FixPR{}, "", startRefusal{why: fmt.Sprintf("the queued fix is dropped: the head moved to %s since it was asked on %s, where "+
 			"magnum's review was; `magnum fix %s` asks one at the new head", textx.ShortSHA(fp.Head), textx.ShortSHA(w.Head), workKey(w)),
 			dropped: true}
+	case asked && ask.Look: // fix_open_start.go: the look's queued fix starts only while its work stands
+		if no := e.lookStands(ctx, w); no.why != "" {
+			return FixPR{}, "", no
+		}
 	case !fp.HasReview:
 		return FixPR{}, "", startRefusal{why: "magnum has posted no review of the PR: nothing to fix"}
 	case isCI:
@@ -268,7 +273,7 @@ func (e *Engine) fixStartable(ctx context.Context, w registry.PRWork, ref PRRef)
 			return FixPR{}, "", no
 		}
 	case w.Cycle <= 1 && fp.Review.Findings() == 0 && fp.Review.OpenProblems() == 0 && !e.reviewDescribes(w.Repo, w.Number, fp.Review.SHA) &&
-		!e.conflictQueued(w): // fix_parent_conflict.go: a fix asked for a conflict alone
+		!e.conflictQueued(w) && !(asked && ask.Others): // a fix asked for a conflict alone, or for the other reviewers' items (fix_others.go)
 		// a loop's next cycle is never a fix of nothing (the engine's prepareFix: no job of a cycle after the first is
 		// alone): its loop's end found work in the re-review, the optional work under autofix = "open" among it
 		return FixPR{}, "", startRefusal{why: fmt.Sprintf("magnum's last review of the PR, at %s, found nothing to fix", textx.ShortSHA(fp.Review.SHA))}
@@ -279,16 +284,23 @@ func (e *Engine) fixStartable(ctx context.Context, w registry.PRWork, ref PRRef)
 		by = cmp.Or(held.By, by)
 	case isCI:
 		by = cmp.Or(ci.By, by)
+	case asked:
+		by = cmp.Or(ask.By, by) // autofix's: the look's, or autofix = "own"'s
 	}
 	return fp, by, startRefusal{}
 }
 
 // dropStart drops PR work w's queued fix at its start, for why (the PR
-// moved off the head it was asked at, fixStartable): its work back to idle,
-// its lease released and worked_at left unset, with fix.dropped and an
-// alert, as the engine drops its held fix with a toast: you were told it
-// would start.
+// moved off the head it was asked at, or the look's work no longer stands:
+// fixStartable): its work back to idle, its lease released and worked_at
+// left unset, with fix.dropped and an alert, as the engine drops its held
+// fix with a toast: you were told it would start. autofix's own fix (the
+// look's, or autofix = "own"'s) is dropped with no alert, as the engine's
+// autofix logs its refusals and never toasts them: nobody asked it, and
+// the next look decides on the PR.
 func (e *Engine) dropStart(ctx context.Context, w registry.PRWork, why string) {
+	autofix := e.autofixQueued(w)
+	e.dropAsk(w) // fix_open_start.go
 	if err := e.reg.UpdatePRWork(ctx, w.ID, []string{registry.PRWorkFixing}, registry.PRWorkIdle, nil); err != nil {
 		e.log.Warn("fix lane: drop a queued fix whose head moved", "work", w.ID, "err", err)
 	}
@@ -298,7 +310,9 @@ func (e *Engine) dropStart(ctx context.Context, w registry.PRWork, why string) {
 	e.dropParent(w)       // fix_parent.go: a merge of the parent a retry of the start left
 	e.ciUnstarted(ctx, w) // fix_ci.go: a CI fix whose turn never went out does not count
 	e.event(ctx, w.TaskID, "fix.dropped", registry.PhaseInfo, workKey(w)+": "+why)
-	e.alert(ctx, w.TaskID, workKey(w)+": fix dropped: "+why)
+	if !autofix {
+		e.alert(ctx, w.TaskID, workKey(w)+": fix dropped: "+why)
+	}
 }
 
 // queuedWait is what a queued fix waits for now, before its start, in a

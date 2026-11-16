@@ -104,7 +104,10 @@ func TestTheDaemonsMergeOfTheParentIsNoPushOfYoursToTheLook(t *testing.T) {
 	if heads := look.ledger().FixerHeads; !slices.Contains(heads, parentMerge) {
 		t.Errorf("fixer heads = %v, want the daemon's merge %s", heads, parentMerge[:7])
 	}
-	look.wantOpen(fixwork.OpenFixing, "starts a fix loop on 1 thread of a person")
+	if evs := r.eventsWith("autofix.open", "autofix starts a fix loop on 1 thread of a person"); len(evs) != 1 { // T4d.2's start
+		v, _ := look.verdictOf(shopPR)
+		t.Errorf("autofix.open %+v (verdict %s: %s), want the look's start on the colleague's thread", r.events(0, "autofix.open"), v.Verdict, v.Why)
+	}
 }
 
 // X1 of the merge's brief: a cycle of a merge of the parent by request
@@ -121,7 +124,10 @@ func TestAMergeOfTheParentByRequestHandsTheLookNoReview(t *testing.T) {
 	look := r.lookOn()
 	look.withFindings(headA)
 	r.git.set(func(g *fakeMergeGit) { g.conflicts = []string{"app/models/offer.rb"} })
-	r.e.lookOpen(r.ctx) // the look's first look: it tracks the PR's loops from here on
+	r.cfg.Factory.Fix = config.FactoryFixOff // the look's first look tracks the PR's loops from here on, and starts none (T4d.2's start)
+	r.e.lookOpen(r.ctx)
+	r.cfg.Factory.Fix = config.FactoryFixOn
+	r.cfg.Pipeline.Autofix = config.AutofixNever // while the merge runs, no look starts a loop on magnum's findings beside it
 	look.w = r.shopWork()
 	if q := r.askMerge(false, nil); q.State != registry.RequestDone {
 		t.Fatalf("magnum merge-parent --yes: %s %q", q.State, q.Result)
@@ -148,6 +154,7 @@ func TestAMergeOfTheParentByRequestHandsTheLookNoReview(t *testing.T) {
 		t.Fatalf("after the merge's push the work is %s, want idle", got.Phase)
 	}
 	look.withFindings(fixerMerge)
+	r.cfg.Pipeline.Autofix = config.AutofixOpen
 	r.clock.Add(time.Minute)
 	r.e.lookOpen(r.ctx) // the merge's head: its base's fetch off the loop
 	r.e.waitBackground()
@@ -156,7 +163,10 @@ func TestAMergeOfTheParentByRequestHandsTheLookNoReview(t *testing.T) {
 	if key := fixwork.ReviewKey("r-review"); !l.Handed[key].IsZero() || slices.Contains(l.Reviews, key) {
 		t.Errorf("handed %v, reviews %v: the merge's cycle handed magnum's review, which its fixer never got", l.Handed, l.Reviews)
 	}
-	look.wantOpen(fixwork.OpenFixing, "starts a fix loop on 1 review of magnum's")
+	if evs := r.eventsWith("autofix.open", "autofix starts a fix loop on 1 review of magnum's"); len(evs) != 1 { // T4d.2's start
+		v, _ := look.verdictOf(shopPR)
+		t.Errorf("autofix.open %+v (verdict %s: %s), want the look's start on magnum's findings", r.events(0, "autofix.open"), v.Verdict, v.Why)
+	}
 }
 
 // X1's other half: a fix for a conflict alone (ForMerge: magnum's review

@@ -128,6 +128,18 @@ func TestTheLoopRecordCountsTheFactorysFixLoops(t *testing.T) {
 			}
 		})
 	}
+
+	// A loop the look started counts as autofix's (T4d.2).
+	t.Run("the look's start", func(t *testing.T) {
+		r := newLookRig(t)
+		r.threads.set(7, r.colleagueThread(4322458360))
+		r.fixTick()
+		r.wantAutofixLoop()
+		l, ok, err := r.e.readLoop(r.work(r.w.ID))
+		if err != nil || !ok || l.Counts != (fixCounts{ByAutofix: 1, Cycle: 1}) {
+			t.Fatalf("the counts once the look's loop's turn went out: %+v (%v, %v), want one loop by autofix", l.Counts, ok, err)
+		}
+	})
 }
 
 // A loop record that does not read is never replaced in silence (P3-6 of

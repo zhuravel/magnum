@@ -153,6 +153,7 @@ func (e *Engine) importFix(ctx context.Context, w registry.PRWork, o FixOwned) e
 	from, to := []string(nil), ""
 	if queue {
 		from, to = []string{registry.PRWorkIdle}, registry.PRWorkQueued
+		e.dropAsk(w) // fix_open_start.go: the held fix is magnum's, asked as it held it
 	}
 	cycles := e.fixCap(w.Repo)
 	err = e.reg.UpdatePRWork(ctx, w.ID, from, to, func(u *registry.PRWorkUpdate) {

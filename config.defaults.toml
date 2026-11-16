@@ -932,10 +932,11 @@ fix = "off"                       # "on": the factory fixes your own PRs (the fi
                                   # request, starts the CI workflow after its push, counts its fix records with
                                   # magnum's, runs a cycle's local rounds before its push, merges the PR's parent
                                   # first (a merge of it by request too), pushes a fixer's merge `magnum push`
-                                  # handed over, holds one that keeps the PR's own workflow changes for your y and
-                                  # writes the open verdict of each PR it fixes, but the re-run of a run that started
-                                  # no job, the open verdict's starts, raises and CI reads and the CLI's fix commands
-                                  # for a factory PR come with the next builds of the fix lane;
+                                  # handed over, holds one that keeps the PR's own workflow changes for your y,
+                                  # writes the open verdict of each PR it fixes and starts its loops, and starts
+                                  # autofix = "own"'s, but the re-run of a run that started no job, the open
+                                  # verdict's raises, CI fixes and CI reads and the CLI's fix commands for a
+                                  # factory PR come with the next builds of the fix lane;
                                   # `magnum config` fails on it, and the daemons take it as "off"
 fix_max_active = 2                # fix loops at once across your PRs, in fix copies and per-PR checkouts alike (at
                                   # least 1); fixes do not count toward max_active

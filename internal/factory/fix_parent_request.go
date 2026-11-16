@@ -284,6 +284,7 @@ func (e *Engine) mergeParent(ctx context.Context, p MergeParentPayload) (string,
 	if err != nil {
 		return "", fmt.Errorf("%s: the merge could not be recorded before its start (%w); nothing started", label, err)
 	}
+	e.dropAsk(mt.w) // fix_open_start.go: the fix is the merge you asked, no other's
 	if err := e.reg.UpdatePRWork(ctx, mt.w.ID, []string{mt.w.Phase}, registry.PRWorkQueued, func(u *registry.PRWorkUpdate) {
 		u.Set("head", a.Head)
 		u.Set("cycle", 1)

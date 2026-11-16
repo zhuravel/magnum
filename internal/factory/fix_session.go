@@ -354,9 +354,17 @@ func (e *Engine) startTurn(ctx context.Context, w registry.PRWork) {
 			if err := e.othersWait(ctx, w, read, "its start"); err != nil {
 				return err // rate limited: no prompt without the other reviewers' items
 			}
+			alone := l.Others && l.ForMerge == nil // fix_others.go: the other reviewers' items are all the fixer answers
+			if alone {
+				if err := othersAlone(read, textx.ShortSHA(run.pr.Review.SHA)); err != nil {
+					return err
+				}
+			}
 			turn.Run, turn.Report, turn.Started = r.ID, store.Deref(r.ReportPath), e.now()
 			e.placeReview(w, run, turn.Report)
-			e.handOthers(ctx, w, run, l, read, turn.Report)
+			if path := e.handOthers(ctx, w, run, l, read, turn.Report); path == "" && alone {
+				return errors.New("the other reviewers' threads and comments, all the fixer would answer, could not be written beside the report")
+			}
 			return e.writeTurn(w, turn)
 		}})
 	var wait *runtime.WaitError
@@ -392,6 +400,10 @@ func (e *Engine) turnStarted(ctx context.Context, w registry.PRWork, run *fixRun
 			} else {
 				l.Counts.ByHand++
 			}
+			if l.Look { // fix_open_start.go: one of the look's starts of the day, at the loop's start
+				e.noteLookStart(ctx, w, l.StartedAt)
+			}
+			e.dropAsk(w)
 		}
 		l.Counts.Cycle = w.Cycle
 		l.turnOut() // the loop is started, and its cycle's span holds a fixer at work
@@ -403,8 +415,12 @@ func (e *Engine) turnStarted(ctx context.Context, w registry.PRWork, run *fixRun
 		words = "; " + words
 	}
 	what, ci := "magnum's review", false
-	if l, ok, err := e.readLoop(w); err == nil && ok && l.CIHead != "" && w.Cycle <= 1 { // fix_ci.go
+	switch l, ok, err := e.readLoop(w); {
+	case err != nil || !ok || w.Cycle > 1:
+	case l.CIHead != "": // fix_ci.go
 		what, ci = "the failed CI of "+strings.Join(l.CIChecks, ", "), true
+	case l.Others && l.ForMerge == nil: // fix_others.go
+		what = "the other reviewers' items (magnum's review of " + textx.ShortSHA(run.pr.Review.SHA) + " found nothing)"
 	}
 	e.noteCycle(w, run, id, ci) // fix_open_loops.go: the look hands what its fixer got once the loop ends
 	e.event(ctx, w.TaskID, "fix.start", registry.PhaseInfo, fmt.Sprintf("%s: %s fixes %s in %s at %s as %s (run %s, cycle %d of %d%s)",
@@ -519,7 +535,7 @@ func (e *Engine) fixerInput(w registry.PRWork, run *fixRun, fc FixCheckout, ci b
 	switch l := e.loopOf(w); {
 	case l.Mode == FixModeMerge:
 		in.MergeOnly, in.OwnPR, in.ReviewURL, in.ReviewFile = true, false, "", ""
-	case l.ForMerge != nil && w.Cycle <= 1: // fix_parent_conflict.go: the merge alone, magnum's review found nothing
+	case (l.ForMerge != nil || l.Others) && w.Cycle <= 1: // the merge alone, or the other reviewers' items: magnum's review found nothing
 		in.NoFindings = true
 	}
 	return in
