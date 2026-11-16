@@ -25,6 +25,7 @@ import (
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/prview"
@@ -531,7 +532,7 @@ func prsSource(st *store.Store, cfg *config.Config, f store.BoardFilter, self []
 			}
 		}
 		prsOpenFacts(ctx, st, cfg, rows, out)
-		prsOpenVerdicts(ctx, st, cfg, rows, out, textx.MatchLogins(self))
+		prsOpenVerdicts(ctx, st, cfg, layout, owners, rows, out, textx.MatchLogins(self))
 		sums, err := st.LastReviewSummaries(ctx, ids)
 		if err == nil {
 			for i := range out {
@@ -599,43 +600,77 @@ func prsOpenFacts(ctx context.Context, st *store.Store, cfg *config.Config, rows
 }
 
 // prsOpenVerdicts marks your own open PRs (mine: their author is one of
-// your logins) with autofix = "open"'s verdict (engine.KVPROpen), stale
-// (OpenVerdict.Stale) when magnum's last tick is four poll intervals old,
-// the PR's head moved past it or its row changed after it, and Merge when
-// it is idle with the merge yours (engine.OpenMergeIsYours over the PR's
-// review gate, which the verdict read: a later row is stale), where the
-// board puts a staging deploy first (tui.PRBoardRow.DeployNeedsYou). A
-// registry that cannot say leaves them unmarked rather than the board.
-func prsOpenVerdicts(ctx context.Context, st *store.Store, cfg *config.Config, rows []store.BoardRow, out []tui.PRBoardRow, mine func(string) bool) {
-	var lastTick time.Time
-	if s, ok, err := st.GetKV(ctx, store.KVDaemonLastTick); err == nil && ok {
-		lastTick, _ = store.ParseTime(s)
-	}
-	var poll time.Duration
+// your logins) with autofix = "open"'s verdict, by who fixes the PR
+// (owners, fix_owners.go): the factory's of a PR it fixes (open.json in its
+// PR work's folder, factoryread.FixLoop.Verdict), stale by the factory's
+// last look under its poll (factory.LastLook), as the factory screen's
+// fillOpen marks it, and none when the factory has none, never magnum's,
+// which no daemon updates after the flip; magnum's (engine.KVPROpen) of
+// every other PR, stale by magnum's last tick under its poll interval.
+// Stale (OpenVerdict.Stale) is a clock four polls old, the PR's head moved
+// past the verdict or its row changed after it; Merge marks a verdict idle
+// with the merge yours (engine.OpenMergeIsYours over the PR's review gate,
+// which the verdict read: a later row is stale), where the board puts a
+// staging deploy first (tui.PRBoardRow.DeployNeedsYou). A registry that
+// cannot say leaves them unmarked rather than the board.
+func prsOpenVerdicts(ctx context.Context, st *store.Store, cfg *config.Config, l paths.Layout, owners fixOwners, rows []store.BoardRow,
+	out []tui.PRBoardRow, mine func(string) bool) {
+	magnums := verdictClock{at: daemonLastTick(ctx, st)}
 	if cfg != nil {
-		poll = cfg.Daemon.PollInterval.Duration
+		magnums.poll = cfg.Daemon.PollInterval.Duration
 	}
+	var factorys *verdictClock // look.json, read once, at the first verdict of the factory's
 	now := inspNow()
 	for i, r := range rows {
 		if r.GHState != store.GHOpen || !mine(r.Author) {
 			continue
 		}
-		s, ok, err := st.GetKV(ctx, engine.KVPROpen(r.PRID))
-		if err != nil || !ok {
-			continue
-		}
-		v, ok := engine.ParseOpenVerdict(s)
+		v, owned, ok := ownVerdict(ctx, st, owners, r)
 		if !ok {
 			continue
+		}
+		clock := magnums
+		if owned {
+			if factorys == nil {
+				at, poll := factory.LastLook(l, cfg)
+				factorys = &verdictClock{at: at, poll: poll}
+			}
+			clock = *factorys
 		}
 		pr, err := st.PRByID(ctx, r.PRID)
 		if err != nil {
 			continue
 		}
 		out[i].Open = &tui.PROpen{Verdict: v.Verdict, Why: v.Why, Head: v.Head,
-			Stale: v.Stale(pr.HeadSHA, pr.UpdatedAt, lastTick, now, poll),
+			Stale: v.Stale(pr.HeadSHA, pr.UpdatedAt, clock.at, now, clock.poll),
 			Merge: v.Verdict == engine.OpenIdle && engine.OpenMergeIsYours(pr.ReviewGate)}
 	}
+}
+
+// verdictClock is what a verdict's staleness reads of the daemon that
+// decided it: the start of its last pass (zero for none) and its poll.
+type verdictClock struct {
+	at   time.Time
+	poll time.Duration
+}
+
+// ownVerdict is the verdict of your PR r by who fixes it (owners): the
+// factory's for a PR it fixes (owned; ok is false when it has none, its
+// registry cannot be read or its open.json does not read), magnum's for
+// every other PR (ok is false for none, or a row that does not read).
+func ownVerdict(ctx context.Context, st *store.Store, owners fixOwners, r store.BoardRow) (v engine.OpenVerdict, owned, ok bool) {
+	if loop, factorys, _ := owners.of(r.PRID, r.Owner+"/"+r.Name, r.Number); factorys {
+		if loop.Verdict == nil {
+			return engine.OpenVerdict{}, true, false
+		}
+		return *loop.Verdict, true, true
+	}
+	s, ok, err := st.GetKV(ctx, engine.KVPROpen(r.PRID))
+	if err != nil || !ok {
+		return engine.OpenVerdict{}, false, false
+	}
+	v, ok = engine.ParseOpenVerdict(s)
+	return v, false, ok
 }
 
 // daemonLastTick is the daemon's last tick (store.KVDaemonLastTick); zero

@@ -15082,6 +15082,13 @@ func LastCopyMade(repo config.FactoryRepo, names []string) int
     and a task's claim takes one numbered past both as its own (ownsCopy),
     so its Redis offset still counts.
 
+func LastLook(l paths.Layout, cfg *config.Config) (at time.Time, poll time.Duration)
+    LastLook is when the factory daemon's look at the PRs it fixes last ran
+    in layout l (look.json; zero for none, or one that does not read) and
+    the factory's poll under cfg (factory poll): the clock a reader takes the
+    factory's verdicts' staleness by (fixwork.OpenVerdict.Stale), as fillOpen
+    does, and the factory's records of its PRs' fixers with them.
+
 func LiftDrain(l paths.Layout, value string) error
     LiftDrain removes the drain asked of the factory daemon of layout l when it
     is value; a drain asked since by another command, or none, is left alone.
