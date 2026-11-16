@@ -163,6 +163,83 @@ func TestAReadOfTheLookMarksNoPRWorked(t *testing.T) {
 	}
 }
 
+// The look's step changes a clone of the PR work's ledger
+// (fixwork.Ledger.Clone, lookOpenPR): lookWrite writes the step's ledger
+// only when it differs from the one the look read, and marks the PR worked
+// (worked_at) by what grew since. A step that shared the read ledger's maps
+// (`lookStep{l: c.in.w.Ledger}`, before T4d.3) changed both sides of that
+// compare at once: a key a cycle handed into an existing Handed, a prune of
+// Handed and a seed of Waited were then neither written nor counted as
+// work. Each of these three rows fails with the clone taken out.
+
+// baseChecked is the shop PR's check of headA against master as the look
+// leaves it two minutes before now (fix_open_base.go), not due again: a
+// row's ledger with it changes only by what the row looks at.
+func baseChecked(now time.Time) fixwork.LedgerConflict {
+	return fixwork.LedgerConflict{Head: headA, Base: "master", At: now.Add(-2 * time.Minute)}
+}
+
+// A key a factory cycle hands into an imported ledger's Handed (a map that
+// already holds a key) is written, and marks the PR worked.
+func TestACyclesKeyHandedIntoAnImportedLedgerIsWrittenAndMarksThePRWorked(t *testing.T) {
+	r := newLookRig(t)
+	now := r.clock.Now()
+	pr := r.fixes.looks[shopPR].PR
+	imported, handed := fixwork.ThreadKey(4322458100, 4322458100), fixwork.ThreadKey(4322458500, 4322458500)
+	r.seedLedger(fixwork.Ledger{Since: now.Add(-time.Hour), Handed: map[string]time.Time{imported: now.Add(-time.Minute)},
+		Read: fixwork.LedgerRead{Print: openPrint(pr), At: now.Add(-2 * time.Minute), Head: headA}, Conflict: baseChecked(now)})
+	r.cycleWith("run-f1", "", now, fileWith(fileThread(4322458500))) // a cycle with no review: its file's key alone is handed
+	r.look()
+	w := r.work(r.w.ID)
+	if w.Ledger.Handed[handed].IsZero() || w.Ledger.Handed[imported].IsZero() {
+		t.Errorf("handed %v, want the cycle's key written beside the imported one", w.Ledger.Handed)
+	}
+	if w.WorkedAt.IsZero() {
+		t.Errorf("worked_at unset: the key the factory's cycle handed is a memory of its work")
+	}
+}
+
+// A prune alone of the ledger's Handed (a key handed before the look's
+// last read, which no longer shows it open) is written.
+func TestAPruneAloneOfTheHandedKeysIsWritten(t *testing.T) {
+	r := newLookRig(t)
+	now := r.clock.Now()
+	pr := r.fixes.looks[shopPR].PR
+	answered := fixwork.ThreadKey(4322458100, 4322458100)
+	r.seedLedger(fixwork.Ledger{Since: now.Add(-time.Hour), Handed: map[string]time.Time{answered: now.Add(-10 * time.Minute)},
+		Read: fixwork.LedgerRead{Print: openPrint(pr), At: now.Add(-2 * time.Minute), Head: headA}, Conflict: baseChecked(now)})
+	r.look()
+	if w := r.work(r.w.ID); len(w.Ledger.Handed) != 0 {
+		t.Errorf("handed %v after the look pruned it, want the answered key gone", w.Ledger.Handed)
+	}
+}
+
+// A seed alone of the ledger's Waited (SeedWaited: the reviewer of a
+// handed item the read shows, from its hand-off, beside a reviewer already
+// there) is written, and marks the PR worked. The key is off, so the item
+// that needs you raises nothing: the seed is the step's one change.
+func TestASeedAloneOfTheWaitedReviewersIsWrittenAndMarksThePRWorked(t *testing.T) {
+	r := newLookRig(t)
+	r.cfg.Factory.Fix = config.FactoryFixOff
+	now := r.clock.Now()
+	pr := r.fixes.looks[shopPR].PR
+	handedAt := now.Add(-time.Hour)
+	item := fixwork.Item{Key: fixwork.ThreadKey(4322458360, 4322458360), Class: fixwork.ClassPerson, Kind: fixwork.ItemThread,
+		URL: shopPage + "#discussion_r4322458360", By: "rev-ann"}
+	r.seedLedger(fixwork.Ledger{Since: now.Add(-2 * time.Hour), Handed: map[string]time.Time{item.Key: handedAt},
+		Waited:   map[string]time.Time{"alice": now.Add(-3 * time.Hour)},
+		Read:     fixwork.LedgerRead{Print: openPrint(pr), At: now.Add(-2 * time.Minute), Head: headA, Others: []fixwork.Item{item}},
+		Conflict: baseChecked(now)})
+	r.look()
+	w := r.work(r.w.ID)
+	if !w.Ledger.Waited["rev-ann"].Equal(handedAt) || w.Ledger.Waited["alice"].IsZero() {
+		t.Errorf("waited %v, want rev-ann from the hand-off written beside alice", w.Ledger.Waited)
+	}
+	if w.WorkedAt.IsZero() {
+		t.Errorf("worked_at unset: a reviewer waited from a loop's hand-off is a memory of the factory's work")
+	}
+}
+
 // A loop of the factory's is tracked from its own records: the cycle its
 // fixer turn ran (cycles.json, which the turn's start writes) and the file
 // beside its report, which lists every item, quiet and handed ones
