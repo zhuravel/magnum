@@ -256,13 +256,27 @@ func (e *Engine) importedOf(ctx context.Context, o FixOwned) (registry.PRWork, m
 	case !w.WorkedAt.IsZero():
 		return w, nil, "worked since its import (" + w.WorkedAt.Local().Format("Jan 2 15:04") + "): its records moved on with the work", false, nil
 	}
-	b, err := os.ReadFile(filepath.Join(e.d.Layout.FactoryPRWork(w.Repo, w.Number), fixImportedFile))
-	var rec fixImported
-	if err != nil || json.Unmarshal(b, &rec) != nil || !rec.Flipped.Equal(o.Owner.At) || rec.Took == nil {
+	rec, ok := tookRecord(filepath.Join(e.d.Layout.FactoryPRWork(w.Repo, w.Number), fixImportedFile), o.Owner.At)
+	if !ok {
 		return w, nil, "its import kept no record of what it took (an import of a build before, or its record could not be written): " +
 			"compare its records by hand", true, nil
 	}
 	return w, rec.Took, "", false, nil
+}
+
+// tookRecord is imported.json at path when it is flip's and says what the
+// import took; ok false for none, one that does not read, another flip's,
+// or one an import before T4d.6 wrote.
+func tookRecord(path string, flip time.Time) (fixImported, bool) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return fixImported{}, false
+	}
+	var rec fixImported
+	if json.Unmarshal(b, &rec) != nil || !rec.Flipped.Equal(flip) || rec.Took == nil {
+		return fixImported{}, false
+	}
+	return rec, true
 }
 
 // movedSince are the kinds of PR work w's row whose record the factory's

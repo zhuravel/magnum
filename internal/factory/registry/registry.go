@@ -138,7 +138,7 @@ func OpenReadOnly(path string) (*Registry, error) {
 	db.SetMaxOpenConns(1)
 	db.SetConnMaxLifetime(0)
 	var v int
-	if err := db.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
+	if err := db.QueryRowContext(context.Background(), "PRAGMA user_version").Scan(&v); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("factory registry: %s: read user_version: %w", path, err)
 	}

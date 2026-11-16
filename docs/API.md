@@ -8703,6 +8703,9 @@ type Watch struct {
 	// Default false: no watch of real work takes a fault. See SandboxFor.
 	Sandbox bool `toml:"sandbox"`
 }
+    Watch is a [[watch]] block: an owner's repositories magnum reviews,
+    who polls and posts on them, and the keys that override the daemon's and the
+    pipeline's for their PRs.
 
 func (w Watch) BotsSkipped() bool
 

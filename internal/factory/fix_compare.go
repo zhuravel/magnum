@@ -241,10 +241,11 @@ func (m *magnumRegistry) compareInputs(ctx context.Context) ([]compareInput, []A
 func (m *magnumRegistry) compareInputOf(ctx context.Context, st *store.Store, repo store.Repo, pr store.PR, pass *magnumPass,
 	watch *config.Watch) (compareInput, string, bool, error) {
 	ref := PRRef{Repo: repo.FullName(), Number: pr.Number}
-	look, err := m.lookOf(ctx, st, repo, pr, true)
+	look, lookErr := m.lookOf(ctx, st, repo, pr, true)
+	if why := failedWhy("magnum's registry cannot read who fixes it or its facts", lookErr); why != "" { // its owner row does not parse, or a read failed
+		return compareInput{}, why, true, nil
+	}
 	switch {
-	case err != nil: // its owner row does not parse, or a read of its facts failed
-		return compareInput{}, "magnum's registry cannot read who fixes it or its facts (" + err.Error() + ")", true, nil
 	case look.HasOwner && look.Owner.Factory():
 		return compareInput{}, "factory-owned: its verdict is the factory's", false, nil
 	case look.HasOwner:
@@ -272,15 +273,24 @@ func (m *magnumRegistry) compareInputOf(ctx context.Context, st *store.Store, re
 			return compareInput{}, r.why, false, nil
 		}
 	}
-	imp, err := importOf(ctx, st, pr, ref)
-	if err != nil {
-		return compareInput{}, "its records do not import: " + err.Error(), true, nil
+	imp, importErr := importOf(ctx, st, pr, ref)
+	if why := failedWhy("its records do not import", importErr); why != "" {
+		return compareInput{}, why, true, nil
 	}
 	lp, err := lookPassAt(ctx, st, []string{watch.Owner}, v.At)
 	if err != nil {
 		return compareInput{}, "", false, err
 	}
 	return compareInput{ref: ref, watch: watch, look: look, imp: imp, verdict: v, pass: lp}, "", false, nil
+}
+
+// failedWhy is why a read that failed with err lists a PR apart as a
+// failure (what, then err's words); "" for a read that did not fail.
+func failedWhy(what string, err error) string {
+	if err == nil {
+		return ""
+	}
+	return what + " (" + err.Error() + ")"
 }
 
 // lookPassAt is the look's pass as it stood at at (LookPass): the poll

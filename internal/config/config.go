@@ -382,6 +382,9 @@ func (i Identity) DismissStale() bool {
 	return i.Kind == "app"
 }
 
+// Watch is a [[watch]] block: an owner's repositories magnum reviews, who
+// polls and posts on them, and the keys that override the daemon's and the
+// pipeline's for their PRs.
 type Watch struct {
 	Owner               string   `toml:"owner"`
 	Include             []string `toml:"include"`

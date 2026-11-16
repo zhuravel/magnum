@@ -221,12 +221,12 @@ func TestEveryEventTheFaultCausesSaysItIsAFault(t *testing.T) {
 		}
 	}
 
-	real := newSettleRig(t)
-	real.fixes.handOver(shopPR)
-	real.pushedTurn()
-	real.setPRHead("", &github.APIError{Status: 502, Message: "Bad Gateway: upstream backend-7 timed out"})
-	real.fixTick()
-	evs := real.events(0, "fix.push_confirming")
+	outage := newSettleRig(t)
+	outage.fixes.handOver(shopPR)
+	outage.pushedTurn()
+	outage.setPRHead("", &github.APIError{Status: 502, Message: "Bad Gateway: upstream backend-7 timed out"})
+	outage.fixTick()
+	evs := outage.events(0, "fix.push_confirming")
 	if len(evs) != 1 || !strings.Contains(evs[0].Text, "GitHub answered HTTP 502") || strings.Contains(evs[0].Text, "backend-7") ||
 		strings.Contains(evs[0].Text, "fault") {
 		t.Fatalf("a real 502: fix.push_confirming %+v, want GitHub's status alone, no fault", evs)

@@ -120,7 +120,7 @@ func (e *Engine) faultRequest(ctx context.Context, p FixFaultPayload) (string, e
 		o, owned, err := e.d.Fixes.FixOwner(ctx, p.PRRef)
 		switch {
 		case err != nil:
-			return "", fmt.Errorf("%s: who fixes it cannot be read (%v); nothing was armed", label, err)
+			return "", fmt.Errorf("%s: who fixes it cannot be read (%w); nothing was armed", label, err)
 		case !owned || !o.Factory():
 			return "", fmt.Errorf("%s: the factory does not fix it (no handover to the factory): nothing was armed", label)
 		}
@@ -129,7 +129,7 @@ func (e *Engine) faultRequest(ctx context.Context, p FixFaultPayload) (string, e
 				f.Armed.Local().Format("Jan 2 15:04"))
 		}
 		if err := e.writeFault(p.PRRef, fixFault{Fault: FaultConfirm, Armed: e.now().UTC(), Surface: p.Surface}); err != nil {
-			return "", fmt.Errorf("%s: the fault could not be armed (%v)", label, err)
+			return "", fmt.Errorf("%s: the fault could not be armed (%w)", label, err)
 		}
 		e.event(ctx, e.faultTask(ctx, p.PRRef), "fix.fault_armed", registry.PhaseInfo, fmt.Sprintf("%s: %s: the confirm fault is armed: the "+
 			"settle's confirmation of the PR's next push fails as GitHub's HTTP 502 for %s, then the late settle confirms it", label, faultWords,

@@ -242,7 +242,7 @@ func TestAPRTheImportWouldRefuseStopsTheCompare(t *testing.T) {
 	r.looked(two, fixwork.OpenVerdict{Verdict: fixwork.OpenIdle, Why: "nothing open at aaaaaaa · no approval yet"}, fixwork.Ledger{})
 	setKV(t, r.st, fixwork.KVPRFixOwner(two.ID), `{"owner":"someone"}`)
 	got := r.compare()
-	for n, want := range map[int]string{1: "its records do not import: magnum's fix_seen record", 2: "cannot read who fixes it or its facts (magnum's registry: fix owner"} {
+	for n, want := range map[int]string{1: "its records do not import (magnum's fix_seen record", 2: "cannot read who fixes it or its facts (magnum's registry: fix owner"} {
 		i := slices.IndexFunc(got.Apart, func(a ApartPR) bool { return a.PR == "example/shop#"+itoa(int64(n)) })
 		if i < 0 || !got.Apart[i].Fails || !strings.Contains(got.Apart[i].Why, want) {
 			t.Errorf("#%d: apart %+v, want a failure naming %q", n, got.Apart, want)
