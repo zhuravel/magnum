@@ -119,3 +119,29 @@ func TestTheStartsDecisionLeavesMagnumsAnswerToTheNextLook(t *testing.T) {
 		t.Errorf("fix.open_needs_you said %d times and %d alerts after the look after, want each once", events, alerts)
 	}
 }
+
+// The decision a queued fix of the look's makes again at its start
+// (lookStands) reads nothing of GitHub and starts no check of the base,
+// where both are due (a PR never read, its merge never checked): it
+// decides from the look's last whole read and the last check's record
+// (P3-1 of T4d.2's review). The look, given the same PR, reads it and
+// fetches its base. Mutant: lookRead's `!s.again` cut; the decision's read
+// cap (openReadsPerTick, spent) still keeps GitHub unread, but the base
+// check due starts a fetch off the loop.
+func TestTheStartsDecisionStartsNoFetchAndMakesNoRead(t *testing.T) {
+	r, git := newLookGitRig(t)
+	r.threads.set(7, r.colleagueThread(4322458360))
+	r.e.lookStands(r.ctx, r.work(r.w.ID))
+	r.e.waitBackground()
+	if got := git.fetchesOf(); len(got) != 0 {
+		t.Errorf("fetches %v at the start's decision, want none", got)
+	}
+	if n := r.threadReads(); n != 0 {
+		t.Errorf("the start's decision read GitHub %d times, want none", n)
+	}
+	r.look()
+	r.e.waitBackground()
+	if got, n := git.fetchesOf(), r.threadReads(); len(got) != 1 || n != 1 {
+		t.Errorf("the look fetched %v and read GitHub %d times, want its base fetched and the PR read once: both were due", got, n)
+	}
+}
