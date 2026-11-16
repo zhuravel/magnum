@@ -35,6 +35,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/factoryread"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
@@ -121,7 +122,10 @@ func (e *Engine) ciStartAt(ctx context.Context, pr store.PR) ciStart {
 // repository, ci_dispatch or not: while GitHub took it, the head's stored
 // checks miss a required check, and it is less than settle_max old or its
 // new attempt was queued or running at the last read, the poll reads the
-// head's checks and its runs (seeRerun).
+// head's checks and its runs (seeRerun). For a PR the factory fixes, the
+// factory's own start and re-run wait by the same rule (factoryCIWaits),
+// and the poll reads that PR's checks alone: no run, and none of magnum's
+// own records of it.
 func (e *Engine) awaitCIRuns(ctx context.Context, w config.Watch, full string, prs []github.PRRadar, byNode map[string]store.PR, now time.Time) map[int]bool {
 	owner, name, _ := strings.Cut(full, "/")
 	identity, dispatch, settleMax := e.ciDispatchIdentity(full, w), e.cfg.CIDispatch(full) != "", e.openSettle().Max
@@ -131,6 +135,16 @@ func (e *Engine) awaitCIRuns(ctx context.Context, w config.Watch, full string, p
 	for _, p := range prs {
 		pr, ok := byNode[p.NodeID]
 		if !ok || pr.HeadSHA != p.HeadRefOid { // a moved head's checks are read anyway; the start was the old head's
+			continue
+		}
+		// P3-7 of T4b's review: a PR the factory fixes waits for the factory's start and re-run, whose runs the factory reads
+		if waits, ok := e.factoryCIWaits(ctx, full, pr, dispatch, settleMax, now); ok {
+			if waits && len(e.openCI(ctx, full, pr).Missing) > 0 {
+				if awaited == nil {
+					awaited = map[int]bool{}
+				}
+				awaited[p.Number] = true
+			}
 			continue
 		}
 		r := e.ciRerunAt(ctx, pr) // ci_rerun.go: the look's re-run waits as a start does
@@ -159,6 +173,54 @@ func (e *Engine) awaitCIRuns(ctx context.Context, w config.Watch, full string, p
 		}
 	}
 	return awaited
+}
+
+// factoryCIWaits reports, for pr of repository full, whether the factory
+// fixes it (ok: its owner row names the factory, and the daemon reads the
+// factory's registry, Deps.FactoryCIOf), and then whether the factory's
+// start of its CI workflow (dispatch: the repository sets ci_dispatch) or
+// its re-run of a run that started no job waits at pr's head at now, by the
+// rule magnum's own wait by (awaitCIRuns): GitHub took it, and it is less
+// than settleMax old (or the factory found its run run again less than
+// settleMax ago: Moved), or its run, or the re-run's new attempt, was queued
+// or running at the factory's last read. The poll reads such a PR's checks,
+// never its runs, nor magnum's own records of it: the factory imported them
+// at the flip and reads the runs of its records itself (DECISIONS "The poll
+// reads the checks of a PR whose factory start waits"). An owner row that
+// cannot be read leaves the PR to magnum's records, as before; a factory
+// registry that cannot be read waits for nothing (the PR's checks are read
+// when its rollup moves: a poll or two later, never a wrong state), said
+// once while its cause stays the same (poll.factory_ci_error).
+func (e *Engine) factoryCIWaits(ctx context.Context, full string, pr store.PR, dispatch bool, settleMax time.Duration, now time.Time) (waits, ok bool) {
+	if e.d.FactoryCIOf == nil {
+		return false, false
+	}
+	if o, _, owned, err := e.fixOwner(ctx, pr.ID); err != nil || !owned || !o.Factory() {
+		return false, false
+	}
+	key := fmt.Sprintf("factory_ci:%s#%d", full, pr.Number)
+	recs, err := e.d.FactoryCIOf(ctx, full, pr.Number)
+	if err != nil {
+		if e.changed(key, err.Error()) {
+			e.event(ctx, "warn", "repo:"+full, "poll.factory_ci_error", fmt.Sprintf("the factory's CI records of #%d cannot be read (%v): "+
+				"the poll reads its checks when their rollup moves", pr.Number, err), nil)
+		}
+		return false, true
+	}
+	e.changed(key, "")
+	s, r := recs.Start, recs.Rerun
+	start := dispatch && s.Head == pr.HeadSHA && !s.At.IsZero() && s.Failed == "" && (now.Before(later(s.At, s.Moved).Add(settleMax)) || s.Run.Running())
+	return start || r.Head == pr.HeadSHA && r.RerunWaits(now, settleMax), true
+}
+
+// factoryCIReader is Deps.FactoryCIOf over the factory's registry at path
+// (factoryread.CIOf, read only, across processes): a registry, a table or a
+// row that is not there gives no records, and one that cannot be read is an
+// error.
+func factoryCIReader(path string) func(ctx context.Context, repo string, number int) (factoryread.CIRecords, error) {
+	return func(ctx context.Context, repo string, number int) (factoryread.CIRecords, error) {
+		return factoryread.CIOf(ctx, path, repo, number)
+	}
 }
 
 // dispatchedRun is the newest run of start s's workflow at its head that

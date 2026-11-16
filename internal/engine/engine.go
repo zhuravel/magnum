@@ -469,6 +469,15 @@ type Deps struct {
 	// --handover back` refuses, since magnum cannot tell whether the
 	// factory worked the PR.
 	FixLeaseOf func(ctx context.Context, repo string, number int) (FixLease, error)
+	// FactoryCIOf reads the factory's own CI records of a PR, the PR Number
+	// of repo ("owner/name"), from the factory's registry, read only
+	// (factoryread.CIOf, which FromApp sets for the daemon;
+	// fix_open_ci.go's factoryCIWaits): for a PR the factory fixes, the
+	// poll reads its checks on every poll while the factory's start of its
+	// CI workflow, or its re-run of a run that started no job, waits, as
+	// it does for magnum's own, and reads none of its runs. nil = no
+	// reader: the poll reads magnum's own records of every PR, as before.
+	FactoryCIOf func(ctx context.Context, repo string, number int) (factoryread.CIRecords, error)
 	// FactoryCycleOf reads a round of the factory's local review by its
 	// cycle's id (review_cycles.id) from the factory's registry, read only
 	// (factoryread.CycleOf, which FromApp sets for the daemon;
@@ -1040,6 +1049,9 @@ func FromApp(a *app.App, mods ...func(*Deps)) *Engine {
 		// registry, read only; a replay or a local review reviews no PR the
 		// factory fixes.
 		d.FixLeaseOf = factoryLeaseReader(a.Layout.FactoryDB(), time.Now)
+		// fix_open_ci.go: the factory's start of a PR's CI workflow and its
+		// re-run, which the poll waits for as for magnum's own, read only.
+		d.FactoryCIOf = factoryCIReader(a.Layout.FactoryDB())
 		// local_check.go: the local round a re-review of the factory's
 		// push builds on, by its cycle's id, read only.
 		d.FactoryCycleOf = factoryCycleReader(a.Layout.FactoryDB())

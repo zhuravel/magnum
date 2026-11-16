@@ -51,7 +51,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [registrytest](#registrytest) | Package registrytest gives tests a factory registry without migrating one for each of them: the first call in a test binary migrates a template database in memory, and every call starts from a copy of its bytes. |
 | [runtime](#runtime) | Package runtime is the factory's agent runtime: the owner rows of its tasks in the factory's own agents store, the launches it records before any workspace exists, the prompt ledger that never sends a prompt of unknown delivery twice, the pauses that are not failures, and a watchdog with its recovery steps (docs/superpowers/specs/2026-11-03-factory-design.md, sections 4.3, 10 and 10.1). |
 | [stats](#stats) | Package stats measures how much the factory still asks of the operator: per task, the messages typed, the messages that only start a step, the answer batches, the card decisions, the operator's time on cards and the time a task waited on them, computed from the factory registry's evidence records alone (spans, inputs, questions, decisions and review rounds) and set against the baseline frozen before the first task (milestone 1's exit test); and, for a task with a published PR, the PR's quality: what the local review missed at magnum's first posted round (the escape checks) and the PR's CI failures after the publish (its CI checks). |
-| [factoryread](#factoryread) | Package factoryread is the review side's read of what the factory keeps: the local review round of a pull request the factory published, from its registry (factory.db), and the task's plan, ticket and answers, from the task's directory, for the review retro (DECISIONS "The review retro tags factory-origin misses and their stage"); and a task's local review rounds, their heads and roles and its answered questions with every answer they had, for the replay of a round as an eval case (LocalReview, `magnum eval add --local-task`), and a task's Codex mark and published PR before its replay (TaskCodex); and the factory's hold on the fixes of one of your PRs (LeaseOf), which magnum's review side reads, and the fix loops at work (FixJobs), which `magnum factory install --drain` waits for; and a round of the local review by its cycle's id, with the reports its folder holds (CycleOf, RoundFilesOf), which magnum's re-review of a factory fix builds on. |
+| [factoryread](#factoryread) | Package factoryread is the review side's read of what the factory keeps: the local review round of a pull request the factory published, from its registry (factory.db), and the task's plan, ticket and answers, from the task's directory, for the review retro (DECISIONS "The review retro tags factory-origin misses and their stage"); and a task's local review rounds, their heads and roles and its answered questions with every answer they had, for the replay of a round as an eval case (LocalReview, `magnum eval add --local-task`), and a task's Codex mark and published PR before its replay (TaskCodex); and the factory's hold on the fixes of one of your PRs (LeaseOf), which magnum's review side reads, and the fix loops at work (FixJobs), which `magnum factory install --drain` waits for, and its CI records of such a PR (CIOf), which magnum's poll reads; and a round of the local review by its cycle's id, with the reports its folder holds (CycleOf, RoundFilesOf), which magnum's re-review of a factory fix builds on. |
 | [fixwork](#fixwork) | Package fixwork is the fix loop's code that both daemons need: magnum's engine, which runs the loop today, and the factory, which takes it over (DECISIONS "The fix loop moves into the factory"). |
 | [fsx](#fsx) | Package fsx holds the file helpers several packages share: an atomic file write, plain or confined to an os.Root, a replacement without disk syncs, a size-limited read of a regular file, plain or inside an os.Root, the check of a file holding a secret, an existence check and a canonical path. |
 | [github](#github) | Package github is magnum's GitHub access layer. |
@@ -11237,6 +11237,15 @@ type Deps struct {
 	// --handover back` refuses, since magnum cannot tell whether the
 	// factory worked the PR.
 	FixLeaseOf func(ctx context.Context, repo string, number int) (FixLease, error)
+	// FactoryCIOf reads the factory's own CI records of a PR, the PR Number
+	// of repo ("owner/name"), from the factory's registry, read only
+	// (factoryread.CIOf, which FromApp sets for the daemon;
+	// fix_open_ci.go's factoryCIWaits): for a PR the factory fixes, the
+	// poll reads its checks on every poll while the factory's start of its
+	// CI workflow, or its re-run of a run that started no job, waits, as
+	// it does for magnum's own, and reads none of its runs. nil = no
+	// reader: the poll reads magnum's own records of every PR, as before.
+	FactoryCIOf func(ctx context.Context, repo string, number int) (factoryread.CIRecords, error)
 	// FactoryCycleOf reads a round of the factory's local review by its
 	// cycle's id (review_cycles.id) from the factory's registry, read only
 	// (factoryread.CycleOf, which FromApp sets for the daemon;
@@ -20298,19 +20307,20 @@ directory, for the review retro (DECISIONS "The review retro tags factory-origin
 misses and their stage"); and a task's local review rounds, their heads and
 roles and its answered questions with every answer they had, for the replay
 of a round as an eval case (LocalReview, `magnum eval add --local-task`),
-and a task's Codex mark and published PR before its replay (TaskCodex);
-and the factory's hold on the fixes of one of your PRs (LeaseOf), which magnum's
-review side reads, and the fix loops at work (FixJobs), which `magnum factory
-install --drain` waits for; and a round of the local review by its cycle's id,
-with the reports its folder holds (CycleOf, RoundFilesOf), which magnum's
-re-review of a factory fix builds on. It only reads: the registry is opened
-read only (mode=ro, never created, so nothing writes its file or its WAL),
-with a busy timeout, and closed after each read; a task's files are read inside
-an os.Root of its directory. It knows the factory's schema only as far as these
-reads need (pr_links, review_findings, review_cycles, tasks, events, questions,
-question_answers, pr_work, which a factory older than it lacks) and never
-migrates it: internal/factory/registry owns it, whose types (registry.Question)
-the questions are read into.
+and a task's Codex mark and published PR before its replay (TaskCodex); and the
+factory's hold on the fixes of one of your PRs (LeaseOf), which magnum's review
+side reads, and the fix loops at work (FixJobs), which `magnum factory install
+--drain` waits for, and its CI records of such a PR (CIOf), which magnum's poll
+reads; and a round of the local review by its cycle's id, with the reports its
+folder holds (CycleOf, RoundFilesOf), which magnum's re-review of a factory
+fix builds on. It only reads: the registry is opened read only (mode=ro, never
+created, so nothing writes its file or its WAL), with a busy timeout, and closed
+after each read; a task's files are read inside an os.Root of its directory.
+It knows the factory's schema only as far as these reads need (pr_links,
+review_findings, review_cycles, tasks, events, questions, question_answers,
+pr_work, which a factory older than it lacks) and never migrates it:
+internal/factory/registry owns it, whose types (registry.Question) the questions
+are read into.
 
 CONSTANTS
 
@@ -20354,6 +20364,26 @@ func TaskCodex(ctx context.Context, path string, taskID int64) (never bool, pr s
 
 
 TYPES
+
+type CIRecords struct {
+	Start fixwork.CIStart
+	Rerun fixwork.CIRerun
+}
+    CIRecords are the factory's own CI records of one of your PRs, as magnum
+    reads them from the factory's PR work row (pr_work, registry.PRWork) for
+    its poll (DECISIONS "The poll reads the checks of a PR whose factory start
+    waits"): its start of the PR's CI workflow at a head (Start: the look's or
+    the one after its push, pr_work.ci_dispatch_json) and its read of the head's
+    runs with its re-run of the one that started no job (Rerun: ci_rerun_json),
+    in fixwork's types; zero for none.
+
+func CIOf(ctx context.Context, path, repo string, number int) (CIRecords, error)
+    CIOf reads the CI records of PR number of repo ("owner/name", any case)
+    in the factory's registry at path, read only and in one snapshot. A PR the
+    factory has no row of, a registry without the PR work table (a factory older
+    than it) and a registry that does not exist give the zero records and no
+    error. A registry that cannot be read, and a record that does not parse,
+    are an error, which the caller decides about.
 
 type FixJob struct {
 	Repo   string

@@ -8,7 +8,8 @@
 // add --local-task`), and a task's Codex mark and published PR before its
 // replay (TaskCodex); and the factory's hold on the fixes of one of your PRs
 // (LeaseOf), which magnum's review side reads, and the fix loops at work
-// (FixJobs), which `magnum factory install --drain` waits for; and a round
+// (FixJobs), which `magnum factory install --drain` waits for, and its CI
+// records of such a PR (CIOf), which magnum's poll reads; and a round
 // of the local review by its cycle's id, with the reports its folder holds
 // (CycleOf, RoundFilesOf), which magnum's re-review of a factory fix builds
 // on. It only reads: the registry is opened read only

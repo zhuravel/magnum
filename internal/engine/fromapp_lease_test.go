@@ -89,4 +89,12 @@ func TestAWiredLeaseReaderReadsNoFactoryRegistryForAnUnownedPR(t *testing.T) {
 	if v, ok := e.leaseOf(ctx, pr); !ok || !v.owned || v.err == nil {
 		t.Fatalf("the lease of the PR once the factory owns it = %+v: the wired reader was not asked", v)
 	}
+	// The poll's read of the factory's CI records is wired the same way
+	// (factoryread.CIOf, P3-7 of T4b's review).
+	if e.d.FactoryCIOf == nil {
+		t.Fatal("FromApp wires no reader of the factory's CI records")
+	}
+	if _, err := e.d.FactoryCIOf(ctx, "talkable/talkable", 7); err == nil {
+		t.Fatal("the wired reader of the factory's CI records reads a registry that is no database")
+	}
 }

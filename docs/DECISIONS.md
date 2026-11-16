@@ -30872,6 +30872,38 @@ skill versions); people add theirs to the sections before it, at the end of the 
   held merge among what the build does, in one wording ("holds one that keeps the PR's own workflow changes for your
   y"), beside the open verdict, and no longer among what it lacks: the re-run of a run that started no job, the open
   verdict's starts, raises and CI reads, and the CLI's fix commands for a PR the factory fixes.
+- **The poll reads the checks of a PR whose factory start waits** (2026-11-16, T4d.5's item 0, P3-7 of T4b's review;
+  amends "The factory starts the CI workflow after its push" and the engine's "The poll sees the run of the CI
+  workflow the look started"). Magnum's poll reads a PR's checks on every poll, whatever its rollup says, while
+  magnum's own start of the CI workflow or its re-run of a run that started no job waits (awaitCIRuns), since
+  GitHub's rollup leaves the started run out. It read only magnum's own records (kvPRCIStart, kvPRCIRerun), so for a
+  PR the factory fixes, whose start and re-run are in its PR work (CIDispatch, CIRerun), no poll read its checks
+  while they waited: a run's check reached magnum's registry, and so the factory's look and CI fix, only once the
+  rollup's counts or the PR's updatedAt moved (ciCountsMoved), a poll or two late. Now, for a PR whose owner row
+  names the factory, the poll reads the factory's records (`factoryread.CIOf`: pr_work's ci_dispatch_json and
+  ci_rerun_json, read only, one snapshot; wired as `Deps.FactoryCIOf` by FromApp, as LeaseOf is; nil is inert) and
+  marks the PR awaited by the same rule as magnum's own (factoryCIWaits): the start at the head the radar shows, in a
+  repository with ci_dispatch, that GitHub took (not failed, not refused), less than settle_max old (or since the
+  run the factory found run again: Moved) or with its run queued or running at the factory's last read; the re-run
+  at the head by `CIRerun.RerunWaits`; and the head's stored checks missing a required check (openCI). Magnum
+  writes nothing of the factory's and reads no run for it, nor magnum's own records of it (the factory imported them
+  at the flip and reads the runs itself: ciAwaitRun for its start, its tick's read of its re-run's attempt below),
+  so the two daemons never both read one PR's runs. An owner row that cannot be read leaves the PR to magnum's own
+  records, as before. A factory registry that cannot be read marks nothing (the PR's checks wait for the rollup to
+  move, as before this entry: a poll or two, never a wrong state) and says so once while its cause stays the same
+  (`poll.factory_ci_error`, warn, per PR). This code is magnum's for good: T8 keeps it. Rejected: magnum reading the
+  factory's runs for it (two daemons reading and writing one record), and a read of the factory's records for every
+  PR of a poll (the owner row first, so a PR magnum fixes costs no read of the factory's registry). Rows, failing
+  first with the reader switched off (they need Deps.FactoryCIOf, so they do not build on the base):
+  TestThePollReadsTheChecksOfAPRWhoseFactoryStartWaits (the factory's start: 3 Details reads in 3 polls and no run
+  read, none after settle_max, again while its run runs past it, none for an older head's start, a failed one, a
+  refused one, one whose run ended, or a start at a head whose required check ran; the factory's re-run without
+  ci_dispatch: read while it waits and while its attempt is queued past settle_max, and no read of the head's runs; a
+  start of the factory's without ci_dispatch and a PR magnum fixes: no read, and the factory's registry is not read)
+  and TestAFactoryRegistryThatCannotBeReadMarksNoPRWaiting (no Details read and no run read, magnum's own waiting
+  start of the PR before the flip included, one poll.factory_ci_error, said again once the cause came back), and
+  factoryread's TestTheFactorysCIRecordsReadAsItsRowHasThem and TestFactoryCIRecordsThatCannotBeReadAreAnError;
+  TestAWiredLeaseReaderReadsNoFactoryRegistryForAnUnownedPR pins FromApp's wiring.
 
 ## Learned rules
 

@@ -863,7 +863,11 @@ failed, pending or passed checks do (a rollup stays FAILURE while an earlier fai
 created passed, such as a run's report through the Checks API, moves only the passed count); the counts
 come in the same rollup request, with more fields. It also reads them on every poll while Magnum's start
 of a `ci_dispatch` workflow waits for its run, and while its re-run of a run that started no job waits for
-the new attempt (in any repository; it then also reads the head's runs, one REST call).
+the new attempt (in any repository; it then also reads the head's runs, one REST call). For a PR the
+factory fixes, the factory's own start and re-run are what it waits for, by the same rule, read from the
+factory's registry (read only): it reads that PR's checks on every poll then, and none of its runs, which the
+factory reads itself; a factory registry that cannot be read leaves the PR's checks to the rollup, said once
+(`poll.factory_ci_error`).
 
 The rest of the re-review sees a base merge the same way: triage reads the PR's own diff of the files whose
 own change differs, the simplify reviewer's rerun measures that change, and the reviewers' and the judge's
