@@ -30872,6 +30872,38 @@ skill versions); people add theirs to the sections before it, at the end of the 
   held merge among what the build does, in one wording ("holds one that keeps the PR's own workflow changes for your
   y"), beside the open verdict, and no longer among what it lacks: the re-run of a run that started no job, the open
   verdict's starts, raises and CI reads, and the CLI's fix commands for a PR the factory fixes.
+- **T4d.1's review P3s** (2026-11-16, item 0 of T4d.2; reports/t4d1-review-02332b41.md). The code was right where a
+  finding names a guard with no row; each row fails on the mutant named beside it.
+  - P3-1, rows of fix_open_guards_test.go: TestAFailedMergeCheckLeavesTheMergeUncheckedAndIsTriedAgainSoon (lookGit's
+    merge-tree fails: unknown, never idle, checked again 5 minutes later; mutant: the error read as a clean merge);
+    TestAReadCutShortOrFailedPrunesNoHandedKey (mutant: openPrune on any whole read);
+    TestASeededWaitAloneAndAHandedKeyAloneEachMarkThePRWorked (a waited reviewer SeedWaited wrote alone, and a key a CI
+    fix's first cycle handed alone; mutants: ledgerWorked without seeded, without Handed);
+    TestAnOldLastGoodPollIsAPollBehind (mutant: pollBehind without the age); TestTheSameVerdictIsRewrittenOnceThePRsRowChanged
+    (mutant: the rewrite on SameAs alone); TestTheCommitsAfterAnApprovalAreCountedOnceInTheCheckoutTheWorkHolds ("let
+    go": -1 and no git where the work holds no checkout; mutant: the reservation not checked).
+  - P3-2, the facts' rows: the same approval test's "held" half (an unchanged approval and head run one count; mutant:
+    the cache dropped); TestTheLooksHandOffOfALoopThatEnded (a queued new loop hands the ended loop's keys, an answered
+    thread of the fixer's file is not handed, magnum's threads and the conflict of the last read are handed once a
+    loop ran; mutants: each of the three dropped); TestTheLookReadsThePRsReadLongestAgoFirst (mutant: the sort
+    dropped); TestAStartOlderThanADayIsPruned (mutant: the prune dropped). The pause's and the Description line's rows
+    are the ports of the look's starts below (TestAPausedLookStartsNothingUntilThePauseEnds,
+    TestTheLookStartsALoopOnAReviewsDescriptionLine), which show them by the start they hold or make.
+  - P3-3: magnumRegistry.FixLook stops after the owner row when it names no flip to the factory (none, magnum's,
+    returning) and after the PR's row when GitHub has it closed: the look covers neither, and pr_work rows are never
+    deleted. TestTheLookReadsMagnumsFactsAsTheEnginesLookDoes now gives the PRs whose facts it reads the factory's
+    row, and its rows #12 (no owner row), #13 (closed) and #14 (returning), each with magnum's review standing at the
+    head, get their row alone (no review, no Stands, no attention); the reads put back fail it.
+  - P3-4: the look's fetch bound is lookFetchBound (lookFetchFor, 2 minutes, unless a test sets Engine.lookFetch, as
+    requestFetch is shortened: an engine field, since the tests run in parallel). A fetch that fails is logged ("the
+    base's fetch failed; the merge stays unchecked and is checked again soon", with the error that names the bound).
+    Row: TestTheLooksFetchEndsAtItsBound (a fetch that waits on its context, the bound 50 ms: "took over" logged,
+    unknown, checked 5 minutes later; mutant: the bound dropped, and the test hangs).
+  - P3-5: the engine's rule is followed. A PR whose base_ref magnum's poll has not written is unchecked, as
+    baseConflict refuses it ("its base branch is not known yet"): no check against the default branch and no fetch,
+    tried again 5 minutes later; a PR nothing can check (no git, no clone) stays not unknown for it. Row:
+    TestAPRWhoseBaseIsNotKnownHasItsMergeUnchecked (mutant: the empty base read as the default branch). The poll
+    always writes base_ref, so no live PR has none.
 
 ## Learned rules
 

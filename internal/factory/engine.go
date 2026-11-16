@@ -681,6 +681,9 @@ type Engine struct {
 	// requestFetch bounds a request's fetch of a PR's base (0:
 	// fixRequestFetch; fix_parent_request.go), which a test shortens.
 	requestFetch time.Duration
+	// lookFetch bounds the look's fetch of a base off the loop (0:
+	// lookFetchFor; fix_open_base.go), which a test shortens.
+	lookFetch time.Duration
 	// magnumNotes is what Magnum.Busy last said of each task's wait while
 	// not busy (said once, as an event): the loop's own.
 	magnumNotes map[int64]string
