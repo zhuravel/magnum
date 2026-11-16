@@ -35,6 +35,7 @@ import (
 	"github.com/zhuravel/magnum/internal/eligibility"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/factoryread"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/prview"
@@ -57,6 +58,11 @@ type magnumRegistry struct {
 	// magnum's subject of the PR; fixMu guards them.
 	fixMu    sync.Mutex
 	fixFolds map[string]fixFold
+	// readLoops and readEveryLoop read the factory's fix loops of the PRs
+	// it fixes (factoryread.ReadFixLoops, ReadEveryFixLoop: fillFactoryFixes);
+	// fields, so that a test counts the reads.
+	readLoops     func(ctx context.Context, l paths.Layout, prs []factoryread.PR) (*factoryread.FixLoops, error)
+	readEveryLoop func(ctx context.Context, l paths.Layout) (*factoryread.FixLoops, error)
 }
 
 // dueHold is how long a queued round of magnum's that is due and never
@@ -68,7 +74,8 @@ const dueHold = 30 * time.Minute
 // NewMagnum is magnum's review daemon of layout l, configured by cfg, as
 // the factory's local review sees it (Magnum).
 func NewMagnum(l paths.Layout, cfg *config.Config) Magnum {
-	return &magnumRegistry{l: l, cfg: cfg, now: time.Now, dueSince: map[int64]time.Time{}}
+	return &magnumRegistry{l: l, cfg: cfg, now: time.Now, dueSince: map[int64]time.Time{}, readLoops: factoryread.ReadFixLoops,
+		readEveryLoop: factoryread.ReadEveryFixLoop}
 }
 
 // refuseMagnumMigration refuses every migration of magnum's registry
@@ -200,10 +207,10 @@ type PRRef struct {
 // thread; Attention is why magnum parked the PR in needs_attention (its
 // kind) and AttentionMsg its summary in magnum's words, never the PR's text.
 // FixReport is the fixer's report a fix job's attention names (readable
-// under magnum's reviews directory; "" for any other attention), or the
-// held-merge.diff of a merge of the parent magnum holds for your y, which
-// e opens first while it is held (heldMergeDiff; HeldMerge names it too, and
-// the move is then P), and
+// under magnum's reviews directory, where the factory's fixer writes its
+// report too; "" for any other attention), or the held-merge.diff of a
+// merge of the parent held for your y, which e opens first while it is
+// held (heldMergeDiff; HeldMerge names it too, and the move is then P), and
 // FixNeeds its "## Needs you" entries in the fixer's words when the
 // attention asks for what the fixer left (fixerReport): data the screen
 // only draws, never instructions, never a log's or a message's.
@@ -212,7 +219,14 @@ type PRRef struct {
 // switched it out of autofix (engine.KVPRFixOff), and FixHeld when the fix
 // magnum holds for it starts (engine.KVPRFixHeld, in
 // engine.HeldFixStarts' words: "when the GitHub budget recovers"; "" when
-// none is held).
+// none is held). For a PR the factory fixes (its owner row names it), Fix,
+// Fixing, FixOff, FixHeld and HeldMerge are the factory's own, as its
+// verdict is (fillFactoryFixes): its loop it runs, with its own phase
+// (local_review, pushing and a next cycle queued among them) and the
+// factory's fixer role, your opt-out of its fixes, its fix held in line in
+// its verdict's words, and its held merge; FixUnread says, in the factory's
+// words, that its loop cannot be read ("" when it reads), and none of
+// magnum's rows of the PR stand in for it.
 //
 // The rest is what the screen's columns and words say of the PR beside its
 // verdict, read in the same pass (fillPR): Autofix is the watch's autofix
@@ -260,6 +274,10 @@ type PRState struct {
 	FixReport                             string
 	FixNeeds                              []string
 	HeldMerge                             string
+	FixUnread                             string
+	// owned says the factory fixes the PR (its owner row, read as a reader
+	// takes it: fixwork.FactoryFixes), for fillFactoryFixes.
+	owned bool
 
 	Autofix                   string
 	HeadRef, BaseRef          string
@@ -351,12 +369,17 @@ func (m *magnumRegistry) PRStates(ctx context.Context, refs []PRRef) (map[PRRef]
 	if err != nil {
 		return nil, err
 	}
+	views := make([]*PRState, 0, len(refs))
 	for _, r := range refs {
 		v := out[r]
 		if err := m.readPR(ctx, st, &v, pass); err != nil {
 			return nil, fmt.Errorf("magnum's registry: %s#%d: %w", r.Repo, r.Number, err)
 		}
-		out[r] = v
+		views = append(views, &v)
+	}
+	m.fillFactoryFixes(ctx, views)
+	for _, v := range views {
+		out[v.Ref] = *v
 	}
 	return out, nil
 }
@@ -415,6 +438,11 @@ func (m *magnumRegistry) OwnPRs(ctx context.Context) ([]PRState, error) {
 		m.fillStaging(ctx, st, &v, pr, pass)
 		out = append(out, v)
 	}
+	views := make([]*PRState, len(out))
+	for i := range out {
+		views[i] = &out[i]
+	}
+	m.fillFactoryFixes(ctx, views)
 	return out, nil
 }
 
@@ -617,10 +645,63 @@ func (m *magnumRegistry) fillPR(ctx context.Context, st *store.Store, v *PRState
 		s, _, err := st.GetKV(ctx, key)
 		return s, err
 	}
+	raw, owned, err := st.GetKV(ctx, fixwork.KVPRFixOwner(pr.ID))
+	if err != nil {
+		return err
+	}
+	v.owned = fixwork.FactoryFixes(raw, owned) // the factory's loop is read for all such PRs at once: fillFactoryFixes
 	if err := m.fillOpen(ctx, st, v, repo, pr, pass); err != nil {
 		return err
 	}
-	s, err := kv(engine.KVPRFix(pr.ID))
+	if err := m.fillMagnumFix(ctx, st, v, pr); err != nil {
+		return err
+	}
+	if err := m.openFacts(ctx, st, v, repo.FullName()); err != nil {
+		return err
+	}
+	v.Replies = pr.PendingReplies()
+	v.NeverDeploys = engine.StagingNeverDeploys(pr)
+	if len(engine.StagingEnvs(m.cfg, v.Ref.Repo)) > 0 { // the deploy before the merge reads them (PRState.Files, DeployingHead)
+		v.Files = headPaths(ctx, st, pr)
+		// no live record is believed while magnum's daemon is down: the one that
+		// was running when it died stays so for a day, and E would only say it is down
+		v.DeployingHead = v.DaemonUp && m.deployingHead(ctx, st, v.Ref.Repo, pr)
+	}
+	s, err := kv(engine.KVPRStalemate(pr.ID))
+	if err != nil {
+		return err
+	}
+	_, v.Stalemate = engine.ParseStalemate(s)
+	if pr.State == store.PRNeedsAttention {
+		if v.Attention, err = kv(engine.KVPRAttention(pr.ID)); err != nil {
+			return err
+		}
+		ref := fmt.Sprintf("%s#%d", repo.Name, pr.Number)
+		why := attention.Explain(v.Attention, store.Deref(pr.LastError), ref)
+		v.AttentionMsg = why.Summary
+		if why.Kind == attention.KindFix { // the factory's raise names its fixer's report as magnum's does
+			v.FixReport, v.FixNeeds = m.fixerReport(store.Deref(pr.LastError))
+		}
+		if v.owned { // the factory's held merge: fillFactoryFixes
+			return nil
+		}
+		if held := m.heldMergeDiff(ctx, st, repo, pr); held != "" { // e opens it first while the merge is held
+			v.HeldMerge, v.FixReport, v.FixNeeds = held, held, nil
+		}
+	}
+	return nil
+}
+
+// fillMagnumFix fills v's fix loop of pr from magnum's rows in st: the loop
+// that runs (engine.KVPRFix), your opt-out (KVPRFixOff) and the fix magnum
+// holds (KVPRFixHeld). A PR the factory fixes (v.owned) reads none of them:
+// they are from before its flip, and the factory's own stand in their place
+// (fillFactoryFixes).
+func (m *magnumRegistry) fillMagnumFix(ctx context.Context, st *store.Store, v *PRState, pr store.PR) error {
+	if v.owned {
+		return nil
+	}
+	s, _, err := st.GetKV(ctx, engine.KVPRFix(pr.ID))
 	if err != nil {
 		return err
 	}
@@ -634,50 +715,110 @@ func (m *magnumRegistry) fillPR(ctx context.Context, st *store.Store, v *PRState
 	case held:
 		v.FixHeld = engine.HeldFixStarts(raw)
 	}
-	if err := m.openFacts(ctx, st, v, repo.FullName()); err != nil {
-		return err
-	}
-	v.Replies = pr.PendingReplies()
-	v.NeverDeploys = engine.StagingNeverDeploys(pr)
-	if len(engine.StagingEnvs(m.cfg, v.Ref.Repo)) > 0 { // the deploy before the merge reads them (PRState.Files, DeployingHead)
-		v.Files = headPaths(ctx, st, pr)
-		// no live record is believed while magnum's daemon is down: the one that
-		// was running when it died stays so for a day, and E would only say it is down
-		v.DeployingHead = v.DaemonUp && m.deployingHead(ctx, st, v.Ref.Repo, pr)
-	}
-	if s, err = kv(engine.KVPRStalemate(pr.ID)); err != nil {
-		return err
-	}
-	_, v.Stalemate = engine.ParseStalemate(s)
-	if pr.State == store.PRNeedsAttention {
-		if v.Attention, err = kv(engine.KVPRAttention(pr.ID)); err != nil {
-			return err
-		}
-		ref := fmt.Sprintf("%s#%d", repo.Name, pr.Number)
-		why := attention.Explain(v.Attention, store.Deref(pr.LastError), ref)
-		v.AttentionMsg = why.Summary
-		if why.Kind == attention.KindFix {
-			v.FixReport, v.FixNeeds = m.fixerReport(store.Deref(pr.LastError))
-		}
-		if held := m.heldMergeDiff(ctx, st, repo, pr); held != "" { // e opens it first while the merge is held
-			v.HeldMerge, v.FixReport, v.FixNeeds = held, held, nil
-		}
-	}
 	return nil
 }
 
-// fillOpen fills v's verdict of pr (of repo): the factory's (open.json in
-// the PR work's folder, fix_open.go) when pr's owner row in st names the
-// factory, stale by the factory's own last look (look.json) under its own
-// poll; magnum's (engine.KVPROpen), stale by magnum's last tick, for every
-// other PR. An owner row that does not parse reads as magnum's: the screen
-// is a reader, and fails open.
-func (m *magnumRegistry) fillOpen(ctx context.Context, st *store.Store, v *PRState, repo store.Repo, pr store.PR, pass *magnumPass) error {
-	raw, owned, err := st.GetKV(ctx, fixwork.KVPRFixOwner(pr.ID))
-	if err != nil {
-		return err
+// factoryLoopsKey is the context key of a frame's read of the factory's fix
+// loops (withFactoryLoops).
+type factoryLoopsKey struct{}
+
+// frameLoops is the factory's fix loops as one frame of the screen reads
+// them, once (ReadEveryFixLoop), for its two reads of magnum's registry
+// (PRStates of its tasks' PRs, then OwnPRs), as deployRecords is.
+type frameLoops struct {
+	mu    sync.Mutex
+	read  bool
+	loops *factoryread.FixLoops
+	err   error
+}
+
+// withFactoryLoops is ctx with a frame's read of the factory's fix loops.
+func withFactoryLoops(ctx context.Context) context.Context {
+	return context.WithValue(ctx, factoryLoopsKey{}, &frameLoops{})
+}
+
+// loopsOf reads the factory's fix loops of prs: in a frame of the screen
+// (withFactoryLoops), every row once for the frame, its folders read only
+// for the loops asked for; else the rows of prs alone. Either way one
+// opening of the factory's registry, never one per PR.
+func (m *magnumRegistry) loopsOf(ctx context.Context, prs []factoryread.PR) (*factoryread.FixLoops, error) {
+	readLoops, readEvery := m.readLoops, m.readEveryLoop
+	if readLoops == nil || readEvery == nil { // a magnumRegistry built without NewMagnum
+		readLoops, readEvery = factoryread.ReadFixLoops, factoryread.ReadEveryFixLoop
 	}
-	if o, perr := fixwork.ParseFixOwner(raw); owned && perr == nil && o.Factory() {
+	f, _ := ctx.Value(factoryLoopsKey{}).(*frameLoops)
+	if f == nil {
+		return readLoops(ctx, m.l, prs)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.read {
+		f.loops, f.err = readEvery(ctx, m.l)
+		f.read = true
+	}
+	return f.loops, f.err
+}
+
+// fillFactoryFixes fills each of views that the factory fixes (owned) with
+// its fix loop as the factory keeps it, in one read of its registry
+// (loopsOf): its loop it runs (Fixing, and Fix as magnum's row would have
+// it, with the factory's own phase and its fixer role:
+// factoryread.FixLoop.State), your opt-out of its fixes (FixOff), when the
+// fix it holds in line starts (FixHeld: factoryread.FixLoop.Starts), and
+// the merge it holds for your y (HeldMerge, which e opens first while the
+// PR needs you for it: FixReport, with no items), as the factory's verdict
+// is read in fillOpen. A registry that cannot be read says so on each such
+// view (FixUnread: factoryread.Unreadable), and what of a loop's record does
+// not read on its own; magnum's rows of such a PR fill nothing
+// (fillMagnumFix).
+func (m *magnumRegistry) fillFactoryFixes(ctx context.Context, views []*PRState) {
+	var prs []factoryread.PR
+	for _, v := range views {
+		if v.owned {
+			prs = append(prs, factoryread.PR{Repo: v.Ref.Repo, Number: v.Ref.Number})
+		}
+	}
+	if len(prs) == 0 {
+		return
+	}
+	loops, err := m.loopsOf(ctx, prs)
+	for _, v := range views {
+		if !v.owned {
+			continue
+		}
+		if err != nil {
+			v.FixUnread = factoryread.Unreadable(err)
+			continue
+		}
+		loop, _ := loops.Of(v.Ref.Repo, v.Ref.Number)
+		v.FixUnread, v.FixOff, v.FixHeld = loop.Unread, loop.Off != nil, loop.Starts()
+		if loop.Running() {
+			v.Fix, v.Fixing = loop.State(m.fixerRole(v.Ref.Repo)), true
+		}
+		if loop.HeldDiff != "" && v.State == store.PRNeedsAttention {
+			v.HeldMerge, v.FixReport, v.FixNeeds = loop.HeldDiff, loop.HeldDiff, nil
+		}
+	}
+}
+
+// fixerRole is the name of the factory's fixer of repo's PRs
+// (config.FactoryFixerFor); "" when the config names none.
+func (m *magnumRegistry) fixerRole(repo string) string {
+	if m.cfg == nil {
+		return ""
+	}
+	r, _ := m.cfg.FactoryFixerFor(m.cfg.WatchFor(repo))
+	return r.Name
+}
+
+// fillOpen fills v's verdict of pr (of repo): the factory's (open.json in
+// the PR work's folder, fix_open.go) when the factory fixes pr (v.owned, its
+// owner row in st), stale by the factory's own last look (look.json) under
+// its own poll; magnum's (engine.KVPROpen), stale by magnum's last tick, for
+// every other PR. An owner row that does not parse reads as magnum's: the
+// screen is a reader, and fails open.
+func (m *magnumRegistry) fillOpen(ctx context.Context, st *store.Store, v *PRState, repo store.Repo, pr store.PR, pass *magnumPass) error {
+	if v.owned {
 		v.Open, v.HasOpen = readOpenFile(filepath.Join(m.l.FactoryPRWork(repo.FullName(), pr.Number), fixOpenFile))
 		if v.HasOpen {
 			v.Stale = v.Open.Stale(pr.HeadSHA, pr.UpdatedAt, pass.lookAt, pass.now, pass.lookPoll)

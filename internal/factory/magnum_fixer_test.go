@@ -6,10 +6,14 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/factory/registry/registrytest"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/store"
 )
@@ -150,6 +154,44 @@ func TestPRStatesReadsTheFixersNeedsYouFromItsReport(t *testing.T) {
 	}
 }
 
+// The twin of TestPRStatesReadsTheFixersNeedsYouFromItsReport for a PR the
+// factory fixes. The factory's fixer writes its report under magnum's
+// reviews directory (the factory runtime's agents.Manager names a run's
+// report by Layout.ReviewDir of the PR work's owner row, factory-fix/fix/
+// <pr_work id>/<sha>/fx-fixer.md), and the attention the factory raises at
+// its loop's end names it as magnum's own does (fixwork.LoopNeedsText, the
+// cap's words), so e opens it and the screen reads its Needs you entries
+// the attention still asks for; a cap's report is read for its path alone.
+func TestPRStatesReadsTheFactoryFixersNeedsYouFromItsReport(t *testing.T) {
+	l, st := magnumLayout(t)
+	report := func(n int) string {
+		return filepath.Join(l.ReviewDir("factory-fix", "fix", n, strings.Repeat("ab", 20)), "fx-fixer.md")
+	}
+	token := "ghp_" + strings.Repeat("B", 36)
+	needs := []string{`5485002407 description: change "fixes the cart total" to "rounds the cart total"`,
+		"2101 P1 app/models/offer.rb:42: not fixed. which rounding does the cart want? token " + token}
+	writeReport(t, report(31), reportText("r-31", needs...))
+	fixAttention(t, st, 31, "fix", "fix: 2 findings need your call: "+report(31))
+	writeReport(t, report(32), reportText("r-32", needs[0]))
+	fixAttention(t, st, 32, "fix", "fix: 2 fix cycles (3 on this PR), 2 findings left: "+report(32))
+	for _, n := range []int{31, 32} {
+		pr := magnumPR(t, st, n, strings.Repeat("ab", 20), nil)
+		setKV(t, st, fixwork.KVPRFixOwner(pr.ID), fixwork.FixOwner{Owner: fixwork.OwnerFactory, At: time.Now().Add(-time.Hour)})
+	}
+	refs := []PRRef{{"example/shop", 31}, {"example/shop", 32}}
+	views, err := NewMagnum(l, selfConfig()).PRStates(t.Context(), refs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	masked := []string{needs[0], strings.Replace(needs[1], token, "<redacted>", 1)}
+	if v := views[refs[0]]; v.FixReport != report(31) || !slices.Equal(v.FixNeeds, masked) {
+		t.Errorf("#31, the factory's fixer left 2 items: report %q, needs %q, want %q and %q", v.FixReport, v.FixNeeds, report(31), masked)
+	}
+	if v := views[refs[1]]; v.FixReport != report(32) || v.FixNeeds != nil {
+		t.Errorf("#32, the factory's cap: report %q, needs %q, want the report alone", v.FixReport, v.FixNeeds)
+	}
+}
+
 // heldOf records in magnum's registry a merge of the parent it holds for
 // your y on PR #n of example/shop, needing you with its attention.
 func heldOf(t *testing.T, st *store.Store, n int) {
@@ -192,6 +234,51 @@ func TestPRStatesNameAHeldMergesDiffFirst(t *testing.T) {
 	for _, ref := range refs[1:] {
 		if v := views[ref]; v.FixReport != "" {
 			t.Errorf("#%d: report %q, want none", ref.Number, v.FixReport)
+		}
+	}
+}
+
+// The twin of TestPRStatesNameAHeldMergesDiffFirst for a PR the factory
+// fixes (carry-over 8, its e half): while the factory holds a merge of the
+// parent for your y, e opens its held-merge.diff first, in the PR work's
+// folder (never the path the record names), with no items; a held merge
+// whose file is missing or is a link names none, and magnum's held merge of
+// such a PR, from before its flip, is never read.
+func TestPRStatesNameAFactorysHeldMergesDiffFirst(t *testing.T) {
+	l, st := magnumLayout(t)
+	reg := registrytest.OpenFile(t, l.FactoryDB(), registry.Options{})
+	for _, n := range []int{20, 21, 22} {
+		heldOf(t, st, n) // magnum's held merge and its attention, which the factory's raise replaced in the same words
+		pr := magnumPR(t, st, n, strings.Repeat("ab", 20), nil)
+		setKV(t, st, fixwork.KVPRFixOwner(pr.ID), fixwork.FixOwner{Owner: fixwork.OwnerFactory, At: time.Now().Add(-time.Hour)})
+		writeReport(t, filepath.Join(l.PRReviews("example", "shop", n), engine.HeldMergeFile), "magnum's\n")
+		factoryWork(t, reg, n, registry.PRWorkHeld, 1, nil)
+		writeWorkFile(t, l, n, heldMergeFile, fixwork.HeldMerge{Repo: "example/shop", Number: n, Merge: strings.Repeat("d3", 20),
+			Head: strings.Repeat("ab", 20), Base: "master", Tip: strings.Repeat("c0", 20), Diff: "/elsewhere/held-merge.diff"})
+	}
+	diff := writeWorkFile(t, l, 20, fixwork.HeldMergeFile, "No conflict in a workflow file was resolved: …\n")
+	outside := filepath.Join(t.TempDir(), "held-merge.diff")
+	writeReport(t, outside, "x\n")
+	if err := os.Symlink(outside, filepath.Join(l.FactoryPRWork("example/shop", 22), fixwork.HeldMergeFile)); err != nil {
+		t.Fatal(err)
+	}
+	reviewed := magnumPR(t, st, 23, strings.Repeat("ab", 20), nil) // its held merge needs you only once magnum took the raise
+	setKV(t, st, fixwork.KVPRFixOwner(reviewed.ID), fixwork.FixOwner{Owner: fixwork.OwnerFactory, At: time.Now().Add(-time.Hour)})
+	factoryWork(t, reg, 23, registry.PRWorkHeld, 1, nil)
+	writeWorkFile(t, l, 23, heldMergeFile, fixwork.HeldMerge{Repo: "example/shop", Number: 23, Merge: strings.Repeat("d3", 20),
+		Head: strings.Repeat("ab", 20), Base: "master", Tip: strings.Repeat("c0", 20)})
+	writeWorkFile(t, l, 23, fixwork.HeldMergeFile, "x\n")
+	refs := []PRRef{{"example/shop", 20}, {"example/shop", 21}, {"example/shop", 22}, {"example/shop", 23}}
+	views, err := NewMagnum(l, selfConfig()).PRStates(t.Context(), refs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := views[refs[0]]; v.FixReport != diff || v.HeldMerge != diff || v.FixNeeds != nil {
+		t.Errorf("#20: report %q, held merge %q, needs %q; want the factory's %q alone", v.FixReport, v.HeldMerge, v.FixNeeds, diff)
+	}
+	for _, ref := range refs[1:] {
+		if v := views[ref]; v.FixReport != "" || v.HeldMerge != "" {
+			t.Errorf("#%d: report %q, held merge %q; want none (never magnum's)", ref.Number, v.FixReport, v.HeldMerge)
 		}
 	}
 }

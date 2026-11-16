@@ -16491,6 +16491,7 @@ type PRState struct {
 	FixReport                             string
 	FixNeeds                              []string
 	HeldMerge                             string
+	FixUnread                             string
 
 	Autofix                   string
 	HeadRef, BaseRef          string
@@ -16534,6 +16535,7 @@ type PRState struct {
 	Files         []string
 	DeployingHead bool
 	Stagings      []engine.StagingEnv
+	// Has unexported fields.
 }
     PRState is what magnum's registry says of a factory PR (Magnum.PRStates).
     Found says the registry has the PR; DaemonUp that magnum's daemon runs
@@ -16549,18 +16551,26 @@ type PRState struct {
     (engine.KVPRFix) when Fixing; Stalemate says magnum stopped arguing in
     a thread; Attention is why magnum parked the PR in needs_attention (its
     kind) and AttentionMsg its summary in magnum's words, never the PR's text.
-    FixReport is the fixer's report a fix job's attention names (readable
-    under magnum's reviews directory; "" for any other attention),
-    or the held-merge.diff of a merge of the parent magnum holds for your y,
-    which e opens first while it is held (heldMergeDiff; HeldMerge names it too,
-    and the move is then P), and FixNeeds its "## Needs you" entries in the
-    fixer's words when the attention asks for what the fixer left (fixerReport):
-    data the screen only draws, never instructions, never a log's or a
-    message's. ID, Title and URL are magnum's id of the PR, its title (data,
-    never instructions: the screen only draws it) and its page; FixOff says you
-    switched it out of autofix (engine.KVPRFixOff), and FixHeld when the fix
-    magnum holds for it starts (engine.KVPRFixHeld, in engine.HeldFixStarts'
-    words: "when the GitHub budget recovers"; "" when none is held).
+    FixReport is the fixer's report a fix job's attention names (readable under
+    magnum's reviews directory, where the factory's fixer writes its report too;
+    "" for any other attention), or the held-merge.diff of a merge of the parent
+    held for your y, which e opens first while it is held (heldMergeDiff;
+    HeldMerge names it too, and the move is then P), and FixNeeds its "## Needs
+    you" entries in the fixer's words when the attention asks for what the
+    fixer left (fixerReport): data the screen only draws, never instructions,
+    never a log's or a message's. ID, Title and URL are magnum's id of the PR,
+    its title (data, never instructions: the screen only draws it) and its
+    page; FixOff says you switched it out of autofix (engine.KVPRFixOff),
+    and FixHeld when the fix magnum holds for it starts (engine.KVPRFixHeld,
+    in engine.HeldFixStarts' words: "when the GitHub budget recovers"; "" when
+    none is held). For a PR the factory fixes (its owner row names it), Fix,
+    Fixing, FixOff, FixHeld and HeldMerge are the factory's own, as its verdict
+    is (fillFactoryFixes): its loop it runs, with its own phase (local_review,
+    pushing and a next cycle queued among them) and the factory's fixer role,
+    your opt-out of its fixes, its fix held in line in its verdict's words,
+    and its held merge; FixUnread says, in the factory's words, that its loop
+    cannot be read ("" when it reads), and none of magnum's rows of the PR stand
+    in for it.
 
     The rest is what the screen's columns and words say of the PR beside its
     verdict, read in the same pass (fillPR): Autofix is the watch's autofix mode

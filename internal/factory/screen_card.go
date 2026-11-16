@@ -13,6 +13,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/factoryread"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
 	"github.com/zhuravel/magnum/internal/tui"
@@ -157,12 +158,16 @@ func threadsLine(st PRState) string {
 	return textx.Count(len(st.Replies), "reply", "replies") + " magnum's judge has not read: " + andList(who)
 }
 
-// fixLoopLine is magnum's fix loop on st: the loop at work (its cycle or
-// re-review, its fixer and since when, and K), fix off (F turns it on),
-// else what the watch's autofix does with its findings; "" without a
-// watch.
+// fixLoopLine is the fix loop on st (magnum's, or the factory's of a PR it
+// fixes): the loop at work (its cycle or re-review, its fixer and since
+// when, the factory's own states after them, factoryread.PhaseDoing, and
+// K), fix off (F turns it on), else what the watch's autofix does with its
+// findings; "" without a watch. A PR the factory fixes whose loop cannot be
+// read says so instead (PRState.FixUnread).
 func fixLoopLine(st PRState, c prClock) string {
 	switch {
+	case st.FixUnread != "": // the factory's loop: nothing of magnum's in its place
+		return st.FixUnread
 	case st.Fixing:
 		what := "fixing"
 		switch {
@@ -176,6 +181,9 @@ func fixLoopLine(st PRState, c prClock) string {
 		}
 		if !st.Fix.StartedAt.IsZero() {
 			what += " since " + when(st.Fix.StartedAt, c.now)
+		}
+		if doing := factoryread.PhaseDoing(st.Fix.Phase, st.Fix.Cycle); doing != "" && st.Fix.Confirm == nil { // the factory's own states
+			what += " · " + doing
 		}
 		return what + " · K stops it"
 	case st.FixOff:

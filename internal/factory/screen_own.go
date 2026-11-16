@@ -16,7 +16,10 @@ package factory
 // alone: magnum still reviews it. The rows are read
 // only: f, F, K and o on them, as on a task's row with a PR (screenPR), go
 // through magnum's own request paths, as the board's keys do, never
-// through the factory daemon.
+// through the factory daemon. A PR the factory fixes shows the factory's
+// loop, your opt-out of its fixes and its held merge (fillFactoryFixes),
+// and until the CLI's fix commands reach the factory its keys still go to
+// magnum, which refuses them in its own words.
 
 import (
 	"cmp"
@@ -132,9 +135,10 @@ func (s *screen) ownRow(st PRState) (tui.FactoryRow, tui.TaskCard) {
 }
 
 // screenPR is open PR st as a row's f, F, K and o act on it, your PR's or
-// a task's: its reference, whether magnum's fix loop runs on it, fix off,
-// why magnum's look leaves it alone (offOf), and whether magnum's open of
-// it restores it in a slot.
+// a task's: its reference, whether a fix loop runs on it (magnum's, or the
+// factory's of a PR it fixes), fix off (the factory's opt-out for such a
+// PR), why magnum's look leaves it alone (offOf), and whether magnum's open
+// of it restores it in a slot.
 func screenPR(st PRState) *tui.FactoryPR {
 	if !st.Found || st.GHState != store.GHOpen {
 		return nil

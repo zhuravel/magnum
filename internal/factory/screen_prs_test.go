@@ -90,6 +90,58 @@ func TestAPublishedTaskShowsItsPRsFixLoop(t *testing.T) {
 	}
 }
 
+// The twin of TestAPublishedTaskShowsItsPRsFixLoop for a PR the factory
+// fixes (its loop as fillFactoryFixes reads it): an agent at work, in
+// magnum's words where the state is magnum's too, and in the factory's own
+// where only its loop has the state (factoryread.PhaseDoing): its local
+// round, its push and a next cycle in line, on the row and on the card's
+// FIX LOOP line after the fixer; a PR whose factory loop cannot be read says
+// so on the row's long form and help line and on that line.
+func TestAPublishedTaskShowsItsPRsFactoryFixLoop(t *testing.T) {
+	r := newScreenRig(t)
+	r.withMagnum()
+	task := r.publishedTask("PR-12320", 4530)
+	for _, tc := range []struct{ phase, words string }{
+		{"local_review", "local review"}, {"pushing", "pushing"}, {"queued", "waits in line"},
+	} {
+		r.pr(4530, func(v *PRState) {
+			v.OpenWatch = false
+			v.Fixing, v.Fix = true, engine.FixState{Cycle: 2, Cap: 5, Phase: tc.phase, Role: "fx-fixer", Head: prHead,
+				StartedAt: screenNow.Add(-10 * time.Minute)}
+		})
+		d := r.data(time.Time{})
+		row := rowOf(t, d, "PR-12320")
+		if w := row.WaitsOn[0]; row.Mark != tui.MarkWorking || w.What != "magnum fixes #4530 (cycle 2 of 5, "+tc.words+")" {
+			t.Errorf("%s: the row %+v, mark %v", tc.phase, w, row.Mark)
+		}
+		if c := d.Cards[task.ID].Task.PRInfo; c == nil || c.FixLoop != "cycle 2 of 5 by fx-fixer since 08:55 · "+tc.words+" · K stops it" {
+			t.Errorf("%s: the card's FIX LOOP line %+v", tc.phase, c)
+		}
+	}
+	r.pr(4530, func(v *PRState) { // its push confirmed while GitHub does not answer: magnum's words, the state being magnum's too
+		v.OpenWatch = false
+		v.Fixing, v.Fix = true, engine.FixState{Cycle: 2, Cap: 5, Phase: "pushing", Role: "fx-fixer", Head: prHead,
+			StartedAt: screenNow.Add(-10 * time.Minute), Confirm: &engine.FixConfirm{Head: "b2c3d4e" + strings.Repeat("0", 33)}}
+	})
+	d := r.data(time.Time{})
+	if w := rowOf(t, d, "PR-12320").WaitsOn[0]; w.What != "magnum fixes #4530, confirming the push of b2c3d4e (GitHub does not answer)" {
+		t.Errorf("a push it confirms: the row %+v", w)
+	}
+	if c := d.Cards[task.ID].Task.PRInfo; c == nil || c.FixLoop != "cycle 2 of 5 by fx-fixer since 08:55 · K stops it" {
+		t.Errorf("a push it confirms: the card's FIX LOOP line %+v", c)
+	}
+	unread := "the factory fixes this PR, and its fix loop cannot be read (file is not a database)"
+	r.pr(4530, func(v *PRState) { v.OpenWatch, v.FixUnread = false, unread })
+	d = r.data(time.Time{})
+	row := rowOf(t, d, "PR-12320")
+	if !strings.Contains(row.WaitsOn[0].Long, unread) || !strings.Contains(row.Help, unread) {
+		t.Errorf("an unreadable loop: the row %+v, help %q", row.WaitsOn[0], row.Help)
+	}
+	if c := d.Cards[task.ID].Task.PRInfo; c == nil || c.FixLoop != unread {
+		t.Errorf("an unreadable loop: the card's FIX LOOP line %+v", c)
+	}
+}
+
 // A PR that needs you puts its task in NEEDS YOU, the verdict's words on
 // its row and what needs you as links on its card.
 func TestAPublishedTaskWithFixNeedsYouIsInNeedsYou(t *testing.T) {

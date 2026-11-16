@@ -84,6 +84,42 @@ func TestAPublishedTasksFixAttentionSaysWhatTheFixerLeft(t *testing.T) {
 	}
 }
 
+// The factory's fixer's report of a PR the factory fixes, where its runtime
+// writes it (magnum's reviews directory, under the PR work's owner row:
+// factory-fix/fix/<pr_work id>/<sha>/fx-fixer.md).
+const factoryFixerReport = "/home/op/.local/share/magnum/reviews/factory-fix/fix/12/a1b2c3d00000/fx-fixer.md"
+
+// factoryFixerAttention makes magnum's row of a PR the factory fixes say
+// that the factory's loop left needs to you, in the words the factory's raise
+// uses (as magnum's own: fixwork.LoopNeedsText), with its fixer's report.
+func factoryFixerAttention(needs ...string) func(*PRState) {
+	return func(v *PRState) {
+		v.State, v.Attention = store.PRNeedsAttention, "fix"
+		v.AttentionMsg = "fix: 2 findings need your call: " + factoryFixerReport
+		v.FixReport, v.FixNeeds = factoryFixerReport, needs
+	}
+}
+
+// The twin of TestAPublishedTasksFixAttentionSaysWhatTheFixerLeft for a PR
+// the factory fixes: the row and the card name the factory's fixer by its
+// report (fx-fixer) and what it left, and the card keeps its report for e.
+func TestAPublishedTasksFixAttentionSaysWhatTheFactorysFixerLeft(t *testing.T) {
+	r := newScreenRig(t)
+	r.withMagnum()
+	task := r.publishedTask("PR-12360", 4560)
+	r.pr(4560, func(v *PRState) { v.OpenWatch = false; factoryFixerAttention(fixerNeeds...)(v) })
+	d := r.data(time.Time{})
+	row := rowOf(t, d, "PR-12360")
+	if row.Group != tui.GroupNeedsYou || len(row.WaitsOn) != 1 ||
+		row.WaitsOn[0].Long != `fx-fixer: description: change "fixes the cart total" to "rounds the cart total" · 1 more` {
+		t.Errorf("the row: %+v", row)
+	}
+	if card := d.Cards[task.ID].Task; card.WaitingFor != "you: fx-fixer left you 2 items: e opens its report" ||
+		!slices.Equal(card.FixNeeds, fixerItems) || card.FixReport != factoryFixerReport {
+		t.Errorf("the card waits for %q, needs %q, report %q", card.WaitingFor, card.FixNeeds, card.FixReport)
+	}
+}
+
 // Your own PR's row says the same of what its fixer left, and its help
 // line lists every item, whether it needs your attention without a verdict
 // or by its verdict; one item says no count.
@@ -117,6 +153,25 @@ func TestAnOwnPRsFixAttentionSaysWhatTheFixerLeft(t *testing.T) {
 	}
 }
 
+// The twin of TestAnOwnPRsFixAttentionSaysWhatTheFixerLeft for your PR the
+// factory fixes: its row and its help line say what the factory's fixer
+// left, by the factory's fixer's name.
+func TestAnOwnPRsFixAttentionSaysWhatTheFactorysFixerLeft(t *testing.T) {
+	r := newScreenRig(t)
+	r.withMagnum()
+	r.own(81, 4611, func(v *PRState) { v.OpenWatch = false; factoryFixerAttention(fixerNeeds[0])(v) })
+	d := r.data(time.Time{})
+	one := rowOf(t, d, "#4611")
+	if w := one.WaitsOn[0]; one.Group != tui.GroupNeedsYou || !w.OnYou ||
+		w.Long != `fx-fixer: description: change "fixes the cart total" to "rounds the cart total"` ||
+		one.Help != `you: fx-fixer left you 1 item: description: change "fixes the cart total" to "rounds the cart total"` {
+		t.Errorf("your PR with one item: %+v", one)
+	}
+	if c := d.Cards[-81].Task; c.WaitingFor != "you: fx-fixer left you 1 item: e opens its report" || c.FixReport != factoryFixerReport {
+		t.Errorf("its card waits for %q, report %q", c.WaitingFor, c.FixReport)
+	}
+}
+
 // A fix attention that does not ask for what the fixer left (a cap, a
 // failed run) keeps magnum's words on the row and the card, and its card
 // keeps the report for e; any other attention has none.
@@ -141,5 +196,28 @@ func TestAFixAttentionOfACapKeepsMagnumsWordsAndItsReport(t *testing.T) {
 	}
 	if c := d.Cards[-83].Task; c.FixReport != "" || c.FixNeeds != nil {
 		t.Errorf("a blocked judge's card: needs %q, report %q, want none", c.FixNeeds, c.FixReport)
+	}
+}
+
+// The twin of TestAFixAttentionOfACapKeepsMagnumsWordsAndItsReport for a PR
+// the factory fixes: its loop's cap raises the factory's cap words (its
+// cycles, with all its fixer's turns on the PR: capWords), which the row and
+// the card keep as magnum's are kept, and the card keeps the factory's
+// fixer's report for e.
+func TestAFixAttentionOfACapKeepsTheFactorysWordsAndItsReport(t *testing.T) {
+	r := newScreenRig(t)
+	r.withMagnum()
+	task := r.publishedTask("PR-12361", 4561)
+	r.pr(4561, func(v *PRState) {
+		v.OpenWatch, v.State, v.Attention = false, store.PRNeedsAttention, "fix"
+		v.AttentionMsg, v.FixReport = "fix: 2 fix cycles (5 on this PR), 2 findings left", factoryFixerReport
+	})
+	d := r.data(time.Time{})
+	if w := rowOf(t, d, "PR-12361").WaitsOn[0]; w.What != "magnum: fix: 2 fix cycles (5 on this PR), 2 findings left" {
+		t.Errorf("a cap's row: %+v, want the factory's cap words", w)
+	}
+	if c := d.Cards[task.ID].Task; c.FixReport != factoryFixerReport || c.FixNeeds != nil ||
+		c.WaitingFor != "you: magnum: fix: 2 fix cycles (5 on this PR), 2 findings left" {
+		t.Errorf("a cap's card waits for %q, needs %q, report %q: want the factory's words and its report", c.WaitingFor, c.FixNeeds, c.FixReport)
 	}
 }

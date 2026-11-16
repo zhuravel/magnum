@@ -165,6 +165,28 @@ func TestTheFactoryScreensEOpensAHeldMergesDiff(t *testing.T) {
 	}
 }
 
+// The twin of TestTheFactoryScreensEOpensAHeldMergesDiff for a PR the
+// factory fixes (carry-over 8, its e half): the screen draws the card the
+// factory's data fills, which names the factory's held-merge.diff in the PR
+// work's folder in the fixer's report's place, and e opens it, asking
+// nothing; the screen does not know whose held merge it is.
+func TestTheFactoryScreensEOpensTheFactorysHeldMergesDiff(t *testing.T) {
+	const factoryDiff = "/home/op/.local/share/magnum/factory/pr-work/example/talkable/pr-4602/held-merge.diff"
+	h, opened := testFixer(t)
+	h.src.change(func(d *FactoryData) {
+		cards := d.Cards[-72]
+		cards.Task.FixReport = factoryDiff
+		d.Cards[-72] = cards
+	})
+	h.press("ctrl+r", "g")
+	h.selectRow("#4602")
+	mustContain(t, h.view(), "e held-merge.diff")
+	h.press("e")
+	if !slices.Equal(*opened, []string{factoryDiff}) || h.m.bar.asking != nil {
+		t.Errorf("e opened %q (asked %v), want %q", *opened, h.m.bar.asking != nil, factoryDiff)
+	}
+}
+
 // The review's bug (H4): e on the dashboard with no row selected (before
 // the first load, after a load that failed, with no slot and an empty
 // queue) dereferenced a nil row and ended the screen with a panic. It says

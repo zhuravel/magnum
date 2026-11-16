@@ -34,6 +34,7 @@ import (
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/factoryread"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
 	"github.com/zhuravel/magnum/internal/tui"
@@ -338,8 +339,22 @@ func publishedWait(t registry.Task, ref PRRef, st PRState, c prClock) prWait {
 // stalemate (attentionWait), a verdict the look owes (a stale one, or one
 // still to come: magnum looking at the PR, while that is true, lookOwed;
 // past it what magnum's row says, with the look named), else what magnum's
-// row says (rowWait).
+// row says (rowWait). A PR the factory fixes whose loop cannot be read
+// (PRState.FixUnread) says so after it, on the long form and the help line.
 func magnumWait(st PRState, n int, c prClock) prWait {
+	w := magnumWaitOf(st, n, c)
+	if st.FixUnread != "" {
+		w.on.Long = cmp.Or(w.on.Long, w.on.What) + " · " + st.FixUnread
+		if w.help != "" {
+			w.help += " · " + st.FixUnread
+		}
+	}
+	return w
+}
+
+// magnumWaitOf is magnumWait without the words of a fix loop that cannot be
+// read.
+func magnumWaitOf(st PRState, n int, c prClock) prWait {
 	looking := fmt.Sprintf("looking at #%d", n)
 	fresh := st.HasOpen && !st.Stale
 	switch off := offOf(st); {
@@ -813,17 +828,23 @@ func youWait(what, short, long string) prWait {
 		on: tui.WaitsOn{Who: waitsYou, What: what, Short: short, Long: long, OnYou: true}}
 }
 
-// fixingWait is magnum's fix loop at work on PR #n (st.Fix): an agent at
-// work, the moving mark; one whose settle confirms the push while GitHub
-// does not answer says so ("magnum fixes #4530, confirming the push of
-// e6c1f37 (GitHub does not answer)").
+// fixingWait is the fix loop at work on PR #n (st.Fix: magnum's, or the
+// factory's of a PR it fixes): an agent at work, the moving mark; one whose
+// settle confirms the push while GitHub does not answer says so ("magnum
+// fixes #4530, confirming the push of e6c1f37 (GitHub does not answer)"),
+// and the factory's loop says the states only it has after its cycle
+// ("magnum fixes #4530 (cycle 2 of 5, local review)", "…, pushing)", "…,
+// waits in line)": factoryread.PhaseDoing).
 func fixingWait(st PRState, n int) prWait {
 	what := fmt.Sprintf("magnum fixes #%d", n)
+	doing := factoryread.PhaseDoing(st.Fix.Phase, st.Fix.Cycle)
 	switch {
 	case st.Fix.Phase == engine.FixPhaseReviewing:
 		what += " (re-review of " + textx.ShortSHA(st.Fix.Head) + ")"
 	case st.Fix.Confirm != nil:
 		what += ", " + st.Fix.Confirming()
+	case st.Fix.Cycle > 0 && doing != "":
+		what += fmt.Sprintf(" (cycle %d of %d, %s)", st.Fix.Cycle, st.Fix.Cap, doing)
 	case st.Fix.Cycle > 0:
 		what += fmt.Sprintf(" (cycle %d of %d)", st.Fix.Cycle, st.Fix.Cap)
 	}
