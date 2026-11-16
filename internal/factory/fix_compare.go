@@ -4,8 +4,10 @@ package factory
 // section 8, step 3: an unexplained difference from magnum's verdict stops
 // the day). For each of your own open PRs on an "open" watch that magnum
 // fixes, the factory's look decides its verdict on magnum's rows as the
-// import would read them (FixImport: your opt-out, the ledger, the CI
-// records, the optional calls; phase idle, no loop of the factory's), at
+// import would write them (FixImport: your opt-out, the ledger, the CI
+// records, the optional calls; phase idle, no loop of the factory's, the
+// ledger's cursor of the factory's cycles at the last one a cycles.json of
+// an earlier flip holds, so none of them hands anything), at
 // the time of magnum's verdict (its At), and compares it with magnum's
 // verdict (pr.<id>.open).
 //
@@ -273,7 +275,7 @@ func (m *magnumRegistry) compareInputOf(ctx context.Context, st *store.Store, re
 			return compareInput{}, r.why, false, nil
 		}
 	}
-	imp, importErr := importOf(ctx, st, pr, ref)
+	imp, importErr := m.importAsWritten(ctx, st, pr, ref)
 	if why := failedWhy("its records do not import", importErr); why != "" {
 		return compareInput{}, why, true, nil
 	}
@@ -282,6 +284,25 @@ func (m *magnumRegistry) compareInputOf(ctx context.Context, st *store.Store, re
 		return compareInput{}, "", false, err
 	}
 	return compareInput{ref: ref, watch: watch, look: look, imp: imp, verdict: v, pass: lp}, "", false, nil
+}
+
+// importAsWritten are the records of magnum's on pr (ref) in st as the
+// import would write them: its ledger with the look's cursor of the
+// factory's cycles at the last one the PR's cycles.json holds (atCycles),
+// so no cycle the factory left from an earlier flip hands what magnum's
+// verdict names (the reviewer's P3-1 on T4d.6); a record of either that
+// does not read is an error, as the import refuses it.
+func (m *magnumRegistry) importAsWritten(ctx context.Context, st *store.Store, pr store.PR, ref PRRef) (FixImport, error) {
+	imp, err := importOf(ctx, st, pr, ref)
+	if err != nil {
+		return FixImport{}, err
+	}
+	seq, err := cyclesSeq(m.l, ref.Repo, ref.Number)
+	if err != nil {
+		return FixImport{}, err
+	}
+	imp.Ledger = atCycles(imp.Ledger, seq)
+	return imp, nil
 }
 
 // failedWhy is why a read that failed with err lists a PR apart as a

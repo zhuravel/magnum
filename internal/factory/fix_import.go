@@ -23,7 +23,12 @@ package factory
 // and never sets worked_at: a PR the factory has not worked since may go
 // back to magnum. A PR handed over again after a return has a new flip, and
 // imports again; one put back under its first flip (FixOwner.Flipped) does
-// not.
+// not. The ledger the row holds after the import (magnum's, or with none of
+// magnum's the one it keeps) has the look's cursor of the factory's cycles
+// at the last one the PR's cycles.json holds (atCycles; the reviewer's P3-2
+// on T4d.6): the record is never removed, and its cycles of an earlier
+// flip, or of a build before, hand nothing at the first look after a new
+// flip. A record that does not read refuses the import.
 
 import (
 	"context"
@@ -142,6 +147,10 @@ func (e *Engine) importFix(ctx context.Context, w registry.PRWork, o FixOwned) e
 	if err != nil {
 		return err
 	}
+	ledger, setLedger, err := e.importedLedger(w, in)
+	if err != nil {
+		return err
+	}
 	queue := in.Held != nil && in.Off == nil && w.Phase == registry.PRWorkIdle
 	if len(in.Calls) > 0 || len(in.Optional) > 0 || queue {
 		dir := e.d.Layout.FactoryPRWork(w.Repo, w.Number)
@@ -168,8 +177,8 @@ func (e *Engine) importFix(ctx context.Context, w registry.PRWork, o FixOwned) e
 	cycles := e.fixCap(w.Repo)
 	err = e.reg.UpdatePRWork(ctx, w.ID, from, to, func(u *registry.PRWorkUpdate) {
 		u.FixOff(in.Off)
-		if in.Ledger != nil {
-			u.Ledger(*in.Ledger)
+		if setLedger {
+			u.Ledger(ledger)
 		}
 		if in.CIFix != nil {
 			u.CIFix(*in.CIFix)
@@ -221,4 +230,25 @@ func (e *Engine) importFix(ctx context.Context, w registry.PRWork, o FixOwned) e
 	}
 	e.event(ctx, w.TaskID, "fix.imported", registry.PhaseInfo, text)
 	return nil
+}
+
+// importedLedger is the ledger PR work w's row holds after the import of in
+// (the file's doc): magnum's, or, magnum having none, the one the row
+// keeps, with the look's cursor of the factory's cycles at the last one
+// the PR's record holds; set is false when the row keeps its own as it is
+// (magnum has none, and its cursor stands there already). A record that
+// does not read is an error.
+func (e *Engine) importedLedger(w registry.PRWork, in FixImport) (l fixwork.Ledger, set bool, err error) {
+	seq, err := cyclesSeq(e.d.Layout, w.Repo, w.Number)
+	if err != nil {
+		return fixwork.Ledger{}, false, err
+	}
+	from := in.Ledger
+	if from == nil {
+		if w.Ledger.Cycles == seq {
+			return fixwork.Ledger{}, false, nil
+		}
+		from = &w.Ledger
+	}
+	return *atCycles(from, seq), true, nil
 }
