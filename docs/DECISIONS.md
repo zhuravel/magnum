@@ -31628,8 +31628,23 @@ skill versions); people add theirs to the sections before it, at the end of the 
     with the base's hooks (they did nothing). fix_open_lift_test.go's TestALaterCIFixLeavesAnAcceptedItemAndThePushbackAlone
     (the first loop's hand-off and her approval seeded; failed on the base: no CI fix). The "merged" row's decideOpen
     half (fix_parent_ci_test.go), right on the base (the look started no CI fix; fixwork decides): its mutant cuts
-    CIFixRecord.AtHead's merged case. The CI reader's, the Actions identity's and the pure ports follow in the next
-    commit.
+    CIFixRecord.AtHead's merged case. ci_failures_test.go's 5 (fix_ci_read_test.go), through the shared ensureCIRead
+    over the factory's batch: the factory's file in the PR work's folder, its record and fix.ci_read's words;
+    fixwork's reader has its own tests (ci_read_test.go). Their code was right; each kills a named mutant (the counts
+    dropped, an unread read's file written, ciJobOwners' one listing cut, PassedOnBase cut, the running attempt not
+    waited). ci_actions_test.go's 5 (fix_ci_actions_test.go): the push hook's three over a minting PRCI (one token for
+    the read and the start; one per tick while the branch's run runs; one ask when GitHub refuses the mint), and which
+    identity mints, CIClients over the config's DaemonMintsActions (a gh login, a review App that reads Actions, the
+    poll identity narrowed either way and a dedicated App that reads Actions get their own client; a dedicated fixer
+    App alone mints), with the look's batch as that identity. Their code was right; each kills a named mutant (the
+    start's own batch, the release dropped, the refused mint asked again, CIClients minting for every identity).
+  - Moved, pure, into internal/fixwork (ci_fix_test.go): ci_fix_test.go's 17, under their names, with their
+    fixtures (ciFailedFacts, wantNeedsCI). Each kills a named mutant: CIWorkOf's CI item cut, its findings-first, its
+    running check, its cap and its tried head; ciFixSay's base read below the floor, its red base, its cannot; the
+    daily cap's ", c a CI fix"; CIFixRefusal's CI config and its Actions job; FailedRequired's skipped Completion;
+    CIShape3's start; OpenCIOf's enforced check first; store.RequiredRuns' newest run of a name; the verdict's CI
+    words while it runs; the idle credit at the push; CIBaseOf's running tip. `TestCIConfigPathIsTheLooksAndThePushsOneRule`
+    stays the engine's: it pins the engine's CIConfigPath, the rule `magnum push --ci` (cli/push.go) reads.
   - Guards and their rows (mutants run and put back): the base read once per head, failed set and tip
     (TestTheLookReadsTheBaseOncePerHeadAndFailedSet; CIFixFactsOf's key check cut, its tip left out:
     TestTheBasesCIIsReadAtTheFetchedTipAndAgainWhenItMoves); the wait for the look's fetched tip (that test); at most
