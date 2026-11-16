@@ -673,11 +673,12 @@ func (f Factory) Fixes() bool { return f.Fix == FactoryFixOn }
 // changes for your y ("The factory holds a merge that keeps the PR's own
 // workflow changes for your y"), and writes the open verdict of each PR it
 // fixes ("The factory's open verdict"), re-running from it a run of the
-// head that started no job and starting the CI workflow where a required
+// head that started no job, starting the CI workflow where a required
 // check did not run ("The factory's look starts the CI workflow and
-// re-runs a run that started no job"); but the open verdict's fix starts,
-// raises and CI fix reads (T4d.2 to T4d.4, T4d.6) and the CLI's fix
-// commands for a PR the factory fixes (the
+// re-runs a run that started no job") and raising and lifting its needs
+// you by request ("The factory's look raises and lifts its needs you by
+// request"); but the open verdict's fix starts and CI fix reads (T4d.2,
+// T4d.4, T4d.6) and the CLI's fix commands for a PR the factory fixes (the
 // decide's, the CI fix's and the merge's among them; T7) land with the
 // next builds of the fix lane, and T7's last commit drops this: `magnum
 // config` fails on it, so no daemon is installed or restarted on it, and a
@@ -690,9 +691,9 @@ func (f Factory) FixOnRefused() string {
 		`threads, posts your decisions, starts the fixes held in line, fixes your PR's failed CI by request, starts the CI workflow ` +
 		`after its push, counts its fix records with magnum's, runs a cycle's local rounds before its push, merges the PR's parent ` +
 		`first, pushes a fixer's merge magnum push handed over, holds one that keeps the PR's own workflow changes for your y and ` +
-		`writes the open verdict of each PR it fixes, re-running from it a run that started no job and starting the CI workflow where a ` +
-		`required check did not run, but the open verdict's fix starts, raises and CI fix reads and the CLI's fix commands for a PR ` +
-		`the factory fixes land with the next builds of the fix lane; set it to ` +
+		`writes the open verdict of each PR it fixes, re-running from it a run that started no job, starting the CI workflow where ` +
+		`a required check did not run and raising and lifting its needs you by request, but the open verdict's fix starts and CI ` +
+		`fix reads and the CLI's fix commands for a PR the factory fixes land with the next builds of the fix lane; set it to ` +
 		`"off" until then (the daemons treat it as off)`
 }
 

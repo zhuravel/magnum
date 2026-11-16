@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/attention"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/store"
 )
@@ -82,6 +83,31 @@ func TestTheLooksRaiseSaysHowItLifts(t *testing.T) {
 		t.Errorf("fix --done: %s %q, want refused with the lift", r.State, deref(r.Result))
 	}
 	if cur := h.wantState(2, store.PRNeedsAttention); deref(cur.LastError) != msg {
+		t.Errorf("the refusal changed last_error to %q", deref(cur.LastError))
+	}
+
+	// The factory's look raises the same words on a PR the factory fixes, by
+	// request (T4d.3): magnum's `magnum fix --done` refuses it as the
+	// factory's, which it lifts once you answer there, and the PR stays.
+	f := newHarness(t)
+	f.reviewedPR(2, "b1")
+	factoryOwns(f)
+	why := attention.LookRaiseText(1, []string{"https://github.com/talkable/talkable/pull/2#discussion_r4322458360"})
+	id = f.enqueue(fixwork.ReqFixAttention, fixwork.AttentionPayload{Repo: "talkable/talkable", Number: 2, Raise: true, Cause: "open", Why: why})
+	f.handle()
+	if r := f.request(id); r.State != store.RequestDone {
+		t.Fatalf("the factory's raise of the look: %s %q", r.State, deref(r.Result))
+	}
+	raised := deref(f.wantState(2, store.PRNeedsAttention).LastError)
+	if raised != fixwork.AttentionMessage(why) || strings.Count(raised, "fix: ") != 1 {
+		t.Errorf("last_error = %q, want the look's words, \"fix: \" once", raised)
+	}
+	id = f.fix(FixPayload{Done: true, Seen: raised})
+	f.handle()
+	if r := f.request(id); r.State != store.RequestFailed || !strings.Contains(deref(r.Result), "the factory raised it: it lifts it once you answer it there") {
+		t.Errorf("fix --done of the factory's look raise: %s %q, want refused with its lift", r.State, deref(r.Result))
+	}
+	if cur := f.wantState(2, store.PRNeedsAttention); deref(cur.LastError) != raised {
 		t.Errorf("the refusal changed last_error to %q", deref(cur.LastError))
 	}
 }

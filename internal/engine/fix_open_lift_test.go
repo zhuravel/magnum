@@ -2,9 +2,6 @@ package engine
 
 import (
 	"encoding/json"
-	"maps"
-	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -357,55 +354,6 @@ func TestACIFixByHandLeavesWhatWaitsForYouAlone(t *testing.T) {
 	wantCIFixLeavesHerAlone(t, h)
 }
 
-// An approval accepts its reviewer's items made before it: a thread, a
-// review body, a thread a fixer resolved. Never one whose comment the
-// approval itself holds (approve with comments: a new ask), nor another
-// reviewer's, nor one whose latest word came after it: the reviewer's
-// reply in their thread, a review body edited since. A change request
-// after it takes it back; a review that only comments leaves it standing.
-func TestAnApprovalAcceptsTheReviewersEarlierItemsOnly(t *testing.T) {
-	at := time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC)
-	old := extThread(100, "a.rb", 1, at, "Why?", "rev-ann")
-	old.Comments[0].ReviewID = 1
-	inApproval := extThread(200, "b.rb", 2, at.Add(50*time.Minute), "Nit", "rev-ann") // written while the review was pending
-	inApproval.Comments[0].ReviewID = 2
-	alices := extThread(300, "c.rb", 3, at, "And this?", "alice")
-	resolved := extThread(400, "d.rb", 4, at, "Rename it", "rev-ann")
-	resolved.Resolved, resolved.ResolvedBy = true, "talkable[bot]"
-	repliedSince := extThread(500, "e.rb", 5, at, "Why twice?", "rev-ann", "rev-ann")
-	repliedSince.Comments[1].CreatedAt = at.Add(2 * time.Hour) // her reply after the approval
-	body := changeRequest(1, at)
-	approve := github.Review{DatabaseID: 2, State: "APPROVED", SubmittedAt: at.Add(time.Hour), AuthorLogin: "rev-ann", AuthorType: "User", AuthorAssociation: "MEMBER"}
-	editedSince := github.Review{DatabaseID: 4, State: "COMMENTED", Body: "Also log it", URL: prPage + "#pullrequestreview-4", SubmittedAt: at,
-		EditedAt: at.Add(2 * time.Hour), AuthorLogin: "rev-ann", AuthorType: "User", AuthorAssociation: "MEMBER"}
-	in := externalInput{Threads: []github.Thread{old, inApproval, alices, resolved, repliedSince}, Reviews: []github.Review{body, approve, editedSince},
-		CommentsComplete: true, Author: "zhuravel", Own: []string{"talkable[bot]"}, Resolvers: []string{"talkable[bot]"}}
-	accepted := func() map[string]bool {
-		out := map[string]bool{}
-		for _, it := range othersItemsOf(externalReadOf(in, fixHead), quietRules{}) {
-			out[it.Key] = it.Accepted
-		}
-		return out
-	}
-	edited := "remark:4@" + strconv.FormatInt(at.Add(2*time.Hour).Unix(), 10)
-	want := map[string]bool{threadKey(100, 100): true, threadKey(200, 200): false, threadKey(300, 300): false, threadKey(400, 400): true,
-		threadKey(500, 501): false, "remark:1": true, edited: false}
-	if got := accepted(); !maps.Equal(got, want) {
-		t.Errorf("accepted = %v, want %v", got, want)
-	}
-	in.Reviews = append(in.Reviews, github.Review{DatabaseID: 3, State: "COMMENTED", Body: "One more thing", SubmittedAt: at.Add(2 * time.Hour),
-		AuthorLogin: "rev-ann", AuthorType: "User", AuthorAssociation: "MEMBER"})
-	if got := accepted(); !got[threadKey(100, 100)] || !got["remark:1"] || got["remark:3"] {
-		t.Errorf("after a comment review: accepted = %v, want the approval standing, and the new remark open", got)
-	}
-	in.Reviews[3].State = "CHANGES_REQUESTED"
-	for key, ok := range accepted() {
-		if ok {
-			t.Errorf("%s accepted after a later change request", key)
-		}
-	}
-}
-
 // revAnnComments adds rev-ann's conversation comment on PR #2 now, and
 // polls the PR.
 func (h *harness) revAnnComments(id int64, body string) {
@@ -461,62 +409,6 @@ func TestTheReviewersPlainReplyIsItsOwnItemAndAChangeRequestWaitsForYou(t *testi
 			t.Errorf("last_error = %q, want the pushback's link", deref(pr.LastError))
 		}
 	})
-}
-
-// A change request a reviewer makes after one of their items waited for
-// you (Waited) waits for you too: no work, a need. One they made before
-// the look saw their item wait is work, as their plain comment and another
-// reviewer's change request are. The look records a reviewer, with the
-// time, the first time one of their person's items waits for you.
-func TestAChangeRequestWaitsForYouOnceTheReviewersItemWaited(t *testing.T) {
-	pushback := openItem{Key: "remark:9002", Class: classPerson, Kind: itemReview, URL: prPage + "#pullrequestreview-9002", By: "Rev-Ann", ChangesAt: openNow.Add(-time.Minute)}
-	earlier := openItem{Key: "remark:9001", Class: classPerson, Kind: itemReview, URL: prPage + "#pullrequestreview-9001", By: "rev-ann", ChangesAt: openNow.Add(-2 * time.Hour)}
-	comment := openItem{Key: "remark:802", Class: classPerson, Kind: itemComment, URL: prPage + "#issuecomment-802", By: "rev-ann"}
-	alices := openItem{Key: "remark:9003", Class: classPerson, Kind: itemReview, URL: prPage + "#pullrequestreview-9003", By: "alice", ChangesAt: openNow.Add(-time.Minute)}
-	f := idleFacts()
-	f.Items = []openItem{pushback, earlier, comment, alices}
-	f.Ledger.NoteWaited([]openItem{
-		{Key: "thread:100@100", Class: classPerson, Kind: itemThread, By: "rev-ann"},
-		{Key: "thread:200@200", Class: classBot, Kind: itemThread, By: "lint-bot[bot]"},
-		{Key: "rthread:300", Class: classMagnum, Kind: itemFinding},
-	}, openNow.Add(-time.Hour))
-	f.Ledger.NoteWaited([]openItem{{Key: "thread:100@101", Class: classPerson, Kind: itemThread, By: "rev-ann"}}, openNow)
-	if want := map[string]time.Time{"rev-ann": openNow.Add(-time.Hour)}; !maps.Equal(f.Ledger.Waited, want) {
-		t.Errorf("waited = %v, want %v", f.Ledger.Waited, want)
-	}
-	v, work, needs := decideOpen(f)
-	if got := openKeys(work); len(needs) != 1 || needs[0].Key != pushback.Key || !slices.Equal(got, openKeys([]openItem{earlier, comment, alices})) {
-		t.Errorf("work %v, needs %v; want rev-ann's later change request waiting, her earlier one, her comment and alice's change request as work", work, needs)
-	}
-	wantVerdict(t, v, OpenFixing, "1 item waits for you: 1 review body of a person")
-}
-
-// A loop the look starts carries a pushback key per reviewer of Waited
-// beside the keys of what waits (loopWaits), and each cycle's file marks
-// that reviewer's change requests made after the key's time waiting: not
-// one made before, not their comment review, not another reviewer's.
-func TestAPushbackKeyMarksTheReviewersLaterChangeRequestsWaiting(t *testing.T) {
-	since := time.Date(2026, 11, 10, 9, 0, 0, 123, time.UTC)
-	l := openLedger{Waited: map[string]time.Time{"rev-ann": since}}
-	handed := personThread(4100)
-	keys := l.LoopWaits(nil, []openItem{handed})
-	if want := []string{handed.Key, "changes:rev-ann@" + strconv.FormatInt(since.UnixNano(), 10)}; !slices.Equal(keys, want) {
-		t.Errorf("loop waits = %v, want %v", keys, want)
-	}
-	before, after, comment, alices := changeRequest(1, since.Add(-time.Second)), changeRequest(2, since.Add(time.Nanosecond)), changeRequest(3, since.Add(time.Minute)),
-		changeRequest(4, since.Add(time.Minute))
-	comment.State, alices.AuthorLogin = "COMMENTED", "alice"
-	x, _ := externalOf(externalInput{Reviews: []github.Review{before, after, comment, alices}, CommentsComplete: true, Author: "zhuravel"})
-	waits := map[int64]bool{}
-	for _, r := range x.Waiting(keys).Conversation {
-		waits[r.ID] = r.Waits
-	}
-	if want := map[int64]bool{1: false, 2: true, 3: false, 4: false}; !maps.Equal(waits, want) {
-		t.Errorf("waits = %v, want %v", waits, want)
-	}
-	if got := pushbacksOf([]string{"changes:", "changes:@1", "changes:rev-ann@x", "remark:9"}); got != nil {
-		t.Errorf("pushbacks of malformed keys = %v, want none", got)
-	}
 }
 
 // reviewerAsks adds login's change request review id with body on PR #2

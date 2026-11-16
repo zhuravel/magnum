@@ -22,9 +22,11 @@ package factory
 // own records (fix_open_loops.go); decides (fixwork.DecideOpen); and
 // writes, once at the end of its step, the verdict to open.json in the PR
 // work's folder and the ledger to pr_work.ledger_json, each only when it
-// changed. It starts nothing, raises nothing and calls no Actions API: the
-// hooks the later branches fill (lookLift, lookCIBase, lookRuns,
-// lookCIRead, lookRaise, lookDispatch, lookStart) do nothing yet.
+// changed. Its needs you go to magnum by request (fix_open_needs.go:
+// lookLift and lookRaise, with magnum's answer read in the facts). It
+// starts nothing and calls no Actions API: the hooks the later branches
+// fill (lookCIBase, lookRuns, lookCIRead, lookDispatch, lookStart) do
+// nothing yet.
 //
 // The look reads the PR work's records through lookInput alone (the
 // opt-out, the ledger, the CI records, the optional calls, the loop's
@@ -231,8 +233,8 @@ func (e *Engine) lookPassOf(ctx context.Context, owners []string, now time.Time)
 // (each followed by the decision again), the acts' hooks, NoteWaited and
 // LoopWaits, lookStart, and the write.
 func (e *Engine) lookOpenPR(ctx context.Context, c *openCand, pass lookPass, reads *int) {
-	s := &lookStep{c: c, l: c.in.w.Ledger}
-	defer s.endActs() // fix_open_runs.go: no token outlives the step
+	s := &lookStep{c: c, l: c.in.w.Ledger.Clone()} // the step changes it in place, and lookWrite compares it with the one read
+	defer s.endActs()                              // fix_open_runs.go: no token outlives the step
 	e.lookFacts(ctx, s, pass, reads)
 	now, pr := s.f.Now, s.f.PR
 	s.l.Starts = slices.DeleteFunc(s.l.Starts, func(at time.Time) bool { return now.Sub(at) >= 24*time.Hour })
@@ -297,6 +299,7 @@ func (e *Engine) lookFacts(ctx context.Context, s *lookStep, pass lookPass, read
 	}
 	f.Stalemate = look.Stalemate
 	f.Pending = len(pr.PendingReplies())
+	e.lookAnswer(ctx, s)                       // fix_open_needs.go: magnum's answer to the look's raise or lift
 	f.Raised = s.l.RaisedHere(pr, f.Attention) // fix_open_needs.go
 	f.Sum = look.Stands
 	if p := e.ctl.pause.Load(); p != nil { // the factory's own pause holds its starts (rule 9)

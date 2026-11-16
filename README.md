@@ -4620,9 +4620,9 @@ stages = [
   fix records with Magnum's, split at the handover, runs a cycle's local rounds before its push, merges the PR's
   parent first (and by request), pushes a fixer's merge `magnum push` handed over, holds one that keeps the PR's
   own workflow changes for your y and writes the open verdict of each PR it fixes (below), re-running from it a run
-  that started no job and starting the CI workflow where a required check did not run, but the open verdict's fix
-  starts, raises and CI fix reads and the CLI's fix commands for a PR the factory fixes come with the next builds of
-  the fix lane, so `magnum
+  that started no job, starting the CI workflow where a required check did not run and raising and lifting its
+  needs you by request, but the open verdict's fix starts and CI fix reads and the CLI's fix commands for a PR the
+  factory fixes come with the next builds of the fix lane, so `magnum
   config` (which `magnum install`, `daemon-restart` and `factory install` run with the build that will run) fails on
   it, and a daemon that starts on it anyway takes it as `"off"` and says so in its log. What the lane does once the key is on: it imports, once per handover, the records
   Magnum kept of its fix loop on each PR handed over (your opt-out, the open ledger, the CI records, the calls; a
@@ -4829,8 +4829,17 @@ stages = [
   refusals, its record before the call and its identity; `fix.open_ci_dispatch`), and waits for its run. A start or
   a re-run GitHub refused needs you with GitHub's status (a 403 says what the identity needs, a fixer App's refused
   token what to grant), and is not repeated. The look's Actions calls for a PR in a tick go over one batch, released
-  before any fixer starts. This build starts no fix loop and raises nothing from the verdict: its fix starts, its
-  raises and lifts of your attention, and its CI fix's reads come with the next builds.
+  before any fixer starts. What loops left you (a person's item, a thread of a bot's, a finding the fixer skipped, a
+  reply of Magnum's, a conflict) it raises on Magnum's PR row as Magnum's look did, by request (the factory never
+  writes Magnum's row) and silently, in the same words ("fix: 1 item the fixer left needs you: <link>"), once per
+  set of items, only on a reviewed PR and only with `fix` on; it alerts you once per set within a day, once Magnum
+  took the raise. It asks Magnum to lift it once you answered each item on GitHub, or its reviewer approved the PR
+  since, on a whole fresh read with no loop at work and Magnum's review at the head, also with `fix` off; Magnum
+  lifts only while the PR still needs you in those words, and then gives the replies that waited behind the raise
+  their round. `magnum fix --done` does not take that raise, on either daemon: the look lifts it. A late review of
+  Magnum's is alerted once per head. Your move on the factory's screen follows each need's typed reason, never the
+  verdict's words (a verdict of an older build, with none, sends you to the PR's page). This build starts no fix
+  loop from the verdict: its fix starts and its CI fix's reads come with the next builds.
 - **Sensitive files.** `sensitive` lists the path globs (`**` matches whole directories, `*` never crosses
   `/`, as `skip_paths` reads them) of the files whose change the ready card's FLAGS line names for a second
   look; the built-in list is `Gemfile.lock`, the workflows (`.github/workflows/**`) and the config files

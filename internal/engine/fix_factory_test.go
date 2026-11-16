@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/pipeline"
@@ -840,6 +841,56 @@ func TestTheFactoryRaisesAndLiftsAPRsAttentionSilently(t *testing.T) {
 		t.Errorf("raise on a PR magnum fixes: %s %q", r.State, deref(r.Result))
 	}
 	h.wantState(2, store.PRReviewed)
+}
+
+// No reply round starts on a PR that needs attention, so your reply to
+// magnum's review waits behind the factory's raise (here its look's, of a
+// colleague's change request a loop left you), as it waited behind the
+// engine's own look's raise: magnum's handler of the factory's lift gives
+// the replies that waited their round once the PR is back to reviewed, as
+// the engine's look did after its own lift (T4d.3, item 3). Before, the
+// reply waited until GitHub changed the PR again, since the poll reads
+// replies only then.
+func TestTheRepliesThatWaitedBehindTheFactorysRaiseGetTheirRoundAfterItsLift(t *testing.T) {
+	h, _ := openHarness(t, findings(map[string]int{}, "COMMENTED"), onlyTheAppPosts)
+	h.tick() // reviewed
+	h.wantState(2, store.PRReviewed)
+	factoryOwns(h)
+	why := attention.LookRaiseText(1, []string{prPage + "#pullrequestreview-9001"})
+	ask := func(raise bool) store.Request {
+		t.Helper()
+		id := h.enqueue(fixwork.ReqFixAttention, fixwork.AttentionPayload{Repo: "talkable/talkable", Number: 2, Raise: raise, Cause: "open", Why: why})
+		h.handle()
+		return h.request(id)
+	}
+	if r := ask(true); r.State != store.RequestDone {
+		t.Fatalf("the factory's raise: %s %q", r.State, deref(r.Result))
+	}
+	h.advance(10 * time.Minute)
+	yourComment(h, 801, "@rev-ann The other models keep it, see the follow-up PR")
+	if pr := h.wantState(2, store.PRNeedsAttention); len(pr.PendingReplies()) != 1 {
+		t.Fatalf("pending replies = %d, want your comment waiting behind the raise", len(pr.PendingReplies()))
+	}
+	emptyRepliedRounds(h)
+	rounds := len(h.rd.all())
+	if r := ask(false); r.State != store.RequestDone || !strings.Contains(deref(r.Result), fixwork.AttentionLifted) {
+		t.Fatalf("the factory's lift: %s %q", r.State, deref(r.Result))
+	}
+	for range 3 { // nothing new on GitHub: the poll reads no replies
+		h.advance(31 * time.Minute)
+		h.tick()
+	}
+	pr := h.wantState(2, store.PRReviewed)
+	if n := len(pr.PendingReplies()); n != 0 {
+		t.Errorf("pending replies = %d after the lift, want your comment re-decided", n)
+	}
+	ins := h.rd.all()
+	if len(ins) == rounds {
+		t.Fatal("no round after the lift: the reply waits until GitHub changes the PR")
+	}
+	if in := ins[len(ins)-1]; in.Replies != 1 || !in.SameHead {
+		t.Errorf("last round: replies %d, same head %v; want the reply round", in.Replies, in.SameHead)
+	}
 }
 
 // The factory's raise of a new held end's attention replaces the attention

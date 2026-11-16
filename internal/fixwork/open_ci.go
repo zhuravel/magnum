@@ -121,60 +121,93 @@ func CIWorkOf(f Facts, work, needs []Item) (Item, bool) {
 // it by hand is read again. A check the look gathered nothing for (a
 // rollup's failure, no facts) needs you as before CI fix mode.
 func CIFixWords(f Facts, short string) (verdict, why string, until time.Time, readBase, recheck bool) {
+	c := ciFixSay(f, short)
+	return c.verdict, c.why, c.until, c.readBase, c.recheck
+}
+
+// ciFixSaid is CIFixWords' verdict, with the reason of the need it makes
+// when it needs you (reason): the CI fix may take the check (ReasonCIFix:
+// its first try, one stopped, ended or failed, or a cannot class a second
+// try may not find again), or it may not (ReasonCIYours: refused, at the
+// cap, red on the base, unread, or a cannot class it would find again).
+type ciFixSaid struct {
+	verdict, why      string
+	until             time.Time
+	readBase, recheck bool
+	reason            NeedReason
+}
+
+// ciCannotYours are the classes of a CI fix that found it cannot fix the
+// check (ciCannotClasses) that a second CI fix would find again: a missing
+// secret, an infrastructure failure, a CI config change it may not make, a
+// failure on the base. A flaky test and a failure it could not fix are not:
+// c may try again after those.
+var ciCannotYours = map[string]bool{"secret": true, "infra": true, "config": true, "base": true}
+
+// ciFixSay is CIFixWords' verdict with its need's reason (ciFixSaid).
+func ciFixSay(f Facts, short string) ciFixSaid {
 	c := f.CIFix
 	failed := ciFailedAt(f, short)
 	base := cmp.Or(c.BaseName, "the base")
 	clock := func(t time.Time) string { return WaitClock(t, f.Now) }
+	needs := func(reason NeedReason, why string) ciFixSaid {
+		return ciFixSaid{verdict: OpenNeedsYou, why: why, reason: reason}
+	}
 	if !c.On || len(f.CI.FailedRuns) == 0 {
-		return OpenNeedsYou, failed, time.Time{}, false, false
+		return needs(ReasonCIFix, failed)
 	}
 	if at := c.AtHead; at.Head != "" {
 		switch {
 		case at.Outcome == CIOutcomeCannot, at.Outcome == CIOutcomeMerged && at.Why != "": // a cannot, or one on the parent's merge
-			return OpenNeedsYou, failed + ": the CI fix found " + cmp.Or(ciCannotClasses[at.Why], ciCannotClasses["unfixed"]), time.Time{}, false, false
+			reason := ReasonCIFix
+			if ciCannotYours[at.Why] {
+				reason = ReasonCIYours
+			}
+			return needs(reason, failed+": the CI fix found "+cmp.Or(ciCannotClasses[at.Why], ciCannotClasses["unfixed"]))
 		case at.Outcome == CIOutcomeStopped:
-			return OpenNeedsYou, failed + ": the CI fix at " + short + " was stopped; it is yours", time.Time{}, false, false
+			return needs(ReasonCIFix, failed+": the CI fix at "+short+" was stopped; it is yours")
 		case at.Outcome == CIOutcomePushed, at.Outcome == CIOutcomeMerged:
-			return OpenNeedsYou, failed + ": the CI fix at " + short + " ended; it is yours", time.Time{}, false, false
+			return needs(ReasonCIFix, failed+": the CI fix at "+short+" ended; it is yours")
 		}
-		return OpenNeedsYou, failed + ": the CI fix at " + short + " failed; it is yours", time.Time{}, false, false
+		return needs(ReasonCIFix, failed+": the CI fix at "+short+" failed; it is yours")
 	}
 	switch {
 	case c.Refused != "":
-		return OpenNeedsYou, failed + ": " + c.Refused, time.Time{}, false, false
+		return needs(ReasonCIYours, failed+": "+c.Refused)
 	case c.Starts >= CIFixMax:
-		return OpenNeedsYou, fmt.Sprintf("%s after %s: the CI is yours", failed, textx.Count(c.Starts, "CI fix", "CI fixes")), time.Time{}, false, false
+		return needs(ReasonCIYours, fmt.Sprintf("%s after %s: the CI is yours", failed, textx.Count(c.Starts, "CI fix", "CI fixes")))
 	case f.CI.Pending:
-		return OpenWaits, failed + "; a required check still runs", time.Time{}, false, false
+		return ciFixSaid{verdict: OpenWaits, why: failed + "; a required check still runs"}
 	case c.FilesWait:
-		return OpenWaits, failed + "; magnum reads the PR's files with the next poll", time.Time{}, false, false
+		return ciFixSaid{verdict: OpenWaits, why: failed + "; magnum reads the PR's files with the next poll"}
 	case c.Base == "" && c.BaseDue && f.Low:
-		return OpenWaits, failed + "; reading " + base + "'s CI waits for the GitHub budget", time.Time{}, false, false
+		return ciFixSaid{verdict: OpenWaits, why: failed + "; reading " + base + "'s CI waits for the GitHub budget"}
 	case c.Base == "" && c.BaseDue:
-		return OpenWaits, failed + "; reading " + base + "'s CI", time.Time{}, true, false
+		return ciFixSaid{verdict: OpenWaits, why: failed + "; reading " + base + "'s CI", readBase: true}
 	case c.Base == "" && c.BaseFailed:
-		return OpenUnknown, failed + "; reading " + base + "'s CI failed; trying again at " + clock(c.BaseRetry), c.BaseRetry, false, false
+		return ciFixSaid{verdict: OpenUnknown, why: failed + "; reading " + base + "'s CI failed; trying again at " + clock(c.BaseRetry), until: c.BaseRetry}
 	case c.Base == CIBaseFailed:
-		return OpenNeedsYou, fmt.Sprintf("%s, and on %s at %s too: magnum fixes only a check that passes on the base", failed, base,
-			textx.ShortSHA(c.BaseSHA)), time.Time{}, false, false
+		return needs(ReasonCIYours, fmt.Sprintf("%s, and on %s at %s too: magnum fixes only a check that passes on the base", failed, base,
+			textx.ShortSHA(c.BaseSHA)))
 	case c.Base == CIBaseNever:
-		return OpenNeedsYou, fmt.Sprintf("%s; %s's last %d commits never ran it: magnum fixes only a check that passes on the base", failed, base,
-			ciBaseDepth), time.Time{}, false, false
+		return needs(ReasonCIYours, fmt.Sprintf("%s; %s's last %d commits never ran it: magnum fixes only a check that passes on the base", failed, base,
+			ciBaseDepth))
 	case c.Base == CIBaseRunning:
-		return OpenWaits, fmt.Sprintf("%s; it still runs on %s at %s", failed, base, textx.ShortSHA(c.BaseSHA)), time.Time{}, c.BaseDue && !f.Low, false
+		return ciFixSaid{verdict: OpenWaits, why: fmt.Sprintf("%s; it still runs on %s at %s", failed, base, textx.ShortSHA(c.BaseSHA)),
+			readBase: c.BaseDue && !f.Low}
 	case c.Read.UnreadWhy != "":
-		return OpenNeedsYou, failed + ": magnum cannot read why (" + c.Read.UnreadWhy + ")", time.Time{}, false, false
+		return needs(ReasonCIYours, failed+": magnum cannot read why ("+c.Read.UnreadWhy+")")
 	case c.Read.Unread:
 		retry := c.Read.At.Add(f.Settle.Max)
-		return OpenUnknown, failed + "; reading the failed jobs failed; trying again at " + clock(retry), retry, false, false
+		return ciFixSaid{verdict: OpenUnknown, why: failed + "; reading the failed jobs failed; trying again at " + clock(retry), until: retry}
 	case c.Read.Running:
-		retry := c.Read.At.Add(f.Settle.Max)
-		return OpenWaits, failed + "; a re-run of its run has not ended", retry, false, false
+		return ciFixSaid{verdict: OpenWaits, why: failed + "; a re-run of its run has not ended", until: c.Read.At.Add(f.Settle.Max)}
 	case c.Read.Head != "" && c.Read.Jobs == 0:
-		return OpenNeedsYou, failed + ": its run lists no failed job magnum can read; it is yours", time.Time{}, false,
-			slices.ContainsFunc(f.CI.FailedRuns, func(c CIFailedCheck) bool { return c.Run != 0 }) // a run the look named may run again
+		s := needs(ReasonCIYours, failed+": its run lists no failed job magnum can read; it is yours")
+		s.recheck = slices.ContainsFunc(f.CI.FailedRuns, func(c CIFailedCheck) bool { return c.Run != 0 }) // a run the look named may run again
+		return s
 	}
-	return OpenNeedsYou, failed, time.Time{}, false, false
+	return needs(ReasonCIFix, failed)
 }
 
 // ciAfter is what the waits and the idle verdict of f's head add when the
@@ -231,7 +264,7 @@ func openMissingCI(f Facts, v OpenVerdict) OpenVerdict {
 		return v
 	}
 	needsYou := func(how string) OpenVerdict {
-		v.Needs = append(v.Needs, OpenNeed{Kind: "ci_missing", URL: f.PR.URL})
+		v.Needs = append(v.Needs, OpenNeed{Kind: "ci_missing", Reason: ReasonCIMissing, URL: f.PR.URL})
 		v.Verdict, v.Why = OpenNeedsYou, fmt.Sprintf("%s did not run at %s: %s", what, short, how)
 		return v
 	}

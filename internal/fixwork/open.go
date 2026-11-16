@@ -257,7 +257,7 @@ func decideBeside(f Facts, v OpenVerdict) (OpenVerdict, []Item, []Item, bool) {
 	}
 	bv.Open += len(f.Calls)
 	for _, c := range f.Calls {
-		bv.Needs = append(bv.Needs, OpenNeed{Kind: ItemThread, URL: c.URL})
+		bv.Needs = append(bv.Needs, OpenNeed{Kind: ItemThread, Reason: ReasonThread, URL: c.URL})
 	}
 	bv.Why += "; " + callsWaitWords(f.Calls)
 	return bv, work, needs, true
@@ -317,12 +317,12 @@ func decideAfterLoop(f Facts, v OpenVerdict, work, needs []Item) (OpenVerdict, [
 		return say(OpenWaits, "a fix waits for the restart"), nil, needs, onNothing
 	}
 	if len(f.Stalemate) > 0 {
-		v.Needs = append(v.Needs, linkNeeds("thread", f.Stalemate)...)
+		v.Needs = append(v.Needs, linkNeeds("thread", ReasonThread, f.Stalemate)...)
 		return say(OpenNeedsYou, fmt.Sprintf("magnum stopped arguing in %s", textx.Count(len(f.Stalemate), "thread", "threads"))), nil, needs, onNothing
 	}
 	if why, late, until := MagnumDue(f); why != "" {
 		if late {
-			v.Needs = append(v.Needs, OpenNeed{Kind: "magnum_late", URL: f.PR.URL})
+			v.Needs = append(v.Needs, OpenNeed{Kind: "magnum_late", Reason: ReasonMagnumLate, URL: f.PR.URL})
 			v.Late = true
 			return say(OpenNeedsYou, why), nil, needs, onNothing
 		}
@@ -330,7 +330,7 @@ func decideAfterLoop(f Facts, v OpenVerdict, work, needs []Item) (OpenVerdict, [
 		return say(OpenWaits, why), nil, needs, onNothing
 	}
 	if f.Sum == nil {
-		v.Needs = append(v.Needs, OpenNeed{Kind: "magnum", URL: f.PR.URL})
+		v.Needs = append(v.Needs, OpenNeed{Kind: "magnum", Reason: ReasonNoReview, URL: f.PR.URL})
 		return say(OpenNeedsYou, "no review of magnum's stands at "+short+": `magnum review` reviews it"), nil, needs, onNothing
 	}
 	if f.Pending > 0 {
@@ -364,12 +364,12 @@ func decideAfterLoop(f Facts, v OpenVerdict, work, needs []Item) (OpenVerdict, [
 	}
 	switch {
 	case f.CI.Failed != "": // ci_fix.go: no CI fix starts now
-		verdict, why, until, readBase, recheck := CIFixWords(f, short)
-		if verdict == OpenNeedsYou {
-			v.Needs = append(v.Needs, OpenNeed{Kind: "ci", URL: f.PR.URL})
+		c := ciFixSay(f, short)
+		if c.verdict == OpenNeedsYou {
+			v.Needs = append(v.Needs, OpenNeed{Kind: "ci", Reason: c.reason, URL: f.PR.URL})
 		}
-		v.Until, v.ReadCIBase, v.RecheckCIRead = until, readBase, recheck
-		return say(verdict, why), nil, needs, onNothing
+		v.Until, v.ReadCIBase, v.RecheckCIRead = c.until, c.readBase, c.recheck
+		return say(c.verdict, c.why), nil, needs, onNothing
 	case len(f.CI.Missing) > 0:
 		return openMissingCI(f, v), nil, needs, onNothing
 	case f.CI.Pending:
@@ -437,11 +437,13 @@ func decideWork(f Facts, v OpenVerdict, work, needs []Item, onlyRebuttals, settl
 			v.Leftovers = true
 			return say(OpenNeedsYou, needsWords(needs)), nil, needs, on
 		}
-		v.Needs = append(v.Needs, OpenNeed{Kind: "loop", URL: f.PR.URL})
+		reason := ReasonLoopsUsed
 		capped := fmt.Sprintf("%s today: f starts another", textx.Count(f.Settle.MaxLoops, "loop", "loops"))
-		if ci { // the factory reads "f starts another"; c starts a CI fix by hand
+		if ci { // c starts a CI fix by hand
 			capped += ", c a CI fix"
+			reason = ReasonLoopsUsedCI
 		}
+		v.Needs = append(v.Needs, OpenNeed{Kind: "loop", Reason: reason, URL: f.PR.URL})
 		return say(OpenNeedsYou, capped), nil, needs, on
 	case f.Pause != "" && f.PauseUntil.After(f.Now):
 		v.Until = f.PauseUntil
@@ -672,20 +674,20 @@ func personsAlone(needs []Item) bool {
 	return !slices.ContainsFunc(needs, func(it Item) bool { return it.Class != ClassPerson })
 }
 
-// openNeeds are items as needs: kind and link only.
+// openNeeds are items as needs: kind, its reason and link only.
 func openNeeds(items []Item) []OpenNeed {
 	var out []OpenNeed
 	for _, it := range items {
-		out = append(out, OpenNeed{Kind: it.Kind, URL: it.URL})
+		out = append(out, OpenNeed{Kind: it.Kind, Reason: itemReason(it), URL: it.URL})
 	}
 	return out
 }
 
-// linkNeeds are urls as needs of kind.
-func linkNeeds(kind string, urls []string) []OpenNeed {
+// linkNeeds are urls as needs of kind, for reason.
+func linkNeeds(kind string, reason NeedReason, urls []string) []OpenNeed {
 	var out []OpenNeed
 	for _, u := range urls {
-		out = append(out, OpenNeed{Kind: kind, URL: u})
+		out = append(out, OpenNeed{Kind: kind, Reason: reason, URL: u})
 	}
 	return out
 }

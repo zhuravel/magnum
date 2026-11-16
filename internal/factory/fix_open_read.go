@@ -125,13 +125,18 @@ func readWanted(f fixwork.Facts) bool {
 // whole read no longer shows open (items): resolved, answered, deleted, or
 // a thread with a newer latest comment, whose new key is new work. A key
 // handed after the read was made stays: the read may predate the item.
+// The raised keys stay while the look's lift of them is asked
+// (fix_open_needs.go): until magnum's answer, the raise is still up, and
+// the lift is asked again on them after a refusal.
 func openPrune(l *fixwork.Ledger, items []fixwork.Item) {
 	open := map[string]bool{}
 	for _, it := range items {
 		open[it.Key] = true
 	}
 	maps.DeleteFunc(l.Handed, func(k string, at time.Time) bool { return !open[k] && l.Read.At.After(at) })
-	l.Raised = slices.DeleteFunc(l.Raised, func(k string) bool { return !open[k] })
+	if a := l.Asked; a == nil || !a.Lift {
+		l.Raised = slices.DeleteFunc(l.Raised, func(k string) bool { return !open[k] })
+	}
 }
 
 // openFixConflict is the conflict c as the fix reads it (zero: none, or

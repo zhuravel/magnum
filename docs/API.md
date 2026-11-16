@@ -6669,18 +6669,20 @@ func (f Factory) FixOnRefused() string
     the CI workflow after its push"), runs a fix cycle's local rounds before
     its push ("A fix cycle's local rounds"), merges the PR's parent first,
     and by request, and pushes a fixer's merge `magnum push` handed over ("The
-    factory's fix loop merges the PR's parent first"), holds one that keeps the
-    PR's own workflow changes for your y ("The factory holds a merge that keeps
-    the PR's own workflow changes for your y"), and writes the open verdict of
-    each PR it fixes ("The factory's open verdict"), re-running from it a run of
-    the head that started no job and starting the CI workflow where a required
-    check did not run ("The factory's look starts the CI workflow and re-runs a
-    run that started no job"); but the open verdict's fix starts, raises and CI
-    fix reads (T4d.2 to T4d.4, T4d.6) and the CLI's fix commands for a PR the
-    factory fixes (the decide's, the CI fix's and the merge's among them; T7)
-    land with the next builds of the fix lane, and T7's last commit drops this:
-    `magnum config` fails on it, so no daemon is installed or restarted on it,
-    and a daemon that starts on it anyway treats the key as off and says so.
+    factory's fix loop merges the PR's parent first"), holds one that keeps
+    the PR's own workflow changes for your y ("The factory holds a merge that
+    keeps the PR's own workflow changes for your y"), and writes the open
+    verdict of each PR it fixes ("The factory's open verdict"), re-running from
+    it a run of the head that started no job, starting the CI workflow where a
+    required check did not run ("The factory's look starts the CI workflow and
+    re-runs a run that started no job") and raising and lifting its needs you by
+    request ("The factory's look raises and lifts its needs you by request");
+    but the open verdict's fix starts and CI fix reads (T4d.2, T4d.4,
+    T4d.6) and the CLI's fix commands for a PR the factory fixes (the decide's,
+    the CI fix's and the merge's among them; T7) land with the next builds of
+    the fix lane, and T7's last commit drops this: `magnum config` fails on it,
+    so no daemon is installed or restarted on it, and a daemon that starts on it
+    anyway treats the key as off and says so.
 
 func (f Factory) Fixes() bool
     Fixes reports whether the factory fixes your own PRs ([factory] fix = "on").
@@ -20761,6 +20763,13 @@ const (
 	// kind (HeldFix.Kind) held.
 	HeldPause = "kind_pause"
 )
+const AttentionLifted = "the attention is lifted"
+    AttentionLifted is in magnum's answer to a lift it made of the factory's
+    attention ("example/shop#7: the attention is lifted: PR reviewed");
+    a lift whose PR's attention is another one is answered "nothing to lift",
+    done as well. The factory's look forgets its raise only on these words
+    (fix_open_needs.go).
+
 const CIFixMax = 3
     CIFixMax is how many CI fixes a PR gets across its heads.
 
@@ -20799,6 +20808,11 @@ const HeldQueued = "queued"
 const HeldRestart = "restart"
     HeldRestart is a drain's held fix as Facts.Held carries it (its HeldFix.Why
     is "").
+
+const LookAlertWindow = 24 * time.Hour
+    LookAlertWindow is how long the factory's look alerts a set of raised
+    keys once (Ledger.Alerted): the window of the engine's toast of a fix's
+    attention.
 
 const NeedsWorkflowsWords = "needs Workflows on the App"
     NeedsWorkflowsWords are the words of every refusal of a push for want
@@ -21232,6 +21246,11 @@ func KeepDecisions(old, msg string, open func(thread string) bool) string
     the fixer built is done and goes. A message with calls of its own is the
     fixer's last word on them (the decisions it did not build went back under
     them), and stays as it is.
+
+func LookKeysID(keys []string) string
+    LookKeysID names a set of raised keys (sorted, as Ledger.Raised keeps them)
+    in Ledger.Alerted: the first twelve hex digits of the SHA-256 of the keys,
+    one a line, as the engine's toast key of a raise named it.
 
 func LoopCalls(carried []FixCarry, entries []string, answered map[string]bool, report, prURL, ref string) ([]attention.FixCall, []string)
     LoopCalls are the calls of a loop's end: those carried from its earlier
@@ -22706,6 +22725,16 @@ type Ledger struct {
 	// magnum's events, as imported), which it never compares with it. 0 in a
 	// ledger of magnum's.
 	Cycles int64 `json:"cycles,omitempty"`
+	// Asked is the factory's look's request to magnum to raise or lift the
+	// PR's attention (ReqFixAttention: the factory never writes magnum's PR
+	// row), kept until the look read magnum's answer, and after a refusal
+	// until it asks again; nil in a ledger of magnum's, whose look raises
+	// and lifts in place.
+	Asked *LookAsk `json:"asked,omitempty"`
+	// Alerted are the sets of raised keys the factory's look alerted you
+	// of (by LookKeysID), with when: once a set within LookAlertWindow, as
+	// the engine's toast had a key per set. Empty in a ledger of magnum's.
+	Alerted map[string]time.Time `json:"alerted,omitempty"`
 }
     Ledger is what the look remembers of a PR (kvPRFixSeen): the keys the
     fixers of finished loops had (Handed, with when the look saw that loop end),
@@ -22723,6 +22752,11 @@ type Ledger struct {
     changes), and when the fix job last refused it otherwise, with its sentence
     (WaitAt, WaitWhy: tried again openReadRetry later), and the PR's current
     spell of activity (Spell, the settle's).
+
+func (l Ledger) Clone() Ledger
+    Clone is a copy of l that shares no map, slice or request with it:
+    the factory's look changes its step's ledger in place (a prune, a seed,
+    a request's answer) and compares it with the one it read before it writes.
 
 func (l Ledger) HandedReview(run string) bool
     HandedReview reports whether a loop worked on magnum's review of run.
@@ -22812,6 +22846,33 @@ type LocalRound struct {
     and not read: the registry's skill hash is the one compared, and the round's
     reports are read from the round's own folder.
 
+type LookAsk struct {
+	Lift    bool      `json:"lift,omitempty"`
+	Keys    []string  `json:"keys,omitempty"`
+	Why     string    `json:"why"`
+	Words   string    `json:"words,omitempty"`
+	Request int64     `json:"request,omitempty"`
+	At      time.Time `json:"at"`
+	Print   string    `json:"print,omitempty"`
+	Unsent  string    `json:"unsent,omitempty"`
+	Refused string    `json:"refused,omitempty"`
+	Said    string    `json:"said,omitempty"`
+}
+    LookAsk is the factory's look's request to magnum of a raise (Lift false)
+    or a lift of the PR's attention (Ledger.Asked): the keys raised, the words
+    asked (Why: a raise's attention.LookRaiseText, a lift the message magnum
+    stored for the raise, which AttentionMessage keeps as it is), the words of a
+    lift's fix.open_answered once magnum lifted (Words), the request in magnum's
+    table (Request; 0 when the table did not take it, with why in Unsent,
+    said once while it fails), when the look asked, the PR's fingerprint and
+    state then (Print: a refused raise is asked again only once the PR changed),
+    and magnum's refusal (Refused), said once: Said is the refusal an earlier
+    ask of the same was said with.
+
+func (a *LookAsk) Waiting() bool
+    Waiting reports whether a is a request magnum has not answered yet:
+    its table took it, and no refusal was read.
+
 type LookRead struct {
 	Items    ExternalItems
 	Outside  int
@@ -22866,6 +22927,30 @@ type MergeFacts struct {
     as it is now: the PR's head, its base, the base's tip, how many files the
     merge of that tip conflicts in and the merge held for your y ("" for a merge
     to make).
+
+type NeedReason string
+    NeedReason is why a need of a verdict needs you (OpenNeed.Reason),
+    typed where the need and its words are made (DecideOpen's rules,
+    the engine's openStart): the factory's screens take your move from it alone
+    (reason_move.go), never from the verdict's words. A kind with more than one
+    reason (ci, magnum, loop) is told apart by it.
+
+const (
+	ReasonCIMissing   NeedReason = "ci_missing"    // a required check that did not run at the head
+	ReasonCIFix       NeedReason = "ci_fix"        // a failed required check the CI fix may take
+	ReasonCIYours     NeedReason = "ci_yours"      // a failed required check the CI fix may not take: refused, or a class a second try finds again
+	ReasonNoReview    NeedReason = "no_review"     // no review of magnum's stands at the head
+	ReasonMagnumLate  NeedReason = "magnum_late"   // magnum's review of the head is late
+	ReasonReply       NeedReason = "reply"         // a reply of magnum's that waits for your answer
+	ReasonThread      NeedReason = "thread"        // a review thread: another reviewer's, one magnum stopped arguing in, the fixer's call in one
+	ReasonRemark      NeedReason = "remark"        // another reviewer's review body or conversation comment
+	ReasonConflict    NeedReason = "conflict"      // a conflict of the head with its base
+	ReasonFindings    NeedReason = "findings"      // findings the fixer can take: one it skipped, magnum's review with work
+	ReasonLoopsUsed   NeedReason = "loops_used"    // the day's loops used up, with findings as the work
+	ReasonLoopsUsedCI NeedReason = "loops_used_ci" // the day's loops used up, with a CI fix as the work
+	ReasonRefused     NeedReason = "refused"       // a start the fix job refused
+)
+    The reasons of a need (OpenNeed.Reason).
 
 type NeedsYouEntry struct {
 	ID, Priority, Place string
@@ -22962,13 +23047,15 @@ func OpenCIOf(pr store.PR, required store.RequiredChecks, strict bool, enforced 
     and goes before the rollup's failure, which may be a check nobody requires.
 
 type OpenNeed struct {
-	Kind string `json:"kind"`
-	URL  string `json:"url,omitempty"`
+	Kind   string     `json:"kind"`
+	Reason NeedReason `json:"reason,omitempty"`
+	URL    string     `json:"url,omitempty"`
 }
     OpenNeed is one thing that needs the operator: its kind (thread, review,
     comment, magnum, finding, conflict, ci for a required check that ran
     and failed, ci_missing for one that did not run at the head, loop or
-    magnum_late) and link.
+    magnum_late), why it needs you (Reason, set where the need and its words are
+    made; empty in a verdict of a build before it) and link.
 
 type OpenVerdict struct {
 	Verdict       string     `json:"verdict"`

@@ -2,6 +2,8 @@ package fixwork
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -106,10 +108,56 @@ type OpenVerdict struct {
 // OpenNeed is one thing that needs the operator: its kind (thread, review,
 // comment, magnum, finding, conflict, ci for a required check that ran and
 // failed, ci_missing for one that did not run at the head, loop or
-// magnum_late) and link.
+// magnum_late), why it needs you (Reason, set where the need and its words
+// are made; empty in a verdict of a build before it) and link.
 type OpenNeed struct {
-	Kind string `json:"kind"`
-	URL  string `json:"url,omitempty"`
+	Kind   string     `json:"kind"`
+	Reason NeedReason `json:"reason,omitempty"`
+	URL    string     `json:"url,omitempty"`
+}
+
+// NeedReason is why a need of a verdict needs you (OpenNeed.Reason), typed
+// where the need and its words are made (DecideOpen's rules, the engine's
+// openStart): the factory's screens take your move from it alone
+// (reason_move.go), never from the verdict's words. A kind with more than
+// one reason (ci, magnum, loop) is told apart by it.
+type NeedReason string
+
+// The reasons of a need (OpenNeed.Reason).
+const (
+	ReasonCIMissing   NeedReason = "ci_missing"    // a required check that did not run at the head
+	ReasonCIFix       NeedReason = "ci_fix"        // a failed required check the CI fix may take
+	ReasonCIYours     NeedReason = "ci_yours"      // a failed required check the CI fix may not take: refused, or a class a second try finds again
+	ReasonNoReview    NeedReason = "no_review"     // no review of magnum's stands at the head
+	ReasonMagnumLate  NeedReason = "magnum_late"   // magnum's review of the head is late
+	ReasonReply       NeedReason = "reply"         // a reply of magnum's that waits for your answer
+	ReasonThread      NeedReason = "thread"        // a review thread: another reviewer's, one magnum stopped arguing in, the fixer's call in one
+	ReasonRemark      NeedReason = "remark"        // another reviewer's review body or conversation comment
+	ReasonConflict    NeedReason = "conflict"      // a conflict of the head with its base
+	ReasonFindings    NeedReason = "findings"      // findings the fixer can take: one it skipped, magnum's review with work
+	ReasonLoopsUsed   NeedReason = "loops_used"    // the day's loops used up, with findings as the work
+	ReasonLoopsUsedCI NeedReason = "loops_used_ci" // the day's loops used up, with a CI fix as the work
+	ReasonRefused     NeedReason = "refused"       // a start the fix job refused
+)
+
+// itemReason is the reason of a need that is item it (openNeeds): its
+// kind's.
+func itemReason(it Item) NeedReason {
+	switch it.Kind {
+	case ItemThread:
+		return ReasonThread
+	case ItemReview, ItemComment:
+		return ReasonRemark
+	case ItemMagnum:
+		return ReasonReply
+	case ItemFinding, ItemFindings:
+		return ReasonFindings
+	case ItemConflict:
+		return ReasonConflict
+	case ItemCI:
+		return ReasonCIFix
+	}
+	return ""
 }
 
 // ParseOpenVerdict reads a KVPROpen value; ok is false for one that is not a
@@ -204,6 +252,72 @@ type Ledger struct {
 	// magnum's events, as imported), which it never compares with it. 0 in a
 	// ledger of magnum's.
 	Cycles int64 `json:"cycles,omitempty"`
+	// Asked is the factory's look's request to magnum to raise or lift the
+	// PR's attention (ReqFixAttention: the factory never writes magnum's PR
+	// row), kept until the look read magnum's answer, and after a refusal
+	// until it asks again; nil in a ledger of magnum's, whose look raises
+	// and lifts in place.
+	Asked *LookAsk `json:"asked,omitempty"`
+	// Alerted are the sets of raised keys the factory's look alerted you
+	// of (by LookKeysID), with when: once a set within LookAlertWindow, as
+	// the engine's toast had a key per set. Empty in a ledger of magnum's.
+	Alerted map[string]time.Time `json:"alerted,omitempty"`
+}
+
+// Clone is a copy of l that shares no map, slice or request with it: the
+// factory's look changes its step's ledger in place (a prune, a seed, a
+// request's answer) and compares it with the one it read before it writes.
+func (l Ledger) Clone() Ledger {
+	l.Handed, l.Waited, l.Alerted = maps.Clone(l.Handed), maps.Clone(l.Waited), maps.Clone(l.Alerted)
+	l.Reviews, l.FixerHeads, l.Raised, l.Starts = slices.Clone(l.Reviews), slices.Clone(l.FixerHeads), slices.Clone(l.Raised), slices.Clone(l.Starts)
+	l.Read.Cut, l.Read.Others, l.Read.Mine = slices.Clone(l.Read.Cut), slices.Clone(l.Read.Others), slices.Clone(l.Read.Mine)
+	l.Conflict.Paths = slices.Clone(l.Conflict.Paths)
+	if l.Asked != nil {
+		a := *l.Asked
+		a.Keys = slices.Clone(a.Keys)
+		l.Asked = &a
+	}
+	return l
+}
+
+// LookAsk is the factory's look's request to magnum of a raise (Lift
+// false) or a lift of the PR's attention (Ledger.Asked): the keys raised,
+// the words asked (Why: a raise's attention.LookRaiseText, a lift the
+// message magnum stored for the raise, which AttentionMessage keeps as it
+// is), the words of a lift's fix.open_answered once magnum lifted (Words),
+// the request in magnum's table (Request; 0 when the table did not take
+// it, with why in Unsent, said once while it fails), when the look asked,
+// the PR's fingerprint and state then (Print: a refused raise is asked
+// again only once the PR changed), and magnum's refusal (Refused), said
+// once: Said is the refusal an earlier ask of the same was said with.
+type LookAsk struct {
+	Lift    bool      `json:"lift,omitempty"`
+	Keys    []string  `json:"keys,omitempty"`
+	Why     string    `json:"why"`
+	Words   string    `json:"words,omitempty"`
+	Request int64     `json:"request,omitempty"`
+	At      time.Time `json:"at"`
+	Print   string    `json:"print,omitempty"`
+	Unsent  string    `json:"unsent,omitempty"`
+	Refused string    `json:"refused,omitempty"`
+	Said    string    `json:"said,omitempty"`
+}
+
+// Waiting reports whether a is a request magnum has not answered yet: its
+// table took it, and no refusal was read.
+func (a *LookAsk) Waiting() bool { return a != nil && a.Request != 0 && a.Refused == "" }
+
+// LookAlertWindow is how long the factory's look alerts a set of raised
+// keys once (Ledger.Alerted): the window of the engine's toast of a fix's
+// attention.
+const LookAlertWindow = 24 * time.Hour
+
+// LookKeysID names a set of raised keys (sorted, as Ledger.Raised keeps
+// them) in Ledger.Alerted: the first twelve hex digits of the SHA-256 of
+// the keys, one a line, as the engine's toast key of a raise named it.
+func LookKeysID(keys []string) string {
+	sum := sha256.Sum256([]byte(strings.Join(keys, "\n")))
+	return hex.EncodeToString(sum[:6])
 }
 
 // LedgerRead is the look's last read of GitHub: the PR's read fingerprint

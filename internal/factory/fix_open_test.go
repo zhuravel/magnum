@@ -68,12 +68,15 @@ func (f *fakeMagnumFixes) LookPass(_ context.Context, owners []string, _ time.Ti
 // watch example under autofix "open", PR example/shop#7 handed to the
 // factory and its records imported for that flip, magnum's registry
 // holding it open at headA, its head moved two hours ago, reviewed clean at
-// headA by run r-review, and GitHub's threads, reviews and comments as the
-// poll identity (threads), empty.
+// headA by run r-review, GitHub's threads, reviews and comments as the
+// poll identity (threads), empty, and magnum's requests table (reqs), whose
+// attention requests magnum has not answered (magnumTakesAttention answers
+// them).
 type lookRig struct {
 	*harness
 	fixes   *fakeMagnumFixes
 	threads *fakeThreads
+	reqs    *fakeMagnumRequests
 	w       registry.PRWork
 }
 
@@ -83,7 +86,8 @@ func newLookRig(t *testing.T, edit ...func(d *Deps)) *lookRig {
 	threads := newFakeThreads()
 	h, fixes := fixHarness(t, append([]func(d *Deps){func(d *Deps) { d.Threads = threads }}, edit...)...)
 	h.cfg.Pipeline.Autofix = config.AutofixOpen
-	r := &lookRig{harness: h, fixes: fixes, threads: threads}
+	r := &lookRig{harness: h, fixes: fixes, threads: threads, reqs: &fakeMagnumRequests{fixes: fixes}}
+	r.deps.MagnumRequests, r.e.d.MagnumRequests = r.reqs, r.reqs
 	r.w = r.handedOver(shopPR, headA)
 	return r
 }

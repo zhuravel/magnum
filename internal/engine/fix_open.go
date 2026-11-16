@@ -863,7 +863,7 @@ func (e *Engine) openStart(ctx context.Context, repo store.Repo, pr store.PR, l 
 	subject := prSubject(repo, pr.Number)
 	if l.Refused != "" && l.Refused == fp {
 		v.Verdict, v.Why = OpenNeedsYou, l.RefusedWhy
-		v.Needs = append(v.Needs, OpenNeed{Kind: "loop", URL: pr.URL})
+		v.Needs = append(v.Needs, OpenNeed{Kind: "loop", Reason: fixwork.ReasonRefused, URL: pr.URL})
 		return v
 	}
 	if e.d.DryRun {
@@ -942,7 +942,7 @@ func (e *Engine) openStart(ctx context.Context, repo store.Repo, pr store.PR, l 
 		e.log.Warn("autofix open: the look found work that the fix job refuses", "subject", subject, "why", why)
 		l.Refused, l.RefusedWhy = fp, why
 		v.Verdict, v.Why = OpenNeedsYou, why
-		v.Needs = append(v.Needs, OpenNeed{Kind: "loop", URL: pr.URL})
+		v.Needs = append(v.Needs, OpenNeed{Kind: "loop", Reason: fixwork.ReasonRefused, URL: pr.URL})
 	default:
 		v.Verdict, v.Why = OpenWaits, oneLine(err.Error(), 300)
 		l.WaitAt, l.WaitWhy = e.now(), v.Why
