@@ -109,10 +109,7 @@ func factoryRaised(ctx context.Context, d *actDeps, t actTarget) bool {
 	if msg == "" {
 		return false
 	}
-	loop, err := factoryLoopOf(ctx, d, t)
-	if err != nil || loop.Unread != "" {
-		return false
-	}
+	loop, _ := factoryLoopOf(ctx, d, t) // a registry or a loop.json that does not read gives no attention: magnum's
 	a := loop.Attention
 	return a != nil && a.Lifted.IsZero() && a.Refused == "" && fixwork.AttentionMessage(a.Why) == msg
 }

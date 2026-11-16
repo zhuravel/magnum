@@ -273,12 +273,14 @@ func TestFixDoneOnAFactoryPRGoesToWhoRaisedTheAttention(t *testing.T) {
 		name, attention, raised string
 		edit                    func(l map[string]any)
 		factory                 bool
+		record                  string // loop.json as written, when set
 	}{
-		{"the factory's raise", factorys, factorys, nil, true},
-		{"magnum's own from before the flip", magnums, factorys, nil, false},
-		{"a raise magnum refused", factorys, factorys, func(l map[string]any) { l["refused"] = "PR #5 needs you for something else" }, false},
-		{"a raise you lifted", factorys, factorys, func(l map[string]any) { l["lifted"] = time.Now() }, false},
-		{"no attention", "", factorys, nil, false},
+		{"the factory's raise", factorys, factorys, nil, true, ""},
+		{"magnum's own from before the flip", magnums, factorys, nil, false, ""},
+		{"a raise magnum refused", factorys, factorys, func(l map[string]any) { l["refused"] = "PR #5 needs you for something else" }, false, ""},
+		{"a raise you lifted", factorys, factorys, func(l map[string]any) { l["lifted"] = time.Now() }, false, ""},
+		{"no attention", "", factorys, nil, false, ""},
+		{"a loop record that does not read", factorys, factorys, nil, false, "{not json"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fh := newFactoryHarness(t)
@@ -289,7 +291,11 @@ func TestFixDoneOnAFactoryPRGoesToWhoRaisedTheAttention(t *testing.T) {
 			if tc.edit != nil {
 				tc.edit(a)
 			}
-			fh.f.file(trialRepo, 5, "loop.json", map[string]any{"started_at": time.Now().Add(-time.Hour), "ended": "needs_you", "attention": a})
+			var record any = map[string]any{"started_at": time.Now().Add(-time.Hour), "ended": "needs_you", "attention": a}
+			if tc.record != "" {
+				record = tc.record
+			}
+			fh.f.file(trialRepo, 5, "loop.json", record)
 			fh.answerAll(registry.RequestDone, "the factory lifted the attention of "+shopRef)
 			fh.magnum = func(h *actHarness) { h.completePending(store.RequestDone, "PR #5 is back to reviewed") }
 			if code := fh.cmd("fix", shopRef, "--done", "--yes"); code != 0 {
