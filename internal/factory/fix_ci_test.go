@@ -2,6 +2,7 @@ package factory
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -648,6 +649,83 @@ func TestMagnumFixCIRefusesARunOfMagnumsThatRanAgain(t *testing.T) {
 	if n := len(r.ci.callsOf("run_jobs:")); n != 0 {
 		t.Errorf("%d jobs reads, want none", n)
 	}
+}
+
+// No rollup shows magnum's run of the head, so a re-run of it by hand shows
+// only in the head's runs: a read of its failed jobs that stands from an
+// earlier ask is checked against them before the start it feeds (P3-6 of
+// T4b's review: the port of the engine's ciRunMoved, which serves the
+// request as the look), once a settle_quiet at most, and a newer attempt is
+// read again. One that still runs takes the failure back (the y is
+// refused, nothing failed to fix, and the start's record takes the run),
+// and one that failed again gives the fixer its own logs. The look's row is
+// the next subtest's.
+func TestAReRunByHandOfMagnumsRunIsReadAgainBeforeTheStart(t *testing.T) {
+	t.Run("by request", func(t *testing.T) {
+		r := newCIRig(t)
+		r.ciDispatched()
+		plan := func() FixPlan {
+			t.Helper()
+			q := r.askCI(true, nil)
+			p, ok := ParseFixPlan(q.Result)
+			if q.State != registry.RequestDone || !ok {
+				t.Fatalf("the dry run: %s %q", q.State, q.Result)
+			}
+			return p
+		}
+		plan()
+		if runs, jobs := len(r.ci.callsOf("head_runs")), len(r.ci.callsOf("run_jobs:")); runs != 1 || jobs != 1 {
+			t.Fatalf("the dry run read the head's runs %d times and the jobs %d times, want once each", runs, jobs)
+		}
+		r.clock.Add(time.Minute)
+		p := plan()
+		if n := len(r.ci.callsOf("head_runs")); n != 1 {
+			t.Fatalf("the head's runs read %d times, want no more within settle_quiet", n)
+		}
+		attempt := failedRun(headA, 2)
+		attempt.Event, attempt.Status, attempt.Conclusion = "workflow_dispatch", "in_progress", ""
+		r.ci.mu.Lock()
+		r.ci.runs = []github.WorkflowRun{attempt}
+		r.ci.mu.Unlock()
+		r.clock.Add(3 * time.Minute) // past settle_quiet since the read
+		q := r.askCI(false, &p.Asked)
+		if q.State != registry.RequestFailed || !strings.Contains(q.Result, "ci.yml was run again at aaaaaaa after magnum's run of it failed: nothing failed to fix") {
+			t.Fatalf("the y while attempt 2 runs: %s %q", q.State, q.Result)
+		}
+		if s := r.shopWork().CIDispatch; s.Moved.IsZero() || !s.Run.Running() {
+			t.Fatalf("the start's record %+v, want the re-run by hand as its run", s)
+		}
+		r.fixTick()
+		if n := len(r.rt.fixerStarts()); n != 0 {
+			t.Fatalf("%d fixer starts on attempt 1 while attempt 2 runs", n)
+		}
+		attempt.Status, attempt.Conclusion = "completed", "failure"
+		r.ci.mu.Lock()
+		r.ci.runs, r.ci.dispatched = []github.WorkflowRun{attempt}, []github.WorkflowRun{attempt}
+		r.ci.mu.Unlock()
+		r.clock.Add(time.Minute)
+		r.fixTick() // the fix lane reads the run of magnum's start: attempt 2 ended failure
+		p = plan()
+		if q := r.askCI(false, &p.Asked); q.State != registry.RequestDone {
+			t.Fatalf("the y on attempt 2: %s %q", q.State, q.Result)
+		}
+		r.fixTick()
+		if n := len(r.rt.fixerStarts()); n != 1 {
+			t.Fatalf("%d fixer starts, want the CI fix on attempt 2", n)
+		}
+		var file struct {
+			Checks []struct {
+				Attempt int `json:"attempt"`
+			} `json:"checks"`
+		}
+		b, err := os.ReadFile(r.shopWork().CIFix.Read.File)
+		if err == nil {
+			err = json.Unmarshal(b, &file)
+		}
+		if err != nil || len(file.Checks) != 1 || file.Checks[0].Attempt != 2 {
+			t.Fatalf("the fixer's file %+v (%v), want attempt 2's", file.Checks, err)
+		}
+	})
 }
 
 // The CI fix is recorded before its start, so the cap holds across a

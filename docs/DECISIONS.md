@@ -31534,6 +31534,25 @@ skill versions); people add theirs to the sections before it, at the end of the 
     record and starts the workflow once the registry reads again. Test, failing first:
     TestAPushsCIStartWaitsOutAMissingMagnumRegistry (pushed.json was gone). ciAwaitRun and ciAwaitRerun drop no
     record on any read of FixCI (they return, and read again a tick later), so they need no change and no row.
+- **A standing read of a run magnum named is checked against the head's runs before a CI fix's start** (2026-11-16,
+  item 0 of T4d.4; P3-6 of T4b's review, binding). This replaces the line of "The factory's CI fix by request" that
+  said "A standing read of a run magnum named is not checked against the head's runs before a start": the factory's
+  ensureCIRead took any read that stood at the head, so a run magnum named (its start of ci_dispatch's workflow or
+  its re-run of a run that started no job, fixwork.CIShape3, which no rollup shows) that someone re-ran by hand
+  after the dry run was fixed from the old attempt's logs at the y. Now the engine's ciRunMoved is ported, in
+  fix_ci_read.go, where the CI fix's reads the request and the look share live (ciHeadFacts, recordCIBase,
+  ensureCIRead, ciRunMoved, readCIFailed, writeCIRead, noteRunMoved; ciReader is what a read reads and writes):
+  before a standing read feeds a start (the request's dry run and y, the look's CI item), a read of a named run's
+  failure is checked against the head's runs (fixwork.CIRunNow), at most once a settle_quiet (the read's Checked,
+  recorded), in the read's batch of Actions calls. A run whose newest attempt runs, passed, or is a later start of
+  the workflow at the head takes the failure back (noteRunMoved: the start's or the re-run's record takes the run;
+  the request refuses "ci.yml was run again at … after magnum's run of it failed: nothing failed to fix"); an
+  attempt that failed again is read again, and the fixer gets its logs. A read of the runs that fails leaves the read
+  standing and is tried again a settle_quiet later. The request's read of the failed jobs now goes over a batch
+  (ciBatch, the look's) that ciRunMoved shares: one token for both. Test, failing first:
+  TestAReRunByHandOfMagnumsRunIsReadAgainBeforeTheStart's "by request" (ReqFixCI, its dry run first; the y started
+  the CI fix on attempt 1's read while attempt 2 ran). Its at-most-once-a-settle_quiet guard's mutant (the time check
+  cut) fails it at the second dry run.
 
 ## Learned rules
 

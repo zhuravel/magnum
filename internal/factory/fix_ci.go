@@ -43,15 +43,10 @@ package factory
 import (
 	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
-	"path/filepath"
 	"slices"
-	"time"
 
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/factory/registry"
@@ -286,7 +281,10 @@ func (e *Engine) ciVerdict(ctx context.Context, a *ciAsk, queued *fixwork.CIFixS
 	case err != nil && !recheck: // a read that listed no failed job is checked again below
 		return err
 	}
-	e.ensureCIRead(ctx, a, cmp.Or(e.cfg.CIDispatchAs(a.w.Repo), e.pollIdentity(a.w)))
+	acts := &ciBatch{ci: e.d.CI, as: cmp.Or(e.cfg.CIDispatchAs(a.w.Repo), e.pollIdentity(a.w))}
+	defer acts.end()
+	// fix_ci_read.go: the read, unless one stands whose runs did not move since (ciRunMoved)
+	e.ensureCIRead(ctx, ciReader{w: &a.w, ci: a.ci, f: &a.f, acts: acts, facts: func() { a.f = e.ciFacts(ctx, a.ci, a.w) }})
 	if a.f.CI.Failed == "" { // the run magnum named ran again since it failed: the failure is taken back
 		again := a.f.CIStart.Workflow + " was run again at " + short + " after magnum's run of it failed"
 		if a.f.CIStart.Moved.IsZero() && a.f.CIRerun.Run != nil {
@@ -356,17 +354,7 @@ func (e *Engine) ciFacts(ctx context.Context, ci FixCIPR, w registry.PRWork) fix
 	p := e.cfg.Pipeline
 	f := fixwork.Facts{Now: e.now(), PR: ci.PR, Ledger: w.Ledger,
 		Settle: fixwork.Settle{Quiet: p.SettleQuiet.Duration, Max: p.SettleMax.Duration, Late: p.MagnumLateAfter.Duration}}
-	full := ci.Repo.FullName()
-	f.CI = fixwork.HeadCI(ci.PR, ci.Required, ci.GitHub, e.cfg.IgnoreChecks(full), e.cfg.CIDispatch(full) != "")
-	if len(f.CI.Missing) > 0 {
-		if f.CIWorkflow = e.cfg.CIDispatch(full); f.CIWorkflow != "" && w.CIDispatch.Head == ci.PR.HeadSHA {
-			f.CIStart = w.CIDispatch
-		}
-		if w.CIRerun.Head == ci.PR.HeadSHA {
-			f.CIRerun = w.CIRerun
-		}
-		f.CI = fixwork.CIShape3(f.CI, f.CIStart, f.CIRerun)
-	}
+	e.ciHeadFacts(ci, w, &f) // fix_ci_read.go
 	if e.d.Threads != nil {
 		_, f.Low = e.threadsLow(ctx, w)
 	}
@@ -384,43 +372,12 @@ func (e *Engine) ciFixFacts(ci FixCIPR, w registry.PRWork, f fixwork.Facts) fixw
 }
 
 // readCIBase reads the CI of the PR's base for a's failed checks, as
-// identity (the watch's poll identity) in one GraphQL call (the base tip
-// and its first parents: PRCI.BaseChecks), records each check's word in the
-// PR work's CI record (its Base) and gathers the facts again. A read that
-// fails is recorded as failed, tried again settle_max later
-// (fix.ci_base_error, once while its cause stays the same); nothing is
-// read without a tip or a client.
+// identity (the watch's poll identity), into the PR work's CI record
+// (recordCIBase, which the look shares) and gathers the facts again.
 func (e *Engine) readCIBase(ctx context.Context, a *ciAsk, identity string) {
-	pr, repo := a.ci.PR, a.ci.Repo
-	base := cmp.Or(store.Deref(pr.BaseRef), repo.DefaultBranch)
-	tip := fixwork.CIBaseTip(pr, a.w.Ledger, base)
-	read := fixwork.CIBaseRead{Head: pr.HeadSHA, Key: fixwork.CIKeyAt(a.f.CI.FailedRuns), Tip: tip, At: e.now()}
-	var commits []github.CommitWithChecks
-	var err error
-	switch {
-	case e.d.CI == nil || tip == "":
-		read.Failed = true
-	default:
-		if commits, err = e.d.CI.BaseChecks(ctx, identity, repo.Owner, repo.Name, tip); err != nil {
-			read.Failed = true
-			if e.ciNote(a.w, "ci_base", err.Error()) {
-				e.event(ctx, a.w.TaskID, "fix.ci_base_error", registry.PhaseFail, fmt.Sprintf("%s: the CI of %s's base at %s, read as %s: %s",
-					workKey(a.w), textx.ShortSHA(pr.HeadSHA), textx.ShortSHA(tip), identity, readFailed(identity, err)))
-			}
-		} else {
-			e.ciNote(a.w, "ci_base", "")
-		}
+	if e.recordCIBase(ctx, &a.w, a.ci, a.f.CI.FailedRuns, a.w.Ledger, identity) {
+		a.f.CIFix = e.ciFixFacts(a.ci, a.w, a.f)
 	}
-	if !read.Failed {
-		for _, c := range a.f.CI.FailedRuns {
-			read.Checks = append(read.Checks, fixwork.CIBaseOf(commits, c))
-		}
-	}
-	if err := e.updateCIFix(ctx, &a.w, func(r *fixwork.CIFixRecord) bool { r.Base = read; return true }); err != nil {
-		e.log.Warn("fix lane: record the base's CI", "work", a.w.ID, "err", err)
-		return
-	}
-	a.f.CIFix = e.ciFixFacts(a.ci, a.w, a.f)
 }
 
 // ciNote reports whether cause (a read's error at PR work w, by what: ""
@@ -436,129 +393,6 @@ func (e *Engine) ciNote(w registry.PRWork, what, cause string) bool {
 	}
 	e.ciErrs[key] = cause
 	return cause != ""
-}
-
-// ensureCIRead is the CI reader's read before a CI fix of a (the engine's
-// ensureCIRead): unless a read of the failed set stands at the head, it
-// reads why the failed checks failed (fixwork.ReadCIFailures) in a batch of
-// Actions calls as identity, writes ci-failures.json and ci-failures.md
-// into the PR work's folder for the head and says it (fix.ci_read: counts
-// and the file's digest, never a line of it), and records the read in the
-// PR work's CI record (its Read). A read that failed (no client, a refused
-// token, the runs or the jobs unread) is Unread with no file, said once
-// (fix.ci_read_error); a run whose newest attempt has not ended is
-// Running; a check of a run magnum named (its start or re-run) that ran
-// again since it failed (Moved) takes the failure back out of a's facts:
-// that run goes in the start's or the re-run's record (noteRunMoved), and
-// no read is recorded.
-func (e *Engine) ensureCIRead(ctx context.Context, a *ciAsk, as string) {
-	if a.f.CIFix.Read.Head != "" {
-		return
-	}
-	pr := a.ci.PR
-	read := fixwork.CIFailRead{Head: pr.HeadSHA, At: e.now()}
-	unread := func(err error) {
-		read.Unread = true
-		if errors.Is(err, identity.ErrActionsNotGranted) {
-			read.UnreadWhy = as + " may not use Actions: grant Actions: write on the App and accept it on the installation"
-		}
-		if e.ciNote(a.w, "ci_read", err.Error()) {
-			e.event(ctx, a.w.TaskID, "fix.ci_read_error", registry.PhaseFail, fmt.Sprintf("%s: the failed CI at %s, read as %s: %s", workKey(a.w),
-				textx.ShortSHA(pr.HeadSHA), as, readFailed(as, err)))
-		}
-	}
-	var file fixwork.CIFailures
-	if got, f, err := e.readCIFailed(ctx, a, as, read.At); err != nil {
-		unread(err)
-	} else {
-		read, file = got, f
-	}
-	if read.Moved != nil {
-		e.noteRunMoved(ctx, a, *read.Moved)
-		return
-	}
-	if !read.Unread && !read.Running {
-		e.writeCIRead(ctx, a, &read, file, as)
-	}
-	read.Key = fixwork.CIKeyAt(a.f.CI.FailedRuns)
-	if err := e.updateCIFix(ctx, &a.w, func(r *fixwork.CIFixRecord) bool { r.Read = read; return true }); err != nil {
-		e.log.Warn("fix lane: record the read of the failed CI", "work", a.w.ID, "err", err)
-		return
-	}
-	a.f.CIFix.Read = read
-}
-
-// readCIFailed reads why a's failed checks failed at at
-// (fixwork.ReadCIFailures), in a batch of Actions calls as identity as.
-func (e *Engine) readCIFailed(ctx context.Context, a *ciAsk, as string, at time.Time) (fixwork.CIFailRead, fixwork.CIFailures, error) {
-	if e.d.CI == nil {
-		return fixwork.CIFailRead{}, fixwork.CIFailures{}, errors.New("this factory build reads no CI on GitHub")
-	}
-	gh, release, err := e.d.CI.Actions(ctx, as)
-	if err != nil {
-		return fixwork.CIFailRead{}, fixwork.CIFailures{}, err
-	}
-	defer release()
-	return fixwork.ReadCIFailures(ctx, gh, a.ci.Repo.Owner, a.ci.Repo.Name, a.ci.PR, fixwork.CIChecksFor(a.f.CI.FailedRuns, a.w.CIFix.Base), at)
-}
-
-// writeCIRead writes the CI reader's file of read (ci-failures.json and its
-// short ci-failures.md) into PR work a.w's folder for the head and says it
-// (fix.ci_read); a file that cannot be written makes the read Unread.
-func (e *Engine) writeCIRead(ctx context.Context, a *ciAsk, read *fixwork.CIFailRead, file fixwork.CIFailures, identity string) {
-	pr := a.ci.PR
-	b, err := json.MarshalIndent(file, "", "  ")
-	if err == nil {
-		b = append(b, '\n')
-		err = fixwork.WriteCIFiles(e.ciDir(a.w, pr.HeadSHA), b, fixwork.CIFailuresText(a.ci.Repo, pr, file))
-	}
-	if err != nil {
-		read.Unread = true
-		e.log.Warn("fix lane: write the failed CI's file", "work", a.w.ID, "err", err)
-		return
-	}
-	sum := sha256.Sum256(b)
-	read.File, read.Digest = filepath.Join(e.ciDir(a.w, pr.HeadSHA), fixwork.CIFailuresFile), hex.EncodeToString(sum[:])
-	read.Jobs, read.Steps, read.Lines, read.Bytes = file.Counts()
-	e.ciNote(a.w, "ci_read", "")
-	e.event(ctx, a.w.TaskID, "fix.ci_read", registry.PhaseInfo, fmt.Sprintf("%s: the failed CI at %s: %s, %s, %s (digest %s, read as %s)", workKey(a.w),
-		textx.ShortSHA(pr.HeadSHA), textx.Count(read.Jobs, "job", "jobs"), textx.Count(read.Steps, "failed step", "failed steps"),
-		textx.Count(read.Lines, "line", "lines"), textx.ShortSHA(read.Digest), identity))
-}
-
-// ciDir is where the CI reader's files of PR work w's head lie: its folder's
-// ci/<head>.
-func (e *Engine) ciDir(w registry.PRWork, head string) string {
-	return filepath.Join(e.d.Layout.FactoryPRWork(w.Repo, w.Number), "ci", head)
-}
-
-// noteRunMoved records run, which now speaks for the run magnum named that
-// a's failed check failed in (a re-run of it by hand, or a later start of
-// ci_dispatch's workflow at the head), with when the CI fix found it
-// (Moved): as the start's run (PRWork.CIDispatch) for magnum's start, as
-// the attempt (PRWork.CIRerun's Seen) for its re-run. It takes the failure
-// back out of a's facts.
-func (e *Engine) noteRunMoved(ctx context.Context, a *ciAsk, run github.WorkflowRun) {
-	now := e.now()
-	f := a.f
-	switch r := a.w.CIRerun; {
-	case slices.ContainsFunc(f.CI.FailedRuns, func(c fixwork.CIFailedCheck) bool { return c.Dispatched }):
-		s := a.w.CIDispatch
-		s.Run, s.Moved = &fixwork.CIRun{ID: run.ID, Status: run.Status, Conclusion: run.Conclusion}, now
-		if err := e.reg.UpdatePRWork(ctx, a.w.ID, nil, "", func(u *registry.PRWorkUpdate) { u.CIDispatch(s) }); err != nil {
-			e.log.Warn("fix lane: record the run of magnum's start that ran again", "work", a.w.ID, "err", err)
-		}
-		a.w.CIDispatch = s
-	case r.Run != nil && r.Run.ID == run.ID:
-		r.Seen, r.Moved = &fixwork.CIAttempt{Attempt: run.Attempt, Status: run.Status, Conclusion: run.Conclusion}, now
-		if err := e.reg.UpdatePRWork(ctx, a.w.ID, nil, "", func(u *registry.PRWorkUpdate) { u.CIRerun(r) }); err != nil {
-			e.log.Warn("fix lane: record the re-run's attempt by hand", "work", a.w.ID, "err", err)
-		}
-		a.w.CIRerun = r
-	}
-	e.log.Info("fix lane: a run that failed ran again", "work", a.w.ID, "head", textx.ShortSHA(a.ci.PR.HeadSHA), "workflow", run.Workflow,
-		"run", run.ID, "attempt", run.Attempt, "status", run.Status, "conclusion", run.Conclusion)
-	a.f = e.ciFacts(ctx, a.ci, a.w)
 }
 
 // ciFixPlan is the plan of a CI fix of pr (Plan's ReqFixCI): what it would

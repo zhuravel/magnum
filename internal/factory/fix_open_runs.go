@@ -54,15 +54,23 @@ type ciBatch struct {
 }
 
 // client is the batch's client, had at its first call; later calls return
-// the first's, so a batch mints once.
+// the first's, so a batch mints once. A batch over no CI client (Deps.CI
+// nil: a build that reads no CI on GitHub) has none.
 func (b *ciBatch) client(ctx context.Context) (CIActionsClient, error) {
 	if b.asked {
 		return b.gh, b.err
 	}
 	b.asked = true
+	if b.ci == nil {
+		b.err = errNoCIClient
+		return nil, b.err
+	}
 	b.gh, b.release, b.err = b.ci.Actions(ctx, b.as)
 	return b.gh, b.err
 }
+
+// errNoCIClient is a batch's client in a build that reads no CI on GitHub.
+var errNoCIClient = errors.New("this factory build reads no CI on GitHub")
 
 // end releases the batch's client (revokes the token minted for it), if it
 // had one.
