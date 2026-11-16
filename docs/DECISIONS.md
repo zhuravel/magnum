@@ -31473,6 +31473,37 @@ skill versions); people add theirs to the sections before it, at the end of the 
     queue's compare-and-set from idle refuses a held row).
   - Left: the typed reason of the need the refused start adds (kind loop) is T4d.3's, the second of T4d.2 and T4d.3
     to land setting it; the look's CI fix start is T4d.4's, through lookQueue in CI mode.
+- **The seams of the look's start** (2026-11-16, T4d.2's merge with master's T4d.5, FU1 and T4d.3; the binding lines
+  of reports/t4d2-review-6d96044b.md). Where T4d.2's start meets T4d.3's needs you and T4d.5's Actions batch. Each
+  row fails on the mutant named beside it; the rows are in internal/factory/fix_open_seams_test.go unless named.
+  - The typed reason. lookQueue's two needs of kind loop carry fixwork.ReasonRefused, as the engine's openStart's do:
+    a start the fix lane refused as nothing to fix, and that refusal while it stands at the same fingerprint. Row:
+    the factory's TestEveryNeedOfTheVerdictCarriesItsReason (mutants: either need with no reason).
+  - The start's decision on a copy. lookStands builds its step on idle.Ledger.Clone(), as lookOpenPR does since
+    T4d.3. Its prune of Starts, openPrune and SeedWaited no longer reach the work its caller goes on with. Row:
+    TestTheStartsDecisionChangesNothingOfTheLedgerItReads (mutant: no Clone).
+  - The start's decision makes no act. lookFacts reads magnum's answer to the look's raise or lift (lookAnswer,
+    T4d.3's) on the look's step alone, never on the decision again (lookStands). That decision writes nothing, so an
+    answer read there said fix.open_needs_you and alerted, and the next look said both again. Row:
+    TestTheStartsDecisionLeavesMagnumsAnswerToTheNextLook (mutant: lookAnswer on the decision again).
+  - P3-1 of T4d.2's review. The decision at the start fetches no base and reads nothing. Row:
+    TestTheStartsDecisionStartsNoFetchAndMakesNoRead (mutant: lookRead's !s.again cut, a fetch of the base).
+  - The batch before the fixer (T4d.5's concern 1). In the tick the look reads one PR's head runs (a token minted)
+    and queues another's loop, every batch is released when that loop's fixer starts. Row:
+    TestTheLooksActionsBatchIsReleasedBeforeItsFixerStarts, over a new onStart hook of the fake runtime. It kills the
+    batch never ended (both endActs dropped). The step's endActs before lookStart dropped alone is equal today:
+    startFixes runs only after the whole look, and no step that mints a batch reaches lookStart's queue (the runs
+    read, the re-run and the CI start come on a verdict with no work). T4d.4's CI read is the first Actions call
+    beside a start in one step, and its rows pin that order.
+  - T4d.3's start halves, with the look's own start (mutant for each: lookStart doing nothing; the three that read
+    the file's waits also fail with the start's Waits dropped): TestALaterLoopLeavesAnAcceptedItemAlone,
+    TestAChangeRequestMadeBeforeTheReviewersItemWaitedIsWork, TestYourAnswerToEveryItemLiftsTheNeedsYou, the plain
+    comment of TestTheReviewersPlainReplyIsItsOwnItemAndAChangeRequestWaitsForYou, and the look's loop of
+    TestAChangeRequestDuringALoopWaitsForYouInItsNextCycle. That test's verdict half runs with [factory] fix off, so
+    the look decides on both change requests before a loop starts; its loop half is the engine's test (cycle 2's
+    file marks the pushback waiting). No lift test of T4d.3's started its later loop through ReqFix.
+  - The three ledger rows and Z1's reflection test are master's, from T4d.3's merge; T4d.2 adds no ledger field.
+    fix_open.go's file comment now names lookStart's start and leaves only the CI fix's hooks to T4d.4.
 
 ## Learned rules
 

@@ -26,8 +26,11 @@ package factory
 // lookLift and lookRaise, with magnum's answer read in the facts), and its
 // Actions calls go over one batch per step (fix_open_runs.go: lookRuns
 // reads the head's runs and re-runs one that started no job, lookDispatch
-// starts the CI workflow). It starts no fix loop: the hooks the later
-// branches fill (lookCIBase, lookCIRead, lookStart) do nothing yet.
+// starts the CI workflow), released before its start of a fix loop
+// (fix_open_start.go: lookStart queues the loop the verdict decides, by
+// autofix, and the queued fix decides again at its start, lookStands, with
+// no read, fetch, act or write). The hooks of the CI fix (lookCIBase,
+// lookCIRead) and the start's CI mode do nothing yet (T4d.4).
 //
 // The look reads the PR work's records through lookInput alone (the
 // opt-out, the ledger, the CI records, the optional calls, the loop's
