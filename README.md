@@ -4173,6 +4173,16 @@ the `c` key of the board, the status dashboard and the factory screen start a CI
 - The board's state cell reads `fixing 1/3 · claude-fix` while the fixer works (`fixing 1/3` in a narrow
   cell), then the usual `reviewing` for the re-review. A PR taken out of autofix carries `fix off` in its
   flags and on its card. The dashboard shows the fixer's pane like any agent's.
+- The fixer's pane at work on a prompt of yours, typed into it after its loop ended needing you, makes the cell
+  read `fixing · claude-fix` (`fixing` in a narrow cell) while the pane works, and the row keeps its attention:
+  its `!`, its card's attention and its fix line, `d` and `a`. `K` has no loop to stop there. Once the pane is idle,
+  the cell says `attention` again. `magnum status <pr>` says both: `claude-fix works on your prompt; the attention
+  below still waits for you` on its `fix:` line (`fix.on_your_prompt` in `--json`), then the attention. Only the
+  fixer's role counts (a reviewer you type to is no fixing), and only its status as the daemon's own observe pass
+  last recorded it (the session's `agent_status`; no herdr call), while that daemon still ticks: a status older
+  than four of its polls (Magnum's last tick, the factory's last look) shows nothing, so a stopped daemon's last
+  "working" never shows as fixing. The cell can lag the pane by Magnum's tick (`poll_interval`, whose observe pass
+  reads a pane with no run in flight) or by the factory's full observe pass (every 10 s or so).
 - `magnum status <pr>` prints a `fix:` line with the cycle, the cap, who started the loop and the report's
   path, or `off since 12:30 (magnum fix --off)`. When the cycle compacted the fixer or started it fresh, the
   line says so after the role (`claude-fix · compacted 82% → 31%`, `claude-fix · fresh session (82% after
@@ -4191,7 +4201,11 @@ the `c` key of the board, the status dashboard and the factory screen start a CI
   factory's phase. A factory registry that cannot be read says so instead of any loop ("the factory fixes this PR,
   and its fix loop cannot be read (…)": the board's card, `fix_unread` in `magnum tui --json`, the status card's
   `fix:` line, `unread` in its JSON). Until the CLI's fix commands reach the factory, `K`, `F`, `d` and `P` on such a
-  PR still go to Magnum, which refuses them, saying the factory fixes the PR; `e` works.
+  PR still go to Magnum, which refuses them, saying the factory fixes the PR; `e` works. The factory's fixer pane at
+  work on a prompt of yours reads `fixing · fx-fixer`, from the factory's own agents store (read only, once per
+  refresh; one that is missing, does not read or is at another schema shows nothing), held by the factory's look.
+  The PR's verdict line on the board is the factory's (its `open.json`), stale by the factory's look, never Magnum's
+  from before the handover; with no verdict of the factory's it shows none.
 - `magnum logs <ref>` shows `fix.start`, `fix.conflict_unchecked`, `fix.compacted`, `fix.fresh_session`, `fix.context_unknown`,
   `fix.pushed`, `fix.push_confirming`, `fix.push_confirmed`, `fix.push_confirmed_late`, `fix.replied`, `fix.waiting`,
   `fix.round_ignored`, `fix.needs_you`, `fix.time_up`,

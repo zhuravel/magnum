@@ -32087,6 +32087,72 @@ skill versions); people add theirs to the sections before it, at the end of the 
     held merge. They pass on the base. Every other row fails on the base, and the mutant of each guard fails its row.
     No migration, no new key, no file of internal/engine changed.
 
+- **The board says fixing while a PR's fixer pane works, and a factory PR's verdict line is the factory's**
+  (2026-11-16, T7a2 of the fix loop's move). The operator's report: a fix loop of Magnum's ended at 17:48. One call
+  needed him (a P2 that the review left to his choice). At 18:42 he typed into the fixer's pane, and claude-fix
+  worked on his prompt. Magnum logged `agent.human_active` and held its own prompts for human_cooldown. But the board
+  kept saying attention. Nothing on the board read a fixer at work outside a loop. He wants to see that the PR is
+  being fixed.
+  - The cell. The PR's fixer pane can work while no loop is at work. Then the board's fix cell says `fixing ·
+    claude-fix` (`fixing` in a narrow cell). A loop's fixer at work says `fixing 1/3 · claude-fix`, and a loop at work
+    keeps these words. The row keeps its attention. It keeps its state, its kind, its words and their digest. The
+    title keeps its `!`, and the card keeps its attention pill and its fix line. `d` sends the digest as the attention
+    you saw, and `a` jumps to the PR from the registry. No line or column is added. When the pane is idle again, the
+    cell says attention again. The card of `magnum status <ref>` says both. Its `fix:` line says `claude-fix works on
+    your prompt; the attention below still waits for you` (`fix.on_your_prompt` in its JSON). The `why:` and `fix:`
+    lines of the attention follow.
+  - The signal (amendment K1). The PR has an open session of the fixer's role (starting or live). Its
+    `sessions.agent_status` is working. The observe pass of the daemon that owns the session records this status:
+    the review daemon for a PR Magnum fixes, and the factory daemon (its agents store) for a PR the factory fixes. A
+    parked, lost or closed session has no pane, so it never counts.
+  - The bound on the signal. K1 asked for a bound on the time of the status. But `agent_status_at` moves only with
+    a new status (agents/observe.go sets it with the status, and only for a status that differs). So the status
+    of a fixer that works for an hour is an hour old, and a bound on it drops a long turn. The bound is on the daemon
+    instead. Magnum's last tick (store.KVDaemonLastTick) must be within fixwork.OpenStalePolls (4) of `[daemon]
+    poll_interval`. The factory's last look (look.json, written once a tick) must be within 4 of `[factory] poll`.
+    A verdict's reader uses the same bound. A daemon that stopped leaves its last "working" behind. Once the clock of
+    its daemon is four polls old, that status says nothing. Rows: a stopped daemon, a daemon that never ticked, a
+    last tick five polls old, and the factory's twins of each.
+  - How stale the cell can be. The tick's observe pass of the review daemon reads a pane with no run in flight. (The
+    observe clock reads only the sessions with a run in flight.) So the cell can be one `poll_interval` and one tick
+    behind the pane. The factory reads every live session on its full observe pass, about every 10 s.
+  - Only the fixer's role counts. For a PR Magnum fixes, it is the fix role of the PR's watch (config.FixRoleFor,
+    whose login `fixerLogin` names). For a PR the factory fixes, it is config.FactoryFixerFor. The owner row decides
+    which store the board reads. Magnum's own fixer of a PR that the factory fixes says nothing: that session is
+    from before the flip. A review role at work is a review, never fixing.
+  - human_active_at is not the signal (amendment K2). Any pane of the PR sets it (humanActive in observe.go), a
+    reviewer's too. If the fixer session works and no run of its loop is in flight, the card says "on your prompt".
+    Else it does not. For Magnum's loop, its row is not in phase fixing (no row, or a loop that waits for its re-review). For
+    the factory's loop, it is not busy (not fixing, not in its local review, not pushing).
+  - The factory's agents store (amendment K3). One refresh opens it one time. It opens read only (query_only). A
+    missing file stays missing. A migration is refused, as the factory screen refuses one in magnum's registry. If the
+    factory has work of a PR of the refresh, the board opens it. Else it does not. The fixer sessions are on the owner rows of
+    the PR work: runtime.FixNode names each row by its pr_work id, so a task's row with the same number is not one. A
+    store that does not exist, is not a database, or is at another schema (newer or older) gives no signal. The row
+    then says what the rest of its state says, and nothing fails. Query_only and the refused migration each keep the
+    store unmigrated. If both are cut, the row of a store one schema behind fails. If one is cut, it passes.
+  - One read per refresh. The board reads Magnum's live sessions one time (store.LiveSessions). It opens the
+    factory's agents store one time. It reads look.json one time, with the factory's loops (fixOwners.look), for the
+    verdicts and the fixers. No herdr call is added. A row counts the reads.
+  - The keys. Before, the tui took any fixing cell for a loop (`FixLoop || Fixing != ""`). So `K` on a fixer at work
+    with no loop asked to "Kill the running review", and the tui refused `P` with "a fix loop works on it". Both now
+    follow `FixLoop` alone. `K` says that no review is running or queued. `P` goes to the daemon, which decides.
+  - The verdict line (concern 3 of T7a, amendment K4). The verdict line of your PR on the board read Magnum's verdict
+    row of every PR. After a flip, that row gets old. The line now follows fillOpen. For a PR the factory fixes, it
+    shows the factory's open.json. That verdict is stale by the factory's last look under its poll (factory.LastLook,
+    which the pass of fillOpen also reads). A PR the factory fixes with no verdict of the factory's shows none, never
+    Magnum's. Every other PR shows Magnum's verdict, stale by Magnum's last tick.
+  - Left as it is. While herdr is down, Magnum's tick goes on but its observe pass fails. So the last "working" of a
+    pane stays until herdr answers again and the pane reads idle or lost. `magnum status` says that herdr is down.
+    The refusal of `[factory] fix = "on"` stays, and its list does not change.
+  - Tests. Each was written first. These fail on the base: `TestTheBoardsVerdictOfAPRTheFactoryFixesIsTheFactorys`
+    (prs_own_test), `TestTheBoardSaysFixingWhileMagnumsFixerWorksOnYourPrompt` and its twin
+    `TestTheBoardSaysFixingWhileTheFactorysFixerWorksOnYourPrompt`, `TestOneBoardRefreshReadsTheFixersSessionsOnce`
+    (fixer_panes_test), and `TestAFixerAtWorkOnYourPromptKeepsTheRowsAttention` (tui). The guard rows
+    (`TestOnlyTheFixersOpenSessionAtWorkSaysFixing` and
+    `TestTheFactorysFixerSaysFixingOnlyWhenItsStoreReadsAndItsLookHolds`) pass on the base, which shows no fixer at
+    all. Each fails on the mutant of its guard. No migration, no new key, no file of internal/engine changed.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill
