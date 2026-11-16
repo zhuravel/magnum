@@ -171,9 +171,10 @@ func (e *Engine) lookStart(ctx context.Context, s *lookStep) {
 
 // lookQueue queues the loop the step's verdict decided, with ask (the port
 // of the engine's openStart): a start the fix lane refused as nothing to
-// fix needs you and is not tried again until the PR changes (Refused); any
-// other refusal waits with its words and is asked again openReadRetry later
-// (WaitAt, WaitWhy). magnum's row of the PR is read again right before the
+// fix needs you (kind loop, its reason fixwork.ReasonRefused, as the
+// engine's openStart's) and is not tried again until the PR changes
+// (Refused); any other refusal waits with its words and is asked again
+// openReadRetry later (WaitAt, WaitWhy). magnum's row of the PR is read again right before the
 // queue: a PR whose state, mute, reviewed head or read fingerprint moved
 // since the look began waits for the next look. A review of magnum's that
 // found nothing starts on the other reviewers' items that wait for an
@@ -184,9 +185,9 @@ func (e *Engine) lookStart(ctx context.Context, s *lookStep) {
 func (e *Engine) lookQueue(ctx context.Context, s *lookStep, ask fixAsk) fixwork.OpenVerdict {
 	v, l, pr, now := s.v, &s.l, s.f.PR, s.f.Now
 	ref := PRRef{Repo: s.c.in.w.Repo, Number: s.c.in.w.Number}
-	if l.Refused != "" && l.Refused == s.fp {
+	if l.Refused != "" && l.Refused == s.fp { // the refusal stands at the same fingerprint: it needs you as it did
 		v.Verdict, v.Why = fixwork.OpenNeedsYou, l.RefusedWhy
-		v.Needs = append(v.Needs, fixwork.OpenNeed{Kind: "loop", URL: pr.URL})
+		v.Needs = append(v.Needs, fixwork.OpenNeed{Kind: "loop", Reason: fixwork.ReasonRefused, URL: pr.URL})
 		return v
 	}
 	if !l.WaitAt.IsZero() && now.Sub(l.WaitAt) < openReadRetry {
@@ -221,7 +222,7 @@ func (e *Engine) lookQueue(ctx context.Context, s *lookStep, ask fixAsk) fixwork
 			e.log.Warn("fix lane: the look found work that the fix lane refuses", "pr", prLabel(ref), "why", err.Error())
 			l.Refused, l.RefusedWhy = s.fp, textx.Clip(oneLine(err.Error()), 300)
 			v.Verdict, v.Why = fixwork.OpenNeedsYou, l.RefusedWhy
-			v.Needs = append(v.Needs, fixwork.OpenNeed{Kind: "loop", URL: pr.URL})
+			v.Needs = append(v.Needs, fixwork.OpenNeed{Kind: "loop", Reason: fixwork.ReasonRefused, URL: pr.URL})
 			return v
 		case err != nil:
 			return refused(err.Error())
