@@ -532,7 +532,7 @@ func prsSource(st *store.Store, cfg *config.Config, f store.BoardFilter, self []
 				}
 			}
 		}
-		prsOpenFacts(ctx, st, cfg, rows, out)
+		prsOpenFacts(ctx, st, cfg, owners, rows, out)
 		prsOpenVerdicts(ctx, st, owners, mc, rows, out, textx.MatchLogins(self))
 		sums, err := st.LastReviewSummaries(ctx, ids)
 		if err == nil {
@@ -580,9 +580,10 @@ func prsSource(st *store.Store, cfg *config.Config, f store.BoardFilter, self []
 // open opens has no live pane and one of its sessions is parked, or, when its
 // own session is gone, another role's is and stands in for it,
 // engine.OpenWouldRestore), and for how long a restore holds it (OpenHold, [daemon]
-// open_hold). A registry that cannot say leaves them out rather than the
-// board.
-func prsOpenFacts(ctx context.Context, st *store.Store, cfg *config.Config, rows []store.BoardRow, out []tui.PRBoardRow) {
+// open_hold). o of a PR the factory fixes (owners) shows the factory's
+// fixer and never restores (open_factory.go), so it asks nothing. A
+// registry that cannot say leaves them out rather than the board.
+func prsOpenFacts(ctx context.Context, st *store.Store, cfg *config.Config, owners fixOwners, rows []store.BoardRow, out []tui.PRBoardRow) {
 	var d config.Daemon
 	if cfg != nil {
 		d = cfg.Daemon
@@ -592,6 +593,9 @@ func prsOpenFacts(ctx context.Context, st *store.Store, cfg *config.Config, rows
 		out[i].OpenHold = d.OpenHold.Duration
 		if h, ok := holds[r.PRID]; ok && r.Pinned {
 			out[i].HeldUntil = openHoldEnd(ctx, st, d, h, r.PRID)
+		}
+		if owners.owned[r.PRID] {
+			continue
 		}
 		if ss, err := st.SessionsByPR(ctx, r.PRID); err == nil {
 			full := r.Owner + "/" + r.Name

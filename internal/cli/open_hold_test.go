@@ -9,6 +9,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/store/storetest"
 	"github.com/zhuravel/magnum/internal/tui"
 )
 
@@ -193,5 +194,36 @@ func TestBoardRowsCarryTheOpenFacts(t *testing.T) {
 	}
 	if s := prsStateCell(r, now); !strings.Contains(s, ",open-hold→"+inspClock(now, until)) || strings.Contains(s, "pinned") {
 		t.Errorf("STATE of the held row = %q", s)
+	}
+}
+
+// The twin for a PR the factory fixes: o of it shows the factory's fixer
+// and never restores the PR in a slot of magnum's (open_factory.go), so
+// its row says o restores nothing, its judge parked or not, and o asks no
+// restore's question.
+func TestBoardRowsOfAFactoryPRSayOpenRestoresNothing(t *testing.T) {
+	storetest.Serial(t)
+	_, st, d, _ := statusFixture(t)
+	ctx := context.Background()
+	repo, err := st.RepoByFullName(ctx, "talkable/talkable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	parked, err := st.PRByRepoNumber(ctx, repo.ID, 11930)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateSession(ctx, store.Session{PRID: parked.ID, Role: store.RoleJudge, State: store.SessionParked, SessionID: new("u-1")}); err != nil {
+		t.Fatal(err)
+	}
+	newFixFactory(t, st, d.Layout).own(parked)
+	rows, err := prsSource(st, d.Config, store.BoardFilter{}, nil, d.Layout)(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rows {
+		if r.Number == 11930 && r.OpenRestores {
+			t.Errorf("the factory's PR, its judge parked: OpenRestores %v, want o to restore nothing", r.OpenRestores)
+		}
 	}
 }

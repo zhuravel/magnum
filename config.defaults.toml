@@ -943,8 +943,8 @@ fix = "off"                       # "on": the factory fixes your own PRs (the fi
                                   # the dry runs of fix off, on and done, `magnum fix` on a next cycle still waiting in
                                   # line, `--done` on a merge ready, the stop of a loop record that does not read and
                                   # the drain, which a loop that waits on it does not hold, and the CLI's fix commands
-                                  # and the screens' keys reach it for a factory PR and `magnum fix --wait` follows
-                                  # its loop, but `magnum open` on its loop comes with the next build of the fix lane;
+                                  # and the screens' keys reach it for a factory PR, `magnum fix --wait` follows
+                                  # its loop and `magnum open` shows its fixer; the refusal lifts with the next build;
                                   # `magnum config` fails on it, and the daemons take it as "off"
 fix_max_active = 2                # fix loops at once across your PRs, in fix copies and per-PR checkouts alike (at
                                   # least 1); fixes do not count toward max_active

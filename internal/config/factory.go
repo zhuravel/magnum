@@ -692,12 +692,11 @@ func (f Factory) Fixes() bool { return f.Fix == FactoryFixOn }
 // commands and the screens' keys reach it for a PR it fixes (the decide's,
 // the CI fix's and the merge's among them; T7c: "The fix actions on a PR
 // the factory fixes go to the factory daemon"), and `magnum fix --wait`
-// follows its loop (T7d: "`magnum fix --wait` and `magnum open` on a PR the
-// factory fixes"); but `magnum open` on its loop (T7d) lands with the next
-// build of the fix lane, and T7's last commit drops this: `magnum config`
-// fails on it, so no daemon is installed
-// or restarted on it, and a daemon that starts on it anyway treats the key as
-// off and says so.
+// follows its loop and `magnum open` shows its fixer (T7d: "`magnum fix
+// --wait` and `magnum open` on a PR the factory fixes"); T7's last commit
+// drops this. Until then `magnum config` fails on it, so no daemon is
+// installed or restarted on it, and a daemon that starts on it anyway
+// treats the key as off and says so.
 func (f Factory) FixOnRefused() string {
 	if f.Fix != FactoryFixOn {
 		return ""
@@ -712,8 +711,8 @@ func (f Factory) FixOnRefused() string {
 		`the board, magnum status and the factory screen read its loop of a PR it fixes, and it answers the drop of its held ` +
 		`merge, the dry runs of fix off, on and done, magnum fix on a next cycle still waiting in line, --done on a merge ready, ` +
 		`the stop of a loop record that does not read and the drain, which a loop that waits on it does not hold, and the CLI's ` +
-		`fix commands and the screens' keys reach it for a PR it fixes and magnum fix --wait follows its loop, but magnum open on its ` +
-		`loop lands with the next build of the fix lane; set it to "off" until then (the daemons treat it as off)`
+		`fix commands and the screens' keys reach it for a PR it fixes, magnum fix --wait follows its loop and magnum open shows its ` +
+		`fixer; the refusal lifts with the next build of the fix lane; set it to "off" until then (the daemons treat it as off)`
 }
 
 // FactoryFixerFor is the factory's fixer (FactoryFixerRole) for the PRs of

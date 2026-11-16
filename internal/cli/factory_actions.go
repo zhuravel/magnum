@@ -357,7 +357,9 @@ func (a *factoryActions) Abort(ctx context.Context, ref string) (tui.ActionResul
 
 // OpenPR steps into magnum's pane of PR ref (the judge's, or the fixer's
 // while its loop works), as the board's o does (magnum open), restoring a
-// parked one in a slot; the screen asked y/N first then.
+// parked one in a slot; the screen asked y/N first then. For a PR the
+// factory fixes it is the factory's fixer's pane, in the factory's herdr
+// session, and nothing is restored (open_factory.go).
 func (a *factoryActions) OpenPR(ctx context.Context, ref string) (tui.ActionResult, error) {
 	if a.board == nil {
 		return tui.ActionResult{}, errNoBoard

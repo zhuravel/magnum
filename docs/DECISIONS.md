@@ -32378,6 +32378,39 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestAQuietEndSaysItPushedNothingInTheFollowersWords (the words the follower tells that end by). The refusal of
     `[factory] fix = "on"` stays; FixOnRefused, the defaults comment and the README drop `--wait` from what the build
     lacks.
+  - `magnum open` and `o` on a PR the factory fixes (item 2, N1, N2). They show the factory's fixer. open reads the
+    owner row through T7c's fixOwnerOf, so a row that does not parse refuses in its words (R3). The PR's fix work
+    comes from the factory's registry (its pr_work id). The fixer's session comes from the factory's agents.db,
+    through T7a2's openFactoryAgents (read only, never made, never migrated; no second opener): the open session
+    (starting or live, with a pane recorded) of the role config.FactoryFixerFor names, on the owner row whose node id
+    runtime.FixWorkOf reads as that work, never a row by its number (a task's row may share it).
+  - The factory's herdr session (N1). The factory's panes are in `[factory] herdr_session` on its `herdr_socket`, not
+    in magnum's. actDeps' Herdr and PaneSession are magnum's. So open focuses through a client of Config.FactoryHerdr,
+    as the factory daemon makes its own (actDeps.FactoryHerdr, herdr's client of that socket), and reveals that
+    session by its name. The line says so: "(in the factory's herdr session <name>)".
+  - Nothing is queued. Magnum's restore (ReqOpen) is never sent for such a PR: it claims a slot of magnum's and holds
+    the PR there. A fixer with no open pane says "the factory's fixer fx-fixer is not at work: no pane of it is open;
+    `magnum fix <ref>` brings it back". A pane herdr no longer has (agent not found) says "the factory's fixer pane is
+    gone (herdr's <session> session has no agent <name>); `magnum fix <ref>` brings it back". No agents store says
+    no agent of the factory ran here yet, and a PR the factory has no fix work of says `magnum fix <ref>` starts it.
+    The board's rows (prsOpenFacts) and the factory screen's PR states (openFacts) say o restores nothing for such a
+    PR, so o asks no restore's question.
+  - `--role` (the choice). The factory's fixer named (fx-fixer, which no watch of magnum's runs, so actKnownRole
+    takes it on a PR the factory fixes) is the same as none. A review role of the watch goes to magnum's panes by
+    open's rule: magnum reviews the PR whoever fixes it (its re-reviews of the factory's pushes run in those panes),
+    as r, R, z, M and U stay magnum's on the factory screen, and focusing a live pane changes nothing. But the
+    restore is not part of it: a parked session of such a role is refused, naming `magnum review <ref>`, with nothing
+    queued. Magnum's own fix role is refused: it does not fix the PR, and its session is from before the flip.
+  - Rows, each failing first with the owner branch cut (the base focused magnum's judge):
+    TestOOnAFactoryPRRowOpensTheFactorysFixerPane (factory_pr_actions_test, the twin of
+    TestOOnAPRRowOpensMagnumsPane), TestOpenOfAFactoryPRFocusesTheFactorysFixerPane (open_test, the twin of
+    TestOpenFocusesTheFixerWhileItWorks: a live pane in a session and socket other than magnum's, fx-fixer named, a
+    gone pane, a fixer not at work, one starting with no pane yet, a task's row numbered like the work, no agents
+    store (and none made), no fix work, an owner row that does not parse, magnum's fix role named),
+    TestOpenOfAFactoryPRWithAReviewRoleOpensMagnumsPaneButRestoresNone, TestTheFactorysHerdrClientIsOnTheFactorysSocket,
+    TestBoardRowsOfAFactoryPRSayOpenRestoresNothing and, in the factory,
+    TestPRStatesOfAPRTheFactoryFixesSayMagnumsOpenRestoresNothing. The refusal of `[factory] fix = "on"` stays: its
+    list of what the build lacks is empty, and its words say the refusal lifts with the next build.
 
 ## Learned rules
 

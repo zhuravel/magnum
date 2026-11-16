@@ -4245,6 +4245,16 @@ the `c` key of the board, the status dashboard and the factory screen start a CI
   names the hold says when it starts, as before; one that nothing names held (no verdict, or "at the factory's
   next tick") is followed from its start. `--timeout` and `--json` work as for Magnum's loop, and a registry that
   does not read is said and read again at the next poll.
+- `magnum open` and `o` (the board's and the factory screen's) on a PR the factory fixes show the factory's fixer:
+  its open session on the PR's fix work, read from the factory's agents store (read only, never made or migrated),
+  focused through a client of the factory's herdr session (`[factory] herdr_session` on its `herdr_socket`) and
+  that session revealed (`zhuravel/trial#5 fx-fixer: focused …; … (in the factory's herdr session factory)`). A
+  fixer with no pane open, a pane herdr no longer has, no agents store, or no fix work of the factory's on the PR
+  says so, and `magnum fix <ref>` brings the fixer back; nothing is queued, and Magnum never restores a session of
+  such a PR (the board's and the screen's `o` ask no restore's question). `--role fx-fixer` is the same; `--role`
+  naming a review role of the watch focuses Magnum's live pane of it, as Magnum reviews the PR whoever fixes it,
+  but a parked one is refused rather than restored; Magnum's own fix role is refused. An owner row that does not
+  read is refused, as for the fix commands.
 - `magnum logs <ref>` shows `fix.start`, `fix.conflict_unchecked`, `fix.compacted`, `fix.fresh_session`, `fix.context_unknown`,
   `fix.pushed`, `fix.push_confirming`, `fix.push_confirmed`, `fix.push_confirmed_late`, `fix.replied`, `fix.waiting`,
   `fix.round_ignored`, `fix.needs_you`, `fix.time_up`,
@@ -4735,8 +4745,8 @@ stages = [
   loop of a PR it fixes (below), and it answers the drop of its held merge, the dry runs of fix off, on and done,
   `magnum fix` on a next cycle still waiting in line, `--done` on a merge ready, the stop of a loop record that does not
   read and the drain, which a loop that waits on it does not hold, and the CLI's fix commands and the screens' keys
-  reach it for a PR it fixes (above) and `magnum fix --wait` follows its loop, but `magnum open` on its loop comes
-  with the next build of the fix lane, so
+  reach it for a PR it fixes (above), `magnum fix --wait` follows its loop and `magnum open` shows its fixer; the
+  refusal lifts with the next build of the fix lane, so until then
   `magnum config` (which `magnum install`, `daemon-restart` and `factory install` run with the build that will run)
   fails on it, and a daemon that starts on it anyway takes it as `"off"` and says so in its log. What the lane does
   once the key is on: it imports, once per handover, the records

@@ -72,6 +72,12 @@ type actDeps struct {
 	// light mode (ui open) it is the session the plugin ran in.
 	Herdr       actHerdr
 	PaneSession herdr.Session
+	// FactoryHerdr is a client of the factory's herdr session ([factory]
+	// herdr_session on its herdr_socket, Config.FactoryHerdr), where the
+	// factory's panes are: `magnum open` of a PR the factory fixes focuses
+	// its fixer there (open_factory.go); nil is herdr's own client of its
+	// socket.
+	FactoryHerdr func(herdr.Session) actHerdr
 	// GitHub is the read client of an identity; GHEnv its env overlay for
 	// `gh api` calls made directly (repository lookup). PrepareIdentity
 	// must run first: a GitHub App identity mints or refreshes its

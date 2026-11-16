@@ -3,6 +3,8 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +12,9 @@ import (
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/fixwork"
+	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/reveal"
 	"github.com/zhuravel/magnum/internal/store"
@@ -272,6 +277,204 @@ func TestOpenFocusesTheFixerWhileItWorks(t *testing.T) {
 	}
 	if got := strings.Join(h.hd.focused, ","); got != "mg-talkable-5-fix,mg-talkable-5-judge,mg-talkable-5-fix" {
 		t.Fatalf("focused %v", h.hd.focused)
+	}
+}
+
+// factoryOpen is a factory harness whose shop PR (pr) the factory fixes,
+// with its fix work held (w; none when work is false), and whose factory
+// panes are in the herdr session "fx-panes" on a socket of its own, apart
+// from magnum's (amendment N1 of T7d): the clients made of the factory's
+// session are recorded in sessions and focus through fake; magnum's judge
+// and its own fixer of the PR, from before the flip, are live in magnum's
+// session.
+type factoryOpen struct {
+	*factoryHarness
+	pr       store.PR
+	w        registry.PRWork
+	fake     *actFakeHerdr
+	sessions []herdr.Session
+}
+
+func newFactoryOpen(t *testing.T, work bool) *factoryOpen {
+	t.Helper()
+	fo := &factoryOpen{factoryHarness: newFactoryHarness(t), fake: &actFakeHerdr{}}
+	fo.d.Cfg.Factory.HerdrSession, fo.d.Cfg.Factory.HerdrSocket = "fx-panes", filepath.Join(fo.home, "fx-panes.sock")
+	fo.pr = fo.ownPR(store.PRReviewed)
+	if work {
+		fo.w = fo.f.work(trialRepo, 5, registry.PRWorkHeld, 1, nil)
+	}
+	fo.session(fo.pr.ID, "codex-judge", store.SessionLive, "mg-trial-5-judge", "p_1", "w_1")
+	fo.session(fo.pr.ID, "claude-fix", store.SessionLive, "mg-trial-5-fix", "p_2", "w_1")
+	fo.d.FactoryHerdr = func(s herdr.Session) actHerdr {
+		fo.sessions = append(fo.sessions, s)
+		return fo.fake
+	}
+	return fo
+}
+
+// namedPane gives session s of the agents store as its herdr agent, agent.
+func namedPane(t *testing.T, as *store.Store, s store.Session, agent string) {
+	t.Helper()
+	if err := as.UpdateSession(context.Background(), s.ID, func(u *store.SessionUpdate) {
+		u.Set("agent_name", agent)
+		u.Set("herdr_pane_id", "fp_"+agent)
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// fixerAt is the factory's fixer session of the shop PR's fix work in the
+// factory's agents store, in state, its herdr agent named agent ("" for
+// none recorded).
+func (fo *factoryOpen) fixerAt(t *testing.T, state, agent string) {
+	t.Helper()
+	as := fixerStore(t, fo.c.Layout)
+	s := fixerPane(t, as, fo.w, config.FactoryFixerRole, state, herdr.StatusIdle)
+	if agent != "" {
+		namedPane(t, as, s, agent)
+	}
+}
+
+// The twin of TestOpenFocusesTheFixerWhileItWorks for a PR the factory
+// fixes: `magnum open` (and the board's o) with no --role, or with the
+// factory's fixer named, shows the factory's fixer: its session on the
+// owner row of the PR's fix work in the factory's agents store, focused
+// through a client of the factory's herdr session, its socket and its
+// name apart from magnum's (amendment N1), and that session revealed; never
+// magnum's own fixer of the PR from before the flip, nor its judge. A pane
+// herdr no longer has, a fixer with no pane open, no agents store, and a PR
+// the factory has no fix work of each say what is so and how to get the
+// fixer back, and queue nothing in either requests table: magnum's restore
+// is never sent for such a PR. An owner row that does not parse is refused
+// in ruling R3's words (amendment N2), and so is magnum's fix role named.
+func TestOpenOfAFactoryPRFocusesTheFactorysFixerPane(t *testing.T) {
+	const back = "`magnum fix zhuravel/trial#5` brings it back"
+	live := func(t *testing.T, fo *factoryOpen) { fo.fixerAt(t, store.SessionLive, "fx-fix-trial-5") }
+	for _, tc := range []struct {
+		name  string
+		args  []string
+		work  bool // the factory has fix work of the PR (held)
+		setup func(t *testing.T, fo *factoryOpen)
+		code  int
+		want  string
+	}{
+		{name: "a live pane", work: true, setup: live, code: 0, want: "zhuravel/trial#5 fx-fixer: focused fx-fix-trial-5"},
+		{name: "the factory's fixer named", args: []string{"--role", "fx-fixer"}, work: true, setup: live, code: 0,
+			want: "zhuravel/trial#5 fx-fixer: focused fx-fix-trial-5"},
+		{name: "a gone pane", work: true, code: 1, want: "zhuravel/trial#5: the factory's fixer pane is gone (herdr's fx-panes session has no agent " +
+			"fx-fix-trial-5); " + back,
+			setup: func(t *testing.T, fo *factoryOpen) {
+				live(t, fo)
+				fo.fake.focusErr = map[string]error{"fx-fix-trial-5": &herdr.Error{Code: herdr.CodeAgentNotFound, Message: "no agent"}}
+			}},
+		{name: "a fixer not at work", work: true, code: 1, want: "zhuravel/trial#5: the factory's fixer fx-fixer is not at work: no pane of it is open; " +
+			back, setup: func(t *testing.T, fo *factoryOpen) { fo.fixerAt(t, store.SessionParked, "") }},
+		{name: "a fixer starting with no pane yet", work: true, code: 1, want: "the factory's fixer fx-fixer is not at work: no pane of it is open",
+			setup: func(t *testing.T, fo *factoryOpen) { fo.fixerAt(t, store.SessionStarting, "") }},
+		{name: "a task's row numbered like the work", work: true, code: 1, want: "the factory's fixer fx-fixer is not at work",
+			setup: func(t *testing.T, fo *factoryOpen) {
+				as := fixerStore(t, fo.c.Layout)
+				_, task := inspSeedPR(t, as, "factory/tasks", int(fo.w.ID), store.PRReviewed, nil)
+				namedPane(t, as, paneAt(t, as, task.ID, config.FactoryFixerRole, store.SessionLive, herdr.StatusWorking), "fx-task-agent")
+			}},
+		{name: "no agents store", work: true, code: 1,
+			want: "zhuravel/trial#5: the factory's fixer fx-fixer has no pane: no agent of the factory ran here yet; " + back},
+		{name: "no fix work of the factory's", code: 1, want: "zhuravel/trial#5: the factory's fixer fx-fixer has not worked on this PR: " +
+			"`magnum fix zhuravel/trial#5` starts it"},
+		{name: "an owner row that does not parse", work: true, code: 1,
+			want: "zhuravel/trial#5: who fixes this PR cannot be read: its owner row does not parse",
+			setup: func(t *testing.T, fo *factoryOpen) {
+				live(t, fo)
+				fo.f.kv(fixwork.KVPRFixOwner(fo.pr.ID), "{not json")
+			}},
+		{name: "magnum's fix role named", args: []string{"--role", "claude-fix"}, work: true, setup: live, code: 1,
+			want: "zhuravel/trial#5: the factory fixes this PR, so magnum's claude-fix has no pane of its fixes: the factory's fixer is fx-fixer"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fo := newFactoryOpen(t, tc.work)
+			if tc.setup != nil {
+				tc.setup(t, fo)
+			}
+			if code := fo.cmd("open", append([]string{shopRef}, tc.args...)...); code != tc.code {
+				t.Fatalf("exit %d, want %d: %s%s", code, tc.code, fo.out.String(), fo.errb.String())
+			}
+			actContains(t, fo.out.String()+fo.errb.String(), tc.want)
+			if len(fo.hd.focused) != 0 {
+				t.Errorf("magnum's herdr session focused %v: magnum's panes of a PR the factory fixes", fo.hd.focused)
+			}
+			if mreqs, freqs := fo.requests(), fo.freqs(); len(mreqs) != 0 || len(freqs) != 0 {
+				t.Errorf("magnum's requests %+v and the factory's %v, want none queued", mreqs, freqKinds(freqs))
+			}
+			if tc.code != 0 {
+				if len(fo.fake.focused) != 0 {
+					t.Errorf("the factory's session focused %v", fo.fake.focused)
+				}
+				return
+			}
+			fs := fo.d.Cfg.FactoryHerdr()
+			if len(fo.sessions) != 1 || fo.sessions[0] != fs || fs.Socket == fo.d.Cfg.Herdr.Socket || fs.Name != "fx-panes" {
+				t.Errorf("the focus went through %+v, want the factory's session %+v, apart from magnum's socket %s", fo.sessions, fs,
+					fo.d.Cfg.Herdr.Socket)
+			}
+			if !slices.Equal(fo.fake.focused, []string{"fx-fix-trial-5"}) {
+				t.Errorf("the factory's session focused %v, want the fixer's agent", fo.fake.focused)
+			}
+			if len(fo.reveals) != 1 || fo.reveals[0].Session != "fx-panes" {
+				t.Errorf("reveals %+v, want the factory's session revealed", fo.reveals)
+			}
+			actContains(t, fo.out.String(), "in the factory's herdr session fx-panes")
+		})
+	}
+	t.Run("no agents store is made", func(t *testing.T) {
+		fo := newFactoryOpen(t, true)
+		if code := fo.cmd("open", shopRef); code != 1 {
+			t.Fatalf("exit %d", code)
+		}
+		if fsx.Exists(fo.c.Layout.FactoryAgentsDB()) {
+			t.Error("open made the factory's agents store")
+		}
+	})
+}
+
+// Without a test's client, the client of the factory's herdr session is
+// herdr's own on that session's socket, never magnum's.
+func TestTheFactorysHerdrClientIsOnTheFactorysSocket(t *testing.T) {
+	d := &actDeps{Herdr: &herdr.Client{Socket: "/magnum.sock"}}
+	c, ok := d.factoryHerdrOf(herdr.Session{Name: "fx-panes", Socket: "/fx-panes.sock"}).(*herdr.Client)
+	if !ok || c.Socket != "/fx-panes.sock" {
+		t.Fatalf("the factory's client %+v, want herdr's own on /fx-panes.sock", c)
+	}
+}
+
+// --role naming one of magnum's review roles on a PR the factory fixes
+// keeps open's rule for magnum's panes: magnum reviews the PR whoever fixes
+// it, so its live judge is focused in magnum's session. Its restore is
+// not: a parked review session of such a PR is refused, naming `magnum
+// review`, and magnum's restore (ReqOpen), which would hold the PR in a
+// slot of magnum's, is never queued.
+func TestOpenOfAFactoryPRWithAReviewRoleOpensMagnumsPaneButRestoresNone(t *testing.T) {
+	fo := newFactoryOpen(t, true)
+	if code := fo.cmd("open", shopRef, "--role", "judge"); code != 0 {
+		t.Fatalf("exit %d: %s", code, fo.errb.String())
+	}
+	if !slices.Equal(fo.hd.focused, []string{"mg-trial-5-judge"}) || len(fo.fake.focused) != 0 || len(fo.reveals) != 1 ||
+		fo.reveals[0].Session == "fx-panes" {
+		t.Fatalf("magnum's session focused %v, the factory's %v, reveals %+v; want magnum's judge in magnum's session", fo.hd.focused,
+			fo.fake.focused, fo.reveals)
+	}
+
+	parked := newFactoryOpen(t, true)
+	if _, err := parked.st.CreateSession(parked.ctx, store.Session{PRID: parked.pr.ID, Role: "claude-review", State: store.SessionParked,
+		SessionID: new("u-claude"), StartedAt: parked.now.Add(-time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if code := parked.cmd("open", shopRef, "--role", "claude-review", "--yes"); code != 1 {
+		t.Fatalf("exit %d, want 1: %s", code, parked.out.String())
+	}
+	actContains(t, parked.errb.String(), "the claude-review session of zhuravel/trial#5 is parked, and the factory fixes this PR: magnum restores "+
+		"no session of it (the restore would hold the PR in a slot of magnum's); `magnum review zhuravel/trial#5` lays out new panes")
+	if mreqs := parked.requests(); len(mreqs) != 0 {
+		t.Errorf("magnum's requests %+v, want no restore queued", mreqs)
 	}
 }
 

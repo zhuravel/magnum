@@ -1079,6 +1079,34 @@ func TestPRStatesSayWhatMagnumsOpenDoes(t *testing.T) {
 	}
 }
 
+// The twin for a PR the factory fixes: magnum's open of it shows the
+// factory's fixer and never restores it in a slot of magnum's
+// (cli/open_factory.go), so its state says open restores nothing, its
+// judge parked or not, and the screen's o asks no restore's question.
+func TestPRStatesOfAPRTheFactoryFixesSayMagnumsOpenRestoresNothing(t *testing.T) {
+	l, st := magnumLayout(t)
+	ctx := t.Context()
+	parked := magnumPR(t, st, 7, strings.Repeat("ab", 20), nil)
+	if _, err := st.CreateSession(ctx, store.Session{PRID: parked.ID, Role: store.RoleJudge, State: store.SessionParked, AgentName: new("mg-judge")}); err != nil {
+		t.Fatal(err)
+	}
+	owner, err := fixwork.FixOwner{Owner: fixwork.OwnerFactory, At: time.Now().Add(-time.Hour), By: "magnum fix --handover"}.Value()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetKV(ctx, fixwork.KVPRFixOwner(parked.ID), owner); err != nil {
+		t.Fatal(err)
+	}
+	ref := PRRef{"example/shop", 7}
+	views, err := NewMagnum(l, openWatchConfig()).PRStates(ctx, []PRRef{ref})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := views[ref]; v.OpenRestores {
+		t.Errorf("a PR the factory fixes, its judge parked: restores %v, want none", v.OpenRestores)
+	}
+}
+
 // roundRun records a run of magnum's on pr in round with role at at on
 // head; a reviewID above zero makes it the run that posted that review,
 // verified 2 minutes after it was created.

@@ -22,6 +22,9 @@ type openOpts struct {
 	role, workspace, cwd           string
 	noReveal, newWindow, json, yes bool
 	timeout                        time.Duration
+	// factory is set for one of magnum's review panes of a PR the factory
+	// fixes (--role): open's rule for them, but no restore (openRestore).
+	factory bool
 }
 
 func newOpenCmd(c *Context) *cobra.Command {
@@ -37,7 +40,13 @@ func newOpenCmd(c *Context) *cobra.Command {
 			"--json and a script, which restore at once); a focus of a live pane asks nothing. When the "+
 			"role's pane is gone (its session lost or closed, as magnum closes a retired session's pane), a live agent "+
 			"pane of the PR is focused instead, the judge's first; with none, a parked session of another role the watch runs "+
-			"restores the PR when no --role is given (the newest one), else `magnum review` lays out new panes.",
+			"restores the PR when no --role is given (the newest one), else `magnum review` lays out new panes.\n\n"+
+			"On a PR the factory fixes (handed over: `magnum fix --handover`), open with no --role (or --role fx-fixer) shows the "+
+			"factory's fixer: its open session on the PR's fix work, read from the factory's agents store, focused in the "+
+			"factory's herdr session ([factory] herdr_session) and revealed there. A fixer with no pane open, a pane herdr no "+
+			"longer has, or no agent of the factory yet says so, and `magnum fix <ref>` brings the fixer back; nothing is queued, "+
+			"and magnum never restores a session of such a PR. --role naming a review role of the watch focuses magnum's live "+
+			"pane as before (a parked one is refused, not restored), and magnum's own fix role is refused.",
 		func(pos []string) int { return runOpen(c, o, pos) })
 	fs := cmd.Flags()
 	fs.StringVar(&o.role, "role", "", "pane to focus: "+roleFlagHelp)
@@ -76,7 +85,7 @@ func runOpen(c *Context, o openOpts, pos []string) int {
 }
 
 func openMain(ctx context.Context, c *Context, d *actDeps, ref string, o openOpts) int {
-	if err := actKnownRole(d.Cfg, o.role); err != nil {
+	if err := actKnownRole(d.Cfg, o.role); err != nil && !isFactoryFixer(d.Cfg, o.role) {
 		return actUsage(c, "open", err.Error(), openUsage)
 	}
 	t, err := d.resolve(ctx, ref, o.workspace, o.cwd)
@@ -85,6 +94,24 @@ func openMain(ctx context.Context, c *Context, d *actDeps, ref string, o openOpt
 	}
 	if !t.hasPR() {
 		return cmdFail(c, "open", fmt.Errorf("slot %s holds no PR", t.Slot.Name))
+	}
+	// A PR the factory fixes (open_factory.go): its fixer's pane is the
+	// factory's, and magnum restores none of its panes.
+	owned, err := fixOwnerOf(ctx, d.Store, t.PR.ID)
+	if err != nil {
+		label := d.actLabel(t.full(), t.PR.Number)
+		return openFail(c, o, actFocusResult{PR: label, URL: t.PR.URL}, fmt.Errorf("%s: %w", label, err))
+	}
+	if owned {
+		label := d.actLabel(t.full(), t.PR.Number)
+		fixer, err := openFactoryRole(d.Cfg, t, label, o.role)
+		switch {
+		case err != nil:
+			return openFail(c, o, actFocusResult{PR: label, URL: t.PR.URL, Role: o.role}, err)
+		case fixer:
+			return openFactoryFixer(ctx, c, d, t, label, o)
+		}
+		o.factory = true
 	}
 	named := strings.TrimSpace(o.role) != ""
 	if !named {
@@ -218,6 +245,12 @@ func openRestore(ctx context.Context, c *Context, d *actDeps, t actTarget, role,
 		return store.Session{}, fmt.Errorf("%s has no %s session yet (PR state %s): `magnum review %s` starts one", label, actRoleName(role), t.PR.State, label)
 	}
 	hint := openResumeHint(d.Cfg, parked)
+	if o.factory && !starting {
+		// A restore claims a slot of magnum's and holds the PR there for you:
+		// on a PR the factory fixes it is never asked (nothing is queued).
+		return store.Session{}, fmt.Errorf("the %s session of %s is parked, and the factory fixes this PR: magnum restores no session of it "+
+			"(the restore would hold the PR in a slot of magnum's); `magnum review %s` lays out new panes%s", actRoleName(role), label, label, hint)
+	}
 	reqID := int64(0)
 	hold := d.Cfg.Daemon.OpenHold.Duration
 	if !starting && d.StdinTTY && d.StdoutTTY && !o.yes && !o.json && !d.confirm(ctx, c.Stderr, tui.OpenRestoreQuestion(label, hold)) {

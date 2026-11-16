@@ -242,6 +242,38 @@ func TestOOnAPRRowOpensMagnumsPane(t *testing.T) {
 	}
 }
 
+// The twin of TestOOnAPRRowOpensMagnumsPane for a PR the factory fixes:
+// o on its row of the factory screen runs the board's own open, which
+// shows the factory's fixer: its pane is focused through a client of the
+// factory's herdr session, apart from magnum's, and that session comes to
+// the front; magnum's judge of the PR, live in magnum's session, is not
+// focused, and nothing is queued in either requests table.
+func TestOOnAFactoryPRRowOpensTheFactorysFixerPane(t *testing.T) {
+	fo := newFactoryOpen(t, true)
+	fo.fixerAt(t, store.SessionLive, "fx-fix-trial-5")
+	board := newScreenActions(fo.c)
+	defer board.Close()
+	act := newFactoryActions(loaded(t, fo.c), &factoryScreenSource{c: loaded(t, fo.c), now: inspNow}, board)
+	res, err := act.OpenPR(fo.ctx, shopRef)
+	if err != nil {
+		t.Fatalf("open: %v (%s)", err, fo.errb.String())
+	}
+	if !slices.Equal(fo.fake.focused, []string{"fx-fix-trial-5"}) || len(fo.hd.focused) != 0 || len(fo.reveals) != 1 ||
+		fo.reveals[0].Session != "fx-panes" {
+		t.Errorf("the factory's session focused %v, magnum's %v, reveals %+v; want the factory's fixer in its session", fo.fake.focused,
+			fo.hd.focused, fo.reveals)
+	}
+	if len(fo.sessions) != 1 || fo.sessions[0] != fo.d.Cfg.FactoryHerdr() {
+		t.Errorf("the focus went through %+v, want the factory's session", fo.sessions)
+	}
+	if !strings.Contains(res.Text, "fx-fixer: focused fx-fix-trial-5") {
+		t.Errorf("the screen's text %q", res.Text)
+	}
+	if mreqs, freqs := fo.requests(), fo.freqs(); len(mreqs) != 0 || len(freqs) != 0 {
+		t.Errorf("magnum's requests %+v and the factory's %v, want none queued", mreqs, freqKinds(freqs))
+	}
+}
+
 // r, R, z, M and U on a PR's row of the factory screen run the board's own
 // calls (screenActions.Review, Snooze, Unsnooze, Mute, Unmute): magnum's
 // review, snooze (as "the board", for 2h, or its lift), mute and unmute

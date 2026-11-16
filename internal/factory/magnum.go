@@ -890,8 +890,12 @@ func (m *magnumRegistry) heldMergeDiff(ctx context.Context, st *store.Store, rep
 
 // openFacts fills what magnum's open of PR v (of repository full) does,
 // from its sessions in st: whether it restores the PR (OpenRestores) and how
-// long a restore holds it.
+// long a restore holds it. The open of a PR the factory fixes shows the
+// factory's fixer and restores nothing (cli/open_factory.go).
 func (m *magnumRegistry) openFacts(ctx context.Context, st *store.Store, v *PRState, full string) error {
+	if v.owned {
+		return nil
+	}
 	ss, err := st.SessionsByPR(ctx, v.ID)
 	if err != nil {
 		return err
