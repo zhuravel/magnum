@@ -30856,6 +30856,19 @@ skill versions); people add theirs to the sections before it, at the end of the 
     - The look's base for a PR whose base_ref is empty stays the default branch, where the engine's baseConflict
       refused ("its base branch is not known yet") and T4c.1's jobBase merges nothing: P3-5 of T4d.1's review, for
       T4d.2's item 0 with its row (magnum's poll always writes base_ref, so no live PR has none).
+- **The held push fetches the base through the fix lane's one fetcher** (2026-11-16, the merge of the T4d.1 merge
+  into master with T4c.2; the binding lines of T4c.2's review). T4c.2's pushHeld fetched the base into the clone
+  that holds the merge with a call of git.FetchBranch of its own, within fixRequestFetch; it now calls fix_base.go's
+  fetchBase, the one fetch of a base the entry above keeps for the merge's look at the base, the handed merge's push
+  and the look, as the engine's pushHeld calls its fetchBase. The bound stays fixRequestFetch (30 s), and a fetch
+  past it now names it ("the fetch of master: the fetch of master took over 30 seconds: …", wrapped as the engine's
+  and as pushHanded's); a fetch that fails or runs out still pushes nothing and keeps the merge held for P. Row:
+  TestTheHeldPushFetchesTheBaseThroughTheLanesOneFetcher (a fetch held past a bound of 1 second: fix.failed names
+  the bound, nothing pushed, the merge held, no drop), failing on pushHeld's own fetch (its error named no bound). A
+  fetchBase that fetches nothing now fails a held-push row and a look row alike: that test,
+  TestPOnAHeldMergePushesItWithTheWorkflowsTokenAfterTheBoundY (no fetch of master into the main clone),
+  TestTheLooksBaseFetchRunsOffTheLoop and TestOneBaseFetchServesEveryPROfAClone; on the merge commit the held-push
+  rows passed it.
 
 ## Learned rules
 

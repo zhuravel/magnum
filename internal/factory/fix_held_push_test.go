@@ -297,6 +297,31 @@ func TestAGitErrorReadingTheHeldRefKeepsTheHold(t *testing.T) {
 	}
 }
 
+// The held push fetches the base through the fix lane's one fetcher
+// (fix_base.go's fetchBase, DECISIONS "The merge of T4d.1 with T4c.1: one
+// fetch of a PR's base, and the seams"), as the push of a handed merge and
+// the look's base check do, within fixRequestFetch: a fetch past it says
+// so, naming the bound, nothing is pushed, and the merge stays held for P.
+func TestTheHeldPushFetchesTheBaseThroughTheLanesOneFetcher(t *testing.T) {
+	r := holdMerged(t)
+	asked := r.heldPlan().Asked
+	r.e.requestFetch = time.Second // fixRequestFetch, shortened
+	r.git.set(func(g *fakeMergeGit) { g.gates = map[string]chan struct{}{"fetch": make(chan struct{})} })
+	if q := r.heldY(asked); q.State != registry.RequestDone || q.Result != heldPushing {
+		t.Fatalf("the y: %s %q", q.State, q.Result)
+	}
+	r.wantNoPush()
+	if _, ok := r.heldRecord(); !ok {
+		t.Error("the held merge went")
+	}
+	if evs := r.events(0, "fix.held_dropped"); len(evs) != 0 {
+		t.Errorf("fix.held_dropped %+v", evs)
+	}
+	if evs := r.eventsWith("fix.failed", "the fetch of master took over 1 second"); len(evs) != 1 {
+		t.Errorf("fix.failed %+v, want one that names the fetch's bound", r.events(0, "fix.failed"))
+	}
+}
+
 // A held merge whose workflow objects are forged after the hold is dropped
 // at the y, never pushed (the push's check and the hold's passed; the y's
 // finds it).

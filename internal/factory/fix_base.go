@@ -9,7 +9,9 @@ package factory
 // merge with that tip (`git merge-tree`: no ref, index or work tree
 // written). Off the loop they run in the merge's look at the base
 // (baseConflict, a goParent step), the push of a fixer's handed merge
-// (pushHanded, a goParent step, the fetch alone) and the look's base check
+// (pushHanded, a goParent step, the fetch alone), the push of a merge held
+// for your y (pushHeld, a goParent step, the fetch alone into the clone
+// that holds it; fix_held_push.go) and the look's base check
 // (lookFetchBase on goBackground, whose recorded tip a later tick checks
 // with mergeConflictsAt); on the loop, in the two request handlers that may
 // fetch (requestLook: the plan of a merge of the parent and the ask of a

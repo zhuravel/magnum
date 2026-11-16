@@ -294,10 +294,7 @@ func (e *Engine) pushHeld(ctx context.Context, t heldTarget, job *parentJob) (he
 	case !filepath.IsAbs(h.Clone):
 		return refuse("the held merge names no clone that holds it", true)
 	}
-	fctx, cancel := context.WithTimeout(ctx, e.requestFetchBound())
-	err := git.FetchBranch(fctx, h.Clone, h.Base)
-	cancel()
-	if err != nil {
+	if err := fetchBase(ctx, git, h.Clone, h.Base, e.requestFetchBound()); err != nil { // fix_base.go: the lane's one fetch of a base
 		return heldPushResult{}, fmt.Errorf("the fetch of %s: %w", h.Base, err)
 	}
 	d, ok := e.prDetails(ctx, w)
