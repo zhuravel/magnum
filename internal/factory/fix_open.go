@@ -23,10 +23,11 @@ package factory
 // writes, once at the end of its step, the verdict to open.json in the PR
 // work's folder and the ledger to pr_work.ledger_json, each only when it
 // changed. Its needs you go to magnum by request (fix_open_needs.go:
-// lookLift and lookRaise, with magnum's answer read in the facts). It
-// starts nothing and calls no Actions API: the hooks the later branches
-// fill (lookCIBase, lookRuns, lookCIRead, lookDispatch, lookStart) do
-// nothing yet.
+// lookLift and lookRaise, with magnum's answer read in the facts), and its
+// Actions calls go over one batch per step (fix_open_runs.go: lookRuns
+// reads the head's runs and re-runs one that started no job, lookDispatch
+// starts the CI workflow). It starts no fix loop: the hooks the later
+// branches fill (lookCIBase, lookCIRead, lookStart) do nothing yet.
 //
 // The look reads the PR work's records through lookInput alone (the
 // opt-out, the ledger, the CI records, the optional calls, the loop's

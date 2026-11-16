@@ -31299,6 +31299,34 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestEveryNeedOfTheVerdictCarriesItsReason replaces TestTheEnginesWordsThatTheMoveReadsAreStillTheEngines. In
     internal/fixwork it has a row per rule of DecideOpen that makes a need. In internal/engine it has the rows of
     the two needs of openStart. Each row kills the mutant that drops its reason.
+- **T4d.3's merge: the look's ledger rows and its seams with T4d.5** (2026-11-16, T4d.3 merged into master with T4d.5
+  and FU1; the binding rows of T4d.3's review, and Z1 of the merge brief's check).
+  - The ledger. f382363e's lookOpenPR stepped on `lookStep{l: c.in.w.Ledger}`, which shares the PR work's maps, so
+    a change made in place in a map that already held entries was in the ledger lookWrite compares with, and in
+    ledgerWorked's "before", too. T4d.3's Ledger.Clone fixed it. Three rows in internal/factory pin it, each failing
+    with the clone taken out: TestACyclesKeyHandedIntoAnImportedLedgerIsWrittenAndMarksThePRWorked (worked_at stays
+    unset), TestAPruneAloneOfTheHandedKeysIsWritten (the answered key stays) and
+    TestASeedAloneOfTheWaitedReviewersIsWrittenAndMarksThePRWorked (neither written nor worked).
+  - TestALedgersCloneSharesTheBackingOfNoField (internal/fixwork) fills every map, slice and pointer of Ledger by
+    reflection, nested ones included, and fails for any whose clone shares its backing, or that it cannot fill. A
+    field a later branch adds fails it until Clone copies it; TestALedgersCloneSharesNothingWithIt names today's by
+    hand and stays. Mutants: Clone without `slices.Clone(l.Reviews)`, or without Asked.Keys' clone, fails both; a
+    new map field Clone leaves out fails this one alone.
+  - Every need T4d.5's look brings about (a start of the CI workflow asked, failed, refused, or whose run ended
+    without the check; head runs it cannot read; a re-run asked, refused by GitHub, or whose attempt started no job
+    either) comes from openMissingCI or openRerunVerdict through their one needsYou, which carries ReasonCIMissing,
+    so your move is "b: re-run CI on GitHub, or push". None lacked its reason.
+    TestEveryNeedOfTheVerdictCarriesItsReason has a row for each, and the mutant that drops needsYou's reason fails
+    them all.
+  - The order in one look holds, so it has no row: the raise's request to magnum and the late alert run in the
+    acts' switch beside lookDispatch, which DecideOpen's separate paths keep apart (a verdict is Late, Leftovers or
+    Dispatch, never two), and neither calls the Actions API. The batch is released (endActs) after that switch and
+    before lookStart, and the step's ledger copy, with the raise's request (Asked) or the late head (LateToasted),
+    is written once at the step's end, after that release.
+  - The refusal of fix = "on" (FixOnRefused, the defaults comment, the README) names in one wording the re-run, the
+    start and the raise and lift among what the build does, and the open verdict's fix starts and CI fix reads and
+    the CLI's fix commands among what it lacks. fix_open.go's file comment, which T4d.3 wrote on f382363e, said the
+    look calls no Actions API and lookRuns and lookDispatch do nothing; it now says what they do.
 
 ## Learned rules
 

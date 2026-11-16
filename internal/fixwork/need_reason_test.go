@@ -41,6 +41,15 @@ func TestEveryNeedOfTheVerdictCarriesItsReason(t *testing.T) {
 	skipped := Item{Key: "rthread:400", Class: ClassMagnum, Kind: ItemFinding, URL: prPage + "#discussion_r400"}
 	conflict := Item{Key: "conflict:a1a1a1a1a1a1", Class: ClassConflict, Kind: ItemConflict, URL: prPage}
 	threeStarts := []time.Time{openNow.Add(-5 * time.Hour), openNow.Add(-3 * time.Hour), openNow.Add(-time.Hour)}
+	// rule 11's needs of the look's start of the CI workflow and its re-run
+	// (the factory's since T4d.5): each comes from openMissingCI or
+	// openRerunVerdict, at a head whose required check did not run
+	missing := OpenCI{Missing: []string{"Completion"}}
+	noJob := func(r CIRerun) CIRerun { // the head's read found a run that started no job
+		r.Head, r.ReadAt = fixHead, openNow.Add(-90*time.Minute)
+		r.Run = &CINoJob{ID: liveRunID, Workflow: "ci.yml", Attempt: 1, Conclusion: "failure"}
+		return r
+	}
 	for name, c := range map[string]struct {
 		edit    func(f *Facts)
 		verdict string
@@ -92,6 +101,36 @@ func TestEveryNeedOfTheVerdictCarriesItsReason(t *testing.T) {
 		"rule 11: a CI fix that failed":                 {ciFacts(atHead(CIOutcomeFailed, "")), OpenNeedsYou, []string{"ci"}, ReasonCIFix},
 		"rule 11: a required check that did not run": {func(f *Facts) { f.CI = OpenCI{Missing: []string{"Completion"}} }, OpenNeedsYou,
 			[]string{"ci_missing"}, ReasonCIMissing},
+		"rule 11: a required check that did not run, the look to start its workflow": {func(f *Facts) {
+			f.CI, f.CIWorkflow = missing, "ci.yml"
+		}, OpenNeedsYou, []string{"ci_missing"}, ReasonCIMissing},
+		"rule 11: the look's start of the CI workflow failed": {func(f *Facts) {
+			f.CI, f.CIWorkflow = missing, "ci.yml"
+			f.CIStart = CIStart{Head: fixHead, Workflow: "ci.yml", At: openNow.Add(-time.Hour), Failed: "GitHub answered HTTP 422"}
+		}, OpenNeedsYou, []string{"ci_missing"}, ReasonCIMissing},
+		"rule 11: the look's start of the CI workflow refused": {func(f *Facts) {
+			f.CI, f.CIWorkflow = missing, "ci.yml"
+			f.CIStart = CIStart{Head: fixHead, Workflow: "ci.yml", Refused: "the PR changes its own workflows"}
+		}, OpenNeedsYou, []string{"ci_missing"}, ReasonCIMissing},
+		"rule 11: the run of the look's start ended without the check": {func(f *Facts) {
+			f.CI, f.CIWorkflow = missing, "ci.yml"
+			f.CIStart = CIStart{Head: fixHead, Workflow: "ci.yml", At: openNow.Add(-time.Hour), Run: &CIRun{ID: liveRunID, Status: "completed",
+				Conclusion: "failure"}}
+		}, OpenNeedsYou, []string{"ci_missing"}, ReasonCIMissing},
+		"rule 11: the head's runs the look cannot read": {func(f *Facts) {
+			f.CI = missing
+			f.CIRerun = CIRerun{Head: fixHead, ReadAt: openNow.Add(-time.Minute), Unread: true, UnreadWhy: "the App may not read Actions"}
+		}, OpenNeedsYou, []string{"ci_missing"}, ReasonCIMissing},
+		"rule 11: a run that started no job, the look to re-run it": {func(f *Facts) {
+			f.CI, f.CIRerun = missing, noJob(CIRerun{})
+		}, OpenNeedsYou, []string{"ci_missing"}, ReasonCIMissing},
+		"rule 11: the look's re-run GitHub refused": {func(f *Facts) {
+			f.CI, f.CIRerun = missing, noJob(CIRerun{At: openNow.Add(-time.Hour), Failed: "GitHub answered HTTP 403"})
+		}, OpenNeedsYou, []string{"ci_missing"}, ReasonCIMissing},
+		"rule 11: a run that failed to start twice": {func(f *Facts) {
+			f.CI, f.CIRerun = missing, noJob(CIRerun{At: openNow.Add(-time.Hour), Seen: &CIAttempt{Attempt: 2, Status: "completed",
+				Conclusion: "failure", NoJob: true}})
+		}, OpenNeedsYou, []string{"ci_missing"}, ReasonCIMissing},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := idleFacts()
