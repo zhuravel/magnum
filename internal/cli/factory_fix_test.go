@@ -12,6 +12,7 @@ import (
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/factory"
+	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
@@ -168,5 +169,98 @@ func TestFactoryFixImportedPrintsTheCountsAndStopsOnAPRNotImported(t *testing.T)
 	var got factory.ImportCheck
 	if err := json.Unmarshal(dt.stdout.Bytes(), &got); err != nil || got.Differences != 1 || len(got.Apart) != 1 || !got.Apart[0].Fails {
 		t.Fatalf("--json: %+v, %v; want #7 failing", got, err)
+	}
+}
+
+// faultTest is a factory command test (its daemon answers each request
+// with answer, counted in sent) whose config watches example (real work)
+// and zhuravel/trial, the sandbox.
+func faultTest(t *testing.T, sent *[]factory.FixFaultPayload) *daemonGroupTest {
+	t.Helper()
+	dt := newFactoryStartTest(t, 250, func(q registry.Request) (string, string) {
+		var p factory.FixFaultPayload
+		if q.Kind != factory.ReqFixFault || json.Unmarshal(q.Payload, &p) != nil {
+			t.Errorf("request %s %s", q.Kind, q.Payload)
+		}
+		*sent = append(*sent, p)
+		return registry.RequestDone, "armed the confirm fault on " + p.Repo + "#" + strconv.Itoa(p.Number)
+	})
+	cfg := *dt.ctx.preset
+	cfg.Watches = []config.Watch{{Owner: "example", Include: []string{"*"}, Identity: "zhuravel"},
+		{Owner: "zhuravel", Include: []string{"trial"}, Identity: "zhuravel", Sandbox: true}}
+	dt.ctx.preset = &cfg
+	return dt
+}
+
+// The CLI checks the sandbox mark in your config before anything is sent: a
+// PR of a watched repository that is no sandbox (example/shop, a watch of
+// real work) and one of a repository no watch covers are refused, and so is
+// a fault other than confirm; no request goes to the factory daemon, whose
+// own check is the factory's (TestTheConfirmFaultRefusesAPROutsideASandboxWatch
+// in internal/factory).
+func TestTheConfirmFaultRefusesAPROutsideASandboxWatch(t *testing.T) {
+	var sent []factory.FixFaultPayload
+	dt := faultTest(t, &sent)
+	for _, c := range []struct {
+		args []string
+		code int
+		want string
+	}{
+		{[]string{"example/shop#7"}, 1, "example/shop#7: its watch is not marked as a sandbox"},
+		{[]string{"https://github.com/other/repo/pull/3"}, 1, "other/repo#3: its watch is not marked as a sandbox"},
+	} {
+		dt.stderr.Reset()
+		finishTerminal(t, true, "y\n")
+		if code := dt.run("factory", append([]string{"fix", "--fault", "confirm", "--yes"}, c.args...)...); code != c.code ||
+			!strings.Contains(dt.stderr.String(), c.want) {
+			t.Errorf("%q: exit %d, stderr %q; want %d naming %q", c.args, code, dt.stderr, c.code, c.want)
+		}
+	}
+	dt.stderr.Reset()
+	if code := dt.run("factory", "fix", "--fault", "merge", "zhuravel/trial#2", "--yes"); code != 2 || !strings.Contains(dt.stderr.String(), `no fault "merge"`) {
+		t.Errorf("--fault merge: exit %d, stderr %q; want its usage", code, dt.stderr)
+	}
+	if len(sent) != 0 {
+		t.Fatalf("requests sent %+v, want none", sent)
+	}
+}
+
+// On the sandbox's PR the fault asks y/N on a terminal: only y sends the
+// request (the PR, the fault, cli), and the daemon's answer is printed;
+// --yes sends it without the question, also off a terminal, where it is
+// otherwise refused. --fault takes one PR, and neither --json nor a second
+// check.
+func TestTheConfirmFaultAsksYNThenSendsTheRequest(t *testing.T) {
+	var sent []factory.FixFaultPayload
+	dt := faultTest(t, &sent)
+	run := func(input string, tty bool, args ...string) int {
+		dt.stdout.Reset()
+		dt.stderr.Reset()
+		finishTerminal(t, tty, input)
+		return dt.run("factory", append([]string{"fix", "--fault", "confirm"}, args...)...)
+	}
+	if code := run("n\n", true, "zhuravel/trial#2"); code != 1 || len(sent) != 0 || !strings.Contains(dt.stderr.String(), "Arm the confirm fault on zhuravel/trial#2?") {
+		t.Fatalf("n: exit %d, %d sent, stderr %q", code, len(sent), dt.stderr)
+	}
+	if code := run("y\n", false, "zhuravel/trial#2"); code != 1 || len(sent) != 0 || !strings.Contains(dt.stderr.String(), "asks y/N on a terminal") {
+		t.Fatalf("off a terminal: exit %d, %d sent, stderr %q", code, len(sent), dt.stderr)
+	}
+	want := factory.FixFaultPayload{PRRef: factory.PRRef{Repo: "zhuravel/trial", Number: 2}, Fault: factory.FaultConfirm, Surface: "cli"}
+	if code := run("y\n", true, "zhuravel/trial#2"); code != 0 || len(sent) != 1 || sent[0] != want ||
+		!strings.Contains(dt.stdout.String(), "armed the confirm fault on zhuravel/trial#2") {
+		t.Fatalf("y: exit %d, sent %+v, stdout %q, stderr %q", code, sent, dt.stdout, dt.stderr)
+	}
+	if code := run("", false, "zhuravel/trial#2", "--yes"); code != 0 || len(sent) != 2 {
+		t.Fatalf("--yes off a terminal: exit %d, %d sent, stderr %q", code, len(sent), dt.stderr)
+	}
+	for _, args := range [][]string{{}, {"zhuravel/trial#2", "zhuravel/trial#3"}, {"zhuravel/trial#2", "--json"},
+		{"zhuravel/trial#2", "--compare"}} {
+		if code := run("y\n", true, args...); code != 2 || len(sent) != 2 {
+			t.Errorf("%q: exit %d, %d sent; want its usage, nothing sent", args, code, len(sent))
+		}
+	}
+	dt.stderr.Reset()
+	if code := dt.run("factory", "fix", "--compare", "--yes"); code != 2 || !strings.Contains(dt.stderr.String(), "--yes goes with --fault") {
+		t.Errorf("--compare --yes: exit %d, stderr %q", code, dt.stderr)
 	}
 }

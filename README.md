@@ -4300,6 +4300,23 @@ or whether `--handover all` stands, `d` asks you to try again shortly.
   dropped counts as taken. A PR the factory worked since its import is listed apart; one not imported for its
   handover yet, or whose import kept no record of what it took, fails. It exits 1 on any difference or failure,
   and the day stops there; `--json` prints the same. It opens both registries read only and never migrates them.
+- `magnum factory fix --fault confirm <owner/name#N>` is the switch day's fault for the late settle, on the trial's
+  sandbox alone: a `[[watch]]` with `sandbox = true` (default `false`; never set it on a watch of real work). On
+  that watch's PR, the factory's settle fails its read of the PR's head as GitHub's HTTP 502 at each confirmation
+  of the PR's next push, for the 30 minutes the settle tries, so the fix fails unconfirmed and keeps its push; the
+  late settle, whose read is never faulted, confirms it once GitHub shows it, and the fault disarms (so it does when
+  that late settle is dropped, or at a read where the watch is no longer marked). The command checks the mark in
+  your config and asks y/N on a terminal (`--yes` skips it; off a terminal it needs it); the factory daemon checks
+  again in its own, refusing a PR outside a sandbox watch, a PR it does not fix and a second arm, and answering as
+  every fix request while `[factory] fix` is off. The fault is armed in the PR's folder of the factory, so a factory
+  restart during the confirmation keeps it. Each read it fails writes a `fix.fault` event, and every event it causes
+  (`fix.push_confirming`, the unconfirmed `fix.failed`, `fix.push_confirmed_late`) says "fault: … no GitHub blip",
+  as do the turn's record and the attention it raises.
+- The switch day, in order (plan section 8): `magnum fix --drained` names what keeps each PR from handing over;
+  both daemons restart with `--drain`; `magnum factory fix --compare` (an unexplained difference stops the day); the
+  sandbox's PRs and the one trial PR hand over (`magnum fix --handover <pr>`), and the matrix runs on the sandbox,
+  the late settle with `--fault confirm`; then `magnum fix --handover all`, the drain proof, and `magnum factory fix
+  --imported` (a difference stops the day).
 - The factory stops its own re-review with `magnum abort`'s request, naming its fix: only a round of that
   fix stops (also one paused mid-turn), or is taken back while it waits in line, and any other round runs on.
   Your `magnum abort` stops any round, as before. Every end of the factory's re-review is one
@@ -4642,9 +4659,10 @@ stages = [
   parent first (and by request), pushes a fixer's merge `magnum push` handed over, holds one that keeps the PR's
   own workflow changes for your y and writes the open verdict of each PR it fixes (below), starting its loops and its
   CI fixes from it, re-running a run that started no job, starting the CI workflow where a required check did not
-  run and raising and lifting its needs you by request, and starts autofix = "own"'s loops, but the switch day's
-  checks of the look against Magnum's and the CLI's fix commands for a PR the factory fixes come with the next builds
-  of the fix lane, so
+  run and raising and lifting its needs you by request, starts autofix = "own"'s loops and has the switch day's
+  checks of its fixes against Magnum's and the sandbox's fault (`magnum factory fix --compare`, `--imported` and
+  `--fault confirm`, under Handing PRs to the factory), but the CLI's fix commands for a PR the factory fixes come with
+  the next build of the fix lane, so
   `magnum
   config` (which `magnum install`, `daemon-restart` and `factory install` run with the build that will run) fails on
   it, and a daemon that starts on it anyway takes it as `"off"` and says so in its log. What the lane does once the key is on: it imports, once per handover, the records

@@ -31805,6 +31805,73 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestAPRWorkedSinceItsImportIsNotCompared (with a PR not imported yet, one handed over again since its import and
     one whose import kept no record) in internal/factory; TestOpenReadOnlyReadsAndNeverWritesOrMigrates in
     internal/factory/registry; TestFactoryFixImportedPrintsTheCountsAndStopsOnAPRNotImported in internal/cli.
+  - **`--fault confirm <pr>` and `[[watch]] sandbox`** (M4: the late settle on the sandbox; the engine owner's last
+    note of 2026-11-12). `[[watch]] sandbox` (default false; Config.SandboxFor) marks the trial's watch; the switch
+    day's config diff sets it on the sandbox's watch, never from a branch. The command checks the mark in its config,
+    asks y/N on a terminal (`--yes` skips it; off one it needs it) and sends a factory request of a new kind,
+    fix_fault (ReqFixFault; requests.kind has no CHECK list: no migration). It is not one of FixKinds (no PRWorker call
+    serves it), but goes through prDo: with `[factory] fix` off it is answered as every fix request is. The daemon
+    checks again with its own config: another fault's name, a PR whose watch is not marked (one no watch covers too),
+    a PR whose owner row does not name the factory, and a second arm while one is armed (once armed per PR) are refused,
+    and nothing is armed.
+  - Where it is armed and when it disarms. In the PR work's folder (fault.json: the fault, when, from where, how
+    often it fired), so it outlives a factory restart (M4 restarts the factory during the confirmation). D5: it fires
+    at confirmTurnPush's read alone (confirmRead); the late settle reads GitHub through ViewPR as before, and so does
+    the turn's end (endTurn records the head after the turn). Its error is GitHub's HTTP 502 with no GraphQL error
+    (errConfirmFault), which fixwork.TransientRead takes, so the settle tries again at each read through
+    fixConfirmCap and then fails the fix unconfirmed with its push kept (the attention raised, the loop held); the late
+    settle confirms the push once GitHub shows it (fix.push_confirmed_late), which with GitHub answering is the tick
+    after the failure. It disarms then; also when the late settle of the push it kept is dropped (the head moved on, the
+    PR closed, a review of magnum's at it), and at a read where the PR's watch is no longer marked as a sandbox (the
+    daemon's config changed since the arm: GitHub is read). Each disarm writes fix.fault_disarmed, with why.
+  - Its words and data. Each firing writes fix.fault ("read N of the push of <sha>", counted on across a restart).
+    Every event the fault causes says "fault: the confirm fault you armed (`magnum factory fix --fault confirm`), no
+    GitHub blip": fix.fault_armed, fix.fault, fix.push_confirming, the unconfirmed fix.failed, fix.push_confirmed (a
+    confirmation after the watch was unmarked mid-way), fix.push_confirmed_late, fix.late_dropped and
+    fix.fault_disarmed. The factory's events carry words alone (W1), so its data is the turn's record
+    (fixerTurn.Fault) and the failure's words, which the attention raised in magnum's registry carries (fix_attention's
+    Why) and its lift repeats. D7: fix.push_confirming said GitHub's message (`textx.Clip(err.Error(), 200)`); it now
+    says readFailed's words for a real error ("GitHub answered HTTP 502", never the message) and the fault's own for
+    the fault.
+  - The readers that could take it for a GitHub blip, and why none counts it. `magnum factory stats`
+    (internal/factory/stats) reads the evidence records, operator inputs and decisions, no fix event. evidence.sh's
+    factory section counts the factory's events of phase fail by kind and the holds and alerts: a fault's fix.failed
+    is counted as a failure of its kind with words that say fault, and no line of it counts blips (fix.fault and
+    fix.push_confirming are of phase info). The retro (internal/engine/retro.go, internal/learn) reads factory.db only
+    for a published task's local findings (factoryread.Published), no event. Magnum's attention of the PR carries the
+    failure's words, which name the fault; no reader counts attentions by cause words. No reader of these events counts
+    blips today; one that does later reads "fault" in each.
+  - Rows, each failing first (no such request or flag on the base): TestTheConfirmFaultRefusesAPROutsideASandboxWatch
+    (the daemon's own refusals of a request the CLI did not check: a watched repository that is no sandbox,
+    example/shop, an unwatched one, another fault, a PR the factory does not fix, the key off, a second arm),
+    TestTheConfirmFaultFakesTheBlipUntilTheLateSettle (no read of GitHub by the confirmation while armed, the failure,
+    the raise and its lift, one late settle by the late settle's own read, the disarm, the re-review),
+    TestTheConfirmFaultOutlivesAFactoryRestart (the reads after it faulted, counted on, the cap from the first one),
+    TestEveryEventTheFaultCausesSaysItIsAFault (with a real 502 said as "GitHub answered HTTP 502"),
+    TestAConfirmFaultFiresOnASandboxWatchAlone, TestAConfirmFaultDisarmsWhenItsLateSettleIsDropped in
+    internal/factory; TestTheSandboxMarkIsItsWatchsAlone in internal/config; TestTheConfirmFaultRefusesAPROutsideASandboxWatch
+    (the CLI's own: example/shop, an unwatched repository, another fault; nothing sent) and
+    TestTheConfirmFaultAsksYNThenSendsTheRequest in internal/cli.
+  - Guards and their rows (mutants run and put back, each killed): read only (the again mode; with the read cap; a
+    fixer's turn for the approval's count: TestTheCompareWritesNothingReadsNoGitHubAndStartsNothing); stale, factory-
+    owned, returning and no verdict apart (TestTheCompareListsAStaleVerdictApart); magnum's loop and held fix apart
+    (TestAPRWhoseLoopMagnumsLookStartedIsComparedAfterItEnds); the owner row's and the import's failures
+    (TestAPRTheImportWouldRefuseStopsTheCompare); startStands, each named explanation and the pause words (the
+    compare's rows above); the pass cut at the verdict (TestTheComparesPassEndsAtMagnumsVerdict); the import's
+    record read back, a kind magnum had none of, the queued held fix, the moved kinds
+    (TestTheImportedRecordsMatchMagnumsRowsKindByKind, TestAnImportThatLostARecordIsNamed); worked since, not
+    imported for the flip, no record of what was taken (TestAPRWorkedSinceItsImportIsNotCompared); mode=ro and the
+    schema (TestOpenReadOnlyReadsAndNeverWritesOrMigrates); the sandbox mark at the CLI
+    (TestTheConfirmFaultRefusesAPROutsideASandboxWatch, internal/cli), at the daemon's arm (its factory namesake) and at
+    each read (TestAConfirmFaultFiresOnASandboxWatchAlone); the fault's name, the owner row and the key off (the
+    factory namesake); once armed per PR (the same); the late settle's read never faulted, the transient error, each
+    firing's event, the turn's data and the words (TestTheConfirmFaultFakesTheBlipUntilTheLateSettle,
+    TestTheConfirmFaultOutlivesAFactoryRestart, TestEveryEventTheFaultCausesSaysItIsAFault); the disarm at the late
+    settle and at its drop (the first and TestAConfirmFaultDisarmsWhenItsLateSettleIsDropped); the y/N, off a terminal
+    and exactly one check (TestTheConfirmFaultAsksYNThenSendsTheRequest, TestFactoryFixTakesExactlyOneCheck).
+  - FixOnRefused, the defaults comment and the README now name the switch day's checks and the sandbox's fault among
+    what the build does; the CLI's fix commands for a PR the factory fixes (T7) are what it still lacks, and the
+    refusal of "on" stays until T7's last commit. No non-test file of internal/engine changed.
 
 ## Learned rules
 

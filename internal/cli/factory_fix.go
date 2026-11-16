@@ -4,9 +4,11 @@ package cli
 // against magnum's (DECISIONS "The switch day's tools"; plan section 8).
 // --compare (step 3) sets the factory's open verdict of each own PR magnum
 // fixes beside magnum's; --imported (step 7) sets magnum's records of each
-// PR the factory fixes beside what the import took of them. Each only
-// reads: magnum's registry read only and the factory's with mode=ro, never
-// migrated, so it runs beside both daemons.
+// PR the factory fixes beside what the import took of them; both only read:
+// magnum's registry read only and the factory's with mode=ro, never
+// migrated, so they run beside both daemons. --fault confirm <pr> (M4)
+// asks the factory daemon to fake GitHub's silence at the settle's
+// confirmation of a push on a PR of the sandbox watch alone.
 
 import (
 	"fmt"
@@ -16,14 +18,17 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/zhuravel/magnum/internal/factory"
+	"github.com/zhuravel/magnum/internal/fsx"
+	"github.com/zhuravel/magnum/internal/github"
 )
 
-const factoryFixUsage = "fix --compare|--imported [--json]"
+const factoryFixUsage = "fix --compare [--json] | --imported [--json] | --fault confirm <owner/name#N> [--yes]"
 
 // factoryFixFlags are the flags of `magnum factory fix`.
 type factoryFixFlags struct {
 	compare, imported bool
-	json              bool
+	fault             string
+	json, yes         bool
 }
 
 // check is the one check f asks for, "" for none or more than one.
@@ -32,7 +37,7 @@ func (f factoryFixFlags) check() string {
 	for _, c := range []struct {
 		name string
 		on   bool
-	}{{"--compare", f.compare}, {"--imported", f.imported}} {
+	}{{"--compare", f.compare}, {"--imported", f.imported}, {"--fault", f.fault != ""}} {
 		if c.on {
 			on = append(on, c.name)
 		}
@@ -65,11 +70,22 @@ func newFactoryFixCmd(c *Context) *cobra.Command {
 			"own look moved since its import (named, not counted). A PR the factory worked since its import is listed apart; one "+
 			"not imported for its handover yet, or whose import kept no record of what it took, fails. It exits 1 on any "+
 			"difference or failure, 0 otherwise; --json prints the same. It opens magnum's registry read only and the factory's "+
-			"with mode=ro, never migrating either, and writes nothing.",
+			"with mode=ro, never migrating either, and writes nothing. "+
+			"--fault confirm <owner/name#N> (the switch day's M4, the late settle on the sandbox): on a PR of a watch marked "+
+			"[[watch]] sandbox = true alone, the factory's settle fails its read of the PR's head as GitHub's HTTP 502 at each "+
+			"confirmation of the PR's next push, for the 30 minutes the settle tries, so the fix fails unconfirmed and keeps its "+
+			"push; the late settle, whose read is never faulted, confirms it once GitHub shows it, and the fault disarms. The "+
+			"command checks the sandbox mark in your config and asks y/N on a terminal (--yes skips it; off a terminal it needs "+
+			"--yes), then sends the request to the factory daemon, which checks again with its own config and refuses a PR "+
+			"outside a sandbox watch, one it does not fix and a second arm, and answers as every fix request while [factory] fix is "+
+			"off. The fault is armed in the PR work's folder, so it outlives a factory restart. Each read it fails writes a "+
+			"fix.fault event, and every event it causes says it is the fault, no GitHub blip.",
 		func(pos []string) int { return runFactoryFixCmd(c, f, pos) })
 	cmd.Flags().BoolVar(&f.compare, "compare", false, "set the factory's verdict of each own PR magnum fixes beside magnum's")
 	cmd.Flags().BoolVar(&f.imported, "imported", false, "set magnum's records of each PR the factory fixes beside what its import took")
-	cmd.Flags().BoolVar(&f.json, "json", false, "print JSON")
+	cmd.Flags().StringVar(&f.fault, "fault", "", "arm a fault on a sandbox's PR: confirm (the settle's confirmation of a push)")
+	cmd.Flags().BoolVar(&f.json, "json", false, "print JSON (--compare, --imported)")
+	cmd.Flags().BoolVar(&f.yes, "yes", false, "arm the fault without the y/N question (--fault)")
 	return cmd
 }
 
@@ -78,9 +94,13 @@ func runFactoryFixCmd(c *Context, f factoryFixFlags, pos []string) int {
 	check := f.check()
 	switch {
 	case check == "":
-		return inspUsage(c, name, "which check? exactly one of --compare or --imported", factoryFixUsage)
+		return inspUsage(c, name, "which check? exactly one of --compare, --imported or --fault confirm <pr>", factoryFixUsage)
+	case check == "--fault":
+		return runFactoryFault(c, f, pos)
 	case len(pos) > 0:
 		return inspUsage(c, name, check+" takes no argument", factoryFixUsage)
+	case f.yes:
+		return inspUsage(c, name, "--yes goes with --fault", factoryFixUsage)
 	}
 	if err := c.LoadConfig(); err != nil {
 		return cmdFail(c, name, err)
@@ -118,6 +138,61 @@ func runFactoryFixCmd(c *Context, f factoryFixFlags, pos []string) int {
 		return 1
 	}
 	return 0
+}
+
+// runFactoryFault is `magnum factory fix --fault confirm <pr>`: the fault's
+// name and the PR, the sandbox mark in your config (the daemon checks it
+// again in its own), the y/N on a terminal (--yes skips it; off one it
+// needs --yes), then the factory's request, whose answer it prints.
+func runFactoryFault(c *Context, f factoryFixFlags, pos []string) int {
+	const name = "factory fix"
+	switch {
+	case f.fault != factory.FaultConfirm:
+		return inspUsage(c, name, fmt.Sprintf("no fault %q: --fault %s alone", f.fault, factory.FaultConfirm), factoryFixUsage)
+	case len(pos) != 1:
+		return inspUsage(c, name, "--fault confirm takes one PR: owner/name#N or its URL", factoryFixUsage)
+	case f.json:
+		return inspUsage(c, name, "--json goes with --compare or --imported", factoryFixUsage)
+	}
+	owner, repo, number, err := github.ParseRef(pos[0], "")
+	if err != nil {
+		return inspUsage(c, name, err.Error(), factoryFixUsage)
+	}
+	ref := factory.PRRef{Repo: owner + "/" + repo, Number: number}
+	label := fmt.Sprintf("%s#%d", ref.Repo, ref.Number)
+	if err := c.LoadConfig(); err != nil {
+		return cmdFail(c, name, err)
+	}
+	if !c.Config.SandboxFor(ref.Repo) {
+		return cmdFail(c, name, fmt.Errorf("%s: its watch is not marked as a sandbox ([[watch]] sandbox = true): a fault fakes GitHub's answers, "+
+			"so it runs on the switch day's trial watch alone; nothing was sent", label))
+	}
+	if !fsx.Exists(c.Layout.FactoryDB()) {
+		return cmdFail(c, name, fmt.Errorf("the factory has no registry yet: no factory daemon fixes %s", label))
+	}
+	ctx, stop := daemonSys.signals()
+	defer stop()
+	if !f.yes {
+		if !inspCanAsk(c) {
+			return cmdFail(c, name, fmt.Errorf("it asks y/N on a terminal: run it there, or pass --yes; nothing was sent"))
+		}
+		question := fmt.Sprintf("Arm the confirm fault on %s? The factory's settle fails its read of the PR's head as GitHub's HTTP 502 at "+
+			"the confirmation of the PR's next push, for 30 minutes, then the late settle confirms it", label)
+		if !inspConfirm(ctx, c, question) {
+			fmt.Fprintln(c.Stderr, "nothing was armed")
+			if ctx.Err() != nil {
+				return 130
+			}
+			return 1
+		}
+	}
+	reg, err := openFactoryRegistry(c.Layout)
+	if err != nil {
+		return cmdFail(c, name, err)
+	}
+	defer reg.Close()
+	return sendFactoryRequest(ctx, c, reg, name, factory.ReqFixFault, factory.FixFaultPayload{PRRef: ref, Fault: f.fault, Surface: cliSurface},
+		"it arms the fault")
 }
 
 // printImportCheck prints the check of the imports: the counts per kind,

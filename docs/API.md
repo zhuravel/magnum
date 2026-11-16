@@ -6682,14 +6682,16 @@ func (f Factory) FixOnRefused() string
     ("The look's CI fix"), re-running a run of the head that started no job,
     starting the CI workflow where a required check did not run ("The factory's
     look starts the CI workflow and re-runs a run that started no job") and
-    raising and lifting its needs you by request ("The factory's look raises and
-    lifts its needs you by request"), and starts autofix = "own"'s loops ("The
-    look's starts"); but the switch day's checks of the look against magnum's
-    (T4d.6) and the CLI's fix commands for a PR the factory fixes (the decide's,
-    the CI fix's and the merge's among them; T7) land with the next builds of
-    the fix lane, and T7's last commit drops this: `magnum config` fails on it,
-    so no daemon is installed or restarted on it, and a daemon that starts on it
-    anyway treats the key as off and says so.
+    raising and lifting its needs you by request ("The factory's look raises
+    and lifts its needs you by request"), and starts autofix = "own"'s loops
+    ("The look's starts"), and has the switch day's checks of its fixes
+    against magnum's and the sandbox's fault (`magnum factory fix --compare`,
+    `--imported` and `--fault confirm`; "The switch day's tools"); but the
+    CLI's fix commands for a PR the factory fixes (the decide's, the CI fix's
+    and the merge's among them; T7) land with the next build of the fix lane,
+    and T7's last commit drops this: `magnum config` fails on it, so no daemon
+    is installed or restarted on it, and a daemon that starts on it anyway
+    treats the key as off and says so.
 
 func (f Factory) Fixes() bool
     Fixes reports whether the factory fixes your own PRs ([factory] fix = "on").
