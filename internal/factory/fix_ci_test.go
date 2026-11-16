@@ -81,9 +81,10 @@ type fakeCI struct {
 	released    int
 	onRecent    func()
 	// actionsErr fails every batch; recentErr fails the reads of a
-	// workflow's recent runs.
+	// workflow's recent runs; logErrs fail the reads of those jobs' logs.
 	actionsErr error
 	recentErr  error
+	logErrs    map[int64]error
 }
 
 func (f *fakeCI) BaseChecks(_ context.Context, name, _, _, sha string) ([]github.CommitWithChecks, error) {
@@ -140,7 +141,7 @@ func (f *fakeCI) JobLogTail(_ context.Context, _, _ string, id int64, _ int) (st
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, fmt.Sprintf("job_log:%d", id))
-	return f.logs[id], false, nil
+	return f.logs[id], false, f.logErrs[id]
 }
 
 func (f *fakeCI) RecentRuns(_ context.Context, _, _, workflow string) ([]github.WorkflowRun, error) {
@@ -724,6 +725,32 @@ func TestAReRunByHandOfMagnumsRunIsReadAgainBeforeTheStart(t *testing.T) {
 		}
 		if err != nil || len(file.Checks) != 1 || file.Checks[0].Attempt != 2 {
 			t.Fatalf("the fixer's file %+v (%v), want attempt 2's", file.Checks, err)
+		}
+	})
+	t.Run("by the look", func(t *testing.T) {
+		r, lk := heldCILook(t) // fix_open_ci_test.go: [factory] fix off, attempt 1's failed jobs read
+		lk.lookAgain(time.Minute)
+		if n := lk.reads("head_runs"); n != 1 {
+			t.Fatalf("the head's runs read %d times, want no more within settle_quiet", n)
+		}
+		r.attempt2("in_progress", "")
+		r.cfg.Factory.Fix = config.FactoryFixOn
+		lk.lookAgain(3 * time.Minute) // past settle_quiet since the read
+		lk.wantOpen(fixwork.OpenWaits, "CI at aaaaaaa: ci.yml was run again after magnum's run of it failed")
+		r.e.waitBackground()
+		r.tick()
+		if n := len(r.rt.fixerStarts()); n != 0 {
+			t.Fatalf("%d fixer starts on attempt 1 while attempt 2 runs", n)
+		}
+		r.attempt2("completed", "failure")
+		lk.lookAgain(time.Minute) // the fix lane reads the run of magnum's start, and the look attempt 2's failed jobs
+		r.e.waitBackground()
+		r.tick()
+		if n := len(r.rt.fixerStarts()); n != 1 {
+			t.Fatalf("%d fixer starts, want the CI fix on attempt 2", n)
+		}
+		if rec := r.shopWork().CIFix.Read; len(rec.Runs) != 1 || rec.Runs[0].Attempt != 2 {
+			t.Fatalf("the read %+v, want attempt 2's", rec)
 		}
 	})
 }

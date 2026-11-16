@@ -4619,10 +4619,11 @@ stages = [
   CI by request (the request `magnum fix --ci` will send), starts the CI workflow after its own push, counts its
   fix records with Magnum's, split at the handover, runs a cycle's local rounds before its push, merges the PR's
   parent first (and by request), pushes a fixer's merge `magnum push` handed over, holds one that keeps the PR's
-  own workflow changes for your y and writes the open verdict of each PR it fixes (below), starting its loops from
-  it, re-running a run that started no job, starting the CI workflow where a required check did not run and raising
-  and lifting its needs you by request, and starts autofix = "own"'s loops, but the open verdict's CI fix starts and
-  CI fix reads and the CLI's fix commands for a PR the factory fixes come with the next builds of the fix lane, so
+  own workflow changes for your y and writes the open verdict of each PR it fixes (below), starting its loops and its
+  CI fixes from it, re-running a run that started no job, starting the CI workflow where a required check did not
+  run and raising and lifting its needs you by request, and starts autofix = "own"'s loops, but the switch day's
+  checks of the look against Magnum's and the CLI's fix commands for a PR the factory fixes come with the next builds
+  of the fix lane, so
   `magnum
   config` (which `magnum install`, `daemon-restart` and `factory install` run with the build that will run) fails on
   it, and a daemon that starts on it anyway takes it as `"off"` and says so in its log. What the lane does once the key is on: it imports, once per handover, the records
@@ -4852,7 +4853,19 @@ stages = [
   waits for a fix copy is at work, and its `fix.waits` names the copy's wait). A start the fix lane refuses as
   nothing to fix needs you until the PR changes; any other refusal waits and is asked again 5 minutes later. The
   factory's pause and `[daemon] quiet_hours` hold the look's starts (the pause also holds one queued before it), and
-  `f` still starts a fix under the pause. The look's CI fixes and their reads come with the next builds. Under a
+  `f` still starts a fix under the pause. Where a required check failed at the head, green on the base, with nothing
+  else open, the look starts a CI fix as Magnum's does, with `fix` on: it reads the base's CI of the failed checks
+  once per head, failed set and base tip (one call as the poll identity, at the tip its own check of the base
+  fetched, which it waits for while that fetch runs, else at Magnum's `base_sha`; it never fetches the base for it),
+  and why they failed (the failed jobs and their logs into `ci-failures.json`, in its Actions batch), once per head
+  and failed set: a read of a run Magnum named (its start of `ci_dispatch`'s workflow or its re-run) is checked
+  against the head's runs at most once a `settle_quiet` before a start, and a re-run of it by hand takes the failure
+  back (the look waits for that run) or is read again once it failed. The CI fix is recorded first (by autofix: at
+  most 3 a PR, none at a head a CI fix tried, none for a PR that changes its CI config), then queued with the failed
+  checks and what its next cycles leave you, and at its start it decides again from the stored reads alone, with no
+  GitHub read: a check that passed meanwhile, or a read due again, drops it, unstarted and counting nothing, and the
+  next look reads and queues it again. A CI fix that ended "cannot" leaves the head needing you, kind ci, with its
+  class's words. With `fix` off the look reads the same, and starts nothing. Under a
   watch's `autofix = "own"` the factory queues one loop by autofix on each review of Magnum's with findings at the
   head of a PR it fixes (no approval), once per review (`autofix.json` in the PR's folder), never over your opt-out,
   a loop record that does not read, a loop at work, queued or held, a review a loop of its own fixed or a loop's own

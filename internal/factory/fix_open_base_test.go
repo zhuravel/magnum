@@ -1,6 +1,7 @@
 package factory
 
 import (
+	"cmp"
 	"errors"
 	"slices"
 	"strings"
@@ -39,6 +40,8 @@ type lookGit struct {
 	mergeErr  error
 	after     []string
 	revLists  int
+	// tip, when set, is the base's tip a fetch records (else lookBaseTip).
+	tip string
 }
 
 func (g *lookGit) run(c execx.Cmd) (execx.Result, error) {
@@ -69,7 +72,7 @@ func (g *lookGit) run(c execx.Cmd) (execx.Result, error) {
 		defer g.mu.Unlock()
 		switch {
 		case strings.HasPrefix(ref, "refs/remotes/origin/"):
-			return execx.Result{Stdout: []byte(lookBaseTip + "\n")}, nil
+			return execx.Result{Stdout: []byte(cmp.Or(g.tip, lookBaseTip) + "\n")}, nil
 		case g.missing[ref]:
 			return execx.Result{Code: 1}, &execx.ExitError{Cmd: c, Code: 1}
 		}

@@ -6672,18 +6672,19 @@ func (f Factory) FixOnRefused() string
     factory's fix loop merges the PR's parent first"), holds one that keeps the
     PR's own workflow changes for your y ("The factory holds a merge that keeps
     the PR's own workflow changes for your y"), and writes the open verdict of
-    each PR it fixes ("The factory's open verdict"), starting its loops from it,
-    re-running a run of the head that started no job, starting the CI workflow
-    where a required check did not run ("The factory's look starts the CI
-    workflow and re-runs a run that started no job") and raising and lifting
-    its needs you by request ("The factory's look raises and lifts its needs
-    you by request"), and starts autofix = "own"'s loops ("The look's starts");
-    but the open verdict's CI fix starts and CI fix reads (T4d.4, T4d.6) and the
-    CLI's fix commands for a PR the factory fixes (the decide's, the CI fix's
-    and the merge's among them; T7) land with the next builds of the fix lane,
-    and T7's last commit drops this: `magnum config` fails on it, so no daemon
-    is installed or restarted on it, and a daemon that starts on it anyway
-    treats the key as off and says so.
+    each PR it fixes ("The factory's open verdict"), starting its loops from
+    it and its CI fixes, with the base's CI and the failed jobs read for them
+    ("The look's CI fix"), re-running a run of the head that started no job,
+    starting the CI workflow where a required check did not run ("The factory's
+    look starts the CI workflow and re-runs a run that started no job") and
+    raising and lifting its needs you by request ("The factory's look raises and
+    lifts its needs you by request"), and starts autofix = "own"'s loops ("The
+    look's starts"); but the switch day's checks of the look against magnum's
+    (T4d.6) and the CLI's fix commands for a PR the factory fixes (the decide's,
+    the CI fix's and the merge's among them; T7) land with the next builds of
+    the fix lane, and T7's last commit drops this: `magnum config` fails on it,
+    so no daemon is installed or restarted on it, and a daemon that starts on it
+    anyway treats the key as off and says so.
 
 func (f Factory) Fixes() bool
     Fixes reports whether the factory fixes your own PRs ([factory] fix = "on").

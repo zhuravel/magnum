@@ -4,7 +4,9 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/store"
@@ -91,6 +93,29 @@ func TestACIFixThatCannotOnTheParentsMergeKeepsItsClass(t *testing.T) {
 		}
 		if got := r.work(w.ID); got.Phase != registry.PRWorkIdle {
 			t.Fatalf("the CI fix's loop is %s, want ended quietly", got.Phase)
+		}
+	})
+	// The decideOpen half of the engine's "merged" row (T4d.4's; the T4d.1
+	// merge named it): at the merge's head, where the CI fix said cannot on
+	// magnum's merge of the parent (its start ended merged with the class,
+	// Pushed the merge), the look starts no CI fix; it needs you, kind ci,
+	// with the class's words. Mutant: CIFixRecord.AtHead's merged case cut
+	// (the look starts a CI fix at the merge's head).
+	t.Run("merged: the look at the merge's head", func(t *testing.T) {
+		r := newCIRig(t)
+		lk := r.lookOn()
+		rec := fixwork.CIFixRecord{Starts: []fixwork.CIFixStart{{Head: headC, Entries: []string{"Completion"}, At: t0.Add(-time.Hour),
+			By: engine.AutofixBy, Outcome: fixwork.CIOutcomeMerged, Why: "secret", Pushed: headA}}}
+		if err := r.reg.UpdatePRWork(r.ctx, r.shopWork().ID, nil, "", func(u *registry.PRWorkUpdate) { u.CIFix(rec) }); err != nil {
+			t.Fatal(err)
+		}
+		r.fixTick()
+		v := lk.wantNeedsCI("required check Completion failed at aaaaaaa: the CI fix found a missing secret")
+		if v.Needs[0].Reason != fixwork.ReasonCIYours {
+			t.Errorf("need %+v, want the CI yours", v.Needs[0])
+		}
+		if n := len(r.rt.fixerStarts()); n != 0 || len(r.events(0, "autofix.open")) != 0 || len(r.shopWork().CIFix.Starts) != 1 {
+			t.Fatalf("%d fixer starts, record %+v: the look started a CI fix at the merge's head", n, r.shopWork().CIFix.Starts)
 		}
 	})
 	t.Run("the merge refused", func(t *testing.T) {

@@ -28,9 +28,11 @@ package factory
 // reads the head's runs and re-runs one that started no job, lookDispatch
 // starts the CI workflow), released before its start of a fix loop
 // (fix_open_start.go: lookStart queues the loop the verdict decides, by
-// autofix, and the queued fix decides again at its start, lookStands, with
-// no read, fetch, act or write). The hooks of the CI fix (lookCIBase,
-// lookCIRead) and the start's CI mode do nothing yet (T4d.4).
+// autofix, its CI fix included, and the queued fix decides again at its
+// start, lookStands, with no read, fetch, act or write). The CI fix's reads
+// (fix_open_ci.go: lookCIBase reads the base's CI of the failed checks,
+// lookCIRead why they failed, over the request's shared reads,
+// fix_ci_read.go) come before the acts.
 //
 // The look reads the PR work's records through lookInput alone (the
 // opt-out, the ledger, the CI records, the optional calls, the loop's
@@ -283,7 +285,7 @@ func (s *lookStep) pruneStarts() {
 // activity moves on, rule 11's CI fix facts are read from the PR work's CI
 // record, and fixwork.DecideOpen decides.
 func (e *Engine) lookDecide(s *lookStep) {
-	c, now, pr := s.c, s.f.Now, s.f.PR
+	now, pr := s.f.Now, s.f.PR
 	if s.f.Whole && !s.f.Failed && len(s.f.Cut) == 0 {
 		openPrune(&s.l, s.f.Items)
 	}
@@ -293,8 +295,7 @@ func (e *Engine) lookDecide(s *lookStep) {
 	gap := max(s.f.Settle.Quiet, fixwork.OpenStalePolls*e.cfg.Daemon.PollInterval.Duration)
 	s.l.Spell = s.l.Spell.Next(pr, s.f.Settle.Quiet, gap, now, s.f.Fix != nil || s.f.FixBad || s.f.Held != "")
 	s.f.Ledger = s.l
-	s.f.CIFix = fixwork.CIFixFactsOf(c.in.w.CIFix, c.look.Files, c.look.Listed, nil, pr, cmp.Or(store.Deref(pr.BaseRef), c.look.Repo.DefaultBranch),
-		s.f, s.l)
+	e.lookCIFixFacts(s) // fix_open_ci.go
 	s.decide()
 }
 
@@ -354,16 +355,7 @@ func (e *Engine) lookFacts(ctx context.Context, s *lookStep, pass lookPass, read
 func (e *Engine) lookCI(ctx context.Context, ci FixCIPR, w registry.PRWork) fixwork.Facts {
 	var f fixwork.Facts
 	full := ci.Repo.FullName()
-	f.CI = fixwork.HeadCI(ci.PR, ci.Required, ci.GitHub, e.cfg.IgnoreChecks(full), e.cfg.CIDispatch(full) != "")
-	if len(f.CI.Missing) > 0 {
-		if f.CIWorkflow = e.cfg.CIDispatch(full); f.CIWorkflow != "" && w.CIDispatch.Head == ci.PR.HeadSHA {
-			f.CIStart = w.CIDispatch
-		}
-		if w.CIRerun.Head == ci.PR.HeadSHA {
-			f.CIRerun = w.CIRerun
-		}
-		f.CI = fixwork.CIShape3(f.CI, f.CIStart, f.CIRerun)
-	}
+	e.ciHeadFacts(ci, w, &f) // fix_ci_read.go
 	if e.d.Threads != nil {
 		_, f.Low = e.threadsLow(ctx, w)
 	}

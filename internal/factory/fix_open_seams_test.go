@@ -52,6 +52,23 @@ func TestEveryNeedOfTheVerdictCarriesItsReason(t *testing.T) {
 	r.clock.Add(time.Minute)
 	r.tick()
 	want("the refusal that stands")
+	// B4 of T4d.4's brief check: the look's verdict at a head where its CI
+	// fix ended cannot needs you, kind ci, with the reason the class gives:
+	// a second CI fix may find a flaky test, never a missing secret (fixwork's
+	// ciCannotYours). Mutant: the need with no reason.
+	for class, reason := range map[string]fixwork.NeedReason{"flaky": fixwork.ReasonCIFix, "secret": fixwork.ReasonCIYours} {
+		c := newCIRig(t)
+		lk := c.lookOn()
+		rec := fixwork.CIFixRecord{Starts: []fixwork.CIFixStart{{Head: headA, Entries: []string{"Completion"}, At: t0.Add(-time.Hour),
+			By: "autofix", Outcome: fixwork.CIOutcomeCannot, Why: class}}}
+		if err := c.reg.UpdatePRWork(c.ctx, c.shopWork().ID, nil, "", func(u *registry.PRWorkUpdate) { u.CIFix(rec) }); err != nil {
+			t.Fatal(err)
+		}
+		c.fixTick()
+		if v := lk.wantNeedsCI(": the CI fix found "); v.Needs[0].Reason != reason {
+			t.Errorf("the cannot of class %s: need %+v, want %s", class, v.Needs[0], reason)
+		}
+	}
 }
 
 // The decision a queued fix of the look's makes again at its start

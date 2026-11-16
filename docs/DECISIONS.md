@@ -31553,6 +31553,98 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestAReRunByHandOfMagnumsRunIsReadAgainBeforeTheStart's "by request" (ReqFixCI, its dry run first; the y started
   the CI fix on attempt 1's read while attempt 2 ran). Its at-most-once-a-settle_quiet guard's mutant (the time check
   cut) fails it at the second dry run.
+- **The look's CI fix** (2026-11-16, T4d.4 of the move above: the port of the engine's look over ci_fix.go and
+  ci_failures.go; it fills T4d.1's hooks lookCIBase and lookCIRead, in fix_open_ci.go, and lookStart's CI mode). The
+  rules stay fixwork's (CIWorkOf, CIFixWords, CIFixFactsOf), so the verdict's words are the engine's.
+  - **The base read** (rule 11's ReadCIBase): lookCIBase reads the base's CI of the failed required checks through
+    recordCIBase (fix_ci_read.go), which the request's readCIBase shares: one GraphQL call as the watch's poll
+    identity, once per head, failed set and base tip (the CI record's Base is keyed so), at the tip fixwork.CIBaseTip
+    gives of the step's ledger: the tip the look's own check of the base recorded off the loop (V3: it never fetches
+    the base), else magnum's base_sha. While that check of this head and base waits for its fetch and no tip of the
+    base is recorded, the read waits for the tip (the verdict says "reading master's CI"): the engine fetched the base
+    in its look before it read, so it read once, at the fetched tip, where reading magnum's older base_sha first
+    would read twice. With nothing to wait for (no clone, a fetch that failed) it reads at base_sha; without a CI
+    client it reads nothing.
+  - **The failed jobs' read** (the CI item, or RecheckCIRead for a read that listed no failed job of a run magnum
+    named): lookCIRead reads through the request's ensureCIRead, over the step's batch (lookActs: T4d.5's concern 5,
+    one batch per look, so the check of the head's runs and the read again go over one token), with ciRunMoved (the
+    entry above). A run magnum named that ran again since it failed is recorded in the start's or the re-run's record
+    (noteRunMoved), and the step's CI facts are gathered again from them (ciHeadFacts, lookCIFixFacts), so the look
+    waits for that run, whose end the fix lane's tick reads (ciAwaitRun, ciAwaitRerun). The step's work takes the CI
+    records the reads wrote and no other field.
+  - **The key off.** The look reads the base's CI and the failed jobs with `[factory] fix` off too, so the verdict
+    says what it would do (a base red or never run, a run that lists no failed job), as T4d.5's read of the head's
+    runs does; it starts nothing. The live daemon imports nothing with the key off, so it covers no PR until T7.
+  - **The CI fix** (lookStart's CI mode, through lookQueue). The look's CI fix asker is autofix (engine.AutofixBy): its
+    CI record's start and its ask say so, its loop counts as autofix's (Counts.ByAutofix) and toward
+    autofix_max_loops once its turn went out, as the engine's openStart counted it. The ask (ask.json: the look's, mode
+    ci, the failed entries and the step's Waits, Ledger.LoopWaits) is written, then the CI fix is recorded
+    (noteCIFixStart), then the first cycle is queued: a record that cannot be written queues nothing (the ask dropped;
+    the verdict waits "the CI fix could not be recorded before its start (…); the next look tries again", asked again
+    5 minutes later), and a queue that fails marks the start unstarted. A review that found nothing asks no other
+    reviewer's item and no conflict for a CI fix, which fixes the failed CI alone. autofix.open says the verdict's
+    words ("autofix starts a CI fix of required check Completion at a1b2c3d (CI fix 1 of 3)"), as the engine's. At
+    most 3 a PR, none at a head a CI fix tried (nor at the merge's head where one said cannot on magnum's merge of
+    the parent: T4c's merged outcome, the decideOpen half of `TestACIFixThatCannotOnTheParentsMergeKeepsItsClass`),
+    none for a PR that changes its CI config.
+  - **Its next cycles**, on the re-review's findings, read the other reviewers as every cycle does and leave alone
+    what the look leaves you: beginLoop gives the loop the ask's Waits in place of the ledger's last read's
+    (LastReadWaits, the CI fix by request's). For a CI fix the two are one set (its start needs no item that needs
+    you, and the ledger's last read is the look's own), so a mutant that drops the ask's Waits is equal; the port of
+    `TestALaterCIFixLeavesAnAcceptedItemAndThePushbackAlone` pins the set the next cycle carries.
+  - **Its start** (B1 of T4d.4's brief check). fixStartable takes the look's ask before the CI fix, so a CI fix the
+    look queued decides through lookStands alone, now extended to the CI item at its head: from the stored records
+    (the look's last read, the CI record's reads of the base and of the failed jobs, magnum's registry's CI), its own
+    queued start left out of the CI record (withoutQueued, as ciStartRefusal leaves it out: else rule 11 sees a CI fix
+    tried at the head), with no GraphQL call, no Actions call and no fetch (lookCIBase and lookCIRead read nothing on
+    the decision again). It starts while that decision says the CI fix at its head with the read of the failed jobs
+    standing; else it is dropped (fix.dropped in the verdict's words, no alert: autofix's drops are said to nobody),
+    its start unstarted, counting nothing, and the next look reads and queues again. A read due at the start (the
+    base's, after magnum's base_sha moved with no recorded tip; the failed jobs', whose record could not be written)
+    is not made there. Another failed set makes the base's read due (its record is keyed by the set), so it drops
+    with the base's words; no check of its own. Not ciStartRefusal, which reads the base on GitHub when that read is
+    due (T4c.1's P3-2, for the request's queued CI fix).
+  - **The batch before the start** (T4d.2's merge rule). lookStart only queues: it makes no Actions call, mints
+    nothing and starts nothing in the step, so the step's endActs before it and the deferred one are equal; the
+    mutant that drops the first stays equal, and TestTheLooksActionsBatchIsReleasedBeforeItsFixerStarts stands.
+  - **A CI fix that ended "cannot"** (T4b's concern 2, accepted for T4d). Its end raised an alert alone; the look's
+    verdict at that head now needs you, kind ci, with the class's words ("required check Completion failed at
+    a1b2c3d: the CI fix found a flaky test, not the PR's code"), its reason ReasonCIFix (a flaky test, a failure it
+    could not fix: another try may do) or ReasonCIYours (a missing secret, an infrastructure failure, a CI config
+    change, a failure on the base), and no CI fix starts there again. B4: the look's CI fix adds no need outside
+    DecideOpen (lookQueue's CI mode waits on its refusals; its loop need is T4d.2's, ReasonRefused); the cannot's need
+    has rows in the factory's TestEveryNeedOfTheVerdictCarriesItsReason.
+  - Ports, under their engine names. ci_fix_look_test.go's 11 look tests (fix_open_ci_test.go):
+    TestTheLookReadsTheBaseOncePerHeadAndFailedSet, TestTheBasesCIIsReadAtTheFetchedTipAndAgainWhenItMoves (over the
+    look's git check of the base: a read waits for the fetch, then reads at its tip, and again when it moves),
+    TestTheLookFixesTheCIOfARunMagnumStartedThatEndedFailure, TestAReRunByHandOfMagnumsRunIsReadAgainBeforeTheStart
+    ("by the look", beside item 0's "by request", in fix_ci_test.go), TestAStandingReadChecksTheHeadsRunsOnceASettleQuiet,
+    TestARunStillRunningAtTheAttemptReadFeedsNoCIFix, TestAFailedReadOfTheHeadsRunsWaitsASettleQuiet,
+    TestAPassedReRunByHandOfMagnumsFailedRunLeavesThePRIdle, TestAPassedReRunByHandOfMagnumsFailedReRunLeavesThePRIdle,
+    TestAReadThatListedNoFailedJobIsCheckedAgainstTheHeadsRuns and TestTheLookReadsTheFailedJobsOnceAndStartsACIFixThatEndsQuietly.
+    A run magnum started or re-ran before the flip is the imported record's (CIDispatch, CIRerun). The engine held
+    its start with the human cooldown, which the factory has not: the three standing-read tests hold it with
+    `[factory] fix` off, under which the look decides on the CI fix at each look and reads as with it on. Each failed
+    with the base's hooks (they did nothing). fix_open_lift_test.go's TestALaterCIFixLeavesAnAcceptedItemAndThePushbackAlone
+    (the first loop's hand-off and her approval seeded; failed on the base: no CI fix). The "merged" row's decideOpen
+    half (fix_parent_ci_test.go), right on the base (the look started no CI fix; fixwork decides): its mutant cuts
+    CIFixRecord.AtHead's merged case. The CI reader's, the Actions identity's and the pure ports follow in the next
+    commit.
+  - Guards and their rows (mutants run and put back): the base read once per head, failed set and tip
+    (TestTheLookReadsTheBaseOncePerHeadAndFailedSet; CIFixFactsOf's key check cut, its tip left out:
+    TestTheBasesCIIsReadAtTheFetchedTipAndAgainWhenItMoves); the wait for the look's fetched tip (that test); at most
+    once a settle_quiet (TestAStandingReadChecksTheHeadsRunsOnceASettleQuiet), a failed read of the runs checked
+    (TestAFailedReadOfTheHeadsRunsWaitsASettleQuiet), ciRunMoved itself (TestAReRunByHandOfMagnumsRunIsReadAgainBeforeTheStart,
+    TestAReadThatListedNoFailedJobIsCheckedAgainstTheHeadsRuns, TestARunStillRunningAtTheAttemptReadFeedsNoCIFix), the
+    facts gathered again after a run moved (the two passed re-run tests), one batch (TestAReadThatListedNoFailedJob…);
+    the record before the start, the unstarted mark of a queue that failed and the read standing at the start
+    (TestALookCIFixWhoseRecordCannotBeWrittenIsNotQueued's three rows, over registry triggers); the cap of 3
+    (TestTheLookStartsNoFourthCIFix, with the reads standing); none again at a tried head (the quiet end's port); no
+    other reviewer's item asked for a CI fix (the same); the start's CI item, its own start left out and no read on
+    the decision again (TestALookQueuedCIFixStartsOnlyWhileItsWorkStands' three rows, B1's: it starts, a base read due
+    at its start makes no GraphQL or Actions call and drops it unstarted, a check that passed drops it).
+  - B5: no non-test file of internal/engine changed (its ci_fix_test.go lost the 17 moved tests), so the landing
+    restarts the factory daemon alone.
 
 ## Learned rules
 

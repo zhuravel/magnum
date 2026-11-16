@@ -17,9 +17,10 @@ import (
 // The look's lift (fix_open_needs.go): the ports of the engine's
 // fix_open_lift_test.go, under their names. Its pure tests (on fixwork's
 // code) moved into fixwork's needs_test.go;
-// TestALaterCIFixLeavesAnAcceptedItemAndThePushbackAlone is T4d.4's (the
-// look's CI fix). A test whose meaning is a loop the look starts ports its
-// verdict half here; the start's half is T4d.2's (DECISIONS).
+// TestALaterCIFixLeavesAnAcceptedItemAndThePushbackAlone, T4d.4's (the
+// look's CI fix), is the last of them. A test whose meaning is a loop the
+// look starts ports its verdict half here; the start's half is T4d.2's
+// (DECISIONS).
 
 // lookChangeRequest is rev-ann's change request review id on the shop PR,
 // at at.
@@ -263,6 +264,57 @@ func TestALaterLoopLeavesAnAcceptedItemAlone(t *testing.T) {
 	}
 	if !waits[4322458360] || waits[4322458500] {
 		t.Errorf("waits in the later loop's file = %v, want the accepted thread alone", waits)
+	}
+}
+
+// A CI fix the look starts once the reviewer approved what an earlier
+// fixer left carries the waits a later loop does (the look's LoopWaits, in
+// its ask): its next cycles, on the re-review's findings, get a file that
+// lists her accepted thread, which they leave alone, and her change request
+// made while the CI fix ran, her pushback. The earlier loop's hand-off of
+// her thread is seeded (the engine's test ran that loop and the raise).
+func TestALaterCIFixLeavesAnAcceptedItemAndThePushbackAlone(t *testing.T) {
+	r := newCIRig(t)
+	const id = 4322458360
+	th := thread(id, "lib/sandbox.rb", 185, t0.Add(-3*time.Hour), []string{"rev-ann"}, "Why does it run twice?")
+	r.threads.set(7, th)
+	r.threads.mu.Lock()
+	r.threads.reviews[7] = []github.Review{lookApproval(9002, t0.Add(-30*time.Minute))} // she approved what the first fixer left her
+	r.threads.mu.Unlock()
+	w := r.shopWork()
+	l := w.Ledger
+	l.Since, l.Handed = t0.Add(-4*time.Hour), map[string]time.Time{fixwork.ThreadKey(id, id): t0.Add(-2 * time.Hour)}
+	if err := r.reg.UpdatePRWork(r.ctx, w.ID, nil, "", func(u *registry.PRWorkUpdate) { u.Ledger(l) }); err != nil {
+		t.Fatal(err)
+	}
+	lk := r.lookOn()
+	r.fixTick() // the look starts the CI fix: her thread is neither work nor a need
+	lk.wantAutofixLoop()
+	w, run := r.turnOf(w.ID)
+	if starts := r.rt.fixerStarts(); len(starts) != 1 || !starts[0].Input.CIOnly {
+		t.Fatalf("fixer starts %+v, want the look's CI fix", starts)
+	}
+	r.threads.mu.Lock()
+	r.threads.reviews[7] = append(r.threads.reviews[7], lookChangeRequest(9003, r.clock.Now().Add(time.Second))) // while the CI fix runs
+	r.threads.mu.Unlock()
+	r.report(run, []string{headB[:7]})
+	r.setPRHead(headB, nil)
+	r.rt.endFixer(run, store.RunEnded, "", false)
+	ref := r.inReview(w)
+	r.magnumReviews(headB, [4]int{0, 1, 0, 0})
+	r.fixes.endReReview(ref, "posted", "")
+	r.clock.Add(r.e.fixAnswerWait())
+	r.fixTick()
+	r.fixTick()
+	if cur, _ := r.turnOf(w.ID); cur.Cycle != 2 {
+		t.Fatalf("the loop runs cycle %d, want 2", cur.Cycle)
+	}
+	x := r.externalOf(w.ID)
+	if len(x.Threads) != 1 || x.Threads[0].CommentID != id || !x.Threads[0].Waits {
+		t.Errorf("cycle 2's threads %+v, want her accepted thread waiting", x.Threads)
+	}
+	if i := slices.IndexFunc(x.Conversation, func(c fixwork.ExternalRemark) bool { return c.ID == 9003 }); i < 0 || !x.Conversation[i].Waits {
+		t.Errorf("cycle 2's conversation %+v, want her change request during the CI fix waiting", x.Conversation)
 	}
 }
 

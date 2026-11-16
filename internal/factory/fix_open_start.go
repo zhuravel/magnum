@@ -15,9 +15,10 @@ package factory
 // look's last whole read, its own queued fix left out, with no GitHub read
 // (lookStands), and leaves the queue unstarted otherwise. A look's start
 // counts toward autofix_max_loops once its fixer's turn went out
-// (Ledger.Starts, at the loop's start; turnStarted). The CI fix's start
-// (T4d.4's) goes through lookQueue too, in CI mode (fixAsk's Mode and
-// CIChecks): until T4d.4 lands the look queues no CI fix.
+// (Ledger.Starts, at the loop's start; turnStarted). The look's CI fix
+// (fix_open_ci.go) goes through lookQueue too, in CI mode (fixAsk's Mode
+// and CIChecks): its record first (noteCIFixStart, by autofix), and at its
+// start the same decision again, from the stored records alone.
 
 import (
 	"context"
@@ -50,10 +51,13 @@ const fixAskFile = "ask.json"
 // reviewers' items on a review of magnum's that found nothing (Others: the
 // fixer answers them alone); the keys of the items its fixer leaves alone
 // (Waits) and the calls it carries to its end (Carried), which its loop's
-// record takes at its start (beginLoop); and the mode and failed checks of
-// a CI fix the look starts (T4d.4's seam: nothing reads them yet). It
-// stands for the PR work's queued first cycle at its head alone (queuedAsk),
-// and another ask, of yours or of a CI fix or a merge, replaces it.
+// record takes at its start (beginLoop; a CI fix's loop takes the look's
+// waits in place of the ledger's last read's); and the mode and failed
+// checks of a CI fix the look starts (Mode, CIChecks: the CI record's
+// start, written before the queue, is what makes the queued cycle a CI
+// fix, queuedCIFix). It stands for the PR work's queued first cycle at its
+// head alone (queuedAsk), and another ask, of yours or of a CI fix or a
+// merge, replaces it.
 type fixAsk struct {
 	Head     string             `json:"head"`
 	At       time.Time          `json:"at"`
@@ -151,17 +155,22 @@ func (e *Engine) launchHold(w registry.PRWork) (who, what string, ok bool) {
 
 // lookStart queues the loop the verdict decided on the step's work, last in
 // the step after NoteWaited and LoopWaits (the engine's openStart's switch at
-// the end of lookOpen), with [factory] fix on: beside your calls, the
-// calls' threads marked waiting (fixwork.CallKeys in its Waits) and the
-// calls carried to its end (the step's beside: besideCarry); else with the
-// step's waits. The CI fix's start is T4d.4's (in CI mode, through
-// lookQueue); until then the look queues no CI fix.
+// the end of lookOpen), with [factory] fix on: a CI fix in CI mode, with the
+// failed required entries it fixes and the step's waits (its next cycles, on
+// the re-review's findings, read the other reviewers and leave alone what
+// the look leaves you); beside your calls, the calls' threads marked
+// waiting (fixwork.CallKeys in its Waits) and the calls carried to its end
+// (the step's beside: besideCarry); else with the step's waits. It only
+// queues: it makes no Actions call and mints nothing in the step, so the
+// step's batch released before it (endActs) is the same as one released at
+// the step's end (T4d.2's merge).
 func (e *Engine) lookStart(ctx context.Context, s *lookStep) {
 	if !e.cfg.Factory.Fixes() || s.v.Verdict != fixwork.OpenFixing || len(s.work) == 0 {
 		return
 	}
 	switch {
-	case s.ciWork(): // T4d.4's
+	case s.ciWork(): // fix_open_ci.go: the record first, in lookQueue; its next cycles leave alone what waits for you
+		s.v = e.lookQueue(ctx, s, fixAsk{Waits: s.waits, Mode: fixwork.FixModeCI, CIChecks: fixwork.CIEntries(s.f.CI.FailedRuns)})
 	case s.f.Attention != "" && len(s.f.Calls) > 0: // the fixer's calls wait beside the loop, which leaves their threads alone and carries them to its end
 		s.v = e.lookQueue(ctx, s, fixAsk{Waits: slices.Concat(s.waits, fixwork.CallKeys(s.f.Calls)), Carried: s.beside})
 	default:
@@ -179,9 +188,13 @@ func (e *Engine) lookStart(ctx context.Context, s *lookStep) {
 // since the look began waits for the next look. A review of magnum's that
 // found nothing starts on the other reviewers' items that wait for an
 // answer, else on the conflict the look's last check recorded (lookAlone:
-// the engine's othersWaiting, no fetch). The ask is recorded before the
-// queue moves; the queue's own wait (queuedWaitOf, with this tick's earlier
-// queues under fix_max_active) is the verdict's, in its words.
+// the engine's othersWaiting, no fetch), but a CI fix (ask's Mode ci) on
+// the failed CI alone. The ask is recorded before the queue moves, and a
+// CI fix's record after it (noteCIFixStart, by autofix: a CI fix whose
+// record cannot be written is not queued, and one whose queue fails is
+// recorded unstarted); the queue's own wait (queuedWaitOf, with this
+// tick's earlier queues under fix_max_active) is the verdict's, in its
+// words.
 func (e *Engine) lookQueue(ctx context.Context, s *lookStep, ask fixAsk) fixwork.OpenVerdict {
 	v, l, pr, now := s.v, &s.l, s.f.PR, s.f.Now
 	ref := PRRef{Repo: s.c.in.w.Repo, Number: s.c.in.w.Number}
@@ -213,8 +226,9 @@ func (e *Engine) lookQueue(ctx context.Context, s *lookStep, ask fixAsk) fixwork
 		return refused(err.Error())
 	}
 	ask.Head, ask.At, ask.By, ask.Look = pr.HeadSHA, now.UTC(), engine.AutofixBy, true
+	ci := ask.Mode == fixwork.FixModeCI // fix_open_ci.go: a CI fix fixes the failed CI alone, on a review that found nothing
 	var conflict *fixwork.Conflict
-	if sum := s.f.Sum; sum != nil && !fixwork.ReviewWork(*sum, fixwork.P3Calls{}, s.f.Described) { // magnum's review found nothing
+	if sum := s.f.Sum; !ci && sum != nil && !fixwork.ReviewWork(*sum, fixwork.P3Calls{}, s.f.Described) { // magnum's review found nothing
 		others, c, err := e.lookAlone(ctx, s, w)
 		var nothing nothingToFix
 		switch {
@@ -235,6 +249,14 @@ func (e *Engine) lookQueue(ctx context.Context, s *lookStep, ask fixAsk) fixwork
 	if err := e.noteConflictAsk(w, FixPR{Head: pr.HeadSHA}, conflict); err != nil {
 		return refused("the start's conflict could not be recorded before the queue (" + err.Error() + "); the next look tries again")
 	}
+	// fix_ci.go: the CI fix is recorded before it is queued, so the cap of 3 holds across a restart; one whose record
+	// cannot be written does not start
+	if ci {
+		if err := e.noteCIFixStart(ctx, &w, pr.HeadSHA, ask.CIChecks, engine.AutofixBy); err != nil {
+			e.dropAsk(w)
+			return refused("the CI fix could not be recorded before its start (" + err.Error() + "); the next look tries again")
+		}
+	}
 	cycles := e.fixCap(w.Repo)
 	e.dropMergeAsk(w) // fix_parent_request.go: a merge asked before, which ended, is no part of this fix
 	if err := e.reg.UpdatePRWork(ctx, w.ID, []string{w.Phase}, registry.PRWorkQueued, func(u *registry.PRWorkUpdate) {
@@ -242,11 +264,18 @@ func (e *Engine) lookQueue(ctx context.Context, s *lookStep, ask fixAsk) fixwork
 		u.Set("cycle", 1)
 		u.Set("cap", cycles)
 	}); err != nil {
+		if ci { // no fixer ran: the CI fix does not count
+			e.noteCIFixOutcome(ctx, w.ID, pr.HeadSHA, fixwork.CIOutcomeUnstarted, "", "")
+		}
 		return refused("the fix could not be queued (" + err.Error() + "); the next look tries again")
 	}
 	delete(e.fixNotes, w.ID)
 	l.Refused, l.RefusedWhy, l.WaitAt, l.WaitWhy = "", "", time.Time{}, ""
-	e.event(ctx, w.TaskID, "autofix.open", registry.PhaseInfo, workKey(w)+": autofix starts a fix loop on "+fixwork.WorkWords(s.work))
+	msg := "autofix starts a fix loop on " + fixwork.WorkWords(s.work)
+	if ci {
+		msg = "autofix " + v.Why // "autofix starts a CI fix of required check Completion at a1b2c3d (CI fix 1 of 3)"
+	}
+	e.event(ctx, w.TaskID, "autofix.open", registry.PhaseInfo, workKey(w)+": "+msg)
 	w.Phase = registry.PRWorkQueued
 	if wt := e.lookQueuedWait(ctx, w); wt.after != "" { // what the queue waits for is the verdict's wait
 		v.Verdict, v.Why = fixwork.OpenWaits, "a fix is queued: it starts "+wt.after+" ("+wt.why+")"
@@ -303,14 +332,22 @@ func (e *Engine) lookQueuedWait(ctx context.Context, w registry.PRWork) queuedWa
 // lookStands decides the verdict of PR work w's queued fix the look queued
 // again at its start (item 2 of T4d.2's brief; F1's re-check, for the
 // look): from the look's last whole read (the ledger's), with the queued
-// fix left out (the work as if idle) and no GitHub read, no fetch and no
-// act (magnum's answer to the look's raise or lift is the next look's to
-// read: lookFacts), on a copy of w's ledger, as the look's step works on
-// one (lookOpenPR), so its prune and seed change nothing of the w its
-// caller goes on with. The fix starts only while that verdict still says
-// fixing on work of a loop (no CI fix's: T4d.4's) at w's head; else it is
-// dropped, with that verdict's words. A read of magnum's registry that
-// fails is tried again.
+// fix left out (the work as if idle, and a CI fix's own start left out of
+// the CI record, as ciStartRefusal's withoutQueued leaves it out: else rule
+// 11 would see a CI fix tried at the head) and no GitHub read, no fetch and
+// no act (magnum's answer to the look's raise or lift is the next look's to
+// read: lookFacts; the base's CI and the failed jobs are not read either:
+// lookCIBase and lookCIRead read nothing on the decision again), on a copy
+// of w's ledger, as the look's step works on one (lookOpenPR), so its prune
+// and seed change nothing of the w its caller goes on with. The fix starts
+// only while that verdict still says fixing at w's head on the work it was
+// queued for: a loop's work for a loop, the CI item for the CI fix (B1 of
+// T4d.4's brief check), the read of why the checks failed standing at the
+// head. Else it is dropped, with that verdict's words: a read that is due
+// at the start (the base's CI, the failed jobs; another failed set makes
+// the base's read due, as its record is keyed by the failed set) is not
+// made there, the verdict waits for it, and the next look reads it and
+// queues again. A read of magnum's registry that fails is tried again.
 func (e *Engine) lookStands(ctx context.Context, w registry.PRWork) startRefusal {
 	watch := e.cfg.WatchFor(w.Repo)
 	if watch == nil || e.cfg.AutofixFor(watch) != config.AutofixOpen {
@@ -325,14 +362,22 @@ func (e *Engine) lookStands(ctx context.Context, w registry.PRWork) startRefusal
 	}
 	idle := w
 	idle.Phase = registry.PRWorkIdle // its own queued fix left out
+	_, ci := e.queuedCIFix(w)
+	if ci { // fix_ci.go: its own CI start left out of the CI record (M1 of T4b's fix round)
+		idle = withoutQueued(idle)
+	}
 	c := openCand{in: e.lookInputOf(idle), watch: watch, look: look}
 	s := &lookStep{c: &c, l: idle.Ledger.Clone(), again: true} // its prune and seed change the copy alone: it writes nothing
 	reads := openReadsPerTick                                  // no read of GitHub
 	e.lookFacts(ctx, s, e.lookPassOf(ctx, []string{watch.Owner}, e.now()), &reads)
 	s.pruneStarts()
 	e.lookDecide(s)
-	if s.v.Verdict == fixwork.OpenFixing && len(s.work) > 0 && !s.ciWork() && e.sameHead(w, s.v.Head, w.Head) {
-		return startRefusal{}
+	switch {
+	case s.v.Verdict != fixwork.OpenFixing || len(s.work) == 0 || s.ciWork() != ci || !e.sameHead(w, s.v.Head, w.Head):
+		return startRefusal{why: "the look's queued fix is dropped: the look says " + s.v.Verdict + ": " + s.v.Why, dropped: true}
+	case ci && (s.f.CIFix.Read.Head == "" || s.f.CIFix.Read.File == ""):
+		return startRefusal{why: "the look's queued CI fix is dropped: why the CI at " + textx.ShortSHA(look.PR.HeadSHA) + " failed is not read; " +
+			"the next look reads it", dropped: true}
 	}
-	return startRefusal{why: "the look's queued fix is dropped: the look says " + s.v.Verdict + ": " + s.v.Why, dropped: true}
+	return startRefusal{}
 }
