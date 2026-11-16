@@ -108,10 +108,56 @@ type OpenVerdict struct {
 // OpenNeed is one thing that needs the operator: its kind (thread, review,
 // comment, magnum, finding, conflict, ci for a required check that ran and
 // failed, ci_missing for one that did not run at the head, loop or
-// magnum_late) and link.
+// magnum_late), why it needs you (Reason, set where the need and its words
+// are made; empty in a verdict of a build before it) and link.
 type OpenNeed struct {
-	Kind string `json:"kind"`
-	URL  string `json:"url,omitempty"`
+	Kind   string     `json:"kind"`
+	Reason NeedReason `json:"reason,omitempty"`
+	URL    string     `json:"url,omitempty"`
+}
+
+// NeedReason is why a need of a verdict needs you (OpenNeed.Reason), typed
+// where the need and its words are made (DecideOpen's rules, the engine's
+// openStart): the factory's screens take your move from it alone
+// (reason_move.go), never from the verdict's words. A kind with more than
+// one reason (ci, magnum, loop) is told apart by it.
+type NeedReason string
+
+// The reasons of a need (OpenNeed.Reason).
+const (
+	ReasonCIMissing   NeedReason = "ci_missing"    // a required check that did not run at the head
+	ReasonCIFix       NeedReason = "ci_fix"        // a failed required check the CI fix may take
+	ReasonCIYours     NeedReason = "ci_yours"      // a failed required check the CI fix may not take: refused, or a class a second try finds again
+	ReasonNoReview    NeedReason = "no_review"     // no review of magnum's stands at the head
+	ReasonMagnumLate  NeedReason = "magnum_late"   // magnum's review of the head is late
+	ReasonReply       NeedReason = "reply"         // a reply of magnum's that waits for your answer
+	ReasonThread      NeedReason = "thread"        // a review thread: another reviewer's, one magnum stopped arguing in, the fixer's call in one
+	ReasonRemark      NeedReason = "remark"        // another reviewer's review body or conversation comment
+	ReasonConflict    NeedReason = "conflict"      // a conflict of the head with its base
+	ReasonFindings    NeedReason = "findings"      // findings the fixer can take: one it skipped, magnum's review with work
+	ReasonLoopsUsed   NeedReason = "loops_used"    // the day's loops used up, with findings as the work
+	ReasonLoopsUsedCI NeedReason = "loops_used_ci" // the day's loops used up, with a CI fix as the work
+	ReasonRefused     NeedReason = "refused"       // a start the fix job refused
+)
+
+// itemReason is the reason of a need that is item it (openNeeds): its
+// kind's.
+func itemReason(it Item) NeedReason {
+	switch it.Kind {
+	case ItemThread:
+		return ReasonThread
+	case ItemReview, ItemComment:
+		return ReasonRemark
+	case ItemMagnum:
+		return ReasonReply
+	case ItemFinding, ItemFindings:
+		return ReasonFindings
+	case ItemConflict:
+		return ReasonConflict
+	case ItemCI:
+		return ReasonCIFix
+	}
+	return ""
 }
 
 // ParseOpenVerdict reads a KVPROpen value; ok is false for one that is not a

@@ -1,14 +1,13 @@
 package factory
 
 import (
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/tui"
 )
@@ -36,16 +35,42 @@ const (
 	mvHeldShort     = "P push · e diff"
 )
 
-// verdictNeeds is a fresh verdict that needs you for why, with needs of the
-// kinds given (their links are not the move's business).
-func verdictNeeds(why string, kinds ...string) func(*PRState) {
+// verdictNeeds is a fresh verdict that needs you for why, with needs of
+// the kinds and reasons given (their links are not the move's business).
+func verdictNeeds(why string, needs ...fixwork.OpenNeed) func(*PRState) {
 	return func(v *PRState) {
 		v.HasOpen, v.Open = true, verdict(engine.OpenNeedsYou, why)
-		for _, k := range kinds {
-			v.Open.Needs = append(v.Open.Needs, engine.OpenNeed{Kind: k, URL: "https://github.com/example/talkable/pull/1"})
+		for _, n := range needs {
+			n.URL = "https://github.com/example/talkable/pull/1"
+			v.Open.Needs = append(v.Open.Needs, n)
 		}
 	}
 }
+
+// need is a need of kind for reason ("" for none: a verdict a build before
+// the typed reasons wrote).
+func need(kind string, reason fixwork.NeedReason) fixwork.OpenNeed {
+	return fixwork.OpenNeed{Kind: kind, Reason: reason}
+}
+
+// The needs of each reason, as the look makes them.
+var (
+	ciMissing  = need("ci_missing", fixwork.ReasonCIMissing)
+	ciFix      = need("ci", fixwork.ReasonCIFix)
+	ciYours    = need("ci", fixwork.ReasonCIYours)
+	noReview   = need("magnum", fixwork.ReasonNoReview)
+	late       = need("magnum_late", fixwork.ReasonMagnumLate)
+	reply      = need("magnum", fixwork.ReasonReply)
+	aThread    = need("thread", fixwork.ReasonThread)
+	aRemark    = need("review", fixwork.ReasonRemark)
+	aConflict  = need("conflict", fixwork.ReasonConflict)
+	aFinding   = need("finding", fixwork.ReasonFindings)
+	findings   = need("findings", fixwork.ReasonFindings)
+	loopsUsed  = need("loop", fixwork.ReasonLoopsUsed)
+	loopsCI    = need("loop", fixwork.ReasonLoopsUsedCI)
+	refused    = need("loop", fixwork.ReasonRefused)
+	unreasoned = func(kind string) fixwork.OpenNeed { return need(kind, "") }
+)
 
 // offersF reports whether move offers the fixer: f as a key of its own.
 func offersF(move string) bool { return offersKey(move, "f") }
@@ -72,35 +97,36 @@ func TestYourMoveFollowsTheReasonThePRNeedsYou(t *testing.T) {
 		edit        func(*PRState)
 		long, short string
 	}{
-		"a required check that did not run (kind ci_missing)":               {verdictNeeds(didNotRun, "ci_missing"), mvRerunCI, mvRerunCIShort},
-		"a required check that did not run (kind ci, as before ci_missing)": {verdictNeeds(didNotRun, "ci"), mvRerunCI, mvRerunCIShort},
-		"a required check that failed":                                      {verdictNeeds("required check build failed at a1b2c3d", "ci"), mvCIFix, mvCIFixShort},
-		"a check of the CI that failed":                                     {verdictNeeds("CI failed at a1b2c3d", "ci"), mvCIFix, mvCIFixShort},
-		"a failed check, how it failed":                                     {verdictNeeds("required check build failed at a1b2c3d (timed out)", "ci"), mvCIFix, mvCIFixShort},
-		"a failed check whose CI fix found a flaky test":                    {verdictNeeds("required check build failed at a1b2c3d: the CI fix found a flaky test, not the PR's code", "ci"), mvCIFix, mvCIFixShort},
-		"a failed check whose CI fix was stopped":                           {verdictNeeds("required check build failed at a1b2c3d: the CI fix at a1b2c3d was stopped; it is yours", "ci"), mvCIFix, mvCIFixShort},
-		"a failed check red on the base too":                                {verdictNeeds("required check build failed at a1b2c3d, and on master at c0c0c0c too: magnum fixes only a check that passes on the base", "ci"), mvFailedCI, mvFailedCIShort},
-		"a failed check the base never ran":                                 {verdictNeeds("required check build failed at a1b2c3d; master's last 5 commits never ran it: magnum fixes only a check that passes on the base", "ci"), mvFailedCI, mvFailedCIShort},
-		"a failed check whose CI fix found a missing secret":                {verdictNeeds("required check build failed at a1b2c3d: the CI fix found a missing secret", "ci"), mvFailedCI, mvFailedCIShort},
-		"a failed check whose CI fix found an infrastructure failure":       {verdictNeeds("required check build failed at a1b2c3d: the CI fix found an infrastructure failure", "ci"), mvFailedCI, mvFailedCIShort},
-		"a failed check whose CI fix found a CI config change":              {verdictNeeds("required check build failed at a1b2c3d: the CI fix found a CI config change it may not make", "ci"), mvFailedCI, mvFailedCIShort},
-		"a failed check whose CI fix found a failure on the base":           {verdictNeeds("required check build failed at a1b2c3d: the CI fix found a failure on the base", "ci"), mvFailedCI, mvFailedCIShort},
-		"a failed check after 3 CI fixes":                                   {verdictNeeds("required check build failed at a1b2c3d after 3 CI fixes: the CI is yours", "ci"), mvFailedCI, mvFailedCIShort},
-		"a failed check whose run lists no failed job":                      {verdictNeeds("required check build failed at a1b2c3d: its run lists no failed job magnum can read; it is yours", "ci"), mvFailedCI, mvFailedCIShort},
-		"a failed check magnum cannot read why":                             {verdictNeeds("required check build failed at a1b2c3d: magnum cannot read why (the log is gone)", "ci"), mvFailedCI, mvFailedCIShort},
-		"a failed check of no GitHub Actions job":                           {verdictNeeds("required check build failed at a1b2c3d: no GitHub Actions job, so magnum cannot read why", "ci"), mvFailedCI, mvFailedCIShort},
-		"a failed check of a PR that changes its own CI config":             {verdictNeeds("required check build failed at a1b2c3d: the PR changes its own CI config (a workflow, an action, a script of .github/bin), so its CI is yours", "ci"), mvFailedCI, mvFailedCIShort},
-		"a failed check whose files GitHub did not list":                    {verdictNeeds("required check build failed at a1b2c3d: GitHub did not list every file of the PR, so magnum cannot tell whether it changes its CI", "ci"), mvFailedCI, mvFailedCIShort},
-		"a failed check whose record of CI fixes cannot be read":            {verdictNeeds("required check build failed at a1b2c3d: the record of its CI fixes cannot be read", "ci"), mvFailedCI, mvFailedCIShort},
-		"a ci need in words nothing knows (never f)":                        {verdictNeeds("build is red", "ci"), mvOpens, mvOpensShort},
-		"a person's thread":                                                 {verdictNeeds("1 item needs you: 1 thread of a person", "thread"), mvThreads, mvThreadsShort},
-		"magnum's reply that waits for you":                                 {verdictNeeds("magnum's reply waits for your answer: https://example.com/t", "magnum"), mvThreads, mvThreadsShort},
-		"magnum stopped arguing (verdict)":                                  {verdictNeeds("magnum stopped arguing in 2 threads", "thread", "thread"), mvThreads, mvThreadsShort},
+		"a required check that did not run (kind ci_missing)":               {verdictNeeds(didNotRun, ciMissing), mvRerunCI, mvRerunCIShort},
+		"a required check that did not run (kind ci, as before ci_missing)": {verdictNeeds(didNotRun, need("ci", fixwork.ReasonCIMissing)), mvRerunCI, mvRerunCIShort},
+		"a required check that failed":                                      {verdictNeeds("required check build failed at a1b2c3d", ciFix), mvCIFix, mvCIFixShort},
+		"a check of the CI that failed":                                     {verdictNeeds("CI failed at a1b2c3d", ciFix), mvCIFix, mvCIFixShort},
+		"a failed check, how it failed":                                     {verdictNeeds("required check build failed at a1b2c3d (timed out)", ciFix), mvCIFix, mvCIFixShort},
+		"a failed check whose CI fix found a flaky test":                    {verdictNeeds("required check build failed at a1b2c3d: the CI fix found a flaky test, not the PR's code", ciFix), mvCIFix, mvCIFixShort},
+		"a failed check whose CI fix was stopped":                           {verdictNeeds("required check build failed at a1b2c3d: the CI fix at a1b2c3d was stopped; it is yours", ciFix), mvCIFix, mvCIFixShort},
+		"a failed check red on the base too":                                {verdictNeeds("required check build failed at a1b2c3d, and on master at c0c0c0c too: magnum fixes only a check that passes on the base", ciYours), mvFailedCI, mvFailedCIShort},
+		"a failed check the base never ran":                                 {verdictNeeds("required check build failed at a1b2c3d; master's last 5 commits never ran it: magnum fixes only a check that passes on the base", ciYours), mvFailedCI, mvFailedCIShort},
+		"a failed check whose CI fix found a missing secret":                {verdictNeeds("required check build failed at a1b2c3d: the CI fix found a missing secret", ciYours), mvFailedCI, mvFailedCIShort},
+		"a failed check whose CI fix found an infrastructure failure":       {verdictNeeds("required check build failed at a1b2c3d: the CI fix found an infrastructure failure", ciYours), mvFailedCI, mvFailedCIShort},
+		"a failed check whose CI fix found a CI config change":              {verdictNeeds("required check build failed at a1b2c3d: the CI fix found a CI config change it may not make", ciYours), mvFailedCI, mvFailedCIShort},
+		"a failed check whose CI fix found a failure on the base":           {verdictNeeds("required check build failed at a1b2c3d: the CI fix found a failure on the base", ciYours), mvFailedCI, mvFailedCIShort},
+		"a failed check after 3 CI fixes":                                   {verdictNeeds("required check build failed at a1b2c3d after 3 CI fixes: the CI is yours", ciYours), mvFailedCI, mvFailedCIShort},
+		"a failed check whose run lists no failed job":                      {verdictNeeds("required check build failed at a1b2c3d: its run lists no failed job magnum can read; it is yours", ciYours), mvFailedCI, mvFailedCIShort},
+		"a failed check magnum cannot read why":                             {verdictNeeds("required check build failed at a1b2c3d: magnum cannot read why (the log is gone)", ciYours), mvFailedCI, mvFailedCIShort},
+		"a failed check of no GitHub Actions job":                           {verdictNeeds("required check build failed at a1b2c3d: no GitHub Actions job, so magnum cannot read why", ciYours), mvFailedCI, mvFailedCIShort},
+		"a failed check of a PR that changes its own CI config":             {verdictNeeds("required check build failed at a1b2c3d: the PR changes its own CI config (a workflow, an action, a script of .github/bin), so its CI is yours", ciYours), mvFailedCI, mvFailedCIShort},
+		"a failed check whose files GitHub did not list":                    {verdictNeeds("required check build failed at a1b2c3d: GitHub did not list every file of the PR, so magnum cannot tell whether it changes its CI", ciYours), mvFailedCI, mvFailedCIShort},
+		"a failed check whose record of CI fixes cannot be read":            {verdictNeeds("required check build failed at a1b2c3d: the record of its CI fixes cannot be read", ciYours), mvFailedCI, mvFailedCIShort},
+		"a ci need in words nothing knows (never f)":                        {verdictNeeds("build is red", unreasoned("ci")), mvOpens, mvOpensShort},
+		"a ci need with no reason, in the words of a failure (never c)":     {verdictNeeds("required check build failed at a1b2c3d", unreasoned("ci")), mvOpens, mvOpensShort},
+		"a person's thread":                                                 {verdictNeeds("1 item needs you: 1 thread of a person", aThread), mvThreads, mvThreadsShort},
+		"magnum's reply that waits for you":                                 {verdictNeeds("magnum's reply waits for your answer: https://example.com/t", reply), mvThreads, mvThreadsShort},
+		"magnum stopped arguing (verdict)":                                  {verdictNeeds("magnum stopped arguing in 2 threads", aThread, aThread), mvThreads, mvThreadsShort},
 		"magnum stopped arguing (row alone)":                                {func(v *PRState) { v.Stalemate = true }, mvThreads, mvThreadsShort},
 		"the fixer left you items":                                          {fixerAttention(fixerNeeds...), mvReport, mvReportShort},
 		"the fixer's report, its verdict too": {func(v *PRState) {
 			fixerAttention(fixerNeeds...)(v)
-			verdictNeeds("needs your attention (fix)", "thread")(v)
+			verdictNeeds("needs your attention (fix)", aThread)(v)
 		}, mvReport, mvReportShort},
 		"a fix attention of a cap, with its report": {func(v *PRState) {
 			v.State, v.Attention, v.AttentionMsg, v.FixReport = store.PRNeedsAttention, "fix", "fix: 2 fix cycles, 2 findings left", fixerReportPath
@@ -112,28 +138,31 @@ func TestYourMoveFollowsTheReasonThePRNeedsYou(t *testing.T) {
 		"an attention of another kind": {func(v *PRState) {
 			v.State, v.Attention, v.AttentionMsg = store.PRNeedsAttention, "blocked", "judge blocked: the slot's database is gone"
 		}, mvOpens, mvOpensShort},
-		"a finding the fixer skipped":                   {verdictNeeds("1 item needs you: 1 skipped finding", "finding"), mvFixes, mvFixesShort},
-		"magnum's findings that wait for a fix":         {verdictNeeds("magnum's reply waits for your answer", "findings"), mvFixes, mvFixesShort},
-		"the fix loops of the day used up":              {verdictNeeds("3 loops today: f starts another", "loop"), mvFixes, mvFixesShort},
-		"the day's loops used up, a CI fix is the work": {verdictNeeds("3 loops today: f starts another, c a CI fix", "loop"), mvCIFix, mvCIFixShort},
-		"the fix loop refused to start":                 {verdictNeeds("nothing to fix: the fixer's file lists nothing", "loop"), mvOpens, mvOpensShort},
-		"magnum's review missing":                       {verdictNeeds("no review of magnum's stands at a1b2c3d: `magnum review` reviews it", "magnum"), mvReview, mvReviewShort},
-		"magnum's review late":                          {verdictNeeds("magnum has not reviewed a1b2c3d since 09:00", "magnum_late"), mvReview, mvReviewShort},
-		"a magnum need in words nothing knows":          {verdictNeeds("something about magnum", "magnum"), mvOpens, mvOpensShort},
-		"replies of magnum's among the items":           {verdictNeeds("2 items need you: 2 replies of magnum's", "magnum", "magnum"), mvThreads, mvThreadsShort},
-		"a conflict with the base":                      {verdictNeeds("1 item needs you: 1 conflict with the base", "conflict"), mvOpens, mvOpensShort},
-		"a review body":                                 {verdictNeeds("1 item needs you: 1 review body of a person", "review"), mvOpens, mvOpensShort},
-		"a thread and a skipped finding":                {verdictNeeds("2 items need you", "thread", "finding"), mvOpens, mvOpensShort},
-		"a reason of a kind nothing knows":              {verdictNeeds("something new", "new_kind"), mvOpens, mvOpensShort},
-		"a verdict that names no kind":                  {verdictNeeds("the fix row of #4 cannot be read: `magnum abort` clears it"), mvOpens, mvOpensShort},
-		"no verdict at all":                             {func(v *PRState) { v.HasOpen = false }, mvOpens, mvOpensShort},
+		"a finding the fixer skipped":                   {verdictNeeds("1 item needs you: 1 skipped finding", aFinding), mvFixes, mvFixesShort},
+		"magnum's findings that wait for a fix":         {verdictNeeds("magnum's reply waits for your answer", findings), mvFixes, mvFixesShort},
+		"the fix loops of the day used up":              {verdictNeeds("3 loops today: f starts another", loopsUsed), mvFixes, mvFixesShort},
+		"the day's loops used up, a CI fix is the work": {verdictNeeds("3 loops today: f starts another, c a CI fix", loopsCI), mvCIFix, mvCIFixShort},
+		"the fix loop refused to start":                 {verdictNeeds("nothing to fix: the fixer's file lists nothing", refused), mvOpens, mvOpensShort},
+		"magnum's review missing":                       {verdictNeeds("no review of magnum's stands at a1b2c3d: `magnum review` reviews it", noReview), mvReview, mvReviewShort},
+		"magnum's review late":                          {verdictNeeds("magnum has not reviewed a1b2c3d since 09:00", late), mvReview, mvReviewShort},
+		"a magnum need in words nothing knows":          {verdictNeeds("something about magnum", unreasoned("magnum")), mvOpens, mvOpensShort},
+		"a magnum need with no reason, in a review's words (never r)": {verdictNeeds("no review of magnum's stands at a1b2c3d", unreasoned("magnum")),
+			mvOpens, mvOpensShort},
+		"replies of magnum's among the items":        {verdictNeeds("2 items need you: 2 replies of magnum's", reply, reply), mvThreads, mvThreadsShort},
+		"a conflict with the base":                   {verdictNeeds("1 item needs you: 1 conflict with the base", aConflict), mvOpens, mvOpensShort},
+		"a review body":                              {verdictNeeds("1 item needs you: 1 review body of a person", aRemark), mvOpens, mvOpensShort},
+		"a thread and a skipped finding":             {verdictNeeds("2 items need you", aThread, aFinding), mvOpens, mvOpensShort},
+		"a reason of a kind nothing knows":           {verdictNeeds("something new", need("new_kind", "a_new_reason")), mvOpens, mvOpensShort},
+		"a thread with no reason (an older build's)": {verdictNeeds("1 item needs you: 1 thread of a person", unreasoned("thread")), mvOpens, mvOpensShort},
+		"a verdict that names no kind":               {verdictNeeds("the fix row of #4 cannot be read: `magnum abort` clears it"), mvOpens, mvOpensShort},
+		"no verdict at all":                          {func(v *PRState) { v.HasOpen = false }, mvOpens, mvOpensShort},
 		"a stale verdict's kinds are not read": {func(v *PRState) {
-			verdictNeeds(didNotRun, "ci")(v)
+			verdictNeeds(didNotRun, ciMissing)(v)
 			v.Stale = true
 		}, mvOpens, mvOpensShort},
 		"a verdict that does not need you": {func(v *PRState) {
 			v.HasOpen, v.Open = true, verdict(engine.OpenWaits, didNotRun)
-			v.Open.Needs = []engine.OpenNeed{{Kind: "ci"}}
+			v.Open.Needs = []engine.OpenNeed{ciMissing}
 		}, mvOpens, mvOpensShort},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -157,7 +186,7 @@ func TestYourMoveFollowsTheReasonThePRNeedsYou(t *testing.T) {
 // head (talkable-docs#447: the CI run failed before any job started) need
 // you to run the check again, which f does not: your PR's row and a
 // published task's row both say "b re-run CI" and offer no f, whichever
-// kind the verdict's need has.
+// kind the verdict's need has: its reason says it did not run.
 func TestAPRWhoseRequiredCheckDidNotRunSaysToRerunCI(t *testing.T) {
 	const didNotRun = "build did not run at a1b2c3d: run its workflow on the PR's branch, or push"
 	for _, kind := range []string{"ci_missing", "ci"} {
@@ -168,7 +197,7 @@ func TestAPRWhoseRequiredCheckDidNotRunSaysToRerunCI(t *testing.T) {
 			edit := func(v *PRState) {
 				reviewedAt(v, [4]int{}, store.VerdictClean)
 				v.CI = &tui.CIInfo{State: "passed", Total: 41, Passed: 41, Required: []tui.CheckState{{Name: "build", Label: "build", State: "missing"}}}
-				verdictNeeds(didNotRun, kind)(v)
+				verdictNeeds(didNotRun, need(kind, fixwork.ReasonCIMissing))(v)
 			}
 			r.pr(4540, edit)
 			r.own(81, 4541, edit)
@@ -195,10 +224,11 @@ func TestAPRWhoseRequiredCheckDidNotRunSaysToRerunCI(t *testing.T) {
 func TestAPRWhoseRequiredCheckFailedSaysToFixItWithC(t *testing.T) {
 	for name, c := range map[string]struct {
 		why         string
+		need        fixwork.OpenNeed
 		long, short string
 	}{
-		"a plain failure":     {"required check build failed at a1b2c3d", mvCIFix, mvCIFixShort},
-		"red on the base too": {"required check build failed at a1b2c3d, and on master at c0c0c0c too: magnum fixes only a check that passes on the base", mvFailedCI, mvFailedCIShort},
+		"a plain failure":     {"required check build failed at a1b2c3d", ciFix, mvCIFix, mvCIFixShort},
+		"red on the base too": {"required check build failed at a1b2c3d, and on master at c0c0c0c too: magnum fixes only a check that passes on the base", ciYours, mvFailedCI, mvFailedCIShort},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newScreenRig(t)
@@ -207,7 +237,7 @@ func TestAPRWhoseRequiredCheckFailedSaysToFixItWithC(t *testing.T) {
 			edit := func(v *PRState) {
 				reviewedAt(v, [4]int{}, store.VerdictClean)
 				v.CI = &tui.CIInfo{State: "failed", Total: 41, Passed: 40, Failed: 1, Required: []tui.CheckState{{Name: "build", Label: "build", State: "failed"}}}
-				verdictNeeds(c.why, "ci")(v)
+				verdictNeeds(c.why, c.need)(v)
 			}
 			r.pr(4540, edit)
 			r.own(81, 4541, edit)
@@ -229,14 +259,14 @@ func TestATasksPRAndYoursSayTheSameMoveForTheSameReason(t *testing.T) {
 		edit        func(*PRState)
 		long, short string
 	}{
-		"a failed check": {verdictNeeds("required check build failed at a1b2c3d", "ci"), mvCIFix, mvCIFixShort},
-		"a failed check the CI fix refused": {verdictNeeds("required check build failed at a1b2c3d, and on master at c0c0c0c too: magnum fixes only a check that passes on the base", "ci"),
+		"a failed check": {verdictNeeds("required check build failed at a1b2c3d", ciFix), mvCIFix, mvCIFixShort},
+		"a failed check the CI fix refused": {verdictNeeds("required check build failed at a1b2c3d, and on master at c0c0c0c too: magnum fixes only a check that passes on the base", ciYours),
 			mvFailedCI, mvFailedCIShort},
-		"the loops used up, a CI fix is the work": {verdictNeeds("3 loops today: f starts another, c a CI fix", "loop"), mvCIFix, mvCIFixShort},
-		"a thread":          {verdictNeeds("1 item needs you: 1 thread of a person", "thread"), mvThreads, mvThreadsShort},
+		"the loops used up, a CI fix is the work": {verdictNeeds("3 loops today: f starts another, c a CI fix", loopsCI), mvCIFix, mvCIFixShort},
+		"a thread":          {verdictNeeds("1 item needs you: 1 thread of a person", aThread), mvThreads, mvThreadsShort},
 		"a stalemate":       {func(v *PRState) { v.OpenWatch, v.ReviewedSHA, v.Stalemate = false, prHead, true }, mvThreads, mvThreadsShort},
 		"the fixer's items": {fixerAttention(fixerNeeds...), mvReport, mvReportShort},
-		"a missing review":  {verdictNeeds("no review of magnum's stands at a1b2c3d", "magnum"), mvReview, mvReviewShort},
+		"a missing review":  {verdictNeeds("no review of magnum's stands at a1b2c3d", noReview), mvReview, mvReviewShort},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newScreenRig(t)
@@ -254,57 +284,8 @@ func TestATasksPRAndYoursSayTheSameMoveForTheSameReason(t *testing.T) {
 	}
 }
 
-// The words of the engine's verdicts that the move reads are in the engine's
-// code, in the very forms reasonMove matches. The factory's tests cannot run
-// the engine's look (its facts, ledger and GitHub reads are the engine's own
-// test harness, and an exported entry would need the engine edited), so this
-// reads the engine's source: a reword there fails here, where the move would
-// otherwise fall back to the PR's page without a word.
-func TestTheEnginesWordsThatTheMoveReadsAreStillTheEngines(t *testing.T) {
-	read := func(names ...string) string {
-		var src string
-		for _, name := range names {
-			b, err := os.ReadFile(filepath.Join("..", name))
-			if err != nil {
-				t.Fatal(err)
-			}
-			src += string(b)
-		}
-		return src
-	}
-	// The verdict's words moved with decideOpen into internal/fixwork, which
-	// the engine's look calls (DECISIONS "The fix loop moves into the
-	// factory"); the CI fix's refusals of a PR's files moved with the
-	// factory's CI fix into fixwork's ci_fix.go ("The factory's CI fix by
-	// request"), the unread record's stays in the engine's.
-	ci, verdict := read("fixwork/open_ci.go"), read("fixwork/open.go")
-	cifix := read("engine/ci_fix.go", "fixwork/ci_fix.go", "fixwork/open_ci.go")
-	for name, c := range map[string]struct{ src, want string }{
-		"a required check that did not run": {ci, `"%s` + didNotRunWords + `%s: %s"`},
-		"a required check that failed":      {verdict, `"%s` + failedWords + `%s"`},
-		"magnum's review missing":           {verdict, `"` + noReviewWords},
-		"magnum's reply that waits":         {verdict, `"magnum's ` + replyWaitsWords},
-		"magnum's replies among the items":  {verdict, `"reply of magnum's"`},
-		"the day's loops used up":           {verdict, `"%s today: ` + loopsUsedWords + `"`},
-		"the day's loops used up, a CI fix": {verdict, `capped += "` + loopCIFixWords + `"`},
-	} {
-		if !strings.Contains(c.src, c.want) {
-			t.Errorf("%s: the engine's code no longer holds %s, which reasonMove matches", name, c.want)
-		}
-	}
-	// The reasons the CI fix refuses a failed check: each phrase reasonMove
-	// reads is in ci_fix.go, as the verdict says it.
-	for _, w := range ciRefusalWords {
-		if !strings.Contains(cifix, w) {
-			t.Errorf("the engine's ci_fix.go no longer holds %q, which says a CI fix is refused", w)
-		}
-	}
-	for _, class := range ciCannotClassWords {
-		if !strings.Contains(cifix, `"`+class+`"`) {
-			t.Errorf("the engine's ci_fix.go no longer holds the CI fix's class %q, which says a CI fix is refused", class)
-		}
-	}
-	if !strings.Contains(cifix, `"`+ciFixFoundWords+`"`) {
-		t.Errorf("the engine's ci_fix.go no longer says %q before the class a CI fix found", ciFixFoundWords)
-	}
-}
+// TestTheEnginesWordsThatTheMoveReadsAreStillTheEngines read the engine's
+// source for the words the move matched; the move reads the typed reason
+// alone now, and fixwork's TestEveryNeedOfTheVerdictCarriesItsReason (a row
+// per rule of DecideOpen) and the engine's (a row per need of its
+// openStart) replace it (DECISIONS "Your move on typed data").
