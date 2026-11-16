@@ -185,6 +185,8 @@ func TestATasksHeavyStageWaitsForAFixRoundsSlot(t *testing.T) {
 	r.report(run, []string{headB[:7]})
 	r.rt.endFixer(run, store.RunEnded, "", false)
 	r.tick() // the round launches, holding the heavy slot, and waits
+	// The round's review call is made off the loop: wait for it before the check.
+	waitFor(t, "the round's review call", func() bool { return len(r.review.calls()) == 1 })
 	if got := r.work(w.ID); got.Phase != registry.PRWorkLocalReview || len(r.review.calls()) != 1 {
 		t.Fatalf("the loop is %s with %d rounds, want its round at work", got.Phase, len(r.review.calls()))
 	}
