@@ -1392,6 +1392,11 @@ stages = [
 # roles = ["codex-judge", "claude-review", "codex-review", "claude-simplify"]   # omitted or [] = every round role, the first judge only
 # trackers = ["https://linear.app/your-org/issue/PR-{num}"]   # [board] trackers for this owner's PRs: an issue key
 #                                       # prefix named here wins over [board]'s (another org's PR- in another tracker)
+# sandbox = false                       # true marks the switch day's trial watch (a repository of its own for the
+#                                       # factory's fix lane's rare paths): `magnum factory fix --fault confirm <pr>`
+#                                       # fakes GitHub's silence at the settle's confirmation of a push on its PRs
+#                                       # alone, refused for any other watch's by the CLI and by the factory daemon;
+#                                       # never set it on a watch of real work (default: false)
 #
 # [[pool]]                                # a big app with its own databases: a pool of warm slots
 # repo = "your-org/your-app"

@@ -186,6 +186,8 @@ func (e *Engine) handleRequest(ctx context.Context, q registry.Request) {
 		e.talkRequest(ctx, q)
 	case ReqFix, ReqFixOff, ReqFixOn, ReqFixDone, ReqFixDecide, ReqFixCI, ReqMergeParent, ReqFixStop, ReqHandoff:
 		e.prRequest(ctx, q) // fix_requests.go
+	case ReqFixFault:
+		respond(e, ctx, q, e.faultRequest) // fix_fault.go
 	default:
 		e.complete(ctx, q, fmt.Errorf("unknown request kind %q", q.Kind), "")
 	}

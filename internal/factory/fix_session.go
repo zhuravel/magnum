@@ -130,15 +130,19 @@ type fixerTurn struct {
 	PauseWhy     string              `json:"pause_why,omitempty"`
 	PausedFor    time.Duration       `json:"paused_for,omitempty"`
 	Confirm      *fixwork.FixConfirm `json:"confirm,omitempty"`
-	Looks        int                 `json:"looks,omitempty"`
-	Confirmed    string              `json:"confirmed,omitempty"`
-	Unconfirmed  string              `json:"unconfirmed,omitempty"`
-	Failed       time.Time           `json:"failed,omitzero"`
-	Late         bool                `json:"late,omitempty"`
-	Settled      time.Time           `json:"settled,omitzero"`
-	Outcome      string              `json:"outcome,omitempty"`
-	Resume       *fixerResume        `json:"resume,omitempty"`
-	Context      string              `json:"context,omitempty"`
+	// Fault names the fault that failed the confirmation of the turn's push
+	// (fix_fault.go: FaultConfirm; "" for none): its events, and the late
+	// settle's, say so.
+	Fault       string       `json:"fault,omitempty"`
+	Looks       int          `json:"looks,omitempty"`
+	Confirmed   string       `json:"confirmed,omitempty"`
+	Unconfirmed string       `json:"unconfirmed,omitempty"`
+	Failed      time.Time    `json:"failed,omitzero"`
+	Late        bool         `json:"late,omitempty"`
+	Settled     time.Time    `json:"settled,omitzero"`
+	Outcome     string       `json:"outcome,omitempty"`
+	Resume      *fixerResume `json:"resume,omitempty"`
+	Context     string       `json:"context,omitempty"`
 	// Local is the cycle's local review (fix_local.go): nil for a cycle that
 	// runs none, whose turn pushes as before.
 	Local *cycleLocal `json:"local,omitempty"`

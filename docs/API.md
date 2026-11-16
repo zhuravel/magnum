@@ -6192,6 +6192,11 @@ func (c *Config) RolesFor(w *Watch) []Role
     WhiteboardRoleFor find them), and when w names no roles only the first judge
     is, the others standing in reserve.
 
+func (c *Config) SandboxFor(fullName string) bool
+    SandboxFor reports whether the watch that covers repository fullName
+    (owner/name) is marked as a sandbox ([[watch]] sandbox); false for a
+    repository no watch covers.
+
 func (c *Config) SelfLogins() []string
     SelfLogins are the logins that count as the operator's own (the board's
     "mine", ★): every watch's posting identity and every gh identity (the user),
@@ -8689,6 +8694,12 @@ type Watch struct {
 	// files and declared names (store.RequiredNames). A [[repo]] block's
 	// list adds to it; see Config.IgnoreChecks. Empty = none (the default).
 	IgnoreChecks []string `toml:"ignore_checks"`
+	// Sandbox marks the switch day's trial watch (a repository of its own
+	// for the factory's fix lane's rare paths): `magnum factory fix --fault
+	// confirm` arms its fault on a PR of a watch marked so alone, and the
+	// CLI and the factory daemon each read the mark in their own config.
+	// Default false: no watch of real work takes a fault. See SandboxFor.
+	Sandbox bool `toml:"sandbox"`
 }
 
 func (w Watch) BotsSkipped() bool
@@ -14663,6 +14674,13 @@ const (
     drain`'s.
 
 const (
+	// ReqFixFault arms a fault of the fix lane on a sandbox's PR
+	// (FixFaultPayload). Not one of FixKinds: no PRWorker call serves it.
+	ReqFixFault = "fix_fault"
+	// FaultConfirm is the one fault: the settle's confirmation of a push.
+	FaultConfirm = "confirm"
+)
+const (
 	// ReqFix starts a fix loop on your PR (FixPayload).
 	ReqFix = "fix"
 	// ReqFixOff takes your PR out of the factory's fixes, ReqFixOn puts it
@@ -15798,6 +15816,14 @@ type FixDonePayload struct {
     FixDonePayload is a ReqFixDone: you did what a fix loop left you on the PR,
     and Seen is the digest of what the screen showed you it left (one that
     changed since is refused, by the worker).
+
+type FixFaultPayload struct {
+	PRRef
+	Fault   string
+	Surface string `json:",omitempty"`
+}
+    FixFaultPayload is a ReqFixFault: arm Fault on the PR's settle; Surface is
+    where you asked (the CLI).
 
 type FixImport struct {
 	Off        *fixwork.FixOff

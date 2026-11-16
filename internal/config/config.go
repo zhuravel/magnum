@@ -539,6 +539,20 @@ type Watch struct {
 	// files and declared names (store.RequiredNames). A [[repo]] block's
 	// list adds to it; see Config.IgnoreChecks. Empty = none (the default).
 	IgnoreChecks []string `toml:"ignore_checks"`
+	// Sandbox marks the switch day's trial watch (a repository of its own
+	// for the factory's fix lane's rare paths): `magnum factory fix --fault
+	// confirm` arms its fault on a PR of a watch marked so alone, and the
+	// CLI and the factory daemon each read the mark in their own config.
+	// Default false: no watch of real work takes a fault. See SandboxFor.
+	Sandbox bool `toml:"sandbox"`
+}
+
+// SandboxFor reports whether the watch that covers repository fullName
+// (owner/name) is marked as a sandbox ([[watch]] sandbox); false for a
+// repository no watch covers.
+func (c *Config) SandboxFor(fullName string) bool {
+	w := c.WatchFor(fullName)
+	return w != nil && w.Sandbox
 }
 
 // ManualRepo reports whether manual_repos names the repository name

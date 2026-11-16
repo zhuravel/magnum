@@ -163,14 +163,14 @@ func (e *Engine) confirmTurnPush(ctx context.Context, w registry.PRWork, t *fixe
 		e.unconfirmed(ctx, w, *t, head, errors.New("no GitHub in this build"))
 		return "", false
 	}
-	v, err := e.d.GitHub.ViewPR(ctx, w.Repo, w.Number)
+	v, err := e.confirmRead(ctx, w, t, head) // fix_fault.go: the confirm fault fails it, on a sandbox's PR alone
 	now := e.now()
 	switch {
 	case err == nil && v.HeadSHA == head:
 		if t.Confirm != nil {
 			e.event(ctx, w.TaskID, "fix.push_confirmed", registry.PhaseInfo, fmt.Sprintf("%s: GitHub shows the push of %s as the PR's head %s "+
-				"after the settle began to confirm it: the settle goes on", workKey(w), textx.ShortSHA(head),
-				textx.DurationWords(now.Sub(t.Confirm.Since).Round(time.Second))))
+				"after the settle began to confirm it: the settle goes on%s", workKey(w), textx.ShortSHA(head),
+				textx.DurationWords(now.Sub(t.Confirm.Since).Round(time.Second)), faultSaid(*t)))
 		}
 		t.Confirm, t.Looks = nil, 0
 		return head, true
@@ -190,12 +190,20 @@ func (e *Engine) confirmTurnPush(ctx context.Context, w registry.PRWork, t *fixe
 	if t.Confirm == nil {
 		t.Confirm = &fixwork.FixConfirm{Head: head, Since: now.UTC()}
 		e.saveTurn(w, *t)
+		why := readFailed("", err) // GitHub's status, never its message (D7 of T4d.6's brief check)
+		if errors.Is(err, errConfirmFault) {
+			why = faultWords
+		}
 		e.event(ctx, w.TaskID, "fix.push_confirming", registry.PhaseInfo, fmt.Sprintf("%s: GitHub does not answer while the settle confirms "+
-			"the push of %s (%s): the next ticks try again, for at most %s in all", workKey(w), textx.ShortSHA(head), textx.Clip(err.Error(), 200),
+			"the push of %s (%s): the next ticks try again, for at most %s in all", workKey(w), textx.ShortSHA(head), why,
 			textx.DurationWords(fixConfirmCap)))
 	}
 	if now.Sub(t.Confirm.Since) >= fixConfirmCap {
-		e.unconfirmed(ctx, w, *t, head, fmt.Errorf("GitHub did not answer for %s", textx.DurationWords(fixConfirmCap)))
+		why := fmt.Errorf("GitHub did not answer for %s", textx.DurationWords(fixConfirmCap))
+		if t.Fault != "" {
+			why = fmt.Errorf("%s: it failed every read of the PR's head for %s", faultWords, textx.DurationWords(fixConfirmCap))
+		}
+		e.unconfirmed(ctx, w, *t, head, why)
 	}
 	return "", false
 }
@@ -633,8 +641,11 @@ func (e *Engine) lateSettle(ctx context.Context, w registry.PRWork, t fixerTurn)
 	gone := func(why string) {
 		t.State, t.Why = turnSettled, t.Why+"; settled late no more: "+why
 		e.saveTurn(w, t)
-		e.event(ctx, w.TaskID, "fix.late_dropped", registry.PhaseInfo, fmt.Sprintf("%s: the unconfirmed push of %s is settled late no more: %s",
-			workKey(w), textx.ShortSHA(t.Unconfirmed), why))
+		e.event(ctx, w.TaskID, "fix.late_dropped", registry.PhaseInfo, fmt.Sprintf("%s: the unconfirmed push of %s is settled late no more: %s%s",
+			workKey(w), textx.ShortSHA(t.Unconfirmed), why, faultSaid(t)))
+		if t.Fault != "" { // fix_fault.go: the push it faked is past its late settle
+			e.disarmFault(ctx, w, "the late settle of the push it kept unconfirmed is dropped")
+		}
 	}
 	if now.Sub(t.Failed) >= fixPushKeep {
 		gone("GitHub did not show it as the PR's head within " + textx.DurationWords(fixPushKeep))
@@ -693,8 +704,11 @@ func (e *Engine) lateSettle(ctx context.Context, w registry.PRWork, t fixerTurn)
 		}
 	}
 	e.event(ctx, w.TaskID, "fix.push_confirmed_late", registry.PhaseInfo, fmt.Sprintf("%s: GitHub shows the push of %s as the PR's head %s "+
-		"after the fix failed for want of it: the factory settles the fix as pushed", workKey(w), textx.ShortSHA(t.Unconfirmed),
-		textx.DurationWords(now.Sub(t.Failed).Round(time.Second))))
+		"after the fix failed for want of it: the factory settles the fix as pushed%s", workKey(w), textx.ShortSHA(t.Unconfirmed),
+		textx.DurationWords(now.Sub(t.Failed).Round(time.Second)), faultSaid(t)))
+	if t.Fault != "" { // fix_fault.go: the late settle confirmed the push the fault kept unconfirmed
+		e.disarmFault(ctx, w, "the late settle confirmed the push it kept unconfirmed")
+	}
 	t.State, t.Confirmed, t.Late, t.Why, t.Outcome = turnSettlePending, t.Unconfirmed, true, "", ""
 	e.notePush(w, t.Confirmed) // fix_ci_push.go: its CI workflow starts after the grace
 	e.saveTurn(w, t)
