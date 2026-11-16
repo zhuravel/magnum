@@ -1,11 +1,15 @@
 package factory
 
 import (
+	"bytes"
+	"encoding/json"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/fixwork"
+	"github.com/zhuravel/magnum/internal/store"
 )
 
 // The seams of the look's start (T4d.2, fix_open_start.go) with its needs
@@ -44,4 +48,74 @@ func TestEveryNeedOfTheVerdictCarriesItsReason(t *testing.T) {
 	r.clock.Add(time.Minute)
 	r.tick()
 	want("the refusal that stands")
+}
+
+// The decision a queued fix of the look's makes again at its start
+// (lookStands) works on a copy of the work's ledger, as the look's step
+// does since T4d.3 (lookOpenPR): the starts of more than a day ago it
+// prunes, the handed key a whole read no longer shows and the reviewer it
+// seeds as waited stay in its copy, and the work its caller goes on with
+// keeps the ledger as the look wrote it (the decision writes nothing).
+// Mutant: lookStands' step on the work's own ledger, with no Clone.
+func TestTheStartsDecisionChangesNothingOfTheLedgerItReads(t *testing.T) {
+	r := newLookRig(t)
+	now := r.clock.Now()
+	r.fixes.mu.Lock()
+	pr := r.fixes.looks[shopPR].PR
+	r.fixes.mu.Unlock()
+	key, gone := fixwork.ThreadKey(4322458360, 4322458360), fixwork.ThreadKey(4322458999, 4322458999)
+	person := fixwork.Item{Key: key, Class: fixwork.ClassPerson, Kind: fixwork.ItemThread, URL: shopPage + "#discussion_r4322458360", By: "rev-ann"}
+	r.seedLedger(fixwork.Ledger{Since: now.Add(-3 * time.Hour), Starts: []time.Time{now.Add(-25 * time.Hour), now.Add(-time.Hour)},
+		Handed: map[string]time.Time{key: now.Add(-2 * time.Hour), gone: now.Add(-2 * time.Hour)},
+		Waited: map[string]time.Time{"alice": now.Add(-2 * time.Hour)},
+		Read:   fixwork.LedgerRead{Print: openPrint(pr), At: now.Add(-10 * time.Minute), Head: headA, Others: []fixwork.Item{person}}})
+	w := r.work(r.w.ID)
+	before, err := json.Marshal(w.Ledger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.e.lookStands(r.ctx, w)
+	if after, _ := json.Marshal(w.Ledger); !bytes.Equal(before, after) {
+		t.Errorf("the start's decision changed the work's ledger:\n%s\nwant it as the look wrote it:\n%s", after, before)
+	}
+}
+
+// The decision again at a queued fix's start makes no act (lookStands: no
+// read of GitHub, no fetch, no act, no write): magnum's answer to the look's
+// raise, there before the start, is the next look's to read, record and
+// say once. Read at the start, it would be said there, and again by the
+// next look, which reads the ledger the start never writes: two
+// fix.open_needs_you events and two alerts for one raise. Mutant: lookFacts
+// reading magnum's answer (lookAnswer) on the decision again too.
+func TestTheStartsDecisionLeavesMagnumsAnswerToTheNextLook(t *testing.T) {
+	r := newLookRig(t)
+	why := attention.LookRaiseText(1, []string{shopPage + "#discussion_r4322458360"})
+	r.fixes.mu.Lock()
+	r.fixes.answers[41] = MagnumAnswer{State: store.RequestDone, Answer: "example/shop#7 needs you: " + fixwork.AttentionMessage(why)}
+	r.fixes.mu.Unlock()
+	r.seedLedger(fixwork.Ledger{Since: r.clock.Now().Add(-3 * time.Hour), Asked: &fixwork.LookAsk{Keys: []string{fixwork.ThreadKey(4322458360, 4322458360)},
+		Why: why, Request: 41, At: r.clock.Now().Add(-time.Minute)}})
+	said := func() (reads, events, alerts int) {
+		r.fixes.mu.Lock()
+		reads = r.fixes.answerReads
+		r.fixes.mu.Unlock()
+		return reads, len(r.events(0, "fix.open_needs_you")), len(r.events(0, "alert"))
+	}
+	r.e.lookStands(r.ctx, r.work(r.w.ID))
+	if reads, events, alerts := said(); reads != 0 || events != 0 || alerts != 0 {
+		t.Fatalf("the start's decision read magnum's answer %d times, said fix.open_needs_you %d times and alerted %d times; want none",
+			reads, events, alerts)
+	}
+	r.tick()
+	if _, events, alerts := said(); events != 1 || alerts != 1 {
+		t.Errorf("the next look said fix.open_needs_you %d times and alerted %d times, want each once", events, alerts)
+	}
+	if l := r.ledger(); l.Asked != nil {
+		t.Errorf("ledger asked %+v, want magnum's answer read and written by the look", l.Asked)
+	}
+	r.clock.Add(time.Minute)
+	r.tick()
+	if _, events, alerts := said(); events != 1 || alerts != 1 {
+		t.Errorf("fix.open_needs_you said %d times and %d alerts after the look after, want each once", events, alerts)
+	}
 }

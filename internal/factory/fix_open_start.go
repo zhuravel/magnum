@@ -304,9 +304,13 @@ func (e *Engine) lookQueuedWait(ctx context.Context, w registry.PRWork) queuedWa
 // again at its start (item 2 of T4d.2's brief; F1's re-check, for the
 // look): from the look's last whole read (the ledger's), with the queued
 // fix left out (the work as if idle) and no GitHub read, no fetch and no
-// act. The fix starts only while that verdict still says fixing on work of
-// a loop (no CI fix's: T4d.4's) at w's head; else it is dropped, with that
-// verdict's words. A read of magnum's registry that fails is tried again.
+// act (magnum's answer to the look's raise or lift is the next look's to
+// read: lookFacts), on a copy of w's ledger, as the look's step works on
+// one (lookOpenPR), so its prune and seed change nothing of the w its
+// caller goes on with. The fix starts only while that verdict still says
+// fixing on work of a loop (no CI fix's: T4d.4's) at w's head; else it is
+// dropped, with that verdict's words. A read of magnum's registry that
+// fails is tried again.
 func (e *Engine) lookStands(ctx context.Context, w registry.PRWork) startRefusal {
 	watch := e.cfg.WatchFor(w.Repo)
 	if watch == nil || e.cfg.AutofixFor(watch) != config.AutofixOpen {
@@ -322,8 +326,8 @@ func (e *Engine) lookStands(ctx context.Context, w registry.PRWork) startRefusal
 	idle := w
 	idle.Phase = registry.PRWorkIdle // its own queued fix left out
 	c := openCand{in: e.lookInputOf(idle), watch: watch, look: look}
-	s := &lookStep{c: &c, l: idle.Ledger, again: true}
-	reads := openReadsPerTick // no read of GitHub
+	s := &lookStep{c: &c, l: idle.Ledger.Clone(), again: true} // its prune and seed change the copy alone: it writes nothing
+	reads := openReadsPerTick                                  // no read of GitHub
 	e.lookFacts(ctx, s, e.lookPassOf(ctx, []string{watch.Owner}, e.now()), &reads)
 	s.pruneStarts()
 	e.lookDecide(s)

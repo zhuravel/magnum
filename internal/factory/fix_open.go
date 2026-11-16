@@ -321,7 +321,9 @@ func (e *Engine) lookFacts(ctx context.Context, s *lookStep, pass lookPass, read
 	}
 	f.Stalemate = look.Stalemate
 	f.Pending = len(pr.PendingReplies())
-	e.lookAnswer(ctx, s)                       // fix_open_needs.go: magnum's answer to the look's raise or lift
+	if !s.again { // a queued fix's decision at its start acts on no answer: the next look reads it, writes it and says it once
+		e.lookAnswer(ctx, s) // fix_open_needs.go: magnum's answer to the look's raise or lift
+	}
 	f.Raised = s.l.RaisedHere(pr, f.Attention) // fix_open_needs.go
 	f.Sum = look.Stands
 	if p := e.ctl.pause.Load(); p != nil { // the factory's own pause holds its starts (rule 9)
