@@ -41,7 +41,7 @@ type fixPR struct {
 // (each such PR then says so, never magnum's rows of it).
 type fixOwners struct {
 	owned map[int64]bool
-	loops factoryread.FixLoops
+	loops *factoryread.FixLoops
 	err   error
 }
 

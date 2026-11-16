@@ -26,6 +26,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zhuravel/magnum/internal/factory/registry"
@@ -202,14 +203,44 @@ func (l FixLoop) State(role string) fixwork.FixState {
 		Carried: l.Carried, Confirm: l.Confirm}
 }
 
-// FixLoops are the factory's fix loops ReadFixLoops read, by PR (Of).
-type FixLoops map[string]FixLoop
+// FixLoops are the factory's fix loops ReadFixLoops or ReadEveryFixLoop
+// read, by PR (Of): the registry's rows, read in one query, and each PR
+// work's folder, read the first time its loop is asked for, so a screen
+// that asks for a few loops of many rows reads those folders alone. A nil
+// FixLoops holds none.
+type FixLoops struct {
+	l    paths.Layout
+	mu   sync.Mutex
+	rows map[string]FixLoop
+	read map[string]bool
+}
 
 // Of is the factory's fix loop of PR number of repo (owner/name, any
-// case); false when the factory has no row of it, or it was not asked for.
-func (ls FixLoops) Of(repo string, number int) (FixLoop, bool) {
-	l, ok := ls[PR{Repo: repo, Number: number}.key()]
-	return l, ok
+// case), its PR work's folder read on the first call (readWork); false when
+// the factory has no row of it, or it was not asked for.
+func (ls *FixLoops) Of(repo string, number int) (FixLoop, bool) {
+	if ls == nil {
+		return FixLoop{}, false
+	}
+	ls.mu.Lock()
+	defer ls.mu.Unlock()
+	k := PR{Repo: repo, Number: number}.key()
+	fl, ok := ls.rows[k]
+	if ok && !ls.read[k] {
+		readWork(ls.l, &fl)
+		ls.rows[k], ls.read[k] = fl, true
+	}
+	return fl, ok
+}
+
+// Len is how many PRs' rows ls holds.
+func (ls *FixLoops) Len() int {
+	if ls == nil {
+		return 0
+	}
+	ls.mu.Lock()
+	defer ls.mu.Unlock()
+	return len(ls.rows)
 }
 
 // Unreadable is what a reader shows of a PR the factory fixes when the
@@ -231,17 +262,32 @@ var fixLoopColumns = []string{"id", "repo", "number", "fix_off", "phase", "phase
 // registry (Layout.FactoryDB) opened once, read only and never migrated,
 // with one query for every PR's row, and the PR work's folder
 // (Layout.FactoryPRWork) of each PR asked for that has a row, read through
-// an os.Root of it so that no link leads out. A PR the factory has no row
-// of reads nothing (Of: false), and so does every PR when the registry does
-// not exist (no factory ever ran here) or has no PR work table (a factory
-// older than it). A registry that cannot be opened or read is an error,
-// which the caller says in words (Unreadable); what of a PR's folder does
-// not read is said on its loop (FixLoop.Unread).
-func ReadFixLoops(ctx context.Context, l paths.Layout, prs []PR) (FixLoops, error) {
-	out := FixLoops{}
+// an os.Root of it so that no link leads out, when its loop is asked for
+// (FixLoops.Of). A PR the factory has no row of reads nothing (Of: false),
+// and so does every PR when the registry does not exist (no factory ever
+// ran here) or has no PR work table (a factory older than it). A registry
+// that cannot be opened or read is an error, which the caller says in words
+// (Unreadable); what of a PR's folder does not read is said on its loop
+// (FixLoop.Unread).
+func ReadFixLoops(ctx context.Context, l paths.Layout, prs []PR) (*FixLoops, error) {
 	if len(prs) == 0 {
-		return out, nil
+		return &FixLoops{l: l}, nil
 	}
+	return readFixLoops(ctx, l, prs)
+}
+
+// ReadEveryFixLoop is ReadFixLoops of every PR the factory has a row of,
+// for a reader that asks for loops in several passes of one refresh (the
+// factory screen's frame: its tasks' PRs, then yours) and opens the
+// registry once for all of them: the folders are still read only for the
+// loops asked for.
+func ReadEveryFixLoop(ctx context.Context, l paths.Layout) (*FixLoops, error) {
+	return readFixLoops(ctx, l, nil)
+}
+
+// readFixLoops is ReadFixLoops of prs, or of every row for none.
+func readFixLoops(ctx context.Context, l paths.Layout, prs []PR) (*FixLoops, error) {
+	out := &FixLoops{l: l, rows: map[string]FixLoop{}, read: map[string]bool{}}
 	db, ok, err := openPRWork(ctx, l.FactoryDB())
 	if err != nil || !ok {
 		return out, err
@@ -267,7 +313,7 @@ func ReadFixLoops(ctx context.Context, l paths.Layout, prs []PR) (FixLoops, erro
 		}
 	}
 	q := "SELECT " + strings.Join(sel, ", ") + " FROM pr_work"
-	if cols["number"] {
+	if cols["number"] && len(numbers) > 0 {
 		q += " WHERE number IN (" + strings.TrimSuffix(strings.Repeat("?, ", len(numbers)), ", ") + ")"
 	} else {
 		numbers = nil
@@ -282,16 +328,12 @@ func ReadFixLoops(ctx context.Context, l paths.Layout, prs []PR) (FixLoops, erro
 		if err != nil {
 			return nil, fmt.Errorf("read the factory's fix loops: %w", err)
 		}
-		if asked[fl.PR.key()] {
-			out[fl.PR.key()] = fl
+		if prs == nil || asked[fl.PR.key()] {
+			out.rows[fl.PR.key()] = fl
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("read the factory's fix loops: %w", err)
-	}
-	for k, fl := range out {
-		readWork(l, &fl)
-		out[k] = fl
 	}
 	return out, nil
 }

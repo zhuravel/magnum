@@ -105,8 +105,8 @@ func TestReadFixLoopsReadsEachPRsLoopInOnePass(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(loops) != 8 {
-		t.Errorf("ReadFixLoops read %d loops, want the 8 rows of example/shop asked for: %+v", len(loops), loops)
+	if loops.Len() != 8 {
+		t.Errorf("ReadFixLoops read %d loops, want the 8 rows of example/shop asked for", loops.Len())
 	}
 	for _, tc := range []struct {
 		n                     int
@@ -168,6 +168,38 @@ func TestReadFixLoopsReadsEachPRsLoopInOnePass(t *testing.T) {
 	}
 	if _, ok := loops.Of("example/other", 1); ok {
 		t.Error("example/other#1 was not asked for, and reads a loop")
+	}
+}
+
+// A screen that asks for loops in several passes of one refresh (the
+// factory screen's frame: its tasks' PRs, then yours) reads every row in
+// one opening of the registry (ReadEveryFixLoop), and the PR work's folder
+// of a loop only once it is asked for: a loop never asked for has no file
+// of its folder read, and one asked twice is read once.
+func TestEveryFixLoopReadsAFolderOnlyWhenItsLoopIsAskedFor(t *testing.T) {
+	l := loopsLayout(t, loopRow("example/shop", 1, "fixing", 1, ""), loopRow("example/shop", 2, "fixing", 1, ""),
+		loopRow("example/other", 3, "held", 1, ""))
+	writeWork(t, l, "example/shop", 1, "loop.json", map[string]any{"work": 1, "by": "magnum fix"})
+	writeWork(t, l, "example/shop", 2, "loop.json", "{ not read")
+	loops, err := ReadEveryFixLoop(context.Background(), l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loops.Len() != 3 {
+		t.Fatalf("every row: %d, want 3", loops.Len())
+	}
+	if one, ok := loops.Of("example/shop", 1); !ok || one.By != "magnum fix" {
+		t.Errorf("#1: %+v, %v", one, ok)
+	}
+	if loops.read[PR{"example/shop", 2}.key()] || loops.read[PR{"example/other", 3}.key()] {
+		t.Errorf("folders read before their loops were asked for: %v", loops.read)
+	}
+	writeWork(t, l, "example/shop", 1, "loop.json", map[string]any{"work": 1, "by": "autofix"})
+	if one, _ := loops.Of("example/shop", 1); one.By != "magnum fix" {
+		t.Errorf("#1 asked again read its folder again: %+v", one)
+	}
+	if two, _ := loops.Of("example/shop", 2); two.Unread == "" {
+		t.Errorf("#2, asked: %+v; want its record's words", two)
 	}
 }
 
@@ -262,7 +294,7 @@ func TestAFixLoopThatDoesNotReadSaysSo(t *testing.T) {
 func TestReadFixLoopsWritesNothingAndNeverMigrates(t *testing.T) {
 	ctx := context.Background()
 	missing := paths.Layout{Home: t.TempDir()}
-	if got, err := ReadFixLoops(ctx, missing, []PR{{"example/shop", 1}}); err != nil || len(got) != 0 {
+	if got, err := ReadFixLoops(ctx, missing, []PR{{"example/shop", 1}}); err != nil || got.Len() != 0 {
 		t.Errorf("no registry: %+v, %v; want none", got, err)
 	}
 	if _, err := os.Stat(missing.FactoryDB()); !errors.Is(err, os.ErrNotExist) {
@@ -283,8 +315,15 @@ func TestReadFixLoopsWritesNothingAndNeverMigrates(t *testing.T) {
 		t.Fatal("the fixture has no WAL: the test proves nothing")
 	}
 	for range 3 {
-		if got, err := ReadFixLoops(ctx, l, []PR{{"example/shop", 1}}); err != nil || len(got) != 1 {
+		got, err := ReadFixLoops(ctx, l, []PR{{"example/shop", 1}})
+		if err != nil || got.Len() != 1 {
 			t.Fatalf("ReadFixLoops = %+v, %v", got, err)
+		}
+		if one, _ := got.Of("example/shop", 1); one.By != "magnum fix" {
+			t.Fatalf("the loop's record was not read: %+v", one)
+		}
+		if every, err := ReadEveryFixLoop(ctx, l); err != nil || every.Len() != 1 {
+			t.Fatalf("ReadEveryFixLoop = %+v, %v", every, err)
 		}
 	}
 	if !bytes.Equal(read(l.FactoryDB()), db) || !bytes.Equal(read(l.FactoryDB()+"-wal"), wal) || !bytes.Equal(read(loop), rec) {
@@ -294,7 +333,7 @@ func TestReadFixLoopsWritesNothingAndNeverMigrates(t *testing.T) {
 	old := paths.Layout{Home: t.TempDir()}
 	olderRegistry(t, old.FactoryDB(), 8)
 	before := read(old.FactoryDB())
-	if got, err := ReadFixLoops(ctx, old, []PR{{"example/shop", 1}}); err != nil || len(got) != 0 {
+	if got, err := ReadFixLoops(ctx, old, []PR{{"example/shop", 1}}); err != nil || got.Len() != 0 {
 		t.Errorf("a registry at schema 8: %+v, %v; want none", got, err)
 	}
 	if !bytes.Equal(read(old.FactoryDB()), before) {
@@ -316,7 +355,7 @@ func TestReadFixLoopsWritesNothingAndNeverMigrates(t *testing.T) {
 	} else if w := Unreadable(err); !strings.HasPrefix(w, "the factory fixes this PR, and its fix loop cannot be read (") {
 		t.Errorf("Unreadable = %q", w)
 	}
-	if got, err := ReadFixLoops(ctx, l, nil); err != nil || len(got) != 0 {
+	if got, err := ReadFixLoops(ctx, l, nil); err != nil || got.Len() != 0 {
 		t.Errorf("no PR asked: %+v, %v; want none", got, err)
 	}
 }

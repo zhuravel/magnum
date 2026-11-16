@@ -147,7 +147,7 @@ func countLoopReads(t *testing.T) *[][]factoryread.PR {
 	t.Helper()
 	var calls [][]factoryread.PR
 	prev := readFactoryLoops
-	readFactoryLoops = func(ctx context.Context, l paths.Layout, prs []factoryread.PR) (factoryread.FixLoops, error) {
+	readFactoryLoops = func(ctx context.Context, l paths.Layout, prs []factoryread.PR) (*factoryread.FixLoops, error) {
 		calls = append(calls, slices.Clone(prs))
 		return prev(ctx, l, prs)
 	}

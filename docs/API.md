@@ -20675,24 +20675,40 @@ func (l FixLoop) State(role string) fixwork.FixState
     push its settle confirms and what of the other reviewers' items its fixer
     did not get.
 
-type FixLoops map[string]FixLoop
-    FixLoops are the factory's fix loops ReadFixLoops read, by PR (Of).
+type FixLoops struct {
+	// Has unexported fields.
+}
+    FixLoops are the factory's fix loops ReadFixLoops or ReadEveryFixLoop read,
+    by PR (Of): the registry's rows, read in one query, and each PR work's
+    folder, read the first time its loop is asked for, so a screen that asks
+    for a few loops of many rows reads those folders alone. A nil FixLoops holds
+    none.
 
-func ReadFixLoops(ctx context.Context, l paths.Layout, prs []PR) (FixLoops, error)
+func ReadEveryFixLoop(ctx context.Context, l paths.Layout) (*FixLoops, error)
+    ReadEveryFixLoop is ReadFixLoops of every PR the factory has a row of, for
+    a reader that asks for loops in several passes of one refresh (the factory
+    screen's frame: its tasks' PRs, then yours) and opens the registry once for
+    all of them: the folders are still read only for the loops asked for.
+
+func ReadFixLoops(ctx context.Context, l paths.Layout, prs []PR) (*FixLoops, error)
     ReadFixLoops reads the factory's fix loops of prs from layout l:
     the registry (Layout.FactoryDB) opened once, read only and never
     migrated, with one query for every PR's row, and the PR work's folder
     (Layout.FactoryPRWork) of each PR asked for that has a row, read through
-    an os.Root of it so that no link leads out. A PR the factory has no row of
-    reads nothing (Of: false), and so does every PR when the registry does not
-    exist (no factory ever ran here) or has no PR work table (a factory older
-    than it). A registry that cannot be opened or read is an error, which the
-    caller says in words (Unreadable); what of a PR's folder does not read is
-    said on its loop (FixLoop.Unread).
+    an os.Root of it so that no link leads out, when its loop is asked for
+    (FixLoops.Of). A PR the factory has no row of reads nothing (Of: false), and
+    so does every PR when the registry does not exist (no factory ever ran here)
+    or has no PR work table (a factory older than it). A registry that cannot
+    be opened or read is an error, which the caller says in words (Unreadable);
+    what of a PR's folder does not read is said on its loop (FixLoop.Unread).
 
-func (ls FixLoops) Of(repo string, number int) (FixLoop, bool)
-    Of is the factory's fix loop of PR number of repo (owner/name, any case);
-    false when the factory has no row of it, or it was not asked for.
+func (ls *FixLoops) Len() int
+    Len is how many PRs' rows ls holds.
+
+func (ls *FixLoops) Of(repo string, number int) (FixLoop, bool)
+    Of is the factory's fix loop of PR number of repo (owner/name, any case),
+    its PR work's folder read on the first call (readWork); false when the
+    factory has no row of it, or it was not asked for.
 
 type Lease struct {
 	ID                    int64
