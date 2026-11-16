@@ -379,25 +379,47 @@ func factoryQuestion(kind string, plan factory.FixPlan) string {
 
 // factoryFixPlan asks the factory daemon, in a dry run, for the plan of
 // request r, for its y/N: a refusal, an answer still pending or one that is
-// no plan (a factory too old for it) is the error, and nothing is sent.
-func factoryFixPlan(ctx context.Context, ew io.Writer, d *actDeps, r factoryFixReq) (factory.FixPlan, error) {
+// no plan (a factory too old for it) is the error, and nothing is sent. A
+// merge with nothing to merge (factoryNothingToMerge) is the answer, as
+// magnum's mergeParentPlan gives it: no plan, and nothing is sent.
+func factoryFixPlan(ctx context.Context, ew io.Writer, d *actDeps, r factoryFixReq) (plan factory.FixPlan, answer string, err error) {
 	res, err := d.sendFactory(ctx, r.kind, r.dry(), d.Quick)
 	if err != nil {
-		return factory.FixPlan{}, err
+		return factory.FixPlan{}, "", err
 	}
 	if plan, ok := factory.ParseFixPlan(res.Req.Result); ok && res.Req.State == registry.RequestDone {
-		return plan, nil
+		return plan, "", nil
 	}
 	res.printNotes(ew)
 	switch {
+	case factoryNothingToMerge(res):
+		return factory.FixPlan{}, actClean(res.Result()), nil
 	case res.Failed():
-		return factory.FixPlan{}, errors.New(res.Result())
+		return factory.FixPlan{}, "", errors.New(res.Result())
 	case res.Pending():
-		return factory.FixPlan{}, fmt.Errorf("the factory daemon has not planned it within %s (request %d): ask again later; nothing was sent",
+		return factory.FixPlan{}, "", fmt.Errorf("the factory daemon has not planned it within %s (request %d): ask again later; nothing was sent",
 			d.Quick, res.Req.ID)
 	}
-	return factory.FixPlan{}, fmt.Errorf("the factory daemon answered no plan (%s): `magnum factory install` restarts it on this build; "+
+	return factory.FixPlan{}, "", fmt.Errorf("the factory daemon answered no plan (%s): `magnum factory install` restarts it on this build; "+
 		"nothing was sent", actClean(res.Result()))
+}
+
+// nothingToMerge starts the factory daemon's refusals of a merge of the
+// parent that the CLI takes as answers (factoryNothingToMerge).
+const nothingToMerge = "nothing to merge: "
+
+// factoryNothingToMerge reports whether res, the factory daemon's answer,
+// is its refusal of a merge of the parent whose head has what the merge
+// would bring, the only answers of the factory's that start so: "nothing
+// to merge: <ref> has the tip of <base> already" (its mergePlan), or
+// "nothing to merge: <the merge it held> is on GitHub already …" (its
+// heldOnGitHub). Magnum's daemon answers both as done, so the CLI takes
+// them as answers too: their words on stdout, exit 0. A refusal that only
+// ends in the words, "<ref> is not open (GitHub …): nothing to merge",
+// stays a refusal (exit 1), as magnum's prepareMerge refuses a PR that is
+// not open.
+func factoryNothingToMerge(res factoryOutcome) bool {
+	return strings.HasPrefix(res.Result(), nothingToMerge)
 }
 
 // factoryFixMain is fixMain for PR t, which the factory fixes (fixRouteOf):
@@ -427,9 +449,13 @@ func factoryFixMain(ctx context.Context, c *Context, d *actDeps, t actTarget, la
 		question = fmt.Sprintf("Drop the merge of the parent the factory holds for your y on %s (nothing is pushed)?", label)
 	}
 	if r.bind != nil && fixAsks(d, o) && !o.json { // the y/N names the factory's plan, and binds the request to it
-		plan, err := factoryFixPlan(ctx, c.Stderr, d, r)
+		plan, answer, err := factoryFixPlan(ctx, c.Stderr, d, r)
 		if err != nil {
 			return fixFail(c, o, out, fmt.Errorf("%s: %w", label, err))
+		}
+		if answer != "" { // nothing to merge, said as an answer
+			fmt.Fprintln(c.Stdout, answer)
+			return 0
 		}
 		question = factoryQuestion(r.kind, plan)
 		r.bind(&plan.Asked)
@@ -444,7 +470,8 @@ func factoryFixMain(ctx context.Context, c *Context, d *actDeps, t actTarget, la
 	}
 	rv := res.view()
 	out.Request = &rv
-	if res.Failed() {
+	nothing := factoryNothingToMerge(res) // an answer, as magnum's: nothing starts
+	if res.Failed() && !nothing {
 		res.printNotes(c.Stderr)
 		return fixFail(c, o, out, errors.New(res.Result()))
 	}
@@ -453,14 +480,18 @@ func factoryFixMain(ctx context.Context, c *Context, d *actDeps, t actTarget, la
 		out.FactoryPlan, rv.Result = &plan, plan.Text
 	}
 	if !o.json {
-		if planned {
+		switch {
+		case planned:
 			res.printNotes(c.Stderr)
 			fmt.Fprintln(c.Stdout, actClean(plan.Text))
-		} else {
+		case nothing:
+			res.printNotes(c.Stderr)
+			fmt.Fprintln(c.Stdout, actClean(res.Result()))
+		default:
 			res.print(c.Stdout, c.Stderr, label)
 		}
 	}
-	if o.wait && !o.dryRun && !planned && !res.Pending() && !fixHeldForRestart(ctx, c, d, t, label, o) {
+	if o.wait && !o.dryRun && !planned && !nothing && !res.Pending() && !fixHeldForRestart(ctx, c, d, t, label, o) {
 		fmt.Fprintf(fixProgress(c, o), "%s: the factory's fix loop is not followed yet: `magnum status %s` shows it\n", label, label)
 	}
 	if o.json {

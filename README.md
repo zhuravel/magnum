@@ -4210,7 +4210,10 @@ the `c` key of the board, the status dashboard and the factory screen start a CI
   (`fix_ci`), `--decide` (`fix_decide`), `magnum merge-parent` and `P` (`merge_parent`, the push of a merge the
   factory holds for your y among them) and `--drop` (its drop), with the same questions; `--ci`, `--decide` and the
   merge ask their y/N on the factory's plan and bind the y to it, the plan's own PR and kind with it (the factory
-  refuses a y asked about another PR or kind). `--done` and `d` go to the factory for the attention its loop raised
+  refuses a y asked about another PR or kind). The factory's "nothing to merge: …" (the head has the tip of its base,
+  or the merge it held is on GitHub already) is the answer Magnum's is: on stdout with exit 0, and `P`'s text, not
+  its error; "… is not open (GitHub …): nothing to merge" stays a refusal (exit 1), as Magnum's is.
+  `--done` and `d` go to the factory for the attention its loop raised
   and still stands; any other (Magnum's own from before the handover, a raise Magnum refused, none) stays Magnum's,
   whose daemon lifts its own and refuses the factory's. The look's raise (`fix: 2 items the fixer left need you: …`)
   goes to neither: whoever's look raised it, `--done` and `d` refuse it at once, with nothing sent and no daemon

@@ -414,13 +414,107 @@ func TestScreenMergeParentOnAFactoryPRPlansThenMerges(t *testing.T) {
 	if p := actDecode[factory.MergeParentPayload](t, reqs[1].Payload); !sameFactoryAsked(p.Asked, a) || p.Surface != screenSurface {
 		t.Errorf("the merge is bound to %+v (surface %q), want the plan's %+v with its Ref and Kind", p.Asked, p.Surface, a)
 	}
-	fh.answerAll(registry.RequestFailed, "nothing to merge: zhuravel/trial#5 has the tip of master already")
+	fh.answerAll(registry.RequestFailed, factoryNotOpen)
 	if res, err := acts.MergeParentPlan(ctx, shopRef); err == nil || res.Ask != "" || res.Parent != nil {
 		t.Errorf("a refused plan = %+v, %v; want the error and no question", res, err)
 	}
 	if mreqs := fh.requests(); len(mreqs) != 0 {
 		t.Errorf("magnum's requests %+v, want none", mreqs)
 	}
+}
+
+// The factory's refusals of a merge of a PR's parent that say the head has
+// what the merge would bring, and the one of a PR that is not open.
+const (
+	factoryHasTheTip = "nothing to merge: zhuravel/trial#5 has the tip of master already"
+	factoryOnGitHub  = "nothing to merge: the merge of master at c0c0c0c is on GitHub already (the head of zhuravel/trial#5 is d1d1d1d): " +
+		"the factory settled it as pushed"
+	factoryNotOpen = "zhuravel/trial#5 is not open (GitHub CLOSED): nothing to merge"
+)
+
+// The factory refuses a merge of the parent of a PR whose head has the tip
+// of its base already ("nothing to merge: …", and so for a merge it held
+// that GitHub has as the head already), where magnum's daemon answers it:
+// `magnum merge-parent` on a PR the factory fixes takes those words as the
+// answer magnum gives, on stdout with exit 0, on a terminal (no y/N then),
+// with --yes, a dry run and --json alike, and the screens' P shows them as
+// the plan's text, no question and no error. A PR that is not open stays a
+// refusal ("… is not open (GitHub CLOSED): nothing to merge", which only
+// ends in the words), on stderr with exit 1, as magnum refuses it.
+func TestMergeParentOnAFactoryPRWithNothingToMergeAnswersAsMagnumDoes(t *testing.T) {
+	for _, tc := range []struct {
+		name, words string
+		args        []string
+		tty         bool
+	}{
+		{"the tip on a terminal", factoryHasTheTip, nil, true},
+		{"the tip with --yes", factoryHasTheTip, []string{"--yes"}, false},
+		{"the tip on a dry run", factoryHasTheTip, []string{"--dry-run"}, false},
+		{"the tip with --wait", factoryHasTheTip, []string{"--yes", "--wait"}, false},
+		{"the held merge on GitHub", factoryOnGitHub, []string{"--yes"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fh := newFactoryHarness(t)
+			fh.ownPR(store.PRReviewed)
+			fh.answerAll(registry.RequestFailed, tc.words)
+			fh.d.StdinTTY, fh.d.StdoutTTY = tc.tty, tc.tty
+			fh.stdin("y\n")
+			if code := fh.cmd("merge-parent", append([]string{shopRef}, tc.args...)...); code != 0 {
+				t.Fatalf("exit %d, want 0: %s%s", code, fh.out.String(), fh.errb.String())
+			}
+			actContains(t, fh.out.String(), tc.words)
+			if strings.Contains(fh.errb.String(), "nothing to merge") || strings.Contains(fh.out.String(), "[y/N]") ||
+				strings.Contains(fh.out.String()+fh.errb.String(), "not followed yet") {
+				t.Errorf("the answer went to stderr, a y/N was asked, or a loop was said to run:\n%s\n%s", fh.out.String(), fh.errb.String())
+			}
+			if reqs := fh.freqs(); len(reqs) != 1 || reqs[0].Kind != factory.ReqMergeParent {
+				t.Errorf("the factory's requests %v, want the one merge_parent", freqKinds(reqs))
+			}
+		})
+	}
+	t.Run("as JSON", func(t *testing.T) {
+		fh := newFactoryHarness(t)
+		fh.ownPR(store.PRReviewed)
+		fh.answerAll(registry.RequestFailed, factoryHasTheTip)
+		if code := fh.cmd("merge-parent", shopRef, "--yes", "--json"); code != 0 {
+			t.Fatalf("exit %d, want 0: %s%s", code, fh.out.String(), fh.errb.String())
+		}
+		var doc fixJSON
+		if err := json.Unmarshal(fh.out.Bytes(), &doc); err != nil || doc.Error != "" || doc.Request == nil || doc.Request.Result != factoryHasTheTip {
+			t.Errorf("the JSON %+v (%v), want the answer and no error:\n%s", doc, err, fh.out.String())
+		}
+	})
+	t.Run("a PR that is not open", func(t *testing.T) {
+		fh := newFactoryHarness(t)
+		fh.ownPR(store.PRReviewed)
+		fh.answerAll(registry.RequestFailed, factoryNotOpen)
+		for _, args := range [][]string{{"--yes"}, {"--dry-run"}} {
+			fh.out.Reset()
+			fh.errb.Reset()
+			if code := fh.cmd("merge-parent", append([]string{shopRef}, args...)...); code != 1 {
+				t.Errorf("%v: exit %d, want 1: %s%s", args, code, fh.out.String(), fh.errb.String())
+			}
+			actContains(t, fh.errb.String(), factoryNotOpen)
+			if strings.Contains(fh.out.String(), "nothing to merge") {
+				t.Errorf("%v: the refusal went to stdout:\n%s", args, fh.out.String())
+			}
+		}
+	})
+	t.Run("the screens' P", func(t *testing.T) {
+		fh := newFactoryHarness(t)
+		fh.ownPR(store.PRReviewed)
+		fh.answerAll(registry.RequestFailed, factoryHasTheTip)
+		acts := newScreenActions(fh.c)
+		defer acts.Close()
+		res, err := acts.MergeParentPlan(context.Background(), shopRef)
+		if err != nil || res.Ask != "" || res.Parent != nil || !strings.Contains(res.Text, factoryHasTheTip) {
+			t.Errorf("the plan = %+v, %v; want its words as the text, no question and no error", res, err)
+		}
+		fh.answerAll(registry.RequestFailed, factoryNotOpen)
+		if res, err := acts.MergeParentPlan(context.Background(), shopRef); err == nil || err.Error() != factoryNotOpen || res.Ask != "" {
+			t.Errorf("a PR that is not open = %+v, %v; want its refusal as the error", res, err)
+		}
+	})
 }
 
 // mergePredates is the refusal of a plan from a daemon whose build
