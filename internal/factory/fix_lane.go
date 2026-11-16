@@ -100,12 +100,14 @@ func (e *Engine) fixLane(ctx context.Context) {
 	// settle starts nothing (fix_held_merge.go).
 	e.tendHeldMerges(ctx)
 	if !e.cfg.Factory.Fixes() {
+		e.lookOpen(ctx) // fix_open.go: the look writes its verdicts with the key off too, and starts nothing
 		return
 	}
 	for _, w := range held {
 		e.tendHeld(ctx, w)
 	}
 	e.importFixes(ctx)
+	e.lookOpen(ctx) // fix_open.go: after the import, before the starts
 	e.startFixes(ctx)
 }
 

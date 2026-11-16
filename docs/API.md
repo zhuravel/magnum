@@ -6670,14 +6670,15 @@ func (f Factory) FixOnRefused() string
     local rounds before its push ("A fix cycle's local rounds"), merges the
     PR's parent first, and by request, and pushes a fixer's merge `magnum
     push` handed over ("The factory's fix loop merges the PR's parent first"),
-    and holds one that keeps the PR's own workflow changes for your y ("The
-    factory holds a merge that keeps the PR's own workflow changes for your y");
-    but the re-run of a run that started no job, the open verdict's fixes
-    (T4d) and the CLI's fix commands for a PR the factory fixes (the decide's,
-    the CI fix's and the merge's among them; T7) land with the next builds of
-    the fix lane, and T7's last commit drops this: `magnum config` fails on it,
-    so no daemon is installed or restarted on it, and a daemon that starts on it
-    anyway treats the key as off and says so.
+    holds one that keeps the PR's own workflow changes for your y ("The factory
+    holds a merge that keeps the PR's own workflow changes for your y"), and
+    writes the open verdict of each PR it fixes ("The factory's open verdict");
+    but the re-run of a run that started no job, the open verdict's starts,
+    raises and CI reads (T4d.2 to T4d.6) and the CLI's fix commands for a PR the
+    factory fixes (the decide's, the CI fix's and the merge's among them; T7)
+    land with the next builds of the fix lane, and T7's last commit drops this:
+    `magnum config` fails on it, so no daemon is installed or restarted on it,
+    and a daemon that starts on it anyway treats the key as off and says so.
 
 func (f Factory) Fixes() bool
     Fixes reports whether the factory fixes your own PRs ([factory] fix = "on").
@@ -15349,10 +15350,12 @@ type Copies interface {
     repair is due, its repair, and the repositories whose every copy broke the
     same way: repair.go). The fixes of your PRs claim checkouts of their own
     (fix_copies.go): a fix copy, set apart from the tasks', or a per-PR checkout
-    without databases, at the PR's remote head, its move to the daemon's
-    merge of the PR's parent (MoveFix, the claim's protocol at the merge),
-    the main clone a fix of the PR works from (FixClone), its release (a per-PR
-    checkout's removal) and the checkouts the PRs' fix work holds.
+    without databases, at the PR's remote head, its move to the daemon's merge
+    of the PR's parent (MoveFix, the claim's protocol at the merge), the main
+    clone a fix of the PR works from (FixClone: the request's and the ask's look
+    at the merge with the base, and the look's base check, fix_open_base.go,
+    fetch into it), its release (a per-PR checkout's removal) and the checkouts
+    the PRs' fix work holds.
 
 func NewCopies(cfg *config.Config, sm *slots.Manager, st *store.Store, git *gitx.Client, run execx.Runner, my slots.MySQL,
 	panes func(context.Context) (herdr.Snapshot, error), owner func(context.Context, registry.Task) (store.PR, error),
@@ -15757,6 +15760,28 @@ type FixImport struct {
     and the time) and the optional calls (optional_calls), and a held fix left
     at the switch (fix_held), which becomes a queued fix.
 
+type FixLook struct {
+	FixCIPR
+	Owner     fixwork.FixOwner
+	HasOwner  bool
+	Stands    *store.ReviewSummary
+	Attention string
+	Stalemate []string
+	Former    []string
+}
+    FixLook is one of your PRs as magnum's registry says it, for the factory's
+    look (fix_open.go; MagnumFixes.FixLook), read in one opening of the
+    registry, read only: its owner row (HasOwner false: none, so magnum fixes
+    the PR), magnum's row and CI as the CI fix reads them (FixCIPR: the PR,
+    its repository, the required checks, the files at the head, magnum's last
+    posted review), magnum's last review that stands at the head (Stands: its
+    own head's, or an older head's whose verdict the head kept, as the engine's
+    openSummary and reviewStood say; nil when magnum has not reviewed the head,
+    or it does not stand), the attention's kind while the PR needs attention
+    (engine.KVPRAttention; "" for none), the links of its stalemate's threads
+    (engine.KVPRStalemate) and the identities magnum reviewed the PR as before
+    its own (engine.KVPRFormerIdentities).
+
 type FixLoops struct {
 	ByHand, ByAutofix int
 	Pushes, Commits   int
@@ -16047,6 +16072,19 @@ func NewLocalReviewer(d evalrun.Deps) LocalReviewer
     NewLocalReviewer is the local reviewer that runs each round with
     evalrun.RunLocal over d.
 
+type LookPass struct {
+	Polls  map[string]engine.WatchPoll
+	Pauses []fixwork.Hold
+}
+    LookPass is what the factory's look reads of magnum's registry once per
+    tick (MagnumFixes.LookPass): each watch's poll record (engine.WatchPoll,
+    store.KVWatchPoll; by its owner in lower case, missing for none or one that
+    does not read) and the `magnum pause` spans that ended since the time asked,
+    oldest first (the daemon.paused and daemon.resumed events, as the engine's
+    openPauses reads them: rule 5's late clock counts from the end of each).
+    It reads no fix or loop event of magnum's: the imported ledger stands for
+    magnum's loops.
+
 type Magnum interface {
 	Busy(ctx context.Context) (busy bool, why string, err error)
 	PRStates(ctx context.Context, refs []PRRef) (map[PRRef]PRState, error)
@@ -16090,18 +16128,22 @@ type MagnumFixes interface {
 	GitHubLow(ctx context.Context, identity string) (engine.GitHubLow, bool, error)
 	MagnumAnswer(ctx context.Context, id int64) (MagnumAnswer, error)
 	FixCI(ctx context.Context, ref PRRef, configured []string) (FixCIPR, error)
+	FixLook(ctx context.Context, ref PRRef) (FixLook, error)
+	LookPass(ctx context.Context, owners []string, since time.Time) (LookPass, error)
 }
     MagnumFixes is magnum's registry as the fix lane reads it: FixOwner,
     the PR's owner row (ok false: none, so magnum fixes the PR; an error:
     a read that failed or a row that does not parse, which refuses a start),
     FactoryOwned, the PRs whose row names the factory, with their flips,
     FixImport, the records of magnum's fix loop the import takes once per flip,
-    FixPR, the PR as the fixer's start reads it, FixReReview, the re-review
-    of a fixer's push, GitHubLow, magnum's record of an identity's run of
-    low GitHub budget (engine.KVGitHubLow; ok false: none, or no registry),
-    which holds the fix lane's reads of GitHub as the identity (fix_threads.go),
-    and MagnumAnswer, magnum's answer to another request the lane wrote (an
-    attention's raise), by its id.
+    FixPR, the PR as the fixer's start reads it, FixReReview, the re-review of a
+    fixer's push, GitHubLow, magnum's record of an identity's run of low GitHub
+    budget (engine.KVGitHubLow; ok false: none, or no registry), which holds the
+    fix lane's reads of GitHub as the identity (fix_threads.go), MagnumAnswer,
+    magnum's answer to another request the lane wrote (an attention's raise), by
+    its id, FixCI, the PR's CI as the CI fix reads it, and FixLook and LookPass,
+    what the factory's look reads of each PR it covers and once per tick
+    (fix_open.go).
 
 type MagnumRequests interface {
 	EnqueueRequest(ctx context.Context, kind string, payload any) (int64, error)
@@ -20711,6 +20753,11 @@ const HeldMergeFile = "held-merge.diff"
     files: the merge, how the fixer resolved their conflicts, then what its push
     changes in them. The screens' e opens it in the pager.
 
+const HeldQueued = "queued"
+    HeldQueued is the factory's queued fix as Facts.Held carries it (a pr_work
+    row in phase queued: the factory's look), with what it waits for in
+    Facts.HeldWhy. The engine's held fixes never carry it.
+
 const HeldRestart = "restart"
     HeldRestart is a drain's held fix as Facts.Held carries it (its HeldFix.Why
     is "").
@@ -21301,6 +21348,13 @@ func QuietHoursHold(spec string, now time.Time, judgeAlone bool) bool
     QuietHoursHold reports whether [daemon] quiet_hours (spec) hold, at now,
     a round nobody forced; judgeAlone: it is a re-review of the judge alone,
     which they let start (eligibility.QuietHoursHold).
+
+func QuietMarked(markers []string, body string) bool
+    QuietMarked reports whether body holds one of markers.
+
+func QuietOf(in ExternalInput) map[int64]bool
+    QuietOf are the ids of the review bodies and conversation comments in in
+    whose whole body (not the file's excerpt) one of in.Markers stands.
 
 func RFC3339(t time.Time) string
     RFC3339 is t in UTC ("" for the zero time).
@@ -22080,13 +22134,17 @@ type ExternalThread struct {
     open, which `magnum fix --decide` answers.
 
 type Facts struct {
-	Now        time.Time
-	PR         store.PR
-	Off        string
-	Attention  string
-	Fix        *FixState
-	FixBad     bool
-	Held       string
+	Now       time.Time
+	PR        store.PR
+	Off       string
+	Attention string
+	Fix       *FixState
+	FixBad    bool
+	Held      string
+	// HeldWhy is what a queued fix of the factory's waits for (Held
+	// HeldQueued): "when one of 2 fix loops is free (…)"; "" when nothing
+	// holds it.
+	HeldWhy    string
 	Stalemate  []string
 	Sum        *store.ReviewSummary
 	Pending    int
@@ -22534,6 +22592,18 @@ func MagnumItemsOf(mine []MagnumThread, sum *store.ReviewSummary, handed bool, c
     (fix_optional.go): no skipped finding, and no work in sum. described:
     sum's body has a `Description: ✗` line, which is work (ReviewWork).
 
+func OpenItemsOf(in ItemsInput) []Item
+    OpenItemsOf lists what is open on the PR (the keys of this file's comment),
+    in a stable order: the other reviewers' threads, their review bodies and
+    comments, magnum's threads that wait for an answer, the findings a loop
+    skipped, magnum's review and the conflict.
+
+func OthersItemsOf(read LookRead, quiet QuietRules) []Item
+    OthersItemsOf are the other reviewers' items of read: their unanswered
+    threads, their unanswered review bodies and comments that are not quiet, and
+    their threads a fixer login resolved. They do not depend on magnum's review,
+    so the look keeps them with its read (LedgerRead.Others).
+
 func SortOpen(items []Item, l Ledger) (work, needs []Item)
     SortOpen splits items by the ledger: work, never handed (and magnum's review
     no loop worked on), and needs, handed and still open (a person's, magnum's,
@@ -22543,6 +22613,23 @@ func SortOpen(items []Item, l Ledger) (work, needs []Item)
     answered twice whose reviewer answered again (never work again). A handed
     bot's review body or comment is seen: a receipt, a summary or a note,
     it drops out.
+
+type ItemsInput struct {
+	Read      LookRead
+	Sum       *store.ReviewSummary
+	Handed    bool
+	Conflict  Conflict
+	Head      string
+	Quiet     QuietRules
+	Optional  map[int64]bool
+	Described bool
+}
+    ItemsInput is what OpenItemsOf makes the items of: the look's whole read of
+    GitHub, magnum's last review that stands at the head (nil: none), whether a
+    finished loop was handed that review (Handed), the conflict of the head with
+    its base (zero: none), the quiet rules, the threads of the operator's open
+    optional calls (Optional, MagnumItemsOf) and whether the review's body has a
+    `Description: ✗` line (Described, ReviewDescribes).
 
 type LaterWork struct{ Description, Base bool }
     LaterWork is what a later cycle's job was handed again of what an earlier
@@ -22575,6 +22662,12 @@ type Ledger struct {
 	// (noteWaited). A change request of theirs since waits for the author
 	// too (pushback).
 	Waited map[string]time.Time `json:"waited,omitempty"`
+	// Cycles is the last of the factory's fix cycles on the PR (the
+	// sequence of its cycles record) that the factory's look read for the
+	// loops that ended: the factory's own cursor, beside Cursor (an id in
+	// magnum's events, as imported), which it never compares with it. 0 in a
+	// ledger of magnum's.
+	Cycles int64 `json:"cycles,omitempty"`
 }
     Ledger is what the look remembers of a PR (kvPRFixSeen): the keys the
     fixers of finished loops had (Handed, with when the look saw that loop end),
@@ -22680,6 +22773,24 @@ type LocalRound struct {
     round of a full re-review. SkillHash and File are kept from the first shape
     and not read: the registry's skill hash is the one compared, and the round's
     reports are read from the round's own folder.
+
+type LookRead struct {
+	Items    ExternalItems
+	Outside  int
+	Mine     []MagnumThread
+	Quiet    map[int64]bool
+	Resolved []ResolvedThread
+}
+    LookRead is a read of the PR as the look keeps it from GitHub's lists
+    (LookReadOf): the external file's content (Items, ExternalOf) with the
+    count of the items an outsider wrote (Outside), and the look's part of the
+    same lists, with no call of its own: magnum's unresolved threads (Mine,
+    MagnumThreadsOf), the review bodies and comments whose whole body holds
+    a quiet marker (Quiet, by id: QuietOf) and the other reviewers' threads a
+    fixer login resolved (Resolved: ResolvedByFixerOf).
+
+func LookReadOf(in ExternalInput) LookRead
+    LookReadOf is the look's read of in (LookRead).
 
 type MagnumThread struct {
 	RootID     int64     `json:"root_id"`
@@ -23034,6 +23145,16 @@ func (p PushUnanswered) Error() string
 func (p PushUnanswered) Unwrap() error
     Unwrap is the last failure.
 
+type QuietRules struct {
+	Logins, Markers []string
+}
+    QuietRules are pipeline quiet_logins and quiet_markers: a review body or
+    conversation comment by one of the logins, or whose whole body holds one of
+    the markers, asks nothing. Threads never go quiet.
+
+func (q QuietRules) Login(author string) bool
+    Login reports whether author (Account form) is a quiet login.
+
 type RequiredCI struct {
 	Failed  []store.CheckResult
 	Running bool
@@ -23056,6 +23177,33 @@ func RequiredCIOf(pr store.PR, required []string, strict bool) (RequiredCI, bool
     a repository that sets ci_dispatch, whose CI may not run at a head), else it
     may be a workflow the head's paths skip, and what it would be is unknown.
     A run two entries name counts once.
+
+type ResolvedThread struct {
+	RootID       int64  `json:"root_id"`
+	LatestID     int64  `json:"latest_id"`
+	URL          string `json:"url,omitempty"`
+	Bot          bool   `json:"bot,omitempty"`
+	FixerReplies int    `json:"fixer_replies,omitempty"`
+	By           string `json:"by,omitempty"`
+	Accepted     bool   `json:"accepted,omitempty"`
+}
+    ResolvedThread is another reviewer's thread that a fixer login resolved:
+    still open (a person's item never closes on the fixer's word alone),
+    unless its reviewer (By, Account form) approved the PR since (Accepted,
+    AcceptedBy).
+
+func ResolvedByFixerOf(in ExternalInput) []ResolvedThread
+    ResolvedByFixerOf are the resolved threads of in that another reviewer
+    started (a bot, or an owner, member or collaborator: what ExternalOf
+    counts), that one of in.Resolvers resolved (Thread.ResolvedBy): the fixer's
+    logins, whose resolution of another reviewer's thread does not close it,
+    and that nobody answered. A person's thread that GitHub names no resolver of
+    is the fixer's under an App fixer (AppFixer: a review thread's resolvedBy is
+    a User, so an App's resolution reads null); a bot's is the bot's own, which
+    resolves its threads once the code changed. The answer is ExternalOf's: the
+    latest of the reviewers' comments is the author's, or a fix-marked reply or
+    a magnum comment of one of magnum's logins; the key's latest comment is that
+    one too, so a thread that is resolved and unresolved again keeps its key.
 
 type Settle struct {
 	Quiet, Max, Late, HandsOff time.Duration
@@ -29633,6 +29781,11 @@ func (l Layout) FactoryLock() string
 
 func (l Layout) FactoryLog() string
     FactoryLog is the factory daemon's log file in Logs.
+
+func (l Layout) FactoryLook() string
+    FactoryLook is look.json, when the factory daemon's look at the PRs it
+    fixes last ran, beside FactoryDB: its verdicts (open.json in each PR work's
+    folder) are stale by it, as magnum's are by its last tick.
 
 func (l Layout) FactoryPRStatus() string
     FactoryPRStatus is the root of the status files the factory daemon writes

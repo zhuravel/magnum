@@ -30,7 +30,8 @@ import (
 // releaseErr; FixReserved answers reserved. A move (MoveFix) records its
 // head and answers moveErr, else claimed at that head, which a later claim
 // answers too (the PR's head on GitHub is the merge then); FixClone
-// answers clone, else the claimed checkout's path.
+// answers clone, else the claimed checkout's path, or cloneErr (a watched
+// repository with no clone yet is the real copies' noCopy).
 type fakeFixes struct {
 	claims     int
 	claimed    FixCheckout
@@ -43,6 +44,7 @@ type fakeFixes struct {
 	moveErr    error
 	moveBlock  chan struct{}
 	clone      string
+	cloneErr   error
 }
 
 func (f *fakeCopies) MoveFix(ctx context.Context, _ registry.PRWork, head string) (FixCheckout, error) {
@@ -69,6 +71,9 @@ func (f *fakeCopies) MoveFix(ctx context.Context, _ registry.PRWork, head string
 func (f *fakeCopies) FixClone(context.Context, registry.PRWork) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.fix.cloneErr != nil {
+		return "", f.fix.cloneErr
+	}
 	return cmp.Or(f.fix.clone, f.fix.claimed.MainClone, f.fix.claimed.Path), nil
 }
 

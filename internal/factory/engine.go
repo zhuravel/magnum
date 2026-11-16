@@ -156,8 +156,9 @@ type Copy = runtime.Copy
 // tasks', or a per-PR checkout without databases, at the PR's remote head,
 // its move to the daemon's merge of the PR's parent (MoveFix, the claim's
 // protocol at the merge), the main clone a fix of the PR works from
-// (FixClone), its release (a per-PR checkout's removal) and the checkouts
-// the PRs' fix work holds.
+// (FixClone: the request's and the ask's look at the merge with the base,
+// and the look's base check, fix_open_base.go, fetch into it), its release
+// (a per-PR checkout's removal) and the checkouts the PRs' fix work holds.
 type Copies interface {
 	Claim(ctx context.Context, t registry.Task) (Copy, error)
 	Release(ctx context.Context, t registry.Task, reason string) error
@@ -603,6 +604,9 @@ type Engine struct {
 	// fixReadBound bounds one of the fix lane's reads of GitHub (0:
 	// fixThreadsReadFor; fix_threads.go), which a test shortens.
 	fixReadBound time.Duration
+	// look is the look's work off the loop: its fetches of the PRs' bases
+	// and the checks that wait for them (fix_open_base.go).
+	look lookState
 
 	// talking are the tasks whose talk request runs off the loop
 	// (talkRequest); talkMu guards the set.
@@ -849,9 +853,12 @@ func (e *Engine) now() time.Time {
 
 // poll is the interval of the main tick ([factory] poll; config keeps it
 // positive), observe the interval of the observe pass.
-func (e *Engine) poll() time.Duration {
-	if d := e.cfg.Factory.Poll.Duration; d > 0 {
-		return d
+func (e *Engine) poll() time.Duration { return pollOf(e.cfg) }
+
+// pollOf is [factory] poll of cfg, 45 seconds when unset (or no cfg).
+func pollOf(cfg *config.Config) time.Duration {
+	if cfg != nil && cfg.Factory.Poll.Duration > 0 {
+		return cfg.Factory.Poll.Duration
 	}
 	return 45 * time.Second
 }

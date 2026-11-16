@@ -198,6 +198,12 @@ type Ledger struct {
 	// (noteWaited). A change request of theirs since waits for the author
 	// too (pushback).
 	Waited map[string]time.Time `json:"waited,omitempty"`
+	// Cycles is the last of the factory's fix cycles on the PR (the
+	// sequence of its cycles record) that the factory's look read for the
+	// loops that ended: the factory's own cursor, beside Cursor (an id in
+	// magnum's events, as imported), which it never compares with it. 0 in a
+	// ledger of magnum's.
+	Cycles int64 `json:"cycles,omitempty"`
 }
 
 // LedgerRead is the look's last read of GitHub: the PR's read fingerprint
