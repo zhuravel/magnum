@@ -4619,9 +4619,10 @@ stages = [
   CI by request (the request `magnum fix --ci` will send), starts the CI workflow after its own push, counts its
   fix records with Magnum's, split at the handover, runs a cycle's local rounds before its push, merges the PR's
   parent first (and by request), pushes a fixer's merge `magnum push` handed over, holds one that keeps the PR's
-  own workflow changes for your y and writes the open verdict of each PR it fixes (below), but the re-run of a run
-  that started no job, the open verdict's starts, raises and CI reads and the CLI's fix commands for a PR the
-  factory fixes come with the next builds of the fix lane, so `magnum
+  own workflow changes for your y and writes the open verdict of each PR it fixes (below), re-running from it a run
+  that started no job and starting the CI workflow where a required check did not run, but the open verdict's fix
+  starts, raises and CI fix reads and the CLI's fix commands for a PR the factory fixes come with the next builds of
+  the fix lane, so `magnum
   config` (which `magnum install`, `daemon-restart` and `factory install` run with the build that will run) fails on
   it, and a daemon that starts on it anyway takes it as `"off"` and says so in its log. What the lane does once the key is on: it imports, once per handover, the records
   Magnum kept of its fix loop on each PR handed over (your opt-out, the open ledger, the CI records, the calls; a
@@ -4815,9 +4816,19 @@ stages = [
   fixed, and the heads the factory pushed, which are never your push (no `hands_off_after_push` wait follows
   them). The verdict goes in `open.json` in the PR's folder, rewritten only when it says something else, and the
   ledger in the PR's fix work; the factory's screen shows that verdict for a PR the factory fixes, stale by the
-  factory's last look (`look.json`), and Magnum's for every other PR. This build starts, raises and reruns nothing
-  from the verdict: its starts, its raises and lifts of your attention, and its CI reads, re-runs and workflow
-  starts come with the next builds.
+  factory's last look (`look.json`), and Magnum's for every other PR. Where a required check did not run at the
+  head past `settle_max`, with nothing running there, the look reads the head's runs once for the head (every
+  workflow's, as `[[repo]] ci_dispatch_as`, else the watch's poll identity; a run that has not ended, or a read
+  that failed, is read again `settle_max` later) and, with `fix` on, re-runs once for the head the newest run of a
+  workflow for the PR or a push that started no job (`fix.open_ci_rerun`, recorded before the call; never for a PR
+  that changes its own workflows or actions, or whose files GitHub did not list whole), whose new attempt the fix
+  lane reads each tick while it waits; where none started without a job and the repository sets `ci_dispatch`, it
+  starts that workflow on the PR's branch once for the head, as the start after the factory's push does (its
+  refusals, its record before the call and its identity; `fix.open_ci_dispatch`), and waits for its run. A start or
+  a re-run GitHub refused needs you with GitHub's status (a 403 says what the identity needs, a fixer App's refused
+  token what to grant), and is not repeated. The look's Actions calls for a PR in a tick go over one batch, released
+  before any fixer starts. This build starts no fix loop and raises nothing from the verdict: its fix starts, its
+  raises and lifts of your attention, and its CI fix's reads come with the next builds.
 - **Sensitive files.** `sensitive` lists the path globs (`**` matches whole directories, `*` never crosses
   `/`, as `skip_paths` reads them) of the files whose change the ready card's FLAGS line names for a second
   look; the built-in list is `Gemfile.lock`, the workflows (`.github/workflows/**`) and the config files

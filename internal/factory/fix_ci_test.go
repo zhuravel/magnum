@@ -69,9 +69,16 @@ type fakeCI struct {
 	dispatchErr error
 	// dispatchedErr fails the reads of the runs a dispatch started.
 	dispatchedErr error
-	calls         []string
-	released      int
-	onRecent      func()
+	// headRuns, when set, are the runs at each head (in place of runs, for
+	// every head); headRunsErr fails their reads; rerunErr fails a re-run,
+	// and onRerun runs at each, before it answers.
+	headRuns    map[string][]github.WorkflowRun
+	headRunsErr error
+	rerunErr    error
+	onRerun     func()
+	calls       []string
+	released    int
+	onRecent    func()
 }
 
 func (f *fakeCI) BaseChecks(_ context.Context, name, _, _, sha string) ([]github.CommitWithChecks, error) {
@@ -88,11 +95,30 @@ func (f *fakeCI) Actions(_ context.Context, name string) (CIActionsClient, func(
 	return f, func() { f.mu.Lock(); f.released++; f.mu.Unlock() }, nil
 }
 
-func (f *fakeCI) HeadRuns(context.Context, string, string, string) ([]github.WorkflowRun, error) {
+func (f *fakeCI) HeadRuns(_ context.Context, _, _, sha string) ([]github.WorkflowRun, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, "head_runs")
+	if f.headRunsErr != nil {
+		return nil, f.headRunsErr
+	}
+	if f.headRuns != nil {
+		return slices.Clone(f.headRuns[sha]), nil
+	}
 	return slices.Clone(f.runs), nil
+}
+
+func (f *fakeCI) RerunRun(_ context.Context, owner, repo string, id int64) error {
+	f.mu.Lock()
+	on := f.onRerun
+	f.mu.Unlock()
+	if on != nil {
+		on()
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, fmt.Sprintf("rerun:%s/%s#%d", owner, repo, id))
+	return f.rerunErr
 }
 
 func (f *fakeCI) RunJobs(_ context.Context, _, _ string, id int64) ([]github.WorkflowJob, error) {

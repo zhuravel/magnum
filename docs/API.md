@@ -6659,22 +6659,24 @@ func (f Factory) FixOnRefused() string
     PR's threads on GitHub as the poll identity: the other reviewers' items,
     your replies and your decisions on the fixer's calls (DECISIONS "The
     factory's fix loop settles and cycles", "One fixer across a fix loop's
-    cycles, and the App fixer's pane", "The factory's fix loop reads the
-    PR's threads"), and posts your decisions on them as you (`magnum fix
-    --decide`'s request; "The factory's fix loop writes to the PR's threads"),
-    starts the fixes held in line, and its fix records are read with magnum's,
-    split at the flip ("The factory's held fixes start, and the fix data's
-    readers split at the flip"), fixes your PR's failed CI by request ("The
-    factory's CI fix by request"), starts the CI workflow after its own push
-    ("The factory starts the CI workflow after its push"), runs a fix cycle's
-    local rounds before its push ("A fix cycle's local rounds"), merges the
-    PR's parent first, and by request, and pushes a fixer's merge `magnum
-    push` handed over ("The factory's fix loop merges the PR's parent first"),
-    holds one that keeps the PR's own workflow changes for your y ("The factory
-    holds a merge that keeps the PR's own workflow changes for your y"), and
-    writes the open verdict of each PR it fixes ("The factory's open verdict");
-    but the re-run of a run that started no job, the open verdict's starts,
-    raises and CI reads (T4d.2 to T4d.6) and the CLI's fix commands for a PR the
+    cycles, and the App fixer's pane", "The factory's fix loop reads the PR's
+    threads"), and posts your decisions on them as you (`magnum fix --decide`'s
+    request; "The factory's fix loop writes to the PR's threads"), starts the
+    fixes held in line, and its fix records are read with magnum's, split at the
+    flip ("The factory's held fixes start, and the fix data's readers split at
+    the flip"), fixes your PR's failed CI by request ("The factory's CI fix by
+    request"), starts the CI workflow after its own push ("The factory starts
+    the CI workflow after its push"), runs a fix cycle's local rounds before
+    its push ("A fix cycle's local rounds"), merges the PR's parent first,
+    and by request, and pushes a fixer's merge `magnum push` handed over ("The
+    factory's fix loop merges the PR's parent first"), holds one that keeps the
+    PR's own workflow changes for your y ("The factory holds a merge that keeps
+    the PR's own workflow changes for your y"), and writes the open verdict of
+    each PR it fixes ("The factory's open verdict"), re-running from it a run of
+    the head that started no job and starting the CI workflow where a required
+    check did not run ("The factory's look starts the CI workflow and re-runs a
+    run that started no job"); but the open verdict's fix starts, raises and CI
+    fix reads (T4d.2 to T4d.4, T4d.6) and the CLI's fix commands for a PR the
     factory fixes (the decide's, the CI fix's and the merge's among them; T7)
     land with the next builds of the fix lane, and T7's last commit drops this:
     `magnum config` fails on it, so no daemon is installed or restarted on it,
@@ -15287,11 +15289,13 @@ type CIActionsClient interface {
 	RecentRuns(ctx context.Context, owner, repo, workflow string) ([]github.WorkflowRun, error)
 	DispatchedRuns(ctx context.Context, owner, repo, workflow, sha string) ([]github.WorkflowRun, error)
 	DispatchWorkflow(ctx context.Context, owner, repo, workflow, ref string) error
+	RerunRun(ctx context.Context, owner, repo string, runID int64) error
 }
     CIActionsClient is what a batch of Actions calls reads and starts through
     (*github.Client has it): the CI reader's calls, a workflow's newest
     runs of every branch (RecentRuns), the runs a dispatch started at a head
-    (DispatchedRuns) and the start of a workflow on a branch (DispatchWorkflow).
+    (DispatchedRuns), the start of a workflow on a branch (DispatchWorkflow) and
+    the re-run of a run (RerunRun, the look's: fix_open_runs.go).
 
 type CIClients struct {
 	// Has unexported fields.

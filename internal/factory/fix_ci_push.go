@@ -48,13 +48,14 @@ import (
 // CIActionsClient is what a batch of Actions calls reads and starts through
 // (*github.Client has it): the CI reader's calls, a workflow's newest runs
 // of every branch (RecentRuns), the runs a dispatch started at a head
-// (DispatchedRuns) and the start of a workflow on a branch
-// (DispatchWorkflow).
+// (DispatchedRuns), the start of a workflow on a branch (DispatchWorkflow)
+// and the re-run of a run (RerunRun, the look's: fix_open_runs.go).
 type CIActionsClient interface {
 	fixwork.CIReadClient
 	RecentRuns(ctx context.Context, owner, repo, workflow string) ([]github.WorkflowRun, error)
 	DispatchedRuns(ctx context.Context, owner, repo, workflow, sha string) ([]github.WorkflowRun, error)
 	DispatchWorkflow(ctx context.Context, owner, repo, workflow, ref string) error
+	RerunRun(ctx context.Context, owner, repo string, runID int64) error
 }
 
 var _ CIActionsClient = (*github.Client)(nil)
@@ -102,8 +103,9 @@ func (e *Engine) notePushFrom(w registry.PRWork, head, from string) {
 }
 
 // ciAfterPushes is the tick's start of the CI workflow of each head the
-// factory pushed (notePush) ciPushGrace ago (ciAfterPush), and its read of
-// the runs its starts made (ciAwaitRuns).
+// factory pushed (notePush) ciPushGrace ago (ciAfterPush), its read of the
+// runs its starts made (ciAwaitRun), the push's and the look's, and of the
+// new attempt of the look's re-run (ciAwaitRerun, fix_open_runs.go).
 func (e *Engine) ciAfterPushes(ctx context.Context) {
 	if e.d.CI == nil || e.d.Fixes == nil {
 		return
@@ -123,6 +125,7 @@ func (e *Engine) ciAfterPushes(ctx context.Context) {
 			e.log.Warn("fix lane: read the factory's push", "work", w.ID, "err", err)
 		}
 		e.ciAwaitRun(ctx, w, now)
+		e.ciAwaitRerun(ctx, w, now) // fix_open_runs.go
 	}
 }
 

@@ -30934,8 +30934,40 @@ skill versions); people add theirs to the sections before it, at the end of the 
     after the acts, before the look's start of a fixer (lookStart, T4d.2's), and at the step's end at the latest
     (deferred): no token outlives the tick that minted it.
   - **The key off.** Nothing starts with `[factory] fix` off (the T4d index's rule): the verdict still says "magnum
-    starts ci.yml", and the look records nothing and calls nothing. Without a CI client (Deps.CI nil, tests only) the
-    look calls no Actions API, as the fix lane's start after a push does not.
+    starts ci.yml" (or "magnum re-runs run N of ci.yml"), and the look neither starts nor re-runs, nor records either.
+    The read of the head's runs is no start and runs with the key off too, as the read of a start's run does (P3-8
+    of T4b's review). Without a CI client (Deps.CI nil, tests only) the look calls no Actions API, as the fix lane's
+    start after a push does not.
+  - **The re-run** (lookRuns, the port of openCIRerun, openReadRuns and openRerunCI; "The re-run's split" of T4b put
+    it here). On ReadRuns the look reads the head's runs once for the head (HeadRuns in the step's batch, every
+    workflow and event) and records the read in PRWork.CIRerun (the run that started no job, a run that has not
+    ended, or a read that failed, Unread, with what to grant when GitHub would not mint the batch's token); a run
+    that has not ended and a failed read are read again settle_max later (fixwork's ReadDue), and a failed read is
+    said once per distinct cause (fix.open_ci_runs_error). On Rerun it re-runs, once for the head, the newest run of
+    a .github/workflows file for a pull_request or a push that ended with no job started, where no run of the head
+    has not ended (noJobRunAt and noJobStarted, ported into fix_open_runs.go: the brief allows no engine change but
+    P3-7's, so the engine keeps its copies until T8), refusing once a PR that changes its workflows or actions
+    (fixwork.ChangesActions) or whose files GitHub did not list whole; the record is written before the call (At), so
+    a restart or a second look never re-runs twice, and both the read and the re-run read the stored record again
+    before they act (storedRerun, a read of the PR work by id: a head the record says was re-run or refused is never
+    read or re-run again, whatever the look's own copy said; a read that fails does nothing). GitHub's refusal says
+    its status (fix.open_ci_rerun_failed; a 403 names what the identity needs, a refused mint what to grant), needs
+    you and is not repeated. The verdict's waits are fixwork's (the pause, the budget, the run that has not ended,
+    the re-run's attempt), and its needs carry kind ci_missing.
+  - **The re-run's attempt.** Where the engine's poll read it (seeRerun from awaitCIRuns), the fix lane's tick reads
+    it (ciAwaitRerun, beside ciAwaitRun in ciAfterPushes, with the key off too): while the re-run waits
+    (CIRerun.RerunWaits), the PR is at its head in magnum's registry and the head misses a required check, once a tick,
+    in a batch of its own as ci_dispatch_as else the poll identity, never below that identity's floor and not once
+    the attempt ended; the attempt of the re-run's run id newer than the one that started no job goes in
+    CIRerun.Seen (its jobs read once it ended in a failure or a cancel), and a second start that failed is said once
+    (fix.open_ci_rerun_twice); a failed read is said once per cause (fix.ci_runs_error). Magnum's poll reads none of
+    it (P3-7: it reads the PR's checks while the re-run waits). An imported re-run of magnum's that waits at the flip
+    is read the same way.
+  - **The words.** The factory's events carry no data and say GitHub's status, never its message (the engine's read
+    error said its error whole): the head, the run, its workflow, its end and the identity are in their words
+    ("example/shop#7: required check build did not run at a1b2c3d, as run 42673098082 of ci.yml started no job
+    (failure); the factory re-ran it as talkable-app"); the attempt is in the record.
+  - CIActionsClient gains RerunRun (*github.Client has it).
   - Ports, under their engine names (fix_open_dispatch_test.go): TestTheLookNeverCallsAHeadIdleWhoseRequiredCheckDidNotRun,
     TestTheLookStartsTheCIWorkflowOnceForAHeadWhoseRequiredCheckDidNotRun, TestTheRunOfTheStartedCIWorkflowEndsTheWait,
     TestARunOfTheStartedCIWorkflowThatOutlastsTheWaitKeepsTheLookWaiting (the fix lane's tick reads the run in place of
@@ -30966,6 +30998,35 @@ skill versions); people add theirs to the sections before it, at the end of the 
     row that a failed start's runs are never read), and TestARefusedReadOfTheDispatchedRunsIsSaidOnceAndTheWaitEndsAsWithNoRun
     (TestAStartWithNoRunReadsItsRunsOncePerTickUntilItsWaitEnds's row of a refused read: fix.ci_runs_error once, and the
     wait ends as with no run).
+  - Ports of ci_rerun_test.go, all 18, under their names (fix_open_rerun_test.go), each failing with lookRuns and
+    ciAwaitRerun switched off (the base's behavior; they call the new code, so they do not build on the base):
+    TestARunThatStartedNoJobIsReRunOnceForTheHead, TestTheReRunsNewAttemptEndsTheWait, TestARunThatFailsToStartTwiceNeedsYou,
+    TestAReRunGitHubForbidsNeedsYou (the poll identity here is an App: its 403 words), TestTheLookNeverReRunsAPRThatChangesItsWorkflowsOrActions,
+    TestAQueuedRunIsNoStartThatFailed, TestOnlyARunThatEndedWithNoJobStartedIsReRun, TestAnOlderRunOfAWorkflowThatRanAgainIsNotReRun,
+    TestAFailedReadOfTheHeadsRunsIsSaidOnceAndReadAgainAfterSettleMax (GitHub's 502 status, its page left out),
+    TestANewHeadIsReRunAfresh, TestCIDispatchReRunsARunThatStartedNoJobAndDispatchesAHeadWithNone,
+    TestTheLookReRunsOnceThePauseAndTheBudgetAllow (the factory's pause, pause.json),
+    TestAReRunStillQueuedPastSettleMaxKeepsTheLookWaitingUntilItEnds, TestTheReRunIsRecordedBeforeItsCall (the fake's
+    re-run reads the PR work at the call), TestARecordedReRunIsNotRedoneByALookThatCouldNotReadTheRecord (a step whose
+    copy of the record is zero, for the engine's look whose read of it failed),
+    TestTheWaitBesideARunOfTheHeadThatHasNotEndedSaysWhetherItStarted, TestAReRunWhoseAttemptNeverCameOrEndedWithoutTheCheckNeedsYou
+    and TestTheReRunGoesAsCIDispatchAsWithoutCIDispatch. The engine's poll's reads of magnum's re-run map to the fix
+    lane's read of its attempt, with P3-7's mark. New: TestTheLookReRunsOnlyAHeadWhoseFilesItCanCheck (a list cut
+    short is refused; an older head's list re-runs nothing until the head's), TestTheLookReRunsNothingWithTheKeyOff,
+    TestTheFactoryReadsItsReRunsAttemptOnlyWhileItWaits (while it waits; not for a moved head, a head whose check ran,
+    below the floor, past the wait, or once the attempt ended).
+  - Ports of ci_actions_test.go, the five the T4d index gives T4d.5 (fix_open_actions_test.go), over a PRCI whose
+    batches of fixer-app mint a token each (mintingCI: the batch's client records each Actions call over its token,
+    its release counts a revoke; the mint itself is CIClients', T4b's TestTheActionsBatchOfAMintingAppRunsOverATokenItsReleaseRevokes):
+    TestTheLooksActionsCallsAsAFixerAppGoOverATokenOfTheDaemonsOwn (the read, the jobs and the re-run over one token,
+    minted once and revoked; the fix lane's read of the attempt over a token of its own, revoked),
+    TestTheLookStartsTheCIWorkflowAsAFixerAppOverATokenOfTheDaemonsOwn, TestAFixerAppThatMayNotUseActionsNeedsYouWithWhatToGrant
+    (a refused mint: no call, the grant words, said once, asked again settle_max on), TestAFixerAppThatMayNotUseActionsStartsNothing
+    and TestAReRunAsAnAppThatMayNotUseActionsFailsWithWhatToGrant (the re-run's mint refused after the read under the
+    pause: failed with the grant words, never asked again). The engine's checks that the App's own client makes no
+    Actions call have no factory half: every Actions call of the fix lane goes through PRCI.Actions, whose client
+    for a minting App is the one over the batch's token. Each failed with lookRuns, lookDispatch and ciAwaitRerun
+    switched off. T4d.4 has the other five (which identity mints, the push's token).
 
 ## Learned rules
 
