@@ -30,6 +30,13 @@ var (
 func fixture(t *testing.T, stmts ...string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "factory", "factory.db")
+	fixtureAt(t, path, stmts...)
+	return path
+}
+
+// fixtureAt is fixture's registry at path.
+func fixtureAt(t *testing.T, path string, stmts ...string) {
+	t.Helper()
 	registrytest.Seed(t, path)
 	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
 	if err != nil {
@@ -42,7 +49,6 @@ func fixture(t *testing.T, stmts ...string) string {
 			t.Fatalf("fixture: %v\n%s", err, q)
 		}
 	}
-	return path
 }
 
 func task(id string) string {

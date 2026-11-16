@@ -1,0 +1,374 @@
+package factoryread
+
+// The factory's fix loops of your PRs, as the board, `magnum status` and the
+// factory screen read them for a PR the factory fixes (DECISIONS "The
+// screens read the factory's fix loop of a PR it fixes"): where each loop
+// is (pr_work: its phase, head, cycle and cap), your opt-out of its fixes
+// (pr_work.fix_off), the loop's own record (loop.json in the PR work's
+// folder: who started it and when, the last report, the calls its fixer
+// left you, its end and the attention it raised) and the merge of the
+// parent it holds for your y (held-merge.json, with held-merge.diff beside
+// it). A screen refreshes every few seconds over tens of PRs, so one call
+// opens the registry once and reads every PR's row in one query, and reads
+// the folders of the PRs asked for alone. It names the columns it reads and
+// asks only for those the registry has: a factory of another build than the
+// reader's (between `make build` and `magnum factory install`) that lacks
+// one shows that field empty, never an unreadable PR.
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/fixwork"
+	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/textx"
+)
+
+// PR names one of your PRs as the factory keys its fix work: its
+// repository (owner/name, any case) and its number.
+type PR struct {
+	Repo   string
+	Number int
+}
+
+// key is p as FixLoops keys it: its repository in lower case and its
+// number.
+func (p PR) key() string { return strings.ToLower(p.Repo) + "#" + strconv.Itoa(p.Number) }
+
+// FixAttention is the attention a loop of the factory's raised at its end
+// on magnum's PR row, by request (fixwork.ReqFixAttention: the factory is
+// who raised it): its words (Why), its cause (needs_you, capped, failed),
+// when, when you lifted it (`magnum fix --done`; zero while it stands), when
+// the factory read magnum's answer to the raise and the words of a raise
+// magnum refused (Refused: magnum's PR row then keeps an attention of its
+// own).
+type FixAttention struct {
+	Why, Cause           string
+	At, Lifted, Answered time.Time
+	Refused              string
+}
+
+// FixLoop is the factory's fix work on one of your PRs, as a reader of the
+// PR's fix data shows it: the PR, its PR work row (Work, its id), where the
+// loop is (Phase since PhaseAt, registry.PRWork*: idle, queued, fixing,
+// local_review, pushing, reviewing or held), the head its cycle fixes (from
+// pushing on, the head it pushed), its cycle of at most Cap, and your
+// opt-out of the factory's fixes (Off; nil while it fixes the PR, and one
+// whose value does not parse is still one, with no time or author). From
+// the loop's record: when it started and who asked (By: "magnum fix",
+// "autofix"), the last cycle's report (Report: the fixer's, under magnum's
+// reviews directory), the calls that cycle's fixer left you (NeedsYou, in
+// its own words: never put in an event or a log) and the threads among them
+// that showed their answer (Answered), the calls earlier cycles left that
+// the loop carries (Carried), what of the other reviewers' items its fixer
+// did not get (OthersUnread), how it ended (Ended: done, needs_you, capped,
+// failed, …; "" while it runs) and the attention its end raised
+// (Attention). HeldMerge is the merge of the parent the factory holds for
+// your y (nil for none) and HeldDiff its held-merge.diff in the PR work's
+// folder (never a path the record names; "" when it is missing or not a
+// regular file, which e would not open). Unread says, in words, what of the
+// loop's record could not be read ("" when all of it read): the rest still
+// reads.
+type FixLoop struct {
+	PR           PR
+	Work         int64
+	Phase        string
+	PhaseAt      time.Time
+	Head         string
+	Cycle, Cap   int
+	Off          *fixwork.FixOff
+	StartedAt    time.Time
+	By, Report   string
+	NeedsYou     []string
+	Answered     []string
+	Carried      []fixwork.FixCarry
+	OthersUnread string
+	Ended        string
+	Attention    *FixAttention
+	HeldMerge    *fixwork.HeldMerge
+	HeldDiff     string
+	Unread       string
+}
+
+// Busy reports whether the loop holds an agent or a push (fixing,
+// local_review, pushing: registry.PRWorkBusy), the phases a screen shows as
+// the fixer at work, as it shows magnum's loop in its phase fixing.
+func (l FixLoop) Busy() bool { return registry.PRWorkBusy(l.Phase) }
+
+// Running reports whether the factory runs a fix loop on the PR: at work
+// (Busy), waiting for magnum's re-review of its push, or with its next
+// cycle in line; as magnum's loop row (engine.KVPRFix) exists in either of
+// its phases. A first cycle in line is the factory's held fix (Queued), and
+// a loop that ended (held for you, or idle) runs no more.
+func (l FixLoop) Running() bool {
+	return l.Busy() || l.Phase == registry.PRWorkReviewing || l.Phase == registry.PRWorkQueued && l.Cycle > 1
+}
+
+// Queued reports whether the factory holds a fix of the PR in line, its
+// loop's first cycle not started yet (a drain, its pause, the fixer's
+// paused kind, the GitHub budget, fix_max_active or a copy holds it): the
+// place of magnum's held fix (engine.KVPRFixHeld).
+func (l FixLoop) Queued() bool { return l.Phase == registry.PRWorkQueued && l.Cycle <= 1 }
+
+// Doing is what the loop does now, in the factory's own words for the
+// states only its loop has (ruling R5 of T7): "local review" (a local
+// round of the cycle runs on the fixer's change before its push),
+// "pushing" (the push and its confirmation on GitHub) and "waits in line"
+// (a next cycle queued for fix_max_active or a copy); "" for every other
+// phase, whose words are magnum's.
+func (l FixLoop) Doing() string {
+	switch {
+	case l.Phase == registry.PRWorkLocalReview:
+		return "local review"
+	case l.Phase == registry.PRWorkPushing:
+		return "pushing"
+	case l.Phase == registry.PRWorkQueued && l.Cycle > 1:
+		return "waits in line"
+	}
+	return ""
+}
+
+// Short is the loop at work as the board's state cell shows it, in the
+// words of magnum's (fixwork.FixState.Short): "fixing 1/3 · fx-fixer" while
+// the fixer works (role is the factory's fixer role; "fixing 1/3" with
+// none), "fixing 1/3 · local review" and "fixing 1/3 · pushing" in the
+// phases only the factory has; "" when the loop is not at work (Busy).
+func (l FixLoop) Short(role string) string {
+	if !l.Busy() {
+		return ""
+	}
+	if doing := l.Doing(); doing != "" {
+		role = doing
+	}
+	return fixwork.FixState{Cycle: l.Cycle, Cap: l.Cap, Role: role}.Short()
+}
+
+// State is the loop as magnum's loop row has it (fixwork.FixState), for the
+// words both owners share (the status card's fix line, fixwork.FixCalls):
+// its cycle, cap and phase (the factory's own, which adds local_review,
+// pushing and queued to magnum's fixing and reviewing), the head it fixes,
+// who started it and when, the fixer role (role), the last report and the
+// calls of its cycles, and what of the other reviewers' items its fixer
+// did not get.
+func (l FixLoop) State(role string) fixwork.FixState {
+	return fixwork.FixState{Cycle: l.Cycle, Cap: l.Cap, Phase: l.Phase, Since: l.Head, Head: l.Head, By: l.By, Report: l.Report,
+		StartedAt: l.StartedAt, NeedsYou: l.NeedsYou, Answered: l.Answered, Role: role, OthersUnread: l.OthersUnread, Carried: l.Carried}
+}
+
+// FixLoops are the factory's fix loops ReadFixLoops read, by PR (Of).
+type FixLoops map[string]FixLoop
+
+// Of is the factory's fix loop of PR number of repo (owner/name, any
+// case); false when the factory has no row of it, or it was not asked for.
+func (ls FixLoops) Of(repo string, number int) (FixLoop, bool) {
+	l, ok := ls[PR{Repo: repo, Number: number}.key()]
+	return l, ok
+}
+
+// Unreadable is what a reader shows of a PR the factory fixes when the
+// factory's registry cannot be read (err, ReadFixLoops'): the factory's
+// words, never magnum's state of the PR's fixes, which is from before the
+// flip.
+func Unreadable(err error) string {
+	return "the factory fixes this PR, and its fix loop cannot be read (" + textx.Clip(err.Error(), unreadMax) + ")"
+}
+
+// unreadMax bounds the cause Unreadable and FixLoop.Unread quote (runes).
+const unreadMax = 200
+
+// fixLoopColumns are the pr_work columns ReadFixLoops reads, as the
+// factory's schema names them; a registry that lacks one reads it as NULL.
+var fixLoopColumns = []string{"id", "repo", "number", "fix_off", "phase", "phase_at", "head", "cycle", "cap"}
+
+// ReadFixLoops reads the factory's fix loops of prs from layout l: the
+// registry (Layout.FactoryDB) opened once, read only and never migrated,
+// with one query for every PR's row, and the PR work's folder
+// (Layout.FactoryPRWork) of each PR asked for that has a row, read through
+// an os.Root of it so that no link leads out. A PR the factory has no row
+// of reads nothing (Of: false), and so does every PR when the registry does
+// not exist (no factory ever ran here) or has no PR work table (a factory
+// older than it). A registry that cannot be opened or read is an error,
+// which the caller says in words (Unreadable); what of a PR's folder does
+// not read is said on its loop (FixLoop.Unread).
+func ReadFixLoops(ctx context.Context, l paths.Layout, prs []PR) (FixLoops, error) {
+	out := FixLoops{}
+	if len(prs) == 0 {
+		return out, nil
+	}
+	db, ok, err := openPRWork(ctx, l.FactoryDB())
+	if err != nil || !ok {
+		return out, err
+	}
+	defer db.Close()
+	cols, err := tableColumns(ctx, db, "pr_work")
+	if err != nil {
+		return nil, fmt.Errorf("read the factory's fix loops: %w", err)
+	}
+	asked := make(map[string]bool, len(prs))
+	numbers := make([]any, 0, len(prs))
+	for _, p := range prs {
+		if !asked[p.key()] {
+			asked[p.key()] = true
+			numbers = append(numbers, p.Number)
+		}
+	}
+	sel := make([]string, len(fixLoopColumns))
+	for i, c := range fixLoopColumns {
+		sel[i] = "NULL"
+		if cols[c] {
+			sel[i] = c
+		}
+	}
+	q := "SELECT " + strings.Join(sel, ", ") + " FROM pr_work"
+	if cols["number"] {
+		q += " WHERE number IN (" + strings.TrimSuffix(strings.Repeat("?, ", len(numbers)), ", ") + ")"
+	} else {
+		numbers = nil
+	}
+	rows, err := db.QueryContext(ctx, q, numbers...)
+	if err != nil {
+		return nil, fmt.Errorf("read the factory's fix loops: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		fl, err := scanFixLoop(rows)
+		if err != nil {
+			return nil, fmt.Errorf("read the factory's fix loops: %w", err)
+		}
+		if asked[fl.PR.key()] {
+			out[fl.PR.key()] = fl
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read the factory's fix loops: %w", err)
+	}
+	for k, fl := range out {
+		readWork(l, &fl)
+		out[k] = fl
+	}
+	return out, nil
+}
+
+// tableColumns are the columns of table in db (its PRAGMA table_info).
+func tableColumns(ctx context.Context, db *sql.DB, table string) (map[string]bool, error) {
+	rows, err := db.QueryContext(ctx, "SELECT name FROM pragma_table_info(?)", table)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		out[name] = true
+	}
+	return out, rows.Err()
+}
+
+// scanFixLoop reads one row of fixLoopColumns into a loop: a NULL is the
+// field's zero, a time that does not parse is none, and an opt-out whose
+// value does not parse is still one.
+func scanFixLoop(rows *sql.Rows) (FixLoop, error) {
+	var id, number, cycle, capN sql.NullInt64
+	var repo, off, phase, phaseAt, head sql.NullString
+	if err := rows.Scan(&id, &repo, &number, &off, &phase, &phaseAt, &head, &cycle, &capN); err != nil {
+		return FixLoop{}, err
+	}
+	fl := FixLoop{PR: PR{Repo: repo.String, Number: int(number.Int64)}, Work: id.Int64, Phase: phase.String, Head: head.String,
+		Cycle: int(cycle.Int64), Cap: int(capN.Int64)}
+	if phaseAt.String != "" {
+		fl.PhaseAt, _ = store.ParseTime(phaseAt.String)
+	}
+	if off.String != "" {
+		fl.Off = &fixwork.FixOff{}
+		if json.Unmarshal([]byte(off.String), fl.Off) != nil {
+			fl.Off = &fixwork.FixOff{}
+		}
+	}
+	return fl, nil
+}
+
+// loopFile is what ReadFixLoops reads of a loop's record (the factory's
+// fix_loop.go writes it, loop.json), by the record's JSON names.
+type loopFile struct {
+	StartedAt    time.Time          `json:"started_at"`
+	By           string             `json:"by"`
+	Report       string             `json:"report"`
+	NeedsYou     []string           `json:"needs_you"`
+	Answered     []string           `json:"answered"`
+	Carried      []fixwork.FixCarry `json:"carried"`
+	OthersUnread string             `json:"others_unread"`
+	Ended        string             `json:"ended"`
+	Attention    *struct {
+		Why      string    `json:"why"`
+		Cause    string    `json:"cause"`
+		At       time.Time `json:"at"`
+		Lifted   time.Time `json:"lifted"`
+		Answered time.Time `json:"answered"`
+		Refused  string    `json:"refused"`
+	} `json:"attention"`
+}
+
+// The files of a PR work's folder ReadFixLoops reads: the loop's record and
+// the held merge's (the factory's fix_loop.go and fix_held_merge.go).
+const (
+	loopRecordFile = "loop.json"
+	heldRecordFile = "held-merge.json"
+)
+
+// readWork fills fl from the PR work's folder of its PR in layout l: its
+// loop's record (a record that does not read is said in fl.Unread) and the
+// merge it holds for your y, whose held-merge.diff is named only when it is
+// a regular file there. A folder that does not exist holds neither.
+func readWork(l paths.Layout, fl *FixLoop) {
+	dir := l.FactoryPRWork(fl.PR.Repo, fl.PR.Number)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			fl.Unread = "the factory's PR work folder cannot be read (" + textx.Clip(err.Error(), unreadMax) + ")"
+		}
+		return
+	}
+	defer root.Close()
+	switch b, err := readWithin(root, loopRecordFile); {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		fl.Unread = "the factory's record of its fix loop (" + loopRecordFile + ") does not read (" + textx.Clip(err.Error(), unreadMax) + ")"
+	default:
+		var rec loopFile
+		if err := json.Unmarshal(b, &rec); err != nil {
+			fl.Unread = "the factory's record of its fix loop (" + loopRecordFile + ") does not read (" + textx.Clip(err.Error(), unreadMax) + ")"
+			break
+		}
+		fl.StartedAt, fl.By, fl.Report, fl.NeedsYou, fl.Answered = rec.StartedAt, rec.By, rec.Report, rec.NeedsYou, rec.Answered
+		fl.Carried, fl.OthersUnread, fl.Ended = rec.Carried, rec.OthersUnread, rec.Ended
+		if a := rec.Attention; a != nil {
+			fl.Attention = &FixAttention{Why: a.Why, Cause: a.Cause, At: a.At, Lifted: a.Lifted, Answered: a.Answered, Refused: a.Refused}
+		}
+	}
+	b, err := readWithin(root, heldRecordFile)
+	if err != nil {
+		return
+	}
+	h, ok := fixwork.ParseHeldMerge(string(b))
+	if !ok {
+		return
+	}
+	fl.HeldMerge = &h
+	if fi, err := root.Lstat(fixwork.HeldMergeFile); err == nil && fi.Mode().IsRegular() {
+		fl.HeldDiff = filepath.Join(dir, fixwork.HeldMergeFile)
+	}
+}

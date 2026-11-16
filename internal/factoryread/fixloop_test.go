@@ -1,0 +1,350 @@
+package factoryread
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zhuravel/magnum/internal/fixwork"
+	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/sqlitetest"
+	"github.com/zhuravel/magnum/internal/store"
+)
+
+// loopRow is a pr_work row of PR number of example/shop (repo, when set) in
+// phase at cycle of cap 3, with your opt-out off ("" for none).
+func loopRow(repo string, number int, phase string, cycle int, off string) string {
+	return `INSERT INTO pr_work (repo, number, phase, phase_at, head, cycle, cap, fix_off, created_at, updated_at) VALUES ('` + repo + `', ` +
+		strconv.Itoa(number) + `, '` + phase + `', '2026-11-16T09:00:00Z', 'c3c3c3c3c3', ` + strconv.Itoa(cycle) + `, 3, '` + off +
+		`', '2026-11-16T08:00:00Z', '2026-11-16T09:00:00Z')`
+}
+
+// loopsLayout is a layout whose factory registry holds the rows the
+// statements insert, written by a connection that stays open for the test,
+// as the factory daemon's does (fixtureAt).
+func loopsLayout(t *testing.T, stmts ...string) paths.Layout {
+	t.Helper()
+	l := paths.Layout{Home: t.TempDir()}
+	fixtureAt(t, l.FactoryDB(), stmts...)
+	return l
+}
+
+// writeWork writes name in the PR work's folder of PR number of repo in
+// layout l: v as JSON, or v itself when it is a string.
+func writeWork(t *testing.T, l paths.Layout, repo string, number int, name string, v any) string {
+	t.Helper()
+	dir := l.FactoryPRWork(repo, number)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	b, ok := v.(string)
+	if !ok {
+		raw, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b = string(raw)
+	}
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, []byte(b), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// The board, `magnum status` and the factory screen read the factory's fix
+// loop of each PR it fixes from its registry and the PR work's folder, in
+// one opening of the registry and one query for every PR asked
+// (ReadFixLoops): the phase, cycle, cap and head of pr_work, your opt-out
+// (fix_off), the loop's record (loop.json: who started it and when, the
+// last report, the calls its fixer left, its end and the attention it
+// raised, which the factory raised) and the merge it holds for your y
+// (held-merge.json, with held-merge.diff beside it). The repository matches
+// in any case; a PR of another repository with the same number, and a PR
+// it has no row of, read nothing; a PR not asked for has none of its files
+// read.
+func TestReadFixLoopsReadsEachPRsLoopInOnePass(t *testing.T) {
+	off := `{"since":"2026-11-16T08:30:00Z","by":"magnum fix --off"}`
+	l := loopsLayout(t,
+		loopRow("example/shop", 1, "fixing", 1, ""), loopRow("example/shop", 2, "local_review", 1, ""),
+		loopRow("example/shop", 3, "pushing", 2, ""), loopRow("example/shop", 4, "reviewing", 2, ""),
+		loopRow("example/shop", 5, "queued", 2, ""), loopRow("example/shop", 6, "queued", 1, ""),
+		loopRow("example/shop", 7, "held", 3, ""), loopRow("example/shop", 8, "idle", 0, off),
+		loopRow("example/other", 1, "held", 1, ""), loopRow("example/shop", 20, "fixing", 1, ""))
+	started := time.Date(2026, 11, 16, 8, 40, 0, 0, time.UTC)
+	report := "/state/reviews/factory-fix/fix/1/c3c3c3c3c3/fx-fixer.md"
+	writeWork(t, l, "example/shop", 1, "loop.json", map[string]any{"work": 1, "started_at": started, "by": "magnum fix", "runs": 4,
+		"report": report, "needs_you": []string{"2101 P2 app/a.rb:3: not fixed. keep it?"}, "answered": []string{"2101"},
+		"carried": []fixwork.FixCarry{{Report: "/r/1.md", NeedsYou: []string{"2100 P1 app/b.rb:1: not fixed."}}}, "others_unread": "not read (HTTP 502)",
+		"counts": map[string]int{"by_hand": 1}, "spans": []map[string]any{{"from": started}}})
+	why := "fix: 3 fix cycles, 2 findings left: " + report
+	attentionAt := started.Add(time.Hour)
+	writeWork(t, l, "example/shop", 7, "loop.json", map[string]any{"work": 7, "started_at": started, "by": "autofix", "ended": "capped",
+		"attention": map[string]any{"why": why, "cause": "capped", "request": 41, "at": attentionAt, "answered": attentionAt.Add(time.Minute),
+			"refused": "magnum's own attention stands"}})
+	held := fixwork.HeldMerge{Repo: "example/shop", Number: 7, Merge: strings.Repeat("d3", 20), Head: strings.Repeat("ab", 20), Base: "master",
+		Tip: strings.Repeat("c0", 20), Workflows: []string{".github/workflows/ci.yml"}, Diff: "/elsewhere/held-merge.diff", Attention: "merge ready"}
+	writeWork(t, l, "example/shop", 7, "held-merge.json", held)
+	diff := writeWork(t, l, "example/shop", 7, fixwork.HeldMergeFile, "Held merge d3d3d3d…\n")
+	writeWork(t, l, "example/shop", 20, "loop.json", "{ not read") // never asked: never read
+
+	var prs []PR
+	for n := 1; n <= 9; n++ {
+		prs = append(prs, PR{Repo: "Example/Shop", Number: n})
+	}
+	loops, err := ReadFixLoops(context.Background(), l, prs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loops) != 8 {
+		t.Errorf("ReadFixLoops read %d loops, want the 8 rows of example/shop asked for: %+v", len(loops), loops)
+	}
+	for _, tc := range []struct {
+		n                     int
+		phase                 string
+		cycle                 int
+		busy, running, queued bool
+		doing, short          string
+	}{
+		{1, "fixing", 1, true, true, false, "", "fixing 1/3 · fx-fixer"},
+		{2, "local_review", 1, true, true, false, "local review", "fixing 1/3 · local review"},
+		{3, "pushing", 2, true, true, false, "pushing", "fixing 2/3 · pushing"},
+		{4, "reviewing", 2, false, true, false, "", ""},
+		{5, "queued", 2, false, true, false, "waits in line", ""},
+		{6, "queued", 1, false, false, true, "", ""},
+		{7, "held", 3, false, false, false, "", ""},
+		{8, "idle", 0, false, false, false, "", ""},
+	} {
+		got, ok := loops.Of("example/SHOP", tc.n)
+		if !ok {
+			t.Errorf("#%d: no loop", tc.n)
+			continue
+		}
+		if got.Work == 0 || got.Phase != tc.phase || got.Cycle != tc.cycle || got.Cap != 3 || got.Busy() != tc.busy || got.Running() != tc.running ||
+			got.Queued() != tc.queued || got.Doing() != tc.doing || got.Short("fx-fixer") != tc.short || got.PhaseAt.IsZero() {
+			t.Errorf("#%d: %+v (busy %v, running %v, queued %v, doing %q, short %q); want phase %s, cycle %d, busy %v, running %v, queued %v, "+
+				"doing %q, short %q", tc.n, got, got.Busy(), got.Running(), got.Queued(), got.Doing(), got.Short("fx-fixer"), tc.phase, tc.cycle,
+				tc.busy, tc.running, tc.queued, tc.doing, tc.short)
+		}
+	}
+	if got, _ := loops.Of("example/shop", 2); got.Short("") != "fixing 1/3 · local review" {
+		t.Errorf("a local round's cell names it whatever the role: %q", got.Short(""))
+	}
+	if got, _ := loops.Of("example/shop", 1); got.Short("") != "fixing 1/3" {
+		t.Errorf("a fixer with no role named: %q, want fixing 1/3", got.Short(""))
+	}
+	one, _ := loops.Of("example/shop", 1)
+	if one.Head != "c3c3c3c3c3" || !one.StartedAt.Equal(started) || one.By != "magnum fix" || one.Report != report ||
+		!slices.Equal(one.NeedsYou, []string{"2101 P2 app/a.rb:3: not fixed. keep it?"}) || !slices.Equal(one.Answered, []string{"2101"}) ||
+		len(one.Carried) != 1 || one.OthersUnread != "not read (HTTP 502)" || one.Off != nil || one.Attention != nil || one.Unread != "" {
+		t.Errorf("#1's loop: %+v", one)
+	}
+	if st := one.State("fx-fixer"); st.Cycle != 1 || st.Cap != 3 || st.Phase != "fixing" || st.Role != "fx-fixer" || st.Report != report ||
+		st.By != "magnum fix" || !st.StartedAt.Equal(started) || len(st.NeedsYou) != 1 || len(st.Carried) != 1 || st.OthersUnread == "" {
+		t.Errorf("#1's loop as magnum's row: %+v", st)
+	}
+	seven, _ := loops.Of("example/shop", 7)
+	if a := seven.Attention; seven.Ended != "capped" || a == nil || a.Why != why || a.Cause != "capped" || !a.At.Equal(attentionAt) ||
+		a.Answered.IsZero() || a.Refused != "magnum's own attention stands" || !a.Lifted.IsZero() {
+		t.Errorf("#7's end: %q, attention %+v", seven.Ended, seven.Attention)
+	}
+	if seven.HeldMerge == nil || seven.HeldMerge.Merge != held.Merge || seven.HeldDiff != diff {
+		t.Errorf("#7's held merge: %+v, diff %q; want the record and %s (never the path the record names)", seven.HeldMerge, seven.HeldDiff, diff)
+	}
+	if eight, _ := loops.Of("example/shop", 8); eight.Off == nil || eight.Off.By != "magnum fix --off" || eight.Off.Since.IsZero() {
+		t.Errorf("#8's opt-out: %+v", eight.Off)
+	}
+	if _, ok := loops.Of("example/shop", 9); ok {
+		t.Error("#9 has no row, and reads a loop")
+	}
+	if _, ok := loops.Of("example/other", 1); ok {
+		t.Error("example/other#1 was not asked for, and reads a loop")
+	}
+}
+
+// What of a PR's loop does not read is said in words beside what does: a
+// loop record that is no JSON keeps the phase, the cycle and the opt-out of
+// the registry's row (Unread names the record), a held merge whose record
+// does not parse holds nothing, and a held-merge.diff that is a link or is
+// missing names no diff (e would follow it out of the folder). An opt-out
+// whose value does not parse is still one, as magnum reads its own.
+func TestAFixLoopThatDoesNotReadSaysSo(t *testing.T) {
+	l := loopsLayout(t, loopRow("example/shop", 1, "fixing", 1, "{"), loopRow("example/shop", 2, "held", 1, ""),
+		loopRow("example/shop", 3, "held", 1, ""), loopRow("example/shop", 4, "held", 1, ""))
+	writeWork(t, l, "example/shop", 1, "loop.json", "{ not json")
+	held := fixwork.HeldMerge{Repo: "example/shop", Number: 2, Merge: strings.Repeat("d3", 20), Head: strings.Repeat("ab", 20), Base: "master",
+		Tip: strings.Repeat("c0", 20)}
+	writeWork(t, l, "example/shop", 2, "held-merge.json", "{ not json")
+	writeWork(t, l, "example/shop", 2, fixwork.HeldMergeFile, "x\n")
+	writeWork(t, l, "example/shop", 3, "held-merge.json", held)
+	outside := filepath.Join(t.TempDir(), "held-merge.diff")
+	if err := os.WriteFile(outside, []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(l.FactoryPRWork("example/shop", 3), fixwork.HeldMergeFile)); err != nil {
+		t.Fatal(err)
+	}
+	writeWork(t, l, "example/shop", 4, "held-merge.json", held) // no diff
+	loops, err := ReadFixLoops(context.Background(), l, []PR{{"example/shop", 1}, {"example/shop", 2}, {"example/shop", 3}, {"example/shop", 4}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	one, _ := loops.Of("example/shop", 1)
+	if one.Phase != "fixing" || one.Cycle != 1 || one.Off == nil || !strings.Contains(one.Unread, "loop.json") || one.Report != "" {
+		t.Errorf("#1, its loop record no JSON: %+v; want the row's facts and words that its record does not read", one)
+	}
+	for _, n := range []int{2, 3, 4} {
+		if got, _ := loops.Of("example/shop", n); got.HeldDiff != "" || got.Unread != "" {
+			t.Errorf("#%d: held diff %q, unread %q; want none", n, got.HeldDiff, got.Unread)
+		}
+	}
+	if three, _ := loops.Of("example/shop", 3); three.HeldMerge == nil {
+		t.Error("#3: its held merge's record reads, and no held merge is named")
+	}
+}
+
+// The factory's registry is opened read only, never created and never
+// migrated: a registry that does not exist reads no loop and stays absent,
+// one older than the PR work table (schema 8) reads none and keeps every
+// byte and its schema, and the reads of a live registry change neither its
+// file nor its WAL nor the PR work's files. A file that is no registry is
+// an error, which the caller says in words.
+func TestReadFixLoopsWritesNothingAndNeverMigrates(t *testing.T) {
+	ctx := context.Background()
+	missing := paths.Layout{Home: t.TempDir()}
+	if got, err := ReadFixLoops(ctx, missing, []PR{{"example/shop", 1}}); err != nil || len(got) != 0 {
+		t.Errorf("no registry: %+v, %v; want none", got, err)
+	}
+	if _, err := os.Stat(missing.FactoryDB()); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the read created the registry: %v", err)
+	}
+
+	l := loopsLayout(t, loopRow("example/shop", 1, "fixing", 1, ""))
+	loop := writeWork(t, l, "example/shop", 1, "loop.json", map[string]any{"work": 1, "by": "magnum fix"})
+	read := func(p string) []byte {
+		b, err := os.ReadFile(p)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		return b
+	}
+	db, wal, rec := read(l.FactoryDB()), read(l.FactoryDB()+"-wal"), read(loop)
+	if len(wal) == 0 {
+		t.Fatal("the fixture has no WAL: the test proves nothing")
+	}
+	for range 3 {
+		if got, err := ReadFixLoops(ctx, l, []PR{{"example/shop", 1}}); err != nil || len(got) != 1 {
+			t.Fatalf("ReadFixLoops = %+v, %v", got, err)
+		}
+	}
+	if !bytes.Equal(read(l.FactoryDB()), db) || !bytes.Equal(read(l.FactoryDB()+"-wal"), wal) || !bytes.Equal(read(loop), rec) {
+		t.Error("the reads changed the registry, its WAL or the loop's record")
+	}
+
+	old := paths.Layout{Home: t.TempDir()}
+	olderRegistry(t, old.FactoryDB(), 8)
+	before := read(old.FactoryDB())
+	if got, err := ReadFixLoops(ctx, old, []PR{{"example/shop", 1}}); err != nil || len(got) != 0 {
+		t.Errorf("a registry at schema 8: %+v, %v; want none", got, err)
+	}
+	if !bytes.Equal(read(old.FactoryDB()), before) {
+		t.Error("the read changed the older registry")
+	}
+	if v := userVersion(t, old.FactoryDB()); v != 8 {
+		t.Errorf("the older registry is at schema %d after the read, want 8", v)
+	}
+
+	bad := paths.Layout{Home: t.TempDir()}
+	if err := os.MkdirAll(filepath.Dir(bad.FactoryDB()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bad.FactoryDB(), []byte("not a database"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ReadFixLoops(ctx, bad, []PR{{"example/shop", 1}}); err == nil {
+		t.Errorf("a file that is no registry: %+v, want an error", got)
+	} else if w := Unreadable(err); !strings.HasPrefix(w, "the factory fixes this PR, and its fix loop cannot be read (") {
+		t.Errorf("Unreadable = %q", w)
+	}
+	if got, err := ReadFixLoops(ctx, l, nil); err != nil || len(got) != 0 {
+		t.Errorf("no PR asked: %+v, %v; want none", got, err)
+	}
+}
+
+// A factory of another build than the CLI's (between `make build` and
+// `magnum factory install`) may lack a column the reader names: the reader
+// asks only for the columns its registry has, and a PR's loop then has that
+// field empty, never an error that would blank every PR the factory fixes.
+func TestAFixLoopRegistryWithoutAColumnLeavesThatFieldEmpty(t *testing.T) {
+	l := paths.Layout{Home: t.TempDir()}
+	if err := os.MkdirAll(filepath.Dir(l.FactoryDB()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", l.FactoryDB()+"?"+sqlitetest.FastFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`CREATE TABLE pr_work (id INTEGER PRIMARY KEY, repo TEXT NOT NULL, number INTEGER NOT NULL, phase TEXT NOT NULL, cycle INTEGER NOT NULL,
+			cap INTEGER NOT NULL)`,
+		`INSERT INTO pr_work (repo, number, phase, cycle, cap) VALUES ('example/shop', 1, 'fixing', 2, 3)`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+	loops, err := ReadFixLoops(context.Background(), l, []PR{{"example/shop", 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := loops.Of("example/shop", 1)
+	if !ok || got.Phase != "fixing" || got.Cycle != 2 || got.Cap != 3 || got.Head != "" || got.Off != nil || !got.PhaseAt.IsZero() ||
+		got.Short("fx-fixer") != "fixing 2/3 · fx-fixer" {
+		t.Errorf("a registry without fix_off, head and phase_at: %+v, %v; want the loop with those empty", got, ok)
+	}
+}
+
+// userVersion is the schema version of the registry at path.
+func userVersion(t *testing.T, path string) int {
+	t.Helper()
+	db, err := sql.Open("sqlite", dsn(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var v int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+// olderRegistry writes at path a factory registry at schema n.
+func olderRegistry(t *testing.T, path string, n int) {
+	t.Helper()
+	ms, err := store.LoadMigrations(os.DirFS(filepath.Join("..", "factory", "registry")), "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", path+"?"+sqlitetest.FastFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, _, err := store.ApplyMigrations(context.Background(), db, ms[:n], nil); err != nil {
+		t.Fatal(err)
+	}
+}

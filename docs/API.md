@@ -51,7 +51,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [registrytest](#registrytest) | Package registrytest gives tests a factory registry without migrating one for each of them: the first call in a test binary migrates a template database in memory, and every call starts from a copy of its bytes. |
 | [runtime](#runtime) | Package runtime is the factory's agent runtime: the owner rows of its tasks in the factory's own agents store, the launches it records before any workspace exists, the prompt ledger that never sends a prompt of unknown delivery twice, the pauses that are not failures, and a watchdog with its recovery steps (docs/superpowers/specs/2026-11-03-factory-design.md, sections 4.3, 10 and 10.1). |
 | [stats](#stats) | Package stats measures how much the factory still asks of the operator: per task, the messages typed, the messages that only start a step, the answer batches, the card decisions, the operator's time on cards and the time a task waited on them, computed from the factory registry's evidence records alone (spans, inputs, questions, decisions and review rounds) and set against the baseline frozen before the first task (milestone 1's exit test); and, for a task with a published PR, the PR's quality: what the local review missed at magnum's first posted round (the escape checks) and the PR's CI failures after the publish (its CI checks). |
-| [factoryread](#factoryread) | Package factoryread is the review side's read of what the factory keeps: the local review round of a pull request the factory published, from its registry (factory.db), and the task's plan, ticket and answers, from the task's directory, for the review retro (DECISIONS "The review retro tags factory-origin misses and their stage"); and a task's local review rounds, their heads and roles and its answered questions with every answer they had, for the replay of a round as an eval case (LocalReview, `magnum eval add --local-task`), and a task's Codex mark and published PR before its replay (TaskCodex); and the factory's hold on the fixes of one of your PRs (LeaseOf), which magnum's review side reads, and the fix loops at work (FixJobs), which `magnum factory install --drain` waits for, and its CI records of such a PR (CIOf), which magnum's poll reads; and a round of the local review by its cycle's id, with the reports its folder holds (CycleOf, RoundFilesOf), which magnum's re-review of a factory fix builds on. |
+| [factoryread](#factoryread) | Package factoryread is the review side's read of what the factory keeps: the local review round of a pull request the factory published, from its registry (factory.db), and the task's plan, ticket and answers, from the task's directory, for the review retro (DECISIONS "The review retro tags factory-origin misses and their stage"); and a task's local review rounds, their heads and roles and its answered questions with every answer they had, for the replay of a round as an eval case (LocalReview, `magnum eval add --local-task`), and a task's Codex mark and published PR before its replay (TaskCodex); and the factory's hold on the fixes of one of your PRs (LeaseOf), which magnum's review side reads, and the fix loops at work (FixJobs), which `magnum factory install --drain` waits for, and its CI records of such a PR (CIOf), which magnum's poll reads; and a round of the local review by its cycle's id, with the reports its folder holds (CycleOf, RoundFilesOf), which magnum's re-review of a factory fix builds on; and the fix loops of the PRs the factory fixes, with your opt-out, the loop's record and the merge it holds for your y (ReadFixLoops), which the board, `magnum status` and the factory screen show. |
 | [fixwork](#fixwork) | Package fixwork is the fix loop's code that both daemons need: magnum's engine, which runs the loop today, and the factory, which takes it over (DECISIONS "The fix loop moves into the factory"). |
 | [fsx](#fsx) | Package fsx holds the file helpers several packages share: an atomic file write, plain or confined to an os.Root, a replacement without disk syncs, a size-limited read of a regular file, plain or inside an os.Root, the check of a file holding a secret, an existence check and a canonical path. |
 | [github](#github) | Package github is magnum's GitHub access layer. |
@@ -20449,20 +20449,22 @@ directory, for the review retro (DECISIONS "The review retro tags factory-origin
 misses and their stage"); and a task's local review rounds, their heads and
 roles and its answered questions with every answer they had, for the replay
 of a round as an eval case (LocalReview, `magnum eval add --local-task`),
-and a task's Codex mark and published PR before its replay (TaskCodex); and the
-factory's hold on the fixes of one of your PRs (LeaseOf), which magnum's review
-side reads, and the fix loops at work (FixJobs), which `magnum factory install
---drain` waits for, and its CI records of such a PR (CIOf), which magnum's poll
-reads; and a round of the local review by its cycle's id, with the reports its
-folder holds (CycleOf, RoundFilesOf), which magnum's re-review of a factory
-fix builds on. It only reads: the registry is opened read only (mode=ro, never
-created, so nothing writes its file or its WAL), with a busy timeout, and closed
-after each read; a task's files are read inside an os.Root of its directory.
-It knows the factory's schema only as far as these reads need (pr_links,
-review_findings, review_cycles, tasks, events, questions, question_answers,
-pr_work, which a factory older than it lacks) and never migrates it:
-internal/factory/registry owns it, whose types (registry.Question) the questions
-are read into.
+and a task's Codex mark and published PR before its replay (TaskCodex);
+and the factory's hold on the fixes of one of your PRs (LeaseOf), which magnum's
+review side reads, and the fix loops at work (FixJobs), which `magnum factory
+install --drain` waits for, and its CI records of such a PR (CIOf), which
+magnum's poll reads; and a round of the local review by its cycle's id, with the
+reports its folder holds (CycleOf, RoundFilesOf), which magnum's re-review of a
+factory fix builds on; and the fix loops of the PRs the factory fixes, with your
+opt-out, the loop's record and the merge it holds for your y (ReadFixLoops),
+which the board, `magnum status` and the factory screen show. It only reads:
+the registry is opened read only (mode=ro, never created, so nothing writes
+its file or its WAL), with a busy timeout, and closed after each read; a task's
+files are read inside an os.Root of its directory. It knows the factory's schema
+only as far as these reads need (pr_links, review_findings, review_cycles,
+tasks, events, questions, question_answers, pr_work, which a factory older than
+it lacks) and never migrates it: internal/factory/registry owns it, whose types
+(registry.Question) the questions are read into.
 
 CONSTANTS
 
@@ -20504,6 +20506,11 @@ func TaskCodex(ctx context.Context, path string, taskID int64) (never bool, pr s
     ErrNoRegistry, a task it does not hold ErrNoTask; one that cannot be read is
     another error.
 
+func Unreadable(err error) string
+    Unreadable is what a reader shows of a PR the factory fixes when the
+    factory's registry cannot be read (err, ReadFixLoops'): the factory's words,
+    never magnum's state of the PR's fixes, which is from before the flip.
+
 
 TYPES
 
@@ -20527,6 +20534,18 @@ func CIOf(ctx context.Context, path, repo string, number int) (CIRecords, error)
     error. A registry that cannot be read, and a record that does not parse,
     are an error, which the caller decides about.
 
+type FixAttention struct {
+	Why, Cause           string
+	At, Lifted, Answered time.Time
+	Refused              string
+}
+    FixAttention is the attention a loop of the factory's raised at its end on
+    magnum's PR row, by request (fixwork.ReqFixAttention: the factory is who
+    raised it): its words (Why), its cause (needs_you, capped, failed), when,
+    when you lifted it (`magnum fix --done`; zero while it stands), when the
+    factory read magnum's answer to the raise and the words of a raise magnum
+    refused (Refused: magnum's PR row then keeps an attention of its own).
+
 type FixJob struct {
 	Repo   string
 	Number int
@@ -20547,6 +20566,107 @@ func FixJobs(ctx context.Context, path string) ([]FixJob, error)
     and is none of them. A registry that does not exist, or one without the PR
     work table (a factory older than it), has none; one that cannot be read is
     an error.
+
+type FixLoop struct {
+	PR           PR
+	Work         int64
+	Phase        string
+	PhaseAt      time.Time
+	Head         string
+	Cycle, Cap   int
+	Off          *fixwork.FixOff
+	StartedAt    time.Time
+	By, Report   string
+	NeedsYou     []string
+	Answered     []string
+	Carried      []fixwork.FixCarry
+	OthersUnread string
+	Ended        string
+	Attention    *FixAttention
+	HeldMerge    *fixwork.HeldMerge
+	HeldDiff     string
+	Unread       string
+}
+    FixLoop is the factory's fix work on one of your PRs, as a reader of
+    the PR's fix data shows it: the PR, its PR work row (Work, its id),
+    where the loop is (Phase since PhaseAt, registry.PRWork*: idle, queued,
+    fixing, local_review, pushing, reviewing or held), the head its cycle
+    fixes (from pushing on, the head it pushed), its cycle of at most Cap,
+    and your opt-out of the factory's fixes (Off; nil while it fixes the PR,
+    and one whose value does not parse is still one, with no time or author).
+    From the loop's record: when it started and who asked (By: "magnum fix",
+    "autofix"), the last cycle's report (Report: the fixer's, under magnum's
+    reviews directory), the calls that cycle's fixer left you (NeedsYou,
+    in its own words: never put in an event or a log) and the threads among them
+    that showed their answer (Answered), the calls earlier cycles left that
+    the loop carries (Carried), what of the other reviewers' items its fixer
+    did not get (OthersUnread), how it ended (Ended: done, needs_you, capped,
+    failed, …; "" while it runs) and the attention its end raised (Attention).
+    HeldMerge is the merge of the parent the factory holds for your y (nil for
+    none) and HeldDiff its held-merge.diff in the PR work's folder (never a path
+    the record names; "" when it is missing or not a regular file, which e would
+    not open). Unread says, in words, what of the loop's record could not be
+    read ("" when all of it read): the rest still reads.
+
+func (l FixLoop) Busy() bool
+    Busy reports whether the loop holds an agent or a push (fixing,
+    local_review, pushing: registry.PRWorkBusy), the phases a screen shows as
+    the fixer at work, as it shows magnum's loop in its phase fixing.
+
+func (l FixLoop) Doing() string
+    Doing is what the loop does now, in the factory's own words for the states
+    only its loop has (ruling R5 of T7): "local review" (a local round of the
+    cycle runs on the fixer's change before its push), "pushing" (the push
+    and its confirmation on GitHub) and "waits in line" (a next cycle queued
+    for fix_max_active or a copy); "" for every other phase, whose words are
+    magnum's.
+
+func (l FixLoop) Queued() bool
+    Queued reports whether the factory holds a fix of the PR in line, its loop's
+    first cycle not started yet (a drain, its pause, the fixer's paused kind,
+    the GitHub budget, fix_max_active or a copy holds it): the place of magnum's
+    held fix (engine.KVPRFixHeld).
+
+func (l FixLoop) Running() bool
+    Running reports whether the factory runs a fix loop on the PR: at work
+    (Busy), waiting for magnum's re-review of its push, or with its next cycle
+    in line; as magnum's loop row (engine.KVPRFix) exists in either of its
+    phases. A first cycle in line is the factory's held fix (Queued), and a loop
+    that ended (held for you, or idle) runs no more.
+
+func (l FixLoop) Short(role string) string
+    Short is the loop at work as the board's state cell shows it, in the words
+    of magnum's (fixwork.FixState.Short): "fixing 1/3 · fx-fixer" while the
+    fixer works (role is the factory's fixer role; "fixing 1/3" with none),
+    "fixing 1/3 · local review" and "fixing 1/3 · pushing" in the phases only
+    the factory has; "" when the loop is not at work (Busy).
+
+func (l FixLoop) State(role string) fixwork.FixState
+    State is the loop as magnum's loop row has it (fixwork.FixState), for the
+    words both owners share (the status card's fix line, fixwork.FixCalls):
+    its cycle, cap and phase (the factory's own, which adds local_review,
+    pushing and queued to magnum's fixing and reviewing), the head it fixes, who
+    started it and when, the fixer role (role), the last report and the calls of
+    its cycles, and what of the other reviewers' items its fixer did not get.
+
+type FixLoops map[string]FixLoop
+    FixLoops are the factory's fix loops ReadFixLoops read, by PR (Of).
+
+func ReadFixLoops(ctx context.Context, l paths.Layout, prs []PR) (FixLoops, error)
+    ReadFixLoops reads the factory's fix loops of prs from layout l:
+    the registry (Layout.FactoryDB) opened once, read only and never
+    migrated, with one query for every PR's row, and the PR work's folder
+    (Layout.FactoryPRWork) of each PR asked for that has a row, read through
+    an os.Root of it so that no link leads out. A PR the factory has no row of
+    reads nothing (Of: false), and so does every PR when the registry does not
+    exist (no factory ever ran here) or has no PR work table (a factory older
+    than it). A registry that cannot be opened or read is an error, which the
+    caller says in words (Unreadable); what of a PR's folder does not read is
+    said on its loop (FixLoop.Unread).
+
+func (ls FixLoops) Of(repo string, number int) (FixLoop, bool)
+    Of is the factory's fix loop of PR number of repo (owner/name, any case);
+    false when the factory has no row of it, or it was not asked for.
 
 type Lease struct {
 	ID                    int64
@@ -20641,6 +20761,13 @@ func (t LocalTask) AnswersAt(at time.Time) (qs []registry.Question, left int)
     the recommendation (as the factory decides it: the recommended label,
     spaces trimmed). left counts the answers given at at or later, first answers
     and revisions alike, which are not there.
+
+type PR struct {
+	Repo   string
+	Number int
+}
+    PR names one of your PRs as the factory keys its fix work: its repository
+    (owner/name, any case) and its number.
 
 type ReviewCycle struct {
 	ID, TaskID, WorkID    int64
@@ -20941,6 +21068,10 @@ const HeldRestart = "restart"
     HeldRestart is a drain's held fix as Facts.Held carries it (its HeldFix.Why
     is "").
 
+const KVPRFixOwnerGlob = "pr.*.fix_owner"
+    KVPRFixOwnerGlob matches every KVPRFixOwner row, for one read of them all
+    (FactoryFixed).
+
 const LookAlertWindow = 24 * time.Hour
     LookAlertWindow is how long the factory's look alerts a set of raised
     keys once (Ledger.Alerted): the window of the engine's toast of a fix's
@@ -21226,6 +21357,22 @@ func EscapeControls(s string) string
 func ExcerptOf(s string) (string, bool)
     ExcerptOf is s trimmed and cut to ExternalBodyMax characters, and whether it
     was cut.
+
+func FactoryFixed(vals map[string]string) map[int64]bool
+    FactoryFixed are the PRs, by magnum's id, whose owner rows a reader takes
+    as the factory's (FactoryFixes): vals are the rows by key, as one read
+    of KVPRFixOwnerGlob gives them, so a screen's refresh reads them once,
+    whatever the number of PRs; a key that is no KVPRFixOwner is no PR's.
+
+func FactoryFixes(raw string, found bool) bool
+    FactoryFixes reports whether a reader of a PR's fix data (the board, `magnum
+    status`, the factory screen: DECISIONS "The screens read the factory's fix
+    loop of a PR it fixes") takes the PR as the factory's: its KVPRFixOwner
+    row raw (found: the row exists) parses and names the factory. No row,
+    a row of the way back (OwnerReturning) and a row that does not parse read
+    as magnum's, as the factory screen's verdict reads them (ruling R3 of T7):
+    a reader fails open and shows magnum's records, where an action refuses a
+    row that does not parse.
 
 func FixCalls(st FixState, prURL, ref string) []attention.FixCall
     FixCalls are the calls of the findings the fixer of the loop st left to

@@ -12,7 +12,10 @@
 // records of such a PR (CIOf), which magnum's poll reads; and a round
 // of the local review by its cycle's id, with the reports its folder holds
 // (CycleOf, RoundFilesOf), which magnum's re-review of a factory fix builds
-// on. It only reads: the registry is opened read only
+// on; and the fix loops of the PRs the factory fixes, with your opt-out,
+// the loop's record and the merge it holds for your y (ReadFixLoops), which
+// the board, `magnum status` and the factory screen show. It only reads:
+// the registry is opened read only
 // (mode=ro, never created, so nothing writes its file or its WAL), with a
 // busy timeout, and closed after each read; a task's files are read inside
 // an os.Root of its directory. It knows the factory's schema only as far as

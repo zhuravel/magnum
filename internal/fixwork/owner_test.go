@@ -83,3 +83,47 @@ func TestTheFixRecordsSplitAtTheFlipTheOwnerRowNames(t *testing.T) {
 		}
 	}
 }
+
+// A reader of a PR's fix data (the board, `magnum status`, the factory
+// screen) takes the PR as the factory's only when its owner row parses and
+// names the factory (ruling R3 of T7): no row, a row of the way back and a
+// row that does not parse read as magnum's, as the factory screen's verdict
+// reads them, and every owner row of a registry is read in one pass
+// (FactoryFixed) with each key checked against KVPRFixOwner.
+func TestAReaderTakesOnlyAParsedFactoryRowAsTheFactorys(t *testing.T) {
+	flip := time.Date(2026, 11, 13, 9, 30, 0, 0, time.UTC)
+	value := func(o FixOwner) string {
+		t.Helper()
+		v, err := o.Value()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	factory, returning := value(FixOwner{Owner: OwnerFactory, At: flip}), value(FixOwner{Owner: OwnerReturning, At: flip})
+	for _, tc := range []struct {
+		name  string
+		raw   string
+		found bool
+		want  bool
+	}{
+		{"no row", "", false, false},
+		{"the factory's row", factory, true, true},
+		{"a row of the way back", returning, true, false},
+		{"a row that does not parse", "{", true, false},
+		{"a row of a newer owner", `{"owner":"magnum","at":"2026-11-13T09:30:00Z"}`, true, false},
+		{"the factory's words with no row", factory, false, false},
+	} {
+		if got := FactoryFixes(tc.raw, tc.found); got != tc.want {
+			t.Errorf("%s: FactoryFixes = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	got := FactoryFixed(map[string]string{KVPRFixOwner(7): factory, KVPRFixOwner(8): returning, KVPRFixOwner(9): "{",
+		"pr.10.fix_owner_old": factory, "pr.x.fix_owner": factory, KVPRFixOwner(11): factory})
+	if len(got) != 2 || !got[7] || !got[11] {
+		t.Errorf("FactoryFixed = %v, want #7 and #11 alone", got)
+	}
+	if got := FactoryFixed(nil); len(got) != 0 {
+		t.Errorf("FactoryFixed of no rows = %v, want none", got)
+	}
+}

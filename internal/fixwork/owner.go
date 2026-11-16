@@ -92,6 +92,44 @@ func ParseFixOwner(raw string) (FixOwner, error) {
 	return o, nil
 }
 
+// KVPRFixOwnerGlob matches every KVPRFixOwner row, for one read of them
+// all (FactoryFixed).
+const KVPRFixOwnerGlob = "pr.*.fix_owner"
+
+// FactoryFixes reports whether a reader of a PR's fix data (the board,
+// `magnum status`, the factory screen: DECISIONS "The screens read the
+// factory's fix loop of a PR it fixes") takes the PR as the factory's: its
+// KVPRFixOwner row raw (found: the row exists) parses and names the
+// factory. No row, a row of the way back (OwnerReturning) and a row that
+// does not parse read as magnum's, as the factory screen's verdict reads
+// them (ruling R3 of T7): a reader fails open and shows magnum's records,
+// where an action refuses a row that does not parse.
+func FactoryFixes(raw string, found bool) bool {
+	if !found {
+		return false
+	}
+	o, err := ParseFixOwner(raw)
+	return err == nil && o.Factory()
+}
+
+// FactoryFixed are the PRs, by magnum's id, whose owner rows a reader takes
+// as the factory's (FactoryFixes): vals are the rows by key, as one read of
+// KVPRFixOwnerGlob gives them, so a screen's refresh reads them once,
+// whatever the number of PRs; a key that is no KVPRFixOwner is no PR's.
+func FactoryFixed(vals map[string]string) map[int64]bool {
+	out := map[int64]bool{}
+	for key, raw := range vals {
+		var id int64
+		if _, err := fmt.Sscanf(key, "pr.%d.fix_owner", &id); err != nil || KVPRFixOwner(id) != key {
+			continue
+		}
+		if FactoryFixes(raw, true) {
+			out[id] = true
+		}
+	}
+	return out
+}
+
 // clipRow is at most 80 bytes of a row, for an error.
 func clipRow(raw string) string {
 	if len(raw) > 80 {
