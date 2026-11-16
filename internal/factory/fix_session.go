@@ -626,7 +626,9 @@ func (e *Engine) pauseTurn(ctx context.Context, w registry.PRWork, t fixerTurn, 
 // (FixerContinue.Paused, runtime.FixerContinued) before the new run, so the
 // readers of the factory's fix runs count the turn once (F1 of T4a.3b's
 // review). A session that is gone ends the loop as failed; a start's hold
-// (the drain) and a mark that cannot be written wait.
+// (the drain) and a mark that cannot be written wait, and a continue the
+// drain holds back names the loop in the work record as one that waits on
+// the drain (DrainWait, restart.go) until it goes on with no drain held.
 func (e *Engine) pausedTurn(ctx context.Context, w registry.PRWork, t fixerTurn) {
 	run, why := e.fixRunOf(ctx, w)
 	if why != "" {
@@ -646,6 +648,9 @@ func (e *Engine) pausedTurn(ctx context.Context, w registry.PRWork, t fixerTurn)
 	if !t.TimeUp.IsZero() { // told its time is up before the pause: the report now, its grace from the resume
 		text, next.TimeUp = fixContinueTimeUpText, now
 	}
+	if !e.drainsHeld() { // restart.go: it goes on, and the record names it no longer
+		e.noteDrainWait(w, "", "")
+	}
 	turn, err := e.d.Runtime.ContinueFixer(ctx, runtime.FixerContinue{Work: w.ID, Key: workKey(w), Role: run.role, Cycle: w.Cycle,
 		Env: e.fixerEnv(run, e.turnCheckout(w, t)), Paused: t.Run,
 		Text: func(r store.Run) string {
@@ -660,6 +665,7 @@ func (e *Engine) pausedTurn(ctx context.Context, w registry.PRWork, t fixerTurn)
 	var wait *runtime.WaitError
 	switch {
 	case errors.As(err, &wait) || errors.Is(err, runtime.ErrDraining):
+		e.noteDrainWait(w, registry.PRWorkFixing, drainWaitWords(err, "the fixer's paused turn")) // restart.go
 		e.fixNote(ctx, w, "continue: "+err.Error(), "the fixer's turn waits to go on: "+err.Error())
 		return
 	case errors.Is(err, runtime.ErrFixerGone):

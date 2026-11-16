@@ -771,6 +771,8 @@ func (e *Engine) endFixLoop(ctx context.Context, w registry.PRWork, end loopEndi
 		e.log.Warn("fix lane: end a loop", "work", w.ID, "err", err)
 		return
 	}
+	// restart.go: an ended loop waits on no drain
+	e.noteDrainWait(w, "", "")
 	if quiet.kind != "" { // the quiet end, before the parent's needs you
 		e.event(ctx, w.TaskID, quiet.kind, registry.PhaseInfo, workKey(w)+": "+quiet.msg)
 	}

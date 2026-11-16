@@ -38,6 +38,7 @@ import (
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/factory/runtime"
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/store"
@@ -77,7 +78,8 @@ type WorkItem struct {
 // the controls its build knows (engine.ControlsVersion: pause.json and the
 // drain for a reboot; 0 for an older build) and the build itself, and its
 // acknowledgement of the drain for a reboot that holds (control.go; nil
-// for none).
+// for none). DrainWaits are the fix loops that wait on the drain itself, by
+// their PR work's id (DrainWait); none in a record of an older build.
 type WorkRecord struct {
 	PID         int              `json:"pid"`
 	Drain       string           `json:"drain,omitempty"`
@@ -85,6 +87,28 @@ type WorkRecord struct {
 	Controls    int              `json:"controls,omitempty"`
 	Build       string           `json:"build,omitempty"`
 	RebootDrain *engine.DrainAck `json:"reboot_drain,omitempty"`
+	DrainWaits  []DrainWait      `json:"drain_waits,omitempty"`
+}
+
+// DrainWait is a fix loop that waits on the drain the daemon holds (the
+// review of T5a, its P3-4): its next local round, which fixRoundWait holds
+// back, or its fixer's next prompt, which the runtime holds back (a paused
+// turn's continue, or the cycle's turn after its local round). It holds no
+// agent and no push while it waits, so `magnum factory install --drain`
+// leaves its PR work (Work, in Phase) out of the fix loops it waits for
+// (factoryread.FixJobs), and the restarted daemon goes on from its records:
+// the round runs again in its cycle, the prompt goes out. The daemon names it
+// from the moment the wait meets the drain until the loop goes on or ends;
+// a loop whose round or turn runs is never named, and holds the drain. What
+// says what waits ("round 2 of its local review", "the fixer's paused
+// turn"), Since since when.
+type DrainWait struct {
+	Work   int64     `json:"work"`
+	Repo   string    `json:"repo"`
+	Number int       `json:"number"`
+	Phase  string    `json:"phase"`
+	What   string    `json:"what"`
+	Since  time.Time `json:"since"`
 }
 
 // Drain is a drain install asks for (drain.json): when it started, and the
@@ -194,6 +218,37 @@ func (e *Engine) beginWork(kind string, id int64, what string) (end func()) {
 	}
 }
 
+// noteDrainWait names PR work w's fix loop in the record as one that waits
+// on the drain the daemon holds, in phase (DrainWait; what: what waits), or
+// no longer (what ""): the loop goes on, or ends. A name that stays the same
+// keeps its time and writes nothing.
+func (e *Engine) noteDrainWait(w registry.PRWork, phase, what string) {
+	e.workMu.Lock()
+	defer e.workMu.Unlock()
+	cur, had := e.drainWaits[w.ID]
+	switch {
+	case what == "" && !had:
+		return
+	case what == "":
+		delete(e.drainWaits, w.ID)
+	case had && cur.Phase == phase && cur.What == what:
+		return
+	default:
+		e.drainWaits[w.ID] = DrainWait{Work: w.ID, Repo: w.Repo, Number: w.Number, Phase: phase, What: what, Since: e.now().Round(0)}
+	}
+	e.saveWorkLocked()
+}
+
+// drainWaitWords is what (what waits) when err, the wait of a fix loop's
+// prompt, is the drain's (runtime.ErrDraining, or the engine's hold of a
+// drain: MayLaunch's holdRestart), "" for any other wait.
+func drainWaitWords(err error, what string) string {
+	if w, ok := errors.AsType[*runtime.WaitError](err); errors.Is(err, runtime.ErrDraining) || ok && w.Who == holdRestart {
+		return what
+	}
+	return ""
+}
+
 // saveWork writes the record now (saveWorkLocked).
 func (e *Engine) saveWork() {
 	e.workMu.Lock()
@@ -214,6 +269,9 @@ func (e *Engine) saveWorkLocked() {
 		RebootDrain: e.ctl.ack}
 	for _, k := range slices.Sorted(maps.Keys(e.work)) {
 		rec.Work = append(rec.Work, e.work[k])
+	}
+	for _, k := range slices.Sorted(maps.Keys(e.drainWaits)) {
+		rec.DrainWaits = append(rec.DrainWaits, e.drainWaits[k])
 	}
 	b, err := json.Marshal(rec)
 	if err != nil || (e.workSaved != nil && bytes.Equal(b, e.workSaved)) {

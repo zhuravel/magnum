@@ -15603,6 +15603,27 @@ func ParseDrain(v string) (Drain, bool)
 func (d Drain) Value() string
     Value is d as drain.json holds it.
 
+type DrainWait struct {
+	Work   int64     `json:"work"`
+	Repo   string    `json:"repo"`
+	Number int       `json:"number"`
+	Phase  string    `json:"phase"`
+	What   string    `json:"what"`
+	Since  time.Time `json:"since"`
+}
+    DrainWait is a fix loop that waits on the drain the daemon holds (the review
+    of T5a, its P3-4): its next local round, which fixRoundWait holds back,
+    or its fixer's next prompt, which the runtime holds back (a paused
+    turn's continue, or the cycle's turn after its local round). It holds no
+    agent and no push while it waits, so `magnum factory install --drain`
+    leaves its PR work (Work, in Phase) out of the fix loops it waits for
+    (factoryread.FixJobs), and the restarted daemon goes on from its records:
+    the round runs again in its cycle, the prompt goes out. The daemon names it
+    from the moment the wait meets the drain until the loop goes on or ends;
+    a loop whose round or turn runs is never named, and holds the drain. What
+    says what waits ("round 2 of its local review", "the fixer's paused turn"),
+    Since since when.
+
 type Engine struct {
 	// Has unexported fields.
 }
@@ -17450,13 +17471,16 @@ type WorkRecord struct {
 	Controls    int              `json:"controls,omitempty"`
 	Build       string           `json:"build,omitempty"`
 	RebootDrain *engine.DrainAck `json:"reboot_drain,omitempty"`
+	DrainWaits  []DrainWait      `json:"drain_waits,omitempty"`
 }
-    WorkRecord is work.json (paths.Layout.FactoryWork): the pid of the daemon
-    that wrote it, the drain it holds (drain.json's value it took; "" for none)
-    and the work it runs that a restart would cut, oldest first; the controls
-    its build knows (engine.ControlsVersion: pause.json and the drain for a
-    reboot; 0 for an older build) and the build itself, and its acknowledgement
-    of the drain for a reboot that holds (control.go; nil for none).
+    WorkRecord is work.json (paths.Layout.FactoryWork): the pid of the
+    daemon that wrote it, the drain it holds (drain.json's value it took;
+    "" for none) and the work it runs that a restart would cut, oldest first;
+    the controls its build knows (engine.ControlsVersion: pause.json and
+    the drain for a reboot; 0 for an older build) and the build itself,
+    and its acknowledgement of the drain for a reboot that holds (control.go;
+    nil for none). DrainWaits are the fix loops that wait on the drain itself,
+    by their PR work's id (DrainWait); none in a record of an older build.
 
 func ReadWork(l paths.Layout) (WorkRecord, bool, error)
     ReadWork reads the record the factory daemon of layout l keeps; ok is false
@@ -20528,6 +20552,7 @@ func CIOf(ctx context.Context, path, repo string, number int) (CIRecords, error)
     are an error, which the caller decides about.
 
 type FixJob struct {
+	ID     int64
 	Repo   string
 	Number int
 	Phase  string
@@ -20536,8 +20561,10 @@ type FixJob struct {
 }
     FixJob is a fix loop the factory runs on one of your PRs, as its PR work
     row says (a phase that holds an agent or a push: fixing, local_review or
-    pushing, registry.PRWorkBusy): the PR (owner/name and number), the phase,
-    the cycle and since when the loop is in its phase (zero: unknown).
+    pushing, registry.PRWorkBusy): its PR work's id (ID, which the factory
+    daemon's record names a loop that waits on its drain by: factory.DrainWait),
+    the PR (owner/name and number), the phase, the cycle and since when the loop
+    is in its phase (zero: unknown).
 
 func FixJobs(ctx context.Context, path string) ([]FixJob, error)
     FixJobs are the fix loops at work in the factory's registry at path

@@ -512,6 +512,7 @@ func (e *Engine) stopFix(ctx context.Context, pr PRRef) (string, error) {
 	if err := e.reg.UpdatePRWork(ctx, w.ID, []string{w.Phase}, registry.PRWorkIdle, nil); err != nil {
 		return "", err
 	}
+	e.noteDrainWait(w, "", "") // restart.go: a stopped loop waits on no drain
 	l := e.loopOf(w)
 	asked := reReviewAsked(w, l)
 	if asked { // its forced re-review goes too, in line or in its round, from the answer wait on (the reviewer's P3-3, the review's P3-3)

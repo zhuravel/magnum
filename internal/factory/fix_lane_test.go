@@ -79,6 +79,12 @@ type fakeFixer struct {
 	promptErr    error
 	typed        map[string]bool          // by run: someone typed into the fixer's pane during it (FixerTyped)
 	onStart      func(runtime.FixerStart) // runs at each StartFixer call, before it acts (with f.mu free)
+	// mayStart is the engine's holds as the runtime's ContinueFixer passes
+	// them (runtime.Deps.MayStart: a drain is a *runtime.WaitError of its
+	// who); nil holds nothing. onContinue runs at each ContinueFixer call
+	// that would go on, before its new run (with f.mu free).
+	mayStart   func() (who, what string, ok bool)
+	onContinue func()
 }
 
 // newFixerRun records a new working run of the fake fixer and returns its
@@ -266,13 +272,21 @@ func (f *fakeRuntime) paneReads() []time.Time {
 
 // ContinueFixer goes on with a paused fixer's turn as the runtime does: the
 // run its pause ended marked continued (marked), then a new working run
-// recorded before its prompt, unless the fixer's session is gone
-// (continueGone), a pause holds the kind, its pane acts as another
-// identity than the role's now (ErrFixerIdentity), or the mark cannot be
-// written (markErr).
+// recorded before its prompt, unless the engine's holds stop it (mayStart:
+// a drain), the fixer's session is gone (continueGone), a pause holds the
+// kind, its pane acts as another identity than the role's now
+// (ErrFixerIdentity), or the mark cannot be written (markErr).
 func (f *fakeRuntime) ContinueFixer(ctx context.Context, c runtime.FixerContinue) (runtime.FixerTurn, error) {
 	f.mu.Lock()
 	f.fixer.calls = append(f.fixer.calls, "continue")
+	may, on := f.fixer.mayStart, f.fixer.onContinue
+	f.mu.Unlock()
+	if may != nil {
+		if who, what, ok := may(); !ok {
+			return runtime.FixerTurn{}, &runtime.WaitError{Who: who, What: what}
+		}
+	}
+	f.mu.Lock()
 	if w := f.pauses[c.Role.AgentKind()]; w != nil {
 		f.mu.Unlock()
 		return runtime.FixerTurn{}, w
@@ -288,6 +302,11 @@ func (f *fakeRuntime) ContinueFixer(ctx context.Context, c runtime.FixerContinue
 	if err := f.fixer.markErr; err != nil {
 		f.mu.Unlock()
 		return runtime.FixerTurn{}, err
+	}
+	if on != nil {
+		f.mu.Unlock()
+		on()
+		f.mu.Lock()
 	}
 	if c.Paused != "" && !slices.Contains(f.fixer.marked, c.Paused) {
 		f.fixer.marked = append(f.fixer.marked, c.Paused)
