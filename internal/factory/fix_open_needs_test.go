@@ -304,8 +304,8 @@ func (r *lookRig) readAgain() {
 // answered and asks magnum to lift the attention in the raise's words, and
 // once magnum lifted it, forgets the raise and says so (fix.open_answered);
 // magnum's row is back to reviewed. Your own comment is no item. When the
-// reviewer answers you in turn, that is a new item, and the look would
-// start a loop for it (T4d.2's start).
+// reviewer answers you in turn, that is a new item, and the look starts a
+// loop for it (T4d.2's start, added at its merge): autofix goes on.
 func TestYourAnswerToEveryItemLiftsTheNeedsYou(t *testing.T) {
 	th := colleague(4322458360, "rev-ann", "MINOR: `run` drops stderr")
 	r := lookLeaves(t, th)
@@ -338,6 +338,13 @@ func TestYourAnswerToEveryItemLiftsTheNeedsYou(t *testing.T) {
 	r.wantOpen(fixwork.OpenFixing, "starts a fix loop on 1 thread of a person")
 	if n := len(r.raises()); n != 1 {
 		t.Errorf("raises = %d, want the reviewer's new answer as work, not raised", n)
+	}
+	r.e.waitBackground()
+	r.tick()
+	r.wantAutofixLoop()
+	x := r.turnFile()
+	if len(x.Threads) != 1 || x.Threads[0].CommentID != 4322458360 || x.Threads[0].Waits {
+		t.Errorf("the loop's threads %+v, want the reviewer's answered thread as its fixer's work", x.Threads)
 	}
 }
 
