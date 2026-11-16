@@ -4212,7 +4212,10 @@ the `c` key of the board, the status dashboard and the factory screen start a CI
   merge ask their y/N on the factory's plan and bind the y to it, the plan's own PR and kind with it (the factory
   refuses a y asked about another PR or kind). `--done` and `d` go to the factory for the attention its loop raised
   and still stands; any other (Magnum's own from before the handover, a raise Magnum refused, none) stays Magnum's,
-  whose daemon lifts its own and refuses the factory's. `magnum abort` and `K` stop the factory's loop
+  whose daemon lifts its own and refuses the factory's. The look's raise (`fix: 2 items the fixer left need you: …`)
+  goes to neither: whoever's look raised it, `--done` and `d` refuse it at once, with nothing sent and no daemon
+  needed, saying how the look lifts it (answer each linked item on GitHub, or its reviewer approves the PR).
+  `magnum abort` and `K` stop the factory's loop
   (`fix_stop`, which takes back the re-review it forced) in any phase but idle, and when its record does not read,
   so "the fix row … cannot be read: `magnum abort` clears it" holds; Magnum's abort goes too only for a round of
   Magnum's that is not that re-review. `magnum ignore` and `I` stop the factory's loop first, then ignore the PR:

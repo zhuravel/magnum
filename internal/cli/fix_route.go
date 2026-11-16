@@ -17,7 +17,9 @@ package cli
 // and prints it; one that has not come stays queued, says so, and expires
 // at the factory's TTL. magnum's own stay magnum's: `--drop-push`,
 // `--handover` and `--drained` (the arbiter's), and a `--done` of an
-// attention magnum raised itself before the flip (factoryRaised).
+// attention magnum raised itself before the flip (factoryRaised). A
+// `--done` of the look's raise goes to neither: the CLI refuses it in the
+// look's words (lookRaiseDone).
 
 import (
 	"cmp"
@@ -30,6 +32,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/factory/registry"
@@ -81,7 +84,8 @@ func fixOwnerOf(ctx context.Context, st *store.Store, prID int64) (factory bool,
 // it does when the PR's owner row names the factory (fixOwnerOf, whose
 // error refuses the action), but for --drop-push, magnum's own record of a
 // fixer's push before the flip, and a --done of an attention the factory's
-// loop did not raise (factoryRaised).
+// loop did not raise (factoryRaised); a --done of the look's raise is
+// refused (lookRaiseDone).
 func fixRouteOf(ctx context.Context, d *actDeps, t actTarget, o fixOpts) (bool, error) {
 	if o.dropPush {
 		return false, nil
@@ -90,7 +94,29 @@ func fixRouteOf(ctx context.Context, d *actDeps, t actTarget, o fixOpts) (bool, 
 	if err != nil || !owned || !o.done {
 		return owned, err
 	}
+	if err := lookRaiseDone(t); err != nil {
+		return false, err
+	}
 	return factoryRaised(ctx, d, t), nil
+}
+
+// lookRaiseDone is `magnum fix --done`'s refusal on PR t, which the factory
+// fixes, of the look's raise: the PR needs you, and its last_error is the
+// look's (attention.LookRaise: items fix loops left open on GitHub), which
+// the look lifts once GitHub shows each item answered (attention.LookLift),
+// never --done. Both daemons refuse it so (the factory's lookRaisedSeen
+// whoever's look raised it, the engine's fixDone), but magnum's daemon
+// answers its mark of the factory's raise first, in words that send you to
+// the factory; the CLI tells the raise by its words alone, so it refuses
+// it at once in the look's: whoever's look raised it (the factory's, or
+// magnum's own before the flip), with nothing sent to either daemon and no
+// daemon needed. nil for any other attention.
+func lookRaiseDone(t actTarget) error {
+	if t.PR.State != store.PRNeedsAttention || !attention.LookRaise(store.Deref(t.PR.LastError)) {
+		return nil
+	}
+	return fmt.Errorf("it needs you for items fix loops left open on GitHub, which `magnum fix --done` does not take: %s; "+
+		"nothing was sent to either daemon", attention.LookLift)
 }
 
 // factoryRaised says who raised the attention `magnum fix --done` on PR t,
@@ -102,8 +128,9 @@ func fixRouteOf(ctx context.Context, d *actDeps, t actTarget, o fixOpts) (bool, 
 // factory fixes), for none (magnum says the PR needs nothing of you), and
 // when the factory's record of its loop cannot be read: magnum's daemon is
 // the arbiter of its PR rows, and it refuses an attention its own mark says
-// the factory raised (factoryAttentionRefusal: the look's raise among
-// them), so nothing of the factory's is lifted there.
+// the factory raised (factoryAttentionRefusal), so nothing of the
+// factory's is lifted there. The look's raise never comes here: the CLI
+// refuses it first (lookRaiseDone).
 func factoryRaised(ctx context.Context, d *actDeps, t actTarget) bool {
 	msg := store.Deref(t.PR.LastError)
 	if msg == "" {

@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/factory/registry"
@@ -317,6 +319,87 @@ func TestFixDoneOnAFactoryPRGoesToWhoRaisedTheAttention(t *testing.T) {
 			if p := actDecode[factory.FixDonePayload](t, freqs[0].Payload); p.Seen != tc.attention || p.PRRef != (factory.PRRef{Repo: trialRepo, Number: 5}) ||
 				p.DryRun || p.Surface != "cli" {
 				t.Errorf("the factory's payload %+v", p)
+			}
+		})
+	}
+}
+
+// `magnum fix --done` and the screens' d on a PR the factory fixes that
+// needs you for the look's raise (attention.LookRaiseText: items fix loops
+// left open on GitHub) say how the look lifts it (attention.LookLift), in
+// the CLI, with nothing sent to either daemon: whoever's look raised it
+// (the factory's, which magnum marked as the factory's, or magnum's own
+// before the flip), a dry run alike, and with no factory daemon running.
+// The refusal is the factory's PRs' alone, and only while the PR needs
+// you: a PR magnum fixes keeps magnum's path, whose daemon refuses it in
+// its own words, and so does one that needs you no longer.
+func TestFixDoneOnTheLooksRaiseOfAFactoryPRSaysHowTheLookLiftsIt(t *testing.T) {
+	raise := attention.LookRaiseText(2, []string{"https://github.com/zhuravel/trial/pull/5#discussion_r101",
+		"https://github.com/zhuravel/trial/pull/5#discussion_r102"})
+	const lifted = "PR #5 is back to reviewed"
+	setup := func(t *testing.T, state string, own bool) (*factoryHarness, store.PR) {
+		t.Helper()
+		fh := newFactoryHarness(t)
+		pr := fh.seedPR(trialRepo, 5, state)
+		if own {
+			fh.f.own(pr)
+			fh.f.work(trialRepo, 5, registry.PRWorkIdle, 1, nil)
+			fh.loopRecord("")
+		}
+		fh.setPR(pr.ID, state, func(u *store.PRUpdate) { u.Set("last_error", raise) })
+		fh.answerAll(registry.RequestDone, "the factory lifted the attention of "+shopRef)
+		fh.magnum = func(h *actHarness) { h.completePending(store.RequestDone, lifted) }
+		return fh, pr
+	}
+	for _, tc := range []struct {
+		name string
+		edit func(fh *factoryHarness, pr store.PR)
+	}{
+		{"the factory's look", func(fh *factoryHarness, pr store.PR) {
+			fh.f.kv(fmt.Sprintf("pr.%d.attention_by", pr.ID), map[string]any{"by": "factory", "message": raise, "at": time.Now()})
+		}},
+		{"magnum's own look from before the flip", nil},
+		{"no factory daemon", func(fh *factoryHarness, _ store.PR) { fh.fpid = 0 }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fh, pr := setup(t, store.PRNeedsAttention, true)
+			if tc.edit != nil {
+				tc.edit(fh, pr)
+			}
+			for _, args := range [][]string{{"--done", "--yes"}, {"--done", "--dry-run"}} {
+				fh.out.Reset()
+				fh.errb.Reset()
+				if code := fh.cmd("fix", append([]string{shopRef}, args...)...); code != 1 {
+					t.Errorf("%v: exit %d, want 1: %s%s", args, code, fh.out.String(), fh.errb.String())
+				}
+				actContains(t, fh.errb.String(), shopRef+": it needs you for items fix loops left open on GitHub, which `magnum fix --done` does "+
+					"not take: "+attention.LookLift+"; nothing was sent to either daemon")
+			}
+			acts := newScreenActions(fh.c)
+			defer acts.Close()
+			if _, err := acts.FixDone(context.Background(), shopRef, attentionSum(raise)); err == nil || !strings.Contains(err.Error(), attention.LookLift) {
+				t.Errorf("d returned %v, want the look's way to lift it", err)
+			}
+			if freqs, mreqs := fh.freqs(), fh.requests(); len(freqs) != 0 || len(mreqs) != 0 {
+				t.Errorf("the factory's requests %v and magnum's %+v, want none", freqKinds(freqs), mreqs)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name  string
+		state string
+		own   bool
+	}{
+		{"a PR magnum fixes", store.PRNeedsAttention, false},
+		{"a PR that needs you no longer", store.PRReviewed, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fh, _ := setup(t, tc.state, tc.own)
+			if code := fh.cmd("fix", shopRef, "--done", "--yes"); code != 0 || strings.Contains(fh.errb.String(), attention.LookLift) {
+				t.Fatalf("exit %d: %s", code, fh.errb.String())
+			}
+			if freqs, mreqs := fh.freqs(), fh.requests(); len(freqs) != 0 || len(mreqs) != 1 || mreqs[0].Kind != engine.ReqFix {
+				t.Fatalf("the factory's requests %v and magnum's %+v, want magnum's fix request alone", freqKinds(freqs), mreqs)
 			}
 		})
 	}
