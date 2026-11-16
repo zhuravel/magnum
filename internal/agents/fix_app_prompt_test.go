@@ -78,6 +78,7 @@ func TestAHeldFixPromptNamesNoPushLine(t *testing.T) {
 				t.Errorf("the held fix prompt (push line %q) says %q:\n%s", push, not, got)
 			}
 		}
+		// "push nothing, post no reply" is also the words evidence.sh's Fixer trial reads a held run's prompt by (its HELD)
 		for _, want := range []string{"This cycle's push waits for the factory's local review of your commits", "push nothing, post no reply",
 			"`0 threads (0 fixed, 0 already fixed, 0 not a bug, 0 won't fix)` under `## Replied`"} {
 			if !strings.Contains(got, want) {

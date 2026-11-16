@@ -371,6 +371,9 @@ test_gap_posted="test_gap_words(w) as (values ('*regression*'), ('*coverage*'), 
 	echo "factory's agents store; a PR with none, magnum's whole. A factory run its fixer's pause ended, marked continued"
 	echo "because its turn went on in a new run, is no fix run of its own: the turn counts once, in the run it went on in."
 	echo "Nor is a factory run whose prompt never went out (no submitted_at: a crash orphaned it before the lane recorded it)."
+	echo "A factory run whose prompt held its push for the cycle's local review (\"push nothing, post no reply\") and that no"
+	echo "later turn went on from is the held turn of a cycle that stopped before its push: a fix run that pushed nothing,"
+	echo "though its report lists its commits under \`## Pushed\` as the held prompt asks."
 	echo
 	python3 - "$db" "$since" "$adb" <<'PY' || echo "(the fixer trial could not be read: see the error evidence.sh printed)"
 import json, os, re, subprocess, sys
@@ -418,6 +421,10 @@ SHA = re.compile(r"([0-9a-f]{7,40})\s")
 FIXED_IN = re.compile(r"\W*fixed in `?([0-9a-f]{7,40})\b", re.I)
 ALSO_AT = re.compile(r"\balso at\b", re.I)
 MISSED, FALLOUT = "(missed earlier)", "(in the fix for"
+# HELD is in the prompt of every fixer turn whose push waits for the factory's local review (prompts/fix.md's HoldPush
+# branch, the factory's localFixText). Its report lists the commits under ## Pushed though nothing went out; a held
+# run no later turn of its cycle went on from (marked continued) is a cycle that stopped before its push.
+HELD = "push nothing, post no reply"
 
 
 def pushed(report):
@@ -454,7 +461,7 @@ fixes = [f for f in sql(f"""select r.id, r.pr_id, r.created_at, r.report_path, r
                 where r.kind = 'fix' and r.created_at >= '{quoted}' order by r.created_at""")
          if f["pr_id"] not in flip or ts(f["created_at"]) < flip[f["pr_id"]]]
 if flip and os.path.isfile(adb):
-    for f in sql(f"""select r.id, r.created_at, r.report_path, p.url from runs r join prs p on p.id = r.pr_id
+    for f in sql(f"""select r.id, r.created_at, r.report_path, r.prompt_text, p.url from runs r join prs p on p.id = r.pr_id
                      join repos rp on rp.id = p.repo_id
                      where r.kind = 'fix' and rp.owner = 'factory-fix' and rp.name = 'fix' and r.created_at >= '{quoted}'
                        and coalesce(r.outcome, '') <> 'continued' and r.submitted_at is not null""", adb):
@@ -467,7 +474,7 @@ if flip and os.path.isfile(adb):
         if not mine or mine[0]["id"] not in flip or ts(f["created_at"]) < flip[mine[0]["id"]]:
             continue
         fixes.append({"id": f["id"], "pr_id": mine[0]["id"], "created_at": f["created_at"], "report_path": f["report_path"],
-                      "pr": f"{owner}/{name}#{number}"})
+                      "pr": f"{owner}/{name}#{number}", "held": HELD in (f["prompt_text"] or "")})
     fixes.sort(key=lambda f: ts(f["created_at"]))
 prs = ",".join(sorted({str(int(f["pr_id"])) for f in fixes})) or "0"
 found = {}
@@ -489,7 +496,7 @@ for j in sql(f"""select id, pr_id, round, created_at, report_path, review_id fro
 rows, rounds = [], {}
 n_pushed = n_replies = n_also = unread = waiting = 0
 for fx in fixes:
-    shas = pushed(read(fx["report_path"]))
+    shas = set() if fx.get("held") else pushed(read(fx["report_path"]))  # a held run left unmarked pushed nothing
     if not shas:
         continue
     n_pushed += 1

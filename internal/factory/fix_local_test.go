@@ -300,7 +300,8 @@ func TestAtMostTwoLocalRoundsPerCycle(t *testing.T) {
 	w, run := r.fixerAtWork(r.fixes, shopPR)
 	r.heldTurn(run, headB)
 	conts := r.continues()
-	if len(conts) != 1 || !strings.Contains(conts[0], "review-1.json") || !strings.Contains(conts[0], "push nothing") {
+	// "push nothing, post no reply" is the words evidence.sh's Fixer trial reads a held run's prompt by (its HELD)
+	if len(conts) != 1 || !strings.Contains(conts[0], "review-1.json") || !strings.Contains(conts[0], "push nothing, post no reply") {
 		t.Fatalf("after round 1 the cycle's later turns %q, want the held fix of its findings", conts)
 	}
 	_, run2 := r.turnOf(w.ID)

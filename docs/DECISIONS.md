@@ -30931,6 +30931,20 @@ skill versions); people add theirs to the sections before it, at the end of the 
     record, the ref and the file. A PR row that is gone in a registry that is there still drops
     (`TestAHeldMergeOfAPRRowThatIsGoneIsDropped`). Rows, each failing first (dropped): `TestAMissingMagnumRegistryDropsNoHeldMerge`
     (the tick, with its one log line; a fix's refusal; P), and the reader's `TestFixCITellsAMissingRegistryFromAPRRowThatIsGone`.
+- **The Fixer trial counts a held turn of a cycle that stopped before its push as no push** (2026-11-16, FU1, T5a's
+  review P3-2). A fix cycle's held turn lists its commits under `## Pushed` though nothing went out (the held prompt
+  asks it), and a cycle that stops before its push turn (an unsafe stop at its local review's cap, a round that did
+  not finish, a round that moved the checkout) leaves that run unmarked, the cycle's run: evidence.sh counted it as
+  pushed and looked for its "Fixed in" replies. The choice: evidence.sh skips such a run's push, by the run's own
+  prompt, which the agents store keeps (`runs.prompt_text`): a factory fix run whose prompt held the push ("push
+  nothing, post no reply", the words of prompts/fix.md's HoldPush branch and of localFixText, each pinned by a test)
+  and that no later turn went on from (not marked continued) is a fix run that pushed nothing, with no row. Rejected:
+  a report section of the held turn's own (`nothing` under `## Pushed`, the commits under a later section): it moves
+  the held turns' report away from the skill's format (section 7), which fixwork's parser shares with magnum's
+  fixer, for one reader that can tell a held run by its prompt. A held turn that pushed
+  anyway (it fails the loop: no round reviewed what went out) also counts as no push; it broke its prompt, and the
+  loop's fix.failed names it. Row, failing first on f382363e's evidence.sh (8 fix runs, 4 pushed, a row of its
+  own): the selftest's ffx4u.
 
 ## Learned rules
 
