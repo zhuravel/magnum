@@ -30872,6 +30872,33 @@ skill versions); people add theirs to the sections before it, at the end of the 
   held merge among what the build does, in one wording ("holds one that keeps the PR's own workflow changes for your
   y"), beside the open verdict, and no longer among what it lacks: the re-run of a run that started no job, the open
   verdict's starts, raises and CI reads, and the CLI's fix commands for a PR the factory fixes.
+- **The held push's guards, each with its row, and the fetch's words once** (2026-11-16, FU1, the follow-ups of
+  T4c.2's review P3-1 and of the T4d.1 merge review's P3-1). The held push writes workflow files with the fixer App's
+  Workflows token, and seven of its guards had no row; the code was right, so each row is proved by the mutant its
+  review names (each was run and fails its row, then the code was put back), in fix_held_guards_test.go:
+  - push-parents-unchecked: `TestAHeldMergeWhoseParentsAreNotTheHeldHeadAndTipIsDroppedAtThePush` (the merge's
+    parents, read in Isolated, are another head, another tip, one parent or the two swapped: refused, the hold
+    dropped, no Workflows token minted);
+  - push-landed-pushes: `TestAHeldMergeGitHubTookBetweenThePlanAndThePushSettlesAsPushed` (the push's Details read
+    shows the merge as the head: settled as pushed "as the push found it on GitHub", never "its head moved on
+    GitHub", nothing pushed);
+  - push-ref-gone-kept: `TestAHeldMergeWhoseRefIsGoneAtThePushIsDropped` (the ref gone, or naming another merge:
+    dropped; its other half, a read git cannot make, stays `TestAGitErrorReadingTheHeldRefKeepsTheHold`'s);
+  - push-token-ignored: `TestAHeldMergeWhoseAppLostWorkflowsIsRefusedAndStaysHeld` (the App lost Workflows between
+    the hold and the y: refused in the token's words, the merge kept for P);
+  - round-inflight-allows: `TestAHeldMergesYDuringARoundOfMagnumsIsRefused` (a round of magnum's in flight, or the
+    PR paused: the y refused, the merge kept);
+  - push-cancellable: `TestADrainDuringTheHeldPushLetsItRunToItsEnd` (the daemon's stop cancels the work off the
+    loop during git push: the push runs to its end, and the next daemon settles it as pushed);
+  - recover-landed-ignored: `TestARestartAfterGitHubTookTheHeldPushSettlesItAtTheRecovery` (a restart after GitHub
+    took the push settles it at the recovery, never "the merge stays held for P").
+  - The fetch's words: pushHanded and pushHeld wrapped fetchBase's error in "the fetch of master: …", whose own
+    error past the bound already says "the fetch of master took over 30 seconds: …", so the words named the fetch
+    twice. Both pass fetchBase's error as it is now (a fetch that fails within its bound keeps gitx's own words,
+    which name the fetch). This takes the place of "wrapped as the engine's and as pushHanded's" in the entry
+    above; the engine's words stay as they are. Rows, each failing first (the fetch named twice):
+    `TestAHandedPushsFetchPastItsBoundNamesTheFetchOnce` and the held push's
+    `TestTheHeldPushFetchesTheBaseThroughTheLanesOneFetcher`.
 
 ## Learned rules
 

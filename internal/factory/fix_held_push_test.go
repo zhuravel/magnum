@@ -317,8 +317,12 @@ func TestTheHeldPushFetchesTheBaseThroughTheLanesOneFetcher(t *testing.T) {
 	if evs := r.events(0, "fix.held_dropped"); len(evs) != 0 {
 		t.Errorf("fix.held_dropped %+v", evs)
 	}
-	if evs := r.eventsWith("fix.failed", "the fetch of master took over 1 second"); len(evs) != 1 {
-		t.Errorf("fix.failed %+v, want one that names the fetch's bound", r.events(0, "fix.failed"))
+	evs := r.eventsWith("fix.failed", "the fetch of master took over 1 second")
+	if len(evs) != 1 {
+		t.Fatalf("fix.failed %+v, want one that names the fetch's bound", r.events(0, "fix.failed"))
+	}
+	if n := strings.Count(evs[0].Text, "the fetch of master"); n != 1 { // T4d.1's merge review, P3-1: fetchBase's error as it is
+		t.Errorf("fix.failed = %q: it names the fetch %d times, want once", evs[0].Text, n)
 	}
 }
 
