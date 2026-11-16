@@ -30868,7 +30868,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
   fetchBase that fetches nothing now fails a held-push row and a look row alike: that test,
   TestPOnAHeldMergePushesItWithTheWorkflowsTokenAfterTheBoundY (no fetch of master into the main clone),
   TestTheLooksBaseFetchRunsOffTheLoop and TestOneBaseFetchServesEveryPROfAClone; on the merge commit the held-push
-  rows passed it.
+  rows passed it. The refusal of `[factory] fix = "on"` (FixOnRefused, the defaults comment, the README) names the
+  held merge among what the build does, in one wording ("holds one that keeps the PR's own workflow changes for your
+  y"), beside the open verdict, and no longer among what it lacks: the re-run of a run that started no job, the open
+  verdict's starts, raises and CI reads, and the CLI's fix commands for a PR the factory fixes.
 
 ## Learned rules
 

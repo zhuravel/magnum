@@ -4614,7 +4614,7 @@ stages = [
   you (the request `magnum fix --decide` will send), starts the fixes held in line, fixes your PR's failed required
   CI by request (the request `magnum fix --ci` will send), starts the CI workflow after its own push, counts its
   fix records with Magnum's, split at the handover, runs a cycle's local rounds before its push, merges the PR's
-  parent first (and by request), pushes a fixer's merge `magnum push` handed over, holds one that keeps your PR's
+  parent first (and by request), pushes a fixer's merge `magnum push` handed over, holds one that keeps the PR's
   own workflow changes for your y and writes the open verdict of each PR it fixes (below), but the re-run of a run
   that started no job, the open verdict's starts, raises and CI reads and the CLI's fix commands for a PR the
   factory fixes come with the next builds of the fix lane, so `magnum
