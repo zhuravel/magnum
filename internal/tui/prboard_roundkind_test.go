@@ -44,6 +44,9 @@ var roundKindCases = []struct {
 	{"continue", RoundWhy{Kind: "continue"}, marks("continue", "continue", "continue")},
 	{"nudge", RoundWhy{Kind: "nudge"}, marks("nudge", "nudge", "nudge")},
 	{"reply round", RoundWhy{Kind: "rereview", Replies: 2}, marks("replies", "replies", "replies")},
+	// A local check (the judge alone on the factory's local round) is a
+	// re-review by its kind, and never marked as one (carry-over 6 of T7).
+	{"local check", RoundWhy{Kind: "rereview", LocalCheck: true}, marks("local check", "local check", "local check")},
 	// The precedence the card's phrase follows: delta check, full pass
 	// before approval, full pass, audit pass, then the base kind.
 	{"a delta check over a full pass", RoundWhy{Kind: "rereview", DeltaCheck: true, FullPass: true}, marks("∆", "\uf440", "d")},

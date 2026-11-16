@@ -880,8 +880,10 @@ func roundProgress(r PRBoardRow) *RoundProgress {
 
 // kindMark is the kind of the round r runs as its state cell marks it
 // after the pill (roundKindOf): the mode's mark (glyphs.roundMark), or the
-// word of a continue, a nudge or a reply round; "" when no round runs, its
-// kind is not known yet (runningRoundWhy) or is one magnum does not know.
+// word of a continue, a nudge or a reply round, or "local check" for a local
+// check (never the re-review's mark its kind would give it); "" when no
+// round runs, its kind is not known yet (runningRoundWhy) or is one magnum
+// does not know.
 func (p *prbPainter) kindMark(r PRBoardRow) string {
 	w := runningRoundWhy(r)
 	if w == nil {
@@ -890,6 +892,8 @@ func (p *prbPainter) kindMark(r PRBoardRow) string {
 	switch k := roundKindOf(*w); k {
 	case roundContinue, roundNudge, roundReplies:
 		return string(k)
+	case roundLocalCheck: // its words, as a continue's: never the re-review's mark
+		return "local check"
 	default:
 		return p.g.roundMark[k]
 	}

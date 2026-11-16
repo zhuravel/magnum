@@ -38429,6 +38429,11 @@ const FactoryReasonKnown = "known"
     with a note the factory writes (factory.ReasonKnown, which a test in the cli
     pins this to). Decide sends it with no note.
 
+const LocalCheckPhrase = "local check (the judge alone on the factory's local round)"
+    LocalCheckPhrase names a local check (RoundWhy.LocalCheck) in the words the
+    engine's round start and dry run call it (local_check.go's localCheckWords),
+    on the board's card and in `magnum status`.
+
 const WaitsOnYou = "you"
     WaitsOnYou is the Who of a blocker that is the operator: the one word the
     painter draws in yellow ("you:"), and the word the data writes for it (the
@@ -40474,6 +40479,11 @@ type RoundWhy struct {
 	// alone (a delta check).
 	DeltaCheck bool
 	DeltaLines int
+	// LocalCheck: the re-review of a factory fix by the judge alone on the
+	// factory's local round of it (a local check, the engine's
+	// local_check.go), which the card calls LocalCheckPhrase, never a
+	// re-review.
+	LocalCheck bool
 	// FullPass: a scheduled full pass ([pipeline] full_pass_every), a
 	// recovery of every role in fresh sessions over the whole PR;
 	// BeforeApproval: the one that follows a review that held its approval

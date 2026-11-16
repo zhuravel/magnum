@@ -31,6 +31,11 @@ type RoundWhy struct {
 	// alone (a delta check).
 	DeltaCheck bool
 	DeltaLines int
+	// LocalCheck: the re-review of a factory fix by the judge alone on the
+	// factory's local round of it (a local check, the engine's
+	// local_check.go), which the card calls LocalCheckPhrase, never a
+	// re-review.
+	LocalCheck bool
 	// FullPass: a scheduled full pass ([pipeline] full_pass_every), a
 	// recovery of every role in fresh sessions over the whole PR;
 	// BeforeApproval: the one that follows a review that held its approval
@@ -241,18 +246,21 @@ const (
 	roundNudge              roundKind = "nudge"
 	roundReplies            roundKind = "replies"
 	roundDelta              roundKind = "delta_check"
+	roundLocalCheck         roundKind = "local_check"
 	roundFull               roundKind = "full_pass"
 	roundFullBeforeApproval roundKind = "full_pass_before_approval"
 	roundAudit              roundKind = "audit_pass"
 )
 
-// roundKindOf is w's kind: a delta check, then a full pass before
-// approval, a full pass, an audit pass and a reply round win, in that
-// order, over the engine's kind. Post-merge composes with any of them.
+// roundKindOf is w's kind: a delta check, then a local check, a full pass
+// before approval, a full pass, an audit pass and a reply round win, in
+// that order, over the engine's kind. Post-merge composes with any of them.
 func roundKindOf(w RoundWhy) roundKind {
 	switch {
 	case w.DeltaCheck:
 		return roundDelta
+	case w.LocalCheck:
+		return roundLocalCheck
 	case w.FullPass && w.BeforeApproval:
 		return roundFullBeforeApproval
 	case w.FullPass:
@@ -275,7 +283,13 @@ var roundKindPhrases = map[roundKind]string{
 	roundFullBeforeApproval: "full pass (before approval)",
 	roundFull:               "full pass",
 	roundAudit:              "audit pass",
+	roundLocalCheck:         LocalCheckPhrase,
 }
+
+// LocalCheckPhrase names a local check (RoundWhy.LocalCheck) in the words
+// the engine's round start and dry run call it (local_check.go's
+// localCheckWords), on the board's card and in `magnum status`.
+const LocalCheckPhrase = "local check (the judge alone on the factory's local round)"
 
 // roundKindPhrase says what kind of round it was (roundKindOf): "re-review",
 // "delta check (4 lines)", "reply round (2 replies)", "post-merge full
@@ -307,12 +321,12 @@ func DeltaCheckPhrase(lines int) string {
 // (the caller wraps them): the round's kind and roles, what triage decided,
 // the roles a change of their code added, the ones asked for and the ones
 // it started in a fresh session after their max_session_rounds. A continue,
-// a delta check and a reply round run the judge alone, which they say
-// instead of naming it.
+// a delta check, a local check and a reply round run the judge alone, which
+// they say instead of naming it.
 func (p *prbPainter) roundWhyLines(w RoundWhy) []string {
 	var out []string
 	roles := strings.Join(w.Roles, ", ")
-	if (w.Kind == "continue" || w.DeltaCheck || w.Replies > 0) && len(w.Roles) <= 1 {
+	if (w.Kind == "continue" || w.DeltaCheck || w.LocalCheck || w.Replies > 0) && len(w.Roles) <= 1 {
 		roles = "judge only"
 	}
 	switch kind := roundKindPhrase(w); {

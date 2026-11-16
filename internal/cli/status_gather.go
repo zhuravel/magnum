@@ -731,6 +731,8 @@ func statusGatherPRs(ctx context.Context, d statusDeps, now time.Time, r *status
 			label := inspPRLabel(repo, pr.Number)
 			if _, ok := statusDeltaCheck(ctx, st, pr); ok {
 				label += " (delta check)"
+			} else if statusLocalCheck(ctx, st, pr) {
+				label += " (local check)"
 			}
 			r.Rounds.PRs = append(r.Rounds.PRs, label)
 		case slices.Contains(statusQueued, pr.State):
@@ -1282,12 +1284,46 @@ func statusDeltaCheck(ctx context.Context, st *store.Store, pr store.PR) (engine
 	return engine.ParseDeltaCheckRound(v)
 }
 
+// statusLocalCheckEvents bounds the newest events of a PR in flight that
+// statusLocalCheck reads for its round's start: the start, then its setup's
+// and its agents' events.
+const statusLocalCheckEvents = 200
+
+// statusLocalCheck reports whether pr's round in flight is a local check
+// (the judge alone on the factory's local round: engine/local_check.go),
+// as the newest start event of its rounds says (local_check, which
+// roundWhyOf reads for the board); false for a PR not in flight, and when
+// the registry cannot say. A local check that waits is not known here:
+// dispatch decides it, at the round's start.
+func statusLocalCheck(ctx context.Context, st *store.Store, pr store.PR) bool {
+	if st == nil || !slices.Contains(prInFlight, pr.State) {
+		return false
+	}
+	repo, err := st.RepoByID(ctx, pr.RepoID)
+	if err != nil {
+		return false
+	}
+	evs, err := st.EventsBySubject(ctx, prEventSubject(repo.FullName(), pr.Number), statusLocalCheckEvents)
+	if err != nil {
+		return false
+	}
+	for _, ev := range slices.Backward(evs) {
+		if ev.Kind == evRoundStart {
+			return dataBool(eventData(ev), "local_check")
+		}
+	}
+	return false
+}
+
 // statusNextWithGate is statusNext with the daemon's last dispatch gate
 // reason (store.KVPRGate) when the PR is waiting for its turn, and the
-// delta check a round in flight runs.
+// delta check or the local check a round in flight runs.
 func statusNextWithGate(ctx context.Context, st *store.Store, pr store.PR, now time.Time) string {
 	if dc, ok := statusDeltaCheck(ctx, st, pr); ok {
 		return tui.DeltaCheckPhrase(dc.Lines) + " in progress"
+	}
+	if statusLocalCheck(ctx, st, pr) {
+		return tui.LocalCheckPhrase + " in progress"
 	}
 	next := statusNext(pr, now)
 	if st == nil || !strings.HasSuffix(next, "waiting for a slot") {

@@ -45,6 +45,33 @@ func TestPRBoardShowsTheDeltaCheckKind(t *testing.T) {
 	}
 }
 
+// A local check, the re-review of a factory fix by the judge alone on the
+// factory's local round (carry-over 6 of T7), is called on the card what the
+// engine calls it (local_check.go's localCheckWords), never a re-review, and
+// its row marks it so while it runs; a round that is no local check keeps
+// its re-review.
+func TestTheCardNamesALocalCheck(t *testing.T) {
+	row := PRBoardRow{Owner: "zhuravel", Repo: "trial", Number: 730, State: "reviewed",
+		RoundWhy: &RoundWhy{Kind: "rereview", LocalCheck: true, Roles: []string{"codex-judge"}}}
+	section := lastRoundSection(t, roundsCard(t, row, 140))
+	if !slices.ContainsFunc(section, func(l string) bool {
+		return strings.Contains(l, "local check (the judge alone on the factory's local round): judge only")
+	}) || slices.ContainsFunc(section, func(l string) bool { return strings.Contains(l, "re-review") }) {
+		t.Errorf("LAST ROUND = %q", section)
+	}
+	m, _, _ := newBoard(t, 220, 40, PRBoardOptions{})
+	p := m.painter()
+	row.State, row.Progress = "reviewing", &RoundProgress{StartedAt: boardNow.Add(-4 * time.Minute)}
+	row.RoundWhy.At = row.Progress.StartedAt
+	if got := ansi.Strip(p.stateWaitCell(sanitizeRow(row)).render(nil)); !strings.HasSuffix(got, "reviewing  local check 4m") {
+		t.Errorf("in flight: state cell = %q", got)
+	}
+	row.State, row.RoundWhy.LocalCheck = "reviewed", false
+	if section := lastRoundSection(t, roundsCard(t, row, 140)); !slices.ContainsFunc(section, func(l string) bool { return strings.Contains(l, "re-review") }) {
+		t.Errorf("a re-review that is no local check: LAST ROUND = %q", section)
+	}
+}
+
 // A scheduled full pass runs as a recovery of every role: the card's LAST
 // ROUND calls it a full pass, not a recovery.
 func TestTheCardNamesAFullPass(t *testing.T) {

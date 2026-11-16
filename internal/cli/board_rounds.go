@@ -117,6 +117,7 @@ func roundWhyOf(evs []store.Event) *tui.RoundWhy {
 		Kind:           dataString(start, "kind"),
 		PostMerge:      dataBool(start, "post_merge"),
 		DeltaCheck:     dataBool(start, "delta_check"),
+		LocalCheck:     dataBool(start, "local_check"), // engine/local_check.go: the judge alone on the factory's local round
 		FullPass:       dataBool(start, "full_pass"),
 		BeforeApproval: dataBool(start, "before_approval"),
 		AuditPass:      dataBool(start, "audit_pass"),
