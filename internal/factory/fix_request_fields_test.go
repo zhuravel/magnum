@@ -121,9 +121,11 @@ func TestTheDropOfAHeldMergeIsRefusedAsMagnumsIs(t *testing.T) {
 }
 
 // A drop whose record cannot be removed (the PR work's folder refuses it)
-// drops nothing and says so in magnum's words: the record, the ref and
-// held-merge.diff stay, no fix.held_dropped is said, and the attention
-// still says merge ready.
+// drops nothing and says that the record could not be removed and that the
+// factory's log says why, as the stop's failed clear does, never that the
+// merge changed meanwhile, since asking again fails the same way (the
+// review of T7b, its P3-2): the record, the ref and held-merge.diff stay,
+// no fix.held_dropped is said, and the attention still says merge ready.
 func TestADropThatCannotRemoveTheRecordDropsNothing(t *testing.T) {
 	r := holdMerged(t)
 	raw := r.heldRaw()
@@ -133,7 +135,8 @@ func TestADropThatCannotRemoveTheRecordDropsNothing(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 	q := r.dropShop(false)
-	if q.State != registry.RequestFailed || q.Result != "example/shop#7: the held merge changed meanwhile; nothing dropped, ask again" {
+	if q.State != registry.RequestFailed || q.Result != "example/shop#7: the record of its held merge could not be removed: nothing "+
+		"dropped, the merge stays held (the factory's log says why)" {
 		t.Fatalf("the drop: %s %q", q.State, q.Result)
 	}
 	if r.heldRaw() != raw || len(r.events(0, "fix.held_dropped")) != 0 || len(r.git.heldRefs()) != 1 {

@@ -124,6 +124,43 @@ func TestAPausedTurnWhoseContinueWaitsOnTheDrainIsNamedAndTheNextDaemonContinues
 	r.wantDrainWaits()
 }
 
+// A fixer's turn its kind's pause cut short that still waits out that pause
+// (a usage limit) while the factory drains meets the pause before the drain,
+// but the drain would hold its continue back too: the daemon names it as a
+// loop that waits on the drain, so `magnum factory install --drain` does not
+// wait hours for the pause (the review of T7b, its P3-1). The restarted
+// daemon waits out the pause, then continues the turn in the same session.
+func TestAPausedTurnThatWaitsOutItsPauseDuringADrainIsNamedAndContinuedAfterThePause(t *testing.T) {
+	r := newSettleRig(t)
+	w, run := r.fixerAtWork(r.fixes, shopPR)
+	r.pauseClaude()
+	r.rt.endFixer(run, store.RunAbandoned, runtime.PausedPrefix+"usage: claude limit until 16:00", false)
+	r.fixTick()
+	r.wantDrainWaits() // no drain yet: the pause alone is no wait on the drain
+	r.drainedFixes()
+	r.fixTick()
+	if turn := r.turnNow(w.ID); turn.State != turnPaused || turn.Run != run || len(r.rt.fixer.continues) != 0 {
+		t.Fatalf("during the drain the turn is %s on %s with %d continues, want it paused on %s", turn.State, turn.Run,
+			len(r.rt.fixer.continues), run)
+	}
+	r.wantDrainWaits(shopWait(w.ID, registry.PRWorkFixing, "the fixer's paused turn"))
+
+	r.nextDaemon()
+	r.fixTick()
+	if turn := r.turnNow(w.ID); turn.State != turnPaused || len(r.rt.fixer.continues) != 0 {
+		t.Fatalf("after the restart, still paused, the turn is %s with %d continues, want it waiting out the pause", turn.State,
+			len(r.rt.fixer.continues))
+	}
+	r.wantDrainWaits()
+	r.rt.setPaused("claude", nil)
+	r.fixTick()
+	if turn := r.turnNow(w.ID); turn.State != turnRunning || turn.Run == run || len(r.rt.fixer.continues) != 1 {
+		t.Fatalf("after the pause the turn is %s on %s with %d continues, want it gone on in a new run", turn.State, turn.Run,
+			len(r.rt.fixer.continues))
+	}
+	r.wantDrainWaits()
+}
+
 // A cycle whose local round ended clean while the factory drains has its
 // push turn held back by the drain: the daemon names it (the fixer's push
 // turn), and the restarted daemon sends the push turn.

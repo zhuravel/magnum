@@ -329,27 +329,37 @@ func (e *Engine) unholdFiles(ctx context.Context, w registry.PRWork, h fixwork.H
 // "merge dropped" (attention.MergeDroppedText) in their place, the calls
 // after them kept.
 func (e *Engine) dropHeldMerge(ctx context.Context, read heldRead, why string, pushed bool) bool {
+	return e.dropHeld(ctx, read, why, pushed) == nil
+}
+
+// errHeldMoved is dropHeld's refusal of a record that is not the one read
+// (gone, or written since).
+var errHeldMoved = errors.New("the held merge's record changed since it was read")
+
+// dropHeld is dropHeldMerge, which says why it dropped nothing: errHeldMoved,
+// or the error of the record's remove (logged here).
+func (e *Engine) dropHeld(ctx context.Context, read heldRead, why string, pushed bool) error {
 	w, h := read.w, read.h
 	cur, err := os.ReadFile(e.heldPath(w))
 	if err != nil || !bytes.Equal(cur, read.raw) {
-		return false
+		return errHeldMoved
 	}
 	rest, up := e.heldRest(w, h)
 	if err := os.Remove(e.heldPath(w)); err != nil {
 		e.log.Warn("fix lane: delete the held merge's record", "work", w.ID, "err", err)
-		return false
+		return err
 	}
 	e.unholdFiles(ctx, w, h)
 	delete(e.heldTips, w.ID)
 	if pushed {
-		return true
+		return nil
 	}
 	what := fmt.Sprintf("magnum dropped %s's held merge %s of %s at %s: %s", h.Role, textx.ShortSHA(h.Merge), h.Base, textx.ShortSHA(h.Tip), why)
 	e.event(ctx, w.TaskID, "fix.held_dropped", registry.PhaseInfo, workKey(w)+": "+what)
 	if up {
 		e.raiseAgain(ctx, w, attention.MergeDroppedText(what)+rest)
 	}
-	return true
+	return nil
 }
 
 // dropHeldRequest drops the merge of PR p's parent that the factory holds
@@ -360,7 +370,10 @@ func (e *Engine) dropHeldMerge(ctx context.Context, read heldRead, why string, p
 // as magnum's drop does. It is refused while the PR's fix loop is at work,
 // as magnum refuses while a round holds the PR (the push of the held merge
 // itself, in phase pushing, in its own words), and when the factory holds
-// no merge for it; a dry run says what it would drop and drops nothing.
+// no merge for it; a dry run says what it would drop and drops nothing. A
+// record that changed since its read asks you to ask again; one whose
+// remove fails says so and that the log says why, since a second ask fails
+// the same way.
 func (e *Engine) dropHeldRequest(ctx context.Context, p MergeParentPayload) (string, error) {
 	label := prLabel(p.PRRef)
 	w, err := e.reg.PRWorkOf(ctx, p.Repo, p.Number)
@@ -384,8 +397,12 @@ func (e *Engine) dropHeldRequest(ctx context.Context, p MergeParentPayload) (str
 	if p.DryRun {
 		return "dry run: would drop " + what, nil
 	}
-	if !e.dropHeldMerge(ctx, read, "dropped by magnum merge-parent --drop", false) {
+	switch err := e.dropHeld(ctx, read, "dropped by magnum merge-parent --drop", false); {
+	case errors.Is(err, errHeldMoved):
 		return "", fmt.Errorf("%s: the held merge changed meanwhile; nothing dropped, ask again", label)
+	case err != nil: // asking again fails the same way: the stop's failed clear's words (the review of T7b, its P3-2)
+		return "", fmt.Errorf("%s: the record of its held merge could not be removed: nothing dropped, the merge stays held "+
+			"(the factory's log says why)", label)
 	}
 	return "dropped " + what + ": nothing was pushed", nil
 }

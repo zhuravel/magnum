@@ -4682,11 +4682,10 @@ stages = [
   loop of a PR it fixes (below), and it answers the drop of its held merge, the dry runs of fix off, on and done,
   `magnum fix` on a next cycle still waiting in line, `--done` on a merge ready, the stop of a loop record that does not
   read and the drain, which a loop that waits on it does not hold, but the CLI's fix commands for a PR the
-  factory fixes (T7c), and `magnum fix --wait` and `magnum open` on its loop (T7d), come with the next builds of the
-  fix lane, so
-  `magnum
-  config` (which `magnum install`, `daemon-restart` and `factory install` run with the build that will run) fails on
-  it, and a daemon that starts on it anyway takes it as `"off"` and says so in its log. What the lane does once the key is on: it imports, once per handover, the records
+  factory fixes, and `magnum fix --wait` and `magnum open` on its loop, come with the next builds of the fix lane, so
+  `magnum config` (which `magnum install`, `daemon-restart` and `factory install` run with the build that will run)
+  fails on it, and a daemon that starts on it anyway takes it as `"off"` and says so in its log. What the lane does
+  once the key is on: it imports, once per handover, the records
   Magnum kept of its fix loop on each PR handed over (your opt-out, the open ledger, the CI records, the calls; a
   held fix becomes a queued fix), queues a fix per PR (a second one asked while it is queued fixes the newest
   head), and starts it only under the factory's lease on the PR and a fresh read of Magnum's owner row that names

@@ -174,6 +174,11 @@ func TestThisBuildRefusesFixOnUntilTheSettleLands(t *testing.T) {
 		t.Fatalf("magnum config with [factory] fix = \"on\": exit %d, want 1 (stderr %q)", code, f.Err.String())
 	}
 	actContains(t, f.Err.String(), `[factory] fix = "on" is refused by this build`, "settle", `set it to "off"`)
+	// what the build lacks is said in words, never in the move's branch codes
+	// (the review of T7a's merge, its P3-1)
+	if strings.Contains(f.Err.String(), "T7") || strings.Contains(on.Factory.FixOnRefused(), "T7") {
+		t.Fatalf("the refusal names a branch code: %q", on.Factory.FixOnRefused())
+	}
 
 	home := t.TempDir()
 	cfg := config.Defaults()

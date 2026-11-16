@@ -32087,6 +32087,24 @@ skill versions); people add theirs to the sections before it, at the end of the 
     held merge. They pass on the base. Every other row fails on the base, and the mutant of each guard fails its row.
     No migration, no new key, no file of internal/engine changed.
 
+- **The fix actions on a PR the factory fixes go to the factory daemon** (2026-11-16, T7c of the fix loop's move,
+  with the brief check's amendments C1 to C4).
+  - Item 0, from the reviews of T7b and of T7a's merge. A fixer's turn its kind's pause cut short, still waiting out
+    that pause (a usage limit) while a drain is held, met the pause before the drain, so pausedTurn never named it
+    and `factory install --drain` waited hours for the pause, or until its timeout (T7b's P3-1). The drain would hold
+    its continue back too, whatever wait it meets first: so while a drain is held, the paused turn is named in
+    work.json as one that waits on the drain ("the fixer's paused turn"), and with no drain held the pause alone
+    names nothing. The restarted daemon waits out the pause and continues the turn. Row:
+    TestAPausedTurnThatWaitsOutItsPauseDuringADrainIsNamedAndContinuedAfterThePause. A drop of the held merge whose
+    record cannot be removed said "the held merge changed meanwhile; … ask again", though asking again fails the
+    same way (T7b's P3-2): dropHeld now tells a record that moved (errHeldMoved, the old words) from a remove that
+    failed, which says "<ref>: the record of its held merge could not be removed: nothing dropped, the merge stays
+    held (the factory's log says why)", as the stop's failed clear does; row: TestADropThatCannotRemoveTheRecordDropsNothing.
+    The refusal of `[factory] fix = "on"` (FixOnRefused's string, which `magnum config` prints), the defaults comment
+    and the README said what the build lacks with the move's branch codes, which the merge of T7a put there (its
+    review's P3-1): they say it in words now, and TestThisBuildRefusesFixOnUntilTheSettleLands checks that no "T7"
+    is in the string; FixOnRefused's doc comment keeps naming the branches.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

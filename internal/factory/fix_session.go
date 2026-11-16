@@ -629,6 +629,10 @@ func (e *Engine) pauseTurn(ctx context.Context, w registry.PRWork, t fixerTurn, 
 // (the drain) and a mark that cannot be written wait, and a continue the
 // drain holds back names the loop in the work record as one that waits on
 // the drain (DrainWait, restart.go) until it goes on with no drain held.
+// So does one that still waits out its kind's pause while a drain is held:
+// the drain would hold its continue back too, whatever wait it meets first,
+// so install's drain does not wait hours for a usage limit (the review of
+// T7b, its P3-1); with no drain held, the pause alone names nothing.
 func (e *Engine) pausedTurn(ctx context.Context, w registry.PRWork, t fixerTurn) {
 	run, why := e.fixRunOf(ctx, w)
 	if why != "" {
@@ -636,6 +640,11 @@ func (e *Engine) pausedTurn(ctx context.Context, w registry.PRWork, t fixerTurn)
 		return
 	}
 	if p := e.d.Runtime.Paused(run.role.AgentKind()); p != nil {
+		waits := "" // restart.go: under a held drain its continue waits on the drain too
+		if e.drainsHeld() {
+			waits = "the fixer's paused turn"
+		}
+		e.noteDrainWait(w, registry.PRWorkFixing, waits)
 		e.refreshFixer(ctx, w, t)
 		e.fixNote(ctx, w, "paused", fmt.Sprintf("the fixer's turn waits out its pause (%s): its time does not run", p.Error()))
 		return
