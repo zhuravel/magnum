@@ -32268,6 +32268,41 @@ skill versions); people add theirs to the sections before it, at the end of the 
     (factoryHarness) is the act harness beside a factory registry and a fake factory daemon in controlSys with its
     work.json. No migration, no new key, no new request kind, no file of internal/engine changed.
 
+- **The fix actions on a PR the factory fixes: the look's raise, K on a loop record that does not read, and "nothing
+  to merge"** (2026-11-17, T7c's fix round: its review's P3-1, P3-2 and P3-4, with the brief check's L1 to L3).
+  - `--done` on the look's raise (P3-1, L3). The look's raise (attention.LookRaiseText) names items that fix loops
+    left open on GitHub. It is never in the record of the factory's loop. So `--done` and `d` sent it to magnum.
+    Magnum's daemon answers its mark of the factory's raise first. It said that `magnum fix --done` lifts only what
+    magnum's own fix left. T7c made that untrue, and the words never said how the look lifts the raise.
+  - The choice for P3-1: a refusal in the CLI, not the factory's fix_done. The CLI tells the raise by its words
+    alone (attention.LookRaise of the PR's last_error). Both daemons refuse on the same match. On a PR that the
+    factory fixes and that needs you, the CLI refuses it at once (lookRaiseDone), with exit 1. The refusal says
+    that `magnum fix --done` does not take items that fix loops left open on GitHub. It gives the look's way to lift
+    them (attention.LookLift), and it says that nothing was sent to either daemon. The words are the same whoever's
+    look raised it: the factory's, or magnum's own before the flip. A dry run and the screens' `d` get them too. No
+    daemon is needed. With no factory daemon running, these words come, not R1's. Nothing is queued in either
+    requests table, and no y/N comes first. The factory's fix_done needs its daemon (R1's words with none). It asks
+    y/N first. For a PR with no work of the factory's, it says "no fix loop of the factory's left you anything". A
+    PR that magnum fixes keeps magnum's path, and so does a PR that needs you no longer. Row:
+    TestFixDoneOnTheLooksRaiseOfAFactoryPRSaysHowTheLookLiftsIt.
+  - K on a loop record that does not read (P3-2, L1). A board row with FixUnread is a row whose loop record, or
+    the factory's registry, does not read. The board's K now takes such a row as a target, as `magnum abort` does
+    (factoryLoopTarget). actRow's fixUnread joins the gate of actAbort alone. K asks y/N, and y runs Abort, which goes
+    to the factory's stop. fixLoop stays as it was. P and c refuse a loop at work with "a fix loop works on it". A
+    record that does not read is no loop at work. The rows of the dashboard and of the factory screen carry no
+    unread words, so their K is as it was. Row: TestKStopsAFactoryLoopWhoseRecordDoesNotRead.
+  - "nothing to merge" (P3-4, L2). The choice: the CLI takes the factory's refusal that starts with "nothing to
+    merge: " as an answer. Magnum's daemon gives the same case as an answer. The words go to stdout, with exit 0. The
+    factory's answer does not change. Two results of the factory's start so. One is a head that has the tip of its
+    base (mergePlan). The other is a merge it held that GitHub has as the head already (heldOnGitHub, settled as
+    pushed). Magnum answers both as done. On a terminal, the words come in place of the y/N. With --yes, a dry run
+    and --json, the command exits 0. Its JSON has no error, and the request is as the factory's table holds it
+    (failed). With --wait, nothing is said of a loop. The screens' P shows the words as its text, not as its error.
+    "<ref> is not open (GitHub …): nothing to merge" only ends in the words. It stays a refusal (exit 1), as magnum
+    refuses a PR that is not open. Row: TestMergeParentOnAFactoryPRWithNothingToMergeAnswersAsMagnumDoes.
+  - No engine or factory code changed. There is no migration and no new key. The refusal of `[factory] fix = "on"`
+    stays, and its list does not change.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill
