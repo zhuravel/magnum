@@ -21,7 +21,9 @@ package factory
 // loop's Waits; it starts only while the look's decision again at its start
 // (lookStands) says so from the stored records alone, its own queued start
 // left out of the CI record, with no GitHub read, and leaves the queue
-// unstarted otherwise (counting nothing). At most fixwork.CIFixMax CI
+// unstarted otherwise (counting nothing), a read due at the start among it
+// (the check of a run magnum named against the head's runs: ciRunCheckDue),
+// which the next look makes. At most fixwork.CIFixMax CI
 // fixes a PR, none at a head a CI fix tried already, none for a PR that
 // changes its own CI config (fixwork.CIWorkOf and CIFixWords: the rules
 // stay fixwork's, so the verdict's words are the engine's).

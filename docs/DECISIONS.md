@@ -31660,6 +31660,33 @@ skill versions); people add theirs to the sections before it, at the end of the 
     at its start makes no GraphQL or Actions call and drops it unstarted, a check that passed drops it).
   - B5: no non-test file of internal/engine changed (its ci_fix_test.go lost the 17 moved tests), so the landing
     restarts the factory daemon alone.
+- **A queued CI fix checks the run magnum named before it starts on its read** (2026-11-16, T4d.4's fix round: P2-1
+  of reports/t4d4-review-c1d0f135.md, with A1 to A4 of the round's brief check). The entry above stands; this adds
+  the start's check. A CI fix queued on a read of a run magnum named (fixwork.CIShape3, which no rollup shows) that
+  waited in line past settle_quiet started on attempt 1's logs while someone had re-run the run by hand: the look's
+  start decided from the stored records with no check of the head's runs, and the request's returned before
+  ensureCIRead, so ciRunMoved ran at neither, though P3-6 says the check runs before the start the read would feed.
+  The due test is now one function, ciRunCheckDue (fix_ci_read.go: a failed check names its run, and a settle_quiet
+  passed since the read or its last check), which ciRunMoved and both starts share, so they cannot drift.
+  - **By the look**: lookStands drops a CI fix whose check is due, unstarted and counting nothing, with no GitHub
+    read (B1 stands): "the run magnum named at a1b2c3d is checked against the head's runs first; the next look checks
+    it". The next tick's look checks them (ciRunMoved through ensureCIRead): a re-run that passed takes the failure
+    back, one that failed again is read, and a read that still stands is queued again and starts in that tick's
+    startFixes. The cost is one tick. startFixes already counted fix_max_active before fixStartable (A3), so the drop
+    costs no slot; nothing changed there.
+  - **By request**: the start, which reads the base on GitHub already, runs ciRunMoved when it is due, in a batch of
+    its own released before the fixer starts (ciStartRunMoved), and drops the fix with an alert when it reports true:
+    the run moved, or a newer attempt failed again (A1). It does not read the failed jobs there: the start never does,
+    and your y was bound to the plan of the read that stood; your next ask reads the run again. Rejected: dropping as
+    the look does whenever the check is due, which would drop every CI fix you asked that waited a settle_quiet for a
+    free loop, though its run did not move, and nothing would queue it again. A read of the runs that fails leaves the
+    read standing, as ciRunMoved's does.
+  - Rows, failing first on c1d0f135: TestAQueuedLookCIFixDoesNotStartOnARunReRunByHandWhileItWaited and
+    TestAQueuedRequestCIFixDoesNotStartOnARunReRunByHandWhileItWaited, each with attempt 2 passed (the reviewer's
+    probe) and failed again (A1: the look starts on attempt 2's file at the next tick; the request is dropped and your
+    next ask starts on it); never attempt 1's. TestAQueuedLookCIFixStartsOnItsReadBeforeItsRunsCheckIsDue and
+    TestAQueuedRequestCIFixStartsOnItsReadBeforeItsRunsCheckIsDue keep the guard from dropping every fix (their code
+    was right; mutants: the due test's time cut in lookStands, and in ciRunMoved).
 
 ## Learned rules
 

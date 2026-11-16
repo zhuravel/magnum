@@ -4656,7 +4656,10 @@ stages = [
   is red or never ran the check at its new tip drops it (`fix.dropped` with rule 11's words, and an alert), and it
   does not count toward the cap. A base that moved while it waited is read at the start (one call as the poll
   identity, as the ask reads it); a read that fails, a check still running there or a budget below the floor
-  keeps it in line until the read is due again and works. Its fixer works from
+  keeps it in line until the read is due again and works. A read of a run Magnum named (its start of `ci_dispatch`'s
+  workflow or its re-run) is checked against the head's runs at the start once a `settle_quiet` passed since the
+  read: a re-run of it by hand since, passed or failed again, drops it (with an alert), and your next ask reads it
+  again. Its fixer works from
   `ci-failures.json` beside its report in the fix prompt's CI-only mode and
   pushes with `magnum push --ci`. A fixer that says it cannot (a flaky test, a missing secret, ...) ends the loop
   quietly with an alert; its push gets the forced re-review, whose findings the next cycles fix. In a repository
@@ -4863,8 +4866,9 @@ stages = [
   back (the look waits for that run) or is read again once it failed. The CI fix is recorded first (by autofix: at
   most 3 a PR, none at a head a CI fix tried, none for a PR that changes its CI config), then queued with the failed
   checks and what its next cycles leave you, and at its start it decides again from the stored reads alone, with no
-  GitHub read: a check that passed meanwhile, or a read due again, drops it, unstarted and counting nothing, and the
-  next look reads and queues it again. A CI fix that ended "cannot" leaves the head needing you, kind ci, with its
+  GitHub read: a check that passed meanwhile, or a read due again (the base's CI, the failed jobs, or the check of a
+  run Magnum named against the head's runs once a `settle_quiet` passed since its read), drops it, unstarted and
+  counting nothing, and the next look reads and queues it again, a tick later. A CI fix that ended "cannot" leaves the head needing you, kind ci, with its
   class's words. With `fix` off the look reads the same, and starts nothing. Under a
   watch's `autofix = "own"` the factory queues one loop by autofix on each review of Magnum's with findings at the
   head of a PR it fixes (no approval), once per review (`autofix.json` in the PR's folder), never over your opt-out,
