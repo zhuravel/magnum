@@ -31873,6 +31873,47 @@ skill versions); people add theirs to the sections before it, at the end of the 
     what the build does; the CLI's fix commands for a PR the factory fixes (T7) are what it still lacks, and the
     refusal of "on" stays until T7's last commit. No non-test file of internal/engine changed.
 
+- **The switch day's tools: an import that took nothing, and the cycles of an earlier flip** (2026-11-16, T4d.6's
+  follow-up: the reviewer's P3-1 and P3-2 on 522a7cfa, with the brief check's E1 to E3).
+  - An import that took nothing (found while building P3-2's row, on 522a7cfa). A PR handed over with none of
+    magnum's records of the eight kinds (a quiet PR on a watch whose autofix is not "open", where magnum's look keeps
+    no ledger) was a failure of `--imported`, "its import kept no record of what it took", and would have stopped step
+    7: noteTook wrote what it took as an empty map, which imported.json's `took,omitempty` dropped, and tookRecord
+    reads no took as an import of a build before T4d.6. Took is now written always: `{}` when the import took nothing,
+    still apart from null or no key, which stay no record. A record an import wrote between 522a7cfa and this fix
+    would read as no record, but none can exist: `[factory] fix` has been off since. Row, failing first:
+    TestAPRHandedOverWithNoRecordsShowsNoDifference (the file holds `"took": {}`, no difference, 0 and 0 per kind; a
+    record with no took key still a failure).
+  - The cycles of an earlier flip. cycles.json in the PR work's folder is never removed, and the look's cursor of it
+    (the ledger's Cycles) is the factory's own, 0 in magnum's ledger. So after a return and a new flip, the first look
+    handed every cycle of the earlier flip after the imported ledger's Since again: its review, and the items its
+    fixer left unanswered, which then needed you as leftovers (P3-2). `--compare` decided on the same ledger and so
+    handed magnum's review to an old cycle: a false difference that stops the switch day (P3-1).
+  - P3-2's rule, the cursor (not a removal at the return): the ledger the row holds after the import (magnum's, or,
+    magnum having none, the one the row keeps; importedLedger) has its Cycles at the last cycle the PR's record holds
+    (cyclesSeq, 0 with none; atCycles). Why: it covers a record already on disk (a PR returned before this lands, E2)
+    as it is, where a removal at the return would not; cycleFixed, which reads every cycle so autofix "own" starts no
+    loop over a review a cycle of the factory's fixed, keeps that memory across a new flip (E3); and no reader has to
+    live without the file. A record that does not read refuses the import (fix.waits says why, tried again each
+    tick): where the cursor stands cannot be told, and noteCycle never writes over such a record, so it needs your
+    hand. The readers of cycles.json: lookLoopsEnded (the cursor), cycleFixed (untouched) and noteCycle (appends;
+    Seq goes on); the screens, `magnum factory stats`, evidence.sh and the retro read none.
+  - P3-1's rule, the same cursor (not a compare flag that skips lookLoopsEnded): the compare decides on magnum's rows
+    as the import writes them (importAsWritten), so it runs the factory's first look after the import as it is, and a
+    fault of the import's cursor would show as a difference rather than hide behind a path of the compare's own. It
+    reads cycles.json for its Seq alone; one that does not read lists the PR apart as a failure, as the import
+    refuses it.
+  - `--imported` under the cursor (E1): fix_seen's digest leaves out Cycles on both sides (ledgerDigested, in tookOf
+    and in movedSince), so a ledger imported at a cursor is magnum's and its cursor is no move since the import. A
+    digest written before is unchanged (Cycles 0 is left out of the JSON).
+  - Rows in internal/factory, each failing first on 522a7cfa: TestTheCompareReadsNoCyclesTheFactoryLeftFromAnEarlierFlip
+    (P3-1, the reviewer's probe; and a record that does not read, apart as a failure),
+    TestAPRHandedOverAgainHandsNothingOfItsEarlierFlipsCycles (P3-2, with magnum's ledger and with the one the row
+    keeps; E1's `--imported` after the second import inside), TestACyclesRecordOnDiskBeforeTheImportHandsNothing (E2)
+    and TestACyclesRecordThatDoesNotReadHoldsTheImport; TestAFirstFlipWithNoCyclesRecordImportsAsBefore passes on it
+    and keeps it so (magnum's ledger as it was, the factory's first cycle after the import handed). No migration, no
+    new key, no export changed, no file of internal/engine changed.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

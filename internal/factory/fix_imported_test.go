@@ -174,6 +174,44 @@ func TestAnImportThatLostARecordIsNamed(t *testing.T) {
 	}
 }
 
+// A PR handed over with none of magnum's records of the eight kinds (a
+// quiet PR on a watch whose autofix is not "open", where magnum's look
+// keeps no ledger) shows no difference: the import took nothing, and its
+// record says so (imported.json's took is {}, never null or left out).
+// A record with no took key, as an import of a build before T4d.6 kept
+// it, is still no record of what the import took: it stops the check.
+func TestAPRHandedOverWithNoRecordsShowsNoDifference(t *testing.T) {
+	r := importedRig(t, map[PRRef]FixImport{cartPR: {}})
+	path := filepath.Join(r.layout.FactoryPRWork(cartPR.Repo, cartPR.Number), fixImportedFile)
+	b, err := os.ReadFile(path)
+	if err != nil || !strings.Contains(string(b), `"took": {}`) {
+		t.Fatalf("imported.json = %s (%v); want what the import took, nothing, written as {}", b, err)
+	}
+	got, err := r.e.checkImports(r.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := importedPR(got, cartPR); got.Differences != 0 || len(got.Apart) != 0 || len(p.Diffs) != 0 { // the look's ledger is named as moved
+		t.Fatalf("%d differences, apart %+v, %+v; want none for a PR that had no records", got.Differences, got.Apart, p)
+	}
+	for _, kind := range ImportKinds {
+		if m, i := kindCount(got, kind); m != 0 || i != 0 {
+			t.Errorf("%s: magnum %d, imported %d; want 0 and 0", kind, m, i)
+		}
+	}
+
+	if err := os.WriteFile(path, []byte(`{"flipped":"`+flipAt.Format(time.RFC3339)+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err = r.e.checkImports(r.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := importApart(got, cartPR); !a.Fails || !strings.Contains(a.Why, "kept no record of what it took") || got.Differences != 1 {
+		t.Fatalf("apart %+v, %d differences; want a record with no took key a failure, as before", a, got.Differences)
+	}
+}
+
 // A PR the factory worked since its import is listed apart and not
 // compared: its records moved on with the work. One not imported for its
 // handover yet, and one whose import kept no record of what it took (an

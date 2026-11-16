@@ -13,10 +13,12 @@ package factory
 // magnum's threads and the conflict of its last read, and counts the
 // reviews as worked. Its cursor is the ledger's Cycles, the factory's own
 // (the imported Cursor is an id in magnum's events, never compared with
-// it). The heads the factory pushed are pr_work.Pushed alone (every push
-// of the factory's appends its head there once GitHub confirms it, the
-// merges of the parent included): never your push, so hands_off_after_push
-// holds no start on them. The ledger's Since stays as imported; a loop that
+// it), which the import sets at the record's last cycle (atCycles), so a
+// record an earlier flip left hands nothing after a new one. The heads the
+// factory pushed are pr_work.Pushed alone (every push of the factory's
+// appends its head there once GitHub confirms it, the merges of the parent
+// included): never your push, so hands_off_after_push holds no start on
+// them. The ledger's Since stays as imported; a loop that
 // started before it, or before the look's first look at a PR whose import
 // brought no ledger, hands nothing.
 
@@ -34,6 +36,7 @@ import (
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/fsx"
+	"github.com/zhuravel/magnum/internal/paths"
 )
 
 const (
@@ -66,7 +69,40 @@ type lookCycle struct {
 
 // cyclesPath is cycles.json of PR work w.
 func (e *Engine) cyclesPath(w registry.PRWork) string {
-	return filepath.Join(e.d.Layout.FactoryPRWork(w.Repo, w.Number), fixCyclesFile)
+	return cyclesFile(e.d.Layout, w.Repo, w.Number)
+}
+
+// cyclesFile is cycles.json of PR repo#number in layout l.
+func cyclesFile(l paths.Layout, repo string, number int) string {
+	return filepath.Join(l.FactoryPRWork(repo, number), fixCyclesFile)
+}
+
+// cyclesSeq is the sequence of the last of the factory's cycles on PR
+// repo#number in layout l (its cycles record's Seq), 0 with no record. A
+// record that does not read is an error: where the look's cursor stands
+// cannot be told, so the import refuses (and the compare lists the PR
+// apart as a failure, as the import would refuse it).
+func cyclesSeq(l paths.Layout, repo string, number int) (int64, error) {
+	rec, err := readCycles(cyclesFile(l, repo, number))
+	if err != nil {
+		return 0, fmt.Errorf("the factory's record of its cycles on the PR does not read: %w", err)
+	}
+	return rec.Seq, nil
+}
+
+// atCycles is a copy of ledger l with the look's cursor of the factory's
+// cycles (Cycles) at seq, the last cycle the PR's record holds (cyclesSeq):
+// the ledger the import writes, so the first look after it hands nothing
+// of the cycles before it (an earlier flip's, which the record keeps: the
+// reviewer's P3-2 on T4d.6), and the one `magnum factory fix --compare`
+// decides on (P3-1). nil for none.
+func atCycles(l *fixwork.Ledger, seq int64) *fixwork.Ledger {
+	if l == nil {
+		return nil
+	}
+	c := l.Clone()
+	c.Cycles = seq
+	return &c
 }
 
 // readCycles is the cycles record at path; an empty one for none.
