@@ -2,6 +2,7 @@ package factory
 
 import (
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
@@ -116,6 +117,31 @@ func TestTheDropOfAHeldMergeIsRefusedAsMagnumsIs(t *testing.T) {
 				t.Fatal("the refused drop changed the held merge")
 			}
 		})
+	}
+}
+
+// A drop whose record cannot be removed (the PR work's folder refuses it)
+// drops nothing and says so in magnum's words: the record, the ref and
+// held-merge.diff stay, no fix.held_dropped is said, and the attention
+// still says merge ready.
+func TestADropThatCannotRemoveTheRecordDropsNothing(t *testing.T) {
+	r := holdMerged(t)
+	raw := r.heldRaw()
+	dir := r.layout.FactoryPRWork(shopPR.Repo, shopPR.Number)
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	q := r.dropShop(false)
+	if q.State != registry.RequestFailed || q.Result != "example/shop#7: the held merge changed meanwhile; nothing dropped, ask again" {
+		t.Fatalf("the drop: %s %q", q.State, q.Result)
+	}
+	if r.heldRaw() != raw || len(r.events(0, "fix.held_dropped")) != 0 || len(r.git.heldRefs()) != 1 {
+		t.Fatalf("the refused drop: record %q, fix.held_dropped %+v, refs %v; want the merge held as it was", r.heldRaw(),
+			r.events(0, "fix.held_dropped"), r.git.heldRefs())
+	}
+	if l := r.loop(r.shopWork().ID); l.Attention == nil || !attention.MergeReady(l.Attention.Why) {
+		t.Fatalf("the attention after the refused drop %+v, want merge ready", l.Attention)
 	}
 }
 

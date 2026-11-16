@@ -76,6 +76,31 @@ func TestTheStopClearsAnUnreadableLoopRecordOfAnIdleWork(t *testing.T) {
 	}
 }
 
+// A stop that cannot move the unreadable record aside (the PR work's folder
+// refuses it) says so and clears nothing: the record stays, and no
+// fix.stopped claims it went.
+func TestAStopThatCannotClearTheUnreadableRecordSaysSo(t *testing.T) {
+	r := newLookRig(t)
+	r.unreadLoop()
+	dir := filepath.Dir(r.e.loopPath(r.work(r.w.ID)))
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	q := r.ask(ReqFixStop, FixStopPayload{PRRef: shopPR})
+	const want = "no fix loop runs on example/shop#7, and its loop record, which does not read, could not be cleared: it stays as it is " +
+		"(the factory's log says why); ask again"
+	if q.State != registry.RequestFailed || q.Result != want {
+		t.Fatalf("the stop: %s %q, want %q", q.State, q.Result, want)
+	}
+	if b, err := os.ReadFile(r.e.loopPath(r.work(r.w.ID))); err != nil || string(b) != "{" {
+		t.Fatalf("the record after the refused clear: %q, %v; want it as it was", b, err)
+	}
+	if evs := r.events(0, "fix.stopped"); len(evs) != 0 {
+		t.Fatalf("fix.stopped %+v", evs)
+	}
+}
+
 // An idle PR work whose loop record reads is left as it is by your stop:
 // the answer is that no loop runs, and the record's bytes, its folder and
 // the events are unchanged (the reviewer's H3 on T7b's brief).

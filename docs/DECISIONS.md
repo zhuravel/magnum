@@ -31986,7 +31986,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestMagnumFixKeepsANextCycleAtItsHeadAndMovesAQueuedFirstCycle (today's answers, pinned), TestDoneIsRefusedOnAMergeHeldForYourY,
     TestDoneIsRefusedOnTheMergeReadyWordsAndOnAStandingHeldMergeEachAlone, TestTheStopClearsAnUnreadableLoopRecordOfAnIdleWork,
     TestTheStopClearsAnUnreadableLoopRecordOfALoopAtWork, TestTheStopLeavesAReadableLoopRecordOfAnIdleWorkAlone (H3),
-    TestTheDropOfAMergeHeldForYourYEndsMergeReady (H4), TestTheDropOfAHeldMergeIsRefusedAsMagnumsIs,
+    TestAStopThatCannotClearTheUnreadableRecordSaysSo, TestTheDropOfAMergeHeldForYourYEndsMergeReady (H4),
+    TestTheDropOfAHeldMergeIsRefusedAsMagnumsIs, TestADropThatCannotRemoveTheRecordDropsNothing,
     TestTheSwitchsDryRunsChangeNothing, TestTheDonesDryRunLiftsNothing, TestTheNewRequestFieldsAreOptionalAndAnOlderDaemonRefusesThem
     (H5) and the drop with a binding in TestThePRRequestsCheckTheirPayloads; in internal/cli
     TestInstallDrainLeavesOutOnlyALoopThatWaitsOnTheDrainItself; the FixJobs ID row in internal/factoryread. Each guard
