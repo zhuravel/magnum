@@ -31687,6 +31687,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
     next ask starts on it); never attempt 1's. TestAQueuedLookCIFixStartsOnItsReadBeforeItsRunsCheckIsDue and
     TestAQueuedRequestCIFixStartsOnItsReadBeforeItsRunsCheckIsDue keep the guard from dropping every fix (their code
     was right; mutants: the due test's time cut in lookStands, and in ciRunMoved).
+  - P3-1: TestALookQueuedCIFixIsDroppedWhenItsStartsDecisionSaysALoopsWork pins lookStands' `s.ciWork() != ci` in
+    the direction no row had (mutant: `s.ciWork() && !ci`). Its work is magnum's review that stands at the head, with
+    findings now, read from magnum's registry at the start. A reviewer's comment cannot reach that branch (A2): the
+    look reads no GitHub while a fix waits in line (readWanted: the queued fix holds the PR), and the start reads
+    none, so a comment stays unseen, or moves the read's fingerprint and the decision says unknown.
 
 ## Learned rules
 

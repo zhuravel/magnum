@@ -693,6 +693,32 @@ func TestAQueuedLookCIFixStartsOnItsReadBeforeItsRunsCheckIsDue(t *testing.T) {
 	}
 }
 
+// A CI fix the look queued is dropped when the decision at its start says
+// fixing on a loop's work (P3-1 of T4d.4's review: lookStands' `s.ciWork()
+// != ci`, this direction): here magnum's review that stands at the head,
+// read again from magnum's registry at the start, has findings now. A
+// reviewer's comment cannot be that work: the look reads no GitHub while the
+// fix waits in line (readWanted: a queued fix holds the PR), and the start
+// reads none (B1). The fix is dropped in the decision's words, unstarted,
+// with no CI-only fixer, and the next look queues the loop on the findings.
+func TestALookQueuedCIFixIsDroppedWhenItsStartsDecisionSaysALoopsWork(t *testing.T) {
+	r := newCIRig(t)
+	lk := r.lookOn()
+	r.lookQueues(lk)
+	lk.findings(2)
+	r.clock.Add(4 * time.Minute) // a look past settle_quiet, then the start
+	r.tick()
+	r.wantDroppedUnstarted("the look's queued fix is dropped: the look says fixing: starts a fix loop on 1 review of magnum's")
+	r.e.waitBackground()
+	r.fixTick() // the next look queues the loop on magnum's findings, which starts
+	if starts := r.rt.fixerStarts(); len(starts) != 1 || starts[0].Input.CIOnly {
+		t.Fatalf("fixer starts %+v, want the loop on magnum's findings, not a CI fix", starts)
+	}
+	if rec := r.shopWork().CIFix; len(rec.Starts) != 1 || rec.Count() != 0 {
+		t.Errorf("the record %+v, want the CI fix unstarted, counting none", rec.Starts)
+	}
+}
+
 // fileCIRig is newCIRig over a registry file, and a second handle on it
 // whose triggers make the factory's writes fail.
 func fileCIRig(t *testing.T) (*ciRig, *sql.DB) {
