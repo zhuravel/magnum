@@ -225,14 +225,21 @@ type statusReport struct {
 
 	// fixLoops and fixOffs are the PRs (by id) with a fix loop in either
 	// phase and the PRs switched out of autofix, for the dashboard's K and F
-	// (not printed); nil when the registry cannot say.
+	// (not printed), by who fixes each (fixOwners: the factory's loop and
+	// opt-out of a PR it fixes); nil when the registry cannot say.
 	fixLoops, fixOffs map[int64]bool
-	// fixer is the login repo's fixer pushes and replies as (fixerLogin),
+	// fixer is the login the fixer of PR prID of repo pushes and replies as
+	// (fixerLogin; the factory's fixer for a PR it fixes, factoryFixer),
 	// for the dashboard's f question; nil without a config.
-	fixer func(repo string) string
-	// heldMerges are the held-merge.diff files of the merges magnum holds
-	// for your y, by PR id (heldMergeDiffs), for the dashboard's e.
+	fixer func(repo string, prID int64) string
+	// heldMerges are the held-merge.diff files of the merges held for your
+	// y, by PR id (magnum's, heldMergeDiff; the factory's of a PR it fixes),
+	// for the dashboard's e.
 	heldMerges map[int64]string
+	// fixOwners are who fixes each PR and the factory's loops of the PRs it
+	// fixes, read once per `magnum status` (fixOwnersOf), for the marks
+	// above and the card's fix line.
+	fixOwners fixOwners
 
 	// pinnedPRs are the registry's pinned PRs and repoNames the repositories'
 	// full names by id, for the pins line (statusGatherPins; not printed).
@@ -613,10 +620,17 @@ type statusDetail struct {
 // author that magnum can read (engine.FixCalls while the loop waits for the
 // re-review of its push, the attention reason's once the loop ended needing
 // you). --json prints NeedsYou as fix.needs_you in place of the row's
-// entries, which are the fixer's own words.
+// entries, which are the fixer's own words. Factory says the factory runs
+// the PR's fixes (its owner row names it): the row is then the factory's
+// loop (factoryread.FixLoop.State), whose phase may be one only it has
+// (local_review, pushing, a next cycle queued), and Unread says, in words,
+// that the factory's loop cannot be read (factoryread.Unreadable), never
+// magnum's row of the PR in its place.
 type statusFixLoop struct {
 	*engine.FixState
 	NeedsYou []attention.FixCall `json:"needs_you,omitempty"`
+	Factory  bool                `json:"factory,omitempty"`
+	Unread   string              `json:"unread,omitempty"`
 }
 
 type statusSession struct {

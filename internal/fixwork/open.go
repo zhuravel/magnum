@@ -312,7 +312,7 @@ func decideAfterLoop(f Facts, v OpenVerdict, work, needs []Item) (OpenVerdict, [
 	case f.Held == HeldPause:
 		return say(OpenWaits, "a fix waits for the fixer's pause to end"), nil, needs, onNothing
 	case f.Held == HeldQueued: // the factory's queued fix, in the words of what it waits for
-		return say(OpenWaits, "a fix is queued: it starts "+cmp.Or(f.HeldWhy, "at the factory's next tick")), nil, needs, onNothing
+		return say(OpenWaits, QueuedFixWords+cmp.Or(f.HeldWhy, QueuedFixNextTick)), nil, needs, onNothing
 	case f.Held != "":
 		return say(OpenWaits, "a fix waits for the restart"), nil, needs, onNothing
 	}
@@ -822,3 +822,12 @@ const HeldRestart = "restart"
 // pr_work row in phase queued: the factory's look), with what it waits for
 // in Facts.HeldWhy. The engine's held fixes never carry it.
 const HeldQueued = "queued"
+
+// The verdict of a PR whose fix the factory holds in line (HeldQueued):
+// QueuedFixWords, then when it starts (Facts.HeldWhy, else
+// QueuedFixNextTick), which the screens read back as the place of the
+// engine's HeldFixStarts (factoryread.FixLoop.Starts).
+const (
+	QueuedFixWords    = "a fix is queued: it starts "
+	QueuedFixNextTick = "at the factory's next tick"
+)

@@ -20496,6 +20496,16 @@ var ErrNoTask = errors.New("the factory's registry has no such task")
 
 FUNCTIONS
 
+func PhaseDoing(phase string, cycle int) string
+    PhaseDoing is what a fix loop in phase at cycle does now, in the factory's
+    own words for the states only its loop has (ruling R5 of T7): "local review"
+    (a local round of the cycle runs on the fixer's change before its push),
+    "pushing" (the push and its confirmation on GitHub) and "waits in line" (a
+    next cycle queued for fix_max_active or a copy); "" for every other phase,
+    magnum's fixing and reviewing among them, whose words are magnum's. A reader
+    that shows magnum's loop row and the factory's loop alike (the status card)
+    calls it on either.
+
 func TaskCodex(ctx context.Context, path string, taskID int64) (never bool, pr string, err error)
     TaskCodex is what the factory's registry at path says of Codex and
     task taskID, read only: whether Codex never works on the task again
@@ -20583,25 +20593,34 @@ type FixLoop struct {
 	OthersUnread string
 	Ended        string
 	Attention    *FixAttention
+	Context      string
+	Confirm      *fixwork.FixConfirm
+	Verdict      *fixwork.OpenVerdict
 	HeldMerge    *fixwork.HeldMerge
 	HeldDiff     string
 	Unread       string
 }
-    FixLoop is the factory's fix work on one of your PRs, as a reader of
-    the PR's fix data shows it: the PR, its PR work row (Work, its id),
-    where the loop is (Phase since PhaseAt, registry.PRWork*: idle, queued,
-    fixing, local_review, pushing, reviewing or held), the head its cycle
-    fixes (from pushing on, the head it pushed), its cycle of at most Cap,
-    and your opt-out of the factory's fixes (Off; nil while it fixes the PR,
-    and one whose value does not parse is still one, with no time or author).
-    From the loop's record: when it started and who asked (By: "magnum fix",
-    "autofix"), the last cycle's report (Report: the fixer's, under magnum's
-    reviews directory), the calls that cycle's fixer left you (NeedsYou,
-    in its own words: never put in an event or a log) and the threads among them
-    that showed their answer (Answered), the calls earlier cycles left that
-    the loop carries (Carried), what of the other reviewers' items its fixer
-    did not get (OthersUnread), how it ended (Ended: done, needs_you, capped,
-    failed, …; "" while it runs) and the attention its end raised (Attention).
+    FixLoop is the factory's fix work on one of your PRs, as a reader of the
+    PR's fix data shows it: the PR, its PR work row (Work, its id), where the
+    loop is (Phase since PhaseAt, registry.PRWork*: idle, queued, fixing,
+    local_review, pushing, reviewing or held), the head its cycle fixes (from
+    pushing on, the head it pushed), its cycle of at most Cap, and your opt-out
+    of the factory's fixes (Off; nil while it fixes the PR, and one whose value
+    does not parse is still one, with no time or author). From the loop's
+    record: when it started and who asked (By: "magnum fix", "autofix"), the
+    last cycle's report (Report: the fixer's, under magnum's reviews directory),
+    the calls that cycle's fixer left you (NeedsYou, in its own words: never put
+    in an event or a log) and the threads among them that showed their answer
+    (Answered), the calls earlier cycles left that the loop carries (Carried),
+    what of the other reviewers' items its fixer did not get (OthersUnread),
+    how it ended (Ended: done, needs_you, capped, failed, …; "" while it runs)
+    and the attention its end raised (Attention). From the record of the fixer's
+    turn of the loop's cycle (turn.json; an earlier cycle's says nothing):
+    what the cycle did to the fixer's conversation (Context: "compacted 82% →
+    31%", as magnum's FixState.Context) and the push its settle confirms while
+    GitHub does not answer (Confirm; nil otherwise). Verdict is the factory's
+    open verdict of the PR (open.json, written for a watch of autofix = "open";
+    nil for none), which says when a fix it holds in line starts (Starts).
     HeldMerge is the merge of the parent the factory holds for your y (nil for
     none) and HeldDiff its held-merge.diff in the PR work's folder (never a path
     the record names; "" when it is missing or not a regular file, which e would
@@ -20615,11 +20634,7 @@ func (l FixLoop) Busy() bool
 
 func (l FixLoop) Doing() string
     Doing is what the loop does now, in the factory's own words for the states
-    only its loop has (ruling R5 of T7): "local review" (a local round of the
-    cycle runs on the fixer's change before its push), "pushing" (the push
-    and its confirmation on GitHub) and "waits in line" (a next cycle queued
-    for fix_max_active or a copy); "" for every other phase, whose words are
-    magnum's.
+    only its loop has (PhaseDoing).
 
 func (l FixLoop) Queued() bool
     Queued reports whether the factory holds a fix of the PR in line, its loop's
@@ -20638,16 +20653,27 @@ func (l FixLoop) Short(role string) string
     Short is the loop at work as the board's state cell shows it, in the words
     of magnum's (fixwork.FixState.Short): "fixing 1/3 · fx-fixer" while the
     fixer works (role is the factory's fixer role; "fixing 1/3" with none),
+    "fixing 1/3 · confirming b2b2b2b" while its settle confirms the push,
     "fixing 1/3 · local review" and "fixing 1/3 · pushing" in the phases only
     the factory has; "" when the loop is not at work (Busy).
+
+func (l FixLoop) Starts() string
+    Starts is when the fix the factory holds in line on the PR starts (Queued),
+    in the words of the factory's verdict (fixwork.QueuedFixWords: "when one
+    of 2 fix loops is free (…)", "after the drain (…)"): the place of magnum's
+    engine.HeldFixStarts. A verdict that says nothing of it (none, or one
+    of another state) gives the verdict's own words when it names no hold,
+    fixwork.QueuedFixNextTick. "" when no fix is held in line.
 
 func (l FixLoop) State(role string) fixwork.FixState
     State is the loop as magnum's loop row has it (fixwork.FixState), for the
     words both owners share (the status card's fix line, fixwork.FixCalls):
     its cycle, cap and phase (the factory's own, which adds local_review,
-    pushing and queued to magnum's fixing and reviewing), the head it fixes, who
-    started it and when, the fixer role (role), the last report and the calls of
-    its cycles, and what of the other reviewers' items its fixer did not get.
+    pushing and queued to magnum's fixing and reviewing), the head it fixes,
+    who started it and when, the fixer role (role), the last report and the
+    calls of its cycles, what the cycle did to the fixer's conversation, the
+    push its settle confirms and what of the other reviewers' items its fixer
+    did not get.
 
 type FixLoops map[string]FixLoop
     FixLoops are the factory's fix loops ReadFixLoops read, by PR (Of).
@@ -20978,6 +21004,15 @@ const (
 	ItemConflict = "conflict"
 )
     Kinds of an open item (Item.Kind).
+
+const (
+	QueuedFixWords    = "a fix is queued: it starts "
+	QueuedFixNextTick = "at the factory's next tick"
+)
+    The verdict of a PR whose fix the factory holds in line (HeldQueued):
+    QueuedFixWords, then when it starts (Facts.HeldWhy, else QueuedFixNextTick),
+    which the screens read back as the place of the engine's HeldFixStarts
+    (factoryread.FixLoop.Starts).
 
 const (
 	ItemCI  = "ci"
@@ -39989,20 +40024,23 @@ type PRRow struct {
 	// (store.IsMergedUnreviewed, store.IsFlagDismissed). M dismisses the one
 	// and restores the other.
 	MergedUnreviewed, FlagDismissed bool
-	// FixLoop: the PR has a fix loop in either phase (its engine.KVPRFix row
-	// exists), which K aborts although the PR may be reviewed; FixOff: it
-	// was switched out of autofix (`magnum fix --off`), so F reads "fix on".
+	// FixLoop: the PR has a fix loop in either phase (magnum's loop row,
+	// engine.KVPRFix, or the factory's loop of a PR it fixes, as `magnum
+	// status` fills it: PRBoardRow.FixLoop), which K aborts although the PR
+	// may be reviewed; FixOff: it was switched out of autofix (`magnum fix
+	// --off`), so F reads "fix on".
 	FixLoop, FixOff bool
 	// Fixer is the login the PR's fixer pushes and replies as (its watch's
-	// fix role's identity: a fixer App's bot, or yours), which f's
-	// question names; "" when the config does not say.
+	// fix role's identity, or the factory's fixer's for a PR the factory
+	// fixes: a fixer App's bot, or yours), which f's question names; ""
+	// when the config does not say.
 	Fixer string
 	// Stagings is where the open PR stands on its repository's staging
 	// envs (PRBoardRow.Stagings), which E's chooser lists; nil without.
 	Stagings []StagingInfo
-	// HeldMerge is the held-merge.diff of the merge of the parent magnum
-	// holds for your y on the PR (PRBoardRow.HeldMerge), which e opens;
-	// "" for none.
+	// HeldMerge is the held-merge.diff of the merge of the parent held for
+	// your y on the PR, magnum's or the factory's (PRBoardRow.HeldMerge),
+	// which e opens; "" for none.
 	HeldMerge string
 }
     PRRow is one queued (or closing) PR; Ref is what actions receive.

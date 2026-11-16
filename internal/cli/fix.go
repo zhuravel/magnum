@@ -456,13 +456,22 @@ func attentionSum(msg string) string {
 // for a restart, while the GitHub budget is below the floor or while the fix
 // role's agent kind is paused (engine.KVPRFixHeld): no loop runs before the
 // restart, the budget's recovery or the pause's end, so --wait has nothing
-// to follow yet, and it says when the fix starts.
+// to follow yet, and it says when the fix starts. For a PR the factory
+// fixes, the factory's held fix is its first cycle in line, which starts
+// when its verdict says (factoryread.FixLoop.Starts); magnum's held fix row
+// of such a PR, from before its flip, is not read.
 func fixHeldForRestart(ctx context.Context, c *Context, d *actDeps, t actTarget, label string, o fixOpts) bool {
-	raw, held, err := d.Store.GetKV(ctx, engine.KVPRFixHeld(t.PR.ID))
-	if err != nil || !held {
+	when := ""
+	owners := fixOwnersOf(ctx, d.Store, d.Layout, []fixPR{{id: t.PR.ID, repo: t.full(), number: t.PR.Number}})
+	if loop, factory, _ := owners.of(t.PR.ID, t.full(), t.PR.Number); factory {
+		when = loop.Starts()
+	} else if raw, held, err := d.Store.GetKV(ctx, engine.KVPRFixHeld(t.PR.ID)); err == nil && held {
+		when = engine.HeldFixStarts(raw)
+	}
+	if when == "" {
 		return false
 	}
-	fmt.Fprintf(fixProgress(c, o), "%s: nothing to follow yet: the fix starts %s (`magnum status %s` shows it then)\n", label, engine.HeldFixStarts(raw), label)
+	fmt.Fprintf(fixProgress(c, o), "%s: nothing to follow yet: the fix starts %s (`magnum status %s` shows it then)\n", label, when, label)
 	return true
 }
 

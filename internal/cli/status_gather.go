@@ -766,10 +766,22 @@ func statusGatherPRs(ctx context.Context, d statusDeps, now time.Time, r *status
 	statusStalemates(ctx, st, prs, repoByID, r)
 	statusQueueMarks(ctx, st, r.Queue, now)
 	statusSortQueue(r.Queue)
-	r.fixLoops, r.fixOffs = statusFixMarks(ctx, st)
-	r.heldMerges = statusHeldMerges(ctx, st, d.Layout, prs, repoByID)
-	if cfg := d.Config; cfg != nil {
-		r.fixer = func(repo string) string { return fixerLogin(cfg, repo) }
+	fixPRs := make([]fixPR, 0, len(prs))
+	for _, pr := range prs {
+		fixPRs = append(fixPRs, fixPR{id: pr.ID, repo: repoByID[pr.RepoID].FullName(), number: pr.Number})
+	}
+	r.fixOwners = fixOwnersOf(ctx, st, d.Layout, fixPRs) // fix_owners.go: one read of the factory's registry
+	loops, offs := statusFixMarks(ctx, st)
+	r.fixLoops, r.fixOffs = statusFactoryMarks(r.fixOwners, prs, repoByID, loops, offs)
+	r.heldMerges = statusHeldMerges(ctx, st, d.Layout, prs, repoByID, r.fixOwners)
+	if cfg, owned := d.Config, r.fixOwners.owned; cfg != nil {
+		r.fixer = func(repo string, prID int64) string {
+			if owned[prID] {
+				_, login := factoryFixer(cfg, repo)
+				return login
+			}
+			return fixerLogin(cfg, repo)
+		}
 	}
 	if d.Config != nil {
 		r.Attention = append(r.Attention, statusMergedUnreviewed(prs, repoByID, d.Config.Board.RecentClosed.Duration, now)...)
@@ -1087,21 +1099,67 @@ func statusFixMarks(ctx context.Context, st *store.Store) (loops, offs map[int64
 	return read("pr.*.fix", engine.KVPRFix), read("pr.*.fix_off", engine.KVPRFixOff)
 }
 
-// statusHeldMerges are the held-merge.diff files of prs' merges that magnum
-// holds for your y, by PR id (heldMergeIDs, heldMergeDiff by the PR's and
-// its repository's rows), for the dashboard's e.
-func statusHeldMerges(ctx context.Context, st *store.Store, layout paths.Layout, prs []store.PR, repos map[int64]store.Repo) map[int64]string {
-	held := heldMergeIDs(ctx, st)
-	if len(held) == 0 {
-		return nil
+// statusFactoryMarks are loops and offs (statusFixMarks', magnum's rows)
+// with each of prs the factory fixes (owners) marked by the factory's loop
+// in their place: a loop it runs (factoryread.FixLoop.Running) and your
+// opt-out of its fixes, so the dashboard's K and F act on what the factory
+// runs; magnum's rows of such a PR, from before its flip, mark nothing. A
+// factory registry that cannot be read marks none of its PRs.
+func statusFactoryMarks(owners fixOwners, prs []store.PR, repos map[int64]store.Repo, loops, offs map[int64]bool) (map[int64]bool,
+	map[int64]bool) {
+	if len(owners.owned) == 0 {
+		return loops, offs
 	}
+	if loops == nil {
+		loops = map[int64]bool{}
+	}
+	if offs == nil {
+		offs = map[int64]bool{}
+	}
+	for _, pr := range prs {
+		loop, factory, _ := owners.of(pr.ID, repos[pr.RepoID].FullName(), pr.Number)
+		if !factory {
+			continue
+		}
+		delete(loops, pr.ID)
+		delete(offs, pr.ID)
+		if loop.Running() {
+			loops[pr.ID] = true
+		}
+		if loop.Off != nil {
+			offs[pr.ID] = true
+		}
+	}
+	return loops, offs
+}
+
+// statusHeldMerges are the held-merge.diff files of prs' merges held for
+// your y, by PR id, for the dashboard's e: magnum's (heldMergeIDs,
+// heldMergeDiff by the PR's and its repository's rows), and for a PR the
+// factory fixes (owners) the factory's alone (factoryread.FixLoop.HeldDiff).
+func statusHeldMerges(ctx context.Context, st *store.Store, layout paths.Layout, prs []store.PR, repos map[int64]store.Repo,
+	owners fixOwners) map[int64]string {
+	held := heldMergeIDs(ctx, st)
 	out := map[int64]string{}
 	for _, pr := range prs {
-		if repo, ok := repos[pr.RepoID]; ok && held[pr.ID] {
+		repo, ok := repos[pr.RepoID]
+		if !ok {
+			continue
+		}
+		if loop, factory, _ := owners.of(pr.ID, repo.FullName(), pr.Number); factory {
+			if loop.HeldDiff != "" {
+				out[pr.ID] = loop.HeldDiff
+			}
+			continue
+		}
+		if held[pr.ID] {
 			if path := heldMergeDiff(layout, repo.Owner, repo.Name, pr.Number); path != "" {
 				out[pr.ID] = path
 			}
 		}
+	}
+	if len(out) == 0 {
+		return nil
 	}
 	return out
 }
@@ -1132,6 +1190,36 @@ func statusFix(ctx context.Context, st *store.Store, prID int64) (*engine.FixSta
 		off = &o
 	}
 	return loop, off
+}
+
+// statusFixBy is the card's fix loop of pr (of repository repo) and its
+// opt-out, by who fixes it (owners): for a PR the factory fixes, the
+// factory's loop while it runs (as magnum's row would have it, with the
+// factory's fixer role: factoryread.FixLoop.State) and your opt-out of its
+// fixes, marked Factory, and the words when its loop cannot be read
+// (Unread); for every other PR, magnum's rows (statusFix). Either way the
+// calls of an attention that ended a loop are the attention's (why).
+func statusFixBy(ctx context.Context, d statusDeps, owners fixOwners, why *attention.Reason, pr store.PR, repo string) (*statusFixLoop,
+	*engine.FixOff) {
+	loop, factory, unread := owners.of(pr.ID, repo, pr.Number)
+	if !factory {
+		row, off := statusFix(ctx, d.Store, pr.ID)
+		return statusFixView(row, why, pr, repo), off
+	}
+	var row *engine.FixState
+	if loop.Running() {
+		role, _ := factoryFixer(d.Config, repo)
+		st := loop.State(role)
+		row = &st
+	}
+	view := statusFixView(row, why, pr, repo)
+	if view == nil && unread != "" {
+		view = &statusFixLoop{}
+	}
+	if view != nil {
+		view.Factory, view.Unread = true, unread
+	}
+	return view, loop.Off
 }
 
 // statusFixView is the card's fix loop of pr, whose repository is repo
@@ -1315,8 +1403,7 @@ func statusGatherDetail(ctx context.Context, d statusDeps, r statusReport, ref s
 	if h, ok := engine.OpenHoldOf(ctx, d.Store, pr.ID); ok {
 		det.HeldUntil = statusHeldUntil(d.Config, h, pr)
 	}
-	loop, off := statusFix(ctx, d.Store, pr.ID)
-	det.Fix, det.FixOff = statusFixView(loop, det.Attention, pr, det.Repo), off
+	det.Fix, det.FixOff = statusFixBy(ctx, d, r.fixOwners, det.Attention, pr, det.Repo)
 	det.Next = statusNextWithGate(ctx, d.Store, pr, now)
 	if w, ok := statusWait(ctx, d.Store, pr); ok && t.Repo != nil {
 		det.Next = w.Sentence(actRefLabel(defRepo, t.Repo.FullName(), pr.Number), now)

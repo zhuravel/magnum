@@ -16,6 +16,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/factoryread"
 	"github.com/zhuravel/magnum/internal/inventory"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
@@ -826,14 +827,25 @@ func inspDedupe(ss []string) []string {
 // pushed, one per line, and its opt-out of autofix ("off since 12:30
 // (magnum fix --off)"), the opt-out on a line of its own when it has a loop
 // too; nothing when it has neither. The calls of a loop that ended are the
-// attention's, which its own fix line prints.
+// attention's, which its own fix line prints. The factory's loop of a PR it
+// fixes reads the same, with its own words after the role for the states
+// only it has ("fx-fixer · local review", "· pushing", "· waits in line":
+// factoryread.PhaseDoing; a push it confirms says "confirming" as magnum's
+// does), and a line of its own first when it cannot be read.
 func statusRenderFix(w io.Writer, view *statusFixLoop, off *engine.FixOff, now time.Time) {
 	label := "  fix:       "
+	if view != nil && view.Unread != "" { // the factory's loop: nothing of magnum's in its place
+		fmt.Fprintf(w, "%s%s\n", label, statusSafe(view.Unread, 0))
+		label = "             "
+	}
 	if view != nil && view.FixState != nil {
 		f := view.FixState
 		s := fmt.Sprintf("cycle %d of %d", f.Cycle, f.Cap)
 		if f.Role != "" {
 			s += " · " + f.Role
+		}
+		if doing := factoryread.PhaseDoing(f.Phase, f.Cycle); doing != "" && f.Confirm == nil { // the factory's own states
+			s += " · " + doing
 		}
 		if f.Context != "" {
 			s += " · " + f.Context

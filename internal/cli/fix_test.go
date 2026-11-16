@@ -10,6 +10,8 @@ import (
 
 	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
 	"github.com/zhuravel/magnum/internal/tui"
@@ -962,6 +964,48 @@ func TestFixWaitOnAFixHeldForTheFixersPauseSaysWhenItEnds(t *testing.T) {
 	actContains(t, h.out.String()+h.errb.String(), "talkable#5: nothing to follow yet: the fix starts when claude's pause ends (`magnum status talkable#5` shows it then)")
 	if h.sleeps > 3 {
 		t.Errorf("slept %d times: it followed a held fix", h.sleeps)
+	}
+}
+
+// The twin of the held fixes above for a PR the factory fixes: the
+// factory's held fix is its first cycle in line (pr_work queued), and
+// --wait says when it starts in the words of the factory's verdict, which
+// reads what holds it ("a fix is queued: it starts when one of 2 fix loops
+// is free (…)"), else the verdict's own words when it names no hold ("at
+// the factory's next tick"); magnum's held fix row of the PR from before
+// the flip is not read, and a next cycle in line is a loop, not a held fix.
+func TestFixWaitOnAFixTheFactoryHoldsInLineSaysWhenItStarts(t *testing.T) {
+	when := "when one of 2 fix loops is free (2 of [factory] fix_max_active = 2 are at work)"
+	for _, tc := range []struct {
+		name, verdict, want string
+	}{
+		{"its verdict says what holds it", fixwork.QueuedFixWords + when, when},
+		{"no verdict", "", fixwork.QueuedFixNextTick},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newActHarness(t)
+			h.pid = 1
+			pr := h.seedPR(trialRepo, 5, store.PRReviewed)
+			f := newFixFactory(t, h.st, h.c.Layout)
+			f.own(pr)
+			f.kv(engine.KVPRFixHeld(pr.ID), `{"at":"2026-10-17T18:00:00Z","head":"abc1234","by":"magnum fix","why":"github_budget"}`)
+			f.work(trialRepo, 5, registry.PRWorkQueued, 1, nil)
+			if tc.verdict != "" {
+				f.file(trialRepo, 5, "open.json", fixwork.OpenVerdict{Verdict: fixwork.OpenWaits, Why: tc.verdict, Head: "abc1234", At: time.Now()})
+			}
+			h.onSleep = func(h *actHarness) { h.completePending(store.RequestDone, "queued a fix of zhuravel/trial#5") }
+			if code := h.cmd("fix", trialRepo+"#5", "--wait", "--yes"); code != 0 {
+				t.Fatalf("exit %d: %s", code, h.errb.String())
+			}
+			out := h.out.String() + h.errb.String()
+			actContains(t, out, "zhuravel/trial#5: nothing to follow yet: the fix starts "+tc.want+" (`magnum status zhuravel/trial#5` shows it then)")
+			if strings.Contains(out, "GitHub budget") {
+				t.Errorf("magnum's held fix row of a PR the factory fixes was read:\n%s", out)
+			}
+			if h.sleeps > 3 {
+				t.Errorf("slept %d times: it followed a held fix", h.sleeps)
+			}
+		})
 	}
 }
 

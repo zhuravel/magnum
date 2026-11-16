@@ -15,10 +15,10 @@ import (
 
 // The board, `magnum status` and the factory screen read a PR's loop from
 // the records the factory writes (factoryread.ReadFixLoops), which the
-// reader decodes with its own types: a loop record and a held merge the
-// factory's own writers wrote (writeLoop, writeHeld) read back whole, so a
-// renamed JSON field of either fails here before a screen shows a loop
-// with its words missing.
+// reader decodes with its own types: a loop record, a turn record and a
+// held merge the factory's own writers wrote (writeLoop, writeTurn,
+// writeHeld) read back whole, so a renamed JSON field of any fails here
+// before a screen shows a loop with its words missing.
 func TestTheScreensReadTheLoopRecordTheFactoryWrites(t *testing.T) {
 	ctx := t.Context()
 	l := paths.Layout{Home: t.TempDir()}
@@ -55,6 +55,10 @@ func TestTheScreensReadTheLoopRecordTheFactoryWrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeReport(t, e.heldDiffPath(w), "Held merge d3d3d3d…\n")
+	confirm := &fixwork.FixConfirm{Head: strings.Repeat("b2", 20), Since: since}
+	if err := e.writeTurn(w, fixerTurn{Work: w.ID, Cycle: 2, Run: "r-2", Report: report, Context: "compacted 82% → 31%", Confirm: confirm}); err != nil {
+		t.Fatal(err)
+	}
 
 	loops, err := factoryread.ReadFixLoops(ctx, l, []factoryread.PR{{Repo: "example/shop", Number: 4}})
 	if err != nil {
@@ -76,5 +80,8 @@ func TestTheScreensReadTheLoopRecordTheFactoryWrites(t *testing.T) {
 	}
 	if got.HeldMerge == nil || got.HeldMerge.Merge != held.Merge || got.HeldDiff != e.heldDiffPath(w) {
 		t.Errorf("the held merge: %+v, diff %q; want %s", got.HeldMerge, got.HeldDiff, e.heldDiffPath(w))
+	}
+	if got.Context != "compacted 82% → 31%" || got.Confirm == nil || got.Confirm.Head != confirm.Head || !got.Confirm.Since.Equal(since) {
+		t.Errorf("the turn's context %q and confirm %+v, want the turn record's", got.Context, got.Confirm)
 	}
 }

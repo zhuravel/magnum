@@ -171,6 +171,47 @@ func TestReadFixLoopsReadsEachPRsLoopInOnePass(t *testing.T) {
 	}
 }
 
+// The cycle at work says what it did to its fixer's conversation and that
+// its settle confirms the push while GitHub does not answer, from its
+// turn's record (turn.json, of the loop's cycle alone: an earlier cycle's
+// says nothing), in magnum's words ("fixing 1/3 · confirming b2b2b2b"); and
+// a fix the factory holds in line says when it starts in its verdict's
+// words (open.json: "a fix is queued: it starts …"), else "at the
+// factory's next tick", the verdict's own words when it names no hold.
+func TestAFixLoopReadsItsTurnAndWhenItsQueuedFixStarts(t *testing.T) {
+	l := loopsLayout(t, loopRow("example/shop", 1, "pushing", 1, ""), loopRow("example/shop", 2, "fixing", 2, ""),
+		loopRow("example/shop", 3, "queued", 1, ""), loopRow("example/shop", 4, "queued", 1, ""), loopRow("example/shop", 5, "queued", 1, ""))
+	since := time.Date(2026, 11, 16, 9, 0, 0, 0, time.UTC)
+	writeWork(t, l, "example/shop", 1, "turn.json", map[string]any{"work": 1, "cycle": 1, "run": "r-1", "context": "compacted 82% → 31%",
+		"confirm": fixwork.FixConfirm{Head: strings.Repeat("b2", 20), Since: since}})
+	writeWork(t, l, "example/shop", 2, "turn.json", map[string]any{"work": 2, "cycle": 1, "context": "compacted 82% → 31%",
+		"confirm": fixwork.FixConfirm{Head: strings.Repeat("b2", 20), Since: since}})
+	when := "when one of 2 fix loops is free (2 of [factory] fix_max_active = 2 are at work)"
+	writeWork(t, l, "example/shop", 3, "open.json", fixwork.OpenVerdict{Verdict: fixwork.OpenWaits, Why: fixwork.QueuedFixWords + when, Head: "c3c3c3c3c3", At: since})
+	writeWork(t, l, "example/shop", 4, "open.json", fixwork.OpenVerdict{Verdict: fixwork.OpenIdle, Why: "nothing open at c3c3c3c", Head: "c3c3c3c3c3", At: since})
+	loops, err := ReadFixLoops(context.Background(), l, []PR{{"example/shop", 1}, {"example/shop", 2}, {"example/shop", 3}, {"example/shop", 4},
+		{"example/shop", 5}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	one, _ := loops.Of("example/shop", 1)
+	if one.Context != "compacted 82% → 31%" || one.Confirm == nil || one.Short("fx-fixer") != "fixing 1/3 · confirming b2b2b2b" {
+		t.Errorf("#1: context %q, confirm %+v, cell %q", one.Context, one.Confirm, one.Short("fx-fixer"))
+	}
+	if st := one.State("fx-fixer"); st.Context != one.Context || st.Confirm == nil ||
+		st.Confirming() != "confirming the push of b2b2b2b (GitHub does not answer)" {
+		t.Errorf("#1 as magnum's row: %+v", st)
+	}
+	if two, _ := loops.Of("example/shop", 2); two.Context != "" || two.Confirm != nil || two.Short("fx-fixer") != "fixing 2/3 · fx-fixer" {
+		t.Errorf("#2, its turn record of cycle 1 at cycle 2: %+v", two)
+	}
+	for n, want := range map[int]string{1: "", 3: when, 4: fixwork.QueuedFixNextTick, 5: fixwork.QueuedFixNextTick} {
+		if got, _ := loops.Of("example/shop", n); got.Starts() != want {
+			t.Errorf("#%d starts %q, want %q", n, got.Starts(), want)
+		}
+	}
+}
+
 // What of a PR's loop does not read is said in words beside what does: a
 // loop record that is no JSON keeps the phase, the cycle and the opt-out of
 // the registry's row (Unread names the record), a held merge whose record

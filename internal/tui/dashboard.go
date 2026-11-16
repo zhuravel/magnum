@@ -150,20 +150,23 @@ type PRRow struct {
 	// (store.IsMergedUnreviewed, store.IsFlagDismissed). M dismisses the one
 	// and restores the other.
 	MergedUnreviewed, FlagDismissed bool
-	// FixLoop: the PR has a fix loop in either phase (its engine.KVPRFix row
-	// exists), which K aborts although the PR may be reviewed; FixOff: it
-	// was switched out of autofix (`magnum fix --off`), so F reads "fix on".
+	// FixLoop: the PR has a fix loop in either phase (magnum's loop row,
+	// engine.KVPRFix, or the factory's loop of a PR it fixes, as `magnum
+	// status` fills it: PRBoardRow.FixLoop), which K aborts although the PR
+	// may be reviewed; FixOff: it was switched out of autofix (`magnum fix
+	// --off`), so F reads "fix on".
 	FixLoop, FixOff bool
 	// Fixer is the login the PR's fixer pushes and replies as (its watch's
-	// fix role's identity: a fixer App's bot, or yours), which f's
-	// question names; "" when the config does not say.
+	// fix role's identity, or the factory's fixer's for a PR the factory
+	// fixes: a fixer App's bot, or yours), which f's question names; ""
+	// when the config does not say.
 	Fixer string
 	// Stagings is where the open PR stands on its repository's staging
 	// envs (PRBoardRow.Stagings), which E's chooser lists; nil without.
 	Stagings []StagingInfo
-	// HeldMerge is the held-merge.diff of the merge of the parent magnum
-	// holds for your y on the PR (PRBoardRow.HeldMerge), which e opens;
-	// "" for none.
+	// HeldMerge is the held-merge.diff of the merge of the parent held for
+	// your y on the PR, magnum's or the factory's (PRBoardRow.HeldMerge),
+	// which e opens; "" for none.
 	HeldMerge string
 }
 

@@ -245,7 +245,11 @@ func statusDashData(r statusReport, defaultRepo string) tui.StatusData {
 			row.HeldMerge = r.heldMerges[q.rec.ID]
 		}
 		if r.fixer != nil {
-			row.Fixer = r.fixer(q.Repo)
+			var id int64
+			if q.rec != nil {
+				id = q.rec.ID
+			}
+			row.Fixer = r.fixer(q.Repo, id)
 		}
 		return row
 	}

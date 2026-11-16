@@ -12,8 +12,11 @@ import (
 	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/store/storetest"
+	"github.com/zhuravel/magnum/internal/tui"
 )
 
 const (
@@ -256,6 +259,60 @@ func TestStatusDashDataCarriesTheHeldMerge(t *testing.T) {
 		if want := map[bool]string{true: diff(11931)}[q.Ref == "talkable#11931"]; q.HeldMerge != want {
 			t.Errorf("queue row %s: held merge %q, want %q", q.Ref, q.HeldMerge, want)
 		}
+	}
+}
+
+// The twin of TestStatusDashDataCarriesTheHeldMerge for the PRs the factory
+// fixes: the dashboard's queue rows carry the factory's held-merge.diff, a
+// loop it runs (K), its opt-out (F) and its fixer (f's question), never
+// magnum's rows of such a PR from before the flip; one `magnum status`
+// reads the factory's registry once.
+func TestStatusDashDataCarriesTheFactorysHeldMergeAndLoop(t *testing.T) {
+	storetest.Serial(t)
+	_, st, d, now := statusFixture(t)
+	withFactoryFixer(t, d.Config)
+	reads := countLoopReads(t)
+	f := newFixFactory(t, st, d.Layout)
+	prs := map[int]store.PR{}
+	for n := 1; n <= 3; n++ {
+		_, prs[n] = inspSeedPR(t, st, trialRepo, n, store.PRQueued, nil)
+		f.own(prs[n])
+	}
+	f.work(trialRepo, 1, registry.PRWorkHeld, 1, nil)
+	held := f.held(trialRepo, 1)
+	f.work(trialRepo, 2, registry.PRWorkReviewing, 2, nil)
+	f.work(trialRepo, 3, registry.PRWorkIdle, 0, func(u *registry.PRWorkUpdate) { u.FixOff(&fixwork.FixOff{Since: now, By: "magnum fix --off"}) })
+	f.kv(engine.KVPRHeldMerge(prs[3].ID), engine.HeldMerge{Repo: trialRepo, Number: 3, Merge: heldMergeSHA, Head: heldAsked.Head, Base: "master",
+		Tip: heldAsked.Tip})
+	writeDiffAt(t, filepath.Join(d.Layout.PRReviews("zhuravel", "trial", 3), engine.HeldMergeFile))
+	f.fixRow(prs[1], engine.FixPhaseReviewing, 1)
+	r, err := statusGather(context.Background(), d, statusOptions{All: true, Ref: trialRepo + "#1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := statusDashData(r, "talkable/talkable")
+	want := map[string]tui.PRRow{
+		trialRepo + "#1": {HeldMerge: held, Fixer: "fixer-app[bot]"},
+		trialRepo + "#2": {FixLoop: true, Fixer: "fixer-app[bot]"},
+		trialRepo + "#3": {FixOff: true, Fixer: "fixer-app[bot]"},
+	}
+	seen := 0
+	for _, q := range got.Queue {
+		w, ok := want[q.Ref]
+		if !ok {
+			continue
+		}
+		seen++
+		if q.HeldMerge != w.HeldMerge || q.FixLoop != w.FixLoop || q.FixOff != w.FixOff || q.Fixer != w.Fixer {
+			t.Errorf("queue row %s: held merge %q, loop %v, off %v, fixer %q; want %q, %v, %v, %q", q.Ref, q.HeldMerge, q.FixLoop, q.FixOff, q.Fixer,
+				w.HeldMerge, w.FixLoop, w.FixOff, w.Fixer)
+		}
+	}
+	if seen != len(want) {
+		t.Errorf("the queue has %d of the factory's PRs, want %d: %+v", seen, len(want), got.Queue)
+	}
+	if len(*reads) != 1 {
+		t.Errorf("one `magnum status` read the factory's fix loops %d times, want once", len(*reads))
 	}
 }
 

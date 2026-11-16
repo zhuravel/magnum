@@ -74,12 +74,18 @@ type FixAttention struct {
 // the loop carries (Carried), what of the other reviewers' items its fixer
 // did not get (OthersUnread), how it ended (Ended: done, needs_you, capped,
 // failed, …; "" while it runs) and the attention its end raised
-// (Attention). HeldMerge is the merge of the parent the factory holds for
-// your y (nil for none) and HeldDiff its held-merge.diff in the PR work's
-// folder (never a path the record names; "" when it is missing or not a
-// regular file, which e would not open). Unread says, in words, what of the
-// loop's record could not be read ("" when all of it read): the rest still
-// reads.
+// (Attention). From the record of the fixer's turn of the loop's cycle
+// (turn.json; an earlier cycle's says nothing): what the cycle did to the
+// fixer's conversation (Context: "compacted 82% → 31%", as magnum's
+// FixState.Context) and the push its settle confirms while GitHub does not
+// answer (Confirm; nil otherwise). Verdict is the factory's open verdict of
+// the PR (open.json, written for a watch of autofix = "open"; nil for
+// none), which says when a fix it holds in line starts (Starts). HeldMerge
+// is the merge of the parent the factory holds for your y (nil for none)
+// and HeldDiff its held-merge.diff in the PR work's folder (never a path
+// the record names; "" when it is missing or not a regular file, which e
+// would not open). Unread says, in words, what of the loop's record could
+// not be read ("" when all of it read): the rest still reads.
 type FixLoop struct {
 	PR           PR
 	Work         int64
@@ -96,6 +102,9 @@ type FixLoop struct {
 	OthersUnread string
 	Ended        string
 	Attention    *FixAttention
+	Context      string
+	Confirm      *fixwork.FixConfirm
+	Verdict      *fixwork.OpenVerdict
 	HeldMerge    *fixwork.HeldMerge
 	HeldDiff     string
 	Unread       string
@@ -121,19 +130,43 @@ func (l FixLoop) Running() bool {
 // place of magnum's held fix (engine.KVPRFixHeld).
 func (l FixLoop) Queued() bool { return l.Phase == registry.PRWorkQueued && l.Cycle <= 1 }
 
+// Starts is when the fix the factory holds in line on the PR starts
+// (Queued), in the words of the factory's verdict (fixwork.QueuedFixWords:
+// "when one of 2 fix loops is free (…)", "after the drain (…)"): the place
+// of magnum's engine.HeldFixStarts. A verdict that says nothing of it (none,
+// or one of another state) gives the verdict's own words when it names no
+// hold, fixwork.QueuedFixNextTick. "" when no fix is held in line.
+func (l FixLoop) Starts() string {
+	if !l.Queued() {
+		return ""
+	}
+	if v := l.Verdict; v != nil {
+		if when, ok := strings.CutPrefix(v.Why, fixwork.QueuedFixWords); ok && when != "" {
+			return when
+		}
+	}
+	return fixwork.QueuedFixNextTick
+}
+
 // Doing is what the loop does now, in the factory's own words for the
-// states only its loop has (ruling R5 of T7): "local review" (a local
-// round of the cycle runs on the fixer's change before its push),
-// "pushing" (the push and its confirmation on GitHub) and "waits in line"
-// (a next cycle queued for fix_max_active or a copy); "" for every other
-// phase, whose words are magnum's.
-func (l FixLoop) Doing() string {
+// states only its loop has (PhaseDoing).
+func (l FixLoop) Doing() string { return PhaseDoing(l.Phase, l.Cycle) }
+
+// PhaseDoing is what a fix loop in phase at cycle does now, in the
+// factory's own words for the states only its loop has (ruling R5 of T7):
+// "local review" (a local round of the cycle runs on the fixer's change
+// before its push), "pushing" (the push and its confirmation on GitHub)
+// and "waits in line" (a next cycle queued for fix_max_active or a copy);
+// "" for every other phase, magnum's fixing and reviewing among them,
+// whose words are magnum's. A reader that shows magnum's loop row and the
+// factory's loop alike (the status card) calls it on either.
+func PhaseDoing(phase string, cycle int) string {
 	switch {
-	case l.Phase == registry.PRWorkLocalReview:
+	case phase == registry.PRWorkLocalReview:
 		return "local review"
-	case l.Phase == registry.PRWorkPushing:
+	case phase == registry.PRWorkPushing:
 		return "pushing"
-	case l.Phase == registry.PRWorkQueued && l.Cycle > 1:
+	case phase == registry.PRWorkQueued && cycle > 1:
 		return "waits in line"
 	}
 	return ""
@@ -142,7 +175,8 @@ func (l FixLoop) Doing() string {
 // Short is the loop at work as the board's state cell shows it, in the
 // words of magnum's (fixwork.FixState.Short): "fixing 1/3 · fx-fixer" while
 // the fixer works (role is the factory's fixer role; "fixing 1/3" with
-// none), "fixing 1/3 · local review" and "fixing 1/3 · pushing" in the
+// none), "fixing 1/3 · confirming b2b2b2b" while its settle confirms the
+// push, "fixing 1/3 · local review" and "fixing 1/3 · pushing" in the
 // phases only the factory has; "" when the loop is not at work (Busy).
 func (l FixLoop) Short(role string) string {
 	if !l.Busy() {
@@ -151,7 +185,7 @@ func (l FixLoop) Short(role string) string {
 	if doing := l.Doing(); doing != "" {
 		role = doing
 	}
-	return fixwork.FixState{Cycle: l.Cycle, Cap: l.Cap, Role: role}.Short()
+	return fixwork.FixState{Cycle: l.Cycle, Cap: l.Cap, Role: role, Confirm: l.Confirm}.Short()
 }
 
 // State is the loop as magnum's loop row has it (fixwork.FixState), for the
@@ -159,11 +193,13 @@ func (l FixLoop) Short(role string) string {
 // its cycle, cap and phase (the factory's own, which adds local_review,
 // pushing and queued to magnum's fixing and reviewing), the head it fixes,
 // who started it and when, the fixer role (role), the last report and the
-// calls of its cycles, and what of the other reviewers' items its fixer
-// did not get.
+// calls of its cycles, what the cycle did to the fixer's conversation, the
+// push its settle confirms and what of the other reviewers' items its
+// fixer did not get.
 func (l FixLoop) State(role string) fixwork.FixState {
 	return fixwork.FixState{Cycle: l.Cycle, Cap: l.Cap, Phase: l.Phase, Since: l.Head, Head: l.Head, By: l.By, Report: l.Report,
-		StartedAt: l.StartedAt, NeedsYou: l.NeedsYou, Answered: l.Answered, Role: role, OthersUnread: l.OthersUnread, Carried: l.Carried}
+		StartedAt: l.StartedAt, NeedsYou: l.NeedsYou, Answered: l.Answered, Role: role, Context: l.Context, OthersUnread: l.OthersUnread,
+		Carried: l.Carried, Confirm: l.Confirm}
 }
 
 // FixLoops are the factory's fix loops ReadFixLoops read, by PR (Of).
@@ -322,17 +358,30 @@ type loopFile struct {
 	} `json:"attention"`
 }
 
-// The files of a PR work's folder ReadFixLoops reads: the loop's record and
-// the held merge's (the factory's fix_loop.go and fix_held_merge.go).
+// turnFile is what ReadFixLoops reads of the record of the fixer's turn
+// (the factory's fix_session.go writes it, turn.json).
+type turnFile struct {
+	Cycle   int                 `json:"cycle"`
+	Context string              `json:"context"`
+	Confirm *fixwork.FixConfirm `json:"confirm"`
+}
+
+// The files of a PR work's folder ReadFixLoops reads: the loop's record,
+// its turn's, its verdict and the held merge's (the factory's fix_loop.go,
+// fix_session.go, fix_open.go and fix_held_merge.go).
 const (
 	loopRecordFile = "loop.json"
+	turnRecordFile = "turn.json"
+	verdictFile    = "open.json"
 	heldRecordFile = "held-merge.json"
 )
 
 // readWork fills fl from the PR work's folder of its PR in layout l: its
-// loop's record (a record that does not read is said in fl.Unread) and the
-// merge it holds for your y, whose held-merge.diff is named only when it is
-// a regular file there. A folder that does not exist holds neither.
+// loop's record (a record that does not read is said in fl.Unread), the
+// record of its cycle's turn and its verdict (either is none when it does
+// not read: they only add words), and the merge it holds for your y, whose
+// held-merge.diff is named only when it is a regular file there. A folder
+// that does not exist holds none of them.
 func readWork(l paths.Layout, fl *FixLoop) {
 	dir := l.FactoryPRWork(fl.PR.Repo, fl.PR.Number)
 	root, err := os.OpenRoot(dir)
@@ -357,6 +406,17 @@ func readWork(l paths.Layout, fl *FixLoop) {
 		fl.Carried, fl.OthersUnread, fl.Ended = rec.Carried, rec.OthersUnread, rec.Ended
 		if a := rec.Attention; a != nil {
 			fl.Attention = &FixAttention{Why: a.Why, Cause: a.Cause, At: a.At, Lifted: a.Lifted, Answered: a.Answered, Refused: a.Refused}
+		}
+	}
+	if b, err := readWithin(root, turnRecordFile); err == nil {
+		var t turnFile
+		if json.Unmarshal(b, &t) == nil && t.Cycle == fl.Cycle {
+			fl.Context, fl.Confirm = t.Context, t.Confirm
+		}
+	}
+	if b, err := readWithin(root, verdictFile); err == nil {
+		if v, ok := fixwork.ParseOpenVerdict(string(b)); ok {
+			fl.Verdict = &v
 		}
 	}
 	b, err := readWithin(root, heldRecordFile)

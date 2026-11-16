@@ -132,6 +132,111 @@ func TestBoardRowsAndTheStatusCardCarryTheFixLoop(t *testing.T) {
 	}
 }
 
+// statusCard is `magnum status <ref>`'s card in d, and its --json.
+func statusCard(t *testing.T, d statusDeps, ref string) (card, js string) {
+	t.Helper()
+	r, err := statusGather(context.Background(), d, statusOptions{Ref: ref})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out, j bytes.Buffer
+	statusRender(&out, r)
+	if err := writeJSON(&j, r); err != nil {
+		t.Fatal(err)
+	}
+	return out.String(), j.String()
+}
+
+// The twin of TestBoardRowsAndTheStatusCardCarryTheFixLoop for a PR the
+// factory fixes: the board and `magnum status` show the factory's loop, as
+// its registry and its loop's record keep it, in magnum's words where the
+// state is magnum's too (the fixer at work, the loop waiting for its
+// re-review, the opt-out) and in the factory's own where only its loop has
+// the state (its local round, its push, a next cycle in line); --json gives
+// the factory's phase and "factory": true. Magnum's rows of such a PR (its
+// loop and its opt-out from before the flip) show nothing.
+func TestBoardRowsAndTheStatusCardCarryTheFactorysFixLoop(t *testing.T) {
+	_, st, d, now := statusFixture(t)
+	withFactoryFixer(t, d.Config)
+	f := newFixFactory(t, st, d.Layout)
+	started := now.Add(-30 * time.Minute)
+	report := filepath.Join(d.Layout.ReviewDir("factory-fix", "fix", 1, "c3c3c3c3c3c3"), "fx-fixer.md")
+	prs := map[int]store.PR{}
+	for n := 1; n <= 7; n++ {
+		_, prs[n] = inspSeedPR(t, st, trialRepo, n, store.PRReviewed, nil)
+		f.own(prs[n])
+	}
+	loop := func(n int, phase string, cycle int, by string) {
+		f.work(trialRepo, n, phase, cycle, nil)
+		f.file(trialRepo, n, "loop.json", map[string]any{"work": n, "started_at": started, "by": by, "report": report})
+	}
+	loop(1, registry.PRWorkFixing, 1, "magnum fix")
+	loop(2, registry.PRWorkReviewing, 2, "autofix")
+	f.work(trialRepo, 3, registry.PRWorkIdle, 0, func(u *registry.PRWorkUpdate) { u.FixOff(&fixwork.FixOff{Since: started, By: "magnum fix --off"}) })
+	loop(4, registry.PRWorkLocalReview, 1, "magnum fix")
+	loop(5, registry.PRWorkPushing, 1, "magnum fix")
+	loop(6, registry.PRWorkQueued, 2, "autofix")
+	f.work(trialRepo, 7, registry.PRWorkIdle, 0, nil)
+	f.fixRow(prs[7], engine.FixPhaseFixing, 1)
+	f.kv(engine.KVPRFixOff(prs[7].ID), engine.FixOff{Since: started, By: "magnum fix --off"})
+
+	rows, err := prsSource(st, d.Config, store.BoardFilter{}, nil, d.Layout)(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	byNum := map[int]tui.PRBoardRow{}
+	for _, r := range rows {
+		if r.Owner+"/"+r.Repo == trialRepo {
+			byNum[r.Number] = r
+		}
+	}
+	if r := byNum[1]; r.Fixing != "fixing 1/3 · fx-fixer" || !r.FixLoop || r.FixOff {
+		t.Errorf("the fixing row: Fixing %q, FixLoop %v, FixOff %v", r.Fixing, r.FixLoop, r.FixOff)
+	}
+	if r := byNum[3]; r.Fixing != "" || r.FixLoop || !r.FixOff {
+		t.Errorf("the fix-off row: Fixing %q, FixLoop %v, FixOff %v", r.Fixing, r.FixLoop, r.FixOff)
+	}
+	if r := byNum[2]; r.Fixing != "" || !r.FixLoop {
+		t.Errorf("a loop waiting for its re-review: Fixing %q, FixLoop %v", r.Fixing, r.FixLoop)
+	}
+	if s := prsStateCell(byNum[1], now); !strings.Contains(s, ",fixing") {
+		t.Errorf("STATE of the fixing row = %q", s)
+	}
+	if s := prsStateCell(byNum[3], now); !strings.Contains(s, ",fix-off") {
+		t.Errorf("STATE of the fix-off row = %q", s)
+	}
+	for n, want := range map[int]string{1: `"fixing": "fixing 1/3 · fx-fixer"`, 3: `"fix_off": true`, 2: `"fix_loop": true`} {
+		var js bytes.Buffer
+		if err := writeJSON(&js, prsJSONOf(byNum[n])); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(js.String(), want) {
+			t.Errorf("tui --json of %d lacks %s:\n%s", n, want, js.String())
+		}
+	}
+
+	clock := inspClock(now, started)
+	for n, want := range map[int]string{
+		1: "  fix:       cycle 1 of 3 · fx-fixer · started by magnum fix " + clock + " · report " + report + "\n",
+		2: "  fix:       cycle 2 of 3 · fx-fixer · started by autofix " + clock + " · report " + report + "\n",
+		3: "  fix:       off since " + clock + " (magnum fix --off)\n",
+		4: "  fix:       cycle 1 of 3 · fx-fixer · local review · started by magnum fix " + clock + " · report " + report + "\n",
+		5: "  fix:       cycle 1 of 3 · fx-fixer · pushing · started by magnum fix " + clock + " · report " + report + "\n",
+		6: "  fix:       cycle 2 of 3 · fx-fixer · waits in line · started by autofix " + clock + " · report " + report + "\n",
+	} {
+		if card, _ := statusCard(t, d, trialRepo+"#"+strconv.Itoa(n)); !strings.Contains(card, want) {
+			t.Errorf("card of #%d lacks %q:\n%s", n, want, card)
+		}
+	}
+	if card, _ := statusCard(t, d, trialRepo+"#7"); strings.Contains(card, "cycle") || strings.Contains(card, "off since") {
+		t.Errorf("a PR the factory fixes with magnum's rows of it from before the flip:\n%s", card)
+	}
+	_, js := statusCard(t, d, trialRepo+"#4")
+	if !strings.Contains(js, `"phase": "local_review"`) || !strings.Contains(js, `"role": "fx-fixer"`) || !strings.Contains(js, `"factory": true`) {
+		t.Errorf("JSON lacks the factory's loop:\n%s", js)
+	}
+}
+
 // The board reads the fix loop of a PR the factory fixes from the factory
 // (the twin of tui/prboard_fix_test's reader rows, at the row's source):
 // the state cell says its fixer at work in magnum's words
@@ -275,6 +380,24 @@ func TestTheBoardSaysWhenTheFactorysLoopCannotBeRead(t *testing.T) {
 	if !strings.Contains(js.String(), `"fix_unread": "the factory fixes this PR, and its fix loop cannot be read (`) {
 		t.Errorf("tui --json lacks fix_unread:\n%s", js.String())
 	}
+	card, cardJS := statusCard(t, d, trialRepo+"#1")
+	if !strings.Contains(card, "  fix:       the factory fixes this PR, and its fix loop cannot be read (") || strings.Contains(card, "cycle") ||
+		strings.Contains(card, "off since") {
+		t.Errorf("`magnum status` of the PR the factory fixes:\n%s", card)
+	}
+	if !strings.Contains(cardJS, `"unread": "the factory fixes this PR, and its fix loop cannot be read (`) || !strings.Contains(cardJS, `"factory": true`) {
+		t.Errorf("--json of the PR the factory fixes:\n%s", cardJS)
+	}
+	if card, _ := statusCard(t, d, trialRepo+"#2"); !strings.Contains(card, "  fix:       cycle 1 of 3 · claude-fix") {
+		t.Errorf("`magnum status` of the PR magnum fixes:\n%s", card)
+	}
+	r, err := statusGather(context.Background(), d, statusOptions{All: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.fixLoops[owned.ID] || r.fixOffs[owned.ID] || !r.fixLoops[magnums.ID] {
+		t.Errorf("the dashboard's marks: loops %v, offs %v; want none of the factory's PR and magnum's loop of its own", r.fixLoops, r.fixOffs)
+	}
 }
 
 // The card's fix line names what the loop's last cycle did to the fixer's
@@ -327,6 +450,44 @@ func TestTheStatusCardNamesTheFixersCompaction(t *testing.T) {
 	}
 }
 
+// The twin of TestTheStatusCardNamesTheFixersCompaction for a PR the
+// factory fixes: the card names what its loop's cycle did to the fixer's
+// conversation as the factory's record of the cycle's turn keeps it
+// (turn.json), and `--json` carries it as "context"; a turn record of an
+// earlier cycle names nothing, and magnum's loop row of the PR from before
+// the flip is not read.
+func TestTheStatusCardNamesTheFactorysFixerCompaction(t *testing.T) {
+	_, st, d, now := statusFixture(t)
+	f := newFixFactory(t, st, d.Layout)
+	started := now.Add(-30 * time.Minute)
+	for _, tc := range []struct {
+		n, cycle, turn int
+		phase, context string
+		want           string
+	}{
+		{1, 2, 2, registry.PRWorkFixing, "compacted 82% → 31%", "  fix:       cycle 2 of 3 · fx-fixer · compacted 82% → 31% · started by magnum fix "},
+		{2, 3, 3, registry.PRWorkReviewing, "fresh session (82% after /compact)",
+			"  fix:       cycle 3 of 3 · fx-fixer · fresh session (82% after /compact) · started by magnum fix "},
+		{3, 2, 1, registry.PRWorkFixing, "compacted 82% → 31%", "  fix:       cycle 2 of 3 · fx-fixer · started by magnum fix "},
+	} {
+		_, pr := inspSeedPR(t, st, trialRepo, tc.n, store.PRReviewed, nil)
+		f.own(pr)
+		f.kv(engine.KVPRFix(pr.ID), engine.FixState{Cycle: 1, Cap: 3, Phase: engine.FixPhaseReviewing, By: "magnum fix", StartedAt: started,
+			Role: "claude-fix", Context: "magnum's compaction"})
+		f.work(trialRepo, tc.n, tc.phase, tc.cycle, nil)
+		f.file(trialRepo, tc.n, "loop.json", map[string]any{"work": tc.n, "started_at": started, "by": "magnum fix"})
+		f.file(trialRepo, tc.n, "turn.json", map[string]any{"work": tc.n, "cycle": tc.turn, "run": "r", "context": tc.context})
+		card, js := statusCard(t, d, trialRepo+"#"+strconv.Itoa(tc.n))
+		if !strings.Contains(card, tc.want) || strings.Contains(card, "magnum's compaction") {
+			t.Errorf("card of #%d lacks %q:\n%s", tc.n, tc.want, card)
+		}
+		want, _ := json.Marshal(tc.context)
+		if named := strings.Contains(js, `"context": `+string(want)); named != (tc.turn == tc.cycle) {
+			t.Errorf("JSON of #%d names the context %s: %v, want %v:\n%s", tc.n, want, named, tc.turn == tc.cycle, js)
+		}
+	}
+}
+
 // A loop whose settle confirms its fixer's push while GitHub does not answer
 // is still at work on the board ("fixing 1/3 · confirming b2b2b2b") and says
 // so on the card's fix line, and `daemon-restart --drain` does not wait for
@@ -373,6 +534,43 @@ func TestALoopThatConfirmsItsPushSaysSoAndHoldsNoDrain(t *testing.T) {
 	c.Layout = d.Layout
 	if running, err := c.activeRounds(ctx); err != nil || strings.Contains(running.String(), "fix of") {
 		t.Errorf("in flight %q, %v; want no fix a drain waits for", running, err)
+	}
+}
+
+// The twin of TestALoopThatConfirmsItsPushSaysSoAndHoldsNoDrain for a PR the
+// factory fixes: its loop whose settle confirms the push while GitHub does
+// not answer (its turn's record, turn.json) is at work on the board in
+// magnum's words ("fixing 1/3 · confirming b2b2b2b", not "pushing": the
+// state is magnum's too) and says so on the card's fix line, and magnum's
+// `daemon-restart --drain` does not wait for it, a loop of the factory's
+// (`magnum factory install --drain` is the factory's).
+func TestAFactoryLoopThatConfirmsItsPushSaysSoAndHoldsNoDrain(t *testing.T) {
+	_, st, d, now := statusFixture(t)
+	ctx := context.Background()
+	f := newFixFactory(t, st, d.Layout)
+	_, pr := inspSeedPR(t, st, trialRepo, 1, store.PRReviewed, nil)
+	f.own(pr)
+	f.work(trialRepo, 1, registry.PRWorkPushing, 1, nil)
+	f.file(trialRepo, 1, "loop.json", map[string]any{"work": 1, "started_at": now.Add(-30 * time.Minute), "by": "magnum fix"})
+	f.file(trialRepo, 1, "turn.json", map[string]any{"work": 1, "cycle": 1, "run": "r-1",
+		"confirm": engine.FixConfirm{Head: "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2", Since: now.Add(-4 * time.Minute)}})
+	rows, err := prsSource(st, d.Config, store.BoardFilter{}, nil, d.Layout)(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if i := slices.IndexFunc(rows, func(r tui.PRBoardRow) bool { return r.Owner+"/"+r.Repo == trialRepo && r.Number == 1 }); i < 0 ||
+		rows[i].Fixing != "fixing 1/3 · confirming b2b2b2b" {
+		t.Errorf("the board's rows: %+v", rows)
+	}
+	card, _ := statusCard(t, d, trialRepo+"#1")
+	if want := "  fix:       cycle 1 of 3 · fx-fixer · confirming the push of b2b2b2b (GitHub does not answer) · started by magnum fix "; !strings.Contains(card, want) {
+		t.Errorf("card lacks %q:\n%s", want, card)
+	}
+
+	c, _, _ := bareContext(t)
+	c.Layout = d.Layout
+	if running, err := c.activeRounds(ctx); err != nil || strings.Contains(running.String(), "fix of") {
+		t.Errorf("in flight %q, %v; want no fix magnum's drain waits for", running, err)
 	}
 }
 
@@ -473,5 +671,67 @@ func TestTheStatusCardSaysWhatToDoPerThread(t *testing.T) {
 	}
 	if strings.Contains(out.String()+js.String(), "A human started") {
 		t.Errorf("the fixer's words reach the card or the JSON:\n%s\n%s", out.String(), js.String())
+	}
+}
+
+// The twin of TestTheStatusCardSaysWhatToDoPerThread for a PR the factory
+// fixes: a loop of the factory's that ended needing you raised its
+// attention on magnum's PR row in the same words (fixwork.LoopNeedsText),
+// so the card says what to do per thread and names the report last, as for
+// magnum's; and a loop of the factory's waiting for the re-review of its
+// push names the calls its fixer left, read from the factory's loop record
+// (loop.json), never magnum's loop row of the PR from before the flip, and
+// never in the fixer's words.
+func TestTheStatusCardSaysWhatToDoPerThreadForTheFactorysLoop(t *testing.T) {
+	_, st, d, now := statusFixture(t)
+	ctx := context.Background()
+	f := newFixFactory(t, st, d.Layout)
+	report := filepath.Join(d.Layout.ReviewDir("factory-fix", "fix", 1, "c3c3c3c3c3c3"), "fx-fixer.md")
+	_, parked := inspSeedPR(t, st, trialRepo, 1, store.PRNeedsAttention, nil)
+	f.own(parked)
+	human := "https://github.com/zhuravel/trial/pull/1#discussion_r4302616576"
+	calls := []attention.FixCall{attention.FixedCall("4302616576", human, "b2b2b2b", false)}
+	if err := st.TransitionPR(ctx, parked.ID, []string{store.PRNeedsAttention}, store.PRNeedsAttention, func(u *store.PRUpdate) {
+		u.Set("last_error", "fix: "+attention.FixCallsText(calls, "", report))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.kv(engine.KVPRAttention(parked.ID), attention.KindFix)
+	f.work(trialRepo, 1, registry.PRWorkHeld, 2, nil)
+	card, _ := statusCard(t, d, trialRepo+"#1")
+	if want := "  fix:       " + calls[0].Action + "\n             details: " + report + "\n"; !strings.Contains(card, want) {
+		t.Errorf("card lacks\n%s\n%s", want, card)
+	}
+
+	_, reviewing := inspSeedPR(t, st, trialRepo, 2, store.PRReviewed, nil)
+	f.own(reviewing)
+	f.kv(engine.KVPRFix(reviewing.ID), engine.FixState{Cycle: 1, Cap: 3, Phase: engine.FixPhaseReviewing, By: "magnum fix", StartedAt: now,
+		Role: "claude-fix", Report: "/elsewhere/claude-fix.md", NeedsYou: []string{"4302866759 P2 src/b.js:1: not fixed. Keep it?"}})
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "review-threads.json"), []byte(`[{"id":"PRRT_x","comment_id":4302866759}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loopReport := filepath.Join(dir, "fx-fixer.md")
+	f.work(trialRepo, 2, registry.PRWorkReviewing, 1, nil)
+	f.file(trialRepo, 2, "loop.json", map[string]any{"work": 2, "started_at": now.Add(-time.Hour), "by": "magnum fix", "report": loopReport,
+		"needs_you": []string{"4302616576 P2 src/integration.js:135: fixed in b2b2b2b. A human started this thread."}})
+	card, js := statusCard(t, d, trialRepo+"#2")
+	call := attention.FixedCall("4302616576", "https://github.com/zhuravel/trial/pull/2#discussion_r4302616576", "b2b2b2b", false)
+	if want := " · report " + loopReport + "\n             " + call.Action + "\n"; !strings.Contains(card, want) {
+		t.Errorf("card of the factory's loop waiting for its re-review lacks\n%s\n%s", want, card)
+	}
+	var doc struct {
+		Detail struct {
+			Fix struct {
+				NeedsYou []attention.FixCall `json:"needs_you"`
+			} `json:"fix"`
+		} `json:"detail"`
+	}
+	if err := json.Unmarshal([]byte(js), &doc); err != nil || !slices.Equal(doc.Detail.Fix.NeedsYou, []attention.FixCall{call}) ||
+		!strings.Contains(js, `"phase": "reviewing"`) {
+		t.Errorf("JSON of the factory's loop waiting for its re-review:\n%s", js)
+	}
+	if strings.Contains(card+js, "A human started") || strings.Contains(card+js, "claude-fix") {
+		t.Errorf("the fixer's words or magnum's loop row reach the card or the JSON:\n%s\n%s", card, js)
 	}
 }
