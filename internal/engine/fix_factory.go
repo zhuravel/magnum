@@ -492,7 +492,25 @@ func (e *Engine) liftFactoryAttention(ctx context.Context, repo store.Repo, pr s
 	e.delKV(ctx, KVPRAttention(pr.ID), kvPRAttentionRun(pr.ID), kvPRAttentionBy(pr.ID))
 	e.event(ctx, "info", prSubject(repo, pr.Number), "fix.factory_attention", "the factory lifted the PR's attention ("+p.Cause+")",
 		map[string]any{"cause": p.Cause, "raise": false})
-	return fmt.Sprintf("%s: the attention is lifted: PR %s", label, to), nil
+	e.repliesAfterLift(ctx, repo, pr)
+	return fmt.Sprintf("%s: %s: PR %s", label, fixwork.AttentionLifted, to), nil
+}
+
+// repliesAfterLift gives the replies that waited behind the factory's
+// attention of pr, just lifted, their round, as the engine's look did after
+// its own lift (fix_open.go): no reply round starts on a PR that needs
+// attention, and the poll reads replies again only once GitHub changes the
+// PR, so without this the replies wait for a push or a comment.
+// considerReplies decides: a PR back to reviewed with replies pending goes
+// in line for their round, any other is left as it is.
+func (e *Engine) repliesAfterLift(ctx context.Context, repo store.Repo, pr store.PR) {
+	w := e.cfg.WatchFor(repo.FullName())
+	if w == nil {
+		return
+	}
+	if err := e.considerReplies(ctx, repo, *w, pr.ID, e.now()); err != nil {
+		e.log.Info("fix: the replies after the factory's lift", "subject", prSubject(repo, pr.Number), "err", err)
+	}
 }
 
 // raiseFactoryAttention is requestFixAttention's raise of pr's attention

@@ -20723,6 +20723,13 @@ const (
 	// kind (HeldFix.Kind) held.
 	HeldPause = "kind_pause"
 )
+const AttentionLifted = "the attention is lifted"
+    AttentionLifted is in magnum's answer to a lift it made of the factory's
+    attention ("example/shop#7: the attention is lifted: PR reviewed");
+    a lift whose PR's attention is another one is answered "nothing to lift",
+    done as well. The factory's look forgets its raise only on these words
+    (fix_open_needs.go).
+
 const CIFixMax = 3
     CIFixMax is how many CI fixes a PR gets across its heads.
 

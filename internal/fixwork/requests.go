@@ -84,6 +84,13 @@ type AttentionPayload struct {
 	At     time.Time `json:"at,omitzero"`
 }
 
+// AttentionLifted is in magnum's answer to a lift it made of the
+// factory's attention ("example/shop#7: the attention is lifted: PR
+// reviewed"); a lift whose PR's attention is another one is answered
+// "nothing to lift", done as well. The factory's look forgets its raise
+// only on these words (fix_open_needs.go).
+const AttentionLifted = "the attention is lifted"
+
 // attentionWhyRunes is how many runes of a ReqFixAttention's Why magnum
 // keeps in the PR's message.
 const attentionWhyRunes = 500
