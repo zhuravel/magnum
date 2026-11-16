@@ -4771,8 +4771,8 @@ stages = [
   least 1, default 2) bounds
   the fix loops that run at once across your PRs, in fix copies and per-PR checkouts alike, apart from
   `max_active`; `fix_local_review` (default `true`) has a fix cycle run the local review on the fixer's change
-  before its push. Its first fixer turn is then held: its prompt names no push line, and the fixer commits and
-  reports alone. A small fix that answers only P3 findings skips the round (Magnum's review posted no P0 to P2 and
+  before its push. Its first fixer turn is then held: its prompt names no push line and no reply line, and the
+  fixer commits and reports alone (the push turn's prompt names both). A small fix that answers only P3 findings skips the round (Magnum's review posted no P0 to P2 and
   keeps none open, no other reviewer's item was handed, and the fix changes at most 40 code lines, counted as the
   delta check counts them); else at most 2 local rounds run on the fixer's commits in the fix checkout, as review
   cycles of the PR's fix work, at the lowest priority (after Magnum's real rounds, and in a heavy slot no task waits

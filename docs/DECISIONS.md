@@ -30945,6 +30945,54 @@ skill versions); people add theirs to the sections before it, at the end of the 
   anyway (it fails the loop: no round reviewed what went out) also counts as no push; it broke its prompt, and the
   loop's fix.failed names it. Row, failing first on f382363e's evidence.sh (8 fix runs, 4 pushed, a row of its
   own): the selftest's ffx4u.
+- **A fix cycle's local rounds: the held prompt's replies, the guards' rows and three named limits** (2026-11-16,
+  FU1, T5a's review P3-1, P3-3, P3-6, P3-8 and P3-9, with the brief check's F1 and F2).
+  - P3-1, the held prompt names no reply line. fix.md's held branch said "push nothing, post no reply", then two
+    sentences on "Post every reply with `… fix-reply --comment <comment id>` …": a held turn that replied anyway
+    posts "Fixed in <sha>" for commits that are not on GitHub, and stays on the PR when the cycle stops unpushed;
+    unlike a push, nothing catches a reply. The sentence is now `{{if not .HoldPush}}`'s alone, and the held branch
+    says the factory's next prompt names the push line "and how to post your replies". The push turn's prompt
+    (`pushText`) names the fix-reply line itself ("posting every reply with `<fix-reply> --comment <comment id>` …
+    or `<fix-reply> --issue` …, never with `gh`"). F1: prompts/fix.md is magnum's fix prompt too (the engine
+    renders it), so the change stays inside HoldPush and every prompt rendered without it is byte for byte as
+    before: of internal/agents' goldens only fix_hold.golden changed, and the engine's prompt tests pass unchanged.
+    prompts/README.md's `.HoldPush` row says the reply line is the push turn's. Rows: fix_hold.golden without the
+    sentence, `TestAHeldFixPromptNamesNoPushLine` (no "fix-reply", no "Post every reply", in the rendered prompt and
+    the golden), failing first on f382363e's fix.md, and `TestAP2FixRunsALocalRoundBeforeThePush` (the push turn
+    names the reply line). The prompt reaches rounds only after both daemons restart on the build (magnum's
+    `daemon-restart`, the factory's `factory install --drain`).
+  - P3-8, beside P3-1: only a held turn's push is caught (settleHeld: GitHub shows another head, and the loop
+    fails). A held turn that edits the PR's description, or posts a reply, is a GitHub write the factory does not
+    catch; the push turn's prompt owns the description, the push and the replies, and the held turn's prompt asks
+    for none of them (no push line, no reply line, "leave the description as it is"). No row beyond P3-1's.
+  - P3-3 (F2): a reversal is read by place alone. A posted P0 to P2 within escapes.NearLines of a local P0 to P2 the
+    cycle handed the fixer ends the loop needing you as an oscillation; the same place also catches the public
+    review's ordinary fallout of the fix (a new bug in the lines the fixer just wrote) and a fix of the local
+    finding that is incomplete, which the next cycle would take as its input. So the rule fails toward you, as the
+    fixer's side should, and it may stop a loop the next cycle would have fixed. fix-escapes.json keeps every
+    reversal (its place, priority, title hash and the local cycle), and the branch that builds the trial's fix
+    metrics (T5a's P3-7) counts them there, so the trial can tune the rule. No code change.
+  - P3-9: `evalrun.LocalWorkNumber` takes the round's last two digits ((n-1) mod 99 + 1), so a PR work's 100th local
+    round (n counts the work's rounds over its life, at most 2 a cycle) reuses round 1's synthetic number and its
+    report folder. That is right while two rounds of one work never run at once, which holds (one loop per PR
+    work, one round of a cycle at a time); a round that reuses the number writes over the folder of a round long
+    ended, whose result the work's own folder keeps (local-review-<n>.json by the work's n). No row.
+  - P3-6, a row each for the guards whose mutants survived (fix_local_guards_test.go), each mutant run and failing
+    its row: held-nothing-dropped (`TestAHeldTurnThatCommittedNothingRunsNoLocalRound`); the skip rule's conditions,
+    each alone on an otherwise skippable P3 fix of 5 lines, with the skip itself as the control row (a P2, an open
+    problem, a blocking verdict, a Description ✗, another reviewer's unanswered item, your decision, and a file git
+    shows no line of whose type the measure does not know: `TestEachConditionOfTheSkipRuleAloneRunsTheLocalRound`,
+    failed by skip-p2-ignored, skip-open-ignored, skip-blocking-ignored, skip-described-ignored,
+    skip-external-ignored and skip-unreadable-ignored); moved-head-dropped
+    (`TestALocalRoundThatMovedTheCheckoutNeedsYouUnpushed`); unavailable-dropped, an error and a timeout
+    (`TestALocalRoundThatDidNotFinishNeedsYouUnpushed`: such a round never reads as clean); heavy-task-ignores-fix
+    (`TestATasksHeavyStageWaitsForAFixRoundsSlot`, the task's wait naming the fix's round); roundwait-drain-dropped
+    and roundwait-busy-dropped (`TestAFixRoundWaitsForTheDrainThePauseAndMagnumsRounds`: your pause, magnum's
+    round); endloop-round-dropped (`TestALoopsEndStopsItsLocalRound`: a failure and a needs-you end the round,
+    its cycle closed `operator`; the row waits for the round 30 seconds at most, so its mutant fails there rather
+    than at the test binary's timeout); escape-once-dropped (`TestASecondReadOfTheSameReReviewWritesNoSecondEscapeRecord`);
+    escape-handed-any (`TestAPublicFindingNearALocalFindingNeverHandedIsNoReversal`: the cap's round's P2 the safe
+    stop pushed was handed to nobody, so a posted P2 beside it is caught, no reversal).
 
 ## Learned rules
 

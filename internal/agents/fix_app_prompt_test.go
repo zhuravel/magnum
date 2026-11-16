@@ -73,7 +73,9 @@ func TestAHeldFixPromptNamesNoPushLine(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, not := range []string{"Push to the PR's branch", "git push", "magnum push", "fix-sync"} {
+		// no reply line either: the held turn posts no reply, and the push turn's
+		// prompt names fix-reply itself (T5a's review, P3-1)
+		for _, not := range []string{"Push to the PR's branch", "git push", "magnum push", "fix-sync", "fix-reply", "Post every reply"} {
 			if strings.Contains(got, not) {
 				t.Errorf("the held fix prompt (push line %q) says %q:\n%s", push, not, got)
 			}
@@ -85,6 +87,13 @@ func TestAHeldFixPromptNamesNoPushLine(t *testing.T) {
 				t.Errorf("the held fix prompt lacks %q:\n%s", want, got)
 			}
 		}
+	}
+	b, err := os.ReadFile(filepath.Join("testdata", "fix_hold.golden"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "fix-reply") || !strings.Contains(string(b), "post no reply") {
+		t.Errorf("fix_hold.golden names a reply line, or no longer holds the replies:\n%s", b)
 	}
 }
 

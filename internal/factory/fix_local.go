@@ -1018,8 +1018,9 @@ func (e *Engine) localFixText(w registry.PRWork, t fixerTurn) func(report, marke
 // pushText is the prompt of the push turn of PR work w's cycle (turn t,
 // whose fixer run runs in checkout fc): why the push may go now (the local
 // review's outcome, its skip, or its safe stop), then the skill from its
-// push on, with the cycle's push line and fix-sync line, as the fix prompt
-// names them (fixerInput).
+// push on, with the cycle's push line, fix-sync line and reply line, as the
+// fix prompt names them (fixerInput): the held turn's prompt named no reply
+// line (fix.md's HoldPush), so this turn's names it (T5a's review, P3-1).
 func (e *Engine) pushText(w registry.PRWork, run *fixRun, fc FixCheckout, t fixerTurn) func(report, marker string) string {
 	lc := t.Local
 	var why string
@@ -1039,9 +1040,12 @@ func (e *Engine) pushText(w registry.PRWork, run *fixRun, fc FixCheckout, t fixe
 	if in.FixSyncCommand != "" {
 		sync = fmt.Sprintf(" (if GitHub rejects the push because the branch moved, run `%s` once, as the skill's push says)", in.FixSyncCommand)
 	}
+	reply := in.FixReplyCommand
 	return func(report, marker string) string {
 		return fmt.Sprintf("%s. Now go on with the skill from its push (section 5): push once with `%s`%s, then change the description where "+
-			"the skill says, reply in the threads (section 6) and write your report to %s (section 7), its first line `%s`, with every commit "+
-			"this push sent under `## Pushed`. Then end your turn.", why, line, sync, report, marker)
+			"the skill says, reply in the threads (section 6), posting every reply with `%s --comment <comment id>` (in a review thread) or "+
+			"`%s --issue` (a PR comment), the reply on standard input, never with `gh`: it signs the reply with the fix marker, and write your "+
+			"report to %s (section 7), its first line `%s`, with every commit this push sent under `## Pushed`. Then end your turn.", why, line,
+			sync, reply, reply, report, marker)
 	}
 }
