@@ -67,9 +67,11 @@ type fakeCI struct {
 	recent      []github.WorkflowRun
 	dispatched  []github.WorkflowRun
 	dispatchErr error
-	calls       []string
-	released    int
-	onRecent    func()
+	// dispatchedErr fails the reads of the runs a dispatch started.
+	dispatchedErr error
+	calls         []string
+	released      int
+	onRecent      func()
 }
 
 func (f *fakeCI) BaseChecks(_ context.Context, name, _, _, sha string) ([]github.CommitWithChecks, error) {
@@ -124,6 +126,9 @@ func (f *fakeCI) DispatchedRuns(_ context.Context, _, _, workflow, sha string) (
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, "dispatched_runs:"+workflow+"@"+sha[:7])
+	if f.dispatchedErr != nil {
+		return nil, f.dispatchedErr
+	}
 	return slices.Clone(f.dispatched), nil
 }
 

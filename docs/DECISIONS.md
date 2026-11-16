@@ -30904,6 +30904,68 @@ skill versions); people add theirs to the sections before it, at the end of the 
   start of the PR before the flip included, one poll.factory_ci_error, said again once the cause came back), and
   factoryread's TestTheFactorysCIRecordsReadAsItsRowHasThem and TestFactoryCIRecordsThatCannotBeReadAreAnError;
   TestAWiredLeaseReaderReadsNoFactoryRegistryForAnUnownedPR pins FromApp's wiring.
+- **The factory's look starts the CI workflow and re-runs a run that started no job** (2026-11-16, T4d.5 of the move
+  above, the port of the engine's fix_open_ci.go, ci_rerun.go and the look's half of ci_actions.go; it fills T4d.1's
+  hooks lookDispatch and lookRuns, in fix_open_runs.go). The rules stay fixwork's (openMissingCI, openRerunVerdict),
+  so the verdict's words are the engine's.
+  - **The start** (lookDispatch, the port of openStartCI). On a verdict with Dispatch (rule 11: a required check that
+    did not run at a head whose checks magnum read whole, in a repository with ci_dispatch, past settle_max, all else
+    idle, no run that started no job), the look calls T4b's startCI, which the start after the factory's push
+    shares: R47's refusals from magnum's list of the head's files (the PR's own workflows or actions, a list GitHub
+    cut short, an unknown branch: fix.open_ci_dispatch_refused, naming the identity it would start as), the record
+    before the call (PRWork.CIDispatch: once per head, a crash between the two included), as `[[repo]]
+    ci_dispatch_as`, else the watch's poll identity, never the fixer's pane. A start GitHub refused says its status
+    alone (fix.open_ci_dispatch_failed; a 403 names what the identity needs), needs you and is not repeated. A head
+    whose files magnum has not listed yet is asked again at a later look. The look then decides again on the start,
+    and waits for its run, which the fix lane's tick reads (T4b's ciAwaitRun) while it may come or runs. The factory's
+    event words say "the factory started ci.yml on the PR's branch as <identity>"; the verdict keeps fixwork's ("magnum
+    started ci.yml at …"). startCI now takes its batch's client as a function it calls after the start's record (the
+    engine's order: a mint is no start, and a client that cannot be had fails the start as GitHub's refusal does);
+    the push's start hands it the batch it already has, so its behavior is unchanged.
+  - **The budget** (the ruling on T4d.1's concern 8). CILow is the budget of the identity the look's Actions calls go
+    as, `[[repo]] ci_dispatch_as`, else the poll identity, read as the start after the factory's push reads it
+    (identityLow, magnum's record of that identity's run of low budget), and no longer only where a client of the
+    threads is wired. Below its floor the verdict waits ("magnum starts ci.yml once the GitHub budget allows") and the
+    look makes no Actions call. With ci_dispatch_as unset it is the poll identity's, which Low (threadsLow) reads too,
+    so that half is the same wait.
+  - **The batch** (the engine's ciActions). The look's Actions calls for one PR in a tick go over one batch
+    (ciBatch, over PRCI.Actions as that identity), had at its first call, where a dedicated fixer App mints the
+    batch's token (CIClients.Actions, config's DaemonMintsActions), at most once, and released (the token revoked)
+    after the acts, before the look's start of a fixer (lookStart, T4d.2's), and at the step's end at the latest
+    (deferred): no token outlives the tick that minted it.
+  - **The key off.** Nothing starts with `[factory] fix` off (the T4d index's rule): the verdict still says "magnum
+    starts ci.yml", and the look records nothing and calls nothing. Without a CI client (Deps.CI nil, tests only) the
+    look calls no Actions API, as the fix lane's start after a push does not.
+  - Ports, under their engine names (fix_open_dispatch_test.go): TestTheLookNeverCallsAHeadIdleWhoseRequiredCheckDidNotRun,
+    TestTheLookStartsTheCIWorkflowOnceForAHeadWhoseRequiredCheckDidNotRun, TestTheRunOfTheStartedCIWorkflowEndsTheWait,
+    TestARunOfTheStartedCIWorkflowThatOutlastsTheWaitKeepsTheLookWaiting (the fix lane's tick reads the run in place of
+    the poll), TestARunOfTheStartedCIWorkflowThatEndedWithoutTheCheckNeedsYou (with a run cancelled before its last job:
+    the engine's timed-out run has no id, and a run with one that failed or timed out is the CI fix's failure since
+    T4b, fixwork.CIShape3), TestAPassedCheckThatCameAfterTheWaitClearsNoRunCame,
+    TestTheLookNeverStartsTheCIWorkflowOfAPRThatChangesItsWorkflows, TestAFailedStartOfTheCIWorkflowNeedsYouAndIsNotRepeated,
+    TestTheLookWaitsForARequiredCheckWhileTheHeadsChecksRun, TestTheLookLeavesTheRequiredChecksOfAStackedPRToTheRollup,
+    TestTheLookLeavesAConfiguredCheckWithNoRunToTheRollupWithoutCIDispatch,
+    TestARequiredCheckIgnoreChecksNamesIsNotMissingWhereItRan, TestTheLookStartsTheCIWorkflowOncePerHeadByThatHeadsFiles,
+    TestTheLookRefusesToStartTheCIWorkflowOfAHeadItCannotCheck (P3-4 of T4b's review: its rows of a file list GitHub cut
+    short and of an unknown branch go through the look into startCI, and fail with startCI's refusal cut,
+    push-truncated-dropped and push-branch-unknown-dropped), TestTheLookStartsTheCIWorkflowAsCIDispatchAs (as a gh login
+    and, unset, as the poll identity, an App), TestTheStartOfTheCIWorkflowWaitsForTheBudgetOfCIDispatchAs and
+    TestAStartGitHubForbidsSaysTheIdentityCannotStartWorkflows. The factory's events carry no data, so where the engine's
+    test read the event's data (the head, the workflow, the identity) the port reads its words. New:
+    TestTheLookStartsNoCIWorkflowWithTheKeyOff, TestTheLooksActionsBatchIsReleasedWithinItsTick,
+    TestALookOfAStartedHeadMakesNoActionsCall (the batch is had at its first call, never before). The verdict-only ports
+    (the head never idle, the waits while the checks run, the rollup's cases, ignore_checks) pass on the base, which
+    starts nothing; the others failed there ("dispatches = []").
+  - The poll tests of fix_open_ci_test.go pin magnum's poll of magnum's own start and stay the engine's until T8; their
+    factory meaning is P3-7's rows (the entry above) and the fix lane's read of its start's run:
+    TestTheRunOfAStartedCIWorkflowIsSeenThoughTheRollupLeavesItOut (TestThePollReadsTheChecksOfAPRWhoseFactoryStartWaits,
+    and TestTheRunOfTheStartedCIWorkflowEndsTheWait here), TestAStartWithNoRunReadsTheHeadsChecksOncePerPollUntilItsWaitEnds
+    (P3-7's rows, and the new TestAStartWithNoRunReadsItsRunsOncePerTickUntilItsWaitEnds: a read a tick while the wait
+    lasts, an earlier run of the head not the start's, "no run came", no read after), TestOnlyAStartThatWaitsReadsTheHeadsChecksOnEveryPoll
+    (P3-7's rows, T4b's TestTheRunOfTheFactorysCIStartIsReadIntoItsRecord, and TestAFailedStartOfTheCIWorkflowNeedsYouAndIsNotRepeated's
+    row that a failed start's runs are never read), and TestARefusedReadOfTheDispatchedRunsIsSaidOnceAndTheWaitEndsAsWithNoRun
+    (TestAStartWithNoRunReadsItsRunsOncePerTickUntilItsWaitEnds's row of a refused read: fix.ci_runs_error once, and the
+    wait ends as with no run).
 
 ## Learned rules
 

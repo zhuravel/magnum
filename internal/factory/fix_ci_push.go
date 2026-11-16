@@ -215,7 +215,8 @@ func (e *Engine) ciAfterPush(ctx context.Context, w registry.PRWork, path string
 		return // a start would cancel it: the next tick looks again
 	}
 	lead := workKey(w) + ": the factory pushed " + short
-	if e.startCI(ctx, &w, ci, gh, ghErr, as, workflow, ciWords{
+	batch := func(context.Context) (CIActionsClient, error) { return gh, ghErr }
+	if e.startCI(ctx, &w, ci, batch, as, workflow, ciWords{
 		kind:    "fix.push_ci_dispatch",
 		refused: func(why string) string { return fmt.Sprintf("%s; it does not start %s: %s", lead, workflow, why) },
 		failed: func(why string) string {
@@ -252,17 +253,20 @@ type ciWords struct {
 }
 
 // startCI starts workflow, [[repo]] ci_dispatch, on the branch of magnum's
-// PR ci, PR work w's, through gh as identity as (ghErr: the batch's client
-// could not be had), and reports whether it decided (false: it did nothing,
-// and its caller asks again: the head's file list is not read yet, or the
-// record could not be written). It refuses, once per head, a PR that
-// changes its own workflows or actions or whose files GitHub did not list
-// whole, and one whose branch it does not know. Else it records the start
-// (PRWork.CIDispatch) before it asks GitHub, and records how it ended, with
-// an event of words: words.kind, its _failed (the status only: the message
-// of GitHub's refusal can name the branch, the PR's text) or its _refused.
-func (e *Engine) startCI(ctx context.Context, w *registry.PRWork, ci FixCIPR, gh CIActionsClient, ghErr error, as, workflow string,
-	words ciWords) bool {
+// PR ci, PR work w's, through the client of its batch of Actions calls as
+// identity as (client: had after the start's record, so a mint is no start,
+// and an error there fails the start as GitHub's refusal does), and reports
+// whether it decided (false: it did nothing, and its caller asks again: the
+// head's file list is not read yet, or the record could not be written). It
+// refuses, once per head, a PR that changes its own workflows or actions or
+// whose files GitHub did not list whole, and one whose branch it does not
+// know. Else it records the start (PRWork.CIDispatch) before it asks
+// GitHub, and records how it ended, with an event of words: words.kind, its
+// _failed (the status only: the message of GitHub's refusal can name the
+// branch, the PR's text) or its _refused. The start after the factory's
+// push (ciAfterPush) and the look's (lookDispatch) share it.
+func (e *Engine) startCI(ctx context.Context, w *registry.PRWork, ci FixCIPR, client func(context.Context) (CIActionsClient, error), as,
+	workflow string, words ciWords) bool {
 	pr := ci.PR
 	s := fixwork.CIStart{Head: pr.HeadSHA, Workflow: workflow}
 	switch files := ci.Files; {
@@ -286,7 +290,7 @@ func (e *Engine) startCI(ctx context.Context, w *registry.PRWork, ci FixCIPR, gh
 	if !e.writeCIStart(ctx, w, s) {
 		return false
 	}
-	err := ghErr
+	gh, err := client(ctx) // after the record: a mint is no start
 	if err == nil {
 		err = gh.DispatchWorkflow(ctx, ci.Repo.Owner, ci.Repo.Name, workflow, store.Deref(pr.HeadRef))
 	}

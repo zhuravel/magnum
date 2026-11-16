@@ -105,9 +105,10 @@ type openCand struct {
 // the needs it decided, the waits of a loop it would start (LoopWaits),
 // the PR's read fingerprint (openPrint), what a loop beside your calls
 // would carry of them (beside: besideCarry), this tick's read of GitHub
-// (read; nil when none was made), and whether the waited reviewers changed
-// from a hand-off (seeded: SeedWaited). The hooks change it in memory; the
-// step writes it once, at its end (lookWrite).
+// (read; nil when none was made), whether the waited reviewers changed
+// from a hand-off (seeded: SeedWaited), and the step's batch of Actions
+// calls (acts: nil until the CI hooks ask one; fix_open_runs.go). The hooks
+// change it in memory; the step writes it once, at its end (lookWrite).
 type lookStep struct {
 	c           *openCand
 	f           fixwork.Facts
@@ -119,6 +120,7 @@ type lookStep struct {
 	beside      []fixwork.FixCarry
 	read        *externalRead
 	seeded      bool
+	acts        *ciBatch
 }
 
 // decide decides the verdict on the step's facts (fixwork.DecideOpen).
@@ -230,6 +232,7 @@ func (e *Engine) lookPassOf(ctx context.Context, owners []string, now time.Time)
 // LoopWaits, lookStart, and the write.
 func (e *Engine) lookOpenPR(ctx context.Context, c *openCand, pass lookPass, reads *int) {
 	s := &lookStep{c: c, l: c.in.w.Ledger}
+	defer s.endActs() // fix_open_runs.go: no token outlives the step
 	e.lookFacts(ctx, s, pass, reads)
 	now, pr := s.f.Now, s.f.PR
 	s.l.Starts = slices.DeleteFunc(s.l.Starts, func(at time.Time) bool { return now.Sub(at) >= 24*time.Hour })
@@ -261,6 +264,7 @@ func (e *Engine) lookOpenPR(ctx context.Context, c *openCand, pass lookPass, rea
 	case s.v.Dispatch && e.lookDispatch(ctx, s): // fix_open_runs.go
 		s.decide()
 	}
+	s.endActs()                  // fix_open_runs.go: the batch's token is released before a fixer starts
 	s.l.NoteWaited(s.needs, now) // a change request their reviewers make from now on waits for you
 	s.waits = s.l.LoopWaits(s.f.Items, s.needs)
 	e.lookStart(ctx, s) // fix_open_start.go
@@ -312,8 +316,9 @@ func (e *Engine) lookFacts(ctx context.Context, s *lookStep, pass lookPass, read
 // (ciFacts' rules): the head's required CI with a check that did not run
 // failed where the run magnum's look, or the factory's, started or re-ran
 // at the head ended failure, the poll identity's budget, and the budget of
-// the identity [[repo]] ci_dispatch_as names (CILow, as the engine's look
-// reads it).
+// the identity that reads the head's runs, re-runs and starts the CI
+// workflow (CILow: [[repo]] ci_dispatch_as, else the poll identity, as the
+// start after the factory's push reads it: identityLow).
 func (e *Engine) lookCI(ctx context.Context, ci FixCIPR, w registry.PRWork) fixwork.Facts {
 	var f fixwork.Facts
 	full := ci.Repo.FullName()
@@ -329,8 +334,8 @@ func (e *Engine) lookCI(ctx context.Context, ci FixCIPR, w registry.PRWork) fixw
 	}
 	if e.d.Threads != nil {
 		_, f.Low = e.threadsLow(ctx, w)
-		_, f.CILow = e.identityLow(ctx, e.cfg.CIDispatchAs(full))
 	}
+	_, f.CILow = e.identityLow(ctx, cmp.Or(e.cfg.CIDispatchAs(full), e.pollIdentity(w))) // fix_open_runs.go's batch's identity
 	return f
 }
 
