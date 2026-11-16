@@ -83,10 +83,12 @@ func LeaseOf(ctx context.Context, path, repo string, number int) (Lease, error) 
 
 // FixJob is a fix loop the factory runs on one of your PRs, as its PR
 // work row says (a phase that holds an agent or a push: fixing,
-// local_review or pushing, registry.PRWorkBusy): the PR (owner/name and number),
-// the phase, the cycle and since when the loop is in its phase (zero:
-// unknown).
+// local_review or pushing, registry.PRWorkBusy): its PR work's id (ID, which
+// the factory daemon's record names a loop that waits on its drain by:
+// factory.DrainWait), the PR (owner/name and number), the phase, the cycle
+// and since when the loop is in its phase (zero: unknown).
 type FixJob struct {
+	ID     int64
 	Repo   string
 	Number int
 	Phase  string
@@ -107,7 +109,7 @@ func FixJobs(ctx context.Context, path string) ([]FixJob, error) {
 		return nil, err
 	}
 	defer db.Close()
-	rows, err := db.QueryContext(ctx, "SELECT repo, number, phase, cycle, phase_at FROM pr_work WHERE phase IN (?, ?, ?) ORDER BY id",
+	rows, err := db.QueryContext(ctx, "SELECT id, repo, number, phase, cycle, phase_at FROM pr_work WHERE phase IN (?, ?, ?) ORDER BY id",
 		registry.PRWorkFixing, registry.PRWorkLocalReview, registry.PRWorkPushing)
 	if err != nil {
 		return nil, fmt.Errorf("read the factory's fix loops: %w", err)
@@ -117,7 +119,7 @@ func FixJobs(ctx context.Context, path string) ([]FixJob, error) {
 	for rows.Next() {
 		var j FixJob
 		var since sql.NullString
-		if err := rows.Scan(&j.Repo, &j.Number, &j.Phase, &j.Cycle, &since); err != nil {
+		if err := rows.Scan(&j.ID, &j.Repo, &j.Number, &j.Phase, &j.Cycle, &since); err != nil {
 			return nil, fmt.Errorf("read the factory's fix loops: %w", err)
 		}
 		if since.Valid && since.String != "" {

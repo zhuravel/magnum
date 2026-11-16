@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -236,4 +237,95 @@ func TestFactoryInstallRefusesWhileAFixLoopRuns(t *testing.T) {
 	if code := dt.run("factory", "install", "--now"); code != 0 || reloads(dt) != 1 {
 		t.Fatalf("--now: exit %d, %d reloads; stderr %s", code, reloads(dt), dt.stderr)
 	}
+}
+
+// A fix loop that waits on the drain itself holds no drain (the review of
+// T5a, its P3-4): its next local round or its fixer's next prompt, which
+// the drain holds back. The factory daemon names it in its record while it
+// waits (factory.DrainWait: its PR work in the phase it waits in), and
+// `factory install --drain` ends at once, saying the restarted daemon goes
+// on with it, its PR work row left in its phase. A loop the record names in
+// another phase than the registry's (it went on since), one the record does
+// not name (its round or its turn runs) and one of another PR work are in
+// flight, and the drain waits for each; a record of another pid is not the
+// daemon's, and install cannot tell.
+func TestInstallDrainLeavesOutOnlyALoopThatWaitsOnTheDrainItself(t *testing.T) {
+	const goesOn = "magnum factory install: the fix loop of example/shop#7 waits for the drain (%s): the restarted factory daemon goes " +
+		"on with it"
+	for _, tc := range []struct {
+		name       string
+		phase      string // the loop's phase in the factory's registry
+		namedPhase string // the phase the record names it in ("": not named)
+		what       string
+		otherWork  bool // the record names another PR work
+		ends       bool // the drain ends at once
+	}{
+		{name: "its local round waits", phase: registry.PRWorkLocalReview, namedPhase: registry.PRWorkLocalReview,
+			what: "round 1 of its local review", ends: true},
+		{name: "its paused turn waits", phase: registry.PRWorkFixing, namedPhase: registry.PRWorkFixing, what: "the fixer's paused turn",
+			ends: true},
+		{name: "it went on since", phase: registry.PRWorkFixing, namedPhase: registry.PRWorkLocalReview, what: "round 1 of its local review"},
+		{name: "another PR work", phase: registry.PRWorkLocalReview, namedPhase: registry.PRWorkLocalReview, what: "round 1 of its local review",
+			otherWork: true},
+		{name: "its round runs", phase: registry.PRWorkLocalReview},
+		{name: "its turn runs", phase: registry.PRWorkFixing},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dt, _ := factoryInstallTest(t)
+			l := dt.ctx.Layout
+			reg, id := fixLoopIn(t, dt, tc.phase)
+			rec := factory.WorkRecord{PID: 250, Work: []factory.WorkItem{}}
+			if tc.namedPhase != "" {
+				work := id
+				if tc.otherWork {
+					work = id + 1
+				}
+				rec.DrainWaits = []factory.DrainWait{{Work: work, Repo: "example/shop", Number: 7, Phase: tc.namedPhase, What: tc.what,
+					Since: time.Now()}}
+			}
+			writeFactoryWork(t, l, rec)
+			sleeps := 0
+			daemonSys.Sleep = func(context.Context, time.Duration) error {
+				sleeps++
+				v, _ := factory.ReadDrain(l)
+				switch sleeps {
+				case 1: // the daemon's tick took the drain
+					rec.Drain = v
+					writeFactoryWork(t, l, rec)
+				case 3: // the loop left its phase
+					if err := reg.UpdatePRWork(t.Context(), id, nil, registry.PRWorkReviewing, nil); err != nil {
+						t.Errorf("the loop's move: %v", err)
+					}
+				}
+				return nil
+			}
+			if code := dt.run("factory", "install", "--drain"); code != 0 || reloads(dt) != 1 {
+				t.Fatalf("install --drain: exit %d, %d reloads, stderr %s", code, reloads(dt), dt.stderr)
+			}
+			out := dt.stdout.String()
+			if !tc.ends {
+				actContains(t, out, "fix loop of example/shop#7 ("+tc.phase+", cycle 1", "drained after 15s: nothing in flight")
+				return
+			}
+			actContains(t, out, "drained after 5s: nothing in flight", fmt.Sprintf(goesOn, tc.what))
+			if strings.Contains(out, "fix loop of example/shop#7 (") {
+				t.Fatalf("the drain waited for a loop that waits on it:\n%s", out)
+			}
+			w, err := reg.PRWorkByID(t.Context(), id)
+			if err != nil || w.Phase != tc.phase {
+				t.Fatalf("the loop after the drain: %s, %v; want it kept in %s for the next daemon", w.Phase, err, tc.phase)
+			}
+		})
+	}
+
+	t.Run("a record of another pid", func(t *testing.T) {
+		dt, _ := factoryInstallTest(t)
+		_, id := fixLoopIn(t, dt, registry.PRWorkLocalReview)
+		writeFactoryWork(t, dt.ctx.Layout, factory.WorkRecord{PID: 251, Work: []factory.WorkItem{}, DrainWaits: []factory.DrainWait{{Work: id,
+			Repo: "example/shop", Number: 7, Phase: registry.PRWorkLocalReview, What: "round 1 of its local review", Since: time.Now()}}})
+		if code := dt.run("factory", "install", "--drain"); code != 1 || reloads(dt) != 0 {
+			t.Fatalf("install --drain: exit %d, %d reloads; want the refusal", code, reloads(dt))
+		}
+		actContains(t, dt.stderr.String(), "cannot tell what the factory daemon (pid 250) runs")
+	})
 }

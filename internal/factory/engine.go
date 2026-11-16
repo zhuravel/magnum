@@ -753,9 +753,12 @@ type Engine struct {
 	// that the daemon holds (a string, "" for none): takeDrain sets it, and
 	// the start gates read it without a lock. drainWarned is the last
 	// warning about a drain.json the daemon could not read (said once):
-	// the loop's own.
+	// the loop's own. drainWaits are the fix loops that wait on the drain the
+	// daemon holds, by PR work id (DrainWait: the record names them), under
+	// workMu.
 	workMu      sync.Mutex
 	work        map[int]WorkItem
+	drainWaits  map[int64]DrainWait
 	workSeq     int
 	workSaved   []byte
 	workClosed  bool
@@ -838,6 +841,7 @@ func New(d Deps) *Engine {
 		parentJobs:    map[int64]*parentJob{},
 		heldTips:      map[int64]time.Time{},
 		work:          map[int]WorkItem{},
+		drainWaits:    map[int64]DrainWait{},
 		magnumNotes:   map[int64]string{},
 		parkOwed:      map[int64]bool{},
 		roundCap:      LocalRoundCap,

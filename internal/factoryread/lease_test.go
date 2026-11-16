@@ -140,6 +140,13 @@ func TestTheLeaseSaysWhetherTheFactoryFixesThePRNow(t *testing.T) {
 	if err != nil || len(jobs) != 2 || jobs[0].Number != 1 || jobs[1].Number != 2 || jobs[0].Since.IsZero() {
 		t.Fatalf("FixJobs = %+v, %v; want the two loops in phase fixing, by row (the reviewing one holds no agent)", jobs, err)
 	}
+	// Each names its PR work, which the factory daemon's record names a loop
+	// that waits on its drain by (factory.DrainWait).
+	for _, j := range jobs {
+		if l, _ := LeaseOf(context.Background(), path, j.Repo, j.Number); j.ID == 0 || j.ID != l.ID {
+			t.Errorf("FixJobs' loop of #%d names PR work %d, want %d", j.Number, j.ID, l.ID)
+		}
+	}
 }
 
 // Each phase of a PR's fix work, under a lease that runs: the factory fixes

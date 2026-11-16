@@ -6664,35 +6664,41 @@ func (f Factory) FixOnRefused() string
     PR's threads on GitHub as the poll identity: the other reviewers' items,
     your replies and your decisions on the fixer's calls (DECISIONS "The
     factory's fix loop settles and cycles", "One fixer across a fix loop's
-    cycles, and the App fixer's pane", "The factory's fix loop reads the PR's
-    threads"), and posts your decisions on them as you (`magnum fix --decide`'s
-    request; "The factory's fix loop writes to the PR's threads"), starts the
-    fixes held in line, and its fix records are read with magnum's, split at the
-    flip ("The factory's held fixes start, and the fix data's readers split at
-    the flip"), fixes your PR's failed CI by request ("The factory's CI fix by
-    request"), starts the CI workflow after its own push ("The factory starts
-    the CI workflow after its push"), runs a fix cycle's local rounds before
-    its push ("A fix cycle's local rounds"), merges the PR's parent first,
-    and by request, and pushes a fixer's merge `magnum push` handed over ("The
-    factory's fix loop merges the PR's parent first"), holds one that keeps the
-    PR's own workflow changes for your y ("The factory holds a merge that keeps
-    the PR's own workflow changes for your y"), and writes the open verdict of
-    each PR it fixes ("The factory's open verdict"), starting its loops from it
-    and its CI fixes, with the base's CI and the failed jobs read for them ("The
-    look's CI fix"), re-running a run of the head that started no job, starting
-    the CI workflow where a required check did not run ("The factory's look
-    starts the CI workflow and re-runs a run that started no job") and raising
-    and lifting its needs you by request ("The factory's look raises and lifts
-    its needs you by request"), and starts autofix = "own"'s loops ("The look's
-    starts"), and has the switch day's checks of its fixes against magnum's
-    and the sandbox's fault (`magnum factory fix --compare`, `--imported` and
-    `--fault confirm`; "The switch day's tools"), and the board, `magnum status`
-    and the factory screen read its loop of a PR it fixes ("The screens read the
-    factory's fix loop of a PR it fixes"); but the CLI's fix commands for a PR
+    cycles, and the App fixer's pane", "The factory's fix loop reads the
+    PR's threads"), and posts your decisions on them as you (`magnum fix
+    --decide`'s request; "The factory's fix loop writes to the PR's threads"),
+    starts the fixes held in line, and its fix records are read with magnum's,
+    split at the flip ("The factory's held fixes start, and the fix data's
+    readers split at the flip"), fixes your PR's failed CI by request ("The
+    factory's CI fix by request"), starts the CI workflow after its own push
+    ("The factory starts the CI workflow after its push"), runs a fix cycle's
+    local rounds before its push ("A fix cycle's local rounds"), merges the
+    PR's parent first, and by request, and pushes a fixer's merge `magnum
+    push` handed over ("The factory's fix loop merges the PR's parent first"),
+    holds one that keeps the PR's own workflow changes for your y ("The factory
+    holds a merge that keeps the PR's own workflow changes for your y"), and
+    writes the open verdict of each PR it fixes ("The factory's open verdict"),
+    starting its loops from it and its CI fixes, with the base's CI and the
+    failed jobs read for them ("The look's CI fix"), re-running a run of
+    the head that started no job, starting the CI workflow where a required
+    check did not run ("The factory's look starts the CI workflow and re-runs
+    a run that started no job") and raising and lifting its needs you by
+    request ("The factory's look raises and lifts its needs you by request"),
+    and starts autofix = "own"'s loops ("The look's starts"), and has the switch
+    day's checks of its fixes against magnum's and the sandbox's fault (`magnum
+    factory fix --compare`, `--imported` and `--fault confirm`; "The switch
+    day's tools"), the board, `magnum status` and the factory screen read its
+    loop of a PR it fixes ("The screens read the factory's fix loop of a PR it
+    fixes"), and it answers the drop of its held merge, the dry runs of fix off,
+    on and done, `magnum fix` on a next cycle still waiting in line, `--done` on
+    a merge ready, the stop of a loop record that does not read and the drain,
+    which a loop that waits on it does not hold ("The factory daemon's answers
+    the routed fix commands will reach"); but the CLI's fix commands for a PR
     the factory fixes (the decide's, the CI fix's and the merge's among them;
-    T7) land with the next builds of the fix lane, and T7's last commit drops
-    this: `magnum config` fails on it, so no daemon is installed or restarted on
-    it, and a daemon that starts on it anyway treats the key as off and says so.
+    T7c), and `magnum fix --wait` and `magnum open` on its loop (T7d),
+    land with the next builds of the fix lane, and T7's last commit drops this:
+    `magnum config` fails on it, so no daemon is installed or restarted on it,
+    and a daemon that starts on it anyway treats the key as off and says so.
 
 func (f Factory) Fixes() bool
     Fixes reports whether the factory fixes your own PRs ([factory] fix = "on").
@@ -15604,6 +15610,27 @@ func ParseDrain(v string) (Drain, bool)
 func (d Drain) Value() string
     Value is d as drain.json holds it.
 
+type DrainWait struct {
+	Work   int64     `json:"work"`
+	Repo   string    `json:"repo"`
+	Number int       `json:"number"`
+	Phase  string    `json:"phase"`
+	What   string    `json:"what"`
+	Since  time.Time `json:"since"`
+}
+    DrainWait is a fix loop that waits on the drain the daemon holds (the review
+    of T5a, its P3-4): its next local round, which fixRoundWait holds back,
+    or its fixer's next prompt, which the runtime holds back (a paused
+    turn's continue, or the cycle's turn after its local round). It holds no
+    agent and no push while it waits, so `magnum factory install --drain`
+    leaves its PR work (Work, in Phase) out of the fix loops it waits for
+    (factoryread.FixJobs), and the restarted daemon goes on from its records:
+    the round runs again in its cycle, the prompt goes out. The daemon names it
+    from the moment the wait meets the drain until the loop goes on or ends;
+    a loop whose round or turn runs is never named, and holds the drain. What
+    says what waits ("round 2 of its local review", "the fixer's paused turn"),
+    Since since when.
+
 type Engine struct {
 	// Has unexported fields.
 }
@@ -15817,11 +15844,13 @@ type FixDecision struct {
 type FixDonePayload struct {
 	PRRef
 	Seen    string
+	DryRun  bool   `json:",omitempty"`
 	Surface string `json:",omitempty"`
 }
     FixDonePayload is a ReqFixDone: you did what a fix loop left you on the PR,
     and Seen is the digest of what the screen showed you it left (one that
-    changed since is refused, by the worker).
+    changed since is refused, by the worker); DryRun says what it would do after
+    the same refusals, lifting nothing.
 
 type FixFaultPayload struct {
 	PRRef
@@ -16010,10 +16039,13 @@ type FixStopPayload struct {
 
 type FixSwitchPayload struct {
 	PRRef
+	DryRun  bool   `json:",omitempty"`
 	Surface string `json:",omitempty"`
 }
     FixSwitchPayload is a ReqFixOff or a ReqFixOn: take the PR out of the
-    factory's fixes, or put it back. Neither starts a loop.
+    factory's fixes, or put it back, or say what it would do (DryRun,
+    as magnum's dry run of `magnum fix --off` and `--on`: nothing changes).
+    Neither starts a loop.
 
 type Flags struct {
 	Migrations                         []MigrationFlag
@@ -16375,12 +16407,16 @@ type MergeParentPayload struct {
 	PRRef
 	DryRun  bool      `json:",omitempty"`
 	Asked   *FixAsked `json:",omitempty"`
+	Drop    bool      `json:",omitempty"`
 	Surface string    `json:",omitempty"`
 }
     MergeParentPayload is a ReqMergeParent: merge the PR's parent into it (a
     merge the factory holds for your y is pushed: Asked.Merge names it), answer
     its plan (DryRun), or merge bound to the plan its y/N asked about (Asked;
-    nil: nothing was asked, as `--yes`, which never pushes a held merge).
+    nil: nothing was asked, as `--yes`, which never pushes a held merge). Drop
+    drops the merge the factory holds for your y instead (`magnum merge-parent
+    --drop`, magnum's FixPayload.Drop with its merge mode: dropHeldRequest),
+    alone, never with a binding; its dry run says what it would drop.
 
 type MigrationFlag struct {
 	Path                                   string
@@ -17461,13 +17497,16 @@ type WorkRecord struct {
 	Controls    int              `json:"controls,omitempty"`
 	Build       string           `json:"build,omitempty"`
 	RebootDrain *engine.DrainAck `json:"reboot_drain,omitempty"`
+	DrainWaits  []DrainWait      `json:"drain_waits,omitempty"`
 }
-    WorkRecord is work.json (paths.Layout.FactoryWork): the pid of the daemon
-    that wrote it, the drain it holds (drain.json's value it took; "" for none)
-    and the work it runs that a restart would cut, oldest first; the controls
-    its build knows (engine.ControlsVersion: pause.json and the drain for a
-    reboot; 0 for an older build) and the build itself, and its acknowledgement
-    of the drain for a reboot that holds (control.go; nil for none).
+    WorkRecord is work.json (paths.Layout.FactoryWork): the pid of the
+    daemon that wrote it, the drain it holds (drain.json's value it took;
+    "" for none) and the work it runs that a restart would cut, oldest first;
+    the controls its build knows (engine.ControlsVersion: pause.json and
+    the drain for a reboot; 0 for an older build) and the build itself,
+    and its acknowledgement of the drain for a reboot that holds (control.go;
+    nil for none). DrainWaits are the fix loops that wait on the drain itself,
+    by their PR work's id (DrainWait); none in a record of an older build.
 
 func ReadWork(l paths.Layout) (WorkRecord, bool, error)
     ReadWork reads the record the factory daemon of layout l keeps; ok is false
@@ -20568,6 +20607,7 @@ type FixAttention struct {
     refused (Refused: magnum's PR row then keeps an attention of its own).
 
 type FixJob struct {
+	ID     int64
 	Repo   string
 	Number int
 	Phase  string
@@ -20576,8 +20616,10 @@ type FixJob struct {
 }
     FixJob is a fix loop the factory runs on one of your PRs, as its PR work
     row says (a phase that holds an agent or a push: fixing, local_review or
-    pushing, registry.PRWorkBusy): the PR (owner/name and number), the phase,
-    the cycle and since when the loop is in its phase (zero: unknown).
+    pushing, registry.PRWorkBusy): its PR work's id (ID, which the factory
+    daemon's record names a loop that waits on its drain by: factory.DrainWait),
+    the PR (owner/name and number), the phase, the cycle and since when the loop
+    is in its phase (zero: unknown).
 
 func FixJobs(ctx context.Context, path string) ([]FixJob, error)
     FixJobs are the fix loops at work in the factory's registry at path

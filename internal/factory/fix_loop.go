@@ -523,6 +523,25 @@ func (e *Engine) writeLoop(w registry.PRWork, l fixLoop) error {
 	return fsx.WriteFileAtomic(e.loopPath(w), b, 0o600)
 }
 
+// loopAside moves PR work w's loop record aside when it does not read, to
+// loop.json.unread-<UTC time> beside it (its bytes kept for a repair): your
+// stop clears it so (stopFix), as the engine's abort clears a fix row it
+// cannot read, and the PR's open verdict no longer needs you for it
+// (FixBad: "`magnum abort` clears it"), and the next loop begins a record of
+// its own. aside is where it went, "" when the record reads or there is
+// none.
+func (e *Engine) loopAside(w registry.PRWork) (aside string, err error) {
+	if _, _, err := e.readLoop(w); err == nil {
+		return "", nil
+	}
+	path := e.loopPath(w)
+	aside = path + ".unread-" + e.now().UTC().Format("20060102T150405Z")
+	if err := os.Rename(path, aside); err != nil {
+		return "", err
+	}
+	return aside, nil
+}
+
 // loopOf is PR work w's loop record, a fresh one for a loop with none (a
 // record that cannot be read is logged, and the loop goes on without what
 // it carried).
@@ -771,6 +790,8 @@ func (e *Engine) endFixLoop(ctx context.Context, w registry.PRWork, end loopEndi
 		e.log.Warn("fix lane: end a loop", "work", w.ID, "err", err)
 		return
 	}
+	// restart.go: an ended loop waits on no drain
+	e.noteDrainWait(w, "", "")
 	if quiet.kind != "" { // the quiet end, before the parent's needs you
 		e.event(ctx, w.TaskID, quiet.kind, registry.PhaseInfo, workKey(w)+": "+quiet.msg)
 	}
@@ -934,7 +955,13 @@ func (e *Engine) askMagnum(ctx context.Context, kind string, payload any) (int64
 // (`magnum fix` starts a new loop on those), only the attention you saw
 // (p.Seen, in the words magnum stores and shows: fixwork.AttentionMessage
 // of the why, clipped as magnum clips it; the review of T4a.2, its P2-1),
-// and only on a loop held for you.
+// and only on a loop held for you. Never a merge held for your y: an
+// attention that says "merge ready" (attention.MergeReady), or any while a
+// held merge's record stands (heldStands), is refused in the engine's words
+// (its fixDone: attention.FixAsks is false for it), since P pushes the
+// merge and `magnum merge-parent --drop` drops it (the review of T4c.2, its
+// ruling 1). A dry run (p.DryRun) answers after the same refusals, as the
+// engine's dry run of --done, and lifts nothing.
 func (e *Engine) doneFix(ctx context.Context, p FixDonePayload) (string, error) {
 	label := prLabel(p.PRRef)
 	w, err := e.reg.PRWorkOf(ctx, p.Repo, p.Number)
@@ -955,6 +982,11 @@ func (e *Engine) doneFix(ctx context.Context, p FixDonePayload) (string, error) 
 	case w.Phase != registry.PRWorkHeld || !ok || l.Attention == nil || !l.Attention.Lifted.IsZero():
 		return "", fmt.Errorf("the factory's fix loop on %s needs nothing of you (%s): `magnum fix --done` answers what a fix loop left you",
 			label, w.Phase)
+	case attention.MergeReady(l.Attention.Why) || e.heldStands(w):
+		// fix_held_merge.go: a merge held for your y asks P's y, never --done
+		// (the engine's fixDone: attention.FixAsks is false for "merge ready")
+		return "", fmt.Errorf("the factory's fix loop on %s asks for something else than calls you can mark done (%s): `magnum status %s` "+
+			"says what; nothing changed", label, textx.Clip(strings.Join(strings.Fields(textx.FirstLine(l.Attention.Why)), " "), 200), label)
 	case l.Attention.Cause != causeNeedsYou:
 		return "", fmt.Errorf("the factory's fix loop on %s asks for something else than calls you can mark done (%s): `magnum fix %s` starts "+
 			"a new loop", label, l.Attention.Cause, label)
@@ -965,6 +997,8 @@ func (e *Engine) doneFix(ctx context.Context, p FixDonePayload) (string, error) 
 		return "", fmt.Errorf("%s needs you for something you did not see: `magnum status %s` says what; nothing changed", label, label)
 	case p.Seen != fixwork.AttentionMessage(l.Attention.Why):
 		return "", fmt.Errorf("%s needs you for something else since you looked: `magnum status %s` says what; nothing changed", label, label)
+	case p.DryRun: // after every refusal, as the engine's dry run of --done
+		return fmt.Sprintf("dry run: would have magnum lift the attention of %s: you did what the fixer left, with no new round", label), nil
 	}
 	now := e.now().UTC()
 	if _, err := e.askMagnum(ctx, fixwork.ReqFixAttention, fixwork.AttentionPayload{Repo: w.Repo, Number: w.Number, Cause: causeNeedsYou,

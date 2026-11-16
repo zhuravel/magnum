@@ -77,18 +77,23 @@ type FixPayload struct {
 }
 
 // FixSwitchPayload is a ReqFixOff or a ReqFixOn: take the PR out of the
-// factory's fixes, or put it back. Neither starts a loop.
+// factory's fixes, or put it back, or say what it would do (DryRun, as
+// magnum's dry run of `magnum fix --off` and `--on`: nothing changes).
+// Neither starts a loop.
 type FixSwitchPayload struct {
 	PRRef
+	DryRun  bool   `json:",omitempty"`
 	Surface string `json:",omitempty"`
 }
 
 // FixDonePayload is a ReqFixDone: you did what a fix loop left you on the
 // PR, and Seen is the digest of what the screen showed you it left (one
-// that changed since is refused, by the worker).
+// that changed since is refused, by the worker); DryRun says what it would
+// do after the same refusals, lifting nothing.
 type FixDonePayload struct {
 	PRRef
 	Seen    string
+	DryRun  bool   `json:",omitempty"`
 	Surface string `json:",omitempty"`
 }
 
@@ -128,11 +133,15 @@ type FixCIPayload struct {
 // merge the factory holds for your y is pushed: Asked.Merge names it),
 // answer its plan (DryRun), or merge bound to the plan its y/N asked about
 // (Asked; nil: nothing was asked, as `--yes`, which never pushes a held
-// merge).
+// merge). Drop drops the merge the factory holds for your y instead
+// (`magnum merge-parent --drop`, magnum's FixPayload.Drop with its merge
+// mode: dropHeldRequest), alone, never with a binding; its dry run says
+// what it would drop.
 type MergeParentPayload struct {
 	PRRef
 	DryRun  bool      `json:",omitempty"`
 	Asked   *FixAsked `json:",omitempty"`
+	Drop    bool      `json:",omitempty"`
 	Surface string    `json:",omitempty"`
 }
 
@@ -264,6 +273,9 @@ func (e *Engine) prRequest(ctx context.Context, q registry.Request) {
 		})
 	case ReqMergeParent:
 		respond(e, ctx, q, func(ctx context.Context, p MergeParentPayload) (string, error) {
+			if p.Drop { // fix_held_merge.go: the drop of the merge held for your y, with no plan and no binding
+				return prDo(e, p.PRRef, dropCheck(p.Asked), func(w PRWorker) (string, error) { return w.MergeParent(ctx, p) })
+			}
 			return e.boundRequest(ctx, q.Kind, p.PRRef, p.DryRun, p.Asked, false, func(w PRWorker) (string, error) { return w.MergeParent(ctx, p) })
 		})
 	case ReqFixStop:
@@ -410,6 +422,16 @@ func prCheck(pr PRRef) error {
 
 // repoPart says whether s is an owner or a name GitHub could give.
 func repoPart(s string) bool { return repoPartRe.MatchString(s) && s != "." && s != ".." }
+
+// dropCheck refuses a drop of the merge held for your y (MergeParentPayload's
+// Drop) that carries a binding, in magnum's words (its requestDrop): the
+// drop goes alone.
+func dropCheck(asked *FixAsked) error {
+	if asked != nil {
+		return errors.New("magnum merge-parent --drop goes alone")
+	}
+	return nil
+}
 
 // seenCheck refuses a ReqFixDone that names no attention you saw.
 func seenCheck(seen string) error {

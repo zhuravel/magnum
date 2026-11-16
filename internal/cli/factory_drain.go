@@ -14,7 +14,11 @@ package cli
 // factory's registry in phase fixing, local_review or pushing,
 // factoryread.FixJobs) is work in flight too: install refuses while one
 // runs and --drain waits for it, as for a local review round. A queued,
-// reviewing or held loop holds neither, and install does not wait for it.
+// reviewing or held loop holds neither, and install does not wait for it,
+// nor for a loop the daemon's record names as one that waits on its drain
+// itself (factory.DrainWait: its next local round or its fixer's next
+// prompt, which the drain holds back; drainWaiters says so), which the
+// restarted daemon goes on with.
 
 import (
 	"context"
@@ -93,9 +97,36 @@ func factoryInFlight(c *Context, pid int) (inFlight, factory.WorkRecord, error) 
 		return inFlight{}, rec, fmt.Errorf("%w: %w", errFixLoopsUnread, err)
 	}
 	for _, j := range jobs {
+		if drainWaiting(rec, j) {
+			continue
+		}
 		out.work = append(out.work, fixLoopWords(now, j))
 	}
 	return out, rec, nil
+}
+
+// drainWaiting says whether fix loop j waits on the drain the daemon holds,
+// as rec, its record that install trusts (its pid), names it: its PR work
+// in the phase it waits in (factory.DrainWait). Such a loop holds no agent
+// and no push, and the restarted daemon goes on with it, so the drain does
+// not wait for it. A loop the record does not name, or names in another
+// phase than the registry's (it went on since), is in flight.
+func drainWaiting(rec factory.WorkRecord, j factoryread.FixJob) bool {
+	return slices.ContainsFunc(rec.DrainWaits, func(d factory.DrainWait) bool { return d.Work == j.ID && d.Phase == j.Phase })
+}
+
+// drainWaiters says which fix loops the restart that follows finds waiting
+// on the drain, from the factory daemon's record: none of them holds the
+// restart back, and the restarted daemon goes on with each.
+func drainWaiters(c *Context) {
+	rec, ok, err := factory.ReadWork(c.Layout)
+	if err != nil || !ok {
+		return
+	}
+	for _, d := range rec.DrainWaits {
+		fmt.Fprintf(c.Stdout, "magnum factory install: the fix loop of %s#%d waits for the drain (%s): the restarted factory daemon goes "+
+			"on with it\n", d.Repo, d.Number, d.What)
+	}
 }
 
 // fixLoopWords is fix loop j in words: "fix loop of owner/repo#N (fixing,
@@ -198,6 +229,7 @@ func guardFactoryRestart(ctx context.Context, c *Context, run execx.Runner, f re
 		lift, ok := drainFactory(ctx, c, run, pid, f.timeout)
 		if ok {
 			cutRepairs(c)
+			drainWaiters(c)
 		}
 		return lift, ok
 	}

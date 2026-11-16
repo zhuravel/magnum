@@ -612,7 +612,9 @@ func (e *Engine) fixRoundWait(ctx context.Context, roles []string) string {
 // fixHeavySlot), in its open review cycle or a new one of the work
 // (BeginWorkCycle, recorded in the turn before the round launches: a
 // restart runs it again in the same cycle), on the fixer's commits from
-// the cycle's base to its HEAD in the fix checkout.
+// the cycle's base to its HEAD in the fix checkout. A round the drain holds
+// back names the loop in the work record as one that waits on the drain
+// (DrainWait, restart.go) until the round starts or the loop ends.
 func (e *Engine) startFixRound(ctx context.Context, w registry.PRWork, t fixerTurn, run *fixRun) {
 	watch := e.cfg.WatchFor(w.Repo)
 	if watch == nil {
@@ -626,7 +628,13 @@ func (e *Engine) startFixRound(ctx context.Context, w registry.PRWork, t fixerTu
 		round++
 	}
 	roles := e.fixRoles(watch, round)
-	if what := e.fixRoundWait(ctx, roles); what != "" {
+	what := e.fixRoundWait(ctx, roles)
+	drain := ""
+	if what != "" && e.drainsHeld() { // restart.go: a loop that waits on the drain holds none (DrainWait)
+		drain = fmt.Sprintf("round %d of its local review", round)
+	}
+	e.noteDrainWait(w, registry.PRWorkLocalReview, drain)
+	if what != "" {
 		e.fixNote(ctx, w, "local wait: "+what, "the fix's local round waits: "+what)
 		return
 	}
@@ -946,8 +954,10 @@ func localItems(res evalrun.LocalResult, why string) []ReviewItem {
 // in the turn before its prompt goes out, with magnum's review and the
 // other reviewers' file beside its report, as at any turn's start; the
 // loop's record counts no extra turn (Q2). A prompt that waits (a pause,
-// the drain) is tried at the next tick; a session that is gone, or of
-// another identity, ends the loop as failed.
+// the drain) is tried at the next tick, and one the drain holds back names
+// the loop in the work record as one that waits on the drain (DrainWait,
+// restart.go) until a prompt goes out with no drain held; a session that is
+// gone, or of another identity, ends the loop as failed.
 func (e *Engine) nextTurn(ctx context.Context, w registry.PRWork, t fixerTurn, run *fixRun, push bool) {
 	if w.Phase != registry.PRWorkFixing {
 		if err := e.reg.UpdatePRWork(ctx, w.ID, []string{w.Phase}, registry.PRWorkFixing, nil); err != nil {
@@ -957,10 +967,14 @@ func (e *Engine) nextTurn(ctx context.Context, w registry.PRWork, t fixerTurn, r
 	}
 	fc := e.turnCheckout(w, t)
 	var text func(report, marker string) string
+	waits := "the fixer's turn after its local review"
 	if push {
-		text = e.pushText(w, run, fc, t)
+		text, waits = e.pushText(w, run, fc, t), "the fixer's push turn"
 	} else {
 		text = e.localFixText(w, t)
+	}
+	if !e.drainsHeld() { // restart.go: it goes on, and the record names it no longer
+		e.noteDrainWait(w, "", "")
 	}
 	turn, err := e.d.Runtime.ContinueFixer(ctx, runtime.FixerContinue{Work: w.ID, Key: workKey(w), Role: run.role, Cycle: w.Cycle,
 		Env: e.fixerEnv(run, fc), Paused: t.Run,
@@ -981,6 +995,7 @@ func (e *Engine) nextTurn(ctx context.Context, w registry.PRWork, t fixerTurn, r
 	var wait *runtime.WaitError
 	switch {
 	case errors.As(err, &wait) || errors.Is(err, runtime.ErrDraining):
+		e.noteDrainWait(w, registry.PRWorkFixing, drainWaitWords(err, waits)) // restart.go
 		e.fixNote(ctx, w, "next turn: "+err.Error(), "the fixer's next turn waits: "+err.Error())
 		return
 	case errors.Is(err, runtime.ErrFixerGone):
