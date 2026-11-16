@@ -645,7 +645,7 @@ func prsOpenVerdicts(ctx context.Context, st *store.Store, owners fixOwners, mc 
 // registry cannot be read or its open.json does not read), magnum's for
 // every other PR (ok is false for none, or a row that does not read).
 func ownVerdict(ctx context.Context, st *store.Store, owners fixOwners, r store.BoardRow) (v engine.OpenVerdict, owned, ok bool) {
-	if loop, factorys, _ := owners.of(r.PRID, r.Owner+"/"+r.Name, r.Number); factorys {
+	if loop, theFactory, _ := owners.of(r.PRID, r.Owner+"/"+r.Name, r.Number); theFactory {
 		if loop.Verdict == nil {
 			return engine.OpenVerdict{}, true, false
 		}
@@ -780,14 +780,14 @@ func boardFixOf(ctx context.Context, st *store.Store, cfg *config.Config, layout
 	if loop, factory, unread := owners.of(r.PRID, full, r.Number); factory {
 		role, login := factoryFixer(cfg, full)
 		row.Fixing, row.FixLoop, row.FixOff = loop.Short(role), loop.Running(), loop.Off != nil
-		if row.Fixing == "" && panes.factorys(loop.Work, role) {
+		if row.Fixing == "" && panes.byFactory(loop.Work, role) {
 			row.Fixing = fixerAtWork(role)
 		}
 		row.Fixer, row.HeldMerge, row.FixUnread = login, loop.HeldDiff, unread
 		return
 	}
 	row.Fixing, row.FixLoop, row.FixOff = boardFix(ctx, st, r.PRID)
-	if role := magnumFixer(cfg, full); row.Fixing == "" && panes.magnums(r.PRID, role) {
+	if role := magnumFixer(cfg, full); row.Fixing == "" && panes.byMagnum(r.PRID, role) {
 		row.Fixing = fixerAtWork(role)
 	}
 	row.Fixer = fixerLogin(cfg, full) // f's question names it

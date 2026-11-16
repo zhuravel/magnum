@@ -161,29 +161,36 @@ func TestOnlyTheFixersOpenSessionAtWorkSaysFixing(t *testing.T) {
 		seed func(t *testing.T, st *store.Store, pr, other store.PR, now time.Time)
 	}{
 		{"a stopped daemon's last working", func(t *testing.T, st *store.Store, pr, _ store.PR, now time.Time) {
+			t.Helper()
 			tickAt(t, st, now.Add(-time.Hour))
 			paneAt(t, st, pr.ID, "claude-fix", store.SessionLive, herdr.StatusWorking)
 		}},
 		{"a last tick five polls old", func(t *testing.T, st *store.Store, pr, _ store.PR, now time.Time) {
+			t.Helper()
 			tickAt(t, st, now.Add(-5*30*time.Second)) // [daemon] poll_interval = "30s"
 			paneAt(t, st, pr.ID, "claude-fix", store.SessionLive, herdr.StatusWorking)
 		}},
 		{"a daemon that never ticked", func(t *testing.T, st *store.Store, pr, _ store.PR, now time.Time) {
+			t.Helper()
 			paneAt(t, st, pr.ID, "claude-fix", store.SessionLive, herdr.StatusWorking)
 		}},
 		{"a closed fixer session", func(t *testing.T, st *store.Store, pr, _ store.PR, now time.Time) {
+			t.Helper()
 			tickAt(t, st, now)
 			paneAt(t, st, pr.ID, "claude-fix", store.SessionClosed, herdr.StatusWorking)
 		}},
 		{"a parked fixer session", func(t *testing.T, st *store.Store, pr, _ store.PR, now time.Time) {
+			t.Helper()
 			tickAt(t, st, now)
 			paneAt(t, st, pr.ID, "claude-fix", store.SessionParked, herdr.StatusWorking)
 		}},
 		{"a lost fixer session", func(t *testing.T, st *store.Store, pr, _ store.PR, now time.Time) {
+			t.Helper()
 			tickAt(t, st, now)
 			paneAt(t, st, pr.ID, "claude-fix", store.SessionLost, herdr.StatusWorking)
 		}},
 		{"a reviewer at work on your prompt", func(t *testing.T, st *store.Store, pr, _ store.PR, now time.Time) {
+			t.Helper()
 			tickAt(t, st, now)
 			if err := st.UpdatePR(context.Background(), pr.ID, func(u *store.PRUpdate) { u.Set("human_active_at", now.Add(-time.Minute)) }); err != nil {
 				t.Fatal(err)
@@ -192,10 +199,12 @@ func TestOnlyTheFixersOpenSessionAtWorkSaysFixing(t *testing.T) {
 			paneAt(t, st, pr.ID, "claude-fix", store.SessionLive, herdr.StatusIdle)
 		}},
 		{"the judge at work", func(t *testing.T, st *store.Store, pr, _ store.PR, now time.Time) {
+			t.Helper()
 			tickAt(t, st, now)
 			paneAt(t, st, pr.ID, store.RoleJudge, store.SessionLive, herdr.StatusWorking)
 		}},
 		{"the fixer of another PR at work", func(t *testing.T, st *store.Store, _, other store.PR, now time.Time) {
+			t.Helper()
 			tickAt(t, st, now)
 			paneAt(t, st, other.ID, "claude-fix", store.SessionLive, herdr.StatusWorking)
 		}},
@@ -323,11 +332,13 @@ func TestTheBoardSaysFixingWhileTheFactorysFixerWorksOnYourPrompt(t *testing.T) 
 func TestTheFactorysFixerSaysFixingOnlyWhenItsStoreReadsAndItsLookHolds(t *testing.T) {
 	storetest.Serial(t)
 	working := func(t *testing.T, l paths.Layout, w registry.PRWork, role, state string) *store.Store {
+		t.Helper()
 		as := fixerStore(t, l)
 		fixerPane(t, as, w, role, state, herdr.StatusWorking)
 		return as
 	}
 	atSchema := func(t *testing.T, as *store.Store, v func(int) int) func(t *testing.T) {
+		t.Helper()
 		cur, err := as.SchemaVersion(context.Background())
 		if err != nil {
 			t.Fatal(err)
@@ -337,6 +348,7 @@ func TestTheFactorysFixerSaysFixingOnlyWhenItsStoreReadsAndItsLookHolds(t *testi
 			t.Fatal(err)
 		}
 		return func(t *testing.T) {
+			t.Helper()
 			if got, err := as.SchemaVersion(context.Background()); err != nil || got != want {
 				t.Errorf("the factory's agents store is at schema %d (%v), want %d: the board migrated it", got, err, want)
 			}
@@ -347,35 +359,42 @@ func TestTheFactorysFixerSaysFixingOnlyWhenItsStoreReadsAndItsLookHolds(t *testi
 		seed func(t *testing.T, l paths.Layout, w, other registry.PRWork, now time.Time) func(t *testing.T)
 	}{
 		{"the factory's look stopped", func(t *testing.T, l paths.Layout, w, _ registry.PRWork, now time.Time) func(t *testing.T) {
+			t.Helper()
 			lookAt(t, l, now.Add(-time.Hour))
 			working(t, l, w, "fx-fixer", store.SessionLive)
 			return nil
 		}},
 		{"a last look five of the factory's polls old", func(t *testing.T, l paths.Layout, w, _ registry.PRWork, now time.Time) func(t *testing.T) {
+			t.Helper()
 			lookAt(t, l, now.Add(-5*45*time.Second)) // [factory] poll = "45s"
 			working(t, l, w, "fx-fixer", store.SessionLive)
 			return nil
 		}},
 		{"the factory never looked", func(t *testing.T, l paths.Layout, w, _ registry.PRWork, now time.Time) func(t *testing.T) {
+			t.Helper()
 			working(t, l, w, "fx-fixer", store.SessionLive)
 			return nil
 		}},
 		{"a closed fixer session", func(t *testing.T, l paths.Layout, w, _ registry.PRWork, now time.Time) func(t *testing.T) {
+			t.Helper()
 			lookAt(t, l, now)
 			working(t, l, w, "fx-fixer", store.SessionClosed)
 			return nil
 		}},
 		{"another role at work", func(t *testing.T, l paths.Layout, w, _ registry.PRWork, now time.Time) func(t *testing.T) {
+			t.Helper()
 			lookAt(t, l, now)
 			working(t, l, w, "fx-writer", store.SessionLive)
 			return nil
 		}},
 		{"the fixer of another PR's work", func(t *testing.T, l paths.Layout, _, other registry.PRWork, now time.Time) func(t *testing.T) {
+			t.Helper()
 			lookAt(t, l, now)
 			working(t, l, other, "fx-fixer", store.SessionLive)
 			return nil
 		}},
 		{"a task's row numbered like the work", func(t *testing.T, l paths.Layout, w, _ registry.PRWork, now time.Time) func(t *testing.T) {
+			t.Helper()
 			lookAt(t, l, now)
 			as := fixerStore(t, l)
 			_, task := inspSeedPR(t, as, "factory/tasks", int(w.ID), store.PRReviewed, nil)
@@ -383,14 +402,17 @@ func TestTheFactorysFixerSaysFixingOnlyWhenItsStoreReadsAndItsLookHolds(t *testi
 			return nil
 		}},
 		{"no agents store", func(t *testing.T, l paths.Layout, _, _ registry.PRWork, now time.Time) func(t *testing.T) {
+			t.Helper()
 			lookAt(t, l, now)
 			return func(t *testing.T) {
+				t.Helper()
 				if _, err := os.Stat(l.FactoryAgentsDB()); !os.IsNotExist(err) {
 					t.Errorf("the board made the factory's agents store (%v)", err)
 				}
 			}
 		}},
 		{"an agents store that is no database", func(t *testing.T, l paths.Layout, _, _ registry.PRWork, now time.Time) func(t *testing.T) {
+			t.Helper()
 			lookAt(t, l, now)
 			if err := os.MkdirAll(filepath.Dir(l.FactoryAgentsDB()), 0o700); err != nil {
 				t.Fatal(err)
@@ -399,22 +421,26 @@ func TestTheFactorysFixerSaysFixingOnlyWhenItsStoreReadsAndItsLookHolds(t *testi
 				t.Fatal(err)
 			}
 			return func(t *testing.T) {
+				t.Helper()
 				if b, err := os.ReadFile(l.FactoryAgentsDB()); err != nil || string(b) != "not a database" {
 					t.Errorf("the board changed the file: %q, %v", b, err)
 				}
 			}
 		}},
 		{"an agents store at a newer schema", func(t *testing.T, l paths.Layout, w, _ registry.PRWork, now time.Time) func(t *testing.T) {
+			t.Helper()
 			lookAt(t, l, now)
 			return atSchema(t, working(t, l, w, "fx-fixer", store.SessionLive), func(cur int) int { return cur + 1 })
 		}},
 		{"an agents store a schema behind", func(t *testing.T, l paths.Layout, _, _ registry.PRWork, now time.Time) func(t *testing.T) {
+			t.Helper()
 			lookAt(t, l, now)
 			if err := os.MkdirAll(filepath.Dir(l.FactoryAgentsDB()), 0o700); err != nil {
 				t.Fatal(err)
 			}
 			db := olderSchemaAt(t, l.FactoryAgentsDB(), store.LatestSchemaVersion()-1)
 			return func(t *testing.T) {
+				t.Helper()
 				var v int
 				if err := db.QueryRow("PRAGMA user_version").Scan(&v); err != nil || v != store.LatestSchemaVersion()-1 {
 					t.Errorf("the factory's agents store is at schema %d (%v), want %d: the board migrated it", v, err, store.LatestSchemaVersion()-1)

@@ -1223,7 +1223,7 @@ func statusFixBy(ctx context.Context, d statusDeps, owners fixOwners, panes fixe
 	if !factory {
 		row, off := statusFix(ctx, d.Store, pr.ID)
 		view := statusFixView(row, why, pr, repo)
-		if role := magnumFixer(d.Config, repo); (row == nil || row.Phase != engine.FixPhaseFixing) && panes.magnums(pr.ID, role) {
+		if role := magnumFixer(d.Config, repo); (row == nil || row.Phase != engine.FixPhaseFixing) && panes.byMagnum(pr.ID, role) {
 			view = onYourPrompt(view, role)
 		}
 		return view, off
@@ -1238,7 +1238,7 @@ func statusFixBy(ctx context.Context, d statusDeps, owners fixOwners, panes fixe
 	if view == nil && unread != "" {
 		view = &statusFixLoop{}
 	}
-	if !loop.Busy() && panes.factorys(loop.Work, role) {
+	if !loop.Busy() && panes.byFactory(loop.Work, role) {
 		view = onYourPrompt(view, role)
 	}
 	if view != nil {

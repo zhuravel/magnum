@@ -173,16 +173,16 @@ func atWork(ss []store.Session, key func(store.Session) (int64, bool)) map[int64
 	return out
 }
 
-// magnums reports whether magnum's fixer of PR id works: its open session
+// byMagnum reports whether magnum's fixer of PR id works: its open session
 // of role, the fixer role the config names for the PR's watch
 // (magnumFixer), is at work. A review role at work is a review, never the
 // fixer.
-func (p fixerPanes) magnums(id int64, role string) bool { return p.magnum[id][role] }
+func (p fixerPanes) byMagnum(id int64, role string) bool { return p.magnum[id][role] }
 
-// factorys reports whether the factory's fixer of the PR of PR work id
+// byFactory reports whether the factory's fixer of the PR of PR work id
 // works: its open session of role (config.FactoryFixerFor) on the work's
 // owner row is at work.
-func (p fixerPanes) factorys(work int64, role string) bool { return p.factory[work][role] }
+func (p fixerPanes) byFactory(work int64, role string) bool { return p.factory[work][role] }
 
 // fixerAtWork is the board's state cell of a PR whose fixer of role works
 // with no loop at work (a prompt of yours): "fixing · claude-fix", as a
