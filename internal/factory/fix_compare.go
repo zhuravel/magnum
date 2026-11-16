@@ -243,8 +243,8 @@ func (m *magnumRegistry) compareInputOf(ctx context.Context, st *store.Store, re
 	ref := PRRef{Repo: repo.FullName(), Number: pr.Number}
 	look, err := m.lookOf(ctx, st, repo, pr, true)
 	switch {
-	case err != nil:
-		return compareInput{}, "who fixes it cannot be read (" + err.Error() + ")", true, nil
+	case err != nil: // its owner row does not parse, or a read of its facts failed
+		return compareInput{}, "magnum's registry cannot read who fixes it or its facts (" + err.Error() + ")", true, nil
 	case look.HasOwner && look.Owner.Factory():
 		return compareInput{}, "factory-owned: its verdict is the factory's", false, nil
 	case look.HasOwner:
