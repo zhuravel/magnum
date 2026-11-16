@@ -30899,6 +30899,38 @@ skill versions); people add theirs to the sections before it, at the end of the 
     above; the engine's words stay as they are. Rows, each failing first (the fetch named twice):
     `TestAHandedPushsFetchPastItsBoundNamesTheFetchOnce` and the held push's
     `TestTheHeldPushFetchesTheBaseThroughTheLanesOneFetcher`.
+- **The held merge's sweep and its two edges** (2026-11-16, FU1, T4c.2's review P3-2 and P3-3, with the brief check's
+  F3).
+  - P3-2, four rows of code that was right, each proved by its mutant (fix_held_sweep_test.go):
+    `TestARestartsStartupSweepsTheHeldRefsAndFilesNoRecordNames` (the start's own call of the sweep in recover.go;
+    sweep-dropped fails it, where the old test called the sweep itself), `TestTheSweepKeepsTheRefAndFileOfARecordThatDoesNotRead`
+    (a cut record and one that cannot be read keep their work's ref and held-merge.diff; sweep-unreadable, on the
+    refs' half and on the files' half, fails both rows), `TestTheSweepRemovesAHeldRefInAnotherCloneThanItsRecordNames`
+    (sweep-other-clone fails it) and `TestAHeldPushOfAFixOfFindingsWithNoCallSaysTheFindingsWait` (a fix of findings
+    whose loop carried no call: the push needs you with "the findings wait", fix.needs_you, no fix.ended;
+    pushed-findings-ends fails it, while the old row with a carried call passes it).
+  - P3-3, a restart between the hold's turn and its record. mergeHeld writes the turn with its hold (`heldTurn`,
+    outcome merge_held) before heldEnd's raise and record, so a restart in between ran the start's sweep over a
+    ref and a diff no record named yet, and P later dropped the record heldEnd wrote ("no longer holds the merge").
+    The sweep now keeps the ref and held-merge.diff a work's turn names (`turnHold`) when the work has no record,
+    the turn settled with the hold in it at the work's cycle, and its loop is still at work (a busy phase), the
+    one state the next daemon goes on from (afterSettle, heldEnd, the record). A crash after the loop's end (the
+    phase held) and before the record keeps the old rule: no record, so the sweep removes the ref and the file and
+    P plans a new merge (`TestTheStartRemovesHeldRefsAndFilesNoRowNames`, which the busy check's mutant fails).
+    Row, failing first (the start's sweep removed the ref): `TestARestartBetweenTheHoldsTurnAndItsRecordKeepsTheHeldMerge`
+    (merge ready, then the record, then P pushes it).
+  - P3-3 with F3, magnum's registry file gone. `FixCI` answered a missing registry as a PR not found, and the
+    three paths that drop a held merge on a PR row that is gone (the tick's dropStaleHeldMerges, J3's
+    heldBlocksFix and P's heldTargetOf) dropped every held merge. The answer tells them apart now:
+    `FixCIPR.NoRegistry` (magnumRegistry.FixCI, when the file does not exist; Found stays false, so every other
+    reader of FixCI is unchanged), never a guess from Found alone, and the held merge's paths read it through
+    `heldCI`, which turns it into a read that failed (errNoMagnumRegistry, "its file does not exist"). So the tick
+    keeps every held merge and logs it once per daemon run (`Engine.heldNoRegistry`), heldBlocksFix refuses as on
+    a read error ("magnum's registry cannot read … (its file does not exist), whose merge the factory holds for
+    your y: nothing was done; ask again") and P the same way ("… nothing was pushed; ask again"), each keeping the
+    record, the ref and the file. A PR row that is gone in a registry that is there still drops
+    (`TestAHeldMergeOfAPRRowThatIsGoneIsDropped`). Rows, each failing first (dropped): `TestAMissingMagnumRegistryDropsNoHeldMerge`
+    (the tick, with its one log line; a fix's refusal; P), and the reader's `TestFixCITellsAMissingRegistryFromAPRRowThatIsGone`.
 
 ## Learned rules
 

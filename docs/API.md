@@ -15662,15 +15662,16 @@ type FixAsked struct {
     id, in order) of a decide.
 
 type FixCIPR struct {
-	Found     bool
-	Repo      store.Repo
-	PR        store.PR
-	Required  store.RequiredChecks
-	GitHub    store.GitHubRequiredChecks
-	Files     store.PRFiles
-	Listed    bool
-	HasReview bool
-	Review    store.ReviewSummary
+	Found      bool
+	NoRegistry bool
+	Repo       store.Repo
+	PR         store.PR
+	Required   store.RequiredChecks
+	GitHub     store.GitHubRequiredChecks
+	Files      store.PRFiles
+	Listed     bool
+	HasReview  bool
+	Review     store.ReviewSummary
 }
     FixCIPR is one of your PRs as magnum's registry keeps its CI, for the
     factory's CI fix (MagnumFixes.FixCI, fix_ci.go): whether magnum has
@@ -15679,7 +15680,10 @@ type FixCIPR struct {
     RequiredChecks of the [[repo]] list configured, else GitHub's), the list
     GitHub enforces on the default branch, the PR's files at the head (Files;
     Listed: the poll listed them) and magnum's last posted review (HasReview,
-    Review).
+    Review). NoRegistry says magnum's registry file does not exist,
+    so nothing was read (Found is false then too): no answer about the PR,
+    never a PR row that is gone (the held merge's checks keep the merge for it:
+    fix_held_merge.go).
 
 type FixCIPayload struct {
 	PRRef

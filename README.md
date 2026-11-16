@@ -4693,8 +4693,10 @@ stages = [
   after it, the findings of a fix wait for `magnum fix`. Each tick checks a held merge against Magnum's registry
   and, no more often than Magnum's poll, the base's tip on GitHub: one whose PR merged, closed, is no longer
   yours, or whose head, base or tip moved is dropped ("merge dropped …; P merges the parent again", the calls
-  kept), one GitHub took is settled as pushed. A fix, a CI fix or a decide asked meanwhile is refused until P
-  pushes it (after a stale one is dropped), and the factory's start removes what a hold wrote that no record names.
+  kept), one GitHub took is settled as pushed; with Magnum's registry file gone nothing is dropped (the tick logs
+  it once, and a fix or `P` is refused until it reads again). A fix, a CI fix or a decide asked meanwhile is
+  refused until P pushes it (after a stale one is dropped), and the factory's start removes what a hold wrote that
+  no record names (but a hold whose turn settled before a restart cut its record).
   A merge of the parent by request (`merge_parent`, the screens' `P`) plans
   first, fetching the base within 30 seconds: who merges what as whom, or "nothing to merge"; its y binds the merge
   to the head, the base, its tip and the conflicts it named (refused when any moved, and its loop ends quietly

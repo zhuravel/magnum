@@ -213,13 +213,21 @@ func (e *Engine) holdMerge(ctx context.Context, git MergeGit, in parentIn, id *c
 // with the hold in it (Held, so a restart before the loop's end goes on
 // from it), then what follows (afterSettle: heldEnd).
 func (e *Engine) mergeHeld(ctx context.Context, w registry.PRWork, t fixerTurn, h fixwork.HeldMerge, refused string) {
-	t.State, t.Outcome, t.Settled = turnSettled, settledMergeHeld, e.now().UTC()
-	t.Held, t.Why = &h, refused
+	t = e.heldTurn(t, h, refused)
 	if err := e.writeTurn(w, t); err != nil {
 		e.fixNote(ctx, w, "turn record", "the turn's record cannot be written ("+err.Error()+"): the settle waits")
 		return
 	}
 	e.afterSettle(ctx, w, t)
+}
+
+// heldTurn is turn t settled with the hold of h in it (outcome
+// merge_held, Held; refused, pushMerge's words of the merge), the record
+// mergeHeld writes before the loop's end and the held merge's record.
+func (e *Engine) heldTurn(t fixerTurn, h fixwork.HeldMerge, refused string) fixerTurn {
+	t.State, t.Outcome, t.Settled = turnSettled, settledMergeHeld, e.now().UTC()
+	t.Held, t.Why = &h, refused
+	return t
 }
 
 // heldEnd ends PR work w's loop l whose turn t's merge is held for your y
@@ -398,6 +406,23 @@ func (e *Engine) prDetails(ctx context.Context, w registry.PRWork) (github.PRDet
 	return d, found
 }
 
+// errNoMagnumRegistry is FixCI's NoRegistry as the held merge's checks
+// take it: magnum's registry file does not exist, which says nothing of
+// the PR (never a PR row that is gone), so no held merge is dropped for it.
+var errNoMagnumRegistry = errors.New("its file does not exist")
+
+// heldCI is FixCI's read of PR ref for the checks of the merge the factory
+// holds for it: an answer that magnum's registry file does not exist is
+// errNoMagnumRegistry, which the callers take as a read that failed (the
+// merge kept), never as a PR row that is gone (the merge dropped).
+func (e *Engine) heldCI(ctx context.Context, ref PRRef) (FixCIPR, error) {
+	ci, err := e.d.Fixes.FixCI(ctx, ref, nil)
+	if err == nil && ci.NoRegistry {
+		return ci, errNoMagnumRegistry
+	}
+	return ci, err
+}
+
 // heldMergesRead are the merges the factory holds for your y, as their
 // records read now: of the PR works no loop is at work on (a held merge's
 // push, in phase pushing, is its job's).
@@ -431,12 +456,20 @@ func (e *Engine) tendHeldMerges(ctx context.Context) {
 // GitHub and is settled as pushed (heldLanded); one that went stale
 // (HeldStale: on the registry's row, and on GitHub's Details when they were
 // due a read: heldTipDue) is dropped. A record that changed since the read
-// is left alone (dropHeldMerge).
+// is left alone (dropHeldMerge). With magnum's registry file gone every
+// held merge is kept, and the log says so once per run.
 func (e *Engine) dropStaleHeldMerges(ctx context.Context, reads []heldRead) {
 	for _, read := range reads {
 		w, h := read.w, read.h
-		ci, err := e.d.Fixes.FixCI(ctx, PRRef{Repo: w.Repo, Number: w.Number}, nil)
+		ci, err := e.heldCI(ctx, PRRef{Repo: w.Repo, Number: w.Number})
 		switch {
+		case errors.Is(err, errNoMagnumRegistry):
+			if !e.heldNoRegistry {
+				e.heldNoRegistry = true
+				e.log.Warn("fix lane: magnum's registry file does not exist: the factory keeps every merge it holds, and drops none until it "+
+					"reads it again", "path", e.d.Layout.DB())
+			}
+			continue
 		case err != nil:
 			e.log.Info("fix lane: magnum's registry of a PR with a held merge", "work", w.ID, "err", err)
 			continue
@@ -565,14 +598,15 @@ func (e *Engine) liftHeld(ctx context.Context, w registry.PRWork) {
 // dropped (as P drops it) and the fix goes on, since an autofix refused
 // for it would never be tried again. Only a held merge that is neither
 // refuses. acted says it settled or dropped one, so the caller reads the
-// work again.
+// work again. With magnum's registry file gone it refuses as on a read that
+// failed (heldCI), the merge kept.
 func (e *Engine) heldBlocksFix(ctx context.Context, w registry.PRWork, pr PRRef) (acted bool, err error) {
 	read, ok := e.heldMergeOf(w)
 	if !ok || e.d.Fixes == nil {
 		return false, nil
 	}
 	label, h := prLabel(pr), read.h
-	ci, err := e.d.Fixes.FixCI(ctx, pr, nil)
+	ci, err := e.heldCI(ctx, pr)
 	switch {
 	case err != nil:
 		return false, fmt.Errorf("magnum's registry cannot read %s (%w), whose merge the factory holds for your y: nothing was done; ask again", label, err)
@@ -598,8 +632,12 @@ func (e *Engine) heldBlocksFix(ctx context.Context, w registry.PRWork, pr PRRef)
 // unless its PR work's record names that clone, and a held-merge.diff in a
 // PR work's folder goes unless that folder's record names it. A record that
 // does not read keeps its work's refs and file, and a registry that cannot
-// say removes nothing. It lists no ref under magnum's refs/magnum/held/ and
-// touches no file of magnum's reviews directory.
+// say removes nothing. A work with no record whose loop is at work on a
+// turn that settled with the hold in it (turnHold: a restart between the
+// turn and the record, which the next daemon writes as it goes on from the
+// turn) keeps the ref and the file the turn's hold names. It lists no ref
+// under magnum's refs/magnum/held/ and touches no file of magnum's reviews
+// directory.
 func (e *Engine) sweepHeldMerges(ctx context.Context) {
 	git := e.mergeGit()
 	rows, err := e.reg.PRWorkIn(ctx, registry.PRWorkIdle, registry.PRWorkQueued, registry.PRWorkFixing, registry.PRWorkLocalReview,
@@ -609,6 +647,7 @@ func (e *Engine) sweepHeldMerges(ctx context.Context) {
 		return
 	}
 	records := map[int64]string{} // the clone each record names ("" for one that does not read)
+	spared := map[string]bool{}   // the held-merge.diff files a turn's hold names, its record not written yet
 	var clones []string
 	for _, w := range rows {
 		raw, err := os.ReadFile(e.heldPath(w))
@@ -619,6 +658,12 @@ func (e *Engine) sweepHeldMerges(ctx context.Context) {
 			clones = append(clones, h.Clone)
 		case !errors.Is(err, fs.ErrNotExist):
 			records[w.ID] = ""
+		default:
+			if h, ok := e.turnHold(w); ok {
+				records[w.ID] = h.Clone
+				clones = append(clones, h.Clone)
+				spared[h.Diff] = true
+			}
 		}
 		if e.d.Copies != nil {
 			if clone, err := e.d.Copies.FixClone(ctx, w); err == nil {
@@ -633,7 +678,25 @@ func (e *Engine) sweepHeldMerges(ctx context.Context) {
 			e.sweepHeldRefs(ctx, git, dir, records)
 		}
 	}
-	e.sweepHeldFiles()
+	e.sweepHeldFiles(spared)
+}
+
+// turnHold is the merge PR work w's turn holds (fixerTurn.Held) when the
+// turn settled with the hold in it and its loop is still at work on it: a
+// restart came between mergeHeld's turn and heldEnd's record, and the next
+// daemon goes on from the turn (afterSettle: heldEnd), which writes the
+// record. false for any other turn, and for a loop that ended (a crash after
+// the loop's end and before the record leaves no record for P: the sweep
+// removes its ref and file, and P plans a new merge).
+func (e *Engine) turnHold(w registry.PRWork) (fixwork.HeldMerge, bool) {
+	if !registry.PRWorkBusy(w.Phase) {
+		return fixwork.HeldMerge{}, false
+	}
+	t, ok, err := e.readTurn(w)
+	if err != nil || !ok || t.State != turnSettled || t.Outcome != settledMergeHeld || t.Held == nil || t.Cycle != w.Cycle {
+		return fixwork.HeldMerge{}, false
+	}
+	return *t.Held, true
 }
 
 // sweepHeldRefs deletes the refs under refs/magnum/factory-held/ of dir
@@ -658,14 +721,18 @@ func (e *Engine) sweepHeldRefs(ctx context.Context, git MergeGit, dir string, re
 
 // sweepHeldFiles removes each held-merge.diff in a PR work's folder whose
 // record (held-merge.json beside it) is gone or names another diff; one
-// beside a record that does not read stays.
-func (e *Engine) sweepHeldFiles() {
+// beside a record that does not read stays, and so does one a turn's hold
+// names before its record is written (spared).
+func (e *Engine) sweepHeldFiles(spared map[string]bool) {
 	files, err := filepath.Glob(filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(e.d.Layout.FactoryPRWork("o/r", 1)))), "*", "*", "*",
 		fixwork.HeldMergeFile))
 	if err != nil {
 		return
 	}
 	for _, path := range files {
+		if spared[path] {
+			continue
+		}
 		raw, err := os.ReadFile(filepath.Join(filepath.Dir(path), heldMergeFile))
 		switch {
 		case err == nil:

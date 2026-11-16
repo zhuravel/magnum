@@ -79,8 +79,9 @@ type heldTarget struct {
 // held went stale on magnum's registry (dropped: P plans a new merge). A
 // drain, a push of it at work, a round of magnum's in flight, a fixer that
 // is no fixer App, a fork and a branch the bot never pushes to are refused,
-// the merge kept held; a merge magnum's registry has as the PR's head is
-// settled as pushed, and answered so (res).
+// the merge kept held, and so is a read of magnum's registry that failed or
+// found no registry file (heldCI); a merge magnum's registry has as the
+// PR's head is settled as pushed, and answered so (res).
 func (e *Engine) heldTargetOf(ctx context.Context, ref PRRef) (t heldTarget, res string, handled bool, err error) {
 	w, rerr := e.reg.PRWorkOf(ctx, ref.Repo, ref.Number)
 	switch {
@@ -106,7 +107,7 @@ func (e *Engine) heldTargetOf(ctx context.Context, ref PRRef) (t heldTarget, res
 	case e.d.Fixes == nil:
 		return keep(errNoFixLane)
 	}
-	ci, cerr := e.d.Fixes.FixCI(ctx, ref, nil)
+	ci, cerr := e.heldCI(ctx, ref) // fix_held_merge.go: magnum's registry file gone is a read that failed, the merge kept
 	switch {
 	case cerr != nil:
 		return keep(fmt.Errorf("magnum's registry cannot read %s (%w): nothing was pushed; ask again", label, cerr))
