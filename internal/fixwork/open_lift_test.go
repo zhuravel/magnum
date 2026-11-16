@@ -8,6 +8,7 @@ package fixwork
 
 import (
 	"maps"
+	"reflect"
 	"slices"
 	"strconv"
 	"testing"
@@ -154,4 +155,102 @@ func TestALedgersCloneSharesNothingWithIt(t *testing.T) {
 	case l.Asked.Refused != "" || l.Asked.Keys[0] != "a":
 		t.Errorf("the clone's request is the ledger's: %+v", l.Asked)
 	}
+}
+
+// A ledger's clone shares the backing of none of its fields, walked by
+// reflection: every map, slice and pointer field, in nested structs, a
+// slice's elements, a map's values and a pointer's target too, is filled
+// first, so a shared one cannot hide as nil, and the clone's must be its
+// own. A map, slice or pointer field a later branch adds to Ledger fails
+// here until Clone copies it (TestALedgersCloneSharesNothingWithIt names
+// today's fields by hand).
+func TestALedgersCloneSharesTheBackingOfNoField(t *testing.T) {
+	var l Ledger
+	fillRefs(t, "Ledger", reflect.ValueOf(&l).Elem())
+	if n := sharedRefs(t, "Ledger", reflect.ValueOf(l), reflect.ValueOf(l.Clone())); n == 0 {
+		t.Fatal("no map, slice or pointer field was walked")
+	}
+}
+
+// fillRefs makes every map, slice and pointer in v non-nil, with one
+// element (a map one entry), recursively; a time.Time is a value. A field
+// it cannot fill (unexported, an interface, a channel or a func) fails t.
+func fillRefs(t *testing.T, path string, v reflect.Value) {
+	t.Helper()
+	switch v.Kind() {
+	case reflect.Struct:
+		if v.Type() == reflect.TypeFor[time.Time]() {
+			return
+		}
+		for i := range v.NumField() {
+			f := v.Type().Field(i)
+			if !f.IsExported() {
+				t.Errorf("%s.%s is unexported: this test cannot fill it", path, f.Name)
+				continue
+			}
+			fillRefs(t, path+"."+f.Name, v.Field(i))
+		}
+	case reflect.Pointer:
+		v.Set(reflect.New(v.Type().Elem()))
+		fillRefs(t, path, v.Elem())
+	case reflect.Slice:
+		v.Set(reflect.MakeSlice(v.Type(), 1, 1))
+		fillRefs(t, path+"[0]", v.Index(0))
+	case reflect.Map:
+		k, e := reflect.New(v.Type().Key()).Elem(), reflect.New(v.Type().Elem()).Elem()
+		fillRefs(t, path+"[key]", k)
+		fillRefs(t, path+"[value]", e)
+		v.Set(reflect.MakeMap(v.Type()))
+		v.SetMapIndex(k, e)
+	case reflect.Array:
+		for i := range v.Len() {
+			fillRefs(t, path+"["+strconv.Itoa(i)+"]", v.Index(i))
+		}
+	case reflect.Interface, reflect.Chan, reflect.Func, reflect.UnsafePointer:
+		t.Errorf("%s is a %s: this test cannot fill it", path, v.Kind())
+	}
+}
+
+// sharedRefs fails t for each map, slice or pointer in a, the ledger,
+// whose backing b, its clone, shares, walked as fillRefs fills them; it
+// returns how many it compared.
+func sharedRefs(t *testing.T, path string, a, b reflect.Value) int {
+	t.Helper()
+	n := 0
+	switch a.Kind() {
+	case reflect.Struct:
+		if a.Type() == reflect.TypeFor[time.Time]() {
+			return 0
+		}
+		for i := range a.NumField() {
+			n += sharedRefs(t, path+"."+a.Type().Field(i).Name, a.Field(i), b.Field(i))
+		}
+	case reflect.Pointer, reflect.Slice, reflect.Map:
+		n++
+		if !a.IsNil() && a.Pointer() == b.Pointer() {
+			t.Errorf("%s: the clone shares it with the ledger", path)
+			return n
+		}
+		switch a.Kind() {
+		case reflect.Pointer:
+			if !a.IsNil() && !b.IsNil() {
+				n += sharedRefs(t, path, a.Elem(), b.Elem())
+			}
+		case reflect.Slice:
+			for i := range min(a.Len(), b.Len()) {
+				n += sharedRefs(t, path+"["+strconv.Itoa(i)+"]", a.Index(i), b.Index(i))
+			}
+		default:
+			for _, k := range a.MapKeys() {
+				if bv := b.MapIndex(k); bv.IsValid() {
+					n += sharedRefs(t, path+"[key]", a.MapIndex(k), bv)
+				}
+			}
+		}
+	case reflect.Array:
+		for i := range a.Len() {
+			n += sharedRefs(t, path+"["+strconv.Itoa(i)+"]", a.Index(i), b.Index(i))
+		}
+	}
+	return n
 }
