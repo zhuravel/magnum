@@ -53,13 +53,16 @@ const fixImportedFile = "imported.json"
 // optional calls and the held fix it queued, and what the import took of
 // magnum's records (Took: by kind, ImportKinds, the digest of the record as
 // it wrote it, recordDigest; a kind it took nothing of is absent), which
-// `magnum factory fix --imported` compares magnum's rows with.
+// `magnum factory fix --imported` compares magnum's rows with. Took is
+// written even when the import took nothing ({}: magnum had none of the
+// kinds), so that it stays apart from no record of what was taken (null,
+// or no key: an import of a build before T4d.6).
 type fixImported struct {
 	Flipped  time.Time              `json:"flipped"`
 	Calls    map[string]time.Time   `json:"calls,omitempty"`
 	Optional []fixwork.OptionalCall `json:"optional,omitempty"`
 	Held     *fixwork.HeldFix       `json:"held,omitempty"`
-	Took     map[string]string      `json:"took,omitempty"`
+	Took     map[string]string      `json:"took"`
 }
 
 // importedCalls are the calls and optional calls the import took of

@@ -31873,6 +31873,18 @@ skill versions); people add theirs to the sections before it, at the end of the 
     what the build does; the CLI's fix commands for a PR the factory fixes (T7) are what it still lacks, and the
     refusal of "on" stays until T7's last commit. No non-test file of internal/engine changed.
 
+- **The switch day's tools: an import that took nothing, and the cycles of an earlier flip** (2026-11-16, T4d.6's
+  follow-up: the reviewer's P3-1 and P3-2 on 522a7cfa, with the brief check's E1 to E3).
+  - An import that took nothing (found while building P3-2's row, on 522a7cfa). A PR handed over with none of
+    magnum's records of the eight kinds (a quiet PR on a watch whose autofix is not "open", where magnum's look keeps
+    no ledger) was a failure of `--imported`, "its import kept no record of what it took", and would have stopped step
+    7: noteTook wrote what it took as an empty map, which imported.json's `took,omitempty` dropped, and tookRecord
+    reads no took as an import of a build before T4d.6. Took is now written always: `{}` when the import took nothing,
+    still apart from null or no key, which stay no record. A record an import wrote between 522a7cfa and this fix
+    would read as no record, but none can exist: `[factory] fix` has been off since. Row, failing first:
+    TestAPRHandedOverWithNoRecordsShowsNoDifference (the file holds `"took": {}`, no difference, 0 and 0 per kind; a
+    record with no took key still a failure).
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill
