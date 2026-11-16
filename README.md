@@ -4179,6 +4179,19 @@ the `c` key of the board, the status dashboard and the factory screen start a CI
   /compact)`), and `--json` has it as the loop's `context`; one whose settle confirms the push while GitHub does
   not answer says `confirming the push of e6c1f37 (GitHub does not answer)` there (`confirm` in the JSON), and
   the board's cell `fixing 1/3 · confirming e6c1f37`. `magnum tui --json` has `fixing`, `fix_loop` (a loop in either phase), `fix_off`, `fixer` (the login the fixer pushes and replies as) and `held_merge` (the `held-merge.diff` of a merge of the parent magnum holds for your y).
+- A PR handed to the factory (its owner row names it: Handing PRs to the factory) shows the factory's loop, read
+  from the factory's registry and its PR work's folder, read only, once per refresh, never Magnum's rows of the PR
+  from before the handover: the same words where the state is Magnum's too (`fixing 1/3 · fx-fixer`, a loop
+  waiting for its re-review, `fix off`, a push it confirms), and its own where only its loop has the state: its
+  cycle's local round (`fixing 1/3 · local review` on the board, `cycle 1 of 3 · fx-fixer · local review` on the
+  `magnum status` card), its push (`· pushing`) and a next cycle in line (`waits in line` on the card). Its opt-out
+  is the factory's, `f`'s question names the factory's fixer's login, `e` opens the factory's `held-merge.diff`, and
+  `magnum fix --wait` on a fix it holds in line says when it starts in the words of its verdict ("the fix starts
+  when one of 2 fix loops is free (…)"). `--json` of `magnum status` marks such a loop `"factory": true` with the
+  factory's phase. A factory registry that cannot be read says so instead of any loop ("the factory fixes this PR,
+  and its fix loop cannot be read (…)": the board's card, `fix_unread` in `magnum tui --json`, the status card's
+  `fix:` line, `unread` in its JSON). Until the CLI's fix commands reach the factory, `K`, `F`, `d` and `P` on such a
+  PR still go to Magnum, which refuses them, saying the factory fixes the PR; `e` works.
 - `magnum logs <ref>` shows `fix.start`, `fix.conflict_unchecked`, `fix.compacted`, `fix.fresh_session`, `fix.context_unknown`,
   `fix.pushed`, `fix.push_confirming`, `fix.push_confirmed`, `fix.push_confirmed_late`, `fix.replied`, `fix.waiting`,
   `fix.round_ignored`, `fix.needs_you`, `fix.time_up`,
@@ -4343,7 +4356,11 @@ or whether `--handover all` stands, `d` asks you to try again shortly.
   files, which the judge reads as data. A factory registry or a round that cannot be read gets a plain
   re-review, with one log line, and an older factory that names no round gets one too. The round's start event
   says which it ran (`local check (the judge alone on the factory's local round)`, else `local_full` with
-  why), and its `fix.factory_round` ends the factory's re-review as any round's does, marked `local_check`.
+  why), and its `fix.factory_round` ends the factory's re-review as any round's does, marked `local_check`. The
+  board calls it the same, never a re-review: the card's LAST ROUND says `local check (the judge alone on the
+  factory's local round): judge only`, its running row `local check` after the pill, `magnum tui --json` has
+  `local_check`, and `magnum status` names one in flight (`trial#740 (local check)`, `local check (…) in
+  progress`). One still in line reads as a re-review: the daemon decides the local check when the round starts.
 - While the factory's fixer works on a PR it fixes, the PR's next round waits for it, as for Magnum's own
   fixer ("re-review waits for the factory's fixer (fix cycle 1 of 3)"), `magnum review` is refused, and the
   status comment says the fixes are being applied. The factory's own re-review of its push goes on, and
@@ -4661,8 +4678,9 @@ stages = [
   CI fixes from it, re-running a run that started no job, starting the CI workflow where a required check did not
   run and raising and lifting its needs you by request, starts autofix = "own"'s loops and has the switch day's
   checks of its fixes against Magnum's and the sandbox's fault (`magnum factory fix --compare`, `--imported` and
-  `--fault confirm`, under Handing PRs to the factory), but the CLI's fix commands for a PR the factory fixes come with
-  the next build of the fix lane, so
+  `--fault confirm`, under Handing PRs to the factory), and the board, `magnum status` and the factory screen read its
+  loop of a PR it fixes (below), but the CLI's fix commands for a PR the factory fixes come with the next builds of the
+  fix lane, so
   `magnum
   config` (which `magnum install`, `daemon-restart` and `factory install` run with the build that will run) fails on
   it, and a daemon that starts on it anyway takes it as `"off"` and says so in its log. What the lane does once the key is on: it imports, once per handover, the records
@@ -6247,7 +6265,13 @@ line and `e` for the report), unless a fix loop works on it. Its WAITED counts f
 write of its row. Every other one waits in WAITS ON OTHERS, beside the tasks whose PRs wait alike, in the words a
 published task's row has (`agent: magnum fixes #4612 (cycle 1 of 5)`, `CI: CI at a1b2c3d`, `reviewers: all 3
 findings fixed at a1b2c3d · asked rev-bob 2h ago`, `magnum: looking at #4613`): the same state is never in two
-groups. A PR magnum's look leaves alone (a baseline, a mute, a watch whose `include_own` is false; without a
+groups. A PR handed to the factory reads the factory's loop, as it reads the factory's verdict: the same words, and
+its own for the states only its loop has (`agent: magnum fixes #4612 (cycle 1 of 5, local review)`, `…, pushing)`,
+`…, waits in line)`; the card's FIX LOOP line `cycle 1 of 5 by fx-fixer since 08:55 · local review · K stops it`),
+your opt-out of its fixes, its fix held in line (`magnum's fixer takes them when one of 2 fix loops is free (…)`),
+its held merge (`e` opens its `held-merge.diff` first) and what its fixer left (`fx-fixer left you 2 items`, `e`
+opens its report, which the factory's fixer writes under Magnum's reviews directory); a loop that cannot be read
+says so on the row's long form, its help line and the card's FIX LOOP line, never with Magnum's rows of the PR. A PR magnum's look leaves alone (a baseline, a mute, a watch whose `include_own` is false; without a
 fresh verdict, a baseline or one magnum does not review, whatever the watch's autofix) waits in LEFT ALONE, as a
 published task's PR in that state does, between WAITS ON OTHERS and DONE TODAY, oldest first, dim, with why
 (`#4606 is yours to follow: it was open before magnum first synced the repository`, `#4607 is muted: U on the

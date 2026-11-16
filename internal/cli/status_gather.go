@@ -1079,10 +1079,11 @@ func statusQueueMarks(ctx context.Context, st *store.Store, queue []statusPRLine
 	}
 }
 
-// statusFixMarks are the PRs (by id) with a fix loop in either phase (an
-// engine.KVPRFix row, readable or not) and the PRs switched out of autofix
-// (an engine.KVPRFixOff row): two queries, whatever the number of PRs. A
-// registry that cannot say leaves both nil.
+// statusFixMarks are the PRs (by id) with a fix loop of magnum's in either
+// phase (an engine.KVPRFix row, readable or not) and the PRs switched out of
+// magnum's autofix (an engine.KVPRFixOff row): two queries, whatever the
+// number of PRs. A registry that cannot say leaves both nil. The PRs the
+// factory fixes are marked by its loop instead (statusFactoryMarks).
 func statusFixMarks(ctx context.Context, st *store.Store) (loops, offs map[int64]bool) {
 	read := func(glob string, key func(int64) string) map[int64]bool {
 		keys, err := st.KVKeys(ctx, glob)
@@ -1176,9 +1177,10 @@ func statusSnooze(ctx context.Context, st *store.Store, prID int64, now time.Tim
 	return z, ok && z.Active(now)
 }
 
-// statusFix is the PR's fix loop and its opt-out of autofix (an opt-out
-// whose row cannot be read is still one, with no time or author); nil when
-// it has none or the registry cannot say.
+// statusFix is magnum's fix loop of the PR and its opt-out of autofix (an
+// opt-out whose row cannot be read is still one, with no time or author);
+// nil when it has none or the registry cannot say. statusFixBy reads the
+// factory's of a PR it fixes instead.
 func statusFix(ctx context.Context, st *store.Store, prID int64) (*engine.FixState, *engine.FixOff) {
 	var loop *engine.FixState
 	var off *engine.FixOff

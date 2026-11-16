@@ -767,7 +767,8 @@ func boardFixOf(ctx context.Context, st *store.Store, cfg *config.Config, layout
 	}
 }
 
-// boardFix is the PR's fix loop as the board shows it: fixing is its state
+// boardFix is magnum's fix loop of a PR magnum fixes (boardFixOf reads the
+// factory's of a PR it fixes) as the board shows it: fixing is its state
 // cell while the fixer works ("fixing 1/3 · claude-fix", engine.FixState.Short;
 // "" otherwise), loop whether it has a loop in either phase (its
 // engine.KVPRFix row exists, so K aborts it), and off whether it was switched

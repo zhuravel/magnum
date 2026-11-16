@@ -31914,6 +31914,98 @@ skill versions); people add theirs to the sections before it, at the end of the 
     and keeps it so (magnum's ledger as it was, the factory's first cycle after the import handed). No migration, no
     new key, no export changed, no file of internal/engine changed.
 
+- **The screens read the factory's fix loop of a PR it fixes** (2026-11-16, T7a of the fix loop's move, the first of
+  T7's four branches). Before, the board, `magnum status` and the factory screen read magnum's fix rows alone. So a PR
+  handed to the factory showed magnum's loop from before its flip, or nothing of the factory's. Now each reader first
+  takes who fixes the PR. Then it reads the records of that owner alone. No action changes in this branch.
+  - Who fixes the PR (ruling R3). `fixwork.FactoryFixes` reads one owner row, and `FactoryFixed` reads every owner row
+    in one query (`KVPRFixOwnerGlob`). A row that parses and names the factory is the factory's. No row, a row of the
+    way back and a row that does not parse read as magnum's, as the factory screen's verdict reads them. A reader
+    fails open. An action refuses such a row (T7c).
+  - The reader. `factoryread.ReadFixLoops` reads the PRs that a caller asks for. `ReadEveryFixLoop` reads every row,
+    for a reader that asks in several passes of one refresh. Both open the registry read only, never create it and
+    never migrate it, as LeaseOf and FixJobs do. One call opens the registry once and reads every row in one query
+    (G1). If a caller asks for the loop of a PR, `FixLoops.Of` reads the folder of its PR work, one time only.
+  - Named columns (G2). The reader asks `pragma_table_info(pr_work)` for the columns, and it reads only the columns
+    that the registry has. A factory of another build can lack a column (between `make build` and `magnum factory
+    install`). Then that field is empty, and no PR becomes unreadable. The exact schema check of
+    `registry.OpenReadOnly` makes every factory PR unreadable during that time, so the reader does not use it.
+  - What `FixLoop` holds. From pr_work: the phase, the head, the cycle, the cap and your opt-out (fix_off). From
+    loop.json: the start, who asked, the last report and the calls of the fixer. Also the end of the loop and the
+    attention that the factory raised (Refused tells that magnum kept its own). From turn.json of the current cycle:
+    the context and the push that the settle checks on GitHub. From open.json: the verdict. The held merge comes from
+    held-merge.json. If held-merge.diff is a regular file in the PR work's folder, the reader names it.
+  - Opens of the factory's registry per refresh. The board opens it one time. `magnum status` opens it one time, and
+    its card uses the same read. A frame of the factory screen opens it one time (`withFactoryLoops` covers PRStates
+    and OwnPRs). The factory daemon's tick opens it one time per PRStates. If the factory fixes none of the PRs, no
+    read happens.
+  - The words (ruling R5). Where the state is the same, the words are magnum's: "fixing 1/3 · fx-fixer", a loop that
+    waits for its re-review, fix off, the calls per thread. A push that the settle confirms says "confirming the push
+    of b2b2b2b (GitHub does not answer)", not "pushing". Three states exist only in the factory's loop, and they get
+    their own words (`factoryread.PhaseDoing`): "local review", "pushing" and "waits in line". The board shows "fixing
+    1/3 · local review". The status card shows "cycle 1 of 3 · fx-fixer · local review". The factory screen shows
+    "magnum fixes #4530 (cycle 2 of 5, local review)".
+  - A registry that cannot be read. The PR says "the factory fixes this PR, and its fix loop cannot be read (<cause>)"
+    (`factoryread.Unreadable`). It shows no loop, no opt-out and no held merge, and never magnum's rows. The board's
+    card shows the words (`PRBoardRow.FixUnread`, `fix_unread` in `magnum tui --json`). The status card's fix line
+    shows them (`unread` and `"factory": true` in its JSON). The factory screen shows them on the row and on the FIX
+    LOOP line (`PRState.FixUnread`). A loop.json that does not read keeps the facts of the registry, and it adds its
+    own words. The tui does not know the owner. It shows the fields that its sources fill.
+  - The held fix. The factory's held fix is its first cycle in line (T4a.3b). Its verdict gives the start of that cycle
+    ("a fix is queued: it starts <when>", now `fixwork.QueuedFixWords`). `magnum fix --wait` and the factory screen use these
+    words (`FixLoop.Starts`). Without such a verdict, they say "at the factory's next tick" (`QueuedFixNextTick`). The
+    factory writes a verdict for autofix = "open" only. Magnum's `fix_held` row of such a PR is not read.
+  - The fixer's report (what we found). The factory's runtime starts each fixer run through an agents.Manager with the
+    layout of the factory daemon. So the report is under magnum's reviews directory: `ReviewDir("factory-fix", "fix",
+    <pr_work id>, <sha>)/fx-fixer.md`. The factory's raise names the report as magnum's attention does
+    (`fixwork.LoopNeedsText`, and capWords for the cap). So fixerReport reads it with no change, and `e` and FixNeeds
+    work for such a PR. `TestPRStatesReadsTheFactoryFixersNeedsYouFromItsReport` keeps it so. It passes on the base:
+    it records a finding, not a fix.
+  - The held merge (carry-over 8, the `e` half). The board, the dashboard and the factory screen name the factory's
+    held-merge.diff for a PR that the factory fixes. They never name magnum's held merge of it. The factory screen
+    names it only while the PR needs you, as it does for magnum's. `P` is T7c's.
+  - Carry-over 5. The four tests of status_fix_test get twins beside them. The marks of the dashboard
+    (statusFactoryMarks) use the factory's loop and opt-out in place of magnum's rows of such a PR.
+  - Carry-over 6. roundWhyOf reads `local_check` from the round's start event into `tui.RoundWhy.LocalCheck`. The board
+    and `magnum status` (statusLocalCheck reads the newest start event of a PR in a round) call it
+    `tui.LocalCheckPhrase`. These are the engine's localCheckWords, never "re-review". The running row says "local
+    check" after the pill, as a continue says its word. There is no new glyph. The engine's queued wait does not
+    change. Dispatch decides the local check at the start of the round. Thus a round in line reads as a re-review.
+  - Until T7c (G3). With these readers, the screens offer K, F, d and P on a PR that the factory fixes. These keys still
+    go to magnum. Magnum refuses a PR that the factory fixes in its own words (engine/fix.go's ownerRefusal, and
+    factoryAttentionRefusal for `d`). Nothing reaches the factory until T7c routes the keys. Nothing is live while
+    `[factory] fix = "on"` stays refused. The refusal stays. Its words, the comment of the defaults and the README now
+    count these readers as done. `e` opens the factory's diff now.
+  - Left for later. The verdict line of your PR on the board (ownPRsSource) still reads magnum's verdict row of a PR
+    that the factory fixes. That row gets old after the flip. The factory screen reads the factory's verdict.
+  - Exports for T7c and T7d. `fixwork.FactoryFixes`, `FactoryFixed` and `KVPRFixOwnerGlob`. `factoryread.ReadFixLoops`,
+    `ReadEveryFixLoop`, `FixLoops.Of` and `FixLoop` with `Busy`, `Running`, `Queued`, `Doing`, `Short`, `State` and
+    `Starts`. Also `FixAttention`, `PhaseDoing` and `Unreadable`.
+  - Tests. Each test was written first. In fixwork: `TestAReaderTakesOnlyAParsedFactoryRowAsTheFactorys`. In
+    factoryread: `TestReadFixLoopsReadsEachPRsLoopInOnePass`, `TestEveryFixLoopReadsAFolderOnlyWhenItsLoopIsAskedFor`,
+    `TestAFixLoopReadsItsTurnAndWhenItsQueuedFixStarts`, `TestAFixLoopThatDoesNotReadSaysSo`,
+    `TestReadFixLoopsWritesNothingAndNeverMigrates` and `TestAFixLoopRegistryWithoutAColumnLeavesThatFieldEmpty`. In
+    the factory: `TestTheScreensReadTheLoopRecordTheFactoryWrites`, which checks the reader against writeLoop,
+    writeTurn and writeHeld.
+  - Twins beside their magnum tests. The four of status_fix_test:
+    `TestBoardRowsAndTheStatusCardCarryTheFactorysFixLoop`, `TestTheStatusCardNamesTheFactorysFixerCompaction`,
+    `TestAFactoryLoopThatConfirmsItsPushSaysSoAndHoldsNoDrain` and
+    `TestTheStatusCardSaysWhatToDoPerThreadForTheFactorysLoop`. Also `TestTheBoardReadsTheFactorysLoopOfAPRItFixes`
+    (the reader rows of tui/prboard_fix_test, at the cli layer, with one read per refresh) and
+    `TestTheBoardSaysWhenTheFactorysLoopCannotBeRead`. In held_merge_test:
+    `TestTheBoardRowOfAFactorysHeldMergeSaysMergeReadyAndNamesItsDiff` and
+    `TestStatusDashDataCarriesTheFactorysHeldMergeAndLoop`. In fix_test:
+    `TestFixWaitOnAFixTheFactoryHoldsInLineSaysWhenItStarts`. In magnum_fixer_test:
+    `TestPRStatesReadsTheFactoryFixersNeedsYouFromItsReport` and `TestPRStatesNameAFactorysHeldMergesDiffFirst`. The
+    three of screen_fixer_test. `TestAPublishedTaskShowsItsPRsFactoryFixLoop`. Beside the factory's verdict test:
+    `TestPRStatesReadTheFactorysLoopOfAPRItFixes` and `TestPRStatesSayWhenTheFactorysLoopCannotBeRead`. In the tui:
+    `TestTheFactoryScreensEOpensTheFactorysHeldMergesDiff` and `TestTheBoardCardSaysAFixLoopThatCannotBeRead`.
+  - Tests of carry-over 6: `TestBoardRoundFactsNameALocalCheck`, `TestStatusNamesALocalCheck`,
+    `TestTheCardNamesALocalCheck` and the local check row of roundKindCases.
+  - Some twins only show what the screen already draws for any owner: the three of screen_fixer_test and the tui's
+    held merge. They pass on the base. Every other row fails on the base, and the mutant of each guard fails its row.
+    No migration, no new key, no file of internal/engine changed.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

@@ -938,8 +938,9 @@ fix = "off"                       # "on": the factory fixes your own PRs (the fi
                                   # required check did not run and raising and lifting its needs you by request,
                                   # starts autofix = "own"'s loops and has the switch day's checks of its fixes
                                   # against magnum's and the sandbox's fault (`magnum factory fix --compare`,
-                                  # `--imported`, `--fault confirm`), but the CLI's fix commands for a factory PR come
-                                  # with the next build of the fix lane;
+                                  # `--imported`, `--fault confirm`), and the board, `magnum status` and the factory
+                                  # screen read its loop of a PR it fixes, but the CLI's fix commands for a factory PR
+                                  # come with the next builds of the fix lane;
                                   # `magnum config` fails on it, and the daemons take it as "off"
 fix_max_active = 2                # fix loops at once across your PRs, in fix copies and per-PR checkouts alike (at
                                   # least 1); fixes do not count toward max_active
