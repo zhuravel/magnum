@@ -14870,6 +14870,10 @@ var ErrNoWorkflowsToken = errors.New("mints no token that may write workflows")
 var FixKinds = []string{ReqFix, ReqFixOff, ReqFixOn, ReqFixDone, ReqFixDecide, ReqFixCI, ReqMergeParent, ReqFixStop, ReqHandoff}
     FixKinds are the factory's PR request kinds.
 
+var ImportKinds = []string{"fix_off", "fix_seen", "ci_fix", "ci_dispatch", "ci_rerun", "fix_calls", "optional_calls", "fix_held"}
+    ImportKinds are the kinds of magnum's records the import takes, by magnum's
+    key (pr.<id>.<kind>), in the order the check prints them.
+
 var ReproductionOptions = []string{"give a hint", "take the other cause", "try Docker or a staging", "drop"}
     ReproductionOptions are the options of the question a bug that did not
     reproduce asks (spec 6.3), in the judge's prompt's words: one of them is
@@ -16083,6 +16087,50 @@ func (h Hold) StopsEveryStage() bool
     herdr's hold and the machine's infrastructure hold, which the tick answers
     by advancing no task (Tick's advance). A repository's infrastructure hold
     (Repo set) holds its copies alone.
+
+type ImportCheck struct {
+	Kinds       []ImportKind `json:"kinds"`
+	PRs         []ImportedPR `json:"prs"`
+	Apart       []ApartPR    `json:"apart"`
+	Differences int          `json:"differences"`
+}
+    ImportCheck is `magnum factory fix --imported`'s answer: per kind,
+    how many of the PRs it compared have the record in magnum's registry and
+    how many the import took; each PR with a difference or a record the factory
+    moved since its import; each PR listed apart and why; and the differences,
+    a failure apart included (the command exits 1 on any).
+
+func CheckImports(ctx context.Context, l paths.Layout, cfg *config.Config) (ImportCheck, error)
+    CheckImports is `magnum factory fix --imported` over the registries of
+    layout l, configured by cfg (the file's doc). It opens magnum's registry
+    read only and the factory's with mode=ro (registry.OpenReadOnly), never
+    migrating either, reads no GitHub and writes nothing, so it runs beside both
+    daemons. No factory registry has imported nothing.
+
+type ImportDiff struct {
+	Kind     string `json:"kind"`
+	Magnum   string `json:"magnum"`
+	Imported string `json:"imported"`
+}
+    ImportDiff is one kind magnum has otherwise than the import took it:
+    the digest of each side's record ("" for none).
+
+type ImportKind struct {
+	Kind     string `json:"kind"`
+	Magnum   int    `json:"magnum"`
+	Imported int    `json:"imported"`
+}
+    ImportKind is one kind's counts: the PRs magnum has the record of, and those
+    the import took it of.
+
+type ImportedPR struct {
+	PR    string       `json:"pr"`
+	Diffs []ImportDiff `json:"diffs,omitempty"`
+	Moved []string     `json:"moved,omitempty"`
+}
+    ImportedPR is one PR the check compared (owner/name#N): the kinds whose
+    record magnum has otherwise than the import took it, and the kinds whose
+    record the factory's own work moved since (Moved: named, not counted).
 
 type Jira interface {
 	Ticket(ctx context.Context, key string) (jira.Ticket, error)
@@ -18184,6 +18232,14 @@ func OpenDB(db *sql.DB, opts Options) (*Registry, error)
     It pins db to the one connection Open keeps, applies pending migrations
     after opts.BeforeMigrate agrees and refuses a schema newer than this binary,
     as Open does. It closes db when it fails.
+
+func OpenReadOnly(path string) (*Registry, error)
+    OpenReadOnly opens the registry at path to read alone (SQLite's mode=ro:
+    a write through the handle fails, and nothing writes the file or its WAL),
+    never creating or migrating it: a file that does not exist is an error
+    wrapping fs.ErrNotExist, and one of another schema than this build's is an
+    error, so a reader beside a factory daemon of another build reads no table
+    it does not know. `magnum factory fix --imported` reads it so.
 
 func (r *Registry) AnswerBatch(ctx context.Context, taskID int64, rev int, answers map[int]string) error
     AnswerBatch records answers (question Index -> the answer text) to the open

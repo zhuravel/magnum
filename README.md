@@ -4291,6 +4291,15 @@ or whether `--handover all` stands, `d` asks you to try again shortly.
   Magnum runs or holds in line are listed apart; one whose records the import would refuse fails. It exits 1 on
   an unexplained difference or a failure, and the day stops there; `--json` prints the same. It reads Magnum's
   registry read only and never migrates it, reads no GitHub, runs no git and writes nothing.
+- `magnum factory fix --imported` is the switch day's check once your PRs handed over: for each PR the factory
+  fixes, Magnum's records of it (`fix_off`, `fix_seen`, `ci_fix`, `ci_dispatch`, `ci_rerun`, `fix_calls`,
+  `optional_calls`, `fix_held`), which the import only reads, against what the factory's import took of each for
+  the PR's handover (the import writes it down as it takes it). It prints per kind how many PRs Magnum has the
+  record of and how many the import took it of (`fix_seen: magnum 12, imported 12`), each PR that differs, and the
+  records the factory's own look moved since the import (named, not counted). A held fix the import queued or
+  dropped counts as taken. A PR the factory worked since its import is listed apart; one not imported for its
+  handover yet, or whose import kept no record of what it took, fails. It exits 1 on any difference or failure,
+  and the day stops there; `--json` prints the same. It opens both registries read only and never migrates them.
 - The factory stops its own re-review with `magnum abort`'s request, naming its fix: only a round of that
   fix stops (also one paused mid-turn), or is taken back while it waits in line, and any other round runs on.
   Your `magnum abort` stops any round, as before. Every end of the factory's re-review is one

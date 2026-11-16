@@ -63,7 +63,8 @@ func fixCheckKV(t *testing.T, st *store.Store, key string, value any) {
 // with its usage, and an argument --compare does not take too.
 func TestFactoryFixTakesExactlyOneCheck(t *testing.T) {
 	dt, _ := fixCheckTest(t)
-	for _, args := range [][]string{{"fix"}, {"fix", "--json"}, {"fix", "--compare", "example/shop#7"}} {
+	for _, args := range [][]string{{"fix"}, {"fix", "--json"}, {"fix", "--compare", "example/shop#7"}, {"fix", "--compare", "--imported"},
+		{"fix", "--imported", "example/shop#7"}} {
 		dt.stdout.Reset()
 		dt.stderr.Reset()
 		if code := dt.run("factory", args...); code != 2 || !strings.Contains(dt.stderr.String(), "usage: magnum factory fix") {
@@ -129,5 +130,43 @@ func TestTheCompareNamesEachDifferenceAndExitsOne(t *testing.T) {
 	}
 	if len(got.PRs) != 1 || got.PRs[0].PR != "example/shop#7" || got.Unexplained == 0 || got.PRs[0].Factory.Verdict != fixwork.OpenNeedsYou {
 		t.Fatalf("--json: %+v, want #7's differences", got)
+	}
+}
+
+// --imported prints the counts per kind, and a PR the factory fixes whose
+// handover was not imported yet (no factory registry on the Mac yet)
+// fails it: exit 1. With no PR handed over, everything matches: exit 0.
+func TestFactoryFixImportedPrintsTheCountsAndStopsOnAPRNotImported(t *testing.T) {
+	dt, st := fixCheckTest(t)
+	if code := dt.run("factory", "fix", "--imported"); code != 0 || !strings.Contains(dt.stdout.String(), "fix_seen: magnum 0, imported 0") ||
+		!strings.Contains(dt.stdout.String(), "the imported records match magnum's") {
+		t.Fatalf("no PR handed over: exit %d, stdout:\n%s\nstderr: %s", code, dt.stdout, dt.stderr)
+	}
+	ctx := t.Context()
+	repo, err := st.UpsertRepo(ctx, store.Repo{NodeID: "R_shop", Owner: "example", Name: "shop", Mode: store.RepoModePerPR})
+	if err != nil {
+		t.Fatal(err)
+	}
+	up, err := st.UpsertPRFromGitHub(ctx, store.GitHubPR{RepoID: repo.ID, NodeID: "PR_7", Number: 7, URL: "https://github.com/example/shop/pull/7",
+		HeadSHA: strings.Repeat("ab", 20), GHState: store.GHOpen, InitialState: store.PRQueued, Identity: "zhuravel", AuthorLogin: new("zhuravel")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, err := fixwork.FixOwner{Owner: fixwork.OwnerFactory, At: time.Now().Add(-time.Minute), By: "magnum fix --handover"}.Value()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixCheckKV(t, st, fixwork.KVPRFixOwner(up.PR.ID), owner)
+	dt.stdout.Reset()
+	if code := dt.run("factory", "fix", "--imported"); code != 1 || !strings.Contains(dt.stdout.String(), "example/shop#7: FAILS: not imported for its handover") {
+		t.Fatalf("a PR not imported yet: exit %d, stdout:\n%s", code, dt.stdout)
+	}
+	dt.stdout.Reset()
+	if code := dt.run("factory", "fix", "--imported", "--json"); code != 1 {
+		t.Fatalf("--json: exit %d, want 1", code)
+	}
+	var got factory.ImportCheck
+	if err := json.Unmarshal(dt.stdout.Bytes(), &got); err != nil || got.Differences != 1 || len(got.Apart) != 1 || !got.Apart[0].Fails {
+		t.Fatalf("--json: %+v, %v; want #7 failing", got, err)
 	}
 }

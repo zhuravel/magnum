@@ -31730,6 +31730,44 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestTheCompareSaysBothDaemonsPausesAsOne and TestTheComparesPassEndsAtMagnumsVerdict in internal/factory;
     TestFactoryFixTakesExactlyOneCheck and TestTheCompareNamesEachDifferenceAndExitsOne (exit 1, both values, --json)
     in internal/cli.
+  - **`--imported`** (step 7: once every quiet own PR flipped, the imported records must match magnum's counts, else
+    stop; fix_imported.go). For each PR the factory fixes (magnum's owner rows), magnum's records of it (fix_off,
+    fix_seen, ci_fix, ci_dispatch, ci_rerun, fix_calls, optional_calls, fix_held), which the import only reads and
+    which are still there, against what the factory's import took of each for that PR's flip. It prints per kind how
+    many PRs magnum has the record of and how many the import took it of ("fix_seen: magnum 12, imported 12"), each
+    PR that differs, and exits 1 on any difference; `--json` prints the same (ImportCheck).
+  - What the import took (D4, the second choice). The look moves the imported records without worked_at (lookWrite's
+    ledger: the read, spell, conflict and approval; T4d.4's ci_fix Base and Read and noteRunMoved's ci_dispatch and
+    ci_rerun; T4d.5's ci_rerun and ci_dispatch), so the factory's records as they stand cannot tell a record the
+    import lost from one the look moved. The import now writes down what it took, kind by kind, after its write and
+    read back from it (noteTook: the PR work's row's opt-out, ledger and CI records, imported.json's calls, optional
+    calls and queued held fix), as imported.json's Took: the digest of each record as JSON in fixwork's type
+    (recordDigest, 16 hex digits of its SHA-256), a kind magnum had none of left out. No migration: imported.json is
+    the PR work's file, and now the import writes it at every flip (before, only with calls or a held fix to queue,
+    so a file of an earlier flip could stay; its readers check the flip, but importedCalls did not, and now reads the
+    flip's own calls). Read back, a write that lost a record (the row's CI re-run not set) is caught: the digest of
+    what the row holds is not magnum's.
+  - "Matches", per kind: magnum's record now has the digest the import took. For the five records the row keeps
+    (fix_off, fix_seen, ci_fix, ci_dispatch, ci_rerun), what the import took stands however the factory's look moved
+    the row since: such a kind is named as moved since the import, never counted (the factory's records are its own
+    then). fix_calls and optional_calls match when imported.json holds magnum's calls by thread and time (the settle
+    takes them as the loop's calls, T4a.2; the file never moves). fix_held matches when the import took magnum's held
+    fix, queued (imported.json's held fix, the PR work queued at its head) or dropped (your opt-out, or the PR's work
+    not idle: its drop is the import's word on it, which fix.imported says).
+  - Listed apart: a PR worked since its import (worked_at set), not compared and left out of the counts (its records
+    moved on with the work); as failures, which count: a PR not imported for its handover yet (no row, an import of
+    an earlier flip, or no factory registry), one whose import kept no record of what it took (an import of a build
+    before T4d.6, or a write that failed, logged), and one whose records magnum's registry cannot read.
+  - Its reads: magnum's registry read only and never migrated, as `--compare`'s; the factory's with mode=ro
+    (registry.OpenReadOnly, new: never created, never migrated, refused at another schema than this build's, every
+    write failing), so it runs beside both daemons; no GitHub, no write.
+  - Rows, each failing first (no such check on the base): TestTheImportedRecordsMatchMagnumsRowsKindByKind (D4's row:
+    two PRs carry the eight kinds through the fix lane's own import; the factory's look ran on them and wrote the
+    ledger, the base's CI and the failed jobs went into the CI record and the runs magnum named moved, with no
+    worked_at: no difference, 1 and 1 per kind, the four moved kinds named), TestAnImportThatLostARecordIsNamed,
+    TestAPRWorkedSinceItsImportIsNotCompared (with a PR not imported yet, one handed over again since its import and
+    one whose import kept no record) in internal/factory; TestOpenReadOnlyReadsAndNeverWritesOrMigrates in
+    internal/factory/registry; TestFactoryFixImportedPrintsTheCountsAndStopsOnAPRNotImported in internal/cli.
 
 ## Learned rules
 

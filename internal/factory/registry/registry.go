@@ -28,6 +28,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -116,6 +117,37 @@ func Open(path string, opts Options) (*Registry, error) {
 		}
 	}
 	return &Registry{db: db, clock: opts.Clock}, nil
+}
+
+// OpenReadOnly opens the registry at path to read alone (SQLite's mode=ro:
+// a write through the handle fails, and nothing writes the file or its
+// WAL), never creating or migrating it: a file that does not exist is an
+// error wrapping fs.ErrNotExist, and one of another schema than this
+// build's is an error, so a reader beside a factory daemon of another build
+// reads no table it does not know. `magnum factory fix --imported` reads it
+// so.
+func OpenReadOnly(path string) (*Registry, error) {
+	if _, err := os.Stat(path); err != nil {
+		return nil, fmt.Errorf("factory registry: %w", err)
+	}
+	u := url.URL{Scheme: "file", OmitHost: true, Path: path, RawQuery: "mode=ro&_pragma=busy_timeout(5000)&_pragma=temp_store(MEMORY)"}
+	db, err := sql.Open("sqlite", u.String())
+	if err != nil {
+		return nil, fmt.Errorf("factory registry: open %s: %w", path, err)
+	}
+	db.SetMaxOpenConns(1)
+	db.SetConnMaxLifetime(0)
+	var v int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&v); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("factory registry: %s: read user_version: %w", path, err)
+	}
+	if v != LatestSchemaVersion() {
+		db.Close()
+		return nil, fmt.Errorf("factory registry: %s is at schema %d and this build reads %d: run it with the factory daemon's build", path, v,
+			LatestSchemaVersion())
+	}
+	return &Registry{db: db}, nil
 }
 
 // OpenDB is Open for a database the caller opened: the in-memory registries

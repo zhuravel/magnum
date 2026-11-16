@@ -1,6 +1,9 @@
 package registry_test
 
 import (
+	"bytes"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -80,6 +83,63 @@ func TestOpenRefusesADatabaseNewerThanTheBinary(t *testing.T) {
 	if _, err := registry.Open(filepath.Join(t.TempDir(), "a?b.db"), registry.Options{}); err == nil {
 		t.Error("Open with a '?' in the path succeeded")
 	}
+}
+
+// OpenReadOnly reads what the factory wrote and writes nothing: a write
+// through it fails and leaves the file and its log as they were. It never
+// creates a registry (a missing file is fs.ErrNotExist) and never migrates
+// one: a file of another schema than this build's is refused, unchanged.
+func TestOpenReadOnlyReadsAndNeverWritesOrMigrates(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "factory.db")
+	w := registrytest.OpenFile(t, path, registry.Options{})
+	task := createTask(t, w, "PR-12345")
+	if _, err := w.DBForTest().ExecContext(t.Context(), "PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+		t.Fatal(err)
+	}
+	before := fileBytes(t, path)
+	ro, err := registry.OpenReadOnly(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ro.TaskByID(t.Context(), task.ID); err != nil || got.JiraKey != "PR-12345" {
+		t.Errorf("a read through the read-only handle: %+v, %v", got, err)
+	}
+	if _, err := ro.EnsurePRWork(t.Context(), "example/shop", 7); err == nil {
+		t.Error("a write through the read-only handle succeeded")
+	}
+	ro.Close()
+	if !bytes.Equal(before, fileBytes(t, path)) {
+		t.Error("the read-only handle changed the registry or its log")
+	}
+
+	if _, err := registry.OpenReadOnly(filepath.Join(t.TempDir(), "none.db")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a missing registry: %v, want fs.ErrNotExist", err)
+	}
+	if _, err := w.DBForTest().ExecContext(t.Context(), "PRAGMA user_version = 999"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.DBForTest().ExecContext(t.Context(), "PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := registry.OpenReadOnly(path); err == nil || !strings.Contains(err.Error(), "schema 999") {
+		t.Errorf("a registry of another schema: %v, want it refused", err)
+	}
+}
+
+// fileBytes are the database at path and its write-ahead log, byte for
+// byte.
+func fileBytes(t *testing.T, path string) []byte {
+	t.Helper()
+	db, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wal, err := os.ReadFile(path + "-wal")
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	return append(db, wal...)
 }
 
 func TestRegistrytestGivesEachTestItsOwnMigratedCopy(t *testing.T) {

@@ -16,7 +16,9 @@ package factory
 // before it reads them again and one after it finds the flip imported and
 // reads nothing. The calls, which the row has no column for, go first to
 // imported.json in the PR work's folder (the settle's, T4a.2), and so does
-// the held fix it queues (queuedHeld, its start's). The import
+// the held fix it queues (queuedHeld, its start's); after its write, the
+// file takes what it took of each kind, read back from what it wrote
+// (noteTook, for `magnum factory fix --imported`). The import
 // only reads magnum's rows, which stay as they are (the one-way rollback),
 // and never sets worked_at: a PR the factory has not worked since may go
 // back to magnum. A PR handed over again after a return has a new flip, and
@@ -47,12 +49,17 @@ import (
 // came with.
 const fixImportedFile = "imported.json"
 
-// fixImported is fixImportedFile's content.
+// fixImported is fixImportedFile's content: the flip, the calls, the
+// optional calls and the held fix it queued, and what the import took of
+// magnum's records (Took: by kind, ImportKinds, the digest of the record as
+// it wrote it, recordDigest; a kind it took nothing of is absent), which
+// `magnum factory fix --imported` compares magnum's rows with.
 type fixImported struct {
 	Flipped  time.Time              `json:"flipped"`
 	Calls    map[string]time.Time   `json:"calls,omitempty"`
 	Optional []fixwork.OptionalCall `json:"optional,omitempty"`
 	Held     *fixwork.HeldFix       `json:"held,omitempty"`
+	Took     map[string]string      `json:"took,omitempty"`
 }
 
 // importedCalls are the calls and optional calls the import took of
@@ -181,6 +188,7 @@ func (e *Engine) importFix(ctx context.Context, w registry.PRWork, o FixOwned) e
 	if err != nil {
 		return err
 	}
+	e.noteTook(ctx, w, o, in, queue) // fix_imported.go: what it took, read back from what it wrote
 	delete(e.fixNotes, w.ID)
 	var got []string
 	for _, r := range []struct {
