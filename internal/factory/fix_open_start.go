@@ -198,14 +198,8 @@ func (e *Engine) lookStart(ctx context.Context, s *lookStep) {
 func (e *Engine) lookQueue(ctx context.Context, s *lookStep, ask fixAsk) fixwork.OpenVerdict {
 	v, l, pr, now := s.v, &s.l, s.f.PR, s.f.Now
 	ref := PRRef{Repo: s.c.in.w.Repo, Number: s.c.in.w.Number}
-	if l.Refused != "" && l.Refused == s.fp { // the refusal stands at the same fingerprint: it needs you as it did
-		v.Verdict, v.Why = fixwork.OpenNeedsYou, l.RefusedWhy
-		v.Needs = append(v.Needs, fixwork.OpenNeed{Kind: "loop", Reason: fixwork.ReasonRefused, URL: pr.URL})
-		return v
-	}
-	if !l.WaitAt.IsZero() && now.Sub(l.WaitAt) < openReadRetry {
-		v.Verdict, v.Why, v.Until = fixwork.OpenWaits, l.WaitWhy, l.WaitAt.Add(openReadRetry)
-		return v
+	if stands, ok := s.startStands(); ok { // fix_compare.go: a refusal at the same fingerprint, or a wait of openReadRetry
+		return stands
 	}
 	refused := func(why string) fixwork.OpenVerdict {
 		v.Verdict, v.Why = fixwork.OpenWaits, textx.Clip(oneLine(why), 300)

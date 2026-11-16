@@ -31660,6 +31660,76 @@ skill versions); people add theirs to the sections before it, at the end of the 
     at its start makes no GraphQL or Actions call and drops it unstarted, a check that passed drops it).
   - B5: no non-test file of internal/engine changed (its ci_fix_test.go lost the 17 moved tests), so the landing
     restarts the factory daemon alone.
+- **The switch day's tools** (2026-11-16, T4d.6 of the move above, with the brief check's amendments D1 to D10; plan
+  section 8, steps 3 and 7 and M4, and section 9's risk 1). `magnum factory fix` is new and takes exactly one check:
+  bare, or with two, it refuses with its usage, so T7's CLI fix commands inherit no half-built default; `fix` joins
+  the factory command's list.
+  - **`--compare`** (step 3: an unexplained difference from magnum's verdict stops the day; fix_compare.go). For each
+    of your own open PRs on an "open" watch that magnum fixes (no owner row, as the engine's look covers it), the
+    factory's look decides its verdict on magnum's rows as the import would read them (FixImport: your opt-out, the
+    ledger, the CI records, the optional calls; phase idle, no loop of the factory's), at the time of magnum's verdict
+    (its At: the engine's clock of the step), and compares it with magnum's verdict (pr.<id>.open).
+  - Its mode (D1). Since T4d.2 the read cap alone is no read-only mode: lookRead still starts a base fetch
+    (openConflictCheck) and lookFacts acts on magnum's answer (lookAnswer). The compare runs the look's again mode
+    (lookStep.again, the mode lookStands decides a queued fix in): lookFacts with the read count at openReadsPerTick,
+    pruneStarts and lookDecide on a copy of the imported ledger; none of the hooks (lookLift, lookCIBase, lookRuns,
+    lookCIRead, lookRaise, lookDispatch, lookStart) and no lookWrite. lookStands' body is left alone: the compare
+    builds its own step. The approval, which again skips, is the look's own openApproval: the compare's lookInput
+    holds no fixer's turn, so lookCheckout finds no checkout and the count is the ledger's (ApprovalCount at that
+    approval and head), else -1, with no git. A -1 where magnum's verdict counts commits is named (below).
+  - Its reads. Magnum's registry alone, read only and never migrated (magnumRegistry.open: query_only, every
+    migration refused), in one opening for the PRs (FixLook's reads through lookOf with all, now shared, for a PR of
+    any owner; FixImport's through importOf; LookPass's through lookPassIn), and the factory's pause.json; no registry
+    of the factory's, no GitHub (its PRThreads has no reader: the poll identity's budget is magnum's record of it,
+    engine.KVGitHubLow), no git, no fetch, no request to magnum, no file written. The look's pass is as it stood at
+    the verdict: the watch's poll record, and the `magnum pause` spans that ended within OpenHoldsBack before At and
+    not after it (lookPassAt). Rule 9's pause is the factory's pause.json while it was on at At.
+  - The start the ledger still holds. magnum's look starts a loop in the same step as it decides; the compare runs
+    no start. A start the ledger says still stands is said as both looks' starts say it first (startStands, now
+    lookQueue's first two checks, which it shares): a refusal as nothing to fix at the PR's fingerprint needs you
+    (kind loop, ReasonRefused), and a refusal openReadRetry ago or less waits with its words until then.
+  - What is compared (D3): the verdict, its words, the head (Stale catches a moved head too), Until, the open count,
+    the needs (kind, link and typed reason, in order), the approval and the commits after it, the reason to be off
+    and the optional calls. Left out: Since (each daemon's GoesOn keeps its own previous verdict's), ReadAt (each
+    daemon reads GitHub at its own times; the compare reads none) and At (the compare decides at magnum's At). The
+    flags no verdict stores (Leftovers, Late, Dispatch, ReadRuns, Rerun, ReadCIBase, RecheckCIRead) are compared
+    through the words alone.
+  - The normalizations, each with why. The words of `magnum pause`: magnum's "daemon paused <reason>" (its
+    userPause, from its registry) and the factory's "paused by you (<reason>)" (pause.json's Words) name the same
+    pause, which `magnum pause` sets on both daemons; both are said as "`magnum pause`" before the words compare.
+    Named, never counted: magnum's start's own words where the factory decides to start on the same work (its wait
+    for a slot of its pool, "<work> waits for a free <repo> slot", where the factory's queue waits for a free loop
+    under fix_max_active or a copy in words of its own; its re-read of the PR before the start, "the PR changed during
+    the look" or "could not be read again", a race of that look; its refusal "the PR hands over to the factory"); the
+    end of a start magnum refused at its verdict's very look (the ledger's WaitAt is the verdict's At: that look's
+    verdict names no end, where the factory reads the refusal from the ledger with its retry, as magnum's next look
+    does); and a count of the commits after the approval that magnum's ledger does not hold at that approval and head
+    (the compare's -1, and the " · N commits after the approval" its words lack).
+  - Listed apart, not compared: a PR the factory fixes ("factory-owned: its verdict is the factory's"), one
+    returning to magnum (neither look covers it), one magnum has no verdict of, a stale verdict of magnum's
+    (OpenVerdict.Stale against magnum's last tick, its poll and the PR's row: compared after magnum's next look), and
+    (D2, the first choice) one whose magnum loop is at work (pr.<id>.fix) or whose fix is held in line
+    (pr.<id>.fix_held): the factory's look reads its own loops and the import takes none of magnum's, so either
+    would be decided as idle; compared after it ends. A PR whose owner row does not parse, or whose records the
+    import would refuse (a record that does not decode), is listed apart as a failure, which counts as an unexplained
+    difference: the switch day's import would refuse it too.
+  - Its answer: each PR alike, or each difference with both values, the named ones with why; the PRs apart; the count.
+    It exits 1 on any unexplained difference or failure, 0 otherwise; `--json` prints the same (FixCompare).
+  - The engine's dry run (D6). `TestAutofixOpenInADryRunWritesNoRowAndStartsNothing` stays in the engine while the
+    engine's look runs (until T7); `TestTheCompareWritesNothingReadsNoGitHubAndStartsNothing` is its factory
+    counterpart, the pair named here: the factory daemon has no dry run, and the compare is the look that writes
+    nothing and starts nothing. No engine test is deleted.
+  - Rows, each failing first (no such command on the base): TestTheCompareFindsNoDifferenceWhereBothLooksDecideAlike
+    (idle, a standing start's wait, needs you, a slot wait named, off, a CI wait, an approval with its count from the
+    ledger), TestTheCompareNamesEachDifferenceOfTheVerdicts, TestTheCompareWritesNothingReadsNoGitHubAndStartsNothing
+    (fakes that fail on any GitHub read, git command, clone, fetch or request to magnum; both registries' bytes and the
+    factory's folders unchanged; [factory] fix on), TestTheCompareListsAStaleVerdictApart (another head, a row moved
+    after the verdict, magnum's daemon behind, factory-owned, returning, no verdict),
+    TestAPRWhoseLoopMagnumsLookStartedIsComparedAfterItEnds (D2's row: a loop just started, a loop running, a held
+    fix), TestAPRTheImportWouldRefuseStopsTheCompare, TestTheCompareNamesWhatTheStartAndTheLedgerExplain,
+    TestTheCompareSaysBothDaemonsPausesAsOne and TestTheComparesPassEndsAtMagnumsVerdict in internal/factory;
+    TestFactoryFixTakesExactlyOneCheck and TestTheCompareNamesEachDifferenceAndExitsOne (exit 1, both values, --json)
+    in internal/cli.
 
 ## Learned rules
 

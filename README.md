@@ -4279,6 +4279,18 @@ or whether `--handover all` stands, `d` asks you to try again shortly.
   prints the list. A fix held for a restart, a pause or the GitHub budget holds no PR back: it goes with the
   PR, and the factory picks it up as a queued request. Magnum neither starts nor drops it once the factory
   fixes the PR. The list counts such held fixes on a line of their own.
+- `magnum factory fix --compare` is the switch day's check before any PR hands over: for each of your own open
+  PRs on an "open" watch that Magnum fixes, the factory's look decides its verdict on Magnum's records as the
+  handover's import would take them, at the time of Magnum's verdict, and sets it beside Magnum's
+  (`pr.<id>.open`): the verdict, its words, the head, its end, the open count, the needs, the approval and the
+  commits after it, the reason to be off and the optional calls. Each difference prints with both values. One
+  that Magnum's own start explains (its wait for a slot of its pool, its re-read of the PR, its refusal of a PR
+  it hands over) or its ledger explains (a start it refused at that very look, a count of commits after the
+  approval it lacks) is named and does not count, and the two daemons' words of `magnum pause` count as one. A
+  PR the factory fixes, one returning to Magnum, one Magnum has no verdict of or a stale one, and one whose loop
+  Magnum runs or holds in line are listed apart; one whose records the import would refuse fails. It exits 1 on
+  an unexplained difference or a failure, and the day stops there; `--json` prints the same. It reads Magnum's
+  registry read only and never migrates it, reads no GitHub, runs no git and writes nothing.
 - The factory stops its own re-review with `magnum abort`'s request, naming its fix: only a round of that
   fix stops (also one paused mid-turn), or is taken back while it waits in line, and any other round runs on.
   Your `magnum abort` stops any round, as before. Every end of the factory's re-review is one

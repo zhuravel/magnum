@@ -281,6 +281,13 @@ func (m *magnumRegistry) FixImport(ctx context.Context, ref PRRef) (FixImport, e
 	if err != nil || !ok {
 		return FixImport{}, err
 	}
+	return importOf(ctx, st, pr, ref)
+}
+
+// importOf reads the records of magnum's fix loop on pr (ref) in st that
+// the import takes (FixImport), in an opening of the registry its caller
+// holds.
+func importOf(ctx context.Context, st *store.Store, pr store.PR, ref PRRef) (FixImport, error) {
 	var out FixImport
 	for _, r := range []struct {
 		record string
@@ -578,7 +585,17 @@ func (m *magnumRegistry) FixLook(ctx context.Context, ref PRRef) (FixLook, error
 	if err != nil || !ok {
 		return FixLook{}, err
 	}
+	return m.lookOf(ctx, st, repo, pr, false)
+}
+
+// lookOf reads pr of repo in st for the factory's look (FixLook), in an
+// opening of the registry its caller holds: past the owner row only for a
+// PR the look covers (the factory's, open on GitHub), or for every PR with
+// all (`magnum factory fix --compare` decides the factory's verdict of a
+// PR magnum fixes: fix_compare.go).
+func (m *magnumRegistry) lookOf(ctx context.Context, st *store.Store, repo store.Repo, pr store.PR, all bool) (FixLook, error) {
 	out := FixLook{FixCIPR: FixCIPR{Found: true, Repo: repo, PR: pr}}
+	var err error
 	fail := func(err error) (FixLook, error) { return FixLook{}, fmt.Errorf("magnum's registry: %w", err) }
 	kv := func(key string) (string, bool, error) { return st.GetKV(ctx, key) }
 	switch raw, has, err := kv(fixwork.KVPRFixOwner(pr.ID)); {
@@ -590,7 +607,7 @@ func (m *magnumRegistry) FixLook(ctx context.Context, ref PRRef) (FixLook, error
 		}
 		out.HasOwner = true
 	}
-	if !out.HasOwner || !out.Owner.Factory() || pr.GHState != store.GHOpen {
+	if !all && (!out.HasOwner || !out.Owner.Factory() || pr.GHState != store.GHOpen) {
 		return out, nil
 	}
 	var configured []string
@@ -681,6 +698,11 @@ func (m *magnumRegistry) LookPass(ctx context.Context, owners []string, since ti
 		return LookPass{}, err
 	}
 	defer st.Close()
+	return lookPassIn(ctx, st, owners, since)
+}
+
+// lookPassIn is LookPass in an opening of the registry its caller holds.
+func lookPassIn(ctx context.Context, st *store.Store, owners []string, since time.Time) (LookPass, error) {
 	out := LookPass{Polls: map[string]engine.WatchPoll{}}
 	for _, o := range owners {
 		raw, ok, err := st.GetKV(ctx, store.KVWatchPoll(o))

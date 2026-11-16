@@ -15270,6 +15270,14 @@ type AnswerPayload struct {
     the batch from it. It is left out of the request when zero, so a daemon that
     predates it still takes an answer that names no time.
 
+type ApartPR struct {
+	PR    string `json:"pr"`
+	Why   string `json:"why"`
+	Fails bool   `json:"fails,omitempty"`
+}
+    ApartPR is a PR the compare did not set beside magnum's verdict, and why;
+    Fails marks one that stops the day (its records do not import).
+
 type BaseMerge struct {
 	Head      string   `json:"head"`
 	Reviewed  string   `json:"reviewed"`
@@ -15335,6 +15343,15 @@ type CardFile struct {
     its diff adds and removes (both 0 for a binary file), whether the plan
     named it, and whether a FLAGS line names it (a migration the branch adds,
     a sensitive file, an old guard, a conflict with the base).
+
+type ComparedPR struct {
+	PR      string              `json:"pr"`
+	Magnum  fixwork.OpenVerdict `json:"magnum"`
+	Factory fixwork.OpenVerdict `json:"factory"`
+	Diffs   []VerdictDiff       `json:"diffs,omitempty"`
+}
+    ComparedPR is one PR the compare set beside magnum's verdict (owner/name#N):
+    both verdicts, and their differences, field by field.
 
 type Copies interface {
 	Claim(ctx context.Context, t registry.Task) (Copy, error)
@@ -15730,6 +15747,22 @@ type FixCheckout struct {
 
 func (f FixCheckout) PerPR() bool
     PerPR reports whether the checkout is a per-PR checkout, not a fix copy.
+
+type FixCompare struct {
+	PRs         []ComparedPR `json:"prs"`
+	Apart       []ApartPR    `json:"apart"`
+	Unexplained int          `json:"unexplained"`
+}
+    FixCompare is `magnum factory fix --compare`'s answer: each PR it compared,
+    with magnum's verdict, the factory's and how they differ; each PR it listed
+    apart and why; and how many differences no normalization explains (the
+    command exits 1 on any, and on a PR listed apart as a failure).
+
+func CompareFixes(ctx context.Context, l paths.Layout, cfg *config.Config) (FixCompare, error)
+    CompareFixes is `magnum factory fix --compare` over magnum's registry of
+    layout l, configured by cfg (the file's doc). It opens magnum's registry
+    read only and never migrates it, opens no registry of the factory's, reads
+    no GitHub, runs no git and writes nothing, so it runs beside both daemons.
 
 type FixDecidePayload struct {
 	PRRef
@@ -17310,6 +17343,16 @@ type ThreadReplier interface {
 }
     ThreadReplier is GitHub as one identity posts a reply in a PR's review
     thread (the engine's threadReplier; *github.Client).
+
+type VerdictDiff struct {
+	Field     string `json:"field"`
+	Magnum    string `json:"magnum"`
+	Factory   string `json:"factory"`
+	Explained string `json:"explained,omitempty"`
+}
+    VerdictDiff is one field in which the two verdicts differ, with both values;
+    Explained says why the difference is no fault of the factory's look ("":
+    it is unexplained, and stops the day).
 
 type WorkItem struct {
 	Kind  string    `json:"kind"`
