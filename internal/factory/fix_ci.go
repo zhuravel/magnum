@@ -214,8 +214,10 @@ const ciEntriesMoved = "the failed required checks changed since the question: a
 // base's new tip, red or never run there, drops it. It never reads the
 // failed jobs: a read of them that is due refuses it, saying so, and the
 // failed entries must still be its start's, else the engine's movedSince
-// words. The ask and the start share it, so the two cannot drift (F1 of
-// T4b's review; M1 of its fix round's brief check).
+// words. A standing read of a run magnum named is checked against the
+// head's runs once that check is due (ciStartRunMoved), and a run that
+// ran again since refuses it too. The ask and the start share it, so the
+// two cannot drift (F1 of T4b's review; M1 of its fix round's brief check).
 func (e *Engine) ciVerdict(ctx context.Context, a *ciAsk, queued *fixwork.CIFixStart) error {
 	label := prLabel(PRRef{Repo: a.w.Repo, Number: a.w.Number})
 	ci := a.ci
@@ -275,13 +277,15 @@ func (e *Engine) ciVerdict(ctx context.Context, a *ciAsk, queued *fixwork.CIFixS
 		return err
 	case queued != nil && (a.f.CIFix.Read.Head == "" || a.f.CIFix.Read.File == ""):
 		return fmt.Errorf("why the CI at %s failed has not been read: `magnum fix --ci %s` reads it", short, label)
+	case queued != nil && e.ciStartRunMoved(ctx, a):
+		return fmt.Errorf("the run magnum named at %s ran again since why it failed was read: `magnum fix --ci %s` reads it again", short, label)
 	case queued != nil:
 		a.entries = fixwork.CIEntries(a.f.CI.FailedRuns)
 		return nil
 	case err != nil && !recheck: // a read that listed no failed job is checked again below
 		return err
 	}
-	acts := &ciBatch{ci: e.d.CI, as: cmp.Or(e.cfg.CIDispatchAs(a.w.Repo), e.pollIdentity(a.w))}
+	acts := e.ciActs(a.w)
 	defer acts.end()
 	// fix_ci_read.go: the read, unless one stands whose runs did not move since (ciRunMoved)
 	e.ensureCIRead(ctx, ciReader{w: &a.w, ci: a.ci, f: &a.f, acts: acts, facts: func() { a.f = e.ciFacts(ctx, a.ci, a.w) }})
@@ -299,17 +303,42 @@ func (e *Engine) ciVerdict(ctx context.Context, a *ciAsk, queued *fixwork.CIFixS
 	return nil
 }
 
+// ciActs is a batch of Actions calls for PR work w (ciBatch), as [[repo]]
+// ci_dispatch_as, else the watch's poll identity.
+func (e *Engine) ciActs(w registry.PRWork) *ciBatch {
+	return &ciBatch{ci: e.d.CI, as: cmp.Or(e.cfg.CIDispatchAs(w.Repo), e.pollIdentity(w))}
+}
+
+// ciStartRunMoved is ciRunMoved at the start of a's queued CI fix (P2-1 of
+// T4d.4's review): a standing read of a run magnum named whose check against
+// the head's runs is due (ciRunCheckDue) is checked, in a batch of its own,
+// released before the fixer starts. True when the run moved or a newer
+// attempt of it failed again: the start never reads the failed jobs, and
+// your y was bound to the plan of the read that stands, so the fix is
+// dropped and your next ask reads the run again (A1 of the fix round's
+// brief check). The check's record of when it checked hands back the stored
+// record, its queued start in it, so it writes into a copy of a.w.
+func (e *Engine) ciStartRunMoved(ctx context.Context, a *ciAsk) bool {
+	acts := e.ciActs(a.w)
+	defer acts.end()
+	w := a.w
+	return e.ciRunMoved(ctx, ciReader{w: &w, ci: a.ci, f: &a.f, acts: acts})
+}
+
 // ciStartRefusal is why PR work w's queued CI fix s does not start
 // (fixStartable), read from magnum's registry (FixCI), and the base's CI
-// on GitHub when that read is due: rule 11 on the PR as it is now, by the
-// ask's own verdict (ciVerdict) over w's record without s, so s counts
-// neither toward the cap nor as the CI fix at the head. A check that passed
-// while the CI fix waited in line, another failed set, a read of the failed
-// jobs that is due again and anything else rule 11 refuses (a base red or
-// never run at its new tip among it) drop it (dropStart: fix.dropped and an
-// alert, its start unstarted); a read of magnum's registry that fails, and
-// a read of the base that fails, still runs there or waits for the GitHub
-// budget (ciStartWait), wait in line, tried again at a later tick.
+// and the head's runs on GitHub when those reads are due: rule 11 on the PR
+// as it is now, by the ask's own verdict (ciVerdict) over w's record
+// without s, so s counts neither toward the cap nor as the CI fix at the
+// head. A check that passed while the CI fix waited in line, another failed
+// set, a read of the failed jobs that is due again, a run magnum named that
+// ran again since its read (ciStartRunMoved) and anything else rule 11
+// refuses (a base red or never run at its new tip among it) drop it
+// (dropStart: fix.dropped and an alert, its start unstarted); a read of
+// magnum's registry that fails, and a read of the base that fails, still
+// runs there or waits for the GitHub budget (ciStartWait), wait in line,
+// tried again at a later tick; a read of the head's runs that fails leaves
+// the read standing, as ciRunMoved's does.
 func (e *Engine) ciStartRefusal(ctx context.Context, w registry.PRWork, ref PRRef, s fixwork.CIFixStart) startRefusal {
 	ci, err := e.d.Fixes.FixCI(ctx, ref, e.cfg.RequiredChecks(ref.Repo))
 	switch {

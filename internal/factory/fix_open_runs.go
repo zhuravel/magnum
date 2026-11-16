@@ -90,8 +90,7 @@ func (e *Engine) lookActs(s *lookStep) *ciBatch {
 		return nil
 	}
 	if s.acts == nil {
-		w := s.c.in.w
-		s.acts = &ciBatch{ci: e.d.CI, as: cmp.Or(e.cfg.CIDispatchAs(w.Repo), e.pollIdentity(w))}
+		s.acts = e.ciActs(s.c.in.w) // fix_ci.go
 	}
 	return s.acts
 }

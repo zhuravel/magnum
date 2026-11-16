@@ -127,7 +127,9 @@ type ciReader struct {
 // and the file's digest, never a line of it), and records the read in the
 // PR work's CI record (its Read). A read that failed (no client, a refused
 // token, the runs or the jobs unread) is Unread with no file, said once
-// (fix.ci_read_error, readFailed's words); a run whose newest attempt has
+// (fix.ci_read_error, readFailed's words); a refused token, and a build
+// with no CI client, say why (UnreadWhy: no later read works either, and
+// rule 11 names the CI as yours); a run whose newest attempt has
 // not ended is Running; a check of a run magnum named (its start or
 // re-run) that ran again since it failed (Moved) takes the failure back out
 // of r's facts: that run goes in the start's or the re-run's record
@@ -143,8 +145,11 @@ func (e *Engine) ensureCIRead(ctx context.Context, r ciReader) bool {
 	switch {
 	case err != nil:
 		read.Unread = true
-		if errors.Is(err, identity.ErrActionsNotGranted) {
+		switch {
+		case errors.Is(err, identity.ErrActionsNotGranted):
 			read.UnreadWhy = actionsNotGranted(as)
+		case errors.Is(err, errNoCIClient): // a build that reads no CI on GitHub (P3-2 of T4d.4's review)
+			read.UnreadWhy = errNoCIClient.Error()
 		}
 		if e.ciNote(*r.w, "ci_read", err.Error()) {
 			e.event(ctx, r.w.TaskID, "fix.ci_read_error", registry.PhaseFail, fmt.Sprintf("%s: the failed CI at %s, read as %s: %s", workKey(*r.w),
@@ -168,6 +173,18 @@ func (e *Engine) ensureCIRead(ctx context.Context, r ciReader) bool {
 	return true
 }
 
+// ciRunCheckDue reports whether the standing read of f's failed checks is
+// due its check against the head's runs (ciRunMoved): it is of a run magnum
+// named (a failed check with its Run: fixwork.CIShape3), and a settle_quiet
+// has passed since the read or its last check (Read.At, Read.Checked).
+// ciRunMoved and the starts of a queued CI fix (lookStands, ciVerdict)
+// share it, so the two cannot drift (P2-1 of T4d.4's review).
+func ciRunCheckDue(f fixwork.Facts) bool {
+	rd := f.CIFix.Read
+	named := slices.ContainsFunc(f.CI.FailedRuns, func(c fixwork.CIFailedCheck) bool { return c.Run != 0 })
+	return named && !f.Now.Before(later(rd.At, rd.Checked).Add(f.Settle.Quiet))
+}
+
 // ciRunMoved reports whether the standing read of r's failed checks is of a
 // run magnum named (fixwork.CIShape3: its start of ci_dispatch's workflow
 // or its re-run of the head, which no rollup shows, so a re-run of it by
@@ -176,15 +193,14 @@ func (e *Engine) ensureCIRead(ctx context.Context, r ciReader) bool {
 // of its workflow at the head speaks for (fixwork.CIRunNow): the engine's
 // ciRunMoved, which serves the request and the look alike (P3-6 of T4b's
 // review). It reads the head's runs, in r's batch, at most once per
-// settle_quiet (the standing read's Checked, recorded), before the start
-// the read would feed. A read of no named run, or one that fails (logged,
-// and tried again a settle_quiet later, as one that found nothing moved),
-// leaves the read standing.
+// settle_quiet (ciRunCheckDue: the standing read's Checked, recorded),
+// before the start the read would feed. A read of no named run, or one that
+// fails (logged, and tried again a settle_quiet later, as one that found
+// nothing moved), leaves the read standing.
 func (e *Engine) ciRunMoved(ctx context.Context, r ciReader) bool {
 	f := r.f
 	rd := f.CIFix.Read
-	named := slices.ContainsFunc(f.CI.FailedRuns, func(c fixwork.CIFailedCheck) bool { return c.Run != 0 })
-	if !named || f.Now.Before(later(rd.At, rd.Checked).Add(f.Settle.Quiet)) {
+	if !ciRunCheckDue(*f) {
 		return false
 	}
 	checked := func() bool { // the read stands; the next check is a settle_quiet away

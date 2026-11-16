@@ -755,6 +755,119 @@ func TestAReRunByHandOfMagnumsRunIsReadAgainBeforeTheStart(t *testing.T) {
 	})
 }
 
+// planCI asks the dry run of a CI fix of the shop PR and returns its plan.
+func (r *ciRig) planCI() FixPlan {
+	r.t.Helper()
+	q := r.askCI(true, nil)
+	p, ok := ParseFixPlan(q.Result)
+	if q.State != registry.RequestDone || !ok {
+		r.t.Fatalf("the dry run: %s %q", q.State, q.Result)
+	}
+	return p
+}
+
+// A CI fix you asked on attempt 1's read of a run magnum named (its start
+// of ci_dispatch's workflow, which no rollup shows) never starts on that
+// read once its check against the head's runs is due (P2-1 of T4d.4's
+// review): someone re-ran the run by hand while the fix waited in line past
+// settle_quiet. Its start, which reads the base on GitHub already, checks
+// the head's runs (ciRunMoved, in a batch of its own), and a run that ran
+// again since drops the fix, unstarted, with an alert: attempt 2 that
+// passed, and attempt 2 that failed again (A1 of the fix round's brief
+// check: the start never reads the failed jobs, and your y was bound to
+// attempt 1's). Your next ask reads it: the failure is taken back, or the
+// CI fix starts on attempt 2's file.
+func TestAQueuedRequestCIFixDoesNotStartOnARunReRunByHandWhileItWaited(t *testing.T) {
+	const dropped = "the queued CI fix is dropped: the run magnum named at aaaaaaa ran again since why it failed was read: " +
+		"`magnum fix --ci example/shop#7` reads it again"
+	for _, tc := range []struct{ name, conclusion string }{{"it passed", "success"}, {"it failed again", "failure"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newCIRig(t)
+			r.ciDispatched()
+			p := r.planCI()
+			if q := r.askCI(false, &p.Asked); q.State != registry.RequestDone {
+				t.Fatalf("the y: %s %q", q.State, q.Result)
+			}
+			runs, jobs := len(r.ci.callsOf("head_runs")), len(r.ci.callsOf("run_jobs:"))
+			r.attempt2("completed", tc.conclusion)
+			r.clock.Add(10 * time.Minute) // the fix waited for a free loop past settle_quiet
+			r.fixTick()
+			if n, j := len(r.ci.callsOf("head_runs"))-runs, len(r.ci.callsOf("run_jobs:"))-jobs; n != 1 || j != 0 {
+				t.Fatalf("the start read the head's runs %d times and the jobs %d times, want the runs once and no jobs", n, j)
+			}
+			r.ci.mu.Lock()
+			released := r.ci.released
+			r.ci.mu.Unlock()
+			if asked := len(r.ci.callsOf("actions:")); released != asked {
+				t.Errorf("%d Actions batches, %d released: the start's batch outlives it", asked, released)
+			}
+			r.wantDroppedUnstarted(dropped)
+			if evs := r.eventsWith("alert", "fix dropped: "+dropped); len(evs) != 1 {
+				t.Errorf("alerts %+v, want the drop of your fix said once", r.events(0, "alert"))
+			}
+			if tc.conclusion == "success" {
+				q := r.askCI(true, nil)
+				if q.State != registry.RequestFailed || !strings.Contains(q.Result, "ci.yml was run again at aaaaaaa after magnum's run of it failed: nothing failed to fix") {
+					t.Fatalf("the next ask: %s %q", q.State, q.Result)
+				}
+				return
+			}
+			p = r.planCI()
+			if q := r.askCI(false, &p.Asked); q.State != registry.RequestDone {
+				t.Fatalf("the y on attempt 2: %s %q", q.State, q.Result)
+			}
+			r.fixTick()
+			if starts := r.rt.fixerStarts(); len(starts) != 1 || !starts[0].Input.CIOnly {
+				t.Fatalf("fixer starts %+v, want the CI fix on attempt 2", starts)
+			}
+			if rec := r.shopWork().CIFix; len(rec.Read.Runs) != 1 || rec.Read.Runs[0].Attempt != 2 || ciFileAttempt(t, rec.Read.File) != 2 {
+				t.Fatalf("the read %+v, want attempt 2's", rec.Read)
+			}
+		})
+	}
+}
+
+// The guard above drops only a fix whose check is due: a CI fix you asked
+// on a read of a run magnum named starts on that read while its check
+// against the head's runs is not due yet (within settle_quiet of the read),
+// and its start reads no runs.
+func TestAQueuedRequestCIFixStartsOnItsReadBeforeItsRunsCheckIsDue(t *testing.T) {
+	r := newCIRig(t)
+	r.ciDispatched()
+	p := r.planCI()
+	if q := r.askCI(false, &p.Asked); q.State != registry.RequestDone {
+		t.Fatalf("the y: %s %q", q.State, q.Result)
+	}
+	runs := len(r.ci.callsOf("head_runs"))
+	r.clock.Add(2 * time.Minute) // within settle_quiet of the read
+	r.fixTick()
+	if starts := r.rt.fixerStarts(); len(starts) != 1 || !starts[0].Input.CIOnly {
+		t.Fatalf("fixer starts %+v, want your CI fix on its read", starts)
+	}
+	if n := len(r.ci.callsOf("head_runs")) - runs; n != 0 {
+		t.Errorf("the start read the head's runs %d times, want none", n)
+	}
+}
+
+// A factory build with no CI client (Deps.CI nil) answers a CI fix's ask,
+// its dry run too, that it reads no CI on GitHub, and does not panic (P3-2
+// of T4d.4's review: ciBatch's guard, errNoCIClient). The PR's record holds
+// the base's read of an earlier ask, whose failed jobs could not be read,
+// so the ask goes on to read them.
+func TestACIFixAskOfABuildWithNoCIClientSaysItReadsNoCI(t *testing.T) {
+	r := newCIRig(t)
+	r.ci.actionsErr = errors.New("connection reset by peer")
+	if q := r.askCI(true, nil); q.State != registry.RequestFailed || !strings.Contains(q.Result, "reading the failed jobs failed") {
+		t.Fatalf("the first dry run: %s %q", q.State, q.Result)
+	}
+	r.e.d.CI = nil
+	r.clock.Add(r.cfg.Pipeline.SettleMax.Duration) // the failed read stands no longer
+	q := r.askCI(true, nil)
+	if q.State != registry.RequestFailed || !strings.Contains(q.Result, "magnum cannot read why (this factory build reads no CI on GitHub)") {
+		t.Fatalf("the dry run with no CI client: %s %q", q.State, q.Result)
+	}
+}
+
 // The CI fix is recorded before its start, so the cap holds across a
 // restart: the record names it at the head before its first cycle is
 // queued; a start whose turn never went out does not count, and a CI fix

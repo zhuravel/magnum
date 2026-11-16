@@ -2,6 +2,7 @@ package factory
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -592,6 +593,130 @@ func TestALookQueuedCIFixStartsOnlyWhileItsWorkStands(t *testing.T) {
 		r.tick()
 		r.wantDroppedUnstarted("the look's queued fix is dropped: the look says idle: nothing open at aaaaaaa")
 	})
+}
+
+// ciFileAttempt is the attempt of the one check ci-failures.json at path
+// names.
+func ciFileAttempt(t *testing.T, path string) int {
+	t.Helper()
+	var file struct {
+		Checks []struct {
+			Attempt int `json:"attempt"`
+		} `json:"checks"`
+	}
+	b, err := os.ReadFile(path)
+	if err == nil {
+		err = json.Unmarshal(b, &file)
+	}
+	if err != nil || len(file.Checks) != 1 {
+		t.Fatalf("the fixer's file %s: %+v (%v), want one check", path, file.Checks, err)
+	}
+	return file.Checks[0].Attempt
+}
+
+// A CI fix the look queued on attempt 1's read of a run magnum named (its
+// start of ci_dispatch's workflow, which no rollup shows) never starts on
+// that read once its check against the head's runs is due (P2-1 of T4d.4's
+// review): someone re-ran the run by hand while the fix waited in line past
+// settle_quiet. The start reads nothing (B1): it drops the fix, unstarted
+// and counting nothing, and the next look checks the head's runs. Attempt 2
+// that passed takes the failure back, and nothing starts; attempt 2 that
+// failed again is read, and the CI fix starts on its file (A1 of the fix
+// round's brief check).
+func TestAQueuedLookCIFixDoesNotStartOnARunReRunByHandWhileItWaited(t *testing.T) {
+	const dropped = "the look's queued CI fix is dropped: the run magnum named at aaaaaaa is checked against the head's runs first; " +
+		"the next look checks it"
+	for _, tc := range []struct{ name, conclusion string }{{"it passed", "success"}, {"it failed again", "failure"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newCIRig(t)
+			r.ciDispatched()
+			lk := r.lookOn()
+			r.lookQueues(lk)
+			runs, jobs := lk.reads("head_runs"), lk.reads("run_jobs:")
+			r.attempt2("completed", tc.conclusion)
+			r.clock.Add(10 * time.Minute) // the fix waited for a free loop past settle_quiet
+			r.tick()
+			if n := lk.reads("head_runs") - runs; n != 0 {
+				t.Fatalf("the start read the head's runs %d times, want none (B1)", n)
+			}
+			r.wantDroppedUnstarted(dropped)
+			r.e.waitBackground()
+			r.tick() // the next look checks the head's runs
+			if n := lk.reads("head_runs") - runs; n == 0 {
+				t.Fatalf("the next look did not check the head's runs")
+			}
+			if tc.conclusion == "success" {
+				lk.wantOpen(fixwork.OpenWaits, "CI at aaaaaaa: ci.yml was run again after magnum's run of it failed")
+				r.fixTick()
+				if n, j := len(r.rt.fixerStarts()), lk.reads("run_jobs:")-jobs; n != 0 || j != 0 {
+					t.Fatalf("%d fixer starts and %d jobs reads after attempt 2 passed, want none", n, j)
+				}
+				return
+			}
+			r.e.waitBackground()
+			r.tick() // its turn
+			starts := r.rt.fixerStarts()
+			if len(starts) != 1 || !starts[0].Input.CIOnly {
+				t.Fatalf("fixer starts %+v, want the CI fix on attempt 2", starts)
+			}
+			rec := r.shopWork().CIFix
+			if len(rec.Read.Runs) != 1 || rec.Read.Runs[0].Attempt != 2 || ciFileAttempt(t, rec.Read.File) != 2 {
+				t.Fatalf("the read %+v, want attempt 2's", rec.Read)
+			}
+			if len(rec.Starts) != 1 || rec.Count() != 1 {
+				t.Fatalf("the record %+v, want the CI fix in the unstarted one's place", rec.Starts)
+			}
+		})
+	}
+}
+
+// The guard above drops only a fix whose check is due: a CI fix the look
+// queued on a read of a run magnum named starts on that read while its
+// check against the head's runs is not due yet (within settle_quiet of the
+// read), and its start reads no runs.
+func TestAQueuedLookCIFixStartsOnItsReadBeforeItsRunsCheckIsDue(t *testing.T) {
+	r := newCIRig(t)
+	r.ciDispatched()
+	lk := r.lookOn()
+	r.lookQueues(lk)
+	runs := lk.reads("head_runs")
+	r.clock.Add(2 * time.Minute) // within settle_quiet of the read
+	r.fixTick()
+	if starts := r.rt.fixerStarts(); len(starts) != 1 || !starts[0].Input.CIOnly {
+		t.Fatalf("fixer starts %+v, want the look's CI fix on its read", starts)
+	}
+	if n := lk.reads("head_runs") - runs; n != 0 {
+		t.Errorf("the start read the head's runs %d times, want none", n)
+	}
+	if evs := r.events(0, "fix.dropped"); len(evs) != 0 {
+		t.Errorf("fix.dropped %+v, want none", evs)
+	}
+}
+
+// A CI fix the look queued is dropped when the decision at its start says
+// fixing on a loop's work (P3-1 of T4d.4's review: lookStands' `s.ciWork()
+// != ci`, this direction): here magnum's review that stands at the head,
+// read again from magnum's registry at the start, has findings now. A
+// reviewer's comment cannot be that work: the look reads no GitHub while the
+// fix waits in line (readWanted: a queued fix holds the PR), and the start
+// reads none (B1). The fix is dropped in the decision's words, unstarted,
+// with no CI-only fixer, and the next look queues the loop on the findings.
+func TestALookQueuedCIFixIsDroppedWhenItsStartsDecisionSaysALoopsWork(t *testing.T) {
+	r := newCIRig(t)
+	lk := r.lookOn()
+	r.lookQueues(lk)
+	lk.findings(2)
+	r.clock.Add(4 * time.Minute) // a look past settle_quiet, then the start
+	r.tick()
+	r.wantDroppedUnstarted("the look's queued fix is dropped: the look says fixing: starts a fix loop on 1 review of magnum's")
+	r.e.waitBackground()
+	r.fixTick() // the next look queues the loop on magnum's findings, which starts
+	if starts := r.rt.fixerStarts(); len(starts) != 1 || starts[0].Input.CIOnly {
+		t.Fatalf("fixer starts %+v, want the loop on magnum's findings, not a CI fix", starts)
+	}
+	if rec := r.shopWork().CIFix; len(rec.Starts) != 1 || rec.Count() != 0 {
+		t.Errorf("the record %+v, want the CI fix unstarted, counting none", rec.Starts)
+	}
 }
 
 // fileCIRig is newCIRig over a registry file, and a second handle on it

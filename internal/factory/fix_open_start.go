@@ -18,7 +18,9 @@ package factory
 // (Ledger.Starts, at the loop's start; turnStarted). The look's CI fix
 // (fix_open_ci.go) goes through lookQueue too, in CI mode (fixAsk's Mode
 // and CIChecks): its record first (noteCIFixStart, by autofix), and at its
-// start the same decision again, from the stored records alone.
+// start the same decision again, from the stored records alone, dropped
+// when a read is due there (the check of a run magnum named against the
+// head's runs among them), which the next look makes.
 
 import (
 	"context"
@@ -341,7 +343,13 @@ func (e *Engine) lookQueuedWait(ctx context.Context, w registry.PRWork) queuedWa
 // at the start (the base's CI, the failed jobs; another failed set makes
 // the base's read due, as its record is keyed by the failed set) is not
 // made there, the verdict waits for it, and the next look reads it and
-// queues again. A read of magnum's registry that fails is tried again.
+// queues again. So is the check of a standing read of a run magnum named
+// against the head's runs, once it is due (ciRunCheckDue, which ciRunMoved
+// shares: a settle_quiet since the read or its last check; P2-1 of T4d.4's
+// review): the fix is dropped, and the next look checks the runs (a re-run
+// by hand that passed takes the failure back, one that failed again is
+// read) and queues again, one tick later. A read of magnum's registry that
+// fails is tried again.
 func (e *Engine) lookStands(ctx context.Context, w registry.PRWork) startRefusal {
 	watch := e.cfg.WatchFor(w.Repo)
 	if watch == nil || e.cfg.AutofixFor(watch) != config.AutofixOpen {
@@ -372,6 +380,9 @@ func (e *Engine) lookStands(ctx context.Context, w registry.PRWork) startRefusal
 	case ci && (s.f.CIFix.Read.Head == "" || s.f.CIFix.Read.File == ""):
 		return startRefusal{why: "the look's queued CI fix is dropped: why the CI at " + textx.ShortSHA(look.PR.HeadSHA) + " failed is not read; " +
 			"the next look reads it", dropped: true}
+	case ci && ciRunCheckDue(s.f): // fix_ci_read.go: the check of the head's runs is the next look's (P2-1 of T4d.4's review)
+		return startRefusal{why: "the look's queued CI fix is dropped: the run magnum named at " + textx.ShortSHA(look.PR.HeadSHA) +
+			" is checked against the head's runs first; the next look checks it", dropped: true}
 	}
 	return startRefusal{}
 }
