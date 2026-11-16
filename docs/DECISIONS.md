@@ -31913,6 +31913,85 @@ skill versions); people add theirs to the sections before it, at the end of the 
     and TestACyclesRecordThatDoesNotReadHoldsTheImport; TestAFirstFlipWithNoCyclesRecordImportsAsBefore passes on it
     and keeps it so (magnum's ledger as it was, the factory's first cycle after the import handed). No migration, no
     new key, no export changed, no file of internal/engine changed.
+- **The factory daemon's answers the routed fix commands will reach** (2026-11-16, T7b of the fix loop's move, with
+  the brief check's amendments H1 to H5; the carry-overs of the reviews of T5a (P3-4), T4b's fix round (P3-1), T4c.2
+  (ruling 1) and T4d.1 (P3-5), and ruling R2 of T7's brief). The factory side alone: no CLI command routes to these
+  answers yet (T7c does), and the refusal of `[factory] fix = "on"` stays, FixOnRefused, the defaults comment and the
+  README naming the CLI's fix commands for a PR the factory fixes as what the build still lacks.
+  - **A loop that waits on the drain holds no drain** (T5a's P3-4, H1). A fix cycle's next local round waits on
+    startsHeld (fixRoundWait) and its fixer's next prompt (a paused turn's continue, or the turn after a local round:
+    ContinueFixer) on the drain, in phase local_review or fixing, and factoryInFlight counted every loop in those
+    phases (factoryread.FixJobs, by phase alone), so `factory install --drain` waited until its timeout for the loops
+    its own drain held back. The daemon now names such a loop in work.json (WorkRecord.DrainWaits, DrainWait: its PR
+    work's id, the PR, the phase it waits in, what waits, since when), from the moment fixRoundWait returns its words
+    under a held drain, or the continue meets the drain (runtime.ErrDraining, or MayLaunch's holdRestart:
+    drainWaitWords), until it goes on (the round's start; before a continue with no drain held) or ends (endFixLoop,
+    stopFix). install trusts the record of the daemon it runs against (its pid), and factoryInFlight leaves out a
+    FixJobs entry (which now carries its PR work's ID) only when that record names that work in that phase: a loop
+    that went on since (another phase), another work, and a record of another pid leave out nothing; a loop whose
+    round or turn runs is never named, and holds the drain. drainWaiters says which loops the restart finds waiting.
+    The next daemon goes on with each from its records once the old lease ran out (tendFix waits out another holder's
+    lease): the round runs again in its cycle, the prompt goes out, pr_work keeping its phase. Left as they were: a
+    paused turn that waits out its kind's pause during a drain (it waits on the pause, not the drain, and holds the
+    drain until the pause ends and the continue meets the drain), and the drain waits of a cycle's start and its
+    resume (StartFixer, ResumeFixer, the compaction's prompt), which a held drain does not reach (no queued fix starts
+    under it) save a resume begun just before it.
+  - **`magnum fix` on a next cycle in line after your push** (T4b's fix round's P3-1, H2). fixQueue moved any queued
+    work to the newest head, so a next cycle (cycle > 1, queued at the head its re-review reviewed) ran as cycle N of
+    the old loop on your push, with its carried calls, past F2's rule. Now a next cycle whose PR moved off that head
+    (nextCycleMoved, F2's own condition, its words shared as headMovedWords) is ended first, as its start would end
+    it (cycleNotStarted: quietly, or needing you with the calls it carries, the attention raised), and the fix you
+    asked queues a new loop's cycle 1 on magnum's review of the new head, with no call carried; an end the registry
+    does not take refuses the ask with nothing queued. H2's choice: beside an end that needs you the new cycle 1
+    starts, never refused by fixWorkAskable on the attention, since you asked for it, a loop held for you takes a new
+    fix as before, and nextLoop starts it over that attention (Over), whose calls stay asked (the external file's
+    decision marks) until you lift them. The plan says the same. A next cycle at its own head, and a queued first
+    cycle, keep their answers.
+  - **`--done` on "merge ready"** (T4c.2's ruling 1). heldEnd ends a loop with "merge ready" as cause needs_you, and
+    doneFix checked the cause alone. It now refuses, in the engine's words (attention.FixAsks is false for a held
+    merge: "… asks for something else than calls you can mark done (<the attention's first line>): `magnum status
+    <ref>` says what; nothing changed"), when the attention says merge ready (attention.MergeReady) or while a held
+    merge's record stands (heldStands), each alone.
+  - **The stop clears a loop record that does not read** (T4d.1's P3-5, H3). FixBad says "the fix row of #N cannot be
+    read: `magnum abort` clears it" (fixwork/open.go), but stopFix answered "no fix loop runs" for idle work, and
+    writeLoop keeps a record that does not read (keptAsItIs), so nothing cleared it. The stop now clears it in any
+    phase, idle included, as the engine's abort deletes a fix row it cannot read: loopAside moves it beside itself as
+    loop.json.unread-<UTC time>, its bytes kept for a repair (keptAsItIs' own advice, never a delete), and the answer
+    and fix.stopped say where. A record that reads, or none, is left alone when no loop runs (H3). The words stay:
+    `magnum abort` reaches this stop with T7c's routing (R4), the CLI half.
+  - **The request fields** (R2, H4, H5). The drop of the factory's held merge is MergeParentPayload.Drop, not a kind
+    of its own: it is magnum's FixPayload.Drop with its merge mode, `magnum merge-parent --drop`, so T7c maps one
+    command to one kind. It goes alone (dropCheck, magnum's "magnum merge-parent --drop goes alone", before the lane),
+    needs no plan and binds nothing, and dropHeldRequest drops as magnum's dropHeldRequest and dropHeldMerge do: the
+    record, the ref and held-merge.diff, fix.held_dropped ("dropped by magnum merge-parent --drop"), and "merge
+    dropped" in the place of "merge ready" in the PR's attention, raised by request with the calls after it kept
+    (which, as each raise of the factory's, comes with its alert; magnum's own drop toasts nothing). It is refused while
+    the PR's fix loop is at work (the factory's words for a busy loop, as magnum refuses while a round holds the PR),
+    with the held push's own words in phase pushing, and with no held merge ("<ref>: the factory holds no merge of
+    its parent", magnum's with the factory's name); its dry run says "dry run: would drop the held merge <merge> of
+    <base> at <tip> on <ref>". FixSwitchPayload.DryRun answers magnum's words ("dry run: would switch fix off for
+    <ref>"; on, "would switch fix on again", where magnum says autofix, since the factory's opt-out holds every fix)
+    and changes nothing, no PR work row made (switchWork); a switch that would change nothing answers as the switch.
+    FixDonePayload.DryRun answers after every refusal of --done ("dry run: would have magnum lift the attention of
+    <ref>: you did what the fixer left, with no new round") and lifts nothing. H5: each new field is json omitempty,
+    so a request without it is the bytes an older build reads, and the factory's decode refuses a field it does not
+    know ("this factory daemon predates …"), so a build older than T7b never takes a dry run or a drop for the act.
+  - Rows, each failing first (a new type or field: no such type or field on the base; else the base's answer): in
+    internal/factory TestALoopWhoseLocalRoundWaitsOnTheDrainIsNamedAndTheNextDaemonRunsIt,
+    TestAPausedTurnWhoseContinueWaitsOnTheDrainIsNamedAndTheNextDaemonContinuesIt,
+    TestAPushTurnThatWaitsOnTheDrainIsNamedAndTheNextDaemonSendsIt, TestALoopWhoseRoundOrTurnRunsIsNeverNamedAsWaitingOnTheDrain,
+    TestALoopThatWaitedOnALiftedDrainGoesOnAndIsNamedNoLonger, TestALoopThatWaitedOnTheDrainIsNamedNoLongerOnceItEnds,
+    TestOnlyTheDrainsWaitNamesALoopAsWaitingOnTheDrain, TestMagnumFixOnANextCycleInLineAfterYourPushEndsTheLoopAndQueuesANewOne,
+    TestTheFixPlanOnANextCycleInLineAfterYourPushSaysTheLoopEnds, TestMagnumFixOnANextCycleWhoseEndDoesNotLandQueuesNothing,
+    TestMagnumFixKeepsANextCycleAtItsHeadAndMovesAQueuedFirstCycle (today's answers, pinned), TestDoneIsRefusedOnAMergeHeldForYourY,
+    TestDoneIsRefusedOnTheMergeReadyWordsAndOnAStandingHeldMergeEachAlone, TestTheStopClearsAnUnreadableLoopRecordOfAnIdleWork,
+    TestTheStopClearsAnUnreadableLoopRecordOfALoopAtWork, TestTheStopLeavesAReadableLoopRecordOfAnIdleWorkAlone (H3),
+    TestTheDropOfAMergeHeldForYourYEndsMergeReady (H4), TestTheDropOfAHeldMergeIsRefusedAsMagnumsIs,
+    TestTheSwitchsDryRunsChangeNothing, TestTheDonesDryRunLiftsNothing, TestTheNewRequestFieldsAreOptionalAndAnOlderDaemonRefusesThem
+    (H5) and the drop with a binding in TestThePRRequestsCheckTheirPayloads; in internal/cli
+    TestInstallDrainLeavesOutOnlyALoopThatWaitsOnTheDrainItself; the FixJobs ID row in internal/factoryread. Each guard
+    has a row whose mutant fails (run and put back). No migration, no new key, no new kind, no file of
+    internal/engine changed.
 
 ## Learned rules
 
