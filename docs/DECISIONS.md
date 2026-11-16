@@ -30631,6 +30631,19 @@ skill versions); people add theirs to the sections before it, at the end of the 
       hangs TestARequestFetchesTheBaseWithinItsBound; a mergeConflictsAt that finds no conflict fails
       TestTheLookChecksTheMergeWithThePRsOwnBase, TestALaterCycleMergesTheParentOnlyOnAConflict and
       TestAMergePlanAnswersTheHeadTheParentAndTheTipItAsksAbout.
+  - **One Copies.FixClone, master's** (Y1). Both branches added FixClone to Copies and copySet, with different
+    answers for a watched repository with no clone yet: T4c.1's a wait (noCopy, ErrNoCopy), which the conflict
+    ask (askConflict), the merge's plan (mergeTarget) and the handed push name or fall back on; T4d.1's "" with no
+    error, for the look's "nothing can check it". The merge commit keeps T4c.1's as it is (with T4d.1's, the ask on
+    such a repository looked in no checkout and said "could not be checked" instead of naming the wait), and T4d.1's
+    lookClone reads noCopy as no clone yet, "" with no log line (else every look that is due logs it for every such
+    PR), any other error logged as before; the look's behavior stays: no clone, no conflict item, and the PR not
+    unknown for it. Rows: TestTheFixCloneOfARepositoryWithNoCloneYetIsAWait (the real copies: the clone of a cloned
+    repository, the wait for an uncloned one), failed by T4d.1's answer put back;
+    TestTheLookAtARepositoryWithNoCloneYetChecksNothingAndLogsNothing (no conflict item, idle, no log line; another
+    error is logged), failed by lookClone without its noCopy branch; and
+    TestTheConflictAskOnARepositoryWithNoCloneYetNamesTheWait (the ask's answer names the copy's wait, no fetch). The
+    fake copies' FixClone gained cloneErr for them.
   - **A merge of the parent by request hands the look no review** (X1, a seam that shows only with both branches
     in). T4d.1's noteCycle recorded magnum's review (run.pr.Review.RunID) for every cycle but a CI fix's first, and
     T4c.1's merge by request (FixModeMerge) gives its fixer a prompt of the merge alone (MergeOnly, no review URL)

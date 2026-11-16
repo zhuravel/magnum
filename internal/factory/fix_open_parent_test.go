@@ -2,6 +2,8 @@ package factory
 
 import (
 	"errors"
+	"log/slog"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -176,5 +178,78 @@ func TestAFixForAConflictAloneKeepsItsReviewForTheLook(t *testing.T) {
 	rec, err := readCycles(r.e.cyclesPath(w))
 	if err != nil || len(rec.Cycles) != 1 || rec.Cycles[0].Run != run || rec.Cycles[0].Review != "r-rereview-aaaa" {
 		t.Fatalf("the PR's cycles = %+v (%v), want the conflict's cycle with the review that found nothing", rec, err)
+	}
+}
+
+// noCloneYet is the real copies' answer for a watched repository magnum's
+// review has not cloned yet (fixPlaceOf: a wait).
+var noCloneYet = noCopy{what: "no clone of example/shop under /clones yet (magnum's review clones it)"}
+
+// Y1 of the merge's review: the merge keeps master's copySet.FixClone (both
+// branches defined one). It is the main clone a PR's fix works from (here
+// the clone magnum's review made under the watch's clone_root), and for a
+// watched repository with no clone yet a wait (noCopy, ErrNoCopy), which the
+// conflict ask names and the look reads as nothing to check; never "" with
+// no error (T4d.1's answer), which made the ask look in no checkout.
+func TestTheFixCloneOfARepositoryWithNoCloneYetIsAWait(t *testing.T) {
+	r := newFixRig(t, 2, 0)
+	r.addShop()
+	if clone, err := r.c.FixClone(r.ctx, r.prWork("example/shop", 5)); err != nil || filepath.Base(clone) != "shop" {
+		t.Errorf("FixClone of a cloned repository = %q, %v; want its clone", clone, err)
+	}
+	r.cfg.Watches = append(r.cfg.Watches, config.Watch{Owner: "example", Include: []string{"widget"}, CloneRoot: filepath.Join(r.root, "uncloned")})
+	clone, err := r.c.FixClone(r.ctx, r.prWork("example/widget", 3))
+	if !errors.Is(err, ErrNoCopy) || clone != "" || !strings.Contains(err.Error(), "magnum's review clones it") {
+		t.Errorf("FixClone of a repository with no clone yet = %q, %v; want the wait", clone, err)
+	}
+}
+
+// Y1 of the merge's review: both branches defined Copies.FixClone, and the
+// merge keeps master's (T4c.1's), which answers a watched repository with no
+// clone yet as a wait (noCopy). The look reads that as nothing to check: no
+// conflict item, not unknown for it, and no log line at each tick it is due;
+// another error of FixClone is logged, and checks nothing either.
+func TestTheLookAtARepositoryWithNoCloneYetChecksNothingAndLogsNothing(t *testing.T) {
+	log := &syncBuffer{}
+	r := newLookRig(t, func(d *Deps) { d.Log = slog.New(slog.NewTextHandler(log, nil)) })
+	r.copies.mu.Lock()
+	r.copies.fix.cloneErr = noCloneYet
+	r.copies.mu.Unlock()
+	for range 2 {
+		r.tick()
+		r.clock.Add(openConflictEvery) // the check is due again at the next look
+	}
+	if c := r.ledger().Conflict; c.At.IsZero() || c.Head != headA || c.Unchecked || len(c.Paths) > 0 {
+		t.Errorf("conflict = %+v, want the head looked at with nothing to check", c)
+	}
+	r.wantOpen(fixwork.OpenIdle, "nothing open at aaaaaaa")
+	if strings.Contains(log.String(), "no clone to check") {
+		t.Errorf("the look logged a repository with no clone yet:\n%s", log.String())
+	}
+	r.copies.mu.Lock()
+	r.copies.fix.cloneErr = errors.New("no [[watch]] covers example/shop")
+	r.copies.mu.Unlock()
+	r.tick()
+	if !strings.Contains(log.String(), "no clone to check the PR's merge in") {
+		t.Errorf("another error of FixClone is not logged:\n%s", log.String())
+	}
+	r.wantOpen(fixwork.OpenIdle, "nothing open at aaaaaaa")
+}
+
+// Y1's other row: the ask of a fix whose review found nothing, on a PR of a
+// repository with no clone yet, answers with that wait in its words (master's
+// FixClone, which the merge keeps), never as a look that found no checkout.
+func TestTheConflictAskOnARepositoryWithNoCloneYetNamesTheWait(t *testing.T) {
+	r := conflicting(t)
+	r.copies.mu.Lock()
+	r.copies.fix.cloneErr = noCloneYet
+	r.copies.mu.Unlock()
+	q := r.askFix(false)
+	if q.State != registry.RequestFailed || !strings.Contains(q.Result, "its merge with master could not be checked: copy: no clone of example/shop") ||
+		strings.Contains(q.Result, "no checkout of the repository") {
+		t.Fatalf("magnum fix: %s %q, want the copy's wait named", q.State, q.Result)
+	}
+	if f := r.git.fetched(); len(f) != 0 {
+		t.Errorf("fetches = %v, want none without a clone", f)
 	}
 }
