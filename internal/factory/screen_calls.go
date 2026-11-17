@@ -166,20 +166,32 @@ var callMarkerRe = regexp.MustCompile(`(?:^|\s)\(([a-z]|[1-9])\)`)
 
 // callOptions are the options words name, as data (the fixer is unchanged:
 // its reason, "The author's call:" naming each option, is the only place
-// they are): markers (a), (b), (c)… or (1), (2), (3)…, in order with no
-// gap, each at the start or after a space, two to seven of them; each
-// option is its marker and its text up to the next marker, without a
-// trailing ", or", ", and", ";" or ","; the last ends at its first ". "
-// or "?" (or a stop that ends the words), and each is cut at callOptionMax
-// runes. Fewer than two markers, a gap, or more than seven give none, never
-// a wrong one.
+// they are), read from the one sentence that names them (optionsSentence:
+// from the first (a) or (1) to the first "?" after it, else to the first
+// ". " after it; a marker after it is not read): markers (a), (b), (c)… or
+// (1), (2), (3)…, each at the start or after a space, every one in the
+// sentence the next one, two to seven of them; each option is its marker
+// and its text up to the next marker, without a trailing ", or", ", and",
+// ";" or ","; the last ends at its first ". " or "?" (or a stop that ends
+// the sentence), and each is cut at callOptionMax runes. Fewer than two
+// markers, a marker out of order or after a gap, or more than seven give
+// none, never a wrong one.
 func callOptions(words string) []string {
+	marks := callMarkerRe.FindAllStringSubmatchIndex(words, -1)
+	first := slices.IndexFunc(marks, func(l []int) bool { m := words[l[2]:l[3]]; return m == "a" || m == "1" })
+	if first < 0 {
+		return nil
+	}
+	sentence := optionsSentence(words, marks[first][2]-1)
 	var starts []int // where each marker's "(" is
 	next := ""       // the marker that comes next; "" before the first, (a) or (1)
-	for _, l := range callMarkerRe.FindAllStringSubmatchIndex(words, -1) {
+	for _, l := range marks[first:] {
+		if l[2]-1 >= len(sentence) { // past the sentence: not read
+			break
+		}
 		mark := words[l[2]:l[3]]
-		if next == "" && mark != "a" && mark != "1" || next != "" && mark != next {
-			continue
+		if next != "" && mark != next { // a gap, or one out of order: no option is sure
+			return nil
 		}
 		if starts = append(starts, l[2]-1); len(starts) > callOptionsMax {
 			return nil
@@ -194,13 +206,25 @@ func callOptions(words string) []string {
 	for k, at := range starts {
 		var text string
 		if k+1 < len(starts) {
-			text = words[at:starts[k+1]]
+			text = sentence[at:starts[k+1]]
 		} else {
-			text = lastOption(words[at:])
+			text = lastOption(sentence[at:])
 		}
 		out[k] = textx.Clip(trimOption(text), callOptionMax)
 	}
 	return out
+}
+
+// optionsSentence is words up to the end of the sentence that names the
+// options, which starts at from (the first marker's "("): its first "?"
+// after from, else its first ". " after from, else the end of the words.
+func optionsSentence(words string, from int) string {
+	for _, stop := range []string{"?", ". "} {
+		if i := strings.Index(words[from:], stop); i >= 0 {
+			return words[:from+i]
+		}
+	}
+	return words
 }
 
 // lastOption is the last option of an author's call: up to its first ". "

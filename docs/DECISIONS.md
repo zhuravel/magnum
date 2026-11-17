@@ -32518,11 +32518,18 @@ skill versions); people add theirs to the sections before it, at the end of the 
     (fixCallMax). The row keeps its 300.
   - The options (S2, Q2). The fixer is unchanged. Its reason, "The author's call:" with each option named, is the
     only place of the options, so the screen parses them as data. It reads them only from an entry that fixwork
-    reads as an author's call (NeedsYouEntry.AuthorsCall), and only from the words after "The author's call". A
-    marker is (a), (b) and so on, or (1), (2) and so on. The markers come in order with no gap, each at the start
-    or after a space, two to seven of them. An option runs to the next marker, without a trailing ", or", ", and",
-    a semicolon or a comma. The last option ends at its first ". " or "?", or at a stop that ends the words. Each
-    option is cut at 200 runes. Any other words give no options, never a wrong one. A declined finding's reason is
+    reads as an author's call (NeedsYouEntry.AuthorsCall), and only from the words after "The author's call".
+    They come from the one sentence that names them. It runs from the first (a) or (1) to the first "?" after it,
+    else to the first ". " after it, else to the end of the words. A marker after it is not read. A marker is (a),
+    (b) and so on, or (1), (2) and so on, at the start or after a space. Inside the sentence every marker must be
+    the next one, two to seven of them: a marker out of order, or one after a gap, gives no options at all. Why:
+    the fix round of A1's review found the first build skipping such a marker, and reading markers past the
+    sentence. "(a) keep the rename, or (b) drop it, or (d) ask the owner?" offered "(b) drop it, or (d) ask the
+    owner", and "(a) keep the rename, or (b) drop it. Then (c) the docs change too." offered "(b) drop it. Then":
+    a pick posts its label word for word as your reply. An option runs to the next marker, without a trailing
+    ", or", ", and", a semicolon or a comma. The last option ends at its first ". " or "?", or at a stop that ends
+    the sentence. Each option is cut at 200 runes. Any other words give no options, never a wrong one. A sentence
+    cut early gives fewer markers, so none, never a wrong label. A declined finding's reason is
     the fixer's case for its decline, so its markers are no choices. After the options, the card offers `Type your
     own answer` and `Won't fix (say why)`. The reply of the last one starts with `Won't fix: ` (CardOption.Lead).
   - The card (S3). It is a tui.QuestionCard with Calls set, in FactoryCards.Question of the PR's row. A task's
@@ -32577,8 +32584,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
     twin: an author's call and a declined call, with the threads, links, words, options, move, revision, chip and
     e's report. The twin's raise goes through fixwork.AttentionMessage and is longer than 500 runes. The other rows:
     a raise that no longer stands, and a carried call for each owner. The sketch's options, the table of the option
-    rule, and only decision calls. The titles, and the words cleaned and cut. The PRs whose fix waits in line:
-    magnum's held fix after a restart, and the factory's queued cycle 1. The status file of such a PR for both
+    rule, the one sentence that names the options (a gap, a marker out of order, a marker in a later sentence or
+    after the question), and only decision calls. The titles, and the words cleaned and cut. The PRs whose fix
+    waits in line: magnum's held fix after a restart, and the factory's queued cycle 1. The status file of such a PR for both
     owners. A published task's card with its own questions first, the chip, and the revision. A mutant of each guard fails its row. No migration, no
     new key, no internal/engine file.
   - Rows of the screen and the send, each failing first on the base. In internal/tui/factory_calls_test.go: the

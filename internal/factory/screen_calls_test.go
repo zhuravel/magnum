@@ -372,6 +372,28 @@ func TestACallsOptionsAreReadOnlyFromTwoOrMoreMarkersInOrder(t *testing.T) {
 	}
 }
 
+// The options come from the one sentence that names them, from its first
+// (a) or (1) to the first "?" after it, else to the first ". ": a marker in
+// it that is not the next one (a gap, one out of order) gives none, never
+// an option that folds another in, and a marker after it is not read. An
+// option you pick is posted as your reply word for word.
+func TestACallsOptionsComeFromTheOneSentenceThatNamesThem(t *testing.T) {
+	for _, tc := range []struct {
+		name, words string
+		want        []string
+	}{
+		{"a gap", "(a) keep the rename, or (b) drop it, or (d) ask the owner?", nil},
+		{"a marker out of order", "(a) keep the rename, or (c) ask the owner, or (b) drop it?", nil},
+		{"a marker in a later sentence", "(a) keep the rename, or (b) drop it. Then (c) the docs change too.",
+			[]string{"(a) keep the rename", "(b) drop it"}},
+		{"a marker after the question", "(a) keep the rename, or (b) drop it? (c) is no option", []string{"(a) keep the rename", "(b) drop it"}},
+	} {
+		if got := callOptions(tc.words); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: options %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
 // Only the decision calls of an attention are cards: a fixed call, a
 // resolution and a conflict beside one decision stay in WAITING FOR, since
 // --decide answers no thread without an open call.
