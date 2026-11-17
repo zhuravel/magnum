@@ -25,10 +25,15 @@ import (
 const (
 	// heldRemerge and heldPlain are held-merge.diff's two parts: how the
 	// fixer resolved ci.yml's conflict, and what the push changes in the
-	// workflow files against the PR's head.
+	// workflow files against the PR's head. The PR (-race) and the base
+	// (-shuffle=on) changed one step, and the fixer kept both sides, a
+	// blended resolution `magnum push` hands over (the switch day's sandbox,
+	// 2026-11-17).
 	heldRemerge = "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\nremerge CONFLICT (content): Merge conflict in .github/workflows/ci.yml\n" +
-		"-<<<<<<< aaaaaaa\n-jobs: pr\n-=======\n-jobs: base\n->>>>>>> c0c0c0c\n+jobs: resolved\n"
-	heldPlain = "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n-jobs: pr\n+jobs: resolved\n" +
+		"-<<<<<<< aaaaaaa\n-      - run: go test -race ./...\n-=======\n-      - run: go test -shuffle=on ./...\n->>>>>>> c0c0c0c\n" +
+		"+      - run: go test -race -shuffle=on ./...\n"
+	heldPlain = "diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml\n-      - run: go test -race ./...\n" +
+		"+      - run: go test -race -shuffle=on ./...\n" +
 		"diff --git a/.github/workflows/pronto.yml b/.github/workflows/pronto.yml\n-on: push\n+on: pull_request\n"
 	// heldHeader is held-merge.diff's first line: the merge it shows.
 	heldHeader = "Held merge " + fixerMerge + ": fx-fixer's merge of master at c0c0c0c into the PR's head aaaaaaa.\n"
@@ -203,7 +208,10 @@ func (r *parentRig) heldY(asked FixAsked) registry.Request {
 // the workflow files' conflicts, then what the push changes in them;
 // nothing is pushed (the hold mints one Workflows token to see that the App
 // can, and releases it); the loop ends needing you with "merge ready", the
-// files, the bot and that P asks.
+// files, the bot and that P asks. The merge resolves one step of ci.yml
+// that the PR and the base both changed by keeping both sides, the blended
+// merge `magnum push` hands over since 2026-11-17 (it refused it before, so
+// no such merge reached the hold): held-merge.diff shows that resolution.
 func TestAHandedMergeThatKeepsThePRsOwnWorkflowChangesIsHeldForYourY(t *testing.T) {
 	r := holdMerged(t)
 	r.wantNoPush()
