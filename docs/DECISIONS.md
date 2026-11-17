@@ -32491,6 +32491,33 @@ skill versions); people add theirs to the sections before it, at the end of the 
     "yet"), and the factory's fault and start rows follow them. In fix_route_test.go the row of another build's
     refusal is a build before the lift, in its words. No migration, no new key, no internal/engine file.
 
+- **The QA walker never focuses a password field** (2026-11-17, with the brief check's QB1 to QB3). On macOS
+  headless Chromium turns on Secure Input when a password field gets focus (a fill, type, click or focus on it),
+  and after some logins (an XHR post, then a client-side redirect) turns it off only when the browser exits; while
+  it is on, macOS sends no key events to event taps, so the operator's hotkeys (dictation, launchers) stop for the
+  whole Mac. A QA run of a PR held it on for hours. The factory's Chrome lives only as long as a QA run
+  (browser.go), so a slip ends with the run, but a run can last long, so the rule is in factory-qa.md.
+  - The rule, in the Signing in paragraph after `{{end}}` of `.QASignIn`, so it renders with a sign-in or without
+    one (a skill can lead the walker to a login too): no `fill`, `type`, `click` or `focus` on a password field, no
+    Tab into it, no key while it has focus. It wins over the QA skill and the sign-in's words. "Never type a real
+    password" and the local sign-in rule stay as they were.
+  - The way in: one copyable command, `agent-browser --session … --cdp … eval --stdin` with a quoted heredoc
+    (`<<'JS'`), whose script finds the field by `input[type=password]` (or its own selector), sets the value through
+    HTMLInputElement.prototype's value setter, sends bubbling input and change events, and the form is submitted by
+    its button or by Enter on another field. The password is a JSON string literal. Not QB1's `eval '<js>'`: a `'`
+    in the password would end the shell's quotes, and agent-browser's reference itself says to use `--stdin` or `-b`
+    over shell escaping; the quoted heredoc passes the script byte for byte, a JSON string holds no newline that
+    could end it, and the literal holds `"` and `\` for JavaScript. Checked in node with a stand-in DOM: a password
+    of `'`, `"`, `\`, `$(…)` and backticks reaches the setter as it is, the shell runs none of it, and an own value
+    setter on the element is passed over.
+  - The other prompts and skills: no other one drives a browser through a login. The review prompts and the judge
+    skill (skills/magnum-review) name browser automation only to forbid it as attack tooling, the fix skill and the
+    improvement loop's skill drive no browser, and factory-repro.md reaches the copy's server with no login step.
+  - Row: TestTheQAWalkersPromptNeverFocusesAPasswordField (stage_agents_test.go), rendered with a sign-in and a
+    skill and with neither; each carries the rule, the QB2 clause and the command. Mutants: the rule removed (both
+    fail); the rule moved inside the `.QASignIn` branch (the row without a sign-in fails). The factory daemon
+    reads the prompt at its start: `make build && bin/magnum factory install --drain`. No migration, no new key.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill
