@@ -19425,12 +19425,14 @@ type FixerResumed struct {
     its live pane acted as another identity and was parked first.
 
 type FixerRunState struct {
-	State, Why string
-	Lost       bool
+	State, Why    string
+	Lost, Blocked bool
 }
     FixerRunState is a fixer's run as the agents store keeps it (FixerRun):
-    its state (store.Run*) and its error, and Lost, its session is no longer
-    live (its pane was lost, or it was parked or quit).
+    its state (store.Run*) and its error, Lost, its session is no longer live
+    (its pane was lost, or it was parked or quit), and Blocked, herdr showed its
+    pane blocked at the last observe pass (a dialog the factory does not answer,
+    which the fix lane's alert of it stands on).
 
 type FixerStart struct {
 	Work     int64

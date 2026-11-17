@@ -421,14 +421,17 @@ func (e *Engine) heldPushEnd(ctx context.Context, w registry.PRWork, read heldRe
 			"pushed, and the merge stays held for P")
 		return
 	}
-	why := fmt.Sprintf("%s: %s: nothing was pushed", label, r.refused)
+	// fix_alerts.go reads the alert's kind by these words: the merge kept
+	// held for P (nothingPushedWords, heldPanickedLead), or dropped
+	// (heldDroppedWords, news)
+	why := label + ": " + r.refused + nothingPushedWords
 	switch {
 	case job.err != nil && strings.Contains(job.err.Error(), "panicked"):
-		why = fmt.Sprintf("%s: the push of the held merge panicked: %v; the merge stays held, and P asks its push again", label, job.err)
+		why = fmt.Sprintf("%s: %s%v; the merge stays held, and P asks its push again", label, heldPanickedLead, job.err)
 	case job.err != nil:
-		why = fmt.Sprintf("%s: %s: nothing was pushed", label, textx.Clip(textx.FirstLine(job.err.Error()), 300))
+		why = label + ": " + textx.Clip(textx.FirstLine(job.err.Error()), 300) + nothingPushedWords
 	case r.drop:
-		why = fmt.Sprintf("%s: %s; magnum dropped the held merge: nothing was pushed", label, r.refused)
+		why = label + ": " + r.refused + heldDroppedWords
 	}
 	if r.drop && job.err == nil {
 		e.dropHeldMerge(ctx, read, r.refused, false)

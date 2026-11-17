@@ -23,6 +23,7 @@ package factory
 // left, merged with the rest, and only if its task still waits on you for
 // the same kind of wait (its line: "3 questions" and "2 questions" are
 // both "questions"); one that no longer does is dropped, never delivered.
+// The fix lane's alerts stand by their PR's work instead (fix_alerts.go).
 // Each toast, hold and drop is an event, so `!` lists every alert with its
 // time. alerts.json keeps how far the delivery went and the dedupe store
 // each alert's toast, so a restart neither repeats an alert nor loses one.
@@ -316,9 +317,13 @@ const (
 )
 
 // newsAlert reports whether text is news, an alert that waits on nobody: a
-// go-on at the local review's cap (goOnAlert), or a step the factory took
-// by itself (the runtime's recovery of a lost pane among them).
+// go-on at the local review's cap (goOnAlert), a step the factory took by
+// itself (the runtime's recovery of a lost pane among them), or the fix
+// lane's news (fixAlert.news).
 func newsAlert(text string) bool {
+	if a, ok := readFixAlert(text); ok { // fix_alerts.go: the parent's merge, a CI fix's end, …
+		return a.news()
+	}
 	if goOnAlert(text) {
 		return true
 	}
@@ -327,8 +332,9 @@ func newsAlert(text string) bool {
 		runtime.RecoveryAlert(what)
 }
 
-// alertStands reports whether the alert ev still holds: the factory's own
-// while a blocker of its kind stands; a task's while it waits on you for
+// alertStands reports whether the alert ev still holds: the fix lane's
+// while its PR's work waits on you for it (fixAlertStands); the factory's
+// own while a blocker of its kind stands; a task's while it waits on you for
 // the same kind of wait the alert named (its line: what a wait's count or
 // card revision changed is the same), or, for an ended task's leftovers
 // (its copy's release refused, what a base run left in its copy), while
@@ -338,6 +344,9 @@ func newsAlert(text string) bool {
 // step the factory took by itself), while its task is live. An alert's text is kept scrubbed (Engine.event), so
 // what it is compared with is too.
 func (e *Engine) alertStands(ctx context.Context, byID map[int64]registry.Task, ev registry.Event) bool {
+	if a, ok := readFixAlert(ev.Text); ok { // fix_alerts.go: a PR's work, whatever its task
+		return e.fixAlertStands(ctx, a, ev)
+	}
 	line := alertLine(ev.Text)
 	same := func(text string) bool { return line == alertLine(scrub.Text(text)) }
 	if _, left := e.servers[ev.TaskID]; left && ev.TaskID != 0 && strings.Contains(ev.Text, serverLeftWords) {
@@ -474,21 +483,28 @@ func alertToastText(count int, items []notify.Item) (title, body string) {
 
 // needYou counts what waits on you: every task that does, the tasks of
 // the alerts that stand (an ended task's leftovers; never news, a go-on at
-// the cap or a step the factory took by itself, which waits on nobody), and
-// the factory's own blockers.
+// the cap or a step the factory took by itself, which waits on nobody), the
+// PRs of the fix lane's alerts that stand, news aside, each once by its key
+// whatever its task, and the factory's own blockers.
 func (e *Engine) needYou(tasks []registry.Task, standing []*pendingAlert) int {
-	ids := map[int64]bool{}
+	ids, prs := map[int64]bool{}, map[string]bool{}
 	for _, t := range tasks {
 		if waitsOnYou(t) {
 			ids[t.ID] = true
 		}
 	}
 	for _, p := range standing {
+		if a, ok := readFixAlert(p.ev.Text); ok {
+			if !a.news() {
+				prs[a.key] = true
+			}
+			continue
+		}
 		if p.ev.TaskID != 0 && !newsAlert(p.ev.Text) {
 			ids[p.ev.TaskID] = true
 		}
 	}
-	return len(ids) + len(e.blockers)
+	return len(ids) + len(prs) + len(e.blockers)
 }
 
 // settleAlerts moves through past the settled alerts at the head of the
@@ -684,8 +700,11 @@ func tasksByID(tasks []registry.Task) map[int64]registry.Task {
 
 // alertLine is an alert's line in a toast, which also names its kind of
 // wait (alertStands): its key and its reason, short ("PR-12345 questions",
-// "factory disk").
+// "factory disk", the fix lane's "example/shop#7 merge ready").
 func alertLine(text string) string {
+	if a, ok := readFixAlert(text); ok {
+		return a.line()
+	}
 	who, what, ok := strings.Cut(text, ": ")
 	if !ok {
 		return textx.Clip(text, alertWhatRunes)

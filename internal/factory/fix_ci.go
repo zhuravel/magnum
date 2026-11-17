@@ -604,12 +604,12 @@ func (e *Engine) endCIFix(ctx context.Context, w registry.PRWork, l fixLoop) {
 			why, merged = s.Why, s.Pushed
 		}
 	}
-	msg := "the CI fix ends: the CI fix found " + fixwork.CICannotWords(cmp.Or(why, "unfixed"))
+	msg := ciFixEndsLead + "the CI fix found " + fixwork.CICannotWords(cmp.Or(why, "unfixed"))
 	switch {
 	case merged != "" && why != "":
 		msg += ", on magnum's merge of the parent " + textx.ShortSHA(merged)
 	case merged != "":
-		msg = "the CI fix ends: magnum merged the parent, and CI runs on the merge " + textx.ShortSHA(merged)
+		msg = ciFixEndsLead + "magnum merged the parent, and CI runs on the merge " + textx.ShortSHA(merged)
 	}
 	e.endFixLoop(ctx, w, loopEnding{kind: "fix.ended", msg: msg})
 	e.alert(ctx, w.TaskID, workKey(w)+": "+msg)

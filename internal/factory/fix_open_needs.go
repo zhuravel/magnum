@@ -128,7 +128,7 @@ func (e *Engine) lookRaised(ctx context.Context, s *lookStep) {
 		s.l.Alerted = map[string]time.Time{}
 	}
 	s.l.Alerted[id] = now
-	e.alert(ctx, w.TaskID, workKey(w)+" needs you: "+strings.TrimPrefix(s.l.RaisedMsg, attention.KindFix+": "))
+	e.alert(ctx, w.TaskID, workKey(w)+fixNeedsYouWords+strings.TrimPrefix(s.l.RaisedMsg, attention.KindFix+": "))
 }
 
 // lookLifted forgets the raise magnum lifted, with fix.open_answered in the
@@ -296,6 +296,6 @@ func (e *Engine) lookLate(ctx context.Context, s *lookStep) {
 	}
 	s.l.LateToasted = pr.HeadSHA
 	e.event(ctx, w.TaskID, "fix.open_magnum_late", registry.PhaseInfo, fmt.Sprintf("%s: %s (head %s)", workKey(w), s.v.Why, pr.HeadSHA))
-	e.alert(ctx, w.TaskID, fmt.Sprintf("%s needs you: magnum's review of %s is late: %s %s", workKey(w), textx.ShortSHA(pr.HeadSHA), s.v.Why,
+	e.alert(ctx, w.TaskID, fmt.Sprintf("%s%s%s%s%s%s %s", workKey(w), fixNeedsYouWords, lateLead, textx.ShortSHA(pr.HeadSHA), lateWords, s.v.Why,
 		pr.URL))
 }

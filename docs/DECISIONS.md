@@ -32758,6 +32758,54 @@ skill versions); people add theirs to the sections before it, at the end of the 
     a call card alone. The reviewer's row (the task's own questions took the slot back while the plan ran)
     holds the plan with the check cut, so it is removed, and repliesStand's doc says it is the guard.
 
+- **The fix lane's alerts toast while their PR waits on you** (2026-11-17, the reviewer's P2-1 on the switch day,
+  with the brief check's FA1 to FA7). Since the fix loop moved into the factory, no needs you of a PR the factory
+  fixes reached you as a toast; magnum's own fix loop toasted them (engine/fix_settle.go, e.urgent). The cause:
+  deliverAlerts runs dropStale before each due batch, and alertStands knew the factory's own alerts (task 0, while
+  a blocker stands) and a task's (while waitsOnYou). A handed-over PR's work has task 0 and no blocker, and a
+  factory PR's task is published, so every `e.alert(ctx, w.TaskID, …)` of the lane was dropped at its first due
+  flush ("it no longer waits on you"). d3's dry run of merge-parent was not the cause: dropHeldRequest returns
+  before it touches anything.
+  - How an alert finds its work (FA2). The alert's words name the PR by its key, at their start or after "merged
+    the parent of " (readFixAlert, fix_alerts.go): the one thing an event keeps that a restart reads again, since
+    no migration gives the event the work's id and an id held in memory is lost at a restart. A task's key (a Jira
+    key, "task <id>") and "factory" have no "/" before a ":", so no other alert reads as the lane's. The words the
+    kinds are read by are constants the call sites write with (mergedParentLead, fixNeedsYouWords, lateLead,
+    dialogLead, ciFixEndsLead, endedEarlyLead, nothingPushedWords, heldDroppedWords, heldPanickedLead), so they
+    cannot drift apart. An alert whose work cannot be read (a key the scrub masked as a host, a read that failed)
+    is delivered, never dropped.
+  - Each call site's kind, and when it stands (FA1). Held (endFixLoop's needs you, raiseAgain's new attention, the
+    merge by hand, merge ready, merge dropped): the work is held, its loop's attention is not lifted, and the
+    alert's text is the call site's text of that attention, both scrubbed (never alertLine, which cut "merge ready"
+    and "merge dropped" both to "needs you fix"). Held push (heldPushEnd, the merge kept): the work is held and its
+    held record stands. The look's raise (lookRaised): the ledger still has Raised, and its RaisedMsg is the alert's
+    words. magnum's late review (lookLate): the head it names is still the PR's in magnum's registry, and magnum has
+    no review of it there. The fixer's dialog (fixObserved): the work is busy, its turn's record names that run, and
+    the runtime says the run is in flight, its pane live and blocked: FixerRunState.Blocked, herdr's status of the
+    pane as the agents store keeps it from the last observe pass. News (heldPushed's and the merge request's
+    "merged the parent of", failFix's loop that ended before its fixer's turn, endCIFix, heldPushEnd's dropped
+    merge, and fix_start's "no fixer starts" and "fix dropped", which the brief did not list): while the PR is open
+    in magnum's registry and no loop began on the work since the alert (loop.json's StartedAt). News waits on
+    nobody, so it goes in silence and counts as nothing. The quiet hours, the focus and the batch are unchanged:
+    the rule says only whether an alert stands.
+  - The toast (FA3, FA4). needYou counted the tasks of the alerts that stand, so a lone alert of a PR with no task
+    toasted "factory: 0 needs you". It now counts each PR whose alert stands, news aside, once by its key, beside
+    the tasks. The line is the key and the short wait: merge ready, merge dropped, your call, needs you, items
+    left, review late, push failed, fixer dialog, merged the parent, CI fix ended, fix failed.
+  - Rows (internal/factory/fix_alerts_test.go), each failing on 12c33e5d unless named a guard. The probe's two rows,
+    a PR with no task and a published task's PR, each toast once after the 2 minutes, "factory: 1 needs you ·
+    example/shop#7 merge ready". A restart between the raise and the due flush gives one toast. A masked key is
+    delivered. A task's questions and two alerts of one PR count 2, with the call's line. Each kind toasts while its
+    condition holds, and the news, late, look and dialog rows drop once it does not. A table gives back the work,
+    the kind and the line of each call site's words. Guards: the attention lifted before the 2 minutes (liftHeld) is
+    dropped with no toast, and the dry run of merge-parent on a held merge keeps the alert and the attention. In
+    internal/factory/runtime/fixer_test.go, FixerRun says Blocked while herdr shows the fixer's pane blocked, and
+    not once it works (fails with the field's line cut). Mutants: alertStands without the PR-work branch fails the three toasting rows of the probe and the restart; the
+    held rule without the lift check fails the lifted row; each kind's condition cut fails its toasting row, the late
+    rule without its head or its review check, the dialog without Blocked and the news without its loop or its open
+    check each fail their drop row. No migration, no new key, no internal/engine file. The factory daemon needs
+    `magnum factory install --drain`.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

@@ -326,7 +326,7 @@ func (e *Engine) parentEnd(ctx context.Context, w registry.PRWork, run *fixRun, 
 	case rec.merged():
 		why := fmt.Sprintf("merged %s at %s with no conflict: the head is %s", rec.Base, textx.ShortSHA(rec.Tip), textx.ShortSHA(rec.Merge))
 		e.endFixLoop(ctx, w, loopEnding{kind: "fix.ended", msg: "the merge of the parent ends: " + why})
-		e.alert(ctx, w.TaskID, "merged the parent of "+label+": "+why)
+		e.alert(ctx, w.TaskID, mergedParentLead+label+": "+why)
 	case rec.State == parentRefused:
 		byHand := fixwork.MergeByHand(label, run.pr.HeadRef, rec.conflict(), rec.Why)
 		e.endFixLoop(ctx, w, loopEnding{kind: "fix.needs_you", cause: causeNeedsYou, msg: "fix: " + fixwork.ParentNote(label, rec.Why, byHand)})
@@ -363,7 +363,7 @@ func (e *Engine) parentPushed(ctx context.Context, w registry.PRWork, l fixLoop,
 	}
 	why := fmt.Sprintf("%s merged the parent and pushed it: the head is %s", role, textx.ShortSHA(t.Confirmed))
 	e.endFixLoop(ctx, w, loopEnding{kind: "fix.ended", msg: "the merge of the parent ends: " + why})
-	e.alert(ctx, w.TaskID, "merged the parent of "+workKey(w)+": "+why)
+	e.alert(ctx, w.TaskID, mergedParentLead+workKey(w)+": "+why)
 }
 
 // mergeQueuedRefusal is why a fix asked of PR work w is refused while a

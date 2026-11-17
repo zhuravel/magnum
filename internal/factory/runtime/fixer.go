@@ -652,11 +652,13 @@ func (r *Runtime) markContinued(ctx context.Context, id string, on bool) error {
 }
 
 // FixerRunState is a fixer's run as the agents store keeps it (FixerRun):
-// its state (store.Run*) and its error, and Lost, its session is no longer
-// live (its pane was lost, or it was parked or quit).
+// its state (store.Run*) and its error, Lost, its session is no longer
+// live (its pane was lost, or it was parked or quit), and Blocked, herdr
+// showed its pane blocked at the last observe pass (a dialog the factory
+// does not answer, which the fix lane's alert of it stands on).
 type FixerRunState struct {
-	State, Why string
-	Lost       bool
+	State, Why    string
+	Lost, Blocked bool
 }
 
 // FixerRun is the fixer's run id as the agents store keeps it, which a
@@ -673,6 +675,7 @@ func (r *Runtime) FixerRun(ctx context.Context, id string) (FixerRunState, error
 			return FixerRunState{}, err
 		}
 		out.Lost = s.State != store.SessionLive && s.State != store.SessionStarting
+		out.Blocked = herdr.Status(store.Deref(s.AgentStatus)) == herdr.StatusBlocked
 	}
 	return out, nil
 }

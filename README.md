@@ -5671,7 +5671,13 @@ while you are in a factory pane: herdr's focus on one, for at most `[factory] hu
 you at work in a factory pane (herdr's focus alone proves nothing of you, so a pane you only read holds no toast).
 A held alert fires when the quiet hours end, or 2 minutes after you left, merged with the rest, and only while its
 task still waits on you for the same kind of wait (`3 questions` and `1 question` are both questions); one that no
-longer stands is dropped, never shown. `[herdr] notify = false` turns the factory's toasts off too (each alert is
+longer stands is dropped, never shown. A PR the factory fixes alerts the same way, with or without a task: its line
+is its key and its wait (`example/shop#7 merge ready`, `example/shop#7 your call`), the count takes it once, and its
+alert stands while the PR's work still waits on you for it (a loop held for you on that attention, a held merge's
+push that pushed nothing while the merge stays held, the look's raise, magnum's late review of a head that is
+still the PR's, a fixer's dialog while its pane is blocked). Its news (the parent's merge, a CI fix's end, a loop
+that ended before its fixer's turn) toasts while the PR is open and no loop began since, and counts as nothing;
+an alert whose PR's work cannot be read is shown. `[herdr] notify = false` turns the factory's toasts off too (each alert is
 still recorded). `!` lists every alert, toast, hold and drop with its time. `factory/alerts.json` beside
 `factory.db` keeps how far the delivery went, and the agents store each toast's dedupe key, so a restart neither
 repeats an alert nor loses one; with no readable `alerts.json` (a first start), an alert older than a day that no

@@ -801,8 +801,8 @@ func (e *Engine) fixObserved(ctx context.Context, ev runtime.Event) {
 		e.log.Warn("fix lane: the work of a blocked fixer", "work", ev.Work, "err", err)
 		return
 	}
-	what := fmt.Sprintf("%s: its fixer (%s, run %s) waits on a dialog the factory does not answer: %s", workKey(w), cmp.Or(ev.Role, "the fixer"),
-		cmp.Or(ev.RunID, "none"), strings.TrimPrefix(ev.Reason, "dialog: "))
+	what := fmt.Sprintf("%s: %s%s, run %s%s%s", workKey(w), dialogLead, cmp.Or(ev.Role, "the fixer"), cmp.Or(ev.RunID, "none"), dialogWords,
+		strings.TrimPrefix(ev.Reason, "dialog: "))
 	e.event(ctx, w.TaskID, "fix.blocked", registry.PhaseInfo, what)
 	e.alert(ctx, w.TaskID, what+"; answer it in the fixer's pane, in the factory's herdr session, or stop its loop")
 }
@@ -825,6 +825,6 @@ func (e *Engine) failFix(ctx context.Context, w registry.PRWork, why string, rel
 	if release {
 		e.releaseFix(ctx, w, "", "its fix loop failed before its fixer's turn")
 	}
-	e.event(ctx, w.TaskID, "fix.failed", registry.PhaseFail, workKey(w)+": the fix loop ended before its fixer's turn: "+why)
-	e.alert(ctx, w.TaskID, workKey(w)+": the fix loop ended before its fixer's turn: "+why)
+	e.event(ctx, w.TaskID, "fix.failed", registry.PhaseFail, workKey(w)+": "+endedEarlyLead+why)
+	e.alert(ctx, w.TaskID, workKey(w)+": "+endedEarlyLead+why)
 }

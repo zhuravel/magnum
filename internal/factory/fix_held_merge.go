@@ -292,7 +292,7 @@ func (e *Engine) raiseAgain(ctx context.Context, w registry.PRWork, msg string) 
 		e.log.Warn("fix lane: record a new attention", "work", w.ID, "err", err)
 	}
 	e.raiseAttention(ctx, w, l, false)
-	e.alert(ctx, w.TaskID, workKey(w)+" needs you: "+msg)
+	e.alert(ctx, w.TaskID, workKey(w)+fixNeedsYouWords+msg)
 }
 
 // heldRest is what PR work w's loop's attention says after h's words while
@@ -626,7 +626,7 @@ func (e *Engine) heldPushed(ctx context.Context, read heldRead, found string) {
 		e.liftHeld(ctx, w)
 	}
 	e.event(ctx, w.TaskID, "fix.ended", registry.PhaseInfo, key+": the merge of the parent ends: "+why)
-	e.alert(ctx, w.TaskID, "merged the parent of "+key+": "+why)
+	e.alert(ctx, w.TaskID, mergedParentLead+key+": "+why)
 }
 
 // liftHeld asks magnum to lift the attention PR work w's loop raised for

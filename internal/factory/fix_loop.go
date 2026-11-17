@@ -828,7 +828,7 @@ func (e *Engine) endFixLoop(ctx context.Context, w registry.PRWork, end loopEndi
 	e.event(ctx, w.TaskID, end.kind, phase, workKey(w)+": "+end.msg)
 	if end.cause != "" {
 		e.raiseAttention(ctx, w, l, false)
-		e.alert(ctx, w.TaskID, workKey(w)+" needs you: "+end.msg)
+		e.alert(ctx, w.TaskID, workKey(w)+fixNeedsYouWords+end.msg)
 	}
 }
 

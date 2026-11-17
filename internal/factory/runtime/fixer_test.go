@@ -272,8 +272,16 @@ func TestAFixerStuckOnADialogRaisesABlockedEvent(t *testing.T) {
 	if keys := g.h.keyCalls()[before:]; len(keys) != 0 {
 		t.Fatalf("keys %+v went to a dialog the factory does not answer", keys)
 	}
+	// FixerRun says the pane is blocked while herdr shows it so, which the
+	// fix lane's alert of the dialog stands on (fix_alerts.go).
+	if st, err := g.r.FixerRun(g.ctx, turn.Run); err != nil || !st.Blocked || st.Lost {
+		t.Fatalf("FixerRun = %+v, %v; want the run blocked", st, err)
+	}
 	g.h.setStatus(name, herdr.StatusWorking)
 	g.observe()
+	if st, err := g.r.FixerRun(g.ctx, turn.Run); err != nil || st.Blocked {
+		t.Fatalf("FixerRun = %+v, %v; want the run no longer blocked once the pane works", st, err)
+	}
 	g.h.setStatus(name, herdr.StatusBlocked)
 	if again := only(g.observeN(2), EventBlocked); len(again) != 1 || again[0].Work != 5 {
 		t.Fatalf("a second blocked spell gave %+v, want one more event", again)
