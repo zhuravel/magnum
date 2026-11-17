@@ -175,24 +175,17 @@ var callMarkerRe = regexp.MustCompile(`(?:^|\s)\(([a-z]|[1-9])\)`)
 // a wrong one.
 func callOptions(words string) []string {
 	var starts []int // where each marker's "(" is
-	next, from := "", 0
-	for {
-		locs := callMarkerRe.FindAllStringSubmatchIndex(words[from:], -1)
-		i := slices.IndexFunc(locs, func(l []int) bool {
-			mark := words[from+l[2] : from+l[3]]
-			return next == "" && (mark == "a" || mark == "1") || mark == next
-		})
-		if i < 0 {
-			break
+	next := ""       // the marker that comes next; "" before the first, (a) or (1)
+	for _, l := range callMarkerRe.FindAllStringSubmatchIndex(words, -1) {
+		mark := words[l[2]:l[3]]
+		if next == "" && mark != "a" && mark != "1" || next != "" && mark != next {
+			continue
 		}
-		l := locs[i]
-		mark := words[from+l[2] : from+l[3]]
-		starts = append(starts, from+l[2]-1)
-		if len(starts) > callOptionsMax {
+		if starts = append(starts, l[2]-1); len(starts) > callOptionsMax {
 			return nil
 		}
 		r, _ := utf8.DecodeRuneInString(mark)
-		next, from = string(r+1), from+l[1]
+		next = string(r + 1)
 	}
 	if len(starts) < callOptionsMin {
 		return nil

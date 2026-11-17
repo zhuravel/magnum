@@ -345,6 +345,8 @@ func TestACallsOptionsAreReadOnlyFromTwoOrMoreMarkersInOrder(t *testing.T) {
 		{"a gap", "(a) keep it, or (c) drop it?", nil},
 		{"out of order", "(b) drop it, or (a) keep it?", nil},
 		{"not after a space", "f(a) keep it, or f(b) drop it?", nil},
+		{"right after the last marker", "(a)(b) keep it?", nil},
+		{"no first marker", "(b) keep it, or (c) drop it?", nil},
 		{"lettered", "(a) keep it, or (b) drop it. The fixer leans to (a).", []string{"(a) keep it", "(b) drop it"}},
 		{"numbered", "(1) keep the old rate; (2) round half up, and (3) round down. The ticket says nothing",
 			[]string{"(1) keep the old rate", "(2) round half up", "(3) round down"}},
