@@ -172,15 +172,16 @@ var callMarkerRe = regexp.MustCompile(`(?:^|\s)\(([a-z]|[1-9])\)`)
 // callOptions are the options words name, as data (the fixer is unchanged:
 // its reason, "The author's call:" naming each option, is the only place
 // they are), read from the one sentence that names them (optionsSentence:
-// from the first (a) or (1) to the first "?" after it, else to the first
-// ". " after it; a marker after it is not read): markers (a), (b), (c)… or
+// from the first (a) or (1) to the first "?" or ". " after it, whichever
+// comes first; a marker after it is not read): markers (a), (b), (c)… or
 // (1), (2), (3)…, each at the start or after a space, every one in the
 // sentence the next one, two to seven of them; each option is its marker
 // and its text up to the next marker, without a trailing ", or", ", and",
-// ";" or ","; the last ends at its first ". " or "?" (or a stop that ends
-// the sentence), and each is cut at callOptionMax runes. Fewer than two
+// ";" or ","; the last ends where the sentence does (without a stop that
+// ends the words), and each is cut at callOptionMax runes. Fewer than two
 // markers, a marker out of order or after a gap, or more than seven give
-// none, never a wrong one.
+// none, never a wrong one: options in sentences of their own ("(a) X.
+// (b) Y. Which?") give none too, and your own words answer them.
 func callOptions(words string) []string {
 	marks := callMarkerRe.FindAllStringSubmatchIndex(words, -1)
 	first := slices.IndexFunc(marks, func(l []int) bool { m := words[l[2]:l[3]]; return m == "a" || m == "1" })
@@ -221,15 +222,16 @@ func callOptions(words string) []string {
 }
 
 // optionsSentence is words up to the end of the sentence that names the
-// options, which starts at from (the first marker's "("): its first "?"
-// after from, else its first ". " after from, else the end of the words.
+// options, which starts at from (the first marker's "("): the first "?" or
+// ". " after from, whichever comes first, else the end of the words.
 func optionsSentence(words string, from int) string {
+	end := len(words)
 	for _, stop := range []string{"?", ". "} {
-		if i := strings.Index(words[from:], stop); i >= 0 {
-			return words[:from+i]
+		if i := strings.Index(words[from:], stop); i >= 0 && from+i < end {
+			end = from + i
 		}
 	}
-	return words
+	return words[:end]
 }
 
 // lastOption is the last option of an author's call: up to its first ". "

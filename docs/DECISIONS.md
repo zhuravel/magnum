@@ -32519,17 +32519,21 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - The options (S2, Q2). The fixer is unchanged. Its reason, "The author's call:" with each option named, is the
     only place of the options, so the screen parses them as data. It reads them only from an entry that fixwork
     reads as an author's call (NeedsYouEntry.AuthorsCall), and only from the words after "The author's call".
-    They come from the one sentence that names them. It runs from the first (a) or (1) to the first "?" after it,
-    else to the first ". " after it, else to the end of the words. A marker after it is not read. A marker is (a),
+    They come from the one sentence that names them. It runs from the first (a) or (1) to the first "?" or ". "
+    after it, whichever comes first, else to the end of the words. A marker after it is not read. A marker is (a),
     (b) and so on, or (1), (2) and so on, at the start or after a space. Inside the sentence every marker must be
     the next one, two to seven of them: a marker out of order, or one after a gap, gives no options at all. Why:
     the fix round of A1's review found the first build skipping such a marker, and reading markers past the
     sentence. "(a) keep the rename, or (b) drop it, or (d) ask the owner?" offered "(b) drop it, or (d) ask the
     owner", and "(a) keep the rename, or (b) drop it. Then (c) the docs change too." offered "(b) drop it. Then":
-    a pick posts its label word for word as your reply. An option runs to the next marker, without a trailing
-    ", or", ", and", a semicolon or a comma. The last option ends at its first ". " or "?", or at a stop that ends
-    the sentence. Each option is cut at 200 runes. Any other words give no options, never a wrong one. A sentence
-    cut early gives fewer markers, so none, never a wrong label. A declined finding's reason is
+    a pick posts its label word for word as your reply. The reviewer then ruled on the builder's concern that the
+    sentence first ran to a "?" past a ". ": "(a) keep the rename, or (b) drop it. Then (c) the docs change too?"
+    still offered "(b) drop it. Then". So the sentence ends at whichever stop comes first. Options written as
+    sentences of their own ("(a) X. (b) Y. Which?") then give none, which S2 allows: your own words answer them.
+    An option runs to the next marker, without a trailing ", or", ", and", a semicolon or a comma. The last option
+    ends where the sentence does, without a stop that ends the words. Each option is cut at 200 runes. Any other
+    words give no options, never a wrong one. A sentence cut early gives fewer markers, so none, never a wrong
+    label. A declined finding's reason is
     the fixer's case for its decline, so its markers are no choices. After the options, the card offers `Type your
     own answer` and `Won't fix (say why)`. The reply of the last one starts with `Won't fix: ` (CardOption.Lead).
   - When the calls were left (the fix round's P3-1). The card's facts say "left <ago>" from the newest time
@@ -32594,8 +32598,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
     e's report. The twin's raise goes through fixwork.AttentionMessage and is longer than 500 runes. The other rows:
     a raise that no longer stands (with no time on its card), a carried call for each owner, and the card's time
     for each owner on a row changed after the calls. The sketch's options, the table of the option
-    rule, the one sentence that names the options (a gap, a marker out of order, a marker in a later sentence or
-    after the question), and only decision calls. The titles, and the words cleaned and cut. The PRs whose fix
+    rule, the one sentence that names the options (a gap, a marker out of order, a marker in a later sentence, a
+    later question or after the question, options in sentences of their own), and only decision calls. The titles, and the words cleaned and cut. The PRs whose fix
     waits in line: magnum's held fix after a restart, and the factory's queued cycle 1. The status file of such a PR for both
     owners. A published task's card with its own questions first, the chip, and the revision. A mutant of each guard fails its row. No migration, no
     new key, no internal/engine file.

@@ -446,10 +446,11 @@ func TestACallsOptionsAreReadOnlyFromTwoOrMoreMarkersInOrder(t *testing.T) {
 }
 
 // The options come from the one sentence that names them, from its first
-// (a) or (1) to the first "?" after it, else to the first ". ": a marker in
-// it that is not the next one (a gap, one out of order) gives none, never
-// an option that folds another in, and a marker after it is not read. An
-// option you pick is posted as your reply word for word.
+// (a) or (1) to the first "?" or ". " after it, whichever comes first: a
+// marker in it that is not the next one (a gap, one out of order) gives
+// none, never an option that folds another in, and a marker after it is
+// not read, in a later question too; options in sentences of their own
+// give none. An option you pick is posted as your reply word for word.
 func TestACallsOptionsComeFromTheOneSentenceThatNamesThem(t *testing.T) {
 	for _, tc := range []struct {
 		name, words string
@@ -460,6 +461,9 @@ func TestACallsOptionsComeFromTheOneSentenceThatNamesThem(t *testing.T) {
 		{"a marker in a later sentence", "(a) keep the rename, or (b) drop it. Then (c) the docs change too.",
 			[]string{"(a) keep the rename", "(b) drop it"}},
 		{"a marker after the question", "(a) keep the rename, or (b) drop it? (c) is no option", []string{"(a) keep the rename", "(b) drop it"}},
+		{"a marker in a later question", "(a) keep the rename, or (b) drop it. Then (c) the docs change too?",
+			[]string{"(a) keep the rename", "(b) drop it"}},
+		{"options in sentences of their own", "(a) X. (b) Y. Which?", nil},
 	} {
 		if got := callOptions(tc.words); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: options %q, want %q", tc.name, got, tc.want)
