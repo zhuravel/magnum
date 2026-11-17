@@ -369,8 +369,8 @@ func (s *screenActions) FixCI(ctx context.Context, ref string, asked tui.CIFixAs
 // and, for a PR the factory fixes, what the plan binds the post to (Decide:
 // its Ref, Kind, head, threads and time, as the factory gave them; the CLI
 // fills none). Magnum's plan binds nothing, as on the terminal. A refusal
-// is the error; an answer that is no plan too: the factory's
-// (errNoFactoryPlan's words), or magnum's of a daemon from before the
+// is the error; an answer that is no plan too: the factory's ("answered
+// no plan …"), or magnum's of a daemon from before the
 // plan's words (errDecidePlanPredates), or its dry run of a fix it would
 // hold, which posts nothing (its words).
 func (s *screenActions) FixDecidePlan(ctx context.Context, ref string, replies []tui.CallReply) (tui.ActionResult, error) {

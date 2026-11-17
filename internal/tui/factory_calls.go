@@ -149,7 +149,7 @@ func callReplies(qs []CardQuestion) int {
 	return n
 }
 
-// callTitle is the facts line of call card c: the PR's title, when the
+// callFacts is the facts line of call card c: the PR's title, when the
 // fixer left the calls, and that its fixer starts after your y.
 func (p *cardPainter) callFacts(c QuestionCard) string {
 	left := ""
