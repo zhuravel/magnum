@@ -39234,6 +39234,11 @@ type FactoryActions interface {
 	Diff(taskID int64) *exec.Cmd
 	Fix(ctx context.Context, ref string) (ActionResult, error)
 	FixOff(ctx context.Context, ref string, off bool) (ActionResult, error)
+	// FixDone is DashboardActions': d, `magnum fix --done` on PR ref with
+	// seen, the digest of the attention the screen showed (one that changed
+	// since is refused), through the board's call, which routes it by
+	// owner. The screen asked y/N first, in the board's words.
+	FixDone(ctx context.Context, ref, seen string) (ActionResult, error)
 	// MergeParentPlan and MergeParent are DashboardActions': the factory's
 	// P on a PR row, the plan first, then the merge bound to it.
 	MergeParentPlan(ctx context.Context, ref string) (ActionResult, error)
@@ -39550,6 +39555,13 @@ type FactoryPRFacts struct {
 	// Autofix says the PR's watch starts fix loops by itself (autofix "own"
 	// or "open"): the questions say what a key does to them.
 	Autofix bool
+	// AttentionKind is why magnum parked the PR in needs attention (its
+	// recorded kind, as the board's PRBoardRow.AttentionKind; "" when it
+	// does not need attention), and AttentionSum a digest of its stored
+	// error (the board's PRBoardRow.AttentionSum; "" for none): d marks
+	// what the fixer left done only for the fixer's calls, and sends the
+	// digest as the attention you saw, which `magnum fix --done` checks.
+	AttentionKind, AttentionSum string
 }
     FactoryPRFacts are what the board's row actions (review, fresh review,
     snooze, mute, unmute) know of a PR on the factory screen, read from magnum's

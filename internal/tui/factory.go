@@ -233,6 +233,11 @@ type FactoryActions interface {
 	Diff(taskID int64) *exec.Cmd
 	Fix(ctx context.Context, ref string) (ActionResult, error)
 	FixOff(ctx context.Context, ref string, off bool) (ActionResult, error)
+	// FixDone is DashboardActions': d, `magnum fix --done` on PR ref with
+	// seen, the digest of the attention the screen showed (one that changed
+	// since is refused), through the board's call, which routes it by
+	// owner. The screen asked y/N first, in the board's words.
+	FixDone(ctx context.Context, ref, seen string) (ActionResult, error)
 	// MergeParentPlan and MergeParent are DashboardActions': the factory's
 	// P on a PR row, the plan first, then the merge bound to it.
 	MergeParentPlan(ctx context.Context, ref string) (ActionResult, error)
@@ -478,6 +483,7 @@ const (
 	followTask // a retry: the task card stays
 	followStop // a drop from the task card: home, once it is done
 	followPR   // f, F, K, r, R, z, M or U on a PR: on a walk, its card leaves for the next
+	followDone // d on a call card: its replies not posted are dropped, and the card leaves
 )
 
 // factoryFollow is what the screen does when an action it asked ends: an

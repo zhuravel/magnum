@@ -183,6 +183,13 @@ type FactoryPRFacts struct {
 	// Autofix says the PR's watch starts fix loops by itself (autofix "own"
 	// or "open"): the questions say what a key does to them.
 	Autofix bool
+	// AttentionKind is why magnum parked the PR in needs attention (its
+	// recorded kind, as the board's PRBoardRow.AttentionKind; "" when it
+	// does not need attention), and AttentionSum a digest of its stored
+	// error (the board's PRBoardRow.AttentionSum; "" for none): d marks
+	// what the fixer left done only for the fixer's calls, and sends the
+	// digest as the attention you saw, which `magnum fix --done` checks.
+	AttentionKind, AttentionSum string
 }
 
 // FactoryApprovals is what the people's reviews of a PR say, as GitHub's

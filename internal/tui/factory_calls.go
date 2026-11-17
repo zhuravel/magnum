@@ -14,6 +14,7 @@ package tui
 // screen draws them, and only the reply you picked or typed goes out.
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -258,5 +259,32 @@ func (m *factoryModel) planReplies(c QuestionCard) tea.Cmd {
 				run:  func(ctx context.Context) (ActionResult, error) { return act.FixDecide(ctx, ref, replies, asked) }}
 		}
 		return res, err
+	})
+}
+
+// doneKey is d on row r (home's, your PR's card, a call card and its
+// recap): `magnum fix --done` on its PR as the board's d (actFixDone),
+// with the board's refusals and question ("Mark what the fixer left on
+// #4602 done: back to reviewed at a1b2c3d, no review runs?") over the
+// facts magnum's registry has of it, and on y FixDone with the digest of
+// the attention the screen read (seen), which the command checks: one
+// that changed since is refused, nothing done. With those facts unread, d
+// refuses and asks nothing: a seen of "" would be refused anyway. follow
+// is what its success does: followPR (a walked card leaves), or followDone
+// on a call card, whose replies not posted are dropped as it leaves.
+func (m *factoryModel) doneKey(r FactoryRow, follow factoryFollowKind) tea.Cmd {
+	switch {
+	case r.PR == nil:
+		return m.note("d acts on a PR in magnum's registry: " + m.taskKey(cmp.Or(r.ID, m.task)) + " has none there")
+	case r.PR.Facts == nil:
+		return m.note("magnum's record of " + prLabel(r) + " is not read: ctrl+r reads it again")
+	}
+	row := m.prActRow(r, true)
+	if why := actionRefusal(actFixDone, row); why != "" {
+		return m.note(why)
+	}
+	act, ref, seen := m.act, row.ref, row.seen
+	return m.ask(&factoryFollow{kind: follow, task: r.ID}, actionQuestion(actFixDone, row), func(ctx context.Context) (ActionResult, error) {
+		return act.FixDone(ctx, ref, seen)
 	})
 }

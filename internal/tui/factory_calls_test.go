@@ -572,3 +572,160 @@ func TestAMagnumPRsYAfterAHeldPlanPostsTheSameRepliesUnbound(t *testing.T) {
 	h.press("enter", "y")
 	h.wantCalls([]string{callReplies4602}, []string{callReplies4602})
 }
+
+func (a *fakeFactoryActions) FixDone(_ context.Context, ref, seen string) (ActionResult, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.dones = append(a.dones, ref+" seen "+seen)
+	return ActionResult{Text: ref + " is back to reviewed: you did what the fixer left"}, nil
+}
+
+// donesOf are FixDone's calls.
+func (a *fakeFactoryActions) donesOf() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Clone(a.dones)
+}
+
+// calledFacts makes every PR row of the calls' screen carry magnum's
+// facts of it: needs attention for the fixer's calls, at a1b2c3d, with the
+// digest of the attention the screen read.
+func calledFacts(d *FactoryData) {
+	for i, r := range d.Rows {
+		if r.PR != nil {
+			pr := *r.PR
+			pr.Facts = &FactoryPRFacts{State: "needs_attention", GHState: "OPEN", Head: "a1b2c3d4e5f6", Reviewed: "a1b2c3d4e5f6",
+				AttentionKind: "fix", AttentionSum: "5e5e5e5e"}
+			d.Rows[i].PR = &pr
+		}
+	}
+}
+
+// testCalledFacts is testCalls with magnum's facts of every PR read.
+func testCalledFacts(t *testing.T) *factoryHarness {
+	t.Helper()
+	h, _ := testCalls(t, 140, 40)
+	h.src.change(calledFacts)
+	h.press("ctrl+r")
+	return h
+}
+
+// d on home's row with a PR asks the board's question and, on y, sends
+// `magnum fix --done` with the digest of the attention the row showed.
+func TestDOnAPRRowAsksTheBoardsDoneQuestionAndSendsTheAttentionYouSaw(t *testing.T) {
+	h := testCalledFacts(t)
+	h.press("g")
+	h.selectRow("#4602")
+	h.press("d")
+	mustContain(t, h.view(), "Mark what the fixer left on #4602 done: back to reviewed at a1b2c3d, no review runs? y/N")
+	h.press("n")
+	if got := h.act.donesOf(); len(got) != 0 {
+		t.Fatalf("n sent %q", got)
+	}
+	h.press("d", "y")
+	if got := h.act.donesOf(); !slices.Equal(got, []string{"example/talkable#4602 seen 5e5e5e5e"}) {
+		t.Errorf("d sent %q, want the attention the row showed", got)
+	}
+}
+
+// d on a call card and on its recap marks the calls done on GitHub: its
+// replies not posted are dropped and the card leaves. On a typed reply d
+// is a letter: "done bad" stays your words, and nothing is asked.
+func TestDOnACallCardMarksTheCallsDoneAndLeavesTheCard(t *testing.T) {
+	h := testCalledFacts(t)
+	h.open("#4602")
+	h.press("1", "1")
+	h.typeText("done bad")
+	if h.m.bar.asking != nil {
+		t.Fatalf("typing d asked %q", h.m.bar.question())
+	}
+	h.press("enter")
+	c, _ := h.m.questionCard()
+	if c.Questions[1].Answer != "done bad" || h.m.view != fvRecap {
+		t.Fatalf("the typed reply %q (view %v), want your words on the recap", c.Questions[1].Answer, h.m.view)
+	}
+	h.press("d")
+	mustContain(t, h.view(), "Mark what the fixer left on #4602 done: back to reviewed at a1b2c3d, no review runs?")
+	h.press("y")
+	if got := h.act.donesOf(); !slices.Equal(got, []string{"example/talkable#4602 seen 5e5e5e5e"}) {
+		t.Errorf("d sent %q", got)
+	}
+	if h.m.view != fvHome || h.m.batches[-72] != nil {
+		t.Errorf("after d: view %v, batch %+v; want home and the replies dropped", h.m.view, h.m.batches[-72])
+	}
+
+	h2 := testCalledFacts(t)
+	h2.press("a") // a walk: PR-12360's card first
+	h2.press("d", "y")
+	if h2.m.view != fvQuestion || h2.m.task != -72 {
+		t.Errorf("after d on a walk: view %v of %d, want the next card", h2.m.view, h2.m.task)
+	}
+}
+
+// A task's card keeps d for its diff, PR or not: d marks nothing done there.
+func TestDOnATasksCardStillOpensItsDiff(t *testing.T) {
+	h := testCalledFacts(t)
+	h.act.diffCmd = exec.Command("true")
+	h.m.view, h.m.task = fvTask, 3 // PR-12360's task card
+	h.press("d")
+	if got := h.act.donesOf(); len(got) != 0 || h.m.bar.asking != nil {
+		t.Errorf("d on a task's card sent %q, asked %q", got, h.m.bar.question())
+	}
+	h.act.mu.Lock()
+	diffs := slices.Clone(h.act.diffs)
+	h.act.mu.Unlock()
+	if !slices.Equal(diffs, []int64{3}) {
+		t.Errorf("d opened the diffs of %v, want PR-12360's", diffs)
+	}
+}
+
+// d refuses, in the board's words, a PR that needs you for another reason
+// than the fixer's calls, or none: nothing is asked or sent.
+func TestDRefusesAPRThatNeedsYouForAnotherReason(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		edit func(*FactoryPRFacts)
+		want string
+	}{
+		{"another attention", func(f *FactoryPRFacts) { f.AttentionKind = "blocked" },
+			"#4602 needs attention for blocked, not for what the fixer left you"},
+		{"no attention", func(f *FactoryPRFacts) { f.State, f.AttentionKind = "reviewed", "" },
+			"#4602 does not need you (reviewed): the fixer left you nothing to mark done"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := testCalledFacts(t)
+			h.src.change(func(d *FactoryData) {
+				for i, r := range d.Rows {
+					if r.Key == "#4602" {
+						pr := *r.PR
+						f := *pr.Facts
+						tc.edit(&f)
+						pr.Facts = &f
+						d.Rows[i].PR = &pr
+					}
+				}
+			})
+			h.press("ctrl+r", "g")
+			h.selectRow("#4602")
+			h.press("d")
+			mustContain(t, h.view(), tc.want)
+			if h.m.bar.asking != nil || len(h.act.donesOf()) != 0 {
+				t.Errorf("asked %q, sent %q", h.m.bar.question(), h.act.donesOf())
+			}
+		})
+	}
+}
+
+// Without magnum's record of the PR read, d says so and asks nothing: the
+// digest of the attention you saw is not known, and the command refuses
+// every d without it.
+func TestDWithoutMagnumsRecordOfThePRSaysSoAndAsksNothing(t *testing.T) {
+	h, _ := testCalls(t, 140, 40)
+	h.press("g")
+	h.selectRow("#4602")
+	h.press("d")
+	mustContain(t, h.view(), "magnum's record of #4602 is not read: ctrl+r reads it again")
+	if h.m.bar.asking != nil || len(h.act.donesOf()) != 0 {
+		t.Errorf("asked %q, sent %q", h.m.bar.question(), h.act.donesOf())
+	}
+}

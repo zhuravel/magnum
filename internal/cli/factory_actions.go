@@ -336,6 +336,16 @@ func (a *factoryActions) FixCI(ctx context.Context, ref string, asked tui.CIFixA
 	return a.board.FixCI(ctx, ref, asked)
 }
 
+// FixDone marks what the fixer left on PR ref done (magnum fix --done,
+// with seen, the digest of the attention the screen read), as the board's
+// d does, which routes it by owner; the screen asked first.
+func (a *factoryActions) FixDone(ctx context.Context, ref, seen string) (tui.ActionResult, error) {
+	if a.board == nil {
+		return tui.ActionResult{}, errNoBoard
+	}
+	return a.board.FixDone(ctx, ref, seen)
+}
+
 // FixDecidePlan is the plan of a call card's replies on PR ref, from the
 // daemon that fixes it (the board's actions route it by owner).
 func (a *factoryActions) FixDecidePlan(ctx context.Context, ref string, replies []tui.CallReply) (tui.ActionResult, error) {

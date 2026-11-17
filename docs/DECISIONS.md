@@ -32564,6 +32564,15 @@ skill versions); people add theirs to the sections before it, at the end of the 
     words. The y of a factory's plan ten minutes old posts nothing.
   - Ruling O3. An option posts its label exactly as the card draws it. The last option posts `Won't fix:
     <your reason>`. You see each reply on the recap before your y.
+  - d marks the calls done (S8). It is `magnum fix --done` through the board's actFixDone: the board's refusals,
+    its question ("Mark what the fixer left on <key> done: back to reviewed at <sha7>, no review runs?") and
+    FixDone with seen, the digest of the attention the screen read. FactoryPRFacts gains AttentionKind and
+    AttentionSum, which the CLI fills from magnum's row as the board fills its row (prAttention, attentionSum). d
+    works on home's rows with a PR and on your PR's card, where it said "no diff" before. It works on the call
+    card and its recap too, ahead of the question keys but behind the typed line (Q7). A d that goes through on a
+    call card drops its replies not posted and leaves the card. A task's card keeps d for its diff. With magnum's
+    record of the PR not read, d asks nothing and says "magnum's record of <key> is not read: ctrl+r reads it
+    again": a seen of "" makes the command refuse every d.
   - Rows, in internal/factory/screen_calls_test.go, each failing first on the base. Magnum's PR and its factory
     twin: an author's call and a declined call, with the threads, links, words, options, move, revision, chip and
     e's report. The twin's raise goes through fixwork.AttentionMessage and is longer than 500 runes. The other rows:
@@ -32576,6 +32585,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
     card, its recap and the send, with the golden frames calls-* at 100 and 140 columns. In
     internal/cli/screen_decide_test.go: the plan and the post for both owners, R1 with no factory daemon, and an
     answer that is no plan.
+  - Rows of d, each failing first on the base. In internal/tui/factory_calls_test.go: d on a row, on a call card
+    (a typed "done bad" stays a reply), on a task's card (its diff), a refusal in the board's words, and facts
+    not read. In internal/cli/factory_screen_done_test.go: the facts' kind and digest, and d through the route
+    to the factory's fix_done and to magnum's fix --done. TestEnterOpensYourPRsCard now pins d's new words on
+    your PR's card in place of "no diff".
 
 ## Learned rules
 

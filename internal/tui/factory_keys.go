@@ -444,6 +444,7 @@ func (m factoryModel) prActRow(r FactoryRow, reviewOnR bool) actRow {
 	row.muted, row.mutedKnown = f.Muted || row.state == "ignored", true
 	row.snoozedUntil, row.flag = f.SnoozedUntil, cleanText(f.CodexFlag)
 	row.mergedUnreviewed, row.flagDismissed, row.replies = f.MergedUnreviewed, f.FlagDismissed, f.Replies
+	row.attentionKind, row.seen = cleanText(f.AttentionKind), strings.TrimSpace(f.AttentionSum)
 	row.facts = reviewFacts(row.state, "", &ReviewFacts{HeadSHA: row.head, ReviewedSHA: row.reviewed}, row.now)
 	return row
 }
@@ -455,7 +456,7 @@ func (m factoryModel) prActRow(r FactoryRow, reviewOnR bool) actRow {
 // forced (prKey), never a review alone.
 func factoryActKeys(reviewOnR, fixing bool) map[rowAct]string {
 	keys := map[rowAct]string{actFresh: "R", actSnooze: "z", actMute: "M", actUnmute: "U",
-		actFix: "f", actFixOff: "F", actBrowser: "b", actMergeParent: "P"}
+		actFix: "f", actFixOff: "F", actBrowser: "b", actMergeParent: "P", actFixDone: "d"}
 	if reviewOnR {
 		keys[actReview] = "r"
 	}
@@ -637,6 +638,10 @@ func (m *factoryModel) homeKey(k string) (tea.Cmd, bool) {
 	case "f", "F", "K", "x", "P":
 		if r, ok := m.selectedRow(); ok {
 			return m.prKey(k, r), true
+		}
+	case "d":
+		if r, ok := m.selectedRow(); ok {
+			return m.doneKey(r, followPR), true
 		}
 	case "c":
 		if r, ok := m.selectedRow(); ok {
@@ -891,6 +896,11 @@ func (m *factoryModel) followed(f *factoryFollow, err error) tea.Cmd {
 		if err == nil {
 			cmds = append(cmds, m.leaveDecision(f.task))
 		}
+	case followDone:
+		if err == nil {
+			delete(m.batches, f.task)
+			cmds = append(cmds, m.leaveDecision(f.task))
+		}
 	}
 	return tea.Batch(cmds...)
 }
@@ -1085,9 +1095,13 @@ func (m *factoryModel) questionKey(k string) (tea.Cmd, bool) {
 		}
 		return nil, true
 	}
-	if c.Calls != nil { // the call card's own keys
-		if k == "b" {
+	if c.Calls != nil { // the call card's own keys, ahead of the question's
+		switch k {
+		case "b":
 			return m.openThread(q), true
+		case "d":
+			r, _ := m.row(m.task)
+			return m.doneKey(r, followDone), true
 		}
 	}
 	switch k {
@@ -1164,9 +1178,13 @@ func (m *factoryModel) recapKey(k string) (tea.Cmd, bool) {
 		}
 		return nil, false
 	}
-	if c.Calls != nil && k == "enter" {
+	switch {
+	case c.Calls != nil && k == "enter":
 		shown, _ := m.questionCard()
 		return m.planReplies(shown), true
+	case c.Calls != nil && k == "d":
+		r, _ := m.row(m.task)
+		return m.doneKey(r, followDone), true
 	}
 	if ch := m.q.changed; ch != nil {
 		switch k {
@@ -1622,8 +1640,8 @@ func (m *factoryModel) taskCardKey(k string) (tea.Cmd, bool) {
 		return m.stagingKey(r), true
 	case r.yourPR() && k == "x":
 		return m.note("x drops a task: " + m.taskKey(task) + " is your PR (K stops magnum's loop)"), true
-	case r.yourPR() && k == "d":
-		return m.note("no diff of the factory's for " + m.taskKey(task) + ": b opens the PR"), true
+	case r.yourPR() && k == "d": // your PR has no diff of the factory's: d marks what its fixer left done
+		return m.doneKey(r, followPR), true
 	}
 	switch k {
 	case "a": // the walk's next card; off a walk, its first

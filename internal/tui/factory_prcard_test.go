@@ -98,9 +98,10 @@ func yoursCardData() FactoryData {
 
 // enter on your PR's row opens its card, whose keys are the PR's: f, F and
 // K ask y/N as on home, o steps into magnum's pane, b and t open its pages,
-// e its fixer's report; x and d, a task's drop and diff, say so and run
-// nothing; esc goes back. Before, your PR's row had no card and enter only
-// named its keys.
+// e its fixer's report; x, a task's drop, says so and runs nothing, and d
+// is the board's d (here it says magnum's record of the PR is not read,
+// and asks nothing); esc goes back. Before, your PR's row had no card and
+// enter only named its keys.
 func TestEnterOpensYourPRsCard(t *testing.T) {
 	h := testYours(t, 140, 40)
 	h.src.change(func(d *FactoryData) { *d = yoursCardData() })
@@ -118,7 +119,7 @@ func TestEnterOpensYourPRsCard(t *testing.T) {
 	h.press("x")
 	mustContain(t, h.view(), "x drops a task: #4602 is your PR (K stops magnum's loop)")
 	h.press("d")
-	mustContain(t, h.view(), "no diff of the factory's for #4602: b opens the PR")
+	mustContain(t, h.view(), "magnum's record of #4602 is not read: ctrl+r reads it again")
 	h.press("f")
 	mustContain(t, h.view(), "Fix #4602: magnum's fixer takes what is open now? y/N")
 	h.press("y", "o", "b", "t")

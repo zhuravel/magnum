@@ -107,6 +107,7 @@ var factoryKeyHelp = []struct {
 			"a all, enter asks magnum's daemon for its plan, y deploys; the move, offered first, of a PR that waits on your merge, " +
 			"changes a migration and is on no staging"},
 		{"r R", "on a row with a PR: magnum reviews it now, or afresh in new agent sessions, as the board's r and R (y/N)"},
+		{"d", "on a row with a PR: you did on GitHub what its fixer left you, as the board's d (y/N): back to reviewed, no review runs"},
 		{"z", "on a row with a PR: snooze its automatic reviews for 2h, or lift the snooze (y/N)"},
 		{"M U", "on a row with a PR: mute its automatic reviews, unmute them (y/N); a task's PR's question says what it does to its fix loop"},
 		{"/", "filter the rows by key, title, repository or PR number as you type: enter keeps it, esc clears it"},
@@ -152,7 +153,7 @@ var factoryKeyHelp = []struct {
 			"deploy comes before its merge; its deploys show under STAGINGS"},
 		{"a", "the next card that needs you (a walk; off one, its first)"},
 		{"", "your PR's card has the PR's keys alone: f c F K r R z M U, E (offered first where the PR's deploy comes before its merge), " +
-			"o magnum's pane, b t e, a the next; no task to retry, diff or drop"},
+			"d (the board's, as on home), o magnum's pane, b t e, a the next; no task to retry, diff or drop"},
 		{"esc", "back"}}},
 	{"New task", []hint{{"enter", "start (y/N)"}, {"ctrl+j", "a new line (shift+enter too, where the terminal tells it)"},
 		{"ctrl+g", "your editor"}, {"tab", "the kind: bug, feature, chore"}, {repoKey, "the repository, when the factory has several"},
