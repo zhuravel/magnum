@@ -77,7 +77,7 @@ func TestTheConfirmFaultRefusesAPROutsideASandboxWatch(t *testing.T) {
 	refused(FixFaultPayload{PRRef: shopPR, Fault: "merge"}, `no fault "merge"`)
 	refused(FixFaultPayload{PRRef: PRRef{Repo: "example/shop", Number: 8}, Fault: FaultConfirm}, "the factory does not fix")
 	r.cfg.Factory.Fix = config.FactoryFixOff
-	refused(FixFaultPayload{PRRef: shopPR, Fault: FaultConfirm}, "the factory does not fix PRs yet")
+	refused(FixFaultPayload{PRRef: shopPR, Fault: FaultConfirm}, "the factory fixes no PR while it is off")
 	r.cfg.Factory.Fix = config.FactoryFixOn
 	r.armed()
 	if evs := r.eventsWith("fix.fault_armed", "the confirm fault is armed"); len(evs) != 1 {

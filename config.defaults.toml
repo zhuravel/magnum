@@ -921,31 +921,16 @@ fix_go_on = 2                     # how many times one stage gives a role whose 
                                   # names the failure, its commits and the failing output; then the task asks you
                                   # (accept the failing check as known, give a direction, or drop the task)
 fix = "off"                       # "on": the factory fixes your own PRs (the fix lane, its fixer fx-fixer below), the
-                                  # only fixer once magnum's fix loop moved here; "off": not yet, and every PR request
-                                  # of the fix lane (a fix, its off, on, done and decide, a CI fix, a merge of the
-                                  # parent, a stop, a hand-off) is answered that the factory does not fix yet, naming
-                                  # this key; magnum then flips no PR to it (`magnum fix --handover` is refused, and
-                                  # one asked while the key was "on" waits for it). This build refuses "on": it
-                                  # settles the fixer's turn and cycles its loop on one fixer, resumed and compacted
-                                  # across the cycles, reads the PR's threads as the poll identity, posts your
-                                  # decisions as you, starts the fixes held in line, fixes your PR's failed CI by
-                                  # request, starts the CI workflow after its push, counts its fix records with
-                                  # magnum's, runs a cycle's local rounds before its push, merges the PR's parent
-                                  # first (a merge of it by request too), pushes a fixer's merge `magnum push`
-                                  # handed over, holds one that keeps the PR's own workflow changes for your y and
-                                  # writes the open verdict of each PR it fixes, starting its loops and its CI fixes
-                                  # from it, re-running a run that started no job, starting the CI workflow where a
-                                  # required check did not run and raising and lifting its needs you by request,
-                                  # starts autofix = "own"'s loops and has the switch day's checks of its fixes
-                                  # against magnum's and the sandbox's fault (`magnum factory fix --compare`,
-                                  # `--imported`, `--fault confirm`), the board, `magnum status` and the factory
-                                  # screen read its loop of a PR it fixes, and it answers the drop of its held merge,
-                                  # the dry runs of fix off, on and done, `magnum fix` on a next cycle still waiting in
-                                  # line, `--done` on a merge ready, the stop of a loop record that does not read and
-                                  # the drain, which a loop that waits on it does not hold, and the CLI's fix commands
-                                  # and the screens' keys reach it for a factory PR, `magnum fix --wait` follows
-                                  # its loop and `magnum open` shows its fixer; the refusal lifts with the next build;
-                                  # `magnum config` fails on it, and the daemons take it as "off"
+                                  # only fixer once magnum's fix loop moved here: it settles the fixer's turns, cycles
+                                  # its loop, reads and answers the PR's threads, fixes failed CI, merges the parent,
+                                  # writes the open verdict, and the CLI's fix commands, `magnum fix --wait`, `magnum
+                                  # open` and the screens' keys reach it for a PR it fixes; "off": it fixes none, and
+                                  # every PR request of the fix lane (a fix, its off, on, done and decide, a CI fix, a
+                                  # merge of the parent, a stop, a hand-off) is answered that the factory fixes no PR
+                                  # while it is off, naming this key; magnum then flips no PR to it (`magnum fix
+                                  # --handover` is refused, and one asked while the key was "on" waits for it). Set
+                                  # "on" only once both daemons run this build (`magnum daemon-restart --drain`,
+                                  # `magnum factory install --drain`); the switch day's order is in the README
 fix_max_active = 2                # fix loops at once across your PRs, in fix copies and per-PR checkouts alike (at
                                   # least 1); fixes do not count toward max_active
 fix_local_review = true           # a fix cycle runs magnum's local review on the fixer's change before its push: its

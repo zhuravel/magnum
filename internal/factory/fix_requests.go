@@ -21,8 +21,8 @@ package factory
 // engine: nothing checks that the PR is still as its plan read it, which
 // only tells you what the fix would do. The work behind each kind is the
 // fix lane's (PRWorker, Deps.PRWork). While [factory] fix is off, every
-// one of them is answered that the factory does not fix PRs yet, naming
-// the key, and the worker is never asked.
+// one of them is answered that the factory fixes no PR while it is off
+// (FixOffRefusal), naming the key, and the worker is never asked.
 
 import (
 	"context"
@@ -246,12 +246,14 @@ const fixAskedWait = 10 * time.Minute
 const maxReplyBytes = 65536
 
 // FixOffRefusal is every PR request's answer while [factory] fix is off
-// (errFixOff), the stop of a loop among them. The CLI tells this refusal
-// from any other by these words alone, never by a part of them: a stop of
-// `magnum ignore` or `magnum abort` it refuses names the way out (mute
-// now, ignore or abort once fix is on), and the refusal of a factory of
-// another build, whose words differ, is said as it comes.
-const FixOffRefusal = `the factory does not fix PRs yet: [factory] fix is "` + config.FactoryFixOff + `", so nothing was done`
+// (errFixOff), the stop of a loop among them: your own choice since the
+// build accepts "on", so the words say the key, not a build to come. The
+// CLI tells this refusal from any other by these words alone, never by a
+// part of them: a stop of `magnum ignore` or `magnum abort` it refuses
+// names the way out (mute now, ignore or abort once fix is on), and the
+// refusal of a factory of another build, whose words differ, is said as it
+// comes.
+const FixOffRefusal = `[factory] fix is "` + config.FactoryFixOff + `": the factory fixes no PR while it is off, so nothing was done`
 
 // errFixOff is every PR request's answer while [factory] fix is off.
 var errFixOff = errors.New(FixOffRefusal)

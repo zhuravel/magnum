@@ -652,69 +652,6 @@ const FactoryFixerRole = "fx-fixer"
 // "on").
 func (f Factory) Fixes() bool { return f.Fix == FactoryFixOn }
 
-// FixOnRefused is why this build refuses [factory] fix = "on", "" while it
-// is off. This build settles the factory's fixer's turn and cycles its loop
-// on one fixer, resumed and compacted across the loop's cycles, and reads
-// the PR's threads on GitHub as the poll identity: the other reviewers'
-// items, your replies and your decisions on the fixer's calls (DECISIONS
-// "The factory's fix loop settles and cycles", "One fixer across a fix
-// loop's cycles, and the App fixer's pane", "The factory's fix loop reads
-// the PR's threads"), and posts your decisions on them as you (`magnum fix
-// --decide`'s request; "The factory's fix loop writes to the PR's
-// threads"), starts the fixes held in line, and its fix records are read
-// with magnum's, split at the flip ("The factory's held fixes start, and
-// the fix data's readers split at the flip"), fixes your PR's failed CI by
-// request ("The factory's CI fix by request"), starts the CI workflow after
-// its own push ("The factory starts the CI workflow after its push"),
-// runs a fix cycle's local rounds before its push ("A fix cycle's local
-// rounds"), merges the PR's parent first, and by request, and pushes a
-// fixer's merge `magnum push` handed over ("The factory's fix loop merges
-// the PR's parent first"), holds one that keeps the PR's own workflow
-// changes for your y ("The factory holds a merge that keeps the PR's own
-// workflow changes for your y"), and writes the open verdict of each PR it
-// fixes ("The factory's open verdict"), starting its loops from it and its
-// CI fixes, with the base's CI and the failed jobs read for them ("The
-// look's CI fix"), re-running a run of the head that started no job,
-// starting the CI workflow where a required check did not run ("The
-// factory's look starts the CI workflow and re-runs a run that started no
-// job") and raising and lifting its needs you by request ("The factory's
-// look raises and lifts its needs you by request"), and starts autofix =
-// "own"'s loops ("The look's starts"), and has the switch day's checks of
-// its fixes against magnum's and the sandbox's fault (`magnum factory fix
-// --compare`, `--imported` and `--fault confirm`; "The switch day's
-// tools"), the board, `magnum status` and the factory screen read its loop
-// of a PR it fixes ("The screens read the factory's fix loop of a PR it
-// fixes"), and it answers the drop of its held merge, the dry runs of fix
-// off, on and done, `magnum fix` on a next cycle still waiting in line,
-// `--done` on a merge ready, the stop of a loop record that does not read and
-// the drain, which a loop that waits on it does not hold ("The factory
-// daemon's answers the routed fix commands will reach"), and the CLI's fix
-// commands and the screens' keys reach it for a PR it fixes (the decide's,
-// the CI fix's and the merge's among them; T7c: "The fix actions on a PR
-// the factory fixes go to the factory daemon"), and `magnum fix --wait`
-// follows its loop and `magnum open` shows its fixer (T7d: "`magnum fix
-// --wait` and `magnum open` on a PR the factory fixes"); T7's last commit
-// drops this. Until then `magnum config` fails on it, so no daemon is
-// installed or restarted on it, and a daemon that starts on it anyway
-// treats the key as off and says so.
-func (f Factory) FixOnRefused() string {
-	if f.Fix != FactoryFixOn {
-		return ""
-	}
-	return `[factory] fix = "on" is refused by this build: it settles the fixer's turn, cycles its loop on one fixer, reads the PR's ` +
-		`threads, posts your decisions, starts the fixes held in line, fixes your PR's failed CI by request, starts the CI workflow ` +
-		`after its push, counts its fix records with magnum's, runs a cycle's local rounds before its push, merges the PR's parent ` +
-		`first, pushes a fixer's merge magnum push handed over, holds one that keeps the PR's own workflow changes for your y and ` +
-		`writes the open verdict of each PR it fixes, starting its loops and its CI fixes from it, re-running a run that started ` +
-		`no job, starting the CI workflow where a required check did not run and raising and lifting its needs you by request, ` +
-		`starts autofix = "own"'s loops and has the switch day's checks of its fixes against magnum's and the sandbox's fault, ` +
-		`the board, magnum status and the factory screen read its loop of a PR it fixes, and it answers the drop of its held ` +
-		`merge, the dry runs of fix off, on and done, magnum fix on a next cycle still waiting in line, --done on a merge ready, ` +
-		`the stop of a loop record that does not read and the drain, which a loop that waits on it does not hold, and the CLI's ` +
-		`fix commands and the screens' keys reach it for a PR it fixes, magnum fix --wait follows its loop and magnum open shows its ` +
-		`fixer; the refusal lifts with the next build of the fix lane; set it to "off" until then (the daemons treat it as off)`
-}
-
 // FactoryFixerFor is the factory's fixer (FactoryFixerRole) for the PRs of
 // watch w, as FixRoleFor resolves magnum's fix role: it acts as w's
 // fix_identity when the watch sets one, else as the identity the role
@@ -2045,9 +1982,6 @@ func (c *Config) refusedFilesStay() []string {
 // later_without role no [[role]] has.
 func (c *Config) factoryWarnings() []string {
 	var out []string
-	if why := c.Factory.FixOnRefused(); why != "" {
-		out = append(out, why)
-	}
 	for _, r := range c.Factory.Roles {
 		if r.AgentKind() == KindCodex && c.Factory.CodexFallback[r.Name] == "" {
 			out = append(out, fmt.Sprintf("factory role %s runs on Codex and [factory] codex_fallback names no Claude role for it: after a Codex refusal its task waits for you", r.Name))

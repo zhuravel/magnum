@@ -262,7 +262,7 @@ func TestAThirdFixLoopWaitsForFixMaxActive(t *testing.T) {
 
 // While [factory] fix is not "on" nothing starts: no import, no lease, no
 // claim and no fixer for a queued fix, and a fix request is answered that
-// the factory does not fix PRs yet. A loop the lane began before the key
+// the factory fixes no PR while it is off. A loop the lane began before the key
 // went off, still before its fixer's turn, goes back in line with no
 // fixer.
 func TestNothingStartsWhileFixIsOff(t *testing.T) {
@@ -280,7 +280,7 @@ func TestNothingStartsWhileFixIsOff(t *testing.T) {
 	if fixes.imported != 0 {
 		t.Fatalf("%d imports ran with fix off", fixes.imported)
 	}
-	if q := h.ask(ReqFix, FixPayload{PRRef: shopPR}); q.State != registry.RequestFailed || !strings.Contains(q.Result, "does not fix PRs yet") {
+	if q := h.ask(ReqFix, FixPayload{PRRef: shopPR}); q.State != registry.RequestFailed || !strings.Contains(q.Result, "the factory fixes no PR while it is off") {
 		t.Fatalf("a fix asked with fix off: %s %q", q.State, q.Result)
 	}
 

@@ -32460,6 +32460,37 @@ skill versions); people add theirs to the sections before it, at the end of the 
     other's). It failed first with 0 events. Mutants: the stored key dropped (0 events), its cut dropped (the words
     keep "example/<host>#5: ").
 
+- **`[factory] fix = "on"` is accepted** (2026-11-17, T7d's last commit, the lift of ruling D5's refusal, with the
+  brief check's N4 and N5). Since T4a.1 the build refused the key: `magnum config` (which install, daemon-restart
+  and factory install run with the build that will run) failed on it, and a daemon that started on it anyway took
+  it as off and warned. T7's branches built what the refusal waited for: the readers by owner (T7a, T7a2), the
+  factory's answers (T7b), the CLI's fix commands and the screens' keys (T7c), `magnum fix --wait` and `magnum
+  open` (T7d). Whether fix goes on in the operator's config is his decision, outside this commit.
+  - What the lift removed, and nothing else. config.Factory.FixOnRefused and its warning in factoryWarnings, the
+    review daemon's fixOnOff (cli/daemon.go: the warning, and the key forced off) and its call in the factory
+    daemon (cli/factory_daemon.go), and `magnum config`'s exit 1 on it (cli/cli.go). Every switch-day check T4 and T5
+    built stays: the handover (`magnum fix --handover`, refused while the key is not "on"), `magnum factory fix
+    --compare` and `--imported` (magnum's fixes against the factory's), `--fault confirm` on a sandbox watch alone,
+    the drain proof.
+  - The words of fix = "off" (N4). After the lift "off" is your own choice, so "the factory does not fix PRs yet"
+    misleads. factory.FixOffRefusal is now `[factory] fix is "off": the factory fixes no PR while it is off, so
+    nothing was done`, the same constant the CLI tells it by for ignore and abort's way out. errNoFixLane (a build
+    with no fix lane) keeps its words. A factory of a build before the lift answers in the old words, and the CLI
+    gives them as they come, with no way out.
+  - The switch's order (N5), in the README's fix paragraph and the defaults comment. Both daemons run the landed tip
+    before you set fix = "on": magnum's `daemon-restart --drain`, then the factory's `install --drain`. A daemon of an
+    older build takes the key as off. The `[[watch]] sandbox` key goes in only once both run 522a7cfa or a later
+    build. Then the switch day's steps (Handing PRs to the factory). No step of the switch refuses a review daemon of
+    an older build: each request of the CLI's prints its build skew (engine.SkewNote, "daemon runs …: `magnum
+    daemon-restart`") and goes on, and this commit adds no check.
+  - Rows, each failing first on the refusal: in cli/factory_fix_on_test.go TestTheReviewDaemonTakesFixOnAsOff becomes
+    TestTheReviewDaemonRunsWithFixOn (the engine runs with the key on and no warning, so its handover gate takes it),
+    and TestThisBuildRefusesFixOnUntilTheSettleLands becomes TestFixOnLoadsAndTheFactoryDaemonFixes (`magnum config`
+    passes with no refusal, and the factory daemon builds with the key on, its lane wired and no warning in its log);
+    TestTheFactoryDaemonWiresTheFixLane stays. TestEveryFixRequestIsAnsweredWhileFixIsOff holds the new words (and no
+    "yet"), and the factory's fault and start rows follow them. In fix_route_test.go the row of another build's
+    refusal is a build before the lift, in its words. No migration, no new key, no internal/engine file.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

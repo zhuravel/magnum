@@ -128,56 +128,48 @@ func TestTheFactoryDaemonWiresTheFixLane(t *testing.T) {
 	}
 }
 
-// The review daemon takes [factory] fix = "on" as off on a build that
-// refuses it (the reviewer's P3-2 on T4a.1; its concern 8): a daemon that
-// starts on it anyway (a crash restart by launchd) runs its engine with the
-// key off and says so on its stderr, so `magnum fix --handover` hands no PR
-// over to a factory that fixes none.
-func TestTheReviewDaemonTakesFixOnAsOff(t *testing.T) {
+// The review daemon runs its engine with [factory] fix = "on" as you set it
+// (T7's last commit lifts the refusal; before it, a daemon that started on
+// "on" took it as off and warned, the reviewer's P3-2 on T4a.1): no warning,
+// and the engine's handover gate (`magnum fix --handover`, which magnum's
+// daemon answers by cfg.Factory.Fixes) takes the key, so PRs hand over to
+// the factory as the move's earlier branches built.
+func TestTheReviewDaemonRunsWithFixOn(t *testing.T) {
 	dt := newDaemonGroupTest(t)
 	dt.ctx.preset.Factory.Fix = config.FactoryFixOn
-	ran, fix := false, ""
+	ran, fixes := false, false
 	daemonSys.RunEngine = func(_ context.Context, c *Context, _ daemonOptions) (daemonDryRunReport, error) {
-		ran, fix = true, c.Config.Factory.Fix
+		ran, fixes = true, c.Config.Factory.Fixes()
 		return daemonDryRunReport{}, nil
 	}
 	if code := dt.run("daemon"); code != 0 {
 		t.Fatalf("exit %d, stderr: %s", code, dt.stderr)
 	}
-	if !ran || fix != config.FactoryFixOff {
-		t.Fatalf("the review daemon's engine ran %v with [factory] fix = %q, want it run with the key off", ran, fix)
+	if !ran || !fixes {
+		t.Fatalf("the review daemon's engine ran %v with the factory fixing %v, want it run with [factory] fix = \"on\"", ran, fixes)
 	}
-	actContains(t, dt.stderr.String(), "magnum daemon: warning:", `[factory] fix = "on" is refused by this build`,
-		"this daemon treats it as off")
+	if s := dt.stderr.String(); strings.Contains(s, "warning") || strings.Contains(s, "refused") {
+		t.Errorf("the daemon warned of fix = \"on\": %s", s)
+	}
 }
 
-// This build settles the factory's fixer's turn and cycles its loop on one
-// fixer (T4a.2, T4a.2b), reads the other reviewers' threads, your replies
-// and decisions on the fixer's calls, posts your decisions and starts the
-// fixes held in line, its fix records are read with magnum's (T4a.3) and
-// it fixes your PR's failed CI by request and starts the CI workflow after
-// its push (T4b), but the re-run, the merge of the parent, the open
-// verdict's fixes and the CLI's fix commands for a PR the factory fixes
-// come later (T4c, T4d, T7, whose last commit lifts this). So it still
-// refuses [factory] fix = "on" (the reviewer's P2 on T4a.1): `magnum config`, which
-// daemon-restart, install and factory install run with the build that will
-// run, fails on it with words that say why, and a daemon that starts on it
-// anyway (a crash restart by launchd) treats the key as off and says so in
-// its log.
-func TestThisBuildRefusesFixOnUntilTheSettleLands(t *testing.T) {
+// [factory] fix = "on" is accepted (T7's last commit lifts the refusal, now
+// that the CLI's fix commands, `magnum fix --wait` and `magnum open` reach
+// the factory's loop): `magnum config`, which daemon-restart, install and
+// factory install run with the build that will run, passes with it and
+// names no refusal, and the factory daemon builds with the key on and its
+// fix lane wired, with no warning of the key in its log.
+func TestFixOnLoadsAndTheFactoryDaemonFixes(t *testing.T) {
 	storetest.Serial(t)
 	f := newInspFixture(t)
 	on := config.Defaults()
 	on.Factory.Fix = config.FactoryFixOn
 	c := &Context{Version: "test", Layout: f.Ctx.Layout, preset: on, Stdout: f.Out, Stderr: f.Err}
-	if code := execute(c, []string{"config"}); code != 1 {
-		t.Fatalf("magnum config with [factory] fix = \"on\": exit %d, want 1 (stderr %q)", code, f.Err.String())
+	if code := execute(c, []string{"config"}); code != 0 {
+		t.Fatalf("magnum config with [factory] fix = \"on\": exit %d, want 0 (stderr %q)", code, f.Err.String())
 	}
-	actContains(t, f.Err.String(), `[factory] fix = "on" is refused by this build`, "settle", `set it to "off"`)
-	// what the build lacks is said in words, never in the move's branch codes
-	// (the review of T7a's merge, its P3-1)
-	if strings.Contains(f.Err.String(), "T7") || strings.Contains(on.Factory.FixOnRefused(), "T7") {
-		t.Fatalf("the refusal names a branch code: %q", on.Factory.FixOnRefused())
+	if s := f.Err.String(); strings.Contains(s, "refused") || strings.Contains(s, "factory.fix") {
+		t.Errorf("magnum config says of fix = \"on\": %q", s)
 	}
 
 	home := t.TempDir()
@@ -191,12 +183,15 @@ func TestThisBuildRefusesFixOnUntilTheSettleLands(t *testing.T) {
 		t.Fatalf("the factory daemon does not build: %v", err)
 	}
 	defer d.Close()
-	if dc.Config.Factory.Fixes() {
-		t.Fatal("the factory daemon fixes PRs on a build that refuses [factory] fix = \"on\"")
+	if !dc.Config.Factory.Fixes() || d.deps.Fixes == nil {
+		t.Fatalf("the factory daemon fixes %v with its lane's registry %v, want [factory] fix = \"on\" kept and the lane wired",
+			dc.Config.Factory.Fixes(), d.deps.Fixes != nil)
 	}
 	b, err := os.ReadFile(dc.Layout.FactoryLog())
 	if err != nil {
 		t.Fatal(err)
 	}
-	actContains(t, string(b), `"level":"WARN"`, `refused by this build`, "treats it as off")
+	if strings.Contains(string(b), "refused by this build") || strings.Contains(string(b), "factory.fix") {
+		t.Errorf("the factory daemon's log names a refusal of the key:\n%s", b)
+	}
 }

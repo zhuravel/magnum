@@ -533,7 +533,7 @@ func TestIgnoreAndAbortOfAFactoryLoopWhileFixIsOffNameTheWayOut(t *testing.T) {
 		{name: "another refusal", cmd: "ignore", phase: registry.PRWorkHeld,
 			answer: "the fixer of zhuravel/trial#5 could not be parked (herdr: no answer): its loop runs on"},
 		{name: "a factory of another build", cmd: "ignore", phase: registry.PRWorkHeld,
-			answer: "the factory does not fix PRs yet: [factory] fix is off, so nothing was done (an older build)"},
+			answer: `the factory does not fix PRs yet: [factory] fix is "off", so nothing was done`}, // a build before the lift
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fh := newFactoryHarness(t)

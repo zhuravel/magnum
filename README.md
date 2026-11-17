@@ -4667,7 +4667,7 @@ poll = "45s"                         # how often its main tick moves the tasks (
 human_cooldown = "15m"               # it leaves a pane alone this long after you type into it
 provisional_lone_answer = true       # a lone question after a batch you answered: coding starts on its recommendation
 fix_go_on = 2                        # at the cap of fix turns, 2 more fix turns this many times while the writer makes progress
-fix = "off"                          # "on": the factory fixes your own PRs (its fixer fx-fixer); "off": not yet
+fix = "off"                          # "on": the factory fixes your own PRs (its fixer fx-fixer); "off": it fixes none
 fix_max_active = 2                   # fix loops at once across your PRs; fixes do not count toward max_active
 fix_local_review = true              # a fix cycle runs at most 2 local rounds on the fixer's change before its push (a small P3-only fix skips)
 sensitive = ["Gemfile.lock", ".github/workflows/**", "config/**"]   # files the ready card flags for a second look
@@ -4735,26 +4735,25 @@ stages = [
 - **Fixes.** The factory becomes the only fixer of your own PRs: magnum's fix loop moves into it (see
   [DECISIONS](docs/DECISIONS.md), "The factory becomes the only fixer"). `fix` is `"off"` (the default) or `"on"`;
   any other word is refused, naming the key. While it is off, every PR request of the fix lane (a fix, its off, on,
-  done and decide, a CI fix, a merge of the parent, a stop of a fix loop, a hand-off) is answered that the factory
-  does not fix PRs yet, naming `[factory] fix`, and nothing starts. This build still refuses `"on"`: it settles the
-  fixer's turn, cycles the loop on one fixer, reads the PR's threads and posts your decisions on the fixer's calls as
-  you (the request `magnum fix --decide` will send), starts the fixes held in line, fixes your PR's failed required
-  CI by request (the request `magnum fix --ci` will send), starts the CI workflow after its own push, counts its
-  fix records with Magnum's, split at the handover, runs a cycle's local rounds before its push, merges the PR's
-  parent first (and by request), pushes a fixer's merge `magnum push` handed over, holds one that keeps the PR's
-  own workflow changes for your y and writes the open verdict of each PR it fixes (below), starting its loops and its
-  CI fixes from it, re-running a run that started no job, starting the CI workflow where a required check did not
-  run and raising and lifting its needs you by request, starts autofix = "own"'s loops and has the switch day's
-  checks of its fixes against Magnum's and the sandbox's fault (`magnum factory fix --compare`, `--imported` and
-  `--fault confirm`, under Handing PRs to the factory), the board, `magnum status` and the factory screen read its
-  loop of a PR it fixes (below), and it answers the drop of its held merge, the dry runs of fix off, on and done,
-  `magnum fix` on a next cycle still waiting in line, `--done` on a merge ready, the stop of a loop record that does not
-  read and the drain, which a loop that waits on it does not hold, and the CLI's fix commands and the screens' keys
-  reach it for a PR it fixes (above), `magnum fix --wait` follows its loop and `magnum open` shows its fixer; the
-  refusal lifts with the next build of the fix lane, so until then
-  `magnum config` (which `magnum install`, `daemon-restart` and `factory install` run with the build that will run)
-  fails on it, and a daemon that starts on it anyway takes it as `"off"` and says so in its log. What the lane does
-  once the key is on: it imports, once per handover, the records
+  done and decide, a CI fix, a merge of the parent, a stop of a fix loop, a hand-off) is answered that
+  `[factory] fix is "off": the factory fixes no PR while it is off, so nothing was done`, and nothing starts.
+  `"on"` is accepted: the factory settles the fixer's turn, cycles the loop on one fixer, reads the PR's threads and
+  posts your decisions on the fixer's calls as you (`magnum fix --decide`), starts the fixes held in line, fixes your
+  PR's failed required CI by request (`magnum fix --ci`), starts the CI workflow after its own push, counts its fix
+  records with Magnum's, split at the handover, runs a cycle's local rounds before its push, merges the PR's parent
+  first (and by request), pushes a fixer's merge `magnum push` handed over, holds one that keeps the PR's own
+  workflow changes for your y and writes the open verdict of each PR it fixes (below), starting its loops and its CI
+  fixes from it, re-running a run that started no job, starting the CI workflow where a required check did not run
+  and raising and lifting its needs you by request, starts autofix = "own"'s loops and has the switch day's checks of
+  its fixes against Magnum's and the sandbox's fault (`magnum factory fix --compare`, `--imported` and `--fault
+  confirm`, under Handing PRs to the factory); the board, `magnum status` and the factory screen read its loop of a
+  PR it fixes, and the CLI's fix commands, the screens' keys, `magnum fix --wait` and `magnum open` reach it for a PR
+  it fixes (above). The switch, in this order: both daemons run the landed build first (`magnum daemon-restart
+  --drain`, then `magnum factory install --drain`), and only then do you set `fix = "on"` in your config (a daemon of
+  an older build takes it as off; no step of the switch refuses a review daemon of an older build, whose requests
+  only print its build skew, so check `magnum status` first); a `[[watch]]`'s `sandbox = true` goes in only once
+  both daemons run 522a7cfa or a later build; then the switch day's steps under Handing PRs to the factory. What the
+  lane does once the key is on: it imports, once per handover, the records
   Magnum kept of its fix loop on each PR handed over (your opt-out, the open ledger, the CI records, the calls; a
   held fix becomes a queued fix), queues a fix per PR (a second one asked while it is queued fixes the newest
   head), and starts it only under the factory's lease on the PR and a fresh read of Magnum's owner row that names
