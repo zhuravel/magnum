@@ -396,78 +396,16 @@ func TestACallCardOffersTheFixersLetteredOptionsThenYourWordsAndWontFix(t *testi
 	}
 }
 
-// The options are the fixer's words read as data: markers in order with
-// no gap, each at the start or after a space, two to seven of them; an
-// option runs to the next marker without the words that join it, the last
-// to its first ". " or "?", each cut at 200 runes. Anything else offers
-// none, never a wrong one.
-func TestACallsOptionsAreReadOnlyFromTwoOrMoreMarkersInOrder(t *testing.T) {
-	long := strings.Repeat("x", 300)
-	letters := func(n int) string {
-		var parts []string
-		for i := range n {
-			parts = append(parts, "("+string(rune('a'+i))+") option "+strconv.Itoa(i+1))
-		}
-		return strings.Join(parts, ", ") + "?"
-	}
-	for _, tc := range []struct {
-		name, words string
-		want        []string
-	}{
-		{"one marker", "(a) keep it as it is?", nil},
-		{"a gap", "(a) keep it, or (c) drop it?", nil},
-		{"out of order", "(b) drop it, or (a) keep it?", nil},
-		{"not after a space", "f(a) keep it, or f(b) drop it?", nil},
-		{"right after the last marker", "(a)(b) keep it?", nil},
-		{"no first marker", "(b) keep it, or (c) drop it?", nil},
-		{"lettered", "(a) keep it, or (b) drop it. The fixer leans to (a).", []string{"(a) keep it", "(b) drop it"}},
-		{"numbered", "(1) keep the old rate; (2) round half up, and (3) round down. The ticket says nothing",
-			[]string{"(1) keep the old rate", "(2) round half up", "(3) round down"}},
-		{"seven markers", letters(7), []string{"(a) option 1", "(b) option 2", "(c) option 3", "(d) option 4", "(e) option 5", "(f) option 6",
-			"(g) option 7"}},
-		{"eight markers", letters(8), nil},
-		{"a trailing question", "(a) decide it as a whole, or (b) keep the fields? Either way the import changes", []string{
-			"(a) decide it as a whole", "(b) keep the fields"}},
-		{"a stop that ends the words", "(a) keep it; (b) drop it.", []string{"(a) keep it", "(b) drop it"}},
-		{"a 300-rune option", "(a) " + long + ", or (b) drop it?", []string{"(a) " + strings.Repeat("x", 195) + "…", "(b) drop it"}},
-	} {
-		if got := callOptions(tc.words); !slices.Equal(got, tc.want) {
-			t.Errorf("%s: options %q, want %q", tc.name, got, tc.want)
-		}
-	}
-	// Only an author's call names choices: a declined finding's reason with
-	// markers is the fixer's case for its decline.
+// Only an author's call names choices on a card (the rule of the options
+// is fixwork.ChoiceOptions', whose rows are fixwork's): a declined
+// finding's reason with markers is the fixer's case for its decline, and
+// an entry without the author's call names none either.
+func TestOnlyAnAuthorsCallOffersOptionsOnACard(t *testing.T) {
 	if _, opts := callWords(declinedEntry); opts != nil {
 		t.Errorf("a declined finding offers %q, want none", opts)
 	}
 	if _, opts := callWords(authorsThread + " P2 app/a.rb:1: not fixed. it needs (a) a migration and (b) a new API"); opts != nil {
 		t.Errorf("an entry without the author's call offers %q, want none", opts)
-	}
-}
-
-// The options come from the one sentence that names them, from its first
-// (a) or (1) to the first "?" or ". " after it, whichever comes first: a
-// marker in it that is not the next one (a gap, one out of order) gives
-// none, never an option that folds another in, and a marker after it is
-// not read, in a later question too; options in sentences of their own
-// give none. An option you pick is posted as your reply word for word.
-func TestACallsOptionsComeFromTheOneSentenceThatNamesThem(t *testing.T) {
-	for _, tc := range []struct {
-		name, words string
-		want        []string
-	}{
-		{"a gap", "(a) keep the rename, or (b) drop it, or (d) ask the owner?", nil},
-		{"a marker out of order", "(a) keep the rename, or (c) ask the owner, or (b) drop it?", nil},
-		{"a marker in a later sentence", "(a) keep the rename, or (b) drop it. Then (c) the docs change too.",
-			[]string{"(a) keep the rename", "(b) drop it"}},
-		{"a marker after the question", "(a) keep the rename, or (b) drop it? (c) is no option", []string{"(a) keep the rename", "(b) drop it"}},
-		{"a marker in a later question", "(a) keep the rename, or (b) drop it. Then (c) the docs change too?",
-			[]string{"(a) keep the rename", "(b) drop it"}},
-		{"options in sentences of their own", "(a) X. (b) Y. Which?", nil},
-	} {
-		if got := callOptions(tc.words); !slices.Equal(got, tc.want) {
-			t.Errorf("%s: options %q, want %q", tc.name, got, tc.want)
-		}
 	}
 }
 

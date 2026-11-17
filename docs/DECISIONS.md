@@ -32833,6 +32833,29 @@ skill versions); people add theirs to the sections before it, at the end of the 
     (fix_held_merge.go), so magnum's daemon needs `magnum daemon-restart --drain` besides the factory's `magnum
     factory install --drain`.
 
+- **A call the fixer left is a call when the look raises it** (2026-11-18, the switch day's live trial; the
+  reviewer rated it P2). On a live PR the fixer could not settle a P2 finding of magnum's alone. Its report's
+  "## Needs you" said `<thread> P2 <path>:<line>: not fixed. The author's call: which fix to take? (a) <three
+  sentences>. (b) <two sentences>.`, and it posted nothing in the thread. A card would have offered no options
+  for it, since A1's rule reads options from one sentence.
+  - The options rule, widened (fixwork.ChoiceOptions, moved from the factory screen's callOptions with
+    AuthorsChoice; EntryOptions reads an entry's). The second marker after the first (a) or (1) picks the mode.
+    Inline: the second marker sits in the first marker's sentence, and A1's rule applies unchanged (the
+    options end at the first "?" or ". " after the first marker; each option up to the next marker, without a
+    joining ", or", ", and", ";" or ","; the last to its sentence's end; 200 runes each). Sentences: the second
+    marker starts a sentence (it follows ". ", "? " or "! "). Each option then runs over its sentences to the
+    next marker that starts a sentence, and the last one to the end of the words, without the stop that ends
+    it. A marker inside a sentence is the option's text, never an option. Such options run longer, so each is
+    cut at 600 runes (the card draws a label on one line; the reply posts it whole up to that bound). In both
+    modes every marker read must be the next one, two to seven of them: a gap, a marker out of order, fewer
+    than two or more than seven give none, never a wrong one. Rows (internal/fixwork/call_options_test.go):
+    the live shape gives (a) and (b), each whole; A1's three fix-round rows keep their results ("(a) …, or (b)
+    drop it, or (d) ask the owner?" none; "(a) …, or (c) …, or (b) …?" none; "(a) …, or (b) drop it. Then (c)
+    the docs change too." (a) and (b)); a list of three over several sentences gives three; "Then (c) …" inside
+    (b)'s last sentence gives two, (b) keeping the (c) text; "(a) x. (c) y." gives none. One A1 row changes on
+    purpose: "(a) X. (b) Y. Which?" gave none and now gives "(a) X" and "(b) Y. Which?", the live shape with
+    its question last. Each new row fails under A1's rule alone.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

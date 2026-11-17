@@ -1,0 +1,150 @@
+package fixwork
+
+import (
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// The options are the fixer's words read as data: markers in order with
+// no gap, each at the start or after a space, two to seven of them; an
+// option of one sentence runs to the next marker without the words that
+// join it, the last to its first ". " or "?", each cut at 200 runes.
+// Anything else offers none, never a wrong one. (A1's rows, moved from the
+// factory's screen with the rule.)
+func TestACallsOptionsAreReadOnlyFromTwoOrMoreMarkersInOrder(t *testing.T) {
+	long := strings.Repeat("x", 300)
+	letters := func(n int) string {
+		var parts []string
+		for i := range n {
+			parts = append(parts, "("+string(rune('a'+i))+") option "+strconv.Itoa(i+1))
+		}
+		return strings.Join(parts, ", ") + "?"
+	}
+	for _, tc := range []struct {
+		name, words string
+		want        []string
+	}{
+		{"one marker", "(a) keep it as it is?", nil},
+		{"a gap", "(a) keep it, or (c) drop it?", nil},
+		{"out of order", "(b) drop it, or (a) keep it?", nil},
+		{"not after a space", "f(a) keep it, or f(b) drop it?", nil},
+		{"right after the last marker", "(a)(b) keep it?", nil},
+		{"no first marker", "(b) keep it, or (c) drop it?", nil},
+		{"lettered", "(a) keep it, or (b) drop it. The fixer leans to (a).", []string{"(a) keep it", "(b) drop it"}},
+		{"numbered", "(1) keep the old rate; (2) round half up, and (3) round down. The ticket says nothing",
+			[]string{"(1) keep the old rate", "(2) round half up", "(3) round down"}},
+		{"seven markers", letters(7), []string{"(a) option 1", "(b) option 2", "(c) option 3", "(d) option 4", "(e) option 5", "(f) option 6",
+			"(g) option 7"}},
+		{"eight markers", letters(8), nil},
+		{"a trailing question", "(a) decide it as a whole, or (b) keep the fields? Either way the import changes", []string{
+			"(a) decide it as a whole", "(b) keep the fields"}},
+		{"a stop that ends the words", "(a) keep it; (b) drop it.", []string{"(a) keep it", "(b) drop it"}},
+		{"a 300-rune option", "(a) " + long + ", or (b) drop it?", []string{"(a) " + strings.Repeat("x", 195) + "…", "(b) drop it"}},
+	} {
+		if got := ChoiceOptions(tc.words); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: options %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// Options in one sentence come from that sentence alone, from its first
+// (a) or (1) to the first "?" or ". " after it, whichever comes first: a
+// marker in it that is not the next one (a gap, one out of order) gives
+// none, never an option that folds another in, and a marker after it is
+// not read, in a later question too. These are the three rows of A1's fix
+// round, which keep their results, with the later question and the marker
+// after the question.
+func TestACallsOptionsInOneSentenceComeFromThatSentence(t *testing.T) {
+	for _, tc := range []struct {
+		name, words string
+		want        []string
+	}{
+		{"a gap", "(a) keep the rename, or (b) drop it, or (d) ask the owner?", nil},
+		{"a marker out of order", "(a) keep the rename, or (c) ask the owner, or (b) drop it?", nil},
+		{"a marker in a later sentence", "(a) keep the rename, or (b) drop it. Then (c) the docs change too.",
+			[]string{"(a) keep the rename", "(b) drop it"}},
+		{"a marker after the question", "(a) keep the rename, or (b) drop it? (c) is no option", []string{"(a) keep the rename", "(b) drop it"}},
+		{"a marker in a later question", "(a) keep the rename, or (b) drop it. Then (c) the docs change too?",
+			[]string{"(a) keep the rename", "(b) drop it"}},
+	} {
+		if got := ChoiceOptions(tc.words); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: options %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// fixerChoice is an author's call in the shape of the switch day's live
+// trial (2026-11-18), in words of the test's own: the question first, then
+// each option over sentences of its own, the first over three and the
+// second over two.
+const fixerChoice = "which import to keep? (a) Keep the nightly import as the one source. It runs at two and holds the lock. " +
+	"The hourly job then reads its table. (b) Move the import into the hourly job. The nightly one goes."
+
+// Options written as sentences of their own (the second marker starts a
+// sentence: after ". ", "? " or "! ") each run over their sentences to the
+// next marker that starts a sentence, the last one to the end of the
+// words, without the stop that ends it: the live shape gives (a) and (b),
+// each whole, where the one-sentence rule found (a) alone and offered
+// none. A marker inside a sentence is the option's text; the gap, order,
+// minimum and maximum rules hold as for one sentence.
+func TestACallsOptionsAsSentencesRunToTheNextMarkerThatStartsASentence(t *testing.T) {
+	letters := func(n int) string {
+		var parts []string
+		for i := range n {
+			parts = append(parts, "("+string(rune('a'+i))+") Option "+strconv.Itoa(i+1)+". It says more.")
+		}
+		return strings.Join(parts, " ")
+	}
+	for _, tc := range []struct {
+		name, words string
+		want        []string
+	}{
+		{"the live shape", fixerChoice, []string{
+			"(a) Keep the nightly import as the one source. It runs at two and holds the lock. The hourly job then reads its table",
+			"(b) Move the import into the hourly job. The nightly one goes"}},
+		{"a marker inside the last option's sentence", "(a) Keep the rename. It is shorter. (b) Drop it. Then (c) the docs change too.",
+			[]string{"(a) Keep the rename. It is shorter", "(b) Drop it. Then (c) the docs change too"}},
+		{"a list of three", "Which one? (a) Keep it. It is cheap. (b) Drop it. Nobody reads it. (c) Ask the owner. She wrote it.",
+			[]string{"(a) Keep it. It is cheap", "(b) Drop it. Nobody reads it", "(c) Ask the owner. She wrote it"}},
+		{"numbered", "(1) Keep the old rate. (2) Round half up! (3) Round down.", []string{"(1) Keep the old rate", "(2) Round half up!", "(3) Round down"}},
+		{"after a question", "(a) Keep it? (b) Drop it?", []string{"(a) Keep it?", "(b) Drop it?"}},
+		{"a gap", "(a) x. (c) y.", nil},
+		{"out of order", "(a) x. (c) y. (b) z.", nil},
+		{"a marker inside a sentence is text", "(a) Keep it. (b) Drop it, unlike (d). (c) Ask the owner.",
+			[]string{"(a) Keep it", "(b) Drop it, unlike (d)", "(c) Ask the owner"}},
+		{"the second marker inside a later sentence", "(a) Keep it. It is cheap and (b) is worse.", nil},
+		{"seven markers", letters(7), []string{"(a) Option 1. It says more", "(b) Option 2. It says more", "(c) Option 3. It says more",
+			"(d) Option 4. It says more", "(e) Option 5. It says more", "(f) Option 6. It says more", "(g) Option 7. It says more"}},
+		{"eight markers", letters(8), nil},
+		{"a 700-rune option", "(a) " + strings.Repeat("y", 700) + ". (b) Drop it.", []string{"(a) " + strings.Repeat("y", 595) + "…", "(b) Drop it"}},
+		{"A1's sentences of their own", "(a) X. (b) Y. Which?", []string{"(a) X", "(b) Y. Which?"}},
+	} {
+		if got := ChoiceOptions(tc.words); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: options %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// An entry offers options only as an author's call, from its words after
+// "The author's call": the live shape whole, and none for a declined
+// finding with markers, an author's call with no markers, or an entry
+// magnum cannot read.
+func TestAnEntryOffersOptionsOnlyAsAnAuthorsCall(t *testing.T) {
+	for _, tc := range []struct {
+		name, entry string
+		want        []string
+	}{
+		{"the live shape", "5000 P2 app/jobs/import.rb:12: not fixed. The author's call: " + fixerChoice, []string{
+			"(a) Keep the nightly import as the one source. It runs at two and holds the lock. The hourly job then reads its table",
+			"(b) Move the import into the hourly job. The nightly one goes"}},
+		{"a declined finding", "5000 P2 app/jobs/import.rb:12: not fixed. it needs (a) a migration and (b) a new API", nil},
+		{"no markers", "5000 P2 app/jobs/import.rb:12: not fixed. The author's call: keep the import or move it?", nil},
+		{"not read", "app/jobs/import.rb: not fixed. The author's call: (a) keep, or (b) move?", nil},
+	} {
+		if got := EntryOptions(tc.entry); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: options %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

@@ -10,7 +10,8 @@ package factory
 // fixer's words about it from its report's "## Needs you" entry of the
 // same thread (the last report's, else, on a PR the factory fixes, the
 // entry its loop carries from an earlier cycle), and the options an
-// author's call names, parsed from those words as data (callOptions), then
+// author's call names, parsed from those words as data
+// (fixwork.ChoiceOptions), then
 // your own words and won't fix. The fixer's words, the title and the
 // options are the PR's data: the screen only draws them, and nothing goes
 // to GitHub but the reply you picked or typed, after your y.
@@ -24,7 +25,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/execx"
@@ -42,7 +42,8 @@ import (
 // finding's, else words of the screen's own), the fixer's words about it
 // after its place (Words: control characters as spaces, token-shaped text
 // masked, cut at fixCallMax runes; "" when no report names its thread),
-// the options an author's call names (Options, callOptions), and when the
+// the options an author's call names (Options, fixwork.ChoiceOptions),
+// and when the
 // fixer left it (At: magnum's record of its calls, pr.<id>.fix_calls, on a
 // PR magnum fixes; the factory's raise of them, its loop's
 // Attention.At, on one the factory fixes; zero when neither says). All of
@@ -126,8 +127,9 @@ func carriedEntry(thread string, carried []fixwork.FixCarry) (string, bool) {
 // fixerReport cleans an entry (fixerText, execx.Redact) and cut at
 // fixCallMax runes, and, for an author's call alone
 // (fixwork.NeedsYouEntry.AuthorsCall), the options its words after "The
-// author's call" name (callOptions): a declined finding's reason is the
-// fixer's case for its decline, whose markers are no choices.
+// author's call" name (fixwork.ChoiceOptions of fixwork.AuthorsChoice): a
+// declined finding's reason is the fixer's case for its decline, whose
+// markers are no choices.
 func callWords(entry string) (words string, options []string) {
 	entry = strings.TrimSpace(entry)
 	n, ok := fixwork.ReadNeedsYouEntry(entry)
@@ -137,123 +139,9 @@ func callWords(entry string) (words string, options []string) {
 	}
 	clean := strings.TrimSpace(execx.Redact(fixerText(strings.TrimLeft(entry[i+len(n.Place):], ": "))))
 	if n.AuthorsCall {
-		options = callOptions(authorsChoice(clean))
+		options = fixwork.ChoiceOptions(fixwork.AuthorsChoice(clean))
 	}
 	return textx.Clip(clean, fixCallMax), options
-}
-
-// authorsCallWords start the fix skill's words of an author's call after
-// "not fixed." (fixwork's needsYouEntryRe reads them in any case).
-const authorsCallWords = "the author's call"
-
-// authorsChoice is words after their "The author's call" and the colon or
-// stop after it; "" when they have none.
-func authorsChoice(words string) string {
-	i := strings.Index(strings.ToLower(words), authorsCallWords)
-	if i < 0 {
-		return ""
-	}
-	return strings.TrimLeft(words[i+len(authorsCallWords):], ":.; ")
-}
-
-// The bounds of an author's call's options (callOptions): at least two
-// markers, at most seven, each option cut at callOptionMax runes.
-const (
-	callOptionsMin = 2
-	callOptionsMax = 7
-	callOptionMax  = 200
-)
-
-// callMarkerRe finds a marker of an option, a letter or a digit in
-// parentheses at the start or after a space: (a), (b)… or (1), (2)…
-// (callOptions takes seven at most, and reads an eighth to refuse it).
-var callMarkerRe = regexp.MustCompile(`(?:^|\s)\(([a-z]|[1-9])\)`)
-
-// callOptions are the options words name, as data (the fixer is unchanged:
-// its reason, "The author's call:" naming each option, is the only place
-// they are), read from the one sentence that names them (optionsSentence:
-// from the first (a) or (1) to the first "?" or ". " after it, whichever
-// comes first; a marker after it is not read): markers (a), (b), (c)… or
-// (1), (2), (3)…, each at the start or after a space, every one in the
-// sentence the next one, two to seven of them; each option is its marker
-// and its text up to the next marker, without a trailing ", or", ", and",
-// ";" or ","; the last ends where the sentence does (without a stop that
-// ends the words), and each is cut at callOptionMax runes. Fewer than two
-// markers, a marker out of order or after a gap, or more than seven give
-// none, never a wrong one: options in sentences of their own ("(a) X.
-// (b) Y. Which?") give none too, and your own words answer them.
-func callOptions(words string) []string {
-	marks := callMarkerRe.FindAllStringSubmatchIndex(words, -1)
-	first := slices.IndexFunc(marks, func(l []int) bool { m := words[l[2]:l[3]]; return m == "a" || m == "1" })
-	if first < 0 {
-		return nil
-	}
-	sentence := optionsSentence(words, marks[first][2]-1)
-	var starts []int // where each marker's "(" is
-	next := ""       // the marker that comes next; "" before the first, (a) or (1)
-	for _, l := range marks[first:] {
-		if l[2]-1 >= len(sentence) { // past the sentence: not read
-			break
-		}
-		mark := words[l[2]:l[3]]
-		if next != "" && mark != next { // a gap, or one out of order: no option is sure
-			return nil
-		}
-		if starts = append(starts, l[2]-1); len(starts) > callOptionsMax {
-			return nil
-		}
-		r, _ := utf8.DecodeRuneInString(mark)
-		next = string(r + 1)
-	}
-	if len(starts) < callOptionsMin {
-		return nil
-	}
-	out := make([]string, len(starts))
-	for k, at := range starts {
-		var text string
-		if k+1 < len(starts) {
-			text = sentence[at:starts[k+1]]
-		} else {
-			text = lastOption(sentence[at:])
-		}
-		out[k] = textx.Clip(trimOption(text), callOptionMax)
-	}
-	return out
-}
-
-// optionsSentence is words up to the end of the sentence that names the
-// options, which starts at from (the first marker's "("): the first "?" or
-// ". " after from, whichever comes first, else the end of the words.
-func optionsSentence(words string, from int) string {
-	end := len(words)
-	for _, stop := range []string{"?", ". "} {
-		if i := strings.Index(words[from:], stop); i >= 0 && from+i < end {
-			end = from + i
-		}
-	}
-	return words[:end]
-}
-
-// lastOption is the last option of an author's call: up to its first ". "
-// or "?", or a stop that ends the words.
-func lastOption(s string) string {
-	end := len(s)
-	for _, stop := range []string{". ", "?"} {
-		if i := strings.Index(s, stop); i >= 0 && i < end {
-			end = i
-		}
-	}
-	return strings.TrimSuffix(strings.TrimSpace(s[:end]), ".")
-}
-
-// trimOption is an option's text without the words that join it to the
-// next one: a trailing ", or", ", and", ";" or ",".
-func trimOption(s string) string {
-	s = strings.TrimSpace(s)
-	for _, end := range []string{", or", ", and", ";", ","} {
-		s = strings.TrimSpace(strings.TrimSuffix(s, end))
-	}
-	return s
 }
 
 // callTitles fills the title of each of calls, the question its card asks:

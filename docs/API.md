@@ -16044,12 +16044,12 @@ type FixerCall struct {
     reviewer's), the finding's title (Title: magnum's posted finding's,
     else words of the screen's own), the fixer's words about it after its
     place (Words: control characters as spaces, token-shaped text masked,
-    cut at fixCallMax runes; "" when no report names its thread), the options an
-    author's call names (Options, callOptions), and when the fixer left it (At:
-    magnum's record of its calls, pr.<id>.fix_calls, on a PR magnum fixes; the
-    factory's raise of them, its loop's Attention.At, on one the factory fixes;
-    zero when neither says). All of it but the thread is data the screen only
-    draws.
+    cut at fixCallMax runes; "" when no report names its thread), the options
+    an author's call names (Options, fixwork.ChoiceOptions), and when the
+    fixer left it (At: magnum's record of its calls, pr.<id>.fix_calls,
+    on a PR magnum fixes; the factory's raise of them, its loop's Attention.At,
+    on one the factory fixes; zero when neither says). All of it but the thread
+    is data the screen only draws.
 
 type Flags struct {
 	Migrations                         []MigrationFlag
@@ -21291,6 +21291,10 @@ func AttentionMessage(why string) string
     in these words, and the factory compares what you saw with them (the review
     of T4a.2, its P2-1).
 
+func AuthorsChoice(words string) string
+    AuthorsChoice is words after their "The author's call" and the colon or stop
+    after it; "" when they have none.
+
 func BaseOnGitHub(ctx context.Context, git AncestorGit, dir string, read BaseRead, b Conflict, head string) (tip, refused string)
     BaseOnGitHub checks b, the commit of the PR's base a merge into head merges,
     against the base as GitHub has it now (read, never a ref of the clone
@@ -21423,6 +21427,29 @@ func ChangesWorkflow(p string) bool
 func CheckResult(c github.Check) store.CheckResult
     CheckResult is the registry's view of check c.
 
+func ChoiceOptions(words string) []string
+    ChoiceOptions are the options words name (the words of an author's call
+    after "The author's call": AuthorsChoice), as data: markers (a), (b),
+    (c)… or (1), (2), (3)…, each at the start or after a space, from the first
+    (a) or (1). The second marker says how the options are written:
+
+      - in one sentence (inline: the second marker sits in the first marker's
+        sentence), they are read from that sentence alone, from the first marker
+        to the first "?" or ". " after it, whichever comes first (a marker after
+        it is not read): each option is its marker and its text up to the next
+        marker, without a trailing ", or", ", and", ";" or ","; the last ends
+        where the sentence does, without a stop that ends the words; each is cut
+        at callOptionMax runes;
+      - as sentences of their own (the second marker starts a sentence: it
+        follows ". ", "? " or "! "), each option runs over its sentences to the
+        next marker that starts a sentence, and the last one to the end of the
+        words, without the stop that ends it; a marker inside a sentence is the
+        option's text, not an option; each is cut at sentenceOptionMax runes.
+
+    Either way every marker read must be the next one, two to seven of them:
+    fewer than two, a marker out of order or after a gap, or more than seven
+    give none, never a wrong one, and your own words answer them.
+
 func ConfirmPush(ctx context.Context, c PushConfirm, head string) error
     ConfirmPush checks that GitHub has head, the commit the fixer says it
     pushed, as the head of the PR's branch (c.Read). A head GitHub shows
@@ -21492,6 +21519,14 @@ func EntryAnswered(n NeedsYouEntry, class string) bool
     EntryAnswered reports whether a thread whose answer has class (AnswerOf)
     answers what n's call asks: "Fixed in" a fix, "Won't fix" or "Not a bug" a
     decline.
+
+func EntryOptions(entry string) []string
+    EntryOptions are the options entry, a "## Needs you" entry of a fixer's
+    report, offers you: for an author's call alone (NeedsYouEntry's AuthorsCall:
+    "not fixed. The author's call: …"), the options its words after its place
+    name (ChoiceOptions of AuthorsChoice); none for any other entry, since a
+    declined finding's reason with markers is the fixer's case for its decline,
+    never your choices.
 
 func EscapeControls(s string) string
     EscapeControls is s with every control character but tab and newline (C0,
