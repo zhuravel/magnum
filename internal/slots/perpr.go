@@ -66,14 +66,22 @@ func PRWorktreePaths(watch config.Watch, repo string, number int) (mainClone, pa
 // <owner>_<name>, else any directory whose origin is the repository) or,
 // when there is none (gitx.ErrNoClone), the directory a clone goes into:
 // <root>/<name>, or <root>/<owner>-<name> when a folder named <name> exists
-// but is not a git repository. found reports an existing clone.
+// but is not a git repository. found reports an existing clone. A folder
+// there that is no clone of repo is refused by the clone step (CheckClone).
 func (m *Manager) MainClonePath(ctx context.Context, watch config.Watch, repo string) (mainClone string, found bool, err error) {
+	return FindMainClone(ctx, m.git, watch, repo)
+}
+
+// FindMainClone is MainClonePath with git as the client that discovers the
+// clone: `magnum doctor` maps each watched repository to its clone as a
+// round does.
+func FindMainClone(ctx context.Context, git *gitx.Client, watch config.Watch, repo string) (mainClone string, found bool, err error) {
 	owner, name, ok := strings.Cut(repo, "/")
 	if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
 		return "", false, fmt.Errorf("slots: invalid repository %q", repo)
 	}
 	root := CloneRoot(watch)
-	dir, err := m.git.FindClone(ctx, root, owner, name)
+	dir, err := git.FindClone(ctx, root, owner, name)
 	if err == nil {
 		return dir, true, nil
 	}
@@ -108,8 +116,8 @@ func perPRNumber(name string) int {
 // the worktree goes next to it (<clone>__worktrees/pr-N). The slot row (kind
 // per_pr, state provisioning) is written first; then steps of subject
 // "slot:owner/name#N": clone (only when no clone was found, see ensureClone;
-// an existing directory's origin must be owner/name, else
-// ErrOriginMismatch), fetch (refs/pull/N/head →
+// an existing directory must pass CheckClone, a clone of owner/name, else
+// a CloneRefusal and nothing is fetched into it), fetch (refs/pull/N/head →
 // refs/magnum/pr/N; a head different from targetSHA is used and reported as
 // slot.head_moved), worktree_add (--detach at refs/magnum/pr/N, skipped when
 // listed at the fetched head; a listed worktree at another commit, left by
@@ -162,7 +170,7 @@ func (m *Manager) CreatePRWorktree(ctx context.Context, watch config.Watch, repo
 			return store.Slot{}, err
 		}
 	}
-	if err := m.perPRSteps(ctx, subject, sl, repo, pr, targetSHA); err != nil {
+	if err := m.perPRSteps(ctx, subject, sl, CloneRoot(watch), repo, pr, targetSHA); err != nil {
 		if errors.Is(err, ErrBroken) && ctx.Err() == nil {
 			if terr := m.d.Store.TransitionSlot(context.WithoutCancel(ctx), sl.ID, []string{store.SlotProvisioning}, store.SlotBroken,
 				func(u *store.SlotUpdate) { u.Set("last_error", redactErr(err)) }); terr != nil {
@@ -205,10 +213,12 @@ func (m *Manager) perPRRow(ctx context.Context, repo string, pr store.PR, slotNa
 	}
 	switch {
 	case sl.State == store.SlotProvisioning && sl.MainClone != mainClone && !fsx.Exists(sl.Path) &&
-		(!fsx.Exists(sl.MainClone) || !gitx.IsRepo(sl.MainClone)):
-		// An interrupted row that pointed at a folder that is not the clone
-		// (before clone discovery): nothing was created yet, so it moves to
-		// the clone found now and its steps start over.
+		CheckClone(ctx, m.git, "", repo, sl.MainClone) != nil:
+		// An interrupted row that pointed at a folder that is not the
+		// repository's clone (before clone discovery, or the clone of another
+		// repository, which the clone step refused before any fetch: its
+		// watch got a clone_root of its own since): nothing was created yet,
+		// so it moves to the clone found now and its steps start over.
 		if err := m.takePath(ctx, slotName, sl.ID, path); err != nil {
 			return store.Slot{}, false, fmt.Errorf("slots: worktree %s: %w", slotName, err)
 		}
@@ -244,9 +254,9 @@ func (m *Manager) perPRRow(ctx context.Context, repo string, pr store.PR, slotNa
 	}
 }
 
-func (m *Manager) perPRSteps(ctx context.Context, subject string, sl store.Slot, repo string, pr store.PR, target string) error {
+func (m *Manager) perPRSteps(ctx context.Context, subject string, sl store.Slot, cloneRoot, repo string, pr store.PR, target string) error {
 	if err := m.step(ctx, subject, "clone", func(ctx context.Context) error {
-		return m.ensureClone(ctx, repo, sl.MainClone)
+		return m.ensureClone(ctx, cloneRoot, repo, sl.MainClone)
 	}); err != nil {
 		return err
 	}
@@ -389,12 +399,14 @@ func (m *Manager) listedWorktree(ctx context.Context, sl store.Slot) (gitx.Workt
 	return gitx.Worktree{}, false, m.git.WorktreePrune(ctx, sl.MainClone)
 }
 
-// ensureClone clones repo into mainClone when missing, else checks its origin.
+// ensureClone clones repo into mainClone when missing, else checks it
+// (CheckClone under cloneRoot, the watch's clone_root) before anything is
+// fetched into it.
 // A new clone uses https://github.com/<owner>/<name>.git with gh as its only
 // credential helper (for the clone and, written into its config, for every
 // later fetch), so it needs no SSH key; it uses SSH only when another clone
 // of the same owner next to it already does (that user's keys work).
-func (m *Manager) ensureClone(ctx context.Context, repo, mainClone string) error {
+func (m *Manager) ensureClone(ctx context.Context, cloneRoot, repo, mainClone string) error {
 	_, err := os.Stat(mainClone)
 	if errors.Is(err, fs.ErrNotExist) {
 		owner, name, _ := strings.Cut(repo, "/")
@@ -411,18 +423,7 @@ func (m *Manager) ensureClone(ctx context.Context, repo, mainClone string) error
 	if err != nil {
 		return fmt.Errorf("slots: %s: %w", mainClone, err)
 	}
-	if !gitx.IsRepo(mainClone) {
-		return fmt.Errorf("%w: %s exists but is not a git clone (move it away or clone %s next to it as %s)",
-			ErrOriginMismatch, mainClone, repo, strings.ReplaceAll(repo, "/", "-"))
-	}
-	url, err := m.git.RemoteURL(ctx, mainClone)
-	if err != nil {
-		return err
-	}
-	if owner, name, _ := strings.Cut(repo, "/"); !gitx.OriginMatches(url, owner, name) {
-		return fmt.Errorf("%w: %s origin is %q, want github.com/%s", ErrOriginMismatch, mainClone, url, repo)
-	}
-	return nil
+	return CheckClone(ctx, m.git, cloneRoot, repo, mainClone)
 }
 
 // RemovePRWorktree removes a per-PR worktree: steps of subject

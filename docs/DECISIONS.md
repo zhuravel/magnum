@@ -803,6 +803,37 @@ skill versions); people add theirs to the sections before it, at the end of the 
   directory), TestAFreedRowActsOnNothing and TestCleanupPlansNothingForAFreedSlot (with the freed path left
   absolute, both fail), TestARemovedPoolSlotOfAnotherNameGivesItsPathToANewSlot and
   TestALivePoolSlotOfAnotherNameKeepsItsPath.
+  One main clone never serves two repositories either. The clone step already refused an existing folder
+  whose origin was not the repository (gitx.OriginMatches), but in words that named neither the other
+  repository nor the clone_root, and a folder with no origin, or one whose origin git could not read, failed
+  with git's own error. Now the clone step runs slots.CheckClone, which `magnum doctor` runs too: a folder
+  that is the clone of another repository on GitHub is refused, before anything is fetched into it, as
+  `<path> is the clone of example/widget, not of zhuravel/widget: both map to it under clone_root <root>, and
+  one clone never serves two repositories; give one of their watches a clone_root of its own, exclude one of
+  the two from its watch, or clone zhuravel/widget next to it as zhuravel-widget`. No git repository, no
+  origin (git's exit 2) and an origin git cannot read are refused in words of their own, each with its fix
+  (slots.CloneRefusal carries both and wraps ErrOriginMismatch). The check never refuses a right clone: it is
+  the check clone discovery (gitx FindClone) uses, and it takes every form magnum writes (only slots' clone
+  step writes an origin: https://github.com/<repo>.git, or git@github.com:<repo>.git beside an owner's SSH
+  clones) or accepts (with or without .git or a trailing slash, ssh://, the owner and the name in any case).
+  The fix heals the round: a provisioning row the clone step refused moves to the clone found after it, as a
+  row on a folder that is no git repository already did, since nothing was fetched into the refused folder.
+  `magnum doctor` maps each watched repository it knows (the registry's, the include and manual_repos
+  names, the pools') to its clone as a round does (slots.FindMainClone) and warns about two that map to one
+  clone path (`zhuravel/widget and example/widget map to one clone path, ~/Projects/widget (clone_root
+  ~/Projects), and one clone never serves two repositories: a round of each that is not its origin fails its
+  setup`; fix: `give one of the watches (zhuravel, example) a clone_root of its own, or exclude one of the
+  repositories in its [[watch]]`). It runs CheckClone on a folder that a round of its repository would take
+  and refuse (`clone origin <repo>`, in the check's words and fix), so you see it before a round fails. A
+  pool's main_clone is configured by hand and no round checks its origin, so doctor does not either; it
+  only counts among the paths. Config load adds no refusal of its own: it cannot know a `"*"` watch's
+  repositories, which only GitHub and the registry name. Tests, failing first:
+  TestCreatePRWorktreeRefusesTheCloneOfAnotherRepositoryBeforeAnyFetch (mutant: the origin check cut, and
+  the fetch runs), TestCreatePRWorktreeRefusesAFolderWithNoOriginOrOneItCannotRead (git's error before),
+  TestARefusedWorktreeMovesWhenItsWatchGetsACloneRootOfItsOwn (refused again before);
+  TestCreatePRWorktreeTakesAnyFormOfTheGitHubOrigin has a row per form (mutant: only the URL the clone step
+  writes, and eight of the nine fail); TestDoctorWarnsAboutTwoRepositoriesThatMapToOneClonePath and
+  TestDoctorRunsTheCloneStepsOriginCheck (mutants: each warning cut).
 
 ## Scheduling
 

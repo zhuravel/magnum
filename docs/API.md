@@ -33619,6 +33619,22 @@ var WorkspaceNameVars = []string{
 
 FUNCTIONS
 
+func CheckClone(ctx context.Context, git *gitx.Client, cloneRoot, repo, mainClone string) error
+    CheckClone is the check that a folder that exists passes before magnum
+    takes it for repo's main clone under cloneRoot (the watch's clone_root):
+    the clone step of a per-PR worktree runs it before anything is fetched
+    into the folder, and `magnum doctor` runs it on each watched repository's
+    existing main clone. The folder must be a git repository whose origin
+    (`git remote get-url origin`) is repo on github.com: gitx.OriginMatches,
+    the check of clone discovery (gitx FindClone), which takes every form of
+    the URL magnum writes (https://github.com/<repo>.git, the clone's default,
+    and git@github.com:<repo>.git, beside an owner's SSH clones) or accepts
+    (with or without .git, ssh://git@github.com/<repo>, the owner and the name
+    in any case). One clone never serves two repositories: a clone of another
+    one is refused in words that name both and the clone_root. A folder that is
+    no git repository, one with no origin and one whose origin git cannot read
+    are refused in words of their own. Every refusal is a *CloneRefusal.
+
 func CloneRoot(watch config.Watch) string
     CloneRoot is the watch's expanded clone_root (DefaultCloneRoot when unset).
 
@@ -33653,6 +33669,11 @@ func DropGuard(pool config.Pool) mysqlx.Guard
     so only magnum's own slot slugs are ever droppable. A pool without database
     templates, with no common prefix or with a slot_name lacking {n} gets the
     zero Guard, which refuses everything.
+
+func FindMainClone(ctx context.Context, git *gitx.Client, watch config.Watch, repo string) (mainClone string, found bool, err error)
+    FindMainClone is MainClonePath with git as the client that discovers the
+    clone: `magnum doctor` maps each watched repository to its clone as a round
+    does.
 
 func ForeignKeyDropRefused(text string) bool
     ForeignKeyDropRefused reports whether text, a failed reset_db's output
@@ -33805,6 +33826,21 @@ func WriteCheckoutFile(checkout, rel string, data []byte, perm fs.FileMode) (err
 
 TYPES
 
+type CloneRefusal struct {
+	What string // "~/Projects/widget is the clone of example/widget, not of zhuravel/widget, …"
+	Fix  string // "give one of their watches a clone_root of its own, …"
+	// Has unexported fields.
+}
+    CloneRefusal is CheckClone's refusal of a folder as a repository's main
+    clone: what is wrong with it, and the fix. It wraps ErrOriginMismatch,
+    and the error of git's read of the origin when that read failed.
+
+func (r *CloneRefusal) Error() string
+    Error is ErrOriginMismatch's text, what is wrong, and the fix.
+
+func (r *CloneRefusal) Unwrap() []error
+    Unwrap is ErrOriginMismatch, and git's error when the read failed.
+
 type DBLister interface {
 	ListPrefixed(ctx context.Context, prefixes []string) ([]mysqlx.Database, error)
 }
@@ -33947,32 +33983,32 @@ func (m *Manager) ClearPin(ctx context.Context, slot store.Slot) error
     the pin alone no longer holds the review.
 
 func (m *Manager) CreatePRWorktree(ctx context.Context, watch config.Watch, repo string, pr store.PR, targetSHA string) (store.Slot, error)
-    CreatePRWorktree checks pr out into its own detached worktree for a
-    repo without a pool. The main clone is found with MainClonePath (an
-    existing clone under any of the usual names, else the directory to
-    clone into) and the worktree goes next to it (<clone>__worktrees/pr-N).
-    The slot row (kind per_pr, state provisioning) is written first; then
-    steps of subject "slot:owner/name#N": clone (only when no clone was found,
-    see ensureClone; an existing directory's origin must be owner/name,
-    else ErrOriginMismatch), fetch (refs/pull/N/head → refs/magnum/pr/N;
-    a head different from targetSHA is used and reported as slot.head_moved),
-    worktree_add (--detach at refs/magnum/pr/N, skipped when listed at the
-    fetched head; a listed worktree at another commit, left by an earlier
-    attempt, is switched to it after Guard), verify (HEAD == fetched head),
-    render_mise (the main clone's local mise file rendered with the per-PR env,
-    [[repo]] copy_files), setup (the [[repo]] setup commands or the main clone's
-    .config/wt.toml [post-create]/[post-start] hooks as WT_BRANCH=magnum-pr-<N>,
-    see hooks.go; a failure moves the slot to broken and returns ErrBroken) and
-    claim (slot → claimed with pr_id, checked_out_sha and db_slug when setup
-    ran, then its open assignment). The PR's state is not changed: move it to
-    claiming before calling. Calling it again for a slot that already holds pr
-    returns that slot (at its recorded paths), opening its assignment if a crash
-    between the claim's two writes left none; a removed, broken or lost row for
-    the same PR is reused (its old assignment closed) and its steps start over.
-    A path that the row of another slot holds (another repository's, when two
-    share one main clone) is taken from a removed row with nothing on disk
-    there, whose path moves to FreedPath, and refused otherwise, naming that
-    slot and its state.
+    CreatePRWorktree checks pr out into its own detached worktree for a repo
+    without a pool. The main clone is found with MainClonePath (an existing
+    clone under any of the usual names, else the directory to clone into)
+    and the worktree goes next to it (<clone>__worktrees/pr-N). The slot row
+    (kind per_pr, state provisioning) is written first; then steps of subject
+    "slot:owner/name#N": clone (only when no clone was found, see ensureClone;
+    an existing directory must pass CheckClone, a clone of owner/name,
+    else a CloneRefusal and nothing is fetched into it), fetch (refs/pull/N/head
+    → refs/magnum/pr/N; a head different from targetSHA is used and reported
+    as slot.head_moved), worktree_add (--detach at refs/magnum/pr/N, skipped
+    when listed at the fetched head; a listed worktree at another commit,
+    left by an earlier attempt, is switched to it after Guard), verify (HEAD ==
+    fetched head), render_mise (the main clone's local mise file rendered with
+    the per-PR env, [[repo]] copy_files), setup (the [[repo]] setup commands
+    or the main clone's .config/wt.toml [post-create]/[post-start] hooks as
+    WT_BRANCH=magnum-pr-<N>, see hooks.go; a failure moves the slot to broken
+    and returns ErrBroken) and claim (slot → claimed with pr_id, checked_out_sha
+    and db_slug when setup ran, then its open assignment). The PR's state is
+    not changed: move it to claiming before calling. Calling it again for a
+    slot that already holds pr returns that slot (at its recorded paths),
+    opening its assignment if a crash between the claim's two writes left none;
+    a removed, broken or lost row for the same PR is reused (its old assignment
+    closed) and its steps start over. A path that the row of another slot
+    holds (another repository's, when two share one main clone) is taken from
+    a removed row with nothing on disk there, whose path moves to FreedPath,
+    and refused otherwise, naming that slot and its state.
 
 func (m *Manager) EnsureSchema(ctx context.Context, slot store.Slot, pool config.Pool) (string, error)
     EnsureSchema gives a pool slot handed to a person (magnum open)
@@ -34070,7 +34106,8 @@ func (m *Manager) MainClonePath(ctx context.Context, watch config.Watch, repo st
     else any directory whose origin is the repository) or, when there is
     none (gitx.ErrNoClone), the directory a clone goes into: <root>/<name>,
     or <root>/<owner>-<name> when a folder named <name> exists but is not a git
-    repository. found reports an existing clone.
+    repository. found reports an existing clone. A folder there that is no clone
+    of repo is refused by the clone step (CheckClone).
 
 func (m *Manager) NextSlotNumber(ctx context.Context, pool config.Pool) (int, error)
     NextSlotNumber returns the lowest slot number whose name is not used by a

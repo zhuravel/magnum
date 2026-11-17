@@ -1653,7 +1653,13 @@ identity declared has none, and `magnum doctor` warns. The inventory's GitHub re
 `magnum status --all`) go through that `gh` identity too.
 
 Repositories without a pool get a worktree per PR (`<clone>__worktrees/pr-<N>`). The clone is the one found
-under the watch's `clone_root` (default `~/Projects`) by its `origin`. If the clone has
+under the watch's `clone_root` (default `~/Projects`) by its `origin`. One clone never serves two
+repositories: a folder at the clone's path that is no clone of the repository (two watches with one
+`clone_root` and repositories of one name, say) is refused before anything is fetched into it, with the fix (a
+`clone_root` of its own for the watch, an `exclude`, or a clone next to it as `<owner>-<name>`), and `magnum
+doctor` warns about two watched repositories that map to one clone path and about such a folder. A removed
+worktree of another repository gives its path up (its row's path becomes `freed:<id>:<old path>`) unless
+something is on disk there; one in any other state keeps it, and the round's error names it and its state. If the clone has
 [worktrunk](https://worktrunk.dev) hooks in `.config/wt.toml`, Magnum runs them with
 `WT_BRANCH=magnum-pr-<N>` on create and before removal, so apps that derive databases from the
 workspace name get isolated ones. A `[[repo]]` block can declare `setup`, `teardown`, `copy_files` and
