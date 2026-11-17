@@ -32491,6 +32491,68 @@ skill versions); people add theirs to the sections before it, at the end of the 
     "yet"), and the factory's fault and start rows follow them. In fix_route_test.go the row of another build's
     refusal is a build before the lift, in its words. No migration, no new key, no internal/engine file.
 
+- **The fixer's calls are cards on the factory screen** (2026-11-17, slice A1 of the dashboard design, with the
+  brief check's Q1 to Q8). The fixer of talkable#12230 left a design choice, (a) or (b), on a P2. Only its report
+  named it. The thread got no reply, and the screen said "attention". The answer was `magnum fix --decide`, a
+  command the screen never named. Now each decision call that a fixer leaves you is a question of a call card in
+  NEEDS YOU. This is so for your PR's row and for a published task's row, whichever daemon fixes the PR.
+  - Where the calls come from, by owner (S1, Q1). Both daemons write a fix attention with fixwork.NeedsYouText.
+    The cards are the calls of attention.Explain(KindFix, msg).NeedsYou for which attention.DecisionCall holds: a
+    finding the fixer declined, and an author's call. The other calls stay in WAITING FOR: a fixed call, a resolution,
+    a conflict, the description and a CI job. `--decide` answers no thread without an open call. For magnum's PR, msg
+    is the row's last_error. For a PR the factory fixes, msg is the factory's raise as factoryread reads it
+    (FixLoop.Attention.Why), while that is the attention on magnum's row. That is the check of cli's
+    factoryRaised: not lifted, not refused, and fixwork.AttentionMessage of it is the row's last_error. Else msg is
+    the row's last_error.
+  - Why not last_error alone. Magnum keeps the factory's raise as one line of 500 runes. Two calls and the report
+    are longer, so the second call and the report path were cut. Then attention.FixReport gave "", and the screen
+    drew no card. The same read now gives e's report and the fixer's items on such a PR, which master hid. Magnum's
+    pr.<id>.fix_calls keeps times alone. Factoryread does not read the calls of loop.json. So neither record is
+    the source.
+  - The words of a call (S1, Q4). They are the fixer's words after the place of the entry with the same thread.
+    The entry is from the last report's "## Needs you", which fixerReport already reads, so the report has no
+    second reader. A call can be missing from the last report. On a PR the factory fixes, it then takes the
+    newest entry that its loop carries from an earlier cycle (factoryread FixLoop.Carried). With no entry, the card has no words of the
+    fixer's and no options. It offers your words and `Won't fix`, and e opens the last report. The words are cleaned
+    as the row's items are (control characters as spaces, execx.Redact). The card keeps 1200 runes of them
+    (fixCallMax). The row keeps its 300.
+  - The options (S2, Q2). The fixer is unchanged. Its reason, "The author's call:" with each option named, is the
+    only place of the options, so the screen parses them as data. It reads them only from an entry that fixwork
+    reads as an author's call (NeedsYouEntry.AuthorsCall), and only from the words after "The author's call". A
+    marker is (a), (b) and so on, or (1), (2) and so on. The markers come in order with no gap, each at the start
+    or after a space, two to seven of them. An option runs to the next marker, without a trailing ", or", ", and",
+    a semicolon or a comma. The last option ends at its first ". " or "?", or at a stop that ends the words. Each
+    option is cut at 200 runes. Any other words give no options, never a wrong one. A declined finding's reason is
+    the fixer's case for its decline, so its markers are no choices. After the options, the card offers `Type your
+    own answer` and `Won't fix (say why)`. The reply of the last one starts with `Won't fix: ` (CardOption.Lead).
+  - The card (S3). It is a tui.QuestionCard with Calls set, in FactoryCards.Question of the PR's row. A task's
+    own questions win the slot and the move. The question of a call is the title of magnum's posted finding at the
+    call's path, line and priority, the newest round's first. Else it is "magnum's P2 at <path:line>", or "another
+    reviewer's thread at <path:line>". The revision is an fnv-32a of the PR's head, the threads of its calls and
+    their options (Q5). So the screen drops a reply to a call that changed. The row keeps the blocker of
+    fixerWait. Its move is "enter answers its call" or "enter answers its 2 calls" (short: "enter call", "enter
+    calls"). The chip counts each call as a decision, as it counts a question.
+  - A PR whose fix waits in line waits on the fixer (S6). After it posts your replies, the factory queues a fix. A
+    first cycle in line is not a running loop. Without this rule, the same card comes back in NEEDS YOU until the
+    loop starts. A PR that needs attention, or where magnum stopped arguing, with a fix held for it
+    (PRState.FixHeld: magnum's held fix, or the factory's first cycle in line), now waits on magnum: "magnum's
+    fixer takes #<n> <when>", in WAITS ON OTHERS, with no card. MagnumWaitOf has this case before its attention
+    cases. The attention override of ownRow skips such a PR. FixerWait builds no card while a fix runs or waits
+    in line.
+  - The status comment (S6, Q3). The status file of a published task's PR says who the PR waits on through
+    publishedWait. So such a PR now waits on Magnum there too. FixLoopOf counts a fix in line as running, before
+    its needs-you case. So the comment never says "left to the operator" beside "waits on Magnum". This adds no
+    prstatus word, so magnum's daemon reads the file as before, with no restart. The factory daemon writes the
+    file, so this part needs `magnum factory install --drain`. The screen runs in the CLI.
+  - Rows, in internal/factory/screen_calls_test.go, each failing first on the base. Magnum's PR and its factory
+    twin: an author's call and a declined call, with the threads, links, words, options, move, revision, chip and
+    e's report. The twin's raise goes through fixwork.AttentionMessage and is longer than 500 runes. The other rows:
+    a raise that no longer stands, and a carried call for each owner. The sketch's options, the table of the option
+    rule, and only decision calls. The titles, and the words cleaned and cut. The PRs whose fix waits in line:
+    magnum's held fix after a restart, and the factory's queued cycle 1. The status file of such a PR for both
+    owners. A published task's card with its own questions first, the chip, and the revision. A mutant of each guard fails its row. No migration, no
+    new key, no internal/engine file.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

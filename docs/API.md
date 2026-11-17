@@ -16028,6 +16028,25 @@ type FixSwitchPayload struct {
     as magnum's dry run of `magnum fix --off` and `--on`: nothing changes).
     Neither starts a loop.
 
+type FixerCall struct {
+	Thread          int64
+	URL             string
+	Priority, Place string
+	Magnums         bool
+	Title, Words    string
+	Options         []string
+}
+    FixerCall is a decision call the fixer of a PR left you, as the factory
+    screen's call card draws it: its thread (the id of the thread's first
+    comment) and the thread's link, the finding's priority ("P2"; "" for
+    none) and place (path:line), whether the thread is magnum's (else another
+    reviewer's), the finding's title (Title: magnum's posted finding's,
+    else words of the screen's own), the fixer's words about it after its
+    place (Words: control characters as spaces, token-shaped text masked,
+    cut at fixCallMax runes; "" when no report names its thread) and the options
+    an author's call names (Options, callOptions). All of it but the thread is
+    data the screen only draws.
+
 type Flags struct {
 	Migrations                         []MigrationFlag
 	Sensitive, NotInPlan, CIJobsNotRun []string
@@ -16508,8 +16527,12 @@ type PRState struct {
 	Attention, AttentionMsg               string
 	FixReport                             string
 	FixNeeds                              []string
-	HeldMerge                             string
-	FixUnread                             string
+	// Calls are the decision calls the fixer left you (FixerCall,
+	// screen_calls.go), read with FixNeeds (fixerReport): the factory
+	// screen's call card asks each one.
+	Calls     []FixerCall
+	HeldMerge string
+	FixUnread string
 
 	Autofix                   string
 	HeadRef, BaseRef          string
@@ -38801,6 +38824,15 @@ type CardAgent struct {
     for, Now what it does at the moment (a working agent), For how long it has
     worked and Output when its pane last printed.
 
+type CardCalls struct {
+	Ref, Fixer string
+	Optional   bool
+}
+    CardCalls is what a call card is of (QuestionCard.Calls): the PR whose
+    fixer left the calls ("owner/name#4512", as magnum's commands name it),
+    the fixer's name (its report's: "claude-fix", "fx-fixer"), and Optional,
+    calls that hold nothing (a later slice's: never in NEEDS YOU).
+
 type CardFile struct {
 	Path           string
 	Added, Removed int
@@ -38821,6 +38853,9 @@ type CardOption struct {
 	// Own marks the option that takes your own words ("Type your own
 	// answer"): picking it asks for them.
 	Own bool
+	// Lead is what an Own option's answer starts with, your words after it
+	// (a call card's "Won't fix (say why)": "Won't fix: "); "" for none.
+	Lead string
 }
     CardOption is one choice and what it means for the question's example.
 
@@ -38866,6 +38901,14 @@ type CardQuestion struct {
 	Comment string
 	// Asks is who the Comment asks ("rev-ann").
 	Asks string
+
+	// Thread and URL are a call card's call (QuestionCard.Calls): the id of
+	// the first comment of the thread the fixer left it in, and the
+	// thread's link (b opens it); Place is its priority and place as the
+	// card's header names it ("P2 app/models/offer.rb:42"). Zero for a
+	// task's question.
+	Thread     int64
+	URL, Place string
 
 	// Has unexported fields.
 }
@@ -40295,6 +40338,13 @@ type QuestionCard struct {
 	// Ask is the y/N question being asked; empty: the key hints (or the
 	// line you type).
 	Ask string
+
+	// Calls makes the card a PR's call card: the decision calls its fixer
+	// left you, one per question (CardQuestion.Thread), answered as the
+	// replies the plan of `magnum fix --decide` posts in their threads, as
+	// you, after its y (FixDecidePlan, FixDecide). nil for a task's
+	// questions.
+	Calls *CardCalls
 
 	// Has unexported fields.
 }

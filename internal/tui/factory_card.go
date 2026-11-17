@@ -138,14 +138,21 @@ func cleanHints(hs []hint) []hint {
 func cleanQuestionCard(c QuestionCard) QuestionCard {
 	c.TaskKey, c.Title, c.Kind = cleanText(c.TaskKey), cleanText(c.Title), cleanText(c.Kind)
 	c.NeedlessReasons, c.Hints = cleanAll(c.NeedlessReasons), cleanHints(c.Hints)
+	if c.Calls != nil {
+		calls := *c.Calls
+		calls.Ref, calls.Fixer = cleanText(calls.Ref), cleanText(calls.Fixer)
+		c.Calls = &calls
+	}
 	qs := make([]CardQuestion, len(c.Questions))
 	for i, q := range c.Questions {
 		q.Text, q.Context, q.Example = cleanText(q.Text), cleanText(q.Context), cleanText(q.Example)
 		q.Why, q.Answer, q.Asks = cleanText(q.Why), cleanText(q.Answer), cleanText(q.Asks)
+		q.Place = cleanText(q.Place) // URL is a link b opens, never drawn
 		q.Comment = strings.Join(cleanLines(q.Comment), "\n")
 		q.Options = slices.Clone(q.Options)
 		for j, o := range q.Options {
-			q.Options[j] = CardOption{Label: cleanText(o.Label), Means: cleanText(o.Means), Send: cleanText(o.Send), Own: o.Own}
+			q.Options[j] = CardOption{Label: cleanText(o.Label), Means: cleanText(o.Means), Send: cleanText(o.Send), Own: o.Own,
+				Lead: cleanText(o.Lead)}
 		}
 		qs[i] = q
 	}

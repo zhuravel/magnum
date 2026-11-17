@@ -273,11 +273,18 @@ type PRState struct {
 	Attention, AttentionMsg               string
 	FixReport                             string
 	FixNeeds                              []string
-	HeldMerge                             string
-	FixUnread                             string
+	// Calls are the decision calls the fixer left you (FixerCall,
+	// screen_calls.go), read with FixNeeds (fixerReport): the factory
+	// screen's call card asks each one.
+	Calls     []FixerCall
+	HeldMerge string
+	FixUnread string
 	// owned says the factory fixes the PR (its owner row, read as a reader
-	// takes it: fixwork.FactoryFixes), for fillFactoryFixes.
-	owned bool
+	// takes it: fixwork.FactoryFixes), for fillFactoryFixes; lastError is
+	// magnum's attention of it (prs.last_error), which the attention the
+	// factory's loop raised must still be to stand (fillOwnedFixer).
+	owned     bool
+	lastError string
 
 	Autofix                   string
 	HeadRef, BaseRef          string
@@ -377,7 +384,7 @@ func (m *magnumRegistry) PRStates(ctx context.Context, refs []PRRef) (map[PRRef]
 		}
 		views = append(views, &v)
 	}
-	m.fillFactoryFixes(ctx, views)
+	m.fillFactoryFixes(ctx, st, views)
 	for _, v := range views {
 		out[v.Ref] = *v
 	}
@@ -442,7 +449,7 @@ func (m *magnumRegistry) OwnPRs(ctx context.Context) ([]PRState, error) {
 	for i := range out {
 		views[i] = &out[i]
 	}
-	m.fillFactoryFixes(ctx, views)
+	m.fillFactoryFixes(ctx, st, views)
 	return out, nil
 }
 
@@ -678,19 +685,30 @@ func (m *magnumRegistry) fillPR(ctx context.Context, st *store.Store, v *PRState
 			return err
 		}
 		ref := fmt.Sprintf("%s#%d", repo.Name, pr.Number)
-		why := attention.Explain(v.Attention, store.Deref(pr.LastError), ref)
+		v.lastError = store.Deref(pr.LastError)
+		why := attention.Explain(v.Attention, v.lastError, ref)
 		v.AttentionMsg = why.Summary
-		if why.Kind == attention.KindFix { // the factory's raise names its fixer's report as magnum's does
-			v.FixReport, v.FixNeeds = m.fixerReport(store.Deref(pr.LastError))
-		}
-		if v.owned { // the factory's held merge: fillFactoryFixes
+		if v.owned { // the factory's raise, its fixer's report and its held merge: fillFactoryFixes
 			return nil
 		}
+		if why.Kind == attention.KindFix {
+			m.fillFixer(ctx, st, v, v.lastError, nil)
+		}
 		if held := m.heldMergeDiff(ctx, st, repo, pr); held != "" { // e opens it first while the merge is held
-			v.HeldMerge, v.FixReport, v.FixNeeds = held, held, nil
+			v.HeldMerge, v.FixReport, v.FixNeeds, v.Calls = held, held, nil, nil
 		}
 	}
 	return nil
+}
+
+// fillFixer fills v (magnum's row of id v.ID in st) with what the fix
+// attention msg names of its fixer (fixerReport): its report, the entries
+// it left you and its decision calls, with carried, the calls a factory's
+// loop carries from its earlier cycles (nil for magnum's), each call with
+// its title (callTitles).
+func (m *magnumRegistry) fillFixer(ctx context.Context, st *store.Store, v *PRState, msg string, carried []fixwork.FixCarry) {
+	v.FixReport, v.FixNeeds, v.Calls = m.fixerReport(msg, carried)
+	callTitles(ctx, st, v.ID, v.Calls)
 }
 
 // fillMagnumFix fills v's fix loop of pr from magnum's rows in st: the loop
@@ -771,8 +789,10 @@ func (m *magnumRegistry) loopsOf(ctx context.Context, prs []factoryread.PR) (*fa
 // is read in fillOpen. A registry that cannot be read says so on each such
 // view (FixUnread: factoryread.Unreadable), and what of a loop's record does
 // not read on its own; magnum's rows of such a PR fill nothing
-// (fillMagnumFix).
-func (m *magnumRegistry) fillFactoryFixes(ctx context.Context, views []*PRState) {
+// (fillMagnumFix). What the PR's fix attention names of its fixer (its
+// report, entries and calls) is read from the factory's raise
+// (fillOwnedFixer), through st, magnum's registry the views were read from.
+func (m *magnumRegistry) fillFactoryFixes(ctx context.Context, st *store.Store, views []*PRState) {
 	var prs []factoryread.PR
 	for _, v := range views {
 		if v.owned {
@@ -789,6 +809,7 @@ func (m *magnumRegistry) fillFactoryFixes(ctx context.Context, views []*PRState)
 		}
 		if err != nil {
 			v.FixUnread = factoryread.Unreadable(err)
+			m.fillOwnedFixer(ctx, st, v, factoryread.FixLoop{})
 			continue
 		}
 		loop, _ := loops.Of(v.Ref.Repo, v.Ref.Number)
@@ -796,9 +817,34 @@ func (m *magnumRegistry) fillFactoryFixes(ctx context.Context, views []*PRState)
 		if loop.Running() {
 			v.Fix, v.Fixing = loop.State(m.fixerRole(v.Ref.Repo)), true
 		}
+		m.fillOwnedFixer(ctx, st, v, loop)
 		if loop.HeldDiff != "" && v.State == store.PRNeedsAttention {
-			v.HeldMerge, v.FixReport, v.FixNeeds = loop.HeldDiff, loop.HeldDiff, nil
+			v.HeldMerge, v.FixReport, v.FixNeeds, v.Calls = loop.HeldDiff, loop.HeldDiff, nil, nil
 		}
+	}
+}
+
+// fillOwnedFixer fills v, a PR the factory fixes that needs your attention
+// for a fix job, with its fixer's report, entries and calls (fillFixer)
+// from the attention the factory's loop raised (loop.Attention's Why, which
+// is not clipped) while that is the attention on magnum's row: not lifted,
+// not refused by magnum, and the message magnum stores for it
+// (fixwork.AttentionMessage: one line clipped to 500 runes, which loses a
+// second call and the report of a longer raise) is the row's last_error,
+// as `magnum fix --done` tells the factory's raise (cli's factoryRaised);
+// else from the row's last_error, as for magnum's own PRs. The calls the
+// loop carries from its earlier cycles (loop.Carried) give a call the
+// fixer's words its last report does not have.
+func (m *magnumRegistry) fillOwnedFixer(ctx context.Context, st *store.Store, v *PRState, loop factoryread.FixLoop) {
+	if v.State != store.PRNeedsAttention || v.lastError == "" {
+		return
+	}
+	msg := v.lastError
+	if a := loop.Attention; a != nil && a.Lifted.IsZero() && a.Refused == "" && fixwork.AttentionMessage(a.Why) == msg {
+		msg = a.Why
+	}
+	if attention.Explain(v.Attention, msg, "").Kind == attention.KindFix {
+		m.fillFixer(ctx, st, v, msg, loop.Carried)
 	}
 }
 
@@ -936,56 +982,58 @@ const fixReportMax = 1 << 20
 // (runes): a row draws its start, the card a line.
 const fixNeedMax = 300
 
+// fixCallMax bounds the fixer's words of a call as its call card keeps them
+// (runes, FixerCall.Words): the card wraps them as the call's context.
+const fixCallMax = 1200
+
 // fixerReport reads the fixer's report that msg, a fix job's message (a
-// PR's last_error), names (attention.FixReport): its path, when it lies
-// under magnum's reviews directory and reads there (through an os.Root of
-// that directory, so no link leads out of it; "" otherwise), and, when the
-// message asks for what the fixer left (attention.FixAsks: not a cap's or a
-// failed run's), the entries of its "## Needs you" (engine.ParseFixReport,
-// none for a report that does not parse) that the message still asks for
+// PR's last_error, or the factory's raise of it), names
+// (attention.FixReport): its path, when it lies under magnum's reviews
+// directory and reads there (through an os.Root of that directory, so no
+// link leads out of it; "" otherwise), and, when the message asks for what
+// the fixer left (attention.FixAsks: not a cap's or a failed run's), the
+// entries of its "## Needs you" (engine.ParseFixReport, none for a report
+// that does not parse) that the message still asks for
 // (engine.FixNeedsAsked: not one whose thread was resolved or answered
 // before magnum wrote it; none when a count does not say which), each with
 // its control characters as spaces, clipped and with token-shaped text
-// masked. The entries are the fixer's own words about the PR: the screen
-// only draws them, never as instructions, and nothing writes them to a
-// log, an event or a message.
-func (m *magnumRegistry) fixerReport(msg string) (string, []string) {
-	path := attention.FixReport(msg)
+// masked, and the message's decision calls with the fixer's words of each
+// (fixerCalls: from those entries by thread, else from carried, the calls a
+// factory's loop carries from its earlier cycles). The entries are the
+// fixer's own words about the PR: the screen only draws them, never as
+// instructions, and nothing writes them to a log, an event or a message.
+func (m *magnumRegistry) fixerReport(msg string, carried []fixwork.FixCarry) (path string, needs []string, calls []FixerCall) {
+	path = attention.FixReport(msg)
 	rel, err := filepath.Rel(m.l.Reviews(), path)
 	if path == "" || err != nil || !filepath.IsLocal(rel) {
-		return "", nil
+		return "", nil, nil
 	}
 	root, err := os.OpenRoot(m.l.Reviews())
 	if err != nil {
-		return "", nil
+		return "", nil, nil
 	}
 	defer root.Close()
 	f, err := root.Open(rel)
 	if err != nil {
-		return "", nil
+		return "", nil, nil
 	}
 	defer f.Close()
 	b, err := io.ReadAll(io.LimitReader(f, fixReportMax))
 	if err != nil {
-		return "", nil
+		return "", nil, nil
 	}
 	if !attention.FixAsks(msg) {
-		return path, nil
+		return path, nil, nil
 	}
+	var asked []string
 	run, _ := agents.ReportRun(b)
-	rep, err := engine.ParseFixReport(string(b), run)
-	if err != nil {
-		return path, nil
+	if rep, err := engine.ParseFixReport(string(b), run); err == nil {
+		asked = engine.FixNeedsAsked(msg, rep.NeedsYou)
 	}
-	asked := engine.FixNeedsAsked(msg, rep.NeedsYou)
-	if len(asked) == 0 {
-		return path, nil
+	for _, e := range asked {
+		needs = append(needs, textx.Clip(execx.Redact(fixerText(e)), fixNeedMax))
 	}
-	needs := make([]string, len(asked))
-	for i, e := range asked {
-		needs[i] = textx.Clip(execx.Redact(fixerText(e)), fixNeedMax)
-	}
-	return path, needs
+	return path, needs, fixerCalls(msg, asked, carried)
 }
 
 // fixerText is s, the fixer's words, with each control character a space,
