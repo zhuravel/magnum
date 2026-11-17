@@ -32412,8 +32412,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestPRStatesOfAPRTheFactoryFixesSayMagnumsOpenRestoresNothing. The refusal of `[factory] fix = "on"` stays: its
     list of what the build lacks is empty, and its words say the refusal lifts with the next build.
 
-- **`magnum fix --wait` on a PR the factory fixes waits for the end the factory records late** (2026-11-17, the fix
-  round of T7d's review, P2-1, with the brief check's Q1).
+- **`magnum fix --wait` on a PR the factory fixes waits for the end the factory records late, and reads the events
+  of a repository named like a host** (2026-11-17, the fix round of T7d's review, P2-1 and P3-1, with the brief
+  check's Q1 and Q2).
   - Why. The factory rests a loop's work first and writes its end's event last. endFixLoop reads the PR's threads
     for a failed or capped end's words (keptDecisions, threadsOnce: 30 s), parks the fixer (two ctrl+c 1 s apart,
     then agents.QuitIdleTimeout, 10 s) and releases the checkout (a fetch of the PR, gitx's 5 minutes, then a reset
@@ -32441,6 +32442,23 @@ skill versions); people add theirs to the sections before it, at the end of the 
     once 11 minutes ran out, the wait said once; with none: after three polls; a `--timeout` of 5m: magnum's
     words). Mutants, each failing its row: the bound back to three polls, the daemon check cut, a check that fails
     taken for no daemon, the wait said every poll.
+  - P3-1, a repository named like a host. The factory writes every event's words through scrub.Text (Engine.event),
+    whose host pass rewrites a dotted name under a top-level domain: example/shop.io#5's events are stored under
+    "example/<host>#5: ". FixEventsAfter matched the key as the work stores it, so the follower read none of that
+    work's events (no waiting lines, every end "recorded no end"). The rule: it also matches the key as the scrub
+    writes it, scrub.Text of the key alone ("<repo>#<n>: "), never a copy of its host rule, with bound parameters;
+    when that equals the plain key, the query matches the one key as before. The words lose whichever key matched.
+  - A known collision (Q2's choice: recorded, not told apart). Two repositories whose keys scrub alike
+    (example/shop.io#5 and example/shop.com#5) share the stored key, and no column the factory writes tells their
+    events apart for every work (task_id names a factory task, and a PR handed over from magnum has none). A
+    follower of either then reads both works' events after its cursor: the other's fix.waits as its own waiting
+    lines, and an end of the other written after its own work rested as its loop's end. It needs two watched
+    repositories of one owner whose names differ only in such a suffix, each with a loop of the same PR number at
+    work at once.
+  - Row: TestFixEventsAfterReadsTheEventsOfARepositoryNamedLikeAHost (factoryread: example/shop.io#5's events read
+    by the stored key, its words without it, beside example/shop#5's read by its plain key; neither reads the
+    other's). It failed first with 0 events. Mutants: the stored key dropped (0 events), its cut dropped (the words
+    keep "example/<host>#5: ").
 
 ## Learned rules
 

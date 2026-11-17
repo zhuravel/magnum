@@ -20656,13 +20656,13 @@ type FixEvent struct {
     …").
 
 func FixEventsAfter(ctx context.Context, l paths.Layout, pr PR, after int64) ([]FixEvent, error)
-    FixEventsAfter reads the events of the fix work of PR pr (its repository
-    as the factory stores it, FixLoop.PR) written after event after (an id),
-    oldest first, at most FixEventsMax: the ones whose words start with the
-    work's key ("<repo>#<n>: "), the key cut off. The registry of layout l is
-    opened read only, never created and never migrated, and read with one query
-    of bound parameters over the ids after the cursor; none when it does not
-    exist or has no fix work.
+    FixEventsAfter reads the events of the fix work of PR pr (its repository as
+    the factory stores it, FixLoop.PR) written after event after (an id), oldest
+    first, at most FixEventsMax: the ones whose words start with the work's key
+    ("<repo>#<n>: ") or with that key as the factory stores it (fixEventKeys),
+    the key cut off. The registry of layout l is opened read only, never created
+    and never migrated, and read with one query of bound parameters over the ids
+    after the cursor; none when it does not exist or has no fix work.
 
 type FixJob struct {
 	ID     int64

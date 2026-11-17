@@ -22,6 +22,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/scrub"
 	"github.com/zhuravel/magnum/internal/store"
 )
 
@@ -58,22 +59,37 @@ func LastEvent(ctx context.Context, l paths.Layout) (int64, error) {
 	return id.Int64, nil
 }
 
+// The reads of a work's events: by its key alone, or by its key and the key
+// as the factory's scrub stores it.
+const (
+	fixEventsByKey  = "SELECT id, at, kind, text FROM events WHERE id > ? AND substr(text, 1, ?) = ? ORDER BY id LIMIT ?"
+	fixEventsByKeys = "SELECT id, at, kind, text FROM events WHERE id > ? AND (substr(text, 1, ?) = ? OR substr(text, 1, ?) = ?) " +
+		"ORDER BY id LIMIT ?"
+)
+
 // FixEventsAfter reads the events of the fix work of PR pr (its repository
 // as the factory stores it, FixLoop.PR) written after event after (an id),
 // oldest first, at most FixEventsMax: the ones whose words start with the
-// work's key ("<repo>#<n>: "), the key cut off. The registry of layout l is
-// opened read only, never created and never migrated, and read with one
-// query of bound parameters over the ids after the cursor; none when it
-// does not exist or has no fix work.
+// work's key ("<repo>#<n>: ") or with that key as the factory stores it
+// (fixEventKeys), the key cut off. The registry of layout l is opened read
+// only, never created and never migrated, and read with one query of bound
+// parameters over the ids after the cursor; none when it does not exist or
+// has no fix work.
 func FixEventsAfter(ctx context.Context, l paths.Layout, pr PR, after int64) ([]FixEvent, error) {
 	db, ok, err := openPRWork(ctx, l.FactoryDB())
 	if err != nil || !ok {
 		return nil, err
 	}
 	defer db.Close()
-	key := pr.Repo + "#" + strconv.Itoa(pr.Number) + ": "
-	rows, err := db.QueryContext(ctx, "SELECT id, at, kind, text FROM events WHERE id > ? AND substr(text, 1, ?) = ? ORDER BY id LIMIT ?",
-		after, utf8.RuneCountInString(key), key, FixEventsMax)
+	keys := fixEventKeys(pr)
+	query, args := fixEventsByKey, []any{after}
+	if len(keys) > 1 {
+		query = fixEventsByKeys
+	}
+	for _, key := range keys {
+		args = append(args, utf8.RuneCountInString(key), key)
+	}
+	rows, err := db.QueryContext(ctx, query, append(args, FixEventsMax)...)
 	if err != nil {
 		return nil, fmt.Errorf("read the factory's events of %s#%d: %w", pr.Repo, pr.Number, err)
 	}
@@ -86,11 +102,34 @@ func FixEventsAfter(ctx context.Context, l paths.Layout, pr PR, after int64) ([]
 			return nil, fmt.Errorf("read the factory's events of %s#%d: %w", pr.Repo, pr.Number, err)
 		}
 		ev.At, _ = store.ParseTime(at)
-		ev.Text = strings.TrimPrefix(ev.Text, key)
+		for _, key := range keys {
+			if rest, cut := strings.CutPrefix(ev.Text, key); cut {
+				ev.Text = rest
+				break
+			}
+		}
 		out = append(out, ev)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("read the factory's events of %s#%d: %w", pr.Repo, pr.Number, err)
 	}
 	return out, nil
+}
+
+// fixEventKeys are the keys the words of the factory's events of PR pr's fix
+// work start with: its work key ("<repo>#<n>: "), then, when the factory's
+// scrub rewrites it, the key as the factory stores it. The factory writes
+// every event's words through scrub.Text, whose host pass rewrites a dotted
+// name under a top-level domain, so a repository named like a host
+// (example/shop.io) has its events stored under "example/<host>#5: "; the
+// stored key is scrub.Text of the key alone, never a copy of its rule. Two
+// repositories whose keys scrub alike (example/shop.io#5 and
+// example/shop.com#5) share that key, and a follower of either reads both
+// works' events (DECISIONS: a known collision).
+func fixEventKeys(pr PR) []string {
+	key := pr.Repo + "#" + strconv.Itoa(pr.Number) + ": "
+	if stored := scrub.Text(key); stored != key {
+		return []string{key, stored}
+	}
+	return []string{key}
 }

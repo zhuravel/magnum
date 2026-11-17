@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/scrub"
 )
 
 // fixEventRow is an event of the factory's audit log, its id given, with
@@ -73,6 +74,49 @@ func TestFixEventsAfterReadTheWorksEventsAfterTheCursor(t *testing.T) {
 	}
 	if rest, err := FixEventsAfter(ctx, ml, pr, first[len(first)-1].ID); err != nil || len(rest) != 5 {
 		t.Fatalf("the read after it: %d events, %v; want the 5 left", len(rest), err)
+	}
+}
+
+// The factory writes every event's words through its scrub (scrub.Text, its
+// Engine.event), whose host pass rewrites a dotted name under a top-level
+// domain: the work key of a repository named like a host (example/shop.io)
+// is stored "example/<host>#5: ". FixEventsAfter reads that work's events
+// by its key as the scrub writes it too, and cuts that key from their words;
+// a work whose key the scrub leaves alone (example/shop) is still read by
+// its plain key, and neither work reads the other's events.
+func TestFixEventsAfterReadsTheEventsOfARepositoryNamedLikeAHost(t *testing.T) {
+	ctx := context.Background()
+	stored := scrub.Text("example/shop.io#5: the fix loop ends clean after 1 fix cycle: the re-review of b2b2b2b found nothing")
+	if !strings.HasPrefix(stored, "example/<host>#5: ") {
+		t.Fatalf("the scrub wrote %q: the test proves nothing", stored)
+	}
+	l := loopsLayout(t,
+		fixEventRow(1, "fix.waits", scrub.Text("example/shop.io#5: the fix waits for a free loop")),
+		fixEventRow(2, "fix.done", "example/shop#5: the fix loop ends clean after 2 fix cycles: the re-review of a1a1a1a found nothing"),
+		fixEventRow(3, "fix.done", stored),
+	)
+	for _, tc := range []struct {
+		repo  string
+		ids   []int64
+		words string // the newest event's words, the key cut
+	}{
+		{repo: "example/shop.io", ids: []int64{1, 3}, words: "the fix loop ends clean after 1 fix cycle: the re-review of b2b2b2b found nothing"},
+		{repo: "example/shop", ids: []int64{2}, words: "the fix loop ends clean after 2 fix cycles: the re-review of a1a1a1a found nothing"},
+	} {
+		got, err := FixEventsAfter(ctx, l, PR{Repo: tc.repo, Number: 5}, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []int64
+		for _, ev := range got {
+			ids = append(ids, ev.ID)
+		}
+		if !slices.Equal(ids, tc.ids) {
+			t.Fatalf("%s#5 read events %v, want %v", tc.repo, ids, tc.ids)
+		}
+		if ev := got[len(got)-1]; ev.Text != tc.words {
+			t.Errorf("%s#5's end reads %q, want %q", tc.repo, ev.Text, tc.words)
+		}
 	}
 }
 
