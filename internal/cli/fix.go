@@ -150,7 +150,10 @@ func newFixCmd(c *Context) *cobra.Command {
 			"magnum's). With no factory daemon running nothing is queued, a PR whose owner row does not read is refused, an "+
 			"answer that has not come stays queued (the factory drops a request 30 minutes old), and --wait follows the "+
 			"factory's loop from its records (its phase, its loop record and its events) and says how it ended in magnum's "+
-			"words (\"not started\" for a queued fix the factory dropped or refused at its start, which only it has). "+
+			"words (\"not started\" for a queued fix the factory dropped or refused at its start, which only it has). The "+
+			"factory records a loop's end after it parks the fixer and releases the checkout, so --wait waits for that end up "+
+			"to 11 minutes from the rest while a factory daemon runs, and gives up after three polls when none runs (\"…, and "+
+			"no factory daemon runs to record one\"); a shorter --timeout still stops it first. "+
 			"--drop-push, --handover and --drained stay magnum's.\n\n"+
 			"The factory takes the fix loop over (the handover): --handover <pr> hands one own PR's fixes to the factory, at "+
 			"once when none of magnum's fix work is in flight on it, else once that ends (magnum starts no new loop on it "+

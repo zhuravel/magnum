@@ -40,6 +40,18 @@ import (
 // start is refused in the request's answer, or held.
 const fixEndNotStarted = "not_started"
 
+// factoryEndWait bounds how long the follower waits, while a factory daemon
+// runs, for the end of a loop whose work it found at rest with no end after
+// it. The factory rests the work first and writes the end's event last
+// (endFixLoop, stopFix), after what each bounds on its own: for a failed or
+// capped end, the read of the PR's threads on GitHub its words keep your
+// decisions from (fixThreadsReadFor, 30 s); the fixer's park (two ctrl+c 1 s
+// apart, then agents.QuitIdleTimeout, 10 s); and the checkout's release, a
+// fetch of the PR (gitx's fetch timeout, 5 min) and then a reset of the copy
+// or a worktree's removal (gitx's worktree timeout, 5 min). Their sum is 10
+// min 42 s, so 11 minutes. --timeout, when shorter, still stops it first.
+const factoryEndWait = 11 * time.Minute
+
 // readFactoryEvents reads the factory's events of a PR's fix work after an
 // id (factoryread.FixEventsAfter); a variable, so that a test sees what
 // each poll reads.
@@ -59,8 +71,15 @@ type factoryWatch struct {
 	phase  string
 	cycle  int
 	unread string
-	gone   int        // polls that found the loop at rest and no end after it
-	ending *fixEnding // how the loop ended, once it did
+	// gone counts the polls that found the loop at rest and no end after it,
+	// the first of them at restAt; down counts the last of them in a row
+	// that found no factory daemon running, and waitSaid is that the wait
+	// for the end was said.
+	gone     int
+	restAt   time.Time
+	down     int
+	waitSaid bool
+	ending   *fixEnding // how the loop ended, once it did
 }
 
 // factoryFollow follows the factory's fix loop of PR t, which the request
@@ -90,8 +109,8 @@ func factoryFollow(ctx context.Context, c *Context, d *actDeps, t actTarget, lab
 // done is the follower's completion: it says where the loop is when that
 // changed and what its queued fix waits for, and the loop is over once its
 // work rests and an end of it came after (factoryEndOf). The end event
-// follows the work's rest, so a rest with no end yet is given
-// fixEndGrace polls; a registry that does not read is no end.
+// follows the work's rest, after the park and the release, so a rest with
+// no end yet is waited on (noEnd); a registry that does not read is no end.
 func (w *factoryWatch) done(ctx context.Context, _ store.PR) (code int, done bool) {
 	f := w.f
 	loop, err := factoryLoopOf(ctx, f.d, f.t)
@@ -101,22 +120,58 @@ func (w *factoryWatch) done(ctx context.Context, _ store.PR) (code int, done boo
 	}
 	w.read(ctx, loop)
 	if loop.Running() || loop.Queued() {
-		w.gone = 0
+		w.gone, w.down, w.waitSaid = 0, 0, false
 		w.sayPhase(loop)
 		return 0, false
 	}
 	end, found := factoryEndOf(w.events, loop, f.t)
 	if !found {
-		if w.gone++; w.gone < fixEndGrace {
+		if end, found = w.noEnd(ctx); !found {
 			return 0, false
 		}
-		end = fixEnding{Kind: fixEndGone, Text: fmt.Sprintf("the fix loop ended, but the factory recorded no end for it "+
-			"(`magnum status %s` shows what it left)", f.label)}
 	}
 	w.ending = &end
 	why, ok := factoryEndAttention(loop, f.label)
 	return sayFixEnd(f, end, why, ok), true
 }
+
+// noEnd is a poll that found the loop's work at rest with no end of the
+// factory's after it. The factory writes that end only after it parks the
+// fixer and releases the checkout, so it may come minutes after the rest:
+// while a factory daemon runs, or whether one runs cannot be read, the
+// follower waits for it up to factoryEndWait from the first such poll,
+// saying once what it waits for when magnum's grace of fixEndGrace polls has
+// passed. With no factory daemon running (actDeps.factoryRunning: pid 0)
+// none can come, so fixEndGrace such polls in a row end it, saying so. over
+// reports that the wait ended with no end, end the factory's words for it.
+func (w *factoryWatch) noEnd(ctx context.Context) (end fixEnding, over bool) {
+	f := w.f
+	now := f.d.now()
+	if w.gone++; w.gone == 1 {
+		w.restAt = now
+	}
+	gone := "the fix loop ended, but the factory recorded no end for it"
+	status := fmt.Sprintf(" (`magnum status %s` shows what it left)", f.label)
+	if pid, err := f.d.factoryRunning(ctx); err == nil && pid == 0 {
+		if w.down++; w.down >= fixEndGrace {
+			return fixEnding{Kind: fixEndGone, Text: gone + ", and no factory daemon runs to record one" + status}, true
+		}
+	} else {
+		w.down = 0 // one runs, or the check failed: an end may still come
+	}
+	if now.Sub(w.restAt) >= factoryEndWait {
+		return fixEnding{Kind: fixEndGone, Text: gone + status}, true
+	}
+	if w.gone >= fixEndGrace && w.down == 0 && !w.waitSaid {
+		w.waitSaid = true
+		fmt.Fprintf(f.progress, "%s  %s: waiting up to %s for it\n", actClock(now), factoryEndWaitWords, factoryEndWait)
+	}
+	return fixEnding{}, false
+}
+
+// factoryEndWaitWords say what the follower waits for when the factory's
+// end of a loop at rest has not come within magnum's grace.
+const factoryEndWaitWords = "the fix loop rests, and the factory records its end after it parks the fixer and releases the checkout"
 
 // read reads the work's events after the cursor (the PR's repository as
 // the factory stores it, loop.PR, once its row is read) and says each

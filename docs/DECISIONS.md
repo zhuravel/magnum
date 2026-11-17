@@ -32412,6 +32412,36 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestPRStatesOfAPRTheFactoryFixesSayMagnumsOpenRestoresNothing. The refusal of `[factory] fix = "on"` stays: its
     list of what the build lacks is empty, and its words say the refusal lifts with the next build.
 
+- **`magnum fix --wait` on a PR the factory fixes waits for the end the factory records late** (2026-11-17, the fix
+  round of T7d's review, P2-1, with the brief check's Q1).
+  - Why. The factory rests a loop's work first and writes its end's event last. endFixLoop reads the PR's threads
+    for a failed or capped end's words (keptDecisions, threadsOnce: 30 s), parks the fixer (two ctrl+c 1 s apart,
+    then agents.QuitIdleTimeout, 10 s) and releases the checkout (a fetch of the PR, gitx's 5 minutes, then a reset
+    or a worktree's removal, gitx's 5 minutes). stopFix parks, rests and releases before fix.stopped. Magnum's three
+    polls of grace (fixEndGrace, 2 s apart) did not cover that: a loop that ended clean, pushed nothing, merged or
+    was aborted, whose end came 4 to 6 s after the rest, said "the factory recorded no end for it" and exited 1.
+  - The choice: (a), in the CLI. Not (b), the event written before the park and the release: the end's words are
+    built after the rest, and a failed or capped end's read the PR's threads on GitHub first, so a GitHub read
+    would still sit between the rest and the event; building the words before the rest would move the loop
+    record's write against the rest, which afterSettle's resume after a restart reads. (a) changes no factory code
+    and no order of the factory's audit log.
+  - The rule. A rest with no end after it is waited on, while a factory daemon runs or whether one runs does not
+    read (a work record that does not read), up to factoryEndWait, 11 minutes from the first poll that found it: no
+    shorter than the sum of the bounds above (10 min 42 s; gitx's constants stay unexported, the constant's comment
+    names each). Past magnum's grace it says once "the fix loop rests, and the factory records its end after it
+    parks the fixer and releases the checkout: waiting up to 11m0s for it". Each such poll asks whether a factory
+    daemon runs (actDeps.factoryRunning, T7c's R1 check). With none (pid 0) no end can come, so three such polls in
+    a row end it: "…, and no factory daemon runs to record one". The bound's end keeps the factory's words. A
+    shorter `--timeout` still stops it first, in magnum's words. The rows of a rest with no end in
+    TestFixWaitOnAFactoryPRSaysHowTheLoopEnded and TestFixWaitOnAFactoryPRSeesAStopWhileTheFixerWorks now reach
+    the factory's words at the bound, on the fake clock.
+  - Rows: TestFixWaitOnAFactoryPRReadsAnEndThatComesAfterTheParkAndTheRelease (the end 4, 5 and 10 polls after the
+    rest is read, clean, the wait said once; a poll after, nothing said; a work record that does not read, still
+    waited on) and TestFixWaitOnAFactoryPRGivesUpOnAnEndThatNeverComes (with a factory daemon: the factory's words
+    once 11 minutes ran out, the wait said once; with none: after three polls; a `--timeout` of 5m: magnum's
+    words). Mutants, each failing its row: the bound back to three polls, the daemon check cut, a check that fails
+    taken for no daemon, the wait said every poll.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

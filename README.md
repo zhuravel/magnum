@@ -4241,10 +4241,15 @@ the `c` key of the board, the status dashboard and the factory screen start a CI
   replied in 2 threads`, `needs you: …` with its `fix:` line, a merge of the parent, `ended: …` and `aborted`
   (the factory's stop serves `magnum abort` and `magnum ignore` alike, so an ignore says `aborted` alone). The
   factory's own: `not started: …` for a queued fix it dropped or refused at its start, and a rest with no end
-  says "the fix loop ended, but the factory recorded no end for it". A fix it holds in line under a verdict that
-  names the hold says when it starts, as before; one that nothing names held (no verdict, or "at the factory's
-  next tick") is followed from its start. `--timeout` and `--json` work as for Magnum's loop, and a registry that
-  does not read is said and read again at the next poll.
+  says "the fix loop ended, but the factory recorded no end for it". The factory writes its end last, after it parks
+  the fixer and releases the checkout (a fetch, then a reset or a worktree's removal), so a rest with no end yet is
+  waited on: while a factory daemon runs (or whether one runs does not read), up to 11 minutes from the rest, the
+  sum of those steps' own bounds, saying once that the loop rests and the factory records its end after it parks
+  the fixer and releases the checkout; with no factory daemon running, none can come, and after three polls it says
+  so ("…, and no factory daemon runs to record one"). `--timeout`, when shorter, still stops it first. A fix it
+  holds in line under a verdict that names the hold says when it starts, as before; one that nothing names held (no
+  verdict, or "at the factory's next tick") is followed from its start. `--timeout` and `--json` work as for
+  Magnum's loop, and a registry that does not read is said and read again at the next poll.
 - `magnum open` and `o` (the board's and the factory screen's) on a PR the factory fixes show the factory's fixer:
   its open session on the PR's fix work, read from the factory's agents store (read only, never made or migrated),
   focused through a client of the factory's herdr session (`[factory] herdr_session` on its `herdr_socket`) and

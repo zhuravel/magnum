@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -1555,6 +1556,145 @@ func TestFixWaitOnAFactoryPRGivesTheFactoryAMomentToRecordTheEnd(t *testing.T) {
 			actContains(t, all, tc.want)
 			if tc.notWords != "" && strings.Contains(all, tc.notWords) {
 				t.Errorf("it says %q:\n%s", tc.notWords, all)
+			}
+		})
+	}
+}
+
+// endWaitWords is what the follower says once while it waits for the end
+// the factory records after its rest.
+const endWaitWords = "the fix loop rests, and the factory records its end after it parks the fixer and releases the checkout"
+
+// factoryRestsWithNoEnd plays the factory's loop of the shop PR (pr) to its
+// rest, idle with no end yet (at, when set, plays that moment too), and
+// returns when on the harness's clock the work rested; late, when set, is
+// called at each poll after the rest with how many polls ago it was.
+func (fh *factoryHarness) factoryRestsWithNoEnd(pr store.PR, at func(fh *factoryHarness), late func(fh *factoryHarness, polls int)) *time.Time {
+	restedAt := new(time.Time)
+	rested := false
+	fh.factoryLoop(pr, nil, func(fh *factoryHarness) {
+		fh.loopAt(registry.PRWorkIdle, 1)
+		if at != nil {
+			at(fh)
+		}
+		rested, *restedAt = true, fh.now
+	})
+	daemon := fh.magnum
+	polls := 0
+	fh.magnum = func(h *actHarness) {
+		daemon(h)
+		if !rested {
+			return
+		}
+		if polls++; late != nil {
+			late(fh, polls)
+		}
+	}
+	return restedAt
+}
+
+// The factory rests the work first and writes its end last, after it parks
+// the fixer and releases the checkout (endFixLoop and stopFix: the read of
+// the PR's threads for a failed or capped end's words, the park, a fetch of
+// the PR and a reset or a worktree's removal), which can take minutes, well
+// past magnum's three polls of grace. So while a factory daemon runs, the
+// follower waits for that end, and an end that comes 4, 5 or 10 polls after
+// the rest is read as that end, as the end says (clean: exit 0); so is one
+// that comes while whether a factory daemon runs cannot be read (a work
+// record that does not read), which never ends the wait early. The wait is
+// said once.
+func TestFixWaitOnAFactoryPRReadsAnEndThatComesAfterTheParkAndTheRelease(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		polls    int  // the end comes this many polls after the rest
+		unread   bool // the factory daemon's work record does not read from the rest on
+		waitSaid bool
+	}{
+		{name: "4 polls after the rest", polls: 4, waitSaid: true},
+		{name: "5 polls after the rest", polls: 5, waitSaid: true},
+		{name: "10 polls after the rest", polls: 10, waitSaid: true},
+		{name: "a poll after the rest", polls: 2},
+		{name: "whether a factory daemon runs does not read", polls: 5, unread: true, waitSaid: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fh := newFactoryHarness(t)
+			pr := fh.ownPR(store.PRReviewed)
+			fh.factoryRestsWithNoEnd(pr, func(fh *factoryHarness) {
+				if tc.unread {
+					if err := os.WriteFile(fh.c.Layout.FactoryWork(), []byte("{not json"), 0o600); err != nil {
+						t.Error(err)
+					}
+				}
+			}, func(fh *factoryHarness, polls int) {
+				if polls == tc.polls {
+					fh.factoryEvent("fix.done", "the fix loop ends clean after 1 fix cycle: the re-review of b2b2b2b found nothing")
+				}
+			})
+			code := fh.cmd("fix", shopRef, "--wait", "--yes")
+			all := fh.out.String() + fh.errb.String()
+			if code != 0 {
+				t.Fatalf("exit %d, want 0 (clean): %s", code, all)
+			}
+			actContains(t, fh.out.String(), "zhuravel/trial#5: clean after 1 fix cycle")
+			if n, want := strings.Count(all, endWaitWords), map[bool]int{true: 1}[tc.waitSaid]; n != want {
+				t.Errorf("the wait for the end said %d times, want %d:\n%s", n, want, all)
+			}
+		})
+	}
+}
+
+// An end the factory never records ends the follower's wait for it in the
+// factory's words, exit 1: while a factory daemon runs, once factoryEndWait
+// has run out since the follower found the work at rest (the park, the
+// threads' read, the fetch and the release, each at its bound), the wait
+// said once; with no factory daemon running none can come, so after
+// magnum's three polls, saying so; a --timeout shorter than that bound
+// stops following first, in magnum's words.
+func TestFixWaitOnAFactoryPRGivesUpOnAnEndThatNeverComes(t *testing.T) {
+	const gone = "zhuravel/trial#5: the fix loop ended, but the factory recorded no end for it"
+	const status = "(`magnum status zhuravel/trial#5` shows what it left)"
+	for _, tc := range []struct {
+		name     string
+		args     []string
+		stopped  bool          // the factory daemon stops as the loop rests
+		after    time.Duration // the follower ends this long after the rest (0: before the --timeout runs out)
+		want     []string      // on stderr
+		not      string
+		waitSaid int
+	}{
+		{name: "while a factory daemon runs", after: factoryEndWait, want: []string{gone + " " + status}, not: "no factory daemon",
+			waitSaid: 1},
+		{name: "with no factory daemon running", stopped: true, after: 2 * 2 * time.Second,
+			want: []string{gone + ", and no factory daemon runs to record one " + status}},
+		{name: "a --timeout shorter than the wait", args: []string{"--timeout", "5m"},
+			want: []string{"zhuravel/trial#5: stopped following after 5m0s; the fix loop goes on (`magnum status zhuravel/trial#5` shows it, " +
+				"`magnum abort zhuravel/trial#5` stops it)"}, not: "recorded no end", waitSaid: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fh := newFactoryHarness(t)
+			pr := fh.ownPR(store.PRReviewed)
+			restedAt := fh.factoryRestsWithNoEnd(pr, func(fh *factoryHarness) {
+				if tc.stopped {
+					fh.fpid = 0
+				}
+			}, nil)
+			code := fh.cmd("fix", append([]string{shopRef, "--wait", "--yes"}, tc.args...)...)
+			all := fh.out.String() + fh.errb.String()
+			if code != 1 {
+				t.Fatalf("exit %d, want 1: %s", code, all)
+			}
+			actContains(t, fh.errb.String(), tc.want...)
+			if tc.not != "" && strings.Contains(all, tc.not) {
+				t.Errorf("it says %q:\n%s", tc.not, all)
+			}
+			switch got := fh.now.Sub(*restedAt); {
+			case tc.after != 0 && got != tc.after:
+				t.Errorf("it ended %s after the rest, want %s", got, tc.after)
+			case tc.after == 0 && got >= 5*time.Minute:
+				t.Errorf("it ended %s after the rest, want it stopped by the --timeout of 5m before", got)
+			}
+			if n := strings.Count(all, endWaitWords); n != tc.waitSaid {
+				t.Errorf("the wait for the end said %d times, want %d:\n%s", n, tc.waitSaid, all)
 			}
 		})
 	}
