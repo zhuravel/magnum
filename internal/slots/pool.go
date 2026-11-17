@@ -36,7 +36,9 @@ import (
 // A slot that is already provisioned is left alone (nil). A provisioning
 // slot resumes at the first step without an ok row; a removed or broken one
 // starts over. A new or removed slot whose path already exists is refused
-// (ErrConflict): that directory is not magnum's (adopt it instead). Failures
+// (ErrConflict): that directory is not magnum's (adopt it instead). A path
+// that the row of a slot of another name holds is taken from a removed row
+// (FreedPath) and refused otherwise, naming that slot and its state. Failures
 // (a failing post_checkout or its timeout too) leave the slot provisioning
 // with last_error, except failed verifications, which move it to broken
 // (ErrVerify). Below pool.min_free_disk_gb nothing is added (ErrLowDisk).
@@ -86,10 +88,11 @@ func (m *Manager) poolRow(ctx context.Context, pool config.Pool, name, path stri
 		return store.Slot{}, false, errPathTaken(name, path)
 	}
 	slug := DBSlug(name)
-	sl, err := m.d.Store.CreateSlot(ctx, store.Slot{
+	row := store.Slot{
 		Name: name, RepoID: repoID, RepoFullName: pool.Repo, Kind: store.SlotKindPool, Path: path,
 		MainClone: pool.MainClone, PlaceholderBranch: &name, DBSlug: &slug, State: store.SlotProvisioning,
-	})
+	}
+	sl, err := m.d.Store.CreateSlot(ctx, row)
 	if err == nil {
 		return sl, true, nil
 	}
@@ -98,7 +101,10 @@ func (m *Manager) poolRow(ctx context.Context, pool config.Pool, name, path stri
 	}
 	sl, err = m.d.Store.SlotByName(ctx, name)
 	if errors.Is(err, store.ErrNotFound) {
-		return store.Slot{}, false, fmt.Errorf("slots: provision %s: path %s belongs to another slot: %w", name, path, store.ErrConflict)
+		if sl, err = m.createOnTakenPath(ctx, row); err != nil {
+			return store.Slot{}, false, fmt.Errorf("slots: provision %s: %w", name, err)
+		}
+		return sl, true, nil
 	}
 	if err != nil {
 		return store.Slot{}, false, fmt.Errorf("slots: provision %s: %w", name, err)
@@ -109,6 +115,9 @@ func (m *Manager) poolRow(ctx context.Context, pool config.Pool, name, path stri
 	case store.SlotRemoved, store.SlotBroken:
 		if sl.State == store.SlotRemoved && !missing(path) {
 			return store.Slot{}, false, errPathTaken(name, path)
+		}
+		if err := m.takePath(ctx, name, sl.ID, path); err != nil {
+			return store.Slot{}, false, fmt.Errorf("slots: provision %s: %w", name, err)
 		}
 		err := m.reviveSlot(ctx, sl, "slot:"+name, store.SlotProvisioning, "reprovisioned", func(u *store.SlotUpdate) {
 			u.Set("repo_id", repoID)

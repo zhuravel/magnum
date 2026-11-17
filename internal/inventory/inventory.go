@@ -335,18 +335,20 @@ func (sc *scan) incompletef(format string, args ...any) {
 
 func (sc *scan) loadRegistry(ctx context.Context) error {
 	st := sc.s.Store
-	slots, err := st.ListSlots(ctx, store.SlotFilter{})
+	rows, err := st.ListSlots(ctx, store.SlotFilter{})
 	if err != nil {
 		return fmt.Errorf("inventory: %w", err)
 	}
 	sc.managedPaths = map[string]bool{}
 	sc.removedPaths = map[string]string{}
-	for _, sl := range slots {
+	for _, sl := range rows {
 		if sl.Kind != store.SlotKindPool && sl.Kind != store.SlotKindPerPR {
 			continue
 		}
 		if sl.State == store.SlotRemoved {
-			sc.removedPaths[fsx.Canon(sl.Path)] = sl.Name
+			if !slots.IsFreedPath(sl.Path) { // a freed row's old path is another slot's now
+				sc.removedPaths[fsx.Canon(sl.Path)] = sl.Name
+			}
 			continue
 		}
 		sc.managed = append(sc.managed, sl)

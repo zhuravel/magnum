@@ -33660,6 +33660,17 @@ func ForeignKeyDropRefused(text string) bool
     schema added it) refers to one the load drops, so every load fails until the
     databases start empty (RecreateDatabases).
 
+func FreedPath(id int64, path string) string
+    FreedPath is the path a removed slot's row moves to when a new slot needs
+    its path (takePath): "freed:<id>:<old path>". It keeps the old path readable
+    (`magnum slots list --all`) and is unique, as slots.path must be, since it
+    holds the row's id. It is no path magnum acts on, by its form: not absolute,
+    so gitx refuses it as a worktree or a clone, and IsFreedPath lets every
+    reader of the slots' paths skip it.
+
+func IsFreedPath(path string) bool
+    IsFreedPath reports whether path is a FreedPath.
+
 func IsPRWorktree(dir string) bool
     IsPRWorktree reports whether dir is a per-PR worktree as PRWorktreePath
     names one: a pr-<N> directory in the <clone>__worktrees directory of a clone
@@ -33958,6 +33969,10 @@ func (m *Manager) CreatePRWorktree(ctx context.Context, watch config.Watch, repo
     returns that slot (at its recorded paths), opening its assignment if a crash
     between the claim's two writes left none; a removed, broken or lost row for
     the same PR is reused (its old assignment closed) and its steps start over.
+    A path that the row of another slot holds (another repository's, when two
+    share one main clone) is taken from a removed row with nothing on disk
+    there, whose path moves to FreedPath, and refused otherwise, naming that
+    slot and its state.
 
 func (m *Manager) EnsureSchema(ctx context.Context, slot store.Slot, pool config.Pool) (string, error)
     EnsureSchema gives a pool slot handed to a person (magnum open)
@@ -34103,7 +34118,9 @@ func (m *Manager) ProvisionPool(ctx context.Context, pool config.Pool, n int) er
     A slot that is already provisioned is left alone (nil). A provisioning
     slot resumes at the first step without an ok row; a removed or broken one
     starts over. A new or removed slot whose path already exists is refused
-    (ErrConflict): that directory is not magnum's (adopt it instead). Failures
+    (ErrConflict): that directory is not magnum's (adopt it instead). A path
+    that the row of a slot of another name holds is taken from a removed row
+    (FreedPath) and refused otherwise, naming that slot and its state. Failures
     (a failing post_checkout or its timeout too) leave the slot provisioning
     with last_error, except failed verifications, which move it to broken
     (ErrVerify). Below pool.min_free_disk_gb nothing is added (ErrLowDisk).
@@ -38090,6 +38107,10 @@ func (s *Store) SlotByPR(ctx context.Context, prID int64) (Slot, error)
     SlotByPR returns the PR's current slot: the slot row (pool or per-PR,
     any state but removed) whose pr_id is prID, or ErrNotFound. The unique index
     slots_pr allows at most one row per PR, so there is never a choice to make.
+
+func (s *Store) SlotByPath(ctx context.Context, path string) (Slot, error)
+    SlotByPath looks up the slot whose path is path, exactly as it is stored
+    (slots.path is unique, so there is at most one).
 
 func (s *Store) StandingAutoApprovals(ctx context.Context) ([]AutoApprovalPR, error)
     StandingAutoApprovals lists the approvals standing on open PRs, by

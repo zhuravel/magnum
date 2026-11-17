@@ -772,6 +772,38 @@ skill versions); people add theirs to the sections before it, at the end of the 
   claimed, the log names the failure, and a removal saves the setup's file and the person's file written
   while it ran, never the copied key.
 
+- **A removed slot's path no longer blocks a new slot** (2026-11-17, the switch day's sandbox trial). The
+  round on the sandbox repository's PR #1 failed its setup every two minutes with `path
+  ~/Projects/<name>__worktrees/pr-1 belongs to another slot: store: conflict`, and nothing healed it.
+  `slots.path` is unique, and the removed per-PR row of PR #1 of a repository of the same name under another
+  owner (one that no longer exists; both owners' watches had clone_root ~/Projects, so both repositories
+  mapped to one main clone) still held that path. A PR of the same repository never meets this, since a slot's name holds the
+  repository and the number. Now the per-PR row (perPRRow) and its pool twin (poolRow: a pool whose
+  slot_name changed leaves removed rows of the old name at its paths) read the row that holds the path
+  (store.SlotByPath) and take the path from it only when it is removed and nothing is at the path on disk
+  (Lstat: a file, a directory or a link there may be its leftover or a person's, and is never taken; the
+  refusal says to move it away). Its path moves to `freed:<id>:<old path>` (slots.FreedPath) in one
+  compare-and-set transition from removed, between a `slot.path_free_begin` and a `slot.path_freed` (or
+  `slot.path_free_failed`) event of the new slot that name both slots; the row keeps its name and its state.
+  The same applies where a row of the PR's own name is revived or moved onto a path another row holds. The
+  freed path is unique (the id), keeps the old one readable (`magnum slots list --all`), and is no path
+  magnum acts on, by its form: not absolute, so gitx refuses it as a worktree or a clone. Its readers: the
+  cleanup plan and apply never act on a removed row (no operation's states hold removed); the inventory
+  skips a freed row (it no longer puts its old path among the removed slots' paths); doctor's mise check,
+  the engine's pool counts and recovery, the board's join, the factory's copies and the slots manager's
+  release, remove, repair and unpin skip removed rows or are no-ops on them; the history of assignments
+  keeps the old path as a label alone. A row in any other state keeps its path, lost and broken included:
+  either may still hold its PR, its databases or a directory its removal must see, so it is removed first
+  (the refusal says how: `magnum cleanup --slot '<name>' --remove`). The refusal names the slot that holds
+  the path and its state (`path … belongs to slot example/widget#7 (example/widget), which is busy`). No
+  migration: the path moves within its column. Tests, failing first (each failed on the base with "belongs
+  to another slot"): TestARemovedSlotOfAnotherRepositoryGivesItsPathToANewWorktree,
+  TestALiveSlotOfAnotherRepositoryKeepsItsPath (eight states; with any state freed, all fail),
+  TestARemovedSlotWhosePathIsStillOnDiskKeepsIt (with the on-disk check cut, git's worktree add meets the
+  directory), TestAFreedRowActsOnNothing and TestCleanupPlansNothingForAFreedSlot (with the freed path left
+  absolute, both fail), TestARemovedPoolSlotOfAnotherNameGivesItsPathToANewSlot and
+  TestALivePoolSlotOfAnotherNameKeepsItsPath.
+
 ## Scheduling
 
 - **No backfill.** PRs open before the first sync are `baseline` until their next push or a manual

@@ -125,7 +125,10 @@ func perPRNumber(name string) int {
 // returns that slot (at its recorded paths), opening its assignment if a
 // crash between the claim's two writes left none; a removed, broken or lost
 // row for the same PR is reused (its old assignment closed) and its steps
-// start over.
+// start over. A path that the row of another slot holds (another
+// repository's, when two share one main clone) is taken from a removed row
+// with nothing on disk there, whose path moves to FreedPath, and refused
+// otherwise, naming that slot and its state.
 func (m *Manager) CreatePRWorktree(ctx context.Context, watch config.Watch, repo string, pr store.PR, targetSHA string) (store.Slot, error) {
 	owner, name, ok := strings.Cut(repo, "/")
 	if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
@@ -173,12 +176,17 @@ func (m *Manager) CreatePRWorktree(ctx context.Context, watch config.Watch, repo
 	return m.reload(ctx, sl)
 }
 
+// perPRRow creates or revives the provisioning row of per-PR worktree
+// slotName at path; fresh reports a row whose steps start over. A path
+// another slot's row holds (two repositories that share one main clone) is
+// taken from a removed row and refused otherwise (takePath).
 func (m *Manager) perPRRow(ctx context.Context, repo string, pr store.PR, slotName, mainClone, path string) (store.Slot, bool, error) {
 	repoID := pr.RepoID
-	sl, err := m.d.Store.CreateSlot(ctx, store.Slot{
+	row := store.Slot{
 		Name: slotName, RepoID: &repoID, RepoFullName: repo, Kind: store.SlotKindPerPR, Path: path,
 		MainClone: mainClone, State: store.SlotProvisioning,
-	})
+	}
+	sl, err := m.d.Store.CreateSlot(ctx, row)
 	if err == nil {
 		return sl, true, nil
 	}
@@ -187,7 +195,10 @@ func (m *Manager) perPRRow(ctx context.Context, repo string, pr store.PR, slotNa
 	}
 	sl, err = m.d.Store.SlotByName(ctx, slotName)
 	if errors.Is(err, store.ErrNotFound) {
-		return store.Slot{}, false, fmt.Errorf("slots: worktree %s: path %s belongs to another slot: %w", slotName, path, store.ErrConflict)
+		if sl, err = m.createOnTakenPath(ctx, row); err != nil {
+			return store.Slot{}, false, fmt.Errorf("slots: worktree %s: %w", slotName, err)
+		}
+		return sl, true, nil
 	}
 	if err != nil {
 		return store.Slot{}, false, fmt.Errorf("slots: worktree %s: %w", slotName, err)
@@ -198,6 +209,9 @@ func (m *Manager) perPRRow(ctx context.Context, repo string, pr store.PR, slotNa
 		// An interrupted row that pointed at a folder that is not the clone
 		// (before clone discovery): nothing was created yet, so it moves to
 		// the clone found now and its steps start over.
+		if err := m.takePath(ctx, slotName, sl.ID, path); err != nil {
+			return store.Slot{}, false, fmt.Errorf("slots: worktree %s: %w", slotName, err)
+		}
 		err := m.d.Store.TransitionSlot(ctx, sl.ID, []string{store.SlotProvisioning}, store.SlotProvisioning, func(u *store.SlotUpdate) {
 			u.Set("path", path)
 			u.Set("main_clone", mainClone)
@@ -211,6 +225,9 @@ func (m *Manager) perPRRow(ctx context.Context, repo string, pr store.PR, slotNa
 	case sl.State == store.SlotProvisioning:
 		return sl, false, nil
 	case slices.Contains([]string{store.SlotRemoved, store.SlotBroken, store.SlotLost}, sl.State):
+		if err := m.takePath(ctx, slotName, sl.ID, path); err != nil {
+			return store.Slot{}, false, fmt.Errorf("slots: worktree %s: %w", slotName, err)
+		}
 		err := m.reviveSlot(ctx, sl, "slot:"+slotName, store.SlotProvisioning, "reprovisioned", func(u *store.SlotUpdate) {
 			u.Set("path", path)
 			u.Set("main_clone", mainClone)

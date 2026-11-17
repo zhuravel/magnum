@@ -51,6 +51,16 @@ func (s *Store) SlotByName(ctx context.Context, name string) (Slot, error) {
 	return sl, nil
 }
 
+// SlotByPath looks up the slot whose path is path, exactly as it is stored
+// (slots.path is unique, so there is at most one).
+func (s *Store) SlotByPath(ctx context.Context, path string) (Slot, error) {
+	sl, err := scanSlot(s.db.QueryRowContext(ctx, "SELECT "+cols("", slotColumns)+" FROM slots WHERE path = ?", path))
+	if err != nil {
+		return Slot{}, notFound(err, "slot at", path)
+	}
+	return sl, nil
+}
+
 // SlotByPR returns the PR's current slot: the slot row (pool or per-PR, any
 // state but removed) whose pr_id is prID, or ErrNotFound. The unique index
 // slots_pr allows at most one row per PR, so there is never a choice to make.

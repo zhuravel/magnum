@@ -510,3 +510,56 @@ func TestApplyReleaseDirtiness(t *testing.T) {
 		t.Fatalf("PR state = %s", got)
 	}
 }
+
+// --- a removed row whose path a new slot took ---
+
+// A removed row whose path another slot took (slots.FreedPath) is planned
+// nothing, by any selector, and nothing reaches its old path through it: that
+// directory is the new slot's worktree now. Its path is not absolute, so no
+// git command or file operation could reach a directory through it either.
+func TestCleanupPlansNothingForAFreedSlot(t *testing.T) {
+	f := newFixture(t)
+	open := f.pr(f.foo, 8, store.PRReviewed, store.GHOpen, nil)
+	path := filepath.Join(f.root, "foo__worktrees", "pr-8")
+	old, err := f.st.CreateSlot(f.ctx, store.Slot{Name: "example/foo#8", RepoFullName: "example/foo", Kind: store.SlotKindPerPR,
+		Path: path, MainClone: filepath.Join(f.root, "foo"), State: store.SlotRemoved})
+	if err != nil {
+		t.Fatal(err)
+	}
+	freed := slots.FreedPath(old.ID, path)
+	if err := f.st.TransitionSlot(f.ctx, old.ID, []string{store.SlotRemoved}, store.SlotRemoved, func(u *store.SlotUpdate) {
+		u.Set("path", freed)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if filepath.IsAbs(freed) || !slots.IsFreedPath(freed) {
+		t.Fatalf("freed path %q: want one that is never absolute", freed)
+	}
+	live := f.prSlot(open, store.SlotClaimed, true)
+	if live.Path != path {
+		t.Fatalf("live slot at %s, want %s", live.Path, path)
+	}
+
+	for _, opts := range []Options{{}, {Slot: old.Name}, {Slot: old.Name, Remove: true, Force: true}, {Shrink: new(0)}, {Orphans: true}} {
+		p := f.plan(opts)
+		for _, a := range p.Actions {
+			if a.SlotID == old.ID || a.SlotID == live.ID || strings.Contains(a.Path, path) {
+				t.Errorf("%+v: action %+v", opts, a)
+			}
+		}
+		if opts.Slot != "" {
+			if s := mustSkip(t, p, "slot:"+old.Name, SkipSlotState); !strings.Contains(s.Detail, "is removed") {
+				t.Errorf("%+v: skip = %+v", opts, s)
+			}
+		}
+		if rep, err := f.apply(p, false); err != nil || rep.Done != 0 || rep.Failed != 0 {
+			t.Errorf("%+v: apply = %+v, %v", opts, rep, err)
+		}
+	}
+	if len(f.slots.calls) != 0 || len(f.git.calls) != 0 || len(f.run.Calls) != 0 {
+		t.Fatalf("slots %q, git %q, commands %+v: want none", f.slots.calls, f.git.calls, f.run.Calls)
+	}
+	if got, _ := f.st.SlotByID(f.ctx, old.ID); got.Path != freed || got.State != store.SlotRemoved {
+		t.Fatalf("freed row = %+v", got)
+	}
+}
