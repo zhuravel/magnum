@@ -183,6 +183,13 @@ type FactoryPRFacts struct {
 	// Autofix says the PR's watch starts fix loops by itself (autofix "own"
 	// or "open"): the questions say what a key does to them.
 	Autofix bool
+	// AttentionKind is why magnum parked the PR in needs attention (its
+	// recorded kind, as the board's PRBoardRow.AttentionKind; "" when it
+	// does not need attention), and AttentionSum a digest of its stored
+	// error (the board's PRBoardRow.AttentionSum; "" for none): d marks
+	// what the fixer left done only for the fixer's calls, and sends the
+	// digest as the attention you saw, which `magnum fix --done` checks.
+	AttentionKind, AttentionSum string
 }
 
 // FactoryApprovals is what the people's reviews of a PR say, as GitHub's
@@ -328,6 +335,13 @@ type QuestionCard struct {
 	// line you type).
 	Ask string
 
+	// Calls makes the card a PR's call card: the decision calls its fixer
+	// left you, one per question (CardQuestion.Thread), answered as the
+	// replies the plan of `magnum fix --decide` posts in their threads, as
+	// you, after its y (FixDecidePlan, FixDecide). nil for a task's
+	// questions.
+	Calls *CardCalls
+
 	// The screen's own state, which the factory never fills: the note on the
 	// rule (styled), the line typed in the footer, and the recap's "the
 	// questions changed" variant.
@@ -354,6 +368,15 @@ type recapChange struct {
 	again int
 }
 
+// CardCalls is what a call card is of (QuestionCard.Calls): the PR whose
+// fixer left the calls ("owner/name#4512", as magnum's commands name it),
+// the fixer's name (its report's: "claude-fix", "fx-fixer"), and Optional,
+// calls that hold nothing (a later slice's: never in NEEDS YOU).
+type CardCalls struct {
+	Ref, Fixer string
+	Optional   bool
+}
+
 // CardQuestion is one question with its options and, once answered, its answer.
 type CardQuestion struct {
 	Text    string
@@ -378,6 +401,14 @@ type CardQuestion struct {
 	Comment string
 	// Asks is who the Comment asks ("rev-ann").
 	Asks string
+
+	// Thread and URL are a call card's call (QuestionCard.Calls): the id of
+	// the first comment of the thread the fixer left it in, and the
+	// thread's link (b opens it); Place is its priority and place as the
+	// card's header names it ("P2 app/models/offer.rb:42"). Zero for a
+	// task's question.
+	Thread     int64
+	URL, Place string
 
 	// sent marks an answer the factory already has: the recap shows it, and
 	// the batch of the screen neither sends nor counts it.
@@ -423,6 +454,9 @@ type CardOption struct {
 	// Own marks the option that takes your own words ("Type your own
 	// answer"): picking it asks for them.
 	Own bool
+	// Lead is what an Own option's answer starts with, your words after it
+	// (a call card's "Won't fix (say why)": "Won't fix: "); "" for none.
+	Lead string
 }
 
 // ReadyCard is a finished task waiting for the operator's decision: read the

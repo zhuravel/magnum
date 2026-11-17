@@ -48,7 +48,9 @@ import (
 // A fix attention adds the fixer's report (report, which e opens) and,
 // when the fixer left you items, those items (needs), the help line that
 // lists them (help) and the card's WAITING FOR (card); "" keeps the
-// blocker's words there (fixerWait).
+// blocker's words there (fixerWait). calls is the call card of the
+// decision calls the fixer left you (callCard; nil for none), which the
+// row's card slot of questions takes.
 type prWait struct {
 	group           tui.FactoryGroup
 	mark            tui.FactoryMark
@@ -59,6 +61,7 @@ type prWait struct {
 	report          string
 	needs           []string
 	help, card      string
+	calls           *tui.QuestionCard
 	// cells are the PR's CI, FINDINGS and APPR cells (prCells).
 	cells prCells
 	// pr is the PR as the row's f, F and K act on it (screenPR), and info
@@ -333,7 +336,8 @@ func publishedWait(t registry.Task, ref PRRef, st PRState, c prClock) prWait {
 // it (offOf: LEFT ALONE, a task's PR as yours, asking nothing), its daemon
 // down, the PR not read yet, its fix loop (the loop's row, which a start
 // writes at once, before the look's next verdict says fixing), its
-// attention or stalemate before a fresh verdict that leaves it alone, fix
+// attention or stalemate with a fix in line (the fixer's, heldFixWait),
+// its attention or stalemate before a fresh verdict that leaves it alone, fix
 // off (magnum still reviews the PR: what magnum's row says, rowWait, with
 // fix off named), its fresh verdict (verdictWait), its attention or
 // stalemate (attentionWait), a verdict the look owes (a stale one, or one
@@ -373,6 +377,11 @@ func magnumWaitOf(st PRState, n int, c prClock) prWait {
 		w := fixingWait(st, n)
 		w.since = st.Fix.StartedAt
 		return w
+	case (st.State == store.PRNeedsAttention || st.Stalemate) && st.FixHeld != "":
+		// the fix you asked for (your replies' too) waits in line: the
+		// fixer takes the PR, not you (magnum's held fix, the factory's
+		// queued first cycle)
+		return heldFixWait(st, n)
 	case st.State == store.PRNeedsAttention && (!st.HasOpen || st.Stale):
 		// magnum's own row says it needs you: a verdict to come or one gone
 		// stale never hides it as "looking at".
@@ -791,17 +800,30 @@ var fixerItemRe = regexp.MustCompile(`^\d{1,20}\s+`)
 // its comment id (cut to fit the row's form; the wide form names the fixer
 // before it, and " · 1 more" counts the rest), every one on the help line
 // and the card's list, and on the card's WAITING FOR who left how many and
-// that e opens the report. Any other attention, and a fix attention without
-// a report, keep w; its links, move and since stay.
+// that e opens the report. The decision calls the fixer left you
+// (PRState.Calls) are its call card (callCard), whose move is enter: none
+// while a fix runs on the PR or waits in line (Fixing, FixHeld: the fixer
+// takes them, and the PR waits on it, magnumWaitOf). Any other attention,
+// and a fix attention without a report, keep w; its links and since stay,
+// and its move without a call card.
 func fixerWait(st PRState, w prWait) prWait {
 	if st.State != store.PRNeedsAttention || st.FixReport == "" {
 		return w
 	}
 	w.report = st.FixReport
+	fixer := strings.TrimSuffix(filepath.Base(st.FixReport), ".md")
+	if !st.Fixing && st.FixHeld == "" {
+		if w.calls = callCard(st, fixer); w.calls != nil {
+			n := len(w.calls.Questions)
+			w.move, w.moveShort = "enter answers its call", "enter call"
+			if n > 1 {
+				w.move, w.moveShort = fmt.Sprintf("enter answers its %d calls", n), "enter calls"
+			}
+		}
+	}
 	if len(st.FixNeeds) == 0 {
 		return w
 	}
-	fixer := strings.TrimSuffix(filepath.Base(st.FixReport), ".md")
 	items := make([]string, len(st.FixNeeds))
 	for i, e := range st.FixNeeds {
 		items[i] = cmp.Or(fixerItemRe.ReplaceAllString(e, ""), e)
@@ -851,6 +873,19 @@ func fixingWait(st PRState, n int) prWait {
 	w := waitsWait("agent", what, clauseShort(what), "")
 	w.mark = tui.MarkWorking
 	return w
+}
+
+// heldFixWait is PR #n that needs your attention, or where magnum stopped
+// arguing, while the fix asked of it waits in line (st.FixHeld: magnum's
+// held fix, in engine.HeldFixStarts' words, or the factory's first cycle in
+// line, factoryread.FixLoop.Starts'): it waits on the fixer, which takes it
+// then, not on you ("magnum's fixer takes #4530 after the restart"). The
+// factory queues a fix as it posts the replies of your calls, so without
+// this the PR's call card would come back in NEEDS YOU until the loop
+// starts.
+func heldFixWait(st PRState, n int) prWait {
+	what := fmt.Sprintf("magnum's fixer takes #%d %s", n, st.FixHeld)
+	return waitsWait(waitMagnum, what, fmt.Sprintf("magnum's fixer takes #%d", n), "")
 }
 
 // reopenMove is your move on a task whose PR closed without a merge.

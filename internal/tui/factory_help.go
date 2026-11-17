@@ -107,6 +107,7 @@ var factoryKeyHelp = []struct {
 			"a all, enter asks magnum's daemon for its plan, y deploys; the move, offered first, of a PR that waits on your merge, " +
 			"changes a migration and is on no staging"},
 		{"r R", "on a row with a PR: magnum reviews it now, or afresh in new agent sessions, as the board's r and R (y/N)"},
+		{"d", "on a row with a PR: you did on GitHub what its fixer left you, as the board's d (y/N): back to reviewed, no review runs"},
 		{"z", "on a row with a PR: snooze its automatic reviews for 2h, or lift the snooze (y/N)"},
 		{"M U", "on a row with a PR: mute its automatic reviews, unmute them (y/N); a task's PR's question says what it does to its fix loop"},
 		{"/", "filter the rows by key, title, repository or PR number as you type: enter keeps it, esc clears it"},
@@ -120,6 +121,14 @@ var factoryKeyHelp = []struct {
 		{"enter", "take the marked one"}, {"−", "then a digit: the question was needless, and why"},
 		{"backspace", "the previous question"}, {"esc", "back, the answers kept"}}},
 	{"Recap", []hint{{"y", "send the batch (the one y)"}, {"1-9", "change that answer"}, {"esc", "back to the questions"}}},
+	{"Call card", []hint{{"", "the decision calls a PR's fixer left you (enter on its row, a walks to it): the finding, the fixer's words, " +
+		"its options, then your own reply and won't fix with why"},
+		{"1-9", "reply with that option, as the card draws it (nothing is posted yet)"}, {"j k", "move the mark"}, {"enter", "take the marked one"},
+		{"b", "the call's thread on GitHub (asks nothing)"}, {reportKey, "the fixer's report in the pager (asks nothing)"},
+		{"d", "you did what the fixer left on GitHub: the board's d, back to reviewed, no review (y/N)"},
+		{"esc", "back, the replies kept"},
+		{"recap", "each reply as it goes out, as you, in its thread: enter asks the PR's daemon for its plan, " +
+			"whose words are the y/N; y posts the replies and the fixer builds them; 1-9 change a reply"}}},
 	{"Ready card", []hint{{"d", "the diff in the pager"}, {"j k", "move the mark"}, {"1", "push + PR (y/N)"},
 		{"2", "send back: a reason's digit, then a note (y/N)"}, {"3", "drop: free the copy, keep the branch (y/N)"},
 		{"enter", "the marked one"},
@@ -144,7 +153,7 @@ var factoryKeyHelp = []struct {
 			"deploy comes before its merge; its deploys show under STAGINGS"},
 		{"a", "the next card that needs you (a walk; off one, its first)"},
 		{"", "your PR's card has the PR's keys alone: f c F K r R z M U, E (offered first where the PR's deploy comes before its merge), " +
-			"o magnum's pane, b t e, a the next; no task to retry, diff or drop"},
+			"d (the board's, as on home), o magnum's pane, b t e, a the next; no task to retry, diff or drop"},
 		{"esc", "back"}}},
 	{"New task", []hint{{"enter", "start (y/N)"}, {"ctrl+j", "a new line (shift+enter too, where the terminal tells it)"},
 		{"ctrl+g", "your editor"}, {"tab", "the kind: bug, feature, chore"}, {repoKey, "the repository, when the factory has several"},

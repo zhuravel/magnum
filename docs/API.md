@@ -16028,6 +16028,29 @@ type FixSwitchPayload struct {
     as magnum's dry run of `magnum fix --off` and `--on`: nothing changes).
     Neither starts a loop.
 
+type FixerCall struct {
+	Thread          int64
+	URL             string
+	Priority, Place string
+	Magnums         bool
+	Title, Words    string
+	Options         []string
+	At              time.Time
+}
+    FixerCall is a decision call the fixer of a PR left you, as the factory
+    screen's call card draws it: its thread (the id of the thread's first
+    comment) and the thread's link, the finding's priority ("P2"; "" for
+    none) and place (path:line), whether the thread is magnum's (else another
+    reviewer's), the finding's title (Title: magnum's posted finding's,
+    else words of the screen's own), the fixer's words about it after its
+    place (Words: control characters as spaces, token-shaped text masked,
+    cut at fixCallMax runes; "" when no report names its thread), the options an
+    author's call names (Options, callOptions), and when the fixer left it (At:
+    magnum's record of its calls, pr.<id>.fix_calls, on a PR magnum fixes; the
+    factory's raise of them, its loop's Attention.At, on one the factory fixes;
+    zero when neither says). All of it but the thread is data the screen only
+    draws.
+
 type Flags struct {
 	Migrations                         []MigrationFlag
 	Sensitive, NotInPlan, CIJobsNotRun []string
@@ -16508,8 +16531,12 @@ type PRState struct {
 	Attention, AttentionMsg               string
 	FixReport                             string
 	FixNeeds                              []string
-	HeldMerge                             string
-	FixUnread                             string
+	// Calls are the decision calls the fixer left you (FixerCall,
+	// screen_calls.go), read with FixNeeds (fixerReport): the factory
+	// screen's call card asks each one.
+	Calls     []FixerCall
+	HeldMerge string
+	FixUnread string
 
 	Autofix                   string
 	HeadRef, BaseRef          string
@@ -38752,6 +38779,10 @@ type ActionResult struct {
 	// CIFix is what a CI fix's plan (FixCIPlan) binds its start to, which y
 	// sends (FixCI); nil for none.
 	CIFix *CIFixAsked
+	// Decide is what the factory's plan of a call card's replies
+	// (FixDecidePlan) binds their post to, which y sends (FixDecide); nil
+	// for none, and for magnum's plan, which binds nothing.
+	Decide *DecideAsked
 
 	// Has unexported fields.
 }
@@ -38849,6 +38880,13 @@ type CIInfo struct {
 }
     CIInfo is the head commit's CI as the board shows it.
 
+type CallReply struct {
+	Thread int64
+	Text   string
+}
+    CallReply is a reply of a call card that goes out as you: the thread (the id
+    of its first comment) and the reply's words.
+
 type CardAgent struct {
 	Name, Why, Now, State string
 	For                   time.Duration
@@ -38858,6 +38896,15 @@ type CardAgent struct {
     state the agents view names ("waits on you", "stopped"). Why says what it is
     for, Now what it does at the moment (a working agent), For how long it has
     worked and Output when its pane last printed.
+
+type CardCalls struct {
+	Ref, Fixer string
+	Optional   bool
+}
+    CardCalls is what a call card is of (QuestionCard.Calls): the PR whose
+    fixer left the calls ("owner/name#4512", as magnum's commands name it),
+    the fixer's name (its report's: "claude-fix", "fx-fixer"), and Optional,
+    calls that hold nothing (a later slice's: never in NEEDS YOU).
 
 type CardFile struct {
 	Path           string
@@ -38879,6 +38926,9 @@ type CardOption struct {
 	// Own marks the option that takes your own words ("Type your own
 	// answer"): picking it asks for them.
 	Own bool
+	// Lead is what an Own option's answer starts with, your words after it
+	// (a call card's "Won't fix (say why)": "Won't fix: "); "" for none.
+	Lead string
 }
     CardOption is one choice and what it means for the question's example.
 
@@ -38924,6 +38974,14 @@ type CardQuestion struct {
 	Comment string
 	// Asks is who the Comment asks ("rev-ann").
 	Asks string
+
+	// Thread and URL are a call card's call (QuestionCard.Calls): the id of
+	// the first comment of the thread the fixer left it in, and the
+	// thread's link (b opens it); Place is its priority and place as the
+	// card's header names it ("P2 app/models/offer.rb:42"). Zero for a
+	// task's question.
+	Thread     int64
+	URL, Place string
 
 	// Has unexported fields.
 }
@@ -39192,6 +39250,19 @@ type DashboardSource interface {
     DashboardSource supplies the dashboard's data; Gather is called once per
     refresh, never concurrently with itself.
 
+type DecideAsked struct {
+	Ref, Kind, Head string
+	Threads         []int64
+	At              time.Time
+}
+    DecideAsked is what a call card's y/N binds the post of its replies to:
+    the factory's plan of them (FixDecidePlan's Decide), its Ref and Kind as the
+    factory daemon gave them (the screen never fills them: the factory refuses
+    a y that names another PR or kind, or neither), the PR's head, the threads
+    in reply order and when it planned them; the factory refuses the post
+    when they moved, or after ten minutes. Magnum's plan binds nothing (nil),
+    as `magnum fix --decide` on a terminal.
+
 type Digest struct {
 	Since time.Time
 	Done  []string
@@ -39225,6 +39296,11 @@ type FactoryActions interface {
 	Diff(taskID int64) *exec.Cmd
 	Fix(ctx context.Context, ref string) (ActionResult, error)
 	FixOff(ctx context.Context, ref string, off bool) (ActionResult, error)
+	// FixDone is DashboardActions': d, `magnum fix --done` on PR ref with
+	// seen, the digest of the attention the screen showed (one that changed
+	// since is refused), through the board's call, which routes it by
+	// owner. The screen asked y/N first, in the board's words.
+	FixDone(ctx context.Context, ref, seen string) (ActionResult, error)
 	// MergeParentPlan and MergeParent are DashboardActions': the factory's
 	// P on a PR row, the plan first, then the merge bound to it.
 	MergeParentPlan(ctx context.Context, ref string) (ActionResult, error)
@@ -39235,6 +39311,15 @@ type FactoryActions interface {
 	// as its y/N and whose CIFix binds the start), then the CI fix so bound.
 	FixCIPlan(ctx context.Context, ref string) (ActionResult, error)
 	FixCI(ctx context.Context, ref string, asked CIFixAsked) (ActionResult, error)
+	// FixDecidePlan and FixDecide are a call card's send (factory_calls.go):
+	// the plan of `magnum fix --decide` with replies, in their order, from
+	// the daemon that fixes PR ref (a dry run, whose Ask the screen puts as
+	// its y/N and whose Decide, the factory's alone, binds the post), then
+	// the replies posted as you in their threads, the same ones in the same
+	// order, bound to asked (nil: unbound, as magnum's decide on a
+	// terminal).
+	FixDecidePlan(ctx context.Context, ref string, replies []CallReply) (ActionResult, error)
+	FixDecide(ctx context.Context, ref string, replies []CallReply, asked *DecideAsked) (ActionResult, error)
 	Abort(ctx context.Context, ref string) (ActionResult, error)
 	OpenPR(ctx context.Context, ref string) (ActionResult, error)
 	Review(ctx context.Context, ref string, o ReviewOpts) (ActionResult, error)
@@ -39532,6 +39617,13 @@ type FactoryPRFacts struct {
 	// Autofix says the PR's watch starts fix loops by itself (autofix "own"
 	// or "open"): the questions say what a key does to them.
 	Autofix bool
+	// AttentionKind is why magnum parked the PR in needs attention (its
+	// recorded kind, as the board's PRBoardRow.AttentionKind; "" when it
+	// does not need attention), and AttentionSum a digest of its stored
+	// error (the board's PRBoardRow.AttentionSum; "" for none): d marks
+	// what the fixer left done only for the fixer's calls, and sends the
+	// digest as the attention you saw, which `magnum fix --done` checks.
+	AttentionKind, AttentionSum string
 }
     FactoryPRFacts are what the board's row actions (review, fresh review,
     snooze, mute, unmute) know of a PR on the factory screen, read from magnum's
@@ -40353,6 +40445,13 @@ type QuestionCard struct {
 	// Ask is the y/N question being asked; empty: the key hints (or the
 	// line you type).
 	Ask string
+
+	// Calls makes the card a PR's call card: the decision calls its fixer
+	// left you, one per question (CardQuestion.Thread), answered as the
+	// replies the plan of `magnum fix --decide` posts in their threads, as
+	// you, after its y (FixDecidePlan, FixDecide). nil for a task's
+	// questions.
+	Calls *CardCalls
 
 	// Has unexported fields.
 }

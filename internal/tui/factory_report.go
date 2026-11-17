@@ -70,7 +70,9 @@ func (m factoryModel) reportOf(id int64) (path, name string) {
 }
 
 // reportTarget is what e acts on: home's row, the task card's task, the
-// ready card's; false on any other view.
+// ready card's, and the row of a call card and its recap (the fixer's
+// report of the calls); false on any other view, a task's questions among
+// them.
 func (m factoryModel) reportTarget() (int64, bool) {
 	switch m.view {
 	case fvHome:
@@ -78,6 +80,8 @@ func (m factoryModel) reportTarget() (int64, bool) {
 		return r.ID, ok
 	case fvTask, fvReady:
 		return m.task, true
+	case fvQuestion, fvRecap:
+		return m.task, m.callCard()
 	}
 	return 0, false
 }

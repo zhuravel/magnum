@@ -161,11 +161,12 @@ func ScreenData(ctx context.Context, reg *registry.Registry, agents *store.Store
 			o.ReadyCards(v.t.ID, *v.card)
 		}
 	}
-	own, ownCards, ownErr := s.ownRows(o.Magnum)
+	own, ownCards, ownDecisions, ownErr := s.ownRows(o.Magnum)
 	if ctx.Err() != nil {
 		return d, ctx.Err()
 	}
 	d.Rows = append(d.Rows, own...)
+	d.Decisions += ownDecisions
 	maps.Copy(d.Cards, ownCards)
 	slices.SortStableFunc(d.Rows, func(a, b tui.FactoryRow) int {
 		if c := cmp.Compare(a.Group, b.Group); c != 0 || a.Group == tui.GroupDone {
@@ -522,7 +523,9 @@ func (s *screen) readQuestions(v *taskView) error {
 // those that hold it, else those coding went on.
 func owed(v *taskView) int { return cmp.Or(v.onYou, v.prov) }
 
-// task is task v's row on home, its cards and the decisions it owes you.
+// task is task v's row on home, its cards and the decisions it owes you:
+// its questions, else the calls of its PR's call card (a call each, as a
+// question counts), else one.
 func (s *screen) task(v *taskView) (tui.FactoryRow, tui.FactoryCards, int) {
 	t := v.t
 	row := tui.FactoryRow{ID: t.ID, Key: TaskKey(t), Title: t.Title, Repo: prRef(v).Repo, Group: v.group, Since: v.since}
@@ -538,8 +541,11 @@ func (s *screen) task(v *taskView) (tui.FactoryRow, tui.FactoryCards, int) {
 		row.Mark = tui.MarkNeedsYou
 		row.Move, row.MoveShort = s.move(v)
 		decisions = 1
-		if s.onQuestions(v) {
+		switch {
+		case s.onQuestions(v):
 			decisions = owed(v)
+		case v.pr != nil && v.pr.calls != nil:
+			decisions = len(v.pr.calls.Questions)
 		}
 	default:
 		row.Mark = tui.MarkWaits
@@ -560,8 +566,13 @@ func (s *screen) task(v *taskView) (tui.FactoryRow, tui.FactoryCards, int) {
 	row.Help = s.help(v, row)
 	cards := tui.FactoryCards{Task: s.taskCard(v, row)}
 	cards.Task.Stagings, cards.Task.JiraStatus, cards.Task.JiraPlan = row.Stagings, row.JiraStatus, jiraPlanOf(s.cfg, s.plans, t)
-	if s.onQuestions(v) {
+	switch {
+	case s.onQuestions(v): // the task's own questions win the slot
 		cards.Question = s.questionCard(v)
+	case v.pr != nil && v.pr.calls != nil && v.group == tui.GroupNeedsYou: // its PR's call card
+		q := *v.pr.calls
+		q.TaskKey, q.Title = TaskKey(t), cmp.Or(q.Title, t.Title)
+		cards.Question = &q
 	}
 	if v.card != nil {
 		cards.Ready = s.readyCard(v)
@@ -840,10 +851,11 @@ func (s *screen) stageBlocker(t registry.Task) tui.WaitsOn {
 }
 
 // move is your move on a task that needs you, in your own words and a
-// short form: answer its questions, read the diff and push, retry.
+// short form: answer its questions, read the diff and push, retry. Its
+// PR's call card gives way to its own questions, as on its card.
 func (s *screen) move(v *taskView) (long, short string) {
 	switch {
-	case v.pr != nil && v.pr.move != "":
+	case v.pr != nil && v.pr.move != "" && (v.pr.calls == nil || !s.onQuestions(v)):
 		return v.pr.move, v.pr.moveShort
 	case s.onQuestions(v) && owed(v) == 1:
 		return "answer 1 question", "answer it"

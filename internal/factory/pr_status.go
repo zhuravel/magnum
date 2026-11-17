@@ -331,7 +331,10 @@ func (e *Engine) withFactoryFixes(ctx context.Context, fixes map[PRRef]FixRecord
 // fixLoopOf is the fix loop on the PR in the file's words, from magnum's
 // row (st: running, its cycle, or fix off) and the record (fix): none
 // before a first loop, needs you while the newest loop's end left the PR
-// to you and it still needs your attention, else done. For a PR the
+// to you and it still needs your attention, else done. A fix that waits in
+// line (st.FixHeld: magnum's held fix, the factory's first cycle in line)
+// is running before that, as the PR then waits on magnum (heldFixWait):
+// the file never says the loop is left to you beside it. For a PR the
 // factory fixes (fix.Owned), its loop at work and your opt-out of its
 // fixes stand in for magnum's row, which is from before the flip.
 func fixLoopOf(st PRState, fix FixRecord) prstatus.FixLoop {
@@ -343,6 +346,8 @@ func fixLoopOf(st PRState, fix FixRecord) prstatus.FixLoop {
 	switch {
 	case running:
 		fl.State, fl.Cycle = prstatus.FixRunning, max(cycle, 0)
+	case st.FixHeld != "":
+		fl.State = prstatus.FixRunning
 	case off:
 		fl.State = prstatus.FixOff
 	case fix.Loops == 0:

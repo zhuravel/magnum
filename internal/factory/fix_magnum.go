@@ -175,6 +175,23 @@ func fixRecordKey(prID int64, record string) string {
 	return "pr." + strconv.FormatInt(prID, 10) + "." + record
 }
 
+// magnumCallTimes is magnum's record of when the fixer made each call PR
+// prID's fix attention asks you to decide (fix_calls, read as the import
+// reads it: a thread's first comment id, then the time); none when there
+// is none or it does not read, for a reader that says no time then (the
+// factory screen's call card).
+func magnumCallTimes(ctx context.Context, st *store.Store, prID int64) map[string]time.Time {
+	raw, ok, err := st.GetKV(ctx, fixRecordKey(prID, "fix_calls"))
+	if err != nil || !ok {
+		return nil
+	}
+	var times map[string]time.Time
+	if json.Unmarshal([]byte(raw), &times) != nil {
+		return nil
+	}
+	return times
+}
+
 // magnumFixPR is PR ref's row in st, with its repository; ok false when magnum
 // has neither.
 func magnumFixPR(ctx context.Context, st *store.Store, ref PRRef) (store.Repo, store.PR, bool, error) {

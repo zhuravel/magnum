@@ -38,6 +38,10 @@ type ActionResult struct {
 	// CIFix is what a CI fix's plan (FixCIPlan) binds its start to, which y
 	// sends (FixCI); nil for none.
 	CIFix *CIFixAsked
+	// Decide is what the factory's plan of a call card's replies
+	// (FixDecidePlan) binds their post to, which y sends (FixDecide); nil
+	// for none, and for magnum's plan, which binds nothing.
+	Decide *DecideAsked
 	// next and nextFactory are that next step on the board and the
 	// dashboard (actionRun), and on the factory screen (prKey): the screen
 	// asks Ask y/N, and y runs it.

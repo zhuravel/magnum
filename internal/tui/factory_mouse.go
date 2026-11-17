@@ -8,6 +8,7 @@ package tui
 // waits answers it with no, as any key but y does, and starts nothing.
 
 import (
+	"cmp"
 	"slices"
 	"unicode/utf8"
 
@@ -164,6 +165,15 @@ func (m factoryModel) menuItems() []menuItem {
 			return []menuItem{{"back", "esc", "esc", true}}
 		}
 		q := c.Questions[c.Current]
+		if c.Calls != nil { // a call card: its thread, the fixer's report, done on GitHub
+			path, name := m.reportOf(m.task)
+			return []menuItem{
+				{"take the marked one", "enter", "enter", c.Cursor >= 0 && c.Cursor < len(q.Options)},
+				{"open its thread", "b", "b", acts && q.URL != ""}, {"read " + cmp.Or(name, "the fixer's report"), reportKey, reportKey, path != ""},
+				{"mark it done on GitHub", "d", "d", acts}, {"previous call", "backspace", "backspace", c.Current > 0},
+				{"back", "esc", "esc", true},
+			}
+		}
 		return []menuItem{
 			{"take the marked one", "enter", "enter", c.Cursor >= 0 && c.Cursor < len(q.Options)},
 			{"flag it needless", "−", "-", c.Needless}, {"previous question", "backspace", "backspace", c.Current > 0},

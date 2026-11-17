@@ -381,5 +381,12 @@ func (s *factoryScreenSource) prFactsOf(ctx context.Context, st *store.Store, fu
 	if w := s.c.Config.WatchFor(repo.FullName()); w != nil {
 		f.Autofix = config.AutofixStarts(s.c.Config.AutofixFor(w))
 	}
+	// d's facts, as the board fills its row's: why the PR needs attention
+	// (its recorded kind) and a digest of its stored error, the attention
+	// you saw, which `magnum fix --done` checks
+	if why, ok := prAttention(ctx, st, pr, actRefLabel(defaultRepo(s.c.Config), full, n)); ok {
+		f.AttentionKind = why.Kind
+	}
+	f.AttentionSum = attentionSum(store.Deref(pr.LastError))
 	return f
 }

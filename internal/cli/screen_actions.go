@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/factory"
@@ -357,6 +359,100 @@ func (s *screenActions) FixCI(ctx context.Context, ref string, asked tui.CIFixAs
 		return fixMain(ctx, c, d, ref, fixOpts{ci: true, yes: true, ciAsked: &a, factoryAsked: &fa, surface: screenSurface})
 	})
 }
+
+// FixDecidePlan asks the daemon that fixes the PR, in a dry run, what
+// `magnum fix --decide` with replies (in their order) would do, as the
+// factory screen's call card plans their post: its plan's words as the
+// result's Ask, the y/N the screen puts before the post ("Reply in 2 threads
+// as zhuravel, then start fixing …?": the plan's own words, "dry run: would
+// " of magnum's or "would " of the factory's cut, the first letter put up),
+// and, for a PR the factory fixes, what the plan binds the post to (Decide:
+// its Ref, Kind, head, threads and time, as the factory gave them; the CLI
+// fills none). Magnum's plan binds nothing, as on the terminal. A refusal
+// is the error; an answer that is no plan too: the factory's ("answered
+// no plan …"), or magnum's of a daemon from before the
+// plan's words (errDecidePlanPredates), or its dry run of a fix it would
+// hold, which posts nothing (its words).
+func (s *screenActions) FixDecidePlan(ctx context.Context, ref string, replies []tui.CallReply) (tui.ActionResult, error) {
+	res, fsent, err := s.run(ctx, "fix", func(ctx context.Context, c *Context, d *actDeps) int {
+		return fixMain(ctx, c, d, ref, fixOpts{decisions: decisionsOf(replies), dryRun: true, yes: true, surface: screenSurface})
+	})
+	if err != nil {
+		return res, err
+	}
+	if plan, ok := factoryPlanOf(fsent); ok { // a PR the factory fixes: its plan, with its own Ref and Kind
+		a := plan.Asked
+		res.Ask = decideQuestion(strings.TrimPrefix(actClean(plan.Text), factoryDecideDry))
+		res.Decide = &tui.DecideAsked{Ref: a.Ref, Kind: a.Kind, Head: a.Head, Threads: a.Threads, At: a.At}
+		return res, nil
+	}
+	for _, q := range fsent {
+		if q.State == registry.RequestDone {
+			return res, fmt.Errorf("the factory daemon answered no plan (%s): `magnum factory install` restarts it on this build; nothing was sent",
+				actClean(strings.TrimSpace(q.Result)))
+		}
+	}
+	for _, r := range res.Requests {
+		switch {
+		case r.State != tui.RequestDone:
+		case strings.HasPrefix(r.Result, decideDry):
+			res.Ask = decideQuestion(strings.TrimPrefix(actClean(r.Result), magnumWould))
+		case strings.HasPrefix(r.Result, decideHeldDry):
+			return res, fmt.Errorf("magnum holds the fix rather than post your replies now (%s); nothing was posted", actClean(r.Result))
+		default:
+			return res, errDecidePlanPredates
+		}
+	}
+	return res, nil
+}
+
+// FixDecide posts the replies (magnum fix --decide), the same ones in the
+// same order as their plan, as you in their threads, and has the fixer
+// build them; asked is the factory's plan the screen's y/N named
+// (FixDecidePlan's Decide), which the factory checks again (its threads,
+// head and time; askedFor its Ref and Kind), nil for magnum's, which binds
+// nothing. The screen asked first.
+func (s *screenActions) FixDecide(ctx context.Context, ref string, replies []tui.CallReply, asked *tui.DecideAsked) (tui.ActionResult, error) {
+	o := fixOpts{decisions: decisionsOf(replies), yes: true, surface: screenSurface}
+	if asked != nil {
+		o.factoryAsked = &factory.FixAsked{Ref: asked.Ref, Kind: asked.Kind, Head: asked.Head, Threads: asked.Threads, At: asked.At}
+	}
+	return s.do(ctx, "fix", func(ctx context.Context, c *Context, d *actDeps) int {
+		return fixMain(ctx, c, d, ref, o)
+	})
+}
+
+// decisionsOf are a call card's replies as `magnum fix --decide` takes them.
+func decisionsOf(replies []tui.CallReply) []engine.FixDecision {
+	out := make([]engine.FixDecision, len(replies))
+	for i, r := range replies {
+		out[i] = engine.FixDecision{Thread: r.Thread, Text: r.Text}
+	}
+	return out
+}
+
+// The words a decide's plan starts with: magnum's dry run (decideDry, the
+// plan; decideHeldDry, a fix it would hold, which posts nothing, after
+// magnumWould) and the factory's (factoryDecideDry, its FixPlan's text).
+const (
+	magnumWould      = "dry run: would "
+	decideDry        = magnumWould + "reply in "
+	decideHeldDry    = magnumWould + "hold "
+	factoryDecideDry = "would "
+)
+
+// decideQuestion is the y/N of a decide's plan, its words after "would":
+// "Reply in 2 threads as zhuravel, then start fixing …?".
+func decideQuestion(words string) string {
+	words = strings.TrimSuffix(strings.TrimSpace(words), ".")
+	r, n := utf8.DecodeRuneInString(words)
+	return string(unicode.ToUpper(r)) + words[n:] + "?"
+}
+
+// errDecidePlanPredates refuses the answer to a dry run of `magnum fix
+// --decide` that is no plan of the replies: a daemon from before the
+// plan's words, which binds nothing it names.
+var errDecidePlanPredates = errors.New("this daemon predates the plan of your replies: restart it (`magnum daemon-restart`), then ask again; nothing was posted")
 
 // FixOff takes the PR out of autofix (off) or puts it back (magnum fix --off
 // and --on); the screen asked first.

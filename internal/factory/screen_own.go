@@ -38,29 +38,34 @@ import (
 const ownUnread = "your PRs not read"
 
 // ownRows are the rows and cards of your own open PRs that magnum's
-// registry lists (m.OwnPRs) and no task of the screen's has; an error is
-// why they could not be read (none are drawn then).
-func (s *screen) ownRows(m Magnum) ([]tui.FactoryRow, map[int64]tui.FactoryCards, error) {
+// registry lists (m.OwnPRs) and no task of the screen's has, and the
+// decisions they owe you (a call of a call card each, as a question
+// counts); an error is why they could not be read (none are drawn then).
+func (s *screen) ownRows(m Magnum) ([]tui.FactoryRow, map[int64]tui.FactoryCards, int, error) {
 	if m == nil {
-		return nil, nil, nil
+		return nil, nil, 0, nil
 	}
 	prs, err := m.OwnPRs(s.ctx)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, 0, err
 	}
 	tasks := s.taskPRs()
 	var rows []tui.FactoryRow
 	cards := map[int64]tui.FactoryCards{}
+	decisions := 0
 	for _, st := range prs {
 		s.noteBuild(st)
 		if st.ID <= 0 || tasks[prKey(st.Ref)] {
 			continue
 		}
-		row, card := s.ownRow(st)
+		row, c := s.ownRow(st)
 		rows = append(rows, row)
-		cards[row.ID] = tui.FactoryCards{Task: card}
+		cards[row.ID] = c
+		if c.Question != nil && row.Group == tui.GroupNeedsYou {
+			decisions += len(c.Question.Questions)
+		}
 	}
-	return rows, cards, nil
+	return rows, cards, decisions, nil
 }
 
 // taskPRs are the PRs of the tasks that are neither done nor stopped (by
@@ -95,18 +100,22 @@ func prKey(r PRRef) string { return fmt.Sprintf("%s#%d", strings.ToLower(r.Repo)
 // review it (offOf: a baseline, include_own = false, a mute; fix off is not
 // that, magnum still reviews it). An attention or a stalemate needs you
 // whatever the verdict says (a verdict decided before it is stale), unless
-// a loop works on the PR. Its move is the one its wait gives: your merge,
-// your answer, or else the move of the reason magnum's look gave (reasonMove),
-// "b opens it" when nothing says. A wait on your merge says a staging deploy
-// first where magnum's records of the PR say it needs one, and it waits on
-// others while a deploy of its head runs (deployWait), and
-// the row and card show where the PR stands on each staging env as the review
-// daemon last told it (PRState.Stagings).
-func (s *screen) ownRow(st PRState) (tui.FactoryRow, tui.TaskCard) {
+// a loop works on the PR or a fix waits in line for it (heldFixWait: the
+// fixer takes it). Its move is the one its wait gives: your merge, your
+// answer, the call card of the fixer's calls (enter), or else the move of
+// the reason magnum's look gave (reasonMove), "b opens it" when nothing
+// says. A wait on your merge says a staging deploy first where magnum's
+// records of the PR say it needs one, and it waits on others while a
+// deploy of its head runs (deployWait), and the row and card show where the
+// PR stands on each staging env as the review daemon last told it
+// (PRState.Stagings). Its cards are its PR's card (Task) and, while it
+// needs you for them, the call card of the decision calls its fixer left
+// you (Question, fixerWait).
+func (s *screen) ownRow(st PRState) (tui.FactoryRow, tui.FactoryCards) {
 	n := st.Ref.Number
 	w := magnumWait(st, n, s.clock())
 	off := offOf(st)
-	if (st.State == store.PRNeedsAttention || st.Stalemate) && !st.Fixing && w.group != tui.GroupNeedsYou {
+	if (st.State == store.PRNeedsAttention || st.Stalemate) && !st.Fixing && st.FixHeld == "" && w.group != tui.GroupNeedsYou {
 		w = attentionWait(st, n)
 	}
 	w = deployWait(w, st, st.Files, recordEnvs(st.Stagings))
@@ -130,7 +139,13 @@ func (s *screen) ownRow(st PRState) (tui.FactoryRow, tui.TaskCard) {
 		WaitingFor: cmp.Or(w.card, w.on.Who+": "+w.on.What), Links: w.links, FixNeeds: w.needs, FixReport: w.report,
 		PRInfo: cardPR(st, s.clock()), Stagings: row.Stagings}
 	card.Issue, card.IssueURL = config.Issue(st.Title, trackers)
-	return row, card
+	cards := tui.FactoryCards{Task: card}
+	if w.calls != nil && row.Group == tui.GroupNeedsYou {
+		q := *w.calls
+		q.TaskKey = key
+		cards.Question = &q
+	}
+	return row, cards
 }
 
 // screenPR is open PR st as a row's f, F, K and o act on it, your PR's or
