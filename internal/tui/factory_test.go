@@ -135,6 +135,16 @@ type fakeFactoryActions struct {
 	// "<call> <ref>" ("review owner/name#12", "fresh owner/name#12",
 	// "snooze 2h0m0s owner/name#12", "unsnooze", "mute", "unmute").
 	prActs []string
+	// callPlans are FixDecidePlan's calls and callPosts FixDecide's, as
+	// "<ref> <thread>=<text> | …" (a post bound to a plan adds " bound
+	// <ref> <kind> <head> <threads>"); callAsk, callBind, callPlanErr and
+	// callPostErr shape their answers (factory_calls_test.go). dones are
+	// FixDone's calls ("<ref> seen <digest>").
+	callPlans, callPosts     []string
+	callAsk                  string
+	callBind                 *DecideAsked
+	callPlanErr, callPostErr error
+	dones                    []string
 
 	preview   func(text, repo string) (NewTaskForm, error)
 	answerErr error
@@ -329,7 +339,7 @@ func (a *fakeFactoryActions) calls() int {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return len(a.starts) + len(a.answers) + len(a.decides) + len(a.stops) + len(a.retries) + len(a.acceptsQA) + len(a.finishes) +
-		len(a.fixes) + len(a.fixOffs) + len(a.aborts) + len(a.prActs) + len(a.rates) + len(a.ciFixes)
+		len(a.fixes) + len(a.fixOffs) + len(a.aborts) + len(a.prActs) + len(a.rates) + len(a.ciFixes) + len(a.callPosts) + len(a.dones)
 }
 
 // testClock is the screen's clock in tests: fixed until a test moves it.

@@ -32544,6 +32544,26 @@ skill versions); people add theirs to the sections before it, at the end of the 
     its needs-you case. So the comment never says "left to the operator" beside "waits on Magnum". This adds no
     prstatus word, so magnum's daemon reads the file as before, with no restart. The factory daemon writes the
     file, so this part needs `magnum factory install --drain`. The screen runs in the CLI.
+  - The send is plan first (S5, ruling O1). On a call card's recap, enter asks the daemon that fixes the PR for its
+    plan: a dry run of `--decide` through fixMain, as P and c ask theirs ("Plan your replies on <key>"). The words
+    of the plan go up as the y/N. The screen cuts the plan's first words (`dry run: would ` of magnum's, `would ` of
+    the factory's), puts the first letter up and adds "?". Then y sends `--decide` with the same replies in the
+    same order ("Post your replies on <key>"). Why: the factory refuses a y that names no Ref and Kind (askedFor),
+    and only the plan gives them (T7c's rule). One y with no plan leaves a factory PR's replies bound to nothing.
+    For a factory PR, the y is bound to the factory's plan (tui.DecideAsked, its Asked as it came). The decide
+    payload of the fix route now takes the screen's binding (fix_route.go), as merge and ci do. Magnum's PR has
+    no binding, as on the terminal. Its own refusals stay the guard: a thread with no open call, a loop that runs,
+    a held fix, a drain.
+  - What a plan needs to go up. A plan that answers away from the recap is held, and the rule says "enter on its
+    recap asks". A plan goes up only for the replies the recap shows now. If you change a reply while it runs,
+    enter drops it and plans the new replies. The y is followed (factoryQuestion.follow, set wherever a held plan
+    goes up): after it, the posted replies leave the batch and the card leaves, so a walk goes on. A refusal keeps
+    the replies on the recap, with the refusal in the footer. An answer that is no plan is the error. The
+    factory's says it "answered no plan" and names `magnum factory install`. Magnum's says "this daemon predates
+    the plan of your replies". Magnum's dry run of a fix it holds, which posts nothing, is the error in its own
+    words. The y of a factory's plan ten minutes old posts nothing.
+  - Ruling O3. An option posts its label exactly as the card draws it. The last option posts `Won't fix:
+    <your reason>`. You see each reply on the recap before your y.
   - Rows, in internal/factory/screen_calls_test.go, each failing first on the base. Magnum's PR and its factory
     twin: an author's call and a declined call, with the threads, links, words, options, move, revision, chip and
     e's report. The twin's raise goes through fixwork.AttentionMessage and is longer than 500 runes. The other rows:
@@ -32552,6 +32572,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
     magnum's held fix after a restart, and the factory's queued cycle 1. The status file of such a PR for both
     owners. A published task's card with its own questions first, the chip, and the revision. A mutant of each guard fails its row. No migration, no
     new key, no internal/engine file.
+  - Rows of the screen and the send, each failing first on the base. In internal/tui/factory_calls_test.go: the
+    card, its recap and the send, with the golden frames calls-* at 100 and 140 columns. In
+    internal/cli/screen_decide_test.go: the plan and the post for both owners, R1 with no factory daemon, and an
+    answer that is no plan.
 
 ## Learned rules
 

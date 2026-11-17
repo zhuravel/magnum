@@ -336,6 +336,24 @@ func (a *factoryActions) FixCI(ctx context.Context, ref string, asked tui.CIFixA
 	return a.board.FixCI(ctx, ref, asked)
 }
 
+// FixDecidePlan is the plan of a call card's replies on PR ref, from the
+// daemon that fixes it (the board's actions route it by owner).
+func (a *factoryActions) FixDecidePlan(ctx context.Context, ref string, replies []tui.CallReply) (tui.ActionResult, error) {
+	if a.board == nil {
+		return tui.ActionResult{}, errNoBoard
+	}
+	return a.board.FixDecidePlan(ctx, ref, replies)
+}
+
+// FixDecide posts a call card's replies on PR ref, bound to their plan
+// (asked; nil for magnum's), after the screen's y.
+func (a *factoryActions) FixDecide(ctx context.Context, ref string, replies []tui.CallReply, asked *tui.DecideAsked) (tui.ActionResult, error) {
+	if a.board == nil {
+		return tui.ActionResult{}, errNoBoard
+	}
+	return a.board.FixDecide(ctx, ref, replies, asked)
+}
+
 // FixOff switches your PR ref out of autofix (off) or back in, as the
 // board's F does; the screen asked first.
 func (a *factoryActions) FixOff(ctx context.Context, ref string, off bool) (tui.ActionResult, error) {

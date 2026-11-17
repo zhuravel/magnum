@@ -1153,7 +1153,8 @@ func (m *factoryModel) advance(c *QuestionCard) {
 
 // recapKey is a key on the recap: a digit changes its question's answer,
 // esc goes back to the questions; on "the questions changed", enter shows
-// them again.
+// them again. On a call card's recap enter plans the post of its replies
+// (planReplies).
 func (m *factoryModel) recapKey(k string) (tea.Cmd, bool) {
 	c := m.data.Cards[m.task].Question
 	if c == nil || len(c.Questions) == 0 {
@@ -1162,6 +1163,10 @@ func (m *factoryModel) recapKey(k string) (tea.Cmd, bool) {
 			return nil, true
 		}
 		return nil, false
+	}
+	if c.Calls != nil && k == "enter" {
+		shown, _ := m.questionCard()
+		return m.planReplies(shown), true
 	}
 	if ch := m.q.changed; ch != nil {
 		switch k {

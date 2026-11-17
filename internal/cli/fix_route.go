@@ -323,7 +323,8 @@ type factoryFixReq struct {
 
 // factoryFixRequest is fix action o on PR pr as the factory daemon takes it,
 // seen the attention --done lifts (the PR's last_error). A screen's binding
-// (o.factoryAsked) goes on a merge or a CI fix as the plan named it.
+// (o.factoryAsked) goes on a merge, a CI fix or a decide as the plan named
+// it; with none (the terminal, --yes) a decide stays unbound until its y.
 func factoryFixRequest(pr factory.PRRef, o fixOpts, seen string) factoryFixReq {
 	surface := cmp.Or(o.surface, "cli")
 	switch {
@@ -344,7 +345,7 @@ func factoryFixRequest(pr factory.PRRef, o fixOpts, seen string) factoryFixReq {
 		for _, d := range o.decisions { // magnum's {Thread, Text} is the factory's {Thread, Reply}
 			ds = append(ds, factory.FixDecision{Thread: d.Thread, Reply: d.Text})
 		}
-		p := &factory.FixDecidePayload{PRRef: pr, Decide: ds, DryRun: o.dryRun, Surface: surface}
+		p := &factory.FixDecidePayload{PRRef: pr, Decide: ds, DryRun: o.dryRun, Asked: o.factoryAsked, Surface: surface}
 		return factoryFixReq{kind: factory.ReqFixDecide, payload: p, bind: func(a *factory.FixAsked) { p.Asked = a },
 			dry: func() any { return factory.FixDecidePayload{PRRef: pr, Decide: ds, DryRun: true, Surface: surface} }}
 	case o.off || o.on:

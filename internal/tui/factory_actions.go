@@ -76,11 +76,15 @@ type factoryQuestion struct {
 	// answers all it names: a staging deploy's migrations and its warning.
 	wrap bool
 	// plan says which row's plan the question is the next step of (E's
-	// staging deploy, P's merge of the parent), and at when the plan
-	// answered, by the screen's clock: past heldPlanFor its y sends
-	// nothing. nil for any other question.
+	// staging deploy, P's merge of the parent, a call card's replies), and
+	// at when the plan answered, by the screen's clock: past heldPlanFor its
+	// y sends nothing. nil for any other question.
 	plan *planOf
 	at   time.Time
+	// follow is what the screen does when the y's action ends (a call
+	// card's replies posted leave their card: followAnswer), set as the
+	// screen's asked whenever the plan's question goes up; nil for none.
+	follow *factoryFollow
 }
 
 // planOf is the row a plan's question belongs to: the row's id
@@ -214,13 +218,16 @@ func (b *factoryBar) heldMarker() string {
 }
 
 // heldKeyWhere is the key of plan p's question and where it works: E on
-// its row (home's or its card), P on its row on home.
+// its row (home's or its card), P on its row on home, enter on the recap
+// of the call card whose replies it plans.
 func heldKeyWhere(p *planOf) string {
 	switch {
 	case p == nil:
 		return "its key"
 	case p.key == "P":
 		return "P on its row on home"
+	case p.key == "enter":
+		return "enter on its recap"
 	}
 	return p.key + " on its row"
 }

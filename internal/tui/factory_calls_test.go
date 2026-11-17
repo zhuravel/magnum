@@ -1,13 +1,17 @@
 package tui
 
 import (
+	"cmp"
 	"context"
+	"errors"
+	"fmt"
 	"os/exec"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -333,4 +337,238 @@ func TestCallCardFrames(t *testing.T) {
 			}
 		}
 	}
+}
+
+// replyWords are replies as the fake records them.
+func replyWords(replies []CallReply) string {
+	parts := make([]string, len(replies))
+	for i, r := range replies {
+		parts[i] = fmt.Sprintf("%d=%s", r.Thread, r.Text)
+	}
+	return strings.Join(parts, " | ")
+}
+
+func (a *fakeFactoryActions) FixDecidePlan(_ context.Context, ref string, replies []CallReply) (ActionResult, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.callPlans = append(a.callPlans, ref+" "+replyWords(replies))
+	if a.callPlanErr != nil {
+		return ActionResult{Text: a.callPlanErr.Error()}, a.callPlanErr
+	}
+	res := ActionResult{Text: "dry run", Ask: cmp.Or(a.callAsk, "Reply in 2 threads as zhuravel, then start fixing talkable#4602?")}
+	if a.callBind != nil {
+		b := *a.callBind
+		res.Decide = &b
+	}
+	return res, nil
+}
+
+func (a *fakeFactoryActions) FixDecide(_ context.Context, ref string, replies []CallReply, asked *DecideAsked) (ActionResult, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	call := ref + " " + replyWords(replies)
+	if asked != nil {
+		call += fmt.Sprintf(" bound %s %s %s %v %s", asked.Ref, asked.Kind, asked.Head, asked.Threads, asked.At.UTC().Format(time.RFC3339))
+	}
+	a.callPosts = append(a.callPosts, call)
+	if a.callPostErr != nil {
+		return ActionResult{}, a.callPostErr
+	}
+	return ActionResult{Text: fmt.Sprintf("replied in %d threads as zhuravel", len(replies))}, nil
+}
+
+// callCalls are the plans and the posts of call cards' replies.
+func (a *fakeFactoryActions) callCalls() (plans, posts []string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Clone(a.callPlans), slices.Clone(a.callPosts)
+}
+
+// wantCalls checks the plans and the posts the screen asked for.
+func (h *factoryHarness) wantCalls(plans, posts []string) {
+	h.t.Helper()
+	gotPlans, gotPosts := h.act.callCalls()
+	if !slices.Equal(gotPlans, plans) || !slices.Equal(gotPosts, posts) {
+		h.t.Errorf("plans %q and posts %q, want %q and %q", gotPlans, gotPosts, plans, posts)
+	}
+}
+
+// The replies of #4602's card as the tests answer it: the author's call's
+// option (b), and won't fix with a reason.
+const callReplies4602 = "example/talkable#4602 4322458360=(b) keep field choices, show every conflicting setting | " +
+	"4322458400=Won't fix: no migration here"
+
+// toCallsRecap answers #4602's two calls from home: its recap.
+func (h *factoryHarness) toCallsRecap() {
+	h.t.Helper()
+	h.open("#4602")
+	h.press("2", "2")
+	h.typeText("no migration here")
+	h.press("enter")
+	if h.m.view != fvRecap {
+		h.t.Fatalf("view %v, want the recap:\n%s", h.m.view, h.view())
+	}
+}
+
+// factoryDecideAsked is the factory's plan of #4602's replies.
+var factoryDecideAsked = DecideAsked{Ref: "example/talkable#4602", Kind: "fix_decide", Head: "a1b2c3d4e5f6",
+	Threads: []int64{4322458360, 4322458400}, At: factoryNow.Add(-time.Minute)}
+
+// boundPost is #4602's replies as the fake records them bound to the
+// factory's plan.
+func boundPost() string {
+	return callReplies4602 + " bound example/talkable#4602 fix_decide a1b2c3d4e5f6 [4322458360 4322458400] " +
+		factoryDecideAsked.At.UTC().Format(time.RFC3339)
+}
+
+// On the recap of the calls enter asks the PR's daemon for its plan (a
+// dry run, "Plan your replies on #4602"), whose words go up as the y/N; n
+// posts nothing, and y posts the same replies in the same order, bound to
+// the factory's plan as it came.
+func TestEnterOnTheCallsRecapPlansAndYPostsTheRepliesBoundToThePlan(t *testing.T) {
+	h, _ := testCalls(t, 140, 40)
+	h.act.callBind = &factoryDecideAsked
+	h.act.callAsk = "Reply in 2 threads as zhuravel, then queue a fix of magnum's review on example/talkable#4602 at a1b2c3d (cycle 1 of 3)?"
+	h.toCallsRecap()
+	h.press("enter")
+	mustContain(t, h.view(), "Reply in 2 threads as zhuravel, then queue a fix", "y/N")
+	h.wantCalls([]string{callReplies4602}, nil)
+	h.press("n")
+	h.wantCalls([]string{callReplies4602}, nil)
+	h.press("enter", "y")
+	h.wantCalls([]string{callReplies4602, callReplies4602}, []string{boundPost()})
+	mustContain(t, h.view(), "replied in 2 threads as zhuravel")
+}
+
+// The replies posted leave the batch and the card: off a walk, home; on a
+// walk, the next card that needs you.
+func TestTheRepliesPostedLeaveTheCallCardAndTheWalkGoesOn(t *testing.T) {
+	h, _ := testCalls(t, 140, 40)
+	h.press("a") // PR-12360's call card, the oldest
+	h.press("1")
+	h.typeText("keep the old key")
+	h.press("enter", "enter", "y")
+	if h.m.view != fvQuestion || h.m.task != -72 {
+		t.Fatalf("after the post: view %v of %d, want the walk on #4602's call card", h.m.view, h.m.task)
+	}
+	if h.m.batches[3] != nil {
+		t.Errorf("the posted replies stay in the batch: %+v", h.m.batches[3])
+	}
+
+	h2, _ := testCalls(t, 140, 40)
+	h2.toCallsRecap()
+	h2.press("enter", "y")
+	if h2.m.view != fvHome || h2.m.batches[-72] != nil {
+		t.Errorf("after the post: view %v, batch %+v; want home and no batch", h2.m.view, h2.m.batches[-72])
+	}
+}
+
+// A refused post keeps the replies on the recap, with the refusal in the
+// footer: nothing was posted, so nothing leaves.
+func TestARefusedDecideKeepsTheRepliesOnTheRecap(t *testing.T) {
+	h, _ := testCalls(t, 140, 40)
+	h.act.callPostErr = errors.New("example/talkable#4602: the fixer left you no call in thread 4322458400; nothing was posted")
+	h.toCallsRecap()
+	h.press("enter", "y")
+	if h.m.view != fvRecap || h.m.task != -72 {
+		t.Fatalf("after a refusal: view %v of %d, want the recap", h.m.view, h.m.task)
+	}
+	c, _ := h.m.questionCard()
+	if answers, _ := h.m.batchOf(c); len(answers) != 2 {
+		t.Errorf("the batch %v, want both replies kept", answers)
+	}
+	mustContain(t, h.view(), "failed: example/talkable#4602: the fixer left you no call in thread 4322458400", "(b) keep field choices",
+		"Won't fix: no migration here")
+}
+
+// startCallsPlan presses enter on #4602's recap and gives back the plan's
+// command without running it: its answer comes when the test runs it.
+func (h *factoryHarness) startCallsPlan() tea.Cmd {
+	h.t.Helper()
+	h.toCallsRecap()
+	next, cmd := h.m.Update(keyMsg("enter"))
+	h.m = next.(factoryModel)
+	if h.m.bar.busy == "" {
+		h.t.Fatalf("enter started no plan:\n%s", h.view())
+	}
+	return cmd
+}
+
+// A plan that answers away from the recap (here: after esc to home) is
+// held, and the rule says enter on its recap asks; enter there puts it up
+// without a second plan, and its y posts and leaves the card, as at once.
+// A plan of replies you changed since never goes up, not even on the
+// recap, and enter plans the replies anew, whether you were back on the
+// recap or still on a call when it answered.
+func TestAPlanThatAnswersAwayFromTheRecapIsHeldForEnterThere(t *testing.T) {
+	h, _ := testCalls(t, 140, 40)
+	h.act.callBind = &factoryDecideAsked
+	plan := h.startCallsPlan()
+	h.press("esc", "esc")
+	h.run(plan)
+	if h.m.view != fvHome || h.m.bar.asking != nil {
+		t.Fatalf("view %v asking %+v, want home with the plan held", h.m.view, h.m.bar.asking)
+	}
+	h.expireNote()
+	mustContain(t, h.view(), "plan of #4602 ready: enter on its recap asks")
+	h.open("#4602")
+	if h.m.view != fvRecap {
+		t.Fatalf("view %v, want the recap", h.m.view)
+	}
+	mustNotContain(t, h.view(), "y/N")
+	h.press("enter")
+	mustContain(t, h.view(), "y/N")
+	h.press("y")
+	h.wantCalls([]string{callReplies4602}, []string{boundPost()})
+	if h.m.view != fvHome || h.m.batches[-72] != nil {
+		t.Errorf("after the post: view %v, batch %+v; want home and no batch", h.m.view, h.m.batches[-72])
+	}
+
+	for name, back := range map[string]bool{"back on the recap": true, "still on the call": false} {
+		h2, _ := testCalls(t, 140, 40)
+		plan = h2.startCallsPlan()
+		h2.press("1") // to the first call: its reply changes while the plan runs
+		if back {
+			h2.press("1") // option (a): the recap again, before the plan answers
+		}
+		h2.run(plan)
+		if !back {
+			h2.press("1")
+		}
+		if h2.m.view != fvRecap || h2.m.bar.asking != nil {
+			t.Fatalf("%s: view %v asking %+v, want the recap with the old plan held", name, h2.m.view, h2.m.bar.asking)
+		}
+		h2.press("enter")
+		plans, _ := h2.act.callCalls()
+		if len(plans) != 2 || !strings.Contains(plans[1], "4322458360=(a) decide a renamed record as a whole") {
+			t.Errorf("%s: plans %q, want the changed replies planned anew", name, plans)
+		}
+	}
+}
+
+// A plan of the factory's binds its y to it for ten minutes: one that old
+// posts nothing, and the footer says so.
+func TestADecidePlanTenMinutesOldPostsNothing(t *testing.T) {
+	h, _ := testCalls(t, 140, 40)
+	h.act.callBind = &factoryDecideAsked
+	h.toCallsRecap()
+	h.press("enter")
+	mustContain(t, h.view(), "y/N")
+	h.clock.add(heldPlanFor)
+	h.press("y")
+	h.wantCalls([]string{callReplies4602}, nil)
+	mustContain(t, h.view(), "taken down, the plan waited 10 min")
+}
+
+// Magnum's plan binds nothing: a y on magnum's PR after its plan was held
+// and raised on the recap posts the same replies, unbound, as `magnum fix
+// --decide` on a terminal; magnum's own refusals guard it.
+func TestAMagnumPRsYAfterAHeldPlanPostsTheSameRepliesUnbound(t *testing.T) {
+	h, _ := testCalls(t, 140, 40)
+	plan := h.startCallsPlan()
+	h.press("esc", "esc")
+	h.run(plan)
+	h.open("#4602")
+	h.press("enter", "y")
+	h.wantCalls([]string{callReplies4602}, []string{callReplies4602})
 }

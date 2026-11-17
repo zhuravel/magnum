@@ -16,8 +16,10 @@ package tui
 import (
 	"context"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -167,4 +169,94 @@ func trimCallAnswer(o CardOption, text string) string {
 		return text
 	}
 	return o.Lead + strings.TrimSpace(text)
+}
+
+// CallReply is a reply of a call card that goes out as you: the thread
+// (the id of its first comment) and the reply's words.
+type CallReply struct {
+	Thread int64
+	Text   string
+}
+
+// DecideAsked is what a call card's y/N binds the post of its replies to:
+// the factory's plan of them (FixDecidePlan's Decide), its Ref and Kind as
+// the factory daemon gave them (the screen never fills them: the factory
+// refuses a y that names another PR or kind, or neither), the PR's head,
+// the threads in reply order and when it planned them; the factory refuses
+// the post when they moved, or after ten minutes. Magnum's plan binds
+// nothing (nil), as `magnum fix --decide` on a terminal.
+type DecideAsked struct {
+	Ref, Kind, Head string
+	Threads         []int64
+	At              time.Time
+}
+
+// callFollow is what the post of call card c's replies sends and does
+// after: its replies, in the card's order, each reply of the batch that
+// the factory does not have, and their follow (followAnswer: the posted
+// replies leave the batch and the card leaves, as a task's answers do),
+// whose sent are the replies by their batch key.
+func (m factoryModel) callFollow(c QuestionCard) ([]CallReply, *factoryFollow) {
+	answers, _ := m.batchOf(c)
+	f := &factoryFollow{kind: followAnswer, task: m.task, rev: c.Revision, sent: map[string]string{}, sentNeedless: map[string]string{}}
+	var replies []CallReply
+	for i, q := range c.Questions {
+		if text, ok := answers[i]; ok {
+			replies = append(replies, CallReply{Thread: q.Thread, Text: text})
+			f.sent[batchKey(q)] = text
+		}
+	}
+	return replies, f
+}
+
+// repliesStand reports whether plan question q may go up on the open call
+// card: a plan of other replies than its recap's now (you changed one
+// while it ran) never does, and enter plans them anew. Any other plan
+// stands.
+func (m factoryModel) repliesStand(q *factoryQuestion) bool {
+	if q.follow == nil || q.follow.kind != followAnswer {
+		return true
+	}
+	c, ok := m.questionCard()
+	if !ok || c.Calls == nil {
+		return false
+	}
+	_, f := m.callFollow(c)
+	return maps.Equal(f.sent, q.follow.sent)
+}
+
+// planReplies is enter on a call card's recap (S5): the plan of
+// `magnum fix --decide` with the recap's replies, from the daemon that
+// fixes the PR (FixDecidePlan, a dry run that posts nothing), whose words
+// go up as the y/N, wrapped; y posts the same replies in the same order
+// (FixDecide), bound to the factory's plan (nil for magnum's). A plan of
+// these replies held since it answered away from the recap goes up
+// instead; one of other replies is dropped and they are planned anew. The
+// y's end is followed: the replies posted leave the batch and the card.
+func (m *factoryModel) planReplies(c QuestionCard) tea.Cmd {
+	replies, f := m.callFollow(c)
+	task, ref, key := m.task, c.Calls.Ref, cleanText(c.TaskKey)
+	if len(replies) == 0 {
+		return m.note("no reply to post: answer a call first")
+	}
+	if i := m.bar.heldOf(&planOf{row: task, key: "enter"}); i >= 0 && !maps.Equal(m.bar.held[i].q.follow.sent, f.sent) {
+		m.bar.unhold(i) // a plan of other replies: these are planned anew
+	}
+	if cmd, held := m.raiseHeldPlan(task, "enter", ""); held {
+		return cmd
+	}
+	if m.act == nil {
+		return m.note(noActions)
+	}
+	act := m.act
+	return m.bar.start("Plan your replies on "+key, func(ctx context.Context) (ActionResult, error) {
+		res, err := act.FixDecidePlan(ctx, ref, replies)
+		if err == nil && res.Ask != "" {
+			asked := res.Decide
+			res.nextFactory = &factoryQuestion{sentence: res.Ask, label: "Post your replies on " + key, wrap: true, follow: f,
+				plan: &planOf{row: task, view: fvRecap, key: "enter", name: key, ref: ref},
+				run:  func(ctx context.Context) (ActionResult, error) { return act.FixDecide(ctx, ref, replies, asked) }}
+		}
+		return res, err
+	})
 }

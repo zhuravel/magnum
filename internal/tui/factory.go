@@ -243,6 +243,15 @@ type FactoryActions interface {
 	// as its y/N and whose CIFix binds the start), then the CI fix so bound.
 	FixCIPlan(ctx context.Context, ref string) (ActionResult, error)
 	FixCI(ctx context.Context, ref string, asked CIFixAsked) (ActionResult, error)
+	// FixDecidePlan and FixDecide are a call card's send (factory_calls.go):
+	// the plan of `magnum fix --decide` with replies, in their order, from
+	// the daemon that fixes PR ref (a dry run, whose Ask the screen puts as
+	// its y/N and whose Decide, the factory's alone, binds the post), then
+	// the replies posted as you in their threads, the same ones in the same
+	// order, bound to asked (nil: unbound, as magnum's decide on a
+	// terminal).
+	FixDecidePlan(ctx context.Context, ref string, replies []CallReply) (ActionResult, error)
+	FixDecide(ctx context.Context, ref string, replies []CallReply, asked *DecideAsked) (ActionResult, error)
 	Abort(ctx context.Context, ref string) (ActionResult, error)
 	OpenPR(ctx context.Context, ref string) (ActionResult, error)
 	Review(ctx context.Context, ref string, o ReviewOpts) (ActionResult, error)
@@ -662,8 +671,8 @@ func (m *factoryModel) update(msg tea.Msg) tea.Cmd {
 		f := m.inflight
 		m.inflight = nil
 		cmd, _ := m.bar.update(msg)
-		if q := msg.next; q != nil && msg.err == nil && q.plan != nil && m.planHere(*q.plan) { // still where its key was pressed
-			m.bar.raiseHeld(q.plan.row, q.plan.key)
+		if q := msg.next; q != nil && msg.err == nil && q.plan != nil && m.planHere(*q.plan) && m.repliesStand(q) { // still where its key was pressed
+			m.raiseHeld(q.plan.row, q.plan.key)
 		}
 		return tea.Batch(cmd, m.followed(f, msg.err))
 	case factoryExpireMsg:
@@ -825,10 +834,11 @@ func (m *factoryModel) cardGone() tea.Cmd {
 // planHere reports whether the operator is still on the view and the row
 // where the key of plan p was pressed: home with p's row under the cursor
 // (the filter not typed), or that row's card, the same of the two, the
-// menu closed and no question or chooser up. The plan's question goes up
-// at once there; anywhere else it is held, for its key on its row
-// (factoryBar.raiseHeld), and never comes up by itself: the recap draws
-// its own question, the other cards and the form cut one, the form and
+// menu closed and no question or chooser up; for a call card's replies, the
+// recap of that row's call card. The plan's question goes up at once there;
+// anywhere else it is held, for its key on its row (factoryBar.raiseHeld),
+// and never comes up by itself: a task's recap draws its own question, the
+// other cards and the form cut one, the form and
 // the filter take a y as text, the help and the log draw one cut line, and
 // another row, or the row's other view, is not where it was asked.
 func (m factoryModel) planHere(p planOf) bool {
@@ -841,8 +851,19 @@ func (m factoryModel) planHere(p planOf) bool {
 		return ok && !m.filtering && r.ID == p.row
 	case fvTask:
 		return m.task == p.row
+	case fvRecap: // the recap of that row's call card, which draws the plan's question as its y/N
+		return m.task == p.row && m.callCard()
 	}
 	return false
+}
+
+// raiseHeld puts up the held question of row's plan by key
+// (factoryBar.raiseHeld), with what follows its y (factoryQuestion.follow:
+// a call card's replies posted leave their card) as the screen's asked.
+func (m *factoryModel) raiseHeld(row int64, key string) {
+	if m.bar.raiseHeld(row, key) {
+		m.asked = m.bar.asking.follow
+	}
 }
 
 // heldPlanFor is how long a held plan waits for its key on its row:

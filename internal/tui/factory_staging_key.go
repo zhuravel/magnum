@@ -95,7 +95,7 @@ func (m *factoryModel) raiseHeldPlan(row int64, key, why string) (cmd tea.Cmd, h
 	case m.bar.busy != "":
 		return m.bar.show("wait: "+m.bar.busy+" runs", factoryFlashWait), true
 	}
-	m.bar.raiseHeld(row, key)
+	m.raiseHeld(row, key)
 	return nil, true
 }
 

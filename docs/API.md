@@ -38717,6 +38717,10 @@ type ActionResult struct {
 	// CIFix is what a CI fix's plan (FixCIPlan) binds its start to, which y
 	// sends (FixCI); nil for none.
 	CIFix *CIFixAsked
+	// Decide is what the factory's plan of a call card's replies
+	// (FixDecidePlan) binds their post to, which y sends (FixDecide); nil
+	// for none, and for magnum's plan, which binds nothing.
+	Decide *DecideAsked
 
 	// Has unexported fields.
 }
@@ -38813,6 +38817,13 @@ type CIInfo struct {
 	Blocked string
 }
     CIInfo is the head commit's CI as the board shows it.
+
+type CallReply struct {
+	Thread int64
+	Text   string
+}
+    CallReply is a reply of a call card that goes out as you: the thread (the id
+    of its first comment) and the reply's words.
 
 type CardAgent struct {
 	Name, Why, Now, State string
@@ -39177,6 +39188,19 @@ type DashboardSource interface {
     DashboardSource supplies the dashboard's data; Gather is called once per
     refresh, never concurrently with itself.
 
+type DecideAsked struct {
+	Ref, Kind, Head string
+	Threads         []int64
+	At              time.Time
+}
+    DecideAsked is what a call card's y/N binds the post of its replies to:
+    the factory's plan of them (FixDecidePlan's Decide), its Ref and Kind as the
+    factory daemon gave them (the screen never fills them: the factory refuses
+    a y that names another PR or kind, or neither), the PR's head, the threads
+    in reply order and when it planned them; the factory refuses the post
+    when they moved, or after ten minutes. Magnum's plan binds nothing (nil),
+    as `magnum fix --decide` on a terminal.
+
 type Digest struct {
 	Since time.Time
 	Done  []string
@@ -39220,6 +39244,15 @@ type FactoryActions interface {
 	// as its y/N and whose CIFix binds the start), then the CI fix so bound.
 	FixCIPlan(ctx context.Context, ref string) (ActionResult, error)
 	FixCI(ctx context.Context, ref string, asked CIFixAsked) (ActionResult, error)
+	// FixDecidePlan and FixDecide are a call card's send (factory_calls.go):
+	// the plan of `magnum fix --decide` with replies, in their order, from
+	// the daemon that fixes PR ref (a dry run, whose Ask the screen puts as
+	// its y/N and whose Decide, the factory's alone, binds the post), then
+	// the replies posted as you in their threads, the same ones in the same
+	// order, bound to asked (nil: unbound, as magnum's decide on a
+	// terminal).
+	FixDecidePlan(ctx context.Context, ref string, replies []CallReply) (ActionResult, error)
+	FixDecide(ctx context.Context, ref string, replies []CallReply, asked *DecideAsked) (ActionResult, error)
 	Abort(ctx context.Context, ref string) (ActionResult, error)
 	OpenPR(ctx context.Context, ref string) (ActionResult, error)
 	Review(ctx context.Context, ref string, o ReviewOpts) (ActionResult, error)
