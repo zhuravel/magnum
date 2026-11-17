@@ -1,0 +1,11 @@
+ magnum factory · #4602 · your replies                                                                                             esc back 
+ Coupon rounding · nothing is posted yet
+
+ 1  Colliding records publish another record's settings
+    (b) keep field choices, show every conflicting setting
+ 2  magnum's P2 at app/models/merger.rb:301
+    Won't fix: the rename keeps the old key, so no migration is needed
+
+ When you send: 2 replies go out as you in their threads, and claude-fix builds them: the fix, or the won't-fix reply you chose.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ enter plans the post · 1-2 change a reply · d done on GitHub · esc back

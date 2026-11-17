@@ -1,0 +1,170 @@
+package tui
+
+// The call card (QuestionCard.Calls): the decision calls a PR's fixer left
+// you, each a question of the card the factory builds (its
+// screen_calls.go), answered as the task's questions are (1-9 the fixer's
+// options, your own words, won't fix with your reason) and kept by thread,
+// not by question text, since two calls can say the same. Its recap shows
+// each reply exactly as it will be posted, as you, in its thread; enter
+// asks the PR's daemon for its plan of `magnum fix --decide` (a dry run),
+// whose words go up as the y/N, and y posts the replies, bound to that plan
+// (factory_actions.go's DecideAsked). b opens a call's thread and e the
+// fixer's report, asking nothing; d marks what the fixer left done on
+// GitHub, as the board's d. Nothing of the fixer's words is acted on: the
+// screen draws them, and only the reply you picked or typed goes out.
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+
+	tea "charm.land/bubbletea/v2"
+)
+
+// batchKey is what a batch keeps the answer of question q by: its text, or
+// on a call card its thread (two calls can have one text).
+func batchKey(q CardQuestion) string {
+	if q.Thread != 0 {
+		return "thread " + strconv.FormatInt(q.Thread, 10)
+	}
+	return q.Text
+}
+
+// optionAnswer is what option o of card c answers: on a call card its label
+// exactly as the card draws it (cleaned: the reply posted is the reply you
+// saw), else what it sends (optionSends).
+func optionAnswer(c *QuestionCard, o CardOption) string {
+	if c != nil && c.Calls != nil {
+		return cleanText(o.Label)
+	}
+	return optionSends(o)
+}
+
+// callCard reports whether the card of the open view is a call card.
+func (m factoryModel) callCard() bool {
+	c := m.data.Cards[m.task].Question
+	return c != nil && c.Calls != nil
+}
+
+// callReplyLabel is the typed line's label on a call card: your reason
+// after "Won't fix: " for an option with a Lead, else your own reply.
+func callReplyLabel(o CardOption) string {
+	if o.Lead != "" {
+		return "Why won't you fix it · enter takes it · esc drops it"
+	}
+	return "Your reply · enter takes it · esc drops it"
+}
+
+// openThread is b on a call card: the call's thread on GitHub in the
+// browser, asking nothing, as the board's b opens a PR.
+func (m *factoryModel) openThread(q CardQuestion) tea.Cmd {
+	switch {
+	case m.act == nil:
+		return m.note(noActions)
+	case q.URL == "":
+		return m.note("no link of this call's thread")
+	}
+	act, url, key := m.act, q.URL, m.taskKey(m.task)
+	return m.bar.start("Open the thread of "+key+"'s call in the browser", func(ctx context.Context) (ActionResult, error) {
+		if err := act.OpenBrowser(ctx, url); err != nil {
+			return ActionResult{}, err
+		}
+		return ActionResult{Text: "opened the thread of " + key + "'s call: " + url}, nil
+	})
+}
+
+// callHints are the key hints of call card c's question q: the options,
+// the mark, the thread, the fixer's report (its name, the fixer's), done
+// on GitHub and back.
+func callHints(c QuestionCard, q CardQuestion) []hint {
+	var hs []hint
+	switch n := len(q.Options); {
+	case n == 1:
+		hs = append(hs, hint{"1", "pick"})
+	case n > 1:
+		hs = append(hs, hint{fmt.Sprintf("1-%d", n), "pick"})
+	}
+	hs = append(hs, hint{"j k", "move"}, hint{"enter", "take"})
+	if q.URL != "" {
+		hs = append(hs, hint{"b", "thread"})
+	}
+	if c.Calls != nil && c.Calls.Fixer != "" {
+		hs = append(hs, hint{reportKey, c.Calls.Fixer + ".md"})
+	}
+	return append(hs, hint{"d", "done on GitHub"}, hint{"esc", "back"})
+}
+
+// callRecapHints are the key hints of a call card's recap of n calls.
+func callRecapHints(n int) []hint {
+	pick := "1"
+	if n > 1 {
+		pick = fmt.Sprintf("1-%d", n)
+	}
+	return []hint{{"enter", "plans the post"}, {pick, "change a reply"}, {"d", "done on GitHub"}, {"esc", "back"}}
+}
+
+// callWhere is the title line's words of call cur of card c: the call
+// alone, or its place among them, then its priority and place.
+func callWhere(c QuestionCard, cur int) string {
+	where := "the fixer left you a call"
+	if n := len(c.Questions); n > 1 {
+		where = fmt.Sprintf("call %d of %d", cur+1, n)
+	}
+	if place := c.Questions[cur].Place; place != "" {
+		where += " · " + place
+	}
+	return where
+}
+
+// callRecapSummary is the paragraph under a call card's replies: what goes
+// out when you send them, as you, and who builds them.
+func callRecapSummary(c QuestionCard, replies int) string {
+	if replies == 0 {
+		return ""
+	}
+	fixer := "the fixer"
+	if c.Calls != nil && c.Calls.Fixer != "" {
+		fixer = c.Calls.Fixer
+	}
+	if replies == 1 {
+		return "When you send: 1 reply goes out as you in its thread, and " + fixer +
+			" builds it: the fix, or the won't-fix reply you chose."
+	}
+	return fmt.Sprintf("When you send: %d replies go out as you in their threads, and %s builds them: "+
+		"the fix, or the won't-fix reply you chose.", replies, fixer)
+}
+
+// callReplies counts the replies of a call card's batch that go out.
+func callReplies(qs []CardQuestion) int {
+	n := 0
+	for _, q := range qs {
+		if q.Answer != "" && !q.sent {
+			n++
+		}
+	}
+	return n
+}
+
+// callTitle is the facts line of call card c: the PR's title, when the
+// fixer left the calls, and that its fixer starts after your y.
+func (p *cardPainter) callFacts(c QuestionCard) string {
+	left := ""
+	if !c.Asked.IsZero() {
+		left = "left " + agoText(p.now.Sub(c.Asked))
+	}
+	fixer := "the fixer"
+	if c.Calls.Fixer != "" {
+		fixer = c.Calls.Fixer
+	}
+	return p.factsLine(c.Title, left, fixer+" starts after your y")
+}
+
+// trimCallAnswer is a typed reply of a call card: your words after the
+// option's lead, if it has one.
+func trimCallAnswer(o CardOption, text string) string {
+	if o.Lead == "" {
+		return text
+	}
+	return o.Lead + strings.TrimSpace(text)
+}

@@ -741,11 +741,12 @@ func (m *factoryModel) rebind() tea.Cmd {
 		}
 		kept := &factoryBatch{rev: c.Revision, answers: map[string]factoryAnswer{}, needless: map[string]string{}}
 		for _, q := range c.Questions {
-			if a, ok := b.answers[q.Text]; ok && (a.option < 0 || a.option < len(q.Options) && optionSends(q.Options[a.option]) == a.text) {
-				kept.answers[q.Text] = a
+			key := batchKey(q)
+			if a, ok := b.answers[key]; ok && (a.option < 0 || a.option < len(q.Options) && optionAnswer(c, q.Options[a.option]) == a.text) {
+				kept.answers[key] = a
 			}
-			if r, ok := b.needless[q.Text]; ok {
-				kept.needless[q.Text] = r
+			if r, ok := b.needless[key]; ok {
+				kept.needless[key] = r
 			}
 		}
 		m.batches[id] = kept
@@ -911,9 +912,11 @@ func (m factoryModel) heldGone(h heldPlan, now time.Time) string {
 }
 
 // keepRecapAsking keeps the recap's question up: the recap is one y for the
-// batch, and a key that is not y leaves it open and asking (spec 9.C).
+// batch, and a key that is not y leaves it open and asking (spec 9.C). A
+// call card's recap asks nothing by itself: its enter asks the daemon's
+// plan first, whose words are its y/N (factory_calls.go).
 func (m *factoryModel) keepRecapAsking() {
-	if m.view != fvRecap || m.q.changed != nil || m.bar.asking != nil || m.bar.busy != "" || m.act == nil {
+	if m.view != fvRecap || m.q.changed != nil || m.bar.asking != nil || m.bar.busy != "" || m.act == nil || m.callCard() {
 		return
 	}
 	c, ok := m.questionCard()
@@ -928,10 +931,10 @@ func (m *factoryModel) keepRecapAsking() {
 	answers, needless := m.batchOf(c)
 	f := &factoryFollow{kind: followAnswer, task: task, rev: rev, sent: map[string]string{}, sentNeedless: map[string]string{}}
 	for i, text := range answers {
-		f.sent[c.Questions[i].Text] = text
+		f.sent[batchKey(c.Questions[i])] = text
 	}
 	for i, why := range needless {
-		f.sentNeedless[c.Questions[i].Text] = why
+		f.sentNeedless[batchKey(c.Questions[i])] = why
 	}
 	act := m.act
 	_ = m.ask(f, sentence, func(ctx context.Context) (ActionResult, error) {
@@ -1407,7 +1410,11 @@ func (m factoryModel) homeHints() []hint {
 	r, ok := m.selectedRow()
 	switch {
 	case ok && r.yourPR():
-		hs = append(hs, hint{"enter", "PR card"}, hint{"f", "fix"}, hint{"F", prFixOffVerb(*r.PR)})
+		enter := "PR card"
+		if m.openVerb(r) == "answer" { // the call card of what its fixer left you
+			enter = "answer"
+		}
+		hs = append(hs, hint{"enter", enter}, hint{"f", "fix"}, hint{"F", prFixOffVerb(*r.PR)})
 		if r.PR.Fixing {
 			hs = append(hs, hint{"K", "stop"})
 		}
@@ -1505,7 +1512,7 @@ func (m factoryModel) unsent(id int64) (answered, total int, last time.Time, ok 
 			answered++
 			continue
 		}
-		if a, has := b.answers[q.Text]; has {
+		if a, has := b.answers[batchKey(q)]; has {
 			answered, ok = answered+1, true
 			if a.at.After(last) {
 				last = a.at

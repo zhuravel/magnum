@@ -120,6 +120,14 @@ var factoryKeyHelp = []struct {
 		{"enter", "take the marked one"}, {"−", "then a digit: the question was needless, and why"},
 		{"backspace", "the previous question"}, {"esc", "back, the answers kept"}}},
 	{"Recap", []hint{{"y", "send the batch (the one y)"}, {"1-9", "change that answer"}, {"esc", "back to the questions"}}},
+	{"Call card", []hint{{"", "the decision calls a PR's fixer left you (enter on its row, a walks to it): the finding, the fixer's words, " +
+		"its options, then your own reply and won't fix with why"},
+		{"1-9", "reply with that option, as the card draws it (nothing is posted yet)"}, {"j k", "move the mark"}, {"enter", "take the marked one"},
+		{"b", "the call's thread on GitHub (asks nothing)"}, {reportKey, "the fixer's report in the pager (asks nothing)"},
+		{"d", "you did what the fixer left on GitHub: the board's d, back to reviewed, no review (y/N)"},
+		{"esc", "back, the replies kept"},
+		{"recap", "each reply as it goes out, as you, in its thread: enter asks the PR's daemon for its plan, " +
+			"whose words are the y/N; y posts the replies and the fixer builds them; 1-9 change a reply"}}},
 	{"Ready card", []hint{{"d", "the diff in the pager"}, {"j k", "move the mark"}, {"1", "push + PR (y/N)"},
 		{"2", "send back: a reason's digit, then a note (y/N)"}, {"3", "drop: free the copy, keep the branch (y/N)"},
 		{"enter", "the marked one"},

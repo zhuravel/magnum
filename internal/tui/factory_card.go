@@ -152,7 +152,7 @@ func cleanQuestionCard(c QuestionCard) QuestionCard {
 		q.Options = slices.Clone(q.Options)
 		for j, o := range q.Options {
 			q.Options[j] = CardOption{Label: cleanText(o.Label), Means: cleanText(o.Means), Send: cleanText(o.Send), Own: o.Own,
-				Lead: cleanText(o.Lead)}
+				Lead: o.Lead} // the lead is what a reply starts with, never drawn: its space stays
 		}
 		qs[i] = q
 	}
@@ -565,6 +565,10 @@ func (p *cardPainter) questionCard(c QuestionCard, height int) string {
 		p.factsLine(c.Title, c.Kind, asked, starts),
 		"",
 	}
+	if c.Calls != nil && n > 0 { // a call card: the call and its place, and who starts after your y
+		head[0] = p.titleLine(p.chip(hint{"esc", "back"}), seg{c.TaskKey, p.st.Accent}, seg{callWhere(c, cur), noStyle})
+		head[1] = p.callFacts(c)
+	}
 	if n == 0 {
 		frame, _ := p.assemble(head, nil, 0, "", []string{p.hintsLine([]hint{{"esc", "back"}})}, height)
 		return frame
@@ -583,7 +587,7 @@ func (p *cardPainter) questionCard(c QuestionCard, height int) string {
 		rec = q.Recommended
 	}
 	parts.choice = p.optionList(q.Options, c.Cursor, rec, q.Why)
-	if rec < 0 && len(q.Options) > 0 {
+	if rec < 0 && len(q.Options) > 0 && c.Calls == nil { // a call card recommends nothing: the fixer left it to you
 		text := "no recommendation"
 		if q.Why != "" {
 			text += ": " + q.Why
@@ -593,7 +597,11 @@ func (p *cardPainter) questionCard(c QuestionCard, height int) string {
 		}
 		parts.choice = append(parts.choice, p.textRows(1, p.st.Dim, wrapText(text, p.wrapW(1), 2))...)
 	}
-	foot := []string{p.hintsLine(orHints(c.Hints, p.questionHints(c, q, cur)))}
+	own := p.questionHints(c, q, cur)
+	if c.Calls != nil {
+		own = callHints(c, q)
+	}
+	foot := []string{p.hintsLine(orHints(c.Hints, own))}
 	switch {
 	case c.Ask != "": // a key answers it first: it is drawn over the line you type
 		foot = p.askLines(c.Ask)
@@ -949,6 +957,11 @@ func (p *cardPainter) recap(c QuestionCard, height int) string {
 		p.factsLine(c.Title, c.Kind, "nothing is sent yet"),
 		"",
 	}
+	calls := c.Calls != nil
+	if calls { // each reply as it goes out, as you, in its thread
+		head[0] = p.titleLine(p.chip(hint{"esc", "back"}), seg{c.TaskKey, p.st.Accent}, seg{"your replies", noStyle})
+		head[1] = p.factsLine(c.Title, "nothing is posted yet")
+	}
 	numW := len(strconv.Itoa(len(qs)))
 	textX := 1 + numW + 2
 	var body []string
@@ -965,7 +978,7 @@ func (p *cardPainter) recap(c QuestionCard, height int) string {
 		}
 		tagW := ansi.StringWidth(tag)
 		ansW := p.width - cardTagMargin - tagW - 2 - textX
-		if ansW < 12 {
+		if ansW < 12 || calls { // a reply is drawn whole, with no tag
 			tag, ansW = "", p.width-1-textX
 		}
 		ps := []placed{at(textX, ansW, seg{q.Answer, noStyle})}
@@ -983,7 +996,11 @@ func (p *cardPainter) recap(c QuestionCard, height int) string {
 		}
 	}
 	answers, asks := splitAnswers(qs)
-	if text := p.recapSummary(c, answers, asks); text != "" {
+	summary := p.recapSummary(c, answers, asks)
+	if calls {
+		summary = callRecapSummary(c, callReplies(qs))
+	}
+	if text := summary; text != "" {
 		body = append(body, "")
 		lines := wrapText(text, p.wrapW(1), 0)
 		for i, l := range lines {
@@ -994,12 +1011,20 @@ func (p *cardPainter) recap(c QuestionCard, height int) string {
 			body = append(body, p.line(placed{1, p.width - 1, cl}))
 		}
 	}
-	foot := []string{p.hintsLine(orHints(c.Hints, []hint{{"esc", "back"}}))}
+	own := []hint{{"esc", "back"}}
+	if calls {
+		own = callRecapHints(len(qs))
+	}
+	foot := []string{p.hintsLine(orHints(c.Hints, own))}
 	msg := c.rule
 	switch {
 	case c.changed != nil:
 		msg, foot = p.changedFoot(*c.changed)
 	case c.sending:
+	case calls: // the y/N is the daemon's plan's, asked after enter
+		if c.Ask != "" {
+			foot = p.askLines(c.Ask)
+		}
 	default:
 		if q := recapQuestion(answers, asks); q != "" {
 			foot = p.askLines(q)

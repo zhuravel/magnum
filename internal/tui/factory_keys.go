@@ -921,7 +921,7 @@ func (m factoryModel) answered(task int64, q CardQuestion) bool {
 	if q.Answer != "" {
 		return true
 	}
-	_, ok := m.batches[task].answerOf(q.Text)
+	_, ok := m.batches[task].answerOf(batchKey(q))
 	return ok
 }
 
@@ -960,7 +960,7 @@ func (m factoryModel) nextOpen(c *QuestionCard, after int) int {
 func (m *factoryModel) setQuestion(c *QuestionCard, cur int) {
 	m.q.cur, m.q.cursor, m.q.reasons, m.q.typing = cur, -1, false, false
 	q := c.Questions[cur]
-	if a, ok := m.batches[m.task].answerOf(q.Text); ok && a.option >= 0 {
+	if a, ok := m.batches[m.task].answerOf(batchKey(q)); ok && a.option >= 0 {
 		m.q.cursor = a.option
 	} else if q.Recommended >= 0 && q.Recommended < len(q.Options) {
 		m.q.cursor = q.Recommended
@@ -984,12 +984,12 @@ func (m factoryModel) questionCard() (QuestionCard, bool) {
 			c.Questions[i].sent = true
 			continue
 		}
-		a, ok := b.answerOf(q.Text)
+		a, ok := b.answerOf(batchKey(q))
 		if !ok {
 			continue
 		}
 		q.AnsweredAt, q.Answer = a.at, a.text
-		if a.option >= 0 && a.option < len(q.Options) {
+		if a.option >= 0 && a.option < len(q.Options) && c.Calls == nil { // a call's reply is drawn as it goes out
 			o := q.Options[a.option]
 			q.Answer = lowerFirst(o.Label)
 			q.TookRecommendation = a.option == q.Recommended
@@ -1007,15 +1007,25 @@ func (m factoryModel) questionCard() (QuestionCard, bool) {
 	}
 	if m.q.typing {
 		t := lineTyped(m.input)
-		c.input = &cardInput{label: "Your answer · enter takes it · esc drops it", text: t.text, after: t.after}
+		label := "Your answer · enter takes it · esc drops it"
+		if q := c.Questions[c.Current]; c.Calls != nil && m.q.cursor >= 0 && m.q.cursor < len(q.Options) {
+			label = callReplyLabel(q.Options[m.q.cursor])
+		}
+		c.input = &cardInput{label: label, text: t.text, after: t.after}
 	}
 	c.changed = m.q.changed
 	c.sending = m.bar.busy != "" && m.inflight != nil && m.inflight.kind == followAnswer
 	c.rule = m.rule()
-	if m.view == fvQuestion { // the recap draws its own question
+	if m.view == fvQuestion || c.Calls != nil { // a task's recap draws its own question; a call card's is its plan's
 		c.Ask = m.bar.question()
 	}
-	if len(c.Questions) > 0 && m.view == fvQuestion {
+	switch {
+	case len(c.Questions) == 0:
+	case c.Calls != nil && m.view == fvQuestion:
+		c.Hints = callHints(c, c.Questions[c.Current])
+	case c.Calls != nil:
+		c.Hints = callRecapHints(len(c.Questions))
+	case m.view == fvQuestion:
 		p := newCardPainter(m.viewWidth(), m.st, m.g, m.now())
 		c.Hints = dropHints(p.questionHints(c, c.Questions[c.Current], c.Current), "z")
 	}
@@ -1031,10 +1041,10 @@ func (m factoryModel) batchOf(c QuestionCard) (answers, needless map[int]string)
 		return answers, needless
 	}
 	for i, q := range c.Questions {
-		if a, ok := b.answers[q.Text]; ok && !q.sent {
+		if a, ok := b.answers[batchKey(q)]; ok && !q.sent {
 			answers[i] = a.text
 		}
-		if r, ok := b.needless[q.Text]; ok {
+		if r, ok := b.needless[batchKey(q)]; ok {
 			needless[i] = r
 		}
 	}
@@ -1070,10 +1080,15 @@ func (m *factoryModel) questionKey(k string) (tea.Cmd, bool) {
 		case err == nil && i >= 1 && i <= len(factoryNeedlessReasons):
 			m.q.reasons = false
 			r := factoryNeedlessReasons[i-1]
-			m.batch(m.task, c).needless[q.Text] = r.key
+			m.batch(m.task, c).needless[batchKey(q)] = r.key
 			return m.note(fmt.Sprintf("question %d flagged needless: %s", cur+1, r.words)), true
 		}
 		return nil, true
+	}
+	if c.Calls != nil { // the call card's own keys
+		if k == "b" {
+			return m.openThread(q), true
+		}
 	}
 	switch k {
 	case "j", "down":
@@ -1082,6 +1097,9 @@ func (m *factoryModel) questionKey(k string) (tea.Cmd, bool) {
 		m.q.cursor = max(m.q.cursor-1, 0)
 	case "enter":
 		if m.q.cursor < 0 || m.q.cursor >= len(q.Options) {
+			if c.Calls != nil {
+				return m.note("nothing is marked: pick one (j k, or its digit)"), true
+			}
 			return m.note("no recommendation: pick one (j k, or its digit)"), true
 		}
 		return m.take(c, cur, m.q.cursor), true
@@ -1118,7 +1136,7 @@ func (m *factoryModel) take(c *QuestionCard, cur, i int) tea.Cmd {
 		m.input.SetValue("")
 		return nil
 	}
-	m.batch(m.task, c).answers[q.Text] = factoryAnswer{option: i, text: optionSends(o), at: m.now()}
+	m.batch(m.task, c).answers[batchKey(q)] = factoryAnswer{option: i, text: optionAnswer(c, o), at: m.now()}
 	m.advance(c)
 	return nil
 }
@@ -1195,7 +1213,11 @@ func (m *factoryModel) inputKey(msg tea.KeyPressMsg) tea.Cmd {
 		if c == nil || m.q.cur >= len(c.Questions) {
 			return nil
 		}
-		m.batch(m.task, c).answers[c.Questions[m.q.cur].Text] = factoryAnswer{option: -1, text: text, at: m.now()}
+		q := c.Questions[m.q.cur]
+		if m.q.cursor >= 0 && m.q.cursor < len(q.Options) { // an own option's lead: "Won't fix: " and your reason
+			text = trimCallAnswer(q.Options[m.q.cursor], text)
+		}
+		m.batch(m.task, c).answers[batchKey(q)] = factoryAnswer{option: -1, text: text, at: m.now()}
 		m.advance(c)
 		return nil
 	}
