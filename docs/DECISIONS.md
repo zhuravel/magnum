@@ -19887,6 +19887,50 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `TestEveryRoundRunnerReadsLinearIssuesWhenLinearIsOn` (app) and `TestLinearChangesTheInputsButNotTheReviewers`
     (evalrun).
 
+- **`magnum push` hands a fixer's lone merge with a blended workflow resolution to the daemon** (2026-11-17;
+  amends the rule of accfc593, 2026-11-08, "magnum push refuses only workflow files that differ from the base's",
+  in "A merge that carries the base's workflow files goes out with a Workflows token only the daemon mints"; it
+  lets a merge reach "A resolved merge that keeps the PR's own workflow changes is held for your y", 2026-11-12).
+  The switch day's sandbox matrix (M3): the PR's branch and its base both changed one step of
+  `.github/workflows/ci.yml`; the factory's fixer merged the base and kept both sides (`go test -race -shuffle=on
+  …`), and `magnum push` refused the merge ("the push changes .github/workflows/ci.yml, and the App may not push
+  workflows: list it under Needs you"). Under `MAGNUM_PUSH_NO_WORKFLOWS`, which `identity.FixerGitEnv` sets for
+  every App fixer, it refused each workflow file that differs from origin's base, and a blended resolution does.
+  The fix failed, the PR needed you, and no merge was held: 170e04da's hold starts from a merge already handed
+  over and changed no line of push.go, so no test ever ran push on a blended resolution. magnum's engine had the
+  same gap: one push.go serves both daemons' fixers.
+  - Now a base merge alone (`pushLoneMerge`: one merge whose first parent is the branch's head on GitHub, and
+    whose other parent is on the base, as `pushOwnCommits` checks) that changes workflow files is handed over
+    (exit 4, status `daemon`) whatever their content (`pushHandOver`). As the base has them, the words stay
+    ("magnum pushes it once your run ends"); otherwise they name the files (three, then "and N more"): "the
+    merge's workflow files differ from main's (.github/workflows/ci.yml), which the pane's token may not push:
+    magnum checks your resolution once your run ends and holds the merge for the operator's y, or leaves it to
+    the operator to merge by hand; list it under ## Pushed, push nothing more and end the run", never "Needs you".
+  - The daemons decide as since 2026-11-12, and no daemon file changed: `pushMerge` refuses the PR's own workflow
+    content, `holdMerge` holds it for the y only on the operator's own PR whose fixer App mints its Workflows
+    token, when the merge merges the tip GitHub names, and every other case needs you with the merge by hand.
+  - Why the 2026-11-08 refusal can go for this merge: it guarded workflow content an agent wrote that nobody
+    read; since 170e04da the operator's y on a held merge comes after `held-merge.diff`, which shows it. The
+    refusal stays for every other push that changes a workflow file away from the base's (a commit of the
+    fixer's, a fix beside a merge: Needs you), for the base's own workflow files with other commits ("push the
+    merge of <base> alone first"), and for `--ci`, whose block runs first and refuses any change to CI config, a
+    merge's included.
+  - `magnum push`'s help ("4: magnum takes the merge"), its `pushDaemon` doc and the README's commands table and
+    fixer App paragraph say so. The magnum-fix skill's exit-4 sentence is unchanged: what it tells the fixer to
+    do (list the merge under `## Pushed`, judge no finding, stop) is the same, and push's words say what follows.
+  - Tests, failing first on the base: in cli TestPushHandsALoneMergeThatBlendsAWorkflowStepToMagnum (a real
+    conflict of one step of ci.yml resolved with both sides kept: exit 4, nothing pushed, the file named, never
+    Needs you) and TestPushRefusesAWorkflowFileThatDiffersFromTheBases's "the base's changed in the merge", which
+    pinned the 2026-11-08 refusal and now expects the handover. Guards, passing on the base by design:
+    TestPushRefusesABlendedWorkflowMergeWithAFixOnTopOrForACIFix (that merge with a fix on top; a CI fix's lone
+    merge with `--ci`), TestPushRefusesAWorkflowChangeForAnApp and that test's other two rows. Mutants, each
+    failing rows: the blended case kept on the refusal; any commit handed over; the lone-merge check cut (any merge
+    in the push); the handover checked before the `--ci` block. The daemons' twins, engine's and factory's
+    TestAHandedMergeThatKeepsThePRsOwnWorkflowChangesIsHeldForYourY and
+    TestPOnAHeldMergePushesItWithTheWorkflowsTokenAfterTheBoundY, already covered a handed merge that keeps the
+    PR's own workflow changes: they carry the blended step now, pass on the base (the daemons hold such a merge;
+    only push kept it from them) and fail when `holdMerge` holds nothing.
+
 ## The factory (2026-11-03)
 
 `magnum factory` and its first milestone (1a); the design is

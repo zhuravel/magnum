@@ -55,9 +55,11 @@ const (
 	// pushRejected: the branch moved on GitHub since HEAD's base ("fetch
 	// first"): the fixer runs the fix-sync line.
 	pushRejected = 3
-	// pushDaemon: HEAD is the base merge alone, and it carries the base's
-	// own workflow files, which the pane's token may not push: magnum's
-	// daemon pushes it once the run ends (the fixer lists it and stops).
+	// pushDaemon: HEAD is the base merge alone, and it changes workflow
+	// files, which the pane's token may not push: magnum's daemon takes it
+	// once the run ends (the fixer lists it and stops), and pushes it when
+	// they are the base's own, else checks the fixer's resolution and holds
+	// it for the operator's y, or leaves it to the operator.
 	pushDaemon = 4
 )
 
@@ -113,16 +115,18 @@ func newPushCmd(c *Context) *cobra.Command {
 			"argument, a pane without the bot's "+
 			"GIT_AUTHOR_EMAIL and GIT_COMMITTER_EMAIL, and an origin of another repository; then (exit 2) a commit on "+
 			"the first-parent chain it would add that is not the bot's, a merge of anything but the base, and, with "+
-			"MAGNUM_PUSH_NO_WORKFLOWS=1, a change under .github/workflows that differs from the base's on origin (list "+
-			"it under Needs you), and with --ci (a CI fix's push line) a change to CI config (.github/workflows, "+
-			".github/actions, .github/bin, an action.yml) that differs from the base's. A base merge alone that carries the base's own workflow files, as the base has them, "+
-			"is exit 4 (daemon): the pane's token may not push them, and magnum's daemon pushes the merge once the run "+
-			"ends. HEAD that does not "+
+			"MAGNUM_PUSH_NO_WORKFLOWS=1, a change under .github/workflows that differs from the base's on origin, except "+
+			"in a base merge alone (list it under Needs you), and with --ci (a CI fix's push line) a change to CI config "+
+			"(.github/workflows, .github/actions, .github/bin, an action.yml) that differs from the base's, a merge's "+
+			"included. A base merge alone that changes workflow files is exit 4 (daemon): the pane's token may not push "+
+			"them, and magnum's daemon takes the merge once the run ends: it pushes it when they are the base's own, as "+
+			"the base has them, and otherwise checks the fixer's resolution and holds it for the operator's y, or leaves "+
+			"it to the operator. HEAD that does not "+
 			"descend from the branch's head on GitHub, or a lease GitHub refuses, is exit 3 (\"fetch first\": run the "+
 			"fix-sync line). It reads the branch back after the push.\n\n"+
 			"It prints one JSON object on stdout (status: pushed, up_to_date, refused, rejected, daemon or error) and one line on "+
 			"stderr. Exit 0: pushed, or the branch is at HEAD already; 2: refused, fix the line or the commits and never "+
-			"run the same line again; 3: fetch first; 4: magnum pushes the merge, push nothing more and end the run; "+
+			"run the same line again; 3: fetch first; 4: magnum takes the merge, push nothing more and end the run; "+
 			"1: anything else, run it again. It runs no git hook, reads no config "+
 			"and no registry, never talks to the daemon and writes no git config.\n\n"+
 			"One agent pushes a branch at a time: it holds the lock of the PR's repository and branch, a file in magnum's state "+
@@ -315,15 +319,12 @@ func pushRun(checkout, base string, ci bool, pos []string, lockPath func(repo, b
 		switch {
 		case err != nil:
 			return failed("could not compare the workflow files with %s's: %v", base, err)
+		case len(paths) > 0 && pushLoneMerge(commits, expect):
+			return pushHandOver(out, base, paths, own), pushDaemon
 		case len(own) > 0:
 			return refuse("the push changes %s, and the App may not push workflows: list it under Needs you", own[0])
-		case len(paths) > 0 && !pushLoneMerge(commits, expect):
-			return refuse("the push brings %s's own workflow files with other commits: push the merge of %s alone first", base, base)
 		case len(paths) > 0:
-			out.Status = pushStatusDaemon
-			out.Message = fmt.Sprintf("the merge brings %s's own workflow files (%s), which the pane's token may not push: magnum pushes it once "+
-				"your run ends; list it under ## Pushed, push nothing more and end the run", base, textx.Count(len(paths), "file", "files"))
-			return out, pushDaemon
+			return refuse("the push brings %s's own workflow files with other commits: push the merge of %s alone first", base, base)
 		}
 	}
 	if err := g.PushLeaseVia(ctx, dir, url, sha, branch, expect); err != nil {
@@ -374,6 +375,31 @@ func pushOwnWorkflows(ctx context.Context, g *gitx.Client, dir, sha, base string
 		return g.DifferingPaths(ctx, dir, sha, ref, paths...)
 	}
 	return paths, nil // the checkout has no base to compare with
+}
+
+// pushHandOver is out handed to magnum (status daemon): a base merge
+// alone that changes workflow files (paths), which the pane's token may
+// not push. With each as base has it (own empty), magnum's daemon pushes
+// the merge once the run ends; with own, those the merge's resolution
+// made (the PR's workflow changes kept beside the base's: a conflict the
+// fixer resolved), the daemon checks it and holds it for the operator's y
+// (holdMerge), or leaves the merge to the operator. Either way the fixer
+// lists it under ## Pushed and ends its run.
+func pushHandOver(out pushOutcome, base string, paths, own []string) pushOutcome {
+	out.Status = pushStatusDaemon
+	const end = "; list it under ## Pushed, push nothing more and end the run"
+	if len(own) == 0 {
+		out.Message = fmt.Sprintf("the merge brings %s's own workflow files (%s), which the pane's token may not push: magnum pushes it once "+
+			"your run ends"+end, base, textx.Count(len(paths), "file", "files"))
+		return out
+	}
+	names := strings.Join(own[:min(3, len(own))], ", ")
+	if more := len(own) - 3; more > 0 {
+		names += fmt.Sprintf(" and %d more", more)
+	}
+	out.Message = fmt.Sprintf("the merge's workflow files differ from %s's (%s), which the pane's token may not push: magnum checks your "+
+		"resolution once your run ends and holds the merge for the operator's y, or leaves it to the operator to merge by hand"+end, base, names)
+	return out
 }
 
 // pushLoneMerge reports whether commits, the push's first-parent chain
