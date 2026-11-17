@@ -6619,9 +6619,12 @@ fixes = 2                                      # the writer's turns for QA's def
   `ready`, starts its own headless Chrome (a profile of its own in the run's folder, never your browser), and
   runs one walker turn. The walker attaches to that Chrome only (`--cdp http://127.0.0.1:<port>`), walks the changed pages in the states the
   acceptance checks name, saves each page's shot, the factory's probe of it and its console log under the
-  run's folder (`qa/<n>-<sha7>` in the task's directory), and writes `verdict.json` last. The factory then
-  stops the browser and the server, proves the port is free, and checks every saved page itself; the
-  walker's "looks fine" proves nothing.
+  run's folder (`qa/<n>-<sha7>` in the task's directory), and writes `verdict.json` last. It never focuses a
+  password field: on macOS a focused one turns on Secure Input for the whole Mac until the browser exits, and
+  your hotkeys (dictation, launchers) stop. A local password is set by one script with no focus (the field's
+  native value setter, then its input and change events), whatever the repository's QA skill or `sign_in`
+  says. The factory then stops the browser and the server, proves the port is free, and checks every saved
+  page itself; the walker's "looks fine" proves nothing.
 - **One at a time.** One QA runs on the Mac at a time (`factory-qa.lock` in the state directory); a QA run holds
   the task's heavy slot, and another task's QA waits ("another QA runs on this Mac"). The copy's server runs
   with `BROWSER=true` and the factory's shims first on its `PATH` (`factory-shims/` in the state directory),

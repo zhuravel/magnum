@@ -183,6 +183,54 @@ func TestCheckPromptsRendersTheQAWalkersPrompt(t *testing.T) {
 	}
 }
 
+// The QA walker never focuses a password field: on macOS a focused one turns
+// on Secure Input for the whole machine until the browser exits, and the
+// operator's hotkeys stop. Its prompt says so whatever the repository's
+// sign-in is (a skill can lead the walker to a login too), puts the rule over
+// the skill's and the sign-in's words, and gives the one command that sets a
+// password field's value with no focus: the native value setter with input
+// and change events, the password a JSON string literal in a script that a
+// quoted heredoc hands eval --stdin as it is, so no quote or backslash in it
+// reaches the shell or ends the script.
+func TestTheQAWalkersPromptNeverFocusesAPasswordField(t *testing.T) {
+	cfg := config.Defaults()
+	role, ok := cfg.FactoryRole("fx-qa")
+	if !ok {
+		t.Fatal("the factory has no fx-qa role")
+	}
+	signIn := checkData(role)
+	none := signIn
+	none.QASignIn, none.QASkill, none.QAData = "", "", ""
+	for _, row := range []struct {
+		name string
+		d    PromptData
+	}{{"with a sign-in and a skill", signIn}, {"with no sign-in, skill or local data", none}} {
+		t.Run(row.name, func(t *testing.T) {
+			text := renderFactory(t, cfg, role.Prompt, row.d)
+			command := "agent-browser --session " + row.d.QASession + " --cdp " + row.d.QACDP + " eval --stdin <<'JS'\n" +
+				`(() => { const el = document.querySelector("input[type=password]"); ` +
+				`Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, "<password>"); ` +
+				`el.dispatchEvent(new Event("input", { bubbles: true })); ` +
+				`el.dispatchEvent(new Event("change", { bubbles: true })); })()` + "\nJS\n"
+			for _, want := range []string{
+				"Never type a real password.", "Never focus a password field in this browser",
+				"no `fill`, `type`, `click`, `focus` or `auth login` on it", "`auth login` fills the field", "no Tab into it", "no key pressed while it has focus",
+				"turns on Secure Input for the whole machine until the browser exits", "the operator's hotkeys stop",
+				"over any skill and over the sign-in's words", "fills or types into a password field does not apply in this browser",
+				command, "the local password as a JSON string literal", "the field's own selector",
+				"then submit the form by its button or by Enter on another field",
+			} {
+				if !strings.Contains(text, want) {
+					t.Errorf("the QA walker's prompt lacks %q:\n%s", want, text)
+				}
+			}
+			if strings.Contains(text, "<no value>") {
+				t.Errorf("the QA walker's prompt has a field the data lacks:\n%s", text)
+			}
+		})
+	}
+}
+
 // The writer's QA fix prompt renders with the defaults, the daemon loads
 // it, and it names QA's defects file and the reply, what each defect
 // carries, the fix test first with a spec that asserts on the rendered
