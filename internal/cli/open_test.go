@@ -341,7 +341,8 @@ func (fo *factoryOpen) fixerAt(t *testing.T, state, agent string) {
 // owner row of the PR's fix work in the factory's agents store, focused
 // through a client of the factory's herdr session, its socket and its
 // name apart from magnum's (amendment N1), and that session revealed; never
-// magnum's own fixer of the PR from before the flip, nor its judge. A pane
+// magnum's own fixer of the PR from before the flip, nor its judge, nor a
+// live session of another role on the work's row that sorts first. A pane
 // herdr no longer has, a fixer with no pane open, no agents store, and a PR
 // the factory has no fix work of each say what is so and how to get the
 // fixer back, and queue nothing in either requests table: magnum's restore
@@ -380,6 +381,15 @@ func TestOpenOfAFactoryPRFocusesTheFactorysFixerPane(t *testing.T) {
 			setup: func(t *testing.T, fo *factoryOpen) {
 				t.Helper()
 				fo.fixerAt(t, store.SessionStarting, "")
+			}},
+		// a live session of another role on the work's own row, older
+		// (a lower id: LiveSessions orders by id), is not the fixer's
+		{name: "another role's live session on the work's row", work: true, code: 0, want: "zhuravel/trial#5 fx-fixer: focused fx-fix-trial-5",
+			setup: func(t *testing.T, fo *factoryOpen) {
+				t.Helper()
+				as := fixerStore(t, fo.c.Layout)
+				namedPane(t, as, fixerPane(t, as, fo.w, "fx-old-fixer", store.SessionLive, herdr.StatusIdle), "fx-old-trial-5")
+				namedPane(t, as, fixerPane(t, as, fo.w, config.FactoryFixerRole, store.SessionLive, herdr.StatusIdle), "fx-fix-trial-5")
 			}},
 		{name: "a task's row numbered like the work", work: true, code: 1, want: "the factory's fixer fx-fixer is not at work",
 			setup: func(t *testing.T, fo *factoryOpen) {
