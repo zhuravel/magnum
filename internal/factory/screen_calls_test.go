@@ -226,7 +226,8 @@ func mustPR(t *testing.T, st *store.Store, id int64) store.PR {
 // magnum's row: one lifted, or one magnum refused (it kept its own), gives
 // way to the row's last_error, as for magnum's PRs (there the clipped
 // raise, which names no report: no card); and so does one whose message is
-// not the row's any more (the row's own call is the card).
+// not the row's any more (the row's own call is the card, with no time:
+// the raise's is not its).
 func TestAFactoryRaiseThatNoLongerStandsIsNotTheCards(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -255,9 +256,81 @@ func TestAFactoryRaiseThatNoLongerStandsIsNotTheCards(t *testing.T) {
 				t.Fatalf("a call card %+v from a raise that no longer stands", c)
 			case tc.card && (c == nil || len(c.Questions) != 1 || c.Questions[0].Thread != 4322458400):
 				t.Fatalf("the card %+v, want the row's one call", c)
+			case tc.card && !c.Asked.IsZero():
+				t.Errorf("the card says its call was left at %v, the time of a raise that is not its", c.Asked)
 			}
 		})
 	}
+}
+
+// A call card's "left <ago>" is when the fixer left the newest of its
+// calls, never when magnum's row of the PR last changed, which any poll
+// moves (a call an hour old said "left 2m ago"). On magnum's PR it is
+// magnum's record of when the fixer made each call (pr.<id>.fix_calls), a
+// thread the card does not ask left out; on a PR the factory fixes, the
+// factory's raise of them (its loop's attention), not magnum's record from
+// before the flip. With neither, the card says no time.
+func TestACallCardSaysWhenItsCallsWereLeftNotWhenThePRRowChanged(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	older, newer, notACall, beforeFlip, raised := now.Add(-3*time.Hour), now.Add(-2*time.Hour), now.Add(-time.Hour),
+		now.Add(-90*time.Minute), now.Add(-150*time.Minute)
+	callTimes := func(t *testing.T, st *store.Store, pr store.PR, times map[string]time.Time) {
+		t.Helper()
+		setKV(t, st, "pr."+strconv.FormatInt(pr.ID, 10)+".fix_calls", times) // as magnum's engine writes it
+	}
+	polled := func(t *testing.T, st *store.Store, pr store.PR) { // a poll moves the row after the calls
+		t.Helper()
+		if err := st.UpdatePR(t.Context(), pr.ID, func(u *store.PRUpdate) { u.Set("activity_at", time.Now()) }); err != nil {
+			t.Fatal(err)
+		}
+		if at := mustPR(t, st, pr.ID).UpdatedAt; !at.After(notACall) {
+			t.Fatalf("the row changed at %v, want after the calls", at)
+		}
+	}
+	asked := func(t *testing.T, l paths.Layout, pr store.PR) time.Time {
+		t.Helper()
+		c := callsData(t, l).Cards[-pr.ID].Question
+		if c == nil || len(c.Questions) != 2 {
+			t.Fatalf("the call card %+v, want two calls", c)
+		}
+		return c.Asked
+	}
+
+	t.Run("magnum's", func(t *testing.T) {
+		l, st := magnumLayout(t)
+		report := reportOf(l, 9)
+		writeCallReport(t, report, bothMagnums, authorsEntry, declinedEntry)
+		fixAttention(t, st, 9, "fix", callsMsg(report, 9, nil, authorsEntry, declinedEntry))
+		pr := magnumPR(t, st, 9, strings.Repeat("ab", 20), nil)
+		callTimes(t, st, pr, map[string]time.Time{authorsThread: older, declinedThread: newer, "4322458999": notACall})
+		polled(t, st, pr)
+		if got := asked(t, l, pr); !got.Equal(newer) {
+			t.Errorf("the card says its calls were left at %v, want the newest call's %v", got, newer)
+		}
+	})
+	t.Run("magnum's with no record of its calls", func(t *testing.T) {
+		l, st := magnumLayout(t)
+		report := reportOf(l, 9)
+		writeCallReport(t, report, bothMagnums, authorsEntry, declinedEntry)
+		fixAttention(t, st, 9, "fix", callsMsg(report, 9, nil, authorsEntry, declinedEntry))
+		pr := magnumPR(t, st, 9, strings.Repeat("ab", 20), nil)
+		polled(t, st, pr)
+		if got := asked(t, l, pr); !got.IsZero() {
+			t.Errorf("the card says its calls were left at %v, want no time", got)
+		}
+	})
+	t.Run("the factory's", func(t *testing.T) {
+		l, st := magnumLayout(t)
+		reg := registrytest.OpenFile(t, l.FactoryDB(), registry.Options{})
+		pr, report := factoryCallsPR(t, l, st, reg, 10, nil, authorsEntry, declinedEntry)
+		writeWorkFile(t, l, 10, fixLoopFile, fixLoop{StartedAt: raised.Add(-time.Hour), By: "magnum fix",
+			Attention: &loopAttention{Why: callsMsg(report, 10, nil, authorsEntry, declinedEntry), Cause: causeNeedsYou, At: raised}})
+		callTimes(t, st, pr, map[string]time.Time{authorsThread: beforeFlip})
+		polled(t, st, pr)
+		if got := asked(t, l, pr); !got.Equal(raised) {
+			t.Errorf("the card says its calls were left at %v, want the factory's raise %v", got, raised)
+		}
+	})
 }
 
 // A carried call (one an earlier cycle of the loop left, which its last

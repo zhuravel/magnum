@@ -32532,6 +32532,15 @@ skill versions); people add theirs to the sections before it, at the end of the 
     cut early gives fewer markers, so none, never a wrong label. A declined finding's reason is
     the fixer's case for its decline, so its markers are no choices. After the options, the card offers `Type your
     own answer` and `Won't fix (say why)`. The reply of the last one starts with `Won't fix: ` (CardOption.Lead).
+  - When the calls were left (the fix round's P3-1). The card's facts say "left <ago>" from the newest time
+    among its calls, never from magnum's row's updated_at, which any change to the row moves (a poll that reads a
+    new CI state): a call an hour old said "left 2m ago". For magnum's PR the time of a call is magnum's record
+    pr.<id>.fix_calls (thread to time), read by fixRecordKey as the factory's import reads it, with no engine
+    change. For a PR the factory fixes it is the factory's raise, FixLoop.Attention.At as factoryread reads it,
+    while that raise is the cards' source (it stands on magnum's row). Calls read from the row's last_error on
+    such a PR get no time: the raise's time is not theirs, and magnum's record is from before the flip.
+    Factoryread does not read loop.json's calls, so they are not read for this. With no time, the facts line
+    leaves "left" out. The walk's order is the rows' and does not change.
   - The card (S3). It is a tui.QuestionCard with Calls set, in FactoryCards.Question of the PR's row. A task's
     own questions win the slot and the move. The question of a call is the title of magnum's posted finding at the
     call's path, line and priority, the newest round's first. Else it is "magnum's P2 at <path:line>", or "another
@@ -32583,7 +32592,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Rows, in internal/factory/screen_calls_test.go, each failing first on the base. Magnum's PR and its factory
     twin: an author's call and a declined call, with the threads, links, words, options, move, revision, chip and
     e's report. The twin's raise goes through fixwork.AttentionMessage and is longer than 500 runes. The other rows:
-    a raise that no longer stands, and a carried call for each owner. The sketch's options, the table of the option
+    a raise that no longer stands (with no time on its card), a carried call for each owner, and the card's time
+    for each owner on a row changed after the calls. The sketch's options, the table of the option
     rule, the one sentence that names the options (a gap, a marker out of order, a marker in a later sentence or
     after the question), and only decision calls. The titles, and the words cleaned and cut. The PRs whose fix
     waits in line: magnum's held fix after a restart, and the factory's queued cycle 1. The status file of such a PR for both

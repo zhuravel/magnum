@@ -16035,6 +16035,7 @@ type FixerCall struct {
 	Magnums         bool
 	Title, Words    string
 	Options         []string
+	At              time.Time
 }
     FixerCall is a decision call the fixer of a PR left you, as the factory
     screen's call card draws it: its thread (the id of the thread's first
@@ -16043,9 +16044,12 @@ type FixerCall struct {
     reviewer's), the finding's title (Title: magnum's posted finding's,
     else words of the screen's own), the fixer's words about it after its
     place (Words: control characters as spaces, token-shaped text masked,
-    cut at fixCallMax runes; "" when no report names its thread) and the options
-    an author's call names (Options, callOptions). All of it but the thread is
-    data the screen only draws.
+    cut at fixCallMax runes; "" when no report names its thread), the options an
+    author's call names (Options, callOptions), and when the fixer left it (At:
+    magnum's record of its calls, pr.<id>.fix_calls, on a PR magnum fixes; the
+    factory's raise of them, its loop's Attention.At, on one the factory fixes;
+    zero when neither says). All of it but the thread is data the screen only
+    draws.
 
 type Flags struct {
 	Migrations                         []MigrationFlag

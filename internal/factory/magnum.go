@@ -693,6 +693,7 @@ func (m *magnumRegistry) fillPR(ctx context.Context, st *store.Store, v *PRState
 		}
 		if why.Kind == attention.KindFix {
 			m.fillFixer(ctx, st, v, v.lastError, nil)
+			dateCalls(v.Calls, magnumCallTimes(ctx, st, pr.ID))
 		}
 		if held := m.heldMergeDiff(ctx, st, repo, pr); held != "" { // e opens it first while the merge is held
 			v.HeldMerge, v.FixReport, v.FixNeeds, v.Calls = held, held, nil, nil
@@ -834,17 +835,24 @@ func (m *magnumRegistry) fillFactoryFixes(ctx context.Context, st *store.Store, 
 // as `magnum fix --done` tells the factory's raise (cli's factoryRaised);
 // else from the row's last_error, as for magnum's own PRs. The calls the
 // loop carries from its earlier cycles (loop.Carried) give a call the
-// fixer's words its last report does not have.
+// fixer's words its last report does not have. The calls are dated by that
+// raise (loop.Attention.At), the factory's record of when its fixer left
+// them; calls read from the row's last_error have no date of the factory's,
+// and magnum's record of its calls (pr.<id>.fix_calls) is from before the
+// flip, so they have none.
 func (m *magnumRegistry) fillOwnedFixer(ctx context.Context, st *store.Store, v *PRState, loop factoryread.FixLoop) {
 	if v.State != store.PRNeedsAttention || v.lastError == "" {
 		return
 	}
-	msg := v.lastError
+	msg, at := v.lastError, time.Time{}
 	if a := loop.Attention; a != nil && a.Lifted.IsZero() && a.Refused == "" && fixwork.AttentionMessage(a.Why) == msg {
-		msg = a.Why
+		msg, at = a.Why, a.At
 	}
 	if attention.Explain(v.Attention, msg, "").Kind == attention.KindFix {
 		m.fillFixer(ctx, st, v, msg, loop.Carried)
+		for i := range v.Calls {
+			v.Calls[i].At = at
+		}
 	}
 }
 

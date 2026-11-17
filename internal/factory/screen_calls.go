@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/zhuravel/magnum/internal/attention"
@@ -40,9 +41,12 @@ import (
 // another reviewer's), the finding's title (Title: magnum's posted
 // finding's, else words of the screen's own), the fixer's words about it
 // after its place (Words: control characters as spaces, token-shaped text
-// masked, cut at fixCallMax runes; "" when no report names its thread) and
-// the options an author's call names (Options, callOptions). All of it but
-// the thread is data the screen only draws.
+// masked, cut at fixCallMax runes; "" when no report names its thread),
+// the options an author's call names (Options, callOptions), and when the
+// fixer left it (At: magnum's record of its calls, pr.<id>.fix_calls, on a
+// PR magnum fixes; the factory's raise of them, its loop's
+// Attention.At, on one the factory fixes; zero when neither says). All of
+// it but the thread is data the screen only draws.
 type FixerCall struct {
 	Thread          int64
 	URL             string
@@ -50,6 +54,7 @@ type FixerCall struct {
 	Magnums         bool
 	Title, Words    string
 	Options         []string
+	At              time.Time
 }
 
 // callActionRe reads whose a decision call's thread is, the finding's
@@ -292,14 +297,16 @@ const (
 // callCard is the call card of PR st's calls (PRState.Calls), whose fixer
 // is fixer (its report's name): a question per call, in the attention's
 // order (the finding's title, the fixer's words after its name, its
-// options, then your own words and won't fix with your reason), its
-// revision bound to the PR's head, the calls' threads and their options
-// (callRevision). The caller names the card (TaskKey); nil without calls.
+// options, then your own words and won't fix with your reason), asked when
+// the fixer left the newest of them (callsLeft; never magnum's row's
+// updated_at, which any change to the row moves), its revision bound to
+// the PR's head, the calls' threads and their options (callRevision). The
+// caller names the card (TaskKey); nil without calls.
 func callCard(st PRState, fixer string) *tui.QuestionCard {
 	if len(st.Calls) == 0 {
 		return nil
 	}
-	c := &tui.QuestionCard{Title: st.Title, Asked: st.UpdatedAt, Revision: callRevision(st.Head, st.Calls),
+	c := &tui.QuestionCard{Title: st.Title, Asked: callsLeft(st.Calls), Revision: callRevision(st.Head, st.Calls),
 		Calls: &tui.CardCalls{Ref: st.Ref.Repo + "#" + strconv.Itoa(st.Ref.Number), Fixer: fixer}}
 	for _, call := range st.Calls {
 		q := tui.CardQuestion{Text: call.Title, Thread: call.Thread, URL: call.URL, Recommended: -1,
@@ -315,6 +322,27 @@ func callCard(st PRState, fixer string) *tui.QuestionCard {
 		c.Questions = append(c.Questions, q)
 	}
 	return c
+}
+
+// dateCalls dates each of calls by its thread in times (magnum's record of
+// when the fixer made the calls it asks you to decide, magnumCallTimes); a
+// call times does not name stays undated.
+func dateCalls(calls []FixerCall, times map[string]time.Time) {
+	for i := range calls {
+		calls[i].At = times[strconv.FormatInt(calls[i].Thread, 10)]
+	}
+}
+
+// callsLeft is when the fixer left the newest of calls (FixerCall.At);
+// zero when none of them says, and the card's facts then name no time.
+func callsLeft(calls []FixerCall) time.Time {
+	var at time.Time
+	for _, c := range calls {
+		if c.At.After(at) {
+			at = c.At
+		}
+	}
+	return at
 }
 
 // callRevision is the revision of a call card: an fnv-32a of the PR's head,
