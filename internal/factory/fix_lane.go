@@ -99,6 +99,9 @@ func (e *Engine) fixLane(ctx context.Context) {
 	// A merge held for your y is checked with the key off too: a drop or a
 	// settle starts nothing (fix_held_merge.go).
 	e.tendHeldMerges(ctx)
+	// A work held for you on a PR that closed or merged, with no merge
+	// held, goes back to idle with the key off too (fix_held_merge.go).
+	e.healClosedHeld(ctx, held)
 	if !e.cfg.Factory.Fixes() {
 		e.lookOpen(ctx) // fix_open.go: the look writes its verdicts with the key off too, and starts nothing
 		return

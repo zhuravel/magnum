@@ -694,6 +694,29 @@ func TestAHeldMergeThatWentStaleIsDroppedAtThePoll(t *testing.T) {
 	}
 }
 
+// A held merge whose PR closed or merged goes, with fix.held_dropped, and
+// leaves the PR's words alone (the switch day's P3, the factory's twin):
+// "merge dropped …; P merges the parent again" on a closed PR asked for a
+// merge nobody can make.
+func TestAClosedOrMergedPRsHeldMergeLeavesItsWordsAlone(t *testing.T) {
+	storetest.Parallel(t)
+	other := prSpec{n: 1, head: "base1"}
+	for _, state := range []string{"CLOSED", "MERGED"} {
+		t.Run(state, func(t *testing.T) {
+			h, mg := holdMerged(t)
+			before := deref(h.pr(2).LastError)
+			if !attention.MergeReady(before) {
+				t.Fatalf("attention %q, want the held merge's", before)
+			}
+			h.closeOnGitHub(2, state, other)
+			wantDropped(t, h, mg, "the PR "+strings.ToLower(state))
+			if got := deref(h.pr(2).LastError); got != before {
+				t.Errorf("attention = %q, want %q kept", got, before)
+			}
+		})
+	}
+}
+
 // heldRepo is talkable/talkable's registry row.
 func (h *harness) heldRepo() store.Repo {
 	h.t.Helper()

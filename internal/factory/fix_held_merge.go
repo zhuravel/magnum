@@ -32,7 +32,10 @@ package factory
 // (heldLanded), never dropped. A drop deletes the record only if it is
 // still the one it read (its bytes), then the ref and the file, and puts
 // "merge dropped" (attention.MergeDroppedText) in the place of the merge's
-// words, the calls after them kept. A fix, a CI fix, a decide's loop and a
+// words, the calls after them kept; a drop because the PR closed or merged
+// raises nothing and alerts nothing, and the work held for you goes back to
+// idle (closedHeld), as each tick moves a work left held on such a PR with
+// no held merge (healClosedHeld). A fix, a CI fix, a decide's loop and a
 // queued fix's start are refused while a merge is held (heldBlocksFix), after
 // a landed one is settled and a stale one dropped. The factory's start
 // sweeps what a hold wrote that no record names (sweepHeldMerges). A held
@@ -59,6 +62,7 @@ import (
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/gitx"
+	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
 )
 
@@ -320,16 +324,56 @@ func (e *Engine) unholdFiles(ctx context.Context, w registry.PRWork, h fixwork.H
 	}
 }
 
+// heldDrop is how a held merge goes (dropHeld), passed as a value, never
+// read from the drop's words.
+type heldDrop int
+
+const (
+	// heldDropStale: it went stale, or you dropped it; "merge dropped"
+	// takes the place of its words in the loop's attention.
+	heldDropStale heldDrop = iota
+	// heldDropPushed: GitHub has it; nothing more is said.
+	heldDropPushed
+	// heldDropClosed: its PR closed or merged; nothing waits on you there,
+	// so nothing is raised and nothing alerts, and the work held for you
+	// goes back to idle (closedHeld).
+	heldDropClosed
+)
+
+// staleDrop is how a held merge that went stale on pr (magnum's registry's
+// row) goes: heldDropClosed when the PR closed or merged.
+func staleDrop(pr store.PR) heldDrop {
+	if prClosed(pr.GHState) {
+		return heldDropClosed
+	}
+	return heldDropStale
+}
+
+// prClosed reports whether GitHub's state of a PR (store.GH*) is closed or
+// merged.
+func prClosed(state string) bool { return state == store.GHClosed || state == store.GHMerged }
+
+// closedWords say that a PR in GitHub's state (closed or merged) ended,
+// in fixwork.HeldStale's words.
+func closedWords(state string) string {
+	if state == store.GHMerged {
+		return "the PR merged"
+	}
+	return "the PR closed"
+}
+
 // dropHeldMerge drops read, PR work w's held merge, for why: its record
 // first, and only the record it read (its bytes: one a push or a hold since
 // wrote is left alone, and so are the ref and the file then), then its ref
-// and its file. It reports whether it dropped it. A merge that was pushed
-// (pushed) says nothing more; any other drop writes fix.held_dropped and,
-// while the loop's attention still starts with the merge's words, raises
-// "merge dropped" (attention.MergeDroppedText) in their place, the calls
-// after them kept.
-func (e *Engine) dropHeldMerge(ctx context.Context, read heldRead, why string, pushed bool) bool {
-	return e.dropHeld(ctx, read, why, pushed) == nil
+// and its file. It reports whether it dropped it. How it goes (how) says
+// what follows: a merge that was pushed says nothing more; any other drop
+// writes fix.held_dropped; then a stale one, while the loop's attention
+// still starts with the merge's words, raises "merge dropped"
+// (attention.MergeDroppedText) in their place, the calls after them kept,
+// and one whose PR closed or merged raises nothing and alerts nothing, its
+// work out of held (closedHeld).
+func (e *Engine) dropHeldMerge(ctx context.Context, read heldRead, why string, how heldDrop) bool {
+	return e.dropHeld(ctx, read, why, how) == nil
 }
 
 // errHeldMoved is dropHeld's refusal of a record that is not the one read
@@ -338,7 +382,7 @@ var errHeldMoved = errors.New("the held merge's record changed since it was read
 
 // dropHeld is dropHeldMerge, which says why it dropped nothing: errHeldMoved,
 // or the error of the record's remove (logged here).
-func (e *Engine) dropHeld(ctx context.Context, read heldRead, why string, pushed bool) error {
+func (e *Engine) dropHeld(ctx context.Context, read heldRead, why string, how heldDrop) error {
 	w, h := read.w, read.h
 	cur, err := os.ReadFile(e.heldPath(w))
 	if err != nil || !bytes.Equal(cur, read.raw) {
@@ -351,15 +395,55 @@ func (e *Engine) dropHeld(ctx context.Context, read heldRead, why string, pushed
 	}
 	e.unholdFiles(ctx, w, h)
 	delete(e.heldTips, w.ID)
-	if pushed {
+	if how == heldDropPushed {
 		return nil
 	}
 	what := fmt.Sprintf("magnum dropped %s's held merge %s of %s at %s: %s", h.Role, textx.ShortSHA(h.Merge), h.Base, textx.ShortSHA(h.Tip), why)
 	e.event(ctx, w.TaskID, "fix.held_dropped", registry.PhaseInfo, workKey(w)+": "+what)
-	if up {
+	switch {
+	case how == heldDropClosed:
+		e.closedHeld(ctx, w, why)
+	case up:
 		e.raiseAgain(ctx, w, attention.MergeDroppedText(what)+rest)
 	}
 	return nil
+}
+
+// closedHeld moves PR work w, held for you, back to idle once its PR closed
+// or merged (why: "the PR closed"), with fix.ended: nothing waits on you on
+// a closed PR, so nothing is raised and nothing alerts. A work no longer
+// held is left alone.
+func (e *Engine) closedHeld(ctx context.Context, w registry.PRWork, why string) {
+	err := e.reg.UpdatePRWork(ctx, w.ID, []string{registry.PRWorkHeld}, registry.PRWorkIdle, nil)
+	switch {
+	case errors.Is(err, registry.ErrConflict):
+		return
+	case err != nil:
+		e.log.Warn("fix lane: end the hold of a closed PR's work", "work", w.ID, "err", err)
+		return
+	}
+	e.event(ctx, w.TaskID, "fix.ended", registry.PhaseInfo, fmt.Sprintf("%s: %s: the fix loop held for you ends, and nothing of it waits on you",
+		workKey(w), why))
+}
+
+// healClosedHeld moves back to idle each of held, the works held for you as
+// the tick read them, that a build before closedHeld left held on a PR that
+// closed or merged (the switch day's sandbox PR's, held with "merge dropped"
+// after its close): its PR closed or merged in magnum's registry, and no
+// held merge's record (closedHeld). A work with a record goes by its drop
+// (tendHeldMerges) and one whose turn waits for its settle by its settle; a
+// work on an open PR, and one magnum's registry cannot read now, stay held.
+func (e *Engine) healClosedHeld(ctx context.Context, held []registry.PRWork) {
+	for _, w := range held {
+		if _, err := os.Stat(e.heldPath(w)); !errors.Is(err, fs.ErrNotExist) || e.settleDue(w) {
+			continue
+		}
+		ci, err := e.heldCI(ctx, PRRef{Repo: w.Repo, Number: w.Number})
+		if err != nil || !ci.Found || !prClosed(ci.PR.GHState) {
+			continue
+		}
+		e.closedHeld(ctx, w, closedWords(ci.PR.GHState))
+	}
 }
 
 // dropHeldRequest drops the merge of PR p's parent that the factory holds
@@ -397,7 +481,7 @@ func (e *Engine) dropHeldRequest(ctx context.Context, p MergeParentPayload) (str
 	if p.DryRun {
 		return "dry run: would drop " + what, nil
 	}
-	switch err := e.dropHeld(ctx, read, "dropped by magnum merge-parent --drop", false); {
+	switch err := e.dropHeld(ctx, read, "dropped by magnum merge-parent --drop", heldDropStale); {
 	case errors.Is(err, errHeldMoved):
 		return "", fmt.Errorf("%s: the held merge changed meanwhile; nothing dropped, ask again", label)
 	case err != nil: // asking again fails the same way: the stop's failed clear's words (the review of T7b, its P3-2)
@@ -536,7 +620,7 @@ func (e *Engine) dropStaleHeldMerges(ctx context.Context, reads []heldRead) {
 			e.log.Info("fix lane: magnum's registry of a PR with a held merge", "work", w.ID, "err", err)
 			continue
 		case !ci.Found:
-			e.dropHeldMerge(ctx, read, "magnum's registry has no row of the PR", false)
+			e.dropHeldMerge(ctx, read, "magnum's registry has no row of the PR", heldDropStale)
 			continue
 		case strings.EqualFold(ci.PR.HeadSHA, h.Merge):
 			e.heldLanded(ctx, read, "the factory's tick")
@@ -556,7 +640,7 @@ func (e *Engine) dropStaleHeldMerges(ctx context.Context, reads []heldRead) {
 			continue
 		}
 		if why := fixwork.HeldStale(h, now); why != "" {
-			e.dropHeldMerge(ctx, read, why, false)
+			e.dropHeldMerge(ctx, read, why, staleDrop(ci.PR))
 		}
 	}
 }
@@ -582,7 +666,7 @@ func (e *Engine) heldLanded(ctx context.Context, read heldRead, found string) {
 func (e *Engine) heldPushed(ctx context.Context, read heldRead, found string) {
 	w, h := read.w, read.h
 	rest, up := e.heldRest(w, h)
-	if !e.dropHeldMerge(ctx, read, "pushed", true) && found != "" { // another took it on since it was read
+	if !e.dropHeldMerge(ctx, read, "pushed", heldDropPushed) && found != "" { // another took it on since it was read
 		return
 	}
 	key, short := workKey(w), textx.ShortSHA
@@ -673,14 +757,14 @@ func (e *Engine) heldBlocksFix(ctx context.Context, w registry.PRWork, pr PRRef)
 	case err != nil:
 		return false, fmt.Errorf("magnum's registry cannot read %s (%w), whose merge the factory holds for your y: nothing was done; ask again", label, err)
 	case !ci.Found:
-		return e.dropHeldMerge(ctx, read, "magnum's registry has no row of the PR", false), nil
+		return e.dropHeldMerge(ctx, read, "magnum's registry has no row of the PR", heldDropStale), nil
 	case strings.EqualFold(ci.PR.HeadSHA, h.Merge):
 		e.heldLanded(ctx, read, "a fix")
 		return true, nil
 	}
 	if now, ok := e.heldNow(ctx, w, ci, github.PRDetails{}, false); ok {
 		if why := fixwork.HeldStale(h, now); why != "" {
-			return e.dropHeldMerge(ctx, read, why, false), nil
+			return e.dropHeldMerge(ctx, read, why, staleDrop(ci.PR)), nil
 		}
 	}
 	return false, fmt.Errorf("%s: the factory holds %s for your y: `magnum merge-parent %s` (P on the screens) pushes it first, and a push of "+

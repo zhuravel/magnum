@@ -3651,7 +3651,7 @@ agent's shell cannot. A push to the PR, a retarget, a move of the base's tip on 
 PR's Details every time to see it), a merge or a close, or a change of the fix identity drops the held merge
 (row, ref and file, a `fix.held_dropped` event); a PR that still needs you for it says "merge dropped: magnum
 dropped claude-fix's held merge d3d3d3d of master at c0c0c0c: <why>; P merges the parent again", the calls
-after it kept. The push itself is followed by what follows any of magnum's pushes (the PR's head,
+after it kept, unless it merged or closed: its words stay, since no merge of the parent can follow. The push itself is followed by what follows any of magnum's pushes (the PR's head,
 `fix.parent_pushed`, CI two minutes later); after a fix of findings, the PR needs you again: the findings wait
 for `magnum fix` (f), after the re-review the push queued when the merge is no trivial delta, with the calls
 kept. Every other refusal of a handed merge needs you as before.
@@ -4842,9 +4842,11 @@ stages = [
   pushes it off the loop in phase pushing with the Workflows token and a lease on the head (`--yes`, a plan that
   names no held merge and a question 10 minutes old push nothing, and a stop during the push comes too late);
   after it, the findings of a fix wait for `magnum fix`. Each tick checks a held merge against Magnum's registry
-  and, no more often than Magnum's poll, the base's tip on GitHub: one whose PR merged, closed, is no longer
-  yours, or whose head, base or tip moved is dropped ("merge dropped …; P merges the parent again", the calls
-  kept), one GitHub took is settled as pushed; with Magnum's registry file gone nothing is dropped (the tick logs
+  and, no more often than Magnum's poll, the base's tip on GitHub: one that is no longer yours, or whose head,
+  base or tip moved is dropped ("merge dropped …; P merges the parent again", the calls kept); one whose PR merged
+  or closed is dropped with nothing raised and no alert, and the PR's work, held for you, goes back to idle
+  (`fix.ended`), as each tick does for a work left held on a merged or closed PR with no merge held; one GitHub
+  took is settled as pushed; with Magnum's registry file gone nothing is dropped (the tick logs
   it once, and a fix or `P` is refused until it reads again). A drop by request (`merge_parent` with `Drop`, what
   `magnum merge-parent --drop` sends) drops it as Magnum's drop does:
   its record, ref and `held-merge.diff` go, `fix.held_dropped` says "dropped by magnum merge-parent --drop", and

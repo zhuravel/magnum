@@ -32805,6 +32805,33 @@ skill versions); people add theirs to the sections before it, at the end of the 
     rule without its head or its review check, the dialog without Blocked and the news without its loop or its open
     check each fail their drop row. No migration, no new key, no internal/engine file. The factory daemon needs
     `magnum factory install --drain`.
+  - A held merge whose PR closed or merged goes quietly (the reviewer's P3, the same day's second commit). You
+    closed the switch day's sandbox PR while the factory held a merge for your y. dropHeld dropped it, as designed,
+    then called raiseAgain: alert 2385 said "needs you: fix: merge dropped … the PR closed; P merges the parent
+    again" on a closed PR, and the PR's work stayed held. Now how a held merge goes is a value (heldDrop: stale,
+    pushed, closed), never read from the drop's words: each drop on fixwork.HeldStale passes staleDrop(the PR's
+    row in magnum's registry), closed when its GitHub state is closed or merged. A closed drop still writes
+    fix.held_dropped, raises nothing and alerts nothing, and moves the work from held to idle with fix.ended
+    (closedHeld). The push of a held merge that finds the PR closed drops it the same way and alerts nothing
+    (heldPushResult.closed). The engine's twin, replaceHeldWords, rewrote a closed row's last_error to the same
+    words with no alert: it now leaves a closed or merged row's words alone. The heal (FA6): each tick moves
+    back to idle a work in phase held whose PR is closed or merged in magnum's registry and that has no
+    held-merge.json (healClosedHeld, with the key off too), as the sandbox PR's is: no code settled such a work
+    before (release.go only lets its checkout go). A held work on an open PR, one with a held record (its drop
+    is the held merges' check's), one whose turn waits for its settle, and one magnum's registry cannot read
+    now stay held. The factory's answer to `magnum merge-parent --drop` is your own drop and is unchanged: it
+    raises "merge dropped" whatever the PR's state, and on a closed PR the next tick's heal then moves the work
+    to idle. magnum's own --drop goes through replaceHeldWords, so a closed row keeps its words there.
+  - Rows, each failing first on the P2-1 commit. internal/factory/fix_held_closed_test.go: a held merge whose PR
+    closed, and one whose PR merged, is dropped with fix.held_dropped and no alert, no new raise, its work idle
+    with fix.ended (mutant: raiseAgain kept on a close); a work left held with "merge dropped" and no record on a
+    closed PR, and on a merged one, goes idle at the next tick with fix.ended, once, and raises nothing (mutant:
+    the heal cut). Guards: a held work on an open PR stays held (mutant: the heal without its closed check), and
+    one with a held record stays held under the heal alone (mutant: the heal without its record check).
+    internal/engine/fix_held_merge_test.go: a closed, and a merged, PR's last_error keeps "merge ready" through
+    the drop on its close (mutant: replaceHeldWords on a close). One non-test file of internal/engine changed
+    (fix_held_merge.go), so magnum's daemon needs `magnum daemon-restart --drain` besides the factory's `magnum
+    factory install --drain`.
 
 ## Learned rules
 

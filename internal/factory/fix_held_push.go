@@ -53,12 +53,13 @@ const jobHeldPush = "held_push"
 
 // heldPushResult is what the push of a held merge found: GitHub has the
 // merge as the PR's head already (landed), it pushed it (pushed), or why it
-// pushed nothing (refused; drop says that drops the hold), or it was
-// stopped before it acted (stopped).
+// pushed nothing (refused; drop says that drops the hold, closed that it
+// drops it because the PR closed or merged), or it was stopped before it
+// acted (stopped).
 type heldPushResult struct {
-	landed, pushed bool
-	refused        string
-	drop, stopped  bool
+	landed, pushed        bool
+	refused               string
+	drop, closed, stopped bool
 }
 
 // heldTarget is a held merge as P may push it, gathered on the loop: its
@@ -112,7 +113,7 @@ func (e *Engine) heldTargetOf(ctx context.Context, ref PRRef) (t heldTarget, res
 	case cerr != nil:
 		return keep(fmt.Errorf("magnum's registry cannot read %s (%w): nothing was pushed; ask again", label, cerr))
 	case !ci.Found:
-		e.dropHeldMerge(ctx, read, "magnum's registry has no row of the PR", false)
+		e.dropHeldMerge(ctx, read, "magnum's registry has no row of the PR", heldDropStale)
 		return t, "", false, nil
 	case slices.Contains(store.InFlightStates, ci.PR.State) || ci.PR.State == store.PRPaused:
 		return keep(fmt.Errorf("%s: a round is already in progress (%s); ask again shortly", label, ci.PR.State))
@@ -125,7 +126,7 @@ func (e *Engine) heldTargetOf(ctx context.Context, ref PRRef) (t heldTarget, res
 		return keep(fmt.Errorf("magnum's owner row of %s cannot be read: nothing was pushed; ask again", label))
 	}
 	if why := fixwork.HeldStale(h, now); why != "" {
-		e.dropHeldMerge(ctx, read, why, false)
+		e.dropHeldMerge(ctx, read, why, staleDrop(ci.PR))
 		return t, "", false, nil
 	}
 	watch := e.cfg.WatchFor(ref.Repo)
@@ -188,7 +189,7 @@ func (e *Engine) heldPlan(ctx context.Context, ref PRRef) (FixPlan, bool, error)
 		now := t.now
 		now.Details, now.Has = d, true
 		if why := fixwork.HeldStale(h, now); why != "" {
-			e.dropHeldMerge(ctx, t.read, why, false)
+			e.dropHeldMerge(ctx, t.read, why, staleDrop(t.ci.PR))
 			return FixPlan{}, false, nil
 		}
 	}
@@ -308,7 +309,7 @@ func (e *Engine) pushHeld(ctx context.Context, t heldTarget, job *parentJob) (he
 	now := t.now
 	now.Details, now.Has = d, true
 	if why := fixwork.HeldStale(h, now); why != "" {
-		return refuse(why+" since magnum held the merge", true)
+		return heldPushResult{refused: why + " since magnum held the merge", drop: true, closed: staleDrop(now.PR) == heldDropClosed}, nil
 	}
 	// only a ref that is gone or names another merge drops the hold: a read git
 	// could not make now (a cancelled context, a clone briefly away) keeps it
@@ -434,10 +435,16 @@ func (e *Engine) heldPushEnd(ctx context.Context, w registry.PRWork, read heldRe
 		why = label + ": " + r.refused + heldDroppedWords
 	}
 	if r.drop && job.err == nil {
-		e.dropHeldMerge(ctx, read, r.refused, false)
+		how := heldDropStale
+		if r.closed {
+			how = heldDropClosed
+		}
+		e.dropHeldMerge(ctx, read, r.refused, how)
 	}
 	e.event(ctx, w.TaskID, "fix.failed", registry.PhaseFail, why)
-	e.alert(ctx, w.TaskID, why)
+	if !r.closed || job.err != nil { // a PR that closed or merged needs nothing of you
+		e.alert(ctx, w.TaskID, why)
+	}
 }
 
 // recoverHeldPush ends PR work w's phase pushing whose push no job of this

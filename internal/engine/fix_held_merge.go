@@ -287,7 +287,7 @@ func (e *Engine) heldStale(repo store.Repo, pr store.PR, h HeldMerge, d github.P
 // (pushed) says nothing more; any other drop writes a fix.held_dropped
 // event, and a PR whose attention still starts with the merge's words gets
 // the drop's in their place (attention.MergeDroppedText), the calls after
-// them kept.
+// them kept, unless it closed or merged (replaceHeldWords).
 func (e *Engine) dropHeldMerge(ctx context.Context, repo store.Repo, pr store.PR, row heldRow, why string, pushed bool) bool {
 	subject := prSubject(repo, pr.Number)
 	gone, err := e.st.DeleteKVIf(ctx, KVPRHeldMerge(pr.ID), row.raw)
@@ -334,10 +334,12 @@ func heldRest(pr store.PR, h HeldMerge) (rest string, ok bool) {
 // replaceHeldWords puts words in the place of h's at the start of PR
 // prID's stored attention, the rest kept (heldRest), with a compare on the
 // attention read: nothing changes for a PR whose attention says anything
-// else now, and its state stays.
+// else now, and its state stays. A PR that closed or merged keeps its words
+// (the switch day's P3): nothing waits on you there, so "merge dropped …;
+// P merges the parent again" would ask for a merge nobody can make.
 func (e *Engine) replaceHeldWords(ctx context.Context, subject string, prID int64, h HeldMerge, words string) {
 	pr, err := e.st.PRByID(ctx, prID)
-	if err != nil {
+	if err != nil || pr.GHState == store.GHClosed || pr.GHState == store.GHMerged {
 		return
 	}
 	rest, ok := heldRest(pr, h)
