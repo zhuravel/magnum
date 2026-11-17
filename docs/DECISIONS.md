@@ -32608,6 +32608,16 @@ skill versions); people add theirs to the sections before it, at the end of the 
     not read. In internal/cli/factory_screen_done_test.go: the facts' kind and digest, and d through the route
     to the factory's fix_done and to magnum's fix --done. TestEnterOpensYourPRsCard now pins d's new words on
     your PR's card in place of "no diff".
+  - The fix round's rows of five guards no row pinned (A1's review, P3-2), each failing on its mutant. In
+    internal/factory/screen_calls_test.go: a newer P3 at a P2 call's place gives the call no title of its
+    (callTitles' priority check); a call two carried cycles name takes the newest cycle's words (carriedEntry's
+    newest first); a PR the factory fixes with factory.db unreadable keeps its report and its calls from
+    magnum's row (fillFactoryFixes' fallback, which keeps master's e report); a stalemate with a fix in line
+    waits on magnum's fixer, your PR's row and a published task's (magnumWaitOf's stalemate). The fifth,
+    planHere's call-card check on a recap, was dead: planHere's one caller puts a plan up only behind
+    repliesStand too, and every plan of a recap is one of replies (followAnswer), which repliesStand puts up on
+    a call card alone. The reviewer's row (the task's own questions took the slot back while the plan ran)
+    holds the plan with the check cut, so it is removed, and repliesStand's doc says it is the guard.
 
 ## Learned rules
 

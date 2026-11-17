@@ -841,7 +841,9 @@ func (m *factoryModel) cardGone() tea.Cmd {
 // where the key of plan p was pressed: home with p's row under the cursor
 // (the filter not typed), or that row's card, the same of the two, the
 // menu closed and no question or chooser up; for a call card's replies, the
-// recap of that row's call card. The plan's question goes up at once there;
+// recap of that row (that it is still the recap of its call card, with the
+// replies planned, is repliesStand's check, which every such plan goes up
+// behind). The plan's question goes up at once there;
 // anywhere else it is held, for its key on its row (factoryBar.raiseHeld),
 // and never comes up by itself: a task's recap draws its own question, the
 // other cards and the form cut one, the form and
@@ -857,8 +859,8 @@ func (m factoryModel) planHere(p planOf) bool {
 		return ok && !m.filtering && r.ID == p.row
 	case fvTask:
 		return m.task == p.row
-	case fvRecap: // the recap of that row's call card, which draws the plan's question as its y/N
-		return m.task == p.row && m.callCard()
+	case fvRecap: // the recap of that row: of its call card, which draws the plan's question as its y/N (repliesStand)
+		return m.task == p.row
 	}
 	return false
 }

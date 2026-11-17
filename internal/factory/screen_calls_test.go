@@ -527,6 +527,120 @@ func TestACallCardTakesTheTitleOfMagnumsFinding(t *testing.T) {
 	}
 }
 
+// A call's question is the title of magnum's finding of the call's own
+// priority: a newer finding of another priority at the same path and line
+// is another finding, and its title is never the call's.
+func TestACallTakesTheTitleOfMagnumsFindingOfItsOwnPriority(t *testing.T) {
+	_, st := magnumLayout(t)
+	head := strings.Repeat("ab", 20)
+	pr := magnumPR(t, st, 9, head, nil)
+	at := time.Now().Add(-3 * time.Hour)
+	for round, f := range []store.Finding{
+		{FindingID: "F1", Title: "Colliding records publish another record's settings", Severity: "P2", Path: "app/models/merger.rb", Line: 287,
+			Verdict: store.FindingPosted},
+		{FindingID: "F2", Title: "The merger's log line is long", Severity: "P3", Path: "app/models/merger.rb", Line: 287,
+			Verdict: store.FindingPosted},
+	} {
+		run := roundRun(t, st, pr, round+1, store.RoleJudge, head, int64(600+round), at.Add(time.Duration(round)*time.Hour))
+		if err := st.RecordFindings(t.Context(), run.ID, pr.ID, round+1, []store.Finding{f}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	calls := []FixerCall{{Thread: 4322458360, Magnums: true, Priority: "P2", Place: "app/models/merger.rb:287"}}
+	callTitles(t.Context(), st, pr.ID, calls)
+	if want := "Colliding records publish another record's settings"; calls[0].Title != want {
+		t.Errorf("the P2 call's title %q, want the P2 finding's %q", calls[0].Title, want)
+	}
+}
+
+// A call that two earlier cycles of the factory's loop carry, neither
+// last report naming it, takes the fixer's words of the newest cycle that
+// names its thread, as the loop's end names a call by its newest entry
+// (fixwork.LoopCalls): its options are the newest cycle's, never the
+// older cycle's that the fixer since put otherwise.
+func TestACallTwoCyclesCarryTakesTheNewestCyclesWords(t *testing.T) {
+	l, st := magnumLayout(t)
+	reg := registrytest.OpenFile(t, l.FactoryDB(), registry.Options{})
+	older := authorsThread + " P2 app/models/merger.rb:287: not fixed. The author's call: (a) keep the rename, or (b) drop it?"
+	cycle := func(n int, entry string) fixwork.FixCarry {
+		report := filepath.Join(t.TempDir(), "cycle-"+strconv.Itoa(n), "fx-fixer.md")
+		writeCallReport(t, report, bothMagnums, entry)
+		return fixwork.FixCarry{Report: report, NeedsYou: []string{entry}}
+	}
+	carried := []fixwork.FixCarry{cycle(1, older), cycle(2, authorsEntry)}
+	pr, _ := factoryCallsPR(t, l, st, reg, 16, carried, declinedEntry)
+	c := callsData(t, l).Cards[-pr.ID].Question
+	if c == nil {
+		t.Fatal("no call card")
+	}
+	i := slices.IndexFunc(c.Questions, func(q tui.CardQuestion) bool { return q.Thread == 4322458360 })
+	if i < 0 {
+		t.Fatalf("no question of the carried call: %+v", c.Questions)
+	}
+	if q := c.Questions[i]; q.Context != "fx-fixer: "+authorsWords || !slices.Equal(q.Options, sketchOptions) {
+		t.Errorf("the carried call: context %q, options %+v; want the newest cycle's words and options", q.Context, q.Options)
+	}
+}
+
+// A PR the factory fixes whose factory registry cannot be read keeps its
+// fixer's report and its calls, read from magnum's row (its last_error,
+// as for magnum's own PRs): e's report and the card, as master gave the
+// report there; it only loses the factory's raise as their source (and
+// with it their time).
+func TestAFactoryFixedPRWithAnUnreadableFactoryKeepsItsReportAndCalls(t *testing.T) {
+	l, st := magnumLayout(t)
+	writeReport(t, l.FactoryDB(), "not a database")
+	pr := magnumPR(t, st, 15, strings.Repeat("ab", 20), nil)
+	setKV(t, st, fixwork.KVPRFixOwner(pr.ID), fixwork.FixOwner{Owner: fixwork.OwnerFactory, At: time.Now().Add(-time.Hour)})
+	report := reportOf(l, 15)
+	writeCallReport(t, report, bothMagnums, declinedEntry)
+	fixAttention(t, st, 15, "fix", fixwork.AttentionMessage(callsMsg(report, 15, nil, declinedEntry)))
+	if got := attention.FixReport(store.Deref(mustPR(t, st, pr.ID).LastError)); got != report {
+		t.Fatalf("magnum's row names the report %q, want %q", got, report)
+	}
+	views, err := NewMagnum(l, selfConfig()).PRStates(t.Context(), []PRRef{{"example/shop", 15}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := views[PRRef{"example/shop", 15}]
+	if !strings.HasPrefix(v.FixUnread, "the factory fixes this PR, and its fix loop cannot be read (") {
+		t.Fatalf("the factory's loop reads (%q), want it unread", v.FixUnread)
+	}
+	if v.FixReport != report || len(v.Calls) != 1 || v.Calls[0].Thread != 4322458400 || v.Calls[0].Words != declinedWords ||
+		!v.Calls[0].At.IsZero() {
+		t.Errorf("the PR's report %q and calls %+v, want %q and its one call from magnum's row, with no time", v.FixReport, v.Calls, report)
+	}
+}
+
+// A PR where magnum stopped arguing, with the fix you asked for waiting in
+// line, waits on magnum's fixer as one that needs attention does (S6), in
+// WAITS ON OTHERS: your own PR's row and a published task's.
+func TestAStalematePRWhoseFixWaitsInLineWaitsOnTheFixer(t *testing.T) {
+	r := newScreenRig(t)
+	r.withMagnum()
+	stalemate := func(v *PRState) {
+		v.OpenWatch, v.ReviewedSHA, v.Stalemate, v.FixHeld = false, prHead, true, "after the restart"
+	}
+	r.own(95, 4705, stalemate)
+	r.publishedTask("PR-12370", 4570)
+	r.pr(4570, stalemate)
+	d := r.data(time.Time{})
+	rows := prRows(d)
+	i := slices.IndexFunc(rows, func(row tui.FactoryRow) bool { return row.ID == -95 })
+	if i < 0 {
+		t.Fatalf("no row of your PR #4705 in %+v", rows)
+	}
+	for _, tc := range []struct {
+		row tui.FactoryRow
+		n   int
+	}{{rows[i], 4705}, {rowOf(t, d, "PR-12370"), 4570}} {
+		want := "magnum's fixer takes #" + strconv.Itoa(tc.n) + " after the restart"
+		if tc.row.Group != tui.GroupWaits || len(tc.row.WaitsOn) != 1 || tc.row.WaitsOn[0].Who != waitMagnum || tc.row.WaitsOn[0].What != want {
+			t.Errorf("#%d: %v %+v, want WAITS ON OTHERS on magnum: %s", tc.n, tc.row.Group, tc.row.WaitsOn, want)
+		}
+	}
+}
+
 // The fixer's words are the PR's data: its control characters are spaces,
 // token-shaped text is masked, and the card keeps 1200 runes of them.
 func TestTheFixersWordsOnACallCardAreCleanedAndCut(t *testing.T) {

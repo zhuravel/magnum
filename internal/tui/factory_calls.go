@@ -211,9 +211,11 @@ func (m factoryModel) callFollow(c QuestionCard) ([]CallReply, *factoryFollow) {
 }
 
 // repliesStand reports whether plan question q may go up on the open call
-// card: a plan of other replies than its recap's now (you changed one
-// while it ran) never does, and enter plans them anew. Any other plan
-// stands.
+// card: a plan of replies (followAnswer, as every plan of a call card's
+// recap is) goes up only on a call card (not on the task's own questions,
+// which took the slot back), and a plan of other replies than its recap's
+// now (you changed one while it ran) never does, and enter plans them
+// anew. Any other plan stands.
 func (m factoryModel) repliesStand(q *factoryQuestion) bool {
 	if q.follow == nil || q.follow.kind != followAnswer {
 		return true
