@@ -214,7 +214,7 @@ func TestTheQAWalkersPromptNeverFocusesAPasswordField(t *testing.T) {
 				`el.dispatchEvent(new Event("change", { bubbles: true })); })()` + "\nJS\n"
 			for _, want := range []string{
 				"Never type a real password.", "Never focus a password field in this browser",
-				"no `fill`, `type`, `click` or `focus` on it", "no Tab into it", "no key pressed while it has focus",
+				"no `fill`, `type`, `click`, `focus` or `auth login` on it", "`auth login` fills the field", "no Tab into it", "no key pressed while it has focus",
 				"turns on Secure Input for the whole machine until the browser exits", "the operator's hotkeys stop",
 				"over any skill and over the sign-in's words", "fills or types into a password field does not apply in this browser",
 				command, "the local password as a JSON string literal", "the field's own selector",

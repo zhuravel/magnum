@@ -32498,7 +32498,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
   whole Mac. A QA run of a PR held it on for hours. The factory's Chrome lives only as long as a QA run
   (browser.go), so a slip ends with the run, but a run can last long, so the rule is in factory-qa.md.
   - The rule, in the Signing in paragraph after `{{end}}` of `.QASignIn`, so it renders with a sign-in or without
-    one (a skill can lead the walker to a login too): no `fill`, `type`, `click` or `focus` on a password field, no
+    one (a skill can lead the walker to a login too): no `fill`, `type`, `click`, `focus` or `auth login` on a
+    password field (`auth login`'s `--password-selector` fills the field, which focuses it: the reviewer's P3), no
     Tab into it, no key while it has focus. It wins over the QA skill and the sign-in's words. "Never type a real
     password" and the local sign-in rule stay as they were.
   - The way in: one copyable command, `agent-browser --session … --cdp … eval --stdin` with a quoted heredoc
