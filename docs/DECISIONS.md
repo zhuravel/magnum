@@ -32855,6 +32855,46 @@ skill versions); people add theirs to the sections before it, at the end of the 
     (b)'s last sentence gives two, (b) keeping the (c) text; "(a) x. (c) y." gives none. One A1 row changes on
     purpose: "(a) X. (b) Y. Which?" gave none and now gives "(a) X" and "(b) Y. Which?", the live shape with
     its question last. Each new row fails under A1's rule alone.
+  - Why nothing could take your choice. The PR is autofix = "open". Its loop ended without an attention of its
+    own, so recordFixCalls never ran and the thread never entered fix_calls. Later the look found the finding
+    still open and raised it (attention.LookRaiseText, key rthread:<id>). in.Calls knew only fix_calls, so
+    ownThread never marked the thread Called, and `magnum fix --decide` refused it in both daemons; `--done`
+    refuses a look raise by design; the factory screen drew no card (a look raise names no report); a reply on
+    GitHub only lifted the raise.
+  - The call record (fixwork's look_calls.go). A new JSON field of the open ledger, look_calls
+    (Ledger.LookCalls), so no migration. Each LookCall holds the thread, its link, the report, the call's time,
+    how it is dated, and the report's entry (control characters as spaces, execx.Redact, cut at 2000 runes).
+    The source is the fixer's report alone (the brief check's LC1): a comment in the thread is never a call,
+    whoever wrote it. For a raised key rthread:<id>, the call is the newest fixer report of the PR made at or
+    before the raise whose "## Needs you" names the thread (the entry's id is <id>), and that entry must be an
+    author's call that offers options (EntryOptions). Why the newest that names it decides, not the newest that
+    offers options: a newer report that says the fixer fixed or declined the finding takes the older options
+    back, and an older card would offer a wrong option. The call's time is the end of that report's run (magnum's
+    runs row: verified_at, else ended_at, as magnum dates the calls of a report; fixRunTime), else the report
+    file's time, and Dated says which (run_end, report_file); never Ledger.Handed and never the raise's time. A
+    run's report counts only when its marker is that run's (one report per head: a later run rewrites it).
+  - Refresh and lift (SyncLookCalls, at the end of each look). While the raise is the PR's attention
+    (RaisedHere), the record has one call per raised rthread key with an open call. A call recorded is kept as
+    it is: the report it came from is one per head, and the loop your --decide starts rewrites it. A raised key
+    without one is looked up only on a look that raised or read GitHub (the record's refresh), when the reports
+    are read once. A key the look prunes (its thread answered: your reply or the fixer's) drops its call, and the
+    raise's lift, or another attention in its place, drops them all.
+  - Called (B3). in.Calls takes the record (Ledger.LookCallTimes: the calls whose key is still raised) beside
+    fix_calls, which wins: the engine's fixerCalls dates a look call by pr.<id>.fix_calls when it holds the
+    thread. Then ownThread and DecisionIn mark the thread Called while no fix-marked reply of the fixer's came
+    after the call (CallOpen), and `--decide` plans your reply and the loop as for any call. The loop's start
+    writes the call into fix_calls (setFixCallTimes), as it does for every call.
+  - magnum's look (B5). openLookCalls runs at the end of each look of autofix = "open", with the PR's fix runs'
+    reports (RunsByPR, kind fix, each its own report). Rows (internal/engine/fix_look_calls_test.go), the first
+    three failing first on the base: the switch day's shape gives the record (the thread, its link, the report,
+    the run's end, the entry) and a --decide dry run that plans your reply (mutant: fixerCalls without the
+    look's calls, refused); a fix-marked reply of the fixer's after the call refuses it (mutant: the call dated
+    at the look's time); the lift on your GitHub reply removes the record (mutant: no sync once the raise is
+    down). Guards: an item with no options, and one whose report declined it with another reviewer's (a)/(b) in
+    the thread, record nothing and are refused (mutant: LookCallOf without its options check). In
+    internal/fixwork/look_calls_test.go: the newest report decides, its run's end or its file's time, a report
+    after the raise, a newer one with no options, the words cleaned and cut, a rewritten report, and the sync's
+    keep, find, prune and lift.
 
 ## Learned rules
 

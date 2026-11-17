@@ -21118,6 +21118,13 @@ const (
     Kinds of an open item (Item.Kind).
 
 const (
+	LookCallRunEnd   = "run_end"
+	LookCallFileTime = "report_file"
+)
+    How a look call is dated (LookCall.Dated): by the end of the fix run whose
+    report holds it, else by the report file's time.
+
+const (
 	QueuedFixWords    = "a fix is queued: it starts "
 	QueuedFixNextTick = "at the factory's next tick"
 )
@@ -21974,6 +21981,10 @@ func ShownCheckName(name string) bool
     text an event or the log may carry: ASCII letters, digits, spaces and
     "._-/+@:()[],#", at most 120 bytes, not blank.
 
+func SkippedRoot(key string) (int64, bool)
+    SkippedRoot is the thread of key when it is a skipped finding's
+    (rthread:<id>); ok false for any other key.
+
 func ThreadKey(root, latest int64) string
     ThreadKey is the key of another reviewer's thread: its first comment and its
     latest.
@@ -22437,6 +22448,23 @@ type CIStart struct {
     when the look found that a run that failed was run again (a re-run by hand,
     someone's later start at the head: noteRunMoved), which Run is since;
     the poll waits for it as for the start's (awaitCIRuns).
+
+type CallReport struct {
+	Path     string
+	NeedsYou []string
+	Ended    time.Time
+	Written  time.Time
+}
+    CallReport is a fixer's report a look call may come from (LookCallOf):
+    its path, its "## Needs you" entries, when its run ended (zero: not known)
+    and when its file was written.
+
+func ReadCallReport(f fs.File, path, runID string, ended time.Time) (CallReport, bool)
+    ReadCallReport reads f, the fixer's report of run runID at path, at most
+    reportReadMax of it: its "## Needs you" entries, with ended, when the run
+    ended (zero: not known), and the file's time. ok is false when it does not
+    read, or is not that run's report (one report per head: a later run at the
+    head rewrote it).
 
 type Conflict struct {
 	Base, SHA string
@@ -23196,6 +23224,14 @@ type Ledger struct {
 	// of (by LookKeysID), with when: once a set within LookAlertWindow, as
 	// the engine's toast had a key per set. Empty in a ledger of magnum's.
 	Alerted map[string]time.Time `json:"alerted,omitempty"`
+	// LookCalls are the fixer's calls in magnum's threads that the look's
+	// raise names (look_calls.go): for each raised key of a finding a fixer
+	// skipped (rthread:<id>) whose thread the PR's newest fixer report names
+	// as an author's call with options, the call, with when the fixer made
+	// it and its words. The look records them while its raise is up and
+	// drops them with it (SyncLookCalls); in.Calls takes them
+	// (LookCallTimes), and the factory screen shows each as a call's card.
+	LookCalls []LookCall `json:"look_calls,omitempty"`
 }
     Ledger is what the look remembers of a PR (kvPRFixSeen): the keys the
     fixers of finished loops had (Handed, with when the look saw that loop end),
@@ -23230,6 +23266,12 @@ func (l Ledger) LastReadWaits() []string
     so its next cycles leave alone what a loop the look starts would. The key of
     an item that moved since that read marks nothing.
 
+func (l Ledger) LookCallTimes() map[int64]time.Time
+    LookCallTimes are the threads of l's look calls whose key the look's raise
+    still holds (Raised), with when the fixer made each: the look's part of
+    in.Calls (the daemons' fixerCalls), where a loop's own record of the thread
+    wins. nil for none.
+
 func (l Ledger) LoopWaits(items, needs []Item) []string
     LoopWaits are the FixState.Waits of a loop the look starts beside needs:
     the keys of needs and of the items it would wait for you on that their
@@ -23241,6 +23283,11 @@ func (l *Ledger) NoteWaited(needs []Item, now time.Time)
     the person's items of needs, which wait for the author (a thread a fixer
     resolved, never handed, too). A reviewer stays there for the PR's life:
     an approval of theirs and a new change request can come in one read.
+
+func (l Ledger) RaisedCalls(pr store.PR, kind string) []LookCall
+    RaisedCalls are l's look calls a reader shows as calls (the factory screen's
+    card) on pr, whose attention is of kind: while the look's raise is pr's
+    attention (RaisedHere), those whose key it still holds.
 
 func (l Ledger) RaisedHere(pr store.PR, kind string) bool
     RaisedHere reports whether pr needs attention of kind for what the look
@@ -23258,6 +23305,19 @@ func (l *Ledger) SeedWaited(items []Item)
 
 func (l Ledger) StartsSince(since time.Time) int
     StartsSince are the autofix starts at or after since.
+
+func (l *Ledger) SyncLookCalls(up bool, find func(root int64, url string) (LookCall, bool))
+    SyncLookCalls keeps l's look calls in step with its raise, at the end of the
+    look's step: none while the raise is not up (up false: lifted, replaced by
+    another attention, or never made); else one for each raised key of a finding
+    the fixer skipped in magnum's thread (rthread:<id>) that holds an open call:
+    the one recorded, kept as it is (a later run at the head rewrites the
+    report it came from: one report per head), else, when find is not nil (the
+    look raised or read GitHub: the record's refresh), the one find reads now
+    (LookCallOf over the PR's reports), with the thread's link from the look's
+    read (Read.Mine). The calls of keys no longer raised go: a whole read prunes
+    the key of a thread answered since (a reply of yours, or the fixer's),
+    and the lift drops them all.
 
 type LedgerConflict struct {
 	Head      string    `json:"head,omitempty"`
@@ -23333,6 +23393,32 @@ type LookAsk struct {
 func (a *LookAsk) Waiting() bool
     Waiting reports whether a is a request magnum has not answered yet:
     its table took it, and no refusal was read.
+
+type LookCall struct {
+	Thread int64     `json:"thread"`
+	URL    string    `json:"url,omitempty"`
+	Report string    `json:"report"`
+	At     time.Time `json:"at"`
+	Dated  string    `json:"dated"`
+	Entry  string    `json:"entry"`
+}
+    LookCall is a call the fixer left you in one of magnum's threads that the
+    look's raise names (Ledger.LookCalls): the thread (its first comment's id)
+    and its link, the fixer's report that holds it, when the fixer made it (At:
+    the end of the report's run, Dated LookCallRunEnd; else the report file's
+    time, LookCallFileTime; never the raise's time, nor a loop's hand-off)
+    and the report's "## Needs you" entry (Entry: the fixer's words, control
+    characters as spaces, token-shaped text masked, cut at lookCallMax runes),
+    whose options the call offers (EntryOptions).
+
+func LookCallOf(root int64, url string, reports []CallReport, raised time.Time) (LookCall, bool)
+    LookCallOf is the fixer's open call in magnum's thread root (url its link)
+    that reports hold (any order): the newest of them made at or before raised
+    (its run's end, else its file's time) whose "## Needs you" names the
+    thread decides, and its entry must be an author's call that offers options
+    (EntryOptions). ok is false when none names the thread, or the newest
+    that does offers none: a report that says the fixer fixed the finding,
+    or declined it, takes back the options an older one named.
 
 type LookRead struct {
 	Items    ExternalItems

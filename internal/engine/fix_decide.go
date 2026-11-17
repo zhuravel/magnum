@@ -111,13 +111,17 @@ func kvPRFixCalls(prID int64) string { return fmt.Sprintf("pr.%d.fix_calls", prI
 // for (decisionThreads), by the
 // id of each thread's first comment, with when each was made: as recorded
 // (kvPRFixCalls), else at the time of the fix run whose report the
-// attention names (an attention raised before the record); and the PR's
-// optional calls, which raise no attention, at the time the settle took
-// each (fix_optional.go). None while the PR needs nothing of the kind.
+// attention names (an attention raised before the record); the calls the
+// look's raise names (fix_look_calls.go: the look's record of the fixer's
+// report), at the time recorded for the thread when there is one, else at
+// the look's; and the PR's optional calls, which raise no attention, at
+// the time the settle took each (fix_optional.go). None while the PR needs
+// nothing of the kind.
 func (e *Engine) fixerCalls(ctx context.Context, pr store.PR) map[int64]time.Time {
 	threads, made := e.decisionThreads(ctx, pr)
 	calls := map[int64]time.Time{}
-	if len(threads) > 0 {
+	look := e.lookCallTimes(ctx, pr.ID)
+	if len(threads) > 0 || len(look) > 0 {
 		recorded := e.fixCallTimes(ctx, pr.ID)
 		for _, id := range threads {
 			switch at, ok := recorded[id]; {
@@ -125,6 +129,11 @@ func (e *Engine) fixerCalls(ctx context.Context, pr store.PR) map[int64]time.Tim
 				calls[id] = at
 			case !made.IsZero():
 				calls[id] = made
+			}
+		}
+		for id, at := range look {
+			if _, ok := calls[id]; !ok {
+				calls[id] = cmp.Or(recorded[id], at)
 			}
 		}
 	}

@@ -274,7 +274,7 @@ func (e *Engine) lookOpen(ctx context.Context, c *openCand, pauses []openHold, r
 	switch {
 	case e.d.DryRun:
 	case v.Leftovers && e.openRaise(ctx, repo, pr, &l, needs): // fix_open_needs.go
-		pr.State = store.PRNeedsAttention
+		pr.State, pr.LastError = store.PRNeedsAttention, new(l.RaisedMsg)
 		f.PR, f.Attention, f.Ledger = pr, attention.KindFix, l
 		v, work, _ = decideOpen(f)
 	case v.Late:
@@ -300,6 +300,7 @@ func (e *Engine) lookOpen(ctx context.Context, c *openCand, pauses []openHold, r
 	case v.Verdict == OpenFixing && len(work) > 0:
 		v = e.openStart(ctx, repo, pr, &l, v, work, FixState{Waits: waits}, fp)
 	}
+	e.openLookCalls(ctx, pr, &l, f.Attention, f.Raised, now) // fix_look_calls.go: the calls the raise names
 	e.openWrite(ctx, pr, c.raw, l, v)
 }
 

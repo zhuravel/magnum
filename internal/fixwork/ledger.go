@@ -262,6 +262,14 @@ type Ledger struct {
 	// of (by LookKeysID), with when: once a set within LookAlertWindow, as
 	// the engine's toast had a key per set. Empty in a ledger of magnum's.
 	Alerted map[string]time.Time `json:"alerted,omitempty"`
+	// LookCalls are the fixer's calls in magnum's threads that the look's
+	// raise names (look_calls.go): for each raised key of a finding a fixer
+	// skipped (rthread:<id>) whose thread the PR's newest fixer report names
+	// as an author's call with options, the call, with when the fixer made
+	// it and its words. The look records them while its raise is up and
+	// drops them with it (SyncLookCalls); in.Calls takes them
+	// (LookCallTimes), and the factory screen shows each as a call's card.
+	LookCalls []LookCall `json:"look_calls,omitempty"`
 }
 
 // Clone is a copy of l that shares no map, slice or request with it: the
@@ -271,7 +279,7 @@ func (l Ledger) Clone() Ledger {
 	l.Handed, l.Waited, l.Alerted = maps.Clone(l.Handed), maps.Clone(l.Waited), maps.Clone(l.Alerted)
 	l.Reviews, l.FixerHeads, l.Raised, l.Starts = slices.Clone(l.Reviews), slices.Clone(l.FixerHeads), slices.Clone(l.Raised), slices.Clone(l.Starts)
 	l.Read.Cut, l.Read.Others, l.Read.Mine = slices.Clone(l.Read.Cut), slices.Clone(l.Read.Others), slices.Clone(l.Read.Mine)
-	l.Conflict.Paths = slices.Clone(l.Conflict.Paths)
+	l.Conflict.Paths, l.LookCalls = slices.Clone(l.Conflict.Paths), slices.Clone(l.LookCalls)
 	if l.Asked != nil {
 		a := *l.Asked
 		a.Keys = slices.Clone(a.Keys)

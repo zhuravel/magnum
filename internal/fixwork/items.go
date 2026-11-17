@@ -47,7 +47,7 @@ func MagnumItemsOf(mine []MagnumThread, sum *store.ReviewSummary, handed bool, c
 	if handed && sum != nil {
 		for _, mt := range mine {
 			if mt.ReviewID != 0 && mt.ReviewID == sum.ReviewID && !mt.Answered && !optional[mt.RootID] {
-				out = append(out, Item{Key: fmt.Sprintf("rthread:%d", mt.RootID), Class: ClassMagnum, Kind: ItemFinding, URL: mt.URL})
+				out = append(out, Item{Key: skippedKey(mt.RootID), Class: ClassMagnum, Kind: ItemFinding, URL: mt.URL})
 			}
 		}
 	}
