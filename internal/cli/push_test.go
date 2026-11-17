@@ -324,9 +324,12 @@ func TestPushLeavesABaseMergeThatCarriesTheBasesWorkflowsToMagnum(t *testing.T) 
 }
 
 // Only workflow files exactly as the base has them are the base's: a
-// workflow file the fixer changed, in the merge or beside it, is refused
-// as before (exit 2, Needs you), and so is a fix on top of a merge that
-// carries the base's (the merge goes alone, first).
+// workflow file the fixer changed beside the merge is refused as before
+// (exit 2, Needs you), and so is a fix on top of a merge that carries the
+// base's (the merge goes alone, first). A base merge alone whose workflow
+// file the fixer changed is handed to magnum (exit 4, "daemon"), which
+// checks it and holds it for the operator's y: the rule of 2026-11-08
+// refused it, before the y read what the fixer wrote there.
 func TestPushRefusesAWorkflowFileThatDiffersFromTheBases(t *testing.T) {
 	t.Run("the fixer's own beside the base's", func(t *testing.T) {
 		p := newPushRepo(t)
@@ -342,9 +345,13 @@ func TestPushRefusesAWorkflowFileThatDiffersFromTheBases(t *testing.T) {
 		p.mergeMainWithWorkflow()
 		p.write(p.slot, ".github/workflows/ci.yml", "on: push\n")
 		p.git(p.slot, "commit", "--quiet", "--amend", "--no-edit", "-a")
-		code, o, _ := push(t, "--checkout", p.slot)
-		if code != pushRefused || !strings.Contains(o.Message, ".github/workflows/ci.yml") {
-			t.Fatalf("exit %d, %+v", code, o)
+		merge := p.git(p.slot, "rev-parse", "HEAD")
+		code, o, errb := push(t, "--checkout", p.slot)
+		if code != pushDaemon || o.Status != pushStatusDaemon || o.SHA != merge || !strings.Contains(o.Message, ".github/workflows/ci.yml") {
+			t.Fatalf("exit %d, %+v (%s); want the merge handed to magnum", code, o, errb)
+		}
+		if got := p.feature(); got != p.start {
+			t.Errorf("origin's feature moved to %s", got)
 		}
 	})
 	t.Run("a fix on top of the merge", func(t *testing.T) {
@@ -359,6 +366,98 @@ func TestPushRefusesAWorkflowFileThatDiffersFromTheBases(t *testing.T) {
 			t.Errorf("origin's feature moved to %s", got)
 		}
 	})
+}
+
+// ciWorkflow is .github/workflows/ci.yml, and ciBlended the step both the
+// PR (-race) and main (-shuffle=on) changed, as the fixer resolved their
+// conflict by keeping both sides (the switch day's sandbox, 2026-11-17).
+const (
+	ciWorkflow = ".github/workflows/ci.yml"
+	ciBlended  = "jobs:\n  test:\n    steps:\n      - run: go test -race -shuffle=on ./...\n"
+)
+
+// blendMainsWorkflow has the PR and main change one step of ci.yml two
+// ways (the PR's head on GitHub, p.start, moves to its change), and the
+// bot merge main into the slot at that head, resolving the conflict with
+// both sides kept (ciBlended): a merge whose ci.yml is neither the PR's
+// nor main's. It returns the merge.
+func (p *pushRepo) blendMainsWorkflow() string {
+	p.t.Helper()
+	step := func(run string) string { return "jobs:\n  test:\n    steps:\n      - run: " + run + "\n" }
+	p.commit(p.origin, ciWorkflow, step("go test ./..."), "main adds CI")
+	p.start = p.onFeature(func() {
+		p.git(p.origin, "merge", "--quiet", "--no-edit", "main")
+		p.commit(p.origin, ciWorkflow, step("go test -race ./..."), "the PR runs the tests with -race")
+	})
+	p.commit(p.origin, ciWorkflow, step("go test -shuffle=on ./..."), "main shuffles the tests")
+	p.git(p.slot, "fetch", "--quiet", p.origin, "+refs/heads/main:refs/remotes/origin/main", "+refs/heads/feature:refs/remotes/origin/feature")
+	p.git(p.slot, "switch", "--quiet", "--detach", p.start)
+	if _, err := p.r.Run(context.Background(), execx.Cmd{Name: "git", Args: []string{"-C", p.slot, "merge", "--quiet", "--no-edit", "origin/main"}}); err == nil {
+		p.t.Fatal("main's merge did not conflict in ci.yml: the rig would prove nothing")
+	}
+	p.write(p.slot, ciWorkflow, ciBlended)
+	p.git(p.slot, "add", "--", ciWorkflow)
+	p.git(p.slot, "commit", "--quiet", "--no-edit")
+	return p.git(p.slot, "rev-parse", "HEAD")
+}
+
+// The switch day's bug (its sandbox matrix, M3): the PR and its base
+// changed one step of ci.yml, the fixer merged the base and kept both sides,
+// and magnum push refused the merge as a workflow change of the fixer's, so
+// it went under Needs you and no merge was held for the operator's y. A base
+// merge alone whose workflow files differ from the base's is handed to
+// magnum now (exit 4, "daemon"), as one that carries the base's own: nothing
+// is pushed, and the words name the files, say that magnum checks the
+// resolution and holds it for the operator's y, and tell the fixer to list
+// it under ## Pushed and end its run, never under Needs you.
+func TestPushHandsALoneMergeThatBlendsAWorkflowStepToMagnum(t *testing.T) {
+	p := newPushRepo(t)
+	merge := p.blendMainsWorkflow()
+	code, o, errb := push(t, "--checkout", p.slot)
+	if code != pushDaemon || o.Status != pushStatusDaemon || o.SHA != merge || o.Expect != p.start || o.Branch != "feature" {
+		t.Fatalf("exit %d, %+v (%s); want the merge handed to magnum", code, o, errb)
+	}
+	for _, want := range []string{ciWorkflow, "magnum checks your resolution", "holds the merge for the operator's y", "list it under ## Pushed",
+		"push nothing more and end the run"} {
+		if !strings.Contains(o.Message, want) {
+			t.Errorf("message = %q, want it to say %q", o.Message, want)
+		}
+	}
+	if strings.Contains(strings.ToLower(o.Message), "needs you") {
+		t.Errorf("message = %q sends the merge under Needs you", o.Message)
+	}
+	if got := p.feature(); got != p.start {
+		t.Errorf("origin's feature moved to %s", got)
+	}
+}
+
+// The handover is for the merge alone: the same merge with a fix on top is
+// refused (exit 2), and so is a CI fix's lone merge (--ci), which never
+// changes CI config, a merge's resolution included. Nothing is pushed.
+func TestPushRefusesABlendedWorkflowMergeWithAFixOnTopOrForACIFix(t *testing.T) {
+	for name, tc := range map[string]struct {
+		fix  bool
+		args []string
+		want string
+	}{
+		"a fix on top of the merge": {fix: true, want: "the push changes " + ciWorkflow},
+		"a CI fix's lone merge":     {args: []string{"--ci"}, want: "a CI fix never changes CI config"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newPushRepo(t)
+			p.blendMainsWorkflow()
+			if tc.fix {
+				p.fix()
+			}
+			code, o, errb := push(t, append([]string{"--checkout", p.slot}, tc.args...)...)
+			if code != pushRefused || o.Status != pushStatusRefused || !strings.Contains(o.Message, tc.want) {
+				t.Fatalf("exit %d, %+v (%s); want it refused with %q", code, o, errb, tc.want)
+			}
+			if got := p.feature(); got != p.start {
+				t.Errorf("origin's feature moved to %s", got)
+			}
+		})
+	}
 }
 
 // The App's identity is the pane's env alone: magnum push runs no git
