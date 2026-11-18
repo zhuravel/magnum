@@ -40,7 +40,23 @@ const shallowMax = 4 << 20
 // full clones, and only staging's mirrors use --filter. If a slot ever
 // becomes a partial clone, Isolated's reads fail.
 func (c *Client) Isolated(ctx context.Context, dir string, fn func(iso string) error) error {
-	iso, done, err := c.isolate(ctx, dir)
+	iso, done, err := c.isolate(ctx, dir, false)
+	if err != nil {
+		return fmt.Errorf("gitx: %w", err)
+	}
+	defer done()
+	return fn(iso)
+}
+
+// IsolatedWrite is Isolated whose repository keeps no object of its own:
+// its objects directory is dir's common objects directory (a link to it,
+// never an alternate), so what git writes there (a merge-tree's trees and
+// blobs, a commit-tree's commit) is in dir's objects once fn returns, and
+// dir's work trees can switch to it, while git still reads none of dir's
+// config, attributes, hooks, refs, index or commit-graph. A commit it
+// writes is on no ref of dir's: the repository's refs go with it.
+func (c *Client) IsolatedWrite(ctx context.Context, dir string, fn func(iso string) error) error {
+	iso, done, err := c.isolate(ctx, dir, true)
 	if err != nil {
 		return fmt.Errorf("gitx: %w", err)
 	}
@@ -49,11 +65,12 @@ func (c *Client) Isolated(ctx context.Context, dir string, fn func(iso string) e
 }
 
 // isolate makes a bare repository of its own in a new temporary directory,
-// whose objects/info/alternates names dir's common objects directory, with
-// a shallow clone's list of cut commits copied (copyShallow), so git there
+// whose objects/info/alternates names dir's common objects directory (with
+// write, whose objects directory is a link to that directory), with a
+// shallow clone's list of cut commits copied (copyShallow), so git there
 // still finds where the clone's history ends. It returns the repository as
 // a dir for Client's methods (gitDirPrefix) and the func that removes it.
-func (c *Client) isolate(ctx context.Context, dir string) (string, func(), error) {
+func (c *Client) isolate(ctx context.Context, dir string, write bool) (string, func(), error) {
 	res, err := c.git(ctx, dir, call{label: "rev-parse --git-common-dir"}, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
 		return "", nil, fmt.Errorf("the clone's git directory: %w", err)
@@ -71,12 +88,22 @@ func (c *Client) isolate(ctx context.Context, dir string) (string, func(), error
 	if _, err := c.git(ctx, tmp, call{label: "init --bare", mutates: true}, "init", "--quiet", "--bare", "--template=", tmp); err != nil {
 		return fail("init", err)
 	}
-	info := filepath.Join(tmp, "objects", "info")
-	if err := os.MkdirAll(info, 0o700); err != nil {
-		return fail("objects", err)
-	}
-	if err := os.WriteFile(filepath.Join(info, "alternates"), []byte(filepath.Join(common, "objects")+"\n"), 0o600); err != nil {
-		return fail("alternates", err)
+	if write {
+		objects := filepath.Join(tmp, "objects")
+		if err := os.RemoveAll(objects); err != nil {
+			return fail("objects", err)
+		}
+		if err := os.Symlink(filepath.Join(common, "objects"), objects); err != nil {
+			return fail("objects", err)
+		}
+	} else {
+		info := filepath.Join(tmp, "objects", "info")
+		if err := os.MkdirAll(info, 0o700); err != nil {
+			return fail("objects", err)
+		}
+		if err := os.WriteFile(filepath.Join(info, "alternates"), []byte(filepath.Join(common, "objects")+"\n"), 0o600); err != nil {
+			return fail("alternates", err)
+		}
 	}
 	if err := copyShallow(common, tmp); err != nil {
 		return fail("the clone's shallow list", err)

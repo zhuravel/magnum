@@ -595,6 +595,24 @@ func (c *Client) OwnDiffID(ctx context.Context, dir, base, head string) (string,
 	return c.patchID(ctx, dir, patchIDVerbatim, base+"..."+head, "--full-index", mb, head)
 }
 
+// ChangePatchID is the stable patch id of the change from base to head
+// (`git diff-tree --patch base head | git patch-id --stable`) made with
+// fixed flags, whatever the repository or the user's config says: three
+// lines of context, no external diff and no textconv, no renames, and a
+// binary file's content in full (--binary --full-index), so two changes of
+// one binary file to other content have other ids. Line numbers and the
+// order of files do not count, nor does whitespace: the change a local
+// round reviewed and the same change on a head that moved under it (its
+// merge, fix_carry.go) have one id when someone else's commits touch other
+// lines than three around it. "" when head changes nothing against base.
+func (c *Client) ChangePatchID(ctx context.Context, dir, base, head string) (string, error) {
+	if err := errors.Join(checkRev("base", base), checkRev("head", head)); err != nil {
+		return "", err
+	}
+	return c.patchIDOf(ctx, dir, patchIDStable, base+".."+head, []string{"diff-tree", "--patch", "--unified=3", "--no-color", "--no-ext-diff",
+		"--no-textconv", "--no-renames", "--binary", "--full-index", base, head})
+}
+
 // The modes of `git patch-id` patchID runs: both ignore line numbers and
 // the order of files; --stable also ignores whitespace, --verbatim keeps it.
 const (
@@ -606,8 +624,13 @@ const (
 // `git diff-tree --patch --unified=0 <args>` (what names it in the
 // errors), "" for a diff with no change.
 func (c *Client) patchID(ctx context.Context, dir, mode, what string, args ...string) (string, error) {
-	diff, err := c.git(ctx, dir, call{label: "diff-tree --patch " + what},
-		append([]string{"diff-tree", "--patch", "--unified=0", "--no-color", "--no-ext-diff", "--no-textconv"}, args...)...)
+	return c.patchIDOf(ctx, dir, mode, what, append([]string{"diff-tree", "--patch", "--unified=0", "--no-color", "--no-ext-diff", "--no-textconv"},
+		args...))
+}
+
+// patchIDOf is the patch id, in mode, of the diff git's diff args print.
+func (c *Client) patchIDOf(ctx context.Context, dir, mode, what string, diffArgs []string) (string, error) {
+	diff, err := c.git(ctx, dir, call{label: "diff-tree --patch " + what}, diffArgs...)
 	if err != nil {
 		return "", err
 	}

@@ -136,7 +136,7 @@ func (c *Client) LsRemoteApart(ctx context.Context, dir, url string, timeout tim
 	if err := checkURL(url); err != nil {
 		return "", err
 	}
-	iso, done, err := c.isolate(ctx, dir)
+	iso, done, err := c.isolate(ctx, dir, false)
 	if err != nil {
 		return "", fmt.Errorf("gitx: ls-remote: %w", err)
 	}
@@ -487,7 +487,7 @@ func (c *Client) pushIsolated(ctx context.Context, dir, url, sha, branch, expect
 	if err := checkURL(url); err != nil {
 		return err
 	}
-	iso, done, err := c.isolate(ctx, dir)
+	iso, done, err := c.isolate(ctx, dir, false)
 	if err != nil {
 		return fmt.Errorf("gitx: push %s: %w", branch, err)
 	}

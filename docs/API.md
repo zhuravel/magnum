@@ -25565,6 +25565,18 @@ func (c *Client) BranchesUnder(ctx context.Context, repo, prefix string) ([]stri
     path segments ending in "/" ("learn/"), by their short names, sorted:
     the skill editor's orphan cleanup finds the branches no proposal holds.
 
+func (c *Client) ChangePatchID(ctx context.Context, dir, base, head string) (string, error)
+    ChangePatchID is the stable patch id of the change from base to head (`git
+    diff-tree --patch base head | git patch-id --stable`) made with fixed flags,
+    whatever the repository or the user's config says: three lines of context,
+    no external diff and no textconv, no renames, and a binary file's content
+    in full (--binary --full-index), so two changes of one binary file to other
+    content have other ids. Line numbers and the order of files do not count,
+    nor does whitespace: the change a local round reviewed and the same change
+    on a head that moved under it (its merge, fix_carry.go) have one id when
+    someone else's commits touch other lines than three around it. "" when head
+    changes nothing against base.
+
 func (c *Client) ChangedBetween(ctx context.Context, dir, from, to string) ([]string, error)
     ChangedBetween lists the files whose content differs between the commits
     from and to (git diff --name-only from to: the two trees, whatever the
@@ -25817,6 +25829,15 @@ func (c *Client) Isolated(ctx context.Context, dir string, fn func(iso string) e
     so that cat-file never needs a promisor fetch: slots are full clones, and
     only staging's mirrors use --filter. If a slot ever becomes a partial clone,
     Isolated's reads fail.
+
+func (c *Client) IsolatedWrite(ctx context.Context, dir string, fn func(iso string) error) error
+    IsolatedWrite is Isolated whose repository keeps no object of its own:
+    its objects directory is dir's common objects directory (a link to it, never
+    an alternate), so what git writes there (a merge-tree's trees and blobs,
+    a commit-tree's commit) is in dir's objects once fn returns, and dir's
+    work trees can switch to it, while git still reads none of dir's config,
+    attributes, hooks, refs, index or commit-graph. A commit it writes is on no
+    ref of dir's: the repository's refs go with it.
 
 func (c *Client) KeepCommit(ctx context.Context, dir, ref, sha string) error
     KeepCommit points ref, under refs/magnum/ but never the review's
