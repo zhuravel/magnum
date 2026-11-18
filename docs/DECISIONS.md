@@ -32936,6 +32936,60 @@ skill versions); people add theirs to the sections before it, at the end of the 
     screen runs in the CLI. The live check on the switch day's PR, before you choose: the ledger's look_calls
     holds the thread with the run's end as its time (Dated run_end), a --decide dry run plans the reply, and
     the card shows (a) and (b).
+- **A call you decided stays a call until the fixer's turn reads it** (2026-11-18, the live trial of the
+  look's calls). On a PR the factory fixes, `magnum fix --decide` answered the call the look had recorded: the
+  factory posted your reply and queued the fix. Before the fixer's turn a look dropped the look's call, and
+  the turn's calls came from the loop's record and the look's alone (fixerCalls): the thread was not called,
+  external-threads.json had no `decisions`, and the fixer treated the finding as the author's call again.
+  magnum's engine had the same gap on its rarer paths: its decide posts, then startFix records fixerCalls into
+  fix_calls only after its own refusals (a round that took the PR, a drain, the GitHub floor), and fix_calls
+  only dates the calls the attention or the look still names, so a later start lost a look call dropped since.
+  - How the look drops a call. While a fix waits in line or runs, the look reads nothing of GitHub
+    (readWanted: Held, Fix), but SyncLookCalls drops every look call on any look once magnum's row no longer
+    shows the look's raise (RaisedHere). A whole read keeps a thread whose call is recorded open (your reply
+    there is a decision, so not an answer) and prunes its key only once the call is gone. magnum's engine
+    prunes the key at its first read after your reply, drops the call and lifts the raise.
+  - The factory's record (fix_decided.go). Right before the post, after every refusal, the decide writes
+    decided.json in the PR work's folder: every call it planned against, fixerCalls of the loop it queues (the
+    loop's calls, its optional calls and the look's, DC1 of the brief check), whatever comes of the queue. Every
+    start takes it into the loop's record (Calls), where the loop's own record of a thread wins (its calls, an
+    optional call with its time): a loop's first cycle through nextLoop, after its switch, so all three of its
+    branches (the unstarted loop's calls, the held end's, the import's), and a next cycle in line in cycleSpan.
+    The file goes once the loop record that took it is written. A decide that joins a fix in line (the dry
+    run's "the fix … in line builds them") writes the same record, which that fix's start takes; a stop of the
+    queued fix keeps it for the next start. Not loop.json before the start: a record there before a PR's first
+    loop since the handover would turn off nextLoop's import branch (R-P3-1 of T4a.3a's fix round). The decide's
+    plan reads the record too (nextLoop), so a decide run again after a crash finds its reply your decision
+    there and posts none. A record that cannot be written refuses the decide, with nothing posted.
+  - magnum's record (internal/engine/fix_decided.go, DC4). Before its first post (decidePost, so requestFix,
+    which the complexity ratchet holds, grows no branch) the decide records fixerCalls in fix_calls
+    (setFixCallTimes, as startFix does; a handover imports it as the factory loop's calls) and in
+    pr.<id>.fix_decided, which fixerCalls reads after every other source, each of which wins. writeExternal
+    removes it once a fix run's external file is written: the fixer was handed it. Recording into fix_calls
+    alone, as the brief check put it, would not have done: fixerCalls dates only the threads the attention or
+    the look names, and startFix rewrites fix_calls from fixerCalls.
+  - Rows, each failing first on 9ff78c96 (internal/factory/fix_decide_carry_test.go): the decide on the look's
+    call, then a look with magnum's row off the raise drops the call, then the turn lists the thread under
+    decisions with your posted reply (mutant: nextLoop's take cut); the same across a restart (same mutant); a
+    queue that fails after the post (magnum's owner row unread), a look that drops the call, a look whose whole
+    read prunes the key, then `magnum fix` (mutant: the record written only after the queue succeeds); a decide
+    that joins a queued fix (mutant: no record when the work is queued); the loop's own call wins: a cycle 2 in
+    line holds magnum's call at t1, the look's at t2 > t1, your word between them is the decision, beside the
+    decided second look call (mutants: the record's time over the loop's; cycleSpan's take cut). magnum's row
+    (internal/engine/fix_decide_carry_test.go): the post, a round takes the PR so the start is refused, the
+    look's read prunes the key, drops the call and lifts its raise, then `magnum fix`: the run's external file
+    lists the thread under decisions (mutant: the record left in startFix alone). Both fakes already add a
+    posted reply to the thread the look reads; no earlier row carried a decide across a look's read, so none
+    changed. The fakes gained a hook on a post (fakeReplies.onPost, fakeGH.onReply).
+  - Not built (DC5). A look call you answer on GitHub with no --decide is still lost the same way: in the
+    factory once magnum's row no longer shows the look's raise before the start that would build it, in magnum
+    at the look's next read. The review-threads.json a factory turn copies beside its report is magnum's round's
+    snapshot at the reviewed head (placeReview), older than any reply after that round, your decide's included;
+    the fixer reads no decision from it (the prompt names the review file and the external file, and the skill's
+    decisions come from the external file alone), and the factory reads only whose thread each call is in.
+  - Installs. Non-test files of internal/engine changed (fix_decide.go, fix_external.go, and the new
+    fix_decided.go): `magnum daemon-restart --drain`, besides the factory's `magnum factory install --drain`. No
+    migration, no new key, no new dependencies.
 
 ## Learned rules
 

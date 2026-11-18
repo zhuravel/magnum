@@ -3813,7 +3813,10 @@ skill = "/Users/you/.config/magnum/skills/my-fix/SKILL.md"
   fix`: a pinned PR is unpinned and its slot's guard asked first, and a PR without a slot needs a free one,
   as for `magnum fix`. What changes in the moment between those checks and the start (another PR takes the
   free slot) can still refuse the start after the reply went out: the answer then names the reply, and
-  `--decide` with the same words posts it no second time. A person's decision never
+  `--decide` with the same words posts it no second time. Before the reply goes out, `--decide` records the
+  calls it planned against (`pr.<id>.fix_decided`, and their times in `pr.<id>.fix_calls`), so the start that
+  builds the reply later (`magnum fix`, or the held fix) still hands it to the fixer as your decision
+  after the look dropped its call; the record goes once a fix run is handed it. A person's decision never
   closes on the fixer's word alone: once the run ends, a decision GitHub shows no reply of the fixer's in
   goes back under `Needs you` with its call, the fixer's own report notwithstanding (a `fix.decisions` event
   counts what it built and what went back); a loop that built every decision its attention asked for, and

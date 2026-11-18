@@ -201,8 +201,11 @@ type fakeGH struct {
 	// calls record "recent_runs:<owner>/<repo>:<workflow>".
 	recent    []github.WorkflowRun
 	recentErr error
-	// replyErr fails ReplyToReviewComment.
+	// replyErr fails ReplyToReviewComment; onReply runs as each of its
+	// calls returns (outside the lock): what the daemon meets right after
+	// a reply went out.
 	replyErr error
+	onReply  func()
 	// headRuns answers HeadRuns by sha (newest first; absent: none);
 	// headRunsErr fails it. Its calls record "head_runs:<owner>/<repo>@<sha>".
 	// jobs answers RunJobs by run id (absent: no job), and jobsErr fails
@@ -382,6 +385,9 @@ func (g *fakeGH) CreateIssueComment(_ context.Context, owner, repo string, numbe
 // fake serves), at the fake's clock; replyErr fails it.
 func (g *fakeGH) ReplyToReviewComment(_ context.Context, owner, repo string, number int, commentID int64, body string) (github.ReviewCommentReply, error) {
 	g.record(fmt.Sprintf("reply:%s/%s#%d/%d:%s", owner, repo, number, commentID, body))
+	if fn := g.hook(&g.onReply); fn != nil {
+		defer fn()
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.replyErr != nil {

@@ -305,7 +305,9 @@ func (e *Engine) othersBeforeStart(ctx context.Context, probe *fixJob, on string
 // magnum's findings alone, and a job of the others alone fails), and a
 // file an earlier run of the review left there is removed, so that nothing
 // reads it for this run. A job prepareFix read them for (others) writes
-// that read; one whose read failed reads them here, its one retry. The
+// that read; one whose read failed reads them here, its one retry. A file
+// written hands the fixer the calls a decide planned against, whose record
+// (kvPRFixDecided, fix_decided.go) goes then. The
 // event names the lists GitHub cut short. unread is what the fixer does not
 // get of them, for the loop's row (FixState.OthersUnread): "not read (HTTP
 // 502)", "not all read (over 1000 review threads)", "" when it gets all.
@@ -347,6 +349,7 @@ func (e *Engine) writeExternal(ctx context.Context, job *fixJob, dir string) (pa
 		}
 		return "", "not read (" + cause + ")"
 	}
+	e.delKV(ctx, kvPRFixDecided(job.pr.ID)) // fix_decided.go: the fixer is handed the calls a decide planned against
 	if len(read.cut) > 0 {
 		unread = "not all read (" + strings.Join(read.cut, ", ") + ")"
 	}

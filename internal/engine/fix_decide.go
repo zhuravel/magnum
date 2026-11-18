@@ -114,9 +114,11 @@ func kvPRFixCalls(prID int64) string { return fmt.Sprintf("pr.%d.fix_calls", prI
 // attention names (an attention raised before the record); the calls the
 // look's raise names (fix_look_calls.go: the look's record of the fixer's
 // report), at the time recorded for the thread when there is one, else at
-// the look's; and the PR's optional calls, which raise no attention, at
-// the time the settle took each (fix_optional.go). None while the PR needs
-// nothing of the kind.
+// the look's; the PR's optional calls, which raise no attention, at
+// the time the settle took each (fix_optional.go); and the calls a
+// `magnum fix --decide` planned against (fix_decided.go), until a fix run
+// is handed them, where every other source of a thread wins. None while
+// the PR needs nothing of the kind and no decide waits for its start.
 func (e *Engine) fixerCalls(ctx context.Context, pr store.PR) map[int64]time.Time {
 	threads, made := e.decisionThreads(ctx, pr)
 	calls := map[int64]time.Time{}
@@ -140,6 +142,11 @@ func (e *Engine) fixerCalls(ctx context.Context, pr store.PR) map[int64]time.Tim
 	for _, c := range e.optionalCalls(ctx, pr.ID) {
 		if _, ok := calls[c.Thread]; !ok && !c.At.IsZero() {
 			calls[c.Thread] = c.At
+		}
+	}
+	for id, at := range e.decidedCalls(ctx, pr.ID) {
+		if _, ok := calls[id]; !ok && !at.IsZero() {
+			calls[id] = at
 		}
 	}
 	if len(calls) == 0 {
@@ -582,9 +589,15 @@ func (e *Engine) decideIdentity(w *config.Watch, author string) (string, threadR
 // each once (one already on GitHub is not posted again), with a
 // fix.decided event that names the threads and the replies' links, never
 // your words, and returns what the request's answer says of them ("replied
-// in 1 thread as zhuravel: <link>"). A reply that fails ends the request
-// with which ones went out before it, and no loop starts.
+// in 1 thread as zhuravel: <link>"). Before the first post it records the
+// calls the decide planned against (recordDecided, fix_decided.go), for
+// whichever start builds the replies; a record that cannot be written
+// posts nothing. A reply that fails ends the request with which ones went
+// out before it, and no loop starts.
 func (e *Engine) decidePost(ctx context.Context, repo store.Repo, pr store.PR, plan decidePlan) (string, error) {
+	if err := e.recordDecided(ctx, pr); err != nil {
+		return "", fmt.Errorf("PR #%d: the calls your replies decide could not be recorded (%w); nothing was posted", pr.Number, err)
+	}
 	var urls []string
 	var threads []int64
 	for _, d := range plan.decide {
