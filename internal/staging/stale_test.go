@@ -535,3 +535,111 @@ func TestTheBackfillRecordsAnOldResolvedMerge(t *testing.T) {
 		t.Errorf("fetches into the full clone after a second Tend: %d, want still 1", got)
 	}
 }
+
+// P3-1 (s-replace-cut): the resolver put a line of its own in the place of
+// a line both parents hold (the class's last "end"), and both PRs landed
+// with master merged into void. Taking the line out alone would delete
+// nothing but the resolution's own line (shape b), and would leave the
+// file without the parent's line it stood in for: nothing is pushed, and
+// the operator gets the path, why and where the line sits.
+func TestALineThatTookAParentsPlaceIsNeverCleanedAlone(t *testing.T) {
+	t.Parallel()
+	merged := []string{"class Credit", "  def amount(x)", "    log(x)", "    x = x * rate", "    x = x + fee", "    x", "  end", "end # credit"}
+	w := newStaleWorldWith(t, credit, merged)
+	if hs := w.record().Paths[0].Hunks; len(hs) != 1 || !hs[0].Replaced {
+		t.Fatalf("the record's hunks: %+v, want the one line, which replaced a parent's", hs)
+	}
+	w.liveShape()
+	before := w.run.pushed()
+	w.check()
+	w.noCleanupPushed(before)
+	e := w.cleanup(w.c)
+	if e.State != EffectNeedsYou || !strings.Contains(e.Why, credit+" (the resolution's lines took the place of a parent's lines: "+
+		"taking them out alone is no cleanup): 1 line of the resolution's own, line 8 of the merge") {
+		t.Errorf("the report: %+v, want needs you, the replaced line's path, why and place", e)
+	}
+	if cl := w.shown(e.ID); len(cl.Paths) != 1 || cl.Paths[0].Cleaned ||
+		!slices.Equal(cl.Paths[0].Lines, []CodeLine{{Line: 8, RepositoryCode: "end # credit"}}) {
+		t.Errorf("ReadCleanup: %+v, want the line, yours", cl)
+	}
+}
+
+// P3-1 (s-backfilled-cut): a backfilled record knows only the PRs live on
+// void when the backfill read it, so it is cleaned only to master's own
+// file. PR 6, merged into void after the backfill, adds a method to the
+// same file: the cleaned file would be master's with PR 6's method (shape
+// b, which a deploy's record pushes), so nothing is pushed and the
+// operator gets the path and why.
+func TestABackfilledRecordIsCleanedOnlyToMastersOwnFile(t *testing.T) {
+	t.Parallel()
+	w := newStaleBase(t, credit, staleMerged)
+	resolved := w.botMerge(5, staleMerged)
+	w.withFullClone()
+	w.c = w.client()
+	defer w.c.Close()
+	w.check(4, 5)
+	if rec := w.recordOf(resolved); rec == nil || !rec.Backfilled || !slices.Equal(rec.Others, []int{4}) {
+		t.Fatalf("the backfilled record: %+v, want PR 5's with PR 4 the other", rec)
+	}
+	withRate := slices.Concat(staleBase[:5], []string{"  def rate", "    2", "  end", "end"})
+	w.prOn(6, "pr6", w.m1, map[string]string{credit: text(withRate)})
+	w.mergeIntoStaging("pr6")
+	w.landBoth()
+	before := w.run.pushed()
+	w.check(6)
+	w.noCleanupPushed(before)
+	e := w.cleanup(w.c)
+	if e.State != EffectNeedsYou || !strings.Contains(e.Why, credit+" (the file on staging without the resolution's lines is not the default "+
+		"branch's, and a merge from before magnum kept records is cleaned only to that)") {
+		t.Errorf("the report: %+v, want needs you, cleaned only to master's file", e)
+	}
+}
+
+// P3-1 (s-fresh-read-cut): a record is never judged on a staging read
+// older than it: the deploy's own push shows in the mirror's branch only
+// after the next fetch, and that read's statuses are from before the
+// deploy. Tend records the resolver's merge and keeps it waiting for a
+// read after it, its check unrecorded; the next read judges it (still
+// right while PRs 5 and 4 are open and live on void).
+func TestARecordWaitsForAStagingReadAfterIt(t *testing.T) {
+	t.Parallel()
+	w := newStaleDeployed(t, credit, staleMerged)
+	w.plan(w.c, 1) // fetches void into the mirror: its branch holds the merge before a read does
+	w.tend()
+	if rec := w.record(); rec == nil || rec.State != recOpen || rec.Why != "it waits for a staging read after the record" || rec.Checked != "" {
+		t.Fatalf("the new record: %s %q (checked %q), want open, waiting for a staging read", rec.State, rec.Why, rec.Checked)
+	}
+	if cs := w.cleanups(w.c); len(cs) != 0 {
+		t.Errorf("cleanups or reports before a staging read: %+v", cs)
+	}
+	w.check(4, 5)
+	if rec := w.record(); rec.State != recOpen || rec.Why != "still right: #5 is open and live on void, #4 is open and live on void" || rec.Checked == "" {
+		t.Errorf("the record after a read: %s %q, want open, still right", rec.State, rec.Why)
+	}
+}
+
+// P3-1 (s-bot-filter): the backfill reads only the bot's merges. A person
+// merged PR 5 into void by hand with git's own message, the deploy's
+// ("Merge branch 'pr5' into staging-void"), and resolved its conflict
+// with a guard of her own: the backfill reads void and counts the merge,
+// but it is not magnum's, so it gets no record and no cleanup.
+func TestTheBackfillRecordsNoPersonsMerge(t *testing.T) {
+	t.Parallel()
+	w := newStaleBase(t, credit, staleMerged)
+	hers := w.mergeAs(5, staleMerged, "alice", "alice@example.com")
+	w.withFullClone()
+	w.c = w.client()
+	defer w.c.Close()
+	w.check(4, 5)
+	if st := w.backfilled(); st == nil || st.Err != "" || st.Merges == 0 || len(st.Resolved) != 0 {
+		t.Fatalf("void's backfill: %+v, want it read, the merge counted and nothing recorded", st)
+	}
+	if rec := w.recordOf(hers); rec != nil {
+		t.Errorf("a record of alice's merge: %+v", rec)
+	}
+	w.landBoth()
+	w.check()
+	if cs := w.cleanups(w.c); len(cs) != 0 {
+		t.Errorf("cleanups of alice's merge: %+v", cs)
+	}
+}

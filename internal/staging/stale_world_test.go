@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/fsx"
 )
 
 // The files of the live shape: PR 4 (C, on staging-void first) and PR 5
@@ -103,6 +105,18 @@ func newStaleBase(t *testing.T, path string, merged []string) *staleWorld {
 // newStaleWorldWith is newStaleWorld with the resolver's file merged.
 func newStaleWorldWith(t *testing.T, path string, merged []string) *staleWorld {
 	t.Helper()
+	w := newStaleDeployed(t, path, merged)
+	w.tend()
+	if rec := w.record(); rec == nil || len(rec.Paths) != 1 || !slices.Equal(rec.Others, []int{4}) || rec.PR != 5 {
+		t.Fatalf("the record: %+v, want the guard's path, PR 5 with PR 4 as the other", rec)
+	}
+	return w
+}
+
+// newStaleDeployed is the live shape up to the resolver's merge of PR 5
+// pushed to void and its deploy done, before Tend records it.
+func newStaleDeployed(t *testing.T, path string, merged []string) *staleWorld {
+	t.Helper()
 	w := newStaleBase(t, path, merged)
 	res := w.withResolver()
 	w.c = w.client()
@@ -119,10 +133,6 @@ func newStaleWorldWith(t *testing.T, path string, merged []string) *staleWorld {
 	res.answer(ResolveResult{State: ResolveDone, MergeSHA: merge, Dir: dir})
 	if e := w.finish(w.c, id); e.State != EffectDone || e.Merge != w.merge {
 		t.Fatalf("the deploy of PR 5: %+v, want done with the resolver's merge", e)
-	}
-	w.tend()
-	if rec := w.record(); rec == nil || len(rec.Paths) != 1 || !slices.Equal(rec.Others, []int{4}) || rec.PR != 5 {
-		t.Fatalf("the record: %+v, want the guard's path, PR 5 with PR 4 as the other", rec)
 	}
 	return w
 }
@@ -165,6 +175,13 @@ func (w *staleWorld) mergeIntoStaging(branch string, opts ...string) string {
 // file when it conflicts (nil: a clean merge). It returns the merge.
 func (w *staleWorld) botMerge(n int, file []string) string {
 	w.t.Helper()
+	return w.mergeAs(n, file, botName, botEmail)
+}
+
+// mergeAs is botMerge by name <email> as the author and the committer,
+// with git's own message for the merge of PR n's branch, the deploy's.
+func (w *staleWorld) mergeAs(n int, file []string, name, email string) string {
+	w.t.Helper()
 	git := func(args ...string) string { w.t.Helper(); return gitIn(w.t, w.r, w.work, args...) }
 	git("fetch", "-q", "origin", "+refs/heads/staging-void:refs/remotes/origin/staging-void")
 	git("checkout", "-q", "--detach", "origin/staging-void")
@@ -173,15 +190,67 @@ func (w *staleWorld) botMerge(n int, file []string) string {
 		writeIn(w.t, w.work, w.path, text(file))
 		git("add", "-A")
 	}
-	bot := map[string]string{"GIT_AUTHOR_NAME": botName, "GIT_AUTHOR_EMAIL": botEmail, "GIT_COMMITTER_NAME": botName, "GIT_COMMITTER_EMAIL": botEmail}
+	who := map[string]string{"GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": email, "GIT_COMMITTER_NAME": name, "GIT_COMMITTER_EMAIL": email}
 	msg := fmt.Sprintf("Merge branch 'pr%d' into staging-void", n)
-	if _, err := w.r.Run(context.Background(), execx.Cmd{Name: "git", Args: []string{"-C", w.work, "commit", "-q", "--no-edit", "-m", msg}, Env: bot}); err != nil {
-		w.t.Fatalf("the bot's merge of PR %d: %v", n, err)
+	if _, err := w.r.Run(context.Background(), execx.Cmd{Name: "git", Args: []string{"-C", w.work, "commit", "-q", "--no-edit", "-m", msg}, Env: who}); err != nil {
+		w.t.Fatalf("%s's merge of PR %d: %v", name, n, err)
 	}
 	merge := git("rev-parse", "HEAD")
 	git("push", "-q", "origin", "HEAD:refs/heads/staging-void")
 	git("checkout", "-q", "master")
 	return merge
+}
+
+// withFullClone gives the clients made after it a full clone of the
+// origin, as the main clone the slots use, for the backfill, and a FindPR
+// that knows PR 5's branch; it returns the clone.
+func (w *staleWorld) withFullClone() string {
+	w.t.Helper()
+	full := filepath.Join(w.t.TempDir(), "app")
+	gitIn(w.t, w.r, filepath.Dir(full), "clone", "-q", w.origin, full)
+	w.deps.FullClone = func(string) (string, bool) { return full, true }
+	w.deps.FindPR = func(_ context.Context, _, branch, _ string) (int, error) {
+		if branch == "pr5" {
+			return 5, nil
+		}
+		return 0, nil
+	}
+	return full
+}
+
+// fetchesInto counts the fetches started into the full clone at full.
+func (w *staleWorld) fetchesInto(full string) int {
+	n := 0
+	for _, c := range w.run.started() {
+		if subcommand(c.Args) == "fetch" && slices.Contains(c.Args, "--git-dir="+filepath.Join(full, ".git")) {
+			n++
+		}
+	}
+	return n
+}
+
+// backfilled is void's backfill state, nil before the backfill wrote it.
+func (w *staleWorld) backfilled() *backfillState {
+	w.t.Helper()
+	root, err := openDeploys(w.mirror, false)
+	if err != nil {
+		return nil
+	}
+	defer root.Close()
+	rr, err := openRecords(root, false)
+	if err != nil {
+		return nil
+	}
+	defer rr.Close()
+	data, err := fsx.ReadRegularIn(rr, "void"+backfillSuffix, maxRecord)
+	if err != nil {
+		return nil
+	}
+	var st backfillState
+	if err := json.Unmarshal(data, &st); err != nil {
+		w.t.Fatalf("void's backfill state: %v", err)
+	}
+	return &st
 }
 
 // land squashes PR n onto origin's master as the default branch's own

@@ -33228,8 +33228,13 @@ skill versions); people add theirs to the sections before it, at the end of the 
     the factory's client refuses to clean up. The fix round's: the reviewer's probe (no code line in an event, a
     Why, a journal, the log or the record's words), with the off and ask reports and a line holding an escape
     sequence and a control character (the lines put back into the words), and `--show` printing that line inert
-    while the list's JSON holds none (the line printed raw). Installs: `magnum daemon-restart --drain`. Non-test
-    files of internal/engine changed. A new key, `[staging] stale_cleanup`; no migration, no new dependencies.
+    while the list's JSON holds none (the line printed raw); and a row for each guard whose mutant the whole package
+    let live (P3-1): a line that took the place of a line both parents hold (the replaced-lines guard cut: the push
+    of a file without the parent's line), a backfilled record whose cleaned file would hold a later PR's lines
+    (the backfilled guard cut: shape b pushed), a record a plan's fetch shows on the env before a staging read after
+    it (the fresh-read check cut: judged on the statuses of before the deploy), and a person's merge with the
+    deploy's message (the bot filter cut: recorded). Installs: `magnum daemon-restart --drain`. Non-test files of
+    internal/engine changed. A new key, `[staging] stale_cleanup`; no migration, no new dependencies.
 
 ## Learned rules
 
