@@ -2,6 +2,10 @@ package cli
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -225,4 +229,116 @@ func TestStagingCommandListsTheCleanupsOfStaleResolutions(t *testing.T) {
 	if pr6, _ := h.stagingRun(0, "talkable#6"); strings.Contains(pr6, "c1c1") {
 		t.Errorf("PR #6's deploys show the cleanup:\n%s", pr6)
 	}
+}
+
+// stagingShowFiles writes a stale resolution's report beside the mirror
+// of talkable/talkable under mirrors, as the review daemon's staging
+// client leaves it: its journal (effect id, its words naming where the
+// line sits) and its record, whose own line at line 3 of the merge is
+// code.
+func stagingShowFiles(t *testing.T, mirrors, id, merge, why, code string) {
+	t.Helper()
+	deploys := filepath.Join(mirrors, "talkable", "talkable.deploys")
+	if err := os.MkdirAll(filepath.Join(deploys, "resolutions"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{"Name": "void", "Branch": "staging-void"}
+	write := func(path string, v any) {
+		t.Helper()
+		b, err := json.Marshal(v)
+		if err == nil {
+			err = os.WriteFile(path, b, 0o600)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(deploys, id+".json"), map[string]any{"v": 1, "id": id, "kind": "cleanup", "repo": "talkable/talkable", "env": env,
+		"by": "magnum", "step": "plan", "phase": "fail", "state": "needs you", "why": why, "resolution": "void-" + merge + ".json",
+		"cleans": merge, "prs": []int{6, 4}, "stale": []string{"app/models/credit.rb"}})
+	write(filepath.Join(deploys, "resolutions", "void-"+merge+".json"), map[string]any{"v": 1, "repo": "talkable/talkable", "env": env,
+		"merge": merge, "pr": 6, "state": "needs you", "at": time.Now().UTC(), "checked_at": time.Now().UTC(),
+		"paths": []map[string]any{{"path": "app/models/credit.rb", "hunks": []map[string]any{{"line": 3, "lines": []string{code + "\n"}}}}}})
+}
+
+// SF1: `magnum staging --show <effect>` prints a stale resolution's own
+// lines, the repository's code, with each line quoted: an escape sequence
+// and a control character in it print as their escapes and act on
+// nothing. Its --json carries the line in repository_code alone. The list
+// (`magnum staging`, and its --json) never carries a line: it names the
+// report and where the line sits.
+func TestStagingShowPrintsAResolutionsLinesInertAndTheListHoldsNone(t *testing.T) {
+	h, _ := stagingHarness(t)
+	h.d.Now = func() time.Time { return h.now }
+	mirrors := t.TempDir()
+	h.d.Cfg.Staging.MirrorDir = mirrors
+	id, merge := "void-6-20261118t110000-c2c2", "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e"
+	code := "    warn \"\x1b[31mArgumentError\x07\" if x.nil?\r"
+	why := "the stale resolution of 5e5e5e5 on staging-void (#6 and #4): stale; [staging] stale_cleanup is \"off\": magnum reports it " +
+		"and pushes nothing: app/models/credit.rb: 1 line of the resolution's own, line 3 of the merge (`magnum staging --show " + id + "` shows the lines)"
+	stagingShowFiles(t, mirrors, id, merge, why, code)
+	h.setDeployRecord(engine.StagingDeployRecord{Effect: id, Kind: "cleanup", Repo: "talkable/talkable", Number: 6, Env: "void", Step: "plan",
+		Phase: "fail", State: "needs you", Why: why, Text: why, Seq: 1, At: h.now.Add(-time.Minute), Cleans: merge})
+
+	out, _ := h.stagingRun(0, "--show", id)
+	actContains(t, out, "cleanup "+id+" of the stale resolution of 5e5e5e5 on staging-void (PRs #6, #4): needs you",
+		"app/models/credit.rb (yours: magnum's cleanup leaves these lines to you)",
+		"the resolution's own lines, the repository's code as the merge 5e5e5e5 holds it, each line quoted:",
+		"      3  "+strconv.Quote(code))
+	if strings.ContainsAny(out, "\x1b\x07\r") {
+		t.Errorf("--show printed a control character:\n%q", out)
+	}
+
+	raw, _ := h.stagingRun(0, "--show", id, "--json")
+	var shown map[string]any
+	if err := json.Unmarshal([]byte(raw), &shown); err != nil {
+		t.Fatalf("--show --json: %v\n%s", err, raw)
+	}
+	var holders []string
+	var walk func(key string, v any)
+	walk = func(key string, v any) {
+		switch v := v.(type) {
+		case map[string]any:
+			for k, x := range v {
+				walk(k, x)
+			}
+		case []any:
+			for _, x := range v {
+				walk(key, x)
+			}
+		case string:
+			if strings.Contains(v, "ArgumentError") {
+				holders = append(holders, key)
+				if key == "repository_code" && v != code {
+					t.Errorf("repository_code %q, want the line as the merge holds it", v)
+				}
+			}
+		}
+	}
+	walk("", shown)
+	if !slices.Equal(holders, []string{"repository_code"}) {
+		t.Errorf("--show --json holds the line in %q, want repository_code alone:\n%s", holders, raw)
+	}
+
+	for _, args := range [][]string{nil, {"--json"}} {
+		if list, _ := h.stagingRun(0, args...); strings.Contains(list, "ArgumentError") || strings.ContainsAny(list, "\x1b\x07") {
+			t.Errorf("staging %v holds the line:\n%s", args, list)
+		}
+	}
+	if list, _ := h.stagingRun(0); !strings.Contains(list, "report "+id+" on staging-void of 5e5e5e5") {
+		t.Errorf("the list does not name the report:\n%s", list)
+	}
+}
+
+// --show names a cleanup's effect alone, and one beside no mirror is not
+// found.
+func TestStagingShowRefusesAnythingButAnEffect(t *testing.T) {
+	h, _ := stagingHarness(t)
+	h.d.Cfg.Staging.MirrorDir = t.TempDir()
+	for _, args := range [][]string{{"5", "--show", "void-5-x"}, {"--show", "void-5-x", "--yes"}, {"--show", "void-5-x", "--clean", "void-5-y"}} {
+		_, errOut := h.stagingRun(2, args...)
+		actContains(t, errOut, "--show names a cleanup's effect, alone (--json aside)")
+	}
+	_, errOut := h.stagingRun(1, "--show", "void-5-20261118t110000-c2c2")
+	actContains(t, errOut, "no cleanup effect void-5-20261118t110000-c2c2 beside the staging mirrors")
 }

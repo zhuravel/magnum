@@ -104,15 +104,18 @@ type journal struct {
 	// Deploys is the last read of the env's deployments, with its ETag.
 	Deploys *deployEntry `json:"deploys,omitempty"`
 	// A cleanup's: its record (a file name in the records' directory), the
-	// merge it cleans, the record's PRs, the paths its plan changes (Clean)
-	// and those it leaves to the operator (Needs, with the lines), and
-	// Await: it waits for the operator's word (stale_cleanup = "ask"), in
-	// state needs you, until ConfirmCleanup.
+	// merge it cleans, the record's PRs, the paths its plan changes (Clean),
+	// those it leaves to the operator (Needs: each path, why and where its
+	// lines sit in the merge, never the lines), every stale path (Stale:
+	// the paths whose lines ReadCleanup shows), and Await: it waits for the
+	// operator's word (stale_cleanup = "ask"), in state needs you, until
+	// ConfirmCleanup. The lines themselves stay in the record.
 	Resolution string      `json:"resolution,omitempty"`
 	Cleans     string      `json:"cleans,omitempty"`
 	PRs        []int       `json:"prs,omitempty"`
 	Clean      []cleanFile `json:"clean,omitempty"`
 	Needs      []string    `json:"needs,omitempty"`
+	Stale      []string    `json:"stale,omitempty"`
 	Await      bool        `json:"await,omitempty"`
 	// Pending is the outbox: the events of the writes that the client that
 	// last wrote had not delivered, each with its write's Seq. They are

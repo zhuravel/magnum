@@ -258,8 +258,10 @@ func (e *Engine) stagingCleanupEvent(eff staging.Effect, step, phase, text strin
 // a stale staging resolution on staging-<env>: <paths> (<sha7>); CI
 // <state>"), news that needs no action, but urgent when ci.yml failed on
 // it; a cleanup that waits for the operator's word; a report that needs
-// the operator (the lines are in its event); and a cleanup that failed
-// before its push.
+// the operator; and a cleanup that failed before its push. No toast quotes
+// the resolution's lines (the repository's code): the words name the paths
+// and where the lines sit, and `magnum staging --show <effect>` prints
+// them.
 func (e *Engine) stagingCleanupToast(eff staging.Effect, text string) {
 	paths := stagingClean(strings.Join(eff.Paths, ", "))
 	key := "staging-cleanup:" + string(eff.ID) + ":" + eff.State
@@ -274,12 +276,11 @@ func (e *Engine) stagingCleanupToast(eff staging.Effect, text string) {
 			removed+cmp.Or(eff.CI, "failed")+"\n"+stagingClean(eff.Why)+" (`magnum staging` shows it)", stagingCleanupWindow)
 	case eff.State == staging.EffectNeedsYou && eff.Await:
 		e.urgent(key, "magnum: a staging cleanup on "+eff.Env.Branch+" waits for your word",
-			"magnum would remove a stale staging resolution on "+eff.Env.Branch+": "+paths+"; `magnum staging --clean "+string(eff.ID)+"` pushes it",
-			stagingCleanupWindow)
+			"magnum would remove a stale staging resolution on "+eff.Env.Branch+": "+paths+"; `magnum staging --show "+string(eff.ID)+
+				"` shows the lines, `magnum staging --clean "+string(eff.ID)+"` pushes it", stagingCleanupWindow)
 	case eff.State == staging.EffectNeedsYou:
 		e.urgent(key, "magnum: a stale staging resolution on "+eff.Env.Branch+" needs you",
-			"the stale resolution of "+textx.ShortSHA(eff.Cleans)+": "+stagingClean(text)+" (`magnum staging` and the registry's event have the lines)",
-			stagingCleanupWindow)
+			"the stale resolution of "+textx.ShortSHA(eff.Cleans)+": "+stagingClean(text), stagingCleanupWindow)
 	case eff.State == staging.EffectFailed:
 		e.urgent(key, "magnum: a staging cleanup on "+eff.Env.Branch+" failed",
 			"magnum could not remove a stale staging resolution on "+eff.Env.Branch+": "+paths+": "+stagingClean(eff.Why), stagingCleanupWindow)

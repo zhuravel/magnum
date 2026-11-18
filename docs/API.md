@@ -34939,6 +34939,40 @@ func MirrorRoot(root string) func() (dir string, ok bool)
 
 TYPES
 
+type CleanupLines struct {
+	Effect EffectID
+	Repo   string
+	Env    Env
+	Cleans string
+	PRs    []int
+	State  string
+	Why    string
+	Paths  []CleanupPath
+}
+    CleanupLines is a stale resolution's cleanup or report as `magnum staging
+    --show <effect>` shows it (ReadCleanup): the effect, its repository and env,
+    the merge it cleans and the record's PRs, its state and why, and each stale
+    path with the resolution's own lines there.
+
+func ReadCleanup(dir string, id EffectID) (CleanupLines, error)
+    ReadCleanup reads cleanup effect id beside the mirror at dir (Deps.Mirror's
+    dir of its repository): its journal and the lines its record holds. It runs
+    no git and takes no flock: the journal and the record are written whole.
+    An error wraps fs.ErrNotExist when the effect is not there; an effect that
+    is no cleanup, or whose record is gone, is refused. The lines are the one
+    place the resolution's own lines leave the record: events, Whys, logs and
+    toasts name where they sit, never what they say.
+
+type CleanupPath struct {
+	Path    string
+	Cleaned bool
+	Unread  string
+	Lines   []CodeLine
+}
+    CleanupPath is a stale path of a cleanup: whether its plan takes the
+    resolution's own lines out (Cleaned; else they are the operator's), why they
+    could not be told (Unread), and the lines as its record holds them.
+
 type Client struct {
 	// Has unexported fields.
 }
@@ -35040,6 +35074,15 @@ func (c *Client) Tend(ctx context.Context, repos []string) error
     statuses from the last Refresh, never GitHub itself. A client whose git
     cannot deploy (the factory's) refuses, running no git. Magnum's daemon calls
     it after each Step; it runs one at a time with Step.
+
+type CodeLine struct {
+	Line           int
+	RepositoryCode string
+}
+    CodeLine is one of a resolution's own lines: its 1-based line in the
+    merge's file and the line itself, its newline cut. RepositoryCode is the
+    repository's code as the merge holds it, untrusted and never made safe here:
+    whoever prints it makes it safe for a terminal.
 
 type Commit struct {
 	SHA     string

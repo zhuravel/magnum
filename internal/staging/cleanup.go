@@ -22,7 +22,7 @@ import (
 //  2. plan: the env's and the default branch's tips fetched again, and the
 //     record judged again on them (SS1 and SS2): nothing stale any more
 //     ends it done, pushing nothing; a record that needs the operator ends
-//     it needs you, with the lines.
+//     it needs you, naming where the lines sit (ReadCleanup shows them).
 //  3. build: each planned path's new file, the tip's without the
 //     resolution's own lines, written into the mirror (its id the plan's),
 //     the tip's tree with those files put in, built in a temporary index in
@@ -42,7 +42,8 @@ import (
 // Tend writes it: queued (stale_cleanup = "push"), or waiting for the
 // operator's word in state needs you (Await, "ask": ConfirmCleanup queues
 // it), or, for "off" and for what the cleanup cannot take, a report: an
-// effect that ended needs you at its plan, its event naming the lines.
+// effect that ended needs you at its plan, its event naming the paths
+// and where the lines sit, never the lines (ReadCleanup shows them).
 
 // Tend keeps repos' resolution records: it records each resolved merge a
 // deploy pushed, backfills each env once from a full clone (backfill.go),
@@ -239,17 +240,20 @@ func staleWhat(rec *resolution) string {
 }
 
 // report writes rec's report, unless the same words were reported last:
-// an effect that ended needs you at its plan, its one event naming why and
-// the lines.
-func (c *Client) report(ctx context.Context, repo, dir string, root *os.Root, rec *resolution, v verdict, why string, lines []string) error {
-	text := oneLine(staleWhat(rec)+": "+why) + ": " + strings.Join(lines, "; ")
+// an effect that ended needs you at its plan, its one event naming why,
+// the paths and where the lines sit (words: staleFile.words), and the
+// command that shows the lines.
+func (c *Client) report(ctx context.Context, repo, dir string, root *os.Root, rec *resolution, v verdict, why string, words []string) error {
+	text := oneLine(staleWhat(rec)+": "+why) + ": " + strings.Join(words, "; ")
 	rec.State, rec.Why = recNeedsYou, why
 	if rec.Reported == text {
 		return nil
 	}
+	v.clean = nil // a report changes no path: its stale paths are all the operator's
 	j := c.cleanupJournal(repo, rec, v, "")
-	j.State, j.Step, j.Phase, j.Why = EffectNeedsYou, StepPlan, PhaseFail, text
-	if err := c.writeCleanup(ctx, repo, dir, root, j, StepPlan, PhaseFail, text); err != nil {
+	said := text + " (" + showHint(j.ID) + ")"
+	j.State, j.Step, j.Phase, j.Why = EffectNeedsYou, StepPlan, PhaseFail, said
+	if err := c.writeCleanup(ctx, repo, dir, root, j, StepPlan, PhaseFail, said); err != nil {
 		return err
 	}
 	rec.Reported, rec.Cleanup = text, j.ID
@@ -263,12 +267,15 @@ func (c *Client) startCleanup(ctx context.Context, repo, dir string, root *os.Ro
 	j := c.cleanupJournal(repo, rec, v, tip)
 	text := "removes " + staleWhat(rec) + ": " + listed(pathsOf(v.clean))
 	if len(v.needs) > 0 {
-		text += "; for you: " + strings.Join(v.needs, "; ")
+		text += "; for you: " + strings.Join(v.needs, "; ") + " (" + showHint(j.ID) + ")"
 	}
 	step, phase := StepClaim, PhaseBegin
 	if await {
 		j.State, j.Step, j.Phase, j.Await = EffectNeedsYou, StepPlan, PhaseFail, true
 		j.Why = "waits for your word (`magnum staging --clean " + string(j.ID) + "`): it " + text
+		if len(v.needs) == 0 {
+			j.Why += " (" + showHint(j.ID) + ")"
+		}
 		step, phase, text = StepPlan, PhaseFail, j.Why
 	} else {
 		j.State, j.Step, j.Why = EffectQueued, StepClaim, "waiting for the env"
@@ -308,7 +315,7 @@ func (c *Client) cleanupJournal(repo string, rec *resolution, v verdict, tip str
 	return &journal{V: journalVersion, ID: newID(rec.Env.Name, max(rec.PR, 0), now), Kind: KindCleanup, Repo: repo, Env: rec.Env,
 		PR: PR{Repo: repo, Number: max(rec.PR, 0), Head: rec.Head, HeadRef: rec.HeadRef}, By: ByMagnum,
 		Resolution: recordName(rec.Env.Name, rec.Merge), Cleans: rec.Merge, PRs: prs, Clean: slices.Clone(v.clean),
-		Needs: slices.Clone(v.needs), PlanTip: tip, PlanAt: now, Started: now, Updated: now}
+		Needs: slices.Clone(v.needs), Stale: slices.Clone(v.paths), PlanTip: tip, PlanAt: now, Started: now, Updated: now}
 }
 
 // writeCleanup writes j, a new cleanup effect, with its event (step, phase,
@@ -408,6 +415,94 @@ func (c *Client) confirmLocked(ctx context.Context, repo, dir string, root *os.R
 	return r, nil
 }
 
+// CleanupLines is a stale resolution's cleanup or report as `magnum
+// staging --show <effect>` shows it (ReadCleanup): the effect, its
+// repository and env, the merge it cleans and the record's PRs, its state
+// and why, and each stale path with the resolution's own lines there.
+type CleanupLines struct {
+	Effect EffectID
+	Repo   string
+	Env    Env
+	Cleans string
+	PRs    []int
+	State  string
+	Why    string
+	Paths  []CleanupPath
+}
+
+// CleanupPath is a stale path of a cleanup: whether its plan takes the
+// resolution's own lines out (Cleaned; else they are the operator's), why
+// they could not be told (Unread), and the lines as its record holds them.
+type CleanupPath struct {
+	Path    string
+	Cleaned bool
+	Unread  string
+	Lines   []CodeLine
+}
+
+// CodeLine is one of a resolution's own lines: its 1-based line in the
+// merge's file and the line itself, its newline cut. RepositoryCode is
+// the repository's code as the merge holds it, untrusted and never made
+// safe here: whoever prints it makes it safe for a terminal.
+type CodeLine struct {
+	Line           int
+	RepositoryCode string
+}
+
+// ReadCleanup reads cleanup effect id beside the mirror at dir (Deps.Mirror's
+// dir of its repository): its journal and the lines its record holds. It
+// runs no git and takes no flock: the journal and the record are written
+// whole. An error wraps fs.ErrNotExist when the effect is not there; an
+// effect that is no cleanup, or whose record is gone, is refused. The
+// lines are the one place the resolution's own lines leave the record:
+// events, Whys, logs and toasts name where they sit, never what they say.
+func ReadCleanup(dir string, id EffectID) (CleanupLines, error) {
+	if !validID(id) {
+		return CleanupLines{}, fmt.Errorf("staging: %q is no effect id", id)
+	}
+	root, err := openDeploys(dir, false)
+	if err != nil {
+		return CleanupLines{}, err
+	}
+	defer root.Close()
+	j, err := readJournal(root, id)
+	switch {
+	case err != nil:
+		return CleanupLines{}, err
+	case j.Kind != KindCleanup:
+		return CleanupLines{}, fmt.Errorf("staging: %s is a deploy, not a cleanup", id)
+	}
+	out := CleanupLines{Effect: j.ID, Repo: j.Repo, Env: j.Env, Cleans: j.Cleans, PRs: slices.Clone(j.PRs), State: j.State, Why: j.Why}
+	// The effect is here: an error past it never reads as not here.
+	rr, err := openRecords(root, false)
+	if err != nil {
+		return out, fmt.Errorf("staging: the records of %s cannot be read: %s", id, errLine(err))
+	}
+	defer rr.Close()
+	rec, err := readRecord(rr, j.Resolution)
+	if err != nil {
+		return out, fmt.Errorf("staging: the record of %s (the merge %s) cannot be read: %s", id, sha7(j.Cleans), errLine(err))
+	}
+	paths := j.Stale
+	if len(paths) == 0 {
+		paths = pathsOf(j.Clean)
+	}
+	for _, p := range paths {
+		i := slices.IndexFunc(rec.Paths, func(rp resolvedPath) bool { return rp.Path == p })
+		if i < 0 {
+			continue
+		}
+		cp := CleanupPath{Path: p, Cleaned: slices.ContainsFunc(j.Clean, func(c cleanFile) bool { return c.Path == p }), Unread: rec.Paths[i].Unread}
+		for _, h := range rec.Paths[i].Hunks {
+			for k, l := range h.Lines {
+				cp.Lines = append(cp.Lines, CodeLine{Line: h.Line + k, RepositoryCode: strings.TrimSuffix(l, "\n")})
+			}
+		}
+		out.Paths = append(out.Paths, cp)
+	}
+	return out, nil
+}
+
 // runCleanup runs a cleanup's step.
 func (r *stepRun) runCleanup(ctx context.Context) error {
 	g, ok := r.g.(cleanGit)
@@ -490,9 +585,10 @@ func (r *stepRun) cleanPlan(ctx context.Context, g cleanGit) error {
 	case v.act == actKeep || v.act == actClose:
 		return r.end(ctx, EffectDone, "nothing to clean: "+v.why+"; nothing was pushed")
 	case v.act == actReport:
-		return r.end(ctx, EffectNeedsYou, oneLine(staleWhat(rec)+": "+v.why)+": "+strings.Join(v.needs, "; "))
+		r.j.Clean, r.j.Needs, r.j.Stale = nil, v.needs, v.paths
+		return r.end(ctx, EffectNeedsYou, oneLine(staleWhat(rec)+": "+v.why)+": "+strings.Join(v.needs, "; ")+" ("+showHint(r.j.ID)+")")
 	}
-	r.j.Tip, r.j.Clean, r.j.Needs = tip, v.clean, v.needs
+	r.j.Tip, r.j.Clean, r.j.Needs, r.j.Stale = tip, v.clean, v.needs, v.paths
 	text := "tip " + short(tip) + ": " + listed(pathsOf(v.clean))
 	if tip != r.j.PlanTip && r.j.PlanTip != "" {
 		text += ", moved since the check's " + short(r.j.PlanTip)

@@ -237,7 +237,7 @@ stale_cleanup = "push"            # a resolver's merge whose own lines (in neith
                                   # staging push without your word); "ask" writes that cleanup and waits for your
                                   # word (`magnum staging --clean <effect>`); "off" only reports it. What magnum
                                   # cannot take out alone (a migration, a workflow file, lines not as written) is
-                                  # always yours, with the lines
+                                  # always yours: `magnum staging --show <effect>` prints its lines
 
 # [usage]                         # the Codex budget, read from Codex's own session files: by magnum's daemon at most
                                   # once a minute, by the factory's at each launch of a stage with a Codex role and

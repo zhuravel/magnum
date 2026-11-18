@@ -111,14 +111,17 @@ func TestACleanupsNewsGoesIntoTheRegistryWithItsToast(t *testing.T) {
 	h.e.stagingEvent(ask, staging.StepPlan, staging.PhaseFail, "waits for your word")
 	report := testCleanup(1, staging.StepPlan, staging.EffectNeedsYou)
 	report.ID, report.Paths = "void-2-20261118t130000-c4c4", nil
-	h.e.stagingEvent(report, staging.StepPlan, staging.PhaseFail, `the removal does not apply; line 3 of the merge: "    guard"`)
+	reported := "app/models/credit.rb (the removal does not apply): 1 line of the resolution's own, line 3 of the merge " +
+		"(`magnum staging --show void-2-20261118t130000-c4c4` shows the lines)"
+	h.e.stagingEvent(report, staging.StepPlan, staging.PhaseFail, reported)
 	h.e.toastWG.Wait()
 	for _, tc := range []struct{ title, body string }{
 		{"magnum: CI failed after a staging cleanup on staging-void",
 			"magnum removed a stale staging resolution on staging-void: app/models/credit.rb (c1c1c1c); CI failed"},
 		{"magnum: a staging cleanup on staging-void waits for your word",
-			"magnum would remove a stale staging resolution on staging-void: app/models/credit.rb; `magnum staging --clean void-2-20261118t120000-c3c3` pushes it"},
-		{"magnum: a stale staging resolution on staging-void needs you", `the stale resolution of 5e5e5e5: the removal does not apply; line 3 of the merge: "    guard"`},
+			"magnum would remove a stale staging resolution on staging-void: app/models/credit.rb; `magnum staging --show void-2-20261118t120000-c3c3` " +
+				"shows the lines, `magnum staging --clean void-2-20261118t120000-c3c3` pushes it"},
+		{"magnum: a stale staging resolution on staging-void needs you", "the stale resolution of 5e5e5e5: " + reported},
 	} {
 		if got := toastsWith(h, tc.title+" | "+tc.body); len(got) != 1 {
 			t.Errorf("urgent toasts %q, want one %q with %q", h.nh.shown(), tc.title, tc.body)

@@ -193,7 +193,11 @@ type deployWorld struct {
 	mu     sync.Mutex
 	now    time.Time
 	events []string // step phase by text
-	n      int      // coworker commits
+	// delivered are the events whole: the effect each carries (every field
+	// the engine puts into the registry, the log and the toasts), its step,
+	// phase and words.
+	delivered []string
+	n         int // coworker commits
 }
 
 const botName, botEmail = "magnum-bot", "bot@example.com"
@@ -255,6 +259,7 @@ func newDeployWorld(t *testing.T) *deployWorld {
 				t.Errorf("an event of %s without by: %s %s %s", e.ID, step, phase, text)
 			}
 			w.events = append(w.events, step+" "+phase+" "+text)
+			w.delivered = append(w.delivered, fmt.Sprintf("%+v %s %s %s", e, step, phase, text))
 		},
 	}
 	c := w.client()

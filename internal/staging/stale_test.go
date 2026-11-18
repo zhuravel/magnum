@@ -5,7 +5,6 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 )
@@ -166,8 +165,11 @@ func TestALineTheDefaultBranchTookInStays(t *testing.T) {
 
 // The guard's two lines are not on void as the resolver wrote them (a
 // coworker changed the second): the removal does not apply, so nothing is
-// pushed for the path, and the operator gets a report naming why and the
-// resolution's own lines, quoted. The record needs you.
+// pushed for the path, and the operator gets a report naming why, the path,
+// how many of the resolution's own lines it holds and their lines in the
+// merge, and the command that shows them; that command's reader gives both
+// lines as the merge holds them, the path left to the operator. The record
+// needs you.
 func TestARemovalThatDoesNotApplyAsksTheOperator(t *testing.T) {
 	t.Parallel()
 	second := `    raise ArgumentError, "no rate" if rate.nil?`
@@ -180,9 +182,11 @@ func TestARemovalThatDoesNotApplyAsksTheOperator(t *testing.T) {
 	w.check()
 	w.noCleanupPushed(before)
 	e := w.cleanup(w.c)
-	if e.State != EffectNeedsYou || e.Await || !strings.Contains(e.Why, "the removal does not apply") ||
-		!strings.Contains(e.Why, `"    raise ArgumentError, \"no amount\" if x.nil?"`) || !strings.Contains(e.Why, `"    raise ArgumentError, \"no rate\" if rate.nil?"`) {
-		t.Errorf("the report: %+v, want needs you, the removal does not apply, with both lines quoted", e)
+	if e.State != EffectNeedsYou || e.Await ||
+		!strings.Contains(e.Why, credit+" (the removal does not apply: the lines are not there as the resolution wrote them): "+
+			"2 lines of the resolution's own, lines 3-4 of the merge") ||
+		!strings.HasSuffix(e.Why, "(`magnum staging --show "+string(e.ID)+"` shows the lines)") {
+		t.Errorf("the report: %+v, want needs you, the removal does not apply, the lines' count and place, and --show", e)
 	}
 	if rec := w.record(); rec.State != recNeedsYou {
 		t.Errorf("the record: %s %q, want needs you", rec.State, rec.Why)
@@ -190,6 +194,33 @@ func TestARemovalThatDoesNotApplyAsksTheOperator(t *testing.T) {
 	if got := w.eventsWith("the removal does not apply"); len(got) != 1 {
 		t.Errorf("the report's events: %q, want one", got)
 	}
+	cl := w.shown(e.ID)
+	if cl.Cleans != w.merge || len(cl.Paths) != 1 || cl.Paths[0].Path != credit || cl.Paths[0].Cleaned ||
+		!slices.Equal(cl.Paths[0].Lines, []CodeLine{{Line: 3, RepositoryCode: staleGuard}, {Line: 4, RepositoryCode: second}}) {
+		t.Errorf("ReadCleanup: %+v, want both lines of %s, yours", cl, credit)
+	}
+}
+
+// The reviewer's probe (P2-1): the report of a stale resolution whose
+// removal does not apply quotes none of the repository's code into an
+// event (nor its effect, which the engine puts into the registry, its log
+// line and its toast), a Why, a journal, the client's log or the record's
+// words.
+func TestAStaleReportPutsNoCodeLineInAnEvent(t *testing.T) {
+	t.Parallel()
+	second := `    raise ArgumentError, "no rate" if rate.nil?`
+	merged := slices.Concat(staleMerged[:3], []string{second}, staleMerged[3:])
+	w := newStaleWorldWith(t, credit, merged)
+	w.liveShape()
+	changed := slices.Concat(staleMerged[:3], []string{`    raise ArgumentError, "no rate" unless rate`}, staleMerged[3:])
+	w.coworker(map[string]string{credit: text(changed)})
+	before := w.run.pushed()
+	w.check()
+	w.noCleanupPushed(before)
+	if got := w.eventsWith(`no rate`); len(got) != 0 {
+		t.Errorf("events quote the repository's code: %q", got)
+	}
+	w.noCode("ArgumentError")
 }
 
 // A stale resolution of a migration or a workflow file is never cleaned
@@ -312,8 +343,14 @@ func TestStaleCleanupAskWaitsForYesAndOffOnlyReports(t *testing.T) {
 		before := w.run.pushed()
 		w.check()
 		e := w.cleanup(w.c)
-		if e.State != EffectNeedsYou || !e.Await || !strings.Contains(e.Why, "waits for your word (`magnum staging --clean "+string(e.ID)+"`)") {
-			t.Fatalf("the cleanup: %+v, want waiting for your word", e)
+		if e.State != EffectNeedsYou || !e.Await || !strings.Contains(e.Why, "waits for your word (`magnum staging --clean "+string(e.ID)+"`)") ||
+			!strings.Contains(e.Why, "`magnum staging --show "+string(e.ID)+"` shows the lines") {
+			t.Fatalf("the cleanup: %+v, want waiting for your word, --show named", e)
+		}
+		w.noCode("ArgumentError")
+		if cl := w.shown(e.ID); len(cl.Paths) != 1 || !cl.Paths[0].Cleaned ||
+			!slices.Equal(cl.Paths[0].Lines, []CodeLine{{Line: 3, RepositoryCode: staleGuard}}) {
+			t.Errorf("ReadCleanup: %+v, want the guard, which the cleanup takes out", cl)
 		}
 		if s := w.plan(w.c, 1).Envs[0].Stale; !strings.Contains(s, "its cleanup "+string(e.ID)+" waits for your word") {
 			t.Errorf("the plan's words: %q, want the cleanup waiting for your word", s)
@@ -338,8 +375,15 @@ func TestStaleCleanupAskWaitsForYesAndOffOnlyReports(t *testing.T) {
 		before := w.run.pushed()
 		w.check()
 		e := w.cleanup(w.c)
-		if e.State != EffectNeedsYou || e.Await || !strings.Contains(e.Why, `stale_cleanup is "off"`) || !strings.Contains(e.Why, strconvQuote(staleGuard)) {
-			t.Fatalf("the report: %+v, want needs you, off, the guard quoted", e)
+		if e.State != EffectNeedsYou || e.Await || !strings.Contains(e.Why, `stale_cleanup is "off"`) ||
+			!strings.Contains(e.Why, credit+": 1 line of the resolution's own, line 3 of the merge") ||
+			!strings.Contains(e.Why, "`magnum staging --show "+string(e.ID)+"` shows the lines") {
+			t.Fatalf("the report: %+v, want needs you, off, the guard's place and --show", e)
+		}
+		w.noCode("ArgumentError")
+		if cl := w.shown(e.ID); len(cl.Paths) != 1 || cl.Paths[0].Cleaned ||
+			!slices.Equal(cl.Paths[0].Lines, []CodeLine{{Line: 3, RepositoryCode: staleGuard}}) {
+			t.Errorf("ReadCleanup: %+v, want the guard, yours", cl)
 		}
 		if err := w.c.ConfirmCleanup(context.Background(), e.ID); err == nil {
 			t.Error("ConfirmCleanup of a report: no error")
@@ -350,6 +394,31 @@ func TestStaleCleanupAskWaitsForYesAndOffOnlyReports(t *testing.T) {
 			t.Errorf("reports after a second check: %+v, want the one", w.cleanups(w.c))
 		}
 	})
+}
+
+// SF1: the resolver's own line holds an escape sequence and a control
+// character (the repository's code may hold anything). The "off" report
+// names where it sits; no event, Why, journal, log line or record's words
+// holds it, and ReadCleanup gives it back as the merge holds it, for the
+// command that prints it to make it safe.
+func TestALineWithAnEscapeSequenceStaysInTheRecord(t *testing.T) {
+	t.Parallel()
+	evil := "    warn \"\x1b[31mArgumentError\x07\" if x.nil?"
+	merged := slices.Concat(staleMerged[:2], []string{evil}, staleMerged[3:])
+	w := newStaleWorldWith(t, credit, merged)
+	w.c.d.StaleCleanup = CleanupOff
+	w.liveShape()
+	w.check()
+	e := w.cleanup(w.c)
+	if e.State != EffectNeedsYou || !strings.Contains(e.Why, credit+": 1 line of the resolution's own, line 3 of the merge") {
+		t.Fatalf("the report: %+v, want needs you, the line's place", e)
+	}
+	for _, code := range []string{"ArgumentError", "\x1b", "\x07"} {
+		w.noCode(code)
+	}
+	if cl := w.shown(e.ID); len(cl.Paths) != 1 || !slices.Equal(cl.Paths[0].Lines, []CodeLine{{Line: 3, RepositoryCode: evil}}) {
+		t.Errorf("ReadCleanup: %+v, want the line as the merge holds it", cl)
+	}
 }
 
 // A process killed in the middle of a cleanup (at its plan's begin, its
@@ -403,9 +472,6 @@ func TestAKilledCleanupPushesAtMostOnce(t *testing.T) {
 		})
 	}
 }
-
-// strconvQuote is a line as a report quotes it.
-func strconvQuote(s string) string { return strconv.Quote(s) }
 
 // The backfill: an old resolved merge of PR 5 on void, made by the bot
 // with a deploy's message before the records existed, and a clean one of

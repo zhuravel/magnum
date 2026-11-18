@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/fsx"
+	"github.com/zhuravel/magnum/internal/textx"
 )
 
 // The resolution records: a resolver's merge on a staging branch may hold
@@ -36,7 +37,10 @@ import (
 // deploy's journal, pushed by magnum itself when [staging] stale_cleanup is
 // "push" (the default), on the operator's word for "ask", never for "off",
 // which reports it. Whatever the record cannot settle that way goes to the
-// operator with the exact lines.
+// operator with the exact lines: the record holds them, and only
+// ReadCleanup (`magnum staging --show <effect>`) hands them out. They are
+// the repository's code, so no event, Why, log line or toast quotes them:
+// those name the paths, the lines' numbers in the merge and their count.
 
 // The modes of [staging] stale_cleanup (Deps.StaleCleanup).
 const (
@@ -71,9 +75,10 @@ const (
 	// maxOthers is how many open PRs live on an env a record looks at for
 	// the other PRs; more, and the other PRs are not known.
 	maxOthers = 50
-	// maxReportLines is how many of the resolution's own lines a report
-	// quotes; the rest are counted.
-	maxReportLines = 20
+	// maxReportRuns is how many runs of the resolution's own lines a
+	// report names by their lines in the merge; the rest are counted. A
+	// report never quotes the lines (staleFile.words).
+	maxReportRuns = 10
 	// maxRebuilds is how many times a cleanup builds again after the tip
 	// moved; one more move gives up until the next check.
 	maxRebuilds = 1
@@ -410,7 +415,7 @@ func (c *Client) recordPushed(ctx context.Context, repo, dir string, root, rr *o
 const (
 	actKeep   = iota // nothing to do yet: why says what it waits for
 	actClose         // nothing left to do
-	actReport        // the operator's: why and the lines
+	actReport        // the operator's: why, and where the lines sit
 	actClean         // stale: clean the paths, report the others
 )
 
@@ -424,7 +429,8 @@ type verdict struct {
 	unread bool
 	clean  []cleanFile
 	// needs are the stale paths the cleanup cannot take, each with why and
-	// the lines (the report's words); all are every stale path's words.
+	// where its lines sit, never the lines (the report's words,
+	// staleFile.words); all are every stale path's words.
 	needs, all []string
 	// paths are the stale paths.
 	paths []string
@@ -657,27 +663,56 @@ func (f staleFile) cleanup(rec *resolution) (cleanFile, string) {
 	return cp, ""
 }
 
-// words are f's report: its path, why it needs the operator, and the
-// resolution's own lines the env's tip holds, quoted, at most
-// maxReportLines.
+// words are f's report: its path, why it needs the operator, and how many
+// of the resolution's own lines the record holds and where they sit in the
+// merge's file. Never the lines: they are the repository's code, and the
+// report's words go into events, the daemon's log, the registry and
+// toasts; only `magnum staging --show <effect>` prints them (ReadCleanup).
 func (f staleFile) words(why string) string {
 	var b strings.Builder
 	b.WriteString(safePath(f.path.Path))
 	if why != "" {
 		b.WriteString(" (" + why + ")")
 	}
-	n := 0
-	for _, h := range f.path.Hunks {
-		for k, l := range h.Lines {
-			if n == maxReportLines {
-				fmt.Fprintf(&b, " and more")
-				return b.String()
-			}
-			fmt.Fprintf(&b, "; line %d of the merge: %s", h.Line+k, strconv.Quote(strings.TrimSuffix(l, "\n")))
-			n++
-		}
+	if n, at := linesAt(f.path.Hunks); n > 0 {
+		fmt.Fprintf(&b, ": %s of the resolution's own, %s of the merge", textx.Count(n, "line", "lines"), at)
 	}
 	return b.String()
+}
+
+// linesAt counts hunks' lines and names where they sit in the merge's file:
+// "line 3", "lines 3-4 and 9", at most maxReportRuns runs named, the rest
+// counted.
+func linesAt(hunks []hunk) (int, string) {
+	n := 0
+	var runs []string
+	for _, h := range hunks {
+		if len(h.Lines) == 0 {
+			continue
+		}
+		n += len(h.Lines)
+		run := strconv.Itoa(h.Line)
+		if len(h.Lines) > 1 {
+			run += "-" + strconv.Itoa(h.Line+len(h.Lines)-1)
+		}
+		runs = append(runs, run)
+	}
+	if n == 0 {
+		return 0, ""
+	}
+	if len(runs) > maxReportRuns {
+		runs = append(runs[:maxReportRuns], fmt.Sprintf("%d more runs", len(runs)-maxReportRuns))
+	}
+	word := textx.Plural(n, "line ", "lines ")
+	if len(runs) == 1 {
+		return n, word + runs[0]
+	}
+	return n, word + strings.Join(runs[:len(runs)-1], ", ") + " and " + runs[len(runs)-1]
+}
+
+// showHint names the command that prints effect id's lines.
+func showHint(id EffectID) string {
+	return "`magnum staging --show " + string(id) + "` shows the lines"
 }
 
 // checkKey is what a check of rec depends on: the env's tip, and each PR's

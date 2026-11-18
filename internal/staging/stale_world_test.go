@@ -1,8 +1,11 @@
 package staging
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -41,6 +44,26 @@ type staleWorld struct {
 
 	smu    sync.Mutex
 	states map[int]PRState
+	// logs is what the world's clients log, from Debug up.
+	logs *lockedBuffer
+}
+
+// lockedBuffer is a buffer safe for the clients' goroutines.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
 }
 
 // newStaleWorld makes the live shape at path, up to the record.
@@ -54,7 +77,8 @@ func newStaleWorld(t *testing.T, path string) *staleWorld {
 // coworker would, PR 5 made; both open.
 func newStaleBase(t *testing.T, path string, merged []string) *staleWorld {
 	t.Helper()
-	w := &staleWorld{deployWorld: newDeployWorld(t), path: path, merged: merged, states: map[int]PRState{}}
+	w := &staleWorld{deployWorld: newDeployWorld(t), path: path, merged: merged, states: map[int]PRState{}, logs: &lockedBuffer{}}
+	w.deps.Log = slog.New(slog.NewTextHandler(w.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	w.deps.PRStates = func(_ context.Context, repo string, numbers []int) (map[int]PRState, error) {
 		w.smu.Lock()
 		defer w.smu.Unlock()
@@ -285,6 +309,47 @@ func (w *staleWorld) eventsWith(text string) []string {
 		}
 	}
 	return out
+}
+
+// noCode fails the test where code, a word only the resolution's own
+// lines hold, shows outside the record: in an event (its effect, every
+// field the engine puts into the registry, its log line and its toast,
+// and its words), a cleanup's Why or journal, the client's log, or the
+// record's words (Why, Reported). Only ReadCleanup gives the lines out.
+func (w *staleWorld) noCode(code string) {
+	w.t.Helper()
+	w.mu.Lock()
+	for _, ev := range w.delivered {
+		if strings.Contains(ev, code) {
+			w.t.Errorf("an event holds the repository's code %q: %s", code, ev)
+		}
+	}
+	w.mu.Unlock()
+	for _, e := range w.cleanups(w.c) {
+		if strings.Contains(e.Why, code) {
+			w.t.Errorf("cleanup %s's Why holds the repository's code %q: %s", e.ID, code, e.Why)
+		}
+		if data, err := json.Marshal(w.journalAt(e.ID)); err != nil || bytes.Contains(data, []byte(code)) {
+			w.t.Errorf("cleanup %s's journal holds the repository's code %q (%v): %s", e.ID, code, err, data)
+		}
+	}
+	if logs := w.logs.String(); strings.Contains(logs, code) {
+		w.t.Errorf("the log holds the repository's code %q:\n%s", code, logs)
+	}
+	if rec := w.record(); rec != nil && (strings.Contains(rec.Why, code) || strings.Contains(rec.Reported, code)) {
+		w.t.Errorf("the record's words hold the repository's code %q: %q, %q", code, rec.Why, rec.Reported)
+	}
+}
+
+// shown is ReadCleanup of effect id in the world's mirror, failing the
+// test on an error.
+func (w *staleWorld) shown(id EffectID) CleanupLines {
+	w.t.Helper()
+	cl, err := ReadCleanup(w.mirror, id)
+	if err != nil {
+		w.t.Fatalf("ReadCleanup(%s): %v", id, err)
+	}
+	return cl
 }
 
 // noCleanupPushed steps w.c a while, then fails the test when a push

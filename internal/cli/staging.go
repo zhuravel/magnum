@@ -5,14 +5,18 @@ package cli
 // daemon last told it (engine.KVPRStaging, which it writes from
 // internal/staging's Status): the same facts as the board's STAGE column
 // and the card's STAGINGS block. It reads the registry only: no git, no
-// GitHub, no mirror.
+// GitHub, no mirror; --show alone reads a stale resolution's cleanup and
+// its record beside the mirror under [staging] mirror_dir, no git either.
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,15 +29,16 @@ import (
 	"github.com/zhuravel/magnum/internal/tui"
 )
 
-const stagingUsage = "staging [<pr>] [--json] [--deploy <env,env|all> [--dry-run] [--yes]] [--cancel <effect>] [--clean <effect> [--yes]]"
+const stagingUsage = "staging [<pr>] [--json] [--deploy <env,env|all> [--dry-run] [--yes]] [--cancel <effect>] [--clean <effect> [--yes]] " +
+	"[--show <effect> [--json]]"
 
 // stagingOpts are `magnum staging`'s flags: deployOn says --deploy was
 // given (deploy its value: the envs); clean is the cleanup --clean gives
-// the word to.
+// the word to, show the one --show prints the lines of.
 type stagingOpts struct {
-	json, dryRun, yes     bool
-	deployOn              bool
-	deploy, cancel, clean string
+	json, dryRun, yes           bool
+	deployOn                    bool
+	deploy, cancel, clean, show string
 }
 
 func newStagingCmd(c *Context) *cobra.Command {
@@ -67,7 +72,10 @@ func newStagingCmd(c *Context) *cobra.Command {
 			"resolver's merge whose own lines (in neither parent) stayed on a staging branch after both PRs landed in "+
 			"the default branch, which magnum takes out with one commit by the bot ([staging] stale_cleanup = \"push\", "+
 			"the default), waits for your word on (\"ask\": --clean <effect> gives it, asking y/N first unless --yes), or "+
-			"only reports (\"off\"), and what it leaves to you with the lines.",
+			"only reports (\"off\"), and what it leaves to you: the paths and where the lines sit in the merge. "+
+			"--show <effect> prints those lines, the resolution's own (the repository's code, each line quoted and "+
+			"clipped), from the cleanup's record beside the mirror; no event, log line, toast or list carries them. With "+
+			"--json it prints the cleanup as an object, the lines in repository_code fields alone.",
 		func(pos []string) int {
 			o.deployOn = cmd.Flags().Changed("deploy")
 			return runStaging(c, o, pos)
@@ -79,6 +87,7 @@ func newStagingCmd(c *Context) *cobra.Command {
 	fs.BoolVar(&o.yes, "yes", false, "with --deploy: do not ask for confirmation (a deploy without a terminal needs it)")
 	fs.StringVar(&o.cancel, "cancel", "", "stop the staging deploy `effect` (its id, as `magnum staging <pr>` lists it)")
 	fs.StringVar(&o.clean, "clean", "", "push the stale resolution's cleanup `effect` that waits for your word (stale_cleanup = \"ask\"), asking y/N first")
+	fs.StringVar(&o.show, "show", "", "print the resolution's own lines (the repository's code) of the stale resolution's cleanup `effect`")
 	cmd.ValidArgsFunction = completeFirst(c.completePRs)
 	return cmd
 }
@@ -93,6 +102,8 @@ func runStaging(c *Context, o stagingOpts, pos []string) int {
 		return actUsage(c, "staging", "--cancel goes without --deploy, --dry-run and --yes", stagingUsage)
 	case o.clean != "" && (len(pos) == 1 || o.deployOn || o.dryRun || o.cancel != ""):
 		return actUsage(c, "staging", "--clean names a cleanup's effect, alone (--yes aside)", stagingUsage)
+	case o.show != "" && (len(pos) == 1 || o.deployOn || o.dryRun || o.yes || o.cancel != "" || o.clean != ""):
+		return actUsage(c, "staging", "--show names a cleanup's effect, alone (--json aside)", stagingUsage)
 	case o.deployOn && len(pos) == 0:
 		return actUsage(c, "staging", "--deploy needs a PR", stagingUsage)
 	case !o.deployOn && (o.dryRun || o.yes && o.clean == ""):
@@ -113,6 +124,8 @@ func runStaging(c *Context, o stagingOpts, pos []string) int {
 	ctx, stop := signalContext()
 	defer stop()
 	switch {
+	case o.show != "":
+		return stagingShowMain(c, d, o.show, o)
 	case o.cancel != "":
 		return stagingCancelMain(ctx, c, d, o.cancel, o)
 	case o.clean != "":
@@ -228,6 +241,146 @@ func stagingPrintCleanups(w io.Writer, repo string, recs []engine.StagingDeployR
 			fmt.Fprintf(w, "    run %s\n", r.RunURL)
 		}
 	}
+}
+
+// The bounds of what --show prints on a terminal: each line clipped to
+// stagingShowRunes runes, at most stagingShowLines lines (--json has them
+// all, unclipped).
+const (
+	stagingShowRunes = 200
+	stagingShowLines = 200
+)
+
+// stagingShowJSON is `magnum staging --show <effect> --json`: the cleanup,
+// its stale paths and the resolution's own lines there. The lines are the
+// repository's code, and repository_code is the one field that holds them.
+type stagingShowJSON struct {
+	Effect string            `json:"effect"`
+	Repo   string            `json:"repo"`
+	Env    string            `json:"env"`
+	Branch string            `json:"branch"`
+	Cleans string            `json:"cleans"`
+	PRs    []int             `json:"prs"`
+	State  string            `json:"state"`
+	Why    string            `json:"why,omitempty"`
+	Paths  []stagingShowPath `json:"paths"`
+}
+
+// stagingShowPath is a stale path of --show's JSON: whether magnum's
+// cleanup takes its lines out (else they are yours) and the lines.
+type stagingShowPath struct {
+	Path    string            `json:"path"`
+	Cleaned bool              `json:"cleaned"`
+	Unread  string            `json:"unread,omitempty"`
+	Lines   []stagingShowLine `json:"lines"`
+}
+
+// stagingShowLine is one of the resolution's own lines: its line in the
+// merge's file and the line, the repository's code, as the merge holds it.
+type stagingShowLine struct {
+	Line           int    `json:"line"`
+	RepositoryCode string `json:"repository_code"`
+}
+
+// stagingShowMain prints the resolution's own lines of stale resolution's
+// cleanup id, read beside the mirror of the repository whose deploys dir
+// holds it (staging.ReadCleanup): the one place they leave the record.
+// The terminal gets each line quoted (strconv.Quote: no control character
+// or escape sequence reaches it) and clipped; --json gets them whole, in
+// repository_code alone.
+func stagingShowMain(c *Context, d *actDeps, id string, o stagingOpts) int {
+	mirror := staging.MirrorDir(d.Cfg.Staging.MirrorDir)
+	var away []string
+	for _, repo := range engine.StagingRepos(d.Cfg) {
+		dir, ok := mirror(repo)
+		if !ok {
+			if dir != "" {
+				away = append(away, repo)
+			}
+			continue
+		}
+		cl, err := staging.ReadCleanup(dir, staging.EffectID(id))
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			continue
+		case err != nil:
+			return cmdFail(c, "staging", err)
+		}
+		if o.json {
+			return stagingWriteJSON(c, stagingShowJSONOf(cl))
+		}
+		stagingPrintShow(c.Stdout, cl)
+		return 0
+	}
+	why := "no cleanup effect " + actClean(id) + " beside the staging mirrors under [staging] mirror_dir"
+	if len(away) > 0 {
+		why += " (the volume of " + strings.Join(away, ", ") + "'s mirror is not mounted)"
+	}
+	return cmdFail(c, "staging", errors.New(why))
+}
+
+// stagingShowJSONOf is cl as --show's JSON: its words made safe for a
+// terminal, the lines as the record holds them.
+func stagingShowJSONOf(cl staging.CleanupLines) stagingShowJSON {
+	out := stagingShowJSON{Effect: string(cl.Effect), Repo: cl.Repo, Env: actClean(cl.Env.Name), Branch: actClean(cl.Env.Branch), Cleans: cl.Cleans,
+		PRs: slices.Clone(cl.PRs), State: actClean(cl.State), Why: actClean(cl.Why), Paths: []stagingShowPath{}}
+	for _, p := range cl.Paths {
+		sp := stagingShowPath{Path: actClean(p.Path), Cleaned: p.Cleaned, Unread: actClean(p.Unread), Lines: []stagingShowLine{}}
+		for _, l := range p.Lines {
+			sp.Lines = append(sp.Lines, stagingShowLine{Line: l.Line, RepositoryCode: l.RepositoryCode})
+		}
+		out.Paths = append(out.Paths, sp)
+	}
+	return out
+}
+
+// stagingPrintShow prints cl: the cleanup and its words, then each stale
+// path, whether magnum's cleanup takes its lines out or leaves them to you,
+// and the lines, each with its line in the merge's file, quoted and clipped.
+func stagingPrintShow(w io.Writer, cl staging.CleanupLines) {
+	prs := make([]string, len(cl.PRs))
+	for i, n := range cl.PRs {
+		prs[i] = "#" + strconv.Itoa(n)
+	}
+	fmt.Fprintf(w, "cleanup %s of the stale resolution of %s on %s (PRs %s): %s\n", cl.Effect, textx.ShortSHA(cl.Cleans), actClean(cl.Env.Branch),
+		cmp.Or(strings.Join(prs, ", "), "not known"), actClean(cl.State))
+	if cl.Why != "" {
+		fmt.Fprintf(w, "  %s\n", actClean(cl.Why))
+	}
+	shown, total := 0, 0
+	for _, p := range cl.Paths {
+		total += len(p.Lines)
+	}
+	for _, p := range cl.Paths {
+		what := "yours: magnum's cleanup leaves these lines to you"
+		if p.Cleaned {
+			what = "magnum's cleanup takes these lines out"
+		}
+		fmt.Fprintf(w, "\n%s (%s)\n", actClean(p.Path), what)
+		if p.Unread != "" {
+			fmt.Fprintf(w, "  the lines cannot be told: %s\n", actClean(p.Unread))
+			continue
+		}
+		fmt.Fprintf(w, "  the resolution's own lines, the repository's code as the merge %s holds it, each line quoted:\n", textx.ShortSHA(cl.Cleans))
+		for _, l := range p.Lines {
+			if shown == stagingShowLines {
+				fmt.Fprintf(w, "  … and %d more lines (--json has them all)\n", total-shown)
+				return
+			}
+			fmt.Fprintf(w, "  %5d  %s\n", l.Line, stagingQuoteCode(l.RepositoryCode))
+			shown++
+		}
+	}
+}
+
+// stagingQuoteCode is a line of the repository's code as a terminal may
+// show it: quoted, so a control character or an escape sequence prints as
+// its escape and acts on nothing, and clipped to stagingShowRunes runes.
+func stagingQuoteCode(s string) string {
+	if clipped := textx.Clip(s, stagingShowRunes); clipped != s {
+		return strconv.Quote(clipped) + " (clipped)"
+	}
+	return strconv.Quote(s)
 }
 
 // onStaging reports whether an env holds a commit of the PR: live, pushed

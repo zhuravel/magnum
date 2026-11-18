@@ -33207,14 +33207,29 @@ skill versions); people add theirs to the sections before it, at the end of the 
     staging-<env>: <paths> (<sha7>); CI <state>"), urgent when CI failed on it or it needs the operator. A plan of
     an env that holds one says so and whether its cleanup runs first or waits. Tend starts nothing while the daemon
     drains.
+  - The lines stay in the record (the review's P2-1, with its SF1). The first build quoted up to 20 of the
+    resolution's own lines into the report's words, which became the journal's Why, the events' text and so the
+    registry's events and records, the daemon's log and the toasts: the repository's code, where Deps.Event's
+    contract and AGENTS.md allow none. Now those words name the merge, the paths, the lines' count and their lines
+    in the merge ("app/models/credit.rb (…): 2 lines of the resolution's own, lines 3-4 of the merge") and the
+    command that prints them; the journal keeps the stale paths (`stale`) and no line; a report's `clean` is empty,
+    since it changes no path. `magnum staging --show <effect>` (staging.ReadCleanup: the journal and the record
+    beside the mirror, no git, no flock) is the one place the lines leave the record: each line quoted
+    (strconv.Quote, so an escape sequence or a control character prints as its escape) and clipped to 200
+    characters, at most 200 lines; its `--json` carries them whole in `repository_code` fields alone; `magnum
+    staging` and its `--json` list never do. Rejected: the lines in a journal field of their own, which every
+    reader of the journal would then have to keep away from Event.
   - Rows, each failing first, the mutant named: the live shape (the stale check cut), PR C still live (the other
     PRs' condition cut), master not merged into the env (the env-holds-master's-commits check cut), another PR's
     lines in the file (master's whole file), a second own line master took in (every run taken out), the removal
     that does not apply (a forced write of master's), a migration and a workflow file (their guard cut: verify's
     own refuses the push), a tip that moves (the old tip's tree), a deploy holding the env, ask and off, a
     kill at five points (the push's landed check cut), the backfill, and the lines' rules (no marker comes back);
-    the factory's client refuses to clean up. Installs: `magnum daemon-restart --drain`. Non-test files of
-    internal/engine changed. A new key, `[staging] stale_cleanup`; no migration, no new dependencies.
+    the factory's client refuses to clean up. The fix round's: the reviewer's probe (no code line in an event, a
+    Why, a journal, the log or the record's words), with the off and ask reports and a line holding an escape
+    sequence and a control character (the lines put back into the words), and `--show` printing that line inert
+    while the list's JSON holds none (the line printed raw). Installs: `magnum daemon-restart --drain`. Non-test
+    files of internal/engine changed. A new key, `[staging] stale_cleanup`; no migration, no new dependencies.
 
 ## Learned rules
 
