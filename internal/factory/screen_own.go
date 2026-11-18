@@ -150,16 +150,20 @@ func (s *screen) ownRow(st PRState) (tui.FactoryRow, tui.FactoryCards) {
 
 // screenPR is open PR st as a row's f, F, K and o act on it, your PR's or
 // a task's: its reference, whether a fix loop runs on it (magnum's, or the
-// factory's of a PR it fixes), fix off (the factory's opt-out for such a
-// PR), why magnum's look leaves it alone (offOf), and whether magnum's open
-// of it restores it in a slot.
+// factory's of a PR it fixes), whether that loop waits on magnum's
+// re-review of its push and magnum's round of it runs (rereviewRuns), fix
+// off (the factory's opt-out for such a PR), why magnum's look leaves it
+// alone (offOf), and whether magnum's open of it restores it in a slot
+// (never for a PR the factory fixes: openFacts).
 func screenPR(st PRState) *tui.FactoryPR {
 	if !st.Found || st.GHState != store.GHOpen {
 		return nil
 	}
 	fresh := st.HasOpen && !st.Stale
+	rereview := st.Fixing && st.Fix.Phase == engine.FixPhaseReviewing
 	return &tui.FactoryPR{Ref: fmt.Sprintf("%s#%d", st.Ref.Repo, st.Ref.Number), FixOff: st.FixOff, Off: offOf(st),
-		Fixing: st.Fixing || fresh && st.Open.Verdict == engine.OpenFixing, Restores: st.OpenRestores, Hold: st.OpenHold}
+		Fixing: st.Fixing || fresh && st.Open.Verdict == engine.OpenFixing, Rereview: rereview, ReviewRuns: rereview && rereviewRuns(st),
+		Restores: st.OpenRestores, Hold: st.OpenHold}
 }
 
 // offOf is why magnum's look leaves PR st alone, as its row says it: its

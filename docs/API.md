@@ -39741,6 +39741,14 @@ type FactoryPR struct {
 	Ref string
 	// Fixing says magnum's fix loop runs on it.
 	Fixing bool
+	// Rereview says its fix loop (magnum's, or the factory's of a PR it
+	// fixes) pushed and waits on magnum's re-review of the push: its fixer
+	// rests until the review ends, so o opens the pane of magnum's review,
+	// never the fixer's (`magnum open`'s rule). ReviewRuns says magnum's
+	// round of that review runs now, at the loop's head: the footer offers
+	// o then ("o pane of magnum's review"); while the review waits to start
+	// it offers none, and o says why no pane opens.
+	Rereview, ReviewRuns bool
 	// FixOff says you switched it out of autofix (`magnum fix --off`).
 	FixOff bool
 	// Off is why magnum's look leaves it alone (its verdict is off: a

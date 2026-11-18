@@ -75,7 +75,9 @@ func TestAPublishedTaskShowsItsPRsFixLoop(t *testing.T) {
 		v.HasOpen, v.Open = true, verdict(engine.OpenFixing, "fixing, re-review of b2c3d4e")
 		v.Fixing, v.Fix = true, engine.FixState{Cycle: 2, Cap: 5, Phase: engine.FixPhaseReviewing, Head: "b2c3d4e" + strings.Repeat("0", 33)}
 	})
-	if w := rowOf(t, r.data(time.Time{}), "PR-12320").WaitsOn[0]; w.What != "magnum fixes #4530 (re-review of b2c3d4e)" {
+	// its re-review of the push waits on magnum, not on the fixer, which rests (screen_rereview_test.go)
+	if w := rowOf(t, r.data(time.Time{}), "PR-12320").WaitsOn[0]; w.Who != "magnum" ||
+		w.What != "magnum re-reviews #4530 at b2c3d4e next: its round waits to start (fix cycle 2 of 5)" {
 		t.Errorf("the row of a loop's re-review: %+v", w)
 	}
 

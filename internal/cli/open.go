@@ -44,8 +44,12 @@ func newOpenCmd(c *Context) *cobra.Command {
 			"On a PR the factory fixes (handed over: `magnum fix --handover`), open with no --role (or --role fx-fixer) shows the "+
 			"factory's fixer: its open session on the PR's fix work, read from the factory's agents store, focused in the "+
 			"factory's herdr session ([factory] herdr_session) and revealed there. A fixer with no pane open, a pane herdr no "+
-			"longer has, or no agent of the factory yet says so, and `magnum fix <ref>` brings the fixer back; nothing is queued, "+
-			"and magnum never restores a session of such a PR. --role naming a review role of the watch focuses magnum's live "+
+			"longer has, or no agent of the factory yet says so and what brings the fixer back: `magnum fix <ref>` when no loop "+
+			"runs, else the loop's step (the factory brings the fixer back at its next turn), when a fix in line starts, or what a "+
+			"loop held for you waits for; nothing is queued, and magnum never restores a session of such a PR. While the factory's "+
+			"loop waits on magnum's re-review of its push, its fixer rests, and open with no --role focuses magnum's review instead: "+
+			"the judge's live pane, else another live pane of the PR's review roles; with none it says that the fixer rests while "+
+			"magnum re-reviews the head and what the review waits for. --role naming a review role of the watch focuses magnum's live "+
 			"pane as before (a parked one is refused, not restored), and magnum's own fix role is refused.",
 		func(pos []string) int { return runOpen(c, o, pos) })
 	fs := cmd.Flags()
@@ -109,7 +113,7 @@ func openMain(ctx context.Context, c *Context, d *actDeps, ref string, o openOpt
 		case err != nil:
 			return openFail(c, o, actFocusResult{PR: label, URL: t.PR.URL, Role: o.role}, err)
 		case fixer:
-			return openFactoryFixer(ctx, c, d, t, label, o)
+			return openFactory(ctx, c, d, t, label, o)
 		}
 		o.factory = true
 	}
@@ -326,6 +330,13 @@ func (e *openGoneError) Error() string { return e.msg }
 // reveal said (unfocused, why the sessions could not be read, if so).
 // Nothing focused leaves res as it was.
 func (d *actDeps) focusLivePane(ctx context.Context, res *actFocusResult, prID int64, judge, except, note string, o openOpts) (focused bool, err error) {
+	return d.focusLivePaneOf(ctx, res, prID, judge, note, o, func(role string) bool { return role != except })
+}
+
+// focusLivePaneOf is focusLivePane among the live agent panes of the roles
+// keep takes.
+func (d *actDeps) focusLivePaneOf(ctx context.Context, res *actFocusResult, prID int64, judge, note string, o openOpts,
+	keep func(role string) bool) (focused bool, err error) {
 	all, err := d.Store.SessionsByPR(ctx, prID)
 	if err != nil {
 		return false, err
@@ -333,7 +344,7 @@ func (d *actDeps) focusLivePane(ctx context.Context, res *actFocusResult, prID i
 	var live []store.Session
 	for _, first := range []bool{true, false} {
 		for _, s := range all {
-			if s.State == store.SessionLive && s.Role != except && store.Deref(s.AgentName) != "" && (s.Role == judge) == first {
+			if s.State == store.SessionLive && keep(s.Role) && store.Deref(s.AgentName) != "" && (s.Role == judge) == first {
 				live = append(live, s)
 			}
 		}

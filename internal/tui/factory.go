@@ -1494,13 +1494,22 @@ func (m factoryModel) followHint(r FactoryRow) string {
 }
 
 // paneHint names the pane o steps into, in the approved frames' words: the
-// pane that asked a task's questions, the pane of the agent a row waits on
-// ("pane fixing bart"), else, for a task that needs you, the step in
-// itself; "" for a row with no pane to step into (a review by a person, a
+// pane that asked a task's questions, the pane of magnum's review while the
+// PR's fix loop waits on magnum's re-review of its push and magnum's round
+// of it runs (FactoryPR.ReviewRuns; none while it waits to start, when no
+// pane of it may be live: o then says why), the pane of the agent a row
+// waits on ("pane fixing bart"), else, for a task that needs you, the step
+// in itself; "" for a row with no pane to step into (a review by a person, a
 // queued or a done task): o is not offered there.
 func (m factoryModel) paneHint(r FactoryRow) string {
 	if r.Group == GroupNeedsYou && !r.yourPR() && m.data.Cards[r.ID].Question != nil {
 		return "pane that asked"
+	}
+	if pr := r.PR; pr != nil && pr.Rereview {
+		if pr.ReviewRuns {
+			return "pane of magnum's review"
+		}
+		return ""
 	}
 	for _, w := range r.WaitsOn {
 		if who := strings.ToLower(cleanText(w.Who)); who == "agent" || who == "agents" {
@@ -1523,7 +1532,9 @@ func (m factoryModel) paneHint(r FactoryRow) string {
 
 // magnumsPane reports whether o on row r steps into magnum's pane of its
 // PR rather than the factory's: your PR's row, and a task's whose PR
-// magnum's fixer works on (its row waits on "magnum fixes #N").
+// magnum's fixer works on (its row waits on "magnum fixes #N", or on
+// "magnum re-reviews #N" while the loop waits on the review of its push:
+// magnum's open then opens the review's pane, open_factory.go).
 func magnumsPane(r FactoryRow) bool {
 	return r.yourPR() || r.PR != nil && r.PR.Fixing
 }
