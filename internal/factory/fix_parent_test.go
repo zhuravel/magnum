@@ -111,6 +111,12 @@ type fakeMergeGit struct {
 	fetchedPRs []string
 	prFetch    func() (string, error)
 	trees      []string
+	// writing counts the IsolatedWrite calls under way; commitsWrote says,
+	// commit by commit, whether CommitTree ran inside one (its commit lands
+	// in the clone's objects) or not (a repository of its own's, gone when
+	// it returns).
+	writing      int
+	commitsWrote []bool
 }
 
 func newFakeMergeGit(gh *fixGitHub, head func() string) *fakeMergeGit {
@@ -272,6 +278,7 @@ func (g *fakeMergeGit) CommitTree(_ context.Context, dir, tree string, parents [
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.commits = append(g.commits, fmt.Sprintf("%s:%s:%s:%s <%s>:%s", dir, tree, strings.Join(parents, ","), who.Name, who.Email, message))
+	g.commitsWrote = append(g.commitsWrote, g.writing > 0)
 	if len(g.merged) > 0 {
 		merge := g.merged[0]
 		g.merged = g.merged[1:]
@@ -283,7 +290,13 @@ func (g *fakeMergeGit) CommitTree(_ context.Context, dir, tree string, parents [
 func (g *fakeMergeGit) IsolatedWrite(_ context.Context, dir string, fn func(iso string) error) error {
 	g.mu.Lock()
 	g.isolated = append(g.isolated, "write:"+dir)
+	g.writing++
 	g.mu.Unlock()
+	defer func() {
+		g.mu.Lock()
+		g.writing--
+		g.mu.Unlock()
+	}()
 	return fn("/iso" + dir)
 }
 

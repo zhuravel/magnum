@@ -24,7 +24,8 @@ import (
 // (DECISIONS "A fix cycle's local rounds"): its local reviewer answers each
 // round as review says, its review candidate is this build's, and its git
 // answers the checkout's HEAD (the rig's head) and the fix's diff (diff,
-// the lines git's diff -U0 prints).
+// the lines git's diff -U0 prints) and its status (status, the lines git
+// status --porcelain prints: none, a clean checkout, unless a test says).
 type localFixRig struct {
 	*settleRig
 	review *fakeReviewer
@@ -32,6 +33,15 @@ type localFixRig struct {
 	mu     sync.Mutex
 	diff   string
 	diffs  int
+	status string
+}
+
+// setStatus makes git status answer lines (porcelain), "" for a clean
+// checkout.
+func (r *localFixRig) setStatus(lines string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.status = lines
 }
 
 // newLocalFixRig builds the rig; its reviewer's rounds end as answers say,
@@ -55,8 +65,10 @@ func (r *localFixRig) wire(t *testing.T) func(d *Deps) {
 		switch {
 		case slices.Contains(c.Args, "--git-path"): // nothing in progress (gitx.InProgress: one path per operation's file)
 			return execx.Result{Stdout: []byte(strings.Repeat("/nonexistent/in-progress\n", 5))}, nil
-		case slices.Contains(c.Args, "status"): // a clean checkout
-			return execx.Result{}, nil
+		case slices.Contains(c.Args, "status"): // a clean checkout, unless a test says
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			return execx.Result{Stdout: []byte(r.status)}, nil
 		case slices.Contains(c.Args, "rev-parse"):
 			r.settleRig.mu.Lock()
 			defer r.settleRig.mu.Unlock()

@@ -33091,7 +33091,15 @@ skill versions); people add theirs to the sections before it, at the end of the 
     you in the fixer's pane (fixAtWork reading the runs alone), IsolatedWrite's gc config with a real git (none
     written), a push prompt the fixer kind's pause holds for ten ticks reading GitHub's head once, then once as
     the pause lifts (a read every tick), a carried push with workflow changes ending needing you with its head kept
-    (handedPush skipping a carried cycle).
+    (handedPush skipping a carried cycle); and the thirteen guards the review found with no row (its P3-1,
+    internal/factory/fix_carry_guards_test.go): a fetch that finds another head than GitHub's (the check cut), a
+    push of an older held commit (the held head alone checked), tracked changes at the carry and after the fixer's
+    merge (each check cut), a rejected push from another head (its check cut: the carry's end in place of the
+    failed push's), the fixer's merge of another commit (its first parent alone checked), a carry after the fixer's
+    merge of the base, with no round and after one (the fixer's merge kept; no Full; the cycle's base for the
+    reviewed round's), a carry after fixes on a blocking round (the round's head not checked), an unlisted HEAD
+    after a carry (any HEAD confirmed), GitHub back at the base (no check: a merge with the old base), and the
+    merge made in IsolatedWrite (the look in Isolated).
   - Installs: `magnum factory install --drain` (the factory's code and the skill it copies at its start), and
     `magnum daemon-restart --drain` for the skill magnum's daemon copies, though its fixer never gets the carry
     prompt. No non-test file of internal/engine changed. No migration, no new key, no new dependencies.
