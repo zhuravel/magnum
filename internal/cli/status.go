@@ -627,13 +627,16 @@ type statusDetail struct {
 // that the factory's loop cannot be read (factoryread.Unreadable), never
 // magnum's row of the PR in its place. OnYourPrompt is the fixer role
 // whose pane works with no run of its loop in flight, on a prompt of yours
-// (the board's "fixing · <role>", fixer_panes.go); "" otherwise.
+// (the board's "fixing · <role>", fixer_panes.go); "" otherwise. Starts is
+// when the factory's first cycle in line starts (factoryread.FixLoop.Starts:
+// "when one of 2 fix loops is free (…)"), "" for any other loop.
 type statusFixLoop struct {
 	*engine.FixState
 	NeedsYou     []attention.FixCall `json:"needs_you,omitempty"`
 	Factory      bool                `json:"factory,omitempty"`
 	Unread       string              `json:"unread,omitempty"`
 	OnYourPrompt string              `json:"on_your_prompt,omitempty"`
+	Starts       string              `json:"starts,omitempty"`
 }
 
 type statusSession struct {

@@ -831,7 +831,9 @@ func inspDedupe(ss []string) []string {
 // fixes reads the same, with its own words after the role for the states
 // only it has ("fx-fixer · local review", "· pushing", "· waits in line":
 // factoryread.PhaseDoing; a push it confirms says "confirming" as magnum's
-// does), and a line of its own first when it cannot be read. A fixer whose
+// does; a first cycle in line, "· waits in line: it starts when one of 2
+// fix loops is free (…)": statusFixLoop.Starts), and a line of its own
+// first when it cannot be read. A fixer whose
 // pane works with no run of its loop in flight works on your prompt: "claude-fix
 // works on your prompt", and, when the PR needs you (waits), "; the attention
 // below still waits for you", as the card's why and fix lines go on saying.
@@ -849,6 +851,9 @@ func statusRenderFix(w io.Writer, view *statusFixLoop, off *engine.FixOff, waits
 		}
 		if doing := factoryread.PhaseDoing(f.Phase, f.Cycle); doing != "" && f.Confirm == nil { // the factory's own states
 			s += " · " + doing
+		}
+		if view.Starts != "" { // the factory's first cycle in line
+			s += " · waits in line: it starts " + view.Starts
 		}
 		if f.Context != "" {
 			s += " · " + f.Context

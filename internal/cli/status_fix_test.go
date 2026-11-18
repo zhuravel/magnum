@@ -237,6 +237,31 @@ func TestBoardRowsAndTheStatusCardCarryTheFactorysFixLoop(t *testing.T) {
 	}
 }
 
+// A fix the factory holds in line, its loop's first cycle not started yet,
+// is on the card's fix line, with when it starts (factoryread.FixLoop.Starts),
+// so a session that waits for "no fix running" before it pushes to the PR
+// waits for it too: before, a first cycle in line showed no fix line, and
+// its claim's push hold came after the outside push.
+func TestTheStatusCardShowsAFactoryFixWaitingInLine(t *testing.T) {
+	_, st, d, now := statusFixture(t)
+	withFactoryFixer(t, d.Config)
+	f := newFixFactory(t, st, d.Layout)
+	started := now.Add(-5 * time.Minute)
+	_, pr := inspSeedPR(t, st, trialRepo, 8, store.PRReviewed, nil)
+	f.own(pr)
+	f.work(trialRepo, 8, registry.PRWorkQueued, 1, nil)
+	f.file(trialRepo, 8, "loop.json", map[string]any{"work": 8, "started_at": started, "by": "magnum fix"})
+	want := "  fix:       cycle 1 of 3 · fx-fixer · waits in line: it starts " + fixwork.QueuedFixNextTick + " · started by magnum fix " +
+		inspClock(now, started) + "\n"
+	card, js := statusCard(t, d, trialRepo+"#8")
+	if !strings.Contains(card, want) {
+		t.Errorf("card lacks %q:\n%s", want, card)
+	}
+	if !strings.Contains(js, `"phase": "queued"`) || !strings.Contains(js, `"starts": "`+fixwork.QueuedFixNextTick+`"`) {
+		t.Errorf("JSON lacks the fix in line:\n%s", js)
+	}
+}
+
 // The board reads the fix loop of a PR the factory fixes from the factory
 // (the twin of tui/prboard_fix_test's reader rows, at the row's source):
 // the state cell says its fixer at work in magnum's words

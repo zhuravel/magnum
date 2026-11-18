@@ -4205,7 +4205,9 @@ the `c` key of the board, the status dashboard and the factory screen start a CI
   from before the handover: the same words where the state is Magnum's too (`fixing 1/3 · fx-fixer`, a loop
   waiting for its re-review, `fix off`, a push it confirms), and its own where only its loop has the state: its
   cycle's local round (`fixing 1/3 · local review` on the board, `cycle 1 of 3 · fx-fixer · local review` on the
-  `magnum status` card), its push (`· pushing`) and a next cycle in line (`waits in line` on the card). Its opt-out
+  `magnum status` card), its push (`· pushing`), a next cycle in line (`waits in line` on the card) and a first
+  cycle in line, which has no loop yet (`waits in line: it starts when one of 2 fix loops is free (…)` on the card,
+  `starts` in its JSON), so a session that waits for no fix at work before it pushes waits for it too. Its opt-out
   is the factory's, `f`'s question names the factory's fixer's login, `e` opens the factory's `held-merge.diff`, and
   `magnum fix --wait` on a fix it holds in line says when it starts in the words of its verdict ("the fix starts
   when one of 2 fix loops is free (…)"). `--json` of `magnum status` marks such a loop `"factory": true` with the

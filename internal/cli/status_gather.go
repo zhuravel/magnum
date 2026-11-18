@@ -1230,13 +1230,16 @@ func statusFixBy(ctx context.Context, d statusDeps, owners fixOwners, panes fixe
 	}
 	role, _ := factoryFixer(d.Config, repo)
 	var row *engine.FixState
-	if loop.Running() {
+	if loop.Running() || loop.Queued() { // a first cycle in line too: an outside push should wait for it
 		st := loop.State(role)
 		row = &st
 	}
 	view := statusFixView(row, why, pr, repo)
 	if view == nil && unread != "" {
 		view = &statusFixLoop{}
+	}
+	if view != nil && view.FixState != nil && loop.Queued() {
+		view.Starts = loop.Starts()
 	}
 	if !loop.Busy() && panes.byFactory(loop.Work, role) {
 		view = onYourPrompt(view, role)
