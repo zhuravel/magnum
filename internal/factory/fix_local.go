@@ -533,7 +533,7 @@ func (e *Engine) tendLocal(ctx context.Context, w registry.PRWork, t fixerTurn) 
 	case localNextFix, localNextCarry:
 		e.nextTurn(ctx, w, t, run, false)
 	case localNextPush:
-		if e.carryBeforePush(ctx, w, t) { // fix_carry.go: the PR moved while the cycle held the push
+		if e.carryBeforePush(ctx, w, t, run) { // fix_carry.go: the PR moved while the cycle held the push
 			return
 		}
 		e.nextTurn(ctx, w, t, run, true)
@@ -1052,6 +1052,7 @@ func (e *Engine) nextTurn(ctx context.Context, w registry.PRWork, t fixerTurn, r
 		return
 	}
 	delete(e.fixNotes, w.ID)
+	delete(e.pushLooks, w.ID) // fix_carry.go: the push prompt went out
 	e.event(ctx, w.TaskID, "fix.local_turn", registry.PhaseInfo, fmt.Sprintf("%s: the fixer %s (run %s after %s, cycle %d of %d)", workKey(w), what,
 		turn.Run, t.Run, w.Cycle, w.Cap))
 }

@@ -678,6 +678,9 @@ type Engine struct {
 	// heldTips is when the tick last read GitHub's base tip of each PR
 	// work's held merge (fix_held_merge.go: heldTipDue), the loop's own.
 	heldTips map[int64]time.Time
+	// pushLooks are the reads of GitHub's head before a held cycle's push
+	// prompt, by PR work (fix_carry.go: carryBeforePush), the loop's own.
+	pushLooks map[int64]pushLook
 	// heldNoRegistry says the tick logged that magnum's registry file does
 	// not exist while the factory holds a merge (once per run;
 	// dropStaleHeldMerges), the loop's own.
@@ -840,6 +843,7 @@ func New(d Deps) *Engine {
 		fixReviews:    map[int64]*localRound{},
 		parentJobs:    map[int64]*parentJob{},
 		heldTips:      map[int64]time.Time{},
+		pushLooks:     map[int64]pushLook{},
 		work:          map[int]WorkItem{},
 		drainWaits:    map[int64]DrainWait{},
 		magnumNotes:   map[int64]string{},

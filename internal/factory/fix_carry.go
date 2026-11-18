@@ -223,13 +223,51 @@ func carrySeen(at string) string {
 	return "after the fixer's held turn"
 }
 
-// carryBeforePush reads GitHub's head of PR work w once before the push
-// turn's prompt of its turn t goes out: a head that moved off the turn's
-// HeadBefore (while a round ran, or after the skip) is carried first
-// (true: the prompt does not go out now). A read that fails waits.
-func (e *Engine) carryBeforePush(ctx context.Context, w registry.PRWork, t fixerTurn) bool {
+// pushLook is the read of GitHub's head that carryBeforePush made for the
+// push turn of a cycle's turn (run, from: its run and HeadBefore), and
+// whether a hold kept the push prompt back since (held).
+type pushLook struct {
+	run, from string
+	held      bool
+}
+
+// pushHold is what keeps the push prompt of PR work w's cycle back now, as
+// the engine sees it before its runtime does, "" for nothing: the drain or
+// your pause, a hold of the machine, the pause of the fixer's kind.
+func (e *Engine) pushHold(run *fixRun) string {
+	if e.startsHeld() {
+		return e.heldWhat()
+	}
+	if who, what, ok := e.mayLaunch(); !ok {
+		return who + ": " + what
+	}
+	if w := e.d.Runtime.Paused(run.role.AgentKind()); w != nil {
+		return w.Error()
+	}
+	return ""
+}
+
+// carryBeforePush reads GitHub's head of PR work w before the push turn's
+// prompt of its turn t goes out (run: the loop's fixer): a head that moved
+// off the turn's HeadBefore (while a round ran, or after the skip) is
+// carried first (true: the prompt does not go out now). It reads at most
+// twice a wait (P3-5 of the carry's review): once when the cycle comes to
+// the push, and again only when the hold that kept the prompt back
+// (pushHold: the drain, your pause, a hold of the machine, the fixer
+// kind's pause) has lifted, so the read comes when the prompt is about to
+// go out; the ticks in between read nothing (pushLooks, in memory: a
+// restart reads once more). A read that fails waits, and the next tick
+// reads again.
+func (e *Engine) carryBeforePush(ctx context.Context, w registry.PRWork, t fixerTurn, run *fixRun) bool {
 	if e.d.GitHub == nil || t.Local == nil || !t.Local.Hold {
 		return false
+	}
+	held := e.pushHold(run) != ""
+	look := pushLook{run: t.Run, from: t.HeadBefore, held: held}
+	if last, ok := e.pushLooks[w.ID]; ok && last.run == look.run && last.from == look.from && (held || !last.held) {
+		look.held = held || last.held
+		e.pushLooks[w.ID] = look
+		return false // read for this push already: the hold holds, or none lifted since
 	}
 	v, err := e.d.GitHub.ViewPR(ctx, w.Repo, w.Number)
 	switch {
@@ -238,8 +276,10 @@ func (e *Engine) carryBeforePush(ctx context.Context, w registry.PRWork, t fixer
 			"): the next tick reads it again")
 		return true
 	case v.HeadSHA == "" || v.HeadSHA == t.HeadBefore:
+		e.pushLooks[w.ID] = look
 		return false
 	}
+	delete(e.pushLooks, w.ID)
 	lc := *t.Local
 	if head, err := e.d.Git.RevParse(ctx, t.CheckoutPath, "HEAD"); err == nil {
 		lc.Head = head

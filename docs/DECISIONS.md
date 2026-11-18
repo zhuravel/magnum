@@ -32996,10 +32996,14 @@ skill versions); people add theirs to the sections before it, at the end of the 
   Nothing the fixer built is dropped for someone else's push (internal/factory/fix_carry.go; the brief and its
   amendments HC1 to HC10).
   - Where the move is seen, one path (carryMove, tendCarry): a held turn's end (endTurn's GitHub head, settleHeld),
-    the step before the push turn's prompt (carryBeforePush: one read of GitHub's head, a move while a round ran or
-    after a skip), and a push turn that reports "push failed" with GitHub at another head (carryRejected, only with
-    the checkout back at the held head and clean: fix-sync can leave a rebase; else the failed push's end, the held
-    head kept). A rejected push's carry resets Pushing, so the push turn runs again from the new head.
+    the step before the push turn's prompt (carryBeforePush: a read of GitHub's head, a move while a round ran or
+    after a skip; at most two a wait, the review's P3-5: one when the cycle comes to the push, and one more only
+    once the hold that kept the prompt back, as the engine sees it, lifts, the drain, your pause, a hold of the
+    machine or the fixer kind's pause, so the read comes as the prompt is about to go out, and the ticks between
+    read nothing; the reads are the loop's memory, pushLooks), and a push turn that reports "push failed" with
+    GitHub at another head (carryRejected, only with the checkout back at the held head and clean: fix-sync can
+    leave a rebase; else the failed push's end, the held head kept). A rejected push's carry resets Pushing, so the
+    push turn runs again from the new head.
   - Whose push (HC1): the held commits are the first-parent chain from the cycle's base to the checkout's HEAD; a
     new head that holds one of them is the fixer's own push and ends the loop as before, in its words without "or
     someone pushed meanwhile". A fixer that committed nothing holds nothing (its HEAD, the base, is an ancestor of
