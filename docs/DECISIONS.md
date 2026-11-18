@@ -32895,6 +32895,28 @@ skill versions); people add theirs to the sections before it, at the end of the 
     internal/fixwork/look_calls_test.go: the newest report decides, its run's end or its file's time, a report
     after the raise, a newer one with no options, the words cleaned and cut, a rewritten report, and the sync's
     keep, find, prune and lift.
+  - The factory's look (B5, LC2). lookCalls runs before the step's write, with the reports of magnum's fix runs
+    from before the flip and the factory's own. Magnum's come through MagnumFixes.FixReports: the runs of kind
+    fix in magnum's registry, each report read through an os.Root of magnum's reviews directory and bounded, as
+    fixerReport reads one, dated by the run's end (verified_at, else ended_at). The factory's own are its
+    cycles' reports (cycles.json), dated by the turn record's end when it names that run (a turn that went on
+    after a pause names the cycle's run among its earlier ones), else by the file's time. The factory reads
+    magnum's reports itself, so the import carries no call words: it carries the ledger field only as magnum's
+    look wrote it, being part of fix_seen. A PR handed over before this build (the live case) gets the record
+    at the factory's first read after its raise, and a raise magnum takes later gets it in the step that
+    records it (lookRaised). The record is the read's cache, never the factory's work: ledgerWorked does not
+    count it, so the PR can still go back to magnum. The factory's fixerCalls takes it after the loop's own
+    calls and optional calls, which win. --decide reads it in fixAskable's fresh work row, and the fix it queues
+    reads it at its cycle's start: the look reads nothing while that fix waits in line or runs, so the record
+    stays until the loop's fixer has built your choice.
+  - Rows (internal/factory/fix_look_calls_test.go), each failing first with the look's lookCalls cut (the base's
+    behaviour): the switch day's PR handed over before this build gets the record from magnum's report at the
+    look's first read, dated by magnum's run's end, does not become worked, keeps it at a look that reads
+    nothing, and its decide's dry run plans your reply (mutant: fixerCalls without the ledger's calls, refused);
+    the factory's own cycle's report gives the record dated by its turn's end; the lift, once magnum lifted,
+    removes it (mutant: no sync once the raise is down); the import carries the field (mutant: look_calls not in
+    the JSON), and FixReports reads magnum's run's own report alone, not one another run rewrote, nor one
+    outside the reviews directory, nor a review run's.
 
 ## Learned rules
 

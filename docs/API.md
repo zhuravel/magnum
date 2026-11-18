@@ -16300,6 +16300,7 @@ type MagnumFixes interface {
 	FixCI(ctx context.Context, ref PRRef, configured []string) (FixCIPR, error)
 	FixLook(ctx context.Context, ref PRRef) (FixLook, error)
 	LookPass(ctx context.Context, owners []string, since time.Time) (LookPass, error)
+	FixReports(ctx context.Context, ref PRRef) ([]fixwork.CallReport, error)
 }
     MagnumFixes is magnum's registry as the fix lane reads it: FixOwner,
     the PR's owner row (ok false: none, so magnum fixes the PR; an error:
@@ -16310,10 +16311,11 @@ type MagnumFixes interface {
     fixer's push, GitHubLow, magnum's record of an identity's run of low GitHub
     budget (engine.KVGitHubLow; ok false: none, or no registry), which holds the
     fix lane's reads of GitHub as the identity (fix_threads.go), MagnumAnswer,
-    magnum's answer to another request the lane wrote (an attention's raise), by
-    its id, FixCI, the PR's CI as the CI fix reads it, and FixLook and LookPass,
+    magnum's answer to another request the lane wrote (an attention's raise),
+    by its id, FixCI, the PR's CI as the CI fix reads it, FixLook and LookPass,
     what the factory's look reads of each PR it covers and once per tick
-    (fix_open.go).
+    (fix_open.go), and FixReports, the reports of magnum's fix runs on a PR,
+    which the look reads for the calls its raise names (fix_look_calls.go).
 
 type MagnumRequests interface {
 	EnqueueRequest(ctx context.Context, kind string, payload any) (int64, error)

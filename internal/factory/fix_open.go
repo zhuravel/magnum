@@ -119,8 +119,11 @@ type openCand struct {
 // change it in memory; the step writes it once, at its end (lookWrite).
 // again marks the decision a queued fix of the look's makes again at its
 // start (lookStands): no read of GitHub, no check of the base and no write.
+// raised says the step recorded the raise magnum took (lookRaised), which
+// looks up the calls it names (lookCalls).
 type lookStep struct {
 	again       bool
+	raised      bool
 	c           *openCand
 	f           fixwork.Facts
 	l           fixwork.Ledger
@@ -269,6 +272,7 @@ func (e *Engine) lookOpenPR(ctx context.Context, c *openCand, pass lookPass, rea
 	s.l.NoteWaited(s.needs, now) // a change request their reviewers make from now on waits for you
 	s.waits = s.l.LoopWaits(s.f.Items, s.needs)
 	e.lookStart(ctx, s) // fix_open_start.go
+	e.lookCalls(ctx, s) // fix_look_calls.go: the calls the raise names
 	e.lookWrite(ctx, s)
 }
 

@@ -340,11 +340,13 @@ func (l fixLoop) busy(now time.Time) func(time.Time) bool {
 // fixerCalls are the calls of the fixer's that loop l still asks you about,
 // by the id of each thread's first comment, with when each was made (the
 // engine's fixerCalls): the calls an earlier loop's held end left you
-// (Calls) and the optional calls the PR's fixers left you (Optional),
-// none while there are none. Your own word after such a call in its thread
-// is your decision on it (fixwork.DecisionIn), which the external file
-// marks for the fixer to build.
-func (e *Engine) fixerCalls(_ registry.PRWork, l fixLoop) map[int64]time.Time {
+// (Calls), the optional calls the PR's fixers left you (Optional), and the
+// calls the look's raise names (w's ledger, fixwork.Ledger.LookCallTimes:
+// fix_look_calls.go), where the loop's own record of a thread wins; none
+// while there are none. Your own word after such a call in its thread is
+// your decision on it (fixwork.DecisionIn), which the external file marks
+// for the fixer to build.
+func (e *Engine) fixerCalls(w registry.PRWork, l fixLoop) map[int64]time.Time {
 	calls := map[int64]time.Time{}
 	for id, at := range l.Calls {
 		if n, err := strconv.ParseInt(id, 10, 64); err == nil {
@@ -354,6 +356,11 @@ func (e *Engine) fixerCalls(_ registry.PRWork, l fixLoop) map[int64]time.Time {
 	for _, c := range l.Optional {
 		if _, ok := calls[c.Thread]; !ok && !c.At.IsZero() {
 			calls[c.Thread] = c.At
+		}
+	}
+	for id, at := range w.Ledger.LookCallTimes() {
+		if _, ok := calls[id]; !ok {
+			calls[id] = at
 		}
 	}
 	if len(calls) == 0 {

@@ -116,7 +116,7 @@ func (e *Engine) lookAnswer(ctx context.Context, s *lookStep) {
 // of keys within fixwork.LookAlertWindow.
 func (e *Engine) lookRaised(ctx context.Context, s *lookStep) {
 	a, w, now := s.l.Asked, s.c.in.w, e.now().UTC()
-	s.l.Asked = nil
+	s.l.Asked, s.raised = nil, true
 	s.l.Raised, s.l.RaisedMsg = a.Keys, fixwork.AttentionMessage(a.Why)
 	e.event(ctx, w.TaskID, "fix.open_needs_you", registry.PhaseInfo, workKey(w)+": "+s.l.RaisedMsg)
 	maps.DeleteFunc(s.l.Alerted, func(_ string, at time.Time) bool { return now.Sub(at) >= fixwork.LookAlertWindow })

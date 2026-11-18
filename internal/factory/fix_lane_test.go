@@ -428,6 +428,18 @@ type fakeMagnumFixes struct {
 	polls     map[string]engine.WatchPoll
 	pauses    []fixwork.Hold
 	passErr   error
+	// reports are magnum's fixer reports of each PR (FixReports), which
+	// reportReads counts.
+	reports     map[PRRef][]fixwork.CallReport
+	reportReads int
+}
+
+// FixReports is magnum's fixer reports of ref as the fake holds them.
+func (f *fakeMagnumFixes) FixReports(_ context.Context, ref PRRef) ([]fixwork.CallReport, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.reportReads++
+	return slices.Clone(f.reports[ref]), nil
 }
 
 // fakeReReview is a re-review the factory asked of magnum: its request,
