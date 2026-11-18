@@ -34700,6 +34700,15 @@ what a deploy would do first; Step advances the effects a tick at a time;
 Cancel stops one. A deploy never force-pushes, never pushes after a cancel,
 and never reverts a push.
 
+The other writer is the cleanup of a stale resolution (resolution.go,
+cleanup.go): Tend records each resolver's merge a deploy pushed (and,
+once per env, the older ones it finds in a full clone: backfill.go), and when
+every PR of a record landed in the default branch, which the env then took in,
+while the env still holds the lines the resolution wrote of its own, it takes
+them out with one commit on the env's tip, an effect of the same journal pushed
+as a deploy is, by magnum itself unless staging stale_cleanup says otherwise.
+It is the one push no word of the operator's precedes.
+
 CONSTANTS
 
 const (
@@ -34710,6 +34719,9 @@ const (
 	StepPush    = "push"
 	StepWatch   = "watch"
 	StepConfirm = "confirm"
+	// StepBuild is a cleanup's, where a deploy has merge: its commit made
+	// in the mirror (cleanup.go).
+	StepBuild = "build"
 )
     The steps of an effect, in order (Effect.Step).
 
@@ -34747,6 +34759,8 @@ const (
 	ByCLI     = "cli"
 	ByLiaison = "liaison"
 	ByFactory = "factory"
+	// ByMagnum is magnum itself: a stale resolution's cleanup (cleanup.go).
+	ByMagnum = "magnum"
 )
     Who asks for a deploy (Deploy's by), recorded in the journal and every
     Event; never inferred.
@@ -34757,6 +34771,20 @@ const (
 	ResolveFailed  = "failed"
 )
     The states of a resolver's job (ResolveResult.State).
+
+const (
+	CleanupPush = "push"
+	CleanupAsk  = "ask"
+	CleanupOff  = "off"
+)
+    The modes of staging stale_cleanup (Deps.StaleCleanup).
+
+const (
+	PROpen   = "open"
+	PRMerged = "merged"
+	PRClosed = "closed"
+)
+    The states of a PR (PRState.State).
 
 const (
 	// Window and WindowAge bound the first-parent walk from a branch's tip:
@@ -34784,6 +34812,10 @@ const (
 	Workflow = "ci.yml"
 )
     The fixed numbers of the rules.
+
+const KindCleanup = "cleanup"
+    KindCleanup is the kind of an effect that cleans a stale resolution
+    (cleanup.go).
 
 const NotConfirmed = "pushed, not confirmed"
     NotConfirmed starts the Why of an effect done without a deployment that
@@ -34880,6 +34912,13 @@ func (c *Client) Close()
     env flocks of the deploys it runs: their journals stand, and the next client
     resumes them. The daemons' wiring is to call it when a daemon stops.
 
+func (c *Client) ConfirmCleanup(ctx context.Context, id EffectID) error
+    ConfirmCleanup queues cleanup effect id, which waits for the operator's
+    word (stale_cleanup = "ask"), and claims its env when it is free:
+    its plan step judges the record again before anything is built. Any other
+    effect is refused. It finds the effect under mirror_dir, whoever wrote it.
+    A client whose git cannot deploy refuses.
+
 func (c *Client) Deploy(ctx context.Context, plan DeployPlan, by string) ([]EffectID, error)
     Deploy starts, on the operator's confirmed plan, one effect per env,
     or resumes the one of the same PR and head that needs you there;
@@ -34939,6 +34978,16 @@ func (c *Client) Step(ctx context.Context) error
     wiring. It never blocks on an agent or on CI, only on git in the mirror
     (a fetch, a merge, a push); a Step while another runs on the same client
     returns at once. A daemon calls it each tick.
+
+func (c *Client) Tend(ctx context.Context, repos []string) error
+    Tend keeps repos' resolution records: it records each resolved merge a
+    deploy pushed, backfills each env once from a full clone (backfill.go),
+    and at most once a RefreshEvery per repository checks the records whose tip,
+    PRs or statuses changed since their last check, starting the cleanups or
+    writing the reports. It reads the PRs' states (Deps.PRStates) and the env's
+    statuses from the last Refresh, never GitHub itself. A client whose git
+    cannot deploy (the factory's) refuses, running no git. Magnum's daemon calls
+    it after each Step; it runs one at a time with Step.
 
 type Commit struct {
 	SHA     string
@@ -35029,6 +35078,23 @@ type Deps struct {
 	// failure the step tries again records none; the end it leads to records
 	// one.
 	Event func(e Effect, step, phase, text string)
+
+	// StaleCleanup is [staging] stale_cleanup: CleanupPush ("" too) pushes a
+	// stale resolution's cleanup by itself, CleanupAsk writes it waiting for
+	// the operator's word (ConfirmCleanup), CleanupOff only reports it.
+	StaleCleanup string
+	// PRStates answers the states of repo's PRs by number (open, merged
+	// with the commit its merge put on the base branch, closed); a number
+	// it cannot tell is absent. Nil: no record is ever checked.
+	PRStates func(ctx context.Context, repo string, numbers []int) (map[int]PRState, error)
+	// FullClone is a full (not shallow, not partial) clone of repo the
+	// backfill reads old merges in (the main clone magnum's slots use);
+	// ok false: no backfill.
+	FullClone func(repo string) (dir string, ok bool)
+	// FindPR names the PR whose head branch is branch (its head head when
+	// it says so), for a backfilled merge whose message names the branch
+	// alone; 0 when it cannot tell. Nil: such a merge's PR is not known.
+	FindPR func(ctx context.Context, repo, branch, head string) (int, error)
 }
     Deps is what a Client runs on.
 
@@ -35059,6 +35125,7 @@ const (
 
 type Effect struct {
 	ID               EffectID
+	Kind             string
 	Repo             string
 	Env              Env
 	PR               PR
@@ -35068,6 +35135,11 @@ type Effect struct {
 	Try              int
 	Started, Updated time.Time
 	Seq              int
+	Cleans           string
+	PRs              []int
+	Paths            []string
+	Await            bool
+	CI               string
 }
     Effect is a deploy effect as the screens see it: its step and state, why,
     the merge's sha once made, ci.yml's run, and Try, the merge's try (1, and
@@ -35075,6 +35147,14 @@ type Effect struct {
     at: each write counts one more. With an Event it is the write that recorded
     the event, so (ID, Seq, step, phase) keys a delivery: Deps.Event is at least
     once, and a repeat carries the same key.
+
+    Kind is "" for a deploy and KindCleanup for the cleanup of a stale
+    resolution (cleanup.go), whose PR is the PR its resolved merge deployed
+    (Number 0 when not known), whose Merge is its own commit once built,
+    and which also carries the merge it cleans (Cleans), the record's PRs,
+    the paths it changes, whether it waits for the operator's word (Await)
+    and how ci.yml ended on its commit (CI: "passed", "failed", watch's note,
+    or "" before).
 
 type EffectID string
     EffectID names a deploy effect: <env>-<pr>-<time>-<random>, lower-case
@@ -35092,6 +35172,7 @@ type EnvPlan struct {
 	Migrations []string
 	Workflows  bool
 	Why        string
+	Stale      string
 }
     EnvPlan is a deploy's plan on one env: the branch's tip, whether the PR's
     head merges into it cleanly (else the conflicted paths), the migrations
@@ -35099,7 +35180,9 @@ type EnvPlan struct {
     changes any .github/workflows path. Why says why the env has no plan (no
     such branch, the merge could not be read, the head is on the branch already:
     "already there"); Deploy refuses such an env. The paths are as git lists
-    them, not made safe for a terminal.
+    them, not made safe for a terminal. Stale names the env's stale resolutions
+    (resolution.go) and whether magnum's cleanup runs first or they wait for the
+    operator; "" for none.
 
 type EnvStatus struct {
 	Env         Env
@@ -35213,6 +35296,15 @@ type PR struct {
 	Commits []string
 }
     PR is the PR Status answers for.
+
+type PRState struct {
+	State       string
+	Head        string
+	MergeCommit string
+}
+    PRState is a PR's state as Deps.PRStates answers it: open, merged or closed,
+    its head, and once merged the commit its merge put on the base branch (the
+    merge, squash or last rebased commit).
 
 type PushEnv func(ctx context.Context, repo, mergeSHA, target string) (map[string]string, error)
     PushEnv is called right before each push of mergeSHA to target

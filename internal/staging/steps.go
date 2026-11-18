@@ -36,8 +36,14 @@ type stepRun struct {
 	written []pendingEvent
 }
 
-// run runs the effect's step.
+// run runs the effect's step: a deploy's, or a cleanup's (runCleanup).
 func (r *stepRun) run(ctx context.Context) error {
+	if r.j.Kind == KindCleanup {
+		return r.runCleanup(ctx)
+	}
+	if r.j.Kind != "" {
+		return r.end(ctx, EffectFailed, "the journal names an unknown kind "+strconv.Quote(oneLine(r.j.Kind)))
+	}
 	switch r.j.Step {
 	case StepClaim, StepPlan:
 		return r.plan(ctx)

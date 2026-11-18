@@ -26,6 +26,16 @@
 // Plan shows the operator what a deploy would do first; Step advances the
 // effects a tick at a time; Cancel stops one. A deploy never force-pushes,
 // never pushes after a cancel, and never reverts a push.
+//
+// The other writer is the cleanup of a stale resolution (resolution.go,
+// cleanup.go): Tend records each resolver's merge a deploy pushed (and,
+// once per env, the older ones it finds in a full clone: backfill.go), and
+// when every PR of a record landed in the default branch, which the env
+// then took in, while the env still holds the lines the resolution wrote
+// of its own, it takes them out with one commit on the env's tip, an
+// effect of the same journal pushed as a deploy is, by magnum itself unless
+// [staging] stale_cleanup says otherwise. It is the one push no word of
+// the operator's precedes.
 package staging
 
 import (
@@ -330,6 +340,26 @@ type Deps struct {
 	// failure the step tries again records none; the end it leads to records
 	// one.
 	Event func(e Effect, step, phase, text string)
+
+	// The stale resolutions' (resolution.go, cleanup.go, backfill.go), which
+	// Tend keeps.
+
+	// StaleCleanup is [staging] stale_cleanup: CleanupPush ("" too) pushes a
+	// stale resolution's cleanup by itself, CleanupAsk writes it waiting for
+	// the operator's word (ConfirmCleanup), CleanupOff only reports it.
+	StaleCleanup string
+	// PRStates answers the states of repo's PRs by number (open, merged
+	// with the commit its merge put on the base branch, closed); a number
+	// it cannot tell is absent. Nil: no record is ever checked.
+	PRStates func(ctx context.Context, repo string, numbers []int) (map[int]PRState, error)
+	// FullClone is a full (not shallow, not partial) clone of repo the
+	// backfill reads old merges in (the main clone magnum's slots use);
+	// ok false: no backfill.
+	FullClone func(repo string) (dir string, ok bool)
+	// FindPR names the PR whose head branch is branch (its head head when
+	// it says so), for a backfilled merge whose message names the branch
+	// alone; 0 when it cannot tell. Nil: such a merge's PR is not known.
+	FindPR func(ctx context.Context, repo, branch, head string) (int, error)
 }
 
 // Client answers staging status from what Refresh read. It is safe for
@@ -361,6 +391,9 @@ type Client struct {
 	// hook, in tests, runs at the named points of a step; an error it
 	// returns ends the Step there, as a killed process would.
 	hook func(id EffectID, step, point string) error
+	// checked is when Tend last checked each repository's records, by
+	// repository in lower case.
+	checked map[string]time.Time
 }
 
 // New returns a Client on d.
@@ -373,7 +406,7 @@ func New(d Deps) *Client {
 	}
 	life, end := context.WithCancel(context.Background())
 	return &Client{d: d, data: map[string]*state{}, cloning: map[string]time.Time{}, noted: map[string]bool{}, life: life, end: end,
-		envLocks: map[string]*envLock{}, sent: map[EffectID]int{}}
+		envLocks: map[string]*envLock{}, sent: map[EffectID]int{}, checked: map[string]time.Time{}}
 }
 
 // Close stops the client's background clones and waits for them: their

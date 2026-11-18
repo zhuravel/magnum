@@ -95,7 +95,14 @@ const (
 	StepPush    = "push"
 	StepWatch   = "watch"
 	StepConfirm = "confirm"
+	// StepBuild is a cleanup's, where a deploy has merge: its commit made
+	// in the mirror (cleanup.go).
+	StepBuild = "build"
 )
+
+// KindCleanup is the kind of an effect that cleans a stale resolution
+// (cleanup.go).
+const KindCleanup = "cleanup"
 
 // The phases of a step, as Deps.Event gets them.
 const (
@@ -138,6 +145,8 @@ const (
 	ByCLI     = "cli"
 	ByLiaison = "liaison"
 	ByFactory = "factory"
+	// ByMagnum is magnum itself: a stale resolution's cleanup (cleanup.go).
+	ByMagnum = "magnum"
 )
 
 // The states of a resolver's job (ResolveResult.State).
@@ -197,7 +206,9 @@ type DeployPlan struct {
 // changes any .github/workflows path. Why says why the env has no plan (no
 // such branch, the merge could not be read, the head is on the branch
 // already: "already there"); Deploy refuses such an env. The paths are as
-// git lists them, not made safe for a terminal.
+// git lists them, not made safe for a terminal. Stale names the env's stale
+// resolutions (resolution.go) and whether magnum's cleanup runs first or
+// they wait for the operator; "" for none.
 type EnvPlan struct {
 	Env        Env
 	Tip        string
@@ -206,6 +217,7 @@ type EnvPlan struct {
 	Migrations []string
 	Workflows  bool
 	Why        string
+	Stale      string
 }
 
 // Effect is a deploy effect as the screens see it: its step and state, why,
@@ -214,8 +226,17 @@ type EnvPlan struct {
 // read at: each write counts one more. With an Event it is the write that
 // recorded the event, so (ID, Seq, step, phase) keys a delivery: Deps.Event
 // is at least once, and a repeat carries the same key.
+//
+// Kind is "" for a deploy and KindCleanup for the cleanup of a stale
+// resolution (cleanup.go), whose PR is the PR its resolved merge deployed
+// (Number 0 when not known), whose Merge is its own commit once built, and
+// which also carries the merge it cleans (Cleans), the record's PRs, the
+// paths it changes, whether it waits for the operator's word (Await) and
+// how ci.yml ended on its commit (CI: "passed", "failed", watch's note, or
+// "" before).
 type Effect struct {
 	ID               EffectID
+	Kind             string
 	Repo             string
 	Env              Env
 	PR               PR
@@ -225,6 +246,11 @@ type Effect struct {
 	Try              int
 	Started, Updated time.Time
 	Seq              int
+	Cleans           string
+	PRs              []int
+	Paths            []string
+	Await            bool
+	CI               string
 }
 
 // Resolver resolves a deploy's merge conflict in a repository of its own.
@@ -547,6 +573,12 @@ func (c *Client) Plan(ctx context.Context, pr PR, envs []Env) (DeployPlan, error
 	if err != nil {
 		return DeployPlan{}, fmt.Errorf("staging %s: plan: %w", pr.Repo, err)
 	}
+	if root, err := openDeploys(dir, false); err == nil {
+		for i := range plan.Envs {
+			plan.Envs[i].Stale = staleWords(root, plan.Envs[i].Env)
+		}
+		root.Close()
+	}
 	return plan, nil
 }
 
@@ -651,7 +683,7 @@ func (c *Client) writeEffects(ctx context.Context, root *os.Root, plan DeployPla
 			return nil, err
 		}
 		for _, j := range all {
-			if j.Env.Name != e.Name || j.PR.Number != pr.Number || j.PR.Head != pr.Head || !strings.EqualFold(j.Repo, pr.Repo) {
+			if j.Kind != "" || j.Env.Name != e.Name || j.PR.Number != pr.Number || j.PR.Head != pr.Head || !strings.EqualFold(j.Repo, pr.Repo) {
 				continue
 			}
 			if j.live() {

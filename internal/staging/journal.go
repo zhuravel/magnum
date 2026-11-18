@@ -45,16 +45,19 @@ func newID(env string, number int, now time.Time) EffectID {
 // recorded step and phase. It holds shas, paths, times and the effect's own
 // words, never PR text (the head branch it may hold is a validBranch name).
 type journal struct {
-	V     int      `json:"v"`
-	ID    EffectID `json:"id"`
-	Repo  string   `json:"repo"`
-	Env   Env      `json:"env"`
-	PR    PR       `json:"pr"`
-	By    string   `json:"by"`
-	Step  string   `json:"step"`
-	Phase string   `json:"phase,omitempty"` // the step's: "" (not begun), begin or fail
-	State string   `json:"state"`
-	Why   string   `json:"why,omitempty"`
+	V  int      `json:"v"`
+	ID EffectID `json:"id"`
+	// Kind is the effect's kind: "" a deploy, KindCleanup the cleanup of a
+	// stale resolution (cleanup.go), whose PR is its record's deployed PR.
+	Kind  string `json:"kind,omitempty"`
+	Repo  string `json:"repo"`
+	Env   Env    `json:"env"`
+	PR    PR     `json:"pr"`
+	By    string `json:"by"`
+	Step  string `json:"step"`
+	Phase string `json:"phase,omitempty"` // the step's: "" (not begun), begin or fail
+	State string `json:"state"`
+	Why   string `json:"why,omitempty"`
 	// The operator's plan: the tip, the migrations and the workflow change
 	// they saw and confirmed.
 	PlanTip        string    `json:"plan_tip"`
@@ -100,6 +103,17 @@ type journal struct {
 	CINote string    `json:"ci_note,omitempty"`
 	// Deploys is the last read of the env's deployments, with its ETag.
 	Deploys *deployEntry `json:"deploys,omitempty"`
+	// A cleanup's: its record (a file name in the records' directory), the
+	// merge it cleans, the record's PRs, the paths its plan changes (Clean)
+	// and those it leaves to the operator (Needs, with the lines), and
+	// Await: it waits for the operator's word (stale_cleanup = "ask"), in
+	// state needs you, until ConfirmCleanup.
+	Resolution string      `json:"resolution,omitempty"`
+	Cleans     string      `json:"cleans,omitempty"`
+	PRs        []int       `json:"prs,omitempty"`
+	Clean      []cleanFile `json:"clean,omitempty"`
+	Needs      []string    `json:"needs,omitempty"`
+	Await      bool        `json:"await,omitempty"`
 	// Pending is the outbox: the events of the writes that the client that
 	// last wrote had not delivered, each with its write's Seq. They are
 	// written with the state they record and delivered after the write, and
@@ -129,8 +143,30 @@ func (j *journal) live() bool { return j.State == EffectQueued || j.State == Eff
 
 // effect is the journal as the screens see it.
 func (j *journal) effect() Effect {
-	return Effect{ID: j.ID, Repo: j.Repo, Env: j.Env, PR: j.PR, By: j.By, Step: j.Step, State: j.State, Why: j.Why,
+	e := Effect{ID: j.ID, Kind: j.Kind, Repo: j.Repo, Env: j.Env, PR: j.PR, By: j.By, Step: j.Step, State: j.State, Why: j.Why,
 		Merge: j.Merge, RunURL: j.RunURL, Try: 1 + j.Remerges, Started: j.Started, Updated: j.Updated, Seq: j.Seq}
+	if j.Kind == KindCleanup {
+		e.Cleans, e.PRs, e.Await = j.Cleans, slices.Clone(j.PRs), j.Await
+		for _, p := range j.Clean {
+			e.Paths = append(e.Paths, p.Path)
+		}
+		e.CI = j.ciWords()
+	}
+	return e
+}
+
+// ciWords say how ci.yml ended on the effect's merge: "passed", the note
+// watch kept (cancelled, still running, none), "failed", or "" before it.
+func (j *journal) ciWords() string {
+	switch {
+	case j.CINote != "":
+		return j.CINote
+	case !j.CIAt.IsZero():
+		return "passed"
+	case j.State == EffectFailed && j.Step == StepWatch:
+		return "failed"
+	}
+	return ""
 }
 
 // deploysDir is the journal directory beside the mirror at dir
