@@ -4918,7 +4918,10 @@ stages = [
   The decide (`fix_decide`, the request `magnum fix --decide` sends) posts your reply
   in each thread the fixer left you a call in, as the gh identity whose login is the PR's author's (the fixer's when
   it is one, else the watch's operator identity; never an App), then queues the loop that builds them; its dry run
-  answers its plan, and a y bound to it is refused when its threads or the PR's head moved. Every refusal comes
+  answers its plan, and a y bound to it is refused when its threads or the PR's head moved. Right before the post it
+  records the calls it planned against (`decided.json` in the PR's folder), which the start that builds the replies
+  takes into its loop's record (`loop.json`), the loop's own record of a thread winning: a look that drops its call
+  meanwhile, a restart and a queue that fails after the post leave your reply a decision. Every refusal comes
   before any post: not your PR, the fix's own refusals (the owner row, your opt-out, the fixer and its tokens, a
   loop at work, a review with nothing to fix), a drain, no gh identity of yours, the budget floor, a thread with no
   open call; a reply already your decision there is not posted twice (`fix.decided` names the links). A start or a

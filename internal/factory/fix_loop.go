@@ -90,8 +90,9 @@ type fixLoop struct {
 	// Calls are the fixer's calls a loop's held end asks you to decide, by
 	// the id of each thread's first comment, with when the fixer made each
 	// (the engine's kvPRFixCalls): set at the end (recordCalls), kept by
-	// the next loop while that attention is not lifted, and read into the
-	// external file's decision marks (fixerCalls). CallsAt is when this
+	// the next loop while that attention is not lifted, joined at a start
+	// by the calls a decide planned against (fix_decided.go), and read into
+	// the external file's decision marks (fixerCalls). CallsAt is when this
 	// loop's settles took each call (a cycle's settle reads the report).
 	Calls   map[string]time.Time `json:"calls,omitempty"`
 	CallsAt map[string]time.Time `json:"calls_at,omitempty"`
@@ -257,9 +258,11 @@ func (l *fixLoop) closeSpan(now time.Time) bool {
 }
 
 // cycleSpan opens the span of PR work w's next cycle at its start (a
-// loop's first opens in beginLoop); an error (the loop's record that
-// cannot be read or written) refuses the start, which is tried again: a
-// cycle at work in no span would read a gh fixer's reply as your decision.
+// loop's first opens in beginLoop), and takes the calls of a decide that
+// joined the cycle in line into the loop's record (fix_decided.go); an
+// error (the loop's record that cannot be read or written) refuses the
+// start, which is tried again: a cycle at work in no span would read a gh
+// fixer's reply as your decision.
 func (e *Engine) cycleSpan(w registry.PRWork) error {
 	l, ok, err := e.readLoop(w)
 	switch {
@@ -269,9 +272,11 @@ func (e *Engine) cycleSpan(w registry.PRWork) error {
 		l = fixLoop{Work: w.ID, StartedAt: e.now().UTC()}
 	}
 	l.openSpan(e.now().UTC())
+	e.takeDecided(w, &l)
 	if err := e.writeLoop(w, l); err != nil {
 		return fmt.Errorf("the loop's record cannot be written (%w)", err)
 	}
+	e.dropDecided(w)
 	return nil
 }
 
@@ -604,6 +609,7 @@ func (e *Engine) beginLoop(w registry.PRWork, by string, ci *fixwork.CIFixStart)
 	if err := e.writeLoop(w, l); err != nil {
 		return fmt.Errorf("the loop's record cannot be written (%w)", err)
 	}
+	e.dropDecided(w) // fix_decided.go: the loop's record holds the decide's calls now (nextLoop)
 	return nil
 }
 
@@ -622,8 +628,10 @@ func (e *Engine) beginLoop(w registry.PRWork, by string, ci *fixwork.CIFixStart)
 // starts over (Over) is the earlier loop's held end's, else the one that
 // loop started over and left up (it ended quietly, or did not start), while
 // it is not lifted: magnum's PR row still asks it, so its calls stay asked
-// too. An earlier record that does not read is an error (keptAsItIs): a
-// loop begun without it would lose what it counted and the calls it asks.
+// too. In each case the calls a decide planned against join them
+// (takeDecided), where the loop's own record of a thread wins. An earlier
+// record that does not read is an error (keptAsItIs): a loop begun without
+// it would lose what it counted and the calls it asks.
 func (e *Engine) nextLoop(w registry.PRWork, by string, now time.Time) (fixLoop, error) {
 	prev, had, err := e.readLoop(w)
 	if err != nil {
@@ -645,6 +653,7 @@ func (e *Engine) nextLoop(w registry.PRWork, by string, now time.Time) (fixLoop,
 			l.Calls, l.Optional = in.Calls, in.Optional
 		}
 	}
+	e.takeDecided(w, &l) // fix_decided.go: the calls a decide planned against, in each branch, the loop's own record winning
 	return l, nil
 }
 

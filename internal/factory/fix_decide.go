@@ -19,6 +19,11 @@ package factory
 // posted, and the queued fix builds them, its file read at its start. A fix
 // already in line is no refusal either, for the same reason (the engine
 // refuses its held fix, which carries the read it made before your reply).
+// Right before the post the decide records the calls it planned against
+// (fix_decided.go), which the start that builds the replies takes into its
+// loop's record: a look that drops the look's call before the turn takes
+// nothing from the fixer, and neither does a queue that fails after the
+// post.
 // Each reply goes out once, across a restart too (a request the daemon
 // took runs again after a crash): a reply already your decision in its
 // thread is not posted again. The replies go out as the gh identity whose
@@ -34,6 +39,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/factory/registry"
@@ -50,8 +56,9 @@ const opFixDecide = "factory-fix-decide"
 
 // decidePlan is what a decide posts and queues: its replies, the identity's
 // login and client, the PR and its work, the replies already on GitHub (by
-// thread, their links), and what its y/N asks about (the PR's head and the
-// threads).
+// thread, their links), what its y/N asks about (the PR's head and the
+// threads), and the calls it planned against (fixerCalls of the loop it
+// queues), which it records before the post (noteDecided).
 type decidePlan struct {
 	decide []FixDecision
 	login  string
@@ -60,6 +67,7 @@ type decidePlan struct {
 	work   registry.PRWork
 	posted map[int64]string
 	asked  FixAsked
+	calls  map[int64]time.Time
 }
 
 // fixDecide answers a ReqFixDecide on the fix lane (the file's doc): every
@@ -87,6 +95,11 @@ func (e *Engine) fixDecide(ctx context.Context, p FixDecidePayload) (string, err
 	}
 	if e.drainsHeld() { // a drain that began since the checks: the replies would wait with the fix
 		return "", e.decideDrains(label)
+	}
+	// fix_decided.go: the calls it planned against, for whichever start
+	// builds the replies, before they go out and whatever comes of the queue
+	if err := e.noteDecided(plan.work, plan.calls); err != nil {
+		return "", fmt.Errorf("%s: the calls your replies decide could not be recorded (%w); nothing was posted", label, err)
 	}
 	note, err := e.decidePost(ctx, plan)
 	if err != nil {
@@ -148,7 +161,8 @@ func (e *Engine) decidePlanOf(ctx context.Context, p FixDecidePayload) (decidePl
 			fixwork.UnreadCause(read.err))
 	}
 	plan := decidePlan{decide: p.Decide, login: login, client: client, pr: fp, work: w, posted: map[int64]string{},
-		asked: FixAsked{Ref: label, Kind: ReqFixDecide, Head: fp.Head, Threads: decideThreads(p.Decide), At: e.now().UTC()}}
+		asked: FixAsked{Ref: label, Kind: ReqFixDecide, Head: fp.Head, Threads: decideThreads(p.Decide), At: e.now().UTC()},
+		calls: e.fixerCalls(w, next)}
 	decided := read.items.AllDecisions()
 	for _, d := range p.Decide {
 		i := slices.IndexFunc(read.items.Threads, func(t fixwork.ExternalThread) bool { return t.CommentID == d.Thread })

@@ -27,7 +27,8 @@ import (
 // failing every post, and each reply that goes out added to its thread on
 // the fake GitHub (threads) as the identity's login, now, as GitHub shows
 // it after the post. errFrom, when set, has err fail only the posts from
-// that one on (from 1).
+// that one on (from 1). onPost, when set, runs after each post that went
+// out (outside the lock): what the daemon meets right after it.
 type fakeReplies struct {
 	mu      sync.Mutex
 	threads *fakeThreads
@@ -37,6 +38,7 @@ type fakeReplies struct {
 	err     error
 	errFrom int
 	seq     int64
+	onPost  func()
 }
 
 // replyPost is one post of the fake: who posted, in which thread, what.
@@ -62,8 +64,20 @@ type fakeReplier struct {
 	name string
 }
 
-func (r fakeReplier) ReplyToReviewComment(_ context.Context, _, _ string, number int, commentID int64, body string) (github.ReviewCommentReply,
-	error) {
+func (r fakeReplier) ReplyToReviewComment(ctx context.Context, owner, repo string, number int, commentID int64, body string) (
+	github.ReviewCommentReply, error) {
+	reply, err := r.reply(ctx, owner, repo, number, commentID, body)
+	r.f.mu.Lock()
+	fn := r.f.onPost
+	r.f.mu.Unlock()
+	if err == nil && fn != nil {
+		fn()
+	}
+	return reply, err
+}
+
+// reply is ReplyToReviewComment under the fake's lock.
+func (r fakeReplier) reply(_ context.Context, _, _ string, number int, commentID int64, body string) (github.ReviewCommentReply, error) {
 	f := r.f
 	f.mu.Lock()
 	defer f.mu.Unlock()
