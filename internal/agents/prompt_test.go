@@ -545,10 +545,19 @@ func TestTheFixSkillMergesTheBaseWhenThePRConflicts(t *testing.T) {
 		"do not migrate, install or load a schema: the result is `not run: environment`",
 		"`<sha7> Merge <base sha7>: <spec command> passed`",
 		"\n- conflict: <path>, <path>: <the decision it needs>\n",
-		"- Merge nothing but the base's tip that the prompt names, and only as the base merge says (section 2). Never pull, and never rebase onto the base.",
+		"- Merge nothing but the base's tip that the prompt names, and only as the base merge says, or the PR's new head that a factory " +
+			"prompt names, as the carry merge says (section 2). Never pull, and never rebase onto the base.",
 		"The entries that the base merge brings in are the base's, not yours.",
 		"The base merge's own changes and its conflict resolutions are exempt (section 2).",
-		"do not pull, merge or rebase: the base merge (section 2) is the only merge you make, and only before the findings.",
+		"do not pull, merge or rebase: the base merge (section 2) is the only merge you make, and only before the findings, besides the " +
+			"carry merge (section 2), and only in a turn whose factory prompt names it.",
+		// The carry (the factory's fix_carry.go): someone else's push merged
+		// into the held commits, the SHA the prompt names alone, never pushed.
+		"\n### The carry merge\n",
+		"Merge that new head, and only the SHA that the prompt names, as the base merge's steps 1 to 5 say, with the new head in place of " +
+			"the base's tip: `git merge --no-edit <new head sha>` on top of your held head. In step 4, `git reset --hard` goes to the held " +
+			"head that the prompt names. Step 6 never applies: push nothing. The merged side is someone else's commits on the PR: never " +
+			"judge, fix or refactor them.",
 		// A merge-only run whose checkout is not at the reviewed head still
 		// leaves the conflict to the author, never "nothing" and "none".
 		"When the prompt names a conflict with the base, list it under `## Needs you` too: `- conflict: <path>, <path>: the checkout is not at the reviewed head`.",
@@ -605,7 +614,7 @@ func TestTheFixSkillSyncsAPushTheBranchMovedPast(t *testing.T) {
 		"When it prints `refused: <reason>` or `failed: <reason>` (exit status 3: the replay changed the checkout, and fix-sync " +
 			"could not undo it or could not confirm what it made), when the prompt names no fix-sync line, or when a push fails for " +
 			"any other reason, push nothing more and do not pull, merge or rebase: the base merge (section 2) is the only merge you " +
-			"make, and only before the findings.",
+			"make, and only before the findings, besides the carry merge (section 2), and only in a turn whose factory prompt names it.",
 		// A rebase left in progress is aborted, the one rebase command allowed.
 		"When `failed: <reason>` says that a rebase is still in progress, run `git rebase --abort` once: " +
 			"it is the only rebase command you run, and it puts HEAD back on your commits.",

@@ -57,7 +57,7 @@ type handedResult struct {
 // ended the loop; else the settle confirms the push.
 func (e *Engine) handedPush(ctx context.Context, w registry.PRWork, t *fixerTurn, rep fixwork.FixReport) (stop bool) {
 	git := e.mergeGit()
-	if git == nil {
+	if git == nil || t.Local != nil && t.Local.Carried != "" { // fix_carry.go: the carry's merge is no merge of the base
 		return false
 	}
 	run, why := e.fixRunOf(ctx, w)

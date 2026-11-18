@@ -53,6 +53,10 @@ func (r *localFixRig) wire(t *testing.T) func(d *Deps) {
 	r.diff = smallDiff(5)
 	git := gitx.New(&execx.Fake{Rules: []execx.Rule{{Prefix: []string{"git"}, Fn: func(c execx.Cmd) (execx.Result, error) {
 		switch {
+		case slices.Contains(c.Args, "--git-path"): // nothing in progress (gitx.InProgress: one path per operation's file)
+			return execx.Result{Stdout: []byte(strings.Repeat("/nonexistent/in-progress\n", 5))}, nil
+		case slices.Contains(c.Args, "status"): // a clean checkout
+			return execx.Result{}, nil
 		case slices.Contains(c.Args, "rev-parse"):
 			r.settleRig.mu.Lock()
 			defer r.settleRig.mu.Unlock()

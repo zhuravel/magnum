@@ -73,9 +73,17 @@ import (
 // merge held for your y (fix_held_merge.go): the ref under
 // refs/magnum/factory-held/ that keeps it in the main clone, that ref's
 // delete, the refs a start's sweep lists there, and what its push changes
-// in the workflow files.
+// in the workflow files; and the carry of a push someone else made while a
+// cycle held the fixer's commits (fix_carry.go): the PR's head fetched by
+// its number into the fix ref, the merge made in a repository of the
+// factory's own whose objects are the clone's (IsolatedWrite), and the
+// patch ids of the change the local round reviewed and of the same change
+// on the moved head.
 type MergeGit interface {
 	fixwork.IsolatedGit
+	IsolatedWrite(ctx context.Context, dir string, fn func(iso string) error) error
+	FetchPRInto(ctx context.Context, mainClone string, number int, ref string) (string, error)
+	ChangePatchID(ctx context.Context, dir, base, head string) (string, error)
 	FetchBranch(ctx context.Context, mainClone, base string) error
 	RevParse(ctx context.Context, dir, ref string) (string, error)
 	IsAncestor(ctx context.Context, dir, ancestor, rev string) (bool, error)

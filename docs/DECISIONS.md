@@ -32990,6 +32990,75 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Installs. Non-test files of internal/engine changed (fix_decide.go, fix_external.go, and the new
     fix_decided.go): `magnum daemon-restart --drain`, besides the factory's `magnum factory install --drain`. No
     migration, no new key, no new dependencies.
+- **A push to the PR while the factory holds the fixer's commits is merged into them** (2026-11-18, the
+  operator's "merge and keep" after talkable#12230: your own QA session pushed two commits during a held turn, and
+  settleHeld's "or someone pushed meanwhile" ended the loop, dropping an hour of the fixer's nine held commits).
+  Nothing the fixer built is dropped for someone else's push (internal/factory/fix_carry.go; the brief and its
+  amendments HC1 to HC10).
+  - Where the move is seen, one path (carryMove, tendCarry): a held turn's end (endTurn's GitHub head, settleHeld),
+    the step before the push turn's prompt (carryBeforePush: one read of GitHub's head, a move while a round ran or
+    after a skip), and a push turn that reports "push failed" with GitHub at another head (carryRejected, only with
+    the checkout back at the held head and clean: fix-sync can leave a rebase; else the failed push's end, the held
+    head kept). A rejected push's carry resets Pushing, so the push turn runs again from the new head.
+  - Whose push (HC1): the held commits are the first-parent chain from the cycle's base to the checkout's HEAD; a
+    new head that holds one of them is the fixer's own push and ends the loop as before, in its words without "or
+    someone pushed meanwhile". A fixer that committed nothing holds nothing (its HEAD, the base, is an ancestor of
+    any new head, so a check on HEAD alone would blame it): the cycle takes the new head as its base and goes on,
+    counted. A new head that lacks the base (a force-push) gets no merge: the cycle ends.
+  - The merge (HC2): never `git merge` in the checkout, whose hooks and merge drivers the pane can write. The new
+    head is fetched by the PR's number into the fix ref of the main clone (the claim's FetchPRInto) and must be the
+    head GitHub named; `git merge-tree` and `git commit-tree` (held head first, the new head second, by the fixer
+    App's bot, a message of its own) run in a repository of the factory's own whose objects directory is a link to
+    the clone's (gitx.IsolatedWrite: Isolated's settings, so none of the clone's config, attributes, drivers or
+    commit-graph; its objects land in the clone, where the checkout's switch and the push find them). The
+    checkout moves as the parent merge moves it (Copies.MoveFix: a fix copy's merged schema), whose guard now
+    lets the PR's own fixer session pass while none of its runs is in flight (fixAtWork; a claim still refuses
+    it): the fixer waits in the checkout between a held cycle's turns, and MoveFix refused it before. Before any
+    carry, HEAD is the held head, no tracked change, nothing in progress; else the cycle ends.
+  - The record (HC3): the carry is written in turn.json (cycleLocal.Carry: old base, new head, held head) before
+    its fetch, the merge before the move, so a restart resumes it, takes a HEAD that already is a merge of the
+    held head and the new head, and never merges twice. One write then moves the cycle's base, the turn's
+    HeadBefore (endTurn's move check, turnCheckout's fix-sync --from, the handed merge, lateSettle) and the local
+    review's head to the new head and the merge, counts the carry, keeps the merge (Carried), drops the fixer's
+    merge of the base (lc.Merge: the new head lacks it), and sets Full (no skip) when the cycle's prompt named a
+    parent conflict or the fixer made the carry's merge.
+  - The next step (HC4): the step the cycle had stands when the fixer's change on the new head (new head to merge)
+    is the same patch as the change the last ended round reviewed (localPass.Base to its head), by gitx
+    ChangePatchID: `diff-tree -p` with three lines of context, no external diff, no textconv, no renames,
+    `--binary --full-index`, then `patch-id --stable`; with no round of the held head there is nothing to compare,
+    and the step is decided on the merge: the skip rule while no round ran, else a round. At a held turn's end the
+    cap's "committed nothing on its findings" still compares the held head with the round's, never the merge. A
+    carry's round is one of the cycle's rounds and decideLocal's cap rule stays, so a cycle runs at most
+    fixLocalRounds + 2 rounds. After the fixer's own merge a round always runs.
+  - The push (HC5): confirmTurnPush confirms a HEAD that is the carry's merge, which the fixer's report need not
+    list; the push prompt and the local round's description name the merge; handedPush reads no merge in a cycle
+    that carried (the carry's merge is no merge of the base), and fix-sync refuses a range that holds it (its own
+    rule against a merge among the fixer's commits), so an "Update branch" after a carry is a rejected push the
+    factory carries again.
+  - The conflict turn: merge-tree's paths (the checkout never leaves the held head), or a fix role that is no
+    fixer App, give the fixer one more held turn in the same conversation (carryText: the new head to merge and
+    the held head to reset to, by SHA, the paths backquoted, never PR text). The skill's new "The carry merge"
+    (section 2) and the rules of sections 1 and 5 allow that merge alone, as the base merge's steps 1 to 5, step 6
+    never. The factory reads the result from git: one merge of the held head and the new head, else the cycle ends.
+  - The ends: a rewritten branch, an unclean checkout, a conflict the fixer did not resolve, and a third move in one
+    cycle (fixCarryCap = 2) end the cycle needing you, nothing pushed, the held head kept as
+    refs/magnum/factory-kept/<N>/<sha> in the main clone (HC6: the factory's kept prefix, which neither sweep reads
+    and pruneKept deletes 14 days after the PR closed or merged); the next loop starts from the PR's head and does
+    not take it, you do.
+  - The card (HC9, item 5): a first cycle in line had no fix line on `magnum status` (FixLoop.Running is false for
+    it); the card now shows it, "waits in line: it starts …" (Starts), so a session that waits for "no fix running"
+    before it pushes waits for it. Running and its other callers are unchanged.
+  - Rows, each seen to fail on its mutant: the live shape (the carry cut; confirmTurnPush unchanged), a move during
+    a round (no check before the push prompt), the same patch (always "changed"), another patch (always "same"),
+    the fixer's own push (the ancestor check inverted), nothing held (the check on HEAD itself), a rewritten
+    branch, a conflict (a move of the checkout), a gh fixer, an unresolved conflict and both sweeps, the cap, a
+    rejected push, an Update branch after a carry, the cap after a blocking round with nothing committed (the
+    check on the merge), a restart across a cut fetch, a cut move and a checked-out merge; gitx's
+    ChangePatchID (--unified=0 calls a near change the same) and IsolatedWrite with a real git; MoveFix with the
+    fixer at rest; the card's first cycle in line.
+  - Installs: `magnum factory install --drain` (the factory's code and the skill it copies at its start), and
+    `magnum daemon-restart --drain` for the skill magnum's daemon copies, though its fixer never gets the carry
+    prompt. No non-test file of internal/engine changed. No migration, no new key, no new dependencies.
 
 ## Learned rules
 

@@ -98,6 +98,19 @@ type fakeMergeGit struct {
 	ancestors map[string]bool
 	forgeFrom int
 	verifies  int
+	// The carry (fix_carry.go): chains answers FirstParentIdentities of
+	// "<from>..<to>" before chain; merged are the merge commits CommitTree
+	// answers in turn (parentMerge once they run out); patchIDs answers
+	// ChangePatchID of "<base>..<head>" (else the range itself, so two
+	// ranges differ); fetchedPRs are the fetches of the PR's head
+	// ("<clone>:<ref>"), which answer GitHub's head (prFetch, when set,
+	// answers instead); trees are MergeTree's dirs and its two revisions.
+	chains     map[string][]gitx.CommitIdentity
+	merged     []string
+	patchIDs   map[string]string
+	fetchedPRs []string
+	prFetch    func() (string, error)
+	trees      []string
 }
 
 func newFakeMergeGit(gh *fixGitHub, head func() string) *fakeMergeGit {
@@ -245,9 +258,10 @@ func (g *fakeMergeGit) MergeConflicts(_ context.Context, dir, head, base string)
 	return slices.Clone(g.conflicts), nil
 }
 
-func (g *fakeMergeGit) MergeTree(_ context.Context, _, _, _ string) (string, []string, error) {
+func (g *fakeMergeGit) MergeTree(_ context.Context, dir, head, base string) (string, []string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.trees = append(g.trees, dir+":"+head+":"+base)
 	if len(g.conflicts) > 0 {
 		return "", slices.Clone(g.conflicts), nil
 	}
@@ -258,7 +272,41 @@ func (g *fakeMergeGit) CommitTree(_ context.Context, dir, tree string, parents [
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.commits = append(g.commits, fmt.Sprintf("%s:%s:%s:%s <%s>:%s", dir, tree, strings.Join(parents, ","), who.Name, who.Email, message))
+	if len(g.merged) > 0 {
+		merge := g.merged[0]
+		g.merged = g.merged[1:]
+		return merge, nil
+	}
 	return parentMerge, nil
+}
+
+func (g *fakeMergeGit) IsolatedWrite(_ context.Context, dir string, fn func(iso string) error) error {
+	g.mu.Lock()
+	g.isolated = append(g.isolated, "write:"+dir)
+	g.mu.Unlock()
+	return fn("/iso" + dir)
+}
+
+func (g *fakeMergeGit) FetchPRInto(_ context.Context, clone string, _ int, ref string) (string, error) {
+	g.mu.Lock()
+	g.fetchedPRs = append(g.fetchedPRs, clone+":"+ref)
+	fetch := g.prFetch
+	g.mu.Unlock()
+	if fetch != nil {
+		return fetch()
+	}
+	g.gh.mu.Lock()
+	defer g.gh.mu.Unlock()
+	return g.gh.head, nil
+}
+
+func (g *fakeMergeGit) ChangePatchID(_ context.Context, _, base, head string) (string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if id, ok := g.patchIDs[base+".."+head]; ok {
+		return id, nil
+	}
+	return base + ".." + head, nil
 }
 
 func (g *fakeMergeGit) ChangedPaths(_ context.Context, _, _, _ string, pathspecs ...string) ([]string, error) {
@@ -283,6 +331,9 @@ func (g *fakeMergeGit) DifferingPaths(_ context.Context, dir, _, _ string, paths
 func (g *fakeMergeGit) FirstParentIdentities(_ context.Context, _, from, to string) ([]gitx.CommitIdentity, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if c, ok := g.chains[from+".."+to]; ok {
+		return slices.Clone(c), nil
+	}
 	if g.chain != nil {
 		return slices.Clone(g.chain), nil
 	}

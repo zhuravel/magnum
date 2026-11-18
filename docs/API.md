@@ -16369,6 +16369,9 @@ func ReadMemProcs(ctx context.Context, r execx.Runner) ([]MemProc, error)
 
 type MergeGit interface {
 	fixwork.IsolatedGit
+	IsolatedWrite(ctx context.Context, dir string, fn func(iso string) error) error
+	FetchPRInto(ctx context.Context, mainClone string, number int, ref string) (string, error)
+	ChangePatchID(ctx context.Context, dir, base, head string) (string, error)
 	FetchBranch(ctx context.Context, mainClone, base string) error
 	RevParse(ctx context.Context, dir, ref string) (string, error)
 	IsAncestor(ctx context.Context, dir, ancestor, rev string) (bool, error)
@@ -16391,15 +16394,19 @@ type MergeGit interface {
     MergeGit is the git the fix lane's merge of a PR's parent runs (*gitx.Client
     has it; Deps.MergeGit): the base's fetch into the main clone, the look
     at the head's merge with its tip (rev-parse, merge-tree, is-ancestor),
-    the daemon's merge commit and its push as the fixer App, the paths a
-    change touches, the paths two commits have otherwise, a first-parent
-    chain's commits, the reads of a merge's workflow files in a repository of
-    the factory's own on objects hashed again (fixwork.IsolatedGit), a held
-    turn's merge as the local round reads it (its parents, its remerge diff and
-    the lines of a change), and a merge held for your y (fix_held_merge.go):
-    the ref under refs/magnum/factory-held/ that keeps it in the main clone,
-    that ref's delete, the refs a start's sweep lists there, and what its push
-    changes in the workflow files.
+    the daemon's merge commit and its push as the fixer App, the paths a change
+    touches, the paths two commits have otherwise, a first-parent chain's
+    commits, the reads of a merge's workflow files in a repository of the
+    factory's own on objects hashed again (fixwork.IsolatedGit), a held turn's
+    merge as the local round reads it (its parents, its remerge diff and the
+    lines of a change), and a merge held for your y (fix_held_merge.go): the ref
+    under refs/magnum/factory-held/ that keeps it in the main clone, that ref's
+    delete, the refs a start's sweep lists there, and what its push changes in
+    the workflow files; and the carry of a push someone else made while a cycle
+    held the fixer's commits (fix_carry.go): the PR's head fetched by its number
+    into the fix ref, the merge made in a repository of the factory's own whose
+    objects are the clone's (IsolatedWrite), and the patch ids of the change the
+    local round reviewed and of the same change on the moved head.
 
 type MergeMethods struct{ Merge, Squash, Rebase bool }
     MergeMethods are the ways a repository's GitHub settings let a pull request

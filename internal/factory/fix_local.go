@@ -11,8 +11,10 @@ package factory
 //     reviewer wired (Deps.Review), the cycle's first fixer turn is held
 //     before its push: its prompt names no push line
 //     (agents.FixPromptInput.HoldPush) and asks for the commits and a
-//     report alone. A held turn that pushed anyway (GitHub shows another
-//     head at its end) fails the loop: no round reviewed what went out.
+//     report alone. A held turn that pushed anyway (GitHub's head at its
+//     end holds its commits) fails the loop: no round reviewed what went
+//     out. Someone else's push meanwhile is merged into the held commits,
+//     and the cycle goes on (fix_carry.go).
 //   - The skip rule. A small fix that answers only P3 findings skips the
 //     round (localSkip): magnum's review it fixes posted no P0 to P2 and
 //     keeps none open, its verdict does not block, it has no Description
@@ -125,6 +127,15 @@ type cycleLocal struct {
 	Merge        string   `json:"merge,omitempty"`
 	RemergeFiles []string `json:"remerge_files,omitempty"`
 	Full         string   `json:"full,omitempty"`
+	// The carry (fix_carry.go): the moves of the PR's head by someone
+	// else's push that the cycle merged into the fixer's held commits
+	// (Carries, at most fixCarryCap), the carry in progress (Carry, written
+	// before its merge, so a restart resumes it) and the last carry's merge
+	// (Carried), a HEAD the push may send that no report of the fixer's
+	// lists.
+	Carries int         `json:"carries,omitempty"`
+	Carry   *localCarry `json:"carry,omitempty"`
+	Carried string      `json:"carried,omitempty"`
 }
 
 // from is where the cycle's rounds review from: the fixer's merge of the
@@ -132,15 +143,17 @@ type cycleLocal struct {
 func (l cycleLocal) from() string { return cmp.Or(l.Merge, l.Base) }
 
 // localPass is one local round of a cycle: its review cycle (id and number
-// in the PR work's rounds), the head it reviewed, the hash of its judge's
-// prompt (LocalJudgePromptHash), its exit once it ended (Ended) and the
-// findings it handed the fixer (Blocking, Handed: the reversal's,
-// fix_escapes.go). Its findings are in its result in the PR work's folder
-// (local-review-<n>.json), never here.
+// in the PR work's rounds), the head it reviewed and where its review
+// started (Base: the cycle's from() then; "" in a record from before the
+// carry), the hash of its judge's prompt (LocalJudgePromptHash), its exit
+// once it ended (Ended) and the findings it handed the fixer (Blocking,
+// Handed: the reversal's, fix_escapes.go). Its findings are in its result
+// in the PR work's folder (local-review-<n>.json), never here.
 type localPass struct {
 	Cycle      int64  `json:"cycle"`
 	N          int    `json:"n"`
 	Head       string `json:"head"`
+	Base       string `json:"base,omitempty"`
 	PromptHash string `json:"prompt_hash,omitempty"`
 	Ended      bool   `json:"ended,omitempty"`
 	Exit       string `json:"exit,omitempty"`
@@ -233,20 +246,21 @@ func LocalJudgePromptHash(cfg *config.Config, candidate string, w *config.Watch)
 func ReviewSkillHash(dir string) string { return skillHash(dir) }
 
 // settleHeld settles the fixer's held turn t on PR work w (its push held:
-// cycleLocal.holds): its report must be there, as any turn's; a push it
-// made anyway fails the loop; then the cycle's local review decides what
-// comes next (cycleLocal.Next) at the checkout's HEAD: the push when the
-// fixer committed nothing or the skip rule skips the round, the cap's stop
-// on the last round when it committed nothing since, else a round.
+// cycleLocal.holds): its report must be there, as any turn's; the end of a
+// turn that merged the PR's new head for a carry is read from git
+// (carryAnswered); a PR whose head moved during the turn goes to the carry
+// (fix_carry.go: the fixer's own push fails the loop, someone else's is
+// merged into the held commits); then the cycle's local review decides
+// what comes next (cycleLocal.Next) at the checkout's HEAD: the push when
+// the fixer committed nothing or the skip rule skips the round, the cap's
+// stop on the last round when it committed nothing since, else a round.
 func (e *Engine) settleHeld(ctx context.Context, w registry.PRWork, t fixerTurn) {
 	if _, err := e.readFixReport(t); err != nil {
 		e.failTurn(ctx, w, t, "fix run failed: "+err.Error()+e.typedWords(ctx, t))
 		return
 	}
-	if t.Pushed != "" {
-		e.failTurn(ctx, w, t, fmt.Sprintf("fix loop ended: GitHub shows %s as the PR's head after the fixer's held turn, which pushed before the "+
-			"factory's local review of its commits (its prompt held the push), or someone pushed meanwhile: no round reviewed what went out",
-			textx.ShortSHA(t.Pushed)))
+	if c := t.Local.Carry; c != nil && c.Asked { // fix_carry.go: the fixer merged the PR's new head, or could not
+		e.carryAnswered(ctx, w, t)
 		return
 	}
 	head, err := e.d.Git.RevParse(ctx, t.CheckoutPath, "HEAD")
@@ -265,6 +279,17 @@ func (e *Engine) settleHeld(ctx context.Context, w registry.PRWork, t fixerTurn)
 				textx.ShortSHA(c.SHA), lc.Full))
 		}
 	}
+	if t.Pushed != "" { // fix_carry.go: GitHub shows another head at the turn's end
+		e.carryMove(ctx, w, t, lc, t.Pushed, carryHeld)
+		return
+	}
+	e.heldStep(ctx, w, t, lc, head)
+}
+
+// heldStep decides the next step of PR work w's cycle after its held turn
+// t, the checkout at head (lc.Head), and takes it (settleHeld's doc).
+func (e *Engine) heldStep(ctx context.Context, w registry.PRWork, t fixerTurn, lc cycleLocal, head string) {
+	key := workKey(w)
 	switch last := lc.last(); {
 	case head == lc.Base:
 		lc.Next, lc.Skipped = localNextPush, "the fixer committed nothing, so its local review had nothing to review"
@@ -496,12 +521,19 @@ func (e *Engine) tendLocal(ctx context.Context, w registry.PRWork, t fixerTurn) 
 		e.failTurn(ctx, w, t, "the fix's local review cannot go on: "+why)
 		return
 	}
+	if c := t.Local.Carry; c != nil && !c.Asked { // fix_carry.go: a carry recorded before its merge, after a restart too
+		e.tendCarry(ctx, w, t)
+		return
+	}
 	switch t.Local.Next {
 	case localNextRound:
 		e.tendLocalRound(ctx, w, t, run)
-	case localNextFix:
+	case localNextFix, localNextCarry:
 		e.nextTurn(ctx, w, t, run, false)
 	case localNextPush:
+		if e.carryBeforePush(ctx, w, t) { // fix_carry.go: the PR moved while the cycle held the push
+			return
+		}
 		e.nextTurn(ctx, w, t, run, true)
 	default:
 		e.failTurn(ctx, w, t, "the fix's local review names no next step ("+t.Local.Next+")")
@@ -654,7 +686,7 @@ func (e *Engine) startFixRound(ctx context.Context, w registry.PRWork, t fixerTu
 		if err != nil {
 			e.log.Warn("fix lane: hash a local round's judge prompt; its request names none", "work", w.ID, "err", err)
 		}
-		lc.Rounds = append(slices.Clone(lc.Rounds), localPass{Cycle: c.ID, N: c.N, Head: lc.Head, PromptHash: hash})
+		lc.Rounds = append(slices.Clone(lc.Rounds), localPass{Cycle: c.ID, N: c.N, Head: lc.Head, Base: lc.from(), PromptHash: hash})
 		t.Local = &lc
 		if err := e.writeTurn(w, t); err != nil {
 			release()
@@ -687,6 +719,11 @@ func fixLocalBody(pr FixPR, lc cycleLocal) string {
 	if lc.Merge != "" {
 		merge = fmt.Sprintf(" The fixer first merged the PR's base in %s; the remerge diff shows how it resolved the merge's conflicts.",
 			textx.ShortSHA(lc.Merge))
+	}
+	if lc.Carried != "" { // fix_carry.go
+		merge += fmt.Sprintf(" Someone else's push moved the PR's head to %s while the fixer's commits were held; %s merges it into them, so "+
+			"the change from %s to %s is the fixer's alone, with its resolution of the merge's conflicts when it had any.", textx.ShortSHA(lc.Base),
+			textx.ShortSHA(lc.Carried), textx.ShortSHA(lc.Base), textx.ShortSHA(lc.Head))
 	}
 	return fmt.Sprintf("The factory's fixer fixed the findings of magnum's review %s on the PR's head %s: the commits from %s to %s "+
 		"are the fixer's, and this round reviews them before they are pushed.%s This text is the factory's, not the PR's description.",
@@ -889,8 +926,12 @@ func (e *Engine) stopAtLocalCap(ctx context.Context, w registry.PRWork, t fixerT
 			return
 		}
 	}
-	if because == "" {
-		because = fmt.Sprintf("round %d is the last of the cycle's %d", len(lc.Rounds), fixLocalRounds)
+	switch n := len(lc.Rounds); {
+	case because != "":
+	case n > fixLocalRounds: // fix_carry.go: a round of a merge of the PR's moved head
+		because = fmt.Sprintf("round %d reviewed a merge of the PR's moved head, past the cycle's %d", n, fixLocalRounds)
+	default:
+		because = fmt.Sprintf("round %d is the last of the cycle's %d", n, fixLocalRounds)
 	}
 	unsafe := unsafeWhy(dir, nil, res)
 	if unsafe == "" && e.cfg.Factory.LocalReview.CapGoOn <= 0 {
@@ -967,10 +1008,13 @@ func (e *Engine) nextTurn(ctx context.Context, w registry.PRWork, t fixerTurn, r
 	}
 	fc := e.turnCheckout(w, t)
 	var text func(report, marker string) string
-	waits := "the fixer's turn after its local review"
-	if push {
-		text, waits = e.pushText(w, run, fc, t), "the fixer's push turn"
-	} else {
+	waits, what := "the fixer's turn after its local review", "fixes the local round's findings (held)"
+	switch {
+	case push:
+		text, waits, what = e.pushText(w, run, fc, t), "the fixer's push turn", "pushes"
+	case t.Local.Next == localNextCarry: // fix_carry.go: the merge of the PR's new head, the fixer's
+		text, what = carryText(t), "merges the PR's new head "+textx.ShortSHA(t.Local.Carry.To)+" into its held commits (held)"
+	default:
 		text = e.localFixText(w, t)
 	}
 	if !e.drainsHeld() { // restart.go: it goes on, and the record names it no longer
@@ -1006,10 +1050,6 @@ func (e *Engine) nextTurn(ctx context.Context, w registry.PRWork, t fixerTurn, r
 		return
 	}
 	delete(e.fixNotes, w.ID)
-	what := "fixes the local round's findings (held)"
-	if push {
-		what = "pushes"
-	}
 	e.event(ctx, w.TaskID, "fix.local_turn", registry.PhaseInfo, fmt.Sprintf("%s: the fixer %s (run %s after %s, cycle %d of %d)", workKey(w), what,
 		turn.Run, t.Run, w.Cycle, w.Cap))
 }
@@ -1048,6 +1088,11 @@ func (e *Engine) pushText(w registry.PRWork, run *fixRun, fc FixCheckout, t fixe
 		why = fmt.Sprintf("The factory's local review of your commits found them clean (its round %d)", len(lc.Rounds))
 	default:
 		why = "The factory's local review of your commits is done"
+	}
+	if lc.Carried != "" { // fix_carry.go: the carry's merge, which this push sends
+		why += fmt.Sprintf(". The PR's branch moved to %s by someone else's push while the factory held your commits: %s merges it into them, "+
+			"and this push sends it with them, so list it under `## Pushed` too; its other changes are someone else's: never judge, fix or "+
+			"refactor them", textx.ShortSHA(lc.Base), textx.ShortSHA(lc.Carried))
 	}
 	in := e.fixerInput(w, run, fc, false)
 	line := cmp.Or(in.PushCommand, "git push origin HEAD:"+in.HeadRef)

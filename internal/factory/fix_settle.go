@@ -98,6 +98,8 @@ func (e *Engine) settleTurn(ctx context.Context, w registry.PRWork, t fixerTurn)
 		e.nameUnmarkedReplies(ctx, w, t, e.threadsOnce(ctx, w)) // fix_looks.go: a run with no report to say may have replied
 		e.failTurn(ctx, w, t, "fix run failed: "+err.Error()+e.typedWords(ctx, t))
 		return
+	case rep.PushFailed && e.carryRejected(ctx, w, t): // fix_carry.go: GitHub rejected the push turn's push for someone else's
+		return
 	case rep.PushFailed:
 		e.nameUnmarkedReplies(ctx, w, t, e.threadsOnce(ctx, w))
 		e.failTurn(ctx, w, t, "fix run failed: the fixer's push failed: "+t.Report+e.typedWords(ctx, t))
@@ -154,7 +156,8 @@ func (e *Engine) confirmTurnPush(ctx context.Context, w registry.PRWork, t *fixe
 		e.failTurn(ctx, w, *t, "fix settle failed: the checkout's HEAD: "+err.Error())
 		return "", false
 	}
-	if !slices.ContainsFunc(rep.Pushed, func(c fixwork.FixCommit) bool { return strings.HasPrefix(head, c.SHA) }) {
+	carried := t.Local != nil && t.Local.Carried != "" && head == t.Local.Carried // fix_carry.go: the carry's merge, which no report need list
+	if !carried && !slices.ContainsFunc(rep.Pushed, func(c fixwork.FixCommit) bool { return strings.HasPrefix(head, c.SHA) }) {
 		e.failTurn(ctx, w, *t, fmt.Sprintf("fix settle failed: the checkout's HEAD %s is none of the %s the report lists", textx.ShortSHA(head),
 			textx.Count(len(rep.Pushed), "commit", "commits")))
 		return "", false

@@ -43,6 +43,7 @@ type fakeFixes struct {
 	moves      []string
 	moveErr    error
 	moveBlock  chan struct{}
+	onMove     func(head string) // runs at each move that answers, with no lock held (a rig's checkout follows it)
 	clone      string
 	cloneErr   error
 }
@@ -59,13 +60,18 @@ func (f *fakeCopies) MoveFix(ctx context.Context, _ registry.PRWork, head string
 		}
 	}
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.fix.moves = append(f.fix.moves, head)
 	if f.fix.moveErr != nil {
+		defer f.mu.Unlock()
 		return FixCheckout{}, f.fix.moveErr
 	}
 	f.fix.claimed.Head = head
-	return f.fix.claimed, nil
+	claimed, onMove := f.fix.claimed, f.fix.onMove
+	f.mu.Unlock()
+	if onMove != nil {
+		onMove(head)
+	}
+	return claimed, nil
 }
 
 func (f *fakeCopies) FixClone(context.Context, registry.PRWork) (string, error) {

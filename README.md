@@ -4948,7 +4948,14 @@ stages = [
   for). A clean round has the same fixer push, reply and report in a next turn; a blocking one hands it the round's
   findings for a held fix and a second round; at the cap a safe stop (no P0 or P1, a verdict that does not block,
   `[factory.local_review] cap_go_on` above 0) pushes, and any other stop, or a round that did not finish, needs you,
-  the commits unpushed. The re-review's request names the cycle's last local round, whatever its end, so Magnum runs
+  the commits unpushed. Someone else's push to the PR while the cycle holds the fixer's commits (seen at a held
+  turn's end, before the push turn's prompt, or as the push turn's rejected push) is merged into them, never
+  dropped: the factory merges the new head on top of the held commits as the fixer App's bot (`fix.carried`), moves
+  the checkout to the merge, and runs a local round again only when the fixer's change on the new head is another
+  patch than the round reviewed; a merge that conflicts, or a gh fixer, gets one more held turn in which the fixer
+  merges it as the skill's base merge does. A new head with the fixer's own commits still ends the loop; a
+  rewritten branch, a conflict the fixer could not resolve or a third move in one cycle ends it needing you, nothing
+  pushed, the held head kept as `refs/magnum/factory-kept/<N>/<sha>` in the main clone. The re-review's request names the cycle's last local round, whatever its end, so Magnum runs
   the judge alone on a round clean at the pushed head and builds a full re-review on any other. Magnum's public P0 to
   P2 findings of that re-review that no local finding was near are kept as the cycle's escapes (`fix-escapes.json` in
   the PR work's folder, `fix.escapes`; the next cycle fixes them as any finding), and one on the lines of a local
