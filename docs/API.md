@@ -15408,19 +15408,30 @@ type Copies interface {
 
 func NewCopies(cfg *config.Config, sm *slots.Manager, st *store.Store, git *gitx.Client, run execx.Runner, my slots.MySQL,
 	panes func(context.Context) (herdr.Snapshot, error), owner func(context.Context, registry.Task) (store.PR, error),
-	atWork func(context.Context, registry.Task) (role string, you bool, err error)) Copies
+	atWork CopiesAtWork) Copies
     NewCopies returns the factory's copies: sm is magnum's slot manager over st,
     the factory's agents store (Layout.FactoryAgentsDB, magnum's schema), whose
     guard sees herdr.GuardView; git and run run the claim protocol's commands,
-    my reads a copy's development database (nil: no reset_db at a claim), panes
-    is the factory's herdr session's snapshot (a pane in a copy that no session
-    row names holds it; nil: no such check), owner is the runtime's Owner,
-    the task's row in st a copy is claimed for, and atWork the runtime's AtWork,
-    who of the claiming task is at work in the copy (its own sessions hold a
-    claim only then; nil: they always do). A claim adds copy n on demand with
-    sm.ProvisionPool (FactoryRepo.Pool with the copy's env), up to max_copies.
-    sm saves what a copy's or a fix checkout's tree held before it discards it
-    in the factory's folders (saveDir).
+    my reads a copy's development database (nil: no reset_db at a claim),
+    panes is the factory's herdr session's snapshot (a pane in a copy that no
+    session row names holds it; nil: no such check), owner is the runtime's
+    Owner, the task's row in st a copy is claimed for, and atWork the runtime,
+    who of the claiming task is at work in the copy (AtWork: its own sessions
+    hold a claim only then) and who of a PR work's fixer is at work in its
+    checkout (FixAtWork: its sessions hold a move, MoveFix, only then); nil:
+    they always do. A claim adds copy n on demand with sm.ProvisionPool
+    (FactoryRepo.Pool with the copy's env), up to max_copies. sm saves what a
+    copy's or a fix checkout's tree held before it discards it in the factory's
+    folders (saveDir).
+
+type CopiesAtWork interface {
+	AtWork(ctx context.Context, t registry.Task) (role string, you bool, err error)
+	FixAtWork(ctx context.Context, work int64) (role string, you bool, err error)
+}
+    CopiesAtWork is who is at work where the factory's copies would change a
+    checkout (the runtime has it; NewCopies' atWork): in task t's copy (AtWork)
+    and in PR work work's fix checkout (FixAtWork), the role whose run is in
+    flight, or, you true, the role whose pane you are in.
 
 type Copy = runtime.Copy
     Copy is a task's copy of a repository: its name and path, its number (copy
@@ -19576,6 +19587,14 @@ func (r *Runtime) Ended() <-chan struct{}
     or a hook's look, ends a run or loses a session after it was taken, so the
     loop takes a turn's end that a later look of Wake's found at once (each pass
     takes a fresh one).
+
+func (r *Runtime) FixAtWork(ctx context.Context, work int64) (role string, you bool, err error)
+    FixAtWork is AtWork for the fixer of PR work work, its owner row's
+    (fixRowIn): the role whose run is in flight, or, you true, the role whose
+    pane you are in. The move of its fix checkout between the turns of a held
+    cycle (the carry's merge, the copies' MoveFix) waits for both, so it never
+    switches the checkout under you while you talk to the fixer. A work whose
+    row was never made has nobody at work.
 
 func (r *Runtime) FixerPane(ctx context.Context, work int64, role string) (FixerPane, error)
     FixerPane reads the pane of the live fixer of PR work work (role, its role's

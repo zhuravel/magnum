@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
@@ -301,5 +302,43 @@ func TestAFixerStuckOnADialogRaisesABlockedEvent(t *testing.T) {
 	}
 	if run := g.storeRun(turn.Run); run.State != store.RunAbandoned || !strings.HasPrefix(store.Deref(run.Error), PausedPrefix) {
 		t.Fatalf("the paused fixer's run is %s (%s), want abandoned as paused", run.State, store.Deref(run.Error))
+	}
+}
+
+// FixAtWork names who of PR work's fixer is at work in its fix checkout, as
+// AtWork does for a task's copy, so the carry's move of the checkout waits
+// (P3-2 of the carry's review): the fixer whose run is in flight, then you
+// in its pane (you typed into it within the human cooldown); a fixer at
+// rest between the turns of a held cycle, and a work whose row was never
+// made, have nobody at work. Mutant: FixAtWork reading the runs alone.
+func TestFixAtWorkNamesTheFixersRunAndYouInItsPane(t *testing.T) {
+	g := newRig(t)
+	g.fixerIdentity()
+	if role, you, err := g.r.FixAtWork(g.ctx, 5); err != nil || role != "" || you {
+		t.Fatalf("FixAtWork before the row = %q, %v, %v; want nobody", role, you, err)
+	}
+	turn := g.startFixerTurn(5, 7)
+	if role, you, err := g.r.FixAtWork(g.ctx, 5); err != nil || role != config.FactoryFixerRole || you {
+		t.Fatalf("FixAtWork with the fixer's prompt in flight = %q, %v, %v; want the fixer", role, you, err)
+	}
+	if err := g.st.TransitionRun(g.ctx, turn.Run, nil, store.RunEnded, nil); err != nil {
+		t.Fatal(err)
+	}
+	if role, you, err := g.r.FixAtWork(g.ctx, 5); err != nil || role != "" || you {
+		t.Fatalf("FixAtWork with the fixer at rest = %q, %v, %v; want nobody", role, you, err)
+	}
+	pr, err := fixRowIn(g.ctx, g.st, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.st.UpdatePR(g.ctx, pr.ID, func(u *store.PRUpdate) { u.Set("human_active_at", g.clock.Now()) }); err != nil {
+		t.Fatal(err)
+	}
+	if role, you, err := g.r.FixAtWork(g.ctx, 5); err != nil || role != config.FactoryFixerRole || !you {
+		t.Fatalf("FixAtWork as you type into the fixer's pane = %q, %v, %v; want you, in the fixer's pane", role, you, err)
+	}
+	g.clock.Add(g.cfg.Daemon.HumanCooldown.Duration + time.Second)
+	if role, you, err := g.r.FixAtWork(g.ctx, 5); err != nil || role != "" || you {
+		t.Fatalf("FixAtWork a cooldown after you typed = %q, %v, %v; want nobody", role, you, err)
 	}
 }

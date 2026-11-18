@@ -357,7 +357,7 @@ func (c *copySet) MoveFix(ctx context.Context, w registry.PRWork, head string) (
 	if !place.copies {
 		unlock := c.lockCopy(sl.Name)
 		defer unlock()
-		if err := c.prepareFix(ctx, w, owner, sl, head, nil, c.fixAtWork(owner)); err != nil {
+		if err := c.prepareFix(ctx, w, owner, sl, head, nil, c.fixAtWork(w)); err != nil {
 			return FixCheckout{}, fmt.Errorf("move %s for %s to %s: %w", sl.Name, workKey(w), textx.ShortSHA(head), err)
 		}
 		return FixCheckout{Name: sl.Name, Path: sl.Path, Head: head, MainClone: sl.MainClone}, nil
@@ -382,33 +382,27 @@ func (c *copySet) MoveFix(ctx context.Context, w registry.PRWork, head string) (
 		}
 		return c.readyData(ctx, repo, sl, cp, step)
 	}
-	if err := c.prepareFix(ctx, w, owner, sl, head, data, c.fixAtWork(owner)); err != nil {
+	if err := c.prepareFix(ctx, w, owner, sl, head, data, c.fixAtWork(w)); err != nil {
 		return FixCheckout{}, fmt.Errorf("move %s for %s to %s: %w", cp.Name, workKey(w), textx.ShortSHA(head), err)
 	}
 	return FixCheckout{Name: cp.Name, Path: cp.Path, Number: n, Head: head, Port: cp.Port, Env: cp.Env, MainClone: repo.MainClone}, nil
 }
 
-// fixAtWork is who of PR work's own fix sessions (owner, its owner row)
-// works in its checkout as a move of it reads them (MoveFix: paneInPath's
-// atWork): the role whose run is in flight (pending, submitted or working:
-// its agent may be changing the checkout), else nobody, its fixer waiting
-// between the turns of a held cycle for the factory's next prompt, which
-// the move comes before (fix_carry.go: the merge of a push someone else
-// made while the factory held the fixer's commits).
-func (c *copySet) fixAtWork(owner store.PR) ownAtWork {
-	return func(ctx context.Context) (string, bool, error) {
-		runs, err := c.st.RunsByPR(ctx, owner.ID)
-		if err != nil {
-			return "", false, err
-		}
-		for _, r := range runs {
-			switch r.State {
-			case store.RunPending, store.RunSubmitted, store.RunWorking:
-				return r.Role, false, nil
-			}
-		}
-		return "", false, nil
+// fixAtWork is who of PR work w's own fix sessions works in its checkout
+// as a move of it reads them (MoveFix: paneInPath's atWork), as the
+// runtime says (FixAtWork, as a task's guard reads AtWork): the role whose
+// run is in flight (its agent may be changing the checkout), or the role
+// whose pane you are in (you may be talking to the fixer there, and a move
+// would switch HEAD under you), else nobody, its fixer waiting between the
+// turns of a held cycle for the factory's next prompt, which the move comes
+// before (fix_carry.go: the merge of a push someone else made while the
+// factory held the fixer's commits). Copies with no runtime to ask (nil)
+// let none of them pass, as at a claim.
+func (c *copySet) fixAtWork(w registry.PRWork) ownAtWork {
+	if c.atWork == nil {
+		return nil
 	}
+	return func(ctx context.Context) (string, bool, error) { return c.atWork.FixAtWork(ctx, w.ID) }
 }
 
 // mergedSchema says why fix copy cp's databases need reset_db after a merge

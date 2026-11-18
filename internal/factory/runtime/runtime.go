@@ -1573,9 +1573,31 @@ func (r *Runtime) AtWork(ctx context.Context, t registry.Task) (role string, you
 	if err != nil {
 		return "", false, fmt.Errorf("the runs of %s: %w", taskKey(t), err)
 	}
+	return r.rowAtWork(ctx, pr, taskKey(t))
+}
+
+// FixAtWork is AtWork for the fixer of PR work work, its owner row's
+// (fixRowIn): the role whose run is in flight, or, you true, the role whose
+// pane you are in. The move of its fix checkout between the turns of a held
+// cycle (the carry's merge, the copies' MoveFix) waits for both, so it never
+// switches the checkout under you while you talk to the fixer. A work whose
+// row was never made has nobody at work.
+func (r *Runtime) FixAtWork(ctx context.Context, work int64) (role string, you bool, err error) {
+	pr, err := fixRowIn(ctx, r.st, work)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return r.rowAtWork(ctx, pr, FixNode(work))
+}
+
+// rowAtWork is AtWork of owner row pr (key names it in errors).
+func (r *Runtime) rowAtWork(ctx context.Context, pr store.PR, key string) (role string, you bool, err error) {
 	runs, err := r.st.RunsByPR(ctx, pr.ID)
 	if err != nil {
-		return "", false, fmt.Errorf("the runs of %s: %w", taskKey(t), err)
+		return "", false, fmt.Errorf("the runs of %s: %w", key, err)
 	}
 	for _, run := range runs {
 		switch run.State {
@@ -1585,13 +1607,13 @@ func (r *Runtime) AtWork(ctx context.Context, t registry.Task) (role string, you
 	}
 	sessions, err := r.st.SessionsByPR(ctx, pr.ID)
 	if err != nil {
-		return "", false, fmt.Errorf("the sessions of %s: %w", taskKey(t), err)
+		return "", false, fmt.Errorf("the sessions of %s: %w", key, err)
 	}
 	for _, s := range sessions {
 		if s.State != store.SessionStarting && s.State != store.SessionLive {
 			continue
 		}
-		if r.operatorIn(ctx, &roleState{taskID: t.ID, role: config.Role{Name: s.Role}}) {
+		if r.operatorOn(ctx, pr, s.Role) {
 			return s.Role, true, nil
 		}
 	}

@@ -72,9 +72,12 @@ type copiesRig struct {
 	// change with every run.
 	setupStderr string
 	stderrFor   map[string]string
-	// atWorkRole and atWorkYou are what the runtime's AtWork answers.
+	// atWorkRole and atWorkYou are what the runtime's AtWork answers, and
+	// fixRole and fixYou what its FixAtWork answers.
 	atWorkRole string
 	atWorkYou  bool
+	fixRole    string
+	fixYou     bool
 	failRedis  int // FLUSHDB failures left
 	// blocks hold a mise exec of "<script> <copy>" until its channel closes;
 	// entered gets "<script> <copy>" as one starts to wait.
@@ -260,12 +263,20 @@ func newCopiesRig(t *testing.T, maxCopies int) *copiesRig {
 	return r
 }
 
-// atWork answers as the runtime's AtWork does, with the role and you the
-// rig's atWorkRole and atWorkYou say.
-func (r *copiesRig) atWork(context.Context, registry.Task) (string, bool, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.atWorkRole, r.atWorkYou, nil
+// rigAtWork answers as the runtime does for the copies (CopiesAtWork),
+// with the roles and you the rig says.
+type rigAtWork struct{ r *copiesRig }
+
+func (a rigAtWork) AtWork(context.Context, registry.Task) (string, bool, error) {
+	a.r.mu.Lock()
+	defer a.r.mu.Unlock()
+	return a.r.atWorkRole, a.r.atWorkYou, nil
+}
+
+func (a rigAtWork) FixAtWork(context.Context, int64) (string, bool, error) {
+	a.r.mu.Lock()
+	defer a.r.mu.Unlock()
+	return a.r.fixRole, a.r.fixYou, nil
 }
 
 // setAtWork makes the runtime's AtWork answer role and you.
@@ -275,13 +286,20 @@ func (r *copiesRig) setAtWork(role string, you bool) {
 	r.atWorkRole, r.atWorkYou = role, you
 }
 
+// setFixAtWork makes the runtime's FixAtWork answer role and you.
+func (r *copiesRig) setFixAtWork(role string, you bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.fixRole, r.fixYou = role, you
+}
+
 // newCopies builds the rig's copies afresh over the same store and git, as
 // a daemon restart does, with the rig's process seams.
 func (r *copiesRig) newCopies() *copySet {
 	c, ok := NewCopies(r.cfg, r.sm, r.st, r.git, routeRunner{real: r.real, fake: &execx.Fake{Rules: []execx.Rule{
 		{Prefix: []string{"mise"}, Fn: r.mise},
 		{Prefix: []string{"redis-cli"}, Fn: r.redis},
-	}}, ran: r.ranGit}, r.dbs, r.factoryHerdr.Snapshot, r.owner, r.atWork).(*copySet)
+	}}, ran: r.ranGit}, r.dbs, r.factoryHerdr.Snapshot, r.owner, rigAtWork{r}).(*copySet)
 	if !ok {
 		r.t.Fatal("NewCopies is not the copies' set")
 	}

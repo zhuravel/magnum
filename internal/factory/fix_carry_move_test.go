@@ -11,9 +11,14 @@ import (
 
 // The carry's merge moves the checkout while the fixer's session waits in
 // it between the turns of a held cycle (fix_carry.go): a move (MoveFix)
-// lets the PR's own fixer session pass while no run of it is in flight, so
-// the checkout is at the merge; a run in flight holds the move, as any
-// other pane in the checkout does (ErrPaneInCopy, naming the role).
+// asks the runtime who of the PR's own fix sessions is at work in it
+// (FixAtWork, as a task's guard asks AtWork) and lets the fixer pass while
+// nobody is, so the checkout is at the merge; a run in flight holds the
+// move, as any other pane in the checkout does (ErrPaneInCopy, naming the
+// role), and so do you in the fixer's pane, where you may be talking to
+// it: the move would switch HEAD under you (P3-2 of the carry's review).
+// Mutant: fixAtWork reading the runs in flight alone (the guard of
+// 44ee947f), which never asks for you.
 func TestAMoveOfAFixCheckoutPassesItsOwnFixerAtRest(t *testing.T) {
 	r := newFixRig(t, 2, 0)
 	shop := r.addShop()
@@ -41,16 +46,21 @@ func TestAMoveOfAFixCheckoutPassesItsOwnFixerAtRest(t *testing.T) {
 		t.Fatalf("the checkout is at %s, want the merge %s", got, merge)
 	}
 
-	if _, err := r.st.CreateRun(r.ctx, store.Run{PRID: owner.ID, Role: "fx-fixer", SessionID: &s.ID, Kind: "fix", TargetSHA: merge,
-		State: store.RunWorking}); err != nil {
-		t.Fatal(err)
-	}
-	again := r.pushPR(shop, 5, "fix.txt", "v2\n")
-	r.gitIn(filepath.Join(r.root, "shop"), "fetch", "--quiet", "origin", "refs/pull/5/head")
-	if _, err := r.c.MoveFix(r.ctx, w, again); !errors.Is(err, ErrPaneInCopy) || !strings.Contains(err.Error(), "fx-fixer") {
-		t.Fatalf("MoveFix with the fixer's run in flight = %v, want ErrPaneInCopy naming it", err)
-	}
-	if got, _ := r.head(fc.Path); got != merge {
-		t.Fatalf("the held move left the checkout at %s, want it still at %s", got, merge)
+	for _, at := range []struct {
+		name, words string
+		you         bool
+	}{
+		{"you in the fixer's pane", "you're in the fx-fixer pane of example/shop#5", true},
+		{"a run in flight", "the fx-fixer agent works in it", false},
+	} {
+		r.setFixAtWork("fx-fixer", at.you)
+		again := r.pushPR(shop, 5, "fix.txt", at.name+"\n")
+		r.gitIn(filepath.Join(r.root, "shop"), "fetch", "--quiet", "origin", "refs/pull/5/head")
+		if _, err := r.c.MoveFix(r.ctx, w, again); !errors.Is(err, ErrPaneInCopy) || !strings.Contains(err.Error(), at.words) {
+			t.Fatalf("MoveFix with %s = %v, want ErrPaneInCopy saying %q", at.name, err, at.words)
+		}
+		if got, _ := r.head(fc.Path); got != merge {
+			t.Fatalf("the move held for %s left the checkout at %s, want it still at %s", at.name, got, merge)
+		}
 	}
 }

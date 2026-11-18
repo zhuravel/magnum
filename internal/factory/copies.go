@@ -85,9 +85,10 @@ type copySet struct {
 	my    slots.MySQL
 	panes func(context.Context) (herdr.Snapshot, error)
 	owner func(context.Context, registry.Task) (store.PR, error)
-	// atWork is the runtime's AtWork: who of a task is at work in its copy
-	// (a run in flight, or you in one of its panes); nil: nobody can say.
-	atWork func(context.Context, registry.Task) (role string, you bool, err error)
+	// atWork is the runtime: who of a task is at work in its copy, and who
+	// of a PR work's fixer in its fix checkout (a run in flight, or you in
+	// one of its panes); nil: nobody can say.
+	atWork CopiesAtWork
 
 	// mu guards the copies' bookkeeping, held only while a claim counts the
 	// copies, reserves one or picks the one it adds or repairs: adding names
@@ -121,6 +122,18 @@ type copySet struct {
 // The copies the daemon wires are the engine's.
 var _ Copies = (*copySet)(nil)
 
+// CopiesAtWork is who is at work where the factory's copies would change a
+// checkout (the runtime has it; NewCopies' atWork): in task t's copy
+// (AtWork) and in PR work work's fix checkout (FixAtWork), the role whose
+// run is in flight, or, you true, the role whose pane you are in.
+type CopiesAtWork interface {
+	AtWork(ctx context.Context, t registry.Task) (role string, you bool, err error)
+	FixAtWork(ctx context.Context, work int64) (role string, you bool, err error)
+}
+
+// The runtime the daemon wires says who is at work for the copies.
+var _ CopiesAtWork = (*runtime.Runtime)(nil)
+
 // NewCopies returns the factory's copies: sm is magnum's slot manager over
 // st, the factory's agents store (Layout.FactoryAgentsDB, magnum's schema),
 // whose guard sees herdr.GuardView; git and run run the claim protocol's
@@ -128,14 +141,16 @@ var _ Copies = (*copySet)(nil)
 // claim), panes is the factory's herdr session's snapshot (a pane in a copy
 // that no session row names holds it; nil: no such check), owner is the
 // runtime's Owner, the task's row in st a copy is claimed for, and atWork
-// the runtime's AtWork, who of the claiming task is at work in the copy
-// (its own sessions hold a claim only then; nil: they always do). A claim
-// adds copy n on demand with sm.ProvisionPool (FactoryRepo.Pool with the
-// copy's env), up to max_copies. sm saves what a copy's or a fix checkout's
-// tree held before it discards it in the factory's folders (saveDir).
+// the runtime, who of the claiming task is at work in the copy (AtWork:
+// its own sessions hold a claim only then) and who of a PR work's fixer is
+// at work in its checkout (FixAtWork: its sessions hold a move, MoveFix,
+// only then); nil: they always do. A claim adds copy n on demand with
+// sm.ProvisionPool (FactoryRepo.Pool with the copy's env), up to
+// max_copies. sm saves what a copy's or a fix checkout's tree held before
+// it discards it in the factory's folders (saveDir).
 func NewCopies(cfg *config.Config, sm *slots.Manager, st *store.Store, git *gitx.Client, run execx.Runner, my slots.MySQL,
 	panes func(context.Context) (herdr.Snapshot, error), owner func(context.Context, registry.Task) (store.PR, error),
-	atWork func(context.Context, registry.Task) (role string, you bool, err error)) Copies {
+	atWork CopiesAtWork) Copies {
 	sm.SetSaveDir(func(_ store.Slot, pr store.PR) string { return saveDir(cfg.Layout, pr) })
 	c := &copySet{cfg: cfg, slots: sm, st: st, git: git, run: run, my: my, panes: panes, owner: owner, atWork: atWork,
 		adding: map[string]bool{}, repairs: map[string]*copyRepairs{}, locks: map[string]*sync.Mutex{},
@@ -1096,7 +1111,7 @@ func (c *copySet) Release(ctx context.Context, t registry.Task, reason string) e
 func (c *copySet) paneIn(ctx context.Context, cp Copy, own store.PR, t registry.Task) error {
 	var atWork ownAtWork
 	if c.atWork != nil {
-		atWork = func(ctx context.Context) (string, bool, error) { return c.atWork(ctx, t) }
+		atWork = func(ctx context.Context) (string, bool, error) { return c.atWork.AtWork(ctx, t) }
 	}
 	return c.paneInPath(ctx, cp.Path, own, atWork, TaskKey(t))
 }
