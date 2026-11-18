@@ -292,7 +292,7 @@ func (c *copySet) claimFixCopy(ctx context.Context, w registry.PRWork, owner sto
 	unlock := c.lockCopy(cp.Name)
 	defer unlock()
 	data := func(step claimStep) error { return c.readyData(ctx, repo, sl, cp, step) }
-	if err := c.prepareFix(ctx, w, owner, sl, head, data); err != nil {
+	if err := c.prepareFix(ctx, w, owner, sl, head, data, nil); err != nil {
 		return FixCheckout{}, fmt.Errorf("claim %s for %s: %w", cp.Name, workKey(w), err)
 	}
 	return FixCheckout{Name: cp.Name, Path: cp.Path, Number: n, Head: head, Port: cp.Port, Env: cp.Env, MainClone: repo.MainClone}, nil
@@ -307,7 +307,7 @@ func (c *copySet) claimPerPR(ctx context.Context, w registry.PRWork, owner store
 	if err != nil {
 		return FixCheckout{}, fmt.Errorf("claim %s for %s: %w", name, workKey(w), err)
 	}
-	if err := c.prepareFix(ctx, w, owner, sl, head, nil); err != nil {
+	if err := c.prepareFix(ctx, w, owner, sl, head, nil, nil); err != nil {
 		return FixCheckout{}, fmt.Errorf("claim %s for %s: %w", name, workKey(w), err)
 	}
 	return FixCheckout{Name: sl.Name, Path: sl.Path, Head: head, MainClone: sl.MainClone}, nil
@@ -357,7 +357,7 @@ func (c *copySet) MoveFix(ctx context.Context, w registry.PRWork, head string) (
 	if !place.copies {
 		unlock := c.lockCopy(sl.Name)
 		defer unlock()
-		if err := c.prepareFix(ctx, w, owner, sl, head, nil); err != nil {
+		if err := c.prepareFix(ctx, w, owner, sl, head, nil, c.fixAtWork(owner)); err != nil {
 			return FixCheckout{}, fmt.Errorf("move %s for %s to %s: %w", sl.Name, workKey(w), textx.ShortSHA(head), err)
 		}
 		return FixCheckout{Name: sl.Name, Path: sl.Path, Head: head, MainClone: sl.MainClone}, nil
@@ -382,10 +382,33 @@ func (c *copySet) MoveFix(ctx context.Context, w registry.PRWork, head string) (
 		}
 		return c.readyData(ctx, repo, sl, cp, step)
 	}
-	if err := c.prepareFix(ctx, w, owner, sl, head, data); err != nil {
+	if err := c.prepareFix(ctx, w, owner, sl, head, data, c.fixAtWork(owner)); err != nil {
 		return FixCheckout{}, fmt.Errorf("move %s for %s to %s: %w", cp.Name, workKey(w), textx.ShortSHA(head), err)
 	}
 	return FixCheckout{Name: cp.Name, Path: cp.Path, Number: n, Head: head, Port: cp.Port, Env: cp.Env, MainClone: repo.MainClone}, nil
+}
+
+// fixAtWork is who of PR work's own fix sessions (owner, its owner row)
+// works in its checkout as a move of it reads them (MoveFix: paneInPath's
+// atWork): the role whose run is in flight (pending, submitted or working:
+// its agent may be changing the checkout), else nobody, its fixer waiting
+// between the turns of a held cycle for the factory's next prompt, which
+// the move comes before (fix_carry.go: the merge of a push someone else
+// made while the factory held the fixer's commits).
+func (c *copySet) fixAtWork(owner store.PR) ownAtWork {
+	return func(ctx context.Context) (string, bool, error) {
+		runs, err := c.st.RunsByPR(ctx, owner.ID)
+		if err != nil {
+			return "", false, err
+		}
+		for _, r := range runs {
+			switch r.State {
+			case store.RunPending, store.RunSubmitted, store.RunWorking:
+				return r.Role, false, nil
+			}
+		}
+		return "", false, nil
+	}
 }
 
 // mergedSchema says why fix copy cp's databases need reset_db after a merge
@@ -576,9 +599,10 @@ func (c *copySet) claimMade(ctx context.Context, owner store.PR, sl store.Slot) 
 // cut short runs again the steps not done for that head, each after its
 // guard, and never one that is done: a later claim at the same head keeps
 // what the fixer did in the checkout, and one at a newer head switches to
-// it.
+// it. atWork is who of the PR's own fix sessions works in the checkout
+// (paneInPath's; nil: every one of them holds the checkout, as at a claim).
 func (c *copySet) prepareFix(ctx context.Context, w registry.PRWork, owner store.PR, sl store.Slot, head string,
-	data func(step claimStep) error) error {
+	data func(step claimStep) error, atWork ownAtWork) error {
 	a, err := c.st.OpenAssignmentBySlot(ctx, sl.ID)
 	if err != nil {
 		return err
@@ -594,14 +618,14 @@ func (c *copySet) prepareFix(ctx context.Context, w registry.PRWork, owner store
 			})
 		}
 	}
-	moves := guarded(func(ctx context.Context) error { return c.fixGuard(ctx, w, owner, sl, head) })
+	moves := guarded(func(ctx context.Context) error { return c.fixGuard(ctx, w, owner, sl, head, atWork) })
 	if err := moves("switch", func(ctx context.Context) error { return c.switchFix(ctx, sl, a, head) }); err != nil {
 		return err
 	}
 	if data == nil {
 		return nil
 	}
-	return data(guarded(func(ctx context.Context) error { return c.fixDataGuard(ctx, w, owner, sl) }))
+	return data(guarded(func(ctx context.Context) error { return c.fixDataGuard(ctx, w, owner, sl, atWork) }))
 }
 
 // switchFix records head as the head of the claim's assignment a, the head
@@ -668,12 +692,12 @@ func (c *copySet) keepUnpushed(ctx context.Context, w registry.PRWork, sl store.
 
 // fixGuard is what the switch step of PR work w's claim runs before it
 // moves checkout sl's HEAD away: no factory pane works in it (paneInPath:
-// the PR's own fix sessions too, as yet), its HEAD is made the checkout's
-// own, its commits on no remote kept (fixOwnHead, with head the PR's remote
-// head), and magnum's slot guard lets it go (a person's agent or process in
-// it, their changes).
-func (c *copySet) fixGuard(ctx context.Context, w registry.PRWork, owner store.PR, sl store.Slot, head string) error {
-	if err := c.paneInPath(ctx, sl.Path, owner, nil, workKey(w)); err != nil {
+// at a claim the PR's own fix sessions too; at a move, MoveFix, those of
+// them atWork names), its HEAD is made the checkout's own, its commits on
+// no remote kept (fixOwnHead, with head the PR's remote head), and magnum's
+// slot guard lets it go (a person's agent or process in it, their changes).
+func (c *copySet) fixGuard(ctx context.Context, w registry.PRWork, owner store.PR, sl store.Slot, head string, atWork ownAtWork) error {
+	if err := c.paneInPath(ctx, sl.Path, owner, atWork, workKey(w)); err != nil {
 		return err
 	}
 	if err := c.fixOwnHead(ctx, w, sl, head, "the claim at the PR's head "+textx.ShortSHA(head)); err != nil {
@@ -690,8 +714,9 @@ func (c *copySet) fixGuard(ctx context.Context, w registry.PRWork, owner store.P
 // which the next step that moves it (a claim's switch to a newer head, the
 // release) keeps; a keep here would say something moved while nothing did,
 // and a HEAD recorded here unkept would count as pushed (unpushedPastClaim).
-func (c *copySet) fixDataGuard(ctx context.Context, w registry.PRWork, owner store.PR, sl store.Slot) error {
-	if err := c.paneInPath(ctx, sl.Path, owner, nil, workKey(w)); err != nil {
+// atWork is fixGuard's.
+func (c *copySet) fixDataGuard(ctx context.Context, w registry.PRWork, owner store.PR, sl store.Slot, atWork ownAtWork) error {
+	if err := c.paneInPath(ctx, sl.Path, owner, atWork, workKey(w)); err != nil {
 		return err
 	}
 	return c.slots.GuardChanges(ctx, sl)
