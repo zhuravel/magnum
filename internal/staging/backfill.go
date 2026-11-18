@@ -1,6 +1,7 @@
 package staging
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -23,8 +24,11 @@ import (
 // first-parent merges of the last backfillSince, at most backfillMax, whose
 // committer is the bot (CommitIdentity) and whose message is a deploy's,
 // and records each one whose remerge-diff is not empty, from the files the
-// clone holds. A merge whose resolution holds no line of its own leaves a
-// closed record. The env's state file
+// clone holds. The fetch holds the clone's fetch lock (Deps.FetchLock),
+// the one the slots' fetches of the same clone take; while one of them
+// holds it, the backfill waits only busyLockWait and tries again at the
+// next check, its state unwritten. A merge whose resolution holds no line
+// of its own leaves a closed record. The env's state file
 // (resolutions/<env>.backfill.json) marks it read; a backfill that failed
 // tries again after backfillRetry. One env per Tend.
 //
@@ -43,7 +47,8 @@ const (
 )
 
 // backfillState is an env's backfill: when it ran, what it read and
-// recorded, and why it failed ("" = it did not).
+// recorded, and why it failed ("" = it did not); busy, never written: it
+// did not run, the clone's fetch lock being held (lockClone).
 type backfillState struct {
 	V        int       `json:"v"`
 	At       time.Time `json:"at"`
@@ -51,6 +56,32 @@ type backfillState struct {
 	Merges   int       `json:"merges"`
 	Resolved []string  `json:"resolved,omitempty"`
 	Err      string    `json:"err,omitempty"`
+	busy     bool
+}
+
+// errCloneBusy is lockClone's answer when the clone's fetch lock stayed
+// held.
+var errCloneBusy = errors.New("a fetch into the full clone holds its fetch lock")
+
+// lockClone takes the full clone's fetch lock (Deps.FetchLock) for the
+// backfill's fetch, waiting at most busyLockWait: Tend runs on the steps'
+// goroutine, so a slot's fetch that holds the lock makes the backfill try
+// again at the next check (errCloneBusy) instead of holding the deploys'
+// steps. No FetchLock: no lock.
+func (c *Client) lockClone(ctx context.Context, clone string) (func(), error) {
+	if c.d.FetchLock == nil {
+		return func() {}, nil
+	}
+	wait, cancel := context.WithTimeout(ctx, cmp.Or(c.busyLockWait, busyLockWait))
+	defer cancel()
+	unlock, err := c.d.FetchLock(wait, clone)
+	switch {
+	case err == nil:
+		return unlock, nil
+	case ctx.Err() == nil && wait.Err() != nil:
+		return nil, errCloneBusy
+	}
+	return nil, err
 }
 
 // deployMessageRe is a deploy's merge message: "Merge branch '<ref>' into
@@ -78,6 +109,9 @@ func (c *Client) backfillRepo(ctx context.Context, repo, dir string, rr *os.Root
 			continue
 		}
 		st := c.backfillEnv(ctx, repo, dir, clone, rr, g, e)
+		if st.busy {
+			return nil // a slot fetches into the clone: the next check tries again
+		}
 		data, err := json.MarshalIndent(st, "", "  ")
 		if err == nil {
 			err = fsx.WriteFileAtomicIn(rr, e.Name+backfillSuffix, data, 0o600)
@@ -112,12 +146,22 @@ func (c *Client) backfillEnv(ctx context.Context, repo, dir, clone string, rr *o
 		return fail("the fetch", err)
 	}
 	ref := "refs/magnum/staging/" + e.Name
+	unlock, err := c.lockClone(ctx, clone)
+	switch {
+	case errors.Is(err, errCloneBusy):
+		st.busy = true
+		return st
+	case err != nil:
+		return fail("the full clone's fetch lock", err)
+	}
 	defer func() {
 		if err := g.cloneDropRef(context.WithoutCancel(ctx), gitDir, dir, ref); err != nil {
 			c.d.Log.Warn("staging: the backfill's ref not deleted", "repo", repo, "ref", ref, "err", errLine(err))
 		}
 	}()
-	if err := g.cloneFetch(ctx, gitDir, dir, repo, env, e.Branch, ref); err != nil {
+	err = g.cloneFetch(ctx, gitDir, dir, repo, env, e.Branch, ref)
+	unlock()
+	if err != nil {
 		return fail("the fetch of "+e.Branch, err)
 	}
 	merges, err := g.cloneMerges(ctx, gitDir, dir, ref, st.Since, backfillMax)

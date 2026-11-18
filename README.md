@@ -6935,8 +6935,9 @@ default branch then fails on the staging's CI with the guard's error). So the re
   the env that touch those paths. Once per env, the merges magnum's bot made before records existed (the last 60
   days, at most 200, with a deploy's message) are read in a full clone, the review pool's main clone (never the
   treeless mirror): the env's branch is fetched into `refs/magnum/staging/<env>` there (deleted after; the fetch
-  brings the env's objects that clone lacks, once), and each merge whose `git show --remerge-diff` is not empty is
-  recorded the same way.
+  brings the env's objects that clone lacks, once, and holds the clone's fetch lock, the one the slots' fetches of it
+  take: while a slot fetches, the backfill tries again a minute later), and each merge whose `git show
+  --remerge-diff` is not empty is recorded the same way.
 - **When it is stale.** At most once a minute per repository, and only when the env's tip or a record's PRs moved,
   a record is checked: its merge is on the env, every PR in it is merged into the default branch, the env's tip
   holds the commits those merges put there (the default branch was merged into the env), the tip's file still

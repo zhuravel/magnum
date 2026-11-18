@@ -204,6 +204,42 @@ func TestFetchLockHonorsContext(t *testing.T) {
 	}
 }
 
+// LockFetch is the clone's fetch lock: it waits while a fetch of the
+// clone runs (honoring ctx), and a fetch of the clone waits while it is
+// held.
+func TestLockFetchIsTheClonesFetchLock(t *testing.T) {
+	release := make(chan struct{})
+	started := make(chan struct{})
+	block := execx.Rule{Prefix: []string{"git", "-C", clone, "fetch"}, Fn: func(execx.Cmd) (execx.Result, error) {
+		close(started)
+		<-release
+		return execx.Result{}, nil
+	}}
+	c, _ := newFake(block)
+	done := make(chan error, 1)
+	go func() { done <- c.FetchBranch(context.Background(), clone, "master") }()
+	<-started
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	if _, err := c.LockFetch(ctx, clone); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("LockFetch while a fetch of the clone runs: %v, want it to wait", err)
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := c.LockFetch(context.Background(), clone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel2()
+	if err := c.FetchBranch(ctx2, clone, "other"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("a fetch while LockFetch holds the clone's lock: %v, want it to wait", err)
+	}
+	unlock()
+}
+
 func TestRevParse(t *testing.T) {
 	c, f := newFake(outRule(sha1+"\n", "git", "-C", slot, "rev-parse"))
 	got, err := c.RevParse(context.Background(), slot, "HEAD")

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/app"
 	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/gitx"
 	"github.com/zhuravel/magnum/internal/staging"
 	"github.com/zhuravel/magnum/internal/store"
 )
@@ -213,6 +215,42 @@ func TestTheStagingClientGetsTheCleanupsParts(t *testing.T) {
 	if n, err := d.FindPR(h.ctx, "talkable/talkable", "feature", "0000000000000000000000000000000000000000"); err != nil || n != 2 {
 		t.Errorf("FindPR of PR #2's branch = %d, %v", n, err)
 	}
+}
+
+// P3-2: the backfill's fetch into the review pool's main clone takes the
+// App's git's fetch lock of that clone, the one the slots' fetches of it
+// take: the staging client's FetchLock waits while the App's git holds it,
+// and takes it once free.
+func TestTheStagingBackfillTakesTheSlotsFetchLock(t *testing.T) {
+	h := newHarness(t, withStagings(nil), withFixerApp, withMirrors)
+	git := gitx.New(&execx.Fake{})
+	a := &app.App{Config: h.cfg, Runner: &execx.Fake{}, Logger: h.d.Logger, Git: git}
+	d := stagingDepsOf(a, &stagingBound{})
+	if d.FetchLock == nil {
+		t.Fatal("the staging client gets no fetch lock")
+	}
+	clone, ok := stagingFullClone(h.e, "talkable/talkable")
+	if !ok {
+		t.Fatal("no full clone of talkable/talkable")
+	}
+	unlock, err := git.LockFetch(h.ctx, clone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(h.ctx, 30*time.Millisecond)
+	defer cancel()
+	if taken, err := d.FetchLock(ctx, clone); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("FetchLock while the slots' git fetches into %s: %v, want it to wait", clone, err)
+		if err == nil {
+			taken()
+		}
+	}
+	unlock()
+	again, err := d.FetchLock(h.ctx, clone)
+	if err != nil {
+		t.Fatalf("FetchLock once the clone is free: %v", err)
+	}
+	again()
 }
 
 // A plan's words name the env's stale resolution after what the merge

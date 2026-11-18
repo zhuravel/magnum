@@ -33184,7 +33184,12 @@ skill versions); people add theirs to the sections before it, at the end of the 
     cannot be told it never pushes. The backfill reads each env's older bot merges once in a full clone (the review
     pool's main clone), never in the treeless mirror's hand-off: the branch fetched into `refs/magnum/staging/<env>`,
     deleted after, at most 200 merges of 60 days with a deploy's message and a non-empty remerge-diff. Its PR comes
-    from the message's branch through the registry; a backfilled record pushes only master's own file.
+    from the message's branch through the registry; a backfilled record pushes only master's own file. The fetch
+    holds the clone's fetch lock (the review's P3-2): gitx's per-clone lock, which the slots' fetches of that clone
+    take, exported as `LockFetch` and handed in as `Deps.FetchLock` from the App's git, so no two fetches write
+    packs or run gc in a clone review rounds read. Tend runs on the deploys' steps' goroutine, so it waits for the
+    lock at most `busyLockWait` (5 s) and, while a slot's fetch holds it, writes no state and tries again at the next
+    check. The ref's drop (`update-ref -d`) takes no lock: it writes no pack and runs no gc.
   - The stale rule (SS1): its merge is an ancestor of the env's tip; every PR in it is merged into master; the env's
     tip holds the commits those merges put on master (master was merged into the env: without it the env still has
     the PRs' branch versions, which the guard may hold together); the tip's file still holds the own lines and
@@ -33233,8 +33238,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
     of a file without the parent's line), a backfilled record whose cleaned file would hold a later PR's lines
     (the backfilled guard cut: shape b pushed), a record a plan's fetch shows on the env before a staging read after
     it (the fresh-read check cut: judged on the statuses of before the deploy), and a person's merge with the
-    deploy's message (the bot filter cut: recorded). Installs: `magnum daemon-restart --drain`. Non-test files of
-    internal/engine changed. A new key, `[staging] stale_cleanup`; no migration, no new dependencies.
+    deploy's message (the bot filter cut: recorded); and P3-2's: a backfill while gitx's lock of the clone is held
+    fetches nothing until it is free (the lock not taken), the engine's FetchLock waits while the App's git holds the
+    lock of the pool's main clone (another gitx client's lock), and LockFetch and a fetch of the clone wait for each
+    other. Installs: `magnum daemon-restart --drain`. Non-test files of internal/engine changed. A new key,
+    `[staging] stale_cleanup`; no migration, no new dependencies.
 
 ## Learned rules
 

@@ -7,6 +7,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/zhuravel/magnum/internal/gitx"
 )
 
 const credit = "app/models/credit.rb"
@@ -533,6 +536,39 @@ func TestTheBackfillRecordsAnOldResolvedMerge(t *testing.T) {
 	w.check(4, 5)
 	if got := fetches(); got != 1 {
 		t.Errorf("fetches into the full clone after a second Tend: %d, want still 1", got)
+	}
+}
+
+// P3-2: the backfill's fetch into the full clone, the main clone the
+// review slots share, takes the clone's fetch lock, gitx's, which the
+// slots' fetches of it take. While a fetch holds it, the backfill waits
+// only busyLockWait, fetches nothing, records nothing and writes no state;
+// the next check, the lock free, fetches once and records the merge.
+func TestTheBackfillsFetchWaitsForTheClonesFetchLock(t *testing.T) {
+	t.Parallel()
+	w := newStaleBase(t, credit, staleMerged)
+	resolved := w.botMerge(5, staleMerged)
+	full := w.withFullClone()
+	slots := gitx.New(w.r)
+	w.deps.FetchLock = slots.LockFetch
+	w.c = w.client()
+	defer w.c.Close()
+	w.c.busyLockWait = 20 * time.Millisecond
+	unlock, err := slots.LockFetch(t.Context(), full)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.check(4, 5)
+	if n, rec, st := w.fetchesInto(full), w.recordOf(resolved), w.backfilled(); n != 0 || rec != nil || st != nil {
+		t.Fatalf("while a slot's fetch holds the clone: %d fetches, record %+v, state %+v; want none", n, rec, st)
+	}
+	unlock()
+	w.check(4, 5)
+	if n, rec, st := w.fetchesInto(full), w.recordOf(resolved), w.backfilled(); n != 1 || rec == nil || st == nil || st.Err != "" {
+		t.Errorf("once the lock is free: %d fetches, record %+v, state %+v; want one fetch, the record and the state", n, rec, st)
+	}
+	if got := gitIn(t, w.r, full, "for-each-ref", "refs/magnum/"); got != "" {
+		t.Errorf("the backfill's ref is left in the full clone: %s", got)
 	}
 }
 

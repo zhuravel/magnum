@@ -76,15 +76,18 @@ func (b *stagingBound) pushEnv(ctx context.Context, repo, merge, target string) 
 // bot's env, and the resolver of a conflict (staging_resolve.go), whose
 // jobs work in the review slots with the App's git (a.Git); and the stale
 // resolutions' (staging_cleanup.go): [staging] stale_cleanup, the PRs'
-// states, the full clone a backfill reads in and the PR a backfilled
-// merge's branch names.
+// states, the full clone a backfill reads in, the fetch lock its fetch
+// there takes (the App's git's, which the slots' fetches of that clone
+// take) and the PR a backfilled merge's branch names.
 func stagingDepsOf(a *app.App, b *stagingBound) staging.Deps {
 	cfg := a.Config
 	ids := &stagingIDs{a: a, warned: map[string]string{}}
 	b.mirror = staging.MirrorDir(cfg.Staging.MirrorDir)
 	b.resolver = &stagingResolver{}
+	var fetchLock func(ctx context.Context, clone string) (func(), error)
 	if a.Git != nil {
 		b.resolver.git = a.Git
+		fetchLock = a.Git.LockFetch
 	}
 	return staging.Deps{
 		Git:            staging.NewGit(stagingRunner{a.Runner}),
@@ -101,6 +104,7 @@ func stagingDepsOf(a *app.App, b *stagingBound) staging.Deps {
 		StaleCleanup:   cfg.Staging.StaleCleanup,
 		PRStates:       b.prStates,
 		FullClone:      b.fullClone,
+		FetchLock:      fetchLock,
 		FindPR:         b.findPR,
 	}
 }

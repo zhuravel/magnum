@@ -314,6 +314,16 @@ func (c *Client) lockFetch(ctx context.Context, clone string) (unlock func(), er
 	}
 }
 
+// LockFetch takes clone's fetch lock, the one c's own fetches of it take,
+// waiting while one of them runs and honoring ctx, and returns its
+// release. A part of the same process that writes into the clone with git
+// of its own (the staging backfill's fetch into the review pool's main
+// clone) takes it, so it and the slots' fetches never write packs or run
+// gc there at once.
+func (c *Client) LockFetch(ctx context.Context, clone string) (unlock func(), err error) {
+	return c.lockFetch(ctx, clone)
+}
+
 // lockRetryDelay is the pause before the one retry of a fetch that lost a ref
 // lock to another process. A variable so tests can shorten it.
 var lockRetryDelay = 500 * time.Millisecond

@@ -356,6 +356,12 @@ type Deps struct {
 	// backfill reads old merges in (the main clone magnum's slots use);
 	// ok false: no backfill.
 	FullClone func(repo string) (dir string, ok bool)
+	// FetchLock takes the fetch lock of FullClone's clone, which the
+	// backfill holds while it fetches there: the lock the slots' fetches
+	// of that clone take (gitx's, per clone, in this process), so no two
+	// fetches write packs or run gc in it at once. It waits while ctx lets
+	// it and returns the release. Nil: no lock.
+	FetchLock func(ctx context.Context, clone string) (unlock func(), err error)
 	// FindPR names the PR whose head branch is branch (its head head when
 	// it says so), for a backfilled merge whose message names the branch
 	// alone; 0 when it cannot tell. Nil: such a merge's PR is not known.
