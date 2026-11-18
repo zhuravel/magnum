@@ -32990,6 +32990,67 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Installs. Non-test files of internal/engine changed (fix_decide.go, fix_external.go, and the new
     fix_decided.go): `magnum daemon-restart --drain`, besides the factory's `magnum factory install --drain`. No
     migration, no new key, no new dependencies.
+- **A fix loop that waits on magnum's re-review says so on the factory screen, and `o` opens the review's pane**
+  (2026-11-18, the live trial of the factory's fix loop, with the brief check's amendments RR1 to RR7). The
+  factory's loop on a PR pushed cycle 1 and waited, in phase reviewing, on magnum's re-review of the push, which
+  ran. The row said `agent: magnum fixes #N` with the moving mark (the narrow column kept the first clause and cut
+  "(re-review of …)"), so it read as the fixer at work. `o` went to the factory's fixer, whose pane is closed by
+  design in this phase, and said "`magnum fix …` brings it back", which would start another loop.
+  - The row (fixingWait, now rereviewWait for phase reviewing, so magnum's own loop and the factory's alike). It
+    waits on magnum, never on "agent": the fixer rests until the review ends. While magnum's row is in a round
+    (claiming, reviewing, verifying) at the loop's head: `magnum re-reviews #N at <sha7> (fix cycle 1 of 5)` with
+    the moving mark; its first clause, which clauseShort keeps, is `magnum re-reviews #N at <sha7>` (RR4, no comma or
+    "(" before the SHA). Otherwise no mark: `… next: magnum reviews <sha7> first` (a round of another head), `… next:
+    its round waits to start` (queued, rereview_pending, and every state not named here), `… next: magnum's reviews
+    are paused`, and once magnum reviewed the loop's head `magnum re-reviewed #N at <sha7>: the fix loop goes on at
+    its next turn`. The reason is what PRState tells (State, Head, ReviewedSHA). The screen reads no wait record of
+    magnum's (pr.<id>.wait), so the row cannot name quiet hours or the budget; `o` names them. The frame's
+    fingerprint is the whole data's, so magnum's row moving from queued to reviewing redraws the row (RR3).
+  - `o` (RR1, RR5). The screen's `o` on such a row already ran `magnum open`'s code (act.OpenPR, openMain), so the
+    rule is in the CLI's open path alone (openFactory): in phase reviewing with no --role, open goes on as `--role
+    <the watch's judge>` does for a PR the factory fixes, on magnum's panes, never a restore or ReqOpen. That is
+    the judge's live pane, else the first live pane of the PR's review roles in focusLivePane's order, never a fix
+    or whiteboard role's: magnum's own fixer from before the flip may still be live in magnum's session, and is no
+    part of the review. A judge whose session starts and has no pane yet is not waited for, unlike open's restore
+    path: the screen's `o` would hang up to its five minutes. With no live pane: "<ref>: the factory's fixer
+    <role> rests while magnum re-reviews <sha7>, and the loop goes on by itself after the review", then what the
+    review waits for while magnum's row waits for its round, in the status card's words for a queued PR (its
+    wait record's Sentence, else statusNextWithGate: "magnum's round: waiting for a slot"), or "no pane of
+    magnum's review is live". Never `magnum fix`. The footer's hint comes from two new fields of tui.FactoryPR,
+    Rereview and ReviewRuns: "o pane of magnum's review" while the round runs; no `o` while it waits to start, as no
+    pane of it may be live, though `o` still answers why. PRState.OpenRestores stays false for a PR the factory
+    fixes (openFacts returns before reading the sessions), so `o` asks no restore's question; a row pins it with
+    the loop in reviewing and the judge parked.
+  - Where a fix brings the fixer back (RR2). openFactoryFixer's "not at work", "no pane" and "pane is gone" answers
+    end in factoryFixerBack's words: `magnum fix <ref>` brings it back only when no loop runs (the work idle: none
+    yet, or the loop ended). Reviewing (with `--role fx-fixer`): "it rests while magnum re-reviews <sha7>, and the
+    loop goes on by itself after the review". A first cycle in line: "its fix waits in line: it starts <Starts()>".
+    Fixing: "its loop's cycle 1 of 3 is fixing: the claim of its copy and the merge of the parent come before the
+    fixer's turn, and the factory brings the fixer back at its next turn"; local_review "… is at its local review,
+    and …", pushing "… pushes its fix, and …", a next cycle in line "… waits in line, and …". Held: "its loop is held
+    for you: <the merge of the parent waits for your y | its fixer left you N calls (`magnum status <ref>` lists
+    them) | the attention its end raised stands (…) | `magnum status <ref>` says what>; `magnum fix <ref>` starts a
+    new fix in its place". The calls are counted, never quoted: their words stay on the PR's card.
+  - magnum's own loop (RR6). openMain moves to magnum's fixer only in phase fixing, so its loop in reviewing already
+    opened the judge; a row keeps it. Its row's words changed with the factory's, through fixingWait.
+  - Rows, each failing first on dba057da: internal/factory/screen_rereview_test.go (a factory loop in reviewing
+    with magnum's row in each round state: magnum, the words, the mark, the PR's Rereview and ReviewRuns; mutant
+    today's fixingWait words; the waits to start, paused, another head's round and reviewed rows with no mark, and
+    the redraw from queued to reviewing; magnum's own loop on a task's row and on your PR's row; the restore row),
+    with TestAPublishedTaskShowsItsPRsFixLoop's re-review row moved to the new words; internal/tui/
+    factory_rereview_test.go (the short form whole at 100 and 140 columns, where a loop at work shows `agent: magnum
+    fixes #4531` and no more, the hint, `o` with no y/N on magnum's open, mutant magnumsPane routing to the
+    factory's panes; no hint while the review waits); internal/cli/open_rereview_test.go (the judge's live pane;
+    its pane gone or parked and another review role live; only magnum's fixer live; the round waiting for a slot
+    and as the daemon recorded; the screen's OpenPR; `--role fx-fixer` resting; magnum's own loop focusing the
+    judge; every phase of RR2, mutant today's "brings it back"), with TestOpenOfAFactoryPRFocusesTheFactorysFixerPane's
+    held fixture now expecting the held words. The rows that keep today's behaviour (a loop at work keeps its
+    words, magnum's own loop opens the judge, no loop gets `magnum fix`) pass on dba057da too.
+  - Installs. No non-test file of internal/engine changed. The factory screen reads its rows in its own process
+    (factory.ScreenData), and `o` and `magnum open` are the CLI's code: a rebuilt binary, then the open screens
+    restarted. The factory daemon runs screen_prs.go's words too, for the PR status file (nowOf, publishedWait),
+    whose "who" maps magnum and agent alike to magnum (whoOf), so its file does not change; `magnum factory install
+    --drain` is not needed for this change. No migration, no new key, no new dependencies.
 
 ## Learned rules
 

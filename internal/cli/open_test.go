@@ -345,11 +345,13 @@ func (fo *factoryOpen) fixerAt(t *testing.T, state, agent string) {
 // live session of another role on the work's row that sorts first. A pane
 // herdr no longer has, a fixer with no pane open, no agents store, and a PR
 // the factory has no fix work of each say what is so and how to get the
-// fixer back, and queue nothing in either requests table: magnum's restore
+// fixer back (here a loop held for you, whose new fix `magnum fix` starts:
+// TestOpenOfAFactoryPRWithoutAFixerPaneSaysWhatBringsItBack has every
+// phase), and queue nothing in either requests table: magnum's restore
 // is never sent for such a PR. An owner row that does not parse is refused
 // in ruling R3's words (amendment N2), and so is magnum's fix role named.
 func TestOpenOfAFactoryPRFocusesTheFactorysFixerPane(t *testing.T) {
-	const back = "`magnum fix zhuravel/trial#5` brings it back"
+	const back = "its loop is held for you: `magnum status zhuravel/trial#5` says what; `magnum fix zhuravel/trial#5` starts a new fix in its place"
 	live := func(t *testing.T, fo *factoryOpen) {
 		t.Helper()
 		fo.fixerAt(t, store.SessionLive, "fx-fix-trial-5")

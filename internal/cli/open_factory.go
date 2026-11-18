@@ -11,24 +11,31 @@ package cli
 // of the row's node id names, never a row by its number (a task's row may
 // share it). A live pane is focused through a client of the factory's
 // session and revealed there, as openMain focuses magnum's; a fixer not at
-// work, or a pane herdr no longer has, says so and how to get the fixer
-// back (`magnum fix <ref>`), and nothing is queued: magnum's restore
-// (ReqOpen) is never sent for such a PR. --role naming one of magnum's
-// review roles keeps open's rule for magnum's panes, the restore aside;
-// magnum's fix role does not fix the PR, and is refused.
+// work, or a pane herdr no longer has, says so and what brings the fixer
+// back by where its loop is (factoryFixerBack: `magnum fix <ref>` only when
+// no loop runs), and nothing is queued: magnum's restore (ReqOpen) is never
+// sent for such a PR. While the loop waits on magnum's re-review of its
+// push, its fixer rests, and open with no --role opens the pane of magnum's
+// review instead (openFactoryReview). --role naming one of magnum's review
+// roles keeps open's rule for magnum's panes, the restore aside; magnum's
+// fix role does not fix the PR, and is refused.
 
 import (
 	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/factory/runtime"
+	"github.com/zhuravel/magnum/internal/factoryread"
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/reveal"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/textx"
 )
 
 // isFactoryFixer reports whether role s (a name or an alias) is the
@@ -65,21 +72,163 @@ func openFactoryRole(cfg *config.Config, t actTarget, label, role string) (bool,
 	return false, nil
 }
 
+// openFactory is `magnum open` of PR t, which the factory fixes, with no
+// --role or with the factory's fixer named (openFactoryRole), and so the
+// screens' o: while the factory's fix loop waits on magnum's re-review of
+// its push and no role is named, the pane of magnum's review
+// (openFactoryReview: its fixer rests then); else the factory's fixer's
+// (openFactoryFixer). The loop is read once, from the factory's registry.
+func openFactory(ctx context.Context, c *Context, d *actDeps, t actTarget, label string, o openOpts) int {
+	loop, err := factoryLoopOf(ctx, d, t)
+	if err == nil && loop.Phase == registry.PRWorkReviewing && strings.TrimSpace(o.role) == "" {
+		return openFactoryReview(ctx, c, d, t, label, o, loop)
+	}
+	return openFactoryFixer(ctx, c, d, t, label, o, loop, err)
+}
+
+// openFactoryReview opens magnum's review of the push the factory's fix
+// loop on PR t waits on (its phase reviewing): its fixer rests until the
+// review ends, so open goes on as --role <the watch's judge> does for a PR
+// the factory fixes, on magnum's panes and never with a restore (o.factory:
+// no ReqOpen): the judge's live pane, else the first live pane of the PR's
+// review roles (focusLivePane's order: the judge's first, then the others
+// in the order they started; magnum's fix and whiteboard roles are no part
+// of a review, and its fixer from before the flip is not the factory's).
+// With none, the error says that the fixer rests while magnum re-reviews
+// the loop's head, that the loop goes on by itself after the review, and
+// what magnum's round waits for while it waits to start
+// (factoryReviewWaits); never `magnum fix`, which would start another loop.
+func openFactoryReview(ctx context.Context, c *Context, d *actDeps, t actTarget, label string, o openOpts, loop factoryread.FixLoop) int {
+	o.factory = true
+	fixer, _ := factoryFixer(d.Cfg, t.full())
+	fixer = cmp.Or(fixer, config.FactoryFixerRole)
+	sha, judge := textx.ShortSHA(cmp.Or(loop.Head, t.PR.HeadSHA)), actJudgeFor(d.Cfg, t.full())
+	res := actFocusResult{PR: label, URL: t.PR.URL, Role: judge,
+		Note: fmt.Sprintf("magnum's re-review of %s: the factory's fixer %s rests until it ends", sha, fixer)}
+	sess, err := d.Store.LiveSessionByPRRole(ctx, t.PR.ID, judge)
+	switch {
+	case err != nil && !errors.Is(err, store.ErrNotFound):
+		return openFail(c, o, res, err)
+	case err == nil && cmp.Or(store.Deref(sess.AgentName), store.Deref(sess.HerdrPaneID)) != "":
+		saved := res
+		if err := d.focus(ctx, &res, sess, o.noReveal, o.newWindow); !herdr.IsCode(err, herdr.CodeAgentNotFound) {
+			return openShown(c, o, res, err)
+		}
+		res = saved // its pane is gone: a live pane of the review's other roles
+	}
+	note := fmt.Sprintf("magnum's re-review of %s: the %s has no live pane; focused %%s", sha, actRoleName(judge))
+	review := func(role string) bool {
+		return role != judge && !slices.ContainsFunc(d.Cfg.AllRoles(), func(r config.Role) bool { return (r.Fix || r.Whiteboard) && r.Matches(role) })
+	}
+	if ok, err := d.focusLivePaneOf(ctx, &res, t.PR.ID, judge, note, o, review); ok || err != nil {
+		return openShown(c, o, res, err)
+	}
+	return openFail(c, o, res, fmt.Errorf("%s: the factory's fixer %s %s; %s", label, fixer, factoryRests(sha), factoryReviewWaits(ctx, d, t, label)))
+}
+
+// factoryRests is what a fixer of the factory's does while its loop waits
+// on magnum's re-review of the head (sha7) it pushed.
+func factoryRests(sha string) string {
+	return fmt.Sprintf("rests while magnum re-reviews %s, and the loop goes on by itself after the review", sha)
+}
+
+// factoryReviewWaits is what openFactoryReview says of magnum's round of PR
+// t (named label) when no pane of it is live: what the round waits for
+// while it waits to start (queued, rereview_pending), in the words the
+// status card has for such a PR (the daemon's wait, engine.Wait.Sentence,
+// else statusNextWithGate), else that no pane of the review is live.
+func factoryReviewWaits(ctx context.Context, d *actDeps, t actTarget, label string) string {
+	if t.PR.State != store.PRQueued && t.PR.State != store.PRRereviewPending {
+		return "no pane of magnum's review is live"
+	}
+	if w, ok := statusWait(ctx, d.Store, t.PR); ok {
+		return w.Sentence(label, d.now())
+	}
+	return "magnum's round: " + statusNextWithGate(ctx, d.Store, t.PR, d.now())
+}
+
+// openShown ends an open that focused res's pane: err is what the reveal
+// said (openFail), else res printed, as JSON with --json.
+func openShown(c *Context, o openOpts, res actFocusResult, err error) int {
+	if err != nil {
+		return openFail(c, o, res, err)
+	}
+	if o.json {
+		_ = writeJSON(c.Stdout, res)
+		return 0
+	}
+	fmt.Fprintln(c.Stdout, actFocusLine(res))
+	return 0
+}
+
+// factoryFixerBack is what brings the factory's fixer of PR label back
+// when no pane of it is open, by where its loop is (loop): `magnum fix
+// <ref>` only when no loop runs (its work idle: none yet, or the loop
+// ended), as a fix is then what brings the fixer back. A running loop never
+// gets it: one that waits on magnum's re-review of its push rests its fixer
+// and goes on by itself after the review; a first cycle in line starts when
+// the factory's verdict says (FixLoop.Starts); a loop held for you names what
+// waits for you (factoryHeldFor), with `magnum fix` only as the way to start
+// a new fix in its place; any other step of a running loop (fixing while the
+// claim of its copy and the merge of the parent run first, its local
+// review, its push, a next cycle in line) is named, and the factory brings
+// the fixer back at its next turn.
+func factoryFixerBack(loop factoryread.FixLoop, label string) string {
+	step := fmt.Sprintf("its loop's cycle %d of %d", loop.Cycle, loop.Cap)
+	const next = ", and the factory brings the fixer back at its next turn"
+	switch {
+	case loop.Phase == registry.PRWorkReviewing:
+		return "it " + factoryRests(textx.ShortSHA(loop.Head))
+	case loop.Queued():
+		return "its fix waits in line: it starts " + loop.Starts()
+	case loop.Phase == registry.PRWorkHeld:
+		return fmt.Sprintf("its loop is held for you: %s; `magnum fix %s` starts a new fix in its place", factoryHeldFor(loop, label), label)
+	case loop.Phase == registry.PRWorkFixing:
+		return step + " is fixing: the claim of its copy and the merge of the parent come before the fixer's turn" + next
+	case loop.Phase == registry.PRWorkLocalReview:
+		return step + " is at its local review" + next
+	case loop.Phase == registry.PRWorkPushing:
+		return step + " pushes its fix" + next
+	case loop.Running(): // a next cycle in line
+		return step + " waits in line" + next
+	}
+	return fmt.Sprintf("`magnum fix %s` brings it back", label)
+}
+
+// factoryHeldFor is what the factory's loop held for you on PR label waits
+// for, as its records name it: the merge of the parent it holds for your y,
+// the calls its fixer left you (counted: their words stay in the PR's
+// card), the attention its end raised while it stands; else where to read
+// it.
+func factoryHeldFor(loop factoryread.FixLoop, label string) string {
+	status := fmt.Sprintf("`magnum status %s`", label)
+	switch a := loop.Attention; {
+	case loop.HeldMerge != nil:
+		return "the merge of the parent waits for your y"
+	case len(loop.NeedsYou) > 0:
+		return fmt.Sprintf("its fixer left you %s (%s lists them)", textx.Count(len(loop.NeedsYou), "call", "calls"), status)
+	case a != nil && a.Lifted.IsZero() && a.Refused == "":
+		return "the attention its end raised stands (" + status + " says it)"
+	}
+	return status + " says what"
+}
+
 // openFactoryFixer focuses the pane of the factory's fixer of PR t, which
 // the factory fixes, through a client of the factory's herdr session, and
 // reveals that session in the configured terminal (unless --no-reveal).
-// Its fix work comes from the factory's registry, its session from the
-// factory's agents store; what keeps it from a live pane is the error, with
-// how to get the fixer back, and nothing is queued.
-func openFactoryFixer(ctx context.Context, c *Context, d *actDeps, t actTarget, label string, o openOpts) int {
+// Its fix work comes from the factory's registry (loop, or lerr, why it
+// could not be read), its session from the factory's agents store; what
+// keeps it from a live pane is the error, with what brings the fixer back
+// (factoryFixerBack), and nothing is queued.
+func openFactoryFixer(ctx context.Context, c *Context, d *actDeps, t actTarget, label string, o openOpts, loop factoryread.FixLoop,
+	lerr error) int {
 	role, _ := factoryFixer(d.Cfg, t.full())
 	role = cmp.Or(role, config.FactoryFixerRole)
 	res := actFocusResult{PR: label, URL: t.PR.URL, Role: role}
-	back := fmt.Sprintf("`magnum fix %s` brings it back", label)
-	loop, err := factoryLoopOf(ctx, d, t)
+	back := factoryFixerBack(loop, label)
 	switch {
-	case err != nil:
-		return openFail(c, o, res, fmt.Errorf("%s: the factory's fix loop cannot be read (%w), so neither can its fixer's pane", label, err))
+	case lerr != nil:
+		return openFail(c, o, res, fmt.Errorf("%s: the factory's fix loop cannot be read (%w), so neither can its fixer's pane", label, lerr))
 	case loop.Work == 0:
 		return openFail(c, o, res, fmt.Errorf("%s: the factory's fixer %s has not worked on this PR: `magnum fix %s` starts it", label, role, label))
 	}
