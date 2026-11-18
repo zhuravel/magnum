@@ -57,8 +57,11 @@ type handedResult struct {
 // ended the loop; else the settle confirms the push.
 func (e *Engine) handedPush(ctx context.Context, w registry.PRWork, t *fixerTurn, rep fixwork.FixReport) (stop bool) {
 	git := e.mergeGit()
-	if git == nil || t.Local != nil && t.Local.Carried != "" { // fix_carry.go: the carry's merge is no merge of the base
+	switch {
+	case git == nil:
 		return false
+	case t.Local != nil && t.Local.Carried != "": // fix_carry.go: the carry's merge is no merge of the base
+		return e.carriedHanded(ctx, git, w, t, rep)
 	}
 	run, why := e.fixRunOf(ctx, w)
 	if why != "" || run.pr.BaseRef == "" {
@@ -120,6 +123,44 @@ func (e *Engine) handedPush(ctx context.Context, w registry.PRWork, t *fixerTurn
 		return err
 	})
 	e.fixNote(ctx, w, "handed: runs", fmt.Sprintf("magnum pushes the fixer's merge %s off the loop: the settle waits", textx.ShortSHA(head)))
+	return true
+}
+
+// carriedHanded is handedPush of a push turn t of PR work w in a cycle
+// that carried someone else's push into the fixer's held commits
+// (t.Local.Carried; P3-6 of the carry's review). No merge is handed over
+// from such a push: it carries the carry's merge, someone else's commits
+// and the fixer's beside any merge of the base, and magnum pushes a merge
+// that brings workflow changes with its own Workflows token for the merge
+// of the base alone (HandedMergeOf; U3: never beside the fixer's commits).
+// So a push whose change from the turn's HeadBefore holds workflow files,
+// which the pane's token may not push (`magnum push` hands it over), and
+// that GitHub does not have, ends the loop needing you with the merge by
+// hand, as U3's refusal does, the checkout's HEAD kept under its ref
+// (keptWords); every other push is the confirmation's (false).
+func (e *Engine) carriedHanded(ctx context.Context, git MergeGit, w registry.PRWork, t *fixerTurn, rep fixwork.FixReport) bool {
+	head, err := git.RevParse(ctx, t.CheckoutPath, "HEAD")
+	if err != nil || head == t.HeadBefore {
+		return false
+	}
+	if head != t.Local.Carried && !slices.ContainsFunc(rep.Pushed, func(c fixwork.FixCommit) bool { return strings.HasPrefix(head, c.SHA) }) {
+		return false // the confirmation says what is wrong
+	}
+	var workflows []string
+	if err := git.Isolated(ctx, t.CheckoutPath, func(iso string) (err error) {
+		workflows, err = git.ChangedPaths(ctx, iso, t.HeadBefore, head, fixwork.WorkflowsPath)
+		return err
+	}); err != nil || len(workflows) == 0 {
+		return false
+	}
+	run, why := e.fixRunOf(ctx, w)
+	if why != "" || e.gitHubHead(ctx, w) != t.HeadBefore { // pushed by the pane, the branch moved, or GitHub did not say: the confirmation judges it
+		return false
+	}
+	refused := fmt.Sprintf("its push after the factory's merge %s of someone else's push carries workflow changes (%s), which magnum "+
+		"pushes with its own Workflows token only for a merge of the base alone, never beside the fixer's commits or another merge",
+		textx.ShortSHA(t.Local.Carried), textx.Count(len(workflows), "file", "files"))
+	e.handRefused(ctx, w, *t, run, refused+e.keptWords(ctx, w, t.Local.Base, head))
 	return true
 }
 

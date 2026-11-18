@@ -33055,9 +33055,14 @@ skill versions); people add theirs to the sections before it, at the end of the 
     fixLocalRounds + 2 rounds. After the fixer's own merge a round always runs.
   - The push (HC5): confirmTurnPush confirms a HEAD that is the carry's merge, which the fixer's report need not
     list; the push prompt and the local round's description name the merge; handedPush reads no merge in a cycle
-    that carried (the carry's merge is no merge of the base), and fix-sync refuses a range that holds it (its own
-    rule against a merge among the fixer's commits), so an "Update branch" after a carry is a rejected push the
-    factory carries again.
+    that carried (the carry's merge is no merge of the base), but a push of such a cycle whose change from the new
+    head holds workflow files, which the pane's token may not push and GitHub does not have (a fixer's merge of a
+    base that brought them, U1, beside the carry's merge), ends the loop needing you with the merge by hand, the
+    checkout's HEAD kept under refs/magnum/factory-kept/ (carriedHanded, the review's P3-6): it ended unconfirmed,
+    nothing kept. Not handed over: magnum's Workflows token carries a merge of the base alone, never beside the
+    fixer's commits or another merge (HandedMergeOf, U3), so the handed push would refuse it in U3's words anyway.
+    fix-sync refuses a range that holds the carry's merge (its own rule against a merge among the fixer's
+    commits), so an "Update branch" after a carry is a rejected push the factory carries again.
   - The conflict turn: merge-tree's paths (the checkout never leaves the held head), or a fix role that is no
     fixer App, give the fixer one more held turn in the same conversation (carryText: the new head to merge and
     the held head to reset to, by SHA, the paths backquoted, never PR text). The skill's new "The carry merge"
@@ -33084,7 +33089,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
     loop during the move (the record left), a move that keeps failing (no bound; no poll between the tries), a move
     that waits while you are in the fixer's pane (a pane's wait counted as a failure), MoveFix and FixAtWork with
     you in the fixer's pane (fixAtWork reading the runs alone), IsolatedWrite's gc config with a real git (none
-    written).
+    written), a push prompt the fixer kind's pause holds for ten ticks reading GitHub's head once, then once as
+    the pause lifts (a read every tick), a carried push with workflow changes ending needing you with its head kept
+    (handedPush skipping a carried cycle).
   - Installs: `magnum factory install --drain` (the factory's code and the skill it copies at its start), and
     `magnum daemon-restart --drain` for the skill magnum's daemon copies, though its fixer never gets the carry
     prompt. No non-test file of internal/engine changed. No migration, no new key, no new dependencies.
