@@ -54,7 +54,11 @@ func (c *Client) Isolated(ctx context.Context, dir string, fn func(iso string) e
 // blobs, a commit-tree's commit) is in dir's objects once fn returns, and
 // dir's work trees can switch to it, while git still reads none of dir's
 // config, attributes, hooks, refs, index or commit-graph. A commit it
-// writes is on no ref of dir's: the repository's refs go with it.
+// writes is on no ref of dir's: the repository's refs go with it. Only
+// plumbing runs there (merge-tree, commit-tree, rev-list, merge-base): the
+// repository has no refs, so a gc or a prune there would take every object
+// that only dir's refs reach for unreachable, and its config turns both
+// off (noPrune: gc.auto=0, gc.pruneExpire=never, maintenance.auto=false).
 func (c *Client) IsolatedWrite(ctx context.Context, dir string, fn func(iso string) error) error {
 	iso, done, err := c.isolate(ctx, dir, true)
 	if err != nil {
@@ -96,6 +100,9 @@ func (c *Client) isolate(ctx context.Context, dir string, write bool) (string, f
 		if err := os.Symlink(filepath.Join(common, "objects"), objects); err != nil {
 			return fail("objects", err)
 		}
+		if err := appendFile(filepath.Join(tmp, "config"), noPrune); err != nil {
+			return fail("config", err)
+		}
 	} else {
 		info := filepath.Join(tmp, "objects", "info")
 		if err := os.MkdirAll(info, 0o700); err != nil {
@@ -109,6 +116,24 @@ func (c *Client) isolate(ctx context.Context, dir string, write bool) (string, f
 		return fail("the clone's shallow list", err)
 	}
 	return gitDirPrefix + tmp, done, nil
+}
+
+// noPrune is what IsolatedWrite's repository adds to the config git init
+// wrote: no automatic gc or maintenance, and no prune of an unreachable
+// object by any gc, since its objects are the clone's and it has no refs.
+const noPrune = "[gc]\n\tauto = 0\n\tpruneExpire = never\n[maintenance]\n\tauto = false\n"
+
+// appendFile appends text to the file at path, which must exist.
+func appendFile(path, text string) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		return err
+	}
+	if _, err := f.WriteString(text); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 // copyShallow copies the shallow file of the git directory common (the

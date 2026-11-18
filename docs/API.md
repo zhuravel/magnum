@@ -25843,8 +25843,12 @@ func (c *Client) IsolatedWrite(ctx context.Context, dir string, fn func(iso stri
     an alternate), so what git writes there (a merge-tree's trees and blobs,
     a commit-tree's commit) is in dir's objects once fn returns, and dir's
     work trees can switch to it, while git still reads none of dir's config,
-    attributes, hooks, refs, index or commit-graph. A commit it writes is on no
-    ref of dir's: the repository's refs go with it.
+    attributes, hooks, refs, index or commit-graph. A commit it writes is on
+    no ref of dir's: the repository's refs go with it. Only plumbing runs there
+    (merge-tree, commit-tree, rev-list, merge-base): the repository has no refs,
+    so a gc or a prune there would take every object that only dir's refs
+    reach for unreachable, and its config turns both off (noPrune: gc.auto=0,
+    gc.pruneExpire=never, maintenance.auto=false).
 
 func (c *Client) KeepCommit(ctx context.Context, dir, ref, sha string) error
     KeepCommit points ref, under refs/magnum/ but never the review's

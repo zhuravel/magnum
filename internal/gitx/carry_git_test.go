@@ -147,3 +147,31 @@ func TestIsolatedWriteLeavesItsMergeInTheClonesObjects(t *testing.T) {
 		t.Errorf("the clone's objects after the repository went: %v", err)
 	}
 }
+
+// IsolatedWrite's repository has no refs, and its objects are the clone's:
+// a gc or a prune there would take every object only the clone's refs
+// reach for unreachable. Its config, as git reads it there, turns every
+// automatic gc and maintenance off and keeps unreachable objects from any
+// gc's prune, and the clone's objects stay after a `git gc --auto` there.
+// Mutant: no config written.
+func TestIsolatedWriteTurnsGcAndMaintenanceOff(t *testing.T) {
+	f := newCarryFixture(t)
+	held := f.on(f.base, map[string]string{"other.txt": "held\n"})
+	want := map[string]string{"gc.auto": "0", "gc.pruneExpire": "never", "maintenance.auto": "false"}
+	ctx := context.Background()
+	if err := f.c.IsolatedWrite(ctx, f.dir, func(iso string) error {
+		for key, value := range want {
+			res, err := f.r.Run(ctx, gitCommand(iso, call{label: "config"}, []string{"config", "--get", key}))
+			if got := strings.TrimSpace(string(res.Stdout)); err != nil || got != value {
+				t.Errorf("git config %s in IsolatedWrite's repository = %q, %v; want %q", key, got, err, value)
+			}
+		}
+		_, err := f.r.Run(ctx, gitCommand(iso, call{label: "gc", mutates: true}, []string{"gc", "--auto", "--quiet"}))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.git(f.dir, "cat-file", "-t", held); got != "commit" {
+		t.Errorf("the clone has %s as %q after a gc in IsolatedWrite's repository, want the commit", held, got)
+	}
+}
