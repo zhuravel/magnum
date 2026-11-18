@@ -56,6 +56,33 @@ type fakeStaging struct {
 	effects        map[string][]staging.Effect
 	cancels        []staging.EffectID
 	cancelErr      error
+	// Tend records the repositories of each call and fails with tendErr;
+	// ConfirmCleanup records its ids and fails with confirmErr.
+	tends      [][]string
+	tendErr    error
+	confirms   []staging.EffectID
+	confirmErr error
+}
+
+func (f *fakeStaging) Tend(_ context.Context, repos []string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.tends = append(f.tends, slices.Clone(repos))
+	return f.tendErr
+}
+
+func (f *fakeStaging) ConfirmCleanup(_ context.Context, id staging.EffectID) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.confirms = append(f.confirms, id)
+	return f.confirmErr
+}
+
+// tendCount is how many Tends f was asked.
+func (f *fakeStaging) tendCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.tends)
 }
 
 // fakePlan is one Plan call, fakeDeploy one Deploy call.

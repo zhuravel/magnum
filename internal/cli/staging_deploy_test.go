@@ -306,3 +306,49 @@ func TestTheDashboardRowsCarryTheirPRsStagings(t *testing.T) {
 		t.Fatalf("without staging envs: %+v", s)
 	}
 }
+
+// --clean gives the operator's word to a stale resolution's cleanup that
+// waits for it: with --yes it queues staging_cleanup naming the effect at
+// once; without a terminal and without --yes it queues nothing; it names
+// an effect alone.
+func TestStagingCleanGivesTheWordToAWaitingCleanup(t *testing.T) {
+	h, _ := stagingHarness(t)
+	h.pid = 4242
+	h.stagingDaemon("")
+	if code := h.cmd("staging", "--clean", "void-5-20261118t100000-c1c1", "--yes"); code != 0 {
+		t.Fatalf("exit %d: %s%s", code, h.out.String(), h.errb.String())
+	}
+	reqs := h.requests()
+	if len(reqs) != 1 || reqs[0].Kind != engine.ReqStagingCleanup ||
+		actDecode[engine.StagingCleanupPayload](t, reqs[0].Payload).Effect != "void-5-20261118t100000-c1c1" {
+		t.Fatalf("requests %+v", reqs)
+	}
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--clean", "void-5-x"}, "--clean asks y/N on a terminal"},
+		{[]string{"5", "--clean", "void-5-x"}, "--clean names a cleanup's effect, alone"},
+		{[]string{"--clean", "void-5-x", "--cancel", "void-5-y"}, "--clean names a cleanup's effect, alone"},
+	} {
+		h.errb.Reset()
+		if code := h.cmd("staging", c.args...); code != 2 {
+			t.Errorf("%v: exit %d, want 2: %s", c.args, code, h.errb.String())
+		}
+		actContains(t, h.errb.String(), c.want)
+	}
+	if got := len(h.requests()); got != 1 {
+		t.Errorf("requests after the refusals: %d, want the one", got)
+	}
+}
+
+// A plan's stale resolution goes into the deploy's question.
+func TestTheStagingQuestionNamesTheEnvsStaleResolution(t *testing.T) {
+	stale := "staging-void holds a stale resolution of 5e5e5e5 (app/models/credit.rb): magnum's cleanup void-2-x runs first"
+	ans := engine.StagingDeployAnswer{Ref: "talkable/talkable#5", Head: "abc1234", Pusher: "fixer-app[bot]",
+		Envs: []engine.StagingPlanEnv{{Env: "void", Branch: "staging-void", Clean: true, Stale: stale}}}
+	q, _, _, ok := StagingQuestion("talkable#5", ans)
+	if !ok || !strings.Contains(q, stale) {
+		t.Errorf("question %q, want the stale resolution's words", q)
+	}
+}

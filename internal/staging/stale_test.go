@@ -70,8 +70,8 @@ func TestAStaleResolutionIsCleanedByMagnumItself(t *testing.T) {
 
 // The resolution is still right while PR 4 is open and live on void: PR 5
 // landed and master is merged into void (a coworker kept void's side of
-// the file), but nothing is cleaned, pushed or
-// reported; the record says why.
+// the file), but nothing is cleaned, pushed or reported; the record says
+// why.
 func TestAResolutionWhoseOtherPRIsLiveIsStillRight(t *testing.T) {
 	t.Parallel()
 	w := newStaleWorld(t, credit)
@@ -135,6 +135,32 @@ func TestAnotherPRsLinesInTheFileStay(t *testing.T) {
 	}
 	if !slices.Equal(changed, []string{"-" + staleGuard}) {
 		t.Errorf("the cleanup's diff: %q, want the guard's deletion alone", changed)
+	}
+}
+
+// The resolution wrote two lines of its own, and master took the second
+// in with its combination: the cleanup takes out the first alone, and the
+// file is master's.
+func TestALineTheDefaultBranchTookInStays(t *testing.T) {
+	t.Parallel()
+	audit := "    audit(x)"
+	merged := slices.Concat(staleMerged[:7], []string{audit}, staleMerged[7:])
+	master := slices.Concat(staleMaster[:6], []string{audit}, staleMaster[6:])
+	w := newStaleWorldWith(t, credit, merged)
+	if rec := w.record(); len(rec.Paths[0].Hunks) != 2 {
+		t.Fatalf("the record's hunks: %+v, want the guard and the audit", rec.Paths[0].Hunks)
+	}
+	w.land(5, staleA)
+	w.land(4, master)
+	w.mergeIntoStaging("master")
+	before := w.run.pushed()
+	w.check()
+	e := w.finish(w.c, w.cleanup(w.c).ID)
+	if e.State != EffectDone || w.pushedAfter(before) != 1 {
+		t.Fatalf("the cleanup: %+v, pushes %d, want done with one push", e, w.pushedAfter(before))
+	}
+	if got := w.fileAt(e.Merge); got != text(master) {
+		t.Errorf("the cleaned file:\n%s\nwant master's, the audit kept", got)
 	}
 }
 

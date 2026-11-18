@@ -102,7 +102,15 @@ func (c *Client) tendRepo(ctx context.Context, repo string) error {
 		return errors.Join(errs...)
 	}
 	errs = append(errs, c.backfillRepo(ctx, repo, dir, rr, g), c.checkRecords(ctx, repo, dir, root, rr, g))
-	return errors.Join(errs...)
+	return errors.Join(slices.DeleteFunc(errs, func(err error) bool { return errors.Is(err, errMirrorBusy) })...)
+}
+
+// tendMirror runs fn, Tend's git, under the mirror's flock, waiting for it
+// only busyLockWait: Tend runs after each Step on the same goroutine, and a
+// Refresh's fetch that holds the mirror makes it try again at the next
+// Step (errMirrorBusy, which Tend does not count as a failure).
+func (c *Client) tendMirror(ctx context.Context, dir string, fn func() error) error {
+	return c.underMirrorFor(ctx, dir, cmp.Or(c.busyLockWait, busyLockWait), fn)
 }
 
 // checkRecords checks repo's records that are due: open or needing the
@@ -112,6 +120,7 @@ func (c *Client) tendRepo(ctx context.Context, repo string) error {
 func (c *Client) checkRecords(ctx context.Context, repo, dir string, root, rr *os.Root, g cleanGit) error {
 	journals := readJournals(root)
 	var due []*resolution
+	ended := map[*resolution]bool{} // cleaning, its effect ended: a state to write
 	now := c.d.Now()
 	for _, rec := range readRecords(rr) {
 		if rec.State == recClosed && now.Sub(cmp.Or(rec.CheckedAt, rec.At)) > keepClosed {
@@ -125,7 +134,7 @@ func (c *Client) checkRecords(ctx context.Context, repo, dir string, root, rr *o
 			if i >= 0 && (journals[i].live() || journals[i].Await && journals[i].State == EffectNeedsYou) {
 				continue
 			}
-			rec.State = recOpen
+			rec.State, ended[rec] = recOpen, true
 			if i >= 0 && journals[i].State == EffectNeedsYou {
 				rec.State, rec.Why = recNeedsYou, journals[i].Why
 			}
@@ -157,7 +166,7 @@ func (c *Client) checkRecords(ctx context.Context, repo, dir string, root, rr *o
 	}
 	var refs map[string]string
 	var base string
-	if err := c.underMirror(ctx, dir, func() error {
+	if err := c.tendMirror(ctx, dir, func() error {
 		var err error
 		if base, err = c.d.Git.Base(ctx, dir, repo); err != nil {
 			return err
@@ -173,11 +182,13 @@ func (c *Client) checkRecords(ctx context.Context, repo, dir string, root, rr *o
 		tip := refs["refs/heads/"+rec.Env.Branch]
 		k := checkKey(rec, tip, states, st, now)
 		if k == rec.Checked {
-			errs = append(errs, writeRecord(rr, rec)) // a state its effect's end changed
+			if ended[rec] {
+				errs = append(errs, writeRecord(rr, rec))
+			}
 			continue
 		}
 		var v verdict
-		err := c.underMirror(ctx, dir, func() error {
+		err := c.tendMirror(ctx, dir, func() error {
 			var err error
 			v, err = c.judge(ctx, g, dir, env, rec, tip, refs["refs/heads/"+base], states, st)
 			return err
@@ -586,14 +597,20 @@ func (r *stepRun) cleaned(ctx context.Context, g cleanGit, env map[string]string
 	if i < 0 {
 		return nil, safePath(cp.Path) + " is not in the record", nil
 	}
-	f := staleFile{path: rec.Paths[i], tip: b, master: blob{Absent: true}}
 	lines := splitLines(b.Data)
-	for _, h := range rec.Paths[i].Hunks {
-		if at, how := locate(lines, h); how == hunkFound {
-			f.at, f.n = append(f.at, at), append(f.n, len(h.Lines))
+	var runs, lens []int
+	for _, k := range cp.Hunks { // the plan's: those the default branch does not hold
+		if k < 0 || k >= len(rec.Paths[i].Hunks) {
+			return nil, "the plan names a hunk the record of " + safePath(cp.Path) + " lacks", nil
 		}
+		h := rec.Paths[i].Hunks[k]
+		at, how := locate(lines, h)
+		if how != hunkFound {
+			return nil, "the resolution's lines are not where the plan found them in " + safePath(cp.Path), nil
+		}
+		runs, lens = append(runs, at), append(lens, len(h.Lines))
 	}
-	out, ok := withoutRuns(lines, f.at, f.n)
+	out, ok := withoutRuns(lines, runs, lens)
 	if !ok {
 		return nil, "the resolution's runs overlap in " + safePath(cp.Path), nil
 	}

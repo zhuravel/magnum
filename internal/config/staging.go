@@ -21,7 +21,23 @@ type Staging struct {
 	// is not mounted leaves every staging status unknown, and nothing is
 	// created there.
 	MirrorDir string `toml:"mirror_dir"`
+	// StaleCleanup is what magnum's daemon does with a stale resolution, a
+	// resolver's merge whose own lines (in neither parent) stayed on a
+	// staging branch after both PRs landed in the default branch with
+	// another combination and the default branch was merged into the env:
+	// StaleCleanupPush (the default) takes those lines out and pushes the
+	// commit by itself, telling you after; StaleCleanupAsk writes that
+	// cleanup and waits for your word (`magnum staging --clean <effect>`);
+	// StaleCleanupOff only reports it.
+	StaleCleanup string `toml:"stale_cleanup"`
 }
+
+// The values of [staging] stale_cleanup.
+const (
+	StaleCleanupPush = "push"
+	StaleCleanupAsk  = "ask"
+	StaleCleanupOff  = "off"
+)
 
 // StagingBranchPattern is what a [[factory.repo.staging]] branch must match:
 // a deploy (R46) pushes only to a staging-<name> branch.
@@ -58,8 +74,12 @@ func (c *Config) expandStaging() {
 // validateStaging checks [staging]: mirror_dir is absolute after ~ expands
 // (or empty, without a layout), and neither /Volumes nor a volume's root
 // (/Volumes/<name>), the directories a volume mounts on, where a mirror
-// would be written on the system disk while the volume is away.
+// would be written on the system disk while the volume is away; and
+// stale_cleanup is push, ask or off.
 func (c *Config) validateStaging() []error {
+	if m := c.Staging.StaleCleanup; !slices.Contains([]string{StaleCleanupPush, StaleCleanupAsk, StaleCleanupOff}, m) {
+		return []error{fmt.Errorf("staging.stale_cleanup must be %q, %q or %q, got %q", StaleCleanupPush, StaleCleanupAsk, StaleCleanupOff, m)}
+	}
 	d := c.Staging.MirrorDir
 	switch clean := filepath.Clean(d); {
 	case d == "":

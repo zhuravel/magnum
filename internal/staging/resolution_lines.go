@@ -126,7 +126,7 @@ func myers(a, b []string) ([][2]int, error) {
 func backtrack(trace [][]int, n, m int) [][2]int {
 	var out [][2]int
 	x, y := n, m
-	for d := len(trace) - 1; d >= 0; d-- {
+	for d := range slices.Backward(trace) {
 		k := x - y
 		px, py := 0, 0
 		if d > 0 {
@@ -298,18 +298,19 @@ func withoutRuns(lines []string, at, n []int) ([]string, bool) {
 	return out, true
 }
 
-// onlyDeletes reports whether the shortest edit script from old to new only
-// deletes lines of old, each one of own: new adds nothing and changes no
-// line of old's but those (SS2's shape b, checked by the diff itself).
-func onlyDeletes(old, new []string, own [][]string) bool {
-	mt, err := matchOf(old, new)
+// onlyDeletes reports whether the shortest edit script from old to cleaned
+// only deletes lines of old, each one of own: cleaned adds nothing and
+// changes no line of old's but those (SS2's shape b, checked by the diff
+// itself).
+func onlyDeletes(old, cleaned []string, own [][]string) bool {
+	mt, err := matchOf(old, cleaned)
 	if err != nil {
 		return false
 	}
 	kept := make([]bool, len(old))
 	for _, i := range mt {
 		if i < 0 {
-			return false // a line new adds
+			return false // a line cleaned adds
 		}
 		kept[i] = true
 	}

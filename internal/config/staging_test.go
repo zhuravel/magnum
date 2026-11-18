@@ -140,3 +140,31 @@ func TestTheStagingMirrorDirDefaultsUnderTheStateDir(t *testing.T) {
 		wantError(t, err, "staging.mirror_dir", "a directory on a volume, not /Volumes or a volume's root")
 	}
 }
+
+// [staging] stale_cleanup is "push" by default (the operator's decision:
+// magnum cleans a stale resolution by itself and tells after), takes "ask"
+// and "off", and refuses anything else.
+func TestStaleCleanupDefaultsToPushAndTakesAskAndOff(t *testing.T) {
+	dir := t.TempDir()
+	layout := paths.Layout{Home: dir, StateDir: filepath.Join(dir, "state"), DataDir: filepath.Join(dir, "data"), UserConfig: filepath.Join(dir, "user.toml")}
+	cfg, err := LoadWithOptions(layout, "", LoadOptions{NoOverlay: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Staging.StaleCleanup != StaleCleanupPush {
+		t.Errorf("stale_cleanup = %q, want push", cfg.Staging.StaleCleanup)
+	}
+	for _, mode := range []string{StaleCleanupAsk, StaleCleanupOff} {
+		if err := os.WriteFile(layout.UserConfig, []byte("[staging]\nstale_cleanup = \""+mode+"\"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if cfg, err = Load(layout, ""); err != nil || cfg.Staging.StaleCleanup != mode {
+			t.Errorf("stale_cleanup %q: %v, %v", mode, cfg.Staging.StaleCleanup, err)
+		}
+	}
+	if err := os.WriteFile(layout.UserConfig, []byte("[staging]\nstale_cleanup = \"always\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = Load(layout, "")
+	wantError(t, err, `staging.stale_cleanup must be "push", "ask" or "off"`)
+}

@@ -900,6 +900,12 @@ type Engine struct {
 	// the newest).
 	stagingStepLogged string
 	stagingEventMu    sync.Mutex
+	// stagingTendLogged is the cause of the failed Tend of the staging
+	// resolutions last logged, and stagingMerges the merge commits of the
+	// merged PRs a record names, by stagingMergeKey (staging_cleanup.go),
+	// both under stagingMu.
+	stagingTendLogged string
+	stagingMerges     map[string]string
 }
 
 // New returns an engine over d.
@@ -949,6 +955,7 @@ func New(d Deps) *Engine {
 		stagingLogged:     map[string]string{},
 		stagingPanics:     map[string]int{},
 		stagingRetryAt:    map[string]time.Time{},
+		stagingMerges:     map[string]string{},
 	}
 	if e.agentHooks == nil {
 		e.agentHooks = &hookRouter{}

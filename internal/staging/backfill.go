@@ -152,7 +152,7 @@ func (c *Client) backfillEnv(ctx context.Context, repo, dir, clone string, rr *o
 				rec.Others, rec.OthersUnknown = c.othersOf(ctx, dir, env, repo, e, rec.PR, rec.paths())
 				return nil
 			}); err != nil {
-				rec.OthersUnknown = "the mirror's lock: " + errLine(err)
+				return fail("the other PRs of "+short(m.SHA), err) // the env is read again after backfillRetry
 			}
 		}
 		if err := writeRecord(rr, rec); err != nil {

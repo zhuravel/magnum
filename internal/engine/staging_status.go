@@ -49,6 +49,11 @@ type Staging interface {
 	Step(ctx context.Context) error
 	Effects(repo string) []staging.Effect
 	Cancel(ctx context.Context, id staging.EffectID) error
+	// The stale resolutions' (staging_cleanup.go): their records kept and
+	// checked, their cleanups started, after each Step; and the operator's
+	// word for a cleanup that waits for it.
+	Tend(ctx context.Context, repos []string) error
+	ConfirmCleanup(ctx context.Context, id staging.EffectID) error
 	Close()
 }
 

@@ -6920,6 +6920,53 @@ deploy: the daemon runs it without asking, its migrations included. The push che
 is pushed), but only the directory guards who gave the word, so keep `mirror_dir` out of every directory an agent
 can write (the review slots, the factory's copies).
 
+### Stale resolutions
+
+A resolver's merge can hold lines that are in neither parent, a guard it wrote to make the two sides work together.
+Such a line lives only in that merge commit: once both PRs land in the default branch with another combination and
+the default branch is merged into the env, the env still holds it, and nothing ever takes it out (a spec of the
+default branch then fails on the staging's CI with the guard's error). So the review daemon cleans them up itself:
+
+- **The record.** Each resolver's merge a deploy pushes is recorded beside the deploys' journals
+  (`<mirror_dir>/<owner>/<repo>.deploys/resolutions/<env>-<merge>.json`, from the files the hand-off and `git
+  merge-tree` left in the mirror): the PR it deployed, each resolved path's blobs, the resolution's own lines (each
+  line of the merge's file that neither parent's shortest diff to it keeps, with three lines of context; never `git
+  show --remerge-diff`'s hunks, whose reverse would put the conflict markers back), and the other open PRs live on
+  the env that touch those paths. Once per env, the merges magnum's bot made before records existed (the last 60
+  days, at most 200, with a deploy's message) are read in a full clone, the review pool's main clone (never the
+  treeless mirror): the env's branch is fetched into `refs/magnum/staging/<env>` there (deleted after; the fetch
+  brings the env's objects that clone lacks, once), and each merge whose `git show --remerge-diff` is not empty is
+  recorded the same way.
+- **When it is stale.** At most once a minute per repository, and only when the env's tip or a record's PRs moved,
+  a record is checked: its merge is on the env, every PR in it is merged into the default branch, the env's tip
+  holds the commits those merges put there (the default branch was merged into the env), the tip's file still
+  holds the resolution's own lines and the default branch's file does not. A PR still open and live on the env
+  keeps it right; a PR closed without a merge, or open but gone from the env while the lines stay, sends it to you
+  with the lines, never to a push. A merge no longer in the env's history (a reset) closes the record.
+- **The cleanup.** One commit on the env's tip by the fixer App's bot, "Remove the stale resolution of `<merge>` on
+  staging-`<env>`: `<paths>` (PRs #A, #C)", an effect of the deploy's own journal with its steps (the env's lock,
+  so never beside a deploy; the record judged again on a fresh fetch; the commit built in a temporary index in the
+  mirror; one parent and only the planned paths checked; the push guards; ci.yml watched, the deployment
+  confirmed), pushed plainly, never forced; a tip that moves before the push builds it once more, then it gives up
+  until the next check. Only two results push: the default branch's own file, or the tip's file with nothing but
+  the resolution's own lines deleted (another live PR's lines in the file stay). A migration, a workflow file,
+  lines that took a parent's lines' place, and lines that are not there as the resolution wrote them push nothing
+  for that path: you get the exact lines. A record from the backfill pushes only the default branch's own file.
+- **The news.** Every step is an event (`staging.cleanup`, on the repository) and a toast at its end: "magnum
+  removed a stale staging resolution on staging-void: app/models/credit.rb (c1c1c1c); CI passed" (CI that failed on
+  it is urgent); a report that needs you is urgent too, its lines in the event. `magnum staging` lists the
+  cleanups of the last day under the PRs, and a deploy's plan and question say when an env holds a stale
+  resolution and whether its cleanup runs first or waits for you.
+
+```toml
+[staging]
+stale_cleanup = "push"   # the default: magnum pushes the cleanup itself and tells you after; "ask": the cleanup
+                         # waits for `magnum staging --clean <effect>` (y/N, or --yes); "off": a report only
+```
+
+This is the one staging push that no word of yours precedes. The factory daemon's staging client can neither
+deploy nor clean up.
+
 ### Stagings
 
 The PR board, its card and `magnum staging` say where each open PR stands on its repository's staging envs.
@@ -7101,7 +7148,8 @@ run page; the later deploy is drawn in full. Only the screens fold: `magnum logs
 | `magnum cleanup [--dry-run] [--pr <ref>] [--slot <name>] [--orphans [--slug X]] [--shrink] [--external --slot repoN]` | Storage cleanup with a reviewable plan: closed PRs, orphan databases, idle slots, manual worktrees. On a terminal the plan opens in a review screen: space toggles an action, `a`/`n` select all or none, enter confirms (`y`, or the slug typed when another slug's databases would be dropped, with the editing keys of [Typing in the screens](#typing-in-the-screens)) and applies the selection, `q` cancels. With `--yes`, `--dry-run` or `--json`, or off a terminal, the plan is printed instead and it asks its y/N and typed-slug questions on stderr, only when stdin and stderr are both terminals; otherwise it applies nothing unless you pass `--yes`. A run whose every action needed a slug typed that nobody typed drops nothing and exits 1 ("nothing dropped: run it on a terminal and type the slug"; the daemon's request ends failed). `--wait` follows the daemon while it applies the plan, `--shrink --idle` removes only free slots idle longer than `pool.idle_remove_after`, `--slot <name> --remove` removes a managed slot instead of releasing it, and `--force` discards tracked changes, accepts unpushed commits on `--external` and releases inside the close grace. |
 | `magnum slots [list\|provision\|remove\|repair\|adopt\|pin\|unpin]` | Pool management. `slots pin\|unpin <slot>` is `magnum pin\|unpin <slot>`. |
 | `magnum where <ref>` | `cd $(magnum where 123)`. |
-| `magnum staging [<pr>] [--json]` | Where a PR stands on each staging env of its repository (live, pushed and why it is not live yet, an older head and how far behind, not there, unknown and why) and its deploys' steps, or, without a PR, every open PR on any staging or deploying to one, from what the daemon stored: no git, no GitHub (see [Stagings](#stagings)). |
+| `magnum staging [<pr>] [--json]` | Where a PR stands on each staging env of its repository (live, pushed and why it is not live yet, an older head and how far behind, not there, unknown and why) and its deploys' steps, or, without a PR, every open PR on any staging or deploying to one, and magnum's cleanups of stale resolutions of the last day, from what the daemon stored: no git, no GitHub (see [Stagings](#stagings) and [Stale resolutions](#stale-resolutions)). |
+| `magnum staging --clean <effect> [--yes]` | Give your word to a stale resolution's cleanup that waits for it (`[staging] stale_cleanup = "ask"`), y/N first unless `--yes`: the daemon judges it again on the env's tip, then pushes it (see [Stale resolutions](#stale-resolutions)). |
 | `magnum staging <pr> --deploy <env,env\|all> [--dry-run] [--yes] [--json]`, `magnum staging --cancel <effect>` | Deploy your own PR to its staging envs on your word: y/N from the daemon's plan (the envs, head, bot, migrations, envs left out), then the deploy bound to it; `--cancel` stops a deploy (see [Stagings](#stagings)). |
 | `magnum config`, `magnum version` | `config` validates the configuration (the built-in defaults with `~/.config/magnum/config.toml` over them, or `--config FILE`), renders every prompt file the roles name with this binary and prints the checkout, config, data, state and judge skill paths and the spend level of the review and the factory roles (`spend:   high (codex: low) for the review and the factory roles`), and a line for each `[[factory.repo]]` whose `env` uses Redis offsets with the Redis databases its copies need by the configuration (`redis:   talkable/talkable's copies need 96 Redis databases (5 copies, 16 each from database 16) by the configuration (max_copies + fix_copies)`; it reads no Redis and no copy the factory made, `magnum doctor` does both); `daemon-restart` and `install` run it with the binary that will run and refuse when it fails. `version` prints the build (`make build` stamps it; `dev` for a plain `go build`). |
 | `magnum pause\|resume [--review] [--factory]`, `magnum resume --keep-drain`, `magnum logs [<ref>] [-f]`, `magnum doctor`, `magnum identities check`, `magnum kick` | Operations. `pause` and `resume` act on both daemons: the review daemon, and the factory daemon while its launchd job is installed; `--review` or `--factory` narrows them to one, and with both each line of their answer names its daemon (`review: …`, `factory: …`). `pause` holds new automatic work and waits for nothing (`--for 2h` or `--until 15:30` ends it; words after `pause` are the reason, and one that reads as a duration is refused); it lasts across restarts and reboots, and with no daemon running it is written for its start. On the factory it is `pause.json` beside its `drain.json`: no launch of a stage's roles, claim of a copy, local review round, check or QA run starts, while your `magnum factory start` queues its task and your answers, retries, talks and pushes run; the factory screen, `magnum factory status` and `magnum status` show it (`factory  running · pid 4300 · paused by you until 15:30 (lunch): magnum resume`). A factory daemon of an older build does not know it: `pause` says to restart it on this build first (`magnum factory install --drain`) and pauses nothing. On the review daemon a review you ask for (`magnum review`, the board, the picker) still runs, and so does the daily retro. Under `autofix = "open"` it also holds the fix loops the look would start (a loop that runs goes on, and `f` still starts one), and a review it holds is not late (`magnum_late_after` counts from its end). `resume` lifts the pause and the drain for a reboot (`magnum drain`) on the daemons it names, and the review daemon's infrastructure pause; it never lifts a restart's drain, a kind's or a watch's pause, a mute, a snooze or a pin, and says which of them still holds work with its own remedy (`review: still held: watch talkable is paused (identity leak): magnum resume --watch talkable`); a `magnum drain` that waits sees the resume, says so and exits 0. `resume --keep-drain` lifts the pauses alone and leaves a drain for a reboot as it is (the settings screen's r does the same, on the review daemon alone, and its p pauses the review daemon alone). A factory pause.json or reboot-drain.json that cannot be read or parsed holds (a pause, a drain) until `resume --factory`, which says so and removes it; the status lines show it with that remedy (`paused (unreadable record)`). A pause of both daemons that fails on one puts back the pause it overwrote on the other. Its answer names each agent kind still paused or held with the command that lifts it ("resumed; claude is still paused (usage_limit) until 14:00: `magnum resume --tool claude` lifts it", "…; codex is still held (shared launch failure) until 18:38: …"; a refusal for a paused kind, such as `magnum fix`'s, ends the same way); `resume --tool <kind>\|all` lifts the usage-limit, login, Codex-budget or hooks-review pause of an agent kind (or of all), and its hold after a launch failure shared across PRs, and forgets its per-model limits (for codex, and all, it overrules Codex's last reading at either budget cap, a pause or not, until its next reading, for the factory's local review and stages too, and lets new Codex sessions start while hooks in `hooks.json` have no trust entry, until that file changes again), while `resume --watch <owner>` lifts the identity-leak pause of a watch owner. `kick` wakes the daemon for a tick, which polls, schedules and reconciles. The tab bar and `magnum status` show since when it holds them and how many review requests people made wait on it. `logs -n N` sets how many recent lines or events show first (default 50) and `logs --raw` prints the daemon log's lines as written (JSON). `logs notes:<owner>/<repo>` follows the curations and critiques of a repository's notes. |

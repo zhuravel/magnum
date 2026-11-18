@@ -9,7 +9,7 @@ import (
 
 // hasMarkers reports whether data holds a line git's conflict markers start.
 func hasMarkers(data []byte) bool {
-	for _, l := range bytes.Split(data, []byte("\n")) {
+	for l := range bytes.SplitSeq(data, []byte("\n")) {
 		if bytes.HasPrefix(l, []byte("<<<<<<< ")) || bytes.HasPrefix(l, []byte(">>>>>>> ")) || bytes.Equal(l, []byte("=======")) {
 			return true
 		}

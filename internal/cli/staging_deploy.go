@@ -100,8 +100,11 @@ func StagingQuestion(label string, ans engine.StagingDeployAnswer) (question str
 		envs, branches = append(envs, ep.Env), append(branches, actClean(ep.Branch))
 		if len(ep.Conflicts) > 0 { // the resolver merges it: its words without the migrations, named below
 			c := ep
-			c.Migrations, c.Workflows = nil, false
+			c.Migrations, c.Workflows, c.Stale = nil, false, ""
 			resolved = append(resolved, actClean(ep.Env)+" "+actClean(engine.StagingPlanSays(c)))
+		}
+		if ep.Stale != "" {
+			resolved = append(resolved, actClean(ep.Stale))
 		}
 		seen = append(seen, engine.StagingSeen{Env: ep.Env, Migrations: slices.Clone(ep.Migrations), Workflows: ep.Workflows})
 		if len(ep.Migrations) > 0 {
@@ -251,6 +254,44 @@ func stagingPrintPlan(w io.Writer, label string, ans engine.StagingDeployAnswer)
 // stagingCancelMain stops the deploy's effect id.
 func stagingCancelMain(ctx context.Context, c *Context, d *actDeps, id string, o stagingOpts) int {
 	res, err := stagingSend(ctx, d, engine.ReqStagingCancel, engine.StagingCancelPayload{Effect: id})
+	if err != nil {
+		return cmdFail(c, "staging", err)
+	}
+	if o.json {
+		_ = writeJSON(c.Stdout, res.view())
+		return res.jsonCode()
+	}
+	return res.print(c.Stdout, c.Stderr)
+}
+
+// stagingCleanMain gives the operator's word to the stale resolution's
+// cleanup id, which waits for it (stale_cleanup = "ask"): a terminal asks
+// y/N first, naming what the cleanup's record says it removes; --yes asks
+// nothing, and without a terminal the word needs --yes. The daemon judges
+// the resolution again before it builds and pushes anything.
+func stagingCleanMain(ctx context.Context, c *Context, d *actDeps, id string, o stagingOpts) int {
+	if !o.yes {
+		if !d.StdinTTY || !d.StdoutTTY {
+			return actUsage(c, "staging", "--clean asks y/N on a terminal, and there is none: pass --yes to give the word without asking; nothing queued", stagingUsage)
+		}
+		why := "a stale resolution's cleanup"
+		values := stagingDeployValues(ctx, d.Store, d.Cfg)
+		for _, repo := range engine.StagingRepos(d.Cfg) {
+			for _, r := range engine.StagingCleanupsOf(values, repo) {
+				if r.Effect == id {
+					why = "it " + strings.TrimPrefix(r.Why, "waits for your word (`magnum staging --clean "+id+"`): it ")
+				}
+			}
+		}
+		if !d.confirm(ctx, c.Stdout, "Push the cleanup "+actClean(id)+" on staging: "+actClean(why)+"?") {
+			fmt.Fprintln(c.Stderr, "nothing queued")
+			if ctx.Err() != nil {
+				return 130
+			}
+			return 1
+		}
+	}
+	res, err := stagingSend(ctx, d, engine.ReqStagingCleanup, engine.StagingCleanupPayload{Effect: id})
 	if err != nil {
 		return cmdFail(c, "staging", err)
 	}

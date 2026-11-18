@@ -74,7 +74,10 @@ func (b *stagingBound) pushEnv(ctx context.Context, repo, merge, target string) 
 // config.Stagings, Step's and Cancel's scan of mirror_dir (MirrorRoot), and
 // b's engine parts: the merges by the fixer App's bot, its pushes with the
 // bot's env, and the resolver of a conflict (staging_resolve.go), whose
-// jobs work in the review slots with the App's git (a.Git).
+// jobs work in the review slots with the App's git (a.Git); and the stale
+// resolutions' (staging_cleanup.go): [staging] stale_cleanup, the PRs'
+// states, the full clone a backfill reads in and the PR a backfilled
+// merge's branch names.
 func stagingDepsOf(a *app.App, b *stagingBound) staging.Deps {
 	cfg := a.Config
 	ids := &stagingIDs{a: a, warned: map[string]string{}}
@@ -95,15 +98,30 @@ func stagingDepsOf(a *app.App, b *stagingBound) staging.Deps {
 		Resolver:       b.resolver,
 		Event:          b.event,
 		Log:            a.Logger,
+		StaleCleanup:   cfg.Staging.StaleCleanup,
+		PRStates:       b.prStates,
+		FullClone:      b.fullClone,
+		FindPR:         b.findPR,
 	}
+}
+
+// fullClone is Deps.FullClone (stagingFullClone), none before the engine
+// is bound.
+func (b *stagingBound) fullClone(repo string) (string, bool) {
+	e := b.e.Load()
+	if e == nil {
+		return "", false
+	}
+	return stagingFullClone(e, repo)
 }
 
 // goStagingSteps steps the live staging deploys on a goroutine of its own
 // until ctx ends: at once (a restart resumes the effects it left), then
-// every interval, a Step at a time, a panicking one contained and the next
-// waiting a backoff (stagingBackoff). Its channel closes when it has
-// stopped; at once when the daemon has no staging client or no repository
-// with staging envs.
+// every interval, a Step at a time, each followed by the staging client's
+// Tend of the stale resolutions (staging_cleanup.go), a panicking one
+// contained and the next waiting a backoff (stagingBackoff). Its channel
+// closes when it has stopped; at once when the daemon has no staging
+// client or no repository with staging envs.
 func (e *Engine) goStagingSteps(ctx context.Context, every time.Duration) <-chan struct{} {
 	done := make(chan struct{})
 	s := e.d.Staging
@@ -115,7 +133,10 @@ func (e *Engine) goStagingSteps(ctx context.Context, every time.Duration) <-chan
 		defer close(done)
 		panics := 0
 		for {
-			panicked := e.safely(ctx, "staging step", "", func() { e.noteStagingStep(ctx, s.Step(ctx)) }, nil)
+			panicked := e.safely(ctx, "staging step", "", func() {
+				e.noteStagingStep(ctx, s.Step(ctx))
+				e.tendStagings(ctx, s)
+			}, nil)
 			wait := every
 			if panicked {
 				panics++

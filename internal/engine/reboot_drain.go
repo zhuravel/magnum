@@ -37,11 +37,12 @@ import (
 const rebootDrainHold = "draining for a reboot (magnum drain; magnum resume ends it)"
 
 // rebootHeldRequests are the requests that would start work a reboot cuts
-// (refuseUnderRebootDrain): a staging deploy and the slot work of a
-// provision, a repair, an adoption, a cleanup or a release. An open's
-// restore is refused where it would start one (requestOpen), past its answer
-// for a session that is live already.
-var rebootHeldRequests = []string{ReqStagingDeploy, ReqProvision, ReqRepair, ReqAdopt, ReqCleanup, ReqRelease}
+// (refuseUnderRebootDrain): a staging deploy, the word that queues a stale
+// resolution's cleanup, and the slot work of a provision, a repair, an
+// adoption, a cleanup or a release. An open's restore is refused where it
+// would start one (requestOpen), past its answer for a session that is live
+// already.
+var rebootHeldRequests = []string{ReqStagingDeploy, ReqStagingCleanup, ReqProvision, ReqRepair, ReqAdopt, ReqCleanup, ReqRelease}
 
 // errRebootDrainRefusal is their answer under the drain.
 var errRebootDrainRefusal = errors.New("the daemon drains for a reboot (`magnum drain`): ask again after the reboot, or after `magnum resume`")
@@ -451,7 +452,9 @@ func (e *Engine) deployLive(job resolveJob) bool {
 }
 
 // deploysInFlight are the staging deploys queued or running, which the steps
-// take on: "staging deploy of talkable/talkable#12 to void".
+// take on: "staging deploy of talkable/talkable#12 to void", and the
+// cleanups of stale resolutions alike: "staging cleanup of abc1234 on
+// staging-void".
 func (e *Engine) deploysInFlight() []string {
 	s := e.d.Staging
 	if s == nil {
@@ -460,7 +463,11 @@ func (e *Engine) deploysInFlight() []string {
 	var out []string
 	for _, repo := range StagingRepos(e.cfg) {
 		for _, f := range s.Effects(repo) {
-			if f.State == staging.EffectQueued || f.State == staging.EffectRunning {
+			switch {
+			case f.State != staging.EffectQueued && f.State != staging.EffectRunning:
+			case f.Kind == staging.KindCleanup:
+				out = append(out, fmt.Sprintf("staging cleanup of %s on %s", f.Cleans[:min(7, len(f.Cleans))], f.Env.Branch))
+			default:
 				out = append(out, fmt.Sprintf("staging deploy of %s#%d to %s", f.Repo, f.PR.Number, f.Env.Name))
 			}
 		}

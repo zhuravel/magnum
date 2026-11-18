@@ -102,7 +102,9 @@ type StagingDeployAnswer struct {
 // the review daemon's resolver merges them (Resolves: then the env takes
 // the deploy), the migrations the merge adds, whether it changes
 // .github/workflows, and why the env takes no merge (the head there
-// already, no branch). The paths are made safe for a terminal.
+// already, no branch). The paths are made safe for a terminal. Stale names
+// the env's stale resolutions and whether magnum's cleanup runs first or
+// they wait for the operator (staging.EnvPlan's).
 type StagingPlanEnv struct {
 	Env        string   `json:"env"`
 	Branch     string   `json:"branch"`
@@ -113,6 +115,7 @@ type StagingPlanEnv struct {
 	Migrations []string `json:"migrations,omitempty"`
 	Workflows  bool     `json:"workflows,omitempty"`
 	Why        string   `json:"why,omitempty"`
+	Stale      string   `json:"stale,omitempty"`
 }
 
 // Deployable reports whether the env takes the merge: nothing stops it,
@@ -161,6 +164,12 @@ func (e *Engine) requestStaging(ctx context.Context, req store.Request) {
 			return
 		}
 		fn = func(ctx context.Context) (string, error) { return e.requestStagingCancel(ctx, p) }
+	case ReqStagingCleanup: // staging_cleanup.go
+		p, ok := payload[StagingCleanupPayload](e, ctx, req)
+		if !ok {
+			return
+		}
+		fn = func(ctx context.Context) (string, error) { return e.requestStagingCleanup(ctx, p) }
 	}
 	if e.stagingCtx.Err() != nil {
 		return // the daemon stops: the next start answers it
@@ -358,7 +367,7 @@ func stagingPlanEnvOf(ep staging.EnvPlan, resolver bool) StagingPlanEnv {
 	}
 	return StagingPlanEnv{Env: ep.Env.Name, Branch: ep.Env.Branch, Tip: ep.Tip, Clean: ep.Clean && ep.Why == "",
 		Conflicts: clean(ep.Conflicts), Resolves: resolver && ep.Why == "" && !ep.Clean && len(ep.Conflicts) > 0,
-		Migrations: clean(ep.Migrations), Workflows: ep.Workflows, Why: stagingClean(ep.Why)}
+		Migrations: clean(ep.Migrations), Workflows: ep.Workflows, Why: stagingClean(ep.Why), Stale: stagingClean(ep.Stale)}
 }
 
 // stagingPlanWords says what each env would get, in one line.
@@ -372,8 +381,17 @@ func stagingPlanWords(envs []StagingPlanEnv) string {
 
 // StagingPlanSays is what one env's plan says in words: why it takes no
 // merge, its conflicts (and that the resolver merges them first), or a
-// clean merge, with the migrations it adds and its workflow changes.
+// clean merge, with the migrations it adds and its workflow changes; and
+// after it, the env's stale resolutions (StagingPlanEnv.Stale).
 func StagingPlanSays(ep StagingPlanEnv) string {
+	if ep.Stale == "" {
+		return stagingPlanSays(ep)
+	}
+	return stagingPlanSays(ep) + "; " + ep.Stale
+}
+
+// stagingPlanSays is StagingPlanSays without the stale resolutions.
+func stagingPlanSays(ep StagingPlanEnv) string {
 	switch {
 	case ep.Why != "":
 		return ep.Why

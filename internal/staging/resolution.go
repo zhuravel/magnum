@@ -297,7 +297,8 @@ func recordOf(read fileReader, repo string, env Env, merge, tip, head string, pa
 // othersOf are the open PRs but deployed live on env (latest, pushed or an
 // older head, from the last Refresh's state) whose changes touch one of
 // paths (their changed paths: the state's, else read in the mirror, the
-// caller holding its flock); why says why they cannot be told.
+// caller holding its flock); why says why they cannot be told, which one
+// whose state on env is unknown and whose changes touch a path makes so.
 func (c *Client) othersOf(ctx context.Context, dir string, env map[string]string, repo string, e Env, deployed int, paths []string) ([]int, string) {
 	st := c.get(repo)
 	now := c.d.Now()
@@ -307,7 +308,8 @@ func (c *Client) othersOf(ctx context.Context, dir string, env map[string]string
 	case st.Err != "":
 		return nil, "the staging read failed: " + oneLine(st.Err)
 	}
-	var live []int
+	var maybe []int // live, or whose state on e cannot be told
+	unknown := map[int]string{}
 	for _, n := range slices.Sorted(maps.Keys(st.PRs)) {
 		p := st.PRs[n]
 		if n == deployed {
@@ -316,22 +318,25 @@ func (c *Client) othersOf(ctx context.Context, dir string, env map[string]string
 		s := st.status(PR{Repo: repo, Number: n, Head: p.Head, Base: p.Base}, e, now, cached{st})
 		switch s.State {
 		case StateLatest, StatePushed, StateOutdated:
-			live = append(live, n)
+			maybe = append(maybe, n)
 		case StateUnknown:
-			return nil, fmt.Sprintf("PR #%d's state on %s cannot be told: %s", n, e.Name, oneLine(s.Why))
+			maybe, unknown[n] = append(maybe, n), oneLine(s.Why)
 		}
 	}
-	if len(live) > maxOthers {
-		return nil, fmt.Sprintf("%d open PRs are live on %s, over %d", len(live), e.Name, maxOthers)
+	if len(maybe) > maxOthers {
+		return nil, fmt.Sprintf("%d open PRs are or may be live on %s, over %d", len(maybe), e.Name, maxOthers)
 	}
 	var others []int
-	for _, n := range live {
+	for _, n := range maybe {
 		p := st.PRs[n]
 		files, why := c.changedPaths(ctx, dir, env, st, p)
-		if why != "" {
+		switch {
+		case why != "":
 			return nil, fmt.Sprintf("PR #%d's changed paths: %s", n, why)
-		}
-		if slices.ContainsFunc(files, func(f string) bool { return slices.Contains(paths, f) }) {
+		case !slices.ContainsFunc(files, func(f string) bool { return slices.Contains(paths, f) }):
+		case unknown[n] != "":
+			return nil, fmt.Sprintf("PR #%d touches a resolved path, and its state on %s cannot be told: %s", n, e.Name, unknown[n])
+		default:
 			others = append(others, n)
 		}
 	}
@@ -374,7 +379,7 @@ func (c *Client) recordPushed(ctx context.Context, repo, dir string, root, rr *o
 			return err
 		}
 		var rec *resolution
-		err = c.underMirror(ctx, dir, func() error {
+		err = c.tendMirror(ctx, dir, func() error {
 			read := func(rev, path string) (blob, error) { return g.blobAt(ctx, dir, env, rev, path) }
 			var err error
 			if rec, err = recordOf(read, j.Repo, j.Env, j.Merge, j.Tip, j.PR.Head, j.Conflicts); err != nil || rec.State == recClosed {
@@ -427,7 +432,8 @@ type verdict struct {
 
 // cleanFile is a path a cleanup changes: its mode, the tip's blob, the new
 // one and how it was found (Master: the default branch's own file; else
-// the tip's file without the resolution's own lines, Lines of them).
+// the tip's file without the resolution's own lines, Lines of them, from
+// the record's hunks Hunks, by their index).
 type cleanFile struct {
 	Path   string `json:"path"`
 	Mode   string `json:"mode"`
@@ -435,6 +441,7 @@ type cleanFile struct {
 	New    string `json:"new"`
 	Master bool   `json:"master,omitempty"`
 	Lines  int    `json:"lines"`
+	Hunks  []int  `json:"hunks"`
 }
 
 // judge checks rec on env's tip and the default branch's tip base: SS1 on
@@ -556,12 +563,13 @@ func statusOf(st *state, repo string, n int, e Env, now time.Time) State {
 
 // staleFile is a resolved path whose resolution's own lines the env's tip
 // still holds and the default branch's file does not: the tip's file and
-// the default branch's, the runs found (at, n, own) and whether a run is
-// astray or replaced a parent's lines.
+// the default branch's, the runs found (at, n, own; hunks their index in
+// the record's path) and whether a run is astray or replaced a parent's
+// lines.
 type staleFile struct {
 	path            resolvedPath
 	tip, master     blob
-	at, n           []int
+	at, n, hunks    []int
 	own             [][]string
 	astray, replace bool
 }
@@ -586,13 +594,13 @@ func (c *Client) staleFiles(ctx context.Context, g cleanGit, dir string, env map
 			continue
 		}
 		tipLines, masterLines := splitLines(t.Data), splitLines(m.Data)
-		for _, h := range p.Hunks {
+		for k, h := range p.Hunks {
 			if holds(masterLines, h) {
 				continue // the default branch holds them: not the resolution's alone
 			}
 			switch i, how := locate(tipLines, h); how {
 			case hunkFound:
-				f.at, f.n, f.own = append(f.at, i), append(f.n, len(h.Lines)), append(f.own, h.Lines)
+				f.at, f.n, f.own, f.hunks = append(f.at, i), append(f.n, len(h.Lines)), append(f.own, h.Lines), append(f.hunks, k)
 				f.replace = f.replace || h.Replaced
 			case hunkAstray:
 				f.astray = true
@@ -635,7 +643,7 @@ func (f staleFile) cleanup(rec *resolution) (cleanFile, string) {
 	for _, n := range f.n {
 		count += n
 	}
-	cp := cleanFile{Path: p, Mode: f.tip.Mode, Old: f.tip.OID, Lines: count}
+	cp := cleanFile{Path: p, Mode: f.tip.Mode, Old: f.tip.OID, Lines: count, Hunks: slices.Clone(f.hunks)}
 	switch {
 	case !f.master.Absent && bytes.Equal(data, f.master.Data):
 		cp.New, cp.Master = f.master.OID, true

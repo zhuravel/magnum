@@ -27,9 +27,13 @@ func (stubGitHub) RunsOf(context.Context, string, string, string) ([]staging.Run
 // stagingPlanner is the deploy side of internal/staging's Client, which
 // NewStaging's client carries (it embeds the Client): a refactor that drops
 // it breaks this build, so the pin below never passes by testing nothing.
+// Tend and ConfirmCleanup are its stale resolutions' cleanup, the one push
+// no word of the operator's precedes.
 type stagingPlanner interface {
 	Plan(ctx context.Context, pr staging.PR, envs []staging.Env) (staging.DeployPlan, error)
 	Deploy(ctx context.Context, plan staging.DeployPlan, by string) ([]staging.EffectID, error)
+	Tend(ctx context.Context, repos []string) error
+	ConfirmCleanup(ctx context.Context, id staging.EffectID) error
 }
 
 var _ stagingPlanner = (*stagingClient)(nil)
@@ -38,7 +42,9 @@ var _ stagingPlanner = (*stagingClient)(nil)
 // factory daemon cannot push to a staging branch by accident: given
 // internal/staging's own git, which deploys, a GitHub and a mirror, its
 // Plan and Deploy still refuse (its fetch clock hides the deploy's git),
-// and no git runs. The factory screen's E deploys through magnum's daemon.
+// and so do the stale resolutions' Tend, which would start a cleanup and
+// push it, and ConfirmCleanup; no git runs. The factory screen's E deploys
+// through magnum's daemon, which also runs every cleanup.
 // internal/staging's client on the same deps gets past that refusal (and
 // stops at the next one: the deps name no git env), so the refusal is the
 // factory client's own.
@@ -66,13 +72,22 @@ func TestTheFactoryStagingClientCannotDeploy(t *testing.T) {
 	if _, err := p.Deploy(t.Context(), plan, staging.ByFactory); err == nil || !strings.Contains(err.Error(), "cannot deploy") {
 		t.Errorf("the factory client's Deploy: %v, want its refusal to deploy", err)
 	}
+	if err := p.Tend(t.Context(), []string{"example/shop"}); err == nil || !strings.Contains(err.Error(), "cannot deploy") {
+		t.Errorf("the factory client's Tend: %v, want its refusal to clean up", err)
+	}
+	if err := p.ConfirmCleanup(t.Context(), "void-5-20261118t100000-c1c1c1c1"); err == nil || !strings.Contains(err.Error(), "cannot deploy") {
+		t.Errorf("the factory client's ConfirmCleanup: %v, want its refusal to clean up", err)
+	}
 	if len(run.Calls) != 0 {
-		t.Errorf("the refused deploy ran git: %v", run.Calls)
+		t.Errorf("the refused deploy or cleanup ran git: %v", run.Calls)
 	}
 
 	raw := staging.New(deps())
 	defer raw.Close()
 	if _, err := raw.Plan(t.Context(), pr, envs); err == nil || strings.Contains(err.Error(), "cannot deploy") {
 		t.Errorf("internal/staging's client on the same deps: %v, want it past the deploy's git", err)
+	}
+	if err := raw.Tend(t.Context(), []string{"example/shop"}); err != nil {
+		t.Errorf("internal/staging's client's Tend on the same deps: %v, want it past the cleanup's git (no mirror yet: nothing to do)", err)
 	}
 }

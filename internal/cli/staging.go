@@ -25,14 +25,15 @@ import (
 	"github.com/zhuravel/magnum/internal/tui"
 )
 
-const stagingUsage = "staging [<pr>] [--json] [--deploy <env,env|all> [--dry-run] [--yes]] [--cancel <effect>]"
+const stagingUsage = "staging [<pr>] [--json] [--deploy <env,env|all> [--dry-run] [--yes]] [--cancel <effect>] [--clean <effect> [--yes]]"
 
 // stagingOpts are `magnum staging`'s flags: deployOn says --deploy was
-// given (deploy its value: the envs).
+// given (deploy its value: the envs); clean is the cleanup --clean gives
+// the word to.
 type stagingOpts struct {
-	json, dryRun, yes bool
-	deployOn          bool
-	deploy, cancel    string
+	json, dryRun, yes     bool
+	deployOn              bool
+	deploy, cancel, clean string
 }
 
 func newStagingCmd(c *Context) *cobra.Command {
@@ -61,7 +62,12 @@ func newStagingCmd(c *Context) *cobra.Command {
 			"--dry-run prints the plan alone, --yes asks nothing, and without a terminal to ask on (a pipe, a script, an "+
 			"agent's shell) a deploy needs --yes, as --json does; a review agent's pane is refused. --cancel <effect> "+
 			"stops a deploy (an effect `magnum staging <pr>` lists): it never pushes after, and "+
-			"a push before stands.",
+			"a push before stands.\n\n"+
+			"Without a PR it also lists, per repository, magnum's cleanups of stale resolutions of the last day: a "+
+			"resolver's merge whose own lines (in neither parent) stayed on a staging branch after both PRs landed in "+
+			"the default branch, which magnum takes out with one commit by the bot ([staging] stale_cleanup = \"push\", "+
+			"the default), waits for your word on (\"ask\": --clean <effect> gives it, asking y/N first unless --yes), or "+
+			"only reports (\"off\"), and what it leaves to you with the lines.",
 		func(pos []string) int {
 			o.deployOn = cmd.Flags().Changed("deploy")
 			return runStaging(c, o, pos)
@@ -72,6 +78,7 @@ func newStagingCmd(c *Context) *cobra.Command {
 	fs.BoolVar(&o.dryRun, "dry-run", false, "with --deploy: print the daemon's plan per env; nothing is deployed")
 	fs.BoolVar(&o.yes, "yes", false, "with --deploy: do not ask for confirmation (a deploy without a terminal needs it)")
 	fs.StringVar(&o.cancel, "cancel", "", "stop the staging deploy `effect` (its id, as `magnum staging <pr>` lists it)")
+	fs.StringVar(&o.clean, "clean", "", "push the stale resolution's cleanup `effect` that waits for your word (stale_cleanup = \"ask\"), asking y/N first")
 	cmd.ValidArgsFunction = completeFirst(c.completePRs)
 	return cmd
 }
@@ -84,14 +91,16 @@ func runStaging(c *Context, o stagingOpts, pos []string) int {
 		return actUsage(c, "staging", "--cancel names an effect, not a PR", stagingUsage)
 	case o.cancel != "" && (o.deployOn || o.dryRun || o.yes):
 		return actUsage(c, "staging", "--cancel goes without --deploy, --dry-run and --yes", stagingUsage)
+	case o.clean != "" && (len(pos) == 1 || o.deployOn || o.dryRun || o.cancel != ""):
+		return actUsage(c, "staging", "--clean names a cleanup's effect, alone (--yes aside)", stagingUsage)
 	case o.deployOn && len(pos) == 0:
 		return actUsage(c, "staging", "--deploy needs a PR", stagingUsage)
-	case !o.deployOn && (o.dryRun || o.yes):
-		return actUsage(c, "staging", "--dry-run and --yes go with --deploy", stagingUsage)
+	case !o.deployOn && (o.dryRun || o.yes && o.clean == ""):
+		return actUsage(c, "staging", "--dry-run and --yes go with --deploy (--yes with --clean too)", stagingUsage)
 	case o.deployOn && len(stagingEnvsOf(o.deploy)) == 0:
 		return actUsage(c, "staging", "--deploy names the envs: void,bart or all", stagingUsage)
 	}
-	if o.deployOn || o.cancel != "" {
+	if o.deployOn || o.cancel != "" || o.clean != "" {
 		if code, refused := refuseInAgentPane(c, "staging"); refused {
 			return code
 		}
@@ -106,6 +115,8 @@ func runStaging(c *Context, o stagingOpts, pos []string) int {
 	switch {
 	case o.cancel != "":
 		return stagingCancelMain(ctx, c, d, o.cancel, o)
+	case o.clean != "":
+		return stagingCleanMain(ctx, c, d, o.clean, o)
 	case o.deployOn:
 		return stagingDeployMain(ctx, c, d, pos[0], o)
 	}
@@ -185,7 +196,38 @@ func stagingMain(ctx context.Context, c *Context, d *actDeps, pos []string, o st
 		}
 		stagingPrint(c.Stdout, d, p, now)
 	}
+	for _, repo := range repos {
+		stagingPrintCleanups(c.Stdout, repo, engine.StagingCleanupsOf(deploys, repo), now)
+	}
 	return 0
+}
+
+// stagingPrintCleanups prints repo's cleanups of stale resolutions
+// (engine.StagingCleanupsOf: the live ones, and the others of the last
+// day): a line per cleanup, its env, state, step and when, then its words.
+func stagingPrintCleanups(w io.Writer, repo string, recs []engine.StagingDeployRecord, now time.Time) {
+	if len(recs) == 0 {
+		return
+	}
+	fmt.Fprintf(w, "\nstale resolutions on %s's staging branches:\n", repo)
+	for _, r := range recs {
+		d := tui.StagingDeploy{Effect: r.Effect, Env: r.Env, Step: r.Step, Phase: r.Phase, State: r.State, Why: r.Why, Text: r.Text,
+			RunURL: r.RunURL, At: r.At, Live: r.Live(), Unconfirmed: r.Unconfirmed()}
+		what := "cleanup"
+		switch {
+		case r.State == staging.EffectNeedsYou && r.Await:
+			what = "cleanup waiting for your word (`magnum staging --clean " + r.Effect + "`)"
+		case r.State == staging.EffectNeedsYou:
+			what = "report"
+		}
+		fmt.Fprintf(w, "  %s %s on staging-%s of %s: %s\n", what, r.Effect, r.Env, textx.ShortSHA(r.Cleans), tui.StagingDeploySummary(d, now))
+		for _, words := range tui.StagingDeployWords(d) {
+			fmt.Fprintf(w, "    %s\n", words)
+		}
+		if r.RunURL != "" {
+			fmt.Fprintf(w, "    run %s\n", r.RunURL)
+		}
+	}
 }
 
 // onStaging reports whether an env holds a commit of the PR: live, pushed

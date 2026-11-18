@@ -191,8 +191,7 @@ func (g *execGit) cloneCmd(gitDir, mirror, label string, mutates, network bool, 
 }
 
 func (g *execGit) cloneDir(ctx context.Context, dir, mirror string) (string, error) {
-	switch {
-	case dir == "" || !filepath.IsAbs(dir) || strings.HasPrefix(dir, "-") || filepath.Clean(dir) != dir:
+	if dir == "" || !filepath.IsAbs(dir) || strings.HasPrefix(dir, "-") || filepath.Clean(dir) != dir {
 		return "", fmt.Errorf("the full clone %q is no clean absolute path", dir)
 	}
 	for _, gd := range []string{filepath.Join(dir, ".git"), dir} {

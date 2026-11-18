@@ -48,8 +48,15 @@ const stagingEventWait = 10 * time.Second
 // cli, liaison or factory), the step and phase of that event, the effect's
 // state and why, the event's words, the merge, ci.yml's run, the Seq of the
 // journal write and when the event came.
+//
+// A stale resolution's cleanup (staging.KindCleanup, staging_cleanup.go)
+// keeps a record of the same key and shape, Kind saying so: Number is the
+// PR its resolved merge deployed (0 when not known), Merge its own commit,
+// Cleans the merge it cleans, Paths the paths it changes, Await that it
+// waits for the operator's word, CI how ci.yml ended on it.
 type StagingDeployRecord struct {
 	Effect string    `json:"effect"`
+	Kind   string    `json:"kind,omitempty"`
 	Repo   string    `json:"repo"`
 	Number int       `json:"number"`
 	Head   string    `json:"head"`
@@ -64,6 +71,10 @@ type StagingDeployRecord struct {
 	RunURL string    `json:"run,omitempty"`
 	Seq    int       `json:"seq"`
 	At     time.Time `json:"at"`
+	Cleans string    `json:"cleans,omitempty"`
+	Paths  []string  `json:"paths,omitempty"`
+	Await  bool      `json:"await,omitempty"`
+	CI     string    `json:"ci,omitempty"`
 }
 
 // Live reports whether the effect still runs: queued or running.
@@ -91,21 +102,39 @@ func parseStagingDeployRecord(v string) (StagingDeployRecord, bool) {
 
 // StagingDeploysOf is the deploy records of repo#number among values (a
 // KVValues read of KVStagingDeploys), the live ones first, each group the
-// newest first; their words made safe for a terminal.
+// newest first; their words made safe for a terminal. A cleanup's record
+// is none of them (StagingCleanupsOf).
 func StagingDeploysOf(values map[string]string, repo string, number int) []StagingDeployRecord {
 	var out []StagingDeployRecord
 	for _, k := range slices.Sorted(maps.Keys(values)) {
 		r, ok := parseStagingDeployRecord(values[k])
-		if !ok || r.Number != number || !strings.EqualFold(r.Repo, repo) || KVStagingDeploy(r.Effect) != k {
+		if !ok || r.Kind != "" || r.Number != number || !strings.EqualFold(r.Repo, repo) || KVStagingDeploy(r.Effect) != k {
 			continue
 		}
-		r.Env, r.Step, r.Phase, r.State, r.Why, r.Text = stagingClean(r.Env), stagingClean(r.Step), stagingClean(r.Phase),
-			stagingClean(r.State), stagingClean(r.Why), stagingClean(r.Text)
-		if !strings.HasPrefix(r.RunURL, "https://") || stagingClean(r.RunURL) != r.RunURL || strings.Contains(r.RunURL, " ") {
-			r.RunURL = ""
-		}
-		out = append(out, r)
+		out = append(out, cleanStagingRecord(r))
 	}
+	sortStagingRecords(out)
+	return out
+}
+
+// cleanStagingRecord is r with its words made safe for a terminal and its
+// run only as an https page.
+func cleanStagingRecord(r StagingDeployRecord) StagingDeployRecord {
+	r.Env, r.Step, r.Phase, r.State, r.Why, r.Text, r.CI = stagingClean(r.Env), stagingClean(r.Step), stagingClean(r.Phase),
+		stagingClean(r.State), stagingClean(r.Why), stagingClean(r.Text), stagingClean(r.CI)
+	r.Paths = slices.Clone(r.Paths)
+	for i, p := range r.Paths {
+		r.Paths[i] = stagingClean(p)
+	}
+	if !strings.HasPrefix(r.RunURL, "https://") || stagingClean(r.RunURL) != r.RunURL || strings.Contains(r.RunURL, " ") {
+		r.RunURL = ""
+	}
+	return r
+}
+
+// sortStagingRecords puts the live records first, each group the newest
+// first.
+func sortStagingRecords(out []StagingDeployRecord) {
 	slices.SortStableFunc(out, func(a, b StagingDeployRecord) int {
 		if a.Live() != b.Live() {
 			if a.Live() {
@@ -115,7 +144,6 @@ func StagingDeploysOf(values map[string]string, repo string, number int) []Stagi
 		}
 		return b.At.Compare(a.At)
 	})
-	return out
 }
 
 // event is Deps.Event: the engine's stagingEvent once bound (dropped
@@ -132,8 +160,12 @@ func (b *stagingBound) event(eff staging.Effect, step, phase, text string) {
 // but rewrites a record missing or behind its Seq: the write after the
 // event's may have failed. An event the registry refused is not delivered
 // again; the tick mends its record from the journal
-// (tendStagingDeploys).
+// (tendStagingDeploys). A cleanup's event is stagingCleanupEvent's.
 func (e *Engine) stagingEvent(eff staging.Effect, step, phase, text string) {
+	if eff.Kind == staging.KindCleanup {
+		e.stagingCleanupEvent(eff, step, phase, text)
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), stagingEventWait)
 	defer cancel()
 	subject := "pr:" + eff.Repo + "#" + strconv.Itoa(eff.PR.Number)
@@ -147,15 +179,9 @@ func (e *Engine) stagingEvent(eff staging.Effect, step, phase, text string) {
 	if text != "" {
 		msg += ": " + execx.Redact(text)
 	}
-	data, err := json.Marshal(map[string]any{"effect": eff.ID, "seq": eff.Seq, "env": eff.Env.Name, "state": eff.State,
-		"why": stagingClean(eff.Why), "merge": eff.Merge, "run": eff.RunURL, "head": eff.PR.Head, "by": eff.By, "try": eff.Try})
-	if err != nil {
-		return
-	}
 	e.stagingEventMu.Lock()
 	defer e.stagingEventMu.Unlock()
-	added, err := e.st.AppendEventOnce(ctx, store.Event{Level: level, Subject: &subject, Kind: "staging.deploy", Step: &step, Phase: &phase,
-		Message: msg, Data: json.RawMessage(execx.Redact(string(data)))}, fmt.Sprintf("%s/%d", eff.ID, eff.Seq))
+	added, err := e.appendStagingEvent(ctx, eff, subject, "staging.deploy", level, step, phase, msg)
 	if err != nil {
 		e.warnUnlessStopped(ctx, err, "staging: a deploy's event not recorded", "effect", eff.ID)
 		return
@@ -163,6 +189,30 @@ func (e *Engine) stagingEvent(eff staging.Effect, step, phase, text string) {
 	if added {
 		e.log.Log(ctx, execx.EventLevel(level), msg, "subject", subject, "kind", "staging.deploy")
 	}
+	e.keepStagingRecord(ctx, eff, step, phase, text, added)
+}
+
+// appendStagingEvent appends eff's event of kind, once per (effect, Seq),
+// and reports whether it was new. The caller holds stagingEventMu.
+func (e *Engine) appendStagingEvent(ctx context.Context, eff staging.Effect, subject, kind, level, step, phase, msg string) (bool, error) {
+	fields := map[string]any{"effect": eff.ID, "seq": eff.Seq, "env": eff.Env.Name, "state": eff.State,
+		"why": stagingClean(eff.Why), "merge": eff.Merge, "run": eff.RunURL, "head": eff.PR.Head, "by": eff.By, "try": eff.Try}
+	if eff.Kind != "" {
+		fields["kind"], fields["number"], fields["cleans"], fields["paths"], fields["prs"], fields["ci"] = eff.Kind, eff.PR.Number,
+			eff.Cleans, eff.Paths, eff.PRs, eff.CI
+	}
+	data, err := json.Marshal(fields)
+	if err != nil {
+		return false, err
+	}
+	return e.st.AppendEventOnce(ctx, store.Event{Level: level, Subject: &subject, Kind: kind, Step: &step, Phase: &phase,
+		Message: msg, Data: json.RawMessage(execx.Redact(string(data)))}, fmt.Sprintf("%s/%d", eff.ID, eff.Seq))
+}
+
+// keepStagingRecord makes eff's event (step, phase, text: its words made
+// safe already) its effect's record, unless the record holds a newer one.
+// The caller holds stagingEventMu.
+func (e *Engine) keepStagingRecord(ctx context.Context, eff staging.Effect, step, phase, text string, added bool) {
 	k := KVStagingDeploy(string(eff.ID))
 	if v, ok := e.getKV(ctx, k); ok {
 		// An older write's event leaves the newer record; a repeat also
@@ -177,9 +227,9 @@ func (e *Engine) stagingEvent(eff staging.Effect, step, phase, text string) {
 // stagingDeployRecordOf is eff's record at the event step, phase and text
 // (its words made safe already), which came at now when eff says not when.
 func stagingDeployRecordOf(eff staging.Effect, step, phase, text string, now time.Time) StagingDeployRecord {
-	return StagingDeployRecord{Effect: string(eff.ID), Repo: eff.Repo, Number: eff.PR.Number, Head: eff.PR.Head, Env: eff.Env.Name, By: eff.By,
-		Step: step, Phase: phase, State: eff.State, Why: stagingClean(eff.Why), Text: text, Merge: eff.Merge, RunURL: eff.RunURL,
-		Seq: eff.Seq, At: cmp.Or(eff.Updated, now)}
+	return StagingDeployRecord{Effect: string(eff.ID), Kind: eff.Kind, Repo: eff.Repo, Number: eff.PR.Number, Head: eff.PR.Head, Env: eff.Env.Name,
+		By: eff.By, Step: step, Phase: phase, State: eff.State, Why: stagingClean(eff.Why), Text: text, Merge: eff.Merge, RunURL: eff.RunURL,
+		Seq: eff.Seq, At: cmp.Or(eff.Updated, now), Cleans: eff.Cleans, Paths: slices.Clone(eff.Paths), Await: eff.Await, CI: eff.CI}
 }
 
 // putStagingDeploy writes rec as the record k, redacted.

@@ -201,3 +201,28 @@ func TestStagingCommandFoldsAnEarlierFailedDeployOfTheSameEnvAndHead(t *testing.
 		t.Errorf("--json lost the folded record: %+v", d)
 	}
 }
+
+// `magnum staging` without a PR lists, per repository, magnum's cleanups
+// of stale resolutions of the last day: what each is, its env, the merge
+// it cleans, its state, step and when, and its words; they are no PR's
+// deploys.
+func TestStagingCommandListsTheCleanupsOfStaleResolutions(t *testing.T) {
+	h, _ := stagingHarness(t)
+	h.d.Now = func() time.Time { return h.now }
+	merge := "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e"
+	h.setDeployRecord(engine.StagingDeployRecord{Effect: "void-6-20261118t100000-c1c1", Kind: "cleanup", Repo: "talkable/talkable", Number: 6,
+		Env: "void", Step: "confirm", Phase: "ok", State: "done", Why: "live: the deployment of c1c1c1c1c1c1 holds the merge",
+		Text: "live: the deployment of c1c1c1c1c1c1 holds the merge", Seq: 14, At: h.now.Add(-2 * time.Minute),
+		Cleans: merge, Paths: []string{"app/models/credit.rb"}, CI: "passed"})
+	h.setDeployRecord(engine.StagingDeployRecord{Effect: "void-6-20261118t110000-c2c2", Kind: "cleanup", Repo: "talkable/talkable", Number: 6,
+		Env: "void", Step: "plan", Phase: "fail", State: "needs you", Await: true, Seq: 1, At: h.now.Add(-time.Minute), Cleans: merge,
+		Why: "waits for your word (`magnum staging --clean void-6-20261118t110000-c2c2`): it removes the stale resolution"})
+	out, _ := h.stagingRun(0)
+	actContains(t, out, "stale resolutions on talkable/talkable's staging branches:",
+		"cleanup void-6-20261118t100000-c1c1 on staging-void of 5e5e5e5: done · confirm ok · 2m ago",
+		"live: the deployment of c1c1c1c1c1c1 holds the merge",
+		"cleanup waiting for your word (`magnum staging --clean void-6-20261118t110000-c2c2`) void-6-20261118t110000-c2c2 on staging-void of 5e5e5e5")
+	if pr6, _ := h.stagingRun(0, "talkable#6"); strings.Contains(pr6, "c1c1") {
+		t.Errorf("PR #6's deploys show the cleanup:\n%s", pr6)
+	}
+}

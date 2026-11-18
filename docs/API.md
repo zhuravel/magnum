@@ -5207,6 +5207,13 @@ const (
     judge's; DefaultFixPrompt is its default prompt.
 
 const (
+	StaleCleanupPush = "push"
+	StaleCleanupAsk  = "ask"
+	StaleCleanupOff  = "off"
+)
+    The values of [staging] stale_cleanup.
+
+const (
 	WebhooksOff    = "off"
 	WebhooksShadow = "shadow"
 	WebhooksActive = "active"
@@ -8424,6 +8431,15 @@ type Staging struct {
 	// is not mounted leaves every staging status unknown, and nothing is
 	// created there.
 	MirrorDir string `toml:"mirror_dir"`
+	// StaleCleanup is what magnum's daemon does with a stale resolution, a
+	// resolver's merge whose own lines (in neither parent) stayed on a
+	// staging branch after both PRs landed in the default branch with
+	// another combination and the default branch was merged into the env:
+	// StaleCleanupPush (the default) takes those lines out and pushes the
+	// commit by itself, telling you after; StaleCleanupAsk writes that
+	// cleanup and waits for your word (`magnum staging --clean <effect>`);
+	// StaleCleanupOff only reports it.
+	StaleCleanup string `toml:"stale_cleanup"`
 }
     Staging is the [staging] table: where magnum keeps the treeless mirrors that
     tell which open PRs are live on a staging environment (internal/staging).
@@ -9758,6 +9774,10 @@ const ReqFixHandover = "fix_handover"
 const ReqSnooze = "snooze"
     ReqSnooze snoozes a PR or lifts its snooze (SnoozePayload).
 
+const ReqStagingCleanup = "staging_cleanup"
+    ReqStagingCleanup gives the operator's word to a stale resolution's cleanup
+    that waits for it (staging stale_cleanup = "ask"; StagingCleanupPayload).
+
 const ReqUnapprove = "unapprove"
     ReqUnapprove is `magnum unapprove` and the board's D (UnapprovePayload).
 
@@ -10456,7 +10476,8 @@ func StagingNeverDeploys(pr store.PR) bool
 func StagingPlanSays(ep StagingPlanEnv) string
     StagingPlanSays is what one env's plan says in words: why it takes no merge,
     its conflicts (and that the resolver merges them first), or a clean merge,
-    with the migrations it adds and its workflow changes.
+    with the migrations it adds and its workflow changes; and after it,
+    the env's stale resolutions (StagingPlanEnv.Stale).
 
 func StagingRepos(cfg *config.Config) []string
     StagingRepos lists the repositories with staging environments a [[watch]]
@@ -12705,6 +12726,11 @@ type Staging interface {
 	Step(ctx context.Context) error
 	Effects(repo string) []staging.Effect
 	Cancel(ctx context.Context, id staging.EffectID) error
+	// The stale resolutions' (staging_cleanup.go): their records kept and
+	// checked, their cleanups started, after each Step; and the operator's
+	// word for a cleanup that waits for it.
+	Tend(ctx context.Context, repos []string) error
+	ConfirmCleanup(ctx context.Context, id staging.EffectID) error
 	Close()
 }
     Staging is the read side of internal/staging the review daemon runs on:
@@ -12715,6 +12741,12 @@ type StagingCancelPayload struct {
 }
     StagingCancelPayload stops the staging deploy's effect Effect (its id,
     as `magnum staging` lists it).
+
+type StagingCleanupPayload struct {
+	Effect string `json:"effect"`
+}
+    StagingCleanupPayload names the cleanup effect the operator's word queues
+    (its id, as `magnum staging` lists it).
 
 type StagingDeployAnswer struct {
 	Ref      string           `json:"ref"`
@@ -12754,6 +12786,7 @@ type StagingDeployPayload struct {
 
 type StagingDeployRecord struct {
 	Effect string    `json:"effect"`
+	Kind   string    `json:"kind,omitempty"`
 	Repo   string    `json:"repo"`
 	Number int       `json:"number"`
 	Head   string    `json:"head"`
@@ -12768,6 +12801,10 @@ type StagingDeployRecord struct {
 	RunURL string    `json:"run,omitempty"`
 	Seq    int       `json:"seq"`
 	At     time.Time `json:"at"`
+	Cleans string    `json:"cleans,omitempty"`
+	Paths  []string  `json:"paths,omitempty"`
+	Await  bool      `json:"await,omitempty"`
+	CI     string    `json:"ci,omitempty"`
 }
     StagingDeployRecord is a staging deploy's effect as its newest event left
     it: the PR (Repo, Number, Head), the env, who started it (staging's By: cli,
@@ -12775,10 +12812,22 @@ type StagingDeployRecord struct {
     and why, the event's words, the merge, ci.yml's run, the Seq of the journal
     write and when the event came.
 
+    A stale resolution's cleanup (staging.KindCleanup, staging_cleanup.go)
+    keeps a record of the same key and shape, Kind saying so: Number is the
+    PR its resolved merge deployed (0 when not known), Merge its own commit,
+    Cleans the merge it cleans, Paths the paths it changes, Await that it waits
+    for the operator's word, CI how ci.yml ended on it.
+
+func StagingCleanupsOf(values map[string]string, repo string) []StagingDeployRecord
+    StagingCleanupsOf is the cleanup records of repo among values (a KVValues
+    read of KVStagingDeploys), the live ones first, each group the newest first;
+    their words made safe for a terminal.
+
 func StagingDeploysOf(values map[string]string, repo string, number int) []StagingDeployRecord
     StagingDeploysOf is the deploy records of repo#number among values (a
     KVValues read of KVStagingDeploys), the live ones first, each group the
-    newest first; their words made safe for a terminal.
+    newest first; their words made safe for a terminal. A cleanup's record is
+    none of them (StagingCleanupsOf).
 
 func (r StagingDeployRecord) Live() bool
     Live reports whether the effect still runs: queued or running.
@@ -12827,13 +12876,16 @@ type StagingPlanEnv struct {
 	Migrations []string `json:"migrations,omitempty"`
 	Workflows  bool     `json:"workflows,omitempty"`
 	Why        string   `json:"why,omitempty"`
+	Stale      string   `json:"stale,omitempty"`
 }
     StagingPlanEnv is one env's plan (staging.EnvPlan): its branch and tip,
     whether the head merges cleanly, else the conflicted paths and whether
     the review daemon's resolver merges them (Resolves: then the env
     takes the deploy), the migrations the merge adds, whether it changes
     .github/workflows, and why the env takes no merge (the head there already,
-    no branch). The paths are made safe for a terminal.
+    no branch). The paths are made safe for a terminal. Stale names the env's
+    stale resolutions and whether magnum's cleanup runs first or they wait for
+    the operator (staging.EnvPlan's).
 
 func (p StagingPlanEnv) Deployable() bool
     Deployable reports whether the env takes the merge: nothing stops it,

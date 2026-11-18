@@ -33165,6 +33165,57 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `magnum daemon-restart --drain` for the skill magnum's daemon copies, though its fixer never gets the carry
     prompt. No non-test file of internal/engine changed. No migration, no new key, no new dependencies.
 
+- **A staging resolution that went stale is cleaned up by magnum itself, the one staging push no word of the
+  operator's precedes** (2026-11-18). A deploy's resolver wrote a merge of PR A into a staging env over PR C (open,
+  already there) that kept both sides and added a guard in neither parent: `git show --remerge-diff` showed it as the
+  resolution's own change. Both PRs later landed in master with another combination, master was merged into the env
+  without a conflict, and the guard stayed: it lived only in that merge commit (an evil merge), and master's new spec
+  failed on the env's CI with the guard's error. Two envs held such a leftover; both were fixed by hand.
+  - The operator's decision ("Push it by itself"): when magnum finds a stale staging-only resolution, it pushes the
+    cleanup to the staging branch itself and tells him after. Every other staging push stays on his confirmed word.
+    `[staging] stale_cleanup` keeps the choice his: "push" (the default), "ask" (the cleanup waits for `magnum
+    staging --clean <effect>`) or "off" (a report only).
+  - The record: `Tend`, which magnum's daemon calls after each Step, records each resolver's merge a deploy pushed in
+    `<repo>.deploys/resolutions/<env>-<merge>.json` (beside the journals, with the mirror it is about, read without
+    git; no migration), from the files the hand-off and merge-tree left in the mirror. The resolution's own lines are
+    the merge's lines that neither parent's shortest edit script keeps (with context), never remerge-diff's hunks,
+    which are relative to a re-merge that holds conflict markers: reversed they would put the markers back. The
+    record keeps the other open PRs live on the env (Status) whose changed paths touch the resolved ones; when they
+    cannot be told it never pushes. The backfill reads each env's older bot merges once in a full clone (the review
+    pool's main clone), never in the treeless mirror's hand-off: the branch fetched into `refs/magnum/staging/<env>`,
+    deleted after, at most 200 merges of 60 days with a deploy's message and a non-empty remerge-diff. Its PR comes
+    from the message's branch through the registry; a backfilled record pushes only master's own file.
+  - The stale rule (SS1): its merge is an ancestor of the env's tip; every PR in it is merged into master; the env's
+    tip holds the commits those merges put on master (master was merged into the env: without it the env still has
+    the PRs' branch versions, which the guard may hold together); the tip's file still holds the own lines and
+    master's does not. A PR open and live keeps it; one closed without a merge, or open and gone from the env, is
+    reported with the lines, never pushed; a merge no longer in the env's history closes the record. It is checked
+    at most once a minute per repository, and only when the env's tip or a PR's state, head or status changed (the
+    registry's states; a merge commit from GitHub once); a check before a staging read newer than the record waits
+    for it, so a deploy's own push, which the mirror's branch does not show until the next fetch, never closes it.
+  - The cleanup is a kind of effect in the deploy's journal (SS3), with its steps, flock, resume, fail budget,
+    cancel and events: plan (the record judged again on fetched tips), build (the tip's file without the own lines,
+    each blob's id checked, the tree built in a temporary index in the mirror, one commit on the tip by the bot,
+    "Remove the stale resolution of <merge> on staging-<env>: <paths> (PRs …)"), verify (one parent, only the
+    planned paths at their planned blobs, no migration or workflow path), push (PushEnv, the allowlist, the tip
+    again, plain; a moved tip builds once more, then gives up until the next check), watch, confirm. It pushes only
+    (a) master's own file or (b) a diff that only deletes the own lines (SS2); a migration, a workflow file, lines
+    that took a parent's lines' place or are not there as written go to the operator with the lines. It runs in
+    magnum's daemon (SS4); the factory's staging client refuses Tend and ConfirmCleanup as it refuses a deploy. The
+    news is the deploy's event path: `staging.cleanup` events on the repository, a record the cards' deploy lines
+    leave out and `magnum staging` lists, a toast at the end ("magnum removed a stale staging resolution on
+    staging-<env>: <paths> (<sha7>); CI <state>"), urgent when CI failed on it or it needs the operator. A plan of
+    an env that holds one says so and whether its cleanup runs first or waits. Tend starts nothing while the daemon
+    drains.
+  - Rows, each failing first, the mutant named: the live shape (the stale check cut), PR C still live (the other
+    PRs' condition cut), master not merged into the env (the env-holds-master's-commits check cut), another PR's
+    lines in the file (master's whole file), a second own line master took in (every run taken out), the removal
+    that does not apply (a forced write of master's), a migration and a workflow file (their guard cut: verify's
+    own refuses the push), a tip that moves (the old tip's tree), a deploy holding the env, ask and off, a
+    kill at five points (the push's landed check cut), the backfill, and the lines' rules (no marker comes back);
+    the factory's client refuses to clean up. Installs: `magnum daemon-restart --drain`. Non-test files of
+    internal/engine changed. A new key, `[staging] stale_cleanup`; no migration, no new dependencies.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill
