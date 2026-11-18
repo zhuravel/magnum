@@ -11,6 +11,19 @@ package factory
 // round ran, or after a skip), and a push turn whose push GitHub rejected
 // because the branch moved (its report says "push failed": carryRejected).
 //
+//   - Off the loop. The tick writes the carry in the turn's record
+//     (cycleLocal.Carry) and starts it as one job of the PR work's
+//     (carryJob, a parentJob of kind jobCarry: goParent, WorkMerge in the
+//     record a restart reads, so `factory install --drain` waits for it as
+//     it waits for the merge of the parent), at most one per PR work. While
+//     it runs, the tick writes nothing of the work's (neither turn.json nor
+//     the loop's record) and says once that the fixer waits; the job writes
+//     its progress in a record of its own alone (carry.json, carryRecord:
+//     the merge before the checkout moves to it), and the tick takes its end
+//     from the job at the next tick and writes it in the turn (finishCarry,
+//     askCarry, endCarry). A drain's or a stop's cut ends the job with its
+//     context, and the next daemon goes on from the two records; a stop of
+//     the loop (K) stops the job and drops its record (dropParent).
 //   - Whose push. The held commits are the first-parent chain from the
 //     cycle's base to the checkout's HEAD; GitHub's new head is fetched by
 //     the PR's number into the fix ref of the main clone (the claim's
@@ -28,20 +41,22 @@ package factory
 //     by the fixer App's bot (fixerSignature), as the daemon's merge of the
 //     parent is made; the held commits keep their SHAs. The checkout moves
 //     to the merge as that merge moves it (Copies.MoveFix: a fix copy loads
-//     a merged schema), its fixer waiting between turns. A conflict, or a
-//     fixer that is no fixer App, gets one more held turn in the same
-//     conversation (carryText): the fixer merges the new head as the
-//     skill's base merge merges the base, and the factory reads the result
-//     from git: one merge of the held head and the new head, else the
-//     cycle ends without a push.
-//   - The record. The carry is written in the turn's record (cycleLocal.Carry)
-//     before its merge, and the merge before the checkout moves, so a
-//     restart resumes it and never makes a second merge; a HEAD that is a
-//     merge of the held head and the new head already is taken as it. Its
-//     end moves the cycle's base, the turn's HeadBefore (the move check, the
-//     fix-sync line's --from, the handed merge and the late settle read it)
-//     and the local review's head to the new head and the merge in one
-//     write.
+//     a merged schema), its fixer waiting between turns; a move waits while
+//     a run of the fixer's is in flight or you are in its pane (FixAtWork),
+//     and one that fails is tried again a poll later, carryMoveTries times
+//     in all, then the cycle ends. A conflict, or a fixer that is no fixer
+//     App, gets one more held turn in the same conversation (carryText): the
+//     fixer merges the new head as the skill's base merge merges the base,
+//     and the factory reads the result from git: one merge of the held head
+//     and the new head, else the cycle ends without a push.
+//   - The record. The turn's Carry (old base, new head, held head) is
+//     written before the job starts, and the job's record names the merge
+//     before the checkout moves, so a restart resumes it and never makes a
+//     second merge; a HEAD that is a merge of the held head and the new
+//     head already is taken as it. The end moves the cycle's base, the
+//     turn's HeadBefore (the move check, the fix-sync line's --from, the
+//     handed merge and the late settle read it) and the local review's head
+//     to the new head and the merge in one write.
 //   - The next step. The step the cycle had stands when the fixer's change
 //     on the new head (new head to merge) is the same patch as the change
 //     the last ended round reviewed (gitx ChangePatchID, fixed flags);
@@ -52,18 +67,26 @@ package factory
 //   - The cap. At most fixCarryCap carries per cycle; a third move ends the
 //     cycle, as an end that cannot carry does (a rewritten branch, a
 //     checkout that is not clean at the held head, a conflict the fixer did
-//     not resolve): the held head is kept under refs/magnum/factory-kept/
-//     <N>/<sha> of the main clone (fixKeptRef), which the event names, and
-//     which pruneKept deletes 14 days after the PR closed or merged.
+//     not resolve, a move that kept failing): the held head is kept under
+//     refs/magnum/factory-kept/<N>/<sha> of the main clone (fixKeptRef),
+//     which the event names, and which pruneKept deletes 14 days after the
+//     PR closed or merged.
 
 import (
 	"cmp"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/gitx"
 	"github.com/zhuravel/magnum/internal/textx"
 )
@@ -74,6 +97,15 @@ const (
 	// localNextCarry is the next step of a cycle whose carry the fixer
 	// merges itself (a conflict, or no fixer App): a held turn.
 	localNextCarry = "carry"
+	// jobCarry is the kind of a carry's job off the loop (parentJob).
+	jobCarry = "carry"
+	// carryFile is a carry job's record in the PR work's folder.
+	carryFile = "carry.json"
+	// carryMoveTries bounds the failed moves of the checkout to a carry's
+	// merge in a row, a poll apart, as a stage's failures (stageFailLimit).
+	carryMoveTries = stageFailLimit
+	// carryWaitCause starts the causes of a carry's waits (fixNote).
+	carryWaitCause = "carry wait: "
 )
 
 // Where a carry saw the PR's head move (localCarry.At).
@@ -83,19 +115,79 @@ const (
 	carryPushFailed = "push_failed" // the push turn's push GitHub rejected
 )
 
-// localCarry is a carry in progress (cycleLocal.Carry): the cycle's base
-// before the move (Base), the PR's head GitHub named (To), the checkout's
-// HEAD it merges into (Held), where the move was seen (At), the factory's
-// merge once made (Merge, written before the checkout moves to it), and
-// for a merge the fixer makes (Asked) the paths that conflict.
+// localCarry is a carry in progress (cycleLocal.Carry), which the tick
+// writes before the carry's job starts: the cycle's base before the move
+// (Base), the PR's head GitHub named (To), the checkout's HEAD it merges
+// into (Held), where the move was seen (At), and for a merge the fixer
+// makes (Asked) the paths that conflict. The job's progress, its merge
+// among it, is in its own record (carryRecord).
 type localCarry struct {
 	Base  string   `json:"base"`
 	To    string   `json:"to"`
 	Held  string   `json:"held"`
 	At    string   `json:"at"`
-	Merge string   `json:"merge,omitempty"`
 	Asked bool     `json:"asked,omitempty"`
 	Paths []string `json:"paths,omitempty"`
+}
+
+// carryRecord is carry.json in the PR work's folder, the progress of the
+// carry job of PR work Work's cycle Cycle, which only the job writes: the
+// carry it is of (Base, Held), the PR's head it fetched and merged (To),
+// the factory's merge (Merge, written before the checkout moves to it),
+// whether the move went through (Moved), and the moves that failed in a
+// row (Fails, the last at Failed, its words Why).
+type carryRecord struct {
+	Work   int64     `json:"work"`
+	Cycle  int       `json:"cycle"`
+	Base   string    `json:"base"`
+	Held   string    `json:"held"`
+	To     string    `json:"to,omitempty"`
+	Merge  string    `json:"merge,omitempty"`
+	Moved  bool      `json:"moved,omitempty"`
+	Fails  int       `json:"fails,omitempty"`
+	Failed time.Time `json:"failed,omitzero"`
+	Why    string    `json:"why,omitempty"`
+	At     time.Time `json:"at"`
+}
+
+// carryPath is carry.json of PR work w.
+func (e *Engine) carryPath(w registry.PRWork) string { return filepath.Join(e.workDir(w), carryFile) }
+
+// readCarry is the record of PR work w's carry job of carry c (its cycle,
+// base and held head); false for none, one of another carry's, or one that
+// does not parse.
+func (e *Engine) readCarry(w registry.PRWork, c localCarry) (carryRecord, bool) {
+	b, err := os.ReadFile(e.carryPath(w))
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			e.log.Warn("fix lane: read a carry's record", "work", w.ID, "err", err)
+		}
+		return carryRecord{}, false
+	}
+	var r carryRecord
+	if json.Unmarshal(b, &r) != nil || r.Work != w.ID || r.Cycle != w.Cycle || r.Base != c.Base || r.Held != c.Held {
+		return carryRecord{}, false
+	}
+	return r, true
+}
+
+// writeCarry writes record r of carry job job, unless the job was stopped:
+// a stop's removal of the record wins over a write of the job it cut
+// (parentMu orders the two, as writeParent's).
+func (e *Engine) writeCarry(w registry.PRWork, job *parentJob, r carryRecord) error {
+	e.parentMu.Lock()
+	defer e.parentMu.Unlock()
+	if job.stopped {
+		return context.Canceled
+	}
+	b, err := json.MarshalIndent(r, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(e.carryPath(w)), 0o700); err != nil {
+		return err
+	}
+	return fsx.WriteFileAtomic(e.carryPath(w), b, 0o600)
 }
 
 // carryMove starts the carry of the move of PR work w's head on GitHub to
@@ -205,22 +297,69 @@ func (e *Engine) checkoutClean(ctx context.Context, dir string) string {
 	return ""
 }
 
-// The kinds of a carry's look (carryLook).
+// The kinds of a carry's look (carryLook) and of its job's end
+// (carryResult).
 const (
-	carryMerged      = "merged"   // the factory merged the new head
+	carryMerged      = "merged"   // the factory merged the new head, the checkout at the merge
 	carryConflict    = "conflict" // the fixer merges it: a conflict, or no fixer App
 	carryNothing     = "nothing"  // nothing held: the new head is the base
 	carryFixerPushed = "fixer"    // the new head holds a held commit: the fixer's push
 	carryRewritten   = "rewrite"  // the new head lacks the cycle's base
 	carryCapped      = "capped"   // someone else's push past the cycle's cap
+	carryGoneBack    = "gone"     // GitHub is back at the cycle's base
+	carryWait        = "wait"     // the job could not go on now (cause, words): the next tick tries again
+	carryEnd         = "end"      // the carry cannot go on (words): the cycle ends
 )
 
+// carryResult is what a carry job found, which the tick takes (carryEnded):
+// its kind (carry*), the PR's head it fetched and merged (to), the merge,
+// the paths that conflict, and a wait's cause and words or an end's words.
+type carryResult struct {
+	kind, to, merge string
+	paths           []string
+	cause, words    string
+}
+
+// carryWaits is a carry job's wait of cause (after carryWaitCause), in
+// words.
+func carryWaits(cause, words string) carryResult {
+	return carryResult{kind: carryWait, cause: carryWaitCause + cause, words: words}
+}
+
+// carryIn is what PR work w's carry job works from, gathered on the loop
+// before it starts: the carry (c), the checkout (dir), whether the cycle
+// carried its cap already (capped), who the factory's merge is by and
+// whether it may make one (app: a fixer App), the PR's branch, and the
+// job's record a restart or a try before left (prior).
+type carryIn struct {
+	w      registry.PRWork
+	c      localCarry
+	dir    string
+	capped bool
+	who    gitx.Signature
+	app    bool
+	branch string
+	prior  *carryRecord
+}
+
+// carryWhat names a carry's job in work.json, which `factory install
+// --drain` and the drain for a reboot name.
+func carryWhat(w registry.PRWork) string {
+	return "merge of someone else's push into the held fix of " + workKey(w)
+}
+
+// carryRunsWords is what PR work w's turn waits for while carry c's job
+// runs.
+func carryRunsWords(c localCarry) string {
+	return fmt.Sprintf("the carry of the PR's new head %s runs off the loop at the held head %s: the fixer waits", textx.ShortSHA(c.To),
+		textx.ShortSHA(c.Held))
+}
+
 // tendCarry tends the carry in progress of PR work w's turn t (the file's
-// doc): a merge made before is moved to; else, with the checkout at the
-// held head and clean, GitHub's head is read again, fetched into the main
-// clone, looked at and merged (carryLook), then the cycle goes on
-// (finishCarry), asks the fixer to merge (askCarry) or ends (endCarry). A
-// read, a fetch or a move that fails waits for the next tick.
+// doc) on the loop: while its job runs, it says so once and writes
+// nothing; once the job ended, the tick takes its end (carryEnded); with
+// none, it starts one (a carry just written, a restart, the next try after
+// a wait), a failed move's next try a poll after it.
 func (e *Engine) tendCarry(ctx context.Context, w registry.PRWork, t fixerTurn) {
 	lc := *t.Local
 	c := *lc.Carry
@@ -229,139 +368,158 @@ func (e *Engine) tendCarry(ctx context.Context, w registry.PRWork, t fixerTurn) 
 		e.endCarry(ctx, w, t, "fix: this factory has no git to merge the PR's new head "+textx.ShortSHA(c.To)+" into the fixer's held commits")
 		return
 	}
-	head, err := e.d.Git.RevParse(ctx, t.CheckoutPath, "HEAD")
-	if err != nil {
-		e.fixNote(ctx, w, "carry head", "the checkout's HEAD cannot be read for the carry ("+textx.Clip(err.Error(), 200)+"): the next tick reads it again")
+	waited := strings.HasPrefix(e.fixNotes[w.ID], carryWaitCause) // a try after a wait keeps the wait's words
+	if job := e.parentJobOf(w.ID, jobCarry, w.Cycle, c.Held); job != nil {
+		if !job.ended() {
+			if !waited {
+				e.fixNote(ctx, w, "carry: runs", carryRunsWords(c))
+			}
+			return
+		}
+		e.forgetParentJob(w.ID, job)
+		switch {
+		case e.bgCtx.Err() != nil: // a drain cut it: the next daemon goes on from the records
+			return
+		case job.err != nil:
+			e.endCarry(ctx, w, t, fmt.Sprintf("fix: the carry of the PR's new head %s into the fixer's held commits failed: %s, so the "+
+				"factory pushes nothing", textx.ShortSHA(c.To), textx.Clip(textx.FirstLine(job.err.Error()), 300)))
+			return
+		}
+		e.carryEnded(ctx, w, t, c, job.carry)
 		return
+	}
+	in := carryIn{w: w, c: c, dir: t.CheckoutPath, capped: lc.Carries >= fixCarryCap, branch: e.headRefOf(ctx, w)}
+	_, in.who, in.app = e.fixerSignature(t.Identity)
+	if rec, ok := e.readCarry(w, c); ok {
+		if rec.Fails > 0 && e.now().Before(rec.Failed.Add(e.poll())) { // a failed move's next try comes a poll after it (its wait said)
+			return
+		}
+		in.prior = &rec
+	}
+	if !waited {
+		delete(e.fixNotes, w.ID)
+	}
+	e.goParent(w, jobCarry, c.Held, carryWhat(w), func(ctx context.Context, job *parentJob) error {
+		var err error
+		job.carry, err = e.carryJob(ctx, git, in, job)
+		return err
+	})
+	if !waited {
+		e.fixNote(ctx, w, "carry: runs", carryRunsWords(c))
+	}
+}
+
+// carryEnded acts on the tick on res, the end of carry c's job of PR work
+// w's turn t: a wait is said (the next tick tries again), and every other
+// end is written in the turn (carryKind).
+func (e *Engine) carryEnded(ctx context.Context, w registry.PRWork, t fixerTurn, c localCarry, res carryResult) {
+	c.To = cmp.Or(res.to, c.To)
+	switch res.kind {
+	case carryWait:
+		e.fixNote(ctx, w, res.cause, res.words)
+	case carryEnd:
+		e.endCarry(ctx, w, t, res.words)
+	case carryGoneBack:
+		e.carryGone(ctx, w, t, c)
+	case carryMerged:
+		e.finishCarry(ctx, w, t, c, res.merge, false)
+	default:
+		e.carryKind(ctx, w, t, c, res.kind, res.paths)
+	}
+}
+
+// carryJob is the carry's job off the loop (the file's doc), of PR work
+// in.w's carry in.c in the checkout at in.dir: a merge made before (its
+// record) is moved to; else, with the checkout at the held head and clean,
+// GitHub's head is read again, fetched into the main clone, looked at and
+// merged (carryLook), the merge recorded before the move. Its end is the
+// tick's to take (carryResult); an error is a stop that cut it, or a
+// drain's.
+func (e *Engine) carryJob(ctx context.Context, git MergeGit, in carryIn, job *parentJob) (carryResult, error) {
+	c, w := in.c, in.w
+	rec := carryRecord{Work: w.ID, Cycle: w.Cycle, Base: c.Base, Held: c.Held, To: c.To, At: e.now().UTC()}
+	if in.prior != nil {
+		rec = *in.prior
+	}
+	head, err := e.d.Git.RevParse(ctx, in.dir, "HEAD")
+	if err != nil {
+		return carryWaits("head", "the checkout's HEAD cannot be read for the carry ("+textx.Clip(err.Error(), 200)+"): the next tick reads it again"), nil
 	}
 	switch {
-	case c.Merge != "" && (head == c.Merge || head == c.Held): // a restart after the merge: move to it, once
-		e.carryMoveTo(ctx, w, t, c, head)
-		return
+	case rec.Merge != "" && (head == rec.Merge || head == c.Held): // a restart, or a try, after the merge: move to it, once made
+		return e.carryMoveTo(ctx, in, job, rec)
 	case head != c.Held:
-		if e.isCarryMerge(ctx, t.CheckoutPath, head, c) { // a restart after the move and before its record
-			c.Merge = head
-			e.finishCarry(ctx, w, t, c, head, false)
-			return
+		if e.isCarryMerge(ctx, in.dir, head, c) { // a merge of the two checked out with no record of it: its data steps still run
+			rec.To, rec.Merge, rec.Moved = c.To, head, false
+			return e.recordAndMove(ctx, in, job, rec)
 		}
-		e.endCarry(ctx, w, t, fmt.Sprintf("fix: the checkout is at %s, not the fixer's held head %s, so the factory merges nothing into it",
-			textx.ShortSHA(head), textx.ShortSHA(c.Held)))
-		return
+		return carryResult{kind: carryEnd, words: fmt.Sprintf("fix: the checkout is at %s, not the fixer's held head %s, so the factory merges "+
+			"nothing into it", textx.ShortSHA(head), textx.ShortSHA(c.Held))}, nil
 	}
-	if why := e.checkoutClean(ctx, t.CheckoutPath); why != "" {
-		e.endCarry(ctx, w, t, "fix: "+why+", so the factory merges nothing into the fixer's held commits")
-		return
+	if why := e.checkoutClean(ctx, in.dir); why != "" {
+		return carryResult{kind: carryEnd, words: "fix: " + why + ", so the factory merges nothing into the fixer's held commits"}, nil
 	}
-	to, ok := e.carryHead(ctx, w, c)
-	if !ok {
-		return
-	}
-	if to == c.Base { // GitHub is back at the cycle's base: nothing moved, the cycle goes on as it was
-		e.carryGone(ctx, w, t, c)
-		return
+	to, wait := e.carryHead(ctx, w, c)
+	switch {
+	case wait.kind != "":
+		return wait, nil
+	case to == c.Base: // GitHub is back at the cycle's base: nothing moved, the cycle goes on as it was
+		return carryResult{kind: carryGoneBack, to: to}, nil
 	}
 	c.To = to
-	_, who, app := e.fixerSignature(t.Identity)
-	kind, merge, paths, err := e.carryLook(ctx, git, t.CheckoutPath, c, lc.Carries >= fixCarryCap, who, app, e.headRefOf(ctx, w))
-	if err != nil {
-		e.fixNote(ctx, w, "carry look", "the PR's new head "+textx.ShortSHA(c.To)+" cannot be merged into the fixer's held commits yet ("+
-			textx.Clip(textx.FirstLine(err.Error()), 200)+"): the next tick tries again")
-		return
+	kind, merge, paths, err := e.carryLook(ctx, git, in.dir, c, in.capped, in.who, in.app, in.branch)
+	switch {
+	case err != nil:
+		return carryWaits("look", "the PR's new head "+textx.ShortSHA(to)+" cannot be merged into the fixer's held commits yet ("+
+			textx.Clip(textx.FirstLine(err.Error()), 200)+"): the next tick tries again"), nil
+	case kind != carryMerged:
+		return carryResult{kind: kind, to: to, paths: paths}, nil
 	}
-	e.carryKind(ctx, w, t, c, kind, merge, paths)
+	rec.To, rec.Merge, rec.Moved, rec.Fails, rec.Failed, rec.Why = to, merge, false, 0, time.Time{}, ""
+	return e.recordAndMove(ctx, in, job, rec)
 }
 
-// carryGone drops carry c of PR work w's turn t, whose PR is back at the
-// cycle's base on GitHub, and goes on as the cycle would have: a held turn's
-// step decided on its held head, else the push turn (again, after a
-// rejected push).
-func (e *Engine) carryGone(ctx context.Context, w registry.PRWork, t fixerTurn, c localCarry) {
-	lc := *t.Local
-	lc.Carry = nil
-	if c.At == carryHeld {
-		e.heldStep(ctx, w, t, lc, c.Held)
-		return
-	}
-	lc.Next = localNextPush
-	e.tendLocal(ctx, w, e.settleLocal(ctx, w, t, lc))
-}
-
-// carryKind acts on what carryLook found of carry c of PR work w's turn t.
-func (e *Engine) carryKind(ctx context.Context, w registry.PRWork, t fixerTurn, c localCarry, kind, merge string, paths []string) {
-	lc := *t.Local
-	switch kind {
-	case carryFixerPushed:
-		e.failTurn(ctx, w, t, fixerPushedWords(c, t.Report)+e.typedWords(ctx, t))
-	case carryRewritten:
-		e.endCarry(ctx, w, t, fmt.Sprintf("fix: the PR's branch was rewritten while the factory held the fixer's commits: GitHub's head %s "+
-			"lacks the cycle's base %s, so the factory merges nothing into them and pushes nothing", textx.ShortSHA(c.To), textx.ShortSHA(c.Base)))
-	case carryCapped:
-		e.endCarry(ctx, w, t, fmt.Sprintf("fix: the PR's branch moved %d times during the fix, the last to %s by someone else's push: the "+
-			"factory carries at most %d moves into the fixer's held commits in one cycle, so it pushes nothing", lc.Carries+1, textx.ShortSHA(c.To),
-			fixCarryCap))
-	case carryNothing:
-		e.finishCarry(ctx, w, t, c, "", false)
-	case carryConflict:
-		e.askCarry(ctx, w, t, c, paths)
-	default:
-		c.Merge = merge
-		lc.Carry = &c
-		t.Local = &lc
-		if err := e.writeTurn(w, t); err != nil { // before the move: a restart moves to this merge, never makes another
-			e.fixNote(ctx, w, "turn record", "its turn's record cannot be written ("+err.Error()+"): the carry waits")
-			return
+// recordAndMove writes rec, a carry job's record that names its merge,
+// before the checkout moves to it (carryMoveTo): a restart moves to this
+// merge, never makes another.
+func (e *Engine) recordAndMove(ctx context.Context, in carryIn, job *parentJob, rec carryRecord) (carryResult, error) {
+	rec.At = e.now().UTC()
+	if err := e.writeCarry(in.w, job, rec); err != nil {
+		if errors.Is(err, context.Canceled) {
+			return carryResult{}, err
 		}
-		e.carryMoveTo(ctx, w, t, c, c.Held)
+		return carryWaits("record", "the carry's record cannot be written ("+err.Error()+"): the carry waits"), nil
 	}
-}
-
-// fixerPushedWords end a loop whose new head, seen by carry c, holds the
-// fixer's held commits: a held turn's own push in today's words, a push
-// turn's push that failed as a failed push does (report, its report).
-func fixerPushedWords(c localCarry, report string) string {
-	switch c.At {
-	case carryPushFailed:
-		return "fix run failed: the fixer's push failed: " + report
-	case carryPush:
-		return fmt.Sprintf("fix loop ended: GitHub shows %s as the PR's head before the fixer's push turn, with the fixer's commits on it: it "+
-			"pushed before the factory's local review of its commits ended (its prompt held the push): no round reviewed what went out",
-			textx.ShortSHA(c.To))
-	}
-	return fmt.Sprintf("fix loop ended: GitHub shows %s as the PR's head after the fixer's held turn, which pushed before the factory's local "+
-		"review of its commits (its prompt held the push): no round reviewed what went out", textx.ShortSHA(c.To))
+	return e.carryMoveTo(ctx, in, job, rec)
 }
 
 // carryHead is GitHub's head of PR work w for carry c, read again (it may
 // have moved since the carry began) and fetched into the main clone's fix
-// ref by the PR's number, where the fetch must find it; ok false waits
-// (said once). A head back at the carry's base is GitHub's still.
-func (e *Engine) carryHead(ctx context.Context, w registry.PRWork, c localCarry) (string, bool) {
+// ref by the PR's number, where the fetch must find it; a wait (its kind
+// set) says why not. A head back at the carry's base is GitHub's still.
+func (e *Engine) carryHead(ctx context.Context, w registry.PRWork, c localCarry) (string, carryResult) {
 	to := c.To
 	if e.d.GitHub != nil {
 		v, err := e.d.GitHub.ViewPR(ctx, w.Repo, w.Number)
 		if err != nil {
-			e.fixNote(ctx, w, "carry read", "the PR's head on GitHub cannot be read for the carry ("+readFailed("", err)+"): the next tick reads it again")
-			return "", false
+			return "", carryWaits("read", "the PR's head on GitHub cannot be read for the carry ("+readFailed("", err)+"): the next tick reads it again")
 		}
 		to = cmp.Or(v.HeadSHA, to)
 	}
 	clone, err := e.d.Copies.FixClone(ctx, w)
 	if err != nil {
-		e.fixNote(ctx, w, "carry clone", "the main clone of the fix checkout cannot be found ("+textx.Clip(err.Error(), 200)+"): the carry waits")
-		return "", false
+		return "", carryWaits("clone", "the main clone of the fix checkout cannot be found ("+textx.Clip(err.Error(), 200)+"): the carry waits")
 	}
 	got, err := e.mergeGit().FetchPRInto(ctx, clone, w.Number, fixRef(w.Number))
 	switch {
 	case err != nil:
-		e.fixNote(ctx, w, "carry fetch", "the PR's new head "+textx.ShortSHA(to)+" cannot be fetched ("+textx.Clip(textx.FirstLine(err.Error()), 200)+
+		return "", carryWaits("fetch", "the PR's new head "+textx.ShortSHA(to)+" cannot be fetched ("+textx.Clip(textx.FirstLine(err.Error()), 200)+
 			"): the next tick fetches it again")
-		return "", false
 	case got != to:
-		e.fixNote(ctx, w, "carry fetch: "+got, fmt.Sprintf("the fetch of the PR's head found %s, GitHub named %s: the next tick reads both again",
+		return "", carryWaits("fetch: "+got, fmt.Sprintf("the fetch of the PR's head found %s, GitHub named %s: the next tick reads both again",
 			textx.ShortSHA(got), textx.ShortSHA(to)))
-		return "", false
 	}
-	return to, true
+	return to, carryResult{}
 }
 
 // carryLook looks at carry c in a repository of the factory's own whose
@@ -442,17 +600,101 @@ func (e *Engine) isCarryMerge(ctx context.Context, dir, head string, c localCarr
 	return err == nil && slices.Equal(parents, []string{c.Held, c.To})
 }
 
-// carryMoveTo moves PR work w's checkout to carry c's merge (MoveFix), the
-// checkout at head, and goes on (finishCarry). A move that fails waits.
-func (e *Engine) carryMoveTo(ctx context.Context, w registry.PRWork, t fixerTurn, c localCarry, head string) {
-	if head != c.Merge {
-		if _, err := e.d.Copies.MoveFix(ctx, w, c.Merge); err != nil {
-			e.fixNote(ctx, w, "carry move", fmt.Sprintf("the checkout cannot move to the merge %s of the PR's new head %s (%s): the next tick "+
-				"tries again", textx.ShortSHA(c.Merge), textx.ShortSHA(c.To), textx.Clip(textx.FirstLine(err.Error()), 200)))
-			return
-		}
+// carryMoveTo moves PR work in.w's checkout to the merge of carry record
+// rec (MoveFix) off the loop, unless the record says it moved, and records
+// the move. A move that waits for a pane in the checkout or a hold of it
+// (claimWaitWhat: a run of the fixer's in flight, you in its pane, a
+// guard) costs nothing and is tried again at the next tick; one that fails
+// counts in the record, its next try a poll later, and the carryMoveTries-
+// th in a row ends the carry (P3-4 of the carry's review).
+func (e *Engine) carryMoveTo(ctx context.Context, in carryIn, job *parentJob, rec carryRecord) (carryResult, error) {
+	done := carryResult{kind: carryMerged, to: rec.To, merge: rec.Merge}
+	if rec.Moved {
+		return done, nil
 	}
-	e.finishCarry(ctx, w, t, c, c.Merge, false)
+	_, err := e.d.Copies.MoveFix(ctx, in.w, rec.Merge)
+	switch {
+	case err == nil:
+	case ctx.Err() != nil: // a drain or a stop cut it: the record goes on, and the move runs again from it
+		return carryResult{}, ctx.Err()
+	case claimWaitWhat(err) != "":
+		return carryWaits("move held", fmt.Sprintf("the checkout's move to the merge %s of the PR's new head %s waits: %s", textx.ShortSHA(rec.Merge),
+			textx.ShortSHA(rec.To), claimWaitWhat(err))), nil
+	default:
+		rec.Fails, rec.Failed, rec.Why = rec.Fails+1, e.now().UTC(), textx.Clip(textx.FirstLine(err.Error()), 200)
+		e.log.Warn("fix lane: move a fix checkout to a carry's merge", "work", in.w.ID, "merge", textx.ShortSHA(rec.Merge), "try", rec.Fails, "err", err)
+		if werr := e.writeCarry(in.w, job, rec); errors.Is(werr, context.Canceled) {
+			return carryResult{}, werr
+		}
+		if rec.Fails >= carryMoveTries {
+			return carryResult{kind: carryEnd, words: fmt.Sprintf("fix: the checkout could not move to the factory's merge %s of the PR's new head "+
+				"%s: %d tries in a row failed, the last with %s, so the factory pushes nothing", textx.ShortSHA(rec.Merge), textx.ShortSHA(rec.To),
+				rec.Fails, rec.Why)}, nil
+		}
+		return carryWaits("move", fmt.Sprintf("the checkout cannot move to the merge %s of the PR's new head %s (%s): try %d of %d failed, and "+
+			"the next comes a poll later", textx.ShortSHA(rec.Merge), textx.ShortSHA(rec.To), rec.Why, rec.Fails, carryMoveTries)), nil
+	}
+	rec.Moved, rec.Fails, rec.Failed, rec.Why = true, 0, time.Time{}, ""
+	if err := e.writeCarry(in.w, job, rec); errors.Is(err, context.Canceled) {
+		return carryResult{}, err
+	} else if err != nil { // the tick takes the move from the result; a restart moves again, which MoveFix's steps keep to nothing
+		e.log.Warn("fix lane: record a carry's move", "work", in.w.ID, "err", err)
+	}
+	return done, nil
+}
+
+// carryGone drops carry c of PR work w's turn t, whose PR is back at the
+// cycle's base on GitHub, and goes on as the cycle would have: a held turn's
+// step decided on its held head, else the push turn (again, after a
+// rejected push).
+func (e *Engine) carryGone(ctx context.Context, w registry.PRWork, t fixerTurn, c localCarry) {
+	lc := *t.Local
+	lc.Carry = nil
+	if c.At == carryHeld {
+		e.heldStep(ctx, w, t, lc, c.Held)
+		return
+	}
+	lc.Next = localNextPush
+	e.tendLocal(ctx, w, e.settleLocal(ctx, w, t, lc))
+}
+
+// carryKind acts on what carryLook found of carry c of PR work w's turn t,
+// but a merge (finishCarry).
+func (e *Engine) carryKind(ctx context.Context, w registry.PRWork, t fixerTurn, c localCarry, kind string, paths []string) {
+	lc := *t.Local
+	switch kind {
+	case carryFixerPushed:
+		e.failTurn(ctx, w, t, fixerPushedWords(c, t.Report)+e.typedWords(ctx, t))
+	case carryRewritten:
+		e.endCarry(ctx, w, t, fmt.Sprintf("fix: the PR's branch was rewritten while the factory held the fixer's commits: GitHub's head %s "+
+			"lacks the cycle's base %s, so the factory merges nothing into them and pushes nothing", textx.ShortSHA(c.To), textx.ShortSHA(c.Base)))
+	case carryCapped:
+		e.endCarry(ctx, w, t, fmt.Sprintf("fix: the PR's branch moved %d times during the fix, the last to %s by someone else's push: the "+
+			"factory carries at most %d moves into the fixer's held commits in one cycle, so it pushes nothing", lc.Carries+1, textx.ShortSHA(c.To),
+			fixCarryCap))
+	case carryNothing:
+		e.finishCarry(ctx, w, t, c, "", false)
+	case carryConflict:
+		e.askCarry(ctx, w, t, c, paths)
+	default:
+		e.endCarry(ctx, w, t, "fix: the carry of the PR's new head "+textx.ShortSHA(c.To)+" ended as "+kind+", which the factory does not know")
+	}
+}
+
+// fixerPushedWords end a loop whose new head, seen by carry c, holds the
+// fixer's held commits: a held turn's own push in today's words, a push
+// turn's push that failed as a failed push does (report, its report).
+func fixerPushedWords(c localCarry, report string) string {
+	switch c.At {
+	case carryPushFailed:
+		return "fix run failed: the fixer's push failed: " + report
+	case carryPush:
+		return fmt.Sprintf("fix loop ended: GitHub shows %s as the PR's head before the fixer's push turn, with the fixer's commits on it: it "+
+			"pushed before the factory's local review of its commits ended (its prompt held the push): no round reviewed what went out",
+			textx.ShortSHA(c.To))
+	}
+	return fmt.Sprintf("fix loop ended: GitHub shows %s as the PR's head after the fixer's held turn, which pushed before the factory's local "+
+		"review of its commits (its prompt held the push): no round reviewed what went out", textx.ShortSHA(c.To))
 }
 
 // askCarry asks the fixer of PR work w's turn t to merge carry c's new head

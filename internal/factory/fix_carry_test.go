@@ -74,6 +74,15 @@ func (r *carryRig) start() (registry.PRWork, string) {
 	return w, run
 }
 
+// heldTurn ends the fixer's held turn run with commit as the checkout's
+// HEAD, as the local fix rig's does, and runs the lane once more: a carry
+// runs off the loop, so its end, and what follows it, are later ticks'.
+func (r *carryRig) heldTurn(run, commit string) {
+	r.t.Helper()
+	r.localFixRig.heldTurn(run, commit)
+	r.fixTick()
+}
+
 // turn is PR work w's turn record.
 func (r *carryRig) turn(w registry.PRWork) fixerTurn {
 	r.t.Helper()
@@ -547,8 +556,10 @@ func TestARestartBetweenTheMoveAndTheMergeCarriesOnce(t *testing.T) {
 		w, run := r.start()
 		r.setPRHead(theirHead, nil)
 		r.heldTurn(run, headB)
-		if tr := r.turn(w); tr.Local.Carry == nil || tr.Local.Carry.To != theirHead || tr.Local.Carry.Merge != "" {
+		if tr := r.turn(w); tr.Local.Carry == nil || tr.Local.Carry.To != theirHead {
 			t.Fatalf("after the cut fetch the turn's carry is %+v, want it recorded before its merge", tr.Local.Carry)
+		} else if rec, ok := r.e.readCarry(r.work(w.ID), *tr.Local.Carry); ok && rec.Merge != "" {
+			t.Fatalf("after the cut fetch the carry's record is %+v, want no merge in it", rec)
 		}
 		r.copies.mu.Lock()
 		r.copies.fix.moveErr = errFetchCut
@@ -557,8 +568,9 @@ func TestARestartBetweenTheMoveAndTheMergeCarriesOnce(t *testing.T) {
 		r.restart()
 		r.clock.Add(r.e.fixLeaseFor() + time.Minute)
 		r.fixTick()
-		if tr := r.turn(w); tr.Local.Carry == nil || tr.Local.Carry.Merge != carryMerge {
-			t.Fatalf("after the cut move the turn's carry is %+v, want its merge recorded", tr.Local.Carry)
+		tr := r.turn(w)
+		if rec, ok := r.e.readCarry(r.work(w.ID), *tr.Local.Carry); tr.Local.Carry == nil || !ok || rec.Merge != carryMerge || rec.Moved {
+			t.Fatalf("after the cut move the turn's carry is %+v, its record %+v (%v); want its merge recorded, not moved", tr.Local.Carry, rec, ok)
 		}
 		r.copies.mu.Lock()
 		r.copies.fix.moveErr = nil
@@ -572,6 +584,7 @@ func TestARestartBetweenTheMoveAndTheMergeCarriesOnce(t *testing.T) {
 		if evs := r.events(0, "fix.carried"); len(evs) != 1 || r.checkoutHead() != carryMerge {
 			t.Fatalf("fix.carried %+v, HEAD %s; want one carry, the checkout at the merge", evs, r.checkoutHead()[:7])
 		}
+		r.e.waitBackground() // the carry's end launched the round
 		if calls := r.review.calls(); len(calls) != 1 || calls[0].HeadSHA != carryMerge {
 			t.Fatalf("local rounds %+v, want one of the merge", calls)
 		}

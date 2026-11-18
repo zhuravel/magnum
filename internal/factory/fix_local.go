@@ -514,15 +514,17 @@ func (e *Engine) fixCodeLines(ctx context.Context, dir, base, head string) (engi
 }
 
 // tendLocal tends PR work w's turn t whose held fix ended (state
-// local_review): the step its local review names next.
+// local_review): the step its local review names next. A carry in
+// progress comes first: while its job runs off the loop, the tick writes
+// nothing of the work's (fix_carry.go).
 func (e *Engine) tendLocal(ctx context.Context, w registry.PRWork, t fixerTurn) {
+	if c := t.Local.Carry; c != nil && !c.Asked { // fix_carry.go: a carry recorded before its job, after a restart too
+		e.tendCarry(ctx, w, t)
+		return
+	}
 	run, why := e.fixRunOf(ctx, w)
 	if why != "" {
 		e.failTurn(ctx, w, t, "the fix's local review cannot go on: "+why)
-		return
-	}
-	if c := t.Local.Carry; c != nil && !c.Asked { // fix_carry.go: a carry recorded before its merge, after a restart too
-		e.tendCarry(ctx, w, t)
 		return
 	}
 	switch t.Local.Next {

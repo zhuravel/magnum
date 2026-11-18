@@ -4952,10 +4952,13 @@ stages = [
   turn's end, before the push turn's prompt, or as the push turn's rejected push) is merged into them, never
   dropped: the factory merges the new head on top of the held commits as the fixer App's bot (`fix.carried`), moves
   the checkout to the merge, and runs a local round again only when the fixer's change on the new head is another
-  patch than the round reviewed; a merge that conflicts, or a gh fixer, gets one more held turn in which the fixer
-  merges it as the skill's base merge does. A new head with the fixer's own commits still ends the loop; a
-  rewritten branch, a conflict the fixer could not resolve or a third move in one cycle ends it needing you, nothing
-  pushed, the held head kept as `refs/magnum/factory-kept/<N>/<sha>` in the main clone. The re-review's request names the cycle's last local round, whatever its end, so Magnum runs
+  patch than the round reviewed; the merge and the move run off the factory's loop (`fix.waits`: the fixer waits),
+  and the move waits while you are in the fixer's pane. A merge that conflicts, or a gh fixer, gets one more held
+  turn in which the fixer merges it as the skill's base merge does. A new head with the fixer's own commits still
+  ends the loop; a rewritten branch, a conflict the fixer could not resolve, a move of the checkout that failed five
+  times or a third move in one cycle ends it needing you, nothing pushed, the held head kept as
+  `refs/magnum/factory-kept/<N>/<sha>` in the main clone. The re-review's request names the cycle's last local
+  round, whatever its end, so Magnum runs
   the judge alone on a round clean at the pushed head and builds a full re-review on any other. Magnum's public P0 to
   P2 findings of that re-review that no local finding was near are kept as the cycle's escapes (`fix-escapes.json` in
   the PR work's folder, `fix.escapes`; the next cycle fixes them as any finding), and one on the lines of a local

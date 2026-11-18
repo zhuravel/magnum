@@ -246,7 +246,7 @@ func (e *Engine) writeParent(w registry.PRWork, job *parentJob, r parentRecord) 
 // dropParent ends PR work w's merge of the parent with its loop: a step
 // off the loop is stopped (its commands end with its context, and it
 // writes nothing more) and the record goes, so the next loop starts with
-// none.
+// none; so does a carry's job and its record (fix_carry.go).
 func (e *Engine) dropParent(w registry.PRWork) {
 	e.parentMu.Lock()
 	defer e.parentMu.Unlock()
@@ -255,8 +255,10 @@ func (e *Engine) dropParent(w registry.PRWork) {
 		job.cancel()
 		delete(e.parentJobs, w.ID)
 	}
-	if err := os.Remove(e.parentPath(w)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		e.log.Warn("fix lane: drop the merge of the parent", "work", w.ID, "err", err)
+	for _, path := range []string{e.parentPath(w), e.carryPath(w)} {
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			e.log.Warn("fix lane: drop the record of a merge off the loop", "work", w.ID, "path", path, "err", err)
+		}
 	}
 	e.dropMergeAsk(w)    // fix_parent_request.go: a merge by request ends with its loop
 	e.dropConflictAsk(w) // fix_parent_conflict.go: and so does a fix of a conflict alone
@@ -282,6 +284,9 @@ type parentJob struct {
 	// stop then comes too late.
 	held    heldPushResult
 	pushing bool
+	// carry is what the carry of someone else's push into the fixer's held
+	// commits found (jobCarry, fix_carry.go).
+	carry carryResult
 }
 
 // The kinds of a parentJob.

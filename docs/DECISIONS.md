@@ -33010,18 +33010,37 @@ skill versions); people add theirs to the sections before it, at the end of the 
     head GitHub named; `git merge-tree` and `git commit-tree` (held head first, the new head second, by the fixer
     App's bot, a message of its own) run in a repository of the factory's own whose objects directory is a link to
     the clone's (gitx.IsolatedWrite: Isolated's settings, so none of the clone's config, attributes, drivers or
-    commit-graph; its objects land in the clone, where the checkout's switch and the push find them). The
-    checkout moves as the parent merge moves it (Copies.MoveFix: a fix copy's merged schema), whose guard now
-    lets the PR's own fixer session pass while none of its runs is in flight (fixAtWork; a claim still refuses
-    it): the fixer waits in the checkout between a held cycle's turns, and MoveFix refused it before. Before any
-    carry, HEAD is the held head, no tracked change, nothing in progress; else the cycle ends.
+    commit-graph; its objects land in the clone, where the checkout's switch and the push find them; its config
+    turns gc and maintenance off, gc.auto=0, gc.pruneExpire=never, maintenance.auto=false, since it has no refs
+    and its objects are the clone's: the review's P3-3). The checkout moves as the parent merge moves it
+    (Copies.MoveFix: a fix copy's merged schema), whose guard now lets the PR's own fixer session pass while
+    nobody of it is at work (fixAtWork asks the runtime's FixAtWork, AtWork for the fixer's row: a run in flight,
+    or you in its pane, typed within the human cooldown, so the move never switches HEAD while you talk to the
+    fixer, the review's P3-2; NewCopies takes the runtime as CopiesAtWork; a claim still refuses them): the fixer
+    waits in the checkout between a held cycle's turns, and MoveFix refused it before. Before any carry, HEAD is
+    the held head, no tracked change, nothing in progress; else the cycle ends.
+  - Off the loop (the review's P2-1, its HCF1 and HCF2): the fetch, the look, the merge and the move run as one
+    job of the PR work's (carryJob: goParent's job of kind carry, WorkMerge in work.json, at most one per PR work,
+    as the parent merge's look runs), never on the tick: a fix copy's move runs the data steps and reset_db, and
+    on the tick it held every task, request and other fix lane. The tick starts the job and, while it runs, says
+    once "the carry of the PR's new head <sha7> runs off the loop at the held head <sha7>: the fixer waits" and
+    writes nothing of the work's, neither turn.json nor the loop's record; the job writes its progress in a record
+    of its own alone (carry.json: the merge before the move, Moved after it, the failed moves), under parentMu as
+    parent.json; the next tick takes the job's end from memory and writes it in the turn (finishCarry, askCarry,
+    endCarry). `factory install --drain` waits for the job as for the parent merge's; a stop of the daemon
+    (`--now`, any restart) ends it with its context, and the next daemon goes on from turn.json's Carry and
+    carry.json (a recorded merge is moved to, never made again); a stop of the loop (K, any end) stops the job and
+    removes its record (dropParent). A move that waits for a pane or a guard (claimWaitWhat: a run of the fixer's,
+    you in its pane) costs nothing and is tried at the next tick; one that fails is tried again a poll later, and
+    the fifth failure in a row (carryMoveTries, stageFailLimit's count) ends the cycle needing you, the held head
+    kept (the review's P3-4).
   - The record (HC3): the carry is written in turn.json (cycleLocal.Carry: old base, new head, held head) before
-    its fetch, the merge before the move, so a restart resumes it, takes a HEAD that already is a merge of the
-    held head and the new head, and never merges twice. One write then moves the cycle's base, the turn's
-    HeadBefore (endTurn's move check, turnCheckout's fix-sync --from, the handed merge, lateSettle) and the local
-    review's head to the new head and the merge, counts the carry, keeps the merge (Carried), drops the fixer's
-    merge of the base (lc.Merge: the new head lacks it), and sets Full (no skip) when the cycle's prompt named a
-    parent conflict or the fixer made the carry's merge.
+    its job starts, the merge in the job's carry.json before the move, so a restart resumes it, takes a HEAD that
+    already is a merge of the held head and the new head, and never merges twice. One write then moves the cycle's
+    base, the turn's HeadBefore (endTurn's move check, turnCheckout's fix-sync --from, the handed merge,
+    lateSettle) and the local review's head to the new head and the merge, counts the carry, keeps the merge
+    (Carried), drops the fixer's merge of the base (lc.Merge: the new head lacks it), and sets Full (no skip) when
+    the cycle's prompt named a parent conflict or the fixer made the carry's merge.
   - The next step (HC4): the step the cycle had stands when the fixer's change on the new head (new head to merge)
     is the same patch as the change the last ended round reviewed (localPass.Base to its head), by gitx
     ChangePatchID: `diff-tree -p` with three lines of context, no external diff, no textconv, no renames,
@@ -33055,7 +33074,13 @@ skill versions); people add theirs to the sections before it, at the end of the 
     rejected push, an Update branch after a carry, the cap after a blocking round with nothing committed (the
     check on the merge), a restart across a cut fetch, a cut move and a checked-out merge; gitx's
     ChangePatchID (--unified=0 calls a near change the same) and IsolatedWrite with a real git; MoveFix with the
-    fixer at rest; the card's first cycle in line.
+    fixer at rest; the card's first cycle in line. The review's fix round added: the carry off the loop, its move
+    blocked while the ticks return and write nothing of the work's, under -race (the move inline; the job writing
+    the turn), a job cut in its move then a fresh Engine with one merge (the record not read again), a stop of the
+    loop during the move (the record left), a move that keeps failing (no bound; no poll between the tries), a move
+    that waits while you are in the fixer's pane (a pane's wait counted as a failure), MoveFix and FixAtWork with
+    you in the fixer's pane (fixAtWork reading the runs alone), IsolatedWrite's gc config with a real git (none
+    written).
   - Installs: `magnum factory install --drain` (the factory's code and the skill it copies at its start), and
     `magnum daemon-restart --drain` for the skill magnum's daemon copies, though its fixer never gets the carry
     prompt. No non-test file of internal/engine changed. No migration, no new key, no new dependencies.
