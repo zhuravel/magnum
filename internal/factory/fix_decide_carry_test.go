@@ -31,7 +31,8 @@ func decidedLookCall(t *testing.T) (*lookRig, string) {
 	if q.State != registry.RequestDone || !strings.Contains(q.Result, "queued a fix of example/shop#7") {
 		t.Fatalf("the decide %s %q, want your reply posted and the fix queued", q.State, q.Result)
 	}
-	return r, r.lastReply(lookCallThread)
+	posted := r.lastReply(lookCallThread)
+	return r, posted
 }
 
 // lastReply is the link of the last comment GitHub shows in thread root of
