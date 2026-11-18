@@ -270,9 +270,11 @@ func (m *factoryModel) followOutput(id int64, file string) tea.Cmd {
 }
 
 // openMagnum steps into magnum's pane of row r's PR (the judge's, or the
-// fixer's while its loop works), as the board's o: at once for a live
+// fixer's while its loop works, the review's while the loop waits on
+// magnum's re-review of its push), as the board's o: at once for a live
 // pane; a parked one is restored in a slot, which claims it and holds the
-// PR, so o asks the board's y/N first.
+// PR, so o asks the board's y/N first (never for a PR the factory fixes,
+// whose open restores nothing).
 func (m *factoryModel) openMagnum(r FactoryRow) tea.Cmd {
 	if m.act == nil {
 		return m.note(noActions)

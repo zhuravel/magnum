@@ -856,13 +856,16 @@ func youWait(what, short, long string) prWait {
 // fixes #4530, confirming the push of e6c1f37 (GitHub does not answer)"),
 // and the factory's loop says the states only it has after its cycle
 // ("magnum fixes #4530 (cycle 2 of 5, local review)", "…, pushing)", "…,
-// waits in line)": factoryread.PhaseDoing).
+// waits in line)": factoryread.PhaseDoing). A loop that pushed and waits on
+// magnum's re-review of its push waits on magnum, its fixer resting
+// (rereviewWait).
 func fixingWait(st PRState, n int) prWait {
+	if st.Fix.Phase == engine.FixPhaseReviewing {
+		return rereviewWait(st, n)
+	}
 	what := fmt.Sprintf("magnum fixes #%d", n)
 	doing := factoryread.PhaseDoing(st.Fix.Phase, st.Fix.Cycle)
 	switch {
-	case st.Fix.Phase == engine.FixPhaseReviewing:
-		what += " (re-review of " + textx.ShortSHA(st.Fix.Head) + ")"
 	case st.Fix.Confirm != nil:
 		what += ", " + st.Fix.Confirming()
 	case st.Fix.Cycle > 0 && doing != "":
@@ -873,6 +876,56 @@ func fixingWait(st PRState, n int) prWait {
 	w := waitsWait("agent", what, clauseShort(what), "")
 	w.mark = tui.MarkWorking
 	return w
+}
+
+// rereviewWait is the fix loop on PR #n (magnum's, or the factory's of a PR
+// it fixes) in phase reviewing: it pushed st.Fix.Head and waits on magnum's
+// re-review of it, so it waits on magnum, never on an agent (its fixer rests
+// until the review ends, and the loop goes on by itself after it). The words
+// lead with the review, whose first clause the narrow column keeps
+// (clauseShort): "magnum re-reviews #4530 at b2c3d4e (fix cycle 1 of 5)"
+// with the moving mark while magnum's round of it runs (rereviewRuns);
+// without the mark, the review waits to start with the reason magnum's row
+// tells ("magnum re-reviews #4530 at b2c3d4e next: magnum reviews a1b2c3d
+// first (…)", the round of another head; "…: its round waits to start
+// (…)", queued; "…: magnum's reviews are paused (…)"), and once magnum
+// reviewed the head, the loop reads its review next ("magnum re-reviewed
+// #4530 at b2c3d4e: the fix loop goes on at its next turn (…)").
+func rereviewWait(st PRState, n int) prWait {
+	at := textx.ShortSHA(rereviewAt(st))
+	cycle := ""
+	if st.Fix.Cycle > 0 {
+		cycle = fmt.Sprintf(" (fix cycle %d of %d)", st.Fix.Cycle, st.Fix.Cap)
+	}
+	what := fmt.Sprintf("magnum re-reviews #%d at %s", n, at)
+	switch {
+	case rereviewRuns(st):
+		w := waitsWait(waitMagnum, what+cycle, clauseShort(what+cycle), "")
+		w.mark = tui.MarkWorking
+		return w
+	case slices.Contains(store.InFlightStates, st.State):
+		what += " next: magnum reviews " + textx.ShortSHA(st.Head) + " first"
+	case st.State == store.PRQueued || st.State == store.PRRereviewPending:
+		what += " next: its round waits to start"
+	case st.State == store.PRPaused:
+		what += " next: magnum's reviews are paused"
+	case st.ReviewedSHA == rereviewAt(st):
+		what = fmt.Sprintf("magnum re-reviewed #%d at %s: the fix loop goes on at its next turn", n, at)
+	default:
+		what += " next: its round waits to start"
+	}
+	return waitsWait(waitMagnum, what+cycle, clauseShort(what+cycle), "")
+}
+
+// rereviewAt is the head PR st's fix loop waits on magnum's re-review of:
+// the loop's (st.Fix.Head), magnum's row's head when the loop names none.
+func rereviewAt(st PRState) string { return cmp.Or(st.Fix.Head, st.Head) }
+
+// rereviewRuns reports whether magnum's round of the re-review PR st's fix
+// loop waits on runs now: its row is in a round (claiming, reviewing or
+// verifying) at the loop's head.
+func rereviewRuns(st PRState) bool {
+	return slices.Contains(store.InFlightStates, st.State) && st.Head == rereviewAt(st)
 }
 
 // heldFixWait is PR #n that needs your attention, or where magnum stopped
