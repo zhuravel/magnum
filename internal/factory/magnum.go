@@ -694,6 +694,7 @@ func (m *magnumRegistry) fillPR(ctx context.Context, st *store.Store, v *PRState
 		if why.Kind == attention.KindFix {
 			m.fillFixer(ctx, st, v, v.lastError, nil)
 			dateCalls(v.Calls, magnumCallTimes(ctx, st, pr.ID))
+			m.fillLookCalls(ctx, st, v, magnumLookCalls(ctx, st, pr, v.Attention)) // screen_calls.go: the look's raise and its calls
 		}
 		if held := m.heldMergeDiff(ctx, st, repo, pr); held != "" { // e opens it first while the merge is held
 			v.HeldMerge, v.FixReport, v.FixNeeds, v.Calls = held, held, nil, nil
@@ -853,6 +854,8 @@ func (m *magnumRegistry) fillOwnedFixer(ctx context.Context, st *store.Store, v 
 		for i := range v.Calls {
 			v.Calls[i].At = at
 		}
+		// screen_calls.go: the factory's look's raise and its calls (factoryread's FixLoop.Look)
+		m.fillLookCalls(ctx, st, v, loop.Look.RaisedCalls(store.PR{State: v.State, LastError: &v.lastError}, v.Attention))
 	}
 }
 

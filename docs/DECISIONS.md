@@ -32917,6 +32917,25 @@ skill versions); people add theirs to the sections before it, at the end of the 
     removes it (mutant: no sync once the raise is down); the import carries the field (mutant: look_calls not in
     the JSON), and FixReports reads magnum's run's own report alone, not one another run rewrote, nor one
     outside the reviews directory, nor a review run's.
+  - The card (B4). A PR whose attention is the look's raise names no report and no call, so it drew no card.
+    The screen now reads the calls that raise names: from magnum's fix_seen for magnum's PR (magnumLookCalls),
+    and from the factory's pr_work.ledger_json for a PR the factory fixes (factoryread's FixLoop.Look: the
+    raised keys, the message and the calls alone, read in the same query as the loop's row), each only while
+    that raise is the PR's attention on magnum's row (Ledger.RaisedCalls: RaisedHere, and the message is a
+    look raise). fillLookCalls makes one card question per call: magnum's thread, its priority and place, the
+    fixer's words and options of the entry (callWords, so the options rule above), titled as any call, and At
+    the call's time, so the card's Asked is the newest call's. e opens the newest call's report, whose name is
+    the card's fixer, and the row lists the entries; a report outside magnum's reviews directory gives no card,
+    so e never opens a path the ledger names elsewhere. Rows (internal/factory/screen_look_calls_test.go), each
+    failing first on the C3 commit: magnum's PR and a PR the factory fixes each show (a) and (b) whole, then
+    your words and won't fix, asked at the call's time, with "enter answers its call" (mutants: the call's At
+    left zero fails Asked; factoryread's Look not read fails the factory's). Guards: a look raise with no call
+    recorded, and a call whose report lies outside the reviews directory, have no card.
+  - Installs. Files of internal/engine changed (fix_decide.go, fix_open.go, fix_look_calls.go), so magnum's
+    daemon needs `magnum daemon-restart --drain` besides the factory's `magnum factory install --drain`. The
+    screen runs in the CLI. The live check on the switch day's PR, before you choose: the ledger's look_calls
+    holds the thread with the run's end as its time (Dated run_end), a --decide dry run plans the reply, and
+    the card shows (a) and (b).
 
 ## Learned rules
 

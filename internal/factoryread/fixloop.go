@@ -86,7 +86,11 @@ type FixAttention struct {
 // and HeldDiff its held-merge.diff in the PR work's folder (never a path
 // the record names; "" when it is missing or not a regular file, which e
 // would not open). Unread says, in words, what of the loop's record could
-// not be read ("" when all of it read): the rest still reads.
+// not be read ("" when all of it read): the rest still reads. Look is the
+// look's raise of the PR's open ledger (pr_work.ledger_json): its raised
+// keys, the message magnum stores for it and the calls it names
+// (fixwork.Ledger.LookCalls), the rest of the ledger left out; zero when
+// the ledger does not read.
 type FixLoop struct {
 	PR           PR
 	Work         int64
@@ -109,6 +113,7 @@ type FixLoop struct {
 	HeldMerge    *fixwork.HeldMerge
 	HeldDiff     string
 	Unread       string
+	Look         fixwork.Ledger
 }
 
 // Busy reports whether the loop holds an agent or a push (fixing,
@@ -256,7 +261,7 @@ const unreadMax = 200
 
 // fixLoopColumns are the pr_work columns ReadFixLoops reads, as the
 // factory's schema names them; a registry that lacks one reads it as NULL.
-var fixLoopColumns = []string{"id", "repo", "number", "fix_off", "phase", "phase_at", "head", "cycle", "cap"}
+var fixLoopColumns = []string{"id", "repo", "number", "fix_off", "phase", "phase_at", "head", "cycle", "cap", "ledger_json"}
 
 // ReadFixLoops reads the factory's fix loops of prs from layout l: the
 // registry (Layout.FactoryDB) opened once, read only and never migrated,
@@ -357,12 +362,13 @@ func tableColumns(ctx context.Context, db *sql.DB, table string) (map[string]boo
 }
 
 // scanFixLoop reads one row of fixLoopColumns into a loop: a NULL is the
-// field's zero, a time that does not parse is none, and an opt-out whose
-// value does not parse is still one.
+// field's zero, a time that does not parse is none, an opt-out whose value
+// does not parse is still one, and a ledger that does not parse has no
+// raise (lookRaise).
 func scanFixLoop(rows *sql.Rows) (FixLoop, error) {
 	var id, number, cycle, capN sql.NullInt64
-	var repo, off, phase, phaseAt, head sql.NullString
-	if err := rows.Scan(&id, &repo, &number, &off, &phase, &phaseAt, &head, &cycle, &capN); err != nil {
+	var repo, off, phase, phaseAt, head, ledger sql.NullString
+	if err := rows.Scan(&id, &repo, &number, &off, &phase, &phaseAt, &head, &cycle, &capN, &ledger); err != nil {
 		return FixLoop{}, err
 	}
 	fl := FixLoop{PR: PR{Repo: repo.String, Number: int(number.Int64)}, Work: id.Int64, Phase: phase.String, Head: head.String,
@@ -376,7 +382,23 @@ func scanFixLoop(rows *sql.Rows) (FixLoop, error) {
 			fl.Off = &fixwork.FixOff{}
 		}
 	}
+	fl.Look = lookRaise(ledger.String)
 	return fl, nil
+}
+
+// lookRaise is the look's raise of raw, a PR work's open ledger
+// (FixLoop.Look): the raised keys, the message and the calls it names, by
+// the ledger's JSON names; zero for none, or one that does not parse.
+func lookRaise(raw string) fixwork.Ledger {
+	var l struct {
+		Raised    []string           `json:"raised"`
+		RaisedMsg string             `json:"raised_msg"`
+		LookCalls []fixwork.LookCall `json:"look_calls"`
+	}
+	if raw == "" || json.Unmarshal([]byte(raw), &l) != nil {
+		return fixwork.Ledger{}
+	}
+	return fixwork.Ledger{Raised: l.Raised, RaisedMsg: l.RaisedMsg, LookCalls: l.LookCalls}
 }
 
 // loopFile is what ReadFixLoops reads of a loop's record (the factory's

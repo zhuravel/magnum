@@ -19,7 +19,9 @@ package factory
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"hash/fnv"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -142,6 +144,57 @@ func callWords(entry string) (words string, options []string) {
 		options = fixwork.ChoiceOptions(fixwork.AuthorsChoice(clean))
 	}
 	return textx.Clip(clean, fixCallMax), options
+}
+
+// magnumLookCalls are the calls the look's raise names on pr (magnum's open
+// ledger, fix_seen: fixwork.Ledger.RaisedCalls) while that raise is its
+// attention, of kind; none when the ledger is not there or does not read.
+func magnumLookCalls(ctx context.Context, st *store.Store, pr store.PR, kind string) []fixwork.LookCall {
+	raw, ok, err := st.GetKV(ctx, fixRecordKey(pr.ID, "fix_seen"))
+	if err != nil || !ok {
+		return nil
+	}
+	var l fixwork.Ledger
+	if json.Unmarshal([]byte(raw), &l) != nil {
+		return nil
+	}
+	return l.RaisedCalls(pr, kind)
+}
+
+// fillLookCalls fills v, whose attention is the look's raise (it names no
+// report and no call of its own), with the calls that raise names (calls:
+// fixwork.Ledger.RaisedCalls of the ledger that raised it, magnum's or the
+// factory's; DECISIONS "A call the fixer left is a call when the look
+// raises it"): a call of magnum's thread each, with its priority and place,
+// the fixer's words and options of its entry (callWords) and At the call's
+// time (the card asks when the newest was left), titled as any call
+// (callTitles); FixNeeds the entries as the row shows them, and FixReport
+// the newest call's report, which e opens and whose name is the card's
+// fixer, when it lies under magnum's reviews directory. With no such
+// report, or no call, v is left as it is: no card.
+func (m *magnumRegistry) fillLookCalls(ctx context.Context, st *store.Store, v *PRState, calls []fixwork.LookCall) {
+	var out []FixerCall
+	var needs []string
+	var newest fixwork.LookCall
+	for _, c := range calls {
+		n, ok := fixwork.ReadNeedsYouEntry(c.Entry)
+		if !ok {
+			continue
+		}
+		words, options := callWords(c.Entry)
+		out = append(out, FixerCall{Thread: c.Thread, URL: c.URL, Priority: n.Priority, Place: n.Place, Magnums: true, Words: words,
+			Options: options, At: c.At})
+		needs = append(needs, textx.Clip(execx.Redact(fixerText(c.Entry)), fixNeedMax))
+		if newest.Report == "" || c.At.After(newest.At) {
+			newest = c
+		}
+	}
+	rel, err := filepath.Rel(m.l.Reviews(), newest.Report)
+	if len(out) == 0 || err != nil || !filepath.IsLocal(rel) {
+		return
+	}
+	v.FixReport, v.FixNeeds, v.Calls = newest.Report, needs, out
+	callTitles(ctx, st, v.ID, v.Calls)
 }
 
 // callTitles fills the title of each of calls, the question its card asks:

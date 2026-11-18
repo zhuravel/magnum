@@ -20697,6 +20697,7 @@ type FixLoop struct {
 	HeldMerge    *fixwork.HeldMerge
 	HeldDiff     string
 	Unread       string
+	Look         fixwork.Ledger
 }
     FixLoop is the factory's fix work on one of your PRs, as a reader of the
     PR's fix data shows it: the PR, its PR work row (Work, its id), where the
@@ -20713,17 +20714,20 @@ type FixLoop struct {
     what of the other reviewers' items its fixer did not get (OthersUnread),
     how it ended (Ended: done, needs_you, capped, failed, …; "" while it runs)
     and the attention its end raised (Attention). From the record of the fixer's
-    turn of the loop's cycle (turn.json; an earlier cycle's says nothing):
-    what the cycle did to the fixer's conversation (Context: "compacted 82% →
-    31%", as magnum's FixState.Context) and the push its settle confirms while
-    GitHub does not answer (Confirm; nil otherwise). Verdict is the factory's
-    open verdict of the PR (open.json, written for a watch of autofix = "open";
-    nil for none), which says when a fix it holds in line starts (Starts).
-    HeldMerge is the merge of the parent the factory holds for your y (nil for
-    none) and HeldDiff its held-merge.diff in the PR work's folder (never a path
-    the record names; "" when it is missing or not a regular file, which e would
-    not open). Unread says, in words, what of the loop's record could not be
-    read ("" when all of it read): the rest still reads.
+    turn of the loop's cycle (turn.json; an earlier cycle's says nothing): what
+    the cycle did to the fixer's conversation (Context: "compacted 82% → 31%",
+    as magnum's FixState.Context) and the push its settle confirms while GitHub
+    does not answer (Confirm; nil otherwise). Verdict is the factory's open
+    verdict of the PR (open.json, written for a watch of autofix = "open"; nil
+    for none), which says when a fix it holds in line starts (Starts). HeldMerge
+    is the merge of the parent the factory holds for your y (nil for none) and
+    HeldDiff its held-merge.diff in the PR work's folder (never a path the
+    record names; "" when it is missing or not a regular file, which e would not
+    open). Unread says, in words, what of the loop's record could not be read
+    ("" when all of it read): the rest still reads. Look is the look's raise of
+    the PR's open ledger (pr_work.ledger_json): its raised keys, the message
+    magnum stores for it and the calls it names (fixwork.Ledger.LookCalls),
+    the rest of the ledger left out; zero when the ledger does not read.
 
 func (l FixLoop) Busy() bool
     Busy reports whether the loop holds an agent or a push (fixing,
