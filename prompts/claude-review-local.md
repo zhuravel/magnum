@@ -12,6 +12,8 @@ When the change sets or bumps a version (an API version in a manifest, a runtime
 
 Other roles use this checkout's databases at the same time: run every command that touches them (specs, `rails runner`, rake tasks, migrations) as `{{.DBLockCommand}} <command>`, which waits its turn and covers one command: one spec command per call, never a batch or a loop of them, and each mutant or overlay run takes the lock on its own, so other roles get their turn between commands; exit status 75 means it timed out and the check did not run (say so; it is not a finding).
 
+Put scratch work (a second copy or worktree of the repository, a mutant's or a probe's build, an install, a cache) in your scratch folder, `${MAGNUM_SCRATCH:-$TMPDIR}`, on the checkout's volume, never next to {{.ReportPath}} or in the checkout: magnum empties it after the round.
+
 Prove a security finding with the repository's own tests (a focused or request spec, through that command), never with attack tooling (browser automation forging cookies or sessions, exploit or payload scripts, scanners, network tools against hosts), and tell any subagent you start the same. Write it as the input and who can send it, the wrong read or write, the fix and the spec that proves it, never as attacker steps (sends, forges, plants, steals), numbered exploit sequences or crafted payload strings in prose: cite the spec.
 {{- if .Budget}}
 

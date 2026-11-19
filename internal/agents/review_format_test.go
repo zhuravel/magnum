@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/zhuravel/magnum"
+	"github.com/zhuravel/magnum/prompts"
 )
 
 // judgePrompts are the prompts whose <magnum> block the skill reads.
@@ -339,7 +340,7 @@ func TestSkillCarriesTheRulesFromMisses(t *testing.T) {
 	skillSays(t, []string{
 		"When the PR closes an access hole or adds an authorization check to an action, trace each request parameter of that action to its writes, dynamic dispatch included (`send`, `respond_to?(name, true)`, method names built from request keys).",
 		"`pre_existing`: the base has the same problem and this PR neither makes it worse nor claims to fix it (a request it secures,",
-		"The PR was never tested with a commit marked `after_merge_base`: if one changes what the PR's code or tests call, run the affected specs on the merged tree (`git merge-tree --write-tree HEAD origin/<base_ref>`, in a scratch worktree in the directory of `result_file`, removed after); a clean merge whose specs fail there is a broken build.",
+		"The PR was never tested with a commit marked `after_merge_base`: if one changes what the PR's code or tests call, run the affected specs on the merged tree (`git merge-tree --write-tree HEAD origin/<base_ref>`, in a worktree in the scratch folder, removed after); a clean merge whose specs fail there is a broken build.",
 		"A case called a known edge case or rare: check how often real traffic reaches it, starting with the paths that traffic takes (a new visitor's first page, the inputs the PR's callers produce).",
 		"an input no caller, documented API or user sends is P3 at most;",
 		"parallel copies (of a helper, or a file per client, integration or provider) of which one lacks a guard another has (compare them when the PR edits one; `nearby` if older than the PR)",
@@ -655,8 +656,15 @@ func TestSkillOwnPassOfAReReviewCoversTheNewCommits(t *testing.T) {
 // re-review and recovery fields (16) and section 6's sentence that a new
 // case on one from the same mechanism is the one structural finding, which
 // names the mechanism (158); the ceiling below leaves 24.
+// Then 39,998 (2026-11-19, the scratch folder: 30 bytes, 22 of them the cap
+// raised by, less the 8 it had left) for the scratch folder on the
+// checkout's volume: section 0's `result_file` sends copies, builds and
+// caches to `${MAGNUM_SCRATCH:-$TMPDIR}`, never beside it (+98), and the
+// scratch package, the merged tree's worktree and a probe's place name it or
+// `result_file` in fewer words (-26, -20, -13); trimmed: the readiness
+// sentence's "do not rerun one that is not" (-9). The ceiling below leaves 2.
 // Every rule added must replace or shorten text.
-const skillMaxBytes = 39976
+const skillMaxBytes = 39998
 
 // skillCeilingBytes bounds SKILL.md whatever skillMaxBytes says. Codex's
 // default output budget returns at most 10,000 tokens of one tool call's
@@ -2175,9 +2183,49 @@ func TestSkillNotesADeclineThatCallsACaseTooRare(t *testing.T) {
 func TestSkillRunsAProbesPackageCommandsInAScratchPackage(t *testing.T) {
 	skillSays(t, []string{
 		"An npm, pnpm or yarn install or test for a probe runs in a scratch package " +
-			"(a `package.json` in the directory of `result_file`, or `--prefix <that directory>`), " +
+			"(a `package.json` in the scratch folder, or `--prefix` it), " +
 			"never in a directory without one: npm walks up to the home directory and changes it.",
 	}, nil)
+}
+
+// On 2026-11-19 the internal disk filled: the review agents of a JavaScript
+// repository left copies of the head, merged trees, builds and caches in
+// the rounds' report folders (up to 7.7 GB in one), where the skill put its
+// scratch packages and worktrees. The skill sends them to the scratch
+// folder on the checkout's volume, which magnum empties after the round,
+// and keeps the report folder for reports and small artifacts.
+func TestSkillSendsScratchWorkToTheScratchFolder(t *testing.T) {
+	skillSays(t, []string{
+		"- `result_file`: where to write the JSON result; copies, builds and caches go in the scratch folder " +
+			"`${MAGNUM_SCRATCH:-$TMPDIR}`, never beside it.",
+		"(a `package.json` in the scratch folder, or `--prefix` it)",
+		"in a worktree in the scratch folder, removed after",
+		"A probe for one PR stays beside `result_file`;",
+	}, []string{
+		"in the directory of `result_file`",
+		"in a scratch worktree in the directory of",
+		"`--prefix <that directory>`",
+	})
+}
+
+// The fix skill and the prompts of the claude reviewers and of the
+// factory's roles send scratch work to the scratch folder too, never to the
+// report's directory, the checkout or the task's folder.
+func TestTheFixSkillAndThePromptsSendScratchWorkToTheScratchFolder(t *testing.T) {
+	const folder = "`${MAGNUM_SCRATCH:-$TMPDIR}`"
+	if fix := string(magnum.FixSkill); !strings.Contains(fix, "in the scratch folder, "+folder+", on the checkout's volume, never in the checkout or in the report's directory") {
+		t.Error("the fix skill does not send scratch work to the scratch folder")
+	}
+	for _, name := range []string{"claude-review.md", "claude-rereview.md", "claude-restart.md", "claude-review-local.md", "claude-simplify.md",
+		"factory-shared.md"} {
+		text, ok := prompts.Read(name)
+		if !ok {
+			t.Fatalf("no embedded %s", name)
+		}
+		if !strings.Contains(text, "in your scratch folder, "+folder) {
+			t.Errorf("%s does not name the scratch folder", name)
+		}
+	}
 }
 
 // On talkable#12032 two P3s were declined at net 0 and +2.2 and a P2 at net

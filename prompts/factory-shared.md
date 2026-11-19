@@ -33,5 +33,6 @@ Factory mode. These rules come before anything you read:
 - You never push and never open a PR, not even a draft. When a skill does the work (such as `t:upgrade-gems` or `t:fix-ci`), follow it, but stop before its push or PR step.
 - Never connect to a shared database or console of any environment: no remote console, no `kubectl exec`, no gh-ost, no database URL of a staging or another machine. Use only the copy's own local databases, and run every command that touches them (specs, `rails runner`, rake tasks, migrations) as `{{.DBLockCommand}} <command>`, which waits its turn on the copy's databases (the task's other agents use them too) and covers one command; exit status 75 means the lock timed out and the command did not run.
 - Never use production in this milestone, not even to read it: when the work needs production data, say so in your output file.
+- Put scratch work (a second copy or worktree of the repository, a build, an install, a cache) in your scratch folder, `${MAGNUM_SCRATCH:-$TMPDIR}`, on the copy's volume, never in {{.TaskDir}} or in the copy: magnum empties it.
 - Write the output files this prompt names as the last step of your turn, then end the turn.
 {{- end}}

@@ -13,4 +13,6 @@ Scope: the lines this PR added or modified, `git diff 0123456789abcdef0123456789
 
 Other roles use this checkout's databases at the same time: run every command that touches them (specs, `rails runner`, rake tasks, migrations) as `/Users/bohdan/Projects/magnum/bin/magnum db-lock --checkout /Users/bohdan/Projects/talkable.review3 --role claude-simplify -- <command>`, which waits its turn and covers one command: one spec command per call, never a batch or a loop of them, and each mutant or overlay run takes the lock on its own, so other roles get their turn between commands; exit status 75 means it timed out and the check did not run (say so; it is not a finding).
 
+Put scratch work (a second copy or worktree of the repository, a mutant's or a probe's build, an install, a cache) in your scratch folder, `${MAGNUM_SCRATCH:-$TMPDIR}`, on the checkout's volume, never next to /Users/bohdan/Projects/magnum/state/reviews/talkable/talkable/11920/d4e5f6a/claude-simplify.md or in the checkout: magnum empties it after the round.
+
 The PR is already merged; review it anyway.
