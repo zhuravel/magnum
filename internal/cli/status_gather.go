@@ -25,6 +25,7 @@ import (
 	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/inventory"
 	"github.com/zhuravel/magnum/internal/launchd"
@@ -1240,6 +1241,10 @@ func statusFixBy(ctx context.Context, d statusDeps, owners fixOwners, panes fixe
 	if view != nil && row != nil && len(view.NeedsYou) == 0 && len(row.Carried) > 0 && repo != "" {
 		// the calls the loop carries while it runs (a reversal it goes on beside), in its words: none is raised on magnum's row
 		view.NeedsYou = engine.FixCalls(*row, pr.URL, fmt.Sprintf("%s#%d", repo, pr.Number))
+	}
+	if view != nil && loop.Running() && len(loop.Holds) > 0 {
+		// a thread the running loop holds for you waits for its end, as `magnum fix --decide`'s refusal says until then
+		view.NeedsYou = fixwork.WhileHeld(view.NeedsYou, loop.Holds)
 	}
 	if view == nil && unread != "" {
 		view = &statusFixLoop{}

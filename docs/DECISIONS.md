@@ -33367,6 +33367,22 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestTheLooksLiftLeavesOutACallSettledSinceTheRaise (mutants: the end's words restored as they were; the record
     not updated, so --done refused the row's words), TestTheRestoreKeepsEveryCallWithoutAWholeRead (the failed read's
     row; mutant: the whole-read check cut).
+  - P3-4 (concern 5): while the loop ran, the carried reversal's call on `magnum status` named `magnum fix --decide`,
+    which the factory refuses until the loop ends. The card now names such a call (a thread in the running loop's
+    holds, which factoryread reads from loop.json: FixLoop.Holds) by the refusal's step (fixwork.WhileHeld: "decide
+    magnum's P2 on app/models/offer.rb:43 at the fix loop's end: the loop holds its thread for you beside its work;
+    wait for the loop's end, which asks you for it at <url>"); the end's call names --decide again. Only while the
+    loop runs (factoryread.FixLoop.Running): a first cycle in line takes --decide. Row:
+    TestTheStatusCardSaysAHeldCallWaitsForTheLoopsEnd in internal/cli (mutants: no mapping; factoryread not reading
+    the holds).
+  - P3-5 (concerns 3 and 6), noted with no code. A look's raise made before `magnum factory install` of this build
+    carries no calls until its items change or it lifts (it raises once per set of items, and an older raise stays
+    as it is); the factory's card covers it, since it reads the held loop's calls from the loop's record.
+    holds/review-threads.json in a PR work's folder is never pruned: it is rewritten whole at each carry with the
+    loop's holds, so a stale entry only places a thread no loop holds any more, and only a held call's carried group
+    reads it.
+  - Daemons: `magnum factory install --drain` for the factory's code; `magnum daemon-restart --drain` for the CLI's
+    status card and magnum's daemon on the same build (no behaviour of magnum's daemon changed in the fix round).
 
 ## Learned rules
 

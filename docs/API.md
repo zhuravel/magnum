@@ -20792,6 +20792,7 @@ type FixLoop struct {
 	NeedsYou     []string
 	Answered     []string
 	Carried      []fixwork.FixCarry
+	Holds        []fixwork.HeldThread
 	OthersUnread string
 	Ended        string
 	Attention    *FixAttention
@@ -20832,6 +20833,9 @@ type FixLoop struct {
     the PR's open ledger (pr_work.ledger_json): its raised keys, the message
     magnum stores for it and the calls it names (fixwork.Ledger.LookCalls),
     the rest of the ledger left out; zero when the ledger does not read.
+    Holds are magnum's own threads the loop holds for you (the reversals it goes
+    on beside: their calls are among Carried), which `magnum fix --decide` takes
+    only once the loop ended (fixwork.WhileHeld says so while it runs).
 
 func (l FixLoop) Busy() bool
     Busy reports whether the loop holds an agent or a push (fixing,
@@ -22144,6 +22148,14 @@ func WaitClock(t, now time.Time) string
     within a week, else "Jan 2 14:09". A t within a minute is rounded up to the
     next whole minute: a wait that ends at 14:08:51 has not ended at 14:08,
     so it shows "14:09".
+
+func WhileHeld(calls []attention.FixCall, holds []HeldThread) []attention.FixCall
+    WhileHeld is calls, a fix loop's calls while it runs (FixCalls), with each
+    call in a thread the loop holds for you (holds: HeldThread, a reversal it
+    goes on beside) saying the step it takes then, as `magnum fix --decide`'s
+    refusal says it: wait for the loop's end, which asks you for it (the call's
+    link); --decide takes the thread only once the loop ended, where the end's
+    call names it again.
 
 func WithMissing(missing, more []string) []string
     WithMissing is missing with the entries of more it lacks added.
