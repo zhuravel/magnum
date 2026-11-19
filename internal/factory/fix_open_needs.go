@@ -25,11 +25,12 @@ package factory
 // (fixwork.AttentionLifted), with fix.open_answered (liftWords); a lift
 // magnum refused is asked again openReadRetry later. A lift goes with the
 // key off too. Beside a fix loop held for you whose end's attention still
-// stands with calls (heldCalls), the raise names those calls after its
-// items, and the lift puts that attention back in place of the raise
-// (lookRestore) rather than the row back to reviewed: the look hides no
-// call the loop waits on. magnum's late review of a head (Late, rule 5) is
-// alerted once per head, with fix.open_magnum_late.
+// stands with calls (heldWhy), the raise names those calls after its
+// items, as many as magnum keeps in its line and the rest counted
+// (attention.LookRaiseBeside), and the lift puts that attention back in
+// place of the raise (lookRestore) rather than the row back to reviewed:
+// the look hides no call the loop waits on. magnum's late review of a head
+// (Late, rule 5) is alerted once per head, with fix.open_magnum_late.
 
 import (
 	"cmp"
@@ -178,7 +179,7 @@ func (e *Engine) lookAsk(ctx context.Context, s *lookStep, lift bool, keys []str
 
 // lookRestore is the lift of the step's raise (its keys and words, Why)
 // while the PR's fix loop is held for you with calls the raise carried
-// (heldCalls): it asks magnum to raise again, in place of the look's raise,
+// (heldWhy): it asks magnum to raise again, in place of the look's raise,
 // the attention the loop's end raised, in that end's words and cause, so
 // the calls the loop waits on stay the PR's attention; the ledger keeps it
 // as a lift (Restore), and forgets the raise once magnum took it
@@ -264,7 +265,7 @@ func (e *Engine) lookLift(ctx context.Context, s *lookStep) {
 			approvers = append(approvers, by)
 		}
 	}
-	if heldCalls(s.c.in.w, s.c.in.loop) != "" { // the held loop's own attention goes back up in place of the raise
+	if heldWhy(s.c.in.w, s.c.in.loop) != "" { // the held loop's own attention goes back up in place of the raise
 		e.lookRestore(ctx, s, liftWords(len(l.Raised), approvers, "the fix loop's calls still need you, as its end asked them"))
 		return
 	}
@@ -289,24 +290,21 @@ func liftWords(n int, approvers []string, then string) string {
 	return "you answered what the fixer left, and " + who + " approved the rest; " + then
 }
 
-// heldCalls is the calls part of the attention PR work w's loop l raised
-// at its end while that attention stands (the loop held for you, not
-// lifted, and not refused by magnum, which then kept its own), in its
-// words: its calls, then the older words and the report ("decide magnum's
-// P2 on …; details: <report>", attention.Explain's Steps); "" when it
-// names no call, or does not stand. The look's raise names them after its
-// items (lookRaise), so it hides no call the loop waits on, and its lift
-// puts that attention back (lookRestore).
-func heldCalls(w registry.PRWork, l fixLoop) string {
+// heldWhy is the attention PR work w's loop l raised at its end while that
+// attention stands (the loop held for you, not lifted, and not refused by
+// magnum, which then kept its own): its words, whose calls the look's raise
+// names after its items (lookRaise: attention.LookRaiseBeside), so it hides
+// no call the loop waits on, and which its lift puts back (lookRestore);
+// "" when it names no call, or does not stand.
+func heldWhy(w registry.PRWork, l fixLoop) string {
 	a := l.Attention
 	if w.Phase != registry.PRWorkHeld || a == nil || !a.Lifted.IsZero() || a.Refused != "" || !l.leftToYou() {
 		return ""
 	}
-	r := attention.Explain(attention.KindFix, a.Why, "")
-	if len(r.NeedsYou) == 0 {
+	if len(attention.Explain(attention.KindFix, a.Why, "").NeedsYou) == 0 {
 		return ""
 	}
-	return strings.Join(r.Steps, "; ")
+	return a.Why
 }
 
 // heldBackHere reports whether magnum's row pr shows the attention held
@@ -342,10 +340,8 @@ func (e *Engine) lookRaise(ctx context.Context, s *lookStep) bool {
 			return false // refused, and the PR did not change since
 		}
 	}
-	why := attention.LookRaiseText(len(keys), openLinks(s.needs))
-	if calls := heldCalls(s.c.in.w, s.c.in.loop); calls != "" { // the calls of the loop held for you stay in sight beside the items
-		why += "; " + calls
-	}
+	// the calls of the loop held for you stay in sight beside the items, as many as magnum keeps, the rest counted
+	why := attention.LookRaiseBeside(len(keys), openLinks(s.needs), heldWhy(s.c.in.w, s.c.in.loop), fixwork.AttentionKept)
 	e.lookAsk(ctx, s, false, keys, why, "")
 	return false
 }

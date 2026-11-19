@@ -1,6 +1,7 @@
 package factory
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -36,6 +37,12 @@ var heldLoopWhy = "fix: " + attention.FixCallsText([]attention.FixCall{heldLoopC
 // call's thread among the loop's calls; magnum's row stays as it is.
 func (r *lookRig) heldLoop() {
 	r.t.Helper()
+	r.heldLoopOn(heldLoopWhy, heldLoopCall)
+}
+
+// heldLoopOn is heldLoop with why its end's attention, asking calls.
+func (r *lookRig) heldLoopOn(why string, calls ...attention.FixCall) {
+	r.t.Helper()
 	asked := r.clock.Now().Add(-10 * time.Minute).UTC()
 	if err := r.reg.UpdatePRWork(r.ctx, r.w.ID, nil, registry.PRWorkHeld, func(u *registry.PRWorkUpdate) {
 		u.Set("cycle", 2)
@@ -44,9 +51,12 @@ func (r *lookRig) heldLoop() {
 		r.t.Fatal(err)
 	}
 	r.w = r.work(r.w.ID)
+	asks := map[string]time.Time{}
+	for _, c := range calls {
+		asks[c.Thread] = asked
+	}
 	if err := r.e.writeLoop(r.w, fixLoop{Work: r.w.ID, StartedAt: asked.Add(-time.Hour), By: "autofix", Report: heldLoopReport,
-		Ended: causeNeedsYou, Calls: map[string]time.Time{"4400000911": asked},
-		Attention: &loopAttention{Why: heldLoopWhy, Cause: causeNeedsYou, Request: 1, At: asked, Answered: asked}}); err != nil {
+		Ended: causeNeedsYou, Calls: asks, Attention: &loopAttention{Why: why, Cause: causeNeedsYou, Request: 1, At: asked, Answered: asked}}); err != nil {
 		r.t.Fatal(err)
 	}
 }
@@ -54,10 +64,77 @@ func (r *lookRig) heldLoop() {
 // heldCallThread is magnum's thread of heldLoopCall, from an earlier review of
 // magnum's, which nobody answered since the call.
 func (r *lookRig) heldCallThread() github.Thread {
-	th := thread(4400000911, "app/models/offer.rb", 43, r.clock.Now().Add(-3*time.Hour), []string{"talkable"},
-		"**[P2] the total skips the first item**")
-	th.Comments[0].ReviewID = 7001
+	return r.heldThreadAt(4400000911, 43)
+}
+
+// heldThreadAt is magnum's thread id at app/models/offer.rb:line, from an
+// earlier review of magnum's, which nobody answered since.
+func (r *lookRig) heldThreadAt(id int64, line int) github.Thread {
+	th := thread(id, "app/models/offer.rb", line, r.clock.Now().Add(-3*time.Hour), []string{"talkable"}, "**[P2] the total skips the first item**")
+	th.ID, th.Comments[0].ReviewID = "PRRT_"+itoa(id), 7001
 	return th
+}
+
+// heldCalls are n calls of a loop held for you on magnum's P2s at
+// app/models/offer.rb:43 and on (threads 4400000911 and on), with the
+// attention its end raised for them, its report last, and magnum's threads.
+func (r *lookRig) heldCalls(n int) (string, []attention.FixCall, []github.Thread) {
+	var calls []attention.FixCall
+	var threads []github.Thread
+	for i := range n {
+		id := int64(4400000911 + i)
+		calls = append(calls, attention.AuthorsCall(itoa(id), shopPage+"#discussion_r"+itoa(id), "P2", fmt.Sprintf("app/models/offer.rb:%d", 43+i),
+			"example/shop#7", true))
+		threads = append(threads, r.heldThreadAt(id, 43+i))
+	}
+	return "fix: " + attention.FixCallsText(calls, "", heldLoopReport), calls, threads
+}
+
+// heldOnCallsBesideTheLook is heldBesideTheLook with the loop held for n
+// calls: the look raises rev-ann's thread beside them, and reads magnum's
+// answer.
+func heldOnCallsBesideTheLook(t *testing.T, n int) (*lookRig, github.Thread, []attention.FixCall) {
+	t.Helper()
+	r := newLookRig(t)
+	r.magnumTakesAttention()
+	r.tick()
+	r.clock.Add(time.Minute)
+	th := colleague(4322458360, "rev-ann", "MINOR: `run` drops stderr")
+	r.cycleWith("run-f1", "r-review", r.clock.Now(), handedFile(th))
+	why, calls, threads := r.heldCalls(n)
+	r.threads.set(7, append([]github.Thread{th}, threads...)...)
+	r.heldLoopOn(why, calls...)
+	r.touch(shopPR)
+	r.tick()
+	r.clock.Add(time.Minute)
+	r.tick()
+	return r, th, calls
+}
+
+// The look's raise beside a loop held for five calls: magnum keeps one line
+// of 500 runes, which would cut the calls after the first and the report, so
+// the board and `magnum status` (attention.Explain of magnum's row) would
+// say fewer calls than the loop waits on. The raise names the calls that fit
+// whole and counts the rest, the report last: magnum keeps it whole, and its
+// cause says how many calls wait. Before, the raise joined every call and
+// magnum clipped it.
+func TestTheLooksRaiseBesideManyCallsCountsThoseItCannotName(t *testing.T) {
+	r, _, _ := heldOnCallsBesideTheLook(t, 5)
+	raises := r.raises()
+	if len(raises) != 1 || fixwork.AttentionMessage(raises[0].Why) != raises[0].Why {
+		t.Fatalf("raises = %+v, want one raise magnum keeps whole", raises)
+	}
+	row := r.wantRow(store.PRNeedsAttention)
+	why := attention.Explain(r.attentionKind(), store.Deref(row.LastError), "example/shop#7")
+	k := len(why.NeedsYou)
+	if want := fmt.Sprintf("decide %d %s, %d more need your call", k, map[bool]string{true: "finding", false: "findings"}[k == 1], 5-k); k == 0 ||
+		k == 5 || !strings.Contains(why.Cause, want) {
+		t.Fatalf("magnum's row reads %q (cause %q, %d calls named), want the calls it names and the rest counted to 5", store.Deref(row.LastError),
+			why.Cause, k)
+	}
+	if !strings.HasSuffix(why.Fix, "details: "+heldLoopReport) || !strings.HasPrefix(why.Fix, attention.LookLift+"; ") {
+		t.Errorf("magnum's row's remedy %q, want the look's lift first and the report last", why.Fix)
+	}
 }
 
 // heldBesideTheLook is the shop PR whose loop is held for heldLoopCall while

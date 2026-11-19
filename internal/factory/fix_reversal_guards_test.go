@@ -134,8 +134,8 @@ func TestAHeldThreadTheFileCannotNameHoldsThePrompt(t *testing.T) {
 // A loop's record whose end's attention still stands while its work is no
 // longer held for you (idle: a closed PR's, or a start of yours since) asks
 // you nothing through the look: the look's raise names its items alone.
-// Mutant: heldCalls' check of the held phase cut (the raise named the
-// loop's call).
+// Mutant: the check of the held phase (heldWhy, once heldCalls) cut (the
+// raise named the loop's call).
 func TestALoopNoLongerHeldGivesTheLooksRaiseNoCalls(t *testing.T) {
 	r := newLookRig(t)
 	r.magnumTakesAttention()

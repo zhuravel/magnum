@@ -7,7 +7,9 @@ package attention
 // cap's or a failed run's report says other things.
 
 import (
+	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/zhuravel/magnum/internal/textx"
@@ -39,6 +41,46 @@ const LookLift = "answer each linked item on GitHub (or its reviewer approves th
 // reads them as any fix message's calls, LookLift first in their remedy.
 func LookRaiseText(n int, links []string) string {
 	return KindFix + ": " + textx.Count(n, "item the fixer left needs you", "items the fixer left need you") + ": " + strings.Join(links, ", ")
+}
+
+// LookRaiseBeside is the factory look's raise of n items at links beside
+// held, the attention of a fix loop held for you whose calls still stand
+// ("" or a message with no call: the raise alone, LookRaiseText): the
+// raise's words, then held's calls and the rest of their remedy (Explain's
+// Steps: the older words, "details: <report>"), so the raise hides no call
+// the loop waits on. When kept says magnum would not keep that message
+// whole (it keeps one line of 500 runes: fixwork.AttentionKept), the raise
+// names as many calls as kept takes and counts the others, with any held
+// already counted, in the older words Explain reads ("3 more findings need
+// your call (the factory's screen lists them)"), before the rest, so the
+// board and `magnum status` still say how many calls the loop waits on.
+func LookRaiseBeside(n int, links []string, held string, kept func(string) bool) string {
+	lead := LookRaiseText(n, links)
+	r := Explain(KindFix, held, "")
+	if held == "" || len(r.NeedsYou) == 0 {
+		return lead
+	}
+	full := lead + "; " + strings.Join(r.Steps, "; ")
+	if kept(full) {
+		return full
+	}
+	calls, rest := r.Steps[:len(r.NeedsYou)], r.Steps[len(r.NeedsYou):]
+	counted := 0
+	if len(rest) > 0 {
+		if m := fixMoreRe.FindStringSubmatch(rest[0]); m != nil { // the older words count entries of their own
+			counted, _ = strconv.Atoi(m[1])
+			rest = rest[1:]
+		}
+	}
+	for k := len(calls) - 1; ; k-- {
+		left := len(calls) - k + counted
+		more := fmt.Sprintf("%d more %s %s your call (the factory's screen lists them)", left, textx.Plural(left, "finding", "findings"),
+			textx.Plural(left, "needs", "need"))
+		parts := append(append(append([]string{lead}, calls[:k]...), more), rest...)
+		if msg := strings.Join(parts, "; "); k == 0 || kept(msg) {
+			return msg
+		}
+	}
 }
 
 // LookRaise reports whether msg, a PR's last_error (with its "fix: " or

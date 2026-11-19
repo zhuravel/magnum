@@ -5030,7 +5030,8 @@ stages = [
   took the raise. Beside a fix loop held for your calls (its end's attention, which your push and Magnum's re-review
   of it took off the row), the raise names those calls after its items, so the board, `magnum status` and the
   factory's screen (its call card reads them whole from the loop's record) still show them, the look's lift first in
-  their remedy. It asks Magnum to lift it once you answered each item on GitHub, or its reviewer approved the PR
+  their remedy; as many as Magnum keeps in its line of 500 runes are named, and the rest counted ("4 more findings
+  need your call (the factory's screen lists them)"). It asks Magnum to lift it once you answered each item on GitHub, or its reviewer approved the PR
   since, on a whole fresh read with no loop at work and Magnum's review at the head, also with `fix` off; Magnum
   lifts only while the PR still needs you in those words, and then gives the replies that waited behind the raise
   their round. Beside such a held loop the lift puts the loop's own attention back instead, so its calls still need

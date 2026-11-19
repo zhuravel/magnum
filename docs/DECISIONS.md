@@ -33340,6 +33340,18 @@ skill versions); people add theirs to the sections before it, at the end of the 
     (exactly one match), TestAHeldThreadTheFileCannotNameHoldsThePrompt (the prompt waits when the file that names
     the held threads cannot be written) and TestALoopNoLongerHeldGivesTheLooksRaiseNoCalls (the look's raise carries
     a loop's calls only while the loop is held).
+  - P3-2 (the first build's concern 1): magnum keeps the look's raise as one line of 500 runes, so with several calls
+    the board and `magnum status`, which read that line, named fewer calls than the factory's card, and the "decide N"
+    count was short. The raise now names the calls that fit whole and counts the rest in the older words Explain
+    already reads, before the report (attention.LookRaiseBeside, fixwork.AttentionKept: "fix: 1 item the fixer left
+    needs you: <url>; decide magnum's P2 on …; 4 more findings need your call (the factory's screen lists them);
+    details: <report>"), so their cause counts them all ("decide 1 finding, 4 more need your call"); older words the
+    loop's own message had join the count. Chosen over the board and status reading the loop's record through
+    factoryread: the raise is magnum's row, which every reader reads already, and one composition in the factory keeps
+    them alike; the factory's card still reads the calls whole. Rows: TestTheLooksRaiseBesideManyCallsCountsThoseItCannotName
+    in internal/factory (five calls: the raise is kept whole, and magnum's row counts five; mutant: every call joined,
+    as before) and TestALookRaiseBesideManyCallsCountsThoseItCannotName in internal/attention (mutant: the older
+    words' count dropped).
 
 ## Learned rules
 

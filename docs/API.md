@@ -4210,6 +4210,19 @@ func LookRaise(msg string) bool
     LookRaise reports whether msg, a PR's last_error (with its "fix: " or
     without, as Explain reads it), is the look's raise (LookRaiseText).
 
+func LookRaiseBeside(n int, links []string, held string, kept func(string) bool) string
+    LookRaiseBeside is the factory look's raise of n items at links beside held,
+    the attention of a fix loop held for you whose calls still stand ("" or a
+    message with no call: the raise alone, LookRaiseText): the raise's words,
+    then held's calls and the rest of their remedy (Explain's Steps: the older
+    words, "details: <report>"), so the raise hides no call the loop waits on.
+    When kept says magnum would not keep that message whole (it keeps one line
+    of 500 runes: fixwork.AttentionKept), the raise names as many calls as kept
+    takes and counts the others, with any held already counted, in the older
+    words Explain reads ("3 more findings need your call (the factory's screen
+    lists them)"), before the rest, so the board and `magnum status` still say
+    how many calls the loop waits on.
+
 func LookRaiseText(n int, links []string) string
     LookRaiseText is the message of the look's raise (engine openRaise, with
     autofix = "open"): n items that fix loops left and a later read of the look
@@ -21378,6 +21391,12 @@ func AnswerOf(replies []agents.ThreadReply) string
 
 func AnsweredOf(entries []string, answered map[string]bool) []string
     AnsweredOf are the comment ids of entries that answered holds, sorted.
+
+func AttentionKept(why string) bool
+    AttentionKept reports whether magnum keeps why whole as the PR's message
+    (AttentionMessage clips none of it): the factory's look names the calls
+    of a loop held for you after its items only as far as magnum keeps them
+    (attention.LookRaiseBeside).
 
 func AttentionMessage(why string) string
     AttentionMessage is the message magnum stores as the PR's attention (its
