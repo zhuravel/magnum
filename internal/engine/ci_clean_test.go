@@ -341,3 +341,92 @@ func TestNoApprovalGoesOutOnAColleaguesPRBeforeTheStartedRunPassedTheCheck(t *te
 		t.Fatalf("posted = %q, want the approval of b1 once the run passed (held back for %q)", got, h.autoRefused(2))
 	}
 }
+
+// The guards of the start that wait (P3-1 of its review): while a check of
+// the head still runs (the settle), while `magnum pause` holds and while
+// the GitHub budget is below the floor, magnum starts nothing on a
+// colleague's clean PR whose approval waits for Completion, and reads
+// nothing of GitHub for it (neither the workflow's runs nor the reviews);
+// once the guard lets go, it starts the workflow once.
+func TestTheColleaguesCIStartWaitsWhileAGuardHolds(t *testing.T) {
+	storetest.Parallel(t)
+	running := []github.Check{ciCheck("Pronto", "pronto", github.CheckPassed), ciCheck("", "Devin Review", github.CheckPending)}
+	rate := func(h *harness, remaining int) {
+		h.gh.mu.Lock()
+		h.gh.rate = github.RateLimit{Limit: 5000, Remaining: remaining, ResetAt: h.clock.Now().Add(time.Hour)}
+		h.gh.mu.Unlock()
+	}
+	for _, tc := range []struct {
+		name          string
+		spec          prSpec
+		hold, release func(h *harness)
+	}{
+		{name: "a check of the head still runs", spec: prSpec{ci: "PENDING", checks: running},
+			release: func(h *harness) {
+				h.open(prSpec{n: 1, head: "base1"}, prSpec{n: 2, head: "b1", ci: "SUCCESS", checks: othersChecks()})
+			}},
+		{name: "magnum pause", hold: func(h *harness) { h.e.setKV(h.ctx, store.KVDaemonPaused, "1") },
+			release: func(h *harness) { h.e.delKV(h.ctx, store.KVDaemonPaused) }},
+		{name: "the GitHub budget is low", hold: func(h *harness) { rate(h, 100) }, release: func(h *harness) {
+			h.advance(time.Hour) // past the reset: the poll reads GitHub again, and its rate is back
+			rate(h, 5000)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, _ := colleagueWaiting(t, tc.spec)
+			if tc.hold != nil {
+				tc.hold(h)
+			}
+			runs, reviews := len(h.ghCalls("recent_runs:")), len(h.ghCalls("all_reviews:"))
+			h.pastSettle()
+			h.tick()
+			h.advance(time.Minute)
+			h.tick()
+			if calls := h.ghCalls("dispatch:"); len(calls) != 0 {
+				t.Fatalf("dispatched %q while the guard holds (held back for %q)", calls, h.autoRefused(2))
+			}
+			if r, v := len(h.ghCalls("recent_runs:")), len(h.ghCalls("all_reviews:")); r != runs || v != reviews {
+				t.Fatalf("read the workflow's runs %d and the reviews %d more times while the guard holds", r-runs, v-reviews)
+			}
+			if got := h.autoRefused(2); got != ciMissingWords {
+				t.Fatalf("held back for %q, want %q", got, ciMissingWords)
+			}
+			tc.release(h)
+			h.advance(time.Minute)
+			h.tick()
+			h.tick()
+			if calls := h.ghCalls("dispatch:"); len(calls) != 1 {
+				t.Fatalf("dispatches = %q once the guard let go, want one", calls)
+			}
+		})
+	}
+}
+
+// A push the delta check settled as trivial keeps the review of the head
+// before it (settleTrivial), which the approval acts on; the start, which
+// needs magnum's review of that very head, waits for one (P3-1 of its
+// review: the guard of the review's head, which the registry's reviewed
+// head does not cover after such a push).
+func TestNoCIStartOnAColleaguesPRWhoseReviewIsOfAnEarlierHead(t *testing.T) {
+	h, _ := colleagueWaiting(t, prSpec{})
+	h.gh.mu.Lock()
+	h.gh.files = map[string][]github.FileDelta{"b1...b2": docsOnly}
+	h.gh.mu.Unlock()
+	h.gh.compare["b1...b2"] = github.CompareStats{Commits: 1}
+	h.advance(time.Minute)
+	h.open(prSpec{n: 1, head: "base1"}, prSpec{n: 2, head: "b2", ci: "SUCCESS", checks: othersChecks()})
+	h.tick()
+	if pr := h.pr(2); pr.State != store.PRReviewed || deref(pr.ReviewedSHA) != "b2" {
+		t.Fatalf("after the trivial push: %s, reviewed at %q, want reviewed at b2", pr.State, deref(pr.ReviewedSHA))
+	}
+	h.pastSettle()
+	h.tick()
+	h.advance(time.Minute)
+	h.tick()
+	if got := h.autoRefused(2); got != ciMissingWords {
+		t.Fatalf("held back for %q, want %q", got, ciMissingWords)
+	}
+	if calls := h.ghCalls("dispatch:"); len(calls) != 0 {
+		t.Fatalf("dispatched %q at a head magnum's review did not see", calls)
+	}
+}

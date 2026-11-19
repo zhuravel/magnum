@@ -20087,7 +20087,12 @@ skill versions); people add theirs to the sections before it, at the end of the 
   (his review dismissed by a person, his review in progress, his approval of the head, a list GitHub cut short,
   read once until the PR moves; one dismissed on a push starts it), failing first on the start before the
   reviews' read, TestNoApprovalGoesOutOnAColleaguesPRBeforeTheStartedRunPassedTheCheck (no approval at any tick
-  until the run passed the check, failing when the path past the reviews' read approves) in engine;
+  until the run passed the check, failing when the path past the reviews' read approves),
+  TestTheColleaguesCIStartWaitsWhileAGuardHolds (a check of the head still running, `magnum pause`, the budget
+  below the floor: no start and no read of the runs or the reviews, then the start; each fails with its guard
+  cut) and TestNoCIStartOnAColleaguesPRWhoseReviewIsOfAnEarlierHead (a push settled as trivial keeps the
+  earlier head's review: the registry's reviewed head is the new one, so only the start's own check of the
+  review's head holds it, and the row fails with that check cut) in engine;
   TestARequiredCheckReadOutsideTheRollupJoinsTheHeadsChecks,
   TestACheckReadOutsideTheRollupIsLeftOutWhereIgnoreChecksNamesIt and TestTheHeadChecksRecordIsReadFromTheRegistry
   in store; TestHeadCheckRunsReadsTheRunsAndTheCheckRunsOfEachName, TestHeadCheckRunsFailsWithItsFirstFailedCall
