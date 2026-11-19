@@ -20027,7 +20027,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
   same view: the approval's CI gate and its base-tip comparison (`ciGateOf`, which the standing re-gate and
   the judge's gate share), the look's CI (`openCI`: autofix = "open"'s green head, the `ci_dispatch` wait,
   the poll's wait for a start), the board and the factory's screen and CI fix, which read the record from the
-  registry (`pr.<id>.head_checks`). Bounded: once per head and check, as the watch's poll identity (the
+  registry (`pr.<id>.head_checks`), and the judge's `failing-checks.json`, which left a failed check read
+  outside the rollup out while the gate held on it (P3-3 of its review) and now takes the same record through
+  `WithHeadChecks` (`addFailingChecks`, no read of GitHub in the round; a record of another head adds nothing).
+  Bounded: once per head and check, as the watch's poll identity (the
   identity the gates read a base tip's checks as) within the gates' GitHub budget (`autoReadHeld`); a run
   that has not finished is read again on the poll's cadence, one that finished and none found ten minutes
   later (`ciViewRecheck`: someone may re-run it at the head, and the newest run wins), or as soon as magnum's
@@ -20108,7 +20111,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestACheckReadOutsideTheRollupIsLeftOutWhereIgnoreChecksNamesIt and TestTheHeadChecksRecordIsReadFromTheRegistry
   in store; TestHeadCheckRunsReadsTheRunsAndTheCheckRunsOfEachName, TestHeadCheckRunsFailsWithItsFirstFailedCall
   and TestRequiredChecksOfReadsTheAppEachCheckIsBoundTo in github; TestCIDispatchColleaguesIsOnUnlessARepoTurnsItOff
-  in config; TestTheBoardShowsARequiredCheckReadOutsideTheRollup in cli; TestTheFactoryReadsARequiredCheckMagnumReadOutsideTheRollup
+  in config; TestFailingChecksTakeTheRequiredCheckReadOutsideTheRollup in pipeline (failing first: no file for
+  the failed Completion of the record); TestTheBoardShowsARequiredCheckReadOutsideTheRollup in cli; TestTheFactoryReadsARequiredCheckMagnumReadOutsideTheRollup
   in factory. No migration: the record is a kv row, the apps a field of the kv row GitHub's list was.
 
 ## The factory (2026-11-03)

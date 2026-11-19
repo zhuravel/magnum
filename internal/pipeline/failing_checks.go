@@ -4,7 +4,9 @@ package pipeline
 // checks"): a PR got LGTM and the operator's auto-approval while its RSpec
 // check had failed on that head 25 minutes earlier, and the review's Checks
 // did not mention it. When a judge prompt goes out, the registry's checks
-// of the PR (prs.ci_json, as the poller's last Details fetch saw them) that
+// of the PR (prs.ci_json, as the poller's last Details fetch saw them, with
+// the required checks the engine read at the head outside GitHub's rollup,
+// store.KVPRHeadChecks) that
 // belong to the head under review and failed go to failing-checks.json in
 // the report directory, named as `failing_checks`; the skill gives each one
 // a Checks line saying whether the PR causes it. The PR's workflows name
@@ -59,14 +61,21 @@ func (rd *round) failingChecks(ci *store.CIStatus) FailingChecks {
 // go out and names it in jd, when a check of the head under review failed,
 // from pr, the registry's latest read of the PR (registryPR: the round's
 // input when that read fails), the read the approval's CI gate decides
-// from too (applyCIGate); a check the repository's ignore_checks names is
-// not one (store.SeenCI, as the gate reads them), so a head whose only
-// failed checks it names gets none. A blind replay, which reads no CI
-// result, gets none either. A failure to write leaves the prompt without
-// it (a warning).
+// from too (applyCIGate), with the required checks the engine read at the
+// head outside GitHub's rollup (store.KVPRHeadChecks, through
+// store.WithHeadChecks: the view the gate takes, from the registry, with
+// no read of GitHub in the round; a record that cannot be read adds
+// nothing); a check the repository's ignore_checks names is not one
+// (store.SeenCI, as the gate reads them), so a head whose only failed
+// checks it names gets none. A blind replay, which reads no CI result,
+// gets none either. A failure to write leaves the prompt without it (a
+// warning).
 func (rd *round) addFailingChecks(ctx context.Context, jd *agents.JudgeData, pr store.PR) {
 	if rd.in.Blind || rd.r.Store == nil {
 		return
+	}
+	if outside, err := rd.r.Store.HeadChecksOf(ctx, pr.ID); err == nil {
+		pr = pr.WithHeadChecks(outside)
 	}
 	fc := rd.failingChecks(store.SeenCI(pr.CI, rd.in.TargetSHA, rd.r.Config.IgnoreChecks(rd.owner+"/"+rd.name)))
 	if len(fc.Checks) == 0 {

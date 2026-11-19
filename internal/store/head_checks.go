@@ -10,8 +10,8 @@ package store
 // the head (internal/engine's ci_view.go) and keeps what it read in
 // KVPRHeadChecks; every reader of a head's required checks sees it through
 // PR.WithHeadChecks (or WithHeadChecks for the checks alone), before
-// ignore_checks: the approval's CI gate, the look's CI, the board and the
-// factory's screen and CI fix.
+// ignore_checks: the approval's CI gate, the look's CI, the judge's
+// failing-checks.json, the board and the factory's screen and CI fix.
 
 import (
 	"context"

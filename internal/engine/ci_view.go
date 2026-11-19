@@ -23,8 +23,9 @@ package engine
 // checks through store.PR.WithHeadChecks, before ignore_checks: the
 // approval's CI gate (ciGateOf: the automatic approval, its standing
 // re-gate and the judge's approval gate) and the look's CI (openCI:
-// autofix = "open"'s green head, the ci_dispatch wait), and the board and
-// the factory's screen and CI fix from the registry. Reads are bounded:
+// autofix = "open"'s green head, the ci_dispatch wait), and the judge's
+// failing-checks.json (the pipeline's addFailingChecks), the board and the
+// factory's screen and CI fix from the registry. Reads are bounded:
 // once per head and entry, as the watch's poll identity (as the gates read
 // a base tip's checks) within the gates' GitHub budget (autoReadHeld); a
 // run that has not finished is read again on the poll's cadence, one that

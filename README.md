@@ -4054,7 +4054,9 @@ later start of the workflow at the head, that the look finds before a CI fix (CI
 the same way. A required check the rollup leaves out (a plain job of the started workflow, or of a run
 someone started by hand on the PR's branch: GitHub associates neither suite with the PR, so the PR's
 `statusCheckRollup` holds none of it) is read at the head itself wherever Magnum reads required checks (the
-approval's gates, the judge's, this look, the board and the factory's screen): where a required check names
+approval's gates, the judge's gate and the failing checks its prompt names, this look, the board and the
+factory's screen; all but the gates and this look take Magnum's record of the read, never reading GitHub
+themselves): where a required check names
 no check in the head's stored checks, Magnum reads the head's workflow runs (`actions/runs?head_sha=`) and
 the check runs of that name (`commits/<sha>/check-runs?check_name=`), and the newest run whose check suite
 is a workflow run at the head on the PR's branch in the repository itself (never a fork's, and never for a
