@@ -4130,8 +4130,12 @@ head itself. It starts as
 started ci.yml on #12 at a1b2c3d: its review is clean and the required check Completion has not run") and
 in the record (`as`, `why`); `_failed` and `_refused` say what GitHub or Magnum refused. The poll follows its
 run as it follows yours, and the approval goes ahead once the check passed at the head, read outside the
-rollup as above. Without `ci_dispatch` (the default) Magnum starts no workflow; it only re-runs a run that
-started no job, as follows.
+rollup as above. A run that ended without the check (the head's checks read again after its end found none)
+is said once per head, kept in the record across a restart (`ended_without`), in an info event that needs
+nothing of you: `review.auto_approve_ci_dispatch_ended` ("magnum's run of ci.yml on #12 at a1b2c3d ended
+(success) without the required check Completion: https://github.com/talkable/talkable/actions/runs/123"),
+the approval still waiting for the check and the workflow not started again at that head. Without
+`ci_dispatch` (the default) Magnum starts no workflow; it only re-runs a run that started no job, as follows.
 
 GitHub sometimes fails to start a run at all: it ends `startup_failure`, or `failure` or `cancelled` after a
 few seconds with no job, and its page says that the run likely failed because of a workflow file issue, while

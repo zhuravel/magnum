@@ -207,17 +207,20 @@ func (b CIBaseCheck) PassedOnBase(name string) bool {
 // Why say who started it and why where the automatic approval did, on a
 // colleague's clean PR (the engine's ci_clean.go): the identity, and
 // "its review is clean and the required check Completion has not run";
-// "" for the look's and a push's starts.
+// "" for the look's and a push's starts. EndedWithout is when the
+// automatic approval said that the start's run on a colleague's PR ended
+// without the required check it waits for (zero: not said), once per head.
 type CIStart struct {
-	Head     string    `json:"head"`
-	Workflow string    `json:"workflow"`
-	At       time.Time `json:"at,omitzero"`
-	Failed   string    `json:"failed,omitempty"`
-	Refused  string    `json:"refused,omitempty"`
-	Run      *CIRun    `json:"run,omitempty"`
-	Moved    time.Time `json:"moved,omitzero"`
-	As       string    `json:"as,omitempty"`
-	Why      string    `json:"why,omitempty"`
+	Head         string    `json:"head"`
+	Workflow     string    `json:"workflow"`
+	At           time.Time `json:"at,omitzero"`
+	Failed       string    `json:"failed,omitempty"`
+	Refused      string    `json:"refused,omitempty"`
+	Run          *CIRun    `json:"run,omitempty"`
+	Moved        time.Time `json:"moved,omitzero"`
+	As           string    `json:"as,omitempty"`
+	Why          string    `json:"why,omitempty"`
+	EndedWithout time.Time `json:"ended_without,omitzero"`
 }
 
 // CIRun is the newest run of a start's workflow that a dispatch started at

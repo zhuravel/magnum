@@ -36,7 +36,9 @@ package engine
 // _failed and _refused events; its record keeps who started it and why
 // (ciStart.As, ciStart.Why), and the poll follows its run as it follows
 // the look's (awaitCIRuns), so the approval waits on it as on the
-// operator's.
+// operator's. A run that ended without the check, read at the head after
+// its end, is said once per head (noteCleanRunEnded), an info event that
+// raises nothing: the approval waits on, and nothing starts again there.
 
 import (
 	"cmp"
@@ -46,6 +48,7 @@ import (
 	"slices"
 
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
@@ -74,7 +77,9 @@ func (e *Engine) startCleanCI(ctx context.Context, c store.RepoPR, sum store.Rev
 	if blocks, known := roundBlocks(sum, ""); blocks || !known {
 		return // its review is not clean
 	}
+	what := cmp.Or(refusal.missing, "a required check")
 	if s := e.ciStartAt(ctx, pr); !s.At.IsZero() || s.Refused != "" {
+		e.noteCleanRunEnded(ctx, full, pr, s, what)
 		return // once per head
 	}
 	now := e.now()
@@ -89,7 +94,6 @@ func (e *Engine) startCleanCI(ctx context.Context, c store.RepoPR, sum store.Rev
 		return // GitHub's reviews said no since the PR last moved: the approval's "no" stands for the start too
 	}
 	repo, short := repoOf(full), textx.ShortSHA(pr.HeadSHA)
-	what := cmp.Or(refusal.missing, "a required check")
 	acts := e.ciActions(identity) // ci_actions.go: the read and the start share one token
 	defer acts.end()
 	words := ciWords{
@@ -128,6 +132,37 @@ func (e *Engine) startCleanCI(ctx context.Context, c store.RepoPR, sum store.Rev
 		return // the rest of the approval's decision: GitHub's reviews and the operator's word by hand (never an approval here)
 	}
 	e.startCI(ctx, acts, repo, pr, workflow, words)
+}
+
+// noteCleanRunEnded says that the run of s, magnum's start of the CI
+// workflow at the head of pr, a colleague's PR of repository full whose
+// automatic approval still waits for the required check what (missingWhat's
+// words), ended without it: once its run ended and the head's checks were
+// read after that end (the view's record of the start, ciStartPrint), and
+// once per head, kept in the start's record across a restart
+// (ciStart.EndedWithout, written before the event). An info event,
+// review.auto_approve_ci_dispatch_ended, naming the workflow, the PR, the
+// head, the check and the run's page, never the branch (the PR's text); it
+// raises nothing for the operator: the approval waits on, the card saying
+// why, and the start is not made again at the head.
+func (e *Engine) noteCleanRunEnded(ctx context.Context, full string, pr store.PR, s ciStart, what string) {
+	if s.At.IsZero() || s.Failed != "" || !s.Run.Ended() || !s.EndedWithout.IsZero() || e.headChecksAt(ctx, pr).Start != ciStartPrint(s) {
+		return
+	}
+	s.EndedWithout = e.now()
+	if !e.writeCIStart(ctx, pr, s) {
+		return
+	}
+	page := ""
+	data := map[string]any{"head": pr.HeadSHA, "workflow": s.Workflow, "conclusion": s.Run.Conclusion}
+	if s.Run.ID != 0 {
+		page = fmt.Sprintf("https://github.com/%s/actions/runs/%d", full, s.Run.ID)
+		data["run_id"], data["run_url"] = s.Run.ID, page
+		page = ": " + page
+	}
+	e.event(ctx, "info", prSubject(repoOf(full), pr.Number), "review.auto_approve_ci_dispatch_ended",
+		fmt.Sprintf("magnum's run of %s on #%d at %s ended%s without the %s%s", s.Workflow, pr.Number, textx.ShortSHA(pr.HeadSHA),
+			fixwork.RunEnd(s.Run.Conclusion), what, page), data)
 }
 
 // headChecksRun reports whether a check of pr's head has not finished, by

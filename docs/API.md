@@ -22531,29 +22531,32 @@ func (r *CIRun) Running() bool
     progress); false for nil, no run.
 
 type CIStart struct {
-	Head     string    `json:"head"`
-	Workflow string    `json:"workflow"`
-	At       time.Time `json:"at,omitzero"`
-	Failed   string    `json:"failed,omitempty"`
-	Refused  string    `json:"refused,omitempty"`
-	Run      *CIRun    `json:"run,omitempty"`
-	Moved    time.Time `json:"moved,omitzero"`
-	As       string    `json:"as,omitempty"`
-	Why      string    `json:"why,omitempty"`
+	Head         string    `json:"head"`
+	Workflow     string    `json:"workflow"`
+	At           time.Time `json:"at,omitzero"`
+	Failed       string    `json:"failed,omitempty"`
+	Refused      string    `json:"refused,omitempty"`
+	Run          *CIRun    `json:"run,omitempty"`
+	Moved        time.Time `json:"moved,omitzero"`
+	As           string    `json:"as,omitempty"`
+	Why          string    `json:"why,omitempty"`
+	EndedWithout time.Time `json:"ended_without,omitzero"`
 }
-    CIStart is the look's start of a PR's CI workflow at Head:
-    the workflow file, when it was asked (At: written before the call,
-    so a start whose end was lost still counts), why it failed (Failed:
-    GitHub's answer as a status, "GitHub answered HTTP 422", never its message;
-    a 403 adds cannotStartWorkflows' words) or why magnum did not start it
-    (Refused, At zero), and its run as the poll last read it (Run: nil,
-    none seen). Moved is when the look found that a run that failed was run
-    again (a re-run by hand, someone's later start at the head: noteRunMoved),
-    which Run is since; the poll waits for it as for the start's (awaitCIRuns).
-    As and Why say who started it and why where the automatic approval did,
-    on a colleague's clean PR (the engine's ci_clean.go): the identity,
-    and "its review is clean and the required check Completion has not run";
-    "" for the look's and a push's starts.
+    CIStart is the look's start of a PR's CI workflow at Head: the workflow
+    file, when it was asked (At: written before the call, so a start whose
+    end was lost still counts), why it failed (Failed: GitHub's answer as
+    a status, "GitHub answered HTTP 422", never its message; a 403 adds
+    cannotStartWorkflows' words) or why magnum did not start it (Refused, At
+    zero), and its run as the poll last read it (Run: nil, none seen). Moved is
+    when the look found that a run that failed was run again (a re-run by hand,
+    someone's later start at the head: noteRunMoved), which Run is since;
+    the poll waits for it as for the start's (awaitCIRuns). As and Why say who
+    started it and why where the automatic approval did, on a colleague's clean
+    PR (the engine's ci_clean.go): the identity, and "its review is clean and
+    the required check Completion has not run"; "" for the look's and a push's
+    starts. EndedWithout is when the automatic approval said that the start's
+    run on a colleague's PR ended without the required check it waits for (zero:
+    not said), once per head.
 
 type CallReport struct {
 	Path     string

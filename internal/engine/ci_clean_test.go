@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -428,5 +430,114 @@ func TestNoCIStartOnAColleaguesPRWhoseReviewIsOfAnEarlierHead(t *testing.T) {
 	}
 	if calls := h.ghCalls("dispatch:"); len(calls) != 0 {
 		t.Fatalf("dispatched %q at a head magnum's review did not see", calls)
+	}
+}
+
+// endedWords are what magnum says once its run of ci.yml on alice's #2 at
+// b1 (run 71) ended without Completion.
+const endedWords = "magnum's run of ci.yml on #2 at b1 ended (success) without the required check Completion: " +
+	"https://github.com/talkable/talkable/actions/runs/71"
+
+// P3-2 of its review: magnum's start on a colleague's PR whose run ended
+// without the required check left nothing that said so; the approval
+// waited with no end, the card saying that the check has not run, and the
+// start is once per head. Now one info event says it, once the head's
+// checks were read after the run's end: the workflow, the PR, the head and
+// the run's page, never the branch (the PR's text). Once per head: no
+// second one on later passes, nor after a restart (the start's record
+// keeps it). It needs nothing of the operator: no toast, and the approval
+// still waits for the check.
+func TestAColleaguesStartedRunThatEndedWithoutTheCheckIsSaidOnce(t *testing.T) {
+	h, _ := colleagueWaiting(t, prSpec{})
+	h.pastSettle()
+	h.tick()
+	if n := len(h.ghCalls("dispatch:")); n != 1 {
+		t.Fatalf("dispatches = %d, want 1", n)
+	}
+	created := h.clock.Now().Add(time.Second)
+	h.setRuns("b1", github.WorkflowRun{ID: 71, Status: "in_progress", CreatedAt: created})
+	h.advance(time.Minute)
+	h.tick()
+	if evs := h.events("review.auto_approve_ci_dispatch_ended"); len(evs) != 0 {
+		t.Fatalf("said %+v while the run runs", evs)
+	}
+	toasts := len(h.nh.all())
+	run := dispatchRun("b1", "completed", "success")
+	run.CreatedAt = created
+	h.outsideRollup("b1", []github.WorkflowRun{run}) // the run's suite has no Completion
+	h.setRuns("b1", github.WorkflowRun{ID: 71, Status: "completed", Conclusion: "success", CreatedAt: created})
+	h.advance(time.Minute)
+	h.tick()
+	h.tick()
+	evs := h.events("review.auto_approve_ci_dispatch_ended")
+	if len(evs) != 1 || evs[0].Message != endedWords || evs[0].Level != "info" {
+		t.Fatalf("review.auto_approve_ci_dispatch_ended = %+v, want one at info saying %q", evs, endedWords)
+	}
+	data := h.dispatchData("review.auto_approve_ci_dispatch_ended")
+	if b, _ := json.Marshal(data); strings.Contains(evs[0].Message+string(b), "feature") || data["run_url"] != "https://github.com/talkable/talkable/actions/runs/71" {
+		t.Fatalf("the event = %q, %s; want the run's page and never the PR's branch", evs[0].Message, b)
+	}
+	if n := len(h.nh.all()); n != toasts {
+		t.Fatalf("toasts %q, want none for the run's end", h.nh.all()[toasts:])
+	}
+	if s := h.e.ciStartAt(h.ctx, h.pr(2)); s.EndedWithout.IsZero() {
+		t.Fatalf("the start's record = %+v, want it to keep that it was said", s)
+	}
+	for range 3 {
+		h.advance(10 * time.Minute)
+		h.tick()
+	}
+	h.e = New(h.d) // a restart: the record says it was said
+	h.startup()
+	h.tick()
+	h.advance(10 * time.Minute)
+	h.tick()
+	if evs := h.events("review.auto_approve_ci_dispatch_ended"); len(evs) != 1 {
+		t.Fatalf("review.auto_approve_ci_dispatch_ended = %+v, want it once for the head", evs)
+	}
+	if got := h.autoRefused(2); got != ciMissingWords {
+		t.Fatalf("held back for %q, want %q", got, ciMissingWords)
+	}
+	if n := len(h.ghCalls("dispatch:")); n != 1 {
+		t.Fatalf("dispatches = %d, want one for the head", n)
+	}
+}
+
+// The run's end alone says nothing: the check may be on the head outside
+// the rollup, read only after that end. While that read fails, magnum
+// waits; once it reads the passed Completion, the approval goes, and no
+// event said that the run ended without it.
+func TestAColleaguesRunIsSaidToEndWithoutTheCheckOnlyAfterTheHeadsChecksWereRead(t *testing.T) {
+	h, _ := colleagueWaiting(t, prSpec{})
+	h.pastSettle()
+	h.tick()
+	created := h.clock.Now().Add(time.Second)
+	h.setRuns("b1", github.WorkflowRun{ID: 71, Status: "in_progress", CreatedAt: created})
+	h.advance(time.Minute)
+	h.tick()
+	run := dispatchRun("b1", "completed", "success")
+	run.CreatedAt = created
+	h.outsideRollup("b1", []github.WorkflowRun{run}, completionRun(501, dispatchSuite, time.Hour, "completed", "success"))
+	h.setRuns("b1", github.WorkflowRun{ID: 71, Status: "completed", Conclusion: "success", CreatedAt: created})
+	h.gh.mu.Lock()
+	h.gh.headChecksErr = errors.New("connection reset")
+	h.gh.mu.Unlock()
+	h.advance(time.Minute)
+	h.tick()
+	h.tick()
+	if evs := h.events("review.auto_approve_ci_dispatch_ended"); len(evs) != 0 {
+		t.Fatalf("said %+v before the head's checks were read", evs)
+	}
+	h.gh.mu.Lock()
+	h.gh.headChecksErr = nil
+	h.gh.mu.Unlock()
+	h.advance(ciViewRecheck)
+	h.tick()
+	h.tick()
+	if got := h.created(); len(got) != 1 || !strings.HasPrefix(got[0], "APPROVE@b1:") {
+		t.Fatalf("posted = %q, want the approval of b1 (held back for %q)", got, h.autoRefused(2))
+	}
+	if evs := h.events("review.auto_approve_ci_dispatch_ended"); len(evs) != 0 {
+		t.Fatalf("said %+v of a run that passed the check", evs)
 	}
 }

@@ -20057,7 +20057,14 @@ skill versions); people add theirs to the sections before it, at the end of the 
   switch off would read them each pass), a copy of the hand checks in `ci_clean.go` (a later rule of the
   approval's would miss the start). Events `review.auto_approve_ci_dispatch` ("magnum started ci.yml on #N at
   <sha7>: its review is clean and the required check Completion has not run"), `_failed` and `_refused`; the
-  poll follows its run as the look's (`awaitCIRuns`), so the approval waits on it as on the operator's. A PR
+  poll follows its run as the look's (`awaitCIRuns`), so the approval waits on it as on the operator's. A run
+  of it that ended without the check waited with no word (P3-2 of its review: the start is once per head, and
+  a colleague's PR has no look to need the operator): it is said once per head, an info event
+  (`review.auto_approve_ci_dispatch_ended`: the workflow, the PR's number, the sha7, the check and the run's
+  page, never the branch, the PR's text) once the head's checks were read after the run's end (the view's
+  record of the start, `ciStartPrint`, so a read that failed says nothing of a check it did not see), kept in
+  the start's record across a restart (`ended_without`, written before the event); it raises no attention.
+  Rejected: a needs-you (the operator's colleague's PR, whose author starts CI by hand or pushes). A PR
   with a standing approval is no candidate, and its re-gate waits out a missing check, so it gets no start.
   Rejected: the REST check run's `pull_requests` as proof of the branch (GitHub lists a PR whose head SHA
   matches, another branch's suite at the same commit included); the commit's check-suites list for the
@@ -20092,7 +20099,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
   below the floor: no start and no read of the runs or the reviews, then the start; each fails with its guard
   cut) and TestNoCIStartOnAColleaguesPRWhoseReviewIsOfAnEarlierHead (a push settled as trivial keeps the
   earlier head's review: the registry's reviewed head is the new one, so only the start's own check of the
-  review's head holds it, and the row fails with that check cut) in engine;
+  review's head holds it, and the row fails with that check cut),
+  TestAColleaguesStartedRunThatEndedWithoutTheCheckIsSaidOnce (no event before the field and its code; twice
+  with the once-per-head check cut or the record not written) and
+  TestAColleaguesRunIsSaidToEndWithoutTheCheckOnlyAfterTheHeadsChecksWereRead (a read of the head's checks
+  that fails says nothing, and the passed check approves; fails with the view's check cut) in engine;
   TestARequiredCheckReadOutsideTheRollupJoinsTheHeadsChecks,
   TestACheckReadOutsideTheRollupIsLeftOutWhereIgnoreChecksNamesIt and TestTheHeadChecksRecordIsReadFromTheRegistry
   in store; TestHeadCheckRunsReadsTheRunsAndTheCheckRunsOfEachName, TestHeadCheckRunsFailsWithItsFirstFailedCall
