@@ -1178,6 +1178,35 @@ type fakeAgents struct {
 	woken       []agenthooks.Event
 	wakeGate    chan struct{}
 	wakeStarted chan struct{}
+	// tidied are the PRs whose scratch TidyScratch tidied, in order, and
+	// swept the checkouts of each SweepScratch (scratch.go); neither is a
+	// call of calls, which the tests of the other calls compare whole.
+	tidied []int64
+	swept  [][]string
+}
+
+// TidyScratch notes the PR whose panes' scratch a round or a fix cycle
+// tidied at its end.
+func (f *fakeAgents) TidyScratch(_ context.Context, pr store.PR) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.tidied = append(f.tidied, pr.ID)
+	return nil
+}
+
+// SweepScratch notes the checkouts of a sweep.
+func (f *fakeAgents) SweepScratch(_ context.Context, checkouts []string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.swept = append(f.swept, slices.Clone(checkouts))
+	return nil
+}
+
+// scratchCalls are the tidies and the sweeps so far.
+func (f *fakeAgents) scratchCalls() (tidied []int64, swept [][]string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.tidied), slices.Clone(f.swept)
 }
 
 // Wake records the hook event ("wake <event> <pane>") and, with wakeGate

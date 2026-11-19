@@ -139,6 +139,13 @@ type Agents interface {
 	// CloseRetiredPanesIn is CloseRetiredPanes over a snapshot the
 	// reconcile took once for every PR with a pane (closeLeftoverPanes).
 	CloseRetiredPanesIn(ctx context.Context, pr store.PR, snap herdr.Snapshot) error
+	// TidyScratch empties the scratch folders of the PR's idle panes and
+	// removes those no live session owns, at the end of a round or a fix
+	// cycle (tidyScratch); SweepScratch removes the orphan folders of the
+	// scratch roots of checkouts and of the live sessions' folders, at the
+	// reconcile after the start and daily (sweepScratch).
+	TidyScratch(ctx context.Context, pr store.PR) error
+	SweepScratch(ctx context.Context, checkouts []string) error
 	// ClearShellPanes makes sure, before a round's checkout switches the
 	// slot at checkout, that no command runs in the PR's shell panes there:
 	// an own leftover is stopped, anything else holds the round
@@ -645,7 +652,8 @@ type Engine struct {
 	kick          chan struct{}
 	batch         *notify.Batcher
 	lastReconcile time.Time
-	midPoll       bool // requestsMidPoll is answering requests (the tick's goroutine only)
+	lastSweep     time.Time // the reconcile's last scratch sweep (scratch.go; the heavy worker only)
+	midPoll       bool      // requestsMidPoll is answering requests (the tick's goroutine only)
 	herdrUp       *bool
 	starts        starter
 	dryRounds     int // rounds a dry run planned this tick

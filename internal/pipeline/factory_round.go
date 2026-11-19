@@ -30,6 +30,17 @@ const (
 	FactoryRoundDir  = "local-round"
 )
 
+// ReportDirs are the folders magnum writes in a round's report directory
+// itself: FactoryRoundDir alone (WriteFactoryRound, which the engine runs at
+// a re-review's setup and again before its judge's prompt). Every other
+// writer puts files at the directory's top: the pipeline's inputs and the
+// roles' reports, post-review's review and replies, the fix loop's report,
+// description copies and CI files, the evidence; and the readers of old
+// report directories (the retro, the learn loop, eval's replays and the
+// factory's freeze of a local round) read those files. The scratch removal
+// never takes a folder of these (scratch.AgentFolders), nor a file.
+var ReportDirs = []string{FactoryRoundDir}
+
 // FactoryRound is the factory's local round of a re-review's head as the
 // engine read it: whether the round is the local check (Check: the judge
 // alone builds on it), else why it runs in full (Why); the round's cycle in

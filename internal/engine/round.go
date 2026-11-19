@@ -153,6 +153,7 @@ func (e *Engine) runRound(ctx context.Context, job *roundJob) pipeline.RoundResu
 	}
 	res, err := e.d.Rounds(job.pr.Identity).RunRound(ctx, in)
 	e.finish(fctx, job, in, ws, res, err, ctx.Err() != nil)
+	e.tidyRound(fctx, job, cmp.Or(res.TargetSHA, in.TargetSHA), res.Outcome, ctx.Err() != nil) // scratch.go
 	if (res.Outcome == pipeline.OutcomePosted || res.Outcome == pipeline.OutcomeUnheard) && ctx.Err() == nil {
 		// A review auto-approval may act on (or, after a completion that
 		// heard no one, the next completion): decide now, not at the next

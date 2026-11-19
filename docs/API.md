@@ -3936,6 +3936,8 @@ type App struct {
 	AgentTag string
 	// Mise is Options.Mise.
 	Mise string
+	// Scratch is Options.Scratch, the agents manager's scratch space.
+	Scratch *scratch.Space
 	// HookSocket is Options.HookSocket: the pane agents' managers the
 	// engine makes (engine.FromApp) take it too.
 	HookSocket string
@@ -4066,6 +4068,13 @@ type Options struct {
 	// and no pane gets either: the CLI, a dry run, a tagged App, a daemon
 	// whose socket path is too long or whose listener failed.
 	HookSocket string
+	// Scratch is the daemon's scratch space (scratch.New): the review
+	// daemon's ("r"), set by the daemon command, or the factory's ("f") for
+	// its local review rounds' App (evalrun.Deps.Scratch). The agents
+	// manager gives every pane it makes its folder there as TMPDIR
+	// (agents.Deps.Scratch). nil = none: the CLI, a dry run, an eval
+	// replay.
+	Scratch *scratch.Space
 }
     Options tune New.
 
@@ -9702,6 +9711,11 @@ const EventMemoryPressure = "machine.memory_pressure"
     run of critical goes out at its first critical sample). A sample whose level
     is unknown changes nothing.
 
+const EventReportCap = "round.report_cap"
+    EventReportCap is the warning of a round whose report folder passed
+    scratch.ReportCap at its end: it names the agents' folders the round's end
+    removes, with their sizes.
+
 const EventSharedFailure = "agents.shared_failure"
     EventSharedFailure is recorded (warn) when two or more PRs' agent launches
     ended with the same pane line within sharedFailureWindow, once per line
@@ -10628,6 +10642,13 @@ type Agents interface {
 	// CloseRetiredPanesIn is CloseRetiredPanes over a snapshot the
 	// reconcile took once for every PR with a pane (closeLeftoverPanes).
 	CloseRetiredPanesIn(ctx context.Context, pr store.PR, snap herdr.Snapshot) error
+	// TidyScratch empties the scratch folders of the PR's idle panes and
+	// removes those no live session owns, at the end of a round or a fix
+	// cycle (tidyScratch); SweepScratch removes the orphan folders of the
+	// scratch roots of checkouts and of the live sessions' folders, at the
+	// reconcile after the start and daily (sweepScratch).
+	TidyScratch(ctx context.Context, pr store.PR) error
+	SweepScratch(ctx context.Context, checkouts []string) error
 	// ClearShellPanes makes sure, before a round's checkout switches the
 	// slot at checkout, that no command runs in the PR's shell panes there:
 	// an own leftover is stopped, anything else holds the round
@@ -31047,6 +31068,17 @@ var HistoryTimeout = 2 * time.Minute
 var PrepassTimeout = 60 * time.Second
     PrepassTimeout bounds the pre-pass's git reads: the reviewers wait for it.
 
+var ReportDirs = []string{FactoryRoundDir}
+    ReportDirs are the folders magnum writes in a round's report directory
+    itself: FactoryRoundDir alone (WriteFactoryRound, which the engine runs
+    at a re-review's setup and again before its judge's prompt). Every other
+    writer puts files at the directory's top: the pipeline's inputs and the
+    roles' reports, post-review's review and replies, the fix loop's report,
+    description copies and CI files, the evidence; and the readers of old report
+    directories (the retro, the learn loop, eval's replays and the factory's
+    freeze of a local round) read those files. The scratch removal never takes a
+    folder of these (scratch.AgentFolders), nor a file.
+
 
 FUNCTIONS
 
@@ -34214,6 +34246,11 @@ func DropGuard(pool config.Pool) mysqlx.Guard
     templates, with no common prefix or with a slot_name lacking {n} gets the
     zero Guard, which refuses everything.
 
+func FactoryCheckouts(cfg *config.Config, l paths.Layout) []string
+    FactoryCheckouts are the places the factory's agents work in: every copy
+    of a [[factory.repo]] (1 to its last, the fix copies included) and the fix
+    loop's checkouts in the data directory (l.FactoryCheckouts).
+
 func FindMainClone(ctx context.Context, git *gitx.Client, watch config.Watch, repo string) (mainClone string, found bool, err error)
     FindMainClone is MainClonePath with git as the client that discovers the
     clone: `magnum doctor` maps each watched repository to its clone as a round
@@ -34322,6 +34359,13 @@ func RenderMiseLocal(src []byte, strip []string, set map[string]string) ([]byte,
     its keys. A src that does not parse, or whose `env` is not a table ([[env]],
     a string), is ErrMiseLocal. An empty src renders the marker and an [env]
     table with set.
+
+func ReviewCheckouts(cfg *config.Config) []string
+    ReviewCheckouts are the places the review daemon's agents work in, as the
+    config lays them out: every pool slot (1 to max, at its slot_path) and every
+    watch's clone_root, under which its per-PR worktrees go. The scratch sweep
+    takes their volumes' roots (agents.Manager.SweepScratch), and doctor checks
+    which disk each is on.
 
 func SlotDBSlug(sl store.Slot) string
     SlotDBSlug is the database slug of a slot: slots.db_slug, else the slot

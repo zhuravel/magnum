@@ -34,6 +34,7 @@ import (
 	"github.com/zhuravel/magnum/internal/notify"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/pipeline"
+	"github.com/zhuravel/magnum/internal/scratch"
 	"github.com/zhuravel/magnum/internal/slots"
 	"github.com/zhuravel/magnum/internal/store"
 )
@@ -88,6 +89,13 @@ type Options struct {
 	// and no pane gets either: the CLI, a dry run, a tagged App, a daemon
 	// whose socket path is too long or whose listener failed.
 	HookSocket string
+	// Scratch is the daemon's scratch space (scratch.New): the review
+	// daemon's ("r"), set by the daemon command, or the factory's ("f") for
+	// its local review rounds' App (evalrun.Deps.Scratch). The agents
+	// manager gives every pane it makes its folder there as TMPDIR
+	// (agents.Deps.Scratch). nil = none: the CLI, a dry run, an eval
+	// replay.
+	Scratch *scratch.Space
 }
 
 // App is the wired set of components one process uses.
@@ -104,6 +112,8 @@ type App struct {
 	AgentTag string
 	// Mise is Options.Mise.
 	Mise string
+	// Scratch is Options.Scratch, the agents manager's scratch space.
+	Scratch *scratch.Space
 	// HookSocket is Options.HookSocket: the pane agents' managers the
 	// engine makes (engine.FromApp) take it too.
 	HookSocket string
@@ -247,7 +257,7 @@ func New(cfg *config.Config, layout paths.Layout, opts Options) (*App, error) {
 	}
 	a.GitHub = a.githubFor
 
-	a.AgentTag, a.Mise, a.HookSocket = opts.AgentTag, opts.Mise, opts.HookSocket
+	a.AgentTag, a.Mise, a.HookSocket, a.Scratch = opts.AgentTag, opts.Mise, opts.HookSocket, opts.Scratch
 	if a.HookSocket != "" {
 		a.HookFailures = make(chan HookFailure, hookFailureQueue)
 	}
@@ -367,6 +377,7 @@ func (a *App) wire() {
 		SkipGoneDirs: true,
 		HookSocket:   a.HookSocket, // the panes' MAGNUM_HOOK_SOCKET while the daemon listens
 		HookFailure:  a.hookFailure(),
+		Scratch:      a.Scratch, // the panes' TMPDIR on their checkout's volume
 	})
 	// One Jira client and one Linear client for every identity's rounds,
 	// each made when its table is on (either without the other): a token
