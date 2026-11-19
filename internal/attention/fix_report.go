@@ -32,7 +32,11 @@ const LookLift = "answer each linked item on GitHub (or its reviewer approves th
 // autofix = "open"): n items that fix loops left and a later read of the
 // look found still open, at links: "fix: 2 items the fixer left need you:
 // <url>, <url>". No fixer's report or pane goes with it, and `magnum fix
-// --done` does not take it: the look lifts it itself (LookLift).
+// --done` does not take it: the look lifts it itself (LookLift). The
+// factory's look puts the calls of a fix loop held for you after the links
+// ("; decide magnum's P2 on …; details: <report>", FixCallsText's) while the
+// loop's own attention stands, so the raise does not hide them; Explain
+// reads them as any fix message's calls, LookLift first in their remedy.
 func LookRaiseText(n int, links []string) string {
 	return KindFix + ": " + textx.Count(n, "item the fixer left needs you", "items the fixer left need you") + ": " + strings.Join(links, ", ")
 }

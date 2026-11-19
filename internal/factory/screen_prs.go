@@ -30,6 +30,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/execx"
@@ -833,10 +834,14 @@ func fixerWait(st PRState, w prWait) prWait {
 	if n := len(items) - 1; n > 0 {
 		more = fmt.Sprintf(" · %d more", n)
 	}
+	look := w.on
 	w.on = tui.WaitsOn{Who: waitsYou, OnYou: true, Short: textx.Clip(items[0], fixerItemShort),
 		What: textx.Clip(items[0], fixerItemWhat) + more, Long: fixer + ": " + textx.Clip(items[0], fixerItemLong) + more}
 	left := fmt.Sprintf("%s: %s left you %s", waitsYou, fixer, plural(len(items), "item"))
 	w.needs, w.help, w.card = items, left+": "+strings.Join(items, " · "), left+": e opens its report"
+	if st.heldBeside { // the look's raise beside a held loop's calls (fillOwnedFixer): its items stay the row's words, its lift their step
+		w.on, w.help = look, look.What+": "+attention.LookLift+"; "+w.help
+	}
 	return w
 }
 

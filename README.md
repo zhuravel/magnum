@@ -5026,10 +5026,15 @@ stages = [
   reply of Magnum's, a conflict) it raises on Magnum's PR row as Magnum's look did, by request (the factory never
   writes Magnum's row) and silently, in the same words ("fix: 1 item the fixer left needs you: <link>"), once per
   set of items, only on a reviewed PR and only with `fix` on; it alerts you once per set within a day, once Magnum
-  took the raise. It asks Magnum to lift it once you answered each item on GitHub, or its reviewer approved the PR
+  took the raise. Beside a fix loop held for your calls (its end's attention, which your push and Magnum's re-review
+  of it took off the row), the raise names those calls after its items, so the board, `magnum status` and the
+  factory's screen (its call card reads them whole from the loop's record) still show them, the look's lift first in
+  their remedy. It asks Magnum to lift it once you answered each item on GitHub, or its reviewer approved the PR
   since, on a whole fresh read with no loop at work and Magnum's review at the head, also with `fix` off; Magnum
   lifts only while the PR still needs you in those words, and then gives the replies that waited behind the raise
-  their round. `magnum fix --done` does not take that raise, on either daemon: the look lifts it. A late review of
+  their round. Beside such a held loop the lift puts the loop's own attention back instead, so its calls still need
+  you on the row, where `magnum fix --done` takes them as before. `magnum fix --done` does not take the look's raise,
+  on either daemon: the look lifts it (`magnum fix --decide` takes the held loop's calls under it). A late review of
   Magnum's is alerted once per head. Your move on the factory's screen follows each need's typed reason, never the
   verdict's words (a verdict of an older build, with none, sends you to the PR's page). With `fix` on, a verdict that
   starts a fix loop queues it, asked by autofix (`autofix.open`): beside the fixer's calls you did not decide, the

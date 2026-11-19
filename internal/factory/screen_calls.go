@@ -171,7 +171,10 @@ func magnumLookCalls(ctx context.Context, st *store.Store, pr store.PR, kind str
 // (callTitles); FixNeeds the entries as the row shows them, and FixReport
 // the newest call's report, which e opens and whose name is the card's
 // fixer, when it lies under magnum's reviews directory. With no such
-// report, or no call, v is left as it is: no card.
+// report, or no call, v is left as it is: no card. Calls v has already
+// (those of a fix loop held for you, which the raise names after its
+// items: fillOwnedFixer) stay, before the look's, each thread once, and so
+// do their entries and report.
 func (m *magnumRegistry) fillLookCalls(ctx context.Context, st *store.Store, v *PRState, calls []fixwork.LookCall) {
 	var out []FixerCall
 	var needs []string
@@ -193,7 +196,12 @@ func (m *magnumRegistry) fillLookCalls(ctx context.Context, st *store.Store, v *
 	if len(out) == 0 || err != nil || !filepath.IsLocal(rel) {
 		return
 	}
-	v.FixReport, v.FixNeeds, v.Calls = newest.Report, needs, out
+	for i, c := range out {
+		if !slices.ContainsFunc(v.Calls, func(x FixerCall) bool { return x.Thread == c.Thread }) {
+			v.Calls, v.FixNeeds = append(v.Calls, c), append(v.FixNeeds, needs[i])
+		}
+	}
+	v.FixReport = cmp.Or(v.FixReport, newest.Report)
 	callTitles(ctx, st, v.ID, v.Calls)
 }
 

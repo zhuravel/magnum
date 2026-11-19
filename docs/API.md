@@ -4120,7 +4120,10 @@ const (
 	// ("fix: reply fixed in <sha7> in … and resolve it: <url>; …; details:
 	// <report>", FixCallsText), which Reason.NeedsYou and Steps carry; or
 	// the look's raise of what loops left open ("fix: 2 items the fixer
-	// left need you: <url>, <url>", LookRaiseText), which GitHub lifts.
+	// left need you: <url>, <url>", LookRaiseText), which GitHub lifts,
+	// with the calls of a fix loop held for you after its links when the
+	// loop's own attention still stands (its NeedsYou, and LookLift before
+	// their steps).
 	KindFix = "fix"
 	// KindShellHold: a command keeps one of the PR's shell panes in its slot
 	// busy, so nothing switches the slot's checkout, and the hold lasted 15
@@ -4212,7 +4215,11 @@ func LookRaiseText(n int, links []string) string
     autofix = "open"): n items that fix loops left and a later read of the look
     found still open, at links: "fix: 2 items the fixer left need you: <url>,
     <url>". No fixer's report or pane goes with it, and `magnum fix --done` does
-    not take it: the look lifts it itself (LookLift).
+    not take it: the look lifts it itself (LookLift). The factory's look puts
+    the calls of a fix loop held for you after the links ("; decide magnum's P2
+    on …; details: <report>", FixCallsText's) while the loop's own attention
+    stands, so the raise does not hide them; Explain reads them as any fix
+    message's calls, LookLift first in their remedy.
 
 func MagnumsDecision(c FixCall, priority, place string) bool
     MagnumsDecision reports whether c is the call to decide one of magnum's
@@ -23479,6 +23486,7 @@ type LocalRound struct {
 
 type LookAsk struct {
 	Lift    bool      `json:"lift,omitempty"`
+	Restore bool      `json:"restore,omitempty"`
 	Keys    []string  `json:"keys,omitempty"`
 	Why     string    `json:"why"`
 	Words   string    `json:"words,omitempty"`
@@ -23498,7 +23506,11 @@ type LookAsk struct {
     said once while it fails), when the look asked, the PR's fingerprint and
     state then (Print: a refused raise is asked again only once the PR changed),
     and magnum's refusal (Refused), said once: Said is the refusal an earlier
-    ask of the same was said with.
+    ask of the same was said with. Restore marks a lift that asks magnum,
+    in place of the raise, to raise again the attention a fix loop held for you
+    raised at its end (its words and cause), whose calls the raise carried:
+    the raise is forgotten once magnum took it, and the loop's calls stay the
+    PR's attention.
 
 func (a *LookAsk) Waiting() bool
     Waiting reports whether a is a request magnum has not answered yet:

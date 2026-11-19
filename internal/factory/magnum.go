@@ -35,6 +35,7 @@ import (
 	"github.com/zhuravel/magnum/internal/eligibility"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/factoryread"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/paths"
@@ -283,8 +284,12 @@ type PRState struct {
 	// takes it: fixwork.FactoryFixes), for fillFactoryFixes; lastError is
 	// magnum's attention of it (prs.last_error), which the attention the
 	// factory's loop raised must still be to stand (fillOwnedFixer).
-	owned     bool
-	lastError string
+	// heldBeside says the fixer's report, entries and calls are those of
+	// the factory's loop held for you while the look's raise of other items
+	// is magnum's attention (fillOwnedFixer): the row keeps the look's words.
+	owned      bool
+	lastError  string
+	heldBeside bool
 
 	Autofix                   string
 	HeadRef, BaseRef          string
@@ -834,7 +839,11 @@ func (m *magnumRegistry) fillFactoryFixes(ctx context.Context, st *store.Store, 
 // (fixwork.AttentionMessage: one line clipped to 500 runes, which loses a
 // second call and the report of a longer raise) is the row's last_error,
 // as `magnum fix --done` tells the factory's raise (cli's factoryRaised);
-// else from the row's last_error, as for magnum's own PRs. The calls the
+// else from the row's last_error, as for magnum's own PRs. While the look's
+// raise of other items holds the row beside the calls of the loop held for
+// you (fix_open_needs.go: the raise names them after its items, in the line
+// magnum clips), the calls come from the loop's raise too, whole, and the
+// row's words stay the look's. The calls the
 // loop carries from its earlier cycles (loop.Carried) give a call the
 // fixer's words its last report does not have. The calls are dated by that
 // raise (loop.Attention.At), the factory's record of when its fixer left
@@ -845,9 +854,17 @@ func (m *magnumRegistry) fillOwnedFixer(ctx context.Context, st *store.Store, v 
 	if v.State != store.PRNeedsAttention || v.lastError == "" {
 		return
 	}
-	msg, at := v.lastError, time.Time{}
-	if a := loop.Attention; a != nil && a.Lifted.IsZero() && a.Refused == "" && fixwork.AttentionMessage(a.Why) == msg {
+	msg, at, row := v.lastError, time.Time{}, store.PR{State: v.State, LastError: &v.lastError}
+	a := loop.Attention
+	stands := a != nil && a.Lifted.IsZero() && a.Refused == ""
+	switch {
+	case stands && fixwork.AttentionMessage(a.Why) == msg:
 		msg, at = a.Why, a.At
+	case stands && loop.Phase == registry.PRWorkHeld && loop.Ended == a.Cause && loop.Look.RaisedHere(row, v.Attention) &&
+		len(attention.Explain(attention.KindFix, a.Why, "").NeedsYou) > 0:
+		// fix_open_needs.go: the look's raise holds the row beside the calls of the loop held for you, which it names
+		// after its items, clipped; the card is those calls, read whole from the loop's record
+		msg, at, v.heldBeside = a.Why, a.At, true
 	}
 	if attention.Explain(v.Attention, msg, "").Kind == attention.KindFix {
 		m.fillFixer(ctx, st, v, msg, loop.Carried)
@@ -855,7 +872,7 @@ func (m *magnumRegistry) fillOwnedFixer(ctx context.Context, st *store.Store, v 
 			v.Calls[i].At = at
 		}
 		// screen_calls.go: the factory's look's raise and its calls (factoryread's FixLoop.Look)
-		m.fillLookCalls(ctx, st, v, loop.Look.RaisedCalls(store.PR{State: v.State, LastError: &v.lastError}, v.Attention))
+		m.fillLookCalls(ctx, st, v, loop.Look.RaisedCalls(row, v.Attention))
 	}
 }
 

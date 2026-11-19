@@ -57,3 +57,30 @@ func TestFixAsksOnlyForWhatTheFixerLeft(t *testing.T) {
 		}
 	}
 }
+
+// The factory's look raises other items while a fix loop held for you
+// still asks its calls: the raise names the calls after its links, and the
+// PR's attention reads both, for the board, `magnum status` and the factory
+// screen alike: the look's item in its cause, each call (NeedsYou), and the
+// look's lift before the calls' steps in its remedy. --done takes none of
+// it: the look lifts its own raise.
+func TestALookRaiseWithAHeldLoopsCallsNamesBoth(t *testing.T) {
+	const report = "/state/reviews/example/shop/7/a1a1a1a1a1a1/fx-fixer.md"
+	item := "https://github.com/example/shop/pull/7#discussion_r4322458360"
+	calls := []FixCall{AuthorsCall("4400000911", "https://github.com/example/shop/pull/7#discussion_r4400000911", "P2",
+		"app/models/offer.rb:43", "example/shop#7", true)}
+	msg := LookRaiseText(1, []string{item}) + "; " + FixCallsText(calls, "", report)
+	r := Explain(KindFix, msg, "example/shop#7")
+	switch {
+	case !LookRaise(msg):
+		t.Errorf("LookRaise(%q) = false", msg)
+	case len(r.NeedsYou) != 1 || r.NeedsYou[0] != calls[0]:
+		t.Errorf("NeedsYou = %+v, want the held loop's call", r.NeedsYou)
+	case r.Fix != LookLift+"; "+calls[0].Action+"; details: "+report:
+		t.Errorf("Fix = %q, want the look's lift, then the call and the report", r.Fix)
+	case r.Cause != "1 item the fixer left needs you: "+item+"; decide 1 finding":
+		t.Errorf("Cause = %q, want the look's item and the call", r.Cause)
+	case fixDoneFits(msg, ""):
+		t.Errorf("--done fits the look's raise %q", msg)
+	}
+}

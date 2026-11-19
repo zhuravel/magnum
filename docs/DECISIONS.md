@@ -33243,11 +33243,15 @@ skill versions); people add theirs to the sections before it, at the end of the 
     lock of the pool's main clone (another gitx client's lock), and LockFetch and a fetch of the clone wait for each
     other. Installs: `magnum daemon-restart --drain`. Non-test files of internal/engine changed. A new key,
     `[staging] stale_cleanup`; no migration, no new dependencies.
-- **A fix loop goes on beside a reversal** (2026-11-19, the operator's decision, his own answer "do as recommended": a
-  pending call or an oscillation never stops work that does not depend on it, and the loop goes on and carries the
-  call). A factory loop on an own PR, at cycle 2 of 5, pushed; magnum's re-review posted new P1s the fixer could fix
-  and a P2 on the lines of a local finding the fixer fixed in the cycle (a reversal, an oscillation). The reversal's
-  words ended the whole loop needing you, and it held for 12 hours, though none of the other findings depended on it.
+- **A fix loop goes on beside a reversal, and the look's raise keeps the loop's calls** (2026-11-19, the operator's
+  decision, his own answer "do as recommended": a pending call or an oscillation never stops work that does not depend
+  on it, and the loop goes on and carries the call; the factory screen keeps the fixer's calls when the look raises
+  other items). A factory loop on an own PR, at cycle 2 of 5, pushed; magnum's re-review posted new P1s the fixer
+  could fix and a P2 on the lines of a local finding the fixer fixed in the cycle (a reversal, an oscillation). The
+  reversal's words ended the whole loop needing you, and it held for 12 hours, though none of the other findings
+  depended on it. Then your push and magnum's re-review of it put the row back to reviewed, the look raised a
+  colleague's review summary ("fix: 1 item the fixer left needs you: <url>"), and from then on the screen showed that
+  item alone: the call card and the 7 calls the held loop still waited on were on no screen.
   - The work (fix_reversal.go). Magnum's last review counts the reversals among its findings, so they come out first:
     the review and the posted round are matched by the review's id on GitHub (store.ReviewSummary.ReviewID and
     PostedRound.ReviewID, which fix-escapes.json keeps from now on; neither may be 0), and its counts lose one at each
@@ -33290,6 +33294,32 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestTheFixSkillLeavesAHeldThreadAlone (the words removed), TestTheStatusCardNamesTheCallsARunningFactoryLoopCarries
     and TestALoopsRowSaysTheCallsItCarries. The fix skill reaches the fixer at `magnum factory install --drain`. No
     migration, no new key, no new dependencies.
+  - The look's raise keeps the calls (fix_open_needs.go). The look raises a reviewed PR alone, so beside a held loop
+    its raise follows a push of yours that took the loop's own attention off the row. While that attention stands
+    (the loop held, not lifted, not refused by magnum) and names calls (heldCalls), the raise's words name the look's
+    items, then those calls and the report ("fix: 1 item the fixer left needs you: <url>; decide magnum's P2 on …;
+    details: <report>"). Every reader of magnum's row reads them as it reads any fix message's calls
+    (attention.Explain: NeedsYou, the look's lift first in the remedy), so the board's attention and `magnum status
+    <pr>` name them with no change of their own. The factory screen reads the calls whole from the loop's record
+    while the look's raise (RaisedHere) is the row's attention, since magnum keeps one clipped line of 500 runes,
+    which loses a second call and the report; the row keeps the look's words, and its help line names the look's lift
+    and the fixer's items; the look's own calls join the card, each thread once (fillLookCalls). Chosen over the
+    screens reading the loop's record for every reader: the board and `magnum status` read magnum's row, and the
+    look's raise on that row is what needs you; the calls in its words keep them in one place, as the PR's attention.
+    The lift: once you answered the look's items, it puts the loop's own attention back in place of its raise (a
+    raise in the loop's words and cause, which magnum takes as the factory's replacing its own: `LookAsk.Restore`),
+    instead of the lift to reviewed, and forgets its raise once magnum took it (`fix.open_answered`: "…; the fix
+    loop's calls still need you, as its end asked them"). RaisedHere still matches the row (the ledger keeps the
+    words magnum stores), so the lift starts as before; after it, `magnum fix --done` lifts the loop's own attention
+    as before (the CLI's factoryRaised and the factory's doneFix match its words). Under the look's raise --done is
+    refused as before (the look lifts it), and `magnum fix --decide` on the held loop's call works: the new loop's
+    calls are the held end's (nextLoop), so the reply goes out and the fix is queued. magnum's engine and its own
+    look are unchanged: the engine's look never raises beside a factory's loop.
+  - Rows, each failing first: TestTheLooksRaiseBesideAHeldLoopKeepsItsCalls (the raise without the calls; the lift to
+    reviewed), TestDoneAfterTheLooksLiftLiftsTheLoopsOwnAttention (the lift to reviewed: nothing for --done), and
+    TestAHeldLoopsCallsStayACardUnderTheLooksRaise (the screen reads the row's words alone: no card) in
+    internal/factory; TestALookRaiseWithAHeldLoopsCallsNamesBoth in internal/attention (no lift in the remedy);
+    TestDecideOnAHeldLoopsCallWhileTheLooksRaiseHoldsPostsIt pins that --decide works under the look's raise.
 
 ## Learned rules
 
