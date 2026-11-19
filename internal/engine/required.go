@@ -23,9 +23,13 @@ const (
 // branch (the repository's default branch) into the registry when the cached
 // list is older than requiredChecksTTL or for another branch, on the
 // repository's first sync, and after a failure once requiredChecksRetry
-// passed. A failed read keeps the cached list. The poller calls it for
-// repositories with open PRs only; the board reads the list through
-// store.RequiredChecks, where [[repo]] required_checks overrides it.
+// passed. A list read before the apps were kept (no AppsRead) is read
+// again at once, where gh reads them (a failed read of it waits
+// requiredChecksRetry as any other): until then any app's run of a check a
+// rule binds to one would count outside the rollup (ci_view.go). A failed
+// read keeps the cached list. The poller calls it for repositories with
+// open PRs only; the board reads the list through store.RequiredChecks,
+// where [[repo]] required_checks overrides it.
 func (e *Engine) refreshRequiredChecks(ctx context.Context, gh GitHub, repo store.Repo, branch string, firstSync bool, now time.Time) {
 	full := repo.FullName()
 	cur, ok, err := e.st.GitHubRequiredChecks(ctx, full)
@@ -33,11 +37,13 @@ func (e *Engine) refreshRequiredChecks(ctx context.Context, gh GitHub, repo stor
 		e.warnUnlessStopped(ctx, err, "read required checks", "repo", full)
 	}
 	age := now.Sub(cur.CheckedAt)
-	if ok && cur.Branch == branch && age < requiredChecksTTL && (age < requiredChecksRetry || cur.Error == "" && !firstSync) {
+	_, marks := gh.(requiredAppsReader) // its lists say their apps: AppsRead
+	fresh := ok && cur.Branch == branch && age < requiredChecksTTL && (age < requiredChecksRetry || cur.Error == "" && !firstSync)
+	if fresh && (cur.AppsRead || !marks || cur.Error != "" && age < requiredChecksRetry) {
 		return
 	}
 	checks, apps, known, err := requiredChecksOf(ctx, gh, repo, branch)
-	next := store.GitHubRequiredChecks{Branch: branch, Checks: checks, Apps: apps, Known: known, FetchedAt: now, CheckedAt: now}
+	next := store.GitHubRequiredChecks{Branch: branch, Checks: checks, Apps: apps, AppsRead: marks, Known: known, FetchedAt: now, CheckedAt: now}
 	if err != nil {
 		next = cur // the last list GitHub gave stands
 		next.Branch, next.CheckedAt, next.Error = branch, now, err.Error()

@@ -20016,7 +20016,17 @@ skill versions); people add theirs to the sections before it, at the end of the 
   newest run (latest start, a run not started yet newest, the later id on a tie) whose check suite is a
   workflow run at the head on the PR's branch whose head lives in the repository itself; where GitHub's rule
   binds the check to an app (a ruleset's `integration_id`, the classic protection's `app_id`, now kept with
-  the list: `store.GitHubRequiredChecks.Apps`, `github.RequiredChecksOf`), only that app's run counts. A
+  the list: `store.GitHubRequiredChecks.Apps`, `github.RequiredChecksOf`), only that app's run counts. A list
+  an earlier build stored kept no apps, so until its six-hour refresh any app's run of such a check counted
+  (P3-4 of its review); `apps` is left out when no rule binds one, so it cannot tell an old list from one that
+  binds nothing: a list read now is marked (`AppsRead`, `apps_read`), and a list without the mark is read
+  again at the next poll (`refreshRequiredChecks`; a failed read of it waits `requiredChecksRetry` as any
+  other, and a client that cannot read the apps marks nothing and refreshes nothing early). Rejected: reading
+  again every list with no apps (one that binds none would be read on every poll). Only GitHub Actions runs
+  count outside the rollup (the branch and the head repository come from the workflow runs list), and only
+  the newest 20 runs at the head (`headRunsPage`, one page, newest first): chosen over paging past them, which
+  would add calls to every read for a head with more runs than that (many workflows, or many starts of one),
+  where an older run of the check can be hidden. A
   `workflow:<glob>` entry is no check run's name: it counts the newest run at the head on the PR's branch of
   each workflow file whose file or declared name the glob matches, by its status and conclusion, as one check
   of that workflow. A name glob of `required_checks` stays with the rollup alone (no check run's name to ask
@@ -20083,7 +20093,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
   either order GitHub lists them, and a re-run seen ten minutes later),
   TestTheReadsOfARequiredCheckOutsideTheRollupAreBounded (no second read at a head while its run ended, one
   per poll while it runs, none for ten minutes after a read that failed, none below the budget floor), TestARequiredWorkflowOutsideTheRollupIsItsNewestRunOnThePRsBranch,
-  TestARequiredCheckBoundToAnAppCountsOnlyThatAppsRunOutsideTheRollup, TestTheChecksOfAForksPRAreItsRollupAlone,
+  TestARequiredCheckBoundToAnAppCountsOnlyThatAppsRunOutsideTheRollup,
+  TestARequiredChecksListOfAnEarlierBuildIsReadAgainForItsApps (a list without the mark read again at the next
+  poll, failing first; a marked list that binds no app not read again before the TTL, failing when every list
+  with no apps is read again), TestTheChecksOfAForksPRAreItsRollupAlone,
   TestTheJudgesGateAndTheLooksCISeeTheCheckOutsideTheRollup, TestTheCIDispatchWaitEndsGreenWhenTheCheckIsOnTheHeadOutsideTheRollup
   (the wait's "ended without it" before; a read not made again when the start's run moved fails it too),
   TestMagnumStartsCIOnceOnAColleaguesCleanPRWhoseApprovalWaitsOnlyForIt,

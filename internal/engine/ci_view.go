@@ -18,11 +18,14 @@ package engine
 // entry, the newest run at the head on the PR's branch of each workflow
 // file the glob matches by file or declared name, as one check of that
 // workflow. A name glob of the [[repo]] list (no check run's name) stays
-// with the rollup alone. What it read is kept in the registry
-// (store.KVPRHeadChecks) and read by every reader of the head's required
-// checks through store.PR.WithHeadChecks, before ignore_checks: the
-// approval's CI gate (ciGateOf: the automatic approval, its standing
-// re-gate and the judge's approval gate) and the look's CI (openCI:
+// with the rollup alone. Only GitHub Actions runs count, the newest 20 at
+// the head (HeadCheckRuns' one page of runs, never paged past: the runs
+// list is what gives a suite's branch and head repository). What it read
+// is kept in the registry (store.KVPRHeadChecks) and read by every reader
+// of the head's required checks through store.PR.WithHeadChecks, before
+// ignore_checks: the approval's CI gate (ciGateOf: the automatic
+// approval, its standing re-gate and the judge's approval gate) and the
+// look's CI (openCI:
 // autofix = "open"'s green head, the ci_dispatch wait), and the judge's
 // failing-checks.json (the pipeline's addFailingChecks), the board and the
 // factory's screen and CI fix from the registry. Reads are bounded:

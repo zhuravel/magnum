@@ -4061,8 +4061,13 @@ no check in the head's stored checks, Magnum reads the head's workflow runs (`ac
 the check runs of that name (`commits/<sha>/check-runs?check_name=`), and the newest run whose check suite
 is a workflow run at the head on the PR's branch in the repository itself (never a fork's, and never for a
 fork's PR) counts as the rollup's checks do: passed, failed or running. A check GitHub's rules bind to an
-app counts only that app's run; a `workflow:<glob>` entry counts the newest such run of each workflow file
-it matches, by its conclusion; a name glob of `required_checks` stays with the rollup alone. The reads (one
+app counts only that app's run (the list of GitHub's rules an earlier build stored, without the apps, is
+read again at the next poll, not at its six-hour refresh); a `workflow:<glob>` entry counts the newest such
+run of each workflow file it matches, by its conclusion; a name glob of `required_checks` stays with the
+rollup alone. Only GitHub Actions runs count outside the rollup (the run's branch and repository come from
+the workflow runs list; a check another app posts outside the rollup is not seen there), and only the
+newest 20 runs at the head (one page, newest first; a head with more runs than that, from many workflows or
+many starts, can hide an older one: Magnum does not page past them). The reads (one
 REST call for the runs and one per check name, as the watch's poll identity, not while its GitHub budget is
 below the floor) are kept per head and check in `pr.<id>.head_checks`: a run that has not finished is read
 again on the poll's cadence, one that finished or none found ten minutes later (someone may re-run it, and
