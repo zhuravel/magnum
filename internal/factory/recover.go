@@ -60,6 +60,7 @@ func (e *Engine) startup(ctx context.Context) error {
 	e.finishEnds(ctx, tasks)
 	e.closeCutClaims(ctx, tasks)
 	e.recoverAgents(ctx, tasks)
+	e.sweepScratch(ctx, true) // scratch.go: once the recovery read the live panes
 	e.cutRounds(ctx, tasks)
 	e.reconcileDeliveries(ctx)
 	e.openEffects(ctx)

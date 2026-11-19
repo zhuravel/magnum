@@ -958,6 +958,7 @@ func (e *Engine) launchRound(ctx context.Context, t registry.Task, cy registry.C
 			res, err = e.d.Review.Round(rctx, lc)
 		}()
 		bg := context.Background()
+		e.tidyLocalReport(bg, t.ID, res.ReportDir) // scratch.go: the round ended, its agents released
 		switch {
 		case e.bgCtx.Err() != nil || r.stopped.Load():
 			r.drained = true

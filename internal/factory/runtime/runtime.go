@@ -36,6 +36,7 @@ import (
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/scratch"
 	"github.com/zhuravel/magnum/internal/scrub"
 	"github.com/zhuravel/magnum/internal/slots"
 	"github.com/zhuravel/magnum/internal/store"
@@ -148,6 +149,11 @@ type Deps struct {
 	CodexOverrule func(ctx context.Context) (time.Time, error)
 	Clock         func() time.Time
 	Log           *slog.Logger
+	// Scratch is the factory's scratch space (scratch.New, root "f"),
+	// which the daemon shares with its local review rounds' apps: every
+	// pane the runtime's agents manager makes gets its copy's and role's
+	// folder there as TMPDIR (agents.Deps.Scratch). nil = none.
+	Scratch *scratch.Space
 }
 
 // onlyIdentityToken is f, an identity's env (Deps.IdentityEnv), with every
@@ -377,7 +383,7 @@ func newWith(d Deps, s seams) (*Runtime, error) {
 	r.mgr = agents.New(agents.Deps{Herdr: d.Herdr, Store: d.Store, Runner: d.Runner, Config: &cfg, Layout: d.Layout,
 		Clock: d.Clock, Sleep: s.sleep, ClaudeDir: s.claudeDir, CodexHome: s.codexHome, Log: slogLogger{log},
 		Tag: Tag, OwnerName: r.ownerName, Signal: s.signal, SkipGoneDirs: true, HookFailure: r.hookFailure,
-		IdentityEnv: onlyIdentityToken(d.IdentityEnv), FixerEnv: d.FixerEnv})
+		IdentityEnv: onlyIdentityToken(d.IdentityEnv), FixerEnv: d.FixerEnv, Scratch: d.Scratch})
 	return r, nil
 }
 

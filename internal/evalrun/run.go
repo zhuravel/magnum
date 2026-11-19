@@ -36,6 +36,7 @@ import (
 	"github.com/zhuravel/magnum/internal/gitx"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/pipeline"
+	"github.com/zhuravel/magnum/internal/scratch"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
 	"github.com/zhuravel/magnum/internal/usage"
@@ -133,6 +134,11 @@ type Deps struct {
 	// agents that stay open); nil = none.
 	Progress func(format string, args ...any)
 	Warn     func(format string, args ...any)
+	// Scratch is the scratch space of a local round's panes (RunLocal's
+	// app: app.Options.Scratch): the factory daemon's own, so its sweep
+	// never takes a folder a round of its holds. nil = none (`magnum eval`,
+	// the skill gate's replays: their panes keep the TMPDIR they inherit).
+	Scratch *scratch.Space
 	// localRound replaces a local round's engine (RunLocal; nil = the
 	// real one, runLocalRound): the tests' seam.
 	localRound localRoundFunc

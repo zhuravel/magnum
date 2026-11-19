@@ -88,6 +88,8 @@ const (
 // under the lease (the file's doc): the report, the push's confirmation,
 // then the cycle's decision (decideTurn).
 func (e *Engine) settleTurn(ctx context.Context, w registry.PRWork, t fixerTurn) {
+	// The cycle's fixer turn ended: its scratch folder is tidied (scratch.go).
+	defer e.tidyFixer(ctx, w)
 	if t.Local.holds() { // its push held: the cycle's local review comes first (fix_local.go)
 		e.settleHeld(ctx, w, t)
 		return

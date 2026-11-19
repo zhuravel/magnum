@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"testing"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -40,6 +41,7 @@ import (
 	"github.com/zhuravel/magnum/internal/notify"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/reveal"
+	"github.com/zhuravel/magnum/internal/scratch"
 	"github.com/zhuravel/magnum/internal/slots"
 	"github.com/zhuravel/magnum/internal/staging"
 	"github.com/zhuravel/magnum/internal/store"
@@ -319,9 +321,16 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 	// rounds, and your overrule of Codex's reading (`magnum resume --tool
 	// codex`), which the runtime's launch gate honors as the engine does.
 	magnum := factory.NewMagnum(l, cfg)
+	// The factory's scratch space (root "f" on each copy's volume): its
+	// panes' TMPDIR, and its local review rounds' (the same space, so its
+	// sweep never takes a folder a round holds). None in a test binary.
+	var sp *scratch.Space
+	if home := inspHome(); home != "" && !testing.Testing() {
+		sp = scratch.New(scratch.Factory, home)
+	}
 	if d.Runtime, err = runtime.New(runtime.Deps{Config: cfg, Layout: l, Herdr: h, Store: d.Agents, Registry: d.Registry,
 		Runner: run, Memory: memory, MayStart: mayStart, MayPrompt: mayPrompt, IdentityEnv: ids.env, FixerEnv: identity.FixerEnv(cfg),
-		CodexOverrule: magnum.CodexOverrule, Log: d.Log}); err != nil {
+		CodexOverrule: magnum.CodexOverrule, Log: d.Log, Scratch: sp}); err != nil {
 		return nil, fmt.Errorf("factory: runtime: %w", err)
 	}
 	deps := factory.Deps{
@@ -438,7 +447,7 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 	// while that does not answer, and the factory opens a named one.
 	deps.ReviewHerdrUp, deps.ReviewReveal = factoryReviewSession(reviewCfg, run,
 		app.Printf{Logger: d.Log, Level: slog.LevelDebug, Src: "herdr"})
-	deps.Review = factory.NewLocalReviewer(evalrun.Deps{Layout: l, Config: reviewCfg, Logger: d.Log, Stderr: io.Discard, Runner: run,
+	deps.Review = factory.NewLocalReviewer(evalrun.Deps{Layout: l, Config: reviewCfg, Logger: d.Log, Stderr: io.Discard, Runner: run, Scratch: sp,
 		Warn: func(format string, args ...any) { d.Log.Warn("local review: " + fmt.Sprintf(format, args...)) }})
 	// The staging status of the published tasks' PRs, when a repository
 	// has staging envs: read only, no deploy.

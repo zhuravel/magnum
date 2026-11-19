@@ -14205,6 +14205,11 @@ type Deps struct {
 	// agents that stay open); nil = none.
 	Progress func(format string, args ...any)
 	Warn     func(format string, args ...any)
+	// Scratch is the scratch space of a local round's panes (RunLocal's
+	// app: app.Options.Scratch): the factory daemon's own, so its sweep
+	// never takes a folder a round of its holds. nil = none (`magnum eval`,
+	// the skill gate's replays: their panes keep the TMPDIR they inherit).
+	Scratch *scratch.Space
 
 	// Has unexported fields.
 }
@@ -17428,6 +17433,11 @@ type Runtime interface {
 	TellFixer(ctx context.Context, id, text string) error
 	ParkFixer(ctx context.Context, work int64) error
 	FixerTyped(ctx context.Context, id string) bool
+	// TidyFixer tidies the scratch folder of a PR work's fixer at its
+	// cycle's end; SweepScratch sweeps the factory's scratch roots
+	// (scratch.go).
+	TidyFixer(ctx context.Context, work int64) error
+	SweepScratch(ctx context.Context, checkouts []string) error
 	UseHookSocket(path string)
 	Wake(ctx context.Context, ev agenthooks.Event)
 	WaitWakes()
@@ -19421,6 +19431,11 @@ type Deps struct {
 	CodexOverrule func(ctx context.Context) (time.Time, error)
 	Clock         func() time.Time
 	Log           *slog.Logger
+	// Scratch is the factory's scratch space (scratch.New, root "f"),
+	// which the daemon shares with its local review rounds' apps: every
+	// pane the runtime's agents manager makes gets its copy's and role's
+	// folder there as TMPDIR (agents.Deps.Scratch). nil = none.
+	Scratch *scratch.Space
 }
     Deps are the runtime's collaborators. Config, Herdr, Store,
     Registry and Runner are required. Store is the factory's agents store
@@ -20007,6 +20022,12 @@ func (r *Runtime) StartOver(ctx context.Context, t registry.Task, a registry.Att
     nothing and answers the drain's *WaitError: the role stays lost, and the
     stage applies your answer once the drain is lifted.
 
+func (r *Runtime) SweepScratch(ctx context.Context, checkouts []string) error
+    SweepScratch sweeps the factory's scratch roots (agents.Manager.
+    SweepScratch): those of checkouts, the factory's copies and fix checkouts,
+    and those of its live sessions' folders. Its local review rounds' folders
+    are held by the same space while their round runs.
+
 func (r *Runtime) Talk(ctx context.Context, t registry.Task, prompt string) (string, error)
     Talk starts or finds task t's liaison (LiaisonRole, on a row of its own:
     liaisonRow) and returns its pane. A live liaison whose agent herdr shows
@@ -20037,6 +20058,12 @@ func (r *Runtime) Talk(ctx context.Context, t registry.Task, prompt string) (str
 func (r *Runtime) TellFixer(ctx context.Context, id, text string) error
     TellFixer types text into the turn of the fixer's run id (the time-up line),
     as part of that turn.
+
+func (r *Runtime) TidyFixer(ctx context.Context, id int64) error
+    TidyFixer tidies the scratch folder of PR work id's fixer at its cycle's end
+    (agents.Manager.TidyScratch over the work's owner row): emptied while its
+    pane lives and its agent is not at work, removed once its session retired.
+    A work with no row has nothing to tidy.
 
 func (r *Runtime) TouchedSince(ctx context.Context, t registry.Task, since time.Time) (string, error)
     TouchedSince names who could have changed task t's copy since the time

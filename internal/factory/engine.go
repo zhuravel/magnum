@@ -128,6 +128,11 @@ type Runtime interface {
 	TellFixer(ctx context.Context, id, text string) error
 	ParkFixer(ctx context.Context, work int64) error
 	FixerTyped(ctx context.Context, id string) bool
+	// TidyFixer tidies the scratch folder of a PR work's fixer at its
+	// cycle's end; SweepScratch sweeps the factory's scratch roots
+	// (scratch.go).
+	TidyFixer(ctx context.Context, work int64) error
+	SweepScratch(ctx context.Context, checkouts []string) error
 	UseHookSocket(path string)
 	Wake(ctx context.Context, ev agenthooks.Event)
 	WaitWakes()
@@ -456,6 +461,7 @@ type Engine struct {
 	// goroutine may release.
 	tickAt    time.Time // when the current tick started
 	ticks     uint64    // the ticks begun, the current one's number
+	lastSweep time.Time // the last scratch sweep (scratch.go): the startup's, then the tick's daily one
 	tried     bool      // the current tick advanced the tasks: a try of the infrastructure hold
 	lastAlive time.Time // when the last tick or observe pass ended (wall clock)
 	uncounted bool      // a wake: this tick's failures count none (wake)
@@ -1230,6 +1236,7 @@ func (e *Engine) Tick(ctx context.Context) error {
 	e.sweepClaims(ctx, tasks)
 	e.sweepChecks(tasks)
 	e.sweepRounds(tasks)
+	e.sweepScratch(ctx, false) // scratch.go: daily
 	e.payReleaseDebts(ctx, tasks)
 	e.payFixDebts(ctx)
 	herdrUp := e.checkHerdr(ctx, now)

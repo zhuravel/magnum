@@ -715,6 +715,29 @@ func (r *Runtime) ParkFixer(ctx context.Context, id int64) error {
 	return r.mgr.Park(ctx, pr)
 }
 
+// TidyFixer tidies the scratch folder of PR work id's fixer at its cycle's
+// end (agents.Manager.TidyScratch over the work's owner row): emptied while
+// its pane lives and its agent is not at work, removed once its session
+// retired. A work with no row has nothing to tidy.
+func (r *Runtime) TidyFixer(ctx context.Context, id int64) error {
+	pr, err := fixRowIn(ctx, r.st, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return r.mgr.TidyScratch(ctx, pr)
+}
+
+// SweepScratch sweeps the factory's scratch roots (agents.Manager.
+// SweepScratch): those of checkouts, the factory's copies and fix
+// checkouts, and those of its live sessions' folders. Its local review
+// rounds' folders are held by the same space while their round runs.
+func (r *Runtime) SweepScratch(ctx context.Context, checkouts []string) error {
+	return r.mgr.SweepScratch(ctx, checkouts)
+}
+
 // fixerCompleted is completed for a turn of a PR's fixer (its row pr, its
 // session s): a usage limit, a logout, an overload or a model's own limit
 // on its screen pause its kind and abandon the run as paused (PausedPrefix,

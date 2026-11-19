@@ -1,0 +1,139 @@
+package factory
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zhuravel/magnum/internal/evalrun"
+	"github.com/zhuravel/magnum/internal/pipeline"
+	"github.com/zhuravel/magnum/internal/slots"
+	"github.com/zhuravel/magnum/internal/store"
+)
+
+// sparseAt makes a file of size bytes at path without writing them.
+func sparseAt(t *testing.T, path string, size int64) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(path, size); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// leftInReport fills a local round's report folder as its agents left it: a
+// copy of the head past the cap, magnum's own copies of reports, a probe the
+// judge's result names and a report at the top.
+func leftInReport(t *testing.T, dir string) {
+	t.Helper()
+	sparseAt(t, filepath.Join(dir, "own-head", "node_modules", "pack.bin"), 70<<20)
+	sparseAt(t, filepath.Join(dir, pipeline.FactoryRoundDir, "codex-review.md"), 20<<20)
+	sparseAt(t, filepath.Join(dir, "own-probe", "out.bin"), 20<<20)
+	sparseAt(t, filepath.Join(dir, "claude-review.md"), 20<<20)
+	if err := os.WriteFile(filepath.Join(dir, "codex-judge.json"), []byte(`{"environment_failures":[{"cmd":"node own-probe/x.js"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func present(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
+}
+
+func TestALocalRoundsEndRemovesTheLargeFolderItsAgentsLeft(t *testing.T) {
+	var dir string
+	r := newReviewRig(t, func(c evalrun.LocalCase) evalrun.LocalResult {
+		res := result()(c)
+		res.ReportDir = dir
+		leftInReport(t, dir)
+		return res
+	})
+	dir = filepath.Join(r.layout.FactoryTasks(), "local-review-scratch", "reviews", "example", "shop", "900001", "abc1234def56")
+	task, _ := r.reviewTask("PR-12361")
+	r.run(8, func() bool { return len(r.rv.calls()) > 0 && r.reload(task.ID).Stage != "local_review" })
+	if len(r.rv.calls()) == 0 {
+		t.Fatal("no local round ran")
+	}
+	if present(filepath.Join(dir, "own-head")) {
+		t.Fatal("the round's agents' copy of the head is still in its report folder")
+	}
+	for _, kept := range []string{pipeline.FactoryRoundDir, "own-probe", "claude-review.md", "codex-judge.json"} {
+		if !present(filepath.Join(dir, kept)) {
+			t.Fatalf("%s is gone", kept)
+		}
+	}
+	var freed bool
+	for _, ev := range r.events(task.ID, scratchEvent) {
+		freed = freed || strings.Contains(ev.Text, filepath.Join(dir, "own-head")+": 70M freed")
+	}
+	if !freed {
+		t.Fatalf("no scratch event names the folder and its size: %+v", r.events(task.ID, scratchEvent))
+	}
+}
+
+func TestAFixCyclesEndTidiesItsFixersScratch(t *testing.T) {
+	r := newSettleRig(t)
+	w, run := r.fixerAtWork(r.fixes, shopPR)
+	r.report(run, nil)
+	r.rt.endFixer(run, store.RunEnded, "", false)
+	before, _ := r.rt.scratchCalls()
+	r.fixTick()
+	if tidied, _ := r.rt.scratchCalls(); len(tidied) <= len(before) || tidied[len(tidied)-1] != w.ID {
+		t.Fatalf("tidied %v (%v before the settle), want the work %d", tidied, before, w.ID)
+	}
+}
+
+func TestTheFactorySweepsAtTheStartupThenDailyAndKeepsARoundInFlight(t *testing.T) {
+	r := newReviewRig(t, result())
+	ended := filepath.Join(r.layout.FactoryTasks(), "7", "local-review", "1-local-aaaaaa")
+	running := filepath.Join(r.layout.FactoryTasks(), "8", "local-review", "1-local-bbbbbb")
+	endedHead := filepath.Join(ended, "reviews", "example", "shop", "900001", "abc1234def56")
+	runningHead := filepath.Join(running, "reviews", "example", "shop", "900002", "fed4321cba65")
+	leftInReport(t, endedHead)
+	leftInReport(t, runningHead)
+	if err := os.WriteFile(filepath.Join(running, "magnum.db-wal"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	now := r.e.now()
+	age := func(root string, at time.Time) {
+		if err := filepath.WalkDir(root, func(p string, _ os.DirEntry, _ error) error { return os.Chtimes(p, at, at) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	age(ended, now.Add(-2*time.Hour))
+	age(running, now.Add(-2*time.Hour))
+	if err := os.Chtimes(filepath.Join(running, "magnum.db-wal"), now.Add(-time.Minute), now.Add(-time.Minute)); err != nil {
+		t.Fatal(err) // the round in flight writes its registry
+	}
+	_, before := r.rt.scratchCalls()
+	if err := r.e.startup(r.ctx); err != nil {
+		t.Fatal(err)
+	}
+	_, swept := r.rt.scratchCalls()
+	if len(swept) != len(before)+1 || !slices.Equal(swept[len(swept)-1], slots.FactoryCheckouts(r.cfg, r.layout)) {
+		t.Fatalf("sweeps %v, want one more over the factory's checkouts %v", swept, slots.FactoryCheckouts(r.cfg, r.layout))
+	}
+	if present(filepath.Join(endedHead, "own-head")) || !present(filepath.Join(endedHead, pipeline.FactoryRoundDir)) {
+		t.Fatalf("the ended round's folder: own-head there %v, local-round there %v; want only local-round",
+			present(filepath.Join(endedHead, "own-head")), present(filepath.Join(endedHead, pipeline.FactoryRoundDir)))
+	}
+	if !present(filepath.Join(runningHead, "own-head")) {
+		t.Fatal("a round in flight lost its agents' folder")
+	}
+	r.tick()
+	if _, again := r.rt.scratchCalls(); len(again) != len(swept) {
+		t.Fatalf("a tick right after the startup swept again (%d sweeps)", len(again))
+	}
+	r.e.lastSweep = r.e.lastSweep.Add(-scratchSweepEvery)
+	r.tick()
+	if _, daily := r.rt.scratchCalls(); len(daily) != len(swept)+1 {
+		t.Fatalf("a day later: %d sweeps, want %d", len(daily), len(swept)+1)
+	}
+}

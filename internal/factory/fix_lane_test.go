@@ -49,6 +49,7 @@ type fakeFixer struct {
 	runs         map[string]runtime.FixerRunState
 	tells        []string
 	parks        []int64
+	tidied       []int64 // the works whose fixer's scratch a cycle's end tidied (TidyFixer)
 	startErr     error
 	seq          int
 	continues    []string // the prompts of the ContinueFixer calls
@@ -351,6 +352,30 @@ func (f *fakeRuntime) ParkFixer(_ context.Context, work int64) error {
 	defer f.mu.Unlock()
 	f.fixer.parks = append(f.fixer.parks, work)
 	return nil
+}
+
+// TidyFixer notes a fix cycle's end's tidy of its fixer's scratch
+// (fakeFixer.tidied).
+func (f *fakeRuntime) TidyFixer(_ context.Context, work int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.fixer.tidied = append(f.fixer.tidied, work)
+	return nil
+}
+
+// SweepScratch notes the checkouts of a scratch sweep (fakeRuntime.swept).
+func (f *fakeRuntime) SweepScratch(_ context.Context, checkouts []string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.swept = append(f.swept, slices.Clone(checkouts))
+	return nil
+}
+
+// scratchCalls are the fixers' tidies and the sweeps so far.
+func (f *fakeRuntime) scratchCalls() (tidied []int64, swept [][]string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.fixer.tidied), slices.Clone(f.swept)
 }
 
 // FixerTyped says whether someone typed into the pane of the fixer's run
