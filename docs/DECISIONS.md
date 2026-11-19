@@ -20036,14 +20036,26 @@ skill versions); people add theirs to the sections before it, at the end of the 
   operator's decision): only where the approval's whole decision for the head as it stands refuses with
   `ciMissingRefusal` and nothing else, read through its own code in `considerAutoApproval` (the registry's
   facts and the hold, `autoApproveRefusal`; an approval of the round already made; the author lists,
-  `authorRefusal`; every gate of `autoGateRefusal`, the CI gate last), its review of that very head clean by
-  the summary (`roundBlocks` knows nothing to fix), and the approval's GitHub budget holding none of its
-  reads; with the guards of the operator's own PRs: no fork's PR (`startCI` refuses one, for every start
-  now), once per head (`pr.<id>.ci_dispatch`, written before the call, which now keeps `as` and `why`), past
-  `settle_max` after the head moved with nothing of the head running, not under `magnum pause` or a low
-  budget of the start identity, never while a run of the workflow on the PR's branch is in progress, not for
-  a head a run of the workflow ran at already (recorded once as a refusal), never on a PR that changes its
-  own workflows or actions. Events `review.auto_approve_ci_dispatch` ("magnum started ci.yml on #N at
+  `authorRefusal`; every gate of `autoGateRefusal`, the CI gate last; then GitHub's reviews, all of them, and
+  the operator's word by hand, `operatorAllows`), its review of that very head clean by the summary
+  (`roundBlocks` knows nothing to fix), and the approval's GitHub budget holding none of its reads; with the
+  guards of the operator's own PRs: no fork's PR (`startCI` refuses one, for every start now), once per head
+  (`pr.<id>.ci_dispatch`, written before the call, which now keeps `as` and `why`), past `settle_max` after
+  the head moved with nothing of the head running, not under `magnum pause` or a low budget of the start
+  identity, never while a run of the workflow on the PR's branch is in progress, not for a head a run of the
+  workflow ran at already (recorded once as a refusal), never on a PR that changes its own workflows or
+  actions. The review of the first build found the start in the decision's refusal branch, before half of it
+  (P2-1): a colleague's PR the operator had blocked with a changes request by hand got `ci.yml` all the same,
+  and while the check was missing the hold was never recorded. Now the second half of the decision is one
+  function, `operatorAllows` (every review read, complete, as the approval identity within its budget;
+  `operatorWord` and `handHolds`, a hold recorded by `stopAutoApproval`; a review of his in progress or his
+  approval of the head; the verdict line), which the approval posts after and the start starts after, never
+  approving: the path past the CI refusal ends in the start or in nothing. The start reads the reviews last,
+  after every guard that needs no read and the workflow's runs (a "no" of theirs stands for the round and the
+  PR's updatedAt, `autoWordSaidNo`, read before the runs), so a PR that gets no start reads no more of GitHub
+  than it did. Rejected: reading the reviews before the start's guards (a PR inside the settle or with the
+  switch off would read them each pass), a copy of the hand checks in `ci_clean.go` (a later rule of the
+  approval's would miss the start). Events `review.auto_approve_ci_dispatch` ("magnum started ci.yml on #N at
   <sha7>: its review is clean and the required check Completion has not run"), `_failed` and `_refused`; the
   poll follows its run as the look's (`awaitCIRuns`), so the approval waits on it as on the operator's. A PR
   with a standing approval is no candidate, and its re-gate waits out a missing check, so it gets no start.
@@ -20069,7 +20081,14 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestMagnumStartsNoCIOnAColleaguesPRWhereTheDecisionOrAGuardHolds (a summary that cannot say, a fix to make,
   a draft, an author `auto_approve_authors` leaves out, failing when the condition is read from
   `autoGateRefusal` alone, its own workflows, a run in progress on the branch, a head the workflow ran at, the
-  switch off, a fork's PR, inside the settle) in engine; TestARequiredCheckReadOutsideTheRollupJoinsTheHeadsChecks,
+  switch off, a fork's PR, inside the settle; none of them reads the reviews, failing when they are read
+  before the guards), TestAColleaguesPRTheOperatorBlockedByHandGetsNoCIStart (the review's probe: his changes
+  request by hand, the hold recorded once) and TestTheColleaguesCIStartWaitsForTheOperatorsWordAsTheApprovalDoes
+  (his review dismissed by a person, his review in progress, his approval of the head, a list GitHub cut short,
+  read once until the PR moves; one dismissed on a push starts it), failing first on the start before the
+  reviews' read, TestNoApprovalGoesOutOnAColleaguesPRBeforeTheStartedRunPassedTheCheck (no approval at any tick
+  until the run passed the check, failing when the path past the reviews' read approves) in engine;
+  TestARequiredCheckReadOutsideTheRollupJoinsTheHeadsChecks,
   TestACheckReadOutsideTheRollupIsLeftOutWhereIgnoreChecksNamesIt and TestTheHeadChecksRecordIsReadFromTheRegistry
   in store; TestHeadCheckRunsReadsTheRunsAndTheCheckRunsOfEachName, TestHeadCheckRunsFailsWithItsFirstFailedCall
   and TestRequiredChecksOfReadsTheAppEachCheckIsBoundTo in github; TestCIDispatchColleaguesIsOnUnlessARepoTurnsItOff

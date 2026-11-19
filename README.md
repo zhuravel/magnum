@@ -4109,13 +4109,23 @@ true by default (`false` keeps the starts to your own PRs). The whole decision o
 the head as it stands, must refuse with "its head's required checks have not run" and nothing else: the PR
 is open and no draft, Magnum's review of that very head left nothing to fix (a review whose summary cannot
 say waits for you), its author passes `auto_approve_skip_authors` and `auto_approve_authors`, no hold stops
-it, every other gate lets it through, and the GitHub budget of the approval holds none of its reads. The
-guards of your own PRs hold too: never on a fork's PR, once per head (recorded before the call, in the same
+it, every other gate lets it through, the GitHub budget of the approval holds none of its reads, and
+GitHub's reviews of the PR, all of them, agree, read as the approval reads them: Magnum reads every review
+(a list GitHub cuts short may hide yours, and it says so in `review.auto_approve_refused`), and a changes
+request of yours by hand, or a review of yours someone dismissed, stops the automatic approval of the PR as
+it does before an approval (`review.auto_approve_stopped`; `magnum unapprove --resume` lifts it), while a
+review of yours in progress or your approval of the head leaves the PR to you. The guards of your own PRs
+hold too: never on a fork's PR, once per head (recorded before the call, in the same
 `pr.<id>.ci_dispatch`), past `settle_max` after the head moved with nothing of the head still running, not
 while `magnum pause` holds or the identity's budget is low, never while a run of the workflow on the PR's
 branch is in progress (the newest 50 runs of the workflow, one REST call), not for a head a run of the
 workflow ran at already (said once: "magnum does not start ci.yml on #12 at a1b2c3d: a run of ci.yml ran at
-the head already"), and never on a PR that changes `.github/workflows/` or `.github/actions/`. It starts as
+the head already"), and never on a PR that changes `.github/workflows/` or `.github/actions/`. The reviews
+are read last, after every guard that needs no read and the workflow's runs, and at most once per round and
+move of the PR when they say no, so a PR that gets no start reads no more of GitHub than before; the path
+never approves, whatever the reviews say: the approval waits for the check. A push the delta check settled
+as trivial keeps the review of the head before it for the approval, but the start waits for a review of the
+head itself. It starts as
 `ci_dispatch_as`, else the poll identity, and says who and why in `review.auto_approve_ci_dispatch` ("magnum
 started ci.yml on #12 at a1b2c3d: its review is clean and the required check Completion has not run") and
 in the record (`as`, `why`); `_failed` and `_refused` say what GitHub or Magnum refused. The poll follows its

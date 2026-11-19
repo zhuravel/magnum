@@ -1541,7 +1541,10 @@ stages = [
 #                                         # not yours, once per head, when its review of that head is clean and
 #                                         # the required check's missing run is all that holds the automatic
 #                                         # approval (no draft, no fork, the author lists, every other gate, the
-#                                         # hold and the GitHub budget let it), past settle_max with nothing
+#                                         # hold and the GitHub budget let it, and so do GitHub's reviews, all
+#                                         # read, last: no changes request or dismissed review of yours by hand,
+#                                         # which stops the approval as it does there, none of yours in progress,
+#                                         # no approval of yours of the head), past settle_max with nothing
 #                                         # running at the head, never while a run of the workflow on the PR's
 #                                         # branch is in progress, not for a head it ran at already, never on a
 #                                         # PR that changes .github/workflows/ or .github/actions/; the approval

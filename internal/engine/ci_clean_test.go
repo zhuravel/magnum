@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/github"
+	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
 )
 
@@ -101,7 +103,8 @@ func TestTheApprovalGoesAheadOnTheRunMagnumStartedOnAColleaguesPR(t *testing.T) 
 // gates alone), a PR that changes its own workflows, one whose branch has
 // a run of the workflow in progress, a head the workflow ran at already
 // (said once), the switch off, a fork's PR (said once) and a head inside
-// the settle.
+// the settle. None of them reads GitHub's reviews: the start reads them
+// last, after every guard that needs no read and the workflow's runs.
 func TestMagnumStartsNoCIOnAColleaguesPRWhereTheDecisionOrAGuardHolds(t *testing.T) {
 	storetest.Parallel(t)
 	unknown := autoRound{findings: map[string]int{}, open: 1}
@@ -155,6 +158,9 @@ func TestMagnumStartsNoCIOnAColleaguesPRWhereTheDecisionOrAGuardHolds(t *testing
 			if evs := h.events("review.auto_approve_ci_dispatch"); len(evs) != 0 {
 				t.Fatalf("review.auto_approve_ci_dispatch = %+v", evs)
 			}
+			if calls := h.ghCalls("all_reviews:"); len(calls) != 0 { // CF2: a PR that is not started reads no more than before
+				t.Fatalf("read the reviews %q on a PR that is not started", calls)
+			}
 			evs := h.events("review.auto_approve_ci_dispatch_refused")
 			switch {
 			case tc.refused == "" && len(evs) != 0:
@@ -174,5 +180,164 @@ func TestMagnumStartsNoCIOnAColleaguesPRWhereTheDecisionOrAGuardHolds(t *testing
 				}
 			}
 		})
+	}
+}
+
+// The reviewer's probe of 8048500d: the operator's own changes request by
+// hand at the head is part of the automatic approval's decision
+// (handHolds), so a colleague's PR he blocked is not one whose approval
+// waits only for the missing required check. The start reads every review
+// and the operator's word as the approval does, before it starts anything:
+// no CI, and the hold recorded as the approval records it (once: the next
+// pass refuses for the hold and reads no review again).
+func TestAColleaguesPRTheOperatorBlockedByHandGetsNoCIStart(t *testing.T) {
+	h, _ := colleagueWaiting(t, prSpec{}, func(h *harness) {
+		h.gh.addReview(2, github.Review{DatabaseID: 40, State: "CHANGES_REQUESTED", AuthorLogin: "zhuravel", AuthorType: "User",
+			Body: "Not this way.", CommitOid: "b1", SubmittedAt: h.clock.Now(), URL: prURL2 + "#pullrequestreview-40"})
+	})
+	h.pastSettle()
+	h.tick()
+	if calls := h.ghCalls("dispatch:"); len(calls) != 0 {
+		t.Fatalf("dispatched %q on a PR the operator requested changes on by hand (held back for %q)", calls, h.autoRefused(2))
+	}
+	if hd := h.hold(2); !hd.Held || !strings.Contains(hd.Reason, "you requested changes by hand") {
+		t.Fatalf("hold = %+v, want the operator's changes request", hd)
+	}
+	if evs := h.events("review.auto_approve_stopped"); len(evs) != 1 {
+		t.Fatalf("review.auto_approve_stopped = %+v, want one", evs)
+	}
+	reads := len(h.ghCalls("all_reviews:"))
+	h.advance(10 * time.Minute)
+	h.tick()
+	if calls := h.ghCalls("dispatch:"); len(calls) != 0 {
+		t.Fatalf("dispatched %q after the hold", calls)
+	}
+	if n := len(h.ghCalls("all_reviews:")); n != reads {
+		t.Fatalf("read the reviews %d more times after the hold", n-reads)
+	}
+}
+
+// The rest of the approval's read of GitHub's reviews holds the start too,
+// through its own code: a review of the operator's by hand that a person
+// dismissed (handHolds: GitHub's list cannot tell a dismissed changes
+// request from a dismissed approval) stops it as a changes request does,
+// one GitHub dismissed on a push does not; a review of his in progress and
+// his approval of the head by hand leave it to him; and a list of reviews
+// GitHub cut short may hide his word, said once (review.auto_approve_refused)
+// and not read again until the PR moves, when the whole list starts it.
+func TestTheColleaguesCIStartWaitsForTheOperatorsWordAsTheApprovalDoes(t *testing.T) {
+	storetest.Parallel(t)
+	hand := func(id int64, state string) github.Review {
+		return github.Review{DatabaseID: id, State: state, AuthorLogin: "zhuravel", AuthorType: "User", Body: "By hand.", CommitOid: "b1",
+			URL: fmt.Sprintf("%s#pullrequestreview-%d", prURL2, id)}
+	}
+	for _, tc := range []struct {
+		name    string
+		review  *github.Review
+		ds      []github.ReviewDismissal
+		cut     bool
+		started bool
+		held    string // the hold's reason, "" for none
+	}{
+		{name: "his review dismissed by a person", review: new(hand(40, "DISMISSED")), ds: []github.ReviewDismissal{{ReviewID: 40, Actor: "rev-ann"}},
+			held: "you reviewed it by hand"},
+		{name: "his review dismissed on a push", review: new(hand(40, "DISMISSED")),
+			ds: []github.ReviewDismissal{{ReviewID: 40, Actor: "alice", ByPush: true, Commit: "b1"}}, started: true},
+		{name: "a review of his in progress", review: new(hand(41, "PENDING"))},
+		{name: "his approval of the head by hand", review: new(hand(42, "APPROVED"))},
+		{name: "a list of reviews GitHub cut short", cut: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, _ := colleagueWaiting(t, prSpec{}, func(h *harness) {
+				if tc.review != nil {
+					r := *tc.review
+					if r.State != "PENDING" {
+						r.SubmittedAt = h.clock.Now()
+					}
+					h.gh.addReview(2, r)
+				}
+				h.gh.dismissals = map[int][]github.ReviewDismissal{2: tc.ds}
+				h.gh.reviewsCut = map[int]bool{2: tc.cut}
+			})
+			h.pastSettle()
+			h.tick()
+			if n := len(h.ghCalls("dispatch:")); (n == 1) != tc.started || n > 1 {
+				t.Fatalf("dispatches = %d, want started %v (held back for %q)", n, tc.started, h.autoRefused(2))
+			}
+			if hd := h.hold(2); hd.Held != (tc.held != "") || !strings.Contains(hd.Reason, tc.held) {
+				t.Fatalf("hold = %+v, want %q", hd, tc.held)
+			}
+			if tc.started || tc.held != "" {
+				return
+			}
+			reads := len(h.ghCalls("all_reviews:"))
+			if reads != 1 {
+				t.Fatalf("reads of the reviews = %d, want one", reads)
+			}
+			h.advance(10 * time.Minute)
+			h.tick()
+			if n := len(h.ghCalls("all_reviews:")); n != reads || len(h.ghCalls("dispatch:")) != 0 {
+				t.Fatalf("read the reviews %d more times, dispatched %q, before the PR moved", n-reads, h.ghCalls("dispatch:"))
+			}
+			if !tc.cut {
+				return
+			}
+			evs := h.events("review.auto_approve_refused")
+			if !slices.ContainsFunc(evs, func(ev store.Event) bool { return strings.Contains(ev.Message, "cannot read all of its reviews") }) {
+				t.Fatalf("review.auto_approve_refused = %+v, want the cut list said", evs)
+			}
+			h.gh.mu.Lock()
+			h.gh.reviewsCut = nil
+			h.gh.mu.Unlock()
+			h.open(prSpec{n: 1, head: "base1"}, prSpec{n: 2, head: "b1", ci: "SUCCESS", checks: othersChecks()}) // the PR moves: its updatedAt
+			h.tick()
+			if calls := h.ghCalls("dispatch:"); len(calls) != 1 {
+				t.Fatalf("dispatches = %q once the whole list was read, want one", calls)
+			}
+		})
+	}
+}
+
+// The path past the CI refusal never approves (CF1): a colleague's clean
+// PR whose check is missing gets the start, and no approval goes out at
+// any tick, before the start, while its run is queued or runs, until the
+// run passed the check; then the approval goes, once.
+func TestNoApprovalGoesOutOnAColleaguesPRBeforeTheStartedRunPassedTheCheck(t *testing.T) {
+	h, _ := colleagueWaiting(t, prSpec{})
+	noApproval := func(when string) {
+		t.Helper()
+		if got := h.created(); len(got) != 0 {
+			t.Fatalf("posted %q %s", got, when)
+		}
+	}
+	noApproval("inside the settle")
+	h.pastSettle()
+	h.tick()
+	if n := len(h.ghCalls("dispatch:")); n != 1 {
+		t.Fatalf("dispatches = %d, want 1", n)
+	}
+	noApproval("at the start")
+	created := h.clock.Now().Add(time.Second)
+	queued := github.WorkflowRun{ID: 71, Status: "queued", CreatedAt: created}
+	h.setRuns("b1", queued)
+	h.tick()
+	noApproval("while the run is queued")
+	run := dispatchRun("b1", "in_progress", "")
+	run.CreatedAt = created
+	h.outsideRollup("b1", []github.WorkflowRun{run}, completionRun(501, dispatchSuite, time.Hour, "in_progress", ""))
+	h.setRuns("b1", github.WorkflowRun{ID: 71, Status: "in_progress", CreatedAt: created})
+	for range 3 {
+		h.advance(time.Minute)
+		h.tick()
+		noApproval("while the run runs")
+	}
+	run.Status, run.Conclusion = "completed", "success"
+	h.outsideRollup("b1", []github.WorkflowRun{run}, completionRun(501, dispatchSuite, time.Hour, "completed", "success"))
+	h.setRuns("b1", github.WorkflowRun{ID: 71, Status: "completed", Conclusion: "success", CreatedAt: created})
+	h.advance(time.Minute)
+	h.tick()
+	h.tick()
+	if got := h.created(); len(got) != 1 || !strings.HasPrefix(got[0], "APPROVE@b1:") {
+		t.Fatalf("posted = %q, want the approval of b1 once the run passed (held back for %q)", got, h.autoRefused(2))
 	}
 }

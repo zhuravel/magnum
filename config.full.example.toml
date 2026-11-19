@@ -214,7 +214,8 @@ databases = [
 #                                         # colleague's PR whose review of the head is clean and whose automatic
 #                                         # approval waits only for the required check's missing run (no draft,
 #                                         # no fork, past settle_max, no run of the workflow on its branch in
-#                                         # progress or at its head); false: your own PRs alone; default: true
+#                                         # progress or at its head, no word of yours by hand on GitHub that
+#                                         # holds the approval); false: your own PRs alone; default: true
 # ci_dispatch_as = "zhuravel"             # the [[identity]] that starts ci_dispatch's workflow, where the poll
 #                                         # identity cannot (GitHub answers HTTP 403, as to an App with Actions:
 #                                         # read only); it needs Actions: write (an App, granted on its

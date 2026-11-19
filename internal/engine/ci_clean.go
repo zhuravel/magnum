@@ -14,23 +14,29 @@ package engine
 // the workflow on such a PR when its whole decision for the head as it
 // stands (considerAutoApproval: the registry's facts and the hold,
 // autoApproveRefusal; an approval already made for the round; the author
-// lists, authorRefusal; every gate of autoGateRefusal, the CI gate last)
-// refuses with ciMissingRefusal and nothing else, its review of that very
-// head is clean, the auto-approval's GitHub budget holds none of its reads,
-// and the guards of the operator's own PRs hold: never a draft (the
-// decision refuses one) or a fork's PR (startCI), once per head
-// (kvPRCIStart, written before the call), after the settle (settle_max
-// since the head moved, nothing of the head still running), not while
-// `magnum pause` holds the look's starts or the start identity's budget is
-// low, never while a run of the workflow on the PR's branch is in progress
-// (a start cancels it), not at all for a head a run of the workflow ran at
-// already (recorded once), and never on a PR that changes its own
-// workflows or actions (the decision refuses it first, startCI too). The
-// start goes as startCI's (ci_dispatch_as, else the watch's poll
-// identity), with review.auto_approve_ci_dispatch and its _failed and
-// _refused events; its record keeps who started it and why (ciStart.As,
-// ciStart.Why), and the poll follows its run as it follows the look's
-// (awaitCIRuns), so the approval waits on it as on the operator's.
+// lists, authorRefusal; every gate of autoGateRefusal, the CI gate last;
+// then GitHub's reviews, operatorAllows) refuses with ciMissingRefusal and
+// nothing else, its review of that very head is clean, the auto-approval's
+// GitHub budget holds none of its reads, and the guards of the operator's
+// own PRs hold: never a draft (the decision refuses one) or a fork's PR
+// (startCI), once per head (kvPRCIStart, written before the call), after
+// the settle (settle_max since the head moved, nothing of the head still
+// running), not while `magnum pause` holds the look's starts or the start
+// identity's budget is low, never while a run of the workflow on the PR's
+// branch is in progress (a start cancels it), not at all for a head a run
+// of the workflow ran at already (recorded once), and never on a PR that
+// changes its own workflows or actions (the decision refuses it first,
+// startCI too). GitHub's reviews are read last, after every guard that
+// needs no read and the workflow's runs, so a PR that is not started reads
+// no more than before: the approval's own read of them (operatorAllows),
+// which records the operator's hold by hand as the approval does
+// (stopAutoApproval) and a "no" once per round and PR move (autoSeen), and
+// never approves here. The start goes as startCI's (ci_dispatch_as, else
+// the watch's poll identity), with review.auto_approve_ci_dispatch and its
+// _failed and _refused events; its record keeps who started it and why
+// (ciStart.As, ciStart.Why), and the poll follows its run as it follows
+// the look's (awaitCIRuns), so the approval waits on it as on the
+// operator's.
 
 import (
 	"cmp"
@@ -46,18 +52,24 @@ import (
 )
 
 // startCleanCI starts [[repo]] ci_dispatch's workflow on c, a colleague's
-// PR whose automatic approval as id after magnum's round sum the whole
-// decision refuses with refusal, when refusal is ciMissingRefusal and the
-// guards hold (see the file's comment); else it does nothing, and a later
-// pass decides again.
-func (e *Engine) startCleanCI(ctx context.Context, c store.RepoPR, sum store.ReviewSummary, id *config.Identity, refusal autoRefusal) {
+// PR whose automatic approval as id after magnum's round sum (hold: the
+// PR's hold; prior: the round's failed approval tried again, nil for none)
+// the decision's first half refuses with refusal, when refusal is
+// ciMissingRefusal, the guards hold and the second half, GitHub's reviews,
+// lets it (operatorAllows; see the file's comment); else it does nothing,
+// and a later pass decides again. It never approves.
+func (e *Engine) startCleanCI(ctx context.Context, c store.RepoPR, sum store.ReviewSummary, id *config.Identity, hold *store.AutoApproveHold,
+	prior *store.AutoApproval, refusal autoRefusal) {
 	pr, full := c.PR, c.Repo
 	workflow, w := e.cfg.CIDispatch(full), e.cfg.WatchFor(full)
 	switch {
 	case refusal.why != ciMissingRefusal, workflow == "", w == nil, !e.cfg.CIDispatchColleagues(full), e.ownPR(pr), e.d.DryRun:
 		return
 	case sum.SHA != pr.HeadSHA:
-		return // the review is not of the head as it stands
+		// The review is of an earlier head: a push the delta check settled
+		// as trivial (settleTrivial) keeps it for the head, which the
+		// approval acts on, but the start waits for a review of the head.
+		return
 	}
 	if blocks, known := roundBlocks(sum, ""); blocks || !known {
 		return // its review is not clean
@@ -72,6 +84,9 @@ func (e *Engine) startCleanCI(ctx context.Context, c store.RepoPR, sum store.Rev
 	identity := e.ciDispatchIdentity(full, *w)
 	if _, low := e.githubLow(identity); low || e.autoReadHeld(id.Name, pr.ID) {
 		return
+	}
+	if e.autoWordSaidNo(pr, sum, hold, prior) {
+		return // GitHub's reviews said no since the PR last moved: the approval's "no" stands for the start too
 	}
 	repo, short := repoOf(full), textx.ShortSHA(pr.HeadSHA)
 	what := cmp.Or(refusal.missing, "a required check")
@@ -108,6 +123,9 @@ func (e *Engine) startCleanCI(ctx context.Context, c store.RepoPR, sum store.Rev
 	}
 	if branch := deref(pr.HeadRef); branch != "" && slices.ContainsFunc(runs, func(r github.WorkflowRun) bool { return r.HeadBranch == branch && !r.Done() }) {
 		return // a start would cancel it: the next pass looks again
+	}
+	if _, ok := e.operatorAllows(ctx, c, sum, id, hold, prior); !ok {
+		return // the rest of the approval's decision: GitHub's reviews and the operator's word by hand (never an approval here)
 	}
 	e.startCI(ctx, acts, repo, pr, workflow, words)
 }
