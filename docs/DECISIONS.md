@@ -33333,6 +33333,13 @@ skill versions); people add theirs to the sections before it, at the end of the 
     carried entries not carried), TestADecideOnAnotherCallKeepsTheReversalHeldInTheNextLoop (end to end: the new
     loop's first file names the reversal under `held` and the decided P1 under `decisions`; mutant: the holds not
     carried), TestANewLoopAfterDoneHoldsNoThread (mutant: the holds carried whatever the attention).
+  - P3-1: five guards had no row, and each one's mutant passed the whole factory package. Now each has one, which its
+    mutant fails: TestAThreadOfAnotherReviewerAtTheReversalsPlaceIsNotHeld (the thread's first comment must be one
+    of magnum's logins'), TestMagnumsOlderThreadAtTheReversalsPlaceIsNotHeld (its review id must be the posted
+    review's: magnum's earlier thread at the same line is not held), TestTwoThreadsAtTheReversalsPlaceEndTheLoopAsBefore
+    (exactly one match), TestAHeldThreadTheFileCannotNameHoldsThePrompt (the prompt waits when the file that names
+    the held threads cannot be written) and TestALoopNoLongerHeldGivesTheLooksRaiseNoCalls (the look's raise carries
+    a loop's calls only while the loop is held).
 
 ## Learned rules
 
