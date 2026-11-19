@@ -1432,3 +1432,42 @@ func TestTheLookReadsMagnumsFactsAsTheEnginesLookDoes(t *testing.T) {
 		t.Errorf("pauses %+v, want %+v: a renewed pause from its first event, a resume with no pause before it no span", pass.Pauses, want)
 	}
 }
+
+// A required check magnum read at the head outside GitHub's rollup (a run
+// of the CI workflow started by hand on the PR's branch, whose suite no
+// rollup holds: store.KVPRHeadChecks) is the factory's as magnum's gate
+// reads it: the screen's CI words (PRStates) and the CI fix's PR (FixCI)
+// see Completion passed, where the rollup alone said it never ran.
+func TestTheFactoryReadsARequiredCheckMagnumReadOutsideTheRollup(t *testing.T) {
+	l, st := magnumLayout(t)
+	ctx := t.Context()
+	now := time.Now().UTC().Truncate(time.Second)
+	head := strings.Repeat("cd", 20)
+	pr := magnumPR(t, st, 8, head, func(g *store.GitHubPR) {
+		g.HeadRef, g.BaseRef, g.CIState = new("shop-fix"), new("master"), new("")
+		g.CI = &store.CIStatus{SHA: head, Complete: true, ByWorkflowFile: true, Checks: []store.CheckResult{}}
+	})
+	if err := st.SetGitHubRequiredChecks(ctx, "example/shop", store.GitHubRequiredChecks{Branch: "master", Checks: []string{"Completion"},
+		Known: true, FetchedAt: now, CheckedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	setKV(t, st, store.KVDaemonLastTick, store.FormatTime(now))
+	setKV(t, st, store.KVPRHeadChecks(pr.ID), store.HeadChecks{Head: head, Reads: []store.HeadCheckRead{{Entry: "Completion", At: now,
+		Runs: []store.CheckResult{{Name: "Completion", State: store.CheckPassed, Workflow: "CI", WorkflowFile: "ci.yml", At: now}}}}}.Value())
+	ref := PRRef{"example/shop", 8}
+	m := NewMagnum(l, openWatchConfig())
+	views, err := m.PRStates(ctx, []PRRef{ref})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := views[ref]; v.CI == nil || len(v.CI.Required) != 1 || v.CI.Required[0].State != store.CheckPassed {
+		t.Fatalf("the screen's CI = %+v, want Completion passed", v.CI)
+	}
+	ci, err := m.(MagnumFixes).FixCI(ctx, ref, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ci.PR.CI == nil || len(ci.PR.CI.Checks) != 1 || ci.PR.CI.Checks[0].Name != "Completion" || store.Deref(ci.PR.CIState) != "SUCCESS" {
+		t.Fatalf("the CI fix's PR = %+v (%q), want Completion passed", ci.PR.CI, store.Deref(ci.PR.CIState))
+	}
+}

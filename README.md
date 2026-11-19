@@ -1903,7 +1903,9 @@ ends (each tick looks again, for a post to retry or a PR that changed), only whe
   list names each check exactly, never as a glob), or a `required_checks` entry in a repository that sets
   `ci_dispatch` (see Autofix on anything open). A CI workflow that runs only when a PR opens gives a later push no
   run of it, and GitHub will not merge that head; Magnum approves once the check ran there and passed, and
-  an approval that stands on an earlier head waits as it does for checks that run. Without `ci_dispatch` a
+  an approval that stands on an earlier head waits as it does for checks that run. A run of the check the
+  PR's rollup leaves out (a run of the CI workflow started by hand on the PR's branch) is read at the head
+  and counts (see Autofix on anything open). Without `ci_dispatch` a
   `required_checks` entry with no run at the head leaves the gate to every check, as before: a workflow
   whose path filters skip the head never runs there, and GitHub merges it where it does not hold the
   repository to the list. A PR stacked on another branch is not held for GitHub's list either (the base
@@ -4047,11 +4049,23 @@ identity that started it; `poll.ci_runs_error` says once that GitHub refused it)
 running past `settle_max` keeps the look waiting; the poll that sees it end reads the head's checks again,
 and so does any poll whose rollup counts a new passed check. A re-run by hand of a run that failed, or a
 later start of the workflow at the head, that the look finds before a CI fix (CI fix, below) is waited for
-the same way. The wait, or the need, ends with nothing for you
-to do only when the run creates the required check where the rollup lists it, as a `Completion` check that
-its last job posts through the Checks API to the head: a required check that is a plain job of the started
-workflow is never in the rollup, so its start always ends in needs you ("magnum started ci.yml at 14:05 and
-its run ended (success) without it"). A run that never comes ("and no run came"), a start GitHub refuses
+the same way. A required check the rollup leaves out (a plain job of the started workflow, or of a run
+someone started by hand on the PR's branch: GitHub associates neither suite with the PR, so the PR's
+`statusCheckRollup` holds none of it) is read at the head itself wherever Magnum reads required checks (the
+approval's gates, the judge's, this look, the board and the factory's screen): where a required check names
+no check in the head's stored checks, Magnum reads the head's workflow runs (`actions/runs?head_sha=`) and
+the check runs of that name (`commits/<sha>/check-runs?check_name=`), and the newest run whose check suite
+is a workflow run at the head on the PR's branch in the repository itself (never a fork's, and never for a
+fork's PR) counts as the rollup's checks do: passed, failed or running. A check GitHub's rules bind to an
+app counts only that app's run; a `workflow:<glob>` entry counts the newest such run of each workflow file
+it matches, by its conclusion; a name glob of `required_checks` stays with the rollup alone. The reads (one
+REST call for the runs and one per check name, as the watch's poll identity, not while its GitHub budget is
+below the floor) are kept per head and check in `pr.<id>.head_checks`: a run that has not finished is read
+again on the poll's cadence, one that finished or none found ten minutes later (someone may re-run it, and
+the newest run wins), or as soon as the start's run moved. So the start's wait ends green once its run
+passed the check, wherever the run puts it. A run that ended without the check at all needs you ("magnum
+started ci.yml at 14:05 and its run ended (success) without it"). A run that never comes ("and no run
+came"), a start GitHub refuses
 (`fix.open_ci_dispatch_failed`: a workflow without a `workflow_dispatch` trigger on the branch answers HTTP
 422) and a PR it will not start
 (`fix.open_ci_dispatch_refused`: one that changes its own `.github/workflows/` or `.github/actions/`, which

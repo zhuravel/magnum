@@ -635,8 +635,11 @@ func openFixConflict(c openConflict, head string) fixConflict {
 // decides, as without a list); an entry with no run at the head is missing
 // where GitHub requires it on the PR's base (enforcedMissing, which reads
 // the checks as GitHub gave them: an ignored one ran) or the repository's
-// [[repo]] list names it and its ci_dispatch is set.
+// [[repo]] list names it and its ci_dispatch is set. The head's checks are
+// the view every reader of its required checks takes (ciView: a required
+// check the rollup leaves out, read at the head).
 func (e *Engine) openCI(ctx context.Context, full string, pr store.PR) openCI {
+	pr = e.ciView(ctx, full, pr) // ci_view.go
 	required, err := e.st.RequiredChecks(ctx, full, e.cfg.RequiredChecks(full))
 	if err != nil {
 		return openCI{Pending: true}

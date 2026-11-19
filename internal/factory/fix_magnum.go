@@ -210,7 +210,11 @@ func magnumFixPR(ctx context.Context, st *store.Store, ref PRRef) (store.Repo, s
 	} else if err != nil {
 		return store.Repo{}, store.PR{}, false, fmt.Errorf("magnum's registry: %w", err)
 	}
-	return repo, pr, true, nil
+	outside, err := st.HeadChecksOf(ctx, pr.ID) // the required checks magnum read at the head outside the rollup
+	if err != nil {
+		return store.Repo{}, store.PR{}, false, fmt.Errorf("magnum's registry: %w", err)
+	}
+	return repo, pr.WithHeadChecks(outside), true, nil
 }
 
 // FixOwner reads PR ref's owner row in magnum's registry, now: false for no
@@ -629,6 +633,13 @@ func (m *magnumRegistry) lookOf(ctx context.Context, st *store.Store, repo store
 	}
 	if !all && (!out.HasOwner || !out.Owner.Factory() || pr.GHState != store.GHOpen) {
 		return out, nil
+	}
+	if all { // the compare's list of PRs, not magnumFixPR's row: the required checks magnum read outside the rollup
+		h, err := st.HeadChecksOf(ctx, pr.ID)
+		if err != nil {
+			return fail(err)
+		}
+		out.PR = pr.WithHeadChecks(h)
 	}
 	var configured []string
 	if m.cfg != nil {

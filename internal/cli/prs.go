@@ -404,6 +404,7 @@ func prsSource(st *store.Store, cfg *config.Config, f store.BoardFilter, self []
 		ignored := map[string][]string{}              // per repository, for this load
 		trackers := map[string][]config.Tracker{}     // per repository, for this load
 		held := heldMergeIDs(ctx, st)                 // held_merge.go: the merges magnum holds for your y
+		outside, _ := st.HeadChecksByPR(ctx)          // the required checks magnum read at a head outside the rollup
 		fixPRs := make([]fixPR, 0, len(rows))
 		for _, r := range rows {
 			fixPRs = append(fixPRs, fixPR{id: r.PRID, repo: r.Owner + "/" + r.Name, number: r.Number})
@@ -433,14 +434,16 @@ func prsSource(st *store.Store, cfg *config.Config, f store.BoardFilter, self []
 				ignore = cfg.IgnoreChecks(full)
 				ignored[full] = ignore
 			}
-			// A check ignore_checks names is absent, as the approval's gates
-			// read the checks; GitHub's block of the merge reads the review
-			// gate of the same Details read.
+			// A required check magnum read at the head outside the rollup
+			// counts, and a check ignore_checks names is absent, as the
+			// approval's gates read the checks; GitHub's block of the merge
+			// reads the review gate of the same Details read.
 			merge := prview.Merge{Draft: r.Draft}
 			if r.ReviewGate != nil {
 				merge.Decision = r.ReviewGate.Decision
 			}
-			row.CI = prview.CI(store.SeenCI(r.CI, r.HeadSHA, ignore), r.HeadSHA, req, merge)
+			ci := store.WithHeadChecks(r.CI, r.HeadSHA, outside[r.PRID])
+			row.CI = prview.CI(store.SeenCI(ci, r.HeadSHA, ignore), r.HeadSHA, req, merge)
 			if cfg != nil {
 				row.Badges = prsBadges(r.Labels, cfg.Board.Badges)
 			}

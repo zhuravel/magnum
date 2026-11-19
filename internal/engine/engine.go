@@ -732,6 +732,12 @@ type Engine struct {
 	autoSeen, autoFollow, autoRefused map[int64]string
 	baseMu                            sync.Mutex
 	baseChecks                        map[baseTip]baseTipRead
+	// views are, by PR, the required checks of its head read outside
+	// GitHub's rollup and when a read that failed may be made again
+	// (ci_view.go), under viewMu: the tick's gates and look and a round's
+	// judge gate read them.
+	viewMu sync.Mutex
+	views  map[int64]ciViewState
 	// links are, by head, where the links of its tree that steer the
 	// review agents lead (config_links.go), under their own mutex: a
 	// round's dispatch gates, auto-approval and the needs-you words read

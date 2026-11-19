@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/store"
 )
 
@@ -35,8 +36,8 @@ func (e *Engine) refreshRequiredChecks(ctx context.Context, gh GitHub, repo stor
 	if ok && cur.Branch == branch && age < requiredChecksTTL && (age < requiredChecksRetry || cur.Error == "" && !firstSync) {
 		return
 	}
-	checks, known, err := gh.RequiredChecks(ctx, repo.Owner, repo.Name, branch)
-	next := store.GitHubRequiredChecks{Branch: branch, Checks: checks, Known: known, FetchedAt: now, CheckedAt: now}
+	checks, apps, known, err := requiredChecksOf(ctx, gh, repo, branch)
+	next := store.GitHubRequiredChecks{Branch: branch, Checks: checks, Apps: apps, Known: known, FetchedAt: now, CheckedAt: now}
 	if err != nil {
 		next = cur // the last list GitHub gave stands
 		next.Branch, next.CheckedAt, next.Error = branch, now, err.Error()
@@ -59,4 +60,38 @@ func (e *Engine) refreshRequiredChecks(ctx context.Context, gh GitHub, repo stor
 	if err := e.st.SetGitHubRequiredChecks(ctx, full, next); err != nil {
 		e.warnUnlessStopped(ctx, err, "record required checks", "repo", full)
 	}
+}
+
+// requiredAppsReader is the engine's GitHub client's read of the checks a
+// branch requires with the app each is bound to (*github.Client's
+// RequiredChecksOf), in the calls of RequiredChecks.
+type requiredAppsReader interface {
+	RequiredChecksOf(ctx context.Context, owner, repo, branch string) ([]github.RequiredCheck, bool, error)
+}
+
+var _ requiredAppsReader = (*github.Client)(nil)
+
+// requiredChecksOf reads the checks branch of repo requires as gh, and the
+// apps GitHub's rules bind them to (nil for none bound, or a client that
+// cannot say: any app's run of such a check counts).
+func requiredChecksOf(ctx context.Context, gh GitHub, repo store.Repo, branch string) (checks []string, apps map[string]int64, known bool, err error) {
+	r, ok := gh.(requiredAppsReader)
+	if !ok {
+		checks, known, err = gh.RequiredChecks(ctx, repo.Owner, repo.Name, branch)
+		return checks, nil, known, err
+	}
+	req, known, err := r.RequiredChecksOf(ctx, repo.Owner, repo.Name, branch)
+	if req != nil {
+		checks = []string{}
+	}
+	for _, c := range req {
+		checks = append(checks, c.Context)
+		if c.AppID != 0 {
+			if apps == nil {
+				apps = map[string]int64{}
+			}
+			apps[c.Context] = c.AppID
+		}
+	}
+	return checks, apps, known, err
 }

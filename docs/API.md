@@ -24414,6 +24414,25 @@ type Check struct {
 }
     Check is one check run or commit status of a CIRollup.
 
+type CheckRun struct {
+	ID          int64
+	Name        string
+	Status      string
+	Conclusion  string
+	StartedAt   time.Time
+	CompletedAt time.Time
+	URL         string
+	AppID       int64
+	SuiteID     int64
+}
+    CheckRun is a check run as HeadCheckRuns lists it: its id, its name, its
+    status (queued, in_progress, completed, ...) and conclusion once completed
+    (success, failure, neutral, skipped, cancelled, timed_out, action_required,
+    ...), when it started and completed (zero for neither yet), its page (the
+    integrator's details_url, else html_url), the app that posted it (AppID:
+    GitHub Actions' for an Actions job) and its check suite (SuiteID):
+    a workflow run's (WorkflowRun.SuiteID) for an Actions job.
+
 type Client struct {
 	// Run executes gh. Required.
 	Run execx.Runner
@@ -24632,6 +24651,20 @@ func (c *Client) FirstParentChecks(ctx context.Context, owner, repo, sha string)
     query's variables. A missing repository or commit is an error matching
     ErrNotFound; a sha that is no full commit id is refused before any call.
 
+func (c *Client) HeadCheckRuns(ctx context.Context, owner, repo, sha string, names []string) (HeadCheckRuns, error)
+    HeadCheckRuns reads, at commit sha of owner/repo, what its check
+    rollup may leave out: every workflow's runs there (HeadRuns:
+    GET /repos/{o}/{r}/actions/runs filtered by head_sha, one page of 20),
+    whose branch, head repository and check suite tell whose run a check
+    run is, and for each of names, the check runs of that name (GET
+    /repos/{o}/{r}/commits/{sha}/check-runs?check_name=<name>&filter=all,
+    one page of 100 each), every suite's and every attempt's: 1 + len(names)
+    REST calls, the first failure ending the read. A name is a required check's
+    (the configuration's or GitHub's rules'), never a PR's text. The identity
+    needs read access to the repository's Actions and Checks (an App: Actions:
+    read and Checks: read). A sha that is no full commit id, or an empty name,
+    is refused before any call.
+
 func (c *Client) HeadRuns(ctx context.Context, owner, repo, sha string) ([]WorkflowRun, error)
     HeadRuns lists the runs of every workflow of owner/repo at commit sha,
     of any event, newest first, each with its event, its attempt and its
@@ -24751,6 +24784,11 @@ func (c *Client) RequiredChecks(ctx context.Context, owner, repo, branch string)
     403 (a private repository on a free plan) or 404 from the endpoint that
     would have to answer, logged at Debug (restProbe). Any other failure is an
     error.
+
+func (c *Client) RequiredChecksOf(ctx context.Context, owner, repo, branch string) (checks []RequiredCheck, known bool, err error)
+    RequiredChecksOf is RequiredChecks with the app each check is bound to,
+    read in the same calls: a check two rules name is listed once, bound to the
+    first rule's app.
 
 func (c *Client) RerunRun(ctx context.Context, owner, repo string, runID int64) error
     RerunRun re-runs every job of run id of owner/repo as the client's identity,
@@ -24918,6 +24956,15 @@ type GraphQLError struct {
 
 func (g *GraphQLError) UnmarshalJSON(b []byte) error
     UnmarshalJSON accepts GitHub's mixed string/number paths.
+
+type HeadCheckRuns struct {
+	Runs   []WorkflowRun
+	Checks map[string][]CheckRun
+}
+    HeadCheckRuns is what HeadCheckRuns read at a commit: every workflow's runs
+    there (Runs, as HeadRuns lists them, each with its branch, the repository
+    its head lives in and its check suite) and, by each name asked for,
+    the check runs of that name, every attempt (Checks).
 
 type IssueComment struct {
 	ID  int64  // REST comment id
@@ -25196,6 +25243,15 @@ type RepoRadar struct {
     RepoRadar is one non-archived repository of an organization or user with its
     open pull requests.
 
+type RequiredCheck struct {
+	Context string
+	AppID   int64
+}
+    RequiredCheck is a status check a branch requires (RequiredChecksOf):
+    its context and the app GitHub's rule binds it to (AppID: a ruleset's
+    integration_id, the classic protection's app_id), whose run alone satisfies
+    the rule; 0 for any app's.
+
 type Review struct {
 	DatabaseID  int64  // REST review id
 	State       string // APPROVED | CHANGES_REQUESTED | COMMENTED | DISMISSED | PENDING
@@ -25389,6 +25445,9 @@ type WorkflowRun struct {
 	Event      string
 	Attempt    int
 	Workflow   string
+	Name       string
+	HeadRepo   string
+	SuiteID    int64
 }
     WorkflowRun is a run of a workflow as DispatchedRuns, CommitRuns, RecentRuns
     and HeadRuns list it: its id, its status (queued, waiting, requested,
@@ -25396,9 +25455,12 @@ type WorkflowRun struct {
     failure, cancelled, timed_out, startup_failure, ...), its page and when
     GitHub created it; RecentRuns also says the commit, the branch and the
     event it ran for (the branch is a PR's text: never logged), and HeadRuns
-    the commit, the event, the run's attempt (Attempt: its run_attempt, 1, then
-    2 after a re-run) and its workflow's file in .github/workflows (Workflow:
-    "ci.yml"; "" for a run of no such file, GitHub's own dynamic runs).
+    the commit, the event, the run's attempt (Attempt: its run_attempt, 1,
+    then 2 after a re-run), its workflow's file in .github/workflows (Workflow:
+    "ci.yml"; "" for a run of no such file, GitHub's own dynamic runs), the name
+    its workflow declares (Name), its branch, the repository its head lives in
+    (HeadRepo, "owner/name": a fork's for a run of a fork's PR) and its check
+    suite (SuiteID), whose check runs are the run's jobs.
 
 func (r WorkflowRun) Done() bool
     Done reports whether r ended (completed, whatever its conclusion).
@@ -36151,6 +36213,10 @@ func KVPRGate(prID int64) string
     still working, a human in its panes, an unhealthy identity, ...); cleared
     when a round starts. Shown by `magnum status` as "waiting: <reason>".
 
+func KVPRHeadChecks(prID int64) string
+    KVPRHeadChecks holds the required checks magnum read at the PR's head
+    outside GitHub's rollup (HeadChecks as JSON), the last head's.
+
 func KVPRNoApprovalReview(prID int64) string
     KVPRNoApprovalReview holds the PR's latest review that magnum's judge posted
     as a comment although its identity would have approved a clean review,
@@ -36515,6 +36581,18 @@ func SeenCI(ci *CIStatus, head string, ignore []string) *CIStatus
     none of its checks (nil for nil); ci is never changed, and Rollup (GitHub's
     own counts, which the poll compares to tell a change) stays as read.
 
+func WithHeadChecks(ci *CIStatus, head string, h HeadChecks) *CIStatus
+    WithHeadChecks is ci, the stored checks of a PR whose head is head, with
+    the runs h read at that head outside GitHub's rollup added as the rollup's
+    contexts are: each run of an entry (h.Reads) whose check (CheckResult.Key)
+    ci does not hold, the counts tallied again, Total one more for each, and
+    State as the rollup's would read with them: FAILURE when one failed, else
+    PENDING when one runs (a rollup that fails stays FAILURE or ERROR), else
+    SUCCESS for a rollup of no checks; a rollup that passed stays as it was. ci
+    itself when h is of another head, ci is not head's whole list (Complete), or
+    h adds nothing; ci is never changed. It comes before ignore_checks (SeenCI):
+    a run ignore_checks names is left out as any other is.
+
 func (c *CIStatus) Tally()
     Tally sets Passed, Failed, Pending, Skipped and AllSkipped from Checks (and
     makes a nil Checks empty).
@@ -36800,6 +36878,12 @@ type GitHubPR struct {
 type GitHubRequiredChecks struct {
 	Branch string   `json:"branch"`
 	Checks []string `json:"checks"` // contexts, i.e. check run names or status contexts
+	// Apps are the apps GitHub's rules bind checks to, by context: only
+	// that app's run of the check satisfies the rule (a ruleset's
+	// integration_id, the classic protection's app_id). A check absent
+	// here takes any app's run, and so does every check of a list read
+	// before the apps were kept.
+	Apps map[string]int64 `json:"apps,omitempty"`
 	// Known is false when GitHub would not tell (403 on a private repository
 	// of a free plan, 404 without admin access to the branch protection).
 	Known     bool      `json:"known"`
@@ -36811,6 +36895,43 @@ type GitHubRequiredChecks struct {
 }
     GitHubRequiredChecks is what the poller last read of the status checks a
     repository's default branch requires.
+
+type HeadCheckRead struct {
+	Entry string        `json:"entry"`
+	At    time.Time     `json:"at"`
+	Runs  []CheckResult `json:"runs,omitempty"`
+}
+    HeadCheckRead is one required entry's read at the head: the entry (a
+    check's name, or RequiredWorkflowPrefix and a workflow), when it was read,
+    and the newest run that counts for it (Runs: one for a check's name,
+    one of each workflow file a workflow entry matches; none: no run counted).
+
+func (r HeadCheckRead) Pending() bool
+    Pending reports whether a run r found has not finished: it is read again on
+    the CI poll's cadence.
+
+type HeadChecks struct {
+	Head  string          `json:"head"`
+	Start string          `json:"start,omitempty"`
+	Reads []HeadCheckRead `json:"reads,omitempty"`
+}
+    HeadChecks is what magnum read at a PR's head (Head) of the required checks
+    its stored checks have no run of: one read per required entry (Reads),
+    and Start, the fingerprint of magnum's start of the PR's CI workflow at the
+    head when it last read (a start whose run moved makes the reads due again).
+
+func ParseHeadChecks(v string) (HeadChecks, bool)
+    ParseHeadChecks reads a KVPRHeadChecks value; false for one that does not
+    parse or names no head.
+
+func (h HeadChecks) Read(entry string) (HeadCheckRead, bool)
+    Read is h's read of entry, if any.
+
+func (h HeadChecks) Value() string
+    Value is h as KVPRHeadChecks holds it.
+
+func (h HeadChecks) With(r HeadCheckRead) HeadChecks
+    With is h with r as its read of r.Entry (replacing an earlier one).
 
 type LatestReview struct {
 	Login       string     `json:"login"`                  // Account form (github.Account): a bot's keeps "[bot]"; "" for a ghost
@@ -37370,6 +37491,13 @@ func (p PR) NeedsMeFacts() NeedsMeFacts
 
 func (p PR) PendingReplies() []Reply
     PendingReplies is PendingReplies for p.
+
+func (p PR) WithHeadChecks(h HeadChecks) PR
+    WithHeadChecks is p with h's runs at its head added to its stored checks
+    (WithHeadChecks), and its rollup (CIState) as the rollup's would read with
+    them (FAILURE, PENDING, SUCCESS for a rollup of no checks): the view of
+    p's head every reader of its required checks takes. p itself when h adds
+    nothing; p's CI and CIState are never changed.
 
 type PRAgentTime struct {
 	PRID   int64
@@ -38118,6 +38246,15 @@ func (s *Store) GetKV(ctx context.Context, key string) (string, bool, error)
 func (s *Store) GitHubRequiredChecks(ctx context.Context, fullName string) (GitHubRequiredChecks, bool, error)
     GitHubRequiredChecks returns the cached GitHub list of repository fullName
     ("owner/name") and whether there is one.
+
+func (s *Store) HeadChecksByPR(ctx context.Context) (map[int64]HeadChecks, error)
+    HeadChecksByPR is every PR's record of reads outside the rollup
+    (KVPRHeadChecks), by PR id, in one read: a screen's load. A record that does
+    not parse is left out.
+
+func (s *Store) HeadChecksOf(ctx context.Context, prID int64) (HeadChecks, error)
+    HeadChecksOf is the record of PR prID's reads outside the rollup
+    (KVPRHeadChecks); zero when there is none, or it does not parse.
 
 func (s *Store) InsertAutoApproval(ctx context.Context, a AutoApproval) (AutoApproval, error)
     InsertAutoApproval records a post about to be tried (state posting,

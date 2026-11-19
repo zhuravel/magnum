@@ -98,8 +98,10 @@ func (a ciAnswer) refusal() autoRefusal {
 }
 
 // ciGateOf is the CI gate of c's head, read as magnum sees its checks
-// (seenPR: a check the repository's ignore_checks names is absent, and the
-// rollup derived from the rest of the head's complete checks): where the
+// (ciView: a required check GitHub's rollup leaves out, read at the head,
+// is one of them; seenPR: a check the repository's ignore_checks names is
+// absent, and the rollup derived from the rest of the head's complete
+// checks): where the
 // repository sets required_checks, the checks it names decide in place of
 // the rollup (requiredCIRefusal: one outside the list neither fails nor
 // runs, and one the list names with no run on the head waits where the
@@ -115,6 +117,7 @@ func (a ciAnswer) refusal() autoRefusal {
 // through too, as pipeline.CIUnknown, so that the judge's event can tell
 // "never read" from "passed".
 func (e *Engine) ciGateOf(ctx context.Context, c store.RepoPR) ciAnswer {
+	c.PR = e.ciView(ctx, c.Repo, c.PR)                                                       // ci_view.go: the required checks the rollup leaves out
 	enforced := e.enforcedMissingOf(ctx, c.Repo, c.PR)                                       // autoapprove_required.go
 	required := seenRequired(c.PR, e.cfg.RequiredChecks(c.Repo), e.cfg.IgnoreChecks(c.Repo)) // ignore_checks.go
 	c.PR = e.seenPR(c.Repo, c.PR)
