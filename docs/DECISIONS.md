@@ -20050,8 +20050,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
   `ciMissingRefusal` and nothing else, read through its own code in `considerAutoApproval` (the registry's
   facts and the hold, `autoApproveRefusal`; an approval of the round already made; the author lists,
   `authorRefusal`; every gate of `autoGateRefusal`, the CI gate last; then GitHub's reviews, all of them, and
-  the operator's word by hand, `operatorAllows`), its review of that very head clean by the summary
-  (`roundBlocks` knows nothing to fix), and the approval's GitHub budget holding none of its reads; with the
+  the operator's word by hand, `operatorAllows`), its review of the head clean by the summary (`roundBlocks`
+  knows nothing to fix), the head taken as reviewed where the approval takes it so (the registry's reviewed
+  head at the head, which the approval's candidates and `autoApproveRefusal` check before its gates), and the
+  approval's GitHub budget holding none of its reads; with the
   guards of the operator's own PRs: no fork's PR (`startCI` refuses one, for every start now), once per head
   (`pr.<id>.ci_dispatch`, written before the call, which now keeps `as` and `why`), past `settle_max` after
   the head moved with nothing of the head running, not under `magnum pause` or a low budget of the start
@@ -20068,9 +20070,20 @@ skill versions); people add theirs to the sections before it, at the end of the 
   PR's updatedAt, `autoWordSaidNo`, read before the runs), so a PR that gets no start reads no more of GitHub
   than it did. Rejected: reading the reviews before the start's guards (a PR inside the settle or with the
   switch off would read them each pass), a copy of the hand checks in `ci_clean.go` (a later rule of the
-  approval's would miss the start). Events `review.auto_approve_ci_dispatch` ("magnum started ci.yml on #N at
-  <sha7>: its review is clean and the required check Completion has not run"), `_failed` and `_refused`; the
-  poll follows its run as the look's (`awaitCIRuns`), so the approval waits on it as on the operator's. A run
+  approval's would miss the start). Its second review found the start's own check of the review's head (the
+  round's head at the PR's) stricter than the approval's (R2-1): a push the delta check settles as trivial
+  (`settleTrivial`; a merge of the base alone, as GitHub's "Update branch" makes, for one) moves the
+  registry's reviewed head to the new head with the earlier head's verdict, and the approval acts on that
+  review, but the start waited for a round of the new head that never comes, so such a PR waited for the
+  check with no end, the live case's shape after a colleague's base merge. The check is dropped: the start
+  takes the head as reviewed where the approval does, by the approval's own checks, and the new head gets its
+  own once-per-head start (the record is the head's); a push the delta check does not settle leaves the head
+  unreviewed until magnum's round of it posts, and gets no start before. Rejected: a copy of the approval's
+  condition in the start (the registry's reviewed head at the head: the start runs only past those checks,
+  so a copy would add only a second rule to drift from the first). Events `review.auto_approve_ci_dispatch`
+  ("magnum started ci.yml on #N at <sha7>: its review is clean and the required check Completion has not
+  run"), `_failed` and `_refused`; the poll follows its run as the look's (`awaitCIRuns`), so the approval
+  waits on it as on the operator's. A run
   of it that ended without the check waited with no word (P3-2 of its review: the start is once per head, and
   a colleague's PR has no look to need the operator): it is said once per head, an info event
   (`review.auto_approve_ci_dispatch_ended`: the workflow, the PR's number, the sha7, the check and the run's
@@ -20113,9 +20126,12 @@ skill versions); people add theirs to the sections before it, at the end of the 
   until the run passed the check, failing when the path past the reviews' read approves),
   TestTheColleaguesCIStartWaitsWhileAGuardHolds (a check of the head still running, `magnum pause`, the budget
   below the floor: no start and no read of the runs or the reviews, then the start; each fails with its guard
-  cut) and TestNoCIStartOnAColleaguesPRWhoseReviewIsOfAnEarlierHead (a push settled as trivial keeps the
-  earlier head's review: the registry's reviewed head is the new one, so only the start's own check of the
-  review's head holds it, and the row fails with that check cut),
+  cut), TestAHeadATrivialPushKeptAColleaguesCleanReviewForGetsItsOwnCIStart (after b1's start, a push settled
+  as trivial gets b2 its own start, once, and the approval of b2 goes once its run passed the check; failing
+  first, with the start's own check of the review's head) and its control
+  TestNoCIStartOnAColleaguesPushMagnumHasNotReviewedYet (a push not settled gets no start while its round
+  runs past the settle, then one once the round posted; failing with the approval's own head rule cut, the
+  candidates' and `autoApproveRefusal`'s),
   TestAColleaguesStartedRunThatEndedWithoutTheCheckIsSaidOnce (no event before the field and its code; twice
   with the once-per-head check cut or the record not written) and
   TestAColleaguesRunIsSaidToEndWithoutTheCheckOnlyAfterTheHeadsChecksWereRead (a read of the head's checks

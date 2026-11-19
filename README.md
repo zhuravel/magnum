@@ -4114,9 +4114,10 @@ With `ci_dispatch`, Magnum also starts the workflow on a colleague's PR (one tha
 automatic approval waits for nothing but the required check's missing run: `[[repo]] ci_dispatch_colleagues`,
 true by default (`false` keeps the starts to your own PRs). The whole decision of the approval as you, for
 the head as it stands, must refuse with "its head's required checks have not run" and nothing else: the PR
-is open and no draft, Magnum's review of that very head left nothing to fix (a review whose summary cannot
-say waits for you), its author passes `auto_approve_skip_authors` and `auto_approve_authors`, no hold stops
-it, every other gate lets it through, the GitHub budget of the approval holds none of its reads, and
+is open and no draft, Magnum's review of the head, as the approval takes it, left nothing to fix (a review
+whose summary cannot say waits for you), its author passes `auto_approve_skip_authors` and
+`auto_approve_authors`, no hold stops it, every other gate lets it through, the GitHub budget of the approval
+holds none of its reads, and
 GitHub's reviews of the PR, all of them, agree, read as the approval reads them: Magnum reads every review
 (a list GitHub cuts short may hide yours, and it says so in `review.auto_approve_refused`), and a changes
 request of yours by hand, or a review of yours someone dismissed, stops the automatic approval of the PR as
@@ -4131,8 +4132,9 @@ the head already"), and never on a PR that changes `.github/workflows/` or `.git
 are read last, after every guard that needs no read and the workflow's runs, and at most once per round and
 move of the PR when they say no, so a PR that gets no start reads no more of GitHub than before; the path
 never approves, whatever the reviews say: the approval waits for the check. A push the delta check settled
-as trivial keeps the review of the head before it for the approval, but the start waits for a review of the
-head itself. It starts as
+as trivial (a merge of the base alone, as GitHub's "Update branch" makes, for one) keeps the review of the
+head before it for the new head, for the start as for the approval, and the new head gets its own start; a
+push it did not settle waits for Magnum's round of the new head. It starts as
 `ci_dispatch_as`, else the poll identity, and says who and why in `review.auto_approve_ci_dispatch` ("magnum
 started ci.yml on #12 at a1b2c3d: its review is clean and the required check Completion has not run") and
 in the record (`as`, `why`); `_failed` and `_refused` say what GitHub or Magnum refused. The poll follows its

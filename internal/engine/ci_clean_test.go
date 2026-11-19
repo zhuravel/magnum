@@ -404,13 +404,23 @@ func TestTheColleaguesCIStartWaitsWhileAGuardHolds(t *testing.T) {
 	}
 }
 
-// A push the delta check settled as trivial keeps the review of the head
-// before it (settleTrivial), which the approval acts on; the start, which
-// needs magnum's review of that very head, waits for one (P3-1 of its
-// review: the guard of the review's head, which the registry's reviewed
-// head does not cover after such a push).
-func TestNoCIStartOnAColleaguesPRWhoseReviewIsOfAnEarlierHead(t *testing.T) {
+// A push the delta check settled as trivial keeps magnum's review for the
+// head it moved to (settleTrivial: the registry's reviewed head is the new
+// one, with the earlier head's verdict), and the approval acts on that
+// review for the new head. The start took a head as reviewed only where the
+// round's own head was it, so such a PR waited for the required check with
+// no end: a colleague's "Update branch" in a repository whose CI runs only
+// when a PR opens (R2-1 of the start's second review). Now the start takes
+// the head as the approval takes it: after b1's start, the trivial push to
+// b2 gets b2 its own start, once, and the approval of b2 goes ahead once
+// its run passed the check.
+func TestAHeadATrivialPushKeptAColleaguesCleanReviewForGetsItsOwnCIStart(t *testing.T) {
 	h, _ := colleagueWaiting(t, prSpec{})
+	h.pastSettle()
+	h.tick()
+	if evs := h.events("review.auto_approve_ci_dispatch"); len(evs) != 1 || evs[0].Message != cleanStartWords {
+		t.Fatalf("review.auto_approve_ci_dispatch = %+v, want one saying %q", evs, cleanStartWords)
+	}
 	h.gh.mu.Lock()
 	h.gh.files = map[string][]github.FileDelta{"b1...b2": docsOnly}
 	h.gh.mu.Unlock()
@@ -421,15 +431,87 @@ func TestNoCIStartOnAColleaguesPRWhoseReviewIsOfAnEarlierHead(t *testing.T) {
 	if pr := h.pr(2); pr.State != store.PRReviewed || deref(pr.ReviewedSHA) != "b2" {
 		t.Fatalf("after the trivial push: %s, reviewed at %q, want reviewed at b2", pr.State, deref(pr.ReviewedSHA))
 	}
+	if n := len(h.ghCalls("dispatch:")); n != 1 {
+		t.Fatalf("dispatches = %d inside b2's settle, want b1's alone", n)
+	}
 	h.pastSettle()
+	h.tick()
+	for range 3 { // the run is to come
+		h.advance(time.Minute)
+		h.tick()
+	}
+	want := []string{"dispatch:talkable/talkable:ci.yml@feature", "dispatch:talkable/talkable:ci.yml@feature"}
+	if calls := h.ghCalls("dispatch:"); !slices.Equal(calls, want) {
+		t.Fatalf("dispatches = %q, want one at b1 and one at b2 (held back for %q)", calls, h.autoRefused(2))
+	}
+	const b2Words = "magnum started ci.yml on #2 at b2: its review is clean and the required check Completion has not run"
+	if evs := h.events("review.auto_approve_ci_dispatch"); len(evs) != 2 || evs[1].Message != b2Words {
+		t.Fatalf("review.auto_approve_ci_dispatch = %+v, want b1's and then one saying %q", evs, b2Words)
+	}
+	if s := h.e.ciStartAt(h.ctx, h.pr(2)); s.Head != "b2" || s.At.IsZero() {
+		t.Fatalf("the start's record = %+v, want b2's", s)
+	}
+	if got := h.created(); len(got) != 0 {
+		t.Fatalf("posted %q before the run passed the check", got)
+	}
+	created := h.clock.Now().Add(time.Second)
+	run := dispatchRun("b2", "completed", "success")
+	run.CreatedAt = created
+	h.outsideRollup("b2", []github.WorkflowRun{run}, completionRun(501, dispatchSuite, time.Hour, "completed", "success"))
+	h.setRuns("b2", github.WorkflowRun{ID: 71, Status: "completed", Conclusion: "success", CreatedAt: created})
+	h.advance(5 * time.Minute)
+	h.tick()
+	h.tick()
+	if got := h.created(); len(got) != 1 || !strings.HasPrefix(got[0], "APPROVE@b2:") {
+		t.Fatalf("posted = %q, want the approval of b2 once its run passed (held back for %q)", got, h.autoRefused(2))
+	}
+}
+
+// The control of the row above: a push that is not trivial leaves the head
+// unreviewed until magnum's round of it posts (the registry's reviewed head
+// stays behind it, so the approval refuses it before its gates), and no
+// start goes at that head while the round runs, past the settle; the
+// round's clean review of the head then gets the head its start, once.
+func TestNoCIStartOnAColleaguesPushMagnumHasNotReviewedYet(t *testing.T) {
+	h, _ := colleagueWaiting(t, prSpec{})
+	h.gh.mu.Lock()
+	h.gh.files = map[string][]github.FileDelta{"b1...b2": rubyMixed}
+	h.gh.mu.Unlock()
+	h.gh.compare["b1...b2"] = github.CompareStats{Commits: 1}
+	h.advance(time.Minute)
+	h.rd.gate = make(chan struct{})
+	before := len(h.rd.all())
+	h.open(prSpec{n: 1, head: "base1"}, prSpec{n: 2, head: "b2", ci: "SUCCESS", checks: othersChecks()})
+	tick := func() {
+		t.Helper()
+		if err := h.e.Tick(h.ctx); err != nil { // the round waits at the gate: no settle
+			t.Fatal(err)
+		}
+	}
+	tick()
+	for i := 0; i < 10 && len(h.rd.all()) == before; i++ {
+		h.advance(5 * time.Minute)
+		tick()
+	}
+	h.awaitRound(before)
+	h.pastSettle()
+	tick()
+	h.advance(time.Minute)
+	tick()
+	if pr := h.pr(2); pr.HeadSHA != "b2" || deref(pr.ReviewedSHA) != "b1" {
+		t.Fatalf("while b2's round runs: head %s, reviewed at %q, want b2 reviewed at b1", pr.HeadSHA, deref(pr.ReviewedSHA))
+	}
+	if calls := h.ghCalls("dispatch:"); len(calls) != 0 {
+		t.Fatalf("dispatched %q at a head magnum has not reviewed", calls)
+	}
+	h.releaseRound()
+	h.reviewTo(2, "b2")
 	h.tick()
 	h.advance(time.Minute)
 	h.tick()
-	if got := h.autoRefused(2); got != ciMissingWords {
-		t.Fatalf("held back for %q, want %q", got, ciMissingWords)
-	}
-	if calls := h.ghCalls("dispatch:"); len(calls) != 0 {
-		t.Fatalf("dispatched %q at a head magnum's review did not see", calls)
+	const b2Words = "magnum started ci.yml on #2 at b2: its review is clean and the required check Completion has not run"
+	if evs := h.events("review.auto_approve_ci_dispatch"); len(evs) != 1 || evs[0].Message != b2Words {
+		t.Fatalf("review.auto_approve_ci_dispatch = %+v, want one saying %q once b2's round posted (held back for %q)", evs, b2Words, h.autoRefused(2))
 	}
 }
 

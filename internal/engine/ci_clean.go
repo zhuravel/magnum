@@ -16,9 +16,12 @@ package engine
 // autoApproveRefusal; an approval already made for the round; the author
 // lists, authorRefusal; every gate of autoGateRefusal, the CI gate last;
 // then GitHub's reviews, operatorAllows) refuses with ciMissingRefusal and
-// nothing else, its review of that very head is clean, the auto-approval's
-// GitHub budget holds none of its reads, and the guards of the operator's
-// own PRs hold: never a draft (the decision refuses one) or a fork's PR
+// nothing else, its review of the head is clean as the approval takes it
+// (the registry's reviewed head at the head, which a push the delta check
+// settled as trivial moves to the new head with the earlier head's verdict;
+// the new head gets its own start), the auto-approval's GitHub budget
+// holds none of its reads, and the guards of the operator's own PRs hold:
+// never a draft (the decision refuses one) or a fork's PR
 // (startCI), once per head (kvPRCIStart, written before the call), after
 // the settle (settle_max since the head moved, nothing of the head still
 // running), not while `magnum pause` holds the look's starts or the start
@@ -65,13 +68,13 @@ func (e *Engine) startCleanCI(ctx context.Context, c store.RepoPR, sum store.Rev
 	prior *store.AutoApproval, refusal autoRefusal) {
 	pr, full := c.PR, c.Repo
 	workflow, w := e.cfg.CIDispatch(full), e.cfg.WatchFor(full)
-	switch {
-	case refusal.why != ciMissingRefusal, workflow == "", w == nil, !e.cfg.CIDispatchColleagues(full), e.ownPR(pr), e.d.DryRun:
-		return
-	case sum.SHA != pr.HeadSHA:
-		// The review is of an earlier head: a push the delta check settled
-		// as trivial (settleTrivial) keeps it for the head, which the
-		// approval acts on, but the start waits for a review of the head.
+	// The head counts as reviewed where the approval takes it so, by the
+	// approval's own checks before its gates (AutoApproveCandidates and
+	// autoApproveRefusal: reviewed, the registry's reviewed head at the
+	// head), never by sum's own head: a push the delta check settled as
+	// trivial (settleTrivial) moves the reviewed head to it with the earlier
+	// head's verdict, which the approval acts on, and so does the start.
+	if refusal.why != ciMissingRefusal || workflow == "" || w == nil || !e.cfg.CIDispatchColleagues(full) || e.ownPR(pr) || e.d.DryRun {
 		return
 	}
 	if blocks, known := roundBlocks(sum, ""); blocks || !known {
