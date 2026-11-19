@@ -33275,8 +33275,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
     fixer leave them: no verdict, no fix, no reply, no change of their lines either way, and no line of the report.
     Your reply in a held thread after the carry is your decision: that cycle's file lists the thread under
     `decisions` instead, the hold lifts, the loop carries that call no more, and a decision the fixer does not build
-    goes back to you, as any does. A new loop (`magnum fix` after an end) starts with no holds: the end asked you to
-    decide first.
+    goes back to you, as any does. A new loop after a held end (`magnum fix --decide` on another call, `magnum fix`)
+    keeps holding each thread whose call it still asks, with the call the loop carried for it (the fix round below);
+    after `magnum fix --done` it holds none.
   - While the loop runs nothing is raised on magnum's PR row (raising carried calls was rejected before: startFix
     would refuse the next cycle). `magnum status` names the calls the factory's running loop carries, in any of its
     phases (FixCalls), and the factory screen's loop row adds "; 1 call waits for you". `magnum fix --decide` on a
@@ -33320,6 +33321,18 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestAHeldLoopsCallsStayACardUnderTheLooksRaise (the screen reads the row's words alone: no card) in
     internal/factory; TestALookRaiseWithAHeldLoopsCallsNamesBoth in internal/attention (no lift in the remedy);
     TestDecideOnAHeldLoopsCallWhileTheLooksRaiseHoldsPostsIt pins that --decide works under the look's raise.
+  - The fix round (the review's NO GO on the first build). P2-1: a new loop dropped the reversal's hold while it still
+    asked the reversal's call. nextLoop kept the held end's Calls (while that attention stands) but not its Holds, and
+    the usual way out of a held loop is `--decide` on some of its calls: the loop it queued named no `held` thread in
+    its first file, and its fixer was handed the reversed finding as this review's own. nextLoop now keeps the holds
+    whose threads it keeps as calls (keptHolds; a decision in one still lifts it at the file's write, Holding), with
+    the entries the earlier loop carried for them: the fixer lists a held thread in no section of its report, so
+    without that entry a needs-you end of the new loop dropped the reversal's call from magnum's row and left a hold
+    that no attention named. A look's start that carries calls beside keeps them beside those entries (beginLoop).
+    Rows: TestANewLoopAfterAHeldEndKeepsTheReversalsHold (the review's probe; mutants: the holds not carried, the
+    carried entries not carried), TestADecideOnAnotherCallKeepsTheReversalHeldInTheNextLoop (end to end: the new
+    loop's first file names the reversal under `held` and the decided P1 under `decisions`; mutant: the holds not
+    carried), TestANewLoopAfterDoneHoldsNoThread (mutant: the holds carried whatever the attention).
 
 ## Learned rules
 

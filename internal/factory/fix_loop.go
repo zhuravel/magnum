@@ -608,7 +608,7 @@ func (e *Engine) beginLoop(w registry.PRWork, by string, ci *fixwork.CIFixStart)
 	if a, ok := e.queuedAsk(w); ok { // fix_open_start.go: the look's start, or a fix of the other reviewers' items alone
 		l.Look, l.Others = a.Look, a.Others
 		if len(a.Waits) > 0 || len(a.Carried) > 0 { // what its fixer leaves alone, and the calls beside it, carried to its end
-			l.Waits, l.Carried = a.Waits, a.Carried
+			l.Waits, l.Carried = a.Waits, append(slices.Clone(a.Carried), l.Carried...) // with the held threads' calls (nextLoop)
 		}
 	}
 	l.openSpan(now) // an earlier loop's span a crash left open ends here
@@ -635,9 +635,13 @@ func (e *Engine) beginLoop(w registry.PRWork, by string, ci *fixwork.CIFixStart)
 // loop started over and left up (it ended quietly, or did not start), while
 // it is not lifted: magnum's PR row still asks it, so its calls stay asked
 // too. In each case the calls a decide planned against join them
-// (takeDecided), where the loop's own record of a thread wins. An earlier
-// record that does not read is an error (keptAsItIs): a loop begun without
-// it would lose what it counted and the calls it asks.
+// (takeDecided), where the loop's own record of a thread wins. The threads
+// the earlier loop held for you (Holds: the reversals it went on beside,
+// fix_reversal.go) stay held while their calls stay asked, with the calls it
+// carried for them (keptHolds): the new loop's fixer leaves them alone, and
+// its end asks them again, until your decision in one lifts its hold. An
+// earlier record that does not read is an error (keptAsItIs): a loop begun
+// without it would lose what it counted and the calls it asks.
 func (e *Engine) nextLoop(w registry.PRWork, by string, now time.Time) (fixLoop, error) {
 	prev, had, err := e.readLoop(w)
 	if err != nil {
@@ -660,6 +664,8 @@ func (e *Engine) nextLoop(w registry.PRWork, by string, now time.Time) (fixLoop,
 		}
 	}
 	e.takeDecided(w, &l) // fix_decided.go: the calls a decide planned against, in each branch, the loop's own record winning
+	// fix_reversal.go: a hold stands while its call is asked
+	l.Holds, l.Carried = keptHolds(prev, l.Calls)
 	return l, nil
 }
 

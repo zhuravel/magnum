@@ -4979,8 +4979,9 @@ stages = [
   them (`fix.reversal`), the reversal carried as a call in Magnum's thread, which each next cycle's external file
   names as `held` for the fixer to leave alone, until your reply there, which the next fixer builds as your decision;
   `magnum status` and the factory screen's loop row name the calls it carries, and `magnum fix --decide` takes such a
-  thread once the loop ended. With nothing else left it ends needing you; at the cap the cap's words come first, then
-  the reversal's. A CI fix and a merge of the parent run no
+  thread once the loop ended. A new loop after that end (a `--decide` on another call) still holds the thread while
+  it asks its call; after `magnum fix --done` it holds none. With nothing else left it ends needing you; at the cap
+  the cap's words come first, then the reversal's. A CI fix and a merge of the parent run no
   local round; `false` pushes every change without one. A
   cycle counts once in `magnum stats` and the improvement loop however many turns its rounds took. A
   `[[factory.repo]]`'s `fix_copies` (0 to 10, default 0) sets copies of the repository apart for

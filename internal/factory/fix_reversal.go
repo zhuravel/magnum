@@ -273,6 +273,37 @@ func liftHolds(l fixLoop, decided []fixwork.HeldThread) fixLoop {
 	return l
 }
 
+// keptHolds are the threads earlier loop prev held for you that a new loop
+// keeps holding (nextLoop): those whose calls it still asks (calls: the
+// held end's while its attention stands, or what a start that did not go
+// out started from), with the entries prev carried for them (heldEntry,
+// carryHolds' group), so the new loop's fixer leaves them alone and its end
+// asks them again until your decision in one lifts its hold (handOthers).
+// A thread whose call it no longer asks (`magnum fix --done` lifted it, or
+// your push and magnum's re-review replaced it) is held no more.
+func keptHolds(prev fixLoop, calls map[string]time.Time) ([]fixwork.HeldThread, []fixwork.FixCarry) {
+	kept := map[string]bool{}
+	var holds []fixwork.HeldThread
+	for _, h := range prev.Holds {
+		id := strconv.FormatInt(h.CommentID, 10)
+		if _, asked := calls[id]; asked {
+			kept[id] = true
+			holds = append(holds, h)
+		}
+	}
+	var carried []fixwork.FixCarry
+	for _, c := range prev.Carried {
+		entries := slices.DeleteFunc(slices.Clone(c.NeedsYou), func(entry string) bool {
+			n, ok := fixwork.ReadNeedsYouEntry(entry)
+			return !ok || !kept[n.ID]
+		})
+		if len(entries) > 0 {
+			carried = append(carried, fixwork.FixCarry{Report: c.Report, NeedsYou: entries, Answered: fixwork.AnsweredOf(entries, c.AnsweredSet())})
+		}
+	}
+	return holds, carried
+}
+
 // heldDecideRefusal is a decide's refusal of a thread the PR's fix loop
 // holds while it runs (runningHolds): the loop asks you for that thread at
 // its end, where `magnum fix --decide` takes it. nil for any other decide.
