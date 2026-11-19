@@ -53,15 +53,16 @@ func (f Steps) send(st Step) {
 // <scratchpad or tasks>. Empty keeps them and removes what is in them.
 const claudeDepth = 4
 
-// claudePrefix starts the name of Claude Code's tree in a scratch folder.
+// claudePrefix starts the name of Claude Code's tree in a scratch folder
+// (claude-<uid> as under /tmp; "claude" alone counts too).
 const claudePrefix = "claude-"
 
 // Empty empties dir, the folder of a live pane whose agent is not at work:
 // it removes everything in it except the directories a live process may
 // hold, the folder itself and Claude Code's per-session tree
-// (claude-<uid>/<cwd slug>/<session>/<scratchpad or tasks>), whose files and
-// deeper folders go. A folder that is not there, or holds nothing to
-// remove, records no step. A root or a folder that is a symlink is refused
+// (claude-<uid>/<cwd slug>/<session>/<scratchpad or tasks>, or claude/...),
+// whose files and deeper folders go. A folder that is not there, or holds
+// nothing to remove, records no step. A root or a folder that is a symlink is refused
 // (a PhaseRefused step, ErrRefused).
 func (s *Space) Empty(dir string, steps Steps) error {
 	r, id, err := s.open(dir, WhatEmpty, steps)
@@ -114,7 +115,7 @@ func emptyPlan(r *os.Root, id string) ([]string, error) {
 		}
 		for _, e := range entries {
 			child := filepath.Join(p, e.Name())
-			keep := e.IsDir() && depth+1 <= claudeDepth && (depth > 0 || strings.HasPrefix(e.Name(), claudePrefix))
+			keep := e.IsDir() && depth+1 <= claudeDepth && (depth > 0 || e.Name() == "claude" || strings.HasPrefix(e.Name(), claudePrefix))
 			if !keep {
 				plan = append(plan, child)
 				continue

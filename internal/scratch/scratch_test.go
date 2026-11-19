@@ -145,11 +145,13 @@ func TestEmptyingALivePanesFolderKeepsTheDirectoriesItsProcessHolds(t *testing.T
 	write(t, filepath.Join(session, "tasks", "b1.output"), "out")
 	write(t, filepath.Join(dir, "own-build", "bundle.js"), "x")
 	write(t, filepath.Join(dir, "spring-501", "sock"), "x")
+	plain := filepath.Join(dir, "claude", "-Volumes-Work-slot", "1c2d3e4f-session", "scratchpad")
+	write(t, filepath.Join(plain, "x"), "y") // a tree named claude alone
 	var steps []Step
 	if err := s.Empty(dir, func(st Step) { steps = append(steps, st) }); err != nil {
 		t.Fatal(err)
 	}
-	for _, kept := range []string{dir, filepath.Join(session, "scratchpad"), filepath.Join(session, "tasks")} {
+	for _, kept := range []string{dir, filepath.Join(session, "scratchpad"), filepath.Join(session, "tasks"), plain} {
 		entries, err := os.ReadDir(kept)
 		if err != nil {
 			t.Fatalf("%s is gone: %v", kept, err)
@@ -163,8 +165,8 @@ func TestEmptyingALivePanesFolderKeepsTheDirectoriesItsProcessHolds(t *testing.T
 			t.Fatalf("%s is still there", gone)
 		}
 	}
-	if len(steps) != 2 || steps[0].Phase != PhaseBegin || steps[1].Phase != PhaseOK || steps[1].What != WhatEmpty || steps[1].Bytes != 8 {
-		t.Fatalf("steps = %+v, want begin and ok of 8 bytes", steps)
+	if len(steps) != 2 || steps[0].Phase != PhaseBegin || steps[1].Phase != PhaseOK || steps[1].What != WhatEmpty || steps[1].Bytes != 9 {
+		t.Fatalf("steps = %+v, want begin and ok of 9 bytes", steps)
 	}
 	steps = nil
 	if err := s.Empty(dir, func(st Step) { steps = append(steps, st) }); err != nil || len(steps) != 0 {

@@ -33569,10 +33569,10 @@ func (s *Space) Empty(dir string, steps Steps) error
     Empty empties dir, the folder of a live pane whose agent is not at work:
     it removes everything in it except the directories a live process may hold,
     the folder itself and Claude Code's per-session tree (claude-<uid>/<cwd
-    slug>/<session>/<scratchpad or tasks>), whose files and deeper folders go.
-    A folder that is not there, or holds nothing to remove, records no step.
-    A root or a folder that is a symlink is refused (a PhaseRefused step,
-    ErrRefused).
+    slug>/<session>/<scratchpad or tasks>, or claude/...), whose files and
+    deeper folders go. A folder that is not there, or holds nothing to remove,
+    records no step. A root or a folder that is a symlink is refused (a
+    PhaseRefused step, ErrRefused).
 
 func (s *Space) Ensure(dir string) error
     Ensure makes dir, a folder of this space's, and its root when they are not
