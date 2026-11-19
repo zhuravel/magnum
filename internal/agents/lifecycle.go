@@ -237,7 +237,9 @@ func (m *Manager) retire(ctx context.Context, s store.Session) error {
 }
 
 // retireAs moves a starting, live or lost session to state to (parked or
-// closed, with closed_at); a session already elsewhere stays.
+// closed, with closed_at); a session already elsewhere stays. Once it moved,
+// its scratch folder goes unless another session owns it (dropScratch): its
+// agent no longer runs.
 func (m *Manager) retireAs(ctx context.Context, s store.Session, to string) error {
 	now := m.now()
 	err := m.d.Store.TransitionSession(ctx, s.ID, []string{store.SessionStarting, store.SessionLive, store.SessionLost}, to,
@@ -249,6 +251,9 @@ func (m *Manager) retireAs(ctx context.Context, s store.Session, to string) erro
 		})
 	if err != nil && !errors.Is(err, store.ErrConflict) {
 		return fmt.Errorf("agents: %s session %d: %w", to, s.ID, err)
+	}
+	if err == nil && slices.Contains(scratchRetired, to) {
+		m.dropScratch(ctx, s)
 	}
 	return nil
 }

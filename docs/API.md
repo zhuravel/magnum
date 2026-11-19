@@ -73,6 +73,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [prview](#prview) | Package prview is a PR of magnum's registry as magnum's screens draw it: the head's CI (CI) and the findings of magnum's last posted review (Findings, Held), so the PR board's CI and FINDINGS columns and the factory screen's say the same of a PR. |
 | [relay](#relay) | Package relay is magnum-relay, the small service that receives a GitHub App's webhook deliveries and keeps them for magnum's daemon, which sleeps behind NAT and cannot receive them itself. |
 | [reveal](#reveal) | Package reveal brings the herdr client to the front of the user's terminal: focus the existing client when there is one, otherwise open a new tab or window running `herdr --session <name>`. |
+| [scratch](#scratch) | Package scratch keeps the agents' scratch work (scratch packages and worktrees, probes' builds, copies of the repository, installs, caches and Claude Code's per-session scratchpads) on the volume of the checkout each agent works in, in a folder magnum empties after each round and removes once no live session owns it (DECISIONS "Agents' scratch work goes to a folder on the checkout's volume that magnum removes"). |
 | [scrub](#scrub) | Package scrub masks the secrets, emails and host names in text before magnum keeps or shows it. |
 | [settings](#settings) | Package settings is the core of the settings screen (`magnum settings`): the typed allowlist of the settings it may change (Fields), what the user config says for each (Snapshot), the roles a draft resolves to after a restart (Preview), and the save: the draft becomes in-place edits of ~/.config/magnum/config.toml (internal/confedit), checked as `magnum config` checks a file, shown as a diff (Plan), then written atomically with the previous file kept in the config history (Commit), and the daemon asked to restart on it when idle (RequestRestart). |
 | [slots](#slots) | Package slots manages the checkouts magnum reviews in: the Talkable pool slots (~/Projects/talkable.reviewN, provisioned once with bin/worktree-setup and reused) and per-PR worktrees for small repositories, next to the repository's main clone whatever it is named (~/Projects/<owner>-<name>__worktrees/pr-N). |
@@ -499,6 +500,19 @@ const (
 	// of, newest first by name.
 	RecoverIDHeads = 300
 )
+const (
+	EventScratchBegin   = "scratch.begin"
+	EventScratchOK      = "scratch.ok"
+	EventScratchFail    = "scratch.fail"
+	EventScratchRefused = "scratch.refused"
+	EventScratchNone    = "scratch.none"
+)
+    The events of the scratch folders: one removal's begin, its end and its
+    failure, and a path refused before anything was removed (info, info, warn,
+    warn), each with the path, its size in bytes and what the removal did
+    (empty, remove, sweep), never its contents; and a pane that gets no folder
+    (warn: its agent writes its scratch where it did before).
+
 const (
 	CodexHookMissing  = "missing"  // no SessionStart hook names HerdrSessionHook
 	CodexHookDisabled = "disabled" // every such hook's [hooks.state] entry has enabled = false
@@ -1649,6 +1663,14 @@ type Deps struct {
 	// HookBin is the magnum binary the panes' hooks run; "" = the layout's
 	// (Layout.Binary). Without either, no pane gets the hook env.
 	HookBin string
+	// Scratch is the daemon's scratch space (scratch.New: the review
+	// daemon's root "r", the factory's "f"): every pane the Manager makes
+	// (EnsureWorkspace, EnsurePane) gets its checkout's and role's folder in
+	// it as TMPDIR, and a Claude pane as CLAUDE_CODE_TMPDIR too
+	// (withScratch); TidyScratch, a retire and SweepScratch empty and remove
+	// them. nil = no scratch folders (a CLI process, a test): the panes keep
+	// the TMPDIR they inherit.
+	Scratch *scratch.Space
 	// HookFailure receives the class of API error a Claude turn ended on,
 	// as the session's own StopFailure hook names it and its screen, read
 	// again (at once, and a second later when it did not show it yet),
@@ -2423,14 +2445,17 @@ func (m *Manager) EnsureWorkspace(ctx context.Context, pr store.PR, slotPath str
     selection, and a fix role whose identity does not resolve fails the call
     before herdr is touched (see paneEnv). With the hook env, an agent role's
     pane also names its agent as the key of its hook events (withAgentKey).
-    Every newly assigned pane gets a sessions row (state starting, agent
-    name/kind or agent_kind "shell", pane/workspace/tab ids, cwd, env_json)
-    and is renamed "PR #N <role>" (TaggedPaneLabel; Deps.OwnerName's owner,
-    such as a factory's "PR-12345", in place of "PR #N"); a new workspace whose
-    root pane cannot be recorded is closed again (nothing else would find it).
-    Live rows whose pane is gone are marked lost first, keeping their session_id
-    for ResumeID. Pane envs are stored in sessions.env_json, so they must not
-    carry secrets (identity.Source.Env never does).
+    With a scratch space (Deps.Scratch), every pane gets its folder there,
+    the same for the role in slotPath in every round, as TMPDIR (and a Claude
+    pane as CLAUDE_CODE_TMPDIR; withScratch). Every newly assigned pane gets
+    a sessions row (state starting, agent name/kind or agent_kind "shell",
+    pane/workspace/tab ids, cwd, env_json) and is renamed "PR #N <role>"
+    (TaggedPaneLabel; Deps.OwnerName's owner, such as a factory's "PR-12345",
+    in place of "PR #N"); a new workspace whose root pane cannot be recorded
+    is closed again (nothing else would find it). Live rows whose pane is
+    gone are marked lost first, keeping their session_id for ResumeID.
+    Pane envs are stored in sessions.env_json, so they must not carry secrets
+    (identity.Source.Env never does).
 
 func (m *Manager) FallbackModel(ctx context.Context, s store.Session, tried []string) (string, bool)
     FallbackModel is the model session s switches to next: the first of its
@@ -2764,6 +2789,9 @@ func (m *Manager) RunShell(ctx context.Context, pr store.PR, role config.Role, p
     The role's session (agent_kind "shell") becomes live with last_prompt_at;
     the run row is the caller's. An agent role is refused with an error.
 
+func (m *Manager) ScratchSpace() *scratch.Space
+    ScratchSpace is the Manager's scratch space (Deps.Scratch; nil for none).
+
 func (m *Manager) SetHookSocket(path string)
     SetHookSocket sets the hook socket (Deps.HookSocket) that every pane the
     Manager makes from now on names, with the binary, as MAGNUM_HOOK_SOCKET
@@ -2924,6 +2952,17 @@ func (m *Manager) Submit(ctx context.Context, run store.Run, text string) error
     its title lacks Title (nameAgent). A shell role refuses with ErrNotAgent
     (see RunShell).
 
+func (m *Manager) SweepScratch(ctx context.Context, checkouts []string) error
+    SweepScratch removes, in the space's roots (those of the folders of the
+    starting, live and lost sessions and those of checkouts, the configured
+    checkouts the caller lists), every folder no such session owns, this process
+    does not hold and that is at least scratch.MinAge old: a folder left by
+    a crash, a pane of a daemon before this one, a session retired while its
+    removal failed. The daemons run it after their reconcile read the live
+    panes, at their start and daily. Nothing outside the roots is touched (a
+    folder under the system's temp directory, a Claude temp folder outside
+    them). Without a space it does nothing.
+
 func (m *Manager) SwitchModel(ctx context.Context, s store.Session, model, reason string) error
     SwitchModel switches the idle agent of session s to model with its kind's
     switch_model command (claude: `/model <model>`) typed into its pane.
@@ -2964,6 +3003,16 @@ func (m *Manager) Tell(ctx context.Context, run store.Run, text string) error
     last_prompt_at set (so the turn the text starts is not taken for someone
     typing). A run without a live agent session fails with ErrNoSession
     (ErrNotAgent for a shell role's pane).
+
+func (m *Manager) TidyScratch(ctx context.Context, pr store.PR) error
+    TidyScratch tidies the scratch folders of pr's sessions at the end of
+    a round, a local review round or a fix cycle: a folder whose owner (a
+    starting, live or lost session of any PR) is at work stays as it is;
+    one whose owners are all idle is emptied, keeping the directories a live
+    process holds (scratch.Space.Empty), so the next round starts with an
+    empty folder; one no such session owns (its sessions parked or closed) is
+    removed whole. Each removal is a step with its begin and its end or failure
+    (EventScratchBegin ...). Without a space it does nothing.
 
 func (m *Manager) TookNoPrompt(ctx context.Context, s store.Session) bool
     TookNoPrompt reports whether live Codex session s never took a prompt
@@ -33298,6 +33347,235 @@ func (o Outcome) String() string
 
 ```
 
+## scratch
+
+```text
+package scratch // import "github.com/zhuravel/magnum/internal/scratch"
+
+Package scratch keeps the agents' scratch work (scratch packages and worktrees,
+probes' builds, copies of the repository, installs, caches and Claude Code's
+per-session scratchpads) on the volume of the checkout each agent works in, in a
+folder magnum empties after each round and removes once no live session owns it
+(DECISIONS "Agents' scratch work goes to a folder on the checkout's volume that
+magnum removes").
+
+Each daemon has a root of its own at the top of a checkout's volume,
+<volume>/.ms/<name> (Review "r", Factory "f"), or <home>/.ms/<name> when
+the checkout is on the home folder's disk, and each pane a folder in it,
+<root>/<id>, whose id is fixed by the checkout and the role (Space.Dir):
+the pane's env names it as TMPDIR (and, for Claude Code, CLAUDE_CODE_TMPDIR),
+so it stays the same for the pane's life and for a session resumed in the same
+checkout. The path stays within MaxPath characters, macOS's own TMPDIR's length,
+because tools put Unix sockets under TMPDIR (Rails' Spring, DRb) and macOS
+caps a socket's path at 104 bytes. A root is never inside a checkout git sees:
+it is the top of a volume or the home folder, and a checkout lives below them.
+
+Everything this package removes is inside a root it checked (a real directory,
+no symlink, named .ms/<name>), and it removes through os.Root, so a symlink is
+removed as a link and never followed: a path that would resolve outside the root
+is refused (ErrRefused). The package is a leaf on the standard library.
+
+CONSTANTS
+
+const (
+	PhaseBegin   = "begin"
+	PhaseOK      = "ok"
+	PhaseFail    = "fail"
+	PhaseRefused = "refused"
+)
+    The phases of one removal (Step.Phase): its begin, its end (ok), its
+    failure, and a path refused before anything was removed.
+
+const (
+	WhatEmpty  = "empty"  // a live pane's folder emptied, its directories kept (Empty)
+	WhatRemove = "remove" // a folder no live session owns removed whole (Remove)
+	WhatSweep  = "sweep"  // an orphan folder a sweep removed (Sweep)
+	WhatReport = "report" // an agent's folder in a round's report folder (RemoveReportFolder)
+)
+    What a removal does (Step.What).
+
+const (
+	ReportFloor int64 = 16 << 20
+	ReportCap   int64 = 64 << 20
+)
+    The bounds of an agent's folder in a round's report folder (AgentFolders):
+    ReportFloor is the size under which a folder stays (a probe's script and
+    its output, evidence, screenshots: kilobytes), ReportCap the size of a
+    report folder past which the round's end warns, naming the agents' folders
+    it removes (copies of the repository, builds, installs and caches are
+    gigabytes). Neither is a key.
+
+const (
+	Review  = "r"
+	Factory = "f"
+)
+    The daemons' root names: each daemon makes, empties and sweeps only its own
+    root (Review's never sees a folder of Factory's, nor the reverse).
+
+const (
+	// Top is the folder at the top of a volume (or in the home folder) that
+	// holds the daemons' roots.
+	Top = ".ms"
+	// MaxPath is the longest scratch folder path a pane gets: macOS's own
+	// TMPDIR (/var/folders/xx/xxxxxxxx/T/) is 49 characters long, and a tool
+	// that puts a Unix socket under TMPDIR (Spring's spring-<uid>/<32-char
+	// hash>, DRb) must stay within macOS's 104 bytes.
+	MaxPath = 49
+)
+const (
+	EnvDir    = "MAGNUM_SCRATCH"
+	EnvTMPDIR = "TMPDIR"
+	// EnvClaude is where Claude Code keeps its per-session scratchpads and
+	// background tasks' output (claude-<uid>/<cwd slug>/<session>/...).
+	EnvClaude = "CLAUDE_CODE_TMPDIR"
+)
+    Env keys a pane's scratch folder is named by. EnvDir is magnum's own,
+    which the removal reads (sessions.env_json keeps it): never TMPDIR, which a
+    kind's or a role's env may set to something else.
+
+const MinAge = time.Hour
+    MinAge is how old a folder no live session owns must be before a sweep
+    removes it (Sweep): one a pane is being made for is younger.
+
+
+VARIABLES
+
+var ErrRefused = errors.New("scratch: refused")
+    ErrRefused is the error of a path outside a root this package checked,
+    a root that is a symlink or not named .ms/<name>, or a folder that is a
+    symlink: nothing is removed.
+
+
+FUNCTIONS
+
+func AgentFolders(dir string, own []string) (folders []Folder, total int64, err error)
+    AgentFolders lists the folders an agent left in report folder dir that
+    may go: every directory at dir's top whose name is none of own (the names
+    magnum writes there itself), that no top-level JSON file of dir (the round's
+    result, its evidence: at most resultLimit each) names as a path ("/<name>"
+    or "<name>/"), and whose size is over ReportFloor. total is the bytes of
+    the whole report folder. A file or a symlink at dir's top is never listed.
+    A dir that is not there lists nothing.
+
+func Env(dir string, claude bool) map[string]string
+    Env is the env that names dir as a pane's scratch folder: EnvDir and TMPDIR,
+    and CLAUDE_CODE_TMPDIR for a Claude Code pane (claude).
+
+func Human(n int64) string
+    Human renders a byte count for an event's message as the screens do
+    (tui.HumanBytes, which this leaf cannot import): "0", "812K", "34M", "1.3G".
+
+func ID(checkout, role string) string
+    ID is the folder id of role's pane in checkout: 8 base32 characters of the
+    sha256 of the cleaned checkout path and the role, the same for every round
+    and every pane of the role there.
+
+func RemoveReportFolder(dir string, f Folder, steps Steps) error
+    RemoveReportFolder removes f, one of AgentFolders' of report folder dir,
+    through an os.Root on dir (a symlink is removed as a link), with its steps.
+    A name that is not one entry of dir's top is refused.
+
+func Size(dir string) int64
+    Size is the bytes of the regular files under dir, never following a symlink
+    below it (doctor's sizes of the roots and the report folders); 0 for a dir
+    that is not there.
+
+
+TYPES
+
+type Folder struct {
+	Name, Path string
+	Bytes      int64
+}
+    Folder is an agent's folder in a round's report folder: its name there,
+    its path and its size.
+
+type Space struct {
+	// Has unexported fields.
+}
+    Space is one daemon's scratch: its root name, the home folder whose disk
+    keeps its roots in the home folder, and the folders it handed out in
+    this process (Ensure), which a sweep never removes while they are held.
+    Safe for concurrent use; a nil *Space has no scratch (Dir fails, Ensure does
+    nothing).
+
+func New(name, home string) *Space
+    New is the Space of the daemon whose root is name (Review, Factory),
+    with home the home folder.
+
+func (s *Space) Dir(checkout, role string) (string, error)
+    Dir is the scratch folder of role's pane in checkout: <Root>/<ID>.
+
+func (s *Space) Empty(dir string, steps Steps) error
+    Empty empties dir, the folder of a live pane whose agent is not at work:
+    it removes everything in it except the directories a live process may hold,
+    the folder itself and Claude Code's per-session tree (claude-<uid>/<cwd
+    slug>/<session>/<scratchpad or tasks>), whose files and deeper folders go.
+    A folder that is not there, or holds nothing to remove, records no step.
+    A root or a folder that is a symlink is refused (a PhaseRefused step,
+    ErrRefused).
+
+func (s *Space) Ensure(dir string) error
+    Ensure makes dir, a folder of this space's, and its root when they are not
+    there (0700 each), and holds it for this process: a sweep never removes a
+    held folder (Remove lets it go). A root or a folder that is a symlink is
+    refused (ErrRefused). A nil space does nothing.
+
+func (s *Space) Held(dir string) bool
+    Held reports whether this process handed dir out (Ensure) and has not
+    removed it since.
+
+func (s *Space) Name() string
+    Name is the space's root name ("" for a nil space).
+
+func (s *Space) Owns(dir string) bool
+    Owns reports whether dir is a folder of this space's (Split).
+
+func (s *Space) Remove(dir string, steps Steps) error
+    Remove removes dir whole, the folder of a pane whose session magnum retired
+    (no live process holds it), and lets it go (Held). A folder that is not
+    there records no step; a symlink is removed as a link.
+
+func (s *Space) Root(checkout string) (string, error)
+    Root is the space's root for a checkout: <its volume's top>/.ms/<name>,
+    or <home>/.ms/<name> when the checkout is on the home folder's disk.
+
+func (s *Space) Roots(dirs []string) []string
+    Roots are the distinct roots of dirs that are folders of this space's,
+    in the order they first come.
+
+func (s *Space) Split(dir string) (root, id string, ok bool)
+    Split is dir's root and id when dir is a folder of this space's:
+    <a root>/<id>, the root's last two elements .ms and the space's name.
+
+func (s *Space) Sweep(roots []string, keep func(dir string) bool, now time.Time, steps Steps) error
+    Sweep removes, in each of roots (the space's: a root checkRoot refuses
+    records a PhaseRefused step and is skipped), every entry keep does not keep,
+    this process does not hold (Ensure) and that is at least MinAge old at now
+    (its own modification time: a symlink's is the link's, removed as a link).
+    A root that is not there is skipped.
+
+func (s *Space) VolumeTop(path string) (top string, home bool, err error)
+    VolumeTop is the top of the volume path is on: the highest directory of
+    path's ancestors on path's device (its deepest existing ancestor's), or the
+    home folder when path is on the home folder's disk. home reports the latter.
+
+func (s *Space) WithDevice(dev func(path string) (uint64, error)) *Space
+    WithDevice is s with dev as its device lookup (tests: fake volumes).
+
+type Step struct {
+	Phase, What, Path string
+	Bytes             int64
+	Err               error
+}
+    Step is one phase of one removal, for the caller's begin/ok/fail events:
+    the path and its size before the removal, never its contents.
+
+type Steps func(Step)
+    Steps receives a removal's steps (nil = none).
+
+```
+
 ## scrub
 
 ```text
@@ -38500,6 +38778,11 @@ func (s *Store) SessionIDHeld(ctx context.Context, sessionID string, except int6
 
 func (s *Store) SessionsByPR(ctx context.Context, prID int64) ([]Session, error)
     SessionsByPR returns every session of a PR, oldest first.
+
+func (s *Store) SessionsInStates(ctx context.Context, states ...string) ([]Session, error)
+    SessionsInStates returns every session in one of states, oldest first (none
+    for no states): the scratch sweep's owners, the starting, live and lost
+    sessions whose panes may still run (agents.Manager.SweepScratch).
 
 func (s *Store) SessionsStartedSince(ctx context.Context, kind string, since time.Time) ([]Session, error)
     SessionsStartedSince returns the sessions of agent kind kind (agent_kind)
