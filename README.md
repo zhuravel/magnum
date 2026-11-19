@@ -256,7 +256,8 @@ Two layers and the App keys:
 
 Magnum keeps its own files where XDG says: the registry, review reports and repository notes in
 `~/.local/share/magnum` (`$XDG_DATA_HOME`), logs, locks, the identities' gh config dirs and the tab-bar
-file in `~/.local/state/magnum` (`$XDG_STATE_HOME`); `magnum config` prints both. `MAGNUM_HOME=<checkout>`
+file in `~/.local/state/magnum` (`$XDG_STATE_HOME`); `magnum config` prints both. The agents' scratch goes to
+`.ms` at the top of each checkout's volume (see "The agents' scratch folders" below). `MAGNUM_HOME=<checkout>`
 keeps them in the checkout's `state/` instead, for development.
 
 `--config FILE` (or `$MAGNUM_CONFIG`) replaces the built-in defaults with a complete file of your own.
@@ -275,6 +276,55 @@ in its environment, next to the identity's gh selection (an App's `GH_CONFIG_DIR
 poll login when a `gh` identity polls, see `poll_identity`), `MAGNUM_NO_FINDINGS_EVENT` and
 `MAGNUM_BLOCKING_EVENT` (the repository's verdict events) and `MAGNUM_REPORT_DIR` (the round's report
 directory).
+
+### The agents' scratch folders
+
+Every pane a daemon makes (a round's roles, the fixer, the factory's roles, the factory's local review rounds)
+gets a scratch folder on the volume of the checkout it works in, as `MAGNUM_SCRATCH` and `TMPDIR` in its
+env, and a Claude pane as `CLAUDE_CODE_TMPDIR` too, where Claude Code keeps its per-session scratchpads (else
+under `/tmp` on the internal disk). The env reaches the pane through herdr's pane env, which your shell
+wrappers inherit; a variable a `[kinds.<name>]` or `[[role]]` `env` sets keeps your value (`MAGNUM_SCRATCH`
+still names the folder). The folder is `<volume>/.ms/<daemon>/<id>`: `<volume>` the top of the checkout's
+volume (`/Volumes/Work`), or the home folder when the checkout is on the home folder's disk; `<daemon>` `r`
+for the review daemon and `f` for the factory, each making, emptying and sweeping only its own; `<id>` eight
+characters fixed by the checkout and the role, so a pane keeps one folder for its life and a session resumed
+in the same checkout finds it again. At most 49 characters, macOS's own `TMPDIR`'s length: tools put Unix
+sockets under `TMPDIR` (Rails' Spring, DRb), and macOS caps a socket's path at 104 bytes. A root is never
+inside a checkout git sees. The judge skill, the fix skill and the reviewer and factory prompts send copies,
+worktrees, builds, installs and caches there (`${MAGNUM_SCRATCH:-$TMPDIR}`); the round's report folder keeps
+its reports, evidence and small artifacts (a probe's script and output, screenshots). `magnum eval` replays
+and the learn loop's and staging resolver's pane agents get no folder: their panes keep the `TMPDIR` they
+inherit.
+
+magnum removes the scratch itself:
+
+- At the end of a round, a factory local review round and a fix cycle, the folders of the PR's panes are
+  emptied once no agent of theirs is at work (a run pending, submitted or working, or herdr showing it working
+  or blocked keeps its folder as it is). An emptied folder keeps the directories a live process holds: the
+  folder itself and Claude Code's session tree (`claude-<uid>/<cwd slug>/<session>/scratchpad` and `tasks`),
+  whose contents go. A resumed conversation needs nothing from it: Claude's and Codex's transcripts are in
+  `~/.claude` and `~/.codex`.
+- When magnum parks or closes a session (a fresh session, a slot's release, a closed PR, an idle park, a local
+  round's release), its folder goes whole unless another starting, live or lost session owns it.
+- At a round's end its agents' folders in the round's report folder go when they are over 16 MiB, none of
+  magnum's own (`local-round`) and named by no JSON file at the report folder's top (a probe the result names
+  stays); a report folder past 64 MiB first gets a `round.report_cap` warning naming them. A round that goes
+  on later (a shutdown, a usage limit, a login, an overload) keeps its report folder. Neither size is a key.
+- A sweep at each daemon's start (after its reconcile or recovery read the live panes) and then daily removes,
+  in its scratch roots, every folder no starting, live or lost session owns, older than an hour, and the
+  agents' folders of the report folders of rounds that ended (no run of the PR in flight, nothing written at
+  the folder's top within the hour).
+
+Every removal is a step with `scratch.begin`, `scratch.ok` or `scratch.fail` (`scratch.refused` for a path
+magnum will not touch), naming the path and its size, never its contents (the factory's are `scratch` events
+of the task). Nothing outside the roots and the report folders is ever removed: a root must be a real
+directory named `.ms/r` or `.ms/f`, every removal goes through `os.Root`, a symlink is removed as a link and
+never followed, and `/tmp`, `/private/tmp/claude-*` and the daemons' own `TMPDIR` are never touched (your own
+Claude sessions keep their scratch there). Panes made before this build keep writing to `/private/tmp` until
+herdr makes them again (the session parks: an idle park, a slot's release, the PR moving slots, a rotation);
+what they left there stays yours to delete. `magnum doctor` warns when a checkout's scratch root is on the
+home folder's disk while another checkout is on another volume, and when the longest folder passes 49
+characters, and shows the size of the scratch roots and of the reports folder.
 
 `[daemon] restart_on_new_build` (default `false`): when `true`, every reconcile looks at the binary
 launchd starts; once a new one passes its check (`<binary> version` and `<binary> config`, as
@@ -8524,6 +8574,7 @@ the GitHub App's webhooks, which the sleeping Mac behind NAT cannot.
 | `internal/relay`, `cmd/magnum-relay` | The webhook relay, a separate service: the signed receiver, the SQLite journal of routing envelopes, the long-polled listing. |
 | `internal/webhooks` | The daemon's reader of the relay's listing (`[webhooks]` shadow mode): curl through execx, the token on stdin. |
 | `internal/jira` | The PR's Jira issue a round hands the judge (`[jira]`): curl through execx, the account's token on stdin, the requirement fields kept, never a comment or a person. |
+| `internal/scratch` | The agents' scratch folders on each checkout's volume: the daemons' roots, a pane's folder and env, emptying, removal and the sweep through `os.Root` (standard library only). |
 
 The full exported API is in [docs/API.md](docs/API.md); live probe notes that shaped the design are in
 [docs/spikes.md](docs/spikes.md); every behavioural decision and the alternative it rejected is in

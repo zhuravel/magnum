@@ -19994,6 +19994,80 @@ skill versions); people add theirs to the sections before it, at the end of the 
     PR's own workflow changes: they carry the blended step now, pass on the base (the daemons hold such a merge;
     only push kept it from them) and fail when `holdMerge` holds nothing.
 
+- **Agents' scratch work goes to a folder on the checkout's volume that magnum removes** (2026-11-19; the
+  operator's direction that day, "should we somehow auto-remove such huge scratches?", self-healing approved by
+  default; internal/scratch). The internal SSD fell to 8.5 GB free: 75 GB were Claude Code's per-session scratch
+  folders under /private/tmp/claude-<uid>/<cwd>/<session>/scratchpad, made by the review agents of a JavaScript
+  repository (copies of the repository and its builds, 2 to 7 GB a session), which Claude keeps under
+  `CLAUDE_CODE_TMPDIR`, /tmp by default, and magnum never set it, so even a pane whose slot was on the work volume
+  wrote its scratch to the internal disk; 171 GB were the folders the agents made in the rounds' report folders
+  (own-head, own-main-merged, own-build, claude-mutations, candidate-scratch, own-jest-cache and more, up to 7.7 GB
+  in one round), where the skill told them to put scratch packages and merged-tree worktrees, "removed after". The
+  operator deleted both by hand; this stops them from coming back, and since the operator moved magnum's work off
+  the internal disk (pools, copies, every watch's clone_root), scratch there is the defect, not only its size.
+  - Where: each daemon has a root at the top of a checkout's volume, `<volume>/.ms/r` for the review daemon and
+    `.ms/f` for the factory (a volume's top: the highest ancestor on the checkout's device; on the home folder's
+    disk, the home folder: `~/.ms/<name>`), and each pane `<root>/<id>`, 8 base32 characters of the sha256 of the
+    checkout and the role. A root is never inside a checkout git sees. The path is at most 49 characters, macOS's
+    own TMPDIR's length, since tools put Unix sockets under TMPDIR (Spring's spring-<uid>/<32-char hash>, DRb) and
+    macOS caps one at 104 bytes; rejected: `<checkout's parent>/.magnum-scratch/<session>`, which a long id makes
+    too long. The id is per checkout and role, never per round: the path is in the pane's env, the end of a
+    round empties the folder instead, and a session resumed in the same checkout gets the same folder. Each
+    daemon makes, empties and sweeps only its own root; rejected: one shared root, where one daemon's sweep would
+    take the other's live folders.
+  - How it reaches a pane: agents.Deps.Scratch (the review daemon's App, set by the daemon command; the factory's
+    runtime and its local rounds' apps, one space so the factory's sweep sees a round's folders held) gives every
+    pane EnsureWorkspace or EnsurePane makes `MAGNUM_SCRATCH` and `TMPDIR`, and a Claude pane `CLAUDE_CODE_TMPDIR`,
+    through herdr's pane env, which the operator's shell wrappers inherit; a `[kinds.*]` or role env that sets
+    one keeps the operator's value (MAGNUM_SCRATCH always names the folder, and the removal reads it from
+    sessions.env_json, never TMPDIR). The folder is made then and again by StartAgent. No kind key: Claude Code's
+    variable is the claude kind's, as the agents package's other Claude-only code. A CLI process, a dry run, an
+    eval replay and the learn and staging pane agents get no folder. The skills and the prompts name it
+    `${MAGNUM_SCRATCH:-$TMPDIR}`, which a pane made before still resolves; such panes write to /private/tmp until
+    herdr makes them again, and their leftovers stay the operator's.
+  - Removal. The end of a round, of a factory local round and of a fix cycle (both daemons') tidies the PR's
+    folders: one whose owner (a starting, live or lost session of any PR) is at work (a run pending, submitted or
+    working, or herdr's last status working or blocked) stays; one whose owners are idle is emptied, keeping the
+    folder and Claude Code's session tree (claude-<uid>/<slug>/<session>/<scratchpad|tasks>), which a live
+    Claude process holds, and removing their contents (rejected: RemoveAll of the folder under a live pane); one
+    no such session owns is removed whole. A retire (parked or closed: Quit, Park, ParkSessions, a forced quit)
+    removes the session's folder unless another such session owns it. A resumed conversation needs nothing from
+    it: the transcripts are in ~/.claude and ~/.codex, the scratchpad is scratch. A sweep at each daemon's start,
+    after its reconcile (review) or recovery (factory) read the live panes, and then daily, removes in its roots
+    (those of the configured checkouts and of the owners' folders) what no owner keeps, this process does not
+    hold and is at least an hour old by its own mtime; a live session's folder stays whatever its age (a long
+    round writes deep inside, and the top folder's mtime does not move). Each removal is a step with
+    scratch.begin, scratch.ok or scratch.fail (scratch.refused for a refused path), naming the path and the size,
+    never the contents.
+  - Guards: a root must be a real directory, not a symlink, named .ms/<name>; every removal goes through
+    os.Root (its RemoveAll), so an entry that is a symlink is removed as a link and its target stays; a path
+    outside the root is refused. Never /tmp, /private/tmp/claude-* or a daemon's own TMPDIR: other sessions keep
+    their scratch there, the operator's own Claude sessions included.
+  - Report folders: an agent's folder in a round's report folder goes only when the round ended (no run of the PR
+    in flight, the PR not claimed or reviewing, nothing written at the folder's top within the hour for the
+    sweep; a round that goes on later, a usage limit, a login or an overload a continue resumes, keeps it), its
+    name is none of magnum's own, no top-level JSON file of the folder names a path inside it (a probe's
+    evidence), and it holds more than 16 MiB (evidence and screenshots are kilobytes, the copies gigabytes). A
+    report folder past 64 MiB at its round's end gets a round.report_cap warning naming those folders first.
+    Neither size is a key. The one folder magnum writes there itself is local-round (pipeline.WriteFactoryRound,
+    the engine at a re-review's setup and before its judge's prompt; pipeline.ReportDirs); everything else is a
+    file at the top: the pipeline's inputs and the roles' reports, post-review's review and replies, the fix
+    loop's report, description copies and CI files (fixwork), the evidence. QA writes under the task's qa run,
+    the learn loop under its run folders and eval under its runs, none in a review report folder. The readers of
+    old report folders (the retro, the learn loop, eval's replays and judge-only copies, the factory's freeze of
+    a local round) read top-level files, and no file at a folder's top is ever removed. The sweep reads only
+    `<reviews>/<owner>/<repo>/<number>/<hex head>`, never the slots' saves beside them, and the factory's local
+    rounds' `<task or PR work>/local-review/<round>-<tag>/reviews/...`.
+  - The skills: the judge's sends copies, builds and caches to the scratch folder from section 0's `result_file`,
+    its probe's scratch package and the merged tree's worktree there; a probe for one PR (its script and output)
+    stays beside `result_file`, so a probe the result names stays where it says. The fix skill, the
+    claude-review and claude-simplify prompts and the factory's shared rules say the same.
+  - doctor: a WARN when a configured checkout of a review slot or a factory copy, and so its scratch root, is on
+    the home folder's disk while another checkout is on another volume; a WARN when the longest folder passes 49
+    characters; the sizes of the scratch roots and of the reports folder.
+  - No migration. This entry lands after cisight's at the end of "Operations"; whichever of keepgoing and this
+    change lands second gets a merge round.
+
 ## The factory (2026-11-03)
 
 `magnum factory` and its first milestone (1a); the design is
