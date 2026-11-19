@@ -19993,6 +19993,88 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestPOnAHeldMergePushesItWithTheWorkflowsTokenAfterTheBoundY, already covered a handed merge that keeps the
     PR's own workflow changes: they carry the blended step now, pass on the base (the daemons hold such a merge;
     only push kept it from them) and fail when `holdMerge` holds nothing.
+- **A required check that passed on the head counts where the rollup leaves it out, and magnum starts CI on a
+  colleague's clean PR whose approval waits only for it** (2026-11-19; amends "A required check that did not
+  run at the head is never green", "The look starts the CI workflow a head's required check did not run in,
+  where the repository names it" and "The poll sees the run of the CI workflow the look started"; the
+  operator's decision on the second part: "Yes, clean ones only"). Two colleagues' PRs in a repository with
+  `ci_dispatch = "ci.yml"` and a required `Completion` were reviewed clean as drafts; once they left draft the
+  approval refused both with "its head's required checks have not run" for good. One had no run of CI at its
+  head (its CI starts only when a PR opens, and magnum started `ci.yml` only on the operator's own PRs and
+  after its own pushes). On the other someone started `ci.yml` by hand on the PR's branch at its head: its
+  `workflow_dispatch` suite passed, `Completion` with it, and the REST check-runs API listed the PR under that
+  run, but GitHub's `statusCheckRollup` was null, of the PR's last commit and of the commit read by its SHA: a
+  suite GitHub does not associate with the PR is in no rollup, and every reader of required checks decided by
+  the rollup alone. The same blind spot ended the look's `ci_dispatch` wait on the operator's own PRs with
+  "its run ended (success) without it" whenever the started run's `Completion` was a plain job of its own
+  suite. The view: where a required check that holds the head when it has no run there (a `[[repo]]
+  required_checks` entry of a repository with `ci_dispatch`, `requiredCIOf`'s strict missing, or a check
+  GitHub's rules require on the PR's base, `enforcedMissing`) names no check in the head's stored checks,
+  the engine reads the head's workflow runs (`github.HeadCheckRuns`: `actions/runs?head_sha=`, each run's
+  branch, head repository and check suite) and the check runs of that name
+  (`commits/<sha>/check-runs?check_name=<name>&filter=all`, each run's app and check suite), and keeps the
+  newest run (latest start, a run not started yet newest, the later id on a tie) whose check suite is a
+  workflow run at the head on the PR's branch whose head lives in the repository itself; where GitHub's rule
+  binds the check to an app (a ruleset's `integration_id`, the classic protection's `app_id`, now kept with
+  the list: `store.GitHubRequiredChecks.Apps`, `github.RequiredChecksOf`), only that app's run counts. A
+  `workflow:<glob>` entry is no check run's name: it counts the newest run at the head on the PR's branch of
+  each workflow file whose file or declared name the glob matches, by its status and conclusion, as one check
+  of that workflow. A name glob of `required_checks` stays with the rollup alone (no check run's name to ask
+  for). Never a fork's: no read for a PR whose head lives in another repository, and no run of a fork's suite.
+  The run joins the head's stored checks as one more rollup context (`store.PR.WithHeadChecks`, the one shared
+  function: tallied, counted in Total, the rollup FAILURE when it failed, PENDING when it runs, SUCCESS for a
+  rollup of no checks), before `ignore_checks` (which leaves it out as any other), so every reader takes the
+  same view: the approval's CI gate and its base-tip comparison (`ciGateOf`, which the standing re-gate and
+  the judge's gate share), the look's CI (`openCI`: autofix = "open"'s green head, the `ci_dispatch` wait,
+  the poll's wait for a start), the board and the factory's screen and CI fix, which read the record from the
+  registry (`pr.<id>.head_checks`). Bounded: once per head and check, as the watch's poll identity (the
+  identity the gates read a base tip's checks as) within the gates' GitHub budget (`autoReadHeld`); a run
+  that has not finished is read again on the poll's cadence, one that finished and none found ten minutes
+  later (`ciViewRecheck`: someone may re-run it at the head, and the newest run wins), or as soon as magnum's
+  start at the head moved (its run seen, ended); a read that failed waits for GitHub's reset or ten minutes.
+  The colleague's start, under `ci_dispatch` and `[[repo]] ci_dispatch_colleagues` (a bool, unset true, the
+  operator's decision): only where the approval's whole decision for the head as it stands refuses with
+  `ciMissingRefusal` and nothing else, read through its own code in `considerAutoApproval` (the registry's
+  facts and the hold, `autoApproveRefusal`; an approval of the round already made; the author lists,
+  `authorRefusal`; every gate of `autoGateRefusal`, the CI gate last), its review of that very head clean by
+  the summary (`roundBlocks` knows nothing to fix), and the approval's GitHub budget holding none of its
+  reads; with the guards of the operator's own PRs: no fork's PR (`startCI` refuses one, for every start
+  now), once per head (`pr.<id>.ci_dispatch`, written before the call, which now keeps `as` and `why`), past
+  `settle_max` after the head moved with nothing of the head running, not under `magnum pause` or a low
+  budget of the start identity, never while a run of the workflow on the PR's branch is in progress, not for
+  a head a run of the workflow ran at already (recorded once as a refusal), never on a PR that changes its
+  own workflows or actions. Events `review.auto_approve_ci_dispatch` ("magnum started ci.yml on #N at
+  <sha7>: its review is clean and the required check Completion has not run"), `_failed` and `_refused`; the
+  poll follows its run as the look's (`awaitCIRuns`), so the approval waits on it as on the operator's. A PR
+  with a standing approval is no candidate, and its re-gate waits out a missing check, so it gets no start.
+  Rejected: the REST check run's `pull_requests` as proof of the branch (GitHub lists a PR whose head SHA
+  matches, another branch's suite at the same commit included); the commit's check-suites list for the
+  suite's branch (it names no workflow file and no head repository, so neither a `workflow:` entry nor a fork
+  could be told; the runs list gives both, so a check that another app posts outside the rollup does not
+  count); a GraphQL read of the commit's check suites (a suite's `branch` cannot tell a fork's branch of the
+  same name); reading as `ci_dispatch_as` (a fixer App would mint a token for every gate pass); starting on a
+  colleague's PR whose summary cannot say it is clean (its verdict line would decide, and that is the
+  operator's call to read). Tests, failing first on the rollup alone (`ciView` a no-op), the start absent
+  ("own PRs only") or the guard removed, each named: TestARequiredCheckOutsideTheRollupCountsWhereItRanOnThePRsBranch
+  (passed approves, failed holds as failing, running waits; another branch's suite, a fork's suite and a suite
+  of no run at the head count for nothing), TestTheNewestRunOfARequiredCheckOutsideTheRollupDecides (both ways,
+  either order GitHub lists them, and a re-run seen ten minutes later),
+  TestTheReadsOfARequiredCheckOutsideTheRollupAreBounded (no second read at a head while its run ended, one
+  per poll while it runs, none for ten minutes after a read that failed, none below the budget floor), TestARequiredWorkflowOutsideTheRollupIsItsNewestRunOnThePRsBranch,
+  TestARequiredCheckBoundToAnAppCountsOnlyThatAppsRunOutsideTheRollup, TestTheChecksOfAForksPRAreItsRollupAlone,
+  TestTheJudgesGateAndTheLooksCISeeTheCheckOutsideTheRollup, TestTheCIDispatchWaitEndsGreenWhenTheCheckIsOnTheHeadOutsideTheRollup
+  (the wait's "ended without it" before; a read not made again when the start's run moved fails it too),
+  TestMagnumStartsCIOnceOnAColleaguesCleanPRWhoseApprovalWaitsOnlyForIt,
+  TestTheApprovalGoesAheadOnTheRunMagnumStartedOnAColleaguesPR and
+  TestMagnumStartsNoCIOnAColleaguesPRWhereTheDecisionOrAGuardHolds (a summary that cannot say, a fix to make,
+  a draft, an author `auto_approve_authors` leaves out, failing when the condition is read from
+  `autoGateRefusal` alone, its own workflows, a run in progress on the branch, a head the workflow ran at, the
+  switch off, a fork's PR, inside the settle) in engine; TestARequiredCheckReadOutsideTheRollupJoinsTheHeadsChecks,
+  TestACheckReadOutsideTheRollupIsLeftOutWhereIgnoreChecksNamesIt and TestTheHeadChecksRecordIsReadFromTheRegistry
+  in store; TestHeadCheckRunsReadsTheRunsAndTheCheckRunsOfEachName, TestHeadCheckRunsFailsWithItsFirstFailedCall
+  and TestRequiredChecksOfReadsTheAppEachCheckIsBoundTo in github; TestCIDispatchColleaguesIsOnUnlessARepoTurnsItOff
+  in config; TestTheBoardShowsARequiredCheckReadOutsideTheRollup in cli; TestTheFactoryReadsARequiredCheckMagnumReadOutsideTheRollup
+  in factory. No migration: the record is a kv row, the apps a field of the kv row GitHub's list was.
 
 ## The factory (2026-11-03)
 

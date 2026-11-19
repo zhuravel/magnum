@@ -5909,6 +5909,13 @@ func (c *Config) CIDispatchAs(fullName string) string
     "" when none does: the look does both as the watch's poll identity, else its
     identity.
 
+func (c *Config) CIDispatchColleagues(fullName string) bool
+    CIDispatchColleagues reports whether magnum starts the CIDispatch workflow
+    of repository fullName ("owner/name", any case) on a colleague's PR whose
+    automatic approval waits for nothing but a required check's missing run,
+    its review of the head being clean (ci_dispatch_colleagues; true unless the
+    [[repo]] block sets it false). It starts nothing where CIDispatch is "".
+
 func (c *Config) CommentIdentity(fullName string) (*Watch, *Identity, error)
     CommentIdentity is the watch that covers repository fullName
     ("owner/name") and the identity `magnum comment` posts on its PRs as:
@@ -8099,6 +8106,15 @@ type Repo struct {
 	// look's rule 11, under autofix = "open"). "" (the default) does both
 	// as the poll identity.
 	CIDispatchAs string `toml:"ci_dispatch_as"`
+
+	// CIDispatchColleagues says whether magnum also starts the CIDispatch
+	// workflow on a PR that is not the operator's (see
+	// Config.CIDispatchColleagues): once per head, as CIDispatchAs, when
+	// the PR is no draft and no fork, magnum's review of its head is clean,
+	// and the required check's missing run is all that holds its automatic
+	// approval. nil (unset) is true, the operator's decision of
+	// 2026-11-19; it does nothing without CIDispatch and auto_approve.
+	CIDispatchColleagues *bool `toml:"ci_dispatch_colleagues"`
 }
     Repo is a [[repo]] block: the repository's verdicts (any watched repository,
     pooled or not) and setup for the per-PR worktrees of a repository
@@ -22522,16 +22538,22 @@ type CIStart struct {
 	Refused  string    `json:"refused,omitempty"`
 	Run      *CIRun    `json:"run,omitempty"`
 	Moved    time.Time `json:"moved,omitzero"`
+	As       string    `json:"as,omitempty"`
+	Why      string    `json:"why,omitempty"`
 }
-    CIStart is the look's start of a PR's CI workflow at Head: the workflow
-    file, when it was asked (At: written before the call, so a start whose
-    end was lost still counts), why it failed (Failed: GitHub's answer as
-    a status, "GitHub answered HTTP 422", never its message; a 403 adds
-    cannotStartWorkflows' words) or why magnum did not start it (Refused, At
-    zero), and its run as the poll last read it (Run: nil, none seen). Moved is
-    when the look found that a run that failed was run again (a re-run by hand,
-    someone's later start at the head: noteRunMoved), which Run is since;
-    the poll waits for it as for the start's (awaitCIRuns).
+    CIStart is the look's start of a PR's CI workflow at Head:
+    the workflow file, when it was asked (At: written before the call,
+    so a start whose end was lost still counts), why it failed (Failed:
+    GitHub's answer as a status, "GitHub answered HTTP 422", never its message;
+    a 403 adds cannotStartWorkflows' words) or why magnum did not start it
+    (Refused, At zero), and its run as the poll last read it (Run: nil,
+    none seen). Moved is when the look found that a run that failed was run
+    again (a re-run by hand, someone's later start at the head: noteRunMoved),
+    which Run is since; the poll waits for it as for the start's (awaitCIRuns).
+    As and Why say who started it and why where the automatic approval did,
+    on a colleague's clean PR (the engine's ci_clean.go): the identity,
+    and "its review is clean and the required check Completion has not run";
+    "" for the look's and a push's starts.
 
 type CallReport struct {
 	Path     string

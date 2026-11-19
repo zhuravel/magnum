@@ -203,7 +203,11 @@ func (b CIBaseCheck) PassedOnBase(name string) bool {
 // zero), and its run as the poll last read it (Run: nil, none seen). Moved
 // is when the look found that a run that failed was run again (a re-run by
 // hand, someone's later start at the head: noteRunMoved), which Run is
-// since; the poll waits for it as for the start's (awaitCIRuns).
+// since; the poll waits for it as for the start's (awaitCIRuns). As and
+// Why say who started it and why where the automatic approval did, on a
+// colleague's clean PR (the engine's ci_clean.go): the identity, and
+// "its review is clean and the required check Completion has not run";
+// "" for the look's and a push's starts.
 type CIStart struct {
 	Head     string    `json:"head"`
 	Workflow string    `json:"workflow"`
@@ -212,6 +216,8 @@ type CIStart struct {
 	Refused  string    `json:"refused,omitempty"`
 	Run      *CIRun    `json:"run,omitempty"`
 	Moved    time.Time `json:"moved,omitzero"`
+	As       string    `json:"as,omitempty"`
+	Why      string    `json:"why,omitempty"`
 }
 
 // CIRun is the newest run of a start's workflow that a dispatch started at

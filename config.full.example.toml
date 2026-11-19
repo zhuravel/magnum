@@ -180,8 +180,8 @@ databases = [
 # Its no_findings_event and blocking_event override the posting identity's verdicts for the repo, and a
 # block with only those, keep_approvals, stakes, max_simplifications, auto_approve_skip_authors,
 # auto_approve_authors, allow_bot_authors, required_checks, ignore_checks, trackers, ci_dispatch,
-# ci_dispatch_as and the readiness keys (prepare, ready, ready_timeout; each replaces the pool's) is valid
-# for a [[pool]] repo too.
+# ci_dispatch_as, ci_dispatch_colleagues and the readiness keys (prepare, ready, ready_timeout; each replaces
+# the pool's) is valid for a [[pool]] repo too.
 #
 # [[repo]]
 # repo = "your-org/your-app"
@@ -210,6 +210,11 @@ databases = [
 #                                         # (once nothing runs there, past settle_max), never on a PR that changes
 #                                         # its own workflows or actions; it also makes a required_checks entry
 #                                         # with no run at the head count as not run; default: none
+# ci_dispatch_colleagues = true           # with ci_dispatch and auto_approve: also start it, once per head, on a
+#                                         # colleague's PR whose review of the head is clean and whose automatic
+#                                         # approval waits only for the required check's missing run (no draft,
+#                                         # no fork, past settle_max, no run of the workflow on its branch in
+#                                         # progress or at its head); false: your own PRs alone; default: true
 # ci_dispatch_as = "zhuravel"             # the [[identity]] that starts ci_dispatch's workflow, where the poll
 #                                         # identity cannot (GitHub answers HTTP 403, as to an App with Actions:
 #                                         # read only); it needs Actions: write (an App, granted on its

@@ -828,6 +828,15 @@ type Repo struct {
 	// look's rule 11, under autofix = "open"). "" (the default) does both
 	// as the poll identity.
 	CIDispatchAs string `toml:"ci_dispatch_as"`
+
+	// CIDispatchColleagues says whether magnum also starts the CIDispatch
+	// workflow on a PR that is not the operator's (see
+	// Config.CIDispatchColleagues): once per head, as CIDispatchAs, when
+	// the PR is no draft and no fork, magnum's review of its head is clean,
+	// and the required check's missing run is all that holds its automatic
+	// approval. nil (unset) is true, the operator's decision of
+	// 2026-11-19; it does nothing without CIDispatch and auto_approve.
+	CIDispatchColleagues *bool `toml:"ci_dispatch_colleagues"`
 }
 
 // RequiredWorkflowPrefix marks a required_checks entry naming a whole
@@ -839,7 +848,7 @@ const RequiredWorkflowPrefix = "workflow:"
 // (everything but repo, the verdicts, readiness, keep_approvals, stakes,
 // max_simplifications, auto_approve_skip_authors, auto_approve_authors,
 // allow_bot_authors, required_checks, ignore_checks, trackers,
-// ci_dispatch and ci_dispatch_as).
+// ci_dispatch, ci_dispatch_as and ci_dispatch_colleagues).
 func (r Repo) worktreeKeys() bool {
 	return len(r.Setup) > 0 || len(r.Teardown) > 0 || r.WTHooks != nil || len(r.CopyFiles) > 0 || len(r.StripEnv) > 0 || len(r.Env) > 0
 }
@@ -1405,6 +1414,19 @@ func (c *Config) CIDispatchAs(fullName string) string {
 		return r.CIDispatchAs
 	}
 	return ""
+}
+
+// CIDispatchColleagues reports whether magnum starts the CIDispatch
+// workflow of repository fullName ("owner/name", any case) on a
+// colleague's PR whose automatic approval waits for nothing but a required
+// check's missing run, its review of the head being clean
+// (ci_dispatch_colleagues; true unless the [[repo]] block sets it false).
+// It starts nothing where CIDispatch is "".
+func (c *Config) CIDispatchColleagues(fullName string) bool {
+	if r := c.RepoFor(fullName); r != nil {
+		return boolOr(r.CIDispatchColleagues, true)
+	}
+	return true
 }
 
 // IgnoreChecks returns the checks magnum treats as absent wherever it

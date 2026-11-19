@@ -1,0 +1,149 @@
+package engine
+
+// Starting the CI workflow on a colleague's clean PR (DECISIONS "A required
+// check that passed on the head counts where the rollup leaves it out, and
+// magnum starts CI on a colleague's clean PR whose approval waits only for
+// it", the operator's decision of 2026-11-19: "Yes, clean ones only"). A
+// repository whose CI runs only when a PR opens gives a
+// colleague's later push no run of the check GitHub requires, and magnum
+// started the [[repo]] ci_dispatch workflow only on the operator's own PRs
+// and after its own pushes, so a colleague's PR that magnum reviewed clean
+// waited for the check with no end: "its head's required checks have not
+// run (magnum approves it once they pass)". Now, under ci_dispatch and
+// ci_dispatch_colleagues (true by default), the automatic approval starts
+// the workflow on such a PR when its whole decision for the head as it
+// stands (considerAutoApproval: the registry's facts and the hold,
+// autoApproveRefusal; an approval already made for the round; the author
+// lists, authorRefusal; every gate of autoGateRefusal, the CI gate last)
+// refuses with ciMissingRefusal and nothing else, its review of that very
+// head is clean, the auto-approval's GitHub budget holds none of its reads,
+// and the guards of the operator's own PRs hold: never a draft (the
+// decision refuses one) or a fork's PR (startCI), once per head
+// (kvPRCIStart, written before the call), after the settle (settle_max
+// since the head moved, nothing of the head still running), not while
+// `magnum pause` holds the look's starts or the start identity's budget is
+// low, never while a run of the workflow on the PR's branch is in progress
+// (a start cancels it), not at all for a head a run of the workflow ran at
+// already (recorded once), and never on a PR that changes its own
+// workflows or actions (the decision refuses it first, startCI too). The
+// start goes as startCI's (ci_dispatch_as, else the watch's poll
+// identity), with review.auto_approve_ci_dispatch and its _failed and
+// _refused events; its record keeps who started it and why (ciStart.As,
+// ciStart.Why), and the poll follows its run as it follows the look's
+// (awaitCIRuns), so the approval waits on it as on the operator's.
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/github"
+	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/textx"
+)
+
+// startCleanCI starts [[repo]] ci_dispatch's workflow on c, a colleague's
+// PR whose automatic approval as id after magnum's round sum the whole
+// decision refuses with refusal, when refusal is ciMissingRefusal and the
+// guards hold (see the file's comment); else it does nothing, and a later
+// pass decides again.
+func (e *Engine) startCleanCI(ctx context.Context, c store.RepoPR, sum store.ReviewSummary, id *config.Identity, refusal autoRefusal) {
+	pr, full := c.PR, c.Repo
+	workflow, w := e.cfg.CIDispatch(full), e.cfg.WatchFor(full)
+	switch {
+	case refusal.why != ciMissingRefusal, workflow == "", w == nil, !e.cfg.CIDispatchColleagues(full), e.ownPR(pr), e.d.DryRun:
+		return
+	case sum.SHA != pr.HeadSHA:
+		return // the review is not of the head as it stands
+	}
+	if blocks, known := roundBlocks(sum, ""); blocks || !known {
+		return // its review is not clean
+	}
+	if s := e.ciStartAt(ctx, pr); !s.At.IsZero() || s.Refused != "" {
+		return // once per head
+	}
+	now := e.now()
+	if now.Before(pr.HeadChangedAt.Add(e.openSettle().Max)) || headChecksRun(pr) || e.userPause(ctx) != "" {
+		return // the settle, and `magnum pause`
+	}
+	identity := e.ciDispatchIdentity(full, *w)
+	if _, low := e.githubLow(identity); low || e.autoReadHeld(id.Name, pr.ID) {
+		return
+	}
+	repo, short := repoOf(full), textx.ShortSHA(pr.HeadSHA)
+	what := cmp.Or(refusal.missing, "a required check")
+	acts := e.ciActions(identity) // ci_actions.go: the read and the start share one token
+	defer acts.end()
+	words := ciWords{
+		kind: "review.auto_approve_ci_dispatch",
+		why:  "its review is clean and the " + what + " has not run",
+		refused: func(why string) string {
+			return fmt.Sprintf("magnum does not start %s on #%d at %s: %s", workflow, pr.Number, short, why)
+		},
+		failed: func(identity, why string) string {
+			return fmt.Sprintf("magnum's start of %s on #%d at %s as %s failed: %s", workflow, pr.Number, short, identity, why)
+		},
+	}
+	words.started = func(string) string {
+		return fmt.Sprintf("magnum started %s on #%d at %s: %s", workflow, pr.Number, short, words.why)
+	}
+	if pr.IsCrossRepo { // startCI refuses it, once for the head: no run of the repository's is read for it
+		e.startCI(ctx, acts, repo, pr, workflow, words)
+		return
+	}
+	runs, ok := e.cleanCIRuns(ctx, acts, repo, workflow)
+	if !ok {
+		return
+	}
+	if slices.ContainsFunc(runs, func(r github.WorkflowRun) bool { return r.HeadSHA == pr.HeadSHA }) {
+		s := ciStart{Head: pr.HeadSHA, Workflow: workflow, Refused: "a run of " + workflow + " ran at the head already", As: identity, Why: words.why}
+		if e.writeCIStart(ctx, pr, s) {
+			e.event(ctx, "info", prSubject(repo, pr.Number), words.kind+"_refused", words.refused(s.Refused),
+				map[string]any{"head": pr.HeadSHA, "workflow": workflow, "identity": identity})
+		}
+		return
+	}
+	if branch := deref(pr.HeadRef); branch != "" && slices.ContainsFunc(runs, func(r github.WorkflowRun) bool { return r.HeadBranch == branch && !r.Done() }) {
+		return // a start would cancel it: the next pass looks again
+	}
+	e.startCI(ctx, acts, repo, pr, workflow, words)
+}
+
+// headChecksRun reports whether a check of pr's head has not finished, by
+// its stored checks: the settle waits for them.
+func headChecksRun(pr store.PR) bool {
+	return pr.CI != nil && pr.CI.SHA == pr.HeadSHA && slices.ContainsFunc(pr.CI.Checks, func(c store.CheckResult) bool {
+		return c.State == store.CheckPending
+	})
+}
+
+// cleanCIRuns reads the newest runs of workflow of repo, of every branch
+// (RecentRuns), in the batch acts; ok is false when they were not read (no
+// client that lists them; a failed read, logged at info).
+func (e *Engine) cleanCIRuns(ctx context.Context, acts *ciActions, repo store.Repo, workflow string) ([]github.WorkflowRun, bool) {
+	gh, err := acts.client(ctx)
+	switch {
+	case errors.Is(err, errNoGitHub):
+		return nil, false
+	case actionsRefused(err):
+		return nil, true // no read can come: startCI records why the start cannot either, once for the head
+	case err != nil:
+		e.log.Info("auto approval: the newest runs of the CI workflow", "repo", repo.FullName(), "workflow", workflow, "err", err)
+		return nil, false
+	}
+	l, ok := gh.(recentRunLister)
+	if !ok {
+		return nil, false
+	}
+	runs, err := l.RecentRuns(ctx, repo.Owner, repo.Name, workflow)
+	if err != nil {
+		if ctx.Err() == nil {
+			e.log.Info("auto approval: the newest runs of the CI workflow", "repo", repo.FullName(), "workflow", workflow, "err", err)
+		}
+		return nil, false
+	}
+	return runs, true
+}

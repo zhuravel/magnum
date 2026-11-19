@@ -1462,8 +1462,8 @@ stages = [
 # Its no_findings_event and blocking_event override the posting identity's verdicts for the repo, and a
 # block with only those, keep_approvals, stakes, max_simplifications, auto_approve_skip_authors,
 # auto_approve_authors, allow_bot_authors, required_checks, ignore_checks, trackers, ci_dispatch,
-# ci_dispatch_as and the readiness keys (prepare, ready, ready_timeout; each replaces the pool's) is valid
-# for a [[pool]] repo too.
+# ci_dispatch_as, ci_dispatch_colleagues and the readiness keys (prepare, ready, ready_timeout; each replaces
+# the pool's) is valid for a [[pool]] repo too.
 #
 # [[repo]]
 # repo = "your-org/your-app"
@@ -1536,6 +1536,17 @@ stages = [
 #                                         # also reads the runs at an own PR's head and re-runs, once per head, a
 #                                         # run that started no job (autofix = "open"); default: the watch's poll
 #                                         # identity
+# ci_dispatch_colleagues = true           # with ci_dispatch and auto_approve: magnum also starts ci_dispatch's
+#                                         # workflow (as ci_dispatch_as, else the poll identity) on a PR that is
+#                                         # not yours, once per head, when its review of that head is clean and
+#                                         # the required check's missing run is all that holds the automatic
+#                                         # approval (no draft, no fork, the author lists, every other gate, the
+#                                         # hold and the GitHub budget let it), past settle_max with nothing
+#                                         # running at the head, never while a run of the workflow on the PR's
+#                                         # branch is in progress, not for a head it ran at already, never on a
+#                                         # PR that changes .github/workflows/ or .github/actions/; the approval
+#                                         # then waits on that run; false starts it on your own PRs alone;
+#                                         # default: true
 # prepare = ["bin/rails db:test:prepare"] # readiness, as on [[pool]]
 # ready = ["bin/rails runner 'ActiveRecord::Base.connection'"]
 # ready_timeout = "5m"
