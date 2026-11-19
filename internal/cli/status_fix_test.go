@@ -699,6 +699,36 @@ func TestTheStatusCardSaysWhatToDoPerThread(t *testing.T) {
 	}
 }
 
+// A loop of the factory's that goes on beside a reversal (its fixer at
+// work on cycle 2) carries the reversal as a call in magnum's thread: the
+// card names it while the loop runs, in the words its carried calls use
+// (the factory's FixCalls), and nothing is raised on magnum's PR row.
+func TestTheStatusCardNamesTheCallsARunningFactoryLoopCarries(t *testing.T) {
+	_, st, d, now := statusFixture(t)
+	f := newFixFactory(t, st, d.Layout)
+	_, pr := inspSeedPR(t, st, trialRepo, 3, store.PRReviewed, nil)
+	f.own(pr)
+	f.work(trialRepo, 3, registry.PRWorkFixing, 2, nil)
+	holds := filepath.Join(d.Layout.FactoryPRWork(trialRepo, 3), "holds")
+	if err := os.MkdirAll(holds, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(holds, "review-threads.json"), []byte(`[{"id":"","comment_id":4400000911,`+
+		`"location":"app/models/offer.rb:43"}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.file(trialRepo, 3, "loop.json", map[string]any{"work": 3, "started_at": now.Add(-time.Hour), "by": "autofix",
+		"report": "/elsewhere/fx-fixer.md", "carried": []map[string]any{{"report": filepath.Join(holds, "reversals.md"),
+			"needs_you": []string{"4400000911 P2 app/models/offer.rb:43: not fixed. The author's call: magnum's re-review asks to change the " +
+				"lines a local round had the fixer change, and the fixer leaves them until you decide which way they go."}}}})
+	card, _ := statusCard(t, d, trialRepo+"#3")
+	call := "decide magnum's P2 on app/models/offer.rb:43: the review leaves the choice to you; reply with yours at " +
+		"https://github.com/zhuravel/trial/pull/3#discussion_r4400000911"
+	if !strings.Contains(card, "cycle 2 of 3") || !strings.Contains(card, "\n             "+call) {
+		t.Errorf("the card of the factory's loop at work lacks its carried call %q:\n%s", call, card)
+	}
+}
+
 // The twin of TestTheStatusCardSaysWhatToDoPerThread for a PR the factory
 // fixes: a loop of the factory's that ended needing you raised its
 // attention on magnum's PR row in the same words (fixwork.LoopNeedsText),

@@ -481,7 +481,9 @@ func (e *Engine) promptTurn(ctx context.Context, w registry.PRWork, run *fixRun,
 			next.Identity = run.role.Identity
 			next.Local = local
 			e.placeReview(w, run, next.Report)
-			e.handOthers(ctx, w, run, l, read, next.Report)
+			if _, err := e.handOthers(ctx, w, run, l, read, next.Report); err != nil {
+				return err // fix_reversal.go: no prompt without the threads the loop holds
+			}
 			return e.writeTurn(w, next)
 		}})
 	var wait *runtime.WaitError

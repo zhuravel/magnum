@@ -69,8 +69,14 @@ type fixLoop struct {
 	Carried   []fixwork.FixCarry     `json:"carried,omitempty"`
 	Waits     []string               `json:"waits,omitempty"`
 	Optional  []fixwork.OptionalCall `json:"optional,omitempty"`
-	ReReview  *fixReReview           `json:"rereview,omitempty"`
-	Attention *loopAttention         `json:"attention,omitempty"`
+	// Holds are magnum's own threads the loop holds for you: the reversals
+	// it went on beside (fix_reversal.go), each also a call it carries
+	// (Carried, Calls). Every cycle's external file names them (Held), so
+	// its fixer leaves them alone, until your decision in one lifts its
+	// hold (handOthers).
+	Holds     []fixwork.HeldThread `json:"holds,omitempty"`
+	ReReview  *fixReReview         `json:"rereview,omitempty"`
+	Attention *loopAttention       `json:"attention,omitempty"`
 	// Over is the attention an earlier loop's held end raised on magnum's
 	// PR row that this loop started over, while it is not lifted (nil after
 	// a push: magnum's re-review of it replaces that attention). A failed or

@@ -4974,7 +4974,13 @@ stages = [
   the judge alone on a round clean at the pushed head and builds a full re-review on any other. Magnum's public P0 to
   P2 findings of that re-review that no local finding was near are kept as the cycle's escapes (`fix-escapes.json` in
   the PR work's folder, `fix.escapes`; the next cycle fixes them as any finding), and one on the lines of a local
-  finding the fixer fixed in the cycle is an oscillation that needs you. A CI fix and a merge of the parent run no
+  finding the fixer fixed in the cycle is an oscillation, a reversal, that needs you and holds only its own thread:
+  beside other findings of the re-review (or its description finding) and with cycles left, the loop goes on with
+  them (`fix.reversal`), the reversal carried as a call in Magnum's thread, which each next cycle's external file
+  names as `held` for the fixer to leave alone, until your reply there, which the next fixer builds as your decision;
+  `magnum status` and the factory screen's loop row name the calls it carries, and `magnum fix --decide` takes such a
+  thread once the loop ended. With nothing else left it ends needing you; at the cap the cap's words come first, then
+  the reversal's. A CI fix and a merge of the parent run no
   local round; `false` pushes every change without one. A
   cycle counts once in `magnum stats` and the improvement loop however many turns its rounds took. A
   `[[factory.repo]]`'s `fix_copies` (0 to 10, default 0) sets copies of the repository apart for

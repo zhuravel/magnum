@@ -35,6 +35,7 @@ import (
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/factoryread"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
 	"github.com/zhuravel/magnum/internal/tui"
@@ -873,6 +874,7 @@ func fixingWait(st PRState, n int) prWait {
 	case st.Fix.Cycle > 0:
 		what += fmt.Sprintf(" (cycle %d of %d)", st.Fix.Cycle, st.Fix.Cap)
 	}
+	what += carriedWaits(st) // fix_reversal.go: the calls the loop carries while it runs
 	w := waitsWait("agent", what, clauseShort(what), "")
 	w.mark = tui.MarkWorking
 	return w
@@ -900,7 +902,7 @@ func rereviewWait(st PRState, n int) prWait {
 	what := fmt.Sprintf("magnum re-reviews #%d at %s", n, at)
 	switch {
 	case rereviewRuns(st):
-		w := waitsWait(waitMagnum, what+cycle, clauseShort(what+cycle), "")
+		w := waitsWait(waitMagnum, what+cycle+carriedWaits(st), clauseShort(what+cycle), "")
 		w.mark = tui.MarkWorking
 		return w
 	case slices.Contains(store.InFlightStates, st.State):
@@ -914,7 +916,26 @@ func rereviewWait(st PRState, n int) prWait {
 	default:
 		what += " next: its round waits to start"
 	}
-	return waitsWait(waitMagnum, what+cycle, clauseShort(what+cycle), "")
+	return waitsWait(waitMagnum, what+cycle+carriedWaits(st), clauseShort(what+cycle), "")
+}
+
+// carriedWaits says, after the words of PR st's fix loop at work, the calls
+// the loop carries while it runs ("; 1 call waits for you": a reversal it
+// goes on beside, fix_reversal.go, or the calls of its earlier cycles),
+// counted by their threads; "" for none.
+func carriedWaits(st PRState) string {
+	threads := map[string]bool{}
+	for _, c := range st.Fix.Carried {
+		for _, entry := range c.NeedsYou {
+			if n, ok := fixwork.ReadNeedsYouEntry(entry); ok && n.ID != "" {
+				threads[n.ID] = true
+			}
+		}
+	}
+	if len(threads) == 0 {
+		return ""
+	}
+	return "; " + textx.Count(len(threads), "call waits", "calls wait") + " for you"
 }
 
 // rereviewAt is the head PR st's fix loop waits on magnum's re-review of:

@@ -324,7 +324,7 @@ func TestASecondReadOfTheSameReReviewWritesNoSecondEscapeRecord(t *testing.T) {
 	if l.ReReview == nil {
 		t.Fatal("the loop's record names no re-review")
 	}
-	again := r.e.localEscapes(context.WithoutCancel(r.ctx), w, l.ReReview, tu)
+	again := reversalWords(r.e.localEscapes(context.WithoutCancel(r.ctx), w, l.ReReview, tu))
 	if !strings.Contains(again, "P2 app/models/offer.rb:43") || !strings.Contains(again, "oscillation") {
 		t.Errorf("the second read says %q, want the same reversal's end", again)
 	}

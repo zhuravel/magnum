@@ -33243,6 +33243,53 @@ skill versions); people add theirs to the sections before it, at the end of the 
     lock of the pool's main clone (another gitx client's lock), and LockFetch and a fetch of the clone wait for each
     other. Installs: `magnum daemon-restart --drain`. Non-test files of internal/engine changed. A new key,
     `[staging] stale_cleanup`; no migration, no new dependencies.
+- **A fix loop goes on beside a reversal** (2026-11-19, the operator's decision, his own answer "do as recommended": a
+  pending call or an oscillation never stops work that does not depend on it, and the loop goes on and carries the
+  call). A factory loop on an own PR, at cycle 2 of 5, pushed; magnum's re-review posted new P1s the fixer could fix
+  and a P2 on the lines of a local finding the fixer fixed in the cycle (a reversal, an oscillation). The reversal's
+  words ended the whole loop needing you, and it held for 12 hours, though none of the other findings depended on it.
+  - The work (fix_reversal.go). Magnum's last review counts the reversals among its findings, so they come out first:
+    the review and the posted round are matched by the review's id on GitHub (store.ReviewSummary.ReviewID and
+    PostedRound.ReviewID, which fix-escapes.json keeps from now on; neither may be 0), and its counts lose one at each
+    reversal's priority. With findings beyond the reversals, or the `Description: ✗` line, and cycles left, the loop
+    runs its next cycle on them (`fix.reversal`: "the loop goes on with 1 finding; 1 reversal waits for you at P2
+    app/models/offer.rb:43"); earlier findings still open alone are no such work, as the next cycle's rule reads them.
+    At the cap with such work it ends as capped, the cap's words first, then the reversal's, then the calls (before,
+    the reversal ended the loop before the cap was read, with no cap words). With no other work, or a review that is
+    not the posted round's, it ends as before, needing you in the reversal's words.
+  - The thread. A reversal is in magnum's own thread, and the calls that wait beside a loop (fixwork.CallsBeside, the
+    external file's `waits`) mark only other reviewers' threads: magnum's review that stands names the finding, and
+    the skill makes every finding it names one of the run's. This amends CallsBeside's reasoning for this case: the
+    loop holds magnum's own thread. It is the one thread magnum's posted review started at the reversal's path and
+    line, found in the loop end's one read of the PR's threads (its first comment by one of magnum's logins, of that
+    review's id); none, or two, end the loop as before: no call is carried that nothing can decide. The reversal is
+    carried as an author's call in magnum's thread (an entry in the factory's words under the loop's Carried, which
+    the holds' threads file, holds/review-threads.json in the PR work's folder, places in magnum's thread), its thread
+    joins the loop's Calls (dated at the carry) and its Holds. Each next cycle's external file lists the held threads
+    under `held` (their first comment's id and link, place and priority), also when its read of the other reviewers
+    fails (the file then holds them alone; one that cannot be written makes the prompt wait), and the skill has the
+    fixer leave them: no verdict, no fix, no reply, no change of their lines either way, and no line of the report.
+    Your reply in a held thread after the carry is your decision: that cycle's file lists the thread under
+    `decisions` instead, the hold lifts, the loop carries that call no more, and a decision the fixer does not build
+    goes back to you, as any does. A new loop (`magnum fix` after an end) starts with no holds: the end asked you to
+    decide first.
+  - While the loop runs nothing is raised on magnum's PR row (raising carried calls was rejected before: startFix
+    would refuse the next cycle). `magnum status` names the calls the factory's running loop carries, in any of its
+    phases (FixCalls), and the factory screen's loop row adds "; 1 call waits for you". `magnum fix --decide` on a
+    held thread while the loop runs (at work, in its re-review, or its next cycle in line) is refused with nothing
+    posted, naming the step: wait for the loop's end, which asks you for the thread; --decide takes it then.
+    Rejected: posting your reply while the loop runs, which a gh fixer at work would take for its own word (fixBusy).
+  - The engine needs no change: it has no reversal stop (internal/engine has no reversal code).
+  - Rows, each failing first, with its mutant: TestAReversalBesideNewWorkGoesOnHoldingItsThread (today's stop on any
+    reversal; the file's hold mark cut; and no raise while the loop runs), TestAReversalAloneEndsTheLoopAsBefore (found
+    not reduced: a cycle with no work), TestAReversalWhoseThreadIsNotFoundEndsTheLoopAsBefore, TestAReversalAtTheCap
+    (with work: no cap words today; alone: as before), TestTheHeldReversalStaysACallThroughTheNextCycle (the carry
+    dropped: the loop ends clean), TestYourAnswerInAHeldThreadIsADecisionTheNextFixerBuilds (the hold kept after your
+    decision), TestDecideOnAThreadARunningLoopHoldsSaysToWaitForItsEnd (no refusal: "ask again after it ends", or no
+    call in thread), TestAFailedReadOfTheOthersStillNamesTheHeldThread (no file on a failed read: the prompt waits),
+    TestTheFixSkillLeavesAHeldThreadAlone (the words removed), TestTheStatusCardNamesTheCallsARunningFactoryLoopCarries
+    and TestALoopsRowSaysTheCallsItCarries. The fix skill reaches the fixer at `magnum factory install --drain`. No
+    migration, no new key, no new dependencies.
 
 ## Learned rules
 

@@ -1213,7 +1213,9 @@ func statusFixerPanes(ctx context.Context, d statusDeps, r statusReport, now tim
 // factory's loop while it runs (as magnum's row would have it, with the
 // factory's fixer role: factoryread.FixLoop.State) and your opt-out of its
 // fixes, marked Factory, and the words when its loop cannot be read
-// (Unread); for every other PR, magnum's rows (statusFix). Either way the
+// (Unread), and the calls it carries while it runs (FixCalls: a reversal it
+// goes on beside, which raises nothing on magnum's PR row); for every other
+// PR, magnum's rows (statusFix). Either way the
 // calls of an attention that ended a loop are the attention's (why), and
 // the owner's fixer at work with no loop at work (panes) works on a prompt
 // of yours (OnYourPrompt).
@@ -1235,6 +1237,10 @@ func statusFixBy(ctx context.Context, d statusDeps, owners fixOwners, panes fixe
 		row = &st
 	}
 	view := statusFixView(row, why, pr, repo)
+	if view != nil && row != nil && len(view.NeedsYou) == 0 && len(row.Carried) > 0 && repo != "" {
+		// the calls the loop carries while it runs (a reversal it goes on beside), in its words: none is raised on magnum's row
+		view.NeedsYou = engine.FixCalls(*row, pr.URL, fmt.Sprintf("%s#%d", repo, pr.Number))
+	}
 	if view == nil && unread != "" {
 		view = &statusFixLoop{}
 	}
