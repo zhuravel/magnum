@@ -90,6 +90,15 @@ func ResolveCall(thread, url string) FixCall {
 	return FixCall{Thread: thread, URL: url, Action: "resolve magnum's thread, already answered: " + url}
 }
 
+// MagnumsThread reports whether c is a call in one of magnum's threads, as
+// its words say: a FixedCall, DeclinedCall or AuthorsCall made there, or a
+// ResolveCall. A call in another reviewer's thread, and a conflict (no
+// thread), is none.
+func MagnumsThread(c FixCall) bool {
+	return c.Thread != "" && (strings.HasPrefix(c.Action, "decide magnum's ") || strings.HasPrefix(c.Action, "resolve magnum's thread") ||
+		strings.Contains(c.Action, " in magnum's thread and resolve it: "))
+}
+
 // ConflictCall is the call of a conflict with the PR's base that the fixer
 // left to the author: a product decision it would not make, so it aborted
 // its merge of the base. The author merges the base on the PR's page url

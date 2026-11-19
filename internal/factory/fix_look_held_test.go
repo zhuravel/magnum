@@ -206,6 +206,38 @@ func TestTheLooksRaiseBesideAHeldLoopKeepsItsCalls(t *testing.T) {
 	}
 }
 
+// The look raised rev-ann's item beside a loop held for two calls; a later
+// push settled one (its thread of magnum's is resolved now), and you
+// answered the item. The lift puts the loop's attention back with the call
+// still open alone, as the look's whole read shows the calls (freshCalls'
+// rule), and the loop's record takes those words, so `magnum fix --done` on
+// what magnum's row then says lifts it. Before, the lift raised the end's
+// words again, the settled call with them.
+func TestTheLooksLiftLeavesOutACallSettledSinceTheRaise(t *testing.T) {
+	r, th, calls := heldOnCallsBesideTheLook(t, 2)
+	settled := r.heldThreadAt(4400000912, 44)
+	settled.Resolved = true
+	r.threads.set(7, answerIn(th, 4322458400), r.heldCallThread(), settled)
+	r.readAgain() // the look reads your answer, and the resolved thread
+	raises := r.raises()
+	if len(raises) != 2 || raises[1].Cause != causeNeedsYou || !strings.Contains(raises[1].Why, calls[0].Action) ||
+		strings.Contains(raises[1].Why, calls[1].Thread) {
+		t.Fatalf("raises = %+v, want the held loop's attention raised again with the open call alone", raises)
+	}
+	if l, ok, err := r.e.readLoop(r.work(r.w.ID)); err != nil || !ok || l.Attention == nil || l.Attention.Why != raises[1].Why {
+		t.Fatalf("the loop's record %+v (%v, %v), want the restored words as its end's attention", l.Attention, ok, err)
+	}
+	r.clock.Add(time.Minute)
+	r.tick() // the look reads magnum's answer
+	seen := store.Deref(r.wantRow(store.PRNeedsAttention).LastError)
+	if _, err := r.e.doneFix(r.ctx, FixDonePayload{PRRef: shopPR, Seen: seen}); err != nil {
+		t.Fatalf("--done on the restored attention %q: %v", seen, err)
+	}
+	if w := r.work(r.w.ID); w.Phase != registry.PRWorkIdle {
+		t.Errorf("the loop is %s after --done, want idle", w.Phase)
+	}
+}
+
 // After the look's lift put the held loop's attention back, `magnum fix
 // --done` on what you saw lifts it, as it lifts any of the loop's: the loop
 // goes idle, and magnum is asked to lift the attention in its words.

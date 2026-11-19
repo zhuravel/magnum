@@ -33352,6 +33352,21 @@ skill versions); people add theirs to the sections before it, at the end of the 
     in internal/factory (five calls: the raise is kept whole, and magnum's row counts five; mutant: every call joined,
     as before) and TestALookRaiseBesideManyCallsCountsThoseItCannotName in internal/attention (mutant: the older
     words' count dropped).
+  - P3-3 (concern 2): the lift's restore raised the held end's words again, even for calls a later push settled. It
+    now restores them as the look's whole read shows them (freshWhy: freshCalls' rule over the read the lift already
+    requires, ledger's Read.Mine, and no GitHub read of its own, KF1 of the brief check): a call in one of magnum's
+    threads (attention.MagnumsThread, by the call's words) that the read no longer lists open asks nothing and goes.
+    A call the read cannot settle stays (another reviewer's thread, a conflict, a thread whose answer the ledger's
+    read does not class, so an answered thread is not turned into a resolution as freshCalls would), and every call
+    stays when no whole read is at hand (failed, cut, or of another head). The loop's own words before the calls
+    and the rest after them stay as they are. The loop's record takes the restored words as its end's attention
+    before the ask, so `magnum fix --done`, the screens and the restore's answer match the row; a record that cannot
+    be written asks nothing until the next look. The raise beside the loop names its calls by the same rule
+    (heldWhy), which changes the first build's raise: a call settled before the raise is not raised either, and with
+    no call left the lift puts the row back to reviewed, as before the branch. Rows:
+    TestTheLooksLiftLeavesOutACallSettledSinceTheRaise (mutants: the end's words restored as they were; the record
+    not updated, so --done refused the row's words), TestTheRestoreKeepsEveryCallWithoutAWholeRead (the failed read's
+    row; mutant: the whole-read check cut).
 
 ## Learned rules
 

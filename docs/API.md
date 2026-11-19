@@ -4239,6 +4239,12 @@ func MagnumsDecision(c FixCall, priority, place string) bool
     findings of priority at place, in magnum's thread: a DeclinedCall or an
     AuthorsCall ("decide magnum's P3 on app/models/offer.rb:42: …").
 
+func MagnumsThread(c FixCall) bool
+    MagnumsThread reports whether c is a call in one of magnum's threads,
+    as its words say: a FixedCall, DeclinedCall or AuthorsCall made there,
+    or a ResolveCall. A call in another reviewer's thread, and a conflict (no
+    thread), is none.
+
 func MergeDropped(msg string) bool
     MergeDropped reports whether msg, a PR's last_error (with its "fix: " or
     without), is a dropped held merge's attention (MergeDroppedText).

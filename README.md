@@ -5035,7 +5035,8 @@ stages = [
   since, on a whole fresh read with no loop at work and Magnum's review at the head, also with `fix` off; Magnum
   lifts only while the PR still needs you in those words, and then gives the replies that waited behind the raise
   their round. Beside such a held loop the lift puts the loop's own attention back instead, so its calls still need
-  you on the row, where `magnum fix --done` takes them as before. `magnum fix --done` does not take the look's raise,
+  you on the row, where `magnum fix --done` takes them as before; a call whose thread of Magnum's the look's whole
+  read shows resolved since is left out (of the raise too), and with no whole read every call stays. `magnum fix --done` does not take the look's raise,
   on either daemon: the look lifts it (`magnum fix --decide` takes the held loop's calls under it). A late review of
   Magnum's is alerted once per head. Your move on the factory's screen follows each need's typed reason, never the
   verdict's words (a verdict of an older build, with none, sends you to the PR's page). With `fix` on, a verdict that

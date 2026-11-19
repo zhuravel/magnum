@@ -25,12 +25,14 @@ package factory
 // (fixwork.AttentionLifted), with fix.open_answered (liftWords); a lift
 // magnum refused is asked again openReadRetry later. A lift goes with the
 // key off too. Beside a fix loop held for you whose end's attention still
-// stands with calls (heldWhy), the raise names those calls after its
-// items, as many as magnum keeps in its line and the rest counted
-// (attention.LookRaiseBeside), and the lift puts that attention back in
-// place of the raise (lookRestore) rather than the row back to reviewed:
-// the look hides no call the loop waits on. magnum's late review of a head
-// (Late, rule 5) is alerted once per head, with fix.open_magnum_late.
+// stands with calls (heldWhy: those calls as the look's whole read shows
+// them, freshWhy), the raise names those calls after its items, as many as
+// magnum keeps in its line and the rest counted (attention.LookRaiseBeside),
+// and the lift puts that attention back in place of the raise, with the
+// calls the read settled gone (lookRestore), rather than the row back to
+// reviewed: the look hides no call the loop waits on. magnum's late review
+// of a head (Late, rule 5) is alerted once per head, with
+// fix.open_magnum_late.
 
 import (
 	"cmp"
@@ -38,6 +40,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -180,14 +183,27 @@ func (e *Engine) lookAsk(ctx context.Context, s *lookStep, lift bool, keys []str
 // lookRestore is the lift of the step's raise (its keys and words, Why)
 // while the PR's fix loop is held for you with calls the raise carried
 // (heldWhy): it asks magnum to raise again, in place of the look's raise,
-// the attention the loop's end raised, in that end's words and cause, so
-// the calls the loop waits on stay the PR's attention; the ledger keeps it
-// as a lift (Restore), and forgets the raise once magnum took it
-// (lookAnswer), with fix.open_answered in words.
-func (e *Engine) lookRestore(ctx context.Context, s *lookStep, words string) {
-	w, a := s.c.in.w, s.c.in.loop.Attention
+// the attention the loop's end raised, in its cause and in why, that end's
+// words with its calls as the look's whole read shows them now (freshWhy),
+// so the calls the loop waits on stay the PR's attention and those settled
+// since go; the ledger keeps it as a lift (Restore), and forgets the raise
+// once magnum took it (lookAnswer), with fix.open_answered in words. The
+// loop's record takes why first, as the attention its end raised, so
+// `magnum fix --done`, the screens and the restore's own answer match the
+// words magnum stores; a record that cannot be written asks nothing, and
+// the next look asks again.
+func (e *Engine) lookRestore(ctx context.Context, s *lookStep, why, words string) {
+	w, l := s.c.in.w, s.c.in.loop
+	if a := *l.Attention; a.Why != why {
+		a.Why, l.Attention = why, &a
+		if err := e.writeLoop(w, l); err != nil {
+			e.log.Warn("fix lane: the look: record the held loop's calls it raises again", "work", w.ID, "err", err)
+			return
+		}
+		s.c.in.loop = l
+	}
 	e.lookSend(ctx, s, &fixwork.LookAsk{Lift: true, Restore: true, Keys: slices.Clone(s.l.Raised), Why: s.l.RaisedMsg, Words: words},
-		fixwork.AttentionPayload{Repo: w.Repo, Number: w.Number, Raise: true, Cause: a.Cause, Why: a.Why})
+		fixwork.AttentionPayload{Repo: w.Repo, Number: w.Number, Raise: true, Cause: l.Attention.Cause, Why: why})
 }
 
 // lookSend sends p, the step's ask a to magnum (lookAsk, lookRestore), and
@@ -265,8 +281,8 @@ func (e *Engine) lookLift(ctx context.Context, s *lookStep) {
 			approvers = append(approvers, by)
 		}
 	}
-	if heldWhy(s.c.in.w, s.c.in.loop) != "" { // the held loop's own attention goes back up in place of the raise
-		e.lookRestore(ctx, s, liftWords(len(l.Raised), approvers, "the fix loop's calls still need you, as its end asked them"))
+	if why := heldWhy(s); why != "" { // the held loop's own attention goes back up in place of the raise
+		e.lookRestore(ctx, s, why, liftWords(len(l.Raised), approvers, "the fix loop's calls still need you, as its end asked them"))
 		return
 	}
 	e.lookAsk(ctx, s, true, l.Raised, l.RaisedMsg, liftWords(len(l.Raised), approvers, "autofix goes on"))
@@ -290,21 +306,67 @@ func liftWords(n int, approvers []string, then string) string {
 	return "you answered what the fixer left, and " + who + " approved the rest; " + then
 }
 
-// heldWhy is the attention PR work w's loop l raised at its end while that
-// attention stands (the loop held for you, not lifted, and not refused by
-// magnum, which then kept its own): its words, whose calls the look's raise
-// names after its items (lookRaise: attention.LookRaiseBeside), so it hides
-// no call the loop waits on, and which its lift puts back (lookRestore);
-// "" when it names no call, or does not stand.
-func heldWhy(w registry.PRWork, l fixLoop) string {
+// heldWhy is the attention the step's PR's loop raised at its end while
+// that attention stands (the loop held for you, not lifted, and not refused
+// by magnum, which then kept its own), with its calls as the look's whole
+// read shows them (freshWhy); "" when it does not stand, or names no call
+// left. The look's raise names those calls after its items (lookRaise), so
+// it hides no call the loop waits on, and its lift puts that attention back
+// (lookRestore).
+func heldWhy(s *lookStep) string {
+	w, l := s.c.in.w, s.c.in.loop
 	a := l.Attention
 	if w.Phase != registry.PRWorkHeld || a == nil || !a.Lifted.IsZero() || a.Refused != "" || !l.leftToYou() {
 		return ""
 	}
-	if len(attention.Explain(attention.KindFix, a.Why, "").NeedsYou) == 0 {
+	f := s.f
+	why := freshWhy(a.Why, s.l.Read.Mine, f.Whole && !f.Failed && len(f.Cut) == 0)
+	if len(attention.Explain(attention.KindFix, why, "").NeedsYou) == 0 {
 		return ""
 	}
-	return a.Why
+	return why
+}
+
+// freshWhy is why, the attention a fix loop held for you raised at its end,
+// with its calls as the look's whole read of the PR shows them now (mine:
+// magnum's open threads it listed; whole: that read is at hand, whole, at
+// the head, neither failed nor cut), freshCalls' rule with no read of its
+// own: a call in one of magnum's threads (attention.MagnumsThread) that the
+// read no longer lists open asks nothing (resolved since: a later push
+// settled it, or you did) and goes. Every other call stays: one the read
+// cannot settle (in another reviewer's thread, a conflict, an answer whose
+// kind the read does not keep), and every call when no whole read is at
+// hand: a call of yours never closes on a guess. The loop's own words
+// before the calls and the rest after them stay as they are. why itself
+// when no call goes; "" when none is left.
+func freshWhy(why string, mine []fixwork.MagnumThread, whole bool) string {
+	r := attention.Explain(attention.KindFix, why, "")
+	if !whole || len(r.NeedsYou) == 0 {
+		return why
+	}
+	open := map[string]bool{}
+	for _, mt := range mine {
+		open[strconv.FormatInt(mt.RootID, 10)] = true
+	}
+	var kept []string
+	for _, c := range r.NeedsYou {
+		if !attention.MagnumsThread(c) || open[c.Thread] {
+			kept = append(kept, c.Action)
+		}
+	}
+	first, under, multi := strings.Cut(why, "\n")
+	at := strings.Index(first, r.NeedsYou[0].Action)
+	switch {
+	case len(kept) == len(r.NeedsYou), at < 0:
+		return why
+	case len(kept) == 0:
+		return ""
+	}
+	first = first[:at] + strings.Join(append(kept, r.Steps[len(r.NeedsYou):]...), "; ")
+	if multi {
+		first += "\n" + under
+	}
+	return first
 }
 
 // heldBackHere reports whether magnum's row pr shows the attention held
@@ -341,7 +403,7 @@ func (e *Engine) lookRaise(ctx context.Context, s *lookStep) bool {
 		}
 	}
 	// the calls of the loop held for you stay in sight beside the items, as many as magnum keeps, the rest counted
-	why := attention.LookRaiseBeside(len(keys), openLinks(s.needs), heldWhy(s.c.in.w, s.c.in.loop), fixwork.AttentionKept)
+	why := attention.LookRaiseBeside(len(keys), openLinks(s.needs), heldWhy(s), fixwork.AttentionKept)
 	e.lookAsk(ctx, s, false, keys, why, "")
 	return false
 }
