@@ -101,7 +101,8 @@ func wentOnBeside(t *testing.T) (*localFixRig, registry.PRWork) {
 	r.postedOn(w, headC, 7001, reversed, aNewP1)
 	r.claimsAt(headC)
 	r.fixTick()
-	return r, r.work(w.ID)
+	w = r.work(w.ID)
+	return r, w
 }
 
 // A re-review with a reversal and a new P1: the loop goes on to cycle 2 on

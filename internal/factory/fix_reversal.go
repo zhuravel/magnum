@@ -274,26 +274,34 @@ func liftHolds(l fixLoop, decided []fixwork.HeldThread) fixLoop {
 }
 
 // heldDecideRefusal is a decide's refusal of a thread the PR's fix loop
-// holds while it runs (at work, in magnum's re-review of its push, or its
-// next cycle in line): the loop asks you for that thread at its end, where
-// `magnum fix --decide` takes it. nil for any other decide, and when the
-// PR's work or its loop's record does not read (the decide's own checks
-// come next).
+// holds while it runs (runningHolds): the loop asks you for that thread at
+// its end, where `magnum fix --decide` takes it. nil for any other decide.
 func (e *Engine) heldDecideRefusal(ctx context.Context, p FixDecidePayload) error {
-	w, err := e.reg.PRWorkOf(ctx, p.Repo, p.Number)
-	if err != nil || !registry.PRWorkBusy(w.Phase) && w.Phase != registry.PRWorkReviewing && (w.Phase != registry.PRWorkQueued || w.Cycle <= 1) {
-		return nil
-	}
-	l, ok, err := e.readLoop(w)
-	if err != nil || !ok {
-		return nil
-	}
+	w, holds := e.runningHolds(ctx, p.PRRef)
 	for _, d := range p.Decide {
-		if slices.ContainsFunc(l.Holds, func(h fixwork.HeldThread) bool { return h.CommentID == d.Thread }) {
+		if slices.ContainsFunc(holds, func(h fixwork.HeldThread) bool { return h.CommentID == d.Thread }) {
 			return fmt.Errorf("the fix loop on %s runs (cycle %d of %d, %s) and holds thread %d for you beside its work: wait for the loop's end, "+
 				"which asks you for it, then run `magnum fix --decide` on it; nothing was posted", prLabel(p.PRRef), w.Cycle, w.Cap, w.Phase,
 				d.Thread)
 		}
 	}
 	return nil
+}
+
+// runningHolds are the threads PR pr's fix loop holds while it runs (at
+// work, in magnum's re-review of its push, or its next cycle in line), with
+// its work; none when the loop does not run, and when the PR's work or its
+// loop's record does not read (the decide's own checks come next).
+func (e *Engine) runningHolds(ctx context.Context, pr PRRef) (registry.PRWork, []fixwork.HeldThread) {
+	w, err := e.reg.PRWorkOf(ctx, pr.Repo, pr.Number)
+	switch {
+	case err != nil:
+		return registry.PRWork{}, nil
+	case !registry.PRWorkBusy(w.Phase) && w.Phase != registry.PRWorkReviewing && (w.Phase != registry.PRWorkQueued || w.Cycle <= 1):
+		return w, nil
+	}
+	if l, ok, err := e.readLoop(w); err == nil && ok {
+		return w, l.Holds
+	}
+	return w, nil
 }
