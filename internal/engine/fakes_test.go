@@ -86,6 +86,9 @@ type prSpec struct {
 	// remarks are the Details' reviews and issue comments (nil = GitHub
 	// returned no timeline).
 	remarks []github.Remark
+	// fork makes the PR's head live in another repository (Radar's and
+	// Details' IsCrossRepository).
+	fork bool
 }
 
 type fakeGH struct {
@@ -229,6 +232,48 @@ type fakeGH struct {
 	// firstParentsAll answers FirstParentChecks of a sha firstParents does
 	// not name, the first commit's SHA the one asked for.
 	firstParentsAll []github.CommitWithChecks
+	// headChecks answers HeadCheckRuns by sha (absent: no runs, no check
+	// runs), its Checks of the names asked for alone; headChecksErr fails
+	// it. A call records "head_check_runs:<owner>/<repo>@<sha>" (the runs'
+	// read) and "check_runs:<owner>/<repo>@<sha>:<name>" for each name, as
+	// the client's REST calls. requiredApps answers RequiredChecksOf's apps
+	// by full name and context (absent: any app).
+	headChecks    map[string]github.HeadCheckRuns
+	headChecksErr error
+	requiredApps  map[string]map[string]int64
+}
+
+func (g *fakeGH) HeadCheckRuns(ctx context.Context, owner, repo, sha string, names []string) (github.HeadCheckRuns, error) {
+	github.BetweenCalls(ctx)
+	g.record(fmt.Sprintf("head_check_runs:%s/%s@%s", owner, repo, sha))
+	for _, n := range names {
+		g.record(fmt.Sprintf("check_runs:%s/%s@%s:%s", owner, repo, sha, n))
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.headChecksErr != nil {
+		return github.HeadCheckRuns{}, g.headChecksErr
+	}
+	hc := g.headChecks[sha]
+	out := github.HeadCheckRuns{Runs: slices.Clone(hc.Runs), Checks: map[string][]github.CheckRun{}}
+	for _, n := range names {
+		out.Checks[n] = slices.Clone(hc.Checks[n])
+	}
+	return out, nil
+}
+
+func (g *fakeGH) RequiredChecksOf(ctx context.Context, owner, repo, branch string) ([]github.RequiredCheck, bool, error) {
+	checks, known, err := g.RequiredChecks(ctx, owner, repo, branch)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var out []github.RequiredCheck
+	if checks != nil {
+		out = []github.RequiredCheck{}
+	}
+	for _, c := range checks {
+		out = append(out, github.RequiredCheck{Context: c, AppID: g.requiredApps[owner+"/"+repo][c]})
+	}
+	return out, known, err
 }
 
 func (g *fakeGH) JobLogTail(ctx context.Context, owner, repo string, jobID int64, keep int) (string, bool, error) {
@@ -749,7 +794,7 @@ func (g *fakeGH) Radar(ctx context.Context, org string) ([]github.RepoRadar, git
 		rr := github.RepoRadar{NodeID: "R_" + full, NameWithOwner: full, DefaultBranch: "main"}
 		for _, p := range g.repos[full] {
 			rr.PRs = append(rr.PRs, github.PRRadar{NodeID: fmt.Sprintf("PR_%s_%d", full, p.n), Number: p.n,
-				IsDraft: p.draft, UpdatedAt: p.updated, HeadRefOid: p.head, BaseRefName: specBase(p)})
+				IsDraft: p.draft, UpdatedAt: p.updated, HeadRefOid: p.head, BaseRefName: specBase(p), IsCrossRepository: p.fork})
 		}
 		out = append(out, rr)
 	}
@@ -859,7 +904,7 @@ func (g *fakeGH) Details(ctx context.Context, owner, repo string, numbers []int)
 			d := github.PRDetails{NodeID: fmt.Sprintf("PR_%s_%d", full, n), Number: n, Title: fmt.Sprintf("PR %d", n), AuthorAssociation: assoc,
 				URL: fmt.Sprintf("https://github.com/%s/pull/%d", full, n), AuthorLogin: author, AuthorType: cmp.Or(p.authorType, "User"),
 				Labels: p.labels, LabelsComplete: !p.labelsTruncated, LatestReviewsComplete: !p.reviewsTruncated,
-				HeadRefName: "feature", BaseRefName: specBase(p), State: "OPEN", IsDraft: p.draft,
+				HeadRefName: "feature", BaseRefName: specBase(p), State: "OPEN", IsDraft: p.draft, IsCrossRepository: p.fork,
 				HeadRefOid: p.head, BaseRefOid: cmp.Or(g.baseOid, fakeBaseOid), Assignees: append([]string{}, p.assignees...),
 				ReviewRequests: []github.Reviewer{}, LatestReviews: append([]github.LatestReview{}, p.reviews...),
 				Additions: 10 * n, Deletions: n, ChangedFiles: n, Commits: 1,

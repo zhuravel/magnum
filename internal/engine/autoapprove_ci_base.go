@@ -74,13 +74,15 @@ func kvAutoApproveCIBase(prID int64) string { return fmt.Sprintf("pr.%d.auto_app
 // failing check that counts fails on the base tip too, how many (failing)
 // and that tip (base), which auto-approval records once it goes ahead on
 // them (noteCIBase); the gate itself records nothing, so the judge's CI
-// gate (approval_gates.go) reads the same answer.
+// gate (approval_gates.go) reads the same answer. missing are the required
+// checks with no run on the head that its ciMissingRefusal waits for.
 type ciAnswer struct {
 	why     string
 	waits   bool
 	state   string
 	failing int
 	base    string
+	missing []string
 }
 
 // refusal is a as auto-approval's refusal (autoGateRefusal), with its class:
@@ -88,6 +90,9 @@ type ciAnswer struct {
 // (ciFailsRefusal).
 func (a ciAnswer) refusal() autoRefusal {
 	r := autoRefusal{why: a.why, waits: a.waits}
+	if a.why == ciMissingRefusal && len(a.missing) > 0 {
+		r.missing = missingWhat(a.missing)
+	}
 	switch a.why {
 	case ciRunsRefusal, ciMissingRefusal:
 		r.public = publicCIRuns
@@ -98,8 +103,10 @@ func (a ciAnswer) refusal() autoRefusal {
 }
 
 // ciGateOf is the CI gate of c's head, read as magnum sees its checks
-// (seenPR: a check the repository's ignore_checks names is absent, and the
-// rollup derived from the rest of the head's complete checks): where the
+// (ciView: a required check GitHub's rollup leaves out, read at the head,
+// is one of them; seenPR: a check the repository's ignore_checks names is
+// absent, and the rollup derived from the rest of the head's complete
+// checks): where the
 // repository sets required_checks, the checks it names decide in place of
 // the rollup (requiredCIRefusal: one outside the list neither fails nor
 // runs, and one the list names with no run on the head waits where the
@@ -115,6 +122,7 @@ func (a ciAnswer) refusal() autoRefusal {
 // through too, as pipeline.CIUnknown, so that the judge's event can tell
 // "never read" from "passed".
 func (e *Engine) ciGateOf(ctx context.Context, c store.RepoPR) ciAnswer {
+	c.PR = e.ciView(ctx, c.Repo, c.PR)                                                       // ci_view.go: the required checks the rollup leaves out
 	enforced := e.enforcedMissingOf(ctx, c.Repo, c.PR)                                       // autoapprove_required.go
 	required := seenRequired(c.PR, e.cfg.RequiredChecks(c.Repo), e.cfg.IgnoreChecks(c.Repo)) // ignore_checks.go
 	c.PR = e.seenPR(c.Repo, c.PR)
@@ -123,7 +131,7 @@ func (e *Engine) ciGateOf(ctx context.Context, c store.RepoPR) ciAnswer {
 		r.Missing = withMissing(r.Missing, enforced)
 		return e.requiredCIRefusal(ctx, c, r) // autoapprove_required.go: the rollup does not decide
 	}
-	missing := ciAnswer{why: ciMissingRefusal, waits: true, state: pipeline.CIRunning}
+	missing := ciAnswer{why: ciMissingRefusal, waits: true, state: pipeline.CIRunning, missing: enforced}
 	if pr.CIState == nil {
 		if len(enforced) > 0 {
 			return missing

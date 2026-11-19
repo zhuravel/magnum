@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/config"
 
@@ -41,5 +43,48 @@ func TestPRsCICellRequired(t *testing.T) {
 	}}
 	if got, want := prsCICell(ci), "ci:passed 3/3, Completion:missing, Lint:pending 1/2"; got != want {
 		t.Fatalf("cell = %q, want %q", got, want)
+	}
+}
+
+// A required check magnum read at a PR's head outside GitHub's rollup (a
+// run of the CI workflow started by hand on the PR's branch, whose suite
+// no rollup holds: store.KVPRHeadChecks) is the board's as the approval's
+// gate reads it: passed, where the rollup alone said it never ran.
+func TestTheBoardShowsARequiredCheckReadOutsideTheRollup(t *testing.T) {
+	f := newInspFixture(t)
+	st := f.store()
+	ctx := context.Background()
+	repo, err := st.UpsertRepo(ctx, store.Repo{NodeID: "RO", Owner: "talkable", Name: "talkable", Mode: store.RepoModePool})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := st.UpsertPRFromGitHub(ctx, store.GitHubPR{RepoID: repo.ID, NodeID: "PO", Number: 11992, URL: "u", HeadSHA: "b1", GHState: store.GHOpen,
+		InitialState: store.PRIneligible, Identity: "talkable-app", CIState: new(""),
+		CI: &store.CIStatus{SHA: "b1", Complete: true, ByWorkflowFile: true, Checks: []store.CheckResult{}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetGitHubRequiredChecks(ctx, "talkable/talkable", store.GitHubRequiredChecks{Branch: "master", Checks: []string{"Completion"},
+		Known: true}); err != nil {
+		t.Fatal(err)
+	}
+	required := func() string {
+		t.Helper()
+		rows, err := prsSource(st, nil, store.BoardFilter{}, nil, f.Ctx.Layout)(ctx)
+		if err != nil || len(rows) != 1 || rows[0].CI == nil || len(rows[0].CI.Required) != 1 {
+			t.Fatalf("rows = %+v, %v", rows, err)
+		}
+		return rows[0].CI.Required[0].State
+	}
+	if got := required(); got != "missing" {
+		t.Fatalf("Completion = %q with the rollup alone, want missing", got)
+	}
+	h := store.HeadChecks{Head: "b1", Reads: []store.HeadCheckRead{{Entry: "Completion", At: time.Now(),
+		Runs: []store.CheckResult{{Name: "Completion", State: store.CheckPassed, Workflow: "CI", WorkflowFile: "ci.yml"}}}}}
+	if err := st.SetKV(ctx, store.KVPRHeadChecks(res.PR.ID), h.Value()); err != nil {
+		t.Fatal(err)
+	}
+	if got := required(); got != store.CheckPassed {
+		t.Fatalf("Completion = %q with the read outside the rollup, want passed", got)
 	}
 }

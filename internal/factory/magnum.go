@@ -641,7 +641,12 @@ func (m *magnumRegistry) fillPR(ctx context.Context, st *store.Store, v *PRState
 	if m.cfg != nil {
 		ignore = m.cfg.IgnoreChecks(repo.FullName())
 	}
-	v.CI = prview.CI(store.SeenCI(pr.CI, pr.HeadSHA, ignore), pr.HeadSHA, req, prview.Merge{Draft: pr.IsDraft, Decision: v.decision()})
+	outside, err := st.HeadChecksOf(ctx, pr.ID) // the required checks magnum read at the head outside the rollup
+	if err != nil {
+		return err
+	}
+	ci := store.WithHeadChecks(pr.CI, pr.HeadSHA, outside)
+	v.CI = prview.CI(store.SeenCI(ci, pr.HeadSHA, ignore), pr.HeadSHA, req, prview.Merge{Draft: pr.IsDraft, Decision: v.decision()})
 	sums, err := st.LastReviewSummaries(ctx, []int64{pr.ID})
 	if err != nil {
 		return err

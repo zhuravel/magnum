@@ -53,9 +53,12 @@ func (c *Client) DispatchWorkflow(ctx context.Context, owner, repo, workflow, re
 // its page and when GitHub created it; RecentRuns also says the commit, the
 // branch and the event it ran for (the branch is a PR's text: never
 // logged), and HeadRuns the commit, the event, the run's attempt (Attempt:
-// its run_attempt, 1, then 2 after a re-run) and its workflow's file in
+// its run_attempt, 1, then 2 after a re-run), its workflow's file in
 // .github/workflows (Workflow: "ci.yml"; "" for a run of no such file,
-// GitHub's own dynamic runs).
+// GitHub's own dynamic runs), the name its workflow declares (Name), its
+// branch, the repository its head lives in (HeadRepo, "owner/name": a
+// fork's for a run of a fork's PR) and its check suite (SuiteID), whose
+// check runs are the run's jobs.
 type WorkflowRun struct {
 	ID         int64
 	Status     string
@@ -67,6 +70,9 @@ type WorkflowRun struct {
 	Event      string
 	Attempt    int
 	Workflow   string
+	Name       string
+	HeadRepo   string
+	SuiteID    int64
 }
 
 // Done reports whether r ended (completed, whatever its conclusion).
@@ -430,17 +436,28 @@ func (c *Client) HeadRuns(ctx context.Context, owner, repo, sha string) ([]Workf
 	if !commitOidRe.MatchString(sha) {
 		return nil, fmt.Errorf("github: invalid commit %q", sha)
 	}
+	return c.headRuns(ctx, owner, repo, sha)
+}
+
+// headRuns is HeadRuns of an owner, repo and sha checked already.
+func (c *Client) headRuns(ctx context.Context, owner, repo, sha string) ([]WorkflowRun, error) {
 	var data struct {
 		Runs []struct {
-			ID         int64     `json:"id"`
-			Event      string    `json:"event"`
-			HeadSHA    string    `json:"head_sha"`
-			Path       string    `json:"path"`
-			Status     string    `json:"status"`
-			Conclusion *string   `json:"conclusion"`
-			Attempt    int       `json:"run_attempt"`
-			URL        string    `json:"html_url"`
-			CreatedAt  time.Time `json:"created_at"`
+			ID             int64     `json:"id"`
+			Name           string    `json:"name"`
+			Event          string    `json:"event"`
+			HeadSHA        string    `json:"head_sha"`
+			HeadBranch     string    `json:"head_branch"`
+			Path           string    `json:"path"`
+			Status         string    `json:"status"`
+			Conclusion     *string   `json:"conclusion"`
+			Attempt        int       `json:"run_attempt"`
+			URL            string    `json:"html_url"`
+			CreatedAt      time.Time `json:"created_at"`
+			CheckSuiteID   int64     `json:"check_suite_id"`
+			HeadRepository *struct {
+				FullName string `json:"full_name"`
+			} `json:"head_repository"`
 		} `json:"workflow_runs"`
 	}
 	path := fmt.Sprintf("repos/%s/%s/actions/runs?head_sha=%s&exclude_pull_requests=true&per_page=%d", owner, repo, sha, headRunsPage)
@@ -452,12 +469,16 @@ func (c *Client) HeadRuns(ctx context.Context, owner, repo, sha string) ([]Workf
 		if r.HeadSHA != sha {
 			continue
 		}
-		run := WorkflowRun{ID: r.ID, Status: r.Status, URL: r.URL, CreatedAt: r.CreatedAt, HeadSHA: r.HeadSHA, Event: r.Event, Attempt: r.Attempt}
+		run := WorkflowRun{ID: r.ID, Status: r.Status, URL: r.URL, CreatedAt: r.CreatedAt, HeadSHA: r.HeadSHA, Event: r.Event, Attempt: r.Attempt,
+			Name: r.Name, HeadBranch: r.HeadBranch, SuiteID: r.CheckSuiteID}
 		if file, ok := strings.CutPrefix(r.Path, ".github/workflows/"); ok && ValidWorkflowFile(file) {
 			run.Workflow = file
 		}
 		if r.Conclusion != nil {
 			run.Conclusion = *r.Conclusion
+		}
+		if r.HeadRepository != nil {
+			run.HeadRepo = r.HeadRepository.FullName
 		}
 		runs = append(runs, run)
 	}

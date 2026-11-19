@@ -18,17 +18,50 @@ import (
 // that would have to answer, logged at Debug (restProbe). Any other failure
 // is an error.
 func (c *Client) RequiredChecks(ctx context.Context, owner, repo, branch string) (checks []string, known bool, err error) {
+	req, known, err := c.RequiredChecksOf(ctx, owner, repo, branch)
+	if req != nil {
+		checks = []string{}
+		for _, r := range req {
+			checks = append(checks, r.Context)
+		}
+	}
+	return checks, known, err
+}
+
+// RequiredCheck is a status check a branch requires (RequiredChecksOf):
+// its context and the app GitHub's rule binds it to (AppID: a ruleset's
+// integration_id, the classic protection's app_id), whose run alone
+// satisfies the rule; 0 for any app's.
+type RequiredCheck struct {
+	Context string
+	AppID   int64
+}
+
+// RequiredChecksOf is RequiredChecks with the app each check is bound to,
+// read in the same calls: a check two rules name is listed once, bound to
+// the first rule's app.
+func (c *Client) RequiredChecksOf(ctx context.Context, owner, repo, branch string) (checks []RequiredCheck, known bool, err error) {
 	if err := checkRepo(owner, repo); err != nil {
 		return nil, false, err
 	}
 	if !compareRefRe.MatchString(branch) || strings.Contains(branch, "..") {
 		return nil, false, fmt.Errorf("github: invalid branch %q", branch)
 	}
+	add := func(context string, app *int64) {
+		if context != "" && !slices.ContainsFunc(checks, func(r RequiredCheck) bool { return r.Context == context }) {
+			r := RequiredCheck{Context: context}
+			if app != nil && *app > 0 {
+				r.AppID = *app
+			}
+			checks = append(checks, r)
+		}
+	}
 	var rules []struct {
 		Type       string `json:"type"`
 		Parameters struct {
 			RequiredStatusChecks []struct {
-				Context string `json:"context"`
+				Context       string `json:"context"`
+				IntegrationID *int64 `json:"integration_id"`
 			} `json:"required_status_checks"`
 		} `json:"parameters"`
 	}
@@ -42,9 +75,7 @@ func (c *Client) RequiredChecks(ctx context.Context, owner, repo, branch string)
 			continue
 		}
 		for _, s := range r.Parameters.RequiredStatusChecks {
-			if s.Context != "" && !slices.Contains(checks, s.Context) {
-				checks = append(checks, s.Context)
-			}
+			add(s.Context, s.IntegrationID)
 		}
 	}
 	if len(checks) > 0 {
@@ -55,6 +86,7 @@ func (c *Client) RequiredChecks(ctx context.Context, owner, repo, branch string)
 		Contexts []string `json:"contexts"`
 		Checks   []struct {
 			Context string `json:"context"`
+			AppID   *int64 `json:"app_id"`
 		} `json:"checks"`
 	}
 	op = fmt.Sprintf("branch protection %s/%s %s", owner, repo, branch)
@@ -65,16 +97,18 @@ func (c *Client) RequiredChecks(ctx context.Context, owner, repo, branch string)
 	case err != nil:
 		return nil, false, err
 	}
-	checks = []string{}
-	for _, s := range classic.Contexts {
-		if s != "" && !slices.Contains(checks, s) {
-			checks = append(checks, s)
+	checks = []RequiredCheck{}
+	bound := map[string]*int64{} // contexts repeats the names of checks, without their apps
+	for _, s := range classic.Checks {
+		if _, seen := bound[s.Context]; !seen {
+			bound[s.Context] = s.AppID
 		}
 	}
+	for _, s := range classic.Contexts {
+		add(s, bound[s])
+	}
 	for _, s := range classic.Checks {
-		if s.Context != "" && !slices.Contains(checks, s.Context) {
-			checks = append(checks, s.Context)
-		}
+		add(s.Context, s.AppID)
 	}
 	return checks, true, nil
 }

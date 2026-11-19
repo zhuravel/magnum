@@ -452,15 +452,11 @@ func (e *Engine) autoClient(id *config.Identity) (GitHub, autoApproveGitHub) {
 // again after autoApproveRetry, autoApproveAttempts times), nothing holds
 // it back (its author, authorRefusal, then autoGateRefusal: recorded for
 // the card; a review it refuses for the reviewers it did not hear gets its
-// completion, considerCompletion), and GitHub's reviews, all of them, agree: no
-// verdict of the operator's by hand that holds (handHolds: else auto-approval
-// of the PR stops), none in progress, no approval of the head of theirs, and
-// a verdict line that leaves nothing to fix when the result cannot tell. An
-// approval of magnum's GitHub has but the registry lost is recorded instead
-// of posted again: its marker says so, or the pending record of a post of
-// it whose answer was lost (then it is magnum's whatever its body). GitHub
-// is asked again only when the PR's latest round or updatedAt moved since it
-// said no (or listed only part of the reviews).
+// completion, considerCompletion; a colleague's PR it refuses for a
+// required check's missing run alone gets the CI workflow started,
+// startCleanCI, which takes the rest of this decision, operatorAllows, and
+// never approves), and GitHub's reviews, all of them, agree
+// (operatorAllows).
 func (e *Engine) considerAutoApproval(ctx context.Context, c store.RepoPR, sum *store.ReviewSummary, hold *store.AutoApproveHold) {
 	id := e.cfg.AutoApproveFor(c.Repo)
 	pr := c.PR
@@ -478,6 +474,10 @@ func (e *Engine) considerAutoApproval(ctx context.Context, c store.RepoPR, sum *
 	if hasPrior && (prior.State != store.AutoFailed || prior.Attempts >= autoApproveAttempts || e.now().Before(prior.UpdatedAt.Add(autoApproveRetry))) {
 		return
 	}
+	var priorPtr *store.AutoApproval
+	if hasPrior {
+		priorPtr = &prior
+	}
 	refusal, run := e.authorRefusal(c), "" // the PR's, whatever round reviewed it: once per head
 	if refusal.why == "" {
 		refusal = e.autoGateRefusal(ctx, c, *sum)
@@ -485,25 +485,67 @@ func (e *Engine) considerAutoApproval(ctx context.Context, c store.RepoPR, sum *
 	}
 	e.noteAutoRefused(ctx, c, run, refusal)
 	if refusal.why != "" {
-		if refusal.public == publicUnheard {
+		switch {
+		case refusal.public == publicUnheard:
 			e.considerCompletion(ctx, c, *sum) // complete.go: a reviewer missed for a cause that passes runs again
+		case refusal.why == ciMissingRefusal:
+			e.startCleanCI(ctx, c, *sum, id, hold, priorPtr, refusal) // ci_clean.go: the whole decision waits for that run alone
 		}
 		return
 	}
-	since := resumedSince(hold)
-	fp := sum.RunID + "|" + timeKey(pr.GHUpdatedAt) + "|" + store.FormatTime(since)
-	if !hasPrior && e.autoSeen[pr.ID] == fp {
-		return
+	if gh, ok := e.operatorAllows(ctx, c, *sum, id, hold, priorPtr); ok {
+		e.postAutoApproval(ctx, repoOf(c.Repo), pr, id, *sum, priorPtr, gh)
 	}
+}
+
+// autoWordKey is what a "no" of GitHub's reviews of pr to magnum's round
+// sum is remembered by (autoSeen): the round, the PR's updatedAt (a review
+// moves it) and the resume of its hold (only reviews after it count).
+func autoWordKey(pr store.PR, sum store.ReviewSummary, hold *store.AutoApproveHold) string {
+	return sum.RunID + "|" + timeKey(pr.GHUpdatedAt) + "|" + store.FormatTime(resumedSince(hold))
+}
+
+// autoWordSaidNo reports whether GitHub's reviews of pr said no to round
+// sum since the PR last moved (autoWordKey): they are not asked again. A
+// failed approval of the round that is tried again (prior) asks them again.
+func (e *Engine) autoWordSaidNo(pr store.PR, sum store.ReviewSummary, hold *store.AutoApproveHold, prior *store.AutoApproval) bool {
+	return prior == nil && e.autoSeen[pr.ID] == autoWordKey(pr, sum, hold)
+}
+
+// operatorAllows is the second half of the automatic approval's decision
+// on candidate c, whose round sum the registry, the author lists and the
+// gates let through, as identity id (prior: the round's failed approval
+// tried again, nil for none): GitHub's reviews, all of them, read as id
+// within its GitHub budget (autoReadHeld; a read that failed waits as
+// autoReadFailed says), agree. No verdict of the operator's by hand that
+// holds (handHolds: else auto-approval of the PR stops, stopAutoApproval),
+// none in progress, no approval of the head of theirs, and a verdict line
+// that leaves nothing to fix when the result cannot tell. An approval of
+// magnum's GitHub has but the registry lost is recorded instead of posted
+// again (adoptAutoApproval): its marker says so, or the pending record of
+// a post of it whose answer was lost (then it is magnum's whatever its
+// body). GitHub is asked again only when the PR's latest round or
+// updatedAt moved since it said no (autoWordSaidNo), or listed only part
+// of the reviews (said in review.auto_approve_refused). It returns id's
+// client when the approval may go: considerAutoApproval posts it, and
+// startCleanCI, on a colleague's PR whose approval waits only for a
+// required check's run, starts the CI workflow instead.
+func (e *Engine) operatorAllows(ctx context.Context, c store.RepoPR, sum store.ReviewSummary, id *config.Identity, hold *store.AutoApproveHold,
+	prior *store.AutoApproval) (GitHub, bool) {
+	pr := c.PR
+	if e.autoWordSaidNo(pr, sum, hold, prior) {
+		return nil, false
+	}
+	fp := autoWordKey(pr, sum, hold)
 	gh, ag := e.autoClient(id)
 	if ag == nil || e.autoReadHeld(id.Name, pr.ID) {
-		return
+		return nil, false
 	}
 	repo := repoOf(c.Repo)
 	reviews, complete, err := gh.AllReviews(ctx, repo.Owner, repo.Name, pr.Number)
 	if err != nil {
 		e.autoReadFailed(ctx, "read the reviews", id.Name, pr.ID, err)
-		return
+		return nil, false
 	}
 	if !complete { // what GitHub left out may be the operator's review by hand
 		e.autoSeen[pr.ID] = fp
@@ -511,35 +553,31 @@ func (e *Engine) considerAutoApproval(ctx context.Context, c store.RepoPR, sum *
 			fmt.Sprintf("magnum does not approve %s#%d as you: magnum cannot read all of its reviews on GitHub, so it cannot tell whether "+
 				"you reviewed it by hand (asked again when the PR moves)", repo.FullName(), pr.Number),
 			map[string]any{"reason": "incomplete reviews", "head_sha": pr.HeadSHA, "run_id": sum.RunID})
-		return
-	}
-	var priorPtr *store.AutoApproval
-	if hasPrior {
-		priorPtr = &prior
+		return nil, false
 	}
 	pending := e.pendingAutoApproval(ctx, pr.ID)
-	w := operatorWord(reviews, id.Login, pr.HeadSHA, since, pending)
+	w := operatorWord(reviews, id.Login, pr.HeadSHA, resumedSince(hold), pending)
 	if w.approved != nil && w.approvedByMagnum {
-		e.adoptAutoApproval(ctx, repo, pr, id, *sum, priorPtr, w.approved, pending == pr.HeadSHA)
+		e.adoptAutoApproval(ctx, repo, pr, id, sum, prior, w.approved, pending == pr.HeadSHA)
 	}
 	holds, err := handHolds(ctx, ag, repo, pr.Number, w)
 	if err != nil {
 		e.autoReadFailed(ctx, "read the dismissals", id.Name, pr.ID, err)
-		return
+		return nil, false
 	}
 	if holds {
 		e.stopAutoApproval(ctx, repo, pr, w.handReason())
-		return
+		return nil, false
 	}
 	if w.approved != nil || w.pending {
 		e.autoSeen[pr.ID] = fp
-		return
+		return nil, false
 	}
-	if blocks, known := roundBlocks(*sum, reviewBody(reviews, sum.ReviewID)); blocks || !known {
+	if blocks, known := roundBlocks(sum, reviewBody(reviews, sum.ReviewID)); blocks || !known {
 		e.autoSeen[pr.ID] = fp
-		return
+		return nil, false
 	}
-	e.postAutoApproval(ctx, repo, pr, id, *sum, priorPtr, gh)
+	return gh, true
 }
 
 // postAutoApproval posts the operator's approval of pr's head with the
