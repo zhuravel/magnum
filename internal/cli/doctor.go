@@ -52,8 +52,10 @@ func newDoctorCmd(c *Context) *cobra.Command {
 			"free disk, the agents' scratch (a WARN when "+
 			"a checkout's scratch root is on the home folder's disk while another checkout is on another volume, or when the longest "+
 			"scratch folder is longer than macOS's own TMPDIR; the sizes of the scratch roots and the reports folder), the machine's memory "+
-			"pressure and swap (a WARN at critical pressure; nothing in magnum acts on it), codex staging, the launchd agent "+
-			"and the mise it starts the daemon through, the terminal's Automation permission on macOS (named, never probed: "+
+			"pressure and swap (a WARN at critical pressure; nothing in magnum acts on it), codex staging, the launchd agent, "+
+			"each daemon's launchd job class (its plist's ProcessType, read from the file with no launchctl: a WARN unless "+
+			"Interactive, since launchd then throttles its disk and CPU while the machine is busy, with the install that "+
+			"rewrites it) and the mise it starts the daemon through, the terminal's Automation permission on macOS (named, never probed: "+
 			"doctor opens no window), the herdr plugin link, the PRs handing over to the factory (a WARN naming those whose fix "+
 			"work of magnum's has not ended yet, a held fix aside, which goes with its PR; `magnum fix --drained` says your "+
 			"action for each) and the factory's lease of "+
@@ -212,7 +214,7 @@ func doctorPrint(c *Context, cs []doctorCheck, asJSON bool) int {
 func doctorRun(ctx context.Context, d doctorDeps) []doctorCheck {
 	groups := []func(context.Context, doctorDeps) []doctorCheck{
 		doctorConfig, doctorHerdrChecks, doctorAgentChecks, doctorSessionHooks, doctorHooksTrust, doctorAgentHooks, doctorHookSocket, doctorSkill, doctorFixRole, doctorWhiteboard, doctorPrompts, doctorGH, doctorIdentities, doctorJira, doctorLinear, doctorMySQLCheck, doctorRedis,
-		doctorClones, doctorClonePaths, doctorFixerPushURL, doctorFixerRepos, doctorSchemaReset, doctorMise, doctorLoginShell, doctorShellPATH, doctorDisk, doctorScratch, doctorMemory, doctorStaging, doctorLaunchd, doctorLaunchdMise, doctorTerminal, doctorPluginCheck,
+		doctorClones, doctorClonePaths, doctorFixerPushURL, doctorFixerRepos, doctorSchemaReset, doctorMise, doctorLoginShell, doctorShellPATH, doctorDisk, doctorScratch, doctorMemory, doctorStaging, doctorLaunchd, doctorLaunchdClass, doctorLaunchdMise, doctorTerminal, doctorPluginCheck,
 		doctorLearnEditor, doctorFixHandover, doctorSaves, doctorRegistry, doctorControls,
 	}
 	out := make([][]doctorCheck, len(groups))

@@ -8962,7 +8962,11 @@ in the registry (a `codex session ids` WARN when the newest two or more Codex se
 ran an agent had no session id ten minutes after their start, whatever the hook checks say: "3 of the 4
 Codex sessions started since 16:08 have no session id, the newest 2 in a row"; the line also counts the ids
 that came from the sessions' rollouts because herdr's hook gave none), gh and
-the identities, MySQL, the main clones and pools' schema reset, mise and the LaunchAgent, free disk, the
+the identities, MySQL, the main clones and pools' schema reset, mise and the LaunchAgent, each daemon's launchd
+job class (a `launchd class` row per daemon that reads its plist in `~/Library/LaunchAgents` and runs no
+launchctl: a PASS with `ProcessType` `Interactive`; a WARN without it, or with another class, "launchd throttles
+its disk and CPU while the machine is busy", fix `magnum install --drain` or `magnum factory install --drain`;
+a WARN of its own for a plist it cannot read or parse; a SKIP for a daemon not installed by launchd), free disk, the
 machine's memory pressure and swap (WARN at critical pressure, SKIP where the level cannot be read), the
 size of Codex's marketplace staging directory and the registry. It also checks login shells that do not
 see mise: Codex and Claude run their tool commands as `zsh -lc`, which skips `.zshrc` and lets macOS put
