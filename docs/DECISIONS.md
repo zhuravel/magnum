@@ -34395,6 +34395,16 @@ skill versions); people add theirs to the sections before it, at the end of the 
       start: the loop ends needing you though the review posted new work. That never guesses, so it stays as built
       (the fix round on 12e2d137 chose it, and the review of 00a59d72 accepted it as its P3). A later refinement can
       give those new findings their cycle while the untied defaults are still counted out of nothing.
+  - What the words around a link cost, left as built (the concerns of the fix round on 00a59d72, which the review of
+    f9bb87f3 named as its P3-2). Each fails safe: the loop ends needing you on a default it could have counted out,
+    and never counts one out on a guess.
+    - A negation in a still-open line's reason, in the same sentence as "still open" ("still open, the fix does not
+      cover the API"), leaves the link untold, and so does a finding's title that holds a negation, "fixed" or
+      "answered".
+    - "honored" (the American spelling) and "resolved" are no outcome words: a default linked under them says
+      nothing, so it is untold, never read as answered.
+    - A list item wrapped onto a line that is no list item ends its heading's reach (FB1, as written): the items after
+      the wrapped line stand under it, which says nothing, so their defaults are untold.
   - No migration (the loop's record and a file in the PR work's folder), no new key, no new dependencies. Daemons:
     `magnum factory install --drain` for the factory's code, its fix prompt and skill; `magnum daemon-restart --drain`
     for magnum's daemon's copy of the fix skill and the CLI's status card (magnum's engine is unchanged).
