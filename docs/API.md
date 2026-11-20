@@ -18702,6 +18702,11 @@ func (r *Registry) MarkDelivered(ctx context.Context, id int64, delivered string
     Settling an entry with the verdict it already has is not an error;
     a different verdict is ErrConflict, and a missing entry ErrNotFound.
 
+func (r *Registry) OpenCycles(ctx context.Context) ([]Cycle, error)
+    OpenCycles returns the review rounds that have not ended, a task's and a PR
+    work's alike, in the order they began: the local rounds in flight (a round
+    that runs, or one set aside to run again in its cycle).
+
 func (r *Registry) OpenEffects(ctx context.Context) ([]Effect, error)
     OpenEffects returns the effects still begun, oldest first: the ones a
     restart must settle by running each one's guard again.

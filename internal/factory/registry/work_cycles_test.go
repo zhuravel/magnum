@@ -58,6 +58,43 @@ func TestAPRWorksLocalRoundsAreReviewCyclesOfItsOwn(t *testing.T) {
 	}
 }
 
+// The local rounds in flight are the review cycles that have not ended, a
+// task's and a PR work's alike, in the order they began: a round that runs,
+// or one set aside to run again in its cycle. The factory's sweep of the
+// local rounds' report folders keeps theirs.
+func TestOpenCyclesAreTheRoundsThatHaveNotEnded(t *testing.T) {
+	t.Parallel()
+	r, _ := openAt(t)
+	ctx := t.Context()
+	task := createTask(t, r, "PR-12402")
+	ended, err := r.BeginCycle(ctx, task.ID, "aaa", "skill")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.EndCycle(ctx, ended.ID, "aaa", "", "", 0); err != nil {
+		t.Fatal(err)
+	}
+	running, err := r.BeginCycle(ctx, task.ID, "aaa", "skill")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := r.EnsurePRWork(ctx, "example/app", 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fix, err := r.BeginWorkCycle(ctx, w.ID, "bbb", "skill")
+	if err != nil {
+		t.Fatal(err)
+	}
+	open, err := r.OpenCycles(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(open) != 2 || open[0].ID != running.ID || open[0].TaskID != task.ID || open[1].ID != fix.ID || open[1].WorkID != w.ID {
+		t.Fatalf("OpenCycles = %+v, want the task's running round %d and the work's %d", open, running.ID, fix.ID)
+	}
+}
+
 // Migration 10 rebuilds review_cycles on a file an older binary left: its
 // task's rounds keep their ids, numbers, heads, ends and exits, and a PR
 // work's round takes the next id; a row of neither a task nor a work, or

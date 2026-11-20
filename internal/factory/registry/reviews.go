@@ -196,6 +196,21 @@ func (r *Registry) Cycles(ctx context.Context, taskID int64) ([]Cycle, error) {
 	return cs, nil
 }
 
+// OpenCycles returns the review rounds that have not ended, a task's and a
+// PR work's alike, in the order they began: the local rounds in flight (a
+// round that runs, or one set aside to run again in its cycle).
+func (r *Registry) OpenCycles(ctx context.Context) ([]Cycle, error) {
+	rows, err := r.db.QueryContext(ctx, "SELECT "+cycleColumns+" FROM review_cycles WHERE ended_at IS NULL ORDER BY id")
+	if err != nil {
+		return nil, fmt.Errorf("open review cycles: %w", err)
+	}
+	cs, err := collect(rows, scanCycle)
+	if err != nil {
+		return nil, fmt.Errorf("open review cycles: %w", err)
+	}
+	return cs, nil
+}
+
 // Finding outcomes.
 const (
 	FindingOpen     = "open"

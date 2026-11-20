@@ -21,6 +21,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/evalrun"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/scratch"
@@ -104,11 +105,20 @@ func (e *Engine) sweepScratch(ctx context.Context, force bool) {
 // (paths.Layout.ReviewDir: the head's first 12 hex digits).
 var localReportHead = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
 
-// sweepLocalReports tidies the report folders of the local rounds whose
-// folder (a task's <task>/local-review/<round>-<tag>, or a fix cycle's
-// under its PR work) saw no change at its top within scratch.MinAge: a
-// round in flight writes its registry there all the time.
+// sweepLocalReports tidies the report folders of the local rounds that
+// ended: a round folder (a task's <task>/local-review/<round>-<tag>, or a
+// fix cycle's under its PR work) whose task or PR work has no review cycle
+// open in the registry (localRoundsInFlight: a round in flight may write
+// nothing for hours while it waits out a usage limit) and that saw no
+// change at its top within scratch.MinAge (a round in flight writes its
+// registry there as it works). A registry that cannot be read removes
+// nothing.
 func (e *Engine) sweepLocalReports(ctx context.Context, now time.Time) {
+	inFlight, err := e.localRoundsInFlight(ctx)
+	if err != nil {
+		e.log.Warn("scratch: the local rounds in flight cannot be read; the local rounds' report folders stay", "err", err)
+		return
+	}
 	tasks := e.d.Layout.FactoryTasks()
 	work := filepath.Join(filepath.Dir(tasks), "pr-work")
 	var rounds []string
@@ -118,6 +128,9 @@ func (e *Engine) sweepLocalReports(ctx context.Context, now time.Time) {
 	}
 	slices.Sort(rounds)
 	for _, round := range rounds {
+		if inFlight[filepath.Dir(round)] {
+			continue
+		}
 		if fi, err := os.Lstat(round); err != nil || !fi.IsDir() || now.Sub(newestTop(round)) < scratch.MinAge {
 			continue
 		}
@@ -128,6 +141,32 @@ func (e *Engine) sweepLocalReports(ctx context.Context, now time.Time) {
 			}
 		}
 	}
+}
+
+// localRoundsInFlight are the folders of the local rounds
+// (evalrun.LocalRoot, a fix cycle's <PR work>/local-review) of the tasks and
+// PR works with a review cycle open in the registry (registry.OpenCycles):
+// a round that runs, or one set aside to run again in its cycle. A read
+// that fails is an error, never an empty set.
+func (e *Engine) localRoundsInFlight(ctx context.Context) (map[string]bool, error) {
+	open, err := e.reg.OpenCycles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, cy := range open {
+		switch {
+		case cy.TaskID != 0:
+			out[evalrun.LocalRoot(e.d.Layout, cy.TaskID)] = true
+		case cy.WorkID != 0:
+			w, err := e.reg.PRWorkByID(ctx, cy.WorkID)
+			if err != nil {
+				return nil, fmt.Errorf("the PR work of review cycle %d: %w", cy.ID, err)
+			}
+			out[filepath.Join(e.workDir(w), "local-review")] = true
+		}
+	}
+	return out, nil
 }
 
 // newestTop is the newest modification time of dir and its top entries.

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/evalrun"
+	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/slots"
 	"github.com/zhuravel/magnum/internal/store"
@@ -87,6 +88,66 @@ func TestAFixCyclesEndTidiesItsFixersScratch(t *testing.T) {
 	r.fixTick()
 	if tidied, _ := r.rt.scratchCalls(); len(tidied) <= len(before) || tidied[len(tidied)-1] != w.ID {
 		t.Fatalf("tidied %v (%v before the settle), want the work %d", tidied, before, w.ID)
+	}
+}
+
+// ageTree sets the modification time of root and of everything under it to
+// at.
+func ageTree(t *testing.T, root string, at time.Time) {
+	t.Helper()
+	if err := filepath.WalkDir(root, func(p string, _ os.DirEntry, _ error) error { return os.Chtimes(p, at, at) }); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A local round in flight may write nothing at its folder's top for hours
+// (its pipeline waits out a usage limit): the factory registry's open cycle
+// keeps the folders of its task's local rounds however old, and the sweep
+// takes them once the cycle ended.
+func TestTheFactorysSweepKeepsALocalRoundInFlightHoweverOld(t *testing.T) {
+	r := newReviewRig(t, result())
+	task, err := r.reg.CreateTask(r.ctx, registry.Task{JiraKey: "PR-12372", Kind: "bug", Repo: "example/shop", Title: "A title"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cy, err := r.reg.BeginCycle(r.ctx, task.ID, "abc1234", "skill")
+	if err != nil {
+		t.Fatal(err)
+	}
+	paused := filepath.Join(evalrun.LocalRoot(r.layout, task.ID), "1-local-cccccc")
+	head := filepath.Join(paused, "reviews", "example", "shop", "900003", "abc1234def56")
+	leftInReport(t, head)
+	ageTree(t, paused, r.e.now().Add(-3*time.Hour))
+	if err := r.e.startup(r.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !present(filepath.Join(head, "own-head")) {
+		t.Fatal("the startup's sweep took the folder of a local round in flight three hours quiet")
+	}
+	if err := r.reg.EndCycle(r.ctx, cy.ID, "abc1234", "", registry.ExitClean, 0); err != nil {
+		t.Fatal(err)
+	}
+	r.e.sweepLocalReports(r.ctx, r.e.now())
+	if present(filepath.Join(head, "own-head")) || !present(filepath.Join(head, pipeline.FactoryRoundDir)) {
+		t.Fatalf("once its cycle ended: own-head there %v, local-round there %v; want only local-round",
+			present(filepath.Join(head, "own-head")), present(filepath.Join(head, pipeline.FactoryRoundDir)))
+	}
+}
+
+// A sweep that cannot read the factory registry cannot tell which local
+// rounds are in flight: it removes nothing, not even a folder an hour quiet.
+func TestTheFactorysSweepRemovesNothingWhenItCannotReadItsRegistry(t *testing.T) {
+	r := newReviewRig(t, result())
+	ended := filepath.Join(r.layout.FactoryTasks(), "7", "local-review", "1-local-aaaaaa")
+	head := filepath.Join(ended, "reviews", "example", "shop", "900001", "abc1234def56")
+	leftInReport(t, head)
+	ageTree(t, ended, r.e.now().Add(-2*time.Hour))
+	if err := r.reg.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r.e.sweepLocalReports(r.ctx, r.e.now())
+	if !present(filepath.Join(head, "own-head")) {
+		t.Fatal("a sweep that could not read the registry removed a local round's folder")
 	}
 }
 

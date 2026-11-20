@@ -20215,6 +20215,16 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - doctor: a WARN when a configured checkout of a review slot or a factory copy, and so its scratch root, is on
     the home folder's disk while another checkout is on another volume; a WARN when the longest folder passes 49
     characters; the sizes of the scratch roots and of the reports folder.
+  - The review's fixes, in the merge round. The factory's sweep of its local rounds' report folders reads the
+    review cycles still open in the factory registry (registry.OpenCycles: a round that runs, or one set aside
+    to run again in its cycle) and keeps every round folder of their tasks and PR works, whatever its age; the
+    hour's quiet at a round folder's top stays a second guard. Rejected: the hour's quiet alone, which let a
+    round that waits out a usage limit for hours, writing nothing there, lose its agents' folders before it
+    went on. A registry that cannot be read (or a PR work of an open cycle) removes nothing.
+  - Follow-ups, not done here (the review's P3-5): `CLAUDE_CODE_TMPDIR` goes to the kind named claude alone, so a
+    custom kind that runs Claude gets `TMPDIR` alone (decide Claude by the kind's command, or a kind key); eval
+    replays, the skill gate's replays and the learn and staging resolver panes get no folder (give them a
+    space).
   - No migration. This entry lands after cisight's at the end of "Operations"; whichever of keepgoing and this
     change lands second gets a merge round.
 
