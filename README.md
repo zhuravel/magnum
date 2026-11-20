@@ -351,10 +351,25 @@ output are skipped: the last line that reads as a `PATH` (colon-separated absolu
 and `magnum status` shows the count on its daemon line. The debug log names the directories, the event
 never does; a `PATH` from the second ask adds "on a second try". A shell that fails, prints no `PATH` or
 answers nothing in either wait leaves launchd's `PATH` alone, with a warning event ("the login shell (zsh)
-answered nothing in 20s, nor in 40s on a second try. The launchd PATH stays"). A
+answered nothing in 20s, nor in 40s on a second try. The launchd PATH stays; the daemon asks again at 23:24").
+A shell that answered nothing in either wait (a busy disk at a logout, a cold start) is read again while the
+daemon runs, in the background: a minute after the start, then 2, 4, 8 and 16 minutes after each failed try,
+then every 30 minutes, until a read gives the `PATH` or the daemon stops. Each retry asks as the start does
+(20 s, then 40 s; at most a minute), one at a time, and a shell that hangs as the daemon stops is killed with
+its process group. The `PATH` a retry gives joins the daemon's own environment, as the start's does, so every
+command it starts after has it (one already running keeps its own); one info event says so ("PATH from zsh: 4
+directories added on a retry"), and a failed try writes no event. A shell that fails or prints no `PATH` is not
+asked again: it would answer the same. `magnum status` and `magnum factory status` show each daemon's read as
+it stands ("PATH +4 directories from zsh (on a retry at 14:05)", "no PATH from zsh yet (3 tries, the next at
+14:35)"), and so does doctor's `shell PATH` row. Meanwhile a factory claim whose command finds no executable
+(the Redis flush's `redis-cli`) waits instead of failing ("copy: redis-cli is not on the daemon's PATH: no PATH
+from zsh yet (2 tries, the next at 14:35)") and claims again after its backoff; once a read gave the `PATH`, a
+tool still missing fails the claim as before. A review round's readiness does not wait: its commands run
+without the tool, as before. A
 change of your shell's `PATH` (a DBngin upgrade) takes effect at the next `magnum daemon-restart`, as a
 config change does. The CLI keeps the environment of the terminal it runs in. `false` keeps launchd's
-`PATH` alone and runs no shell. The factory daemon (`magnum factory daemon`) takes the same `PATH` at its start, because it runs its copies'
+`PATH` alone and runs no shell. The factory daemon (`magnum factory daemon`) takes the same `PATH` at its start, and reads it
+again the same way while a read answered nothing in time, because it runs its copies'
 setup, reset and precheck commands itself. `logs/factory.log` says what the shell added, and a change takes
 effect at the next `magnum factory install`. Whatever `shell_path` says, a daemon whose environment names no
 locale (launchd sets neither `LANG` nor `LC_ALL`) sets `LANG=en_US.UTF-8` at its start, which every command it
@@ -8927,7 +8942,11 @@ machine's memory pressure and swap (WARN at critical pressure, SKIP where the le
 size of Codex's marketplace staging directory and the registry. It also checks login shells that do not
 see mise: Codex and Claude run their tool commands as `zsh -lc`, which skips `.zshrc` and lets macOS put
 `/usr/bin` first, so `eval "$(mise activate zsh --shims)"` belongs in `~/.zprofile`, or every review
-sees the system Ruby and Node. On macOS it names the Automation permission `magnum open` needs to focus
+sees the system Ruby and Node. Its `shell PATH` row reads each running daemon's record of its read of the
+login shell's `PATH` (`[daemon] shell_path`) and asks no shell itself: a WARN while either daemon's read
+failed ("the review daemon: no PATH from zsh yet (3 tries, the next at 14:35)", with the restart that reads it
+now), a PASS once each read gave the `PATH`, at the start or on a retry ("PATH +4 directories from zsh (on a
+retry at 14:05)"), a SKIP with the key off or no daemon running. On macOS it names the Automation permission `magnum open` needs to focus
 the herdr tab in Terminal, iTerm2 or Ghostty (System Settings → Privacy & Security → Automation) without
 probing it: an AppleScript call would start the terminal or raise macOS's permission dialog.
 

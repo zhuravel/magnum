@@ -218,6 +218,25 @@ type factoryDaemonJSON struct {
 	PID     int               `json:"pid,omitempty"`
 	Holds   []factoryHoldJSON `json:"holds,omitempty"`
 	Work    []factoryWorkJSON `json:"work,omitempty"`
+	// ShellPATH is what the running factory daemon took from the login
+	// shell's PATH, at its start or on a retry since, as its record in the
+	// agents store says it (factoryDaemonPATH.Shell); nil with [daemon]
+	// shell_path off and for an older daemon's record.
+	ShellPATH *engine.ShellPATH `json:"shell_path,omitempty"`
+}
+
+// factoryShellPATH is the running factory daemon pid's read of the login
+// shell's PATH, from its record in the agents store; nil for none (the key
+// off, an older daemon's record, another pid's).
+func factoryShellPATH(c *Context, pid int) *engine.ShellPATH {
+	if pid <= 0 {
+		return nil
+	}
+	rec, ok := readFactoryDaemonPATH(context.Background(), c.Layout.FactoryAgentsDB())
+	if !ok || rec.PID != pid {
+		return nil
+	}
+	return rec.Shell
 }
 
 // factoryHoldJSON is a hold of the machine the running factory daemon keeps:
@@ -319,8 +338,9 @@ func runFactoryStatusCmd(c *Context, asJSON bool, pos []string) int {
 		work = append(work, factory.WorkItem{Kind: factory.WorkFix, Since: j.Since,
 			What: fmt.Sprintf("fix loop of %s#%d (%s, cycle %d)", j.Repo, j.Number, j.Phase, j.Cycle)})
 	}
+	shell := factoryShellPATH(c, pid)
 	if asJSON {
-		out := factoryStatusJSON{Daemon: factoryDaemonJSON{Running: pid > 0, PID: pid}, Daemons: daemons, Tasks: []factoryTaskJSON{}}
+		out := factoryStatusJSON{Daemon: factoryDaemonJSON{Running: pid > 0, PID: pid, ShellPATH: shell}, Daemons: daemons, Tasks: []factoryTaskJSON{}}
 		for _, h := range holds {
 			out.Daemon.Holds = append(out.Daemon.Holds, factoryHoldJSON{Kind: h.Kind, Repo: h.Repo, Reason: h.Reason, Since: h.Since})
 		}
@@ -347,7 +367,11 @@ func runFactoryStatusCmd(c *Context, asJSON bool, pos []string) int {
 		fmt.Fprintln(c.Stdout, statusSafe(dc.line(now), 0))
 	}
 	if pid > 0 {
-		fmt.Fprintf(c.Stdout, "factory daemon: running (pid %d)\n", pid)
+		line := fmt.Sprintf("factory daemon: running (pid %d)", pid)
+		if shell != nil {
+			line += ", " + statusSafe(shellPATHText(*shell, now), 0) // daemon_path_retry.go
+		}
+		fmt.Fprintln(c.Stdout, line)
 		for _, h := range holds {
 			if factoryHoldShown(h) {
 				fmt.Fprintf(c.Stdout, "held: %s: %s (since %s)\n", h.Kind, h.Reason, inspClock(now, h.Since))

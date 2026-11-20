@@ -66,11 +66,7 @@ func statusRenderHeader(w io.Writer, r statusReport) {
 	}
 	daemon += ", launchd " + statusSafe(dm.Launchd, 0)
 	if s := dm.ShellPATH; dm.Running && s != nil {
-		if s.Failed != "" {
-			daemon += ", no PATH from " + statusSafe(s.Shell, 0) + " (" + statusSafe(s.Failed, 0) + ")"
-		} else {
-			daemon += fmt.Sprintf(", PATH +%s from %s", textx.Count(s.Count, "directory", "directories"), statusSafe(s.Shell, 0))
-		}
+		daemon += ", " + statusSafe(shellPATHText(*s, now), 0) // daemon_path_retry.go
 	}
 	fmt.Fprintf(w, "daemon:   %s\n", daemon)
 	if h := dm.Hooks; dm.Running && h != nil {

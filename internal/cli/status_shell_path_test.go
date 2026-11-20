@@ -3,10 +3,13 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/store/storetest"
 )
 
 // With [daemon] shell_path on, the daemon line of `magnum status` says how
@@ -53,5 +56,93 @@ func TestStatusShowsTheShellPATHOnTheDaemonLine(t *testing.T) {
 	d.DaemonPID = func() (int, error) { return 0, nil }
 	if _, line := daemonLine(); strings.Contains(line, "PATH") {
 		t.Fatalf("no daemon: %q", line)
+	}
+}
+
+// statusShellPATHLines are the daemon line of `magnum status` and the
+// factory daemon's line of `magnum factory status` with each daemon's
+// record of its read of the login shell's PATH set to s.
+func statusShellPATHLines(t *testing.T, s engine.ShellPATH) (review, factory string, now time.Time) {
+	t.Helper()
+	_, st, d, _ := statusFixture(t)
+	ctx := context.Background()
+	d.DaemonPID = func() (int, error) { return 4242, nil }
+	raw, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetKV(ctx, engine.KVDaemonShellPATH, string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	r, err := statusGather(ctx, d, statusOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	statusRender(&b, r)
+	for line := range strings.SplitSeq(b.String(), "\n") {
+		if strings.HasPrefix(line, "daemon:") {
+			review = line
+		}
+	}
+
+	dt, _ := factoryInstallTest(t)
+	agents := storetest.OpenFile(t, dt.ctx.Layout.FactoryAgentsDB())
+	if err := recordFactoryDaemonPATH(ctx, agents, 250, launchdTestPATH, &s); err != nil {
+		t.Fatal(err)
+	}
+	if code := dt.run("factory", "status"); code != 0 {
+		t.Fatalf("factory status: exit %d, stderr %s", code, dt.stderr)
+	}
+	for line := range strings.SplitSeq(dt.stdout.String(), "\n") {
+		if strings.HasPrefix(line, "factory daemon:") {
+			factory = line
+		}
+	}
+	dt.stdout.Reset()
+	if code := dt.run("factory", "status", "--json"); code != 0 {
+		t.Fatalf("factory status --json: exit %d, stderr %s", code, dt.stderr)
+	}
+	var got struct {
+		Daemon struct {
+			ShellPATH *engine.ShellPATH `json:"shell_path"`
+		} `json:"daemon"`
+	}
+	if err := json.Unmarshal(dt.stdout.Bytes(), &got); err != nil || got.Daemon.ShellPATH == nil || got.Daemon.ShellPATH.Retries != s.Retries {
+		t.Fatalf("factory status --json's shell_path = %+v (%v), want the record's", got.Daemon.ShellPATH, err)
+	}
+	return review, factory, r.GeneratedAt
+}
+
+// A read of the login shell's PATH that a retry gave says so, and when, on
+// both daemons' status lines: the start's state alone would say nothing of
+// the retry.
+func TestStatusSaysTheShellPATHCameOnARetry(t *testing.T) {
+	at := time.Date(2026, 10, 3, 11, 47, 0, 0, time.UTC)
+	review, factory, now := statusShellPATHLines(t, engine.ShellPATH{Shell: "zsh", Count: 2, Retries: 3, RetriedAt: at})
+	want := ", PATH +2 directories from zsh (on a retry at " + inspClock(now, at) + ")"
+	if !strings.HasSuffix(review, want) {
+		t.Fatalf("magnum status: %q, want it to end %q", review, want)
+	}
+	want = ", PATH +2 directories from zsh (on a retry at " + inspClock(time.Now(), at) + ")" // the factory status reads the clock
+	if !strings.HasSuffix(factory, want) || !strings.HasPrefix(factory, "factory daemon: running (pid 250)") {
+		t.Fatalf("magnum factory status: %q, want it to end %q", factory, want)
+	}
+}
+
+// While a read of the login shell's PATH is due again, both daemons' status
+// lines say so, with how many reads failed and when the next one comes,
+// never the start's state alone.
+func TestStatusSaysWhenTheNextShellPATHTryIs(t *testing.T) {
+	next := time.Date(2026, 10, 3, 12, 14, 0, 0, time.UTC)
+	review, factory, now := statusShellPATHLines(t, engine.ShellPATH{Shell: "zsh", Failed: "answered nothing in 20s, nor in 40s on a second try",
+		Tries: 2, Retries: 2, Next: next})
+	want := ", no PATH from zsh yet (3 tries, the next at " + inspClock(now, next) + ")"
+	if !strings.HasSuffix(review, want) {
+		t.Fatalf("magnum status: %q, want it to end %q", review, want)
+	}
+	want = ", no PATH from zsh yet (3 tries, the next at " + inspClock(time.Now(), next) + ")" // the factory status reads the clock
+	if !strings.HasSuffix(factory, want) {
+		t.Fatalf("magnum factory status: %q, want it to end %q", factory, want)
 	}
 }

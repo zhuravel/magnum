@@ -20243,6 +20243,67 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - No migration. This entry lands after cisight's at the end of "Operations"; whichever of keepgoing and this
     change lands second gets a merge round.
 
+- **A login shell that answered nothing in time is read again while the daemon runs** (2026-11-20, amends "A
+  login shell that answers nothing in 20 s is asked once more, for 40 s", which rejected a retry in the
+  background). On 2026-11-19 both daemons started at 23:23 during a logout, the disk busy: the login shell
+  answered nothing in 20 s nor in 40 s, and both kept launchd's PATH. Three hours later a factory claim of a fix
+  copy failed on `redis-cli: executable file not found in $PATH`, its loop ended failed, the review rounds'
+  readiness lacked the same tools, and only a restart of both daemons by hand cured it; `magnum status` said
+  "no PATH from zsh" the whole time and nothing acted on it.
+  - Each daemon reads the PATH again in the background, the same way (internal/cli's shellPATHWatch.run): a
+    minute after the start, then doubling (2, 4, 8, 16 minutes), then every 30 minutes, until a read gives the
+    PATH or the daemon stops. Each read is the start's (readShellPATH: `$SHELL -ilc`, 20 s, then 40 s after a
+    timeout, so at most a minute per retry; the same merge, launchd's PATH first and in its order; through
+    daemonSys's Getenv, Setenv and runner), one at a time. Its wait ends with the daemon's context at once,
+    and a shell asked meanwhile is killed with its process group (execx's cancel path), so a retry every 30
+    minutes leaves no shell behind.
+  - Only a timeout is read again: a shell that exits, prints no PATH, does not start or gives a PATH the
+    daemon cannot set would answer the same, and a read the daemon's stop cut is not tried again. A retry that
+    meets one of those is the last.
+  - The review daemon's engine runs the retry (engine.Options.ShellPATHRetry) on a goroutine of its own right
+    after it recorded the start's read, and its shutdown (and the test harness's stop) ends it and waits for it;
+    with --once it starts none. Each state a retry reaches goes through the engine's writer of
+    KVDaemonShellPATH, after the start's, so a retry never comes before the start's record and the older
+    failure never overwrites it. The factory runs it off its loop at its startup (factory.Deps.ShellPATHRetry,
+    goBackground: a drain and the stop end it), and each state rewrites its record in the agents store
+    (kvFactoryDaemonPATH: the PATH it runs with now, which doctor looks redis-cli up in, and the shell's read
+    beside it in the same row, so no migration).
+  - Quiet: the daemon.shell_path event stays one warn at the start (it now names the next try); a failed retry
+    writes the record alone, no event and no log line; a retry that gives the PATH writes one info event ("PATH
+    from zsh: 4 directories added on a retry"), on the factory one log line.
+  - The words, fixed: "PATH +4 directories from zsh (on a retry at 14:05)" and "no PATH from zsh yet (3 tries,
+    the next at 14:35)", each read a try and the start's the first, on `magnum status`'s daemon line, `magnum
+    factory status`'s daemon line (and `shell_path` in its --json) and doctor's new `shell PATH` row, which
+    reads both daemons' records and runs no shell: a WARN while either read failed, with the next try's time,
+    a PASS once each gave the PATH.
+  - Setenv while the daemon runs: a retry that gives the PATH sets it with os.Setenv, as the start does, while
+    other goroutines start commands. That is safe in this binary because it links no cgo code (no package of
+    its build has cgo files: no `_Cfunc_` symbols, `__cgo_init` unset), so os.Setenv changes only Go's copy of
+    the environment, under syscall's lock, which os.Getenv and os.Environ take too; execx reads os.Environ() at
+    each run (no code sets Real.BaseEnv), and exec.Command looks the program up on the current PATH, so every
+    command started after the Setenv has the new PATH and one already running keeps its own. The risk: a
+    dependency that links cgo makes os.Setenv call C's setenv, which is not safe beside C code that reads the
+    environment at the same time.
+  - A factory claim whose command finds no executable (exec.ErrNotFound, the Redis flush's redis-cli) while a
+    read is due again waits instead of failing (pathPending, wrapped where the claim's goroutine ends, for a
+    task's claim and a fix's alike; claimWaitWhat's first case): "copy: redis-cli is not on the daemon's PATH:
+    no PATH from zsh yet (2 tries, the next at 14:35)", and claims again after its backoff. The wait has no
+    bound of its own; a fix loop's is fixstart's attention for a first turn that waits past the fix session's
+    hour, once that lands. Once a read gave the PATH, or failed in a way no retry cures, a tool still missing
+    fails the claim as before.
+  - Not done (follow-ups): the review rounds' readiness does not wait (its `zsh -lc` commands name a missing
+    tool by an exit status, not a missing executable, and a wait there needs a bound of its own, so a shell
+    that never answers cannot hold every round); the carry's move of a fix checkout (MoveFix) and a task's
+    other commands keep failing on a missing tool.
+  - Tests, failing first: TestATimedOutShellPATHIsReadAgainWhileTheDaemonRuns,
+    TestTheShellPATHRetryBacksOffAndStopsWithTheDaemon, TestARetriedShellPATHReachesCommandsStartedAfterIt,
+    TestAShellThatPrintsNoPATHIsNotRetried, TestStatusSaysTheShellPATHCameOnARetry,
+    TestStatusSaysWhenTheNextShellPATHTryIs, TestTheFactoryAndTheReviewDaemonShareTheShellPATHRetry,
+    TestDoctorWarnsWhileTheDaemonsShellPATHReadFails and TestDoctorFindsRedisCLIOnTheFactorysPATHAfterARetry
+    (internal/cli); TestThreeFailedShellPATHRetriesAddNoEvent and TestTheShellPATHRetryEndsWithTheDaemon
+    (internal/engine); TestAFactoryClaimWaitsWhileRedisCliIsMissingAndThePATHReadFailed and
+    TestTheFactoryReadsTheShellPATHAgainOffItsLoop (internal/factory). No migration, no new key.
+
 ## The factory (2026-11-03)
 
 `magnum factory` and its first milestone (1a); the design is

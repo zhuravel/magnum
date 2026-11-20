@@ -6,32 +6,42 @@ import (
 	"encoding/json"
 	"os"
 
+	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/store"
 )
 
 // kvFactoryDaemonPATH is the key, in the factory's agents store, of the PATH
-// the running factory daemon runs with (factoryDaemonPATH's JSON). The
-// review daemon records what its login shell added as a count, for
-// `magnum status` (engine.KVDaemonShellPATH); this row holds the whole PATH
-// and is read by `magnum doctor` alone, which names only where one tool is
-// found, never the directories.
+// the running factory daemon runs with (factoryDaemonPATH's JSON), with its
+// read of the login shell's PATH. The review daemon records what its login
+// shell added as a count, for `magnum status` (engine.KVDaemonShellPATH);
+// this row holds the whole PATH, which `magnum doctor` alone reads and names
+// only where one tool is found, never the directories, and the shell's read
+// as the review daemon's row keeps it, which doctor and `magnum factory
+// status` read.
 const kvFactoryDaemonPATH = "factory.daemon_path"
 
 // factoryDaemonPATH is the PATH a factory daemon runs with, as it recorded it
 // when it started: after the locale and the login shell's directories
 // ([daemon] shell_path) were applied to its own environment
 // (startFactoryDaemon), so it is what the copies' setup, reset, flush and
-// precheck commands resolve their tools on.
+// precheck commands resolve their tools on; and again after each retry of a
+// read of the shell's PATH that answered nothing in time
+// (shellPATHRetried).
 type factoryDaemonPATH struct {
 	// PID is the daemon's process; a row of another pid belongs to an earlier
 	// daemon, which the running one has not replaced yet or never will.
 	PID  int    `json:"pid"`
 	Path string `json:"path"`
+	// Shell is the daemon's read of the login shell's PATH, at its start or
+	// on its latest retry (the count, never a directory); nil with [daemon]
+	// shell_path off, and in an older daemon's row.
+	Shell *engine.ShellPATH `json:"shell,omitempty"`
 }
 
-// recordFactoryDaemonPATH writes the PATH of the daemon process pid.
-func recordFactoryDaemonPATH(ctx context.Context, st *store.Store, pid int, path string) error {
-	raw, err := json.Marshal(factoryDaemonPATH{PID: pid, Path: path})
+// recordFactoryDaemonPATH writes the PATH of the daemon process pid, and
+// its read of the login shell's PATH (nil with the key off).
+func recordFactoryDaemonPATH(ctx context.Context, st *store.Store, pid int, path string, shell *engine.ShellPATH) error {
+	raw, err := json.Marshal(factoryDaemonPATH{PID: pid, Path: path, Shell: shell})
 	if err != nil {
 		return err
 	}

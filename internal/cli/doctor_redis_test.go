@@ -420,7 +420,7 @@ func TestDoctorWeighsAMissingRedisCLIAgainstThePATHTheRunningFactoryDaemonRecord
 	d.FactoryPID = func() (int, error) { return running, nil }
 	record := func(pid int, path string) {
 		t.Helper()
-		if err := recordFactoryDaemonPATH(context.Background(), st, pid, path); err != nil {
+		if err := recordFactoryDaemonPATH(context.Background(), st, pid, path, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
