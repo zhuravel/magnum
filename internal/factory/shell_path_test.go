@@ -3,13 +3,16 @@ package factory
 import (
 	"context"
 	"errors"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/store/storetest"
 )
 
 // claimWithoutRedisCLI is the error of a copy's claim whose Redis flush finds
@@ -18,7 +21,7 @@ import (
 func claimWithoutRedisCLI(t *testing.T) error {
 	t.Helper()
 	r := newCopiesRig(t, 1)
-	r.noRedisCLI = true
+	r.redisLook = &exec.Error{Name: "redis-cli", Err: exec.ErrNotFound}
 	_, err := r.c.Claim(r.ctx, r.task("PR-12336"))
 	if missing, ok := errors.AsType[*exec.Error](err); !ok || missing.Name != "redis-cli" || !errors.Is(err, exec.ErrNotFound) {
 		t.Fatalf("a claim without redis-cli = %v, want exec's not-found error for redis-cli in its chain", err)
@@ -119,5 +122,72 @@ func TestTheFactoryReadsTheShellPATHAgainOffItsLoop(t *testing.T) {
 	}
 	if n := runs.Load(); n != 1 {
 		t.Fatalf("%d retries, want one", n)
+	}
+}
+
+// redisCLIOnlyInARelativeDirectory is the error exec gives for redis-cli
+// when the first directory of the PATH that holds it is relative (an empty
+// element, "." or "bin" in the shell's exports): exec.LookPath's
+// exec.ErrDot in an *exec.Error, which exec.Command keeps as the command's
+// Err and its Start returns, so execx.Real returns it in a RunError, as it
+// does a missing redis-cli's exec.ErrNotFound. The lookup is exec's own, in
+// a subtest of t that sets the PATH and the working directory and restores
+// both when it ends; t must be serial.
+func redisCLIOnlyInARelativeDirectory(t *testing.T) *exec.Error {
+	t.Helper()
+	var looked *exec.Error
+	t.Run("lookup", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.Mkdir(filepath.Join(dir, "bin"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "bin", "redis-cli"), []byte("#!/bin/sh\n"), 0o700); err != nil { // never run
+			t.Fatal(err)
+		}
+		t.Chdir(dir)
+		t.Setenv("PATH", "bin")
+		_, err := exec.LookPath("redis-cli")
+		e, ok := errors.AsType[*exec.Error](err)
+		if !ok || e.Name != "redis-cli" || !errors.Is(err, exec.ErrDot) {
+			t.Fatalf("exec.LookPath of redis-cli in a relative directory = %v, want exec.ErrDot in an *exec.Error", err)
+		}
+		looked = e
+	})
+	if looked == nil {
+		t.FailNow()
+	}
+	return looked
+}
+
+// A claim whose command's lookup failed for another reason than a missing
+// executable fails the task while the daemon's read of the login shell's
+// PATH is due again, as it does with the read done: only exec.ErrNotFound is
+// the machine's wait (pathPending). Here redis-cli is found only in a
+// relative directory of the PATH (exec's own exec.ErrDot), which no retry of
+// the shell's read cures.
+func TestALookupErrorOtherThanNotFoundFailsTheClaimWhileAPATHReadIsDue(t *testing.T) {
+	storetest.Serial(t) // the lookup sets the PATH and the working directory
+	looked := redisCLIOnlyInARelativeDirectory(t)
+	r := newCopiesRig(t, 1)
+	r.redisLook = looked
+	_, refused := r.c.Claim(r.ctx, r.task("PR-12338"))
+	if e, ok := errors.AsType[*exec.Error](refused); !ok || e.Name != "redis-cli" || !errors.Is(refused, exec.ErrDot) || errors.Is(refused, exec.ErrNotFound) {
+		t.Fatalf("a claim whose redis-cli is only in a relative directory = %v, want exec.ErrDot for redis-cli in its chain", refused)
+	}
+
+	h := newHarness(t, func(d *Deps) {
+		d.ShellPATHPending = func() string { return "no PATH from zsh yet (1 try, the next at 23:24)" }
+	})
+	h.copies.claimErr = refused
+	task := h.task("PR-12338", registry.TaskActive, "investigate")
+	h.claimNow(task)
+	if _, err := h.e.claimCopy(h.ctx, h.reload(task.ID)); err == nil || errors.Is(err, ErrHeld) || !errors.Is(err, exec.ErrDot) {
+		t.Fatalf("claimCopy once the claim met exec.ErrDot while a PATH read is due = %v, want the task's failure", err)
+	}
+	if evs := h.events(task.ID, "claim"); len(evs) != 2 || strings.Contains(evs[1].Text, "no copy yet") || !strings.Contains(evs[1].Text, "redis-cli") {
+		t.Fatalf("claim events %+v, want the begin and the claim's failure, naming redis-cli", evs)
+	}
+	if w := h.reload(task.ID); strings.Contains(w.WaitsWhat, "is not on the daemon's PATH") {
+		t.Fatalf("the task waits %s: %q, want no wait on the PATH", w.WaitsWho, w.WaitsWhat)
 	}
 }

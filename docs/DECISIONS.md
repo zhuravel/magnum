@@ -20280,7 +20280,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
     the next at 14:35)", each read a try and the start's the first, on `magnum status`'s daemon line, `magnum
     factory status`'s daemon line (and `shell_path` in its --json) and doctor's new `shell PATH` row, which
     reads both daemons' records and runs no shell: a WARN while either read failed, with the next try's time,
-    a PASS once each gave the PATH.
+    a PASS once each gave the PATH. `magnum factory status` shows the words of the running daemon's own record
+    alone: a record another pid left (an older daemon's, not yet replaced) shows none, on its daemon line and
+    in its --json (a row since the review's P3-2, which found that guard cut with every test passing).
   - Setenv while the daemon runs: a retry that gives the PATH sets it with os.Setenv, as the start does, while
     other goroutines start commands. That is safe in this binary because it links no cgo code (no package of
     its build has cgo files: no `_Cfunc_` symbols, `__cgo_init` unset), so os.Setenv changes only Go's copy of
@@ -20295,7 +20297,12 @@ skill versions); people add theirs to the sections before it, at the end of the 
     no PATH from zsh yet (2 tries, the next at 14:35)", and claims again after its backoff. The wait has no
     bound of its own; a fix loop's is fixstart's attention for a first turn that waits past the fix session's
     hour, once that lands. Once a read gave the PATH, or failed in a way no retry cures, a tool still missing
-    fails the claim as before.
+    fails the claim as before. Only exec.ErrNotFound is the wait: another error of exec's lookup fails the
+    claim while a read is due, as before (a row since the review's P3-2, which found the check cut with every
+    test passing). For the claim's bare `redis-cli` that is exec.ErrDot: exec.Command's LookPath finds it first
+    in a relative directory of the PATH (an empty element, "." or "bin"), keeps the *exec.Error as the
+    command's Err, its Start returns it, execx.Real wraps it in a RunError and the copy's flush in the claim's
+    error; no retry of the shell's read cures that.
   - Not done (follow-ups): the review rounds' readiness does not wait (its `zsh -lc` commands name a missing
     tool by an exit status, not a missing executable, and a wait there needs a bound of its own, so a shell
     that never answers cannot hold every round); the carry's move of a fix checkout (MoveFix) and a task's
@@ -20304,10 +20311,12 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestTheShellPATHRetryBacksOffAndStopsWithTheDaemon, TestARetriedShellPATHReachesCommandsStartedAfterIt,
     TestAShellThatPrintsNoPATHIsNotRetried, TestStatusSaysTheShellPATHCameOnARetry,
     TestStatusSaysWhenTheNextShellPATHTryIs, TestTheFactoryAndTheReviewDaemonShareTheShellPATHRetry,
-    TestDoctorWarnsWhileTheDaemonsShellPATHReadFails and TestDoctorFindsRedisCLIOnTheFactorysPATHAfterARetry
-    (internal/cli); TestThreeFailedShellPATHRetriesAddNoEvent, TestTheShellPATHRetryEndsWithTheDaemon and
+    TestDoctorWarnsWhileTheDaemonsShellPATHReadFails, TestDoctorFindsRedisCLIOnTheFactorysPATHAfterARetry and
+    TestFactoryStatusShowsNoShellPATHFromAnOlderDaemonsRecord (internal/cli);
+    TestThreeFailedShellPATHRetriesAddNoEvent, TestTheShellPATHRetryEndsWithTheDaemon and
     TestRunReturnsOnlyOnceTheShellPATHRetryInFlightEnds (internal/engine);
-    TestAFactoryClaimWaitsWhileRedisCliIsMissingAndThePATHReadFailed and
+    TestAFactoryClaimWaitsWhileRedisCliIsMissingAndThePATHReadFailed,
+    TestALookupErrorOtherThanNotFoundFailsTheClaimWhileAPATHReadIsDue and
     TestTheFactoryReadsTheShellPATHAgainOffItsLoop (internal/factory). No migration, no new key.
 
 ## The factory (2026-11-03)

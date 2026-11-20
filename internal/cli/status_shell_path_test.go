@@ -146,3 +146,51 @@ func TestStatusSaysWhenTheNextShellPATHTryIs(t *testing.T) {
 		t.Fatalf("magnum factory status: %q, want it to end %q", factory, want)
 	}
 }
+
+// `magnum factory status` shows the shell's words only from the running
+// factory daemon's own record: a record an older daemon (another pid) left in
+// the agents store, which the running one has not replaced yet, says nothing
+// of the running daemon's PATH, so its daemon line and its --json carry none.
+// The running pid's record shows them (the control).
+func TestFactoryStatusShowsNoShellPATHFromAnOlderDaemonsRecord(t *testing.T) {
+	dt, _ := factoryInstallTest(t) // the factory daemon runs as pid 250
+	ctx := context.Background()
+	agents := storetest.OpenFile(t, dt.ctx.Layout.FactoryAgentsDB())
+	retrying := engine.ShellPATH{Shell: "zsh", Failed: "answered nothing in 20s, nor in 40s on a second try", Tries: 2, Retries: 2,
+		Next: time.Now().Add(7 * time.Minute)}
+	status := func(pid int) (line string, shell *engine.ShellPATH) {
+		t.Helper()
+		if err := recordFactoryDaemonPATH(ctx, agents, pid, launchdTestPATH, &retrying); err != nil {
+			t.Fatal(err)
+		}
+		dt.stdout.Reset()
+		if code := dt.run("factory", "status"); code != 0 {
+			t.Fatalf("factory status: exit %d, stderr %s", code, dt.stderr)
+		}
+		for l := range strings.SplitSeq(dt.stdout.String(), "\n") {
+			if strings.HasPrefix(l, "factory daemon:") {
+				line = l
+			}
+		}
+		dt.stdout.Reset()
+		if code := dt.run("factory", "status", "--json"); code != 0 {
+			t.Fatalf("factory status --json: exit %d, stderr %s", code, dt.stderr)
+		}
+		var got struct {
+			Daemon struct {
+				ShellPATH *engine.ShellPATH `json:"shell_path"`
+			} `json:"daemon"`
+		}
+		if err := json.Unmarshal(dt.stdout.Bytes(), &got); err != nil {
+			t.Fatalf("factory status --json: %v", err)
+		}
+		return line, got.Daemon.ShellPATH
+	}
+
+	if line, shell := status(249); line != "factory daemon: running (pid 250)" || shell != nil {
+		t.Fatalf("with pid 249's record: %q, --json's shell_path %+v; want the daemon line alone and none", line, shell)
+	}
+	if line, shell := status(250); !strings.Contains(line, ", no PATH from zsh yet (3 tries, the next at ") || shell == nil {
+		t.Fatalf("with pid 250's own record: %q, --json's shell_path %+v; want its words", line, shell)
+	}
+}

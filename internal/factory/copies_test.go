@@ -80,9 +80,11 @@ type copiesRig struct {
 	fixRole    string
 	fixYou     bool
 	failRedis  int // FLUSHDB failures left
-	// noRedisCLI: redis-cli is on no PATH, as execx.Real says it of a
-	// program it finds nowhere.
-	noRedisCLI bool
+	// redisLook is exec's error for the lookup of redis-cli on the PATH,
+	// which exec.Command keeps and its Start returns; execx.Real returns it
+	// in a RunError: exec.ErrNotFound for a program it finds nowhere,
+	// exec.ErrDot for one only in a relative directory. nil finds it.
+	redisLook *exec.Error
 	// blocks hold a mise exec of "<script> <copy>" until its channel closes;
 	// entered gets "<script> <copy>" as one starts to wait.
 	blocks  map[string]chan struct{}
@@ -592,8 +594,8 @@ func (r *copiesRig) redis(c execx.Cmd) (execx.Result, error) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.noRedisCLI {
-		return execx.Result{Code: -1}, &execx.RunError{Cmd: c, Err: &exec.Error{Name: c.Name, Err: exec.ErrNotFound}}
+	if r.redisLook != nil {
+		return execx.Result{Code: -1}, &execx.RunError{Cmd: c, Err: r.redisLook}
 	}
 	if r.failRedis > 0 {
 		r.failRedis--
