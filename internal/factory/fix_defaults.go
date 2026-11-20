@@ -448,7 +448,7 @@ var (
 func threadsSaid(body string) map[int64]said {
 	out := map[int64]said{}
 	heading := ""
-	for _, raw := range strings.Split(body, "\n") {
+	for raw := range strings.SplitSeq(body, "\n") {
 		line := strings.TrimSpace(raw)
 		item := listItemRe.MatchString(line)
 		ctx := saidIn(line)
