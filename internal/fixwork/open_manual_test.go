@@ -1,0 +1,86 @@
+package fixwork
+
+import (
+	"testing"
+	"time"
+
+	"github.com/zhuravel/magnum/internal/store"
+)
+
+// A manual repository (manual_repos) gets no round of magnum's by itself,
+// so autofix = "open" waits there for none (Facts.Manual): the rows of
+// DECISIONS "A person's review on your own PR in a manual repository".
+
+// manualFacts are idleFacts on a PR of a manual repository that magnum
+// has not reviewed at its head: skipped as ineligible, its last review of
+// an older head, three hours after the head moved, with a colleague's
+// thread nobody answered.
+func manualFacts() Facts {
+	f := idleFacts()
+	old := "0000000000000000000000000000000000000000"
+	f.Manual, f.Sum = true, nil
+	f.PR.State, f.PR.ReviewedSHA = store.PRIneligible, &old
+	f.PR.HeadChangedAt = openNow.Add(-3 * time.Hour)
+	f.Items = []Item{personThread(4100)}
+	return f
+}
+
+// The look settles without magnum's review in a manual repository: the
+// colleague's thread starts a loop, where the same PR in any other
+// repository waits for magnum's review, and past magnum_late_after it is
+// never late there.
+func TestAManualRepositorysLookWaitsForNoReviewOfMagnums(t *testing.T) {
+	f := manualFacts()
+	v, work, _ := DecideOpen(f)
+	wantVerdict(t, v, OpenFixing, "starts a fix loop on 1 thread of a person")
+	if len(work) != 1 || work[0].Key != personThread(4100).Key {
+		t.Errorf("work = %v, want the colleague's thread", work)
+	}
+	if v.Late || len(v.Needs) != 0 {
+		t.Errorf("verdict %+v: nothing is late in a manual repository", v)
+	}
+	if why, late, _ := MagnumDue(f); why != "" || late {
+		t.Errorf("MagnumDue = %q, %v: no round of magnum's is due in a manual repository", why, late)
+	}
+	g := f
+	g.Manual = false // any other repository: rule 5 waits, and needs you once late
+	v, _, _ = DecideOpen(g)
+	wantVerdict(t, v, OpenWaits, "magnum reviews a1a1a1a")
+}
+
+// Rule 6 waits for no reply magnum has not re-decided in a manual
+// repository: no reply round comes there by itself.
+func TestAManualRepositorysLookWaitsForNoReplyRound(t *testing.T) {
+	f := manualFacts()
+	f.Pending = 2
+	v, _, _ := DecideOpen(f)
+	wantVerdict(t, v, OpenFixing, "starts a fix loop")
+	g := f
+	g.Manual, g.Sum = false, idleFacts().Sum
+	g.PR.State, g.PR.ReviewedSHA = store.PRReviewed, &g.PR.HeadSHA
+	v, _, _ = DecideOpen(g)
+	wantVerdict(t, v, OpenWaits, "magnum re-decides 2 replies")
+}
+
+// A round of the head that you asked for (r) and that is queued or running
+// is waited for in a manual repository too, but never late: the review it
+// posts is the loop's.
+func TestAManualRepositorysLookWaitsForTheRoundYouAskedFor(t *testing.T) {
+	for _, state := range []string{store.PRQueued, store.PRReviewing, store.PRPaused} {
+		f := manualFacts()
+		f.PR.State = state
+		due := openNow.Add(-3 * time.Hour)
+		f.PR.NextEligibleAt = &due
+		v, work, _ := DecideOpen(f)
+		wantVerdict(t, v, OpenWaits, "magnum reviews a1a1a1a (you asked)")
+		if v.Late || len(work) != 0 {
+			t.Errorf("%s: verdict %+v, work %v: the round is waited for, never late", state, v, work)
+		}
+	}
+	f := manualFacts()
+	f.PR.State = store.PRNeedsAttention // no round follows an attention by itself
+	f.Attention = ""
+	if why, _, _ := MagnumDue(f); why != "" {
+		t.Errorf("needs attention: MagnumDue = %q, want no wait", why)
+	}
+}

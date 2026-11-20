@@ -22238,7 +22238,7 @@ func MagnumDue(f Facts) (why string, late bool, until time.Time)
     from the end of every pause and quiet window that began before the review
     was late (heldSince): one that held the round from starting gives it
     magnum_late_after anew from its end, and a review late before one began is
-    late again at its end.
+    late again at its end. In a manual repository it is manualDue's.
 
 func MergeByHand(label, headRef string, c Conflict, why string) string
     MergeByHand is what you do with a merge of the parent of label (its branch
@@ -23310,6 +23310,12 @@ type Facts struct {
 	// CIFix is what the look knows of a CI fix of the head's failed
 	// required checks (ci_fix.go; zero: nothing).
 	CIFix CIFixFacts
+	// Manual: the PR's repository is in its watch's manual_repos, where
+	// magnum reviews a PR only when you ask (the factory's look sets it;
+	// the engine's never does): rules 5 and 6 wait only for a round of the
+	// head that is queued or running (manualDue), never late, and no
+	// review of magnum's at the head (Sum nil) needs you for nothing.
+	Manual bool
 }
     Facts are what DecideOpen decides from, all gathered by the look: the time,
     the PR, why it is off ("" = the look covers it), its attention kind while

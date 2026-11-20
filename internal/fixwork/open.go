@@ -22,7 +22,13 @@ package fixwork
 //     magnum_late_after past the time its round was due (counted from the
 //     end of each `magnum pause` and [daemon] quiet_hours window that began
 //     before it was late, and never late inside one), when it needs you;
-//  6. replies magnum has not re-decided wait;
+//     in a manual repository (Facts.Manual), where no round of magnum's
+//     comes by itself, only a round of the head that is queued or running
+//     (you asked for it) is waited for, and it is never late, and no review
+//     of magnum's at the head needs you for nothing: the other reviewers'
+//     items are the work (an older head's review is none: magnum's threads
+//     are no item there, the look's facts leave them out);
+//  6. replies magnum has not re-decided wait, but in a manual repository;
 //  7. without a whole read of GitHub since the PR changed, or while the
 //     poll of its watch is behind (the PR's row may be old), it is unknown,
 //     or waits for the GitHub budget; a read GitHub cut short needs you;
@@ -161,6 +167,12 @@ type Facts struct {
 	// CIFix is what the look knows of a CI fix of the head's failed
 	// required checks (ci_fix.go; zero: nothing).
 	CIFix CIFixFacts
+	// Manual: the PR's repository is in its watch's manual_repos, where
+	// magnum reviews a PR only when you ask (the factory's look sets it;
+	// the engine's never does): rules 5 and 6 wait only for a round of the
+	// head that is queued or running (manualDue), never late, and no
+	// review of magnum's at the head (Sum nil) needs you for nothing.
+	Manual bool
 }
 
 // Settle are the [pipeline] keys of autofix = "open".
@@ -332,11 +344,11 @@ func decideAfterLoop(f Facts, v OpenVerdict, work, needs []Item) (OpenVerdict, [
 		v.Until = until
 		return say(OpenWaits, why), nil, needs, onNothing
 	}
-	if f.Sum == nil {
+	if f.Sum == nil && !f.Manual { // a manual repository's other reviewers wait for no review of magnum's
 		v.Needs = append(v.Needs, OpenNeed{Kind: "magnum", Reason: ReasonNoReview, URL: f.PR.URL})
 		return say(OpenNeedsYou, "no review of magnum's stands at "+short+": `magnum review` reviews it"), nil, needs, onNothing
 	}
-	if f.Pending > 0 {
+	if f.Pending > 0 && !f.Manual { // no reply round of magnum's comes by itself in a manual repository
 		return say(OpenWaits, "magnum re-decides "+textx.Count(f.Pending, "reply", "replies")), nil, needs, onNothing
 	}
 	switch {
@@ -352,7 +364,7 @@ func decideAfterLoop(f Facts, v OpenVerdict, work, needs []Item) (OpenVerdict, [
 		return say(OpenUnknown, "reading GitHub"), nil, needs, onNothing
 	}
 	onlyRebuttals := len(work) > 0 && !slices.ContainsFunc(work, func(it Item) bool { return it.Kind != ItemMagnum }) &&
-		!ReviewWork(*f.Sum, f.OptionalP3, f.Described)
+		(f.Sum == nil || !ReviewWork(*f.Sum, f.OptionalP3, f.Described)) // no review (Manual): none of its work
 	if len(needs) > 0 && (len(work) == 0 || onlyRebuttals || !personsAlone(needs)) { // rule 8; a person's items alone wait beside work (rule 9)
 		v.Leftovers = true
 		return say(OpenNeedsYou, needsWords(needs)), nil, needs, onNothing
@@ -557,8 +569,12 @@ func offWords(off string) string {
 // from the end of every pause and quiet window that began before the
 // review was late (heldSince): one that held the round from starting gives
 // it magnum_late_after anew from its end, and a review late before one
-// began is late again at its end.
+// began is late again at its end. In a manual repository it is
+// manualDue's.
 func MagnumDue(f Facts) (why string, late bool, until time.Time) {
+	if f.Manual {
+		return manualDue(f)
+	}
 	pr := f.PR
 	due, running := slices.Contains(store.DueStates, pr.State), slices.Contains(store.InFlightStates, pr.State)
 	if f.Decided || len(f.Calls) > 0 { // needs attention for the fixer's calls alone, which you decided or which wait beside work: no round is due (rule 2)
@@ -599,6 +615,29 @@ func MagnumDue(f Facts) (why string, late bool, until time.Time) {
 		}
 	}
 	return "magnum reviews " + short, false, until
+}
+
+// manualRounds are the states of a PR whose round of the head you asked
+// for in a manual repository (`magnum review`, r) is queued, running or
+// paused: DueStates but an attention, which no round follows by itself.
+var manualRounds = []string{store.PRQueued, store.PRRereviewPending, store.PRClaiming, store.PRReviewing, store.PRVerifying, store.PRPaused}
+
+// manualDue is rule 5 in a manual repository (Facts.Manual): no round of
+// magnum's comes there by itself, so only a round of the head that you
+// asked for and that is queued or running is waited for ("magnum reviews
+// a1b2c3d"), with its next eligible time when it is later; it is never
+// late, so magnum_late_after never fires there. "" for any other PR,
+// reviewed at its head or not.
+func manualDue(f Facts) (string, bool, time.Time) {
+	pr := f.PR
+	if !slices.Contains(manualRounds, pr.State) {
+		return "", false, time.Time{}
+	}
+	var until time.Time
+	if pr.NextEligibleAt != nil && pr.NextEligibleAt.After(f.Now) {
+		until = *pr.NextEligibleAt
+	}
+	return "magnum reviews " + textx.ShortSHA(pr.HeadSHA) + " (you asked)", false, until
 }
 
 // heldSince is a due review's late clock, due at since, moved past holds
