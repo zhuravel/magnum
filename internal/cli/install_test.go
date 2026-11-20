@@ -11,6 +11,7 @@ import (
 	"github.com/zhuravel/magnum"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/launchd"
 	"github.com/zhuravel/magnum/internal/paths"
 )
@@ -256,6 +257,100 @@ func TestPlistCarriesTheShellsSSHAgentSocket(t *testing.T) {
 	t.Setenv("SSH_AUTH_SOCK", "")
 	if _, ok := magnumPlistOptions(launchd.DefaultLabel, layout, "/Users/x", nil, "/tmp/herdr.sock", "").Env["SSH_AUTH_SOCK"]; ok {
 		t.Fatal("no socket in the shell, none in the plist")
+	}
+}
+
+// launchd throttles the CPU and the disk of a job whose plist sets no
+// ProcessType, and of every git, clone and setup command the job starts: a
+// worktree add of a big checkout took minutes under the review daemon and
+// seconds in a shell. Both daemons' jobs are Interactive.
+func TestTheDaemonsPlistsMakeThemInteractiveJobs(t *testing.T) {
+	layout := paths.Layout{Home: "/Users/x/Projects/magnum"}
+	for _, label := range []string{launchd.DefaultLabel, factory.LaunchLabel} {
+		o := magnumPlistOptions(label, layout, "/Users/x", nil, "/tmp/h.sock", "")
+		if o.ProcessType != launchd.ProcessTypeInteractive {
+			t.Errorf("%s: ProcessType = %q, want %q", label, o.ProcessType, launchd.ProcessTypeInteractive)
+		}
+		if p := string(launchd.Plist(o)); !strings.Contains(p, interactiveKey) {
+			t.Errorf("%s: the plist lacks ProcessType Interactive:\n%s", label, p)
+		}
+	}
+}
+
+// interactiveKey is the ProcessType key of an Interactive job's plist.
+const interactiveKey = "\t<key>ProcessType</key>\n\t<string>Interactive</string>\n"
+
+// A job installed before its plist named a ProcessType gets the key from
+// the next install: install writes the plist even when it differs from the
+// one on disk by that key alone, and loads it again (bootout, then
+// bootstrap of the new file), since launchd reads a plist only when it
+// loads it. That is how each daemon's job gets its class: `magnum install
+// --drain` and `magnum factory install --drain` (daemon-restart's
+// kickstart rewrites nothing).
+func TestInstallWritesAPlistThatDiffersOnlyByItsProcessTypeAndLoadsItAgain(t *testing.T) {
+	for _, tc := range []struct {
+		label string
+		args  []string
+	}{
+		{launchd.DefaultLabel, []string{"install"}},
+		{factory.LaunchLabel, []string{"factory", "install"}},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			t.Setenv("SSH_AUTH_SOCK", "")
+			dt, _ := factoryInstallTest(t)
+			writeFactoryWork(t, dt.ctx.Layout, factory.WorkRecord{PID: 250, Work: []factory.WorkItem{}})
+			socket := dt.ctx.preset.Herdr.Socket
+			if tc.label == factory.LaunchLabel {
+				socket = dt.ctx.preset.Factory.HerdrSocket
+			}
+			old := magnumPlistOptions(tc.label, dt.ctx.Layout, dt.userHome, nil, socket, "")
+			old.ProcessType = "" // as an install before the key wrote it
+			before := string(launchd.Plist(old))
+			path := launchd.AgentPath(dt.userHome, tc.label)
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(before), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			var loaded []string // the plist on disk at each bootstrap
+			bootstrap := execx.Rule{Prefix: []string{"launchctl", "bootstrap", "gui/501", path}, Fn: func(execx.Cmd) (execx.Result, error) {
+				b, err := os.ReadFile(path)
+				if err != nil {
+					t.Errorf("bootstrap of %s: %v", path, err)
+				}
+				loaded = append(loaded, string(b))
+				return execx.Result{}, nil
+			}}
+			dt.fake.Rules = append([]execx.Rule{bootstrap}, dt.fake.Rules...)
+
+			if code := dt.run(tc.args[0], tc.args[1:]...); code != 0 {
+				t.Fatalf("%s: exit %d, stderr %s", strings.Join(tc.args, " "), code, dt.stderr)
+			}
+			b, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			written := string(b)
+			if !strings.Contains(written, interactiveKey) {
+				t.Fatalf("the plist install wrote lacks ProcessType Interactive:\n%s", written)
+			}
+			if got := strings.Replace(written, interactiveKey, "", 1); got != before {
+				t.Fatalf("the plist differs by more than its ProcessType:\n--- written ---\n%s\n--- before ---\n%s", written, before)
+			}
+			if len(loaded) != 1 || loaded[0] != written {
+				t.Fatalf("launchd loaded %d plists (%q), want the written one once", len(loaded), loaded)
+			}
+			var order []string
+			for _, c := range dt.fake.CallsWithPrefix("launchctl") {
+				if c.Args[0] == "bootout" || c.Args[0] == "bootstrap" {
+					order = append(order, c.Args[0])
+				}
+			}
+			if !slices.Equal(order, []string{"bootout", "bootstrap"}) {
+				t.Fatalf("launchctl calls %q, want the job booted out, then bootstrapped", order)
+			}
+		})
 	}
 }
 

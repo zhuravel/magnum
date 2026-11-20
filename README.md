@@ -8480,6 +8480,11 @@ critic = true           # an agent applies, rejects or re-curates each curation 
   with mise's shims on its `PATH`, so it sees your mise toolchain (`[daemon] shell_path`, on by default, also appends
   your login shell's `PATH`, see [Configuration](#configuration)); through `mise exec` only while an App
   identity reads its key from an environment variable (`private_key_env` without `private_key_file`).
+  Both daemons' jobs (this one and `magnum factory install`'s) set `ProcessType` to `Interactive`: without
+  it launchd throttles the CPU and the disk of the daemon, and of every git, clone and setup command it starts,
+  while the machine is busy. launchd reads a plist only when it loads the job, so a job installed before the
+  key gets it from `magnum install --drain` (the factory's from `magnum factory install --drain`), which
+  writes the plist and loads it again; `magnum daemon-restart` restarts the job on the plist it has.
 
 ### Agent hooks
 
