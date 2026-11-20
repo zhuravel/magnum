@@ -20306,7 +20306,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Not done (follow-ups): the review rounds' readiness does not wait (its `zsh -lc` commands name a missing
     tool by an exit status, not a missing executable, and a wait there needs a bound of its own, so a shell
     that never answers cannot hold every round); the carry's move of a fix checkout (MoveFix) and a task's
-    other commands keep failing on a missing tool.
+    other commands keep failing on a missing tool. Also left (the review's P3-3): a task's claim waits on the
+    PATH with no bound (fixstart's attention bounds only a fix loop's); the next try's time in a claim's wait
+    words is the one when the claim ended, so it can lag the record by up to one claim backoff; and a record an
+    older daemon wrote has no next try's time, so doctor gives it the "fix your shell" advice until that daemon
+    restarts.
   - Tests, failing first: TestATimedOutShellPATHIsReadAgainWhileTheDaemonRuns,
     TestTheShellPATHRetryBacksOffAndStopsWithTheDaemon, TestARetriedShellPATHReachesCommandsStartedAfterIt,
     TestAShellThatPrintsNoPATHIsNotRetried, TestStatusSaysTheShellPATHCameOnARetry,
