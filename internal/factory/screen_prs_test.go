@@ -13,6 +13,7 @@ import (
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/tui"
 )
@@ -48,6 +49,33 @@ func (r *screenRig) publishedTask(key string, number int) registry.Task {
 	r.t.Helper()
 	r.at(26 * time.Hour)
 	return r.published(r.task(key, "bug", key+" title", registry.TaskActive, "publish", "", ""), number)
+}
+
+// A fix loop that carries a call while it runs (a reversal it goes on
+// beside, fix_reversal.go) says so on the PR's row, at work and while its
+// push waits for magnum's re-review alike: the loop goes on, and the call
+// waits for you.
+func TestALoopsRowSaysTheCallsItCarries(t *testing.T) {
+	r := newScreenRig(t)
+	r.withMagnum()
+	r.publishedTask("PR-12320", 4530)
+	carried := []fixwork.FixCarry{{Report: "/work/holds/reversals.md", NeedsYou: []string{"4400000911 P2 app/models/offer.rb:43: not fixed. " +
+		"The author's call: magnum's re-review asks to change the lines a local round had the fixer change."}}}
+	r.pr(4530, func(v *PRState) {
+		v.HasOpen, v.Open = true, verdict(engine.OpenFixing, "fixing, cycle 2 of 5")
+		v.Fixing, v.Fix = true, engine.FixState{Cycle: 2, Cap: 5, Phase: "fixing", Head: prHead, Carried: carried}
+	})
+	if w := rowOf(t, r.data(time.Time{}), "PR-12320").WaitsOn[0]; w.What != "magnum fixes #4530 (cycle 2 of 5); 1 call waits for you" ||
+		w.Short != "magnum fixes #4530" {
+		t.Errorf("the row of a loop at work that carries a call: %+v", w)
+	}
+	r.pr(4530, func(v *PRState) {
+		v.Fixing, v.Fix = true, engine.FixState{Cycle: 2, Cap: 5, Phase: engine.FixPhaseReviewing, Head: "b2c3d4e" + strings.Repeat("0", 33),
+			Carried: carried}
+	})
+	if w := rowOf(t, r.data(time.Time{}), "PR-12320").WaitsOn[0]; !strings.HasSuffix(w.What, "(fix cycle 2 of 5); 1 call waits for you") {
+		t.Errorf("the row of a loop in its re-review that carries a call: %+v", w)
+	}
 }
 
 // A published task whose PR magnum's fixer works on says so on its row, as

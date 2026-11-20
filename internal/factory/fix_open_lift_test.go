@@ -587,7 +587,7 @@ func TestTheLiftSaysWhoClosedWhatTheFixerLeft(t *testing.T) {
 		{2, []string{"rev-ann", "alice"}, "the reviewers approved what the fixer left; autofix goes on"},
 		{3, []string{"rev-ann"}, "you answered what the fixer left, and the reviewer approved the rest; autofix goes on"},
 	} {
-		if got := liftWords(c.n, c.approvers); got != c.want {
+		if got := liftWords(c.n, c.approvers, "autofix goes on"); got != c.want {
 			t.Errorf("liftWords(%d, %v) = %q, want %q", c.n, c.approvers, got, c.want)
 		}
 	}

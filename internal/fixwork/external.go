@@ -62,10 +62,48 @@ type ExternalItems struct {
 	// a call the fixer left them there (fix_decide.go), as a thread of
 	// Threads holds one: Decision set, at DecisionURL.
 	Decisions []ExternalThread `json:"decisions,omitempty"`
+	// Held are magnum's own threads a fix loop holds for the author's
+	// decision (HeldThread: a reversal the loop goes on beside), which the
+	// fixer leaves alone: no fix, no reply, no change of their lines either
+	// way. A held thread that holds the author's decision is under Decisions
+	// instead (Holding).
+	Held []HeldThread `json:"held,omitempty"`
 	// Called are magnum's own threads, by their first comment's id, in
 	// which the fixer's call is still open (not in the file), which `magnum
 	// fix --decide` answers.
 	Called map[int64]bool `json:"-"`
+}
+
+// HeldThread is one of magnum's own threads that a fix loop holds for the
+// author (ExternalItems.Held): the REST id and link of its first comment,
+// the finding's place (path and line) and priority. The factory's loop
+// holds the thread of a reversal it goes on beside (a finding of magnum's
+// re-review on the lines a local round had the fixer change in the cycle:
+// the two reviews pull that code two ways, and only the author says which
+// way it goes) until the author decides it there.
+type HeldThread struct {
+	CommentID int64  `json:"comment_id"`
+	URL       string `json:"url"`
+	Path      string `json:"path"`
+	Line      int    `json:"line"`
+	Priority  string `json:"priority,omitempty"`
+}
+
+// Holding is x with held, the threads a loop holds (HeldThread), as Held,
+// but for those that hold the author's decision (Decisions), which it
+// returns apart (decided): the fixer builds those, so the hold on them
+// lifts.
+func (x ExternalItems) Holding(held []HeldThread) (ExternalItems, []HeldThread) {
+	x.Held = nil
+	var decided []HeldThread
+	for _, h := range held {
+		if slices.ContainsFunc(x.Decisions, func(t ExternalThread) bool { return t.CommentID == h.CommentID }) {
+			decided = append(decided, h)
+			continue
+		}
+		x.Held = append(x.Held, h)
+	}
+	return x, decided
 }
 
 // ExternalThread is an unresolved review thread another reviewer started:

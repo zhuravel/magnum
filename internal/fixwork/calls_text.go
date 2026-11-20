@@ -21,6 +21,7 @@ package fixwork
 // older words. The fixer's reasons are never read: they stay in the report.
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -372,6 +373,26 @@ func LoopNeedsText(carried []FixCarry, entries []string, answered map[string]boo
 func FixCalls(st FixState, prURL, ref string) []attention.FixCall {
 	calls, _ := LoopCalls(st.Carried, st.NeedsYou, st.AnsweredSet(), st.Report, prURL, ref)
 	return calls
+}
+
+// WhileHeld is calls, a fix loop's calls while it runs (FixCalls), with each
+// call in a thread the loop holds for you (holds: HeldThread, a reversal it
+// goes on beside) saying the step it takes then, as `magnum fix --decide`'s
+// refusal says it: wait for the loop's end, which asks you for it (the
+// call's link); --decide takes the thread only once the loop ended, where
+// the end's call names it again.
+func WhileHeld(calls []attention.FixCall, holds []HeldThread) []attention.FixCall {
+	out := slices.Clone(calls)
+	for i, c := range out {
+		j := slices.IndexFunc(holds, func(h HeldThread) bool { return strconv.FormatInt(h.CommentID, 10) == c.Thread })
+		if j < 0 {
+			continue
+		}
+		h := holds[j]
+		out[i].Action = fmt.Sprintf("decide magnum's %s on %s:%d at the fix loop's end: the loop holds its thread for you beside its work; "+
+			"wait for the loop's end, which asks you for it at %s", cmp.Or(h.Priority, "finding"), h.Path, h.Line, c.URL)
+	}
+	return out
 }
 
 // descriptionLineRe finds a review body's `Description: ✗` line: a claim of

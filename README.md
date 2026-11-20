@@ -5102,7 +5102,14 @@ stages = [
   the judge alone on a round clean at the pushed head and builds a full re-review on any other. Magnum's public P0 to
   P2 findings of that re-review that no local finding was near are kept as the cycle's escapes (`fix-escapes.json` in
   the PR work's folder, `fix.escapes`; the next cycle fixes them as any finding), and one on the lines of a local
-  finding the fixer fixed in the cycle is an oscillation that needs you. A CI fix and a merge of the parent run no
+  finding the fixer fixed in the cycle is an oscillation, a reversal, that needs you and holds only its own thread:
+  beside other findings of the re-review (or its description finding) and with cycles left, the loop goes on with
+  them (`fix.reversal`), the reversal carried as a call in Magnum's thread, which each next cycle's external file
+  names as `held` for the fixer to leave alone, until your reply there, which the next fixer builds as your decision;
+  `magnum status` and the factory screen's loop row name the calls it carries, and `magnum fix --decide` takes such a
+  thread once the loop ended (until then the status card's step for it is to wait for the loop's end). A new loop after that end (a `--decide` on another call) still holds the thread while
+  it asks its call; after `magnum fix --done` it holds none. With nothing else left it ends needing you; at the cap
+  the cap's words come first, then the reversal's. A CI fix and a merge of the parent run no
   local round; `false` pushes every change without one. A
   cycle counts once in `magnum stats` and the improvement loop however many turns its rounds took. A
   `[[factory.repo]]`'s `fix_copies` (0 to 10, default 0) sets copies of the repository apart for
@@ -5148,10 +5155,17 @@ stages = [
   reply of Magnum's, a conflict) it raises on Magnum's PR row as Magnum's look did, by request (the factory never
   writes Magnum's row) and silently, in the same words ("fix: 1 item the fixer left needs you: <link>"), once per
   set of items, only on a reviewed PR and only with `fix` on; it alerts you once per set within a day, once Magnum
-  took the raise. It asks Magnum to lift it once you answered each item on GitHub, or its reviewer approved the PR
+  took the raise. Beside a fix loop held for your calls (its end's attention, which your push and Magnum's re-review
+  of it took off the row), the raise names those calls after its items, so the board, `magnum status` and the
+  factory's screen (its call card reads them whole from the loop's record) still show them, the look's lift first in
+  their remedy; as many as Magnum keeps in its line of 500 runes are named, and the rest counted ("4 more findings
+  need your call (the factory's screen lists them)"). It asks Magnum to lift it once you answered each item on GitHub, or its reviewer approved the PR
   since, on a whole fresh read with no loop at work and Magnum's review at the head, also with `fix` off; Magnum
   lifts only while the PR still needs you in those words, and then gives the replies that waited behind the raise
-  their round. `magnum fix --done` does not take that raise, on either daemon: the look lifts it. A late review of
+  their round. Beside such a held loop the lift puts the loop's own attention back instead, so its calls still need
+  you on the row, where `magnum fix --done` takes them as before; a call whose thread of Magnum's the look's whole
+  read shows resolved since is left out (of the raise too), and with no whole read every call stays. `magnum fix --done` does not take the look's raise,
+  on either daemon: the look lifts it (`magnum fix --decide` takes the held loop's calls under it). A late review of
   Magnum's is alerted once per head. Your move on the factory's screen follows each need's typed reason, never the
   verdict's words (a verdict of an older build, with none, sends you to the PR's page). With `fix` on, a verdict that
   starts a fix loop queues it, asked by autofix (`autofix.open`): beside the fixer's calls you did not decide, the

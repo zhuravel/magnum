@@ -33553,6 +33553,146 @@ skill versions); people add theirs to the sections before it, at the end of the 
     lock of the pool's main clone (another gitx client's lock), and LockFetch and a fetch of the clone wait for each
     other. Installs: `magnum daemon-restart --drain`. Non-test files of internal/engine changed. A new key,
     `[staging] stale_cleanup`; no migration, no new dependencies.
+- **A fix loop goes on beside a reversal, and the look's raise keeps the loop's calls** (2026-11-19, the operator's
+  decision, his own answer "do as recommended": a pending call or an oscillation never stops work that does not depend
+  on it, and the loop goes on and carries the call; the factory screen keeps the fixer's calls when the look raises
+  other items). A factory loop on an own PR, at cycle 2 of 5, pushed; magnum's re-review posted new P1s the fixer
+  could fix and a P2 on the lines of a local finding the fixer fixed in the cycle (a reversal, an oscillation). The
+  reversal's words ended the whole loop needing you, and it held for 12 hours, though none of the other findings
+  depended on it. Then your push and magnum's re-review of it put the row back to reviewed, the look raised a
+  colleague's review summary ("fix: 1 item the fixer left needs you: <url>"), and from then on the screen showed that
+  item alone: the call card and the 7 calls the held loop still waited on were on no screen.
+  - The work (fix_reversal.go). Magnum's last review counts the reversals among its findings, so they come out first:
+    the review and the posted round are matched by the review's id on GitHub (store.ReviewSummary.ReviewID and
+    PostedRound.ReviewID, which fix-escapes.json keeps from now on; neither may be 0), and its counts lose one at each
+    reversal's priority. With findings beyond the reversals, or the `Description: ✗` line, and cycles left, the loop
+    runs its next cycle on them (`fix.reversal`: "the loop goes on with 1 finding; 1 reversal waits for you at P2
+    app/models/offer.rb:43"); earlier findings still open alone are no such work, as the next cycle's rule reads them.
+    At the cap with such work it ends as capped, the cap's words first, then the reversal's, then the calls (before,
+    the reversal ended the loop before the cap was read, with no cap words). With no other work, or a review that is
+    not the posted round's, it ends as before, needing you in the reversal's words.
+  - The thread. A reversal is in magnum's own thread, and the calls that wait beside a loop (fixwork.CallsBeside, the
+    external file's `waits`) mark only other reviewers' threads: magnum's review that stands names the finding, and
+    the skill makes every finding it names one of the run's. This amends CallsBeside's reasoning for this case: the
+    loop holds magnum's own thread. It is the one thread magnum's posted review started at the reversal's path and
+    line, found in the loop end's one read of the PR's threads (its first comment by one of magnum's logins, of that
+    review's id); none, or two, end the loop as before: no call is carried that nothing can decide. The reversal is
+    carried as an author's call in magnum's thread (an entry in the factory's words under the loop's Carried, which
+    the holds' threads file, holds/review-threads.json in the PR work's folder, places in magnum's thread), its thread
+    joins the loop's Calls (dated at the carry) and its Holds. Each next cycle's external file lists the held threads
+    under `held` (their first comment's id and link, place and priority), also when its read of the other reviewers
+    fails (the file then holds them alone; one that cannot be written makes the prompt wait), and the skill has the
+    fixer leave them: no verdict, no fix, no reply, no change of their lines either way, and no line of the report.
+    Your reply in a held thread after the carry is your decision: that cycle's file lists the thread under
+    `decisions` instead, the hold lifts, the loop carries that call no more, and a decision the fixer does not build
+    goes back to you, as any does. A new loop after a held end (`magnum fix --decide` on another call, `magnum fix`)
+    keeps holding each thread whose call it still asks, with the call the loop carried for it (the fix round below);
+    after `magnum fix --done` it holds none.
+  - While the loop runs nothing is raised on magnum's PR row (raising carried calls was rejected before: startFix
+    would refuse the next cycle). `magnum status` names the calls the factory's running loop carries, in any of its
+    phases (FixCalls), and the factory screen's loop row adds "; 1 call waits for you". `magnum fix --decide` on a
+    held thread while the loop runs (at work, in its re-review, or its next cycle in line) is refused with nothing
+    posted, naming the step: wait for the loop's end, which asks you for the thread; --decide takes it then.
+    Rejected: posting your reply while the loop runs, which a gh fixer at work would take for its own word (fixBusy).
+  - The engine needs no change: it has no reversal stop (internal/engine has no reversal code).
+  - Rows, each failing first, with its mutant: TestAReversalBesideNewWorkGoesOnHoldingItsThread (today's stop on any
+    reversal; the file's hold mark cut; and no raise while the loop runs), TestAReversalAloneEndsTheLoopAsBefore (found
+    not reduced: a cycle with no work), TestAReversalWhoseThreadIsNotFoundEndsTheLoopAsBefore, TestAReversalAtTheCap
+    (with work: no cap words today; alone: as before), TestTheHeldReversalStaysACallThroughTheNextCycle (the carry
+    dropped: the loop ends clean), TestYourAnswerInAHeldThreadIsADecisionTheNextFixerBuilds (the hold kept after your
+    decision), TestDecideOnAThreadARunningLoopHoldsSaysToWaitForItsEnd (no refusal: "ask again after it ends", or no
+    call in thread), TestAFailedReadOfTheOthersStillNamesTheHeldThread (no file on a failed read: the prompt waits),
+    TestTheFixSkillLeavesAHeldThreadAlone (the words removed), TestTheStatusCardNamesTheCallsARunningFactoryLoopCarries
+    and TestALoopsRowSaysTheCallsItCarries. The fix skill reaches the fixer at `magnum factory install --drain`. No
+    migration, no new key, no new dependencies.
+  - The look's raise keeps the calls (fix_open_needs.go). The look raises a reviewed PR alone, so beside a held loop
+    its raise follows a push of yours that took the loop's own attention off the row. While that attention stands
+    (the loop held, not lifted, not refused by magnum) and names calls (heldCalls), the raise's words name the look's
+    items, then those calls and the report ("fix: 1 item the fixer left needs you: <url>; decide magnum's P2 on …;
+    details: <report>"). Every reader of magnum's row reads them as it reads any fix message's calls
+    (attention.Explain: NeedsYou, the look's lift first in the remedy), so the board's attention and `magnum status
+    <pr>` name them with no change of their own. The factory screen reads the calls whole from the loop's record
+    while the look's raise (RaisedHere) is the row's attention, since magnum keeps one clipped line of 500 runes,
+    which loses a second call and the report; the row keeps the look's words, and its help line names the look's lift
+    and the fixer's items; the look's own calls join the card, each thread once (fillLookCalls). Chosen over the
+    screens reading the loop's record for every reader: the board and `magnum status` read magnum's row, and the
+    look's raise on that row is what needs you; the calls in its words keep them in one place, as the PR's attention.
+    The lift: once you answered the look's items, it puts the loop's own attention back in place of its raise (a
+    raise in the loop's words and cause, which magnum takes as the factory's replacing its own: `LookAsk.Restore`),
+    instead of the lift to reviewed, and forgets its raise once magnum took it (`fix.open_answered`: "…; the fix
+    loop's calls still need you, as its end asked them"). RaisedHere still matches the row (the ledger keeps the
+    words magnum stores), so the lift starts as before; after it, `magnum fix --done` lifts the loop's own attention
+    as before (the CLI's factoryRaised and the factory's doneFix match its words). Under the look's raise --done is
+    refused as before (the look lifts it), and `magnum fix --decide` on the held loop's call works: the new loop's
+    calls are the held end's (nextLoop), so the reply goes out and the fix is queued. magnum's engine and its own
+    look are unchanged: the engine's look never raises beside a factory's loop.
+  - Rows, each failing first: TestTheLooksRaiseBesideAHeldLoopKeepsItsCalls (the raise without the calls; the lift to
+    reviewed), TestDoneAfterTheLooksLiftLiftsTheLoopsOwnAttention (the lift to reviewed: nothing for --done), and
+    TestAHeldLoopsCallsStayACardUnderTheLooksRaise (the screen reads the row's words alone: no card) in
+    internal/factory; TestALookRaiseWithAHeldLoopsCallsNamesBoth in internal/attention (no lift in the remedy);
+    TestDecideOnAHeldLoopsCallWhileTheLooksRaiseHoldsPostsIt pins that --decide works under the look's raise.
+  - The fix round (the review's NO GO on the first build). P2-1: a new loop dropped the reversal's hold while it still
+    asked the reversal's call. nextLoop kept the held end's Calls (while that attention stands) but not its Holds, and
+    the usual way out of a held loop is `--decide` on some of its calls: the loop it queued named no `held` thread in
+    its first file, and its fixer was handed the reversed finding as this review's own. nextLoop now keeps the holds
+    whose threads it keeps as calls (keptHolds; a decision in one still lifts it at the file's write, Holding), with
+    the entries the earlier loop carried for them: the fixer lists a held thread in no section of its report, so
+    without that entry a needs-you end of the new loop dropped the reversal's call from magnum's row and left a hold
+    that no attention named. A look's start that carries calls beside keeps them beside those entries (beginLoop).
+    Rows: TestANewLoopAfterAHeldEndKeepsTheReversalsHold (the review's probe; mutants: the holds not carried, the
+    carried entries not carried), TestADecideOnAnotherCallKeepsTheReversalHeldInTheNextLoop (end to end: the new
+    loop's first file names the reversal under `held` and the decided P1 under `decisions`; mutant: the holds not
+    carried), TestANewLoopAfterDoneHoldsNoThread (mutant: the holds carried whatever the attention).
+  - P3-1: five guards had no row, and each one's mutant passed the whole factory package. Now each has one, which its
+    mutant fails: TestAThreadOfAnotherReviewerAtTheReversalsPlaceIsNotHeld (the thread's first comment must be one
+    of magnum's logins'), TestMagnumsOlderThreadAtTheReversalsPlaceIsNotHeld (its review id must be the posted
+    review's: magnum's earlier thread at the same line is not held), TestTwoThreadsAtTheReversalsPlaceEndTheLoopAsBefore
+    (exactly one match), TestAHeldThreadTheFileCannotNameHoldsThePrompt (the prompt waits when the file that names
+    the held threads cannot be written) and TestALoopNoLongerHeldGivesTheLooksRaiseNoCalls (the look's raise carries
+    a loop's calls only while the loop is held).
+  - P3-2 (the first build's concern 1): magnum keeps the look's raise as one line of 500 runes, so with several calls
+    the board and `magnum status`, which read that line, named fewer calls than the factory's card, and the "decide N"
+    count was short. The raise now names the calls that fit whole and counts the rest in the older words Explain
+    already reads, before the report (attention.LookRaiseBeside, fixwork.AttentionKept: "fix: 1 item the fixer left
+    needs you: <url>; decide magnum's P2 on …; 4 more findings need your call (the factory's screen lists them);
+    details: <report>"), so their cause counts them all ("decide 1 finding, 4 more need your call"); older words the
+    loop's own message had join the count. Chosen over the board and status reading the loop's record through
+    factoryread: the raise is magnum's row, which every reader reads already, and one composition in the factory keeps
+    them alike; the factory's card still reads the calls whole. Rows: TestTheLooksRaiseBesideManyCallsCountsThoseItCannotName
+    in internal/factory (five calls: the raise is kept whole, and magnum's row counts five; mutant: every call joined,
+    as before) and TestALookRaiseBesideManyCallsCountsThoseItCannotName in internal/attention (mutant: the older
+    words' count dropped).
+  - P3-3 (concern 2): the lift's restore raised the held end's words again, even for calls a later push settled. It
+    now restores them as the look's whole read shows them (freshWhy: freshCalls' rule over the read the lift already
+    requires, ledger's Read.Mine, and no GitHub read of its own, KF1 of the brief check): a call in one of magnum's
+    threads (attention.MagnumsThread, by the call's words) that the read no longer lists open asks nothing and goes.
+    A call the read cannot settle stays (another reviewer's thread, a conflict, a thread whose answer the ledger's
+    read does not class, so an answered thread is not turned into a resolution as freshCalls would), and every call
+    stays when no whole read is at hand (failed, cut, or of another head). The loop's own words before the calls
+    and the rest after them stay as they are. The loop's record takes the restored words as its end's attention
+    before the ask, so `magnum fix --done`, the screens and the restore's answer match the row; a record that cannot
+    be written asks nothing until the next look. The raise beside the loop names its calls by the same rule
+    (heldWhy), which changes the first build's raise: a call settled before the raise is not raised either, and with
+    no call left the lift puts the row back to reviewed, as before the branch. Rows:
+    TestTheLooksLiftLeavesOutACallSettledSinceTheRaise (mutants: the end's words restored as they were; the record
+    not updated, so --done refused the row's words), TestTheRestoreKeepsEveryCallWithoutAWholeRead (the failed read's
+    row; mutant: the whole-read check cut).
+  - P3-4 (concern 5): while the loop ran, the carried reversal's call on `magnum status` named `magnum fix --decide`,
+    which the factory refuses until the loop ends. The card now names such a call (a thread in the running loop's
+    holds, which factoryread reads from loop.json: FixLoop.Holds) by the refusal's step (fixwork.WhileHeld: "decide
+    magnum's P2 on app/models/offer.rb:43 at the fix loop's end: the loop holds its thread for you beside its work;
+    wait for the loop's end, which asks you for it at <url>"); the end's call names --decide again. Only while the
+    loop runs (factoryread.FixLoop.Running): a first cycle in line takes --decide. Row:
+    TestTheStatusCardSaysAHeldCallWaitsForTheLoopsEnd in internal/cli (mutants: no mapping; factoryread not reading
+    the holds).
+  - P3-5 (concerns 3 and 6), noted with no code. A look's raise made before `magnum factory install` of this build
+    carries no calls until its items change or it lifts (it raises once per set of items, and an older raise stays
+    as it is); the factory's card covers it, since it reads the held loop's calls from the loop's record.
+    holds/review-threads.json in a PR work's folder is never pruned: it is rewritten whole at each carry with the
+    loop's holds, so a stale entry only places a thread no loop holds any more, and only a held call's carried group
+    reads it.
+  - Daemons: `magnum factory install --drain` for the factory's code; `magnum daemon-restart --drain` for the CLI's
+    status card and magnum's daemon on the same build (no behaviour of magnum's daemon changed in the fix round).
 
 ## Learned rules
 

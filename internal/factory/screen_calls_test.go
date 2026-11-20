@@ -212,6 +212,47 @@ func TestAFactoryFixedPRsCallsAreCardsAsMagnumsAre(t *testing.T) {
 	}
 }
 
+// A PR the factory fixes whose loop is held for two calls while the look's
+// raise of a colleague's item holds magnum's row: the raise names the calls
+// after its item, but magnum keeps it as one line of 500 runes, which loses
+// the second call, so the call card reads the held loop's calls whole from
+// its record while the look's raise is the row's attention, and the row
+// names the look's item. Reading the row's words alone lost the call.
+func TestAHeldLoopsCallsStayACardUnderTheLooksRaise(t *testing.T) {
+	l, st := magnumLayout(t)
+	reg := registrytest.OpenFile(t, l.FactoryDB(), registry.Options{})
+	pr, report := factoryCallsPR(t, l, st, reg, 15, nil, authorsEntry, declinedEntry)
+	why := callsMsg(report, 15, nil, authorsEntry, declinedEntry)
+	writeWorkFile(t, l, 15, fixLoopFile, fixLoop{StartedAt: time.Now().Add(-time.Hour), By: "autofix", Ended: causeNeedsYou,
+		Attention: &loopAttention{Why: why, Cause: causeNeedsYou, At: time.Now().Add(-time.Minute)}})
+	item := "https://github.com/example/shop/pull/15#discussion_r4322458999"
+	look := fixwork.AttentionMessage(attention.LookRaiseText(1, []string{item}) + "; " +
+		strings.Join(attention.Explain(attention.KindFix, why, "").Steps, "; "))
+	if n := len(attention.Explain(attention.KindFix, look, "").NeedsYou); n != 1 {
+		t.Fatalf("magnum's clipped raise keeps %d calls, want the second one lost", n)
+	}
+	w, err := reg.PRWorkOf(t.Context(), "example/shop", 15)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.UpdatePRWork(t.Context(), w.ID, nil, "", func(u *registry.PRWorkUpdate) {
+		u.Ledger(fixwork.Ledger{Raised: []string{fixwork.ThreadKey(4322458999, 4322458999)}, RaisedMsg: look})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdatePR(t.Context(), pr.ID, func(u *store.PRUpdate) { u.Set("last_error", look) }); err != nil {
+		t.Fatal(err)
+	}
+	d := callsData(t, l)
+	c := d.Cards[-pr.ID].Question
+	if c == nil || len(c.Questions) != 2 || c.Questions[0].Thread != 4322458360 || c.Questions[1].Thread != 4322458400 {
+		t.Fatalf("the call card %+v under the look's raise, want the held loop's two calls", c)
+	}
+	if row := rowOf(t, d, "shop#15"); row.Group != tui.GroupNeedsYou || !strings.Contains(row.WaitsOn[0].What, item) {
+		t.Errorf("the row %+v, want NEEDS YOU naming the look's item", row)
+	}
+}
+
 // mustPR is magnum's row of PR id in st.
 func mustPR(t *testing.T, st *store.Store, id int64) store.PR {
 	t.Helper()

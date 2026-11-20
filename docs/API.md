@@ -4180,7 +4180,10 @@ const (
 	// ("fix: reply fixed in <sha7> in … and resolve it: <url>; …; details:
 	// <report>", FixCallsText), which Reason.NeedsYou and Steps carry; or
 	// the look's raise of what loops left open ("fix: 2 items the fixer
-	// left need you: <url>, <url>", LookRaiseText), which GitHub lifts.
+	// left need you: <url>, <url>", LookRaiseText), which GitHub lifts,
+	// with the calls of a fix loop held for you after its links when the
+	// loop's own attention still stands (its NeedsYou, and LookLift before
+	// their steps).
 	KindFix = "fix"
 	// KindShellHold: a command keeps one of the PR's shell panes in its slot
 	// busy, so nothing switches the slot's checkout, and the hold lasted 15
@@ -4267,17 +4270,40 @@ func LookRaise(msg string) bool
     LookRaise reports whether msg, a PR's last_error (with its "fix: " or
     without, as Explain reads it), is the look's raise (LookRaiseText).
 
+func LookRaiseBeside(n int, links []string, held string, kept func(string) bool) string
+    LookRaiseBeside is the factory look's raise of n items at links beside held,
+    the attention of a fix loop held for you whose calls still stand ("" or a
+    message with no call: the raise alone, LookRaiseText): the raise's words,
+    then held's calls and the rest of their remedy (Explain's Steps: the older
+    words, "details: <report>"), so the raise hides no call the loop waits on.
+    When kept says magnum would not keep that message whole (it keeps one line
+    of 500 runes: fixwork.AttentionKept), the raise names as many calls as kept
+    takes and counts the others, with any held already counted, in the older
+    words Explain reads ("3 more findings need your call (the factory's screen
+    lists them)"), before the rest, so the board and `magnum status` still say
+    how many calls the loop waits on.
+
 func LookRaiseText(n int, links []string) string
     LookRaiseText is the message of the look's raise (engine openRaise, with
     autofix = "open"): n items that fix loops left and a later read of the look
     found still open, at links: "fix: 2 items the fixer left need you: <url>,
     <url>". No fixer's report or pane goes with it, and `magnum fix --done` does
-    not take it: the look lifts it itself (LookLift).
+    not take it: the look lifts it itself (LookLift). The factory's look puts
+    the calls of a fix loop held for you after the links ("; decide magnum's P2
+    on …; details: <report>", FixCallsText's) while the loop's own attention
+    stands, so the raise does not hide them; Explain reads them as any fix
+    message's calls, LookLift first in their remedy.
 
 func MagnumsDecision(c FixCall, priority, place string) bool
     MagnumsDecision reports whether c is the call to decide one of magnum's
     findings of priority at place, in magnum's thread: a DeclinedCall or an
     AuthorsCall ("decide magnum's P3 on app/models/offer.rb:42: …").
+
+func MagnumsThread(c FixCall) bool
+    MagnumsThread reports whether c is a call in one of magnum's threads,
+    as its words say: a FixedCall, DeclinedCall or AuthorsCall made there,
+    or a ResolveCall. A call in another reviewer's thread, and a conflict (no
+    thread), is none.
 
 func MergeDropped(msg string) bool
     MergeDropped reports whether msg, a PR's last_error (with its "fix: " or
@@ -20924,6 +20950,7 @@ type FixLoop struct {
 	NeedsYou     []string
 	Answered     []string
 	Carried      []fixwork.FixCarry
+	Holds        []fixwork.HeldThread
 	OthersUnread string
 	Ended        string
 	Attention    *FixAttention
@@ -20964,6 +20991,9 @@ type FixLoop struct {
     the PR's open ledger (pr_work.ledger_json): its raised keys, the message
     magnum stores for it and the calls it names (fixwork.Ledger.LookCalls),
     the rest of the ledger left out; zero when the ledger does not read.
+    Holds are magnum's own threads the loop holds for you (the reversals it goes
+    on beside: their calls are among Carried), which `magnum fix --decide` takes
+    only once the loop ended (fixwork.WhileHeld says so while it runs).
 
 func (l FixLoop) Busy() bool
     Busy reports whether the loop holds an agent or a push (fixing,
@@ -21529,6 +21559,12 @@ func AnswerOf(replies []agents.ThreadReply) string
 
 func AnsweredOf(entries []string, answered map[string]bool) []string
     AnsweredOf are the comment ids of entries that answered holds, sorted.
+
+func AttentionKept(why string) bool
+    AttentionKept reports whether magnum keeps why whole as the PR's message
+    (AttentionMessage clips none of it): the factory's look names the calls
+    of a loop held for you after its items only as far as magnum keeps them
+    (attention.LookRaiseBeside).
 
 func AttentionMessage(why string) string
     AttentionMessage is the message magnum stores as the PR's attention (its
@@ -22271,6 +22307,14 @@ func WaitClock(t, now time.Time) string
     next whole minute: a wait that ends at 14:08:51 has not ended at 14:08,
     so it shows "14:09".
 
+func WhileHeld(calls []attention.FixCall, holds []HeldThread) []attention.FixCall
+    WhileHeld is calls, a fix loop's calls while it runs (FixCalls), with each
+    call in a thread the loop holds for you (holds: HeldThread, a reversal it
+    goes on beside) saying the step it takes then, as `magnum fix --decide`'s
+    refusal says it: wait for the loop's end, which asks you for it (the call's
+    link); --decide takes the thread only once the loop ended, where the end's
+    call names it again.
+
 func WithMissing(missing, more []string) []string
     WithMissing is missing with the entries of more it lacks added.
 
@@ -22795,6 +22839,12 @@ type ExternalItems struct {
 	// a call the fixer left them there (fix_decide.go), as a thread of
 	// Threads holds one: Decision set, at DecisionURL.
 	Decisions []ExternalThread `json:"decisions,omitempty"`
+	// Held are magnum's own threads a fix loop holds for the author's
+	// decision (HeldThread: a reversal the loop goes on beside), which the
+	// fixer leaves alone: no fix, no reply, no change of their lines either
+	// way. A held thread that holds the author's decision is under Decisions
+	// instead (Holding).
+	Held []HeldThread `json:"held,omitempty"`
 	// Called are magnum's own threads, by their first comment's id, in
 	// which the fixer's call is still open (not in the file), which `magnum
 	// fix --decide` answers.
@@ -22853,6 +22903,11 @@ func (x ExternalItems) HeldOpen(n NeedsYouEntry) bool
     of another reviewer that n names open: the thread of its comment id,
     or the review body or comment of its id and kind, unanswered or holding the
     author's decision, and not waiting for the author.
+
+func (x ExternalItems) Holding(held []HeldThread) (ExternalItems, []HeldThread)
+    Holding is x with held, the threads a loop holds (HeldThread), as Held,
+    but for those that hold the author's decision (Decisions), which it returns
+    apart (decided): the fixer builds those, so the hold on them lifts.
 
 func (x ExternalItems) Unanswered() (threads, conversation int)
     Unanswered counts the items of x that nobody answered: threads and
@@ -23324,6 +23379,21 @@ type HeldNow struct {
     repository's fix role acts as now ("" for none), and GitHub's Details of the
     PR (Has false when there are none: no read, or one that failed).
 
+type HeldThread struct {
+	CommentID int64  `json:"comment_id"`
+	URL       string `json:"url"`
+	Path      string `json:"path"`
+	Line      int    `json:"line"`
+	Priority  string `json:"priority,omitempty"`
+}
+    HeldThread is one of magnum's own threads that a fix loop holds for the
+    author (ExternalItems.Held): the REST id and link of its first comment,
+    the finding's place (path and line) and priority. The factory's loop
+    holds the thread of a reversal it goes on beside (a finding of magnum's
+    re-review on the lines a local round had the fixer change in the cycle:
+    the two reviews pull that code two ways, and only the author says which way
+    it goes) until the author decides it there.
+
 type Hold struct{ From, To time.Time }
     Hold is a span that held a round nobody forced: a `magnum pause` that ended,
     or a window of [daemon] quiet_hours.
@@ -23620,6 +23690,7 @@ type LocalRound struct {
 
 type LookAsk struct {
 	Lift    bool      `json:"lift,omitempty"`
+	Restore bool      `json:"restore,omitempty"`
 	Keys    []string  `json:"keys,omitempty"`
 	Why     string    `json:"why"`
 	Words   string    `json:"words,omitempty"`
@@ -23639,7 +23710,11 @@ type LookAsk struct {
     said once while it fails), when the look asked, the PR's fingerprint and
     state then (Print: a refused raise is asked again only once the PR changed),
     and magnum's refusal (Refused), said once: Said is the refusal an earlier
-    ask of the same was said with.
+    ask of the same was said with. Restore marks a lift that asks magnum,
+    in place of the raise, to raise again the attention a fix loop held for you
+    raised at its end (its words and cause), whose calls the raise carried:
+    the raise is forgotten once magnum took it, and the loop's calls stay the
+    PR's attention.
 
 func (a *LookAsk) Waiting() bool
     Waiting reports whether a is a request magnum has not answered yet:

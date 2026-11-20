@@ -90,7 +90,10 @@ type FixAttention struct {
 // look's raise of the PR's open ledger (pr_work.ledger_json): its raised
 // keys, the message magnum stores for it and the calls it names
 // (fixwork.Ledger.LookCalls), the rest of the ledger left out; zero when
-// the ledger does not read.
+// the ledger does not read. Holds are magnum's own threads the loop holds
+// for you (the reversals it goes on beside: their calls are among Carried),
+// which `magnum fix --decide` takes only once the loop ended
+// (fixwork.WhileHeld says so while it runs).
 type FixLoop struct {
 	PR           PR
 	Work         int64
@@ -104,6 +107,7 @@ type FixLoop struct {
 	NeedsYou     []string
 	Answered     []string
 	Carried      []fixwork.FixCarry
+	Holds        []fixwork.HeldThread
 	OthersUnread string
 	Ended        string
 	Attention    *FixAttention
@@ -404,14 +408,15 @@ func lookRaise(raw string) fixwork.Ledger {
 // loopFile is what ReadFixLoops reads of a loop's record (the factory's
 // fix_loop.go writes it, loop.json), by the record's JSON names.
 type loopFile struct {
-	StartedAt    time.Time          `json:"started_at"`
-	By           string             `json:"by"`
-	Report       string             `json:"report"`
-	NeedsYou     []string           `json:"needs_you"`
-	Answered     []string           `json:"answered"`
-	Carried      []fixwork.FixCarry `json:"carried"`
-	OthersUnread string             `json:"others_unread"`
-	Ended        string             `json:"ended"`
+	StartedAt    time.Time            `json:"started_at"`
+	By           string               `json:"by"`
+	Report       string               `json:"report"`
+	NeedsYou     []string             `json:"needs_you"`
+	Answered     []string             `json:"answered"`
+	Carried      []fixwork.FixCarry   `json:"carried"`
+	Holds        []fixwork.HeldThread `json:"holds"`
+	OthersUnread string               `json:"others_unread"`
+	Ended        string               `json:"ended"`
 	Attention    *struct {
 		Why      string    `json:"why"`
 		Cause    string    `json:"cause"`
@@ -467,7 +472,7 @@ func readWork(l paths.Layout, fl *FixLoop) {
 			break
 		}
 		fl.StartedAt, fl.By, fl.Report, fl.NeedsYou, fl.Answered = rec.StartedAt, rec.By, rec.Report, rec.NeedsYou, rec.Answered
-		fl.Carried, fl.OthersUnread, fl.Ended = rec.Carried, rec.OthersUnread, rec.Ended
+		fl.Carried, fl.Holds, fl.OthersUnread, fl.Ended = rec.Carried, rec.Holds, rec.OthersUnread, rec.Ended
 		if a := rec.Attention; a != nil {
 			fl.Attention = &FixAttention{Why: a.Why, Cause: a.Cause, At: a.At, Lifted: a.Lifted, Answered: a.Answered, Refused: a.Refused}
 		}

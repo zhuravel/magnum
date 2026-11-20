@@ -366,7 +366,11 @@ func (e *Engine) startTurn(ctx context.Context, w registry.PRWork) {
 			}
 			turn.Run, turn.Report, turn.Started = r.ID, store.Deref(r.ReportPath), e.now()
 			e.placeReview(w, run, turn.Report)
-			if path := e.handOthers(ctx, w, run, l, read, turn.Report); path == "" && alone {
+			path, err := e.handOthers(ctx, w, run, l, read, turn.Report)
+			switch {
+			case err != nil:
+				return err // fix_reversal.go: no prompt without the threads the loop holds
+			case path == "" && alone:
 				return errors.New("the other reviewers' threads and comments, all the fixer would answer, could not be written beside the report")
 			}
 			return e.writeTurn(w, turn)

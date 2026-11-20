@@ -46,14 +46,16 @@ import (
 const fixEscapesFile = "fix-escapes.json"
 
 // fixEscapeCheck is one entry of fix-escapes.json: the re-review it read
-// (its FixRef, magnum's run and round, the head), how many P0 to P2 it
-// posted, the cycle's local rounds it compared (by review cycle id), its
-// escapes and its reversals, and when it was read.
+// (its FixRef, magnum's run and round, the head, the review's id on GitHub:
+// 0 in an entry written before it was kept), how many P0 to P2 it posted,
+// the cycle's local rounds it compared (by review cycle id), its escapes
+// and its reversals, and when it was read.
 type fixEscapeCheck struct {
 	Ref       fixwork.FixRef `json:"ref"`
 	RunID     string         `json:"run_id"`
 	Round     int            `json:"round"`
 	Head      string         `json:"head"`
+	ReviewID  int64          `json:"review_id,omitempty"`
 	Posted    int            `json:"posted"`
 	Rounds    []int64        `json:"rounds"`
 	Escapes   []fixEscape    `json:"escapes,omitempty"`
@@ -95,31 +97,32 @@ func readFixEscapes(dir string) ([]fixEscapeCheck, error) {
 // localEscapes reads, at the posted end of PR work w's re-review rr (its
 // loop's record names it), what Magnum's posted round of the push found
 // against the cycle's local rounds (turn t's): the escapes and the
-// reversals (the file's doc), recorded once per re-review. It returns the
-// reversals' words for the loop's end ("" for none). A cycle that ran no
-// local round, a daemon without Magnum's registry, and a read that fails or
-// finds no posted round at the pushed head check nothing (logged): the
-// loop goes on by Magnum's review alone.
-func (e *Engine) localEscapes(ctx context.Context, w registry.PRWork, rr *fixReReview, t fixerTurn) string {
+// reversals (the file's doc), recorded once per re-review. It returns that
+// record, whose reversals the loop's end weighs (reversalWords; the zero
+// record for none). A cycle that ran no local round, a daemon without
+// Magnum's registry, and a read that fails or finds no posted round at the
+// pushed head check nothing (logged): the loop goes on by Magnum's review
+// alone.
+func (e *Engine) localEscapes(ctx context.Context, w registry.PRWork, rr *fixReReview, t fixerTurn) fixEscapeCheck {
 	if rr == nil || rr.Local == nil || t.Local == nil || len(t.Local.Rounds) == 0 || e.d.Magnum == nil {
-		return ""
+		return fixEscapeCheck{}
 	}
 	dir := e.workDir(w)
 	done, err := readFixEscapes(dir)
 	if err != nil {
 		e.log.Warn("fix lane: read what a cycle's local rounds missed", "work", w.ID, "err", err)
-		return ""
+		return fixEscapeCheck{}
 	}
 	if i := slices.IndexFunc(done, func(c fixEscapeCheck) bool { return c.Ref == rr.Ref }); i >= 0 {
-		return reversalWords(done[i])
+		return done[i]
 	}
 	round, ok, err := e.d.Magnum.FirstPostedRound(ctx, PRRef{Repo: w.Repo, Number: w.Number}, rr.Intent)
 	switch {
 	case err != nil:
 		e.log.Warn("fix lane: read magnum's re-review for what the local rounds missed", "work", w.ID, "err", err)
-		return ""
+		return fixEscapeCheck{}
 	case !ok || round.Head != rr.Ref.Head:
-		return ""
+		return fixEscapeCheck{}
 	}
 	var local, handed []escapes.Finding
 	var rounds []int64
@@ -141,7 +144,8 @@ func (e *Engine) localEscapes(ctx context.Context, w registry.PRWork, rr *fixReR
 			}
 		}
 	}
-	check := fixEscapeCheck{Ref: rr.Ref, RunID: round.RunID, Round: round.Round, Head: round.Head, Rounds: rounds, At: e.now().UTC()}
+	check := fixEscapeCheck{Ref: rr.Ref, RunID: round.RunID, Round: round.Round, Head: round.Head, ReviewID: round.ReviewID, Rounds: rounds,
+		At: e.now().UTC()}
 	var posted []escapes.Finding
 	byRef := map[string]PostedFinding{}
 	for _, f := range round.Findings {
@@ -184,7 +188,7 @@ func (e *Engine) localEscapes(ctx context.Context, w registry.PRWork, rr *fixReR
 			textx.Count(check.Posted, "P0 to P2 finding", "P0 to P2 findings"), textx.Count(len(rounds), "local round", "local rounds"),
 			len(check.Escapes), len(check.Reversals), fixEscapesFile))
 	}
-	return reversalWords(check)
+	return check
 }
 
 // postedEscape is posted finding f as an entry keeps it.
@@ -200,11 +204,17 @@ func reversalWords(check fixEscapeCheck) string {
 	if len(check.Reversals) == 0 {
 		return ""
 	}
-	var places []string
+	return fmt.Sprintf("fix: magnum's re-review of %s posted %s on the lines of a local finding the fixer fixed in the cycle (%s): the "+
+		"local round and the public review pull that code two ways, an oscillation; decide which way it goes, then `magnum fix`",
+		textx.ShortSHA(check.Head), textx.Count(len(check.Reversals), "finding", "findings"), strings.Join(reversalPlaces(check), ", "))
+}
+
+// reversalPlaces name check's reversals by priority and place ("P2
+// app/models/offer.rb:43"), never by a finding's words.
+func reversalPlaces(check fixEscapeCheck) []string {
+	places := make([]string, 0, len(check.Reversals))
 	for _, r := range check.Reversals {
 		places = append(places, fmt.Sprintf("%s %s:%d", r.Priority, cmp.Or(r.Path, "?"), r.EndLine))
 	}
-	return fmt.Sprintf("fix: magnum's re-review of %s posted %s on the lines of a local finding the fixer fixed in the cycle (%s): the "+
-		"local round and the public review pull that code two ways, an oscillation; decide which way it goes, then `magnum fix`",
-		textx.ShortSHA(check.Head), textx.Count(len(check.Reversals), "finding", "findings"), strings.Join(places, ", "))
+	return places
 }
