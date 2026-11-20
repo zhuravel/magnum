@@ -824,15 +824,16 @@ type Engine struct {
 	restartRefused restartRefusal
 	// shellPATH is Options.ShellPATH and shellRetry Options.ShellPATHRetry
 	// (shell_path.go); the retry runs on a goroutine shellWG waits for, and
-	// shellStop, set once it started, ends it. shellWaiting, a test's seam
-	// (nil in a daemon), hears that the stop waits for the retry
+	// shellStop, set once it started, ends it.
+	shellPATH  *ShellPATH
+	shellRetry func(ctx context.Context, record func(context.Context, ShellPATH))
+	shellMu    sync.Mutex
+	shellStop  context.CancelFunc
+	shellWG    sync.WaitGroup
+	// shellWaiting and shellWaited, a test's seams (nil in a daemon), hear
+	// that the stop begins and ends its wait for the retry
 	// (waitShellPATHRetry).
-	shellPATH    *ShellPATH
-	shellRetry   func(ctx context.Context, record func(context.Context, ShellPATH))
-	shellMu      sync.Mutex
-	shellStop    context.CancelFunc
-	shellWG      sync.WaitGroup
-	shellWaiting func()
+	shellWaiting, shellWaited func()
 	// run is what this daemon runs (its build, config and prompts), taken
 	// once, at its first use: the start (retry_parked.go).
 	runOnce sync.Once

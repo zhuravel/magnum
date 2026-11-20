@@ -20319,9 +20319,13 @@ skill versions); people add theirs to the sections before it, at the end of the 
     with --once it starts none. A row holds that wait (the review's P3-1: with it cut from shutdown, the whole
     engine package passed, because the retry its row ran ended at the stop and the harness waits for the retry
     itself): Run, stopped while the retry's shell hangs, returns only once the retry ended (or after
-    shutdownWait). The stop's wait (waitShellPATHRetry) tells a test's seam (shellWaiting) that it waits, in
-    the same call, so the row needs no time: a stop that does not wait never tells it, and Run returns first,
-    the shell still held. Each state a retry reaches goes through the engine's writer of
+    shutdownWait). The stop's wait (waitShellPATHRetry) tells a test's seam as it begins to wait
+    (shellWaiting) and another once the wait ended (shellWaited), in the same call, so the row needs no time:
+    a stop that does not wait tells neither, and Run returns first, the shell still held; a wait cut from
+    inside the helper tells shellWaited while the shell is still held, which the row checks. The second seam
+    came in ssdscratch's second merge round: with the first alone, that cut was killed only by luck, in the
+    runs where Run had already returned when the row looked (4 in 10). Each state a retry reaches goes
+    through the engine's writer of
     KVDaemonShellPATH, after the start's, so a retry never comes before the start's record and the older
     failure never overwrites it. The factory runs it off its loop at its startup (factory.Deps.ShellPATHRetry,
     goBackground: a drain and the stop end it), and each state rewrites its record in the agents store
