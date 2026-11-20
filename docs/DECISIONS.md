@@ -33894,6 +33894,12 @@ skill versions); people add theirs to the sections before it, at the end of the 
     a closed PR), TestTheSettleRecordsTheFixersJudgmentThatASummaryAsksForNothing and
     TestTheSettleKeepsTheFixersJudgmentOfASummaryByReviewID (the settle keeping none; the next loop dropping it; a
     waiting body's line making a judgment), TestTheFixSkillLeavesTheAnswerOfASummaryThatAsksForNothingToMagnum.
+    The fix round on 12e2d137 (the review's P3-1: four guards no row held, each mutant surviving the package) adds
+    TestTheAnswerListsOnlyTheThreadsOfItsReview (the review id tie cut: another review's unanswered thread holds the
+    answer back), TestTheLookAnswersNoSummaryOnAPRThatIsNotYours (the own-PR check cut), TestTheLookAnswersNoReviewBodyOfThePRsAuthor
+    (the author check cut) and TestTheReviewRequestNeverAsksThePRsAuthor (the request's author check cut). The last
+    two call answerSummaries and askReviewAgain directly: the look's read already leaves the author's own review out
+    of its items (fixwork's conversation), so these two checks are a second guard that no read through the look reaches.
   - No migration (the loop's record and a file in the PR work's folder), no new key, no new dependencies. Daemons:
     `magnum factory install --drain` for the factory's code, its fix prompt and skill; `magnum daemon-restart --drain`
     for magnum's daemon's copy of the fix skill and the CLI's status card (magnum's engine is unchanged).

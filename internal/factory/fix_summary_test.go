@@ -443,6 +443,94 @@ func TestTheAnswerReadsEachThreadOfTheReviewAsTheLookDoes(t *testing.T) {
 	})
 }
 
+// A thread is the review's by its first comment's review id (FA7): rev-ann's
+// thread of another review, which has no answer yet, neither holds the
+// answer to alice's summary back nor is listed in it. Mutant: the review id
+// tie cut (every thread read as the review's: no answer).
+func TestTheAnswerListsOnlyTheThreadsOfItsReview(t *testing.T) {
+	r := newSummaryRig(t, "fixer-app")
+	r.judged(r.reviewAt)
+	other := thread(4300000201, "app/models/tax.rb", 12, r.reviewAt, []string{"rev-ann"}, "Is the rounding right here?")
+	other.Comments[0].ReviewID = colleagueReview + 50
+	r.threads.set(7, r.reviewThread(4300000001, "app/models/offer.rb", fixedReply), other,
+		r.reviewThread(4300000101, "app/models/cart.rb", wontFixReply))
+	r.tick()
+	if posts := r.sums.postsOf(); len(posts) != 1 || posts[0].what != wantAnswer {
+		t.Fatalf("posts %+v, want the answer over alice's two threads alone:\n%s", posts, wantAnswer)
+	}
+}
+
+// The look answers a review body on your own PRs alone (FA8): on rev-ann's
+// PR that the factory fixes, alice's summary, judged and with every thread
+// answered, gets no answer and no review request. Mutant: the own-PR check
+// cut (the answer posted).
+func TestTheLookAnswersNoSummaryOnAPRThatIsNotYours(t *testing.T) {
+	r := newSummaryRig(t, "fixer-app")
+	r.edit(shopPR, func(l *FixLook) { l.PR.AuthorLogin = new("rev-ann") })
+	r.judged(r.reviewAt)
+	r.threads.set(7, r.reviewThread(4300000001, "app/models/offer.rb", fixedReply), r.reviewThread(4300000101, "app/models/cart.rb", wontFixReply))
+	r.tick()
+	if posts, asks := r.sums.postsOf(), r.sums.asksOf(); len(posts) != 0 || len(asks) != 0 {
+		t.Fatalf("posts %+v, asks %+v on rev-ann's PR, want none", posts, asks)
+	}
+}
+
+// summaryStep is the look's step over the shop PR as the summary rig's look
+// would take it, with the loop's record as it is now.
+func (r *summaryRig) summaryStep() *lookStep {
+	r.t.Helper()
+	w := r.work(r.w.ID)
+	l, _, err := r.e.readLoop(w)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	r.fixes.mu.Lock()
+	look := r.fixes.looks[shopPR]
+	r.fixes.mu.Unlock()
+	return &lookStep{c: &openCand{in: lookInput{w: w, loop: l, hasLoop: true}, look: look}}
+}
+
+// authorsReview is a review body of the PR's author, zhuravel, as the look's
+// items would hold it, judged to ask for nothing on its text of at.
+func authorsReview(at time.Time) fixwork.ExternalRemark {
+	return fixwork.ExternalRemark{Kind: fixwork.ItemReview, ID: colleagueReview, URL: shopPage + "#pullrequestreview-4100000700", Author: "zhuravel",
+		State: "CHANGES_REQUESTED", Body: colleagueSummary, Latest: at}
+}
+
+// Never the PR's author's own review body (FA8): the look's read leaves
+// your own review out of its items, and the answer refuses it besides, so
+// a read that held it, judged and with its threads answered, answers
+// nothing. Mutant: the author check cut (the answer posted).
+func TestTheLookAnswersNoReviewBodyOfThePRsAuthor(t *testing.T) {
+	r := newSummaryRig(t, "fixer-app")
+	r.judged(r.reviewAt)
+	read := externalRead{items: fixwork.ExternalItems{Conversation: []fixwork.ExternalRemark{authorsReview(r.reviewAt)}},
+		threads: []github.Thread{r.reviewThread(4300000001, "app/models/offer.rb", fixedReply), r.reviewThread(4300000101, "app/models/cart.rb",
+			wontFixReply)}}
+	r.e.answerSummaries(r.ctx, r.summaryStep(), &read)
+	if posts, asks := r.sums.postsOf(), r.sums.asksOf(); len(posts) != 0 || len(asks) != 0 {
+		t.Fatalf("posts %+v, asks %+v for your own review, want none", posts, asks)
+	}
+}
+
+// The review request never asks the PR's author (FA8), whatever review it
+// follows. Mutant: the author check cut (zhuravel asked).
+func TestTheReviewRequestNeverAsksThePRsAuthor(t *testing.T) {
+	r := newSummaryRig(t, "fixer-app")
+	r.fixes.mu.Lock()
+	fp := r.fixes.looks[shopPR].fixPR()
+	r.fixes.mu.Unlock()
+	r.e.askReviewAgain(r.ctx, r.work(r.w.ID), fp, "fixer-app", authorsReview(r.reviewAt), nil)
+	if asks := r.sums.asksOf(); len(asks) != 0 {
+		t.Fatalf("review requests %+v, want none of the PR's author", asks)
+	}
+	r.e.askReviewAgain(r.ctx, r.work(r.w.ID), fp, "fixer-app", fixwork.ExternalRemark{Kind: fixwork.ItemReview, ID: colleagueReview,
+		URL: shopPage + "#pullrequestreview-4100000700", Author: "alice", Latest: r.reviewAt}, nil)
+	if asks := r.sums.asksOf(); len(asks) != 1 || asks[0].what != "alice" {
+		t.Fatalf("review requests %+v, want alice asked: the same call asks a colleague", asks)
+	}
+}
+
 // The settle keeps a fixer's judgment of a review body by its id, at the
 // time of the text its file handed it open: `asks for nothing` is kept, a
 // later judgment that it asks something drops it, and a body the fixer was
