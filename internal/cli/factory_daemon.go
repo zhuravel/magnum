@@ -113,13 +113,20 @@ func runFactoryDaemonCmd(c *Context, level string, pos []string) int {
 // daemon's own environment and need what only the shell's exports name
 // (DBngin's redis-server) and a UTF-8 locale (rubocop). The factory log then
 // says what it set and what the shell added, and the PATH it ended with is
-// recorded in the agents store (recordFactoryDaemonPATH) for `magnum doctor`.
+// recorded in the agents store (recordFactoryDaemonPATH), with the shell's
+// read, for `magnum doctor` and `magnum factory status`. A read that
+// answered nothing in time is made again while the daemon runs, as the
+// review daemon's is (shellPATHWatch.run, on the engine's work off the
+// loop: factory.Deps.ShellPATHRetry), each state it reaches written to the
+// same record (shellPATHRetried).
 func startFactoryDaemon(ctx context.Context, c *Context, lvl slog.Level) (*factoryDaemon, error) {
-	locale, s := daemonEnv(ctx, c.Config)
+	locale, shell := daemonEnv(ctx, c.Config)
+	s := shell.state()
 	d, err := buildFactoryDaemon(c, lvl)
 	if err == nil {
+		d.shell = shell
 		locale.log(d.Log)
-		if rerr := recordFactoryDaemonPATH(ctx, d.Agents, os.Getpid(), daemonSys.Getenv("PATH")); rerr != nil {
+		if rerr := recordFactoryDaemonPATH(ctx, d.Agents, os.Getpid(), daemonSys.Getenv("PATH"), s); rerr != nil {
 			// The directories stay out of the log: doctor then rebuilds the PATH.
 			d.Log.Warn("the factory daemon's PATH could not be recorded for `magnum doctor`", "err", rerr)
 		}
@@ -136,6 +143,35 @@ func startFactoryDaemon(ctx context.Context, c *Context, lvl slog.Level) (*facto
 		d.Log.Debug("PATH from the login shell", "shell", s.Shell, "added", execx.Redact(strings.Join(s.Added, ":")))
 	}
 	return d, nil
+}
+
+// shellPATHRetry reads the login shell's PATH again while the factory
+// daemon runs, after its start's read answered nothing in time
+// (shellPATHWatch.run, the review daemon's retry too); nothing without
+// such a read. The engine runs it off its loop at its start
+// (factory.Deps.ShellPATHRetry).
+func (d *factoryDaemon) shellPATHRetry(ctx context.Context) {
+	if d.shell.retrying() {
+		d.shell.run(ctx, d.shellPATHRetried)
+	}
+}
+
+// shellPATHRetried records the state a retry of the login shell's PATH
+// reached: the PATH the daemon runs with now and that state, in the record
+// its start wrote (recordFactoryDaemonPATH), which doctor looks redis-cli up
+// in; and, when it gave the PATH, one info line, its directories at debug
+// alone. A failed try writes no line.
+func (d *factoryDaemon) shellPATHRetried(ctx context.Context, s engine.ShellPATH) {
+	if err := recordFactoryDaemonPATH(ctx, d.Agents, os.Getpid(), d.shell.getenv("PATH"), &s); err != nil && ctx.Err() == nil {
+		d.Log.Warn("the factory daemon's PATH could not be recorded for `magnum doctor`", "err", err)
+	}
+	if s.Failed != "" {
+		return
+	}
+	d.Log.Info(s.Message())
+	if len(s.Added) > 0 {
+		d.Log.Debug("PATH from the login shell on a retry", "shell", s.Shell, "added", execx.Redact(strings.Join(s.Added, ":")))
+	}
 }
 
 // factoryDaemon is the factory daemon's process: its engine and what it
@@ -179,6 +215,10 @@ type factoryDaemon struct {
 	// runtime's IdentityEnv: the wiring's tests read them.
 	deps factory.Deps
 	ids  *fixerIdentities
+	// shell is the daemon's read of the login shell's PATH (daemonEnv), set
+	// by startFactoryDaemon before the engine runs; nil with the key off,
+	// and for a daemon built alone (a test's).
+	shell *shellPATHWatch
 
 	closers []func() error
 }
@@ -345,6 +385,9 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 		// the Mac's boot time, which ends a drain for a reboot.
 		Build: engine.CurrentBuild(c.Version, "").Label(),
 		Boot:  func(ctx context.Context) (engine.BootID, error) { return engine.ReadBoot(ctx, quiet) },
+		// The scratch space its agents managers share: the engine counts
+		// each of its removals as work a restart would cut.
+		Scratch: sp,
 	}
 	// The tickets of intake: the [jira] site's client, reading with curl
 	// (the token on stdin, never in a pane).
@@ -454,6 +497,11 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 	if d.Staging = factoryStaging(cfg, l, d.Log); d.Staging != nil {
 		deps.Staging = d.Staging
 	}
+	// The retry of the login shell's PATH while the daemon runs, and the
+	// words a claim that finds no executable waits on meanwhile: the read
+	// startFactoryDaemon took (d.shell), none for a daemon built alone.
+	deps.ShellPATHRetry = d.shellPATHRetry
+	deps.ShellPATHPending = func() string { return d.shell.pending() }
 	d.deps = deps
 	d.Engine = factory.New(deps)
 	built = true

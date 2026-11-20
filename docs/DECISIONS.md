@@ -20236,12 +20236,158 @@ skill versions); people add theirs to the sections before it, at the end of the 
     a row each: a folder whose name is no id, an operator's TMPDIR in a kind's or role's env, a lost owner, a run
     of the PR in flight at a round's end, and a fresh session of the role in the same checkout at an old one's
     retire.
+  - The second review's fixes. A removal and an Ensure of one folder never overlap (scratch.Space): a removal
+    sizes the folder and sends its begin, then makes its last check and marks the folder under the space's lock
+    (claim), removes it outside the lock and clears the mark under it; an Ensure takes the folder under the lock
+    (holds it and moves its generation) once no mark is on it, waiting outside the lock for the one removal that
+    marks it. So an Ensure before the last check wins (the removal ends its begun step as kept,
+    scratch.kept), and one during the removal waits for that removal and makes the folder again; an Ensure of
+    another folder never waits, and a start waits at most for one removal of its own folder. Rejected: the
+    space's lock held across the removal, which every Held, Ensure and session start takes, so a removal of a
+    large folder would hold every start for up to a minute. The lock covers no file system call, callback or
+    wait, and the mark covers only the removal's file system calls (no step callback, which writes an event,
+    runs while it is on), so neither can wait on the other. A retire's removal and a round end's (TidyScratch's
+    no-owner and idle cases, dropScratch) read the folder's generation before the owners and pass it to the
+    removal (Remove, Empty), which keeps a folder an Ensure took since: they can meet one, a fresh session of
+    the role in the same checkout starting on a round's goroutine or the factory's loop between their read of
+    the owners and their removal. Every begun removal has one end: ok, fail or kept.
+    Each removal is the daemon's work in flight from before its size is read to after its last step: one hook
+    per daemon (scratch.Work; the engine's and the factory's scratchWork), which the daemon gives the space its
+    agents managers share (Space.SetWork: FromApp for the review daemon's App, never a tagged one, whose space
+    is the factory's; factory.New from Deps.Scratch, which the runtime's and the local rounds' managers share)
+    and its own removals of the report folders' agents' folders (RemoveReportFolder), so the round ends', the
+    retires', the fix cycles' and the sweep's removals all count the same way: the review daemon's in
+    KVDaemonWork (beginWork), which `daemon-restart --drain` and the restart's guards wait for, the factory's
+    in work.json as WorkScratch, which `factory install --drain` waits for. A drain does not cancel the sweep's
+    context, so the sweep begins no removal while one holds (the review daemon's draining, the factory's
+    drainsHeld): the hook records the work first and then reads the drain, so a drain set after that read
+    finds the removal in the work it waits for, and a removal held back ends the sweep there (ErrHeld). No
+    sweep starts under a drain, and the next reconcile or tick without one sweeps again (sweepAgain), so a
+    drain waits for the one removal under way and no other. A round end's, a retire's and a fix cycle's
+    removals are counted and never held back: each is one PR's, bounded, and a drain holds them for no gain.
+    Rows stop a sweep in the middle of its walk (a stop from its first removal's begin step) in each daemon and
+    in the agents manager: the removal under way ends with its end event written past the stop, and none
+    begins after it, neither in the same report folder nor in the next, nor does the walk read the next report
+    folder (each daemon's check before each folder only saves that read and sizing, so its row sees it in the
+    log of a folder it cannot read). The agents manager's steps on the sweep's own context in place of
+    context.WithoutCancel is no mutant a row can kill: its events are written on context.WithoutCancel
+    already (Manager.event). A row holds the review daemon's stop on the sweep in flight: Run, stopped while
+    its start's sweep runs, returns only once the sweep ended (shutdown waits for sweepWG, within
+    shutdownWait); the harness's own wait for sweepWG hid the stop's. And rows hold a fix cycle's local round:
+    an open review cycle of a PR work keeps its `<PR work>/local-review` round folders however quiet, and an
+    open cycle whose PR work cannot be read removes nothing, not even another task's ended round.
+  - The third review's fixes, in the second merge round. A row holds the check that keeps two removals of one
+    folder apart (claim's errRemoving), whose cut survived the whole scratch package: the sweep at a daemon's
+    start and a retire of a lost session can remove the same folder at once, and while one marks it the other
+    removes nothing and ends its begun step as kept ("another removal of the folder runs"). Without the check
+    the second mark replaced the first, so an Ensure waiting on the first woke at its end, while the second
+    removal still ran, and made the folder that removal then removed. The row runs the second removal from the
+    first's seam after its mark (marked), in both orders, with no wait. The row that holds the review daemon's
+    stop on the sweep in flight waited 500 ms, so a slow machine could let its mutant pass: the stop's wait is
+    now a helper, waitScratchSweep (shutdown calls it before waitShellPATHRetry, each wait with seams of its
+    own), which tells a test's seam as it begins to wait (sweepWaiting) and another once the wait ended
+    (sweepWaited). The row asserts that Run has not returned once the first came, and that the second comes
+    with the gated sweep's gate open. With the helper's call cut, Run returns before the first; with the Wait
+    inside it cut, the second comes while the gate is shut. Neither needs time: a timeout there fails only a
+    mutant.
   - Follow-ups, not done here (the review's P3-5): `CLAUDE_CODE_TMPDIR` goes to the kind named claude alone, so a
     custom kind that runs Claude gets `TMPDIR` alone (decide Claude by the kind's command, or a kind key); eval
     replays, the skill gate's replays and the learn and staging resolver panes get no folder (give them a
-    space).
+    space). Also left, from the third review: an Ensure that could not make its folder lets it go again
+    unless it was held already, and no row pins that release (its cut is harmless: a folder that is not there
+    has nothing to remove); the in-walk rows of each daemon's sweep (a stop from the first removal's begin
+    step) see the walk reach the next report folder or local round through the warning of a folder set to
+    mode 0, which a run as root reads, so that assertion is skipped as root and the walk's own check before
+    each folder goes unpinned there; a session's start can wait for one removal of its own folder (a large
+    RemoveAll), by design (Ensure waits per folder, never for the space); and a pane's folder is made
+    (EnsureWorkspace, EnsurePane) before its session row exists, so a retire in between can remove it, which
+    StartAgent's Ensure makes again before the agent starts.
   - No migration. This entry lands after cisight's at the end of "Operations"; whichever of keepgoing and this
     change lands second gets a merge round.
+
+- **A login shell that answered nothing in time is read again while the daemon runs** (2026-11-20, amends "A
+  login shell that answers nothing in 20 s is asked once more, for 40 s", which rejected a retry in the
+  background). On 2026-11-19 both daemons started at 23:23 during a logout, the disk busy: the login shell
+  answered nothing in 20 s nor in 40 s, and both kept launchd's PATH. Three hours later a factory claim of a fix
+  copy failed on `redis-cli: executable file not found in $PATH`, its loop ended failed, the review rounds'
+  readiness lacked the same tools, and only a restart of both daemons by hand cured it; `magnum status` said
+  "no PATH from zsh" the whole time and nothing acted on it.
+  - Each daemon reads the PATH again in the background, the same way (internal/cli's shellPATHWatch.run): a
+    minute after the start, then doubling (2, 4, 8, 16 minutes), then every 30 minutes, until a read gives the
+    PATH or the daemon stops. Each read is the start's (readShellPATH: `$SHELL -ilc`, 20 s, then 40 s after a
+    timeout, so at most a minute per retry; the same merge, launchd's PATH first and in its order; through
+    daemonSys's Getenv, Setenv and runner), one at a time. Its wait ends with the daemon's context at once,
+    and a shell asked meanwhile is killed with its process group (execx's cancel path), so a retry every 30
+    minutes leaves no shell behind.
+  - Only a timeout is read again: a shell that exits, prints no PATH, does not start or gives a PATH the
+    daemon cannot set would answer the same, and a read the daemon's stop cut is not tried again. A retry that
+    meets one of those is the last.
+  - The review daemon's engine runs the retry (engine.Options.ShellPATHRetry) on a goroutine of its own right
+    after it recorded the start's read, and its shutdown (and the test harness's stop) ends it and waits for it;
+    with --once it starts none. A row holds that wait (the review's P3-1: with it cut from shutdown, the whole
+    engine package passed, because the retry its row ran ended at the stop and the harness waits for the retry
+    itself): Run, stopped while the retry's shell hangs, returns only once the retry ended (or after
+    shutdownWait). The stop's wait (waitShellPATHRetry) tells a test's seam as it begins to wait
+    (shellWaiting) and another once the wait ended (shellWaited), in the same call, so the row needs no time:
+    a stop that does not wait tells neither, and Run returns first, the shell still held; a wait cut from
+    inside the helper tells shellWaited while the shell is still held, which the row checks. The second seam
+    came in ssdscratch's second merge round: with the first alone, that cut was killed only by luck, in the
+    runs where Run had already returned when the row looked (4 in 10). Each state a retry reaches goes
+    through the engine's writer of
+    KVDaemonShellPATH, after the start's, so a retry never comes before the start's record and the older
+    failure never overwrites it. The factory runs it off its loop at its startup (factory.Deps.ShellPATHRetry,
+    goBackground: a drain and the stop end it), and each state rewrites its record in the agents store
+    (kvFactoryDaemonPATH: the PATH it runs with now, which doctor looks redis-cli up in, and the shell's read
+    beside it in the same row, so no migration).
+  - Quiet: the daemon.shell_path event stays one warn at the start (it now names the next try); a failed retry
+    writes the record alone, no event and no log line; a retry that gives the PATH writes one info event ("PATH
+    from zsh: 4 directories added on a retry"), on the factory one log line.
+  - The words, fixed: "PATH +4 directories from zsh (on a retry at 14:05)" and "no PATH from zsh yet (3 tries,
+    the next at 14:35)", each read a try and the start's the first, on `magnum status`'s daemon line, `magnum
+    factory status`'s daemon line (and `shell_path` in its --json) and doctor's new `shell PATH` row, which
+    reads both daemons' records and runs no shell: a WARN while either read failed, with the next try's time,
+    a PASS once each gave the PATH. `magnum factory status` shows the words of the running daemon's own record
+    alone: a record another pid left (an older daemon's, not yet replaced) shows none, on its daemon line and
+    in its --json (a row since the review's P3-2, which found that guard cut with every test passing).
+  - Setenv while the daemon runs: a retry that gives the PATH sets it with os.Setenv, as the start does, while
+    other goroutines start commands. That is safe in this binary because it links no cgo code (no package of
+    its build has cgo files: no `_Cfunc_` symbols, `__cgo_init` unset), so os.Setenv changes only Go's copy of
+    the environment, under syscall's lock, which os.Getenv and os.Environ take too; execx reads os.Environ() at
+    each run (no code sets Real.BaseEnv), and exec.Command looks the program up on the current PATH, so every
+    command started after the Setenv has the new PATH and one already running keeps its own. The risk: a
+    dependency that links cgo makes os.Setenv call C's setenv, which is not safe beside C code that reads the
+    environment at the same time.
+  - A factory claim whose command finds no executable (exec.ErrNotFound, the Redis flush's redis-cli) while a
+    read is due again waits instead of failing (pathPending, wrapped where the claim's goroutine ends, for a
+    task's claim and a fix's alike; claimWaitWhat's first case): "copy: redis-cli is not on the daemon's PATH:
+    no PATH from zsh yet (2 tries, the next at 14:35)", and claims again after its backoff. The wait has no
+    bound of its own; a fix loop's is fixstart's attention for a first turn that waits past the fix session's
+    hour, once that lands. Once a read gave the PATH, or failed in a way no retry cures, a tool still missing
+    fails the claim as before. Only exec.ErrNotFound is the wait: another error of exec's lookup fails the
+    claim while a read is due, as before (a row since the review's P3-2, which found the check cut with every
+    test passing). For the claim's bare `redis-cli` that is exec.ErrDot: exec.Command's LookPath finds it first
+    in a relative directory of the PATH (an empty element, "." or "bin"), keeps the *exec.Error as the
+    command's Err, its Start returns it, execx.Real wraps it in a RunError and the copy's flush in the claim's
+    error; no retry of the shell's read cures that.
+  - Not done (follow-ups): the review rounds' readiness does not wait (its `zsh -lc` commands name a missing
+    tool by an exit status, not a missing executable, and a wait there needs a bound of its own, so a shell
+    that never answers cannot hold every round); the carry's move of a fix checkout (MoveFix) and a task's
+    other commands keep failing on a missing tool. Also left (the review's P3-3): a task's claim waits on the
+    PATH with no bound (fixstart's attention bounds only a fix loop's); the next try's time in a claim's wait
+    words is the one when the claim ended, so it can lag the record by up to one claim backoff; and a record an
+    older daemon wrote has no next try's time, so doctor gives it the "fix your shell" advice until that daemon
+    restarts.
+  - Tests, failing first: TestATimedOutShellPATHIsReadAgainWhileTheDaemonRuns,
+    TestTheShellPATHRetryBacksOffAndStopsWithTheDaemon, TestARetriedShellPATHReachesCommandsStartedAfterIt,
+    TestAShellThatPrintsNoPATHIsNotRetried, TestStatusSaysTheShellPATHCameOnARetry,
+    TestStatusSaysWhenTheNextShellPATHTryIs, TestTheFactoryAndTheReviewDaemonShareTheShellPATHRetry,
+    TestDoctorWarnsWhileTheDaemonsShellPATHReadFails, TestDoctorFindsRedisCLIOnTheFactorysPATHAfterARetry and
+    TestFactoryStatusShowsNoShellPATHFromAnOlderDaemonsRecord (internal/cli);
+    TestThreeFailedShellPATHRetriesAddNoEvent, TestTheShellPATHRetryEndsWithTheDaemon and
+    TestRunReturnsOnlyOnceTheShellPATHRetryInFlightEnds (internal/engine);
+    TestAFactoryClaimWaitsWhileRedisCliIsMissingAndThePATHReadFailed,
+    TestALookupErrorOtherThanNotFoundFailsTheClaimWhileAPATHReadIsDue and
+    TestTheFactoryReadsTheShellPATHAgainOffItsLoop (internal/factory). No migration, no new key.
 
 ## The factory (2026-11-03)
 

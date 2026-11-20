@@ -128,7 +128,7 @@ var doctorHelpEntries = []doctorHelpEntry{
 	{"mysql", "MySQL"}, {"redis", "Redis databases the factory's copies need"},
 	{"clone", "main clones and their SSH origins"}, {"origin", "main clones and their SSH origins"},
 	{"schema", "reset_db"},
-	{"mise exec", "mise ("}, {"login shell", "login shell"},
+	{"mise exec", "mise ("}, {"login shell", "login shell"}, {"shell PATH", "running daemon's PATH from the login shell"},
 	{"disk", "free disk"}, {"scratch", "the agents' scratch"}, {"memory", "memory pressure and swap"}, {"codex staging", "codex staging"},
 	{"launchd", "launchd agent"}, {"launchd mise", "the mise it starts the daemon through"},
 	{"terminal", "Automation permission"}, {"plugin", "herdr plugin link"},

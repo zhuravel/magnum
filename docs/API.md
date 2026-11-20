@@ -504,14 +504,17 @@ const (
 	EventScratchBegin   = "scratch.begin"
 	EventScratchOK      = "scratch.ok"
 	EventScratchFail    = "scratch.fail"
+	EventScratchKept    = "scratch.kept"
 	EventScratchRefused = "scratch.refused"
 	EventScratchNone    = "scratch.none"
 )
-    The events of the scratch folders: one removal's begin, its end and its
-    failure, and a path refused before anything was removed (info, info, warn,
-    warn), each with the path, its size in bytes and what the removal did
-    (empty, remove, sweep), never its contents; and a pane that gets no folder
-    (warn: its agent writes its scratch where it did before).
+    The events of the scratch folders: one removal's begin, its end, its failure
+    and its end with the folder kept (a session took it since the removal
+    decided on it, or another removal of it ran), and a path refused before
+    anything was removed (info, info, warn, info, warn), each with the path,
+    its size in bytes and what the removal did (empty, remove, sweep), never its
+    contents; and a pane that gets no folder (warn: its agent writes its scratch
+    where it did before).
 
 const (
 	CodexHookMissing  = "missing"  // no SessionStart hook names HerdrSessionHook
@@ -3014,7 +3017,10 @@ func (m *Manager) TidyScratch(ctx context.Context, pr store.PR) error
     process holds (scratch.Space.Empty), so the next round starts with an
     empty folder; one no such session owns (its sessions parked or closed) is
     removed whole. Each removal is a step with its begin and its end or failure
-    (EventScratchBegin ...). Without a space it does nothing.
+    (EventScratchBegin ...). The folders' generations are read before their
+    owners: a folder a session takes after that read (scratch.Space. Ensure: a
+    fresh session of the role in the same checkout) is kept (EventScratchKept).
+    Without a space it does nothing.
 
 func (m *Manager) TookNoPrompt(ctx context.Context, s store.Session) bool
     TookNoPrompt reports whether live Codex session s never took a prompt
@@ -9805,8 +9811,8 @@ const KVDaemonHooks = "daemon.hooks"
 
 const KVDaemonShellPATH = "daemon.shell_path"
     KVDaemonShellPATH is what the running daemon took from the login shell's
-    PATH at its start, as ShellPATH's JSON (the count, never a directory);
-    absent with [daemon] shell_path off.
+    PATH, at its start or on a retry since, as ShellPATH's JSON (the count,
+    never a directory); absent with [daemon] shell_path off.
 
 const KVDaemonWork = "daemon.work"
     KVDaemonWork holds the work in flight that no registry row shows (WorkMark
@@ -12468,6 +12474,15 @@ type Options struct {
 	// before the engine was built ([daemon] shell_path), recorded at startup
 	// (KVDaemonShellPATH, event daemon.shell_path); nil with the key off.
 	ShellPATH *ShellPATH
+	// ShellPATHRetry reads the login shell's PATH again while the daemon
+	// runs, once ShellPATH's read at the start timed out (ShellPATH.Next is
+	// set): the engine calls it once, right after it recorded ShellPATH, on
+	// a goroutine of its own that its stop ends and waits for, never with
+	// Once, and record writes each state a retry reaches through the
+	// start's writer (KVDaemonShellPATH; one info event when a retry gives
+	// the PATH, none for a failed try). It returns once a retry gave the
+	// PATH or failed in a way no retry cures, or ctx ended. nil: no retry.
+	ShellPATHRetry func(ctx context.Context, record func(context.Context, ShellPATH))
 	// Claim is the daemon lock and hook listener the daemon command took
 	// before it built the App (ClaimDaemon): Run holds that lock instead of
 	// taking its own, serves the listener once startup is done, and
@@ -12754,22 +12769,38 @@ type ShellPATH struct {
 	// "exited with status 1", "printed no PATH", "could not start"); "" when
 	// it gave one. The daemon's PATH is then launchd's alone.
 	Failed string `json:"failed,omitempty"`
-	// Tries is how many times the shell was asked: 2 when it answered
-	// nothing in time at first and was asked once more.
+	// Tries is how many times the last read asked the shell: 2 when it
+	// answered nothing in time at first and was asked once more.
 	Tries int `json:"tries,omitempty"`
+	// Retries is how many times the running daemon read the shell's PATH
+	// again after the read at its start timed out, each read as the
+	// start's (Options.ShellPATHRetry); 0 for the start's own.
+	Retries int `json:"retries,omitempty"`
+	// Next is when the daemon reads the shell's PATH again: set while a read
+	// that timed out waits for its retry; zero once a read gave the PATH,
+	// and after a failure no retry cures (an exit, no PATH line).
+	Next time.Time `json:"next,omitzero"`
+	// RetriedAt is when the retry that gave the PATH ended; zero for the
+	// start's.
+	RetriedAt time.Time `json:"retried_at,omitzero"`
 }
-    ShellPATH is what the daemon's start took from the operator's login shell's
-    PATH ([daemon] shell_path).
+    ShellPATH is what the daemon took from the operator's login shell's PATH
+    ([daemon] shell_path): at its start, or on a retry while it runs.
 
 func ReadShellPATH(ctx context.Context, st *store.Store) (ShellPATH, bool)
-    ReadShellPATH is what the running daemon took from the login shell's PATH at
-    its start (KVDaemonShellPATH); false with [daemon] shell_path off or before
-    a daemon recorded it.
+    ReadShellPATH is what the running daemon took from the login shell's PATH
+    (KVDaemonShellPATH): at its start, or on its latest retry since; false with
+    [daemon] shell_path off or before a daemon recorded it.
 
 func (s ShellPATH) Message() string
     Message is the daemon.shell_path event's text: "PATH from zsh: 4 directories
-    added" (with " on a second try" when the first ask answered nothing in
-    time), or why the launchd PATH stays.
+    added" (with " on a second try" when the first ask answered nothing in time,
+    " on a retry" when a retry while the daemon runs gave it), or why the
+    launchd PATH stays, and when the daemon asks again while it retries.
+
+func (s ShellPATH) Retrying() bool
+    Retrying reports that the read failed and the daemon reads the shell's PATH
+    again at Next.
 
 type Slots interface {
 	Claim(ctx context.Context, pr store.PR, pool config.Pool) (store.Slot, error)
@@ -14909,6 +14940,11 @@ const (
 	// base's fetch and the look at it, the daemon's merge and its push, and
 	// the push of a fixer's merge `magnum push` handed over (fix_parent.go).
 	WorkMerge = "merge"
+	// WorkScratch is one removal of the agents' scratch (scratch.go): a
+	// pane's folder emptied or removed, a folder the sweep removes, an
+	// agent's folder in a local round's report folder; a restart cuts it
+	// part-way, and the next sweep takes the rest.
+	WorkScratch = "scratch"
 	// WorkFix is a fix loop at work on one of your PRs, as `magnum factory
 	// status` lists it from the factory's registry (factoryread.FixJobs):
 	// the daemon's own record never holds one.
@@ -15755,6 +15791,25 @@ type Deps struct {
 	// another boot (control.go); nil leaves it unknown.
 	Build string
 	Boot  func(ctx context.Context) (engine.BootID, error)
+	// Scratch is the factory's scratch space, which the runtime's and the
+	// local rounds' agents managers share (scratch.New, root "f"): New makes
+	// the engine's hook its Work, so each of their removals is work a
+	// restart would cut (WorkScratch) and a drain holds their sweep back
+	// (scratch.go). nil = none.
+	Scratch *scratch.Space
+	// ShellPATHRetry reads the login shell's PATH again while the daemon
+	// runs, after the read at its start answered nothing in time ([daemon]
+	// shell_path; internal/cli's retry, the review daemon's too): the engine
+	// runs it once, at its start, off the loop (goBackground), so a drain
+	// and the stop end it and wait for it; it returns at once when no read
+	// is due. ShellPATHPending says, while such a read is due again, why a
+	// tool may be missing from the daemon's PATH ("no PATH from zsh yet (2
+	// tries, the next at 14:35)"; "" once a read gave the PATH, after a
+	// failure no retry cures, and with the key off): a claim whose command
+	// finds no executable meanwhile waits on it (pathPending), never fails.
+	// nil: no retry, and a missing executable fails the claim.
+	ShellPATHRetry   func(ctx context.Context)
+	ShellPATHPending func() string
 	// Clock returns the current time; nil means time.Now.
 	Clock func() time.Time
 	Log   *slog.Logger
@@ -33812,10 +33867,14 @@ const (
 	PhaseBegin   = "begin"
 	PhaseOK      = "ok"
 	PhaseFail    = "fail"
+	PhaseKept    = "kept"
 	PhaseRefused = "refused"
 )
     The phases of one removal (Step.Phase): its begin, its end (ok), its
-    failure, and a path refused before anything was removed.
+    failure, its end with the folder kept (a removal of a folder of the space's
+    that began and then found it taken: an Ensure since its owners were read, or
+    another removal of it; Err says which), and a path refused before anything
+    was removed. Every begin has one end: ok, fail or kept.
 
 const (
 	WhatEmpty  = "empty"  // a live pane's folder emptied, its directories kept (Empty)
@@ -33871,6 +33930,10 @@ const MinAge = time.Hour
 
 VARIABLES
 
+var ErrHeld = errors.New("scratch: the daemon holds its removals back (a drain)")
+    ErrHeld is a removal that the daemon's Work held back: nothing of it was
+    removed, and a sweep begins no removal more in its pass.
+
 var ErrRefused = errors.New("scratch: refused")
     ErrRefused is the error of a path outside a root this package checked,
     a root that is a symlink or not named .ms/<name>, or a folder that is a
@@ -33901,10 +33964,11 @@ func ID(checkout, role string) string
     sha256 of the cleaned checkout path and the role, the same for every round
     and every pane of the role there.
 
-func RemoveReportFolder(dir string, f Folder, steps Steps) error
+func RemoveReportFolder(dir string, f Folder, w Work, steps Steps) error
     RemoveReportFolder removes f, one of AgentFolders' of report folder dir,
-    through an os.Root on dir (a symlink is removed as a link), with its steps.
-    A name that is not one entry of dir's top is refused.
+    through an os.Root on dir (a symlink is removed as a link), with its steps,
+    as the daemon's Work w counts it: ErrHeld, nothing removed, when w holds it
+    back. A name that is not one entry of dir's top is refused.
 
 func Size(dir string) int64
     Size is the bytes of the regular files under dir, never following a symlink
@@ -33930,6 +33994,16 @@ type Space struct {
     Safe for concurrent use; a nil *Space has no scratch (Dir fails, Ensure does
     nothing).
 
+    A removal and an Ensure of one folder never overlap. A removal sizes the
+    folder and sends its begin, then makes its last check and marks the folder
+    as being removed under mu (claim), removes it outside mu and clears the
+    mark under mu again; an Ensure takes the folder under mu (hold) once no
+    mark is on it, waiting for the mark outside mu. So an Ensure that comes
+    first wins (the removal ends as kept), and one that comes during the removal
+    waits for it and then makes the folder again. The wait is per folder:
+    an Ensure of another folder never waits, and mu covers no file system call,
+    no callback and no wait.
+
 func New(name, home string) *Space
     New is the Space of the daemon whose root is name (Review, Factory),
     with home the home folder.
@@ -33937,20 +34011,34 @@ func New(name, home string) *Space
 func (s *Space) Dir(checkout, role string) (string, error)
     Dir is the scratch folder of role's pane in checkout: <Root>/<ID>.
 
-func (s *Space) Empty(dir string, steps Steps) error
+func (s *Space) Empty(dir string, gen uint64, steps Steps) error
     Empty empties dir, the folder of a live pane whose agent is not at work:
     it removes everything in it except the directories a live process may hold,
     the folder itself and Claude Code's per-session tree (claude-<uid>/<cwd
     slug>/<session>/<scratchpad or tasks>, or claude/...), whose files and
-    deeper folders go. A folder that is not there, or holds nothing to remove,
-    records no step. A root or a folder that is a symlink is refused (a
-    PhaseRefused step, ErrRefused).
+    deeper folders go. gen is dir's generation (Gen) from before the caller read
+    the owners that made it decide: once begun, a folder an Ensure took since,
+    or that another removal marks, is kept (a PhaseKept step), and an Ensure of
+    dir during the emptying waits for it to end. A folder that is not there,
+    or holds nothing to remove, records no step. A root or a folder that is a
+    symlink is refused (a PhaseRefused step, ErrRefused).
 
 func (s *Space) Ensure(dir string) error
     Ensure makes dir, a folder of this space's, and its root when they are not
     there (0700 each), and holds it for this process: a sweep never removes a
-    held folder (Remove lets it go). A root or a folder that is a symlink is
+    held folder (Remove lets it go). It takes dir first (hold): it waits for a
+    removal of dir that runs to end, then holds dir and moves its generation
+    (Gen) before it makes it, so a removal that makes its last check after that
+    keeps dir, and one that marked dir before it ended before dir is made again.
+    An Ensure of another folder never waits. A folder it could not make is let
+    go again unless it was held already. A root or a folder that is a symlink is
     refused (ErrRefused). A nil space does nothing.
+
+func (s *Space) Gen(dir string) uint64
+    Gen is dir's generation: how often Ensure took dir in this process. A caller
+    that decides on a removal from a read of the folders' owners reads it before
+    that read and passes it to the removal (Remove, Empty), which keeps the
+    folder when an Ensure took it since.
 
 func (s *Space) Held(dir string) bool
     Held reports whether this process handed dir out (Ensure) and has not
@@ -33962,10 +34050,15 @@ func (s *Space) Name() string
 func (s *Space) Owns(dir string) bool
     Owns reports whether dir is a folder of this space's (Split).
 
-func (s *Space) Remove(dir string, steps Steps) error
-    Remove removes dir whole, the folder of a pane whose session magnum retired
-    (no live process holds it), and lets it go (Held). A folder that is not
-    there records no step; a symlink is removed as a link.
+func (s *Space) Remove(dir string, gen uint64, steps Steps) error
+    Remove removes dir whole, the folder of a pane whose session magnum
+    retired (no live process holds it), and lets it go (Held). gen is dir's
+    generation (Gen) from before the caller read the owners that made it decide:
+    once begun, a folder an Ensure took since (a fresh session of the role in
+    the same checkout), or that another removal marks, is kept and still held (a
+    PhaseKept step), and an Ensure of dir during the removal waits for it to end
+    and then makes dir again. A folder that is not there records no step and is
+    let go unless an Ensure took it since; a symlink is removed as a link.
 
 func (s *Space) Root(checkout string) (string, error)
     Root is the space's root for a checkout: <its volume's top>/.ms/<name>,
@@ -33974,6 +34067,10 @@ func (s *Space) Root(checkout string) (string, error)
 func (s *Space) Roots(dirs []string) []string
     Roots are the distinct roots of dirs that are folders of this space's,
     in the order they first come.
+
+func (s *Space) SetWork(w Work)
+    SetWork makes w the space's hook on each of its removals (Work; nil: none).
+    A nil space does nothing.
 
 func (s *Space) Split(dir string) (root, id string, ok bool)
     Split is dir's root and id when dir is a folder of this space's:
@@ -33984,7 +34081,11 @@ func (s *Space) Sweep(roots []string, keep func(dir string) bool, now time.Time,
     records a PhaseRefused step and is skipped), every entry keep does not keep,
     this process does not hold (Ensure) and that is at least MinAge old at now
     (its own modification time: a symlink's is the link's, removed as a link).
-    A root that is not there is skipped.
+    Its last check, once the removal began, is made with the folder marked
+    (claim): one an Ensure took since the first check is kept (a PhaseKept
+    step), and an Ensure during the removal waits for it. A removal the daemon's
+    Work holds back (a drain) ends the sweep there: it begins no removal more
+    and returns ErrHeld among its errors. A root that is not there is skipped.
 
 func (s *Space) VolumeTop(path string) (top string, home bool, err error)
     VolumeTop is the top of the volume path is on: the highest directory of
@@ -33999,11 +34100,24 @@ type Step struct {
 	Bytes             int64
 	Err               error
 }
-    Step is one phase of one removal, for the caller's begin/ok/fail events:
-    the path and its size before the removal, never its contents.
+    Step is one phase of one removal, for the caller's begin/ok/fail/kept
+    events: the path and its size before the removal, never its contents;
+    Err is the failure, the refusal, or why the folder was kept.
 
 type Steps func(Step)
     Steps receives a removal's steps (nil = none).
+
+type Work func(what, path string) (end func(), ok bool)
+    Work is a daemon's hook on each removal of its scratch, asked as the removal
+    begins (before its size is read) with what it does (WhatSweep ...) and its
+    path: it returns the end the removal calls once its last step was sent,
+    so the removal is the daemon's work in flight until then (a drain and
+    a restart wait for it), or ok false when no removal may begin now (the
+    daemon drains: a sweep's removal waits for its next pass), and the removal
+    begins nothing (ErrHeld). The daemons give one hook to the space their
+    agents managers share (SetWork) and to their own removals of report folders
+    (RemoveReportFolder), so every removal counts the same way. nil lets every
+    removal go, uncounted.
 
 ```
 

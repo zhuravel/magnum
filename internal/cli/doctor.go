@@ -47,7 +47,9 @@ func newDoctorCmd(c *Context) *cobra.Command {
 			"[[factory.repo]] whose env uses Redis offsets, CONFIG GET databases on its Redis: a FAIL below the highest copy's "+
 			"offset plus 16, a WARN when that Redis does not answer), the main clones and their SSH "+
 			"origins, a pool's reset_db when it names schema_paths, mise (when a pool, the LaunchAgent or your PATH uses it), the login shell "+
-			"(whether the `zsh -lc` shell the agents run their tools in sees mise's shims), free disk, the agents' scratch (a WARN when "+
+			"(whether the `zsh -lc` shell the agents run their tools in sees mise's shims), each running daemon's PATH from the login "+
+			"shell (`[daemon] shell_path`, as the daemons recorded it: a WARN while a daemon's read failed, with its next try's time), "+
+			"free disk, the agents' scratch (a WARN when "+
 			"a checkout's scratch root is on the home folder's disk while another checkout is on another volume, or when the longest "+
 			"scratch folder is longer than macOS's own TMPDIR; the sizes of the scratch roots and the reports folder), the machine's memory "+
 			"pressure and swap (a WARN at critical pressure; nothing in magnum acts on it), codex staging, the launchd agent "+
@@ -210,7 +212,7 @@ func doctorPrint(c *Context, cs []doctorCheck, asJSON bool) int {
 func doctorRun(ctx context.Context, d doctorDeps) []doctorCheck {
 	groups := []func(context.Context, doctorDeps) []doctorCheck{
 		doctorConfig, doctorHerdrChecks, doctorAgentChecks, doctorSessionHooks, doctorHooksTrust, doctorAgentHooks, doctorHookSocket, doctorSkill, doctorFixRole, doctorWhiteboard, doctorPrompts, doctorGH, doctorIdentities, doctorJira, doctorLinear, doctorMySQLCheck, doctorRedis,
-		doctorClones, doctorClonePaths, doctorFixerPushURL, doctorFixerRepos, doctorSchemaReset, doctorMise, doctorLoginShell, doctorDisk, doctorScratch, doctorMemory, doctorStaging, doctorLaunchd, doctorLaunchdMise, doctorTerminal, doctorPluginCheck,
+		doctorClones, doctorClonePaths, doctorFixerPushURL, doctorFixerRepos, doctorSchemaReset, doctorMise, doctorLoginShell, doctorShellPATH, doctorDisk, doctorScratch, doctorMemory, doctorStaging, doctorLaunchd, doctorLaunchdMise, doctorTerminal, doctorPluginCheck,
 		doctorLearnEditor, doctorFixHandover, doctorSaves, doctorRegistry, doctorControls,
 	}
 	out := make([][]doctorCheck, len(groups))

@@ -300,9 +300,10 @@ type statusDaemon struct {
 	// Config is the user config while it differs from the one the running
 	// daemon loaded at its start; nil otherwise.
 	Config *statusConfig `json:"config_changed,omitempty"`
-	// ShellPATH is what the daemon took from the login shell's PATH at its
-	// start ([daemon] shell_path; engine.KVDaemonShellPATH): the count, or
-	// why the shell gave none; nil with the key off.
+	// ShellPATH is what the daemon took from the login shell's PATH, at its
+	// start or on a retry since ([daemon] shell_path;
+	// engine.KVDaemonShellPATH): the count, or why the shell gave none and
+	// when the daemon asks again; nil with the key off.
 	ShellPATH *engine.ShellPATH `json:"shell_path,omitempty"`
 	// Hooks is whether the daemon listens for its agents' hooks
 	// (engine.KVDaemonHooks): its socket, or why it polls them alone; nil

@@ -44,6 +44,7 @@ func (e *Engine) startup(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("factory startup: %w", err)
 	}
+	e.retryShellPATH() // shell_path.go: off the loop, after the start's record
 	for _, t := range tasks {
 		err := e.safely(ctx, t, func(ctx context.Context) error { return e.resumeDetached(ctx, t) })
 		if err != nil && !errors.Is(err, ErrHeld) && !errors.Is(err, errPanicked) {
