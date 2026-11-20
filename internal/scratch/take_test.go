@@ -118,6 +118,69 @@ func TestASweepLeavesAFolderASessionTakesDuringItsRemoval(t *testing.T) {
 	})
 }
 
+// Two removals of one folder can meet: the sweep at a daemon's start takes
+// an old folder no owner keeps while a retire of a lost session that owned
+// it removes it (Remove). While one removal marks the folder, the other
+// removes nothing and ends its begun step as kept ("another removal of the
+// folder runs"): a second mark would replace the first, and an Ensure that
+// waits on the first would wake while the second removal runs and make the
+// folder that removal then removes. The second removal runs from the
+// first's seam after its mark, so no wait of the test's orders them.
+func TestASecondRemovalOfAFolderEndsAsKeptWhileTheFirstRuns(t *testing.T) {
+	type removal func(s *Space, dir string, now time.Time, steps Steps) error
+	sweep := func(s *Space, dir string, now time.Time, steps Steps) error {
+		return s.Sweep([]string{filepath.Dir(dir)}, nil, now, steps)
+	}
+	retire := func(s *Space, dir string, _ time.Time, steps Steps) error { return s.Remove(dir, s.Gen(dir), steps) }
+	for _, tc := range []struct {
+		name                  string
+		first, second         removal
+		firstWhat, secondWhat string
+	}{
+		{"a retire during the sweep's removal", sweep, retire, WhatSweep, WhatRemove},
+		{"the sweep during a retire's removal", retire, sweep, WhatRemove, WhatSweep},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			vol, s := tempVolume(t, Review)
+			now := time.Now()
+			orphan := ensured(t, s, vol, "fixer")
+			s.release(orphan) // its session lost in a crash: not held
+			write(t, filepath.Join(orphan, "old"), "x")
+			age(t, orphan, now, 3*time.Hour)
+			var second []Step
+			secondRan := false
+			s.marked = func(dir string) {
+				if dir != orphan || secondRan {
+					return
+				}
+				secondRan = true
+				if err := tc.second(s, orphan, now, func(st Step) { second = append(second, st) }); err != nil {
+					t.Error(err)
+				}
+				if !exists(filepath.Join(orphan, "old")) {
+					t.Errorf("the %s removed %s while the %s's removal marked it", tc.secondWhat, orphan, tc.firstWhat)
+				}
+			}
+			var first []Step
+			if err := tc.first(s, orphan, now, func(st Step) { first = append(first, st) }); err != nil {
+				t.Fatal(err)
+			}
+			if !secondRan {
+				t.Fatalf("the %s's removal never marked %s", tc.firstWhat, orphan)
+			}
+			if got := phases(second); !slices.Equal(got, []string{PhaseBegin, PhaseKept}) || second[1].What != tc.secondWhat ||
+				!errors.Is(second[1].Err, errRemoving) {
+				t.Fatalf("the %s's steps %v (%+v), want its begin and its end as kept: another removal of the folder runs",
+					tc.secondWhat, got, second)
+			}
+			if got := phases(first); !slices.Equal(got, []string{PhaseBegin, PhaseOK}) || first[1].What != tc.firstWhat ||
+				exists(orphan) {
+				t.Fatalf("the %s's steps %v, folder there %v; want the first removal done", tc.firstWhat, got, exists(orphan))
+			}
+		})
+	}
+}
+
 // The wait is per folder: while a removal of one folder runs, an Ensure of
 // another folder of the space never waits for it.
 func TestAnEnsureOfAnotherFolderNeverWaitsForARemoval(t *testing.T) {

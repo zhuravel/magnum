@@ -20276,6 +20276,13 @@ skill versions); people add theirs to the sections before it, at the end of the 
     shutdownWait); the harness's own wait for sweepWG hid the stop's. And rows hold a fix cycle's local round:
     an open review cycle of a PR work keeps its `<PR work>/local-review` round folders however quiet, and an
     open cycle whose PR work cannot be read removes nothing, not even another task's ended round.
+  - The third review's fixes, in the second merge round. A row holds the check that keeps two removals of one
+    folder apart (claim's errRemoving), whose cut survived the whole scratch package: the sweep at a daemon's
+    start and a retire of a lost session can remove the same folder at once, and while one marks it the other
+    removes nothing and ends its begun step as kept ("another removal of the folder runs"). Without the check
+    the second mark replaced the first, so an Ensure waiting on the first woke at its end, while the second
+    removal still ran, and made the folder that removal then removed. The row runs the second removal from the
+    first's seam after its mark (marked), in both orders, with no wait.
   - Follow-ups, not done here (the review's P3-5): `CLAUDE_CODE_TMPDIR` goes to the kind named claude alone, so a
     custom kind that runs Claude gets `TMPDIR` alone (decide Claude by the kind's command, or a kind key); eval
     replays, the skill gate's replays and the learn and staging resolver panes get no folder (give them a
