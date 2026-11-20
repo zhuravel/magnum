@@ -33844,6 +33844,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
     next loops: fixwork.JudgedReviews, judgedNow). A later judgment that it asks something (a reply of the fixer's own,
     a call under Needs you) drops it; a body the fixer was given `waits`, or answered, it judged nothing of, and the
     record keeps what it had: SortOpen's `waits` loses no judgment.
+  - The skill's words came one commit early (the review of 12e2d137, P3-4). The fix skill's words that magnum answers
+    such a body itself and asks its reviewer to review again (section 4's review body, section 6's "Reply nowhere
+    else") came with the branch's first commit, the defaults, while the answer and the request came with its second.
+    Both commits land together, and no daemon loads a skill from between them, so the words were left as they are,
+    rather than rewriting the first commit; this note says so.
   - Who answers, and when: the look (fix_summary.go, from its read in fix_open_read.go), on a whole read of GitHub,
     for a person's review body (CHANGES_REQUESTED or COMMENTED; no bot, not the PR's author, none of magnum's logins)
     still unanswered whose recorded judgment is of its text as it is now (an edit after the judgment is a text no
