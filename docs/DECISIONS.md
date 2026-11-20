@@ -20220,7 +20220,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
     to run again in its cycle) and keeps every round folder of their tasks and PR works, whatever its age; the
     hour's quiet at a round folder's top stays a second guard. Rejected: the hour's quiet alone, which let a
     round that waits out a usage limit for hours, writing nothing there, lose its agents' folders before it
-    went on. A registry that cannot be read (or a PR work of an open cycle) removes nothing.
+    went on. A registry that cannot be read (or a PR work of an open cycle) removes nothing. A review round a
+    usage limit, a login or an overload stopped leaves its panes' folders as they are, as it leaves its report
+    folder: the continue that resumes it goes on with its judge's merged-tree worktree or scratch package, and
+    the continue's own end tidies them (rejected: the tidy before the outcome's check, which emptied them).
   - Follow-ups, not done here (the review's P3-5): `CLAUDE_CODE_TMPDIR` goes to the kind named claude alone, so a
     custom kind that runs Claude gets `TMPDIR` alone (decide Claude by the kind's command, or a kind key); eval
     replays, the skill gate's replays and the learn and staging resolver panes get no folder (give them a

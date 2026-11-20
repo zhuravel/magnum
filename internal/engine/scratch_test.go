@@ -12,6 +12,7 @@ import (
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/slots"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/store/storetest"
 )
 
 // sparseFile makes a file of size bytes at path without writing them (an
@@ -103,6 +104,30 @@ func TestARoundAUsageLimitPausesKeepsItsReportFolderForTheContinue(t *testing.T)
 	h.tick()
 	if !there(filepath.Join(dir, "own-head")) {
 		t.Fatal("a round a continue resumes lost its agents' folder")
+	}
+}
+
+// A round a usage limit, a login or an overload stopped goes on when a
+// continue resumes it: its panes' folders (a judge's merged-tree worktree,
+// its scratch package) stay as they are, as its report folder does, and
+// the continue's own end tidies them.
+func TestARoundAContinueResumesKeepsItsPanesScratch(t *testing.T) {
+	storetest.Parallel(t)
+	for outcome, health := range map[string]agents.HealthKind{pipeline.OutcomeUsageLimit: agents.HealthUsageLimit,
+		pipeline.OutcomeLoginRequired: agents.HealthLoginRequired, pipeline.OutcomeOverloaded: agents.HealthOverloaded} {
+		t.Run(outcome, func(t *testing.T) {
+			h := newHarness(t)
+			pr := h.queuedPR(2, "b1")
+			h.advance(5 * time.Minute)
+			h.rd.script = func(pipeline.RoundInput) (pipeline.RoundResult, error) {
+				return pipeline.RoundResult{Outcome: outcome, Round: 1, TargetSHA: "b1",
+					Pause: &pipeline.Pause{Kind: string(health), Tool: "codex"}}, nil
+			}
+			h.tick()
+			if tidied, _ := h.ag.scratchCalls(); slices.Contains(tidied, pr.ID) {
+				t.Fatalf("a round that ended %s tidied its panes' scratch (%v), which its continue needs", outcome, tidied)
+			}
+		})
 	}
 }
 

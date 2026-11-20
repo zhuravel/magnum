@@ -303,7 +303,9 @@ magnum removes the scratch itself:
   or blocked keeps its folder as it is). An emptied folder keeps the directories a live process holds: the
   folder itself and Claude Code's session tree (`claude-<uid>/<cwd slug>/<session>/scratchpad` and `tasks`),
   whose contents go. A resumed conversation needs nothing from it: Claude's and Codex's transcripts are in
-  `~/.claude` and `~/.codex`.
+  `~/.claude` and `~/.codex`. A round a usage limit, a login or an overload stopped leaves its panes' folders
+  as they are: the continue that resumes it goes on with its judge's merged-tree worktree or scratch package,
+  and the continue's end tidies them.
 - When magnum parks or closes a session (a fresh session, a slot's release, a closed PR, an idle park, a local
   round's release), its folder goes whole unless another starting, live or lost session owns it.
 - At a round's end its agents' folders in the round's report folder go when they are over 16 MiB, none of

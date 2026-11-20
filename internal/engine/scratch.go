@@ -53,16 +53,19 @@ func (e *Engine) tidyScratch(ctx context.Context, pr store.PR) {
 
 // tidyRound is a round's end for its scratch: the panes' folders
 // (tidyScratch) and the agents' large folders in the round's report folder
-// for target (tidyReportFolder). A round that goes on later (a shutdown cut
-// it, whose judge may still be at work; a usage limit, a login or an
-// overload a continue resumes) or beside a run of the PR still in flight
-// leaves its report folder as it is: the sweep takes it once it ended.
+// for target (tidyReportFolder). A round a usage limit, a login or an
+// overload stopped, which a continue resumes, leaves both as they are: its
+// judge's merged-tree worktree or scratch package is still its work, and
+// the continue's own end tidies them. A round a shutdown cut (whose judge
+// may still be at work) or that ends beside a run of the PR still in
+// flight leaves its report folder as it is: the sweep takes it once it
+// ended.
 func (e *Engine) tidyRound(ctx context.Context, job *roundJob, target, outcome string, cancelled bool) {
-	e.tidyScratch(ctx, job.pr)
 	switch outcome {
 	case pipeline.OutcomeUsageLimit, pipeline.OutcomeLoginRequired, pipeline.OutcomeOverloaded:
 		return
 	}
+	e.tidyScratch(ctx, job.pr)
 	if cancelled || e.d.DryRun || target == "" || e.prAtWork(ctx, job.pr.ID) {
 		return
 	}
