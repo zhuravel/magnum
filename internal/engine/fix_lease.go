@@ -35,6 +35,7 @@ import (
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/factoryread"
 	"github.com/zhuravel/magnum/internal/fixwork"
+	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
 )
@@ -46,15 +47,21 @@ import (
 // not known); Worked, the factory worked the PR since its import (a start,
 // a push, a reply or a change of its ledger), which keeps it the factory's
 // (`magnum fix --handover back` refuses it); ReadAt, when the reader read
-// it. The zero lease is a PR the factory has no record of.
+// it. The zero lease is a PR the factory has no record of. Starting says
+// the loop in phase fixing has sent no turn yet (it waits to start: its
+// claim, the park of an earlier fixer or a hold keeps it), and StartWait
+// why (fixwork.StartWait*): it still holds the PR's rounds (holds), and
+// the status comment says it waits to start, never that it fixes.
 type FixLease struct {
-	Fixing bool
-	Phase  string
-	Head   string
-	Cycle  int
-	Cap    int
-	Worked bool
-	ReadAt time.Time
+	Fixing    bool
+	Phase     string
+	Head      string
+	Cycle     int
+	Cap       int
+	Worked    bool
+	ReadAt    time.Time
+	Starting  bool
+	StartWait string
 }
 
 // leaseFromFactory is the factory's lease as factoryread reads it from its
@@ -69,19 +76,21 @@ func leaseFromFactory(l factoryread.Lease, now time.Time) FixLease {
 	switch {
 	case l.Fixing:
 		out.Phase = FixPhaseFixing
+		out.Starting, out.StartWait = l.Starting, l.StartWait
 	case l.Phase == registry.PRWorkReviewing:
 		out.Phase = FixPhaseReviewing
 	}
 	return out
 }
 
-// factoryLeaseReader is Deps.FixLeaseOf over the factory's registry at path
-// (factoryread.LeaseOf, read only, across processes), each read stamped by
-// now: a registry, a table or a row that is not there is the zero lease,
-// and a registry that cannot be read is an error.
-func factoryLeaseReader(path string, now func() time.Time) func(ctx context.Context, repo string, number int) (FixLease, error) {
+// factoryLeaseReader is Deps.FixLeaseOf over the factory's registry of
+// layout l and its loop records (factoryread.LeaseIn, read only, across
+// processes), each read stamped by now: a registry, a table or a row that
+// is not there is the zero lease, and a registry that cannot be read is an
+// error.
+func factoryLeaseReader(l paths.Layout, now func() time.Time) func(ctx context.Context, repo string, number int) (FixLease, error) {
 	return func(ctx context.Context, repo string, number int) (FixLease, error) {
-		l, err := factoryread.LeaseOf(ctx, path, repo, number)
+		l, err := factoryread.LeaseIn(ctx, l, repo, number)
 		if err != nil {
 			return FixLease{}, err
 		}
@@ -280,7 +289,10 @@ func (e *Engine) leaseWait(v leaseView, u LeaseUnread, recorded bool) (Wait, boo
 	if v.lease.Cap > 0 {
 		detail = fmt.Sprintf("the factory's fixer (fix cycle %d of %d)", v.lease.Cycle, v.lease.Cap)
 	}
-	return Wait{Reason: WaitFixing, Subject: waitFactory, Count: v.lease.Cycle, Max: v.lease.Cap, Detail: detail}, true
+	if v.lease.Starting { // its loop has sent no turn yet: no fixer works, and its claim can go through at any tick
+		detail = fmt.Sprintf("the factory's fix loop (%s)", fixwork.StartingCycle(v.lease.StartWait, v.lease.Cycle, v.lease.Cap))
+	}
+	return Wait{Reason: WaitFixing, Subject: waitFactory, Count: v.lease.Cycle, Max: v.lease.Cap, Detail: detail, Starting: v.lease.Starting}, true
 }
 
 // waitFactory is Wait.Subject of a round that waits on the factory
@@ -426,7 +438,9 @@ func (e *Engine) factoryWaitOf(ctx context.Context, pr store.PR) (Wait, bool) {
 }
 
 // factoryReviewRefusal is `magnum review`'s refusal of pr (label) while the
-// factory fixes it: its fixer at work, its re-review still to come on
+// factory fixes it: its fixer at work (a loop that has sent no turn yet
+// waits to start, and the refusal says so in fixwork's starting words,
+// never that the factory fixes it), its re-review still to come on
 // magnum's side (factoryRoundRefusal, whatever the lease says: the
 // operator's review would take its place and end its fix, keepFixRef), or a
 // failed read within its grace (the lease, or who fixes the PR), which it
@@ -452,6 +466,9 @@ func (e *Engine) factoryReviewRefusal(ctx context.Context, pr store.PR, label st
 		}
 		return fmt.Sprintf("%s: %s (%s); ask again after %s, when magnum reviews it anyway",
 			label, wordsOf(v.source).refusal, leaseErrWords(v.err), waitClock(since.Add(fixLeaseGrace), e.now()))
+	case v.fixing() && v.lease.Starting: // no turn sent yet: no fixer works, so nothing fixes it
+		return fmt.Sprintf("%s: the factory's fix loop at %s waits to start (%s); its fixer's push asks for its own re-review", label,
+			textx.ShortSHA(v.lease.Head), fixwork.StartingCycle(v.lease.StartWait, v.lease.Cycle, v.lease.Cap))
 	case v.fixing():
 		cycle := fmt.Sprintf("cycle %d", v.lease.Cycle)
 		if v.lease.Cap > 0 {
@@ -527,7 +544,8 @@ func (v leaseView) fixState() (FixState, bool) {
 	if !v.fixing() {
 		return FixState{}, false
 	}
-	return FixState{Cycle: max(v.lease.Cycle, 1), Cap: v.lease.Cap, Phase: v.lease.Phase, Head: v.lease.Head}, true
+	return FixState{Cycle: max(v.lease.Cycle, 1), Cap: v.lease.Cap, Phase: v.lease.Phase, Head: v.lease.Head, Starting: v.lease.Starting,
+		StartWait: v.lease.StartWait}, true
 }
 
 // FixLeaseUnreads are the PRs whose factory lease magnum could not read

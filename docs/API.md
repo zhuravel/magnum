@@ -11701,22 +11701,28 @@ type FixDecision struct {
     posts there as you; no event or log carries them.
 
 type FixLease struct {
-	Fixing bool
-	Phase  string
-	Head   string
-	Cycle  int
-	Cap    int
-	Worked bool
-	ReadAt time.Time
+	Fixing    bool
+	Phase     string
+	Head      string
+	Cycle     int
+	Cap       int
+	Worked    bool
+	ReadAt    time.Time
+	Starting  bool
+	StartWait string
 }
     FixLease is what the factory's registry says of its fix work on a PR:
     Fixing, the factory holds the PR's lease and works on it now, in Phase
     (FixPhaseFixing while its fixer works, FixPhaseReviewing while it waits
-    for magnum's re-review of its push), on Head, in cycle Cycle of Cap (0:
-    not known); Worked, the factory worked the PR since its import (a start,
-    a push, a reply or a change of its ledger), which keeps it the factory's
-    (`magnum fix --handover back` refuses it); ReadAt, when the reader read it.
-    The zero lease is a PR the factory has no record of.
+    for magnum's re-review of its push), on Head, in cycle Cycle of Cap (0: not
+    known); Worked, the factory worked the PR since its import (a start, a push,
+    a reply or a change of its ledger), which keeps it the factory's (`magnum
+    fix --handover back` refuses it); ReadAt, when the reader read it. The zero
+    lease is a PR the factory has no record of. Starting says the loop in phase
+    fixing has sent no turn yet (it waits to start: its claim, the park of an
+    earlier fixer or a hold keeps it), and StartWait why (fixwork.StartWait*):
+    it still holds the PR's rounds (holds), and the status comment says it waits
+    to start, never that it fixes.
 
 type FixOff = fixwork.FixOff
     FixOff is a PR's opt-out of the fix job (KVPRFixOff): fixwork.FixOff.
@@ -13192,6 +13198,10 @@ type Wait struct {
 	// reviewed head, which went without some reviewers' reports
 	// (completionWait, complete.go).
 	Complete bool `json:"complete,omitempty"`
+	// Starting: WaitFixing's loop is the factory's and has sent no turn yet
+	// (fix_lease.go): it waits to start and no fixer works, so the short
+	// form says it starts (fixwork.StartingWord), never fixing.
+	Starting bool `json:"starting,omitempty"`
 }
     Wait is why a PR waiting for a round has none yet (KVPRWait).
 
@@ -16210,6 +16220,10 @@ type FixRecord struct {
 	Loops, Cycle, Pushes, Threads int
 	LeftToYou                     bool
 	Owned, Running, Off           bool
+	// Starting says the factory's loop at work has sent no turn yet, and
+	// StartWait why it waits to start (fixwork.StartWait*).
+	Starting  bool
+	StartWait string
 }
     FixRecord is what was recorded of the fix loops on a PR (Magnum.FixRecords),
     from magnum's fix events over the history it keeps ([daemon] keep_events):
@@ -17531,6 +17545,9 @@ type Runtime interface {
 	FixerRun(ctx context.Context, id string) (runtime.FixerRunState, error)
 	TellFixer(ctx context.Context, id, text string) error
 	ParkFixer(ctx context.Context, work int64) error
+	// ParkLeft parks the fixer an earlier loop of a PR's fix work left,
+	// once nobody is at work in it (fix_park.go).
+	ParkLeft(ctx context.Context, f runtime.FixerLeft) (runtime.FixerParked, error)
 	FixerTyped(ctx context.Context, id string) bool
 	// TidyFixer tidies the scratch folder of a PR work's fixer at its
 	// cycle's end; SweepScratch sweeps the factory's scratch roots
@@ -19654,6 +19671,17 @@ type FixerContinue struct {
     and marker are the new run's) and Record, the lane's record of the new run
     before its prompt goes out.
 
+type FixerLeft struct {
+	Work int64
+	Key  string
+	Role config.Role
+	Env  map[string]string
+}
+    FixerLeft is the fixer of a PR's fix work that an earlier loop left,
+    as ParkLeft parks it: the work and its PR (Work, Key), and the role and pane
+    env of the loop that parks it (Role, Env: the identity its pane should act
+    as; a Role with no name tells none).
+
 type FixerPane struct {
 	Used        int
 	Shown, Idle bool
@@ -19662,6 +19690,18 @@ type FixerPane struct {
     context is (Used, percent, its kind's context_pattern on its status lines:
     agents.Manager.ContextUsed; Shown false for no figure) and whether its agent
     is idle, between two turns (Idle).
+
+type FixerParked struct {
+	Parked, Renewed bool
+	AtWork          string
+	You             bool
+}
+    FixerParked is what ParkLeft did with the fixer an earlier loop left:
+    Parked, its live sessions were parked (agents.Manager.Park, their
+    conversations kept); Renewed, its pane acted as another identity than
+    FixerLeft.Role's (fixRenewKeys), which the fix lane says once; AtWork,
+    the role at work in it that kept it from the park ("" for none): its run in
+    flight, or you in its pane (You).
 
 type FixerResume struct {
 	Work     int64
@@ -19939,6 +19979,15 @@ func (r *Runtime) ParkForReboot(ctx context.Context, t registry.Task) error
     ParkForReboot is Park for a drain for a reboot (drain.go): a liaison at work
     refuses it with agents.ErrBusy too, since the reboot would cut its turn,
     where Park leaves such a liaison live and goes through.
+
+func (r *Runtime) ParkLeft(ctx context.Context, f FixerLeft) (FixerParked, error)
+    ParkLeft parks the fixer of PR work f.Work that an earlier loop left live in
+    its checkout, as ParkFixer does, once nobody is at work in it (FixAtWork:
+    no run of its in flight, and you in none of its panes): one at work parks
+    nothing and says who (AtWork, You). A park herdr shows busy (a run that
+    started between the look and the park, an agent working or blocked) is
+    agents.ErrBusy, its sessions unchanged. A work with no owner row, or whose
+    row has no live session, parks nothing: no error.
 
 func (r *Runtime) Paused(kind string) *WaitError
     Paused is the wait of agent kind's pause in force (a usage limit's,
@@ -20860,6 +20909,11 @@ func PhaseDoing(phase string, cycle int) string
     that shows magnum's loop row and the factory's loop alike (the status card)
     calls it on either.
 
+func StateDoing(st fixwork.FixState) string
+    StateDoing is PhaseDoing of loop st (a fixwork.FixState, the factory's or
+    magnum's), and "starting: <why>" for the factory's loop that waits to start
+    (FixState.Starting).
+
 func TaskCodex(ctx context.Context, path string, taskID int64) (never bool, pr string, err error)
     TaskCodex is what the factory's registry at path says of Codex and
     task taskID, read only: whether Codex never works on the task again
@@ -20931,28 +20985,33 @@ func FixEventsAfter(ctx context.Context, l paths.Layout, pr PR, after int64) ([]
     after the cursor; none when it does not exist or has no fix work.
 
 type FixJob struct {
-	ID     int64
-	Repo   string
-	Number int
-	Phase  string
-	Cycle  int
-	Since  time.Time
+	ID        int64
+	Repo      string
+	Number    int
+	Phase     string
+	Cycle     int
+	Since     time.Time
+	Starting  bool
+	StartWait string
 }
     FixJob is a fix loop the factory runs on one of your PRs, as its PR work
     row says (a phase that holds an agent or a push: fixing, local_review or
     pushing, registry.PRWorkBusy): its PR work's id (ID, which the factory
     daemon's record names a loop that waits on its drain by: factory.DrainWait),
     the PR (owner/name and number), the phase, the cycle and since when the loop
-    is in its phase (zero: unknown).
+    is in its phase (zero: unknown). Starting says a loop in phase fixing has
+    sent no turn yet (its loop record's unstarted), and StartWait why it waits
+    to start (fixwork.StartWait*).
 
-func FixJobs(ctx context.Context, path string) ([]FixJob, error)
-    FixJobs are the fix loops at work in the factory's registry at path
+func FixJobs(ctx context.Context, l paths.Layout) ([]FixJob, error)
+    FixJobs are the fix loops at work in the factory's registry of layout l
     (registry.BusyPRWork, read only): what `magnum factory install --drain`
     waits for besides the work its daemon records. A loop that is queued,
     waits for magnum's re-review or waits for you holds no agent and no push,
-    and is none of them. A registry that does not exist, or one without the PR
-    work table (a factory older than it), has none; one that cannot be read is
-    an error.
+    and is none of them. A loop in phase fixing whose record says it sent
+    no turn yet is Starting (loopStart). A registry that does not exist,
+    or one without the PR work table (a factory older than it), has none;
+    one that cannot be read is an error.
 
 type FixLoop struct {
 	PR           PR
@@ -20978,6 +21037,11 @@ type FixLoop struct {
 	HeldDiff     string
 	Unread       string
 	Look         fixwork.Ledger
+	// Unstarted says the loop has sent no turn yet (its record's unstarted),
+	// and StartWait is why it waits to start (fixwork.StartWait*), as its
+	// record says.
+	Unstarted bool
+	StartWait string
 }
     FixLoop is the factory's fix work on one of your PRs, as a reader of the
     PR's fix data shows it: the PR, its PR work row (Work, its id), where the
@@ -21019,7 +21083,8 @@ func (l FixLoop) Busy() bool
 
 func (l FixLoop) Doing() string
     Doing is what the loop does now, in the factory's own words for the states
-    only its loop has (PhaseDoing).
+    only its loop has (PhaseDoing), and "starting: <why>" while it waits to
+    start (Starting).
 
 func (l FixLoop) Queued() bool
     Queued reports whether the factory holds a fix of the PR in line, its loop's
@@ -21040,7 +21105,14 @@ func (l FixLoop) Short(role string) string
     fixer works (role is the factory's fixer role; "fixing 1/3" with none),
     "fixing 1/3 · confirming b2b2b2b" while its settle confirms the push,
     "fixing 1/3 · local review" and "fixing 1/3 · pushing" in the phases only
-    the factory has; "" when the loop is not at work (Busy).
+    the factory has, "starting 1/3" while it waits to start (Starting); "" when
+    the loop is not at work (Busy).
+
+func (l FixLoop) Starting() bool
+    Starting reports whether the loop waits to start: in phase fixing with no
+    turn sent yet (its record's unstarted). Its claim, its park of an earlier
+    fixer or a hold keeps it there, and no fixer works: every reader says
+    fixwork.StartingWord, never fixing.
 
 func (l FixLoop) Starts() string
     Starts is when the fix the factory holds in line on the PR starts (Queued),
@@ -21105,6 +21177,12 @@ type Lease struct {
 	FlippedAt, ImportedAt time.Time
 	Worked                bool
 	WorkedAt              time.Time
+	// Starting says the loop in phase fixing has sent no turn yet (its
+	// loop record's unstarted: LeaseIn reads it), and StartWait why it
+	// waits to start (fixwork.StartWait*): it holds its lease and magnum's
+	// rounds as Fixing says, but no fixer works.
+	Starting  bool
+	StartWait string
 }
     Lease is the factory's hold on the fixes of one of your PRs, as magnum
     reads it from the factory's PR work row (pr_work, registry.PRWork) to hold
@@ -21120,6 +21198,13 @@ type Lease struct {
     PR's fixes to the factory and when the factory read magnum's records of it,
     and whether the factory worked the PR since (Worked, at WorkedAt): a PR it
     has not worked may go back to magnum.
+
+func LeaseIn(ctx context.Context, l paths.Layout, repo string, number int) (Lease, error)
+    LeaseIn is LeaseOf of the factory's registry of layout l, with what the
+    loop's record in the PR work's folder says of its start: a loop in phase
+    fixing that has sent no turn yet is Starting, with its StartWait. A record
+    that is missing or does not read says nothing (the loop is not Starting),
+    so a reader keeps its words.
 
 func LeaseOf(ctx context.Context, path, repo string, number int) (Lease, error)
     LeaseOf reads the lease of PR number of repo ("owner/name", any case) in
@@ -21326,6 +21411,13 @@ define (KVPRFix, fixJob, settlePushes) is the engine's.
 CONSTANTS
 
 const (
+	StartBackoffFirst = 5 * time.Minute
+	StartBackoffMax   = time.Hour
+)
+    The backoff of a failed start: 5 minutes after the first, doubled after each
+    failure in a row, at most an hour.
+
+const (
 	// CIFailuresFile is the CI reader's file in the head's report folder.
 	CIFailuresFile = "ci-failures.json"
 	// CIFailuresMD is its summary beside it.
@@ -21448,6 +21540,24 @@ const (
     Phases of a fix loop (FixState.Phase).
 
 const (
+	StartWaitEarlierFixer = "earlier_fixer"
+	StartWaitYourPane     = "your_pane"
+	StartWaitCheckout     = "checkout"
+	StartWaitPreparing    = "preparing"
+	StartWaitHold         = "hold"
+	StartWaitShellPATH    = "shell_path"
+)
+    The reasons a factory's fix loop waits to start (FixState.StartWait,
+    the loop record's start_wait): the fixer an earlier loop left still works
+    in the checkout, you are in its pane, the checkout is not free yet (no fix
+    checkout free, a guard holds it, a pane works in it), the claim prepares it,
+    a hold of the factory's holds new fixers (a drain, a pause, the Mac's
+    memory, the GitHub budget), or a tool the claim runs is not on the daemon's
+    PATH while a read of the login shell's PATH is due again (the claim's wait
+    for the shell's PATH). Fixed words only: the PR's status comment says them
+    on GitHub.
+
+const (
 	// PushConfirming: the settle confirms the push (its own retries,
 	// then the ticks', up to fixConfirmCap).
 	PushConfirming = "confirming"
@@ -21540,6 +21650,11 @@ const ReqFixAttention = "fix_attention"
     ReqFixAttention raises or lifts a PR's attention for the factory
     (AttentionPayload): silently, with no toast, since the factory alerts you
     itself.
+
+const StartingWord = "starting"
+    StartingWord is the one word every reader says of a factory's fix loop that
+    has not sent its first turn yet (FixState.Starting): it waits to start,
+    and no fixer works.
 
 const WorkflowsPath = ".github/workflows"
     WorkflowsPath is where a repository's GitHub workflows live: a merge that
@@ -22279,6 +22394,22 @@ func ShownCheckName(name string) bool
 func SkippedRoot(key string) (int64, bool)
     SkippedRoot is the thread of key when it is a skipped finding's
     (rthread:<id>); ok false for any other key.
+
+func StartBackoff(fails int) time.Duration
+    StartBackoff is the wait after fails starts in a row that failed.
+
+func StartWaitWords(why string) string
+    StartWaitWords is reason why (StartWait*) in words; "" for none, or one this
+    build does not know.
+
+func StartingCycle(why string, cycle, cycles int) string
+    StartingCycle is a loop that waits to start at cycle of cycles in words:
+    "starting, cycle 1 of 5: <why>" ("starting, cycle 1" with no cap known;
+    no reason when none is known yet).
+
+func StartingWords(why string) string
+    StartingWords is a loop that waits to start in words: "starting: <why>",
+    or "starting" when no reason is known yet.
 
 func ThreadKey(root, latest int64) string
     ThreadKey is the key of another reviewer's thread: its first comment and its
@@ -23249,6 +23380,8 @@ type FixState struct {
 	ParentRefused string      `json:"parent_refused,omitempty"`
 	Confirm       *FixConfirm `json:"confirm,omitempty"`
 	Late          bool        `json:"late,omitempty"`
+	Starting      bool        `json:"starting,omitempty"`
+	StartWait     string      `json:"start_wait,omitempty"`
 }
     FixState is where a PR's fix loop is: cycle Cycle of at most Cap, in Phase.
     Since is the head the loop started from and Head the head the current
@@ -23301,11 +23434,15 @@ type FixState struct {
     which the cycle's fixer goes on without and the loop's end puts under
     Needs you (parentRefusedNote); "" when it merged or had nothing to merge.
     Confirm is the push the cycle's settle confirms on GitHub while GitHub does
-    not answer (fix_confirm.go): the loop is still at work, in phase fixing,
-    and the screens say so (Confirming); nil otherwise. Late says the cycle's
-    push was settled late, after its fix failed for want of it: the toasts
-    of that settle and of the loop's end after it have keys of their own,
-    apart from the failure's (fixAttentionKey).
+    not answer (fix_confirm.go): the loop is still at work, in phase fixing, and
+    the screens say so (Confirming); nil otherwise. Late says the cycle's push
+    was settled late, after its fix failed for want of it: the toasts of that
+    settle and of the loop's end after it have keys of their own, apart from
+    the failure's (fixAttentionKey). Starting says the factory's loop has not
+    sent its first turn yet (its loop record's unstarted): it waits to start,
+    in phase fixing, and StartWait is why (StartWait*; "" before its first
+    wait), which the readers say in the one word StartingWord (StartingWords),
+    never as a loop that fixes.
 
 func ParseFixState(s string) (FixState, bool)
     ParseFixState reads a KVPRFix value; ok is false for one that is not a fix
@@ -23322,7 +23459,9 @@ func (s FixState) Confirming() string
 func (s FixState) Short() string
     Short is the loop while its fixer works, as the board's state cell shows it:
     "fixing 1/3 · claude-fix" ("fixing 1/3" when the role is not known), "fixing
-    1/3 · confirming e6c1f37" while its settle confirms the push (Confirm).
+    1/3 · confirming e6c1f37" while its settle confirms the push (Confirm),
+    and "starting 1/3" while the factory's loop waits to start (Starting):
+    no fixer works then.
 
 type HeldDiffGit interface {
 	IsolatedGit
@@ -23570,6 +23709,13 @@ type Ledger struct {
 	// drops them with it (SyncLookCalls); in.Calls takes them
 	// (LookCallTimes), and the factory screen shows each as a call's card.
 	LookCalls []LookCall `json:"look_calls,omitempty"`
+	// Stopped is your stop of the PR's fix loop, which holds autofix off the
+	// head it stopped at (autofix_holds.go: StopHold), and StartFail the
+	// backoff after the loops that ended as failed before their first turn
+	// went out (StartFail): the factory's look reads them as facts
+	// (decideWork); nil for none, and always in a ledger of magnum's.
+	Stopped   *StopHold  `json:"stopped,omitempty"`
+	StartFail *StartFail `json:"start_fail,omitempty"`
 }
     Ledger is what the look remembers of a PR (kvPRFixSeen): the keys the
     fixers of finished loops had (Handed, with when the look saw that loop end),
@@ -23592,6 +23738,12 @@ func (l Ledger) Clone() Ledger
     Clone is a copy of l that shares no map, slice or request with it:
     the factory's look changes its step's ledger in place (a prune, a seed,
     a request's answer) and compares it with the one it read before it writes.
+
+func (l *Ledger) DropStaleHolds(head string, reviewed time.Time)
+    DropStaleHolds drops from the ledger your stop's hold that holds autofix off
+    head no more (another head, or a review of magnum's at reviewed after the
+    stop) and the failed starts' backoff of another head: the look's step keeps
+    only what holds the PR's head now.
 
 func (l Ledger) HandedReview(run string) bool
     HandedReview reports whether a loop worked on magnum's review of run.
@@ -24248,6 +24400,42 @@ func (s Spell) Next(pr store.PR, quiet, gap time.Duration, now time.Time, loopin
     daemon slept, and the PR may have been quiet in between: the caller's gap is
     at least quiet, and longer than looks a few poll intervals apart); else s,
     seen now.
+
+type StartFail struct {
+	Head  string    `json:"head"`
+	Fails int       `json:"fails"`
+	Cause string    `json:"cause"`
+	At    time.Time `json:"at"`
+	Next  time.Time `json:"next"`
+}
+    StartFail is the backoff after the fix loops on a PR that ended as failed
+    before their first turn went out: the head they failed at, how many in a
+    row, the last one's cause in fixed words, when it failed and when autofix
+    may start one again (StartBackoff after it). A turn that goes out, a new
+    head and your own fix end it.
+
+func (f *StartFail) Holds(head string, now time.Time) bool
+    Holds reports whether the backoff holds autofix off head at now.
+
+func (f *StartFail) Words(now time.Time) string
+    Words are the backoff in the verdict's words, with its end.
+
+type StopHold struct {
+	Head string    `json:"head"`
+	At   time.Time `json:"at"`
+}
+    StopHold is your stop of a fix loop on a PR (fix_stop: `magnum abort`, the
+    screen's or the board's stop), at the PR's head then: autofix starts no loop
+    on that head until it moves, magnum posts a review of the PR after the stop,
+    or you ask for a fix.
+
+func (h *StopHold) Holds(head string, reviewed time.Time) bool
+    Holds reports whether the stop holds autofix off head, the PR's head now,
+    whose last review of magnum's posted at reviewed (zero: none): the same
+    head, and no review since the stop. A nil hold holds nothing.
+
+func (h *StopHold) Words() string
+    Words are the hold in the verdict's words, with its end.
 
 type ThreadNow struct {
 	Resolved bool
@@ -28529,6 +28717,15 @@ const LogName = "launchd.log"
     writes and rotates itself (two writers on one file would interleave and
     fight over rotation). Only crashes and pre-logger output end up here.
 
+const ProcessTypeInteractive = "Interactive"
+    ProcessTypeInteractive is the ProcessType of a job that launchd runs
+    "with the same resource limitations as apps, that is to say, none"
+    (launchd.plist(5)). A job with no ProcessType, or Standard, gets light
+    resource limits: launchd throttles its CPU and its disk I/O while the
+    machine is busy, and every process the job starts inherits that. Adaptive
+    moves a job between Background and Interactive by its XPC connections,
+    and a job that has none stays throttled.
+
 
 VARIABLES
 
@@ -28581,7 +28778,14 @@ func Plist(opts Options) []byte
     Plist renders opts as an XML property list. The output is deterministic:
     keys appear in a fixed order and Env is sorted, so unchanged options produce
     byte-identical files. RunAtLoad is always true and ExitTimeOut is always
-    ExitTimeOut seconds.
+    ExitTimeOut seconds. ProcessType, when set, follows ExitTimeOut; without it
+    the plist is the same, byte for byte, as before the field existed.
+
+func PlistProcessType(plist []byte) (string, error)
+    PlistProcessType reads the job's ProcessType, the top-level ProcessType
+    string of plist XML (a key of that name inside another dict, such as
+    EnvironmentVariables, is not the job's): "" when the plist has none, which
+    launchd treats as Standard; an error when plist is not well-formed XML.
 
 func Reload(ctx context.Context, run execx.Runner, uid int, label, path string, ready func(context.Context) error) error
     Reload unloads the job label and loads it again from the plist already at
@@ -28659,6 +28863,11 @@ type Options struct {
 	// ThrottleSeconds sets ThrottleInterval (minimum seconds between launches)
 	// when greater than zero; launchd's own default is 10.
 	ThrottleSeconds int
+	// ProcessType sets the job's ProcessType, launchd's class for it
+	// (Background, Standard, Adaptive or Interactive), when non-empty; empty
+	// omits the key, which launchd treats as Standard: light resource
+	// limits, see ProcessTypeInteractive.
+	ProcessType string
 }
     Options describes the LaunchAgent job.
 
@@ -33085,17 +33294,21 @@ type FixLoop struct {
 	Cycle           int      `json:"cycle"`
 	Pushes          int      `json:"pushes"`
 	ThreadsAnswered int      `json:"threads_answered"`
+	Waits           FixWait  `json:"waits,omitempty"`
 }
-    FixLoop is magnum's fix loop on the PR: its state, its cycle, its pushes and
-    the review threads it answered.
+    FixLoop is magnum's fix loop on the PR: its state, its cycle, its pushes
+    and the review threads it answered; Waits is why a loop that waits to start
+    (FixStarting) waits ("" for none, or any other state).
 
 type FixState string
-    FixState is the fix loop's state: none yet, running, needing you, done,
+    FixState is the fix loop's state: none yet, running, waiting to start (the
+    factory's loop has sent no turn yet: no fixer works), needing you, done,
     or off for the PR.
 
 const (
 	FixNone     FixState = "none"
 	FixRunning  FixState = "running"
+	FixStarting FixState = "starting"
 	FixNeedsYou FixState = "needs_you"
 	FixDone     FixState = "done"
 	FixOff      FixState = "off"
@@ -33104,6 +33317,27 @@ const (
 
 func (s FixState) Valid() bool
     Valid reports whether s is one of the fix loop's states.
+
+type FixWait string
+    FixWait is why a fix loop waits to start (FixStarting), in the words of
+    fixwork's StartWait*: the fixer an earlier loop left still works in the
+    checkout, you are in its pane, the checkout is not free yet, the claim
+    prepares it, a hold of the factory's, or a tool the claim runs missing
+    from the daemon's PATH while a read of the login shell's PATH is due;
+    "" for none.
+
+const (
+	FixWaitEarlierFixer FixWait = "earlier_fixer"
+	FixWaitYourPane     FixWait = "your_pane"
+	FixWaitCheckout     FixWait = "checkout"
+	FixWaitPreparing    FixWait = "preparing"
+	FixWaitHold         FixWait = "hold"
+	FixWaitShellPATH    FixWait = "shell_path"
+)
+    The reasons a fix loop waits to start.
+
+func (w FixWait) Valid() bool
+    Valid reports whether w is one of the reasons, or none.
 
 type Jira struct {
 	Key    string     `json:"key"`

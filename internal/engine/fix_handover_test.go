@@ -473,6 +473,10 @@ func TestOnlyAPRTheFactoryHasNotWorkedReturnsToMagnum(t *testing.T) {
 	}{
 		{"worked", FixLease{Worked: true}, nil, "the factory worked it since its import"},
 		{"fixing", FixLease{Fixing: true, Phase: FixPhaseFixing, Cycle: 1}, nil, "the factory fixes it now"},
+		// A loop that has sent no turn yet waits to start (fixstart's merge
+		// round, FX3): no fixer works, so nothing says the factory fixes it.
+		{"starting", FixLease{Fixing: true, Phase: FixPhaseFixing, Cycle: 1, Cap: 3, Starting: true, StartWait: fixwork.StartWaitCheckout}, nil,
+			"the factory's fix loop waits to start (starting, cycle 1 of 3: its checkout is not free yet): it stays the factory's"},
 		{"unread", FixLease{}, errors.New("database is locked"), "the factory's lease cannot be read (database is locked)"},
 	} {
 		lease.set(tc.lease, tc.err)

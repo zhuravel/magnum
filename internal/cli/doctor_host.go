@@ -2,7 +2,9 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -11,6 +13,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/launchd"
 	"github.com/zhuravel/magnum/internal/reveal"
 	"github.com/zhuravel/magnum/internal/textx"
@@ -197,4 +200,57 @@ func doctorLaunchd(ctx context.Context, d doctorDeps) []doctorCheck {
 	}
 	return []doctorCheck{doctorWarned("launchd", detail, "read `magnum logs` and "+inspTilde(launchd.LogPath(d.Layout.Logs()))+
 		" (launchd's capture of crashes), then `launchctl kickstart -k gui/"+strconv.Itoa(os.Getuid())+"/"+label+"`")}
+}
+
+// doctorLaunchdJobs are the daemons whose launchd job class doctor reads:
+// who names the daemon, label its job, install the command that writes its
+// plist and loads the job again.
+var doctorLaunchdJobs = []struct{ who, label, install string }{
+	{"the review daemon", launchd.DefaultLabel, "magnum install"},
+	{"the factory daemon", factory.LaunchLabel, "magnum factory install"},
+}
+
+// doctorLaunchdClass reads each daemon's plist on disk (launchd.AgentPath of
+// its label) and checks its job's class, the ProcessType: PASS for
+// Interactive, a WARN for none or another class, since launchd then throttles
+// the daemon's disk and CPU, and those of every git and setup command it
+// starts, while the machine is busy. It runs no launchctl: install writes the
+// plist and loads it at once, so the file is what launchd loaded unless that
+// load failed, which install reported. A missing plist is a SKIP (launchd does
+// not run the daemon); one it cannot read or parse is a WARN of its own.
+func doctorLaunchdClass(_ context.Context, d doctorDeps) []doctorCheck {
+	const name = "launchd class"
+	if d.UserHome == "" {
+		return nil
+	}
+	out := make([]doctorCheck, 0, len(doctorLaunchdJobs))
+	for _, j := range doctorLaunchdJobs {
+		path := launchd.AgentPath(d.UserHome, j.label)
+		shown := inspTilde(path)
+		fix := fmt.Sprintf("%s --drain (writes the plist with ProcessType %s and loads the job again)", j.install, launchd.ProcessTypeInteractive)
+		b, err := os.ReadFile(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			out = append(out, doctorSkipped(name, fmt.Sprintf("%s is not installed by launchd (no %s; `%s` writes it)", j.who, shown, j.install)))
+			continue
+		}
+		if err != nil {
+			out = append(out, doctorWarned(name, fmt.Sprintf("cannot read %s's plist %s, so its job's class is unknown: %v", j.who, shown, err), fix))
+			continue
+		}
+		class, err := launchd.PlistProcessType(b)
+		if err != nil {
+			out = append(out, doctorWarned(name, fmt.Sprintf("cannot parse %s's plist %s, so its job's class is unknown: %v", j.who, shown, err), fix))
+			continue
+		}
+		throttled := "launchd throttles its disk and CPU while the machine is busy, and those of every git and setup command it starts"
+		switch class {
+		case launchd.ProcessTypeInteractive:
+			out = append(out, doctorOK(name, fmt.Sprintf("%s's job is %s (%s): launchd does not throttle it", j.who, class, shown)))
+		case "":
+			out = append(out, doctorWarned(name, fmt.Sprintf("%s's plist %s sets no ProcessType: %s", j.who, shown, throttled), fix))
+		default:
+			out = append(out, doctorWarned(name, fmt.Sprintf("%s's plist %s sets ProcessType %s, not %s: %s", j.who, shown, class, launchd.ProcessTypeInteractive, throttled), fix))
+		}
+	}
+	return out
 }

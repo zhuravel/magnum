@@ -715,6 +715,73 @@ func (r *Runtime) ParkFixer(ctx context.Context, id int64) error {
 	return r.mgr.Park(ctx, pr)
 }
 
+// FixerLeft is the fixer of a PR's fix work that an earlier loop left, as
+// ParkLeft parks it: the work and its PR (Work, Key), and the role and pane
+// env of the loop that parks it (Role, Env: the identity its pane should
+// act as; a Role with no name tells none).
+type FixerLeft struct {
+	Work int64
+	Key  string
+	Role config.Role
+	Env  map[string]string
+}
+
+// FixerParked is what ParkLeft did with the fixer an earlier loop left:
+// Parked, its live sessions were parked (agents.Manager.Park, their
+// conversations kept); Renewed, its pane acted as another identity than
+// FixerLeft.Role's (fixRenewKeys), which the fix lane says once; AtWork, the
+// role at work in it that kept it from the park ("" for none): its run in
+// flight, or you in its pane (You).
+type FixerParked struct {
+	Parked, Renewed bool
+	AtWork          string
+	You             bool
+}
+
+// ParkLeft parks the fixer of PR work f.Work that an earlier loop left live
+// in its checkout, as ParkFixer does, once nobody is at work in it
+// (FixAtWork: no run of its in flight, and you in none of its panes): one at
+// work parks nothing and says who (AtWork, You). A park herdr shows busy (a
+// run that started between the look and the park, an agent working or
+// blocked) is agents.ErrBusy, its sessions unchanged. A work with no owner
+// row, or whose row has no live session, parks nothing: no error.
+func (r *Runtime) ParkLeft(ctx context.Context, f FixerLeft) (FixerParked, error) {
+	pr, err := fixRowIn(ctx, r.st, f.Work)
+	if errors.Is(err, store.ErrNotFound) {
+		return FixerParked{}, nil
+	}
+	if err != nil {
+		return FixerParked{}, fmt.Errorf("the fixer of %s: %w", f.Key, err)
+	}
+	sessions, err := r.st.SessionsByPR(ctx, pr.ID)
+	if err != nil {
+		return FixerParked{}, fmt.Errorf("the fixer of %s: %w", f.Key, err)
+	}
+	if !slices.ContainsFunc(sessions, func(s store.Session) bool {
+		return s.State == store.SessionLive || s.State == store.SessionStarting
+	}) {
+		return FixerParked{}, nil
+	}
+	role, you, err := r.rowAtWork(ctx, pr, f.Key)
+	switch {
+	case err != nil:
+		return FixerParked{}, err
+	case role != "":
+		return FixerParked{AtWork: role, You: you}, nil
+	}
+	var out FixerParked
+	if f.Role.Name != "" {
+		if s, err := r.st.LiveSessionByPRRole(ctx, pr.ID, f.Role.Name); err == nil {
+			out.Renewed, _ = r.otherIdentity(s, f.Env, f.Role) // an identity that does not resolve fails at the start's pane
+		}
+	}
+	if err := r.mgr.Park(ctx, pr); err != nil {
+		return FixerParked{}, fmt.Errorf("the fixer of %s: park the fixer an earlier loop left: %w", f.Key, err)
+	}
+	out.Parked = true
+	return out, nil
+}
+
 // TidyFixer tidies the scratch folder of PR work id's fixer at its cycle's
 // end (agents.Manager.TidyScratch over the work's owner row): emptied while
 // its pane lives and its agent is not at work, removed once its session

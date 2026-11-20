@@ -1102,7 +1102,7 @@ func FromApp(a *app.App, mods ...func(*Deps)) *Engine {
 		// fix_lease.go: the factory's lease of the PRs it fixes, from its
 		// registry, read only; a replay or a local review reviews no PR the
 		// factory fixes.
-		d.FixLeaseOf = factoryLeaseReader(a.Layout.FactoryDB(), time.Now)
+		d.FixLeaseOf = factoryLeaseReader(a.Layout, time.Now)
 		// fix_open_ci.go: the factory's start of a PR's CI workflow and its
 		// re-run, which the poll waits for as for magnum's own, read only.
 		d.FactoryCIOf = factoryCIReader(a.Layout.FactoryDB())

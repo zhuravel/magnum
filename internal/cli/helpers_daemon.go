@@ -283,9 +283,13 @@ func launchdPATH(userHome string) string {
 // file. HERDR_SOCKET_PATH is herdrSocket when it is set (the factory's
 // herdr_socket may be empty: its named session's own socket). MAGNUM_HOME
 // is set only for the checkout layout, which it selects. configFile is
-// non-empty only for a non-default config (see daemonConfigOverride). Never
-// put secrets here: the plist is world-readable; keys are files or come
-// from mise.
+// non-empty only for a non-default config (see daemonConfigOverride). Both
+// jobs are Interactive (launchd.ProcessTypeInteractive): with no
+// ProcessType, or Standard, launchd throttles the CPU and the disk of the
+// daemon and of every git, clone and setup command it starts while the
+// machine is busy, and Adaptive needs XPC connections the daemons do not
+// have. Never put secrets here: the plist is world-readable; keys are files
+// or come from mise.
 func magnumPlistOptions(label string, layout paths.Layout, userHome string, prefix []string, herdrSocket, configFile string) launchd.Options {
 	env := map[string]string{
 		"PATH": launchdPATH(userHome),
@@ -325,6 +329,7 @@ func magnumPlistOptions(label string, layout paths.Layout, userHome string, pref
 		StderrPath:       capture,
 		KeepAlive:        true,
 		ThrottleSeconds:  int(launchdThrottle / time.Second),
+		ProcessType:      launchd.ProcessTypeInteractive,
 	}
 }
 

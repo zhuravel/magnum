@@ -228,6 +228,46 @@ func TestPlistRaisesExitTimeOut(t *testing.T) {
 	}
 }
 
+// A job's ProcessType is launchd's class for it. Without one launchd gives
+// the job light resource limits, which throttle its CPU and its disk while
+// the machine is busy. The key is written only when Options names a class,
+// at its fixed place after ExitTimeOut, and a plist without one is byte for
+// byte the plist written before the field existed.
+func TestAPlistWithoutAProcessTypeHasNoSuchKey(t *testing.T) {
+	opts := fullOptions()
+	if got := string(Plist(opts)); got != goldenFull || strings.Contains(got, "ProcessType") {
+		t.Fatalf("a plist with no ProcessType changed:\n--- got ---\n%s\n--- want ---\n%s", got, goldenFull)
+	}
+	if got := string(Plist(Options{Label: "zhuravel.magnum", ProgramArguments: []string{"/bin/true"}})); got != goldenMinimal {
+		t.Fatalf("a minimal plist with no ProcessType changed:\n--- got ---\n%s\n--- want ---\n%s", got, goldenMinimal)
+	}
+
+	opts.ProcessType = ProcessTypeInteractive
+	exit := "\t<key>ExitTimeOut</key>\n\t<integer>45</integer>\n"
+	want := strings.Replace(goldenFull, exit, exit+"\t<key>ProcessType</key>\n\t<string>Interactive</string>\n", 1)
+	if got := string(Plist(opts)); got != want {
+		t.Fatalf("plist with ProcessType Interactive:\n--- got ---\n%s\n--- want ---\n%s", got, want)
+	}
+}
+
+// PlistProcessType reads the job's own ProcessType, the top-level key, never
+// a key of that name inside EnvironmentVariables; a plist with none reads as
+// "", and one that is not XML is an error.
+func TestPlistProcessTypeReadsTheJobsClass(t *testing.T) {
+	opts := fullOptions()
+	opts.Env = map[string]string{"ProcessType": "Interactive"} // a decoy
+	if got, err := PlistProcessType(Plist(opts)); err != nil || got != "" {
+		t.Fatalf("no ProcessType: %q, %v; want \"\"", got, err)
+	}
+	opts.ProcessType = "Background"
+	if got, err := PlistProcessType(Plist(opts)); err != nil || got != "Background" {
+		t.Fatalf("Background: %q, %v", got, err)
+	}
+	if _, err := PlistProcessType([]byte("<plist><dict><key>Label</key>")); err == nil {
+		t.Fatal("a cut plist read without an error")
+	}
+}
+
 func TestLogPathIsNotTheDaemonLog(t *testing.T) {
 	if got := LogPath("/Users/me/Projects/magnum/state/logs"); got != "/Users/me/Projects/magnum/state/logs/launchd.log" {
 		t.Fatalf("LogPath = %s", got)

@@ -234,6 +234,9 @@ func lookFixState(in lookInput) *fixwork.FixState {
 	if in.hasTurn && in.turn.Cycle == w.Cycle && in.turn.Confirm != nil {
 		st.Confirm = in.turn.Confirm
 	}
+	if w.Phase == registry.PRWorkFixing && in.hasLoop && in.loop.Unstarted { // fix_starting.go: no turn sent yet, it waits to start
+		st.Starting, st.StartWait = true, in.loop.StartWait
+	}
 	return st
 }
 

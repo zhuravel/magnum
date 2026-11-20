@@ -20,6 +20,7 @@ import (
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/eligibility"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
 )
@@ -99,6 +100,10 @@ type Wait struct {
 	// reviewed head, which went without some reviewers' reports
 	// (completionWait, complete.go).
 	Complete bool `json:"complete,omitempty"`
+	// Starting: WaitFixing's loop is the factory's and has sent no turn yet
+	// (fix_lease.go): it waits to start and no fixer works, so the short
+	// form says it starts (fixwork.StartingWord), never fixing.
+	Starting bool `json:"starting,omitempty"`
 }
 
 // ParseWait reads a KVPRWait value; ok is false for "" or a value it cannot
@@ -136,6 +141,16 @@ func (w Wait) kind() string {
 // → 22:57", "re-review · pinned → u" (u: the screens' unpin key),
 // "re-review · held → 03:21" (an open's hold, which ends by itself).
 func (w Wait) Short(now time.Time) string { return w.short(now, true) }
+
+// fixingWhat is WaitFixing in the short form: "fixing" while a fixer
+// works, "fix starting" while the factory's loop has sent no turn yet
+// (Starting: it waits to start, fixwork.StartingWord).
+func (w Wait) fixingWhat() string {
+	if w.Starting {
+		return "fix " + fixwork.StartingWord
+	}
+	return "fixing"
+}
 
 // Narrow is Short for a narrower cell: a retry drops its cause first
 // ("re-review · retry 2/3 → 22:57"); any other wait is its Short.
@@ -211,7 +226,7 @@ func (w Wait) short(now time.Time, cause bool) string {
 	case WaitCapacity:
 		what = "capacity"
 	case WaitFixing:
-		what = "fixing"
+		what = w.fixingWhat()
 	case WaitWhiteboard:
 		what = strings.TrimSuffix("whiteboard in progress · "+w.Subject, " · ")
 	case WaitNext:

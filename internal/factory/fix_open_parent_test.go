@@ -95,6 +95,9 @@ func TestTheDaemonsMergeOfTheParentIsNoPushOfYoursToTheLook(t *testing.T) {
 	l := look.lookPR(shopPR, parentMerge) // magnum's poll saw the merge a minute ago
 	moved := r.clock.Now().Add(-time.Minute)
 	l.PR.HeadChangedAt, l.PR.ActivityAt = moved, &moved
+	reviewed := *l.Stands // magnum reviews the merge after your stop, which held autofix off it (fix_autofix_holds.go)
+	reviewed.At = r.clock.Now().Add(time.Minute)
+	l.Stands = &reviewed
 	r.fixes.looks[shopPR] = l
 	r.fixes.mu.Unlock()
 	r.clock.Add(3 * time.Minute) // past the settle, within hands_off_after_push

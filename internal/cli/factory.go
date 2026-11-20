@@ -330,13 +330,14 @@ func runFactoryStatusCmd(c *Context, asJSON bool, pos []string) int {
 	now := time.Now()
 	// The fix loops at work (R7): what install waits for beside the
 	// daemon's own work, from the factory's registry, read only.
-	jobs, err := factoryread.FixJobs(context.Background(), c.Layout.FactoryDB())
+	jobs, err := factoryread.FixJobs(context.Background(), c.Layout)
 	if err != nil {
 		fmt.Fprintf(c.Stderr, "magnum factory status: warning: %v\n", err)
 	}
-	for _, j := range jobs {
+	autofix := factoryAutofixHolds(c, now) // what keeps autofix off a PR: your stop's hold, a failed start's backoff
+	for _, j := range jobs {               // a loop that has sent no turn yet waits to start (factory_drain.go: fixJobState)
 		work = append(work, factory.WorkItem{Kind: factory.WorkFix, Since: j.Since,
-			What: fmt.Sprintf("fix loop of %s#%d (%s, cycle %d)", j.Repo, j.Number, j.Phase, j.Cycle)})
+			What: fmt.Sprintf("fix loop of %s#%d (%s)", j.Repo, j.Number, fixJobState(j))})
 	}
 	shell := factoryShellPATH(c, pid)
 	if asJSON {
@@ -386,6 +387,9 @@ func runFactoryStatusCmd(c *Context, asJSON bool, pos []string) int {
 			fmt.Fprintf(c.Stdout, "in flight, no daemon runs it: %s (the next daemon takes it once its lease ran out)\n", w.What)
 		}
 	}
+	for _, line := range autofix {
+		fmt.Fprintln(c.Stdout, "autofix holds "+statusSafe(line, 0))
+	}
 	if len(tasks) == 0 {
 		fmt.Fprintln(c.Stdout, "no tasks")
 		return 0
@@ -404,6 +408,39 @@ func runFactoryStatusCmd(c *Context, asJSON bool, pos []string) int {
 	}
 	_ = tw.Flush()
 	return 0
+}
+
+// factoryAutofixHolds are the PRs the factory fixes whose autofix is held,
+// in words with the hold's end, from the look's ledger in the factory's
+// registry (read only): your stop's hold of a head and a failed start's
+// backoff while it runs ("example/shop#7: you stopped its fix loop at
+// b2c3d4e: autofix starts none until …"). A registry that cannot be read
+// names none.
+func factoryAutofixHolds(c *Context, now time.Time) []string {
+	if !fsx.Exists(c.Layout.FactoryDB()) {
+		return nil
+	}
+	reg, err := openFactoryRegistry(c.Layout)
+	if err != nil {
+		return nil
+	}
+	defer reg.Close()
+	ws, err := reg.PRWorkIn(context.Background(), registry.PRWorkIdle, registry.PRWorkQueued, registry.PRWorkFixing, registry.PRWorkLocalReview,
+		registry.PRWorkPushing, registry.PRWorkReviewing, registry.PRWorkHeld)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, w := range ws {
+		label := fmt.Sprintf("%s#%d: ", w.Repo, w.Number)
+		if h := w.Ledger.Stopped; h != nil {
+			out = append(out, label+h.Words())
+		}
+		if f := w.Ledger.StartFail; f != nil && now.Before(f.Next) {
+			out = append(out, label+f.Words(now))
+		}
+	}
+	return out
 }
 
 func orDash(s string) string {

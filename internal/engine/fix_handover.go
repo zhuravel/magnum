@@ -469,7 +469,8 @@ func (e *Engine) callOffHandover(ctx context.Context, repo store.Repo, pr store.
 }
 
 // staysFactorys says why pr stays the factory's ("" = it may return): the
-// factory worked it since its import, fixes it now, or magnum cannot read
+// factory worked it since its import, fixes it now (or its loop waits to
+// start, which it says in fixwork's starting words), or magnum cannot read
 // its lease (no reader in this build, or a failed read).
 func (e *Engine) staysFactorys(ctx context.Context, repo store.Repo, pr store.PR) string {
 	if e.d.FixLeaseOf == nil {
@@ -479,6 +480,8 @@ func (e *Engine) staysFactorys(ctx context.Context, repo store.Repo, pr store.PR
 	switch {
 	case err != nil:
 		return fmt.Sprintf("the factory's lease cannot be read (%v): it stays the factory's; ask again", err)
+	case l.Fixing && l.Starting: // no turn sent yet: no fixer works
+		return fmt.Sprintf("the factory's fix loop waits to start (%s): it stays the factory's", fixwork.StartingCycle(l.StartWait, l.Cycle, l.Cap))
 	case l.Fixing:
 		return fmt.Sprintf("the factory fixes it now (cycle %d, %s): it stays the factory's", l.Cycle, cmp.Or(l.Phase, "at work"))
 	case l.Worked:

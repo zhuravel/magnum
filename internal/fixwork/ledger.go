@@ -270,6 +270,13 @@ type Ledger struct {
 	// drops them with it (SyncLookCalls); in.Calls takes them
 	// (LookCallTimes), and the factory screen shows each as a call's card.
 	LookCalls []LookCall `json:"look_calls,omitempty"`
+	// Stopped is your stop of the PR's fix loop, which holds autofix off the
+	// head it stopped at (autofix_holds.go: StopHold), and StartFail the
+	// backoff after the loops that ended as failed before their first turn
+	// went out (StartFail): the factory's look reads them as facts
+	// (decideWork); nil for none, and always in a ledger of magnum's.
+	Stopped   *StopHold  `json:"stopped,omitempty"`
+	StartFail *StartFail `json:"start_fail,omitempty"`
 }
 
 // Clone is a copy of l that shares no map, slice or request with it: the
@@ -284,6 +291,14 @@ func (l Ledger) Clone() Ledger {
 		a := *l.Asked
 		a.Keys = slices.Clone(a.Keys)
 		l.Asked = &a
+	}
+	if l.Stopped != nil {
+		h := *l.Stopped
+		l.Stopped = &h
+	}
+	if l.StartFail != nil {
+		f := *l.StartFail
+		l.StartFail = &f
 	}
 	return l
 }
