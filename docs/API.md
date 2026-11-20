@@ -9779,8 +9779,8 @@ const KVDaemonHooks = "daemon.hooks"
 
 const KVDaemonShellPATH = "daemon.shell_path"
     KVDaemonShellPATH is what the running daemon took from the login shell's
-    PATH at its start, as ShellPATH's JSON (the count, never a directory);
-    absent with [daemon] shell_path off.
+    PATH, at its start or on a retry since, as ShellPATH's JSON (the count,
+    never a directory); absent with [daemon] shell_path off.
 
 const KVDaemonWork = "daemon.work"
     KVDaemonWork holds the work in flight that no registry row shows (WorkMark
@@ -12436,6 +12436,15 @@ type Options struct {
 	// before the engine was built ([daemon] shell_path), recorded at startup
 	// (KVDaemonShellPATH, event daemon.shell_path); nil with the key off.
 	ShellPATH *ShellPATH
+	// ShellPATHRetry reads the login shell's PATH again while the daemon
+	// runs, once ShellPATH's read at the start timed out (ShellPATH.Next is
+	// set): the engine calls it once, right after it recorded ShellPATH, on
+	// a goroutine of its own that its stop ends and waits for, never with
+	// Once, and record writes each state a retry reaches through the
+	// start's writer (KVDaemonShellPATH; one info event when a retry gives
+	// the PATH, none for a failed try). It returns once a retry gave the
+	// PATH or failed in a way no retry cures, or ctx ended. nil: no retry.
+	ShellPATHRetry func(ctx context.Context, record func(context.Context, ShellPATH))
 	// Claim is the daemon lock and hook listener the daemon command took
 	// before it built the App (ClaimDaemon): Run holds that lock instead of
 	// taking its own, serves the listener once startup is done, and
@@ -12722,22 +12731,38 @@ type ShellPATH struct {
 	// "exited with status 1", "printed no PATH", "could not start"); "" when
 	// it gave one. The daemon's PATH is then launchd's alone.
 	Failed string `json:"failed,omitempty"`
-	// Tries is how many times the shell was asked: 2 when it answered
-	// nothing in time at first and was asked once more.
+	// Tries is how many times the last read asked the shell: 2 when it
+	// answered nothing in time at first and was asked once more.
 	Tries int `json:"tries,omitempty"`
+	// Retries is how many times the running daemon read the shell's PATH
+	// again after the read at its start timed out, each read as the
+	// start's (Options.ShellPATHRetry); 0 for the start's own.
+	Retries int `json:"retries,omitempty"`
+	// Next is when the daemon reads the shell's PATH again: set while a read
+	// that timed out waits for its retry; zero once a read gave the PATH,
+	// and after a failure no retry cures (an exit, no PATH line).
+	Next time.Time `json:"next,omitzero"`
+	// RetriedAt is when the retry that gave the PATH ended; zero for the
+	// start's.
+	RetriedAt time.Time `json:"retried_at,omitzero"`
 }
-    ShellPATH is what the daemon's start took from the operator's login shell's
-    PATH ([daemon] shell_path).
+    ShellPATH is what the daemon took from the operator's login shell's PATH
+    ([daemon] shell_path): at its start, or on a retry while it runs.
 
 func ReadShellPATH(ctx context.Context, st *store.Store) (ShellPATH, bool)
-    ReadShellPATH is what the running daemon took from the login shell's PATH at
-    its start (KVDaemonShellPATH); false with [daemon] shell_path off or before
-    a daemon recorded it.
+    ReadShellPATH is what the running daemon took from the login shell's PATH
+    (KVDaemonShellPATH): at its start, or on its latest retry since; false with
+    [daemon] shell_path off or before a daemon recorded it.
 
 func (s ShellPATH) Message() string
     Message is the daemon.shell_path event's text: "PATH from zsh: 4 directories
-    added" (with " on a second try" when the first ask answered nothing in
-    time), or why the launchd PATH stays.
+    added" (with " on a second try" when the first ask answered nothing in time,
+    " on a retry" when a retry while the daemon runs gave it), or why the
+    launchd PATH stays, and when the daemon asks again while it retries.
+
+func (s ShellPATH) Retrying() bool
+    Retrying reports that the read failed and the daemon reads the shell's PATH
+    again at Next.
 
 type Slots interface {
 	Claim(ctx context.Context, pr store.PR, pool config.Pool) (store.Slot, error)
