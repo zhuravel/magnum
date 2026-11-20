@@ -5193,8 +5193,8 @@ stages = [
   what the queue waits for ("a fix is queued: it starts when one of 2 fix loops is free (…)"; a loop whose claim
   waits for a fix copy is at work, and its `fix.waits` names the copy's wait; until its first turn goes out every
   reader says it is `starting`, with why: the fixer an earlier loop left still works in its checkout, you are in
-  that fixer's pane, its checkout is not free yet, its checkout is being prepared, or the factory holds new fixers
-  for now). A loop whose first turn has waited longer than the fixer's own `timeout` (1 hour by default) since its start
+  that fixer's pane, its checkout is not free yet, its checkout is being prepared, the factory holds new fixers
+  for now, or the daemon's PATH lacks a tool its claim runs; a read of the login shell's PATH is due). A loop whose first turn has waited longer than the fixer's own `timeout` (1 hour by default) since its start
   says so once (`fix.cannot_start`, an alert, and the PR's attention on Magnum's row): it names why it waits and
   what to do (`magnum factory status` says what holds it, `magnum abort <ref>` stops the loop), and the attention
   lifts when the turn goes out or the loop ends. Your stop of a loop (`magnum abort`, the screen's or the board's

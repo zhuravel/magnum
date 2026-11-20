@@ -21541,14 +21541,17 @@ const (
 	StartWaitCheckout     = "checkout"
 	StartWaitPreparing    = "preparing"
 	StartWaitHold         = "hold"
+	StartWaitShellPATH    = "shell_path"
 )
     The reasons a factory's fix loop waits to start (FixState.StartWait,
     the loop record's start_wait): the fixer an earlier loop left still works
     in the checkout, you are in its pane, the checkout is not free yet (no fix
     checkout free, a guard holds it, a pane works in it), the claim prepares it,
-    or a hold of the factory's holds new fixers (a drain, a pause, the Mac's
-    memory, the GitHub budget). Fixed words only: the PR's status comment says
-    them on GitHub.
+    a hold of the factory's holds new fixers (a drain, a pause, the Mac's
+    memory, the GitHub budget), or a tool the claim runs is not on the daemon's
+    PATH while a read of the login shell's PATH is due again (the claim's wait
+    for the shell's PATH). Fixed words only: the PR's status comment says them
+    on GitHub.
 
 const (
 	// PushConfirming: the settle confirms the push (its own retries,
@@ -33232,7 +33235,9 @@ type FixWait string
     FixWait is why a fix loop waits to start (FixStarting), in the words of
     fixwork's StartWait*: the fixer an earlier loop left still works in the
     checkout, you are in its pane, the checkout is not free yet, the claim
-    prepares it, or a hold of the factory's; "" for none.
+    prepares it, a hold of the factory's, or a tool the claim runs missing
+    from the daemon's PATH while a read of the login shell's PATH is due;
+    "" for none.
 
 const (
 	FixWaitEarlierFixer FixWait = "earlier_fixer"
@@ -33240,6 +33245,7 @@ const (
 	FixWaitCheckout     FixWait = "checkout"
 	FixWaitPreparing    FixWait = "preparing"
 	FixWaitHold         FixWait = "hold"
+	FixWaitShellPATH    FixWait = "shell_path"
 )
     The reasons a fix loop waits to start.
 

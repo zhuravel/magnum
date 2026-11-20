@@ -78,6 +78,7 @@ var (
 		prstatus.FixWaitCheckout:     fixwork.StartWaitWords(fixwork.StartWaitCheckout),
 		prstatus.FixWaitPreparing:    fixwork.StartWaitWords(fixwork.StartWaitPreparing),
 		prstatus.FixWaitHold:         fixwork.StartWaitWords(fixwork.StartWaitHold),
+		prstatus.FixWaitShellPATH:    fixwork.StartWaitWords(fixwork.StartWaitShellPATH),
 	}
 	factoryStagingWords = map[prstatus.StagingState]string{
 		prstatus.StagingNone:      factoryNone,

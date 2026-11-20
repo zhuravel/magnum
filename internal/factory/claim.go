@@ -39,18 +39,20 @@ import (
 // fix work (work), that runs off the loop: when it started, done closed
 // when it ended, cancel to end it, the wait it keeps while it runs (a
 // retry's: the reason of the claim before it; "" for a first claim, which
-// waits "preparing"), the waits before it, and its result, the task's copy
-// or the fix's checkout (written before done closes).
+// waits "preparing"; waitShellPATH when that reason was a read of the login
+// shell's PATH, toolPending), the waits before it, and its result, the
+// task's copy or the fix's checkout (written before done closes).
 type claimRun struct {
-	started  time.Time
-	done     chan struct{}
-	cancel   context.CancelFunc
-	waitWhat string
-	tries    int
-	work     registry.PRWork
-	copy     Copy
-	fix      FixCheckout
-	err      error
+	started       time.Time
+	done          chan struct{}
+	cancel        context.CancelFunc
+	waitWhat      string
+	waitShellPATH bool
+	tries         int
+	work          registry.PRWork
+	copy          Copy
+	fix           FixCheckout
+	err           error
 }
 
 // newClaimRun is a claim's run, on a context of its own under the engine's
@@ -60,7 +62,7 @@ func (e *Engine) newClaimRun(wait *claimWait) (*claimRun, context.Context) {
 	cctx, cancel := context.WithCancel(e.bgCtx)
 	run := &claimRun{started: e.now(), done: make(chan struct{}), cancel: cancel}
 	if wait != nil {
-		run.waitWhat, run.tries = wait.what, wait.tries
+		run.waitWhat, run.waitShellPATH, run.tries = wait.what, wait.shellPATH, wait.tries
 	}
 	return run, cctx
 }
@@ -96,14 +98,18 @@ func (r *claimRun) ended() bool {
 }
 
 // claimWait is a task's claim that ended without a copy and costs it
-// nothing (no copy free, a guard's hold, a factory pane in the copy): its
-// reason, how many such waits came in a row, when the next claim may run
-// (claimBackoff), and the held error the stage gets until then.
+// nothing (no copy free, a guard's hold, a factory pane in the copy, no
+// executable while a read of the login shell's PATH is due): its reason,
+// whether that reason is the shell's PATH (toolPending, which a fix loop
+// that waits to start says as its own kind: claimWaitKind), how many such
+// waits came in a row, when the next claim may run (claimBackoff), and the
+// held error the stage gets until then.
 type claimWait struct {
-	what  string
-	tries int
-	next  time.Time
-	err   error
+	what      string
+	shellPATH bool
+	tries     int
+	next      time.Time
+	err       error
 }
 
 // The tries of a claim that waits: after 1, 2 and 4 minutes, then every 5.
@@ -343,14 +349,15 @@ func claimWaitWhat(err error) string {
 
 // waitAfter is the wait after run, a claim that ended with a wait that
 // costs nothing (what, claimWaitWhat): its held error (the claim's own
-// when it is held, else "copy: <what>"), and the next claim after
-// claimBackoff.
+// when it is held, else "copy: <what>"), whether it waits for the login
+// shell's PATH (toolPending), and the next claim after claimBackoff.
 func (e *Engine) waitAfter(run *claimRun, what string) *claimWait {
 	held := run.err
 	if !errors.Is(held, ErrHeld) {
 		held = heldError{who: waitCopy, what: what}
 	}
-	w := &claimWait{what: what, tries: run.tries + 1, err: held}
+	_, shellPATH := errors.AsType[toolPending](run.err)
+	w := &claimWait{what: what, shellPATH: shellPATH, tries: run.tries + 1, err: held}
 	w.next = e.now().Add(claimBackoff(w.tries))
 	return w
 }

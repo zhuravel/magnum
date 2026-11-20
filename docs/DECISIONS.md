@@ -33870,6 +33870,17 @@ skill versions); people add theirs to the sections before it, at the end of the 
     - TestTheReadersSayAnUnstartedLoopIsStarting (internal/factoryread), TestTheFactoryPartSaysALoopThatWaitsToStart
       (internal/engine) and a row of TestAChangeOfMagnumsFixLoopChangesTheStatusFile (internal/factory) pin the
       board, the card, the lease and the status file.
+  - A sixth kind came with the merge of shellpath (the merge round's FX2). A claim whose command finds no
+    executable while the daemon's read of the login shell's PATH is due again waits (shellpath's toolPending, the
+    first case of claimWaitWhat), and its held error is the copy's ("copy: redis-cli is not on the daemon's PATH:
+    …"). claimWaitKind took it for a checkout that is not free, so `magnum factory status`, the status comment,
+    pr_status and the attention after the hour said the loop waited for its checkout while it waited for the
+    shell's PATH. Now the claim's wait keeps whether it was the shell's PATH (claimWait.shellPATH, carried into a
+    retry's run), and the loop says "the daemon's PATH lacks a tool its claim runs; a read of the login shell's PATH
+    is due" (fixwork.StartWaitShellPATH, prstatus.FixWaitShellPATH: a new word of the file's enum, so the version
+    stays). A hold of the factory's that keeps the next try back is the hold's wait, as before. Row:
+    TestALoopWhoseFirstClaimWaitsForTheShellsPATHSaysSo (internal/factory; mutants: the old class, a retry's run
+    taken as a checkout's wait, the hold taken as the shell's PATH).
 - **A fix loop that cannot start says so once, your stop holds autofix off that head, and a failed start backs
   off** (2026-11-20, the live unblock of the same case). Three faults were on the same path. The stuck loop raised
   nothing for 7 hours. `magnum abort` stopped it, and seven seconds later the look's autofix = "open" started it

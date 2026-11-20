@@ -1,6 +1,7 @@
 package factory
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/zhuravel/magnum/internal/factory/registry"
@@ -97,4 +98,59 @@ func TestTheLooksVerdictOfAnUnstartedLoopSaysItWaitsToStart(t *testing.T) {
 	r.fixTick()
 	r.fixTick()
 	r.wantOpen(fixwork.OpenWaits, "starting, cycle 1 of 3: its checkout is not free yet")
+}
+
+// A loop whose first claim finds a tool missing from the daemon's PATH
+// while a read of the login shell's PATH is due again (the claim's wait for
+// it: shell_path.go's toolPending) waits to start for that read, and says
+// so through each try of its claim, a retry's run too (FX2 of fixstart's
+// merge round): its record, whose reason `magnum factory status` prints
+// (fixwork.StartingCycle, as fixJobState does), and its attention after the
+// hour name the daemon's PATH, never its checkout. Mutant: the old class
+// (claimWaitKind takes the wait for a copy's: its checkout is not free).
+func TestALoopWhoseFirstClaimWaitsForTheShellsPATHSaysSo(t *testing.T) {
+	missing := claimWithoutRedisCLI(t)
+	r := newSettleRig(t, func(d *Deps) {
+		d.ShellPATHPending = func() string { return "no PATH from zsh yet (1 try, the next at 23:24)" }
+	})
+	r.fixes.handOver(shopPR)
+	r.copies.mu.Lock()
+	r.copies.fix.claimErr = missing
+	r.copies.mu.Unlock()
+	w := r.queueFix(shopPR, headA)
+	r.fixTick()
+	const status = "starting, cycle 1: the daemon's PATH lacks a tool its claim runs; a read of the login shell's PATH is due"
+	says := func(when string) {
+		t.Helper()
+		why, unstarted := r.startWaitOf(w.ID)
+		if got := fixwork.StartingCycle(why, 1, 0); !unstarted || why != fixwork.StartWaitShellPATH || got != status {
+			t.Fatalf("%s: the loop record says %q (unstarted %v), factory status %q; want %q", when, why, unstarted, got, status)
+		}
+	}
+	says("its first claim's wait")
+	for range 12 { // the claim's tries for an hour, a retry's run and its end each
+		r.clock.Add(claimRetryMax)
+		r.tick()
+		says("a retry's run")
+		r.e.waitBackground()
+		r.tick()
+		says("a retry's wait")
+	}
+	r.fixTick()
+	a := startAttentions(t, r)
+	if len(a) != 1 || !a[0].Raise || !strings.Contains(a[0].Why, "the fix loop has waited 1 hour to start (the daemon's PATH lacks a tool "+
+		"its claim runs; a read of the login shell's PATH is due)") || strings.Contains(a[0].Why, "checkout") {
+		t.Fatalf("attention requests %+v, want one raise naming the shell's PATH, never the checkout", a)
+	}
+	if n := len(r.rt.fixerStarts()); n != 0 {
+		t.Fatalf("%d fixer starts while redis-cli is on no PATH, want none", n)
+	}
+	// A hold of the factory's that keeps the next try back is the hold's
+	// wait, though the claim's last wait was for the shell's PATH.
+	r.drainHeld()
+	r.clock.Add(claimRetryMax)
+	r.tick()
+	if why, _ := r.startWaitOf(w.ID); why != fixwork.StartWaitHold {
+		t.Fatalf("under the drain the loop record says %q, want the factory's hold", why)
+	}
 }

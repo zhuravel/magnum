@@ -58,18 +58,24 @@ func (e *Engine) startWait(ctx context.Context, w registry.PRWork, why string) {
 }
 
 // claimWaitKind is why a loop's claim that returned err, a held error,
-// waits (fixwork.StartWait*): its claim prepares the checkout (a first
-// claim's run), its checkout is not free (no checkout free, a guard's
-// hold, a pane in it, or a retry's run after one of those), or a hold of
-// the factory's holds the claim (the drain, the Mac's memory, a pause).
+// waits (fixwork.StartWait*): a tool the claim runs is not on the daemon's
+// PATH while a read of the login shell's PATH is due again (the claim's
+// wait for it, toolPending, or a retry's run after it), its claim prepares
+// the checkout (a first claim's run), its checkout is not free (no
+// checkout free, a guard's hold, a pane in it, or a retry's run after one
+// of those), or a hold of the factory's holds the claim (the drain, the
+// Mac's memory, a pause).
 func (e *Engine) claimWaitKind(w registry.PRWork, err error) string {
 	e.claimMu.Lock()
-	run := e.fixClaims[w.ID]
+	run, wait := e.fixClaims[w.ID], e.fixWaits[w.ID]
 	running := run != nil && !run.ended()
 	retry := running && run.waitWhat != ""
+	shellPATH := running && run.waitShellPATH || !running && wait != nil && wait.shellPATH && errors.Is(err, wait.err)
 	e.claimMu.Unlock()
 	h, ok := errors.AsType[heldError](err)
 	switch {
+	case shellPATH:
+		return fixwork.StartWaitShellPATH
 	case running && !retry:
 		return fixwork.StartWaitPreparing
 	case retry || errors.Is(err, ErrNoCopy) || ok && h.who == waitCopy:

@@ -287,7 +287,9 @@ func (s FixState) Valid() bool {
 // FixWait is why a fix loop waits to start (FixStarting), in the words of
 // fixwork's StartWait*: the fixer an earlier loop left still works in the
 // checkout, you are in its pane, the checkout is not free yet, the claim
-// prepares it, or a hold of the factory's; "" for none.
+// prepares it, a hold of the factory's, or a tool the claim runs missing
+// from the daemon's PATH while a read of the login shell's PATH is due;
+// "" for none.
 type FixWait string
 
 // The reasons a fix loop waits to start.
@@ -297,11 +299,12 @@ const (
 	FixWaitCheckout     FixWait = "checkout"
 	FixWaitPreparing    FixWait = "preparing"
 	FixWaitHold         FixWait = "hold"
+	FixWaitShellPATH    FixWait = "shell_path"
 )
 
 // Valid reports whether w is one of the reasons, or none.
 func (w FixWait) Valid() bool {
-	return w == "" || oneOf(w, FixWaitEarlierFixer, FixWaitYourPane, FixWaitCheckout, FixWaitPreparing, FixWaitHold)
+	return w == "" || oneOf(w, FixWaitEarlierFixer, FixWaitYourPane, FixWaitCheckout, FixWaitPreparing, FixWaitHold, FixWaitShellPATH)
 }
 
 // StagingState is the staging deploy's state.
