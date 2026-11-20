@@ -33958,6 +33958,12 @@ skill versions); people add theirs to the sections before it, at the end of the 
       fixer gave back to you under Needs you (one it could not build: decisionsLeft), and again after each such loop.
       The bound is `[pipeline] autofix_max_loops` (default 3): at most that many loops the look starts on one PR in 24
       hours, then the PR needs you.
+  - Follow-ups the review of 00a59d72 named, left for later:
+    - Way (a), the structured record of the still-open earlier findings by thread (the words around a link, above).
+    - Under FR1, a default the review cannot be tied to also holds back the cycle that new findings beside it would
+      start: the loop ends needing you though the review posted new work. That never guesses, so it stays as built
+      (the fix round on 12e2d137 chose it, and the review of 00a59d72 accepted it as its P3). A later refinement can
+      give those new findings their cycle while the untied defaults are still counted out of nothing.
   - No migration (the loop's record and a file in the PR work's folder), no new key, no new dependencies. Daemons:
     `magnum factory install --drain` for the factory's code, its fix prompt and skill; `magnum daemon-restart --drain`
     for magnum's daemon's copy of the fix skill and the CLI's status card (magnum's engine is unchanged).
