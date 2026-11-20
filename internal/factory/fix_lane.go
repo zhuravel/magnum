@@ -91,6 +91,9 @@ func (e *Engine) fixLane(ctx context.Context) {
 	for _, w := range held {
 		e.tendAttention(ctx, w)
 	}
+	// The park a loop's end owes is paid with the key off too, with the
+	// checkout's release that end intended (fix_park.go).
+	e.payFixParks(ctx)
 	// The CI workflow after a push the factory confirmed starts with the key
 	// off too, and its run is read: a push already made is the factory's to
 	// finish, and a head that moved by the time the key came back would never
@@ -607,6 +610,7 @@ func (e *Engine) stopFix(ctx context.Context, pr PRRef) (string, error) {
 	if err := e.d.Runtime.ParkFixer(ctx, w.ID); err != nil {
 		return "", fmt.Errorf("the fixer of %s could not be parked (%w): its loop runs on", prLabel(pr), err)
 	}
+	e.clearParkDebt(w) // fix_park.go: the park an earlier end owed is made
 	settling := w.Phase == registry.PRWorkHeld && e.settleDue(w)
 	if err := e.reg.UpdatePRWork(ctx, w.ID, []string{w.Phase}, registry.PRWorkIdle, nil); err != nil {
 		return "", err

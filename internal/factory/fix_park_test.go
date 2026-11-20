@@ -3,14 +3,203 @@ package factory
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/factory/runtime"
+	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/store"
 )
+
+// timeUp runs the fixer's turn of PR work w past its timeout and its grace
+// while its run still works: the loop ends as failed, held for you.
+func (h *harness) timeUp(w registry.PRWork) {
+	h.t.Helper()
+	h.clock.Add(time.Hour)
+	h.tick()
+	h.tick()
+	h.clock.Add(pipeline.TimeUpGrace)
+	h.tick()
+	if got := h.work(w.ID).Phase; got != registry.PRWorkHeld {
+		h.t.Fatalf("the timed-out loop is %s, want held", got)
+	}
+}
+
+// parkOwed is the park PR work id's loop record owes (nil: none).
+func (h *harness) parkOwed(id int64) *parkDebt {
+	h.t.Helper()
+	l, _, err := h.e.readLoop(h.work(id))
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return l.ParkOwed
+}
+
+// parksOf counts the parks of PR work id's fixer the fake runtime made.
+func (h *harness) parksOf(id int64) int {
+	h.rt.mu.Lock()
+	defer h.rt.mu.Unlock()
+	n := 0
+	for _, p := range h.rt.fixer.parks {
+		if p == id {
+			n++
+		}
+	}
+	return n
+}
+
+// A loop whose time-up ends it while its fixer's run still works cannot
+// park the fixer (the run is in flight): the park is a debt of the loop's
+// record, retried each tick, and paid once the run ends: the fixer parked,
+// the record clear, fix.park_paid. The refusal was only logged, and nothing
+// tried it again.
+func TestAFixerWhoseParkWasRefusedAtItsLoopsEndIsParkedOnceItsRunEnds(t *testing.T) {
+	h, fixes := fixHarness(t)
+	w, run := h.fixerAtWork(fixes, shopPR)
+	h.timeUp(w)
+	if n := h.parksOf(w.ID); n != 0 {
+		t.Fatalf("%d parks of a fixer whose run works, want none", n)
+	}
+	if d := h.parkOwed(w.ID); d == nil || !strings.Contains(d.Why, "still works in its checkout") {
+		t.Fatalf("the loop record owes %+v, want the park of the fixer at work", d)
+	}
+	h.tick()
+	h.tick()
+	if n := h.parksOf(w.ID); n != 0 {
+		t.Fatalf("%d parks while the run still works, want none", n)
+	}
+	h.rt.endFixer(run, store.RunEnded, "", false)
+	h.tick()
+	if n := h.parksOf(w.ID); n != 1 {
+		t.Fatalf("%d parks once the run ended, want one", n)
+	}
+	if d := h.parkOwed(w.ID); d != nil {
+		t.Fatalf("the record still owes %+v after the park", d)
+	}
+	if evs := h.eventsWith("fix.park_paid", "is parked now, and its checkout let go"); len(evs) != 1 {
+		t.Fatalf("fix.park_paid %+v, want one", h.events(0, "fix.park_paid"))
+	}
+	h.tick()
+	if n := h.parksOf(w.ID); n != 1 {
+		t.Fatalf("%d parks a tick later, want still one: a debt is paid once", n)
+	}
+}
+
+// The park a loop's end owes is in its record, so a factory restart keeps
+// it: the restarted daemon parks the fixer once its run ended.
+func TestAParkDebtSurvivesAFactoryRestart(t *testing.T) {
+	h, fixes := fixHarness(t)
+	w, run := h.fixerAtWork(fixes, shopPR)
+	h.timeUp(w)
+	h.restart()
+	h.rt.endFixer(run, store.RunEnded, "", false)
+	h.tick()
+	if n := h.parksOf(w.ID); n != 1 {
+		t.Fatalf("%d parks after the restart once the run ended, want one", n)
+	}
+	if d := h.parkOwed(w.ID); d != nil {
+		t.Fatalf("the record still owes %+v", d)
+	}
+}
+
+// A new loop that begins before the old fixer's run ended carries the debt
+// in its record (FS4): its first claim waits for the run, then parks the
+// old fixer, which pays the debt, and the fixer is parked exactly once.
+func TestANewLoopThatBeginsBeforeTheOldRunEndedParksTheOldFixerOnce(t *testing.T) {
+	h, fixes := fixHarness(t)
+	w, run := h.fixerAtWork(fixes, shopPR)
+	h.timeUp(w)
+	h.queueFix(shopPR, headA)
+	h.fixTick()
+	if got := h.work(w.ID); got.Phase != registry.PRWorkFixing {
+		t.Fatalf("the new loop is %s, want fixing, waiting for the old run", got.Phase)
+	}
+	if d := h.parkOwed(w.ID); d == nil {
+		t.Fatal("the new loop's record dropped the park its earlier loop's end owed")
+	}
+	if n := len(h.rt.fixerStarts()); n != 1 {
+		t.Fatalf("%d fixer starts while the old run works, want the old loop's alone", n)
+	}
+	h.rt.endFixer(run, store.RunEnded, "", false)
+	h.fixTick()
+	h.fixTick()
+	if n := h.parksOf(w.ID); n != 1 {
+		t.Fatalf("%d parks of the old fixer, want exactly one", n)
+	}
+	if d := h.parkOwed(w.ID); d != nil {
+		t.Fatalf("the record still owes %+v after the first claim's park", d)
+	}
+	if n := len(h.rt.fixerStarts()); n != 2 {
+		t.Fatalf("%d fixer starts, want the new loop's turn out", n)
+	}
+	if evs := h.events(0, "fix.park_paid"); len(evs) != 0 {
+		t.Fatalf("fix.park_paid %+v: the payer parked too", evs)
+	}
+}
+
+// guardTimeUp runs the rig's loop to its fixer's turn and past its time-up
+// while the run still works, and returns the work, the run and its
+// checkout's path.
+func (g *guardRig) guardTimeUp() (registry.PRWork, string, string) {
+	g.t.Helper()
+	w := g.queueFix(g.ref, g.head)
+	g.fixTick()
+	w, run := g.turnOf(w.ID)
+	starts := g.rt.fixerStarts()
+	g.timeUp(w)
+	return w, run, starts[len(starts)-1].Checkout
+}
+
+// Row A of FS5, through the real copies' guard: with no next loop, a time-up
+// end while the run works leaves the fixer live and the checkout held (its
+// release refused while the fixer's pane is in it); once the run ends, the
+// fixer is parked and the checkout released within two ticks.
+func TestATimeUpEndParksTheFixerAndReleasesTheCheckoutOnceTheRunEnds(t *testing.T) {
+	for _, kind := range guardKinds {
+		t.Run(kind, func(t *testing.T) {
+			g := newGuardRig(t, kind)
+			w, run, dir := g.guardTimeUp()
+			if live := g.liveSessionsIn(dir); len(live) != 1 {
+				t.Fatalf("live sessions in the checkout %+v after the end, want the fixer at work", live)
+			}
+			g.rt.endFixer(run, store.RunEnded, "", false)
+			g.tick()
+			g.tick()
+			if live := g.liveSessionsIn(dir); len(live) != 0 {
+				t.Fatalf("live sessions in the checkout %+v two ticks after the run ended, want none", live)
+			}
+			res, err := g.r.c.FixReserved(g.ctx)
+			if err != nil || slices.ContainsFunc(res, func(r FixReservation) bool { return r.WorkID == w.ID }) {
+				t.Fatalf("FixReserved = %+v, %v, want the checkout released", res, err)
+			}
+		})
+	}
+}
+
+// The live case end to end, through the real copies' guard: a time-up end
+// while the run works, the run ends, the PR moves and the next loop is
+// queued, and its first turn goes out within two ticks.
+func TestATimeUpEndWhileTheRunWorksLetsTheNextLoopStartWithinTwoTicks(t *testing.T) {
+	for _, kind := range guardKinds {
+		t.Run(kind, func(t *testing.T) {
+			g := newGuardRig(t, kind)
+			_, run, dir := g.guardTimeUp()
+			g.rt.endFixer(run, store.RunEnded, "", false)
+			g.push()
+			g.queueFix(g.ref, g.head)
+			g.fixTick()
+			starts := g.rt.fixerStarts()
+			if len(starts) != 2 || starts[1].Checkout != dir {
+				t.Fatalf("fixer starts %+v, want the next loop's turn in %s within two ticks (fix.waits %+v)", starts, dir,
+					g.events(0, "fix.waits"))
+			}
+		})
+	}
+}
 
 // guardRig is the fix lane over the real copies (copiesRig): a claim and a
 // release of the PR's checkout go through the checkout's own pane guard

@@ -33658,6 +33658,31 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestAParkRefusedAsBusyLeavesTheLoopWaitingAndTheNextTickParks (mutant: the refusal fails the loop). Row in
     internal/factory/runtime: TestParkLeftParksTheIdleFixerAloneAndWaitsForWhoeverIsAtWork (mutant: the park
     whoever is at work).
+- **A park refused at a loop's end is a debt the loop's record keeps until it is paid** (2026-11-20, the same live
+  case). endFixLoop's park was refused while the fixer's run still worked (a time-up end), and the refusal was only
+  logged. The fixer stayed live in the checkout, and the checkout's release was refused too (a pane runs in it).
+  - Now endFixLoop parks through the one park (parkLeft, fix_park.go). A park that waits (the run at work, you in
+    the pane, herdr busy) is recorded in loop.json as ParkOwed (fix.park_owed, once). It is in the record, so a
+    factory restart keeps it: the engine's index of the debts is filled from the records once after a start.
+    No migration: the loop record holds it.
+  - Each tick, with the key off too, the lane pays the debts (payFixParks): once nobody is at work in the fixer, the
+    one park parks it, the record is cleared, and fix.park_paid says so. For a work idle or held, the checkout is
+    released then, as the loop's end intended. A queued work keeps its checkout, by today's rule: the PR's work runs
+    again, so the copy stays the PR's. A work at work is its first claim's to park.
+  - A new loop carries the debt in its record (nextLoop) until a park pays it. Its first claim's park (leftFirst)
+    clears it, and so does a stop's park. So the fixer is parked once, never twice.
+  - Rows in internal/factory, each with its mutant:
+    - TestAFixerWhoseParkWasRefusedAtItsLoopsEndIsParkedOnceItsRunEnds: the debt not retried.
+    - TestAParkDebtSurvivesAFactoryRestart: the debt kept in memory only.
+    - TestANewLoopThatBeginsBeforeTheOldRunEndedParksTheOldFixerOnce: the debt not cleared by the first claim's park,
+      or the debt dropped at beginLoop.
+    - TestATimeUpEndParksTheFixerAndReleasesTheCheckoutOnceTheRunEnds (FS5's row A, through the real copies' guard,
+      per-PR and fix copy, with no next loop): the debt not paid.
+  - The end-to-end row TestATimeUpEndWhileTheRunWorksLetsTheNextLoopStartWithinTwoTicks runs through the real
+    copies' guard in both kinds of checkout. Either point alone lets the next loop start there. The first claim's
+    park (point 1) parks the old fixer once its run ended. The debt's payer (point 2) does too, before the starts of
+    the same tick. With both cut, the row fails. Row A needs point 2, and the first claim's rows need point 1 (a
+    leftover fixer with no debt).
 
 ## Learned rules
 
