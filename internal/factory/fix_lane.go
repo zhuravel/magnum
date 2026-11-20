@@ -210,7 +210,7 @@ func (l fixLane) Plan(ctx context.Context, kind string, pr PRRef) (FixPlan, erro
 	}
 	text := fmt.Sprintf("would queue a fix of magnum's review %s on %s at %s (cycle 1 of %d): %d of %d fix loops at work",
 		fp.Review.URL, prLabel(pr), textx.ShortSHA(fp.Head), l.e.fixCap(pr.Repo), l.e.fixAtWork(ctx), max(l.e.cfg.Factory.FixMaxActive, 1))
-	if words := a.words(fp.Review.SHA); words != "" { // fix_others.go: the other reviewers' items, or the merge alone
+	if words := a.words(); words != "" { // fix_others.go: the other reviewers' items, or the merge alone
 		text = fmt.Sprintf("would queue a fix of %s at %s (cycle 1 of %d): %s", prLabel(pr), textx.ShortSHA(fp.Head), l.e.fixCap(pr.Repo), words)
 	}
 	switch {
@@ -347,7 +347,10 @@ func (e *Engine) fixAtWork(ctx context.Context) int {
 // now names the factory, its records are imported for that handover, you
 // did not take it out of the factory's fixes, magnum's registry has it open
 // with a review whose findings the fixer fixes, and no loop is at work on
-// it; else why not, as the refusal says it.
+// it; else why not, as the refusal says it. In a manual repository, a head
+// that no review of magnum's stands at is asked for the other reviewers'
+// items alone (fix_manual.go: foundNothing, unreviewed), on your own PR its
+// watch's other filters cover.
 func (e *Engine) fixAskable(ctx context.Context, pr PRRef) (FixPR, registry.PRWork, error) {
 	w, err := e.fixWorkAskable(ctx, pr)
 	if err != nil {
@@ -361,6 +364,15 @@ func (e *Engine) fixAskable(ctx context.Context, pr PRRef) (FixPR, registry.PRWo
 		return FixPR{}, w, fmt.Errorf("magnum's registry has no %s", prLabel(pr))
 	case !fp.Open:
 		return FixPR{}, w, fmt.Errorf("%s is not open", prLabel(pr))
+	}
+	switch unreviewed, err := e.unreviewedAsk(ctx, pr); { // fix_manual.go
+	case err != nil:
+		return FixPR{}, w, err
+	case unreviewed:
+		return FixPR{}, w, foundNothing{fp: fp, w: w, unreviewed: true, why: fmt.Sprintf("nothing to fix: no review of magnum's stands at %s",
+			textx.ShortSHA(fp.Head))}
+	}
+	switch {
 	case !fp.HasReview:
 		return FixPR{}, w, fmt.Errorf("magnum has posted no review on %s: nothing to fix", prLabel(pr))
 	case fp.Review.Findings() == 0 && fp.Review.OpenProblems() == 0 && !e.reviewDescribes(pr.Repo, pr.Number, fp.Review.SHA):
@@ -433,7 +445,8 @@ func (e *Engine) fixQueue(ctx context.Context, pr PRRef) (string, error) {
 	if err := e.noteConflictAsk(w, fp, a.conflict); err != nil {
 		return "", fmt.Errorf("%s: the fix's conflict could not be recorded before its start (%w); nothing was queued", prLabel(pr), err)
 	}
-	if err := e.noteAsk(w, fp.Head, a.others > 0 || a.low); err != nil { // fix_open_start.go: the fix is yours, the look's or autofix's no more
+	// fix_open_start.go: the fix is yours, the look's or autofix's no more; fix_manual.go: one on a head magnum has not reviewed says so
+	if err := e.noteAsk(w, fp.Head, a.others > 0 || a.low, a.alone.unreviewed); err != nil {
 		return "", fmt.Errorf("%s: the fix's ask could not be recorded before its start (%w); nothing was queued", prLabel(pr), err)
 	}
 	e.endAutofixHolds(ctx, w) // fix_autofix_holds.go: your fix ends your stop's hold and the backoff, and is held by neither
@@ -455,8 +468,12 @@ func (e *Engine) fixQueue(ctx context.Context, pr PRRef) (string, error) {
 		return "", err
 	}
 	delete(e.fixNotes, w.ID)
-	e.event(ctx, w.TaskID, "fix.queued", registry.PhaseInfo, fmt.Sprintf("%s: a fix of magnum's review at %s is queued (cycle 1 of %d)",
-		workKey(w), textx.ShortSHA(fp.Head), cycles))
+	of := "magnum's review"
+	if a.alone.unreviewed { // fix_manual.go: no review of magnum's at the head
+		of = "the other reviewers' items"
+	}
+	e.event(ctx, w.TaskID, "fix.queued", registry.PhaseInfo, fmt.Sprintf("%s: a fix of %s at %s is queued (cycle 1 of %d)",
+		workKey(w), of, textx.ShortSHA(fp.Head), cycles))
 	e.Kick()
 	starts := fmt.Sprintf("it starts when one of %d fix loops is free", max(e.cfg.Factory.FixMaxActive, 1))
 	if wt := e.queuedWaitOf(ctx, w); wt.after != "" {
@@ -464,7 +481,7 @@ func (e *Engine) fixQueue(ctx context.Context, pr PRRef) (string, error) {
 	}
 	answer := ended + fmt.Sprintf("queued a fix of %s at %s: %s, if the PR is still at %s", prLabel(pr), textx.ShortSHA(fp.Head), starts,
 		textx.ShortSHA(fp.Head))
-	if words := a.words(fp.Review.SHA); words != "" {
+	if words := a.words(); words != "" {
 		answer += "; " + words
 	}
 	if fp.BaseRef == "" && e.mergeGit() != nil { // fix_parent.go: the merge step merges a base the PR names, never the default branch

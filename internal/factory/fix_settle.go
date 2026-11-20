@@ -35,7 +35,10 @@ package factory
 //   - A confirmed push goes on to the forced re-review of it, with the
 //     calls the fixer left you kept for that round's end (fix.needs_you
 //     says so at once); no push with calls, its own or carried, ends the
-//     loop as needs you; no push and nothing left ends it quietly.
+//     loop as needs you; no push and nothing left ends it quietly. A loop
+//     with no review of magnum's, in a manual repository, asks no re-review
+//     of its push: it ends there, as needs you for its calls, quietly
+//     otherwise (unreviewedPushed, fix_manual.go).
 //
 // The turn's record moves to settled before the side effects (the events,
 // the re-review's request, the end), so a restart does none of it twice:
@@ -333,6 +336,8 @@ func (e *Engine) decideTurn(ctx context.Context, w registry.PRWork, t fixerTurn,
 	switch {
 	case pushed && l.Mode == FixModeMerge: // fix_parent_request.go: magnum's poll judges the merge, no forced re-review
 		t.Outcome = settledPushed
+	case pushed && l.NoReview: // fix_manual.go: magnum reviews a manual repository's PRs only when you ask: no re-review
+		t.Outcome = settledPushed
 	case pushed:
 		t.Outcome = settledPushed
 		l.ReReview = &fixReReview{Ref: fixwork.FixRef{Work: w.ID, Cycle: w.Cycle, Head: t.Confirmed}, Intent: now,
@@ -464,7 +469,7 @@ func (e *Engine) settleEvents(ctx context.Context, w registry.PRWork, t fixerTur
 			key, textx.Count(len(optional), "optional call", "optional calls"), textx.Plural(len(optional), "holds", "hold"),
 			strings.Join(fixwork.OptionalLinks(optional), ", ")))
 	}
-	if t.Outcome == settledPushed && len(needs) > 0 {
+	if t.Outcome == settledPushed && len(needs) > 0 && !e.loopOf(w).NoReview { // fix_manual.go: no re-review: the loop's end says them
 		e.event(ctx, w.TaskID, "fix.needs_you", registry.PhaseInfo, fmt.Sprintf("%s: fix: %s; the re-review of %s runs first", key,
 			fixwork.NeedsYouText(needs, answered, t.Report, prURL, key, false), textx.ShortSHA(t.Confirmed)))
 	}
@@ -502,6 +507,10 @@ func (e *Engine) afterSettle(ctx context.Context, w registry.PRWork, t fixerTurn
 	case settledPushed:
 		if l.Mode == FixModeMerge { // fix_parent_request.go: the merge's push ends its loop, with no re-review
 			e.parentPushed(ctx, w, l, t)
+			return
+		}
+		if l.NoReview { // fix_manual.go: the push of a loop with no review of magnum's ends it, with no re-review
+			e.unreviewedPushed(ctx, w, l, t)
 			return
 		}
 		e.reReview(ctx, w, l)

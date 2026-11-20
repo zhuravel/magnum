@@ -727,9 +727,13 @@ func fixLocalBody(pr FixPR, lc cycleLocal) string {
 			"the change from %s to %s is the fixer's alone, with its resolution of the merge's conflicts when it had any.", textx.ShortSHA(lc.Base),
 			textx.ShortSHA(lc.Carried), textx.ShortSHA(lc.Base), textx.ShortSHA(lc.Head))
 	}
-	return fmt.Sprintf("The factory's fixer fixed the findings of magnum's review %s on the PR's head %s: the commits from %s to %s "+
+	what := "fixed the findings of magnum's review " + cmp.Or(pr.Review.URL, "of the PR")
+	if !pr.HasReview { // fix_manual.go: a loop on a head magnum has not reviewed, in a manual repository
+		what = "answered the other reviewers' items"
+	}
+	return fmt.Sprintf("The factory's fixer %s on the PR's head %s: the commits from %s to %s "+
 		"are the fixer's, and this round reviews them before they are pushed.%s This text is the factory's, not the PR's description.",
-		cmp.Or(pr.Review.URL, "of the PR"), textx.ShortSHA(lc.Base), textx.ShortSHA(lc.from()), textx.ShortSHA(lc.Head), merge)
+		what, textx.ShortSHA(lc.Base), textx.ShortSHA(lc.from()), textx.ShortSHA(lc.Head), merge)
 }
 
 // workCycle is the review cycle a fix cycle's next local round of PR work w
@@ -950,8 +954,12 @@ func (e *Engine) stopAtLocalCap(ctx context.Context, w registry.PRWork, t fixerT
 	}
 	lc.Next = localNextPush
 	lc.Stop = fmt.Sprintf("the factory's local review still found %s at its cap (%s), none a P0 or P1, and its verdict does not block", findings, because)
-	e.event(ctx, w.TaskID, "fix.local_stop", registry.PhaseInfo, fmt.Sprintf("%s: %s: a safe stop, the fixer pushes, and magnum's re-review "+
-		"reads the round", workKey(w), lc.Stop))
+	reads := "and magnum's re-review reads the round"
+	if e.loopOf(w).NoReview { // fix_manual.go
+		reads = "and no re-review of magnum's follows in a manual repository: the round's findings are yours"
+	}
+	e.event(ctx, w.TaskID, "fix.local_stop", registry.PhaseInfo, fmt.Sprintf("%s: %s: a safe stop, the fixer pushes, %s", workKey(w), lc.Stop,
+		reads))
 	e.tendLocal(ctx, w, e.settleLocal(ctx, w, t, lc))
 }
 
@@ -1087,6 +1095,8 @@ func (e *Engine) pushText(w registry.PRWork, run *fixRun, fc FixCheckout, t fixe
 	switch p := lc.last(); {
 	case lc.Skipped != "":
 		why = "The factory skipped its local review of your commits: " + lc.Skipped
+	case lc.Stop != "" && e.loopOf(w).NoReview: // fix_manual.go: no re-review of magnum's follows in a manual repository
+		why = strings.ToUpper(lc.Stop[:1]) + lc.Stop[1:] + ": push anyway; no re-review of magnum's follows in this manual repository"
 	case lc.Stop != "":
 		why = strings.ToUpper(lc.Stop[:1]) + lc.Stop[1:] + ": push anyway, and magnum's re-review reads them"
 	case p != nil:

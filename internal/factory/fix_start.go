@@ -162,10 +162,14 @@ func (e *Engine) startFix(ctx context.Context, w registry.PRWork) bool {
 		e.refuseStart(ctx, w, "its start could not be recorded: "+err.Error(), true)
 		return false
 	}
+	what := "fixes magnum's review"
+	if e.loopOf(w).NoReview { // fix_manual.go: no review of magnum's stands at the head, so the run's PR carries none
+		run.pr, what = withoutReview(run.pr), "answers the other reviewers"
+	}
 	e.fixRuns[w.ID] = run
 	delete(e.fixNotes, w.ID)
-	e.event(ctx, w.TaskID, "fix.claim", registry.PhaseInfo, fmt.Sprintf("%s: the factory fixes magnum's review at %s (cycle %d of %d), as %s: "+
-		"it claims a checkout", workKey(w), textx.ShortSHA(fp.Head), w.Cycle, w.Cap, run.role.Identity))
+	e.event(ctx, w.TaskID, "fix.claim", registry.PhaseInfo, fmt.Sprintf("%s: the factory %s at %s (cycle %d of %d), as %s: "+
+		"it claims a checkout", workKey(w), what, textx.ShortSHA(fp.Head), w.Cycle, w.Cap, run.role.Identity))
 	w, err := e.reg.PRWorkByID(ctx, w.ID)
 	if err != nil {
 		return true
@@ -225,7 +229,10 @@ type startRefusal struct {
 // magnum's findings, whose review it starts on is clean: it starts only
 // while rule 11 still gives it, as its ask decided, from magnum's registry
 // alone (ciStartRefusal: its check may have passed while it waited in line,
-// F1 of T4b's review), else it is dropped with rule 11's words.
+// F1 of T4b's review), else it is dropped with rule 11's words. A fix on a
+// head no review of magnum's stood at in a manual repository (the ask's
+// NoReview) starts only while none does and the factory covers the PR there
+// (unreviewedStands, fix_manual.go), with no review of magnum's at all.
 func (e *Engine) fixStartable(ctx context.Context, w registry.PRWork, ref PRRef) (fp FixPR, by string, no startRefusal) {
 	fp, err := e.d.Fixes.FixPR(ctx, ref)
 	switch {
@@ -261,6 +268,16 @@ func (e *Engine) fixStartable(ctx context.Context, w registry.PRWork, ref PRRef)
 		return FixPR{}, "", startRefusal{why: fmt.Sprintf("the queued fix is dropped: the head moved to %s since it was asked on %s, where "+
 			"magnum's review was; `magnum fix %s` asks one at the new head", textx.ShortSHA(fp.Head), textx.ShortSHA(w.Head), workKey(w)),
 			dropped: true}
+	case asked && ask.NoReview: // fix_manual.go: a fix on a head magnum has not reviewed starts only while it has not
+		if no := e.unreviewedStands(ctx, w, ref); no.why != "" {
+			return FixPR{}, "", no
+		}
+		if !ask.Look {
+			break
+		}
+		if no := e.lookStands(ctx, w); no.why != "" { // fix_open_start.go: the look's starts only while its work stands
+			return FixPR{}, "", no
+		}
 	case asked && ask.Look: // fix_open_start.go: the look's queued fix starts only while its work stands
 		if no := e.lookStands(ctx, w); no.why != "" {
 			return FixPR{}, "", no

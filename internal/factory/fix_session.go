@@ -278,6 +278,9 @@ func (e *Engine) fixRunOf(ctx context.Context, w registry.PRWork) (*fixRun, stri
 		return nil, "magnum's registry has the PR closed or has no row of it"
 	}
 	run.pr = fp
+	if e.loopOf(w).NoReview { // fix_manual.go: a loop on a head magnum has not reviewed carries no review of magnum's
+		run.pr = withoutReview(fp)
+	}
 	if rec, ok := e.cycleParent(w); ok && rec.Base != "" { // fix_parent.go: the base GitHub named at the cycle's step wins
 		run.pr.BaseRef = rec.Base
 	}
@@ -368,7 +371,7 @@ func (e *Engine) startTurn(ctx context.Context, w registry.PRWork) {
 			}
 			alone := l.Others && l.ForMerge == nil // fix_others.go: the other reviewers' items are all the fixer answers
 			if alone {
-				if err := othersAlone(read, textx.ShortSHA(run.pr.Review.SHA)); err != nil {
+				if err := othersAlone(read, l.alone(run.pr)); err != nil {
 					return err
 				}
 			}
@@ -438,8 +441,10 @@ func (e *Engine) turnStarted(ctx context.Context, w registry.PRWork, run *fixRun
 	case err != nil || !ok || w.Cycle > 1:
 	case l.CIHead != "": // fix_ci.go
 		what, ci = "the failed CI of "+strings.Join(l.CIChecks, ", "), true
-	case l.Others && l.ForMerge == nil: // fix_others.go
-		what = "the other reviewers' items (magnum's review of " + textx.ShortSHA(run.pr.Review.SHA) + " found nothing)"
+	case l.Others && l.ForMerge == nil: // fix_others.go; fix_manual.go: a head magnum has not reviewed names no review
+		what = "the other reviewers' items (" + l.alone(run.pr).why() + ")"
+	case l.NoReview: // fix_manual.go: the merge alone, on a head magnum has not reviewed
+		what = "the merge of the base (" + l.alone(run.pr).why() + ")"
 	}
 	e.noteCycle(w, run, id, ci)      // fix_open_loops.go: the look hands what its fixer got once the loop ends
 	e.liftStartTrouble(ctx, w, true) // fix_start_trouble.go: the loop started: its troubles lift, its backoff ends
@@ -517,7 +522,9 @@ func (e *Engine) notesOf(w registry.PRWork) string {
 // description. ci is a CI fix's first cycle (fix_ci.go): the prompt's CI-only
 // mode (its CI file is named once Record wrote it beside the report), and a
 // fixer App's push line is `magnum push --ci` (agents.PushLineCI), which
-// refuses a change to CI config.
+// refuses a change to CI config. A loop on a head magnum has not reviewed
+// in a manual repository (fixLoop.NoReview, fix_manual.go) names no review,
+// review file or reviewer: the prompt's turn without a review.
 func (e *Engine) fixerInput(w registry.PRWork, run *fixRun, fc FixCheckout, ci bool) agents.FixPromptInput {
 	bin := e.d.Layout.Binary()
 	owner, name, _ := strings.Cut(w.Repo, "/")
@@ -557,6 +564,8 @@ func (e *Engine) fixerInput(w registry.PRWork, run *fixRun, fc FixCheckout, ci b
 	switch l := e.loopOf(w); {
 	case l.Mode == FixModeMerge:
 		in.MergeOnly, in.OwnPR, in.ReviewURL, in.ReviewFile, in.TakeDefaults = true, false, "", "", false
+	case l.NoReview: // fix_manual.go: no review of magnum's stands at the head, in a manual repository: the prompt names none
+		in.NoReview, in.ReviewURL, in.ReviewFile, in.ReviewerLogin = true, "", "", ""
 	case (l.ForMerge != nil || l.Others) && w.Cycle <= 1: // the merge alone, or the other reviewers' items: magnum's review found nothing
 		in.NoFindings = true
 	}

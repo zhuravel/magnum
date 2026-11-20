@@ -54,12 +54,14 @@ const fixAskFile = "ask.json"
 // fixer answers them alone); the keys of the items its fixer leaves alone
 // (Waits) and the calls it carries to its end (Carried), which its loop's
 // record takes at its start (beginLoop; a CI fix's loop takes the look's
-// waits in place of the ledger's last read's); and the mode and failed
-// checks of a CI fix the look starts (Mode, CIChecks: the CI record's
-// start, written before the queue, is what makes the queued cycle a CI
-// fix, queuedCIFix). It stands for the PR work's queued first cycle at its
-// head alone (queuedAsk), and another ask, of yours or of a CI fix or a
-// merge, replaces it.
+// waits in place of the ledger's last read's); the mode and failed checks
+// of a CI fix the look starts (Mode, CIChecks: the CI record's start,
+// written before the queue, is what makes the queued cycle a CI fix,
+// queuedCIFix); and whether the fix is on a head no review of magnum's
+// stands at, in a manual repository (NoReview: its loop has no review and
+// asks no re-review, fix_manual.go). It stands for the PR work's queued
+// first cycle at its head alone (queuedAsk), and another ask, of yours or
+// of a CI fix or a merge, replaces it.
 type fixAsk struct {
 	Head     string             `json:"head"`
 	At       time.Time          `json:"at"`
@@ -70,6 +72,7 @@ type fixAsk struct {
 	Carried  []fixwork.FixCarry `json:"carried,omitempty"`
 	Mode     string             `json:"mode,omitempty"`
 	CIChecks []string           `json:"ci_checks,omitempty"`
+	NoReview bool               `json:"no_review,omitempty"`
 }
 
 // askPath is ask.json of PR work w.
@@ -108,15 +111,17 @@ func (e *Engine) writeAsk(w registry.PRWork, a fixAsk) error {
 }
 
 // noteAsk records the ask of your fix of PR work w at head (fixQueue): one
-// whose whole work is the other reviewers' items (others), or drops the ask
-// a fix of the look's or of autofix's left (a fix of magnum's findings
-// needs none): the fix is yours now.
-func (e *Engine) noteAsk(w registry.PRWork, head string, others bool) error {
-	if !others {
+// whose whole work is the other reviewers' items (others), or one on a head
+// no review of magnum's stands at in a manual repository (noReview, with
+// the items or the merge alone: fix_manual.go), or drops the ask a fix of
+// the look's or of autofix's left (a fix of magnum's findings needs none):
+// the fix is yours now.
+func (e *Engine) noteAsk(w registry.PRWork, head string, others, noReview bool) error {
+	if !others && !noReview {
 		e.dropAsk(w)
 		return nil
 	}
-	return e.writeAsk(w, fixAsk{Head: head, At: e.now().UTC(), Others: true})
+	return e.writeAsk(w, fixAsk{Head: head, At: e.now().UTC(), Others: others, NoReview: noReview})
 }
 
 // dropAsk removes PR work w's ask: another ask replaced it, or its loop's
@@ -188,11 +193,12 @@ func (e *Engine) lookStart(ctx context.Context, s *lookStep) {
 // openReadRetry later (WaitAt, WaitWhy). magnum's row of the PR is read again right before the
 // queue: a PR whose state, mute, reviewed head or read fingerprint moved
 // since the look began waits for the next look. A review of magnum's that
-// found nothing starts on the other reviewers' items that wait for an
-// answer, else on the conflict the look's last check recorded (lookAlone:
-// the engine's othersWaiting, no fetch), but a CI fix (ask's Mode ci) on
-// the failed CI alone. The ask is recorded before the queue moves, and a
-// CI fix's record after it (noteCIFixStart, by autofix: a CI fix whose
+// found nothing, and in a manual repository a head no review of magnum's
+// stands at (NoReview: fix_manual.go), starts on the other reviewers' items
+// that wait for an answer, else on the conflict the look's last check
+// recorded (lookAlone: the engine's othersWaiting, no fetch), but a CI fix
+// (ask's Mode ci) on the failed CI alone. The ask is recorded before the
+// queue moves, and a CI fix's record after it (noteCIFixStart, by autofix: a CI fix whose
 // record cannot be written is not queued, and one whose queue fails is
 // recorded unstarted); the queue's own wait (queuedWaitOf, with this
 // tick's earlier queues under fix_max_active) is the verdict's, in its
@@ -223,8 +229,10 @@ func (e *Engine) lookQueue(ctx context.Context, s *lookStep, ask fixAsk) fixwork
 	}
 	ask.Head, ask.At, ask.By, ask.Look = pr.HeadSHA, now.UTC(), engine.AutofixBy, true
 	ci := ask.Mode == fixwork.FixModeCI // fix_open_ci.go: a CI fix fixes the failed CI alone, on a review that found nothing
+	// fix_manual.go: in a manual repository a head no review of magnum's stands at starts on the others alone, with no review
+	ask.NoReview = !ci && s.f.Sum == nil && s.f.Manual
 	var conflict *fixwork.Conflict
-	if sum := s.f.Sum; !ci && sum != nil && !fixwork.ReviewWork(*sum, fixwork.P3Calls{}, s.f.Described) { // magnum's review found nothing
+	if sum := s.f.Sum; ask.NoReview || !ci && sum != nil && !fixwork.ReviewWork(*sum, fixwork.P3Calls{}, s.f.Described) { // magnum's review found nothing
 		others, c, err := e.lookAlone(ctx, s, w)
 		var nothing nothingToFix
 		switch {

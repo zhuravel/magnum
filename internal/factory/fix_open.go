@@ -327,7 +327,8 @@ func (e *Engine) lookFacts(ctx context.Context, s *lookStep, pass lookPass, read
 	w, look, pr := c.in.w, c.look, c.look.PR
 	f := &s.f
 	*f = e.lookCI(ctx, look.FixCIPR, w)
-	f.Now, f.PR, f.Settle, f.Off = e.now(), pr, e.openSettle(), openOff(w, pr, *c.watch)
+	f.Manual = e.manualRepo(w.Repo) // fix_manual.go: no round of magnum's comes by itself there
+	f.Now, f.PR, f.Settle, f.Off = e.now(), pr, e.openSettle(), openOff(w, pr, *c.watch, f.Manual && e.manualCovered(w.Repo, pr))
 	e.lookLoop(ctx, s) // fix_open_loops.go
 	if pr.State == store.PRNeedsAttention {
 		f.Attention = cmp.Or(look.Attention, "attention")
@@ -389,8 +390,10 @@ func (e *Engine) quietRules() fixwork.QuietRules {
 // openOff is why the look leaves PR pr of work w alone ("" = it covers
 // it): a draft, a fork, a watch that reviews no own PRs, a muted PR (a mute
 // stops every automatic round), a baseline or ineligible PR, your opt-out
-// of the factory's fixes.
-func openOff(w registry.PRWork, pr store.PR, watch config.Watch) string {
+// of the factory's fixes. manual says pr is ineligible for its manual
+// repository alone (manualCovered, fix_manual.go: your own PR its watch's
+// other filters let through), which the look covers.
+func openOff(w registry.PRWork, pr store.PR, watch config.Watch, manual bool) string {
 	switch {
 	case pr.IsDraft:
 		return fixwork.OpenOffDraft
@@ -402,7 +405,7 @@ func openOff(w registry.PRWork, pr store.PR, watch config.Watch) string {
 		return fixwork.OpenOffMuted
 	case pr.State == store.PRBaseline:
 		return fixwork.OpenOffBaseline
-	case pr.State == store.PRIneligible:
+	case pr.State == store.PRIneligible && !manual:
 		return fixwork.OpenOffIneligible
 	case w.FixOff != nil:
 		return fixwork.OpenOffFixOff

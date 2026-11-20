@@ -167,9 +167,13 @@ type fixLoop struct {
 	// turn counts toward autofix_max_loops (the ledger's Starts). Others says
 	// its first cycle answers the other reviewers' items alone, magnum's
 	// review having found nothing (fix_others.go): a turn whose read of them
-	// fails, or shows nothing waiting, gets no prompt.
-	Look   bool `json:"look,omitempty"`
-	Others bool `json:"others,omitempty"`
+	// fails, or shows nothing waiting, gets no prompt. NoReview says the loop
+	// works on a head no review of magnum's stood at, in a manual repository
+	// (fix_manual.go): its run's PR carries no review, its prompt names none,
+	// and its push gets no re-review of magnum's, so it ends after its cycle.
+	Look     bool `json:"look,omitempty"`
+	Others   bool `json:"others,omitempty"`
+	NoReview bool `json:"no_review,omitempty"`
 	// ParkOwed is the park of the PR's fixer a loop's end could not make
 	// (its run still at work, you in its pane, herdr busy: fix_park.go),
 	// which the lane pays once nobody is at work in it (payFixParks), and
@@ -520,6 +524,17 @@ func (l fixLoop) state() fixwork.FixState {
 // last cycle's or carried ones.
 func (l fixLoop) calls() bool { return len(l.NeedsYou) > 0 || len(l.Carried) > 0 }
 
+// alone is why the loop's first cycle answers the other reviewers' items
+// (or merges the base) alone, pr being the PR its run works on: no review
+// of magnum's at pr's head in a manual repository (NoReview,
+// fix_manual.go), else magnum's review of it that found nothing.
+func (l fixLoop) alone(pr FixPR) alone {
+	if l.NoReview {
+		return alone{on: textx.ShortSHA(pr.Head), unreviewed: true}
+	}
+	return alone{on: textx.ShortSHA(pr.Review.SHA)}
+}
+
 // loopPath is loop.json of PR work w.
 func (e *Engine) loopPath(w registry.PRWork) string {
 	return filepath.Join(e.d.Layout.FactoryPRWork(w.Repo, w.Number), fixLoopFile)
@@ -640,7 +655,8 @@ func (e *Engine) beginLoop(w registry.PRWork, by string, ci *fixwork.CIFixStart)
 		l.ForMerge = &a.Conflict
 	}
 	if a, ok := e.queuedAsk(w); ok { // fix_open_start.go: the look's start, or a fix of the other reviewers' items alone
-		l.Look, l.Others = a.Look, a.Others
+		// fix_manual.go: NoReview, no review of magnum's at the head
+		l.Look, l.Others, l.NoReview = a.Look, a.Others, a.NoReview
 		if len(a.Waits) > 0 || len(a.Carried) > 0 { // what its fixer leaves alone, and the calls beside it, carried to its end
 			l.Waits, l.Carried = a.Waits, append(slices.Clone(a.Carried), l.Carried...) // with the held threads' calls (nextLoop)
 		}

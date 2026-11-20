@@ -57,17 +57,20 @@ const opFixDecide = "factory-fix-decide"
 // decidePlan is what a decide posts and queues: its replies, the identity's
 // login and client, the PR and its work, the replies already on GitHub (by
 // thread, their links), what its y/N asks about (the PR's head and the
-// threads), and the calls it planned against (fixerCalls of the loop it
-// queues), which it records before the post (noteDecided).
+// threads), the calls it planned against (fixerCalls of the loop it
+// queues), which it records before the post (noteDecided), and whether no
+// review of magnum's stands at the head in a manual repository (unreviewed:
+// the loop it queues answers the other reviewers alone, fix_manual.go).
 type decidePlan struct {
-	decide []FixDecision
-	login  string
-	client ThreadReplier
-	pr     FixPR
-	work   registry.PRWork
-	posted map[int64]string
-	asked  FixAsked
-	calls  map[int64]time.Time
+	decide     []FixDecision
+	login      string
+	client     ThreadReplier
+	pr         FixPR
+	work       registry.PRWork
+	posted     map[int64]string
+	asked      FixAsked
+	calls      map[int64]time.Time
+	unreviewed bool
 }
 
 // fixDecide answers a ReqFixDecide on the fix lane (the file's doc): every
@@ -81,6 +84,10 @@ func (e *Engine) fixDecide(ctx context.Context, p FixDecidePayload) (string, err
 	}
 	queue := fmt.Sprintf("queue a fix of magnum's review %s on %s at %s (cycle 1 of %d)", plan.pr.Review.URL, label,
 		textx.ShortSHA(plan.pr.Head), e.fixCap(p.Repo))
+	if plan.unreviewed { // fix_manual.go: no review of magnum's to name
+		queue = fmt.Sprintf("queue a fix of the other reviewers' items on %s at %s (cycle 1 of %d)", label, textx.ShortSHA(plan.pr.Head),
+			e.fixCap(p.Repo))
+	}
 	if plan.work.Phase == registry.PRWorkQueued {
 		queue = "the fix of " + label + " in line builds them"
 	}
@@ -140,8 +147,11 @@ func (e *Engine) decidePlanOf(ctx context.Context, p FixDecidePayload) (decidePl
 		return decidePlan{}, err
 	}
 	fp, w, err := e.fixAskable(ctx, p.PRRef) // magnum's owner row, the import, your opt-out, the fixer, a loop at work, the review
-	if found, ok := errors.AsType[foundNothing](err); ok && e.decidesDefaults(found.w, p.Decide) {
-		fp, w, err = found.fp, found.w, nil // fix_defaults.go: your choice on a default is work of its own, whatever the review found
+	unreviewed := false
+	if found, ok := errors.AsType[foundNothing](err); ok && (found.unreviewed || e.decidesDefaults(found.w, p.Decide)) {
+		// fix_defaults.go: your choice on a default is work of its own, whatever the review found; fix_manual.go: so is your
+		// decision in another reviewer's thread on a head magnum has not reviewed in a manual repository
+		fp, w, err, unreviewed = found.fp, found.w, nil, found.unreviewed
 	}
 	if err != nil {
 		return decidePlan{}, nothing(err)
@@ -171,7 +181,7 @@ func (e *Engine) decidePlanOf(ctx context.Context, p FixDecidePayload) (decidePl
 	}
 	plan := decidePlan{decide: p.Decide, login: login, client: client, pr: fp, work: w, posted: map[int64]string{},
 		asked: FixAsked{Ref: label, Kind: ReqFixDecide, Head: fp.Head, Threads: decideThreads(p.Decide), At: e.now().UTC()},
-		calls: e.fixerCalls(w, next)}
+		calls: e.fixerCalls(w, next), unreviewed: unreviewed}
 	decided := read.items.AllDecisions()
 	for _, d := range p.Decide {
 		i := slices.IndexFunc(read.items.Threads, func(t fixwork.ExternalThread) bool { return t.CommentID == d.Thread })

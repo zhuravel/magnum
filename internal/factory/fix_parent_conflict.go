@@ -107,15 +107,28 @@ func (e *Engine) noteConflictAsk(w registry.PRWork, fp FixPR, c *fixwork.Conflic
 }
 
 // foundNothing is fixAskable's refusal of a fix whose last review of
-// magnum's found nothing to fix: fixQueue and the plan look at whether the
-// PR conflicts with its base, work for a fix alone (askConflict).
+// magnum's found nothing to fix, or (unreviewed) of a fix on a head magnum
+// has not reviewed in a manual repository (fix_manual.go): fixQueue and the
+// plan look at the other reviewers' items and whether the PR conflicts with
+// its base, work for a fix alone (askNothing, askConflict).
 type foundNothing struct {
-	fp  FixPR
-	w   registry.PRWork
-	why string
+	fp         FixPR
+	w          registry.PRWork
+	why        string
+	unreviewed bool
 }
 
 func (f foundNothing) Error() string { return f.why }
+
+// alone is why the fix's whole work is the other reviewers' items or the
+// merge: the review that found nothing, or the head magnum has not
+// reviewed.
+func (f foundNothing) alone() alone {
+	if f.unreviewed {
+		return alone{on: textx.ShortSHA(f.fp.Head), unreviewed: true}
+	}
+	return alone{on: textx.ShortSHA(f.fp.Review.SHA)}
+}
 
 // askConflict is the ask's look at whether PR work w's head (fp, magnum's
 // registry's) conflicts with its base, for a fix whose review found nothing
@@ -141,14 +154,14 @@ func (e *Engine) askConflict(ctx context.Context, fp FixPR, w registry.PRWork) (
 	return &c, nil
 }
 
-// conflictWords says what a fix for the merge alone does, in its answer:
-// "the fixer merges master at c0c0c0c (2 conflicting files): magnum's
-// review of a1b2c3d found nothing"; below the floor, that it looks at the
-// base when it starts.
-func conflictWords(c fixwork.Conflict, review string) string {
+// conflictWords says what a fix for the merge alone does, in its answer
+// (a: why the merge is its whole work): "the fixer merges master at c0c0c0c
+// (2 conflicting files): magnum's review of a1b2c3d found nothing"; below
+// the floor, that it looks at the base when it starts.
+func conflictWords(c fixwork.Conflict, a alone) string {
 	if c.SHA == "" {
 		return fmt.Sprintf("the fixer merges %s if the PR conflicts with it when the fix starts (the GitHub budget is low, so nothing was "+
-			"fetched now): magnum's review of %s found nothing", c.Base, textx.ShortSHA(review))
+			"fetched now): %s", c.Base, a.why())
 	}
-	return fmt.Sprintf("the fixer %s: magnum's review of %s found nothing", c.Words(), textx.ShortSHA(review))
+	return fmt.Sprintf("the fixer %s: %s", c.Words(), a.why())
 }

@@ -53,7 +53,11 @@ func (e *Engine) lookRead(ctx context.Context, s *lookStep, reads *int) {
 	}
 	w := s.c.in.w
 	f.Described = f.Sum != nil && e.reviewDescribes(w.Repo, w.Number, f.Sum.SHA) // the review's Description line is work
-	f.Items = append(slices.Clone(l.Read.Others), fixwork.MagnumItemsOf(l.Read.Mine, f.Sum, handed, openFixConflict(l.Conflict, pr.HeadSHA),
+	mine := l.Read.Mine
+	if f.Manual && f.Sum == nil { // fix_manual.go: an older head's review of magnum's is no work and no wait in a manual repository
+		mine = nil
+	}
+	f.Items = append(slices.Clone(l.Read.Others), fixwork.MagnumItemsOf(mine, f.Sum, handed, openFixConflict(l.Conflict, pr.HeadSHA),
 		pr.HeadSHA, optional, f.Described)...)
 	if f.Attention == attention.KindFix && !f.Failed && len(f.Cut) == 0 { // your decisions answer the fixer's calls
 		msg, decided := store.Deref(pr.LastError), func(root int64) bool { return fixwork.DecisionOf(f.Items, root) }
@@ -112,11 +116,13 @@ func openWhole(r fixwork.LedgerRead, fp, head string) (whole, failed bool) {
 // readWanted reports whether the look's read of GitHub can change f's
 // verdict: the look covers the PR, no loop runs or is held, no stalemate
 // waits, magnum is done at the head (one that needs attention after a
-// review of the head is) and has no replies to re-decide, unless the
-// look's own raise holds the PR. Otherwise the read waits, and spends no
-// GitHub budget on a PR whose verdict it cannot move.
+// review of the head is; in a manual repository, no round of the head you
+// asked for runs: fixwork.MagnumDue) and has no replies to re-decide (none
+// in a manual repository, where no reply round comes by itself), unless
+// the look's own raise holds the PR. Otherwise the read waits, and spends
+// no GitHub budget on a PR whose verdict it cannot move.
 func readWanted(f fixwork.Facts) bool {
-	if f.Off != "" || f.Fix != nil || f.FixBad || f.Held != "" || len(f.Stalemate) > 0 || f.Pending > 0 && !f.Raised {
+	if f.Off != "" || f.Fix != nil || f.FixBad || f.Held != "" || len(f.Stalemate) > 0 || f.Pending > 0 && !f.Raised && !f.Manual {
 		return false
 	}
 	if f.PR.State == store.PRNeedsAttention { // its leftovers, and the lift, need the read

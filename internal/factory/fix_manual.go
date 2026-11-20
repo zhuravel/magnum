@@ -1,0 +1,184 @@
+package factory
+
+// A person's review on your own PR in a manual repository (DECISIONS "A
+// person's review on your own PR in a manual repository"; the operator's
+// decision of 2026-11-20). In a repository of its watch's manual_repos
+// magnum reviews a PR only when you ask, so its own review is no part of a
+// fix loop there: on your own PR of such a repository with no review of
+// magnum's that stands at its head (its own head's, or an older head's
+// whose verdict the head kept: FixLook.Stands; a review of an older head is
+// none, and its findings are neither work nor a wait), a fix answers the
+// other reviewers' items alone, through the others-alone path
+// (fix_others.go: othersOrMerge, othersAlone), and merges the base alone
+// when the PR conflicts with it and no item waits. `magnum fix` and the
+// board's f ask it (fixAskable, unreviewedAsk), and under autofix = "open"
+// the look starts it (fixwork.Facts.Manual: the settle waits for no review
+// of magnum's but a round of the head you asked for, and magnum_late_after
+// never fires there), with every guard the look has. Such a PR is
+// ineligible in magnum's registry ("manual repository (manual_repos)"),
+// a reason that hides every later filter, so the factory covers it only when
+// eligibility.Classify with the manual rule waived lets it through
+// (manualCovers; never the reason's text): never a bot's, a skip_authors
+// author's, one with a skip_labels label, a draft, a fork's, a departed
+// author's, nor yours where the watch leaves your PRs out (include_own); and
+// only your own (manualRefusal). The loop's record (fixLoop.NoReview) says
+// it has no review: the run's PR carries none (withoutReview), its turn's
+// prompt names none (FixPromptInput.NoReview), magnum's files of an older
+// head's review are not placed beside its report, and its push gets no
+// re-review of magnum's: the loop ends after its cycle (unreviewedPushed),
+// and the next person's review or comment starts a new one, while an item
+// the fixer left you stays handed (the look's rule 8). A review of magnum's
+// that stands at the head (you asked with r) makes the loop today's, with
+// magnum's findings and the re-review. The factory's local review of the
+// fixer's commits (HoldPush) runs as in every loop: it posts nothing.
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/eligibility"
+	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/fixwork"
+	"github.com/zhuravel/magnum/internal/github"
+	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/textx"
+)
+
+// manualRepo reports whether repo (owner/name) is in its watch's
+// manual_repos.
+func (e *Engine) manualRepo(repo string) bool {
+	w := e.cfg.WatchFor(repo)
+	_, name, _ := strings.Cut(repo, "/")
+	return w != nil && w.ManualRepo(name)
+}
+
+// manualCovers is the decision of watch's filters on pr, of repository
+// full, with the manual rule waived (eligibility.Classify, whose Repo ""
+// is never a manual repository): every other filter, in Classify's order.
+func (e *Engine) manualCovers(watch config.Watch, full string, pr store.PR) eligibility.Decision {
+	login := store.Deref(pr.AuthorLogin)
+	bot := github.IsBot(store.Deref(pr.AuthorType), login)
+	return eligibility.Classify(watch, eligibility.PRFacts{Number: pr.Number, AuthorLogin: login, AuthorIsBot: bot,
+		AllowedBot: bot && e.cfg.AllowsBotAuthor(full, login), IsDraft: pr.IsDraft, IsCrossRepo: pr.IsCrossRepo,
+		AuthorAssociation: store.Deref(pr.AuthorAssociation), Labels: pr.Labels, Own: login != "" && e.cfg.SelfMatch()(login), Muted: pr.Muted})
+}
+
+// manualRefusal is why the factory leaves pr (ref's) alone in a manual
+// repository with no review of magnum's at its head, nil when it covers
+// it: your own PR alone, and only one its watch's other filters let
+// through (manualCovers).
+func (e *Engine) manualRefusal(ref PRRef, pr store.PR) error {
+	watch := e.cfg.WatchFor(ref.Repo)
+	author := store.Deref(pr.AuthorLogin)
+	switch {
+	case watch == nil:
+		return fmt.Errorf("%s is not watched (no [[watch]] covers it)", ref.Repo)
+	case author == "" || !e.cfg.SelfMatch()(author):
+		return fmt.Errorf("%s is %s's, not yours: in a manual repository the factory answers the other reviewers of your own PRs alone",
+			prLabel(ref), cmp.Or(author, "someone else"))
+	}
+	if d := e.manualCovers(*watch, ref.Repo, pr); !d.Eligible {
+		return fmt.Errorf("%s: its watch leaves it out (%s), so the factory answers none of its reviewers without magnum's review; `magnum "+
+			"review %s` reviews it", prLabel(ref), d.Reason, prLabel(ref))
+	}
+	return nil
+}
+
+// manualCovered reports whether the look covers pr, of repository full,
+// which is ineligible for its manual repository alone: your own PR its
+// watch's other filters let through (manualRefusal).
+func (e *Engine) manualCovered(full string, pr store.PR) bool {
+	return e.manualRefusal(PRRef{Repo: full, Number: pr.Number}, pr) == nil
+}
+
+// unreviewedAsk reports whether a fix asked of PR ref answers the other
+// reviewers alone because ref's repository is manual and no review of
+// magnum's stands at its head (magnum's registry read now, FixLook), or
+// why such a fix is refused there (manualRefusal); a read of magnum's
+// registry that fails refuses too. A PR of any other repository, and one
+// magnum reviewed at the head, is no such fix: false, nil.
+func (e *Engine) unreviewedAsk(ctx context.Context, ref PRRef) (bool, error) {
+	if !e.manualRepo(ref.Repo) {
+		return false, nil
+	}
+	look, err := e.d.Fixes.FixLook(ctx, ref)
+	switch {
+	case err != nil:
+		return false, fmt.Errorf("magnum's registry cannot read %s (%w): nothing was done; ask again", prLabel(ref), err)
+	case !look.Found:
+		return false, fmt.Errorf("magnum's registry has no %s", prLabel(ref))
+	case look.Stands != nil: // you asked magnum's review of the head (r): the loop is today's, on its findings
+		return false, nil
+	}
+	return true, e.manualRefusal(ref, look.PR)
+}
+
+// unreviewedStands is why PR work w's queued fix on a head no review of
+// magnum's stood at (fixAsk.NoReview) does not start (fixStartable), each
+// dropping it: magnum reviewed the head since (you asked with r: its
+// findings come first, and `magnum fix` asks a fix of them), the repository
+// is no longer manual, or the factory no longer covers the PR there
+// (manualRefusal). A read that fails is tried again.
+func (e *Engine) unreviewedStands(ctx context.Context, w registry.PRWork, ref PRRef) startRefusal {
+	const lead = "the fix on a head magnum had not reviewed is dropped: "
+	if !e.manualRepo(ref.Repo) {
+		return startRefusal{why: lead + ref.Repo + " is no longer in its watch's manual_repos", dropped: true}
+	}
+	look, err := e.d.Fixes.FixLook(ctx, ref)
+	switch {
+	case err != nil:
+		return startRefusal{why: "magnum's registry cannot read the PR (" + err.Error() + ")", retry: true}
+	case !look.Found:
+		return startRefusal{why: "magnum's registry has the PR closed or has no row of it"}
+	case look.Stands != nil:
+		return startRefusal{why: fmt.Sprintf("%smagnum reviewed %s since; `magnum fix %s` asks a fix of its review", lead,
+			textx.ShortSHA(look.Stands.SHA), workKey(w)), dropped: true}
+	}
+	if err := e.manualRefusal(ref, look.PR); err != nil {
+		return startRefusal{why: lead + err.Error(), dropped: true}
+	}
+	return startRefusal{}
+}
+
+// withoutReview is fp, the PR a loop with no review of magnum's works on
+// (fixLoop.NoReview), with no review: an older head's review of magnum's is
+// none of its work, and nothing of the loop names it (the prompt, the
+// files beside its report, its cycle's record, the local round's text).
+func withoutReview(fp FixPR) FixPR {
+	fp.HasReview, fp.Review = false, store.ReviewSummary{}
+	return fp
+}
+
+// unreviewedPushed ends PR work w's loop l on a head no review of magnum's
+// stood at (NoReview), whose fixer's push t GitHub confirmed: no re-review
+// of magnum's is asked (magnum reviews the repository's PRs only when you
+// ask), the pushed head joins the factory's pushes (the look's fixer heads,
+// which hands_off_after_push holds no start on), and the loop ends, needing
+// you for the calls its fixer left and the ones it carries, quietly
+// otherwise. The answer under a colleague's change request and the review
+// request (fix_summary.go) are the look's, once every thread of the review
+// has its answer; the next person's review or comment starts a new loop.
+func (e *Engine) unreviewedPushed(ctx context.Context, w registry.PRWork, l fixLoop, t fixerTurn) {
+	if !slices.ContainsFunc(w.Pushed, func(p fixwork.CIPush) bool { return p.Head == t.Confirmed }) {
+		pushed := append(slices.Clone(w.Pushed), fixwork.CIPush{Head: t.Confirmed, At: e.now().UTC()})
+		if err := e.reg.UpdatePRWork(ctx, w.ID, nil, "", func(u *registry.PRWorkUpdate) {
+			u.Pushed(pushed)
+			u.Worked()
+		}); err != nil {
+			e.log.Warn("fix lane: record the push of a loop with no review", "work", w.ID, "err", err)
+		}
+	}
+	key := workKey(w)
+	if l.calls() {
+		e.endFixLoop(ctx, w, loopEnding{kind: "fix.needs_you", cause: causeNeedsYou,
+			msg: "fix: " + fixwork.LoopNeedsText(l.Carried, l.NeedsYou, l.answeredSet(), l.Report, e.prURLOf(ctx, w), key, len(l.Carried) > 0)})
+		return
+	}
+	e.endFixLoop(ctx, w, loopEnding{kind: "fix.ended", msg: fmt.Sprintf("the fix loop ends: the fixer pushed %s and answered the other "+
+		"reviewers' items; no re-review of magnum's follows in a manual repository (`magnum review %s` reviews it)", textx.ShortSHA(t.Confirmed),
+		key)})
+}

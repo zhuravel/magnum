@@ -15,7 +15,9 @@ package factory
 // the base then. A read that failed, one GitHub cut short and nothing that
 // waits refuse, in the engine's words; a turn of such a fix whose read
 // fails, or whose file cannot be written beside its report, gets no
-// prompt, and its loop fails saying so.
+// prompt, and its loop fails saying so. A head magnum has not reviewed in a
+// manual repository takes the same path (fix_manual.go), in words that name
+// no review (alone).
 
 import (
 	"context"
@@ -41,47 +43,94 @@ type nothingToFix struct {
 
 func (n nothingToFix) Error() string { return n.why }
 
-// cleanAsk is what a fix asked on a review of magnum's that found nothing
-// starts for (askNothing): the other reviewers' items that wait for an
-// answer (others, their count), or the merge of the base alone (conflict),
-// or, held below the GitHub floor, both looked at when it starts (low:
-// conflict names the base alone).
+// cleanAsk is what a fix asked on a review of magnum's that found nothing,
+// or on a head magnum has not reviewed in a manual repository
+// (fix_manual.go), starts for (askNothing): the other reviewers' items that
+// wait for an answer (others, their count), or the merge of the base alone
+// (conflict), or, held below the GitHub floor, both looked at when it
+// starts (low: conflict names the base alone); alone says why they are the
+// fix's whole work.
 type cleanAsk struct {
 	others   int
 	conflict *fixwork.Conflict
 	low      bool
+	alone    alone
 }
 
-// words say what a fix asked on a review that found nothing does, in its
-// answer and its plan ("" for a fix of magnum's review): "the fixer
-// answers the other reviewers' 1 unanswered thread or comment: magnum's
-// review of a1b2c3d found nothing"; the merge alone (conflictWords); held
-// below the floor, that it reads them when it starts.
-func (a cleanAsk) words(review string) string {
-	short := textx.ShortSHA(review)
+// alone is why a fix's whole work is the other reviewers' items, or the
+// merge of a base the PR conflicts with: magnum's review on on (its short
+// SHA) found nothing, or (unreviewed) magnum has not reviewed the head on,
+// in a manual repository, where it reviews only when you ask
+// (fix_manual.go). Its words never name a review that is not there.
+type alone struct {
+	on         string
+	unreviewed bool
+}
+
+// found is the clause of a refusal: "the review on a1b2c3d found nothing",
+// or "magnum has not reviewed a1b2c3d in this manual repository".
+func (a alone) found() string {
+	if a.unreviewed {
+		return "magnum has not reviewed " + a.on + " in this manual repository"
+	}
+	return "the review on " + a.on + " found nothing"
+}
+
+// why is the clause of an answer: "magnum's review of a1b2c3d found
+// nothing", or "magnum has not reviewed a1b2c3d: a manual repository, which
+// magnum reviews only when you ask".
+func (a alone) why() string {
+	if a.unreviewed {
+		return "magnum has not reviewed " + a.on + ": a manual repository, which magnum reviews only when you ask"
+	}
+	return "magnum's review of " + a.on + " found nothing"
+}
+
+// nothing is the refusal of such a fix while no other reviewer's item
+// waits for an answer and no conflict was found (more: why the merge could
+// not be checked, "" when it was): it says that no other reviewer waits.
+func (a alone) nothing(more string) string {
+	if a.unreviewed {
+		return fmt.Sprintf("nothing to fix: no other reviewer's thread or comment waits for an answer at %s (a manual repository, which magnum "+
+			"reviews only when you ask)%s", a.on, more)
+	}
+	return fmt.Sprintf("nothing to fix: the review on %s found nothing and no other reviewer's thread or comment waits for an answer%s", a.on,
+		more)
+}
+
+// words say what a fix asked on a review that found nothing, or on a head
+// magnum has not reviewed in a manual repository, does, in its answer and
+// its plan ("" for a fix of magnum's review): "the fixer answers the other
+// reviewers' 1 unanswered thread or comment: magnum's review of a1b2c3d
+// found nothing"; the merge alone (conflictWords); held below the floor,
+// that it reads them when it starts.
+func (a cleanAsk) words() string {
 	switch {
 	case a.others > 0:
-		return fmt.Sprintf("the fixer answers the other reviewers' %s: magnum's review of %s found nothing",
-			textx.Count(a.others, "unanswered thread or comment", "unanswered threads or comments"), short)
+		return fmt.Sprintf("the fixer answers the other reviewers' %s: %s",
+			textx.Count(a.others, "unanswered thread or comment", "unanswered threads or comments"), a.alone.why())
 	case a.low && a.conflict != nil:
 		return "the fixer answers the other reviewers' items that wait for an answer when the fix starts, else " +
-			strings.TrimPrefix(conflictWords(*a.conflict, review), "the fixer ")
+			strings.TrimPrefix(conflictWords(*a.conflict, a.alone), "the fixer ")
 	case a.low:
-		return fmt.Sprintf("the fixer answers the other reviewers' items that wait for an answer when the fix starts (the GitHub budget is "+
-			"low, so nothing was read now): magnum's review of %s found nothing", short)
+		return "the fixer answers the other reviewers' items that wait for an answer when the fix starts (the GitHub budget is " +
+			"low, so nothing was read now): " + a.alone.why()
 	case a.conflict != nil:
-		return conflictWords(*a.conflict, review)
+		return conflictWords(*a.conflict, a.alone)
 	}
 	return ""
 }
 
-// othersOrMerge decides a fix on a review of magnum's at on (its short SHA)
-// that found nothing, in the engine's order (othersWaiting): ok with
-// others, the other reviewers' items read shows unanswered; else the merge
-// of the base alone when merge finds a conflict (conflict), merge's error
-// being why the merge could not be checked; else why not: a read that
-// failed or that GitHub cut short, in the engine's words, or nothingToFix.
-func othersOrMerge(label, on string, read externalRead, merge func() (*fixwork.Conflict, error)) (others int, conflict *fixwork.Conflict, err error) {
+// othersOrMerge decides a fix whose whole work is the other reviewers'
+// items or the merge (a: a review of magnum's that found nothing, or a head
+// it has not reviewed in a manual repository), in the engine's order
+// (othersWaiting): ok with others, the other reviewers' items read shows
+// unanswered; else the merge of the base alone when merge finds a conflict
+// (conflict), merge's error being why the merge could not be checked; else
+// why not: a read that failed or that GitHub cut short, in the engine's
+// words, or nothingToFix.
+func othersOrMerge(label string, a alone, read externalRead, merge func() (*fixwork.Conflict, error)) (others int, conflict *fixwork.Conflict,
+	err error) {
 	if read.err == nil {
 		// fix_defaults.go: your decision in one of magnum's threads (a default you overturn) is work too
 		if threads, conversation := read.items.Unanswered(); threads+conversation+len(read.items.Decisions) > 0 {
@@ -98,25 +147,25 @@ func othersOrMerge(label, on string, read externalRead, merge func() (*fixwork.C
 	}
 	switch {
 	case read.err != nil:
-		return 0, nil, fmt.Errorf("%s: the review on %s found nothing, and the other reviewers' threads and comments could not be read: %s%s", label,
-			on, textx.Clip(oneLine(read.err.Error()), 300), why)
+		return 0, nil, fmt.Errorf("%s: %s, and the other reviewers' threads and comments could not be read: %s%s", label, a.found(),
+			textx.Clip(oneLine(read.err.Error()), 300), why)
 	case len(read.cut) > 0:
-		return 0, nil, fmt.Errorf("%s: the review on %s found nothing, and the other reviewers' threads and comments could not all be read (%s); "+
-			"answer them by hand%s", label, on, strings.Join(read.cut, ", "), why)
+		return 0, nil, fmt.Errorf("%s: %s, and the other reviewers' threads and comments could not all be read (%s); answer them by hand%s", label,
+			a.found(), strings.Join(read.cut, ", "), why)
 	}
-	return 0, nil, nothingToFix{why: fmt.Sprintf("nothing to fix: the review on %s found nothing and no other reviewer's thread or comment waits "+
-		"for an answer%s", on, why), unchecked: unchecked != nil}
+	return 0, nil, nothingToFix{why: a.nothing(why), unchecked: unchecked != nil}
 }
 
 // askNothing is the ask of a fix on PR work w's review of magnum's that
-// found nothing (nothing: fixAskable's refusal; the file's doc): below the
+// found nothing, or on its head magnum has not reviewed in a manual
+// repository (nothing: fixAskable's refusal; the file's doc): below the
 // floor, or a read the rate limit refused, the fix is held (low: queued,
 // the others read and the base looked at when it starts); else the other
 // reviewers' items read now as the poll identity, then the conflict
 // (askConflict), then the refusal.
 func (e *Engine) askNothing(ctx context.Context, nothing foundNothing) (cleanAsk, error) {
-	fp, w := nothing.fp, nothing.w
-	held := cleanAsk{low: true}
+	fp, w, a := nothing.fp, nothing.w, nothing.alone()
+	held := cleanAsk{low: true, alone: a}
 	if fp.BaseRef != "" && e.mergeGit() != nil && e.d.Copies != nil {
 		held.conflict = &fixwork.Conflict{Base: fp.BaseRef} // the step looks when the fix starts
 	}
@@ -131,16 +180,18 @@ func (e *Engine) askNothing(ctx context.Context, nothing foundNothing) (cleanAsk
 			return held, nil
 		}
 	}
-	others, c, err := othersOrMerge(prLabel(PRRef{Repo: w.Repo, Number: w.Number}), textx.ShortSHA(fp.Review.SHA), read,
+	others, c, err := othersOrMerge(prLabel(PRRef{Repo: w.Repo, Number: w.Number}), a, read,
 		func() (*fixwork.Conflict, error) { return e.askConflict(ctx, fp, w) })
 	if err != nil {
 		return cleanAsk{}, err
 	}
-	return cleanAsk{others: others, conflict: c}, nil
+	return cleanAsk{others: others, conflict: c, alone: a}, nil
 }
 
 // lookAlone is the look's start on the step's review of magnum's that found
-// nothing (othersOrMerge): the other reviewers' items of this tick's read of
+// nothing, or on a head magnum has not reviewed in a manual repository (the
+// step's Sum nil there: fix_manual.go), by othersOrMerge: the other
+// reviewers' items of this tick's read of
 // the look, else of a read of its own as the poll identity (the engine's
 // prepareFix read again when the look did not); else the conflict of the
 // look's last check of the base (never a fetch: a look's start adds none to
@@ -152,7 +203,11 @@ func (e *Engine) lookAlone(ctx context.Context, s *lookStep, w registry.PRWork) 
 		read = &r
 	}
 	pr := s.f.PR
-	n, c, err := othersOrMerge(prLabel(PRRef{Repo: w.Repo, Number: w.Number}), textx.ShortSHA(s.f.Sum.SHA), *read,
+	a := alone{on: textx.ShortSHA(pr.HeadSHA), unreviewed: true}
+	if s.f.Sum != nil {
+		a = alone{on: textx.ShortSHA(s.f.Sum.SHA)}
+	}
+	n, c, err := othersOrMerge(prLabel(PRRef{Repo: w.Repo, Number: w.Number}), a, *read,
 		func() (*fixwork.Conflict, error) {
 			if cf := openFixConflict(s.l.Conflict, pr.HeadSHA); cf.SHA != "" {
 				return &cf, nil
@@ -166,16 +221,17 @@ func (e *Engine) lookAlone(ctx context.Context, s *lookStep, w registry.PRWork) 
 }
 
 // othersAlone checks a turn's read of the other reviewers' items for a loop
-// whose first cycle answers them alone (l.Others: magnum's review found
-// nothing): the read must have worked and show an item that waits for an
-// answer, else the fixer, who would have nothing to do, gets no prompt.
-func othersAlone(read externalRead, on string) error {
+// whose first cycle answers them alone (l.Others: a, magnum's review found
+// nothing, or it has not reviewed the head in a manual repository): the
+// read must have worked and show an item that waits for an answer, else
+// the fixer, who would have nothing to do, gets no prompt.
+func othersAlone(read externalRead, a alone) error {
 	if read.err != nil {
-		return fmt.Errorf("the other reviewers' threads and comments, all the fixer would answer (the review on %s found nothing), could not be "+
-			"read: %s", on, fixwork.UnreadCause(read.err))
+		return fmt.Errorf("the other reviewers' threads and comments, all the fixer would answer (%s), could not be read: %s", a.found(),
+			fixwork.UnreadCause(read.err))
 	}
 	if threads, conversation := read.items.Unanswered(); threads+conversation+len(read.items.Decisions) == 0 {
-		return fmt.Errorf("nothing to fix: the review on %s found nothing and no other reviewer's thread or comment waits for an answer", on)
+		return errors.New(a.nothing(""))
 	}
 	return nil
 }
