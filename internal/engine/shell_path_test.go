@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -143,5 +144,58 @@ func TestTheShellPATHRetryEndsWithTheDaemon(t *testing.T) {
 		h.startup()
 		h.e.stopShellPATHRetry()
 		h.e.shellWG.Wait()
+	}
+}
+
+// A daemon's stop waits for the retry of the login shell's PATH in flight
+// (shutdownWait bounds it), so a shell the retry asked is ended before the
+// process is: Run, stopped while the retry's shell hangs, returns only once
+// it ended. The stop's signal that it waits for the retry (shellWaiting)
+// comes from the wait itself, so the row needs no time: a stop that does not
+// wait for the retry never signals, and Run returns first, with the shell
+// still held.
+func TestRunReturnsOnlyOnceTheShellPATHRetryInFlightEnds(t *testing.T) {
+	h := newHarness(t)
+	gate, started, waiting := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	release := func() { once.Do(func() { close(gate) }) }
+	t.Cleanup(release) // before the harness's cleanup, which waits for the retry and the run
+	h.e.shellWaiting = func() { close(waiting) }
+	retry := func(ctx context.Context, _ func(context.Context, ShellPATH)) {
+		close(started)
+		<-ctx.Done()
+		<-gate // the shell asked when the stop came ends only when the gate opens
+	}
+	ctx, stop := context.WithCancel(h.ctx)
+	defer stop()
+	done := h.goRun(ctx, Options{NoSignals: true, ShellPATHRetry: retry,
+		ShellPATH: &ShellPATH{Shell: "zsh", Failed: "answered nothing in 20s, nor in 40s on a second try", Tries: 2,
+			Next: h.clock.Now().Add(time.Minute)}})
+	select {
+	case <-started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the daemon never started the retry of the login shell's PATH")
+	}
+	stop() // the daemon stops while the retry's shell hangs
+	select {
+	case err := <-done:
+		t.Fatalf("Run returned (%v) while the retry of the login shell's PATH was in flight, its stop never waiting for it", err)
+	case <-waiting:
+	case <-time.After(shutdownWait + 10*time.Second):
+		t.Fatal("the stop never began to wait for the retry of the login shell's PATH, nor did Run return")
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("Run returned (%v) while the stop waited for the retry of the login shell's PATH", err)
+	default:
+	}
+	release()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(shutdownWait + 10*time.Second):
+		t.Fatal("Run did not return once the retry of the login shell's PATH ended")
 	}
 }

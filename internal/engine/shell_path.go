@@ -164,6 +164,18 @@ func (e *Engine) stopShellPATHRetry() {
 	}
 }
 
+// waitShellPATHRetry is the stop's wait for the retry of the login shell's
+// PATH (shutdown's, within shutdownWait): it returns once the retry ended,
+// so a shell it asked is ended before the process is, and at once when none
+// ran. It first tells shellWaiting, a test's seam, that the stop waits for
+// the retry: the same call waits, so a stop without the wait never tells it.
+func (e *Engine) waitShellPATHRetry() {
+	if e.shellWaiting != nil {
+		e.shellWaiting()
+	}
+	e.shellWG.Wait()
+}
+
 // retriedShellPATH records the state a retry of the login shell's PATH
 // reached, after the start's in the same row: a failed try only there (its
 // tries and the next one's time; no event, no warning per try), the PATH

@@ -20262,7 +20262,12 @@ skill versions); people add theirs to the sections before it, at the end of the 
     meets one of those is the last.
   - The review daemon's engine runs the retry (engine.Options.ShellPATHRetry) on a goroutine of its own right
     after it recorded the start's read, and its shutdown (and the test harness's stop) ends it and waits for it;
-    with --once it starts none. Each state a retry reaches goes through the engine's writer of
+    with --once it starts none. A row holds that wait (the review's P3-1: with it cut from shutdown, the whole
+    engine package passed, because the retry its row ran ended at the stop and the harness waits for the retry
+    itself): Run, stopped while the retry's shell hangs, returns only once the retry ended (or after
+    shutdownWait). The stop's wait (waitShellPATHRetry) tells a test's seam (shellWaiting) that it waits, in
+    the same call, so the row needs no time: a stop that does not wait never tells it, and Run returns first,
+    the shell still held. Each state a retry reaches goes through the engine's writer of
     KVDaemonShellPATH, after the start's, so a retry never comes before the start's record and the older
     failure never overwrites it. The factory runs it off its loop at its startup (factory.Deps.ShellPATHRetry,
     goBackground: a drain and the stop end it), and each state rewrites its record in the agents store
@@ -20300,8 +20305,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestAShellThatPrintsNoPATHIsNotRetried, TestStatusSaysTheShellPATHCameOnARetry,
     TestStatusSaysWhenTheNextShellPATHTryIs, TestTheFactoryAndTheReviewDaemonShareTheShellPATHRetry,
     TestDoctorWarnsWhileTheDaemonsShellPATHReadFails and TestDoctorFindsRedisCLIOnTheFactorysPATHAfterARetry
-    (internal/cli); TestThreeFailedShellPATHRetriesAddNoEvent and TestTheShellPATHRetryEndsWithTheDaemon
-    (internal/engine); TestAFactoryClaimWaitsWhileRedisCliIsMissingAndThePATHReadFailed and
+    (internal/cli); TestThreeFailedShellPATHRetriesAddNoEvent, TestTheShellPATHRetryEndsWithTheDaemon and
+    TestRunReturnsOnlyOnceTheShellPATHRetryInFlightEnds (internal/engine);
+    TestAFactoryClaimWaitsWhileRedisCliIsMissingAndThePATHReadFailed and
     TestTheFactoryReadsTheShellPATHAgainOffItsLoop (internal/factory). No migration, no new key.
 
 ## The factory (2026-11-03)
