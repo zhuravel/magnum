@@ -638,6 +638,10 @@ type statusFixLoop struct {
 	Unread       string              `json:"unread,omitempty"`
 	OnYourPrompt string              `json:"on_your_prompt,omitempty"`
 	Starts       string              `json:"starts,omitempty"`
+	// Defaults are the author's calls whose safer option the factory's
+	// fixers took by default (factoryread.FixLoop.Defaults): information
+	// with their threads, no call, whatever the loop does now.
+	Defaults []attention.FixCall `json:"defaults,omitempty"`
 }
 
 type statusSession struct {

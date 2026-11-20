@@ -34124,6 +34124,290 @@ skill versions); people add theirs to the sections before it, at the end of the 
       the loop as a failed start, never a wait of its own. Only the backoff bounds the tries, with one alert per
       head and cause; a claim that tells the machine's refusal apart and waits for it, holding nothing meanwhile,
       is still to come.
+- **The fixer takes the safer option of an author's call and goes on, and a colleague's change request gets one
+  answer and a new review request** (2026-11-20, the operator's decision of 2026-11-19, his own answer "do as
+  recommended": on an (a)/(b) call with a clearly smaller, safer option the fixer takes it, builds it, says so in its
+  reply, and he can overturn it; it still stops for new storage, for reversing one of his own decisions and for two
+  reviewers who disagree; when every inline thread of a colleague's review that requests changes or comments has an
+  answer, one reply under its summary lists each thread's outcome, and magnum asks that colleague to review again, as
+  the factory App). A fixer left 8 calls under Needs you; most were (a)/(b) choices with one clearly smaller, safer
+  option (keep the live behavior, add a review blocker instead of supporting a rare case, keep a view as it is), the
+  loop held on them for hours, and he later took the safer option on every one; two really were his (a new column, a
+  reversal of a decision he had recorded). And a colleague's change request had a summary and 11 inline threads: the
+  first fixer judged that the summary asked for nothing beyond its threads and posted no reply, as the skill said;
+  every thread got its answer during the loop, but only a reply closes a person's item, so from the next cycle on the
+  summary was `waits`, every later fixer left it, the look raised it ("1 item the fixer left needs you"), the change
+  request still blocked the PR, and nobody asked the colleague to look again.
+  - The rule (skills/magnum-fix/SKILL.md, section 4, step 7, under the policy's opening, so a `held` thread is never
+    defaulted). When the prompt allows it, a call of step 6 (a P0 to P2 whose Fix ends with the author's call, or an
+    external item's product or business-logic choice) whose options include one that is clearly smaller and safer,
+    and that is in none of the stop classes, is the fixer's: it takes that option, builds it, replies in its thread
+    and lists it under a new report section, `## Defaults taken`, never under `## Needs you`. Clearly smaller and
+    safer: it changes less than every other option, risks less, and leaves out nothing the author could not add later
+    with one more fix (it keeps today's behavior, refuses a rare case with a clear message, or defers a cosmetic or
+    reporting change), with three examples. Today's behavior is the base branch's, never the PR's own code the
+    finding says is wrong, and on a P0 or P1 only an option that removes the harm can be the default (FA1). The stop
+    classes stay under Needs you: new storage (a schema change, a migration, a new persisted field or record),
+    reversing one of the operator's decisions (one the PR, its ADRs or the repository's decision records name as his),
+    and two reviewers who disagree, which the fixer's files show as magnum's finding and another reviewer's thread on
+    the same lines pulling two ways, or, in a held cycle, a local round's finding and the review's finding on the same
+    lines (FA4; a reversal is the loop's own and held). Unsure: Needs you.
+  - The skill's other rules (FA2). Step 5 (`not a bug` or `won't fix` on a blocking finding: no reply, Needs you) now
+    says a default is no such verdict, though it keeps today's behavior: step 7 replies to it. Step 6's author's call
+    keeps its words and ends saying that step 7 may take the safer option instead, as does the external items' product
+    choice. Section 6 adds the default's reply, which starts with the form of what the fixer did (`Won't fix: default
+    taken: …` for today's behavior kept, `Fixed in <sha7>: … Default taken: …` for a change) and names the other
+    option and how the author picks it (`magnum fix <PR URL> --decide <thread>="<the other option>"`); a default's
+    thread stays open, where the author may still pick. "Reply nowhere else" stands: the default's reply is in the
+    finding's own thread, which section 6 replies in. Section 7's report has six sections.
+  - Where it applies (FA5). The rule applies only when the prompt says so (agents.FixPromptInput.TakeDefaults, the
+    fix prompt's `{{if .TakeDefaults}}` sentence): the factory's fixer gets it (fixerInput, not in its CI fix or merge
+    alone), magnum's own fix job (internal/engine, whose loop reads no such section) does not, so its fixers leave
+    every call under Needs you as before. No non-test file of internal/engine changed. Row:
+    TestOnlyAFixPromptThatSaysSoLetsTheFixerTakeADefault (internal/agents).
+  - The loop (fix_defaults.go). The report parser reads `## Defaults taken` (fixwork.FixReport.Defaults, after the
+    optional calls; a report without it reads as before) and `## Other reviewers` (FixReport.Others). The settle takes
+    each default whose thread it can place as an author's call of magnum's (the review file, else GitHub's first
+    comment of the thread on the settle's one read) or another reviewer's item the fixer was handed, never a thread
+    the loop holds; any other entry holds as a Needs you entry does, as an optional call's does. The loop records it
+    (fixLoop.Defaults: thread, link, priority, place and when the settle took it), carried by the next loop as the
+    optional calls are; it is none of keepgoing's records: not carried as a call, not held, not in Calls. fixerCalls
+    dates its thread from the settle, so your own word there after it is a decision (DecisionIn), and a default whose
+    thread the next file hands the fixer as your decision is dropped from the record: the fixer builds your choice.
+    fix.defaults names the defaults by link at the settle and, as information, at every end of the loop that took them.
+  - What magnum's judge sees (FA3). The default's reply in the thread, classed by its first words as any of the
+    fixer's (pipeline.ClassifyReply: `won't fix`, or `fixed`): a reasoned decline it honours unless it proves the
+    reason wrong (its skill's "answered"), or a fix it checks. Neither its prompt nor postreview needs a word for it
+    (TestTheReReviewReadsADefaultsReplyAsTheAuthorsSideAnswer pins the classes). When it keeps a decline open, its
+    skill has it say why in the thread (a rebuttal). When it judges a default built with a commit not fixed, it posts
+    nothing in the thread: its body lists the finding "still open despite a new reply or commit", with a link to its
+    thread. The loop tells both (the next point).
+  - The re-review's counts (FA3, FA11; the fix round of the review of 12e2d137, its P2-1 with FR1 and FR2). In the one
+    place where keepgoing counts out the reversals (reviewLeftOf, which both continueLoop and continueBeside read;
+    foundBeside unchanged), each default the re-review keeps open is counted out of the review's open findings at its
+    priority (or of their number, without priorities), once, when the review is the posted round's (the id in the
+    round end's link and the summary's, neither 0). The review keeps a default open by its thread (defaultTiesOf):
+    magnum's rebuttal there after the default (the won't-fix default it does not honour; a rebuttal before the
+    default, an earlier round's of the original finding, ties nothing), or the thread's link in the review's body
+    where the body says it is still open (the words around a link, below). 12e2d137 read the rebuttal alone, so a
+    `Fixed in <sha7>: … Default taken: …` the review judged not fixed stayed work, and the next fixer got the same
+    finding up to the cap. The body is the record because no structured one
+    ties an earlier finding to its thread: the result's previous_findings counts them by priority alone, its
+    provenance lists only the review's new findings, and stops_open only the threads marked stop. The review skill
+    names an earlier finding "still open despite a new reply or commit" with a link to its thread, and a default
+    always has the fixer's new reply, so a default it keeps open is linked there; an unchanged open finding it only
+    counts, with one link to the previous review, and that one stays real work. So the parse counts out only the
+    defaults whose thread the body links (FR2), and only where it says they are still open (below). The loop reads
+    the body from GitHub (the PR's reviews, as the poll identity, under the read's bound) only when a default that no
+    rebuttal ties sits at a priority where the review keeps findings open. It must be magnum's own review: the posted
+    round's by its id, and posted by one of magnum's logins (magnumLogins). A defaulted finding the review keeps open
+    is no work for a next cycle, and REQUEST_CHANGES made only for such defaults, or for them and reversals, starts
+    none. A default the review honoured is not in its open counts and its body does not link it as still open, so it
+    is not counted out: counting it would count out another finding. The loop's end lists the defaults as
+    information. With nothing else left it ends as done, "keeps open only 1 finding whose safer option the fixer took
+    by default".
+  - When the ties cannot be read (FR1). The review keeps findings open at a default's priority, and no tie reads them:
+    it is not the posted round's review (or the round names none), the PR's reviews do not read on GitHub, GitHub
+    lists no such review, another login posted it, it has no body, or its body links the default where its words
+    cannot be told (the words around a link, below). A guess either way breaks a rule: counting the
+    findings out could hide a real one, and a cycle on them spends the loop's cycles. So the loop guesses neither way.
+    It counts none of them out and starts no cycle, not even for new findings beside them. It ends needing you, or
+    capped at the cap with the cap's words first, as beside a reversal. Its words name the open count and the
+    defaults, and say that magnum's review could not be matched to them (unmatchedWords): "magnum's re-review of
+    <sha7> keeps 1 earlier finding open at the priority of 1 default taken (<link>), and magnum's review could not
+    be matched to the default taken (<why>): the loop counts none of them out and starts no cycle on them". This
+    replaces 12e2d137's "a review that is not the posted round's counts nothing out, as before", which ran the next
+    cycle on such a default.
+  - The words around a link (the fix round of the review of 00a59d72, its R2-1, with FB1 to FB3). The link alone was
+    wrong more often than right: in 150 of magnum's own re-review bodies, thread links sat under "Answered:" 41 times,
+    on "fixed" lines 64 times and on "still open" lines 15 times, under free-text headings, so a default magnum
+    honoured and listed with its link under "Answered:" was counted out of another real open finding at its
+    priority, and the loop ended with that finding hidden. Now a default counts as kept open only by magnum's
+    rebuttal in its thread after it, or by its link on a line, or in a list under a heading, that says it is still
+    open (threadsSaid). The still-open words are fixed, matched whole and case-insensitively: "still open" (the
+    review skill's re-review body: "still open despite a new reply or commit, each with a link to its thread"), and
+    "remain open" and "remains open" (real bodies' headings: "Earlier problems remain open:"); nothing else counts
+    ("stays open", "still-open" and "Open:" say nothing). The words of another outcome are "answered", "fixed" and
+    "honoured" (the skill's "now fixed" and "now answered", and its judge's honoured decline): a default linked there
+    is never counted out, and the open finding at its priority stays work. A heading is a line that is no list item
+    (`- `, `* `, `+ `, `1. `, `1) `), and it reaches the list items right under it, up to the next blank line or the
+    next line that is no list item (FB1). The line's words and its heading's decide together, and one that says
+    nothing leaves the other's word. Some links cannot be told, and these take FR1's end when the review keeps
+    findings open at the default's priority:
+    - a link whose line and heading say nothing: a heading that is neither, or the verdict line ("Fix 2 problems
+      before merging.") over a list (FB1);
+    - a sentence that says "open", or another outcome, beside a negation: "no", "not", "never", "none", "nothing",
+      "neither", "nor", "cannot", or a word ending in "n't" ("no longer open", "not still open", "no earlier problems
+      remain open": FB2);
+    - still open and another outcome together, in one sentence, across a line's sentences, or between a line and its
+      heading (FB2);
+    - a thread linked on two lines (FB3);
+    - a thread a still-open line links beside another (the review of f9bb87f3, its P3-1): the line may say one finding
+      open and only cite the other ("- [P2] Totals skip tax (<link>): still open, …; see also <link>"), so a default
+      magnum honoured would be counted out of the other real open finding. Each link of such a line, by its own words
+      or its heading's, is untold, whichever of them are defaults: two defaults listed on one still-open line take
+      FR1's end too, toward asking you. A list that gives each its own item still tells each, and a line of another
+      outcome with two links still counts neither out.
+    Each sentence is read apart (split at `.`, `!` or `?` before a space or the line's end, with links left out). So
+    the heading "No new problems. These earlier problems are still open:" keeps its list open, while a negation in
+    the same sentence as "still open" ("still open, the fix does not cover the API") leaves the link untold. The
+    parse never guesses toward counting out, at the cost of some ends needing you on a real still-open default. FR1's
+    words then say "magnum's review could not be matched to the default taken (review <id>'s body links it where it
+    does not say only that it is still open)". This replaces the round before's "reading the words around a link was
+    rejected: it guesses at free text": the link alone guessed worse, and these fixed words guess only toward asking
+    you.
+  - A follow-up, way (a). The review's result names its still-open earlier findings by thread (for example
+    previous_findings.open_threads, kept in store.ReviewSummary), and the loop reads that instead of the body. It is
+    not built now: the review skill is at 39,998 of its 40,000 bytes, and the record touches postreview or the
+    engine, and factoryread.
+  - --decide (FA13). While the loop runs (at work, in its re-review, its next cycle in line), `magnum fix --decide` on a
+    default's thread is refused with nothing posted, in the held thread's words and for its reason (a gh fixer at
+    work would take your reply for its own word, fixBusy). After the loop's end it takes the thread, posts your
+    reply and queues a fix, though magnum's review of the head found nothing (decidesDefaults: every decided thread a
+    default's; the clean review's start then counts magnum's threads that hold your decision as work, othersOrMerge
+    and othersAlone, so the fixer builds it). A first cycle still in line takes it, as keepgoing's rule does.
+  - The screen and `magnum status`. factoryread reads the defaults from loop.json (FixLoop.Defaults); the status card
+    lists each as "default taken at <link>: the fixer took the safer option of your call by default; `magnum fix
+    <pr> --decide <thread>="<your choice>"` picks the other one", while the loop runs and after it ended; the factory
+    screen's long form of the PR ends with them, with their links (fixwork.DefaultsWords). No call card, no
+    attention.
+  - Rows, each failing first, with its mutant: TestTheFixSkillTakesTheSaferOptionOfACallByDefault (the section's
+    words removed; the rule placed before the held sentence), TestADefaultTakenHoldsNothingBesideACall and
+    TestADefaultTakenAloneEndsTheLoopQuietly (the default counted as a call: today's end), TestADefaultOnAFindingThatIsNoCallHoldsAsACall
+    (the call check cut), TestARereviewThatKeepsOnlyADefaultOpenEndsTheLoop (the open default counted as work; the
+    posted round's review not checked, which now ends needing you by FR1; an honoured default whose thread the body
+    does not name counted out by its priority alone, while another earlier P2 stays open),
+    TestADefaultBuiltWithACommitThatTheReReviewKeepsOpenInItsBodyEndsTheLoop (the reviewer's probe, with the body it
+    names on GitHub; 12e2d137's rebuttal-only rule), TestABodyThatLinksADefaultAndCountsAnUnchangedFindingCountsOutTheDefaultAlone
+    (FR2; the default not counted out; the unchanged finding counted out too),
+    TestAReviewWhoseTiesToTheDefaultsCannotBeReadEndsTheLoopNeedingYou (FR1: a read that fails, no body, another
+    login's review, and no body at the cap, which ends capped; the default counted out by its priority; the cycle
+    started; the review's author not checked; the capped end not taken at the cap),
+    TestARebuttalBeforeTheDefaultKeepsNoDefaultOpen (the rebuttal's time not compared), TestAChangeRequestForADefaultAloneStartsNoCycle
+    (the event read alone), TestAReversalAndADefaultAloneEndTheLoopOnTheReversal (the default counted as work beside
+    the reversal), TestDecideOnADefaultWaitsForTheLoopsEndAndThenTakesIt (no refusal while the loop runs; a clean
+    review refusing the decide; a decision in magnum's thread no work), TestTheStatusCardListsTheDefaultsTheFactorysFixersTook
+    (the card or factoryread not reading them), TestAPRRowListsTheDefaultsTheFixersTook and
+    TestParseFixReportReadsTheDefaultsTakenAndTheOtherReviewers. The fix round on 00a59d72 (R2-1) adds
+    TestADefaultTheReReviewAnswersIsNotCountedOutOfAnotherOpenFinding (the reviewer's probe: every link counted as
+    kept open), TestADefaultTheReReviewCallsFixedIsNotCountedOutOfAnotherOpenFinding (the same),
+    TestTheReReviewsStillOpenWordsKeepADefaultOpen (a line and a heading over a list; the still-open words not read;
+    the heading's words not read), TestADefaultTheBodyDoesNotPlainlyKeepOpenEndsTheLoopNeedingYou (a heading that is
+    neither, the verdict line, "no earlier problems remain open", still open and fixed, two places; such a default
+    counted out; the negation not read; the mix not read; the first or the last place read alone) and
+    TestTheWordsAroundALinkInAReReviewBody (the words and the heading's reach; a reach past a blank line). The earlier
+    rows that link a still-open default (keptOpenLine) hold as they were. The review of f9bb87f3 (P3-1) adds
+    TestAStillOpenLineThatAlsoLinksTheDefaultCountsOutNoDefault (its probe, committed as a row that wants FR1's end,
+    where the probe wanted the next cycle: a cycle on an untold default is the guess FR1 rules out; mutant: today's
+    rule, every link of a still-open line kept open, the loop idle at cycle 1) and four new forms in
+    TestTheWordsAroundALinkInAReReviewBody ("see also" on a still-open line, and a list item with two links under a
+    still-open heading: both untold; one link per list item: told; two links under "Answered:": other), whose "x and
+    y: still open" row now wants both untold.
+  - The colleague's answer: the judgment (FA6). Whether a review body asks anything beyond its threads reads the
+    colleague's text, which Go never reads: the fixer judges it (`no reply: asks for nothing` under `## Other
+    reviewers`, written only after it read the body's whole text as it is now), and the settle keeps that judgment by
+    the review's id with the time of the text the turn's external file handed it open (fixLoop.Judged, carried by the
+    next loops: fixwork.JudgedReviews, judgedNow). A later judgment that it asks something (a reply of the fixer's own,
+    a call under Needs you) drops it; a body the fixer was given `waits`, or answered, it judged nothing of, and the
+    record keeps what it had: SortOpen's `waits` loses no judgment.
+  - The skill's words came one commit early (the review of 12e2d137, P3-4). The fix skill's words that magnum answers
+    such a body itself and asks its reviewer to review again (section 4's review body, section 6's "Reply nowhere
+    else") came with the branch's first commit, the defaults, while the answer and the request came with its second.
+    Both commits land together, and no daemon loads a skill from between them, so the words were left as they are,
+    rather than rewriting the first commit; this note says so.
+  - Who answers, and when: the look (fix_summary.go, from its read in fix_open_read.go), on a whole read of GitHub,
+    for a person's review body (CHANGES_REQUESTED or COMMENTED; no bot, not the PR's author, none of magnum's logins)
+    still unanswered whose recorded judgment is of its text as it is now (an edit after the judgment is a text no
+    fixer read: no answer), once every inline thread of its review is closed. Chosen over the fixer writing it in the
+    cycle that answers the last thread: from the next cycle on the summary is `waits`, and a thread you answer after the
+    loop has no fixer to answer the summary; the look reads the review's threads, its summary and the conversation
+    together when no loop runs and magnum is done at the head, and it is the one that raised such a summary to you.
+    This amends the reasoning of "Rejected: leaving the fixer to judge the waiting items again" ("The look starts on
+    work never handed while a person's handed items wait", 2026-11-08) for this case: that refusal was that a fixer
+    could push for a colleague's open request the author had not answered; this answer pushes nothing and only
+    reports the threads' outcomes, on a judgment a fixer made when the body was handed to it open. Only on your own
+    open PRs the factory fixes, with `[factory] fix = "on"`; magnum's own fix loop (internal/engine) never answers one.
+    A watch whose `autofix` is not `"open"` has no look, so its summary waits for you as before.
+  - Its threads (FA7). A thread is the review's when its first comment's pull_request_review_id is the review's id
+    (github.ThreadComment.ReviewID, in the look's own read of the threads: no read of its own). It is closed when its
+    reviewer resolved it, or when the latest of the reviewers' comments is the answer the look reads (the author's,
+    or a fix-marked or comment-marked reply of one of magnum's logins); a thread whose newest comment is its
+    reviewer's own after the answer is not answered, nor one a fixer resolved with no answer. A review with no inline
+    thread gets no answer.
+  - Its form: one issue comment, posted as the fixer's other replies go out (the fixer's identity: its App, or your gh
+    identity) through magnum fix-reply's own posting (postreview.RunFixReply: the fix marker appended, the same reply
+    already there not posted again): the quote of the body's first line, the review's link alone on the next line (as
+    fixwork.ReplyTarget reads it, so the look and the next fixer's file read the body answered), a blank line, then one
+    line per thread, its link and its outcome in magnum's words: fixed in <sha7>, fixed in the PR description, won't
+    fix by the author's decision, not a bug, answered, answered by the author, resolved by its reviewer, and for a
+    default "default taken: the fixer took the smaller, safer option; the author can pick the other one" (FA13: never
+    "fixed" or "won't fix"). Never the colleague's text beyond that first line; fix.summary_answered names the review's
+    and the answer's links, never the quoted line. The look's items then leave the body out, so nothing raises it.
+  - The review request (FA8): after the answer, the factory asks the colleague for a new review, once per review and
+    head, as the fixer's App alone (config.DedicatedFixApp); a fixer of kind gh, your own login, asks none and
+    fix.review_request says why. Never the PR's author, a bot, a team or a login that is no user's, nor a login GitHub
+    already lists as requested (the PR read as the App), nor a colleague whose review is newer than the body
+    answered, nor on a PR GitHub shows closed or merged. Its record (summary-requests.json in the PR work's folder,
+    review and head) is written before the call, as ci_dispatch's kvPRCIStart is, so a crash asks once.
+    fix.review_request says "asked alice for a new review after every thread of their review had an answer", with
+    links, logins and the head's SHA alone. The calls go over the fixer identity's client of the fix lane's
+    (factory.ThreadClients: Deps.Summaries, wired in the factory daemon), whose meter counts them with the look's reads,
+    which run only above the GitHub floor and within openReadsPerTick.
+  - The look's raise keeps the loop's calls (FA10): the answer only marks the body answered in the look's read, so a
+    raise beside a held loop names its calls as before, and its lift restores them.
+  - Your stop holds them too (the merge round with fixstart, its FE3). fixstart's stop hold ("autofix starts no loop
+    on <sha7> until the head moves, magnum reviews it again, or you ask for a fix": fixwork.StopHold in the look's
+    ledger) is your word to leave that head alone. So the look posts no answer and asks no review on a PR whose
+    ledger holds the stop of its head (stopHoldsHead, read as the verdict reads the hold), and does both again once
+    the hold ends. A failed start's backoff holds neither: it is no word of yours. Row:
+    TestAStoppedHeadGetsNoSummaryAnswerUntilTheHoldEnds (the hold not read: the answer and the request at the stopped
+    head).
+  - Rows, each failing first, with its mutant: TestAColleaguesChangeRequestGetsOneAnswerOnceEveryThreadHasOne (no
+    answer when the summary asks nothing), TestASummaryWithoutAFixersJudgmentOfItsTextGetsNoAnswer (the judgment not
+    required; its text's time not compared; the bot check cut; the answer posted before every thread has its answer),
+    TestAWaitingSummaryIsAnsweredOnceItsThreadsAre (a waiting summary left alone), TestTheAnswerReadsEachThreadOfTheReviewAsTheLookDoes
+    (the reviewer's word after the answer read as answered; a resolution by the reviewer not closed; a default's
+    thread saying won't fix), TestTheReviewRequestIsAskedOncePerReviewAndHead (the record not read),
+    TestTheReviewRequestGoesOutAsTheAppAloneAndOnlyWhenNeeded (a gh fixer asking; already requested; a newer review;
+    a closed PR), TestTheSettleRecordsTheFixersJudgmentThatASummaryAsksForNothing and
+    TestTheSettleKeepsTheFixersJudgmentOfASummaryByReviewID (the settle keeping none; the next loop dropping it; a
+    waiting body's line making a judgment), TestTheFixSkillLeavesTheAnswerOfASummaryThatAsksForNothingToMagnum.
+    The fix round on 12e2d137 (the review's P3-1: four guards no row held, each mutant surviving the package) adds
+    TestTheAnswerListsOnlyTheThreadsOfItsReview (the review id tie cut: another review's unanswered thread holds the
+    answer back), TestTheLookAnswersNoSummaryOnAPRThatIsNotYours (the own-PR check cut), TestTheLookAnswersNoReviewBodyOfThePRsAuthor
+    (the author check cut) and TestTheReviewRequestNeverAsksThePRsAuthor (the request's author check cut). The last
+    two call answerSummaries and askReviewAgain directly: the look's read already leaves the author's own review out
+    of its items (fixwork's conversation), so these two checks are a second guard that no read through the look reaches.
+  - Follow-ups the review of 12e2d137 named (its P3-2 and P3-3), left for later:
+    - Only the look answers a review body, so on a watch whose `autofix` is not `"open"` the body still waits for you
+      (the live watch is `"open"`).
+    - A body judged before this build has no recorded judgment: it waits until a fixer judges it again.
+    - A default stays listed (the loop's record, `magnum status`, the factory screen) until your decision on it is
+      built, even after its thread was resolved.
+    - A decision of yours in magnum's thread counts as work on a clean review (othersOrMerge, othersAlone), which
+      `--decide` on a default after the loop's end needs. The look can also start a loop on such a decision that a
+      fixer gave back to you under Needs you (one it could not build: decisionsLeft), and again after each such loop.
+      The bound is `[pipeline] autofix_max_loops` (default 3): at most that many loops the look starts on one PR in 24
+      hours, then the PR needs you.
+  - Follow-ups the review of 00a59d72 named, left for later:
+    - Way (a), the structured record of the still-open earlier findings by thread (the words around a link, above).
+    - Under FR1, a default the review cannot be tied to also holds back the cycle that new findings beside it would
+      start: the loop ends needing you though the review posted new work. That never guesses, so it stays as built
+      (the fix round on 12e2d137 chose it, and the review of 00a59d72 accepted it as its P3). A later refinement can
+      give those new findings their cycle while the untied defaults are still counted out of nothing.
+  - What the words around a link cost, left as built (the concerns of the fix round on 00a59d72, which the review of
+    f9bb87f3 named as its P3-2). Each fails safe: the loop ends needing you on a default it could have counted out,
+    and never counts one out on a guess.
+    - A negation in a still-open line's reason, in the same sentence as "still open" ("still open, the fix does not
+      cover the API"), leaves the link untold, and so does a finding's title that holds a negation, "fixed" or
+      "answered".
+    - "honored" (the American spelling) and "resolved" are no outcome words: a default linked under them says
+      nothing, so it is untold, never read as answered.
+    - A list item wrapped onto a line that is no list item ends its heading's reach (FB1, as written): the items after
+      the wrapped line stand under it, which says nothing, so their defaults are untold.
+  - No migration (the loop's record and a file in the PR work's folder), no new key, no new dependencies. Daemons:
+    `magnum factory install --drain` for the factory's code, its fix prompt and skill; `magnum daemon-restart --drain`
+    for magnum's daemon's copy of the fix skill and the CLI's status card (magnum's engine is unchanged).
 
 ## Learned rules
 

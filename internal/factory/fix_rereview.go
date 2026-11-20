@@ -234,7 +234,10 @@ func (e *Engine) tendReviewing(ctx context.Context, w registry.PRWork) {
 // magnum's registry no longer has as its last at the head the round
 // reviewed (the PR moved on since) ends the loop quietly. A reversal of
 // the cycle's local fix (fix_escapes.go) holds its own thread alone: the
-// loop goes on beside it, or ends (fix_reversal.go).
+// loop goes on beside it, or ends (fix_reversal.go). The defaults the
+// review keeps open are no work; findings it keeps open at a default's
+// priority that it cannot be tied to end the loop needing you, at the cap
+// as capped (fix_defaults.go).
 func (e *Engine) continueLoop(ctx context.Context, w registry.PRWork, l fixLoop, end FixRoundEnd) {
 	key, prURL := workKey(w), e.prURLOf(ctx, w)
 	head := cmp.Or(end.TargetSHA, l.ReReview.Ref.Head)
@@ -282,14 +285,18 @@ func (e *Engine) continueLoop(ctx context.Context, w registry.PRWork, l fixLoop,
 	}
 	sum := fp.Review
 	described := e.reviewDescribes(w.Repo, w.Number, head)
+	var check fixEscapeCheck
 	if t, ok, err := e.readTurn(w); err == nil && ok && t.Cycle == w.Cycle { // fix_escapes.go: what the cycle's local rounds missed
-		if check := e.localEscapes(ctx, w, l.ReReview, t); len(check.Reversals) > 0 {
-			e.continueBeside(ctx, w, l, check, fp, head, described, read) // fix_reversal.go: the loop goes on beside it, or ends
-			return
-		}
+		check = e.localEscapes(ctx, w, l.ReReview, t)
 	}
-	found, open := sum.Findings(), sum.OpenProblems()
-	remains := found > 0 || sum.Event == "REQUEST_CHANGES" || open > 0 || described
+	// fix_defaults.go: the reversals and the defaults the review keeps open, counted out in one place
+	work := reviewLeftOf(sum, end, check, l.Defaults, e.defaultTiesOf(ctx, w, fp, end, l.Defaults, read))
+	if len(check.Reversals) > 0 {
+		e.continueBeside(ctx, w, l, check, work, fp, head, described, read) // fix_reversal.go: the loop goes on beside it, or ends
+		return
+	}
+	found, open := work.found, work.open
+	remains := found > 0 || work.requests || open > 0 || described
 	optional := 0
 	if !remains {
 		optional = e.optionalLeft(w, l, fp, read)
@@ -307,11 +314,24 @@ func (e *Engine) continueLoop(ctx context.Context, w registry.PRWork, l fixLoop,
 		left = "earlier findings still open"
 	}
 	next := (found > 0 || described) && w.Cycle < w.Cap
+	// fix_defaults.go: open findings at a default's priority that the review cannot be tied to are neither counted out nor a cycle's (FR1)
+	unmatched := ""
+	if len(work.unmatched) > 0 {
+		unmatched = unmatchedWords(head, work.atDefaults, work.unmatched, work.unread)
+	}
 	switch {
+	case unmatched != "" && w.Cycle >= w.Cap: // the cap's words first, as beside a reversal
+		e.endFixLoop(ctx, w, loopEnding{kind: "fix.capped", cause: causeCapped, msg: withCalls(e.capWords(w, l, left)+"; "+unmatched, l, prURL, key)})
+	case unmatched != "":
+		e.endFixLoop(ctx, w, loopEnding{kind: "fix.needs_you", cause: causeNeedsYou, msg: withCalls("fix: "+unmatched, l, prURL, key)})
 	case calls && (remains || optional > 0) && w.Cycle >= w.Cap: // the cap's words before the calls: the cap holds the look's start (fix_beside.go)
 		e.endFixLoop(ctx, w, loopEnding{kind: "fix.capped", cause: causeCapped, msg: e.capWords(w, l, left) + "; " + callsText()})
 	case calls && !next:
 		e.endFixLoop(ctx, w, loopEnding{kind: "fix.needs_you", cause: causeNeedsYou, msg: "fix: " + callsText()})
+	case !remains && optional == 0 && work.defaulted > 0: // fix_defaults.go: what it keeps open is the defaults, yours to overturn
+		e.endFixLoop(ctx, w, loopEnding{kind: "fix.done", msg: fmt.Sprintf("the fix loop ends after %s: the re-review of %s keeps open only %s "+
+			"whose safer option the fixer took by default", textx.Count(w.Cycle, "fix cycle", "fix cycles"), textx.ShortSHA(head),
+			textx.Count(work.defaulted, "finding", "findings"))})
 	case !remains && optional == 0:
 		e.endFixLoop(ctx, w, loopEnding{kind: "fix.done", msg: fmt.Sprintf("the fix loop ends clean after %s: the re-review of %s found nothing",
 			textx.Count(w.Cycle, "fix cycle", "fix cycles"), textx.ShortSHA(head))})

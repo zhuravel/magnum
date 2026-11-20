@@ -74,18 +74,20 @@ const holdsDir = "holds"
 const holdsReport = "reversals.md"
 
 // continueBeside takes PR work w's loop l, whose re-review of head posted
-// the reversals of check, to its next step (the file's doc): fp is magnum's
-// PR, its last review the re-review's; described says that review has a
-// `Description: ✗` line; read is the loop end's one read of the PR's
-// threads. l's calls are fresh (freshCalls).
-func (e *Engine) continueBeside(ctx context.Context, w registry.PRWork, l fixLoop, check fixEscapeCheck, fp FixPR, head string, described bool,
-	read func() ([]github.Thread, error)) {
+// the reversals of check, to its next step (the file's doc): left is what
+// that review leaves beyond them (reviewLeftOf: foundBeside's counts and
+// whether it is the posted round's); fp is magnum's PR, its last review the
+// re-review's; described says that review has a `Description: ✗` line;
+// read is the loop end's one read of the PR's threads. l's calls are fresh
+// (freshCalls).
+func (e *Engine) continueBeside(ctx context.Context, w registry.PRWork, l fixLoop, check fixEscapeCheck, left reviewLeft, fp FixPR, head string,
+	described bool, read func() ([]github.Thread, error)) {
 	key, prURL := workKey(w), e.prURLOf(ctx, w)
 	why := reversalWords(check)
 	asBefore := func() {
 		e.endFixLoop(ctx, w, loopEnding{kind: "fix.needs_you", cause: causeNeedsYou, msg: withCalls(why, l, prURL, key)})
 	}
-	found, matched := foundBeside(fp.Review, check)
+	found, matched := left.found, left.matched // fix_defaults.go: reviewLeftOf, foundBeside's counts
 	if !matched || found == 0 && !described {
 		asBefore()
 		return

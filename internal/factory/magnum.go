@@ -280,6 +280,11 @@ type PRState struct {
 	Calls     []FixerCall
 	HeldMerge string
 	FixUnread string
+	// Defaults are the author's calls whose safer option the factory's
+	// fixers took by default (fix_defaults.go, factoryread's FixLoop), for
+	// a PR the factory fixes: information the row's long form names with
+	// their links, no call of yours.
+	Defaults []fixwork.DefaultCall
 	// owned says the factory fixes the PR (its owner row, read as a reader
 	// takes it: fixwork.FactoryFixes), for fillFactoryFixes; lastError is
 	// magnum's attention of it (prs.last_error), which the attention the
@@ -825,7 +830,7 @@ func (m *magnumRegistry) fillFactoryFixes(ctx context.Context, st *store.Store, 
 			continue
 		}
 		loop, _ := loops.Of(v.Ref.Repo, v.Ref.Number)
-		v.FixUnread, v.FixOff, v.FixHeld = loop.Unread, loop.Off != nil, loop.Starts()
+		v.FixUnread, v.FixOff, v.FixHeld, v.Defaults = loop.Unread, loop.Off != nil, loop.Starts(), loop.Defaults
 		if loop.Running() {
 			v.Fix, v.Fixing = loop.State(m.fixerRole(v.Ref.Repo)), true
 		}

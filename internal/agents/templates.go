@@ -904,6 +904,12 @@ type RoleData struct {
 	// PR's description as the fix skill's section 5 says. false = the
 	// prompt grants no such edit, and the skill changes no description.
 	OwnPR bool
+	// TakeDefaults is the fix prompt's too: the fixer may take the clearly
+	// smaller and safer option of an author's call by default and list it
+	// under "## Defaults taken" (the fix skill's section 4, step 7), as the
+	// factory's loop reads it. false = the prompt grants no default, and
+	// every such call stays under Needs you (the engine's loop).
+	TakeDefaults bool
 	// ConflictBase, ConflictSHA, ConflictPaths and ConflictFiles are the fix
 	// prompt's too (FixPrompt fills them from FixPromptInput): the PR
 	// conflicts with its base branch ConflictBase, whose tip magnum fetched
@@ -1027,6 +1033,9 @@ type FixPromptInput struct {
 	ConflictBase, ConflictSHA                                                                   string
 	ConflictPaths                                                                               []string
 	OwnPR                                                                                       bool
+	// TakeDefaults: the fixer may take a call's safer option by default
+	// (RoleData.TakeDefaults).
+	TakeDefaults bool
 	// MergeOnly: the run merges the PR's parent alone (the conflict above),
 	// with no review, finding or other reviewer's item. MergedBase and
 	// MergedSHA are the base whose tip magnum merged into the PR before the
@@ -1086,6 +1095,7 @@ func (m *Manager) FixPrompt(pr store.PR, role Role, run store.Run, in FixPromptI
 		DBLockCommand: in.DBLockCommand, FixReplyCommand: in.FixReplyCommand, SkillPath: m.d.Config.SkillFile(config.RoleSkillPath(spec, m.d.Layout)),
 		FixSyncCommand: in.FixSyncCommand, PushCommand: in.PushCommand, FixerLogin: in.FixerLogin, NoFindings: in.NoFindings, NotesParts: in.NotesParts,
 		OwnPR: in.OwnPR, MergeOnly: in.MergeOnly, CIOnly: in.CIOnly && in.CIFile != "", CIFile: in.CIFile, HoldPush: in.HoldPush,
+		TakeDefaults: in.TakeDefaults,
 	}
 	if in.MergedSHA != "" {
 		d.MergedBase, d.MergedSHA = in.MergedBase, in.MergedSHA

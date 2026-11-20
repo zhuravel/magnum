@@ -961,3 +961,29 @@ func TestATaskRowWithAPRCarriesItForTheFixKeys(t *testing.T) {
 		t.Errorf("a task's PR with fix off says %q, want the screen's F", w.Long)
 	}
 }
+
+// The defaults the factory's fixers took on a PR (fix_defaults.go) end its
+// row's long form as information, with their links and how you pick the
+// other option, whatever else the row waits on; a PR with none says nothing
+// of them.
+func TestAPRRowListsTheDefaultsTheFixersTook(t *testing.T) {
+	r := newScreenRig(t)
+	r.withMagnum()
+	r.publishedTask("PR-12350", 4550)
+	link := "https://github.com/example/talkable/pull/4550#discussion_r4302867001"
+	r.pr(4550, func(v *PRState) {
+		v.HasOpen, v.Open = true, verdict(engine.OpenIdle, "nothing to do")
+		v.Defaults = []fixwork.DefaultCall{{Thread: 4302867001, URL: link, Priority: "P2", Place: "app/models/offer.rb:42"}}
+	})
+	r.publishedTask("PR-12351", 4551)
+	r.pr(4551, func(v *PRState) { v.HasOpen, v.Open = true, verdict(engine.OpenIdle, "nothing to do") })
+	d := r.data(time.Time{})
+	want := "1 default taken (the fixer took the safer option of your call; `magnum fix example/talkable#4550 --decide <thread>=\"<your choice>\"` " +
+		"picks the other one): " + link
+	if w := rowOf(t, d, "PR-12350").WaitsOn[0]; !strings.HasSuffix(w.Long, " · "+want) {
+		t.Errorf("the row's long form %q, want it to end with %q", w.Long, want)
+	}
+	if w := rowOf(t, d, "PR-12351").WaitsOn[0]; strings.Contains(w.Long, "default taken") {
+		t.Errorf("a row with no default says %q", w.Long)
+	}
+}

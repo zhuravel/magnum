@@ -260,3 +260,47 @@ func TestParseFixReportReadsTheOptionalCalls(t *testing.T) {
 		t.Error("an entry after none parses")
 	}
 }
+
+// The fixer lists the author's calls whose safer option it took by default
+// under "## Defaults taken" (skills/magnum-fix/SKILL.md, section 4, step 7),
+// after its optional calls, and what it did with each other reviewer's item
+// under "## Other reviewers", whose judgment of a review body the look reads
+// (JudgedReviews): both are read, either may be left out, and a report
+// before them reads as before.
+func TestParseFixReportReadsTheDefaultsTakenAndTheOtherReviewers(t *testing.T) {
+	text := fixReportText("nothing", "1 thread (0 fixed, 0 already fixed, 0 not a bug, 1 won't fix)",
+		"- 2102 P2 app/lib/x.rb:7: not fixed. The author's call: a column or a flag") +
+		"## Optional calls\nnone\n" +
+		"## Defaults taken\n- 2101 P2 app/models/offer.rb:42: kept the base's behavior; the other option: support blank names\n" +
+		"## Other reviewers\n- 4100000007 alice review: no reply: asks for nothing\n- 4100000008 rev-ann app/a.rb:3: replied: Fixed in 1a2b3c4\n" +
+		"- 4100000009 alice review: no reply: waits for the author\n- 4100000010 rev-ann review: no reply: under Needs you\n"
+	got, err := ParseFixReport(text, fixRun)
+	if err != nil {
+		t.Fatalf("ParseFixReport: %v", err)
+	}
+	if want := []string{"2101 P2 app/models/offer.rb:42: kept the base's behavior; the other option: support blank names"}; !slices.Equal(got.Defaults, want) {
+		t.Errorf("Defaults = %q, want %q", got.Defaults, want)
+	}
+	if len(got.NeedsYou) != 1 || len(got.Optional) != 0 || len(got.Others) != 4 {
+		t.Errorf("report = %+v, want the call under Needs you alone and the four other reviewers' lines", got)
+	}
+	nothing, other := JudgedReviews(got.Others)
+	if !slices.Equal(nothing, []int64{4100000007}) || !slices.Equal(other, []int64{4100000010}) {
+		t.Errorf("JudgedReviews = %v, %v; want 4100000007 asking for nothing, 4100000010 judged otherwise, the waiting one in neither", nothing, other)
+	}
+	if n, id, ok := DefaultEntry(got.Defaults[0]); !ok || id != 2101 || n.Priority != "P2" || n.Place != "app/models/offer.rb:42" {
+		t.Errorf("DefaultEntry = %+v, %d, %v", n, id, ok)
+	}
+	for _, bad := range []string{"conflict: a.rb: which side", "4100 review: the summary", "2101 P2 description: words"} {
+		if _, _, ok := DefaultEntry(bad); ok {
+			t.Errorf("DefaultEntry(%q) took it as a default", bad)
+		}
+	}
+	before, err := ParseFixReport(fixReportText("nothing", "0 threads", "none")+"## Optional calls\nnone\n## Other reviewers\nnone\n", fixRun)
+	if err != nil || len(before.Defaults) != 0 || len(before.Others) != 0 {
+		t.Errorf("a report without the defaults: %+v, %v", before, err)
+	}
+	if _, err := ParseFixReport(fixReportText("nothing", "0 threads", "none")+"## Defaults taken\nkept it\n", fixRun); err == nil {
+		t.Error("a default that is no entry was read")
+	}
+}

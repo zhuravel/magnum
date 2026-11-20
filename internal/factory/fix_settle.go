@@ -297,6 +297,8 @@ func (e *Engine) decideTurn(ctx context.Context, w registry.PRWork, t fixerTurn,
 		ciClass, _, rep.NeedsYou = fixwork.CICannotOf(rep.NeedsYou)
 	}
 	needs, optional := e.settleOptional(ctx, w, t, rep.Optional, slices.Clone(rep.NeedsYou), prURL, read)
+	// fix_defaults.go: a default holds nothing
+	needs, defaults := e.settleDefaults(ctx, w, t, rep.Defaults, needs, l, prURL, read)
 	needs, built := e.decisionsLeft(ctx, w, t, needs, read) // fix_looks.go: a decision it did not build goes back to you
 	if pushed {
 		needs = e.dropMergedConflicts(ctx, w, t, needs) // fix_parent.go: a merge the fixer pushed asks nothing
@@ -320,6 +322,11 @@ func (e *Engine) decideTurn(ctx context.Context, w registry.PRWork, t fixerTurn,
 	now := e.now().UTC()
 	l.Ended, l.Report, l.NeedsYou, l.Answered, l.Carried = "", t.Report, needs, fixwork.AnsweredOf(needs, answered), carried
 	l.Optional = mergeOptional(l.Optional, optional)
+	if handed { // fix_defaults.go: a default you decided is the fixer's to build now
+		l.Defaults = builtDefaults(l.Defaults, x)
+	}
+	l.Defaults = fixwork.MergeDefaults(l.Defaults, defaults)
+	l.Judged = judgedNow(l.Judged, rep.Others, x, handed, now) // fix_summary.go: what the fixer judged of a review body
 	l.takeCalls(needs, now)
 	t.State, t.Settled = turnSettled, now
 	l.Lift = nil
@@ -356,6 +363,7 @@ func (e *Engine) decideTurn(ctx context.Context, w registry.PRWork, t fixerTurn,
 		e.noteCIFixOutcome(ctx, w.ID, l.CIHead, fixwork.CIOutcomeCannot, cmp.Or(ciClass, "unfixed"), "")
 	}
 	e.settleEvents(ctx, w, t, rep, needs, answered, optional, prURL)
+	e.defaultsSaid(ctx, w, defaults)
 	e.afterSettle(ctx, w, t)
 }
 

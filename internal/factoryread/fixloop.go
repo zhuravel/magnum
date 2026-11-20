@@ -93,7 +93,9 @@ type FixAttention struct {
 // the ledger does not read. Holds are magnum's own threads the loop holds
 // for you (the reversals it goes on beside: their calls are among Carried),
 // which `magnum fix --decide` takes only once the loop ended
-// (fixwork.WhileHeld says so while it runs).
+// (fixwork.WhileHeld says so while it runs). Defaults are the author's
+// calls whose safer option the PR's fixers took by default: information,
+// no call, whose threads `magnum fix --decide` takes once the loop ended.
 type FixLoop struct {
 	PR           PR
 	Work         int64
@@ -108,6 +110,7 @@ type FixLoop struct {
 	Answered     []string
 	Carried      []fixwork.FixCarry
 	Holds        []fixwork.HeldThread
+	Defaults     []fixwork.DefaultCall
 	OthersUnread string
 	Ended        string
 	Attention    *FixAttention
@@ -436,17 +439,18 @@ func lookRaise(raw string) fixwork.Ledger {
 // loopFile is what ReadFixLoops reads of a loop's record (the factory's
 // fix_loop.go writes it, loop.json), by the record's JSON names.
 type loopFile struct {
-	StartedAt    time.Time            `json:"started_at"`
-	By           string               `json:"by"`
-	Report       string               `json:"report"`
-	NeedsYou     []string             `json:"needs_you"`
-	Answered     []string             `json:"answered"`
-	Carried      []fixwork.FixCarry   `json:"carried"`
-	Holds        []fixwork.HeldThread `json:"holds"`
-	OthersUnread string               `json:"others_unread"`
-	Ended        string               `json:"ended"`
-	Unstarted    bool                 `json:"unstarted"`
-	StartWait    string               `json:"start_wait"`
+	StartedAt    time.Time             `json:"started_at"`
+	By           string                `json:"by"`
+	Report       string                `json:"report"`
+	NeedsYou     []string              `json:"needs_you"`
+	Answered     []string              `json:"answered"`
+	Carried      []fixwork.FixCarry    `json:"carried"`
+	Holds        []fixwork.HeldThread  `json:"holds"`
+	Defaults     []fixwork.DefaultCall `json:"defaults"`
+	OthersUnread string                `json:"others_unread"`
+	Ended        string                `json:"ended"`
+	Unstarted    bool                  `json:"unstarted"`
+	StartWait    string                `json:"start_wait"`
 	Attention    *struct {
 		Why      string    `json:"why"`
 		Cause    string    `json:"cause"`
@@ -503,6 +507,7 @@ func readWork(l paths.Layout, fl *FixLoop) {
 		}
 		fl.StartedAt, fl.By, fl.Report, fl.NeedsYou, fl.Answered = rec.StartedAt, rec.By, rec.Report, rec.NeedsYou, rec.Answered
 		fl.Carried, fl.Holds, fl.OthersUnread, fl.Ended = rec.Carried, rec.Holds, rec.OthersUnread, rec.Ended
+		fl.Defaults = rec.Defaults
 		fl.Unstarted, fl.StartWait = rec.Unstarted, rec.StartWait
 		if a := rec.Attention; a != nil {
 			fl.Attention = &FixAttention{Why: a.Why, Cause: a.Cause, At: a.At, Lifted: a.Lifted, Answered: a.Answered, Refused: a.Refused}

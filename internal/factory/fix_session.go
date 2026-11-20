@@ -542,6 +542,7 @@ func (e *Engine) fixerInput(w registry.PRWork, run *fixRun, fc FixCheckout, ci b
 		}
 	}
 	in.CIOnly = ci
+	in.TakeDefaults = !ci // fix_defaults.go: the loop reads the fixer's "## Defaults taken"
 	// fix_parent.go: the cycle's merge of the parent, a conflict the fixer
 	// merges or the daemon's merge it starts from, and a merge by request
 	// alone, with no review (fix_parent_request.go)
@@ -555,7 +556,7 @@ func (e *Engine) fixerInput(w registry.PRWork, run *fixRun, fc FixCheckout, ci b
 	}
 	switch l := e.loopOf(w); {
 	case l.Mode == FixModeMerge:
-		in.MergeOnly, in.OwnPR, in.ReviewURL, in.ReviewFile = true, false, "", ""
+		in.MergeOnly, in.OwnPR, in.ReviewURL, in.ReviewFile, in.TakeDefaults = true, false, "", "", false
 	case (l.ForMerge != nil || l.Others) && w.Cycle <= 1: // the merge alone, or the other reviewers' items: magnum's review found nothing
 		in.NoFindings = true
 	}

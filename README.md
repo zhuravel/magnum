@@ -3775,11 +3775,12 @@ still moves the PR row to the fixer's push, which descends from it, so the loop'
 push, never the merge alone.
 
 The report is `claude-fix.md` in the head's report directory. Its first line is the run's marker. Then come
-five sections: `Pushed`, `Replied`, `Needs you`, `Optional calls` (the P3 author's calls, which hold nothing:
+six sections: `Pushed`, `Replied`, `Needs you`, `Optional calls` (the P3 author's calls, which hold nothing:
 a `fix.optional` event names their links, and Magnum keeps them as the PR's optional calls,
 `pr.<id>.optional_calls`; an entry that Magnum's own comment does not show to be a P3 whose Fix ends with the
-author's call, or that Magnum cannot read, listed there holds as under `Needs you`)
-and `Other reviewers` (one line per item of `external-threads.json`; Magnum does not read it). To use another policy, point the role's `skill` at your
+author's call, or that Magnum cannot read, listed there holds as under `Needs you`), `Defaults taken` (`none` from
+Magnum's fixer, whose prompt grants no default; the factory's fixer lists the calls whose safer option it took
+there) and `Other reviewers` (one line per item of `external-threads.json`; Magnum's loop does not read it). To use another policy, point the role's `skill` at your
 own file with an absolute path. The block inherits every key it does not set, so model, effort and timeout
 (60m) stay the built-in's.
 
@@ -5242,6 +5243,44 @@ stages = [
   nothing starts on the other reviewers' items that wait for an answer, else on a conflict with the base, and is
   refused in Magnum's words otherwise ("nothing to fix: the review on a1b2c3d found nothing and no other reviewer's
   thread or comment waits for an answer").
+- **Defaults on your calls.** The factory's fixer takes the clearly smaller and safer option of an author's call
+  itself (its prompt says so; Magnum's own fixer does not): an option that keeps today's behavior (the base's, never
+  the PR's code the finding calls wrong), refuses a rare case with a clear message instead of building support for
+  it, or defers a cosmetic or reporting change, and on a P0 or P1 only one that removes the harm. It builds that
+  option, replies in the finding's thread (`Won't fix: default taken: …` or `Fixed in <sha7>: … Default taken: …`,
+  with the other option and the line that picks it), leaves the thread open and lists the call under `## Defaults
+  taken`, never under `Needs you`. It still leaves you new storage (a schema change, a migration, a new persisted
+  field or record), a call that would reverse one of your own decisions, two reviewers who pull the same lines two
+  ways (a held thread among them), and any call it is unsure of. A default holds nothing: the loop goes on and ends
+  as its other work says, `fix.defaults` names the defaults by link at the settle and at the loop's end, `magnum
+  status` lists each ("default taken at <link>: … `magnum fix <pr> --decide <thread>="<your choice>"` picks the
+  other one") and the factory screen's long form ends with them. Magnum's re-review reads the reply as the author's
+  side's answer (a `won't fix` its judge honours unless it proves the reason wrong, or a fix it checks); a default
+  it keeps open anyway is no work for another cycle, and a change request made for such defaults alone starts none.
+  The re-review keeps a default open by its thread: its judge's rebuttal there after the default, or the thread's
+  link in the review's body on a line, or in a list under a heading, that says "still open", "remain open" or
+  "remains open" and no other outcome (an unchanged open finding it only counts, and that one stays work). A
+  default the body links as answered, fixed or honoured is not counted out. When it keeps findings open at a
+  default's priority and its review cannot be matched to the defaults (not the posted round's review, no body,
+  another login's, a read that fails, or a link whose words say nothing, deny it, say still open and another
+  outcome together, link it twice, or link another thread beside it on a still-open line), the loop counts none of
+  them out, starts no cycle and ends needing you, saying so. `magnum fix --decide <thread>="<the other option>"`
+  takes a default's thread once the loop ended, though Magnum's review found nothing more, and the next fixer
+  builds your choice; while the loop runs it is refused with nothing posted, as on a thread the loop holds.
+- **A colleague's change request.** A fixer of the factory's that judged a person's review body (one that requests
+  changes or comments) to ask for nothing beyond its review's inline threads writes `no reply: asks for nothing`
+  in its report, and the loop keeps that judgment by the review's id, for the text it read. Under `autofix =
+  "open"` the look then answers that body once every thread of its review has its answer (yours, or a fix-marked
+  reply of the fixer's; a thread its reviewer resolved is closed): one comment, posted as the fixer's other replies
+  are (its App, or your gh identity) with the fix marker, quoting the body's first line, the review's link under
+  it, then one line per thread with its link and its outcome (fixed in <sha7>, won't fix by the author's decision,
+  answered, a default's own words, …), and nothing more of the colleague's text (`fix.summary_answered`). It then
+  asks that colleague for a new review as the fixer's App, once per review and head (`summary-requests.json` in
+  the PR's folder, written before the call; `fix.review_request`): never the PR's author, a bot or a team, nor
+  someone GitHub already lists as requested or whose review is newer, nor on a closed PR; a fixer acting as your
+  gh identity asks none, and the event says why. Your stop's hold of the head holds the answer and the request too,
+  until the hold ends (a failed start's backoff holds neither). A body edited after the judgment, one the fixer
+  judged to ask something of its own, and every such body on a watch with no look wait for you as before.
 - **Sensitive files.** `sensitive` lists the path globs (`**` matches whole directories, `*` never crosses
   `/`, as `skip_paths` reads them) of the files whose change the ready card's FLAGS line names for a second
   look; the built-in list is `Gemfile.lock`, the workflows (`.github/workflows/**`) and the config files
