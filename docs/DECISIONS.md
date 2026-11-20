@@ -33905,6 +33905,17 @@ skill versions); people add theirs to the sections before it, at the end of the 
     (the author check cut) and TestTheReviewRequestNeverAsksThePRsAuthor (the request's author check cut). The last
     two call answerSummaries and askReviewAgain directly: the look's read already leaves the author's own review out
     of its items (fixwork's conversation), so these two checks are a second guard that no read through the look reaches.
+  - Follow-ups the review of 12e2d137 named (its P3-2 and P3-3), left for later:
+    - Only the look answers a review body, so on a watch whose `autofix` is not `"open"` the body still waits for you
+      (the live watch is `"open"`).
+    - A body judged before this build has no recorded judgment: it waits until a fixer judges it again.
+    - A default stays listed (the loop's record, `magnum status`, the factory screen) until your decision on it is
+      built, even after its thread was resolved.
+    - A decision of yours in magnum's thread counts as work on a clean review (othersOrMerge, othersAlone), which
+      `--decide` on a default after the loop's end needs. The look can also start a loop on such a decision that a
+      fixer gave back to you under Needs you (one it could not build: decisionsLeft), and again after each such loop.
+      The bound is `[pipeline] autofix_max_loops` (default 3): at most that many loops the look starts on one PR in 24
+      hours, then the PR needs you.
   - No migration (the loop's record and a file in the PR work's folder), no new key, no new dependencies. Daemons:
     `magnum factory install --drain` for the factory's code, its fix prompt and skill; `magnum daemon-restart --drain`
     for magnum's daemon's copy of the fix skill and the CLI's status card (magnum's engine is unchanged).
