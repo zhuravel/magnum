@@ -95,6 +95,25 @@ func TestTwoThreadsAtTheReversalsPlaceEndTheLoopAsBefore(t *testing.T) {
 	r.endedAsBefore(w)
 }
 
+// magnum's last review is another review on GitHub than the posted round's
+// (its review id is not the round's): its counts are not that round's
+// findings, so nothing says what work is left beside the reversal, and the
+// loop ends as before. Mutant: foundBeside's match of the last review to
+// the posted round by review id cut (the loop went on with the other
+// review's counts, holding the reversal's thread).
+func TestALastReviewThatIsNotThePostedRoundsEndsTheLoopAsBefore(t *testing.T) {
+	r, w := aCycleOfTwoRounds(t)
+	r.postedOn(w, headC, 7001, reversed, aNewP1)
+	r.fixes.mu.Lock()
+	fp := r.fixes.prs[shopPR]
+	fp.Review.ReviewID = 7002 // another review on GitHub than the posted round's 7001
+	r.fixes.prs[shopPR] = fp
+	r.fixes.mu.Unlock()
+	r.claimsAt(headC)
+	r.fixTick()
+	r.endedAsBefore(w)
+}
+
 // The next cycle's read of the other reviewers' items fails, and the file
 // that would name the held thread alone cannot be written either: the
 // fixer's prompt waits (no turn goes out), saying why, and fix.external says

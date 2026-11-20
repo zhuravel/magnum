@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/agents"
+	"github.com/zhuravel/magnum/internal/attention"
+	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/pipeline"
@@ -175,5 +177,47 @@ func TestADecideOnAnotherCallKeepsTheReversalHeldInTheNextLoop(t *testing.T) {
 	}
 	if slices.ContainsFunc(x.Decisions, func(th fixwork.ExternalThread) bool { return th.CommentID == reversedThread }) {
 		t.Errorf("the new loop's decisions %+v list the reversal's thread, which you did not decide", x.Decisions)
+	}
+}
+
+// The look's start on other work, its ask's waits what waits for you (a
+// colleague's change request), of a PR work held beside the reversal whose
+// end's attention the factory's record does not lift: the look starts such
+// a loop once your push and magnum's re-review took that attention off
+// magnum's row (a held work is no loop to the look, and fixWorkAskable
+// takes it). The new loop keeps the reversal's hold, and the call it carries
+// for it beside the look's waits, so its end asks that call again. Mutant:
+// beginLoop's look-start branch replaces the carried calls with the ask's
+// (the reversal's call dropped and its hold kept: a hold no attention
+// names).
+func TestTheLooksStartAfterAHeldEndKeepsTheReversalsCall(t *testing.T) {
+	r, w := heldBesideTheReversal(t)
+	waits := []string{fixwork.ThreadKey(4322458360, 4322458361)}
+	// what the look's queue leaves (lookQueue): its ask, and the work queued at the head's first cycle
+	if err := r.e.writeAsk(w, fixAsk{Head: headD, At: r.clock.Now().UTC(), By: engine.AutofixBy, Look: true, Waits: waits}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.reg.UpdatePRWork(r.ctx, w.ID, []string{registry.PRWorkHeld}, registry.PRWorkQueued, func(u *registry.PRWorkUpdate) {
+		u.Set("head", headD)
+		u.Set("cycle", 1)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.e.beginLoop(r.work(w.ID), engine.AutofixBy, nil); err != nil {
+		t.Fatal(err)
+	}
+	l := r.loop(w.ID)
+	if !l.Look || !slices.Equal(l.Waits, waits) {
+		t.Fatalf("the new loop is the look's: %v, with waits %v; want the look's start with %v", l.Look, l.Waits, waits)
+	}
+	if len(l.Holds) != 1 || l.Holds[0].CommentID != reversedThread {
+		t.Fatalf("the new loop holds %+v, want the reversal's thread", l.Holds)
+	}
+	calls := fixwork.FixCalls(l.state(), shopPage, "example/shop#7")
+	reversal := func(c attention.FixCall) bool {
+		return c.Thread == "4400000911" && strings.HasPrefix(c.Action, reversedCall)
+	}
+	if !slices.ContainsFunc(calls, reversal) {
+		t.Fatalf("the new loop carries %+v beside the look's waits, want the reversal's call, which its end asks again", calls)
 	}
 }
