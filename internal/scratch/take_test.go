@@ -29,6 +29,7 @@ func phases(steps []Step) []string {
 // the second from the seam after the removal's mark and is seen waiting.
 func TestASweepLeavesAFolderASessionTakesDuringItsRemoval(t *testing.T) {
 	setup := func(t *testing.T) (*Space, string, time.Time) {
+		t.Helper()
 		vol, s := tempVolume(t, Review)
 		now := time.Now()
 		orphan := ensured(t, s, vol, "fixer")
