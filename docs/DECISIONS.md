@@ -20265,6 +20265,13 @@ skill versions); people add theirs to the sections before it, at the end of the 
     sweep starts under a drain, and the next reconcile or tick without one sweeps again (sweepAgain), so a
     drain waits for the one removal under way and no other. A round end's, a retire's and a fix cycle's
     removals are counted and never held back: each is one PR's, bounded, and a drain holds them for no gain.
+    Rows stop a sweep in the middle of its walk (a stop from its first removal's begin step) in each daemon and
+    in the agents manager: the removal under way ends with its end event written past the stop, and none
+    begins after it, neither in the same report folder nor in the next, nor does the walk read the next report
+    folder (each daemon's check before each folder only saves that read and sizing, so its row sees it in the
+    log of a folder it cannot read). The agents manager's steps on the sweep's own context in place of
+    context.WithoutCancel is no mutant a row can kill: its events are written on context.WithoutCancel
+    already (Manager.event).
   - Follow-ups, not done here (the review's P3-5): `CLAUDE_CODE_TMPDIR` goes to the kind named claude alone, so a
     custom kind that runs Claude gets `TMPDIR` alone (decide Claude by the kind's command, or a kind key); eval
     replays, the skill gate's replays and the learn and staging resolver panes get no folder (give them a
