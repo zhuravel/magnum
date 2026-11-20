@@ -402,7 +402,7 @@ func TestOnlyALargeFolderAnAgentLeftInAReportFolderMayGo(t *testing.T) {
 		t.Fatalf("total = %d, want the whole folder (at least %d)", total, 4*big)
 	}
 	var steps []Step
-	if err := RemoveReportFolder(dir, folders[0], func(st Step) { steps = append(steps, st) }); err != nil {
+	if err := RemoveReportFolder(dir, folders[0], nil, func(st Step) { steps = append(steps, st) }); err != nil {
 		t.Fatal(err)
 	}
 	if exists(filepath.Join(dir, "own-head")) {
@@ -416,7 +416,7 @@ func TestOnlyALargeFolderAnAgentLeftInAReportFolderMayGo(t *testing.T) {
 	if len(steps) != 2 || steps[1].Phase != PhaseOK || steps[1].What != WhatReport || steps[1].Path != filepath.Join(dir, "own-head") {
 		t.Fatalf("steps = %+v", steps)
 	}
-	if err := RemoveReportFolder(dir, Folder{Name: "../x"}, nil); !errors.Is(err, ErrRefused) {
+	if err := RemoveReportFolder(dir, Folder{Name: "../x"}, nil, nil); !errors.Is(err, ErrRefused) {
 		t.Fatalf("a name outside the folder: %v, want ErrRefused", err)
 	}
 }

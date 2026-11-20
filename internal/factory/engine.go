@@ -41,6 +41,7 @@ import (
 	"github.com/zhuravel/magnum/internal/jira"
 	"github.com/zhuravel/magnum/internal/notify"
 	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/scratch"
 	"github.com/zhuravel/magnum/internal/scrub"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
@@ -405,6 +406,12 @@ type Deps struct {
 	// another boot (control.go); nil leaves it unknown.
 	Build string
 	Boot  func(ctx context.Context) (engine.BootID, error)
+	// Scratch is the factory's scratch space, which the runtime's and the
+	// local rounds' agents managers share (scratch.New, root "f"): New makes
+	// the engine's hook its Work, so each of their removals is work a
+	// restart would cut (WorkScratch) and a drain holds their sweep back
+	// (scratch.go). nil = none.
+	Scratch *scratch.Space
 	// Clock returns the current time; nil means time.Now.
 	Clock func() time.Time
 	Log   *slog.Logger
@@ -783,8 +790,14 @@ type Engine struct {
 	bgCtx    context.Context
 	bgCancel context.CancelFunc
 	bg       sync.WaitGroup
-	// sweeping says a scratch sweep runs off the loop (scratch.go).
-	sweeping atomic.Bool
+	// sweeping says a scratch sweep runs off the loop (scratch.go);
+	// sweepAgain that a drain held one back, so the next tick without a
+	// drain sweeps again whenever the last began; scratchSeen is a test's
+	// look at each step of the engine's own removals of scratch, as it is
+	// sent (nil outside tests).
+	sweeping    atomic.Bool
+	sweepAgain  atomic.Bool
+	scratchSeen func(scratch.Step)
 }
 
 // New builds the engine over d.
@@ -873,6 +886,7 @@ func New(d Deps) *Engine {
 	e.runners[config.FactoryStageEffect] = e.runEffect
 	e.runners[config.FactoryStageQA] = e.runQA
 	e.alerts = e.newAlertDelivery(d.Notifier)
+	d.Scratch.SetWork(e.spaceWork) // scratch.go: the removals of its agents managers' space
 	return e
 }
 

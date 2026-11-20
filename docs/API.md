@@ -14883,6 +14883,11 @@ const (
 	// base's fetch and the look at it, the daemon's merge and its push, and
 	// the push of a fixer's merge `magnum push` handed over (fix_parent.go).
 	WorkMerge = "merge"
+	// WorkScratch is one removal of the agents' scratch (scratch.go): a
+	// pane's folder emptied or removed, a folder the sweep removes, an
+	// agent's folder in a local round's report folder; a restart cuts it
+	// part-way, and the next sweep takes the rest.
+	WorkScratch = "scratch"
 	// WorkFix is a fix loop at work on one of your PRs, as `magnum factory
 	// status` lists it from the factory's registry (factoryread.FixJobs):
 	// the daemon's own record never holds one.
@@ -15729,6 +15734,12 @@ type Deps struct {
 	// another boot (control.go); nil leaves it unknown.
 	Build string
 	Boot  func(ctx context.Context) (engine.BootID, error)
+	// Scratch is the factory's scratch space, which the runtime's and the
+	// local rounds' agents managers share (scratch.New, root "f"): New makes
+	// the engine's hook its Work, so each of their removals is work a
+	// restart would cut (WorkScratch) and a drain holds their sweep back
+	// (scratch.go). nil = none.
+	Scratch *scratch.Space
 	// Clock returns the current time; nil means time.Now.
 	Clock func() time.Time
 	Log   *slog.Logger
@@ -33603,6 +33614,10 @@ const MinAge = time.Hour
 
 VARIABLES
 
+var ErrHeld = errors.New("scratch: the daemon holds its removals back (a drain)")
+    ErrHeld is a removal that the daemon's Work held back: nothing of it was
+    removed, and a sweep begins no removal more in its pass.
+
 var ErrRefused = errors.New("scratch: refused")
     ErrRefused is the error of a path outside a root this package checked,
     a root that is a symlink or not named .ms/<name>, or a folder that is a
@@ -33633,10 +33648,11 @@ func ID(checkout, role string) string
     sha256 of the cleaned checkout path and the role, the same for every round
     and every pane of the role there.
 
-func RemoveReportFolder(dir string, f Folder, steps Steps) error
+func RemoveReportFolder(dir string, f Folder, w Work, steps Steps) error
     RemoveReportFolder removes f, one of AgentFolders' of report folder dir,
-    through an os.Root on dir (a symlink is removed as a link), with its steps.
-    A name that is not one entry of dir's top is refused.
+    through an os.Root on dir (a symlink is removed as a link), with its steps,
+    as the daemon's Work w counts it: ErrHeld, nothing removed, when w holds it
+    back. A name that is not one entry of dir's top is refused.
 
 func Size(dir string) int64
     Size is the bytes of the regular files under dir, never following a symlink
@@ -33736,6 +33752,10 @@ func (s *Space) Roots(dirs []string) []string
     Roots are the distinct roots of dirs that are folders of this space's,
     in the order they first come.
 
+func (s *Space) SetWork(w Work)
+    SetWork makes w the space's hook on each of its removals (Work; nil: none).
+    A nil space does nothing.
+
 func (s *Space) Split(dir string) (root, id string, ok bool)
     Split is dir's root and id when dir is a folder of this space's:
     <a root>/<id>, the root's last two elements .ms and the space's name.
@@ -33747,8 +33767,9 @@ func (s *Space) Sweep(roots []string, keep func(dir string) bool, now time.Time,
     (its own modification time: a symlink's is the link's, removed as a link).
     Its last check, once the removal began, is made with the folder marked
     (claim): one an Ensure took since the first check is kept (a PhaseKept
-    step), and an Ensure during the removal waits for it. A root that is not
-    there is skipped.
+    step), and an Ensure during the removal waits for it. A removal the daemon's
+    Work holds back (a drain) ends the sweep there: it begins no removal more
+    and returns ErrHeld among its errors. A root that is not there is skipped.
 
 func (s *Space) VolumeTop(path string) (top string, home bool, err error)
     VolumeTop is the top of the volume path is on: the highest directory of
@@ -33769,6 +33790,18 @@ type Step struct {
 
 type Steps func(Step)
     Steps receives a removal's steps (nil = none).
+
+type Work func(what, path string) (end func(), ok bool)
+    Work is a daemon's hook on each removal of its scratch, asked as the removal
+    begins (before its size is read) with what it does (WhatSweep ...) and its
+    path: it returns the end the removal calls once its last step was sent,
+    so the removal is the daemon's work in flight until then (a drain and
+    a restart wait for it), or ok false when no removal may begin now (the
+    daemon drains: a sweep's removal waits for its next pass), and the removal
+    begins nothing (ErrHeld). The daemons give one hook to the space their
+    agents managers share (SetWork) and to their own removals of report folders
+    (RemoveReportFolder), so every removal counts the same way. nil lets every
+    removal go, uncounted.
 
 ```
 

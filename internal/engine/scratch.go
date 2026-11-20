@@ -7,10 +7,13 @@ package engine
 // folders its agents left in its report folder (warning when the folder
 // passed scratch.ReportCap), and the reconcile, at the daemon's start (after
 // it read the live panes) and then daily, sweeps the scratch roots and the
-// report folders of the rounds that ended.
+// report folders of the rounds that ended. Every removal is work in flight
+// that a drain and a restart wait for, and a drain holds the sweep's back
+// (scratchWork).
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -84,15 +87,18 @@ func (e *Engine) prAtWork(ctx context.Context, prID int64) bool {
 
 // tidyReportFolder removes the folders the agents left in report folder dir
 // that may go (scratch.AgentFolders: none of magnum's own names, named by no
-// result, over scratch.ReportFloor), each a step with its events. atEnd, a
-// round's end, first warns (EventReportCap) when the folder passed
-// scratch.ReportCap. Once ctx ends (the sweep's: the daemon's) it begins no
-// removal more; one it began records its end past ctx.
-func (e *Engine) tidyReportFolder(ctx context.Context, subject, dir string, atEnd bool) {
+// result, over scratch.ReportFloor), each a step with its events and work
+// in flight (scratchWork). atEnd, a round's end, first warns
+// (EventReportCap) when the folder passed scratch.ReportCap; otherwise it is
+// the sweep's, whose removals a drain holds back. Once ctx ends (the
+// sweep's: the daemon's) it begins no removal more; one it began records its
+// end past ctx. It reports whether the sweep goes on: false once ctx ended
+// or a drain held a removal back.
+func (e *Engine) tidyReportFolder(ctx context.Context, subject, dir string, atEnd bool) bool {
 	folders, total, err := scratch.AgentFolders(dir, pipeline.ReportDirs)
 	if err != nil {
 		e.log.Warn("scratch: read the report folder", "path", dir, "err", err)
-		return
+		return true
 	}
 	if atEnd && total > scratch.ReportCap && len(folders) > 0 {
 		names := make([]string, 0, len(folders))
@@ -106,20 +112,57 @@ func (e *Engine) tidyReportFolder(ctx context.Context, subject, dir string, atEn
 			map[string]any{"path": dir, "bytes": total, "folders": list})
 	}
 	steps := e.scratchSteps(context.WithoutCancel(ctx), subject)
+	work := func(what, path string) (func(), bool) { return e.scratchWork(what, path, !atEnd) }
 	for _, f := range folders {
 		if ctx.Err() != nil {
-			return
+			return false
 		}
-		if err := scratch.RemoveReportFolder(dir, f, steps); err != nil {
+		switch err := scratch.RemoveReportFolder(dir, f, work, steps); {
+		case errors.Is(err, scratch.ErrHeld):
+			return false
+		case err != nil:
 			e.log.Warn("scratch: remove an agent's folder in the report folder", "path", f.Path, "err", err)
 		}
 	}
+	return true
+}
+
+// spaceWork is the review daemon's hook on the removals of its agents
+// manager's scratch space (scratch.Space.SetWork, which FromApp sets):
+// scratchWork, the sweep's removals (scratch.WhatSweep) the ones a drain
+// holds back.
+func (e *Engine) spaceWork(what, path string) (func(), bool) {
+	return e.scratchWork(what, path, what == scratch.WhatSweep)
+}
+
+// scratchWork is the review daemon's one hook on its removals of scratch
+// (scratch.Work): the round ends', the retires' and the sweep's, of the
+// panes' folders and of the report folders' agents' folders alike. Each is
+// work in flight from its begin to its end (beginWork, KVDaemonWork), which
+// `magnum daemon-restart --drain` and the restart's guards wait for. A
+// removal of a sweep (sweep) begins only while no drain holds the daemon
+// (draining): under one it is held back, the sweep ends there, and the
+// next reconcile without a drain sweeps again (sweepAgain), so a drain
+// waits for the one removal under way and no other. The work is recorded
+// before the drain is read: a drain set after that read finds the removal
+// in the work it waits for.
+func (e *Engine) scratchWork(what, path string, sweep bool) (end func(), ok bool) {
+	end = e.beginWork(fmt.Sprintf("scratch %s of %s", what, path))
+	if sweep && e.draining(context.Background()) {
+		end()
+		e.sweepAgain.Store(true)
+		return nil, false
+	}
+	return end, true
 }
 
 // scratchSteps records each step of a report folder's removal as an event
 // of subject, with the agents' scratch events' kinds.
 func (e *Engine) scratchSteps(ctx context.Context, subject string) scratch.Steps {
 	return func(st scratch.Step) {
+		if e.scratchSeen != nil {
+			e.scratchSeen(st)
+		}
 		data := map[string]any{"path": st.Path, "bytes": st.Bytes, "what": st.What}
 		size := scratch.Human(st.Bytes)
 		switch st.Phase {
@@ -180,25 +223,32 @@ func (e *Engine) livePRReviews(ctx context.Context) (map[string]bool, error) {
 // off the reconcile on a goroutine of its own (sweepWG, which the stop waits
 // for), one at a time (sweeping: a reconcile while one runs starts none and
 // tries again at the next), on ctx, the daemon's: once the daemon stops it
-// begins no removal more, and one it began still records its end. A dry
-// run sweeps nothing.
+// begins no removal more, and one it began still records its end. While a
+// drain holds the daemon no sweep starts, and one under way begins no
+// removal more (scratchWork): the next reconcile without a drain sweeps
+// again (sweepAgain). A dry run sweeps nothing.
 func (e *Engine) sweepScratch(ctx context.Context) {
 	if e.d.DryRun || e.d.Agents == nil {
 		return
 	}
 	now := e.now()
-	if !e.lastSweep.IsZero() && now.Sub(e.lastSweep) < scratchSweepEvery {
+	if !e.lastSweep.IsZero() && now.Sub(e.lastSweep) < scratchSweepEvery && !e.sweepAgain.Load() {
 		return
 	}
-	if !e.sweeping.CompareAndSwap(false, true) {
+	if e.draining(ctx) || !e.sweeping.CompareAndSwap(false, true) {
 		return
 	}
 	e.lastSweep = now
+	e.sweepAgain.Store(false)
 	checkouts := slots.ReviewCheckouts(e.cfg)
 	e.sweepWG.Go(func() {
 		defer e.sweeping.Store(false)
 		e.safely(ctx, "scratch sweep", "", func() {
-			if err := e.d.Agents.SweepScratch(ctx, checkouts); err != nil && ctx.Err() == nil {
+			err := e.d.Agents.SweepScratch(ctx, checkouts)
+			switch {
+			case errors.Is(err, scratch.ErrHeld): // a drain: the next reconcile without one sweeps again
+				return
+			case err != nil && ctx.Err() == nil:
 				e.log.Warn("scratch: sweep the scratch roots", "err", err)
 			}
 			e.sweepReportFolders(ctx, now)
@@ -210,7 +260,8 @@ func (e *Engine) sweepScratch(ctx context.Context) {
 // (<reviews>/<owner>/<repo>/<number>/<head>) whose PR has no round or fix in
 // flight (livePRReviews) and in which nothing at its top changed within
 // scratch.MinAge (a round of the factory's, which the registry does not
-// see, writes there as it runs), until ctx ends.
+// see, writes there as it runs), until ctx ends or a drain holds a removal
+// back.
 func (e *Engine) sweepReportFolders(ctx context.Context, now time.Time) {
 	live, err := e.livePRReviews(ctx)
 	if err != nil {
@@ -226,7 +277,9 @@ func (e *Engine) sweepReportFolders(ctx context.Context, now time.Time) {
 		if now.Sub(newestTop(f.dir)) < scratch.MinAge {
 			continue
 		}
-		e.tidyReportFolder(ctx, f.subject, f.dir, false)
+		if !e.tidyReportFolder(ctx, f.subject, f.dir, false) {
+			return
+		}
 	}
 }
 

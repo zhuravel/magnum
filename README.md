@@ -320,6 +320,11 @@ magnum removes the scratch itself:
   cannot be read removes none). It walks and sizes every report folder, so it runs off the daemon's loop, one
   at a time, and a daemon that stops ends it before its next removal.
 
+Each removal is the daemon's work in flight until it ends: `magnum daemon-restart --drain` and
+`magnum factory install --drain` wait for it and name it (`scratch sweep of <path>`). While a drain holds,
+the sweep begins no removal (it ends the one under way) and none starts; it goes on at the next reconcile or
+tick after the drain is lifted, or at the restarted daemon's start.
+
 Every removal is a step with `scratch.begin`, `scratch.ok` or `scratch.fail` (`scratch.refused` for a path
 magnum will not touch), naming the path and its size, never its contents (the factory's are `scratch` events
 of the task). A session that starts in a folder a removal is taking waits for that one removal and gets the

@@ -95,6 +95,11 @@ func (s *Space) Empty(dir string, gen uint64, steps Steps) error {
 	if err != nil || len(plan) == 0 {
 		return err
 	}
+	end, ok := s.begin(WhatEmpty, dir)
+	if !ok {
+		return ErrHeld
+	}
+	defer end()
 	var bytes int64
 	for _, p := range plan {
 		bytes += sizeOf(r, p)
@@ -180,11 +185,17 @@ func (s *Space) Remove(dir string, gen uint64, steps Steps) error {
 }
 
 // removeWhole is one removal of name of r, dir (a folder of the space's or
-// another entry of a root), whole: its size and its begin, then its last
-// check and its mark (claim, with stays the caller's guard), and either its
-// end as kept, or the removal outside mu, the mark cleared (release: dir
-// let go, once removed) and its end or failure.
+// another entry of a root), whole: the daemon's Work first (ErrHeld when it
+// holds the removal back), its size and its begin, then its last check and
+// its mark (claim, with stays the caller's guard), and either its end as
+// kept, or the removal outside mu, the mark cleared (release: dir let go,
+// once removed) and its end or failure; the Work's end comes last.
 func (s *Space) removeWhole(r *os.Root, name, dir, what string, steps Steps, stays func() error, release bool) error {
+	end, ok := s.begin(what, dir)
+	if !ok {
+		return ErrHeld
+	}
+	defer end()
 	bytes := sizeOf(r, name)
 	steps.send(Step{Phase: PhaseBegin, What: what, Path: dir, Bytes: bytes})
 	done, why := s.claim(dir, stays)
@@ -233,9 +244,14 @@ func (s *Space) open(dir, what string, steps Steps) (*os.Root, string, error) {
 }
 
 // removeOne removes name of r (path, for the steps), whole, with its begin
-// and its end or failure: a report folder's agent's folder, which no Ensure
-// takes.
-func removeOne(r *os.Root, name, path, what string, steps Steps) error {
+// and its end or failure, as work w counts it (ErrHeld when w holds it
+// back): a report folder's agent's folder, which no Ensure takes.
+func removeOne(r *os.Root, name, path, what string, w Work, steps Steps) error {
+	end, ok := beginWork(w, what, path)
+	if !ok {
+		return ErrHeld
+	}
+	defer end()
 	bytes := sizeOf(r, name)
 	steps.send(Step{Phase: PhaseBegin, What: what, Path: path, Bytes: bytes})
 	if err := r.RemoveAll(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -252,8 +268,10 @@ func removeOne(r *os.Root, name, path, what string, steps Steps) error {
 // at now (its own modification time: a symlink's is the link's, removed as
 // a link). Its last check, once the removal began, is made with the folder
 // marked (claim): one an Ensure took since the first check is kept (a
-// PhaseKept step), and an Ensure during the removal waits for it. A root
-// that is not there is skipped.
+// PhaseKept step), and an Ensure during the removal waits for it. A removal
+// the daemon's Work holds back (a drain) ends the sweep there: it begins no
+// removal more and returns ErrHeld among its errors. A root that is not
+// there is skipped.
 func (s *Space) Sweep(roots []string, keep func(dir string) bool, now time.Time, steps Steps) error {
 	if s == nil {
 		return nil
@@ -273,8 +291,12 @@ func (s *Space) Sweep(roots []string, keep func(dir string) bool, now time.Time,
 			errs = append(errs, err)
 			continue
 		}
-		errs = append(errs, s.sweepRoot(r, root, keep, now, steps))
+		err = s.sweepRoot(r, root, keep, now, steps)
 		r.Close()
+		errs = append(errs, err)
+		if errors.Is(err, ErrHeld) {
+			break
+		}
 	}
 	return errors.Join(errs...)
 }
@@ -295,7 +317,11 @@ func (s *Space) sweepRoot(r *os.Root, root string, keep func(string) bool, now t
 		if err != nil || now.Sub(fi.ModTime()) < MinAge {
 			continue
 		}
-		errs = append(errs, s.removeWhole(r, e.Name(), path, WhatSweep, steps, s.notHeld(path), false))
+		err = s.removeWhole(r, e.Name(), path, WhatSweep, steps, s.notHeld(path), false)
+		errs = append(errs, err)
+		if errors.Is(err, ErrHeld) {
+			break
+		}
 	}
 	return errors.Join(errs...)
 }

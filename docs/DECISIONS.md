@@ -20251,6 +20251,20 @@ skill versions); people add theirs to the sections before it, at the end of the 
     removal (Remove, Empty), which keeps a folder an Ensure took since: they can meet one, a fresh session of
     the role in the same checkout starting on a round's goroutine or the factory's loop between their read of
     the owners and their removal. Every begun removal has one end: ok, fail or kept.
+    Each removal is the daemon's work in flight from before its size is read to after its last step: one hook
+    per daemon (scratch.Work; the engine's and the factory's scratchWork), which the daemon gives the space its
+    agents managers share (Space.SetWork: FromApp for the review daemon's App, never a tagged one, whose space
+    is the factory's; factory.New from Deps.Scratch, which the runtime's and the local rounds' managers share)
+    and its own removals of the report folders' agents' folders (RemoveReportFolder), so the round ends', the
+    retires', the fix cycles' and the sweep's removals all count the same way: the review daemon's in
+    KVDaemonWork (beginWork), which `daemon-restart --drain` and the restart's guards wait for, the factory's
+    in work.json as WorkScratch, which `factory install --drain` waits for. A drain does not cancel the sweep's
+    context, so the sweep begins no removal while one holds (the review daemon's draining, the factory's
+    drainsHeld): the hook records the work first and then reads the drain, so a drain set after that read
+    finds the removal in the work it waits for, and a removal held back ends the sweep there (ErrHeld). No
+    sweep starts under a drain, and the next reconcile or tick without one sweeps again (sweepAgain), so a
+    drain waits for the one removal under way and no other. A round end's, a retire's and a fix cycle's
+    removals are counted and never held back: each is one PR's, bounded, and a drain holds them for no gain.
   - Follow-ups, not done here (the review's P3-5): `CLAUDE_CODE_TMPDIR` goes to the kind named claude alone, so a
     custom kind that runs Claude gets `TMPDIR` alone (decide Claude by the kind's command, or a kind key); eval
     replays, the skill gate's replays and the learn and staging resolver panes get no folder (give them a

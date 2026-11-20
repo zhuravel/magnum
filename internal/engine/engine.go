@@ -44,6 +44,7 @@ import (
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/reveal"
+	"github.com/zhuravel/magnum/internal/scratch"
 	"github.com/zhuravel/magnum/internal/slots"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/usage"
@@ -722,9 +723,15 @@ type Engine struct {
 	mem   memoryWatch
 	memWG sync.WaitGroup
 	// sweeping says a scratch sweep runs off the reconcile (scratch.go), on
-	// a goroutine of its own that sweepWG waits for, as the stop does.
-	sweeping atomic.Bool
-	sweepWG  sync.WaitGroup
+	// a goroutine of its own that sweepWG waits for, as the stop does;
+	// sweepAgain that a drain held one back, so the next reconcile without
+	// a drain sweeps again whenever the last began; scratchSeen is a test's
+	// look at each step of the engine's own removals of scratch, as it is
+	// sent (nil outside tests).
+	sweeping    atomic.Bool
+	sweepWG     sync.WaitGroup
+	sweepAgain  atomic.Bool
+	scratchSeen func(scratch.Step)
 	// autoSeen and autoFollow remember, by PR and by automatic approval,
 	// what auto-approval last read GitHub's reviews for (autoapprove.go): a
 	// PR whose latest round and updatedAt did not move since is not asked
@@ -1118,6 +1125,12 @@ func FromApp(a *app.App, mods ...func(*Deps)) *Engine {
 	bound.bind(e)
 	if a.Slots != nil && a.AgentTag == "" && !a.DryRun {
 		a.Slots.SetSaveAlert(e.toastSaveFailed) // slot_saves.go: a review slot whose save keeps failing
+	}
+	if a.Scratch != nil && a.AgentTag == "" && !a.DryRun {
+		// scratch.go: its agents manager's removals are the daemon's work
+		// in flight, and its sweep waits out a drain. A tagged App's space
+		// is the factory's, whose own engine holds the hook.
+		a.Scratch.SetWork(e.spaceWork)
 	}
 	if a.Config != nil && a.GitHub != nil {
 		for _, id := range a.Config.Identities {

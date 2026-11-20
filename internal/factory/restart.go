@@ -56,6 +56,11 @@ const (
 	// base's fetch and the look at it, the daemon's merge and its push, and
 	// the push of a fixer's merge `magnum push` handed over (fix_parent.go).
 	WorkMerge = "merge"
+	// WorkScratch is one removal of the agents' scratch (scratch.go): a
+	// pane's folder emptied or removed, a folder the sweep removes, an
+	// agent's folder in a local round's report folder; a restart cuts it
+	// part-way, and the next sweep takes the rest.
+	WorkScratch = "scratch"
 	// WorkFix is a fix loop at work on one of your PRs, as `magnum factory
 	// status` lists it from the factory's registry (factoryread.FixJobs):
 	// the daemon's own record never holds one.

@@ -115,6 +115,8 @@ type Space struct {
 	held     map[string]bool
 	gen      map[string]uint64
 	removing map[string]chan struct{}
+	// work is the daemon's hook on each removal (SetWork), under mu.
+	work Work
 
 	// The tests' seams, nil outside them: waiting is called as an Ensure
 	// of dir begins to wait for a removal of it, marked as a removal marked
@@ -127,6 +129,55 @@ type Space struct {
 func New(name, home string) *Space {
 	return &Space{name: name, home: filepath.Clean(home), device: statDevice, held: map[string]bool{}, gen: map[string]uint64{},
 		removing: map[string]chan struct{}{}}
+}
+
+// Work is a daemon's hook on each removal of its scratch, asked as the
+// removal begins (before its size is read) with what it does (WhatSweep
+// ...) and its path: it returns the end the removal calls once its last
+// step was sent, so the removal is the daemon's work in flight until then (a
+// drain and a restart wait for it), or ok false when no removal may begin
+// now (the daemon drains: a sweep's removal waits for its next pass), and
+// the removal begins nothing (ErrHeld). The daemons give one hook to the
+// space their agents managers share (SetWork) and to their own removals of
+// report folders (RemoveReportFolder), so every removal counts the same
+// way. nil lets every removal go, uncounted.
+type Work func(what, path string) (end func(), ok bool)
+
+// ErrHeld is a removal that the daemon's Work held back: nothing of it was
+// removed, and a sweep begins no removal more in its pass.
+var ErrHeld = errors.New("scratch: the daemon holds its removals back (a drain)")
+
+// SetWork makes w the space's hook on each of its removals (Work; nil:
+// none). A nil space does nothing.
+func (s *Space) SetWork(w Work) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.work = w
+}
+
+// begin asks the space's Work for a removal of what at path, outside mu
+// (beginWork).
+func (s *Space) begin(what, path string) (end func(), ok bool) {
+	s.mu.Lock()
+	w := s.work
+	s.mu.Unlock()
+	return beginWork(w, what, path)
+}
+
+// beginWork asks w for a removal of what at path: its end (one that does
+// nothing without w) and whether it may begin.
+func beginWork(w Work, what, path string) (end func(), ok bool) {
+	if w == nil {
+		return func() {}, true
+	}
+	end, ok = w(what, path)
+	if end == nil {
+		end = func() {}
+	}
+	return end, ok
 }
 
 // WithDevice is s with dev as its device lookup (tests: fake volumes).
