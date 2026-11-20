@@ -35,6 +35,11 @@ const (
 	OpenOffMuted      = "muted"       // `magnum mute`: a mute stops every automatic round
 	OpenOffBaseline   = "baseline"    // open before magnum first synced the repository
 	OpenOffIneligible = "ineligible"  // magnum does not review it
+	// OpenOffManual: your own PR of a manual repository that magnum fixes
+	// (the engine's look; the factory's covers such a PR): magnum reviews it
+	// only when you ask, and the factory answers its other reviewers once
+	// `magnum fix --handover` hands it over.
+	OpenOffManual = "manual"
 )
 
 // Classes of an open item (Item.Class): whose word it is.

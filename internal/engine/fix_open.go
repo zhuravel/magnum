@@ -410,8 +410,9 @@ func (e *Engine) pollBehind(ctx context.Context, w config.Watch, now time.Time) 
 
 // openOff is why the look leaves pr alone ("" = it covers it): a draft, a
 // fork, a watch that reviews no own PRs, a muted PR (a mute stops every
-// automatic round), a baseline or ineligible PR, fix switched off (an
-// opt-out that cannot be read counts as one: never a loop over it).
+// automatic round), a baseline or ineligible PR (your own PR of a manual
+// repository in words that name the handover, fix_manual.go), fix switched
+// off (an opt-out that cannot be read counts as one: never a loop over it).
 func (e *Engine) openOff(ctx context.Context, pr store.PR, w config.Watch) string {
 	switch {
 	case pr.IsDraft:
@@ -424,6 +425,8 @@ func (e *Engine) openOff(ctx context.Context, pr store.PR, w config.Watch) strin
 		return OpenOffMuted
 	case pr.State == store.PRBaseline:
 		return OpenOffBaseline
+	case pr.State == store.PRIneligible && len(w.ManualRepos) > 0 && e.manualHandoverOf(ctx, pr, w):
+		return OpenOffManual
 	case pr.State == store.PRIneligible:
 		return OpenOffIneligible
 	}

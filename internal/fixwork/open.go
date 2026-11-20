@@ -555,6 +555,9 @@ func offWords(off string) string {
 		return "muted: `magnum unmute` lets autofix work on it"
 	case OpenOffBaseline:
 		return "open before magnum first synced the repository"
+	case OpenOffManual:
+		return "a manual repository, which magnum reviews only when you ask: `magnum fix --handover <pr>` lets the factory answer its other " +
+			"reviewers without magnum's review"
 	}
 	return "magnum does not review it"
 }

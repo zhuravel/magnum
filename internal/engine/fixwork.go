@@ -40,6 +40,7 @@ const (
 	OpenOffMuted      = fixwork.OpenOffMuted
 	OpenOffBaseline   = fixwork.OpenOffBaseline
 	OpenOffIneligible = fixwork.OpenOffIneligible
+	OpenOffManual     = fixwork.OpenOffManual
 )
 
 type (

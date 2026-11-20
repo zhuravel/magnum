@@ -607,6 +607,8 @@ func (e *Engine) prepareFix(ctx context.Context, pr store.PR, prev FixState, pin
 	}
 	on := textx.ShortSHA(sum.SHA)
 	switch {
+	case (!ok || deref(pr.ReviewedSHA) != pr.HeadSHA || (sum.SHA != pr.HeadSHA && !stood)) && e.manualHandover(ctx, repo, pr, *w):
+		return nil, fmt.Errorf("nothing to fix: no review on %s; %s", head, handoverWords(label)) // fix_manual.go
 	case !ok || deref(pr.ReviewedSHA) != pr.HeadSHA || (sum.SHA != pr.HeadSHA && !stood):
 		return nil, fmt.Errorf("nothing to fix: no review on %s", head)
 	case sum.URL == "":
