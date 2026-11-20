@@ -50,9 +50,13 @@ type daemonGroupSys struct {
 	DaemonPID   func(paths.Layout) (int, error)
 	FactoryPID  func(paths.Layout) (int, error)
 	FactoryKick func(paths.Layout) (int, error)
-	// Sleep waits d between polls; it returns ctx's error, at once, when ctx
-	// ends first (ctrl+c), and nil otherwise.
+	// Sleep waits d between polls, and between two reads of the login
+	// shell's PATH (shellPATHWatch); it returns ctx's error, at once, when
+	// ctx ends first (ctrl+c, the daemon's stop), and nil otherwise; nil
+	// means actSleep. Now is the clock of those reads' times; nil means
+	// time.Now.
 	Sleep func(ctx context.Context, d time.Duration) error
+	Now   func() time.Time
 	// Signals is the context a command of the group runs under, ended by
 	// ctrl+c, SIGTERM or SIGHUP; nil means signalContext.
 	Signals func() (context.Context, context.CancelFunc)
@@ -95,6 +99,14 @@ var daemonSys = daemonGroupSys{
 	Kill:      syscall.Kill,
 	DaemonPID: engine.DaemonPID,
 	Sleep:     actSleep,
+}
+
+// now is the time (Now, else time.Now).
+func (s daemonGroupSys) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
 }
 
 // factoryPID reads the factory daemon's pidfile (FactoryPID, else

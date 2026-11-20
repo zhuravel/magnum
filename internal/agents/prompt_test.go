@@ -650,6 +650,28 @@ func TestTheFixSkillNamesTheRepliesAndTheReportMagnumReads(t *testing.T) {
 	}
 }
 
+// A thread of magnum's that the factory's loop holds for the author (the
+// external file's held list: a reversal of a local fix the loop goes on
+// beside) is no finding of the run: the fixer leaves it alone, whatever the
+// policy says of it, lists it nowhere in its report, and builds it once the
+// author decided it there (it is under decisions then).
+func TestTheFixSkillLeavesAHeldThreadAlone(t *testing.T) {
+	skill := string(magnum.FixSkill)
+	for _, want := range []string{
+		"`held` lists magnum's own threads that the factory's loop holds for the author: each has the `comment_id` and `url` of its " +
+			"first comment, its `path`, `line` and `priority`.",
+		"Leave a held thread alone, though this review names its finding: no verdict, no fix, no reply, and no change of its lines " +
+			"either way, not even as the same defect as another finding.",
+		"A held thread that holds the author's decision is under `decisions` instead: build it.",
+		"A finding whose thread is under `held` is not this run's: leave it as section 2 says, whatever this policy says of it.",
+		"A finding whose thread is under `held` (section 2) is listed in no section of the report: the factory carries it to the author.",
+	} {
+		if !strings.Contains(skill, want) {
+			t.Errorf("the fix skill lacks %q", want)
+		}
+	}
+}
+
 // The fixer tells a simplification by its heading, whose tag asks for the
 // risk a refusal names since 2026-10-29, and a review posted before that
 // carries the old one: the skill names both, and no longer says that a

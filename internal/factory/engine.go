@@ -412,6 +412,19 @@ type Deps struct {
 	// restart would cut (WorkScratch) and a drain holds their sweep back
 	// (scratch.go). nil = none.
 	Scratch *scratch.Space
+	// ShellPATHRetry reads the login shell's PATH again while the daemon
+	// runs, after the read at its start answered nothing in time ([daemon]
+	// shell_path; internal/cli's retry, the review daemon's too): the engine
+	// runs it once, at its start, off the loop (goBackground), so a drain
+	// and the stop end it and wait for it; it returns at once when no read
+	// is due. ShellPATHPending says, while such a read is due again, why a
+	// tool may be missing from the daemon's PATH ("no PATH from zsh yet (2
+	// tries, the next at 14:35)"; "" once a read gave the PATH, after a
+	// failure no retry cures, and with the key off): a claim whose command
+	// finds no executable meanwhile waits on it (pathPending), never fails.
+	// nil: no retry, and a missing executable fails the claim.
+	ShellPATHRetry   func(ctx context.Context)
+	ShellPATHPending func() string
 	// Clock returns the current time; nil means time.Now.
 	Clock func() time.Time
 	Log   *slog.Logger

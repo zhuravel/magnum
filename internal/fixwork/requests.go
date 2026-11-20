@@ -23,6 +23,7 @@ package fixwork
 import (
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/execx"
@@ -104,9 +105,23 @@ const attentionWhyRunes = 500
 // (a lift) in these words, and the factory compares what you saw with them
 // (the review of T4a.2, its P2-1).
 func AttentionMessage(why string) string {
-	msg := textx.Clip(strings.TrimSpace(execx.Redact(strings.Join(strings.Fields(why), " "))), attentionWhyRunes)
+	msg := textx.Clip(keptLine(why), attentionWhyRunes)
 	if msg == "" || strings.HasPrefix(msg, attention.KindFix+": ") {
 		return msg
 	}
 	return attention.KindFix + ": " + msg
+}
+
+// AttentionKept reports whether magnum keeps why whole as the PR's message
+// (AttentionMessage clips none of it): the factory's look names the calls
+// of a loop held for you after its items only as far as magnum keeps them
+// (attention.LookRaiseBeside).
+func AttentionKept(why string) bool {
+	return utf8.RuneCountInString(keptLine(why)) <= attentionWhyRunes
+}
+
+// keptLine is why as magnum keeps it before the clip: on one line (its
+// whitespace collapsed) and redacted (execx.Redact).
+func keptLine(why string) string {
+	return strings.TrimSpace(execx.Redact(strings.Join(strings.Fields(why), " ")))
 }

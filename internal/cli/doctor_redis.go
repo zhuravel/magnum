@@ -240,7 +240,7 @@ func doctorDaemonLookPath(ctx context.Context, d doctorDeps, file string) daemon
 	if err != nil || !ok {
 		return daemonLook{path: own}
 	}
-	merged, added := mergePATH(own, line)
+	merged, added := mergePATH(own, line, daemonSys.Getenv("HOME"))
 	return daemonLook{at: lookIn(strings.Join(added, ":")), known: true, path: merged}
 }
 
@@ -249,15 +249,8 @@ func doctorDaemonLookPath(ctx context.Context, d doctorDeps, file string) daemon
 // daemon's, which stays in the store until the running one writes its own)
 // or missing.
 func doctorRecordedDaemonPATH(ctx context.Context, d doctorDeps) (string, bool) {
-	if d.FactoryPID == nil {
-		return "", false
-	}
-	pid, err := d.FactoryPID()
-	if err != nil || pid <= 0 {
-		return "", false
-	}
-	rec, ok := readFactoryDaemonPATH(ctx, d.Layout.FactoryAgentsDB())
-	return rec.Path, ok && rec.PID == pid
+	rec, ok := doctorFactoryRecord(ctx, d) // doctor_shell_path.go
+	return rec.Path, ok
 }
 
 // isExecutableFile reports whether p is a regular file someone may run.

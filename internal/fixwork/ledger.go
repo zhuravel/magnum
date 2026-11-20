@@ -298,8 +298,13 @@ func (l Ledger) Clone() Ledger {
 // the PR's fingerprint and state then (Print: a refused raise is asked
 // again only once the PR changed), and magnum's refusal (Refused), said
 // once: Said is the refusal an earlier ask of the same was said with.
+// Restore marks a lift that asks magnum, in place of the raise, to raise
+// again the attention a fix loop held for you raised at its end (its words
+// and cause), whose calls the raise carried: the raise is forgotten once
+// magnum took it, and the loop's calls stay the PR's attention.
 type LookAsk struct {
 	Lift    bool      `json:"lift,omitempty"`
+	Restore bool      `json:"restore,omitempty"`
 	Keys    []string  `json:"keys,omitempty"`
 	Why     string    `json:"why"`
 	Words   string    `json:"words,omitempty"`

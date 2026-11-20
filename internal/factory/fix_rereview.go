@@ -232,7 +232,9 @@ func (e *Engine) tendReviewing(ctx context.Context, w registry.PRWork) {
 // cycle it ends as needs you; a stop ends it quietly (with calls: needs
 // you), a close quietly, and any other outcome as failed. A posted review
 // magnum's registry no longer has as its last at the head the round
-// reviewed (the PR moved on since) ends the loop quietly.
+// reviewed (the PR moved on since) ends the loop quietly. A reversal of
+// the cycle's local fix (fix_escapes.go) holds its own thread alone: the
+// loop goes on beside it, or ends (fix_reversal.go).
 func (e *Engine) continueLoop(ctx context.Context, w registry.PRWork, l fixLoop, end FixRoundEnd) {
 	key, prURL := workKey(w), e.prURLOf(ctx, w)
 	head := cmp.Or(end.TargetSHA, l.ReReview.Ref.Head)
@@ -278,14 +280,14 @@ func (e *Engine) continueLoop(ctx context.Context, w registry.PRWork, l fixLoop,
 			textx.ShortSHA(head))})
 		return
 	}
+	sum := fp.Review
+	described := e.reviewDescribes(w.Repo, w.Number, head)
 	if t, ok, err := e.readTurn(w); err == nil && ok && t.Cycle == w.Cycle { // fix_escapes.go: what the cycle's local rounds missed
-		if why := e.localEscapes(ctx, w, l.ReReview, t); why != "" {
-			e.endFixLoop(ctx, w, loopEnding{kind: "fix.needs_you", cause: causeNeedsYou, msg: withCalls(why, l, prURL, key)})
+		if check := e.localEscapes(ctx, w, l.ReReview, t); len(check.Reversals) > 0 {
+			e.continueBeside(ctx, w, l, check, fp, head, described, read) // fix_reversal.go: the loop goes on beside it, or ends
 			return
 		}
 	}
-	sum := fp.Review
-	described := e.reviewDescribes(w.Repo, w.Number, head)
 	found, open := sum.Findings(), sum.OpenProblems()
 	remains := found > 0 || sum.Event == "REQUEST_CHANGES" || open > 0 || described
 	optional := 0

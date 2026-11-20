@@ -357,10 +357,25 @@ output are skipped: the last line that reads as a `PATH` (colon-separated absolu
 and `magnum status` shows the count on its daemon line. The debug log names the directories, the event
 never does; a `PATH` from the second ask adds "on a second try". A shell that fails, prints no `PATH` or
 answers nothing in either wait leaves launchd's `PATH` alone, with a warning event ("the login shell (zsh)
-answered nothing in 20s, nor in 40s on a second try. The launchd PATH stays"). A
+answered nothing in 20s, nor in 40s on a second try. The launchd PATH stays; the daemon asks again at 23:24").
+A shell that answered nothing in either wait (a busy disk at a logout, a cold start) is read again while the
+daemon runs, in the background: a minute after the start, then 2, 4, 8 and 16 minutes after each failed try,
+then every 30 minutes, until a read gives the `PATH` or the daemon stops. Each retry asks as the start does
+(20 s, then 40 s; at most a minute), one at a time, and a shell that hangs as the daemon stops is killed with
+its process group. The `PATH` a retry gives joins the daemon's own environment, as the start's does, so every
+command it starts after has it (one already running keeps its own); one info event says so ("PATH from zsh: 4
+directories added on a retry"), and a failed try writes no event. A shell that fails or prints no `PATH` is not
+asked again: it would answer the same. `magnum status` and `magnum factory status` show each daemon's read as
+it stands ("PATH +4 directories from zsh (on a retry at 14:05)", "no PATH from zsh yet (3 tries, the next at
+14:35)"), and so does doctor's `shell PATH` row. Meanwhile a factory claim whose command finds no executable
+(the Redis flush's `redis-cli`) waits instead of failing ("copy: redis-cli is not on the daemon's PATH: no PATH
+from zsh yet (2 tries, the next at 14:35)") and claims again after its backoff; once a read gave the `PATH`, a
+tool still missing fails the claim as before. A review round's readiness does not wait: its commands run
+without the tool, as before. A
 change of your shell's `PATH` (a DBngin upgrade) takes effect at the next `magnum daemon-restart`, as a
 config change does. The CLI keeps the environment of the terminal it runs in. `false` keeps launchd's
-`PATH` alone and runs no shell. The factory daemon (`magnum factory daemon`) takes the same `PATH` at its start, because it runs its copies'
+`PATH` alone and runs no shell. The factory daemon (`magnum factory daemon`) takes the same `PATH` at its start, and reads it
+again the same way while a read answered nothing in time, because it runs its copies'
 setup, reset and precheck commands itself. `logs/factory.log` says what the shell added, and a change takes
 effect at the next `magnum factory install`. Whatever `shell_path` says, a daemon whose environment names no
 locale (launchd sets neither `LANG` nor `LC_ALL`) sets `LANG=en_US.UTF-8` at its start, which every command it
@@ -5093,7 +5108,14 @@ stages = [
   the judge alone on a round clean at the pushed head and builds a full re-review on any other. Magnum's public P0 to
   P2 findings of that re-review that no local finding was near are kept as the cycle's escapes (`fix-escapes.json` in
   the PR work's folder, `fix.escapes`; the next cycle fixes them as any finding), and one on the lines of a local
-  finding the fixer fixed in the cycle is an oscillation that needs you. A CI fix and a merge of the parent run no
+  finding the fixer fixed in the cycle is an oscillation, a reversal, that needs you and holds only its own thread:
+  beside other findings of the re-review (or its description finding) and with cycles left, the loop goes on with
+  them (`fix.reversal`), the reversal carried as a call in Magnum's thread, which each next cycle's external file
+  names as `held` for the fixer to leave alone, until your reply there, which the next fixer builds as your decision;
+  `magnum status` and the factory screen's loop row name the calls it carries, and `magnum fix --decide` takes such a
+  thread once the loop ended (until then the status card's step for it is to wait for the loop's end). A new loop after that end (a `--decide` on another call) still holds the thread while
+  it asks its call; after `magnum fix --done` it holds none. With nothing else left it ends needing you; at the cap
+  the cap's words come first, then the reversal's. A CI fix and a merge of the parent run no
   local round; `false` pushes every change without one. A
   cycle counts once in `magnum stats` and the improvement loop however many turns its rounds took. A
   `[[factory.repo]]`'s `fix_copies` (0 to 10, default 0) sets copies of the repository apart for
@@ -5139,10 +5161,17 @@ stages = [
   reply of Magnum's, a conflict) it raises on Magnum's PR row as Magnum's look did, by request (the factory never
   writes Magnum's row) and silently, in the same words ("fix: 1 item the fixer left needs you: <link>"), once per
   set of items, only on a reviewed PR and only with `fix` on; it alerts you once per set within a day, once Magnum
-  took the raise. It asks Magnum to lift it once you answered each item on GitHub, or its reviewer approved the PR
+  took the raise. Beside a fix loop held for your calls (its end's attention, which your push and Magnum's re-review
+  of it took off the row), the raise names those calls after its items, so the board, `magnum status` and the
+  factory's screen (its call card reads them whole from the loop's record) still show them, the look's lift first in
+  their remedy; as many as Magnum keeps in its line of 500 runes are named, and the rest counted ("4 more findings
+  need your call (the factory's screen lists them)"). It asks Magnum to lift it once you answered each item on GitHub, or its reviewer approved the PR
   since, on a whole fresh read with no loop at work and Magnum's review at the head, also with `fix` off; Magnum
   lifts only while the PR still needs you in those words, and then gives the replies that waited behind the raise
-  their round. `magnum fix --done` does not take that raise, on either daemon: the look lifts it. A late review of
+  their round. Beside such a held loop the lift puts the loop's own attention back instead, so its calls still need
+  you on the row, where `magnum fix --done` takes them as before; a call whose thread of Magnum's the look's whole
+  read shows resolved since is left out (of the raise too), and with no whole read every call stays. `magnum fix --done` does not take the look's raise,
+  on either daemon: the look lifts it (`magnum fix --decide` takes the held loop's calls under it). A late review of
   Magnum's is alerted once per head. Your move on the factory's screen follows each need's typed reason, never the
   verdict's words (a verdict of an older build, with none, sends you to the PR's page). With `fix` on, a verdict that
   starts a fix loop queues it, asked by autofix (`autofix.open`): beside the fixer's calls you did not decide, the
@@ -8933,7 +8962,11 @@ machine's memory pressure and swap (WARN at critical pressure, SKIP where the le
 size of Codex's marketplace staging directory and the registry. It also checks login shells that do not
 see mise: Codex and Claude run their tool commands as `zsh -lc`, which skips `.zshrc` and lets macOS put
 `/usr/bin` first, so `eval "$(mise activate zsh --shims)"` belongs in `~/.zprofile`, or every review
-sees the system Ruby and Node. On macOS it names the Automation permission `magnum open` needs to focus
+sees the system Ruby and Node. Its `shell PATH` row reads each running daemon's record of its read of the
+login shell's `PATH` (`[daemon] shell_path`) and asks no shell itself: a WARN while either daemon's read
+failed ("the review daemon: no PATH from zsh yet (3 tries, the next at 14:35)", with the restart that reads it
+now), a PASS once each read gave the `PATH`, at the start or on a retry ("PATH +4 directories from zsh (on a
+retry at 14:05)"), a SKIP with the key off or no daemon running. On macOS it names the Automation permission `magnum open` needs to focus
 the herdr tab in Terminal, iTerm2 or Ghostty (System Settings → Privacy & Security → Automation) without
 probing it: an AppleScript call would start the terminal or raise macOS's permission dialog.
 

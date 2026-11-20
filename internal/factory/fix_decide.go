@@ -133,6 +133,9 @@ func (e *Engine) decidePlanOf(ctx context.Context, p FixDecidePayload) (decidePl
 	case fp.Found && !e.cfg.SelfMatch()(fp.Author):
 		return decidePlan{}, nothing(fmt.Errorf("%s is %s's, not yours: your reply goes out as you", label, fp.Author))
 	}
+	if err := e.heldDecideRefusal(ctx, p); err != nil { // fix_reversal.go: a thread a running loop holds waits for its end
+		return decidePlan{}, err
+	}
 	fp, w, err := e.fixAskable(ctx, p.PRRef) // magnum's owner row, the import, your opt-out, the fixer, a loop at work, the review
 	if err != nil {
 		return decidePlan{}, nothing(err)

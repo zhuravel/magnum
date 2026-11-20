@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -19,12 +20,15 @@ import (
 const launchdTestPATH = "/Users/alice/.local/bin:/Users/alice/.local/share/mise/shims:/opt/homebrew/bin:/usr/bin:/bin"
 
 // shellPATHTest is the daemon's start against a fake login shell: a script
-// named zsh in a temp dir that $SHELL names, run by the real runner, and an
+// named zsh in a temp dir that $SHELL names, run by the real runner, an
 // environment that daemonSys's Getenv reads and Setenv writes, so the test
-// process's own PATH never changes.
+// process's own PATH never changes, and a clock of the reads' times. A
+// test whose retry runs in the background reads the environment with get.
 type shellPATHTest struct {
-	env map[string]string
-	cfg *config.Config
+	mu    sync.Mutex
+	env   map[string]string
+	cfg   *config.Config
+	clock *storetest.Clock
 }
 
 func newShellPATHTest(t *testing.T, script string) *shellPATHTest {
@@ -36,17 +40,26 @@ func newShellPATHTest(t *testing.T, script string) *shellPATHTest {
 	if err := os.WriteFile(shell, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	st := &shellPATHTest{env: map[string]string{"SHELL": shell, "PATH": launchdTestPATH}}
+	st := &shellPATHTest{env: map[string]string{"SHELL": shell, "PATH": launchdTestPATH},
+		clock: storetest.NewClock(time.Date(2026, 11, 19, 23, 23, 0, 0, time.Local))}
 	old, oldTimeout := daemonSys, shellPATHTimeout
 	t.Cleanup(func() { daemonSys, shellPATHTimeout = old, oldTimeout })
 	daemonSys = daemonGroupSys{
 		Runner: &execx.Real{},
-		Getenv: func(k string) string { return st.env[k] },
-		Setenv: func(k, v string) error { st.env[k] = v; return nil },
+		Getenv: st.get,
+		Setenv: func(k, v string) error { st.mu.Lock(); defer st.mu.Unlock(); st.env[k] = v; return nil },
+		Now:    st.clock.Now,
 	}
 	st.cfg = config.Defaults()
 	st.cfg.Daemon.ShellPath = true
 	return st
+}
+
+// get reads the test's environment.
+func (st *shellPATHTest) get(k string) string {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.env[k]
 }
 
 // The daemon's PATH gains the login shell's directories it lacked, in the
@@ -72,7 +85,8 @@ func TestTheDaemonTakesItsPATHFromTheLoginShell(t *testing.T) {
 }
 
 // A login shell that never answers leaves the launchd PATH as it was once the
-// timeout ends, and the start records a warning.
+// timeout ends, and the start records a warning that names the next read, a
+// minute on, which the daemon makes while it runs.
 func TestAShellThatHangsLeavesTheLaunchdPATH(t *testing.T) {
 	st := newShellPATHTest(t, "exec sleep 30")
 	shellPATHTimeout = 200 * time.Millisecond
@@ -84,11 +98,14 @@ func TestAShellThatHangsLeavesTheLaunchdPATH(t *testing.T) {
 	if st.env["PATH"] != launchdTestPATH {
 		t.Fatalf("PATH changed: %s", st.env["PATH"])
 	}
-	if got == nil || got.Failed != "answered nothing in 200ms, nor in 400ms on a second try" || got.Count != 0 || got.Tries != 2 {
+	next := st.clock.Now().Add(time.Minute)
+	if got == nil || got.Failed != "answered nothing in 200ms, nor in 400ms on a second try" || got.Count != 0 || got.Tries != 2 ||
+		!got.Next.Equal(next) {
 		t.Fatalf("result = %+v", got)
 	}
-	if msg := got.Message(); msg != "the login shell (zsh) answered nothing in 200ms, nor in 400ms on a second try. The launchd PATH stays" {
-		t.Fatalf("event message = %q", msg)
+	if msg, want := got.Message(), "the login shell (zsh) answered nothing in 200ms, nor in 400ms on a second try. The launchd PATH stays; "+
+		"the daemon asks again at "+next.Local().Format("15:04"); msg != want {
+		t.Fatalf("event message = %q\nwant            %q", msg, want)
 	}
 }
 

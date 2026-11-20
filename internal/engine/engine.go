@@ -541,6 +541,15 @@ type Options struct {
 	// before the engine was built ([daemon] shell_path), recorded at startup
 	// (KVDaemonShellPATH, event daemon.shell_path); nil with the key off.
 	ShellPATH *ShellPATH
+	// ShellPATHRetry reads the login shell's PATH again while the daemon
+	// runs, once ShellPATH's read at the start timed out (ShellPATH.Next is
+	// set): the engine calls it once, right after it recorded ShellPATH, on
+	// a goroutine of its own that its stop ends and waits for, never with
+	// Once, and record writes each state a retry reaches through the
+	// start's writer (KVDaemonShellPATH; one info event when a retry gives
+	// the PATH, none for a failed try). It returns once a retry gave the
+	// PATH or failed in a way no retry cures, or ctx ended. nil: no retry.
+	ShellPATHRetry func(ctx context.Context, record func(context.Context, ShellPATH))
 	// Claim is the daemon lock and hook listener the daemon command took
 	// before it built the App (ClaimDaemon): Run holds that lock instead of
 	// taking its own, serves the listener once startup is done, and
@@ -810,8 +819,17 @@ type Engine struct {
 	// later ticks check them again only after restartRefuseRetry and never
 	// say so again (config_restart.go).
 	restartRefused restartRefusal
-	// shellPATH is Options.ShellPATH (shell_path.go).
-	shellPATH *ShellPATH
+	// shellPATH is Options.ShellPATH and shellRetry Options.ShellPATHRetry
+	// (shell_path.go); the retry runs on a goroutine shellWG waits for, and
+	// shellStop, set once it started, ends it. shellWaiting, a test's seam
+	// (nil in a daemon), hears that the stop waits for the retry
+	// (waitShellPATHRetry).
+	shellPATH    *ShellPATH
+	shellRetry   func(ctx context.Context, record func(context.Context, ShellPATH))
+	shellMu      sync.Mutex
+	shellStop    context.CancelFunc
+	shellWG      sync.WaitGroup
+	shellWaiting func()
 	// run is what this daemon runs (its build, config and prompts), taken
 	// once, at its first use: the start (retry_parked.go).
 	runOnce sync.Once
@@ -1222,7 +1240,7 @@ func (e *Engine) Run(ctx context.Context, opts Options) error {
 
 	e.once = opts.Once
 	e.build, e.checkBuild, e.supervised = opts.Build, opts.CheckBuild, opts.Supervised
-	e.shellPATH = opts.ShellPATH
+	e.shellPATH, e.shellRetry = opts.ShellPATH, opts.ShellPATHRetry
 	e.log.Info("magnum daemon starting", "pid", os.Getpid(), "dry_run", e.d.DryRun, "once", opts.Once)
 	if err := e.loadPrompts(ctx); err != nil {
 		e.log.Error("magnum daemon refusing to start", "err", err)
@@ -1307,14 +1325,15 @@ func (e *Engine) lockHeld() error {
 }
 
 // shutdownWait is how long a daemon stop waits for its rounds, the retro,
-// the notes curation, the skill edit and gate, a memory sample and a scratch
-// sweep to stop.
+// the notes curation, the skill edit and gate, a memory sample, a scratch
+// sweep and a retry of the login shell's PATH to stop.
 const shutdownWait = 30 * time.Second
 
 // shutdown stops rounds (their runs stay observed, never re-sent), a
-// running retro, notes curation, skill edit and gate, waits for them, a
-// memory sample and a scratch sweep in flight (which Run's context ends, or
-// their timeouts) briefly, drops the heavy jobs still queued, flushes
+// running retro, notes curation, skill edit and gate, and a retry of the
+// login shell's PATH, waits for them, a memory sample and a scratch sweep
+// in flight (which Run's context ends, or their timeouts) briefly, drops
+// the heavy jobs still queued, flushes
 // pending toasts and gives urgent toasts still retrying a bounded time
 // before cancelling them.
 // A GitHub write as the operator a round's goroutine started finishes within
@@ -1330,6 +1349,7 @@ func (e *Engine) shutdown() {
 	e.stopCritic()
 	e.stopEdit()
 	e.stopGate()
+	e.stopShellPATHRetry() // shell_path.go
 	done := make(chan struct{})
 	go func() {
 		e.roundWG.Wait()
@@ -1340,12 +1360,13 @@ func (e *Engine) shutdown() {
 		e.gateWG.Wait()
 		e.memWG.Wait()
 		e.sweepWG.Wait()
+		e.waitShellPATHRetry() // shell_path.go
 		close(done)
 	}()
 	select {
 	case <-done:
 	case <-time.After(shutdownWait):
-		e.log.Warn("rounds, the retro, the notes curation, the skill edit, the skill gate, the memory sample or the scratch sweep did not stop within 30s")
+		e.log.Warn("rounds, the retro, the notes curation, the skill edit, the skill gate, the memory sample, the scratch sweep or the retry of the login shell's PATH did not stop within 30s")
 	}
 	e.noteRetroRunning(context.Background()) // a retro that stopped no longer holds the CLI
 	e.dropHeavy()                            // Run's worker stopped before the shutdown: what it left queued

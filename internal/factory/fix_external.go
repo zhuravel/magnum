@@ -156,22 +156,24 @@ func (e *Engine) readExternal(ctx context.Context, w registry.PRWork, pr FixPR, 
 // and the login the fixer posts as (Fixer), and says so (fix.external, the
 // counts and never a word of PR text): its path, and unread, what the fixer
 // does not get of them ("not read (HTTP 502)", "not all read (over 1000
-// review threads)", "" when it gets all). A read that failed, or a file
-// that cannot be written, writes none and removes one an earlier run left
-// there, with a fix.external warning.
+// review threads)", "" when it gets all). The file names the threads the
+// loop holds (fix_reversal.go: Held, l.Holds but for those that hold your
+// decision, returned apart as decided), whatever the read: a read that
+// failed writes them alone (writeHeldAlone). Any other read that failed,
+// and a file that cannot be written, write none and remove one an earlier
+// run left there, with a fix.external warning.
 func (e *Engine) writeExternal(ctx context.Context, w registry.PRWork, run *fixRun, l fixLoop, read externalRead, dir string) (path,
-	unread string) {
+	unread string, decided []fixwork.HeldThread) {
 	x := read.items.Waiting(l.Waits)
-	x.Fixer = x.Author // a gh fixer posts as you
-	if watch := e.cfg.WatchFor(w.Repo); watch != nil {
-		if logins := e.cfg.FixerLogins(watch); len(logins) > 0 {
-			x.Fixer = logins[0]
-		}
-	}
+	x, decided = x.Holding(l.Holds) // fix_reversal.go: the threads the loop holds, but those you decided
+	x.Fixer = e.fixerPostsAs(w, x.Author)
 	path = filepath.Join(dir, fixwork.ExternalFile)
 	err, cause := read.err, ""
 	if err != nil {
 		cause = fixwork.UnreadCause(err)
+		if len(x.Held) > 0 {
+			return e.writeHeldAlone(ctx, w, run, x.Held, path, cause), "not read (" + cause + ")", nil
+		}
 	} else if err = fixwork.WriteExternalFile(path, x); err != nil {
 		cause = "their file could not be written"
 	}
@@ -182,7 +184,7 @@ func (e *Engine) writeExternal(ctx context.Context, w registry.PRWork, run *fixR
 		}
 		e.event(ctx, w.TaskID, "fix.external", registry.PhaseInfo, fmt.Sprintf("%s: could not list the other reviewers' open threads and comments; "+
 			"%s answers magnum's findings alone: %s", key, run.role.Name, cause))
-		return "", "not read (" + cause + ")"
+		return "", "not read (" + cause + ")", decided
 	}
 	if len(read.cut) > 0 {
 		unread = "not all read (" + strings.Join(read.cut, ", ") + ")"
@@ -197,24 +199,72 @@ func (e *Engine) writeExternal(ctx context.Context, w registry.PRWork, run *fixR
 	if len(read.cut) > 0 {
 		msg += "; not all read: " + strings.Join(read.cut, ", ")
 	}
+	if len(x.Held) > 0 {
+		msg += fmt.Sprintf("; %s held for you", textx.Count(len(x.Held), "thread of magnum's", "threads of magnum's"))
+	}
 	e.event(ctx, w.TaskID, "fix.external", registry.PhaseInfo, msg)
-	return path, unread
+	return path, unread, decided
+}
+
+// fixerPostsAs is the login PR work w's fixer posts as: its watch's fixer
+// App's (config.Config.FixerLogins), else author's, the PR's (a gh fixer
+// posts as you).
+func (e *Engine) fixerPostsAs(w registry.PRWork, author string) string {
+	if watch := e.cfg.WatchFor(w.Repo); watch != nil {
+		if logins := e.cfg.FixerLogins(watch); len(logins) > 0 {
+			return logins[0]
+		}
+	}
+	return author
+}
+
+// writeHeldAlone writes the external file at path for PR work w's cycle
+// whose read of the other reviewers' items failed (cause) while its loop
+// holds threads (held, fix_reversal.go): those threads alone, no other
+// reviewer's item, so that its fixer still leaves them alone, and says so
+// (fix.external); "" when it cannot be written, said too (the prompt then
+// waits: handOthers).
+func (e *Engine) writeHeldAlone(ctx context.Context, w registry.PRWork, run *fixRun, held []fixwork.HeldThread, path, cause string) string {
+	author := github.Account(run.pr.Author, run.pr.AuthorType)
+	x := fixwork.ExternalItems{Author: author, Fixer: e.fixerPostsAs(w, author), FixerLogins: e.magnumLogins(w, run.pr),
+		Threads: []fixwork.ExternalThread{}, Conversation: []fixwork.ExternalRemark{}, Held: held}
+	what := fmt.Sprintf("%s: could not list the other reviewers' open threads and comments; %s answers magnum's findings alone: %s", workKey(w),
+		run.role.Name, cause)
+	if err := fixwork.WriteExternalFile(path, x); err != nil {
+		e.event(ctx, w.TaskID, "fix.external", registry.PhaseInfo, what+"; the file that names the "+textx.Count(len(held), "thread", "threads")+
+			" the loop holds for you could not be written either")
+		return ""
+	}
+	e.event(ctx, w.TaskID, "fix.external", registry.PhaseInfo, fmt.Sprintf("%s; %s names only the %s the loop holds for you", what,
+		fixwork.ExternalFile, textx.Count(len(held), "thread of magnum's", "threads of magnum's")))
+	return path
 }
 
 // handOthers writes the other reviewers' items of PR work w's cycle
 // (readExternal's read) beside report, the turn's report, from the turn's
 // record of the run before its prompt (writeExternal), and keeps what the
 // fixer does not get of them in the loop's record (OthersUnread), for the
-// cycle's fix.replied.
-func (e *Engine) handOthers(ctx context.Context, w registry.PRWork, run *fixRun, l fixLoop, read externalRead, report string) string {
-	path, unread := e.writeExternal(ctx, w, run, l, read, filepath.Dir(report))
-	if cur, ok, err := e.readLoop(w); err == nil && ok && cur.OthersUnread != unread {
+// cycle's fix.replied. A thread the loop held that now holds your decision
+// is held no more (liftHolds, fix.reversal): the fixer builds it. A file
+// that could not name the threads the loop holds is a wait (the error): the
+// fixer is never prompted without them.
+func (e *Engine) handOthers(ctx context.Context, w registry.PRWork, run *fixRun, l fixLoop, read externalRead, report string) (string, error) {
+	path, unread, decided := e.writeExternal(ctx, w, run, l, read, filepath.Dir(report))
+	if path == "" && len(l.Holds) > len(decided) {
+		return "", &runtime.WaitError{Who: "the threads the loop holds", What: "the file that names them to the fixer could not be written"}
+	}
+	if cur, ok, err := e.readLoop(w); err == nil && ok && (cur.OthersUnread != unread || len(decided) > 0) {
 		cur.OthersUnread = unread
+		cur = liftHolds(cur, decided)
 		if err := e.writeLoop(w, cur); err != nil {
 			e.log.Warn("fix lane: record what the fixer did not get of the other reviewers' items", "work", w.ID, "err", err)
 		}
 	}
-	return path
+	for _, h := range decided {
+		e.event(ctx, w.TaskID, "fix.reversal", registry.PhaseInfo, fmt.Sprintf("%s: your decision in the thread the loop held at %s %s:%d lifts "+
+			"its hold: %s builds it", workKey(w), h.Priority, h.Path, h.Line, run.role.Name))
+	}
+	return path, nil
 }
 
 // othersWait is the wait of a cycle's start or prompt (what: "its start",

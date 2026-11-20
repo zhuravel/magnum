@@ -2833,7 +2833,8 @@ func newHarness(t *testing.T, mods ...func(*harness)) *harness {
 // stop runs when the test ends, once the test's context (h.ctx) has ended,
 // which stops the rounds, the Run loops and the gates a test left waiting:
 // it cancels what still runs, waits up to leakWait for the rounds, the
-// retro, the notes curation and the Run loops, stops the toasts, and fails
+// retro, the notes curation, the Run loops and a retry of the login shell's
+// PATH, stops the toasts, and fails
 // the test on anything left, which would log after the test ended or write
 // to a closed registry. Queued heavy jobs only run on a Run loop's worker
 // or in settle, so none is left running. It checks the engine the test
@@ -2850,6 +2851,7 @@ func (h *harness) stop() {
 	e.stopCritic()
 	e.stopEdit()
 	e.stopGate()
+	e.stopShellPATHRetry()
 	done := make(chan struct{})
 	go func() {
 		e.roundWG.Wait()
@@ -2862,12 +2864,13 @@ func (h *harness) stop() {
 		e.memWG.Wait()
 		e.stagingWG.Wait()
 		e.sweepWG.Wait()
+		e.shellWG.Wait()
 		close(done)
 	}()
 	select {
 	case <-done:
 	case <-time.After(leakWait):
-		h.t.Errorf("rounds, a retro, a notes curation or critique, a skill edit, a skill gate, a Run loop, a memory sample or a scratch sweep still ran %s after the test ended", leakWait)
+		h.t.Errorf("rounds, a retro, a notes curation or critique, a skill edit, a skill gate, a Run loop, a memory sample, a scratch sweep or a retry of the login shell's PATH still ran %s after the test ended", leakWait)
 		return
 	}
 	e.stopToasts()

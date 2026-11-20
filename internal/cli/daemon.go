@@ -17,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/zhuravel/magnum/internal/app"
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/fsx"
@@ -159,11 +160,11 @@ func runDaemonEngine(ctx context.Context, c *Context, o daemonOptions) (daemonDr
 	defer stop()
 	// A locale when launchd gave none, and with [daemon] shell_path the login
 	// shell's PATH, join the daemon's environment before anything runs; the
-	// engine records the PATH at its start.
+	// engine records the PATH at its start, and reads it again while it
+	// timed out (daemonEngineEnv).
 	eo := o.Engine
 	eo.Once = o.Once
-	locale, shellPATH := daemonEnv(ctx, c.Config)
-	eo.ShellPATH = shellPATH
+	locale, eo := daemonEngineEnv(ctx, c.Config, eo)
 	// The daemon lock and the agents' hook listener come before the App,
 	// whose agents managers give their panes the socket only while a
 	// listener reads it (engine.ClaimDaemon); Run holds the lock from here.
@@ -197,6 +198,21 @@ func runDaemonEngine(ctx context.Context, c *Context, o daemonOptions) (daemonDr
 		}
 	}
 	return rep, err
+}
+
+// daemonEngineEnv readies the review daemon's environment (daemonEnv) and
+// gives its engine options eo the start's read of the login shell's PATH
+// (engine.Options.ShellPATH) and, while that read answered nothing in time,
+// the retry that reads it again (shellPATHWatch.run, the factory daemon's
+// too), which the engine runs after it recorded the start's read, through
+// its own writer of that record.
+func daemonEngineEnv(ctx context.Context, cfg *config.Config, eo engine.Options) (localeSet, engine.Options) {
+	locale, shell := daemonEnv(ctx, cfg)
+	eo.ShellPATH = shell.state()
+	if shell.retrying() {
+		eo.ShellPATHRetry = shell.run
+	}
+	return locale, eo
 }
 
 // claimDaemon is the daemon process's claim (engine.ClaimDaemon) with the

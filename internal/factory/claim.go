@@ -81,7 +81,7 @@ func (e *Engine) goClaim(cctx context.Context, run *claimRun, taskID int64, what
 				run.err = fmt.Errorf("the claim panicked: %v", r)
 			}
 		}()
-		run.err = claim(cctx)
+		run.err = e.pathPending(claim(cctx)) // shell_path.go: no executable while the shell's PATH is due is a wait
 	})
 }
 
@@ -313,9 +313,14 @@ func (e *Engine) claimFailed(ctx context.Context, t registry.Task, run *claimRun
 
 // claimWaitWhat is the wait a claim's error costs its work nothing for, in
 // a wait's words: no copy free (its reason, "all 3 busy"), a guard that
-// holds the copy ("held: <reason>: <detail>") and a factory pane in it ("a
-// pane runs in it: <detail>"); "" for any other error.
+// holds the copy ("held: <reason>: <detail>"), a factory pane in it ("a
+// pane runs in it: <detail>") and no executable while the daemon's read of
+// the login shell's PATH is due again ("redis-cli is not on the daemon's
+// PATH: no PATH from zsh yet (…)", pathPending); "" for any other error.
 func claimWaitWhat(err error) string {
+	if p, ok := errors.AsType[toolPending](err); ok {
+		return p.what
+	}
 	if nc, ok := errors.AsType[noCopy](err); ok {
 		return nc.what
 	}

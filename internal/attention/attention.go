@@ -37,7 +37,10 @@ const (
 	// ("fix: reply fixed in <sha7> in … and resolve it: <url>; …; details:
 	// <report>", FixCallsText), which Reason.NeedsYou and Steps carry; or
 	// the look's raise of what loops left open ("fix: 2 items the fixer
-	// left need you: <url>, <url>", LookRaiseText), which GitHub lifts.
+	// left need you: <url>, <url>", LookRaiseText), which GitHub lifts,
+	// with the calls of a fix loop held for you after its links when the
+	// loop's own attention still stands (its NeedsYou, and LookLift before
+	// their steps).
 	KindFix = "fix"
 	// KindShellHold: a command keeps one of the PR's shell panes in its slot
 	// busy, so nothing switches the slot's checkout, and the hold lasted 15
@@ -224,6 +227,9 @@ func Explain(kind, msg, ref string) Reason {
 		r.Cause, r.Fix = fixCallsCause(prefix, calls, steps), strings.Join(steps, "; ")
 		if next := heldNext(chain, ref); next != "" { // a held merge's, or a dropped one's, with the calls the loop left
 			r.Fix = next + "; " + r.Fix
+		}
+		if LookRaise(chain) { // the look's raise, with the calls a held loop still asks after its items
+			r.Fix = LookLift + "; " + r.Fix
 		}
 	} else {
 		r.Cause, r.Fix = cause(r, chain, output, lines, ref)
