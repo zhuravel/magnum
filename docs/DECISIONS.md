@@ -33951,6 +33951,17 @@ skill versions); people add theirs to the sections before it, at the end of the 
     claim as its failure. With the backoff, that cost the next loop 5 minutes and an alert, so claimFix now claims
     again over such a claim (TestAStartThatFoundNoFixCopySpendsNoStart). Two look tests stopped a loop and wanted
     the look to start again on the same head: magnum now reviews again after the stop there.
+  - Follow-ups, not done here (the review's P3-3, with the gaps the builder named):
+    - `magnum factory status` lists your stop's hold (and a failed start's backoff) from the ledger until the
+      look drops it at its step of the PR (fixwork's DropStaleHolds, fix_open.go). A PR the look does not step
+      (out of its scope, closed, its look off) can show a hold that a new head or a new review of magnum's has
+      ended already.
+    - Magnum's own look (engine/fix_open.go) records no stop's hold, so autofix of magnum's loops can still start
+      again on the head you stopped (above: the rule is fixwork's, and the engine's abort must record the hold).
+    - dbdown: a failure of the machine's (the database refuses the claim's schema read, a service refuses) ends
+      the loop as a failed start, never a wait of its own. Only the backoff bounds the tries, with one alert per
+      head and cause; a claim that tells the machine's refusal apart and waits for it, holding nothing meanwhile,
+      is still to come.
 
 ## Learned rules
 
