@@ -37,7 +37,7 @@ func fullBoardRow() tui.PRBoardRow {
 		Title: "Add a thing", Author: "alice", URL: "https://github.com/talkable/example/pull/7",
 		Issue: "PS-1", IssueURL: "https://example.atlassian.net/browse/PS-1", Draft: true,
 		Labels: []string{"Flagged"}, Assignees: []string{"bob-rev"},
-		State: "reviewed", SkipReason: "bot author",
+		State: "reviewed", SkipReason: "bot author", Manual: true,
 		Badges:  []tui.Badge{{Label: "Flagged", Text: "!", Color: "red"}},
 		GHState: "OPEN", ActivityAt: at.Add(-time.Hour), GitHubUpdatedAt: at, HeadSHA: "abc1234",
 		LastReview: &tui.ReviewInfo{Login: "zhuravel", Event: "APPROVED", SubmittedAt: at, CommitSHA: "abc1234", Stale: true, Mine: true},

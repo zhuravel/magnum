@@ -31,6 +31,7 @@ type prsJSONRow struct {
 	Assignees        []string          `json:"assignees"`
 	State            string            `json:"state"` // magnum's state: queued, reviewing, reviewed, ..., ineligible (skipped), ignored
 	SkipReason       string            `json:"skip_reason"`
+	Manual           bool              `json:"manual"` // its repository is in its watch's manual_repos: reviewed only when you ask
 	Badges           []prsJSONBadge    `json:"badges"`
 	GHState          string            `json:"gh_state"`                   // GitHub's: OPEN, CLOSED, MERGED
 	ActivityAt       time.Time         `json:"activity_at,omitzero"`       // the last activity (UPDATED); GitHub's updatedAt until magnum read it
@@ -403,7 +404,7 @@ func prsJSONOf(r tui.PRBoardRow) prsJSONRow {
 	return prsJSONRow{
 		Ref: r.Ref, Owner: r.Owner, Repo: r.Repo, Number: r.Number, Title: r.Title, Author: r.Author, URL: r.URL,
 		Issue: r.Issue, IssueURL: r.IssueURL, Draft: r.Draft, Labels: listOf(r.Labels), Assignees: listOf(r.Assignees),
-		State: r.State, SkipReason: r.SkipReason, Badges: mapList(r.Badges, prsJSONBadgeOf), GHState: r.GHState,
+		State: r.State, SkipReason: r.SkipReason, Manual: r.Manual, Badges: mapList(r.Badges, prsJSONBadgeOf), GHState: r.GHState,
 		ActivityAt: r.ActivityAt, GitHubUpdatedAt: r.GitHubUpdatedAt, HeadSHA: r.HeadSHA, LastReview: mapPtr(r.LastReview, prsJSONReviewOf),
 		PendingReplies: r.Replies, StalemateThreads: listOf(r.Stalemate),
 		Findings: mapPtr(r.Findings, prsJSONFindingsOf), CI: mapPtr(r.CI, prsJSONCIOf),

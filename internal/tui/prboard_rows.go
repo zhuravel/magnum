@@ -118,6 +118,11 @@ type PRBoardRow struct {
 	// SkipReason says why the configuration skips an ineligible PR ("bot
 	// author", `author "x" is in skip_authors`, ...).
 	SkipReason string
+	// Manual says the PR's repository is in its watch's manual_repos, which
+	// magnum reviews only when you ask: f on your own PR there leaves the
+	// daemon to decide when magnum has not reviewed its head (the factory
+	// answers its other reviewers without magnum's review).
+	Manual bool
 	// Badges are the PR's labels that [board] badges marks, in its order.
 	Badges  []Badge
 	GHState string // GitHub's state: OPEN, CLOSED, MERGED

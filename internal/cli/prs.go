@@ -780,10 +780,17 @@ func readStagingRecord(ctx context.Context, st *store.Store, prID int64) (engine
 // other PR, magnum's (boardFix, fixerLogin, and its held merge when held
 // names it). With no loop at work, the fixer's pane at work on a prompt of
 // yours (panes, fixer_panes.go: the owner's fixer role alone) says
-// "fixing · <role>"; the row keeps its state and its attention.
+// "fixing · <role>"; the row keeps its state and its attention. Manual says
+// the PR's repository is in its watch's manual_repos, where f leaves your
+// own PR with no review of magnum's at its head to the daemon.
 func boardFixOf(ctx context.Context, st *store.Store, cfg *config.Config, layout paths.Layout, owners fixOwners, panes fixerPanes,
 	held map[int64]bool, r store.BoardRow, row *tui.PRBoardRow) {
 	full := r.Owner + "/" + r.Name
+	if cfg != nil { // f leaves a manual repository's own PR with no review to the daemon
+		if w := cfg.WatchFor(full); w != nil {
+			row.Manual = w.ManualRepo(r.Name)
+		}
+	}
 	if loop, factory, unread := owners.of(r.PRID, full, r.Number); factory {
 		role, login := factoryFixer(cfg, full)
 		row.Fixing, row.FixLoop, row.FixOff = loop.Short(role), loop.Running(), loop.Off != nil

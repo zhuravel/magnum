@@ -204,6 +204,12 @@ type actRow struct {
 	// fix: what failed, the base, the cap.
 	own, ownKnown bool
 	author        string
+	// manual says the PR's repository is in its watch's manual_repos
+	// (PRBoardRow.Manual; false: it is not, or the screen does not know:
+	// only the board does): f on your own PR there with no review of
+	// magnum's at its head leaves the daemon to decide (the factory answers
+	// its other reviewers without magnum's review).
+	manual bool
 	// attentionKind is why the PR needs attention (PRBoardRow.AttentionKind;
 	// "" when it does not, or the screen does not know: only the board
 	// does), which d checks: only the fixer's calls (kind fix) are yours to
@@ -240,6 +246,16 @@ func (r actRow) key(a rowAct) string {
 		return r.keys[a]
 	}
 	return rowActDefs[a].key
+}
+
+// manualUnreviewed reports that r is your own PR of a manual repository
+// whose head magnum has not reviewed (no review, or one of an older head
+// that the head kept no verdict of): f's fix answers its other reviewers
+// alone, and the daemon decides whether one waits.
+func (r actRow) manualUnreviewed() bool {
+	f := r.findings
+	return r.manual && r.ownKnown && r.own &&
+		(f == nil || f.SHA != "" && r.head != "" && !sameSHA(r.head, f.SHA) && !sameSHA(r.head, r.reviewed))
 }
 
 // repliesNow reports that r (the review key's row) has replies waiting for
@@ -409,16 +425,20 @@ func actionRefusal(a rowAct, r actRow) string {
 			return l + ": a fix loop works on it" + r.orKey(actAbort, "; %k stops it")
 		}
 	case actFix:
+		// Your own PR of a manual repository: with no review of magnum's at
+		// its head the factory answers its other reviewers alone, and the
+		// daemon decides whether one waits.
+		manual := r.manual && r.ownKnown && r.own
 		switch f := r.findings; {
 		case !r.verdicts:
-		case f == nil:
+		case f == nil && !manual:
 			return "magnum has not reviewed this PR: nothing to fix"
 		case r.merged() || r.closed() || r.ended():
 			return l + " is " + cmp.Or(r.ghWord(), r.state) + ": nothing to fix"
 		// A reviewed head the review is not on kept its verdict (a push that
 		// only merged the base, a round that only replied): the daemon
 		// decides whether the review stood.
-		case f.SHA != "" && r.head != "" && !sameSHA(r.head, f.SHA) && !sameSHA(r.head, r.reviewed):
+		case !manual && f.SHA != "" && r.head != "" && !sameSHA(r.head, f.SHA) && !sameSHA(r.head, r.reviewed):
 			return l + ": the head moved since magnum reviewed " + textx.ShortSHA(f.SHA) + r.orKey(actReview, ": review again first (%k)")
 		case r.running():
 			return l + ": round in progress (" + stateLabel(r.state) + ")" + r.orKey(actAbort, "; %k kills it")
@@ -598,10 +618,15 @@ func actionQuestion(a rowAct, r actRow) string {
 	case actFix:
 		as := cmp.Or(r.fixer, "magnum's fixer")
 		q, notes := "Fix the findings of "+l+" as "+as, []string(nil)
-		// A review that found nothing leaves the fixer the other reviewers'
+		// A review that found nothing, and in a manual repository a head
+		// magnum has not reviewed, leaves the fixer the other reviewers'
 		// items and a conflict with the base alone, when one of them waits
 		// (the daemon looks; the board knows neither).
-		if f := r.findings; f != nil && f.Counts[0]+f.Counts[1]+f.Counts[2]+f.Counts[3]+f.OpenProblems == 0 {
+		switch f := r.findings; {
+		case r.manualUnreviewed():
+			q = "Answer the other reviewers' open threads and comments on " + l + ", and merge its base if it conflicts, as " + as
+			notes = append(notes, "a manual repository: magnum has not reviewed its head")
+		case f != nil && f.Counts[0]+f.Counts[1]+f.Counts[2]+f.Counts[3]+f.OpenProblems == 0:
 			q = "Answer the other reviewers' open threads and comments on " + l + ", and merge its base if it conflicts, as " + as
 			notes = append(notes, "magnum's review of "+textx.ShortSHA(f.SHA)+" found nothing to fix")
 		}
@@ -985,7 +1010,7 @@ func boardActRow(r PRBoardRow, label string, now time.Time) actRow {
 		row.whiteboard = r.Whiteboard.Head
 	}
 	row.facts = boardReviewFacts(r, now)
-	row.replies = r.Replies
+	row.replies, row.manual = r.Replies, r.Manual
 	row.restores, row.openHold = r.OpenRestores, r.OpenHold
 	return row
 }
