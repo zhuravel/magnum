@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -79,6 +80,9 @@ type copiesRig struct {
 	fixRole    string
 	fixYou     bool
 	failRedis  int // FLUSHDB failures left
+	// noRedisCLI: redis-cli is on no PATH, as execx.Real says it of a
+	// program it finds nowhere.
+	noRedisCLI bool
 	// blocks hold a mise exec of "<script> <copy>" until its channel closes;
 	// entered gets "<script> <copy>" as one starts to wait.
 	blocks  map[string]chan struct{}
@@ -588,6 +592,9 @@ func (r *copiesRig) redis(c execx.Cmd) (execx.Result, error) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.noRedisCLI {
+		return execx.Result{Code: -1}, &execx.RunError{Cmd: c, Err: &exec.Error{Name: c.Name, Err: exec.ErrNotFound}}
+	}
 	if r.failRedis > 0 {
 		r.failRedis--
 		return execx.Result{Code: 1, Stderr: []byte("Could not connect to Redis")},
