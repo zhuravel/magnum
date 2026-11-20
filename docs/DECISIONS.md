@@ -33766,18 +33766,49 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - What magnum's judge sees (FA3). The default's reply in the thread, classed by its first words as any of the
     fixer's (pipeline.ClassifyReply: `won't fix`, or `fixed`): a reasoned decline it honours unless it proves the
     reason wrong (its skill's "answered"), or a fix it checks. Neither its prompt nor postreview needs a word for it
-    (TestTheReReviewReadsADefaultsReplyAsTheAuthorsSideAnswer pins the classes). When it keeps the finding open, its
-    skill has it say why in the thread (a rebuttal), which is how the loop tells it.
-  - The re-review's counts (FA3, FA11). In the one place where keepgoing counts out the reversals (reviewLeftOf, which
-    both continueLoop and continueBeside read; foundBeside unchanged), each default the re-review keeps open (its
-    thread unresolved, its latest comment magnum's rebuttal after the default: defaultsKept) is counted out of the
-    review's open findings at its priority (or of their number, without priorities), once, when the review is the
-    posted round's (the id in the round end's link and the summary's, neither 0). It is no work for a next cycle, and
-    REQUEST_CHANGES made only for such defaults, or for them and reversals, starts none. A default the review
-    honoured is not in its open counts, so it is not counted out (counting it would count out another finding). The
-    loop's end lists the defaults as information; with nothing else left it ends as done, "keeps open only 1 finding
-    whose safer option the fixer took by default". A review that is not the posted round's counts nothing out, as
-    before.
+    (TestTheReReviewReadsADefaultsReplyAsTheAuthorsSideAnswer pins the classes). When it keeps a decline open, its
+    skill has it say why in the thread (a rebuttal). When it judges a default built with a commit not fixed, it posts
+    nothing in the thread: its body lists the finding "still open despite a new reply or commit", with a link to its
+    thread. The loop tells both (the next point).
+  - The re-review's counts (FA3, FA11; the fix round of the review of 12e2d137, its P2-1 with FR1 and FR2). In the one
+    place where keepgoing counts out the reversals (reviewLeftOf, which both continueLoop and continueBeside read;
+    foundBeside unchanged), each default the re-review keeps open is counted out of the review's open findings at its
+    priority (or of their number, without priorities), once, when the review is the posted round's (the id in the
+    round end's link and the summary's, neither 0). The review keeps a default open by its thread (defaultTiesOf):
+    magnum's rebuttal there after the default (the won't-fix default it does not honour; a rebuttal before the
+    default, an earlier round's of the original finding, ties nothing), or the thread's link in the review's body.
+    12e2d137 read the rebuttal alone, so a `Fixed in <sha7>: … Default taken: …` the review judged not fixed stayed
+    work, and the next fixer got the same finding up to the cap. The body is the record because no structured one
+    ties an earlier finding to its thread: the result's previous_findings counts them by priority alone, its
+    provenance lists only the review's new findings, and stops_open only the threads marked stop. The review skill
+    names an earlier finding "still open despite a new reply or commit" with a link to its thread, and a default
+    always has the fixer's new reply, so a default it keeps open is linked there; an unchanged open finding it only
+    counts, with one link to the previous review, and that one stays real work. So the parse (linkedThreads, each
+    `#discussion_r<id>` of the body) counts out only the defaults whose thread the body links (FR2). The loop reads
+    the body from GitHub (the PR's reviews, as the poll identity, under the read's bound) only when a default that no
+    rebuttal ties sits at a priority where the review keeps findings open. It must be magnum's own review: the posted
+    round's by its id, and posted by one of magnum's logins (magnumLogins). A defaulted finding the review keeps open
+    is no work for a next cycle, and REQUEST_CHANGES made only for such defaults, or for them and reversals, starts
+    none. A default the review honoured is not in its open counts and its body does not link it, so it is not counted
+    out: counting it would count out another finding. The loop's end lists the defaults as information. With nothing
+    else left it ends as done, "keeps open only 1 finding whose safer option the fixer took by default".
+  - When the ties cannot be read (FR1). The review keeps findings open at a default's priority, and no tie reads them:
+    it is not the posted round's review (or the round names none), the PR's reviews do not read on GitHub, GitHub
+    lists no such review, another login posted it, or it has no body. A guess either way breaks a rule: counting the
+    findings out could hide a real one, and a cycle on them spends the loop's cycles. So the loop guesses neither way.
+    It counts none of them out and starts no cycle, not even for new findings beside them. It ends needing you, or
+    capped at the cap with the cap's words first, as beside a reversal. Its words name the open count and the
+    defaults, and say that magnum's review could not be matched to them (unmatchedWords): "magnum's re-review of
+    <sha7> keeps 1 earlier finding open at the priority of 1 default taken (<link>), and magnum's review could not
+    be matched to the default taken (<why>): the loop counts none of them out and starts no cycle on them". This
+    replaces 12e2d137's "a review that is not the posted round's counts nothing out, as before", which ran the next
+    cycle on such a default.
+  - A known limit, a follow-up. The parse trusts the review skill's contract that a thread link in the body names a
+    finding still open. A judge that also links the thread of a default it judged fixed or honoured, in its "now
+    fixed" or "now answered" lines, while another earlier finding at the default's priority stays open, would count
+    that other finding out. Reading the words around a link was rejected: it guesses at free text. The sound fix is a
+    structured record, the review result's still-open earlier findings by thread, which needs the review skill and
+    the pipeline.
   - --decide (FA13). While the loop runs (at work, in its re-review, its next cycle in line), `magnum fix --decide` on a
     default's thread is refused with nothing posted, in the held thread's words and for its reason (a gh fixer at
     work would take your reply for its own word, fixBusy). After the loop's end it takes the thread, posts your
@@ -33793,7 +33824,14 @@ skill versions); people add theirs to the sections before it, at the end of the 
     words removed; the rule placed before the held sentence), TestADefaultTakenHoldsNothingBesideACall and
     TestADefaultTakenAloneEndsTheLoopQuietly (the default counted as a call: today's end), TestADefaultOnAFindingThatIsNoCallHoldsAsACall
     (the call check cut), TestARereviewThatKeepsOnlyADefaultOpenEndsTheLoop (the open default counted as work; the
-    posted round's review not checked; an honoured default counted out), TestAChangeRequestForADefaultAloneStartsNoCycle
+    posted round's review not checked, which now ends needing you by FR1; an honoured default whose thread the body
+    does not name counted out by its priority alone, while another earlier P2 stays open),
+    TestADefaultBuiltWithACommitThatTheReReviewKeepsOpenInItsBodyEndsTheLoop (the reviewer's probe, with the body it
+    names on GitHub; 12e2d137's rebuttal-only rule), TestABodyThatLinksADefaultAndCountsAnUnchangedFindingCountsOutTheDefaultAlone
+    (FR2; the default not counted out; the unchanged finding counted out too),
+    TestAReviewWhoseTiesToTheDefaultsCannotBeReadEndsTheLoopNeedingYou (FR1: a read that fails, no body, another
+    login's review; the default counted out by its priority; the cycle started; the review's author not checked),
+    TestARebuttalBeforeTheDefaultKeepsNoDefaultOpen (the rebuttal's time not compared), TestAChangeRequestForADefaultAloneStartsNoCycle
     (the event read alone), TestAReversalAndADefaultAloneEndTheLoopOnTheReversal (the default counted as work beside
     the reversal), TestDecideOnADefaultWaitsForTheLoopsEndAndThenTakesIt (no refusal while the loop runs; a clean
     review refusing the decide; a decision in magnum's thread no work), TestTheStatusCardListsTheDefaultsTheFactorysFixersTook

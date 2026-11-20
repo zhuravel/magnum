@@ -31,12 +31,26 @@ package factory
 //     answer to the finding: `Won't fix: default taken: …` is a reasoned
 //     decline, which its judge honours unless it proves the reason wrong,
 //     and `Fixed in <sha7>: … Default taken: …` a fix it checks. A
-//     defaulted finding the re-review keeps open (magnum's word in its
-//     thread, after the default, that it stays open: the judge's rebuttal;
-//     the review the posted round's) is counted out of the review's open
-//     findings at its priority, in the one place where the reversals are
-//     counted out of its new ones (reviewLeftOf): it is no work for a next
-//     cycle, and a change request made only for such findings starts none.
+//     defaulted finding the re-review keeps open is counted out of the
+//     review's open findings at its priority, in the one place where the
+//     reversals are counted out of its new ones (reviewLeftOf): it is no
+//     work for a next cycle, and a change request made only for such
+//     findings starts none. The review is the posted round's (its id in the
+//     round's end and magnum's summary, neither 0), and it keeps the
+//     default open by its thread (defaultTiesOf): magnum's word in the
+//     thread, after the default, that it stays open (the judge's rebuttal
+//     of a decline it does not honour), or the thread's link in the
+//     review's body, which its skill gives an earlier finding "still open
+//     despite a new reply or commit" (a default always has the fixer's new
+//     reply), while an unchanged open one is only counted, with a link to
+//     the previous review, and stays real work. The review's result records
+//     no thread of an earlier finding (previous_findings counts them by
+//     priority alone), so the body is the record: magnum's own review on
+//     GitHub, matched by that id and posted by one of magnum's logins. When
+//     the review keeps findings open at a default's priority that no tie
+//     reads (no such review, no body, a read that fails), the loop guesses
+//     neither way: it counts none out, starts no cycle on them, and ends
+//     needing you, saying so (unmatchedWords).
 //   - The loop's settle says what it took (fix.defaults), and every end of
 //     a loop that has defaults lists them as information, with their links
 //     and how you pick the other option; `magnum status` and the factory
@@ -167,13 +181,18 @@ func (e *Engine) defaultsAtEnd(ctx context.Context, w registry.PRWork, l fixLoop
 // open (open) beyond the reversals of the cycle's local fix and the
 // defaults the loop's fixers took that it keeps open, whether it requests
 // changes for that work (requests), whether the reversals' review is the
-// posted round's (matched: foundBeside), and the defaults it counted out
-// (defaulted).
+// posted round's (matched: foundBeside), the defaults it counted out
+// (defaulted), and, when the review cannot be tied to the defaults, those
+// at whose priority it keeps findings open (unmatched), how many it keeps
+// open there (atDefaults) and why it cannot be tied (unread).
 type reviewLeft struct {
 	found, open int
 	requests    bool
 	matched     bool
 	defaulted   int
+	unmatched   []fixwork.DefaultCall
+	atDefaults  int
+	unread      string
 }
 
 // reviewIDRe reads a review's id at the end of its link
@@ -190,17 +209,33 @@ func reviewIDOf(url string) int64 {
 	return id
 }
 
+// postedRoundReview is the id of sum, magnum's last review, when it is the
+// review the re-review's round posted (end's link names it; neither id 0),
+// else why it is not.
+func postedRoundReview(sum store.ReviewSummary, end FixRoundEnd) (int64, string) {
+	switch id := reviewIDOf(end.ReviewURL); {
+	case id == 0:
+		return 0, "the re-review's round names no review it posted"
+	case id != sum.ReviewID:
+		return 0, "magnum's last review on the PR is not the one the re-review's round posted"
+	default:
+		return id, ""
+	}
+}
+
 // reviewLeftOf is the work sum, magnum's last review (the re-review's,
 // posted as end says), leaves a loop whose cycle's local rounds found the
 // reversals of check and whose fixers took defaults, in one place, each
 // finding counted out once: the reversals out of its new findings at their
 // priorities (foundBeside, when sum is check's review), and each of
-// defaults the review keeps open (kept, by thread: defaultsKept) out of the
-// earlier findings it keeps open, at the default's priority (or of their
-// number, when sum gives no priorities), when sum is the posted round's
-// review (its id, from end's link, and sum's, neither 0). A change request
-// whose every finding was counted out requests nothing more.
-func reviewLeftOf(sum store.ReviewSummary, end FixRoundEnd, check fixEscapeCheck, defaults []fixwork.DefaultCall, kept map[int64]bool) reviewLeft {
+// defaults the review keeps open (ties, by thread: defaultTiesOf) out of
+// the earlier findings it keeps open, at the default's priority (or of
+// their number, when sum gives no priorities), when sum is the posted
+// round's review (postedRoundReview). A default the review cannot be tied to
+// while it keeps findings open at its priority is unmatched: none of those
+// is counted out, and the loop ends on them (FR1). A change request whose
+// every finding was counted out requests nothing more.
+func reviewLeftOf(sum store.ReviewSummary, end FixRoundEnd, check fixEscapeCheck, defaults []fixwork.DefaultCall, ties defaultTies) reviewLeft {
 	left := reviewLeft{found: sum.Findings(), open: sum.OpenProblems()}
 	out := 0
 	if len(check.Reversals) > 0 {
@@ -210,67 +245,190 @@ func reviewLeftOf(sum store.ReviewSummary, end FixRoundEnd, check fixEscapeCheck
 			left.found = found
 		}
 	}
-	if id := reviewIDOf(end.ReviewURL); id != 0 && id == sum.ReviewID && len(kept) > 0 {
-		left.open, left.defaulted = openBesideDefaults(sum, defaults, kept)
+	if len(defaults) > 0 {
+		if _, why := postedRoundReview(sum, end); why != "" {
+			ties = defaultTies{unread: why} // no tie to a review that is not the posted round's
+		}
+		left.open, left.defaulted, left.unmatched, left.atDefaults = openBesideDefaults(sum, defaults, ties)
+		left.unread = ties.unread
 		out += left.defaulted
 	}
 	left.requests = sum.Event == "REQUEST_CHANGES" && (out == 0 || left.found > 0 || left.open > 0)
 	return left
 }
 
-// openBesideDefaults is how many earlier findings sum keeps open that its
-// verdict counts as problems (OpenProblems), less one at the priority of
-// each of defaults the review keeps open (kept; a P0 to P2: an open P3 is
-// no problem), and how many it counted out.
-func openBesideDefaults(sum store.ReviewSummary, defaults []fixwork.DefaultCall, kept map[int64]bool) (int, int) {
+// openBuckets are the earlier findings sum keeps open that its verdict
+// counts as problems, by bucket, and the bucket of a priority (-1 for
+// none): the P0, P1 and P2 of OpenCounts (an open P3 is no problem), or all
+// of Open as one bucket of every P0 to P2 when sum gives no priorities.
+func openBuckets(sum store.ReviewSummary) ([]int, func(priority string) int) {
 	if sum.OpenCounts == nil {
-		n := 0
-		for _, d := range defaults {
-			if blockingSeverity(d.Priority) && kept[d.Thread] && sum.Open-n > 0 {
-				n++
+		return []int{sum.Open}, func(p string) int {
+			if blockingSeverity(p) {
+				return 0
 			}
+			return -1
 		}
-		return sum.Open - n, n
 	}
-	counts, n := *sum.OpenCounts, 0
-	for _, d := range defaults {
-		i := slices.Index([]string{"P0", "P1", "P2"}, d.Priority)
-		if i < 0 || !kept[d.Thread] || counts[i] == 0 {
-			continue
-		}
-		counts[i]--
-		n++
+	return []int{sum.OpenCounts[0], sum.OpenCounts[1], sum.OpenCounts[2]}, func(p string) int {
+		return slices.Index([]string{"P0", "P1", "P2"}, p)
 	}
-	return counts[0] + counts[1] + counts[2], n
 }
 
-// defaultsKept are the threads of defaults that magnum's re-review keeps
-// open, as the loop end's one read of the PR's threads shows them: magnum's
-// own thread, unresolved, whose latest comment is magnum's word that the
-// finding stays open (its judge's rebuttal, which its skill posts in the
-// thread of a decline it does not honour: fixwork.MagnumThread.Rebuttal),
-// made after the default was taken. A default the review honoured, its
-// thread's latest word the fixer's reply, is not kept open: the review
-// does not count it among its open findings, and counting it out would
-// count out another. A read that fails shows none (the loop goes on as
-// before).
-func (e *Engine) defaultsKept(w registry.PRWork, fp FixPR, defaults []fixwork.DefaultCall, read func() ([]github.Thread, error)) map[int64]bool {
-	if len(defaults) == 0 {
-		return nil
-	}
-	threads, err := read()
-	if err != nil {
-		return nil
-	}
-	mine := fixwork.MagnumThreadsOf(threads, e.magnumLogins(w, fp), github.Account(fp.Author, fp.AuthorType))
-	kept := map[int64]bool{}
+// openBesideDefaults is how many earlier findings sum keeps open that its
+// verdict counts as problems (OpenProblems), less one at the priority of
+// each of defaults the review keeps open (ties.kept), while it keeps one
+// open there, and how many it counted out. When ties did not read the
+// review's body, a default no tie keeps open, at whose priority findings
+// stay open, is unmatched: it returns those defaults and how many findings
+// stay open at their priorities (atDefaults), none of them counted out.
+func openBesideDefaults(sum store.ReviewSummary, defaults []fixwork.DefaultCall, ties defaultTies) (open, out int,
+	unmatched []fixwork.DefaultCall, atDefaults int) {
+	counts, bucket := openBuckets(sum)
 	for _, d := range defaults {
-		if i := slices.IndexFunc(mine, func(mt fixwork.MagnumThread) bool { return mt.RootID == d.Thread }); i >= 0 && mine[i].Rebuttal &&
-			mine[i].LatestAt.After(d.At) {
-			kept[d.Thread] = true
+		if i := bucket(d.Priority); i >= 0 && ties.kept[d.Thread] && counts[i] > 0 {
+			counts[i]--
+			out++
 		}
 	}
-	return kept
+	if !ties.read {
+		seen := map[int]bool{}
+		for _, d := range defaults {
+			if i := bucket(d.Priority); i >= 0 && !ties.kept[d.Thread] && counts[i] > 0 {
+				unmatched = append(unmatched, d)
+				if !seen[i] {
+					seen[i] = true
+					atDefaults += counts[i]
+				}
+			}
+		}
+	}
+	for _, n := range counts {
+		open += n
+	}
+	return open, out, unmatched, atDefaults
+}
+
+// defaultTies is what the loop's end reads of the defaults magnum's posted
+// re-review keeps open (defaultTiesOf): kept, by thread, those it keeps
+// open; read, whether the review's body was read; and, when it was needed
+// and was not, why (unread).
+type defaultTies struct {
+	kept   map[int64]bool
+	read   bool
+	unread string
+}
+
+// defaultTiesOf are the ties of defaults to magnum's last review of PR work
+// w (fp: magnum's PR; fp.Review the re-review posted as end says): a
+// default the review keeps open (the file's doc) is kept by magnum's word
+// in its thread, as the loop end's one read of the PR's threads (read)
+// shows it (its own thread, unresolved, whose latest comment is magnum's
+// rebuttal, fixwork.MagnumThread.Rebuttal, made after the default was
+// taken), else by its thread's link in the review's body (linkedThreads),
+// which it reads from GitHub only when a default no rebuttal keeps open is
+// at a priority the review keeps findings open at. A default the review
+// honoured is neither: it is not among the review's open findings, and
+// counting it out would count out another. A thread read that fails shows
+// no rebuttal: the body ties those defaults too.
+func (e *Engine) defaultTiesOf(ctx context.Context, w registry.PRWork, fp FixPR, end FixRoundEnd, defaults []fixwork.DefaultCall,
+	read func() ([]github.Thread, error)) defaultTies {
+	if len(defaults) == 0 {
+		return defaultTies{}
+	}
+	id, why := postedRoundReview(fp.Review, end)
+	if why != "" {
+		return defaultTies{unread: why}
+	}
+	ties := defaultTies{kept: map[int64]bool{}}
+	if threads, err := read(); err == nil {
+		mine := fixwork.MagnumThreadsOf(threads, e.magnumLogins(w, fp), github.Account(fp.Author, fp.AuthorType))
+		for _, d := range defaults {
+			if i := slices.IndexFunc(mine, func(mt fixwork.MagnumThread) bool { return mt.RootID == d.Thread }); i >= 0 && mine[i].Rebuttal &&
+				mine[i].LatestAt.After(d.At) {
+				ties.kept[d.Thread] = true
+			}
+		}
+	}
+	if _, _, unmatched, _ := openBesideDefaults(fp.Review, defaults, ties); len(unmatched) == 0 {
+		return ties // the rebuttals leave no open finding at a default's priority untied
+	}
+	body, why := e.reviewBodyOf(ctx, w, fp, id)
+	if why != "" {
+		ties.unread = why
+		return ties
+	}
+	linked := linkedThreads(body)
+	for _, d := range defaults {
+		if linked[d.Thread] {
+			ties.kept[d.Thread] = true
+		}
+	}
+	ties.read = true
+	return ties
+}
+
+// threadLinkRe reads the link of a review thread in a review's body
+// (…#discussion_r<id>, the id of the thread's first comment).
+var threadLinkRe = regexp.MustCompile(`#discussion_r(\d{1,20})\b`)
+
+// linkedThreads are the threads body, magnum's re-review's, links: the
+// earlier findings it keeps open despite a new reply or commit, which its
+// skill names each with a link to its thread (skills/magnum-review/SKILL.md,
+// section 6). An unchanged open finding it only counts, with one link to
+// its previous review (#pullrequestreview-<id>), which names no thread.
+func linkedThreads(body string) map[int64]bool {
+	out := map[int64]bool{}
+	for _, m := range threadLinkRe.FindAllStringSubmatch(body, -1) {
+		if id, err := strconv.ParseInt(m[1], 10, 64); err == nil && id > 0 {
+			out[id] = true
+		}
+	}
+	return out
+}
+
+// reviewBodyOf is the body of review id on PR work w's PR (fp: magnum's
+// PR), as GitHub lists the PR's reviews to its poll identity, under the
+// read's bound: magnum's own review, posted by one of magnum's logins
+// (magnumLogins). why, when not "", says what kept the body unread: the
+// read failed, GitHub lists no such review, another login posted it, or it
+// has no body.
+func (e *Engine) reviewBodyOf(ctx context.Context, w registry.PRWork, fp FixPR, id int64) (body, why string) {
+	rd, _, err := e.threadReader(w)
+	if err != nil {
+		return "", "the PR's reviews could not be read on GitHub (" + fixwork.UnreadCause(err) + ")"
+	}
+	rctx, cancel := context.WithTimeout(github.WithOp(ctx, opFixThreads), e.fixReadFor())
+	defer cancel()
+	owner, name, _ := strings.Cut(w.Repo, "/")
+	reviews, _, err := rd.AllReviews(rctx, owner, name, w.Number)
+	if err != nil {
+		e.log.Warn("fix lane: the PR's reviews, for the defaults magnum's re-review keeps open", "work", w.ID, "err", err)
+		return "", "the PR's reviews could not be read on GitHub (" + fixwork.UnreadCause(err) + ")"
+	}
+	i := slices.IndexFunc(reviews, func(r github.Review) bool { return r.DatabaseID == id })
+	if i < 0 {
+		return "", fmt.Sprintf("GitHub lists no review %d on the PR", id)
+	}
+	r, own := reviews[i], e.magnumLogins(w, fp)
+	switch author := github.Account(r.AuthorLogin, r.AuthorType); {
+	case !slices.ContainsFunc(own, func(o string) bool { return github.SameAccount(o, author) }):
+		return "", fmt.Sprintf("review %d was not posted by one of magnum's logins", id)
+	case strings.TrimSpace(r.Body) == "":
+		return "", fmt.Sprintf("review %d has no body", id)
+	}
+	return r.Body, ""
+}
+
+// unmatchedWords says why a loop ends at magnum's re-review of head (FR1):
+// the review keeps atDefaults findings open at the priorities of
+// unmatched, defaults the loop's fixers took, and could not be matched to
+// them (why): none is counted out, and no cycle starts on them.
+func unmatchedWords(head string, atDefaults int, unmatched []fixwork.DefaultCall, why string) string {
+	return fmt.Sprintf("magnum's re-review of %s keeps %s open at the priority of %s (%s), and magnum's review could not be matched to %s "+
+		"(%s): the loop counts none of them out and starts no cycle on them", textx.ShortSHA(head),
+		textx.Count(atDefaults, "earlier finding", "earlier findings"), textx.Count(len(unmatched), "default taken", "defaults taken"),
+		strings.Join(fixwork.DefaultLinks(unmatched), ", "), textx.Plural(len(unmatched), "the default taken", "the defaults taken"), why)
 }
 
 // defaultDecideRefusal is a decide's refusal of a thread in which the PR's

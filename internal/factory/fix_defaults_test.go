@@ -1,6 +1,7 @@
 package factory
 
 import (
+	"errors"
 	"os"
 	"slices"
 	"strings"
@@ -188,24 +189,65 @@ func (r *settleRig) reReviewKeeps(ref fixwork.FixRef, reviewID int64, event stri
 	r.fixes.mu.Unlock()
 }
 
+// reviewSays has GitHub list review id on the shop PR, posted by login
+// (talkable: magnum's App, the PR's identity) with body, as the loop end's
+// read of the PR's reviews finds it.
+func (r *settleRig) reviewSays(id int64, login, body string) {
+	r.t.Helper()
+	typ := "User"
+	if login == "talkable" {
+		typ = "Bot"
+	}
+	r.threads.mu.Lock()
+	defer r.threads.mu.Unlock()
+	r.threads.reviews[7] = append(r.threads.reviews[7], github.Review{DatabaseID: id, State: "COMMENTED", Body: body,
+		URL: shopPage + "#pullrequestreview-" + itoa(id), SubmittedAt: r.clock.Now(), CommitOid: headB, AuthorLogin: login, AuthorType: typ})
+}
+
+// reReviewBody is magnum's re-review body of headB with lines under its
+// verdict line (the review skill's section 6) and the run's marker.
+func reReviewBody(lines ...string) string {
+	return "**Re-review aaaaaaa → bbbbbbb:** Fix 1 problem before merging.\n\n" + strings.Join(lines, "\n") +
+		"\n\n<!-- magnum:run=r-rereview-bbbb head=bbbbbbb -->"
+}
+
+// The lines of magnum's re-review body: the default's finding still open
+// despite the fixer's new reply or commit, with a link to its thread
+// (keptOpenLine), another earlier P2 still open despite a new commit, with
+// a link to its own thread (otherOpenLine), and an unchanged earlier
+// finding, only counted, with a link to the previous review
+// (unchangedLine).
+const (
+	keptOpenLine  = "- [P2] A blank coupon name is refused (" + shopPage + "#discussion_r4302867001): still open, blank names still reach checkout."
+	otherOpenLine = "- [P2] Totals skip tax (" + shopPage + "#discussion_r4302867101): still open, the fix misses refunds."
+	unchangedLine = "1 earlier problem is still open: " + shopPage + "#pullrequestreview-7001"
+)
+
 // A cycle whose fixer pushed a fix and took magnum's P2 call by default:
 // magnum's re-review keeps that P2 open (its rebuttal in the thread) and
 // finds nothing else. The loop ends with no other cycle, saying it keeps
 // open only the default, which it lists as information (FA3). Mutants: the
-// open default counted as work (cycle 2 queued); a review that is not the
-// posted round's counts nothing out, as before (cycle 2 queued); a default
-// the review honoured (no word of magnum's after it) counted out, though
-// the P2 it keeps open is another finding (the loop ends on real work).
+// open default counted as work (cycle 2 queued). A review that is not the
+// posted round's cannot be matched to the default (FR1): the loop ends
+// needing you, counting nothing out and starting no cycle (mutant: the
+// default counted out by its priority, the review's id not checked). A
+// default the review honoured (no word of magnum's after it), whose
+// thread its body does not name while it keeps another earlier P2 open,
+// is no default it keeps open: the loop runs its next cycle for that P2
+// (mutant: every default counted out by its priority alone, which ends
+// the loop on real work).
 func TestARereviewThatKeepsOnlyADefaultOpenEndsTheLoop(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		reviewID int64
 		rebuts   bool
-		next     bool
+		body     string
+		want     string // "done", "next" or "needs you"
 	}{
-		{"the posted round's review", 7002, true, false},
-		{"another review than the posted round's", 7003, true, true},
-		{"a default the review honoured", 7002, false, true},
+		{name: "the posted round's review", reviewID: 7002, rebuts: true, want: "done"},
+		{name: "another review than the posted round's", reviewID: 7003, rebuts: true, want: "needs you"},
+		{name: "a default the review honoured", reviewID: 7002, body: reReviewBody("Now answered: the blank coupon name keeps the base's refusal.",
+			otherOpenLine), want: "next"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newSettleRig(t)
@@ -215,12 +257,23 @@ func TestARereviewThatKeepsOnlyADefaultOpenEndsTheLoop(t *testing.T) {
 			if tc.rebuts {
 				r.rebutsDefault()
 			}
+			if tc.body != "" {
+				r.reviewSays(tc.reviewID, "talkable", tc.body)
+			}
 			r.reReviewKeeps(ref, tc.reviewID, "COMMENT", [4]int{}, [4]int{0, 0, 1, 0})
 			r.fixTick()
 			got := r.work(w.ID)
-			if tc.next {
+			switch tc.want {
+			case "next":
 				if got.Cycle != 2 {
-					t.Fatalf("the loop is %s at cycle %d, want cycle 2 as before", got.Phase, got.Cycle)
+					t.Fatalf("the loop is %s at cycle %d, want cycle 2: the P2 it keeps open is another finding", got.Phase, got.Cycle)
+				}
+				return
+			case "needs you":
+				evs := r.eventsWith("fix.needs_you", "could not be matched to the default taken")
+				if got.Cycle != 1 || got.Phase != registry.PRWorkHeld || len(evs) != 1 {
+					t.Fatalf("the loop is %s at cycle %d (needs you %+v), want it held at cycle 1 on the review it cannot match", got.Phase, got.Cycle,
+						r.events(0, "fix.needs_you"))
 				}
 				return
 			}
@@ -234,6 +287,158 @@ func TestARereviewThatKeepsOnlyADefaultOpenEndsTheLoop(t *testing.T) {
 				t.Errorf("fix.defaults %+v", r.events(0, "fix.defaults"))
 			}
 		})
+	}
+}
+
+// A default the fixer built with a commit ("Fixed in <sha7>: … Default
+// taken: …"), which magnum's re-review does not accept: its review skill
+// lists the finding "still open despite a new reply or commit" in the
+// review's body, with a link to its thread, and posts no reply in the
+// thread (its rebuttal is for a decline it does not honour). The review's
+// only open finding is that default. FA3: a defaulted finding the
+// re-review keeps open is no work for next and no cycle of its own: the
+// loop ends after cycle 1 and lists the default (the reviewer's probe on
+// 12e2d137, with the body it names on GitHub). Mutant: today's
+// rebuttal-only rule (cycle 2 queued).
+func TestADefaultBuiltWithACommitThatTheReReviewKeepsOpenInItsBodyEndsTheLoop(t *testing.T) {
+	r := newSettleRig(t)
+	at := t0.Add(-2 * time.Hour)
+	th := magnumsThread(defaultThread, "app/models/offer.rb", 42, at, false)
+	th.Comments[0].Body = defaultP2
+	th = fixerSays(th, defaultThread+1, "Fixed in "+headB[:7]+": refused blank names with a clear error. Default taken: option A, the base's "+
+		"refusal; the other option stores blank names; to pick it, run `magnum fix "+shopPage+" --decide 4302867001=\"option B\"`.\n\n"+
+		postreview.FixReplyMarker, at.Add(time.Minute))
+	r.threads.set(7, []github.Thread{th}...)
+	w, _ := r.defaultTurn([]string{headB[:7]}, nil, defaultEntry)
+	ref := r.inReview(w)
+	// magnum's re-review keeps the P2 open in its body ("still open despite a new reply or commit"): no reply in its thread
+	r.reviewSays(7002, "talkable", reReviewBody(keptOpenLine))
+	r.reReviewKeeps(ref, 7002, "COMMENT", [4]int{}, [4]int{0, 0, 1, 0})
+	r.fixTick()
+	got := r.work(w.ID)
+	if got.Cycle != 1 || got.Phase != registry.PRWorkIdle {
+		t.Fatalf("the loop is %s at cycle %d: the re-review keeps open only the default the fixer built, which is no work (FA3); "+
+			"want the loop ended after cycle 1, listing the default", got.Phase, got.Cycle)
+	}
+	if evs := r.eventsWith("fix.done", "keeps open only 1 finding whose safer option the fixer took by default"); len(evs) != 1 {
+		t.Fatalf("fix.done %+v", r.events(0, "fix.done"))
+	}
+	if evs := r.eventsWith("fix.defaults", "the loop's end lists, as information, 1 default taken"); len(evs) != 1 ||
+		!strings.Contains(evs[0].Text, "#discussion_r4302867001") {
+		t.Errorf("fix.defaults %+v, want the default listed with its link", r.events(0, "fix.defaults"))
+	}
+}
+
+// magnum's re-review body links the default's thread (still open despite
+// the fixer's reply) and only counts an unchanged earlier P2, with a link
+// to its previous review (FR2): the default is counted out of the two P2s
+// it keeps open, and the unchanged one stays real work, never counted out.
+// Below the cap the loop runs its next cycle for it; at the cap it ends
+// capped on that one finding. Mutants: the default not counted out
+// (today's rebuttal-only rule: "2 earlier findings" at the cap); the
+// unchanged finding counted out too (the loop ends as done below the cap).
+func TestABodyThatLinksADefaultAndCountsAnUnchangedFindingCountsOutTheDefaultAlone(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cap  int
+	}{{"below the cap", 2}, {"at the cap", 1}} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newSettleRig(t)
+			r.threads.set(7, defaultOnGitHub("P2", t0.Add(-2*time.Hour)))
+			w, _ := r.defaultTurn([]string{headB[:7]}, nil, defaultEntry)
+			if err := r.reg.UpdatePRWork(r.ctx, w.ID, nil, "", func(u *registry.PRWorkUpdate) { u.Set("cap", tc.cap) }); err != nil {
+				t.Fatal(err)
+			}
+			ref := r.inReview(w)
+			r.reviewSays(7002, "talkable", reReviewBody(keptOpenLine, unchangedLine))
+			r.reReviewKeeps(ref, 7002, "COMMENT", [4]int{}, [4]int{0, 0, 2, 0})
+			r.fixTick()
+			got := r.work(w.ID)
+			if tc.cap > 1 {
+				if got.Cycle != 2 {
+					t.Fatalf("the loop is %s at cycle %d, want cycle 2 for the unchanged P2", got.Phase, got.Cycle)
+				}
+				return
+			}
+			if evs := r.eventsWith("fix.capped", "1 earlier finding still open"); got.Phase != registry.PRWorkHeld || len(evs) != 1 {
+				t.Fatalf("the loop is %s (capped %+v), want it capped on the 1 earlier finding beside the default", got.Phase,
+					r.events(0, "fix.capped"))
+			}
+		})
+	}
+}
+
+// A review whose ties to the defaults cannot be read (FR1): its reviews do
+// not read on GitHub, it has no body, or GitHub lists it as no login's of
+// magnum's. The loop guesses neither way: it counts out no default and
+// starts no cycle on the P2 the review keeps open at the default's
+// priority, and ends needing you, naming the open count and the default
+// and saying that magnum's review could not be matched to it. Mutants:
+// the default counted out by its priority (the loop ends as done); the
+// cycle started (cycle 2 queued).
+func TestAReviewWhoseTiesToTheDefaultsCannotBeReadEndsTheLoopNeedingYou(t *testing.T) {
+	for _, tc := range []struct {
+		name, why string
+		edit      func(r *settleRig)
+	}{
+		{name: "its reviews do not read", why: "the PR's reviews could not be read on GitHub (a failed read)", edit: func(r *settleRig) {
+			r.reviewSays(7002, "talkable", reReviewBody(keptOpenLine))
+			r.threads.mu.Lock()
+			r.threads.err, r.threads.errOn = errors.New("connection reset"), "reviews"
+			r.threads.mu.Unlock()
+		}},
+		{name: "no body", why: "review 7002 has no body", edit: func(r *settleRig) { r.reviewSays(7002, "talkable", "") }},
+		{name: "another login's review", why: "review 7002 was not posted by one of magnum's logins", edit: func(r *settleRig) {
+			r.reviewSays(7002, "rev-ann", reReviewBody(keptOpenLine))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newSettleRig(t)
+			r.threads.set(7, defaultOnGitHub("P2", t0.Add(-2*time.Hour)))
+			w, _ := r.defaultTurn([]string{headB[:7]}, nil, defaultEntry)
+			ref := r.inReview(w)
+			tc.edit(r)
+			r.reReviewKeeps(ref, 7002, "COMMENT", [4]int{}, [4]int{0, 0, 1, 0})
+			r.fixTick()
+			got := r.work(w.ID)
+			if got.Cycle != 1 || got.Phase != registry.PRWorkHeld {
+				t.Fatalf("the loop is %s at cycle %d, want it held at cycle 1: the ties cannot be read", got.Phase, got.Cycle)
+			}
+			evs := r.eventsWith("fix.needs_you", "keeps 1 earlier finding open at the priority of 1 default taken ("+shopShown+
+				"#discussion_r4302867001), and magnum's review could not be matched to the default taken ("+tc.why+")")
+			if len(evs) != 1 {
+				t.Fatalf("fix.needs_you %+v, want the open count, the default and why", r.events(0, "fix.needs_you"))
+			}
+			if evs := r.events(0, "fix.done"); len(evs) != 0 {
+				t.Errorf("fix.done %+v: the default was counted out", evs)
+			}
+		})
+	}
+}
+
+// magnum's rebuttal in the default's thread that came before the default
+// (an earlier round's rebuttal of the original finding, the fixer's
+// default reply never landing) does not keep the default open: the
+// rebuttal must come after it. The review's body counts the P2 as
+// unchanged, naming no thread: the loop runs its next cycle for it.
+// Mutant: the rebuttal's time not compared (the default counted out, the
+// loop ended as done).
+func TestARebuttalBeforeTheDefaultKeepsNoDefaultOpen(t *testing.T) {
+	r := newSettleRig(t)
+	at := t0.Add(-2 * time.Hour)
+	th := magnumsThread(defaultThread, "app/models/offer.rb", 42, at, false, "Won't fix: blank names are rare.")
+	th.Comments[0].Body = defaultP2
+	th.Comments = append(th.Comments, github.ThreadComment{ID: defaultThread + 2, AuthorLogin: "talkable", AuthorType: "Bot",
+		Body: "The refusal drops paying orders, so this stays open.\n\n<!-- magnum:reply run=r-review kind=rebuttal -->",
+		URL:  shopPage + "#discussion_r4302867003", CreatedAt: at.Add(10 * time.Minute)})
+	r.threads.set(7, th)
+	w, _ := r.defaultTurn([]string{headB[:7]}, nil, defaultEntry)
+	ref := r.inReview(w)
+	r.reviewSays(7002, "talkable", reReviewBody(unchangedLine))
+	r.reReviewKeeps(ref, 7002, "COMMENT", [4]int{}, [4]int{0, 0, 1, 0})
+	r.fixTick()
+	if got := r.work(w.ID); got.Cycle != 2 {
+		t.Fatalf("the loop is %s at cycle %d, want cycle 2: a rebuttal before the default keeps no default open", got.Phase, got.Cycle)
 	}
 }
 

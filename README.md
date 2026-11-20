@@ -5215,8 +5215,13 @@ stages = [
   status` lists each ("default taken at <link>: … `magnum fix <pr> --decide <thread>="<your choice>"` picks the
   other one") and the factory screen's long form ends with them. Magnum's re-review reads the reply as the author's
   side's answer (a `won't fix` its judge honours unless it proves the reason wrong, or a fix it checks); a default
-  it keeps open anyway (its judge's word in the thread after the default) is no work for another cycle, and a change
-  request made for such defaults alone starts none. `magnum fix --decide <thread>="<the other option>"` takes a
+  it keeps open anyway is no work for another cycle, and a change request made for such defaults alone starts none.
+  The re-review keeps a default open by its thread: its judge's rebuttal there after the default, or the thread's
+  link in the review's body, where it lists a finding still open despite a new reply or commit (an unchanged open
+  finding it only counts, and that one stays work). When it keeps findings open at a default's priority and its
+  review cannot be matched to the defaults (not the posted round's review, no body, another login's, a read that
+  fails), the loop counts none of them out, starts no cycle and ends needing you, saying so. `magnum fix --decide
+  <thread>="<the other option>"` takes a
   default's thread once the loop ended, though Magnum's review found nothing more, and the next fixer builds your
   choice; while the loop runs it is refused with nothing posted, as on a thread the loop holds.
 - **A colleague's change request.** A fixer of the factory's that judged a person's review body (one that requests
