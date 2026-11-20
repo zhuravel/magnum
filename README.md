@@ -5263,11 +5263,10 @@ stages = [
   default the body links as answered, fixed or honoured is not counted out. When it keeps findings open at a
   default's priority and its review cannot be matched to the defaults (not the posted round's review, no body,
   another login's, a read that fails, or a link whose words say nothing, deny it, say still open and another
-  outcome together, or link it twice), the loop counts none of them out, starts no cycle and ends needing you,
-  saying so. `magnum fix --decide
-  <thread>="<the other option>"` takes a
-  default's thread once the loop ended, though Magnum's review found nothing more, and the next fixer builds your
-  choice; while the loop runs it is refused with nothing posted, as on a thread the loop holds.
+  outcome together, link it twice, or link another thread beside it on a still-open line), the loop counts none of
+  them out, starts no cycle and ends needing you, saying so. `magnum fix --decide <thread>="<the other option>"`
+  takes a default's thread once the loop ended, though Magnum's review found nothing more, and the next fixer
+  builds your choice; while the loop runs it is refused with nothing posted, as on a thread the loop holds.
 - **A colleague's change request.** A fixer of the factory's that judged a person's review body (one that requests
   changes or comments) to ask for nothing beyond its review's inline threads writes `no reply: asks for nothing`
   in its report, and the loop keeps that judgment by the review's id, for the text it read. Under `autofix =

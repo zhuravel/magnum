@@ -34241,7 +34241,13 @@ skill versions); people add theirs to the sections before it, at the end of the 
       remain open": FB2);
     - still open and another outcome together, in one sentence, across a line's sentences, or between a line and its
       heading (FB2);
-    - a thread linked on two lines (FB3).
+    - a thread linked on two lines (FB3);
+    - a thread a still-open line links beside another (the review of f9bb87f3, its P3-1): the line may say one finding
+      open and only cite the other ("- [P2] Totals skip tax (<link>): still open, …; see also <link>"), so a default
+      magnum honoured would be counted out of the other real open finding. Each link of such a line, by its own words
+      or its heading's, is untold, whichever of them are defaults: two defaults listed on one still-open line take
+      FR1's end too, toward asking you. A list that gives each its own item still tells each, and a line of another
+      outcome with two links still counts neither out.
     Each sentence is read apart (split at `.`, `!` or `?` before a space or the line's end, with links left out). So
     the heading "No new problems. These earlier problems are still open:" keeps its list open, while a negation in
     the same sentence as "still open" ("still open, the fix does not cover the API") leaves the link untold. The
@@ -34290,7 +34296,13 @@ skill versions); people add theirs to the sections before it, at the end of the 
     neither, the verdict line, "no earlier problems remain open", still open and fixed, two places; such a default
     counted out; the negation not read; the mix not read; the first or the last place read alone) and
     TestTheWordsAroundALinkInAReReviewBody (the words and the heading's reach; a reach past a blank line). The earlier
-    rows that link a still-open default (keptOpenLine) hold as they were.
+    rows that link a still-open default (keptOpenLine) hold as they were. The review of f9bb87f3 (P3-1) adds
+    TestAStillOpenLineThatAlsoLinksTheDefaultCountsOutNoDefault (its probe, committed as a row that wants FR1's end,
+    where the probe wanted the next cycle: a cycle on an untold default is the guess FR1 rules out; mutant: today's
+    rule, every link of a still-open line kept open, the loop idle at cycle 1) and four new forms in
+    TestTheWordsAroundALinkInAReReviewBody ("see also" on a still-open line, and a list item with two links under a
+    still-open heading: both untold; one link per list item: told; two links under "Answered:": other), whose "x and
+    y: still open" row now wants both untold.
   - The colleague's answer: the judgment (FA6). Whether a review body asks anything beyond its threads reads the
     colleague's text, which Go never reads: the fixer judges it (`no reply: asks for nothing` under `## Other
     reviewers`, written only after it read the body's whole text as it is now), and the settle keeps that judgment by

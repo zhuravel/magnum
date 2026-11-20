@@ -661,7 +661,10 @@ func TestTheReReviewsStillOpenWordsKeepADefaultOpen(t *testing.T) {
 // case-insensitively, each sentence apart; a heading reaches the list
 // items right under it, up to a blank line or a line that is no list item
 // (FB1); a negation or a mix cannot be told (FB2), nor a thread linked on
-// two lines (FB3), nor a link no word tells.
+// two lines (FB3), nor a link no word tells, nor a thread a still-open line
+// links beside another (the review of f9bb87f3, P3-1: it may say one of
+// them open and only cite the other), unless a list gives each its own
+// item.
 func TestTheWordsAroundALinkInAReReviewBody(t *testing.T) {
 	l1, l2 := " ("+shopPage+"#discussion_r1)", " ("+shopPage+"#discussion_r2)"
 	for body, want := range map[string]map[int64]said{
@@ -681,7 +684,11 @@ func TestTheWordsAroundALinkInAReReviewBody(t *testing.T) {
 		"- [P2] x" + l1 + ": still-open.":                                                                 {1: saidMixed},
 		"1. [P2] x" + l1 + ": still open.":                                                                {1: saidOpen},
 		"- [P2] x" + l1 + ": still open.\n- [P2] x again" + l1 + ": still open.":                          {1: saidMixed},
-		"- [P2] x" + l1 + " and y" + l2 + ": still open.":                                                 {1: saidOpen, 2: saidOpen},
+		"- [P2] x" + l1 + " and y" + l2 + ": still open.":                                                 {1: saidMixed, 2: saidMixed},
+		"- [P2] x" + l1 + ": still open; see also" + l2:                                                   {1: saidMixed, 2: saidMixed},
+		"Earlier problems remain open:\n- [P2] x" + l1 + ", as in" + l2:                                   {1: saidMixed, 2: saidMixed},
+		"Earlier problems remain open:\n- [P2] x" + l1 + "\n- [P2] y" + l2:                                {1: saidOpen, 2: saidOpen},
+		"Answered:\n- [P2] x" + l1 + " and y" + l2 + ": the base's refusal.":                              {1: saidOther, 2: saidOther},
 		"[P2] x" + l1 + " is still open.":                                                                 {1: saidOpen},
 	} {
 		if got := threadsSaid(body); !maps.Equal(got, want) {
@@ -733,5 +740,39 @@ func TestADefaultTheBodyDoesNotPlainlyKeepOpenEndsTheLoopNeedingYou(t *testing.T
 				t.Errorf("fix.done %+v: the default was counted out", evs)
 			}
 		})
+	}
+}
+
+// A still-open line about another finding that also links the default's
+// thread ("see also"): the line may say only the other finding is still
+// open, so it cannot tell whether the review keeps the default open (the
+// review of f9bb87f3, P3-1; its probe). The default, if honoured, is no
+// open finding, and counting it out of the one P2 the review keeps open
+// would hide that P2; a cycle on it could spend the loop on a default. So
+// it takes FR1's end: the loop ends needing you at cycle 1, naming the open
+// count, the default and why, and counts nothing out. Mutant: today's rule
+// (a still-open line's every link kept open: the default counted out, the
+// loop idle at cycle 1).
+func TestAStillOpenLineThatAlsoLinksTheDefaultCountsOutNoDefault(t *testing.T) {
+	r := newSettleRig(t)
+	r.threads.set(7, defaultOnGitHub("P2", t0.Add(-2*time.Hour)))
+	w, _ := r.defaultTurn([]string{headB[:7]}, nil, defaultEntry)
+	ref := r.inReview(w)
+	line := "- [P2] Totals skip tax (" + shopPage + "#discussion_r4302867101): still open, the fix misses refunds; see also " +
+		shopPage + "#discussion_r4302867001"
+	r.reviewSays(7002, "talkable", reReviewBody(line))
+	r.reReviewKeeps(ref, 7002, "COMMENT", [4]int{}, [4]int{0, 0, 1, 0})
+	r.fixTick()
+	if got := r.work(w.ID); got.Cycle != 1 || got.Phase != registry.PRWorkHeld {
+		t.Fatalf("the loop is %s at cycle %d, want it held at cycle 1: the line links the default beside another finding", got.Phase,
+			got.Cycle)
+	}
+	if evs := r.eventsWith("fix.needs_you", "keeps 1 earlier finding open at the priority of 1 default taken ("+shopShown+
+		"#discussion_r4302867001), and magnum's review could not be matched to the default taken (review 7002's body links it "+
+		"where it does not say only that it is still open)"); len(evs) != 1 {
+		t.Fatalf("fix.needs_you %+v, want the open count, the default and why", r.events(0, "fix.needs_you"))
+	}
+	if evs := r.events(0, "fix.done"); len(evs) != 0 {
+		t.Errorf("fix.done %+v: the default was counted out", evs)
 	}
 }

@@ -54,8 +54,9 @@ package factory
 //     logins. When the review keeps findings open at a default's priority
 //     that no tie reads (no such review, no body, a read that fails, or a
 //     link whose words cannot be told: none, a negation, a mix, two
-//     places), the loop guesses neither way: it counts none out, starts no
-//     cycle on them, and ends needing you, saying so (unmatchedWords).
+//     places, another thread linked beside it on a still-open line), the
+//     loop guesses neither way: it counts none out, starts no cycle on
+//     them, and ends needing you, saying so (unmatchedWords).
 //   - The loop's settle says what it took (fix.defaults), and every end of
 //     a loop that has defaults lists them as information, with their links
 //     and how you pick the other option; `magnum status` and the factory
@@ -444,7 +445,10 @@ var (
 // that is not a list item stands over the list items right under it, up to
 // the next blank line or the next line that is not one). The line's words
 // and the heading's together decide (said.and); a link whose context says
-// nothing, or a thread linked on two lines, cannot be told (saidMixed).
+// nothing, a thread linked on two lines, or a thread a still-open line
+// links beside another, cannot be told (saidMixed): such a line may say
+// one finding open and only cite the other ("see also"), unless a list
+// gives each its own item (the review of f9bb87f3, P3-1).
 func threadsSaid(body string) map[int64]said {
 	out := map[int64]said{}
 	heading := ""
@@ -458,7 +462,11 @@ func threadsSaid(body string) map[int64]said {
 		if ctx == saidNone {
 			ctx = saidMixed
 		}
-		for _, id := range linkedOn(line) {
+		ids := linkedOn(line)
+		if ctx == saidOpen && len(ids) > 1 { // which of them it says is open cannot be told
+			ctx = saidMixed
+		}
+		for _, id := range ids {
 			if _, twice := out[id]; twice {
 				out[id] = saidMixed
 				continue
