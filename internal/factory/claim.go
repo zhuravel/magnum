@@ -532,7 +532,9 @@ func (e *Engine) sweepClaims(ctx context.Context, tasks []registry.Task) {
 // nothing: the claim leaves the PR's phase as it was (fixing: startFix moved
 // it there before the loop's first claim), the next claim runs after
 // claimBackoff, and the held error says the wait meanwhile.
-// Any other error is the fix's failure. The fixes' claims are apart from
+// A claim a release cut (its context cancelled: a stop, a loop's end)
+// claims again, never the failure of the fix that claims now. Any other
+// error is the fix's failure. The fixes' claims are apart from
 // the tasks': max_active never counts them, and [factory] fix_max_active
 // bounds the fix loops (the fix lane's).
 func (e *Engine) claimFix(ctx context.Context, w registry.PRWork) (FixCheckout, error) {
@@ -551,6 +553,12 @@ func (e *Engine) claimFix(ctx context.Context, w registry.PRWork) (FixCheckout, 
 	switch {
 	case run != nil && !ended:
 		return FixCheckout{}, e.fixPreparing(run)
+	case run != nil && errors.Is(run.err, context.Canceled):
+		// A claim a release cut (a stop, a loop's end) is no failure of the
+		// fix that claims now: it claims again (fix_start_trouble.go: a
+		// failed start backs off).
+		e.endFixClaim(ctx, run, "a release cut it: the fix claims again")
+		return FixCheckout{}, e.beginFixClaim(ctx, w, wait)
 	case run != nil:
 		return e.fixClaimed(ctx, w, run)
 	case wait != nil && e.now().Before(wait.next):

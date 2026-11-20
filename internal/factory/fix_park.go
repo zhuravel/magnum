@@ -78,7 +78,7 @@ func (e *Engine) leftFirst(ctx context.Context, w registry.PRWork, run *fixRun) 
 	p := e.parkLeft(ctx, w, run.role, e.fixerEnv(run, FixCheckout{}))
 	if p.wait != "" {
 		e.fixNote(ctx, w, "park: "+p.wait, "the fix waits to start: "+p.words+"; the factory parks it once nobody is at work in it")
-		e.startWait(w, p.wait) // fix_starting.go
+		e.startWait(ctx, w, p.wait) // fix_starting.go
 		return false
 	}
 	e.clearParkDebt(w) // the park an earlier loop's end owed is paid, never twice

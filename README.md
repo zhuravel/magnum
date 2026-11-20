@@ -5173,7 +5173,18 @@ stages = [
   waits for a fix copy is at work, and its `fix.waits` names the copy's wait; until its first turn goes out every
   reader says it is `starting`, with why: the fixer an earlier loop left still works in its checkout, you are in
   that fixer's pane, its checkout is not free yet, its checkout is being prepared, or the factory holds new fixers
-  for now). A start the fix lane refuses as
+  for now). A loop whose first turn has waited longer than the fixer's own `timeout` (1 hour by default) since its start
+  says so once (`fix.cannot_start`, an alert, and the PR's attention on Magnum's row): it names why it waits and
+  what to do (`magnum factory status` says what holds it, `magnum abort <ref>` stops the loop), and the attention
+  lifts when the turn goes out or the loop ends. Your stop of a loop (`magnum abort`, the screen's or the board's
+  stop) holds autofix off that head: the look starts no loop on it until the head moves, Magnum posts a review
+  after the stop, or you ask for a fix (`magnum fix`, `--decide`, `--on`). The verdict, `magnum factory status`
+  (`autofix holds owner/repo#7: you stopped its fix loop at b2c3d4e: …`) and the screens say the hold, which
+  raises no attention or alert of its own. A loop that ends as failed before its first turn went out backs off:
+  autofix starts none on that head again for 5 minutes, then 10, 20 and 40, at most an hour, until a turn goes
+  out, the head moves or you ask for a fix, which starts at once. Each failure is a `fix.failed` event, and the
+  failures of one head and cause raise one alert, naming the cause (`the machine's database refuses`).
+  A start the fix lane refuses as
   nothing to fix needs you until the PR changes; any other refusal waits and is asked again 5 minutes later. The
   factory's pause and `[daemon] quiet_hours` hold the look's starts (the pause also holds one queued before it), and
   `f` still starts a fix under the pause. Where a required check failed at the head, green on the base, with nothing

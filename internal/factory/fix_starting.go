@@ -16,6 +16,7 @@ package factory
 // drain.
 
 import (
+	"context"
 	"errors"
 
 	"github.com/zhuravel/magnum/internal/factory/registry"
@@ -30,9 +31,11 @@ const startDrainWhat = "the fix loop's start"
 // (its record's Unstarted), waits to start (why: fixwork.StartWait*): its
 // record's StartWait, written when it changes, and, under a held drain with
 // no claim of it running, its wait on the drain (noteDrainWait), named no
-// longer once the drain lifts or its claim runs. A loop that started, a next
-// cycle, and a record that does not read record nothing.
-func (e *Engine) startWait(w registry.PRWork, why string) {
+// longer once the drain lifts or its claim runs; past the fixer's time
+// limit since the loop's start, the loop says once that it cannot start
+// (startWaitTooLong). A loop that started, a next cycle, and a record that
+// does not read record nothing.
+func (e *Engine) startWait(ctx context.Context, w registry.PRWork, why string) {
 	if w.Cycle > 1 {
 		return
 	}
@@ -45,13 +48,13 @@ func (e *Engine) startWait(w registry.PRWork, why string) {
 		waits = startDrainWhat
 	}
 	e.noteDrainWait(w, registry.PRWorkFixing, waits)
-	if l.StartWait == why {
-		return
+	if l.StartWait != why {
+		l.StartWait = why
+		if err := e.writeLoop(w, l); err != nil {
+			e.log.Warn("fix lane: record why a loop waits to start", "work", w.ID, "err", err)
+		}
 	}
-	l.StartWait = why
-	if err := e.writeLoop(w, l); err != nil {
-		e.log.Warn("fix lane: record why a loop waits to start", "work", w.ID, "err", err)
-	}
+	e.startWaitTooLong(ctx, w, l, why) // fix_start_trouble.go: past the fixer's time limit, it says so once
 }
 
 // claimWaitKind is why a loop's claim that returned err, a held error,

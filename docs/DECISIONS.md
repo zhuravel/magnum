@@ -33724,6 +33724,61 @@ skill versions); people add theirs to the sections before it, at the end of the 
     - TestTheReadersSayAnUnstartedLoopIsStarting (internal/factoryread), TestTheFactoryPartSaysALoopThatWaitsToStart
       (internal/engine) and a row of TestAChangeOfMagnumsFixLoopChangesTheStatusFile (internal/factory) pin the
       board, the card, the lease and the status file.
+- **A fix loop that cannot start says so once, your stop holds autofix off that head, and a failed start backs
+  off** (2026-11-20, the live unblock of the same case). Three faults were on the same path. The stuck loop raised
+  nothing for 7 hours. `magnum abort` stopped it, and seven seconds later the look's autofix = "open" started it
+  again on the same review of the same head. Then MySQL refused the claim's schema read: the loop ended as failed
+  with an alert, and autofix started it again 7 seconds later, four alerts in about 70 seconds.
+  - Point 4: a loop whose first turn waits longer than the fixer's own time limit says so once. The limit is its
+    role's timeout, an hour by default. The wait counts from the loop's start (the record's StartedAt), never from
+    the claim's last try. It raises the PR's attention on magnum's row by request (cause unstarted) and an alert
+    (fix.cannot_start). Both name why it waits and what to do. A turn that goes out lifts the attention, and so
+    does the loop's end. It is not loop.Attention, which marks a held end and which keepgoing's holds read: the
+    mark is the loop record's StartRaised, which a restart reads and the next loop carries (nextLoop).
+  - Point 6: a loop that ends as failed before its first turn went out (failFix with the record's Unstarted)
+    backs off. The look's ledger keeps the backoff (fixwork.StartFail). It holds the head, the failures in a row,
+    the cause in fixed words and the next start. So a restart keeps it, and the verdict reads it as a fact.
+    Autofix starts none on that head before 5 minutes, then 10, 20 and 40, at most an hour. A turn that goes out,
+    a new head and your own fix end it. noteLookStart still counts a start only once its first turn went out (the
+    cause of the hot loop): the backoff is the new guard, not a count.
+  - Points 4 and 6 share one path (startTrouble, FS16): each head and cause is said once, with one alert. The
+    record of what was said (StartRaised) goes to the next loop. So the failures of one head and cause raise one
+    alert, not one per start. Every failure is still a fix.failed event. The failed start's cause is a class in
+    fixed words (startFailCause: "the machine's database refuses" for a refused MySQL connection).
+  - A failed start raises no attention on magnum's PR row, only its alert and the verdict's words. An attention
+    there holds every start of the look (rule 2). So autofix never tried again after the backoff, and the row of
+    TestAFailedStartIsNotRetriedBeforeItsBackoff passed with no backoff at all. A machine's failure is not turned
+    into a wait in the claim. The backoff bounds the tries, the one alert names the cause, and the next start
+    after the backoff goes through once the machine answers. A wait holds the loop's lease and magnum's rounds
+    for the whole outage, where the failed end releases them.
+  - Point 5: your stop (stopFix, which runs only from the fix_stop request: `magnum abort`, the screen's or the
+    board's stop) records in the look's ledger a hold of the loop's head (fixwork.StopHold). Autofix starts no
+    loop on that head while the hold stands. Three things end the hold: a new head, a review that magnum posts
+    after the stop, and your fix (`magnum fix`, `--decide`, `--on`). Your fix starts at once and ends the
+    hold and the backoff. The hold raises no attention or alert of its own: you made the stop. The verdict says
+    it with its end ("you stopped its fix loop at b2c3d4e: autofix starts none until …"), and so do `magnum
+    factory status` ("autofix holds …") and the screens through the verdict. A stopped CI fix makes its head
+    yours (needs you), as before. A fix of a review waits instead: you stopped it, and nothing about the PR needs
+    you for that. The hold keeps every start of the look off the head, a CI fix's too.
+  - Magnum's own look (engine/fix_open.go) has the same gap for its loops. The rule lives in fixwork's verdict
+    (decideWork reads the ledger's Stopped and StartFail), so the engine's look gets it once its abort records the
+    hold in its ledger. That is a follow-up, not this branch's.
+  - Rows in internal/factory, each with its mutant:
+    - TestALoopThatCannotStartForAnHourRaisesOneAttention, with its control: no attention, or one per tick.
+    - TestARestartAfterTheHourRaisesNoSecondAttention: the mark kept in memory only.
+    - TestAnOperatorsStopKeepsAutofixOffThatHead: no hold.
+    - TestAnOperatorsStopEndsAtANewHead: the hold kept for good.
+    - TestAnOperatorsFixAfterAStopStartsTheLoop: the hold refuses you.
+    - TestAFailedStartIsNotRetriedBeforeItsBackoff: no backoff.
+    - TestTheBackoffResetsWhenATurnGoesOut: the backoff never reset.
+    - TestRepeatedFailedStartsRaiseOneAttention (three failed starts send one alert, FS16's row): an alert per start.
+    - TestAnOperatorsFixDuringTheBackoffStartsAtOnce: the backoff holds you.
+    - TestAFactoryRestartKeepsTheHoldAndTheBackoff: either one not in the ledger.
+  - Row in internal/cli: TestFactoryStatusSaysWhatHoldsAutofix.
+  - A claim that a release cut (its context cancelled: a stop during the claim) was taken by the next loop's first
+    claim as its failure. With the backoff, that cost the next loop 5 minutes and an alert, so claimFix now claims
+    again over such a claim (TestAStartThatFoundNoFixCopySpendsNoStart). Two look tests stopped a loop and wanted
+    the look to start again on the same head: magnum now reviews again after the stop there.
 
 ## Learned rules
 

@@ -164,6 +164,12 @@ type fixLoop struct {
 	// a new loop's first claim pays when it parks that fixer (leftFirst);
 	// every loop record carries it until then (nextLoop). nil: none owed.
 	ParkOwed *parkDebt `json:"park_owed,omitempty"`
+	// StartRaised are the troubles the PR's loops said of a start that
+	// could not go out, once per head and cause (fix_start_trouble.go: a
+	// first turn that waited past the fixer's time limit, a start that
+	// failed), the newest; every loop record carries them (nextLoop), so a
+	// restart and the next loop say none of them twice.
+	StartRaised []startRaise `json:"start_raised,omitempty"`
 }
 
 // fixCounts are what the factory's fix loops on a PR did, counted across
@@ -660,7 +666,8 @@ func (e *Engine) nextLoop(w registry.PRWork, by string, now time.Time) (fixLoop,
 	}
 	l := fixLoop{Work: w.ID, StartedAt: now, By: by, Runs: prev.Runs, ContextUnknown: prev.ContextUnknown, Optional: prev.Optional,
 		Unstarted: true, Spans: prev.Spans, SpansCut: prev.SpansCut, Counts: prev.Counts,
-		ParkOwed: prev.ParkOwed} // fix_park.go: carried until paid (leftFirst, payFixParks)
+		ParkOwed:    prev.ParkOwed,    // fix_park.go: carried until paid (leftFirst, payFixParks)
+		StartRaised: prev.StartRaised} // fix_start_trouble.go: said once per head and cause
 	over := prev.Attention
 	if over == nil {
 		over = prev.Over
@@ -855,6 +862,8 @@ func (e *Engine) endFixLoop(ctx context.Context, w registry.PRWork, end loopEndi
 	if err := e.writeLoop(w, l); err != nil {
 		e.log.Warn("fix lane: record a loop's end", "work", w.ID, "err", err)
 	}
+	// fix_start_trouble.go: a wait's attention lifts at the loop's end, after its record
+	e.liftStartTrouble(ctx, w, false)
 	e.ciLoopEnd(ctx, w, l, ciOutcomeOf(end), "", "") // fix_ci.go: a CI fix's end, unless its settle said it
 	e.releaseLease(ctx, w)
 	e.stopFixRound(ctx, w) // fix_local.go: no local round runs on in a checkout let go

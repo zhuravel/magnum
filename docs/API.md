@@ -21352,6 +21352,13 @@ define (KVPRFix, fixJob, settlePushes) is the engine's.
 CONSTANTS
 
 const (
+	StartBackoffFirst = 5 * time.Minute
+	StartBackoffMax   = time.Hour
+)
+    The backoff of a failed start: 5 minutes after the first, doubled after each
+    failure in a row, at most an hour.
+
+const (
 	// CIFailuresFile is the CI reader's file in the head's report folder.
 	CIFailuresFile = "ci-failures.json"
 	// CIFailuresMD is its summary beside it.
@@ -22325,6 +22332,9 @@ func ShownCheckName(name string) bool
 func SkippedRoot(key string) (int64, bool)
     SkippedRoot is the thread of key when it is a skipped finding's
     (rthread:<id>); ok false for any other key.
+
+func StartBackoff(fails int) time.Duration
+    StartBackoff is the wait after fails starts in a row that failed.
 
 func StartWaitWords(why string) string
     StartWaitWords is reason why (StartWait*) in words; "" for none, or one this
@@ -23637,6 +23647,13 @@ type Ledger struct {
 	// drops them with it (SyncLookCalls); in.Calls takes them
 	// (LookCallTimes), and the factory screen shows each as a call's card.
 	LookCalls []LookCall `json:"look_calls,omitempty"`
+	// Stopped is your stop of the PR's fix loop, which holds autofix off the
+	// head it stopped at (autofix_holds.go: StopHold), and StartFail the
+	// backoff after the loops that ended as failed before their first turn
+	// went out (StartFail): the factory's look reads them as facts
+	// (decideWork); nil for none, and always in a ledger of magnum's.
+	Stopped   *StopHold  `json:"stopped,omitempty"`
+	StartFail *StartFail `json:"start_fail,omitempty"`
 }
     Ledger is what the look remembers of a PR (kvPRFixSeen): the keys the
     fixers of finished loops had (Handed, with when the look saw that loop end),
@@ -23659,6 +23676,12 @@ func (l Ledger) Clone() Ledger
     Clone is a copy of l that shares no map, slice or request with it:
     the factory's look changes its step's ledger in place (a prune, a seed,
     a request's answer) and compares it with the one it read before it writes.
+
+func (l *Ledger) DropStaleHolds(head string, reviewed time.Time)
+    DropStaleHolds drops from the ledger your stop's hold that holds autofix off
+    head no more (another head, or a review of magnum's at reviewed after the
+    stop) and the failed starts' backoff of another head: the look's step keeps
+    only what holds the PR's head now.
 
 func (l Ledger) HandedReview(run string) bool
     HandedReview reports whether a loop worked on magnum's review of run.
@@ -24315,6 +24338,42 @@ func (s Spell) Next(pr store.PR, quiet, gap time.Duration, now time.Time, loopin
     daemon slept, and the PR may have been quiet in between: the caller's gap is
     at least quiet, and longer than looks a few poll intervals apart); else s,
     seen now.
+
+type StartFail struct {
+	Head  string    `json:"head"`
+	Fails int       `json:"fails"`
+	Cause string    `json:"cause"`
+	At    time.Time `json:"at"`
+	Next  time.Time `json:"next"`
+}
+    StartFail is the backoff after the fix loops on a PR that ended as failed
+    before their first turn went out: the head they failed at, how many in a
+    row, the last one's cause in fixed words, when it failed and when autofix
+    may start one again (StartBackoff after it). A turn that goes out, a new
+    head and your own fix end it.
+
+func (f *StartFail) Holds(head string, now time.Time) bool
+    Holds reports whether the backoff holds autofix off head at now.
+
+func (f *StartFail) Words(now time.Time) string
+    Words are the backoff in the verdict's words, with its end.
+
+type StopHold struct {
+	Head string    `json:"head"`
+	At   time.Time `json:"at"`
+}
+    StopHold is your stop of a fix loop on a PR (fix_stop: `magnum abort`, the
+    screen's or the board's stop), at the PR's head then: autofix starts no loop
+    on that head until it moves, magnum posts a review of the PR after the stop,
+    or you ask for a fix.
+
+func (h *StopHold) Holds(head string, reviewed time.Time) bool
+    Holds reports whether the stop holds autofix off head, the PR's head now,
+    whose last review of magnum's posted at reviewed (zero: none): the same
+    head, and no review since the stop. A nil hold holds nothing.
+
+func (h *StopHold) Words() string
+    Words are the hold in the verdict's words, with its end.
 
 type ThreadNow struct {
 	Resolved bool

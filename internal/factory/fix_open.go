@@ -298,6 +298,11 @@ func (e *Engine) lookDecide(s *lookStep) {
 	s.seeded = !maps.Equal(waited, s.l.Waited)
 	gap := max(s.f.Settle.Quiet, fixwork.OpenStalePolls*e.cfg.Daemon.PollInterval.Duration)
 	s.l.Spell = s.l.Spell.Next(pr, s.f.Settle.Quiet, gap, now, s.f.Fix != nil || s.f.FixBad || s.f.Held != "")
+	reviewed := time.Time{}
+	if s.f.Sum != nil {
+		reviewed = s.f.Sum.At
+	}
+	s.l.DropStaleHolds(pr.HeadSHA, reviewed) // fix_autofix_holds.go: your stop's hold and the backoff of the head now alone
 	s.f.Ledger = s.l
 	e.lookCIFixFacts(s) // fix_open_ci.go
 	s.decide()

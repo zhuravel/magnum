@@ -6,9 +6,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/fixwork"
 )
 
 // `magnum factory status` lists the fix loops at work in its in-flight line
@@ -50,6 +52,29 @@ func TestFactoryStatusListsTheFixLoopsInFlight(t *testing.T) {
 	if len(got.Daemon.Work) != 1 || got.Daemon.Work[0].Kind != "fix" {
 		t.Fatalf("the JSON's work %+v, want the fix loop of PR work %d", got.Daemon.Work, id)
 	}
+}
+
+// `magnum factory status` says what keeps autofix off a PR the factory fixes,
+// from the look's ledger, with its end: your stop's hold of a head and a
+// failed start's backoff while it runs (one that ran out is not said).
+func TestFactoryStatusSaysWhatHoldsAutofix(t *testing.T) {
+	dt, _ := factoryInstallTest(t)
+	writeFactoryWork(t, dt.ctx.Layout, factory.WorkRecord{PID: 250})
+	reg, id := fixLoopIn(t, dt, registry.PRWorkIdle)
+	now := time.Now()
+	head := strings.Repeat("a", 40)
+	l := fixwork.Ledger{Stopped: &fixwork.StopHold{Head: head, At: now.Add(-time.Minute)},
+		StartFail: &fixwork.StartFail{Head: head, Fails: 2, Cause: "the machine's database refuses", At: now, Next: now.Add(10 * time.Minute)}}
+	if err := reg.UpdatePRWork(t.Context(), id, nil, "", func(u *registry.PRWorkUpdate) { u.Ledger(l) }); err != nil {
+		t.Fatal(err)
+	}
+	if code := dt.run("factory", "status"); code != 0 {
+		t.Fatalf("exit %d, stderr %s", code, dt.stderr)
+	}
+	out := dt.stdout.String()
+	actContains(t, out, "autofix holds example/shop#7: you stopped its fix loop at aaaaaaa: autofix starts none until the head moves",
+		"autofix holds example/shop#7: the fix loop's start failed at aaaaaaa (the machine's database refuses; 2 failures in a row): "+
+			"autofix starts it again at")
 }
 
 // A loop in phase fixing that has sent no turn yet (its loop record's

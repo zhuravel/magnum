@@ -304,7 +304,8 @@ func (e *Engine) dropStart(ctx context.Context, w registry.PRWork, why string) {
 		e.log.Warn("fix lane: drop a queued fix whose head moved", "work", w.ID, "err", err)
 	}
 	e.releaseLease(ctx, w)
-	e.noteDrainWait(w, "", "") // restart.go: a dropped start waits on no drain
+	e.noteDrainWait(w, "", "")        // restart.go: a dropped start waits on no drain
+	e.liftStartTrouble(ctx, w, false) // fix_start_trouble.go
 	delete(e.fixRuns, w.ID)
 	delete(e.fixNotes, w.ID)
 	e.dropParent(w)       // fix_parent.go: a merge of the parent a retry of the start left
@@ -389,7 +390,8 @@ func (e *Engine) refuseStart(ctx context.Context, w registry.PRWork, why string,
 		}
 	}
 	e.releaseLease(ctx, w)
-	e.noteDrainWait(w, "", "") // restart.go: a refused start waits on no drain
+	e.noteDrainWait(w, "", "")        // restart.go: a refused start waits on no drain
+	e.liftStartTrouble(ctx, w, false) // fix_start_trouble.go
 	delete(e.fixRuns, w.ID)
 	e.fixRefused(ctx, w, why)
 }
