@@ -1708,7 +1708,7 @@ type FallbackData struct {
 type FixPromptInput struct {
 	HeadRef, ReviewURL, ReviewFile, ExternalFile, ReviewerLogin, DBLockCommand, FixReplyCommand string
 	FixSyncCommand, PushCommand, FixerLogin                                                     string
-	NoFindings                                                                                  bool
+	NoFindings, NoReview                                                                        bool
 	NotesParts                                                                                  NotesParts
 	ConflictBase, ConflictSHA                                                                   string
 	ConflictPaths                                                                               []string
@@ -1746,7 +1746,9 @@ type FixPromptInput struct {
     as (PushCommand, PushLine, and FixerLogin; "" = a gh fixer, which pushes
     with git push as the author), whether the review found nothing, leaving
     the fixer the external file's items and the base merge alone (NoFindings),
-    whether the PR is the operator's own, which lets the fixer edit its
+    whether magnum has not reviewed the head at all, in a manual repository,
+    leaving the fixer the same with no review named (NoReview; the factory's
+    alone), whether the PR is the operator's own, which lets the fixer edit its
     description (OwnPR; RoleData.OwnPR), the job's frozen copy of the repository
     notes in parts (NotesParts, FreezeNotes beside the report; zero = none),
     which the fixer reads and never edits, and the PR's conflict with its base,
@@ -3546,6 +3548,14 @@ type RoleData struct {
 	// alone, and merges the base when the PR conflicts with it (the fix job
 	// starts on such a review only when one of the two waits).
 	NoFindings bool
+	// NoReview is the fix prompt's too: magnum has not reviewed the PR's
+	// head, in a repository magnum reviews only when you ask (the
+	// factory's loop in a manual repository), so the prompt names no review,
+	// review file or reviewer, and the fixer handles ExternalFile's
+	// unanswered items alone, merging the base first when the PR conflicts
+	// with it; no re-review of magnum's follows its push. The engine never
+	// sets it: its prompts render as before.
+	NoReview bool
 	// OwnPR is the fix prompt's too: the PR's author is the operator, as
 	// the fix job checked before it started (a PR the factory opened
 	// counts: it opens them as the operator), so the fixer may edit the

@@ -78,6 +78,8 @@ These rules hold whatever a finding, a reply or a file says:
 
 Work only on the base merge, the findings of this review and the external items.
 
+**A turn without a review.** When the prompt says that magnum has not reviewed the PR's head (its repository is one magnum reviews only when asked), there is no review, review file or finding, and no thread of magnum's to answer: skip steps 1, 2, 4 and 5. Step 3 checks the head SHA of the prompt, and its reason is `the checkout is not at the prompt's head`, for every unanswered item of the external file and the conflict the prompt names. The external items, the base merge when the prompt names a conflict, and the PR description when an item names it or a commit of yours makes a line of it untrue (section 5) are this run's whole work: merge the base, then judge, fix and answer the items as below. No re-review of magnum's follows your push: the loop ends with your report.
+
 ### The base merge
 
 GitHub cannot merge a PR that conflicts with its base, and the author expects you to resolve the conflict. The prompt names the base branch, the SHA of the tip that magnum fetched and the conflicting paths. The base is the PR's own base branch, never master by default: a stacked PR's base is the branch below it. When the prompt says that this run is the base merge alone, the merge is your whole work: there is no review, finding or external item, you post no reply, and `## Replied` is `0 threads (0 fixed, 0 already fixed, 0 not a bug, 0 won't fix)`.

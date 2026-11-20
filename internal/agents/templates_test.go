@@ -684,6 +684,12 @@ func TestRenderGolden(t *testing.T) {
 	// check, from the CI reader's file beside the report, on magnum's merge
 	// of the parent, with no external file and no reply.
 	fixCI := fixCIFixture()
+	// The factory's turn in a manual repository on a head magnum has not
+	// reviewed (DECISIONS "A person's review on your own PR in a manual
+	// repository"): the App fixer's push held for the local review, the
+	// other reviewers' items alone, no review, review file or reviewer.
+	fixNoReview := fixHold
+	fixNoReview.NoReview, fixNoReview.ReviewURL, fixNoReview.ReviewFile, fixNoReview.ReviewerLogin = true, "", "", ""
 	// A fix run whose parent magnum merged before the fixer started.
 	fixMergedParent := fixApp
 	fixMergedParent.MergedBase, fixMergedParent.MergedSHA = "master", "c0ffee1a2b3c4d5e6f708192a3b4c5d6e7f80912"
@@ -815,6 +821,7 @@ func TestRenderGolden(t *testing.T) {
 		{"fix_app", "fix.md", fixApp},
 		{"fix_hold", "fix.md", fixHold},
 		{"fix_ci", "fix.md", fixCI},
+		{"fix_no_review", "fix.md", fixNoReview},
 		{"whiteboard", "whiteboard.md", whiteboardFixture("")},
 		{"whiteboard_update", "whiteboard.md", whiteboardFixture("6f0c2b9e-4d1a-4c3e-9b7a-2e5d8f1a0c3b")},
 		{"model_fallback", FallbackPromptName, FallbackData{Model: "opus", Previous: "fable", Role: "claude-review",

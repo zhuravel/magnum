@@ -898,6 +898,14 @@ type RoleData struct {
 	// alone, and merges the base when the PR conflicts with it (the fix job
 	// starts on such a review only when one of the two waits).
 	NoFindings bool
+	// NoReview is the fix prompt's too: magnum has not reviewed the PR's
+	// head, in a repository magnum reviews only when you ask (the
+	// factory's loop in a manual repository), so the prompt names no review,
+	// review file or reviewer, and the fixer handles ExternalFile's
+	// unanswered items alone, merging the base first when the PR conflicts
+	// with it; no re-review of magnum's follows its push. The engine never
+	// sets it: its prompts render as before.
+	NoReview bool
 	// OwnPR is the fix prompt's too: the PR's author is the operator, as
 	// the fix job checked before it started (a PR the factory opened
 	// counts: it opens them as the operator), so the fixer may edit the
@@ -1018,6 +1026,9 @@ func PushLineCI(magnum, checkout, base string) string {
 // the login it acts as (PushCommand, PushLine, and FixerLogin; "" = a gh
 // fixer, which pushes with git push as the author), whether the review found nothing, leaving the
 // fixer the external file's items and the base merge alone (NoFindings),
+// whether magnum has not reviewed the head at all, in a manual repository,
+// leaving the fixer the same with no review named (NoReview; the factory's
+// alone),
 // whether the PR is the operator's own, which lets the fixer edit its
 // description (OwnPR; RoleData.OwnPR), the job's frozen copy of the repository notes in parts (NotesParts,
 // FreezeNotes beside the report; zero = none), which the fixer reads and
@@ -1028,7 +1039,7 @@ func PushLineCI(magnum, checkout, base string) string {
 type FixPromptInput struct {
 	HeadRef, ReviewURL, ReviewFile, ExternalFile, ReviewerLogin, DBLockCommand, FixReplyCommand string
 	FixSyncCommand, PushCommand, FixerLogin                                                     string
-	NoFindings                                                                                  bool
+	NoFindings, NoReview                                                                        bool
 	NotesParts                                                                                  NotesParts
 	ConflictBase, ConflictSHA                                                                   string
 	ConflictPaths                                                                               []string
@@ -1093,8 +1104,8 @@ func (m *Manager) FixPrompt(pr store.PR, role Role, run store.Run, in FixPromptI
 		URL: pr.URL, Number: pr.Number, HeadSHA: cmp.Or(run.TargetSHA, pr.HeadSHA), ReportPath: report, RunID: run.ID,
 		HeadRef: in.HeadRef, ReviewURL: in.ReviewURL, ReviewFile: in.ReviewFile, ExternalFile: in.ExternalFile, ReviewerLogin: in.ReviewerLogin,
 		DBLockCommand: in.DBLockCommand, FixReplyCommand: in.FixReplyCommand, SkillPath: m.d.Config.SkillFile(config.RoleSkillPath(spec, m.d.Layout)),
-		FixSyncCommand: in.FixSyncCommand, PushCommand: in.PushCommand, FixerLogin: in.FixerLogin, NoFindings: in.NoFindings, NotesParts: in.NotesParts,
-		OwnPR: in.OwnPR, MergeOnly: in.MergeOnly, CIOnly: in.CIOnly && in.CIFile != "", CIFile: in.CIFile, HoldPush: in.HoldPush,
+		FixSyncCommand: in.FixSyncCommand, PushCommand: in.PushCommand, FixerLogin: in.FixerLogin, NoFindings: in.NoFindings, NoReview: in.NoReview,
+		NotesParts: in.NotesParts, OwnPR: in.OwnPR, MergeOnly: in.MergeOnly, CIOnly: in.CIOnly && in.CIFile != "", CIFile: in.CIFile, HoldPush: in.HoldPush,
 		TakeDefaults: in.TakeDefaults,
 	}
 	if in.MergedSHA != "" {
