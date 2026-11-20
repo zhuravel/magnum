@@ -849,7 +849,7 @@ func statusRenderFix(w io.Writer, view *statusFixLoop, off *engine.FixOff, waits
 		if f.Role != "" {
 			s += " · " + f.Role
 		}
-		if doing := factoryread.PhaseDoing(f.Phase, f.Cycle); doing != "" && f.Confirm == nil { // the factory's own states
+		if doing := factoryread.StateDoing(*f); doing != "" && f.Confirm == nil { // the factory's own states
 			s += " · " + doing
 		}
 		if view.Starts != "" { // the factory's first cycle in line

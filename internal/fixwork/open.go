@@ -274,6 +274,9 @@ func decideOn(f Facts, v OpenVerdict) (OpenVerdict, []Item, []Item, int) {
 	case f.FixBad:
 		v.Verdict, v.Why = OpenNeedsYou, fmt.Sprintf("the fix row of #%d cannot be read: `magnum abort` clears it", f.PR.Number)
 		return v, nil, needs, onNothing
+	case f.Fix != nil && f.Fix.Starting: // the factory's loop has not sent its first turn: it waits to start, and nobody fixes
+		v.Verdict, v.Why = OpenWaits, StartingCycle(f.Fix.StartWait, f.Fix.Cycle, f.Fix.Cap)
+		return v, nil, needs, onLoop
 	case f.Fix != nil:
 		v.Verdict, v.Why = OpenFixing, fixingWords(f)
 		return v, nil, needs, onLoop

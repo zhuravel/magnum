@@ -313,6 +313,7 @@ func (e *Engine) startTurn(ctx context.Context, w registry.PRWork) {
 	switch {
 	case errors.Is(err, ErrHeld):
 		e.fixNote(ctx, w, "claim: "+err.Error(), "the fix waits: "+err.Error())
+		e.startWait(w, e.claimWaitKind(w, err)) // fix_starting.go: a loop with no turn yet waits to start
 		return
 	case err != nil:
 		e.failFix(ctx, w, "its checkout could not be claimed: "+err.Error(), true)
@@ -333,6 +334,7 @@ func (e *Engine) startTurn(ctx context.Context, w registry.PRWork) {
 	l := e.loopOf(w)
 	merging := l.Mode == FixModeMerge                   // fix_parent_request.go: the merge alone, no other reviewer's item
 	if !merging && e.threadsWait(ctx, w, "its start") { // the start reads the other reviewers' items as the poll identity
+		e.startWait(w, fixwork.StartWaitHold)
 		return
 	}
 	ci := l.CIHead != "" // fix_ci.go: the loop's first cycle fixes the failed CI, from the CI reader's file alone
@@ -385,6 +387,7 @@ func (e *Engine) startTurn(ctx context.Context, w registry.PRWork) {
 	switch {
 	case errors.As(err, &wait) || errors.Is(err, runtime.ErrDraining):
 		e.fixNote(ctx, w, "start: "+err.Error(), "the fixer's start waits: "+err.Error())
+		e.startWait(w, fixwork.StartWaitHold)
 		return
 	case err != nil:
 		e.failFix(ctx, w, "its fixer did not start: "+err.Error(), true)
@@ -403,6 +406,8 @@ func (e *Engine) startTurn(ctx context.Context, w registry.PRWork) {
 // fixer ("" for a loop's first cycle, started fresh).
 func (e *Engine) turnStarted(ctx context.Context, w registry.PRWork, run *fixRun, fc FixCheckout, id, words string) {
 	delete(e.fixNotes, w.ID)
+	// fix_starting.go: a loop whose turn went out waits to start no more
+	e.noteDrainWait(w, "", "")
 	if l, ok, err := e.readLoop(w); err == nil { // the fixer's turns on the PR, for the cap's words
 		if !ok {
 			l = fixLoop{Work: w.ID, StartedAt: e.now().UTC()}
@@ -828,6 +833,7 @@ func (e *Engine) failFix(ctx context.Context, w registry.PRWork, why string, rel
 	}
 	e.endSpan(w, causeFailed)
 	e.releaseLease(ctx, w)
+	e.noteDrainWait(w, "", "") // restart.go: an ended loop waits on no drain
 	delete(e.fixRuns, w.ID)
 	delete(e.fixNotes, w.ID)
 	e.dropParent(w)       // fix_parent.go: the loop's merge of the parent ends with it

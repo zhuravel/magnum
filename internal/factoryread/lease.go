@@ -3,6 +3,7 @@ package factoryread
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/store"
 )
 
@@ -38,6 +40,12 @@ type Lease struct {
 	FlippedAt, ImportedAt time.Time
 	Worked                bool
 	WorkedAt              time.Time
+	// Starting says the loop in phase fixing has sent no turn yet (its
+	// loop record's unstarted: LeaseIn reads it), and StartWait why it
+	// waits to start (fixwork.StartWait*): it holds its lease and magnum's
+	// rounds as Fixing says, but no fixer works.
+	Starting  bool
+	StartWait string
 }
 
 // LeaseOf reads the lease of PR number of repo ("owner/name", any case) in
@@ -49,21 +57,43 @@ type Lease struct {
 // which the caller decides about (magnum's review side holds its round for
 // a grace, then reviews).
 func LeaseOf(ctx context.Context, path, repo string, number int) (Lease, error) {
+	l, _, err := leaseOf(ctx, path, repo, number)
+	return l, err
+}
+
+// LeaseIn is LeaseOf of the factory's registry of layout l, with what the
+// loop's record in the PR work's folder says of its start: a loop in phase
+// fixing that has sent no turn yet is Starting, with its StartWait. A
+// record that is missing or does not read says nothing (the loop is not
+// Starting), so a reader keeps its words.
+func LeaseIn(ctx context.Context, l paths.Layout, repo string, number int) (Lease, error) {
+	lease, row, err := leaseOf(ctx, l.FactoryDB(), repo, number)
+	if err != nil || lease.Phase != registry.PRWorkFixing {
+		return lease, err
+	}
+	lease.Starting, lease.StartWait = loopStart(l, row, number)
+	return lease, nil
+}
+
+// leaseOf is LeaseOf, with the repository as the PR work row names it
+// (row: the folder of its records is named for it).
+func leaseOf(ctx context.Context, path, repo string, number int) (Lease, string, error) {
 	db, ok, err := openPRWork(ctx, path)
 	if err != nil || !ok {
-		return Lease{}, err
+		return Lease{}, "", err
 	}
 	defer db.Close()
 	var l Lease
+	var row string
 	var until, flipped, imported, worked sql.NullString
-	err = db.QueryRowContext(ctx, `SELECT id, phase, head, cycle, cap, lease_holder, lease_until, flipped_at, imported_at, worked_at
+	err = db.QueryRowContext(ctx, `SELECT id, repo, phase, head, cycle, cap, lease_holder, lease_until, flipped_at, imported_at, worked_at
 		FROM pr_work WHERE repo = ? COLLATE NOCASE AND number = ?`, repo, number).
-		Scan(&l.ID, &l.Phase, &l.Head, &l.Cycle, &l.Cap, &l.Holder, &until, &flipped, &imported, &worked)
+		Scan(&l.ID, &row, &l.Phase, &l.Head, &l.Cycle, &l.Cap, &l.Holder, &until, &flipped, &imported, &worked)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return Lease{}, nil
+		return Lease{}, "", nil
 	case err != nil:
-		return Lease{}, fmt.Errorf("read the factory's lease of %s#%d: %w", repo, number, err)
+		return Lease{}, "", fmt.Errorf("read the factory's lease of %s#%d: %w", repo, number, err)
 	}
 	for _, c := range []struct {
 		raw sql.NullString
@@ -73,12 +103,33 @@ func LeaseOf(ctx context.Context, path, repo string, number int) (Lease, error) 
 			continue
 		}
 		if *c.t, err = store.ParseTime(c.raw.String); err != nil {
-			return Lease{}, fmt.Errorf("read the factory's lease of %s#%d: %w", repo, number, err)
+			return Lease{}, "", fmt.Errorf("read the factory's lease of %s#%d: %w", repo, number, err)
 		}
 	}
 	l.Worked = !l.WorkedAt.IsZero()
 	l.Fixing = registry.PRWorkBusy(l.Phase) && l.Holder != "" && l.Until.After(time.Now())
-	return l, nil
+	return l, row, nil
+}
+
+// loopStart is what the loop record of PR number of repo (as its PR work
+// row names it) in layout l says of the loop's start: unstarted, no turn
+// sent yet, and why it waits (fixwork.StartWait*). A record that is
+// missing or does not read says nothing.
+func loopStart(l paths.Layout, repo string, number int) (unstarted bool, wait string) {
+	root, err := os.OpenRoot(l.FactoryPRWork(repo, number))
+	if err != nil {
+		return false, ""
+	}
+	defer root.Close()
+	b, err := readWithin(root, loopRecordFile)
+	if err != nil {
+		return false, ""
+	}
+	var rec loopFile
+	if json.Unmarshal(b, &rec) != nil {
+		return false, ""
+	}
+	return rec.Unstarted, rec.StartWait
 }
 
 // FixJob is a fix loop the factory runs on one of your PRs, as its PR
@@ -86,25 +137,30 @@ func LeaseOf(ctx context.Context, path, repo string, number int) (Lease, error) 
 // local_review or pushing, registry.PRWorkBusy): its PR work's id (ID, which
 // the factory daemon's record names a loop that waits on its drain by:
 // factory.DrainWait), the PR (owner/name and number), the phase, the cycle
-// and since when the loop is in its phase (zero: unknown).
+// and since when the loop is in its phase (zero: unknown). Starting says
+// a loop in phase fixing has sent no turn yet (its loop record's
+// unstarted), and StartWait why it waits to start (fixwork.StartWait*).
 type FixJob struct {
-	ID     int64
-	Repo   string
-	Number int
-	Phase  string
-	Cycle  int
-	Since  time.Time
+	ID        int64
+	Repo      string
+	Number    int
+	Phase     string
+	Cycle     int
+	Since     time.Time
+	Starting  bool
+	StartWait string
 }
 
-// FixJobs are the fix loops at work in the factory's registry at path
+// FixJobs are the fix loops at work in the factory's registry of layout l
 // (registry.BusyPRWork, read only): what `magnum factory install --drain`
 // waits for besides the work its daemon records. A loop that is queued,
 // waits for magnum's re-review or waits for you holds no agent and no push,
-// and is none of them. A registry that does not
-// exist, or one without the PR work table (a factory older than it), has
-// none; one that cannot be read is an error.
-func FixJobs(ctx context.Context, path string) ([]FixJob, error) {
-	db, ok, err := openPRWork(ctx, path)
+// and is none of them. A loop in phase fixing whose record says it sent no
+// turn yet is Starting (loopStart). A registry that does not exist, or one
+// without the PR work table (a factory older than it), has none; one that
+// cannot be read is an error.
+func FixJobs(ctx context.Context, l paths.Layout) ([]FixJob, error) {
+	db, ok, err := openPRWork(ctx, l.FactoryDB())
 	if err != nil || !ok {
 		return nil, err
 	}
@@ -126,6 +182,9 @@ func FixJobs(ctx context.Context, path string) ([]FixJob, error) {
 			if j.Since, err = store.ParseTime(since.String); err != nil {
 				return nil, fmt.Errorf("read the factory's fix loops: %w", err)
 			}
+		}
+		if j.Phase == registry.PRWorkFixing {
+			j.Starting, j.StartWait = loopStart(l, j.Repo, j.Number)
 		}
 		out = append(out, j)
 	}

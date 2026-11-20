@@ -32,6 +32,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/prstatus"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
@@ -64,9 +65,19 @@ var (
 	factoryFixWords = map[prstatus.FixState]string{
 		prstatus.FixNone:     factoryNone,
 		prstatus.FixRunning:  "running",
+		prstatus.FixStarting: fixwork.StartingWord,
 		prstatus.FixNeedsYou: "left to the operator",
 		prstatus.FixDone:     "done",
 		prstatus.FixOff:      "off",
+	}
+	// factoryFixWaitWords are why a loop waits to start, in fixwork's words
+	// of its reasons (fixwork.StartWaitWords).
+	factoryFixWaitWords = map[prstatus.FixWait]string{
+		prstatus.FixWaitEarlierFixer: fixwork.StartWaitWords(fixwork.StartWaitEarlierFixer),
+		prstatus.FixWaitYourPane:     fixwork.StartWaitWords(fixwork.StartWaitYourPane),
+		prstatus.FixWaitCheckout:     fixwork.StartWaitWords(fixwork.StartWaitCheckout),
+		prstatus.FixWaitPreparing:    fixwork.StartWaitWords(fixwork.StartWaitPreparing),
+		prstatus.FixWaitHold:         fixwork.StartWaitWords(fixwork.StartWaitHold),
 	}
 	factoryStagingWords = map[prstatus.StagingState]string{
 		prstatus.StagingNone:      factoryNone,
@@ -224,6 +235,9 @@ func factoryFix(f prstatus.FixLoop) string {
 		return factoryNone
 	}
 	parts := []string{factoryWord(factoryFixWords, f.State)}
+	if why := factoryFixWaitWords[f.Waits]; f.State == prstatus.FixStarting && why != "" {
+		parts[0] += ": " + why
+	}
 	if f.Cycle > 0 {
 		parts = append(parts, "cycle "+strconv.Itoa(f.Cycle))
 	}

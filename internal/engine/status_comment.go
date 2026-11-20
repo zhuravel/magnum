@@ -40,6 +40,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/attention"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
@@ -83,6 +84,9 @@ const (
 	statusClosed       = "closed" // closed without a merge before its review posted
 	statusDraft        = "draft"  // the PR turned into a draft before its review posted
 	statusFixing       = "fixing" // a fix loop's fixer works on the posted review's findings
+	// statusStarting: the factory's fix loop on the posted review has sent
+	// no turn yet (FixState.Starting): it waits to start, and no fixer works.
+	statusStarting = fixwork.StartingWord
 
 	// statusFailed: magnum's own failure parked the PR (needs_attention
 	// with a cause on its side, attention.OnMagnumsSide), where
@@ -181,6 +185,9 @@ type statusView struct {
 	// fixes marks the review of what a fix loop's fixer pushed.
 	cycle, cycles int
 	fixes         bool
+	// startWait is why statusStarting's loop waits to start
+	// (fixwork.StartWait*).
+	startWait string
 	// ends: the comment's last edit, for a PR closed, merged or turned into
 	// a draft (statusRecord.End).
 	ends bool
@@ -293,6 +300,16 @@ func (v statusView) body(note string, now time.Time) string {
 			cycle = fmt.Sprintf("cycle %d", v.cycle)
 		}
 		lines = []string{"- [x] " + v.postedLine(now), "- [ ] Applying automatic fixes, " + cycle}
+		tail = []string{statusUpdates, note}
+	case statusStarting:
+		cycle := fmt.Sprintf("cycle %d of %d", v.cycle, v.cycles)
+		if v.cycles == 0 {
+			cycle = fmt.Sprintf("cycle %d", v.cycle)
+		}
+		if why := fixwork.StartWaitWords(v.startWait); why != "" {
+			cycle += ": " + why
+		}
+		lines = []string{"- [x] " + v.postedLine(now), "- [ ] Automatic fixes wait to start, " + cycle}
 		tail = []string{statusUpdates, note}
 	default:
 		first, progress := "- [x] "+v.label()+" "+sha, "- [ ] In progress"
@@ -1039,6 +1056,9 @@ func (e *Engine) statusFor(ctx context.Context, pr store.PR, rec statusRecord, r
 			v.at, v.held, v.verdict = deref(pr.ReviewedAt), held, postedVerdict(pr, reads.last)
 			if st, ok := e.statusFix(ctx, pr.ID); ok && st.Phase == FixPhaseFixing {
 				v.stage, v.cycle, v.cycles = statusFixing, st.Cycle, st.Cap
+				if st.Starting { // the factory's loop has sent no turn: it waits to start, and nobody fixes
+					v.stage, v.startWait = statusStarting, st.StartWait
+				}
 			} else if !held {
 				v.approval = e.approvalLineFor(ctx, pr, reads) // the posted line says that a held one's full pass follows
 			}

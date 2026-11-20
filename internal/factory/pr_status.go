@@ -320,6 +320,7 @@ func (e *Engine) withFactoryFixes(ctx context.Context, fixes map[PRRef]FixRecord
 		switch {
 		case rec.Running:
 			rec.Cycle, rec.LeftToYou = w.Cycle, false
+			rec.Starting, rec.StartWait = w.Phase == registry.PRWorkFixing && l.Unstarted, l.StartWait // fix_starting.go
 		case c.loops() > 0:
 			rec.Cycle, rec.LeftToYou = c.Cycle, l.leftToYou()
 		}
@@ -344,6 +345,11 @@ func fixLoopOf(st PRState, fix FixRecord) prstatus.FixLoop {
 		running, cycle, off = fix.Running, fix.Cycle, fix.Off
 	}
 	switch {
+	case running && fix.Owned && fix.Starting: // fix_starting.go: the factory's loop has sent no turn yet
+		fl.State, fl.Cycle = prstatus.FixStarting, max(cycle, 0)
+		if why := prstatus.FixWait(fix.StartWait); why.Valid() {
+			fl.Waits = why
+		}
 	case running:
 		fl.State, fl.Cycle = prstatus.FixRunning, max(cycle, 0)
 	case st.FixHeld != "":

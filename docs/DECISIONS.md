@@ -33683,6 +33683,47 @@ skill versions); people add theirs to the sections before it, at the end of the 
     park (point 1) parks the old fixer once its run ended. The debt's payer (point 2) does too, before the starts of
     the same tick. With both cut, the row fails. Row A needs point 2, and the first claim's rows need point 1 (a
     leftover fixer with no debt).
+- **A fix loop that has not sent its first turn says it waits to start** (2026-11-20, the same live case). For 7
+  hours every reader called the unstarted loop "fixing". `magnum factory install --drain` waited on it for 1h19m.
+  `magnum factory status` listed it in flight. The PR's status comment said "Applying automatic fixes", and the
+  look's open.json said "fixing, cycle 1 of 5".
+  - The signal is the loop record's Unstarted (set at beginLoop, cleared by the first turn), with no second flag.
+    The record also keeps the reason of the wait (start_wait). fix_starting.go's startWait writes it at each
+    change. The reason is one of five kinds in fixed words (fixwork.StartWait*). The fixer an earlier loop left
+    still works in its checkout. You are in that fixer's pane. Its checkout is not free yet. Its checkout is
+    being prepared. The factory holds new fixers for now. The words never hold PR text or a local path, since the
+    status comment shows them on GitHub. The first turn clears the reason with the flag.
+  - The one word is "starting" (fixwork.StartingWord). `magnum factory status` and the install drain say `fix loop
+    of owner/repo#7 (starting, cycle 1: its checkout is not free yet)` (factoryread.FixJobs, which now takes the
+    layout and reads the loop record). The status comment says "Automatic fixes wait to start, cycle 1 of 3:
+    <why>", and its round's wait and `magnum review`'s refusal say it too (factoryread.LeaseIn, read only). The
+    factory part's Fix loop row says `starting: <why>` (prstatus.FixStarting and FixLoop.Waits, new words of the
+    file's enums, so the version stays). The look's verdict is "waits", "starting, cycle 1 of 3: <why>", still on
+    the loop (no second start). The board's cell says `starting 1/3`, and the `magnum status` card and the factory
+    screen say `starting: <why>` (factoryread.StateDoing).
+  - Chosen over keeping the phase queued until the first claim: queued drops the lease, so magnum's rounds run
+    during the claim's wait, and every reader of the phase changes its rules. Here the phase and the lease stay:
+    magnum's rounds stay held (leaseView.holds reads the phase and the lease, never Starting), since the claim
+    can go through at any tick.
+  - The install drain follows pausedTurn's rule. Under a held drain, the daemon names in its record (DrainWaits,
+    "the fix loop's start") an unstarted loop with no claim goroutine running, whatever wait its claim met last.
+    This is safe. While the drain holds, no claim begins (launchHold) and no fixer starts (the runtime's
+    mayStart). So the loop holds no agent, and the restarted daemon goes on from its records. A loop whose claim
+    goroutine runs is work that a restart cuts (goClaim's beginWork), and it still holds the drain. With no drain
+    held it names nothing. The review daemon's drain (`daemon-restart --drain`) reads no factory loop, so it is
+    unchanged.
+  - Rows, each with its mutant:
+    - TestAnUnstartedLoopWhoseClaimWaitsDoesNotHoldTheInstallDrain (internal/factory): the record does not name it.
+    - TestAnUnstartedLoopWhoseClaimGoroutineRunsStillHoldsTheInstallDrain (internal/factory): the skip on
+      Unstarted alone.
+    - TestTheLooksVerdictOfAnUnstartedLoopSaysItWaitsToStart (internal/factory): the old verdict.
+    - TestFactoryStatusSaysAnUnstartedLoopWaitsToStart (internal/cli): "fixing" printed.
+    - TestTheStatusCommentDoesNotSayFixingBeforeTheFactorysFirstTurn (internal/engine): the comment reads the
+      phase alone.
+    - TestAnUnstartedLoopWhoseClaimWaitsStillHoldsMagnumsRound (internal/engine): holds() reads the new signal.
+    - TestTheReadersSayAnUnstartedLoopIsStarting (internal/factoryread), TestTheFactoryPartSaysALoopThatWaitsToStart
+      (internal/engine) and a row of TestAChangeOfMagnumsFixLoopChangesTheStatusFile (internal/factory) pin the
+      board, the card, the lease and the status file.
 
 ## Learned rules
 

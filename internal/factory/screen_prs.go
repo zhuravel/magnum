@@ -864,13 +864,17 @@ func youWait(what, short, long string) prWait {
 // ("magnum fixes #4530 (cycle 2 of 5, local review)", "…, pushing)", "…,
 // waits in line)": factoryread.PhaseDoing). A loop that pushed and waits on
 // magnum's re-review of its push waits on magnum, its fixer resting
-// (rereviewWait).
+// (rereviewWait). The factory's loop that has sent no turn yet waits to
+// start (startingWait): no agent works.
 func fixingWait(st PRState, n int) prWait {
 	if st.Fix.Phase == engine.FixPhaseReviewing {
 		return rereviewWait(st, n)
 	}
+	if st.Fix.Starting {
+		return startingWait(st, n)
+	}
 	what := fmt.Sprintf("magnum fixes #%d", n)
-	doing := factoryread.PhaseDoing(st.Fix.Phase, st.Fix.Cycle)
+	doing := factoryread.StateDoing(st.Fix)
 	switch {
 	case st.Fix.Confirm != nil:
 		what += ", " + st.Fix.Confirming()
@@ -883,6 +887,15 @@ func fixingWait(st PRState, n int) prWait {
 	w := waitsWait("agent", what, clauseShort(what), "")
 	w.mark = tui.MarkWorking
 	return w
+}
+
+// startingWait is the factory's fix loop on PR #n that has sent no turn
+// yet (st.Fix.Starting): it waits on the factory, with why ("the fix loop
+// of #4530 is starting, cycle 1 of 3: its checkout is not free yet"),
+// never as an agent at work.
+func startingWait(st PRState, n int) prWait {
+	what := fmt.Sprintf("the fix loop of #%d is %s", n, fixwork.StartingCycle(st.Fix.StartWait, st.Fix.Cycle, st.Fix.Cap))
+	return waitsWait("factory", what, clauseShort(what), "")
 }
 
 // rereviewWait is the fix loop on PR #n (magnum's, or the factory's of a PR

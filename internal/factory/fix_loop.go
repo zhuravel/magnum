@@ -121,6 +121,10 @@ type fixLoop struct {
 	// starts from what an unstarted loop started from (beginLoop), so a
 	// start that did not go out drops no call of yours.
 	Unstarted bool `json:"unstarted,omitempty"`
+	// StartWait is why the loop waits to start while it is Unstarted
+	// (fixwork.StartWait*, fix_starting.go): the readers say it with the
+	// word "starting", never that the loop fixes. "" before its first wait.
+	StartWait string `json:"start_wait,omitempty"`
 	// OthersUnread is what the fixer of the last cycle did not get of the
 	// other reviewers' items ("not read (HTTP 502)"; "" when it got all).
 	OthersUnread string `json:"others_unread,omitempty"`
@@ -229,7 +233,7 @@ func (l *fixLoop) openSpan(now time.Time) {
 // turnOut marks that the turn of the cycle at work went out (its prompt):
 // the loop is started, and the cycle's span holds a fixer at work.
 func (l *fixLoop) turnOut() {
-	l.Unstarted = false
+	l.Unstarted, l.StartWait = false, ""
 	if n := len(l.Spans); n > 0 && l.Spans[n-1].To.IsZero() {
 		l.Spans[n-1].Turn = true
 	}

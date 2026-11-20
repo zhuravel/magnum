@@ -33,6 +33,7 @@ import (
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/factoryread"
+	"github.com/zhuravel/magnum/internal/fixwork"
 )
 
 // factoryRounds counts the local review rounds in flight (inFlight.count).
@@ -92,7 +93,7 @@ func factoryInFlight(c *Context, pid int) (inFlight, factory.WorkRecord, error) 
 			out.work = append(out.work, what)
 		}
 	}
-	jobs, err := factoryread.FixJobs(context.Background(), c.Layout.FactoryDB())
+	jobs, err := factoryread.FixJobs(context.Background(), c.Layout)
 	if err != nil {
 		return inFlight{}, rec, fmt.Errorf("%w: %w", errFixLoopsUnread, err)
 	}
@@ -130,13 +131,24 @@ func drainWaiters(c *Context) {
 }
 
 // fixLoopWords is fix loop j in words: "fix loop of owner/repo#N (fixing,
-// cycle 1, since 15:04)".
+// cycle 1, since 15:04)" (fixJobState).
 func fixLoopWords(now time.Time, j factoryread.FixJob) string {
-	what := fmt.Sprintf("fix loop of %s#%d (%s, cycle %d", j.Repo, j.Number, j.Phase, j.Cycle)
+	what := fmt.Sprintf("fix loop of %s#%d (%s", j.Repo, j.Number, fixJobState(j))
 	if !j.Since.IsZero() {
 		what += ", since " + inspClock(now, j.Since)
 	}
 	return what + ")"
+}
+
+// fixJobState is fix loop j's state in words: its phase and cycle
+// ("fixing, cycle 1"), or, for a loop that has sent no turn yet, that it
+// waits to start, with why ("starting, cycle 1: its checkout is not free
+// yet": fixwork.StartingCycle), never fixing.
+func fixJobState(j factoryread.FixJob) string {
+	if j.Starting {
+		return fixwork.StartingCycle(j.StartWait, j.Cycle, 0)
+	}
+	return fmt.Sprintf("%s, cycle %d", j.Phase, j.Cycle)
 }
 
 // factoryWorkWords is work w in words, with since when it runs.

@@ -311,13 +311,13 @@ func runFactoryStatusCmd(c *Context, asJSON bool, pos []string) int {
 	now := time.Now()
 	// The fix loops at work (R7): what install waits for beside the
 	// daemon's own work, from the factory's registry, read only.
-	jobs, err := factoryread.FixJobs(context.Background(), c.Layout.FactoryDB())
+	jobs, err := factoryread.FixJobs(context.Background(), c.Layout)
 	if err != nil {
 		fmt.Fprintf(c.Stderr, "magnum factory status: warning: %v\n", err)
 	}
-	for _, j := range jobs {
+	for _, j := range jobs { // a loop that has sent no turn yet waits to start (factory_drain.go: fixJobState)
 		work = append(work, factory.WorkItem{Kind: factory.WorkFix, Since: j.Since,
-			What: fmt.Sprintf("fix loop of %s#%d (%s, cycle %d)", j.Repo, j.Number, j.Phase, j.Cycle)})
+			What: fmt.Sprintf("fix loop of %s#%d (%s)", j.Repo, j.Number, fixJobState(j))})
 	}
 	if asJSON {
 		out := factoryStatusJSON{Daemon: factoryDaemonJSON{Running: pid > 0, PID: pid}, Daemons: daemons, Tasks: []factoryTaskJSON{}}
