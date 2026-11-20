@@ -119,9 +119,9 @@ func TestARestartAfterTheHourRaisesNoSecondAttention(t *testing.T) {
 	}
 }
 
-// dbRefused is the claim's failure of the live case: the machine's MySQL
+// errDBRefused is the claim's failure of the live case: the machine's MySQL
 // refuses the schema read of the fix copy's release.
-var dbRefused = errors.New("end the release of factory4: the schema read: dial tcp 127.0.0.1:3306: connect: connection refused")
+var errDBRefused = errors.New("end the release of factory4: the schema read: dial tcp 127.0.0.1:3306: connect: connection refused")
 
 // failingClaims has every fix claim of the look rig fail with err (nil:
 // take the checkout).
@@ -144,7 +144,7 @@ func (r *lookRig) autofixStarts() int {
 func TestAFailedStartIsNotRetriedBeforeItsBackoff(t *testing.T) {
 	r := newLookRig(t)
 	r.threads.set(7, r.colleagueThread(4322458360))
-	r.failingClaims(dbRefused)
+	r.failingClaims(errDBRefused)
 	r.fixTick()
 	if n := r.autofixStarts(); n != 1 {
 		t.Fatalf("%d starts, want the first", n)
@@ -171,7 +171,7 @@ func TestAFailedStartIsNotRetriedBeforeItsBackoff(t *testing.T) {
 func TestTheBackoffResetsWhenATurnGoesOut(t *testing.T) {
 	r := newLookRig(t)
 	r.threads.set(7, r.colleagueThread(4322458360))
-	r.failingClaims(dbRefused)
+	r.failingClaims(errDBRefused)
 	r.fixTick()
 	if f := r.ledger().StartFail; f == nil || f.Fails != 1 {
 		t.Fatalf("the backoff %+v after a failed start", f)
@@ -195,7 +195,7 @@ func TestTheBackoffResetsWhenATurnGoesOut(t *testing.T) {
 func TestRepeatedFailedStartsRaiseOneAttention(t *testing.T) {
 	r := newLookRig(t)
 	r.threads.set(7, r.colleagueThread(4322458360))
-	r.failingClaims(dbRefused)
+	r.failingClaims(errDBRefused)
 	r.fixTick()
 	for _, wait := range []time.Duration{fixwork.StartBackoff(1), fixwork.StartBackoff(2)} {
 		r.clock.Add(wait)
@@ -220,7 +220,7 @@ func TestRepeatedFailedStartsRaiseOneAttention(t *testing.T) {
 func TestAnOperatorsFixDuringTheBackoffStartsAtOnce(t *testing.T) {
 	r := newLookRig(t)
 	r.threads.set(7, r.colleagueThread(4322458360))
-	r.failingClaims(dbRefused)
+	r.failingClaims(errDBRefused)
 	r.fixTick()
 	r.failingClaims(nil)
 	if q := r.ask(ReqFix, FixPayload{PRRef: shopPR}); !strings.Contains(q.Result, "queued a fix") {

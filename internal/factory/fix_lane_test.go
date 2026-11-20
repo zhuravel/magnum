@@ -136,20 +136,12 @@ func (f *fakeRuntime) ParkLeft(_ context.Context, l runtime.FixerLeft) (runtime.
 	return runtime.FixerParked{Parked: true, Renewed: l.Role.Name != "" && was != "" && was != l.Role.Identity}, nil
 }
 
-// liveRun notes run as work's live fixer (with f.mu held).
+// liveRunLocked notes run as work's live fixer (with f.mu held).
 func (f *fakeRuntime) liveRunLocked(work int64, run string) {
 	if f.fixer.live == nil {
 		f.fixer.live = map[int64]string{}
 	}
 	f.fixer.live[work] = run
-}
-
-// fixerLive says whether work's fake fixer is live, and its run.
-func (f *fakeRuntime) fixerLive(work int64) (string, bool) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	run, ok := f.fixer.live[work]
-	return run, ok
 }
 
 // newFixerRun records a new working run of the fake fixer and returns its

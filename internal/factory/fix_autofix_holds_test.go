@@ -111,7 +111,7 @@ func TestAFactoryRestartKeepsTheHoldAndTheBackoff(t *testing.T) {
 	t.Run("the backoff", func(t *testing.T) {
 		r := newLookRig(t)
 		r.threads.set(7, r.colleagueThread(4322458360))
-		r.failingClaims(dbRefused)
+		r.failingClaims(errDBRefused)
 		r.fixTick()
 		r.restart()
 		r.fixTick()
