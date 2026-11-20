@@ -33951,6 +33951,20 @@ skill versions); people add theirs to the sections before it, at the end of the 
     claim as its failure. With the backoff, that cost the next loop 5 minutes and an alert, so claimFix now claims
     again over such a claim (TestAStartThatFoundNoFixCopySpendsNoStart). Two look tests stopped a loop and wanted
     the look to start again on the same head: magnum now reviews again after the stop there.
+  - The review's P3-4, a flake of the carry's rows that came before this branch:
+    TestACarryAfterTheFixersMergeOfTheBaseReviewsFromTheNewHead ("after a round of the fixer's change from its
+    merge") failed under load, with one local round where two were wanted. The race was in the test's ticks, not
+    in the code. The rig's heldTurn ran the lane's ticks two by two with a wait for the work off the loop between
+    the two of each pair, but none between the pairs. Its round moves the PR's head, so the tick after the round
+    starts the carry off the loop, and the next tick came at once. A carry that had not ended by then (a loaded
+    machine) was taken a tick later, and the round its end starts began at the last tick, with nothing waiting for
+    it, so the check read the reviewer's calls before that round's goroutine had made its call. The daemon takes a
+    job's end at a later tick by design. The carry rig's heldTurn now waits for the work off the loop before its
+    next pass (the engine's waitBackground: a barrier, not a longer wait), so the carry always ends before the tick
+    that takes it. A probe, a carry slowed by 200ms with no barrier between the pairs, failed the row 3 times in 5;
+    with the barrier it passed 5 of 5. Run side by side under load (`-count=40`, 2026-11-20, load 130 to 370), the
+    row failed 77 of 800 runs before the fix and none of 760 after it; with one CPU (`-cpu 1`), 305 of 400 before
+    and none of 400 after.
   - Follow-ups, not done here (the review's P3-3, with the gaps the builder named):
     - `magnum factory status` lists your stop's hold (and a failed start's backoff) from the ledger until the
       look drops it at its step of the PR (fixwork's DropStaleHolds, fix_open.go). A PR the look does not step
