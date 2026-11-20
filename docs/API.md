@@ -17476,6 +17476,9 @@ type Runtime interface {
 	FixerRun(ctx context.Context, id string) (runtime.FixerRunState, error)
 	TellFixer(ctx context.Context, id, text string) error
 	ParkFixer(ctx context.Context, work int64) error
+	// ParkLeft parks the fixer an earlier loop of a PR's fix work left,
+	// once nobody is at work in it (fix_park.go).
+	ParkLeft(ctx context.Context, f runtime.FixerLeft) (runtime.FixerParked, error)
 	FixerTyped(ctx context.Context, id string) bool
 	// TidyFixer tidies the scratch folder of a PR work's fixer at its
 	// cycle's end; SweepScratch sweeps the factory's scratch roots
@@ -19599,6 +19602,17 @@ type FixerContinue struct {
     and marker are the new run's) and Record, the lane's record of the new run
     before its prompt goes out.
 
+type FixerLeft struct {
+	Work int64
+	Key  string
+	Role config.Role
+	Env  map[string]string
+}
+    FixerLeft is the fixer of a PR's fix work that an earlier loop left,
+    as ParkLeft parks it: the work and its PR (Work, Key), and the role and pane
+    env of the loop that parks it (Role, Env: the identity its pane should act
+    as; a Role with no name tells none).
+
 type FixerPane struct {
 	Used        int
 	Shown, Idle bool
@@ -19607,6 +19621,18 @@ type FixerPane struct {
     context is (Used, percent, its kind's context_pattern on its status lines:
     agents.Manager.ContextUsed; Shown false for no figure) and whether its agent
     is idle, between two turns (Idle).
+
+type FixerParked struct {
+	Parked, Renewed bool
+	AtWork          string
+	You             bool
+}
+    FixerParked is what ParkLeft did with the fixer an earlier loop left:
+    Parked, its live sessions were parked (agents.Manager.Park, their
+    conversations kept); Renewed, its pane acted as another identity than
+    FixerLeft.Role's (fixRenewKeys), which the fix lane says once; AtWork,
+    the role at work in it that kept it from the park ("" for none): its run in
+    flight, or you in its pane (You).
 
 type FixerResume struct {
 	Work     int64
@@ -19884,6 +19910,15 @@ func (r *Runtime) ParkForReboot(ctx context.Context, t registry.Task) error
     ParkForReboot is Park for a drain for a reboot (drain.go): a liaison at work
     refuses it with agents.ErrBusy too, since the reboot would cut its turn,
     where Park leaves such a liaison live and goes through.
+
+func (r *Runtime) ParkLeft(ctx context.Context, f FixerLeft) (FixerParked, error)
+    ParkLeft parks the fixer of PR work f.Work that an earlier loop left live in
+    its checkout, as ParkFixer does, once nobody is at work in it (FixAtWork:
+    no run of its in flight, and you in none of its panes): one at work parks
+    nothing and says who (AtWork, You). A park herdr shows busy (a run that
+    started between the look and the park, an agent working or blocked) is
+    agents.ErrBusy, its sessions unchanged. A work with no owner row, or whose
+    row has no live session, parks nothing: no error.
 
 func (r *Runtime) Paused(kind string) *WaitError
     Paused is the wait of agent kind's pause in force (a usage limit's,

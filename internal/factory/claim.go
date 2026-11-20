@@ -529,8 +529,9 @@ func (e *Engine) sweepClaims(ctx context.Context, tasks []registry.Task) {
 // (setup <elapsed>)". The call after the claim ended takes its result: the
 // checkout, or the claim's error. No checkout free ("copy: all 2 busy"), a
 // guard that holds it and a factory pane in it are waits that cost the fix
-// nothing: the claim leaves the PR's phase as it was (queued), the next
-// claim runs after claimBackoff, and the held error says the wait meanwhile.
+// nothing: the claim leaves the PR's phase as it was (fixing: startFix moved
+// it there before the loop's first claim), the next claim runs after
+// claimBackoff, and the held error says the wait meanwhile.
 // Any other error is the fix's failure. The fixes' claims are apart from
 // the tasks': max_active never counts them, and [factory] fix_max_active
 // bounds the fix loops (the fix lane's).

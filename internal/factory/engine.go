@@ -127,6 +127,9 @@ type Runtime interface {
 	FixerRun(ctx context.Context, id string) (runtime.FixerRunState, error)
 	TellFixer(ctx context.Context, id, text string) error
 	ParkFixer(ctx context.Context, work int64) error
+	// ParkLeft parks the fixer an earlier loop of a PR's fix work left,
+	// once nobody is at work in it (fix_park.go).
+	ParkLeft(ctx context.Context, f runtime.FixerLeft) (runtime.FixerParked, error)
 	FixerTyped(ctx context.Context, id string) bool
 	// TidyFixer tidies the scratch folder of a PR work's fixer at its
 	// cycle's end; SweepScratch sweeps the factory's scratch roots

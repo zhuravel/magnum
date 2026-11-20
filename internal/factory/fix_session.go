@@ -285,8 +285,11 @@ func (e *Engine) fixRunOf(ctx context.Context, w registry.PRWork) (*fixRun, stri
 	return run, ""
 }
 
-// startTurn claims PR work w's checkout and starts its fixer's turn: a claim
-// that runs or waits keeps the loop where it is (fix.waits, once); a claim
+// startTurn claims PR work w's checkout and starts its fixer's turn: before
+// a loop's first claim, the fixer an earlier loop left in the checkout is
+// parked (leftFirst, fix_park.go), which the claim's pane guard waits for
+// otherwise; a park that waits, or a claim that runs or waits, keeps the
+// loop where it is (fix.waits, once); a claim
 // that fails ends the loop (failFix); then magnum's owner row is read once
 // more, under the lease, and a loop's first cycle starts its fixer's turn
 // (Runtime.StartFixer, a fixer pane it parked of another identity said:
@@ -301,6 +304,9 @@ func (e *Engine) startTurn(ctx context.Context, w registry.PRWork) {
 	run, why := e.fixRunOf(ctx, w)
 	if why != "" {
 		e.failFix(ctx, w, why, true)
+		return
+	}
+	if !e.leftFirst(ctx, w, run) { // fix_park.go: the fixer an earlier loop left, parked before the first claim
 		return
 	}
 	fc, err := e.claimFix(ctx, w)

@@ -33632,6 +33632,32 @@ skill versions); people add theirs to the sections before it, at the end of the 
     reads it.
   - Daemons: `magnum factory install --drain` for the factory's code; `magnum daemon-restart --drain` for the CLI's
     status card and magnum's daemon on the same build (no behaviour of magnum's daemon changed in the fix round).
+- **A fix loop's first claim parks the fixer an earlier loop left** (2026-11-20, a live case: a loop stayed
+  unstarted for 7 hours). A loop's time-up ended it while its fixer's run still worked. The park at its end was
+  refused (agents' parkCheckRuns: the run was not ended) and only logged. The next loop's first claim then waited
+  for good. The claim's pane guard (paneInPath with no atWork) refuses any live session in the checkout, the PR's
+  own idle fixer included. claimFixCopy and claimPerPR both call it so. The claim takes that as a wait that costs
+  nothing. And the park of "the fixer an earlier loop left" was in StartFixer, after the claim.
+  - Now the lane parks that fixer before a loop's first claim (leftFirst, fix_park.go). That is cycle 1, with no
+    claim of it held, running or waiting out its backoff (fixClaimDue). One function on the engine's loop goroutine
+    parks it (parkLeft, over the runtime's new ParkLeft). It parks the live sessions of the PR's fix owner row as
+    ParkFixer parks them (agents.Manager.Park: their conversations kept, resumable). It parks only once nobody is
+    at work in them (the runtime's FixAtWork rule: no run in flight, and you in none of its panes).
+  - These are a wait of the loop's, tried again at the next tick, and never its failure: a fixer at work, you in
+    its pane, a park herdr refuses as busy (agents.ErrBusy), and a park that fails otherwise. A busy park is a run
+    that began between the look and the park. fix.waits says each kind once.
+  - A session of another PR or another owner in the checkout is not parked. The claim still refuses it, as before.
+  - A fixer of another identity than the new loop's is said once, at the park (fix.pane_renewed). StartFixer then
+    finds no fixer to park, and its Renewed is false.
+  - claimFix's doc said that a waiting claim leaves the phase queued. It is fixing: startFix moves it before the
+    claim.
+  - Rows in internal/factory: TestALoopsFirstClaimParksTheIdleFixerAnEarlierLoopLeftInItsCopy (through the real
+    copies and their pane guard, in a per-PR checkout and in a fix copy, mutant: no park before the claim),
+    TestALoopsFirstClaimWaitsWhileAPersonIsInTheEarlierFixersPane, TestALoopsFirstClaimStillRefusesAnotherPRsSessionInTheCopy,
+    TestAFirstClaimThatParksAFixerOfAnotherIdentitySaysPaneRenewedOnce (mutant: the renewed flag dropped) and
+    TestAParkRefusedAsBusyLeavesTheLoopWaitingAndTheNextTickParks (mutant: the refusal fails the loop). Row in
+    internal/factory/runtime: TestParkLeftParksTheIdleFixerAloneAndWaitsForWhoeverIsAtWork (mutant: the park
+    whoever is at work).
 
 ## Learned rules
 
