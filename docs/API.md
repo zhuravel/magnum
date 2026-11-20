@@ -13198,6 +13198,10 @@ type Wait struct {
 	// reviewed head, which went without some reviewers' reports
 	// (completionWait, complete.go).
 	Complete bool `json:"complete,omitempty"`
+	// Starting: WaitFixing's loop is the factory's and has sent no turn yet
+	// (fix_lease.go): it waits to start and no fixer works, so the short
+	// form says it starts (fixwork.StartingWord), never fixing.
+	Starting bool `json:"starting,omitempty"`
 }
     Wait is why a PR waiting for a round has none yet (KVPRWait).
 

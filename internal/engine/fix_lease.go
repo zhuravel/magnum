@@ -292,7 +292,7 @@ func (e *Engine) leaseWait(v leaseView, u LeaseUnread, recorded bool) (Wait, boo
 	if v.lease.Starting { // its loop has sent no turn yet: no fixer works, and its claim can go through at any tick
 		detail = fmt.Sprintf("the factory's fix loop (%s)", fixwork.StartingCycle(v.lease.StartWait, v.lease.Cycle, v.lease.Cap))
 	}
-	return Wait{Reason: WaitFixing, Subject: waitFactory, Count: v.lease.Cycle, Max: v.lease.Cap, Detail: detail}, true
+	return Wait{Reason: WaitFixing, Subject: waitFactory, Count: v.lease.Cycle, Max: v.lease.Cap, Detail: detail, Starting: v.lease.Starting}, true
 }
 
 // waitFactory is Wait.Subject of a round that waits on the factory
@@ -438,7 +438,9 @@ func (e *Engine) factoryWaitOf(ctx context.Context, pr store.PR) (Wait, bool) {
 }
 
 // factoryReviewRefusal is `magnum review`'s refusal of pr (label) while the
-// factory fixes it: its fixer at work, its re-review still to come on
+// factory fixes it: its fixer at work (a loop that has sent no turn yet
+// waits to start, and the refusal says so in fixwork's starting words,
+// never that the factory fixes it), its re-review still to come on
 // magnum's side (factoryRoundRefusal, whatever the lease says: the
 // operator's review would take its place and end its fix, keepFixRef), or a
 // failed read within its grace (the lease, or who fixes the PR), which it
@@ -464,17 +466,16 @@ func (e *Engine) factoryReviewRefusal(ctx context.Context, pr store.PR, label st
 		}
 		return fmt.Sprintf("%s: %s (%s); ask again after %s, when magnum reviews it anyway",
 			label, wordsOf(v.source).refusal, leaseErrWords(v.err), waitClock(since.Add(fixLeaseGrace), e.now()))
+	case v.fixing() && v.lease.Starting: // no turn sent yet: no fixer works, so nothing fixes it
+		return fmt.Sprintf("%s: the factory's fix loop at %s waits to start (%s); its fixer's push asks for its own re-review", label,
+			textx.ShortSHA(v.lease.Head), fixwork.StartingCycle(v.lease.StartWait, v.lease.Cycle, v.lease.Cap))
 	case v.fixing():
 		cycle := fmt.Sprintf("cycle %d", v.lease.Cycle)
 		if v.lease.Cap > 0 {
 			cycle = fmt.Sprintf("cycle %d of %d", v.lease.Cycle, v.lease.Cap)
 		}
-		doing := phaseWords(v.lease.Phase)
-		if v.lease.Starting { // no turn sent yet: it waits to start
-			doing = fixwork.StartingWords(v.lease.StartWait)
-		}
 		return fmt.Sprintf("%s: the factory fixes it (%s, %s at %s); its fixer's push asks for its own re-review", label, cycle,
-			doing, textx.ShortSHA(v.lease.Head))
+			phaseWords(v.lease.Phase), textx.ShortSHA(v.lease.Head))
 	}
 	return ""
 }

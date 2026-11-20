@@ -7,7 +7,51 @@ import (
 
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/prstatus"
+	"github.com/zhuravel/magnum/internal/store"
 )
+
+// `magnum review` of a PR whose factory loop has sent no turn yet is refused
+// in the loop's starting words, never as a PR the factory fixes (P3-2 of
+// fixstart's review): no fixer works. The round's wait says it too, in its
+// short form as well (FX3: "fix starting", never "fixing"), and once the
+// loop's first turn went out both say the fixer works again. Mutants: the
+// old sentence ("the factory fixes it (cycle 1 of 3, starting: …)"), and
+// the short form's "fixing" for a loop that waits to start.
+func TestMagnumReviewOfAPRWhoseFactoryLoopIsStartingSaysItWaitsToStart(t *testing.T) {
+	lease := &fakeLease{}
+	starting := FixLease{Fixing: true, Phase: FixPhaseFixing, Head: "b2", Cycle: 1, Cap: 3, Starting: true, StartWait: fixwork.StartWaitCheckout}
+	lease.set(starting, nil)
+	h := leaseHarness(t, lease)
+	h.tick()
+	review := func() string {
+		t.Helper()
+		id := h.enqueue(ReqReview, ReviewPayload{PRTarget: PRTarget{Ref: "2"}})
+		h.handle()
+		r := h.request(id)
+		if r.State != store.RequestFailed {
+			t.Fatalf("magnum review: %s %q, want refused", r.State, deref(r.Result))
+		}
+		return deref(r.Result)
+	}
+	const waits = "the factory's fix loop at b2 waits to start (starting, cycle 1 of 3: its checkout is not free yet); its fixer's push " +
+		"asks for its own re-review"
+	if got := review(); !strings.Contains(got, waits) || strings.Contains(got, "fixes it") {
+		t.Errorf("magnum review refused with %q, want %q and never that the factory fixes it", got, waits)
+	}
+	if s := waitOf(t, h, 2).Short(h.clock.Now()); !strings.HasSuffix(s, " · fix starting") {
+		t.Errorf("the round's wait in short = %q, want the loop that waits to start", s)
+	}
+	started := starting
+	started.Starting, started.StartWait = false, ""
+	lease.set(started, nil)
+	h.tick()
+	if got := review(); !strings.Contains(got, "the factory fixes it (cycle 1 of 3, its fixer at work at b2)") {
+		t.Errorf("magnum review once the turn went out refused with %q, want the fixer at work", got)
+	}
+	if s := waitOf(t, h, 2).Short(h.clock.Now()); !strings.HasSuffix(s, " · fixing") {
+		t.Errorf("the round's wait in short once the turn went out = %q, want fixing", s)
+	}
+}
 
 // The factory's loop that has sent no turn yet (factoryread.Lease.Starting)
 // still holds magnum's round on the PR (FS7): its lease and its phase

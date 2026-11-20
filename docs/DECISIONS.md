@@ -33885,6 +33885,17 @@ skill versions); people add theirs to the sections before it, at the end of the 
     stays). A hold of the factory's that keeps the next try back is the hold's wait, as before. Row:
     TestALoopWhoseFirstClaimWaitsForTheShellsPATHSaysSo (internal/factory; mutants: the old class, a retry's run
     taken as a checkout's wait, the hold taken as the shell's PATH).
+  - The review's P3-2 and the merge round's FX3: three words of magnum's from the lease still said that the factory
+    fixes a loop that has sent no turn. `magnum review`'s refusal began "the factory fixes it (cycle 1 of 3,
+    starting: …)"; it now says "the factory's fix loop at <sha> waits to start (starting, cycle 1 of 3: <why>)".
+    `magnum fix --handover back`'s refusal said "the factory fixes it now (cycle 1, fixing)"; it now says "the
+    factory's fix loop waits to start (…): it stays the factory's". The round's wait had its detail right, but
+    its short form, the board's cell, said "re-review · fixing": the wait now keeps Starting (engine.Wait, a new
+    field an older reader ignores), and the short form says "fix starting". The status comment said it already:
+    its line for the loop says the fixes wait to start, and a scheduled round's wait says "held on Magnum's side".
+    Rows in internal/engine: TestMagnumReviewOfAPRWhoseFactoryLoopIsStartingSaysItWaitsToStart (mutants: the old
+    sentence, the short form's "fixing") and the starting row of TestOnlyAPRTheFactoryHasNotWorkedReturnsToMagnum
+    (mutant: the old refusal).
 - **A fix loop that cannot start says so once, your stop holds autofix off that head, and a failed start backs
   off** (2026-11-20, the live unblock of the same case). Three faults were on the same path. The stuck loop raised
   nothing for 7 hours. `magnum abort` stopped it, and seven seconds later the look's autofix = "open" started it

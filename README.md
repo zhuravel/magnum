@@ -4593,7 +4593,12 @@ or whether `--handover all` stands, `d` asks you to try again shortly.
   progress`). One still in line reads as a re-review: the daemon decides the local check when the round starts.
 - While the factory's fixer works on a PR it fixes, the PR's next round waits for it, as for Magnum's own
   fixer ("re-review waits for the factory's fixer (fix cycle 1 of 3)"), `magnum review` is refused, and the
-  status comment says the fixes are being applied. The factory's own re-review of its push goes on, and
+  status comment says the fixes are being applied. A factory's loop that has sent no turn yet holds the round
+  the same way, but every word of it says that it waits to start, never that it fixes: the round's wait
+  ("re-review waits for the factory's fix loop (starting, cycle 1 of 3: its checkout is not free yet)", `fix
+  starting` in the board's cell), `magnum review`'s refusal ("the factory's fix loop at b2c3d4e waits to start
+  (…)") and `magnum fix --handover back`'s ("the factory's fix loop waits to start (…): it stays the
+  factory's"). The factory's own re-review of its push goes on, and
   `magnum review` is refused too while that re-review is still to come on Magnum's side: in line, paused or
   running. The factory's loop waiting for it refuses nothing by itself, so a factory that stopped after the
   re-review ran blocks no review of yours. When Magnum cannot read the factory's records of the PR, or its own
