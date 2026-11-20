@@ -2,6 +2,7 @@ package factory
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -567,5 +568,170 @@ func TestTheReReviewReadsADefaultsReplyAsTheAuthorsSideAnswer(t *testing.T) {
 		if got := pipeline.ClassifyReply(body + "\n\n" + postreview.FixReplyMarker); got != want {
 			t.Errorf("ClassifyReply(%.40q…) = %q, want %q", body, got, want)
 		}
+	}
+}
+
+// magnum's re-review honours the default the fixer took (its body lists the
+// default's thread under "Answered:", with a link, as real re-review bodies
+// do), and keeps one other earlier P2 open (unchanged: only counted). The
+// review's one open P2 is that other finding, real work: the loop runs its
+// next cycle for it. A default linked anywhere in the body is not kept open
+// by that alone: counting it out here hides the other P2 (the reviewer's
+// probe on 00a59d72, R2-1). Mutant: every link counted as kept open (the
+// loop ends idle at cycle 1).
+func TestADefaultTheReReviewAnswersIsNotCountedOutOfAnotherOpenFinding(t *testing.T) {
+	r := newSettleRig(t)
+	r.threads.set(7, defaultOnGitHub("P2", t0.Add(-2*time.Hour)))
+	w, _ := r.defaultTurn([]string{headB[:7]}, nil, defaultEntry)
+	ref := r.inReview(w)
+	answered := "Answered:\n- [P2] A blank coupon name is refused (" + shopPage + "#discussion_r4302867001): the default the fixer took, " +
+		"the base's refusal, is honoured."
+	r.reviewSays(7002, "talkable", reReviewBody(answered, unchangedLine))
+	r.reReviewKeeps(ref, 7002, "COMMENT", [4]int{}, [4]int{0, 0, 1, 0})
+	r.fixTick()
+	if got := r.work(w.ID); got.Cycle != 2 {
+		t.Fatalf("the loop is %s at cycle %d: the review keeps one other P2 open, real work; want cycle 2, not the default "+
+			"counted out of it", got.Phase, got.Cycle)
+	}
+}
+
+// magnum's re-review lists the default the fixer built with a commit as
+// fixed, on a line of its own with a link to its thread, and keeps one
+// other earlier P2 open (unchanged: only counted): the default is not
+// counted out of that P2, and the loop runs its next cycle for it. Mutant:
+// every link counted as kept open (the loop ends idle at cycle 1).
+func TestADefaultTheReReviewCallsFixedIsNotCountedOutOfAnotherOpenFinding(t *testing.T) {
+	r := newSettleRig(t)
+	r.threads.set(7, defaultOnGitHub("P2", t0.Add(-2*time.Hour)))
+	w, _ := r.defaultTurn([]string{headB[:7]}, nil, defaultEntry)
+	ref := r.inReview(w)
+	r.reviewSays(7002, "talkable", reReviewBody(defaultItem("fixed in bbbbbbb, a blank name gets a clear error."), unchangedLine))
+	r.reReviewKeeps(ref, 7002, "COMMENT", [4]int{}, [4]int{0, 0, 1, 0})
+	r.fixTick()
+	if got := r.work(w.ID); got.Cycle != 2 {
+		t.Fatalf("the loop is %s at cycle %d: the review calls the default fixed and keeps one other P2 open; want cycle 2", got.Phase,
+			got.Cycle)
+	}
+}
+
+// defaultItem is the list item of magnum's re-review body that links the
+// default's thread, with why after the link.
+func defaultItem(why string) string {
+	return "- [P2] A blank coupon name is refused (" + shopPage + "#discussion_r4302867001): " + why
+}
+
+// magnum's re-review body keeps the default open in the forms its skill and
+// real bodies use: a line of its own that says it is still open (or
+// remains open), or a heading over a list that says so ("Earlier problems
+// remain open:"; "No new problems. These earlier problems are still
+// open:", whose first sentence says nothing of the earlier ones). Its one
+// open P2 is the default, counted out: the loop ends after cycle 1, keeping
+// open only the default. Mutant: the still-open words not read (each ends
+// needing you, the default's words told as nothing).
+func TestTheReReviewsStillOpenWordsKeepADefaultOpen(t *testing.T) {
+	for name, body := range map[string]string{
+		"a line that says still open":   reReviewBody(keptOpenLine),
+		"a line that says remains open": reReviewBody(defaultItem("remains open: blank names still reach checkout.")),
+		"a heading that says remain open over a list": reReviewBody("Earlier problems remain open:\n" +
+			defaultItem("the base's refusal drops paying orders.")),
+		"a heading whose second sentence says still open": "**Re-review aaaaaaa → bbbbbbb:** Fix 1 problem before merging.\n\n" +
+			"No new problems. These earlier problems are still open:\n" + defaultItem("the base's refusal drops paying orders."),
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newSettleRig(t)
+			r.threads.set(7, defaultOnGitHub("P2", t0.Add(-2*time.Hour)))
+			w, _ := r.defaultTurn([]string{headB[:7]}, nil, defaultEntry)
+			ref := r.inReview(w)
+			r.reviewSays(7002, "talkable", body)
+			r.reReviewKeeps(ref, 7002, "COMMENT", [4]int{}, [4]int{0, 0, 1, 0})
+			r.fixTick()
+			if got := r.work(w.ID); got.Cycle != 1 || got.Phase != registry.PRWorkIdle {
+				t.Fatalf("the loop is %s at cycle %d (needs you %+v), want it ended after cycle 1: the body keeps only the default open",
+					got.Phase, got.Cycle, r.events(0, "fix.needs_you"))
+			}
+			if evs := r.eventsWith("fix.done", "keeps open only 1 finding whose safer option the fixer took by default"); len(evs) != 1 {
+				t.Fatalf("fix.done %+v", r.events(0, "fix.done"))
+			}
+		})
+	}
+}
+
+// What magnum's re-review body says of each thread it links (threadsSaid):
+// the fixed still-open words and those of another outcome, matched
+// case-insensitively, each sentence apart; a heading reaches the list
+// items right under it, up to a blank line or a line that is no list item
+// (FB1); a negation or a mix cannot be told (FB2), nor a thread linked on
+// two lines (FB3), nor a link no word tells.
+func TestTheWordsAroundALinkInAReReviewBody(t *testing.T) {
+	l1, l2 := " ("+shopPage+"#discussion_r1)", " ("+shopPage+"#discussion_r2)"
+	for body, want := range map[string]map[int64]said{
+		"Answered:\n- [P2] x" + l1 + ": the base's refusal.":                                              {1: saidOther},
+		"Answered:\n\n- [P2] x" + l1 + ": the base's refusal.":                                            {1: saidMixed},
+		"Answered:\n- [P2] y" + l2 + "\nEarlier problems remain open:\n- [P2] x" + l1 + ": drops orders.": {1: saidOpen, 2: saidOther},
+		"Answered:\n- [P2] y" + l2 + "\n  the base refuses it\n- [P2] x" + l1:                             {1: saidMixed, 2: saidOther},
+		"- [P2] x" + l1 + ": no longer open.":                                                             {1: saidMixed},
+		"- [P2] x" + l1 + ": not still open.":                                                             {1: saidMixed},
+		"- [P2] x" + l1 + ": isn't still open.":                                                           {1: saidMixed},
+		"Earlier problems remain open:\n- [P2] x" + l1 + ": now fixed.":                                   {1: saidMixed},
+		"- [P2] x" + l1 + ": Fixed in bbbbbbb.":                                                           {1: saidOther},
+		"- [P2] x" + l1 + ": not fixed.":                                                                  {1: saidMixed},
+		"- [P2] x" + l1 + ": **Still open**: the API path takes blank names.":                             {1: saidOpen},
+		"- [P2] x" + l1 + ": still open. The fix does not cover the API.":                                 {1: saidOpen},
+		"- [P2] x" + l1 + ": still open, the fix does not cover the API.":                                 {1: saidMixed},
+		"- [P2] x" + l1 + ": still-open.":                                                                 {1: saidMixed},
+		"1. [P2] x" + l1 + ": still open.":                                                                {1: saidOpen},
+		"- [P2] x" + l1 + ": still open.\n- [P2] x again" + l1 + ": still open.":                          {1: saidMixed},
+		"- [P2] x" + l1 + " and y" + l2 + ": still open.":                                                 {1: saidOpen, 2: saidOpen},
+		"[P2] x" + l1 + " is still open.":                                                                 {1: saidOpen},
+	} {
+		if got := threadsSaid(body); !maps.Equal(got, want) {
+			t.Errorf("threadsSaid(%q) = %v, want %v", body, got, want)
+		}
+	}
+}
+
+// magnum's re-review body links the default where it does not say only
+// that it is still open, while it keeps a P2 open at the default's
+// priority: under a heading that says neither still open nor another
+// outcome, under the verdict line (FB1: a verdict line is no still-open
+// heading), under a heading that says no earlier problem remains open (FB2:
+// a negation), on a line that says still open and fixed together (FB2: a
+// mix), and in two places, under "Answered:" and on a still-open line
+// (FB3). The loop cannot tell whether the review keeps the default open, so
+// it guesses neither way (FR1): it counts nothing out, starts no cycle and
+// ends needing you, saying why. Mutants: such a default counted out (the
+// loop ends as done); the negation not read, the mix not read, and only one
+// of the two places read (each its own case ends as done).
+func TestADefaultTheBodyDoesNotPlainlyKeepOpenEndsTheLoopNeedingYou(t *testing.T) {
+	verdict := "**Re-review aaaaaaa → bbbbbbb:** Fix 1 problem before merging.\n"
+	for name, body := range map[string]string{
+		"a heading that is neither": reReviewBody("Notes:\n" + defaultItem("the fixer took the base's refusal.")),
+		"the verdict line":          verdict + defaultItem("blank names reach checkout."),
+		"no earlier problems remain open": reReviewBody("No earlier problems remain open:\n" +
+			defaultItem("the fixer took the base's refusal.")),
+		"still open and fixed": reReviewBody(defaultItem("fixed in bbbbbbb for the form, still open for the API.")),
+		"two places":           reReviewBody("Answered:\n"+defaultItem("the base's refusal is honoured.")+"\n", keptOpenLine),
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newSettleRig(t)
+			r.threads.set(7, defaultOnGitHub("P2", t0.Add(-2*time.Hour)))
+			w, _ := r.defaultTurn([]string{headB[:7]}, nil, defaultEntry)
+			ref := r.inReview(w)
+			r.reviewSays(7002, "talkable", body)
+			r.reReviewKeeps(ref, 7002, "COMMENT", [4]int{}, [4]int{0, 0, 1, 0})
+			r.fixTick()
+			if got := r.work(w.ID); got.Cycle != 1 || got.Phase != registry.PRWorkHeld {
+				t.Fatalf("the loop is %s at cycle %d, want it held at cycle 1: the body does not say whether it keeps the default open",
+					got.Phase, got.Cycle)
+			}
+			if evs := r.eventsWith("fix.needs_you", "keeps 1 earlier finding open at the priority of 1 default taken ("+shopShown+
+				"#discussion_r4302867001), and magnum's review could not be matched to the default taken (review 7002's body links it "+
+				"where it does not say only that it is still open)"); len(evs) != 1 {
+				t.Fatalf("fix.needs_you %+v, want the open count, the default and why", r.events(0, "fix.needs_you"))
+			}
+			if evs := r.events(0, "fix.done"); len(evs) != 0 {
+				t.Errorf("fix.done %+v: the default was counted out", evs)
+			}
+		})
 	}
 }

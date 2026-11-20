@@ -33776,25 +33776,28 @@ skill versions); people add theirs to the sections before it, at the end of the 
     priority (or of their number, without priorities), once, when the review is the posted round's (the id in the
     round end's link and the summary's, neither 0). The review keeps a default open by its thread (defaultTiesOf):
     magnum's rebuttal there after the default (the won't-fix default it does not honour; a rebuttal before the
-    default, an earlier round's of the original finding, ties nothing), or the thread's link in the review's body.
-    12e2d137 read the rebuttal alone, so a `Fixed in <sha7>: … Default taken: …` the review judged not fixed stayed
-    work, and the next fixer got the same finding up to the cap. The body is the record because no structured one
+    default, an earlier round's of the original finding, ties nothing), or the thread's link in the review's body
+    where the body says it is still open (the words around a link, below). 12e2d137 read the rebuttal alone, so a
+    `Fixed in <sha7>: … Default taken: …` the review judged not fixed stayed work, and the next fixer got the same
+    finding up to the cap. The body is the record because no structured one
     ties an earlier finding to its thread: the result's previous_findings counts them by priority alone, its
     provenance lists only the review's new findings, and stops_open only the threads marked stop. The review skill
     names an earlier finding "still open despite a new reply or commit" with a link to its thread, and a default
     always has the fixer's new reply, so a default it keeps open is linked there; an unchanged open finding it only
-    counts, with one link to the previous review, and that one stays real work. So the parse (linkedThreads, each
-    `#discussion_r<id>` of the body) counts out only the defaults whose thread the body links (FR2). The loop reads
+    counts, with one link to the previous review, and that one stays real work. So the parse counts out only the
+    defaults whose thread the body links (FR2), and only where it says they are still open (below). The loop reads
     the body from GitHub (the PR's reviews, as the poll identity, under the read's bound) only when a default that no
     rebuttal ties sits at a priority where the review keeps findings open. It must be magnum's own review: the posted
     round's by its id, and posted by one of magnum's logins (magnumLogins). A defaulted finding the review keeps open
     is no work for a next cycle, and REQUEST_CHANGES made only for such defaults, or for them and reversals, starts
-    none. A default the review honoured is not in its open counts and its body does not link it, so it is not counted
-    out: counting it would count out another finding. The loop's end lists the defaults as information. With nothing
-    else left it ends as done, "keeps open only 1 finding whose safer option the fixer took by default".
+    none. A default the review honoured is not in its open counts and its body does not link it as still open, so it
+    is not counted out: counting it would count out another finding. The loop's end lists the defaults as
+    information. With nothing else left it ends as done, "keeps open only 1 finding whose safer option the fixer took
+    by default".
   - When the ties cannot be read (FR1). The review keeps findings open at a default's priority, and no tie reads them:
     it is not the posted round's review (or the round names none), the PR's reviews do not read on GitHub, GitHub
-    lists no such review, another login posted it, or it has no body. A guess either way breaks a rule: counting the
+    lists no such review, another login posted it, it has no body, or its body links the default where its words
+    cannot be told (the words around a link, below). A guess either way breaks a rule: counting the
     findings out could hide a real one, and a cycle on them spends the loop's cycles. So the loop guesses neither way.
     It counts none of them out and starts no cycle, not even for new findings beside them. It ends needing you, or
     capped at the cap with the cap's words first, as beside a reversal. Its words name the open count and the
@@ -33803,12 +33806,42 @@ skill versions); people add theirs to the sections before it, at the end of the 
     be matched to the default taken (<why>): the loop counts none of them out and starts no cycle on them". This
     replaces 12e2d137's "a review that is not the posted round's counts nothing out, as before", which ran the next
     cycle on such a default.
-  - A known limit, a follow-up. The parse trusts the review skill's contract that a thread link in the body names a
-    finding still open. A judge that also links the thread of a default it judged fixed or honoured, in its "now
-    fixed" or "now answered" lines, while another earlier finding at the default's priority stays open, would count
-    that other finding out. Reading the words around a link was rejected: it guesses at free text. The sound fix is a
-    structured record, the review result's still-open earlier findings by thread, which needs the review skill and
-    the pipeline.
+  - The words around a link (the fix round of the review of 00a59d72, its R2-1, with FB1 to FB3). The link alone was
+    wrong more often than right: in 150 of magnum's own re-review bodies, thread links sat under "Answered:" 41 times,
+    on "fixed" lines 64 times and on "still open" lines 15 times, under free-text headings, so a default magnum
+    honoured and listed with its link under "Answered:" was counted out of another real open finding at its
+    priority, and the loop ended with that finding hidden. Now a default counts as kept open only by magnum's
+    rebuttal in its thread after it, or by its link on a line, or in a list under a heading, that says it is still
+    open (threadsSaid). The still-open words are fixed, matched whole and case-insensitively: "still open" (the
+    review skill's re-review body: "still open despite a new reply or commit, each with a link to its thread"), and
+    "remain open" and "remains open" (real bodies' headings: "Earlier problems remain open:"); nothing else counts
+    ("stays open", "still-open" and "Open:" say nothing). The words of another outcome are "answered", "fixed" and
+    "honoured" (the skill's "now fixed" and "now answered", and its judge's honoured decline): a default linked there
+    is never counted out, and the open finding at its priority stays work. A heading is a line that is no list item
+    (`- `, `* `, `+ `, `1. `, `1) `), and it reaches the list items right under it, up to the next blank line or the
+    next line that is no list item (FB1). The line's words and its heading's decide together, and one that says
+    nothing leaves the other's word. Some links cannot be told, and these take FR1's end when the review keeps
+    findings open at the default's priority:
+    - a link whose line and heading say nothing: a heading that is neither, or the verdict line ("Fix 2 problems
+      before merging.") over a list (FB1);
+    - a sentence that says "open", or another outcome, beside a negation: "no", "not", "never", "none", "nothing",
+      "neither", "nor", "cannot", or a word ending in "n't" ("no longer open", "not still open", "no earlier problems
+      remain open": FB2);
+    - still open and another outcome together, in one sentence, across a line's sentences, or between a line and its
+      heading (FB2);
+    - a thread linked on two lines (FB3).
+    Each sentence is read apart (split at `.`, `!` or `?` before a space or the line's end, with links left out). So
+    the heading "No new problems. These earlier problems are still open:" keeps its list open, while a negation in
+    the same sentence as "still open" ("still open, the fix does not cover the API") leaves the link untold. The
+    parse never guesses toward counting out, at the cost of some ends needing you on a real still-open default. FR1's
+    words then say "magnum's review could not be matched to the default taken (review <id>'s body links it where it
+    does not say only that it is still open)". This replaces the round before's "reading the words around a link was
+    rejected: it guesses at free text": the link alone guessed worse, and these fixed words guess only toward asking
+    you.
+  - A follow-up, way (a). The review's result names its still-open earlier findings by thread (for example
+    previous_findings.open_threads, kept in store.ReviewSummary), and the loop reads that instead of the body. It is
+    not built now: the review skill is at 39,998 of its 40,000 bytes, and the record touches postreview or the
+    engine, and factoryread.
   - --decide (FA13). While the loop runs (at work, in its re-review, its next cycle in line), `magnum fix --decide` on a
     default's thread is refused with nothing posted, in the held thread's words and for its reason (a gh fixer at
     work would take your reply for its own word, fixBusy). After the loop's end it takes the thread, posts your
@@ -33837,7 +33870,15 @@ skill versions); people add theirs to the sections before it, at the end of the 
     the reversal), TestDecideOnADefaultWaitsForTheLoopsEndAndThenTakesIt (no refusal while the loop runs; a clean
     review refusing the decide; a decision in magnum's thread no work), TestTheStatusCardListsTheDefaultsTheFactorysFixersTook
     (the card or factoryread not reading them), TestAPRRowListsTheDefaultsTheFixersTook and
-    TestParseFixReportReadsTheDefaultsTakenAndTheOtherReviewers.
+    TestParseFixReportReadsTheDefaultsTakenAndTheOtherReviewers. The fix round on 00a59d72 (R2-1) adds
+    TestADefaultTheReReviewAnswersIsNotCountedOutOfAnotherOpenFinding (the reviewer's probe: every link counted as
+    kept open), TestADefaultTheReReviewCallsFixedIsNotCountedOutOfAnotherOpenFinding (the same),
+    TestTheReReviewsStillOpenWordsKeepADefaultOpen (a line and a heading over a list; the still-open words not read;
+    the heading's words not read), TestADefaultTheBodyDoesNotPlainlyKeepOpenEndsTheLoopNeedingYou (a heading that is
+    neither, the verdict line, "no earlier problems remain open", still open and fixed, two places; such a default
+    counted out; the negation not read; the mix not read; the first or the last place read alone) and
+    TestTheWordsAroundALinkInAReReviewBody (the words and the heading's reach; a reach past a blank line). The earlier
+    rows that link a still-open default (keptOpenLine) hold as they were.
   - The colleague's answer: the judgment (FA6). Whether a review body asks anything beyond its threads reads the
     colleague's text, which Go never reads: the fixer judges it (`no reply: asks for nothing` under `## Other
     reviewers`, written only after it read the body's whole text as it is now), and the settle keeps that judgment by

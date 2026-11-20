@@ -40,17 +40,22 @@ package factory
 //     default open by its thread (defaultTiesOf): magnum's word in the
 //     thread, after the default, that it stays open (the judge's rebuttal
 //     of a decline it does not honour), or the thread's link in the
-//     review's body, which its skill gives an earlier finding "still open
-//     despite a new reply or commit" (a default always has the fixer's new
-//     reply), while an unchanged open one is only counted, with a link to
-//     the previous review, and stays real work. The review's result records
-//     no thread of an earlier finding (previous_findings counts them by
-//     priority alone), so the body is the record: magnum's own review on
-//     GitHub, matched by that id and posted by one of magnum's logins. When
-//     the review keeps findings open at a default's priority that no tie
-//     reads (no such review, no body, a read that fails), the loop guesses
-//     neither way: it counts none out, starts no cycle on them, and ends
-//     needing you, saying so (unmatchedWords).
+//     review's body where the body says it is still open: on a line, or
+//     under a heading, that says "still open", "remain open" or "remains
+//     open" and no other outcome (threadsSaid). Its skill links an earlier
+//     finding "still open despite a new reply or commit" (a default always
+//     has the fixer's new reply), and links the fixed and answered ones
+//     too, far more often; an unchanged open one is only counted, with a
+//     link to the previous review, and stays real work. A default linked as
+//     answered, fixed or honoured is not counted out. The review's result
+//     records no thread of an earlier finding (previous_findings counts
+//     them by priority alone), so the body is the record: magnum's own
+//     review on GitHub, matched by that id and posted by one of magnum's
+//     logins. When the review keeps findings open at a default's priority
+//     that no tie reads (no such review, no body, a read that fails, or a
+//     link whose words cannot be told: none, a negation, a mix, two
+//     places), the loop guesses neither way: it counts none out, starts no
+//     cycle on them, and ends needing you, saying so (unmatchedWords).
 //   - The loop's settle says what it took (fix.defaults), and every end of
 //     a loop that has defaults lists them as information, with their links
 //     and how you pick the other option; `magnum status` and the factory
@@ -64,6 +69,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fixwork"
@@ -278,9 +284,10 @@ func openBuckets(sum store.ReviewSummary) ([]int, func(priority string) int) {
 // openBesideDefaults is how many earlier findings sum keeps open that its
 // verdict counts as problems (OpenProblems), less one at the priority of
 // each of defaults the review keeps open (ties.kept), while it keeps one
-// open there, and how many it counted out. When ties did not read the
-// review's body, a default no tie keeps open, at whose priority findings
-// stay open, is unmatched: it returns those defaults and how many findings
+// open there, and how many it counted out. A default no tie keeps open, at
+// whose priority findings stay open, is unmatched when ties did not read
+// the review's body or its body's words around the default's link cannot
+// be told (ties.untold): it returns those defaults and how many findings
 // stay open at their priorities (atDefaults), none of them counted out.
 func openBesideDefaults(sum store.ReviewSummary, defaults []fixwork.DefaultCall, ties defaultTies) (open, out int,
 	unmatched []fixwork.DefaultCall, atDefaults int) {
@@ -291,15 +298,13 @@ func openBesideDefaults(sum store.ReviewSummary, defaults []fixwork.DefaultCall,
 			out++
 		}
 	}
-	if !ties.read {
-		seen := map[int]bool{}
-		for _, d := range defaults {
-			if i := bucket(d.Priority); i >= 0 && !ties.kept[d.Thread] && counts[i] > 0 {
-				unmatched = append(unmatched, d)
-				if !seen[i] {
-					seen[i] = true
-					atDefaults += counts[i]
-				}
+	seen := map[int]bool{}
+	for _, d := range defaults {
+		if i := bucket(d.Priority); i >= 0 && !ties.kept[d.Thread] && (!ties.read || ties.untold[d.Thread]) && counts[i] > 0 {
+			unmatched = append(unmatched, d)
+			if !seen[i] {
+				seen[i] = true
+				atDefaults += counts[i]
 			}
 		}
 	}
@@ -311,11 +316,14 @@ func openBesideDefaults(sum store.ReviewSummary, defaults []fixwork.DefaultCall,
 
 // defaultTies is what the loop's end reads of the defaults magnum's posted
 // re-review keeps open (defaultTiesOf): kept, by thread, those it keeps
-// open; read, whether the review's body was read; and, when it was needed
-// and was not, why (unread).
+// open; read, whether the review's body was read; untold, by thread, the
+// defaults the body links where its words cannot be told (threadsSaid);
+// and, when a tie was needed and was not read, why (unread: the body
+// unread, or its words untold).
 type defaultTies struct {
 	kept   map[int64]bool
 	read   bool
+	untold map[int64]bool
 	unread string
 }
 
@@ -325,12 +333,15 @@ type defaultTies struct {
 // in its thread, as the loop end's one read of the PR's threads (read)
 // shows it (its own thread, unresolved, whose latest comment is magnum's
 // rebuttal, fixwork.MagnumThread.Rebuttal, made after the default was
-// taken), else by its thread's link in the review's body (linkedThreads),
-// which it reads from GitHub only when a default no rebuttal keeps open is
-// at a priority the review keeps findings open at. A default the review
-// honoured is neither: it is not among the review's open findings, and
-// counting it out would count out another. A thread read that fails shows
-// no rebuttal: the body ties those defaults too.
+// taken), else by its thread's link in the review's body where the body
+// says it is still open (threadsSaid), which it reads from GitHub only when
+// a default no rebuttal keeps open is at a priority the review keeps
+// findings open at. A default the review honoured is neither: it is not
+// among the review's open findings (its body links it as answered, fixed
+// or honoured, or not at all), and counting it out would count out
+// another. A default the body links where its words cannot be told is
+// untold: the loop counts it out of nothing and ends on it (FR1). A thread
+// read that fails shows no rebuttal: the body ties those defaults too.
 func (e *Engine) defaultTiesOf(ctx context.Context, w registry.PRWork, fp FixPR, end FixRoundEnd, defaults []fixwork.DefaultCall,
 	read func() ([]github.Thread, error)) defaultTies {
 	if len(defaults) == 0 {
@@ -358,13 +369,23 @@ func (e *Engine) defaultTiesOf(ctx context.Context, w registry.PRWork, fp FixPR,
 		ties.unread = why
 		return ties
 	}
-	linked := linkedThreads(body)
+	says := threadsSaid(body)
+	ties.untold = map[int64]bool{}
 	for _, d := range defaults {
-		if linked[d.Thread] {
+		switch s, linked := says[d.Thread]; {
+		case ties.kept[d.Thread] || !linked || s == saidOther: // its rebuttal keeps it; not linked, or linked as answered or fixed: not kept
+		case s == saidOpen:
 			ties.kept[d.Thread] = true
+		default:
+			ties.untold[d.Thread] = true
 		}
 	}
 	ties.read = true
+	if len(ties.untold) > 0 {
+		n := len(ties.untold)
+		ties.unread = fmt.Sprintf("review %d's body links %s where it does not say only that %s still open", id,
+			textx.Plural(n, "it", "them"), textx.Plural(n, "it is", "they are"))
+	}
 	return ties
 }
 
@@ -372,19 +393,131 @@ func (e *Engine) defaultTiesOf(ctx context.Context, w registry.PRWork, fp FixPR,
 // (…#discussion_r<id>, the id of the thread's first comment).
 var threadLinkRe = regexp.MustCompile(`#discussion_r(\d{1,20})\b`)
 
-// linkedThreads are the threads body, magnum's re-review's, links: the
-// earlier findings it keeps open despite a new reply or commit, which its
-// skill names each with a link to its thread (skills/magnum-review/SKILL.md,
-// section 6). An unchanged open finding it only counts, with one link to
-// its previous review (#pullrequestreview-<id>), which names no thread.
-func linkedThreads(body string) map[int64]bool {
-	out := map[int64]bool{}
-	for _, m := range threadLinkRe.FindAllStringSubmatch(body, -1) {
-		if id, err := strconv.ParseInt(m[1], 10, 64); err == nil && id > 0 {
-			out[id] = true
+// said is what magnum's re-review body says of a thread it links
+// (threadsSaid), and what a line or a sentence of it says (saidIn).
+type said int
+
+const (
+	saidNone  said = iota // no word that tells (a link whose whole context says nothing is saidMixed)
+	saidOpen              // "still open", "remain open" or "remains open", with no other outcome and no negation
+	saidOther             // "answered", "fixed" or "honoured", with no still-open words and no negation
+	saidMixed             // both, a negation of either, no word at all, or a thread linked on two lines: cannot be told
+)
+
+// and is what two parts of a link's context say together: one part that
+// says nothing leaves the other's word, and two that differ cannot be told.
+func (a said) and(b said) said {
+	switch {
+	case a == saidNone:
+		return b
+	case b == saidNone || a == b:
+		return a
+	default:
+		return saidMixed
+	}
+}
+
+// The fixed words of a re-review body's context, matched whole and
+// case-insensitively (saidIn). The still-open words (stillOpenRe: "still
+// open", "remain open", "remains open") are the review skill's
+// (skills/magnum-review/SKILL.md, the re-review body: "still open despite a
+// new reply or commit, each with a link to its thread") and those real
+// bodies' headings use ("Earlier problems remain open:"); the words of
+// another outcome are the skill's "now fixed" and "now answered" and its
+// judge's honoured decline; a negation word in the same sentence as "open"
+// or as another outcome's word says the finding is not that ("no longer
+// open", "not still open", "no earlier problems remain open"). Nothing
+// else counts: a default linked under any other word is untold, never
+// counted out.
+var (
+	stillOpenRe  = regexp.MustCompile(`\b(still|remains?)\s+open\b`)
+	otherWords   = []string{"answered", "fixed", "honoured"}
+	negatedWords = []string{"no", "not", "never", "none", "nothing", "neither", "nor", "cannot"}
+	sentenceEnd  = regexp.MustCompile(`[.!?]+(\s|$)`)
+	linkURL      = regexp.MustCompile(`https?://[^\s()<>\[\]]+`)
+	listItemRe   = regexp.MustCompile(`^([-*+]|\d{1,3}[.)])\s`)
+)
+
+// threadsSaid is, by thread, what body, magnum's re-review's, says of each
+// thread it links (#discussion_r<id>): the words of the link's line and of
+// the heading over it, when the line is a list item in its reach (a line
+// that is not a list item stands over the list items right under it, up to
+// the next blank line or the next line that is not one). The line's words
+// and the heading's together decide (said.and); a link whose context says
+// nothing, or a thread linked on two lines, cannot be told (saidMixed).
+func threadsSaid(body string) map[int64]said {
+	out := map[int64]said{}
+	heading := ""
+	for _, raw := range strings.Split(body, "\n") {
+		line := strings.TrimSpace(raw)
+		item := listItemRe.MatchString(line)
+		ctx := saidIn(line)
+		if item {
+			ctx = ctx.and(saidIn(heading))
+		}
+		if ctx == saidNone {
+			ctx = saidMixed
+		}
+		for _, id := range linkedOn(line) {
+			if _, twice := out[id]; twice {
+				out[id] = saidMixed
+				continue
+			}
+			out[id] = ctx
+		}
+		if !item {
+			heading = line // "" at a blank line: the reach ends
 		}
 	}
 	return out
+}
+
+// linkedOn are the threads line links, each once.
+func linkedOn(line string) []int64 {
+	var ids []int64
+	for _, m := range threadLinkRe.FindAllStringSubmatch(line, -1) {
+		if id, err := strconv.ParseInt(m[1], 10, 64); err == nil && id > 0 && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// saidIn is what text, a line of a re-review body, says by its words (the
+// fixed words above, links left out): each sentence's word, together.
+func saidIn(text string) said {
+	out := saidNone
+	for _, s := range sentenceEnd.Split(linkURL.ReplaceAllString(strings.ToLower(text), " "), -1) {
+		out = out.and(saidInSentence(s))
+	}
+	return out
+}
+
+// saidInSentence is what one sentence says: a negation beside "open" or
+// another outcome's word, or the still-open words beside another
+// outcome's, cannot be told.
+func saidInSentence(s string) said {
+	still := stillOpenRe.MatchString(s)
+	var open, other, negated bool
+	for _, w := range strings.FieldsFunc(strings.ReplaceAll(s, "’", "'"), func(r rune) bool { return !unicode.IsLetter(r) && r != '\'' }) {
+		switch w = strings.Trim(w, "'"); {
+		case w == "open":
+			open = true
+		case slices.Contains(otherWords, w):
+			other = true
+		case slices.Contains(negatedWords, w) || strings.HasSuffix(w, "n't"):
+			negated = true
+		}
+	}
+	switch {
+	case negated && (open || other), still && other:
+		return saidMixed
+	case still:
+		return saidOpen
+	case other:
+		return saidOther
+	}
+	return saidNone
 }
 
 // reviewBodyOf is the body of review id on PR work w's PR (fp: magnum's
