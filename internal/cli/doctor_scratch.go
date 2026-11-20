@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -151,7 +150,7 @@ func doctorScratchSizes(ctx context.Context, d doctorDeps, cs []doctorScratchChe
 	dirs = append(dirs, d.Layout.Reviews())
 	var parts []string
 	for _, dir := range dirs {
-		if _, err := os.Stat(dir); err != nil {
+		if _, err := d.stat(dir); err != nil {
 			continue
 		}
 		bytes, err := doctorDu(ctx, d, dir)

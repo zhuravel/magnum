@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"strings"
 	"sync"
@@ -134,6 +135,17 @@ type doctorDeps struct {
 	// Device is a path's device (st_dev), which tells the scratch check
 	// which volume a checkout is on (doctorScratch); nil: stat's.
 	Device func(path string) (uint64, error)
+	// Stat is how the scratch check asks whether a folder is there (the
+	// scratch roots it sizes with du); nil: os.Stat.
+	Stat func(path string) (fs.FileInfo, error)
+}
+
+// stat is d.Stat, or os.Stat when there is no seam.
+func (d doctorDeps) stat(path string) (fs.FileInfo, error) {
+	if d.Stat != nil {
+		return d.Stat(path)
+	}
+	return os.Stat(path)
 }
 
 // doctorDiskFree reads the free bytes of a path (a seam for tests).
