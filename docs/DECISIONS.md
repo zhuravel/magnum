@@ -33830,7 +33830,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
     names on GitHub; 12e2d137's rebuttal-only rule), TestABodyThatLinksADefaultAndCountsAnUnchangedFindingCountsOutTheDefaultAlone
     (FR2; the default not counted out; the unchanged finding counted out too),
     TestAReviewWhoseTiesToTheDefaultsCannotBeReadEndsTheLoopNeedingYou (FR1: a read that fails, no body, another
-    login's review; the default counted out by its priority; the cycle started; the review's author not checked),
+    login's review, and no body at the cap, which ends capped; the default counted out by its priority; the cycle
+    started; the review's author not checked; the capped end not taken at the cap),
     TestARebuttalBeforeTheDefaultKeepsNoDefaultOpen (the rebuttal's time not compared), TestAChangeRequestForADefaultAloneStartsNoCycle
     (the event read alone), TestAReversalAndADefaultAloneEndTheLoopOnTheReversal (the default counted as work beside
     the reversal), TestDecideOnADefaultWaitsForTheLoopsEndAndThenTakesIt (no refusal while the loop runs; a clean

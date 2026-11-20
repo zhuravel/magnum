@@ -373,13 +373,16 @@ func TestABodyThatLinksADefaultAndCountsAnUnchangedFindingCountsOutTheDefaultAlo
 // magnum's. The loop guesses neither way: it counts out no default and
 // starts no cycle on the P2 the review keeps open at the default's
 // priority, and ends needing you, naming the open count and the default
-// and saying that magnum's review could not be matched to it. Mutants:
-// the default counted out by its priority (the loop ends as done); the
-// cycle started (cycle 2 queued).
+// and saying that magnum's review could not be matched to it; at the cap it
+// ends capped, the cap's words first, then the same words. Mutants: the
+// default counted out by its priority (the loop ends as done); the cycle
+// started (cycle 2 queued); the cap's end not taken at the cap (needs you
+// in place of capped).
 func TestAReviewWhoseTiesToTheDefaultsCannotBeReadEndsTheLoopNeedingYou(t *testing.T) {
 	for _, tc := range []struct {
 		name, why string
 		edit      func(r *settleRig)
+		atCap     bool
 	}{
 		{name: "its reviews do not read", why: "the PR's reviews could not be read on GitHub (a failed read)", edit: func(r *settleRig) {
 			r.reviewSays(7002, "talkable", reReviewBody(keptOpenLine))
@@ -391,11 +394,17 @@ func TestAReviewWhoseTiesToTheDefaultsCannotBeReadEndsTheLoopNeedingYou(t *testi
 		{name: "another login's review", why: "review 7002 was not posted by one of magnum's logins", edit: func(r *settleRig) {
 			r.reviewSays(7002, "rev-ann", reReviewBody(keptOpenLine))
 		}},
+		{name: "no body, at the cap", why: "review 7002 has no body", edit: func(r *settleRig) { r.reviewSays(7002, "talkable", "") }, atCap: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newSettleRig(t)
 			r.threads.set(7, defaultOnGitHub("P2", t0.Add(-2*time.Hour)))
 			w, _ := r.defaultTurn([]string{headB[:7]}, nil, defaultEntry)
+			if tc.atCap {
+				if err := r.reg.UpdatePRWork(r.ctx, w.ID, nil, "", func(u *registry.PRWorkUpdate) { u.Set("cap", 1) }); err != nil {
+					t.Fatal(err)
+				}
+			}
 			ref := r.inReview(w)
 			tc.edit(r)
 			r.reReviewKeeps(ref, 7002, "COMMENT", [4]int{}, [4]int{0, 0, 1, 0})
@@ -404,10 +413,14 @@ func TestAReviewWhoseTiesToTheDefaultsCannotBeReadEndsTheLoopNeedingYou(t *testi
 			if got.Cycle != 1 || got.Phase != registry.PRWorkHeld {
 				t.Fatalf("the loop is %s at cycle %d, want it held at cycle 1: the ties cannot be read", got.Phase, got.Cycle)
 			}
-			evs := r.eventsWith("fix.needs_you", "keeps 1 earlier finding open at the priority of 1 default taken ("+shopShown+
+			kind, lead := "fix.needs_you", "fix: magnum's re-review of bbbbbbb "
+			if tc.atCap {
+				kind, lead = "fix.capped", "1 fix cycle, 1 earlier finding still open: "
+			}
+			evs := r.eventsWith(kind, "keeps 1 earlier finding open at the priority of 1 default taken ("+shopShown+
 				"#discussion_r4302867001), and magnum's review could not be matched to the default taken ("+tc.why+")")
-			if len(evs) != 1 {
-				t.Fatalf("fix.needs_you %+v, want the open count, the default and why", r.events(0, "fix.needs_you"))
+			if len(evs) != 1 || !strings.Contains(evs[0].Text, lead) {
+				t.Fatalf("%s %+v, want %q, then the open count, the default and why", kind, r.events(0, kind), lead)
 			}
 			if evs := r.events(0, "fix.done"); len(evs) != 0 {
 				t.Errorf("fix.done %+v: the default was counted out", evs)
