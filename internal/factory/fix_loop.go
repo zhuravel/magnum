@@ -74,9 +74,16 @@ type fixLoop struct {
 	// (Carried, Calls). Every cycle's external file names them (Held), so
 	// its fixer leaves them alone, until your decision in one lifts its
 	// hold (handOthers).
-	Holds     []fixwork.HeldThread `json:"holds,omitempty"`
-	ReReview  *fixReReview         `json:"rereview,omitempty"`
-	Attention *loopAttention       `json:"attention,omitempty"`
+	Holds []fixwork.HeldThread `json:"holds,omitempty"`
+	// Defaults are the author's calls whose clearly smaller and safer
+	// option the PR's fixers took by default (fix_defaults.go): no call of
+	// the loop's, which it neither waits on nor ends needing you for,
+	// carried by the next loop as the optional calls are. Each thread's
+	// call, from its At, is one `magnum fix --decide` takes once the loop
+	// ended (fixerCalls).
+	Defaults  []fixwork.DefaultCall `json:"defaults,omitempty"`
+	ReReview  *fixReReview          `json:"rereview,omitempty"`
+	Attention *loopAttention        `json:"attention,omitempty"`
 	// Over is the attention an earlier loop's held end raised on magnum's
 	// PR row that this loop started over, while it is not lifted (nil after
 	// a push: magnum's re-review of it replaces that attention). A failed or
@@ -369,6 +376,11 @@ func (e *Engine) fixerCalls(w registry.PRWork, l fixLoop) map[int64]time.Time {
 			calls[c.Thread] = c.At
 		}
 	}
+	for _, c := range l.Defaults { // fix_defaults.go: your word after a default picks the other option
+		if _, ok := calls[c.Thread]; !ok && !c.At.IsZero() {
+			calls[c.Thread] = c.At
+		}
+	}
 	for id, at := range w.Ledger.LookCallTimes() {
 		if _, ok := calls[id]; !ok {
 			calls[id] = at
@@ -648,7 +660,7 @@ func (e *Engine) nextLoop(w registry.PRWork, by string, now time.Time) (fixLoop,
 		return fixLoop{}, keptAsItIs(err)
 	}
 	l := fixLoop{Work: w.ID, StartedAt: now, By: by, Runs: prev.Runs, ContextUnknown: prev.ContextUnknown, Optional: prev.Optional,
-		Unstarted: true, Spans: prev.Spans, SpansCut: prev.SpansCut, Counts: prev.Counts}
+		Defaults: prev.Defaults, Unstarted: true, Spans: prev.Spans, SpansCut: prev.SpansCut, Counts: prev.Counts}
 	over := prev.Attention
 	if over == nil {
 		over = prev.Over
@@ -854,6 +866,7 @@ func (e *Engine) endFixLoop(ctx context.Context, w registry.PRWork, end loopEndi
 		phase = registry.PhaseFail
 	}
 	e.event(ctx, w.TaskID, end.kind, phase, workKey(w)+": "+end.msg)
+	e.defaultsAtEnd(ctx, w, l) // fix_defaults.go: the defaults its fixers took, as information
 	if end.cause != "" {
 		e.raiseAttention(ctx, w, l, false)
 		e.alert(ctx, w.TaskID, workKey(w)+fixNeedsYouWords+end.msg)

@@ -1215,7 +1215,9 @@ func statusFixerPanes(ctx context.Context, d statusDeps, r statusReport, now tim
 // factory's fixer role: factoryread.FixLoop.State) and your opt-out of its
 // fixes, marked Factory, and the words when its loop cannot be read
 // (Unread), and the calls it carries while it runs (FixCalls: a reversal it
-// goes on beside, which raises nothing on magnum's PR row); for every other
+// goes on beside, which raises nothing on magnum's PR row), and the defaults
+// its fixers took (Defaults: information with their threads, whether the
+// loop runs or ended); for every other
 // PR, magnum's rows (statusFix). Either way the
 // calls of an attention that ended a loop are the attention's (why), and
 // the owner's fixer at work with no loop at work (panes) works on a prompt
@@ -1254,6 +1256,12 @@ func statusFixBy(ctx context.Context, d statusDeps, owners fixOwners, panes fixe
 	}
 	if !loop.Busy() && panes.byFactory(loop.Work, role) {
 		view = onYourPrompt(view, role)
+	}
+	if len(loop.Defaults) > 0 && repo != "" { // the defaults its fixers took, as information with their threads
+		if view == nil {
+			view = &statusFixLoop{}
+		}
+		view.Defaults = fixwork.DefaultCalls(loop.Defaults, fmt.Sprintf("%s#%d", repo, pr.Number))
 	}
 	if view != nil {
 		view.Factory, view.Unread = true, unread

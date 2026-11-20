@@ -136,7 +136,13 @@ func (e *Engine) decidePlanOf(ctx context.Context, p FixDecidePayload) (decidePl
 	if err := e.heldDecideRefusal(ctx, p); err != nil { // fix_reversal.go: a thread a running loop holds waits for its end
 		return decidePlan{}, err
 	}
+	if err := e.defaultDecideRefusal(ctx, p); err != nil { // fix_defaults.go: a default of a running loop waits for its end too
+		return decidePlan{}, err
+	}
 	fp, w, err := e.fixAskable(ctx, p.PRRef) // magnum's owner row, the import, your opt-out, the fixer, a loop at work, the review
+	if found, ok := errors.AsType[foundNothing](err); ok && e.decidesDefaults(found.w, p.Decide) {
+		fp, w, err = found.fp, found.w, nil // fix_defaults.go: your choice on a default is work of its own, whatever the review found
+	}
 	if err != nil {
 		return decidePlan{}, nothing(err)
 	}

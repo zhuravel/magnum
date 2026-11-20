@@ -829,7 +829,9 @@ func inspDedupe(ss []string) []string {
 // factoryread.PhaseDoing; a push it confirms says "confirming" as magnum's
 // does; a first cycle in line, "· waits in line: it starts when one of 2
 // fix loops is free (…)": statusFixLoop.Starts), and a line of its own
-// first when it cannot be read. A fixer whose
+// first when it cannot be read, and a line per default its fixers took
+// ("default taken at <link>: the fixer took the safer option of your call
+// by default; `magnum fix …` picks the other one"). A fixer whose
 // pane works with no run of its loop in flight works on your prompt: "claude-fix
 // works on your prompt", and, when the PR needs you (waits), "; the attention
 // below still waits for you", as the card's why and fix lines go on saying.
@@ -870,6 +872,12 @@ func statusRenderFix(w io.Writer, view *statusFixLoop, off *engine.FixOff, waits
 		label = "             "
 		for _, c := range view.NeedsYou {
 			fmt.Fprintf(w, "%s%s\n", label, statusSafe(c.Action, 0))
+		}
+	}
+	if view != nil { // the factory's defaults taken: information, no call of yours
+		for _, c := range view.Defaults {
+			fmt.Fprintf(w, "%s%s\n", label, statusSafe("default taken at "+c.URL+": "+c.Action, 0))
+			label = "             "
 		}
 	}
 	if view != nil && view.OnYourPrompt != "" { // the fixer's pane at work, no loop's run in flight

@@ -1710,6 +1710,9 @@ type FixPromptInput struct {
 	ConflictBase, ConflictSHA                                                                   string
 	ConflictPaths                                                                               []string
 	OwnPR                                                                                       bool
+	// TakeDefaults: the fixer may take a call's safer option by default
+	// (RoleData.TakeDefaults).
+	TakeDefaults bool
 	// MergeOnly: the run merges the PR's parent alone (the conflict above),
 	// with no review, finding or other reviewer's item. MergedBase and
 	// MergedSHA are the base whose tip magnum merged into the PR before the
@@ -3543,6 +3546,12 @@ type RoleData struct {
 	// PR's description as the fix skill's section 5 says. false = the
 	// prompt grants no such edit, and the skill changes no description.
 	OwnPR bool
+	// TakeDefaults is the fix prompt's too: the fixer may take the clearly
+	// smaller and safer option of an author's call by default and list it
+	// under "## Defaults taken" (the fix skill's section 4, step 7), as the
+	// factory's loop reads it. false = the prompt grants no default, and
+	// every such call stays under Needs you (the engine's loop).
+	TakeDefaults bool
 	// ConflictBase, ConflictSHA, ConflictPaths and ConflictFiles are the fix
 	// prompt's too (FixPrompt fills them from FixPromptInput): the PR
 	// conflicts with its base branch ConflictBase, whose tip magnum fetched
@@ -16766,6 +16775,11 @@ type PRState struct {
 	Calls     []FixerCall
 	HeldMerge string
 	FixUnread string
+	// Defaults are the author's calls whose safer option the factory's
+	// fixers took by default (fix_defaults.go, factoryread's FixLoop), for
+	// a PR the factory fixes: information the row's long form names with
+	// their links, no call of yours.
+	Defaults []fixwork.DefaultCall
 
 	Autofix                   string
 	HeadRef, BaseRef          string
@@ -20951,6 +20965,7 @@ type FixLoop struct {
 	Answered     []string
 	Carried      []fixwork.FixCarry
 	Holds        []fixwork.HeldThread
+	Defaults     []fixwork.DefaultCall
 	OthersUnread string
 	Ended        string
 	Attention    *FixAttention
@@ -20993,7 +21008,10 @@ type FixLoop struct {
     the rest of the ledger left out; zero when the ledger does not read.
     Holds are magnum's own threads the loop holds for you (the reversals it goes
     on beside: their calls are among Carried), which `magnum fix --decide` takes
-    only once the loop ended (fixwork.WhileHeld says so while it runs).
+    only once the loop ended (fixwork.WhileHeld says so while it runs). Defaults
+    are the author's calls whose safer option the PR's fixers took by default:
+    information, no call, whose threads `magnum fix --decide` takes once the
+    loop ended.
 
 func (l FixLoop) Busy() bool
     Busy reports whether the loop holds an agent or a push (fixing,
@@ -21656,6 +21674,11 @@ func CIRunNow(runs []github.WorkflowRun, c CIFailedCheck) (github.WorkflowRun, b
     or c.Run's newest attempt has not ended or ended without failing. No rollup
     shows a dispatched run, so only the head's runs tell.
 
+func CallBody(body, priority string) bool
+    CallBody reports whether body, a comment of magnum's, is a finding at
+    priority (P0 to P3) whose Fix ends with the author's call, as a default in
+    magnum's thread must be.
+
 func CallEntry(c attention.FixCall) (string, bool)
     CallEntry is a "## Needs you" entry that makes c, a decision call in
     another reviewer's thread, again, as the fix skill writes one (no word of
@@ -21787,6 +21810,23 @@ func DecisionsLeft(entries []string, decided []Decision, replied map[int64]bool)
     or added here. A person's decision never closes on the fixer's word alone:
     magnum's entry reads as the fixer's own ("<id> <path>:<line>: not fixed.
     …"), so its call asks the author to decide again.
+
+func DefaultCalls(calls []DefaultCall, ref string) []attention.FixCall
+    DefaultCalls are calls, the defaults a fixer took on PR ref (as `magnum
+    fix` names it), as a card lists them, information and no call of yours:
+    each with its thread and link, and how you pick the other option ("the fixer
+    took the safer option of your call by default; `magnum fix example/shop#7
+    --decide 4100000001="<your choice>"` picks the other one").
+
+func DefaultLinks(calls []DefaultCall) []string
+    DefaultLinks are the calls' links.
+
+func DefaultsWords(calls []DefaultCall, ref string) string
+    DefaultsWords names calls, the defaults a fixer took on PR ref (as `magnum
+    fix` names it), as information, with how you pick the other option:
+    "1 default taken (the fixer took the safer option of your call; `magnum
+    fix example/shop#7 --decide <thread>="<your choice>"` picks the other one):
+    <link>"; "" for none.
 
 func EnforcedMissing(pr store.PR, g store.GitHubRequiredChecks) []string
     EnforcedMissing are the checks g, GitHub's list of what its rulesets or
@@ -21977,6 +22017,15 @@ func IsConflictEntry(entry string) bool
     IsConflictEntry reports whether entry is a conflict of the base merge the
     fixer aborted (ConflictPlace), which the settle drops once the push holds
     the merged tip.
+
+func JudgedReviews(lines []string) (nothing, other []int64)
+    JudgedReviews reads lines, a fixer's "## Other reviewers" (its
+    FixReport.Others), for its judgment of review bodies: nothing are those it
+    judged to ask for nothing (`no reply: asks for nothing`: all the body asks
+    is in its review's inline threads), other those it judged otherwise (a reply
+    of its own, a call under Needs you, a reply that failed). A body it left
+    waiting for the author or found answered is in neither: it judged nothing of
+    it.
 
 func KVPRFixOwner(prID int64) string
     KVPRFixOwner holds who fixes the PR prID when it is not magnum (FixOwner as
@@ -22781,6 +22830,27 @@ type Decision struct {
     Decision is a decision of yours that the run's external file handed the
     fixer: its thread's first comment, path and line.
 
+type DefaultCall struct {
+	Thread   int64     `json:"thread"`
+	URL      string    `json:"url"`
+	Priority string    `json:"priority,omitempty"`
+	Place    string    `json:"place,omitempty"`
+	At       time.Time `json:"at,omitzero"`
+}
+    DefaultCall is an author's call whose clearly smaller and safer option a
+    fixer took by default (the report's "## Defaults taken"): the id of its
+    thread's first comment, the thread's link, magnum's priority of the finding
+    ("" for another reviewer's item), its place (path:line), and when the
+    settle took it (At). It holds nothing: the loop neither waits on it nor ends
+    needing you for it, and a re-review that keeps it open counts it out of the
+    loop's work. The author's own word in its thread after At is a decision
+    on it (the fixer's calls), which `magnum fix --decide` posts once the loop
+    ended, and the next fixer builds.
+
+func MergeDefaults(calls, found []DefaultCall) []DefaultCall
+    MergeDefaults is calls with found added, by thread: a later default in a
+    thread takes the place of an earlier one there.
+
 type ExternalComment struct {
 	ID        int64  `json:"id"`
 	URL       string `json:"url,omitempty"`
@@ -23193,6 +23263,17 @@ type FixReport struct {
 	// "## Optional calls" without its "- ", in the shape of a Needs you
 	// entry; none for "none" or a report without the section.
 	Optional []string
+	// Defaults are the author's calls whose clearly smaller and safer
+	// option the fixer took by default (skills/magnum-fix/SKILL.md, section
+	// 4, step 7), one entry per line of "## Defaults taken" without its
+	// "- ", in the shape of a Needs you entry (DefaultEntry); none for
+	// "none" or a report without the section.
+	Defaults []string
+	// Others are the lines of "## Other reviewers" without their "- ":
+	// what the fixer did with each item of the external file, in its own
+	// words but for the fixed ones magnum reads (JudgedReviews); none for a
+	// report without the section. A line that is no bullet is left out.
+	Others []string
 }
     FixReport is what the fixer reports.
 
@@ -23842,6 +23923,13 @@ type NeedsYouEntry struct {
     reviewer's item that asks for a product or business-logic choice ("not
     fixed. The author's call"). A conflict of the base merge the fixer aborted
     has no id: its Place is ConflictPlace and Paths are the paths it names.
+
+func DefaultEntry(entry string) (n NeedsYouEntry, id int64, ok bool)
+    DefaultEntry reads entry, one of a fixer's "## Defaults taken", as a default
+    may be one: a call in a thread (its first comment's id) at a path and line,
+    with magnum's priority or none (another reviewer's item); ok is false for
+    any other entry, which holds as a Needs you entry does. Whether the thread
+    is one the fixer could take a default in is the settle's to read.
 
 func OptionalEntry(entry string) (n NeedsYouEntry, id int64, ok bool)
     OptionalEntry reads entry, one of a fixer's "## Optional calls", as an

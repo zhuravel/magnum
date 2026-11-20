@@ -346,7 +346,9 @@ func publishedWait(t registry.Task, ref PRRef, st PRState, c prClock) prWait {
 // still to come: magnum looking at the PR, while that is true, lookOwed;
 // past it what magnum's row says, with the look named), else what magnum's
 // row says (rowWait). A PR the factory fixes whose loop cannot be read
-// (PRState.FixUnread) says so after it, on the long form and the help line.
+// (PRState.FixUnread) says so after it, on the long form and the help line,
+// and the defaults its fixers took (PRState.Defaults) end the long form, as
+// information, with their links (fixwork.DefaultsWords).
 func magnumWait(st PRState, n int, c prClock) prWait {
 	w := magnumWaitOf(st, n, c)
 	if st.FixUnread != "" {
@@ -354,6 +356,10 @@ func magnumWait(st PRState, n int, c prClock) prWait {
 		if w.help != "" {
 			w.help += " · " + st.FixUnread
 		}
+	}
+	if len(st.Defaults) > 0 { // fix_defaults.go: the defaults the factory's fixers took, as information
+		w.on.Long = cmp.Or(w.on.Long, w.on.What) + " · " + fixwork.DefaultsWords(st.Defaults, fmt.Sprintf("%s#%d", st.Ref.Repo, n))
+		w.links = append(w.links, fixwork.DefaultLinks(st.Defaults)...)
 	}
 	return w
 }

@@ -83,8 +83,9 @@ func (a cleanAsk) words(review string) string {
 // failed or that GitHub cut short, in the engine's words, or nothingToFix.
 func othersOrMerge(label, on string, read externalRead, merge func() (*fixwork.Conflict, error)) (others int, conflict *fixwork.Conflict, err error) {
 	if read.err == nil {
-		if threads, conversation := read.items.Unanswered(); threads+conversation > 0 {
-			return threads + conversation, nil, nil
+		// fix_defaults.go: your decision in one of magnum's threads (a default you overturn) is work too
+		if threads, conversation := read.items.Unanswered(); threads+conversation+len(read.items.Decisions) > 0 {
+			return threads + conversation + len(read.items.Decisions), nil, nil
 		}
 	}
 	c, unchecked := merge()
@@ -173,7 +174,7 @@ func othersAlone(read externalRead, on string) error {
 		return fmt.Errorf("the other reviewers' threads and comments, all the fixer would answer (the review on %s found nothing), could not be "+
 			"read: %s", on, fixwork.UnreadCause(read.err))
 	}
-	if threads, conversation := read.items.Unanswered(); threads+conversation == 0 {
+	if threads, conversation := read.items.Unanswered(); threads+conversation+len(read.items.Decisions) == 0 {
 		return fmt.Errorf("nothing to fix: the review on %s found nothing and no other reviewer's thread or comment waits for an answer", on)
 	}
 	return nil

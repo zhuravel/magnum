@@ -30,12 +30,18 @@ package fixwork
 //	- <comment id> P3 <path>:<line>: <its options>   or "none"; a P3 whose
 //	                              Fix leaves the choice to the author
 //	                              (fix_optional.go)
+//	## Defaults taken
+//	- <comment id> <priority> <path>:<line>: <the option it took>; …
+//	                              or "none"; an author's call whose clearly
+//	                              smaller and safer option the fixer took
+//	                              by default (DefaultCall): it holds nothing
 //
-// The optional calls may be left out: a report from before them is still
-// whole. A last section, "## Other reviewers", follows: one line per item
-// of the external file (fix_external.go) and what the fixer did with it,
-// for the operator. Magnum does not read it, and a report without it (one
-// from before the external file) is still whole.
+// The optional calls and the defaults taken may be left out: a report from
+// before them is still whole. A last section, "## Other reviewers",
+// follows: one line per item of the external file (fix_external.go) and
+// what the fixer did with it. Magnum reads only the fixer's judgment of a
+// review body there (JudgedReviews), and a report without it (one from
+// before the external file) is still whole.
 //
 // ParseFixReport reads it the way the engine's reportProblem reads a
 // reviewer's report: strict about the marker and the headings, lenient
@@ -90,6 +96,17 @@ type FixReport struct {
 	// "## Optional calls" without its "- ", in the shape of a Needs you
 	// entry; none for "none" or a report without the section.
 	Optional []string
+	// Defaults are the author's calls whose clearly smaller and safer
+	// option the fixer took by default (skills/magnum-fix/SKILL.md, section
+	// 4, step 7), one entry per line of "## Defaults taken" without its
+	// "- ", in the shape of a Needs you entry (DefaultEntry); none for
+	// "none" or a report without the section.
+	Defaults []string
+	// Others are the lines of "## Other reviewers" without their "- ":
+	// what the fixer did with each item of the external file, in its own
+	// words but for the fixed ones magnum reads (JudgedReviews); none for a
+	// report without the section. A line that is no bullet is left out.
+	Others []string
 }
 
 // The report's sections, in the order they come.
@@ -127,7 +144,7 @@ func ParseFixReport(text string, runID string) (FixReport, error) {
 	if runID == "" || got != runID {
 		return FixReport{}, ErrFixReportMarker
 	}
-	bodies, optional, err := fixSectionBodies(string(rest))
+	bodies, tail, err := fixSectionBodies(string(rest))
 	if err != nil {
 		return FixReport{}, err
 	}
@@ -143,35 +160,63 @@ func ParseFixReport(text string, runID string) (FixReport, error) {
 	if err := rep.readNeedsYou(bodies[fixSectionNeedsYou]); err != nil {
 		return FixReport{}, err
 	}
-	if rep.Optional, err = readEntries(optionalHeading, optional); err != nil {
+	if rep.Optional, err = readEntries(optionalHeading, tail[tailOptional]); err != nil {
 		return FixReport{}, err
+	}
+	if rep.Defaults, err = readEntries(defaultsHeading, tail[tailDefaults]); err != nil {
+		return FixReport{}, err
+	}
+	for _, line := range tail[tailOthers] {
+		if entry, ok := strings.CutPrefix(line, "- "); ok && strings.TrimSpace(entry) != "" {
+			rep.Others = append(rep.Others, strings.TrimSpace(entry))
+		}
 	}
 	return rep, nil
 }
 
-// optionalHeading starts the section of the optional calls, which may
-// follow "## Needs you" (FixReport.Optional).
-const optionalHeading = "## Optional calls"
+const (
+	// optionalHeading starts the section of the optional calls, which may
+	// follow "## Needs you" (FixReport.Optional).
+	optionalHeading = "## Optional calls"
+	// defaultsHeading starts the section of the defaults the fixer took,
+	// which may follow them (FixReport.Defaults).
+	defaultsHeading = "## Defaults taken"
+	// othersHeading starts the section of the other reviewers' items, which
+	// may follow them (FixReport.Others).
+	othersHeading = "## Other reviewers"
+)
+
+// The sections that may follow "## Needs you", in their order.
+const (
+	tailOptional = iota
+	tailDefaults
+	tailOthers
+	tailSections
+)
+
+var tailHeadings = [tailSections]string{optionalHeading, defaultsHeading, othersHeading}
 
 // fixSectionBodies splits the report after its marker into the non-blank
 // lines (trimmed) under each heading, and checks that every heading came
-// once, in order, with something under it. optional are the lines under
-// "## Optional calls" when that heading follows "## Needs you" (nil when it
-// does not), read by the same rule as Needs you's.
-func fixSectionBodies(rest string) (bodies [fixSections][]string, optional []string, err error) {
+// once, in order, with something under it. tail are the lines under each
+// section that may follow "## Needs you" (tailHeadings: the optional
+// calls, the defaults taken, the other reviewers), each read when its
+// heading comes after the ones before it, by the same rule as Needs you's
+// (nil for one that does not come).
+func fixSectionBodies(rest string) (bodies [fixSections][]string, tail [tailSections][]string, err error) {
 	next := fixSectionPushed // the section whose heading is due
 	in := -1                 // the section being read, -1 before the first heading
 	gap := false             // a blank line follows the last section's list so far
-	inOptional := false      // the optional calls are being read, after Needs you
+	after := -1              // the section after Needs you being read, -1 for Needs you's own
 	for line := range strings.SplitSeq(rest, "\n") {
 		line = strings.TrimSpace(line)
 		if in == fixSectionNeedsYou {
 			list := &bodies[in]
-			if inOptional {
-				list = &optional
+			if after >= 0 {
+				list = &tail[after]
 			}
-			if line == optionalHeading && !inOptional {
-				inOptional, gap = true, false
+			if i := slices.Index(tailHeadings[:], line); i > after {
+				after, gap = i, false
 				continue
 			}
 			if strings.HasPrefix(line, "## ") || (gap && line != "" && !strings.HasPrefix(line, "- ")) {
@@ -182,14 +227,14 @@ func fixSectionBodies(rest string) (bodies [fixSections][]string, optional []str
 				continue
 			}
 			gap = false
-			if inOptional {
-				optional = append(optional, line)
+			if after >= 0 {
+				tail[after] = append(tail[after], line)
 				continue
 			}
 		}
 		if i := slices.Index(fixHeadings[:], line); i >= 0 {
 			if i != next {
-				return bodies, nil, fmt.Errorf("%w: found %s where %s was due", ErrFixReportPartial, fixHeadings[i], fixHeadings[next])
+				return bodies, tail, fmt.Errorf("%w: found %s where %s was due", ErrFixReportPartial, fixHeadings[i], fixHeadings[next])
 			}
 			in, next = i, next+1
 			continue
@@ -199,14 +244,14 @@ func fixSectionBodies(rest string) (bodies [fixSections][]string, optional []str
 		}
 	}
 	if next < fixSections {
-		return bodies, nil, fmt.Errorf("%w: no %s", ErrFixReportPartial, fixHeadings[next])
+		return bodies, tail, fmt.Errorf("%w: no %s", ErrFixReportPartial, fixHeadings[next])
 	}
 	for i, b := range bodies {
 		if len(b) == 0 {
-			return bodies, nil, fmt.Errorf("%w: %s is empty", ErrFixReportPartial, fixHeadings[i])
+			return bodies, tail, fmt.Errorf("%w: %s is empty", ErrFixReportPartial, fixHeadings[i])
 		}
 	}
-	return bodies, optional, nil
+	return bodies, tail, nil
 }
 
 // readPushed reads the "## Pushed" lines: commits, a failed push,

@@ -1,0 +1,353 @@
+package factory
+
+import (
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/fixwork"
+	"github.com/zhuravel/magnum/internal/github"
+	"github.com/zhuravel/magnum/internal/pipeline"
+	"github.com/zhuravel/magnum/internal/postreview"
+	"github.com/zhuravel/magnum/internal/store"
+)
+
+// The defaults a fixer takes on the author's calls (fix_defaults.go;
+// DECISIONS "The fixer takes the safer option of an author's call and goes
+// on, and a colleague's change request gets one answer and a new review
+// request"): a default holds nothing, the loop lists it as information, a
+// re-review that keeps it open gives the loop no work, and `magnum fix
+// --decide` takes its thread once the loop ended.
+
+// defaultThread is magnum's thread of a P2 author's call at
+// app/models/offer.rb:42 whose safer option the fixer takes by default.
+const defaultThread = 4302867001
+
+// defaultP2 is magnum's comment there: its Fix ends with the author's call.
+const defaultP2 = "**[P2] A blank coupon name is refused**\n\nThe form refuses a blank name.\n\n" +
+	"**Fix**: option A keeps the base's refusal, option B stores blank names. This is the author's call."
+
+// defaultEntry is the fixer's "## Defaults taken" entry of it, and
+// defaultP1Entry the same call at P1.
+const (
+	defaultEntry   = "4302867001 P2 app/models/offer.rb:42: took option A, the base's refusal; the other option: option B stores blank names"
+	defaultP1Entry = "4302867001 P1 app/models/offer.rb:42: took option A, refusing blank names with an error; the other option: option B"
+)
+
+// defaultOnGitHub is magnum's thread of the call at priority as GitHub
+// shows it, started at at, with the fixer App's default reply a minute
+// later (open: the fixer leaves a default's thread open).
+func defaultOnGitHub(priority string, at time.Time) github.Thread {
+	th := magnumsThread(defaultThread, "app/models/offer.rb", 42, at, false)
+	th.Comments[0].Body = strings.Replace(defaultP2, "[P2]", "["+priority+"]", 1)
+	return fixerSays(th, defaultThread+1, "Won't fix: default taken: kept the base's refusal. The other option stores blank names; to pick it, "+
+		"run `magnum fix "+shopPage+" --decide 4302867001=\"option B\"`.\n\n"+postreview.FixReplyMarker, at.Add(time.Minute))
+}
+
+// withDefaults adds the "## Defaults taken" section to the report at path.
+func withDefaults(t *testing.T, path string, entries ...string) {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := "none"
+	if len(entries) > 0 {
+		body = "- " + strings.Join(entries, "\n- ")
+	}
+	if err := os.WriteFile(path, append(b, []byte("## Defaults taken\n"+body+"\n")...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// defaultTurn starts the fixer's turn on the shop PR, whose report lists
+// pushed (none: nothing) with needs under Needs you and defaults under
+// Defaults taken, and ends its run; GitHub shows the push as the PR's head.
+func (r *settleRig) defaultTurn(pushed []string, needs []string, defaults ...string) (registry.PRWork, string) {
+	r.t.Helper()
+	w, run := r.fixerAtWork(r.fixes, shopPR)
+	r.report(run, pushed, needs...)
+	withDefaults(r.t, r.reportOf(run), defaults...)
+	if len(pushed) > 0 {
+		r.setPRHead(headB, nil)
+	}
+	r.rt.endFixer(run, store.RunEnded, "", false)
+	return w, run
+}
+
+// A fixer that took the safer option of magnum's P2 call by default and
+// left you rev-ann's product choice: the loop ends needing you on rev-ann's
+// call alone, the default is no call of its (its record keeps it as a
+// default, dated at the settle), and fix.defaults lists it with its link at
+// the settle and at the end. Mutant: the default counted as a call (the
+// entries read as Needs you): the attention asks to decide magnum's P2.
+func TestADefaultTakenHoldsNothingBesideACall(t *testing.T) {
+	r := newSettleRig(t)
+	r.threads.set(7, decideRoot(), defaultOnGitHub("P2", t0.Add(-2*time.Hour)))
+	w, _ := r.defaultTurn(nil, []string{leftDecision}, defaultEntry)
+	r.fixTick()
+	l := r.loop(w.ID)
+	if got := r.work(w.ID); got.Phase != registry.PRWorkHeld || l.Attention == nil || !strings.Contains(l.Attention.Why, decideCall) {
+		t.Fatalf("the loop is %s with attention %+v, want held on rev-ann's call", got.Phase, l.Attention)
+	}
+	if strings.Contains(l.Attention.Why, "app/models/offer.rb:42") || len(l.NeedsYou) != 1 {
+		t.Fatalf("the end asks %q (needs %q): the default is no call", l.Attention.Why, l.NeedsYou)
+	}
+	if _, ok := l.Calls["4302867001"]; ok {
+		t.Errorf("the loop's calls %v hold the default's thread", l.Calls)
+	}
+	if len(l.Defaults) != 1 || l.Defaults[0].Thread != defaultThread || l.Defaults[0].Priority != "P2" ||
+		l.Defaults[0].URL != shopPage+"#discussion_r4302867001" || l.Defaults[0].At.IsZero() {
+		t.Fatalf("the loop's defaults %+v, want magnum's P2 call", l.Defaults)
+	}
+	if evs := r.eventsWith("fix.defaults", "the fixer took the safer option of 1 call by default, which holds nothing: "); len(evs) != 1 ||
+		!strings.Contains(evs[0].Text, "/example/shop/pull/7#discussion_r4302867001; ") {
+		t.Errorf("fix.defaults at the settle %+v", r.events(0, "fix.defaults"))
+	}
+	if evs := r.eventsWith("fix.defaults", "the loop's end lists, as information, 1 default taken"); len(evs) != 1 || strings.Contains(evs[0].Text, "option") &&
+		strings.Contains(evs[0].Text, "base's refusal") {
+		t.Errorf("fix.defaults at the end %+v, want the default listed with its link, never the fixer's words", r.events(0, "fix.defaults"))
+	}
+}
+
+// A fixer whose only call it took by default, with nothing pushed and
+// nothing else left: the loop ends quietly, idle, with nothing raised.
+// Mutant: today's end, the default read as a call (held, needing you).
+func TestADefaultTakenAloneEndsTheLoopQuietly(t *testing.T) {
+	r := newSettleRig(t)
+	r.threads.set(7, defaultOnGitHub("P2", t0.Add(-2*time.Hour)))
+	w, _ := r.defaultTurn(nil, nil, defaultEntry)
+	r.fixTick()
+	if got := r.work(w.ID); got.Phase != registry.PRWorkIdle {
+		t.Fatalf("the loop is %s, want idle", got.Phase)
+	}
+	if evs := r.events(0, "fix.needs_you"); len(evs) != 0 {
+		t.Fatalf("fix.needs_you %+v: a default needs no word of yours", evs)
+	}
+	for _, a := range r.reqs.attentions(t) {
+		if a.Raise {
+			t.Fatalf("an attention was raised: %+v", a)
+		}
+	}
+	if l := r.loop(w.ID); len(l.Defaults) != 1 || l.Attention != nil {
+		t.Fatalf("the loop's record %+v, want the default and no attention", l)
+	}
+}
+
+// An entry under Defaults taken that the settle cannot place as a call in
+// a thread the fixer could take one in (a P2 of magnum's whose Fix is no
+// author's call) holds as a Needs you entry does: nothing the fixer says
+// takes a finding off your hands that was never a call.
+func TestADefaultOnAFindingThatIsNoCallHoldsAsACall(t *testing.T) {
+	r := newSettleRig(t)
+	th := defaultOnGitHub("P2", t0.Add(-2*time.Hour))
+	th.Comments[0].Body = "**[P2] A blank coupon name is refused**\n\n**Fix**: refuse it in the model."
+	r.threads.set(7, th)
+	w, _ := r.defaultTurn(nil, nil, defaultEntry)
+	r.fixTick()
+	l := r.loop(w.ID)
+	if got := r.work(w.ID); got.Phase != registry.PRWorkHeld || len(l.Defaults) != 0 || len(l.NeedsYou) != 1 {
+		t.Fatalf("the loop is %s with defaults %+v and needs %q, want the entry held as a call", got.Phase, l.Defaults, l.NeedsYou)
+	}
+}
+
+// rebutsDefault has magnum's re-review say in the default's thread, now,
+// that the finding stays open (its judge's rebuttal of the decline).
+func (r *settleRig) rebutsDefault() {
+	r.t.Helper()
+	r.threads.mu.Lock()
+	defer r.threads.mu.Unlock()
+	for i, th := range r.threads.threads[7] {
+		if th.Comments[0].ID == defaultThread {
+			r.threads.threads[7][i].Comments = append(slices.Clone(th.Comments), github.ThreadComment{ID: defaultThread + 2, AuthorLogin: "talkable",
+				AuthorType: "Bot", Body: "The refusal drops paying orders, so this stays open.\n\n<!-- magnum:reply run=r-rereview kind=rebuttal -->",
+				URL: shopPage + "#discussion_r4302867003", CreatedAt: r.clock.Now().Add(time.Minute)})
+		}
+	}
+}
+
+// reReviewKeeps makes magnum's re-review of headB, review reviewID, post
+// counts as new and keep open open as earlier findings (by priority), with
+// event, as the posted round's (the round's end names reviewID).
+func (r *settleRig) reReviewKeeps(ref fixwork.FixRef, reviewID int64, event string, counts, open [4]int) {
+	r.t.Helper()
+	r.fixes.mu.Lock()
+	fp := r.fixes.prs[shopPR]
+	fp.Head, fp.HasReview = headB, true
+	o := open
+	fp.Review = store.ReviewSummary{RunID: "r-rereview-bbbb", ReviewID: reviewID, SHA: headB, URL: shopPage + "#pullrequestreview-" + itoa(reviewID),
+		Counts: counts, Open: open[0] + open[1] + open[2] + open[3], OpenCounts: &o, Event: event, At: r.clock.Now()}
+	r.fixes.prs[shopPR] = fp
+	r.fixes.mu.Unlock()
+	r.fixes.endReReview(ref, "posted", "")
+	r.fixes.mu.Lock()
+	r.fixes.rereviews[ref].end.ReviewURL = shopPage + "#pullrequestreview-7002"
+	r.fixes.mu.Unlock()
+}
+
+// A cycle whose fixer pushed a fix and took magnum's P2 call by default:
+// magnum's re-review keeps that P2 open (its rebuttal in the thread) and
+// finds nothing else. The loop ends with no other cycle, saying it keeps
+// open only the default, which it lists as information (FA3). Mutants: the
+// open default counted as work (cycle 2 queued); a review that is not the
+// posted round's counts nothing out, as before (cycle 2 queued); a default
+// the review honoured (no word of magnum's after it) counted out, though
+// the P2 it keeps open is another finding (the loop ends on real work).
+func TestARereviewThatKeepsOnlyADefaultOpenEndsTheLoop(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		reviewID int64
+		rebuts   bool
+		next     bool
+	}{
+		{"the posted round's review", 7002, true, false},
+		{"another review than the posted round's", 7003, true, true},
+		{"a default the review honoured", 7002, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newSettleRig(t)
+			r.threads.set(7, defaultOnGitHub("P2", t0.Add(-2*time.Hour)))
+			w, _ := r.defaultTurn([]string{headB[:7]}, nil, defaultEntry)
+			ref := r.inReview(w)
+			if tc.rebuts {
+				r.rebutsDefault()
+			}
+			r.reReviewKeeps(ref, tc.reviewID, "COMMENT", [4]int{}, [4]int{0, 0, 1, 0})
+			r.fixTick()
+			got := r.work(w.ID)
+			if tc.next {
+				if got.Cycle != 2 {
+					t.Fatalf("the loop is %s at cycle %d, want cycle 2 as before", got.Phase, got.Cycle)
+				}
+				return
+			}
+			if got.Cycle != 1 || got.Phase != registry.PRWorkIdle {
+				t.Fatalf("the loop is %s at cycle %d, want it ended after cycle 1", got.Phase, got.Cycle)
+			}
+			if evs := r.eventsWith("fix.done", "keeps open only 1 finding whose safer option the fixer took by default"); len(evs) != 1 {
+				t.Fatalf("fix.done %+v", r.events(0, "fix.done"))
+			}
+			if evs := r.eventsWith("fix.defaults", "the loop's end lists, as information, 1 default taken"); len(evs) != 1 {
+				t.Errorf("fix.defaults %+v", r.events(0, "fix.defaults"))
+			}
+		})
+	}
+}
+
+// magnum's re-review requests changes only for a P1 whose safer option the
+// fixer took by default (refusing the rare case with a clear message), which
+// it keeps open: no next cycle, and the loop ends as above (FA11). Mutant:
+// the event read alone (cycle 2 queued).
+func TestAChangeRequestForADefaultAloneStartsNoCycle(t *testing.T) {
+	r := newSettleRig(t)
+	r.threads.set(7, defaultOnGitHub("P1", t0.Add(-2*time.Hour)))
+	w, _ := r.defaultTurn([]string{headB[:7]}, nil, defaultP1Entry)
+	ref := r.inReview(w)
+	r.rebutsDefault()
+	r.reReviewKeeps(ref, 7002, "REQUEST_CHANGES", [4]int{}, [4]int{0, 1, 0, 0})
+	r.fixTick()
+	if got := r.work(w.ID); got.Cycle != 1 || got.Phase != registry.PRWorkIdle {
+		t.Fatalf("the loop is %s at cycle %d, want it ended with no next cycle", got.Phase, got.Cycle)
+	}
+}
+
+// While the loop runs (here in magnum's re-review of its push), `magnum fix
+// --decide` on the thread of a default it took is refused with nothing
+// posted, as on a thread it holds: a fixer at work would take your reply for
+// its own word. After the loop's end (a clean re-review: magnum found
+// nothing), the decide takes the thread, posts your choice and queues a
+// fix, whose fixer gets it as your decision (FA13). Mutants: no refusal
+// (your reply posted while the loop runs); a decide on a review that found
+// nothing refused as before (no choice of yours on a default ever built).
+func TestDecideOnADefaultWaitsForTheLoopsEndAndThenTakesIt(t *testing.T) {
+	r := newSettleRig(t)
+	r.threads.set(7, defaultOnGitHub("P2", t0.Add(-2*time.Hour)))
+	w, _ := r.defaultTurn([]string{headB[:7]}, nil, defaultEntry)
+	ref := r.inReview(w)
+	q := r.decideAsk(false, nil, FixDecision{Thread: defaultThread, Reply: "Take option B."})
+	if q.State != registry.RequestFailed || !strings.Contains(q.Result, "took the safer option of thread 4302867001 by default: wait for "+
+		"the loop's end") || !strings.Contains(q.Result, "nothing was posted") {
+		t.Fatalf("the decide while the loop runs: %s %q, want it refused", q.State, q.Result)
+	}
+	if posts := r.replies.postsOf(); len(posts) != 0 {
+		t.Fatalf("posts %+v while the loop runs", posts)
+	}
+	r.reReviewKeeps(ref, 7002, "APPROVE", [4]int{}, [4]int{})
+	r.fixTick()
+	if got := r.work(w.ID); got.Phase != registry.PRWorkIdle {
+		t.Fatalf("the loop is %s, want it ended", got.Phase)
+	}
+	r.clock.Add(10 * time.Minute)
+	q = r.decideAsk(false, nil, FixDecision{Thread: defaultThread, Reply: "Take option B."})
+	if q.State != registry.RequestDone || !strings.Contains(q.Result, "replied in 1 thread as zhuravel") {
+		t.Fatalf("the decide after the loop's end: %s %q, want your reply posted and a fix queued", q.State, q.Result)
+	}
+	r.fixTick()
+	if x := r.externalOf(w.ID); len(x.Decisions) != 1 || x.Decisions[0].CommentID != defaultThread {
+		t.Fatalf("decisions %+v, want your choice on the default", x.Decisions)
+	}
+}
+
+// magnum's re-review posts a reversal of the cycle's local fix and keeps a
+// default the loop's fixer took open, and nothing else (FA11): the loop
+// ends needing you on the reversal alone, in its words and with its call,
+// and lists the default as information; the default is no call of the
+// end's. Mutant: the default counted as work beside the reversal
+// (continueBeside's found with it): the loop goes on to a cycle.
+func TestAReversalAndADefaultAloneEndTheLoopOnTheReversal(t *testing.T) {
+	r, w := aCycleOfTwoRounds(t)
+	l := r.loop(w.ID)
+	l.Defaults = []fixwork.DefaultCall{{Thread: defaultThread, URL: shopPage + "#discussion_r4302867001", Priority: "P1",
+		Place: "app/models/offer.rb:42", At: r.clock.Now()}}
+	if err := r.e.writeLoop(r.work(w.ID), l); err != nil {
+		t.Fatal(err)
+	}
+	r.threads.mu.Lock()
+	r.threads.threads[7] = append(r.threads.threads[7], defaultOnGitHub("P1", t0.Add(-2*time.Hour)))
+	r.threads.mu.Unlock()
+	r.rebutsDefault()
+	r.postedOn(w, headC, 7001, reversed)
+	r.fixes.mu.Lock()
+	fp := r.fixes.prs[shopPR]
+	open := [4]int{0, 1, 0, 0}
+	fp.Review.OpenCounts, fp.Review.Open = &open, 1
+	r.fixes.prs[shopPR] = fp
+	r.fixes.rereviews[fixwork.FixRef{Work: w.ID, Cycle: w.Cycle, Head: headC}].end.ReviewURL = shopPage + "#pullrequestreview-7001"
+	r.fixes.mu.Unlock()
+	r.fixTick()
+	got := r.work(w.ID)
+	evs := r.eventsWith("fix.needs_you", "oscillation")
+	if got.Phase != registry.PRWorkHeld || got.Cycle != 1 || len(evs) != 1 || !strings.Contains(evs[0].Text, "P2 app/models/offer.rb:43") {
+		t.Fatalf("the loop is %s at cycle %d, needs you %+v; want held at cycle 1 in the reversal's words", got.Phase, got.Cycle,
+			r.events(0, "fix.needs_you"))
+	}
+	if strings.Contains(evs[0].Text, "offer.rb:42") {
+		t.Errorf("the end asks %q: the default is no call", evs[0].Text)
+	}
+	if evs := r.eventsWith("fix.defaults", "the loop's end lists, as information, 1 default taken"); len(evs) != 1 ||
+		!strings.Contains(evs[0].Text, "#discussion_r4302867001") {
+		t.Errorf("fix.defaults %+v, want the default listed with its link", r.events(0, "fix.defaults"))
+	}
+}
+
+// magnum's re-review reads a default's reply by its first words, as it
+// reads any of the fixer's (pipeline.ClassifyReply, the threads file's
+// class): one that kept today's behavior is a won't fix, the author's
+// side's reasoned decline, which the judge honours unless it proves the
+// reason wrong; one that changed the code is a fix, which it checks. Neither
+// the judge's prompt nor postreview needs a word of its own for it.
+func TestTheReReviewReadsADefaultsReplyAsTheAuthorsSideAnswer(t *testing.T) {
+	for body, want := range map[string]string{
+		"Won't fix: default taken: kept the base's behavior, which rejects a blank coupon name with its error message. The other option " +
+			"accepts blank names and stores them; to pick it, run `magnum fix " + shopPage + " --decide 4100000001=\"accept blank names\"`.": pipeline.ReplyWontFix,
+		"Fixed in 1a2b3c4: a blank coupon name is refused with a clear error, `bundle exec rspec spec/models/coupon_spec.rb` passed " +
+			"(3 examples, 0 failures). Default taken: refuse the rare case; the other option stores blank names.": pipeline.ReplyFixed,
+	} {
+		if got := pipeline.ClassifyReply(body + "\n\n" + postreview.FixReplyMarker); got != want {
+			t.Errorf("ClassifyReply(%.40q…) = %q, want %q", body, got, want)
+		}
+	}
+}

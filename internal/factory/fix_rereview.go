@@ -282,14 +282,18 @@ func (e *Engine) continueLoop(ctx context.Context, w registry.PRWork, l fixLoop,
 	}
 	sum := fp.Review
 	described := e.reviewDescribes(w.Repo, w.Number, head)
+	var check fixEscapeCheck
 	if t, ok, err := e.readTurn(w); err == nil && ok && t.Cycle == w.Cycle { // fix_escapes.go: what the cycle's local rounds missed
-		if check := e.localEscapes(ctx, w, l.ReReview, t); len(check.Reversals) > 0 {
-			e.continueBeside(ctx, w, l, check, fp, head, described, read) // fix_reversal.go: the loop goes on beside it, or ends
-			return
-		}
+		check = e.localEscapes(ctx, w, l.ReReview, t)
 	}
-	found, open := sum.Findings(), sum.OpenProblems()
-	remains := found > 0 || sum.Event == "REQUEST_CHANGES" || open > 0 || described
+	// fix_defaults.go: the reversals and the defaults the review keeps open, counted out in one place
+	work := reviewLeftOf(sum, end, check, l.Defaults, e.defaultsKept(w, fp, l.Defaults, read))
+	if len(check.Reversals) > 0 {
+		e.continueBeside(ctx, w, l, check, work, fp, head, described, read) // fix_reversal.go: the loop goes on beside it, or ends
+		return
+	}
+	found, open := work.found, work.open
+	remains := found > 0 || work.requests || open > 0 || described
 	optional := 0
 	if !remains {
 		optional = e.optionalLeft(w, l, fp, read)
@@ -312,6 +316,10 @@ func (e *Engine) continueLoop(ctx context.Context, w registry.PRWork, l fixLoop,
 		e.endFixLoop(ctx, w, loopEnding{kind: "fix.capped", cause: causeCapped, msg: e.capWords(w, l, left) + "; " + callsText()})
 	case calls && !next:
 		e.endFixLoop(ctx, w, loopEnding{kind: "fix.needs_you", cause: causeNeedsYou, msg: "fix: " + callsText()})
+	case !remains && optional == 0 && work.defaulted > 0: // fix_defaults.go: what it keeps open is the defaults, yours to overturn
+		e.endFixLoop(ctx, w, loopEnding{kind: "fix.done", msg: fmt.Sprintf("the fix loop ends after %s: the re-review of %s keeps open only %s "+
+			"whose safer option the fixer took by default", textx.Count(w.Cycle, "fix cycle", "fix cycles"), textx.ShortSHA(head),
+			textx.Count(work.defaulted, "finding", "findings"))})
 	case !remains && optional == 0:
 		e.endFixLoop(ctx, w, loopEnding{kind: "fix.done", msg: fmt.Sprintf("the fix loop ends clean after %s: the re-review of %s found nothing",
 			textx.Count(w.Cycle, "fix cycle", "fix cycles"), textx.ShortSHA(head))})

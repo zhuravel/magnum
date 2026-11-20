@@ -822,3 +822,29 @@ func TestTheStatusCardSaysWhatToDoPerThreadForTheFactorysLoop(t *testing.T) {
 		t.Errorf("the fixer's words or magnum's loop row reach the card or the JSON:\n%s\n%s", card, js)
 	}
 }
+
+// The factory's fixer took the safer option of your call by default
+// (fix_defaults.go): the card lists it as information with its thread and
+// how to pick the other option, while the loop runs and after its idle end
+// alike; it is no call (nothing under the attention, no "decide").
+func TestTheStatusCardListsTheDefaultsTheFactorysFixersTook(t *testing.T) {
+	_, st, d, now := statusFixture(t)
+	f := newFixFactory(t, st, d.Layout)
+	link := "https://github.com/zhuravel/trial/pull/4#discussion_r4302867001"
+	want := "default taken at " + link + ": the fixer took the safer option of your call by default; `magnum fix zhuravel/trial#4 --decide " +
+		"4302867001=\"<your choice>\"` picks the other one"
+	for _, phase := range []string{registry.PRWorkReviewing, registry.PRWorkIdle} {
+		t.Run(phase, func(t *testing.T) {
+			_, pr := inspSeedPR(t, st, trialRepo, 4, store.PRReviewed, nil)
+			f.own(pr)
+			f.work(trialRepo, 4, phase, 2, nil)
+			f.file(trialRepo, 4, "loop.json", map[string]any{"work": 4, "started_at": now.Add(-time.Hour), "by": "autofix",
+				"defaults": []map[string]any{{"thread": 4302867001, "url": link, "priority": "P2", "place": "app/models/offer.rb:42",
+					"at": now.Add(-time.Minute)}}})
+			card, _ := statusCard(t, d, trialRepo+"#4")
+			if !strings.Contains(card, want) || strings.Contains(card, "decide magnum's") {
+				t.Errorf("the card lacks the default %q, or asks a call:\n%s", want, card)
+			}
+		})
+	}
+}

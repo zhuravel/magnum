@@ -33712,6 +33712,93 @@ skill versions); people add theirs to the sections before it, at the end of the 
     reads it.
   - Daemons: `magnum factory install --drain` for the factory's code; `magnum daemon-restart --drain` for the CLI's
     status card and magnum's daemon on the same build (no behaviour of magnum's daemon changed in the fix round).
+- **The fixer takes the safer option of an author's call and goes on, and a colleague's change request gets one
+  answer and a new review request** (2026-11-20, the operator's decision of 2026-11-19, his own answer "do as
+  recommended": on an (a)/(b) call with a clearly smaller, safer option the fixer takes it, builds it, says so in its
+  reply, and he can overturn it; it still stops for new storage, for reversing one of his own decisions and for two
+  reviewers who disagree; when every inline thread of a colleague's review that requests changes or comments has an
+  answer, one reply under its summary lists each thread's outcome, and magnum asks that colleague to review again, as
+  the factory App). A fixer left 8 calls under Needs you; most were (a)/(b) choices with one clearly smaller, safer
+  option (keep the live behavior, add a review blocker instead of supporting a rare case, keep a view as it is), the
+  loop held on them for hours, and he later took the safer option on every one; two really were his (a new column, a
+  reversal of a decision he had recorded). And a colleague's change request had a summary and 11 inline threads: the
+  first fixer judged that the summary asked for nothing beyond its threads and posted no reply, as the skill said;
+  every thread got its answer during the loop, but only a reply closes a person's item, so from the next cycle on the
+  summary was `waits`, every later fixer left it, the look raised it ("1 item the fixer left needs you"), the change
+  request still blocked the PR, and nobody asked the colleague to look again.
+  - The rule (skills/magnum-fix/SKILL.md, section 4, step 7, under the policy's opening, so a `held` thread is never
+    defaulted). When the prompt allows it, a call of step 6 (a P0 to P2 whose Fix ends with the author's call, or an
+    external item's product or business-logic choice) whose options include one that is clearly smaller and safer,
+    and that is in none of the stop classes, is the fixer's: it takes that option, builds it, replies in its thread
+    and lists it under a new report section, `## Defaults taken`, never under `## Needs you`. Clearly smaller and
+    safer: it changes less than every other option, risks less, and leaves out nothing the author could not add later
+    with one more fix (it keeps today's behavior, refuses a rare case with a clear message, or defers a cosmetic or
+    reporting change), with three examples. Today's behavior is the base branch's, never the PR's own code the
+    finding says is wrong, and on a P0 or P1 only an option that removes the harm can be the default (FA1). The stop
+    classes stay under Needs you: new storage (a schema change, a migration, a new persisted field or record),
+    reversing one of the operator's decisions (one the PR, its ADRs or the repository's decision records name as his),
+    and two reviewers who disagree, which the fixer's files show as magnum's finding and another reviewer's thread on
+    the same lines pulling two ways, or, in a held cycle, a local round's finding and the review's finding on the same
+    lines (FA4; a reversal is the loop's own and held). Unsure: Needs you.
+  - The skill's other rules (FA2). Step 5 (`not a bug` or `won't fix` on a blocking finding: no reply, Needs you) now
+    says a default is no such verdict, though it keeps today's behavior: step 7 replies to it. Step 6's author's call
+    keeps its words and ends saying that step 7 may take the safer option instead, as does the external items' product
+    choice. Section 6 adds the default's reply, which starts with the form of what the fixer did (`Won't fix: default
+    taken: …` for today's behavior kept, `Fixed in <sha7>: … Default taken: …` for a change) and names the other
+    option and how the author picks it (`magnum fix <PR URL> --decide <thread>="<the other option>"`); a default's
+    thread stays open, where the author may still pick. "Reply nowhere else" stands: the default's reply is in the
+    finding's own thread, which section 6 replies in. Section 7's report has six sections.
+  - Where it applies (FA5). The rule applies only when the prompt says so (agents.FixPromptInput.TakeDefaults, the
+    fix prompt's `{{if .TakeDefaults}}` sentence): the factory's fixer gets it (fixerInput, not in its CI fix or merge
+    alone), magnum's own fix job (internal/engine, whose loop reads no such section) does not, so its fixers leave
+    every call under Needs you as before. No non-test file of internal/engine changed. Row:
+    TestOnlyAFixPromptThatSaysSoLetsTheFixerTakeADefault (internal/agents).
+  - The loop (fix_defaults.go). The report parser reads `## Defaults taken` (fixwork.FixReport.Defaults, after the
+    optional calls; a report without it reads as before) and `## Other reviewers` (FixReport.Others). The settle takes
+    each default whose thread it can place as an author's call of magnum's (the review file, else GitHub's first
+    comment of the thread on the settle's one read) or another reviewer's item the fixer was handed, never a thread
+    the loop holds; any other entry holds as a Needs you entry does, as an optional call's does. The loop records it
+    (fixLoop.Defaults: thread, link, priority, place and when the settle took it), carried by the next loop as the
+    optional calls are; it is none of keepgoing's records: not carried as a call, not held, not in Calls. fixerCalls
+    dates its thread from the settle, so your own word there after it is a decision (DecisionIn), and a default whose
+    thread the next file hands the fixer as your decision is dropped from the record: the fixer builds your choice.
+    fix.defaults names the defaults by link at the settle and, as information, at every end of the loop that took them.
+  - What magnum's judge sees (FA3). The default's reply in the thread, classed by its first words as any of the
+    fixer's (pipeline.ClassifyReply: `won't fix`, or `fixed`): a reasoned decline it honours unless it proves the
+    reason wrong (its skill's "answered"), or a fix it checks. Neither its prompt nor postreview needs a word for it
+    (TestTheReReviewReadsADefaultsReplyAsTheAuthorsSideAnswer pins the classes). When it keeps the finding open, its
+    skill has it say why in the thread (a rebuttal), which is how the loop tells it.
+  - The re-review's counts (FA3, FA11). In the one place where keepgoing counts out the reversals (reviewLeftOf, which
+    both continueLoop and continueBeside read; foundBeside unchanged), each default the re-review keeps open (its
+    thread unresolved, its latest comment magnum's rebuttal after the default: defaultsKept) is counted out of the
+    review's open findings at its priority (or of their number, without priorities), once, when the review is the
+    posted round's (the id in the round end's link and the summary's, neither 0). It is no work for a next cycle, and
+    REQUEST_CHANGES made only for such defaults, or for them and reversals, starts none. A default the review
+    honoured is not in its open counts, so it is not counted out (counting it would count out another finding). The
+    loop's end lists the defaults as information; with nothing else left it ends as done, "keeps open only 1 finding
+    whose safer option the fixer took by default". A review that is not the posted round's counts nothing out, as
+    before.
+  - --decide (FA13). While the loop runs (at work, in its re-review, its next cycle in line), `magnum fix --decide` on a
+    default's thread is refused with nothing posted, in the held thread's words and for its reason (a gh fixer at
+    work would take your reply for its own word, fixBusy). After the loop's end it takes the thread, posts your
+    reply and queues a fix, though magnum's review of the head found nothing (decidesDefaults: every decided thread a
+    default's; the clean review's start then counts magnum's threads that hold your decision as work, othersOrMerge
+    and othersAlone, so the fixer builds it). A first cycle still in line takes it, as keepgoing's rule does.
+  - The screen and `magnum status`. factoryread reads the defaults from loop.json (FixLoop.Defaults); the status card
+    lists each as "default taken at <link>: the fixer took the safer option of your call by default; `magnum fix
+    <pr> --decide <thread>="<your choice>"` picks the other one", while the loop runs and after it ended; the factory
+    screen's long form of the PR ends with them, with their links (fixwork.DefaultsWords). No call card, no
+    attention.
+  - Rows, each failing first, with its mutant: TestTheFixSkillTakesTheSaferOptionOfACallByDefault (the section's
+    words removed; the rule placed before the held sentence), TestADefaultTakenHoldsNothingBesideACall and
+    TestADefaultTakenAloneEndsTheLoopQuietly (the default counted as a call: today's end), TestADefaultOnAFindingThatIsNoCallHoldsAsACall
+    (the call check cut), TestARereviewThatKeepsOnlyADefaultOpenEndsTheLoop (the open default counted as work; the
+    posted round's review not checked; an honoured default counted out), TestAChangeRequestForADefaultAloneStartsNoCycle
+    (the event read alone), TestAReversalAndADefaultAloneEndTheLoopOnTheReversal (the default counted as work beside
+    the reversal), TestDecideOnADefaultWaitsForTheLoopsEndAndThenTakesIt (no refusal while the loop runs; a clean
+    review refusing the decide; a decision in magnum's thread no work), TestTheStatusCardListsTheDefaultsTheFactorysFixersTook
+    (the card or factoryread not reading them), TestAPRRowListsTheDefaultsTheFixersTook and
+    TestParseFixReportReadsTheDefaultsTakenAndTheOtherReviewers.
 
 ## Learned rules
 
