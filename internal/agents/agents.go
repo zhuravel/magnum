@@ -35,6 +35,7 @@ import (
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/scratch"
 	"github.com/zhuravel/magnum/internal/store"
 )
 
@@ -256,6 +257,14 @@ type Deps struct {
 	// HookBin is the magnum binary the panes' hooks run; "" = the layout's
 	// (Layout.Binary). Without either, no pane gets the hook env.
 	HookBin string
+	// Scratch is the daemon's scratch space (scratch.New: the review
+	// daemon's root "r", the factory's "f"): every pane the Manager makes
+	// (EnsureWorkspace, EnsurePane) gets its checkout's and role's folder in
+	// it as TMPDIR, and a Claude pane as CLAUDE_CODE_TMPDIR too
+	// (withScratch); TidyScratch, a retire and SweepScratch empty and remove
+	// them. nil = no scratch folders (a CLI process, a test): the panes keep
+	// the TMPDIR they inherit.
+	Scratch *scratch.Space
 	// HookFailure receives the class of API error a Claude turn ended on,
 	// as the session's own StopFailure hook names it and its screen, read
 	// again (at once, and a second later when it did not show it yet),

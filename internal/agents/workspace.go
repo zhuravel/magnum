@@ -93,7 +93,10 @@ func roleNames(roles []config.Role) []Role {
 // role with an identity gets that identity's env instead of env's gh selection,
 // and a fix role whose identity does not resolve fails the call before herdr
 // is touched (see paneEnv). With the hook env, an agent role's pane also
-// names its agent as the key of its hook events (withAgentKey).
+// names its agent as the key of its hook events (withAgentKey). With a
+// scratch space (Deps.Scratch), every pane gets its folder there, the same
+// for the role in slotPath in every round, as TMPDIR (and a Claude pane as
+// CLAUDE_CODE_TMPDIR; withScratch).
 // Every newly assigned pane gets a sessions row (state starting, agent
 // name/kind or agent_kind "shell", pane/workspace/tab ids, cwd, env_json) and
 // is renamed "PR #N <role>" (TaggedPaneLabel; Deps.OwnerName's owner, such as a
@@ -117,7 +120,7 @@ func (m *Manager) EnsureWorkspace(ctx context.Context, pr store.PR, slotPath str
 		if err != nil { // before herdr is touched: no workspace is left half made
 			return Workspace{}, fmt.Errorf("agents: workspace pr %d: %w", pr.Number, err)
 		}
-		envs[Role(role.Name)] = penv
+		envs[Role(role.Name)] = m.withScratch(ctx, pr, role, slotPath, penv)
 	}
 	snap, err := m.d.Herdr.Snapshot(ctx)
 	if err != nil {
@@ -248,6 +251,7 @@ func (m *Manager) EnsurePane(ctx context.Context, pr store.PR, ws Workspace, slo
 	if err != nil {
 		return ws, fmt.Errorf("agents: %s pane pr %d: %w", r, pr.Number, err)
 	}
+	penv = m.withScratch(ctx, pr, role, slotPath, penv)
 	out := ws
 	out.Panes = make(map[Role]string, len(ws.Panes)+1)
 	maps.Copy(out.Panes, ws.Panes)

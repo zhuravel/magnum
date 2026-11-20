@@ -57,7 +57,7 @@ func (e *Engine) requiredCIRefusal(ctx context.Context, c store.RepoPR, r requir
 	case len(r.Failed) > 0:
 		return e.failsLikeTheBase(ctx, c, r.Failed, r.Running || len(r.Missing) > 0)
 	case len(r.Missing) > 0:
-		return ciAnswer{why: ciMissingRefusal, waits: true, state: pipeline.CIRunning}
+		return ciAnswer{why: ciMissingRefusal, waits: true, state: pipeline.CIRunning, missing: r.Missing}
 	case r.Running:
 		return ciAnswer{why: ciRunsRefusal, waits: true, state: pipeline.CIRunning}
 	}

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"testing"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
@@ -20,6 +21,7 @@ import (
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/launchd"
+	"github.com/zhuravel/magnum/internal/scratch"
 	"github.com/zhuravel/magnum/internal/textx"
 )
 
@@ -134,11 +136,15 @@ func refuseDaemonStart(c *Context, err error) {
 
 // daemonAppOptions are the App options of the daemon process. Daemon is set
 // here and nowhere else: the daemon owns daemon.log and is the only process
-// that rotates it.
+// that rotates it. So is its scratch space (the review daemon's root, "r",
+// on each checkout's volume; none for a dry run): its panes' TMPDIR.
 func daemonAppOptions(c *Context, o daemonOptions) app.Options {
 	opts := app.Options{DryRun: o.DryRun, LogLevel: o.LogLevel, Daemon: true}
 	if c.Stderr != os.Stderr {
 		opts.Stderr = c.Stderr // otherwise app mirrors to os.Stderr only when it is a terminal
+	}
+	if home := inspHome(); !o.DryRun && home != "" && !testing.Testing() { // a test binary never makes folders in the home folder
+		opts.Scratch = scratch.New(scratch.Review, home)
 	}
 	return opts
 }

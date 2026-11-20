@@ -497,7 +497,7 @@ func (c *Config) validateRepos() []error {
 			errs = append(errs, fmt.Errorf("repo %s: no [[watch]] covers it", r.Repo))
 		}
 		if c.PoolFor(r.Repo) != nil && r.worktreeKeys() {
-			errs = append(errs, fmt.Errorf("repo %s: has a [[pool]]; only no_findings_event, blocking_event, prepare, ready, ready_timeout, keep_approvals, stakes, max_simplifications, auto_approve_skip_authors, auto_approve_authors, allow_bot_authors, required_checks, ignore_checks, trackers, ci_dispatch and ci_dispatch_as apply to it (setup, teardown, wt_hooks, copy_files, strip_env and env configure per-PR worktrees; use the pool's)", r.Repo))
+			errs = append(errs, fmt.Errorf("repo %s: has a [[pool]]; only no_findings_event, blocking_event, prepare, ready, ready_timeout, keep_approvals, stakes, max_simplifications, auto_approve_skip_authors, auto_approve_authors, allow_bot_authors, required_checks, ignore_checks, trackers, ci_dispatch, ci_dispatch_as and ci_dispatch_colleagues apply to it (setup, teardown, wt_hooks, copy_files, strip_env and env configure per-PR worktrees; use the pool's)", r.Repo))
 		}
 		errs = append(errs, validateCheckGlobs("repo "+r.Repo, "required_checks", r.RequiredChecks)...)
 		errs = append(errs, validateCheckGlobs("repo "+r.Repo, "ignore_checks", r.IgnoreChecks)...)

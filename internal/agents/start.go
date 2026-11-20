@@ -140,6 +140,7 @@ func (m *Manager) StartAgent(ctx context.Context, pr store.PR, role config.Role,
 	if err != nil {
 		return fmt.Errorf("agents: start %s: %w", name, err)
 	}
+	m.ensureScratch(ctx, sess) // a pane whose folder an earlier session's retire removed
 
 	checkout := store.Deref(sess.Cwd)
 	if checkout == "" {

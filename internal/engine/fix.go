@@ -969,7 +969,8 @@ func sameWaitingLoop(cur, prev FixState) bool {
 // cancels ctx with no order: the loop's row stays in phase fixing, which
 // the next start ends (recoverFixes).
 func (e *Engine) runFix(ctx context.Context, job *fixJob) {
-	ctx = github.WithOp(ctx, opFix) // github_cost.go
+	ctx = github.WithOp(ctx, opFix)                         // github_cost.go
+	defer e.tidyScratch(context.WithoutCancel(ctx), job.pr) // scratch.go: the cycle's end, whichever way it ends
 	subject := job.subject()
 	if err := steps.ResetSubject(ctx, e.st, subject); err != nil {
 		e.log.Warn("fix: new step generation", "subject", subject, "err", err)

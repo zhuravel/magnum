@@ -10,6 +10,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/store/storetest"
 )
 
 // setCI changes what the fake GitHub reports for PR #n's head checks,
@@ -290,4 +291,61 @@ func TestTheStoredChecksKeepTheirPagesAndGitHubsMergeState(t *testing.T) {
 	if ci.Merge != "BLOCKED" || ci.Checks[0].URL != job || ci.Checks[1].URL != "" {
 		t.Fatalf("stored checks = %+v", ci)
 	}
+}
+
+// A list of the checks GitHub requires that an earlier build stored kept no
+// apps (P3-4 of the cisight review): until the 6-hour refresh any app's run
+// of a check counted outside the rollup where a rule binds it to one. The
+// list this build reads is marked as read with its apps (apps_read; apps
+// itself is left out when no rule binds an app, so it cannot tell): a list
+// without the mark is read again at the next poll, within the TTL, and
+// gets the apps; a marked list that binds no app is not read again before
+// the TTL.
+func TestARequiredChecksListOfAnEarlierBuildIsReadAgainForItsApps(t *testing.T) {
+	storetest.Parallel(t)
+	reads := func(h *harness) int { return h.gh.count("required:talkable/talkable@main") }
+	first := func(t *testing.T, apps map[string]int64) *harness {
+		t.Helper()
+		h := newHarness(t)
+		h.gh.required = map[string][]string{"talkable/talkable": {"Completion"}}
+		h.gh.requiredApps = map[string]map[string]int64{"talkable/talkable": apps}
+		h.open(prSpec{n: 1, head: "a1"})
+		h.startup()
+		h.tick()
+		if n := reads(h); n != 1 {
+			t.Fatalf("reads on the first sync = %d", n)
+		}
+		return h
+	}
+	t.Run("a list without the mark", func(t *testing.T) {
+		h := first(t, map[string]int64{"Completion": actionsApp})
+		at := store.FormatTime(h.clock.Now())
+		earlier := `{"branch":"main","checks":["Completion"],"known":true,"fetched_at":"` + at + `","checked_at":"` + at + `"}` // an earlier build's
+		if err := h.st.SetKV(h.ctx, store.KVRepoRequiredChecks("talkable/talkable"), earlier); err != nil {
+			t.Fatal(err)
+		}
+		h.advance(time.Minute)
+		h.tick()
+		if n := reads(h); n != 2 {
+			t.Fatalf("reads of a list without its apps = %d, want it read again at once", n)
+		}
+		if g, _, _ := h.st.GitHubRequiredChecks(h.ctx, "talkable/talkable"); g.Apps["Completion"] != actionsApp {
+			t.Fatalf("the list read again = %+v, want Completion bound to GitHub Actions", g)
+		}
+		h.advance(time.Hour)
+		h.tick()
+		if n := reads(h); n != 2 {
+			t.Fatalf("reads within the TTL once marked = %d", n)
+		}
+	})
+	t.Run("a marked list that binds no app", func(t *testing.T) {
+		h := first(t, nil)
+		for range 3 {
+			h.advance(time.Hour)
+			h.tick()
+		}
+		if n := reads(h); n != 1 {
+			t.Fatalf("reads within the TTL of a list that binds no app = %d, want none again", n)
+		}
+	})
 }

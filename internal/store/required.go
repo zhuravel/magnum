@@ -27,6 +27,16 @@ func KVRepoRequiredChecks(fullName string) string {
 type GitHubRequiredChecks struct {
 	Branch string   `json:"branch"`
 	Checks []string `json:"checks"` // contexts, i.e. check run names or status contexts
+	// Apps are the apps GitHub's rules bind checks to, by context: only
+	// that app's run of the check satisfies the rule (a ruleset's
+	// integration_id, the classic protection's app_id). A check absent
+	// here takes any app's run, and so does every check of a list read
+	// before the apps were kept.
+	Apps map[string]int64 `json:"apps,omitempty"`
+	// AppsRead marks a list read with its apps (Apps then says every
+	// binding, none when it is empty); a list without it was read before
+	// the apps were kept, and the poller reads it again at once.
+	AppsRead bool `json:"apps_read,omitempty"`
 	// Known is false when GitHub would not tell (403 on a private repository
 	// of a free plan, 404 without admin access to the branch protection).
 	Known     bool      `json:"known"`

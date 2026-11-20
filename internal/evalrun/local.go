@@ -515,7 +515,7 @@ func (d Deps) runLocalRound(ctx context.Context, cfg *config.Config, layout path
 	if logger == nil {
 		logger = app.NewLogger(nil, d.Stderr, slog.LevelWarn)
 	}
-	a, err := app.New(cfg, layout, app.Options{AgentTag: tag, Stderr: d.Stderr, Logger: logger, Runner: d.Runner})
+	a, err := app.New(cfg, layout, app.Options{AgentTag: tag, Stderr: d.Stderr, Logger: logger, Runner: d.Runner, Scratch: d.Scratch})
 	if err != nil {
 		return pipeline.RoundResult{}, err
 	}

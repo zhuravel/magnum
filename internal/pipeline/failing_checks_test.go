@@ -189,3 +189,60 @@ func TestFailingChecksLeaveOutACheckPage(t *testing.T) {
 		t.Fatalf("failing checks = %+v, want %+v", got.Checks, want)
 	}
 }
+
+// A required check that failed in a run GitHub's rollup leaves out (a run
+// of the CI workflow started by hand on the PR's branch) is in the record
+// the engine keeps of the head (store.KVPRHeadChecks), which the
+// approval's CI gate holds on (P3-3 of the cisight review): the judge's
+// failing-checks.json takes the same view of the head, from that record
+// (store.WithHeadChecks), and reads nothing of GitHub for it. The run's
+// page stays out, and a record of another head adds nothing.
+func TestFailingChecksTakeTheRequiredCheckReadOutsideTheRollup(t *testing.T) {
+	at := t0.Add(-10 * time.Minute)
+	lint := store.CheckResult{Name: "Lint", State: store.CheckPassed, Workflow: "CI", WorkflowFile: "ci.yml", At: at}
+	completion := store.CheckResult{Name: "Completion", State: store.CheckFailed, Workflow: "CI", WorkflowFile: "ci.yml", At: at,
+		URL: "https://github.com/talkable/talkable/actions/runs/71/job/1"}
+	for _, tc := range []struct {
+		name string
+		head string
+		want bool
+	}{
+		{name: "the head's record", head: target, want: true},
+		{name: "another head's record", head: head2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.setCI(store.CIStatus{SHA: target, State: "SUCCESS", Total: 1, Complete: true, Checks: []store.CheckResult{lint}})
+			h := store.HeadChecks{Head: tc.head, Reads: []store.HeadCheckRead{{Entry: "Completion", At: at, Runs: []store.CheckResult{completion}}}}
+			if err := e.st.SetKV(e.ctx, store.KVPRHeadChecks(e.pr.ID), h.Value()); err != nil {
+				t.Fatal(err)
+			}
+			e.ag.behaviors[agents.RoleJudge] = []behavior{e.judgePosts(821, "COMMENTED", "COMMENT").behavior(t)}
+			res, err := e.r.RunRound(e.ctx, e.input(KindInitial))
+			if err != nil || res.Outcome != OutcomePosted {
+				t.Fatalf("RunRound = %+v, %v", res, err)
+			}
+			path := filepath.Join(res.ReportDir, FailingChecksFile)
+			b, err := os.ReadFile(path)
+			if !tc.want {
+				if !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("%s: %v (%s), want none for another head's record", FailingChecksFile, err, b)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got FailingChecks
+			if err := json.Unmarshal(b, &got); err != nil {
+				t.Fatalf("%s: %v\n%s", path, err, b)
+			}
+			want := completion
+			want.URL = ""
+			if !reflect.DeepEqual(got.Checks, []store.CheckResult{want}) || got.HeadSHA != target || !got.Complete {
+				t.Fatalf("%s = %+v, want the failed Completion read outside the rollup", FailingChecksFile, got)
+			}
+			mustContain(t, "judge prompt", e.ag.submitsFor(agents.RoleJudge)[0].Text, "\nfailing_checks: "+path+"\n")
+		})
+	}
+}

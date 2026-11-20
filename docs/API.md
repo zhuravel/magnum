@@ -73,6 +73,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [prview](#prview) | Package prview is a PR of magnum's registry as magnum's screens draw it: the head's CI (CI) and the findings of magnum's last posted review (Findings, Held), so the PR board's CI and FINDINGS columns and the factory screen's say the same of a PR. |
 | [relay](#relay) | Package relay is magnum-relay, the small service that receives a GitHub App's webhook deliveries and keeps them for magnum's daemon, which sleeps behind NAT and cannot receive them itself. |
 | [reveal](#reveal) | Package reveal brings the herdr client to the front of the user's terminal: focus the existing client when there is one, otherwise open a new tab or window running `herdr --session <name>`. |
+| [scratch](#scratch) | Package scratch keeps the agents' scratch work (scratch packages and worktrees, probes' builds, copies of the repository, installs, caches and Claude Code's per-session scratchpads) on the volume of the checkout each agent works in, in a folder magnum empties after each round and removes once no live session owns it (DECISIONS "Agents' scratch work goes to a folder on the checkout's volume that magnum removes"). |
 | [scrub](#scrub) | Package scrub masks the secrets, emails and host names in text before magnum keeps or shows it. |
 | [settings](#settings) | Package settings is the core of the settings screen (`magnum settings`): the typed allowlist of the settings it may change (Fields), what the user config says for each (Snapshot), the roles a draft resolves to after a restart (Preview), and the save: the draft becomes in-place edits of ~/.config/magnum/config.toml (internal/confedit), checked as `magnum config` checks a file, shown as a diff (Plan), then written atomically with the previous file kept in the config history (Commit), and the daemon asked to restart on it when idle (RequestRestart). |
 | [slots](#slots) | Package slots manages the checkouts magnum reviews in: the Talkable pool slots (~/Projects/talkable.reviewN, provisioned once with bin/worktree-setup and reused) and per-PR worktrees for small repositories, next to the repository's main clone whatever it is named (~/Projects/<owner>-<name>__worktrees/pr-N). |
@@ -499,6 +500,19 @@ const (
 	// of, newest first by name.
 	RecoverIDHeads = 300
 )
+const (
+	EventScratchBegin   = "scratch.begin"
+	EventScratchOK      = "scratch.ok"
+	EventScratchFail    = "scratch.fail"
+	EventScratchRefused = "scratch.refused"
+	EventScratchNone    = "scratch.none"
+)
+    The events of the scratch folders: one removal's begin, its end and its
+    failure, and a path refused before anything was removed (info, info, warn,
+    warn), each with the path, its size in bytes and what the removal did
+    (empty, remove, sweep), never its contents; and a pane that gets no folder
+    (warn: its agent writes its scratch where it did before).
+
 const (
 	CodexHookMissing  = "missing"  // no SessionStart hook names HerdrSessionHook
 	CodexHookDisabled = "disabled" // every such hook's [hooks.state] entry has enabled = false
@@ -1649,6 +1663,14 @@ type Deps struct {
 	// HookBin is the magnum binary the panes' hooks run; "" = the layout's
 	// (Layout.Binary). Without either, no pane gets the hook env.
 	HookBin string
+	// Scratch is the daemon's scratch space (scratch.New: the review
+	// daemon's root "r", the factory's "f"): every pane the Manager makes
+	// (EnsureWorkspace, EnsurePane) gets its checkout's and role's folder in
+	// it as TMPDIR, and a Claude pane as CLAUDE_CODE_TMPDIR too
+	// (withScratch); TidyScratch, a retire and SweepScratch empty and remove
+	// them. nil = no scratch folders (a CLI process, a test): the panes keep
+	// the TMPDIR they inherit.
+	Scratch *scratch.Space
 	// HookFailure receives the class of API error a Claude turn ended on,
 	// as the session's own StopFailure hook names it and its screen, read
 	// again (at once, and a second later when it did not show it yet),
@@ -2423,14 +2445,17 @@ func (m *Manager) EnsureWorkspace(ctx context.Context, pr store.PR, slotPath str
     selection, and a fix role whose identity does not resolve fails the call
     before herdr is touched (see paneEnv). With the hook env, an agent role's
     pane also names its agent as the key of its hook events (withAgentKey).
-    Every newly assigned pane gets a sessions row (state starting, agent
-    name/kind or agent_kind "shell", pane/workspace/tab ids, cwd, env_json)
-    and is renamed "PR #N <role>" (TaggedPaneLabel; Deps.OwnerName's owner,
-    such as a factory's "PR-12345", in place of "PR #N"); a new workspace whose
-    root pane cannot be recorded is closed again (nothing else would find it).
-    Live rows whose pane is gone are marked lost first, keeping their session_id
-    for ResumeID. Pane envs are stored in sessions.env_json, so they must not
-    carry secrets (identity.Source.Env never does).
+    With a scratch space (Deps.Scratch), every pane gets its folder there,
+    the same for the role in slotPath in every round, as TMPDIR (and a Claude
+    pane as CLAUDE_CODE_TMPDIR; withScratch). Every newly assigned pane gets
+    a sessions row (state starting, agent name/kind or agent_kind "shell",
+    pane/workspace/tab ids, cwd, env_json) and is renamed "PR #N <role>"
+    (TaggedPaneLabel; Deps.OwnerName's owner, such as a factory's "PR-12345",
+    in place of "PR #N"); a new workspace whose root pane cannot be recorded
+    is closed again (nothing else would find it). Live rows whose pane is
+    gone are marked lost first, keeping their session_id for ResumeID.
+    Pane envs are stored in sessions.env_json, so they must not carry secrets
+    (identity.Source.Env never does).
 
 func (m *Manager) FallbackModel(ctx context.Context, s store.Session, tried []string) (string, bool)
     FallbackModel is the model session s switches to next: the first of its
@@ -2764,6 +2789,9 @@ func (m *Manager) RunShell(ctx context.Context, pr store.PR, role config.Role, p
     The role's session (agent_kind "shell") becomes live with last_prompt_at;
     the run row is the caller's. An agent role is refused with an error.
 
+func (m *Manager) ScratchSpace() *scratch.Space
+    ScratchSpace is the Manager's scratch space (Deps.Scratch; nil for none).
+
 func (m *Manager) SetHookSocket(path string)
     SetHookSocket sets the hook socket (Deps.HookSocket) that every pane the
     Manager makes from now on names, with the binary, as MAGNUM_HOOK_SOCKET
@@ -2924,6 +2952,19 @@ func (m *Manager) Submit(ctx context.Context, run store.Run, text string) error
     its title lacks Title (nameAgent). A shell role refuses with ErrNotAgent
     (see RunShell).
 
+func (m *Manager) SweepScratch(ctx context.Context, checkouts []string) error
+    SweepScratch removes, in the space's roots (those of the folders of the
+    starting, live and lost sessions and those of checkouts, the configured
+    checkouts the caller lists), every folder no such session owns, this process
+    does not hold and that is at least scratch.MinAge old: a folder left by
+    a crash, a pane of a daemon before this one, a session retired while its
+    removal failed. The daemons run it off their loops after their reconcile
+    read the live panes, at their start and daily, on their own context:
+    once ctx ended it removes no folder more, and a removal it began still
+    records its end (its events are written past ctx). Nothing outside the roots
+    is touched (a folder under the system's temp directory, a Claude temp folder
+    outside them). Without a space it does nothing.
+
 func (m *Manager) SwitchModel(ctx context.Context, s store.Session, model, reason string) error
     SwitchModel switches the idle agent of session s to model with its kind's
     switch_model command (claude: `/model <model>`) typed into its pane.
@@ -2964,6 +3005,16 @@ func (m *Manager) Tell(ctx context.Context, run store.Run, text string) error
     last_prompt_at set (so the turn the text starts is not taken for someone
     typing). A run without a live agent session fails with ErrNoSession
     (ErrNotAgent for a shell role's pane).
+
+func (m *Manager) TidyScratch(ctx context.Context, pr store.PR) error
+    TidyScratch tidies the scratch folders of pr's sessions at the end of
+    a round, a local review round or a fix cycle: a folder whose owner (a
+    starting, live or lost session of any PR) is at work stays as it is;
+    one whose owners are all idle is emptied, keeping the directories a live
+    process holds (scratch.Space.Empty), so the next round starts with an
+    empty folder; one no such session owns (its sessions parked or closed) is
+    removed whole. Each removal is a step with its begin and its end or failure
+    (EventScratchBegin ...). Without a space it does nothing.
 
 func (m *Manager) TookNoPrompt(ctx context.Context, s store.Session) bool
     TookNoPrompt reports whether live Codex session s never took a prompt
@@ -3887,6 +3938,8 @@ type App struct {
 	AgentTag string
 	// Mise is Options.Mise.
 	Mise string
+	// Scratch is Options.Scratch, the agents manager's scratch space.
+	Scratch *scratch.Space
 	// HookSocket is Options.HookSocket: the pane agents' managers the
 	// engine makes (engine.FromApp) take it too.
 	HookSocket string
@@ -4017,6 +4070,13 @@ type Options struct {
 	// and no pane gets either: the CLI, a dry run, a tagged App, a daemon
 	// whose socket path is too long or whose listener failed.
 	HookSocket string
+	// Scratch is the daemon's scratch space (scratch.New): the review
+	// daemon's ("r"), set by the daemon command, or the factory's ("f") for
+	// its local review rounds' App (evalrun.Deps.Scratch). The agents
+	// manager gives every pane it makes its folder there as TMPDIR
+	// (agents.Deps.Scratch). nil = none: the CLI, a dry run, an eval
+	// replay.
+	Scratch *scratch.Space
 }
     Options tune New.
 
@@ -5934,6 +5994,13 @@ func (c *Config) CIDispatchAs(fullName string) string
     re-run a run of an own PR's head that started no job (ci_dispatch_as),
     "" when none does: the look does both as the watch's poll identity, else its
     identity.
+
+func (c *Config) CIDispatchColleagues(fullName string) bool
+    CIDispatchColleagues reports whether magnum starts the CIDispatch workflow
+    of repository fullName ("owner/name", any case) on a colleague's PR whose
+    automatic approval waits for nothing but a required check's missing run,
+    its review of the head being clean (ci_dispatch_colleagues; true unless the
+    [[repo]] block sets it false). It starts nothing where CIDispatch is "".
 
 func (c *Config) CommentIdentity(fullName string) (*Watch, *Identity, error)
     CommentIdentity is the watch that covers repository fullName
@@ -8125,6 +8192,15 @@ type Repo struct {
 	// look's rule 11, under autofix = "open"). "" (the default) does both
 	// as the poll identity.
 	CIDispatchAs string `toml:"ci_dispatch_as"`
+
+	// CIDispatchColleagues says whether magnum also starts the CIDispatch
+	// workflow on a PR that is not the operator's (see
+	// Config.CIDispatchColleagues): once per head, as CIDispatchAs, when
+	// the PR is no draft and no fork, magnum's review of its head is clean,
+	// and the required check's missing run is all that holds its automatic
+	// approval. nil (unset) is true, the operator's decision of
+	// 2026-11-19; it does nothing without CIDispatch and auto_approve.
+	CIDispatchColleagues *bool `toml:"ci_dispatch_colleagues"`
 }
     Repo is a [[repo]] block: the repository's verdicts (any watched repository,
     pooled or not) and setup for the per-PR worktrees of a repository
@@ -9679,6 +9755,11 @@ const EventMemoryPressure = "machine.memory_pressure"
     run of critical goes out at its first critical sample). A sample whose level
     is unknown changes nothing.
 
+const EventReportCap = "round.report_cap"
+    EventReportCap is the warning of a round whose report folder passed
+    scratch.ReportCap at its end: it names the agents' folders the round's end
+    removes, with their sizes.
+
 const EventSharedFailure = "agents.shared_failure"
     EventSharedFailure is recorded (warn) when two or more PRs' agent launches
     ended with the same pane line within sharedFailureWindow, once per line
@@ -10605,6 +10686,13 @@ type Agents interface {
 	// CloseRetiredPanesIn is CloseRetiredPanes over a snapshot the
 	// reconcile took once for every PR with a pane (closeLeftoverPanes).
 	CloseRetiredPanesIn(ctx context.Context, pr store.PR, snap herdr.Snapshot) error
+	// TidyScratch empties the scratch folders of the PR's idle panes and
+	// removes those no live session owns, at the end of a round or a fix
+	// cycle (tidyScratch); SweepScratch removes the orphan folders of the
+	// scratch roots of checkouts and of the live sessions' folders, at the
+	// reconcile after the start and daily (sweepScratch).
+	TidyScratch(ctx context.Context, pr store.PR) error
+	SweepScratch(ctx context.Context, checkouts []string) error
 	// ClearShellPanes makes sure, before a round's checkout switches the
 	// slot at checkout, that no command runs in the PR's shell panes there:
 	// an own leftover is stopped, anything else holds the round
@@ -14161,6 +14249,11 @@ type Deps struct {
 	// agents that stay open); nil = none.
 	Progress func(format string, args ...any)
 	Warn     func(format string, args ...any)
+	// Scratch is the scratch space of a local round's panes (RunLocal's
+	// app: app.Options.Scratch): the factory daemon's own, so its sweep
+	// never takes a folder a round of its holds. nil = none (`magnum eval`,
+	// the skill gate's replays: their panes keep the TMPDIR they inherit).
+	Scratch *scratch.Space
 
 	// Has unexported fields.
 }
@@ -17384,6 +17477,11 @@ type Runtime interface {
 	TellFixer(ctx context.Context, id, text string) error
 	ParkFixer(ctx context.Context, work int64) error
 	FixerTyped(ctx context.Context, id string) bool
+	// TidyFixer tidies the scratch folder of a PR work's fixer at its
+	// cycle's end; SweepScratch sweeps the factory's scratch roots
+	// (scratch.go).
+	TidyFixer(ctx context.Context, work int64) error
+	SweepScratch(ctx context.Context, checkouts []string) error
 	UseHookSocket(path string)
 	Wake(ctx context.Context, ev agenthooks.Event)
 	WaitWakes()
@@ -18632,6 +18730,11 @@ func (r *Registry) MarkDelivered(ctx context.Context, id int64, delivered string
     Settling an entry with the verdict it already has is not an error;
     a different verdict is ErrConflict, and a missing entry ErrNotFound.
 
+func (r *Registry) OpenCycles(ctx context.Context) ([]Cycle, error)
+    OpenCycles returns the review rounds that have not ended, a task's and a PR
+    work's alike, in the order they began: the local rounds in flight (a round
+    that runs, or one set aside to run again in its cycle).
+
 func (r *Registry) OpenEffects(ctx context.Context) ([]Effect, error)
     OpenEffects returns the effects still begun, oldest first: the ones a
     restart must settle by running each one's guard again.
@@ -19377,6 +19480,11 @@ type Deps struct {
 	CodexOverrule func(ctx context.Context) (time.Time, error)
 	Clock         func() time.Time
 	Log           *slog.Logger
+	// Scratch is the factory's scratch space (scratch.New, root "f"),
+	// which the daemon shares with its local review rounds' apps: every
+	// pane the runtime's agents manager makes gets its copy's and role's
+	// folder there as TMPDIR (agents.Deps.Scratch). nil = none.
+	Scratch *scratch.Space
 }
     Deps are the runtime's collaborators. Config, Herdr, Store,
     Registry and Runner are required. Store is the factory's agents store
@@ -19963,6 +20071,12 @@ func (r *Runtime) StartOver(ctx context.Context, t registry.Task, a registry.Att
     nothing and answers the drain's *WaitError: the role stays lost, and the
     stage applies your answer once the drain is lifted.
 
+func (r *Runtime) SweepScratch(ctx context.Context, checkouts []string) error
+    SweepScratch sweeps the factory's scratch roots (agents.Manager.
+    SweepScratch): those of checkouts, the factory's copies and fix checkouts,
+    and those of its live sessions' folders. Its local review rounds' folders
+    are held by the same space while their round runs.
+
 func (r *Runtime) Talk(ctx context.Context, t registry.Task, prompt string) (string, error)
     Talk starts or finds task t's liaison (LiaisonRole, on a row of its own:
     liaisonRow) and returns its pane. A live liaison whose agent herdr shows
@@ -19993,6 +20107,12 @@ func (r *Runtime) Talk(ctx context.Context, t registry.Task, prompt string) (str
 func (r *Runtime) TellFixer(ctx context.Context, id, text string) error
     TellFixer types text into the turn of the fixer's run id (the time-up line),
     as part of that turn.
+
+func (r *Runtime) TidyFixer(ctx context.Context, id int64) error
+    TidyFixer tidies the scratch folder of PR work id's fixer at its cycle's end
+    (agents.Manager.TidyScratch over the work's owner row): emptied while its
+    pane lives and its agent is not at work, removed once its session retired.
+    A work with no row has nothing to tidy.
 
 func (r *Runtime) TouchedSince(ctx context.Context, t registry.Task, since time.Time) (string, error)
     TouchedSince names who could have changed task t's copy since the time
@@ -22559,13 +22679,16 @@ func (r *CIRun) Running() bool
     progress); false for nil, no run.
 
 type CIStart struct {
-	Head     string    `json:"head"`
-	Workflow string    `json:"workflow"`
-	At       time.Time `json:"at,omitzero"`
-	Failed   string    `json:"failed,omitempty"`
-	Refused  string    `json:"refused,omitempty"`
-	Run      *CIRun    `json:"run,omitempty"`
-	Moved    time.Time `json:"moved,omitzero"`
+	Head         string    `json:"head"`
+	Workflow     string    `json:"workflow"`
+	At           time.Time `json:"at,omitzero"`
+	Failed       string    `json:"failed,omitempty"`
+	Refused      string    `json:"refused,omitempty"`
+	Run          *CIRun    `json:"run,omitempty"`
+	Moved        time.Time `json:"moved,omitzero"`
+	As           string    `json:"as,omitempty"`
+	Why          string    `json:"why,omitempty"`
+	EndedWithout time.Time `json:"ended_without,omitzero"`
 }
     CIStart is the look's start of a PR's CI workflow at Head: the workflow
     file, when it was asked (At: written before the call, so a start whose
@@ -22575,7 +22698,13 @@ type CIStart struct {
     zero), and its run as the poll last read it (Run: nil, none seen). Moved is
     when the look found that a run that failed was run again (a re-run by hand,
     someone's later start at the head: noteRunMoved), which Run is since;
-    the poll waits for it as for the start's (awaitCIRuns).
+    the poll waits for it as for the start's (awaitCIRuns). As and Why say who
+    started it and why where the automatic approval did, on a colleague's clean
+    PR (the engine's ci_clean.go): the identity, and "its review is clean and
+    the required check Completion has not run"; "" for the look's and a push's
+    starts. EndedWithout is when the automatic approval said that the start's
+    run on a colleague's PR ended without the required check it waits for (zero:
+    not said), once per head.
 
 type CallReport struct {
 	Path     string
@@ -24489,6 +24618,25 @@ type Check struct {
 }
     Check is one check run or commit status of a CIRollup.
 
+type CheckRun struct {
+	ID          int64
+	Name        string
+	Status      string
+	Conclusion  string
+	StartedAt   time.Time
+	CompletedAt time.Time
+	URL         string
+	AppID       int64
+	SuiteID     int64
+}
+    CheckRun is a check run as HeadCheckRuns lists it: its id, its name, its
+    status (queued, in_progress, completed, ...) and conclusion once completed
+    (success, failure, neutral, skipped, cancelled, timed_out, action_required,
+    ...), when it started and completed (zero for neither yet), its page (the
+    integrator's details_url, else html_url), the app that posted it (AppID:
+    GitHub Actions' for an Actions job) and its check suite (SuiteID):
+    a workflow run's (WorkflowRun.SuiteID) for an Actions job.
+
 type Client struct {
 	// Run executes gh. Required.
 	Run execx.Runner
@@ -24707,6 +24855,20 @@ func (c *Client) FirstParentChecks(ctx context.Context, owner, repo, sha string)
     query's variables. A missing repository or commit is an error matching
     ErrNotFound; a sha that is no full commit id is refused before any call.
 
+func (c *Client) HeadCheckRuns(ctx context.Context, owner, repo, sha string, names []string) (HeadCheckRuns, error)
+    HeadCheckRuns reads, at commit sha of owner/repo, what its check
+    rollup may leave out: every workflow's runs there (HeadRuns:
+    GET /repos/{o}/{r}/actions/runs filtered by head_sha, one page of 20),
+    whose branch, head repository and check suite tell whose run a check
+    run is, and for each of names, the check runs of that name (GET
+    /repos/{o}/{r}/commits/{sha}/check-runs?check_name=<name>&filter=all,
+    one page of 100 each), every suite's and every attempt's: 1 + len(names)
+    REST calls, the first failure ending the read. A name is a required check's
+    (the configuration's or GitHub's rules'), never a PR's text. The identity
+    needs read access to the repository's Actions and Checks (an App: Actions:
+    read and Checks: read). A sha that is no full commit id, or an empty name,
+    is refused before any call.
+
 func (c *Client) HeadRuns(ctx context.Context, owner, repo, sha string) ([]WorkflowRun, error)
     HeadRuns lists the runs of every workflow of owner/repo at commit sha,
     of any event, newest first, each with its event, its attempt and its
@@ -24826,6 +24988,11 @@ func (c *Client) RequiredChecks(ctx context.Context, owner, repo, branch string)
     403 (a private repository on a free plan) or 404 from the endpoint that
     would have to answer, logged at Debug (restProbe). Any other failure is an
     error.
+
+func (c *Client) RequiredChecksOf(ctx context.Context, owner, repo, branch string) (checks []RequiredCheck, known bool, err error)
+    RequiredChecksOf is RequiredChecks with the app each check is bound to,
+    read in the same calls: a check two rules name is listed once, bound to the
+    first rule's app.
 
 func (c *Client) RerunRun(ctx context.Context, owner, repo string, runID int64) error
     RerunRun re-runs every job of run id of owner/repo as the client's identity,
@@ -24993,6 +25160,15 @@ type GraphQLError struct {
 
 func (g *GraphQLError) UnmarshalJSON(b []byte) error
     UnmarshalJSON accepts GitHub's mixed string/number paths.
+
+type HeadCheckRuns struct {
+	Runs   []WorkflowRun
+	Checks map[string][]CheckRun
+}
+    HeadCheckRuns is what HeadCheckRuns read at a commit: every workflow's runs
+    there (Runs, as HeadRuns lists them, each with its branch, the repository
+    its head lives in and its check suite) and, by each name asked for,
+    the check runs of that name, every attempt (Checks).
 
 type IssueComment struct {
 	ID  int64  // REST comment id
@@ -25271,6 +25447,15 @@ type RepoRadar struct {
     RepoRadar is one non-archived repository of an organization or user with its
     open pull requests.
 
+type RequiredCheck struct {
+	Context string
+	AppID   int64
+}
+    RequiredCheck is a status check a branch requires (RequiredChecksOf):
+    its context and the app GitHub's rule binds it to (AppID: a ruleset's
+    integration_id, the classic protection's app_id), whose run alone satisfies
+    the rule; 0 for any app's.
+
 type Review struct {
 	DatabaseID  int64  // REST review id
 	State       string // APPROVED | CHANGES_REQUESTED | COMMENTED | DISMISSED | PENDING
@@ -25464,6 +25649,9 @@ type WorkflowRun struct {
 	Event      string
 	Attempt    int
 	Workflow   string
+	Name       string
+	HeadRepo   string
+	SuiteID    int64
 }
     WorkflowRun is a run of a workflow as DispatchedRuns, CommitRuns, RecentRuns
     and HeadRuns list it: its id, its status (queued, waiting, requested,
@@ -25471,9 +25659,12 @@ type WorkflowRun struct {
     failure, cancelled, timed_out, startup_failure, ...), its page and when
     GitHub created it; RecentRuns also says the commit, the branch and the
     event it ran for (the branch is a PR's text: never logged), and HeadRuns
-    the commit, the event, the run's attempt (Attempt: its run_attempt, 1, then
-    2 after a re-run) and its workflow's file in .github/workflows (Workflow:
-    "ci.yml"; "" for a run of no such file, GitHub's own dynamic runs).
+    the commit, the event, the run's attempt (Attempt: its run_attempt, 1,
+    then 2 after a re-run), its workflow's file in .github/workflows (Workflow:
+    "ci.yml"; "" for a run of no such file, GitHub's own dynamic runs), the name
+    its workflow declares (Name), its branch, the repository its head lives in
+    (HeadRepo, "owner/name": a fork's for a run of a fork's PR) and its check
+    suite (SuiteID), whose check runs are the run's jobs.
 
 func (r WorkflowRun) Done() bool
     Done reports whether r ended (completed, whatever its conclusion).
@@ -31073,6 +31264,17 @@ var HistoryTimeout = 2 * time.Minute
 var PrepassTimeout = 60 * time.Second
     PrepassTimeout bounds the pre-pass's git reads: the reviewers wait for it.
 
+var ReportDirs = []string{FactoryRoundDir}
+    ReportDirs are the folders magnum writes in a round's report directory
+    itself: FactoryRoundDir alone (WriteFactoryRound, which the engine runs
+    at a re-review's setup and again before its judge's prompt). Every other
+    writer puts files at the directory's top: the pipeline's inputs and the
+    roles' reports, post-review's review and replies, the fix loop's report,
+    description copies and CI files, the evidence; and the readers of old report
+    directories (the retro, the learn loop, eval's replays and the factory's
+    freeze of a local round) read those files. The scratch removal never takes a
+    folder of these (scratch.AgentFolders), nor a file.
+
 
 FUNCTIONS
 
@@ -33373,6 +33575,235 @@ func (o Outcome) String() string
 
 ```
 
+## scratch
+
+```text
+package scratch // import "github.com/zhuravel/magnum/internal/scratch"
+
+Package scratch keeps the agents' scratch work (scratch packages and worktrees,
+probes' builds, copies of the repository, installs, caches and Claude Code's
+per-session scratchpads) on the volume of the checkout each agent works in, in a
+folder magnum empties after each round and removes once no live session owns it
+(DECISIONS "Agents' scratch work goes to a folder on the checkout's volume that
+magnum removes").
+
+Each daemon has a root of its own at the top of a checkout's volume,
+<volume>/.ms/<name> (Review "r", Factory "f"), or <home>/.ms/<name> when
+the checkout is on the home folder's disk, and each pane a folder in it,
+<root>/<id>, whose id is fixed by the checkout and the role (Space.Dir):
+the pane's env names it as TMPDIR (and, for Claude Code, CLAUDE_CODE_TMPDIR),
+so it stays the same for the pane's life and for a session resumed in the same
+checkout. The path stays within MaxPath characters, macOS's own TMPDIR's length,
+because tools put Unix sockets under TMPDIR (Rails' Spring, DRb) and macOS
+caps a socket's path at 104 bytes. A root is never inside a checkout git sees:
+it is the top of a volume or the home folder, and a checkout lives below them.
+
+Everything this package removes is inside a root it checked (a real directory,
+no symlink, named .ms/<name>), and it removes through os.Root, so a symlink is
+removed as a link and never followed: a path that would resolve outside the root
+is refused (ErrRefused). The package is a leaf on the standard library.
+
+CONSTANTS
+
+const (
+	PhaseBegin   = "begin"
+	PhaseOK      = "ok"
+	PhaseFail    = "fail"
+	PhaseRefused = "refused"
+)
+    The phases of one removal (Step.Phase): its begin, its end (ok), its
+    failure, and a path refused before anything was removed.
+
+const (
+	WhatEmpty  = "empty"  // a live pane's folder emptied, its directories kept (Empty)
+	WhatRemove = "remove" // a folder no live session owns removed whole (Remove)
+	WhatSweep  = "sweep"  // an orphan folder a sweep removed (Sweep)
+	WhatReport = "report" // an agent's folder in a round's report folder (RemoveReportFolder)
+)
+    What a removal does (Step.What).
+
+const (
+	ReportFloor int64 = 16 << 20
+	ReportCap   int64 = 64 << 20
+)
+    The bounds of an agent's folder in a round's report folder (AgentFolders):
+    ReportFloor is the size under which a folder stays (a probe's script and
+    its output, evidence, screenshots: kilobytes), ReportCap the size of a
+    report folder past which the round's end warns, naming the agents' folders
+    it removes (copies of the repository, builds, installs and caches are
+    gigabytes). Neither is a key.
+
+const (
+	Review  = "r"
+	Factory = "f"
+)
+    The daemons' root names: each daemon makes, empties and sweeps only its own
+    root (Review's never sees a folder of Factory's, nor the reverse).
+
+const (
+	// Top is the folder at the top of a volume (or in the home folder) that
+	// holds the daemons' roots.
+	Top = ".ms"
+	// MaxPath is the longest scratch folder path a pane gets: macOS's own
+	// TMPDIR (/var/folders/xx/xxxxxxxx/T/) is 49 characters long, and a tool
+	// that puts a Unix socket under TMPDIR (Spring's spring-<uid>/<32-char
+	// hash>, DRb) must stay within macOS's 104 bytes.
+	MaxPath = 49
+)
+const (
+	EnvDir    = "MAGNUM_SCRATCH"
+	EnvTMPDIR = "TMPDIR"
+	// EnvClaude is where Claude Code keeps its per-session scratchpads and
+	// background tasks' output (claude-<uid>/<cwd slug>/<session>/...).
+	EnvClaude = "CLAUDE_CODE_TMPDIR"
+)
+    Env keys a pane's scratch folder is named by. EnvDir is magnum's own,
+    which the removal reads (sessions.env_json keeps it): never TMPDIR, which a
+    kind's or a role's env may set to something else.
+
+const MinAge = time.Hour
+    MinAge is how old a folder no live session owns must be before a sweep
+    removes it (Sweep): one a pane is being made for is younger.
+
+
+VARIABLES
+
+var ErrRefused = errors.New("scratch: refused")
+    ErrRefused is the error of a path outside a root this package checked,
+    a root that is a symlink or not named .ms/<name>, or a folder that is a
+    symlink: nothing is removed.
+
+
+FUNCTIONS
+
+func AgentFolders(dir string, own []string) (folders []Folder, total int64, err error)
+    AgentFolders lists the folders an agent left in report folder dir that
+    may go: every directory at dir's top whose name is none of own (the names
+    magnum writes there itself), that no top-level JSON file of dir (the round's
+    result, its evidence: at most resultLimit each) names as a path ("/<name>"
+    or "<name>/"), and whose size is over ReportFloor. total is the bytes of
+    the whole report folder. A file or a symlink at dir's top is never listed.
+    A dir that is not there lists nothing.
+
+func Env(dir string, claude bool) map[string]string
+    Env is the env that names dir as a pane's scratch folder: EnvDir and TMPDIR,
+    and CLAUDE_CODE_TMPDIR for a Claude Code pane (claude).
+
+func Human(n int64) string
+    Human renders a byte count for an event's message as the screens do
+    (tui.HumanBytes, which this leaf cannot import): "0", "812K", "34M", "1.3G".
+
+func ID(checkout, role string) string
+    ID is the folder id of role's pane in checkout: 8 base32 characters of the
+    sha256 of the cleaned checkout path and the role, the same for every round
+    and every pane of the role there.
+
+func RemoveReportFolder(dir string, f Folder, steps Steps) error
+    RemoveReportFolder removes f, one of AgentFolders' of report folder dir,
+    through an os.Root on dir (a symlink is removed as a link), with its steps.
+    A name that is not one entry of dir's top is refused.
+
+func Size(dir string) int64
+    Size is the bytes of the regular files under dir, never following a symlink
+    below it (doctor's sizes of the roots and the report folders); 0 for a dir
+    that is not there.
+
+
+TYPES
+
+type Folder struct {
+	Name, Path string
+	Bytes      int64
+}
+    Folder is an agent's folder in a round's report folder: its name there,
+    its path and its size.
+
+type Space struct {
+	// Has unexported fields.
+}
+    Space is one daemon's scratch: its root name, the home folder whose disk
+    keeps its roots in the home folder, and the folders it handed out in
+    this process (Ensure), which a sweep never removes while they are held.
+    Safe for concurrent use; a nil *Space has no scratch (Dir fails, Ensure does
+    nothing).
+
+func New(name, home string) *Space
+    New is the Space of the daemon whose root is name (Review, Factory),
+    with home the home folder.
+
+func (s *Space) Dir(checkout, role string) (string, error)
+    Dir is the scratch folder of role's pane in checkout: <Root>/<ID>.
+
+func (s *Space) Empty(dir string, steps Steps) error
+    Empty empties dir, the folder of a live pane whose agent is not at work:
+    it removes everything in it except the directories a live process may hold,
+    the folder itself and Claude Code's per-session tree (claude-<uid>/<cwd
+    slug>/<session>/<scratchpad or tasks>, or claude/...), whose files and
+    deeper folders go. A folder that is not there, or holds nothing to remove,
+    records no step. A root or a folder that is a symlink is refused (a
+    PhaseRefused step, ErrRefused).
+
+func (s *Space) Ensure(dir string) error
+    Ensure makes dir, a folder of this space's, and its root when they are not
+    there (0700 each), and holds it for this process: a sweep never removes a
+    held folder (Remove lets it go). A root or a folder that is a symlink is
+    refused (ErrRefused). A nil space does nothing.
+
+func (s *Space) Held(dir string) bool
+    Held reports whether this process handed dir out (Ensure) and has not
+    removed it since.
+
+func (s *Space) Name() string
+    Name is the space's root name ("" for a nil space).
+
+func (s *Space) Owns(dir string) bool
+    Owns reports whether dir is a folder of this space's (Split).
+
+func (s *Space) Remove(dir string, steps Steps) error
+    Remove removes dir whole, the folder of a pane whose session magnum retired
+    (no live process holds it), and lets it go (Held). A folder that is not
+    there records no step; a symlink is removed as a link.
+
+func (s *Space) Root(checkout string) (string, error)
+    Root is the space's root for a checkout: <its volume's top>/.ms/<name>,
+    or <home>/.ms/<name> when the checkout is on the home folder's disk.
+
+func (s *Space) Roots(dirs []string) []string
+    Roots are the distinct roots of dirs that are folders of this space's,
+    in the order they first come.
+
+func (s *Space) Split(dir string) (root, id string, ok bool)
+    Split is dir's root and id when dir is a folder of this space's:
+    <a root>/<id>, the root's last two elements .ms and the space's name.
+
+func (s *Space) Sweep(roots []string, keep func(dir string) bool, now time.Time, steps Steps) error
+    Sweep removes, in each of roots (the space's: a root checkRoot refuses
+    records a PhaseRefused step and is skipped), every entry keep does not keep,
+    this process does not hold (Ensure) and that is at least MinAge old at now
+    (its own modification time: a symlink's is the link's, removed as a link).
+    A root that is not there is skipped.
+
+func (s *Space) VolumeTop(path string) (top string, home bool, err error)
+    VolumeTop is the top of the volume path is on: the highest directory of
+    path's ancestors on path's device (its deepest existing ancestor's), or the
+    home folder when path is on the home folder's disk. home reports the latter.
+
+func (s *Space) WithDevice(dev func(path string) (uint64, error)) *Space
+    WithDevice is s with dev as its device lookup (tests: fake volumes).
+
+type Step struct {
+	Phase, What, Path string
+	Bytes             int64
+	Err               error
+}
+    Step is one phase of one removal, for the caller's begin/ok/fail events:
+    the path and its size before the removal, never its contents.
+
+type Steps func(Step)
+    Steps receives a removal's steps (nil = none).
+
+```
+
 ## scrub
 
 ```text
@@ -34011,6 +34442,11 @@ func DropGuard(pool config.Pool) mysqlx.Guard
     templates, with no common prefix or with a slot_name lacking {n} gets the
     zero Guard, which refuses everything.
 
+func FactoryCheckouts(cfg *config.Config, l paths.Layout) []string
+    FactoryCheckouts are the places the factory's agents work in: every copy
+    of a [[factory.repo]] (1 to its last, the fix copies included) and the fix
+    loop's checkouts in the data directory (l.FactoryCheckouts).
+
 func FindMainClone(ctx context.Context, git *gitx.Client, watch config.Watch, repo string) (mainClone string, found bool, err error)
     FindMainClone is MainClonePath with git as the client that discovers the
     clone: `magnum doctor` maps each watched repository to its clone as a round
@@ -34119,6 +34555,13 @@ func RenderMiseLocal(src []byte, strip []string, set map[string]string) ([]byte,
     its keys. A src that does not parse, or whose `env` is not a table ([[env]],
     a string), is ErrMiseLocal. An empty src renders the marker and an [env]
     table with set.
+
+func ReviewCheckouts(cfg *config.Config) []string
+    ReviewCheckouts are the places the review daemon's agents work in, as the
+    config lays them out: every pool slot (1 to max, at its slot_path) and every
+    watch's clone_root, under which its per-PR worktrees go. The scratch sweep
+    takes their volumes' roots (agents.Manager.SweepScratch), and doctor checks
+    which disk each is on.
 
 func SlotDBSlug(sl store.Slot) string
     SlotDBSlug is the database slug of a slot: slots.db_slug, else the slot
@@ -36226,6 +36669,10 @@ func KVPRGate(prID int64) string
     still working, a human in its panes, an unhealthy identity, ...); cleared
     when a round starts. Shown by `magnum status` as "waiting: <reason>".
 
+func KVPRHeadChecks(prID int64) string
+    KVPRHeadChecks holds the required checks magnum read at the PR's head
+    outside GitHub's rollup (HeadChecks as JSON), the last head's.
+
 func KVPRNoApprovalReview(prID int64) string
     KVPRNoApprovalReview holds the PR's latest review that magnum's judge posted
     as a comment although its identity would have approved a clean review,
@@ -36590,6 +37037,18 @@ func SeenCI(ci *CIStatus, head string, ignore []string) *CIStatus
     none of its checks (nil for nil); ci is never changed, and Rollup (GitHub's
     own counts, which the poll compares to tell a change) stays as read.
 
+func WithHeadChecks(ci *CIStatus, head string, h HeadChecks) *CIStatus
+    WithHeadChecks is ci, the stored checks of a PR whose head is head, with
+    the runs h read at that head outside GitHub's rollup added as the rollup's
+    contexts are: each run of an entry (h.Reads) whose check (CheckResult.Key)
+    ci does not hold, the counts tallied again, Total one more for each, and
+    State as the rollup's would read with them: FAILURE when one failed, else
+    PENDING when one runs (a rollup that fails stays FAILURE or ERROR), else
+    SUCCESS for a rollup of no checks; a rollup that passed stays as it was. ci
+    itself when h is of another head, ci is not head's whole list (Complete), or
+    h adds nothing; ci is never changed. It comes before ignore_checks (SeenCI):
+    a run ignore_checks names is left out as any other is.
+
 func (c *CIStatus) Tally()
     Tally sets Passed, Failed, Pending, Skipped and AllSkipped from Checks (and
     makes a nil Checks empty).
@@ -36875,6 +37334,16 @@ type GitHubPR struct {
 type GitHubRequiredChecks struct {
 	Branch string   `json:"branch"`
 	Checks []string `json:"checks"` // contexts, i.e. check run names or status contexts
+	// Apps are the apps GitHub's rules bind checks to, by context: only
+	// that app's run of the check satisfies the rule (a ruleset's
+	// integration_id, the classic protection's app_id). A check absent
+	// here takes any app's run, and so does every check of a list read
+	// before the apps were kept.
+	Apps map[string]int64 `json:"apps,omitempty"`
+	// AppsRead marks a list read with its apps (Apps then says every
+	// binding, none when it is empty); a list without it was read before
+	// the apps were kept, and the poller reads it again at once.
+	AppsRead bool `json:"apps_read,omitempty"`
 	// Known is false when GitHub would not tell (403 on a private repository
 	// of a free plan, 404 without admin access to the branch protection).
 	Known     bool      `json:"known"`
@@ -36886,6 +37355,43 @@ type GitHubRequiredChecks struct {
 }
     GitHubRequiredChecks is what the poller last read of the status checks a
     repository's default branch requires.
+
+type HeadCheckRead struct {
+	Entry string        `json:"entry"`
+	At    time.Time     `json:"at"`
+	Runs  []CheckResult `json:"runs,omitempty"`
+}
+    HeadCheckRead is one required entry's read at the head: the entry (a
+    check's name, or RequiredWorkflowPrefix and a workflow), when it was read,
+    and the newest run that counts for it (Runs: one for a check's name,
+    one of each workflow file a workflow entry matches; none: no run counted).
+
+func (r HeadCheckRead) Pending() bool
+    Pending reports whether a run r found has not finished: it is read again on
+    the CI poll's cadence.
+
+type HeadChecks struct {
+	Head  string          `json:"head"`
+	Start string          `json:"start,omitempty"`
+	Reads []HeadCheckRead `json:"reads,omitempty"`
+}
+    HeadChecks is what magnum read at a PR's head (Head) of the required checks
+    its stored checks have no run of: one read per required entry (Reads),
+    and Start, the fingerprint of magnum's start of the PR's CI workflow at the
+    head when it last read (a start whose run moved makes the reads due again).
+
+func ParseHeadChecks(v string) (HeadChecks, bool)
+    ParseHeadChecks reads a KVPRHeadChecks value; false for one that does not
+    parse or names no head.
+
+func (h HeadChecks) Read(entry string) (HeadCheckRead, bool)
+    Read is h's read of entry, if any.
+
+func (h HeadChecks) Value() string
+    Value is h as KVPRHeadChecks holds it.
+
+func (h HeadChecks) With(r HeadCheckRead) HeadChecks
+    With is h with r as its read of r.Entry (replacing an earlier one).
 
 type LatestReview struct {
 	Login       string     `json:"login"`                  // Account form (github.Account): a bot's keeps "[bot]"; "" for a ghost
@@ -37445,6 +37951,13 @@ func (p PR) NeedsMeFacts() NeedsMeFacts
 
 func (p PR) PendingReplies() []Reply
     PendingReplies is PendingReplies for p.
+
+func (p PR) WithHeadChecks(h HeadChecks) PR
+    WithHeadChecks is p with h's runs at its head added to its stored checks
+    (WithHeadChecks), and its rollup (CIState) as the rollup's would read with
+    them (FAILURE, PENDING, SUCCESS for a rollup of no checks): the view of
+    p's head every reader of its required checks takes. p itself when h adds
+    nothing; p's CI and CIState are never changed.
 
 type PRAgentTime struct {
 	PRID   int64
@@ -38194,6 +38707,15 @@ func (s *Store) GitHubRequiredChecks(ctx context.Context, fullName string) (GitH
     GitHubRequiredChecks returns the cached GitHub list of repository fullName
     ("owner/name") and whether there is one.
 
+func (s *Store) HeadChecksByPR(ctx context.Context) (map[int64]HeadChecks, error)
+    HeadChecksByPR is every PR's record of reads outside the rollup
+    (KVPRHeadChecks), by PR id, in one read: a screen's load. A record that does
+    not parse is left out.
+
+func (s *Store) HeadChecksOf(ctx context.Context, prID int64) (HeadChecks, error)
+    HeadChecksOf is the record of PR prID's reads outside the rollup
+    (KVPRHeadChecks); zero when there is none, or it does not parse.
+
 func (s *Store) InsertAutoApproval(ctx context.Context, a AutoApproval) (AutoApproval, error)
     InsertAutoApproval records a post about to be tried (state posting,
     one attempt). It returns ErrConflict when the PR already has a live one.
@@ -38575,6 +39097,11 @@ func (s *Store) SessionIDHeld(ctx context.Context, sessionID string, except int6
 
 func (s *Store) SessionsByPR(ctx context.Context, prID int64) ([]Session, error)
     SessionsByPR returns every session of a PR, oldest first.
+
+func (s *Store) SessionsInStates(ctx context.Context, states ...string) ([]Session, error)
+    SessionsInStates returns every session in one of states, oldest first (none
+    for no states): the scratch sweep's owners, the starting, live and lost
+    sessions whose panes may still run (agents.Manager.SweepScratch).
 
 func (s *Store) SessionsStartedSince(ctx context.Context, kind string, since time.Time) ([]Session, error)
     SessionsStartedSince returns the sessions of agent kind kind (agent_kind)

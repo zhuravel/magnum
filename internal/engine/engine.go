@@ -139,6 +139,13 @@ type Agents interface {
 	// CloseRetiredPanesIn is CloseRetiredPanes over a snapshot the
 	// reconcile took once for every PR with a pane (closeLeftoverPanes).
 	CloseRetiredPanesIn(ctx context.Context, pr store.PR, snap herdr.Snapshot) error
+	// TidyScratch empties the scratch folders of the PR's idle panes and
+	// removes those no live session owns, at the end of a round or a fix
+	// cycle (tidyScratch); SweepScratch removes the orphan folders of the
+	// scratch roots of checkouts and of the live sessions' folders, at the
+	// reconcile after the start and daily (sweepScratch).
+	TidyScratch(ctx context.Context, pr store.PR) error
+	SweepScratch(ctx context.Context, checkouts []string) error
 	// ClearShellPanes makes sure, before a round's checkout switches the
 	// slot at checkout, that no command runs in the PR's shell panes there:
 	// an own leftover is stopped, anything else holds the round
@@ -645,7 +652,8 @@ type Engine struct {
 	kick          chan struct{}
 	batch         *notify.Batcher
 	lastReconcile time.Time
-	midPoll       bool // requestsMidPoll is answering requests (the tick's goroutine only)
+	lastSweep     time.Time // the reconcile's last scratch sweep (scratch.go; the heavy worker only)
+	midPoll       bool      // requestsMidPoll is answering requests (the tick's goroutine only)
 	herdrUp       *bool
 	starts        starter
 	dryRounds     int // rounds a dry run planned this tick
@@ -713,6 +721,10 @@ type Engine struct {
 	// flight, which runs on a goroutine of its own.
 	mem   memoryWatch
 	memWG sync.WaitGroup
+	// sweeping says a scratch sweep runs off the reconcile (scratch.go), on
+	// a goroutine of its own that sweepWG waits for, as the stop does.
+	sweeping atomic.Bool
+	sweepWG  sync.WaitGroup
 	// autoSeen and autoFollow remember, by PR and by automatic approval,
 	// what auto-approval last read GitHub's reviews for (autoapprove.go): a
 	// PR whose latest round and updatedAt did not move since is not asked
@@ -732,6 +744,12 @@ type Engine struct {
 	autoSeen, autoFollow, autoRefused map[int64]string
 	baseMu                            sync.Mutex
 	baseChecks                        map[baseTip]baseTipRead
+	// views are, by PR, the required checks of its head read outside
+	// GitHub's rollup and when a read that failed may be made again
+	// (ci_view.go), under viewMu: the tick's gates and look and a round's
+	// judge gate read them.
+	viewMu sync.Mutex
+	views  map[int64]ciViewState
 	// links are, by head, where the links of its tree that steer the
 	// review agents lead (config_links.go), under their own mutex: a
 	// round's dispatch gates, auto-approval and the needs-you words read
@@ -1276,14 +1294,16 @@ func (e *Engine) lockHeld() error {
 }
 
 // shutdownWait is how long a daemon stop waits for its rounds, the retro,
-// the notes curation, the skill edit and gate and a memory sample to stop.
+// the notes curation, the skill edit and gate, a memory sample and a scratch
+// sweep to stop.
 const shutdownWait = 30 * time.Second
 
 // shutdown stops rounds (their runs stay observed, never re-sent), a
-// running retro, notes curation, skill edit and gate, waits for them and a
-// memory sample in flight (which Run's context ends, or its timeouts)
-// briefly, drops the heavy jobs still queued, flushes pending toasts and
-// gives urgent toasts still retrying a bounded time before cancelling them.
+// running retro, notes curation, skill edit and gate, waits for them, a
+// memory sample and a scratch sweep in flight (which Run's context ends, or
+// their timeouts) briefly, drops the heavy jobs still queued, flushes
+// pending toasts and gives urgent toasts still retrying a bounded time
+// before cancelling them.
 // A GitHub write as the operator a round's goroutine started finishes within
 // that wait (shutdownWait): its grace (writeContext) is no longer than it.
 func (e *Engine) shutdown() {
@@ -1306,12 +1326,13 @@ func (e *Engine) shutdown() {
 		e.editWG.Wait()
 		e.gateWG.Wait()
 		e.memWG.Wait()
+		e.sweepWG.Wait()
 		close(done)
 	}()
 	select {
 	case <-done:
 	case <-time.After(shutdownWait):
-		e.log.Warn("rounds, the retro, the notes curation, the skill edit, the skill gate or the memory sample did not stop within 30s")
+		e.log.Warn("rounds, the retro, the notes curation, the skill edit, the skill gate, the memory sample or the scratch sweep did not stop within 30s")
 	}
 	e.noteRetroRunning(context.Background()) // a retro that stopped no longer holds the CLI
 	e.dropHeavy()                            // Run's worker stopped before the shutdown: what it left queued

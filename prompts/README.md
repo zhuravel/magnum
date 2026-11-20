@@ -680,7 +680,8 @@ append) after posting when the round taught something durable that helps review 
 (what the repository is, how to test, lint and QA a change, failures of the review machine, known
 pitfalls with the authors' answer to one on its line, standing decisions the authors made, under a dated header line; a finding they confirmed but left
 undecided is open, never declined), never one pull request's findings, code or
-probes: a probe for one pull request stays in the round's report directory. The judge's result names the
+probes: a probe for one pull request (its script and its output) stays in the round's report directory, and its
+build in the scratch folder (below). The judge's result names the
 harness files it ran or read (`harness_used`). Judges of different PRs
 of one repository run at the same time, so the judge takes the notes lock (`.NotesLockCommand`: a
 directory created with `mkdir`, which outlives the shell command, waited for at most three minutes and
@@ -690,6 +691,21 @@ temp file and `mv`, and releases the lock. A custom prompt opts in with
 (`{{if .NotesPath}}...{{.NotesPath}}...{{end}}` still names the live file, which a role then reads whole). `magnum notes <repo>` prints the file and its sizes,
 `magnum notes <repo> --edit` opens it in `$VISUAL` or `$EDITOR`, and the README's "Repository notes"
 describes the history and the curation.
+
+### The scratch folder
+
+Every pane a daemon makes has a scratch folder on the volume of the checkout it works in (internal/scratch),
+named in its env as `MAGNUM_SCRATCH` and `TMPDIR` (and, in a Claude pane, `CLAUDE_CODE_TMPDIR`, where Claude
+Code keeps its per-session scratchpads). No template variable carries it: the prompts and the skills name it as
+`${MAGNUM_SCRATCH:-$TMPDIR}`, which a pane made before the folders still resolves to its own TMPDIR. The
+claude-review prompts (initial, rereview, restart, local) and claude-simplify say, after the databases'
+paragraph, that a second copy or worktree of the repository, a mutant's or a probe's build, an install and a
+cache go there, never next to `.ReportPath` or in the checkout; the judge skill (section 2's "Scratch" line)
+sends its scratch packages, scratch worktrees and probes' builds there and keeps the report directory for the
+round's reports, evidence and small artifacts (a probe's script and its output, screenshots); the fix skill
+has the same rule beside its "no dependency" one; and the factory prompts' shared `rules` block says it for
+every factory role, the copy and the task's folder in place of the report. magnum empties the folder after a
+round or a fix cycle and removes it once its session retires (the README's "The agents' scratch folders").
 
 ### Shell roles (`command`, or a full-line `.sh` prompt)
 

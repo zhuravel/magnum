@@ -53,12 +53,15 @@ var _ recentRunLister = (*github.Client)(nil)
 // ciWords are what startCI's events say: their kind (kind, kind+"_failed",
 // kind+"_refused") and their messages, a refusal's (why: startCI's
 // reason), a failed start's (as identity, with GitHub's status) and a
-// start's (as identity).
+// start's (as identity); why, when set, is the reason the start's record
+// keeps beside its identity (ciStart.Why, ciStart.As: the automatic
+// approval's start on a colleague's PR).
 type ciWords struct {
 	kind    string
 	refused func(why string) string
 	failed  func(identity, why string) string
 	started func(identity string) string
+	why     string
 }
 
 // notePush records head as a push magnum made to the PR just now: a merge
@@ -197,8 +200,10 @@ func (e *Engine) ciAfterPush(ctx context.Context, id int64, now time.Time) {
 // of repo, in the batch acts (ci_actions.go), and returns the start; ok is
 // false when it did nothing and its caller asks again (the head's file list
 // is not read yet, or the record could not be written). It refuses, once
-// per head, a PR that changes its own workflows or actions or whose files
-// GitHub did not list whole, and one whose branch it does not know. Else it
+// per head, a PR whose head lives in another repository (a fork's: its
+// branch is not the repository's, and its CI would run a stranger's code),
+// a PR that changes its own workflows or actions or whose files GitHub
+// did not list whole, and one whose branch it does not know. Else it
 // records the start (kvPRCIStart) before it asks GitHub (or mints the
 // batch's token) as the batch's identity ([[repo]] ci_dispatch_as, else the
 // watch's poll identity, else its identity: ciDispatchIdentity), and
@@ -208,8 +213,13 @@ func (e *Engine) ciAfterPush(ctx context.Context, id int64, now time.Time) {
 // start workflows, cannotStartWorkflows) or its _refused.
 func (e *Engine) startCI(ctx context.Context, acts *ciActions, repo store.Repo, pr store.PR, workflow string, words ciWords) (ciStart, bool) {
 	s := ciStart{Head: pr.HeadSHA, Workflow: workflow}
+	if words.why != "" {
+		s.As, s.Why = acts.identity, words.why
+	}
 	files, listed, err := e.st.PRFilesOf(ctx, pr.ID)
 	switch {
+	case pr.IsCrossRepo:
+		s.Refused = "the PR's head lives in another repository"
 	case err != nil:
 		e.warnUnlessStopped(ctx, err, "the PR's files before starting its CI", "pr", pr.ID)
 		return ciStart{}, false

@@ -256,7 +256,8 @@ Two layers and the App keys:
 
 Magnum keeps its own files where XDG says: the registry, review reports and repository notes in
 `~/.local/share/magnum` (`$XDG_DATA_HOME`), logs, locks, the identities' gh config dirs and the tab-bar
-file in `~/.local/state/magnum` (`$XDG_STATE_HOME`); `magnum config` prints both. `MAGNUM_HOME=<checkout>`
+file in `~/.local/state/magnum` (`$XDG_STATE_HOME`); `magnum config` prints both. The agents' scratch goes to
+`.ms` at the top of each checkout's volume (see "The agents' scratch folders" below). `MAGNUM_HOME=<checkout>`
 keeps them in the checkout's `state/` instead, for development.
 
 `--config FILE` (or `$MAGNUM_CONFIG`) replaces the built-in defaults with a complete file of your own.
@@ -275,6 +276,60 @@ in its environment, next to the identity's gh selection (an App's `GH_CONFIG_DIR
 poll login when a `gh` identity polls, see `poll_identity`), `MAGNUM_NO_FINDINGS_EVENT` and
 `MAGNUM_BLOCKING_EVENT` (the repository's verdict events) and `MAGNUM_REPORT_DIR` (the round's report
 directory).
+
+### The agents' scratch folders
+
+Every pane a daemon makes (a round's roles, the fixer, the factory's roles, the factory's local review rounds)
+gets a scratch folder on the volume of the checkout it works in, as `MAGNUM_SCRATCH` and `TMPDIR` in its
+env, and a Claude pane as `CLAUDE_CODE_TMPDIR` too, where Claude Code keeps its per-session scratchpads (else
+under `/tmp` on the internal disk). The env reaches the pane through herdr's pane env, which your shell
+wrappers inherit; a variable a `[kinds.<name>]` or `[[role]]` `env` sets keeps your value (`MAGNUM_SCRATCH`
+still names the folder). The folder is `<volume>/.ms/<daemon>/<id>`: `<volume>` the top of the checkout's
+volume (`/Volumes/Work`), or the home folder when the checkout is on the home folder's disk; `<daemon>` `r`
+for the review daemon and `f` for the factory, each making, emptying and sweeping only its own; `<id>` eight
+characters fixed by the checkout and the role, so a pane keeps one folder for its life and a session resumed
+in the same checkout finds it again. At most 49 characters, macOS's own `TMPDIR`'s length: tools put Unix
+sockets under `TMPDIR` (Rails' Spring, DRb), and macOS caps a socket's path at 104 bytes. A root is never
+inside a checkout git sees. The judge skill, the fix skill and the reviewer and factory prompts send copies,
+worktrees, builds, installs and caches there (`${MAGNUM_SCRATCH:-$TMPDIR}`); the round's report folder keeps
+its reports, evidence and small artifacts (a probe's script and output, screenshots). `magnum eval` replays
+and the learn loop's and staging resolver's pane agents get no folder: their panes keep the `TMPDIR` they
+inherit.
+
+magnum removes the scratch itself:
+
+- At the end of a round, a factory local review round and a fix cycle, the folders of the PR's panes are
+  emptied once no agent of theirs is at work (a run pending, submitted or working, or herdr showing it working
+  or blocked keeps its folder as it is). An emptied folder keeps the directories a live process holds: the
+  folder itself and Claude Code's session tree (`claude-<uid>/<cwd slug>/<session>/scratchpad` and `tasks`),
+  whose contents go. A resumed conversation needs nothing from it: Claude's and Codex's transcripts are in
+  `~/.claude` and `~/.codex`. A round a usage limit, a login or an overload stopped leaves its panes' folders
+  as they are: the continue that resumes it goes on with its judge's merged-tree worktree or scratch package,
+  and the continue's end tidies them.
+- When magnum parks or closes a session (a fresh session, a slot's release, a closed PR, an idle park, a local
+  round's release), its folder goes whole unless another starting, live or lost session owns it.
+- At a round's end its agents' folders in the round's report folder go when they are over 16 MiB, none of
+  magnum's own (`local-round`) and named by no JSON file at the report folder's top (a probe the result names
+  stays); a report folder past 64 MiB first gets a `round.report_cap` warning naming them. A round that goes
+  on later (a shutdown, a usage limit, a login, an overload) keeps its report folder. Neither size is a key.
+- A sweep at each daemon's start (after its reconcile or recovery read the live panes) and then daily removes,
+  in its scratch roots, every folder no starting, live or lost session owns, older than an hour, and the
+  agents' folders of the report folders of rounds that ended (no run of the PR in flight, nothing written at
+  the folder's top within the hour; for the factory's local rounds, no review cycle of their task or PR work
+  open in its registry, so a round that waits out a usage limit for hours keeps them, and a registry that
+  cannot be read removes none). It walks and sizes every report folder, so it runs off the daemon's loop, one
+  at a time, and a daemon that stops ends it before its next removal.
+
+Every removal is a step with `scratch.begin`, `scratch.ok` or `scratch.fail` (`scratch.refused` for a path
+magnum will not touch), naming the path and its size, never its contents (the factory's are `scratch` events
+of the task). Nothing outside the roots and the report folders is ever removed: a root must be a real
+directory named `.ms/r` or `.ms/f`, every removal goes through `os.Root`, a symlink is removed as a link and
+never followed, and `/tmp`, `/private/tmp/claude-*` and the daemons' own `TMPDIR` are never touched (your own
+Claude sessions keep their scratch there). Panes made before this build keep writing to `/private/tmp` until
+herdr makes them again (the session parks: an idle park, a slot's release, the PR moving slots, a rotation);
+what they left there stays yours to delete. `magnum doctor` warns when a checkout's scratch root is on the
+home folder's disk while another checkout is on another volume, and when the longest folder passes 49
+characters, and shows the size of the scratch roots and of the reports folder.
 
 `[daemon] restart_on_new_build` (default `false`): when `true`, every reconcile looks at the binary
 launchd starts; once a new one passes its check (`<binary> version` and `<binary> config`, as
@@ -1903,7 +1958,11 @@ ends (each tick looks again, for a post to retry or a PR that changed), only whe
   list names each check exactly, never as a glob), or a `required_checks` entry in a repository that sets
   `ci_dispatch` (see Autofix on anything open). A CI workflow that runs only when a PR opens gives a later push no
   run of it, and GitHub will not merge that head; Magnum approves once the check ran there and passed, and
-  an approval that stands on an earlier head waits as it does for checks that run. Without `ci_dispatch` a
+  an approval that stands on an earlier head waits as it does for checks that run. A run of the check the
+  PR's rollup leaves out (a run of the CI workflow started by hand on the PR's branch) is read at the head
+  and counts (see Autofix on anything open), and where `ci_dispatch` is set Magnum starts that workflow
+  once on a colleague's PR whose approval waits for the check alone, its review of the head being clean
+  (`ci_dispatch_colleagues`, on by default). Without `ci_dispatch` a
   `required_checks` entry with no run at the head leaves the gate to every check, as before: a workflow
   whose path filters skip the head never runs there, and GitHub merges it where it does not hold the
   repository to the list. A PR stacked on another branch is not held for GitHub's list either (the base
@@ -4047,11 +4106,30 @@ identity that started it; `poll.ci_runs_error` says once that GitHub refused it)
 running past `settle_max` keeps the look waiting; the poll that sees it end reads the head's checks again,
 and so does any poll whose rollup counts a new passed check. A re-run by hand of a run that failed, or a
 later start of the workflow at the head, that the look finds before a CI fix (CI fix, below) is waited for
-the same way. The wait, or the need, ends with nothing for you
-to do only when the run creates the required check where the rollup lists it, as a `Completion` check that
-its last job posts through the Checks API to the head: a required check that is a plain job of the started
-workflow is never in the rollup, so its start always ends in needs you ("magnum started ci.yml at 14:05 and
-its run ended (success) without it"). A run that never comes ("and no run came"), a start GitHub refuses
+the same way. A required check the rollup leaves out (a plain job of the started workflow, or of a run
+someone started by hand on the PR's branch: GitHub associates neither suite with the PR, so the PR's
+`statusCheckRollup` holds none of it) is read at the head itself wherever Magnum reads required checks (the
+approval's gates, the judge's gate and the failing checks its prompt names, this look, the board and the
+factory's screen; all but the gates and this look take Magnum's record of the read, never reading GitHub
+themselves): where a required check names
+no check in the head's stored checks, Magnum reads the head's workflow runs (`actions/runs?head_sha=`) and
+the check runs of that name (`commits/<sha>/check-runs?check_name=`), and the newest run whose check suite
+is a workflow run at the head on the PR's branch in the repository itself (never a fork's, and never for a
+fork's PR) counts as the rollup's checks do: passed, failed or running. A check GitHub's rules bind to an
+app counts only that app's run (the list of GitHub's rules an earlier build stored, without the apps, is
+read again at the next poll, not at its six-hour refresh); a `workflow:<glob>` entry counts the newest such
+run of each workflow file it matches, by its conclusion; a name glob of `required_checks` stays with the
+rollup alone. Only GitHub Actions runs count outside the rollup (the run's branch and repository come from
+the workflow runs list; a check another app posts outside the rollup is not seen there), and only the
+newest 20 runs at the head (one page, newest first; a head with more runs than that, from many workflows or
+many starts, can hide an older one: Magnum does not page past them). The reads (one
+REST call for the runs and one per check name, as the watch's poll identity, not while its GitHub budget is
+below the floor) are kept per head and check in `pr.<id>.head_checks`: a run that has not finished is read
+again on the poll's cadence, one that finished or none found ten minutes later (someone may re-run it, and
+the newest run wins), or as soon as the start's run moved. So the start's wait ends green once its run
+passed the check, wherever the run puts it. A run that ended without the check at all needs you ("magnum
+started ci.yml at 14:05 and its run ended (success) without it"). A run that never comes ("and no run
+came"), a start GitHub refuses
 (`fix.open_ci_dispatch_failed`: a workflow without a `workflow_dispatch` trigger on the branch answers HTTP
 422) and a PR it will not start
 (`fix.open_ci_dispatch_refused`: one that changes its own `.github/workflows/` or `.github/actions/`, which
@@ -4085,8 +4163,43 @@ status. A 403 that is no rate limit says so in
 `fix.open_ci_dispatch_failed` and in the verdict ("magnum's start of ci.yml failed (GitHub answered HTTP 403:
 talkable-app cannot start workflows, an App needs Actions: write; set [[repo]] ci_dispatch_as to an identity
 that can)"); the PR needs you as for any start GitHub refuses, and the head is not started again. The three
-events name the identity in their data, the first two in their message. Without `ci_dispatch` (the default)
-Magnum starts no workflow; it only re-runs a run that started no job, as follows.
+events name the identity in their data, the first two in their message.
+
+With `ci_dispatch`, Magnum also starts the workflow on a colleague's PR (one that is not yours) when its
+automatic approval waits for nothing but the required check's missing run: `[[repo]] ci_dispatch_colleagues`,
+true by default (`false` keeps the starts to your own PRs). The whole decision of the approval as you, for
+the head as it stands, must refuse with "its head's required checks have not run" and nothing else: the PR
+is open and no draft, Magnum's review of the head, as the approval takes it, left nothing to fix (a review
+whose summary cannot say waits for you), its author passes `auto_approve_skip_authors` and
+`auto_approve_authors`, no hold stops it, every other gate lets it through, the GitHub budget of the approval
+holds none of its reads, and
+GitHub's reviews of the PR, all of them, agree, read as the approval reads them: Magnum reads every review
+(a list GitHub cuts short may hide yours, and it says so in `review.auto_approve_refused`), and a changes
+request of yours by hand, or a review of yours someone dismissed, stops the automatic approval of the PR as
+it does before an approval (`review.auto_approve_stopped`; `magnum unapprove --resume` lifts it), while a
+review of yours in progress or your approval of the head leaves the PR to you. The guards of your own PRs
+hold too: never on a fork's PR, once per head (recorded before the call, in the same
+`pr.<id>.ci_dispatch`), past `settle_max` after the head moved with nothing of the head still running, not
+while `magnum pause` holds or the identity's budget is low, never while a run of the workflow on the PR's
+branch is in progress (the newest 50 runs of the workflow, one REST call), not for a head a run of the
+workflow ran at already (said once: "magnum does not start ci.yml on #12 at a1b2c3d: a run of ci.yml ran at
+the head already"), and never on a PR that changes `.github/workflows/` or `.github/actions/`. The reviews
+are read last, after every guard that needs no read and the workflow's runs, and at most once per round and
+move of the PR when they say no, so a PR that gets no start reads no more of GitHub than before; the path
+never approves, whatever the reviews say: the approval waits for the check. A push the delta check settled
+as trivial (a merge of the base alone, as GitHub's "Update branch" makes, for one) keeps the review of the
+head before it for the new head, for the start as for the approval, and the new head gets its own start; a
+push it did not settle waits for Magnum's round of the new head. It starts as
+`ci_dispatch_as`, else the poll identity, and says who and why in `review.auto_approve_ci_dispatch` ("magnum
+started ci.yml on #12 at a1b2c3d: its review is clean and the required check Completion has not run") and
+in the record (`as`, `why`); `_failed` and `_refused` say what GitHub or Magnum refused. The poll follows its
+run as it follows yours, and the approval goes ahead once the check passed at the head, read outside the
+rollup as above. A run that ended without the check (the head's checks read again after its end found none)
+is said once per head, kept in the record across a restart (`ended_without`), in an info event that needs
+nothing of you: `review.auto_approve_ci_dispatch_ended` ("magnum's run of ci.yml on #12 at a1b2c3d ended
+(success) without the required check Completion: https://github.com/talkable/talkable/actions/runs/123"),
+the approval still waiting for the check and the workflow not started again at that head. Without
+`ci_dispatch` (the default) Magnum starts no workflow; it only re-runs a run that started no job, as follows.
 
 GitHub sometimes fails to start a run at all: it ends `startup_failure`, or `failure` or `cancelled` after a
 few seconds with no job, and its page says that the run likely failed because of a workflow file issue, while
@@ -8538,6 +8651,7 @@ the GitHub App's webhooks, which the sleeping Mac behind NAT cannot.
 | `internal/relay`, `cmd/magnum-relay` | The webhook relay, a separate service: the signed receiver, the SQLite journal of routing envelopes, the long-polled listing. |
 | `internal/webhooks` | The daemon's reader of the relay's listing (`[webhooks]` shadow mode): curl through execx, the token on stdin. |
 | `internal/jira` | The PR's Jira issue a round hands the judge (`[jira]`): curl through execx, the account's token on stdin, the requirement fields kept, never a comment or a person. |
+| `internal/scratch` | The agents' scratch folders on each checkout's volume: the daemons' roots, a pane's folder and env, emptying, removal and the sweep through `os.Root` (standard library only). |
 
 The full exported API is in [docs/API.md](docs/API.md); live probe notes that shaped the design are in
 [docs/spikes.md](docs/spikes.md); every behavioural decision and the alternative it rejected is in

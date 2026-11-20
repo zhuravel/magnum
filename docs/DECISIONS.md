@@ -19993,6 +19993,255 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestPOnAHeldMergePushesItWithTheWorkflowsTokenAfterTheBoundY, already covered a handed merge that keeps the
     PR's own workflow changes: they carry the blended step now, pass on the base (the daemons hold such a merge;
     only push kept it from them) and fail when `holdMerge` holds nothing.
+- **A required check that passed on the head counts where the rollup leaves it out, and magnum starts CI on a
+  colleague's clean PR whose approval waits only for it** (2026-11-19; amends "A required check that did not
+  run at the head is never green", "The look starts the CI workflow a head's required check did not run in,
+  where the repository names it" and "The poll sees the run of the CI workflow the look started"; the
+  operator's decision on the second part: "Yes, clean ones only"). Two colleagues' PRs in a repository with
+  `ci_dispatch = "ci.yml"` and a required `Completion` were reviewed clean as drafts; once they left draft the
+  approval refused both with "its head's required checks have not run" for good. One had no run of CI at its
+  head (its CI starts only when a PR opens, and magnum started `ci.yml` only on the operator's own PRs and
+  after its own pushes). On the other someone started `ci.yml` by hand on the PR's branch at its head: its
+  `workflow_dispatch` suite passed, `Completion` with it, and the REST check-runs API listed the PR under that
+  run, but GitHub's `statusCheckRollup` was null, of the PR's last commit and of the commit read by its SHA: a
+  suite GitHub does not associate with the PR is in no rollup, and every reader of required checks decided by
+  the rollup alone. The same blind spot ended the look's `ci_dispatch` wait on the operator's own PRs with
+  "its run ended (success) without it" whenever the started run's `Completion` was a plain job of its own
+  suite. The view: where a required check that holds the head when it has no run there (a `[[repo]]
+  required_checks` entry of a repository with `ci_dispatch`, `requiredCIOf`'s strict missing, or a check
+  GitHub's rules require on the PR's base, `enforcedMissing`) names no check in the head's stored checks,
+  the engine reads the head's workflow runs (`github.HeadCheckRuns`: `actions/runs?head_sha=`, each run's
+  branch, head repository and check suite) and the check runs of that name
+  (`commits/<sha>/check-runs?check_name=<name>&filter=all`, each run's app and check suite), and keeps the
+  newest run (latest start, a run not started yet newest, the later id on a tie) whose check suite is a
+  workflow run at the head on the PR's branch whose head lives in the repository itself; where GitHub's rule
+  binds the check to an app (a ruleset's `integration_id`, the classic protection's `app_id`, now kept with
+  the list: `store.GitHubRequiredChecks.Apps`, `github.RequiredChecksOf`), only that app's run counts. A list
+  an earlier build stored kept no apps, so until its six-hour refresh any app's run of such a check counted
+  (P3-4 of its review); `apps` is left out when no rule binds one, so it cannot tell an old list from one that
+  binds nothing: a list read now is marked (`AppsRead`, `apps_read`), and a list without the mark is read
+  again at the next poll (`refreshRequiredChecks`; a failed read of it waits `requiredChecksRetry` as any
+  other, and a client that cannot read the apps marks nothing and refreshes nothing early). Rejected: reading
+  again every list with no apps (one that binds none would be read on every poll). Only GitHub Actions runs
+  count outside the rollup (the branch and the head repository come from the workflow runs list), and only
+  the newest 20 runs at the head (`headRunsPage`, one page, newest first): chosen over paging past them, which
+  would add calls to every read for a head with more runs than that (many workflows, or many starts of one),
+  where an older run of the check can be hidden. A
+  `workflow:<glob>` entry is no check run's name: it counts the newest run at the head on the PR's branch of
+  each workflow file whose file or declared name the glob matches, by its status and conclusion, as one check
+  of that workflow. A name glob of `required_checks` stays with the rollup alone (no check run's name to ask
+  for). Never a fork's: no read for a PR whose head lives in another repository, and no run of a fork's suite.
+  The run joins the head's stored checks as one more rollup context (`store.PR.WithHeadChecks`, the one shared
+  function: tallied, counted in Total, the rollup FAILURE when it failed, PENDING when it runs, SUCCESS for a
+  rollup of no checks), before `ignore_checks` (which leaves it out as any other), so every reader takes the
+  same view: the approval's CI gate and its base-tip comparison (`ciGateOf`, which the standing re-gate and
+  the judge's gate share), the look's CI (`openCI`: autofix = "open"'s green head, the `ci_dispatch` wait,
+  the poll's wait for a start), the board and the factory's screen and CI fix, which read the record from the
+  registry (`pr.<id>.head_checks`), and the judge's `failing-checks.json`, which left a failed check read
+  outside the rollup out while the gate held on it (P3-3 of its review) and now takes the same record through
+  `WithHeadChecks` (`addFailingChecks`, no read of GitHub in the round; a record of another head adds nothing).
+  Bounded: once per head and check, as the watch's poll identity (the
+  identity the gates read a base tip's checks as) within the gates' GitHub budget (`autoReadHeld`); a run
+  that has not finished is read again on the poll's cadence, one that finished and none found ten minutes
+  later (`ciViewRecheck`: someone may re-run it at the head, and the newest run wins), or as soon as magnum's
+  start at the head moved (its run seen, ended); a read that failed waits for GitHub's reset or ten minutes.
+  The colleague's start, under `ci_dispatch` and `[[repo]] ci_dispatch_colleagues` (a bool, unset true, the
+  operator's decision): only where the approval's whole decision for the head as it stands refuses with
+  `ciMissingRefusal` and nothing else, read through its own code in `considerAutoApproval` (the registry's
+  facts and the hold, `autoApproveRefusal`; an approval of the round already made; the author lists,
+  `authorRefusal`; every gate of `autoGateRefusal`, the CI gate last; then GitHub's reviews, all of them, and
+  the operator's word by hand, `operatorAllows`), its review of the head clean by the summary (`roundBlocks`
+  knows nothing to fix), the head taken as reviewed where the approval takes it so (the registry's reviewed
+  head at the head, which the approval's candidates and `autoApproveRefusal` check before its gates), and the
+  approval's GitHub budget holding none of its reads; with the
+  guards of the operator's own PRs: no fork's PR (`startCI` refuses one, for every start now), once per head
+  (`pr.<id>.ci_dispatch`, written before the call, which now keeps `as` and `why`), past `settle_max` after
+  the head moved with nothing of the head running, not under `magnum pause` or a low budget of the start
+  identity, never while a run of the workflow on the PR's branch is in progress, not for a head a run of the
+  workflow ran at already (recorded once as a refusal), never on a PR that changes its own workflows or
+  actions. The review of the first build found the start in the decision's refusal branch, before half of it
+  (P2-1): a colleague's PR the operator had blocked with a changes request by hand got `ci.yml` all the same,
+  and while the check was missing the hold was never recorded. Now the second half of the decision is one
+  function, `operatorAllows` (every review read, complete, as the approval identity within its budget;
+  `operatorWord` and `handHolds`, a hold recorded by `stopAutoApproval`; a review of his in progress or his
+  approval of the head; the verdict line), which the approval posts after and the start starts after, never
+  approving: the path past the CI refusal ends in the start or in nothing. The start reads the reviews last,
+  after every guard that needs no read and the workflow's runs (a "no" of theirs stands for the round and the
+  PR's updatedAt, `autoWordSaidNo`, read before the runs), so a PR that gets no start reads no more of GitHub
+  than it did. Rejected: reading the reviews before the start's guards (a PR inside the settle or with the
+  switch off would read them each pass), a copy of the hand checks in `ci_clean.go` (a later rule of the
+  approval's would miss the start). Its second review found the start's own check of the review's head (the
+  round's head at the PR's) stricter than the approval's (R2-1): a push the delta check settles as trivial
+  (`settleTrivial`; a merge of the base alone, as GitHub's "Update branch" makes, for one) moves the
+  registry's reviewed head to the new head with the earlier head's verdict, and the approval acts on that
+  review, but the start waited for a round of the new head that never comes, so such a PR waited for the
+  check with no end, the live case's shape after a colleague's base merge. The check is dropped: the start
+  takes the head as reviewed where the approval does, by the approval's own checks, and the new head gets its
+  own once-per-head start (the record is the head's); a push the delta check does not settle leaves the head
+  unreviewed until magnum's round of it posts, and gets no start before. Rejected: a copy of the approval's
+  condition in the start (the registry's reviewed head at the head: the start runs only past those checks,
+  so a copy would add only a second rule to drift from the first). Events `review.auto_approve_ci_dispatch`
+  ("magnum started ci.yml on #N at <sha7>: its review is clean and the required check Completion has not
+  run"), `_failed` and `_refused`; the poll follows its run as the look's (`awaitCIRuns`), so the approval
+  waits on it as on the operator's. A run
+  of it that ended without the check waited with no word (P3-2 of its review: the start is once per head, and
+  a colleague's PR has no look to need the operator): it is said once per head, an info event
+  (`review.auto_approve_ci_dispatch_ended`: the workflow, the PR's number, the sha7, the check and the run's
+  page, never the branch, the PR's text) once the head's checks were read after the run's end (the view's
+  record of the start, `ciStartPrint`, so a read that failed says nothing of a check it did not see), kept in
+  the start's record across a restart (`ended_without`, written before the event); it raises no attention.
+  Rejected: a needs-you (the operator's colleague's PR, whose author starts CI by hand or pushes). A PR
+  with a standing approval is no candidate, and its re-gate waits out a missing check, so it gets no start.
+  Rejected: the REST check run's `pull_requests` as proof of the branch (GitHub lists a PR whose head SHA
+  matches, another branch's suite at the same commit included); the commit's check-suites list for the
+  suite's branch (it names no workflow file and no head repository, so neither a `workflow:` entry nor a fork
+  could be told; the runs list gives both, so a check that another app posts outside the rollup does not
+  count); a GraphQL read of the commit's check suites (a suite's `branch` cannot tell a fork's branch of the
+  same name); reading as `ci_dispatch_as` (a fixer App would mint a token for every gate pass); starting on a
+  colleague's PR whose summary cannot say it is clean (its verdict line would decide, and that is the
+  operator's call to read). Tests, failing first on the rollup alone (`ciView` a no-op), the start absent
+  ("own PRs only") or the guard removed, each named: TestARequiredCheckOutsideTheRollupCountsWhereItRanOnThePRsBranch
+  (passed approves, failed holds as failing, running waits; another branch's suite, a fork's suite and a suite
+  of no run at the head count for nothing), TestTheNewestRunOfARequiredCheckOutsideTheRollupDecides (both ways,
+  either order GitHub lists them, and a re-run seen ten minutes later),
+  TestTheReadsOfARequiredCheckOutsideTheRollupAreBounded (no second read at a head while its run ended, one
+  per poll while it runs, none for ten minutes after a read that failed, none below the budget floor), TestARequiredWorkflowOutsideTheRollupIsItsNewestRunOnThePRsBranch,
+  TestARequiredCheckBoundToAnAppCountsOnlyThatAppsRunOutsideTheRollup,
+  TestARequiredChecksListOfAnEarlierBuildIsReadAgainForItsApps (a list without the mark read again at the next
+  poll, failing first; a marked list that binds no app not read again before the TTL, failing when every list
+  with no apps is read again), TestTheChecksOfAForksPRAreItsRollupAlone,
+  TestTheJudgesGateAndTheLooksCISeeTheCheckOutsideTheRollup, TestTheCIDispatchWaitEndsGreenWhenTheCheckIsOnTheHeadOutsideTheRollup
+  (the wait's "ended without it" before; a read not made again when the start's run moved fails it too),
+  TestMagnumStartsCIOnceOnAColleaguesCleanPRWhoseApprovalWaitsOnlyForIt,
+  TestTheApprovalGoesAheadOnTheRunMagnumStartedOnAColleaguesPR and
+  TestMagnumStartsNoCIOnAColleaguesPRWhereTheDecisionOrAGuardHolds (a summary that cannot say, a fix to make,
+  a draft, an author `auto_approve_authors` leaves out, failing when the condition is read from
+  `autoGateRefusal` alone, its own workflows, a run in progress on the branch, a head the workflow ran at, the
+  switch off, a fork's PR, inside the settle; none of them reads the reviews, failing when they are read
+  before the guards), TestAColleaguesPRTheOperatorBlockedByHandGetsNoCIStart (the review's probe: his changes
+  request by hand, the hold recorded once) and TestTheColleaguesCIStartWaitsForTheOperatorsWordAsTheApprovalDoes
+  (his review dismissed by a person, his review in progress, his approval of the head, a list GitHub cut short,
+  read once until the PR moves; one dismissed on a push starts it), failing first on the start before the
+  reviews' read, TestNoApprovalGoesOutOnAColleaguesPRBeforeTheStartedRunPassedTheCheck (no approval at any tick
+  until the run passed the check, failing when the path past the reviews' read approves),
+  TestTheColleaguesCIStartWaitsWhileAGuardHolds (a check of the head still running, `magnum pause`, the budget
+  below the floor: no start and no read of the runs or the reviews, then the start; each fails with its guard
+  cut), TestAHeadATrivialPushKeptAColleaguesCleanReviewForGetsItsOwnCIStart (after b1's start, a push settled
+  as trivial gets b2 its own start, once, and the approval of b2 goes once its run passed the check; failing
+  first, with the start's own check of the review's head) and its control
+  TestNoCIStartOnAColleaguesPushMagnumHasNotReviewedYet (a push not settled gets no start while its round
+  runs past the settle, then one once the round posted; failing with the approval's own head rule cut, the
+  candidates' and `autoApproveRefusal`'s),
+  TestAColleaguesStartedRunThatEndedWithoutTheCheckIsSaidOnce (no event before the field and its code; twice
+  with the once-per-head check cut or the record not written) and
+  TestAColleaguesRunIsSaidToEndWithoutTheCheckOnlyAfterTheHeadsChecksWereRead (a read of the head's checks
+  that fails says nothing, and the passed check approves; fails with the view's check cut) in engine;
+  TestARequiredCheckReadOutsideTheRollupJoinsTheHeadsChecks,
+  TestACheckReadOutsideTheRollupIsLeftOutWhereIgnoreChecksNamesIt and TestTheHeadChecksRecordIsReadFromTheRegistry
+  in store; TestHeadCheckRunsReadsTheRunsAndTheCheckRunsOfEachName, TestHeadCheckRunsFailsWithItsFirstFailedCall
+  and TestRequiredChecksOfReadsTheAppEachCheckIsBoundTo in github; TestCIDispatchColleaguesIsOnUnlessARepoTurnsItOff
+  in config; TestFailingChecksTakeTheRequiredCheckReadOutsideTheRollup in pipeline (failing first: no file for
+  the failed Completion of the record); TestTheBoardShowsARequiredCheckReadOutsideTheRollup in cli; TestTheFactoryReadsARequiredCheckMagnumReadOutsideTheRollup
+  in factory. No migration: the record is a kv row, the apps a field of the kv row GitHub's list was.
+
+- **Agents' scratch work goes to a folder on the checkout's volume that magnum removes** (2026-11-19; the
+  operator's direction that day, "should we somehow auto-remove such huge scratches?", self-healing approved by
+  default; internal/scratch). The internal SSD fell to 8.5 GB free: 75 GB were Claude Code's per-session scratch
+  folders under /private/tmp/claude-<uid>/<cwd>/<session>/scratchpad, made by the review agents of a JavaScript
+  repository (copies of the repository and its builds, 2 to 7 GB a session), which Claude keeps under
+  `CLAUDE_CODE_TMPDIR`, /tmp by default, and magnum never set it, so even a pane whose slot was on the work volume
+  wrote its scratch to the internal disk; 171 GB were the folders the agents made in the rounds' report folders
+  (own-head, own-main-merged, own-build, claude-mutations, candidate-scratch, own-jest-cache and more, up to 7.7 GB
+  in one round), where the skill told them to put scratch packages and merged-tree worktrees, "removed after". The
+  operator deleted both by hand; this stops them from coming back, and since the operator moved magnum's work off
+  the internal disk (pools, copies, every watch's clone_root), scratch there is the defect, not only its size.
+  - Where: each daemon has a root at the top of a checkout's volume, `<volume>/.ms/r` for the review daemon and
+    `.ms/f` for the factory (a volume's top: the highest ancestor on the checkout's device; on the home folder's
+    disk, the home folder: `~/.ms/<name>`), and each pane `<root>/<id>`, 8 base32 characters of the sha256 of the
+    checkout and the role. A root is never inside a checkout git sees. The path is at most 49 characters, macOS's
+    own TMPDIR's length, since tools put Unix sockets under TMPDIR (Spring's spring-<uid>/<32-char hash>, DRb) and
+    macOS caps one at 104 bytes; rejected: `<checkout's parent>/.magnum-scratch/<session>`, which a long id makes
+    too long. The id is per checkout and role, never per round: the path is in the pane's env, the end of a
+    round empties the folder instead, and a session resumed in the same checkout gets the same folder. Each
+    daemon makes, empties and sweeps only its own root; rejected: one shared root, where one daemon's sweep would
+    take the other's live folders.
+  - How it reaches a pane: agents.Deps.Scratch (the review daemon's App, set by the daemon command; the factory's
+    runtime and its local rounds' apps, one space so the factory's sweep sees a round's folders held) gives every
+    pane EnsureWorkspace or EnsurePane makes `MAGNUM_SCRATCH` and `TMPDIR`, and a Claude pane `CLAUDE_CODE_TMPDIR`,
+    through herdr's pane env, which the operator's shell wrappers inherit; a `[kinds.*]` or role env that sets
+    one keeps the operator's value (MAGNUM_SCRATCH always names the folder, and the removal reads it from
+    sessions.env_json, never TMPDIR). The folder is made then and again by StartAgent. No kind key: Claude Code's
+    variable is the claude kind's, as the agents package's other Claude-only code. A CLI process, a dry run, an
+    eval replay and the learn and staging pane agents get no folder. The skills and the prompts name it
+    `${MAGNUM_SCRATCH:-$TMPDIR}`, which a pane made before still resolves; such panes write to /private/tmp until
+    herdr makes them again, and their leftovers stay the operator's.
+  - Removal. The end of a round, of a factory local round and of a fix cycle (both daemons') tidies the PR's
+    folders: one whose owner (a starting, live or lost session of any PR) is at work (a run pending, submitted or
+    working, or herdr's last status working or blocked) stays; one whose owners are idle is emptied, keeping the
+    folder and Claude Code's session tree (claude-<uid>/<slug>/<session>/<scratchpad|tasks>), which a live
+    Claude process holds, and removing their contents (rejected: RemoveAll of the folder under a live pane); one
+    no such session owns is removed whole. A retire (parked or closed: Quit, Park, ParkSessions, a forced quit)
+    removes the session's folder unless another such session owns it. A resumed conversation needs nothing from
+    it: the transcripts are in ~/.claude and ~/.codex, the scratchpad is scratch. A sweep at each daemon's start,
+    after its reconcile (review) or recovery (factory) read the live panes, and then daily, removes in its roots
+    (those of the configured checkouts and of the owners' folders) what no owner keeps, this process does not
+    hold and is at least an hour old by its own mtime; a live session's folder stays whatever its age (a long
+    round writes deep inside, and the top folder's mtime does not move). Each removal is a step with
+    scratch.begin, scratch.ok or scratch.fail (scratch.refused for a refused path), naming the path and the size,
+    never the contents.
+  - Guards: a root must be a real directory, not a symlink, named .ms/<name>; every removal goes through
+    os.Root (its RemoveAll), so an entry that is a symlink is removed as a link and its target stays; a path
+    outside the root is refused. Never /tmp, /private/tmp/claude-* or a daemon's own TMPDIR: other sessions keep
+    their scratch there, the operator's own Claude sessions included.
+  - Report folders: an agent's folder in a round's report folder goes only when the round ended (no run of the PR
+    in flight, the PR not claimed or reviewing, nothing written at the folder's top within the hour for the
+    sweep; a round that goes on later, a usage limit, a login or an overload a continue resumes, keeps it), its
+    name is none of magnum's own, no top-level JSON file of the folder names a path inside it (a probe's
+    evidence), and it holds more than 16 MiB (evidence and screenshots are kilobytes, the copies gigabytes). A
+    report folder past 64 MiB at its round's end gets a round.report_cap warning naming those folders first.
+    Neither size is a key. The one folder magnum writes there itself is local-round (pipeline.WriteFactoryRound,
+    the engine at a re-review's setup and before its judge's prompt; pipeline.ReportDirs); everything else is a
+    file at the top: the pipeline's inputs and the roles' reports, post-review's review and replies, the fix
+    loop's report, description copies and CI files (fixwork), the evidence. QA writes under the task's qa run,
+    the learn loop under its run folders and eval under its runs, none in a review report folder. The readers of
+    old report folders (the retro, the learn loop, eval's replays and judge-only copies, the factory's freeze of
+    a local round) read top-level files, and no file at a folder's top is ever removed. The sweep reads only
+    `<reviews>/<owner>/<repo>/<number>/<hex head>`, never the slots' saves beside them, and the factory's local
+    rounds' `<task or PR work>/local-review/<round>-<tag>/reviews/...`.
+  - The skills: the judge's sends copies, builds and caches to the scratch folder from section 0's `result_file`,
+    its probe's scratch package and the merged tree's worktree there; a probe for one PR (its script and output)
+    stays beside `result_file`, so a probe the result names stays where it says. The fix skill, the
+    claude-review and claude-simplify prompts and the factory's shared rules say the same.
+  - doctor: a WARN when a configured checkout of a review slot or a factory copy, and so its scratch root, is on
+    the home folder's disk while another checkout is on another volume; a WARN when the longest folder passes 49
+    characters; the sizes of the scratch roots and of the reports folder.
+  - The review's fixes, in the merge round. The factory's sweep of its local rounds' report folders reads the
+    review cycles still open in the factory registry (registry.OpenCycles: a round that runs, or one set aside
+    to run again in its cycle) and keeps every round folder of their tasks and PR works, whatever its age; the
+    hour's quiet at a round folder's top stays a second guard. Rejected: the hour's quiet alone, which let a
+    round that waits out a usage limit for hours, writing nothing there, lose its agents' folders before it
+    went on. A registry that cannot be read (or a PR work of an open cycle) removes nothing. A review round a
+    usage limit, a login or an overload stopped leaves its panes' folders as they are, as it leaves its report
+    folder: the continue that resumes it goes on with its judge's merged-tree worktree or scratch package, and
+    the continue's own end tidies them (rejected: the tidy before the outcome's check, which emptied them).
+    Each daemon's sweep walks and sizes every report folder, so it runs off the loop: the review daemon's on a
+    goroutine of its own that the stop and the tests' harness wait for (sweepWG), started by the reconcile on
+    the heavy worker, which goes on with slot work; the factory's on its work off the loop (goBackground, the
+    engine's own context, which a drain or the stop cancels and waits for), so the startup and the ticks go on.
+    One runs at a time (a reconcile or a tick while one runs starts none and tries again at the next), on the
+    daemon's context: once it ends the sweep begins no removal more (the scratch roots' sweep keeps every folder
+    left, the report folders' stops before the next), and a removal it began still records its end, its events
+    written past the context. Rejected: a bound per pass, which still walks one large report folder on the loop
+    and leaves the rest of a day's sweep to the next day. Five guards whose mutants survived their packages got
+    a row each: a folder whose name is no id, an operator's TMPDIR in a kind's or role's env, a lost owner, a run
+    of the PR in flight at a round's end, and a fresh session of the role in the same checkout at an old one's
+    retire.
+  - Follow-ups, not done here (the review's P3-5): `CLAUDE_CODE_TMPDIR` goes to the kind named claude alone, so a
+    custom kind that runs Claude gets `TMPDIR` alone (decide Claude by the kind's command, or a kind key); eval
+    replays, the skill gate's replays and the learn and staging resolver panes get no folder (give them a
+    space).
+  - No migration. This entry lands after cisight's at the end of "Operations"; whichever of keepgoing and this
+    change lands second gets a merge round.
 
 ## The factory (2026-11-03)
 

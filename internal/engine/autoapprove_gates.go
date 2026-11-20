@@ -95,6 +95,10 @@ type autoRefusal struct {
 	// (a standing approval's new head, movedHeadRefusal); "" for the
 	// reviewed head.
 	head string
+	// missing names the required checks with no run on the head a
+	// ciMissingRefusal waits for (ciAnswer's, in missingWhat's words:
+	// "required check Completion"); "" for any other refusal.
+	missing string
 }
 
 // fingerprint is what noteAutoRefused compares a refusal recorded for the

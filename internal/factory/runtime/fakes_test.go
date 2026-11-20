@@ -22,6 +22,7 @@ import (
 	"github.com/zhuravel/magnum/internal/factory/registry/registrytest"
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/scratch"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
 	"github.com/zhuravel/magnum/internal/usage"
@@ -604,6 +605,8 @@ type rig struct {
 	copy                 string
 	// copyEnv is the env of the copy the rig's launches claim (claimed).
 	copyEnv map[string]string
+	// scratch is the runtime's scratch space (Deps.Scratch; nil: none).
+	scratch *scratch.Space
 	task    registry.Task
 	attempt registry.Attempt
 }
@@ -661,7 +664,7 @@ func (g *rig) restart() {
 	t.Helper()
 	r, err := newWith(Deps{Config: g.cfg, Layout: g.layout, Herdr: g.h, Store: g.st, Registry: g.reg, Runner: g.run,
 		Memory: g.memory, Clock: g.clock.Now, Log: slog.New(slog.NewTextHandler(&g.logs, nil)), MayStart: g.mayStart,
-		IdentityEnv: g.identityEnv, FixerEnv: g.fixerEnv, CodexOverrule: g.codexOverrule}, seams{
+		IdentityEnv: g.identityEnv, FixerEnv: g.fixerEnv, CodexOverrule: g.codexOverrule, Scratch: g.scratch}, seams{
 		sleep: func(ctx context.Context, d time.Duration) error {
 			g.mu.Lock()
 			g.slept = append(g.slept, d)

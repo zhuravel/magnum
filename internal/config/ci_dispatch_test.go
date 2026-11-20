@@ -207,3 +207,26 @@ func TestDaemonMintsActionsForADedicatedFixerAppAlone(t *testing.T) {
 		}
 	}
 }
+
+// ci_dispatch_colleagues is the operator's decision of 2026-11-19 ("Yes,
+// clean ones only"): under ci_dispatch magnum also starts the workflow on
+// a colleague's clean PR whose approval waits only for the required
+// check's run. Unset it is true, and a [[repo]] block turns it off; a
+// repository with no block reads true too (it starts nothing there, having
+// no ci_dispatch).
+func TestCIDispatchColleaguesIsOnUnlessARepoTurnsItOff(t *testing.T) {
+	cfg := mustLoad(t, map[string]string{"config.toml": minimalConfig + `
+[[repo]]
+repo = "acme/app"
+ci_dispatch = "ci.yml"
+[[repo]]
+repo = "acme/web"
+ci_dispatch = "ci.yml"
+ci_dispatch_colleagues = false
+`})
+	for repo, want := range map[string]bool{"acme/app": true, "Acme/Web": false, "acme/web": false, "acme/other": true} {
+		if got := cfg.CIDispatchColleagues(repo); got != want {
+			t.Errorf("CIDispatchColleagues(%s) = %v, want %v", repo, got, want)
+		}
+	}
+}

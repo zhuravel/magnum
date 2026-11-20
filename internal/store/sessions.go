@@ -117,6 +117,25 @@ func (s *Store) LiveSessions(ctx context.Context) ([]Session, error) {
 	return collect(rows, scanSession)
 }
 
+// SessionsInStates returns every session in one of states, oldest first
+// (none for no states): the scratch sweep's owners, the starting, live and
+// lost sessions whose panes may still run (agents.Manager.SweepScratch).
+func (s *Store) SessionsInStates(ctx context.Context, states ...string) ([]Session, error) {
+	if len(states) == 0 {
+		return nil, nil
+	}
+	args := make([]any, len(states))
+	for i, st := range states {
+		args[i] = st
+	}
+	rows, err := s.db.QueryContext(ctx, "SELECT "+cols("", sessionColumns)+" FROM sessions WHERE state IN (?"+
+		strings.Repeat(",?", len(states)-1)+") ORDER BY id", args...)
+	if err != nil {
+		return nil, fmt.Errorf("sessions in %v: %w", states, err)
+	}
+	return collect(rows, scanSession)
+}
+
 // SessionIDHeld reports whether a session other than except, in any state,
 // records sessionID as its session_id: the observer never gives a Codex
 // session an id from a rollout that another session holds.

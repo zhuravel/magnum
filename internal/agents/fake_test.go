@@ -17,6 +17,7 @@ import (
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/scratch"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
 )
@@ -637,6 +638,9 @@ type env struct {
 	toasts *toastSink
 	// sigs are the signals the manager sent (Deps.Signal).
 	sigs *signalSink
+	// newScratch makes a fresh scratch space on scratchVolume's fake disks
+	// (a daemon after a restart: nothing held).
+	newScratch func() *scratch.Space
 }
 
 // signalSink collects Deps.Signal calls; on, when set, is what the signal

@@ -803,7 +803,9 @@ func (e *Engine) runFixRound(ctx context.Context, w registry.PRWork, c evalrun.L
 			res, err = evalrun.LocalResult{}, fmt.Errorf("the round panicked: %v", p)
 		}
 	}()
-	return e.d.Review.Round(ctx, c)
+	res, err = e.d.Review.Round(ctx, c)
+	e.tidyLocalReport(context.WithoutCancel(ctx), w.TaskID, res.ReportDir) // scratch.go: the round ended, its agents released
+	return res, err
 }
 
 // stopFixRound ends the local round of PR work w that runs off the loop, if
