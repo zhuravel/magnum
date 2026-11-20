@@ -33829,6 +33829,204 @@ skill versions); people add theirs to the sections before it, at the end of the 
     reads it.
   - Daemons: `magnum factory install --drain` for the factory's code; `magnum daemon-restart --drain` for the CLI's
     status card and magnum's daemon on the same build (no behaviour of magnum's daemon changed in the fix round).
+- **A fix loop's first claim parks the fixer an earlier loop left** (2026-11-20, a live case: a loop stayed
+  unstarted for 7 hours). A loop's time-up ended it while its fixer's run still worked. The park at its end was
+  refused (agents' parkCheckRuns: the run was not ended) and only logged. The next loop's first claim then waited
+  for good. The claim's pane guard (paneInPath with no atWork) refuses any live session in the checkout, the PR's
+  own idle fixer included. claimFixCopy and claimPerPR both call it so. The claim takes that as a wait that costs
+  nothing. And the park of "the fixer an earlier loop left" was in StartFixer, after the claim.
+  - Now the lane parks that fixer before a loop's first claim (leftFirst, fix_park.go). That is cycle 1, with no
+    claim of it held, running or waiting out its backoff (fixClaimDue). One function on the engine's loop goroutine
+    parks it (parkLeft, over the runtime's new ParkLeft). It parks the live sessions of the PR's fix owner row as
+    ParkFixer parks them (agents.Manager.Park: their conversations kept, resumable). It parks only once nobody is
+    at work in them (the runtime's FixAtWork rule: no run in flight, and you in none of its panes).
+  - These are a wait of the loop's, tried again at the next tick, and never its failure: a fixer at work, you in
+    its pane, a park herdr refuses as busy (agents.ErrBusy), and a park that fails otherwise. A busy park is a run
+    that began between the look and the park. fix.waits says each kind once.
+  - A session of another PR or another owner in the checkout is not parked. The claim still refuses it, as before.
+  - A fixer of another identity than the new loop's is said once, at the park (fix.pane_renewed). StartFixer then
+    finds no fixer to park, and its Renewed is false.
+  - claimFix's doc said that a waiting claim leaves the phase queued. It is fixing: startFix moves it before the
+    claim.
+  - Rows in internal/factory: TestALoopsFirstClaimParksTheIdleFixerAnEarlierLoopLeftInItsCopy (through the real
+    copies and their pane guard, in a per-PR checkout and in a fix copy, mutant: no park before the claim),
+    TestALoopsFirstClaimWaitsWhileAPersonIsInTheEarlierFixersPane, TestALoopsFirstClaimStillRefusesAnotherPRsSessionInTheCopy,
+    TestAFirstClaimThatParksAFixerOfAnotherIdentitySaysPaneRenewedOnce (mutant: the renewed flag dropped) and
+    TestAParkRefusedAsBusyLeavesTheLoopWaitingAndTheNextTickParks (mutant: the refusal fails the loop). Row in
+    internal/factory/runtime: TestParkLeftParksTheIdleFixerAloneAndWaitsForWhoeverIsAtWork (mutant: the park
+    whoever is at work).
+- **A park refused at a loop's end is a debt the loop's record keeps until it is paid** (2026-11-20, the same live
+  case). endFixLoop's park was refused while the fixer's run still worked (a time-up end), and the refusal was only
+  logged. The fixer stayed live in the checkout, and the checkout's release was refused too (a pane runs in it).
+  - Now endFixLoop parks through the one park (parkLeft, fix_park.go). A park that waits (the run at work, you in
+    the pane, herdr busy) is recorded in loop.json as ParkOwed (fix.park_owed, once). It is in the record, so a
+    factory restart keeps it: the engine's index of the debts is filled from the records once after a start.
+    No migration: the loop record holds it.
+  - Each tick, with the key off too, the lane pays the debts (payFixParks): once nobody is at work in the fixer, the
+    one park parks it, the record is cleared, and fix.park_paid says so. For a work idle or held, the checkout is
+    released then, as the loop's end intended. A queued work keeps its checkout, by today's rule: the PR's work runs
+    again, so the copy stays the PR's. A work at work is its first claim's to park.
+  - A new loop carries the debt in its record (nextLoop) until a park pays it. Its first claim's park (leftFirst)
+    clears it, and so does a stop's park. So the fixer is parked once, never twice.
+  - Rows in internal/factory, each with its mutant:
+    - TestAFixerWhoseParkWasRefusedAtItsLoopsEndIsParkedOnceItsRunEnds: the debt not retried.
+    - TestAParkDebtSurvivesAFactoryRestart: the debt kept in memory only.
+    - TestANewLoopThatBeginsBeforeTheOldRunEndedParksTheOldFixerOnce: the debt not cleared by the first claim's park,
+      or the debt dropped at beginLoop.
+    - TestATimeUpEndParksTheFixerAndReleasesTheCheckoutOnceTheRunEnds (FS5's row A, through the real copies' guard,
+      per-PR and fix copy, with no next loop): the debt not paid.
+    - TestAParkDebtPaidWhileTheNextLoopIsQueuedKeepsTheCheckoutForIt (the review's P3-1, through the real copies'
+      guard, per-PR and fix copy): the payer's release without its queued check. The debt is paid with no release,
+      and the queued loop claims the same checkout, its assignment unchanged. Before it, that mutant passed the
+      whole package: the queued loop claimed the checkout afresh at the same path.
+  - The end-to-end row TestATimeUpEndWhileTheRunWorksLetsTheNextLoopStartWithinTwoTicks runs through the real
+    copies' guard in both kinds of checkout. Either point alone lets the next loop start there. The first claim's
+    park (point 1) parks the old fixer once its run ended. The debt's payer (point 2) does too, before the starts of
+    the same tick. With both cut, the row fails. Row A needs point 2, and the first claim's rows need point 1 (a
+    leftover fixer with no debt).
+- **A fix loop that has not sent its first turn says it waits to start** (2026-11-20, the same live case). For 7
+  hours every reader called the unstarted loop "fixing". `magnum factory install --drain` waited on it for 1h19m.
+  `magnum factory status` listed it in flight. The PR's status comment said "Applying automatic fixes", and the
+  look's open.json said "fixing, cycle 1 of 5".
+  - The signal is the loop record's Unstarted (set at beginLoop, cleared by the first turn), with no second flag.
+    The record also keeps the reason of the wait (start_wait). fix_starting.go's startWait writes it at each
+    change. The reason is one of five kinds in fixed words (fixwork.StartWait*). The fixer an earlier loop left
+    still works in its checkout. You are in that fixer's pane. Its checkout is not free yet. Its checkout is
+    being prepared. The factory holds new fixers for now. The words never hold PR text or a local path, since the
+    status comment shows them on GitHub. The first turn clears the reason with the flag.
+  - The one word is "starting" (fixwork.StartingWord). `magnum factory status` and the install drain say `fix loop
+    of owner/repo#7 (starting, cycle 1: its checkout is not free yet)` (factoryread.FixJobs, which now takes the
+    layout and reads the loop record). The status comment says "Automatic fixes wait to start, cycle 1 of 3:
+    <why>", and its round's wait and `magnum review`'s refusal say it too (factoryread.LeaseIn, read only). The
+    factory part's Fix loop row says `starting: <why>` (prstatus.FixStarting and FixLoop.Waits, new words of the
+    file's enums, so the version stays). The look's verdict is "waits", "starting, cycle 1 of 3: <why>", still on
+    the loop (no second start). The board's cell says `starting 1/3`, and the `magnum status` card and the factory
+    screen say `starting: <why>` (factoryread.StateDoing).
+  - Chosen over keeping the phase queued until the first claim: queued drops the lease, so magnum's rounds run
+    during the claim's wait, and every reader of the phase changes its rules. Here the phase and the lease stay:
+    magnum's rounds stay held (leaseView.holds reads the phase and the lease, never Starting), since the claim
+    can go through at any tick.
+  - The install drain follows pausedTurn's rule. Under a held drain, the daemon names in its record (DrainWaits,
+    "the fix loop's start") an unstarted loop with no claim goroutine running, whatever wait its claim met last.
+    This is safe. While the drain holds, no claim begins (launchHold) and no fixer starts (the runtime's
+    mayStart). So the loop holds no agent, and the restarted daemon goes on from its records. A loop whose claim
+    goroutine runs is work that a restart cuts (goClaim's beginWork), and it still holds the drain. With no drain
+    held it names nothing. The review daemon's drain (`daemon-restart --drain`) reads no factory loop, so it is
+    unchanged.
+  - Rows, each with its mutant:
+    - TestAnUnstartedLoopWhoseClaimWaitsDoesNotHoldTheInstallDrain (internal/factory): the record does not name it.
+    - TestAnUnstartedLoopWhoseClaimGoroutineRunsStillHoldsTheInstallDrain (internal/factory): the skip on
+      Unstarted alone.
+    - TestTheLooksVerdictOfAnUnstartedLoopSaysItWaitsToStart (internal/factory): the old verdict.
+    - TestFactoryStatusSaysAnUnstartedLoopWaitsToStart (internal/cli): "fixing" printed.
+    - TestTheStatusCommentDoesNotSayFixingBeforeTheFactorysFirstTurn (internal/engine): the comment reads the
+      phase alone.
+    - TestAnUnstartedLoopWhoseClaimWaitsStillHoldsMagnumsRound (internal/engine): holds() reads the new signal.
+    - TestTheReadersSayAnUnstartedLoopIsStarting (internal/factoryread), TestTheFactoryPartSaysALoopThatWaitsToStart
+      (internal/engine) and a row of TestAChangeOfMagnumsFixLoopChangesTheStatusFile (internal/factory) pin the
+      board, the card, the lease and the status file.
+  - A sixth kind came with the merge of shellpath (the merge round's FX2). A claim whose command finds no
+    executable while the daemon's read of the login shell's PATH is due again waits (shellpath's toolPending, the
+    first case of claimWaitWhat), and its held error is the copy's ("copy: redis-cli is not on the daemon's PATH:
+    …"). claimWaitKind took it for a checkout that is not free, so `magnum factory status`, the status comment,
+    pr_status and the attention after the hour said the loop waited for its checkout while it waited for the
+    shell's PATH. Now the claim's wait keeps whether it was the shell's PATH (claimWait.shellPATH, carried into a
+    retry's run), and the loop says "the daemon's PATH lacks a tool its claim runs; a read of the login shell's PATH
+    is due" (fixwork.StartWaitShellPATH, prstatus.FixWaitShellPATH: a new word of the file's enum, so the version
+    stays). A hold of the factory's that keeps the next try back is the hold's wait, as before. Row:
+    TestALoopWhoseFirstClaimWaitsForTheShellsPATHSaysSo (internal/factory; mutants: the old class, a retry's run
+    taken as a checkout's wait, the hold taken as the shell's PATH).
+  - The review's P3-2 and the merge round's FX3: three words of magnum's from the lease still said that the factory
+    fixes a loop that has sent no turn. `magnum review`'s refusal began "the factory fixes it (cycle 1 of 3,
+    starting: …)"; it now says "the factory's fix loop at <sha> waits to start (starting, cycle 1 of 3: <why>)".
+    `magnum fix --handover back`'s refusal said "the factory fixes it now (cycle 1, fixing)"; it now says "the
+    factory's fix loop waits to start (…): it stays the factory's". The round's wait had its detail right, but
+    its short form, the board's cell, said "re-review · fixing": the wait now keeps Starting (engine.Wait, a new
+    field an older reader ignores), and the short form says "fix starting". The status comment said it already:
+    its line for the loop says the fixes wait to start, and a scheduled round's wait says "held on Magnum's side".
+    Rows in internal/engine: TestMagnumReviewOfAPRWhoseFactoryLoopIsStartingSaysItWaitsToStart (mutants: the old
+    sentence, the short form's "fixing") and the starting row of TestOnlyAPRTheFactoryHasNotWorkedReturnsToMagnum
+    (mutant: the old refusal).
+- **A fix loop that cannot start says so once, your stop holds autofix off that head, and a failed start backs
+  off** (2026-11-20, the live unblock of the same case). Three faults were on the same path. The stuck loop raised
+  nothing for 7 hours. `magnum abort` stopped it, and seven seconds later the look's autofix = "open" started it
+  again on the same review of the same head. Then MySQL refused the claim's schema read: the loop ended as failed
+  with an alert, and autofix started it again 7 seconds later, four alerts in about 70 seconds.
+  - Point 4: a loop whose first turn waits longer than the fixer's own time limit says so once. The limit is its
+    role's timeout, an hour by default. The wait counts from the loop's start (the record's StartedAt), never from
+    the claim's last try. It raises the PR's attention on magnum's row by request (cause unstarted) and an alert
+    (fix.cannot_start). Both name why it waits and what to do. A turn that goes out lifts the attention, and so
+    does the loop's end. It is not loop.Attention, which marks a held end and which keepgoing's holds read: the
+    mark is the loop record's StartRaised, which a restart reads and the next loop carries (nextLoop).
+  - Point 6: a loop that ends as failed before its first turn went out (failFix with the record's Unstarted)
+    backs off. The look's ledger keeps the backoff (fixwork.StartFail). It holds the head, the failures in a row,
+    the cause in fixed words and the next start. So a restart keeps it, and the verdict reads it as a fact.
+    Autofix starts none on that head before 5 minutes, then 10, 20 and 40, at most an hour. A turn that goes out,
+    a new head and your own fix end it. noteLookStart still counts a start only once its first turn went out (the
+    cause of the hot loop): the backoff is the new guard, not a count.
+  - Points 4 and 6 share one path (startTrouble, FS16): each head and cause is said once, with one alert. The
+    record of what was said (StartRaised) goes to the next loop. So the failures of one head and cause raise one
+    alert, not one per start. Every failure is still a fix.failed event. The failed start's cause is a class in
+    fixed words (startFailCause: "the machine's database refuses" for a refused MySQL connection).
+  - A failed start raises no attention on magnum's PR row, only its alert and the verdict's words. An attention
+    there holds every start of the look (rule 2). So autofix never tried again after the backoff, and the row of
+    TestAFailedStartIsNotRetriedBeforeItsBackoff passed with no backoff at all. A machine's failure is not turned
+    into a wait in the claim. The backoff bounds the tries, the one alert names the cause, and the next start
+    after the backoff goes through once the machine answers. A wait holds the loop's lease and magnum's rounds
+    for the whole outage, where the failed end releases them.
+  - Point 5: your stop (stopFix, which runs only from the fix_stop request: `magnum abort`, the screen's or the
+    board's stop) records in the look's ledger a hold of the loop's head (fixwork.StopHold). Autofix starts no
+    loop on that head while the hold stands. Three things end the hold: a new head, a review that magnum posts
+    after the stop, and your fix (`magnum fix`, `--decide`, `--on`). Your fix starts at once and ends the
+    hold and the backoff. The hold raises no attention or alert of its own: you made the stop. The verdict says
+    it with its end ("you stopped its fix loop at b2c3d4e: autofix starts none until …"), and so do `magnum
+    factory status` ("autofix holds …") and the screens through the verdict. A stopped CI fix makes its head
+    yours (needs you), as before. A fix of a review waits instead: you stopped it, and nothing about the PR needs
+    you for that. The hold keeps every start of the look off the head, a CI fix's too.
+  - Magnum's own look (engine/fix_open.go) has the same gap for its loops. The rule lives in fixwork's verdict
+    (decideWork reads the ledger's Stopped and StartFail), so the engine's look gets it once its abort records the
+    hold in its ledger. That is a follow-up, not this branch's.
+  - Rows in internal/factory, each with its mutant:
+    - TestALoopThatCannotStartForAnHourRaisesOneAttention, with its control: no attention, or one per tick.
+    - TestARestartAfterTheHourRaisesNoSecondAttention: the mark kept in memory only.
+    - TestAnOperatorsStopKeepsAutofixOffThatHead: no hold.
+    - TestAnOperatorsStopEndsAtANewHead: the hold kept for good.
+    - TestAnOperatorsFixAfterAStopStartsTheLoop: the hold refuses you.
+    - TestAFailedStartIsNotRetriedBeforeItsBackoff: no backoff.
+    - TestTheBackoffResetsWhenATurnGoesOut: the backoff never reset.
+    - TestRepeatedFailedStartsRaiseOneAttention (three failed starts send one alert, FS16's row): an alert per start.
+    - TestAnOperatorsFixDuringTheBackoffStartsAtOnce: the backoff holds you.
+    - TestAFactoryRestartKeepsTheHoldAndTheBackoff: either one not in the ledger.
+  - Row in internal/cli: TestFactoryStatusSaysWhatHoldsAutofix.
+  - A claim that a release cut (its context cancelled: a stop during the claim) was taken by the next loop's first
+    claim as its failure. With the backoff, that cost the next loop 5 minutes and an alert, so claimFix now claims
+    again over such a claim (TestAStartThatFoundNoFixCopySpendsNoStart). Two look tests stopped a loop and wanted
+    the look to start again on the same head: magnum now reviews again after the stop there.
+  - The review's P3-4, a flake of the carry's rows that came before this branch:
+    TestACarryAfterTheFixersMergeOfTheBaseReviewsFromTheNewHead ("after a round of the fixer's change from its
+    merge") failed under load, with one local round where two were wanted. The race was in the test's ticks, not
+    in the code. The rig's heldTurn ran the lane's ticks two by two with a wait for the work off the loop between
+    the two of each pair, but none between the pairs. Its round moves the PR's head, so the tick after the round
+    starts the carry off the loop, and the next tick came at once. A carry that had not ended by then (a loaded
+    machine) was taken a tick later, and the round its end starts began at the last tick, with nothing waiting for
+    it, so the check read the reviewer's calls before that round's goroutine had made its call. The daemon takes a
+    job's end at a later tick by design. The carry rig's heldTurn now waits for the work off the loop before its
+    next pass (the engine's waitBackground: a barrier, not a longer wait), so the carry always ends before the tick
+    that takes it. A probe, a carry slowed by 200ms with no barrier between the pairs, failed the row 3 times in 5;
+    with the barrier it passed 5 of 5. Run side by side under load (`-count=40`, 2026-11-20, load 130 to 370), the
+    row failed 77 of 800 runs before the fix and none of 760 after it; with one CPU (`-cpu 1`), 305 of 400 before
+    and none of 400 after.
+  - Follow-ups, not done here (the review's P3-3, with the gaps the builder named):
+    - `magnum factory status` lists your stop's hold (and a failed start's backoff) from the ledger until the
+      look drops it at its step of the PR (fixwork's DropStaleHolds, fix_open.go). A PR the look does not step
+      (out of its scope, closed, its look off) can show a hold that a new head or a new review of magnum's has
+      ended already.
+    - Magnum's own look (engine/fix_open.go) records no stop's hold, so autofix of magnum's loops can still start
+      again on the head you stopped (above: the rule is fixwork's, and the engine's abort must record the hold).
+    - dbdown: a failure of the machine's (the database refuses the claim's schema read, a service refuses) ends
+      the loop as a failed start, never a wait of its own. Only the backoff bounds the tries, with one alert per
+      head and cause; a claim that tells the machine's refusal apart and waits for it, holding nothing meanwhile,
+      is still to come.
 
 ## Learned rules
 

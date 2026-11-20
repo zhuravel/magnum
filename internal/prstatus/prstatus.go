@@ -147,12 +147,14 @@ type LocalReview struct {
 }
 
 // FixLoop is magnum's fix loop on the PR: its state, its cycle, its pushes
-// and the review threads it answered.
+// and the review threads it answered; Waits is why a loop that waits to
+// start (FixStarting) waits ("" for none, or any other state).
 type FixLoop struct {
 	State           FixState `json:"state"`
 	Cycle           int      `json:"cycle"`
 	Pushes          int      `json:"pushes"`
 	ThreadsAnswered int      `json:"threads_answered"`
+	Waits           FixWait  `json:"waits,omitempty"`
 }
 
 // Staging is the deploy of the change to one staging environment: Env is
@@ -262,14 +264,16 @@ func (v Verdict) Valid() bool {
 	return oneOf(v, VerdictNone, VerdictClean, VerdictFindings, VerdictFailed)
 }
 
-// FixState is the fix loop's state: none yet, running, needing you, done,
-// or off for the PR.
+// FixState is the fix loop's state: none yet, running, waiting to start
+// (the factory's loop has sent no turn yet: no fixer works), needing you,
+// done, or off for the PR.
 type FixState string
 
 // The fix loop's states.
 const (
 	FixNone     FixState = "none"
 	FixRunning  FixState = "running"
+	FixStarting FixState = "starting"
 	FixNeedsYou FixState = "needs_you"
 	FixDone     FixState = "done"
 	FixOff      FixState = "off"
@@ -277,7 +281,30 @@ const (
 
 // Valid reports whether s is one of the fix loop's states.
 func (s FixState) Valid() bool {
-	return oneOf(s, FixNone, FixRunning, FixNeedsYou, FixDone, FixOff)
+	return oneOf(s, FixNone, FixRunning, FixStarting, FixNeedsYou, FixDone, FixOff)
+}
+
+// FixWait is why a fix loop waits to start (FixStarting), in the words of
+// fixwork's StartWait*: the fixer an earlier loop left still works in the
+// checkout, you are in its pane, the checkout is not free yet, the claim
+// prepares it, a hold of the factory's, or a tool the claim runs missing
+// from the daemon's PATH while a read of the login shell's PATH is due;
+// "" for none.
+type FixWait string
+
+// The reasons a fix loop waits to start.
+const (
+	FixWaitEarlierFixer FixWait = "earlier_fixer"
+	FixWaitYourPane     FixWait = "your_pane"
+	FixWaitCheckout     FixWait = "checkout"
+	FixWaitPreparing    FixWait = "preparing"
+	FixWaitHold         FixWait = "hold"
+	FixWaitShellPATH    FixWait = "shell_path"
+)
+
+// Valid reports whether w is one of the reasons, or none.
+func (w FixWait) Valid() bool {
+	return w == "" || oneOf(w, FixWaitEarlierFixer, FixWaitYourPane, FixWaitCheckout, FixWaitPreparing, FixWaitHold, FixWaitShellPATH)
 }
 
 // StagingState is the staging deploy's state.
@@ -528,6 +555,7 @@ func (s Status) validate() error {
 		{s.FixLoop.Cycle >= 0, "fix_loop.cycle"},
 		{s.FixLoop.Pushes >= 0, "fix_loop.pushes"},
 		{s.FixLoop.ThreadsAnswered >= 0, "fix_loop.threads_answered"},
+		{s.FixLoop.Waits.Valid(), "fix_loop.waits"},
 		{s.Staging.Env == "" || envRe.MatchString(s.Staging.Env), "staging.env"},
 		{s.Staging.State.Valid(), "staging.state"},
 		{s.Now.Who.Valid(), "now.who"},

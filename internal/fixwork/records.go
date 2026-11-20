@@ -75,7 +75,11 @@ const (
 // fixing, and the screens say so (Confirming); nil otherwise. Late says the
 // cycle's push was settled late, after its fix failed for want of it: the
 // toasts of that settle and of the loop's end after it have keys of their
-// own, apart from the failure's (fixAttentionKey).
+// own, apart from the failure's (fixAttentionKey). Starting says the factory's
+// loop has not sent its first turn yet (its loop record's unstarted): it
+// waits to start, in phase fixing, and StartWait is why (StartWait*; ""
+// before its first wait), which the readers say in the one word
+// StartingWord (StartingWords), never as a loop that fixes.
 type FixState struct {
 	Cycle         int         `json:"cycle"`
 	Cap           int         `json:"cap"`
@@ -99,6 +103,8 @@ type FixState struct {
 	ParentRefused string      `json:"parent_refused,omitempty"`
 	Confirm       *FixConfirm `json:"confirm,omitempty"`
 	Late          bool        `json:"late,omitempty"`
+	Starting      bool        `json:"starting,omitempty"`
+	StartWait     string      `json:"start_wait,omitempty"`
 }
 
 // FixConfirm is the fixer's push a fix loop's settle confirms on GitHub
@@ -148,11 +154,75 @@ func ParseFixState(s string) (FixState, bool) {
 	return st, true
 }
 
+// StartingWord is the one word every reader says of a factory's fix loop
+// that has not sent its first turn yet (FixState.Starting): it waits to
+// start, and no fixer works.
+const StartingWord = "starting"
+
+// The reasons a factory's fix loop waits to start (FixState.StartWait, the
+// loop record's start_wait): the fixer an earlier loop left still works in
+// the checkout, you are in its pane, the checkout is not free yet (no fix
+// checkout free, a guard holds it, a pane works in it), the claim prepares
+// it, a hold of the factory's holds new fixers (a drain, a pause, the Mac's
+// memory, the GitHub budget), or a tool the claim runs is not on the
+// daemon's PATH while a read of the login shell's PATH is due again (the
+// claim's wait for the shell's PATH). Fixed words only: the PR's status
+// comment says them on GitHub.
+const (
+	StartWaitEarlierFixer = "earlier_fixer"
+	StartWaitYourPane     = "your_pane"
+	StartWaitCheckout     = "checkout"
+	StartWaitPreparing    = "preparing"
+	StartWaitHold         = "hold"
+	StartWaitShellPATH    = "shell_path"
+)
+
+// startWaitWords are the reasons in words.
+var startWaitWords = map[string]string{
+	StartWaitEarlierFixer: "the fixer an earlier loop left still works in its checkout",
+	StartWaitYourPane:     "you are in the pane of the fixer an earlier loop left",
+	StartWaitCheckout:     "its checkout is not free yet",
+	StartWaitPreparing:    "its checkout is being prepared",
+	StartWaitHold:         "the factory holds new fixers for now",
+	StartWaitShellPATH:    "the daemon's PATH lacks a tool its claim runs; a read of the login shell's PATH is due",
+}
+
+// StartWaitWords is reason why (StartWait*) in words; "" for none, or one
+// this build does not know.
+func StartWaitWords(why string) string { return startWaitWords[why] }
+
+// StartingWords is a loop that waits to start in words: "starting: <why>",
+// or "starting" when no reason is known yet.
+func StartingWords(why string) string {
+	if w := StartWaitWords(why); w != "" {
+		return StartingWord + ": " + w
+	}
+	return StartingWord
+}
+
+// StartingCycle is a loop that waits to start at cycle of cycles in words:
+// "starting, cycle 1 of 5: <why>" ("starting, cycle 1" with no cap known;
+// no reason when none is known yet).
+func StartingCycle(why string, cycle, cycles int) string {
+	out := fmt.Sprintf("%s, cycle %d", StartingWord, cycle)
+	if cycles > 0 {
+		out += fmt.Sprintf(" of %d", cycles)
+	}
+	if w := StartWaitWords(why); w != "" {
+		out += ": " + w
+	}
+	return out
+}
+
 // Short is the loop while its fixer works, as the board's state cell shows
 // it: "fixing 1/3 · claude-fix" ("fixing 1/3" when the role is not known),
 // "fixing 1/3 · confirming e6c1f37" while its settle confirms the push
-// (Confirm).
+// (Confirm), and "starting 1/3" while the factory's loop waits to start
+// (Starting): no fixer works then.
 func (s FixState) Short() string {
+	if s.Starting {
+		return fmt.Sprintf("%s %d/%d", StartingWord, s.Cycle, s.Cap)
+	}
 	short := fmt.Sprintf("fixing %d/%d", s.Cycle, s.Cap)
 	if s.Confirm != nil {
 		return short + " · confirming " + textx.ShortSHA(s.Confirm.Head)

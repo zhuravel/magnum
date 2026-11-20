@@ -363,6 +363,7 @@ func TestEveryFactoryEnumWordHasItsWords(t *testing.T) {
 	check("Proof", stringKeys(factoryProofWords), func(w string) bool { return prstatus.Proof(w).Valid() })
 	check("Verdict", stringKeys(factoryVerdictWords), func(w string) bool { return prstatus.Verdict(w).Valid() })
 	check("FixState", stringKeys(factoryFixWords), func(w string) bool { return prstatus.FixState(w).Valid() })
+	check("FixWait", stringKeys(factoryFixWaitWords), func(w string) bool { return prstatus.FixWait(w).Valid() })
 	check("StagingState", stringKeys(factoryStagingWords), func(w string) bool { return prstatus.StagingState(w).Valid() })
 	check("Who", stringKeys(factoryWhoWords), func(w string) bool { return prstatus.Who(w).Valid() })
 	check("JiraStatus", stringKeys(factoryJiraWords), func(w string) bool { return prstatus.JiraStatus(w).Valid() })

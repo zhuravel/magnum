@@ -128,6 +128,9 @@ type Runtime interface {
 	FixerRun(ctx context.Context, id string) (runtime.FixerRunState, error)
 	TellFixer(ctx context.Context, id, text string) error
 	ParkFixer(ctx context.Context, work int64) error
+	// ParkLeft parks the fixer an earlier loop of a PR's fix work left,
+	// once nobody is at work in it (fix_park.go).
+	ParkLeft(ctx context.Context, f runtime.FixerLeft) (runtime.FixerParked, error)
 	FixerTyped(ctx context.Context, id string) bool
 	// TidyFixer tidies the scratch folder of a PR work's fixer at its
 	// cycle's end; SweepScratch sweeps the factory's scratch roots
@@ -623,6 +626,11 @@ type Engine struct {
 	// daemon's name as the holder of the loops' leases (fixHolder).
 	fixRuns  map[int64]*fixRun
 	fixNotes map[int64]string
+	// fixParkOwed are the PR works whose loop record owes the park of the
+	// fixer its loop's end could not park (fix_park.go), filled from the
+	// records once after a start (fixParkScanned).
+	fixParkOwed    map[int64]bool
+	fixParkScanned bool
 	// ciErrs are the causes the CI fix's reads of GitHub last said, by
 	// read and PR work (ciNote).
 	ciErrs    map[string]string
@@ -857,6 +865,7 @@ func New(d Deps) *Engine {
 		fixCompacts:   map[int64]*fixCompaction{},
 		fixRuns:       map[int64]*fixRun{},
 		fixNotes:      map[int64]string{},
+		fixParkOwed:   map[int64]bool{},
 		autofixNoRole: map[int64]bool{},
 		statusErrs:    map[int64]bool{},
 		statusFinal:   map[int64]bool{},

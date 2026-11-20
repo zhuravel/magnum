@@ -14,8 +14,15 @@ import (
 
 	"github.com/zhuravel/magnum/internal/escapes"
 	"github.com/zhuravel/magnum/internal/factory/registry/registrytest"
+	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/sqlitetest"
 )
+
+// layoutOf is the layout whose factory registry is path
+// (<data>/factory/factory.db, as fixture makes it).
+func layoutOf(path string) paths.Layout {
+	return paths.Layout{DataDir: filepath.Dir(filepath.Dir(path))}
+}
 
 var (
 	opened   = strings.Repeat("a", 40)

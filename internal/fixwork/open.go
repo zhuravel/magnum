@@ -274,6 +274,9 @@ func decideOn(f Facts, v OpenVerdict) (OpenVerdict, []Item, []Item, int) {
 	case f.FixBad:
 		v.Verdict, v.Why = OpenNeedsYou, fmt.Sprintf("the fix row of #%d cannot be read: `magnum abort` clears it", f.PR.Number)
 		return v, nil, needs, onNothing
+	case f.Fix != nil && f.Fix.Starting: // the factory's loop has not sent its first turn: it waits to start, and nobody fixes
+		v.Verdict, v.Why = OpenWaits, StartingCycle(f.Fix.StartWait, f.Fix.Cycle, f.Fix.Cap)
+		return v, nil, needs, onLoop
 	case f.Fix != nil:
 		v.Verdict, v.Why = OpenFixing, fixingWords(f)
 		return v, nil, needs, onLoop
@@ -428,10 +431,19 @@ func decideWork(f Facts, v OpenVerdict, work, needs []Item, onlyRebuttals, settl
 		}
 		return why + "; " + textx.Count(len(needs), "item waits", "items wait") + " for you: " + WorkWords(needs)
 	}
+	reviewed := time.Time{}
+	if f.Sum != nil {
+		reviewed = f.Sum.At
+	}
 	switch {
 	case onlyRebuttals:
 		v.Needs = append(v.Needs, openNeeds(work)...)
 		return say(OpenNeedsYou, "magnum's reply waits for your answer: "+work[0].URL), nil, work, onNothing
+	case f.Ledger.Stopped.Holds(head, reviewed): // your stop holds autofix off the head (a stopped CI fix's item is yours: no work)
+		return say(OpenWaits, waiting(f.Ledger.Stopped.Words())), nil, needs, on
+	case f.Ledger.StartFail.Holds(head, f.Now): // the backoff after loops that failed before their first turn
+		v.Until = f.Ledger.StartFail.Next
+		return say(OpenWaits, waiting(f.Ledger.StartFail.Words(f.Now))), nil, needs, on
 	case f.Ledger.StartsSince(f.Now.Add(-24*time.Hour)) >= f.Settle.MaxLoops:
 		if len(needs) > 0 { // no loop starts today: rule 8, as with no work beside them
 			v.Leftovers = true

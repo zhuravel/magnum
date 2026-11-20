@@ -182,7 +182,7 @@ func fixLoopLine(st PRState, c prClock) string {
 		if !st.Fix.StartedAt.IsZero() {
 			what += " since " + when(st.Fix.StartedAt, c.now)
 		}
-		if doing := factoryread.PhaseDoing(st.Fix.Phase, st.Fix.Cycle); doing != "" && st.Fix.Confirm == nil { // the factory's own states
+		if doing := factoryread.StateDoing(st.Fix); doing != "" && st.Fix.Confirm == nil { // the factory's own states
 			what += " · " + doing
 		}
 		return what + " · K stops it"

@@ -56,7 +56,7 @@ func TestTheLeaseOfAPRWithNoRowIsZero(t *testing.T) {
 	if _, err := os.Stat(missing); !os.IsNotExist(err) {
 		t.Errorf("LeaseOf created the registry: %v", err)
 	}
-	if jobs, err := FixJobs(context.Background(), missing); err != nil || len(jobs) != 0 {
+	if jobs, err := FixJobs(context.Background(), layoutOf(missing)); err != nil || len(jobs) != 0 {
 		t.Errorf("FixJobs on no registry = %+v, %v; want none", jobs, err)
 	}
 }
@@ -92,7 +92,7 @@ func TestAnOlderFactoryRegistryGivesAZeroLease(t *testing.T) {
 	if err != nil || got != (Lease{}) {
 		t.Fatalf("LeaseOf on a registry at schema 8 = %+v, %v; want the zero Lease and no error", got, err)
 	}
-	if jobs, err := FixJobs(context.Background(), path); err != nil || len(jobs) != 0 {
+	if jobs, err := FixJobs(context.Background(), layoutOf(path)); err != nil || len(jobs) != 0 {
 		t.Fatalf("FixJobs on a registry at schema 8 = %+v, %v; want none", jobs, err)
 	}
 	after, err := os.ReadFile(path)
@@ -136,7 +136,7 @@ func TestTheLeaseSaysWhetherTheFactoryFixesThePRNow(t *testing.T) {
 	if got.Holder != "factory 100" || got.FlippedAt.IsZero() || got.ImportedAt.IsZero() || got.WorkedAt.IsZero() || got.Until.IsZero() {
 		t.Errorf("LeaseOf(#1) = %+v, want its holder, its end and the times of the flip, the import and the first work", got)
 	}
-	jobs, err := FixJobs(context.Background(), path)
+	jobs, err := FixJobs(context.Background(), layoutOf(path))
 	if err != nil || len(jobs) != 2 || jobs[0].Number != 1 || jobs[1].Number != 2 || jobs[0].Since.IsZero() {
 		t.Fatalf("FixJobs = %+v, %v; want the two loops in phase fixing, by row (the reviewing one holds no agent)", jobs, err)
 	}
@@ -169,7 +169,7 @@ func TestTheLeaseAndTheFixJobsCountOnlyAPhaseWithAnAgentOrAPush(t *testing.T) {
 		rows = append(rows, workRow("talkable/talkable", i+1, p.phase, cycle, "factory 100", until, "", "", ""))
 	}
 	path := fixture(t, rows...)
-	jobs, err := FixJobs(context.Background(), path)
+	jobs, err := FixJobs(context.Background(), layoutOf(path))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,14 +191,17 @@ func TestTheLeaseAndTheFixJobsCountOnlyAPhaseWithAnAgentOrAPush(t *testing.T) {
 // A file that is no registry is an error, never a zero Lease: the caller
 // cannot tell, and decides.
 func TestALeaseThatCannotBeReadIsAnError(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "factory.db")
+	path := filepath.Join(t.TempDir(), "factory", "factory.db")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(path, []byte("not a database"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := LeaseOf(context.Background(), path, "talkable/talkable", 1); err == nil {
 		t.Fatalf("LeaseOf on a file that is no registry = %+v, want an error", got)
 	}
-	if _, err := FixJobs(context.Background(), path); err == nil {
+	if _, err := FixJobs(context.Background(), layoutOf(path)); err == nil {
 		t.Fatal("FixJobs on a file that is no registry, want an error")
 	}
 }

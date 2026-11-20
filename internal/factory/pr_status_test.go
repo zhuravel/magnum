@@ -263,6 +263,11 @@ func TestAChangeOfMagnumsFixLoopChangesTheStatusFile(t *testing.T) {
 		}, registry.PRWorkIdle, 0, false, nil, prstatus.FixLoop{State: prstatus.FixNeedsYou, Cycle: 2, Pushes: 1, ThreadsAnswered: 4}},
 		{"the factory's loop runs", nil, registry.PRWorkFixing, 1, false, &fixLoop{Counts: fixCounts{ByHand: 1, Cycle: 1}},
 			prstatus.FixLoop{State: prstatus.FixRunning, Cycle: 1, Pushes: 1, ThreadsAnswered: 4}},
+		// fix_starting.go: a loop that has sent no turn yet waits to start,
+		// with why, never running
+		{"the factory's loop waits to start", nil, registry.PRWorkFixing, 1, false,
+			&fixLoop{Unstarted: true, StartWait: fixwork.StartWaitCheckout, Counts: fixCounts{ByHand: 1, Cycle: 1}},
+			prstatus.FixLoop{State: prstatus.FixStarting, Cycle: 1, Pushes: 1, ThreadsAnswered: 4, Waits: prstatus.FixWaitCheckout}},
 		{"its push is re-reviewed", nil, registry.PRWorkReviewing, 1, false,
 			&fixLoop{Counts: fixCounts{ByHand: 1, Cycle: 1, Pushes: 2, Commits: 2, Threads: 3}},
 			prstatus.FixLoop{State: prstatus.FixRunning, Cycle: 1, Pushes: 3, ThreadsAnswered: 7}},
