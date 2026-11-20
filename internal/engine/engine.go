@@ -721,6 +721,10 @@ type Engine struct {
 	// flight, which runs on a goroutine of its own.
 	mem   memoryWatch
 	memWG sync.WaitGroup
+	// sweeping says a scratch sweep runs off the reconcile (scratch.go), on
+	// a goroutine of its own that sweepWG waits for, as the stop does.
+	sweeping atomic.Bool
+	sweepWG  sync.WaitGroup
 	// autoSeen and autoFollow remember, by PR and by automatic approval,
 	// what auto-approval last read GitHub's reviews for (autoapprove.go): a
 	// PR whose latest round and updatedAt did not move since is not asked
@@ -1290,14 +1294,16 @@ func (e *Engine) lockHeld() error {
 }
 
 // shutdownWait is how long a daemon stop waits for its rounds, the retro,
-// the notes curation, the skill edit and gate and a memory sample to stop.
+// the notes curation, the skill edit and gate, a memory sample and a scratch
+// sweep to stop.
 const shutdownWait = 30 * time.Second
 
 // shutdown stops rounds (their runs stay observed, never re-sent), a
-// running retro, notes curation, skill edit and gate, waits for them and a
-// memory sample in flight (which Run's context ends, or its timeouts)
-// briefly, drops the heavy jobs still queued, flushes pending toasts and
-// gives urgent toasts still retrying a bounded time before cancelling them.
+// running retro, notes curation, skill edit and gate, waits for them, a
+// memory sample and a scratch sweep in flight (which Run's context ends, or
+// their timeouts) briefly, drops the heavy jobs still queued, flushes
+// pending toasts and gives urgent toasts still retrying a bounded time
+// before cancelling them.
 // A GitHub write as the operator a round's goroutine started finishes within
 // that wait (shutdownWait): its grace (writeContext) is no longer than it.
 func (e *Engine) shutdown() {
@@ -1320,12 +1326,13 @@ func (e *Engine) shutdown() {
 		e.editWG.Wait()
 		e.gateWG.Wait()
 		e.memWG.Wait()
+		e.sweepWG.Wait()
 		close(done)
 	}()
 	select {
 	case <-done:
 	case <-time.After(shutdownWait):
-		e.log.Warn("rounds, the retro, the notes curation, the skill edit, the skill gate or the memory sample did not stop within 30s")
+		e.log.Warn("rounds, the retro, the notes curation, the skill edit, the skill gate, the memory sample or the scratch sweep did not stop within 30s")
 	}
 	e.noteRetroRunning(context.Background()) // a retro that stopped no longer holds the CLI
 	e.dropHeavy()                            // Run's worker stopped before the shutdown: what it left queued

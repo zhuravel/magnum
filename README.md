@@ -317,7 +317,8 @@ magnum removes the scratch itself:
   agents' folders of the report folders of rounds that ended (no run of the PR in flight, nothing written at
   the folder's top within the hour; for the factory's local rounds, no review cycle of their task or PR work
   open in its registry, so a round that waits out a usage limit for hours keeps them, and a registry that
-  cannot be read removes none).
+  cannot be read removes none). It walks and sizes every report folder, so it runs off the daemon's loop, one
+  at a time, and a daemon that stops ends it before its next removal.
 
 Every removal is a step with `scratch.begin`, `scratch.ok` or `scratch.fail` (`scratch.refused` for a path
 magnum will not touch), naming the path and its size, never its contents (the factory's are `scratch` events

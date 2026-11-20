@@ -783,6 +783,8 @@ type Engine struct {
 	bgCtx    context.Context
 	bgCancel context.CancelFunc
 	bg       sync.WaitGroup
+	// sweeping says a scratch sweep runs off the loop (scratch.go).
+	sweeping atomic.Bool
 }
 
 // New builds the engine over d.
@@ -1236,7 +1238,7 @@ func (e *Engine) Tick(ctx context.Context) error {
 	e.sweepClaims(ctx, tasks)
 	e.sweepChecks(tasks)
 	e.sweepRounds(tasks)
-	e.sweepScratch(ctx, false) // scratch.go: daily
+	e.sweepScratch(false) // scratch.go: daily, off the loop
 	e.payReleaseDebts(ctx, tasks)
 	e.payFixDebts(ctx)
 	herdrUp := e.checkHerdr(ctx, now)

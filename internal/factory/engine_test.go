@@ -50,8 +50,12 @@ type fakeRuntime struct {
 	// whether BeginDrain was called.
 	letGo   []string
 	drained bool
-	// swept are the checkouts of each SweepScratch.
-	swept [][]string
+	// swept are the checkouts of each SweepScratch; sweepGate, when set,
+	// holds each until it is closed, after a send on sweepStarted (when
+	// set).
+	swept        [][]string
+	sweepGate    chan struct{}
+	sweepStarted chan struct{}
 
 	// The agents stage's side: cfg and reg are the harness's (RunsAs reads
 	// the Codex fallbacks, Send writes the ledger as the runtime does);

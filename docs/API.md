@@ -2958,10 +2958,12 @@ func (m *Manager) SweepScratch(ctx context.Context, checkouts []string) error
     checkouts the caller lists), every folder no such session owns, this process
     does not hold and that is at least scratch.MinAge old: a folder left by
     a crash, a pane of a daemon before this one, a session retired while its
-    removal failed. The daemons run it after their reconcile read the live
-    panes, at their start and daily. Nothing outside the roots is touched (a
-    folder under the system's temp directory, a Claude temp folder outside
-    them). Without a space it does nothing.
+    removal failed. The daemons run it off their loops after their reconcile
+    read the live panes, at their start and daily, on their own context:
+    once ctx ended it removes no folder more, and a removal it began still
+    records its end (its events are written past ctx). Nothing outside the roots
+    is touched (a folder under the system's temp directory, a Claude temp folder
+    outside them). Without a space it does nothing.
 
 func (m *Manager) SwitchModel(ctx context.Context, s store.Session, model, reason string) error
     SwitchModel switches the idle agent of session s to model with its kind's

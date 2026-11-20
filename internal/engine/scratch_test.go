@@ -1,10 +1,12 @@
 package engine
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -166,6 +168,74 @@ func TestAFixCyclesEndTidiesThePRsScratch(t *testing.T) {
 	}
 }
 
+// The sweep walks and sizes every report folder: it runs off the reconcile
+// (the heavy worker goes on with slot work while it walks), one at a time
+// (a reconcile while one runs starts none), and on the daemon's context, so
+// a stop ends it before it removes anything more; the next sweep of a
+// running daemon goes on.
+func TestTheScratchSweepRunsOffTheReconcileOneAtATimeAndStopsWithTheDaemon(t *testing.T) {
+	h := newHarness(t)
+	h.startup()
+	ended := h.layout.ReviewDir("talkable", "talkable", 2, "abc1234def56")
+	agentsLeftScratch(t, ended)
+	old := h.clock.Now().Add(-2 * time.Hour)
+	if err := filepath.WalkDir(ended, func(p string, _ os.DirEntry, _ error) error { return os.Chtimes(p, old, old) }); err != nil {
+		t.Fatal(err)
+	}
+	gate, started := make(chan struct{}), make(chan struct{}, 4)
+	var once sync.Once
+	release := func() { once.Do(func() { close(gate) }) }
+	t.Cleanup(release) // before the harness's cleanup, which waits for the sweep
+	h.ag.mu.Lock()
+	h.ag.sweepGate, h.ag.sweepStarted = gate, started
+	before := len(h.ag.swept)
+	h.ag.mu.Unlock()
+	ctx, stop := context.WithCancel(h.ctx)
+	defer stop()
+	h.e.lastSweep = time.Time{} // the daemon's start
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = h.e.reconcile(ctx) // other steps may report fake errors
+	}()
+	select {
+	case <-started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the reconcile started no sweep")
+	}
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the reconcile waited for the sweep it started")
+	}
+	h.advance(scratchSweepEvery)
+	_ = h.e.reconcile(ctx) // a day later, the sweep still runs
+	stop()                 // the daemon stops
+	release()
+	waited := make(chan struct{})
+	go func() { h.settle(); close(waited) }()
+	select {
+	case <-waited:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the sweep did not end once the daemon stopped")
+	}
+	if _, swept := h.ag.scratchCalls(); len(swept) != before+1 {
+		t.Fatalf("%d sweeps ran, want one: a reconcile started a second while the first ran", len(swept)-before)
+	}
+	if !there(filepath.Join(ended, "own-head")) {
+		t.Fatal("a sweep whose daemon stopped went on to remove a report folder's agents' copy of the head")
+	}
+	h.ag.mu.Lock()
+	h.ag.sweepGate, h.ag.sweepStarted = nil, nil
+	h.ag.mu.Unlock()
+	h.advance(scratchSweepEvery)
+	_ = h.e.reconcile(h.ctx)
+	h.settle()
+	if there(filepath.Join(ended, "own-head")) {
+		t.Fatal("the next sweep of a running daemon left the ended round's agents' copy of the head")
+	}
+}
+
 func TestTheReconcileSweepsAtTheStartThenDailyAndKeepsALiveRoundsReportFolder(t *testing.T) {
 	h := newHarness(t)
 	live := h.queuedPR(3, "c1")
@@ -194,6 +264,7 @@ func TestTheReconcileSweepsAtTheStartThenDailyAndKeepsALiveRoundsReportFolder(t 
 	h.e.lastSweep = time.Time{} // the daemon's start: queuedPR's startup swept the empty tree already
 	_, sweptBefore := h.ag.scratchCalls()
 	_ = h.e.reconcile(h.ctx) // other steps may report fake errors; the sweep runs regardless
+	h.e.sweepWG.Wait()       // it runs off the reconcile
 	if there(filepath.Join(ended, "own-head")) {
 		t.Fatal("the ended round's report folder keeps its agents' copy of the head")
 	}
@@ -209,11 +280,13 @@ func TestTheReconcileSweepsAtTheStartThenDailyAndKeepsALiveRoundsReportFolder(t 
 	}
 	h.advance(time.Hour)
 	_ = h.e.reconcile(h.ctx)
+	h.e.sweepWG.Wait()
 	if _, again := h.ag.scratchCalls(); len(again) != len(swept) {
 		t.Fatalf("a reconcile an hour later swept again (%d sweeps)", len(again))
 	}
 	h.advance(scratchSweepEvery)
 	_ = h.e.reconcile(h.ctx)
+	h.e.sweepWG.Wait()
 	if _, daily := h.ag.scratchCalls(); len(daily) != len(swept)+1 {
 		t.Fatalf("a day later: %d sweeps, want %d", len(daily), len(swept)+1)
 	}

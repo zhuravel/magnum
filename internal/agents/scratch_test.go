@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -361,6 +362,32 @@ func TestARetireKeepsTheFolderAFreshSessionOfTheRoleUses(t *testing.T) {
 	}
 	if _, err := os.Stat(scratchpad); err != nil {
 		t.Fatalf("the fresh session's folder after the old one's retire: %v, want it kept", err)
+	}
+}
+
+// The sweep runs off the daemons' loops and stops with the daemon: once its
+// context ended (here right after it read the owners) it removes no folder
+// more.
+func TestASweepWhoseDaemonStopsRemovesNoFolderMore(t *testing.T) {
+	e := newEnv(t)
+	_, slot := e.scratchVolume()
+	e.scratchWorkspace(slot)
+	orphan := filepath.Join(filepath.Dir(e.session(RoleClaude).Env[scratch.EnvDir]), "abcdefgh")
+	if err := os.MkdirAll(orphan, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	now := e.clock.Now()
+	if err := os.Chtimes(orphan, now.Add(-3*time.Hour), now.Add(-3*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(e.ctx)
+	defer stop()
+	e.m.d.Clock = func() time.Time { stop(); return e.clock.Now() } // the daemon stops as the sweep starts its removals
+	if err := e.m.SweepScratch(ctx, []string{slot}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(orphan); err != nil {
+		t.Fatalf("the orphan after a sweep whose daemon stopped: %v, want it kept for the next sweep", err)
 	}
 }
 

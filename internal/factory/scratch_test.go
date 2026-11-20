@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -121,6 +122,7 @@ func TestTheFactorysSweepKeepsALocalRoundInFlightHoweverOld(t *testing.T) {
 	if err := r.e.startup(r.ctx); err != nil {
 		t.Fatal(err)
 	}
+	r.e.waitBackground() // the sweep runs off the loop
 	if !present(filepath.Join(head, "own-head")) {
 		t.Fatal("the startup's sweep took the folder of a local round in flight three hours quiet")
 	}
@@ -151,6 +153,58 @@ func TestTheFactorysSweepRemovesNothingWhenItCannotReadItsRegistry(t *testing.T)
 	}
 }
 
+// The factory's sweep walks and sizes every local round's report folder: it
+// runs off the loop (the startup and the ticks go on while it walks), one
+// at a time (a tick while one runs starts none), and on the engine's own
+// context, so a stop ends it before it removes anything more.
+func TestTheFactorysScratchSweepRunsOffTheLoopOneAtATimeAndStopsWithTheDaemon(t *testing.T) {
+	r := newReviewRig(t, result())
+	ended := filepath.Join(r.layout.FactoryTasks(), "7", "local-review", "1-local-aaaaaa")
+	head := filepath.Join(ended, "reviews", "example", "shop", "900001", "abc1234def56")
+	leftInReport(t, head)
+	ageTree(t, ended, r.e.now().Add(-2*time.Hour))
+	gate, started := make(chan struct{}), make(chan struct{}, 4)
+	var once sync.Once
+	release := func() { once.Do(func() { close(gate) }) }
+	t.Cleanup(release) // before the rig's cleanup, which waits for the work off the loop
+	r.rt.mu.Lock()
+	r.rt.sweepGate, r.rt.sweepStarted = gate, started
+	before := len(r.rt.swept)
+	r.rt.mu.Unlock()
+	done := make(chan error, 1)
+	go func() { done <- r.e.startup(r.ctx) }()
+	select {
+	case <-started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the startup started no sweep")
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the startup waited for the sweep it started")
+	}
+	r.e.lastSweep = r.e.lastSweep.Add(-scratchSweepEvery)
+	r.tick()       // a day later, the sweep still runs
+	r.e.bgCancel() // the daemon stops
+	release()
+	waited := make(chan struct{})
+	go func() { r.e.waitBackground(); close(waited) }()
+	select {
+	case <-waited:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the sweep did not end once the daemon stopped")
+	}
+	if _, swept := r.rt.scratchCalls(); len(swept) != before+1 {
+		t.Fatalf("%d sweeps ran, want one: a tick started a second while the first ran", len(swept)-before)
+	}
+	if !present(filepath.Join(head, "own-head")) {
+		t.Fatal("a sweep whose daemon stopped went on to remove a local round's agents' copy of the head")
+	}
+}
+
 func TestTheFactorySweepsAtTheStartupThenDailyAndKeepsARoundInFlight(t *testing.T) {
 	r := newReviewRig(t, result())
 	ended := filepath.Join(r.layout.FactoryTasks(), "7", "local-review", "1-local-aaaaaa")
@@ -177,6 +231,7 @@ func TestTheFactorySweepsAtTheStartupThenDailyAndKeepsARoundInFlight(t *testing.
 	if err := r.e.startup(r.ctx); err != nil {
 		t.Fatal(err)
 	}
+	r.e.waitBackground() // the sweep runs off the loop
 	_, swept := r.rt.scratchCalls()
 	if len(swept) != len(before)+1 || !slices.Equal(swept[len(swept)-1], slots.FactoryCheckouts(r.cfg, r.layout)) {
 		t.Fatalf("sweeps %v, want one more over the factory's checkouts %v", swept, slots.FactoryCheckouts(r.cfg, r.layout))
@@ -189,11 +244,13 @@ func TestTheFactorySweepsAtTheStartupThenDailyAndKeepsARoundInFlight(t *testing.
 		t.Fatal("a round in flight lost its agents' folder")
 	}
 	r.tick()
+	r.e.waitBackground()
 	if _, again := r.rt.scratchCalls(); len(again) != len(swept) {
 		t.Fatalf("a tick right after the startup swept again (%d sweeps)", len(again))
 	}
 	r.e.lastSweep = r.e.lastSweep.Add(-scratchSweepEvery)
 	r.tick()
+	r.e.waitBackground()
 	if _, daily := r.rt.scratchCalls(); len(daily) != len(swept)+1 {
 		t.Fatalf("a day later: %d sweeps, want %d", len(daily), len(swept)+1)
 	}

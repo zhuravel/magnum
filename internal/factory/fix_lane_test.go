@@ -363,11 +363,19 @@ func (f *fakeRuntime) TidyFixer(_ context.Context, work int64) error {
 	return nil
 }
 
-// SweepScratch notes the checkouts of a scratch sweep (fakeRuntime.swept).
+// SweepScratch notes the checkouts of a scratch sweep (fakeRuntime.swept)
+// and, with sweepGate, waits for it.
 func (f *fakeRuntime) SweepScratch(_ context.Context, checkouts []string) error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.swept = append(f.swept, slices.Clone(checkouts))
+	gate, started := f.sweepGate, f.sweepStarted
+	f.mu.Unlock()
+	if started != nil {
+		started <- struct{}{}
+	}
+	if gate != nil {
+		<-gate
+	}
 	return nil
 }
 

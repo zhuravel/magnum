@@ -86,7 +86,8 @@ func (e *Engine) prAtWork(ctx context.Context, prID int64) bool {
 // that may go (scratch.AgentFolders: none of magnum's own names, named by no
 // result, over scratch.ReportFloor), each a step with its events. atEnd, a
 // round's end, first warns (EventReportCap) when the folder passed
-// scratch.ReportCap.
+// scratch.ReportCap. Once ctx ends (the sweep's: the daemon's) it begins no
+// removal more; one it began records its end past ctx.
 func (e *Engine) tidyReportFolder(ctx context.Context, subject, dir string, atEnd bool) {
 	folders, total, err := scratch.AgentFolders(dir, pipeline.ReportDirs)
 	if err != nil {
@@ -104,8 +105,12 @@ func (e *Engine) tidyReportFolder(ctx context.Context, subject, dir string, atEn
 			"which the round's end removes", scratch.Human(total), scratch.Human(scratch.ReportCap), strings.Join(names, ", ")),
 			map[string]any{"path": dir, "bytes": total, "folders": list})
 	}
+	steps := e.scratchSteps(context.WithoutCancel(ctx), subject)
 	for _, f := range folders {
-		if err := scratch.RemoveReportFolder(dir, f, e.scratchSteps(ctx, subject)); err != nil {
+		if ctx.Err() != nil {
+			return
+		}
+		if err := scratch.RemoveReportFolder(dir, f, steps); err != nil {
 			e.log.Warn("scratch: remove an agent's folder in the report folder", "path", f.Path, "err", err)
 		}
 	}
@@ -171,7 +176,12 @@ func (e *Engine) livePRReviews(ctx context.Context) (map[string]bool, error) {
 // reconcile, after it read the live panes) and then once a day: the scratch
 // roots of the review daemon's checkouts and its sessions' folders
 // (Agents.SweepScratch), and the report folders of the rounds that ended
-// (sweepReportFolders). A dry run sweeps nothing.
+// (sweepReportFolders). It walks and sizes every report folder, so it runs
+// off the reconcile on a goroutine of its own (sweepWG, which the stop waits
+// for), one at a time (sweeping: a reconcile while one runs starts none and
+// tries again at the next), on ctx, the daemon's: once the daemon stops it
+// begins no removal more, and one it began still records its end. A dry
+// run sweeps nothing.
 func (e *Engine) sweepScratch(ctx context.Context) {
 	if e.d.DryRun || e.d.Agents == nil {
 		return
@@ -180,25 +190,54 @@ func (e *Engine) sweepScratch(ctx context.Context) {
 	if !e.lastSweep.IsZero() && now.Sub(e.lastSweep) < scratchSweepEvery {
 		return
 	}
-	e.lastSweep = now
-	if err := e.d.Agents.SweepScratch(ctx, slots.ReviewCheckouts(e.cfg)); err != nil {
-		e.log.Warn("scratch: sweep the scratch roots", "err", err)
+	if !e.sweeping.CompareAndSwap(false, true) {
+		return
 	}
-	e.sweepReportFolders(ctx, now)
+	e.lastSweep = now
+	checkouts := slots.ReviewCheckouts(e.cfg)
+	e.sweepWG.Go(func() {
+		defer e.sweeping.Store(false)
+		e.safely(ctx, "scratch sweep", "", func() {
+			if err := e.d.Agents.SweepScratch(ctx, checkouts); err != nil && ctx.Err() == nil {
+				e.log.Warn("scratch: sweep the scratch roots", "err", err)
+			}
+			e.sweepReportFolders(ctx, now)
+		}, nil)
+	})
 }
 
 // sweepReportFolders tidies every round's report folder
 // (<reviews>/<owner>/<repo>/<number>/<head>) whose PR has no round or fix in
 // flight (livePRReviews) and in which nothing at its top changed within
 // scratch.MinAge (a round of the factory's, which the registry does not
-// see, writes there as it runs).
+// see, writes there as it runs), until ctx ends.
 func (e *Engine) sweepReportFolders(ctx context.Context, now time.Time) {
 	live, err := e.livePRReviews(ctx)
 	if err != nil {
-		e.log.Warn("scratch: the PRs with a round in flight", "err", err)
+		if ctx.Err() == nil {
+			e.log.Warn("scratch: the PRs with a round in flight", "err", err)
+		}
 		return
 	}
-	root := e.d.Layout.Reviews()
+	for _, f := range reportFolders(e.d.Layout.Reviews(), live) {
+		if ctx.Err() != nil {
+			return
+		}
+		if now.Sub(newestTop(f.dir)) < scratch.MinAge {
+			continue
+		}
+		e.tidyReportFolder(ctx, f.subject, f.dir, false)
+	}
+}
+
+// reportFolder is one round's report folder and its PR's subject.
+type reportFolder struct{ subject, dir string }
+
+// reportFolders are the rounds' report folders under root
+// (<owner>/<repo>/<number>/<hex head>), but those of the PRs whose report
+// roots live names.
+func reportFolders(root string, live map[string]bool) []reportFolder {
+	var out []reportFolder
 	for _, owner := range subdirs(root) {
 		for _, repo := range subdirs(filepath.Join(root, owner)) {
 			for _, number := range subdirs(filepath.Join(root, owner, repo)) {
@@ -207,15 +246,12 @@ func (e *Engine) sweepReportFolders(ctx context.Context, now time.Time) {
 					continue
 				}
 				for _, head := range slices.DeleteFunc(subdirs(prDir), func(n string) bool { return !headDir.MatchString(n) }) {
-					dir := filepath.Join(prDir, head)
-					if now.Sub(newestTop(dir)) < scratch.MinAge {
-						continue
-					}
-					e.tidyReportFolder(ctx, fmt.Sprintf("pr:%s/%s#%s", owner, repo, number), dir, false)
+					out = append(out, reportFolder{subject: fmt.Sprintf("pr:%s/%s#%s", owner, repo, number), dir: filepath.Join(prDir, head)})
 				}
 			}
 		}
 	}
+	return out
 }
 
 // subdirs are the names of the real directories in dir (no symlink), sorted.

@@ -1228,6 +1228,10 @@ type fakeAgents struct {
 	// call of calls, which the tests of the other calls compare whole.
 	tidied []int64
 	swept  [][]string
+	// sweepGate, when set, holds each SweepScratch until it is closed, after
+	// a send on sweepStarted (when set).
+	sweepGate    chan struct{}
+	sweepStarted chan struct{}
 }
 
 // TidyScratch notes the PR whose panes' scratch a round or a fix cycle
@@ -1239,11 +1243,19 @@ func (f *fakeAgents) TidyScratch(_ context.Context, pr store.PR) error {
 	return nil
 }
 
-// SweepScratch notes the checkouts of a sweep.
+// SweepScratch notes the checkouts of a sweep and, with sweepGate, waits
+// for it.
 func (f *fakeAgents) SweepScratch(_ context.Context, checkouts []string) error {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.swept = append(f.swept, slices.Clone(checkouts))
+	gate, started := f.sweepGate, f.sweepStarted
+	f.mu.Unlock()
+	if started != nil {
+		started <- struct{}{}
+	}
+	if gate != nil {
+		<-gate
+	}
 	return nil
 }
 
@@ -2849,12 +2861,13 @@ func (h *harness) stop() {
 		h.runs.Wait()
 		e.memWG.Wait()
 		e.stagingWG.Wait()
+		e.sweepWG.Wait()
 		close(done)
 	}()
 	select {
 	case <-done:
 	case <-time.After(leakWait):
-		h.t.Errorf("rounds, a retro, a notes curation or critique, a skill edit, a skill gate, a Run loop or a memory sample still ran %s after the test ended", leakWait)
+		h.t.Errorf("rounds, a retro, a notes curation or critique, a skill edit, a skill gate, a Run loop, a memory sample or a scratch sweep still ran %s after the test ended", leakWait)
 		return
 	}
 	e.stopToasts()
@@ -2924,6 +2937,7 @@ func (h *harness) settle() {
 	h.e.gateWG.Wait()
 	h.e.drainHeavy(h.ctx)
 	h.e.memWG.Wait()   // a memory sample the health check started
+	h.e.sweepWG.Wait() // a scratch sweep the reconcile started
 	h.e.toastWG.Wait() // urgent toasts run in goroutines
 }
 

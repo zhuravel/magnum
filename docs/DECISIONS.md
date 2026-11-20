@@ -20224,6 +20224,18 @@ skill versions); people add theirs to the sections before it, at the end of the 
     usage limit, a login or an overload stopped leaves its panes' folders as they are, as it leaves its report
     folder: the continue that resumes it goes on with its judge's merged-tree worktree or scratch package, and
     the continue's own end tidies them (rejected: the tidy before the outcome's check, which emptied them).
+    Each daemon's sweep walks and sizes every report folder, so it runs off the loop: the review daemon's on a
+    goroutine of its own that the stop and the tests' harness wait for (sweepWG), started by the reconcile on
+    the heavy worker, which goes on with slot work; the factory's on its work off the loop (goBackground, the
+    engine's own context, which a drain or the stop cancels and waits for), so the startup and the ticks go on.
+    One runs at a time (a reconcile or a tick while one runs starts none and tries again at the next), on the
+    daemon's context: once it ends the sweep begins no removal more (the scratch roots' sweep keeps every folder
+    left, the report folders' stops before the next), and a removal it began still records its end, its events
+    written past the context. Rejected: a bound per pass, which still walks one large report folder on the loop
+    and leaves the rest of a day's sweep to the next day. Five guards whose mutants survived their packages got
+    a row each: a folder whose name is no id, an operator's TMPDIR in a kind's or role's env, a lost owner, a run
+    of the PR in flight at a round's end, and a fresh session of the role in the same checkout at an old one's
+    retire.
   - Follow-ups, not done here (the review's P3-5): `CLAUDE_CODE_TMPDIR` goes to the kind named claude alone, so a
     custom kind that runs Claude gets `TMPDIR` alone (decide Claude by the kind's command, or a kind key); eval
     replays, the skill gate's replays and the learn and staging resolver panes get no folder (give them a

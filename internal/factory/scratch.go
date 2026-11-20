@@ -48,7 +48,9 @@ func (e *Engine) tidyFixer(ctx context.Context, w registry.PRWork) {
 // tidyLocalReport removes the folders a local round's agents left in its
 // report folder dir that may go (scratch.AgentFolders over
 // pipeline.ReportDirs), each a step with its events on task taskID's
-// record (0: the daemon's). The round ended: its agents were released.
+// record (0: the daemon's). The round ended: its agents were released. Once
+// ctx ends (the sweep's: the engine's own) it begins no removal more; one it
+// began records its end past ctx.
 func (e *Engine) tidyLocalReport(ctx context.Context, taskID int64, dir string) {
 	if dir == "" {
 		return
@@ -62,8 +64,12 @@ func (e *Engine) tidyLocalReport(ctx context.Context, taskID int64, dir string) 
 		e.event(ctx, taskID, scratchEvent, registry.PhaseInfo, fmt.Sprintf("the local round's report folder %s holds %s, past %s: "+
 			"its agents left %d folders there, which the round's end removes", dir, scratch.Human(total), scratch.Human(scratch.ReportCap), len(folders)))
 	}
+	steps := e.scratchSteps(context.WithoutCancel(ctx), taskID)
 	for _, f := range folders {
-		if err := scratch.RemoveReportFolder(dir, f, e.scratchSteps(ctx, taskID)); err != nil {
+		if ctx.Err() != nil {
+			return
+		}
+		if err := scratch.RemoveReportFolder(dir, f, steps); err != nil {
 			e.log.Warn("scratch: remove an agent's folder in a local round's report folder", "path", f.Path, "err", err)
 		}
 	}
@@ -88,17 +94,29 @@ func (e *Engine) scratchSteps(ctx context.Context, taskID int64) scratch.Steps {
 // recovery read the live panes) and then once a day from a tick, the
 // scratch roots of the factory's checkouts (slots.FactoryCheckouts) and of
 // its live sessions' folders (Runtime.SweepScratch), and the report
-// folders of its local rounds that ended (sweepLocalReports).
-func (e *Engine) sweepScratch(ctx context.Context, force bool) {
+// folders of its local rounds that ended (sweepLocalReports). It walks and
+// sizes every local round's report folder, so it runs off the loop
+// (goBackground, on the engine's own context, which a drain or the stop
+// cancels and waits for), one at a time (sweeping: a tick while one runs
+// starts none and tries again at the next): once the daemon stops it begins
+// no removal more, and one it began still records its end.
+func (e *Engine) sweepScratch(force bool) {
 	now := e.now()
 	if e.d.Runtime == nil || (!force && !e.lastSweep.IsZero() && now.Sub(e.lastSweep) < scratchSweepEvery) {
 		return
 	}
-	e.lastSweep = now
-	if err := e.d.Runtime.SweepScratch(ctx, slots.FactoryCheckouts(e.cfg, e.d.Layout)); err != nil {
-		e.log.Warn("scratch: sweep the scratch roots", "err", err)
+	if !e.sweeping.CompareAndSwap(false, true) {
+		return
 	}
-	e.sweepLocalReports(ctx, now)
+	e.lastSweep = now
+	checkouts := slots.FactoryCheckouts(e.cfg, e.d.Layout)
+	e.goBackground("scratch sweep", func(ctx context.Context) {
+		defer e.sweeping.Store(false)
+		if err := e.d.Runtime.SweepScratch(ctx, checkouts); err != nil && ctx.Err() == nil {
+			e.log.Warn("scratch: sweep the scratch roots", "err", err)
+		}
+		e.sweepLocalReports(ctx, now)
+	})
 }
 
 // localReportHead matches a round's report folder in a local round's reviews
@@ -111,12 +129,14 @@ var localReportHead = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
 // open in the registry (localRoundsInFlight: a round in flight may write
 // nothing for hours while it waits out a usage limit) and that saw no
 // change at its top within scratch.MinAge (a round in flight writes its
-// registry there as it works). A registry that cannot be read removes
-// nothing.
+// registry there as it works), until ctx ends. A registry that cannot be
+// read removes nothing.
 func (e *Engine) sweepLocalReports(ctx context.Context, now time.Time) {
 	inFlight, err := e.localRoundsInFlight(ctx)
 	if err != nil {
-		e.log.Warn("scratch: the local rounds in flight cannot be read; the local rounds' report folders stay", "err", err)
+		if ctx.Err() == nil {
+			e.log.Warn("scratch: the local rounds in flight cannot be read; the local rounds' report folders stay", "err", err)
+		}
 		return
 	}
 	tasks := e.d.Layout.FactoryTasks()
@@ -128,6 +148,9 @@ func (e *Engine) sweepLocalReports(ctx context.Context, now time.Time) {
 	}
 	slices.Sort(rounds)
 	for _, round := range rounds {
+		if ctx.Err() != nil {
+			return
+		}
 		if inFlight[filepath.Dir(round)] {
 			continue
 		}
