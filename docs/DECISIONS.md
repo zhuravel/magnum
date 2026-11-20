@@ -20273,7 +20273,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
     context.WithoutCancel is no mutant a row can kill: its events are written on context.WithoutCancel
     already (Manager.event). A row holds the review daemon's stop on the sweep in flight: Run, stopped while
     its start's sweep runs, returns only once the sweep ended (shutdown waits for sweepWG, within
-    shutdownWait); the harness's own wait for sweepWG hid the stop's.
+    shutdownWait); the harness's own wait for sweepWG hid the stop's. And rows hold a fix cycle's local round:
+    an open review cycle of a PR work keeps its `<PR work>/local-review` round folders however quiet, and an
+    open cycle whose PR work cannot be read removes nothing, not even another task's ended round.
   - Follow-ups, not done here (the review's P3-5): `CLAUDE_CODE_TMPDIR` goes to the kind named claude alone, so a
     custom kind that runs Claude gets `TMPDIR` alone (decide Claude by the kind's command, or a kind key); eval
     replays, the skill gate's replays and the learn and staging resolver panes get no folder (give them a
