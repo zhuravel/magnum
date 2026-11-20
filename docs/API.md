@@ -15771,6 +15771,12 @@ type Deps struct {
 	// identity, ThreadClients, as Threads; fix_decide.go), never an App and
 	// never the factory's bot; nil posts none, and a decide is refused.
 	Replies PRReplies
+	// Summaries answers a person's review body whose every inline thread
+	// has its answer, as the fixer's identity, and asks its reviewer for a
+	// new review as the fixer's App (PRSummaries: ThreadClients' client of
+	// the identity; fix_summary.go); nil answers none, and such a body
+	// waits for you as before.
+	Summaries PRSummaries
 	// MagnumRequests writes the fix lane's requests to magnum's daemon
 	// (MagnumWriter: the re-review of a fixer's push, the abort of that
 	// re-review, the PR's attention), the factory's one write into
@@ -16885,6 +16891,13 @@ type PRState struct {
     ([daemon] open_hold), as the board tells it (engine.OpenWouldRestore over
     the PR's sessions); false when it focuses a live pane.
 
+type PRSummaries interface {
+	Summarizer(name string) (SummaryGitHub, bool)
+}
+    PRSummaries is the look's GitHub by identity for the answers of review
+    bodies and the review requests (Deps.Summaries): Summarizer, the client of
+    the identity called name (ok false: none can be made).
+
 type PRThreads interface {
 	Reader(name string) (ThreadReader, bool)
 	Rate(name string) (github.RateLimit, bool)
@@ -17674,6 +17687,16 @@ type StopPayload struct {
     StopPayload is a ReqStop: stop task TaskID for good. Surface is where you
     asked (the screen, the CLI), for the record of your input.
 
+type SummaryGitHub interface {
+	postreview.FixReplyGitHub
+	Pull(ctx context.Context, owner, repo string, number int) (github.Pull, error)
+	RequestReviewers(ctx context.Context, owner, repo string, number int, logins []string) error
+}
+    SummaryGitHub is GitHub as the fixer's identity answers a review body
+    and asks a review again (*github.Client): magnum fix-reply's posting
+    (postreview.FixReplyGitHub), the pull request's state and requested
+    reviewers, and the review request.
+
 type TalkPayload struct {
 	TaskID  int64
 	Surface string
@@ -17709,6 +17732,10 @@ func (c *ThreadClients) Reader(name string) (ThreadReader, bool)
 
 func (c *ThreadClients) Replier(name string) (ThreadReplier, bool)
     Replier is the client of the identity called name (PRReplies): the same
+    client its reads use (Reader), made once per identity.
+
+func (c *ThreadClients) Summarizer(name string) (SummaryGitHub, bool)
+    Summarizer is the client of the identity called name (PRSummaries): the same
     client its reads use (Reader), made once per identity.
 
 type ThreadReader interface {

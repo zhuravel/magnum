@@ -5219,6 +5219,19 @@ stages = [
   request made for such defaults alone starts none. `magnum fix --decide <thread>="<the other option>"` takes a
   default's thread once the loop ended, though Magnum's review found nothing more, and the next fixer builds your
   choice; while the loop runs it is refused with nothing posted, as on a thread the loop holds.
+- **A colleague's change request.** A fixer of the factory's that judged a person's review body (one that requests
+  changes or comments) to ask for nothing beyond its review's inline threads writes `no reply: asks for nothing`
+  in its report, and the loop keeps that judgment by the review's id, for the text it read. Under `autofix =
+  "open"` the look then answers that body once every thread of its review has its answer (yours, or a fix-marked
+  reply of the fixer's; a thread its reviewer resolved is closed): one comment, posted as the fixer's other replies
+  are (its App, or your gh identity) with the fix marker, quoting the body's first line, the review's link under
+  it, then one line per thread with its link and its outcome (fixed in <sha7>, won't fix by the author's decision,
+  answered, a default's own words, …), and nothing more of the colleague's text (`fix.summary_answered`). It then
+  asks that colleague for a new review as the fixer's App, once per review and head (`summary-requests.json` in
+  the PR's folder, written before the call; `fix.review_request`): never the PR's author, a bot or a team, nor
+  someone GitHub already lists as requested or whose review is newer, nor on a closed PR; a fixer acting as your
+  gh identity asks none, and the event says why. A body edited after the judgment, one the fixer judged to ask
+  something of its own, and every such body on a watch with no look wait for you as before.
 - **Sensitive files.** `sensitive` lists the path globs (`**` matches whole directories, `*` never crosses
   `/`, as `skip_paths` reads them) of the files whose change the ready card's FLAGS line names for a second
   look; the built-in list is `Gemfile.lock`, the workflows (`.github/workflows/**`) and the config files

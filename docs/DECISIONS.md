@@ -33799,6 +33799,66 @@ skill versions); people add theirs to the sections before it, at the end of the 
     review refusing the decide; a decision in magnum's thread no work), TestTheStatusCardListsTheDefaultsTheFactorysFixersTook
     (the card or factoryread not reading them), TestAPRRowListsTheDefaultsTheFixersTook and
     TestParseFixReportReadsTheDefaultsTakenAndTheOtherReviewers.
+  - The colleague's answer: the judgment (FA6). Whether a review body asks anything beyond its threads reads the
+    colleague's text, which Go never reads: the fixer judges it (`no reply: asks for nothing` under `## Other
+    reviewers`, written only after it read the body's whole text as it is now), and the settle keeps that judgment by
+    the review's id with the time of the text the turn's external file handed it open (fixLoop.Judged, carried by the
+    next loops: fixwork.JudgedReviews, judgedNow). A later judgment that it asks something (a reply of the fixer's own,
+    a call under Needs you) drops it; a body the fixer was given `waits`, or answered, it judged nothing of, and the
+    record keeps what it had: SortOpen's `waits` loses no judgment.
+  - Who answers, and when: the look (fix_summary.go, from its read in fix_open_read.go), on a whole read of GitHub,
+    for a person's review body (CHANGES_REQUESTED or COMMENTED; no bot, not the PR's author, none of magnum's logins)
+    still unanswered whose recorded judgment is of its text as it is now (an edit after the judgment is a text no
+    fixer read: no answer), once every inline thread of its review is closed. Chosen over the fixer writing it in the
+    cycle that answers the last thread: from the next cycle on the summary is `waits`, and a thread you answer after the
+    loop has no fixer to answer the summary; the look reads the review's threads, its summary and the conversation
+    together when no loop runs and magnum is done at the head, and it is the one that raised such a summary to you.
+    This amends the reasoning of "Rejected: leaving the fixer to judge the waiting items again" ("The look starts on
+    work never handed while a person's handed items wait", 2026-11-08) for this case: that refusal was that a fixer
+    could push for a colleague's open request the author had not answered; this answer pushes nothing and only
+    reports the threads' outcomes, on a judgment a fixer made when the body was handed to it open. Only on your own
+    open PRs the factory fixes, with `[factory] fix = "on"`; magnum's own fix loop (internal/engine) never answers one.
+    A watch whose `autofix` is not `"open"` has no look, so its summary waits for you as before.
+  - Its threads (FA7). A thread is the review's when its first comment's pull_request_review_id is the review's id
+    (github.ThreadComment.ReviewID, in the look's own read of the threads: no read of its own). It is closed when its
+    reviewer resolved it, or when the latest of the reviewers' comments is the answer the look reads (the author's,
+    or a fix-marked or comment-marked reply of one of magnum's logins); a thread whose newest comment is its
+    reviewer's own after the answer is not answered, nor one a fixer resolved with no answer. A review with no inline
+    thread gets no answer.
+  - Its form: one issue comment, posted as the fixer's other replies go out (the fixer's identity: its App, or your gh
+    identity) through magnum fix-reply's own posting (postreview.RunFixReply: the fix marker appended, the same reply
+    already there not posted again): the quote of the body's first line, the review's link alone on the next line (as
+    fixwork.ReplyTarget reads it, so the look and the next fixer's file read the body answered), a blank line, then one
+    line per thread, its link and its outcome in magnum's words: fixed in <sha7>, fixed in the PR description, won't
+    fix by the author's decision, not a bug, answered, answered by the author, resolved by its reviewer, and for a
+    default "default taken: the fixer took the smaller, safer option; the author can pick the other one" (FA13: never
+    "fixed" or "won't fix"). Never the colleague's text beyond that first line; fix.summary_answered names the review's
+    and the answer's links, never the quoted line. The look's items then leave the body out, so nothing raises it.
+  - The review request (FA8): after the answer, the factory asks the colleague for a new review, once per review and
+    head, as the fixer's App alone (config.DedicatedFixApp); a fixer of kind gh, your own login, asks none and
+    fix.review_request says why. Never the PR's author, a bot, a team or a login that is no user's, nor a login GitHub
+    already lists as requested (the PR read as the App), nor a colleague whose review is newer than the body
+    answered, nor on a PR GitHub shows closed or merged. Its record (summary-requests.json in the PR work's folder,
+    review and head) is written before the call, as ci_dispatch's kvPRCIStart is, so a crash asks once.
+    fix.review_request says "asked alice for a new review after every thread of their review had an answer", with
+    links, logins and the head's SHA alone. The calls go over the fixer identity's client of the fix lane's
+    (factory.ThreadClients: Deps.Summaries, wired in the factory daemon), whose meter counts them with the look's reads,
+    which run only above the GitHub floor and within openReadsPerTick.
+  - The look's raise keeps the loop's calls (FA10): the answer only marks the body answered in the look's read, so a
+    raise beside a held loop names its calls as before, and its lift restores them.
+  - Rows, each failing first, with its mutant: TestAColleaguesChangeRequestGetsOneAnswerOnceEveryThreadHasOne (no
+    answer when the summary asks nothing), TestASummaryWithoutAFixersJudgmentOfItsTextGetsNoAnswer (the judgment not
+    required; its text's time not compared; the bot check cut; the answer posted before every thread has its answer),
+    TestAWaitingSummaryIsAnsweredOnceItsThreadsAre (a waiting summary left alone), TestTheAnswerReadsEachThreadOfTheReviewAsTheLookDoes
+    (the reviewer's word after the answer read as answered; a resolution by the reviewer not closed; a default's
+    thread saying won't fix), TestTheReviewRequestIsAskedOncePerReviewAndHead (the record not read),
+    TestTheReviewRequestGoesOutAsTheAppAloneAndOnlyWhenNeeded (a gh fixer asking; already requested; a newer review;
+    a closed PR), TestTheSettleRecordsTheFixersJudgmentThatASummaryAsksForNothing and
+    TestTheSettleKeepsTheFixersJudgmentOfASummaryByReviewID (the settle keeping none; the next loop dropping it; a
+    waiting body's line making a judgment), TestTheFixSkillLeavesTheAnswerOfASummaryThatAsksForNothingToMagnum.
+  - No migration (the loop's record and a file in the PR work's folder), no new key, no new dependencies. Daemons:
+    `magnum factory install --drain` for the factory's code, its fix prompt and skill; `magnum daemon-restart --drain`
+    for magnum's daemon's copy of the fix skill and the CLI's status card (magnum's engine is unchanged).
 
 ## Learned rules
 

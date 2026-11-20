@@ -466,6 +466,10 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 	threads := newStagingIdentities(cfg, l, run, d.Log)
 	clients := factory.NewThreadClients(threads.named, nil, d.Log)
 	deps.Threads, deps.Replies = clients, clients
+	// The look's answer of a person's review body whose every thread has
+	// its answer, as the fixer's identity, and its review request as the
+	// fixer's App, on the same clients (factory.PRSummaries; fix_summary.go).
+	deps.Summaries = clients
 	// Its reads of a PR's CI for a CI fix (fix_ci.go): the base's checks as
 	// the watch's poll identity, the failed jobs and their logs in a batch
 	// of Actions calls as [[repo]] ci_dispatch_as, else the poll identity,

@@ -393,6 +393,12 @@ type Deps struct {
 	// identity, ThreadClients, as Threads; fix_decide.go), never an App and
 	// never the factory's bot; nil posts none, and a decide is refused.
 	Replies PRReplies
+	// Summaries answers a person's review body whose every inline thread
+	// has its answer, as the fixer's identity, and asks its reviewer for a
+	// new review as the fixer's App (PRSummaries: ThreadClients' client of
+	// the identity; fix_summary.go); nil answers none, and such a body
+	// waits for you as before.
+	Summaries PRSummaries
 	// MagnumRequests writes the fix lane's requests to magnum's daemon
 	// (MagnumWriter: the re-review of a fixer's push, the abort of that
 	// re-review, the PR's attention), the factory's one write into

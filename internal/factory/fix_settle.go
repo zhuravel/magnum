@@ -326,6 +326,7 @@ func (e *Engine) decideTurn(ctx context.Context, w registry.PRWork, t fixerTurn,
 		l.Defaults = builtDefaults(l.Defaults, x)
 	}
 	l.Defaults = fixwork.MergeDefaults(l.Defaults, defaults)
+	l.Judged = judgedNow(l.Judged, rep.Others, x, handed, now) // fix_summary.go: what the fixer judged of a review body
 	l.takeCalls(needs, now)
 	t.State, t.Settled = turnSettled, now
 	l.Lift = nil

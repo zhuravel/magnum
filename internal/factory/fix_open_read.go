@@ -69,8 +69,10 @@ func (e *Engine) lookRead(ctx context.Context, s *lookStep, reads *int) {
 
 // openRead reads the step's PR's other reviewers and magnum's threads from
 // GitHub, as the fix lane reads them for a cycle (readExternal, as the
-// watch's poll identity, under the read's bound), into the ledger's read,
-// and keeps it for this tick (s.read: T4d.2's start hands it to the loop).
+// watch's poll identity, under the read's bound), answers on a whole read
+// the review bodies whose every thread has its answer (answerSummaries),
+// then keeps it in the ledger's read and for this tick (s.read: T4d.2's
+// start hands it to the loop).
 func (e *Engine) openRead(ctx context.Context, s *lookStep) {
 	w, l, pr, now := s.c.in.w, &s.l, s.f.PR, s.f.Now
 	read := e.readExternal(ctx, w, s.c.look.fixPR(), s.c.in.loop)
@@ -80,6 +82,9 @@ func (e *Engine) openRead(ctx context.Context, s *lookStep) {
 		return
 	}
 	l.ReadFails = 0
+	if len(read.cut) == 0 { // fix_summary.go: a review body every thread of whose review has its answer is answered now
+		e.answerSummaries(ctx, s, &read)
+	}
 	l.Read = fixwork.LedgerRead{Print: s.fp, At: now, Head: pr.HeadSHA, Cut: read.cut, Others: fixwork.OthersItemsOf(read.look, e.quietRules()),
 		Mine: read.look.Mine}
 	s.read = &read

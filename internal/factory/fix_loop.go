@@ -81,9 +81,14 @@ type fixLoop struct {
 	// carried by the next loop as the optional calls are. Each thread's
 	// call, from its At, is one `magnum fix --decide` takes once the loop
 	// ended (fixerCalls).
-	Defaults  []fixwork.DefaultCall `json:"defaults,omitempty"`
-	ReReview  *fixReReview          `json:"rereview,omitempty"`
-	Attention *loopAttention        `json:"attention,omitempty"`
+	Defaults []fixwork.DefaultCall `json:"defaults,omitempty"`
+	// Judged are the people's review bodies a fixer of the PR judged to
+	// ask for nothing beyond their review's inline threads (fix_summary.go),
+	// carried by the next loop: the look answers such a body once every
+	// thread of its review has its answer.
+	Judged    []summaryJudged `json:"judged,omitempty"`
+	ReReview  *fixReReview    `json:"rereview,omitempty"`
+	Attention *loopAttention  `json:"attention,omitempty"`
 	// Over is the attention an earlier loop's held end raised on magnum's
 	// PR row that this loop started over, while it is not lifted (nil after
 	// a push: magnum's re-review of it replaces that attention). A failed or
@@ -660,7 +665,7 @@ func (e *Engine) nextLoop(w registry.PRWork, by string, now time.Time) (fixLoop,
 		return fixLoop{}, keptAsItIs(err)
 	}
 	l := fixLoop{Work: w.ID, StartedAt: now, By: by, Runs: prev.Runs, ContextUnknown: prev.ContextUnknown, Optional: prev.Optional,
-		Defaults: prev.Defaults, Unstarted: true, Spans: prev.Spans, SpansCut: prev.SpansCut, Counts: prev.Counts}
+		Defaults: prev.Defaults, Judged: prev.Judged, Unstarted: true, Spans: prev.Spans, SpansCut: prev.SpansCut, Counts: prev.Counts}
 	over := prev.Attention
 	if over == nil {
 		over = prev.Over
