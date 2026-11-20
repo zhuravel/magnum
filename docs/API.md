@@ -504,14 +504,17 @@ const (
 	EventScratchBegin   = "scratch.begin"
 	EventScratchOK      = "scratch.ok"
 	EventScratchFail    = "scratch.fail"
+	EventScratchKept    = "scratch.kept"
 	EventScratchRefused = "scratch.refused"
 	EventScratchNone    = "scratch.none"
 )
-    The events of the scratch folders: one removal's begin, its end and its
-    failure, and a path refused before anything was removed (info, info, warn,
-    warn), each with the path, its size in bytes and what the removal did
-    (empty, remove, sweep), never its contents; and a pane that gets no folder
-    (warn: its agent writes its scratch where it did before).
+    The events of the scratch folders: one removal's begin, its end, its failure
+    and its end with the folder kept (a session took it since the removal
+    decided on it, or another removal of it ran), and a path refused before
+    anything was removed (info, info, warn, info, warn), each with the path,
+    its size in bytes and what the removal did (empty, remove, sweep), never its
+    contents; and a pane that gets no folder (warn: its agent writes its scratch
+    where it did before).
 
 const (
 	CodexHookMissing  = "missing"  // no SessionStart hook names HerdrSessionHook
@@ -3014,7 +3017,10 @@ func (m *Manager) TidyScratch(ctx context.Context, pr store.PR) error
     process holds (scratch.Space.Empty), so the next round starts with an
     empty folder; one no such session owns (its sessions parked or closed) is
     removed whole. Each removal is a step with its begin and its end or failure
-    (EventScratchBegin ...). Without a space it does nothing.
+    (EventScratchBegin ...). The folders' generations are read before their
+    owners: a folder a session takes after that read (scratch.Space. Ensure: a
+    fresh session of the role in the same checkout) is kept (EventScratchKept).
+    Without a space it does nothing.
 
 func (m *Manager) TookNoPrompt(ctx context.Context, s store.Session) bool
     TookNoPrompt reports whether live Codex session s never took a prompt
@@ -33534,10 +33540,14 @@ const (
 	PhaseBegin   = "begin"
 	PhaseOK      = "ok"
 	PhaseFail    = "fail"
+	PhaseKept    = "kept"
 	PhaseRefused = "refused"
 )
     The phases of one removal (Step.Phase): its begin, its end (ok), its
-    failure, and a path refused before anything was removed.
+    failure, its end with the folder kept (a removal of a folder of the space's
+    that began and then found it taken: an Ensure since its owners were read, or
+    another removal of it; Err says which), and a path refused before anything
+    was removed. Every begin has one end: ok, fail or kept.
 
 const (
 	WhatEmpty  = "empty"  // a live pane's folder emptied, its directories kept (Empty)
@@ -33652,6 +33662,16 @@ type Space struct {
     Safe for concurrent use; a nil *Space has no scratch (Dir fails, Ensure does
     nothing).
 
+    A removal and an Ensure of one folder never overlap. A removal sizes the
+    folder and sends its begin, then makes its last check and marks the folder
+    as being removed under mu (claim), removes it outside mu and clears the
+    mark under mu again; an Ensure takes the folder under mu (hold) once no
+    mark is on it, waiting for the mark outside mu. So an Ensure that comes
+    first wins (the removal ends as kept), and one that comes during the removal
+    waits for it and then makes the folder again. The wait is per folder:
+    an Ensure of another folder never waits, and mu covers no file system call,
+    no callback and no wait.
+
 func New(name, home string) *Space
     New is the Space of the daemon whose root is name (Review, Factory),
     with home the home folder.
@@ -33659,20 +33679,34 @@ func New(name, home string) *Space
 func (s *Space) Dir(checkout, role string) (string, error)
     Dir is the scratch folder of role's pane in checkout: <Root>/<ID>.
 
-func (s *Space) Empty(dir string, steps Steps) error
+func (s *Space) Empty(dir string, gen uint64, steps Steps) error
     Empty empties dir, the folder of a live pane whose agent is not at work:
     it removes everything in it except the directories a live process may hold,
     the folder itself and Claude Code's per-session tree (claude-<uid>/<cwd
     slug>/<session>/<scratchpad or tasks>, or claude/...), whose files and
-    deeper folders go. A folder that is not there, or holds nothing to remove,
-    records no step. A root or a folder that is a symlink is refused (a
-    PhaseRefused step, ErrRefused).
+    deeper folders go. gen is dir's generation (Gen) from before the caller read
+    the owners that made it decide: once begun, a folder an Ensure took since,
+    or that another removal marks, is kept (a PhaseKept step), and an Ensure of
+    dir during the emptying waits for it to end. A folder that is not there,
+    or holds nothing to remove, records no step. A root or a folder that is a
+    symlink is refused (a PhaseRefused step, ErrRefused).
 
 func (s *Space) Ensure(dir string) error
     Ensure makes dir, a folder of this space's, and its root when they are not
     there (0700 each), and holds it for this process: a sweep never removes a
-    held folder (Remove lets it go). A root or a folder that is a symlink is
+    held folder (Remove lets it go). It takes dir first (hold): it waits for a
+    removal of dir that runs to end, then holds dir and moves its generation
+    (Gen) before it makes it, so a removal that makes its last check after that
+    keeps dir, and one that marked dir before it ended before dir is made again.
+    An Ensure of another folder never waits. A folder it could not make is let
+    go again unless it was held already. A root or a folder that is a symlink is
     refused (ErrRefused). A nil space does nothing.
+
+func (s *Space) Gen(dir string) uint64
+    Gen is dir's generation: how often Ensure took dir in this process. A caller
+    that decides on a removal from a read of the folders' owners reads it before
+    that read and passes it to the removal (Remove, Empty), which keeps the
+    folder when an Ensure took it since.
 
 func (s *Space) Held(dir string) bool
     Held reports whether this process handed dir out (Ensure) and has not
@@ -33684,10 +33718,15 @@ func (s *Space) Name() string
 func (s *Space) Owns(dir string) bool
     Owns reports whether dir is a folder of this space's (Split).
 
-func (s *Space) Remove(dir string, steps Steps) error
-    Remove removes dir whole, the folder of a pane whose session magnum retired
-    (no live process holds it), and lets it go (Held). A folder that is not
-    there records no step; a symlink is removed as a link.
+func (s *Space) Remove(dir string, gen uint64, steps Steps) error
+    Remove removes dir whole, the folder of a pane whose session magnum
+    retired (no live process holds it), and lets it go (Held). gen is dir's
+    generation (Gen) from before the caller read the owners that made it decide:
+    once begun, a folder an Ensure took since (a fresh session of the role in
+    the same checkout), or that another removal marks, is kept and still held (a
+    PhaseKept step), and an Ensure of dir during the removal waits for it to end
+    and then makes dir again. A folder that is not there records no step and is
+    let go unless an Ensure took it since; a symlink is removed as a link.
 
 func (s *Space) Root(checkout string) (string, error)
     Root is the space's root for a checkout: <its volume's top>/.ms/<name>,
@@ -33706,7 +33745,10 @@ func (s *Space) Sweep(roots []string, keep func(dir string) bool, now time.Time,
     records a PhaseRefused step and is skipped), every entry keep does not keep,
     this process does not hold (Ensure) and that is at least MinAge old at now
     (its own modification time: a symlink's is the link's, removed as a link).
-    A root that is not there is skipped.
+    Its last check, once the removal began, is made with the folder marked
+    (claim): one an Ensure took since the first check is kept (a PhaseKept
+    step), and an Ensure during the removal waits for it. A root that is not
+    there is skipped.
 
 func (s *Space) VolumeTop(path string) (top string, home bool, err error)
     VolumeTop is the top of the volume path is on: the highest directory of
@@ -33721,8 +33763,9 @@ type Step struct {
 	Bytes             int64
 	Err               error
 }
-    Step is one phase of one removal, for the caller's begin/ok/fail events:
-    the path and its size before the removal, never its contents.
+    Step is one phase of one removal, for the caller's begin/ok/fail/kept
+    events: the path and its size before the removal, never its contents;
+    Err is the failure, the refusal, or why the folder was kept.
 
 type Steps func(Step)
     Steps receives a removal's steps (nil = none).

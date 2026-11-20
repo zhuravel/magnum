@@ -322,7 +322,8 @@ magnum removes the scratch itself:
 
 Every removal is a step with `scratch.begin`, `scratch.ok` or `scratch.fail` (`scratch.refused` for a path
 magnum will not touch), naming the path and its size, never its contents (the factory's are `scratch` events
-of the task). Nothing outside the roots and the report folders is ever removed: a root must be a real
+of the task). A session that starts in a folder a removal is taking waits for that one removal and gets the
+folder made again; one that took it first keeps it, and the removal ends as `scratch.kept`. Nothing outside the roots and the report folders is ever removed: a root must be a real
 directory named `.ms/r` or `.ms/f`, every removal goes through `os.Root`, a symlink is removed as a link and
 never followed, and `/tmp`, `/private/tmp/claude-*` and the daemons' own `TMPDIR` are never touched (your own
 Claude sessions keep their scratch there). Panes made before this build keep writing to `/private/tmp` until

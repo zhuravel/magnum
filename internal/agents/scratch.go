@@ -24,15 +24,18 @@ import (
 	"github.com/zhuravel/magnum/internal/store"
 )
 
-// The events of the scratch folders: one removal's begin, its end and its
-// failure, and a path refused before anything was removed (info, info,
-// warn, warn), each with the path, its size in bytes and what the removal
-// did (empty, remove, sweep), never its contents; and a pane that gets no
-// folder (warn: its agent writes its scratch where it did before).
+// The events of the scratch folders: one removal's begin, its end, its
+// failure and its end with the folder kept (a session took it since the
+// removal decided on it, or another removal of it ran), and a path refused
+// before anything was removed (info, info, warn, info, warn), each with the
+// path, its size in bytes and what the removal did (empty, remove, sweep),
+// never its contents; and a pane that gets no folder (warn: its agent writes
+// its scratch where it did before).
 const (
 	EventScratchBegin   = "scratch.begin"
 	EventScratchOK      = "scratch.ok"
 	EventScratchFail    = "scratch.fail"
+	EventScratchKept    = "scratch.kept"
 	EventScratchRefused = "scratch.refused"
 	EventScratchNone    = "scratch.none"
 )
@@ -134,6 +137,9 @@ func (m *Manager) scratchSteps(ctx context.Context, subject, role string) scratc
 		case scratch.PhaseFail:
 			data["error"] = st.Err.Error()
 			m.event(ctx, subject, "warn", EventScratchFail, fmt.Sprintf("scratch %s of %s failed: %v", st.What, st.Path, st.Err), data)
+		case scratch.PhaseKept:
+			data["why"] = st.Err.Error()
+			m.event(ctx, subject, "info", EventScratchKept, fmt.Sprintf("scratch %s of %s kept the folder: %v", st.What, st.Path, st.Err), data)
 		case scratch.PhaseRefused:
 			data["error"] = st.Err.Error()
 			m.event(ctx, subject, "warn", EventScratchRefused, fmt.Sprintf("scratch %s of %s refused: %v", st.What, st.Path, st.Err), data)
@@ -185,7 +191,10 @@ func (m *Manager) scratchBusy(ctx context.Context) (func(store.Session) bool, er
 // process holds (scratch.Space.Empty), so the next round starts with an
 // empty folder; one no such session owns (its sessions parked or closed) is
 // removed whole. Each removal is a step with its begin and its end or
-// failure (EventScratchBegin ...). Without a space it does nothing.
+// failure (EventScratchBegin ...). The folders' generations are read before
+// their owners: a folder a session takes after that read (scratch.Space.
+// Ensure: a fresh session of the role in the same checkout) is kept
+// (EventScratchKept). Without a space it does nothing.
 func (m *Manager) TidyScratch(ctx context.Context, pr store.PR) error {
 	sp := m.d.Scratch
 	if sp == nil {
@@ -194,6 +203,12 @@ func (m *Manager) TidyScratch(ctx context.Context, pr store.PR) error {
 	sessions, err := m.d.Store.SessionsByPR(ctx, pr.ID)
 	if err != nil {
 		return fmt.Errorf("agents: scratch of pr %d: %w", pr.Number, err)
+	}
+	gens := map[string]uint64{}
+	for _, s := range sessions {
+		if dir := m.scratchDir(s); dir != "" {
+			gens[dir] = sp.Gen(dir)
+		}
 	}
 	owners, err := m.scratchOwners(ctx)
 	if err != nil {
@@ -217,23 +232,26 @@ func (m *Manager) TidyScratch(ctx context.Context, pr store.PR) error {
 		case slices.ContainsFunc(live, busy):
 			continue
 		case len(live) > 0:
-			errs = append(errs, sp.Empty(dir, m.scratchSteps(ctx, subject, s.Role)))
+			errs = append(errs, sp.Empty(dir, gens[dir], m.scratchSteps(ctx, subject, s.Role)))
 		default:
-			errs = append(errs, sp.Remove(dir, m.scratchSteps(ctx, subject, s.Role)))
+			errs = append(errs, sp.Remove(dir, gens[dir], m.scratchSteps(ctx, subject, s.Role)))
 		}
 	}
 	return errors.Join(errs...)
 }
 
 // dropScratch removes the folder of session s, which its retire just parked
-// or closed, unless another starting, live or lost session owns it. A
-// failure is an event and a log line; the retire stands.
+// or closed, unless another starting, live or lost session owns it, or one
+// takes it after the owners were read (its generation, read before them,
+// moved: the removal keeps it). A failure is an event and a log line; the
+// retire stands.
 func (m *Manager) dropScratch(ctx context.Context, s store.Session) {
 	sp := m.d.Scratch
 	dir := m.scratchDir(s)
 	if sp == nil || dir == "" || !sp.Owns(dir) {
 		return
 	}
+	gen := sp.Gen(dir)
 	owners, err := m.scratchOwners(ctx)
 	if err != nil {
 		m.logErr(ctx, err, "agents: the scratch folder of session %d stays: %v", s.ID, err)
@@ -242,7 +260,7 @@ func (m *Manager) dropScratch(ctx context.Context, s store.Session) {
 	if slices.ContainsFunc(owners[dir], func(o store.Session) bool { return o.ID != s.ID }) {
 		return
 	}
-	if err := sp.Remove(dir, m.scratchSteps(ctx, m.prSubject(ctx, s.PRID), s.Role)); err != nil {
+	if err := sp.Remove(dir, gen, m.scratchSteps(ctx, m.prSubject(ctx, s.PRID), s.Role)); err != nil {
 		m.logErr(ctx, err, "agents: remove the scratch folder of session %d: %v", s.ID, err)
 	}
 }

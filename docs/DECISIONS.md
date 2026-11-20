@@ -20236,6 +20236,21 @@ skill versions); people add theirs to the sections before it, at the end of the 
     a row each: a folder whose name is no id, an operator's TMPDIR in a kind's or role's env, a lost owner, a run
     of the PR in flight at a round's end, and a fresh session of the role in the same checkout at an old one's
     retire.
+  - The second review's fixes. A removal and an Ensure of one folder never overlap (scratch.Space): a removal
+    sizes the folder and sends its begin, then makes its last check and marks the folder under the space's lock
+    (claim), removes it outside the lock and clears the mark under it; an Ensure takes the folder under the lock
+    (holds it and moves its generation) once no mark is on it, waiting outside the lock for the one removal that
+    marks it. So an Ensure before the last check wins (the removal ends its begun step as kept,
+    scratch.kept), and one during the removal waits for that removal and makes the folder again; an Ensure of
+    another folder never waits, and a start waits at most for one removal of its own folder. Rejected: the
+    space's lock held across the removal, which every Held, Ensure and session start takes, so a removal of a
+    large folder would hold every start for up to a minute. The lock covers no file system call, callback or
+    wait, and the mark covers only the removal's file system calls (no step callback, which writes an event,
+    runs while it is on), so neither can wait on the other. A retire's removal and a round end's (TidyScratch's
+    no-owner and idle cases, dropScratch) read the folder's generation before the owners and pass it to the
+    removal (Remove, Empty), which keeps a folder an Ensure took since: they can meet one, a fresh session of
+    the role in the same checkout starting on a round's goroutine or the factory's loop between their read of
+    the owners and their removal. Every begun removal has one end: ok, fail or kept.
   - Follow-ups, not done here (the review's P3-5): `CLAUDE_CODE_TMPDIR` goes to the kind named claude alone, so a
     custom kind that runs Claude gets `TMPDIR` alone (decide Claude by the kind's command, or a kind key); eval
     replays, the skill gate's replays and the learn and staging resolver panes get no folder (give them a

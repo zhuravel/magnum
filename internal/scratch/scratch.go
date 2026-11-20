@@ -74,6 +74,14 @@ const (
 // symlink: nothing is removed.
 var ErrRefused = errors.New("scratch: refused")
 
+// Why a removal that began keeps its folder (the Err of its PhaseKept step):
+// a session took the folder after the removal's owners were read (Ensure),
+// or another removal of it runs.
+var (
+	errTaken    = errors.New("a session took the folder since the removal decided on it")
+	errRemoving = errors.New("another removal of the folder runs")
+)
+
 // idRe is a folder's id.
 var idRe = regexp.MustCompile(`^[a-z2-7]{8}$`)
 
@@ -84,20 +92,41 @@ var idEncoding = base32.StdEncoding.WithPadding(base32.NoPadding)
 // process (Ensure), which a sweep never removes while they are held. Safe
 // for concurrent use; a nil *Space has no scratch (Dir fails, Ensure does
 // nothing).
+//
+// A removal and an Ensure of one folder never overlap. A removal sizes the
+// folder and sends its begin, then makes its last check and marks the folder
+// as being removed under mu (claim), removes it outside mu and clears the
+// mark under mu again; an Ensure takes the folder under mu (hold) once no
+// mark is on it, waiting for the mark outside mu. So an Ensure that comes
+// first wins (the removal ends as kept), and one that comes during the
+// removal waits for it and then makes the folder again. The wait is per
+// folder: an Ensure of another folder never waits, and mu covers no file
+// system call, no callback and no wait.
 type Space struct {
 	name string
 	home string
 	// device is a path's device (st_dev); a test's fake volumes replace it.
 	device func(path string) (uint64, error)
 
-	mu   sync.Mutex
-	held map[string]bool
+	// mu guards held (the folders Ensure handed out and no removal let go
+	// since), gen (how often Ensure took each folder: Gen) and removing (the
+	// folders a removal marked, each with the channel closed when it ends).
+	mu       sync.Mutex
+	held     map[string]bool
+	gen      map[string]uint64
+	removing map[string]chan struct{}
+
+	// The tests' seams, nil outside them: waiting is called as an Ensure
+	// of dir begins to wait for a removal of it, marked as a removal marked
+	// dir, before it removes anything.
+	waiting, marked func(dir string)
 }
 
 // New is the Space of the daemon whose root is name (Review, Factory), with
 // home the home folder.
 func New(name, home string) *Space {
-	return &Space{name: name, home: filepath.Clean(home), device: statDevice, held: map[string]bool{}}
+	return &Space{name: name, home: filepath.Clean(home), device: statDevice, held: map[string]bool{}, gen: map[string]uint64{},
+		removing: map[string]chan struct{}{}}
 }
 
 // WithDevice is s with dev as its device lookup (tests: fake volumes).
@@ -261,8 +290,14 @@ func (s *Space) openRoot(root string) (*os.Root, error) {
 
 // Ensure makes dir, a folder of this space's, and its root when they are
 // not there (0700 each), and holds it for this process: a sweep never
-// removes a held folder (Remove lets it go). A root or a folder that is a
-// symlink is refused (ErrRefused). A nil space does nothing.
+// removes a held folder (Remove lets it go). It takes dir first (hold): it
+// waits for a removal of dir that runs to end, then holds dir and moves its
+// generation (Gen) before it makes it, so a removal that makes its last
+// check after that keeps dir, and one that marked dir before it ended
+// before dir is made again. An Ensure of another folder never waits. A
+// folder it could not make is let go again unless it was held already. A
+// root or a folder that is a symlink is refused (ErrRefused). A nil space
+// does nothing.
 func (s *Space) Ensure(dir string) error {
 	if s == nil {
 		return nil
@@ -271,6 +306,108 @@ func (s *Space) Ensure(dir string) error {
 	if !ok {
 		return fmt.Errorf("%w: %s is no folder of %s/%s", ErrRefused, dir, Top, s.name)
 	}
+	dir = filepath.Clean(dir)
+	was := s.hold(dir)
+	if err := s.make(root, id, dir); err != nil {
+		if !was {
+			s.release(dir)
+		}
+		return err
+	}
+	return nil
+}
+
+// hold takes dir for an Ensure: under mu, once no removal marks it (an
+// Ensure that finds a mark waits outside mu for that removal to end, then
+// looks again), it holds dir and moves its generation. It reports whether
+// dir was held already.
+func (s *Space) hold(dir string) (was bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for {
+		done := s.removing[dir]
+		if done == nil {
+			break
+		}
+		s.mu.Unlock()
+		if s.waiting != nil {
+			s.waiting(dir)
+		}
+		<-done
+		s.mu.Lock()
+	}
+	was = s.held[dir]
+	s.held[dir] = true
+	s.gen[dir]++
+	return was
+}
+
+// Gen is dir's generation: how often Ensure took dir in this process. A
+// caller that decides on a removal from a read of the folders' owners reads
+// it before that read and passes it to the removal (Remove, Empty), which
+// keeps the folder when an Ensure took it since.
+func (s *Space) Gen(dir string) uint64 {
+	if s == nil {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.gen[filepath.Clean(dir)]
+}
+
+// claim is a removal's last check of dir and its mark, under mu: dir stays
+// when another removal marks it (errRemoving) or stays says why (the
+// caller's guard, read under mu: a session took dir); otherwise claim marks
+// dir and returns done, which clears the mark under mu (release also lets
+// dir go, in the same hold of mu, before a waiting Ensure takes it).
+func (s *Space) claim(dir string, stays func() error) (done func(release bool), why error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.removing[dir] != nil {
+		return nil, errRemoving
+	}
+	if stays != nil {
+		if why := stays(); why != nil {
+			return nil, why
+		}
+	}
+	ch := make(chan struct{})
+	s.removing[dir] = ch
+	return func(release bool) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if release {
+			delete(s.held, dir)
+		}
+		delete(s.removing, dir)
+		close(ch)
+	}, nil
+}
+
+// notHeld is a sweep's guard under mu: a folder this process holds stays.
+func (s *Space) notHeld(dir string) func() error {
+	return func() error {
+		if s.held[dir] {
+			return errTaken
+		}
+		return nil
+	}
+}
+
+// unmoved is the guard under mu of a removal decided from a read of the
+// owners, with gen dir's generation before it: a folder an Ensure took
+// since stays.
+func (s *Space) unmoved(dir string, gen uint64) func() error {
+	return func() error {
+		if s.gen[dir] != gen {
+			return errTaken
+		}
+		return nil
+	}
+}
+
+// make makes dir (root's id) and root when they are not there: Ensure's.
+func (s *Space) make(root, id, dir string) error {
 	if err := s.checkRoot(root); errors.Is(err, fs.ErrNotExist) {
 		if err := os.MkdirAll(root, 0o700); err != nil {
 			return err
@@ -294,9 +431,6 @@ func (s *Space) Ensure(dir string) error {
 	case !fi.IsDir():
 		return fmt.Errorf("%w: %s is not a directory", ErrRefused, dir)
 	}
-	s.mu.Lock()
-	s.held[filepath.Clean(dir)] = true
-	s.mu.Unlock()
 	return nil
 }
 
@@ -316,6 +450,15 @@ func (s *Space) release(dir string) {
 	s.mu.Lock()
 	delete(s.held, filepath.Clean(dir))
 	s.mu.Unlock()
+}
+
+// releaseAt lets dir go unless an Ensure took it since generation gen.
+func (s *Space) releaseAt(dir string, gen uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.gen[dir] == gen {
+		delete(s.held, dir)
+	}
 }
 
 // Roots are the distinct roots of dirs that are folders of this space's, in
