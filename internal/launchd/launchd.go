@@ -13,6 +13,7 @@ package launchd
 
 import (
 	"bytes"
+	"encoding/xml"
 	"fmt"
 	"maps"
 	"path/filepath"
@@ -55,7 +56,21 @@ type Options struct {
 	// ThrottleSeconds sets ThrottleInterval (minimum seconds between launches)
 	// when greater than zero; launchd's own default is 10.
 	ThrottleSeconds int
+	// ProcessType sets the job's ProcessType, launchd's class for it
+	// (Background, Standard, Adaptive or Interactive), when non-empty; empty
+	// omits the key, which launchd treats as Standard: light resource
+	// limits, see ProcessTypeInteractive.
+	ProcessType string
 }
+
+// ProcessTypeInteractive is the ProcessType of a job that launchd runs "with
+// the same resource limitations as apps, that is to say, none"
+// (launchd.plist(5)). A job with no ProcessType, or Standard, gets light
+// resource limits: launchd throttles its CPU and its disk I/O while the
+// machine is busy, and every process the job starts inherits that. Adaptive
+// moves a job between Background and Interactive by its XPC connections, and
+// a job that has none stays throttled.
+const ProcessTypeInteractive = "Interactive"
 
 // ExitTimeOut is the ExitTimeOut value (seconds) every plist carries: how long
 // launchd waits after SIGTERM before SIGKILLing the job. launchd's own default
@@ -78,7 +93,8 @@ const plistHeader = `<?xml version="1.0" encoding="UTF-8"?>
 // Plist renders opts as an XML property list. The output is deterministic:
 // keys appear in a fixed order and Env is sorted, so unchanged options produce
 // byte-identical files. RunAtLoad is always true and ExitTimeOut is always
-// ExitTimeOut seconds.
+// ExitTimeOut seconds. ProcessType, when set, follows ExitTimeOut; without it
+// the plist is the same, byte for byte, as before the field existed.
 func Plist(opts Options) []byte {
 	var b bytes.Buffer
 	b.WriteString(plistHeader)
@@ -119,6 +135,9 @@ func Plist(opts Options) []byte {
 	}
 	key("ExitTimeOut")
 	fmt.Fprintf(&b, "\t<integer>%d</integer>\n", ExitTimeOut)
+	if opts.ProcessType != "" {
+		str("ProcessType", opts.ProcessType)
+	}
 	if opts.StdoutPath != "" {
 		str("StandardOutPath", opts.StdoutPath)
 	}
@@ -127,6 +146,35 @@ func Plist(opts Options) []byte {
 	}
 	b.WriteString("</dict>\n</plist>\n")
 	return b.Bytes()
+}
+
+// PlistProcessType reads the job's ProcessType, the top-level ProcessType
+// string of plist XML (a key of that name inside another dict, such as
+// EnvironmentVariables, is not the job's): "" when the plist has none, which
+// launchd treats as Standard; an error when plist is not well-formed XML.
+func PlistProcessType(plist []byte) (string, error) {
+	var doc struct {
+		Dict struct {
+			Items []struct {
+				XMLName xml.Name
+				Text    string `xml:",chardata"`
+			} `xml:",any"`
+		} `xml:"dict"`
+	}
+	if err := xml.Unmarshal(plist, &doc); err != nil {
+		return "", fmt.Errorf("parse plist: %w", err)
+	}
+	items := doc.Dict.Items
+	for i := 0; i+1 < len(items); i++ {
+		if items[i].XMLName.Local != "key" || items[i].Text != "ProcessType" {
+			continue
+		}
+		if v := items[i+1]; v.XMLName.Local == "string" {
+			return v.Text, nil
+		}
+		return "", nil
+	}
+	return "", nil
 }
 
 // escapeXML escapes text for use between tags. Characters XML 1.0 cannot
