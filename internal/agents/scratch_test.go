@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/scratch"
 	"github.com/zhuravel/magnum/internal/store"
 )
@@ -269,6 +270,97 @@ func TestARetiredSessionsFolderGoesWithItsRetire(t *testing.T) {
 	}
 	if e.m.d.Scratch.Held(dir) {
 		t.Fatal("the removed folder is still held")
+	}
+}
+
+// A TMPDIR the operator set in a kind's or a role's env stays the pane's:
+// the folder is still made and named by MAGNUM_SCRATCH (which the removal
+// reads), and the variables the operator left alone name it.
+func TestAnOperatorsTMPDIRInAKindsOrARolesEnvWins(t *testing.T) {
+	e := newEnv(t)
+	_, slot := e.scratchVolume()
+	e.setKind("claude", func(k *config.Kind) { k.Env = map[string]string{"TMPDIR": "/Volumes/Fast/claude-tmp"} })
+	for i := range e.cfg.Roles {
+		if e.cfg.Roles[i].Name == string(RoleCodexReview) {
+			e.cfg.Roles[i].Env = map[string]string{"TMPDIR": "/Volumes/Fast/codex-tmp"}
+		}
+	}
+	envs := e.paneEnvs(e.scratchWorkspace(slot))
+	for role, want := range map[Role]string{RoleClaude: "/Volumes/Fast/claude-tmp", RoleCodexReview: "/Volumes/Fast/codex-tmp"} {
+		env := envs[role]
+		dir := env[scratch.EnvDir]
+		if env["TMPDIR"] != want || dir == "" || dir == want {
+			t.Fatalf("%s's pane: TMPDIR %q, %s %q; want the operator's %q and its own folder", role, env["TMPDIR"], scratch.EnvDir, dir, want)
+		}
+		if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+			t.Fatalf("%s's folder %s was not made: %v", role, dir, err)
+		}
+	}
+	if got := envs[RoleClaude]["CLAUDE_CODE_TMPDIR"]; got != envs[RoleClaude][scratch.EnvDir] {
+		t.Fatalf("claude's CLAUDE_CODE_TMPDIR %q, want its folder %q", got, envs[RoleClaude][scratch.EnvDir])
+	}
+	if judge := envs[RoleJudge]; judge["TMPDIR"] != judge[scratch.EnvDir] {
+		t.Fatalf("the judge's TMPDIR %q, want its folder %q: nothing of the operator's sets it", judge["TMPDIR"], judge[scratch.EnvDir])
+	}
+}
+
+// A lost session's pane may still run: its folder is its own, so a round's
+// end empties it (never removes it) and a sweep keeps it however old.
+func TestALostSessionsFolderIsStillItsOwn(t *testing.T) {
+	e := newEnv(t)
+	_, slot := e.scratchVolume()
+	e.scratchWorkspace(slot)
+	lost := e.session(RoleClaude)
+	dir := lost.Env[scratch.EnvDir]
+	scratchpad, _ := claudeTree(t, dir)
+	if err := e.st.TransitionSession(e.ctx, lost.ID, []string{store.SessionStarting, store.SessionLive}, store.SessionLost, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.m.TidyScratch(e.ctx, e.pr); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(scratchpad); err != nil {
+		t.Fatalf("the lost session's scratchpad: %v, want its folder emptied, never removed", err)
+	}
+	now := e.clock.Now()
+	if err := os.Chtimes(dir, now.Add(-3*time.Hour), now.Add(-3*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	e.m.d.Scratch = e.newScratch() // a new daemon: nothing held
+	if err := e.m.SweepScratch(e.ctx, []string{slot}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(scratchpad); err != nil {
+		t.Fatalf("the lost session's folder after the sweep: %v, want it kept", err)
+	}
+}
+
+// A fresh session of a role in the same checkout has the old one's folder
+// (the id is the checkout's and the role's): when the old session, lost,
+// retires after the fresh one started, the folder stays under the fresh
+// session's process.
+func TestARetireKeepsTheFolderAFreshSessionOfTheRoleUses(t *testing.T) {
+	e := newEnv(t)
+	_, slot := e.scratchVolume()
+	e.scratchWorkspace(slot)
+	old := e.session(RoleClaude)
+	dir := old.Env[scratch.EnvDir]
+	if err := e.st.TransitionSession(e.ctx, old.ID, []string{store.SessionStarting, store.SessionLive}, store.SessionLost, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.CreateSession(e.ctx, store.Session{PRID: e.pr.ID, Role: old.Role, AgentKind: old.AgentKind, Cwd: old.Cwd,
+		Env: old.Env, State: store.SessionLive}); err != nil {
+		t.Fatal(err)
+	}
+	scratchpad, _ := claudeTree(t, dir) // the fresh session's Claude writes there
+	if err := e.m.retireAs(e.ctx, old, store.SessionClosed); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := e.st.SessionByID(e.ctx, old.ID); err != nil || got.State != store.SessionClosed {
+		t.Fatalf("the old session: %+v, %v; want it closed", got, err)
+	}
+	if _, err := os.Stat(scratchpad); err != nil {
+		t.Fatalf("the fresh session's folder after the old one's retire: %v, want it kept", err)
 	}
 }
 

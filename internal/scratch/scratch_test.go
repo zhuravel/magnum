@@ -272,6 +272,37 @@ func TestAPathOutsideTheSpacesRootsIsRefused(t *testing.T) {
 	}
 }
 
+// A folder of a root is a folder of the space only when its name is an id
+// (8 characters of lower-case base32): anything else a root holds, a folder
+// someone put there by hand, is never emptied, removed or handed out.
+func TestAFolderWhoseNameIsNoIDIsNoFolderOfTheSpace(t *testing.T) {
+	vol, s := tempVolume(t, Review)
+	dir := ensured(t, s, vol, "claude-review")
+	root := filepath.Dir(dir)
+	for _, name := range []string{"Projects", "abcdefg", "abcdefghi", "ABCDEFGH", "abcdefg1", "abcd-fgh"} {
+		other := filepath.Join(root, name)
+		write(t, filepath.Join(other, "keep"), "keep me")
+		if s.Owns(other) {
+			t.Errorf("the space owns %s", other)
+		}
+		for what, run := range map[string]func() error{
+			"remove": func() error { return s.Remove(other, nil) },
+			"empty":  func() error { return s.Empty(other, nil) },
+			"ensure": func() error { return s.Ensure(other) },
+		} {
+			if err := run(); !errors.Is(err, ErrRefused) {
+				t.Errorf("%s of %s: %v, want ErrRefused", what, name, err)
+			}
+		}
+		if !exists(filepath.Join(other, "keep")) {
+			t.Fatalf("%s lost its file", other)
+		}
+	}
+	if !s.Owns(dir) {
+		t.Fatalf("the space does not own its own folder %s", dir)
+	}
+}
+
 // age sets path's modification time to d before now.
 func age(t *testing.T, path string, now time.Time, d time.Duration) {
 	t.Helper()

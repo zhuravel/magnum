@@ -106,6 +106,28 @@ func TestARoundAUsageLimitPausesKeepsItsReportFolderForTheContinue(t *testing.T)
 	}
 }
 
+// A round's end leaves its report folder as it is while another run of the
+// PR is in flight (a whiteboard's turn, say): its agent may be at work in
+// a folder there. The sweep takes it once the PR has no run in flight.
+func TestARoundsEndKeepsItsReportFolderWhileAnotherRunOfThePRIsInFlight(t *testing.T) {
+	h := newHarness(t)
+	h.queuedPR(2, "b1")
+	h.advance(5 * time.Minute)
+	dir := h.layout.ReviewDir("talkable", "talkable", 2, "b1")
+	h.rd.script = func(in pipeline.RoundInput) (pipeline.RoundResult, error) {
+		agentsLeftScratch(t, dir)
+		if _, err := h.st.CreateRun(h.ctx, store.Run{PRID: in.PR.ID, Round: 1, Role: "whiteboard", Kind: store.RunWhiteboard,
+			TargetSHA: "b1", Identity: in.PR.Identity, State: store.RunWorking, PromptText: "whiteboard"}); err != nil {
+			return failRound(t, err)
+		}
+		return posted("b1", 0), nil
+	}
+	h.tick()
+	if !there(filepath.Join(dir, "own-head")) {
+		t.Fatal("a round's end removed its agents' folder while another run of the PR was in flight")
+	}
+}
+
 func TestAFixCyclesEndTidiesThePRsScratch(t *testing.T) {
 	h, git := fixHarness(t)
 	pr := fixablePR(h, "zhuravel", map[string]int{"P2": 3})
