@@ -256,6 +256,23 @@ func (e *Engine) sweepScratch(ctx context.Context) {
 	})
 }
 
+// waitScratchSweep is the stop's wait for the scratch sweep in flight
+// (shutdown's, within shutdownWait): it returns once the sweep ended, so a
+// removal the sweep began records its end before the process ends, and at
+// once when none runs. It tells sweepWaiting, a test's seam, as it begins
+// to wait and sweepWaited once the wait ended, so a stop that never calls
+// it tells neither, and a wait cut from between them tells sweepWaited
+// while the sweep still runs.
+func (e *Engine) waitScratchSweep() {
+	if e.sweepWaiting != nil {
+		e.sweepWaiting()
+	}
+	e.sweepWG.Wait()
+	if e.sweepWaited != nil {
+		e.sweepWaited()
+	}
+}
+
 // sweepReportFolders tidies every round's report folder
 // (<reviews>/<owner>/<repo>/<number>/<head>) whose PR has no round or fix in
 // flight (livePRReviews) and in which nothing at its top changed within

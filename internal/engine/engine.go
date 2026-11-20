@@ -732,15 +732,18 @@ type Engine struct {
 	mem   memoryWatch
 	memWG sync.WaitGroup
 	// sweeping says a scratch sweep runs off the reconcile (scratch.go), on
-	// a goroutine of its own that sweepWG waits for, as the stop does;
-	// sweepAgain that a drain held one back, so the next reconcile without
-	// a drain sweeps again whenever the last began; scratchSeen is a test's
-	// look at each step of the engine's own removals of scratch, as it is
-	// sent (nil outside tests).
+	// a goroutine of its own that sweepWG waits for, as the stop does
+	// (waitScratchSweep); sweepAgain that a drain held one back, so the next
+	// reconcile without a drain sweeps again whenever the last began;
+	// scratchSeen is a test's look at each step of the engine's own removals
+	// of scratch, as it is sent (nil outside tests).
 	sweeping    atomic.Bool
 	sweepWG     sync.WaitGroup
 	sweepAgain  atomic.Bool
 	scratchSeen func(scratch.Step)
+	// sweepWaiting and sweepWaited, a test's seams (nil in a daemon), hear
+	// that the stop begins and ends its wait for the sweep (waitScratchSweep).
+	sweepWaiting, sweepWaited func()
 	// autoSeen and autoFollow remember, by PR and by automatic approval,
 	// what auto-approval last read GitHub's reviews for (autoapprove.go): a
 	// PR whose latest round and updatedAt did not move since is not asked
@@ -1359,7 +1362,7 @@ func (e *Engine) shutdown() {
 		e.editWG.Wait()
 		e.gateWG.Wait()
 		e.memWG.Wait()
-		e.sweepWG.Wait()
+		e.waitScratchSweep()   // scratch.go
 		e.waitShellPATHRetry() // shell_path.go
 		close(done)
 	}()
