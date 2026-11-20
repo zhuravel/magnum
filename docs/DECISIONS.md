@@ -20293,7 +20293,15 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Follow-ups, not done here (the review's P3-5): `CLAUDE_CODE_TMPDIR` goes to the kind named claude alone, so a
     custom kind that runs Claude gets `TMPDIR` alone (decide Claude by the kind's command, or a kind key); eval
     replays, the skill gate's replays and the learn and staging resolver panes get no folder (give them a
-    space).
+    space). Also left, from the third review: an Ensure that could not make its folder lets it go again
+    unless it was held already, and no row pins that release (its cut is harmless: a folder that is not there
+    has nothing to remove); the in-walk rows of each daemon's sweep (a stop from the first removal's begin
+    step) see the walk reach the next report folder or local round through the warning of a folder set to
+    mode 0, which a run as root reads, so that assertion is skipped as root and the walk's own check before
+    each folder goes unpinned there; a session's start can wait for one removal of its own folder (a large
+    RemoveAll), by design (Ensure waits per folder, never for the space); and a pane's folder is made
+    (EnsureWorkspace, EnsurePane) before its session row exists, so a retire in between can remove it, which
+    StartAgent's Ensure makes again before the agent starts.
   - No migration. This entry lands after cisight's at the end of "Operations"; whichever of keepgoing and this
     change lands second gets a merge round.
 
