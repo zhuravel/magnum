@@ -20389,6 +20389,57 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestALookupErrorOtherThanNotFoundFailsTheClaimWhileAPATHReadIsDue and
     TestTheFactoryReadsTheShellPATHAgainOffItsLoop (internal/factory). No migration, no new key.
 
+- **Both daemons' LaunchAgents are Interactive jobs, so launchd no longer throttles their disk and CPU**
+  (2026-11-20). On a watched repository with about 4,200 files, 600 MB of them images, the review daemon's
+  `git worktree add` of one PR took 3 min 46 s, and four others ran past gitx's 5-minute limit. The same four
+  adds, in the same main clone, run one after another in the operator's shell while the machine's load was
+  about 200, took 32 s, 9 s, 5 s and 5 s. The difference was the job: `launchctl print` showed `spawn type =
+  daemon (3)` for both of magnum's LaunchAgents, whose plists set no ProcessType, and launchd.plist(5) says
+  such a job gets light resource limits: launchd throttles its CPU use and its I/O bandwidth. On the same
+  volume under the same load, `git archive` of the PR's head piped into `tar -x` took 13 s normally and 942 s
+  under `taskpolicy -d throttle`. Every child a daemon starts through execx inherits that policy: git's clones,
+  fetches and worktree adds, the slots' setup hooks (database restores among them) and the factory's copies.
+  The agents run in herdr's panes, whose processes are herdr's, and were not affected.
+  - Now `launchd.Options.ProcessType` renders `<key>ProcessType</key>` after ExitTimeOut when it is set and
+    omits the key when it is empty, so a plist without it is byte for byte what Plist wrote before, and
+    magnumPlistOptions sets `Interactive` (`launchd.ProcessTypeInteractive`) for both labels: the review
+    daemon's (`magnum install`) and the factory daemon's (`magnum factory install`).
+  - Why Interactive: launchd.plist(5) says interactive jobs "run with the same resource limitations as apps,
+    that is to say, none". Not Standard: the man page says it is the same as no ProcessType, so it is
+    throttled too. Not Adaptive: it moves a job between Background and Interactive by the job's XPC
+    connections, and the daemons have none, so they would stay throttled. Not Background, throttled more.
+  - The cost: the daemons' git and setup work now competes with the operator's apps at full priority, so
+    under load a clone, a worktree add, a slot's database restore or a copy's install takes CPU and disk the
+    apps would have had.
+  - How it reaches the machine: launchd reads a plist only when it loads the job. launchd.Install always
+    writes the plist (atomically), boots the job out, waits for it to go, enables it and bootstraps the new
+    file; it never skips a plist that looks unchanged, so one that differs only by this key is written and
+    loaded. The review daemon's job gets the key from `magnum install --drain` (it starts nothing new, waits
+    for the rounds in flight, then installs), the factory daemon's from `magnum factory install --drain`.
+    `magnum daemon-restart` runs `launchctl kickstart -k` and rewrites no plist, and its reload of a job
+    launchd cannot spawn loads the plist already on disk, so a restart alone keeps the throttled class.
+  - Doctor: a `launchd class` row per daemon reads its plist (launchd.AgentPath of its label, through
+    launchd.PlistProcessType: the top-level key, never one inside EnvironmentVariables) and runs no
+    launchctl. PASS for Interactive; a WARN without the key, or with another class ("launchd throttles its
+    disk and CPU while the machine is busy", fix `magnum install --drain` or `magnum factory install
+    --drain`); a WARN of its own for a plist it cannot read and for one it cannot parse; a SKIP, "not
+    installed by launchd", without a plist. It reads the file, not the loaded job: a plist whose load failed
+    reads as what install wrote, and install reported that failure.
+  - Kept: the longer limit for a worktree add that the wtjunk change brings (built beside this one) stays as
+    a second line of defence, since a big checkout's add can still be slow on a busy disk with no throttle.
+  - Follow-up, not built: the few heavy children (a slot's database restore, a factory copy's installs) now
+    run at full priority beside the operator's apps. Whether those alone should later run at a lower priority
+    of their own (for example `taskpolicy -b` for that one command, which leaves git's adds and fetches at full
+    priority) is open. Measure first: time a slot's setup hook and a copy's install under the operator's usual
+    load with and without `taskpolicy -b`, and meanwhile time a fixed foreground command in his shell (a `git
+    status` in a big clone) to see what the full-priority run costs him; decide from both.
+  - Tests, failing first: TestAPlistWithoutAProcessTypeHasNoSuchKey (mutant: the key always written) and
+    TestPlistProcessTypeReadsTheJobsClass (internal/launchd); TestTheDaemonsPlistsMakeThemInteractiveJobs
+    (mutant: the field set for one label alone), TestInstallWritesAPlistThatDiffersOnlyByItsProcessTypeAndLoadsItAgain
+    (mutant: the key missing from the plist install writes and loads) and
+    TestDoctorWarnsWhenADaemonsJobIsThrottled (mutant: PASS without the key) (internal/cli). No migration, no
+    new key.
+
 ## The factory (2026-11-03)
 
 `magnum factory` and its first milestone (1a); the design is
