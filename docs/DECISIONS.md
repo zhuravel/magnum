@@ -834,6 +834,103 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestCreatePRWorktreeTakesAnyFormOfTheGitHubOrigin has a row per form (mutant: only the URL the clone step
   writes, and eight of the nine fail); TestDoctorWarnsAboutTwoRepositoriesThatMapToOneClonePath and
   TestDoctorRunsTheCloneStepsOriginCheck (mutants: each warning cut).
+- **A worktree add cut short no longer blocks the next add of its path** (2026-11-20, a watched repository with
+  600 MB of images). One `git worktree add` of that repository onto the external volume took 3 min 46 s. Several
+  PRs' adds ran at once on a loaded machine. Each ran past gitx's worktreeTimeout (5 minutes), and execx ended git
+  with SIGTERM, then SIGKILL after its grace of 5 seconds. Each add left its PR's folder half written. The folder
+  kept a `.git` file that named `<clone>/.git/worktrees/pr-N`, and that admin folder was gone. Every later try
+  failed at once with `'…/pr-N' already exists`. Four PRs needed attention, and none was reviewed until someone
+  removed the folders by hand.
+  A probe of git 2.56 cut adds of a repository of 4,000 files in a temporary directory. It found these states.
+  SIGTERM with time for git's own cleanup leaves nothing: git removes its admin folder, then the folder. SIGTERM,
+  then SIGKILL during that cleanup, leaves the folder with its `.git` file and part of the files, and no admin
+  folder (the live case). When the cleanup got past `.git` in the folder's order, it leaves part of the files and
+  no `.git`. SIGKILL alone leaves the folder (its `.git` and part of the files, or `.git` alone) and the admin
+  folder, locked as `initializing`. git lists that worktree at the add's commit and never prunes it. git refuses to
+  add over each state: `already exists`, or `is a missing but locked worktree` for a missing or empty folder whose
+  admin folder is locked. A remove with one `--force` refuses the locked one. The per-PR step took a listed one at
+  the PR's head for an earlier try's worktree and verified its HEAD: the round then reviewed a half-written
+  checkout.
+  Now gitx.ClearInterruptedAdd runs right before each add that reuses a path. It reads the path on disk and runs no
+  git command for that. A leftover is a folder whose `.git` file names an admin folder of this clone (`<common
+  dir>/worktrees/*`) in one of three states. The admin folder is gone (`admin_gone`), or it has no gitdir file
+  (`admin_unusable`), or it is the path's own and locked as `initializing` (`initializing`). A missing or empty
+  folder whose registration is locked that way is a leftover too. gitx.AddInterrupted reads that entry in git's
+  list, and the list checks of the slots and of the fix checkout no longer keep it as a worktree. A missing path,
+  an empty folder and a worktree that git lists and uses stay the caller's, as before. Anything else stays where it
+  is, and the step fails with gitx.PathInTheWayError. The error names the path and why: a file, a folder with no
+  `.git`, a `.git` folder (a clone), or a `.git` that names the admin folder of another clone or of another
+  worktree. It also says what to do: `look at it, move it away or remove it, and the next try adds the worktree`.
+  Nobody can tell a folder with no `.git` from a person's folder, so it stays, though a cut cleanup can leave one.
+  An empty folder is no leftover, because git adds into it.
+  The removal has the guards of a discard of someone's work. A real worktree whose admin folder the clone-wide
+  WorktreePrune dropped (one on a volume that was not mounted) looks just like the live leftover, and it can hold
+  your changes. So two checks must pass. (a) The owner's live guard passes: slots.GuardLive for a per-PR worktree
+  and a pool slot (pinned, held, a person's agent or process in it), the factory's paneInPath and GuardLive for a
+  fix checkout. (b) No file in the folder is newer than leftoverSpan after its `.git` file, or after its admin
+  folder's lock when it has no `.git`. leftoverSpan is the add's own limit and one minute for git's cleanup. A cut
+  add writes all its files within its limit, and the operator judged the live folders by that rule. Only regular
+  files and links count. The times of folders change with each removal (git's cleanup, or this rule cut short).
+  When a check fails, the folder stays. For (b) the error says `a file in it is newer than an interrupted add
+  could write: someone may have worked there`.
+  The rule removes only the path that the add goes to. That path must be strictly below LeftoverOptions.Within, the
+  folder that the owner owns. For a per-PR worktree it is `<clone>__worktrees`, and only for a path that
+  IsPRWorktree names. For a pool slot it is the folder of the slot's own slot_path, and only the slot's path goes.
+  For a fix checkout it is the factory's checkouts folder (paths.Layout.FactoryCheckouts). For an eval case it is
+  the case worktrees' folder. The rule never removes the clone or a folder that holds it. It removes through an
+  os.Root opened at Within, so a link in the path or in the folder never takes it outside. The path itself must be
+  a folder, not a link. The entries of the folder go first and its `.git` goes last, then the folder. So a removal
+  cut short leaves a folder that the rule still knows. Then `git worktree remove --force --force <path>` clears the
+  path's own registration where git lists one: git deletes that admin folder alone, and a missing folder is fine.
+  The rule never calls the clone-wide prune. That prune forgets the other worktrees on an unmounted volume, and so
+  makes a real worktree look like a leftover. An `admin_unusable` admin folder stays: git neither lists nor uses
+  it, and the next add takes another name for its own. The events are `slot.leftover_remove` of the slot or fix
+  checkout, with the phase: begin (warn), ok (info) and fail (error). They name the path, its size, its count of
+  files and the state, and never a file. The rule runs under the clone's add lock (below), so it never takes an add
+  in flight in either daemon for a leftover. A dry run removes nothing.
+  The callers of WorktreeAdd. The per-PR worktree (slots/perpr.go) reuses `<clone>__worktrees/pr-N` on every try,
+  and goes through the rule. The two adds of a pool slot (slots/pool.go) are both behind ensurePoolWorktree, which
+  clears the path before the check of the placeholder branch reads the list. Each provisioning of a slot reuses its
+  path, and the factory's task copies are pool slots too. The factory's per-PR fix checkout
+  (factory/fix_copies.go) reuses its path on every claim until its removal, and goes through the rule. evalrun's
+  case worktree has one path per case across runs. It removes a worktree there as before, and turns to the rule
+  only when git refuses (`is not a working tree`, a locked one) or for a missing folder that git still holds
+  locked. Its begin and ok go to the progress and its failure to a warning. It has no live check: the case's own
+  lock keeps a second replay of the case out, and its kept worktrees were always replaced without one. The learn
+  gate's worktree of the base (engine/learn_gate.go) has one path, and it already discarded whatever was there
+  (gitx.WorktreeDiscard, then the folder). WorktreeDiscard now also removes its own dir's registration that an add
+  left locked as `initializing` (`--force --force`). Before, it skipped that one as locked, and git refused the
+  next add. Another locked one stays. The learn loop's edit and revert worktrees (learn_edit.go, learn_revert.go)
+  take a new path on each run (the run's id), so they stay as they are. No file of internal/engine changed.
+  The add has a limit of its own, worktreeAddTimeout, 20 minutes. worktreeTimeout keeps 5 minutes for the switches,
+  resets, diffs and removes in a worktree (gitx.go, branches.go, status.go). One add of the live repository took
+  about 4 minutes with other adds beside it. The adds of a clone now run one at a time, so 20 minutes is five times
+  that add. The round's context ends the add sooner. That context has no deadline of its own: an abort or a
+  shutdown cancels it, and execx sends SIGTERM, then SIGKILL. So 20 minutes is the bound of an add that hangs.
+  The adds of one main clone run one at a time in every process of magnum's. WorktreeAdd and ClearInterruptedAdd
+  take an flock on `magnum-worktree-add.lock` in the clone's common git folder (gitx.lockAdds), as db-lock takes one
+  flock per checkout. The review daemon's slots, the factory's copies and fix checkouts, and the CLI can share a
+  main clone, and a lock inside one process orders none of them across processes. A holder that dies frees the
+  lock. Only the caller's context bounds the wait, and each holder holds it for at most its own 20 minutes. A clone
+  whose git folder cannot be found (a fake's) takes no lock. git runs the add with LC_ALL=C, so its lock reason is
+  `initializing` in every locale. No migration, no new key.
+  Follow-ups, not built. First, a longer kill grace for the add alone: execx's 5 seconds cut git's own cleanup of a
+  big tree, which leaves the live leftover, or a folder with no `.git` that only you can remove. Second, a bound of
+  its own for the wait for the lock: today N queued adds can wait N times one add.
+  Tests, failing first (each fails on the base, where ClearInterruptedAdd and the limit do not exist). In slots:
+  TestAWorktreeAddCutShortLeavesNoFolderThatBlocksTheNextAdd (mutant: no removal, and git says `already exists`),
+  TestAWorktreeAddKilledDuringItsCheckoutIsAddedAgain (the folder there and the folder missing; mutant: the locked
+  entry kept as listed, and the half-written checkout stays, or its missing folder fails the verify),
+  TestAFolderThatIsNoLeftoverStaysAndTheAddSaysWhy (no `.git`, a clone, another clone's worktree; mutant: the
+  removal without its check, and the folders go), TestALeftoverWithAFileNewerThanAnAddCouldWriteStays (mutant: (b)
+  cut), TestALeftoverAPersonWorksInStays (mutant: (a) cut) and TestAPoolSlotsAddCutShortNoLongerBlocksItsProvisioning
+  (mutant: the pool without the rule). In factory: TestAFixCheckoutsAddCutShortNoLongerBlocksItsClaim (mutant: the
+  fix checkout without the rule). In evalrun: TestACaseWorktreeAnAddCutShortLeftNoLongerFailsItsReplay (mutant: the
+  case worktree without the rule). In gitx: TestAnAddCutShortInAnyStateNoLongerBlocksTheNextAdd (five states;
+  mutants: each state not read as a leftover), TestALeftoverOutsideItsOwnersFolderStays (mutant: the Within check
+  cut), TestWhatNoInterruptedAddLeftStays, TestAWorktreeAddHasItsOwnLongerLimit (mutant: the add on the 5-minute
+  limit), TestTheAddsOfOneCloneRunOneAtATime (mutant: no lock) and TestWorktreeDiscardClearsItsDirsInterruptedAdd
+  (mutant: the locked entry skipped).
 
 ## Scheduling
 

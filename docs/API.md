@@ -34467,6 +34467,13 @@ const BreakAfterResetFailures = 2
 const DefaultCloneRoot = "~/Projects"
     DefaultCloneRoot is used when a watch has no clone_root.
 
+const EventLeftoverRemove = "slot.leftover_remove"
+    EventLeftoverRemove is the kind of the begin, ok and fail events (their
+    phase) of the removal of what an interrupted worktree add left at a slot's
+    path (gitx.ClearInterruptedAdd), subject slot:<name>: the path, its size and
+    its state, never its files. The factory's fix checkouts record theirs under
+    it too.
+
 const MarkerFile = "tmp/.worktree-db-slug"
     MarkerFile is written by bin/worktree-setup with the slot's database slug.
 

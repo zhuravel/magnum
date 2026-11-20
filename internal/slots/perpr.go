@@ -286,6 +286,9 @@ func (m *Manager) perPRSteps(ctx context.Context, subject string, sl store.Slot,
 		case err != nil:
 			return err
 		case !ok:
+			if err := m.clearAddLeftover(ctx, sl); err != nil {
+				return err
+			}
 			if err := m.git.WorktreeAdd(ctx, sl.MainClone, sl.Path, gitx.PRRef(pr.Number), true, ""); err != nil {
 				return err
 			}
@@ -386,14 +389,20 @@ func (m *Manager) ensureAssignment(ctx context.Context, sl store.Slot, pr store.
 }
 
 // listedWorktree returns git's entry for the slot's worktree. A prunable
-// entry (its directory is gone) is pruned and reported as not listed.
+// entry (its directory is gone) is pruned and reported as not listed, and
+// so is one an add cut short left locked as initializing
+// (gitx.AddInterrupted), its checkout part done although git lists it at
+// its head: the add's rule clears it (clearAddLeftover).
 func (m *Manager) listedWorktree(ctx context.Context, sl store.Slot) (gitx.Worktree, bool, error) {
 	list, err := m.git.WorktreeList(ctx, sl.MainClone)
 	if err != nil {
 		return gitx.Worktree{}, false, err
 	}
 	w, ok := gitx.FindWorktree(list, sl.Path)
-	if !ok || !w.Prunable {
+	switch {
+	case ok && gitx.AddInterrupted(w):
+		return gitx.Worktree{}, false, nil
+	case !ok || !w.Prunable:
 		return w, ok, nil
 	}
 	return gitx.Worktree{}, false, m.git.WorktreePrune(ctx, sl.MainClone)

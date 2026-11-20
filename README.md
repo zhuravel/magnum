@@ -1735,7 +1735,15 @@ repositories: a folder at the clone's path that is no clone of the repository (t
 `clone_root` of its own for the watch, an `exclude`, or a clone next to it as `<owner>-<name>`), and `magnum
 doctor` warns about two watched repositories that map to one clone path and about such a folder. A removed
 worktree of another repository gives its path up (its row's path becomes `freed:<id>:<old path>`) unless
-something is on disk there; one in any other state keeps it, and the round's error names it and its state. If the clone has
+something is on disk there; one in any other state keeps it, and the round's error names it and its state.
+A worktree add that was cut short (its limit ran out, or a shutdown stopped it) leaves part of its folder behind,
+and git refuses to add there again. Before the next add of the path, Magnum removes such a leftover: a folder whose
+`.git` file names an admin folder of the clone that is gone or has no `gitdir` file, or one that git locked as
+`initializing`. It does so only when no one works in the folder (the slot's guard) and no file in it is newer than
+the add could write, with `slot.leftover_remove` events that name the path, its size and why. Anything else at
+the path stays (a folder with no `.git`, a clone, another clone's worktree), and the error names the path and what
+to do. The same holds for a pool slot, a fix checkout of the factory's and an eval case's worktree. One add gets 20
+minutes, and the adds of one clone run one at a time, in both daemons. If the clone has
 [worktrunk](https://worktrunk.dev) hooks in `.config/wt.toml`, Magnum runs them with
 `WT_BRANCH=magnum-pr-<N>` on create and before removal, so apps that derive databases from the
 workspace name get isolated ones. A `[[repo]]` block can declare `setup`, `teardown`, `copy_files` and
