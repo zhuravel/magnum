@@ -24,7 +24,12 @@ type Worktree struct {
 // With detach it is a detached HEAD at ref; with branch it creates that new
 // branch at ref without upstream tracking; with neither, git decides (a branch
 // name checks the branch out, anything else detaches). Callers that must be
-// idempotent check WorktreeList first, since git refuses an existing path.
+// idempotent check WorktreeList first, since git refuses an existing path,
+// and ClearInterruptedAdd before it, since an add cut short leaves its path
+// in the way. The adds of one clone run one at a time, in every process of
+// magnum's (lockAdds; ctx bounds the wait), each with its own limit
+// (worktreeAddTimeout), and git runs with LC_ALL=C, so its lock reason
+// while it adds is "initializing" (AddInterrupted).
 func (c *Client) WorktreeAdd(ctx context.Context, mainClone, path, ref string, detach bool, branch string) error {
 	if err := checkAbsPath(path); err != nil {
 		return err
@@ -46,7 +51,13 @@ func (c *Client) WorktreeAdd(ctx context.Context, mainClone, path, ref string, d
 		args = append(args, "--no-track", "-b", branch)
 	}
 	args = append(args, path, ref)
-	_, err := c.git(ctx, mainClone, call{label: fmt.Sprintf("worktree add %s %s", path, ref), mutates: true, timeout: worktreeTimeout}, args...)
+	release, err := c.lockAdds(ctx, mainClone)
+	if err != nil {
+		return err
+	}
+	defer release()
+	_, err = c.git(ctx, mainClone, call{label: fmt.Sprintf("worktree add %s %s", path, ref), mutates: true, timeout: worktreeAddTimeout,
+		env: map[string]string{"LC_ALL": "C"}}, args...)
 	return err
 }
 
@@ -63,6 +74,17 @@ func (c *Client) WorktreeRemove(ctx context.Context, mainClone, path string, for
 	}
 	args = append(args, path)
 	_, err := c.git(ctx, mainClone, call{label: "worktree remove " + path, mutates: true, timeout: worktreeTimeout}, args...)
+	return err
+}
+
+// worktreeRemoveLocked removes the worktree at path even when it is locked
+// (`git worktree remove --force --force`): an add cut short left it locked
+// as initializing (AddInterrupted), which neither one --force nor a prune
+// clears. A missing folder is fine: git then deletes the path's admin
+// folder alone, and no other worktree's.
+func (c *Client) worktreeRemoveLocked(ctx context.Context, mainClone, path string) error {
+	_, err := c.git(ctx, mainClone, call{label: "worktree remove --force --force " + path, mutates: true, timeout: worktreeTimeout},
+		"worktree", "remove", "--force", "--force", path)
 	return err
 }
 

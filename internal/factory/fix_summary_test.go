@@ -475,6 +475,41 @@ func TestTheLookAnswersNoSummaryOnAPRThatIsNotYours(t *testing.T) {
 	}
 }
 
+// Your stop holds the answer and the review request too (FE3 of the merge
+// round with fixstart): it is your word to leave that head alone. Alice's
+// change request, judged and with every thread answered, gets no answer and
+// no request while your stop holds the head, a later look included, and
+// gets both once the head moves. Mutant: the hold not read (the answer and
+// the request at the stopped head).
+func TestAStoppedHeadGetsNoSummaryAnswerUntilTheHoldEnds(t *testing.T) {
+	r := newSummaryRig(t, "fixer-app")
+	r.judged(r.reviewAt)
+	r.threads.set(7, r.reviewThread(4300000001, "app/models/offer.rb", fixedReply), r.reviewThread(4300000101, "app/models/cart.rb", wontFixReply))
+	w := r.work(r.w.ID)
+	w.Head = headA
+	if held := r.e.holdAutofix(r.ctx, w); held == "" { // fix_autofix_holds.go: your stop's hold, as stopFix writes it
+		t.Fatal("no hold recorded")
+	}
+	r.tick()
+	r.clock.Add(31 * time.Minute)
+	r.touch(shopPR)
+	r.tick()
+	if posts, asks := r.sums.postsOf(), r.sums.asksOf(); len(posts) != 0 || len(asks) != 0 {
+		t.Fatalf("posts %+v, asks %+v while your stop holds the head, want none", posts, asks)
+	}
+	if r.ledger().Stopped == nil {
+		t.Fatal("the hold is gone at the stopped head")
+	}
+	r.edit(shopPR, func(l *FixLook) { *l = r.lookPR(shopPR, headB) })
+	r.tick()
+	if posts := r.sums.postsOf(); len(posts) != 1 || posts[0].what != wantAnswer {
+		t.Fatalf("posts %+v at the new head, want the answer:\n%s", posts, wantAnswer)
+	}
+	if asks := r.sums.asksOf(); len(asks) != 1 || asks[0] != (summaryPost{identity: "fixer-app", what: "alice"}) {
+		t.Fatalf("review requests %+v at the new head, want alice asked once as the App", asks)
+	}
+}
+
 // summaryStep is the look's step over the shop PR as the summary rig's look
 // would take it, with the loop's record as it is now.
 func (r *summaryRig) summaryStep() *lookStep {

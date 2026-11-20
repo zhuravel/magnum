@@ -98,8 +98,9 @@ func readPrefix(r *os.Root, name string) ([]byte, error) {
 
 // RemoveReportFolder removes f, one of AgentFolders' of report folder dir,
 // through an os.Root on dir (a symlink is removed as a link), with its
-// steps. A name that is not one entry of dir's top is refused.
-func RemoveReportFolder(dir string, f Folder, steps Steps) error {
+// steps, as the daemon's Work w counts it: ErrHeld, nothing removed, when w
+// holds it back. A name that is not one entry of dir's top is refused.
+func RemoveReportFolder(dir string, f Folder, w Work, steps Steps) error {
 	if f.Name == "" || f.Name != filepath.Base(f.Name) || f.Name == "." || f.Name == ".." {
 		err := fmt.Errorf("%w: %q is no folder of %s", ErrRefused, f.Name, dir)
 		steps.send(Step{Phase: PhaseRefused, What: WhatReport, Path: filepath.Join(dir, f.Name), Err: err})
@@ -116,5 +117,5 @@ func RemoveReportFolder(dir string, f Folder, steps Steps) error {
 	if _, err := r.Lstat(f.Name); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
-	return removeOne(r, f.Name, filepath.Join(dir, f.Name), WhatReport, steps)
+	return removeOne(r, f.Name, filepath.Join(dir, f.Name), WhatReport, w, steps)
 }

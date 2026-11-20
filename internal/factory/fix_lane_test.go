@@ -86,6 +86,62 @@ type fakeFixer struct {
 	// that would go on, before its new run (with f.mu free).
 	mayStart   func() (who, what string, ok bool)
 	onContinue func()
+	// live is the run of each work's live fixer, its pane in the work's
+	// checkout (StartFixer's, a next cycle's, a continue's), until a park
+	// (ParkFixer, ParkLeft) parks it; ParkLeft finds it at work while that
+	// run works, you in its pane while you is set, answers leftErr (an
+	// agents.ErrBusy: herdr shows it busy) before it parks, and counts its
+	// calls (leftCalls); onLeft runs at each ParkLeft call, before it acts
+	// (with f.mu free).
+	live      map[int64]string
+	you       bool
+	leftErr   error
+	leftCalls int
+	onLeft    func(work int64)
+	onParked  func(work int64) // runs at each park that parks (ParkFixer, ParkLeft), with f.mu held
+}
+
+// ParkLeft parks the fake fixer an earlier loop left as the runtime's
+// does: none live parks nothing; its run at work, or you in its pane, keep
+// it (AtWork, You); leftErr is herdr's busy; else it is parked (parks),
+// Renewed when its pane acted as another identity than the role's.
+func (f *fakeRuntime) ParkLeft(_ context.Context, l runtime.FixerLeft) (runtime.FixerParked, error) {
+	f.mu.Lock()
+	on := f.fixer.onLeft
+	f.fixer.leftCalls++
+	f.mu.Unlock()
+	if on != nil {
+		on(l.Work)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	run, ok := f.fixer.live[l.Work]
+	if !ok {
+		return runtime.FixerParked{}, nil
+	}
+	switch st := f.fixer.runs[run].State; {
+	case st == store.RunPending || st == store.RunSubmitted || st == store.RunWorking:
+		return runtime.FixerParked{AtWork: config.FactoryFixerRole}, nil
+	case f.fixer.you:
+		return runtime.FixerParked{AtWork: config.FactoryFixerRole, You: true}, nil
+	case f.fixer.leftErr != nil:
+		return runtime.FixerParked{}, f.fixer.leftErr
+	}
+	delete(f.fixer.live, l.Work)
+	f.fixer.parks = append(f.fixer.parks, l.Work)
+	if f.fixer.onParked != nil {
+		f.fixer.onParked(l.Work)
+	}
+	was := f.fixer.identity[l.Work]
+	return runtime.FixerParked{Parked: true, Renewed: l.Role.Name != "" && was != "" && was != l.Role.Identity}, nil
+}
+
+// liveRunLocked notes run as work's live fixer (with f.mu held).
+func (f *fakeRuntime) liveRunLocked(work int64, run string) {
+	if f.fixer.live == nil {
+		f.fixer.live = map[int64]string{}
+	}
+	f.fixer.live[work] = run
 }
 
 // newFixerRun records a new working run of the fake fixer and returns its
@@ -139,6 +195,7 @@ func (f *fakeRuntime) promptFixer(ctx context.Context, s runtime.FixerStart) (ru
 	}
 	f.fixer.runs[id] = runtime.FixerRunState{State: store.RunWorking}
 	f.fixer.turns = append(f.fixer.turns, s)
+	f.liveRunLocked(s.Work, id)
 	return runtime.FixerTurn{Run: id, Report: report, Pane: "p_fix_" + id}, nil
 }
 
@@ -327,6 +384,7 @@ func (f *fakeRuntime) ContinueFixer(ctx context.Context, c runtime.FixerContinue
 	f.fixer.continues = append(f.fixer.continues, c.Text(run))
 	f.fixer.continueEnvs = append(f.fixer.continueEnvs, c.Env)
 	f.fixer.runs[id] = runtime.FixerRunState{State: store.RunWorking}
+	f.liveRunLocked(c.Work, id)
 	return runtime.FixerTurn{Run: id, Report: report, Pane: "p_fix_" + id}, nil
 }
 
@@ -351,6 +409,10 @@ func (f *fakeRuntime) ParkFixer(_ context.Context, work int64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.fixer.parks = append(f.fixer.parks, work)
+	delete(f.fixer.live, work)
+	if f.fixer.onParked != nil {
+		f.fixer.onParked(work)
+	}
 	return nil
 }
 

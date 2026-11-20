@@ -271,6 +271,39 @@ func firstErrorLine(err error, timeout time.Duration) string {
 	return textx.FirstLine(err.Error())
 }
 
+// replaceCaseWorktree clears case worktree wt of clone's path for a new
+// add: a worktree there (a kept one, an interrupted run's) is torn down (p)
+// and removed with its changes, as it always was; what an add cut short
+// left there, which git refuses to remove ("is not a working tree", "a
+// locked working tree") and to add over, goes by gitx.ClearInterruptedAdd,
+// below the case worktrees' folder, with its begin and ok in the progress
+// and its failure as a warning. The case's own lock keeps a second replay
+// of it out, so no live check runs, as none ran for a kept worktree.
+func (d Deps) replaceCaseWorktree(ctx context.Context, git *gitx.Client, p casePrep, clone, wt string) error {
+	leftovers := gitx.LeftoverOptions{Within: filepath.Dir(wt), Event: func(phase, _, msg string) {
+		if phase == store.PhaseFail {
+			d.warn("%s", msg)
+			return
+		}
+		d.progress("%s", msg)
+	}}
+	if _, err := os.Stat(wt); err != nil {
+		return git.ClearInterruptedAdd(ctx, clone, wt, leftovers) // a missing folder git still holds locked
+	}
+	d.teardown(ctx, p)
+	err := git.WorktreeRemove(ctx, clone, wt, true)
+	if err == nil {
+		return nil
+	}
+	if cerr := git.ClearInterruptedAdd(ctx, clone, wt, leftovers); cerr != nil {
+		return fmt.Errorf("replace the previous worktree %s: %w", tilde(wt), errors.Join(err, cerr))
+	}
+	if _, serr := os.Lstat(wt); serr == nil {
+		return fmt.Errorf("replace the previous worktree %s: %w", tilde(wt), err)
+	}
+	return nil
+}
+
 // addCaseWorktree adds case name's worktree (caseWorktree) of clone at
 // head, detached, and prepares it (prepare) as a per-PR review checkout of
 // repo for PR number based on base, its commands run through run, under
@@ -298,12 +331,11 @@ func (d Deps) addCaseWorktree(ctx context.Context, cfg *config.Config, git *gitx
 	// gate's, Options.Worktrees): the agents trust the checkout they start
 	// in (Codex's and Claude's own config files), and a new path per run
 	// would add an entry there every time. A worktree left by Keep or an
-	// interrupted run is torn down and replaced.
-	if _, err := os.Stat(wt); err == nil {
-		d.teardown(ctx, p)
-		if err := git.WorktreeRemove(ctx, clone, wt, true); err != nil {
-			return p, done, OutcomeError, fmt.Errorf("replace the previous worktree %s: %w", tilde(wt), err)
-		}
+	// interrupted run is torn down and replaced; what an add cut short left
+	// there, which git does not remove, goes by the adds' rule
+	// (replaceCaseWorktree).
+	if err := d.replaceCaseWorktree(ctx, git, p, clone, wt); err != nil {
+		return p, done, OutcomeError, err
 	}
 	if err := git.WorktreeAdd(ctx, clone, wt, head, true, ""); err != nil {
 		return p, done, OutcomeError, err

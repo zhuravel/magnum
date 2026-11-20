@@ -38,6 +38,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/attention"
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/fsx"
@@ -132,6 +133,10 @@ type fixLoop struct {
 	// starts from what an unstarted loop started from (beginLoop), so a
 	// start that did not go out drops no call of yours.
 	Unstarted bool `json:"unstarted,omitempty"`
+	// StartWait is why the loop waits to start while it is Unstarted
+	// (fixwork.StartWait*, fix_starting.go): the readers say it with the
+	// word "starting", never that the loop fixes. "" before its first wait.
+	StartWait string `json:"start_wait,omitempty"`
 	// OthersUnread is what the fixer of the last cycle did not get of the
 	// other reviewers' items ("not read (HTTP 502)"; "" when it got all).
 	OthersUnread string `json:"others_unread,omitempty"`
@@ -165,6 +170,18 @@ type fixLoop struct {
 	// fails, or shows nothing waiting, gets no prompt.
 	Look   bool `json:"look,omitempty"`
 	Others bool `json:"others,omitempty"`
+	// ParkOwed is the park of the PR's fixer a loop's end could not make
+	// (its run still at work, you in its pane, herdr busy: fix_park.go),
+	// which the lane pays once nobody is at work in it (payFixParks), and
+	// a new loop's first claim pays when it parks that fixer (leftFirst);
+	// every loop record carries it until then (nextLoop). nil: none owed.
+	ParkOwed *parkDebt `json:"park_owed,omitempty"`
+	// StartRaised are the troubles the PR's loops said of a start that
+	// could not go out, once per head and cause (fix_start_trouble.go: a
+	// first turn that waited past the fixer's time limit, a start that
+	// failed), the newest; every loop record carries them (nextLoop), so a
+	// restart and the next loop say none of them twice.
+	StartRaised []startRaise `json:"start_raised,omitempty"`
 }
 
 // fixCounts are what the factory's fix loops on a PR did, counted across
@@ -234,7 +251,7 @@ func (l *fixLoop) openSpan(now time.Time) {
 // turnOut marks that the turn of the cycle at work went out (its prompt):
 // the loop is started, and the cycle's span holds a fixer at work.
 func (l *fixLoop) turnOut() {
-	l.Unstarted = false
+	l.Unstarted, l.StartWait = false, ""
 	if n := len(l.Spans); n > 0 && l.Spans[n-1].To.IsZero() {
 		l.Spans[n-1].Turn = true
 	}
@@ -639,8 +656,8 @@ func (e *Engine) beginLoop(w registry.PRWork, by string, ci *fixwork.CIFixStart)
 // nextLoop is the record a loop that starts on PR work w at now begins
 // with, before its span (beginLoop; the decide reads the calls it would
 // ask): of the earlier loop its count of the fixer's turns and its counts
-// (Counts), its pane's missing context figure and the optional calls, and
-// the calls you are
+// (Counts), its pane's missing context figure, the optional calls, the park
+// its end owes (ParkOwed: fix_park.go), and the calls you are
 // asked: those the earlier loop's held end asked while that attention is
 // not lifted; magnum's, as the import took them, for the PR's first loop
 // since the handover; and, after a loop no turn of which went out (a start
@@ -665,7 +682,9 @@ func (e *Engine) nextLoop(w registry.PRWork, by string, now time.Time) (fixLoop,
 		return fixLoop{}, keptAsItIs(err)
 	}
 	l := fixLoop{Work: w.ID, StartedAt: now, By: by, Runs: prev.Runs, ContextUnknown: prev.ContextUnknown, Optional: prev.Optional,
-		Defaults: prev.Defaults, Judged: prev.Judged, Unstarted: true, Spans: prev.Spans, SpansCut: prev.SpansCut, Counts: prev.Counts}
+		Defaults: prev.Defaults, Judged: prev.Judged, Unstarted: true, Spans: prev.Spans, SpansCut: prev.SpansCut, Counts: prev.Counts,
+		ParkOwed:    prev.ParkOwed,    // fix_park.go: carried until paid (leftFirst, payFixParks)
+		StartRaised: prev.StartRaised} // fix_start_trouble.go: said once per head and cause
 	over := prev.Attention
 	if over == nil {
 		over = prev.Over
@@ -853,14 +872,17 @@ func (e *Engine) endFixLoop(ctx context.Context, w registry.PRWork, end loopEndi
 		l.Attention = &loopAttention{Why: end.msg, Cause: end.cause, At: e.now().UTC()}
 		l.recordCalls(e.now().UTC(), end.cause == causeFailed || end.cause == causeCapped)
 	}
+	// fix_park.go: a fixer still at work (a time-up end while its run works),
+	// or you in its pane, is a park the record owes, paid once nobody is at
+	// work in it (payFixParks), with the checkout's release
+	e.owePark(ctx, w, &l, e.parkLeft(ctx, w, config.Role{}, nil))
 	if err := e.writeLoop(w, l); err != nil {
 		e.log.Warn("fix lane: record a loop's end", "work", w.ID, "err", err)
 	}
+	// fix_start_trouble.go: a wait's attention lifts at the loop's end, after its record
+	e.liftStartTrouble(ctx, w, false)
 	e.ciLoopEnd(ctx, w, l, ciOutcomeOf(end), "", "") // fix_ci.go: a CI fix's end, unless its settle said it
 	e.releaseLease(ctx, w)
-	if err := e.d.Runtime.ParkFixer(ctx, w.ID); err != nil {
-		e.log.Warn("fix lane: park the fixer of a loop that ended", "work", w.ID, "err", err)
-	}
 	e.stopFixRound(ctx, w) // fix_local.go: no local round runs on in a checkout let go
 	e.releaseFix(ctx, w, "", "its fix loop ended")
 	delete(e.fixRuns, w.ID)

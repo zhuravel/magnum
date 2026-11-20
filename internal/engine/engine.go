@@ -44,6 +44,7 @@ import (
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/reveal"
+	"github.com/zhuravel/magnum/internal/scratch"
 	"github.com/zhuravel/magnum/internal/slots"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/usage"
@@ -731,9 +732,18 @@ type Engine struct {
 	mem   memoryWatch
 	memWG sync.WaitGroup
 	// sweeping says a scratch sweep runs off the reconcile (scratch.go), on
-	// a goroutine of its own that sweepWG waits for, as the stop does.
-	sweeping atomic.Bool
-	sweepWG  sync.WaitGroup
+	// a goroutine of its own that sweepWG waits for, as the stop does
+	// (waitScratchSweep); sweepAgain that a drain held one back, so the next
+	// reconcile without a drain sweeps again whenever the last began;
+	// scratchSeen is a test's look at each step of the engine's own removals
+	// of scratch, as it is sent (nil outside tests).
+	sweeping    atomic.Bool
+	sweepWG     sync.WaitGroup
+	sweepAgain  atomic.Bool
+	scratchSeen func(scratch.Step)
+	// sweepWaiting and sweepWaited, a test's seams (nil in a daemon), hear
+	// that the stop begins and ends its wait for the sweep (waitScratchSweep).
+	sweepWaiting, sweepWaited func()
 	// autoSeen and autoFollow remember, by PR and by automatic approval,
 	// what auto-approval last read GitHub's reviews for (autoapprove.go): a
 	// PR whose latest round and updatedAt did not move since is not asked
@@ -814,15 +824,16 @@ type Engine struct {
 	restartRefused restartRefusal
 	// shellPATH is Options.ShellPATH and shellRetry Options.ShellPATHRetry
 	// (shell_path.go); the retry runs on a goroutine shellWG waits for, and
-	// shellStop, set once it started, ends it. shellWaiting, a test's seam
-	// (nil in a daemon), hears that the stop waits for the retry
+	// shellStop, set once it started, ends it.
+	shellPATH  *ShellPATH
+	shellRetry func(ctx context.Context, record func(context.Context, ShellPATH))
+	shellMu    sync.Mutex
+	shellStop  context.CancelFunc
+	shellWG    sync.WaitGroup
+	// shellWaiting and shellWaited, a test's seams (nil in a daemon), hear
+	// that the stop begins and ends its wait for the retry
 	// (waitShellPATHRetry).
-	shellPATH    *ShellPATH
-	shellRetry   func(ctx context.Context, record func(context.Context, ShellPATH))
-	shellMu      sync.Mutex
-	shellStop    context.CancelFunc
-	shellWG      sync.WaitGroup
-	shellWaiting func()
+	shellWaiting, shellWaited func()
 	// run is what this daemon runs (its build, config and prompts), taken
 	// once, at its first use: the start (retry_parked.go).
 	runOnce sync.Once
@@ -1091,7 +1102,7 @@ func FromApp(a *app.App, mods ...func(*Deps)) *Engine {
 		// fix_lease.go: the factory's lease of the PRs it fixes, from its
 		// registry, read only; a replay or a local review reviews no PR the
 		// factory fixes.
-		d.FixLeaseOf = factoryLeaseReader(a.Layout.FactoryDB(), time.Now)
+		d.FixLeaseOf = factoryLeaseReader(a.Layout, time.Now)
 		// fix_open_ci.go: the factory's start of a PR's CI workflow and its
 		// re-run, which the poll waits for as for magnum's own, read only.
 		d.FactoryCIOf = factoryCIReader(a.Layout.FactoryDB())
@@ -1136,6 +1147,12 @@ func FromApp(a *app.App, mods ...func(*Deps)) *Engine {
 	bound.bind(e)
 	if a.Slots != nil && a.AgentTag == "" && !a.DryRun {
 		a.Slots.SetSaveAlert(e.toastSaveFailed) // slot_saves.go: a review slot whose save keeps failing
+	}
+	if a.Scratch != nil && a.AgentTag == "" && !a.DryRun {
+		// scratch.go: its agents manager's removals are the daemon's work
+		// in flight, and its sweep waits out a drain. A tagged App's space
+		// is the factory's, whose own engine holds the hook.
+		a.Scratch.SetWork(e.spaceWork)
 	}
 	if a.Config != nil && a.GitHub != nil {
 		for _, id := range a.Config.Identities {
@@ -1346,7 +1363,7 @@ func (e *Engine) shutdown() {
 		e.editWG.Wait()
 		e.gateWG.Wait()
 		e.memWG.Wait()
-		e.sweepWG.Wait()
+		e.waitScratchSweep()   // scratch.go
 		e.waitShellPATHRetry() // shell_path.go
 		close(done)
 	}()

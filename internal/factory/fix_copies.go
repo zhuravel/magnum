@@ -524,7 +524,7 @@ func (c *copySet) makePerPR(ctx context.Context, w registry.PRWork, owner store.
 		if err != nil {
 			return err
 		}
-		if wt, ok := gitx.FindWorktree(list, sl.Path); ok {
+		if wt, ok := gitx.FindWorktree(list, sl.Path); ok && !gitx.AddInterrupted(wt) {
 			if !wt.Prunable {
 				return nil // an earlier try added it
 			}
@@ -533,6 +533,9 @@ func (c *copySet) makePerPR(ctx context.Context, w registry.PRWork, owner store.
 			}
 		}
 		if err := os.MkdirAll(filepath.Dir(sl.Path), 0o750); err != nil {
+			return err
+		}
+		if err := c.clearAddLeftover(ctx, w, sl); err != nil {
 			return err
 		}
 		return c.git.WorktreeAdd(ctx, sl.MainClone, sl.Path, fixRef(w.Number), true, "")
@@ -545,6 +548,29 @@ func (c *copySet) makePerPR(ctx context.Context, w registry.PRWork, owner store.
 		return store.Slot{}, err
 	}
 	return c.st.SlotByID(ctx, sl.ID)
+}
+
+// clearAddLeftover clears what an add of per-PR checkout sl that was cut
+// short left at its path, before the step adds it again
+// (gitx.ClearInterruptedAdd): only below the factory's checkouts folder
+// (paths.Layout.FactoryCheckouts), once no session or pane works in it
+// (paneInPath, as its removal's guard reads it) and the checkout is
+// neither pinned nor held nor in a person's pane (slots.GuardLive), with
+// slots.EventLeftoverRemove events of the checkout. A worktree git lists
+// and can use is the step's (an earlier try added it).
+func (c *copySet) clearAddLeftover(ctx context.Context, w registry.PRWork, sl store.Slot) error {
+	return c.git.ClearInterruptedAdd(ctx, sl.MainClone, sl.Path, gitx.LeftoverOptions{
+		Within: c.cfg.Layout.FactoryCheckouts(),
+		Live: func(ctx context.Context) error {
+			if err := c.paneInPath(ctx, sl.Path, store.PR{}, nil, workKey(w)); err != nil {
+				return err
+			}
+			return c.slots.GuardLive(ctx, sl)
+		},
+		Event: func(phase, level, msg string) {
+			c.phaseAt(ctx, sl.Name, slots.EventLeftoverRemove, phase, level, msg)
+		},
+	})
 }
 
 // claimMade claims per-PR checkout sl, made for owner: its HEAD recorded

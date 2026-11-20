@@ -77,9 +77,15 @@ func (r *carryRig) start() (registry.PRWork, string) {
 // heldTurn ends the fixer's held turn run with commit as the checkout's
 // HEAD, as the local fix rig's does, and runs the lane once more: a carry
 // runs off the loop, so its end, and what follows it, are later ticks'.
+// The work the local fix rig's last tick started off the loop (a carry
+// after its round) ends before that next pass: else a loaded machine's
+// carry still ran at its first tick, and the round its end starts came at
+// the pass's last tick, which nothing waits for (P3-4 of fixstart's
+// review).
 func (r *carryRig) heldTurn(run, commit string) {
 	r.t.Helper()
 	r.localFixRig.heldTurn(run, commit)
+	r.e.waitBackground()
 	r.fixTick()
 }
 

@@ -834,6 +834,103 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestCreatePRWorktreeTakesAnyFormOfTheGitHubOrigin has a row per form (mutant: only the URL the clone step
   writes, and eight of the nine fail); TestDoctorWarnsAboutTwoRepositoriesThatMapToOneClonePath and
   TestDoctorRunsTheCloneStepsOriginCheck (mutants: each warning cut).
+- **A worktree add cut short no longer blocks the next add of its path** (2026-11-20, a watched repository with
+  600 MB of images). One `git worktree add` of that repository onto the external volume took 3 min 46 s. Several
+  PRs' adds ran at once on a loaded machine. Each ran past gitx's worktreeTimeout (5 minutes), and execx ended git
+  with SIGTERM, then SIGKILL after its grace of 5 seconds. Each add left its PR's folder half written. The folder
+  kept a `.git` file that named `<clone>/.git/worktrees/pr-N`, and that admin folder was gone. Every later try
+  failed at once with `'…/pr-N' already exists`. Four PRs needed attention, and none was reviewed until someone
+  removed the folders by hand.
+  A probe of git 2.56 cut adds of a repository of 4,000 files in a temporary directory. It found these states.
+  SIGTERM with time for git's own cleanup leaves nothing: git removes its admin folder, then the folder. SIGTERM,
+  then SIGKILL during that cleanup, leaves the folder with its `.git` file and part of the files, and no admin
+  folder (the live case). When the cleanup got past `.git` in the folder's order, it leaves part of the files and
+  no `.git`. SIGKILL alone leaves the folder (its `.git` and part of the files, or `.git` alone) and the admin
+  folder, locked as `initializing`. git lists that worktree at the add's commit and never prunes it. git refuses to
+  add over each state: `already exists`, or `is a missing but locked worktree` for a missing or empty folder whose
+  admin folder is locked. A remove with one `--force` refuses the locked one. The per-PR step took a listed one at
+  the PR's head for an earlier try's worktree and verified its HEAD: the round then reviewed a half-written
+  checkout.
+  Now gitx.ClearInterruptedAdd runs right before each add that reuses a path. It reads the path on disk and runs no
+  git command for that. A leftover is a folder whose `.git` file names an admin folder of this clone (`<common
+  dir>/worktrees/*`) in one of three states. The admin folder is gone (`admin_gone`), or it has no gitdir file
+  (`admin_unusable`), or it is the path's own and locked as `initializing` (`initializing`). A missing or empty
+  folder whose registration is locked that way is a leftover too. gitx.AddInterrupted reads that entry in git's
+  list, and the list checks of the slots and of the fix checkout no longer keep it as a worktree. A missing path,
+  an empty folder and a worktree that git lists and uses stay the caller's, as before. Anything else stays where it
+  is, and the step fails with gitx.PathInTheWayError. The error names the path and why: a file, a folder with no
+  `.git`, a `.git` folder (a clone), or a `.git` that names the admin folder of another clone or of another
+  worktree. It also says what to do: `look at it, move it away or remove it, and the next try adds the worktree`.
+  Nobody can tell a folder with no `.git` from a person's folder, so it stays, though a cut cleanup can leave one.
+  An empty folder is no leftover, because git adds into it.
+  The removal has the guards of a discard of someone's work. A real worktree whose admin folder the clone-wide
+  WorktreePrune dropped (one on a volume that was not mounted) looks just like the live leftover, and it can hold
+  your changes. So two checks must pass. (a) The owner's live guard passes: slots.GuardLive for a per-PR worktree
+  and a pool slot (pinned, held, a person's agent or process in it), the factory's paneInPath and GuardLive for a
+  fix checkout. (b) No file in the folder is newer than leftoverSpan after its `.git` file, or after its admin
+  folder's lock when it has no `.git`. leftoverSpan is the add's own limit and one minute for git's cleanup. A cut
+  add writes all its files within its limit, and the operator judged the live folders by that rule. Only regular
+  files and links count. The times of folders change with each removal (git's cleanup, or this rule cut short).
+  When a check fails, the folder stays. For (b) the error says `a file in it is newer than an interrupted add
+  could write: someone may have worked there`.
+  The rule removes only the path that the add goes to. That path must be strictly below LeftoverOptions.Within, the
+  folder that the owner owns. For a per-PR worktree it is `<clone>__worktrees`, and only for a path that
+  IsPRWorktree names. For a pool slot it is the folder of the slot's own slot_path, and only the slot's path goes.
+  For a fix checkout it is the factory's checkouts folder (paths.Layout.FactoryCheckouts). For an eval case it is
+  the case worktrees' folder. The rule never removes the clone or a folder that holds it. It removes through an
+  os.Root opened at Within, so a link in the path or in the folder never takes it outside. The path itself must be
+  a folder, not a link. The entries of the folder go first and its `.git` goes last, then the folder. So a removal
+  cut short leaves a folder that the rule still knows. Then `git worktree remove --force --force <path>` clears the
+  path's own registration where git lists one: git deletes that admin folder alone, and a missing folder is fine.
+  The rule never calls the clone-wide prune. That prune forgets the other worktrees on an unmounted volume, and so
+  makes a real worktree look like a leftover. An `admin_unusable` admin folder stays: git neither lists nor uses
+  it, and the next add takes another name for its own. The events are `slot.leftover_remove` of the slot or fix
+  checkout, with the phase: begin (warn), ok (info) and fail (error). They name the path, its size, its count of
+  files and the state, and never a file. The rule runs under the clone's add lock (below), so it never takes an add
+  in flight in either daemon for a leftover. A dry run removes nothing.
+  The callers of WorktreeAdd. The per-PR worktree (slots/perpr.go) reuses `<clone>__worktrees/pr-N` on every try,
+  and goes through the rule. The two adds of a pool slot (slots/pool.go) are both behind ensurePoolWorktree, which
+  clears the path before the check of the placeholder branch reads the list. Each provisioning of a slot reuses its
+  path, and the factory's task copies are pool slots too. The factory's per-PR fix checkout
+  (factory/fix_copies.go) reuses its path on every claim until its removal, and goes through the rule. evalrun's
+  case worktree has one path per case across runs. It removes a worktree there as before, and turns to the rule
+  only when git refuses (`is not a working tree`, a locked one) or for a missing folder that git still holds
+  locked. Its begin and ok go to the progress and its failure to a warning. It has no live check: the case's own
+  lock keeps a second replay of the case out, and its kept worktrees were always replaced without one. The learn
+  gate's worktree of the base (engine/learn_gate.go) has one path, and it already discarded whatever was there
+  (gitx.WorktreeDiscard, then the folder). WorktreeDiscard now also removes its own dir's registration that an add
+  left locked as `initializing` (`--force --force`). Before, it skipped that one as locked, and git refused the
+  next add. Another locked one stays. The learn loop's edit and revert worktrees (learn_edit.go, learn_revert.go)
+  take a new path on each run (the run's id), so they stay as they are. No file of internal/engine changed.
+  The add has a limit of its own, worktreeAddTimeout, 20 minutes. worktreeTimeout keeps 5 minutes for the switches,
+  resets, diffs and removes in a worktree (gitx.go, branches.go, status.go). One add of the live repository took
+  about 4 minutes with other adds beside it. The adds of a clone now run one at a time, so 20 minutes is five times
+  that add. The round's context ends the add sooner. That context has no deadline of its own: an abort or a
+  shutdown cancels it, and execx sends SIGTERM, then SIGKILL. So 20 minutes is the bound of an add that hangs.
+  The adds of one main clone run one at a time in every process of magnum's. WorktreeAdd and ClearInterruptedAdd
+  take an flock on `magnum-worktree-add.lock` in the clone's common git folder (gitx.lockAdds), as db-lock takes one
+  flock per checkout. The review daemon's slots, the factory's copies and fix checkouts, and the CLI can share a
+  main clone, and a lock inside one process orders none of them across processes. A holder that dies frees the
+  lock. Only the caller's context bounds the wait, and each holder holds it for at most its own 20 minutes. A clone
+  whose git folder cannot be found (a fake's) takes no lock. git runs the add with LC_ALL=C, so its lock reason is
+  `initializing` in every locale. No migration, no new key.
+  Follow-ups, not built. First, a longer kill grace for the add alone: execx's 5 seconds cut git's own cleanup of a
+  big tree, which leaves the live leftover, or a folder with no `.git` that only you can remove. Second, a bound of
+  its own for the wait for the lock: today N queued adds can wait N times one add.
+  Tests, failing first (each fails on the base, where ClearInterruptedAdd and the limit do not exist). In slots:
+  TestAWorktreeAddCutShortLeavesNoFolderThatBlocksTheNextAdd (mutant: no removal, and git says `already exists`),
+  TestAWorktreeAddKilledDuringItsCheckoutIsAddedAgain (the folder there and the folder missing; mutant: the locked
+  entry kept as listed, and the half-written checkout stays, or its missing folder fails the verify),
+  TestAFolderThatIsNoLeftoverStaysAndTheAddSaysWhy (no `.git`, a clone, another clone's worktree; mutant: the
+  removal without its check, and the folders go), TestALeftoverWithAFileNewerThanAnAddCouldWriteStays (mutant: (b)
+  cut), TestALeftoverAPersonWorksInStays (mutant: (a) cut) and TestAPoolSlotsAddCutShortNoLongerBlocksItsProvisioning
+  (mutant: the pool without the rule). In factory: TestAFixCheckoutsAddCutShortNoLongerBlocksItsClaim (mutant: the
+  fix checkout without the rule). In evalrun: TestACaseWorktreeAnAddCutShortLeftNoLongerFailsItsReplay (mutant: the
+  case worktree without the rule). In gitx: TestAnAddCutShortInAnyStateNoLongerBlocksTheNextAdd (five states;
+  mutants: each state not read as a leftover), TestALeftoverOutsideItsOwnersFolderStays (mutant: the Within check
+  cut), TestWhatNoInterruptedAddLeftStays, TestAWorktreeAddHasItsOwnLongerLimit (mutant: the add on the 5-minute
+  limit), TestTheAddsOfOneCloneRunOneAtATime (mutant: no lock) and TestWorktreeDiscardClearsItsDirsInterruptedAdd
+  (mutant: the locked entry skipped).
 
 ## Scheduling
 
@@ -20236,10 +20333,72 @@ skill versions); people add theirs to the sections before it, at the end of the 
     a row each: a folder whose name is no id, an operator's TMPDIR in a kind's or role's env, a lost owner, a run
     of the PR in flight at a round's end, and a fresh session of the role in the same checkout at an old one's
     retire.
+  - The second review's fixes. A removal and an Ensure of one folder never overlap (scratch.Space): a removal
+    sizes the folder and sends its begin, then makes its last check and marks the folder under the space's lock
+    (claim), removes it outside the lock and clears the mark under it; an Ensure takes the folder under the lock
+    (holds it and moves its generation) once no mark is on it, waiting outside the lock for the one removal that
+    marks it. So an Ensure before the last check wins (the removal ends its begun step as kept,
+    scratch.kept), and one during the removal waits for that removal and makes the folder again; an Ensure of
+    another folder never waits, and a start waits at most for one removal of its own folder. Rejected: the
+    space's lock held across the removal, which every Held, Ensure and session start takes, so a removal of a
+    large folder would hold every start for up to a minute. The lock covers no file system call, callback or
+    wait, and the mark covers only the removal's file system calls (no step callback, which writes an event,
+    runs while it is on), so neither can wait on the other. A retire's removal and a round end's (TidyScratch's
+    no-owner and idle cases, dropScratch) read the folder's generation before the owners and pass it to the
+    removal (Remove, Empty), which keeps a folder an Ensure took since: they can meet one, a fresh session of
+    the role in the same checkout starting on a round's goroutine or the factory's loop between their read of
+    the owners and their removal. Every begun removal has one end: ok, fail or kept.
+    Each removal is the daemon's work in flight from before its size is read to after its last step: one hook
+    per daemon (scratch.Work; the engine's and the factory's scratchWork), which the daemon gives the space its
+    agents managers share (Space.SetWork: FromApp for the review daemon's App, never a tagged one, whose space
+    is the factory's; factory.New from Deps.Scratch, which the runtime's and the local rounds' managers share)
+    and its own removals of the report folders' agents' folders (RemoveReportFolder), so the round ends', the
+    retires', the fix cycles' and the sweep's removals all count the same way: the review daemon's in
+    KVDaemonWork (beginWork), which `daemon-restart --drain` and the restart's guards wait for, the factory's
+    in work.json as WorkScratch, which `factory install --drain` waits for. A drain does not cancel the sweep's
+    context, so the sweep begins no removal while one holds (the review daemon's draining, the factory's
+    drainsHeld): the hook records the work first and then reads the drain, so a drain set after that read
+    finds the removal in the work it waits for, and a removal held back ends the sweep there (ErrHeld). No
+    sweep starts under a drain, and the next reconcile or tick without one sweeps again (sweepAgain), so a
+    drain waits for the one removal under way and no other. A round end's, a retire's and a fix cycle's
+    removals are counted and never held back: each is one PR's, bounded, and a drain holds them for no gain.
+    Rows stop a sweep in the middle of its walk (a stop from its first removal's begin step) in each daemon and
+    in the agents manager: the removal under way ends with its end event written past the stop, and none
+    begins after it, neither in the same report folder nor in the next, nor does the walk read the next report
+    folder (each daemon's check before each folder only saves that read and sizing, so its row sees it in the
+    log of a folder it cannot read). The agents manager's steps on the sweep's own context in place of
+    context.WithoutCancel is no mutant a row can kill: its events are written on context.WithoutCancel
+    already (Manager.event). A row holds the review daemon's stop on the sweep in flight: Run, stopped while
+    its start's sweep runs, returns only once the sweep ended (shutdown waits for sweepWG, within
+    shutdownWait); the harness's own wait for sweepWG hid the stop's. And rows hold a fix cycle's local round:
+    an open review cycle of a PR work keeps its `<PR work>/local-review` round folders however quiet, and an
+    open cycle whose PR work cannot be read removes nothing, not even another task's ended round.
+  - The third review's fixes, in the second merge round. A row holds the check that keeps two removals of one
+    folder apart (claim's errRemoving), whose cut survived the whole scratch package: the sweep at a daemon's
+    start and a retire of a lost session can remove the same folder at once, and while one marks it the other
+    removes nothing and ends its begun step as kept ("another removal of the folder runs"). Without the check
+    the second mark replaced the first, so an Ensure waiting on the first woke at its end, while the second
+    removal still ran, and made the folder that removal then removed. The row runs the second removal from the
+    first's seam after its mark (marked), in both orders, with no wait. The row that holds the review daemon's
+    stop on the sweep in flight waited 500 ms, so a slow machine could let its mutant pass: the stop's wait is
+    now a helper, waitScratchSweep (shutdown calls it before waitShellPATHRetry, each wait with seams of its
+    own), which tells a test's seam as it begins to wait (sweepWaiting) and another once the wait ended
+    (sweepWaited). The row asserts that Run has not returned once the first came, and that the second comes
+    with the gated sweep's gate open. With the helper's call cut, Run returns before the first; with the Wait
+    inside it cut, the second comes while the gate is shut. Neither needs time: a timeout there fails only a
+    mutant.
   - Follow-ups, not done here (the review's P3-5): `CLAUDE_CODE_TMPDIR` goes to the kind named claude alone, so a
     custom kind that runs Claude gets `TMPDIR` alone (decide Claude by the kind's command, or a kind key); eval
     replays, the skill gate's replays and the learn and staging resolver panes get no folder (give them a
-    space).
+    space). Also left, from the third review: an Ensure that could not make its folder lets it go again
+    unless it was held already, and no row pins that release (its cut is harmless: a folder that is not there
+    has nothing to remove); the in-walk rows of each daemon's sweep (a stop from the first removal's begin
+    step) see the walk reach the next report folder or local round through the warning of a folder set to
+    mode 0, which a run as root reads, so that assertion is skipped as root and the walk's own check before
+    each folder goes unpinned there; a session's start can wait for one removal of its own folder (a large
+    RemoveAll), by design (Ensure waits per folder, never for the space); and a pane's folder is made
+    (EnsureWorkspace, EnsurePane) before its session row exists, so a retire in between can remove it, which
+    StartAgent's Ensure makes again before the agent starts.
   - No migration. This entry lands after cisight's at the end of "Operations"; whichever of keepgoing and this
     change lands second gets a merge round.
 
@@ -20265,9 +20424,13 @@ skill versions); people add theirs to the sections before it, at the end of the 
     with --once it starts none. A row holds that wait (the review's P3-1: with it cut from shutdown, the whole
     engine package passed, because the retry its row ran ended at the stop and the harness waits for the retry
     itself): Run, stopped while the retry's shell hangs, returns only once the retry ended (or after
-    shutdownWait). The stop's wait (waitShellPATHRetry) tells a test's seam (shellWaiting) that it waits, in
-    the same call, so the row needs no time: a stop that does not wait never tells it, and Run returns first,
-    the shell still held. Each state a retry reaches goes through the engine's writer of
+    shutdownWait). The stop's wait (waitShellPATHRetry) tells a test's seam as it begins to wait
+    (shellWaiting) and another once the wait ended (shellWaited), in the same call, so the row needs no time:
+    a stop that does not wait tells neither, and Run returns first, the shell still held; a wait cut from
+    inside the helper tells shellWaited while the shell is still held, which the row checks. The second seam
+    came in ssdscratch's second merge round: with the first alone, that cut was killed only by luck, in the
+    runs where Run had already returned when the row looked (4 in 10). Each state a retry reaches goes
+    through the engine's writer of
     KVDaemonShellPATH, after the start's, so a retry never comes before the start's record and the older
     failure never overwrites it. The factory runs it off its loop at its startup (factory.Deps.ShellPATHRetry,
     goBackground: a drain and the stop end it), and each state rewrites its record in the agents store
@@ -20322,6 +20485,57 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestAFactoryClaimWaitsWhileRedisCliIsMissingAndThePATHReadFailed,
     TestALookupErrorOtherThanNotFoundFailsTheClaimWhileAPATHReadIsDue and
     TestTheFactoryReadsTheShellPATHAgainOffItsLoop (internal/factory). No migration, no new key.
+
+- **Both daemons' LaunchAgents are Interactive jobs, so launchd no longer throttles their disk and CPU**
+  (2026-11-20). On a watched repository with about 4,200 files, 600 MB of them images, the review daemon's
+  `git worktree add` of one PR took 3 min 46 s, and four others ran past gitx's 5-minute limit. The same four
+  adds, in the same main clone, run one after another in the operator's shell while the machine's load was
+  about 200, took 32 s, 9 s, 5 s and 5 s. The difference was the job: `launchctl print` showed `spawn type =
+  daemon (3)` for both of magnum's LaunchAgents, whose plists set no ProcessType, and launchd.plist(5) says
+  such a job gets light resource limits: launchd throttles its CPU use and its I/O bandwidth. On the same
+  volume under the same load, `git archive` of the PR's head piped into `tar -x` took 13 s normally and 942 s
+  under `taskpolicy -d throttle`. Every child a daemon starts through execx inherits that policy: git's clones,
+  fetches and worktree adds, the slots' setup hooks (database restores among them) and the factory's copies.
+  The agents run in herdr's panes, whose processes are herdr's, and were not affected.
+  - Now `launchd.Options.ProcessType` renders `<key>ProcessType</key>` after ExitTimeOut when it is set and
+    omits the key when it is empty, so a plist without it is byte for byte what Plist wrote before, and
+    magnumPlistOptions sets `Interactive` (`launchd.ProcessTypeInteractive`) for both labels: the review
+    daemon's (`magnum install`) and the factory daemon's (`magnum factory install`).
+  - Why Interactive: launchd.plist(5) says interactive jobs "run with the same resource limitations as apps,
+    that is to say, none". Not Standard: the man page says it is the same as no ProcessType, so it is
+    throttled too. Not Adaptive: it moves a job between Background and Interactive by the job's XPC
+    connections, and the daemons have none, so they would stay throttled. Not Background, throttled more.
+  - The cost: the daemons' git and setup work now competes with the operator's apps at full priority, so
+    under load a clone, a worktree add, a slot's database restore or a copy's install takes CPU and disk the
+    apps would have had.
+  - How it reaches the machine: launchd reads a plist only when it loads the job. launchd.Install always
+    writes the plist (atomically), boots the job out, waits for it to go, enables it and bootstraps the new
+    file; it never skips a plist that looks unchanged, so one that differs only by this key is written and
+    loaded. The review daemon's job gets the key from `magnum install --drain` (it starts nothing new, waits
+    for the rounds in flight, then installs), the factory daemon's from `magnum factory install --drain`.
+    `magnum daemon-restart` runs `launchctl kickstart -k` and rewrites no plist, and its reload of a job
+    launchd cannot spawn loads the plist already on disk, so a restart alone keeps the throttled class.
+  - Doctor: a `launchd class` row per daemon reads its plist (launchd.AgentPath of its label, through
+    launchd.PlistProcessType: the top-level key, never one inside EnvironmentVariables) and runs no
+    launchctl. PASS for Interactive; a WARN without the key, or with another class ("launchd throttles its
+    disk and CPU while the machine is busy", fix `magnum install --drain` or `magnum factory install
+    --drain`); a WARN of its own for a plist it cannot read and for one it cannot parse; a SKIP, "not
+    installed by launchd", without a plist. It reads the file, not the loaded job: a plist whose load failed
+    reads as what install wrote, and install reported that failure.
+  - Kept: the longer limit for a worktree add that the wtjunk change brings (built beside this one) stays as
+    a second line of defence, since a big checkout's add can still be slow on a busy disk with no throttle.
+  - Follow-up, not built: the few heavy children (a slot's database restore, a factory copy's installs) now
+    run at full priority beside the operator's apps. Whether those alone should later run at a lower priority
+    of their own (for example `taskpolicy -b` for that one command, which leaves git's adds and fetches at full
+    priority) is open. Measure first: time a slot's setup hook and a copy's install under the operator's usual
+    load with and without `taskpolicy -b`, and meanwhile time a fixed foreground command in his shell (a `git
+    status` in a big clone) to see what the full-priority run costs him; decide from both.
+  - Tests, failing first: TestAPlistWithoutAProcessTypeHasNoSuchKey (mutant: the key always written) and
+    TestPlistProcessTypeReadsTheJobsClass (internal/launchd); TestTheDaemonsPlistsMakeThemInteractiveJobs
+    (mutant: the field set for one label alone), TestInstallWritesAPlistThatDiffersOnlyByItsProcessTypeAndLoadsItAgain
+    (mutant: the key missing from the plist install writes and loads) and
+    TestDoctorWarnsWhenADaemonsJobIsThrottled (mutant: PASS without the key) (internal/cli). No migration, no
+    new key.
 
 ## The factory (2026-11-03)
 
@@ -33712,6 +33926,204 @@ skill versions); people add theirs to the sections before it, at the end of the 
     reads it.
   - Daemons: `magnum factory install --drain` for the factory's code; `magnum daemon-restart --drain` for the CLI's
     status card and magnum's daemon on the same build (no behaviour of magnum's daemon changed in the fix round).
+- **A fix loop's first claim parks the fixer an earlier loop left** (2026-11-20, a live case: a loop stayed
+  unstarted for 7 hours). A loop's time-up ended it while its fixer's run still worked. The park at its end was
+  refused (agents' parkCheckRuns: the run was not ended) and only logged. The next loop's first claim then waited
+  for good. The claim's pane guard (paneInPath with no atWork) refuses any live session in the checkout, the PR's
+  own idle fixer included. claimFixCopy and claimPerPR both call it so. The claim takes that as a wait that costs
+  nothing. And the park of "the fixer an earlier loop left" was in StartFixer, after the claim.
+  - Now the lane parks that fixer before a loop's first claim (leftFirst, fix_park.go). That is cycle 1, with no
+    claim of it held, running or waiting out its backoff (fixClaimDue). One function on the engine's loop goroutine
+    parks it (parkLeft, over the runtime's new ParkLeft). It parks the live sessions of the PR's fix owner row as
+    ParkFixer parks them (agents.Manager.Park: their conversations kept, resumable). It parks only once nobody is
+    at work in them (the runtime's FixAtWork rule: no run in flight, and you in none of its panes).
+  - These are a wait of the loop's, tried again at the next tick, and never its failure: a fixer at work, you in
+    its pane, a park herdr refuses as busy (agents.ErrBusy), and a park that fails otherwise. A busy park is a run
+    that began between the look and the park. fix.waits says each kind once.
+  - A session of another PR or another owner in the checkout is not parked. The claim still refuses it, as before.
+  - A fixer of another identity than the new loop's is said once, at the park (fix.pane_renewed). StartFixer then
+    finds no fixer to park, and its Renewed is false.
+  - claimFix's doc said that a waiting claim leaves the phase queued. It is fixing: startFix moves it before the
+    claim.
+  - Rows in internal/factory: TestALoopsFirstClaimParksTheIdleFixerAnEarlierLoopLeftInItsCopy (through the real
+    copies and their pane guard, in a per-PR checkout and in a fix copy, mutant: no park before the claim),
+    TestALoopsFirstClaimWaitsWhileAPersonIsInTheEarlierFixersPane, TestALoopsFirstClaimStillRefusesAnotherPRsSessionInTheCopy,
+    TestAFirstClaimThatParksAFixerOfAnotherIdentitySaysPaneRenewedOnce (mutant: the renewed flag dropped) and
+    TestAParkRefusedAsBusyLeavesTheLoopWaitingAndTheNextTickParks (mutant: the refusal fails the loop). Row in
+    internal/factory/runtime: TestParkLeftParksTheIdleFixerAloneAndWaitsForWhoeverIsAtWork (mutant: the park
+    whoever is at work).
+- **A park refused at a loop's end is a debt the loop's record keeps until it is paid** (2026-11-20, the same live
+  case). endFixLoop's park was refused while the fixer's run still worked (a time-up end), and the refusal was only
+  logged. The fixer stayed live in the checkout, and the checkout's release was refused too (a pane runs in it).
+  - Now endFixLoop parks through the one park (parkLeft, fix_park.go). A park that waits (the run at work, you in
+    the pane, herdr busy) is recorded in loop.json as ParkOwed (fix.park_owed, once). It is in the record, so a
+    factory restart keeps it: the engine's index of the debts is filled from the records once after a start.
+    No migration: the loop record holds it.
+  - Each tick, with the key off too, the lane pays the debts (payFixParks): once nobody is at work in the fixer, the
+    one park parks it, the record is cleared, and fix.park_paid says so. For a work idle or held, the checkout is
+    released then, as the loop's end intended. A queued work keeps its checkout, by today's rule: the PR's work runs
+    again, so the copy stays the PR's. A work at work is its first claim's to park.
+  - A new loop carries the debt in its record (nextLoop) until a park pays it. Its first claim's park (leftFirst)
+    clears it, and so does a stop's park. So the fixer is parked once, never twice.
+  - Rows in internal/factory, each with its mutant:
+    - TestAFixerWhoseParkWasRefusedAtItsLoopsEndIsParkedOnceItsRunEnds: the debt not retried.
+    - TestAParkDebtSurvivesAFactoryRestart: the debt kept in memory only.
+    - TestANewLoopThatBeginsBeforeTheOldRunEndedParksTheOldFixerOnce: the debt not cleared by the first claim's park,
+      or the debt dropped at beginLoop.
+    - TestATimeUpEndParksTheFixerAndReleasesTheCheckoutOnceTheRunEnds (FS5's row A, through the real copies' guard,
+      per-PR and fix copy, with no next loop): the debt not paid.
+    - TestAParkDebtPaidWhileTheNextLoopIsQueuedKeepsTheCheckoutForIt (the review's P3-1, through the real copies'
+      guard, per-PR and fix copy): the payer's release without its queued check. The debt is paid with no release,
+      and the queued loop claims the same checkout, its assignment unchanged. Before it, that mutant passed the
+      whole package: the queued loop claimed the checkout afresh at the same path.
+  - The end-to-end row TestATimeUpEndWhileTheRunWorksLetsTheNextLoopStartWithinTwoTicks runs through the real
+    copies' guard in both kinds of checkout. Either point alone lets the next loop start there. The first claim's
+    park (point 1) parks the old fixer once its run ended. The debt's payer (point 2) does too, before the starts of
+    the same tick. With both cut, the row fails. Row A needs point 2, and the first claim's rows need point 1 (a
+    leftover fixer with no debt).
+- **A fix loop that has not sent its first turn says it waits to start** (2026-11-20, the same live case). For 7
+  hours every reader called the unstarted loop "fixing". `magnum factory install --drain` waited on it for 1h19m.
+  `magnum factory status` listed it in flight. The PR's status comment said "Applying automatic fixes", and the
+  look's open.json said "fixing, cycle 1 of 5".
+  - The signal is the loop record's Unstarted (set at beginLoop, cleared by the first turn), with no second flag.
+    The record also keeps the reason of the wait (start_wait). fix_starting.go's startWait writes it at each
+    change. The reason is one of five kinds in fixed words (fixwork.StartWait*). The fixer an earlier loop left
+    still works in its checkout. You are in that fixer's pane. Its checkout is not free yet. Its checkout is
+    being prepared. The factory holds new fixers for now. The words never hold PR text or a local path, since the
+    status comment shows them on GitHub. The first turn clears the reason with the flag.
+  - The one word is "starting" (fixwork.StartingWord). `magnum factory status` and the install drain say `fix loop
+    of owner/repo#7 (starting, cycle 1: its checkout is not free yet)` (factoryread.FixJobs, which now takes the
+    layout and reads the loop record). The status comment says "Automatic fixes wait to start, cycle 1 of 3:
+    <why>", and its round's wait and `magnum review`'s refusal say it too (factoryread.LeaseIn, read only). The
+    factory part's Fix loop row says `starting: <why>` (prstatus.FixStarting and FixLoop.Waits, new words of the
+    file's enums, so the version stays). The look's verdict is "waits", "starting, cycle 1 of 3: <why>", still on
+    the loop (no second start). The board's cell says `starting 1/3`, and the `magnum status` card and the factory
+    screen say `starting: <why>` (factoryread.StateDoing).
+  - Chosen over keeping the phase queued until the first claim: queued drops the lease, so magnum's rounds run
+    during the claim's wait, and every reader of the phase changes its rules. Here the phase and the lease stay:
+    magnum's rounds stay held (leaseView.holds reads the phase and the lease, never Starting), since the claim
+    can go through at any tick.
+  - The install drain follows pausedTurn's rule. Under a held drain, the daemon names in its record (DrainWaits,
+    "the fix loop's start") an unstarted loop with no claim goroutine running, whatever wait its claim met last.
+    This is safe. While the drain holds, no claim begins (launchHold) and no fixer starts (the runtime's
+    mayStart). So the loop holds no agent, and the restarted daemon goes on from its records. A loop whose claim
+    goroutine runs is work that a restart cuts (goClaim's beginWork), and it still holds the drain. With no drain
+    held it names nothing. The review daemon's drain (`daemon-restart --drain`) reads no factory loop, so it is
+    unchanged.
+  - Rows, each with its mutant:
+    - TestAnUnstartedLoopWhoseClaimWaitsDoesNotHoldTheInstallDrain (internal/factory): the record does not name it.
+    - TestAnUnstartedLoopWhoseClaimGoroutineRunsStillHoldsTheInstallDrain (internal/factory): the skip on
+      Unstarted alone.
+    - TestTheLooksVerdictOfAnUnstartedLoopSaysItWaitsToStart (internal/factory): the old verdict.
+    - TestFactoryStatusSaysAnUnstartedLoopWaitsToStart (internal/cli): "fixing" printed.
+    - TestTheStatusCommentDoesNotSayFixingBeforeTheFactorysFirstTurn (internal/engine): the comment reads the
+      phase alone.
+    - TestAnUnstartedLoopWhoseClaimWaitsStillHoldsMagnumsRound (internal/engine): holds() reads the new signal.
+    - TestTheReadersSayAnUnstartedLoopIsStarting (internal/factoryread), TestTheFactoryPartSaysALoopThatWaitsToStart
+      (internal/engine) and a row of TestAChangeOfMagnumsFixLoopChangesTheStatusFile (internal/factory) pin the
+      board, the card, the lease and the status file.
+  - A sixth kind came with the merge of shellpath (the merge round's FX2). A claim whose command finds no
+    executable while the daemon's read of the login shell's PATH is due again waits (shellpath's toolPending, the
+    first case of claimWaitWhat), and its held error is the copy's ("copy: redis-cli is not on the daemon's PATH:
+    …"). claimWaitKind took it for a checkout that is not free, so `magnum factory status`, the status comment,
+    pr_status and the attention after the hour said the loop waited for its checkout while it waited for the
+    shell's PATH. Now the claim's wait keeps whether it was the shell's PATH (claimWait.shellPATH, carried into a
+    retry's run), and the loop says "the daemon's PATH lacks a tool its claim runs; a read of the login shell's PATH
+    is due" (fixwork.StartWaitShellPATH, prstatus.FixWaitShellPATH: a new word of the file's enum, so the version
+    stays). A hold of the factory's that keeps the next try back is the hold's wait, as before. Row:
+    TestALoopWhoseFirstClaimWaitsForTheShellsPATHSaysSo (internal/factory; mutants: the old class, a retry's run
+    taken as a checkout's wait, the hold taken as the shell's PATH).
+  - The review's P3-2 and the merge round's FX3: three words of magnum's from the lease still said that the factory
+    fixes a loop that has sent no turn. `magnum review`'s refusal began "the factory fixes it (cycle 1 of 3,
+    starting: …)"; it now says "the factory's fix loop at <sha> waits to start (starting, cycle 1 of 3: <why>)".
+    `magnum fix --handover back`'s refusal said "the factory fixes it now (cycle 1, fixing)"; it now says "the
+    factory's fix loop waits to start (…): it stays the factory's". The round's wait had its detail right, but
+    its short form, the board's cell, said "re-review · fixing": the wait now keeps Starting (engine.Wait, a new
+    field an older reader ignores), and the short form says "fix starting". The status comment said it already:
+    its line for the loop says the fixes wait to start, and a scheduled round's wait says "held on Magnum's side".
+    Rows in internal/engine: TestMagnumReviewOfAPRWhoseFactoryLoopIsStartingSaysItWaitsToStart (mutants: the old
+    sentence, the short form's "fixing") and the starting row of TestOnlyAPRTheFactoryHasNotWorkedReturnsToMagnum
+    (mutant: the old refusal).
+- **A fix loop that cannot start says so once, your stop holds autofix off that head, and a failed start backs
+  off** (2026-11-20, the live unblock of the same case). Three faults were on the same path. The stuck loop raised
+  nothing for 7 hours. `magnum abort` stopped it, and seven seconds later the look's autofix = "open" started it
+  again on the same review of the same head. Then MySQL refused the claim's schema read: the loop ended as failed
+  with an alert, and autofix started it again 7 seconds later, four alerts in about 70 seconds.
+  - Point 4: a loop whose first turn waits longer than the fixer's own time limit says so once. The limit is its
+    role's timeout, an hour by default. The wait counts from the loop's start (the record's StartedAt), never from
+    the claim's last try. It raises the PR's attention on magnum's row by request (cause unstarted) and an alert
+    (fix.cannot_start). Both name why it waits and what to do. A turn that goes out lifts the attention, and so
+    does the loop's end. It is not loop.Attention, which marks a held end and which keepgoing's holds read: the
+    mark is the loop record's StartRaised, which a restart reads and the next loop carries (nextLoop).
+  - Point 6: a loop that ends as failed before its first turn went out (failFix with the record's Unstarted)
+    backs off. The look's ledger keeps the backoff (fixwork.StartFail). It holds the head, the failures in a row,
+    the cause in fixed words and the next start. So a restart keeps it, and the verdict reads it as a fact.
+    Autofix starts none on that head before 5 minutes, then 10, 20 and 40, at most an hour. A turn that goes out,
+    a new head and your own fix end it. noteLookStart still counts a start only once its first turn went out (the
+    cause of the hot loop): the backoff is the new guard, not a count.
+  - Points 4 and 6 share one path (startTrouble, FS16): each head and cause is said once, with one alert. The
+    record of what was said (StartRaised) goes to the next loop. So the failures of one head and cause raise one
+    alert, not one per start. Every failure is still a fix.failed event. The failed start's cause is a class in
+    fixed words (startFailCause: "the machine's database refuses" for a refused MySQL connection).
+  - A failed start raises no attention on magnum's PR row, only its alert and the verdict's words. An attention
+    there holds every start of the look (rule 2). So autofix never tried again after the backoff, and the row of
+    TestAFailedStartIsNotRetriedBeforeItsBackoff passed with no backoff at all. A machine's failure is not turned
+    into a wait in the claim. The backoff bounds the tries, the one alert names the cause, and the next start
+    after the backoff goes through once the machine answers. A wait holds the loop's lease and magnum's rounds
+    for the whole outage, where the failed end releases them.
+  - Point 5: your stop (stopFix, which runs only from the fix_stop request: `magnum abort`, the screen's or the
+    board's stop) records in the look's ledger a hold of the loop's head (fixwork.StopHold). Autofix starts no
+    loop on that head while the hold stands. Three things end the hold: a new head, a review that magnum posts
+    after the stop, and your fix (`magnum fix`, `--decide`, `--on`). Your fix starts at once and ends the
+    hold and the backoff. The hold raises no attention or alert of its own: you made the stop. The verdict says
+    it with its end ("you stopped its fix loop at b2c3d4e: autofix starts none until …"), and so do `magnum
+    factory status` ("autofix holds …") and the screens through the verdict. A stopped CI fix makes its head
+    yours (needs you), as before. A fix of a review waits instead: you stopped it, and nothing about the PR needs
+    you for that. The hold keeps every start of the look off the head, a CI fix's too.
+  - Magnum's own look (engine/fix_open.go) has the same gap for its loops. The rule lives in fixwork's verdict
+    (decideWork reads the ledger's Stopped and StartFail), so the engine's look gets it once its abort records the
+    hold in its ledger. That is a follow-up, not this branch's.
+  - Rows in internal/factory, each with its mutant:
+    - TestALoopThatCannotStartForAnHourRaisesOneAttention, with its control: no attention, or one per tick.
+    - TestARestartAfterTheHourRaisesNoSecondAttention: the mark kept in memory only.
+    - TestAnOperatorsStopKeepsAutofixOffThatHead: no hold.
+    - TestAnOperatorsStopEndsAtANewHead: the hold kept for good.
+    - TestAnOperatorsFixAfterAStopStartsTheLoop: the hold refuses you.
+    - TestAFailedStartIsNotRetriedBeforeItsBackoff: no backoff.
+    - TestTheBackoffResetsWhenATurnGoesOut: the backoff never reset.
+    - TestRepeatedFailedStartsRaiseOneAttention (three failed starts send one alert, FS16's row): an alert per start.
+    - TestAnOperatorsFixDuringTheBackoffStartsAtOnce: the backoff holds you.
+    - TestAFactoryRestartKeepsTheHoldAndTheBackoff: either one not in the ledger.
+  - Row in internal/cli: TestFactoryStatusSaysWhatHoldsAutofix.
+  - A claim that a release cut (its context cancelled: a stop during the claim) was taken by the next loop's first
+    claim as its failure. With the backoff, that cost the next loop 5 minutes and an alert, so claimFix now claims
+    again over such a claim (TestAStartThatFoundNoFixCopySpendsNoStart). Two look tests stopped a loop and wanted
+    the look to start again on the same head: magnum now reviews again after the stop there.
+  - The review's P3-4, a flake of the carry's rows that came before this branch:
+    TestACarryAfterTheFixersMergeOfTheBaseReviewsFromTheNewHead ("after a round of the fixer's change from its
+    merge") failed under load, with one local round where two were wanted. The race was in the test's ticks, not
+    in the code. The rig's heldTurn ran the lane's ticks two by two with a wait for the work off the loop between
+    the two of each pair, but none between the pairs. Its round moves the PR's head, so the tick after the round
+    starts the carry off the loop, and the next tick came at once. A carry that had not ended by then (a loaded
+    machine) was taken a tick later, and the round its end starts began at the last tick, with nothing waiting for
+    it, so the check read the reviewer's calls before that round's goroutine had made its call. The daemon takes a
+    job's end at a later tick by design. The carry rig's heldTurn now waits for the work off the loop before its
+    next pass (the engine's waitBackground: a barrier, not a longer wait), so the carry always ends before the tick
+    that takes it. A probe, a carry slowed by 200ms with no barrier between the pairs, failed the row 3 times in 5;
+    with the barrier it passed 5 of 5. Run side by side under load (`-count=40`, 2026-11-20, load 130 to 370), the
+    row failed 77 of 800 runs before the fix and none of 760 after it; with one CPU (`-cpu 1`), 305 of 400 before
+    and none of 400 after.
+  - Follow-ups, not done here (the review's P3-3, with the gaps the builder named):
+    - `magnum factory status` lists your stop's hold (and a failed start's backoff) from the ledger until the
+      look drops it at its step of the PR (fixwork's DropStaleHolds, fix_open.go). A PR the look does not step
+      (out of its scope, closed, its look off) can show a hold that a new head or a new review of magnum's has
+      ended already.
+    - Magnum's own look (engine/fix_open.go) records no stop's hold, so autofix of magnum's loops can still start
+      again on the head you stopped (above: the rule is fixwork's, and the engine's abort must record the hold).
+    - dbdown: a failure of the machine's (the database refuses the claim's schema read, a service refuses) ends
+      the loop as a failed start, never a wait of its own. Only the backoff bounds the tries, with one alert per
+      head and cause; a claim that tells the machine's refusal apart and waits for it, holding nothing meanwhile,
+      is still to come.
 - **The fixer takes the safer option of an author's call and goes on, and a colleague's change request gets one
   answer and a new review request** (2026-11-20, the operator's decision of 2026-11-19, his own answer "do as
   recommended": on an (a)/(b) call with a clearly smaller, safer option the fixer takes it, builds it, says so in its
@@ -33931,6 +34343,13 @@ skill versions); people add theirs to the sections before it, at the end of the 
     which run only above the GitHub floor and within openReadsPerTick.
   - The look's raise keeps the loop's calls (FA10): the answer only marks the body answered in the look's read, so a
     raise beside a held loop names its calls as before, and its lift restores them.
+  - Your stop holds them too (the merge round with fixstart, its FE3). fixstart's stop hold ("autofix starts no loop
+    on <sha7> until the head moves, magnum reviews it again, or you ask for a fix": fixwork.StopHold in the look's
+    ledger) is your word to leave that head alone. So the look posts no answer and asks no review on a PR whose
+    ledger holds the stop of its head (stopHoldsHead, read as the verdict reads the hold), and does both again once
+    the hold ends. A failed start's backoff holds neither: it is no word of yours. Row:
+    TestAStoppedHeadGetsNoSummaryAnswerUntilTheHoldEnds (the hold not read: the answer and the request at the stopped
+    head).
   - Rows, each failing first, with its mutant: TestAColleaguesChangeRequestGetsOneAnswerOnceEveryThreadHasOne (no
     answer when the summary asks nothing), TestASummaryWithoutAFixersJudgmentOfItsTextGetsNoAnswer (the judgment not
     required; its text's time not compared; the bot check cut; the answer posted before every thread has its answer),

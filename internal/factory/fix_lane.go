@@ -91,6 +91,9 @@ func (e *Engine) fixLane(ctx context.Context) {
 	for _, w := range held {
 		e.tendAttention(ctx, w)
 	}
+	// The park a loop's end owes is paid with the key off too, with the
+	// checkout's release that end intended (fix_park.go).
+	e.payFixParks(ctx)
 	// The CI workflow after a push the factory confirmed starts with the key
 	// off too, and its run is read: a push already made is the factory's to
 	// finish, and a head that moved by the time the key came back would never
@@ -433,6 +436,7 @@ func (e *Engine) fixQueue(ctx context.Context, pr PRRef) (string, error) {
 	if err := e.noteAsk(w, fp.Head, a.others > 0 || a.low); err != nil { // fix_open_start.go: the fix is yours, the look's or autofix's no more
 		return "", fmt.Errorf("%s: the fix's ask could not be recorded before its start (%w); nothing was queued", prLabel(pr), err)
 	}
+	e.endAutofixHolds(ctx, w) // fix_autofix_holds.go: your fix ends your stop's hold and the backoff, and is held by neither
 	if w.Phase == registry.PRWorkQueued {
 		if err := e.reg.UpdatePRWork(ctx, w.ID, []string{registry.PRWorkQueued}, "", func(u *registry.PRWorkUpdate) { u.Set("head", fp.Head) }); err != nil {
 			return "", err
@@ -519,6 +523,7 @@ func (e *Engine) switchFix(ctx context.Context, p FixSwitchPayload, off bool) (s
 		if err := e.reg.UpdatePRWork(ctx, w.ID, nil, "", func(u *registry.PRWorkUpdate) { u.FixOff(nil) }); err != nil {
 			return "", err
 		}
+		e.endAutofixHolds(ctx, w) // fix_autofix_holds.go: --on ends your stop's hold and the backoff
 		e.event(ctx, w.TaskID, "fix.on", registry.PhaseInfo, workKey(w)+": your fixes of the PR are on again")
 		return fmt.Sprintf("the factory fixes %s again", prLabel(p.PRRef)), nil
 	}
@@ -607,6 +612,7 @@ func (e *Engine) stopFix(ctx context.Context, pr PRRef) (string, error) {
 	if err := e.d.Runtime.ParkFixer(ctx, w.ID); err != nil {
 		return "", fmt.Errorf("the fixer of %s could not be parked (%w): its loop runs on", prLabel(pr), err)
 	}
+	e.clearParkDebt(w) // fix_park.go: the park an earlier end owed is made
 	settling := w.Phase == registry.PRWorkHeld && e.settleDue(w)
 	if err := e.reg.UpdatePRWork(ctx, w.ID, []string{w.Phase}, registry.PRWorkIdle, nil); err != nil {
 		return "", err
@@ -644,6 +650,8 @@ func (e *Engine) stopFix(ctx context.Context, pr PRRef) (string, error) {
 	e.dropParent(w)        // fix_parent.go: a merge of the parent off the loop stops with it, quietly
 	e.stopFixRound(ctx, w) // fix_local.go: no local round runs on in a checkout let go
 	released := e.releaseFix(ctx, w, "", "its fix loop was stopped")
+	e.liftStartTrouble(ctx, w, false) // fix_start_trouble.go: a wait's attention lifts at the loop's end
+	held := e.holdAutofix(ctx, w)     // fix_autofix_holds.go: your stop holds autofix off the head
 	what := fmt.Sprintf("%s: you stopped its fix loop (%s, cycle %d)", workKey(w), w.Phase, w.Cycle)
 	answer := fmt.Sprintf("stopped the fix loop on %s", prLabel(pr))
 	if asked {
@@ -666,7 +674,7 @@ func (e *Engine) stopFix(ctx context.Context, pr PRRef) (string, error) {
 	if !released {
 		answer += "; its checkout goes once nothing holds it"
 	}
-	what, answer = what+cleared, answer+cleared
+	what, answer = what+held+cleared, answer+cleared // the hold is said in the event, the verdict and the status
 	e.event(ctx, w.TaskID, "fix.stopped", registry.PhaseInfo, what)
 	return answer, nil
 }

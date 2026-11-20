@@ -14,6 +14,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/inventory"
 	"github.com/zhuravel/magnum/internal/launchd"
@@ -544,6 +545,100 @@ func TestDoctorChecksTheMiseTheLaunchAgentUses(t *testing.T) {
 	}
 	if c := doctorLaunchdMise(context.Background(), d)[0]; c.Status != doctorWarn {
 		t.Fatalf("unreadable plist: %+v", c)
+	}
+}
+
+// launchd throttles the disk and the CPU of a job whose plist sets no
+// ProcessType, or a class other than Interactive, while the machine is
+// busy, and every git and setup command the daemon starts with it: doctor
+// reads each daemon's plist, runs no launchctl, and warns with the install
+// that writes the key and loads the job again. A daemon with no plist is
+// not installed by launchd; a plist doctor cannot read or parse is named as
+// such.
+func TestDoctorWarnsWhenADaemonsJobIsThrottled(t *testing.T) {
+	_, d, _, _ := doctorFixture(t)
+	d.Launchd = func(context.Context) (launchd.Info, error) {
+		t.Error("the launchd class row asked launchctl")
+		return launchd.Info{}, nil
+	}
+	write := func(label, class string) string {
+		t.Helper()
+		path := launchd.AgentPath(d.UserHome, label)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		opts := magnumPlistOptions(label, d.Layout, d.UserHome, nil, "", "")
+		opts.ProcessType = class
+		opts.Env["ProcessType"] = launchd.ProcessTypeInteractive // a decoy: not the job's own key
+		if err := os.WriteFile(path, launchd.Plist(opts), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	rows := func() (review, fact doctorCheck) {
+		t.Helper()
+		cs := doctorLaunchdClass(context.Background(), d)
+		if len(cs) != 2 || cs[0].Name != "launchd class" || cs[1].Name != "launchd class" {
+			t.Fatalf("rows %+v, want one launchd class row per daemon", cs)
+		}
+		if !strings.Contains(cs[0].Detail, "the review daemon") || !strings.Contains(cs[1].Detail, "the factory daemon") {
+			t.Fatalf("rows %+v do not name their daemons", cs)
+		}
+		return cs[0], cs[1]
+	}
+	const throttled = "launchd throttles its disk and CPU while the machine is busy"
+
+	review, fact := rows() // neither installed
+	for _, c := range []doctorCheck{review, fact} {
+		if c.Status != doctorSkip || !strings.Contains(c.Detail, "not installed by launchd") {
+			t.Errorf("no plist: %+v, want SKIP: not installed by launchd", c)
+		}
+	}
+
+	reviewPlist := write(launchd.DefaultLabel, "") // installed before the key
+	factoryPlist := write(factory.LaunchLabel, "")
+	review, fact = rows()
+	for _, tc := range []struct {
+		c   doctorCheck
+		fix string
+	}{{review, "magnum install --drain"}, {fact, "magnum factory install --drain"}} {
+		if tc.c.Status != doctorWarn || !strings.Contains(tc.c.Detail, throttled) || !strings.Contains(tc.c.Fix, tc.fix) {
+			t.Errorf("no ProcessType: %+v, want WARN %q with the fix %q", tc.c, throttled, tc.fix)
+		}
+	}
+
+	write(factory.LaunchLabel, "Background")
+	if _, fact = rows(); fact.Status != doctorWarn || !strings.Contains(fact.Detail, "Background") || !strings.Contains(fact.Detail, throttled) {
+		t.Errorf("ProcessType Background: %+v, want WARN naming it", fact)
+	}
+
+	write(launchd.DefaultLabel, launchd.ProcessTypeInteractive)
+	write(factory.LaunchLabel, launchd.ProcessTypeInteractive)
+	review, fact = rows()
+	for _, c := range []doctorCheck{review, fact} {
+		if c.Status != doctorPass || !strings.Contains(c.Detail, "Interactive") {
+			t.Errorf("ProcessType Interactive: %+v, want PASS", c)
+		}
+	}
+
+	if err := os.WriteFile(reviewPlist, []byte("<plist><dict><key>Label</key>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(factoryPlist); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(factoryPlist, 0o755); err != nil { // a directory: no file to read
+		t.Fatal(err)
+	}
+	review, fact = rows()
+	if review.Status != doctorWarn || !strings.Contains(review.Detail, "cannot parse") || !strings.Contains(review.Fix, "magnum install --drain") {
+		t.Errorf("a cut plist: %+v, want WARN: cannot parse", review)
+	}
+	if fact.Status != doctorWarn || !strings.Contains(fact.Detail, "cannot read") || !strings.Contains(fact.Fix, "magnum factory install --drain") {
+		t.Errorf("an unreadable plist: %+v, want WARN: cannot read", fact)
+	}
+	if calls := d.Run.(*execx.Fake).CallsWithPrefix("launchctl"); len(calls) != 0 {
+		t.Errorf("the launchd class row ran launchctl: %+v", calls)
 	}
 }
 

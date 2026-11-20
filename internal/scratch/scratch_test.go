@@ -148,7 +148,7 @@ func TestEmptyingALivePanesFolderKeepsTheDirectoriesItsProcessHolds(t *testing.T
 	plain := filepath.Join(dir, "claude", "-Volumes-Work-slot", "1c2d3e4f-session", "scratchpad")
 	write(t, filepath.Join(plain, "x"), "y") // a tree named claude alone
 	var steps []Step
-	if err := s.Empty(dir, func(st Step) { steps = append(steps, st) }); err != nil {
+	if err := s.Empty(dir, s.Gen(dir), func(st Step) { steps = append(steps, st) }); err != nil {
 		t.Fatal(err)
 	}
 	for _, kept := range []string{dir, filepath.Join(session, "scratchpad"), filepath.Join(session, "tasks"), plain} {
@@ -169,7 +169,7 @@ func TestEmptyingALivePanesFolderKeepsTheDirectoriesItsProcessHolds(t *testing.T
 		t.Fatalf("steps = %+v, want begin and ok of 9 bytes", steps)
 	}
 	steps = nil
-	if err := s.Empty(dir, func(st Step) { steps = append(steps, st) }); err != nil || len(steps) != 0 {
+	if err := s.Empty(dir, s.Gen(dir), func(st Step) { steps = append(steps, st) }); err != nil || len(steps) != 0 {
 		t.Fatalf("a second empty: %v, steps %+v; want none", err, steps)
 	}
 }
@@ -181,7 +181,7 @@ func TestRemovingARetiredPanesFolderTakesItWhole(t *testing.T) {
 	if !s.Held(dir) {
 		t.Fatal("an ensured folder is not held")
 	}
-	if err := s.Remove(dir, nil); err != nil {
+	if err := s.Remove(dir, s.Gen(dir), nil); err != nil {
 		t.Fatal(err)
 	}
 	if exists(dir) || s.Held(dir) {
@@ -190,7 +190,7 @@ func TestRemovingARetiredPanesFolderTakesItWhole(t *testing.T) {
 	if !exists(filepath.Dir(dir)) {
 		t.Fatal("the root went with the folder")
 	}
-	if err := s.Remove(dir, nil); err != nil {
+	if err := s.Remove(dir, s.Gen(dir), nil); err != nil {
 		t.Fatalf("a second remove: %v", err)
 	}
 }
@@ -203,7 +203,7 @@ func TestASymlinkInARootIsRemovedAsALinkAndItsTargetStays(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(dir, "own-head")); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Empty(dir, nil); err != nil {
+	if err := s.Empty(dir, s.Gen(dir), nil); err != nil {
 		t.Fatal(err)
 	}
 	if exists(filepath.Join(dir, "own-head")) || !exists(filepath.Join(outside, "precious")) {
@@ -214,7 +214,7 @@ func TestASymlinkInARootIsRemovedAsALinkAndItsTargetStays(t *testing.T) {
 	if err := os.Symlink(outside, link); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Remove(link, nil); err != nil {
+	if err := s.Remove(link, s.Gen(link), nil); err != nil {
 		t.Fatal(err)
 	}
 	if exists(link) || !exists(filepath.Join(outside, "precious")) {
@@ -237,8 +237,8 @@ func TestARootThatIsASymlinkIsRefused(t *testing.T) {
 	var steps []Step
 	record := func(st Step) { steps = append(steps, st) }
 	for name, run := range map[string]func() error{
-		"empty":  func() error { return s.Empty(dir, record) },
-		"remove": func() error { return s.Remove(dir, record) },
+		"empty":  func() error { return s.Empty(dir, s.Gen(dir), record) },
+		"remove": func() error { return s.Remove(dir, s.Gen(dir), record) },
 		"sweep":  func() error { return s.Sweep([]string{root}, nil, time.Now().Add(48*time.Hour), record) },
 		"ensure": func() error { return s.Ensure(dir) },
 	} {
@@ -258,10 +258,10 @@ func TestAPathOutsideTheSpacesRootsIsRefused(t *testing.T) {
 	_, s := tempVolume(t, Review)
 	outside := filepath.Join(t.TempDir(), "private", "tmp", "claude-501", "-Users-alice-x", "abcdefgh")
 	write(t, filepath.Join(outside, "scratchpad", "big"), "x")
-	if err := s.Remove(outside, nil); !errors.Is(err, ErrRefused) {
+	if err := s.Remove(outside, s.Gen(outside), nil); !errors.Is(err, ErrRefused) {
 		t.Fatalf("remove: %v, want ErrRefused", err)
 	}
-	if err := s.Empty(outside, nil); !errors.Is(err, ErrRefused) {
+	if err := s.Empty(outside, s.Gen(outside), nil); !errors.Is(err, ErrRefused) {
 		t.Fatalf("empty: %v, want ErrRefused", err)
 	}
 	if got := s.Roots([]string{outside, filepath.Join(outside, "..")}); len(got) != 0 {
@@ -286,8 +286,8 @@ func TestAFolderWhoseNameIsNoIDIsNoFolderOfTheSpace(t *testing.T) {
 			t.Errorf("the space owns %s", other)
 		}
 		for what, run := range map[string]func() error{
-			"remove": func() error { return s.Remove(other, nil) },
-			"empty":  func() error { return s.Empty(other, nil) },
+			"remove": func() error { return s.Remove(other, s.Gen(other), nil) },
+			"empty":  func() error { return s.Empty(other, s.Gen(other), nil) },
 			"ensure": func() error { return s.Ensure(other) },
 		} {
 			if err := run(); !errors.Is(err, ErrRefused) {
@@ -402,7 +402,7 @@ func TestOnlyALargeFolderAnAgentLeftInAReportFolderMayGo(t *testing.T) {
 		t.Fatalf("total = %d, want the whole folder (at least %d)", total, 4*big)
 	}
 	var steps []Step
-	if err := RemoveReportFolder(dir, folders[0], func(st Step) { steps = append(steps, st) }); err != nil {
+	if err := RemoveReportFolder(dir, folders[0], nil, func(st Step) { steps = append(steps, st) }); err != nil {
 		t.Fatal(err)
 	}
 	if exists(filepath.Join(dir, "own-head")) {
@@ -416,7 +416,7 @@ func TestOnlyALargeFolderAnAgentLeftInAReportFolderMayGo(t *testing.T) {
 	if len(steps) != 2 || steps[1].Phase != PhaseOK || steps[1].What != WhatReport || steps[1].Path != filepath.Join(dir, "own-head") {
 		t.Fatalf("steps = %+v", steps)
 	}
-	if err := RemoveReportFolder(dir, Folder{Name: "../x"}, nil); !errors.Is(err, ErrRefused) {
+	if err := RemoveReportFolder(dir, Folder{Name: "../x"}, nil, nil); !errors.Is(err, ErrRefused) {
 		t.Fatalf("a name outside the folder: %v, want ErrRefused", err)
 	}
 }

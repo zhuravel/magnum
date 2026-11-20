@@ -318,6 +318,7 @@ func TestAStartThatFoundNoFixCopySpendsNoStart(t *testing.T) {
 	}
 	r.clock.Add(time.Minute)
 	r.touch(shopPR)
+	r.reviewedNow() // your stop holds autofix off the head until magnum reviews again (fix_autofix_holds.go)
 	r.fixTick()
 	r.fixTick()
 	if n := r.fixersOf(shopPR); n != 1 {

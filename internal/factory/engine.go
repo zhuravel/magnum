@@ -41,6 +41,7 @@ import (
 	"github.com/zhuravel/magnum/internal/jira"
 	"github.com/zhuravel/magnum/internal/notify"
 	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/scratch"
 	"github.com/zhuravel/magnum/internal/scrub"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
@@ -127,6 +128,9 @@ type Runtime interface {
 	FixerRun(ctx context.Context, id string) (runtime.FixerRunState, error)
 	TellFixer(ctx context.Context, id, text string) error
 	ParkFixer(ctx context.Context, work int64) error
+	// ParkLeft parks the fixer an earlier loop of a PR's fix work left,
+	// once nobody is at work in it (fix_park.go).
+	ParkLeft(ctx context.Context, f runtime.FixerLeft) (runtime.FixerParked, error)
 	FixerTyped(ctx context.Context, id string) bool
 	// TidyFixer tidies the scratch folder of a PR work's fixer at its
 	// cycle's end; SweepScratch sweeps the factory's scratch roots
@@ -411,6 +415,12 @@ type Deps struct {
 	// another boot (control.go); nil leaves it unknown.
 	Build string
 	Boot  func(ctx context.Context) (engine.BootID, error)
+	// Scratch is the factory's scratch space, which the runtime's and the
+	// local rounds' agents managers share (scratch.New, root "f"): New makes
+	// the engine's hook its Work, so each of their removals is work a
+	// restart would cut (WorkScratch) and a drain holds their sweep back
+	// (scratch.go). nil = none.
+	Scratch *scratch.Space
 	// ShellPATHRetry reads the login shell's PATH again while the daemon
 	// runs, after the read at its start answered nothing in time ([daemon]
 	// shell_path; internal/cli's retry, the review daemon's too): the engine
@@ -622,6 +632,11 @@ type Engine struct {
 	// daemon's name as the holder of the loops' leases (fixHolder).
 	fixRuns  map[int64]*fixRun
 	fixNotes map[int64]string
+	// fixParkOwed are the PR works whose loop record owes the park of the
+	// fixer its loop's end could not park (fix_park.go), filled from the
+	// records once after a start (fixParkScanned).
+	fixParkOwed    map[int64]bool
+	fixParkScanned bool
 	// ciErrs are the causes the CI fix's reads of GitHub last said, by
 	// read and PR work (ciNote).
 	ciErrs    map[string]string
@@ -802,8 +817,14 @@ type Engine struct {
 	bgCtx    context.Context
 	bgCancel context.CancelFunc
 	bg       sync.WaitGroup
-	// sweeping says a scratch sweep runs off the loop (scratch.go).
-	sweeping atomic.Bool
+	// sweeping says a scratch sweep runs off the loop (scratch.go);
+	// sweepAgain that a drain held one back, so the next tick without a
+	// drain sweeps again whenever the last began; scratchSeen is a test's
+	// look at each step of the engine's own removals of scratch, as it is
+	// sent (nil outside tests).
+	sweeping    atomic.Bool
+	sweepAgain  atomic.Bool
+	scratchSeen func(scratch.Step)
 }
 
 // New builds the engine over d.
@@ -850,6 +871,7 @@ func New(d Deps) *Engine {
 		fixCompacts:   map[int64]*fixCompaction{},
 		fixRuns:       map[int64]*fixRun{},
 		fixNotes:      map[int64]string{},
+		fixParkOwed:   map[int64]bool{},
 		autofixNoRole: map[int64]bool{},
 		statusErrs:    map[int64]bool{},
 		statusFinal:   map[int64]bool{},
@@ -892,6 +914,7 @@ func New(d Deps) *Engine {
 	e.runners[config.FactoryStageEffect] = e.runEffect
 	e.runners[config.FactoryStageQA] = e.runQA
 	e.alerts = e.newAlertDelivery(d.Notifier)
+	d.Scratch.SetWork(e.spaceWork) // scratch.go: the removals of its agents managers' space
 	return e
 }
 

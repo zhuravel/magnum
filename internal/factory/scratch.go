@@ -10,10 +10,13 @@ package factory
 // (the round's own panes' folders went with their release); the startup,
 // once the recovery read the live panes, and then a tick a day sweep the
 // scratch roots (Runtime.SweepScratch) and the report folders of the local
-// rounds that ended.
+// rounds that ended. Every removal is work a restart would cut (WorkScratch),
+// which `magnum factory install --drain` waits for, and a drain holds the
+// sweep's back (scratchWork).
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -45,40 +48,86 @@ func (e *Engine) tidyFixer(ctx context.Context, w registry.PRWork) {
 	}
 }
 
-// tidyLocalReport removes the folders a local round's agents left in its
+// tidyLocalReport is a local round's end for its report folder dir
+// (tidyLocalFolders): the round ended, its agents were released.
+func (e *Engine) tidyLocalReport(ctx context.Context, taskID int64, dir string) {
+	e.tidyLocalFolders(ctx, taskID, dir, false)
+}
+
+// tidyLocalFolders removes the folders a local round's agents left in its
 // report folder dir that may go (scratch.AgentFolders over
 // pipeline.ReportDirs), each a step with its events on task taskID's
-// record (0: the daemon's). The round ended: its agents were released. Once
-// ctx ends (the sweep's: the engine's own) it begins no removal more; one it
-// began records its end past ctx.
-func (e *Engine) tidyLocalReport(ctx context.Context, taskID int64, dir string) {
+// record (0: the daemon's) and work a restart would cut (scratchWork; sweep:
+// the sweep's, which a drain holds back). Once ctx ends (the sweep's: the
+// engine's own) it begins no removal more; one it began records its end
+// past ctx. It reports whether the sweep goes on: false once ctx ended or a
+// drain held a removal back.
+func (e *Engine) tidyLocalFolders(ctx context.Context, taskID int64, dir string, sweep bool) bool {
 	if dir == "" {
-		return
+		return true
 	}
 	folders, total, err := scratch.AgentFolders(dir, pipeline.ReportDirs)
 	if err != nil {
 		e.log.Warn("scratch: read a local round's report folder", "path", dir, "err", err)
-		return
+		return true
 	}
 	if total > scratch.ReportCap && len(folders) > 0 {
 		e.event(ctx, taskID, scratchEvent, registry.PhaseInfo, fmt.Sprintf("the local round's report folder %s holds %s, past %s: "+
 			"its agents left %d folders there, which the round's end removes", dir, scratch.Human(total), scratch.Human(scratch.ReportCap), len(folders)))
 	}
 	steps := e.scratchSteps(context.WithoutCancel(ctx), taskID)
+	work := func(what, path string) (func(), bool) { return e.scratchWork(what, path, sweep) }
 	for _, f := range folders {
 		if ctx.Err() != nil {
-			return
+			return false
 		}
-		if err := scratch.RemoveReportFolder(dir, f, steps); err != nil {
+		switch err := scratch.RemoveReportFolder(dir, f, work, steps); {
+		case errors.Is(err, scratch.ErrHeld):
+			return false
+		case err != nil:
 			e.log.Warn("scratch: remove an agent's folder in a local round's report folder", "path", f.Path, "err", err)
 		}
 	}
+	return true
+}
+
+// spaceWork is the factory's hook on the removals of its scratch space,
+// which its runtime's and its local rounds' agents managers share
+// (scratch.Space.SetWork, which New sets from Deps.Scratch): scratchWork,
+// the sweep's removals (scratch.WhatSweep) the ones a drain holds back.
+func (e *Engine) spaceWork(what, path string) (func(), bool) {
+	return e.scratchWork(what, path, what == scratch.WhatSweep)
+}
+
+// scratchWork is the factory's one hook on its removals of scratch
+// (scratch.Work): a fix cycle's end's, a retire's, a local round's end's and
+// the sweep's, of the panes' folders and of the local rounds' report
+// folders' agents' folders alike. Each is work a restart would cut
+// (WorkScratch) from its begin to its end, which `magnum factory install
+// --drain` waits for. A removal of a sweep (sweep) begins only while
+// nothing holds a drain (drainsHeld: the drain install asked for, a drain
+// for a reboot, the stop): under one it is held back, the sweep ends there,
+// and the next tick without a drain sweeps again (sweepAgain), so a drain
+// waits for the one removal under way and no other. The work is recorded
+// before the drain is read: a drain the tick takes after that read finds the
+// removal in the record it writes.
+func (e *Engine) scratchWork(what, path string, sweep bool) (end func(), ok bool) {
+	end = e.beginWork(WorkScratch, 0, fmt.Sprintf("scratch %s of %s", what, path))
+	if sweep && e.drainsHeld() {
+		end()
+		e.sweepAgain.Store(true)
+		return nil, false
+	}
+	return end, true
 }
 
 // scratchSteps records each step of a removal as an event of task taskID
 // (0: the daemon's): its path and size, never its contents.
 func (e *Engine) scratchSteps(ctx context.Context, taskID int64) scratch.Steps {
 	return func(st scratch.Step) {
+		if e.scratchSeen != nil {
+			e.scratchSeen(st)
+		}
 		switch st.Phase {
 		case scratch.PhaseBegin:
 			e.event(ctx, taskID, scratchEvent, registry.PhaseBegin, fmt.Sprintf("scratch %s of %s (%s)", st.What, st.Path, scratch.Human(st.Bytes)))
@@ -99,20 +148,28 @@ func (e *Engine) scratchSteps(ctx context.Context, taskID int64) scratch.Steps {
 // (goBackground, on the engine's own context, which a drain or the stop
 // cancels and waits for), one at a time (sweeping: a tick while one runs
 // starts none and tries again at the next): once the daemon stops it begins
-// no removal more, and one it began still records its end.
+// no removal more, and one it began still records its end. While a drain
+// holds the daemon no sweep starts, and one under way begins no removal
+// more (scratchWork): the next tick without a drain sweeps again
+// (sweepAgain).
 func (e *Engine) sweepScratch(force bool) {
 	now := e.now()
-	if e.d.Runtime == nil || (!force && !e.lastSweep.IsZero() && now.Sub(e.lastSweep) < scratchSweepEvery) {
+	if e.d.Runtime == nil || (!force && !e.lastSweep.IsZero() && now.Sub(e.lastSweep) < scratchSweepEvery && !e.sweepAgain.Load()) {
 		return
 	}
-	if !e.sweeping.CompareAndSwap(false, true) {
+	if e.drainsHeld() || !e.sweeping.CompareAndSwap(false, true) {
 		return
 	}
 	e.lastSweep = now
+	e.sweepAgain.Store(false)
 	checkouts := slots.FactoryCheckouts(e.cfg, e.d.Layout)
 	e.goBackground("scratch sweep", func(ctx context.Context) {
 		defer e.sweeping.Store(false)
-		if err := e.d.Runtime.SweepScratch(ctx, checkouts); err != nil && ctx.Err() == nil {
+		err := e.d.Runtime.SweepScratch(ctx, checkouts)
+		switch {
+		case errors.Is(err, scratch.ErrHeld): // a drain: the next tick without one sweeps again
+			return
+		case err != nil && ctx.Err() == nil:
 			e.log.Warn("scratch: sweep the scratch roots", "err", err)
 		}
 		e.sweepLocalReports(ctx, now)
@@ -129,8 +186,8 @@ var localReportHead = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
 // open in the registry (localRoundsInFlight: a round in flight may write
 // nothing for hours while it waits out a usage limit) and that saw no
 // change at its top within scratch.MinAge (a round in flight writes its
-// registry there as it works), until ctx ends. A registry that cannot be
-// read removes nothing.
+// registry there as it works), until ctx ends or a drain holds a removal
+// back. A registry that cannot be read removes nothing.
 func (e *Engine) sweepLocalReports(ctx context.Context, now time.Time) {
 	inFlight, err := e.localRoundsInFlight(ctx)
 	if err != nil {
@@ -159,8 +216,9 @@ func (e *Engine) sweepLocalReports(ctx context.Context, now time.Time) {
 		}
 		heads, _ := filepath.Glob(filepath.Join(round, "reviews", "*", "*", "*", "*"))
 		for _, dir := range heads {
-			if fi, err := os.Lstat(dir); err == nil && fi.IsDir() && localReportHead.MatchString(filepath.Base(dir)) {
-				e.tidyLocalReport(ctx, 0, dir)
+			if fi, err := os.Lstat(dir); err == nil && fi.IsDir() && localReportHead.MatchString(filepath.Base(dir)) &&
+				!e.tidyLocalFolders(ctx, 0, dir, true) {
+				return
 			}
 		}
 	}

@@ -285,8 +285,11 @@ func (e *Engine) fixRunOf(ctx context.Context, w registry.PRWork) (*fixRun, stri
 	return run, ""
 }
 
-// startTurn claims PR work w's checkout and starts its fixer's turn: a claim
-// that runs or waits keeps the loop where it is (fix.waits, once); a claim
+// startTurn claims PR work w's checkout and starts its fixer's turn: before
+// a loop's first claim, the fixer an earlier loop left in the checkout is
+// parked (leftFirst, fix_park.go), which the claim's pane guard waits for
+// otherwise; a park that waits, or a claim that runs or waits, keeps the
+// loop where it is (fix.waits, once); a claim
 // that fails ends the loop (failFix); then magnum's owner row is read once
 // more, under the lease, and a loop's first cycle starts its fixer's turn
 // (Runtime.StartFixer, a fixer pane it parked of another identity said:
@@ -303,13 +306,17 @@ func (e *Engine) startTurn(ctx context.Context, w registry.PRWork) {
 		e.failFix(ctx, w, why, true)
 		return
 	}
+	if !e.leftFirst(ctx, w, run) { // fix_park.go: the fixer an earlier loop left, parked before the first claim
+		return
+	}
 	fc, err := e.claimFix(ctx, w)
 	switch {
 	case errors.Is(err, ErrHeld):
 		e.fixNote(ctx, w, "claim: "+err.Error(), "the fix waits: "+err.Error())
+		e.startWait(ctx, w, e.claimWaitKind(w, err)) // fix_starting.go: a loop with no turn yet waits to start
 		return
 	case err != nil:
-		e.failFix(ctx, w, "its checkout could not be claimed: "+err.Error(), true)
+		e.failFix(ctx, w, failClaimLead+err.Error(), true)
 		return
 	}
 	ref := PRRef{Repo: w.Repo, Number: w.Number}
@@ -327,6 +334,7 @@ func (e *Engine) startTurn(ctx context.Context, w registry.PRWork) {
 	l := e.loopOf(w)
 	merging := l.Mode == FixModeMerge                   // fix_parent_request.go: the merge alone, no other reviewer's item
 	if !merging && e.threadsWait(ctx, w, "its start") { // the start reads the other reviewers' items as the poll identity
+		e.startWait(ctx, w, fixwork.StartWaitHold)
 		return
 	}
 	ci := l.CIHead != "" // fix_ci.go: the loop's first cycle fixes the failed CI, from the CI reader's file alone
@@ -379,9 +387,10 @@ func (e *Engine) startTurn(ctx context.Context, w registry.PRWork) {
 	switch {
 	case errors.As(err, &wait) || errors.Is(err, runtime.ErrDraining):
 		e.fixNote(ctx, w, "start: "+err.Error(), "the fixer's start waits: "+err.Error())
+		e.startWait(ctx, w, fixwork.StartWaitHold)
 		return
 	case err != nil:
-		e.failFix(ctx, w, "its fixer did not start: "+err.Error(), true)
+		e.failFix(ctx, w, failStartLead+err.Error(), true)
 		return
 	}
 	if started.Renewed {
@@ -397,6 +406,8 @@ func (e *Engine) startTurn(ctx context.Context, w registry.PRWork) {
 // fixer ("" for a loop's first cycle, started fresh).
 func (e *Engine) turnStarted(ctx context.Context, w registry.PRWork, run *fixRun, fc FixCheckout, id, words string) {
 	delete(e.fixNotes, w.ID)
+	// fix_starting.go: a loop whose turn went out waits to start no more
+	e.noteDrainWait(w, "", "")
 	if l, ok, err := e.readLoop(w); err == nil { // the fixer's turns on the PR, for the cap's words
 		if !ok {
 			l = fixLoop{Work: w.ID, StartedAt: e.now().UTC()}
@@ -430,7 +441,9 @@ func (e *Engine) turnStarted(ctx context.Context, w registry.PRWork, run *fixRun
 	case l.Others && l.ForMerge == nil: // fix_others.go
 		what = "the other reviewers' items (magnum's review of " + textx.ShortSHA(run.pr.Review.SHA) + " found nothing)"
 	}
-	e.noteCycle(w, run, id, ci) // fix_open_loops.go: the look hands what its fixer got once the loop ends
+	e.noteCycle(w, run, id, ci)      // fix_open_loops.go: the look hands what its fixer got once the loop ends
+	e.liftStartTrouble(ctx, w, true) // fix_start_trouble.go: the loop started: its troubles lift, its backoff ends
+	e.endStartFail(ctx, w)
 	e.event(ctx, w.TaskID, "fix.start", registry.PhaseInfo, fmt.Sprintf("%s: %s fixes %s in %s at %s as %s (run %s, cycle %d of %d%s)",
 		workKey(w), run.role.Name, what, fc.Name, textx.ShortSHA(fc.Head), run.role.Identity, id, w.Cycle, w.Cap, words))
 }
@@ -817,12 +830,15 @@ func (e *Engine) fixObserved(ctx context.Context, ev runtime.Event) {
 // work back to idle, the loop's record of its end (failed, its span closed),
 // with fix.failed and an alert.
 func (e *Engine) failFix(ctx context.Context, w registry.PRWork, why string, release bool) {
+	l, _, _ := e.readLoop(w)
+	unstarted := l.Unstarted && w.Cycle <= 1 // fix_start_trouble.go: no turn of the loop went out
 	if err := e.reg.UpdatePRWork(ctx, w.ID, []string{w.Phase}, registry.PRWorkIdle, nil); err != nil {
 		e.log.Warn("fix lane: end a loop that failed", "work", w.ID, "err", err)
 		return
 	}
 	e.endSpan(w, causeFailed)
 	e.releaseLease(ctx, w)
+	e.noteDrainWait(w, "", "") // restart.go: an ended loop waits on no drain
 	delete(e.fixRuns, w.ID)
 	delete(e.fixNotes, w.ID)
 	e.dropParent(w)       // fix_parent.go: the loop's merge of the parent ends with it
@@ -831,5 +847,10 @@ func (e *Engine) failFix(ctx context.Context, w registry.PRWork, why string, rel
 		e.releaseFix(ctx, w, "", "its fix loop failed before its fixer's turn")
 	}
 	e.event(ctx, w.TaskID, "fix.failed", registry.PhaseFail, workKey(w)+": "+endedEarlyLead+why)
+	e.liftStartTrouble(ctx, w, false) // fix_start_trouble.go: the wait's attention lifts at the loop's end
+	if unstarted {                    // its backoff, and the failure said once per head and cause
+		e.failedStart(ctx, w, why)
+		return
+	}
 	e.alert(ctx, w.TaskID, workKey(w)+": "+endedEarlyLead+why)
 }

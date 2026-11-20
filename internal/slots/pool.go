@@ -281,12 +281,16 @@ func (m *Manager) provisionSteps(ctx context.Context, subject string, sl store.S
 
 // ensurePoolWorktree adds the slot's worktree on its placeholder branch at
 // origin/<base> unless git already lists the path, and records which it
-// did (noteTreeAdded).
+// did (noteTreeAdded). What an add cut short left at the path goes first
+// (clearAddLeftover), before the placeholder branch's check reads the list.
 func (m *Manager) ensurePoolWorktree(ctx context.Context, sl store.Slot, pool config.Pool) error {
 	if _, ok, err := m.listedWorktree(ctx, sl); err != nil {
 		return err
 	} else if ok {
 		return m.noteTreeAdded(ctx, sl, false)
+	}
+	if err := m.clearAddLeftover(ctx, sl); err != nil {
+		return err
 	}
 	if err := m.addPoolWorktree(ctx, sl, pool); err != nil {
 		return err

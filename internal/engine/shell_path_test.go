@@ -150,17 +150,27 @@ func TestTheShellPATHRetryEndsWithTheDaemon(t *testing.T) {
 // A daemon's stop waits for the retry of the login shell's PATH in flight
 // (shutdownWait bounds it), so a shell the retry asked is ended before the
 // process is: Run, stopped while the retry's shell hangs, returns only once
-// it ended. The stop's signal that it waits for the retry (shellWaiting)
-// comes from the wait itself, so the row needs no time: a stop that does not
-// wait for the retry never signals, and Run returns first, with the shell
-// still held.
+// it ended. The stop's wait (waitShellPATHRetry) tells a seam as it begins
+// to wait and another once the wait ended, so the row needs no time: a stop
+// that never waits tells neither and Run returns first, with the shell still
+// held, and a wait cut from between the two signals tells the second while
+// the shell is still held.
 func TestRunReturnsOnlyOnceTheShellPATHRetryInFlightEnds(t *testing.T) {
 	h := newHarness(t)
 	gate, started, waiting := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	waited := make(chan bool, 1)
 	var once sync.Once
 	release := func() { once.Do(func() { close(gate) }) }
 	t.Cleanup(release) // before the harness's cleanup, which waits for the retry and the run
 	h.e.shellWaiting = func() { close(waiting) }
+	h.e.shellWaited = func() { // whether the shell's gate was open when the wait ended
+		select {
+		case <-gate:
+			waited <- true
+		default:
+			waited <- false
+		}
+	}
 	retry := func(ctx context.Context, _ func(context.Context, ShellPATH)) {
 		close(started)
 		<-ctx.Done()
@@ -190,6 +200,14 @@ func TestRunReturnsOnlyOnceTheShellPATHRetryInFlightEnds(t *testing.T) {
 	default:
 	}
 	release()
+	select {
+	case open := <-waited:
+		if !open {
+			t.Fatal("the stop's wait for the retry of the login shell's PATH ended while its shell was still held")
+		}
+	case <-time.After(shutdownWait + 10*time.Second):
+		t.Fatal("the stop's wait for the retry of the login shell's PATH never ended once the retry did")
+	}
 	select {
 	case err := <-done:
 		if err != nil {

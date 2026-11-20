@@ -885,8 +885,11 @@ func (c *Client) BisectReset(ctx context.Context, repo, commit string) (bool, er
 // entries there, whose directory is gone, dir's included; a locked one
 // stays), and no other: never WorktreePrune, which would forget every stale
 // worktree of repo, one the operator keeps on a volume that is not mounted
-// now too. A worktree someone removed already, or a second discard, is
-// fine; a dir outside root is an error.
+// now too. dir's own registration goes even when an add cut short left it
+// locked as initializing (AddInterrupted: `git worktree remove --force
+// --force`, its folder there or not), which git would otherwise refuse to
+// add over; another locked one stays. A worktree someone removed already,
+// or a second discard, is fine; a dir outside root is an error.
 func (c *Client) WorktreeDiscard(ctx context.Context, repo, root, dir string) error {
 	if err := errors.Join(checkAbsPath(root), checkAbsPath(dir)); err != nil {
 		return err
@@ -894,13 +897,21 @@ func (c *Client) WorktreeDiscard(ctx context.Context, repo, root, dir string) er
 	if !below(root, dir) {
 		return fmt.Errorf("gitx: worktree %s is not below %s", dir, root)
 	}
-	if _, err := os.Lstat(dir); err == nil {
-		if err := c.WorktreeRemove(ctx, repo, dir, true); err != nil {
-			return err
-		}
-	}
 	list, err := c.WorktreeList(ctx, repo)
 	if err != nil {
+		return err
+	}
+	_, statErr := os.Lstat(dir)
+	switch own, ok := FindWorktree(list, dir); {
+	case ok && AddInterrupted(own):
+		err = c.worktreeRemoveLocked(ctx, repo, dir)
+	case statErr == nil:
+		err = c.WorktreeRemove(ctx, repo, dir, true)
+	}
+	if err != nil {
+		return err
+	}
+	if list, err = c.WorktreeList(ctx, repo); err != nil {
 		return err
 	}
 	for _, w := range list {

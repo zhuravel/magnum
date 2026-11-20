@@ -34,10 +34,19 @@ import (
 const remote = "origin"
 
 // Timeouts for the operations that can legitimately run long on a big repo.
+// worktreeTimeout is the switches', resets', diffs' and removes' in a
+// worktree; worktreeAddTimeout is `git worktree add`'s alone: it checks the
+// whole tree out, and one of a watched repository with 600 MB of images
+// took about 4 minutes on a busy machine, while several at once ran past 5
+// and each left its path in the way (ClearInterruptedAdd). The adds of a
+// clone run one at a time (lockAdds), so 20 minutes is five times that one
+// add; the caller's context (a round's, which an abort or a shutdown
+// cancels) ends it sooner.
 const (
-	fetchTimeout    = 5 * time.Minute
-	worktreeTimeout = 5 * time.Minute
-	cloneTimeout    = 30 * time.Minute
+	fetchTimeout       = 5 * time.Minute
+	worktreeTimeout    = 5 * time.Minute
+	worktreeAddTimeout = 20 * time.Minute
+	cloneTimeout       = 30 * time.Minute
 )
 
 var (

@@ -1192,6 +1192,10 @@ type FixRecord struct {
 	Loops, Cycle, Pushes, Threads int
 	LeftToYou                     bool
 	Owned, Running, Off           bool
+	// Starting says the factory's loop at work has sent no turn yet, and
+	// StartWait why it waits to start (fixwork.StartWait*).
+	Starting  bool
+	StartWait string
 }
 
 // fixFold is a PR's FixRecord as folded so far, and the id of the last

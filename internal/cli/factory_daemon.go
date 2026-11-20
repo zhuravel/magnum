@@ -385,6 +385,9 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 		// the Mac's boot time, which ends a drain for a reboot.
 		Build: engine.CurrentBuild(c.Version, "").Label(),
 		Boot:  func(ctx context.Context) (engine.BootID, error) { return engine.ReadBoot(ctx, quiet) },
+		// The scratch space its agents managers share: the engine counts
+		// each of its removals as work a restart would cut.
+		Scratch: sp,
 	}
 	// The tickets of intake: the [jira] site's client, reading with curl
 	// (the token on stdin, never in a pane).

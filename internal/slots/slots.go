@@ -234,15 +234,24 @@ func (m *Manager) step(ctx context.Context, subject, name string, fn func(ctx co
 // mirrored to the log at its level (execx.LogEvent); the others stay in the
 // registry only, as before (`magnum logs <slot>` shows them).
 func (m *Manager) event(ctx context.Context, subject, level, kind, msg string) {
-	msg = execx.Redact(msg)
-	if m.d.Log != nil && execx.EventLevel(level) >= slog.LevelWarn {
-		execx.LogEvent(m.d.Log, level, subject, kind, execx.Redact(fmt.Sprintf("slots: %s %s: %s", subject, kind, msg)))
+	m.record(ctx, store.Event{Level: level, Subject: &subject, Kind: kind, Message: msg})
+}
+
+// phaseEvent is event with a phase (begin, ok or fail), as steps records
+// its rows.
+func (m *Manager) phaseEvent(ctx context.Context, subject, level, kind, phase, msg string) {
+	m.record(ctx, store.Event{Level: level, Subject: &subject, Kind: kind, Phase: &phase, Message: msg})
+}
+
+// record appends ev, an event of event or phaseEvent, its message redacted.
+func (m *Manager) record(ctx context.Context, ev store.Event) {
+	ev.Message = execx.Redact(ev.Message)
+	subject := store.Deref(ev.Subject)
+	if m.d.Log != nil && execx.EventLevel(ev.Level) >= slog.LevelWarn {
+		execx.LogEvent(m.d.Log, ev.Level, subject, ev.Kind, execx.Redact(fmt.Sprintf("slots: %s %s: %s", subject, ev.Kind, ev.Message)))
 	}
-	_, err := m.d.Store.AppendEvent(context.WithoutCancel(ctx), store.Event{
-		Level: level, Subject: &subject, Kind: kind, Message: msg,
-	})
-	if err != nil {
-		m.logErr(ctx, err, "slots: event %s %s: %v", subject, kind, err)
+	if _, err := m.d.Store.AppendEvent(context.WithoutCancel(ctx), ev); err != nil {
+		m.logErr(ctx, err, "slots: event %s %s: %v", subject, ev.Kind, err)
 	}
 }
 

@@ -37,7 +37,11 @@ package factory
 //     unanswered, whose fixer's judgment of it is recorded for its text as
 //     it is now (an edit after the judgment is a new text the fixer never
 //     read: no answer), on your own open PR that the factory fixes, with
-//     [factory] fix "on".
+//     [factory] fix "on", and not while your stop holds the PR's head
+//     (fixwork.StopHold, fix_autofix_holds.go: your word to leave that head
+//     alone, which holds the answer and the review request until the head
+//     moves, magnum reviews it again or you ask for a fix; a failed start's
+//     backoff, no word of yours, holds neither).
 //   - Its threads. A thread is the review's when its first comment's
 //     pull_request_review_id is the review's id (github.ThreadComment.
 //     ReviewID, from the look's own read of the PR's threads: no read of its
@@ -204,10 +208,11 @@ type summaryRequest struct {
 // fixers judged to ask for nothing and whose review's threads all have
 // their answer, then asks its reviewer for a new review (the file's doc).
 // Each body it answered, or found answered by the very same reply, is
-// marked answered in read, so the look's items leave it out.
+// marked answered in read, so the look's items leave it out. Your stop's
+// hold of the PR's head holds both (the file's doc).
 func (e *Engine) answerSummaries(ctx context.Context, s *lookStep, read *externalRead) {
 	l := s.c.in.loop
-	if len(l.Judged) == 0 || e.d.Summaries == nil || !e.cfg.Factory.Fixes() {
+	if len(l.Judged) == 0 || e.d.Summaries == nil || !e.cfg.Factory.Fixes() || stopHoldsHead(s) {
 		return
 	}
 	w, fp := s.c.in.w, s.c.look.fixPR()
@@ -241,6 +246,17 @@ func (e *Engine) answerSummaries(ctx context.Context, s *lookStep, read *externa
 			"every one of its %s having an answer: %s", workKey(w), r.Author, r.URL, textx.Count(len(lines), "thread", "threads"), url))
 		e.askReviewAgain(ctx, w, fp, role.Identity, r, read.reviews)
 	}
+}
+
+// stopHoldsHead reports whether your stop holds the head of the look's
+// step s (its ledger's fixwork.StopHold, read as the verdict reads it: the
+// same head, and no review of magnum's posted since the stop).
+func stopHoldsHead(s *lookStep) bool {
+	reviewed := time.Time{}
+	if s.f.Sum != nil {
+		reviewed = s.f.Sum.At
+	}
+	return s.l.Stopped.Holds(s.f.PR.HeadSHA, reviewed)
 }
 
 // judgedAt reports whether judged holds a fixer's judgment that review

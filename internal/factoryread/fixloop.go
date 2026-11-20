@@ -121,6 +121,11 @@ type FixLoop struct {
 	HeldDiff     string
 	Unread       string
 	Look         fixwork.Ledger
+	// Unstarted says the loop has sent no turn yet (its record's unstarted),
+	// and StartWait is why it waits to start (fixwork.StartWait*), as its
+	// record says.
+	Unstarted bool
+	StartWait string
 }
 
 // Busy reports whether the loop holds an agent or a push (fixing,
@@ -161,9 +166,31 @@ func (l FixLoop) Starts() string {
 	return fixwork.QueuedFixNextTick
 }
 
+// Starting reports whether the loop waits to start: in phase fixing with
+// no turn sent yet (its record's unstarted). Its claim, its park of an
+// earlier fixer or a hold keeps it there, and no fixer works: every reader
+// says fixwork.StartingWord, never fixing.
+func (l FixLoop) Starting() bool { return l.Phase == registry.PRWorkFixing && l.Unstarted }
+
 // Doing is what the loop does now, in the factory's own words for the
-// states only its loop has (PhaseDoing).
-func (l FixLoop) Doing() string { return PhaseDoing(l.Phase, l.Cycle) }
+// states only its loop has (PhaseDoing), and "starting: <why>" while it
+// waits to start (Starting).
+func (l FixLoop) Doing() string {
+	if l.Starting() {
+		return fixwork.StartingWords(l.StartWait)
+	}
+	return PhaseDoing(l.Phase, l.Cycle)
+}
+
+// StateDoing is PhaseDoing of loop st (a fixwork.FixState, the factory's
+// or magnum's), and "starting: <why>" for the factory's loop that waits to
+// start (FixState.Starting).
+func StateDoing(st fixwork.FixState) string {
+	if st.Starting {
+		return fixwork.StartingWords(st.StartWait)
+	}
+	return PhaseDoing(st.Phase, st.Cycle)
+}
 
 // PhaseDoing is what a fix loop in phase at cycle does now, in the
 // factory's own words for the states only its loop has (ruling R5 of T7):
@@ -190,7 +217,8 @@ func PhaseDoing(phase string, cycle int) string {
 // the fixer works (role is the factory's fixer role; "fixing 1/3" with
 // none), "fixing 1/3 · confirming b2b2b2b" while its settle confirms the
 // push, "fixing 1/3 · local review" and "fixing 1/3 · pushing" in the
-// phases only the factory has; "" when the loop is not at work (Busy).
+// phases only the factory has, "starting 1/3" while it waits to start
+// (Starting); "" when the loop is not at work (Busy).
 func (l FixLoop) Short(role string) string {
 	if !l.Busy() {
 		return ""
@@ -198,7 +226,7 @@ func (l FixLoop) Short(role string) string {
 	if doing := l.Doing(); doing != "" {
 		role = doing
 	}
-	return fixwork.FixState{Cycle: l.Cycle, Cap: l.Cap, Role: role, Confirm: l.Confirm}.Short()
+	return fixwork.FixState{Cycle: l.Cycle, Cap: l.Cap, Role: role, Confirm: l.Confirm, Starting: l.Starting()}.Short()
 }
 
 // State is the loop as magnum's loop row has it (fixwork.FixState), for the
@@ -212,7 +240,7 @@ func (l FixLoop) Short(role string) string {
 func (l FixLoop) State(role string) fixwork.FixState {
 	return fixwork.FixState{Cycle: l.Cycle, Cap: l.Cap, Phase: l.Phase, Since: l.Head, Head: l.Head, By: l.By, Report: l.Report,
 		StartedAt: l.StartedAt, NeedsYou: l.NeedsYou, Answered: l.Answered, Role: role, Context: l.Context, OthersUnread: l.OthersUnread,
-		Carried: l.Carried, Confirm: l.Confirm}
+		Carried: l.Carried, Confirm: l.Confirm, Starting: l.Starting(), StartWait: l.StartWait}
 }
 
 // FixLoops are the factory's fix loops ReadFixLoops or ReadEveryFixLoop
@@ -421,6 +449,8 @@ type loopFile struct {
 	Defaults     []fixwork.DefaultCall `json:"defaults"`
 	OthersUnread string                `json:"others_unread"`
 	Ended        string                `json:"ended"`
+	Unstarted    bool                  `json:"unstarted"`
+	StartWait    string                `json:"start_wait"`
 	Attention    *struct {
 		Why      string    `json:"why"`
 		Cause    string    `json:"cause"`
@@ -478,6 +508,7 @@ func readWork(l paths.Layout, fl *FixLoop) {
 		fl.StartedAt, fl.By, fl.Report, fl.NeedsYou, fl.Answered = rec.StartedAt, rec.By, rec.Report, rec.NeedsYou, rec.Answered
 		fl.Carried, fl.Holds, fl.OthersUnread, fl.Ended = rec.Carried, rec.Holds, rec.OthersUnread, rec.Ended
 		fl.Defaults = rec.Defaults
+		fl.Unstarted, fl.StartWait = rec.Unstarted, rec.StartWait
 		if a := rec.Attention; a != nil {
 			fl.Attention = &FixAttention{Why: a.Why, Cause: a.Cause, At: a.At, Lifted: a.Lifted, Answered: a.Answered, Refused: a.Refused}
 		}
