@@ -1,6 +1,7 @@
 package factory
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -199,6 +200,63 @@ func TestATimeUpEndWhileTheRunWorksLetsTheNextLoopStartWithinTwoTicks(t *testing
 			}
 		})
 	}
+}
+
+// A park the loop's end owed, paid while the PR's next loop is queued (P3-1
+// of fixstart's review), parks the fixer and lets no checkout go, in either
+// kind: the PR's work runs again, so its checkout stays the PR's (the
+// release's rule), and the queued loop claims that checkout, its
+// assignment the same as at the old loop's end. Mutant: the payer's release
+// without its queued check (the checkout let go, then claimed afresh).
+func TestAParkDebtPaidWhileTheNextLoopIsQueuedKeepsTheCheckoutForIt(t *testing.T) {
+	for _, kind := range guardKinds {
+		t.Run(kind, func(t *testing.T) {
+			g := newGuardRig(t, kind)
+			w, run, dir := g.guardTimeUp()
+			held := g.assignmentOf(w.ID)
+			if held == 0 {
+				t.Fatal("the timed-out loop's checkout has no open assignment")
+			}
+			g.rt.endFixer(run, store.RunEnded, "", false)
+			g.push()
+			if q := g.queueFix(g.ref, g.head); q.Phase != registry.PRWorkQueued || g.parkOwed(w.ID) == nil {
+				t.Fatalf("the next loop is %s, the debt %+v; want it queued with the park owed", q.Phase, g.parkOwed(w.ID))
+			}
+			g.fixTick()
+			paid := g.events(0, "fix.park_paid")
+			if len(paid) != 1 || strings.Contains(paid[0].Text, "let go") || g.parksOf(w.ID) != 1 {
+				t.Fatalf("fix.park_paid %+v, %d parks; want the fixer parked once, no checkout let go", paid, g.parksOf(w.ID))
+			}
+			starts := g.rt.fixerStarts()
+			if len(starts) != 2 || starts[1].Checkout != dir {
+				t.Fatalf("fixer starts %+v, want the queued loop's turn in %s", starts, dir)
+			}
+			if got := g.assignmentOf(w.ID); got != held {
+				t.Fatalf("the checkout's assignment is %d, want %d still: the payer let the checkout go", got, held)
+			}
+		})
+	}
+}
+
+// assignmentOf is the open assignment of the checkout PR work id holds in
+// the agents store, 0 for none.
+func (g *guardRig) assignmentOf(id int64) int64 {
+	g.t.Helper()
+	sl, err := g.r.st.SlotByPR(g.ctx, g.owner(id).ID)
+	if errors.Is(err, store.ErrNotFound) {
+		return 0
+	}
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	a, err := g.r.st.OpenAssignmentBySlot(g.ctx, sl.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		return 0
+	}
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	return a.ID
 }
 
 // guardRig is the fix lane over the real copies (copiesRig): a claim and a

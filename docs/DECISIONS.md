@@ -33824,6 +33824,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
       or the debt dropped at beginLoop.
     - TestATimeUpEndParksTheFixerAndReleasesTheCheckoutOnceTheRunEnds (FS5's row A, through the real copies' guard,
       per-PR and fix copy, with no next loop): the debt not paid.
+    - TestAParkDebtPaidWhileTheNextLoopIsQueuedKeepsTheCheckoutForIt (the review's P3-1, through the real copies'
+      guard, per-PR and fix copy): the payer's release without its queued check. The debt is paid with no release,
+      and the queued loop claims the same checkout, its assignment unchanged. Before it, that mutant passed the
+      whole package: the queued loop claimed the checkout afresh at the same path.
   - The end-to-end row TestATimeUpEndWhileTheRunWorksLetsTheNextLoopStartWithinTwoTicks runs through the real
     copies' guard in both kinds of checkout. Either point alone lets the next loop start there. The first claim's
     park (point 1) parks the old fixer once its run ended. The debt's payer (point 2) does too, before the starts of
