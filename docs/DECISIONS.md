@@ -20271,7 +20271,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
     folder (each daemon's check before each folder only saves that read and sizing, so its row sees it in the
     log of a folder it cannot read). The agents manager's steps on the sweep's own context in place of
     context.WithoutCancel is no mutant a row can kill: its events are written on context.WithoutCancel
-    already (Manager.event).
+    already (Manager.event). A row holds the review daemon's stop on the sweep in flight: Run, stopped while
+    its start's sweep runs, returns only once the sweep ended (shutdown waits for sweepWG, within
+    shutdownWait); the harness's own wait for sweepWG hid the stop's.
   - Follow-ups, not done here (the review's P3-5): `CLAUDE_CODE_TMPDIR` goes to the kind named claude alone, so a
     custom kind that runs Claude gets `TMPDIR` alone (decide Claude by the kind's command, or a kind key); eval
     replays, the skill gate's replays and the learn and staging resolver panes get no folder (give them a
