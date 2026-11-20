@@ -474,13 +474,18 @@ autofix = "never"                 # never: a fix loop starts only when you ask f
                                   # waits, needs you, idle). A draft, a fork, a muted PR and one `magnum fix
                                   # --off` took out are left alone; `magnum pause` and [daemon] quiet_hours
                                   # hold its starts until they end. A review body or comment its reviewer
-                                  # edits in place asks anew, answered before or not. [[watch]] may override
+                                  # edits in place asks anew, answered before or not. In a manual_repos
+                                  # repository (open alone; never and own start nothing there by themselves)
+                                  # magnum's review of the head is no part of the loop: a person's item starts
+                                  # it on the other reviewers' items alone, with no re-review of the fixer's
+                                  # push, and `magnum fix` and f do the same. [[watch]] may override
 settle_quiet = "3m"               # autofix = "open": the reviewers of a head settled once the PR saw no activity
                                   # for this long ...
 settle_max = "20m"                # ... and every settle_checks check at the head is done, both waited for at most
                                   # this long after the head moved or, on an older head, after the PR's current
                                   # spell of activity began (at least settle_quiet). magnum's own review of the
-                                  # head is waited for without a cap
+                                  # head is waited for without a cap; in a manual_repos repository only a round
+                                  # of the head you asked for is (r), and it is never late
 # settle_checks = []              # check names (a check run's or its workflow's, any case) the settle waits for
                                   # at the head, e.g. ["pronto"]; one the head does not have is not waited for
 magnum_late_after = "2h"          # autofix = "open": a head magnum has not reviewed this long after its round was
@@ -1356,7 +1361,10 @@ stages = [
 # skip_cross_repository = true
 # skip_departed_authors = true          # skip branch PRs whose author (not a bot) is no longer an owner, member or collaborator (left the org)
 # manual_repos = ["example"]            # repositories of the watch (names, no owner or glob) shown on the board but
-#                                       # reviewed only when you ask (magnum review, r/R, the picker); default: none
+#                                       # reviewed only when you ask (magnum review, r/R, the picker); default: none.
+#                                       # On your own PR there magnum's review is no part of a fix loop: `magnum fix`,
+#                                       # f and autofix = "open" answer the other reviewers' items without it, and
+#                                       # ask no re-review of the fixer's push
 # burst_pushes = 0                      # overrides [daemon] burst_quiet_period / burst_pushes / burst_window
 # skip_trivial_deltas = []              # overrides [daemon] skip_trivial_deltas ([] = re-review every push)
 # rereview_min_lines = 0                # overrides [daemon] rereview_min_lines / rereview_max_wait (0: no threshold)

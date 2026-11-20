@@ -34408,6 +34408,90 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - No migration (the loop's record and a file in the PR work's folder), no new key, no new dependencies. Daemons:
     `magnum factory install --drain` for the factory's code, its fix prompt and skill; `magnum daemon-restart --drain`
     for magnum's daemon's copy of the fix skill and the CLI's status card (magnum's engine is unchanged).
+- **A person's review on your own PR in a manual repository** (2026-11-20, the operator's decision of the same day,
+  which he may still change). The live case: a repository in its watch's `manual_repos`, which magnum shows on the
+  board but reviews only when asked; the operator's own PR there had a colleague's review that requested changes, with
+  threads. `f` refused before asking the daemon ("magnum has not reviewed this PR: nothing to fix"), `magnum fix` is
+  refused on a head magnum has not reviewed, and `autofix = "open"` did not help: the look waited for magnum's review
+  of the head without a cap, which never comes there by itself. So a person's review on his own PR in a manual
+  repository was never answered by the fixer, by hand or by itself; he asked that `f` work there, and that magnum
+  watch such PRs and answer people's reviews by itself.
+  - The decision. In a manual repository magnum's own review is no part of a fix loop: he made the repository manual
+    so that magnum does not review it by itself. The fixer answers the other reviewers' items alone, as it already does
+    after a magnum review that found nothing; magnum reviews such a PR only when he asks (`r`, `magnum review`), as
+    before. Every own PR's fix loop is the factory's (`magnum fix --handover all`, HF1 (a)), so the factory builds the
+    behaviour, and magnum's engine changes only words.
+  - Which PRs (HF2, HF3). Your own PR of a repository in its watch's `manual_repos`, with no review of magnum's that
+    stands at its head: its own head's, or an older head's whose verdict the head kept (FixLook.Stands, the board's
+    rule and reviewStood's); a review of an older head counts as none, and its findings (and magnum's rebuttals in its
+    threads) are neither work nor a wait. magnum stores such a PR as ineligible with "manual repository
+    (manual_repos)", which eligibility.Classify checks right after muted, so that reason hides every later filter: the
+    factory covers the PR only when Classify with the manual rule waived lets it through (factory/fix_manual.go,
+    manualCovers; the engine's manualHandover), never by the reason's text: a bot's PR, a skip_authors author's, one
+    with a skip_labels label, a draft, a fork's, a departed author's, and yours where include_own is false stay off.
+  - The ask (factory/fix_manual.go, fix_lane.go fixAskable, fix_others.go). `magnum fix` and the board's `f` on such a
+    PR go through the others-alone path: othersOrMerge reads the other reviewers' items at the ask and starts a loop
+    when one waits, else the merge of a base the PR conflicts with, else refuses in words that say no other reviewer
+    waits ("nothing to fix: no other reviewer's thread or comment waits for an answer at a1b2c3d (a manual
+    repository, which magnum reviews only when you ask)"). Someone else's PR is refused. The ask records NoReview
+    (ask.json), and the start drops the queued fix once magnum's review of the head stands (you asked `r` meanwhile:
+    its findings come first) or the PR left the manual rule's cover (unreviewedStands). `--decide` takes such a PR too.
+    A review of magnum's that stands at the head makes the loop today's, with its findings and the re-review.
+  - The turn (HF6; fix_session.go fixerInput, prompts/fix.md, skills/magnum-fix/SKILL.md). The loop's record says
+    NoReview: the run's PR carries no review (withoutReview), magnum's files of an older head's review are not placed
+    beside the report, the prompt's new branch (FixPromptInput.NoReview) names the PR, the external file and the head
+    alone, and the skill's new paragraph "A turn without a review" says the external items, a conflict's merge and the
+    description are the whole work, steps 1, 2, 4 and 5 are skipped, step 3 checks the prompt's head ("the checkout is
+    not at the prompt's head"), and no re-review follows. The skill's rules for magnum's findings are unchanged. The
+    engine renders prompts/fix.md too and never sets NoReview: its prompts render the same bytes (a row cuts the branch
+    out and compares).
+  - The loop's end (fix_settle.go, fix_manual.go unreviewedPushed). No re-review of magnum's is asked: after the
+    fixer's push the pushed head joins the factory's pushes and the loop ends, needing you for its calls, quietly
+    otherwise ("no re-review of magnum's follows in a manual repository"). The answer under a colleague's change
+    request and the new review request (fix_summary.go) are the look's, once every thread of the review has its answer
+    (HF5: the look's read no longer waits for magnum to be done at the head there). The next person's review or comment
+    starts a new loop; what stops a second loop on the same items is the look's handed rule (HF7, rule 8): an item the
+    fixer left you stays handed, and the PR needs you on it.
+  - The look (HF4; fixwork.Facts.Manual, fix_open.go, fix_open_read.go). In a manual repository rule 5 waits only
+    for a round of the head that is queued or running (you asked for it), and never late, so magnum_late_after never
+    fires there; rule 6 waits for no reply round; no review of magnum's at the head needs you for nothing; and the read
+    of GitHub is wanted while no round runs. Once settled (settle_quiet and settle_checks, within settle_max), a
+    person's thread, review body or comment that waits starts a loop on the others alone, with every guard autofix =
+    "open" has: own PRs, no draft, no fork, not muted, `magnum fix --off`, hands_off_after_push, autofix_max_loops,
+    quiet_logins and quiet_markers, quiet hours and `magnum pause`, and the stop hold of a head. A watch's or the
+    pipeline's `autofix = "never"` or `"own"` leaves manual repositories as they were: the look covers "open" alone.
+  - The local review (HF9). The factory's local review of the fixer's commits (HoldPush) runs in such a loop as in
+    any: it checks the fixer's own commits before the push and posts nothing on GitHub, so it is no review of magnum's
+    of the PR; its round's text names the other reviewers' items, and a safe stop at its cap says no re-review follows.
+  - Words (HF8). No answer, plan, event, end of a loop or screen line says "magnum's review of <sha> found nothing"
+    where there is no review: fix_others.go's `alone` words both cases.
+  - magnum's side (HF1 (a); engine/fix_manual.go). A PR magnum still fixes (a handover that waits for its work in
+    flight, or one handed back), own, in a manual repository, covered with the manual rule waived and with no review of
+    magnum's at its head, is refused by `magnum fix` in words that name `magnum fix --handover <pr>`, and magnum's
+    look leaves it off with fixwork.OpenOffManual, whose words name the handover; no other loop logic changed there.
+    The board (tui rowacts.go, PRBoardRow.Manual from the watch's manual_repos, `manual` in `magnum prs --json`) no
+    longer refuses `f` on your own PR of
+    a manual repository with no review of magnum's at its head, nor with the head moved past magnum's review: the
+    daemon decides, and its refusal shows in the footer as before. The status comment is unchanged (magnum posts none
+    on an ineligible PR).
+  - Not built: magnum's attention on such a PR. The factory raises a PR's attention on magnum's row only for a
+    reviewed PR, and magnum refuses the raise of an ineligible one, so a loop's end that needs you, and the look's
+    leftovers, show in the factory's verdict, its event and its alert, not as magnum's needs attention.
+  - Rows: TestFixOnAnOwnPRInAManualRepositoryAnswersAColleaguesReviewWithoutMagnumsReview,
+    TestFixInAManualRepositoryWithNoOtherReviewerWaitingIsRefused,
+    TestAnOlderHeadsReviewInAManualRepositoryIsNoReviewOfTheHead, TestTheLoopInAManualRepositoryAsksNoMagnumReReview, TestAutofixOpenAnswersAColleaguesReviewInAManualRepository,
+    TestAManualRepositorysLookKeepsEveryGuard, TestAManualRepositoryCoversYourOwnPRsItsWatchsOtherFiltersLetThrough,
+    TestANonManualRepositoryStillWaitsForMagnumsReview, TestANonManualRepositoryStillNeedsMagnumsReview,
+    TestTheSummaryAnswerGoesOutInAManualRepositoryWithoutMagnumsReview,
+    TestAManualRepositorysHandedThreadNeedsYouAndANewCommentStartsALoop, TestTheLocalReviewRunsInAManualRepositorysLoop
+    (internal/factory); TestAManualRepositorysLookWaitsForNoReviewOfMagnums, ...ForNoReplyRound,
+    ...ForTheRoundYouAskedFor (internal/fixwork); TestTheEnginesFixPromptsRenderTheSameBytesWithTheNoReviewBranch
+    (internal/agents); TestFixOnAManualRepositorysPRMagnumFixesNamesTheHandover,
+    TestTheLookOfAManualRepositorysPRMagnumFixesNamesTheHandover (internal/engine);
+    TestFOnYourOwnPRInAManualRepositoryWithNoReviewAsksTheDaemon (internal/tui).
+  - No migration, no new key, no new dependencies. Daemons: `magnum factory install --drain` for the factory's code,
+    its fix prompt and skill; `magnum daemon-restart --drain` for magnum's copy of the fix skill and its refusal and
+    look words; the board and `magnum fix`'s help come with the build.
 
 ## Learned rules
 
