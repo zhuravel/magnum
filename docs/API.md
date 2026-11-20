@@ -25822,6 +25822,12 @@ var ErrTreeTooLarge = errors.New("gitx: tree too large to list")
 
 FUNCTIONS
 
+func AddInterrupted(w Worktree) bool
+    AddInterrupted reports whether git's entry w is an add's that was cut short:
+    locked as "initializing", which git writes before the checkout and removes
+    after it. Such an entry is no worktree to keep: ClearInterruptedAdd clears
+    it.
+
 func Env(mutates bool) map[string]string
     Env returns the environment gitx sets on its git commands: no credential
     prompt, the clone's hooks off (core.hooksPath=/dev/null), the objects as
@@ -26011,6 +26017,26 @@ func (c *Client) ChangedUnder(ctx context.Context, dir, base, head string, paths
     taken literally, or "**/<name>" in any directory): what head changes there
     since its merge base with base, whatever base did since. One git diff;
     nil when head leaves them all alone.
+
+func (c *Client) ClearInterruptedAdd(ctx context.Context, mainClone, path string, o LeftoverOptions) error
+    ClearInterruptedAdd clears what a `git worktree add` of path by mainClone
+    that was cut short left there (leftoverState), so the next add of the path
+    succeeds; the caller adds right after it. A path that is missing, an empty
+    folder or a worktree git lists and can use is left to the caller (nil;
+    an entry git can prune is the caller's prune). A leftover is removed,
+    between Event's begin and its ok or fail, only when it is below o.Within
+    (and the clone is not in it), o.Live passes, and no file in it is newer than
+    leftoverSpan after its .git file (or its admin folder's lock): a worktree a
+    clone-wide prune forgot looks like a leftover, and may hold someone's work.
+    Its files go first and its .git file last, so a removal cut short leaves
+    a folder this rule still knows, then the folder, then the path's own admin
+    entry where git still lists one (`git worktree remove --force --force
+    <path>`, never the clone-wide prune). Anything else at the path stays,
+    and the error (*PathInTheWayError) names it and what to do: a file,
+    a folder with no .git, a .git folder (a clone), a .git that names another
+    clone's admin folder or another worktree's. It runs under the clone's add
+    lock (lockAdds), so an add in flight in either daemon is never taken for a
+    leftover. A dry run removes nothing.
 
 func (c *Client) Clone(ctx context.Context, repoURL, dest string) error
     Clone clones url into the absolute path dest (parents are created). URLs
@@ -26723,7 +26749,12 @@ func (c *Client) WorktreeAdd(ctx context.Context, mainClone, path, ref string, d
     With detach it is a detached HEAD at ref; with branch it creates that new
     branch at ref without upstream tracking; with neither, git decides (a branch
     name checks the branch out, anything else detaches). Callers that must be
-    idempotent check WorktreeList first, since git refuses an existing path.
+    idempotent check WorktreeList first, since git refuses an existing path,
+    and ClearInterruptedAdd before it, since an add cut short leaves its path
+    in the way. The adds of one clone run one at a time, in every process
+    of magnum's (lockAdds; ctx bounds the wait), each with its own limit
+    (worktreeAddTimeout), and git runs with LC_ALL=C, so its lock reason while
+    it adds is "initializing" (AddInterrupted).
 
 func (c *Client) WorktreeDiscard(ctx context.Context, repo, root, dir string) error
     WorktreeDiscard removes the worktree at dir of repo, modified and
@@ -26731,9 +26762,12 @@ func (c *Client) WorktreeDiscard(ctx context.Context, repo, root, dir string) er
     the directory of worktrees dir is in (the worktree list's prunable entries
     there, whose directory is gone, dir's included; a locked one stays), and no
     other: never WorktreePrune, which would forget every stale worktree of repo,
-    one the operator keeps on a volume that is not mounted now too. A worktree
-    someone removed already, or a second discard, is fine; a dir outside root is
-    an error.
+    one the operator keeps on a volume that is not mounted now too. dir's own
+    registration goes even when an add cut short left it locked as initializing
+    (AddInterrupted: `git worktree remove --force --force`, its folder there
+    or not), which git would otherwise refuse to add over; another locked one
+    stays. A worktree someone removed already, or a second discard, is fine;
+    a dir outside root is an error.
 
 func (c *Client) WorktreeList(ctx context.Context, mainClone string) ([]Worktree, error)
     WorktreeList returns every worktree of the repository, the main one first.
@@ -26824,6 +26858,24 @@ type Hunk struct {
     A hunk that only removes lines has Count 0 and sits after line Start (0:
     at the top of the file).
 
+type LeftoverOptions struct {
+	// Within is the folder the slot or copy owns: the path must be below it,
+	// and the removal goes through an os.Root opened there, so it never
+	// reaches a path outside it, through a link or otherwise. Empty: nothing
+	// is removed.
+	Within string
+	// Live, when set, refuses the removal while a session, pane or process
+	// works in the folder (the slot's or copy's own guard); its error is
+	// returned, wrapped.
+	Live func(ctx context.Context) error
+	// Event, when set, records the removal: phase "begin", then "ok" or
+	// "fail", at level info, warn or error, with a message that names the
+	// path, its size and its state, never its files.
+	Event func(phase, level, msg string)
+}
+    LeftoverOptions are the guards of ClearInterruptedAdd's removal and its
+    record, from the caller that owns the path.
+
 type ListedCommit struct {
 	SHA     string
 	Parents []string
@@ -26842,6 +26894,16 @@ type MergeMessage struct {
     "CONFLICT (contents)", ConflictBinary, ConflictRenameRename, "CONFLICT
     (modify/delete)" and so on), and the paths it is about, in git's order.
     Its text, for people, is not kept.
+
+type PathInTheWayError struct {
+	Path string
+	Why  string
+}
+    PathInTheWayError is ClearInterruptedAdd's refusal: something at the path
+    that no interrupted add of the clone left, or a leftover its guards keep.
+    It names the path and what to do.
+
+func (e *PathInTheWayError) Error() string
 
 type Remote struct {
 	Host  string // lower-cased, e.g. github.com
