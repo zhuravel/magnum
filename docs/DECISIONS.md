@@ -34470,8 +34470,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - The look (HF4; fixwork.Facts.Manual, fix_open.go, fix_open_read.go). In a manual repository rule 5 waits only
     for a round of the head that is queued or running (you asked for it, or a GitHub review request of magnum's login
     queued it: engine/requested.go), and never late, so magnum_late_after never fires there; its wait says only what
-    the PR's state shows, "magnum reviews a1b2c3d", naming no one who asked (the fix round's P3-2); rule 6 waits for no reply round; no review of magnum's at the head needs you for nothing; and the read
-    of GitHub is wanted while no round runs. Once settled (settle_quiet and settle_checks, within settle_max), a
+    the PR's state shows, "magnum reviews a1b2c3d", naming no one who asked (the fix round's P3-2); rule 6 waits for
+    no reply round; no review of magnum's at the head needs you for nothing; and the read of GitHub is wanted while no
+    round runs. Once settled (settle_quiet and settle_checks, within settle_max), a
     person's thread, review body or comment that waits starts a loop on the others alone, with every guard autofix =
     "open" has: own PRs, no draft, no fork, not muted, `magnum fix --off`, hands_off_after_push, autofix_max_loops,
     quiet_logins and quiet_markers, quiet hours and `magnum pause`, and the stop hold of a head. A watch's or the
@@ -34521,14 +34522,15 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestANonManualRepositoryStillWaitsForMagnumsReview, TestANonManualRepositoryStillNeedsMagnumsReview,
     TestTheSummaryAnswerGoesOutInAManualRepositoryWithoutMagnumsReview,
     TestAManualRepositorysHandedThreadNeedsYouAndANewCommentStartsALoop, TestTheLocalReviewRunsInAManualRepositorysLoop,
-    TestANeedsYouEndInAManualRepositoryAsksMagnumForNoAttention, TestANeedsYouEndOnAReviewedPRStillRaisesMagnumsAttention,
+    TestANeedsYouEndInAManualRepositoryAsksMagnumForNoAttention,
+    TestANeedsYouEndOnAReviewedPRStillRaisesMagnumsAttention,
     TestTheAttentionAFactoryKeepsIsTheLooksUntilAPush,
     TestASafeStopInAManualRepositorysLoopNamesTheLocalReviewsFindingsAtItsEnd,
     TestAManualRepositorysLookCountsNoItemOfAnOlderReviewOfMagnums, TestATurnWithNoReviewPlacesNoFileOfAnOlderReview,
     TestAQueuedFixOnAHeadMagnumHasNotReviewedIsDroppedOnceThatChanges,
     TestDecideOnAManualRepositorysPRWithNoReviewQueuesALoopOnTheOthers,
-    TestTheDropOfAQueuedFixWithNoReviewAfterAPushNamesNoReview, TestAHandFixOfYourOwnDraftInAManualRepositoryAnswersTheOthers
-    (internal/factory);
+    TestTheDropOfAQueuedFixWithNoReviewAfterAPushNamesNoReview,
+    TestAHandFixOfYourOwnDraftInAManualRepositoryAnswersTheOthers (internal/factory);
     TestFixCallsAloneAsksForTheFixersCallsAndNothingElse (internal/attention);
     TestAManualRepositorysLookWaitsForNoReviewOfMagnums, ...ForNoReplyRound,
     ...ForTheRoundYouAskedFor, TestAManualRepositorysWaitOnARoundNamesNoOneWhoAskedForIt,
