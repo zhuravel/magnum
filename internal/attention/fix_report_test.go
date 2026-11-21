@@ -63,6 +63,35 @@ func TestFixAsksOnlyForWhatTheFixerLeft(t *testing.T) {
 	}
 }
 
+// A fix loop's end that asks for the fixer's calls and nothing else (named,
+// counted or as calls) is told from one with words of its own before them
+// (the factory's local review's leftovers at its cap in a manual
+// repository, a re-review that did not post) and from one that asks for
+// something else (a cap, a failed run): the factory's look holds the PR by
+// the attention it kept of the others alone.
+func TestFixCallsAloneAsksForTheFixersCallsAndNothingElse(t *testing.T) {
+	const report = "/state/reviews/example/shop/7/a1a1a1a1a1a1/fx-fixer.md"
+	thread := "https://github.com/example/shop/pull/7#discussion_r4322458360"
+	calls := []FixCall{FixedCall("4322458360", thread, "b2b2b2b", false)}
+	const leftovers = "fix: the fixer pushed b2b2b2b with 1 finding of the factory's local review left at its cap, which no re-review of " +
+		"magnum's reads in a manual repository: P2 app/models/offer.rb:50 the total skips the last item (read /state/local-review-2.json)"
+	for msg, want := range map[string]bool{
+		"fix: 1 finding needs your call: " + report:                                               true,
+		"fix: 2 findings need your call (2101 P1 app/a.rb:42, 5485002407 description): " + report: true,
+		"fix: " + FixCallsText(calls, "", report):                                                 true,
+		leftovers: false,
+		leftovers + "; " + FixCallsText(calls, "", report):                                                   false,
+		"fix loop ended: the re-review did not post (error); " + FixCallsText(calls, "", report):             false,
+		"fix: 1 finding needs your call: " + report + "\nthe other reviewers' threads and comments were cut": false,
+		"5 fix cycles (14 on this PR), 3 findings left: 1 new, 0 missed earlier, 2 fallout: " + report:       false,
+		"fix run failed: the fixer's push failed: " + report:                                                 false,
+	} {
+		if got := FixCallsAlone(msg); got != want {
+			t.Errorf("FixCallsAlone(%q) = %v, want %v", msg, got, want)
+		}
+	}
+}
+
 // The factory's look raises other items while a fix loop held for you
 // still asks its calls: the raise names the calls after its links, and the
 // PR's attention reads both, for the board, `magnum status` and the factory

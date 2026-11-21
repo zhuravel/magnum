@@ -34474,17 +34474,33 @@ skill versions); people add theirs to the sections before it, at the end of the 
     a manual repository with no review of magnum's at its head, nor with the head moved past magnum's review: the
     daemon decides, and its refusal shows in the footer as before. The status comment is unchanged (magnum posts none
     on an ineligible PR).
-  - Not built: magnum's attention on such a PR. The factory raises a PR's attention on magnum's row only for a
-    reviewed PR, and magnum refuses the raise of an ineligible one, so a loop's end that needs you, and the look's
-    leftovers, show in the factory's verdict, its event and its alert, not as magnum's needs attention.
+  - magnum's attention on such a PR (the fix round's P3-5, HY1; factory/fix_manual.go keptHead and keptAttention,
+    fix_loop.go raiseAttention). magnum's engine raises the factory's attention on a reviewed PR alone, so it refused
+    each raise at a loop's end that needs you on an ineligible PR of a manual repository, and the factory said a failed
+    fix.attention every time. The factory now asks for none there: the loop's record keeps the attention
+    (loopAttention.Kept, the PR's head then), and the look takes it as the PR's attention of kind fix (rule 2, "needs
+    your attention (fix)") while the PR's head is that one or one the factory pushed; someone else's push moves the PR
+    on, as it moves magnum's row out of an attention. An end that asks for the fixer's calls alone
+    (attention.FixCallsAlone) is no such attention: its calls are in the items the loop was handed, which the handed
+    rule (rule 8) holds, and a person's new item starts the next loop beside them (HF7). The end's event and alert are
+    as before, and the board shows the factory's verdict on your own PRs it fixes. Rejected: magnum taking the raise on
+    an ineligible PR whose owner row names the factory, since every exit from needs attention would start magnum's
+    rounds there by itself (the factory's lift goes to claimable when the reviewed head is not the head and then gives
+    the replies their round; fix_decide, fix_open_needs and fix_done go to reviewed; retry_parked, shell_hold,
+    shared_failure and late_result sweep every PR that needs attention). magnum's engine does not change for it. Open:
+    `magnum fix --done` cannot lift a kept attention (the CLI takes what you saw from magnum's row, which has none); a
+    push, `magnum fix` or the next loop moves the PR on.
   - Rows: TestFixOnAnOwnPRInAManualRepositoryAnswersAColleaguesReviewWithoutMagnumsReview,
     TestFixInAManualRepositoryWithNoOtherReviewerWaitingIsRefused,
     TestAnOlderHeadsReviewInAManualRepositoryIsNoReviewOfTheHead, TestTheLoopInAManualRepositoryAsksNoMagnumReReview, TestAutofixOpenAnswersAColleaguesReviewInAManualRepository,
     TestAManualRepositorysLookKeepsEveryGuard, TestAManualRepositoryCoversYourOwnPRsItsWatchsOtherFiltersLetThrough,
     TestANonManualRepositoryStillWaitsForMagnumsReview, TestANonManualRepositoryStillNeedsMagnumsReview,
     TestTheSummaryAnswerGoesOutInAManualRepositoryWithoutMagnumsReview,
-    TestAManualRepositorysHandedThreadNeedsYouAndANewCommentStartsALoop, TestTheLocalReviewRunsInAManualRepositorysLoop
-    (internal/factory); TestAManualRepositorysLookWaitsForNoReviewOfMagnums, ...ForNoReplyRound,
+    TestAManualRepositorysHandedThreadNeedsYouAndANewCommentStartsALoop, TestTheLocalReviewRunsInAManualRepositorysLoop,
+    TestANeedsYouEndInAManualRepositoryAsksMagnumForNoAttention, TestANeedsYouEndOnAReviewedPRStillRaisesMagnumsAttention,
+    TestTheAttentionAFactoryKeepsIsTheLooksUntilAPush (internal/factory);
+    TestFixCallsAloneAsksForTheFixersCallsAndNothingElse (internal/attention);
+    TestAManualRepositorysLookWaitsForNoReviewOfMagnums, ...ForNoReplyRound,
     ...ForTheRoundYouAskedFor (internal/fixwork); TestTheEnginesFixPromptsRenderTheSameBytesWithTheNoReviewBranch
     (internal/agents); TestFixOnAManualRepositorysPRMagnumFixesNamesTheHandover,
     TestTheLookOfAManualRepositorysPRMagnumFixesNamesTheHandover (internal/engine);

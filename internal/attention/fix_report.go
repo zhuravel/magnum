@@ -201,3 +201,14 @@ func fixDoneFits(line, rest string) bool {
 	loc := fixYourCallRe.FindStringIndex(line)
 	return loc != nil && loc[0] == 0
 }
+
+// FixCallsAlone reports whether msg, a fix job's message, asks the author
+// for the calls of what its fixer left them and nothing else: none of the
+// loop's own words before them and nothing under them, as `magnum fix
+// --done` takes them (fixDoneFits). A loop that ended otherwise, or with
+// words of its own before its calls (its local review's leftovers, its cap,
+// a failed run), asks for more.
+func FixCallsAlone(msg string) bool {
+	line, rest, _ := strings.Cut(msg, "\n")
+	return fixDoneFits(line, rest)
+}

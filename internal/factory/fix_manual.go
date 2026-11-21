@@ -30,7 +30,15 @@ package factory
 // the fixer left you stays handed (the look's rule 8). A review of magnum's
 // that stands at the head (you asked with r) makes the loop today's, with
 // magnum's findings and the re-review. The factory's local review of the
-// fixer's commits (HoldPush) runs as in every loop: it posts nothing.
+// fixer's commits (HoldPush) runs as in every loop: it posts nothing. A
+// loop's end that needs you asks magnum to raise nothing on an ineligible
+// PR of a manual repository, whose row takes no attention of the
+// factory's (magnum's engine raises it on a reviewed PR alone): the factory
+// keeps it (loopAttention.Kept, keptHead), and the look's verdict says it
+// as the PR's attention (rule 2: keptAttention) while the PR's head is the
+// one the end kept it at or one the factory pushed, beside the end's event
+// and its alert; an end that asks for the fixer's calls alone is held by
+// the handed rule instead, as the items they are in.
 
 import (
 	"cmp"
@@ -39,6 +47,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/eligibility"
 	"github.com/zhuravel/magnum/internal/factory/registry"
@@ -181,4 +190,48 @@ func (e *Engine) unreviewedPushed(ctx context.Context, w registry.PRWork, l fixL
 	e.endFixLoop(ctx, w, loopEnding{kind: "fix.ended", msg: fmt.Sprintf("the fix loop ends: the fixer pushed %s and answered the other "+
 		"reviewers' items; no re-review of magnum's follows in a manual repository (`magnum review %s` reviews it)", textx.ShortSHA(t.Confirmed),
 		key)})
+}
+
+// keptHead is PR work w's head as magnum's registry has it when magnum's row
+// of the PR takes no attention of the factory's: an ineligible PR of a
+// manual repository (magnum's engine raises the factory's attention on a
+// reviewed PR alone, and such a PR is reviewed only when you ask). The
+// loop's end then keeps its attention (raiseAttention: loopAttention.Kept).
+// "" for any other PR, and when magnum's registry cannot be read: the raise
+// is asked as before, and magnum answers it.
+func (e *Engine) keptHead(ctx context.Context, w registry.PRWork) string {
+	if !e.manualRepo(w.Repo) || e.d.Fixes == nil {
+		return ""
+	}
+	look, err := e.d.Fixes.FixLook(ctx, PRRef{Repo: w.Repo, Number: w.Number})
+	if err != nil || !look.Found || look.PR.State != store.PRIneligible {
+		return ""
+	}
+	return look.PR.HeadSHA
+}
+
+// keptAttention is the message of the attention the end of in's loop kept
+// (loopAttention.Kept), as magnum would store it (fixwork.AttentionMessage),
+// while it stands: the loop is held for you with it, not lifted, and pr's
+// head is the head it was kept at or one the factory pushed (magnum's poll
+// may read the end's push after the end); someone else's push moves the PR
+// on, as it moves magnum's row out of an attention. The look takes it as
+// the PR's attention of kind fix (lookFacts), so its verdict needs you
+// (rule 2) as for every other end that needs you. An end that asks for the
+// fixer's calls alone (attention.FixCallsAlone) is not taken: its calls are
+// in the other reviewers' items the loop was handed, which the look's
+// handed rule (rule 8) holds, and a new item of a person's starts the next
+// loop beside them. "" for none.
+func keptAttention(in lookInput, pr store.PR) string {
+	a := in.loop.Attention
+	switch {
+	case !in.hasLoop || in.w.Phase != registry.PRWorkHeld || a == nil || a.Kept == "" || !a.Lifted.IsZero() || !in.loop.leftToYou():
+		return ""
+	case pr.HeadSHA != a.Kept && !slices.ContainsFunc(in.w.Pushed, func(p fixwork.CIPush) bool { return p.Head == pr.HeadSHA }):
+		return ""
+	}
+	if msg := fixwork.AttentionMessage(a.Why); !attention.FixCallsAlone(msg) {
+		return msg
+	}
+	return ""
 }

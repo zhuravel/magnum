@@ -60,11 +60,11 @@ func (e *Engine) lookRead(ctx context.Context, s *lookStep, reads *int) {
 	f.Items = append(slices.Clone(l.Read.Others), fixwork.MagnumItemsOf(mine, f.Sum, handed, openFixConflict(l.Conflict, pr.HeadSHA),
 		pr.HeadSHA, optional, f.Described)...)
 	if f.Attention == attention.KindFix && !f.Failed && len(f.Cut) == 0 { // your decisions answer the fixer's calls
-		msg, decided := store.Deref(pr.LastError), func(root int64) bool { return fixwork.DecisionOf(f.Items, root) }
+		msg, decided := s.attn, func(root int64) bool { return fixwork.DecisionOf(f.Items, root) } // magnum's row's, or one a loop's end kept
 		f.Decided = fixwork.CallsDecided(msg, decided)
 		// the calls you did not decide wait beside a loop on other work, which carries them to its end
 		if calls, ok := fixwork.CallsBeside(msg, decided); ok && !f.Decided {
-			if carry, ok := besideCarry(s.c.look.Repo, pr, calls); ok {
+			if carry, ok := besideCarry(s.c.look.Repo, pr, msg, calls); ok {
 				f.Calls, s.beside = calls, carry
 			}
 		}
@@ -192,13 +192,14 @@ func lookOptional(calls []fixwork.OptionalCall, mine []fixwork.MagnumThread, sum
 
 // besideCarry is what a loop beside calls carries of them (the engine's
 // besideCarry, for T4d.2's start), calls being the fixer's decision calls
-// of pr's attention (repo's) that wait beside it: one group of the entries
-// that make them again (fixwork.CallEntry) under the report the attention
-// names. ok is false when the group would not ask exactly these calls again
-// at the loop's end (a call in the older words, a thread the files cannot
-// place): the attention then holds the start, as before.
-func besideCarry(repo store.Repo, pr store.PR, calls []attention.FixCall) ([]fixwork.FixCarry, bool) {
-	report := attention.FixReport(store.Deref(pr.LastError))
+// of pr's attention (repo's; its message msg: lookStep.attn) that wait
+// beside it: one group of the entries that make them again
+// (fixwork.CallEntry) under the report the attention names. ok is false
+// when the group would not ask exactly these calls again at the loop's end
+// (a call in the older words, a thread the files cannot place): the
+// attention then holds the start, as before.
+func besideCarry(repo store.Repo, pr store.PR, msg string, calls []attention.FixCall) ([]fixwork.FixCarry, bool) {
+	report := attention.FixReport(msg)
 	if report == "" || len(calls) == 0 {
 		return nil, false
 	}

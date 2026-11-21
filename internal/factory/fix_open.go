@@ -55,6 +55,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/factory/registry"
@@ -120,11 +121,15 @@ type openCand struct {
 // again marks the decision a queued fix of the look's makes again at its
 // start (lookStands): no read of GitHub, no check of the base and no write.
 // raised says the step recorded the raise magnum took (lookRaised), which
-// looks up the calls it names (lookCalls).
+// looks up the calls it names (lookCalls). attn is the message of the PR's
+// attention the facts' Attention is: magnum's row's last_error, or the
+// attention the end of a loop held for you kept (keptAttention,
+// fix_manual.go); "" for none.
 type lookStep struct {
 	again       bool
 	raised      bool
 	c           *openCand
+	attn        string
 	f           fixwork.Facts
 	l           fixwork.Ledger
 	v           fixwork.OpenVerdict
@@ -330,8 +335,11 @@ func (e *Engine) lookFacts(ctx context.Context, s *lookStep, pass lookPass, read
 	f.Manual = e.manualRepo(w.Repo) // fix_manual.go: no round of magnum's comes by itself there
 	f.Now, f.PR, f.Settle, f.Off = e.now(), pr, e.openSettle(), openOff(w, pr, *c.watch, f.Manual && e.manualCovered(w.Repo, pr))
 	e.lookLoop(ctx, s) // fix_open_loops.go
-	if pr.State == store.PRNeedsAttention {
-		f.Attention = cmp.Or(look.Attention, "attention")
+	switch kept := keptAttention(c.in, pr); {
+	case pr.State == store.PRNeedsAttention:
+		f.Attention, s.attn = cmp.Or(look.Attention, "attention"), store.Deref(pr.LastError)
+	case kept != "": // fix_manual.go: the attention a loop's end kept, which magnum's row of the PR does not take
+		f.Attention, s.attn = attention.KindFix, kept
 	}
 	f.Stalemate = look.Stalemate
 	f.Pending = len(pr.PendingReplies())

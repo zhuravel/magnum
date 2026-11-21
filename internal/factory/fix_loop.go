@@ -503,6 +503,11 @@ type fixReReview struct {
 // and when you lifted it (`magnum fix --done`). Answered is when the lane
 // read magnum's answer to the raise (done, refused, or no longer in its
 // table), and Refused magnum's words of a raise it refused (attentionAnswer).
+// Kept is the PR's head, as magnum's registry had it, where the factory
+// kept the attention itself and asked magnum for none: magnum's row of an
+// ineligible PR of a manual repository takes no attention of the factory's
+// (fix_manual.go: keptHead), so the look's verdict says it instead
+// (keptAttention).
 type loopAttention struct {
 	Why      string    `json:"why"`
 	Cause    string    `json:"cause"`
@@ -511,6 +516,7 @@ type loopAttention struct {
 	Lifted   time.Time `json:"lifted,omitzero"`
 	Answered time.Time `json:"answered,omitzero"`
 	Refused  string    `json:"refused,omitempty"`
+	Kept     string    `json:"kept,omitempty"`
 }
 
 // state is the loop as fixwork's loop row has it, for its calls
@@ -929,9 +935,23 @@ func unreadWords(unread, ref string) string {
 // recorded at its end (l.Attention) on its PR row, silently: the factory
 // alerts you itself. Its request's id goes in the loop's record; a request
 // that cannot be written is said in the work's events (once while it fails,
-// again: a later tick's resend) and is sent again (tendAttention).
+// again: a later tick's resend) and is sent again (tendAttention). An
+// ineligible PR of a manual repository, whose row magnum raises no
+// attention of the factory's on, is asked nothing: the factory keeps the
+// attention (Kept: keptHead, fix_manual.go), which its look's verdict, the
+// end's event and its alert say.
 func (e *Engine) raiseAttention(ctx context.Context, w registry.PRWork, l fixLoop, again bool) {
 	a := l.Attention
+	if a.Kept != "" {
+		return
+	}
+	if head := e.keptHead(ctx, w); head != "" {
+		a.Kept = head
+		if err := e.writeLoop(w, l); err != nil {
+			e.log.Warn("fix lane: record the attention the factory keeps", "work", w.ID, "err", err)
+		}
+		return
+	}
 	id, err := e.askMagnum(ctx, fixwork.ReqFixAttention, fixwork.AttentionPayload{Repo: w.Repo, Number: w.Number, Raise: true,
 		Cause: a.Cause, Why: a.Why, At: a.At})
 	if err != nil {
