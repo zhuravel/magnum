@@ -1065,7 +1065,16 @@ func (e *Engine) askMagnum(ctx context.Context, kind string, payload any) (int64
 // (its fixDone: attention.FixAsks is false for it), since P pushes the
 // merge and `magnum merge-parent --drop` drops it (the review of T4c.2, its
 // ruling 1). A dry run (p.DryRun) answers after the same refusals, as the
-// engine's dry run of --done, and lifts nothing.
+// engine's dry run of --done, and lifts nothing. An attention the factory
+// kept itself (loopAttention.Kept: magnum's row of an ineligible PR of a
+// manual repository takes none of the factory's, fix_manual.go) is lifted
+// at the factory alone, with no request of magnum's (it holds nothing to
+// lift), whatever its cause (the fixer's calls, the local review's
+// leftovers, the cap, a failed run) and whatever its fixer did not read of
+// the other reviewers' items (its words say so): nothing else lifts it
+// there, since no round of magnum's comes by itself and `magnum fix` starts
+// nothing while no other reviewer waits, so the PR would need you until a
+// push. It takes the attention you saw alone, as any other.
 func (e *Engine) doneFix(ctx context.Context, p FixDonePayload) (string, error) {
 	label := prLabel(p.PRRef)
 	w, err := e.reg.PRWorkOf(ctx, p.Repo, p.Number)
@@ -1080,34 +1089,26 @@ func (e *Engine) doneFix(ctx context.Context, p FixDonePayload) (string, error) 
 			"apply and nothing changed: %s", label, attention.LookLift)
 	}
 	l, ok, err := e.readLoop(w)
-	switch {
-	case err != nil:
+	if err != nil {
 		return "", fmt.Errorf("the fix loop's record of %s cannot be read (%w): nothing changed", label, err)
-	case w.Phase != registry.PRWorkHeld || !ok || l.Attention == nil || !l.Attention.Lifted.IsZero():
-		return "", fmt.Errorf("the factory's fix loop on %s needs nothing of you (%s): `magnum fix --done` answers what a fix loop left you",
-			label, w.Phase)
-	case attention.MergeReady(l.Attention.Why) || e.heldStands(w):
-		// fix_held_merge.go: a merge held for your y asks P's y, never --done
-		// (the engine's fixDone: attention.FixAsks is false for "merge ready")
-		return "", fmt.Errorf("the factory's fix loop on %s asks for something else than calls you can mark done (%s): `magnum status %s` "+
-			"says what; nothing changed", label, textx.Clip(strings.Join(strings.Fields(textx.FirstLine(l.Attention.Why)), " "), 200), label)
-	case l.Attention.Cause != causeNeedsYou:
-		return "", fmt.Errorf("the factory's fix loop on %s asks for something else than calls you can mark done (%s): `magnum fix %s` starts "+
-			"a new loop", label, l.Attention.Cause, label)
-	case l.OthersUnread != "": // the engine's --done refuses an attention with items nobody read (attention.fixDoneFits)
-		return "", fmt.Errorf("the fixer of the loop on %s did not get the other reviewers' threads and comments (%s), so it may have left you "+
-			"more: `magnum fix %s` reads them again; nothing changed", label, l.OthersUnread, label)
-	case p.Seen == "":
-		return "", fmt.Errorf("%s needs you for something you did not see: `magnum status %s` says what; nothing changed", label, label)
-	case p.Seen != fixwork.AttentionMessage(l.Attention.Why):
-		return "", fmt.Errorf("%s needs you for something else since you looked: `magnum status %s` says what; nothing changed", label, label)
-	case p.DryRun: // after every refusal, as the engine's dry run of --done
+	}
+	if err := e.doneRefusal(w, l, ok, p, label); err != nil {
+		return "", err
+	}
+	kept := l.Attention.Kept != ""
+	if p.DryRun { // after every refusal, as the engine's dry run of --done
+		if kept {
+			return fmt.Sprintf("dry run: would lift the attention the factory keeps on %s: you did what the fixer's loop left you, with no "+
+				"new round", label), nil
+		}
 		return fmt.Sprintf("dry run: would have magnum lift the attention of %s: you did what the fixer left, with no new round", label), nil
 	}
 	now := e.now().UTC()
-	if _, err := e.askMagnum(ctx, fixwork.ReqFixAttention, fixwork.AttentionPayload{Repo: w.Repo, Number: w.Number, Cause: causeNeedsYou,
-		Why: l.Attention.Why, At: now}); err != nil {
-		return "", fmt.Errorf("magnum could not be asked to lift the attention of %s (%w): nothing changed", label, err)
+	if !kept {
+		if _, err := e.askMagnum(ctx, fixwork.ReqFixAttention, fixwork.AttentionPayload{Repo: w.Repo, Number: w.Number, Cause: causeNeedsYou,
+			Why: l.Attention.Why, At: now}); err != nil {
+			return "", fmt.Errorf("magnum could not be asked to lift the attention of %s (%w): nothing changed", label, err)
+		}
 	}
 	if err := e.reg.UpdatePRWork(ctx, w.ID, []string{registry.PRWorkHeld}, registry.PRWorkIdle, nil); err != nil {
 		return "", err
@@ -1120,7 +1121,43 @@ func (e *Engine) doneFix(ctx context.Context, p FixDonePayload) (string, error) 
 	if p.Surface != "" {
 		by += " (" + p.Surface + ")"
 	}
+	if kept {
+		e.event(ctx, w.TaskID, "fix.acknowledged", registry.PhaseInfo, fmt.Sprintf("%s: you did what the fixer's loop left you (%s): the "+
+			"factory lifts the attention it kept (%s), which magnum's row of the PR does not hold", workKey(w), by, l.Attention.Cause))
+		return fmt.Sprintf("you did what the fixer's loop left on %s: the factory lifts the attention it kept, with no new round", label), nil
+	}
 	e.event(ctx, w.TaskID, "fix.acknowledged", registry.PhaseInfo, fmt.Sprintf("%s: you did what the fixer left (%s): magnum lifts the PR's "+
 		"attention", workKey(w), by))
 	return fmt.Sprintf("you did what the fixer left on %s: magnum lifts its attention, with no new round", label), nil
+}
+
+// doneRefusal is doneFix's refusal of `magnum fix --done` (p) on PR work w,
+// whose loop's record is l (ok: there is one), in the words of label; nil
+// when it takes it. An attention the factory kept (Kept) is taken whatever
+// its cause and its fixer's unread items, but for a merge held for your y
+// (P and `magnum merge-parent --drop` answer that), and only as you saw it.
+func (e *Engine) doneRefusal(w registry.PRWork, l fixLoop, ok bool, p FixDonePayload, label string) error {
+	if w.Phase != registry.PRWorkHeld || !ok || l.Attention == nil || !l.Attention.Lifted.IsZero() {
+		return fmt.Errorf("the factory's fix loop on %s needs nothing of you (%s): `magnum fix --done` answers what a fix loop left you",
+			label, w.Phase)
+	}
+	kept := l.Attention.Kept != ""
+	switch {
+	case attention.MergeReady(l.Attention.Why) || e.heldStands(w):
+		// fix_held_merge.go: a merge held for your y asks P's y, never --done
+		// (the engine's fixDone: attention.FixAsks is false for "merge ready")
+		return fmt.Errorf("the factory's fix loop on %s asks for something else than calls you can mark done (%s): `magnum status %s` "+
+			"says what; nothing changed", label, textx.Clip(strings.Join(strings.Fields(textx.FirstLine(l.Attention.Why)), " "), 200), label)
+	case !kept && l.Attention.Cause != causeNeedsYou:
+		return fmt.Errorf("the factory's fix loop on %s asks for something else than calls you can mark done (%s): `magnum fix %s` starts "+
+			"a new loop", label, l.Attention.Cause, label)
+	case !kept && l.OthersUnread != "": // the engine's --done refuses an attention with items nobody read (attention.fixDoneFits)
+		return fmt.Errorf("the fixer of the loop on %s did not get the other reviewers' threads and comments (%s), so it may have left you "+
+			"more: `magnum fix %s` reads them again; nothing changed", label, l.OthersUnread, label)
+	case p.Seen == "":
+		return fmt.Errorf("%s needs you for something you did not see: `magnum status %s` says what; nothing changed", label, label)
+	case p.Seen != fixwork.AttentionMessage(l.Attention.Why):
+		return fmt.Errorf("%s needs you for something else since you looked: `magnum status %s` says what; nothing changed", label, label)
+	}
+	return nil
 }

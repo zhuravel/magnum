@@ -680,10 +680,12 @@ func TestDropPushOnAFactoryPRStaysMagnums(t *testing.T) {
 	}
 }
 
-// --done on a PR the factory fixes that needs nothing of you reads nothing
-// of the factory's loop: no attention is the factory's raise, and the
-// request goes to magnum's daemon, which says the PR needs nothing of you.
-func TestFixDoneWithNoAttentionReadsNoFactoryLoop(t *testing.T) {
+// --done on a PR the factory fixes that needs nothing of you in magnum's
+// registry, whose factory loop kept no attention either, goes to magnum's
+// daemon, which says the PR needs nothing of you: the factory's loop is
+// read once, for an attention it kept (factoryKept), and nothing of it is
+// the factory's raise.
+func TestFixDoneWithNoAttentionAndNoneTheFactoryKeptGoesToMagnum(t *testing.T) {
 	fh := newFactoryHarness(t)
 	fh.ownPR(store.PRReviewed)
 	fh.f.work(trialRepo, 5, registry.PRWorkHeld, 1, nil)
@@ -693,11 +695,85 @@ func TestFixDoneWithNoAttentionReadsNoFactoryLoop(t *testing.T) {
 	if code := fh.cmd("fix", shopRef, "--done", "--yes"); code != 1 {
 		t.Fatalf("exit %d", code)
 	}
-	if len(*reads) != 0 {
-		t.Errorf("--done with no attention read the factory's loops %d times, want none", len(*reads))
+	if len(*reads) != 1 {
+		t.Errorf("--done with no attention read the factory's loops %d times, want once, for an attention it kept", len(*reads))
 	}
 	if freqs, mreqs := fh.freqs(), fh.requests(); len(freqs) != 0 || len(mreqs) != 1 {
 		t.Fatalf("the factory's %v and magnum's %+v, want magnum's done alone", freqKinds(freqs), mreqs)
+	}
+}
+
+// keptRaise is the attention the factory kept itself at the end of a loop
+// on the trial PR (a failed run), as its loop.json has it.
+const keptRaise = "the fixer of the loop on zhuravel/trial#5 failed (its run ended with no report): `magnum fix zhuravel/trial#5` " +
+	"starts a new loop"
+
+// keptLoop writes the trial PR's loop record held for you with keptRaise,
+// kept by the factory at its head (edit changes the attention).
+func (fh *factoryHarness) keptLoop(edit func(a map[string]any)) {
+	fh.t.Helper()
+	a := map[string]any{"why": keptRaise, "cause": "failed", "at": time.Now().Add(-time.Minute), "kept": "abc1234def5678"}
+	if edit != nil {
+		edit(a)
+	}
+	fh.f.file(trialRepo, 5, "loop.json", map[string]any{"started_at": time.Now().Add(-time.Hour), "ended": "failed", "attention": a})
+}
+
+// `magnum fix --done` on a PR the factory fixes whose row in magnum's
+// registry holds no attention (an ineligible PR of a manual repository,
+// whose row takes none of the factory's) goes to the factory when its loop
+// kept an attention that stands (held for you, not lifted), whatever its
+// cause, with that attention as magnum would store it as the one you saw,
+// and says it before the y/N; magnum's daemon, which would answer that the
+// PR needs nothing of you, is asked nothing. A kept attention you lifted,
+// one of a loop that is no longer held for you, and any while magnum's row
+// needs you (that attention is the one --done lifts) stay magnum's. Mutant:
+// today's route by magnum's row (factoryRaised alone).
+func TestFixDoneOnAnAttentionTheFactoryKeptGoesToTheFactory(t *testing.T) {
+	seen := fixwork.AttentionMessage(keptRaise)
+	for _, tc := range []struct {
+		name, state, phase string
+		edit               func(a map[string]any)
+		factory            bool
+	}{
+		{"kept, held for you", store.PRIneligible, registry.PRWorkHeld, nil, true},
+		{"kept, magnum's row reviewed since", store.PRReviewed, registry.PRWorkHeld, nil, true},
+		{"kept and lifted", store.PRIneligible, registry.PRWorkHeld, func(a map[string]any) { a["lifted"] = time.Now() }, false},
+		{"kept, a fix of yours in line", store.PRIneligible, registry.PRWorkQueued, nil, false},
+		{"kept, magnum's row needs you", store.PRNeedsAttention, registry.PRWorkHeld, nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fh := newFactoryHarness(t)
+			pr := fh.ownPR(tc.state)
+			mine := "fix: 1 finding needs your call (5808905000 description): /state/reviews/zhuravel/trial/5/abc1234/claude-fix.md"
+			if tc.state == store.PRNeedsAttention {
+				fh.setPR(pr.ID, store.PRNeedsAttention, func(u *store.PRUpdate) { u.Set("last_error", mine) })
+			}
+			fh.f.work(trialRepo, 5, tc.phase, 1, nil)
+			fh.keptLoop(tc.edit)
+			fh.answerAll(registry.RequestDone, "you did what the fixer's loop left on "+shopRef+": the factory lifts the attention it kept, "+
+				"with no new round")
+			fh.magnum = func(h *actHarness) { h.completePending(store.RequestFailed, "PR #5 needs nothing of you (ineligible)") }
+			code := fh.cmd("fix", shopRef, "--done", "--yes")
+			freqs, mreqs := fh.freqs(), fh.requests()
+			if !tc.factory {
+				if len(freqs) != 0 || len(mreqs) != 1 || mreqs[0].Kind != engine.ReqFix {
+					t.Fatalf("exit %d: the factory's %v and magnum's %+v, want magnum's fix request alone", code, freqKinds(freqs), mreqs)
+				}
+				return
+			}
+			if code != 0 || len(mreqs) != 0 || len(freqs) != 1 || freqs[0].Kind != factory.ReqFixDone {
+				t.Fatalf("exit %d (%s): the factory's %v and magnum's %+v, want the factory's done alone", code, fh.errb.String(),
+					freqKinds(freqs), mreqs)
+			}
+			if p := actDecode[factory.FixDonePayload](t, freqs[0].Payload); p.Seen != seen || p.PRRef != (factory.PRRef{Repo: trialRepo, Number: 5}) ||
+				p.DryRun {
+				t.Errorf("the factory's payload %+v, want the kept attention as the one you saw", p)
+			}
+			if out := fh.out.String(); !strings.Contains(out, "  needs you: "+seen) || !strings.Contains(out, "the factory lifts the attention it kept") {
+				t.Errorf("stdout %q, want the kept attention, then the factory's answer", out)
+			}
+		})
 	}
 }
 

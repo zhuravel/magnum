@@ -270,6 +270,30 @@ func TestAFixLoopReadsTheHeadItsKeptAttentionWasKeptAt(t *testing.T) {
 	}
 }
 
+// A kept attention stands while its loop is held for you with it and it is
+// not lifted (FixLoop.KeptAttention), in the words magnum would store
+// (fixwork.AttentionMessage), which `magnum fix --done` and d send as the
+// one you saw; one raised on magnum's row, one lifted and one of a loop no
+// longer held stand for none.
+func TestAKeptAttentionStandsWhileItsLoopIsHeldForYouAndNotLifted(t *testing.T) {
+	why := "the fixer of the loop on example/shop#7 failed (its run ended with no report)"
+	kept := FixLoop{Phase: "held", Attention: &FixAttention{Why: why, Cause: "failed", Kept: "c3c3c3c3c3"}}
+	if got, want := kept.KeptAttention(), fixwork.AttentionMessage(why); got != want || !strings.HasPrefix(got, "fix: ") {
+		t.Errorf("a kept attention of a held loop: %q, want %q", got, want)
+	}
+	raised := kept
+	raised.Attention = &FixAttention{Why: why, Cause: "failed"}
+	lifted := kept
+	lifted.Attention = &FixAttention{Why: why, Cause: "failed", Kept: "c3c3c3c3c3", Lifted: time.Now()}
+	queued := kept
+	queued.Phase = "queued"
+	for name, l := range map[string]FixLoop{"raised on magnum's row": raised, "lifted": lifted, "a fix in line": queued, "none": {Phase: "held"}} {
+		if got := l.KeptAttention(); got != "" {
+			t.Errorf("%s: %q, want none", name, got)
+		}
+	}
+}
+
 // What of a PR's loop does not read is said in words beside what does: a
 // loop record that is no JSON keeps the phase, the cycle and the opt-out of
 // the registry's row (Unread names the record), a held merge whose record

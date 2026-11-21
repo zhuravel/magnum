@@ -136,6 +136,19 @@ type FixLoop struct {
 // the fixer at work, as it shows magnum's loop in its phase fixing.
 func (l FixLoop) Busy() bool { return registry.PRWorkBusy(l.Phase) }
 
+// KeptAttention is the message of the attention the loop's end kept for you
+// itself (FixAttention.Kept), as magnum would store it
+// (fixwork.AttentionMessage), while it stands: the loop is held for you
+// with it, and it is not lifted. magnum's row of the PR holds none, so
+// `magnum fix --done` and d lift it at the factory, with this message as
+// the one you saw. "" for none.
+func (l FixLoop) KeptAttention() string {
+	if a := l.Attention; a == nil || a.Kept == "" || !a.Lifted.IsZero() || l.Phase != registry.PRWorkHeld {
+		return ""
+	}
+	return fixwork.AttentionMessage(l.Attention.Why)
+}
+
 // Running reports whether the factory runs a fix loop on the PR: at work
 // (Busy), waiting for magnum's re-review of its push, or with its next
 // cycle in line; as magnum's loop row (engine.KVPRFix) exists in either of

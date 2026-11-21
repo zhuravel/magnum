@@ -331,7 +331,7 @@ func fixMain(ctx context.Context, c *Context, d *actDeps, ref string, o fixOpts)
 	}
 	label := d.actLabel(t.full(), t.PR.Number)
 	out := fixJSON{PR: label, URL: t.PR.URL, DryRun: o.dryRun, State: t.PR.State}
-	toFactory, err := fixRouteOf(ctx, d, t, o) // fix_route.go: who fixes the PR, and who raised what --done lifts
+	toFactory, kept, err := fixRouteOf(ctx, d, t, o) // fix_route.go: who fixes the PR, and who raised what --done lifts
 	if err != nil {
 		return fixFail(c, o, out, fmt.Errorf("%s: %w", label, err))
 	}
@@ -351,7 +351,8 @@ func fixMain(ctx context.Context, c *Context, d *actDeps, ref string, o fixOpts)
 		}
 	}
 	if o.done { // the attention you mark done: the daemon refuses one that changed since, and one you did not see
-		payload.Done, payload.Seen = true, store.Deref(t.PR.LastError)
+		// magnum's row's, or the one the factory kept where that row holds none (fix_route.go: factoryKept)
+		payload.Done, payload.Seen = true, cmp.Or(kept, store.Deref(t.PR.LastError))
 		if o.seenSum != nil && *o.seenSum != attentionSum(payload.Seen) { // the row was read before the attention changed
 			return fixFail(c, o, out, fmt.Errorf("PR #%d needs you for something else since you looked: `magnum status %s` says what; nothing changed",
 				t.PR.Number, label))

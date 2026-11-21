@@ -21154,6 +21154,14 @@ func (l FixLoop) Doing() string
     only its loop has (PhaseDoing), and "starting: <why>" while it waits to
     start (Starting).
 
+func (l FixLoop) KeptAttention() string
+    KeptAttention is the message of the attention the loop's end
+    kept for you itself (FixAttention.Kept), as magnum would store it
+    (fixwork.AttentionMessage), while it stands: the loop is held for you with
+    it, and it is not lifted. magnum's row of the PR holds none, so `magnum fix
+    --done` and d lift it at the factory, with this message as the one you saw.
+    "" for none.
+
 func (l FixLoop) Queued() bool
     Queued reports whether the factory holds a fix of the PR in line, its loop's
     first cycle not started yet (a drain, its pause, the fixer's paused kind,

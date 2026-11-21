@@ -19,7 +19,10 @@ package cli
 // `--handover` and `--drained` (the arbiter's), and a `--done` of an
 // attention magnum raised itself before the flip (factoryRaised). A
 // `--done` of the look's raise goes to neither: the CLI refuses it in the
-// look's words (lookRaiseDone).
+// look's words (lookRaiseDone). A `--done` of an attention the factory kept
+// itself, which magnum's row does not hold (an ineligible PR of a manual
+// repository), goes to the factory, with the kept attention as the one you
+// saw (factoryKept).
 
 import (
 	"cmp"
@@ -85,19 +88,40 @@ func fixOwnerOf(ctx context.Context, st *store.Store, prID int64) (factory bool,
 // error refuses the action), but for --drop-push, magnum's own record of a
 // fixer's push before the flip, and a --done of an attention the factory's
 // loop did not raise (factoryRaised); a --done of the look's raise is
-// refused (lookRaiseDone).
-func fixRouteOf(ctx context.Context, d *actDeps, t actTarget, o fixOpts) (bool, error) {
+// refused (lookRaiseDone). kept is, for a --done that goes to the factory,
+// the attention the factory's loop kept itself (factoryKept), which
+// magnum's row does not hold: the attention --done lifts, as you saw it.
+func fixRouteOf(ctx context.Context, d *actDeps, t actTarget, o fixOpts) (factory bool, kept string, err error) {
 	if o.dropPush {
-		return false, nil
+		return false, "", nil
 	}
 	owned, err := fixOwnerOf(ctx, d.Store, t.PR.ID)
 	if err != nil || !owned || !o.done {
-		return owned, err
+		return owned, "", err
 	}
 	if err := lookRaiseDone(t); err != nil {
-		return false, err
+		return false, "", err
 	}
-	return factoryRaised(ctx, d, t), nil
+	loop, _ := factoryLoopOf(ctx, d, t) // a registry or a loop.json that does not read gives no attention: magnum's
+	if kept := factoryKept(t, loop); kept != "" {
+		return true, kept, nil
+	}
+	return factoryRaised(t, loop), "", nil
+}
+
+// factoryKept is the attention the factory's loop of PR t, which it fixes,
+// kept for you itself (factoryread.FixLoop.KeptAttention: held for you with
+// it, not lifted), when magnum's row of the PR holds no attention: an
+// ineligible PR of a manual repository, whose row takes none of the
+// factory's (the factory's fix_manual.go). `magnum fix --done` lifts it at
+// the factory, with its message as the one you saw; magnum's daemon would
+// say the PR needs nothing of you. "" for none, and while magnum's row
+// needs you: that attention is the one --done lifts.
+func factoryKept(t actTarget, loop factoryread.FixLoop) string {
+	if t.PR.State == store.PRNeedsAttention {
+		return ""
+	}
+	return loop.KeptAttention()
 }
 
 // lookRaiseDone is `magnum fix --done`'s refusal on PR t, which the factory
@@ -120,23 +144,24 @@ func lookRaiseDone(t actTarget) error {
 }
 
 // factoryRaised says who raised the attention `magnum fix --done` on PR t,
-// which the factory fixes, would lift: the factory (true) when the PR's
-// attention (its last_error) is the one the factory's loop raised and that
-// still stands (factoryread.FixAttention: not lifted, and not refused by
-// magnum, which then kept its own); magnum (false) for any other, which is
-// magnum's own from before the flip (engine/fix.go lifts it on a PR the
-// factory fixes), for none (magnum says the PR needs nothing of you), and
-// when the factory's record of its loop cannot be read: magnum's daemon is
-// the arbiter of its PR rows, and it refuses an attention its own mark says
-// the factory raised (factoryAttentionRefusal), so nothing of the
-// factory's is lifted there. The look's raise never comes here: the CLI
-// refuses it first (lookRaiseDone).
-func factoryRaised(ctx context.Context, d *actDeps, t actTarget) bool {
+// which the factory fixes, would lift, loop being the factory's loop of it:
+// the factory (true) when the PR's attention (its last_error) is the one
+// the factory's loop raised and that still stands (factoryread.FixAttention:
+// not lifted, and not refused by magnum, which then kept its own); magnum
+// (false) for any other, which is magnum's own from before the flip
+// (engine/fix.go lifts it on a PR the factory fixes), for none (magnum says
+// the PR needs nothing of you), and when the factory's record of its loop
+// cannot be read (the zero loop): magnum's daemon is the arbiter of its PR
+// rows, and it refuses an attention its own mark says the factory raised
+// (factoryAttentionRefusal), so nothing of the factory's is lifted there.
+// The look's raise never comes here, nor an attention the factory kept:
+// the CLI refuses the one (lookRaiseDone) and sends the other to the
+// factory first (factoryKept).
+func factoryRaised(t actTarget, loop factoryread.FixLoop) bool {
 	msg := store.Deref(t.PR.LastError)
 	if msg == "" {
 		return false
 	}
-	loop, _ := factoryLoopOf(ctx, d, t) // a registry or a loop.json that does not read gives no attention: magnum's
 	a := loop.Attention
 	return a != nil && a.Lifted.IsZero() && a.Refused == "" && fixwork.AttentionMessage(a.Why) == msg
 }
