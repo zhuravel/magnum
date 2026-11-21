@@ -3627,7 +3627,9 @@ a base the PR conflicts with, else refuses ("nothing to fix: no other reviewer's
 answer at a1b2c3d (a manual repository, which magnum reviews only when you ask)"). The answer and the events name
 the other reviewers' items and no review. The fixer's prompt names no review (its turn without a review), the
 factory's local review of the fixer's commits runs as in any loop, and no re-review of Magnum's follows the push:
-the loop ends after its cycle, needing you for the calls its fixer left, quietly otherwise. The answer under a
+the loop ends after its cycle, needing you for the calls its fixer left and for the findings the local review's safe
+stop at its cap pushed with (each by priority, place and title, since no re-review of Magnum's reads them here),
+quietly otherwise. The answer under a
 colleague's change request and the new review request go out once every thread of the review has its answer, and
 the next review or comment of a person starts a new loop, while an item the fixer left you keeps the PR needing you.
 Magnum's registry takes no attention of the factory's on such a PR, so the factory asks for none: a loop's end that

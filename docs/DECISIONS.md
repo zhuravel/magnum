@@ -34447,7 +34447,16 @@ skill versions); people add theirs to the sections before it, at the end of the 
     out and compares).
   - The loop's end (fix_settle.go, fix_manual.go unreviewedPushed). No re-review of magnum's is asked: after the
     fixer's push the pushed head joins the factory's pushes and the loop ends, needing you for its calls, quietly
-    otherwise ("no re-review of magnum's follows in a manual repository"). The answer under a colleague's change
+    otherwise ("no re-review of magnum's follows in a manual repository"). A safe stop of the local review at its cap
+    (cap_go_on: no P0 or P1, a verdict that does not block) pushes with the cap round's findings left, which magnum's
+    forced re-review reads in any other repository (ReviewPayload.LocalRound) and nothing reads here; so such a cycle's
+    end needs you, for either cause of the stop (the last round still blocks, or the fixer committed nothing on its
+    findings), naming each finding left by priority, place and title and the round's file before the fixer's calls
+    (the fix round's P2-1, localLeft): `fix: the fixer pushed c3c3c3c with 1 finding of the factory's local review
+    left at its cap, which no re-review of magnum's reads in a manual repository: P2 app/models/offer.rb:50 "the
+    total skips the last item" (read …/local-review-2.json)`. The end's event, its alert and the factory's verdict
+    (the attention the factory keeps, below) say it; the push turn's prompt and the stop's event say no re-review
+    follows. The answer under a colleague's change
     request and the new review request (fix_summary.go) are the look's, once every thread of the review has its answer
     (HF5: the look's read no longer waits for magnum to be done at the head there). The next person's review or comment
     starts a new loop; what stops a second loop on the same items is the look's handed rule (HF7, rule 8): an item the
@@ -34462,7 +34471,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
     pipeline's `autofix = "never"` or `"own"` leaves manual repositories as they were: the look covers "open" alone.
   - The local review (HF9). The factory's local review of the fixer's commits (HoldPush) runs in such a loop as in
     any: it checks the fixer's own commits before the push and posts nothing on GitHub, so it is no review of magnum's
-    of the PR; its round's text names the other reviewers' items, and a safe stop at its cap says no re-review follows.
+    of the PR; its round's text names the other reviewers' items, and a safe stop at its cap says no re-review follows
+    and ends the loop needing you for the findings it pushed with (the loop's end, above).
   - Words (HF8). No answer, plan, event, end of a loop or screen line says "magnum's review of <sha> found nothing"
     where there is no review: fix_others.go's `alone` words both cases.
   - magnum's side (HF1 (a); engine/fix_manual.go). A PR magnum still fixes (a handover that waits for its work in
@@ -34498,7 +34508,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestTheSummaryAnswerGoesOutInAManualRepositoryWithoutMagnumsReview,
     TestAManualRepositorysHandedThreadNeedsYouAndANewCommentStartsALoop, TestTheLocalReviewRunsInAManualRepositorysLoop,
     TestANeedsYouEndInAManualRepositoryAsksMagnumForNoAttention, TestANeedsYouEndOnAReviewedPRStillRaisesMagnumsAttention,
-    TestTheAttentionAFactoryKeepsIsTheLooksUntilAPush (internal/factory);
+    TestTheAttentionAFactoryKeepsIsTheLooksUntilAPush,
+    TestASafeStopInAManualRepositorysLoopNamesTheLocalReviewsFindingsAtItsEnd (internal/factory);
     TestFixCallsAloneAsksForTheFixersCallsAndNothingElse (internal/attention);
     TestAManualRepositorysLookWaitsForNoReviewOfMagnums, ...ForNoReplyRound,
     ...ForTheRoundYouAskedFor (internal/fixwork); TestTheEnginesFixPromptsRenderTheSameBytesWithTheNoReviewBranch

@@ -30,8 +30,10 @@ package factory
 // the fixer left you stays handed (the look's rule 8). A review of magnum's
 // that stands at the head (you asked with r) makes the loop today's, with
 // magnum's findings and the re-review. The factory's local review of the
-// fixer's commits (HoldPush) runs as in every loop: it posts nothing. A
-// loop's end that needs you asks magnum to raise nothing on an ineligible
+// fixer's commits (HoldPush) runs as in every loop: it posts nothing, and
+// the findings a safe stop at its cap pushes with, which no re-review reads
+// here, end the loop needing you, each named (localLeft). A loop's end that
+// needs you asks magnum to raise nothing on an ineligible
 // PR of a manual repository, whose row takes no attention of the
 // factory's (magnum's engine raises it on a reviewed PR alone): the factory
 // keeps it (loopAttention.Kept, keptHead), and the look's verdict says it
@@ -44,6 +46,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -167,10 +170,13 @@ func withoutReview(fp FixPR) FixPR {
 // of magnum's is asked (magnum reviews the repository's PRs only when you
 // ask), the pushed head joins the factory's pushes (the look's fixer heads,
 // which hands_off_after_push holds no start on), and the loop ends, needing
-// you for the calls its fixer left and the ones it carries, quietly
-// otherwise. The answer under a colleague's change request and the review
-// request (fix_summary.go) are the look's, once every thread of the review
-// has its answer; the next person's review or comment starts a new loop.
+// you for what the cycle's local review left at a safe stop at its cap
+// (localLeft: magnum's re-review reads that round in any other repository,
+// and none follows here), and for the calls its fixer left and the ones it
+// carries, quietly otherwise. The answer under a colleague's change request
+// and the review request (fix_summary.go) are the look's, once every thread
+// of the review has its answer; the next person's review or comment starts
+// a new loop.
 func (e *Engine) unreviewedPushed(ctx context.Context, w registry.PRWork, l fixLoop, t fixerTurn) {
 	if !slices.ContainsFunc(w.Pushed, func(p fixwork.CIPush) bool { return p.Head == t.Confirmed }) {
 		pushed := append(slices.Clone(w.Pushed), fixwork.CIPush{Head: t.Confirmed, At: e.now().UTC()})
@@ -182,14 +188,69 @@ func (e *Engine) unreviewedPushed(ctx context.Context, w registry.PRWork, l fixL
 		}
 	}
 	key := workKey(w)
+	var needs []string
+	if left := e.localLeft(w, t); left != "" { // the loop's own words, before the fixer's calls
+		needs = append(needs, left)
+	}
 	if l.calls() {
-		e.endFixLoop(ctx, w, loopEnding{kind: "fix.needs_you", cause: causeNeedsYou,
-			msg: "fix: " + fixwork.LoopNeedsText(l.Carried, l.NeedsYou, l.answeredSet(), l.Report, e.prURLOf(ctx, w), key, len(l.Carried) > 0)})
+		needs = append(needs, fixwork.LoopNeedsText(l.Carried, l.NeedsYou, l.answeredSet(), l.Report, e.prURLOf(ctx, w), key, len(l.Carried) > 0))
+	}
+	if len(needs) > 0 {
+		e.endFixLoop(ctx, w, loopEnding{kind: "fix.needs_you", cause: causeNeedsYou, msg: "fix: " + strings.Join(needs, "; ")})
 		return
 	}
 	e.endFixLoop(ctx, w, loopEnding{kind: "fix.ended", msg: fmt.Sprintf("the fix loop ends: the fixer pushed %s and answered the other "+
 		"reviewers' items; no re-review of magnum's follows in a manual repository (`magnum review %s` reviews it)", textx.ShortSHA(t.Confirmed),
 		key)})
+}
+
+// localLeftNamed bounds the findings localLeft names; it counts the rest.
+const localLeftNamed = 5
+
+// localLeft says what the local review of turn t's cycle (PR work w's) left
+// in the push of t.Confirmed at a safe stop at its cap (cycleLocal.Stop:
+// stopAtLocalCap's cap_go_on, after a last round that still blocks or one
+// the fixer then committed nothing on): the cap round's findings by
+// priority, place and title (localItems), which magnum's re-review reads in
+// any other repository and none reads in a manual one, and the round's
+// file. "" for a cycle that stopped at no cap.
+func (e *Engine) localLeft(w registry.PRWork, t fixerTurn) string {
+	lc := t.Local
+	p := lc.last()
+	if p == nil || lc.Stop == "" {
+		return ""
+	}
+	dir := e.workDir(w)
+	var named []string
+	n := max(p.Blocking, 1)
+	if res, ok, err := readRoundResult(dir, p.N); err == nil && ok {
+		items := localItems(res, "")
+		n = len(items)
+		for _, it := range items[:min(len(items), localLeftNamed)] {
+			named = append(named, localLeftWords(it))
+		}
+		if more := len(items) - len(named); more > 0 {
+			named = append(named, fmt.Sprintf("and %d more", more))
+		}
+	}
+	what := fmt.Sprintf("the fixer pushed %s with %s of the factory's local review left at its cap, which no re-review of magnum's reads "+
+		"in a manual repository", textx.ShortSHA(t.Confirmed), textx.Count(n, "finding", "findings"))
+	if len(named) > 0 {
+		what += ": " + strings.Join(named, ", ")
+	}
+	return what + " (read " + filepath.Join(dir, reviewRoundFile(p.N)) + ")"
+}
+
+// localLeftWords names a local round's finding it: its priority, its place
+// and its title on one line, cut: `P2 app/models/offer.rb:50 "the total
+// skips the last item"`.
+func localLeftWords(it ReviewItem) string {
+	title := `"` + strings.ReplaceAll(textx.Clip(strings.Join(strings.Fields(it.Title), " "), 100), `"`, "'") + `"`
+	place := it.Path
+	if place != "" && it.Line > 0 {
+		place += fmt.Sprintf(":%d", it.Line)
+	}
+	return strings.Join(slices.DeleteFunc([]string{it.Severity, place, title}, func(s string) bool { return s == "" }), " ")
 }
 
 // keptHead is PR work w's head as magnum's registry has it when magnum's row
