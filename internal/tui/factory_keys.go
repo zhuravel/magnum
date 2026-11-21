@@ -435,7 +435,7 @@ func (m *factoryModel) prActKey(k string, r FactoryRow, reviewOnR bool) tea.Cmd 
 // (factoryActKeys), which the board's refusals and questions name.
 func (m factoryModel) prActRow(r FactoryRow, reviewOnR bool) actRow {
 	pr := *r.PR
-	row := actRow{ok: true, ref: pr.Ref, label: prLabel(r), now: m.now(), fixOff: pr.FixOff, fixLoop: pr.Fixing,
+	row := actRow{ok: true, ref: pr.Ref, label: prLabel(r), now: m.now(), fixOff: pr.FixOff, fixLoop: pr.Fixing, kept: cleanText(pr.KeptAttention),
 		keys: factoryActKeys(reviewOnR, pr.Fixing)}
 	f := pr.Facts
 	if f == nil {

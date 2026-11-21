@@ -177,10 +177,17 @@ type PRBoardRow struct {
 	ErrorFix    string
 	ErrorDetail []string
 	// AttentionSum is a digest of the PR's stored error as the engine wrote
-	// it (its last_error, which LastError explains; "" for none), never
-	// drawn: the board's d sends it as the attention you saw, so `magnum fix
-	// --done` lifts no attention that changed since the row was read.
+	// it (its last_error, which LastError explains; "" for none), or, where
+	// the PR's row holds no attention, of KeptAttention; never drawn: the
+	// board's d sends it as the attention you saw, so `magnum fix --done`
+	// lifts no attention that changed since the row was read.
 	AttentionSum string
+	// KeptAttention is the attention the factory's fix loop of the PR kept
+	// for you itself, which magnum's row of it does not hold (an ineligible
+	// PR of a manual repository: factoryread.FixLoop.KeptAttention), in the
+	// words magnum would store; "" for none. d lifts it at the factory, and
+	// its question names it.
+	KeptAttention string
 	// AttentionKind is why the engine parked a PR in needs_attention, the
 	// reason kind it recorded (attention.Kind*: failed, overloaded, blocked,
 	// needs_attention, identity_error, identity_leak, fix; inferred from the
@@ -906,7 +913,7 @@ func sanitizeRow(r PRBoardRow) PRBoardRow {
 	r.WaitNarrow, r.PinnedBy = cleanText(r.WaitNarrow), cleanText(r.PinnedBy)
 	r.CodexFlag, r.CodexFlagSentence, r.MuteReason = cleanText(r.CodexFlag), cleanText(r.CodexFlagSentence), cleanText(r.MuteReason)
 	r.Fixing, r.AttentionSum, r.Fixer = cleanText(r.Fixing), cleanText(r.AttentionSum), cleanText(r.Fixer)
-	r.HeldMerge, r.FixUnread = cleanText(r.HeldMerge), cleanText(r.FixUnread)
+	r.HeldMerge, r.FixUnread, r.KeptAttention = cleanText(r.HeldMerge), cleanText(r.FixUnread), cleanText(r.KeptAttention)
 	if r.Open != nil {
 		o := *r.Open
 		o.Verdict, o.Why, o.Head = cleanText(o.Verdict), cleanText(o.Why), cleanText(o.Head)

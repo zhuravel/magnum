@@ -298,7 +298,9 @@ func (w *ownReadWatch) OwnPRs(ctx context.Context) ([]factory.PRState, error) {
 // the config alone, the staging envs of its repository (stagingEnvs). A PR
 // the registry has no row of, and a registry that is not there or cannot
 // be read, leave its facts unread: the keys then refuse only on what the
-// rest of the row tells, and magnum's daemon decides the rest.
+// rest of the row tells, and magnum's daemon decides the rest. A PR whose
+// factory loop kept an attention (tui.FactoryPR.KeptAttention) that
+// magnum's row does not hold has its digest as the attention d sends.
 func (s *factoryScreenSource) prFacts(ctx context.Context, rows []tui.FactoryRow) {
 	if !slices.ContainsFunc(rows, func(r tui.FactoryRow) bool { return r.PR != nil }) {
 		return
@@ -328,6 +330,9 @@ func (s *factoryScreenSource) prFacts(ctx context.Context, rows []tui.FactoryRow
 		pr := *r.PR
 		pr.StagingDeploys = stagingDeploysOf(deploys, full, n)
 		if f := s.prFactsOf(ctx, st, full, n, now); f != nil {
+			if pr.KeptAttention != "" && f.State != store.PRNeedsAttention { // the attention d says you saw (fix_route.go: factoryKept)
+				f.AttentionSum = attentionSum(pr.KeptAttention)
+			}
 			pr.Facts = f
 		}
 		rows[i].PR = &pr

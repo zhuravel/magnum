@@ -798,6 +798,9 @@ func boardFixOf(ctx context.Context, st *store.Store, cfg *config.Config, layout
 			row.Fixing = fixerAtWork(role)
 		}
 		row.Fixer, row.HeldMerge, row.FixUnread = login, loop.HeldDiff, unread
+		if kept := loop.KeptAttention(); kept != "" && r.State != store.PRNeedsAttention { // magnum's row holds none: d lifts it at the factory
+			row.KeptAttention, row.AttentionSum = kept, attentionSum(kept) // the attention d says you saw (fix.go: fix_route.go factoryKept)
+		}
 		return
 	}
 	row.Fixing, row.FixLoop, row.FixOff = boardFix(ctx, st, r.PRID)

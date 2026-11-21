@@ -16836,6 +16836,12 @@ type PRState struct {
 	// a PR the factory fixes: information the row's long form names with
 	// their links, no call of yours.
 	Defaults []fixwork.DefaultCall
+	// KeptAttention is the attention the factory's loop of a PR it fixes
+	// kept for you itself (factoryread.FixLoop.KeptAttention), when
+	// magnum's row of the PR holds none (an ineligible PR of a manual
+	// repository: fix_manual.go); "" for none. The screens' d lifts it at
+	// the factory (tui.FactoryPR.KeptAttention).
+	KeptAttention string
 
 	Autofix                   string
 	HeadRef, BaseRef          string
@@ -41127,6 +41133,12 @@ type FactoryPR struct {
 	Rereview, ReviewRuns bool
 	// FixOff says you switched it out of autofix (`magnum fix --off`).
 	FixOff bool
+	// KeptAttention is the attention the factory's fix loop of the PR kept
+	// for you itself, which magnum's row of it does not hold (an ineligible
+	// PR of a manual repository), in the words magnum would store, as the
+	// board's PRBoardRow.KeptAttention; "" for none. d lifts it at the
+	// factory, its question naming it, and Facts.AttentionSum is its digest.
+	KeptAttention string
 	// Off is why magnum's look leaves it alone (its verdict is off: a
 	// baseline, fix off, a watch that leaves your PRs out), in its words;
 	// "" when the look covers it. The row is drawn dim: it asks nothing.
@@ -41184,9 +41196,11 @@ type FactoryPRFacts struct {
 	// AttentionKind is why magnum parked the PR in needs attention (its
 	// recorded kind, as the board's PRBoardRow.AttentionKind; "" when it
 	// does not need attention), and AttentionSum a digest of its stored
-	// error (the board's PRBoardRow.AttentionSum; "" for none): d marks
-	// what the fixer left done only for the fixer's calls, and sends the
-	// digest as the attention you saw, which `magnum fix --done` checks.
+	// error, or, where magnum's row holds no attention, of the PR's
+	// FactoryPR.KeptAttention (the board's PRBoardRow.AttentionSum; "" for
+	// none): d marks what the fixer left done only for the fixer's calls or
+	// a kept attention, and sends the digest as the attention you saw, which
+	// `magnum fix --done` checks.
 	AttentionKind, AttentionSum string
 }
     FactoryPRFacts are what the board's row actions (review, fresh review,
@@ -41572,10 +41586,17 @@ type PRBoardRow struct {
 	ErrorFix    string
 	ErrorDetail []string
 	// AttentionSum is a digest of the PR's stored error as the engine wrote
-	// it (its last_error, which LastError explains; "" for none), never
-	// drawn: the board's d sends it as the attention you saw, so `magnum fix
-	// --done` lifts no attention that changed since the row was read.
+	// it (its last_error, which LastError explains; "" for none), or, where
+	// the PR's row holds no attention, of KeptAttention; never drawn: the
+	// board's d sends it as the attention you saw, so `magnum fix --done`
+	// lifts no attention that changed since the row was read.
 	AttentionSum string
+	// KeptAttention is the attention the factory's fix loop of the PR kept
+	// for you itself, which magnum's row of it does not hold (an ineligible
+	// PR of a manual repository: factoryread.FixLoop.KeptAttention), in the
+	// words magnum would store; "" for none. d lifts it at the factory, and
+	// its question names it.
+	KeptAttention string
 	// AttentionKind is why the engine parked a PR in needs_attention, the
 	// reason kind it recorded (attention.Kind*: failed, overloaded, blocked,
 	// needs_attention, identity_error, identity_leak, fix; inferred from the

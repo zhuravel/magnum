@@ -270,7 +270,10 @@ func (m *factoryModel) planReplies(c QuestionCard) tea.Cmd {
 // #4602 done: back to reviewed at a1b2c3d, no review runs?") over the
 // facts magnum's registry has of it, and on y FixDone with the digest of
 // the attention the screen read (seen), which the command checks: one
-// that changed since is refused, nothing done. With those facts unread, d
+// that changed since is refused, nothing done. An attention the factory
+// kept (FactoryPR.KeptAttention), which magnum's row does not hold, is
+// taken whatever magnum's state of the PR, its question naming it whole
+// and seen its digest (FactoryPRFacts.AttentionSum). With those facts unread, d
 // refuses and asks nothing: a seen of "" would be refused anyway. follow
 // is what its success does: followPR (a walked card leaves), or followDone
 // on a call card, whose replies not posted are dropped as it leaves.
@@ -286,7 +289,11 @@ func (m *factoryModel) doneKey(r FactoryRow, follow factoryFollowKind) tea.Cmd {
 		return m.note(why)
 	}
 	act, ref, seen := m.act, row.ref, row.seen
-	return m.ask(&factoryFollow{kind: follow, task: r.ID}, actionQuestion(actFixDone, row), func(ctx context.Context) (ActionResult, error) {
+	cmd := m.ask(&factoryFollow{kind: follow, task: r.ID}, actionQuestion(actFixDone, row), func(ctx context.Context) (ActionResult, error) {
 		return act.FixDone(ctx, ref, seen)
 	})
+	if row.kept != "" && m.bar.asking != nil { // a kept attention is named whole, since y lifts all it says (the board's rowAction)
+		m.bar.asking.wrap = true
+	}
+	return cmd
 }

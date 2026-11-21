@@ -628,6 +628,39 @@ func TestDOnAPRRowAsksTheBoardsDoneQuestionAndSendsTheAttentionYouSaw(t *testing
 	}
 }
 
+// d on home's row of a PR whose factory loop kept an attention that
+// magnum's row does not hold (an ineligible PR of a manual repository)
+// asks y/N, as the board's d does, instead of refusing it as needing
+// nothing of you: the question names the kept attention whole (it wraps),
+// and y sends its digest (the facts' AttentionSum, which the screen's
+// source makes of it) as the attention you saw. Mutant: today's
+// fixDoneRefusal.
+func TestDOnAPRRowWithAnAttentionTheFactoryKeptAsksWithItsWords(t *testing.T) {
+	h, _ := testCalls(t, 140, 40)
+	h.src.change(func(d *FactoryData) {
+		for i, r := range d.Rows {
+			if r.PR != nil {
+				pr := *r.PR
+				pr.KeptAttention = "fix: the fixer of the loop on example/talkable#4602 failed (its run ended with no report)"
+				pr.Facts = &FactoryPRFacts{State: "ineligible", GHState: "OPEN", Head: "a1b2c3d4e5f6", AttentionSum: "7b7b7b7b"}
+				d.Rows[i].PR = &pr
+			}
+		}
+	})
+	h.press("ctrl+r", "g")
+	h.selectRow("#4602")
+	h.press("d")
+	const ask = "Mark what the fixer's loop left on #4602 done (fix: the fixer of the loop on example/talkable#4602 failed (its run " +
+		"ended with no report)): the factory lifts the attention it kept, no review runs?"
+	if got := h.m.bar.question(); got != ask || !h.m.bar.asksWrapped() {
+		t.Fatalf("d asked %q (wrapped %v), want %q, wrapped", got, h.m.bar.asksWrapped(), ask)
+	}
+	h.press("y")
+	if got := h.act.donesOf(); !slices.Equal(got, []string{"example/talkable#4602 seen 7b7b7b7b"}) {
+		t.Errorf("d sent %q, want the kept attention's digest", got)
+	}
+}
+
 // d on a call card and on its recap marks the calls done on GitHub: its
 // replies not posted are dropped and the card leaves. On a typed reply d
 // is a letter: "done bad" stays your words, and nothing is asked.

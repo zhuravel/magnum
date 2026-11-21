@@ -215,10 +215,17 @@ type actRow struct {
 	// does), which d checks: only the fixer's calls (kind fix) are yours to
 	// mark done, and the daemon decides the rest.
 	attentionKind string
-	// seen is the digest of the PR's stored error as the screen read it
-	// (PRBoardRow.AttentionSum; "" when it has none, or the screen does not
-	// know), which d sends as the attention you saw.
+	// seen is the digest of the PR's stored error as the screen read it, or
+	// of kept where magnum's row holds no attention (PRBoardRow.AttentionSum,
+	// FactoryPRFacts.AttentionSum; "" when it has none, or the screen does
+	// not know), which d sends as the attention you saw.
 	seen string
+	// kept is the attention the factory's loop of the PR kept for you itself
+	// (PRBoardRow.KeptAttention, FactoryPR.KeptAttention; "" for none, or
+	// when the screen does not know), which magnum's row does not hold: d
+	// takes it whatever magnum's state of the PR, its question names it, and
+	// the factory lifts it.
+	kept string
 	// whiteboard is the head the PR's whiteboard describes
 	// (PRBoardRow.Whiteboard; "" when it has none, or the screen does not
 	// know: only the board offers w), which w's question names.
@@ -540,9 +547,12 @@ func actionRefusal(a rowAct, r actRow) string {
 // fixDoneRefusal says why d cannot mark what the fixer left on r done: the
 // PR needs nothing of you, or needs attention for something else. The
 // daemon decides the rest (a cap or a failed run, an attention that changed,
-// an unreviewed head, a loop that runs).
+// an unreviewed head, a loop that runs). An attention the factory kept
+// (r.kept), which magnum's row does not hold, is the factory's to lift
+// whatever magnum's state of the PR.
 func fixDoneRefusal(r actRow) string {
 	switch {
+	case r.kept != "":
 	case r.state != "" && r.state != "needs_attention":
 		return r.label + " does not need you (" + stateLabel(r.state) + "): the fixer left you nothing to mark done"
 	case r.attentionKind != "" && r.attentionKind != "fix":
@@ -651,6 +661,10 @@ func actionQuestion(a rowAct, r actRow) string {
 	case actWhiteboard: // the whiteboard may describe an earlier head than the PR's: say which
 		return "Open the whiteboard of " + l + " (" + textx.ShortSHA(r.whiteboard) + ") in Whiteboard Desktop?"
 	case actFixDone:
+		if r.kept != "" { // the factory's own attention: magnum's row holds none, and stays as it is
+			return "Mark what the fixer's loop left on " + l + " done (" + r.kept + "): the factory lifts the attention it kept, " +
+				"no review runs?"
+		}
 		at := ""
 		if r.head != "" {
 			at = " at " + textx.ShortSHA(r.head)
@@ -873,7 +887,8 @@ func (b *actionBar) rowAction(a rowAct, r actRow) (cmd tea.Cmd, started bool) {
 		return nil, false
 	}
 	if q := actionQuestion(a, r); q != "" {
-		b.confirm = &pendingAction{question: q, what: what, target: r.target(), fn: fn}
+		// d on a kept attention names it whole, since y lifts all it says
+		b.confirm = &pendingAction{question: q, what: what, target: r.target(), fn: fn, wrap: a == actFixDone && r.kept != ""}
 		return nil, false
 	}
 	return b.start(what, r.target(), fn)
@@ -1002,7 +1017,7 @@ func boardActRow(r PRBoardRow, label string, now time.Time) actRow {
 		hold: r.SlotHold, holdSlot: r.Slot, inSlot: r.Slot != "", slotKnown: true, mergedUnreviewed: r.MergedUnreviewed, flagDismissed: r.FlagDismissed,
 		auto: r.AutoApproved, autoKnown: true, snoozedUntil: r.SnoozedUntil, releaseAfter: r.ReleaseAfter, now: now,
 		needsMe: r.NeedsMe, approveAs: r.ApproveAs, flag: r.CodexFlag, fixOff: r.FixOff, fixLoop: r.FixLoop, fixUnread: r.FixUnread != "",
-		attentionKind: r.AttentionKind, seen: r.AttentionSum, fixer: r.Fixer, stagings: r.Stagings}
+		attentionKind: r.AttentionKind, seen: r.AttentionSum, kept: r.KeptAttention, fixer: r.Fixer, stagings: r.Stagings}
 	if r.LastReview != nil {
 		row.reviewed = r.LastReview.CommitSHA
 	}

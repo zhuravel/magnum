@@ -282,3 +282,37 @@ func TestPRStatesNameAFactorysHeldMergesDiffFirst(t *testing.T) {
 		}
 	}
 }
+
+// An attention the factory's loop of a PR it fixes kept itself (an
+// ineligible PR of a manual repository, whose row in magnum's registry
+// takes none of the factory's) is the PR's KeptAttention, in the words
+// magnum would store, and its screen PR's (screenPR), which the factory
+// screen's d lifts; while magnum's row needs you, that attention is the
+// one d lifts, and the kept one is not named. Mutant: the kept attention
+// not filled.
+func TestPRStatesCarryTheAttentionTheFactoryKept(t *testing.T) {
+	l, st := magnumLayout(t)
+	reg := registrytest.OpenFile(t, l.FactoryDB(), registry.Options{})
+	const why = "the fixer of the loop on example/shop#24 failed (its run ended with no report)"
+	for _, n := range []int{24, 25} {
+		pr := magnumPR(t, st, n, strings.Repeat("ab", 20), func(g *store.GitHubPR) { g.InitialState = store.PRIneligible })
+		setKV(t, st, fixwork.KVPRFixOwner(pr.ID), fixwork.FixOwner{Owner: fixwork.OwnerFactory, At: time.Now().Add(-time.Hour)})
+		factoryWork(t, reg, n, registry.PRWorkHeld, 1, nil)
+		writeWorkFile(t, l, n, "loop.json", map[string]any{"work": n, "ended": "failed",
+			"attention": map[string]any{"why": why, "cause": "failed", "at": time.Now().Add(-time.Minute), "kept": strings.Repeat("ab", 20)}})
+	}
+	fixAttention(t, st, 25, "fix", "fix: 1 finding needs your call: /state/reviews/example/shop/25/abab/claude-fix.md")
+	refs := []PRRef{{"example/shop", 24}, {"example/shop", 25}}
+	views, err := NewMagnum(l, selfConfig()).PRStates(t.Context(), refs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := views[refs[0]]; v.KeptAttention != fixwork.AttentionMessage(why) {
+		t.Errorf("#24: kept %q, want the factory's kept attention", v.KeptAttention)
+	} else if pr := screenPR(v); pr == nil || pr.KeptAttention != v.KeptAttention {
+		t.Errorf("#24's screen PR %+v, want it to carry the kept attention", pr)
+	}
+	if v := views[refs[1]]; v.KeptAttention != "" {
+		t.Errorf("#25, magnum's row needs you: kept %q, want none", v.KeptAttention)
+	}
+}

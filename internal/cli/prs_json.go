@@ -56,7 +56,7 @@ type prsJSONRow struct {
 	ErrorFix         string            `json:"error_fix"`
 	ErrorDetail      []string          `json:"error_detail"`
 	AttentionKind    string            `json:"attention_kind"` // why it needs attention: failed, overloaded, blocked, needs_attention, identity_error, identity_leak, fix; "" otherwise
-	AttentionSum     string            `json:"attention_sum"`  // a digest of the stored error, which the board's d sends to `magnum fix --done`; "" for none
+	AttentionSum     string            `json:"attention_sum"`  // a digest of the stored error (else of kept_attention), which the board's d sends to `magnum fix --done`; "" for none
 	RoundsToday      int               `json:"rounds_today"`
 	LastRound        *prsJSONRound     `json:"last_round"`
 	RoundWhy         *prsJSONRoundWhy  `json:"round_why"` // which roles the last round ran and why
@@ -96,6 +96,10 @@ type prsJSONRow struct {
 	// Whiteboard is the PR's whiteboard (magnum whiteboard): its Whiteboard
 	// session and the head it describes; null when it has none.
 	Whiteboard *prsJSONWhiteboard `json:"whiteboard"`
+	// KeptAttention is the attention the factory's fix loop kept for you,
+	// which the row does not hold (an ineligible PR of a manual repository);
+	// d and `magnum fix --done` lift it. Left out for none.
+	KeptAttention string `json:"kept_attention,omitempty"`
 	// NeedsMe: magnum approved the head, but GitHub still blocks the PR on
 	// your approval: "approve" (a review that counts is required), "lift"
 	// (your changes request is the only one); "" otherwise.
@@ -417,7 +421,7 @@ func prsJSONOf(r tui.PRBoardRow) prsJSONRow {
 		OpenRestores: r.OpenRestores, OpenHoldSeconds: wholeSeconds(r.OpenHold), ReleaseAfter: r.ReleaseAfter, DeltaCheck: r.DeltaCheck, Note: r.Note, ProjectNote: r.ProjectNote,
 		SnoozedUntil: r.SnoozedUntil, SnoozedAt: r.SnoozedAt, SnoozedBy: r.SnoozedBy,
 		CodexFlag: r.CodexFlag, CodexFlagDetail: r.CodexFlagSentence, MuteReason: r.MuteReason, Fixing: r.Fixing, FixLoop: r.FixLoop, FixOff: r.FixOff, Fixer: r.Fixer,
-		FixUnread: r.FixUnread, HeldMerge: r.HeldMerge,
+		FixUnread: r.FixUnread, HeldMerge: r.HeldMerge, KeptAttention: r.KeptAttention,
 		Whiteboard:    mapPtr(r.Whiteboard, func(w tui.PRWhiteboard) prsJSONWhiteboard { return prsJSONWhiteboard{Session: w.Session, Head: w.Head} }),
 		RequestedToMe: mapPtr(r.RequestedToMe, prsJSONRequestOf), LastRequest: mapPtr(r.LastRequest, prsJSONRequestOf),
 		Requests: mapList(r.Requests, prsJSONRequestOf), ClosedAt: r.ClosedAt, Recent: r.Recent, MergedUnreviewed: r.MergedUnreviewed, FlagDismissed: r.FlagDismissed,

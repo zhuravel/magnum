@@ -285,6 +285,12 @@ type PRState struct {
 	// a PR the factory fixes: information the row's long form names with
 	// their links, no call of yours.
 	Defaults []fixwork.DefaultCall
+	// KeptAttention is the attention the factory's loop of a PR it fixes
+	// kept for you itself (factoryread.FixLoop.KeptAttention), when
+	// magnum's row of the PR holds none (an ineligible PR of a manual
+	// repository: fix_manual.go); "" for none. The screens' d lifts it at
+	// the factory (tui.FactoryPR.KeptAttention).
+	KeptAttention string
 	// owned says the factory fixes the PR (its owner row, read as a reader
 	// takes it: fixwork.FactoryFixes), for fillFactoryFixes; lastError is
 	// magnum's attention of it (prs.last_error), which the attention the
@@ -809,6 +815,8 @@ func (m *magnumRegistry) loopsOf(ctx context.Context, prs []factoryread.PR) (*fa
 // (fillMagnumFix). What the PR's fix attention names of its fixer (its
 // report, entries and calls) is read from the factory's raise
 // (fillOwnedFixer), through st, magnum's registry the views were read from.
+// The attention its loop kept itself, which magnum's row does not hold, is
+// KeptAttention, for the screens' d.
 func (m *magnumRegistry) fillFactoryFixes(ctx context.Context, st *store.Store, views []*PRState) {
 	var prs []factoryread.PR
 	for _, v := range views {
@@ -831,6 +839,9 @@ func (m *magnumRegistry) fillFactoryFixes(ctx context.Context, st *store.Store, 
 		}
 		loop, _ := loops.Of(v.Ref.Repo, v.Ref.Number)
 		v.FixUnread, v.FixOff, v.FixHeld, v.Defaults = loop.Unread, loop.Off != nil, loop.Starts(), loop.Defaults
+		if v.State != store.PRNeedsAttention { // magnum's row holds none: the screens' d lifts the one the factory kept
+			v.KeptAttention = loop.KeptAttention()
+		}
 		if loop.Running() {
 			v.Fix, v.Fixing = loop.State(m.fixerRole(v.Ref.Repo)), true
 		}

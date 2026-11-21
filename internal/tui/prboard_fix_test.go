@@ -354,6 +354,40 @@ func TestDMarksWhatTheFixerLeftDone(t *testing.T) {
 	mustContain(t, viewOf(help), "fix loop's calls done / merge base (asks y/N)")
 }
 
+// keptWords is an attention the factory kept itself on an ineligible PR of
+// a manual repository (PRBoardRow.KeptAttention), as magnum would store it.
+const keptWords = "fix: the fixer pushed c3c3c3c with 1 finding of the factory's local review left at its cap, which no re-review of " +
+	"magnum's reads in a manual repository: P2 app/models/offer.rb:50 \"the total skips the last item\""
+
+// d on a row whose factory loop kept an attention that magnum's row does
+// not hold (an ineligible PR of a manual repository, which magnum's row
+// says needs nothing of you) asks y/N instead of refusing: its question
+// names the kept attention whole (it wraps), and y sends the digest of it
+// that the row carries as the attention you saw, never one of magnum's
+// row. Mutant: today's fixDoneRefusal (refused as ineligible).
+func TestDOnAnAttentionTheFactoryKeptAsksWithItsWords(t *testing.T) {
+	const sum = "6a6a6a6a6a6a6a6a"
+	kept := func(r *PRBoardRow) {
+		r.State, r.LastError, r.AttentionKind, r.Findings, r.LastReview = "ineligible", "", "", nil, nil
+		r.KeptAttention, r.AttentionSum, r.Manual = keptWords, sum, true
+	}
+	const ask = "Mark what the fixer's loop left on talkable#5 done (" + keptWords + "): the factory lifts the attention it kept, no review runs?"
+	m, act := fixBoard(t, kept)
+	card, _ := send(t, m, keyMsg("enter"))
+	mustContain(t, viewOf(card), "d fixer's calls done")
+	m, _ = send(t, m, keyMsg("d"))
+	if m.confirm == nil || m.confirm.question != ask || !m.confirm.wrap {
+		t.Fatalf("d asked %+v, want %q, wrapped", m.confirm, ask)
+	}
+	mustContain(t, viewOf(m), "Mark what the fixer's loop left on talkable#5 done", "the total skips the last item", "y/N")
+	if _, follow := boardAct(t, m, "y"); !slices.Equal(act.calls, []string{"fix --done talkable/talkable#5"}) || !hasMsg[prbDataMsg](follow) {
+		t.Errorf("y called %v, want the --done of the row's ref", act.calls)
+	}
+	if act.seen != sum {
+		t.Errorf("y sent %q as the attention you saw, want the kept attention's %q", act.seen, sum)
+	}
+}
+
 // The help, the card's actions and the right-click menu name both keys.
 func TestTheBoardNamesTheFixKeys(t *testing.T) {
 	m, _ := fixBoard(t, nil)
