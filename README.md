@@ -3641,7 +3641,8 @@ only when you ask: `magnum review <pr>` (r on the board) starts it".
 Such a PR is skipped as "manual" in Magnum's registry, a reason that hides every later filter, so the factory covers
 it only where the watch's other filters let it through: a bot's PR, an author in `skip_authors`, a `skip_labels`
 label, a draft, a fork, a departed author and your PR under `include_own = false` stay yours, and someone else's PR
-is refused. Once Magnum reviewed the head (you asked with `r`), the loop is the usual one, with its findings and the
+is refused; but `magnum fix` and `f` take your draft, as a fix by hand of a reviewed draft runs anywhere, while
+`autofix = "open"` leaves it alone. Once Magnum reviewed the head (you asked with `r`), the loop is the usual one, with its findings and the
 re-review. These loops are the factory's (`magnum fix --handover`): on a PR Magnum still fixes, `magnum fix` and its
 `autofix = "open"` look name `magnum fix --handover <pr>` instead. On the board, `f` asks "Answer the other
 reviewers' open threads and comments on …, and merge its base if it conflicts, as <the fixer's login> (a manual

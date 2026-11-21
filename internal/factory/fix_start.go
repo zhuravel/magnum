@@ -272,7 +272,7 @@ func (e *Engine) fixStartable(ctx context.Context, w registry.PRWork, ref PRRef)
 		return FixPR{}, "", startRefusal{why: fmt.Sprintf("the queued fix is dropped: the head moved to %s since it was asked on %s, where "+
 			"%s; `magnum fix %s` asks one at the new head", textx.ShortSHA(fp.Head), textx.ShortSHA(w.Head), where, workKey(w)), dropped: true}
 	case asked && ask.NoReview: // fix_manual.go: a fix on a head magnum has not reviewed starts only while it has not
-		if no := e.unreviewedStands(ctx, w, ref); no.why != "" {
+		if no := e.unreviewedStands(ctx, w, ref, !ask.Look); no.why != "" { // by hand unless the look's: a draft of yours too
 			return FixPR{}, "", no
 		}
 		if !ask.Look {

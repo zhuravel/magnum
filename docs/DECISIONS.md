@@ -34429,6 +34429,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
     factory covers the PR only when Classify with the manual rule waived lets it through (factory/fix_manual.go,
     manualCovers; the engine's manualHandover), never by the reason's text: a bot's PR, a skip_authors author's, one
     with a skip_labels label, a draft, a fork's, a departed author's, and yours where include_own is false stay off.
+    A fix asked by hand (`magnum fix`, `f`, `--decide`) waives the draft rule too, at its ask and at its queued start
+    (manualRefusal's hand; unreviewedStands for an ask that is not the look's), as a fix by hand of a reviewed draft
+    runs in any other repository; the look keeps drafts off everywhere (openOff's OpenOffDraft). The fix round's P3-4,
+    HY2: the hand waiver at the ask alone would drop the queued fix of a draft at its start.
   - The ask (factory/fix_manual.go, fix_lane.go fixAskable, fix_others.go). `magnum fix` and the board's `f` on such a
     PR go through the others-alone path: othersOrMerge reads the other reviewers' items at the ask and starts a loop
     when one waits, else the merge of a base the PR conflicts with, else refuses in words that say no other reviewer
@@ -34523,7 +34527,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestAManualRepositorysLookCountsNoItemOfAnOlderReviewOfMagnums, TestATurnWithNoReviewPlacesNoFileOfAnOlderReview,
     TestAQueuedFixOnAHeadMagnumHasNotReviewedIsDroppedOnceThatChanges,
     TestDecideOnAManualRepositorysPRWithNoReviewQueuesALoopOnTheOthers,
-    TestTheDropOfAQueuedFixWithNoReviewAfterAPushNamesNoReview (internal/factory);
+    TestTheDropOfAQueuedFixWithNoReviewAfterAPushNamesNoReview, TestAHandFixOfYourOwnDraftInAManualRepositoryAnswersTheOthers
+    (internal/factory);
     TestFixCallsAloneAsksForTheFixersCallsAndNothingElse (internal/attention);
     TestAManualRepositorysLookWaitsForNoReviewOfMagnums, ...ForNoReplyRound,
     ...ForTheRoundYouAskedFor, TestAManualRepositorysWaitOnARoundNamesNoOneWhoAskedForIt,

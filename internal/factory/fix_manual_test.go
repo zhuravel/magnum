@@ -8,6 +8,7 @@ import (
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/store"
 )
@@ -286,6 +287,43 @@ func TestAManualRepositoryCoversYourOwnPRsItsWatchsOtherFiltersLetThrough(t *tes
 	if n := len(r.rt.fixerStarts()); n != 0 {
 		t.Errorf("%d fixers started on refused fixes", n)
 	}
+}
+
+// A fix you ask by hand of your own draft in a manual repository, with a
+// colleague's open thread, runs as a hand fix of a reviewed draft runs in
+// any other repository: `magnum fix` queues a loop on the other reviewers'
+// items alone and its fixer starts (its start's check waives the draft
+// rule as its ask did, HY2), while the look still leaves the draft off.
+// Mutants: the draft rule kept on the hand path (the ask refuses it); the
+// waiver at the ask alone (the start drops it).
+func TestAHandFixOfYourOwnDraftInAManualRepositoryAnswersTheOthers(t *testing.T) {
+	r := newSettleRig(t)
+	r.manual(nil)
+	r.editLook(func(l *FixLook) { l.PR.IsDraft = true })
+	r.threads.set(7, r.colleaguesMinor())
+	if q := r.ask(ReqFix, FixPayload{PRRef: shopPR}); q.State != registry.RequestDone ||
+		!strings.Contains(q.Result, "the fixer answers the other reviewers' 1 unanswered thread or comment") {
+		t.Fatalf("magnum fix on your draft: %s %q, want a loop on the other reviewers' items", q.State, q.Result)
+	}
+	w, err := r.reg.PRWorkOf(r.ctx, shopPR.Repo, shopPR.Number)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.fixTick()
+	if evs := r.events(0, "fix.dropped"); len(evs) != 0 {
+		t.Errorf("fix.dropped %+v: the start covers your draft as its ask did", evs)
+	}
+	r.wantAloneLoop(w.ID)
+
+	l := newLookRig(t) // the look: the same draft stays off
+	l.manual()
+	l.edit(shopPR, func(f *FixLook) { f.PR.IsDraft = true })
+	l.threads.set(7, l.colleagueThread(4322458360))
+	l.fixTick()
+	if v := l.wantOpen(fixwork.OpenOff, "a draft"); v.Off != fixwork.OpenOffDraft {
+		t.Errorf("off %q, want the draft's", v.Off)
+	}
+	l.wantNothingQueued()
 }
 
 // A repository that is not manual stays as it is: a PR magnum has posted no
