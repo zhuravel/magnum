@@ -21015,7 +21015,7 @@ func CIOf(ctx context.Context, path, repo string, number int) (CIRecords, error)
 type FixAttention struct {
 	Why, Cause           string
 	At, Lifted, Answered time.Time
-	Refused              string
+	Refused, Kept        string
 }
     FixAttention is the attention a loop of the factory's raised at its end on
     magnum's PR row, by request (fixwork.ReqFixAttention: the factory is who
@@ -21023,6 +21023,10 @@ type FixAttention struct {
     when you lifted it (`magnum fix --done`; zero while it stands), when the
     factory read magnum's answer to the raise and the words of a raise magnum
     refused (Refused: magnum's PR row then keeps an attention of its own).
+    Kept is the PR's head where the factory kept the attention itself and
+    asked magnum for none, since magnum's row of an ineligible PR of a manual
+    repository takes no attention of the factory's (the factory's fix_manual.go:
+    keptHead); "" for one raised on magnum's row.
 
 type FixEvent struct {
 	ID   int64

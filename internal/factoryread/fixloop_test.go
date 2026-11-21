@@ -244,6 +244,32 @@ func TestAFixLoopReadsItsTurnAndWhenItsQueuedFixStarts(t *testing.T) {
 	}
 }
 
+// An attention the factory kept itself at a loop's end, on an ineligible
+// PR of a manual repository whose row in magnum's registry takes none of
+// the factory's (the factory's fix_manual.go: keptHead), reads with the
+// head it was kept at (FixAttention.Kept), which the board, the factory
+// screen and `magnum fix --done` go by; one raised on magnum's row keeps
+// none. Mutant: the record's kept not read.
+func TestAFixLoopReadsTheHeadItsKeptAttentionWasKeptAt(t *testing.T) {
+	l := loopsLayout(t, loopRow("example/shop", 7, "held", 1, ""), loopRow("example/shop", 8, "held", 1, ""))
+	at := time.Date(2026, 11, 16, 9, 0, 0, 0, time.UTC)
+	why := "fix: the fixer of the loop on example/shop#7 failed (its run ended with no report): `magnum fix example/shop#7` starts a new loop"
+	writeWork(t, l, "example/shop", 7, "loop.json", map[string]any{"work": 7, "ended": "failed",
+		"attention": map[string]any{"why": why, "cause": "failed", "at": at, "kept": "c3c3c3c3c3"}})
+	writeWork(t, l, "example/shop", 8, "loop.json", map[string]any{"work": 8, "ended": "failed",
+		"attention": map[string]any{"why": why, "cause": "failed", "at": at, "request": 41}})
+	loops, err := ReadFixLoops(context.Background(), l, []PR{{"example/shop", 7}, {"example/shop", 8}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if seven, _ := loops.Of("example/shop", 7); seven.Attention == nil || seven.Attention.Kept != "c3c3c3c3c3" || seven.Attention.Why != why {
+		t.Errorf("#7's attention %+v, want it kept at c3c3c3c3c3", seven.Attention)
+	}
+	if eight, _ := loops.Of("example/shop", 8); eight.Attention == nil || eight.Attention.Kept != "" {
+		t.Errorf("#8's attention %+v, want one raised on magnum's row: kept nowhere", eight.Attention)
+	}
+}
+
 // What of a PR's loop does not read is said in words beside what does: a
 // loop record that is no JSON keeps the phase, the cycle and the opt-out of
 // the registry's row (Unread names the record), a held merge whose record

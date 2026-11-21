@@ -53,11 +53,14 @@ func (p PR) key() string { return strings.ToLower(p.Repo) + "#" + strconv.Itoa(p
 // when, when you lifted it (`magnum fix --done`; zero while it stands), when
 // the factory read magnum's answer to the raise and the words of a raise
 // magnum refused (Refused: magnum's PR row then keeps an attention of its
-// own).
+// own). Kept is the PR's head where the factory kept the attention itself
+// and asked magnum for none, since magnum's row of an ineligible PR of a
+// manual repository takes no attention of the factory's (the factory's
+// fix_manual.go: keptHead); "" for one raised on magnum's row.
 type FixAttention struct {
 	Why, Cause           string
 	At, Lifted, Answered time.Time
-	Refused              string
+	Refused, Kept        string
 }
 
 // FixLoop is the factory's fix work on one of your PRs, as a reader of the
@@ -458,6 +461,7 @@ type loopFile struct {
 		Lifted   time.Time `json:"lifted"`
 		Answered time.Time `json:"answered"`
 		Refused  string    `json:"refused"`
+		Kept     string    `json:"kept"`
 	} `json:"attention"`
 }
 
@@ -510,7 +514,8 @@ func readWork(l paths.Layout, fl *FixLoop) {
 		fl.Defaults = rec.Defaults
 		fl.Unstarted, fl.StartWait = rec.Unstarted, rec.StartWait
 		if a := rec.Attention; a != nil {
-			fl.Attention = &FixAttention{Why: a.Why, Cause: a.Cause, At: a.At, Lifted: a.Lifted, Answered: a.Answered, Refused: a.Refused}
+			fl.Attention = &FixAttention{Why: a.Why, Cause: a.Cause, At: a.At, Lifted: a.Lifted, Answered: a.Answered, Refused: a.Refused,
+				Kept: a.Kept}
 		}
 	}
 	if b, err := readWithin(root, turnRecordFile); err == nil {
