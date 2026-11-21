@@ -34509,7 +34509,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestAManualRepositorysHandedThreadNeedsYouAndANewCommentStartsALoop, TestTheLocalReviewRunsInAManualRepositorysLoop,
     TestANeedsYouEndInAManualRepositoryAsksMagnumForNoAttention, TestANeedsYouEndOnAReviewedPRStillRaisesMagnumsAttention,
     TestTheAttentionAFactoryKeepsIsTheLooksUntilAPush,
-    TestASafeStopInAManualRepositorysLoopNamesTheLocalReviewsFindingsAtItsEnd (internal/factory);
+    TestASafeStopInAManualRepositorysLoopNamesTheLocalReviewsFindingsAtItsEnd,
+    TestAManualRepositorysLookCountsNoItemOfAnOlderReviewOfMagnums, TestATurnWithNoReviewPlacesNoFileOfAnOlderReview,
+    TestAQueuedFixOnAHeadMagnumHasNotReviewedIsDroppedOnceThatChanges,
+    TestDecideOnAManualRepositorysPRWithNoReviewQueuesALoopOnTheOthers (internal/factory);
     TestFixCallsAloneAsksForTheFixersCallsAndNothingElse (internal/attention);
     TestAManualRepositorysLookWaitsForNoReviewOfMagnums, ...ForNoReplyRound,
     ...ForTheRoundYouAskedFor (internal/fixwork); TestTheEnginesFixPromptsRenderTheSameBytesWithTheNoReviewBranch
