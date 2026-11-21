@@ -151,3 +151,26 @@ func TestDecideOnAManualRepositorysPRWithNoReviewQueuesALoopOnTheOthers(t *testi
 		t.Errorf("the queued ask %+v, %v: want it on a head no review of magnum's stands at", ask, ok)
 	}
 }
+
+// The drop of a queued fix on a head no review of magnum's stood at, once a
+// push moved the head, names no review that is not there (the reviewer's
+// P3-2). Mutant: today's words ("where magnum's review was").
+func TestTheDropOfAQueuedFixWithNoReviewAfterAPushNamesNoReview(t *testing.T) {
+	r := newSettleRig(t)
+	r.manual(nil)
+	r.threads.set(7, r.colleaguesMinor())
+	if q := r.ask(ReqFix, FixPayload{PRRef: shopPR}); q.State != registry.RequestDone {
+		t.Fatalf("magnum fix: %s %q", q.State, q.Result)
+	}
+	r.fixes.setFixPR(shopPR, func(pr *FixPR) { pr.Head = headB }) // your push
+	r.editLook(func(l *FixLook) { l.PR.HeadSHA = headB })
+	r.fixTick()
+	const want = "the queued fix is dropped: the head moved to bbbbbbb since it was asked on aaaaaaa, where no review of magnum's stood; " +
+		"`magnum fix example/shop#7` asks one at the new head"
+	if evs := r.eventsWith("fix.dropped", want); len(evs) != 1 {
+		t.Errorf("fix.dropped %+v, want one saying %q", r.events(0, "fix.dropped"), want)
+	}
+	if n := len(r.rt.fixerStarts()); n != 0 {
+		t.Errorf("%d fixers started on a dropped fix", n)
+	}
+}

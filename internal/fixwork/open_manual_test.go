@@ -72,7 +72,7 @@ func TestAManualRepositorysLookWaitsForTheRoundYouAskedFor(t *testing.T) {
 		due := openNow.Add(-3 * time.Hour)
 		f.PR.NextEligibleAt = &due
 		v, work, _ := DecideOpen(f)
-		wantVerdict(t, v, OpenWaits, "magnum reviews a1a1a1a (you asked)")
+		wantVerdict(t, v, OpenWaits, "magnum reviews a1a1a1a")
 		if v.Late || len(work) != 0 {
 			t.Errorf("%s: verdict %+v, work %v: the round is waited for, never late", state, v, work)
 		}
@@ -82,5 +82,20 @@ func TestAManualRepositorysLookWaitsForTheRoundYouAskedFor(t *testing.T) {
 	f.Attention = ""
 	if why, _, _ := MagnumDue(f); why != "" {
 		t.Errorf("needs attention: MagnumDue = %q, want no wait", why)
+	}
+}
+
+// The wait on a round of the head in a manual repository says only what
+// the PR's state shows: a GitHub review request of magnum's login queues
+// such a round as your r does (engine/requested.go), and the state does not
+// say which, so the wait names no one who asked. Mutant: today's words
+// ("magnum reviews a1a1a1a (you asked)").
+func TestAManualRepositorysWaitOnARoundNamesNoOneWhoAskedForIt(t *testing.T) {
+	for _, state := range []string{store.PRQueued, store.PRRereviewPending, store.PRReviewing} {
+		f := manualFacts()
+		f.PR.State = state
+		if v, _, _ := DecideOpen(f); v.Verdict != OpenWaits || v.Why != "magnum reviews a1a1a1a" {
+			t.Errorf("%s: verdict %s %q, want it to wait saying only %q", state, v.Verdict, v.Why, "magnum reviews a1a1a1a")
+		}
 	}
 }

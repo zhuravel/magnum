@@ -71,7 +71,7 @@ func TestAutofixOpenAnswersAColleaguesReviewInAManualRepository(t *testing.T) {
 		l.PR.State, l.PR.NextEligibleAt, l.PR.Forced = store.PRQueued, &due, true
 	})
 	q.fixTick()
-	v := q.wantOpen(fixwork.OpenWaits, "magnum reviews aaaaaaa (you asked)")
+	v := q.wantOpen(fixwork.OpenWaits, "magnum reviews aaaaaaa")
 	if v.Late || len(q.events(0, "fix.open_magnum_late")) != 0 {
 		t.Errorf("verdict %+v: the round you asked for is never late", v)
 	}
@@ -155,9 +155,7 @@ func TestANonManualRepositoryStillWaitsForMagnumsReview(t *testing.T) {
 	r.edit(shopPR, func(l *FixLook) { l.PR.State = store.PRReviewed }) // reviewed at an older head: magnum's review of this one comes
 	r.threads.set(7, r.colleagueThread(4322458360))
 	r.fixTick()
-	if v := r.wantOpen(fixwork.OpenWaits, "magnum reviews aaaaaaa"); strings.Contains(v.Why, "you asked") {
-		t.Errorf("verdict %+v: the manual repository's wait", v)
-	}
+	r.wantOpen(fixwork.OpenWaits, "magnum reviews aaaaaaa")
 	r.wantNothingQueued()
 	if n := r.threadReads(); n != 0 {
 		t.Errorf("the look read GitHub %d times while magnum's review is due", n)

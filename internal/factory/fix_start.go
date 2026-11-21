@@ -265,9 +265,12 @@ func (e *Engine) fixStartable(ctx context.Context, w registry.PRWork, ref PRRef)
 			"held fix is dropped, as magnum drops it", textx.ShortSHA(fp.Head), textx.ShortSHA(held.Head), cmp.Or(held.By, "magnum fix"),
 			held.At.Local().Format("Jan 2 15:04"))}
 	case w.Cycle <= 1 && w.Head != "" && !e.sameHead(w, fp.Head, w.Head): // fix_parent.go: the daemon's merge is the loop's head too
+		where := "magnum's review was"
+		if asked && ask.NoReview { // fix_manual.go: a head no review of magnum's stood at names none
+			where = "no review of magnum's stood"
+		}
 		return FixPR{}, "", startRefusal{why: fmt.Sprintf("the queued fix is dropped: the head moved to %s since it was asked on %s, where "+
-			"magnum's review was; `magnum fix %s` asks one at the new head", textx.ShortSHA(fp.Head), textx.ShortSHA(w.Head), workKey(w)),
-			dropped: true}
+			"%s; `magnum fix %s` asks one at the new head", textx.ShortSHA(fp.Head), textx.ShortSHA(w.Head), where, workKey(w)), dropped: true}
 	case asked && ask.NoReview: // fix_manual.go: a fix on a head magnum has not reviewed starts only while it has not
 		if no := e.unreviewedStands(ctx, w, ref); no.why != "" {
 			return FixPR{}, "", no

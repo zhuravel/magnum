@@ -34435,7 +34435,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
     waits ("nothing to fix: no other reviewer's thread or comment waits for an answer at a1b2c3d (a manual
     repository, which magnum reviews only when you ask)"). Someone else's PR is refused. The ask records NoReview
     (ask.json), and the start drops the queued fix once magnum's review of the head stands (you asked `r` meanwhile:
-    its findings come first) or the PR left the manual rule's cover (unreviewedStands). `--decide` takes such a PR too.
+    its findings come first) or the PR left the manual rule's cover (unreviewedStands); a push before its start drops
+    it as any queued fix's, in words that name no review ("where no review of magnum's stood", the fix round's P3-2).
+    `--decide` takes such a PR too.
     A review of magnum's that stands at the head makes the loop today's, with its findings and the re-review.
   - The turn (HF6; fix_session.go fixerInput, prompts/fix.md, skills/magnum-fix/SKILL.md). The loop's record says
     NoReview: the run's PR carries no review (withoutReview), magnum's files of an older head's review are not placed
@@ -34462,8 +34464,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
     starts a new loop; what stops a second loop on the same items is the look's handed rule (HF7, rule 8): an item the
     fixer left you stays handed, and the PR needs you on it.
   - The look (HF4; fixwork.Facts.Manual, fix_open.go, fix_open_read.go). In a manual repository rule 5 waits only
-    for a round of the head that is queued or running (you asked for it), and never late, so magnum_late_after never
-    fires there; rule 6 waits for no reply round; no review of magnum's at the head needs you for nothing; and the read
+    for a round of the head that is queued or running (you asked for it, or a GitHub review request of magnum's login
+    queued it: engine/requested.go), and never late, so magnum_late_after never fires there; its wait says only what
+    the PR's state shows, "magnum reviews a1b2c3d", naming no one who asked (the fix round's P3-2); rule 6 waits for no reply round; no review of magnum's at the head needs you for nothing; and the read
     of GitHub is wanted while no round runs. Once settled (settle_quiet and settle_checks, within settle_max), a
     person's thread, review body or comment that waits starts a loop on the others alone, with every guard autofix =
     "open" has: own PRs, no draft, no fork, not muted, `magnum fix --off`, hands_off_after_push, autofix_max_loops,
@@ -34512,11 +34515,12 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestASafeStopInAManualRepositorysLoopNamesTheLocalReviewsFindingsAtItsEnd,
     TestAManualRepositorysLookCountsNoItemOfAnOlderReviewOfMagnums, TestATurnWithNoReviewPlacesNoFileOfAnOlderReview,
     TestAQueuedFixOnAHeadMagnumHasNotReviewedIsDroppedOnceThatChanges,
-    TestDecideOnAManualRepositorysPRWithNoReviewQueuesALoopOnTheOthers (internal/factory);
+    TestDecideOnAManualRepositorysPRWithNoReviewQueuesALoopOnTheOthers,
+    TestTheDropOfAQueuedFixWithNoReviewAfterAPushNamesNoReview (internal/factory);
     TestFixCallsAloneAsksForTheFixersCallsAndNothingElse (internal/attention);
     TestAManualRepositorysLookWaitsForNoReviewOfMagnums, ...ForNoReplyRound,
-    ...ForTheRoundYouAskedFor (internal/fixwork); TestTheEnginesFixPromptsRenderTheSameBytesWithTheNoReviewBranch
-    (internal/agents); TestFixOnAManualRepositorysPRMagnumFixesNamesTheHandover,
+    ...ForTheRoundYouAskedFor, TestAManualRepositorysWaitOnARoundNamesNoOneWhoAskedForIt (internal/fixwork);
+    TestTheEnginesFixPromptsRenderTheSameBytesWithTheNoReviewBranch (internal/agents); TestFixOnAManualRepositorysPRMagnumFixesNamesTheHandover,
     TestTheLookOfAManualRepositorysPRMagnumFixesNamesTheHandover (internal/engine);
     TestFOnYourOwnPRInAManualRepositoryWithNoReviewAsksTheDaemon (internal/tui).
   - No migration, no new key, no new dependencies. Daemons: `magnum factory install --drain` for the factory's code,

@@ -485,7 +485,7 @@ settle_max = "20m"                # ... and every settle_checks check at the hea
                                   # this long after the head moved or, on an older head, after the PR's current
                                   # spell of activity began (at least settle_quiet). magnum's own review of the
                                   # head is waited for without a cap; in a manual_repos repository only a round
-                                  # of the head you asked for is (r), and it is never late
+                                  # of the head you (r) or a review request asked for is, and it is never late
 # settle_checks = []              # check names (a check run's or its workflow's, any case) the settle waits for
                                   # at the head, e.g. ["pronto"]; one the head does not have is not waited for
 magnum_late_after = "2h"          # autofix = "open": a head magnum has not reviewed this long after its round was

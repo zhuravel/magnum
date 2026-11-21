@@ -4020,8 +4020,9 @@ open: Magnum's findings (simplifications, optional findings and a `Description: 
 thread, review body (one that comments or requests changes: an approval asks for nothing) or comment, or a
 conflict with the PR's own base. It starts only once the reviewers
 settled on the head: Magnum reviewed it (waited for without a cap; `magnum_late_after` past the time its
-round was due, the PR needs you; in a `manual_repos` repository only a round of the head you asked for is waited
-for, never late, and a person's item starts the loop with no review of Magnum's: A manual repository, above),
+round was due, the PR needs you; in a `manual_repos` repository only a round of the head that you asked for, or that
+a review request queued, is waited for ("magnum reviews a1b2c3d"), never late, and a person's item starts the loop
+with no review of Magnum's: A manual repository, above),
 nobody touched the PR for `settle_quiet`, and every `settle_checks` check
 at the head is done, these last two waited for at most `settle_max` after the head moved or, on an older head,
 after the PR's current spell of activity began (as the look saw it: a colleague's three comments a minute apart

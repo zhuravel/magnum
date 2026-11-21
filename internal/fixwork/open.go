@@ -24,10 +24,11 @@ package fixwork
 //     before it was late, and never late inside one), when it needs you;
 //     in a manual repository (Facts.Manual), where no round of magnum's
 //     comes by itself, only a round of the head that is queued or running
-//     (you asked for it) is waited for, and it is never late, and no review
-//     of magnum's at the head needs you for nothing: the other reviewers'
-//     items are the work (an older head's review is none: magnum's threads
-//     are no item there, the look's facts leave them out);
+//     (you asked for it, or a review request did) is waited for, and it is
+//     never late, and no review of magnum's at the head needs you for
+//     nothing: the other reviewers' items are the work (an older head's
+//     review is none: magnum's threads are no item there, the look's facts
+//     leave them out);
 //  6. replies magnum has not re-decided wait, but in a manual repository;
 //  7. without a whole read of GitHub since the PR changed, or while the
 //     poll of its watch is behind (the PR's row may be old), it is unknown,
@@ -620,17 +621,19 @@ func MagnumDue(f Facts) (why string, late bool, until time.Time) {
 	return "magnum reviews " + short, false, until
 }
 
-// manualRounds are the states of a PR whose round of the head you asked
-// for in a manual repository (`magnum review`, r) is queued, running or
-// paused: DueStates but an attention, which no round follows by itself.
+// manualRounds are the states of a PR whose round of the head is queued,
+// running or paused in a manual repository (you asked with `magnum review`
+// or r, or a GitHub review request of magnum's login queued it): DueStates
+// but an attention, which no round follows by itself.
 var manualRounds = []string{store.PRQueued, store.PRRereviewPending, store.PRClaiming, store.PRReviewing, store.PRVerifying, store.PRPaused}
 
 // manualDue is rule 5 in a manual repository (Facts.Manual): no round of
-// magnum's comes there by itself, so only a round of the head that you
-// asked for and that is queued or running is waited for ("magnum reviews
-// a1b2c3d"), with its next eligible time when it is later; it is never
-// late, so magnum_late_after never fires there. "" for any other PR,
-// reviewed at its head or not.
+// magnum's comes there by itself, so only a round of the head that is
+// queued or running is waited for ("magnum reviews a1b2c3d", naming no one
+// who asked: the PR's state does not say whether you or a review request
+// did), with its next eligible time when it is later; it is never late, so
+// magnum_late_after never fires there. "" for any other PR, reviewed at
+// its head or not.
 func manualDue(f Facts) (string, bool, time.Time) {
 	pr := f.PR
 	if !slices.Contains(manualRounds, pr.State) {
@@ -640,7 +643,7 @@ func manualDue(f Facts) (string, bool, time.Time) {
 	if pr.NextEligibleAt != nil && pr.NextEligibleAt.After(f.Now) {
 		until = *pr.NextEligibleAt
 	}
-	return "magnum reviews " + textx.ShortSHA(pr.HeadSHA) + " (you asked)", false, until
+	return "magnum reviews " + textx.ShortSHA(pr.HeadSHA), false, until
 }
 
 // heldSince is a due review's late clock, due at since, moved past holds
