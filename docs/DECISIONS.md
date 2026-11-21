@@ -34486,10 +34486,13 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Red CI (the fix round's P3-3; fixwork open_ci.go ciFixSay). CIWorkOf needs magnum's review at the head, and the
     factory's CI fix (c) refuses a head magnum has not reviewed, so the verdict's fallback reason, "a failed required
     check the CI fix may take" (ci_fix, whose move is c), offered a CI fix that is then refused. In a manual repository
-    with no review of magnum's at the head, a failed required check that names its failed jobs needs you with
-    ci_yours (b opens its CI) and words that name the way to that review: "required check rspec failed at a1b2c3d: the
-    CI fix waits for magnum's review, which a manual repository gets only when you ask: `magnum review <pr>` (r on the
-    board) starts it". A CI fix with no review there is the operator's call, not built.
+    with no review of magnum's at the head, a failed required check that names its failed jobs needs you with the
+    reason of magnum's review, no_review (the factory screen's move "r reviews it"; the first fix round gave ci_yours,
+    whose move opens the CI, the second fix round's P3-3), and words that name the way to that review by the PR's
+    label (fixwork.Facts.Ref, which the factory's look sets): "required check rspec failed at a1b2c3d: the CI fix
+    waits for magnum's review, which a manual repository gets only when you ask: `magnum review example/shop#7` (r on
+    the board) starts it". A head magnum reviewed keeps today's words. A CI fix with no review there is the
+    operator's call, not built.
   - magnum's side (HF1 (a); engine/fix_manual.go). A PR magnum still fixes (a handover that waits for its work in
     flight, or one handed back), own, in a manual repository, covered with the manual rule waived and with no review of
     magnum's at its head, is refused by `magnum fix` in words that name `magnum fix --handover <pr>`, and magnum's
@@ -34512,9 +34515,28 @@ skill versions); people add theirs to the sections before it, at the end of the 
     an ineligible PR whose owner row names the factory, since every exit from needs attention would start magnum's
     rounds there by itself (the factory's lift goes to claimable when the reviewed head is not the head and then gives
     the replies their round; fix_decide, fix_open_needs and fix_done go to reviewed; retry_parked, shell_hold,
-    shared_failure and late_result sweep every PR that needs attention). magnum's engine does not change for it. Open:
-    `magnum fix --done` cannot lift a kept attention (the CLI takes what you saw from magnum's row, which has none); a
-    push, `magnum fix` or the next loop moves the PR on.
+    shared_failure and late_result sweep every PR that needs attention). magnum's engine does not change for it. A
+    loop that cannot start there (its first turn waited past the fixer's time limit) asks magnum for no attention
+    either (fix_start_trouble.go startTrouble, the same keptHead check: the second fix round's P3-2); its event, its
+    alert and the look's verdict (the loop waits to start, and why) say it.
+  - Lifting a kept attention (the second fix round's P2-1, HZ1 to HZ3). Without a way out a kept attention needed you
+    until a push, and rule 2 held every autofix start, so a colleague's next review got no loop: `magnum fix --done`
+    picked its daemon by magnum's row (cli factoryRaised reads last_error, empty on an ineligible PR) and magnum
+    answered that the PR needs nothing of you, and `d` was refused before any daemon (tui fixDoneRefusal: the state was
+    not needs_attention). Now you lift it as any other: factoryread decodes the record's kept (FixAttention.Kept), and
+    a kept attention that stands (FixLoop.KeptAttention: held for you with it, not lifted) of a PR whose row in
+    magnum's registry holds no attention sends `--done` to the factory (cli fix_route.go factoryKept), with that
+    attention as magnum would store it (fixwork.AttentionMessage) as the one you saw. The factory's doneFix lifts it
+    alone, asking magnum nothing, whatever its cause (the fixer's calls, the local review's leftovers, the cap, a
+    failed run) and whatever its fixer did not read of the other reviewers' items (its words say so), since nothing
+    else would lift it there; a merge held for your y stays refused (P and --drop answer it), the attention you saw is
+    checked as for any other, and a dry run answers "dry run: would lift the attention the factory keeps on …" and
+    lifts nothing. On the board and the factory screen the row of such a PR carries the kept attention
+    (PRBoardRow.KeptAttention, `kept_attention` in `magnum prs --json`, FactoryPR.KeptAttention from
+    factory.PRState.KeptAttention) and its digest as the attention `d` sends (AttentionSum); `d` lets it through
+    whatever magnum's state of the PR and asks y/N naming it whole, wrapped ("Mark what the fixer's loop left on #7
+    done (fix: …): the factory lifts the attention it kept, no review runs?"). `--done` on a PR the factory fixes
+    with no attention now reads the factory's loop once, for a kept one.
   - Rows: TestFixOnAnOwnPRInAManualRepositoryAnswersAColleaguesReviewWithoutMagnumsReview,
     TestFixInAManualRepositoryWithNoOtherReviewerWaitingIsRefused,
     TestAnOlderHeadsReviewInAManualRepositoryIsNoReviewOfTheHead, TestTheLoopInAManualRepositoryAsksNoMagnumReReview, TestAutofixOpenAnswersAColleaguesReviewInAManualRepository,
@@ -34530,17 +34552,28 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestAQueuedFixOnAHeadMagnumHasNotReviewedIsDroppedOnceThatChanges,
     TestDecideOnAManualRepositorysPRWithNoReviewQueuesALoopOnTheOthers,
     TestTheDropOfAQueuedFixWithNoReviewAfterAPushNamesNoReview,
-    TestAHandFixOfYourOwnDraftInAManualRepositoryAnswersTheOthers (internal/factory);
+    TestAHandFixOfYourOwnDraftInAManualRepositoryAnswersTheOthers,
+    TestDoneLiftsTheAttentionTheFactoryKeptInAManualRepository, TestDoneOnAKeptAttentionDryRunsAndChecksWhatYouSaw,
+    TestPRStatesCarryTheAttentionTheFactoryKept, TestAFixInLineOverAKeptAttentionIsNotHeldByIt,
+    TestALiftedKeptAttentionIsNoAttentionOfTheLooks,
+    TestALoopThatCannotStartInAManualRepositoryAsksMagnumForNoAttention,
+    TestARedCIInAManualRepositoryWithNoReviewNamesItsReviewByThePRsLabel (internal/factory);
     TestFixCallsAloneAsksForTheFixersCallsAndNothingElse (internal/attention);
     TestAManualRepositorysLookWaitsForNoReviewOfMagnums, ...ForNoReplyRound,
     ...ForTheRoundYouAskedFor, TestAManualRepositorysWaitOnARoundNamesNoOneWhoAskedForIt,
-    TestARedCIInAManualRepositoryWithNoReviewOffersNoCIFixItRefuses (internal/fixwork);
+    TestARedCIInAManualRepositoryWithNoReviewOffersNoCIFixItRefuses,
+    TestARedCIInAManualRepositoryMagnumReviewedKeepsTodaysWords (internal/fixwork);
+    TestAFixLoopReadsTheHeadItsKeptAttentionWasKeptAt, TestAKeptAttentionStandsWhileItsLoopIsHeldForYouAndNotLifted
+    (internal/factoryread); TestFixDoneOnAnAttentionTheFactoryKeptGoesToTheFactory,
+    TestFixDoneWithNoAttentionAndNoneTheFactoryKeptGoesToMagnum, TestTheBoardsDOnAnAttentionTheFactoryKeptSendsItsWords,
+    TestFactoryScreenFactsCarryTheDigestOfAKeptAttention (internal/cli);
     TestTheEnginesFixPromptsRenderTheSameBytesWithTheNoReviewBranch (internal/agents); TestFixOnAManualRepositorysPRMagnumFixesNamesTheHandover,
     TestTheLookOfAManualRepositorysPRMagnumFixesNamesTheHandover (internal/engine);
-    TestFOnYourOwnPRInAManualRepositoryWithNoReviewAsksTheDaemon (internal/tui).
+    TestFOnYourOwnPRInAManualRepositoryWithNoReviewAsksTheDaemon, TestDOnAnAttentionTheFactoryKeptAsksWithItsWords,
+    TestDOnAPRRowWithAnAttentionTheFactoryKeptAsksWithItsWords (internal/tui).
   - No migration, no new key, no new dependencies. Daemons: `magnum factory install --drain` for the factory's code,
     its fix prompt and skill; `magnum daemon-restart --drain` for magnum's copy of the fix skill and its refusal and
-    look words; the board and `magnum fix`'s help come with the build.
+    look words; the board, the factory screen and `magnum fix`'s help (and its `--done` route) come with the build.
 
 ## Learned rules
 
