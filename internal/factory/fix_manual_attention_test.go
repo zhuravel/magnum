@@ -194,3 +194,49 @@ func TestTheAttentionAFactoryKeepsIsTheLooksUntilAPush(t *testing.T) {
 		t.Fatalf("verdict %+v, %v: someone else's push moves the PR on", v, ok)
 	}
 }
+
+// A loop on an ineligible PR of a manual repository whose first turn has
+// waited past the fixer's time limit asks magnum to raise no attention, as
+// a loop's end there asks none (keptHead): magnum's row takes none of the
+// factory's, and its refusal was one failed fix.attention per head and
+// cause. The trouble still shows: the fix.cannot_start event, its alert,
+// and the look's verdict, which says the loop waits to start and why.
+// Mutant: today's ask (the raise sent).
+func TestALoopThatCannotStartInAManualRepositoryAsksMagnumForNoAttention(t *testing.T) {
+	r := newSettleRig(t)
+	r.manual(nil)
+	r.cfg.Pipeline.Autofix = config.AutofixOpen
+	r.refusesIneligible()
+	r.threads.set(7, r.colleaguesMinor())
+	r.busyClaims(true)
+	if q := r.ask(ReqFix, FixPayload{PRRef: shopPR}); q.State != registry.RequestDone {
+		t.Fatalf("magnum fix: %s %q", q.State, q.Result)
+	}
+	w, err := r.reg.PRWorkOf(r.ctx, shopPR.Repo, shopPR.Number)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.fixTick()
+	r.clock.Add(time.Hour)
+	r.fixTick()
+	r.fixTick()
+	if a := startAttentions(t, r); len(a) != 0 {
+		t.Errorf("attention requests %+v: magnum's row of an ineligible PR takes none", a)
+	}
+	if evs := r.failedAttentions(); len(evs) != 0 {
+		t.Errorf("failed fix.attention %+v", evs)
+	}
+	if evs := r.eventsWith("fix.cannot_start", "the fix loop has waited 1 hour to start (its checkout is not free yet)"); len(evs) != 1 {
+		t.Errorf("fix.cannot_start %+v, want one", r.events(0, "fix.cannot_start"))
+	}
+	if evs := r.eventsWith("alert", "has waited 1 hour to start"); len(evs) != 1 {
+		t.Errorf("alerts %+v, want one", r.events(0, "alert"))
+	}
+	if l := r.loop(w.ID); len(l.StartRaised) != 1 || l.StartRaised[0].Attention {
+		t.Errorf("the loop's start troubles %+v, want one that raised no attention", l.StartRaised)
+	}
+	v, ok := readOpenFile(r.e.openPath(r.work(w.ID)))
+	if !ok || v.Verdict != fixwork.OpenWaits || !strings.Contains(v.Why, "its checkout is not free yet") {
+		t.Errorf("verdict %+v, %v: want it to wait to start, saying why", v, ok)
+	}
+}

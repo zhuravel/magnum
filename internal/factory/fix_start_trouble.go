@@ -58,7 +58,11 @@ const (
 // request, in the same words. The loop's record keeps it before anything is
 // said (StartRaised), so a later tick, a restart and the next loop's
 // trouble of the same head and cause say nothing again while it stands (an
-// attention lifted no longer stands).
+// attention lifted no longer stands). An ineligible PR of a manual
+// repository, whose row magnum raises no attention of the factory's on
+// (keptHead, fix_manual.go, as a loop's end asks: raiseAttention), gets no
+// request: the event, the alert and the look's verdict (the loop waits to
+// start, and why) say it.
 func (e *Engine) startTrouble(ctx context.Context, w registry.PRWork, head, cause, why string, attention bool) {
 	l, ok, err := e.readLoop(w)
 	if err != nil {
@@ -70,6 +74,9 @@ func (e *Engine) startTrouble(ctx context.Context, w registry.PRWork, head, caus
 	}
 	if slices.ContainsFunc(l.StartRaised, func(r startRaise) bool { return r.Head == head && r.Cause == cause && r.Lifted.IsZero() }) {
 		return
+	}
+	if attention && e.keptHead(ctx, w) != "" { // magnum's row of the PR takes no attention of the factory's
+		attention = false
 	}
 	r := startRaise{Head: head, Cause: cause, Why: why, At: e.now().UTC(), Attention: attention}
 	l.StartRaised = append(slices.Clone(l.StartRaised), r)
