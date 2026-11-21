@@ -3634,7 +3634,10 @@ colleague's change request and the new review request go out once every thread o
 the next review or comment of a person starts a new loop, while an item the fixer left you keeps the PR needing you.
 Magnum's registry takes no attention of the factory's on such a PR, so the factory asks for none: a loop's end that
 needs you shows in its event, its alert and the factory's verdict, which says "needs your attention (fix)" until a
-push of yours moves the PR on (for the fixer's calls alone, the items they are in need you instead).
+push of yours moves the PR on (for the fixer's calls alone, the items they are in need you instead). A failed
+required check there starts no CI fix while no review of Magnum's stands at the head (the CI fix fixes only a head
+Magnum reviewed): the verdict needs you, saying "the CI fix waits for magnum's review, which a manual repository gets
+only when you ask: `magnum review <pr>` (r on the board) starts it".
 Such a PR is skipped as "manual" in Magnum's registry, a reason that hides every later filter, so the factory covers
 it only where the watch's other filters let it through: a bot's PR, an author in `skip_authors`, a `skip_labels`
 label, a draft, a fork, a departed author and your PR under `include_own = false` stay yours, and someone else's PR

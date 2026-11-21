@@ -34478,6 +34478,13 @@ skill versions); people add theirs to the sections before it, at the end of the 
     and ends the loop needing you for the findings it pushed with (the loop's end, above).
   - Words (HF8). No answer, plan, event, end of a loop or screen line says "magnum's review of <sha> found nothing"
     where there is no review: fix_others.go's `alone` words both cases.
+  - Red CI (the fix round's P3-3; fixwork open_ci.go ciFixSay). CIWorkOf needs magnum's review at the head, and the
+    factory's CI fix (c) refuses a head magnum has not reviewed, so the verdict's fallback reason, "a failed required
+    check the CI fix may take" (ci_fix, whose move is c), offered a CI fix that is then refused. In a manual repository
+    with no review of magnum's at the head, a failed required check that names its failed jobs needs you with
+    ci_yours (b opens its CI) and words that name the way to that review: "required check rspec failed at a1b2c3d: the
+    CI fix waits for magnum's review, which a manual repository gets only when you ask: `magnum review <pr>` (r on the
+    board) starts it". A CI fix with no review there is the operator's call, not built.
   - magnum's side (HF1 (a); engine/fix_manual.go). A PR magnum still fixes (a handover that waits for its work in
     flight, or one handed back), own, in a manual repository, covered with the manual rule waived and with no review of
     magnum's at its head, is refused by `magnum fix` in words that name `magnum fix --handover <pr>`, and magnum's
@@ -34519,7 +34526,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestTheDropOfAQueuedFixWithNoReviewAfterAPushNamesNoReview (internal/factory);
     TestFixCallsAloneAsksForTheFixersCallsAndNothingElse (internal/attention);
     TestAManualRepositorysLookWaitsForNoReviewOfMagnums, ...ForNoReplyRound,
-    ...ForTheRoundYouAskedFor, TestAManualRepositorysWaitOnARoundNamesNoOneWhoAskedForIt (internal/fixwork);
+    ...ForTheRoundYouAskedFor, TestAManualRepositorysWaitOnARoundNamesNoOneWhoAskedForIt,
+    TestARedCIInAManualRepositoryWithNoReviewOffersNoCIFixItRefuses (internal/fixwork);
     TestTheEnginesFixPromptsRenderTheSameBytesWithTheNoReviewBranch (internal/agents); TestFixOnAManualRepositorysPRMagnumFixesNamesTheHandover,
     TestTheLookOfAManualRepositorysPRMagnumFixesNamesTheHandover (internal/engine);
     TestFOnYourOwnPRInAManualRepositoryWithNoReviewAsksTheDaemon (internal/tui).

@@ -144,7 +144,17 @@ type ciFixSaid struct {
 // c may try again after those.
 var ciCannotYours = map[string]bool{"secret": true, "infra": true, "config": true, "base": true}
 
-// ciFixSay is CIFixWords' verdict with its need's reason (ciFixSaid).
+// ciManualWait is why a failed required check of a manual repository's PR
+// (Facts.Manual) with no review of magnum's at its head is no CI fix's
+// (CIWorkOf needs that review, and the factory's CI fix, c, refuses a head
+// magnum has not reviewed): its review comes only when you ask.
+const ciManualWait = "the CI fix waits for magnum's review, which a manual repository gets only when you ask: `magnum review <pr>` " +
+	"(r on the board) starts it"
+
+// ciFixSay is CIFixWords' verdict with its need's reason (ciFixSaid). A
+// manual repository's head magnum has not reviewed needs you with
+// ciManualWait (ReasonCIYours: no CI fix takes it before that review),
+// where a failed job names the failure.
 func ciFixSay(f Facts, short string) ciFixSaid {
 	c := f.CIFix
 	failed := ciFailedAt(f, short)
@@ -152,6 +162,9 @@ func ciFixSay(f Facts, short string) ciFixSaid {
 	clock := func(t time.Time) string { return WaitClock(t, f.Now) }
 	needs := func(reason NeedReason, why string) ciFixSaid {
 		return ciFixSaid{verdict: OpenNeedsYou, why: why, reason: reason}
+	}
+	if f.Manual && f.Sum == nil && len(f.CI.FailedRuns) > 0 {
+		return needs(ReasonCIYours, failed+": "+ciManualWait)
 	}
 	if !c.On || len(f.CI.FailedRuns) == 0 {
 		return needs(ReasonCIFix, failed)

@@ -99,3 +99,34 @@ func TestAManualRepositorysWaitOnARoundNamesNoOneWhoAskedForIt(t *testing.T) {
 		}
 	}
 }
+
+// Red required CI on your own PR of a manual repository that magnum has not
+// reviewed at its head, its base green and nothing else open: no CI fix
+// starts (CIWorkOf needs magnum's review), and the factory's CI fix, c,
+// refuses a head magnum has not reviewed, so the verdict offers none: it
+// needs you with the CI fix's wait for magnum's review, which you start
+// (`magnum review`, r), and a reason that is no CI fix's (ci_yours, never
+// ci_fix: the factory screen's move for ci_fix is c). Once magnum reviewed
+// the head, the CI fix starts as anywhere. Mutant: today's reason (ci_fix,
+// "a failed required check the CI fix may take"). (The reviewer's probe of
+// humanfix 3f27ee5c, as a row.)
+func TestARedCIInAManualRepositoryWithNoReviewOffersNoCIFixItRefuses(t *testing.T) {
+	f := ciFailedFacts()
+	f.Manual, f.Sum = true, nil
+	f.PR.State = store.PRIneligible
+	v, work, _ := DecideOpen(f)
+	wantNeedsCI(t, v, work, "required check Completion failed at a1a1a1a: the CI fix waits for magnum's review, which a manual repository "+
+		"gets only when you ask: `magnum review <pr>` (r on the board) starts it")
+	for _, n := range v.Needs {
+		if n.Reason != ReasonCIYours {
+			t.Errorf("need %+v: want the reason no CI fix takes (%s), never %s", n, ReasonCIYours, ReasonCIFix)
+		}
+	}
+	g := ciFailedFacts() // magnum reviewed the head (you asked with r): the CI fix starts
+	g.Manual = true
+	v, work, _ = DecideOpen(g)
+	wantVerdict(t, v, OpenFixing, "starts a CI fix of required check Completion at a1a1a1a")
+	if len(work) != 1 || work[0].Kind != ItemCI {
+		t.Errorf("work %v, want the CI fix", work)
+	}
+}
