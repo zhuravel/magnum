@@ -333,6 +333,7 @@ func (e *Engine) lookFacts(ctx context.Context, s *lookStep, pass lookPass, read
 	f := &s.f
 	*f = e.lookCI(ctx, look.FixCIPR, w)
 	f.Manual = e.manualRepo(w.Repo) // fix_manual.go: no round of magnum's comes by itself there
+	f.Ref = workKey(w)
 	f.Now, f.PR, f.Settle, f.Off = e.now(), pr, e.openSettle(), openOff(w, pr, *c.watch, f.Manual && e.manualCovered(w.Repo, pr))
 	e.lookLoop(ctx, s) // fix_open_loops.go
 	switch kept := keptAttention(c.in, pr); {

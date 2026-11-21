@@ -106,21 +106,23 @@ func TestAManualRepositorysWaitOnARoundNamesNoOneWhoAskedForIt(t *testing.T) {
 // starts (CIWorkOf needs magnum's review), and the factory's CI fix, c,
 // refuses a head magnum has not reviewed, so the verdict offers none: it
 // needs you with the CI fix's wait for magnum's review, which you start
-// (`magnum review`, r), and a reason that is no CI fix's (ci_yours, never
-// ci_fix: the factory screen's move for ci_fix is c). Once magnum reviewed
-// the head, the CI fix starts as anywhere. Mutant: today's reason (ci_fix,
-// "a failed required check the CI fix may take"). (The reviewer's probe of
-// humanfix 3f27ee5c, as a row.)
+// (`magnum review` with the PR's label, r), and the reason of that review
+// (no_review, whose move is r, never ci_fix: the factory screen's move for
+// ci_fix is c; nor ci_yours, whose move opens the CI). Once magnum reviewed
+// the head, the CI fix starts as anywhere. Mutants: the first fix round's
+// reason (ci_fix, "a failed required check the CI fix may take"), the
+// second's (ci_yours), and the label's placeholder (`magnum review <pr>`).
+// (The reviewer's probe of humanfix 3f27ee5c, as a row.)
 func TestARedCIInAManualRepositoryWithNoReviewOffersNoCIFixItRefuses(t *testing.T) {
 	f := ciFailedFacts()
-	f.Manual, f.Sum = true, nil
+	f.Manual, f.Sum, f.Ref = true, nil, "example/shop#7"
 	f.PR.State = store.PRIneligible
 	v, work, _ := DecideOpen(f)
 	wantNeedsCI(t, v, work, "required check Completion failed at a1a1a1a: the CI fix waits for magnum's review, which a manual repository "+
-		"gets only when you ask: `magnum review <pr>` (r on the board) starts it")
+		"gets only when you ask: `magnum review example/shop#7` (r on the board) starts it")
 	for _, n := range v.Needs {
-		if n.Reason != ReasonCIYours {
-			t.Errorf("need %+v: want the reason no CI fix takes (%s), never %s", n, ReasonCIYours, ReasonCIFix)
+		if n.Reason != ReasonNoReview {
+			t.Errorf("need %+v: want the reason of magnum's review (%s), never %s or %s", n, ReasonNoReview, ReasonCIYours, ReasonCIFix)
 		}
 	}
 	g := ciFailedFacts() // magnum reviewed the head (you asked with r): the CI fix starts

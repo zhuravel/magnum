@@ -174,6 +174,10 @@ type Facts struct {
 	// head that is queued or running (manualDue), never late, and no
 	// review of magnum's at the head (Sum nil) needs you for nothing.
 	Manual bool
+	// Ref is the PR as magnum's commands name it (owner/name#N; the
+	// factory's look sets it), which words that send you to a command name
+	// (a manual repository's red CI: `magnum review <Ref>`); "" names none.
+	Ref string
 }
 
 // Settle are the [pipeline] keys of autofix = "open".

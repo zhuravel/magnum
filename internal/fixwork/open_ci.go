@@ -129,7 +129,9 @@ func CIFixWords(f Facts, short string) (verdict, why string, until time.Time, re
 // when it needs you (reason): the CI fix may take the check (ReasonCIFix:
 // its first try, one stopped, ended or failed, or a cannot class a second
 // try may not find again), or it may not (ReasonCIYours: refused, at the
-// cap, red on the base, unread, or a cannot class it would find again).
+// cap, red on the base, unread, or a cannot class it would find again), or
+// not yet (ReasonNoReview: a manual repository's head magnum has not
+// reviewed, whose review you start).
 type ciFixSaid struct {
 	verdict, why      string
 	until             time.Time
@@ -145,16 +147,19 @@ type ciFixSaid struct {
 var ciCannotYours = map[string]bool{"secret": true, "infra": true, "config": true, "base": true}
 
 // ciManualWait is why a failed required check of a manual repository's PR
-// (Facts.Manual) with no review of magnum's at its head is no CI fix's
-// (CIWorkOf needs that review, and the factory's CI fix, c, refuses a head
-// magnum has not reviewed): its review comes only when you ask.
-const ciManualWait = "the CI fix waits for magnum's review, which a manual repository gets only when you ask: `magnum review <pr>` " +
-	"(r on the board) starts it"
+// ref (Facts.Manual, Facts.Ref) with no review of magnum's at its head is no
+// CI fix's (CIWorkOf needs that review, and the factory's CI fix, c,
+// refuses a head magnum has not reviewed): its review comes only when you
+// ask, which the words name.
+func ciManualWait(ref string) string {
+	return "the CI fix waits for magnum's review, which a manual repository gets only when you ask: `" +
+		strings.TrimSpace("magnum review "+ref) + "` (r on the board) starts it"
+}
 
 // ciFixSay is CIFixWords' verdict with its need's reason (ciFixSaid). A
 // manual repository's head magnum has not reviewed needs you with
-// ciManualWait (ReasonCIYours: no CI fix takes it before that review),
-// where a failed job names the failure.
+// ciManualWait (ReasonNoReview: magnum's review, which r starts, comes
+// before any CI fix), where a failed job names the failure.
 func ciFixSay(f Facts, short string) ciFixSaid {
 	c := f.CIFix
 	failed := ciFailedAt(f, short)
@@ -164,7 +169,7 @@ func ciFixSay(f Facts, short string) ciFixSaid {
 		return ciFixSaid{verdict: OpenNeedsYou, why: why, reason: reason}
 	}
 	if f.Manual && f.Sum == nil && len(f.CI.FailedRuns) > 0 {
-		return needs(ReasonCIYours, failed+": "+ciManualWait)
+		return needs(ReasonNoReview, failed+": "+ciManualWait(f.Ref))
 	}
 	if !c.On || len(f.CI.FailedRuns) == 0 {
 		return needs(ReasonCIFix, failed)
