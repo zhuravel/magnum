@@ -1,6 +1,7 @@
 package fixwork
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -128,5 +129,28 @@ func TestARedCIInAManualRepositoryWithNoReviewOffersNoCIFixItRefuses(t *testing.
 	wantVerdict(t, v, OpenFixing, "starts a CI fix of required check Completion at a1a1a1a")
 	if len(work) != 1 || work[0].Kind != ItemCI {
 		t.Errorf("work %v, want the CI fix", work)
+	}
+}
+
+// Red required CI on your own PR of a manual repository whose head magnum
+// reviewed (you asked with r), which no CI fix takes since the check fails
+// on the base too, keeps the words any other repository's verdict has: it
+// does not say the CI fix waits for magnum's review, which stands, and its
+// reason stays the one no CI fix takes. Mutant: ci-sum-cut (ciFixSay's
+// manual branch without its check that no review stands).
+func TestARedCIInAManualRepositoryMagnumReviewedKeepsTodaysWords(t *testing.T) {
+	f := ciFailedFacts()
+	f.Manual = true
+	f.CIFix.Base = CIBaseFailed
+	v, work, _ := DecideOpen(f)
+	wantNeedsCI(t, v, work, "required check Completion failed at a1a1a1a, and on main at c0c0c0c too: magnum fixes only a check that "+
+		"passes on the base")
+	if strings.Contains(v.Why, "waits for magnum's review") {
+		t.Errorf("why %q names a wait for a review that stands", v.Why)
+	}
+	for _, n := range v.Needs {
+		if n.Reason != ReasonCIYours {
+			t.Errorf("need %+v: want %s", n, ReasonCIYours)
+		}
 	}
 }
