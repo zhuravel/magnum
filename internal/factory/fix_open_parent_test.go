@@ -251,18 +251,104 @@ func TestTheLookAtARepositoryWithNoCloneYetChecksNothingAndLogsNothing(t *testin
 	r.wantOpen(fixwork.OpenIdle, "nothing open at aaaaaaa")
 }
 
-// Y1's other row: the ask of a fix whose review found nothing, on a PR of a
-// repository with no clone yet, answers with that wait in its words (master's
-// FixClone, which the merge keeps), never as a look that found no checkout.
-func TestTheConflictAskOnARepositoryWithNoCloneYetNamesTheWait(t *testing.T) {
-	r := conflicting(t)
+// noCloneManual is the parent rig's shop PR as your own PR of a manual
+// repository with no clone yet (the real copies' FixClone: noCloneYet), no
+// review of magnum's at its head, no other reviewer waiting, and a head that
+// conflicts with master once anything looks.
+func noCloneManual(t *testing.T) *parentRig {
+	t.Helper()
+	r := newParentRig(t)
+	r.manual(nil)
+	r.git.set(func(g *fakeMergeGit) { g.conflicts = []string{"app/models/offer.rb"} })
 	r.copies.mu.Lock()
 	r.copies.fix.cloneErr = noCloneYet
 	r.copies.mu.Unlock()
+	return r
+}
+
+// The conflict-only ask on a repository with no clone yet (P3-3 of
+// manualclone's review, MF5): `magnum fix` on your own PR of a manual
+// repository whose only possible work is a conflict with its base starts
+// the loop, as an ask below the GitHub floor does: nothing is fetched or
+// looked at now, the answer says the fixer merges the base if the PR
+// conflicts with it when the fix starts, because the fix's claim clones the
+// repository, and once the claim ran (it clones) the step looks at the base
+// in the checkout and the fixer's prompt merges it. Mutant: today's
+// refusal ("its merge with master could not be checked: copy: no clone …
+// (a fix's claim clones it)", where no claim ever comes).
+func TestAConflictOnlyFixWithNoCloneYetStartsAndItsClaimClones(t *testing.T) {
+	r := noCloneManual(t)
+	r.copies.mu.Lock()
+	r.copies.fix.cloning = cloningAt
+	r.copies.mu.Unlock()
+	const words = "the fixer merges master if the PR conflicts with it when the fix starts (no clone of example/shop yet: the fix's " +
+		"claim clones it): magnum has not reviewed aaaaaaa: a manual repository, which magnum reviews only when you ask"
+	if q := r.askFix(true); q.State != registry.RequestDone || !strings.Contains(q.Result, words) {
+		t.Fatalf("the dry run: %s %q, want %q", q.State, q.Result, words)
+	}
 	q := r.askFix(false)
-	if q.State != registry.RequestFailed || !strings.Contains(q.Result, "its merge with master could not be checked: copy: no clone of example/shop") ||
-		strings.Contains(q.Result, "no checkout of the repository") {
-		t.Fatalf("magnum fix: %s %q, want the copy's wait named", q.State, q.Result)
+	if q.State != registry.RequestDone || !strings.Contains(q.Result, words) || strings.Contains(q.Result, "budget") {
+		t.Fatalf("magnum fix: %s %q, want %q", q.State, q.Result, words)
+	}
+	if f := r.git.fetched(); len(f) != 0 {
+		t.Errorf("fetches = %v at the ask, want none without a clone", f)
+	}
+	r.untilTurn()
+	if n := r.copies.fixClaims(); n != 1 {
+		t.Fatalf("%d claims, want the loop's, which clones", n)
+	}
+	in := r.input()
+	if in.ConflictBase != "master" || in.ConflictSHA != parentTipSHA || !slices.Equal(in.ConflictPaths, []string{"app/models/offer.rb"}) || !in.NoReview {
+		t.Fatalf("the prompt merges %q at %q %v (no review %v), want the conflict the step found after the claim", in.ConflictBase,
+			in.ConflictSHA, in.ConflictPaths, in.NoReview)
+	}
+}
+
+// The look never starts a loop for a conflict alone on a repository with
+// no clone (MC3, kept by P3-3): it clones nothing and checks nothing there,
+// so on the same PR it records no conflict, starts no loop, claims nothing
+// and fetches nothing, whatever the head's merge with its base would show;
+// only your ask starts one. Mutant: the look takes the ask's clone branch
+// too (its check of the base reads no clone as a conflict of the base
+// alone, which its start, lookAlone, then starts a loop for).
+func TestTheLookWithNoCloneYetStartsNoLoopForAConflictAlone(t *testing.T) {
+	r := noCloneManual(t)
+	r.cfg.Pipeline.Autofix = config.AutofixOpen
+	for range 3 {
+		r.fixTick()
+		r.clock.Add(openConflictEvery) // the check is due again at the next look
+	}
+	r.e.waitBackground()
+	r.fixTick()
+	if n := r.copies.fixClaims(); n != 0 {
+		t.Fatalf("%d claims: the look started a loop on a repository with no clone", n)
+	}
+	if n := len(r.rt.fixerStarts()); n != 0 {
+		t.Fatalf("%d fixer starts, want none", n)
+	}
+	if w := r.shopWork(); w.Phase != registry.PRWorkIdle {
+		t.Fatalf("the PR's work is %s, want idle", w.Phase)
+	}
+	if f := r.git.fetched(); len(f) != 0 {
+		t.Errorf("fetches = %v, want none without a clone", f)
+	}
+}
+
+// A merge of the parent asked alone on a repository with no clone yet
+// (P3-3): no fix's claim comes to clone it, so the refusal names the way
+// that makes the clone, magnum's review of the PR (`magnum review`, r on the
+// board), never "(a fix's claim clones it)". Mutant: today's words.
+func TestAParentMergeAskedWithNoCloneYetNamesMagnumsReview(t *testing.T) {
+	r := merging(t)
+	r.copies.mu.Lock()
+	r.copies.fix.cloneErr = noCloneYet
+	r.copies.mu.Unlock()
+	const want = "example/shop#7: its merge with master could not be checked: no clone of example/shop under /clones yet: " +
+		"`magnum review example/shop#7` (r on the board) makes one, then ask again"
+	for _, dry := range []bool{true, false} {
+		if q := r.askMerge(dry, nil); q.State != registry.RequestFailed || q.Result != want {
+			t.Errorf("merge-parent (dry run %v): %s %q, want %q", dry, q.State, q.Result, want)
+		}
 	}
 	if f := r.git.fetched(); len(f) != 0 {
 		t.Errorf("fetches = %v, want none without a clone", f)

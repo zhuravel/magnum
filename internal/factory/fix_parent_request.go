@@ -116,7 +116,10 @@ type mergeTarget struct {
 // that is no dedicated fixer App (or whose token_repositories miss the
 // repository: fixerRoleOf); a fork, a PR not open or with a round of
 // magnum's in flight, an unknown branch or base, a branch the bot never
-// pushes to (fixwork.RefusedHeadBranch); a fix queued on it; a drain.
+// pushes to (fixwork.RefusedHeadBranch); a fix queued on it; a drain; a
+// watched repository with no clone yet to look in, whose clone no claim
+// makes for a merge asked alone (P3-3 of manualclone's review): the words
+// name magnum's review of the PR (`magnum review`, r), which makes it.
 func (e *Engine) mergeTargetOf(ctx context.Context, ref PRRef) (mergeTarget, error) {
 	label := prLabel(ref)
 	if e.drainsHeld() {
@@ -168,6 +171,10 @@ func (e *Engine) mergeTargetOf(ctx context.Context, ref PRRef) (mergeTarget, err
 		return mergeTarget{}, fmt.Errorf("%s: %s", label, fixwork.RefusedHeadBranch(ci.Repo, pr, ""))
 	}
 	clone, err := e.d.Copies.FixClone(ctx, w)
+	if nc, ok := errors.AsType[noCopy](err); ok && nc.clone != nil { // no claim comes to clone it: magnum's review makes the clone
+		return mergeTarget{}, fmt.Errorf("%s: its merge with %s could not be checked: no clone of %s under %s yet: `magnum review %s` (r on "+
+			"the board) makes one, then ask again", label, store.Deref(pr.BaseRef), ref.Repo, filepath.Dir(nc.clone.path), label)
+	}
 	if err != nil {
 		return mergeTarget{}, fmt.Errorf("%s: its merge with %s could not be checked: %w", label, store.Deref(pr.BaseRef), err)
 	}

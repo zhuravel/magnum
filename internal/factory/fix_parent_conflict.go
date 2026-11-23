@@ -18,6 +18,7 @@ package factory
 // conflict is asked for only when nothing else starts the job).
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -135,33 +136,49 @@ func (f foundNothing) alone() alone {
 // and whose other reviewers wait for nothing (askNothing, fix_others.go:
 // the engine's order): the conflict, when the fix starts for the merge
 // alone; nil for none, or for nothing to look with (no merge git, no base
-// name, no copies); else why the merge could not be checked.
-func (e *Engine) askConflict(ctx context.Context, fp FixPR, w registry.PRWork) (*fixwork.Conflict, error) {
+// name, no copies); else why the merge could not be checked. A watched
+// repository with no clone yet (FixClone's noCopy of the clone) has nothing
+// to look in, and only a fix's claim clones it (fix_clone.go): the fix
+// starts for the base alone, as an ask below the floor does (askNothing's
+// held ask), its claim clones, its step looks at the base then and the
+// fixer merges it if the PR conflicts (P3-3 of manualclone's review), and
+// unlooked says why in the answer (conflictWords). The look starts no loop
+// on that: with no clone it checks nothing (lookClone), so lookAlone has no
+// conflict.
+func (e *Engine) askConflict(ctx context.Context, fp FixPR, w registry.PRWork) (c *fixwork.Conflict, unlooked string, err error) {
 	if e.mergeGit() == nil || fp.BaseRef == "" || e.d.Copies == nil {
-		return nil, nil
+		return nil, "", nil
 	}
 	clone, err := e.d.Copies.FixClone(ctx, w)
-	if err != nil {
-		return nil, fmt.Errorf("its merge with %s could not be checked: %w", fp.BaseRef, err)
+	if nc, ok := errors.AsType[noCopy](err); ok && nc.clone != nil {
+		return &fixwork.Conflict{Base: fp.BaseRef}, fmt.Sprintf("no clone of %s yet: the fix's claim clones it", w.Repo), nil
 	}
-	c, _, _, err := e.requestLook(ctx, clone, fp.BaseRef, fp.Head)
+	if err != nil {
+		return nil, "", fmt.Errorf("its merge with %s could not be checked: %w", fp.BaseRef, err)
+	}
+	looked, _, _, err := e.requestLook(ctx, clone, fp.BaseRef, fp.Head)
 	switch {
 	case err != nil:
-		return nil, fmt.Errorf("its merge with %s could not be checked: %s", fp.BaseRef, textx.Clip(textx.FirstLine(err.Error()), 300))
-	case c.SHA == "":
-		return nil, nil
+		return nil, "", fmt.Errorf("its merge with %s could not be checked: %s", fp.BaseRef, textx.Clip(textx.FirstLine(err.Error()), 300))
+	case looked.SHA == "":
+		return nil, "", nil
 	}
-	return &c, nil
+	return &looked, "", nil
 }
+
+// unlookedLow is why a fix asked below the GitHub floor looked at no base
+// (conflictWords).
+const unlookedLow = "the GitHub budget is low, so nothing was fetched now"
 
 // conflictWords says what a fix for the merge alone does, in its answer
 // (a: why the merge is its whole work): "the fixer merges master at c0c0c0c
-// (2 conflicting files): magnum's review of a1b2c3d found nothing"; below
-// the floor, that it looks at the base when it starts.
-func conflictWords(c fixwork.Conflict, a alone) string {
+// (2 conflicting files): magnum's review of a1b2c3d found nothing"; with no
+// look at the base now, that it looks when it starts, and why not now
+// (unlooked: no clone yet; "" below the floor, unlookedLow).
+func conflictWords(c fixwork.Conflict, a alone, unlooked string) string {
 	if c.SHA == "" {
-		return fmt.Sprintf("the fixer merges %s if the PR conflicts with it when the fix starts (the GitHub budget is low, so nothing was "+
-			"fetched now): %s", c.Base, a.why())
+		return fmt.Sprintf("the fixer merges %s if the PR conflicts with it when the fix starts (%s): %s", c.Base, cmp.Or(unlooked, unlookedLow),
+			a.why())
 	}
 	return fmt.Sprintf("the fixer %s: %s", c.Words(), a.why())
 }

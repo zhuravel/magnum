@@ -34611,8 +34611,17 @@ skill versions); people add theirs to the sections before it, at the end of the 
     replaced: it is checked. magnum's own clone step clones the same way now.
   - The look never clones (MC3). FixClone (the look's conflict check, a merge's checks, the conflict ask) still
     answers a repository with no clone as a wait (noCopy), now in words that name the claim ("(a fix's claim clones
-    it)"), and adds nothing to the tick; only ClaimFix clones (noCopy.clone names where). A conflict-only ask before
-    any loop made the clone still answers that it waits for one.
+    it)"), and adds nothing to the tick; only ClaimFix clones (noCopy.clone names where). Amended 2026-11-24 (P3-3 of
+    the review, MF5): the two paths that read that wait and start no claim said "(a fix's claim clones it)" where no
+    claim came. The conflict-only ask (askNothing, othersOrMerge, askConflict) now answers a noCopy of the clone as
+    askNothing's low branch does, `&fixwork.Conflict{Base: …}` with nothing looked at: the fix starts, its claim
+    clones, its step looks at the base after the claim, and the fixer merges it if the PR conflicts; the answer gives
+    the reason in conflictWords' words for an unlooked base ("the fixer merges master if the PR conflicts with it when
+    the fix starts (no clone of example/shop yet: the fix's claim clones it)"), never the low budget's. The look's own
+    start (lookAlone) is unchanged: with no clone it records no conflict, so it starts no loop for a conflict alone;
+    only your ask does. The parent merge request, which no claim follows, names magnum's review, which makes the
+    clone: "no clone of example/shop under … yet: `magnum review example/shop#7` (r on the board) makes one, then ask
+    again".
   - The same credentials and the same refusal as magnum's review (MC4). The clone is made by slots' code: over https
     with gh as its only credential helper, written into its config (the factory already fetches through it into the
     main clones), or over SSH beside the owner's SSH clones. A folder at the path that is no clone of the repository

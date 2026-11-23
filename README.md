@@ -3658,8 +3658,13 @@ or waits for a clone Magnum makes there now, the loop waits to start saying "no 
 being cloned", and past the fixer's time limit its start trouble names the repository, the path and who clones it
 ("no clone of example/shop yet: the factory clones it into ~/Projects/shop"), never a checkout that is not free. A
 clone that fails, or a folder at the path that is no clone of the repository (left as it is), ends the loop needing
-you, naming the path and the error, as any attention the factory keeps there. A conflict-only fix asked before any
-loop made the clone still answers that it waits for one.
+you, naming the path and the error, as any attention the factory keeps there. A fix whose only possible work is a
+conflict with the base, asked before any loop made the clone, starts the loop as one asked below the GitHub floor
+does: nothing is looked at then, the answer says "the fixer merges master if the PR conflicts with it when the fix
+starts (no clone of example/shop yet: the fix's claim clones it)", the claim clones, and the merge step looks at the
+base after it. The look never starts a loop for a conflict there (it checks no merge without a clone), and
+`magnum merge-parent` asked alone, which no claim follows, refuses naming the way to the clone: "no clone of
+example/shop under ~/Projects yet: `magnum review example/shop#7` (r on the board) makes one, then ask again".
 Such a PR is skipped as "manual" in Magnum's registry, a reason that hides every later filter, so the factory covers
 it only where the watch's other filters let it through: a bot's PR, an author in `skip_authors`, a `skip_labels`
 label, a draft, a fork, a departed author and your PR under `include_own = false` stay yours, and someone else's PR

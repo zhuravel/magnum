@@ -49,12 +49,14 @@ func (n nothingToFix) Error() string { return n.why }
 // wait for an answer (others, their count), or the merge of the base alone
 // (conflict), or, held below the GitHub floor, both looked at when it
 // starts (low: conflict names the base alone); alone says why they are the
-// fix's whole work.
+// fix's whole work, and unlooked why an ask above the floor looked at no
+// base (no clone yet, askConflict: conflict names the base alone).
 type cleanAsk struct {
 	others   int
 	conflict *fixwork.Conflict
 	low      bool
 	alone    alone
+	unlooked string
 }
 
 // alone is why a fix's whole work is the other reviewers' items, or the
@@ -111,12 +113,12 @@ func (a cleanAsk) words() string {
 			textx.Count(a.others, "unanswered thread or comment", "unanswered threads or comments"), a.alone.why())
 	case a.low && a.conflict != nil:
 		return "the fixer answers the other reviewers' items that wait for an answer when the fix starts, else " +
-			strings.TrimPrefix(conflictWords(*a.conflict, a.alone), "the fixer ")
+			strings.TrimPrefix(conflictWords(*a.conflict, a.alone, a.unlooked), "the fixer ")
 	case a.low:
 		return "the fixer answers the other reviewers' items that wait for an answer when the fix starts (the GitHub budget is " +
 			"low, so nothing was read now): " + a.alone.why()
 	case a.conflict != nil:
-		return conflictWords(*a.conflict, a.alone)
+		return conflictWords(*a.conflict, a.alone, a.unlooked)
 	}
 	return ""
 }
@@ -162,7 +164,8 @@ func othersOrMerge(label string, a alone, read externalRead, merge func() (*fixw
 // floor, or a read the rate limit refused, the fix is held (low: queued,
 // the others read and the base looked at when it starts); else the other
 // reviewers' items read now as the poll identity, then the conflict
-// (askConflict), then the refusal.
+// (askConflict: with no clone yet, the base alone, looked at when it
+// starts), then the refusal.
 func (e *Engine) askNothing(ctx context.Context, nothing foundNothing) (cleanAsk, error) {
 	fp, w, a := nothing.fp, nothing.w, nothing.alone()
 	held := cleanAsk{low: true, alone: a}
@@ -180,12 +183,17 @@ func (e *Engine) askNothing(ctx context.Context, nothing foundNothing) (cleanAsk
 			return held, nil
 		}
 	}
+	unlooked := ""
 	others, c, err := othersOrMerge(prLabel(PRRef{Repo: w.Repo, Number: w.Number}), a, read,
-		func() (*fixwork.Conflict, error) { return e.askConflict(ctx, fp, w) })
+		func() (*fixwork.Conflict, error) {
+			c, why, err := e.askConflict(ctx, fp, w)
+			unlooked = why
+			return c, err
+		})
 	if err != nil {
 		return cleanAsk{}, err
 	}
-	return cleanAsk{others: others, conflict: c, alone: a}, nil
+	return cleanAsk{others: others, conflict: c, alone: a, unlooked: unlooked}, nil
 }
 
 // lookAlone is the look's start on the step's review of magnum's that found
