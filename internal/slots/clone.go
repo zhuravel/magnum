@@ -160,8 +160,8 @@ func (m *Manager) lockClone(ctx context.Context, repo, mainClone string, wait bo
 // removes what a kill left). Something put at mainClone meanwhile is never
 // replaced: it is checked instead.
 func (m *Manager) cloneInto(ctx context.Context, cloneRoot, repo, mainClone string) error {
-	dir := filepath.Dir(mainClone)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	dir := filepath.Dir(mainClone) // the clone_root, made when missing, as git's clone made it before
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return fmt.Errorf("slots: clone %s: %w", repo, err)
 	}
 	root, err := os.OpenRoot(dir)
