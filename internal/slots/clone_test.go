@@ -164,6 +164,30 @@ func TestACloneThatFailsHalfwayLeavesNothingAtItsPath(t *testing.T) {
 	}
 }
 
+// A clone step into a clone_root that is not there yet makes it (0750, as
+// git's clone made the clone_root before the step cloned in a folder of its
+// own) and clones (P3-1 of the review of manualclone). Mutant: the MkdirAll
+// cut (the clone_root cannot be opened, and every first clone fails).
+func TestACloneStepIntoAMissingCloneRootMakesItAndClones(t *testing.T) {
+	f := newPerPR(t, false)
+	h := f.h
+	f.fakeClone(t)
+	if err := os.Remove(f.cloneRt); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.m.TryClone(h.ctx, f.watch, "zhuravel/widget", f.main); err != nil {
+		t.Fatalf("a clone into a missing clone_root: %v", err)
+	}
+	f.wantClonedInPlace(t)
+	info, err := os.Stat(f.cloneRt)
+	if err != nil || !info.IsDir() || info.Mode().Perm() != 0o750 {
+		t.Fatalf("the clone_root = %v, %v; want a folder of mode 0750", info, err)
+	}
+	if n := len(h.cloneCalls()); n != 1 {
+		t.Fatalf("%d clones, want one", n)
+	}
+}
+
 // The factory's clone step never waits on another (MC1): a lock another
 // clone step holds is *CloneBusy at once, naming who clones where, and
 // nothing is cloned or written at the path. Mutant: TryClone waits for the
