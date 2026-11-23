@@ -118,7 +118,9 @@ type copiesRig struct {
 	failTable int
 	// origins are the GitHub URLs `git remote get-url origin` answers for
 	// the clones it names (routeRunner): a test sets them before any claim.
-	origins map[string]string
+	// clones are the local origins a `git clone` of a GitHub URL clones
+	// (routeRunner), set the same way.
+	origins, clones map[string]string
 	// gitRan, when set, sees each git command once it ran (onGit).
 	gitRan func(c execx.Cmd)
 }
@@ -257,11 +259,11 @@ func newCopiesRig(t *testing.T, maxCopies int) *copiesRig {
 		{Prefix: []string{"mise"}, Fn: r.mise},
 		{Prefix: []string{"redis-cli"}, Fn: r.redis},
 	}}
-	r.origins = map[string]string{}
-	run := routeRunner{real: r.real, fake: fake, origins: r.origins, ran: r.ranGit}
+	r.origins, r.clones = map[string]string{}, map[string]string{}
+	run := routeRunner{real: r.real, fake: fake, origins: r.origins, clones: r.clones, ran: r.ranGit}
 	r.git = gitx.New(run)
 	view := herdr.GuardView{Own: r.factoryHerdr, Yours: r.yourHerdr}
-	r.sm = slots.New(slots.Deps{Store: r.st, Run: run, Git: r.git, MySQL: r.dbs, Layout: r.cfg.Layout,
+	r.sm = slots.New(slots.Deps{Store: r.st, Run: run, Git: r.git, MySQL: r.dbs, Layout: r.cfg.Layout, CloneBy: CloneBy,
 		Snapshot: view.Snapshot, ProcessInfo: view.ProcessInfo,
 		FreeDiskBytes: func(string) (uint64, error) { return 100 << 30, nil }, Now: r.clock.Now,
 		LookPath: func(file string) (string, error) { return "/fake/bin/" + file, nil }})
@@ -326,10 +328,15 @@ func (r *copiesRig) newCopies() *copySet {
 // and every other command to the fakes. origins, when set, answers `git
 // remote get-url origin` of a clone it names with its URL (a GitHub one,
 // which clone discovery asks for, while fetches still go to the rig's
-// local origin). ran, when set, sees each git command once it ran.
+// local origin). clones, when set, points a `git clone` of a GitHub URL it
+// names at that repository's local origin, the rest of the command as the
+// code wrote it (gh as the credential helper, written into the clone's
+// config); a clone of any other GitHub URL fails, so no test reaches
+// GitHub. ran, when set, sees each git command once it ran.
 type routeRunner struct {
 	real, fake execx.Runner
 	origins    map[string]string
+	clones     map[string]string
 	ran        func(c execx.Cmd)
 }
 
@@ -340,9 +347,13 @@ func (r routeRunner) Run(ctx context.Context, c execx.Cmd) (execx.Result, error)
 				return execx.Result{Stdout: []byte(url + "\n")}, nil
 			}
 		}
-		res, err := r.real.Run(ctx, c)
+		local, err := r.localClone(c)
+		if err != nil {
+			return execx.Result{}, err
+		}
+		res, err := r.real.Run(ctx, local)
 		if r.ran != nil {
-			r.ran(c)
+			r.ran(c) // as the code wrote it
 		}
 		return res, err
 	}
@@ -358,6 +369,26 @@ func (r routeRunner) Run(ctx context.Context, c execx.Cmd) (execx.Result, error)
 		return res, cerr
 	}
 	return res, err
+}
+
+// localClone is c with the GitHub URL of a `git clone` the runner knows
+// (clones) replaced by its local origin; a clone of a GitHub URL it does
+// not know is refused.
+func (r routeRunner) localClone(c execx.Cmd) (execx.Cmd, error) {
+	i := slices.Index(c.Args, "--")
+	if i < 0 || i+1 >= len(c.Args) || !slices.Contains(c.Args[:i], "clone") {
+		return c, nil
+	}
+	url := c.Args[i+1]
+	src, ok := r.clones[url]
+	switch {
+	case ok:
+		c.Args = slices.Clone(c.Args)
+		c.Args[i+1] = src
+	case strings.Contains(url, "github.com"):
+		return c, fmt.Errorf("the rig clones no GitHub URL it does not know: %s", url)
+	}
+	return c, nil
 }
 
 func (r *copiesRig) gitIn(dir string, args ...string) string {

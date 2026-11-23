@@ -293,7 +293,9 @@ func (e *Engine) fixRunOf(ctx context.Context, w registry.PRWork) (*fixRun, stri
 // parked (leftFirst, fix_park.go), which the claim's pane guard waits for
 // otherwise; a park that waits, or a claim that runs or waits, keeps the
 // loop where it is (fix.waits, once); a claim
-// that fails ends the loop (failFix); then magnum's owner row is read once
+// that fails ends the loop (failFix), and one whose clone of the PR's
+// repository failed ends it needing you (cloneEnd, fix_clone.go); then
+// magnum's owner row is read once
 // more, under the lease, and a loop's first cycle starts its fixer's turn
 // (Runtime.StartFixer, a fixer pane it parked of another identity said:
 // fix.pane_renewed), its record written before its prompt goes out
@@ -319,6 +321,10 @@ func (e *Engine) startTurn(ctx context.Context, w registry.PRWork) {
 		e.startWait(ctx, w, e.claimWaitKind(w, err)) // fix_starting.go: a loop with no turn yet waits to start
 		return
 	case err != nil:
+		if f, ok := errors.AsType[cloneFailed](err); ok {
+			e.cloneEnd(ctx, w, f)
+			return
+		}
 		e.failFix(ctx, w, failClaimLead+err.Error(), true)
 		return
 	}

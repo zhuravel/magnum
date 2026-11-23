@@ -167,8 +167,8 @@ func (c *copySet) fixOwnerOf(ctx context.Context, id int64) (store.PR, error) {
 // fixPlace is where a PR's fix works: its repository's fix copies (copies:
 // a [[factory.repo]] that sets fix_copies), else a per-PR checkout of the
 // repository's main clone, clone (the [[factory.repo]]'s, else the
-// [[pool]]'s, else the clone magnum's review found under its [[watch]]'s
-// clone_root). The factory never clones a repository.
+// [[pool]]'s, else the clone under its [[watch]]'s clone_root, which
+// magnum's review or a fix claim made: fix_clone.go).
 type fixPlace struct {
 	repo   config.FactoryRepo
 	copies bool
@@ -176,7 +176,9 @@ type fixPlace struct {
 }
 
 // fixPlaceOf is where PR work w's fix works (fixPlace). A watched
-// repository with no clone yet is a wait: magnum's review clones it.
+// repository with no clone yet is a wait (noCopy) that names where its
+// clone goes: the fix claim clones it there (ClaimFix), the look and the
+// others wait.
 func (c *copySet) fixPlaceOf(ctx context.Context, w registry.PRWork) (fixPlace, error) {
 	if repo, ok := c.cfg.FactoryRepo(w.Repo); ok {
 		return fixPlace{repo: repo, copies: repo.FixCopies > 0, clone: repo.MainClone}, nil
@@ -193,24 +195,33 @@ func (c *copySet) fixPlaceOf(ctx context.Context, w registry.PRWork) (fixPlace, 
 		return fixPlace{}, err
 	}
 	if !found {
-		return fixPlace{}, noCopy{what: fmt.Sprintf("no clone of %s under %s yet (magnum's review clones it)", w.Repo, slots.CloneRoot(*watch))}
+		return fixPlace{}, noCopy{what: fmt.Sprintf("no clone of %s under %s yet (a fix's claim clones it)", w.Repo, slots.CloneRoot(*watch)),
+			clone: &cloneTarget{watch: *watch, path: clone}}
 	}
 	return fixPlace{clone: clone}, nil
 }
 
-// ClaimFix hands PR work w a checkout at the PR's remote head: it fetches
-// the head into the main clone (fixRef: a step of subject fix:<repo>#<N>,
-// a new generation each claim), then takes the checkout the PR holds, else
-// a fix copy (reserve: the PR's last copy first, else a free one, else one
-// added up to fix_copies; none left is ErrNoCopy, "copy: all 2 busy", a
-// wait that costs the PR nothing) or its per-PR checkout (perPRCheckout),
-// and runs the fix claim's protocol (prepareFix) under the checkout's own
-// lock. A checkout of the other kind the PR still holds (the configuration
-// changed) is released first, before the fetch: its release deletes the
-// fix ref, which the per-PR checkout's worktree add then reads.
+// ClaimFix hands PR work w a checkout at the PR's remote head: a watched
+// repository with no clone yet is cloned first (cloneFix: a clone another
+// clone step makes now is a wait, and one that fails is cloneFailed), then
+// it fetches the head into the main clone (fixRef: a step of subject
+// fix:<repo>#<N>, a new generation each claim), then takes the checkout the
+// PR holds, else a fix copy (reserve: the PR's last copy first, else a free
+// one, else one added up to fix_copies; none left is ErrNoCopy, "copy: all
+// 2 busy", a wait that costs the PR nothing) or its per-PR checkout
+// (perPRCheckout), and runs the fix claim's protocol (prepareFix) under the
+// checkout's own lock. A checkout of the other kind the PR still holds (the
+// configuration changed) is released first, before the fetch: its release
+// deletes the fix ref, which the per-PR checkout's worktree add then reads.
 func (c *copySet) ClaimFix(ctx context.Context, w registry.PRWork) (FixCheckout, error) {
 	place, err := c.fixPlaceOf(ctx, w)
+	if nc, ok := errors.AsType[noCopy](err); ok && nc.clone != nil {
+		place, err = c.cloneFix(ctx, w, *nc.clone)
+	}
 	if _, wait := errors.AsType[noCopy](err); wait {
+		return FixCheckout{}, err
+	}
+	if _, failed := errors.AsType[cloneFailed](err); failed {
 		return FixCheckout{}, err
 	}
 	if err != nil {
@@ -318,7 +329,8 @@ func (c *copySet) claimPerPR(ctx context.Context, w registry.PRWork, owner store
 // checkout is added from, which magnum's slots share): where the request
 // of a merge of the parent, and the ask of a fix whose only work is a
 // conflict, look at the PR's merge with its base before any claim. A
-// watched repository with no clone yet is a wait (noCopy).
+// watched repository with no clone yet is a wait (noCopy): it never clones,
+// only a fix's claim does (ClaimFix).
 func (c *copySet) FixClone(ctx context.Context, w registry.PRWork) (string, error) {
 	place, err := c.fixPlaceOf(ctx, w)
 	if err != nil {

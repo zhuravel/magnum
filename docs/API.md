@@ -14998,6 +14998,12 @@ const AmendPrompt = "factory-amend.md"
     your answers change the plan: the report stage's roles get it in place of
     their own prompt.
 
+const CloneBy = "the factory"
+    CloneBy is who the factory's clone steps are in a clone's lock
+    (slots.Deps.CloneBy of the copies' slot manager), as a clone step that finds
+    the lock held names its holder: "the factory clones example/shop into …
+    now".
+
 const DiffOrderFile = "diff-order.txt"
     DiffOrderFile is the order file (git diff -O) of a ready card's diff in
     the task's directory: its files as the card lists them, flagged first,
@@ -21635,16 +21641,18 @@ const (
 	StartWaitPreparing    = "preparing"
 	StartWaitHold         = "hold"
 	StartWaitShellPATH    = "shell_path"
+	StartWaitClone        = "clone"
 )
-    The reasons a factory's fix loop waits to start (FixState.StartWait,
-    the loop record's start_wait): the fixer an earlier loop left still works
-    in the checkout, you are in its pane, the checkout is not free yet (no fix
-    checkout free, a guard holds it, a pane works in it), the claim prepares it,
-    a hold of the factory's holds new fixers (a drain, a pause, the Mac's
-    memory, the GitHub budget), or a tool the claim runs is not on the daemon's
-    PATH while a read of the login shell's PATH is due again (the claim's wait
-    for the shell's PATH). Fixed words only: the PR's status comment says them
-    on GitHub.
+    The reasons a factory's fix loop waits to start (FixState.StartWait, the
+    loop record's start_wait): the fixer an earlier loop left still works in the
+    checkout, you are in its pane, the checkout is not free yet (no fix checkout
+    free, a guard holds it, a pane works in it), the claim prepares it, a hold
+    of the factory's holds new fixers (a drain, a pause, the Mac's memory,
+    the GitHub budget), a tool the claim runs is not on the daemon's PATH while
+    a read of the login shell's PATH is due again (the claim's wait for the
+    shell's PATH), or its repository has no clone yet, which its claim makes,
+    or which another clone step makes now (the clone's wait). Fixed words only:
+    the PR's status comment says them on GitHub.
 
 const (
 	// PushConfirming: the settle confirms the push (its own retries,

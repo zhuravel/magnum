@@ -194,9 +194,11 @@ func TestAFixForAConflictAloneKeepsItsReviewForTheLook(t *testing.T) {
 	}
 }
 
-// noCloneYet is the real copies' answer for a watched repository magnum's
-// review has not cloned yet (fixPlaceOf: a wait).
-var noCloneYet = noCopy{what: "no clone of example/shop under /clones yet (magnum's review clones it)"}
+// noCloneYet is the real copies' answer for a watched repository nobody has
+// cloned yet (fixPlaceOf: a wait, which only a fix's claim ends by cloning
+// it).
+var noCloneYet = noCopy{what: "no clone of example/shop under /clones yet (a fix's claim clones it)",
+	clone: &cloneTarget{watch: config.Watch{Owner: "example", CloneRoot: "/clones"}, path: "/clones/shop"}}
 
 // Y1 of the merge's review: the merge keeps master's copySet.FixClone (both
 // branches defined one). It is the main clone a PR's fix works from (here
@@ -212,7 +214,7 @@ func TestTheFixCloneOfARepositoryWithNoCloneYetIsAWait(t *testing.T) {
 	}
 	r.cfg.Watches = append(r.cfg.Watches, config.Watch{Owner: "example", Include: []string{"widget"}, CloneRoot: filepath.Join(r.root, "uncloned")})
 	clone, err := r.c.FixClone(r.ctx, r.prWork("example/widget", 3))
-	if !errors.Is(err, ErrNoCopy) || clone != "" || !strings.Contains(err.Error(), "magnum's review clones it") {
+	if !errors.Is(err, ErrNoCopy) || clone != "" || !strings.Contains(err.Error(), "a fix's claim clones it") {
 		t.Errorf("FixClone of a repository with no clone yet = %q, %v; want the wait", clone, err)
 	}
 }

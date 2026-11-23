@@ -168,13 +168,17 @@ func (e *Engine) startLimit(ctx context.Context, w registry.PRWork) time.Duratio
 // startWaitTooLong raises, once per loop, the trouble of PR work w's loop l
 // whose first turn has waited (why: fixwork.StartWait*) past startLimit
 // since its start: the PR's attention and an alert, naming why and what to
-// do.
+// do. The clone of its repository is named in its claim's words, with the
+// path and who clones it (fix_clone.go: cloneWhat).
 func (e *Engine) startWaitTooLong(ctx context.Context, w registry.PRWork, l fixLoop, why string) {
 	limit := e.startLimit(ctx, w)
 	if l.StartedAt.IsZero() || e.now().Before(l.StartedAt.Add(limit)) {
 		return
 	}
 	words := cmpOr(fixwork.StartWaitWords(why), "it waits")
+	if why == fixwork.StartWaitClone {
+		words = cmpOr(e.cloneWhat(w), words)
+	}
 	e.startTrouble(ctx, w, w.Head, startCauseWaits, fmt.Sprintf("the fix loop has waited %s to start (%s): `magnum factory status` "+
 		"says what holds it, and `magnum abort %s` stops the loop", textx.DurationWords(limit), words, workKey(w)), true)
 }

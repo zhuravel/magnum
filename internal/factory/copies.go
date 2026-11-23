@@ -68,8 +68,14 @@ var (
 	ErrPaneInCopy = errors.New("factory: a pane runs in the copy")
 )
 
-// noCopy is ErrNoCopy with what the task waits for ("all 3 busy").
-type noCopy struct{ what string }
+// noCopy is ErrNoCopy with what the task waits for ("all 3 busy"). clone is
+// set for a fix's wait on the clone of its repository (fix_clone.go): a
+// watched repository with no clone yet, which the fix claim clones there
+// (fixPlaceOf), or whose clone another clone step makes now (cloneFix).
+type noCopy struct {
+	what  string
+	clone *cloneTarget
+}
 
 func (n noCopy) Error() string { return waitCopy + ": " + n.what }
 

@@ -136,13 +136,14 @@ func (e *Engine) openConflictCheck(ctx context.Context, s *lookStep) {
 }
 
 // lookClone is the clone the step's PR's fix works from (Copies.FixClone);
-// "" for none yet (magnum's review clones it) or no copies.
+// "" for none yet (the next fix's claim clones it, never the look) or no
+// copies.
 func (e *Engine) lookClone(ctx context.Context, s *lookStep) string {
 	if e.d.Copies == nil {
 		return ""
 	}
 	clone, err := e.d.Copies.FixClone(ctx, s.c.in.w)
-	if _, wait := errors.AsType[noCopy](err); wait { // none yet: magnum's review clones it
+	if _, wait := errors.AsType[noCopy](err); wait { // none yet: the next fix's claim clones it
 		return ""
 	}
 	if err != nil {

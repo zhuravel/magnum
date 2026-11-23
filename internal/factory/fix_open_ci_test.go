@@ -39,7 +39,7 @@ func (r *ciRig) lookOn() *ciLookRig {
 	r.t.Helper()
 	r.cfg.Pipeline.Autofix = config.AutofixOpen
 	r.copies.mu.Lock()
-	r.copies.fix.cloneErr = noCopy{what: "magnum's review clones it"}
+	r.copies.fix.cloneErr = noCopy{what: "no clone of example/shop under /clones yet (a fix's claim clones it)"}
 	r.copies.mu.Unlock()
 	look := &ciLookRig{lookRig: &lookRig{harness: r.harness, fixes: r.fixes, threads: r.threads, reqs: r.reqs, w: r.shopWork()}, ci: r.ci}
 	l := look.lookPR(shopPR, headA)

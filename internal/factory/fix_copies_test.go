@@ -31,11 +31,14 @@ import (
 // head and answers moveErr, else claimed at that head, which a later claim
 // answers too (the PR's head on GitHub is the merge then); FixClone
 // answers clone, else the claimed checkout's path, or cloneErr (a watched
-// repository with no clone yet is the real copies' noCopy).
+// repository with no clone yet is the real copies' noCopy). A claim notes
+// cloning, when set, as the real copies' claim of a repository with no
+// clone notes its clone (noteClone), before it waits on block.
 type fakeFixes struct {
 	claims     int
 	claimed    FixCheckout
 	claimErr   error
+	cloning    string
 	block      chan struct{}
 	released   []int64
 	releaseErr error
@@ -93,8 +96,11 @@ func (f *fakeCopies) fixMoves() []string {
 func (f *fakeCopies) ClaimFix(ctx context.Context, _ registry.PRWork) (FixCheckout, error) {
 	f.mu.Lock()
 	f.fix.claims++
-	block := f.fix.block
+	block, cloning := f.fix.block, f.fix.cloning
 	f.mu.Unlock()
+	if cloning != "" {
+		noteClone(ctx, cloning)
+	}
 	if block != nil {
 		select {
 		case <-block:
