@@ -140,6 +140,11 @@ type Deps struct {
 	// non-shell foreground process in panes without an agent. Optional.
 	ProcessInfo func(ctx context.Context, paneID string) (herdr.ProcessInfo, error)
 	Layout      paths.Layout
+	// CloneBy is who the manager's clone steps clone for, as a clone's
+	// lock (Layout.CloneLock) names its holder to a step that finds it
+	// held: "" is magnum's review ("magnum"), the factory's copies say
+	// "the factory".
+	CloneBy string
 	// Mise is the mise executable; "" means "mise" on PATH.
 	Mise string
 	// LookPath finds Mise for per-PR worktree hooks (nil: exec.LookPath);

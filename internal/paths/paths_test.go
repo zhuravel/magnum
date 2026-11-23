@@ -338,6 +338,26 @@ func TestDBLockIsOneFilePerCheckout(t *testing.T) {
 	}
 }
 
+// Each main clone's path has one clone lock file under the state directory,
+// apart from the database locks: two spellings of one path share it, two
+// paths never do, and a checkout's database lock is another file.
+func TestCloneLockIsOneFilePerClonePath(t *testing.T) {
+	l := Layout{StateDir: "/state/magnum"}
+	a := l.CloneLock("/Users/zhuravel/Projects/shop")
+	if filepath.Dir(a) != "/state/magnum/clone-locks" || filepath.Ext(a) != ".lock" {
+		t.Fatalf("CloneLock = %s, want a .lock file in /state/magnum/clone-locks", a)
+	}
+	if got := l.CloneLock("/Users/zhuravel/Projects/x/../shop/"); got != a {
+		t.Errorf("the same path spelled otherwise: %s, want %s", got, a)
+	}
+	for _, other := range []string{l.CloneLock("/Users/zhuravel/Projects/example-shop"), l.CloneLock("/Users/zhuravel/Work/shop"),
+		l.DBLock("/Users/zhuravel/Projects/shop")} {
+		if other == a {
+			t.Errorf("%s is the clone lock of /Users/zhuravel/Projects/shop", other)
+		}
+	}
+}
+
 // The factory daemon keeps its registries and task directories in the data
 // directory, and its pidfile, lock and log beside the review daemon's in the
 // state directory, in both layouts.

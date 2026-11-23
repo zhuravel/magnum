@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -406,33 +404,6 @@ func (m *Manager) listedWorktree(ctx context.Context, sl store.Slot) (gitx.Workt
 		return w, ok, nil
 	}
 	return gitx.Worktree{}, false, m.git.WorktreePrune(ctx, sl.MainClone)
-}
-
-// ensureClone clones repo into mainClone when missing, else checks it
-// (CheckClone under cloneRoot, the watch's clone_root) before anything is
-// fetched into it.
-// A new clone uses https://github.com/<owner>/<name>.git with gh as its only
-// credential helper (for the clone and, written into its config, for every
-// later fetch), so it needs no SSH key; it uses SSH only when another clone
-// of the same owner next to it already does (that user's keys work).
-func (m *Manager) ensureClone(ctx context.Context, cloneRoot, repo, mainClone string) error {
-	_, err := os.Stat(mainClone)
-	if errors.Is(err, fs.ErrNotExist) {
-		owner, name, _ := strings.Cut(repo, "/")
-		ssh, err := m.git.OwnerUsesSSH(ctx, filepath.Dir(mainClone), owner)
-		if err != nil {
-			return fmt.Errorf("slots: clone %s: %w", repo, err)
-		}
-		if ssh {
-			return m.git.Clone(ctx, gitx.GitHubSSHURL(owner, name), mainClone)
-		}
-		return m.git.CloneWith(ctx, gitx.GitHubHTTPSURL(owner, name), mainClone,
-			gitx.CloneOptions{CredentialHelper: gitx.GHCredentialHelper})
-	}
-	if err != nil {
-		return fmt.Errorf("slots: %s: %w", mainClone, err)
-	}
-	return CheckClone(ctx, m.git, cloneRoot, repo, mainClone)
 }
 
 // RemovePRWorktree removes a per-PR worktree: steps of subject

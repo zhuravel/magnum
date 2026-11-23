@@ -5,7 +5,9 @@
 // the holder writes who it is into the file for the roles that wait. It
 // reads no config and opens no registry. `magnum push` takes the same kind
 // of lock, once, per repository and branch (paths.Layout.PushLock), so one
-// agent pushes a branch at a time.
+// agent pushes a branch at a time, and a clone step of internal/slots one
+// per main clone's path (paths.Layout.CloneLock), so magnum's review and the
+// factory never clone into one path at once.
 package dblock
 
 import (

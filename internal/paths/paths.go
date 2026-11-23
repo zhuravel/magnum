@@ -477,9 +477,27 @@ func (l Layout) TabBar() string { return filepath.Join(l.State(), "tabbar.txt") 
 // the hash of the cleaned path, so every spelling of one checkout shares
 // the file and no two checkouts do.
 func (l Layout) DBLock(checkout string) string {
-	clean := filepath.Clean(checkout)
+	return l.pathLock("db-locks", checkout)
+}
+
+// CloneLock is the lock file a clone step takes before it clones a
+// repository's main clone into clone (an absolute path; internal/slots):
+// clone-locks/<base>-<hash>.lock under State, the hash of the cleaned
+// path, so every spelling of one path shares the file and no two paths do.
+// Both daemons share State: magnum's review (a per-PR worktree's clone
+// step) and the factory (a fix claim's) never clone into one path at once.
+// It is never in the clone's folder, which does not exist yet, nor in the
+// clone_root, which is yours.
+func (l Layout) CloneLock(clone string) string {
+	return l.pathLock("clone-locks", clone)
+}
+
+// pathLock is the lock file of the absolute path p in dir under State:
+// <base>-<hash>.lock, the hash of the cleaned path.
+func (l Layout) pathLock(dir, p string) string {
+	clean := filepath.Clean(p)
 	sum := sha256.Sum256([]byte(clean))
-	return filepath.Join(l.State(), "db-locks", filepath.Base(clean)+"-"+hex.EncodeToString(sum[:8])+".lock")
+	return filepath.Join(l.State(), dir, filepath.Base(clean)+"-"+hex.EncodeToString(sum[:8])+".lock")
 }
 
 // PushLock is the lock file `magnum push` takes for a push to branch of

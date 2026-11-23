@@ -8894,7 +8894,9 @@ checkout's databases. One exclusive flock per checkout (paths.Layout.DBLock),
 so a holder that crashes or is killed frees it; the holder writes who it is into
 the file for the roles that wait. It reads no config and opens no registry.
 `magnum push` takes the same kind of lock, once, per repository and branch
-(paths.Layout.PushLock), so one agent pushes a branch at a time.
+(paths.Layout.PushLock), so one agent pushes a branch at a time, and a clone
+step of internal/slots one per main clone's path (paths.Layout.CloneLock),
+so magnum's review and the factory never clone into one path at once.
 
 TYPES
 
@@ -31238,6 +31240,16 @@ func (l Layout) CheckoutLayout() bool
     CheckoutLayout reports whether everything lives under Home/state (the
     development layout, MAGNUM_HOME).
 
+func (l Layout) CloneLock(clone string) string
+    CloneLock is the lock file a clone step takes before it clones a
+    repository's main clone into clone (an absolute path; internal/slots):
+    clone-locks/<base>-<hash>.lock under State, the hash of the cleaned path,
+    so every spelling of one path shares the file and no two paths do. Both
+    daemons share State: magnum's review (a per-PR worktree's clone step) and
+    the factory (a fix claim's) never clone into one path at once. It is never
+    in the clone's folder, which does not exist yet, nor in the clone_root,
+    which is yours.
+
 func (l Layout) Config() string
     Config is the checkout's legacy full config (Home/config.toml); "" without a
     checkout.
@@ -35194,6 +35206,17 @@ func WriteCheckoutFile(checkout, rel string, data []byte, perm fs.FileMode) (err
 
 TYPES
 
+type CloneBusy struct {
+	Repo, Path, By string
+}
+    CloneBusy is TryClone's answer when another clone step holds the lock of the
+    path (it clones there now): a wait, never a failure. By is who holds it as
+    its lock says ("magnum", "the factory"; "" when it cannot be read).
+
+func (b *CloneBusy) Error() string
+    Error says who clones the repository where: "magnum clones example/shop into
+    /p/shop now".
+
 type CloneRefusal struct {
 	What string // "~/Projects/widget is the clone of example/widget, not of zhuravel/widget, …"
 	Fix  string // "give one of their watches a clone_root of its own, …"
@@ -35236,6 +35259,11 @@ type Deps struct {
 	// non-shell foreground process in panes without an agent. Optional.
 	ProcessInfo func(ctx context.Context, paneID string) (herdr.ProcessInfo, error)
 	Layout      paths.Layout
+	// CloneBy is who the manager's clone steps clone for, as a clone's
+	// lock (Layout.CloneLock) names its holder to a step that finds it
+	// held: "" is magnum's review ("magnum"), the factory's copies say
+	// "the factory".
+	CloneBy string
 	// Mise is the mise executable; "" means "mise" on PATH.
 	Mise string
 	// LookPath finds Mise for per-PR worktree hooks (nil: exec.LookPath);
@@ -35677,6 +35705,18 @@ func (m *Manager) ShellCmd(dir string, env map[string]string, script, label stri
     way: `mise -C dir exec -- env K=V… /bin/sh -c script` when mise is available
     (as pool scripts do), else /bin/sh -c script with env overlaid (blank values
     exported blank).
+
+func (m *Manager) TryClone(ctx context.Context, watch config.Watch, repo, mainClone string) error
+    TryClone is the clone step of repo's main clone at mainClone (where
+    MainClonePath says it goes) under the watch's clone_root, as a per-PR
+    worktree runs it, for a caller that never waits on another: the factory's
+    fix claim, which runs it off its loop. A folder at mainClone is checked
+    (CheckClone: its refusal, a *CloneRefusal, leaves the folder as it is),
+    else repo is cloned there as magnum's review clones it: over https with gh
+    as its only credential helper, written into its config too, or over SSH when
+    another clone of the owner next to it uses SSH. The lock of the path held by
+    another clone step is *CloneBusy at once; a clone that fails leaves nothing
+    at mainClone.
 
 func (m *Manager) Unpin(ctx context.Context, slot store.Slot) error
     Unpin hands the slot back to automation: pinned and hold_reason are cleared,

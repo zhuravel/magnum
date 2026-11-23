@@ -170,12 +170,25 @@ func TestCreatePRWorktreeClonesMissingRepo(t *testing.T) {
 	clones := h.cloneCalls()
 	want := slices.Concat(httpsClone[1:], []string{"--quiet",
 		"--config", "credential.helper=", "--config", "credential.helper=!gh auth git-credential",
-		"--", "https://github.com/zhuravel/widget.git", f.main})
+		"--", "https://github.com/zhuravel/widget.git", cloningPath(f.main)})
 	if len(clones) != 1 || !clones[0].Mutates || !slices.Equal(clones[0].Args, want) {
 		t.Fatalf("clone calls = %+v\nwant args %q", clones, want)
 	}
 	if sl.State != store.SlotClaimed {
 		t.Fatalf("state = %s", sl.State)
+	}
+	f.wantClonedInPlace(t)
+}
+
+// wantClonedInPlace checks that the clone is at the fixture's main clone,
+// renamed there from the folder it ran in, which is gone with its parent.
+func (f *perPRFixture) wantClonedInPlace(t *testing.T) {
+	t.Helper()
+	if !gitx.IsRepo(f.main) {
+		t.Errorf("%s is no clone after the clone step", f.main)
+	}
+	if fsx.Exists(filepath.Join(f.cloneRt, cloningDir)) {
+		t.Errorf("%s left in the clone_root after the clone", filepath.Join(f.cloneRt, cloningDir))
 	}
 }
 
@@ -201,10 +214,11 @@ func TestCreatePRWorktreeClonesOverSSHWhenTheOwnersClonesDo(t *testing.T) {
 		t.Fatalf("CreatePRWorktree: %v", err)
 	}
 	clones := h.cloneCalls()
-	want := []string{"clone", "--quiet", "--", "git@github.com:zhuravel/widget.git", f.main}
+	want := []string{"clone", "--quiet", "--", "git@github.com:zhuravel/widget.git", cloningPath(f.main)}
 	if len(clones) != 1 || !slices.Equal(clones[0].Args, want) {
 		t.Fatalf("clone calls = %+v, want args %q", clones, want)
 	}
+	f.wantClonedInPlace(t)
 }
 
 // Only the same owner's clones count: SSH clones of other owners, or an
@@ -530,8 +544,8 @@ func TestCreatePRWorktreeClonesBesideAFolderThatIsNotARepo(t *testing.T) {
 	}
 	dest := filepath.Join(f.cloneRt, "zhuravel-widget")
 	clones := h.cloneCalls()
-	if len(clones) != 1 || clones[0].Args[len(clones[0].Args)-1] != dest {
-		t.Fatalf("clone calls = %+v, want one into %s", clones, dest)
+	if len(clones) != 1 || clones[0].Args[len(clones[0].Args)-1] != cloningPath(dest) || !gitx.IsRepo(dest) {
+		t.Fatalf("clone calls = %+v, want one renamed into %s", clones, dest)
 	}
 	if sl.MainClone != dest || sl.Path != filepath.Join(f.cloneRt, "zhuravel-widget__worktrees", "pr-7") {
 		t.Fatalf("slot = %+v", sl)
