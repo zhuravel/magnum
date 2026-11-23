@@ -3,6 +3,7 @@ package slots
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -186,6 +187,82 @@ func TestACloneStepIntoAMissingCloneRootMakesItAndClones(t *testing.T) {
 	if n := len(h.cloneCalls()); n != 1 {
 		t.Fatalf("%d clones, want one", n)
 	}
+}
+
+// cloneRacedBy answers the code's `git clone` as git makes its work tree:
+// the leading folders of the destination first, then the destination
+// itself unless it is there (git clones into an empty folder that is),
+// and between the two the clone of another repository in the clone_root
+// ends, removing the shared .magnum-cloning when it is empty, as its
+// clone step does (root.Remove). A destination git cannot make fails as
+// git fails then; else the widget main clone is copied there.
+func (f *perPRFixture) cloneRacedBy(t *testing.T) {
+	t.Helper()
+	fx := fixtures(t).widget
+	prev := f.h.run.fakeGit
+	f.h.run.fakeGit = func(c execx.Cmd) bool { return isClone(c) || prev != nil && prev(c) }
+	clone := func(c execx.Cmd) (execx.Result, error) {
+		dest := c.Args[len(c.Args)-1]
+		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+			return execx.Result{}, err
+		}
+		_ = os.Remove(filepath.Join(f.cloneRt, cloningDir)) // another repository's clone ends now
+		if !fsx.Exists(dest) {
+			if err := os.Mkdir(dest, 0o755); err != nil {
+				return execx.Result{Code: 128}, &execx.ExitError{Cmd: c, Code: 128,
+					Stderr: "fatal: could not create work tree dir '" + dest + "': No such file or directory"}
+			}
+		}
+		return execx.Result{}, copyTree(fx.main, dest)
+	}
+	f.h.fake.Rules = append(f.h.fake.Rules,
+		execx.Rule{Prefix: httpsClone, Fn: clone},
+		execx.Rule{Prefix: []string{"git", "clone"}, Fn: clone})
+}
+
+// The clone of another repository in the same clone_root that ends while
+// this one's git runs never takes this clone's folder away (P3-4 of
+// manualclone's review): the step makes its own folder,
+// .magnum-cloning/<name>, before git runs, so the shared folder is not
+// empty and the other clone's removal of it fails; git clones into the
+// empty folder that is there. Mutant: today's order (git makes the folder,
+// after its leading folders, which the other clone removes in between:
+// "could not create work tree dir").
+func TestACloneWhoseSharedFolderAnotherCloneRemovesStillClones(t *testing.T) {
+	f := newPerPR(t, false)
+	h := f.h
+	f.cloneRacedBy(t)
+	if err := h.m.TryClone(h.ctx, f.watch, "zhuravel/widget", f.main); err != nil {
+		t.Fatalf("a clone whose shared folder another clone's end removes: %v", err)
+	}
+	f.wantClonedInPlace(t)
+}
+
+// The other clone's end can still come between the step's two mkdirs, the
+// shared folder's and its own (P3-4, MF6): its own then has no parent, and
+// the step makes both again, once, and clones. Mutant: no second try (the
+// clone fails with no such file or directory).
+func TestTheClonesOwnFolderIsMadeAgainWhenAnotherCloneRemovesItsParent(t *testing.T) {
+	f := newPerPR(t, false)
+	h := f.h
+	f.fakeClone(t)
+	own, removed := filepath.Join(cloningDir, "widget"), 0
+	h.m.mkdirIn = func(root *os.Root, name string, perm fs.FileMode) error {
+		if name == own && removed == 0 {
+			removed++
+			if err := os.Remove(filepath.Join(f.cloneRt, cloningDir)); err != nil { // another repository's clone ends now
+				t.Errorf("the other clone's end: %v", err)
+			}
+		}
+		return root.Mkdir(name, perm)
+	}
+	if err := h.m.TryClone(h.ctx, f.watch, "zhuravel/widget", f.main); err != nil {
+		t.Fatalf("a clone whose folder's parent another clone removed: %v", err)
+	}
+	if removed != 1 {
+		t.Fatalf("the shared folder was removed %d times before the clone's own mkdir, want once", removed)
+	}
+	f.wantClonedInPlace(t)
 }
 
 // The factory's clone step never waits on another (MC1): a lock another

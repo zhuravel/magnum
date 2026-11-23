@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -187,6 +188,9 @@ type Manager struct {
 	// sameMain is a test's stand-in for a removal's comparison of a file
 	// magnum copied into the tree with the main clone's (nil: sameAsMain).
 	sameMain func(src *os.Root, mainClone, p string) (bool, error)
+	// mkdirIn is a test's stand-in for the clone step's mkdirs of the
+	// folder a clone runs in (makeCloning; nil: root.Mkdir).
+	mkdirIn func(root *os.Root, name string, perm fs.FileMode) error
 	// saveAlert is SetSaveAlert's function (nil: none).
 	saveAlert atomic.Pointer[func(context.Context, SaveFailure)]
 }

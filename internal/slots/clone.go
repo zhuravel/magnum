@@ -8,11 +8,12 @@ package slots
 // clone at once: each takes the path's flock in magnum's state directory
 // (paths.Layout.CloneLock), which both daemons share, looks again under it
 // (the other may have cloned meanwhile, and then its clone is checked), and
-// clones into a folder of its own in the clone_root (cloningDir), renamed
-// into place once the clone is whole, so the path holds either nothing or a
-// whole clone whatever cut the clone short: its limit (gitx's clone
-// timeout), a shutdown or a kill. A leftover of such a clone is removed by
-// the next clone of the path, under the lock, and nothing else ever is.
+// clones into a folder of its own in the clone_root (cloningDir), made
+// before git runs (makeCloning) and renamed into place once the clone is
+// whole, so the path holds either nothing or a whole clone whatever cut the
+// clone short: its limit (gitx's clone timeout), a shutdown or a kill. A
+// leftover of such a clone is removed by the next clone of the path, under
+// the lock, and nothing else ever is.
 
 import (
 	"cmp"
@@ -155,7 +156,8 @@ func (m *Manager) lockClone(ctx context.Context, repo, mainClone string, wait bo
 
 // cloneInto clones repo into mainClone, which is not there, under the
 // path's lock: in its own folder (cloningPath), a leftover of a clone cut
-// short removed first, renamed into place once whole. A clone that fails
+// short removed first, the folder made before git runs (makeCloning), and
+// renamed into place once whole. A clone that fails
 // leaves nothing at mainClone, and its folder is removed (the next clone
 // removes what a kill left). Something put at mainClone meanwhile is never
 // replaced: it is checked instead.
@@ -171,6 +173,9 @@ func (m *Manager) cloneInto(ctx context.Context, cloneRoot, repo, mainClone stri
 	defer root.Close()
 	tmp := filepath.Join(cloningDir, filepath.Base(mainClone))
 	if err := m.clearCloneLeftover(root, repo, tmp); err != nil {
+		return err
+	}
+	if err := m.makeCloning(root, repo, tmp); err != nil {
 		return err
 	}
 	if err := m.gitClone(ctx, dir, repo, cloningPath(mainClone)); err != nil {
@@ -190,6 +195,36 @@ func (m *Manager) cloneInto(ctx context.Context, cloneRoot, repo, mainClone stri
 	}
 	_ = root.Remove(cloningDir) // empty, unless another repository's clone runs there now
 	m.logf("slots: cloned %s into %s", repo, mainClone)
+	return nil
+}
+
+// makeCloning makes rel (cloningDir/<name>), the folder in root a clone of
+// repo runs in, before git runs: git clones into an empty folder that is
+// there (a clone that fails keeps it, and dropCloning removes it), and
+// while it is there the shared cloningDir is never empty, so the clone of
+// another repository in the clone_root, which removes cloningDir as it
+// ends (root.Remove, which removes only an empty folder), cannot remove it
+// between git's own steps (P3-4 of manualclone's review: git made the
+// folder, after its leading directories, and died with "could not create
+// work tree dir"). That removal can still come between the two mkdirs
+// here, which leaves rel no parent: both are made again, once.
+func (m *Manager) makeCloning(root *os.Root, repo, rel string) error {
+	mkdir := root.Mkdir
+	if m.mkdirIn != nil {
+		mkdir = func(name string, perm fs.FileMode) error { return m.mkdirIn(root, name, perm) }
+	}
+	var err error
+	for range 2 {
+		if err = mkdir(cloningDir, 0o750); err != nil && !errors.Is(err, fs.ErrExist) {
+			break
+		}
+		if err = mkdir(rel, 0o750); !errors.Is(err, fs.ErrNotExist) { // its parent gone: another clone ended in between
+			break
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("slots: clone %s: make %s: %w", repo, filepath.Join(root.Name(), rel), err)
+	}
 	return nil
 }
 
