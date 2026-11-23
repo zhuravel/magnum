@@ -5,10 +5,16 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/dblock"
+	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/factory/registry/registrytest"
+	"github.com/zhuravel/magnum/internal/gitx"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/store/storetest"
 )
@@ -110,5 +116,36 @@ func TestTheFactoryDaemonRecordsThePATHItRunsWith(t *testing.T) {
 				t.Fatalf("factory.log names a directory of the PATH:\n%s", log)
 			}
 		})
+	}
+}
+
+// The factory's clone step names the factory in the clone's lock (P3-2 of
+// manualclone's review): a clone the copies' slot manager runs (a fix
+// claim's, slots.TryClone) holds the path's lock in magnum's state
+// directory as "the factory", the holder a clone step of magnum's that finds
+// it held names, and a second claim of the factory's says "the factory
+// clones …", never magnum. Mutant: CloneBy left out of factoryCopySlots (the
+// lock names magnum).
+func TestTheFactorysCopiesCloneUnderALockThatNamesTheFactory(t *testing.T) {
+	l := paths.Layout{Home: t.TempDir()}
+	root := filepath.Join(t.TempDir(), "clones")
+	clone := filepath.Join(root, "shop")
+	var holder dblock.Holder
+	var held bool
+	run := &execx.Fake{Rules: []execx.Rule{{Prefix: []string{"git", "-c", "credential.helper="}, Fn: func(c execx.Cmd) (execx.Result, error) {
+		holder, held = dblock.ReadHolder(l.CloneLock(clone)) // while git clones
+		return execx.Result{}, os.MkdirAll(filepath.Join(c.Args[len(c.Args)-1], ".git"), 0o755)
+	}}}}
+	d := &factoryDaemon{Log: slog.New(slog.DiscardHandler)}
+	sm := factoryCopySlots(config.Defaults(), l, d, run, gitx.New(run), nil)
+	watch := config.Watch{Owner: "example", Include: []string{"shop"}, CloneRoot: root}
+	if err := sm.TryClone(t.Context(), watch, "example/shop", clone); err != nil {
+		t.Fatalf("the copies' clone: %v", err)
+	}
+	if n := len(run.CallsWithPrefix("git", "-c", "credential.helper=")); n != 1 || !gitx.IsRepo(clone) {
+		t.Fatalf("%d clones, the clone in place %v: want one", n, gitx.IsRepo(clone))
+	}
+	if !held || holder.Role != factory.CloneBy || holder.Command != "clone example/shop into "+clone {
+		t.Fatalf("the clone's lock named %+v (read %v) while git cloned, want %q", holder, held, factory.CloneBy)
 	}
 }

@@ -249,6 +249,19 @@ func (d *factoryDaemon) Close() error {
 	return errors.Join(errs...)
 }
 
+// factoryCopySlots is the slot manager of the factory daemon d's copies
+// (factory.NewCopies): magnum's slot code over the factory's agents store,
+// its guard on the panes d.Guard sees, its clone steps (a fix claim's of a
+// watched repository with no clone, slots.TryClone) under the clone
+// path's lock in l's state directory, which magnum's daemon shares, with
+// the factory as its holder (factory.CloneBy): a clone step that finds it
+// held says "the factory clones …", never magnum.
+func factoryCopySlots(cfg *config.Config, l paths.Layout, d *factoryDaemon, run execx.Runner, git *gitx.Client, dbs slots.MySQL) *slots.Manager {
+	return slots.New(slots.Deps{Store: d.Agents, Run: run, Git: git, MySQL: dbs,
+		Snapshot: d.Guard.Snapshot, ProcessInfo: d.Guard.ProcessInfo, Layout: l, CloneBy: factory.CloneBy,
+		Log: app.Printf{Logger: d.Log, Level: slog.LevelInfo, Src: "copies"}, SecretEnv: identityKeyEnvs(cfg)})
+}
+
 // buildFactoryDaemon builds the factory daemon of c's config and layout: its
 // own log (logs/factory.log, rotated), its prompts loaded once
 // (config.SnapshotFactoryPrompts: the factory's prompts, factory.PromptNames, beside
@@ -434,10 +447,8 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 		Log: app.Printf{Logger: d.Log, Level: slog.LevelInfo, Src: "notify"}}
 	d.Sidebar = &notify.Notifier{Herdr: h, Log: app.Printf{Logger: d.Log, Level: slog.LevelInfo, Src: "notify"}}
 	deps.Notifier, deps.Sidebar = d.Notifier, d.Sidebar.Sidebar
-	copySlots := slots.New(slots.Deps{Store: d.Agents, Run: run, Git: git, MySQL: copyDBs,
-		Snapshot: d.Guard.Snapshot, ProcessInfo: d.Guard.ProcessInfo, Layout: l, CloneBy: factory.CloneBy,
-		Log: app.Printf{Logger: d.Log, Level: slog.LevelInfo, Src: "copies"}, SecretEnv: identityKeyEnvs(cfg)})
-	d.Copies = factory.NewCopies(cfg, copySlots, d.Agents, git, run, copyDBs, h.Snapshot, d.Runtime.Owner, d.Runtime)
+	d.Copies = factory.NewCopies(cfg, factoryCopySlots(cfg, l, d, run, git, copyDBs), d.Agents, git, run, copyDBs, h.Snapshot,
+		d.Runtime.Owner, d.Runtime)
 	deps.Copies = d.Copies
 	// The publish: gh as your gh identity, the one the local review runs as.
 	d.GitHub = factory.NewGitHub(cfg, run)
