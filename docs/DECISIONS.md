@@ -28196,7 +28196,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - The per-PR checkout. A repository a `[[watch]]` covers with no fix copies (no `[[factory.repo]]`, or one
     without `fix_copies`) gets a detached worktree of its main clone (the `[[factory.repo]]`'s, else the
     `[[pool]]`'s, else the clone magnum's review found under the watch's `clone_root`: the factory never clones,
-    and waits until magnum's review has one), its row `fix-<owner>/<name>#<N>`, at
+    and waits until magnum's review has one; since 2026-11-23 the fix's claim clones a watched repository with
+    none, as magnum's review does, under one lock per clone path: "A fix claim clones a watched repository with no
+    clone", at the end of this section), its row `fix-<owner>/<name>#<N>`, at
     `factory/checkouts/<owner>/<name>/pr-<N>` in magnum's data directory (`paths.Layout.FactoryCheckout`): a
     folder per owner and per repository, one per PR in it, nested since owners and names may hold a `-` (a flat
     `<owner>-<name>` gives `example-web/app` and `example/web-app` one path, and `slots.path` is unique; the
@@ -34574,6 +34576,73 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - No migration, no new key, no new dependencies. Daemons: `magnum factory install --drain` for the factory's code,
     its fix prompt and skill; `magnum daemon-restart --drain` for magnum's copy of the fix skill and its refusal and
     look words; the board, the factory screen and `magnum fix`'s help (and its `--done` route) come with the build.
+- **A fix claim clones a watched repository with no clone** (2026-11-23, manualclone; self-healing, which the operator
+  approved by default). The live case: autofix started a loop on an own PR of a repository in its watch's
+  `manual_repos`, which had no clone under the watch's `clone_root`, since magnum's review makes the clone and never
+  reviews a manual repository by itself. The fix claim (fix_copies.go fixPlaceOf) answered "no clone of <repo> under
+  <root> yet (magnum's review clones it)", a wait, and tried again every 6 minutes for 2.5 days (571 tries); after an
+  hour the start trouble said "its checkout is not free yet", a wrong cause, in a toast of news; nothing ended the
+  wait, and the operator's session made the clone by hand.
+  - The way (the reviewer's MC1: way (b) of the brief). The factory runs slots' clone step itself (slots.TryClone),
+    the one a per-PR worktree runs (ensureClone), under a lock both daemons take in that one step. Rejected: (a), the
+    factory asking magnum's daemon for the clone through its requests, with an engine handler: the same clone code
+    either way, plus a request kind, a handler and a tick or more of wait each way; the factory already holds a slot
+    manager (copySet.slots); and magnum's own step had two callers that could race on one path (two per-PR worktrees
+    of a repository with no clone), which the lock in the shared step fixes too.
+  - The lock (MC1). A flock per clone path in magnum's state directory, which both daemons share
+    (paths.Layout.CloneLock, `clone-locks/<base>-<hash>.lock`, the hash of the clean absolute path, through dblock,
+    which writes who holds it: slots.Deps.CloneBy, "magnum" or "the factory"); never in the clone's folder, which does
+    not exist yet, nor in the clone_root, which is yours. Under it the step looks again: a clone another step made
+    meanwhile is checked (CheckClone), never cloned again. magnum's step waits for it (cloneLockWait, 45 minutes, past
+    git's 30-minute clone limit, and its round's context); the factory's claim never does: a held lock is
+    *slots.CloneBusy at once, a wait of the claim ("no clone of example/shop yet: magnum clones it into … now",
+    claimed again after 1, 2, 4, then every 5 minutes).
+  - Off the tick, with its own limit (MC2). The clone runs in the claim's work off the loop (beginFixClaim's
+    goroutine), never on the look's tick; its limit is gitx's `cloneTimeout`, 30 minutes, the clone's own as
+    worktreeAddTimeout (20 minutes) is a worktree add's: a clone fetches the whole history of a repository whose
+    worktree add alone took about 4 minutes, and the claim's context (a drain, a stop) ends it sooner. A clone cut short
+    never leaves a folder the next try refuses for good: it runs in `<clone_root>/.magnum-cloning/<name>` and is
+    renamed into place once whole (os.Root over the clone_root, so nothing outside it is touched), so the path holds
+    nothing or a whole clone; a clone that fails removes its folder, and what a kill left there is removed by the
+    next clone of the path under the lock, nothing else. That folder is no sibling of the clone's path but one level
+    down, so that clone discovery (gitx FindClone) and the owner's transport (OwnerUsesSSH), which read the folders
+    right under the clone_root by their `.git`, never take a clone that runs, or a leftover, for the repository's
+    clone; the rename stays in the clone_root's file system. Something put at the path during the clone is never
+    replaced: it is checked. magnum's own clone step clones the same way now.
+  - The look never clones (MC3). FixClone (the look's conflict check, a merge's checks, the conflict ask) still
+    answers a repository with no clone as a wait (noCopy), now in words that name the claim ("(a fix's claim clones
+    it)"), and adds nothing to the tick; only ClaimFix clones (noCopy.clone names where). A conflict-only ask before
+    any loop made the clone still answers that it waits for one.
+  - The same credentials and the same refusal as magnum's review (MC4). The clone is made by slots' code: over https
+    with gh as its only credential helper, written into its config (the factory already fetches through it into the
+    main clones), or over SSH beside the owner's SSH clones. A folder at the path that is no clone of the repository
+    is refused by CheckClone, never used, cloned over or removed.
+  - The ends. A clone that fails (no access, no network, its limit) or a refused folder is no wait: the claim answers
+    cloneFailed, and the loop ends needing you (cloneEnd: endFixLoop's fix.failed with the failure's cause, held, the
+    attention raised on magnum's row or, in a manual repository, kept by the factory; the alert says "needs you"),
+    naming the path and git's error, or the check's words and fix ("the factory cannot clone example/shop for its
+    fix: /clones/shop exists but is not a git clone, …; move it away, or clone example/shop next to it as
+    example-shop"). Not failFix's plain failure, whose alert is news and whose backoff starts the loop again over the
+    same cause. You lift it as any kept attention (`d`, `magnum fix --done`), and the next loop's claim clones again.
+  - Words. While the claim clones, or waits for another step's clone (a retry's run after that wait included), the
+    loop that waits to start says why in fixed words, as the status comment does: fixwork.StartWaitClone, "no clone of
+    its repository yet: it is being cloned", never "its checkout is not free yet" nor "its checkout is being
+    prepared". The claim notes its clone to its run (withCloneNote, claimRun.cloning), so its wait says "no clone of
+    example/shop yet: the factory clones it into ~/Projects/shop (2m)", and the start trouble past the fixer's time
+    limit names the repository, the path and who clones it (cloneWhat): "the fix loop has waited 1 hour to start (no
+    clone of example/shop yet: the factory clones it into ~/Projects/shop)". The factory part of a status comment
+    (prstatus) gets no new word: a PR a factory task published has a `[[factory.repo]]` main clone, so its loops never
+    wait for a clone.
+  - Rows: TestTwoCloneStepsOfOnePathMakeOneClone, TestACloneThatFailsHalfwayLeavesNothingAtItsPath,
+    TestTryCloneOnALockAnotherHoldsIsAWaitAtOnce, the clone tests of CreatePRWorktree (internal/slots);
+    TestCloneLockIsOneFilePerClonePath (internal/paths); TestAFixClaimClonesAManualRepositoryWithNoClone,
+    TestTheLookAtARepositoryWithNoCloneClonesNothing, TestAFixClaimRefusesAFolderAtTheClonePathThatIsNoClone,
+    TestAFixClaimWhoseGitCloneFailsNamesThePathAndTheError, TestAFixClaimWaitsWhileAnotherStepClonesItsRepository,
+    TestTheStartTroubleWhileACloneRunsNamesTheClone, TestALoopWaitsToStartWhileMagnumClonesItsRepository,
+    TestAFixClaimWhoseCloneFailsEndsTheLoopNeedingYou (internal/factory).
+  - No migration, no new key, no new dependencies. Daemons (MC5): slots is shared, so the lock and the clone into its
+    own folder change magnum's daemon too: `magnum factory install --drain`, then `magnum install --drain` (magnum's
+    engine code is unchanged; its clone step is slots').
 
 ## Learned rules
 

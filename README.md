@@ -1731,7 +1731,15 @@ identity declared has none, and `magnum doctor` warns. The inventory's GitHub re
 `magnum status --all`) go through that `gh` identity too.
 
 Repositories without a pool get a worktree per PR (`<clone>__worktrees/pr-<N>`). The clone is the one found
-under the watch's `clone_root` (default `~/Projects`) by its `origin`. One clone never serves two
+under the watch's `clone_root` (default `~/Projects`) by its `origin`. With none there, the round's clone step
+makes it at `<clone_root>/<name>` (`<owner>-<name>` beside a folder of that name that is no repository), over
+HTTPS with gh as git's only credential helper (written into the clone's config for its later fetches), or over
+SSH when another clone of the owner there uses SSH. The clone runs in `<clone_root>/.magnum-cloning/<name>` and
+is renamed into place once whole, so a clone cut short (git's 30-minute limit, a shutdown, a kill) leaves nothing
+at the path, and the next clone removes what it left in its own folder. Two clone steps of one path never clone
+at once, Magnum's and the factory's (a fix claim clones a repository with no clone: Fix copies and per-PR
+checkouts): each holds a lock of the path in the state directory (`clone-locks/`) while it clones, and Magnum's
+waits for the other's (at most 45 minutes, or its round's end), then checks the clone it made. One clone never serves two
 repositories: a folder at the clone's path that is no clone of the repository (two watches with one
 `clone_root` and repositories of one name, say) is refused before anything is fetched into it, with the fix (a
 `clone_root` of its own for the watch, an `exclude`, or a clone next to it as `<owner>-<name>`), and `magnum
@@ -3644,6 +3652,14 @@ names it as `kept_attention`). A failed required check there starts no CI fix wh
 the head (the CI fix fixes only a head Magnum reviewed): the verdict needs you for that review (`r reviews it` on the
 factory screen), saying "the CI fix waits for magnum's review, which a manual repository gets only when you ask:
 `magnum review example/shop#7` (r on the board) starts it".
+Magnum never clones such a repository by itself, so with no clone under the watch's `clone_root` the loop's claim
+makes it, as Magnum's review would (Fix copies and per-PR checkouts, under Factory): while it clones,
+or waits for a clone Magnum makes there now, the loop waits to start saying "no clone of its repository yet: it is
+being cloned", and past the fixer's time limit its start trouble names the repository, the path and who clones it
+("no clone of example/shop yet: the factory clones it into ~/Projects/shop"), never a checkout that is not free. A
+clone that fails, or a folder at the path that is no clone of the repository (left as it is), ends the loop needing
+you, naming the path and the error, as any attention the factory keeps there. A conflict-only fix asked before any
+loop made the clone still answers that it waits for one.
 Such a PR is skipped as "manual" in Magnum's registry, a reason that hides every later filter, so the factory covers
 it only where the watch's other filters let it through: a bot's PR, an author in `skip_authors`, a `skip_labels`
 label, a draft, a fork, a departed author and your PR under `include_own = false` stay yours, and someone else's PR
@@ -5576,9 +5592,19 @@ stages = [
   copy, and `max_active` and the new-task screen's free copies never count them. Any other repository a
   `[[watch]]` covers (and a `[[factory.repo]]` without `fix_copies`) gets a per-PR checkout: a detached worktree
   of its main clone (the `[[factory.repo]]`'s, else the `[[pool]]`'s, else the clone magnum's review uses under
-  the watch's `clone_root`; the factory never clones one, and waits until it exists), at
+  the watch's `clone_root`), at
   `factory/checkouts/<owner>/<name>/pr-<N>` in magnum's data directory (`~/.local/share/magnum`, never a copies'
-  folder), with no setup, no installs, no database and no Redis. `fix_copies` does not bound these. A claim fetches the
+  folder), with no setup, no installs, no database and no Redis. `fix_copies` does not bound these. A watched
+  repository with no clone under its `clone_root` yet (one of `manual_repos`, which Magnum's review never clones by
+  itself) gets one from the fix's claim, off the loop, made as Magnum's review makes it (Repositories without a
+  pool: HTTPS with gh as git's only credential helper, its own folder renamed into place, the lock of the path):
+  the claim never waits for that lock, so while Magnum clones the repository there the loop waits ("no clone of
+  example/shop yet: magnum clones it into … now") and claims again after 1, 2, 4, then every 5 minutes. While it
+  clones or waits for a clone, a loop that has not started says "no clone of its repository yet: it is being
+  cloned", and its start trouble names the repository, the path and who clones it. A clone that fails (no access,
+  no network, its limit) or a folder at the path that is no clone of the repository (never cloned over, used or
+  removed) ends the loop needing you, naming the path and git's error or the check's words and fix. The look and
+  the checks of a PR's merge with its base never clone: they wait for the claim's clone. A claim fetches the
   PR's head into `refs/magnum/factory-fix/<N>` of the main clone (never the review's `refs/magnum/pr/<N>`), takes
   the fix copy the PR used last when it is free, else another free one, else adds one up to `fix_copies` (none
   left: `copy: all 2 busy`, a wait that leaves the PR's fix queued), and switches the checkout to that head,
