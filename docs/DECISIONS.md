@@ -20627,6 +20627,59 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestAReleaseWhoseReloadFailsWhileAServiceIsDownBreaksNothing. internal/cli: TestStatusSaysADownServiceNeedsYou,
     TestFactoryStatusSaysADownServiceNeedsYou. internal/tui: TestTitlesNameADownServiceOfTheMachine. No migration:
     kv and holds.json carry the state. No new config key.
+  - Amended 2026-11-24 (dbneeds): each block names the services its work needs, and Postgres is a third service.
+    The operator's words: reviews must not start while the MySQL, Redis or Postgres a repository needs is down;
+    one repository needs MySQL and Redis, another Postgres. The map above cannot see that Postgres: its pool's
+    `reset_db` loads it, and the pool names no `databases` and no Postgres address (its `strip_env` even drops
+    `DATABASE_URL`, so the app's default applies). So "Postgres is not checked" and "no new config key" no longer
+    hold.
+    - `services` on a [[pool]] and on a [[factory.repo]] (`config.Pool.Services`, `config.FactoryRepo.Services`),
+      names from mysql, redis and postgres, lowercase. Set, it replaces that block's own inference; `[]` needs
+      none; unset keeps the inference above. A name it does not take, or one named twice, fails to load, naming
+      the block (`[[pool]] example/shop: services names "pg", which is no service: use mysql, redis or
+      postgres`). An older binary refuses the whole config at load (`unknown keys: [pool.services]`), so the key
+      goes into a config only after the build that knows it.
+    - A repository needs the union of what its two blocks each need by themselves. `services.ForPool` and
+      `ForFactoryRepo` stay the one map that both daemons, the slots' `ServiceDown` and the words read. The
+      factory's needs now take the pool's list (FactoryNeeds read the factory block alone), and the review
+      side's take the factory block's, as the Redis above does. To drop a service the inference adds, set
+      `services` on both blocks. The union also makes one block's inferred MySQL its repository's.
+    - Addresses. A listed MySQL is the DSN's. A listed Redis is the block's env's (`config.RedisOf`, moved here
+      from the services package so the load and the check read one parse), else the other block's, else
+      127.0.0.1:6379; the factory's flush still refuses a Redis no env names. A listed Postgres is libpq's
+      `PGHOST` and `PGPORT` (`config.PostgresOf`: the first of each list; a `PGHOST` that is a path is the
+      server's socket file, `<PGHOST>/.s.PGSQL.<port>`, over unix) of the block's env, else the other block's,
+      else 127.0.0.1:5432. It is never `DATABASE_URL`: a stray one may name a production copy and carry its
+      password, and two daemons would connect to it once a minute. A listed service's port that does not parse
+      fails to load, naming the block and the key. The probe is the same connect and close, so Postgres gets no
+      byte and logs nothing.
+    - A hold of any service but the MySQL (a Redis, a Postgres) stops the tasks of the repositories that need
+      it. Only an infrastructure hold with no service, or the MySQL's, stops every stage. The rule read "not
+      Redis", which would have stopped every task on the machine for one repository's Postgres.
+    - A MySQL off this Mac's loopback is never connect-probed (dbdown's review, its P3 on the probe). There, a
+      connect closed before the handshake counts toward the server's `max_connect_errors` (100 by default), and
+      two daemons once a minute, with no login between, would get this Mac's host blocked within an hour.
+      Loopback and a Unix socket keep the probe, since the server keeps no host cache for them, and the live
+      MySQL is local. `services.MySQLAt` refuses such an address, and each daemon logs that once at its start.
+      Rejected: a login ping instead. The check needs no password and runs no query, a login a minute from each
+      daemon fills the server's log, and "start it in your database app" would be the wrong fix for a server
+      on another host. The factory's tasks keep their own MySQL ping.
+    - Not built here: dbdown's start-up gate (no work of a repository while the state of a service it needs is
+      unknown), which its fix round builds. A listed Postgres goes through it as any service does, since the
+      gate reads the same map. The row for a pool that lists postgres comes with the merge onto that round.
+    - Rejected: an address key per service (the envs already name them, and the defaults are the machine's);
+      inferring Postgres from a `PGHOST` in an env (no block names one today, and a list says it plainly).
+    - Tests, failing first. internal/config: TestTheServicesKeyKeepsUnsetApartFromEmpty,
+      TestAnUnknownOrTwiceNamedServiceIsRefusedAtLoad, TestAListedServiceWhoseAddressDoesNotParseIsRefusedAtLoad,
+      TestPostgresOfReadsPGHOSTAndPGPORT. internal/services: TestASectionsServicesReplaceItsInference,
+      TestARepositoryNeedsTheUnionOfItsSections, TestAListedRedisNoEnvNamesIsCheckedOn6379,
+      TestPGHOSTAndPGPORTSetAListedPostgressAddress, TestAPGHOSTPathDialsTheSocketFile, TestDatabaseURLIsNeverRead,
+      TestThePostgresProbeSendsNoByte, TestAMySQLOffLoopbackIsNeverConnectProbed. internal/engine:
+      TestAPoolThatListsPostgresWaitsWhileItRefuses, TestAPoolWaitsForThePostgresItsFactoryRepoLists,
+      TestAPoolThatListsNoServicesChecksNothing. internal/factory: TestAPostgresHoldLeavesAnotherRepositorysTaskGoing,
+      TestTheFactoryHoldsTheWorkOfARepositoryWhosePoolListsPostgres. internal/app:
+      TestTheDaemonSaysAtItsStartThatItProbesNoMySQLOffLoopback. No migration. Both daemons need the build, in
+      the order above.
 
 ## The factory (2026-11-03)
 
