@@ -1209,30 +1209,9 @@ func TestClaimFlushesTheCopysRedisDatabases(t *testing.T) {
 // one: a copy pointed at another Redis would have had localhost's
 // databases flushed and its own left dirty. A Redis the env does not name,
 // or names in a way that does not parse, is flushed nowhere: the step
-// fails, naming what to set.
+// fails, naming what to set. The parse is services.RedisOf's, whose own
+// test reads each form.
 func TestTheFlushEmptiesOnlyARedisTheCopysEnvNames(t *testing.T) {
-	for _, c := range []struct {
-		env  map[string]string
-		want redisEndpoint
-	}{
-		{map[string]string{"REDIS_URL": "redis://redis.local:6390/3"}, redisEndpoint{host: "redis.local", port: "6390"}},
-		{map[string]string{"REDIS_URL": "rediss://alice:s3cret@redis.local"}, redisEndpoint{host: "redis.local", port: "6379", user: "alice",
-			pass: "s3cret", tls: true}},
-		{map[string]string{"REDIS_URL": "redis://:s3cret@127.0.0.1:6381"}, redisEndpoint{host: "127.0.0.1", port: "6381", pass: "s3cret"}},
-		{map[string]string{"REDIS_HOST": "redis.local"}, redisEndpoint{host: "redis.local", port: "6379"}},
-		{map[string]string{"REDIS_PORT": "6382"}, redisEndpoint{host: "127.0.0.1", port: "6382"}},
-	} {
-		if got, err := redisOf(c.env); err != nil || got != c.want {
-			t.Errorf("redisOf(%v) = %+v, %v; want %+v", c.env, got, err, c.want)
-		}
-	}
-	for _, env := range []map[string]string{{}, {"REDIS_URL": "http://redis.local"}, {"REDIS_URL": "redis://"}, {"REDIS_PORT": "six"},
-		{"REDIS_URL": "redis://redis.local:65536"}} {
-		if got, err := redisOf(env); err == nil {
-			t.Errorf("redisOf(%v) = %+v, want it refused", env, got)
-		}
-	}
-
 	r := newCopiesRig(t, 1)
 	r.cfg.Factory.Repos[0].Env = map[string]string{"WT_BRANCH": "{copy}", "REDIS_DB_OFFSET": "{n*16}"}
 	if _, err := r.c.Claim(r.ctx, r.task("PR-12396")); err == nil || !strings.Contains(err.Error(), "REDIS_URL") {

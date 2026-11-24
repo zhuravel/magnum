@@ -878,6 +878,24 @@ func (r FactoryRepo) RedisDatabases() int {
 // copy or else its last task copy: max_copies + fix_copies.
 func (r FactoryRepo) LastCopy() int { return r.copyCount() }
 
+// CopyEnv is copy n's environment: the repository's env with {copy} and
+// {slot} as the copy's name, {n} as its number and {n*16} as its Redis
+// offset (n × RedisDBsPerCopy), and RedisOffsetEnv, when the env names it,
+// that offset whatever the env's value. A new map.
+func (r FactoryRepo) CopyEnv(n int) map[string]string {
+	name := r.Pool().Slot(n)
+	offset := strconv.Itoa(n * RedisDBsPerCopy)
+	rep := strings.NewReplacer("{copy}", name, "{slot}", name, "{n*16}", offset, "{n}", strconv.Itoa(n))
+	env := make(map[string]string, len(r.Env))
+	for k, v := range r.Env {
+		env[k] = rep.Replace(v)
+	}
+	if _, ok := env[RedisOffsetEnv]; ok {
+		env[RedisOffsetEnv] = offset
+	}
+	return env
+}
+
 // Pool is the repository's copies as the Pool the slot code provisions:
 // slots named CopyName at Copies, at most MaxCopies of them, none kept
 // ready (Min 0), the commands and databases the repository sets. The

@@ -75,6 +75,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [reveal](#reveal) | Package reveal brings the herdr client to the front of the user's terminal: focus the existing client when there is one, otherwise open a new tab or window running `herdr --session <name>`. |
 | [scratch](#scratch) | Package scratch keeps the agents' scratch work (scratch packages and worktrees, probes' builds, copies of the repository, installs, caches and Claude Code's per-session scratchpads) on the volume of the checkout each agent works in, in a folder magnum empties after each round and removes once no live session owns it (DECISIONS "Agents' scratch work goes to a folder on the checkout's volume that magnum removes"). |
 | [scrub](#scrub) | Package scrub masks the secrets, emails and host names in text before magnum keeps or shows it. |
+| [services](#services) | Package services is the check of the machine's services that both daemons' work needs: the MySQL the review slots and the factory's copies use, and the Redis of a repository whose copies use Redis. |
 | [settings](#settings) | Package settings is the core of the settings screen (`magnum settings`): the typed allowlist of the settings it may change (Fields), what the user config says for each (Snapshot), the roles a draft resolves to after a restart (Preview), and the save: the draft becomes in-place edits of ~/.config/magnum/config.toml (internal/confedit), checked as `magnum config` checks a file, shown as a diff (Plan), then written atomically with the previous file kept in the config history (Commit), and the daemon asked to restart on it when idle (RequestRestart). |
 | [slots](#slots) | Package slots manages the checkouts magnum reviews in: the Talkable pool slots (~/Projects/talkable.reviewN, provisioned once with bin/worktree-setup and reused) and per-PR worktrees for small repositories, next to the repository's main clone whatever it is named (~/Projects/<owner>-<name>__worktrees/pr-N). |
 | [sqlitetest](#sqlitetest) | Package sqlitetest keeps a test's SQLite database in memory: a private database on one connection, loaded from the image of a database a test binary migrated once, so the test writes no database file. |
@@ -7050,6 +7051,12 @@ type FactoryRepo struct {
     with the copies of its checkout the tasks work in. The copies are a block of
     their own, never a second [[pool]] of the repository (Pool turns them into
     the Pool the slot code provisions).
+
+func (r FactoryRepo) CopyEnv(n int) map[string]string
+    CopyEnv is copy n's environment: the repository's env with {copy} and {slot}
+    as the copy's name, {n} as its number and {n*16} as its Redis offset (n ×
+    RedisDBsPerCopy), and RedisOffsetEnv, when the env names it, that offset
+    whatever the env's value. A new map.
 
 func (r FactoryRepo) JiraCommentShadow() bool
     JiraCommentShadow reports whether the factory writes the repository's Jira
@@ -15416,8 +15423,8 @@ func RedisDatabasesProbe(repo config.FactoryRepo, timeout time.Duration) (execx.
     copies how many databases it has (`redis-cli -h <host> -p <port> CONFIG
     GET databases`, which answers "databases" and the number on two lines),
     and that Redis as host:port. It is the Redis the env of repo's highest copy
-    names (redisOf), as that copy's claims flush it; an env that names none is
-    an error.
+    names (services.RedisOf), as that copy's claims flush it; an env that names
+    none is an error.
 
 func RemovePause(l paths.Layout) error
     RemovePause removes pause.json whatever it holds, one this user cannot read
@@ -30160,6 +30167,14 @@ var ErrNotFound = errors.New("mysqlx: database or table not found")
 
 FUNCTIONS
 
+func Endpoint(dsn string) (network, addr string, err error)
+    Endpoint is the network and the address of the server dsn names, as the
+    driver reads them (an empty dsn means DefaultDSN; tcp and 127.0.0.1:3306
+    when the DSN names neither), for a check that only connects to it
+    (internal/services). It returns neither the DSN, nor its user or password,
+    nor the driver's words about it: a DSN the driver refuses is the sanitized
+    ErrInvalidDSN, as Open says it.
+
 func Slug(name string) (slug string, ok bool)
     Slug returns the part of a database name after its last "__". ok is false
     when the name has no "__", an empty base (name starts with "__") or an empty
@@ -34430,6 +34445,259 @@ func Text(text string) string
     Text masks what Secrets masks, then emails and host names (and the host
     after a masked userinfo, which the email pass cannot read). It is what the
     factory keeps of the words that pass through it (runtime.Scrub).
+
+```
+
+## services
+
+```text
+package services // import "github.com/zhuravel/magnum/internal/services"
+
+Package services is the check of the machine's services that both daemons'
+work needs: the MySQL the review slots and the factory's copies use, and the
+Redis of a repository whose copies use Redis. Only the operator can start them
+(in the database app); the daemons never start, stop or restart one, and the
+check never sends a byte to one: a probe is a connect and a close (Checker,
+a Dialer the daemons' builders wire and every test fakes), at most once a minute
+for each service in each daemon, off the daemon's loop, its answer cached.
+A daemon says a service down once per down period, past a short grace (Period),
+and holds the work that needs it until it answers.
+
+What a repository needs (DD3 of the brief, ForPool and ForFactoryRepo):
+  - MySQL: a [[pool]] whose databases is not empty (its release reads
+    schema_migrations, its reset_db loads into it), a [[factory.repo]] whose
+    databases is not empty; at the address of the DSN both daemons open
+    ($MAGNUM_MYSQL_DSN, else mysqlx.DefaultDSN: MySQLAt).
+  - Redis: a [[factory.repo]] whose copies use Redis offsets (UsesRedis), at the
+    address its env names (RedisOf: REDIS_URL, else REDIS_HOST and REDIS_PORT);
+    and a [[pool]] of the same repository, whose slots share that Redis (the
+    review side names no Redis of its own). A repository that uses Redis and
+    names none checks none.
+
+It imports neither daemon's engine, nor the slots.
+
+CONSTANTS
+
+const (
+	// Interval is how often one daemon probes a service at most (Check).
+	Interval = time.Minute
+	// Timeout bounds one probe: a connect that has not answered by then
+	// does not answer.
+	Timeout = 2 * time.Second
+	// FreshAfter is how old the cached answer must be before a failure that
+	// may be the service's takes a probe of its own (Fresh).
+	FreshAfter = 10 * time.Second
+)
+const (
+	CauseRefuses = "refuses"
+	CauseSilent  = "does not answer"
+)
+    The causes of a service that is down (State.Cause), as the words say them.
+
+const (
+	// Grace is how long a service is down before a daemon says so: 2 minutes
+	// after the first failed probe of a down period, so with a probe a minute
+	// the line comes 2 to 3 minutes after the stop. A clean restart of the
+	// database app takes seconds, and the grace hides it.
+	Grace = 2 * time.Minute
+	// FlapWindow is how long after a service answers again a new down still
+	// belongs to the same down period: it says nothing new.
+	FlapWindow = 10 * time.Minute
+)
+const (
+	KindMySQL = "MySQL"
+	KindRedis = "Redis"
+)
+    The kinds of service the check knows (Service.Kind).
+
+
+FUNCTIONS
+
+func Clock(t, now time.Time) string
+    Clock is when t was for a reader at now: "15:35" today, else "Mon 15:35".
+
+func Dial(ctx context.Context, network, addr string) (net.Conn, error)
+    Dial is the real Dialer, which only the daemons' builders wire.
+
+func LiftLine(svc Service, since, answered, now time.Time) string
+    LiftLine says svc answers again after a period that began at since and ended
+    at answered: "MySQL on 127.0.0.1:3306 answers again after 12 minutes (down
+    since 15:35)".
+
+func Line(svc Service, cause string, since, now time.Time, waits string) string
+    Line is the needs-you line of svc, down since since for cause (CauseRefuses,
+    CauseSilent), at now, with what waits for it ("reviews of example/shop",
+    Waits): "MySQL on 127.0.0.1:3306 refuses since 15:35: start it in your
+    database app; reviews of example/shop wait for it".
+
+func Waits(what string, repos []string) string
+    Waits is what waits as the line says it: what ("reviews"), "of" and the
+    repositories ("reviews of example/shop and example/web").
+
+
+TYPES
+
+type Checker struct {
+	// Has unexported fields.
+}
+    Checker probes services and caches their answers, for one daemon. A nil
+    Checker checks nothing: every service is unknown, never down, so it holds
+    nothing (a test fixture, a CLI's App).
+
+func New(dial Dialer, mysqlDSN string, now func() time.Time) *Checker
+    New is a Checker that dials with dial, at the clock now (nil: time.Now),
+    for the MySQL mysqlDSN names ("" is mysqlx.DefaultDSN; one the check cannot
+    dial is none). A nil dial makes no Checker (nil).
+
+func (c *Checker) Check(ctx context.Context, svcs ...Service)
+    Check starts, off the caller's goroutine, a probe of each of svcs whose
+    last one is Interval old or more and none runs: the caller never waits for
+    a dial, and reads the answers later (State). Probes end with ctx, bounded by
+    Timeout.
+
+func (c *Checker) Fresh(ctx context.Context, svc Service) State
+    Fresh is svc's answer for a failure that may be the service's (a fix
+    claim's refusal, a schema reset that failed): one probe now, on the caller's
+    goroutine and bounded by Timeout, unless the cached answer is younger than
+    FreshAfter, which it returns. A nil Checker answers unknown.
+
+func (c *Checker) MySQL() Service
+    MySQL is the machine's MySQL both daemons open (zero for none, and for a nil
+    Checker).
+
+func (c *Checker) State(svc Service) State
+    State is svc's cached answer (unknown before a probe ran, and for a nil
+    Checker).
+
+func (c *Checker) Wait()
+    Wait waits for the probes Check started (a stop, a test).
+
+type Dialer func(ctx context.Context, network, addr string) (net.Conn, error)
+    Dialer connects to a service: net.Dialer.DialContext in a daemon (Dial),
+    a fake in every test. A probe dials, then closes what it got: no byte goes
+    to the service.
+
+type Need struct {
+	Service Service
+	Repos   []string
+}
+    Need is a service and the repositories whose work needs it, in the config's
+    order.
+
+func FactoryNeeds(cfg *config.Config, mysql Service) []Need
+    FactoryNeeds are the services the factory's repositories need, each with its
+    repositories.
+
+func PoolNeeds(cfg *config.Config, mysql Service) []Need
+    PoolNeeds are the services the review side's pools need, of the watched
+    repositories only (a [[watch]] covers the pool's repository), each with its
+    repositories.
+
+type Period struct {
+	Since    time.Time `json:"since"`
+	Said     time.Time `json:"said,omitzero"`
+	Answered time.Time `json:"answered,omitzero"`
+	LiftSaid time.Time `json:"lift_said,omitzero"`
+}
+    Period is one down period of a service as a daemon says it (Track): since
+    the first failed probe of the period, when the daemon said it (past Grace),
+    when the service answered again (zero while it is down) and when the daemon
+    said that. The review daemon keeps it in its registry's kv, the factory in
+    memory beside its hold.
+
+func (p Period) Stands() bool
+    Stands reports whether the period's line stands: it was said, and the
+    service has not answered since.
+
+func (p *Period) Track(s State, now time.Time) Say
+    Track moves p by s, the service's state, at now, and says what the daemon
+    says. A period begins at a failed probe (s.Since); past Grace it is said
+    once (SayDown). It ends at the first answer: one that was said says so once
+    (SayUp, with Answered), and one that was not (a restart within the grace) is
+    forgotten. A new down within FlapWindow of that answer belongs to the same
+    period and says nothing new; one after it begins a new period. An unknown
+    state changes nothing.
+
+func (p Period) Zero() bool
+    Zero reports whether p is no period.
+
+type RedisEndpoint struct {
+	Host, Port, User, Pass string
+	TLS                    bool
+}
+    RedisEndpoint is a Redis server: its host and port, the user and the
+    password a URL gives, and whether it takes TLS (rediss://).
+
+func RedisOf(env map[string]string) (RedisEndpoint, error)
+    RedisOf is the Redis a copy's env names: REDIS_URL (redis:// or rediss://,
+    its host and port, 6379 by default, and its user and password), else
+    REDIS_HOST and REDIS_PORT (one of them at least; the other is 127.0.0.1 or
+    6379). An env that names none, or a value that does not parse, is an error:
+    a flush of a Redis the factory cannot name could empty the databases of
+    another Redis's tenants, magnum's review slots among them.
+
+func (ep RedisEndpoint) Addr() string
+    Addr is the Redis as host:port.
+
+func (ep RedisEndpoint) Service() Service
+    Service is the Redis as the check dials it.
+
+type Say int
+    What Track says the daemon says now.
+
+const (
+	// SayNothing: nothing new.
+	SayNothing Say = iota
+	// SayDown: the service has been down past Grace; the daemon says it,
+	// once per down period, as needing you.
+	SayDown
+	// SayUp: the service answers again after a period the daemon said; it
+	// says so, and how long it was down, once.
+	SayUp
+)
+type Service struct {
+	Kind    string `json:"kind"`
+	Network string `json:"network"`
+	Addr    string `json:"addr"`
+}
+    Service is one service of the machine: its kind (KindMySQL, KindRedis)
+    and where it listens, a network (tcp or unix) and an address (host:port,
+    or a socket's path).
+
+func ForFactoryRepo(r config.FactoryRepo, mysql Service) []Service
+    ForFactoryRepo is what r's copies need: mysql when r names databases (a zero
+    mysql, a DSN the check cannot dial, is none), and the Redis its highest
+    copy's env names when its copies use Redis offsets (none when the env names
+    no Redis).
+
+func ForPool(cfg *config.Config, pool config.Pool, mysql Service) []Service
+    ForPool is what pool's slots need: mysql when the pool names databases,
+    and the Redis the [[factory.repo]] of the same repository names, when its
+    copies use Redis: the slots share it (the pool names no Redis of its own).
+
+func MySQLAt(dsn string) (Service, error)
+    MySQLAt is the MySQL server dsn names (mysqlx.Endpoint: "" is
+    mysqlx.DefaultDSN), never its user or password. An error, in fixed words,
+    for a DSN the driver refuses or one on a network the check cannot dial.
+
+func (s Service) String() string
+    String names the service as the words say it: "MySQL on 127.0.0.1:3306".
+
+func (s Service) Valid() bool
+    Valid reports whether the check can dial s: a kind, an address, and tcp or
+    unix.
+
+type State struct {
+	Known bool
+	Down  bool
+	Cause string
+	Since time.Time
+	At    time.Time
+}
+    State is what the last probe of a service found: whether one ran (Known),
+    whether it is down and why (Cause), since when it is down in a row (the
+    first failed probe of the streak; zero while it answers) and when the last
+    probe ran (At).
 
 ```
 

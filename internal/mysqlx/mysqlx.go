@@ -122,6 +122,23 @@ func invalidDSN(dsn string) error {
 	return fmt.Errorf("%w (%s; the driver's message is withheld because it can echo credentials)", ErrInvalidDSN, hint)
 }
 
+// Endpoint is the network and the address of the server dsn names, as the
+// driver reads them (an empty dsn means DefaultDSN; tcp and 127.0.0.1:3306
+// when the DSN names neither), for a check that only connects to it
+// (internal/services). It returns neither the DSN, nor its user or password,
+// nor the driver's words about it: a DSN the driver refuses is the sanitized
+// ErrInvalidDSN, as Open says it.
+func Endpoint(dsn string) (network, addr string, err error) {
+	if dsn == "" {
+		dsn = DefaultDSN
+	}
+	cfg, err := mysqldrv.ParseDSN(dsn)
+	if err != nil {
+		return "", "", invalidDSN(dsn)
+	}
+	return cfg.Net, cfg.Addr, nil
+}
+
 // Close releases the client's connections.
 func (c *Client) Close() error { return c.db.Close() }
 
