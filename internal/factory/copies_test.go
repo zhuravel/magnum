@@ -119,8 +119,10 @@ type copiesRig struct {
 	// origins are the GitHub URLs `git remote get-url origin` answers for
 	// the clones it names (routeRunner): a test sets them before any claim.
 	// clones are the local origins a `git clone` of a GitHub URL clones
-	// (routeRunner), set the same way.
-	origins, clones map[string]string
+	// (routeRunner), set the same way; cloneFails, git's stderr of a clone
+	// of a GitHub URL that fails (exit 128), as git answers a network that
+	// cannot reach GitHub.
+	origins, clones, cloneFails map[string]string
 	// gitRan, when set, sees each git command once it ran (onGit).
 	gitRan func(c execx.Cmd)
 }
@@ -259,8 +261,8 @@ func newCopiesRig(t *testing.T, maxCopies int) *copiesRig {
 		{Prefix: []string{"mise"}, Fn: r.mise},
 		{Prefix: []string{"redis-cli"}, Fn: r.redis},
 	}}
-	r.origins, r.clones = map[string]string{}, map[string]string{}
-	run := routeRunner{real: r.real, fake: fake, origins: r.origins, clones: r.clones, ran: r.ranGit}
+	r.origins, r.clones, r.cloneFails = map[string]string{}, map[string]string{}, map[string]string{}
+	run := routeRunner{real: r.real, fake: fake, origins: r.origins, clones: r.clones, cloneFails: r.cloneFails, ran: r.ranGit}
 	r.git = gitx.New(run)
 	view := herdr.GuardView{Own: r.factoryHerdr, Yours: r.yourHerdr}
 	r.sm = slots.New(slots.Deps{Store: r.st, Run: run, Git: r.git, MySQL: r.dbs, Layout: r.cfg.Layout, CloneBy: CloneBy,
@@ -332,11 +334,14 @@ func (r *copiesRig) newCopies() *copySet {
 // names at that repository's local origin, the rest of the command as the
 // code wrote it (gh as the credential helper, written into the clone's
 // config); a clone of any other GitHub URL fails, so no test reaches
-// GitHub. ran, when set, sees each git command once it ran.
+// GitHub. cloneFails, when set, fails a `git clone` of a GitHub URL it
+// names as git exits 128, with that stderr, writing nothing. ran, when
+// set, sees each git command once it ran.
 type routeRunner struct {
 	real, fake execx.Runner
 	origins    map[string]string
 	clones     map[string]string
+	cloneFails map[string]string
 	ran        func(c execx.Cmd)
 }
 
@@ -345,6 +350,11 @@ func (r routeRunner) Run(ctx context.Context, c execx.Cmd) (execx.Result, error)
 		if a := c.Args; len(a) == 5 && a[0] == "-C" && a[2] == "remote" && a[3] == "get-url" && a[4] == "origin" {
 			if url, ok := r.origins[a[1]]; ok {
 				return execx.Result{Stdout: []byte(url + "\n")}, nil
+			}
+		}
+		if i := slices.Index(c.Args, "--"); i >= 0 && i+1 < len(c.Args) && slices.Contains(c.Args[:i], "clone") {
+			if stderr, ok := r.cloneFails[c.Args[i+1]]; ok {
+				return execx.Result{Code: 128, Stderr: []byte(stderr)}, &execx.ExitError{Cmd: c, Code: 128, Stderr: stderr}
 			}
 		}
 		local, err := r.localClone(c)

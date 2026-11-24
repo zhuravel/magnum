@@ -42,10 +42,12 @@ import (
 // retry's: the reason of the claim before it; "" for a first claim, which
 // waits "preparing"; waitShellPATH when that reason was a read of the login
 // shell's PATH, toolPending; waitClone when it was the clone of the fix's
-// repository, fix_clone.go), the waits before it, the words of the clone a
-// fix's claim makes now (cloning, which the claim's goroutine sets:
-// noteClone; nil while it makes none), and its result, the task's copy or
-// the fix's checkout (written before done closes).
+// repository, fix_clone.go), the waits before it, the tries of the fix's
+// clone that failed on the network before it (net: cloneRetry), the words
+// of the clone a fix's claim makes now (cloning, which the claim's
+// goroutine sets: noteClone; nil while it makes none) and whether it made
+// it (cloned: noteCloned), and its result, the task's copy or the fix's
+// checkout (written before done closes).
 type claimRun struct {
 	started       time.Time
 	done          chan struct{}
@@ -54,7 +56,9 @@ type claimRun struct {
 	waitShellPATH bool
 	waitClone     bool
 	tries         int
+	net           cloneNet
 	cloning       atomic.Pointer[string]
+	cloned        atomic.Bool
 	work          registry.PRWork
 	copy          Copy
 	fix           FixCheckout
@@ -68,7 +72,7 @@ func (e *Engine) newClaimRun(wait *claimWait) (*claimRun, context.Context) {
 	cctx, cancel := context.WithCancel(e.bgCtx)
 	run := &claimRun{started: e.now(), done: make(chan struct{}), cancel: cancel}
 	if wait != nil {
-		run.waitWhat, run.waitShellPATH, run.waitClone, run.tries = wait.what, wait.shellPATH, wait.clone, wait.tries
+		run.waitWhat, run.waitShellPATH, run.waitClone, run.tries, run.net = wait.what, wait.shellPATH, wait.clone, wait.tries, wait.net
 	}
 	return run, cctx
 }
@@ -109,14 +113,17 @@ func (r *claimRun) ended() bool {
 // whether that reason is the shell's PATH (toolPending, which a fix loop
 // that waits to start says as its own kind: claimWaitKind), whether it is
 // the clone of a fix's repository (a noCopy of the clone, fix_clone.go,
-// also its own kind), how many such waits came in a row, when the next
-// claim may run (claimBackoff), and the held error the stage gets until
-// then.
+// also its own kind, and a fix's clone that failed on the network while
+// its tries last: cloneRetry), how many such waits came in a row, the
+// count of the fix's clone's tries that failed on the network (net, kept
+// through the waits of other kinds), when the next claim may run
+// (claimBackoff), and the held error the stage gets until then.
 type claimWait struct {
 	what      string
 	shellPATH bool
 	clone     bool
 	tries     int
+	net       cloneNet
 	next      time.Time
 	err       error
 }
@@ -361,7 +368,9 @@ func claimWaitWhat(err error) string {
 // waitAfter is the wait after run, a claim that ended with a wait that
 // costs nothing (what, claimWaitWhat): its held error (the claim's own
 // when it is held, else "copy: <what>"), whether it waits for the login
-// shell's PATH (toolPending), and the next claim after claimBackoff.
+// shell's PATH (toolPending), the count of the fix's clone's tries that
+// failed on the network, kept unless run made the clone (cloneRetry), and
+// the next claim after claimBackoff.
 func (e *Engine) waitAfter(run *claimRun, what string) *claimWait {
 	held := run.err
 	if !errors.Is(held, ErrHeld) {
@@ -370,6 +379,9 @@ func (e *Engine) waitAfter(run *claimRun, what string) *claimWait {
 	_, shellPATH := errors.AsType[toolPending](run.err)
 	nc, isNoCopy := errors.AsType[noCopy](run.err)
 	w := &claimWait{what: what, shellPATH: shellPATH, clone: isNoCopy && nc.clone != nil, tries: run.tries + 1, err: held}
+	if !run.cloned.Load() {
+		w.net = run.net
+	}
 	w.next = e.now().Add(claimBackoff(w.tries))
 	return w
 }
@@ -555,12 +567,13 @@ func (e *Engine) sweepClaims(ctx context.Context, tasks []registry.Task) {
 // guard that holds it and a factory pane in it are waits that cost the fix
 // nothing: the claim leaves the PR's phase as it was (fixing: startFix moved
 // it there before the loop's first claim), the next claim runs after
-// claimBackoff, and the held error says the wait meanwhile.
-// A claim a release cut (its context cancelled: a stop, a loop's end)
-// claims again, never the failure of the fix that claims now. Any other
-// error is the fix's failure. The fixes' claims are apart from
-// the tasks': max_active never counts them, and [factory] fix_max_active
-// bounds the fix loops (the fix lane's).
+// claimBackoff, and the held error says the wait meanwhile; so is a clone
+// of the fix's repository that failed on the network, while its tries last
+// (cloneRetry, fix_clone.go). A claim a release cut (its context
+// cancelled: a stop, a loop's end) claims again, never the failure of the
+// fix that claims now. Any other error is the fix's failure. The fixes'
+// claims are apart from the tasks': max_active never counts them, and
+// [factory] fix_max_active bounds the fix loops (the fix lane's).
 func (e *Engine) claimFix(ctx context.Context, w registry.PRWork) (FixCheckout, error) {
 	e.claimMu.Lock()
 	if h, ok := e.fixHeld[w.ID]; ok && h.cycle == w.Cycle {
@@ -603,7 +616,8 @@ func (e *Engine) beginFixClaim(ctx context.Context, w registry.PRWork, wait *cla
 	}
 	run, cctx := e.newClaimRun(wait)
 	run.work = w
-	cctx = withCloneNote(cctx, func(what string) { run.cloning.Store(&what) }) // fix_clone.go: the claim clones its repository
+	// fix_clone.go: the claim clones its repository, and says once it made the clone
+	cctx = withCloneNote(cctx, func(what string) { run.cloning.Store(&what) }, func() { run.cloned.Store(true) })
 	text := "claims a fix checkout of " + workKey(w) + ", off the loop"
 	if wait != nil {
 		text = fmt.Sprintf("claims a fix checkout of %s again (try %d after: %s)", workKey(w), wait.tries+1, wait.what)
@@ -644,9 +658,11 @@ type heldFix struct {
 
 // fixClaimed takes the result of PR work w's claim that ended: the
 // checkout, which the fix holds from now on for the cycle the claim began
-// in, or the claim's error, a wait that costs nothing (claimWaitWhat),
-// which the fix keeps until its next claim after claimBackoff, or the
-// fix's failure. Each ends the claim's begin with an ok or a fail event.
+// in, or the claim's error, a wait that costs nothing (claimWaitWhat) or a
+// clone the network failed while its tries last (fixClaimWait,
+// fix_clone.go), which the fix keeps until its next claim after
+// claimBackoff, or the fix's failure. Each ends the claim's begin with an
+// ok or a fail event.
 func (e *Engine) fixClaimed(ctx context.Context, w registry.PRWork, run *claimRun) (FixCheckout, error) {
 	if run.err == nil {
 		e.claimMu.Lock()
@@ -657,20 +673,19 @@ func (e *Engine) fixClaimed(ctx context.Context, w registry.PRWork, run *claimRu
 			textx.ShortSHA(run.fix.Head), setupAge(e.now().Sub(run.started))))
 		return run.fix, nil
 	}
-	what := claimWaitWhat(run.err)
-	if what == "" {
+	wait, err := e.fixClaimWait(run)
+	if wait == nil {
 		e.claimMu.Lock()
 		delete(e.fixWaits, w.ID)
 		e.claimMu.Unlock()
-		e.event(ctx, w.TaskID, "fix.claim", registry.PhaseFail, run.err.Error())
-		return FixCheckout{}, run.err
+		e.event(ctx, w.TaskID, "fix.claim", registry.PhaseFail, err.Error())
+		return FixCheckout{}, err
 	}
-	wait := e.waitAfter(run, what)
 	e.claimMu.Lock()
 	e.fixWaits[w.ID] = wait
 	e.claimMu.Unlock()
 	e.event(ctx, w.TaskID, "fix.claim", registry.PhaseFail, fmt.Sprintf("no checkout for %s yet: %s; claims again at %s",
-		workKey(w), what, wait.next.Local().Format("15:04")))
+		workKey(w), wait.what, wait.next.Local().Format("15:04")))
 	return FixCheckout{}, wait.err
 }
 

@@ -33,12 +33,14 @@ import (
 // answers clone, else the claimed checkout's path, or cloneErr (a watched
 // repository with no clone yet is the real copies' noCopy). A claim notes
 // cloning, when set, as the real copies' claim of a repository with no
-// clone notes its clone (noteClone), before it waits on block.
+// clone notes its clone (noteClone), before it waits on block, and with
+// cloned that the clone was made (noteCloned), after it.
 type fakeFixes struct {
 	claims     int
 	claimed    FixCheckout
 	claimErr   error
 	cloning    string
+	cloned     bool
 	block      chan struct{}
 	released   []int64
 	releaseErr error
@@ -110,6 +112,9 @@ func (f *fakeCopies) ClaimFix(ctx context.Context, _ registry.PRWork) (FixChecko
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.fix.cloned {
+		noteCloned(ctx)
+	}
 	if f.fix.claimErr != nil {
 		return FixCheckout{}, f.fix.claimErr
 	}
