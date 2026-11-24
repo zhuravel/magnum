@@ -8,6 +8,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/zhuravel/magnum/internal/config"
 )
 
 const (
@@ -158,6 +160,22 @@ func (c *Checker) Fresh(ctx context.Context, svc Service) State {
 	}
 	c.mu.Unlock()
 	return c.probe(ctx, svc, false)
+}
+
+// PoolDown is the first service pool's slots need (ForPool) that a fresh
+// probe finds down, in words (Down: "Redis on 127.0.0.1:6379 refuses"); ""
+// when none is, and for a nil Checker. It answers a failure that may be the
+// service's: the slots' reload of the databases (slots.Deps.ServiceDown).
+func (c *Checker) PoolDown(ctx context.Context, cfg *config.Config, pool config.Pool) string {
+	if c == nil {
+		return ""
+	}
+	for _, s := range ForPool(cfg, pool, c.mysql) {
+		if st := c.Fresh(ctx, s); st.Down {
+			return Down(s, st.Cause)
+		}
+	}
+	return ""
 }
 
 // Wait waits for the probes Check started (a stop, a test).

@@ -46,6 +46,13 @@ func screenFacts(ctx context.Context, d statusDeps) tui.DaemonFacts {
 	d.Factory = screenFactoryControl(d.Layout)      // its pidfile and a signal 0: no ps with every refresh
 	f.Controls = screenControlFacts(ctx, d, r, now) // status_daemons.go: a drain for a reboot, the factory's pause
 	f.PollsFailing = screenPollsFailing(r.Daemon.PollsFailing)
+	if raw, ok := kv.get(engine.KVServices); ok { // engine/services.go: a service of the machine that is down
+		for _, rec := range engine.ParseServiceRecords(raw) {
+			if rec.Period.Stands() {
+				f.ServicesDown = append(f.ServicesDown, tui.ServiceDown{Service: rec.Service.String(), Kind: rec.Service.Kind, Since: rec.Period.Since})
+			}
+		}
+	}
 	if v, _ := kv.get(store.KVDaemonPaused); v == "1" {
 		f.Paused, f.Held = true, store.Deref(kv.getInt(engine.KVDaemonPausedHeld))
 		if at := kv.getTime(engine.KVDaemonPausedAt); at != nil {

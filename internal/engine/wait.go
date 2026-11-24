@@ -59,6 +59,7 @@ const (
 	WaitGitHub        = "github"         // an identity's GitHub budget is below [github] budget_floor: no round starts until its reset
 	WaitIdentity      = "identity"       // the posting identity is unhealthy
 	WaitSlot          = "slot"           // the PR's slot, or a free pool slot
+	WaitService       = "service"        // a service of the machine its pool's slots need (MySQL, Redis) is down (services.go)
 	WaitPinned        = "pinned"         // the PR's slot is pinned (magnum open, magnum pin): the round waits for the unpin
 	WaitCapacity      = "capacity"       // max_concurrent_reviews or max_total_working_codex
 	WaitFixing        = "fixing"         // the fix job's fixer works on the PR (fix.go): its re-review comes after
@@ -77,7 +78,8 @@ type Wait struct {
 	Max      int       `json:"max,omitempty"`   // WaitCap: the cap; WaitDelta: rereview_min_lines; WaitRetry: the attempts allowed; WaitFixing: fix_cycles
 	// Subject is WaitKind's paused kind, WaitRequested's Request.Phrase,
 	// WaitRetry's cause in a word or two (retryCause), WaitPinned's pin
-	// origin ("magnum open"; "" when unknown) and WaitGitHub's identity.
+	// origin ("magnum open"; "" when unknown), WaitGitHub's identity and
+	// WaitService's kind of service ("MySQL").
 	Subject string `json:"subject,omitempty"`
 	// Detail is the reason in words, without the round's kind or the time
 	// ("the push quiet period (5m)").
@@ -223,6 +225,8 @@ func (w Wait) short(now time.Time, cause bool) string {
 		what = "identity"
 	case WaitSlot:
 		what = "slot"
+	case WaitService:
+		what = cmp.Or(w.Subject, "a service") + " down"
 	case WaitCapacity:
 		what = "capacity"
 	case WaitFixing:
@@ -481,7 +485,7 @@ func (e *Engine) throttleWait(ctx context.Context, pr store.PR, w config.Watch, 
 // (gateWait): Detail is its sentence, not a phrase after "waits for".
 func (w Wait) fromGate() bool {
 	switch w.Reason {
-	case WaitKind, WaitBudget, WaitGitHub, WaitIdentity, WaitSlot, WaitPinned, WaitCapacity, WaitOther:
+	case WaitKind, WaitBudget, WaitGitHub, WaitIdentity, WaitSlot, WaitService, WaitPinned, WaitCapacity, WaitOther:
 		return true
 	}
 	return false
@@ -534,6 +538,8 @@ func (e *Engine) gateWait(ctx context.Context, prID int64, text string) Wait {
 	switch c.Reason {
 	case WaitIdentity, WaitBudget, WaitCapacity, WaitSlot:
 		w.Reason = c.Reason
+	case WaitService: // services.go: the down service's kind, "MySQL"
+		w.Reason, w.Subject = c.Reason, c.Kind
 	case WaitPinned:
 		w.Reason, w.Subject, w.Since, w.Until = c.Reason, c.By, c.At, c.Until
 	case WaitGitHub:

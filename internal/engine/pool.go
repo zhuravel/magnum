@@ -50,45 +50,53 @@ func (e *Engine) census(sls []store.Slot) poolCensus {
 // below pool.max (or resume one being provisioned), else evict the least
 // recently used idle held slot (park its sessions, release it), else resume a
 // release that stalled. All of them run on the heavy worker. A slot whose
-// provisioning failed recently is left alone for provisionRetry.
-func (e *Engine) needSlot(ctx context.Context, pool config.Pool, subject string) {
+// provisioning failed recently is left alone for provisionRetry. While a
+// service of the machine the pool needs is down (services.go) it does none
+// of them, since each would fail on it, and returns why its caller waits
+// ("MySQL on 127.0.0.1:3306 refuses since 15:35: …"); "" otherwise.
+func (e *Engine) needSlot(ctx context.Context, pool config.Pool, subject string) string {
+	if why := e.poolWaits(pool); why != "" {
+		e.log.Debug("no slot work for a pool whose service is down", "subject", subject, "why", why)
+		return why
+	}
 	sls, err := e.st.ListSlots(ctx, store.SlotFilter{RepoFullName: pool.Repo, Kind: store.SlotKindPool})
 	if err != nil {
 		e.warnUnlessStopped(ctx, err, "slots")
-		return
+		return ""
 	}
 	c := e.census(sls)
 	if len(c.resumable) > 0 || (len(c.backoff) == 0 && c.count < pool.Max) {
 		if e.d.DryRun {
 			e.rec.Record(ctx, "pool:"+pool.Repo, "provision", fmt.Sprintf("a slot for %s (%d of max %d)", subject, c.count, pool.Max))
-			return
+			return ""
 		}
 		if e.enqueueHeavy("provision:"+pool.Repo, e.provisionJob(pool)) {
 			e.event(ctx, "info", "pool:"+pool.Repo, "pool.provision", fmt.Sprintf("provisioning a slot for %s (%d of max %d)", subject, c.count, pool.Max), nil)
 		}
-		return
+		return ""
 	}
 	ev, err := e.st.EvictableSlots(ctx, pool.Repo, e.now(), e.cfg.Daemon.MinWarm.Duration)
 	if err != nil {
 		e.warnUnlessStopped(ctx, err, "evictable slots")
-		return
+		return ""
 	}
 	if len(ev) == 0 {
 		if sl, ok := e.stalledRelease(ctx, sls); ok {
 			e.resumeRelease(ctx, pool, sl, subject)
-			return
+			return ""
 		}
 		e.log.Debug("no slot free or evictable", "subject", subject)
-		return
+		return ""
 	}
 	sl := ev[0]
 	if e.d.DryRun {
 		e.rec.Record(ctx, "slot:"+sl.Name, "evict", "park sessions and release for "+subject)
-		return
+		return ""
 	}
 	if e.enqueueHeavy("evict:"+pool.Repo, e.evictJob(pool, sl.ID)) {
 		e.event(ctx, "info", "slot:"+sl.Name, "slot.evict", "evicting "+sl.Name+" for "+subject, nil)
 	}
+	return ""
 }
 
 // stalledRelease is a pool slot whose release (an eviction, a `magnum
@@ -205,7 +213,9 @@ func (e *Engine) saveReleaseRecord(ctx context.Context, id int64, rec releaseRes
 // sessions are parked, and Release resumes after its last completed step
 // once its guard allows it), queued only when the heavy worker has nothing
 // else to do (heavyIdle), and the queue's key makes a resumption already
-// queued or running for the repository the one that counts.
+// queued or running for the repository the one that counts. A pool whose
+// service of the machine is down (services.go) has none resumed until it
+// answers.
 func (e *Engine) resumeStalledReleases(ctx context.Context) {
 	if e.d.Slots == nil || !e.heavyIdle() {
 		return
@@ -216,6 +226,9 @@ func (e *Engine) resumeStalledReleases(ctx context.Context) {
 	var pool *config.Pool
 	for i := range e.cfg.Pools {
 		p := &e.cfg.Pools[i]
+		if e.poolWaits(*p) != "" { // services.go: its release would fail on the service; it resumes once it answers
+			continue
+		}
 		sls, err := e.st.ListSlots(ctx, store.SlotFilter{RepoFullName: p.Repo, Kind: store.SlotKindPool})
 		if err != nil {
 			e.warnUnlessStopped(ctx, err, "slots")

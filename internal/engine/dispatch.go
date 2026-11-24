@@ -616,6 +616,14 @@ func (e *Engine) startRound(ctx context.Context, pr store.PR, repo store.Repo, w
 		e.warnUnlessStopped(ctx, err, "dispatch: slots")
 		return false, 0, gate{}
 	}
+	// services.go: a pool slot's round, in a new slot or the PR's own, runs
+	// readiness and its reset, so it waits while a service its pool needs is
+	// down; a per-PR worktree's goes on.
+	if job.pool != nil && (!has || slot.Kind == store.SlotKindPool) {
+		if g := e.serviceGate(*job.pool); g.text != "" {
+			return false, 0, g
+		}
+	}
 	if has {
 		if g := e.slotGate(ctx, job, &slot, subject); g.text != "" {
 			return false, 0, g

@@ -239,3 +239,23 @@ func TestNoDialerChecksNothing(t *testing.T) {
 		t.Fatalf("a nil Checker's MySQL %+v", s)
 	}
 }
+
+// The slots' question at a failed reload: the first service the pool needs
+// that a fresh probe finds down, in words; "" for a pool that needs none,
+// and with no Checker.
+func TestPoolDownNamesTheFirstServiceThePoolNeedsThatIsDown(t *testing.T) {
+	d, clk := newFakeDialer(t), &clock{now: t0}
+	c := New(d.dial, "", clk.Now)
+	cfg := needsConfig()
+	d.set(shopRedis.Addr, refused)
+	if got := c.PoolDown(context.Background(), cfg, cfg.Pools[0]); got != "Redis on 127.0.0.1:6379 refuses" {
+		t.Fatalf("example/shop's pool: %q", got)
+	}
+	if got := c.PoolDown(context.Background(), cfg, cfg.Pools[1]); got != "" {
+		t.Fatalf("example/web's pool, which needs nothing: %q", got)
+	}
+	var none *Checker
+	if got := none.PoolDown(context.Background(), cfg, cfg.Pools[0]); got != "" {
+		t.Fatalf("no Checker: %q", got)
+	}
+}

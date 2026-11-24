@@ -3966,6 +3966,8 @@ type App struct {
 	Mise string
 	// Scratch is Options.Scratch, the agents manager's scratch space.
 	Scratch *scratch.Space
+	// Services is Options.Services, the check of the machine's services.
+	Services *services.Checker
 	// HookSocket is Options.HookSocket: the pane agents' managers the
 	// engine makes (engine.FromApp) take it too.
 	HookSocket string
@@ -4103,6 +4105,13 @@ type Options struct {
 	// (agents.Deps.Scratch). nil = none: the CLI, a dry run, an eval
 	// replay.
 	Scratch *scratch.Space
+	// Services is the check of the machine's services (internal/services)
+	// the review daemon's command makes with the real dialer: the engine
+	// holds the work a down service needs (engine.Deps.Services), and the
+	// slots' release asks it before it breaks a slot whose reload failed
+	// (slots.Deps.ServiceDown). nil = none: the CLI, a dry run, a test, an
+	// eval replay, which check nothing and hold nothing.
+	Services *services.Checker
 }
     Options tune New.
 
@@ -9715,6 +9724,7 @@ const (
 	WaitGitHub        = "github"         // an identity's GitHub budget is below [github] budget_floor: no round starts until its reset
 	WaitIdentity      = "identity"       // the posting identity is unhealthy
 	WaitSlot          = "slot"           // the PR's slot, or a free pool slot
+	WaitService       = "service"        // a service of the machine its pool's slots need (MySQL, Redis) is down (services.go)
 	WaitPinned        = "pinned"         // the PR's slot is pinned (magnum open, magnum pin): the round waits for the unpin
 	WaitCapacity      = "capacity"       // max_concurrent_reviews or max_total_working_codex
 	WaitFixing        = "fixing"         // the fix job's fixer works on the PR (fix.go): its re-review comes after
@@ -9887,6 +9897,11 @@ const KVRetroRunning = "learn.retro_running"
     which the CLI reads before it stops the daemon: set by the tick or the
     request that sees it started, deleted by the first one that sees it ended,
     at a restart for a new build, at shutdown and at every start of the daemon.
+
+const KVServices = "daemon.services_down"
+    KVServices holds the down periods of the machine's services the review
+    daemon tracks (a JSON list of ServiceRecord): `magnum status` and the titles
+    show those whose line stands.
 
 const KVStagingDeploys = "staging.deploy.*"
     KVStagingDeploys matches every staging deploy's record (KVStagingDeploy) in
@@ -11352,6 +11367,13 @@ type Deps struct {
 	// environment gitx gives git); it lifts an infrastructure pause. nil =
 	// no probe: the pause lifts when its backoff ends.
 	Probe func(ctx context.Context, dir string) error
+	// Services checks the machine's services the pools' slots need, the
+	// MySQL and the Redis (services.go, internal/services; app.App.Services,
+	// which FromApp sets): a service that is down holds the rounds and the
+	// slot work of the pools that need it, and the daemon says it once. nil
+	// checks none and holds nothing; only the daemon's builder wires a real
+	// dialer.
+	Services *services.Checker
 
 	// Focus focuses a herdr agent or pane ((*herdr.Client).AgentFocus) and
 	// Reveal brings the herdr client to the front of the terminal
@@ -12793,6 +12815,25 @@ type Rounds interface {
     Rounds runs one review round (*pipeline.Runner, one per identity) and edits
     the reviews its identity posted.
 
+type ServiceRecord struct {
+	Service services.Service `json:"service"`
+	Cause   string           `json:"cause,omitempty"`
+	Repos   []string         `json:"repos,omitempty"`
+	Period  services.Period  `json:"period"`
+}
+    ServiceRecord is a service of the machine in a down period, as the review
+    daemon keeps it (KVServices): the service, why it is down, the repositories
+    whose reviews wait for it and the period.
+
+func ParseServiceRecords(v string) []ServiceRecord
+    ParseServiceRecords reads KVServices's value (none for "" or a value that
+    does not parse).
+
+func (r ServiceRecord) Line(now time.Time) string
+    Line is the record's needs-you line at now: "MySQL on 127.0.0.1:3306 refuses
+    since 15:35: start it in your database app; reviews of example/shop wait for
+    it".
+
 type ShellPATH struct {
 	// Shell is the login shell's base name ("zsh").
 	Shell string `json:"shell"`
@@ -13212,7 +13253,8 @@ type Wait struct {
 	Max      int       `json:"max,omitempty"`   // WaitCap: the cap; WaitDelta: rereview_min_lines; WaitRetry: the attempts allowed; WaitFixing: fix_cycles
 	// Subject is WaitKind's paused kind, WaitRequested's Request.Phrase,
 	// WaitRetry's cause in a word or two (retryCause), WaitPinned's pin
-	// origin ("magnum open"; "" when unknown) and WaitGitHub's identity.
+	// origin ("magnum open"; "" when unknown), WaitGitHub's identity and
+	// WaitService's kind of service ("MySQL").
 	Subject string `json:"subject,omitempty"`
 	// Detail is the reason in words, without the round's kind or the time
 	// ("the push quiet period (5m)").
@@ -34600,6 +34642,12 @@ func (c *Checker) MySQL() Service
     MySQL is the machine's MySQL both daemons open (zero for none, and for a nil
     Checker).
 
+func (c *Checker) PoolDown(ctx context.Context, cfg *config.Config, pool config.Pool) string
+    PoolDown is the first service pool's slots need (ForPool) that a fresh probe
+    finds down, in words (Down: "Redis on 127.0.0.1:6379 refuses"); "" when none
+    is, and for a nil Checker. It answers a failure that may be the service's:
+    the slots' reload of the databases (slots.Deps.ServiceDown).
+
 func (c *Checker) State(svc Service) State
     State is svc's cached answer (unknown before a probe ran, and for a nil
     Checker).
@@ -35587,6 +35635,13 @@ type Deps struct {
 	// secret of its own, the App identities' private_key_env: heavy commands
 	// never inherit them (heavyUnset).
 	SecretEnv []string
+	// ServiceDown names a service of the machine pool's databases need that
+	// is down now (a fresh probe: internal/services, Checker.PoolDown), in
+	// words ("Redis on 127.0.0.1:6379 refuses"); "" when none is. A release
+	// whose reload of the databases failed asks it before it breaks the slot
+	// (resetSchema): a reload that failed while a service was down breaks
+	// nothing. nil asks nothing.
+	ServiceDown func(ctx context.Context, pool config.Pool) string
 	// FreeDiskBytes returns the free bytes of the filesystem holding path;
 	// nil uses statfs.
 	FreeDiskBytes func(path string) (uint64, error)
@@ -41014,6 +41069,11 @@ type DaemonFacts struct {
 	// engine.PollFailingShown or longer, the oldest failure first: magnum
 	// sees no new PRs or pushes of them.
 	PollsFailing []WatchFailing
+	// ServicesDown are the services of the machine the review daemon says
+	// are down (engine.KVServices, past their grace): the rounds and the
+	// slot work of the pools that need them wait, and only the operator can
+	// start them.
+	ServicesDown []ServiceDown
 	// NeedsMe counts the open PRs magnum approved that GitHub still blocks
 	// on the operator's approval (PRBoardRow.NeedsMe).
 	NeedsMe int
@@ -42725,6 +42785,13 @@ type RuntimeState struct {
 	Watches    []RuntimeEntry // one per watch owner
 }
     RuntimeState is what the Runtime section shows.
+
+type ServiceDown struct {
+	Service, Kind string
+	Since         time.Time
+}
+    ServiceDown is a service of the machine that is down since Since, named with
+    its address (Service: "MySQL on 127.0.0.1:3306") and its kind ("MySQL").
 
 type SettingField struct {
 	// Target is the draft's key: the setting and its scope instance, unique.

@@ -663,7 +663,10 @@ func (m *Manager) otherRepository(ctx context.Context, sl store.Slot, pr store.P
 // repair, and a slot pinned meanwhile keeps it. So does a slot whose
 // readiness reset_db failed in BreakAfterResetFailures rounds in a row
 // (ResetFailed), before anything else and without a reload: its last error
-// names the last failure's cause.
+// names the last failure's cause. Two failed reloads while a service of the
+// machine the pool needs is down (Deps.ServiceDown) break nothing: the slot
+// stays dirty_schema with its PR, a slot.schema_reset_waits event names the
+// service, and the release's error says it waits for it.
 func (m *Manager) resetSchema(ctx context.Context, slot store.Slot, pool config.Pool) error {
 	sl, err := m.reload(ctx, slot)
 	if err != nil {
@@ -741,6 +744,14 @@ func (m *Manager) resetSchema(ctx context.Context, slot store.Slot, pool config.
 	}
 	if fk {
 		runErr = after3730(runErr, recreateErr)
+	}
+	if m.d.ServiceDown != nil {
+		if down := m.d.ServiceDown(ctx, pool); down != "" { // the machine's, not the slot's: it waits for the service
+			m.event(ctx, "slot:"+sl.Name+":release", "warn", "slot.schema_reset_waits", fmt.Sprintf(
+				"the schema reload failed while %s: %s breaks nothing and stays dirty_schema; its release reloads once the service answers",
+				down, sl.Name))
+			return fmt.Errorf("slots: release %s: the schema reload failed while %s: %w", sl.Name, down, runErr)
+		}
 	}
 	return m.breakSchema(ctx, sl, []string{store.SlotDirtySchema},
 		fmt.Errorf("%w: %s schema reset failed twice: %w", ErrBroken, sl.Name, runErr))

@@ -23,6 +23,7 @@ import (
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/launchd"
 	"github.com/zhuravel/magnum/internal/scratch"
+	"github.com/zhuravel/magnum/internal/services"
 	"github.com/zhuravel/magnum/internal/textx"
 )
 
@@ -146,6 +147,9 @@ func daemonAppOptions(c *Context, o daemonOptions) app.Options {
 	}
 	if home := inspHome(); !o.DryRun && home != "" && !testing.Testing() { // a test binary never makes folders in the home folder
 		opts.Scratch = scratch.New(scratch.Review, home)
+	}
+	if !o.DryRun && !testing.Testing() { // the check of the machine's services (engine/services.go): only the daemon dials, a test never
+		opts.Services = services.New(services.Dial, os.Getenv("MAGNUM_MYSQL_DSN"), nil)
 	}
 	return opts
 }

@@ -158,6 +158,13 @@ type Deps struct {
 	// secret of its own, the App identities' private_key_env: heavy commands
 	// never inherit them (heavyUnset).
 	SecretEnv []string
+	// ServiceDown names a service of the machine pool's databases need that
+	// is down now (a fresh probe: internal/services, Checker.PoolDown), in
+	// words ("Redis on 127.0.0.1:6379 refuses"); "" when none is. A release
+	// whose reload of the databases failed asks it before it breaks the slot
+	// (resetSchema): a reload that failed while a service was down breaks
+	// nothing. nil asks nothing.
+	ServiceDown func(ctx context.Context, pool config.Pool) string
 	// FreeDiskBytes returns the free bytes of the filesystem holding path;
 	// nil uses statfs.
 	FreeDiskBytes func(path string) (uint64, error)

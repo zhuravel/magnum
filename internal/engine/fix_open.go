@@ -896,8 +896,11 @@ func (e *Engine) openStart(ctx context.Context, repo store.Repo, pr store.PR, l 
 	// cooldown) come first, and its own look for a free slot after them.
 	if pool != nil && e.openSlotStarts[pool.Repo] > 0 {
 		if free, err := e.st.FreeSlots(ctx, pool.Repo, pr.ID); err == nil && len(free) <= e.openSlotStarts[pool.Repo] {
-			e.needSlot(ctx, *pool, subject) // the free ones went to this tick's other starts
-			return slotWait(v, work, pool.Repo)
+			if why := e.needSlot(ctx, *pool, subject); why != "" { // services.go: a service its slots need is down
+				v.Verdict, v.Why = OpenWaits, workWords(work)+" waits for a free "+pool.Repo+" slot: "+why
+				return v
+			}
+			return slotWait(v, work, pool.Repo) // the free ones went to this tick's other starts
 		}
 	}
 	var carried *externalRead
