@@ -98,7 +98,8 @@ func (e *Engine) oweIn(ctx context.Context, debts map[int64]*releaseDebt, id int
 // task once released. A
 // task at work or that waits on you keeps its copy, and a reservation of a
 // task the registry does not have is left alone. A debt whose copy is free
-// is forgotten.
+// is forgotten. A copy of a repository whose service of the machine is down
+// waits for it, untried (services.go).
 func (e *Engine) payReleaseDebts(ctx context.Context, tasks []registry.Task) {
 	if e.d.Copies == nil {
 		return
@@ -124,7 +125,7 @@ func (e *Engine) payReleaseDebts(ctx context.Context, tasks []registry.Task) {
 		run := e.claims[t.ID]
 		d := e.debts[t.ID]
 		e.claimMu.Unlock()
-		if run != nil || (d != nil && now.Before(d.next)) {
+		if run != nil || (d != nil && now.Before(d.next)) || e.serviceHoldOf(t.Repo) != nil { // services.go: a down service holds it, untried
 			continue
 		}
 		if e.d.Runtime != nil {
@@ -175,7 +176,10 @@ type fixEnd struct {
 // holds the checkout) or cut is tried again after claimBackoff (oweFix),
 // and after 30 minutes one alert names the checkout and why; the tries go
 // on. The debt is the stores', not the daemon's memory: a restart finds it.
-// A checkout of work that has not ended stays, whatever a restart did.
+// A checkout of work that has not ended stays, whatever a restart did. While
+// a service of the machine its repository needs is down, its release is not
+// tried (its schema check would fail on it): it waits for the service, with
+// no event for each try (services.go).
 func (e *Engine) payFixDebts(ctx context.Context) {
 	if e.d.Copies == nil {
 		return
@@ -189,7 +193,7 @@ func (e *Engine) payFixDebts(ctx context.Context) {
 	now := e.now()
 	for _, r := range res {
 		end, ok := ended[r.WorkID]
-		if !ok {
+		if !ok || e.serviceHoldOf(end.w.Repo) != nil { // services.go: its release waits for the service, with no try
 			continue
 		}
 		e.claimMu.Lock()

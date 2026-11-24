@@ -15758,6 +15758,11 @@ type Deps struct {
 	MySQL   func(ctx context.Context) error
 	HerdrUp func(ctx context.Context) error
 	Reveal  func(ctx context.Context) error
+	// Services checks the machine's services the copies need, the MySQL and
+	// the Redis (services.go, internal/services): a service that is down
+	// holds the work that needs it. nil checks none and holds nothing; only
+	// the daemon's builder wires a real dialer.
+	Services *services.Checker
 	// ReviewHerdrUp asks the herdr session of magnum's review panes, where
 	// the local review opens its panes (config.Config.ReviewHerdr: [herdr]
 	// review_session, yours by default), whether it answers; nil takes it
@@ -15964,26 +15969,28 @@ func (e *Engine) RunLocked(ctx context.Context) error
     only after a crash.
 
 func (e *Engine) Tick(ctx context.Context) error
-    Tick runs one pass of the loop: the holds (herdr, disk and memory,
-    then the infrastructure hold and a MySQL ping before a pass that advances),
-    the requests, the published tasks' PRs (followPRs, whether or not the pass
-    advances), their staging status (stagingPass, whose Refreshes run off the
-    loop), the answers of the last batch of reads of the tasks' Jira issues
-    (takeTracking) and the PRs' status files (writePRStatuses), then each live
-    task's advance under its own panic guard (safely), then the Jira comment
-    each task's milestone would keep, in shadow (jiraComments), and the next
-    batch of those reads, off the loop, with what the intake's tries left of
-    the tick's Jira budget (trackJira), the reads of the plans of the Jira moves
-    among them (jira_plans.go). During an infrastructure or a herdr hold no
-    task advances except on the hold's tries (a MySQL hold's try comes at once
-    when its cheap probe says MySQL answers again: probeHold), and while herdr
-    does not answer no copy a base run left detached is swept (sweepDetached,
-    each under safely too); a failure that a hold covers costs its task nothing.
-    Last, the alerts are delivered (deliverAlerts). The returned error joins
-    what failed, for the log; each step records its own. A task's held wait is
-    no error of the tick: logHeld logs it once, at WARN only past heldWarnAfter.
-    A task whose stage failed for a cause of its own is advanced no sooner than
-    a poll after the failure (retryLater).
+    Tick runs one pass of the loop: the holds (the machine's services first,
+    services.go, whose probes run off the loop; herdr, disk and memory, then the
+    infrastructure hold and a MySQL ping before a pass that advances: a MySQL
+    service's hold stops every stage, a Redis's the tasks of the repositories
+    that need it), the requests, the published tasks' PRs (followPRs, whether or
+    not the pass advances), their staging status (stagingPass, whose Refreshes
+    run off the loop), the answers of the last batch of reads of the tasks'
+    Jira issues (takeTracking) and the PRs' status files (writePRStatuses),
+    then each live task's advance under its own panic guard (safely), then the
+    Jira comment each task's milestone would keep, in shadow (jiraComments),
+    and the next batch of those reads, off the loop, with what the intake's
+    tries left of the tick's Jira budget (trackJira), the reads of the plans
+    of the Jira moves among them (jira_plans.go). During an infrastructure or a
+    herdr hold no task advances except on the hold's tries (a MySQL hold's try
+    comes at once when its cheap probe says MySQL answers again: probeHold),
+    and while herdr does not answer no copy a base run left detached is swept
+    (sweepDetached, each under safely too); a failure that a hold covers costs
+    its task nothing. Last, the alerts are delivered (deliverAlerts). The
+    returned error joins what failed, for the log; each step records its own.
+    A task's held wait is no error of the tick: logHeld logs it once, at WARN
+    only past heldWarnAfter. A task whose stage failed for a cause of its own is
+    advanced no sooner than a poll after the failure (retryLater).
 
 type ErrRunning struct {
 	PID  int
@@ -16426,7 +16433,9 @@ type HandoffPayload struct {
 
 type Hold struct {
 	Kind, Reason string
-	Repo         string `json:",omitempty"`
+	Repo         string           `json:",omitempty"`
+	Service      services.Service `json:",omitzero"`
+	Waits        string           `json:",omitempty"`
 	Since, Next  time.Time
 	Tries        int
 }
@@ -16435,7 +16444,11 @@ type Hold struct {
     it holds ("" for all: only an infrastructure hold of a repository whose
     every copy broke the same way has one, copyHolds), since when it holds,
     when it tries again (an infrastructure hold's next try, a herdr hold's next
-    reveal) and how many tries ran.
+    reveal) and how many tries ran. A service of the machine that is down is an
+    infrastructure hold of its own (services.go): Service names it, its reason
+    says it is down ("MySQL on 127.0.0.1:3306 refuses"), Since is the first
+    failed probe of its down period, and Waits the repositories whose work needs
+    it ("example/shop, example/web": a string, so a Hold stays comparable).
 
 func ReadHolds(l paths.Layout) ([]Hold, error)
     ReadHolds are the holds of the machine in force as the factory daemon last
@@ -16446,15 +16459,24 @@ func ReadHolds(l paths.Layout) ([]Hold, error)
 func StoppingHold(hs []Hold, t registry.Task) (Hold, bool)
     StoppingHold is the hold in hs that stops the next step of task t: t is a
     task the loop advances (active, or waiting) that names no wait of its own.
-    A hold that stops every stage comes first, then a drain (isDrain). false
-    for a task with a wait, and for a task the loop leaves alone (it needs you,
+    A hold that stops every stage comes first, then a service's hold that
+    stops the task's repository (stopsTask), then a drain (isDrain). false for
+    a task with a wait, and for a task the loop leaves alone (it needs you,
     it is published, it ended).
+
+func (h Hold) ServiceLine(now time.Time) string
+    ServiceLine is hold h's needs-you line at now when it is a service's that
+    is down ("MySQL on 127.0.0.1:3306 refuses since 15:35: start it in your
+    database app; every task and the fixes of example/shop wait for it"), as the
+    home screen and `magnum factory status` say it; "" for any other hold.
 
 func (h Hold) StopsEveryStage() bool
     StopsEveryStage reports whether hold h stops the next step of every task:
     herdr's hold and the machine's infrastructure hold, which the tick answers
-    by advancing no task (Tick's advance). A repository's infrastructure hold
-    (Repo set) holds its copies alone.
+    by advancing no task (Tick's advance), a MySQL that is down among them
+    (services.go). A repository's infrastructure hold (Repo set) holds its
+    copies alone, and a Redis that is down the tasks of the repositories that
+    need it (stopsTask).
 
 type ImportCheck struct {
 	Kinds       []ImportKind `json:"kinds"`
@@ -21649,6 +21671,7 @@ const (
 	StartWaitHold         = "hold"
 	StartWaitShellPATH    = "shell_path"
 	StartWaitClone        = "clone"
+	StartWaitService      = "service"
 )
     The reasons a factory's fix loop waits to start (FixState.StartWait, the
     loop record's start_wait): the fixer an earlier loop left still works in the
@@ -21657,9 +21680,11 @@ const (
     of the factory's holds new fixers (a drain, a pause, the Mac's memory,
     the GitHub budget), a tool the claim runs is not on the daemon's PATH while
     a read of the login shell's PATH is due again (the claim's wait for the
-    shell's PATH), or its repository has no clone yet, which its claim makes,
-    or which another clone step makes now (the clone's wait). Fixed words only:
-    the PR's status comment says them on GitHub.
+    shell's PATH), its repository has no clone yet, which its claim makes,
+    or which another clone step makes now (the clone's wait), or a service of
+    the machine its checkout needs (MySQL, Redis) is down. Fixed words only:
+    the PR's status comment says them on GitHub, so the service's wait names no
+    service, address or time.
 
 const (
 	// PushConfirming: the settle confirms the push (its own retries,
@@ -33524,9 +33549,10 @@ type FixWait string
     FixWait is why a fix loop waits to start (FixStarting), in the words of
     fixwork's StartWait*: the fixer an earlier loop left still works in the
     checkout, you are in its pane, the checkout is not free yet, the claim
-    prepares it, a hold of the factory's, or a tool the claim runs missing
-    from the daemon's PATH while a read of the login shell's PATH is due;
-    "" for none.
+    prepares it, a hold of the factory's, a tool the claim runs missing from the
+    daemon's PATH while a read of the login shell's PATH is due, or a service
+    of the machine its checkout needs that is down (no service, address or time:
+    fixed words); "" for none.
 
 const (
 	FixWaitEarlierFixer FixWait = "earlier_fixer"
@@ -33535,6 +33561,7 @@ const (
 	FixWaitPreparing    FixWait = "preparing"
 	FixWaitHold         FixWait = "hold"
 	FixWaitShellPATH    FixWait = "shell_path"
+	FixWaitService      FixWait = "service"
 )
     The reasons a fix loop waits to start.
 
@@ -34510,6 +34537,10 @@ const (
 )
     The kinds of service the check knows (Service.Kind).
 
+const AnswersAgain = "answers again after"
+    AnswersAgain are the words of LiftLine after the service's name, by which a
+    reader knows the news.
+
 
 FUNCTIONS
 
@@ -34519,16 +34550,20 @@ func Clock(t, now time.Time) string
 func Dial(ctx context.Context, network, addr string) (net.Conn, error)
     Dial is the real Dialer, which only the daemons' builders wire.
 
+func Down(svc Service, cause string) string
+    Down is svc down for cause (CauseRefuses, CauseSilent) in words: "MySQL on
+    127.0.0.1:3306 refuses".
+
 func LiftLine(svc Service, since, answered, now time.Time) string
     LiftLine says svc answers again after a period that began at since and ended
     at answered: "MySQL on 127.0.0.1:3306 answers again after 12 minutes (down
     since 15:35)".
 
-func Line(svc Service, cause string, since, now time.Time, waits string) string
-    Line is the needs-you line of svc, down since since for cause (CauseRefuses,
-    CauseSilent), at now, with what waits for it ("reviews of example/shop",
-    Waits): "MySQL on 127.0.0.1:3306 refuses since 15:35: start it in your
-    database app; reviews of example/shop wait for it".
+func Line(down string, since, now time.Time, waits string) string
+    Line is the needs-you line of down (Down's words), down since since, at now,
+    with what waits for it ("reviews of example/shop", Waits; "" says none):
+    "MySQL on 127.0.0.1:3306 refuses since 15:35: start it in your database app;
+    reviews of example/shop wait for it".
 
 func Waits(what string, repos []string) string
     Waits is what waits as the line says it: what ("reviews"), "of" and the

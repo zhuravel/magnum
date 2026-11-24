@@ -100,23 +100,31 @@ func (p Period) Stands() bool { return !p.Said.IsZero() && p.Answered.IsZero() }
 // Zero reports whether p is no period.
 func (p Period) Zero() bool { return p.Since.IsZero() }
 
-// Line is the needs-you line of svc, down since since for cause (CauseRefuses,
-// CauseSilent), at now, with what waits for it ("reviews of example/shop",
-// Waits): "MySQL on 127.0.0.1:3306 refuses since 15:35: start it in your
+// Down is svc down for cause (CauseRefuses, CauseSilent) in words: "MySQL on
+// 127.0.0.1:3306 refuses".
+func Down(svc Service, cause string) string { return svc.String() + " " + cmp.Or(cause, CauseSilent) }
+
+// Line is the needs-you line of down (Down's words), down since since, at
+// now, with what waits for it ("reviews of example/shop", Waits; "" says
+// none): "MySQL on 127.0.0.1:3306 refuses since 15:35: start it in your
 // database app; reviews of example/shop wait for it".
-func Line(svc Service, cause string, since, now time.Time, waits string) string {
-	s := svc.String() + " " + cmp.Or(cause, CauseSilent) + " since " + Clock(since, now) + ": start it in your database app"
+func Line(down string, since, now time.Time, waits string) string {
+	s := down + " since " + Clock(since, now) + ": start it in your database app"
 	if waits != "" {
 		s += "; " + waits + " wait for it"
 	}
 	return s
 }
 
+// AnswersAgain are the words of LiftLine after the service's name, by which
+// a reader knows the news.
+const AnswersAgain = "answers again after"
+
 // LiftLine says svc answers again after a period that began at since and
 // ended at answered: "MySQL on 127.0.0.1:3306 answers again after 12 minutes
 // (down since 15:35)".
 func LiftLine(svc Service, since, answered, now time.Time) string {
-	return svc.String() + " answers again after " + textx.DurationWords(answered.Sub(since).Round(time.Minute)) +
+	return svc.String() + " " + AnswersAgain + " " + textx.DurationWords(answered.Sub(since).Round(time.Minute)) +
 		" (down since " + Clock(since, now) + ")"
 }
 

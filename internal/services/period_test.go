@@ -97,7 +97,7 @@ func TestAnAnswerLiftsTheLineOnceAndAFlapSaysNothingNew(t *testing.T) {
 // The needs-you line names the service, its address, since when, the fix
 // and what waits.
 func TestTheLineNamesTheServiceTheFixAndWhatWaits(t *testing.T) {
-	got := Line(mysql, CauseRefuses, t0, t0.Add(time.Hour), Waits("reviews", []string{"example/shop"}))
+	got := Line(Down(mysql, CauseRefuses), t0, t0.Add(time.Hour), Waits("reviews", []string{"example/shop"}))
 	if want := "MySQL on 127.0.0.1:3306 refuses since 15:35: start it in your database app; reviews of example/shop wait for it"; got != want {
 		t.Fatalf("the line %q, want %q", got, want)
 	}

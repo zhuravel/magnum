@@ -166,9 +166,11 @@ const StartingWord = "starting"
 // it, a hold of the factory's holds new fixers (a drain, a pause, the Mac's
 // memory, the GitHub budget), a tool the claim runs is not on the
 // daemon's PATH while a read of the login shell's PATH is due again (the
-// claim's wait for the shell's PATH), or its repository has no clone yet,
+// claim's wait for the shell's PATH), its repository has no clone yet,
 // which its claim makes, or which another clone step makes now (the clone's
-// wait). Fixed words only: the PR's status comment says them on GitHub.
+// wait), or a service of the machine its checkout needs (MySQL, Redis) is
+// down. Fixed words only: the PR's status comment says them on GitHub, so
+// the service's wait names no service, address or time.
 const (
 	StartWaitEarlierFixer = "earlier_fixer"
 	StartWaitYourPane     = "your_pane"
@@ -177,6 +179,7 @@ const (
 	StartWaitHold         = "hold"
 	StartWaitShellPATH    = "shell_path"
 	StartWaitClone        = "clone"
+	StartWaitService      = "service"
 )
 
 // startWaitWords are the reasons in words.
@@ -188,6 +191,7 @@ var startWaitWords = map[string]string{
 	StartWaitHold:         "the factory holds new fixers for now",
 	StartWaitShellPATH:    "the daemon's PATH lacks a tool its claim runs; a read of the login shell's PATH is due",
 	StartWaitClone:        "no clone of its repository yet: it is being cloned",
+	StartWaitService:      "a service of the machine its checkout needs does not answer; it starts once the service answers",
 }
 
 // StartWaitWords is reason why (StartWait*) in words; "" for none, or one

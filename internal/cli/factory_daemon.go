@@ -42,6 +42,7 @@ import (
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/reveal"
 	"github.com/zhuravel/magnum/internal/scratch"
+	"github.com/zhuravel/magnum/internal/services"
 	"github.com/zhuravel/magnum/internal/slots"
 	"github.com/zhuravel/magnum/internal/staging"
 	"github.com/zhuravel/magnum/internal/store"
@@ -418,6 +419,13 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 	if my := factoryMySQL(cfg, d.Log); my != nil {
 		deps.MySQL, copyDBs = my.Ping, my
 		d.closers = append(d.closers, my.Close)
+	}
+	// The check of the machine's services the copies need (MySQL at the DSN
+	// above, the Redis a repository's env names; factory/services.go): a
+	// connect and a close, at most once a minute each. Only the daemon wires a
+	// real dialer, and a test binary dials nothing.
+	if !testing.Testing() {
+		deps.Services = services.New(services.Dial, os.Getenv("MAGNUM_MYSQL_DSN"), nil)
 	}
 	// The guard of a copy sees the panes of the herdr sessions, the others'
 	// with their ids prefixed: each session numbers its own from w1, and the

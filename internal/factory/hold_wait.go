@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/services"
 )
 
 // waitHeld is the who of a wait that is a hold of the daemon's.
@@ -29,11 +30,17 @@ const waitHeld = "held"
 
 // StopsEveryStage reports whether hold h stops the next step of every task:
 // herdr's hold and the machine's infrastructure hold, which the tick answers
-// by advancing no task (Tick's advance). A repository's infrastructure hold
-// (Repo set) holds its copies alone.
+// by advancing no task (Tick's advance), a MySQL that is down among them
+// (services.go). A repository's infrastructure hold (Repo set) holds its
+// copies alone, and a Redis that is down the tasks of the repositories that
+// need it (stopsTask).
 func (h Hold) StopsEveryStage() bool {
-	return h.Repo == "" && (h.Kind == HoldInfra || h.Kind == HoldHerdr)
+	return h.Repo == "" && (h.Kind == HoldInfra && h.Service.Kind != services.KindRedis || h.Kind == HoldHerdr)
 }
+
+// stopsTask reports whether hold h, a service's that does not stop every
+// stage, stops task t's stages: t's repository needs the service.
+func (h Hold) stopsTask(t registry.Task) bool { return !h.StopsEveryStage() && h.holdsRepo(t.Repo) }
 
 // isDrain reports whether hold h is a drain (HoldDrain, HoldReboot): nothing
 // new starts, and what it holds back records no wait of the task's.
@@ -43,14 +50,15 @@ func (h Hold) isDrain() bool {
 
 // StoppingHold is the hold in hs that stops the next step of task t: t is a
 // task the loop advances (active, or waiting) that names no wait of its own.
-// A hold that stops every stage comes first, then a drain (isDrain). false
+// A hold that stops every stage comes first, then a service's hold that
+// stops the task's repository (stopsTask), then a drain (isDrain). false
 // for a task with a wait, and for a task the loop leaves alone (it needs
 // you, it is published, it ended).
 func StoppingHold(hs []Hold, t registry.Task) (Hold, bool) {
 	if !isLive(t) || t.WaitsWho != "" || t.WaitsWhat != "" {
 		return Hold{}, false
 	}
-	for _, stops := range []func(Hold) bool{Hold.StopsEveryStage, Hold.isDrain} {
+	for _, stops := range []func(Hold) bool{Hold.StopsEveryStage, func(h Hold) bool { return h.stopsTask(t) }, Hold.isDrain} {
 		for _, h := range hs {
 			if stops(h) {
 				return h, true

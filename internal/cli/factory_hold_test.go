@@ -14,6 +14,7 @@ import (
 	"github.com/zhuravel/magnum/internal/factory/registry/registrytest"
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/services"
 )
 
 // holdStatusTasks seeds the factory's registry with the tasks the hold
@@ -123,6 +124,28 @@ func TestAnActiveTaskWithNoWaitShowsTheDaemonsHold(t *testing.T) {
 		if own.HeldBy != nil || own.WaitsWho == "held" {
 			t.Errorf("%s names the hold %+v with a wait of its own: %+v", own.Key, own.HeldBy, own)
 		}
+	}
+}
+
+// A service of the machine that is down is a line that needs you in
+// `magnum factory status`: the service, since when, the fix and what waits,
+// and the tasks it stops name it as a hold, as the screen does; its toast
+// is the factory's blocker alert.
+func TestFactoryStatusSaysADownServiceNeedsYou(t *testing.T) {
+	dt, _ := factoryInstallTest(t)
+	holdStatusTasks(t, dt)
+	since := time.Now().Add(-25 * time.Minute)
+	writeHolds(t, dt, factory.Hold{Kind: factory.HoldInfra, Reason: "MySQL on 127.0.0.1:3306 refuses", Since: since,
+		Service: services.Service{Kind: services.KindMySQL, Network: "tcp", Addr: "127.0.0.1:3306"}, Waits: "example/shop"})
+	if code := dt.run("factory", "status"); code != 0 {
+		t.Fatalf("exit %d, stderr %s", code, dt.stderr)
+	}
+	out := dt.stdout.String()
+	actContains(t, out, "needs you: MySQL on 127.0.0.1:3306 refuses since "+inspClock(time.Now(), since)+
+		": start it in your database app; every task and the fixes of example/shop wait for it",
+		"held: MySQL on 127.0.0.1:3306 refuses (since "+inspClock(time.Now(), since)+")")
+	if strings.Contains(out, "held: infra:") {
+		t.Fatalf("the service's hold printed as an infrastructure hold:\n%s", out)
 	}
 }
 

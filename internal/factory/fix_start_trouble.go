@@ -169,8 +169,14 @@ func (e *Engine) startLimit(ctx context.Context, w registry.PRWork) time.Duratio
 // whose first turn has waited (why: fixwork.StartWait*) past startLimit
 // since its start: the PR's attention and an alert, naming why and what to
 // do. The clone of its repository is named in its claim's words, with the
-// path and who clones it (fix_clone.go: cloneWhat).
+// path and who clones it (fix_clone.go: cloneWhat). A loop that waits for a
+// service of the machine that is down says nothing of its own while the
+// service's hold stands: its NEEDS YOU blocker says the outage once, for
+// every loop it holds (services.go).
 func (e *Engine) startWaitTooLong(ctx context.Context, w registry.PRWork, l fixLoop, why string) {
+	if why == fixwork.StartWaitService && e.serviceHoldOf(w.Repo) != nil {
+		return
+	}
 	limit := e.startLimit(ctx, w)
 	if l.StartedAt.IsZero() || e.now().Before(l.StartedAt.Add(limit)) {
 		return

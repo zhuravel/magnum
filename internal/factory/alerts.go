@@ -329,7 +329,7 @@ func newsAlert(text string) bool {
 	}
 	_, what, _ := strings.Cut(text, ": ")
 	return strings.HasPrefix(what, healsAlert) || strings.HasPrefix(what, goesOnAlert) || strings.HasPrefix(what, putBackAlert) ||
-		runtime.RecoveryAlert(what)
+		runtime.RecoveryAlert(what) || serviceLiftAlert(text)
 }
 
 // alertStands reports whether the alert ev still holds: the fix lane's
@@ -350,6 +350,9 @@ func (e *Engine) alertStands(ctx context.Context, byID map[int64]registry.Task, 
 	line := alertLine(ev.Text)
 	same := func(text string) bool { return line == alertLine(scrub.Text(text)) }
 	if _, left := e.servers[ev.TaskID]; left && ev.TaskID != 0 && strings.Contains(ev.Text, serverLeftWords) {
+		return true
+	}
+	if ev.TaskID == 0 && serviceLiftAlert(ev.Text) { // services.go: news that a service answers again, until it is shown
 		return true
 	}
 	if ev.TaskID == 0 {

@@ -151,11 +151,18 @@ func (e *Engine) autofixQueued(w registry.PRWork) bool {
 // does. The pause holds what starts by itself, never a fix you asked: a
 // first cycle autofix did not queue starts under it, as the engine's `f`
 // does under `magnum pause` (its loop's next cycles, and its cycles' local
-// rounds, wait for the pause as before).
+// rounds, wait for the pause as before). A service of the machine that w's
+// repository needs and that is down holds it too, your fix included
+// (services.go); a fix of a repository that needs none of the services down
+// starts as before.
 func (e *Engine) launchHold(w registry.PRWork) (who, what string, ok bool) {
 	who, what, ok = e.mayLaunch()
 	if !ok && who == HoldPause && w.Cycle <= 1 && !e.autofixQueued(w) {
-		return "", "", true
+		who, what, ok = "", "", true
+	}
+	if h := e.serviceHoldOf(w.Repo); ok && h != nil {
+		hw := serviceWait(*h, e.now())
+		return hw.who, hw.what, false
 	}
 	return who, what, ok
 }

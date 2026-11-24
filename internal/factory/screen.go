@@ -184,7 +184,7 @@ func ScreenData(ctx context.Context, reg *registry.Registry, agents *store.Store
 			}
 		}
 	default:
-		d.Blocking, d.BlockingLong = blockingLines(s.holds)
+		d.Blocking, d.BlockingLong = blockingLines(s.holds, s.now)
 	}
 	if short, long := s.oldBuildLines(); short != "" {
 		d.Blocking = append(slices.Clone(d.Blocking), short)
@@ -1572,11 +1572,17 @@ func (s *screen) repos() []string {
 // blockingLines are the blocker lines of the holds of the machine in force,
 // as the daemon last saved them (ReadHolds): short, and with the reason
 // for a wide screen. A repository's infrastructure hold names the
-// repository.
-func blockingLines(hs []Hold) (short, long []string) {
+// repository; a service's that is down names the service and the fix, and
+// its line at now names since when and what waits (services.go).
+func blockingLines(hs []Hold, now time.Time) (short, long []string) {
 	for _, h := range hs {
 		if h.Kind == HoldPause || h.Kind == HoldReboot {
 			continue // the daemons' own lines say them (magnum's screen data: cli's controlLines)
+		}
+		if h.Service.Valid() {
+			short = append(short, h.Service.Kind+" down: start it in your database app")
+			long = append(long, h.ServiceLine(now))
+			continue
 		}
 		line := cmp.Or(holdWords[h.Kind], h.Kind+": stages wait")
 		if h.Repo != "" { // a repository's copies: its tasks wait for one, the others go on
