@@ -1734,9 +1734,11 @@ Repositories without a pool get a worktree per PR (`<clone>__worktrees/pr-<N>`).
 under the watch's `clone_root` (default `~/Projects`) by its `origin`. With none there, the round's clone step
 makes it at `<clone_root>/<name>` (`<owner>-<name>` beside a folder of that name that is no repository), over
 HTTPS with gh as git's only credential helper (written into the clone's config for its later fetches), or over
-SSH when another clone of the owner there uses SSH. The clone runs in `<clone_root>/.magnum-cloning/<name>` and
-is renamed into place once whole, so a clone cut short (git's 30-minute limit, a shutdown, a kill) leaves nothing
-at the path, and the next clone removes what it left in its own folder. Two clone steps of one path never clone
+SSH when another clone of the owner there uses SSH. The clone runs in `<clone_root>/.magnum-cloning/<name>`, a
+folder the step makes before git runs (so the clone of another repository there, which removes `.magnum-cloning`
+once it is empty, never removes it under git; the folder goes once empty), and is renamed into place once whole,
+so a clone cut short (git's 30-minute limit, a shutdown, a kill) leaves nothing at the path, and the next clone
+removes what it left in its own folder. Two clone steps of one path never clone
 at once, Magnum's and the factory's (a fix claim clones a repository with no clone: Fix copies and per-PR
 checkouts): each holds a lock of the path in the state directory (`clone-locks/`) while it clones, and Magnum's
 waits for the other's (at most 45 minutes, or its round's end), then checks the clone it made. One clone never serves two
@@ -3657,8 +3659,11 @@ makes it, as Magnum's review would (Fix copies and per-PR checkouts, under Facto
 or waits for a clone Magnum makes there now, the loop waits to start saying "no clone of its repository yet: it is
 being cloned", and past the fixer's time limit its start trouble names the repository, the path and who clones it
 ("no clone of example/shop yet: the factory clones it into ~/Projects/shop"), never a checkout that is not free. A
-clone that fails, or a folder at the path that is no clone of the repository (left as it is), ends the loop needing
-you, naming the path and the error, as any attention the factory keeps there. A fix whose only possible work is a
+clone that fails on the network is tried again, up to 5 tries within 20 minutes, the loop still waiting for the
+clone ("no clone of example/shop yet: try 2 of 5 failed on the network (DNS lookup failed: …); the next try at
+14:05"); the last failure, any other failure of the clone, or a folder at the path that is no clone of the
+repository (left as it is) ends the loop needing you, naming the path and the error (and the count of tries), as
+any attention the factory keeps there. A fix whose only possible work is a
 conflict with the base, asked before any loop made the clone, starts the loop as one asked below the GitHub floor
 does: nothing is looked at then, the answer says "the fixer merges master if the PR conflicts with it when the fix
 starts (no clone of example/shop yet: the fix's claim clones it)", the claim clones, and the merge step looks at the
@@ -5606,10 +5611,26 @@ stages = [
   the claim never waits for that lock, so while Magnum clones the repository there the loop waits ("no clone of
   example/shop yet: magnum clones it into … now") and claims again after 1, 2, 4, then every 5 minutes. While it
   clones or waits for a clone, a loop that has not started says "no clone of its repository yet: it is being
-  cloned", and its start trouble names the repository, the path and who clones it. A clone that fails (no access,
-  no network, its limit) or a folder at the path that is no clone of the repository (never cloned over, used or
-  removed) ends the loop needing you, naming the path and git's error or the check's words and fix. The look and
-  the checks of a PR's merge with its base never clone: they wait for the claim's clone. A claim fetches the
+  cloned", and its start trouble names the repository, the path and who clones it. A clone that fails on the network
+  (git's answer of a network that cannot reach GitHub: a failed DNS lookup, a timeout, a refused or reset
+  connection, TLS; a transfer it cut short: "early EOF", "the remote end hung up unexpectedly", "RPC failed"; or
+  GitHub's 500, 502, 503 or 504 over HTTPS) is tried again by the next claims: at most 5 tries, the claim's
+  backoff between them (1, 2, 4, then 5 minutes: 12 minutes of waits for tries that fail at once), and none that
+  would begin more than 20 minutes after the first, so the last ends within the hour before the loop's start
+  trouble. Meanwhile the loop waits to start for the clone, and the claim's wait (on the factory screen, in
+  `fix.waits`) names the try, the cause, git's last line and the next try ("no clone of example/shop yet: try 2 of
+  5 failed on the network (DNS lookup failed: unable to access …: Could not resolve host: github.com); the next
+  try at 14:05"); git's words never reach the PR's status comment. The last failure ends the loop needing you,
+  naming the count ("the factory could not clone example/shop into ~/Projects/shop for its fix: 5 tries failed on
+  the network; the last: …"). The count is the clone's own (another wait between two failures keeps it, a clone
+  that is made ends it, a release drops it) and lives in the daemon's memory, so a restart counts again. Any other
+  failure (no access: GitHub's 401, 403 or 404, SSH's refused key; the clone's own 30-minute limit, which another
+  try would spend again) or a folder at the path that is no clone of the repository (never cloned over, used or
+  removed) ends the loop needing you at once, naming the path and git's error or the check's words and fix. The
+  clone runs in its own folder in the clone_root, `.magnum-cloning/<name>`, made before git runs, so the clone of
+  another repository there that ends meanwhile never removes the shared `.magnum-cloning` under it; that folder
+  goes once empty. The look and the checks of a PR's merge with its base never clone: they wait for the claim's
+  clone. A claim fetches the
   PR's head into `refs/magnum/factory-fix/<N>` of the main clone (never the review's `refs/magnum/pr/<N>`), takes
   the fix copy the PR used last when it is free, else another free one, else adds one up to `fix_copies` (none
   left: `copy: all 2 busy`, a wait that leaves the PR's fix queued), and switches the checkout to that head,

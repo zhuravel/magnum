@@ -34608,7 +34608,16 @@ skill versions); people add theirs to the sections before it, at the end of the 
     down, so that clone discovery (gitx FindClone) and the owner's transport (OwnerUsesSSH), which read the folders
     right under the clone_root by their `.git`, never take a clone that runs, or a leftover, for the repository's
     clone; the rename stays in the clone_root's file system. Something put at the path during the clone is never
-    replaced: it is checked. magnum's own clone step clones the same way now.
+    replaced: it is checked. magnum's own clone step clones the same way now. A clone_root that is not there yet is
+    made (0750), as git's clone made it before. Amended 2026-11-24 (P3-4 of the review, MF6): the shared
+    `.magnum-cloning` goes when empty (cloneInto, dropCloning: root.Remove), under the path's lock alone, and git made
+    the clone's own folder in it after its leading directories, so the clone of another repository in the same
+    clone_root that ended between git's two steps removed the shared folder and git died with "could not create work
+    tree dir". Now the step makes `.magnum-cloning/<name>` through the os.Root before git runs (makeCloning), and git
+    clones into that empty folder (one that fails keeps it, and dropCloning removes it): while a clone runs the shared
+    folder is never empty, so the other's removal fails. That removal can still come between the step's two mkdirs,
+    which leaves its own folder no parent: both are made again, once. Rejected: leaving the empty folder for good (a
+    leftover in your clone_root) and a retry of the clone keyed on git's "could not create work tree dir" (fragile).
   - The look never clones (MC3). FixClone (the look's conflict check, a merge's checks, the conflict ask) still
     answers a repository with no clone as a wait (noCopy), now in words that name the claim ("(a fix's claim clones
     it)"), and adds nothing to the tick; only ClaimFix clones (noCopy.clone names where). Amended 2026-11-24 (P3-3 of
@@ -34633,6 +34642,37 @@ skill versions); people add theirs to the sections before it, at the end of the 
     fix: /clones/shop exists but is not a git clone, …; move it away, or clone example/shop next to it as
     example-shop"). Not failFix's plain failure, whose alert is news and whose backoff starts the loop again over the
     same cause. You lift it as any kept attention (`d`, `magnum fix --done`), and the next loop's claim clones again.
+    Amended 2026-11-24 (P3-5 of the review, the operator's call; MF1 to MF4): a clone that fails on the network is
+    tried again before it ends needing you.
+    - What counts (MF1), git's answer alone (execx.ExitError's stderr, never the command line, which names the URL and
+      the path), with fixed, case-insensitive patterns (cloneNetwork): github.NetworkCause, the one classifier the
+      engine's infrastructure pause and fix_open_runs.go use (DNS, timeouts, refused or reset connections, an
+      unreachable network or server, TLS); then git's cuts of a transfer, a list of the clone's own beside the retry
+      (cloneCuts: "early eof", "the remote end hung up unexpectedly", "rpc failed", "transfer closed with outstanding
+      read data remaining", "unexpected disconnect while reading sideband packet"), never added to networkPatterns,
+      which would change the engine's identity checks and infrastructure pause; then GitHub's server errors over https
+      (cloneServerErrors: "the requested url returned error: 500", 502, 503, 504). A 401, 403 or 404 never counts, and
+      "unable to access" counts for nothing alone: git prints it before "Could not resolve host" and before "The
+      requested URL returned error: 403" alike. SSH's "Permission denied (publickey)" ends at once.
+    - What never counts (MF2): the clone's own limit, gitx's 30 minutes, an execx.RunError (context deadline
+      exceeded) and no answer of git's, ends at once, since another try would take as long; a claim's context that
+      ends (a release, a stop, a drain) is no failure at all, as before; slots' refusal of the folder ends at once.
+      The runner's words are never read, so its "context deadline exceeded" matches nothing.
+    - The count (MF3) is the clone's own (cloneNet: claimRun.net, claimWait.net), never claimWait.tries, which counts
+      every wait in a row: another wait between two network failures (another step's clone, no checkout free) keeps
+      it, a clone that is made ends it (noteCloned, claimRun.cloned), a release of the work drops it with the
+      claim's wait. It lives in memory beside the claim's wait, so a restart of the factory counts again. Each try is
+      a claim of its own: it takes the clone's lock, leaves nothing at the path when it fails (cloneInto) and
+      releases the lock; none waits with it held. At most cloneTries (5) tries, the claim's usual backoff between them
+      (claimBackoff: 1, 2, 4, then 5 minutes; 12 minutes of waits for tries that fail at once), and none that would
+      begin more than cloneSpan (20 minutes) after the first began: the last one, within gitx's 30-minute limit,
+      ends less than startLimit's hour after the loop's start, so the start trouble never raises while the tries
+      run, even when they run long (a transfer cut late) or the claims come late.
+    - The words (MF4). The loop's start wait stays fixwork.StartWaitClone, the status comment's fixed words; git's
+      error goes into the factory's own words alone: the claim's wait (fix.waits, the factory screen) "no clone of
+      example/shop yet: try 2 of 5 failed on the network (DNS lookup failed: <git's last fatal: line, clipped>); the
+      next try at 14:05" (fixwork.WaitClock), and the end (fix.failed, the alert) "the factory could not clone
+      example/shop into <path> for its fix: 5 tries failed on the network; the last: <git's line>".
   - Words. While the claim clones, or waits for another step's clone (a retry's run after that wait included), the
     loop that waits to start says why in fixed words, as the status comment does: fixwork.StartWaitClone, "no clone of
     its repository yet: it is being cloned", never "its checkout is not free yet" nor "its checkout is being
@@ -34648,10 +34688,23 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestTheLookAtARepositoryWithNoCloneClonesNothing, TestAFixClaimRefusesAFolderAtTheClonePathThatIsNoClone,
     TestAFixClaimWhoseGitCloneFailsNamesThePathAndTheError, TestAFixClaimWaitsWhileAnotherStepClonesItsRepository,
     TestTheStartTroubleWhileACloneRunsNamesTheClone, TestALoopWaitsToStartWhileMagnumClonesItsRepository,
-    TestAFixClaimWhoseCloneFailsEndsTheLoopNeedingYou (internal/factory).
+    TestAFixClaimWhoseCloneFailsEndsTheLoopNeedingYou (internal/factory). The review's follow-up (2026-11-24):
+    TestACloneStepIntoAMissingCloneRootMakesItAndClones (P3-1),
+    TestACloneWhoseSharedFolderAnotherCloneRemovesStillClones,
+    TestTheClonesOwnFolderIsMadeAgainWhenAnotherCloneRemovesItsParent (P3-4) (internal/slots);
+    TestTheFactorysCopiesCloneUnderALockThatNamesTheFactory (P3-2: the copies' slot manager's Deps moved into
+    factoryCopySlots, which the daemon and the row call) (internal/cli);
+    TestAConflictOnlyFixWithNoCloneYetStartsAndItsClaimClones, TestTheLookWithNoCloneYetStartsNoLoopForAConflictAlone,
+    TestAParentMergeAskedWithNoCloneYetNamesMagnumsReview (P3-3);
+    TestAFixClaimsCloneTheNetworkFailedIsTriedAgainAndTheTurnStarts,
+    TestAFixClaimsCloneThatKeepsFailingOnTheNetworkEndsNeedingYouNamingTheTries,
+    TestAWaitBetweenTwoFailuresOnTheNetworkKeepsTheClonesCount, TestAFixClaimsCloneTriesOnTheNetworkEndWithinTheirSpan,
+    TestAFixsCloneMadeEndsItsCountOfTriesOnTheNetwork, TestAFixClaimsCloneFailureThatIsNoNetworksEndsAtOnce,
+    TestAFixClaimsCloneThatFailsOnTheNetworkReadsAsTheNetworks (P3-5) (internal/factory).
   - No migration, no new key, no new dependencies. Daemons (MC5): slots is shared, so the lock and the clone into its
     own folder change magnum's daemon too: `magnum factory install --drain`, then `magnum install --drain` (magnum's
-    engine code is unchanged; its clone step is slots').
+    engine code is unchanged; its clone step is slots'). The follow-up's P3-4 changes slots again (MF9): the same two
+    installs.
 
 ## Learned rules
 
