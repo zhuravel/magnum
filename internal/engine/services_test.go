@@ -201,6 +201,7 @@ func TestNeedSlotDoesNothingForAPoolWhoseServiceIsDown(t *testing.T) {
 // before its reviewers (reset_db), with databases on the MySQL and the
 // Redis of its repository's [[factory.repo]].
 func resetRig(t *testing.T) (*harness, *machine, *services.Checker) {
+	t.Helper()
 	return serviceHarness(t, true, func(h *harness) {
 		p := &h.cfg.Pools[0]
 		p.SchemaPaths, p.ResetDB = []string{"db/"}, []string{"bin/rails db:schema:load"}

@@ -49,6 +49,7 @@ type fakeDialer struct {
 }
 
 func newFakeDialer(t *testing.T) *fakeDialer {
+	t.Helper()
 	return &fakeDialer{t: t, down: map[string]error{}, dials: map[string]int{}}
 }
 

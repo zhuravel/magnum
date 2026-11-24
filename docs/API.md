@@ -34726,16 +34726,16 @@ func (ep RedisEndpoint) Service() Service
     Service is the Redis as the check dials it.
 
 type Say int
-    What Track says the daemon says now.
+    Say is what Track says the daemon says now.
 
 const (
-	// SayNothing: nothing new.
+	// SayNothing says nothing new.
 	SayNothing Say = iota
-	// SayDown: the service has been down past Grace; the daemon says it,
-	// once per down period, as needing you.
+	// SayDown says the service has been down past Grace: the daemon says
+	// it, once per down period, as needing you.
 	SayDown
-	// SayUp: the service answers again after a period the daemon said; it
-	// says so, and how long it was down, once.
+	// SayUp says the service answers again after a period the daemon said:
+	// the daemon says so, and how long it was down, once.
 	SayUp
 )
 type Service struct {
