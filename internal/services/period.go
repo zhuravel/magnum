@@ -109,7 +109,7 @@ func Down(svc Service, cause string) string { return svc.String() + " " + cmp.Or
 // none): "MySQL on 127.0.0.1:3306 refuses since 15:35: start it in your
 // database app; reviews of example/shop wait for it".
 func Line(down string, since, now time.Time, waits string) string {
-	s := down + " since " + Clock(since, now) + ": start it in your database app"
+	s := down + " since " + textx.Clock(since, now) + ": start it in your database app"
 	if waits != "" {
 		s += "; " + waits + " wait for it"
 	}
@@ -125,7 +125,7 @@ const AnswersAgain = "answers again after"
 // (down since 15:35)".
 func LiftLine(svc Service, since, answered, now time.Time) string {
 	return svc.String() + " " + AnswersAgain + " " + textx.DurationWords(answered.Sub(since).Round(time.Minute)) +
-		" (down since " + Clock(since, now) + ")"
+		" (down since " + textx.Clock(since, now) + ")"
 }
 
 // Waits is what waits as the line says it: what ("reviews"), "of" and the
@@ -138,13 +138,4 @@ func Waits(what string, repos []string) string {
 		return what + " of " + repos[0]
 	}
 	return what + " of " + strings.Join(repos[:len(repos)-1], ", ") + " and " + repos[len(repos)-1]
-}
-
-// Clock is when t was for a reader at now: "15:35" today, else "Mon 15:35".
-func Clock(t, now time.Time) string {
-	t, now = t.Local(), now.Local()
-	if y, m, d := now.Date(); t.Year() == y && t.Month() == m && t.Day() == d {
-		return t.Format("15:04")
-	}
-	return t.Format("Mon 15:04")
 }

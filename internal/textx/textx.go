@@ -1,7 +1,7 @@
 // Package textx holds the small text helpers several packages share:
 // clipping to a number of runes, the first line, a short commit SHA, plurals,
-// thousands separators, durations in words and login folding. It imports
-// only the standard library.
+// thousands separators, durations in words, a time as a reader at now reads
+// it (Clock) and login folding. It imports only the standard library.
 package textx
 
 import (
@@ -82,6 +82,19 @@ func DurationWords(d time.Duration) string {
 		return countPair(int(d/time.Hour), "hour", "hours", int(d%time.Hour/time.Minute), "minute", "minutes")
 	}
 	return countPair(int(d/day), "day", "days", int(d%day/time.Hour), "hour", "hours")
+}
+
+// Clock is when t was for a reader at now, both in local time: the time of
+// day on now's date ("15:35"), else the date before it ("Nov 16 15:35"),
+// never a weekday alone, which reads as this week's. It is the one form of
+// a down period's since (internal/services' lines, both daemons' status
+// and screens), and of the CLI's times.
+func Clock(t, now time.Time) string {
+	t, now = t.Local(), now.Local()
+	if y, m, d := now.Date(); t.Year() == y && t.Month() == m && t.Day() == d {
+		return t.Format("15:04")
+	}
+	return t.Format("Jan 2 15:04")
 }
 
 // countPair is n of a unit and, when m is not 0, m of the next one.

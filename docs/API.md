@@ -83,7 +83,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [steps](#steps) | Package steps makes multi-step side effects resumable after a crash. |
 | [store](#store) | Package store is magnum's SQLite registry: repos, PRs, slots, assignments, slot databases, agent sessions, review runs, CLI requests, the audit event log, small key/value state and notification dedup. |
 | [storetest](#storetest) | Package storetest gives tests a registry without migrating one for each of them: the first call in a test binary migrates a template database in memory, and every call starts from a copy of its bytes. |
-| [textx](#textx) | Package textx holds the small text helpers several packages share: clipping to a number of runes, the first line, a short commit SHA, plurals, thousands separators, durations in words and login folding. |
+| [textx](#textx) | Package textx holds the small text helpers several packages share: clipping to a number of runes, the first line, a short commit SHA, plurals, thousands separators, durations in words, a time as a reader at now reads it (Clock) and login folding. |
 | [tui](#tui) | Package tui holds magnum's interactive terminal screens, built on Bubble Tea: the status dashboard (RunDashboard), the PR board (RunPRBoard), the PR picker (RunPicker), the cleanup plan review (RunCleanupPlan), the read-only pane mirror (RunWatch), the settings screen (RunSettings), which `,` also opens over the dashboard and the board and whose field popups are huh forms (charm.land/huh/v2), and the factory's screen (RunFactory: one line per task, grouped by who it waits on, with the decision cards behind them; its data comes through FactorySource, its requests through FactoryActions, and every one that leaves the Mac, starts or stops agents or frees a copy asks y/N on the factory's own action bar, factory_actions.go). |
 | [usage](#usage) | Package usage reads how much of an agent CLI's subscription budget is used. |
 | [webhooks](#webhooks) | Package webhooks reads the events magnum-relay keeps of the GitHub App's webhook deliveries: GET <url>/v1/events, a long poll by cursor, with curl through execx. |
@@ -15336,9 +15336,10 @@ func Guard(next execx.Runner, cfg *config.Config) execx.Runner
 func HoldWait(h Hold, now time.Time) (who, what string)
     HoldWait is the wait a hold gives the task it stops, at now: its who
     ("held") and its what, the hold's reason and since when ("MySQL does not
-    answer (since 17:03)"; a hold of another day says the day too). A drain's
-    reason already names its start (restart.go, control.go), so its wait is the
-    reason alone, never a second "(since …)".
+    answer (since 17:03)"; a hold of another day says the date too: textx.Clock,
+    the one form of a down period's since). A drain's reason already names its
+    start (restart.go, control.go), so its wait is the reason alone, never a
+    second "(since …)".
 
 func Kick(l paths.Layout) (int, error)
     Kick asks the running factory daemon for a pass now (SIGUSR1); it returns
@@ -34586,9 +34587,6 @@ const AnswersAgain = "answers again after"
 
 FUNCTIONS
 
-func Clock(t, now time.Time) string
-    Clock is when t was for a reader at now: "15:35" today, else "Mon 15:35".
-
 func Dial(ctx context.Context, network, addr string) (net.Conn, error)
     Dial is the real Dialer, which only the daemons' builders wire.
 
@@ -40427,8 +40425,8 @@ package textx // import "github.com/zhuravel/magnum/internal/textx"
 
 Package textx holds the small text helpers several packages share: clipping
 to a number of runes, the first line, a short commit SHA, plurals, thousands
-separators, durations in words and login folding. It imports only the standard
-library.
+separators, durations in words, a time as a reader at now reads it (Clock) and
+login folding. It imports only the standard library.
 
 FUNCTIONS
 
@@ -40436,6 +40434,13 @@ func Clip(s string, n int) string
     Clip cuts s to at most n runes: a longer s becomes its first n-1 runes,
     spaces at their end dropped, and an ellipsis. n <= 0 means no limit.
     Normalizing s (trimming, collapsing spaces) is the caller's.
+
+func Clock(t, now time.Time) string
+    Clock is when t was for a reader at now, both in local time: the time of day
+    on now's date ("15:35"), else the date before it ("Nov 16 15:35"), never
+    a weekday alone, which reads as this week's. It is the one form of a down
+    period's since (internal/services' lines, both daemons' status and screens),
+    and of the CLI's times.
 
 func Count(n int, one, many string) string
     Count is n and its noun: "1 file", "3 files".

@@ -9,6 +9,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/services"
+	"github.com/zhuravel/magnum/internal/textx"
 )
 
 // A service of the machine the review daemon says is down (its record in
@@ -42,7 +43,7 @@ func TestStatusSaysADownServiceNeedsYou(t *testing.T) {
 	statusRender(&b, r)
 	out := b.String()
 	actContains(t, out,
-		"needs you: MySQL on 127.0.0.1:3306 refuses since "+services.Clock(since, now)+
+		"needs you: MySQL on 127.0.0.1:3306 refuses since "+textx.Clock(since, now)+
 			": start it in your database app; reviews of example/shop wait for it",
 		"magnum checks it every minute and goes on by itself once it answers")
 	if bytes.Contains(b.Bytes(), []byte("Redis on")) {

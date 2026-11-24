@@ -23,6 +23,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/services"
+	"github.com/zhuravel/magnum/internal/textx"
 )
 
 // waitHeld is the who of a wait that is a hold of the daemon's.
@@ -70,21 +71,13 @@ func StoppingHold(hs []Hold, t registry.Task) (Hold, bool) {
 
 // HoldWait is the wait a hold gives the task it stops, at now: its who
 // ("held") and its what, the hold's reason and since when ("MySQL does not
-// answer (since 17:03)"; a hold of another day says the day too). A drain's
+// answer (since 17:03)"; a hold of another day says the date too:
+// textx.Clock, the one form of a down period's since). A drain's
 // reason already names its start (restart.go, control.go), so its wait is the
 // reason alone, never a second "(since …)".
 func HoldWait(h Hold, now time.Time) (who, what string) {
 	if h.isDrain() {
 		return waitHeld, h.Reason
 	}
-	return waitHeld, h.Reason + " (since " + holdClock(now, h.Since) + ")"
-}
-
-// holdClock is when a hold began as a person reads it: the time of day, with
-// the date before it unless it is today's.
-func holdClock(now, t time.Time) string {
-	if sameDay(now, t) {
-		return clock(t)
-	}
-	return t.Local().Format("Jan 2 15:04")
+	return waitHeld, h.Reason + " (since " + textx.Clock(h.Since, now) + ")"
 }

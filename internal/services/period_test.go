@@ -104,7 +104,17 @@ func TestTheLineNamesTheServiceTheFixAndWhatWaits(t *testing.T) {
 	if got := Waits("fixes", []string{"example/shop", "example/web", "example/docs"}); got != "fixes of example/shop, example/web and example/docs" {
 		t.Fatalf("waits %q", got)
 	}
-	if got := Clock(t0, t0.Add(24*time.Hour)); got != "Tue 15:35" {
-		t.Fatalf("a clock of another day %q", got)
+}
+
+// A period that began on another day says its date (textx.Clock, the one
+// form of a down period's since): one 8 days old never reads as this week's
+// weekday.
+func TestALineOfAPeriodEightDaysOldShowsItsDate(t *testing.T) {
+	now := t0.AddDate(0, 0, 8)
+	if got, want := Line(Down(mysql, CauseRefuses), t0, now, ""), "MySQL on 127.0.0.1:3306 refuses since Nov 24 15:35: start it in your database app"; got != want {
+		t.Fatalf("the line %q, want %q", got, want)
+	}
+	if got, want := LiftLine(mysql, t0, now, now), "MySQL on 127.0.0.1:3306 answers again after 8 days (down since Nov 24 15:35)"; got != want {
+		t.Fatalf("the lift %q, want %q", got, want)
 	}
 }

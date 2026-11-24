@@ -809,7 +809,7 @@ func (s *screen) opensNothing(v *taskView, row tui.FactoryRow) string {
 			who, what := HoldWait(h, s.now)
 			return "nothing runs: it waits on " + who + ": " + what
 		}
-		return fmt.Sprintf("nothing runs: the factory holds every stage (%s since %s)", h.Reason, holdClock(s.now, h.Since))
+		return fmt.Sprintf("nothing runs: the factory holds every stage (%s since %s)", h.Reason, textx.Clock(h.Since, s.now))
 	}
 	if len(row.WaitsOn) == 0 {
 		return "no pane to open: it waits on nothing"
