@@ -426,6 +426,9 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 	// real dialer, and a test binary dials nothing.
 	if !testing.Testing() {
 		deps.Services = services.New(services.Dial, os.Getenv("MAGNUM_MYSQL_DSN"), nil)
+		if _, err := services.MySQLAt(os.Getenv("MAGNUM_MYSQL_DSN")); err != nil { // said once, at the start
+			d.Log.Warn("the check of the machine's services does not probe the MySQL", "why", err.Error())
+		}
 	}
 	// The guard of a copy sees the panes of the herdr sessions, the others'
 	// with their ids prefixed: each session numbers its own from w1, and the

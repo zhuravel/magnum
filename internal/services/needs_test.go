@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -177,5 +178,33 @@ func TestThePostgresProbeSendsNoByte(t *testing.T) {
 	if got := c.PoolDown(context.Background(), shopConfig(func(p *config.Pool) { p.Services = pgListed }, nil), config.Pool{
 		Repo: "example/shop", Services: pgListed}); got != "Postgres on 127.0.0.1:5432 refuses" {
 		t.Fatalf("a refusing Postgres: %q", got)
+	}
+}
+
+// A MySQL over tcp off this Mac's loopback is never connect-probed: there a
+// connect closed before the handshake counts toward max_connect_errors in
+// the server's host cache, and two daemons once a minute would get this Mac
+// blocked. The check then needs no MySQL (a pool with databases waits for
+// none), and MySQLAt says why, naming the address and never the password. A
+// loopback address or a Unix socket keeps the probe.
+func TestAMySQLOffLoopbackIsNeverConnectProbed(t *testing.T) {
+	const remote = "root:hunter2secret@tcp(192.0.2.10:3306)/"
+	d, clk := newFakeDialer(t), &clock{now: t0}
+	c := New(d.dial, remote, clk.Now)
+	cfg := shopConfig(func(p *config.Pool) { p.Databases = shopDatabase }, nil)
+	check(c, ForPool(cfg, cfg.Pools[0], c.MySQL())...)
+	if n := d.count("192.0.2.10:3306"); n != 0 || c.MySQL().Valid() {
+		t.Fatalf("%d dials of a MySQL off loopback (the check's MySQL %+v), want none", n, c.MySQL())
+	}
+	_, err := MySQLAt(remote)
+	if err == nil || !strings.Contains(err.Error(), "MySQL on 192.0.2.10:3306 is off this Mac's loopback") ||
+		strings.Contains(err.Error(), "hunter2secret") {
+		t.Fatalf("MySQLAt(a remote DSN) = %v, want why, with no password", err)
+	}
+	for _, dsn := range []string{"root:pw@tcp(127.0.0.1:3306)/", "root:pw@tcp(127.0.0.2:3307)/", "root:pw@tcp(localhost:3306)/",
+		"root:pw@tcp([::1]:3306)/", "root:pw@unix(/tmp/mysql.sock)/"} {
+		if s, err := MySQLAt(dsn); err != nil || !s.Valid() {
+			t.Errorf("MySQLAt(%q) = %+v, %v; want the MySQL probed", dsn, s, err)
+		}
 	}
 }

@@ -34604,7 +34604,8 @@ needs those; one that does not needs what it infers:
 
 Where each listens:
   - MySQL: the DSN both daemons open ($MAGNUM_MYSQL_DSN, else mysqlx.DefaultDSN:
-    MySQLAt).
+    MySQLAt), on loopback or a Unix socket alone: one off loopback is never
+    probed, and each daemon says so at its start.
   - Redis: config.RedisOf (REDIS_URL, else REDIS_HOST and REDIS_PORT) of
     the section's env, else, when listed, of the other section's, else
     127.0.0.1:6379.
@@ -34809,7 +34810,13 @@ func ForPool(cfg *config.Config, pool config.Pool, mysql Service) []Service
 func MySQLAt(dsn string) (Service, error)
     MySQLAt is the MySQL server dsn names (mysqlx.Endpoint: "" is
     mysqlx.DefaultDSN), never its user or password. An error, in fixed words,
-    for a DSN the driver refuses or one on a network the check cannot dial.
+    for a DSN the driver refuses or one on a network the check cannot dial,
+    and one, naming the address, for a server over tcp off this Mac's loopback,
+    which the check never probes: there a connect closed before the handshake
+    counts toward max_connect_errors (100 by default) in the server's host
+    cache, and two daemons probing once a minute, with no login between,
+    would get this Mac's host blocked within an hour. A loopback address or a
+    Unix socket keeps the probe: the server keeps no host cache for those.
 
 func (s Service) String() string
     String names the service as the words say it: "MySQL on 127.0.0.1:3306".

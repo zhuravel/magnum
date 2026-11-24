@@ -1861,7 +1861,10 @@ A `[[pool]]` or a `[[factory.repo]]` can name the services its work needs instea
 and the name). Set, it replaces that block's inference (the MySQL for `databases`, and a factory repository's
 Redis for its Redis offsets); `services = []` needs none; unset keeps the inference. A repository needs what
 its `[[pool]]` and its `[[factory.repo]]` need together, and both daemons hold its work for either's: to drop a
-service the inference adds, set `services` on both blocks. A listed MySQL is the one at `$MAGNUM_MYSQL_DSN`. A
+service the inference adds, set `services` on both blocks. A listed MySQL is the one at `$MAGNUM_MYSQL_DSN`; a
+MySQL off this Mac's loopback (that DSN on another host; a Unix socket is fine) is never probed, listed or
+inferred, since there a connect the check closes before the handshake counts as a failed one, and after the
+server's `max_connect_errors` of them it blocks this Mac: each daemon says so once in its log at its start. A
 listed Redis is at the address the block's env names (`REDIS_URL`, else `REDIS_HOST` and `REDIS_PORT`), else the
 one the repository's other block's env names, else 127.0.0.1:6379; only the check takes that default, and the
 factory's flush still refuses a Redis no env names. A listed Postgres is at the block's `PGHOST` and `PGPORT`

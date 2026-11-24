@@ -268,6 +268,11 @@ func New(cfg *config.Config, layout paths.Layout, opts Options) (*App, error) {
 	a.GitHub = a.githubFor
 
 	a.AgentTag, a.Mise, a.HookSocket, a.Scratch, a.Services = opts.AgentTag, opts.Mise, opts.HookSocket, opts.Scratch, opts.Services
+	if a.Services != nil { // said once, at the start: the check probes no MySQL it must not (off loopback) or cannot dial
+		if _, err := services.MySQLAt(dsn); err != nil {
+			a.Logger.Warn("the check of the machine's services does not probe the MySQL", "why", err.Error())
+		}
+	}
 	if a.HookSocket != "" {
 		a.HookFailures = make(chan HookFailure, hookFailureQueue)
 	}
