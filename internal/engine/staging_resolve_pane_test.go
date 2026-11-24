@@ -100,7 +100,7 @@ func TestTheStagingResolversPaneAgentWorksInTheSlotWithTheJobsEnv(t *testing.T) 
 	h := newHarness(t)
 	var ag *fakePaneAgents
 	mk := paneStagingAgents(stagingPaneDeps(t, h, &ag))
-	role, err := h.e.resolveRole("talkable/talkable", 10*time.Minute)
+	role, err := h.e.resolveRole(t.Context(), "talkable/talkable", 2, 10*time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -297,7 +297,7 @@ func cancelledResolver(t *testing.T, h *harness, lag int, foreign bool) cancelle
 		ag.reply = func(int, string) bool { return false } // the turn never ends on its own
 		return m
 	}
-	role, err := h.e.resolveRole("talkable/talkable", 10*time.Minute)
+	role, err := h.e.resolveRole(t.Context(), "talkable/talkable", 2, 10*time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -464,7 +464,7 @@ func TestTheStagingResolversAgentIsNamedAfterItsDeploy(t *testing.T) {
 			ad.Sleep = func(ctx context.Context, _ time.Duration) error { return ctx.Err() }
 			return agents.New(ad)
 		}}
-	role, err := h.e.resolveRole("talkable/talkable", 10*time.Minute)
+	role, err := h.e.resolveRole(t.Context(), "talkable/talkable", 2, 10*time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -505,7 +505,7 @@ func TestTheStagingResolversAgentIsNamedAfterItsDeploy(t *testing.T) {
 func TestTheStagingResolverClearsTheAgentAnEarlierJobLeft(t *testing.T) {
 	h := newHarness(t)
 	var ag *fakePaneAgents
-	role, err := h.e.resolveRole("talkable/talkable", 10*time.Minute)
+	role, err := h.e.resolveRole(t.Context(), "talkable/talkable", 2, 10*time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -51,12 +51,20 @@ const EvPRMuted = "pr.muted"
 
 // CodexFlagPayload is a `magnum codex-flag set|clear` request: flag the PR
 // (Reason: why, from the operator) or clear its flag. By says who asks
-// ("magnum codex-flag").
+// ("magnum codex-flag", "the factory"). Kind, Role, Run and Head name the
+// refusal a flag the factory asks for comes from (DECISIONS "The factory
+// never runs Codex on a PR magnum flagged"): the refused agent's kind (""
+// is Codex), its role and run, and the head it worked on, which the flag
+// records in place of the PR's head; the CLI sends none of them.
 type CodexFlagPayload struct {
 	PRTarget
 	Clear  bool   `json:"clear,omitempty"`
 	Reason string `json:"reason,omitempty"`
 	By     string `json:"by,omitempty"`
+	Kind   string `json:"kind,omitempty"`
+	Role   string `json:"role,omitempty"`
+	Run    string `json:"run,omitempty"`
+	Head   string `json:"head,omitempty"`
 }
 
 // CodexFlag is why magnum never reviews a PR again: the agent kind whose
@@ -261,6 +269,22 @@ func (e *Engine) codexFlagRefusal(ctx context.Context, label string, pr store.PR
 	return label + ": " + f.Sentence(label)
 }
 
+// flaggedRole is why role, a fix role's agent on PR prID (label: the PR on
+// the command line), does not start: the PR's flag names the role's kind
+// (a flag magnum could not read counts, as Codex's: codexFlag), so that
+// kind never works on the PR again; nil when the role may start. The fix
+// job's start (prepareFix, fixStart) and the staging resolution's agent
+// (resolveRole) ask it: a review round drops such roles instead
+// (judge_fallback.go).
+func (e *Engine) flaggedRole(ctx context.Context, label string, prID int64, role config.Role) error {
+	f, ok := e.codexFlag(ctx, prID)
+	if !ok || role.AgentKind() != cmp.Or(f.Kind, config.KindCodex) {
+		return nil
+	}
+	return fmt.Errorf("%s: %s runs on %s, and the PR is flagged (%s): %s never works on it again; `magnum codex-flag clear %s` lifts the flag",
+		label, role.Name, f.Who(), f.Short(), f.Who(), label)
+}
+
 // flagHolds takes a flagged candidate out of dispatch (holdFlagged) and
 // reports whether it was flagged (or its flag could not be read). A PR
 // whose flag names a fallback judge is not held: its rounds go on without
@@ -400,11 +424,13 @@ func (e *Engine) onRefused(ctx context.Context, job *roundJob, pr store.PR, in p
 }
 
 // requestCodexFlag flags a PR by hand (magnum codex-flag set: one found
-// before, or warned about elsewhere) or clears its flag (clear: the CLI
-// asked y/N naming the account risk). A flagged PR waiting for a round
-// leaves the line (holdFlagged); a round in flight finishes, and the answer
-// says how to stop it. A cleared PR is judged by its watch again (a PR the
-// flag held becomes reviewed or waits in line, as after any filter change).
+// before, or warned about elsewhere), or for the factory, whose agent on
+// the PR's work was refused (p.Kind, Role, Run and Head: the flag records
+// them), or clears its flag (clear: the CLI asked y/N naming the account
+// risk). A flagged PR waiting for a round leaves the line (holdFlagged); a
+// round in flight finishes, and the answer says how to stop it. A cleared
+// PR is judged by its watch again (a PR the flag held becomes reviewed or
+// waits in line, as after any filter change).
 func (e *Engine) requestCodexFlag(ctx context.Context, p CodexFlagPayload) (string, error) {
 	repo, pr, err := e.resolve(ctx, p.PRTarget)
 	if err != nil {
@@ -433,18 +459,23 @@ func (e *Engine) requestCodexFlag(ctx context.Context, p CodexFlagPayload) (stri
 		return fmt.Sprintf("cleared the Codex flag of %s: magnum reviews it again (now %s)", label, cmp.Or(cur.State, pr.State)), nil
 	}
 	reason := clipRunes(strings.Join(strings.Fields(p.Reason), " "), muteReasonRunes)
-	f := CodexFlag{Kind: config.KindCodex, Head: pr.HeadSHA, Detail: reason, At: now.UTC(), By: by,
-		Fallback: e.refusalFallback(e.cfg.WatchFor(repo.FullName()), config.KindCodex)}
+	kind := cmp.Or(p.Kind, config.KindCodex)
+	f := CodexFlag{Kind: kind, Role: p.Role, Run: p.Run, Head: cmp.Or(p.Head, pr.HeadSHA), Detail: reason, At: now.UTC(), By: by,
+		Fallback: e.refusalFallback(e.cfg.WatchFor(repo.FullName()), kind)}
 	if prev, ok := e.codexFlag(ctx, pr.ID); ok && !prev.unread {
 		f = prev // the first flag stands
 	} else if err := e.setCodexFlag(ctx, pr.ID, f); err != nil {
 		return "", err
 	}
 	msg := "flagged " + label + " by hand"
+	if p.Role != "" { // the factory's: its agent on the PR's work was refused
+		msg = "flagged " + label + " as " + by + " asked (" + p.Role + " refused)"
+	}
 	if reason != "" {
 		msg += ": " + reason
 	}
-	e.event(ctx, "warn", subject, "pr.codex_flagged", msg, map[string]any{"by": by, "head": f.Head, "fallback": f.Fallback})
+	e.event(ctx, "warn", subject, "pr.codex_flagged", msg, map[string]any{"by": by, "kind": f.Kind, "role": f.Role, "run": f.Run, "head": f.Head,
+		"fallback": f.Fallback})
 	if _, ok := e.fallbackRole(f); ok {
 		res := "flagged " + label + ": magnum reviews it without " + f.Who() + " from now on, with " + f.Fallback + " as judge (`magnum codex-flag clear " + label + "` lifts it)"
 		if e.roundActive(pr.ID) || slices.Contains(store.InFlightStates, pr.State) {

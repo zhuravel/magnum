@@ -11017,10 +11017,18 @@ type CodexFlagPayload struct {
 	Clear  bool   `json:"clear,omitempty"`
 	Reason string `json:"reason,omitempty"`
 	By     string `json:"by,omitempty"`
+	Kind   string `json:"kind,omitempty"`
+	Role   string `json:"role,omitempty"`
+	Run    string `json:"run,omitempty"`
+	Head   string `json:"head,omitempty"`
 }
     CodexFlagPayload is a `magnum codex-flag set|clear` request: flag the
     PR (Reason: why, from the operator) or clear its flag. By says who asks
-    ("magnum codex-flag").
+    ("magnum codex-flag", "the factory"). Kind, Role, Run and Head name the
+    refusal a flag the factory asks for comes from (DECISIONS "The factory never
+    runs Codex on a PR magnum flagged"): the refused agent's kind ("" is Codex),
+    its role and run, and the head it worked on, which the flag records in place
+    of the PR's head; the CLI sends none of them.
 
 type ConfigRestartMark struct {
 	SHA256  string    `json:"sha256"`

@@ -257,7 +257,7 @@ func (w *resolveWork) newAgent() (stagingAgent, error) {
 		return nil, err
 	}
 	until := max(job.Began.Add(resolveRunFor).Sub(e.now()), time.Minute)
-	role, err := e.resolveRole(job.Repo, until)
+	role, err := e.resolveRole(context.Background(), job.Repo, job.Number, until)
 	if err != nil {
 		return nil, err
 	}
