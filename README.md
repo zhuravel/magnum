@@ -1839,6 +1839,22 @@ rounds (<cause>); it breaks at its release, then `magnum slots repair review4`";
 `slot.schema_reset_failed` event). The cause is the failed command's last line, which for a rake task is the
 line after "aborted!", not its "(See full trace by running task with --trace)" trailer; the readiness file,
 the `round.readiness` event and the judge's machine lines carry it too.
+
+While a service of the machine that a pool's slots need is down, magnum holds the work that needs it and
+says so once. A pool needs the MySQL (`$MAGNUM_MYSQL_DSN`, else 127.0.0.1:3306) when it names `databases`,
+and the Redis its repository's `[[factory.repo]]` env names (`REDIS_URL`, else `REDIS_HOST` and
+`REDIS_PORT`), since the slots share it; a pool with neither checks nothing, and Postgres is not checked. The
+daemon connects to each and closes at once, at most once a minute, and never starts, stops or asks anything
+of it. A round of such a pool does not start, even in the PR's own slot: it waits (`review · MySQL down` on
+the board, the whole line on its card), while the rounds of other repositories and of per-PR worktrees go
+on, and a round that runs goes on. No slot of the pool is provisioned, evicted or released meanwhile, and a
+schema reset that fails while the service is down counts nothing toward breaking the slot (its
+`slot.schema_reset_waits` event names the service). After 2 minutes down the daemon says it once, as
+needing you: an event, a toast, a line under `magnum status`'s pauses (`needs you: MySQL on 127.0.0.1:3306
+refuses since 15:35: start it in your database app; reviews of example/shop wait for it`) and on the board's
+and the dashboard's titles (`MySQL on 127.0.0.1:3306 down 12m: start it`). Start it in your database app:
+within a minute of its answer the line lifts by itself, a toast says how long it was down, and the rounds,
+releases and resets go on. A down within 10 minutes of that answer says nothing new.
 `magnum slots repair <slot>` provisions the slot again and puts it back in the pool. A release that
 stalled half way (an eviction a restart cut, a fetch that failed in a GitHub outage) leaves its slot
 `releasing` (or `dirty_schema`), out of the pool: a PR waiting for a slot with none evictable resumes it,
@@ -6819,7 +6835,18 @@ for each outage). After such a try fails, no tick asks again before the next try
 answers the probe and is gone by the try keeps the hold's schedule instead of making every tick a try; a probe
 that does not answer changes nothing, and a hold of another cause (SSH, DNS, TLS,
 the environment, the same failure on two tasks) keeps its schedule. Every copy of a repository broken with one cause is an infrastructure hold of that repository alone,
-which stops no stage (see **Copies** above). A stage that keeps failing for a cause of its own (gh
+which stops no stage (see **Copies** above). The machine's MySQL and Redis that a repository's copies need
+(its `databases`; the Redis its env names, when its copies use Redis offsets) are checked as magnum's
+review side checks them (a connect, at most once a minute), while the factory has work that needs them.
+While one is down, MySQL holds every stage and Redis the tasks of the repositories that need it; either
+holds the fix claims and the copy releases of those repositories, at no cost (no failed start, no backoff),
+and a fix of another repository claims as usual. After 2 minutes it needs you, with one alert (`factory: 1
+needs you · factory: you: MySQL on … refuses since 15:35: start it in your database app; every task and the
+fixes of example/shop wait for it`), on the home screen's NEEDS YOU and in `magnum factory status` (`needs
+you: …`). Its answer lifts it with one alert that says how long it was down, and the claims go on at their
+next try. A fix loop that waits for it says so in its start words, which reach the PR's status comment in
+fixed words (`a service of the machine its checkout needs does not answer`), and raises no start trouble of
+its own. A stage that keeps failing for a cause of its own (gh
 logged out, a token without scope, a push the remote's hooks refuse) is tried again no sooner than a poll after each
 failure, however often other tasks' turns kick a tick (a kicked tick restarts the poll's timer, so a try can come up to
 about two polls after the failure). Your word moves it at once: an answer, a let go, a decision on the card or a retry
