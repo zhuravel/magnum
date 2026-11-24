@@ -14,6 +14,7 @@ import (
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/services"
+	"github.com/zhuravel/magnum/internal/textx"
 )
 
 // The machine's services the factory's work needs, as a test drives them:
@@ -415,5 +416,53 @@ func TestFiveLoopsThatWaitForOneDownServiceSendOneAlert(t *testing.T) {
 	}
 	if waits != len(refs) {
 		t.Fatalf("%d of %d loops wait for the service", waits, len(refs))
+	}
+}
+
+// From the first failed probe until the grace ends, a service that is down
+// holds the work that needs it and says it is held: holds.json carries the
+// hold, not yet needing you, and the screen's title and `magnum factory
+// status` say "held: MySQL on 127.0.0.1:3306 refuses (since …)", with no
+// fix to start it, no blocker and no alert. Past the grace (here at 3
+// minutes) the same hold needs you, its line names the fix, and its alert
+// goes out once. Before, the needs-you words showed at once.
+func TestAServiceDownWithinTheGraceIsHeldAndPastItNeedsYou(t *testing.T) {
+	r := newTaskRig(t)
+	r.run(time.Minute)
+	r.m.set(mysqlAddr, true)
+	r.run(90 * time.Second)
+	hs, err := ReadHolds(r.layout)
+	if err != nil || len(hs) != 1 || hs[0].Service.Kind != services.KindMySQL {
+		t.Fatalf("holds.json %+v (%v) at 90 seconds, want MySQL's hold", hs, err)
+	}
+	h, now := hs[0], r.clock.Now()
+	if h.NeedsYou || h.ServiceLine(now) != "" {
+		t.Fatalf("the hold %+v needs you within the grace (line %q)", h, h.ServiceLine(now))
+	}
+	held := "held: MySQL on 127.0.0.1:3306 refuses (since " + textx.Clock(h.Since, now) + ")"
+	if short, long := blockingLines(hs, now); len(short) != 1 || short[0] != "held: MySQL on 127.0.0.1:3306 refuses" ||
+		long[0] != held {
+		t.Fatalf("the screen's title %q / %q at 90 seconds, want %q", short, long, held)
+	}
+	if who, what := HoldWait(h, now); who+": "+what != held {
+		t.Fatalf("the status says %q, want %q", who+": "+what, held)
+	}
+	if b, evs := r.e.Blocking(), r.saidDown(); len(b) != 0 || len(evs) != 0 {
+		t.Fatalf("blockers %q and alerts %+v within the grace, want none", b, evs)
+	}
+	r.run(90 * time.Second)
+	if hs, err = ReadHolds(r.layout); err != nil || len(hs) != 1 || !hs[0].NeedsYou {
+		t.Fatalf("holds.json %+v (%v) at 3 minutes, want the hold needing you", hs, err)
+	}
+	now = r.clock.Now()
+	line := hs[0].ServiceLine(now)
+	if !strings.HasPrefix(line, "MySQL on 127.0.0.1:3306 refuses since ") || !strings.Contains(line, ": start it in your database app") {
+		t.Fatalf("the needs-you line %q at 3 minutes", line)
+	}
+	if short, long := blockingLines(hs, now); len(short) != 1 || short[0] != "MySQL down: start it in your database app" || long[0] != line {
+		t.Fatalf("the screen's title %q / %q at 3 minutes, want the needs-you line", short, long)
+	}
+	if evs := r.saidDown(); len(evs) != 1 {
+		t.Fatalf("%d alerts past the grace, want one", len(evs))
 	}
 }

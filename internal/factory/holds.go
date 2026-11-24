@@ -84,12 +84,17 @@ func infraBackoff(tries int) time.Duration {
 // Service names it, its reason says it is down ("MySQL on 127.0.0.1:3306
 // refuses"), Since is the first failed probe of its down period, and Waits
 // the repositories whose work needs it ("example/shop, example/web": a
-// string, so a Hold stays comparable).
+// string, so a Hold stays comparable). It holds from that first failed
+// probe; NeedsYou marks it past services.Grace, when its line (ServiceLine)
+// needs you and its alert went out: before, the screen and `magnum factory
+// status` say it is held ("held: MySQL on 127.0.0.1:3306 refuses (since
+// 15:35)").
 type Hold struct {
 	Kind, Reason string
 	Repo         string           `json:",omitempty"`
 	Service      services.Service `json:",omitzero"`
 	Waits        string           `json:",omitempty"`
+	NeedsYou     bool             `json:",omitempty"`
 	Since, Next  time.Time
 	Tries        int
 }

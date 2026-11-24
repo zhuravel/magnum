@@ -138,7 +138,7 @@ func (e *Engine) trackService(ctx context.Context, n services.Need, st services.
 			e.foldMySQLHold(n.Service)
 		}
 		h.Reason, h.Since, h.Waits = services.Down(n.Service, st.Cause), p.Since, strings.Join(n.Repos, ", ")
-		if !p.Stands() {
+		if h.NeedsYou = p.Stands(); !h.NeedsYou { // within the grace: it holds, and says it is held
 			return
 		}
 		line := h.ServiceLine(now)
@@ -180,11 +180,13 @@ func serviceWaits(h Hold) string {
 }
 
 // ServiceLine is hold h's needs-you line at now when it is a service's that
-// is down ("MySQL on 127.0.0.1:3306 refuses since 15:35: start it in your
-// database app; every task and the fixes of example/shop wait for it"), as
-// the home screen and `magnum factory status` say it; "" for any other hold.
+// has been down past the grace (NeedsYou: "MySQL on 127.0.0.1:3306 refuses
+// since 15:35: start it in your database app; every task and the fixes of
+// example/shop wait for it"), as the home screen and `magnum factory
+// status` say it; "" for any other hold, a service's within its grace
+// among them, which they say is held (HoldWait).
 func (h Hold) ServiceLine(now time.Time) string {
-	if !h.Service.Valid() {
+	if !h.Service.Valid() || !h.NeedsYou {
 		return ""
 	}
 	return services.Line(h.Reason, h.Since, now, serviceWaits(h))

@@ -48,8 +48,9 @@ func screenFacts(ctx context.Context, d statusDeps) tui.DaemonFacts {
 	f.PollsFailing = screenPollsFailing(r.Daemon.PollsFailing)
 	if raw, ok := kv.get(engine.KVServices); ok { // engine/services.go: a service of the machine that is down
 		for _, rec := range engine.ParseServiceRecords(raw) {
-			if rec.Period.Stands() {
-				f.ServicesDown = append(f.ServicesDown, tui.ServiceDown{Service: rec.Service.String(), Kind: rec.Service.Kind, Since: rec.Period.Since})
+			if stands := rec.Period.Stands(); stands || rec.Period.InGrace() { // within the grace it is held, never needing you
+				f.ServicesDown = append(f.ServicesDown, tui.ServiceDown{Service: rec.Service.String(), Kind: rec.Service.Kind, Since: rec.Period.Since,
+					Held: !stands})
 			}
 		}
 	}

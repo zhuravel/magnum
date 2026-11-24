@@ -12829,6 +12829,12 @@ func ParseServiceRecords(v string) []ServiceRecord
     ParseServiceRecords reads KVServices's value (none for "" or a value that
     does not parse).
 
+func (r ServiceRecord) HeldLine(now time.Time) string
+    HeldLine is the record's words at now while its period is within the grace
+    (services.Period.InGrace): "MySQL on 127.0.0.1:3306 refuses (since 15:35)".
+    The reviews of its repositories wait, and nothing needs you yet: `magnum
+    status` and the titles say it is held, and Line comes past the grace.
+
 func (r ServiceRecord) Line(now time.Time) string
     Line is the record's needs-you line at now: "MySQL on 127.0.0.1:3306 refuses
     since 15:35: start it in your database app; reviews of example/shop wait for
@@ -16479,6 +16485,7 @@ type Hold struct {
 	Repo         string           `json:",omitempty"`
 	Service      services.Service `json:",omitzero"`
 	Waits        string           `json:",omitempty"`
+	NeedsYou     bool             `json:",omitempty"`
 	Since, Next  time.Time
 	Tries        int
 }
@@ -16491,7 +16498,11 @@ type Hold struct {
     infrastructure hold of its own (services.go): Service names it, its reason
     says it is down ("MySQL on 127.0.0.1:3306 refuses"), Since is the first
     failed probe of its down period, and Waits the repositories whose work needs
-    it ("example/shop, example/web": a string, so a Hold stays comparable).
+    it ("example/shop, example/web": a string, so a Hold stays comparable). It
+    holds from that first failed probe; NeedsYou marks it past services.Grace,
+    when its line (ServiceLine) needs you and its alert went out: before,
+    the screen and `magnum factory status` say it is held ("held: MySQL on
+    127.0.0.1:3306 refuses (since 15:35)").
 
 func ReadHolds(l paths.Layout) ([]Hold, error)
     ReadHolds are the holds of the machine in force as the factory daemon last
@@ -16509,9 +16520,11 @@ func StoppingHold(hs []Hold, t registry.Task) (Hold, bool)
 
 func (h Hold) ServiceLine(now time.Time) string
     ServiceLine is hold h's needs-you line at now when it is a service's that
-    is down ("MySQL on 127.0.0.1:3306 refuses since 15:35: start it in your
-    database app; every task and the fixes of example/shop wait for it"), as the
-    home screen and `magnum factory status` say it; "" for any other hold.
+    has been down past the grace (NeedsYou: "MySQL on 127.0.0.1:3306 refuses
+    since 15:35: start it in your database app; every task and the fixes of
+    example/shop wait for it"), as the home screen and `magnum factory status`
+    say it; "" for any other hold, a service's within its grace among them,
+    which they say is held (HoldWait).
 
 func (h Hold) StopsEveryStage() bool
     StopsEveryStage reports whether hold h stops the next step of every task:
@@ -34594,6 +34607,11 @@ func Down(svc Service, cause string) string
     Down is svc down for cause (CauseRefuses, CauseSilent) in words: "MySQL on
     127.0.0.1:3306 refuses".
 
+func Held(down string, since, now time.Time) string
+    Held is down (Down's words) since since as the words of a hold within its
+    grace say it at now: "MySQL on 127.0.0.1:3306 refuses (since 15:35)".
+    The work waits; nothing needs you yet.
+
 func LiftLine(svc Service, since, answered, now time.Time) string
     LiftLine says svc answers again after a period that began at since and ended
     at answered: "MySQL on 127.0.0.1:3306 answers again after 12 minutes (down
@@ -34685,6 +34703,12 @@ type Period struct {
     when the service answered again (zero while it is down) and when the daemon
     said that. The review daemon keeps it in its registry's kv, the factory in
     memory beside its hold.
+
+func (p Period) InGrace() bool
+    InGrace reports whether p is a down period within its grace: the service is
+    down and nothing was said yet. The work that needs it holds from the first
+    failed probe, and the words say it is held (Held), never that it needs you:
+    that comes past the grace (Stands), with the alert.
 
 func (p Period) Stands() bool
     Stands reports whether the period's line stands: it was said, and the
@@ -41075,9 +41099,9 @@ type DaemonFacts struct {
 	// sees no new PRs or pushes of them.
 	PollsFailing []WatchFailing
 	// ServicesDown are the services of the machine the review daemon says
-	// are down (engine.KVServices, past their grace): the rounds and the
-	// slot work of the pools that need them wait, and only the operator can
-	// start them.
+	// are down (engine.KVServices): the rounds and the slot work of the pools
+	// that need them wait; past their grace only the operator can start
+	// them, and within it they are held (ServiceDown.Held).
 	ServicesDown []ServiceDown
 	// NeedsMe counts the open PRs magnum approved that GitHub still blocks
 	// on the operator's approval (PRBoardRow.NeedsMe).
@@ -42794,9 +42818,12 @@ type RuntimeState struct {
 type ServiceDown struct {
 	Service, Kind string
 	Since         time.Time
+	Held          bool
 }
     ServiceDown is a service of the machine that is down since Since, named with
     its address (Service: "MySQL on 127.0.0.1:3306") and its kind ("MySQL").
+    Held: it is within its grace (services.Grace), so the work that needs it is
+    held and nothing needs the operator yet.
 
 type SettingField struct {
 	// Target is the draft's key: the setting and its scope instance, unique.

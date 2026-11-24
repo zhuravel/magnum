@@ -54,6 +54,15 @@ func (r ServiceRecord) Line(now time.Time) string {
 	return services.Line(services.Down(r.Service, r.Cause), r.Period.Since, now, services.Waits("reviews", r.Repos))
 }
 
+// HeldLine is the record's words at now while its period is within the
+// grace (services.Period.InGrace): "MySQL on 127.0.0.1:3306 refuses (since
+// 15:35)". The reviews of its repositories wait, and nothing needs you yet:
+// `magnum status` and the titles say it is held, and Line comes past the
+// grace.
+func (r ServiceRecord) HeldLine(now time.Time) string {
+	return services.Held(services.Down(r.Service, r.Cause), r.Period.Since, now)
+}
+
 // ParseServiceRecords reads KVServices's value (none for "" or a value that
 // does not parse).
 func ParseServiceRecords(v string) []ServiceRecord {

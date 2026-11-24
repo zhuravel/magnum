@@ -97,6 +97,12 @@ func (p *Period) Track(s State, now time.Time) Say {
 // service has not answered since.
 func (p Period) Stands() bool { return !p.Said.IsZero() && p.Answered.IsZero() }
 
+// InGrace reports whether p is a down period within its grace: the service
+// is down and nothing was said yet. The work that needs it holds from the
+// first failed probe, and the words say it is held (Held), never that it
+// needs you: that comes past the grace (Stands), with the alert.
+func (p Period) InGrace() bool { return !p.Since.IsZero() && p.Said.IsZero() }
+
 // Zero reports whether p is no period.
 func (p Period) Zero() bool { return p.Since.IsZero() }
 
@@ -114,6 +120,13 @@ func Line(down string, since, now time.Time, waits string) string {
 		s += "; " + waits + " wait for it"
 	}
 	return s
+}
+
+// Held is down (Down's words) since since as the words of a hold within its
+// grace say it at now: "MySQL on 127.0.0.1:3306 refuses (since 15:35)". The
+// work waits; nothing needs you yet.
+func Held(down string, since, now time.Time) string {
+	return down + " (since " + textx.Clock(since, now) + ")"
 }
 
 // AnswersAgain are the words of LiftLine after the service's name, by which

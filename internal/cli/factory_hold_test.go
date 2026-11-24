@@ -137,7 +137,7 @@ func TestFactoryStatusSaysADownServiceNeedsYou(t *testing.T) {
 	holdStatusTasks(t, dt)
 	since := time.Now().Add(-25 * time.Minute)
 	writeHolds(t, dt, factory.Hold{Kind: factory.HoldInfra, Reason: "MySQL on 127.0.0.1:3306 refuses", Since: since,
-		Service: services.Service{Kind: services.KindMySQL, Network: "tcp", Addr: "127.0.0.1:3306"}, Waits: "example/shop"})
+		Service: services.Service{Kind: services.KindMySQL, Network: "tcp", Addr: "127.0.0.1:3306"}, Waits: "example/shop", NeedsYou: true})
 	if code := dt.run("factory", "status"); code != 0 {
 		t.Fatalf("exit %d, stderr %s", code, dt.stderr)
 	}
@@ -148,6 +148,27 @@ func TestFactoryStatusSaysADownServiceNeedsYou(t *testing.T) {
 		"held: MySQL on 127.0.0.1:3306 refuses (since "+at+")")
 	if strings.Contains(out, "held: infra:") {
 		t.Fatalf("the service's hold printed as an infrastructure hold:\n%s", out)
+	}
+}
+
+// Within its grace a service of the machine that is down is held, not yet
+// needing you: `magnum factory status` says "held: MySQL on 127.0.0.1:3306
+// refuses (since …)", as its tasks' rows do, with no needs-you line and no
+// fix to start it; the line that needs you comes past the grace, when the
+// daemon marks the hold (NeedsYou) and alerts.
+func TestFactoryStatusSaysADownServiceWithinItsGraceIsHeld(t *testing.T) {
+	dt, _ := factoryInstallTest(t)
+	holdStatusTasks(t, dt)
+	since := time.Now().Add(-90 * time.Second)
+	writeHolds(t, dt, factory.Hold{Kind: factory.HoldInfra, Reason: "MySQL on 127.0.0.1:3306 refuses", Since: since,
+		Service: services.Service{Kind: services.KindMySQL, Network: "tcp", Addr: "127.0.0.1:3306"}, Waits: "example/shop"})
+	if code := dt.run("factory", "status"); code != 0 {
+		t.Fatalf("exit %d, stderr %s", code, dt.stderr)
+	}
+	out := dt.stdout.String()
+	actContains(t, out, "held: MySQL on 127.0.0.1:3306 refuses (since "+textx.Clock(since, time.Now())+")\n")
+	if strings.Contains(out, "needs you:") || strings.Contains(out, "start it") {
+		t.Fatalf("a service within its grace said as needing you:\n%s", out)
 	}
 }
 

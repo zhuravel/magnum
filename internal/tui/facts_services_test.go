@@ -27,3 +27,20 @@ func TestTitlesNameADownServiceOfTheMachine(t *testing.T) {
 	m, _ = send(t, m, prbDataMsg{rows: boardRows(), facts: f})
 	mustContain(t, strings.Split(viewOf(m), "\n")[0], "MySQL on 127.0.0.1:3306 down 12m: start it")
 }
+
+// A service within its grace is held, never needing you: the titles say
+// "held: MySQL on 127.0.0.1:3306 down 1m", short "MySQL held 1m", with no
+// "start it" and no ✗; past the grace the same service is the fact that
+// needs you.
+func TestTitlesSayADownServiceWithinItsGraceIsHeld(t *testing.T) {
+	f := DaemonFacts{ServicesDown: []ServiceDown{{Service: "MySQL on 127.0.0.1:3306", Kind: "MySQL", Since: boardNow.Add(-90 * time.Second), Held: true}}}
+	facts := f.list(boardNow)
+	if len(facts) != 1 || facts[0].full != "held: MySQL on 127.0.0.1:3306 down 1m" || facts[0].short != "MySQL held 1m" {
+		t.Fatalf("facts %+v", facts)
+	}
+	said := f
+	said.ServicesDown = []ServiceDown{{Service: "MySQL on 127.0.0.1:3306", Kind: "MySQL", Since: boardNow.Add(-90 * time.Second)}}
+	if f.key(boardNow) == said.key(boardNow) {
+		t.Error("the frame key does not tell a held service from one that needs you")
+	}
+}

@@ -1572,16 +1572,22 @@ func (s *screen) repos() []string {
 // blockingLines are the blocker lines of the holds of the machine in force,
 // as the daemon last saved them (ReadHolds): short, and with the reason
 // for a wide screen. A repository's infrastructure hold names the
-// repository; a service's that is down names the service and the fix, and
-// its line at now names since when and what waits (services.go).
+// repository; a service's that is down past its grace names the service and
+// the fix, and its line at now names since when and what waits (services.go);
+// within the grace it is held, and says so with its reason and since when.
 func blockingLines(hs []Hold, now time.Time) (short, long []string) {
 	for _, h := range hs {
 		if h.Kind == HoldPause || h.Kind == HoldReboot {
 			continue // the daemons' own lines say them (magnum's screen data: cli's controlLines)
 		}
 		if h.Service.Valid() {
-			short = append(short, h.Service.Kind+" down: start it in your database app")
-			long = append(long, h.ServiceLine(now))
+			if line := h.ServiceLine(now); line != "" {
+				short = append(short, h.Service.Kind+" down: start it in your database app")
+				long = append(long, line)
+				continue
+			}
+			_, what := HoldWait(h, now)
+			short, long = append(short, "held: "+h.Reason), append(long, "held: "+what)
 			continue
 		}
 		line := cmp.Or(holdWords[h.Kind], h.Kind+": stages wait")

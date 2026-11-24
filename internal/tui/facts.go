@@ -41,9 +41,9 @@ type DaemonFacts struct {
 	// sees no new PRs or pushes of them.
 	PollsFailing []WatchFailing
 	// ServicesDown are the services of the machine the review daemon says
-	// are down (engine.KVServices, past their grace): the rounds and the
-	// slot work of the pools that need them wait, and only the operator can
-	// start them.
+	// are down (engine.KVServices): the rounds and the slot work of the pools
+	// that need them wait; past their grace only the operator can start
+	// them, and within it they are held (ServiceDown.Held).
 	ServicesDown []ServiceDown
 	// NeedsMe counts the open PRs magnum approved that GitHub still blocks
 	// on the operator's approval (PRBoardRow.NeedsMe).
@@ -105,16 +105,22 @@ func (w WatchFailing) fact(now time.Time) fact {
 
 // ServiceDown is a service of the machine that is down since Since, named
 // with its address (Service: "MySQL on 127.0.0.1:3306") and its kind
-// ("MySQL").
+// ("MySQL"). Held: it is within its grace (services.Grace), so the work
+// that needs it is held and nothing needs the operator yet.
 type ServiceDown struct {
 	Service, Kind string
 	Since         time.Time
+	Held          bool
 }
 
 // fact is s as a title says it: "MySQL on 127.0.0.1:3306 down 12m: start
-// it", short "MySQL ✗ 12m".
+// it", short "MySQL ✗ 12m"; within its grace "held: MySQL on
+// 127.0.0.1:3306 down 1m", short "MySQL held 1m".
 func (s ServiceDown) fact(now time.Time) fact {
 	age := factAge(now.Sub(s.Since))
+	if s.Held {
+		return fact{"held: " + cleanText(s.Service) + " down " + age, cleanText(s.Kind) + " held " + age}
+	}
 	return fact{cleanText(s.Service) + " down " + age + ": start it", cleanText(s.Kind) + " ✗ " + age}
 }
 
