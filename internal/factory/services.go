@@ -10,11 +10,11 @@ package factory
 // one lift that says how long it was down; a flap within services.FlapWindow
 // of the lift is the same outage and says nothing new. A MySQL that is down
 // stops every stage, as the infrastructure hold of a MySQL that does not
-// answer did (with the check, it is that hold); a Redis that is down stops
-// the stages of the tasks of the repositories that need it. Either holds the
-// fix claims (launchHold) and the release debts of those repositories, and
-// nothing else: a fix of a repository that needs no down service claims as
-// before. The check runs while the factory has work that needs a service: a
+// answer did (with the check, it is that hold); any other that is down (a
+// Redis, a Postgres) stops the stages of the tasks of the repositories that
+// need it. Each holds the fix claims (launchHold) and the release debts of
+// those repositories, and nothing else: a fix of a repository that needs no
+// down service claims as before. The check runs while the factory has work that needs a service: a
 // live task, PR work that is not idle, a release it owes, or the service's
 // own down period.
 
@@ -225,7 +225,8 @@ func (e *Engine) serviceStopsEveryStage() bool {
 }
 
 // serviceStopsTask reports whether a service's hold that does not stop
-// every stage (a Redis's) stops task t: t's repository needs the service.
+// every stage (a Redis's, a Postgres's) stops task t: t's repository needs
+// the service.
 func (e *Engine) serviceStopsTask(t registry.Task) bool {
 	for _, key := range e.serviceHolds() {
 		if e.holds[key].stopsTask(t) {
@@ -261,7 +262,7 @@ func (e *Engine) serviceRefused(ctx context.Context, repo string, err error) *Ho
 	if !ok {
 		return nil
 	}
-	return e.serviceDownNow(ctx, services.ForFactoryRepo(r, e.d.Services.MySQL()))
+	return e.serviceDownNow(ctx, services.ForFactoryRepo(e.cfg, r, e.d.Services.MySQL()))
 }
 
 // serviceDownNow probes each of svcs now (Fresh) and holds for the first that

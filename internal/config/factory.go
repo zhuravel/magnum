@@ -237,6 +237,12 @@ type FactoryRepo struct {
 	Databases []string          `toml:"databases"`
 	CopyFiles []string          `toml:"copy_files"`
 	StripEnv  []string          `toml:"strip_env"`
+	// Services names the machine services the copies need, as a [[pool]]'s
+	// does (Pool.Services). Set, it replaces the inference of the
+	// repository's own: nil (unset) is the MySQL when Databases is set and
+	// the Redis its env names when its copies use Redis offsets
+	// (UsesRedis), [] none. Its repository's [[pool]]'s services join them.
+	Services []string `toml:"services"`
 	// Reviewer is the GitHub login the factory requests as the PR's
 	// reviewer (milestone 2).
 	Reviewer string          `toml:"reviewer"`
@@ -1539,6 +1545,7 @@ func (c *Config) validateFactoryRepos() []error {
 				bad("env key %q is not a valid variable name", key)
 			}
 		}
+		errs = append(errs, c.validateFactoryServices(r)...)
 		for _, l := range []struct {
 			key  string
 			list []string

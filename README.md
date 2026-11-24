@@ -1843,8 +1843,8 @@ the `round.readiness` event and the judge's machine lines carry it too.
 While a service of the machine that a pool's slots need is down, magnum holds the work that needs it and
 says so once. A pool needs the MySQL (`$MAGNUM_MYSQL_DSN`, else 127.0.0.1:3306) when it names `databases`,
 and the Redis its repository's `[[factory.repo]]` env names (`REDIS_URL`, else `REDIS_HOST` and
-`REDIS_PORT`), since the slots share it; a pool with neither checks nothing, and Postgres is not checked. The
-daemon connects to each and closes at once, at most once a minute, and never starts, stops or asks anything
+`REDIS_PORT`), since the slots share it; a pool with neither checks nothing, unless a block lists its services
+(below). The daemon connects to each and closes at once, at most once a minute, and never starts, stops or asks anything
 of it. A round of such a pool does not start, even in the PR's own slot: it waits (`review · MySQL down` on
 the board, the whole line on its card), while the rounds of other repositories and of per-PR worktrees go
 on, and a round that runs goes on. No slot of the pool is provisioned, evicted or released meanwhile, and a
@@ -1855,6 +1855,32 @@ refuses since 15:35: start it in your database app; reviews of example/shop wait
 and the dashboard's titles (`MySQL on 127.0.0.1:3306 down 12m: start it`). Start it in your database app:
 within a minute of its answer the line lifts by itself, a toast says how long it was down, and the rounds,
 releases and resets go on. A down within 10 minutes of that answer says nothing new.
+
+A `[[pool]]` or a `[[factory.repo]]` can name the services its work needs instead, with `services`: `mysql`,
+`redis` and `postgres`, each at most once (any other name, or one named twice, fails to load, naming the block
+and the name). Set, it replaces that block's inference (the MySQL for `databases`, and a factory repository's
+Redis for its Redis offsets); `services = []` needs none; unset keeps the inference. A repository needs what
+its `[[pool]]` and its `[[factory.repo]]` need together, and both daemons hold its work for either's: to drop a
+service the inference adds, set `services` on both blocks. A listed MySQL is the one at `$MAGNUM_MYSQL_DSN`. A
+listed Redis is at the address the block's env names (`REDIS_URL`, else `REDIS_HOST` and `REDIS_PORT`), else the
+one the repository's other block's env names, else 127.0.0.1:6379; only the check takes that default, and the
+factory's flush still refuses a Redis no env names. A listed Postgres is at the block's `PGHOST` and `PGPORT`
+(the first of a list each; a `PGHOST` that is a path is the directory of the server's socket, which the check
+dials as `<PGHOST>/.s.PGSQL.<port>`), else the other block's, else 127.0.0.1:5432. The check never reads
+`DATABASE_URL`: a stray one may name a production copy and carry its password, and the daemons would connect
+to it once a minute. A port of a listed service's env that is no port fails to load, naming the block and the
+key. A Postgres that is down holds the reviews and the factory's tasks and fixes of the repositories that need
+it, as a Redis does (a MySQL that is down holds every task). A Rails repository on Postgres whose `reset_db`
+loads its databases names no `databases`, so nothing infers its Postgres: list it, on the pool alone or on both
+blocks.
+
+```toml
+[[pool]]
+repo = "your-org/your-app"
+# main_clone, slot_name, slot_path, reset_db and the rest as above
+services = ["postgres"]     # the slots' Postgres: no PGHOST or PGPORT in [pool.env], so 127.0.0.1:5432
+```
+
 `magnum slots repair <slot>` provisions the slot again and puts it back in the pool. A release that
 stalled half way (an eviction a restart cut, a fetch that failed in a GitHub outage) leaves its slot
 `releasing` (or `dirty_schema`), out of the pool: a PR waiting for a slot with none evictable resumes it,
@@ -6836,10 +6862,11 @@ answers the probe and is gone by the try keeps the hold's schedule instead of ma
 that does not answer changes nothing, and a hold of another cause (SSH, DNS, TLS,
 the environment, the same failure on two tasks) keeps its schedule. Every copy of a repository broken with one cause is an infrastructure hold of that repository alone,
 which stops no stage (see **Copies** above). The machine's MySQL and Redis that a repository's copies need
-(its `databases`; the Redis its env names, when its copies use Redis offsets) are checked as magnum's
-review side checks them (a connect, at most once a minute), while the factory has work that needs them.
-While one is down, MySQL holds every stage and Redis the tasks of the repositories that need it; either
-holds the fix claims and the copy releases of those repositories, at no cost (no failed start, no backoff),
+(its `databases`; the Redis its env names, when its copies use Redis offsets), or the services its
+`[[factory.repo]]` and its `[[pool]]` list (`services`, with Postgres; see the slots' section), are checked as
+magnum's review side checks them (a connect, at most once a minute), while the factory has work that needs
+them. While one is down, MySQL holds every stage and any other (Redis, Postgres) the tasks of the
+repositories that need it; each holds the fix claims and the copy releases of those repositories, at no cost (no failed start, no backoff),
 and a fix of another repository claims as usual. After 2 minutes it needs you, with one alert (`factory: 1
 needs you · factory: you: MySQL on … refuses since 15:35: start it in your database app; every task and the
 fixes of example/shop wait for it`), on the home screen's NEEDS YOU and in `magnum factory status` (`needs

@@ -75,7 +75,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [reveal](#reveal) | Package reveal brings the herdr client to the front of the user's terminal: focus the existing client when there is one, otherwise open a new tab or window running `herdr --session <name>`. |
 | [scratch](#scratch) | Package scratch keeps the agents' scratch work (scratch packages and worktrees, probes' builds, copies of the repository, installs, caches and Claude Code's per-session scratchpads) on the volume of the checkout each agent works in, in a folder magnum empties after each round and removes once no live session owns it (DECISIONS "Agents' scratch work goes to a folder on the checkout's volume that magnum removes"). |
 | [scrub](#scrub) | Package scrub masks the secrets, emails and host names in text before magnum keeps or shows it. |
-| [services](#services) | Package services is the check of the machine's services that both daemons' work needs: the MySQL the review slots and the factory's copies use, and the Redis of a repository whose copies use Redis. |
+| [services](#services) | Package services is the check of the machine's services that both daemons' work needs: the MySQL the review slots and the factory's copies use, the Redis of a repository whose copies use Redis, and any service a [[pool]] or a [[factory.repo]] lists (Postgres among them). |
 | [settings](#settings) | Package settings is the core of the settings screen (`magnum settings`): the typed allowlist of the settings it may change (Fields), what the user config says for each (Snapshot), the roles a draft resolves to after a restart (Preview), and the save: the draft becomes in-place edits of ~/.config/magnum/config.toml (internal/confedit), checked as `magnum config` checks a file, shown as a diff (Plan), then written atomically with the previous file kept in the config history (Commit), and the daemon asked to restart on it when idle (RequestRestart). |
 | [slots](#slots) | Package slots manages the checkouts magnum reviews in: the Talkable pool slots (~/Projects/talkable.reviewN, provisioned once with bin/worktree-setup and reused) and per-PR worktrees for small repositories, next to the repository's main clone whatever it is named (~/Projects/<owner>-<name>__worktrees/pr-N). |
 | [sqlitetest](#sqlitetest) | Package sqlitetest keeps a test's SQLite database in memory: a private database on one connection, loaded from the image of a database a test binary migrated once, so the test writes no database file. |
@@ -5336,6 +5336,13 @@ const (
     judge's; DefaultFixPrompt is its default prompt.
 
 const (
+	ServiceMySQL    = "mysql"
+	ServiceRedis    = "redis"
+	ServicePostgres = "postgres"
+)
+    The names the services key of a [[pool]] or a [[factory.repo]] takes.
+
+const (
 	StaleCleanupPush = "push"
 	StaleCleanupAsk  = "ask"
 	StaleCleanupOff  = "off"
@@ -5778,6 +5785,16 @@ func PartialsOf(name string) string
     SharedPrompt for a judge prompt (UsesShared), FactorySharedPrompt for a
     factory prompt (factory-*.md), "" for any other prompt and for the two
     partials files themselves.
+
+func PostgresOf(env map[string]string) (network, addr string, err error)
+    PostgresOf is the Postgres env names, as libpq reads PGHOST and PGPORT:
+    the first host of a list (127.0.0.1 when only PGPORT is set) and the first
+    port of a list (5432 when PGPORT is unset), over tcp; a host that is a path
+    is the directory of the server's socket file, <PGHOST>/.s.PGSQL.<port>, over
+    unix. It never reads DATABASE_URL, nor any URL: one may carry a password,
+    and a stray one may name another machine's database. An env that names
+    neither, or a PGPORT with an entry that is no port, is an error that names
+    the key.
 
 func QuietHoursLabel(spec string, at time.Time) string
     QuietHoursLabel is the quiet-hours window spec (ParseQuietHours) as an
@@ -7010,6 +7027,12 @@ type FactoryRepo struct {
 	Databases []string          `toml:"databases"`
 	CopyFiles []string          `toml:"copy_files"`
 	StripEnv  []string          `toml:"strip_env"`
+	// Services names the machine services the copies need, as a [[pool]]'s
+	// does (Pool.Services). Set, it replaces the inference of the
+	// repository's own: nil (unset) is the MySQL when Databases is set and
+	// the Redis its env names when its copies use Redis offsets
+	// (UsesRedis), [] none. Its repository's [[pool]]'s services join them.
+	Services []string `toml:"services"`
 	// Reviewer is the GitHub login the factory requests as the PR's
 	// reviewer (milestone 2).
 	Reviewer string          `toml:"reviewer"`
@@ -7095,6 +7118,11 @@ func (r FactoryRepo) RedisDatabases() int
     (max_copies + fix_copies + 1) × 16, since copy n's databases start at n ×
     16 and the fix copies are numbered past the tasks'. 0 when its copies use no
     Redis offset (UsesRedis).
+
+func (r FactoryRepo) ServiceEnv() map[string]string
+    ServiceEnv is the env the check of the machine's services reads the
+    repository's addresses from: its highest copy's (CopyEnv), whose Redis its
+    claims flush.
 
 func (r FactoryRepo) UsesRedis() bool
     UsesRedis reports whether the repository's copies use Redis offsets: its env
@@ -8010,6 +8038,13 @@ type Pool struct {
 	PostCheckout    []string          `toml:"post_checkout"`
 	Databases       []string          `toml:"databases"`
 	Env             map[string]string `toml:"env"`
+	// Services names the machine services the slots need (ServiceMySQL,
+	// ServiceRedis, ServicePostgres), which the check of the machine's
+	// services (internal/services) dials: a round of the pool waits while
+	// one is down. Set, it replaces the inference of the pool's own: nil
+	// (unset) is the MySQL when Databases is set, [] none. Its repository's
+	// [[factory.repo]]'s services join them either way.
+	Services []string `toml:"services"`
 	// ResetDBOnSchemaChange runs ResetDB before the reviewers of a round
 	// whose checkout's files under SchemaPaths differ from those the slot's
 	// databases were last loaded from (slots.CheckSchema), as the first
@@ -8040,6 +8075,10 @@ func (p Pool) Path(n int) string
 
 func (p Pool) ResetsDBOnSchemaChange() bool
     ResetsDBOnSchemaChange is ResetDBOnSchemaChange with its default (true).
+
+func (p Pool) ServiceEnv() map[string]string
+    ServiceEnv is the env the check of the machine's services reads the pool's
+    addresses from: [pool.env] as its highest slot renders it.
 
 func (p Pool) Slot(n int) string
     Slot renders the name of slot n.
@@ -8134,6 +8173,25 @@ type Readiness struct {
 }
     Readiness is a repository's verification readiness step: the commands a
     round runs in the checkout before the reviewers (see Pool.Prepare).
+
+type RedisEndpoint struct {
+	Host, Port, User, Pass string
+	TLS                    bool
+}
+    RedisEndpoint is a Redis server: its host and port, the user and the
+    password a URL gives, and whether it takes TLS (rediss://).
+
+func RedisOf(env map[string]string) (RedisEndpoint, error)
+    RedisOf is the Redis env names: REDIS_URL (redis:// or rediss://, its host
+    and port, 6379 by default, and its user and password), else REDIS_HOST
+    and REDIS_PORT (one of them at least; the other is 127.0.0.1 or 6379).
+    An env that names none, or a value that does not parse, is an error that
+    names the key, never REDIS_URL's value (it may hold a password): a flush of
+    a Redis the factory cannot name could empty the databases of another Redis's
+    tenants, magnum's review slots among them.
+
+func (ep RedisEndpoint) Addr() string
+    Addr is the Redis as host:port.
 
 type Related struct {
 	Lookback time.Duration // a merged PR within it is related
@@ -15465,7 +15523,7 @@ func RedisDatabasesProbe(repo config.FactoryRepo, timeout time.Duration) (execx.
     copies how many databases it has (`redis-cli -h <host> -p <port> CONFIG
     GET databases`, which answers "databases" and the number on two lines),
     and that Redis as host:port. It is the Redis the env of repo's highest copy
-    names (services.RedisOf), as that copy's claims flush it; an env that names
+    names (config.RedisOf), as that copy's claims flush it; an env that names
     none is an error.
 
 func RemovePause(l paths.Layout) error
@@ -16515,10 +16573,10 @@ func (h Hold) ServiceLine(now time.Time) string
 func (h Hold) StopsEveryStage() bool
     StopsEveryStage reports whether hold h stops the next step of every task:
     herdr's hold and the machine's infrastructure hold, which the tick answers
-    by advancing no task (Tick's advance), a MySQL that is down among them
-    (services.go). A repository's infrastructure hold (Repo set) holds its
-    copies alone, and a Redis that is down the tasks of the repositories that
-    need it (stopsTask).
+    by advancing no task (Tick's advance): one with no service, or a MySQL that
+    is down (services.go). A repository's infrastructure hold (Repo set) holds
+    its copies alone, and any other service that is down (a Redis, a Postgres)
+    the tasks of the repositories that need it (stopsTask).
 
 type ImportCheck struct {
 	Kinds       []ImportKind `json:"kinds"`
@@ -34523,25 +34581,35 @@ func Text(text string) string
 package services // import "github.com/zhuravel/magnum/internal/services"
 
 Package services is the check of the machine's services that both daemons'
-work needs: the MySQL the review slots and the factory's copies use, and the
-Redis of a repository whose copies use Redis. Only the operator can start them
-(in the database app); the daemons never start, stop or restart one, and the
-check never sends a byte to one: a probe is a connect and a close (Checker,
+work needs: the MySQL the review slots and the factory's copies use,
+the Redis of a repository whose copies use Redis, and any service a [[pool]]
+or a [[factory.repo]] lists (Postgres among them). Only the operator can start
+them (in the database app); the daemons never start, stop or restart one, and
+the check never sends a byte to one: a probe is a connect and a close (Checker,
 a Dialer the daemons' builders wire and every test fakes), at most once a minute
 for each service in each daemon, off the daemon's loop, its answer cached.
 A daemon says a service down once per down period, past a short grace (Period),
 and holds the work that needs it until it answers.
 
-What a repository needs (DD3 of the brief, ForPool and ForFactoryRepo):
-  - MySQL: a [[pool]] whose databases is not empty (its release reads
-    schema_migrations, its reset_db loads into it), a [[factory.repo]] whose
-    databases is not empty; at the address of the DSN both daemons open
-    ($MAGNUM_MYSQL_DSN, else mysqlx.DefaultDSN: MySQLAt).
-  - Redis: a [[factory.repo]] whose copies use Redis offsets (UsesRedis), at the
-    address its env names (RedisOf: REDIS_URL, else REDIS_HOST and REDIS_PORT);
-    and a [[pool]] of the same repository, whose slots share that Redis (the
-    review side names no Redis of its own). A repository that uses Redis and
-    names none checks none.
+What a repository needs (ForPool and ForFactoryRepo, the one map both daemons
+read): the union of what its [[pool]] and its [[factory.repo]] each need by
+itself. A section that lists services (its services key: mysql, redis, postgres)
+needs those; one that does not needs what it infers:
+  - MySQL: a [[pool]] or a [[factory.repo]] whose databases is not empty (a
+    pool's release reads schema_migrations, its reset_db loads into it).
+  - Redis: a [[factory.repo]] whose copies use Redis offsets (UsesRedis),
+    at the address its env names; a repository that uses Redis and names none
+    checks none. Its [[pool]]'s slots share that Redis, through the union.
+  - Postgres: none (no key of a section names it); only a list does.
+
+Where each listens:
+  - MySQL: the DSN both daemons open ($MAGNUM_MYSQL_DSN, else mysqlx.DefaultDSN:
+    MySQLAt).
+  - Redis: config.RedisOf (REDIS_URL, else REDIS_HOST and REDIS_PORT) of
+    the section's env, else, when listed, of the other section's, else
+    127.0.0.1:6379.
+  - Postgres: config.PostgresOf (PGHOST and PGPORT, never DATABASE_URL) of the
+    section's env, else of the other section's, else 127.0.0.1:5432.
 
 It imports neither daemon's engine, nor the slots.
 
@@ -34574,8 +34642,9 @@ const (
 	FlapWindow = 10 * time.Minute
 )
 const (
-	KindMySQL = "MySQL"
-	KindRedis = "Redis"
+	KindMySQL    = "MySQL"
+	KindRedis    = "Redis"
+	KindPostgres = "Postgres"
 )
     The kinds of service the check knows (Service.Kind).
 
@@ -34668,8 +34737,8 @@ type Need struct {
     order.
 
 func FactoryNeeds(cfg *config.Config, mysql Service) []Need
-    FactoryNeeds are the services the factory's repositories need, each with its
-    repositories.
+    FactoryNeeds are the services the factory's repositories need (their
+    [[pool]]'s among them), each with its repositories.
 
 func PoolNeeds(cfg *config.Config, mysql Service) []Need
     PoolNeeds are the services the review side's pools need, of the watched
@@ -34704,27 +34773,6 @@ func (p *Period) Track(s State, now time.Time) Say
 func (p Period) Zero() bool
     Zero reports whether p is no period.
 
-type RedisEndpoint struct {
-	Host, Port, User, Pass string
-	TLS                    bool
-}
-    RedisEndpoint is a Redis server: its host and port, the user and the
-    password a URL gives, and whether it takes TLS (rediss://).
-
-func RedisOf(env map[string]string) (RedisEndpoint, error)
-    RedisOf is the Redis a copy's env names: REDIS_URL (redis:// or rediss://,
-    its host and port, 6379 by default, and its user and password), else
-    REDIS_HOST and REDIS_PORT (one of them at least; the other is 127.0.0.1 or
-    6379). An env that names none, or a value that does not parse, is an error:
-    a flush of a Redis the factory cannot name could empty the databases of
-    another Redis's tenants, magnum's review slots among them.
-
-func (ep RedisEndpoint) Addr() string
-    Addr is the Redis as host:port.
-
-func (ep RedisEndpoint) Service() Service
-    Service is the Redis as the check dials it.
-
 type Say int
     Say is what Track says the daemon says now.
 
@@ -34743,20 +34791,20 @@ type Service struct {
 	Network string `json:"network"`
 	Addr    string `json:"addr"`
 }
-    Service is one service of the machine: its kind (KindMySQL, KindRedis)
-    and where it listens, a network (tcp or unix) and an address (host:port,
-    or a socket's path).
+    Service is one service of the machine: its kind (KindMySQL, KindRedis,
+    KindPostgres) and where it listens, a network (tcp or unix) and an address
+    (host:port, or a socket's path).
 
-func ForFactoryRepo(r config.FactoryRepo, mysql Service) []Service
-    ForFactoryRepo is what r's copies need: mysql when r names databases (a zero
-    mysql, a DSN the check cannot dial, is none), and the Redis its highest
-    copy's env names when its copies use Redis offsets (none when the env names
-    no Redis).
+func ForFactoryRepo(cfg *config.Config, r config.FactoryRepo, mysql Service) []Service
+    ForFactoryRepo is what r's copies need: its repository's services, those r
+    needs by itself (its services, else its inference) joined with those its
+    repository's [[pool]] needs by itself. mysql is the machine's MySQL (zero,
+    a DSN the check cannot dial, is none).
 
 func ForPool(cfg *config.Config, pool config.Pool, mysql Service) []Service
-    ForPool is what pool's slots need: mysql when the pool names databases,
-    and the Redis the [[factory.repo]] of the same repository names, when its
-    copies use Redis: the slots share it (the pool names no Redis of its own).
+    ForPool is what pool's slots need: its repository's services, those the pool
+    needs by itself (its services, else its inference) joined with those its
+    repository's [[factory.repo]] needs by itself, whose Redis the slots share.
 
 func MySQLAt(dsn string) (Service, error)
     MySQLAt is the MySQL server dsn names (mysqlx.Endpoint: "" is

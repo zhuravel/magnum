@@ -1,6 +1,7 @@
 // Package services is the check of the machine's services that both daemons'
-// work needs: the MySQL the review slots and the factory's copies use, and the
-// Redis of a repository whose copies use Redis. Only the operator can start
+// work needs: the MySQL the review slots and the factory's copies use, the
+// Redis of a repository whose copies use Redis, and any service a [[pool]] or
+// a [[factory.repo]] lists (Postgres among them). Only the operator can start
 // them (in the database app); the daemons never start, stop or restart one, and
 // the check never sends a byte to one: a probe is a connect and a close
 // (Checker, a Dialer the daemons' builders wire and every test fakes), at most
@@ -8,29 +9,33 @@
 // answer cached. A daemon says a service down once per down period, past a
 // short grace (Period), and holds the work that needs it until it answers.
 //
-// What a repository needs (DD3 of the brief, ForPool and ForFactoryRepo):
-//   - MySQL: a [[pool]] whose databases is not empty (its release reads
-//     schema_migrations, its reset_db loads into it), a [[factory.repo]] whose
-//     databases is not empty; at the address of the DSN both daemons open
-//     ($MAGNUM_MYSQL_DSN, else mysqlx.DefaultDSN: MySQLAt).
+// What a repository needs (ForPool and ForFactoryRepo, the one map both
+// daemons read): the union of what its [[pool]] and its [[factory.repo]] each
+// need by itself. A section that lists services (its services key: mysql,
+// redis, postgres) needs those; one that does not needs what it infers:
+//   - MySQL: a [[pool]] or a [[factory.repo]] whose databases is not empty (a
+//     pool's release reads schema_migrations, its reset_db loads into it).
 //   - Redis: a [[factory.repo]] whose copies use Redis offsets (UsesRedis), at
-//     the address its env names (RedisOf: REDIS_URL, else REDIS_HOST and
-//     REDIS_PORT); and a [[pool]] of the same repository, whose slots share
-//     that Redis (the review side names no Redis of its own). A repository
-//     that uses Redis and names none checks none.
+//     the address its env names; a repository that uses Redis and names none
+//     checks none. Its [[pool]]'s slots share that Redis, through the union.
+//   - Postgres: none (no key of a section names it); only a list does.
+//
+// Where each listens:
+//   - MySQL: the DSN both daemons open ($MAGNUM_MYSQL_DSN, else
+//     mysqlx.DefaultDSN: MySQLAt).
+//   - Redis: config.RedisOf (REDIS_URL, else REDIS_HOST and REDIS_PORT) of the
+//     section's env, else, when listed, of the other section's, else
+//     127.0.0.1:6379.
+//   - Postgres: config.PostgresOf (PGHOST and PGPORT, never DATABASE_URL) of
+//     the section's env, else of the other section's, else 127.0.0.1:5432.
 //
 // It imports neither daemon's engine, nor the slots.
 package services
 
 import (
-	"cmp"
 	"errors"
-	"fmt"
 	"net"
-	"net/url"
 	"slices"
-	"strconv"
-	"strings"
 
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/mysqlx"
@@ -38,13 +43,14 @@ import (
 
 // The kinds of service the check knows (Service.Kind).
 const (
-	KindMySQL = "MySQL"
-	KindRedis = "Redis"
+	KindMySQL    = "MySQL"
+	KindRedis    = "Redis"
+	KindPostgres = "Postgres"
 )
 
-// Service is one service of the machine: its kind (KindMySQL, KindRedis) and
-// where it listens, a network (tcp or unix) and an address (host:port, or a
-// socket's path).
+// Service is one service of the machine: its kind (KindMySQL, KindRedis,
+// KindPostgres) and where it listens, a network (tcp or unix) and an address
+// (host:port, or a socket's path).
 type Service struct {
 	Kind    string `json:"kind"`
 	Network string `json:"network"`
@@ -75,100 +81,140 @@ func MySQLAt(dsn string) (Service, error) {
 	return s, nil
 }
 
-// RedisEndpoint is a Redis server: its host and port, the user and the
-// password a URL gives, and whether it takes TLS (rediss://).
-type RedisEndpoint struct {
-	Host, Port, User, Pass string
-	TLS                    bool
-}
-
-// Addr is the Redis as host:port.
-func (ep RedisEndpoint) Addr() string { return ep.Host + ":" + ep.Port }
-
-// Service is the Redis as the check dials it.
-func (ep RedisEndpoint) Service() Service {
+// redisAt is the Redis ep as the check dials it: its address alone.
+func redisAt(ep config.RedisEndpoint) Service {
 	return Service{Kind: KindRedis, Network: "tcp", Addr: net.JoinHostPort(ep.Host, ep.Port)}
 }
 
-// RedisOf is the Redis a copy's env names: REDIS_URL (redis:// or rediss://,
-// its host and port, 6379 by default, and its user and password), else
-// REDIS_HOST and REDIS_PORT (one of them at least; the other is 127.0.0.1 or
-// 6379). An env that names none, or a value that does not parse, is an error:
-// a flush of a Redis the factory cannot name could empty the databases of
-// another Redis's tenants, magnum's review slots among them.
-func RedisOf(env map[string]string) (RedisEndpoint, error) {
-	port := func(p string) (string, error) {
-		if n, err := strconv.Atoi(p); err != nil || n < 1 || n > 65535 {
-			return "", fmt.Errorf("%q is no port", p)
-		}
-		return p, nil
-	}
-	if raw := strings.TrimSpace(env["REDIS_URL"]); raw != "" {
-		u, err := url.Parse(raw)
-		if err != nil || (u.Scheme != "redis" && u.Scheme != "rediss") || u.Hostname() == "" {
-			return RedisEndpoint{}, errors.New("REDIS_URL in the copy's env is not a redis:// or rediss:// URL with a host")
-		}
-		ep := RedisEndpoint{Host: u.Hostname(), Port: "6379", TLS: u.Scheme == "rediss"}
-		if p := u.Port(); p != "" {
-			if ep.Port, err = port(p); err != nil {
-				return RedisEndpoint{}, fmt.Errorf("REDIS_URL in the copy's env: %w", err)
-			}
-		}
-		if u.User != nil {
-			ep.User = u.User.Username()
-			ep.Pass, _ = u.User.Password()
-		}
-		return ep, nil
-	}
-	host, p := strings.TrimSpace(env["REDIS_HOST"]), strings.TrimSpace(env["REDIS_PORT"])
-	if host == "" && p == "" {
-		return RedisEndpoint{}, errors.New("the copy's env names no Redis: set REDIS_URL (or REDIS_HOST and REDIS_PORT) in its " +
-			"[[factory.repo]] env, the Redis its databases are on")
-	}
-	ep := RedisEndpoint{Host: cmp.Or(host, "127.0.0.1"), Port: "6379"}
-	if p != "" {
-		var err error
-		if ep.Port, err = port(p); err != nil {
-			return RedisEndpoint{}, fmt.Errorf("REDIS_PORT in the copy's env: %w", err)
+// The addresses a listed Redis and a listed Postgres take when no env of
+// their repository names one.
+const (
+	defaultRedis    = "127.0.0.1:6379"
+	defaultPostgres = "127.0.0.1:5432"
+)
+
+// redisListed is the Redis a section lists: the first of envs that names one
+// (config.RedisOf: the section's own env, then its repository's other
+// section's), else defaultRedis. Only the check takes the default: the
+// factory's flush still refuses a Redis no env names.
+func redisListed(envs ...map[string]string) Service {
+	for _, env := range envs {
+		if ep, err := config.RedisOf(env); err == nil {
+			return redisAt(ep)
 		}
 	}
-	return ep, nil
+	return Service{Kind: KindRedis, Network: "tcp", Addr: defaultRedis}
 }
 
-// ForFactoryRepo is what r's copies need: mysql when r names databases (a
-// zero mysql, a DSN the check cannot dial, is none), and the Redis its
-// highest copy's env names when its copies use Redis offsets (none when the
-// env names no Redis).
-func ForFactoryRepo(r config.FactoryRepo, mysql Service) []Service {
-	var out []Service
+// postgresListed is the Postgres a section lists: the first of envs that
+// names one (config.PostgresOf: PGHOST and PGPORT, never DATABASE_URL), else
+// defaultPostgres.
+func postgresListed(envs ...map[string]string) Service {
+	for _, env := range envs {
+		if network, addr, err := config.PostgresOf(env); err == nil {
+			return Service{Kind: KindPostgres, Network: network, Addr: addr}
+		}
+	}
+	return Service{Kind: KindPostgres, Network: "tcp", Addr: defaultPostgres}
+}
+
+// section is one section of a repository's config as the map reads it: the
+// services it lists (nil: unset), what it needs when it lists none (its
+// inference), and its env.
+type section struct {
+	listed   []string
+	inferred []Service
+	env      map[string]string
+}
+
+// poolSection is pool's section: it infers mysql when it names databases.
+func poolSection(pool config.Pool, mysql Service) section {
+	s := section{listed: pool.Services, env: pool.ServiceEnv()}
+	if len(pool.Databases) > 0 && mysql.Valid() {
+		s.inferred = append(s.inferred, mysql)
+	}
+	return s
+}
+
+// factorySection is r's section: it infers mysql when it names databases,
+// and the Redis its env names when its copies use Redis offsets (none when
+// the env names none).
+func factorySection(r config.FactoryRepo, mysql Service) section {
+	s := section{listed: r.Services, env: r.ServiceEnv()}
 	if len(r.Databases) > 0 && mysql.Valid() {
-		out = append(out, mysql)
+		s.inferred = append(s.inferred, mysql)
 	}
 	if r.UsesRedis() {
-		if ep, err := RedisOf(r.CopyEnv(r.LastCopy())); err == nil {
-			out = append(out, ep.Service())
+		if ep, err := config.RedisOf(s.env); err == nil {
+			s.inferred = append(s.inferred, redisAt(ep))
+		}
+	}
+	return s
+}
+
+// own is what s needs by itself: the services it lists, each at its address
+// (mysql for mysql, a zero one being none; a Redis or a Postgres from s's
+// env, else other's, the repository's other section's, else the default),
+// or, when it lists none, its inference.
+func (s section) own(mysql Service, other map[string]string) []Service {
+	if s.listed == nil {
+		return s.inferred
+	}
+	var out []Service
+	for _, name := range s.listed {
+		var svc Service
+		switch name {
+		case config.ServiceMySQL:
+			svc = mysql
+		case config.ServiceRedis:
+			svc = redisListed(s.env, other)
+		case config.ServicePostgres:
+			svc = postgresListed(s.env, other)
+		}
+		out = join(out, []Service{svc})
+	}
+	return out
+}
+
+// both is what a repository with sections a and b needs: the union of each
+// one's own, a's first. A repository with no b has a zero one, which needs
+// nothing.
+func both(a, b section, mysql Service) []Service {
+	return join(a.own(mysql, b.env), b.own(mysql, a.env))
+}
+
+// join adds to out each of svcs it lacks that the check can dial.
+func join(out, svcs []Service) []Service {
+	for _, s := range svcs {
+		if s.Valid() && !slices.Contains(out, s) {
+			out = append(out, s)
 		}
 	}
 	return out
 }
 
-// ForPool is what pool's slots need: mysql when the pool names databases,
-// and the Redis the [[factory.repo]] of the same repository names, when its
-// copies use Redis: the slots share it (the pool names no Redis of its own).
+// ForFactoryRepo is what r's copies need: its repository's services, those r
+// needs by itself (its services, else its inference) joined with those its
+// repository's [[pool]] needs by itself. mysql is the machine's MySQL (zero,
+// a DSN the check cannot dial, is none).
+func ForFactoryRepo(cfg *config.Config, r config.FactoryRepo, mysql Service) []Service {
+	var pool section
+	if p := cfg.PoolFor(r.Repo); p != nil {
+		pool = poolSection(*p, mysql)
+	}
+	return both(factorySection(r, mysql), pool, mysql)
+}
+
+// ForPool is what pool's slots need: its repository's services, those the
+// pool needs by itself (its services, else its inference) joined with those
+// its repository's [[factory.repo]] needs by itself, whose Redis the slots
+// share.
 func ForPool(cfg *config.Config, pool config.Pool, mysql Service) []Service {
-	var out []Service
-	if len(pool.Databases) > 0 && mysql.Valid() {
-		out = append(out, mysql)
+	var repo section
+	if r, ok := cfg.FactoryRepo(pool.Repo); ok {
+		repo = factorySection(r, mysql)
 	}
-	for _, r := range cfg.Factory.Repos {
-		if !strings.EqualFold(r.Repo, pool.Repo) || !r.UsesRedis() {
-			continue
-		}
-		if ep, err := RedisOf(r.CopyEnv(r.LastCopy())); err == nil && !slices.Contains(out, ep.Service()) {
-			out = append(out, ep.Service())
-		}
-	}
-	return out
+	return both(poolSection(pool, mysql), repo, mysql)
 }
 
 // Need is a service and the repositories whose work needs it, in the
@@ -192,12 +238,12 @@ func PoolNeeds(cfg *config.Config, mysql Service) []Need {
 	return out
 }
 
-// FactoryNeeds are the services the factory's repositories need, each with
-// its repositories.
+// FactoryNeeds are the services the factory's repositories need (their
+// [[pool]]'s among them), each with its repositories.
 func FactoryNeeds(cfg *config.Config, mysql Service) []Need {
 	var out []Need
 	for _, r := range cfg.Factory.Repos {
-		out = addNeeds(out, r.Repo, ForFactoryRepo(r, mysql))
+		out = addNeeds(out, r.Repo, ForFactoryRepo(cfg, r, mysql))
 	}
 	return out
 }
