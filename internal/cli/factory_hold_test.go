@@ -15,6 +15,7 @@ import (
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/services"
+	"github.com/zhuravel/magnum/internal/textx"
 )
 
 // holdStatusTasks seeds the factory's registry with the tasks the hold
@@ -141,9 +142,10 @@ func TestFactoryStatusSaysADownServiceNeedsYou(t *testing.T) {
 		t.Fatalf("exit %d, stderr %s", code, dt.stderr)
 	}
 	out := dt.stdout.String()
-	actContains(t, out, "needs you: MySQL on 127.0.0.1:3306 refuses since "+inspClock(time.Now(), since)+
+	at := textx.Clock(since, time.Now()) // the code's own formatter, the one form of a down period's since
+	actContains(t, out, "needs you: MySQL on 127.0.0.1:3306 refuses since "+at+
 		": start it in your database app; every task and the fixes of example/shop wait for it",
-		"held: MySQL on 127.0.0.1:3306 refuses (since "+inspClock(time.Now(), since)+")")
+		"held: MySQL on 127.0.0.1:3306 refuses (since "+at+")")
 	if strings.Contains(out, "held: infra:") {
 		t.Fatalf("the service's hold printed as an infrastructure hold:\n%s", out)
 	}

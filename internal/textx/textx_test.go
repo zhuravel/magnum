@@ -120,6 +120,21 @@ func TestClockSaysTheTimeOfDayTodayAndTheDateOtherwise(t *testing.T) {
 	}
 }
 
+// Just after local midnight a since of 25 minutes before is yesterday's,
+// and says its date: the factory status's needs-you line and its task
+// rows' held line read it alike (one formatter), whatever the test's zone.
+// The clock is the zone's own 00:06, never a zone literal.
+func TestClockJustAfterMidnightSaysYesterdaysDate(t *testing.T) {
+	now := time.Date(2026, time.November, 24, 0, 6, 0, 0, time.Local)
+	since := now.Add(-25 * time.Minute)
+	if got := Clock(since, now); got != "Nov 23 23:41" {
+		t.Fatalf("Clock(%s, %s) = %q, want %q", since, now, got, "Nov 23 23:41")
+	}
+	if got := Clock(now.Add(-6*time.Minute), now); got != "00:00" {
+		t.Fatalf("midnight itself %q, want today's 00:00", got)
+	}
+}
+
 func TestFoldLoginDropsCaseAtAndBotSuffix(t *testing.T) {
 	cases := map[string]string{
 		"zhuravel":          "zhuravel",

@@ -106,6 +106,19 @@ func TestTheLineNamesTheServiceTheFixAndWhatWaits(t *testing.T) {
 	}
 }
 
+// The needs-you line read 6 minutes after local midnight of a period that
+// began 25 minutes before says yesterday's date, as every since of a down
+// period does (textx.Clock): `magnum factory status` showed "Tue 23:41"
+// there while its task rows said "Nov 23 23:41", and its test failed for
+// those 25 minutes of each day.
+func TestTheLineJustAfterMidnightSaysYesterdaysDate(t *testing.T) {
+	now := time.Date(2026, time.November, 24, 0, 6, 0, 0, time.Local)
+	got := Line(Down(mysql, CauseRefuses), now.Add(-25*time.Minute), now, Waits("every task and the fixes", []string{"example/shop"}))
+	if want := "MySQL on 127.0.0.1:3306 refuses since Nov 23 23:41: start it in your database app; every task and the fixes of example/shop wait for it"; got != want {
+		t.Fatalf("the line %q, want %q", got, want)
+	}
+}
+
 // A period that began on another day says its date (textx.Clock, the one
 // form of a down period's since): one 8 days old never reads as this week's
 // weekday.
