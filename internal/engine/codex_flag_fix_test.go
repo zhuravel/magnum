@@ -52,11 +52,13 @@ func codexFixRole(h *harness) { h.fixRole().Kind = "codex" }
 // role runs on Codex is refused, naming the flag, and no fixer starts; the
 // same PR's fix with a Claude fix role starts as before.
 func TestTheEnginesFixRefusesAFlaggedKindsFixRole(t *testing.T) {
-	h, _ := fixHarness(t, codexFixRole)
+	h, hgit := fixHarness(t, codexFixRole)
 	pr := fixablePR(h, "zhuravel", map[string]int{"P2": 1})
 	if err := h.e.setCodexFlag(h.ctx, pr.ID, CodexFlag{Kind: "codex", At: h.clock.Now(), By: "round 1", Fallback: "claude-judge"}); err != nil {
 		t.Fatal(err)
 	}
+	// A fixer that ends its turn at once, so a fix that wrongly starts ends.
+	fixer(h, hgit, "", func(run store.Run) string { return fixReport(run.ID, "nothing", fixReplied, "none") })
 	id := h.fix(FixPayload{})
 	h.handle()
 	r := h.request(id)

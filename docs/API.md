@@ -14346,45 +14346,50 @@ type LocalCase struct {
 	TaskID                                                               int64
 	Work                                                                 int64
 	Repo, Base                                                           string
+	PR                                                                   int
 	Env                                                                  map[string]string
 	ScratchRoot                                                          string
 	NoNotes                                                              bool
 	Remerge                                                              bool
 	RemergeDiff                                                          string
 }
-    LocalCase is one round of the factory's local review: magnum's full
-    review of a change in the task's copy, as a blind dry run, before
-    any PR exists (docs/superpowers/specs/2026-11-03-factory-design.md,
-    section 6.5). Checkout is the copy, BaseSHA and HeadSHA the change's ends,
-    Branch its branch, Title (with the Jira key), Body and TicketMD what the
-    judge reads from files instead of GitHub; Body is the factory's own plan,
-    not a person's description, and AnswersMD the operator's answers to the
-    factory's questions (the task's answers.md, "" when it has none), the only
-    statement of intent a person made: they follow the ticket in the ticket file
-    under one fixed heading. Watch is the repository's [[watch]], whose review
-    roles round 1 runs, Roles the roles of this round and Round its number,
-    from 1. TaskID is the task whose change it is and Repo its repository
-    (owner/name): the round's synthetic PR number (LocalNumber) and its scratch
-    directory (LocalRoot) come from them. Base is the base branch ("" = master),
-    Env the round's environment (engine.LocalRound.Env): the factory gives
-    the copy's, the one its agents get in it; the replay of a local case
-    (RunCase) the per-PR worktree env of the synthetic number, never a copy's.
-    The factory's LocalReviewer takes it. A replay of the round as an eval
-    case (RunCase of a local case) sets ScratchRoot, where the round's scratch
-    directory goes instead of the task's directory (LocalRoot), and NoNotes,
-    which withholds the repository notes (Options.NoNotes); the factory sets
-    neither. Remerge marks the factory's narrow round of a base merge: HeadSHA
-    merges the base into a head the local review passed, Roles holds the judge
-    alone, and it takes RemergeDiff, the merge's remerge diff the factory made
-    in a repository of its own (gitx.Isolated: none of the copy's attributes
-    or merge drivers apply), as the diff and the review boundary; RunLocal
-    writes it as the round's remerge.diff (engine.LocalRound.RemergeFile),
-    and a narrow round without it never starts. Work, in place of TaskID,
-    marks a fix cycle's local round on a PR's fix work (DECISIONS "A fix
-    cycle's local rounds"): the change is the fixer's commits on the PR's head
-    in its fix checkout, the round's synthetic number is LocalWorkNumber(Work,
-    Round), and its scratch directory goes in ScratchRoot, the PR work's folder,
-    which such a round needs.
+    LocalCase is one round of the factory's local review: magnum's full review
+    of a change in the task's copy, as a blind dry run, before any PR exists
+    (docs/superpowers/specs/2026-11-03-factory-design.md, section 6.5). Checkout
+    is the copy, BaseSHA and HeadSHA the change's ends, Branch its branch,
+    Title (with the Jira key), Body and TicketMD what the judge reads from
+    files instead of GitHub; Body is the factory's own plan, not a person's
+    description, and AnswersMD the operator's answers to the factory's
+    questions (the task's answers.md, "" when it has none), the only statement
+    of intent a person made: they follow the ticket in the ticket file under
+    one fixed heading. Watch is the repository's [[watch]], whose review roles
+    round 1 runs, Roles the roles of this round and Round its number, from 1.
+    TaskID is the task whose change it is and Repo its repository (owner/name):
+    the round's synthetic PR number (LocalNumber) and its scratch directory
+    (LocalRoot) come from them. Base is the base branch ("" = master), Env the
+    round's environment (engine.LocalRound.Env): the factory gives the copy's,
+    the one its agents get in it; the replay of a local case (RunCase) the
+    per-PR worktree env of the synthetic number, never a copy's. The factory's
+    LocalReviewer takes it. A replay of the round as an eval case (RunCase
+    of a local case) sets ScratchRoot, where the round's scratch directory
+    goes instead of the task's directory (LocalRoot), and NoNotes, which
+    withholds the repository notes (Options.NoNotes); the factory sets neither.
+    Remerge marks the factory's narrow round of a base merge: HeadSHA merges
+    the base into a head the local review passed, Roles holds the judge alone,
+    and it takes RemergeDiff, the merge's remerge diff the factory made in a
+    repository of its own (gitx.Isolated: none of the copy's attributes or merge
+    drivers apply), as the diff and the review boundary; RunLocal writes it
+    as the round's remerge.diff (engine.LocalRound.RemergeFile), and a narrow
+    round without it never starts. Work, in place of TaskID, marks a fix cycle's
+    local round on a PR's fix work (DECISIONS "A fix cycle's local rounds"):
+    the change is the fixer's commits on the PR's head in its fix checkout,
+    the round's synthetic number is LocalWorkNumber(Work, Round), and its
+    scratch directory goes in ScratchRoot, the PR work's folder, which such a
+    round needs. PR is the number of the real PR of Repo whose work the round
+    reviews (a fix cycle's, a published task's; 0 for none): RunLocal starts
+    no round with a role of the kind that PR's Codex flag in the live registry
+    names (DECISIONS "The factory never runs Codex on a PR magnum flagged"),
+    whatever asked for it.
 
 type LocalFinding struct {
 	Severity, Title, Path    string
@@ -14462,6 +14467,7 @@ type LocalResult struct {
 	Number                      int
 	Tag, Scratch                string
 	Refused                     string
+	RefusedRole, RefusedRun     string
 	Missing                     []string
 	MissingStatus               map[string]string
 	MissingDetail               string
@@ -14478,14 +14484,15 @@ type LocalResult struct {
     counts of the earlier findings still open, the findings themselves, and the
     round's number. Number, Tag and Scratch are the round's synthetic PR number,
     its agents' tag and its scratch directory; Refused the agent kind whose
-    provider refused the round (OutcomeRefused: "codex" for a Codex warning);
-    Missing the reviewer roles whose report the judge went without (a lost pane,
-    a timeout), MissingStatus each one's report status (a pipeline report
-    status, or the health kind its pane showed: usage_limit, login_required,
-    ...), and MissingDetail the report detail of the first of them, in name
-    order, that carries its pane's error line (an agent that died at its launch:
-    agents.PaneErrorOf reads it), "" when none does; Error why a round that did
-    not finish ended, in the round's words.
+    provider refused the round (OutcomeRefused: "codex" for a Codex warning),
+    RefusedRole and RefusedRun the role and the run it refused ("" when the
+    round does not say); Missing the reviewer roles whose report the judge went
+    without (a lost pane, a timeout), MissingStatus each one's report status (a
+    pipeline report status, or the health kind its pane showed: usage_limit,
+    login_required, ...), and MissingDetail the report detail of the first of
+    them, in name order, that carries its pane's error line (an agent that died
+    at its launch: agents.PaneErrorOf reads it), "" when none does; Error why a
+    round that did not finish ended, in the round's words.
 
 func ParseLocalResult(data []byte) LocalResult
     ParseLocalResult reads a judge's result file (the skill's section 8 JSON)

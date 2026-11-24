@@ -599,66 +599,76 @@ func notesHashes(scratch paths.Layout, owner, repo string) map[string]string {
 }
 
 // liveFlag is why case ec is not replayed when the live registry holds a
-// Codex flag for its PR (store.KVPRCodexFlag; "" = none): the flag's
-// sentence, or why the registry could not say, which refuses the case too
-// (a flag that cannot be read counts). Without Deps.Store the registry
-// file is opened read-only, never created; a registry that is not there,
-// or does not know the PR, holds no flag.
+// Codex flag for its PR (store.KVPRCodexFlag, read by prFlag; "" = none):
+// the flag's sentence, or why the registry could not say, which refuses the
+// case too (a flag that cannot be read counts).
 func liveFlag(ctx context.Context, d Deps, ec eval.Case) string {
-	cannot := func(err error) string {
+	f, ok, err := prFlag(ctx, d, ec.Owner, ec.Repo, ec.Number)
+	switch {
+	case err != nil:
 		return "the registry cannot say whether Codex flagged " + ec.PR + " (" + err.Error() + "), so the case is not replayed"
+	case !ok:
+		return ""
 	}
+	return f.Sentence(ec.PR)
+}
+
+// prFlag is the Codex flag the live registry holds for PR number of
+// owner/repo (store.KVPRCodexFlag; ok false: none), read only: Deps.Store's,
+// else the registry file opened read-only, never created. A registry that
+// is not there, or does not know the repository or the PR, holds no flag; a
+// record that cannot be parsed is a flag still (engine.ParseCodexFlag); an
+// error is a read that failed, which its callers take as a flag they could
+// not read.
+func prFlag(ctx context.Context, d Deps, owner, repo string, number int) (engine.CodexFlag, bool, error) {
 	if d.Store != nil {
-		repo, err := d.Store.RepoByFullName(ctx, ec.Owner+"/"+ec.Repo)
+		r, err := d.Store.RepoByFullName(ctx, owner+"/"+repo)
 		if errors.Is(err, store.ErrNotFound) {
-			return ""
+			return engine.CodexFlag{}, false, nil
 		}
 		if err != nil {
-			return cannot(err)
+			return engine.CodexFlag{}, false, err
 		}
-		pr, err := d.Store.PRByRepoNumber(ctx, repo.ID, ec.Number)
+		pr, err := d.Store.PRByRepoNumber(ctx, r.ID, number)
 		if errors.Is(err, store.ErrNotFound) {
-			return ""
+			return engine.CodexFlag{}, false, nil
 		}
 		if err != nil {
-			return cannot(err)
+			return engine.CodexFlag{}, false, err
 		}
 		v, ok, err := d.Store.GetKV(ctx, store.KVPRCodexFlag(pr.ID))
-		switch {
-		case err != nil:
-			return cannot(err)
-		case !ok:
-			return ""
+		if err != nil || !ok {
+			return engine.CodexFlag{}, false, err
 		}
-		return engine.ParseCodexFlag(v).Sentence(ec.PR)
+		return engine.ParseCodexFlag(v), true, nil
 	}
 	path := d.Layout.DB()
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
-		return ""
+		return engine.CodexFlag{}, false, nil
 	}
 	db, err := sql.Open("sqlite", readOnlyDSN(path))
 	if err != nil {
-		return cannot(err)
+		return engine.CodexFlag{}, false, err
 	}
 	defer db.Close()
 	var id int64
 	err = db.QueryRowContext(ctx, `SELECT p.id FROM prs p JOIN repos r ON r.id = p.repo_id
-WHERE lower(r.owner) = lower(?) AND lower(r.name) = lower(?) AND p.number = ?`, ec.Owner, ec.Repo, ec.Number).Scan(&id)
+WHERE lower(r.owner) = lower(?) AND lower(r.name) = lower(?) AND p.number = ?`, owner, repo, number).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
-		return ""
+		return engine.CodexFlag{}, false, nil
 	}
 	if err != nil {
-		return cannot(err)
+		return engine.CodexFlag{}, false, err
 	}
 	var v string
 	err = db.QueryRowContext(ctx, "SELECT value FROM kv WHERE key = ?", store.KVPRCodexFlag(id)).Scan(&v)
 	if errors.Is(err, sql.ErrNoRows) {
-		return ""
+		return engine.CodexFlag{}, false, nil
 	}
 	if err != nil {
-		return cannot(err)
+		return engine.CodexFlag{}, false, err
 	}
-	return engine.ParseCodexFlag(v).Sentence(ec.PR)
+	return engine.ParseCodexFlag(v), true, nil
 }
 
 // readOnlyDSN opens the registry at path read-only, never creating it.
