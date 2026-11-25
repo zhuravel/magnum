@@ -628,8 +628,10 @@ alert. A task tied to the PR (its published PR, by `pr_links`) is marked never f
 next tick, and a task so marked keeps Codex off its PR's work. The check fails closed as magnum's does: a
 flag record that cannot be parsed is a flag, and a registry that cannot be read holds the PR's Codex work
 this time (`fix.waits`, said once), never runs it. The runtime refuses a fixer start, resume, compaction
-or prompt of the flagged kind whoever asks, and the local round's runner refuses a flagged kind's role on
-the PR's round, so nothing that forgets the check runs Codex. A Codex refusal in the factory's work on a PR
+or prompt of the flagged kind whoever asks, a fix round or a published task's round of its PR checks every
+source again right before its panes start (a task's round waits while one of its roles is of a kind kept
+off the PR), and the local round's runner refuses a flagged kind's role on the PR's round, so nothing that
+forgets the check runs Codex. A Codex refusal in the factory's work on a PR
 (a local round, a fixer) flags the PR at once: the factory marks the PR's work in its registry first, then
 asks magnum to flag the PR (`codex-flag` by `the factory`, with the refused role, run and head), then the
 loop ends needing you, nothing pushed, with one alert: `Codex refused the review as a cybersecurity risk:

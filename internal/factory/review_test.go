@@ -97,6 +97,9 @@ type fakeMagnum struct {
 	// and flagErr fails that read (failFlags).
 	flags   map[PRRef]engine.CodexFlag
 	flagErr error
+	// onBusy, when set, runs at each Busy read, outside the lock: a test's
+	// way in between a local round's choice of roles and its start.
+	onBusy func()
 }
 
 func (f *fakeMagnum) CodexFlags(_ context.Context, refs []PRRef) (map[PRRef]engine.CodexFlag, error) {
@@ -230,8 +233,12 @@ func (f *fakeMagnum) OwnPRs(context.Context) ([]PRState, error) {
 
 func (f *fakeMagnum) Busy(context.Context) (bool, string, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.busy != "", f.busy, nil
+	busy, on := f.busy, f.onBusy
+	f.mu.Unlock()
+	if on != nil {
+		on()
+	}
+	return busy != "", busy, nil
 }
 
 func (f *fakeMagnum) PRStates(_ context.Context, refs []PRRef) (map[PRRef]PRState, error) {

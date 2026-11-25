@@ -29,7 +29,9 @@ package factory
 //     refuses it, so a call site that forgets the first fails closed: the
 //     runtime's every fixer start, resume, compaction and prompt
 //     (runtime.Runtime.GuardFixers: fixerMay), a fix cycle's local round
-//     right before it runs (roundOff), and the local round's runner
+//     right before it runs (roundOff), a task's round of its published PR
+//     at its wait and right before it runs (roundOff too: every source, not
+//     the task's own mark alone), and the local round's runner
 //     (evalrun.LocalCase.PR: magnum's flag).
 //   - A refusal of an agent of the PR's work (a fix cycle's local round, a
 //     fixer) writes the factory's mark first, then asks magnum to flag the
@@ -360,12 +362,18 @@ func (e *Engine) fixerMay(ctx context.Context, work int64, role config.Role) err
 	return nil
 }
 
-// roundOff is why fix round c, of PR c.PR's work, may not run now: one of
+// roundOff is why a local round with roles, of PR number of repo's work
+// (a fix cycle's, or a task's of its published PR), may not run now: one of
 // its roles is of a kind off the PR's work (the flag's words), or of Codex
-// while whether the PR is flagged cannot be read; "" when it may. The
-// round's last step before it runs (runFixRound) and the tick's look at the
-// rounds in flight (cancelOffRounds) ask it.
+// while whether the PR is flagged cannot be read; "" when it may, and for a
+// round of no PR (number 0). A fix round's last step before it runs
+// (launchFixRound), a task's round's wait (reviewWait) and its last step
+// (launchRound), and the tick's look at the fix rounds in flight
+// (cancelOffRounds) ask it.
 func (e *Engine) roundOff(ctx context.Context, repo string, number int, roles []string) string {
+	if number <= 0 {
+		return ""
+	}
 	o := e.prOffOf(ctx, PRRef{Repo: repo, Number: number})
 	for _, name := range roles {
 		r, ok := e.cfg.RoleByNameOrAlias(nil, name)

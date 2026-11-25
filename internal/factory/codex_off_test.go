@@ -7,6 +7,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -709,5 +710,109 @@ func TestTheFactoryScreensPRRowNamesTheCodexFlag(t *testing.T) {
 		if want != "" && w.help != "" && !strings.HasSuffix(w.help, " · "+want) {
 			t.Fatalf("#%d's help line %q, want the flag named", ref.Number, w.help)
 		}
+	}
+}
+
+// publishedRound ties review task task to its published PR example/shop#7
+// (pr_links and its pr_number, the live shape), so its rounds name the PR.
+func (r *reviewRig) publishedRound(task registry.Task) registry.Task {
+	r.t.Helper()
+	if err := r.reg.LinkPR(r.ctx, registry.PRLink{TaskID: task.ID, Repo: "example/shop", Number: 7}); err != nil {
+		r.t.Fatal(err)
+	}
+	if err := r.reg.TransitionTask(r.ctx, task.ID, nil, "", func(u *registry.TaskUpdate) { u.Set("pr_number", 7) }); err != nil {
+		r.t.Fatal(err)
+	}
+	return r.reload(task.ID)
+}
+
+// markShop writes the factory's own mark (codex-judge's refused run) on
+// example/shop#7's work, as a refused fix round does, with no flag of
+// magnum's.
+func (h *harness) markShop() {
+	h.t.Helper()
+	w, err := h.reg.EnsurePRWork(h.ctx, shopPR.Repo, shopPR.Number)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	m := fixwork.CodexMark{Kind: config.KindCodex, Role: "codex-judge", Run: "r-local-1", Head: headB, At: t0}
+	if _, _, err := h.reg.MarkCodex(h.ctx, w.ID, m); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+// A published task's round of its PR reads every source that keeps a kind
+// off the PR's work before it starts, as a fix round does, not magnum's
+// flag alone (the runner's): a mark of the factory's on the PR's work that
+// lands once the round's roles were chosen (its task not marked yet) holds
+// the round at its wait, naming the mark, and no pane starts; the next
+// tick marks the task never for Codex, and the round runs without Codex.
+func TestAPublishedTasksRoundWaitsOnAMarkOfItsPRsWork(t *testing.T) {
+	r := newReviewRig(t, result())
+	task, _ := r.reviewTask("PR-12381")
+	task = r.publishedRound(task)
+	var once sync.Once
+	r.magnum.mu.Lock()
+	r.magnum.onBusy = func() { once.Do(r.markShop) } // the round's wait, after its roles
+	r.magnum.mu.Unlock()
+	const words = "the local review's round waits: codex-judge runs on Codex, and example/shop#7 is flagged (Codex flagged by the factory · " +
+		"judge claude-judge): Codex never works on it again; the factory's own mark on the PR's work keeps it off until magnum's flag of the " +
+		"PR reads back"
+	r.run(4, func() bool { return r.reload(task.ID).WaitsWhat == words })
+	if got := r.reload(task.ID); got.WaitsWho != waitReview || got.WaitsWhat != words {
+		t.Fatalf("the task waits %s: %q, want the round held naming the mark", got.WaitsWho, got.WaitsWhat)
+	}
+	if calls := r.rv.calls(); len(calls) != 0 {
+		t.Fatalf("a round started on the marked PR: %+v", calls)
+	}
+	if evs := r.events(task.ID, "review"); slices.ContainsFunc(evs, func(ev registry.Event) bool { return ev.Phase == registry.PhaseBegin }) {
+		t.Fatalf("review events %+v, want no round begun", evs)
+	}
+	r.run(6, func() bool { return len(r.rv.calls()) > 0 })
+	if !r.reload(task.ID).CodexNever {
+		t.Fatal("the mark of the task's PR's work did not mark the task never for Codex")
+	}
+	calls := r.rv.calls()
+	if len(calls) != 1 {
+		t.Fatalf("local rounds %d, want the held one run", len(calls))
+	}
+	wantNoCodex(t, r.cfg, calls[0])
+	if calls[0].PR != 7 {
+		t.Fatalf("the round names PR %d, want the task's", calls[0].PR)
+	}
+}
+
+// The last check before a task's round of a real PR starts its panes
+// refuses a role of a kind off the PR's work, whatever chose the roles: a
+// round launched with Codex roles while the PR's work holds the factory's
+// mark (no flag of magnum's, the task not marked) starts no pane, writes
+// nothing and runs again in its cycle.
+func TestATasksRoundLaunchedWithAKindOffItsPRStartsNoPane(t *testing.T) {
+	r := newReviewRig(t, result())
+	task, head := r.reviewTask("PR-12382")
+	task = r.publishedRound(task)
+	r.markShop()
+	cy, err := r.reg.BeginCycle(r.ctx, task.ID, head, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lc := evalrun.LocalCase{HeadSHA: head, Roles: []string{"codex-review", "codex-judge"}, Round: 1, TaskID: task.ID, Repo: "example/shop", PR: 7}
+	r.e.launchRound(r.ctx, task, cy, lc, roundJudge{}, func() {})
+	r.e.waitBackground()
+	if calls := r.rv.calls(); len(calls) != 0 {
+		t.Fatalf("a round of Codex roles started on the marked PR: %+v", calls)
+	}
+	want := "round 1 (cycle 1) does not start: codex-review runs on Codex, and example/shop#7 is flagged (Codex flagged by the factory"
+	evs := r.events(task.ID, "review")
+	if !slices.ContainsFunc(evs, func(ev registry.Event) bool {
+		return ev.Phase == registry.PhaseFail && strings.HasPrefix(ev.Text, want)
+	}) {
+		t.Fatalf("review events %+v, want the round refused naming the mark", evs)
+	}
+	if rd := r.e.roundOf(task.ID); rd == nil || !rd.ended() || !rd.drained {
+		t.Fatalf("the round %+v, want it ended as a drain ends one: it runs again", rd)
+	}
+	if _, ok, err := readRoundResult(r.layout.FactoryTaskDir(task.ID), cy.N); err != nil || ok {
+		t.Fatalf("the refused round wrote a result (%v, %v)", ok, err)
 	}
 }

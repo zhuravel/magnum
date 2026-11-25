@@ -34795,6 +34795,18 @@ skill versions); people add theirs to the sections before it, at the end of the 
     of the PR reads back, or, magnum having refused the request, once `magnum codex-flag set <PR>` flags it; and the
     mark never for Codex of a task tied to the PR, which stays for good (`magnum codex-flag clear` does not lift it).
     Test, failing first: TestARefusalNamesWhatKeepsCodexOffAndWhatLiftsIt.
+  - A published task's round of its PR reads every source that keeps a kind off the PR's work before it starts (the
+    review of 5e93b2b2, P3-2). Its roles went by the task's own mark (reviewRoles), and its last check was the
+    runner's (evalrun's localFlagRefusal), which reads magnum's flag alone: between a refusal's mark on the PR's work
+    and magnum's flag reading back, a task round whose roles were chosen before the tick marked its task would start
+    Codex. Now through roundOff, as a fix round's: the round's wait (reviewWait) holds a round of a task with a PR while
+    one of its roles is of a kind off the PR's work (magnum's flag, the factory's mark on it, a marked task's), or of
+    Codex while that cannot be read (`review: the local review's round waits: …`, said once; the next tick marks the
+    task, codexPass, and the round runs without that kind), and the round's launch checks again right before its panes
+    start (launchRound: it writes nothing and runs again in its cycle, as after a drain). A round of no PR reads
+    nothing more. Rejected: carrying the off kinds in LocalCase, which the factory would fill when it chooses the
+    roles, so no later than the first layer, while evalrun cannot read the factory's registry. Tests, failing first:
+    TestAPublishedTasksRoundWaitsOnAMarkOfItsPRsWork, TestATasksRoundLaunchedWithAKindOffItsPRStartsNoPane.
 
 ## Learned rules
 
