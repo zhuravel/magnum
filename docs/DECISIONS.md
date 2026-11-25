@@ -35101,6 +35101,73 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestARefusedStageAgentOfAMarkedTaskTiedToAPRSinceAsksMagnumToFlagIt: a task Codex refused while it had no PR,
     then named by a PR work, asks magnum to flag that PR at the next refusal of its stage agent, with that refusal's
     role, run and head, and a third refusal asks nothing more. Test only.
+- **A factory task can be stacked on another's branch** (2026-11-25, the operator's request: two tasks of one
+  repository that started from the same master commit changed ten of the same files, and a merge of one's head into
+  the other's conflicted in two; the factory screen had no way to stack their PRs, and he chose to have the factory
+  learn it rather than a stack by hand). His rule stands: one PR by default, a stack only for a named hard reason,
+  here two tasks that change the same files and conflict. So a stack is his act alone (the task card's `s`,
+  `magnum factory stack <B> --on <A>`), never the factory's guess, and it is one task deep.
+  - B's base is a commit, A's settled head: the head of A's newest ready card (its local review passed there), or
+    A's PR's head on GitHub once it is published. Never A's branch tip, where A's writer may commit after its card,
+    and never a ref of B's copy: the copies are worktrees of one main clone, so B's pane can move A's refs. The stack
+    is a file in B's folder (stack.json: A's id, key and branch, the base, the base B's branch holds, the stack's end
+    once A merged), not a registry column: no reader needs it in a query, and the files of a task are where the
+    factory keeps what a task carries (rework.json, base-merge.json). No migration.
+  - One function per kind of read gives every reader B's base, so none is missed: upstreamOf (the branch and
+    base.json at startCoding, branchHead, and through it the proof's base run, the precheck and QA's change list),
+    changeStart in place of baseOnGitHub (the local rounds' diff, the ready card's diff, commits and conflicts, the
+    second opinion's width), the base merge's check (its trusted second parent A's head from stack.json, never
+    GitHub's base or origin/<base>), the prompts (BaseRef: the writer's start, the precheck's `{files}`, the PR
+    body's diff) and the publish. The round's base branch name (LocalCase.Base) stays the repository's: the roles
+    diff from the round's BaseSHA, and origin/<A's branch> need not exist before A is pushed.
+  - The merge into B reuses the unpublished task's base merge, not the fix loop's parent merge: at B's pass past its
+    coding stage with its stage idle (stageIdle, as an answer that changed the plan waits for), a clean merge is the
+    factory's own commit (merge-tree and commit-tree in a repository of its own with the copy's objects, by your
+    login's noreply address, then the copy fast-forwarded), and the coding stage runs the proof and the precheck at
+    it with no writer turn (rework.json of kind stack_merged: mergedChecks passes the stage on the checks alone; a
+    failure the writer can fix hands it the stage, its prompt naming the merge and what failed). A conflict is the
+    writer's turn, its prompt naming A's key, the head to merge (`git merge <sha>`, never A's branch), the files
+    and both plans; mergeProblem, sameConflict and mergesInARow bound it as they bound a merge of the base. The
+    local review then follows review_merge.go's check, never a fresh loop: a clean merge gets no round, a resolved
+    conflict the narrow judge round, anything else a full round (the 2026-11-13 decision's reason: a full round of
+    a merge alone costs about 1.5 hours). Rejected: the brief's "a fresh local review loop" after every merge, and
+    the factory's merge of a conflict with markers left for the writer.
+  - A later move of A's settled head reaches B the same way at B's next pass (stackMoved records it, with an event);
+    B's card is stale until then, and a push on it is refused and the card drawn again. After B's publish, A's
+    pushes reach B through B's fix loop's merge of its parent, which reads the base GitHub names for B's PR (A's
+    branch); a conflict there is the PR's conflict, which the look counts as work.
+  - A task marked never for Codex marks B at the stack, before any merge, with an event naming A (stackMark, again
+    at each of B's passes and follows, for a mark that comes later): once B holds A's code, B's Codex roles would read
+    what Codex refused in A. The mark stays after an unstack, as every mark stays; a B with a PR already asks magnum
+    to flag it (askTaskFlags), and one published later asks at its publish (askPublishedFlag).
+  - B's push is refused until A's PR exists (`waits for <A> to be pushed: it is stacked on it`); B's PR opens on A's
+    PR's branch, and the factory appends `Stacked on #<A>; review that first.` to its body itself, in magnum's words
+    (pr-body-stack.md: pr-body.md, which the card hashed, stays as it was).
+  - After A merges: GitHub retargets B's PR only when A's head branch is deleted, and after a squash merge B still
+    holds A's own commits while master holds their squash, so B's PR shows A's change as B's until B merges the new
+    base. An unpublished B's stack ends by itself (its base is the repository's again, and its next pass merges the
+    base GitHub reports, so its card shows B alone). For a published B the factory reads its PR on GitHub, retargets
+    it to the base when GitHub did not (`gh pr edit --base`, as your login, which opened it: GitHub.EditPRBase), and
+    queues its merge of the base at once as a merge-only fix loop, through the merge-parent request's own path
+    unbound, as `--yes` is (boundRequest, then the lane's mergeParent, by "magnum merge-parent (stack)": `[factory]
+    fix` off refuses it, and magnum's own fixer then has the PR).
+    That merge needs no y of yours: the fix loop's parent merge already pushes a clean merge without one, and a
+    conflict goes to the fixer as any merge of the parent does. A loop it cannot queue (the factory's fixes off for
+    the PR, magnum's registry not yet at the new base, which it waits for) is said once with `P`, and tried again
+    every 10 minutes. The stack line stays in B's PR body, now stale: an edit of the body is the operator's.
+  - An unstack before B's publish removes stack.json: before a merge nothing is left; after one B keeps A's merged
+    commits, so B's diff from the base carries both changes. The factory reverts nothing (a revert of a merge would
+    have to be reverted again when A lands); the y/N and unstacked.json say so, and the choice is yours: one PR that
+    carries both (your default of one PR), drop A, or send B back with a note.
+  - Tests, failing first: TestAStackedTaskMergesTheTaskBelowCleanlyWithNoWriterTurnAndNoRound,
+    TestAStackedTasksConflictWithTheTaskBelowGoesToItsWriterAndANarrowRound,
+    TestAStackedTasksPushWaitsForTheTaskBelowThenOpensOnItsBranch, TestAStackedTaskTakesTheTaskBelowsNewCardHeadNeverItsBranchTip,
+    TestAStackIsRefusedWhereItCannotHold, TestStackingOnATaskMarkedNeverForCodexMarksTheStackedTaskFirst,
+    TestAnUnstackRestoresTheBaseOrSaysWhatTheBranchKeeps, TestAStackedTaskWhoseTaskBelowMergedMergesTheBaseAndShowsItselfAlone,
+    TestAPublishedStackedPRIsRetargetedWhenGitHubDidNotAndMergesTheBase, TestTheCardsNameTheStackAndOfferItsKey
+    (internal/factory); TestTheTaskCardsStackKeyAsksYNAndSendsTheStack (internal/tui); TestFactoryStackAsksYNThenSendsTheRequest
+    (internal/cli). The factory install alone (`magnum factory install --drain`): the prompts, the request and the
+    screen's key; no file of magnum's engine changes, and no skill. No migration, no new key, no new dependencies.
 
 ## Learned rules
 

@@ -206,6 +206,18 @@ func (a *factoryActions) FinishReview(ctx context.Context, taskID int64) (tui.Ac
 	return a.send(ctx, factory.ReqFinishReview, factory.FinishReviewPayload{TaskID: taskID, Surface: screenSurface})
 }
 
+// Stack stacks a task on another (on), or with off undoes its stack, as
+// `magnum factory stack`: the screen asked its y/N first. A factory daemon
+// of an older build refuses the request as unknown: that becomes the
+// sentence that says how to start the daemon on this build.
+func (a *factoryActions) Stack(ctx context.Context, taskID, on int64, off bool) (tui.ActionResult, error) {
+	res, err := a.send(ctx, factory.ReqStack, factory.StackPayload{TaskID: taskID, On: on, Off: off, Surface: screenSurface})
+	if err != nil && strings.Contains(err.Error(), "unknown request kind") {
+		return res, errors.New("this factory daemon predates stacks: `magnum factory install --drain` starts it on this build")
+	}
+	return res, err
+}
+
 // Rate rates a published or a done task + (value 1) or − (-1) with the key of
 // a reason ("" for none), as the task card's + and − do; diffOpened is that
 // the screen showed you the task's diff first (RatePayload). The screen asks

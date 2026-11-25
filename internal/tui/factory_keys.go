@@ -1683,6 +1683,8 @@ func (m *factoryModel) taskCardKey(k string) (tea.Cmd, bool) {
 		return m.askAcceptQA(c), true
 	case finishKey:
 		return m.askFinish(c), true
+	case stackKey:
+		return m.askStack(c), true
 	case "+", "-", "−":
 		switch {
 		case !c.Rate: // a task at work is not rated: nothing happens

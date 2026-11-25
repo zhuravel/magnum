@@ -117,8 +117,10 @@ type DecidePayload struct {
 // of base...head), the branch, the PR's title, the copy a push frees (its
 // directory's name) and its path, the FLAGS lines (Flags.Lines, then a line
 // for each state QA did not reach), the local review's end and the changed
-// files, the flagged ones first (cardFilesOf), and the QA run that passed
-// at the head (qa-summary.json, its quotes left out), nil for none.
+// files, the flagged ones first (cardFilesOf), the QA run that passed at
+// the head (qa-summary.json, its quotes left out), nil for none, and the
+// stack the change starts from (stack.go: the task it is stacked on and
+// that task's settled head), nil for none.
 type ReadyCardFile struct {
 	Revision   int           `json:"revision"`
 	Drawn      time.Time     `json:"drawn"`
@@ -136,6 +138,7 @@ type ReadyCardFile struct {
 	Review     ReviewSummary `json:"review"`
 	Files      []CardFile    `json:"files"`
 	QA         *QAResult     `json:"qa,omitempty"`
+	Stack      *CardStack    `json:"stack,omitempty"`
 }
 
 // CardFile is one file the change of a ready card changes: its path, the
@@ -268,14 +271,21 @@ const (
 	reworkMergeBase = "merge_base"
 	reworkHeadMoved = "head_moved"
 	reworkAnswer    = "answer"
+	// reworkStackMerged is a clean merge of a stacked task's base the
+	// factory made itself (stack.go): the coding stage runs the checks at
+	// it with no writer turn (mergedChecks).
+	reworkStackMerged = "stack_merged"
 )
 
 // reworkRecord is rework.json: why the task is back at coding from its
 // card revision Card at Head: your send back (the key of its Reason and
 // the file of your Note, in the task's directory), a merge of Base
-// (origin/<base>) that conflicts in Conflicts, or a branch that moved from
-// Head, where the checks passed, to Moved. The coding stage's first prompt
-// names it (PromptData), and its pass sets it aside.
+// (origin/<base>, or a stacked task's base: Stack names the task it is
+// stacked on) that conflicts in Conflicts, the factory's clean merge of a
+// stacked task's base (BaseSHA) as Moved, whose checks failed there
+// (Checked, "" before they ran), or a branch that moved from Head, where
+// the checks passed, to Moved. The coding stage's first prompt names it
+// (PromptData), and its pass sets it aside.
 type reworkRecord struct {
 	Kind      string    `json:"kind"`
 	Reason    string    `json:"reason,omitempty"`
@@ -284,6 +294,8 @@ type reworkRecord struct {
 	BaseSHA   string    `json:"base_sha,omitempty"`
 	Conflicts []string  `json:"conflicts,omitempty"`
 	Moved     string    `json:"moved,omitempty"`
+	Stack     int64     `json:"stack,omitempty"`
+	Checked   string    `json:"checked,omitempty"`
 	Card      int       `json:"card"`
 	Head      string    `json:"head"`
 	At        time.Time `json:"at"`
@@ -348,16 +360,20 @@ const mergeWhy = "the base is not merged"
 // naming the base.
 func (e *Engine) mergeProblem(ctx context.Context, t registry.Task, c Copy, head string) (*endProblem, error) {
 	rw, ok := readRework(e.d.Layout.FactoryTaskDir(t.ID))
-	if !ok || rw.Kind != reworkMergeBase || rw.BaseSHA == "" || head == "" {
+	if !ok || (rw.Kind != reworkMergeBase && rw.Kind != reworkStackMerged) || rw.BaseSHA == "" || head == "" {
 		return nil, nil
 	}
 	merged, err := e.d.Git.IsAncestor(ctx, c.Path, rw.BaseSHA, head)
 	if err != nil || merged {
 		return nil, err
 	}
-	return &endProblem{file: "the branch", change: true, merge: rw.Base, why: fmt.Sprintf("%s: %s at %s is not in %s; merge it "+
+	what := rw.Base // origin/<base>, a ref the writer may merge; a stacked task's base is a commit
+	if rw.Stack > 0 || rw.Kind == reworkStackMerged {
+		what = rw.BaseSHA
+	}
+	return &endProblem{file: "the branch", change: true, merge: what, why: fmt.Sprintf("%s: %s at %s is not in %s; merge it "+
 		"(`git merge %s`, never a rebase), resolve the conflicts so that both changes hold, and commit the merge", mergeWhy, rw.Base,
-		short(rw.BaseSHA), t.Branch, rw.Base)}, nil
+		short(rw.BaseSHA), t.Branch, what)}, nil
 }
 
 // prTemplates are where a repository keeps its PR template, in GitHub's
@@ -605,6 +621,9 @@ func (e *Engine) runReady(ctx context.Context, t registry.Task, _ config.Factory
 		return false, err
 	}
 	if len(f.Conflicts) > 0 { // the card names them, and the writer merges the base (GitHub's commit) before you read one
+		if rec, ok := e.stackOf(t.ID); ok { // stack.go: a stacked task's base, never origin/<base>
+			return false, e.stageFailed(ctx, t, e.mergeTheStack(ctx, t, rec, f.baseSHA, rec.baseName(), f.Conflicts))
+		}
 		return false, e.stageFailed(ctx, t, e.mergeTheBase(ctx, t, card, "origin/"+baseOf(repo), f.baseSHA, f.Conflicts))
 	}
 	e.toOperator(ctx, t, fmt.Sprintf("%s (card %d): %s", readyWait, card.Revision, card.Title), "the ready card")
@@ -792,7 +811,7 @@ func (e *Engine) drawCard(ctx context.Context, t registry.Task, c Copy, now card
 	}
 	card := ReadyCardFile{Head: now.head, Base: now.base, Commits: now.commits, ReportHash: now.reportHash, DiffHash: now.diffHash, Branch: t.Branch,
 		Remote: cmp.Or(t.RemoteBranch, t.Branch), Title: prTitle(t, e.titleFormat(t.Repo)), Copy: filepath.Base(c.Path), CopyPath: c.Path, Flags: f.Lines(), Review: sum,
-		Files: files}
+		Files: files, Stack: e.cardStack(ctx, t)}
 	if res, ok := readQASummary(dir); ok && res.Head == now.head {
 		card.QA = qaForCard(res)
 		card.Flags = append(card.Flags, qaBlockedFlags(res.Blocked)...)
@@ -1010,6 +1029,9 @@ func (e *Engine) decide(ctx context.Context, p DecidePayload) error {
 		if _, why := e.readyProblem(t); why != "" {
 			e.redraw(ctx, t, why)
 			return errors.New("no ready card: " + why)
+		}
+		if why, err := e.stackPushRefusal(ctx, t, card); err != nil || why != "" { // stack.go: the task below is pushed first
+			return cmp.Or(err, errors.New(why))
 		}
 		if open, err := e.provisionalOpen(ctx, t); err != nil {
 			return err

@@ -229,11 +229,14 @@ type PRView struct {
 // ready card's flags read the base at (checkBaseMerge, baseOnGitHub),
 // never through a clone's remote config. IsRepoURL reports whether a git
 // remote URL is repo's on GitHub: the publish pushes only to such a URL
-// (pushTarget).
+// (pushTarget). EditPRBase retargets a PR to base, as the login that
+// opened it: a stacked task's PR once the task below it merged and GitHub
+// did not retarget it (followStacks).
 type GitHub interface {
 	CreatePR(ctx context.Context, repo, base, branch, title, bodyFile string) (PRView, error)
 	PRByBranch(ctx context.Context, repo, branch string) (PRView, bool, error)
 	ViewPR(ctx context.Context, repo string, number int) (PRView, error)
+	EditPRBase(ctx context.Context, repo string, number int, base string) error
 	ActiveLogin(ctx context.Context, repo string) (string, error)
 	MergeMethods(ctx context.Context, repo string) (MergeMethods, error)
 	BranchSHA(ctx context.Context, repo, branch string) (string, error)
@@ -1352,6 +1355,7 @@ func (e *Engine) Tick(ctx context.Context) error {
 		refs = e.publishedRefs(ctx, tasks)
 	}
 	states := e.followPRs(ctx, tasks, refs) // its moves are compare-and-set from published: a request's stop since wins
+	e.followStacks(ctx, tasks)              // stack.go: a published stacked PR once the task below it merged (the next tick's read)
 	stagings := e.stagingPass(tasks, refs, states)
 	e.takeTracking(ctx) // the last batch's reads of the issues, which the status files carry
 	e.writePRStatuses(ctx, tasks, states, stagings)
@@ -1497,6 +1501,9 @@ func (e *Engine) advance(ctx context.Context, t registry.Task) error {
 		return err
 	}
 	if back, err := e.changePastCoding(ctx, t, st, i); err != nil || back {
+		return err
+	}
+	if back, err := e.stackPass(ctx, t, st, i); err != nil || back { // stack.go: a stacked task's base, merged first
 		return err
 	}
 	done, err := run(ctx, t, st)

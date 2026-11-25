@@ -101,7 +101,7 @@ var holdWords = map[string]string{
 
 // flashKinds are the requests whose answer is news for the status rule:
 // yours, not the screen's own focus reports and previews.
-var flashKinds = []string{ReqStart, ReqAnswer, ReqDecide, ReqStop, ReqRetry, ReqLetGo, ReqRate, ReqFinishReview}
+var flashKinds = []string{ReqStart, ReqAnswer, ReqDecide, ReqStop, ReqRetry, ReqLetGo, ReqRate, ReqFinishReview, ReqStack}
 
 // ScreenData is the factory screen's data at now for an operator last seen
 // on home at lastSeen (zero: never): see the file's comment. agents may be
@@ -237,6 +237,11 @@ type screen struct {
 	tracking map[int64]registry.Tracking
 	// plans are the tasks' Jira plans, by task and milestone (jira_plans.go).
 	plans []registry.JiraPlan
+	// stacks are the tasks' stacks (stack.json, not ended) and carded the
+	// tasks with a ready card, read once a frame when a card's s needs them
+	// (screen_stack.go).
+	stacks map[int64]stackRecord
+	carded map[int64]bool
 }
 
 // taskView is what the screen read of a task on home.
@@ -987,6 +992,7 @@ func (s *screen) taskCard(v *taskView, row tui.FactoryRow) tui.TaskCard {
 		}
 	}
 	c.FinishReview = s.finishAsk(t)
+	c.Stack, c.StackOn, c.StackLine = s.stackCard(t) // screen_stack.go
 	c.Stages = s.stages(v, row)
 	for _, x := range v.agents {
 		c.Agents = append(c.Agents, s.cardAgent(x))
@@ -1326,6 +1332,8 @@ func (s *screen) readyCard(v *taskView) *tui.ReadyCard {
 	}
 	c.Failed = failedChecksOf(s.ctx, s.reg, t.ID, card.Head)
 	c.NoPush = noPushOf(*card)
+	line, noPush := s.readyStack(t) // screen_stack.go: the stack's line, and its push's wait
+	c.Flags, c.NoPush = withStack(slices.Clone(c.Flags), c.NoPush, line, noPush)
 	choice, why := readyRecommendation(*card, c.Failed)
 	c.Recommended, c.Why = slices.Index(readyChoices, choice), why
 	return c

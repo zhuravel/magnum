@@ -17,13 +17,24 @@ import (
 )
 
 // fixGitHub is GitHub as the fix lane reads it: the PR's head (ViewPR),
-// headErr failing that read; nothing else is asked of it.
+// headErr failing that read, and its base (ViewPR's Base: "" unless set),
+// which EditPRBase retargets and records (edits: "#<n> <base>").
 type fixGitHub struct {
 	mu      sync.Mutex
 	head    string
 	headErr error
 	views   int
 	onView  func() // runs at each read, without the lock
+	base    string
+	edits   []string
+}
+
+func (g *fixGitHub) EditPRBase(_ context.Context, _ string, number int, base string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.edits = append(g.edits, fmt.Sprintf("#%d %s", number, base))
+	g.base = base
+	return nil
 }
 
 func (g *fixGitHub) ViewPR(_ context.Context, _ string, number int) (PRView, error) {
@@ -39,7 +50,7 @@ func (g *fixGitHub) ViewPR(_ context.Context, _ string, number int) (PRView, err
 	if g.headErr != nil {
 		return PRView{}, g.headErr
 	}
-	return PRView{Number: number, HeadSHA: g.head}, nil
+	return PRView{Number: number, HeadSHA: g.head, Base: g.base}, nil
 }
 
 func (*fixGitHub) CreatePR(context.Context, string, string, string, string, string) (PRView, error) {

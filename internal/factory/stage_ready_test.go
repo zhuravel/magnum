@@ -210,6 +210,19 @@ func (f *fakeGitHub) ViewPR(_ context.Context, _ string, number int) (PRView, er
 	return PRView{}, fmt.Errorf("no PR #%d", number)
 }
 
+// EditPRBase retargets PR number: its view's base from then on.
+func (f *fakeGitHub) EditPRBase(_ context.Context, _ string, number int, base string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, p := range f.prs {
+		if p.view.Number == number {
+			f.prs[i].view.Base = base
+			return nil
+		}
+	}
+	return fmt.Errorf("no PR #%d", number)
+}
+
 func (f *fakeGitHub) edited(v PRView) PRView {
 	if f.edit != nil {
 		f.edit(&v)

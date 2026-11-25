@@ -131,10 +131,10 @@ func readProofFile(dir string, since time.Time) (ProofFile, *endProblem) {
 }
 
 // branchHead is the task's branch as its copy has it: HEAD, the base it
-// starts from (the merge base with origin/<base>), its commits after
-// origin/<base>, and what keeps it from the factory's checks ("" for
-// nothing): another branch or no branch checked out, tracked changes, no
-// commit after origin/<base>.
+// starts from (the merge base with origin/<base>, or with a stacked task's
+// base: upstreamOf), its commits after it, and what keeps it from the
+// factory's checks ("" for nothing): another branch or no branch checked
+// out, tracked changes, no commit after the base.
 type branchHead struct {
 	Head, Base string
 	Commits    int
@@ -164,7 +164,7 @@ func (e *Engine) branchHead(ctx context.Context, t registry.Task, c Copy, repo c
 	if bh.Head, err = git.RevParse(ctx, c.Path, "HEAD"); err != nil {
 		return bh, err
 	}
-	upstream := "origin/" + baseOf(repo)
+	upstream, name := e.upstreamOf(t, repo) // stack.go: a stacked task's base, a commit
 	if bh.Base, err = git.MergeBase(ctx, c.Path, bh.Head, upstream); err != nil {
 		return bh, err
 	}
@@ -174,7 +174,7 @@ func (e *Engine) branchHead(ctx context.Context, t registry.Task, c Copy, repo c
 	}
 	bh.Commits = len(commits)
 	if len(commits) == 0 {
-		bh.Problem = t.Branch + " has no commit after " + upstream + ": commit your change on it"
+		bh.Problem = t.Branch + " has no commit after " + name + ": commit your change on it"
 	}
 	return bh, nil
 }

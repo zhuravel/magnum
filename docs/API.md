@@ -15207,6 +15207,10 @@ const ReqFinishReview = "finish_review"
     ReqFinishReview is your request to end a task's local review now
     (FinishReviewPayload).
 
+const ReqStack = "stack"
+    ReqStack is a request to stack a task on another, or to undo its stack
+    (StackPayload).
+
 const RetryFixTurns = 2
     RetryFixTurns is how many more fix turns a role whose change the factory's
     checks still refuse gets after your retry at its stage's cap (StageFixTurns
@@ -15606,6 +15610,21 @@ func SkillCopyDir(l paths.Layout) string
     its own, apart from the review daemon's copies (engine.SkillCopyDir),
     since each prunes the copies its own roles do not use.
 
+func StackPlan(ctx context.Context, reg *registry.Registry, l paths.Layout, b, a registry.Task) (string, error)
+    StackPlan is the y/N of stacking task b on task a in layout l (StackQuestion
+    with a's settled head as its card has it), or why not (StackRefusal).
+
+func StackQuestion(b, a registry.Task, head string) string
+    StackQuestion is the y/N of stacking task b on task a (its settled head
+    head as the registry and a's card know it, "" for a's PR's head on GitHub),
+    as the CLI and the screen's s ask it: both keys, the head, and that b merges
+    it and runs its checks again; a task a marked never for Codex marks b too.
+
+func StackRefusal(ctx context.Context, reg *registry.Registry, l paths.Layout, b, a registry.Task) error
+    StackRefusal is why task b cannot be stacked on task a (nil when it can),
+    as the stack request, the CLI and the screen's s ask it, from the registry
+    and the tasks' folders in layout l.
+
 func StagingIdentity(cfg *config.Config, repo string) (config.Identity, error)
     StagingIdentity is the identity the staging status of repo reads
     as (internal/staging: its mirror's fetch and its GitHub reads):
@@ -15620,6 +15639,12 @@ func StagingIdentity(cfg *config.Config, repo string) (config.Identity, error)
 func TaskKey(t registry.Task) string
     TaskKey names a task as the screen and the waits do: its Jira key, else
     "task <id>".
+
+func UnstackPlan(l paths.Layout, b registry.Task, merged bool) (string, error)
+    UnstackPlan is the y/N of undoing task b's stack in layout l, or why not
+    (none, or b published: its PR's base is GitHub's). merged says whether
+    b's branch holds its base already (the merge made, or b started from it):
+    b then keeps those commits, and its PR would carry both changes.
 
 func WriteDrain(l paths.Layout, value string) error
     WriteDrain asks the factory daemon of layout l for a drain: value is
@@ -15754,6 +15779,16 @@ type CardFile struct {
     its diff adds and removes (both 0 for a binary file), whether the plan
     named it, and whether a FLAGS line names it (a migration the branch adds,
     a sensitive file, an old guard, a conflict with the base).
+
+type CardStack struct {
+	Task int64  `json:"task"`
+	Key  string `json:"key"`
+	Head string `json:"head"`
+	PR   int    `json:"pr,omitempty"`
+}
+    CardStack is the stack a ready card was drawn on: the task it is stacked
+    on (its id and key), that task's settled head the change starts from,
+    and its PR's number then (0 before it is pushed).
 
 type ComparedPR struct {
 	PR      string              `json:"pr"`
@@ -16538,6 +16573,7 @@ type GitHub interface {
 	CreatePR(ctx context.Context, repo, base, branch, title, bodyFile string) (PRView, error)
 	PRByBranch(ctx context.Context, repo, branch string) (PRView, bool, error)
 	ViewPR(ctx context.Context, repo string, number int) (PRView, error)
+	EditPRBase(ctx context.Context, repo string, number int, base string) error
 	ActiveLogin(ctx context.Context, repo string) (string, error)
 	MergeMethods(ctx context.Context, repo string) (MergeMethods, error)
 	BranchSHA(ctx context.Context, repo, branch string) (string, error)
@@ -16551,7 +16587,9 @@ type GitHub interface {
     which the base merge's check, the local rounds and the ready card's flags
     read the base at (checkBaseMerge, baseOnGitHub), never through a clone's
     remote config. IsRepoURL reports whether a git remote URL is repo's on
-    GitHub: the publish pushes only to such a URL (pushTarget).
+    GitHub: the publish pushes only to such a URL (pushTarget). EditPRBase
+    retargets a PR to base, as the login that opened it: a stacked task's PR
+    once the task below it merged and GitHub did not retarget it (followStacks).
 
 func NewGitHub(cfg *config.Config, run execx.Runner) GitHub
     NewGitHub is the factory's GitHub over run: gh as your gh identity for each
@@ -17347,6 +17385,20 @@ type PromptData struct {
 	QARun, QAURL, QACDP, QAProbe, QAVerdict, QAChanged string
 	QASignIn, QAData, QASkill, QASession, QARecheck    string
 	QAMaxPages, QAMaxShots                             int
+	// BaseRef is where the task's change starts, as git reads it in the
+	// copy: origin/<Base>, or for a task stacked on another (stack.go) that
+	// task's settled head, a commit, so the prompts' diffs show the task's
+	// change alone.
+	BaseRef string
+	// A stacked task's coding turn back for its base (rework.json), each ""
+	// in any other turn: StackSHA is the commit to merge and StackName it in
+	// words; StackKey the key of the task it is stacked on, StackBranch that
+	// task's branch and StackPlan its plan (report.md in its folder), all ""
+	// for a merge of the base after that task merged; Conflicts names the
+	// paths a merge conflicts in, and StackMerged the factory's own clean
+	// merge whose checks failed (its commit), with StackFailed what failed.
+	StackKey, StackBranch, StackSHA, StackName, StackPlan string
+	StackMerged, StackFailed                              string
 }
     PromptData is what a factory prompt (factory-*.md, with the blocks of
     factory-shared.md) renders with: paths, keys and commands, never the
@@ -17626,19 +17678,21 @@ type ReadyCardFile struct {
 	Review     ReviewSummary `json:"review"`
 	Files      []CardFile    `json:"files"`
 	QA         *QAResult     `json:"qa,omitempty"`
+	Stack      *CardStack    `json:"stack,omitempty"`
 }
     ReadyCardFile is ready-card.json, the ready card as the factory drew it: its
     revision (a new one each time what it shows changed) and when it was drawn,
-    the head and the base of the change (its merge base with the commit the
-    base is at on GitHub: the PR's diff is base...head), the branch's commits
-    after the commit the base is at on GitHub (0 in a card an older build drew;
-    the PR's status file counts them), the hash of report.md and pr-body.md as
-    shown and the hash of the diff (the patch id of base...head), the branch,
-    the PR's title, the copy a push frees (its directory's name) and its path,
-    the FLAGS lines (Flags.Lines, then a line for each state QA did not reach),
-    the local review's end and the changed files, the flagged ones first
-    (cardFilesOf), and the QA run that passed at the head (qa-summary.json,
-    its quotes left out), nil for none.
+    the head and the base of the change (its merge base with the commit the base
+    is at on GitHub: the PR's diff is base...head), the branch's commits after
+    the commit the base is at on GitHub (0 in a card an older build drew; the
+    PR's status file counts them), the hash of report.md and pr-body.md as shown
+    and the hash of the diff (the patch id of base...head), the branch, the PR's
+    title, the copy a push frees (its directory's name) and its path, the FLAGS
+    lines (Flags.Lines, then a line for each state QA did not reach), the local
+    review's end and the changed files, the flagged ones first (cardFilesOf),
+    the QA run that passed at the head (qa-summary.json, its quotes left out),
+    nil for none, and the stack the change starts from (stack.go: the task it is
+    stacked on and that task's settled head), nil for none.
 
 func ReadReadyCard(l paths.Layout, id int64) (ReadyCardFile, error)
     ReadReadyCard reads the ready card of task id in layout l.
@@ -17869,6 +17923,15 @@ type ScreenOptions struct {
     ScreenOptions are what ScreenData reads besides the registries: the config
     (the roles' words, the kinds' stages, the repositories) and the layout (the
     tasks' directories, the holds the daemon saved).
+
+type StackPayload struct {
+	TaskID  int64
+	On      int64 `json:",omitempty"`
+	Off     bool  `json:",omitempty"`
+	Surface string
+}
+    StackPayload is a ReqStack: stack task TaskID on task On, or, with Off,
+    undo TaskID's stack. Surface is where you asked, for the record.
 
 type Staging interface {
 	Refresh(ctx context.Context, repo string, open []staging.OpenPR) error
@@ -41588,6 +41651,10 @@ type FactoryActions interface {
 	// finishes, none starts after it, and the stage ends as at the round
 	// limit (the task card's S, as `magnum factory finish-review`).
 	FinishReview(ctx context.Context, taskID int64) (ActionResult, error)
+	// Stack stacks a task on another of its repository (on), whose branch
+	// its PR then opens on, or with off undoes its stack (the task card's s,
+	// as `magnum factory stack`).
+	Stack(ctx context.Context, taskID, on int64, off bool) (ActionResult, error)
 }
     FactoryActions are the screen's requests to the factory. Each runs from a
     command on the screen's context; the ones that change something return what
@@ -43525,6 +43592,14 @@ type TaskCard struct {
 	// card; "" when the task is not in its local review at work, and no S
 	// then.
 	FinishReview string
+	// Stack is the y/N of s, which stacks the task on the task StackOn names
+	// (its PR then opens on that task's branch: `magnum factory stack`), or,
+	// with StackOn 0, undoes its stack; "" for no s. StackLine is the card's
+	// STACK line: what the task is stacked on and what that means for its
+	// push, or what an ended or undone stack left ("" for no line).
+	Stack     string
+	StackOn   int64
+	StackLine string
 	// QAReport is the report of the QA run whose stop AcceptQA names
 	// (summary.md, absolute), which e opens in the pager there; "" for none.
 	QAReport string

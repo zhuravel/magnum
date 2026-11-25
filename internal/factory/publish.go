@@ -124,7 +124,13 @@ func (e *Engine) runPublish(ctx context.Context, t registry.Task) (bool, error) 
 		return false, e.stageFailed(ctx, t, needsYou{"the ready card is not the one you pushed: nothing is pushed"})
 	}
 	pub := publishing{base: baseOf(repo), sha: sha, login: login, branch: cmp.Or(card.Remote, t.RemoteBranch, t.Branch),
-		title: cmp.Or(card.Title, prTitle(t, e.titleFormat(t.Repo)))}
+		title: cmp.Or(card.Title, prTitle(t, e.titleFormat(t.Repo))), body: filepath.Join(e.d.Layout.FactoryTaskDir(t.ID), prBodyFile)}
+	if why, err := e.stackPublish(ctx, t, &pub); err != nil || why != "" { // stack.go: on the lower task's branch, the stack line in its body
+		if err != nil {
+			return false, err
+		}
+		return false, e.stageFailed(ctx, t, needsYou{why})
+	}
 	git, err := e.operatorGit(ctx, t.Repo)
 	if err != nil {
 		return false, err
@@ -192,10 +198,11 @@ func (e *Engine) publishFailed(id int64, key string) int {
 }
 
 // publishing is what a publish pushes and opens, as your push decided it:
-// the head (sha) to the branch on the repository's base, the PR's title,
-// and your login it opens as.
+// the head (sha) to the branch on the repository's base (a stacked task's:
+// the branch of the task's PR it is stacked on), the PR's title and the
+// file of its body, and your login it opens as.
 type publishing struct {
-	base, sha, login, branch, title string
+	base, sha, login, branch, title, body string
 }
 
 // publish pushes pub.sha to pub.branch from the copy at dir with git (as
@@ -265,7 +272,7 @@ func (e *Engine) publish(ctx context.Context, t registry.Task, git *gitx.Client,
 		title := pub.title
 		if err := step("pr", "opens the PR of "+branch+" on "+base+", ready for review", func() (string, error) {
 			var err error
-			pr, err = gh.CreatePR(ctx, t.Repo, base, branch, title, filepath.Join(e.d.Layout.FactoryTaskDir(t.ID), prBodyFile))
+			pr, err = gh.CreatePR(ctx, t.Repo, base, branch, title, pub.body)
 			return fmt.Sprintf("opened #%d", pr.Number), err
 		}); err != nil {
 			return view, "", err

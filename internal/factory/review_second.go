@@ -484,7 +484,7 @@ func (e *Engine) reviewedWidth(ctx context.Context, t registry.Task, c Copy, hea
 	if err != nil {
 		return false, "", err
 	}
-	b, err := e.baseOnGitHub(ctx, repo, c, head, nil)
+	b, err := e.changeStart(ctx, t, repo, c, head, nil) // stack.go: a stacked task's base, else GitHub's
 	switch {
 	case err != nil && ctx.Err() != nil:
 		return false, "", ctx.Err()

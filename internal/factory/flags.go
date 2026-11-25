@@ -71,14 +71,15 @@ type cardBase struct {
 	conflicts []string
 }
 
-// cardBaseOf is task t's cardBase at head in copy c: the base on GitHub,
-// the head's commits after it (`git rev-list`) and the conflicts from `git
-// merge-tree` against it, both in the same repository of the factory's
-// own, where no replace ref, merge driver or attribute of the copy's
-// applies. Without it there is no card, and the error says why.
+// cardBaseOf is task t's cardBase at head in copy c: the base on GitHub
+// (or a stacked task's base: changeStart, stack.go), the head's commits
+// after it (`git rev-list`) and the conflicts from `git merge-tree` against
+// it, both in the same repository of the factory's own, where no replace
+// ref, merge driver or attribute of the copy's applies. Without it there is
+// no card, and the error says why.
 func (e *Engine) cardBaseOf(ctx context.Context, t registry.Task, repo config.FactoryRepo, c Copy, head string) (cardBase, error) {
 	var cb cardBase
-	gb, err := e.baseOnGitHub(ctx, repo, c, head, func(iso string, b gitHubBase) error {
+	gb, err := e.changeStart(ctx, t, repo, c, head, func(iso string, b gitHubBase) error {
 		commits, err := e.d.Git.CommitsAfter(ctx, iso, b.tip, head, false)
 		if err != nil {
 			return fmt.Errorf("git cannot list the commits of %s after %s: %w", short(head), b.name, err)

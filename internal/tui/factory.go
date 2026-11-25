@@ -276,6 +276,10 @@ type FactoryActions interface {
 	// finishes, none starts after it, and the stage ends as at the round
 	// limit (the task card's S, as `magnum factory finish-review`).
 	FinishReview(ctx context.Context, taskID int64) (ActionResult, error)
+	// Stack stacks a task on another of its repository (on), whose branch
+	// its PR then opens on, or with off undoes its stack (the task card's s,
+	// as `magnum factory stack`).
+	Stack(ctx context.Context, taskID, on int64, off bool) (ActionResult, error)
 }
 
 // FactoryOptions tune the factory screen.

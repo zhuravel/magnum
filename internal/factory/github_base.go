@@ -34,12 +34,12 @@ import (
 
 // roundBase is the base round `round` of task t's local review diffs head
 // from in copy c: the merge base of head with the commit the base is at on
-// GitHub (baseOnGitHub). Without one the round does not start on a guessed
-// base: the task waits saying why, and the error fails the stage's pass,
-// which is tried again a poll later and needs you after a few tries
-// (taskFailed).
+// GitHub (baseOnGitHub), or with a stacked task's base (changeStart,
+// stack.go). Without one the round does not start on a guessed base: the
+// task waits saying why, and the error fails the stage's pass, which is
+// tried again a poll later and needs you after a few tries (taskFailed).
 func (e *Engine) roundBase(ctx context.Context, t registry.Task, c Copy, repo config.FactoryRepo, head string, round int) (string, error) {
-	b, err := e.baseOnGitHub(ctx, repo, c, head, nil)
+	b, err := e.changeStart(ctx, t, repo, c, head, nil)
 	switch {
 	case err == nil:
 		return b.base, nil

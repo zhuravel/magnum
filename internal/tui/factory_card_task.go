@@ -34,11 +34,11 @@ func (p *cardPainter) task(c TaskCard, height, scroll int) (string, int) {
 	}
 	crumbs := []seg{{c.Key, p.st.Accent}, {c.Kind, noStyle}, {c.Title, noStyle}}
 	clock := p.st.Dim.Render(p.g.refresh+" "+p.now.Format("15:04")) + " "
-	head := []string{
+	head := append([]string{
 		p.titleLine(clock, crumbs...),
 		p.factsLine(facts[0], facts[1:]...),
-		"",
-	}
+	}, p.stackRows(c.StackLine)...) // factory_stack.go
+	head = append(head, "")
 	if c.WaitingFor != "" {
 		head = append(head, p.waitingRows(p.waitingText(c))...)
 		head = append(head, p.followRows(c.Follow)...)
@@ -86,6 +86,12 @@ func (p *cardPainter) taskHints(c TaskCard) []hint {
 	}
 	if c.FinishReview != "" {
 		hs = append(hs, hint{finishKey, "end review"})
+	}
+	switch {
+	case c.Stack != "" && c.StackOn == 0:
+		hs = append(hs, hint{stackKey, "unstack"})
+	case c.Stack != "":
+		hs = append(hs, hint{stackKey, "stack"})
 	}
 	return append(hs, hint{"d", "diff"}, hint{"l", "log"}, hint{"+ " + p.minus(), "rate"}, hint{"esc", "back"}, hint{"?", "more"})
 }

@@ -685,6 +685,14 @@ type TaskCard struct {
 	// card; "" when the task is not in its local review at work, and no S
 	// then.
 	FinishReview string
+	// Stack is the y/N of s, which stacks the task on the task StackOn names
+	// (its PR then opens on that task's branch: `magnum factory stack`), or,
+	// with StackOn 0, undoes its stack; "" for no s. StackLine is the card's
+	// STACK line: what the task is stacked on and what that means for its
+	// push, or what an ended or undone stack left ("" for no line).
+	Stack     string
+	StackOn   int64
+	StackLine string
 	// QAReport is the report of the QA run whose stop AcceptQA names
 	// (summary.md, absolute), which e opens in the pager there; "" for none.
 	QAReport string

@@ -83,8 +83,8 @@ func (e *Engine) startCoding(ctx context.Context, t *registry.Task, c Copy) erro
 	}
 	git := e.d.Git
 	base := baseOf(repo)
-	upstream := "origin/" + base
-	e.event(ctx, t.ID, "branch", registry.PhaseBegin, "prepares "+t.Branch+" in "+c.Name+" from a fresh "+upstream)
+	upstream, startName := e.upstreamOf(*t, repo) // stack.go: a stacked task starts from its base, a commit
+	e.event(ctx, t.ID, "branch", registry.PhaseBegin, "prepares "+t.Branch+" in "+c.Name+" from a fresh "+startName)
 	fail := func(err error) error {
 		e.event(ctx, t.ID, "branch", registry.PhaseFail, t.Branch+" in "+c.Name+": "+textx.Clip(textx.FirstLine(err.Error()), 300))
 		if files, line, ok := refusal(err); ok { // a file of yours in the way: never written over, and yours to move
@@ -118,7 +118,7 @@ func (e *Engine) startCoding(ctx context.Context, t *registry.Task, c Copy) erro
 			}
 			if err := git.FastForward(ctx, c.Path, upstream); err != nil {
 				e.event(ctx, t.ID, "branch", registry.PhaseInfo, fmt.Sprintf("%s stays at %s: the changes in %s stop its move to %s (%s)",
-					t.Branch, short(tip), c.Name, upstream, textx.Clip(textx.FirstLine(err.Error()), 200)))
+					t.Branch, short(tip), c.Name, startName, textx.Clip(textx.FirstLine(err.Error()), 200)))
 			}
 		case e.ownBranch(*t):
 			if err := e.onBranch(ctx, c, t.Branch); err != nil {
@@ -139,7 +139,7 @@ func (e *Engine) startCoding(ctx context.Context, t *registry.Task, c Copy) erro
 				return fail(err)
 			}
 			e.event(ctx, t.ID, "branch", registry.PhaseInfo, fmt.Sprintf("%s holds %s not this task's (at %s): the task works on %s, from %s",
-				t.Branch, plural(len(commits), "commit"), short(tip), name, upstream))
+				t.Branch, plural(len(commits), "commit"), short(tip), name, startName))
 			t.Branch = name
 		}
 	}
@@ -158,7 +158,7 @@ func (e *Engine) startCoding(ctx context.Context, t *registry.Task, c Copy) erro
 	if err := e.saveArtifact(ctx, *t, "base_sha", baseFile, append(b, '\n')); err != nil {
 		return fail(err)
 	}
-	e.event(ctx, t.ID, "branch", registry.PhaseOK, fmt.Sprintf("%s at %s in %s, from %s at %s", t.Branch, short(head), c.Name, upstream, short(from)))
+	e.event(ctx, t.ID, "branch", registry.PhaseOK, fmt.Sprintf("%s at %s in %s, from %s at %s", t.Branch, short(head), c.Name, startName, short(from)))
 	return nil
 }
 

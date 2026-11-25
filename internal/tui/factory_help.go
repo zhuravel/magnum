@@ -143,6 +143,9 @@ var factoryKeyHelp = []struct {
 		{acceptQAKey, "accept what QA left you at the task's head: the writer's declines, fixes QA did not walk again, states it could not reach (y/N)"},
 		{finishKey, "end its local review now, as magnum factory finish-review: the round in flight finishes, none starts after it (y/N); " +
 			"a safe stop goes to the ready card with its open findings under KNOWN, any other waits on you (a task in its local review at work)"},
+		{stackKey, "stack it on the task of its repository whose plan shares the most files with its own, as magnum factory stack: its " +
+			"base becomes that task's reviewed head, which it merges, and its PR opens on that task's branch once it is pushed (y/N names " +
+			"both); on a stacked task's card, undo the stack before its publish (y/N says what its branch keeps)"},
 		{"d", "the diff"},
 		{"+ −", "on a published or a done task's card: rate the task, then a digit says why (1 the cause and the fix, 2 how much it changed, " +
 			"3 how it followed my words, 4 the tests, 5 the time it took me) and esc skips the reason; asks nothing: rating again stores a new rating"},

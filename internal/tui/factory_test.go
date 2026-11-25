@@ -110,12 +110,13 @@ type fakeFactoryActions struct {
 	focusAt   []time.Time
 	diffs     []int64
 	diffCmd   *exec.Cmd
-	fixes     []string          // the PRs Fix was asked for
-	fixOffs   []factoryFixOff   // FixOff's calls
-	aborts    []string          // the PRs Abort was asked for
-	openPRs   []string          // the PRs OpenPR stepped into magnum's pane of
-	acceptsQA []int64           // the tasks AcceptQA was asked for
-	finishes  []int64           // the tasks FinishReview was asked for
+	fixes     []string        // the PRs Fix was asked for
+	fixOffs   []factoryFixOff // FixOff's calls
+	aborts    []string        // the PRs Abort was asked for
+	openPRs   []string        // the PRs OpenPR stepped into magnum's pane of
+	acceptsQA []int64         // the tasks AcceptQA was asked for
+	finishes  []int64         // the tasks FinishReview was asked for
+	stacks    []factoryStackCall
 	rates     []factoryRateCall // Rate's calls
 	plans     []string          // the PRs MergeParentPlan was asked for
 	merges    []string          // the merges MergeParent sent (mergeCall: the PR and its binding)
@@ -331,6 +332,20 @@ func (a *fakeFactoryActions) FinishReview(_ context.Context, task int64) (Action
 	return ActionResult{Text: "round 4 of its local review runs: it finishes, then no round starts after it"}, nil
 }
 
+func (a *fakeFactoryActions) Stack(_ context.Context, task, on int64, off bool) (ActionResult, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.stacks = append(a.stacks, factoryStackCall{task: task, on: on, off: off})
+	return ActionResult{Text: "stacked"}, nil
+}
+
+// factoryStackCall is one Stack call: the task, the task it goes on, and
+// whether it undid the stack.
+type factoryStackCall struct {
+	task, on int64
+	off      bool
+}
+
 // calls counts the requests that change something (starts, answers,
 // decisions, stops, retries, ratings, QA's accepts, the ends of local
 // reviews, magnum's fix, fix off and abort, and the board's row actions on
@@ -339,7 +354,8 @@ func (a *fakeFactoryActions) calls() int {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return len(a.starts) + len(a.answers) + len(a.decides) + len(a.stops) + len(a.retries) + len(a.acceptsQA) + len(a.finishes) +
-		len(a.fixes) + len(a.fixOffs) + len(a.aborts) + len(a.prActs) + len(a.rates) + len(a.ciFixes) + len(a.callPosts) + len(a.dones)
+		len(a.fixes) + len(a.fixOffs) + len(a.aborts) + len(a.prActs) + len(a.rates) + len(a.ciFixes) + len(a.callPosts) + len(a.dones) +
+		len(a.stacks)
 }
 
 // testClock is the screen's clock in tests: fixed until a test moves it.

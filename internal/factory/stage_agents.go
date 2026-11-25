@@ -167,6 +167,20 @@ type PromptData struct {
 	QARun, QAURL, QACDP, QAProbe, QAVerdict, QAChanged string
 	QASignIn, QAData, QASkill, QASession, QARecheck    string
 	QAMaxPages, QAMaxShots                             int
+	// BaseRef is where the task's change starts, as git reads it in the
+	// copy: origin/<Base>, or for a task stacked on another (stack.go) that
+	// task's settled head, a commit, so the prompts' diffs show the task's
+	// change alone.
+	BaseRef string
+	// A stacked task's coding turn back for its base (rework.json), each ""
+	// in any other turn: StackSHA is the commit to merge and StackName it in
+	// words; StackKey the key of the task it is stacked on, StackBranch that
+	// task's branch and StackPlan its plan (report.md in its folder), all ""
+	// for a merge of the base after that task merged; Conflicts names the
+	// paths a merge conflicts in, and StackMerged the factory's own clean
+	// merge whose checks failed (its commit), with StackFailed what failed.
+	StackKey, StackBranch, StackSHA, StackName, StackPlan string
+	StackMerged, StackFailed                              string
 }
 
 // agentsRun is what the loop knows of a task's agents stage attempt.
@@ -414,6 +428,11 @@ func (e *Engine) runTurn(ctx context.Context, t registry.Task, st config.Factory
 			return false, err
 		}
 		if st.End == config.FactoryEndProof && turn.review == nil { // a review's fix goes on from the reviewed head
+			if turn.qa == nil && !isFixTurn(st) { // stack.go: the factory's own clean merge, checked with no writer turn
+				if handled, passed, err := e.mergedChecks(ctx, &t, c); handled {
+					return passed, err
+				}
+			}
 			if err := e.startCoding(ctx, &t, c); err != nil {
 				return false, e.stageFailed(ctx, t, err)
 			}
@@ -2287,6 +2306,10 @@ func (e *Engine) promptData(ctx context.Context, t registry.Task, st config.Fact
 		d.Base = cmp.Or(repo.Base, d.Base)
 		d.Checks = precheckLines(repo.Precheck)
 	}
+	d.BaseRef = "origin/" + d.Base
+	if rec, ok := e.stackOf(t.ID); ok { // stack.go: a stacked task's change starts at its base
+		d.BaseRef = rec.Base
+	}
 	d.MergeMethods = e.mergeMethods(ctx, t.Repo)
 	if st.End == config.FactoryEndReport {
 		d.SatOut = strings.Join(e.satOutFindings(ctx, t), " and ")
@@ -2308,8 +2331,8 @@ func (e *Engine) promptData(ctx context.Context, t registry.Task, st config.Fact
 			switch rw.Kind {
 			case reworkSendBack:
 				d.SendBack, d.SendBackReason = in(rw.Note), rw.Reason
-			case reworkMergeBase:
-				d.MergeBase, d.Conflicts = rw.Base, rw.Conflicts
+			case reworkMergeBase, reworkStackMerged:
+				e.reworkMergeData(&d, t, rw)
 			case reworkHeadMoved:
 				d.HeadMoved, d.HeadWas = short(rw.Moved), short(rw.Head)
 			}
@@ -2329,6 +2352,28 @@ func (e *Engine) promptData(ctx context.Context, t registry.Task, st config.Fact
 		e.qaPromptData(&d, t, dir)
 	}
 	return d
+}
+
+// reworkMergeData fills d, the data of task t's coding turn back for a
+// merge (rw): of the base (MergeBase, a ref the writer merges), or of a
+// stacked task's base (stack.go), whose prompt names the task below it,
+// its settled head, its branch and its plan, and, for the factory's own
+// clean merge whose checks failed, the merge and what failed.
+func (e *Engine) reworkMergeData(d *PromptData, t registry.Task, rw reworkRecord) {
+	if rw.Stack == 0 && rw.Kind == reworkMergeBase {
+		d.MergeBase, d.Conflicts = rw.Base, rw.Conflicts
+		return
+	}
+	d.StackSHA, d.StackName, d.Conflicts = rw.BaseSHA, rw.Base, rw.Conflicts
+	if rec, ok := readStack(e.d.Layout.FactoryTaskDir(t.ID)); ok && rw.Stack > 0 && rw.Stack == rec.On {
+		d.StackKey, d.StackBranch = rec.Key, rec.Branch
+		if p := filepath.Join(e.d.Layout.FactoryTaskDir(rec.On), reportFile); fsx.Exists(p) {
+			d.StackPlan = p
+		}
+	}
+	if rw.Kind == reworkStackMerged {
+		d.StackMerged, d.StackFailed = rw.Moved, rw.Checked
+	}
 }
 
 // precheckLines are the precheck's lint lines and its jest line, as pc
@@ -2599,7 +2644,9 @@ func checkData(role config.Role) PromptData {
 		QAProbe: qaRun + "/probe.js", QAVerdict: qaRun + "/verdict.json", QAChanged: qaRun + "/changed.txt", QARecheck: qaRun + "/recheck.json",
 		QASignIn: "/dev/sign-in?as=qa@example.com", QAData: "the first seeded shop has demo orders", QASkill: "example:qa",
 		QASession: "magnum-qa-1-1", QAMaxPages: 12,
-		QAMaxShots: 30, Changed: "question 1 of revision 2 (asked by fx-critic)", LastFix: true}
+		QAMaxShots: 30, Changed: "question 1 of revision 2 (asked by fx-critic)", LastFix: true, BaseRef: "origin/master",
+		StackKey: "PR-2", StackBranch: "factory-below", StackSHA: "abc1234abcde", StackName: "PR-2's head abc1234abcde",
+		StackPlan: "/factory/tasks/2/" + reportFile, StackMerged: "def5678abcde", StackFailed: "the factory's proof: spec/models/credit_spec.rb fails"}
 }
 
 // lostAnswered reports whether role r of attempt a has a lost or a loop

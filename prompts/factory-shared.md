@@ -24,7 +24,7 @@ It holds a JSON list of questions, each an object with `text` (the question, one
 {{- end}}
 
 {{define "checks" -}}
-{{with .Checks}}The precheck after your turn runs {{range $i, $c := .}}{{if $i}} and {{end}}`{{$c}}`{{end}}, with `{files}` the files your branch changes from origin/{{$.Base}} and `{base}` the commit it starts from. Run them yourself in the copy before your turn ends, on those files, and fix what they report until they pass (the lint counts only offenses on the lines you changed): a failure the precheck finds costs a fix turn and a precheck run of a quarter of an hour.{{end}}
+{{with .Checks}}The precheck after your turn runs {{range $i, $c := .}}{{if $i}} and {{end}}`{{$c}}`{{end}}, with `{files}` the files your branch changes from {{with $.BaseRef}}{{.}}{{else}}origin/{{$.Base}}{{end}} and `{base}` the commit it starts from. Run them yourself in the copy before your turn ends, on those files, and fix what they report until they pass (the lint counts only offenses on the lines you changed): a failure the precheck finds costs a fix turn and a precheck run of a quarter of an hour.{{end}}
 {{- end}}
 
 {{define "rules" -}}

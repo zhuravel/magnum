@@ -373,6 +373,17 @@ func isGitHubRepoURL(repo, url string) bool {
 	return ok && r.Host == "github.com" && strings.EqualFold(r.FullName(), repo)
 }
 
+// EditPRBase retargets PR number of repo to base, as your login, which
+// opened it (`gh pr edit <n> --base <base>`).
+func (g ghClient) EditPRBase(ctx context.Context, repo string, number int, base string) error {
+	if !gitx.ShellSafeRef(base) {
+		return fmt.Errorf("gh pr edit %s#%d: the base %q has characters magnum does not pass on", repo, number, base)
+	}
+	_, err := g.gh(ctx, repo, fmt.Sprintf("gh pr edit %s#%d --base %s", repo, number, base), true,
+		"pr", "edit", strconv.Itoa(number), "--repo", repo, "--base", base)
+	return err
+}
+
 // ViewPR reads PR number of repo back.
 func (g ghClient) ViewPR(ctx context.Context, repo string, number int) (PRView, error) {
 	res, err := g.gh(ctx, repo, fmt.Sprintf("gh pr view %s#%d", repo, number), false,
