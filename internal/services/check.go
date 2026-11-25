@@ -210,6 +210,17 @@ func (c *Checker) PoolDown(ctx context.Context, cfg *config.Config, pool config.
 	return ""
 }
 
+// PoolsDown is PoolDown for cfg's pools as slots.Deps.ServiceDown takes it,
+// so every slot manager a daemon builds (the review slots', the factory's
+// copies') asks the same check before it breaks a slot whose reload failed;
+// nil for a nil Checker, which asks nothing.
+func (c *Checker) PoolsDown(cfg *config.Config) func(ctx context.Context, pool config.Pool) string {
+	if c == nil {
+		return nil
+	}
+	return func(ctx context.Context, pool config.Pool) string { return c.PoolDown(ctx, cfg, pool) }
+}
+
 // Wait waits for the probes Check started (a stop, a test).
 func (c *Checker) Wait() {
 	if c != nil {

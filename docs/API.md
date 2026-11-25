@@ -34688,6 +34688,12 @@ func (c *Checker) PoolDown(ctx context.Context, cfg *config.Config, pool config.
     is, and for a nil Checker. It answers a failure that may be the service's:
     the slots' reload of the databases (slots.Deps.ServiceDown).
 
+func (c *Checker) PoolsDown(cfg *config.Config) func(ctx context.Context, pool config.Pool) string
+    PoolsDown is PoolDown for cfg's pools as slots.Deps.ServiceDown takes it,
+    so every slot manager a daemon builds (the review slots', the factory's
+    copies') asks the same check before it breaks a slot whose reload failed;
+    nil for a nil Checker, which asks nothing.
+
 func (c *Checker) State(svc Service) State
     State is svc's cached answer (unknown before a probe ran, and for a nil
     Checker).
@@ -36115,6 +36121,13 @@ func (m *Manager) RunLogged(ctx context.Context, c execx.Cmd, logName string) er
     stream cut to its last logStreamTail bytes, and the end line. The rotation
     is decided before the begin line for the largest block a command can append,
     so a command's lines land in one file and a log stays under SlotLogMax.
+
+func (m *Manager) ServiceDown(ctx context.Context, pool config.Pool) string
+    ServiceDown names a service of the machine pool's databases need that is
+    down now, in words ("Redis on 127.0.0.1:6379 refuses": Deps.ServiceDown,
+    a fresh probe); "" when none is, and when the manager has nothing to ask.
+    A release whose reload of the databases failed twice asks it before it
+    breaks the slot (resetSchema).
 
 func (m *Manager) SetSaveAlert(alert func(ctx context.Context, f SaveFailure))
     SetSaveAlert names what raises a slot's save that fails, once per slot and

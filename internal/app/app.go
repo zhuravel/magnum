@@ -365,10 +365,7 @@ func (a *App) wire() {
 	if a.MySQL != nil {
 		my, invMy, cleanMy = a.MySQL, a.MySQL, a.MySQL
 	}
-	var serviceDown func(ctx context.Context, pool config.Pool) string
-	if c := a.Services; c != nil { // a reload that failed while a service of the machine is down breaks no slot
-		serviceDown = func(ctx context.Context, pool config.Pool) string { return c.PoolDown(ctx, cfg, pool) }
-	}
+	serviceDown := a.Services.PoolsDown(cfg) // a reload that failed while a service of the machine is down breaks no slot
 	a.Slots = slots.New(slots.Deps{
 		Store: a.Store, Run: a.Runner, Git: a.Git, MySQL: my,
 		Snapshot: a.Guard.Snapshot, ProcessInfo: a.Guard.ProcessInfo,

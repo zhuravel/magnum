@@ -256,11 +256,16 @@ func (d *factoryDaemon) Close() error {
 // watched repository with no clone, slots.TryClone) under the clone
 // path's lock in l's state directory, which magnum's daemon shares, with
 // the factory as its holder (factory.CloneBy): a clone step that finds it
-// held says "the factory clones …", never magnum.
-func factoryCopySlots(cfg *config.Config, l paths.Layout, d *factoryDaemon, run execx.Runner, git *gitx.Client, dbs slots.MySQL) *slots.Manager {
+// held says "the factory clones …", never magnum. A release whose reload of
+// a copy's databases failed twice asks check, the daemon's check of the
+// machine's services, before it breaks the copy (services.Checker.PoolsDown,
+// as the review slots' manager does: nil asks nothing).
+func factoryCopySlots(cfg *config.Config, l paths.Layout, d *factoryDaemon, run execx.Runner, git *gitx.Client, dbs slots.MySQL,
+	check *services.Checker) *slots.Manager {
 	return slots.New(slots.Deps{Store: d.Agents, Run: run, Git: git, MySQL: dbs,
 		Snapshot: d.Guard.Snapshot, ProcessInfo: d.Guard.ProcessInfo, Layout: l, CloneBy: factory.CloneBy,
-		Log: app.Printf{Logger: d.Log, Level: slog.LevelInfo, Src: "copies"}, SecretEnv: identityKeyEnvs(cfg)})
+		Log: app.Printf{Logger: d.Log, Level: slog.LevelInfo, Src: "copies"}, SecretEnv: identityKeyEnvs(cfg),
+		ServiceDown: check.PoolsDown(cfg)})
 }
 
 // buildFactoryDaemon builds the factory daemon of c's config and layout: its
@@ -455,7 +460,7 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 		Log: app.Printf{Logger: d.Log, Level: slog.LevelInfo, Src: "notify"}}
 	d.Sidebar = &notify.Notifier{Herdr: h, Log: app.Printf{Logger: d.Log, Level: slog.LevelInfo, Src: "notify"}}
 	deps.Notifier, deps.Sidebar = d.Notifier, d.Sidebar.Sidebar
-	d.Copies = factory.NewCopies(cfg, factoryCopySlots(cfg, l, d, run, git, copyDBs), d.Agents, git, run, copyDBs, h.Snapshot,
+	d.Copies = factory.NewCopies(cfg, factoryCopySlots(cfg, l, d, run, git, copyDBs, deps.Services), d.Agents, git, run, copyDBs, h.Snapshot,
 		d.Runtime.Owner, d.Runtime)
 	deps.Copies = d.Copies
 	// The publish: gh as your gh identity, the one the local review runs as.
