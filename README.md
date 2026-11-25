@@ -1849,10 +1849,18 @@ of it. A round of such a pool does not start, even in the PR's own slot: it wait
 the board, the whole line on its card), while the rounds of other repositories and of per-PR worktrees go
 on, and a round that runs goes on. No slot of the pool is provisioned, evicted or released meanwhile, and a
 schema reset that fails while the service is down counts nothing toward breaking the slot (its
-`slot.schema_reset_waits` event names the service). After 2 minutes down the daemon says it once, as
+`slot.schema_reset_waits` event names the service). For its first 2 minutes down the work is held and
+nothing needs you yet: `magnum status` says `held: MySQL on 127.0.0.1:3306 refuses (since 15:35)` and the
+titles `held: MySQL on 127.0.0.1:3306 down 1m`. After 2 minutes down the daemon says it once, as
 needing you: an event, a toast, a line under `magnum status`'s pauses (`needs you: MySQL on 127.0.0.1:3306
 refuses since 15:35: start it in your database app; reviews of example/shop wait for it`) and on the board's
-and the dashboard's titles (`MySQL on 127.0.0.1:3306 down 12m: start it`). Start it in your database app:
+and the dashboard's titles (`MySQL on 127.0.0.1:3306 down 12m: start it`). A since of another day says its
+date (`since Nov 16 15:35`). Right after a start, and when the newest answer is older than 2 minutes
+(twice the check's minute) unless the daemon's last tick asked for it, the service's answer is unknown: the
+same work waits for its check, which starts at once (`review · MySQL check` on the board, `review waits for
+the first check of MySQL on 127.0.0.1:3306` on its card; `waits for a fresh check of …` for an old answer),
+and goes on at the next tick once it answers up; nothing says it needs you. A service no watched pool needs
+is never probed, so it holds nothing. Start it in your database app:
 within a minute of its answer the line lifts by itself, a toast says how long it was down, and the rounds,
 releases and resets go on. A down within 10 minutes of that answer says nothing new.
 `magnum slots repair <slot>` provisions the slot again and puts it back in the pool. A release that
@@ -6843,8 +6851,15 @@ holds the fix claims and the copy releases of those repositories, at no cost (no
 and a fix of another repository claims as usual. After 2 minutes it needs you, with one alert (`factory: 1
 needs you · factory: you: MySQL on … refuses since 15:35: start it in your database app; every task and the
 fixes of example/shop wait for it`), on the home screen's NEEDS YOU and in `magnum factory status` (`needs
-you: …`). Its answer lifts it with one alert that says how long it was down, and the claims go on at their
-next try. A fix loop that waits for it says so in its start words, which reach the PR's status comment in
+you: …`); before those 2 minutes the screen's title and the status say it is held (`held: MySQL on
+127.0.0.1:3306 refuses (since 15:35)`), with no alert. Its answer lifts it with one alert that says how long
+it was down, and the claims go on at their next try. Right after a start, and when its newest answer is older
+than 2 minutes and the last tick did not ask for it (the factory checks a service only while work needs it),
+a service's answer is unknown: the work that needs it waits for its check from the tick in which it wants
+it, which starts the probe, and the next tick reads the answer (`held: waits for the first check of MySQL on
+127.0.0.1:3306`, or `… a fresh check …`, on the screen, in fix.waits and in `magnum factory status`; a loop's
+start words on GitHub are the factory's hold, `the factory holds new fixers for now`). It never needs you.
+A copy whose schema reload fails twice while its service is down breaks nothing, as a review slot. A fix loop that waits for a down service says so in its start words, which reach the PR's status comment in
 fixed words (`a service of the machine its checkout needs does not answer`), and raises no start trouble of
 its own. A stage that keeps failing for a cause of its own (gh
 logged out, a token without scope, a push the remote's hooks refuse) is tried again no sooner than a poll after each

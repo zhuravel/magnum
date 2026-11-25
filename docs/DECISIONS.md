@@ -20571,6 +20571,48 @@ skill versions); people add theirs to the sections before it, at the end of the 
     10 minutes of that answer belongs to the same period: its line comes back, and nothing new is said. GitHub
     never gets these words: the status comment says "held on Magnum's side" for a round, and the factory's loop
     has a new start wait in fixed words (`fixwork.StartWaitService`, `prstatus.FixWaitService`).
+  - Held, then needs you (fix round 1, the reviewer's P3-1). The hold starts at the first failed probe, but until
+    the grace ends nothing was said, so the words say the work is held: "held: MySQL on 127.0.0.1:3306 refuses
+    (since 15:35)". The factory marks its hold past the grace (`Hold.NeedsYou` in holds.json, when the period
+    stands); before it, the screen's title and `magnum factory status` say "held: …" with no fix, and its
+    `ServiceLine` (the needs-you line) is empty. The review side shows a record within its grace
+    (`services.Period.InGrace`) as a "held" pause of `magnum status` and as "held: MySQL on 127.0.0.1:3306 down
+    1m" (short "MySQL held 1m") in the titles. Before, the factory said "needs you" from the first failed probe.
+  - One form of a down period's since (P3-2): `textx.Clock`, "15:35" on the reader's date and "Nov 16 15:35"
+    on any other, in local time. One `magnum factory status` output mixed "since Tue 23:59" (services.Clock, a
+    weekday alone, which reads as this week's for a date older than a week) and "(since Nov 24 23:59)" (the
+    CLI's inspClock); services.Clock is gone, and inspClock and the factory's hold waits use textx.Clock.
+  - The start-up gate (fix round 1; the operator's databases live on the external volume and start after
+    magnum). A repository's work does not start while the answer of a service it needs is unknown:
+    `services.State.Trusted` says unknown for no answer since the daemon started, and for a newest answer older
+    than 2 × `services.Interval` (`services.StaleAfter`) that the daemon's previous tick did not ask for (the
+    factory checks a service only while work needs it, so its cache can hold an "up" from hours ago). Unknown
+    starts the probe of each such service at once (`Checker.Check`, never a wait for a dial) and holds the work
+    until it answers; an answer of down is the hold above. The answer the previous tick asked for is trusted
+    however old: a daemon whose ticks come further apart than 2 minutes (a long poll, a slow tick) would
+    otherwise hold its work for good, each tick's answer being older than that by the next one. A wake from
+    sleep is not caught by the rule then; a reset that fails on the service still takes its fresh probe.
+    - Unknown holds exactly what down holds, through one predicate in each daemon, which every caller that
+      read down reads (`poolServiceHold` on the review side: the round's gate before the slot switch, the PR's
+      own pool slot included, needSlot and the reconcile's stalled releases; `serviceHold` in the factory:
+      every stage for the MySQL while a task is live, another service's repositories' tasks, the fix claims,
+      both release debts and the loops' start trouble). The paths that take a fresh probe are unchanged.
+    - Unknown holds a pool's work only when the review daemon probes the pool's service (a watched pool's):
+      the reconcile walks every [[pool]], and an unwatched pool's service is never probed, so its stalled
+      release would wait for good. The factory probes a service from the tick in which work wants it: its
+      unknown holds that work in that tick (`Hold.Unchecked`, in holds.json), and the next tick reads the
+      answer.
+    - Words: "waits for the first check of MySQL on 127.0.0.1:3306" at a start, "waits for a fresh check of
+      MySQL on 127.0.0.1:3306" for an answer too old (`services.Unchecked`): on the board ("review · MySQL
+      check", `Wait.Unchecked`), the cards and `magnum status <ref>`, needSlot's callers ("… while magnum waits
+      for the first check of …"), the factory's title, task rows, fix.waits and `magnum factory status` ("held:
+      waits for the first check of …"). Never needs you, an alert or a toast. On GitHub a round keeps
+      `WaitService` ("held on Magnum's side"), and a loop takes the existing `fixwork.StartWaitHold` ("the factory
+      holds new fixers for now"), not `StartWaitService`, whose "does not answer" would be false before the
+      first check. No new fixed words.
+    - Rejected: the literal rule alone (older than 2 × Interval is unknown, whatever asked for it), which holds
+      every round for good once the ticks come 2 minutes apart; a synchronous probe for a stale answer (a tick
+      never waits for a dial); a second, shorter list of what unknown holds.
   - The factory builds on its infrastructure hold, not beside it. Each down service is an entry of that hold
     (Hold.Service and Waits; one record in holds.json for each outage). Past the grace it is a NEEDS YOU blocker
     with one alert, which needYou counts, so the toast says "factory: 1 needs you". The grace replaces
@@ -20595,15 +20637,21 @@ skill versions); people add theirs to the sections before it, at the end of the 
     pool down counts nothing toward `slots.BreakAfterResetFailures`, sends no "schema reset failing" toast (it
     names `magnum slots repair`, the wrong fix), and writes one `slot.schema_reset_waits` event naming the
     service. A release's reload that fails twice while a service is down breaks nothing either
-    (`slots.Deps.ServiceDown`): the slot stays dirty_schema with its PR, and its next release reloads once the
-    service answers. The slots broken before this build are not repaired by it.
+    (`slots.Deps.ServiceDown`, which the release asks through `slots.Manager.ServiceDown`): the slot stays
+    dirty_schema with its PR, and its next release reloads once the service answers. The factory's copies ask
+    it too since fix round 1 (P3-6: factoryCopySlots wires `services.Checker.PoolsDown`, as app.wire does), so
+    a copy whose reload fails twice in the first minute of an outage breaks nothing either. The slots broken
+    before this build are not repaired by it.
   - The review daemon keeps its periods in kv (`daemon.services_down`, `engine.KVServices`), so a restart says
     nothing again. `magnum status` shows a standing line under pauses as "needs you", and the board's and the
     dashboard's titles show "MySQL on 127.0.0.1:3306 down 12m: start it" (short "MySQL ✗ 12m"). The factory keeps
     its periods in memory beside its holds, so a factory restart during an outage says it once more.
-  - Install: `make build`, then `magnum factory install --drain`, then `magnum install --drain`. Until magnum
-    restarts, its older build refuses a factory status file that holds the new start wait, and that PR's comment
-    shows no factory part for those minutes.
+  - Install: `make build`, then `magnum install --drain`, then `magnum factory install --drain` (fix round 1,
+    P3-5: magnum first). The new magnum reads the old factory's status files and the new ones, while the old
+    factory never writes the new start wait; the other order left magnum's older build refusing a factory
+    status file that holds it, and that PR's comment showed no factory part for those minutes. Until the
+    factory restarts on this build, its holds.json has no `NeedsYou` or `Unchecked`, so the CLI shows its
+    service holds as held, not needing you.
   - Rejected: a second hold beside the factory's infrastructure hold (one outage would be said twice); holding
     every fix while a service is down (a fix of a repository that needs none would wait for nothing); a new
     [[pool]] key for Redis; starting the services (only you may); an automatic repair of the slots an earlier
@@ -20627,6 +20675,24 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestAReleaseWhoseReloadFailsWhileAServiceIsDownBreaksNothing. internal/cli: TestStatusSaysADownServiceNeedsYou,
     TestFactoryStatusSaysADownServiceNeedsYou. internal/tui: TestTitlesNameADownServiceOfTheMachine. No migration:
     kv and holds.json carry the state. No new config key.
+  - Fix round 1's tests, failing first. internal/textx: TestClockSaysTheTimeOfDayTodayAndTheDateOtherwise,
+    TestClockJustAfterMidnightSaysYesterdaysDate. internal/services: TestALineOfAPeriodEightDaysOldShowsItsDate,
+    TestTheLineJustAfterMidnightSaysYesterdaysDate,
+    TestAnAnswerIsUnknownBeforeAProbeAndOnceTooOldUnlessTheLastTickAskedForIt. internal/factory:
+    TestAServiceDownWithinTheGraceIsHeldAndPastItNeedsYou,
+    TestACachedUpOlderThanTwoIntervalsHoldsAFixClaimUntilAFreshProbeAnswers,
+    TestAReleaseDebtWaitsAtAStartUntilTheFirstAnswer, TestALoopsStartWaitOnAnUnknownServiceIsTheFactorysHold,
+    TestEveryStageWaitsAtAStartForMySQLsFirstAnswer, and the rows of behaviours no test pinned (P3-3):
+    TestABlockerWhoseWorkEndedLiftsWhenItsServiceAnswers, TestAFixCheckoutsReleaseIsNotTriedWhileItsServiceIsDown,
+    TestATasksCopyReleaseIsNotTriedWhileItsServiceIsDown, TestARedisHoldLeavesAnotherRepositorysTasksGoing,
+    TestARedisHoldStopsItsOwnRepositorysTasks, TestAFailedPingWhoseFreshProbeFindsMySQLDownIsTheServicesHold,
+    TestAnOlderMySQLPingHoldFoldsIntoTheServicesHold. internal/engine:
+    TestARoundAfterAStartWaitsForTheFirstCheckOfItsMySQL, TestARepositoryThatNeedsNoServiceIsNotHeldAtAStart,
+    TestNeedSlotDoesNothingAtAStartUntilTheFirstAnswer, TestAStalledReleaseOfAnUnwatchedPoolResumesAfterAStart.
+    internal/cli: TestFactoryStatusSaysADownServiceWithinItsGraceIsHeld,
+    TestStatusSaysADownServiceWithinItsGraceIsHeld, TestTheFactorysCopiesAskTheCheckBeforeTheyBreakACopy.
+    internal/app: TestAnAppWithACheckGivesItsSlotsTheServiceDown. internal/tui:
+    TestTitlesSayADownServiceWithinItsGraceIsHeld. Still no migration and no new key.
 
 ## The factory (2026-11-03)
 
