@@ -1,0 +1,643 @@
+package factory
+
+import (
+	"cmp"
+	"encoding/json"
+	"errors"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/evalrun"
+	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/factory/runtime"
+	"github.com/zhuravel/magnum/internal/fixwork"
+	"github.com/zhuravel/magnum/internal/pipeline"
+	"github.com/zhuravel/magnum/internal/prstatus"
+	"github.com/zhuravel/magnum/internal/store"
+)
+
+// magnumFlag is magnum's Codex flag of a PR after a refused round of its
+// own, with claude-judge as the fallback judge.
+var magnumFlag = engine.CodexFlag{Kind: config.KindCodex, Role: "codex-judge", Run: "r-magnum-3", Head: headA, At: t0, By: "round 3",
+	Fallback: "claude-judge"}
+
+// flag makes magnum's registry hold f as ref's Codex flag (nil: none).
+func (f *fakeMagnum) flag(ref PRRef, flag *engine.CodexFlag) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.flags == nil {
+		f.flags = map[PRRef]engine.CodexFlag{}
+	}
+	if flag == nil {
+		delete(f.flags, ref)
+		return
+	}
+	f.flags[ref] = *flag
+}
+
+// failFlags makes every read of magnum's flags fail with err (nil: they
+// read again).
+func (f *fakeMagnum) failFlags(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.flagErr = err
+}
+
+// refusedRound is a local round Codex refused: codex-judge's run
+// r-local-1, as the round's refusal names it.
+func refusedRound(evalrun.LocalCase) evalrun.LocalResult {
+	return evalrun.LocalResult{Outcome: pipeline.OutcomeRefused, Refused: config.KindCodex, RefusedRole: "codex-judge", RefusedRun: "r-local-1",
+		Error: "codex-judge was refused: this content was flagged for possible cybersecurity risk"}
+}
+
+// kindsOf are the agent kinds of a round's roles, by name.
+func kindsOf(t *testing.T, cfg *config.Config, roles []string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	for _, name := range roles {
+		r, ok := cfg.RoleByNameOrAlias(nil, name)
+		if !ok {
+			t.Fatalf("the round runs %q, which is no role", name)
+		}
+		out[name] = r.AgentKind()
+	}
+	return out
+}
+
+// wantNoCodex fails unless round c runs no Codex role and claude-judge
+// judges it.
+func wantNoCodex(t *testing.T, cfg *config.Config, c evalrun.LocalCase) {
+	t.Helper()
+	kinds := kindsOf(t, cfg, c.Roles)
+	for name, kind := range kinds {
+		if kind == config.KindCodex {
+			t.Fatalf("the round's roles %v run %s on Codex", c.Roles, name)
+		}
+	}
+	if _, ok := kinds["claude-judge"]; !ok {
+		t.Fatalf("the round's roles %v, want claude-judge as its judge", c.Roles)
+	}
+}
+
+// wantCodex fails unless round c runs the watch's Codex roles.
+func wantCodex(t *testing.T, c evalrun.LocalCase) {
+	t.Helper()
+	if !slices.Contains(c.Roles, "codex-judge") || !slices.Contains(c.Roles, "codex-review") || slices.Contains(c.Roles, "claude-judge") {
+		t.Fatalf("the round's roles %v, want the watch's, Codex's among them", c.Roles)
+	}
+}
+
+// codexFixer makes the factory's fixer run on Codex (a configuration the
+// live one is not: fx-fixer is Claude).
+func codexFixer(d *Deps) {
+	for i := range d.Config.Factory.Roles {
+		if d.Config.Factory.Roles[i].Name == config.FactoryFixerRole {
+			d.Config.Factory.Roles[i].Kind = config.KindCodex
+		}
+	}
+}
+
+// codexRequests are the codex-flag requests the factory wrote to magnum.
+func (r *settleRig) codexRequests() []engine.CodexFlagPayload {
+	r.t.Helper()
+	r.reqs.mu.Lock()
+	defer r.reqs.mu.Unlock()
+	var out []engine.CodexFlagPayload
+	for _, q := range r.reqs.reqs {
+		if q.kind != engine.ReqCodexFlag {
+			continue
+		}
+		var p engine.CodexFlagPayload
+		if err := json.Unmarshal([]byte(q.payload), &p); err != nil {
+			r.t.Fatal(err)
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// alertsOf are the alerts of PR work w.
+func (r *settleRig) alertsOf(w registry.PRWork) []registry.Event {
+	r.t.Helper()
+	return r.eventsWith("alert", workKey(w))
+}
+
+// A fix cycle's local round on a PR magnum flagged runs no Codex role, and
+// claude-judge (the watch's judge_fallback) judges it in codex-judge's
+// place; the round names the PR (LocalCase.PR), so its runner checks the
+// flag too. A PR without a flag runs the watch's roles, Codex's among them.
+func TestAFlaggedPRsFixRoundRunsNoCodexRole(t *testing.T) {
+	r := newLocalFixRig(t, cleanRound)
+	r.magnum.flag(shopPR, &magnumFlag)
+	_, run := r.fixerAtWork(r.fixes, shopPR)
+	r.heldTurn(run, headB)
+	calls := r.review.calls()
+	if len(calls) != 1 {
+		t.Fatalf("local rounds %d, want one", len(calls))
+	}
+	wantNoCodex(t, r.cfg, calls[0])
+	if calls[0].PR != shopPR.Number || calls[0].Repo != shopPR.Repo {
+		t.Fatalf("the round names PR %s#%d, want the PR its runner checks", calls[0].Repo, calls[0].PR)
+	}
+	if conts := r.continues(); len(conts) != 1 || !strings.Contains(conts[0], "found them clean") {
+		t.Fatalf("the cycle's later turns %q, want the push after the clean round", conts)
+	}
+
+	p := newLocalFixRig(t, cleanRound) // no flag: the watch's roles
+	_, prun := p.fixerAtWork(p.fixes, shopPR)
+	p.heldTurn(prun, headB)
+	if calls := p.review.calls(); len(calls) != 1 {
+		t.Fatalf("local rounds %d without a flag, want one", len(calls))
+	} else {
+		wantCodex(t, calls[0])
+	}
+}
+
+// A fixer of Codex kind never starts on a flagged PR's work, which no
+// non-Codex fixer can take (codex_fallback names none for the fixer): a
+// queued fix is dropped, saying the flag, with an alert, and `magnum fix`
+// (and so the CI fix, the merge of the parent and autofix, which ask the
+// same) is refused naming it; no fixer started.
+func TestACodexFixerDoesNotStartOnAFlaggedPR(t *testing.T) {
+	r := newLocalFixRig(t, cleanRound)
+	codexFixer(&r.deps)
+	r.magnum.flag(shopPR, &magnumFlag)
+	r.fixes.handOver(shopPR)
+	w := r.queueFix(shopPR, headA)
+	r.fixTick()
+	if starts := r.rt.fixerStarts(); len(starts) != 0 {
+		t.Fatalf("a Codex fixer started on a flagged PR: %+v", starts)
+	}
+	const words = "no fixer starts: fx-fixer runs on Codex, and example/shop#7 is flagged (Codex flagged · judge claude-judge): " +
+		"Codex never works on it again"
+	if evs := r.eventsWith("fix.refused", words); len(evs) != 1 {
+		t.Fatalf("fix.refused %+v, want the flag named", r.events(0, "fix.refused"))
+	}
+	if got := r.work(w.ID); got.Phase != registry.PRWorkIdle {
+		t.Fatalf("the queued fix is %s, want it dropped", got.Phase)
+	}
+	if alerts := r.alertsOf(w); len(alerts) != 1 || !strings.Contains(alerts[0].Text, "fx-fixer runs on Codex") {
+		t.Fatalf("alerts %+v, want one naming the flag", alerts)
+	}
+	if _, err := r.e.fixQueue(r.ctx, shopPR); err == nil || !strings.Contains(err.Error(), "fx-fixer runs on Codex, and example/shop#7 is flagged") {
+		t.Fatalf("magnum fix on the flagged PR = %v, want it refused naming the flag", err)
+	}
+	if starts := r.rt.fixerStarts(); len(starts) != 0 {
+		t.Fatalf("a Codex fixer started on a flagged PR: %+v", starts)
+	}
+}
+
+// The flag fails closed: a flag record that cannot be parsed is a flag (the
+// round runs without Codex), and a magnum registry that cannot be read
+// holds the round (a wait, said once while it lasts), which runs once the
+// read works again.
+func TestAnUnparsableFlagCountsAndAnUnreadableRegistryHoldsTheRound(t *testing.T) {
+	r := newLocalFixRig(t, cleanRound)
+	unparsable := engine.ParseCodexFlag("{not json")
+	r.magnum.flag(shopPR, &unparsable)
+	_, run := r.fixerAtWork(r.fixes, shopPR)
+	r.heldTurn(run, headB)
+	if calls := r.review.calls(); len(calls) != 1 {
+		t.Fatalf("local rounds %d, want one", len(calls))
+	} else {
+		wantNoCodex(t, r.cfg, calls[0])
+	}
+
+	p := newLocalFixRig(t, cleanRound)
+	_, prun := p.fixerAtWork(p.fixes, shopPR)
+	p.magnum.failFlags(errors.New("database is locked"))
+	p.heldTurn(prun, headB)
+	p.fixTick()
+	if n := len(p.review.calls()); n != 0 {
+		t.Fatalf("%d local rounds while magnum's registry cannot say whether the PR is flagged", n)
+	}
+	if evs := p.eventsWith("fix.waits", "whether Codex flagged example/shop#7 cannot be read"); len(evs) != 1 {
+		t.Fatalf("fix.waits %+v, want the hold said once", p.events(0, "fix.waits"))
+	}
+	p.magnum.failFlags(nil)
+	p.fixTick()
+	if calls := p.review.calls(); len(calls) != 1 {
+		t.Fatalf("local rounds %d once the flag reads, want one", len(calls))
+	} else {
+		wantCodex(t, calls[0])
+	}
+}
+
+// A round of a fix cycle's local review that Codex refused flags the PR at
+// once: the factory's mark on the PR's work is written first (in the
+// registry, with the refused role, run and head), then magnum is asked to
+// flag the PR (by the factory, with the role, run and head), then the loop
+// ends needing you, nothing pushed, in the flag's words, with one alert.
+// The next loop on the PR runs no Codex, before magnum's flag reads back,
+// and so does one after a restart, which asks magnum nothing again.
+func TestARefusedFixRoundFlagsThePRAndTheNextLoopRunsNoCodex(t *testing.T) {
+	r := newLocalFixRig(t, refusedRound, cleanRound)
+	var marked bool
+	r.reqs.onEnqueue = func(kind string) {
+		if kind == engine.ReqCodexFlag {
+			w, err := r.reg.PRWorkOf(r.ctx, shopPR.Repo, shopPR.Number)
+			marked = err == nil && w.CodexMark != nil
+		}
+	}
+	w, run := r.fixerAtWork(r.fixes, shopPR)
+	r.heldTurn(run, headB)
+	r.wantStoppedUnpushed(w, "Codex refused the review as a cybersecurity risk: the PR is flagged, and Codex never works on it again")
+	m := r.work(w.ID).CodexMark
+	if m == nil || m.Kind != config.KindCodex || m.Role != "codex-judge" || m.Run != "r-local-1" || m.Head != headB || m.Request == 0 {
+		t.Fatalf("the factory's mark %+v, want codex-judge's refused run r-local-1 at %s with its request", m, headB[:7])
+	}
+	reqs := r.codexRequests()
+	if len(reqs) != 1 || reqs[0].By != "the factory" || reqs[0].Repo != "example/shop" || reqs[0].Number != 7 || reqs[0].Role != "codex-judge" ||
+		reqs[0].Run != "r-local-1" || reqs[0].Head != headB || reqs[0].Kind != config.KindCodex || reqs[0].Clear {
+		t.Fatalf("codex-flag requests %+v, want one by the factory naming the refused role, run and head", reqs)
+	}
+	if !marked {
+		t.Fatal("magnum was asked to flag the PR before the factory's mark was written")
+	}
+	alerts := r.alertsOf(w)
+	if len(alerts) != 1 || !strings.Contains(alerts[0].Text, "Codex refused the review as a cybersecurity risk") {
+		t.Fatalf("alerts %+v, want one: the flag's", alerts)
+	}
+	if strings.Contains(alerts[0].Text, "review unavailable") {
+		t.Fatalf("the alert %q says review unavailable, not the flag", alerts[0].Text)
+	}
+
+	r.restart()
+	r.tick()
+	r.nextLoop() // magnum has not flagged the PR yet: the factory's mark holds
+	_, run2 := r.turnOf(w.ID)
+	r.heldTurn(run2, headC)
+	calls := r.review.calls()
+	if len(calls) != 2 {
+		t.Fatalf("local rounds %d, want the next loop's", len(calls))
+	}
+	wantNoCodex(t, r.cfg, calls[1])
+	if reqs := r.codexRequests(); len(reqs) != 1 {
+		t.Fatalf("codex-flag requests %+v after a restart and a new loop, want the one", reqs)
+	}
+}
+
+// The factory's mark lives in the PR work's row, which nothing but the
+// mark's own writes touches: it survives the loop's end, a new loop, an
+// import of magnum's records (its ledger included), a release of the
+// work's checkout and a restart.
+func TestTheCodexMarkSurvivesTheLoopsEndANewLoopAnImportAReleaseAndARestart(t *testing.T) {
+	r := newLocalFixRig(t, refusedRound, cleanRound)
+	w, run := r.fixerAtWork(r.fixes, shopPR)
+	r.heldTurn(run, headB)
+	want := r.work(w.ID).CodexMark
+	if want == nil {
+		t.Fatal("no mark after the refused round")
+	}
+	still := func(what string) {
+		t.Helper()
+		if got := r.work(w.ID).CodexMark; got == nil || *got != *want {
+			t.Fatalf("after %s the mark is %+v, want %+v", what, got, want)
+		}
+	}
+	still("the loop's end")
+	r.nextLoop()
+	still("a new loop")
+	r.fixes.mu.Lock()
+	r.fixes.imports[shopPR] = FixImport{Ledger: &fixwork.Ledger{Reviews: []string{"r-review"}, Raised: []string{"rthread:1"}}}
+	r.fixes.mu.Unlock()
+	if err := r.e.importFix(r.ctx, r.work(w.ID), FixOwned{Ref: shopPR, Owner: fixwork.FixOwner{Owner: fixwork.OwnerFactory, At: t0}}); err != nil {
+		t.Fatal(err)
+	}
+	if l := r.work(w.ID).Ledger; !slices.Contains(l.Raised, "rthread:1") {
+		t.Fatalf("the import did not take magnum's ledger: %+v", l)
+	}
+	still("an import of magnum's records")
+	r.e.releaseFix(r.ctx, r.work(w.ID), "", "a test's release")
+	still("a release")
+	r.restart()
+	r.tick()
+	still("a restart")
+}
+
+// The mark goes once magnum's flag of the PR reads back: magnum's flag
+// rules from then on, so `magnum codex-flag clear` lifts both, and the next
+// round runs the watch's roles again.
+func TestTheCodexMarkDropsWhenMagnumsFlagReadsBack(t *testing.T) {
+	r := newLocalFixRig(t, refusedRound, cleanRound)
+	w, run := r.fixerAtWork(r.fixes, shopPR)
+	r.heldTurn(run, headB)
+	if r.work(w.ID).CodexMark == nil {
+		t.Fatal("no mark after the refused round")
+	}
+	r.tick()
+	if r.work(w.ID).CodexMark == nil {
+		t.Fatal("the mark went before magnum flagged the PR")
+	}
+	flag := magnumFlag
+	flag.By, flag.Role, flag.Run, flag.Head = "the factory", "codex-judge", "r-local-1", headB
+	r.magnum.flag(shopPR, &flag)
+	r.tick()
+	if m := r.work(w.ID).CodexMark; m != nil {
+		t.Fatalf("the mark %+v stayed after magnum's flag read back", m)
+	}
+	if evs := r.eventsWith("fix.codex_mark", "magnum flagged the PR (Codex flagged · judge claude-judge): its flag rules from now on"); len(evs) != 1 {
+		t.Fatalf("fix.codex_mark %+v, want the hand-over to magnum's flag said", r.events(0, "fix.codex_mark"))
+	}
+	r.magnum.flag(shopPR, nil) // `magnum codex-flag clear`
+	r.nextLoop()
+	_, run2 := r.turnOf(w.ID)
+	r.heldTurn(run2, headC)
+	calls := r.review.calls()
+	if len(calls) != 2 {
+		t.Fatalf("local rounds %d, want the next loop's", len(calls))
+	}
+	wantCodex(t, calls[1])
+}
+
+// One request for each refusal, across a restart: a request that could not
+// be written is asked again at a later tick, once, and none after it.
+func TestOneCodexFlagRequestPerRefusalAcrossARestart(t *testing.T) {
+	r := newLocalFixRig(t, refusedRound)
+	r.reqs.mu.Lock()
+	r.reqs.err = errors.New("magnum's registry is at schema 40 and this build needs 41")
+	r.reqs.mu.Unlock()
+	w, run := r.fixerAtWork(r.fixes, shopPR)
+	r.heldTurn(run, headB)
+	if m := r.work(w.ID).CodexMark; m == nil || m.Request != 0 {
+		t.Fatalf("the mark %+v, want one whose request was not written", m)
+	}
+	r.fixTick()
+	if evs := r.eventsWith("fix.codex_mark", "magnum could not be asked to flag the PR"); len(evs) != 1 {
+		t.Fatalf("fix.codex_mark %+v, want the failed request said once", r.events(0, "fix.codex_mark"))
+	}
+	r.reqs.mu.Lock()
+	r.reqs.err = nil
+	r.reqs.mu.Unlock()
+	r.tick()
+	if reqs := r.codexRequests(); len(reqs) != 1 {
+		t.Fatalf("codex-flag requests %+v, want the one asked again", reqs)
+	}
+	r.restart()
+	for range 3 {
+		r.tick()
+	}
+	if reqs := r.codexRequests(); len(reqs) != 1 {
+		t.Fatalf("codex-flag requests %+v after a restart and three ticks, want one", reqs)
+	}
+	if m := r.work(w.ID).CodexMark; m == nil || m.Request == 0 {
+		t.Fatalf("the mark %+v, want its request kept", m)
+	}
+}
+
+// A request magnum answers with an error keeps the mark, and the work needs
+// you, naming it, once.
+func TestACodexFlagRequestMagnumRefusedKeepsTheMark(t *testing.T) {
+	r := newLocalFixRig(t, refusedRound, cleanRound)
+	w, run := r.fixerAtWork(r.fixes, shopPR)
+	r.heldTurn(run, headB)
+	m := r.work(w.ID).CodexMark
+	r.fixes.mu.Lock()
+	r.fixes.answers[m.Request] = MagnumAnswer{State: store.RequestFailed, Answer: "talkable/talkable#7 is not watched"}
+	r.fixes.mu.Unlock()
+	r.tick()
+	r.tick()
+	got := r.work(w.ID).CodexMark
+	if got == nil || !strings.Contains(got.Refused, "is not watched") {
+		t.Fatalf("the mark %+v, want it kept with magnum's refusal", got)
+	}
+	if alerts := r.eventsWith("alert", "magnum did not flag the PR (talkable/talkable#7 is not watched)"); len(alerts) != 1 {
+		t.Fatalf("alerts %+v, want magnum's refusal said once", r.events(0, "alert"))
+	}
+}
+
+// A refused Codex fixer on a PR's work (no task: the event names the work)
+// marks the work and asks magnum to flag the PR, as a refused round does.
+func TestARefusedCodexFixerMarksTheWorkAndAsksForTheFlag(t *testing.T) {
+	r := newLocalFixRig(t, cleanRound)
+	codexFixer(&r.deps)
+	w, run := r.fixerAtWork(r.fixes, shopPR)
+	r.rt.mu.Lock()
+	r.rt.events = append(r.rt.events, runtime.Event{Kind: runtime.EventRefused, Work: w.ID, Role: config.FactoryFixerRole, RunID: run,
+		Reason: "codex: this content was flagged for possible cybersecurity risk"})
+	r.rt.mu.Unlock()
+	r.e.observe(r.ctx) // the observe pass hands the fixer's refusal to the fix lane
+	r.tick()
+	m := r.work(w.ID).CodexMark
+	if m == nil || m.Kind != config.KindCodex || m.Role != config.FactoryFixerRole || m.Run != run || m.Request == 0 {
+		t.Fatalf("the mark %+v, want the refused fixer's", m)
+	}
+	if reqs := r.codexRequests(); len(reqs) != 1 || reqs[0].Role != config.FactoryFixerRole || reqs[0].Run != run {
+		t.Fatalf("codex-flag requests %+v, want one naming the fixer's run", reqs)
+	}
+}
+
+// The live join: a task's published PR is tied to it by pr_links, and the
+// PR's work has no task (pr_work.task_id empty). magnum's flag of the PR
+// marks the task never for Codex at the next tick, and the PR's fix round
+// runs no Codex; the other way, a task marked never for Codex makes its
+// PR's fix round run no Codex, with no flag of magnum's.
+func TestTheLiveJoinOfAPublishedTaskAndItsPRsWork(t *testing.T) {
+	r := newLocalFixRig(t, cleanRound)
+	task := r.task("PR-99070", registry.TaskPublished, "")
+	if err := r.reg.LinkPR(r.ctx, registry.PRLink{TaskID: task.ID, Repo: "Example/Shop", Number: 7}); err != nil {
+		t.Fatal(err)
+	}
+	r.magnum.flag(shopPR, &magnumFlag)
+	w, run := r.fixerAtWork(r.fixes, shopPR)
+	if w.TaskID != 0 {
+		t.Fatalf("the PR's work has task %d, want none (the live shape)", w.TaskID)
+	}
+	if got := r.reload(task.ID); !got.CodexNever {
+		t.Fatal("magnum's flag of the task's PR did not mark the task never for Codex")
+	}
+	if evs := r.events(task.ID, "codex_never"); len(evs) != 1 || !strings.Contains(strings.ToLower(evs[0].Text), "magnum flagged its pr example/shop#7 (codex flagged") {
+		t.Fatalf("codex_never events %+v, want the PR's flag named", evs)
+	}
+	r.heldTurn(run, headB)
+	if calls := r.review.calls(); len(calls) != 1 {
+		t.Fatalf("local rounds %d, want one", len(calls))
+	} else {
+		wantNoCodex(t, r.cfg, calls[0])
+	}
+
+	p := newLocalFixRig(t, cleanRound) // the task's mark, no flag of magnum's
+	ptask := p.task("PR-99070", registry.TaskPublished, "")
+	if err := p.reg.LinkPR(p.ctx, registry.PRLink{TaskID: ptask.ID, Repo: "example/shop", Number: 7}); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.e.markCodexNever(p.ctx, ptask, "Codex refused round 2 of the local review"); err != nil {
+		t.Fatal(err)
+	}
+	_, prun := p.fixerAtWork(p.fixes, shopPR)
+	p.heldTurn(prun, headB)
+	if calls := p.review.calls(); len(calls) != 1 {
+		t.Fatalf("local rounds %d, want one", len(calls))
+	} else {
+		wantNoCodex(t, p.cfg, calls[0])
+	}
+}
+
+// A flag that appears while a fix round with a Codex role runs cancels the
+// round, which writes nothing and runs again in its cycle without Codex.
+func TestAFlagSeenWhileAFixRoundRunsCancelsIt(t *testing.T) {
+	r := newLocalFixRig(t, cleanRound)
+	r.review.mu.Lock()
+	r.review.block = make(chan struct{})
+	r.review.mu.Unlock()
+	t.Cleanup(func() {
+		r.review.mu.Lock()
+		defer r.review.mu.Unlock()
+		if r.review.block != nil {
+			close(r.review.block)
+			r.review.block = nil
+		}
+	})
+	w, run := r.fixerAtWork(r.fixes, shopPR)
+	r.settleRig.mu.Lock()
+	r.head = headB
+	r.settleRig.mu.Unlock()
+	r.report(run, []string{headB[:7]})
+	r.rt.endFixer(run, store.RunEnded, "", false)
+	r.tick() // the round launches and waits
+	waitFor(t, "the round's review call", func() bool { return len(r.review.calls()) == 1 })
+	wantCodex(t, r.review.calls()[0])
+	r.magnum.flag(shopPR, &magnumFlag)
+	r.tick() // the flag cancels the round, and the tick's lane starts it again without Codex
+	if evs := r.eventsWith("fix.local_round", "is cancelled: codex-judge runs on Codex, and example/shop#7 is flagged"); len(evs) != 1 {
+		t.Fatalf("fix.local_round %+v, want the round cancelled naming the flag", r.events(0, "fix.local_round"))
+	}
+	waitFor(t, "the round run again", func() bool { // a tick reads the cancelled round's end, and runs it again
+		if len(r.review.calls()) == 2 {
+			return true
+		}
+		r.tick()
+		return false
+	})
+	r.review.mu.Lock()
+	close(r.review.block)
+	r.review.block = nil
+	r.review.mu.Unlock()
+	r.fixTick()
+	calls := r.review.calls()
+	if len(calls) != 2 {
+		t.Fatalf("local rounds %d, want the cancelled one run again", len(calls))
+	}
+	wantNoCodex(t, r.cfg, calls[1])
+	if calls[1].Round != calls[0].Round {
+		t.Fatalf("the round ran again as round %d, want its cycle's %d", calls[1].Round, calls[0].Round)
+	}
+	if cs := r.workCycles(w.ID); len(cs) != 1 {
+		t.Fatalf("the work's local rounds %+v, want the one cycle", cs)
+	}
+}
+
+// The engine gives the runtime its one check of the fixers (New): a fixer
+// of Codex kind on a flagged PR's work is refused naming the flag, one of
+// Claude passes, and an unreadable flag holds the Codex one (a wait).
+func TestTheEngineGuardsTheRuntimesFixers(t *testing.T) {
+	r := newLocalFixRig(t, cleanRound)
+	guard := r.rt.fixerGuard()
+	if guard == nil {
+		t.Fatal("New gave the runtime no check of its fixers")
+	}
+	w, err := r.reg.EnsurePRWork(r.ctx, shopPR.Repo, shopPR.Number)
+	if err != nil {
+		t.Fatal(err)
+	}
+	codexRole := config.Role{Name: config.FactoryFixerRole, Kind: config.KindCodex, Fix: true}
+	claudeRole := config.Role{Name: config.FactoryFixerRole, Kind: config.KindClaude, Fix: true}
+	if err := guard(r.ctx, w.ID, codexRole); err != nil {
+		t.Fatalf("a Codex fixer on a PR without a flag: %v", err)
+	}
+	r.magnum.flag(shopPR, &magnumFlag)
+	if err := guard(r.ctx, w.ID, codexRole); err == nil || !strings.Contains(err.Error(), "fx-fixer runs on Codex, and example/shop#7 is flagged") {
+		t.Fatalf("a Codex fixer on a flagged PR: %v, want it refused naming the flag", err)
+	}
+	if err := guard(r.ctx, w.ID, claudeRole); err != nil {
+		t.Fatalf("a Claude fixer on a Codex-flagged PR: %v", err)
+	}
+	r.magnum.flag(shopPR, nil)
+	r.magnum.failFlags(errors.New("database is locked"))
+	var wait *runtime.WaitError
+	if err := guard(r.ctx, w.ID, codexRole); !errors.As(err, &wait) {
+		t.Fatalf("a Codex fixer while the flag cannot be read: %v, want a wait", err)
+	}
+}
+
+// No flag word reaches GitHub: the status file of a flagged PR whose loop
+// ended on a refusal (magnum's status comment renders it) holds the fixed
+// words alone.
+func TestTheStatusOfAFlaggedPRsLoopHoldsNoFlagWord(t *testing.T) {
+	r := newLocalFixRig(t, refusedRound)
+	task := r.task("PR-99070", registry.TaskPublished, "")
+	if err := r.reg.LinkPR(r.ctx, registry.PRLink{TaskID: task.ID, Repo: "example/shop", Number: 7, Branch: "zhuravel-PR-99070"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.reg.TransitionTask(r.ctx, task.ID, nil, "", func(u *registry.TaskUpdate) { u.Set("pr_number", 7) }); err != nil {
+		t.Fatal(err)
+	}
+	r.magnum.mu.Lock()
+	r.magnum.prs = map[PRRef]PRState{shopPR: {Ref: shopPR, Found: true, DaemonUp: true, GHState: store.GHOpen, Head: headA,
+		CodexFlag: magnumFlag.Short()}}
+	r.magnum.mu.Unlock()
+	_, run := r.fixerAtWork(r.fixes, shopPR)
+	r.heldTurn(run, headB)
+	r.magnum.flag(shopPR, &magnumFlag)
+	r.fixTick()
+	path, err := prstatus.Path(r.layout, "example", "shop", 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("the PR's status file: %v", err)
+	}
+	for _, word := range []string{"Codex", "codex", "flag", "cybersecurity", "refused"} {
+		if strings.Contains(string(b), word) {
+			t.Fatalf("the PR's status file holds %q: %s", word, b)
+		}
+	}
+}
+
+// The factory screen's PR row names the PR's Codex flag in the board's
+// words: magnum's registry's flag (PRStates reads it: a record that does
+// not parse counts) on its long form and its help line; a PR without one
+// says nothing of it.
+func TestTheFactoryScreensPRRowNamesTheCodexFlag(t *testing.T) {
+	l, st := magnumLayout(t)
+	ctx := t.Context()
+	head := strings.Repeat("ab", 20)
+	flagged := magnumPR(t, st, 7, head, nil)
+	unparsed := magnumPR(t, st, 8, head, nil)
+	magnumPR(t, st, 9, head, nil)
+	b, err := json.Marshal(magnumFlag)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetKV(ctx, store.KVPRCodexFlag(flagged.ID), string(b)); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetKV(ctx, store.KVPRCodexFlag(unparsed.ID), "{not json"); err != nil {
+		t.Fatal(err)
+	}
+	refs := []PRRef{{"example/shop", 7}, {"example/shop", 8}, {"example/shop", 9}}
+	views, err := NewMagnum(l, openWatchConfig()).PRStates(ctx, refs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for ref, want := range map[PRRef]string{refs[0]: "Codex flagged · judge claude-judge", refs[1]: "Codex flagged · never reviewed again", refs[2]: ""} {
+		v := views[ref]
+		if v.CodexFlag != want {
+			t.Fatalf("#%d's flag %q, want %q", ref.Number, v.CodexFlag, want)
+		}
+		w := magnumWait(v, ref.Number, clockOf(openWatchConfig(), time.Now()))
+		long := cmp.Or(w.on.Long, w.on.What)
+		if got := strings.Contains(long, "Codex flagged"); got != (want != "") || (want != "" && !strings.HasSuffix(long, " · "+want)) {
+			t.Fatalf("#%d's row says %q, want the flag %q named last", ref.Number, long, want)
+		}
+		if want != "" && w.help != "" && !strings.HasSuffix(w.help, " · "+want) {
+			t.Fatalf("#%d's help line %q, want the flag named", ref.Number, w.help)
+		}
+	}
+}

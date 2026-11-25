@@ -15209,6 +15209,13 @@ func CheckPrompts(cfg *config.Config) error
     fix job's agents.RoleData, never a task's) is rendered as magnum's daemon
     renders its own fix role's (fixerCheckData).
 
+func CodexFlagLines(ctx context.Context, cfg *config.Config, reg *registry.Registry, m Magnum) []string
+    CodexFlagLines are the PRs whose fix work the factory runs no Codex on,
+    in words, for `magnum factory status`: each PR work of reg whose PR magnum
+    flagged (m's CodexFlags; none without m, or when its registry cannot be
+    read) or whose work the factory marked ("example/shop#7: Codex flagged ·
+    judge claude-judge"), the judge being the watch's judge_fallback of cfg.
+
 func ConfirmSentence(t registry.Task, frees string, starts string) string
     ConfirmSentence is the y/N question of the ready card's push: the branch it
     pushes (the task's remote branch, else its own), the copy it frees and the
@@ -16570,6 +16577,7 @@ type Magnum interface {
 	FixRecords(ctx context.Context, refs []PRRef) (map[PRRef]FixRecord, error)
 	FirstPostedRound(ctx context.Context, ref PRRef, since time.Time) (PostedRound, bool, error)
 	CodexOverrule(ctx context.Context) (time.Time, error)
+	CodexFlags(ctx context.Context, refs []PRRef) (map[PRRef]engine.CodexFlag, error)
 }
     Magnum is the review daemon as the factory sees it: busy while its real
     rounds in flight and due fill its limit (max_concurrent_reviews), so a
@@ -16582,7 +16590,9 @@ type Magnum interface {
     task's local review reads (escapes.go), and of your overrule of Codex's
     reading (CodexOverrule: `magnum resume --tool codex`, zero for none),
     which the local review's and the stages' waits on Codex's reading honor,
-    as magnum's caps do (runtime.CodexOverrule).
+    as magnum's caps do (runtime.CodexOverrule), and of the PRs' Codex flags
+    (CodexFlags: store.KVPRCodexFlag, by PR; a read that fails is an error),
+    which keep the flagged kind off a PR's work (codex_off.go).
 
 func NewMagnum(l paths.Layout, cfg *config.Config) Magnum
     NewMagnum is magnum's review daemon of layout l, configured by cfg, as the
@@ -16908,6 +16918,14 @@ type PRState struct {
 	Files         []string
 	DeployingHead bool
 	Stagings      []engine.StagingEnv
+
+	// CodexFlag is the PR's Codex flag in one cell, in engine.CodexFlag's
+	// words: magnum's (Short: "Codex flagged · judge claude-judge"), else,
+	// for a PR the factory fixes, the factory's own mark on its work
+	// ("Codex flagged by the factory · judge claude-judge"); "" for none.
+	// The factory screen's row says it, as the board's does; it never
+	// reaches GitHub.
+	CodexFlag string
 	// Has unexported fields.
 }
     PRState is what magnum's registry says of a factory PR (Magnum.PRStates).
@@ -17630,6 +17648,9 @@ type Runtime interface {
 	TidyFixer(ctx context.Context, work int64) error
 	SweepScratch(ctx context.Context, checkouts []string) error
 	UseHookSocket(path string)
+	// GuardFixers gives the runtime the engine's check that every fixer
+	// start, resume, compaction and prompt asks first (New: fixerMay).
+	GuardFixers(g runtime.FixerGuard)
 	Wake(ctx context.Context, ev agenthooks.Event)
 	WaitWakes()
 	Ended() <-chan struct{}
@@ -18554,6 +18575,10 @@ type PRWork struct {
 	FlippedAt, ImportedAt time.Time
 	WorkedAt              time.Time
 	Created, Updated      time.Time
+	// CodexMark is the factory's own mark on the PR's work after a refusal
+	// of one of its agents (pr_work.codex_mark: MarkCodex, SetCodexMark;
+	// nil for none), kept until magnum's Codex flag of the PR reads back.
+	CodexMark *fixwork.CodexMark
 }
     PRWork is the factory's record of the fix work on one of your PRs (pr_work):
     its repository (owner/name) and number, its task (0 for a PR no factory
@@ -18774,6 +18799,9 @@ func (r *Registry) CloseLoop(ctx context.Context, id int64, exit string) error
     that ended with another exit is ErrConflict, a missing one ErrNotFound,
     and exit must be one of the exits.
 
+func (r *Registry) CodexMarked(ctx context.Context) ([]PRWork, error)
+    CodexMarked are the PR work rows with a Codex mark, by id.
+
 func (r *Registry) CompleteRequest(ctx context.Context, id int64, state, result string) error
     CompleteRequest marks a pending request done or failed with a result
     message. Completing a request twice is ErrConflict.
@@ -18885,6 +18913,11 @@ func (r *Registry) LinkPR(ctx context.Context, l PRLink) error
 func (r *Registry) LinkedPR(ctx context.Context, taskID int64) (PRLink, error)
     LinkedPR returns the PR of a task; a task without one is ErrNotFound.
 
+func (r *Registry) MarkCodex(ctx context.Context, id int64, m fixwork.CodexMark) (fixwork.CodexMark, bool, error)
+    MarkCodex writes m as PR work id's Codex mark when the row has none (the
+    first refusal stands) and returns the mark the row holds then, and whether
+    it is m, written now; a missing row is ErrNotFound.
+
 func (r *Registry) MarkDelivered(ctx context.Context, id int64, delivered string) error
     MarkDelivered settles an unknown entry as yes (the agent got the prompt),
     no (it did not) or abandoned (nobody knows, and nobody sends it again).
@@ -18903,6 +18936,12 @@ func (r *Registry) OpenEffects(ctx context.Context) ([]Effect, error)
 func (r *Registry) OpenSuspension(ctx context.Context, taskID int64) (Suspension, error)
     OpenSuspension returns the task's open suspension; a task that is not
     suspended is ErrNotFound.
+
+func (r *Registry) PRTasks(ctx context.Context, repo string, number int) ([]Task, error)
+    PRTasks are the tasks of PR number of repo (owner/name, any case), by id:
+    those pr_links ties to it and the one its PR work names (task_id).
+    Both ways count: a published task's PR's work has no task_id of its own,
+    and pr_links holds the PR.
 
 func (r *Registry) PRWorkByID(ctx context.Context, id int64) (PRWork, error)
     PRWorkByID is PR work row id; ErrNotFound when there is none.
@@ -19044,6 +19083,10 @@ func (r *Registry) SeeFinding(ctx context.Context, cycleID int64, f Finding) (Fi
     findings stay so. f.TaskID may be left 0; f.Outcome, FirstCycle, LastCycle
     and Reopened are the registry's. A missing round is ErrNotFound.
 
+func (r *Registry) SetCodexMark(ctx context.Context, id int64, m *fixwork.CodexMark) error
+    SetCodexMark replaces PR work id's Codex mark with m (nil: none, once
+    magnum's flag of the PR reads back); a missing row is ErrNotFound.
+
 func (r *Registry) SetTracking(ctx context.Context, t Tracking) error
     SetTracking writes task t.TaskID's tracking row whole, replacing the one it
     had. A row needs its try's time; a missing task is ErrNotFound.
@@ -19129,6 +19172,11 @@ func (r *Registry) UnlinkKey(ctx context.Context, id int64, key string) error
     UnlinkKey takes key back from task id (Jira refused a key LinkKey gave it),
     compare-and-set: a task that holds another key, or none, is no change.
     The key is then free for another task. A missing task is ErrNotFound.
+
+func (r *Registry) UnmarkedTaskPRs(ctx context.Context) ([]TaskPR, error)
+    UnmarkedTaskPRs are the PRs of the tasks that hold work (not done or
+    stopped) and Codex may still work on (codex_never not set), each task once
+    per PR it is tied to, by task: the tasks a flag of their PR marks.
 
 func (r *Registry) UpdatePRWork(ctx context.Context, id int64, from []string, to string, set func(*PRWorkUpdate)) error
     UpdatePRWork changes PR work row id: its phase moves to `to` (with phase_at;
@@ -19257,6 +19305,13 @@ type Task struct {
 	Created, Updated time.Time
 }
     Task is one piece of work: a Jira key or a free prompt, taken to a PR.
+
+type TaskPR struct {
+	TaskID int64
+	Repo   string
+	Number int
+}
+    TaskPR is a task tied to a PR: by pr_links, or by its PR work's task_id.
 
 type TaskUpdate struct {
 	// Has unexported fields.
@@ -19760,6 +19815,14 @@ type FixerContinue struct {
     and marker are the new run's) and Record, the lane's record of the new run
     before its prompt goes out.
 
+type FixerGuard func(ctx context.Context, work int64, role config.Role) error
+    FixerGuard is the engine's last check before the fixer of PR work work
+    starts, resumes, is compacted or gets a prompt (DECISIONS "The factory never
+    runs Codex on a PR magnum flagged"): nil when role may work on the PR,
+    a *WaitError while that cannot be read (the step waits), and any other
+    error when role's kind never works on the PR again (the step does not run,
+    and the error says why).
+
 type FixerLeft struct {
 	Work int64
 	Key  string
@@ -19992,6 +20055,12 @@ func (r *Runtime) FreshFixer(ctx context.Context, work int64, role config.Role) 
     as the engine's quitToRenew. Errors fail the fresh start: herdr still
     lists an agent in the pane, which a start would adopt (agents.ErrBusy),
     and no pane to start in (ErrFixerGone).
+
+func (r *Runtime) GuardFixers(g FixerGuard)
+    GuardFixers sets the check that StartFixer, ResumeFixer, PromptFixer,
+    ContinueFixer, FreshFixer and CompactFixer ask before anything else (the
+    engine sets it once it is built), so a fixer of a kind off its PR's work
+    never starts there, whichever step of the fix lane asks; nil checks nothing.
 
 func (r *Runtime) HerdrUp(ctx context.Context) error
     HerdrUp asks the factory's herdr session whether it answers (a snapshot):
@@ -21136,6 +21205,11 @@ type FixLoop struct {
 	// record says.
 	Unstarted bool
 	StartWait string
+	// CodexMark is the factory's own Codex mark on the PR's work
+	// (pr_work.codex_mark, fixwork.ParseCodexMark; nil for none, and in a
+	// registry older than the column), kept until magnum's flag of the PR
+	// reads back: the factory screen names it as the PR's flag.
+	CodexMark *fixwork.CodexMark
 }
     FixLoop is the factory's fix work on one of your PRs, as a reader of the
     PR's fix data shows it: the PR, its PR work row (Work, its id), where the
@@ -23051,6 +23125,32 @@ func ReadCallReport(f fs.File, path, runID string, ended time.Time) (CallReport,
     ended (zero: not known), and the file's time. ok is false when it does not
     read, or is not that run's report (one report per head: a later run at the
     head rewrote it).
+
+type CodexMark struct {
+	Kind    string    `json:"kind"`
+	Role    string    `json:"role,omitempty"`
+	Run     string    `json:"run,omitempty"`
+	Head    string    `json:"head,omitempty"`
+	Detail  string    `json:"detail,omitempty"`
+	At      time.Time `json:"at"`
+	Request int64     `json:"request,omitempty"`
+	Refused string    `json:"refused,omitempty"`
+}
+    CodexMark is the factory's own mark on a PR's fix work (DECISIONS "The
+    factory never runs Codex on a PR magnum flagged"): an agent of the PR's work
+    whose provider refused it (Kind: "codex" for a Codex cybersecurity warning;
+    the refused Role and Run, the Head it worked on, the refusal's line in
+    Detail, and when, At), kept in the PR work's row (pr_work.codex_mark) until
+    magnum's Codex flag of the PR is read back, so no loop, restart or tick runs
+    that kind on the PR meanwhile. Request is the id of the factory's request
+    to magnum to flag the PR (the engine's codex-flag request; 0 while none was
+    enqueued, which the factory sends again), and Refused magnum's answer when
+    it did not flag the PR (said once; the mark stays, and the work needs you).
+
+func ParseCodexMark(raw string) *CodexMark
+    ParseCodexMark reads a pr_work.codex_mark value: "" is no mark (nil);
+    a value that does not parse is a mark of Codex still, as a Codex flag record
+    that cannot be read is a flag: the account's rule fails closed.
 
 type Conflict struct {
 	Base, SHA string

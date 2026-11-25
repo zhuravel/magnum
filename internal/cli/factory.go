@@ -206,11 +206,15 @@ func newFactoryStatusCmd(c *Context) *cobra.Command {
 	return cmd
 }
 
-// factoryStatusJSON is `magnum factory status --json`.
+// factoryStatusJSON is `magnum factory status --json`. CodexFlags are the
+// PRs whose fix work the factory runs no Codex on, in the board's words
+// (factory.CodexFlagLines: "example/shop#7: Codex flagged · judge
+// claude-judge").
 type factoryStatusJSON struct {
-	Daemon  factoryDaemonJSON `json:"daemon"`
-	Daemons []daemonControl   `json:"daemons"`
-	Tasks   []factoryTaskJSON `json:"tasks"`
+	Daemon     factoryDaemonJSON `json:"daemon"`
+	Daemons    []daemonControl   `json:"daemons"`
+	Tasks      []factoryTaskJSON `json:"tasks"`
+	CodexFlags []string          `json:"codex_flags,omitempty"`
 }
 
 type factoryDaemonJSON struct {
@@ -335,13 +339,15 @@ func runFactoryStatusCmd(c *Context, asJSON bool, pos []string) int {
 		fmt.Fprintf(c.Stderr, "magnum factory status: warning: %v\n", err)
 	}
 	autofix := factoryAutofixHolds(c, now) // what keeps autofix off a PR: your stop's hold, a failed start's backoff
+	flags := factoryCodexFlags(c)          // the PRs whose work runs no Codex: magnum's flag, the factory's mark
 	for _, j := range jobs {               // a loop that has sent no turn yet waits to start (factory_drain.go: fixJobState)
 		work = append(work, factory.WorkItem{Kind: factory.WorkFix, Since: j.Since,
 			What: fmt.Sprintf("fix loop of %s#%d (%s)", j.Repo, j.Number, fixJobState(j))})
 	}
 	shell := factoryShellPATH(c, pid)
 	if asJSON {
-		out := factoryStatusJSON{Daemon: factoryDaemonJSON{Running: pid > 0, PID: pid, ShellPATH: shell}, Daemons: daemons, Tasks: []factoryTaskJSON{}}
+		out := factoryStatusJSON{Daemon: factoryDaemonJSON{Running: pid > 0, PID: pid, ShellPATH: shell}, Daemons: daemons, Tasks: []factoryTaskJSON{},
+			CodexFlags: flags}
 		for _, h := range holds {
 			out.Daemon.Holds = append(out.Daemon.Holds, factoryHoldJSON{Kind: h.Kind, Repo: h.Repo, Reason: h.Reason, Since: h.Since})
 		}
@@ -389,6 +395,9 @@ func runFactoryStatusCmd(c *Context, asJSON bool, pos []string) int {
 	}
 	for _, line := range autofix {
 		fmt.Fprintln(c.Stdout, "autofix holds "+statusSafe(line, 0))
+	}
+	for _, line := range flags {
+		fmt.Fprintln(c.Stdout, "codex flag "+statusSafe(line, 0))
 	}
 	if len(tasks) == 0 {
 		fmt.Fprintln(c.Stdout, "no tasks")
@@ -441,6 +450,22 @@ func factoryAutofixHolds(c *Context, now time.Time) []string {
 		}
 	}
 	return out
+}
+
+// factoryCodexFlags are the PRs whose fix work the factory runs no Codex
+// on, in the board's words (factory.CodexFlagLines: magnum's flag, read
+// only, else the factory's own mark on the work), from the factory's
+// registry (read only); a registry that cannot be read names none.
+func factoryCodexFlags(c *Context) []string {
+	if !fsx.Exists(c.Layout.FactoryDB()) {
+		return nil
+	}
+	reg, err := openFactoryRegistry(c.Layout)
+	if err != nil {
+		return nil
+	}
+	defer reg.Close()
+	return factory.CodexFlagLines(context.Background(), c.Config, reg, factory.NewMagnum(c.Layout, c.Config))
 }
 
 func orDash(s string) string {

@@ -210,6 +210,10 @@ type Runtime struct {
 	// overrule is your overrule of Codex's reading, as the gate reads it
 	// (Deps.CodexOverrule).
 	overrule *CodexOverrule
+	// fixerGuard is the engine's check every fixer start, resume,
+	// compaction and prompt asks first (GuardFixers); nil checks nothing.
+	guardMu    sync.Mutex
+	fixerGuard FixerGuard
 
 	// launchMu makes the staggered launches take turns, talkMu the liaisons'
 	// starts (Talk). A Talk also holds its task's lock (talkLock) for its

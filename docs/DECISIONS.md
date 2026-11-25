@@ -9445,7 +9445,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
   `<state>/eval/flagged.json` and never replayed. Rejected: a retry or a forced round that may clear the flag
   when it posts (each try risks the account), needs_attention (a retry path, and it reads as a judge failure),
   reusing mute (a mute lets `magnum review` run and `unmute` takes no confirmation), and reading the pane only
-  (a long turn scrolls the error away).
+  (a long turn scrolls the error away). Amended 2026-11-25: the flag covers the factory's work on the PR too
+  (its fix loop's local rounds, its fixer, a task tied to the PR) and the engine's own fix and staging
+  resolution agents, and a refusal in the factory's work flags the PR through a request: see "The factory
+  never runs Codex on a PR magnum flagged" in "The factory".
 - **The board's card shows why a PR was muted** (2026-10-07). The card showed only the "muted" tag, while
   `magnum mute <ref> <reason>` keeps the reason in its request and the `pr.muted` event. The card now shows
   the latest `pr.muted` event's reason on one line under its head (`muted: <reason>`, clipped to the card),
@@ -34705,6 +34708,85 @@ skill versions); people add theirs to the sections before it, at the end of the 
     own folder change magnum's daemon too: `magnum factory install --drain`, then `magnum install --drain` (magnum's
     engine code is unchanged; its clone step is slots'). The follow-up's P3-4 changes slots again (MF9): the same two
     installs.
+- **The factory never runs Codex on a PR magnum flagged** (2026-11-25, amends "A Codex safety warning ends the round
+  and flags the PR for good" and the factory's Codex-never mark of a task). On 2026-11-19 Codex refused magnum's
+  review of an own PR of a watched repository as a possible cybersecurity risk, and magnum flagged the PR
+  (claude-judge judging it since). The factory's fix loop on the same PR read no flag: its local review kept running
+  the watch's roles, codex-judge and codex-review among them, in 9 rounds over 5 days; one got a second refusal on
+  2026-11-24, the loop ended "review unavailable" and marked nothing, and a loop autofix started an hour later ran
+  Codex on the PR twice more. The factory's own mark (tasks.codex_never) is per task, and the PR's work had no task
+  of its own: the task that published the PR is tied to it by pr_links alone. The operator's rule: after a Codex
+  cybersecurity warning, Codex never sees that PR again (his account is at risk).
+  - One check (codex_off.go, prOffOf): what keeps an agent kind off a PR's work is magnum's flag of the PR
+    (Magnum.CodexFlags, read only; its kind, Codex when it names none; a record that does not parse is a flag,
+    engine.ParseCodexFlag), the factory's own mark on the PR's work, and every task tied to the PR marked
+    codex_never (pr_links by repository, case aside, and number, and the PR work's task_id: never task_id alone).
+    A read that fails holds the PR's Codex work this time (a wait, said once while it lasts), never a failure, a
+    backoff or Codex; a PR magnum does not know has no magnum flag; no Magnum reader reads none (the daemon wires
+    one).
+  - The first layer, every call site: a fix cycle's local round drops the off kind's roles, the watch's
+    judge_fallback of another kind (claude-judge by default) in the judge's place, through the task round's own
+    filter (localRoles, which reviewRoles runs too), and needs you when no judge can take the place; its judge
+    prompt's hash is that judge's, as magnum's judge of the PR is. A fix, a CI fix, a merge of the parent and
+    autofix (fixWorkAskable) are refused, and a queued fix is dropped with an alert, when the fixer's kind is off:
+    no non-Codex counterpart exists for the fixer (codex_fallback takes no fix role). A task tied to a flagged or
+    marked PR is marked codex_never at the tick through markCodexNever (its event row), before the tasks are read,
+    so its quitCodex and reviewRoles apply. The held merge and its push start no agent (the daemon's git as the
+    fixer App), and leftFirst only parks.
+  - The second layer, so a call site that forgets the first fails closed: the runtime asks the engine's check
+    before every fixer start, resume, compaction and prompt (runtime.FixerGuard, which New gives the runtime: a
+    refusal names the flag, a hold is a WaitError); a fix round checks again right before it runs (it writes
+    nothing and runs again); the local round's runner refuses a role of the flagged kind on a round of a real PR
+    (evalrun.LocalCase.PR, magnum's flag). A flag or a mark that appears while a fix round with a role of that kind
+    runs cancels the round as a drain stops one: it runs again in its cycle without that kind.
+  - A refusal in the PR's work flags the PR at once: a fix round refused (pipeline.OutcomeRefused, with its role
+    and run: evalrun.LocalResult.RefusedRole, RefusedRun), and a refused fixer (runtime.EventRefused of the work,
+    which codexRefused never saw: the observe pass hands a fixer's events to the fix lane). The factory's mark is
+    written first, then a ReqCodexFlag by "the factory" with the refused kind, role, run and head goes to magnum
+    (engine.CodexFlagPayload's new fields, which the flag records in place of magnum's head; the CLI's path is
+    unchanged and its fallback judge stays), its id kept in the mark, then the round ends: the loop needs you,
+    nothing pushed, "Codex refused the review as a cybersecurity risk: the PR is flagged, and Codex never works on
+    it again", with that end's one alert and no "review unavailable" one. A request that could not be written goes
+    out at a later tick, said once while it fails, and none goes twice, across a restart too. The mark goes once
+    magnum's flag of the PR reads back: magnum's flag rules from then on, so `magnum codex-flag clear` lifts both.
+    A request magnum refused (a PR it does not know) keeps the mark, and the work needs you, said once.
+  - The mark is a column of pr_work (codex_mark, fixwork.CodexMark's JSON: kind, role, run, head, line, time, the
+    request's id and magnum's refusal; migration 0011), not a ledger field: the import of magnum's records replaces
+    the ledger with magnum's, and the look writes back the ledger it read at the tick's start, either of which
+    would drop a mark written in between. Nothing but the mark's own writes touches the column, so it survives a
+    loop's end, a new loop, an import, a release and a restart. factoryread reads it for the screen.
+  - Words: the factory screen's PR row (its long form and help line) and `magnum factory status` (`codex flag
+    <ref>: …`, codex_flags in its JSON) name the flag in engine.CodexFlag's words: magnum's Short ("Codex flagged
+    · judge claude-judge"), else "Codex flagged by the factory · judge claude-judge". No flag word reaches GitHub:
+    the PR's status file keeps its fixed words.
+  - magnum's engine: its own fix (prepareFix, and fixStart for every cycle) and the staging resolution's agent
+    (resolveRole) start the watch's fix role, and read no flag: each refuses a role of the flagged kind on a
+    flagged PR now (flaggedRole, on codexFlag, which fails closed), naming the flag. Live the fix role is Claude.
+    Its other agent starts on a PR already honor the flag (review, reply, delta, audit and completion rounds pick
+    their roles through rolesForPR; eval replays refuse a flagged PR, liveFlag; the corpus and the learn gate
+    leave flagged PRs out) and change in no way; the whiteboard job reads no flag, its role is Claude
+    (claude-whiteboard).
+  - Kept: a task's codex_never mark is for good, so a PR tied to a marked task keeps Codex off its work after a
+    `magnum codex-flag clear` too. Rejected: a ledger field for the mark (above), a second copy of the role filter,
+    and a hold that drops Codex and runs the fallback instead of waiting (a registry that cannot be read could hide
+    a flag of another kind).
+  - Tests, failing first: TestTheFactorysFlagRequestRecordsTheRefusedRoleRunAndHead,
+    TestTheEnginesFixRefusesAFlaggedKindsFixRole, TestTheStagingResolutionRefusesAFlaggedKindsFixRole
+    (internal/engine); TestTheRunnerRefusesACodexRoleOnAFlaggedPR, TestTheRunnerHoldsACodexRoleWhenTheFlagCannotBeRead
+    (internal/evalrun); TestAFlaggedPRsFixRoundRunsNoCodexRole, TestACodexFixerDoesNotStartOnAFlaggedPR,
+    TestAnUnparsableFlagCountsAndAnUnreadableRegistryHoldsTheRound, TestARefusedFixRoundFlagsThePRAndTheNextLoopRunsNoCodex,
+    TestTheCodexMarkSurvivesTheLoopsEndANewLoopAnImportAReleaseAndARestart, TestTheCodexMarkDropsWhenMagnumsFlagReadsBack,
+    TestOneCodexFlagRequestPerRefusalAcrossARestart, TestACodexFlagRequestMagnumRefusedKeepsTheMark,
+    TestARefusedCodexFixerMarksTheWorkAndAsksForTheFlag, TestTheLiveJoinOfAPublishedTaskAndItsPRsWork,
+    TestAFlagSeenWhileAFixRoundRunsCancelsIt, TestTheEngineGuardsTheRuntimesFixers,
+    TestTheStatusOfAFlaggedPRsLoopHoldsNoFlagWord, TestTheFactoryScreensPRRowNamesTheCodexFlag (internal/factory);
+    TestEveryFixerStepAsksTheEnginesCheckFirst (internal/factory/runtime); TestFactoryStatusNamesTheCodexFlagOfAPRsWork,
+    TestTheFactoryDaemonReadsMagnumsCodexFlags (internal/cli).
+  - Migration 0011 of the factory's registry; no migration of magnum's, no new key, no new dependency. Daemons:
+    `magnum install --drain` first (the payload's new fields and the engine's checks: an older magnum would write
+    the flag without the role and run), then `magnum factory install --drain` (its migration and the checks). On its
+    first tick the new factory marks codex_never each task tied to a flagged PR: expected. The PRs you took out of
+    autofix stay out until you turn them back on.
 
 ## Learned rules
 

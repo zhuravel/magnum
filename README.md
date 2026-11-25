@@ -619,6 +619,27 @@ leaves flagged PRs out. A `magnum eval run` case whose replay was refused is rec
 case whose PR the registry holds a Codex flag for (`eval run` says so; delete its entry, or clear the
 flag, to replay it).
 
+The factory honors the flag too: it never runs Codex on a PR magnum flagged, nor on one whose work it
+marked itself. A fix loop's local round drops the flagged kind's roles and runs `claude-judge` (the
+watch's `judge_fallback`) in the judge's place, and needs you when no judge of another kind can take it; a
+fixer of the flagged kind (none in the built-in config: `fx-fixer` is Claude) starts on no such PR, so
+`magnum fix`, the CI fix, `P` and autofix are refused naming the flag, and a queued fix is dropped with an
+alert. A task tied to the PR (its published PR, by `pr_links`) is marked never for Codex at the factory's
+next tick, and a task so marked keeps Codex off its PR's work. The check fails closed as magnum's does: a
+flag record that cannot be parsed is a flag, and a registry that cannot be read holds the PR's Codex work
+this time (`fix.waits`, said once), never runs it. The runtime refuses a fixer start, resume, compaction
+or prompt of the flagged kind whoever asks, and the local round's runner refuses a flagged kind's role on
+the PR's round, so nothing that forgets the check runs Codex. A Codex refusal in the factory's work on a PR
+(a local round, a fixer) flags the PR at once: the factory marks the PR's work in its registry first, then
+asks magnum to flag the PR (`codex-flag` by `the factory`, with the refused role, run and head), then the
+loop ends needing you, nothing pushed, with one alert: `Codex refused the review as a cybersecurity risk:
+the PR is flagged, and Codex never works on it again`. The factory's mark goes once magnum's flag reads
+back, so `magnum codex-flag clear` lifts both; a request magnum refused keeps the mark and alerts you
+once. The factory screen's PR row and `magnum factory status` (`codex flag example/shop#7: Codex flagged ·
+judge claude-judge`, `codex_flags` in `--json`) name the flag in the board's words, `Codex flagged by the
+factory · judge claude-judge` for the factory's own mark; no flag word reaches GitHub. magnum's own fix
+and the staging resolver's agent refuse a fix role of the flagged kind on a flagged PR, naming the flag.
+
 `[daemon] quiet_hours` (unset by default) holds the costly rounds of every PR during a daily window of
 local time, `"HH:MM-HH:MM"` such as `"01:00-07:00"`: inside it first reviews, full re-reviews (a review
 request's on GitHub too) and the continue of a judge turn a usage limit paused wait for its end

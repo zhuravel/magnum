@@ -81,6 +81,10 @@ type PRWork struct {
 	FlippedAt, ImportedAt time.Time
 	WorkedAt              time.Time
 	Created, Updated      time.Time
+	// CodexMark is the factory's own mark on the PR's work after a refusal
+	// of one of its agents (pr_work.codex_mark: MarkCodex, SetCodexMark;
+	// nil for none), kept until magnum's Codex flag of the PR reads back.
+	CodexMark *fixwork.CodexMark
 }
 
 // Leased reports whether the factory's lease on the PR runs at now: it has
@@ -89,19 +93,20 @@ type PRWork struct {
 func (w PRWork) Leased(now time.Time) bool { return w.LeaseHolder != "" && w.LeaseUntil.After(now) }
 
 const prWorkColumns = "id, repo, number, task_id, fix_off, phase, phase_at, head, cycle, cap, lease_holder, lease_until, pushed_json, " +
-	"ci_fix_json, ci_dispatch_json, ci_rerun_json, ledger_json, flipped_at, imported_at, worked_at, created_at, updated_at"
+	"ci_fix_json, ci_dispatch_json, ci_rerun_json, ledger_json, flipped_at, imported_at, worked_at, created_at, updated_at, codex_mark"
 
 func scanPRWork(sc scanner) (PRWork, error) {
 	var w PRWork
 	var task sql.NullInt64
-	var off, pushed, ciFix, ciDispatch, ciRerun, ledger string
+	var off, pushed, ciFix, ciDispatch, ciRerun, ledger, mark string
 	err := sc.Scan(&w.ID, &w.Repo, &w.Number, &task, &off, &w.Phase, timeCol{&w.PhaseAt}, &w.Head, &w.Cycle, &w.Cap, &w.LeaseHolder,
 		timeCol{&w.LeaseUntil}, &pushed, &ciFix, &ciDispatch, &ciRerun, &ledger, timeCol{&w.FlippedAt}, timeCol{&w.ImportedAt},
-		timeCol{&w.WorkedAt}, timeCol{&w.Created}, timeCol{&w.Updated})
+		timeCol{&w.WorkedAt}, timeCol{&w.Created}, timeCol{&w.Updated}, &mark)
 	if err != nil {
 		return PRWork{}, err
 	}
 	w.TaskID = task.Int64
+	w.CodexMark = fixwork.ParseCodexMark(mark) // one that does not parse is a mark still
 	if off != "" {
 		w.FixOff = &fixwork.FixOff{}
 		if err := json.Unmarshal([]byte(off), w.FixOff); err != nil {

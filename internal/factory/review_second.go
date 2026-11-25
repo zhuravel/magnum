@@ -183,7 +183,7 @@ func (e *Engine) secondJudgeGone(w *config.Watch) string {
 // (secondJudgeGone) ask it alike.
 func (e *Engine) secondJudges(w *config.Watch) (judge, other config.Role, why string) {
 	judge = e.cfg.JudgeFor(w)
-	other, ok := e.otherJudge(w)
+	other, ok := e.otherJudge(w, config.KindCodex)
 	switch {
 	case judge.AgentKind() != config.KindCodex:
 		why = fmt.Sprintf("the review's judge %s runs on %s, and a second opinion follows a Codex judge's round only", judge.Name,

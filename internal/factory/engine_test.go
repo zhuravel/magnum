@@ -34,6 +34,7 @@ var t0 = time.Date(2026, 11, 4, 9, 0, 0, 0, time.UTC)
 // launches, parks and deadline shifts it was asked for.
 type fakeRuntime struct {
 	mu         sync.Mutex
+	guard      runtime.FixerGuard // the engine's check of the fixers (GuardFixers)
 	launches   []int64
 	parks      []int64
 	shifts     []time.Duration
@@ -899,6 +900,7 @@ func (f *fakeRuntime) parked() []int64 {
 // answers releaseErr, or frees the task's reservation.
 type fakeCopies struct {
 	mu         sync.Mutex
+	guard      runtime.FixerGuard // the engine's check of the fixers (GuardFixers)
 	started    []string
 	stopped    []string
 	released   []int64

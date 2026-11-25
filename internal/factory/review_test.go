@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/evalrun"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/factory/registry"
@@ -92,6 +93,27 @@ type fakeMagnum struct {
 	postedGate  chan struct{}
 	overruledAt time.Time
 	overruleErr error
+	// flags are the PRs' Codex flags CodexFlags reads (flag sets one),
+	// and flagErr fails that read (failFlags).
+	flags   map[PRRef]engine.CodexFlag
+	flagErr error
+}
+
+func (f *fakeMagnum) CodexFlags(_ context.Context, refs []PRRef) (map[PRRef]engine.CodexFlag, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.flagErr != nil {
+		return nil, f.flagErr
+	}
+	out := map[PRRef]engine.CodexFlag{}
+	for _, r := range refs { // magnum's registry compares the repository's name case aside
+		for ref, fl := range f.flags {
+			if ref.Number == r.Number && strings.EqualFold(ref.Repo, r.Repo) {
+				out[r] = fl
+			}
+		}
+	}
+	return out, nil
 }
 
 func (f *fakeMagnum) CodexOverrule(context.Context) (time.Time, error) {

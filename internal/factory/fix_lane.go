@@ -286,8 +286,10 @@ func (l fixLane) Handoff(context.Context, HandoffPayload) (string, error) {
 // fixWorkAskable is PR pr's work as a fix or a CI fix of it may be asked
 // (fixAskable, ciFixAsk): magnum's owner row read now names the factory,
 // its records are imported for that handover, its fixer can start as the
-// PR's watch resolves it, you did not take it out of the factory's fixes,
-// and no loop is at work on it; else why not, as the refusal says it.
+// PR's watch resolves it and its kind may work on the PR (fixerOff: not
+// off it for a Codex flag, and the flag read), you did not take it out of
+// the factory's fixes, and no loop is at work on it; else why not, as the
+// refusal says it.
 func (e *Engine) fixWorkAskable(ctx context.Context, pr PRRef) (registry.PRWork, error) {
 	o, ok, err := e.d.Fixes.FixOwner(ctx, pr)
 	switch {
@@ -299,8 +301,15 @@ func (e *Engine) fixWorkAskable(ctx context.Context, pr PRRef) (registry.PRWork,
 		return registry.PRWork{}, fmt.Errorf("%s is %s to magnum: the factory starts no fix on it", prLabel(pr), o.Owner)
 	}
 	if watch := e.cfg.WatchFor(pr.Repo); watch != nil { // the fixer it would start as, refused before anything is queued
-		if _, why := e.fixerRoleOf(watch, pr.Repo); why != "" {
+		role, why := e.fixerRoleOf(watch, pr.Repo)
+		if why != "" {
 			return registry.PRWork{}, errors.New(why)
+		}
+		switch why, hold := e.fixerOff(ctx, pr, role); { // codex_off.go: a fixer of a kind off the PR's work never starts on it
+		case why != "":
+			return registry.PRWork{}, errors.New(why)
+		case hold != "":
+			return registry.PRWork{}, errors.New(hold + ": nothing was done; ask again")
 		}
 	}
 	w, err := e.reg.EnsurePRWork(ctx, pr.Repo, pr.Number)
