@@ -147,7 +147,7 @@ func cleanQuestionCard(c QuestionCard) QuestionCard {
 	qs := make([]CardQuestion, len(c.Questions))
 	for i, q := range c.Questions {
 		q.Text, q.Context, q.Example = cleanText(q.Text), cleanInput(q.Context), cleanText(q.Example) // the context keeps its lines and indents
-		q.Why, q.Answer, q.Asks = cleanText(q.Why), cleanText(q.Answer), cleanText(q.Asks)
+		q.Why, q.Answer, q.Asks, q.Forming = cleanText(q.Why), cleanText(q.Answer), cleanText(q.Asks), cleanText(q.Forming)
 		q.Place = cleanText(q.Place) // URL is a link b opens, never drawn
 		q.Comment = strings.Join(cleanLines(q.Comment), "\n")
 		q.Options = slices.Clone(q.Options)
@@ -597,6 +597,9 @@ func (p *cardPainter) questionCard(c QuestionCard, height int) string {
 		text := "no recommendation"
 		if why := strings.TrimSpace(strings.TrimPrefix(q.Why, "no recommendation:")); why != "" { // the reason, said once
 			text += ": " + why
+		}
+		if q.Forming != "" { // one is on its way: the question takes your answer meanwhile
+			text = "recommendation: forming (" + q.Forming + ")"
 		}
 		if c.Cursor < 0 || c.Cursor >= len(q.Options) {
 			text += p.g.sep + "nothing is marked: pick one (j k)"

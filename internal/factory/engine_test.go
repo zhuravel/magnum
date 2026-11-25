@@ -129,6 +129,12 @@ type fakeRuntime struct {
 	// (nil: the pane "p_1"), run without the lock.
 	talks []talkCall
 	talk  func(ctx context.Context, t registry.Task, prompt string) (string, error)
+	// asks are the Ask calls in order (the role's name as it runs, in
+	// talkCall's prompt beside the task), askErr what Ask answers, endAsks
+	// the EndAsk calls ("<task id>/<role>").
+	asks    []askCall
+	askErr  error
+	endAsks []string
 	// The hooks (hooks_test.go): hookSocket is UseHookSocket's path, wakes
 	// the Wake calls and wakeCtxs their contexts, observes the Observe
 	// calls, waitWakes the WaitWakes calls; order is the sequence of the
@@ -198,6 +204,45 @@ func (f *fakeRuntime) Talk(ctx context.Context, t registry.Task, prompt string) 
 		return fn(ctx, t, prompt)
 	}
 	return "p_1", nil
+}
+
+// askCall is an Ask the engine made: the task, the role as it runs and
+// the prompt.
+type askCall struct {
+	task   int64
+	role   string
+	prompt string
+}
+
+func (f *fakeRuntime) Ask(_ context.Context, t registry.Task, role config.Role, prompt string) (string, error) {
+	runAs, err := f.RunsAs(t, role)
+	if err != nil {
+		return "", err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.asks = append(f.asks, askCall{task: t.ID, role: runAs.Name, prompt: prompt})
+	return "p_ask", f.askErr
+}
+
+func (f *fakeRuntime) EndAsk(_ context.Context, t registry.Task, role string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.endAsks = append(f.endAsks, fmt.Sprintf("%d/%s", t.ID, role))
+	return nil
+}
+
+// askCalls are the Ask calls so far, and endAskCalls the EndAsk calls.
+func (f *fakeRuntime) askCalls() []askCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.asks)
+}
+
+func (f *fakeRuntime) endAskCalls() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.endAsks)
 }
 
 // talkCalls are the Talk calls so far.

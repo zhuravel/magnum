@@ -413,7 +413,12 @@ type CardQuestion struct {
 	Recommended int
 	// Why is the reason of the recommendation. With no recommendation it is
 	// why there is none ("the ticket and the code give no hint").
-	Why        string
+	Why string
+	// Forming, with no recommendation yet, names who forms one and its
+	// bound ("fx-judge, up to 10 minutes"): the card says "recommendation:
+	// forming (…)" in place of "no recommendation", and the question takes
+	// an answer all the same. Empty: none is being formed.
+	Forming    string
 	Answer     string // the answer as the recap says it; empty: not answered
 	AnsweredAt time.Time
 

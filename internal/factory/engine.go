@@ -119,6 +119,10 @@ type Runtime interface {
 	PaneFocus() runtime.PaneFocus
 	Workspaces(ctx context.Context, t registry.Task) ([]string, error)
 	Talk(ctx context.Context, t registry.Task, prompt string) (pane string, err error)
+	// Ask starts a role for one turn beside the task's liaison and sends it
+	// prompt; EndAsk parks it (recommend.go).
+	Ask(ctx context.Context, t registry.Task, role config.Role, prompt string) (pane string, err error)
+	EndAsk(ctx context.Context, t registry.Task, role string) error
 	StartFixer(ctx context.Context, f runtime.FixerStart) (runtime.FixerTurn, error)
 	ResumeFixer(ctx context.Context, f runtime.FixerResume) (runtime.FixerResumed, error)
 	PromptFixer(ctx context.Context, f runtime.FixerStart) (runtime.FixerTurn, error)
@@ -663,6 +667,11 @@ type Engine struct {
 	// (talkRequest); talkMu guards the set.
 	talkMu  sync.Mutex
 	talking map[int64]bool
+	// askFails are the Ask calls of a recommendation turn that failed, by
+	// task (recommend.go), and asking the tasks whose Ask runs; talkMu
+	// guards both.
+	askFails map[int64]error
+	asking   map[int64]bool
 
 	// agentRuns are the agents stages' attempts in progress, by task
 	// (runAgents): the loop's own, rebuilt from the registry after a
@@ -1377,6 +1386,9 @@ func (e *Engine) Tick(ctx context.Context) error {
 				e.endHeld(id, now)
 			}
 		}
+	}
+	if fresh, err := e.reg.Tasks(ctx); err == nil { // the passes may have raised questions: read again
+		e.formRecommendations(ctx, fresh) // recommend.go: the local review's product questions with no recommendation
 	}
 	e.jiraComments(ctx, tasks) // the Jira comment of each task's milestone, in shadow: a file in its folder
 	e.trackJira(ctx, tasks)    // a batch off the loop reads the issues, with what the intake's tries left of the tick's Jira budget

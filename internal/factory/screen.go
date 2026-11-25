@@ -1260,11 +1260,20 @@ func (s *screen) report(t registry.Task) []string {
 func (s *screen) questionCard(v *taskView) *tui.QuestionCard {
 	t := v.t
 	c := &tui.QuestionCard{TaskKey: TaskKey(t), Title: t.Title, Kind: t.Kind, Revision: t.QuestionRev, Needless: true, After: s.questionsAfter(t)}
+	turns, _ := readRecommends(s.l.FactoryTaskDir(t.ID)) // the recommendations a role forms (recommend.go); unread, none
 	for _, q := range v.all {
 		if c.Asked.IsZero() || q.Asked.Before(c.Asked) {
 			c.Asked = q.Asked
 		}
 		cq := tui.CardQuestion{Text: q.Text, Context: q.Context, Example: q.Example, Recommended: q.Recommended, Why: q.Why}
+		if turn, ok := recommendTurnOf(turns, QuestionKey(q.Text)); ok && q.State == registry.QuestionOpen && q.Recommended < 0 {
+			switch {
+			case turn.Ended.IsZero():
+				cq.Forming = turn.Role + ", up to " + recommendBoundWords
+			case turn.Outcome != recommendFormed:
+				cq.Why = turn.Why
+			}
+		}
 		if _, went := v.provs[QuestionKey(q.Text)]; went && q.State == registry.QuestionOpen { // the mark of spec 08
 			cq.Why = strings.TrimSpace(q.Why + " (" + provisionalMark + "; another answer of yours goes to the writer)")
 		}

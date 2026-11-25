@@ -810,6 +810,79 @@ func (r *Runtime) startLiaison(ctx context.Context, t registry.Task, pr store.PR
 	return r.st.LiveSessionByPRRole(ctx, pr.ID, role.Name)
 }
 
+// Ask starts role, as task t runs it (RunsAs: a Codex role's fallback on a
+// task Codex never works on), for one turn beside the task's liaison: on
+// the liaison's row and in its workspace, whose working directory is the
+// task's folder, never the copy, so no copy is claimed for it. The role
+// starts in a fresh session (no conversation of it is resumed) and gets
+// prompt as its first, once (firstPromptDue): a live one whose prompt went
+// out gets nothing. It returns the pane. Asks and talks take turns
+// (talkLock). The factory's recommendation of a product question asks the
+// kind's planner so (recommend.go), and parks it after (EndAsk).
+func (r *Runtime) Ask(ctx context.Context, t registry.Task, role config.Role, prompt string) (string, error) {
+	r.talkMu.Lock()
+	defer r.talkMu.Unlock()
+	tl := r.talkLock(t.ID)
+	tl.Lock()
+	defer tl.Unlock()
+	runAs, err := r.RunsAs(t, role)
+	if err != nil {
+		return "", fmt.Errorf("ask %s of %s: %w", role.Name, taskKey(t), err)
+	}
+	pr, err := r.liaisonRow(ctx, t)
+	if err != nil {
+		return "", err
+	}
+	s, live, err := r.liveLiaison(ctx, pr, runAs.Name)
+	if err != nil {
+		return "", fmt.Errorf("ask %s of %s: %w", runAs.Name, taskKey(t), err)
+	}
+	if !live {
+		dir := r.d.Layout.FactoryTaskDir(t.ID)
+		ws, err := r.mgr.EnsureWorkspace(ctx, pr, dir, r.liaisonEnv(t), liaisonLabel(t), []config.Role{runAs})
+		if err != nil {
+			return "", fmt.Errorf("ask %s of %s: %w", runAs.Name, taskKey(t), err)
+		}
+		if err := r.mgr.StartAgent(ctx, pr, runAs, ws.Panes[agents.Role(runAs.Name)], ""); err != nil {
+			return "", fmt.Errorf("ask %s of %s: %w", runAs.Name, taskKey(t), err)
+		}
+		if s, err = r.st.LiveSessionByPRRole(ctx, pr.ID, runAs.Name); err != nil {
+			return "", fmt.Errorf("ask %s of %s: %w", runAs.Name, taskKey(t), err)
+		}
+	}
+	pane := store.Deref(s.HerdrPaneID)
+	due, err := r.firstPromptDue(ctx, pr, s)
+	if err != nil || !due {
+		return pane, err
+	}
+	if _, err := r.mgr.Prompt(ctx, pr, agents.Role(runAs.Name), store.RunInitial, prompt); err != nil {
+		return pane, fmt.Errorf("ask %s of %s: its prompt: %w", runAs.Name, taskKey(t), err)
+	}
+	return pane, nil
+}
+
+// EndAsk parks the session of role (as it runs) that Ask started for task
+// t, unless you are in its pane: no row, or no live session of it, is
+// nothing to park.
+func (r *Runtime) EndAsk(ctx context.Context, t registry.Task, role string) error {
+	pr, err := liaisonRowIn(ctx, r.st, t.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	s, err := r.st.LiveSessionByPRRole(ctx, pr.ID, role)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil || r.operatorOn(ctx, pr, role) {
+		return err
+	}
+	_, err = r.mgr.ParkSessions(ctx, pr, []int64{s.ID})
+	return err
+}
+
 // liaisonEnv is the env of task t's liaison's pane: the task's
 // (MAGNUM_FACTORY_TASK, paneEnv), and the daemon's MAGNUM_HOME when the
 // daemon runs under one (the checkout layout, which MAGNUM_HOME selects, as

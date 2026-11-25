@@ -35028,6 +35028,30 @@ skill versions); people add theirs to the sections before it, at the end of the 
   in internal/factory; `TestTheQuestionCardDrawsTheWholeFindingAsText` (mutant: today's two-line clip),
   `TestALongQuestionScrollsOnAShortPane`, `TestPgdnScrollsTheQuestionCard`, `TestTheQuestionCardSaysWhatGoesOnAfterTheAnswer`
   (mutant: today's words) and `TestNoRecommendationSaysItsReasonOnce` (mutant: today's line) in internal/tui.
+  - *The formed recommendation.* A product question of the local review with no recommendation from its finding
+    (an author's call, no Fix) gets one formed by one short turn of a role that holds the task's context and did
+    not write the code under review: the first role of the kind's report stage (the planner), else its writer, as
+    the task runs it (`Runtime.RunsAs`: a Codex role's fallback on a task Codex never works on). The turn runs
+    beside the task's liaison (`Runtime.Ask`: its row and workspace, the task's folder as the working directory, a
+    fresh session of the role, its prompt `factory-recommend.md` sent once), so it needs no copy and claims none (a
+    stop keeps the task's copy anyway); the role reads `recommend-questions.json` and the copy, writes
+    `recommendations.json`, and is parked after (`EndAsk`). One turn takes every such question of the task, at
+    most 10 minutes, no retry; `recommend.json` keeps each turn (its questions, its role, its times, its outcome),
+    so a question gets one turn over the task's life and a restart asks nothing twice (a turn recorded while a talk
+    ran, or before a restart cut its ask, is asked once its begin event is missing). Each recommendation it gives
+    an open question becomes the question's (`registry.RecommendQuestion`, only on an open question that has
+    none: an answer given before it stands). The question shows at once: the card says `recommendation: forming
+    (fx-judge, up to 10 minutes)` (`CardQuestion.Forming`) and takes an answer, then the recommendation and its
+    why, or `no recommendation: fx-judge gave none within 10 minutes`. Since `writeReviewQuestions` is shared, a
+    round's questions that goes on get the same. The tick's pass runs after the stages', on the tasks read again,
+    so a stop's questions get their turn in the tick that raised them; a drain begins none. Rejected: the writer's
+    next fix turn (it comes after the answers), and a turn of an attempt (`runTurn` needs the task live, and its
+    attempt would count as the review stage's fix). codexflag's checks are not on this base; the turn honors the
+    task's Codex mark. Tests, failing first: `TestAFormedRecommendationReachesTheCard` (mutant: no turn),
+    `TestARecommendationNoneWithinItsBoundSaysSo` (mutant: the card waits for it),
+    `TestAnAnswerBeforeTheRecommendationStands` (mutant: the answer overridden) in internal/factory;
+    `TestTheCardSaysARecommendationIsForming` in internal/tui. No migration: the questions' `recommended` and `why`
+    columns hold it.
 
 ## Learned rules
 

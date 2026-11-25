@@ -124,3 +124,15 @@ func TestNoRecommendationSaysItsReasonOnce(t *testing.T) {
 		t.Errorf("the recommendation line:\n%s", frame)
 	}
 }
+
+// While a role forms a recommendation the card says so in place of "no
+// recommendation", and the question takes an answer meanwhile.
+func TestTheCardSaysARecommendationIsForming(t *testing.T) {
+	c := fixtureStopQuestion()
+	c.Questions[0].Forming = "fx-judge, up to 10 minutes"
+	frame := ansi.Strip(drawQuestion(c)(100, 0, true, IconsUnicode))
+	if !strings.Contains(frame, "recommendation: forming (fx-judge, up to 10 minutes)") || strings.Contains(frame, "no recommendation") ||
+		!strings.Contains(frame, "1-3 pick") {
+		t.Errorf("the forming card:\n%s", frame)
+	}
+}

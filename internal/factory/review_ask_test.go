@@ -203,7 +203,7 @@ func TestAChangeItAnswerAtAStopIsTheWritersAndKeepItIsLeftForTheCard(t *testing.
 		rounds int
 	}{{changeIt, 1}, {"keep it", 2}} {
 		t.Run(tc.answer, func(t *testing.T) {
-			r := newReviewRig(t, result(refundQuestion), result(refundQuestion))
+			r := newReviewRig(t, rounds(2, result(refundQuestion))...)
 			task, _ := r.reviewTask("PR-12615")
 			got := r.toStopAtLimit(task, 1)
 			r.mustAnswer(AnswerPayload{TaskID: task.ID, Revision: got.QuestionRev, Answers: map[int]string{0: tc.answer}})

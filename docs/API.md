@@ -15179,6 +15179,10 @@ const ReasonKnown = "known"
     defects of the card's review (knownDefects): the factory writes its note
     from the card, so it takes no note of yours.
 
+const RecommendPrompt = "factory-recommend.md"
+    RecommendPrompt is the prompt of the turn that forms the recommendations of
+    the local review's product questions.
+
 const RedisDBsPerCopy = config.RedisDBsPerCopy
     RedisDBsPerCopy is how many Redis databases a copy has: copy n's start at n
     × RedisDBsPerCopy (REDIS_DB_OFFSET).
@@ -17314,6 +17318,11 @@ type PromptData struct {
 	QARun, QAURL, QACDP, QAProbe, QAVerdict, QAChanged string
 	QASignIn, QAData, QASkill, QASession, QARecheck    string
 	QAMaxPages, QAMaxShots                             int
+	// Recommend and Recommendations are, in the turn that forms the
+	// recommendations of the local review's product questions
+	// (RecommendPrompt), the questions it gets and the file it writes, in
+	// TaskDir; "" in any other turn.
+	Recommend, Recommendations string
 }
     PromptData is what a factory prompt (factory-*.md, with the blocks of
     factory-shared.md) renders with: paths, keys and commands, never the
@@ -17753,6 +17762,10 @@ type Runtime interface {
 	PaneFocus() runtime.PaneFocus
 	Workspaces(ctx context.Context, t registry.Task) ([]string, error)
 	Talk(ctx context.Context, t registry.Task, prompt string) (pane string, err error)
+	// Ask starts a role for one turn beside the task's liaison and sends it
+	// prompt; EndAsk parks it (recommend.go).
+	Ask(ctx context.Context, t registry.Task, role config.Role, prompt string) (pane string, err error)
+	EndAsk(ctx context.Context, t registry.Task, role string) error
 	StartFixer(ctx context.Context, f runtime.FixerStart) (runtime.FixerTurn, error)
 	ResumeFixer(ctx context.Context, f runtime.FixerResume) (runtime.FixerResumed, error)
 	PromptFixer(ctx context.Context, f runtime.FixerStart) (runtime.FixerTurn, error)
@@ -19080,6 +19093,13 @@ func (r *Registry) RecentEvents(ctx context.Context, limit int, kinds ...string)
     task and of the daemon itself, newest first (limit <= 0: all). No kind is no
     event.
 
+func (r *Registry) RecommendQuestion(ctx context.Context, id int64, option int, why string) (ok bool, err error)
+    RecommendQuestion gives question id, while it is open and recommends
+    nothing, a recommendation formed after it was asked: option (an index into
+    its options; -1 for none) and why (the reason, or why there is none).
+    ok is false when the question is answered, voided or recommends already:
+    an answer given before the recommendation stands, untouched.
+
 func (r *Registry) RecordArtifact(ctx context.Context, a Artifact) error
     RecordArtifact stores a as a new revision of its kind and path, unless the
     latest revision of that kind and path already has the same sha256 (a no-op:
@@ -20051,6 +20071,17 @@ type Runtime struct {
 func New(d Deps) (*Runtime, error)
     New builds the runtime over d.
 
+func (r *Runtime) Ask(ctx context.Context, t registry.Task, role config.Role, prompt string) (string, error)
+    Ask starts role, as task t runs it (RunsAs: a Codex role's fallback on
+    a task Codex never works on), for one turn beside the task's liaison:
+    on the liaison's row and in its workspace, whose working directory is the
+    task's folder, never the copy, so no copy is claimed for it. The role
+    starts in a fresh session (no conversation of it is resumed) and gets
+    prompt as its first, once (firstPromptDue): a live one whose prompt went out
+    gets nothing. It returns the pane. Asks and talks take turns (talkLock).
+    The factory's recommendation of a product question asks the kind's planner
+    so (recommend.go), and parks it after (EndAsk).
+
 func (r *Runtime) AtWork(ctx context.Context, t registry.Task) (role string, you bool, err error)
     AtWork names who is at work in task t's copy, "" for nobody: the role whose
     run is in flight (pending, submitted or working: its agent may be changing
@@ -20094,6 +20125,11 @@ func (r *Runtime) DBLockCommand(copyPath string, role config.Role) string
     its copy's databases with (`magnum db-lock --checkout <copy> --role <role>
     --`, the prompts' .DBLockCommand): the roles of a task take turns on the
     copy's databases.
+
+func (r *Runtime) EndAsk(ctx context.Context, t registry.Task, role string) error
+    EndAsk parks the session of role (as it runs) that Ask started for task t,
+    unless you are in its pane: no row, or no live session of it, is nothing to
+    park.
 
 func (r *Runtime) Ended() <-chan struct{}
     Ended is the agents manager's Ended: a channel that closes once a pass,
@@ -41081,7 +41117,12 @@ type CardQuestion struct {
 	Recommended int
 	// Why is the reason of the recommendation. With no recommendation it is
 	// why there is none ("the ticket and the code give no hint").
-	Why        string
+	Why string
+	// Forming, with no recommendation yet, names who forms one and its
+	// bound ("fx-judge, up to 10 minutes"): the card says "recommendation:
+	// forming (…)" in place of "no recommendation", and the question takes
+	// an answer all the same. Empty: none is being formed.
+	Forming    string
 	Answer     string // the answer as the recap says it; empty: not answered
 	AnsweredAt time.Time
 
