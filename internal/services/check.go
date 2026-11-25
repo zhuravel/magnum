@@ -202,7 +202,13 @@ func (c *Checker) PoolDown(ctx context.Context, cfg *config.Config, pool config.
 	if c == nil {
 		return ""
 	}
-	for _, s := range ForPool(cfg, pool, c.mysql) {
+	return c.firstDown(ctx, ForPool(cfg, pool, c.mysql))
+}
+
+// firstDown is the first of svcs a fresh probe finds down, in words (Down);
+// "" when none is.
+func (c *Checker) firstDown(ctx context.Context, svcs []Service) string {
+	for _, s := range svcs {
 		if st := c.Fresh(ctx, s); st.Down {
 			return Down(s, st.Cause)
 		}
@@ -211,14 +217,34 @@ func (c *Checker) PoolDown(ctx context.Context, cfg *config.Config, pool config.
 }
 
 // PoolsDown is PoolDown for cfg's pools as slots.Deps.ServiceDown takes it,
-// so every slot manager a daemon builds (the review slots', the factory's
-// copies') asks the same check before it breaks a slot whose reload failed;
-// nil for a nil Checker, which asks nothing.
+// so the review slots' manager asks the check before it breaks a slot whose
+// reload failed (the factory's copies ask CopiesDown); nil for a nil
+// Checker, which asks nothing.
 func (c *Checker) PoolsDown(cfg *config.Config) func(ctx context.Context, pool config.Pool) string {
 	if c == nil {
 		return nil
 	}
 	return func(ctx context.Context, pool config.Pool) string { return c.PoolDown(ctx, cfg, pool) }
+}
+
+// CopiesDown is PoolsDown for the factory's copies, whose slot manager is
+// handed a repository's copies as a Pool (config.FactoryRepo.Pool): a copy
+// needs its repository's services (ForFactoryRepo: its [[factory.repo]]'s
+// joined with its [[pool]]'s, a Postgres that pool alone lists among them),
+// never only those that Pool infers, which knows the factory block alone. A
+// pool of a repository with no [[factory.repo]] is PoolDown's. nil for a nil
+// Checker, which asks nothing.
+func (c *Checker) CopiesDown(cfg *config.Config) func(ctx context.Context, pool config.Pool) string {
+	if c == nil {
+		return nil
+	}
+	return func(ctx context.Context, pool config.Pool) string {
+		r, ok := cfg.FactoryRepo(pool.Repo)
+		if !ok {
+			return c.PoolDown(ctx, cfg, pool)
+		}
+		return c.firstDown(ctx, ForFactoryRepo(cfg, r, c.mysql))
+	}
 }
 
 // Wait waits for the probes Check started (a stop, a test).

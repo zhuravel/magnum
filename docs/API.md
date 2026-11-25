@@ -34743,6 +34743,15 @@ func (c *Checker) Check(ctx context.Context, svcs ...Service)
     a dial, and reads the answers later (State). Probes end with ctx, bounded by
     Timeout.
 
+func (c *Checker) CopiesDown(cfg *config.Config) func(ctx context.Context, pool config.Pool) string
+    CopiesDown is PoolsDown for the factory's copies, whose slot manager is
+    handed a repository's copies as a Pool (config.FactoryRepo.Pool): a copy
+    needs its repository's services (ForFactoryRepo: its [[factory.repo]]'s
+    joined with its [[pool]]'s, a Postgres that pool alone lists among them),
+    never only those that Pool infers, which knows the factory block alone.
+    A pool of a repository with no [[factory.repo]] is PoolDown's. nil for a nil
+    Checker, which asks nothing.
+
 func (c *Checker) Fresh(ctx context.Context, svc Service) State
     Fresh is svc's answer for a failure that may be the service's (a fix
     claim's refusal, a schema reset that failed): one probe now, on the caller's
@@ -34761,9 +34770,9 @@ func (c *Checker) PoolDown(ctx context.Context, cfg *config.Config, pool config.
 
 func (c *Checker) PoolsDown(cfg *config.Config) func(ctx context.Context, pool config.Pool) string
     PoolsDown is PoolDown for cfg's pools as slots.Deps.ServiceDown takes it,
-    so every slot manager a daemon builds (the review slots', the factory's
-    copies') asks the same check before it breaks a slot whose reload failed;
-    nil for a nil Checker, which asks nothing.
+    so the review slots' manager asks the check before it breaks a slot whose
+    reload failed (the factory's copies ask CopiesDown); nil for a nil Checker,
+    which asks nothing.
 
 func (c *Checker) State(svc Service) State
     State is svc's cached answer (unknown before a probe ran, and for a nil

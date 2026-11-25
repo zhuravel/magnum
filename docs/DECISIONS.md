@@ -20682,9 +20682,12 @@ skill versions); people add theirs to the sections before it, at the end of the 
     service. A release's reload that fails twice while a service is down breaks nothing either
     (`slots.Deps.ServiceDown`, which the release asks through `slots.Manager.ServiceDown`): the slot stays
     dirty_schema with its PR, and its next release reloads once the service answers. The factory's copies ask
-    it too since fix round 1 (P3-6: factoryCopySlots wires `services.Checker.PoolsDown`, as app.wire does), so
-    a copy whose reload fails twice in the first minute of an outage breaks nothing either. The slots broken
-    before this build are not repaired by it.
+    it too since fix round 1 (P3-6), so a copy whose reload fails twice in the first minute of an outage breaks
+    nothing either. They ask for their repository's services (`services.Checker.CopiesDown`, `ForFactoryRepo`:
+    its two blocks' union), not `PoolsDown` as app.wire's review slots do: a copy's slot manager is handed
+    `FactoryRepo.Pool`, which knows the factory block alone, so a Postgres listed on the [[pool]] alone held
+    the repository's factory work through dbneeds' union but never reached this guard (found in the merge of
+    dbneeds onto fix round 1). The slots broken before this build are not repaired by it.
   - The review daemon keeps its periods in kv (`daemon.services_down`, `engine.KVServices`), so a restart says
     nothing again. `magnum status` shows a standing line under pauses as "needs you", and the board's and the
     dashboard's titles show "MySQL on 127.0.0.1:3306 down 12m: start it" (short "MySQL ✗ 12m"). The factory keeps
@@ -20756,7 +20759,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
     [[factory.repo]] alone). internal/factory: TestAFixClaimWaitsAtAStartForThePostgresItsRepositorysPoolLists.
     internal/services: TestAListedRedisTakesTheAddressItsRepositorysOtherSectionNames. internal/config: a
     [[factory.repo]]'s listed Postgres whose port in its pool's env is no port, in
-    TestAListedServiceWhoseAddressDoesNotParseIsRefusedAtLoad.
+    TestAListedServiceWhoseAddressDoesNotParseIsRefusedAtLoad. internal/cli:
+    TestTheFactorysCopiesAskForThePostgresTheirRepositorysPoolLists.
 
 ## The factory (2026-11-03)
 

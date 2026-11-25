@@ -177,3 +177,27 @@ func TestTheFactorysCopiesAskTheCheckBeforeTheyBreakACopy(t *testing.T) {
 		t.Fatalf("with no check the copies' manager says %q, want nothing asked", got)
 	}
 }
+
+// The factory's copies ask the check for the services their repository
+// needs (services.ForFactoryRepo, its two blocks' union), not for those the
+// Pool their slot manager is handed infers (config.FactoryRepo.Pool, which
+// knows the factory block alone): a copy of a repository whose [[pool]]
+// alone lists postgres, and whose [[factory.repo]] needs nothing by itself,
+// answers a Postgres that refuses, so a reload that fails twice in the first
+// minute of an outage breaks no copy, as README says the pool's line alone
+// is enough. Mutant: the copies ask PoolsDown (nothing is down for them).
+func TestTheFactorysCopiesAskForThePostgresTheirRepositorysPoolLists(t *testing.T) {
+	cfg := config.Defaults()
+	app := config.FactoryRepo{Repo: "example/app", CopyName: "app-factory{n}", MaxCopies: 1}
+	cfg.Factory.Repos = append(cfg.Factory.Repos, app)
+	cfg.Pools = append(cfg.Pools, config.Pool{Repo: "example/app", SlotName: "app-review{n}", Max: 1, Services: []string{config.ServicePostgres}})
+	refused := func(_ context.Context, _, addr string) (net.Conn, error) {
+		return nil, errors.New("dial tcp " + addr + ": connect: connection refused")
+	}
+	run := &execx.Fake{}
+	d := &factoryDaemon{Log: slog.New(slog.DiscardHandler)}
+	sm := factoryCopySlots(cfg, paths.Layout{Home: t.TempDir()}, d, run, gitx.New(run), nil, services.New(refused, "", nil))
+	if got := sm.ServiceDown(t.Context(), app.Pool()); got != "Postgres on 127.0.0.1:5432 refuses" {
+		t.Fatalf("the copies' manager says %q of a copy whose repository's pool lists a Postgres that refuses, want it", got)
+	}
+}

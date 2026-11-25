@@ -6891,8 +6891,8 @@ as magnum's review side checks them (a connect, at most once a minute), while th
 them. While one is down, MySQL holds every stage and any other (Redis, Postgres) the tasks of the
 repositories that need it; each holds the fix claims and the copy releases of those repositories, at no cost
 (no failed start, no backoff), and a fix of another repository claims as usual. After 2 minutes it needs
-you, with one alert (`factory: 1 needs you · factory: you: MySQL on … refuses since 15:35: start it in your database app; every task and the
-fixes of example/shop wait for it`), on the home screen's NEEDS YOU and in `magnum factory status` (`needs
+you, with one alert (`factory: 1 needs you · factory: you: MySQL on … refuses since 15:35: start it in your
+database app; every task and the fixes of example/shop wait for it`), on the home screen's NEEDS YOU and in `magnum factory status` (`needs
 you: …`); before those 2 minutes the screen's title and the status say it is held (`held: MySQL on
 127.0.0.1:3306 refuses (since 15:35)`), with no alert. Its answer lifts it with one alert that says how long
 it was down, and the claims go on at their next try. Right after a start, and when its newest answer is older
