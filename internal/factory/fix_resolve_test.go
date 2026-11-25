@@ -146,7 +146,8 @@ func TestALoopThatEndsForACauseHandsNothingAndTheNextLoopWorksItsThreads(t *test
 	if x := r.externalOf(w.ID); len(x.Threads) != 6 {
 		t.Fatalf("the first loop's file lists %d threads, want the six", len(x.Threads))
 	}
-	lr.heldTurn(run, headB) // the fixer fixed all six in its held commits: the local round, then the loop's end
+	lr.heldTurn(run, headB) // the fixer fixed all six in its held commits: the local round
+	r.fixTick()             // its run again, then the loop's end
 	evs := r.eventsWith("fix.needs_you", othersStayWords[2:])
 	if len(evs) != 1 || !strings.Contains(evs[0].Text, "the fixer's held HEAD is "+headB[:7]) {
 		t.Fatalf("fix.needs_you %+v, want the first loop's end, the items staying the fixer's and its held HEAD named", r.events(0, "fix.needs_you"))

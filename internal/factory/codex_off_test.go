@@ -304,8 +304,10 @@ func TestAnUnparsableFlagCountsAndAnUnreadableRegistryHoldsTheRound(t *testing.T
 // A round of a fix cycle's local review that Codex refused flags the PR at
 // once: the factory's mark on the PR's work is written first (in the
 // registry, with the refused role, run and head), then magnum is asked to
-// flag the PR (by the factory, with the role, run and head), then the loop
-// ends needing you, nothing pushed, in the flag's words, with one alert.
+// flag the PR (by the factory, with the role, run and head), then the
+// round runs again without Codex, claude-judge judging, with the flag's
+// one alert and no needs you, and its clean run sends the fixer to its
+// push (DECISIONS "The factory resolves people's reviews", amending CF7).
 // The next loop on the PR runs no Codex, before magnum's flag reads back,
 // and so does one after a restart, which asks magnum nothing again.
 func TestARefusedFixRoundFlagsThePRAndTheNextLoopRunsNoCodex(t *testing.T) {
@@ -319,7 +321,22 @@ func TestARefusedFixRoundFlagsThePRAndTheNextLoopRunsNoCodex(t *testing.T) {
 	}
 	w, run := r.fixerAtWork(r.fixes, shopPR)
 	r.heldTurn(run, headB)
-	r.wantStoppedUnpushed(w, "Codex refused the review as a cybersecurity risk: the PR is flagged, and Codex never works on it again")
+	r.fixTick() // its run again
+	if calls := r.review.calls(); len(calls) != 2 {
+		t.Fatalf("local rounds %d, want the refused one and its run again", len(calls))
+	} else {
+		wantCodex(t, calls[0])
+		wantNoCodex(t, r.cfg, calls[1])
+	}
+	if evs := r.eventsWith("fix.local_again", "round 1 of the fix's local review runs again without Codex, which refused it: the PR is flagged"); len(evs) != 1 {
+		t.Fatalf("fix.local_again %+v, want the round's run again without Codex", r.events(0, "fix.local_again"))
+	}
+	if conts := r.continues(); len(conts) != 1 || !strings.Contains(conts[0], "found them clean") {
+		t.Fatalf("the cycle's later turns %q, want the push after the clean run again", conts)
+	}
+	if evs := r.events(0, "fix.needs_you"); len(evs) != 0 {
+		t.Fatalf("fix.needs_you %+v: the refusal ended the loop", evs)
+	}
 	m := r.work(w.ID).CodexMark
 	if m == nil || m.Kind != config.KindCodex || m.Role != "codex-judge" || m.Run != "r-local-1" || m.Head != headB || m.Request == 0 {
 		t.Fatalf("the factory's mark %+v, want codex-judge's refused run r-local-1 at %s with its request", m, headB[:7])
@@ -336,8 +353,11 @@ func TestARefusedFixRoundFlagsThePRAndTheNextLoopRunsNoCodex(t *testing.T) {
 	if len(alerts) != 1 || !strings.Contains(alerts[0].Text, "Codex refused the review as a cybersecurity risk") {
 		t.Fatalf("alerts %+v, want one: the flag's", alerts)
 	}
-	if strings.Contains(alerts[0].Text, "review unavailable") {
-		t.Fatalf("the alert %q says review unavailable, not the flag", alerts[0].Text)
+	if strings.Contains(alerts[0].Text, "review unavailable") || !strings.Contains(alerts[0].Text, "runs again without Codex") {
+		t.Fatalf("the alert %q, want the flag's, saying the round runs again without Codex", alerts[0].Text)
+	}
+	if _, err := r.e.stopFix(r.ctx, shopPR); err != nil { // you stop it at its push turn: the next loop fixes the review again
+		t.Fatal(err)
 	}
 
 	r.restart()
@@ -346,10 +366,10 @@ func TestARefusedFixRoundFlagsThePRAndTheNextLoopRunsNoCodex(t *testing.T) {
 	_, run2 := r.turnOf(w.ID)
 	r.heldTurn(run2, headC)
 	calls := r.review.calls()
-	if len(calls) != 2 {
+	if len(calls) != 3 {
 		t.Fatalf("local rounds %d, want the next loop's", len(calls))
 	}
-	wantNoCodex(t, r.cfg, calls[1])
+	wantNoCodex(t, r.cfg, calls[2])
 	if reqs := r.codexRequests(); len(reqs) != 1 {
 		t.Fatalf("codex-flag requests %+v after a restart and a new loop, want the one", reqs)
 	}
@@ -360,9 +380,10 @@ func TestARefusedFixRoundFlagsThePRAndTheNextLoopRunsNoCodex(t *testing.T) {
 // import of magnum's records (its ledger included), a release of the
 // work's checkout and a restart.
 func TestTheCodexMarkSurvivesTheLoopsEndANewLoopAnImportAReleaseAndARestart(t *testing.T) {
-	r := newLocalFixRig(t, refusedRound, cleanRound)
+	r := newLocalFixRig(t, refusedRound, unavailableRound, cleanRound) // its run again does not finish: the loop ends
 	w, run := r.fixerAtWork(r.fixes, shopPR)
 	r.heldTurn(run, headB)
+	r.fixTick() // its run again
 	want := r.work(w.ID).CodexMark
 	if want == nil {
 		t.Fatal("no mark after the refused round")
@@ -397,9 +418,10 @@ func TestTheCodexMarkSurvivesTheLoopsEndANewLoopAnImportAReleaseAndARestart(t *t
 // rules from then on, so `magnum codex-flag clear` lifts both, and the next
 // round runs the watch's roles again.
 func TestTheCodexMarkDropsWhenMagnumsFlagReadsBack(t *testing.T) {
-	r := newLocalFixRig(t, refusedRound, cleanRound)
+	r := newLocalFixRig(t, refusedRound, unavailableRound, cleanRound) // its run again does not finish: the loop ends
 	w, run := r.fixerAtWork(r.fixes, shopPR)
 	r.heldTurn(run, headB)
+	r.fixTick() // its run again
 	if r.work(w.ID).CodexMark == nil {
 		t.Fatal("no mark after the refused round")
 	}
@@ -422,10 +444,10 @@ func TestTheCodexMarkDropsWhenMagnumsFlagReadsBack(t *testing.T) {
 	_, run2 := r.turnOf(w.ID)
 	r.heldTurn(run2, headC)
 	calls := r.review.calls()
-	if len(calls) != 2 {
+	if len(calls) != 3 {
 		t.Fatalf("local rounds %d, want the next loop's", len(calls))
 	}
-	wantCodex(t, calls[1])
+	wantCodex(t, calls[2])
 }
 
 // One request for each refusal, across a restart: a request that could not
@@ -602,6 +624,13 @@ func TestAFlagSeenWhileAFixRoundRunsCancelsIt(t *testing.T) {
 	}
 	if cs := r.workCycles(w.ID); len(cs) != 1 {
 		t.Fatalf("the work's local rounds %+v, want the one cycle", cs)
+	}
+	// the cancel's run again is the round's one (fix_local.go: offRerun)
+	if evs := r.eventsWith("fix.local_again", "round 1 of the fix's local review runs again (cancelled: codex-judge runs on Codex"); len(evs) != 1 {
+		t.Errorf("fix.local_again %+v, want the cancel taken as the round's run again", r.events(0, "fix.local_again"))
+	}
+	if tn := r.turnNow(w.ID); tn.Local == nil || tn.Local.last() == nil || !tn.Local.last().Rerun {
+		t.Errorf("the turn's local review %+v, want its round marked as its run again", tn.Local)
 	}
 }
 
