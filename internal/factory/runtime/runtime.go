@@ -211,9 +211,11 @@ type Runtime struct {
 	// (Deps.CodexOverrule).
 	overrule *CodexOverrule
 	// fixerGuard is the engine's check every fixer start, resume,
-	// compaction and prompt asks first (GuardFixers); nil checks nothing.
+	// compaction and prompt asks first (GuardFixers), askGuard the one Ask
+	// asks before it starts a role (GuardAsks); nil checks nothing.
 	guardMu    sync.Mutex
 	fixerGuard FixerGuard
+	askGuard   AskGuard
 
 	// launchMu makes the staggered launches take turns, talkMu the liaisons'
 	// starts (Talk). A Talk also holds its task's lock (talkLock) for its
@@ -814,15 +816,53 @@ func (r *Runtime) startLiaison(ctx context.Context, t registry.Task, pr store.PR
 	return r.st.LiveSessionByPRRole(ctx, pr.ID, role.Name)
 }
 
+// AskGuard is the engine's last check before Ask starts role (as task t
+// runs it) for the task (DECISIONS "The recommendation turn honors the
+// Codex flag"): nil when role may work on the task, a *WaitError while
+// that cannot be read (nothing starts), and any other error when role's
+// kind is off the task or a PR it is tied to (nothing starts, and the
+// error says why).
+type AskGuard func(ctx context.Context, t registry.Task, role config.Role) error
+
+// GuardAsks sets the check Ask asks before it starts anything (the engine
+// sets it once it is built), so a role of a kind off the task's work never
+// starts there, whoever asks; nil checks nothing.
+func (r *Runtime) GuardAsks(g AskGuard) {
+	r.guardMu.Lock()
+	defer r.guardMu.Unlock()
+	r.askGuard = g
+}
+
+// askMay asks the engine's check (GuardAsks) whether role (as task t runs
+// it) may work on the task now: nil, a *WaitError, or an error naming the
+// task.
+func (r *Runtime) askMay(ctx context.Context, t registry.Task, role config.Role) error {
+	r.guardMu.Lock()
+	g := r.askGuard
+	r.guardMu.Unlock()
+	if g == nil {
+		return nil
+	}
+	err := g(ctx, t, role)
+	var wait *WaitError
+	if err == nil || errors.As(err, &wait) {
+		return err
+	}
+	return fmt.Errorf("ask %s of %s: %w", role.Name, taskKey(t), err)
+}
+
 // Ask starts role, as task t runs it (RunsAs: a Codex role's fallback on a
 // task Codex never works on), for one turn beside the task's liaison: on
 // the liaison's row and in its workspace, whose working directory is the
-// task's folder, never the copy, so no copy is claimed for it. The role
-// starts in a fresh session (no conversation of it is resumed) and gets
-// prompt as its first, once (firstPromptDue): a live one whose prompt went
-// out gets nothing. It returns the pane. Asks and talks take turns
-// (talkLock). The factory's recommendation of a product question asks the
-// kind's planner so (recommend.go), and parks it after (EndAsk).
+// task's folder, never the copy, so no copy is claimed for it. The engine's
+// check (GuardAsks) comes first: a role of a kind off the task's work
+// starts nothing. The role starts in a fresh session (no conversation of
+// it is resumed) and gets prompt as its first, once (firstPromptDue): a
+// live one whose prompt went out gets nothing. It returns the pane. Asks
+// and talks take turns (talkLock). A Codex refusal of its turn is the
+// task's (liaisonCompleted). The factory's recommendation of a product
+// question asks the kind's planner so (recommend.go), and parks it after
+// (EndAsk).
 func (r *Runtime) Ask(ctx context.Context, t registry.Task, role config.Role, prompt string) (string, error) {
 	r.talkMu.Lock()
 	defer r.talkMu.Unlock()
@@ -832,6 +872,9 @@ func (r *Runtime) Ask(ctx context.Context, t registry.Task, role config.Role, pr
 	runAs, err := r.RunsAs(t, role)
 	if err != nil {
 		return "", fmt.Errorf("ask %s of %s: %w", role.Name, taskKey(t), err)
+	}
+	if err := r.askMay(ctx, t, runAs); err != nil {
+		return "", err
 	}
 	pr, err := r.liaisonRow(ctx, t)
 	if err != nil {

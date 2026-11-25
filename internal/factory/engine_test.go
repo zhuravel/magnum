@@ -35,6 +35,7 @@ var t0 = time.Date(2026, 11, 4, 9, 0, 0, 0, time.UTC)
 type fakeRuntime struct {
 	mu         sync.Mutex
 	guard      runtime.FixerGuard // the engine's check of the fixers (GuardFixers)
+	askGuard   runtime.AskGuard   // and of the roles Ask starts (GuardAsks)
 	launches   []int64
 	parks      []int64
 	shifts     []time.Duration
@@ -215,10 +216,15 @@ type askCall struct {
 	prompt string
 }
 
-func (f *fakeRuntime) Ask(_ context.Context, t registry.Task, role config.Role, prompt string) (string, error) {
+func (f *fakeRuntime) Ask(ctx context.Context, t registry.Task, role config.Role, prompt string) (string, error) {
 	runAs, err := f.RunsAs(t, role)
 	if err != nil {
 		return "", err
+	}
+	if g := f.askGuardOf(); g != nil {
+		if err := g(ctx, t, runAs); err != nil {
+			return "", err
+		}
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()

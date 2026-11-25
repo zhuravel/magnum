@@ -37,6 +37,21 @@ func (f *fakeRuntime) fixerGuard() runtime.FixerGuard {
 	return f.guard
 }
 
+// GuardAsks keeps the engine's check of the roles Ask starts (New's), which
+// the fake's Ask asks after RunsAs, as the runtime's does.
+func (f *fakeRuntime) GuardAsks(g runtime.AskGuard) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.askGuard = g
+}
+
+// askGuardOf is the check of the asks New gave the runtime.
+func (f *fakeRuntime) askGuardOf() runtime.AskGuard {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.askGuard
+}
+
 // mayFixer asks the engine's check of role on PR work work, as the
 // runtime's fixer steps do; nil without one.
 func (f *fakeRuntime) mayFixer(ctx context.Context, work int64, role config.Role) error {

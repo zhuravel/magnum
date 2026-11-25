@@ -24,15 +24,19 @@ package factory
 //     needs you when there is none; a fix, a CI fix, a merge of the parent
 //     and autofix are refused, and a queued fix dropped, when the fixer's
 //     kind is off (fixerOff). A linked task's stages and rounds go by the
-//     task's mark, which the tick sets from the PR's (codexPass).
+//     task's mark, which the tick sets from the PR's (codexPass). A task's
+//     recommendation turn (recommend.go) starts no role of a kind off the
+//     task or a PR it is tied to (taskOff: its mark, each PR's prOffOf),
+//     before it begins and while it runs, its card saying why.
 //   - The second layer: the last step before a pane of the off kind starts
 //     refuses it, so a call site that forgets the first fails closed: the
 //     runtime's every fixer start, resume, compaction and prompt
 //     (runtime.Runtime.GuardFixers: fixerMay), a fix cycle's local round
 //     right before it runs (roundOff), a task's round of its published PR
 //     at its wait and right before it runs (roundOff too: every source, not
-//     the task's own mark alone), and the local round's runner
-//     (evalrun.LocalCase.PR: magnum's flag).
+//     the task's own mark alone), the runtime's Ask of a recommendation
+//     turn (runtime.Runtime.GuardAsks: askMay), and the local round's
+//     runner (evalrun.LocalCase.PR: magnum's flag).
 //   - A refusal of an agent of the PR's work (a fix cycle's local round, a
 //     fixer) writes the factory's mark first, then asks magnum to flag the
 //     PR (engine.ReqCodexFlag, by "the factory", with the refused kind,
@@ -41,7 +45,8 @@ package factory
 //     mark goes once magnum's flag of the PR reads back: from then on
 //     magnum's flag rules, and `magnum codex-flag clear` lifts it. A
 //     request magnum refused keeps the mark, and the work needs you.
-//   - A Codex refusal of a task's own agent (a stage's: codexRefused; its
+//   - A Codex refusal of a task's own agent (a stage's: codexRefused; a
+//     turn on its liaison's row, a recommendation's: codexRefused too; its
 //     local round's: roundUndecided) marks the task never for Codex, then
 //     asks magnum to flag each PR the task is tied to, once per task and
 //     PR, with the refused role, run and head (askTaskFlags: an effect of
@@ -289,9 +294,15 @@ func fallbackName(cfg *config.Config, repo string, o prOff) string {
 // the flag named in its words, then what keeps the role's kind off and
 // what lifts each (keepers, of what keeps that kind off alone).
 func (e *Engine) refusal(o prOff, role config.Role) string {
-	kind := role.AgentKind()
+	return role.Name + " " + e.offWords(o, role.AgentKind())
+}
+
+// offWords are refusal's words after the role's name: "runs on Codex, and
+// example/shop#7 is flagged (…): Codex never works on it again", then what
+// keeps kind off and what lifts each.
+func (e *Engine) offWords(o prOff, kind string) string {
 	k, who := o.of(kind), agents.KindName(kind)
-	s := fmt.Sprintf("%s runs on %s, and %s is flagged (%s): %s never works on it again", role.Name, who, prLabel(o.ref),
+	s := fmt.Sprintf("runs on %s, and %s is flagged (%s): %s never works on it again", who, prLabel(o.ref),
 		k.short(fallbackName(e.cfg, o.ref.Repo, o)), who)
 	if why := k.keepers(); why != "" {
 		s += "; " + why
@@ -375,6 +386,75 @@ func (e *Engine) fixerMay(ctx context.Context, work int64, role config.Role) err
 		return errors.New(e.refusal(o, role))
 	case o.held(kind):
 		return &runtime.WaitError{Who: "codex flag", What: heldWords(o)}
+	}
+	return nil
+}
+
+// taskOff says why role, as task t runs it (Runtime.RunsAs), does not work
+// for the task: Codex on a task marked never for Codex, or a kind off a PR
+// the task is tied to (taskRefs; prOffOf: magnum's flag, the factory's mark
+// on the PR's work, another task's mark), the flag's words. hold is what a
+// Codex role waits for while that cannot be read (prOff.held); both "" when
+// it may work. A recommendation turn asks it before it begins and while it
+// runs (askOff, turnOff), and the runtime's Ask asks it last (askMay).
+func (e *Engine) taskOff(ctx context.Context, t registry.Task, role config.Role) (why, hold string) {
+	kind := role.AgentKind()
+	if kind == config.KindCodex && t.CodexNever {
+		return "it runs on Codex, which never works on " + TaskKey(t) + " again: the task's mark never for Codex stays for good", ""
+	}
+	refs, err := e.taskRefs(ctx, t)
+	if err != nil {
+		if kind != config.KindCodex {
+			return "", "" // a flag that cannot be read is Codex's (prOff.held)
+		}
+		return "", "whether Codex may work on the PRs of " + TaskKey(t) + " cannot be read (the factory's registry: " +
+			textx.Clip(textx.FirstLine(scrub.Text(err.Error())), 200) + "): its Codex work waits until it can"
+	}
+	for _, ref := range refs {
+		switch o := e.prOffOf(ctx, ref); {
+		case o.off(kind):
+			return "it " + e.offWords(o, kind), ""
+		case o.held(kind):
+			hold = heldWords(o)
+		}
+	}
+	return "", hold
+}
+
+// taskRefs are the PRs task t is tied to: its pr_links row and the PR works
+// that name it (registry.TaskPRs), and its published PR.
+func (e *Engine) taskRefs(ctx context.Context, t registry.Task) ([]PRRef, error) {
+	prs, err := e.reg.TaskPRs(ctx, t.ID)
+	if err != nil {
+		return nil, err
+	}
+	refs := make([]PRRef, 0, len(prs)+1)
+	for _, p := range prs {
+		refs = append(refs, PRRef{Repo: p.Repo, Number: p.Number})
+	}
+	if t.PRNumber > 0 && !slices.ContainsFunc(refs, func(r PRRef) bool { return r.Number == t.PRNumber && strings.EqualFold(r.Repo, t.Repo) }) {
+		refs = append(refs, PRRef{Repo: t.Repo, Number: t.PRNumber})
+	}
+	return refs, nil
+}
+
+// offForTask is a role that does not work for a task, its kind off the
+// task's work (taskOff): its words, "<role> is off for this task (<why>)",
+// are the recommendation card's after "no recommendation: ".
+type offForTask struct{ role, why string }
+
+func (o *offForTask) Error() string { return o.role + " is off for this task (" + o.why + ")" }
+
+// askMay is the runtime's last check before Ask starts role (as task t runs
+// it) for the task (runtime.AskGuard, which New gives the runtime): nil when
+// it may, a *runtime.WaitError while that cannot be read, and an
+// *offForTask when its kind is off the task's work (taskOff).
+func (e *Engine) askMay(ctx context.Context, t registry.Task, role config.Role) error {
+	switch why, hold := e.taskOff(ctx, t, role); {
+	case why != "":
+		return &offForTask{role: role.Name, why: why}
+	case hold != "":
+		return &runtime.WaitError{Who: "codex flag", What: hold}
 	}
 	return nil
 }

@@ -7,7 +7,12 @@ package factory
 // and the factory forms one with one short turn of a role that holds the
 // task's context and did not write the code under review: the first role of
 // the kind's report stage (the planner), else its writer, as the task runs
-// it (a Codex role's fallback on a task Codex never works on). The turn runs
+// it (a Codex role's fallback on a task Codex never works on), through
+// codexflag's one check (askOff, taskOff): a role of a kind off the task or
+// a PR it is tied to starts no turn, and the card says "no recommendation:
+// <role> is off for this task (<why>)"; one that goes off while its turn
+// runs (a Codex refusal of the turn marks the task as a stage agent's
+// does) ends the turn so, and the runtime's Ask checks last. The turn runs
 // beside the task's liaison (Runtime.Ask), in the task's folder, never the
 // copy: the stop keeps the task's copy, and no copy is claimed for it. One
 // turn takes every question of the task that has none (recommend-
@@ -30,6 +35,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -58,11 +64,13 @@ const (
 	recommendBoundWords = "10 minutes"
 )
 
-// The outcomes of a recommendation turn.
+// The outcomes of a recommendation turn: recommendOff is a turn whose role
+// is off the task's work (askOff, turnOff: codexflag's check).
 const (
 	recommendFormed = "formed"
 	recommendNone   = "none"
 	recommendFailed = "failed"
+	recommendOff    = "off"
 )
 
 // recommendTurn is a recommendation turn as recommend.json keeps it: the
@@ -134,6 +142,65 @@ func (e *Engine) recommender(t registry.Task) (config.Role, bool) {
 	return config.Role{}, false
 }
 
+// askOff is the role that runs for role on task t's recommendation turn
+// (Runtime.RunsAs: a Codex role's codex_fallback on a task Codex never works
+// on) and, through codexflag's one check (taskOff: the task's mark, and
+// magnum's flag, the factory's mark and other tasks' marks of each PR the
+// task is tied to), why it does not start, "<role> is off for this task
+// (<why>)" (a Codex role with no fallback there too), or what it waits for
+// (hold: whether a PR is flagged cannot be read, for a Codex role).
+func (e *Engine) askOff(ctx context.Context, t registry.Task, role config.Role) (runAs config.Role, off, hold string) {
+	runAs, err := e.d.Runtime.RunsAs(t, role)
+	if err != nil {
+		why := "it runs on Codex, which never works on " + TaskKey(t) + " again, and [factory] codex_fallback names no role for it"
+		return role, (&offForTask{role: role.Name, why: why}).Error(), ""
+	}
+	why, hold := e.taskOff(ctx, t, runAs)
+	if why != "" {
+		return runAs, (&offForTask{role: runAs.Name, why: why}).Error(), ""
+	}
+	return runAs, "", hold
+}
+
+// turnOff is why the role of turn, a recommendation turn of task t in
+// flight, went off the task's work since it began (taskOff: the task
+// marked never for Codex, its own refusal among the causes, or a PR of it
+// flagged), "" while it may work: the turn ends at once, its session
+// parked, rather than waiting for its bound.
+func (e *Engine) turnOff(ctx context.Context, t registry.Task, turn recommendTurn) string {
+	role, ok := e.cfg.FactoryRole(turn.Role)
+	if !ok {
+		return ""
+	}
+	if why, _ := e.taskOff(ctx, t, role); why != "" {
+		return (&offForTask{role: turn.Role, why: why}).Error()
+	}
+	return ""
+}
+
+// recommendHeld says, once while it lasts, that task t's recommendation
+// turn waits for hold (askOff): it begins none this tick, and a later tick
+// asks again.
+func (e *Engine) recommendHeld(ctx context.Context, t registry.Task, hold string) {
+	if key := recommendHeldKey(t.ID); !e.codexAsks[key] {
+		e.codexAsks[key] = true
+		e.event(ctx, t.ID, "questions", registry.PhaseInfo, "the recommendation of the local review's product questions waits: "+hold)
+	}
+}
+
+// recommendHeldKey is recommendHeld's mark of task id among codexAsks.
+func recommendHeldKey(id int64) string { return "recommend:" + strconv.FormatInt(id, 10) }
+
+// askFailWhy is why a recommendation turn whose ask failed gave none, on
+// the card: the role off the task's work (the runtime's last check:
+// askMay) in its own words, else "<role> could not start: <error>".
+func askFailWhy(role string, err error) string {
+	if off, ok := errors.AsType[*offForTask](err); ok {
+		return off.Error()
+	}
+	return role + " could not start: " + textx.Clip(textx.FirstLine(scrub.Text(err.Error())), 200)
+}
+
 // formRecommendations is the tick's pass over tasks: a recommendation turn
 // in flight is settled, and a task whose product questions of the local
 // review have none and got no turn yet begins one. A drain begins none.
@@ -200,10 +267,19 @@ func (e *Engine) beginRecommend(ctx context.Context, t registry.Task, dir string
 	var prompt string
 	err := errors.New("the " + t.Kind + " kind has no planner or writer role")
 	if ok {
-		if runAs, err = e.d.Runtime.RunsAs(t, role); err == nil {
-			turn.Role = runAs.Name
-			prompt, err = e.renderRole(ctx, t, config.FactoryStage{Prompt: RecommendPrompt}, role, runAs, e.copyOfTask(t))
+		var off, hold string
+		switch runAs, off, hold = e.askOff(ctx, t, role); {
+		case hold != "":
+			e.recommendHeld(ctx, t, hold)
+			return nil
+		case off != "": // codexflag's check: no turn, and the card says why
+			turn.Role, turn.Ended, turn.Outcome, turn.Why, turn.Parked = runAs.Name, turn.Started, recommendOff, off, true
+			e.event(ctx, t.ID, "questions", registry.PhaseInfo, "the recommendation of the local review's product questions: "+off)
+			return writeJSON(filepath.Join(dir, recommendFile), append(turns, turn))
 		}
+		delete(e.codexAsks, recommendHeldKey(t.ID))
+		turn.Role = runAs.Name
+		prompt, err = e.renderRole(ctx, t, config.FactoryStage{Prompt: RecommendPrompt}, role, runAs, e.copyOfTask(t))
 	}
 	if err == nil {
 		err = writeJSON(filepath.Join(dir, recommendInFile), in)
@@ -270,7 +346,9 @@ func (e *Engine) askState(id int64) (running bool, failed error) {
 // settleRecommend settles task t's newest recommendation turn (the last of
 // turns, in task directory dir): a recommendations.json written since it
 // began gives its questions their recommendations (applyRecommendations),
-// a failed ask or the bound past ends it with none, and an ended turn's
+// a failed ask, a role that went off the task's work since it began (a
+// Codex refusal of the turn among the causes: turnOff) or the bound past
+// ends it with none, and an ended turn's
 // session is parked once its ask no longer runs (EndAsk). A turn recorded
 // while a talk ran is asked now.
 func (e *Engine) settleRecommend(ctx context.Context, t registry.Task, dir string, turns []recommendTurn) error {
@@ -279,9 +357,18 @@ func (e *Engine) settleRecommend(ctx context.Context, t registry.Task, dir strin
 	now := e.now()
 	if turn.Ended.IsZero() {
 		recs, ok := readRecommendations(dir, turn.Started)
+		off := ""
+		if failed == nil && !ok {
+			off = e.turnOff(ctx, t, *turn)
+		}
 		switch {
 		case failed != nil:
-			turn.Outcome, turn.Why = recommendFailed, turn.Role+" could not start: "+textx.Clip(textx.FirstLine(scrub.Text(failed.Error())), 200)
+			turn.Outcome, turn.Why = recommendFailed, askFailWhy(turn.Role, failed)
+			if _, off := errors.AsType[*offForTask](failed); off {
+				turn.Outcome = recommendOff
+			}
+		case off != "":
+			turn.Outcome, turn.Why = recommendOff, off
 		case ok:
 			n, err := e.applyRecommendations(ctx, t, *turn, recs)
 			if err != nil {

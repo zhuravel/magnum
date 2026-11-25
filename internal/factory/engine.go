@@ -146,6 +146,9 @@ type Runtime interface {
 	// GuardFixers gives the runtime the engine's check that every fixer
 	// start, resume, compaction and prompt asks first (New: fixerMay).
 	GuardFixers(g runtime.FixerGuard)
+	// GuardAsks gives the runtime the engine's check that Ask asks before it
+	// starts a role (New: askMay).
+	GuardAsks(g runtime.AskGuard)
 	Wake(ctx context.Context, ev agenthooks.Event)
 	WaitWakes()
 	Ended() <-chan struct{}
@@ -950,6 +953,7 @@ func New(d Deps) *Engine {
 	d.Scratch.SetWork(e.spaceWork) // scratch.go: the removals of its agents managers' space
 	if d.Runtime != nil {
 		d.Runtime.GuardFixers(e.fixerMay) // codex_off.go: no fixer of a kind off its PR's work starts, whoever asks
+		d.Runtime.GuardAsks(e.askMay)     // codex_off.go: no role Ask starts is of a kind off its task's work
 	}
 	return e
 }
@@ -1627,6 +1631,13 @@ func (e *Engine) observe(ctx context.Context) {
 			e.Kick()
 			continue
 		}
+		if ev.Kind == runtime.EventRefused && ev.Surface == runtime.SurfaceLiaison {
+			// A turn on the task's liaison's row (a recommendation's): the task's refusal, as a stage agent's, never a
+			// run of its stage; the next tick ends the turn (recommend.go: turnOff).
+			e.codexRefused(ctx, ev)
+			e.Kick()
+			continue
+		}
 		e.inbox[ev.TaskID] = append(e.inbox[ev.TaskID], ev)
 		if box := e.inbox[ev.TaskID]; len(box) > maxInbox {
 			e.inbox[ev.TaskID] = box[len(box)-maxInbox:]
@@ -1647,8 +1658,9 @@ func (e *Engine) observe(ctx context.Context) {
 	}
 }
 
-// codexRefused marks the task of a refused Codex role never for Codex again
-// (Task.CodexNever), at once and in the registry, so no restart and no stage
+// codexRefused marks the task of a refused Codex role (a stage's, or a
+// turn's on the task's liaison's row: a recommendation's, SurfaceLiaison)
+// never for Codex again (Task.CodexNever), at once and in the registry, so no restart and no stage
 // lets Codex back on it: a cybersecurity or abuse warning is never retried
 // (the account is at stake). The update sets the mark in whatever state the
 // task is (no state to compare: the task may move meanwhile), with a

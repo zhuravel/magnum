@@ -329,14 +329,43 @@ func (r *Runtime) settleLiaisonRun(ctx context.Context, run store.Run) {
 	}
 }
 
+// liaisonCompleted is a turn on task's liaison's row (pr) that ended: the
+// liaison's, or a role's Ask started there (a recommendation's), settled at
+// once (settleLiaisonRun). A Codex session whose screen after its prompt
+// shows a refusal is the task's refusal, as a stage agent's is: Codex never
+// works on the task again (RunsAs falls back from now on, before the engine
+// marks the task), the session is quit, never prompted again, and the
+// task gets an EventRefused of the role's run on the liaison's surface
+// (SurfaceLiaison), which the engine takes as any refusal of its agents
+// (its codexRefused: the task marked, magnum asked to flag its PRs), never
+// as a run of the task's stage.
+func (r *Runtime) liaisonCompleted(ctx context.Context, s store.Session, pr store.PR, run store.Run) []Event {
+	r.settleLiaisonRun(ctx, run)
+	id, ok := LiaisonTask(pr.NodeID)
+	kind := store.Deref(s.AgentKind)
+	if !ok || kind != agents.KindCodex {
+		return nil
+	}
+	h := r.health(ctx, s, run)
+	if h.Kind != agents.HealthRefused {
+		return nil
+	}
+	r.calm("", run.Role, id, kind, true)
+	if err := r.mgr.Quit(ctx, s); err != nil { // never prompted again: nothing is retried
+		r.log.Warn("quit a refused session on a liaison's row", "task", id, "role", run.Role, "err", err)
+	}
+	return []Event{{TaskID: id, Role: run.Role, RunID: run.ID, Kind: EventRefused, Reason: kind + ": " + cmpText(h.Detail, "a safety warning"),
+		Surface: SurfaceLiaison}}
+}
+
 // completed is a run that ended (two idle ticks): its screen after its
 // prompt tells an end from a limit, a logout, an overload, a model's own
-// limit and a refusal. A liaison's turn is settled at once (settleLiaisonRun).
+// limit and a refusal. A turn on a liaison's row is settled at once, a
+// Codex refusal there its task's (liaisonCompleted).
 func (r *Runtime) completed(ctx context.Context, s store.Session, run store.Run) []Event {
 	t, pr, err := r.ownerOf(ctx, run.PRID)
 	if errors.Is(err, errLiaisonRow) {
-		r.settleLiaisonRun(ctx, run)
-		return nil
+		return r.liaisonCompleted(ctx, s, pr, run)
 	}
 	if errors.Is(err, errFixRow) {
 		return r.fixerCompleted(ctx, s, pr, run)

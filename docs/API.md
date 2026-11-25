@@ -17822,6 +17822,9 @@ type Runtime interface {
 	// GuardFixers gives the runtime the engine's check that every fixer
 	// start, resume, compaction and prompt asks first (New: fixerMay).
 	GuardFixers(g runtime.FixerGuard)
+	// GuardAsks gives the runtime the engine's check that Ask asks before it
+	// starts a role (New: askMay).
+	GuardAsks(g runtime.AskGuard)
 	Wake(ctx context.Context, ev agenthooks.Event)
 	WaitWakes()
 	Ended() <-chan struct{}
@@ -19829,6 +19832,13 @@ func WorkspaceLabel(t registry.Task, a registry.Attempt) string
 
 TYPES
 
+type AskGuard func(ctx context.Context, t registry.Task, role config.Role) error
+    AskGuard is the engine's last check before Ask starts role (as task t
+    runs it) for the task (DECISIONS "The recommendation turn honors the Codex
+    flag"): nil when role may work on the task, a *WaitError while that cannot
+    be read (nothing starts), and any other error when role's kind is off the
+    task or a PR it is tied to (nothing starts, and the error says why).
+
 type CodexOverrule struct {
 	Read func(ctx context.Context) (time.Time, error)
 	Log  *slog.Logger
@@ -19923,9 +19933,12 @@ type Event struct {
 	Surface string
 }
     Event is one thing the runtime saw on a run of a task's role. Turns are
-    an EventTyped's, and Surface where they were typed: SurfaceLiaison for
-    the task's liaison's pane, "" for a pane of the task's roles. Work is the
-    pr_work id of an event of a PR's fixer (fixer.go), whose TaskID is 0.
+    an EventTyped's, and Surface where they were typed: SurfaceLiaison for the
+    task's liaison's pane, "" for a pane of the task's roles. An EventRefused
+    on SurfaceLiaison is a Codex refusal of a turn on the task's liaison's row
+    (the liaison's, or a role's Ask started there): the task's refusal, no run
+    of its stage. Work is the pr_work id of an event of a PR's fixer (fixer.go),
+    whose TaskID is 0.
 
 type EventKind string
     EventKind is what happened to a run of a factory agent.
@@ -20163,13 +20176,15 @@ func New(d Deps) (*Runtime, error)
 func (r *Runtime) Ask(ctx context.Context, t registry.Task, role config.Role, prompt string) (string, error)
     Ask starts role, as task t runs it (RunsAs: a Codex role's fallback on
     a task Codex never works on), for one turn beside the task's liaison:
-    on the liaison's row and in its workspace, whose working directory is the
-    task's folder, never the copy, so no copy is claimed for it. The role
-    starts in a fresh session (no conversation of it is resumed) and gets
-    prompt as its first, once (firstPromptDue): a live one whose prompt went out
-    gets nothing. It returns the pane. Asks and talks take turns (talkLock).
-    The factory's recommendation of a product question asks the kind's planner
-    so (recommend.go), and parks it after (EndAsk).
+    on the liaison's row and in its workspace, whose working directory
+    is the task's folder, never the copy, so no copy is claimed for it.
+    The engine's check (GuardAsks) comes first: a role of a kind off the task's
+    work starts nothing. The role starts in a fresh session (no conversation
+    of it is resumed) and gets prompt as its first, once (firstPromptDue):
+    a live one whose prompt went out gets nothing. It returns the pane. Asks
+    and talks take turns (talkLock). A Codex refusal of its turn is the task's
+    (liaisonCompleted). The factory's recommendation of a product question asks
+    the kind's planner so (recommend.go), and parks it after (EndAsk).
 
 func (r *Runtime) AtWork(ctx context.Context, t registry.Task) (role string, you bool, err error)
     AtWork names who is at work in task t's copy, "" for nobody: the role whose
@@ -20260,6 +20275,11 @@ func (r *Runtime) FreshFixer(ctx context.Context, work int64, role config.Role) 
     as the engine's quitToRenew. Errors fail the fresh start: herdr still
     lists an agent in the pane, which a start would adopt (agents.ErrBusy),
     and no pane to start in (ErrFixerGone).
+
+func (r *Runtime) GuardAsks(g AskGuard)
+    GuardAsks sets the check Ask asks before it starts anything (the engine sets
+    it once it is built), so a role of a kind off the task's work never starts
+    there, whoever asks; nil checks nothing.
 
 func (r *Runtime) GuardFixers(g FixerGuard)
     GuardFixers sets the check that StartFixer, ResumeFixer, PromptFixer,

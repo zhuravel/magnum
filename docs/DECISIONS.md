@@ -35207,12 +35207,45 @@ skill versions); people add theirs to the sections before it, at the end of the 
     round's questions that goes on get the same. The tick's pass runs after the stages', on the tasks read again,
     so a stop's questions get their turn in the tick that raised them; a drain begins none. Rejected: the writer's
     next fix turn (it comes after the answers), and a turn of an attempt (`runTurn` needs the task live, and its
-    attempt would count as the review stage's fix). codexflag's checks are not on this base; the turn honors the
-    task's Codex mark. Tests, failing first: `TestAFormedRecommendationReachesTheCard` (mutant: no turn),
+    attempt would count as the review stage's fix). The turn honors the task's Codex mark, and, since the merge
+    with codexflag, codexflag's one check (the entry below). Tests, failing first:
+    `TestAFormedRecommendationReachesTheCard` (mutant: no turn),
     `TestARecommendationNoneWithinItsBoundSaysSo` (mutant: the card waits for it),
     `TestAnAnswerBeforeTheRecommendationStands` (mutant: the answer overridden) in internal/factory;
     `TestTheCardSaysARecommendationIsForming` in internal/tui. No migration: the questions' `recommended` and `why`
     columns hold it.
+- **The recommendation turn honors the Codex flag** (2026-11-25, the merge of the stop's questions with codexflag;
+  amends "The factory never runs Codex on a PR magnum flagged" and the formed recommendation above). The short turn
+  that forms a product question's recommendation (`Runtime.Ask`: the kind's planner, `fx-judge` by default, on the
+  task's liaison's row) is an agent start on a task's work, and before the merge it went only by the task's own
+  mark (`RunsAs`: a Codex role's `codex_fallback`), never by the PR's flag; its Codex refusal reached no one, since
+  the observe pass settled a turn on a liaison's row with no look at its screen.
+  - *The check.* The turn goes through codexflag's one check, with the role as the task runs it: `askOff` (RunsAs,
+    then `taskOff`: Codex on a task marked never for Codex, or a kind off a PR the task is tied to, each of its
+    `pr_links` rows, PR works and its published PR read through `prOffOf`: magnum's flag, the factory's mark on the
+    PR's work, another task's mark). A role so off starts no turn: the turn is recorded ended (`recommend.json`,
+    outcome `off`) and the card says `no recommendation: fx-cause is off for this task (it runs on Codex, which never
+    works on PR-12345 again, and [factory] codex_fallback names no role for it)`, or, for a PR's flag, `(it runs on
+    Codex, and example/shop#7 is flagged (Codex flagged · judge claude-judge): Codex never works on it again;
+    magnum's flag keeps it off (…))`, once; a question still gets one turn over its task's life. A Codex role whose
+    PRs' flags cannot be read waits (no turn this tick, said once in the task's events), as codexflag holds Codex
+    work; a Claude role goes on. A turn in flight whose role goes off since (`turnOff`, at each settle) ends at once
+    with the same words and its session is parked, never waiting out its 10 minutes. The runtime's Ask asks the
+    engine's check last (`GuardAsks`, `askMay`, wired by `New` as `GuardFixers` is), so a caller that forgets the
+    first runs no off kind: a refusal there ends the turn with its words, a wait starts nothing.
+  - *A refusal of the turn.* A Codex session on a liaison's row whose screen after its prompt shows a refusal
+    (`liaisonCompleted`) is its task's refusal, as a stage agent's: the runtime notes it (`RunsAs` falls back at
+    once), quits the session and reports `EventRefused` on `SurfaceLiaison`, which the engine hands to
+    `codexRefused` and never to the task's stage: the task is marked never for Codex and magnum is asked to flag each
+    PR it is tied to, once per task and PR (`askTaskFlags`), and the next tick ends the turn (`turnOff`). This covers
+    the liaison's own turns too; a Claude session on the row is read as before.
+  Tests, failing first: `TestARecommendationRoleOffForTheTaskStartsNoTurn` (mutant: the turn starts),
+  `TestACodexRefusalOfTheRecommendationTurnMarksTheTaskAndAsksForItsPRsFlags` (mutants: the liaison's refusal not
+  handed to `codexRefused`; no `turnOff` at the settle), `TestTheEngineGuardsTheRuntimesAsks` (mutant: `New` wires no
+  check) in internal/factory; `TestAskAsksTheEnginesCheckFirst` (mutant: Ask asks no check) and
+  `TestACodexRefusalOfAnAskedTurnIsItsTasksRefusal` (mutant: today's settle of a liaison's turn) in
+  internal/factory/runtime. No migration, no new key; `runtime.AskGuard` and `Runtime.GuardAsks` are new
+  (docs/API.md).
 
 ## Learned rules
 
