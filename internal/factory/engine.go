@@ -172,6 +172,9 @@ type Copy = runtime.Copy
 // (FixClone: the request's and the ask's look at the merge with the base,
 // and the look's base check, fix_open_base.go, fetch into it), its release
 // (a per-PR checkout's removal) and the checkouts the PRs' fix work holds.
+// Before QA starts a copy's server, SchemaBehind reads how its development
+// database lacks the code's migrations, and ResetDB reloads its databases
+// (copies_schema.go).
 type Copies interface {
 	Claim(ctx context.Context, t registry.Task) (Copy, error)
 	Release(ctx context.Context, t registry.Task, reason string) error
@@ -185,6 +188,8 @@ type Copies interface {
 	PruneFixKept(ctx context.Context, w registry.PRWork) ([]string, error)
 	StartServer(ctx context.Context, c Copy) error
 	StopServer(ctx context.Context, c Copy) error
+	SchemaBehind(ctx context.Context, c Copy) (SchemaGap, error)
+	ResetDB(ctx context.Context, t registry.Task, c Copy, why string) ([]string, error)
 	ServerRunning(ctx context.Context, c Copy) (bool, error)
 	StartBrowser(ctx context.Context, c Copy, dir string) (cdp string, err error)
 	StopBrowser(ctx context.Context, c Copy) error
@@ -694,6 +699,13 @@ type Engine struct {
 	qaMu       sync.Mutex
 	qaSessions map[int64]*qaSession
 	qaProbe    func(ctx context.Context, url, host string) (status int, err error)
+	// qaReloadWaits are the QA runs whose reload of their copy's databases
+	// the copy's guard held, by task: the next try after a backoff
+	// (qa_schema.go). qaSchemaRepaired says the first tick's repair of the
+	// tasks QA stopped on a copy behind the code's migrations ran
+	// (repairQASchema). The loop's own.
+	qaReloadWaits    map[int64]qaReloadWait
+	qaSchemaRepaired bool
 
 	// run is Deps.Run behind the deny list (Guard). The factory's checks of
 	// a task's head (its proof and its precheck) run off the loop, one per
@@ -904,6 +916,7 @@ func New(d Deps) *Engine {
 		ciSeen:        map[int64]string{},
 		agentRuns:     map[int64]*agentsRun{},
 		qaSessions:    map[int64]*qaSession{},
+		qaReloadWaits: map[int64]qaReloadWait{},
 		run:           Guard(d.Run, d.Config),
 		checks:        map[int64]*headCheck{},
 		checkNotes:    map[int64]string{},
@@ -1339,6 +1352,7 @@ func (e *Engine) Tick(ctx context.Context) error {
 		}
 	}
 
+	e.repairQASchema(ctx, tasks) // qa_schema.go: the first tick's go-on of the tasks QA stopped on a copy behind the code's migrations
 	e.handleRequests(ctx)
 	if herdrUp {
 		e.fixLane(ctx) // fix_lane.go: the fixes of your PRs, after their requests

@@ -5637,7 +5637,9 @@ stages = [
   gets `n*16` there whatever the value, its 16 Redis databases. `PORT` in `env` is the copy's server port.
   Each claim then creates the task's branch at `origin/<base>` (tracking nothing) on its first claim, or
   checks it out when it has one, runs `reset_db` when the development
-  database's newest migration is none the task's code has, runs each `installs` entry whose lockfile changed
+  database's newest migration is none the task's code has, or when it lacks one of the versions a load of the
+  code's `db/schema.rb` records (the declared one and each `db/migrate` version at or below it; a task's own
+  migration above it is its writer's to run, and reloads nothing), once per claim, runs each `installs` entry whose lockfile changed
   since the copy's last install, and flushes the copy's 16 Redis databases (`redis-cli -h <host> -p <port> -n <db>
   FLUSHDB`) on the Redis the copy's `env` names: its `REDIS_URL` (`redis://` or `rediss://`), else `REDIS_HOST` and
   `REDIS_PORT`. An `env` that names `REDIS_DB_OFFSET` and no Redis flushes nothing: the claim's step fails and asks you
@@ -7106,6 +7108,26 @@ fixes = 2                                      # the writer's turns for QA's def
   native value setter, then its input and change events), whatever the repository's QA skill or `sign_in`
   says. The factory then stops the browser and the server, proves the port is free, and checks every saved
   page itself; the walker's "looks fine" proves nothing.
+- **The copy's databases.** Rails in development refuses to boot while a database lacks a migration of the
+  code ("You have 2 pending migrations"), as a copy's does once the task's branch takes a base whose
+  migrations its databases never ran. So before the server starts, QA reads the copy's development database
+  (one query of its `schema_migrations`, at most 10,000 versions) against the versions a load of the code's
+  `db/schema.rb` records: the version it declares and each `db/migrate` version at or below it. One that is
+  missing reloads the copy's databases with the repository's `reset_db` before the server starts
+  (`factory1's development database lacked 3 of the code's migrations (newest 20261021113000): reset_db before
+  its server starts`), through the copy's guard (your agent or console in the copy holds it, and the task waits,
+  trying again after 1, 2, 4, then every 5 minutes), under the run's heavy slot and the Mac's QA lock; its
+  minutes count toward neither `boot` nor `cap`. A migration above the declared version is the task's own,
+  not dumped yet, and reloads nothing. The check reads the development database alone, so a boot that fails
+  with Rails' words of pending migrations (`pending migration`, `migrations are pending`, in any case) in its
+  own bytes of the server's log (the last 64 KB after the log's size before the start: the log keeps every
+  boot) reloads too, then boots once more. A run reloads once: a boot that fails so after its reload is QA
+  that could not run, naming the reload, the databases and the log, since a migration the code adds without
+  its schema dump stays pending after a reload. A read that fails before the boot ends nothing: the boot goes
+  ahead. The log is the output of the PR's code: no word of it is quoted. A task that QA sent to you before
+  this, because the copy's server ended before it answered at both boots, goes on once by itself at a
+  daemon's first tick when its copy's development database lacks the code's migrations then
+  (`qa-schema-repair.json` in its folder marks it), and its next QA run reloads the databases first.
 - **One at a time.** One QA runs on the Mac at a time (`factory-qa.lock` in the state directory); a QA run holds
   the task's heavy slot, and another task's QA waits ("another QA runs on this Mac"). The copy's server runs
   with `BROWSER=true` and the factory's shims first on its `PATH` (`factory-shims/` in the state directory),
@@ -7128,7 +7150,8 @@ fixes = 2                                      # the writer's turns for QA's def
 - **When QA needs you.** The task waits on you with what happened and `magnum factory retry <id>`: the server
   did not answer within `boot`, or its process ended before it answered (both after one more boot; the end
   names the server's log, and fails the boot at once, so a command that stays in the foreground, as `overmind
-  start` and `rails server` do, is what `server` must be), the port answered before the server started, `when`
+  start` and `rails server` do, is what `server` must be), the server still refused to boot with pending
+  migrations after the run's reload, or the reload's `reset_db` failed, the port answered before the server started, `when`
   failed, the run went over its `cap`, the Mac's memory stopped it twice, the walker wrote no valid
   `verdict.json` after one nudge, it reached no page, or it could not reach a state of the change. For a walk
   that reached its pages, found nothing that blocks there and could not reach a state, a plain retry walks

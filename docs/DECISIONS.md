@@ -35101,6 +35101,93 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestARefusedStageAgentOfAMarkedTaskTiedToAPRSinceAsksMagnumToFlagIt: a task Codex refused while it had no PR,
     then named by a PR work, asks magnum to flag that PR at the next refusal of its stage agent, with that refusal's
     role, run and head, and a third refusal asks nothing more. Test only.
+- **A copy's development database that lacks the code's migrations is reloaded before its server starts**
+  (2026-11-25, self-healing; amends the claim's `reset_db` of "The factory's copies are magnum's slots over the
+  factory's own store" and the Known gaps line of the shard migrations entry). A task's branch took master, whose
+  migrations of the last weeks the copy's development database never ran. The claim's `foreignSchema` reads only
+  `MAX(schema_migrations.version)` and resets only a database whose newest version the code does not have
+  (another task migrated it); a database at a version the code has was kept ("the task migrates it further
+  itself"), and nothing migrated it. QA started the copy's server twice, Rails in development refused to boot
+  ("You have 2 pending migrations"), and the task needed you, with a `retry` that would fail the same way.
+  - **Behind.** A version of `db/migrate` at or below the version `db/schema.rb` declares, or that version
+    itself, that the development database's `schema_migrations` lacks (`schemaGap`, `dumpedVersions`): those are
+    the versions a load of `db/schema.rb` records (Rails' `assume_migrated_upto_version`), so one reload meets the
+    check and it cannot loop. A version above the declared one is a migration not dumped yet, the task's own,
+    which its writer runs and whose migrate dumps the schema: it is never asked, at a claim or before QA. With no
+    `db/schema.rb` (or none declared) there is no check, `foreignSchema` alone; its own case stays as it is.
+  - **The read.** One query, `mysqlx.Client.SchemaMigrationsIn`: `SELECT version … WHERE version IN (?, …) LIMIT
+    n`, the versions as placeholders, at most `mysqlx.SchemaVersionsMax` (10,000) of them, the newest at or below
+    the declared one, so at most as many rows; the copies take it through `factory.CopyDatabases` (magnum's slot
+    MySQL and the read), and magnum's daemon reads nothing new. Only the development database (`devDatabase`) is
+    read: the copy's other databases (a reporting one, the shards) have their own folders and schema files, and
+    no key maps a database to its folder; `reset_db` loads them all.
+  - **At the claim.** `readyData` runs the check after `foreignSchema` finds nothing, and a database behind is
+    reloaded by the claim's `reset_db` step (`<db> lacks 3 of the code's migrations (newest <v>): reset_db`), a
+    step of the claim's subject, so at most once per claim; a read that fails fails the claim, which the next one
+    runs again, as `foreignSchema`'s does. Safe for a task with a migration of its own (above the declared
+    version, never asked); a reload costs minutes and the copy's development data, which the seeds rebuild.
+    `readyData` is a task copy's and a fix copy's, so both get it. `mergedSchema` (after a merge of the parent)
+    stays: the check covers a base whose migrations are dumped, which is the base's normal case, but not a
+    merged migration above the declared version or a checkout with no `db/schema.rb`, which `mergedSchema`
+    still reloads for (and the claim's step runs once after it).
+  - **Before QA's boot.** QA's boot is the only start of a copy's server (`startServer`, from `qa.go`). Once the
+    run holds the task's heavy slot and the Mac's QA lock (and a pass runs only while the services hold lets
+    MySQL work), `startQASession` reads the check on the loop (within 10 seconds) and a database behind is
+    reloaded off the loop in the session (`startQAReload`: `Copies.ResetDB`, under the copy's own lock, after the
+    copy's guard, paneIn and magnum's slot guard, with begin, ok and fail rows of `factory.copy_reset_db` in the
+    agents store) before the port's check and the server's start, which the pass after it runs
+    (`qaReloadEnded`, `bootQASession`). A restart in its middle runs it again (the run records its reload only
+    once it ran). A guard that holds it ends the session and the task waits on the hold (`copy: held: …`), tried
+    again after 1, 2, 4, then every 5 minutes; a `reset_db` that fails is QA that could not run, naming it and the
+    databases. Its minutes count toward neither the boot's bound (`bootQA` counts from the server's start) nor the
+    run's cap: the first reload runs before the run's first start (`began`), and for a later one `qaBounded`
+    passes over a session that reloads and `began` moves past the reload's minutes. A read that fails ends
+    nothing: the boot goes ahead.
+  - **The net.** The check reads the development database alone, so a boot that fails with Rails' words in its
+    own bytes of the server's log reloads too: the log is opened to append and keeps every boot, so the boot
+    records its size before the start and a failed boot reads at most the last 64 KB after it, matching
+    `pending migration` (Rails 7.1 on) or `migrations are pending` (`ActiveRecord::PendingMigrationError`'s older
+    words) in any case. The log is the PR's code's output: a match chooses only one reload of the copy's own
+    databases, and no word of it is quoted. The net's reload (`qa-run.json`'s `reset_db_due`, then `reset_db`)
+    boots once more whatever boots the run had; a run reloads once, the pre-boot one included.
+  - **Words.** The event, the task's wait and the run's record: `<copy>'s development database lacked <n> of the
+    code's migrations (newest <v>): reset_db before its server starts`, or for the net `<copy>'s server refused
+    to boot with pending migrations: reset_db, then its server starts once more`. A boot that fails so after the
+    run's reload is unavailable at once (a boot more would meet the same databases): `<copy>'s server still
+    refused to boot with pending migrations after reset_db loaded <databases>; its log is <log>. A migration the
+    code adds without its schema dump stays pending after a reload: dump it into its database's schema file, or
+    migrate those databases yourself; then `magnum factory retry <id>``. Another failed boot after a reload names
+    the reload and the log too.
+  - **The live repair.** At each daemon start's first tick (`repairQASchema`), a task that needs you at a qa stage,
+    whose wait starts with QA's own words for a server that ended before it answered, whose newest run spent its
+    boots, and whose copy's development database lacks the code's migrations now (the same check), goes on once,
+    through the retry's own transition (`goOn`, which `retryTask` runs too, with no input recorded as yours), with
+    an event naming that evidence; `qa-schema-repair.json` in its folder, written first, keeps it to once per task.
+    QA then starts a fresh run, which reloads before its server starts. A read that fails marks nothing (the next
+    start reads again).
+  Rejected: reading every database (no key maps a database to its folder, and the net covers them); reading
+  `MAX` alone with the declared version (a missing middle version under a matching newest is this case); a reload
+  for any version of the code (a task's own migration would reload its database before its writer ran it, at
+  every claim); a whole-log match (the log keeps an earlier boot's words, so a boot that failed otherwise would
+  reload); a second reload per run (the reload loads what the schema files hold: a second meets the same
+  databases). Known gap, unchanged here: the review slots' `devSchemaDiffers` compares `MAX` with the declared
+  version, so a slot that lacks a middle version under a matching newest keeps it (its fingerprint check reloads
+  on any change of the schema files). Tests, failing first: `TestSchemaMigrationsInAsksForTheVersionsInOneQuery`
+  and `TestSchemaMigrationsInIsBounded` (internal/mysqlx);
+  `TestClaimReloadsADatabaseThatLacksOneOfTheCodesMigrations`,
+  `TestTheTasksOwnMigrationAboveTheDeclaredVersionTriggersNoReload`, `TestTheCopysReloadBeforeQAGoesThroughItsGuard`,
+  `TestACopyBehindTheCodesMigrationsIsReloadedBeforeQAStartsItsServer`,
+  `TestADatabaseAtTheCodesVersionsIsNotReloadedBeforeQA`,
+  `TestABootThatFailsWithPendingMigrationsReloadsOnceAndBootsAgain`,
+  `TestASecondFailedBootAfterTheReloadEndsQAUnavailableNamingTheReload`,
+  `TestABootThatFailsWithPendingMigrationsOfAShardReloadsThroughTheNet`, `TestAnEarlierBootsPendingWordsTriggerNoReload`,
+  `TestTheBootReadsOnlyItsOwnBytesOfTheServerLog`, `TestAPersonInTheCopyHoldsTheReloadBeforeQA`,
+  `TestAQATaskStoppedOnACopyBehindTheCodeGoesOnOnceAtTheFirstTick` and
+  `TestAQATaskWhoseCopyIsAtTheCodesVersionsStaysNeedingYou` (internal/factory); `TestAFailedReadOfTheMigrationsFailsTheClaim`
+  pins the claim's failed read. README's copies and QA text follow; `factory.CopyDatabases`, `SchemaGap`, the
+  `Copies` interface's `SchemaBehind` and `ResetDB`, `NewCopies` and `mysqlx.SchemaMigrationsIn` are in
+  docs/API.md. No migration, no new key; the factory daemon needs `magnum factory install --drain`, magnum's
+  daemon nothing.
 
 ## Learned rules
 

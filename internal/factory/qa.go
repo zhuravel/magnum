@@ -154,9 +154,12 @@ var qaRunDirRe = regexp.MustCompile(`^([1-9][0-9]*)-[0-9a-f]+$`)
 // failed, the DevTools endpoint of its browser (CDP), the probe's nonce and the
 // user-facing files (both "" and nil until the user-facing check ran to
 // its end), when its server last started (zero before, and after a
-// teardown with no cut: a restart cut nothing of a run with no server), and
+// teardown with no cut: a restart cut nothing of a run with no server),
 // when it first started (Began: a boot more or a teardown keeps it, so the
-// run's cap and its result's time count from it).
+// run's cap and its result's time count from it), the run's one reload of
+// the copy's databases once it ran (ResetDB), and the reload a boot that
+// failed with pending migrations asks of the next start (ResetDBDue, its
+// words: qa_schema.go).
 type qaRun struct {
 	N              int       `json:"n"`
 	Port           int       `json:"port"`
@@ -173,6 +176,8 @@ type qaRun struct {
 	Changed        []string  `json:"changed,omitempty"`
 	Started        time.Time `json:"started"`
 	Began          time.Time `json:"began,omitzero"`
+	ResetDB        *qaReset  `json:"reset_db,omitempty"`
+	ResetDBDue     string    `json:"reset_db_due,omitempty"`
 }
 
 // began is when run's server first started: Began, else Started (a run of
@@ -254,8 +259,13 @@ const (
 // (booting: only then does a teardown wait for its done), the boot's error,
 // its goroutine's cancel and done (ready and err are written before done
 // closes), and the release of the heavy slot, of the machine's QA lock and
-// of its entry in the work record. The loop owns it but for ready and err;
-// qaMu guards the map of them.
+// of its entry in the work record. A session that reloads its copy's
+// databases before its server starts (reloading, startQAReload) does so
+// because reloadWhy, from reloadFrom, its goroutine's result in reloadDBs and
+// reloadErr (written before done closes); logFrom is the size of the copy's
+// server log before its boot's start, where the boot's own bytes begin
+// (qaPendingMigrations). The loop owns it but for ready, err, reloadDBs and
+// reloadErr; qaMu guards the map of them.
 type qaSession struct {
 	task                            int64
 	stage                           string
@@ -263,10 +273,16 @@ type qaSession struct {
 	copy                            Copy
 	runCap                          time.Duration
 	ready, server, browser, booting bool
+	reloading                       bool
 	err                             error
 	cancel                          context.CancelFunc
 	done                            chan struct{}
 	release, unlock, endWork        func()
+	reloadWhy                       string
+	reloadFrom                      time.Time
+	reloadDBs                       []string
+	reloadErr                       error
+	logFrom                         int64
 }
 
 func (s *qaSession) ended() bool {
@@ -956,14 +972,16 @@ func (e *Engine) qaBack(ctx context.Context, t registry.Task, why string) (bool,
 
 // qaBounded ends task t's session sess when it may run no longer, and
 // reports whether it did: past its cap since its server first started (its
-// boots and the walk share it: QA is unavailable, and the task needs you), or
-// while the memory hold stands at critical pressure (a pressure result: the
-// session stops, and a fresh run starts once the hold lifts, qaDecide).
-// Every tick's sweep asks it, so a run stays bounded while a hold keeps the
-// stages from running; the walker's attempt fails with the teardown (endQA).
+// boots and the walk share it: QA is unavailable, and the task needs you;
+// a reload of the copy's databases is none of it, so a session that reloads
+// is not past it), or while the memory hold stands at critical pressure (a
+// pressure result: the session stops, and a fresh run starts once the hold
+// lifts, qaDecide). Every tick's sweep asks it, so a run stays bounded while
+// a hold keeps the stages from running; the walker's attempt fails with the
+// teardown (endQA).
 func (e *Engine) qaBounded(ctx context.Context, t registry.Task, sess *qaSession) bool {
 	run := sess.run
-	if began := run.began(); !began.IsZero() && e.now().Sub(began) > sess.runCap {
+	if began := run.began(); !sess.reloading && !began.IsZero() && e.now().Sub(began) > sess.runCap {
 		why := fmt.Sprintf("QA run %d went over its cap of %s (its server's boot and the walk)", run.N, sess.runCap)
 		if err := e.qaUnavailable(ctx, t, run, why); err != nil {
 			e.log.Warn("end a QA run past its cap", "task", t.ID, "err", err)
@@ -1161,12 +1179,13 @@ func qaWhenFailed(when string, err error) string {
 }
 
 // qaSession goes on with task t's session of run and returns it once it is
-// ready for the walk (nil before): none starts one; one that boots keeps the
-// task waiting; a failed boot is stopped, and one more boot starts once (a
-// panic gets none), else QA is unavailable; a boot that answered starts the
-// factory's Chrome, and the task waits "ready for the walk" until the next
-// pass, which finds the session ready. A session of another run, copy or
-// stage is ended first.
+// ready for the walk (nil before): none starts one; one that reloads its
+// copy's databases or boots keeps the task waiting; a reload that ended
+// boots the server (qaReloadEnded); a failed boot is stopped, and one more
+// boot starts once (a panic gets none), else QA is unavailable; a boot that
+// answered starts the factory's Chrome, and the task waits "ready for the
+// walk" until the next pass, which finds the session ready. A session of
+// another run, copy or stage is ended first.
 func (e *Engine) qaSession(ctx context.Context, t registry.Task, c Copy, run qaRun) (*qaSession, error) {
 	sess := e.qaSessionOf(t.ID)
 	if sess != nil && (sess.run.N != run.N || sess.run.Head != run.Head || sess.copy.Name != c.Name || sess.stage != t.Stage) {
@@ -1177,7 +1196,9 @@ func (e *Engine) qaSession(ctx context.Context, t registry.Task, c Copy, run qaR
 	case sess == nil:
 		return nil, e.startQASession(ctx, t, c, run)
 	case !sess.ended():
-		return nil, nil // the task waits while the server boots
+		return nil, nil // the task waits while the databases reload or the server boots
+	case sess.reloading:
+		return nil, e.qaReloadEnded(ctx, t, c, sess)
 	case sess.err != nil:
 		return nil, e.qaBootFailed(ctx, t, c, sess)
 	case sess.run.CDP == "": // no browser yet, or a start of it that did not return
@@ -1187,24 +1208,18 @@ func (e *Engine) qaSession(ctx context.Context, t registry.Task, c Copy, run qaR
 }
 
 // startQASession starts task t's QA session of run in copy c, in this
-// order: no hold of the machine stops launches (mayLaunch; qaGoesOn for a
-// run that began, whose boot more `magnum pause` does not hold), no server of
-// the task's whose stop failed is left (an earlier boot's: the task waits on
-// its stop, qaServerStopWhat), the task's heavy slot, the machine's QA lock (held by another: the task waits), the copy's
-// port answers nothing yet (else QA is unavailable: another server holds
-// it), the copy's server starts, and a goroutine off the loop probes its
-// ready path every qaProbeEvery until a 2xx or 3xx or the repository's boot
-// runs out; a panic there is the boot's error. Whatever fails or panics
-// before the session exists releases what was taken; after, the session's
-// teardown does (a start that failed ends it at once, and the same pass
-// takes that boot's failure). From then on the session is in the work
-// record (WorkQA) until its teardown.
+// order: no hold of the machine stops launches (qaMay), no server of the
+// task's whose stop failed is left (an earlier boot's: the task waits on its
+// stop, qaServerStopWhat), no reload of the run's that the copy's guard held
+// waits for its next try (qaReloadWaits), the task's heavy slot, the
+// machine's QA lock (held by another: the task waits). Then the session
+// exists, in the work record (WorkQA) until its teardown, which frees what
+// was taken from then on (whatever fails or panics before it frees them
+// itself). A run whose copy's databases need their reload first
+// (qaReloadDue) runs it off the loop (startQAReload), and the pass after it
+// ended boots the server; any other boots it now (bootQASession).
 func (e *Engine) startQASession(ctx context.Context, t registry.Task, c Copy, run qaRun) error {
-	may := e.mayLaunch
-	if !run.began().IsZero() {
-		may = e.qaGoesOn // a boot more of a run that began (its first boot failed, a restart cut it): the pause holds it not
-	}
-	if who, what, ok := may(); !ok {
+	if who, what, ok := e.qaMay(run)(); !ok {
 		if who != holdRestart {
 			e.waitOn(ctx, t, who, what)
 		}
@@ -1214,6 +1229,10 @@ func (e *Engine) startQASession(ctx context.Context, t registry.Task, c Copy, ru
 		e.waitOn(ctx, t, waitQA, qaServerStopWhat)
 		return heldError{who: waitQA, what: qaServerStopWhat}
 	}
+	if w, ok := e.qaReloadWaits[t.ID]; ok && e.now().Before(w.next) { // the copy's guard held its reload: the next try after its backoff
+		e.waitOn(ctx, t, waitCopy, w.what)
+		return heldError{who: waitCopy, what: w.what}
+	}
 	repo, err := e.factoryRepo(t)
 	if err != nil {
 		return err
@@ -1221,20 +1240,14 @@ func (e *Engine) startQASession(ctx context.Context, t registry.Task, c Copy, ru
 	if repo.QA == nil {
 		return fmt.Errorf("%s: %s has no [factory.repo.qa]", TaskKey(t), t.Repo)
 	}
-	boot := repo.QA.Boot.Duration
 	release, ok := e.heavy(ctx, t, heavyQA)
 	if !ok {
 		return nil // the task waits "heavy: …"
 	}
 	var unlock func()
-	var sess *qaSession
 	ok = false
-	defer func() { // a failure or a panic before the session is the session's own
-		switch {
-		case ok:
-		case sess != nil: // no boot began: the teardown waits for none
-			e.endQALogged(ctx, t, "its start failed", "")
-		default:
+	defer func() { // a failure or a panic before the session frees what was taken
+		if !ok {
 			if unlock != nil {
 				unlock()
 			}
@@ -1254,11 +1267,61 @@ func (e *Engine) startQASession(ctx context.Context, t registry.Task, c Copy, ru
 		return heldError{who: waitQA, what: qaLockWhat}
 	}
 	unlock = u
+	sess := &qaSession{task: t.ID, stage: t.Stage, run: run, copy: c, runCap: cmp.Or(repo.QA.Cap.Duration, config.DefaultQACap),
+		cancel: func() {}, done: make(chan struct{}),
+		release: release, unlock: unlock, endWork: e.beginWork(WorkQA, t.ID, fmt.Sprintf("QA run %d of %s", run.N, TaskKey(t)))}
+	e.qaMu.Lock()
+	e.qaSessions[t.ID] = sess
+	e.qaMu.Unlock()
+	ok = true // from here on the session's teardown frees them
+	if why := e.qaReloadDue(ctx, t, c, repo, run); why != "" {
+		return e.startQAReload(ctx, t, c, sess, why)
+	}
+	return e.bootQASession(ctx, t, c, sess)
+}
+
+// qaMay is the holds a start of run's server asks: mayLaunch, or qaGoesOn
+// for a boot more of a run that began (its first boot failed, a restart cut
+// it), which `magnum pause` does not hold.
+func (e *Engine) qaMay(run qaRun) func() (who, what string, ok bool) {
+	if !run.began().IsZero() {
+		return e.qaGoesOn
+	}
+	return e.mayLaunch
+}
+
+// bootQASession boots the server of session sess's run in copy c, in this
+// order: the copy's port answers nothing yet (else QA is unavailable:
+// another server holds it), the run's start is recorded (its first is the
+// run's own: the cap counts from it, and a boot more keeps it), the copy's
+// server starts (its log's size noted first: the boot's own bytes start
+// there), and a goroutine off the loop probes its ready path every
+// qaProbeEvery until a 2xx or 3xx or the repository's boot runs out; a
+// panic there is the boot's error. A start that failed is the boot's
+// failure in the same pass (qaBootFailed); any other failure, or a panic,
+// ends the session.
+func (e *Engine) bootQASession(ctx context.Context, t registry.Task, c Copy, sess *qaSession) error {
+	ok := false
+	defer func() {
+		if !ok { // no boot began: the teardown waits for none
+			e.endQALogged(ctx, t, "its start failed", "")
+		}
+	}()
+	repo, err := e.factoryRepo(t)
+	if err != nil {
+		return err
+	}
+	if repo.QA == nil {
+		return fmt.Errorf("%s: %s has no [factory.repo.qa]", TaskKey(t), t.Repo)
+	}
+	boot, run, may := repo.QA.Boot.Duration, sess.run, e.qaMay(sess.run)
 	if run.Port <= 0 {
+		ok = true
 		return e.qaUnavailable(ctx, t, run, c.Name+" has no port: its env names no PORT")
 	}
 	probe, host := qaProbeURL(run)
 	if status, perr := e.probeQA(ctx, probe, host); perr == nil {
+		ok = true
 		return e.qaUnavailable(ctx, t, run, fmt.Sprintf("port %d already answers before the copy's server started (%s answered %d): "+
 			"another server holds it", run.Port, run.Ready, status))
 	}
@@ -1274,12 +1337,8 @@ func (e *Engine) startQASession(ctx context.Context, t registry.Task, c Copy, ru
 		return err
 	}
 	bctx, cancel := context.WithTimeout(e.bgCtx, boot+qaBootSlack)
-	sess = &qaSession{task: t.ID, stage: t.Stage, run: run, copy: wc, runCap: cmp.Or(repo.QA.Cap.Duration, config.DefaultQACap), server: true,
-		cancel: cancel, done: make(chan struct{}),
-		release: release, unlock: unlock, endWork: e.beginWork(WorkQA, t.ID, fmt.Sprintf("QA run %d of %s", run.N, TaskKey(t)))}
-	e.qaMu.Lock()
-	e.qaSessions[t.ID] = sess
-	e.qaMu.Unlock()
+	sess.run, sess.copy, sess.server, sess.cancel, sess.done = run, wc, true, cancel, make(chan struct{})
+	sess.logFrom = qaLogSize(serverLogIn(e.d.Layout.Logs(), c.Name))
 	e.event(ctx, t.ID, "qa", registry.PhaseBegin, fmt.Sprintf("run %d at %s: starts %s's server, which has %s to answer %s",
 		run.N, textx.ShortSHA(run.Head), c.Name, boot, run.Ready))
 	if err := e.startServer(ctx, may, t, c); err != nil {
@@ -1333,7 +1392,7 @@ func (e *Engine) bootQA(ctx context.Context, c Copy, url, host, ready string, bo
 			last = "it answered " + strconv.Itoa(status)
 		}
 		if up, err := e.d.Copies.ServerRunning(ctx, c); err == nil && !up {
-			return false, fmt.Errorf("the copy's server ended before it answered %s (last: %s); its log is %s", ready, last,
+			return false, fmt.Errorf("%s %s (last: %s); its log is %s", qaServerEndedWords, ready, last,
 				serverLogIn(e.d.Layout.Logs(), c.Name))
 		}
 		failed := fmt.Errorf("the copy's server did not answer %s within %s (last: %s)", ready, boot, last)
@@ -1351,20 +1410,39 @@ func (e *Engine) bootQA(ctx context.Context, c Copy, url, host, ready string, bo
 // qaBootFailed takes the failed boot of session sess: the session ends (its
 // server stops, with its proof), and one more boot starts in copy c unless
 // the run had its boot more or the boot's probe panicked: then QA is
-// unavailable.
+// unavailable. A boot whose own bytes of the server's log hold Rails' words
+// of pending migrations (qaPendingMigrations, read before the stop) is the
+// net's (qa_schema.go): a run whose one reload is not spent reloads the
+// copy's databases and boots once more, whatever boots it had, and one whose
+// reload ran is unavailable at once, naming the reload (a boot more would
+// meet the same databases).
 func (e *Engine) qaBootFailed(ctx context.Context, t registry.Task, c Copy, sess *qaSession) error {
 	why := sess.err.Error()
+	_, panicked := errors.AsType[qaPanic](sess.err)
+	log := serverLogIn(e.d.Layout.Logs(), c.Name)
+	pending := !panicked && sess.server && e.qaReloads(t) && qaPendingMigrations(log, sess.logFrom)
 	e.endQALogged(ctx, t, "its boot failed", "")
 	run := sess.run
-	if _, panicked := errors.AsType[qaPanic](sess.err); panicked || run.BootTries >= qaBootMore {
+	switch {
+	case panicked:
 		return e.qaUnavailable(ctx, t, run, why)
+	case pending && run.ResetDB != nil: // its one reload ran, and the server still refuses
+		return e.qaUnavailable(ctx, t, run, qaStillPendingWhy(c.Name, *run.ResetDB, log))
+	case pending:
+		run.ResetDBDue = qaNetWords(c.Name)
+	case run.BootTries >= qaBootMore:
+		return e.qaUnavailable(ctx, t, run, why+qaReloadNote(run, why, log))
 	}
 	run.BootTries++
 	run.Started = time.Time{} // no server runs until the next start
 	if err := writeJSON(filepath.Join(e.d.Layout.FactoryTaskDir(t.ID), qaRunFile), run); err != nil {
 		return err
 	}
-	e.event(ctx, t.ID, "qa", registry.PhaseInfo, fmt.Sprintf("run %d: %s; its server starts once more", run.N, why))
+	more := "; its server starts once more"
+	if pending { // the reload's own line says it
+		more = ""
+	}
+	e.event(ctx, t.ID, "qa", registry.PhaseInfo, fmt.Sprintf("run %d: %s%s", run.N, why, more))
 	return e.startQASession(ctx, t, c, run)
 }
 
@@ -1854,8 +1932,18 @@ func (e *Engine) qaUnavailable(ctx context.Context, t registry.Task, run qaRun, 
 // qaUnavailableWhat is task t's wait on you when QA could not run, because
 // why.
 func qaUnavailableWhat(t registry.Task, why string) string {
-	return "QA could not run for a user-facing change: " + why + retryHint(t)
+	return qaUnavailablePrefix + why + retryHint(t)
 }
+
+// qaUnavailablePrefix starts the wait on you of a task whose QA could not
+// run (qaUnavailableWhat), and qaServerEndedWords bootQA's reason for a
+// server that ended before it answered its ready path: magnum's own words,
+// which the live repair of a stop on pending migrations reads
+// (repairQASchema).
+const (
+	qaUnavailablePrefix = "QA could not run for a user-facing change: "
+	qaServerEndedWords  = "the copy's server ended before it answered"
+)
 
 // qaTold reports whether you were told of result res (an alert since it
 // ended): a live task told so is one you let go on, and a fresh run starts.
