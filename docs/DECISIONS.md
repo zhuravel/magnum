@@ -35229,6 +35229,17 @@ skill versions); people add theirs to the sections before it, at the end of the 
     failing under the loop's end on a failed mark: TestARefusalWhoseMarkIsNotTakenRunsNothingAgain (the registry
     refuses the mark and magnum every request: three ticks decide nothing and try no request; the mark taken, the
     round runs again without Codex and its clean run goes to the push; magnum taking requests again, one request).
+  - `magnum factory fix --compare` decides on the factory's own ledger (the review of 5e8e2588, P3-1; this replaces
+    "decides on magnum's ledger as imported, as before" above). On magnum's ledger its "factory verdict" kept
+    magnum's pushback rule, so on a PR whose colleague had waited it said needs you where the factory's look starts
+    a loop on the change request. Now compareOne decides on factoryLedger, as the look's step does, and a
+    difference left unexplained is weighed against the same decision on magnum's ledger as imported: a field where
+    that decision agrees with magnum's verdict is named (the two decisions differ in the ledger's Resolves and
+    Waited alone, so the difference is the factory's resolving of people's reviews), never counted, so the switch
+    day does not stop on it; a field where it does not agree still counts. lookDecide's SeedWaited stays for that
+    second decision. Test, failing under magnum's ledger in the compare: TestTheCompareDecidesOnTheFactorysLedger
+    (rev-ann's change request after she waited: the factory's verdict starts a loop on it, each difference named;
+    a second PR whose verdict magnum counts 2 open where both rules count 1 keeps that difference unexplained).
 
 ## Learned rules
 

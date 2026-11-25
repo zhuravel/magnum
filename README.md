@@ -4707,7 +4707,9 @@ or whether `--handover all` stands, `d` asks you to try again shortly.
   commits after it, the reason to be off and the optional calls. Each difference prints with both values. One
   that Magnum's own start explains (its wait for a slot of its pool, its re-read of the PR, its refusal of a PR
   it hands over) or its ledger explains (a start it refused at that very look, a count of commits after the
-  approval it lacks) is named and does not count, and the two daemons' words of `magnum pause` count as one. A
+  approval it lacks) is named and does not count, and the two daemons' words of `magnum pause` count as one. The
+  factory decides on its own ledger, as its look does, so a colleague's change request that Magnum's pushback
+  rule leaves to you is its fixer's work there; a difference that rule alone makes is named and does not count. A
   PR the factory fixes, one returning to Magnum, one Magnum has no verdict of or a stale one, and one whose loop
   Magnum runs or holds in line are listed apart; one whose records the import would refuse fails. It exits 1 on
   an unexplained difference or a failure, and the day stops there; `--json` prints the same. It reads Magnum's

@@ -304,8 +304,10 @@ func (s *lookStep) pruneStarts() {
 // lookDecide is the step's decision on its facts (lookOpenPR, and a queued
 // fix's at its start, lookStands): a whole read prunes the handed and raised
 // keys, pushback counts from a loop's hand-off (SeedWaited: nothing in the
-// factory's ledger, which Resolves; the compare's of magnum's rows seeds as
-// magnum's look does), the spell of activity moves on, rule 11's CI fix
+// factory's ledger, which Resolves; the compare's second decision, on
+// magnum's ledger as imported, seeds as magnum's look does, which tells
+// the differences its pushback rule makes: pushbackExplains), the spell of
+// activity moves on, rule 11's CI fix
 // facts are read from the PR work's CI record, and fixwork.DecideOpen
 // decides.
 func (e *Engine) lookDecide(s *lookStep) {
@@ -313,7 +315,7 @@ func (e *Engine) lookDecide(s *lookStep) {
 	if s.f.Whole && !s.f.Failed && len(s.f.Cut) == 0 {
 		openPrune(&s.l, s.f.Items)
 	}
-	s.l.SeedWaited(s.f.Items) // the compare's of magnum's rows: pushback counts from the loop's hand-off, however late the look reads it
+	s.l.SeedWaited(s.f.Items) // the compare's decision on magnum's ledger: pushback counts from the loop's hand-off, however late the look reads it
 	gap := max(s.f.Settle.Quiet, fixwork.OpenStalePolls*e.cfg.Daemon.PollInterval.Duration)
 	s.l.Spell = s.l.Spell.Next(pr, s.f.Settle.Quiet, gap, now, s.f.Fix != nil || s.f.FixBad || s.f.Held != "")
 	reviewed := time.Time{}
