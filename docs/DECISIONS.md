@@ -20811,6 +20811,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
     PR and the login's, a head the login approved on GitHub, a post-merge review, an eval replay, a dry run
     and a self-authored round (the pipeline's `selfAuthored`, which covers a PR the posting login opened
     too); an APPROVE, a changes request and a result that does not parse.
+  - The hold (amends "An approval rests on a whole-PR read"): a head whose files hold its approval back for
+    good holds no approval for a full pass (`approvalHoldDue` gives ""). The full pass could not approve
+    that head (`approvalPath`'s own doc says a hold must not add such a pass and a false line), and the
+    prompt's "A full pass of the whole PR follows before approval." would stand beside "Not approved as …".
+    Its clean re-review posts with the line alone, and no full pass is forced after it.
   - Limits: GitHub's notification email carries the body as posted, without the line, as it does without
     the footer. An edit GitHub refuses is a warning, as for the footer, and the status comment still says
     it. A later configuration change that lifts the gate leaves a posted review's line as it is: Magnum
@@ -20828,7 +20833,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestACommentingIdentityOnAWatchThatApprovesSaysWhoMustApprove,
     TestWithoutALoginTheReviewSaysAPersonMustApprove, TestAsALoginTheReviewSaysItWhenItLeavesNothingToFix,
     TestTheAuthorListsKeepTheReviewSilentToo, TestTheFiltersADraftAndAMutedPRKeepTheReviewSilent,
-    TestTooManyFilesReachesTheReviewThoughThePromptCannotTell.
+    TestTooManyFilesReachesTheReviewThoughThePromptCannotTell, TestAHeadRefusedForGoodHoldsNoApprovalForAFullPass
+    (a held re-review of a workflows head forced a full pass).
 
 ## The factory (2026-11-03)
 

@@ -23,7 +23,9 @@ package engine
 // re-reviews since the baseline now count), a dry run and an eval replay
 // never hold, nor does a round in a repository whose clean
 // review cannot lead to an approval (approvalPath: it comments anyway and
-// nothing approves as the operator). Auto-approval as the operator waits
+// nothing approves as the operator), nor one on a head whose files hold
+// its approval back for good (refusesForGood: its review says who must
+// approve it instead, review_approval_line.go). Auto-approval as the operator waits
 // for the full pass too (autoGateRefusal), and the status comment's posted
 // line says that it follows.
 
@@ -86,9 +88,13 @@ func (h heldReview) reason() string {
 // delta check, a recovery, an audit pass, a re-review of the same head, a
 // round someone asked for), not a full pass, a post-merge review, an eval
 // replay, a dry run, a reply round, a CI check or a completion, the repository has an
-// approval to hold (approvalPath), and the PR had that many re-reviews or
+// approval to hold (approvalPath), the PR had that many re-reviews or
 // more since its last full pass, else its first review
-// (rereviewsSinceFullPass).
+// (rereviewsSinceFullPass), and the head's files do not hold its approval
+// back for good (changedFilesRefusal, refusesForGood): no full pass could
+// approve such a head, and the prompt's "A full pass of the whole PR
+// follows before approval." would stand beside the review's line on who
+// must approve it (review_approval_line.go).
 func (e *Engine) approvalHoldDue(ctx context.Context, job *roundJob, rs *roundSetup, dryRun bool) string {
 	after := e.cfg.Pipeline.ApproveAfterFullPass
 	switch {
@@ -99,6 +105,9 @@ func (e *Engine) approvalHoldDue(ctx context.Context, job *roundJob, rs *roundSe
 	n, last := e.rereviewsSinceFullPass(ctx, job.pr.ID)
 	if n < after {
 		return ""
+	}
+	if f, _ := e.changedFilesRefusal(ctx, job.pr); refusesForGood(f.public) {
+		return "" // no full pass could approve the head, and its review says who must (review_approval_line.go)
 	}
 	since := "the first review"
 	if last.Round > 0 {

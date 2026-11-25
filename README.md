@@ -882,7 +882,10 @@ is a comment anyway; a full pass, a post-merge review, a reply round, a CI check
 Nor does a re-review in a repository with no approval to hold: where a clean review comments anyway (the
 `no_findings_event` of the identity it posts as, or of its `[[repo]]` block, is `COMMENT`) and Magnum does
 not approve as you (no `auto_approve` for it), the clean re-review posts its comment without the line and
-no full pass follows.
+no full pass follows. Nor does a re-review of a head whose files hold the approval back for good (the PR
+changes its own workflows or actions, the review agents' instructions or configuration, or more files
+than GitHub lists): no full pass could approve that head, so none follows, and its clean review says who
+must approve it instead (What an author gets).
 Auto-approval as you waits for the full pass too. `round.approval_hold` says why a round holds
 (`engine.round_start` carries `approval_hold`), `pr.approval_full_pass` that the full pass follows, whose
 `round.full_pass` names the rule `approval` (`before_approval` in its start event), and the card's last
