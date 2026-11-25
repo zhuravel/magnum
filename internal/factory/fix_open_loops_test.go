@@ -137,10 +137,11 @@ func TestTheLookWritesItsVerdictWithTheKeyOff(t *testing.T) {
 }
 
 // A read of the look marks no PR worked (worked_at, which keeps the PR's
-// way back to magnum): its read, its base check and the reviewers it first
-// saw wait for you (NoteWaited: here a colleague's thread a fixer resolved
-// with no answer, which waits for you) are the read's. A key handed from a
-// cycle of the factory's is a memory of its work, and marks it.
+// way back to magnum): its read and its base check are the read's, and a
+// colleague's thread a fixer resolved with no answer, which waits for you,
+// notes no waited reviewer in the factory's ledger (it resolves people's
+// reviews: no pushback). A key handed from a cycle of the factory's is a
+// memory of its work, and marks it.
 func TestAReadOfTheLookMarksNoPRWorked(t *testing.T) {
 	r := newLookRig(t)
 	resolved := r.colleagueThread(4322458360)
@@ -149,8 +150,8 @@ func TestAReadOfTheLookMarksNoPRWorked(t *testing.T) {
 	r.tick()
 	r.wantOpen(fixwork.OpenNeedsYou, "1 item needs you")
 	l, w := r.ledger(), r.work(r.w.ID)
-	if l.Read.At.IsZero() || l.Waited["rev-ann"].IsZero() {
-		t.Fatalf("ledger = %+v, want the read and rev-ann waited for", l)
+	if l.Read.At.IsZero() || len(l.Waited) != 0 {
+		t.Fatalf("ledger = %+v, want the read and no waited reviewer", l)
 	}
 	if !w.WorkedAt.IsZero() {
 		t.Fatalf("worked_at %s after the look's read alone, want unset: the PR may go back to magnum", w.WorkedAt)
@@ -168,9 +169,9 @@ func TestAReadOfTheLookMarksNoPRWorked(t *testing.T) {
 // only when it differs from the one the look read, and marks the PR worked
 // (worked_at) by what grew since. A step that shared the read ledger's maps
 // (`lookStep{l: c.in.w.Ledger}`, before T4d.3) changed both sides of that
-// compare at once: a key a cycle handed into an existing Handed, a prune of
-// Handed and a seed of Waited were then neither written nor counted as
-// work. Each of these three rows fails with the clone taken out.
+// compare at once: a key a cycle handed into an existing Handed and a prune
+// of Handed were then neither written nor counted as work. Each of the
+// first two rows fails with the clone taken out.
 
 // baseChecked is the shop PR's check of headA against master as the look
 // leaves it two minutes before now (fix_open_base.go), not due again: a
@@ -214,29 +215,30 @@ func TestAPruneAloneOfTheHandedKeysIsWritten(t *testing.T) {
 	}
 }
 
-// A seed alone of the ledger's Waited (SeedWaited: the reviewer of a
-// handed item the read shows, from its hand-off, beside a reviewer already
-// there) is written, and marks the PR worked. The key is off, so the item
-// that needs you raises nothing: the seed is the step's one change.
-func TestASeedAloneOfTheWaitedReviewersIsWrittenAndMarksThePRWorked(t *testing.T) {
+// The factory's look writes its ledger as the factory's (factoryLedger) on
+// its first step at a PR: the switch (Resolves) set and the waited
+// reviewers a ledger of magnum's held dropped, with no seed from a
+// hand-off, and that write alone marks no PR worked. The key is off, so
+// the item that needs you raises nothing: the switch is the step's one
+// change. Mutant: the step on the ledger as read (no factoryLedger).
+func TestTheFactorysSwitchAloneIsWrittenAndMarksNoPRWorked(t *testing.T) {
 	r := newLookRig(t)
 	r.cfg.Factory.Fix = config.FactoryFixOff
 	now := r.clock.Now()
 	pr := r.fixes.looks[shopPR].PR
-	handedAt := now.Add(-time.Hour)
 	item := fixwork.Item{Key: fixwork.ThreadKey(4322458360, 4322458360), Class: fixwork.ClassPerson, Kind: fixwork.ItemThread,
 		URL: shopPage + "#discussion_r4322458360", By: "rev-ann"}
-	r.seedLedger(fixwork.Ledger{Since: now.Add(-2 * time.Hour), Handed: map[string]time.Time{item.Key: handedAt},
+	r.seedLedger(fixwork.Ledger{Since: now.Add(-2 * time.Hour), Handed: map[string]time.Time{item.Key: now.Add(-time.Hour)},
 		Waited:   map[string]time.Time{"alice": now.Add(-3 * time.Hour)},
 		Read:     fixwork.LedgerRead{Print: openPrint(pr), At: now.Add(-2 * time.Minute), Head: headA, Others: []fixwork.Item{item}},
 		Conflict: baseChecked(now)})
 	r.look()
 	w := r.work(r.w.ID)
-	if !w.Ledger.Waited["rev-ann"].Equal(handedAt) || w.Ledger.Waited["alice"].IsZero() {
-		t.Errorf("waited %v, want rev-ann from the hand-off written beside alice", w.Ledger.Waited)
+	if len(w.Ledger.Waited) != 0 || !w.Ledger.Resolves {
+		t.Errorf("waited %v, resolves %v; want the factory's ledger written: no waited reviewer, resolving", w.Ledger.Waited, w.Ledger.Resolves)
 	}
-	if w.WorkedAt.IsZero() {
-		t.Errorf("worked_at unset: a reviewer waited from a loop's hand-off is a memory of the factory's work")
+	if !w.WorkedAt.IsZero() {
+		t.Errorf("worked_at %s: the factory's switch is no memory of its work", w.WorkedAt)
 	}
 }
 

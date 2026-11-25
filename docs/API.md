@@ -24140,8 +24140,19 @@ type Ledger struct {
 	// items waited for the author, with when the first began to: a loop's
 	// hand-off of it (seedWaited), else the look that first saw it wait
 	// (noteWaited). A change request of theirs since waits for the author
-	// too (pushback).
+	// too (pushback). Never in a ledger that Resolves.
 	Waited map[string]time.Time `json:"waited,omitempty"`
+	// Resolves says the ledger is the factory's, whose fixers resolve
+	// people's reviews (DECISIONS "The factory resolves people's reviews"):
+	// no change request waits for the author by pushback. Waited is never
+	// seeded or noted (SeedWaited, NoteWaited), pushback is false, neither
+	// LoopWaits nor LastReadWaits gives a pushback key, and WaitKeys drops
+	// the ones a loop's record kept. What still waits for the author is
+	// what a loop's final cycle handed (Handed), a thread a fixer resolved,
+	// and one the fixer answered twice whose reviewer answered again: the
+	// stalemate's bound, for people and bots alike (SortOpen). Unset in a
+	// ledger of magnum's, whose look keeps its pushback rule.
+	Resolves bool `json:"resolves,omitempty"`
 	// Cycles is the last of the factory's fix cycles on the PR (the
 	// sequence of its cycles record) that the factory's look read for the
 	// loops that ended: the factory's own cursor, beside Cursor (an id in
@@ -24210,8 +24221,9 @@ func (l Ledger) LastReadWaits() []string
     look (a CI fix by hand, fix_ci.go): loopWaits over the other reviewers'
     items of the look's last read (Read.Others), seeded and sorted as the look
     seeds and sorts them (seedWaited, SortOpen) on a copy of l's reviewers,
-    so its next cycles leave alone what a loop the look starts would. The key of
-    an item that moved since that read marks nothing.
+    so its next cycles leave alone what a loop the look starts would. The key
+    of an item that moved since that read marks nothing. A ledger that Resolves
+    seeds nothing and gives no pushback key.
 
 func (l Ledger) LookCallTimes() map[int64]time.Time
     LookCallTimes are the threads of l's look calls whose key the look's raise
@@ -24223,13 +24235,14 @@ func (l Ledger) LoopWaits(items, needs []Item) []string
     LoopWaits are the FixState.Waits of a loop the look starts beside needs:
     the keys of needs and of the items it would wait for you on that their
     reviewer accepted (acceptedWaits), then a pushback key for each reviewer of
-    Waited (pushbackKey), sorted.
+    Waited (pushbackKey), sorted; none of those in a ledger that Resolves.
 
 func (l *Ledger) NoteWaited(needs []Item, now time.Time)
     NoteWaited records in l.Waited, at now the first time, the reviewers of
     the person's items of needs, which wait for the author (a thread a fixer
     resolved, never handed, too). A reviewer stays there for the PR's life:
     an approval of theirs and a new change request can come in one read.
+    A ledger that Resolves notes nothing.
 
 func (l Ledger) RaisedCalls(pr store.PR, kind string) []LookCall
     RaisedCalls are l's look calls a reader shows as calls (the factory screen's
@@ -24248,7 +24261,7 @@ func (l *Ledger) SeedWaited(items []Item)
     Their change requests since are pushback from the first look whose read
     shows the item, though a reply magnum had not re-decided, a low budget or
     failed reads kept the look from seeing it wait before; one made while that
-    loop ran stays work.
+    loop ran stays work. A ledger that Resolves seeds nothing.
 
 func (l Ledger) StartsSince(since time.Time) int
     StartsSince are the autofix starts at or after since.
@@ -24265,6 +24278,12 @@ func (l *Ledger) SyncLookCalls(up bool, find func(root int64, url string) (LookC
     read (Read.Mine). The calls of keys no longer raised go: a whole read prunes
     the key of a thread answered since (a reply of yours, or the fixer's),
     and the lift drops them all.
+
+func (l Ledger) WaitKeys(keys []string) []string
+    WaitKeys are keys, a loop's FixState.Waits, as the ledger has its loops'
+    files mark them (ExternalItems.Waiting): without their pushback keys in a
+    ledger that Resolves (a loop's record of an earlier build may hold some),
+    keys as they are otherwise.
 
 type LedgerConflict struct {
 	Head      string    `json:"head,omitempty"`

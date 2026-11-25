@@ -652,7 +652,7 @@ func (e *Engine) beginLoop(w registry.PRWork, by string, ci *fixwork.CIFixStart)
 	}
 	if ci != nil { // fix_ci.go: its first cycle fixes the failed CI
 		l.CIHead, l.CIChecks = ci.Head, ci.Entries
-		l.Waits = w.Ledger.LastReadWaits() // its next cycles leave alone what waits for you, as the ledger's last read sorts it
+		l.Waits = factoryLedger(w.Ledger).LastReadWaits() // its next cycles leave alone what waits for you, as the ledger's last read sorts it
 	}
 	if a, ok := e.queuedMerge(w); ok { // fix_parent_request.go: a merge of the parent alone, bound to its y
 		l.Mode, l.Asked = FixModeMerge, a.Asked

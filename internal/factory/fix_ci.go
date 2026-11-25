@@ -34,8 +34,8 @@ package factory
 // as the factory's other first cycles do until T4c merges the parent first.
 // The next cycles fix the re-review's findings as any loop's, leaving alone
 // what waits for you as the ledger's last read sorts it
-// (fixwork.Ledger.LastReadWaits, of the ledger T4a.1 imported: the look
-// that writes it is T4d's). Each end records the CI fix's outcome
+// (fixwork.Ledger.LastReadWaits of the factory's ledger, factoryLedger:
+// no change request waits there by pushback). Each end records the CI fix's outcome
 // (noteCIFixOutcome): pushed, cannot (the fixer's class word, the loop
 // ending quietly), failed, stopped, lost (an end that knows none), or
 // unstarted for a start whose turn never went out (it does not count).
