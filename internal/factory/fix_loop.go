@@ -867,7 +867,8 @@ type loopEnding struct {
 // raised by request and an alert.
 func (e *Engine) endFixLoop(ctx context.Context, w registry.PRWork, end loopEnding) {
 	l := e.loopOf(w)
-	end, quiet := e.withParent(ctx, w, l, end) // fix_parent.go: the parent its first cycle did not merge is yours
+	e.endOpenFixCycles(w, l.StartedAt, cycleEndLoop) // fix_open_loops.go: a cycle no settle ended hands nothing, before the phase moves
+	end, quiet := e.withParent(ctx, w, l, end)       // fix_parent.go: the parent its first cycle did not merge is yours
 	to := registry.PRWorkIdle
 	if end.cause != "" {
 		to = registry.PRWorkHeld

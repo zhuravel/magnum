@@ -235,7 +235,17 @@ func (e *Engine) unconfirmed(ctx context.Context, w registry.PRWork, t fixerTurn
 		e.log.Warn("fix lane: record an unconfirmed push", "work", w.ID, "err", err)
 		return // the next tick settles the turn again
 	}
-	e.endFixLoop(ctx, w, loopEnding{kind: "fix.failed", cause: causeFailed, msg: withCarried(t.Why, e.loopOf(w), e.prURLOf(ctx, w), workKey(w))})
+	e.unconfirmedEnd(ctx, w, t)
+}
+
+// unconfirmedEnd ends PR work w's loop as failed for turn t's push that
+// GitHub did not confirm (its record written: turnUnconfirmed), its cycle's
+// end recorded first (unconfirmed: the late settle may still find the push,
+// and its settle the final end), its words saying that the other
+// reviewers' items stay the fixer's.
+func (e *Engine) unconfirmedEnd(ctx context.Context, w registry.PRWork, t fixerTurn) {
+	why := t.Why + othersStay(e.endFixCycle(w, t, cycleEndUnconfirmed))
+	e.endFixLoop(ctx, w, loopEnding{kind: "fix.failed", cause: causeFailed, msg: withCarried(why, e.loopOf(w), e.prURLOf(ctx, w), workKey(w))})
 }
 
 // failTurn ends PR work w's loop, whose fixer's turn t failed for why (its
@@ -349,6 +359,13 @@ func (e *Engine) decideTurn(ctx context.Context, w registry.PRWork, t fixerTurn,
 		t.Outcome = settledReplied
 		l.Lift = overLift(l, built, optionalPlaces(rep.Optional, optional), handed) // fix_loop.go: liftOver
 	}
+	// fix_open_loops.go: the cycle's end, recorded before the loop leaves its busy phases: final, but for the skill's
+	// report of a checkout not at the prompt's head, which judged nothing
+	t.End = cycleEndFinal
+	if notAtHead(rep) {
+		t.End = cycleEndHead
+	}
+	e.endFixCycle(w, t, t.End)
 	l.countSettle(t.Run, rep, pushed)
 	if err := e.writeLoop(w, l); err != nil {
 		e.fixNote(ctx, w, "loop record", "the loop's record cannot be written ("+err.Error()+"): the settle waits")
@@ -499,10 +516,22 @@ const PushedNothingEnd = "the fixer pushed nothing and left you nothing: the fix
 // afterSettle does what the settled turn t of PR work w decided, from the
 // loop's record, so a restart in the middle goes on where it stopped: the
 // re-review of a confirmed push (reReview), or the loop's end: as needs
-// you for the calls left, quietly when nothing is, as failed for why.
+// you for the calls left, quietly when nothing is, as failed for why. A
+// turn that ended its cycle for a cause records it first (endFixCycle: the
+// local review's stop, a failure, a handed merge the daemon did not push),
+// and its words say the other reviewers' items stay the fixer's and name
+// the fixer's held HEAD (causeWords).
 func (e *Engine) afterSettle(ctx context.Context, w registry.PRWork, t fixerTurn) {
 	l := e.loopOf(w)
 	prURL, key := e.prURLOf(ctx, w), workKey(w)
+	switch t.Outcome {
+	case settledHandRefused, settledMergeHeld: // the fixer judged nothing: its merge was all it pushed
+		e.endFixCycle(w, t, cycleEndMerge)
+	case settledLocalStop:
+		t.Why += causeWords(t, e.endFixCycle(w, t, cycleEndLocal))
+	case settledFailed:
+		t.Why += causeWords(t, e.endFixCycle(w, t, cycleEndFailed))
+	}
 	switch t.Outcome {
 	case settledPushed:
 		if l.Mode == FixModeMerge { // fix_parent_request.go: the merge's push ends its loop, with no re-review
@@ -519,8 +548,11 @@ func (e *Engine) afterSettle(ctx context.Context, w registry.PRWork, t fixerTurn
 	case settledMergeHeld: // fix_held_merge.go: merge ready, and the calls the loop carries
 		e.heldEnd(ctx, w, l, t)
 	case settledNeedsYou:
-		e.endFixLoop(ctx, w, loopEnding{kind: "fix.needs_you", cause: causeNeedsYou,
-			msg: "fix: " + fixwork.LoopNeedsText(l.Carried, l.NeedsYou, l.answeredSet(), l.Report, prURL, key, len(l.Carried) > 0)})
+		msg := "fix: " + fixwork.LoopNeedsText(l.Carried, l.NeedsYou, l.answeredSet(), l.Report, prURL, key, len(l.Carried) > 0)
+		if t.End == cycleEndHead { // fix_open_loops.go: the skill's report of a checkout not at the prompt's head hands nothing
+			msg += othersStay(openOthersOf(t.Report))
+		}
+		e.endFixLoop(ctx, w, loopEnding{kind: "fix.needs_you", cause: causeNeedsYou, msg: msg})
 	case settledReplied:
 		if l.CIHead != "" && w.Cycle <= 1 { // fix_ci.go: the CI fix found what it could not fix
 			e.endCIFix(ctx, w, l)

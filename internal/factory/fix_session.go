@@ -150,6 +150,11 @@ type fixerTurn struct {
 	// (fix_fault.go: FaultConfirm; "" for none): its events, and the late
 	// settle's, say so.
 	Fault string `json:"fault,omitempty"`
+	// End is the end its settle recorded for the turn's cycle (decideTurn,
+	// fix_open_loops.go: final, or head for the skill's report of a checkout
+	// not at the prompt's head), which the loop's end words follow; "" before
+	// the settle, and for an end afterSettle records.
+	End string `json:"end,omitempty"`
 }
 
 // turnPath is turn.json of PR work w.
@@ -237,7 +242,7 @@ func (e *Engine) tendFix(ctx context.Context, w registry.PRWork) {
 		case turnSettled:
 			e.afterSettle(ctx, w, t)
 		case turnUnconfirmed: // its end did not land: a restart cut it
-			e.endFixLoop(ctx, w, loopEnding{kind: "fix.failed", cause: causeFailed, msg: withCarried(t.Why, e.loopOf(w), e.prURLOf(ctx, w), workKey(w))})
+			e.unconfirmedEnd(ctx, w, t)
 		default: // T4a.1's failed turn, at work after a restart
 			e.failTurn(ctx, w, t, "the fixer's turn failed: "+t.Why)
 		}
