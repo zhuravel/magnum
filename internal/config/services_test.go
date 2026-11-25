@@ -154,6 +154,10 @@ func TestAListedServiceWhoseAddressDoesNotParseIsRefusedAtLoad(t *testing.T) {
 		"REDIS_PORT in the factory repository's env, listed on the pool": {shopPool + "services = [\"redis\"]\n" + shopFactory +
 			"[factory.repo.env]\nREDIS_PORT = \"six\"\n",
 			[]string{`[[pool]] example/shop: services lists redis, and in [[factory.repo]] example/shop's env REDIS_PORT "six" is no port`}},
+		// The factory block's check reads its pool's env too (mutant: its own env alone).
+		"PGPORT in the pool's env, listed on the factory repository": {shopPool + "[pool.env]\nPGPORT = \"five\"\n" + shopFactory +
+			"services = [\"postgres\"]\n",
+			[]string{`[[factory.repo]] example/shop: services lists postgres, and in [[pool]] example/shop's env PGPORT "five" is no port`}},
 		"REDIS_URL in the factory repository's own env": {shopFactory + "services = [\"redis\"]\n[factory.repo.env]\n" +
 			"REDIS_URL = \"http://alice:s3cret@redis.local\"\n",
 			[]string{`[[factory.repo]] example/shop: services lists redis, and in its env REDIS_URL is not a redis:// or rediss:// URL`}},

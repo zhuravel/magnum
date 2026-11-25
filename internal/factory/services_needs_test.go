@@ -104,3 +104,36 @@ func TestTheFactoryHoldsTheWorkOfARepositoryWhosePoolListsPostgres(t *testing.T)
 		t.Fatal("example/shop's stage did not run again once Postgres answered")
 	}
 }
+
+// At a start, the fix claim of a repository whose [[pool]] lists postgres,
+// and whose [[factory.repo]] needs nothing by itself, waits for Postgres's
+// first check: the start-up gate (serviceHold) takes the repository's
+// services from the one map (services.ForFactoryRepo, the union), so it
+// claims nothing while the probe it started has not answered, its fix.waits
+// says it waits for the first check, nobody is told it needs them, and the
+// loop starts once Postgres answers up. Mutant: the gate reads the factory
+// block alone.
+func TestAFixClaimWaitsAtAStartForThePostgresItsRepositorysPoolLists(t *testing.T) {
+	r := newServiceRig(t)
+	r.cfg.Factory.Repos = []config.FactoryRepo{{Repo: "example/shop", CopyName: "factory{n}", MaxCopies: 2}}
+	r.cfg.Pools = []config.Pool{{Repo: "example/shop", SlotName: "review{n}", Max: 1, Services: []string{config.ServicePostgres}}}
+	r.fixes.handOver(shopPR)
+	r.fixTick()
+	r.m.holdDials(t)
+	r.queueFix(shopPR, headA)
+	r.tick()
+	r.e.waitBackground()
+	if n := r.copies.fixClaims(); n != 0 {
+		t.Fatalf("%d claims before Postgres's first answer, want none", n)
+	}
+	if evs := r.eventsWith("fix.waits", "waits for the first check of Postgres on <host>:5432"); len(evs) != 1 {
+		t.Fatalf("fix.waits %+v, want one naming Postgres's first check", r.events(0, "fix.waits"))
+	}
+	noNeedsYou(t, r.harness, "before Postgres's first answer")
+	r.m.answer()
+	r.check.Wait()
+	r.minute()
+	if n := len(r.rt.fixerStarts()); n != 1 {
+		t.Fatalf("%d fixer starts once Postgres answered up, want the loop's turn", n)
+	}
+}

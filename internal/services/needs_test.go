@@ -103,6 +103,28 @@ func TestAListedRedisNoEnvNamesIsCheckedOn6379(t *testing.T) {
 	}
 }
 
+// A listed Redis that its own section's env does not name is the one its
+// repository's other section's env names, before the default: a pool that
+// lists redis, with no Redis in [pool.env], checks the Redis on
+// 127.0.0.1:6390 its [[factory.repo]]'s env names, though that repository
+// uses no Redis offsets (so nothing infers its Redis); and a
+// [[factory.repo]] that lists redis checks the one its pool's env names.
+// Mutant: a listed Redis reads its own section's env alone (127.0.0.1:6379).
+func TestAListedRedisTakesTheAddressItsRepositorysOtherSectionNames(t *testing.T) {
+	other := []Service{{Kind: KindRedis, Network: "tcp", Addr: "127.0.0.1:6390"}}
+	env := map[string]string{"REDIS_HOST": "127.0.0.1", "REDIS_PORT": "6390"}
+	cfg := shopConfig(func(p *config.Pool) { p.Services = []string{config.ServiceRedis} },
+		func(r *config.FactoryRepo) { r.Env = env })
+	if got := ForPool(cfg, cfg.Pools[0], mysql); !slices.Equal(got, other) {
+		t.Fatalf("the pool needs %v, want the Redis its factory repository's env names", got)
+	}
+	cfg = shopConfig(func(p *config.Pool) { p.Env = env },
+		func(r *config.FactoryRepo) { r.Services = []string{config.ServiceRedis} })
+	if got := ForFactoryRepo(cfg, cfg.Factory.Repos[0], mysql); !slices.Equal(got, other) {
+		t.Fatalf("the copies need %v, want the Redis their pool's env names", got)
+	}
+}
+
 // PGHOST and PGPORT of the section's env set a listed Postgres's address,
 // else those of its repository's other section's env, else 127.0.0.1:5432.
 func TestPGHOSTAndPGPORTSetAListedPostgressAddress(t *testing.T) {

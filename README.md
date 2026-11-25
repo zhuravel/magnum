@@ -1845,8 +1845,9 @@ says so once. A pool needs the MySQL (`$MAGNUM_MYSQL_DSN`, else 127.0.0.1:3306) 
 and the Redis its repository's `[[factory.repo]]` env names (`REDIS_URL`, else `REDIS_HOST` and
 `REDIS_PORT`), since the slots share it; a pool with neither checks nothing, unless a block of its repository
 lists its services, Postgres among them (below). The daemon connects to each and closes at once, at most once
-a minute, and never starts, stops or asks anything of it. A round of such a pool does not start, even in the PR's own slot: it waits (`review · MySQL down` on
-the board, the whole line on its card), while the rounds of other repositories and of per-PR worktrees go
+a minute, and never starts, stops or asks anything of it. A round of such a pool does not start, even in the
+PR's own slot: it waits (`review · MySQL down` on the board, the whole line on its card), while the rounds of
+other repositories and of per-PR worktrees go
 on, and a round that runs goes on. No slot of the pool is provisioned, evicted or released meanwhile, and a
 schema reset that fails while the service is down counts nothing toward breaking the slot (its
 `slot.schema_reset_waits` event names the service). For its first 2 minutes down the work is held and
@@ -6889,8 +6890,8 @@ MySQL for its `databases`; the Redis its env names, when its copies use Redis of
 as magnum's review side checks them (a connect, at most once a minute), while the factory has work that needs
 them. While one is down, MySQL holds every stage and any other (Redis, Postgres) the tasks of the
 repositories that need it; each holds the fix claims and the copy releases of those repositories, at no cost
-(no failed start, no backoff), and a fix of another repository claims as usual. After 2 minutes it needs you, with one alert (`factory: 1
-needs you · factory: you: MySQL on … refuses since 15:35: start it in your database app; every task and the
+(no failed start, no backoff), and a fix of another repository claims as usual. After 2 minutes it needs
+you, with one alert (`factory: 1 needs you · factory: you: MySQL on … refuses since 15:35: start it in your database app; every task and the
 fixes of example/shop wait for it`), on the home screen's NEEDS YOU and in `magnum factory status` (`needs
 you: …`); before those 2 minutes the screen's title and the status say it is held (`held: MySQL on
 127.0.0.1:3306 refuses (since 15:35)`), with no alert. Its answer lifts it with one alert that says how long

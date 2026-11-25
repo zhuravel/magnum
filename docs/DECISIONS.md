@@ -20751,6 +20751,12 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestAPoolThatListsNoServicesChecksNothing. internal/factory: TestAPostgresHoldLeavesAnotherRepositorysTaskGoing,
     TestTheFactoryHoldsTheWorkOfARepositoryWhosePoolListsPostgres. internal/app:
     TestTheDaemonSaysAtItsStartThatItProbesNoMySQLOffLoopback. No migration; one new key, `services`.
+  - The merge's rows (dbneeds onto fix round 1, and dbneeds' review). internal/engine:
+    TestAPoolThatListsPostgresStartsNoRoundBeforeItsFirstCheckAnswers (listed on the pool, and on its
+    [[factory.repo]] alone). internal/factory: TestAFixClaimWaitsAtAStartForThePostgresItsRepositorysPoolLists.
+    internal/services: TestAListedRedisTakesTheAddressItsRepositorysOtherSectionNames. internal/config: a
+    [[factory.repo]]'s listed Postgres whose port in its pool's env is no port, in
+    TestAListedServiceWhoseAddressDoesNotParseIsRefusedAtLoad.
 
 ## The factory (2026-11-03)
 

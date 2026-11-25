@@ -7,6 +7,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/store/storetest"
 )
 
 // pgAddr is the Postgres a listed postgres checks when no env names one.
@@ -57,6 +58,58 @@ func TestAPoolWaitsForThePostgresItsFactoryRepoLists(t *testing.T) {
 	tickProbed(h, c)
 	if sh, held := h.e.poolServiceHold(h.ctx, h.cfg.Pools[0]); !held || sh.unchecked || sh.svc.String() != "Postgres on "+pgAddr {
 		t.Fatalf("the pool's services: %+v held %v, want the Postgres its factory repository lists, down", sh, held)
+	}
+}
+
+// After a start, a pool whose services lists postgres, or whose
+// repository's [[factory.repo]] lists it, starts no round before Postgres's
+// first check answers: the start-up gate (poolServiceHold) takes the pool's
+// services from the one map (services.ForPool, the union), so a listed
+// Postgres waits for its check as an inferred MySQL does ("review ·
+// Postgres check", nothing said as needing you), and the round starts once
+// the first probe answers up. Mutants: unknown counts as up (both cases);
+// the gate reads the pool's own block alone (the second).
+func TestAPoolThatListsPostgresStartsNoRoundBeforeItsFirstCheckAnswers(t *testing.T) {
+	storetest.Parallel(t)
+	for name, mod := range map[string]func(*harness){
+		"listed on the pool": func(h *harness) { h.cfg.Pools[0].Services = []string{config.ServicePostgres} },
+		"listed on its factory repository": func(h *harness) {
+			h.cfg.Factory.Repos = []config.FactoryRepo{{Repo: h.cfg.Pools[0].Repo, CopyName: "factory{n}", MaxCopies: 1,
+				Services: []string{config.ServicePostgres}}}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, m, c := serviceHarness(t, false, mod)
+			m.holdDials(t)
+			h.open(prSpec{n: 1, head: "base1"})
+			h.e.startup(h.ctx)
+			h.settleWork()
+			tickUnanswered(h)
+			h.open(prSpec{n: 1, head: "base1"}, prSpec{n: 2, head: "b1"})
+			tickUnanswered(h)
+			h.advance(5 * time.Minute)
+			tickUnanswered(h)
+			if got := h.pr(2).State; got != store.PRQueued {
+				t.Fatalf("talkable#2 is %s before Postgres's first answer, want it queued", got)
+			}
+			raw, _ := h.e.getKV(h.ctx, KVPRWait(h.pr(2).ID))
+			w, ok := ParseWait(raw)
+			now := h.clock.Now()
+			if !ok || w.Reason != WaitService || !w.Unchecked || w.Short(now) != "review · Postgres check" ||
+				w.Sentence("talkable#2", now) != "review waits for the first check of Postgres on "+pgAddr {
+				t.Fatalf("the wait %+v (%q, %q), want Postgres's first check", w, w.Short(now), w.Sentence("talkable#2", now))
+			}
+			if raw, ok := h.e.getKV(h.ctx, KVServices); ok {
+				t.Fatalf("kv %s = %s before any answer: nothing needs you", KVServices, raw)
+			}
+			m.answer()
+			c.Wait()
+			tickProbed(h, c)
+			h.wantState(2, store.PRReviewed)
+			if n := m.dialed(mysqlAddr); n != 0 {
+				t.Fatalf("%d dials of a MySQL the pool does not need", n)
+			}
+		})
 	}
 }
 
