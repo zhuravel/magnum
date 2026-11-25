@@ -116,6 +116,28 @@ func (r *Registry) EndEffect(ctx context.Context, key, state, result string) err
 	})
 }
 
+// NoteEffect records result on the begun effect under key, which stays
+// begun: what a later pass settles it by (the id of a request whose answer
+// it waits for). Noting an effect that is not begun is ErrConflict, and an
+// unknown key ErrNotFound; a BeginEffect that runs it again clears the
+// note.
+func (r *Registry) NoteEffect(ctx context.Context, key, result string) error {
+	return r.tx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, "UPDATE effects SET result = ? WHERE key = ? AND state = ?", result, key, EffectBegin)
+		if err != nil {
+			return fmt.Errorf("note effect %s: %w", key, err)
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			return nil
+		}
+		var current string
+		if err := tx.QueryRowContext(ctx, "SELECT state FROM effects WHERE key = ?", key).Scan(&current); err != nil {
+			return notFound(err, "effect", key)
+		}
+		return fmt.Errorf("note effect %s: %w: state is %s, not %s", key, ErrConflict, current, EffectBegin)
+	})
+}
+
 // EffectByKey looks up an effect; a missing one is ErrNotFound.
 func (r *Registry) EffectByKey(ctx context.Context, key string) (Effect, error) {
 	e, err := scanEffect(r.db.QueryRowContext(ctx, "SELECT "+effectColumns+" FROM effects WHERE key = ?", key))

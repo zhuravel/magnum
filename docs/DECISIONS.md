@@ -34835,6 +34835,31 @@ skill versions); people add theirs to the sections before it, at the end of the 
     PR asks nothing when it publishes one. Tests, failing first: TestARefusedStageAgentAsksMagnumToFlagEachPROfItsTaskOnce,
     TestATasksFlagRequestThatCannotBeWrittenGoesOutOnceLater, TestACodexRefusalInAPublishedTasksRoundAsksMagnumToFlagItsPR;
     and TestARefusedStageAgentOfATaskWithNoPRAsksMagnumNothing. registry.TaskPRs is new (docs/API.md).
+  - A task marked never for Codex before it has a PR asks magnum to flag the PR it publishes (the review of 10e3a009,
+    P2-1; the Kept line above goes). The ask ran on a refusal alone, so a task Codex refused before its publish (its
+    local round, the live case) asked nothing when it published, and magnum's own first round of the PR would run
+    Codex on what Codex refused. Now the publish asks before the task is published (finishPublish, askPublishedFlag:
+    the task's row read again, askTaskFlags with no role or run, at the published head; a failure fails the pass,
+    which runs again). The ask's effect stays begun until magnum answers, its request's id noted on it
+    (registry.NoteEffect): done settles it ok; failed or gone sends it again once magnum's registry has the PR
+    (Magnum.PRStates' Found; each tick with no reader), said once while it lasts, since magnum's poll records a PR
+    after the publish opened it and its first answer is that it does not know the PR; pending waits. A build that
+    reads no answer of magnum's (no Deps.Fixes) settles it at the write, as before. magnum's first round of the PR
+    runs no Codex because it waits for the flag: a new PR's first round waits push_quiet_period (5m built in) from
+    the poll that recorded it, or request_debounce (1m) after a review request, and the factory sends again at its
+    first tick after that poll ([factory] poll, 45s), which magnum answers at once (askMagnum kicks it). The flag's
+    event of a request that names no role says "flagged <PR> as the factory asked", never "by hand"
+    (requestCodexFlag, cliFlagBy). A later `magnum codex-flag clear` stands: an ask taken once is never sent again
+    (one effect per task and PR, whatever its state), so magnum reviews the PR with Codex again, while the task's
+    codex_never stays and keeps Codex off the factory's own work on the PR for good (a factory mark on the PR's
+    work, a fix loop's, is not this ask's). Rejected: magnum reading the linked task's mark at round time
+    (factoryread in rolesForPR), which has no race but would keep Codex off magnum's rounds after a clear, the
+    factory undoing it, and reads the factory's registry for every round of every PR. Tests, failing first:
+    TestATaskMarkedNeverForCodexAsksMagnumToFlagThePRItPublishes (internal/factory),
+    TestAFlagTheFactoryAsksInANewPRsQuietPeriodKeepsItsFirstRoundOffCodex (internal/engine),
+    TestANoteKeepsTheEffectBegunWithItsResult (internal/factory/registry);
+    TestARefusedStageAgentAsksMagnumToFlagEachPROfItsTaskOnce now reads magnum's answers before it finds the effects
+    settled. registry.NoteEffect is new (docs/API.md). No migration, no new key.
 
 ## Learned rules
 

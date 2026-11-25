@@ -113,6 +113,41 @@ func TestEndEffectEndsABegunEffectOnce(t *testing.T) {
 	}
 }
 
+// A note on a begun effect (the id of a request it waits for) keeps it
+// begun with that result, so a later pass and a restart read it; an effect
+// that ended or is unknown takes no note, and a run again clears it.
+func TestANoteKeepsTheEffectBegunWithItsResult(t *testing.T) {
+	t.Parallel()
+	r := registrytest.Open(t)
+	ctx := t.Context()
+	task := createTask(t, r, "PR-12301")
+	if err := r.NoteEffect(ctx, "nope", "magnum request 7"); !errors.Is(err, registry.ErrNotFound) {
+		t.Errorf("NoteEffect of an unknown key = %v, want ErrNotFound", err)
+	}
+	if _, _, err := r.BeginEffect(ctx, "k", "codex_flag", task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.NoteEffect(ctx, "k", "magnum request 7"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := r.OpenEffects(ctx)
+	if err != nil || len(got) != 1 || got[0].State != registry.EffectBegin || got[0].Result != "magnum request 7" || !got[0].Ended.IsZero() {
+		t.Fatalf("OpenEffects after a note = %+v, %v; want k begun with its note", got, err)
+	}
+	if e, run, err := r.BeginEffect(ctx, "k", "codex_flag", task.ID); err != nil || !run || e.Result != "" {
+		t.Errorf("BeginEffect over a noted effect = %+v, run %v, %v; want it run again with no note", e, run, err)
+	}
+	if err := r.EndEffect(ctx, "k", registry.EffectOK, "magnum request 8"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.NoteEffect(ctx, "k", "magnum request 9"); !errors.Is(err, registry.ErrConflict) {
+		t.Errorf("NoteEffect of an ended effect = %v, want ErrConflict", err)
+	}
+	if got, _ := r.EffectByKey(ctx, "k"); got.State != registry.EffectOK || got.Result != "magnum request 8" {
+		t.Errorf("effect after a refused note = %+v", got)
+	}
+}
+
 func TestOpenEffectsListsTheBegunOnesForRecovery(t *testing.T) {
 	t.Parallel()
 	r := registrytest.Open(t)

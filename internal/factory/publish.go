@@ -22,7 +22,9 @@ package factory
 // draft, or the task needs you naming the field. Then the PR is linked,
 // the task is published, its agents are parked, its copy is released and
 // the queued task behind it starts. The factory sends magnum no review
-// request: the PR is no draft, and magnum reviews it by itself.
+// request: the PR is no draft, and magnum reviews it by itself. A task
+// marked never for Codex asks magnum to flag the PR before it is published
+// (askPublishedFlag), so magnum's own reviews of it run no Codex.
 
 import (
 	"cmp"
@@ -356,17 +358,22 @@ func remoteHead(ctx context.Context, git *gitx.Client, dir, url, branch string) 
 	return "", nil
 }
 
-// finishPublish ends task t's publish of sha: the task is published with
-// its PR's number, its agents are parked, its copy is released (and no
-// longer on the task once released; a release refused is tried again,
-// payReleaseDebts) and the queued tasks there is room for now start. A
-// task published already is left as it is.
+// finishPublish ends task t's publish of sha: a task marked never for
+// Codex first asks magnum to flag its new PR (askPublishedFlag: a failure
+// fails the pass, which runs again before the task is published), then
+// the task is published with its PR's number, its agents are parked, its
+// copy is released (and no longer on the task once released; a release
+// refused is tried again, payReleaseDebts) and the queued tasks there is
+// room for now start. A task published already is left as it is.
 func (e *Engine) finishPublish(ctx context.Context, t registry.Task, sha string) (bool, error) {
 	link, err := e.reg.LinkedPR(ctx, t.ID)
 	if err != nil {
 		return false, err
 	}
 	if t.State != registry.TaskPublished {
+		if err := e.askPublishedFlag(ctx, t.ID, sha); err != nil { // codex_off.go
+			return false, err
+		}
 		if err := e.reg.TransitionTask(ctx, t.ID, liveStates, registry.TaskPublished, func(u *registry.TaskUpdate) {
 			u.Set("pr_number", link.Number)
 			u.Set("waits_who", "")

@@ -1644,7 +1644,7 @@ func (e *Engine) codexRefused(ctx context.Context, ev runtime.Event) {
 			continue
 		}
 		if t.CodexNever {
-			e.askTaskFlags(ctx, t, ev.Role, ev.RunID, t.HeadSHA) // codex_off.go: once per task and PR, a request already made asks nothing
+			_ = e.askTaskFlags(ctx, t, ev.Role, ev.RunID, t.HeadSHA) // codex_off.go: once per task and PR; a failure is said in its event
 			return
 		}
 		if e.beforeMark != nil {
@@ -1656,7 +1656,7 @@ func (e *Engine) codexRefused(ctx context.Context, ev runtime.Event) {
 		}); err == nil {
 			e.event(ctx, t.ID, "codex_never", registry.PhaseInfo,
 				ev.Role+" was refused by Codex; Codex never works on "+TaskKey(t)+" again: "+ev.Reason)
-			e.askTaskFlags(ctx, t, ev.Role, ev.RunID, t.HeadSHA) // codex_off.go: the task's mark first, then magnum's flag of its PRs
+			_ = e.askTaskFlags(ctx, t, ev.Role, ev.RunID, t.HeadSHA) // codex_off.go: the task's mark first, then magnum's flag of its PRs
 			return
 		}
 	}

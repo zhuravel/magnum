@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -110,5 +111,54 @@ func TestTheStagingResolutionRefusesAFlaggedKindsFixRole(t *testing.T) {
 	}
 	if role, err := h.e.resolveRole(h.ctx, "talkable/talkable", 3, 10*time.Minute); err != nil || role.AgentKind() != "codex" {
 		t.Fatalf("the resolver's role on a PR without a flag = %+v, %v, want the fix role", role, err)
+	}
+}
+
+// The factory asks magnum to flag the PR a task marked never for Codex
+// publishes, at the publish, with no refused role (DECISIONS "The factory
+// never runs Codex on a PR magnum flagged"): a request for a PR the poll
+// has not recorded yet fails, magnum not knowing the PR (the factory sends
+// it again once magnum's registry has it); the first round of a new PR
+// waits the push quiet period from the poll that recorded it, so the
+// request sent again inside it flags the PR before that round, which runs
+// no Codex role and has claude-judge as judge. The flag's event says the
+// factory asked, never that it was set by hand.
+func TestAFlagTheFactoryAsksInANewPRsQuietPeriodKeepsItsFirstRoundOffCodex(t *testing.T) {
+	h := fallbackHarness(t)
+	h.open(prSpec{n: 1, head: "base1"})
+	h.startup()
+	h.tick() // first sync: #1 baseline
+	p := CodexFlagPayload{PRTarget: PRTarget{Repo: "talkable/talkable", Number: 2}, By: "the factory", Kind: "codex", Head: "b1",
+		Reason: "the factory's task 11 is marked never for Codex: Codex refused its work as a cybersecurity risk"}
+	id := h.enqueue(ReqCodexFlag, p)
+	h.handle()
+	if r := h.request(id); r.State != store.RequestFailed || !strings.Contains(store.Deref(r.Result), "talkable/talkable#2 is not in the registry") {
+		t.Fatalf("the factory's request before the poll recorded the PR = %s: %s; want magnum not knowing it", r.State, store.Deref(r.Result))
+	}
+	h.open(prSpec{n: 1, head: "base1"}, prSpec{n: 2, head: "b1"})
+	h.tick() // the poll records #2: its first round waits the push quiet period
+	h.wantState(2, store.PRQueued)
+	reqWantRounds(t, h, 0)
+
+	h.advance(time.Minute) // the factory's next tick, inside the quiet period
+	id = h.enqueue(ReqCodexFlag, p)
+	h.handle()
+	if r := h.request(id); r.State != store.RequestDone {
+		t.Fatalf("the factory's request sent again = %s: %s", r.State, store.Deref(r.Result))
+	}
+	if f, ok := h.flagOf(2); !ok || f.By != "the factory" || f.Role != "" || f.Head != "b1" || f.Fallback != "claude-judge" {
+		t.Fatalf("flag = %+v, %v; want the factory's at b1, judged by claude-judge", f, ok)
+	}
+	evs := h.events("pr.codex_flagged")
+	if len(evs) != 1 || !strings.HasPrefix(evs[0].Message, "flagged talkable/talkable#2 as the factory asked: the factory's task 11") {
+		t.Fatalf("pr.codex_flagged events %+v, want the factory named as who asked", evs)
+	}
+
+	h.advance(5 * time.Minute)
+	h.tick()
+	reqWantRounds(t, h, 1)
+	names := roleNames(h.rd.all()[0].Roles)
+	if !slices.Contains(names, "claude-judge") || slices.Contains(names, "codex-judge") || slices.Contains(names, "codex-review") {
+		t.Fatalf("the PR's first round's roles = %v, want no Codex role and claude-judge as judge", names)
 	}
 }

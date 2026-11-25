@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -991,6 +992,12 @@ func (h *harness) codexAsks() []registry.Effect {
 	return efs
 }
 
+// flagTaken is magnum's answer to a codex-flag request on a PR it knows:
+// done (requestCodexFlag), the flag set or the first one standing.
+func flagTaken(p engine.CodexFlagPayload) (string, string) {
+	return store.RequestDone, fmt.Sprintf("flagged %s#%d: magnum reviews it without Codex from now on, with claude-judge as judge", p.Repo, p.Number)
+}
+
 // A Codex refusal of a task's own stage agent marks the task, then asks
 // magnum to flag each PR the task is tied to (its pr_links row, and a PR
 // work that names it), once for each, by the factory with the refused
@@ -1013,6 +1020,9 @@ func TestARefusedStageAgentAsksMagnumToFlagEachPROfItsTaskOnce(t *testing.T) {
 	if err := r.reg.UpdatePRWork(r.ctx, other.ID, nil, "", func(u *registry.PRWorkUpdate) { u.Task(task.ID) }); err != nil {
 		t.Fatal(err)
 	}
+	r.reqs.mu.Lock()
+	r.reqs.codexFlag = flagTaken
+	r.reqs.mu.Unlock()
 	r.refuseTask(task, "r-cause-1")
 	if !r.reload(task.ID).CodexNever {
 		t.Fatal("the refused task is not marked never for Codex")
@@ -1027,6 +1037,12 @@ func TestARefusedStageAgentAsksMagnumToFlagEachPROfItsTaskOnce(t *testing.T) {
 			t.Fatalf("the request for #%d is %+v, want the factory's naming fx-cause's refused run r-cause-1 at %s", n, q, headC[:7])
 		}
 	}
+	for _, ef := range r.codexAsks() {
+		if ef.TaskID != task.ID || ef.State != registry.EffectBegin || !strings.HasPrefix(ef.Result, "magnum request ") {
+			t.Fatalf("the request's effect %+v, want the task's, begun with magnum's request id until magnum answers", ef)
+		}
+	}
+	r.tick() // magnum's answers read back
 	for _, ef := range r.codexAsks() {
 		if ef.TaskID != task.ID || ef.State != registry.EffectOK || !strings.HasPrefix(ef.Result, "magnum request ") {
 			t.Fatalf("the request's effect %+v, want the task's, settled with magnum's request id", ef)
@@ -1043,8 +1059,10 @@ func TestARefusedStageAgentAsksMagnumToFlagEachPROfItsTaskOnce(t *testing.T) {
 	if alerts := r.events(task.ID, "alert"); len(alerts) != 0 {
 		t.Fatalf("alerts %+v, want none: the request raises no alert", alerts)
 	}
-	if evs := r.events(task.ID, "codex_flag"); len(evs) != 2 || !strings.Contains(evs[0].Text, "magnum was asked to flag its PR example/shop#7") {
-		t.Fatalf("codex_flag events %+v, want one for each request", evs)
+	evs := r.events(task.ID, "codex_flag")
+	if len(evs) != 4 || !strings.Contains(evs[0].Text, "magnum was asked to flag its PR example/shop#7") ||
+		evs[2].Phase != registry.PhaseOK || !strings.Contains(evs[2].Text, "magnum took the request to flag example/shop#7") {
+		t.Fatalf("codex_flag events %+v, want one for each request and one for each answer", evs)
 	}
 }
 
@@ -1125,5 +1143,109 @@ func TestACodexRefusalInAPublishedTasksRoundAsksMagnumToFlagItsPR(t *testing.T) 
 	}
 	if p.Repo != "example/shop" || p.Number != 7 || p.By != "the factory" || p.Role != "codex-judge" || p.Run != "r-local-1" || p.Head != head {
 		t.Fatalf("the request %+v, want the factory's naming codex-judge's refused run r-local-1 at the round's head", p)
+	}
+}
+
+// codexFlags are the codex-flag requests the factory wrote to magnum.
+func (m *fakeMagnumRequests) codexFlags(t *testing.T) []engine.CodexFlagPayload {
+	t.Helper()
+	var out []engine.CodexFlagPayload
+	for _, q := range m.ofKind(engine.ReqCodexFlag) {
+		var p engine.CodexFlagPayload
+		if err := json.Unmarshal([]byte(q.payload), &p); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// notKnown is magnum's answer to a codex-flag request for a PR its poll has
+// not recorded yet (app.LookupPR's words).
+func notKnown(p engine.CodexFlagPayload) (string, string) {
+	return store.RequestFailed, fmt.Sprintf("%s#%d is not in the registry (open PRs appear after the next poll): not found", p.Repo, p.Number)
+}
+
+// A task marked never for Codex before it had a PR (Codex refused its local
+// round) asks magnum to flag the PR it publishes, at the publish, by the
+// factory, at the published head, so magnum's own first round of the PR
+// runs no Codex: magnum's answer that it does not know the PR yet (its poll
+// records a PR after the publish opened it) sends the request again once
+// magnum's registry has the PR, and only then, at the factory's first tick
+// after magnum recorded it, inside the push quiet period magnum's first
+// round waits from then. Taken, the ask is settled once and for good: no
+// tick, refusal or restart asks again, so a later `magnum codex-flag clear`
+// stands; the task's own mark stays.
+func TestATaskMarkedNeverForCodexAsksMagnumToFlagThePRItPublishes(t *testing.T) {
+	r := newReadyRig(t)
+	reqs := &fakeMagnumRequests{fixes: newFakeMagnumFixes(r.reg), codexFlag: notKnown}
+	for _, d := range []*Deps{&r.deps, &r.e.d} {
+		d.MagnumRequests, d.Fixes = reqs, reqs.fixes
+	}
+	task, head := r.toCard("PR-12389")
+	if err := r.e.markCodexNever(r.ctx, task, "Codex refused round 1 of the local review"); err != nil {
+		t.Fatal(err)
+	}
+	if got := reqs.codexFlags(t); len(got) != 0 {
+		t.Fatalf("codex-flag requests %+v before the task has a PR, want none", got)
+	}
+	if q := r.decideOn(task.ID, r.card(task.ID), ChoicePush, "", ""); q.State != registry.RequestDone {
+		t.Fatalf("push request %s: %q", q.State, q.Result)
+	}
+	if got := r.published(task.ID); got.State != registry.TaskPublished || got.PRNumber != 4501 {
+		t.Fatalf("task %s waits %q, PR %d; want published as #4501", got.State, got.WaitsWhat, got.PRNumber)
+	}
+	got := reqs.codexFlags(t)
+	if len(got) != 1 || got[0].Repo != "example/shop" || got[0].Number != 4501 || got[0].By != "the factory" || got[0].Kind != config.KindCodex ||
+		got[0].Head != head || got[0].Role != "" || got[0].Run != "" || got[0].Clear ||
+		!strings.Contains(got[0].Reason, "is marked never for Codex") {
+		t.Fatalf("codex-flag requests %+v, want one at the publish: the factory's for example/shop#4501 at %s, naming the task's mark",
+			got, short(head))
+	}
+	if efs := r.codexAsks(); len(efs) != 1 || efs[0].State != registry.EffectBegin || efs[0].Result != "magnum request 100" {
+		t.Fatalf("the ask's effects %+v, want one begun with magnum's request", efs)
+	}
+
+	// magnum does not know the PR yet: nothing more goes out until its
+	// registry has it, said once.
+	r.tick()
+	r.tick()
+	if n := len(reqs.codexFlags(t)); n != 1 {
+		t.Fatalf("%d codex-flag requests while magnum's registry lacks the PR, want the publish's alone", n)
+	}
+	ref := PRRef{Repo: "example/shop", Number: 4501}
+	reqs.mu.Lock()
+	reqs.codexFlag = flagTaken
+	reqs.mu.Unlock()
+	r.magnum.setPR(ref, &PRState{Found: true, DaemonUp: true, State: store.PRQueued, Head: head})
+	r.tick()
+	if got := reqs.codexFlags(t); len(got) != 2 || got[1] != got[0] {
+		t.Fatalf("codex-flag requests %+v once magnum has the PR, want the publish's sent again", got)
+	}
+	r.tick()
+	if efs := r.codexAsks(); len(efs) != 1 || efs[0].State != registry.EffectOK || efs[0].Result != "magnum request 101" {
+		t.Fatalf("the ask's effects %+v, want it settled with the request magnum took", efs)
+	}
+	evs := r.events(task.ID, "codex_flag")
+	waits := slices.DeleteFunc(slices.Clone(evs), func(e registry.Event) bool { return !strings.Contains(e.Text, "has not flagged") })
+	if len(waits) != 1 || !strings.Contains(waits[0].Text, "magnum has not flagged example/shop#4501 yet (magnum request 100: "+
+		"example/shop#4501 is not in the registry") {
+		t.Fatalf("codex_flag events %+v, want magnum's first answer said once", evs)
+	}
+
+	// Taken once and for good: a refusal, a restart and more ticks ask
+	// nothing (magnum's flag cleared since stays cleared), and the task's
+	// mark stays.
+	r.magnum.flag(ref, nil)
+	r.refuseTask(task, "r-cause-1")
+	r.restart()
+	for range 3 {
+		r.tick()
+	}
+	if n := len(reqs.codexFlags(t)); n != 2 {
+		t.Fatalf("%d codex-flag requests after a refusal, a restart and three ticks, want the two before", n)
+	}
+	if !r.reload(task.ID).CodexNever {
+		t.Fatal("the task's mark never for Codex went")
 	}
 }

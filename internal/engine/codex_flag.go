@@ -423,11 +423,16 @@ func (e *Engine) onRefused(ctx context.Context, job *roundJob, pr store.PR, in p
 		msg+". Review it by hand; `magnum codex-flag clear "+label+"` lifts the flag ("+f.Who()+" may block an account it flags).", attentionWindow)
 }
 
+// cliFlagBy is who a flag set by hand asks as (the CLI's By, and the
+// default of a request that names nobody).
+const cliFlagBy = "magnum codex-flag"
+
 // requestCodexFlag flags a PR by hand (magnum codex-flag set: one found
 // before, or warned about elsewhere), or for the factory, whose agent on
 // the PR's work was refused (p.Kind, Role, Run and Head: the flag records
-// them), or clears its flag (clear: the CLI asked y/N naming the account
-// risk). A flagged PR waiting for a round leaves the line (holdFlagged); a
+// them) or whose task marked never for Codex published the PR (no role or
+// run, the published head), or clears its flag (clear: the CLI asked y/N
+// naming the account risk). A flagged PR waiting for a round leaves the line (holdFlagged); a
 // round in flight finishes, and the answer says how to stop it. A cleared
 // PR is judged by its watch again (a PR the flag held becomes reviewed or
 // waits in line, as after any filter change).
@@ -438,7 +443,7 @@ func (e *Engine) requestCodexFlag(ctx context.Context, p CodexFlagPayload) (stri
 	}
 	label := fmt.Sprintf("%s#%d", repo.FullName(), pr.Number)
 	subject := prSubject(repo, pr.Number)
-	by := cmp.Or(p.By, "magnum codex-flag")
+	by := cmp.Or(p.By, cliFlagBy)
 	now := e.now()
 	if p.Clear {
 		if _, ok := e.codexFlag(ctx, pr.ID); !ok {
@@ -468,8 +473,11 @@ func (e *Engine) requestCodexFlag(ctx context.Context, p CodexFlagPayload) (stri
 		return "", err
 	}
 	msg := "flagged " + label + " by hand"
-	if p.Role != "" { // the factory's: its agent on the PR's work was refused
+	switch {
+	case p.Role != "": // the factory's: its agent on the PR's work was refused
 		msg = "flagged " + label + " as " + by + " asked (" + p.Role + " refused)"
+	case by != cliFlagBy: // the factory's for a task marked never for Codex before it published the PR: no role was refused on it
+		msg = "flagged " + label + " as " + by + " asked"
 	}
 	if reason != "" {
 		msg += ": " + reason

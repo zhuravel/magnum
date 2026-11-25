@@ -48,12 +48,20 @@ package factory
 //     the task's, its request's id the effect's result, so a restart sends
 //     none twice), so magnum's own reviews of the PR never meet Codex
 //     again; it raises no alert of its own, and a task with no PR asks
-//     nothing.
+//     nothing until it publishes one: a task so marked asks magnum to flag
+//     the PR it publishes, before it is published (askPublishedFlag, no
+//     role or run). The ask stays begun until magnum answered it: magnum's
+//     answer that it does not know the PR yet (its poll records the PR
+//     after the publish opened it) sends it again once magnum's registry
+//     has the PR (tendTaskFlags), which magnum's first round of the PR
+//     waits its push quiet period after. A later `magnum codex-flag clear`
+//     stands: an ask once taken is never sent again, and the task's own
+//     mark keeps Codex off the factory's work on the PR for good.
 //   - Each tick (codexPass), before anything starts: the tasks tied to a
 //     flagged or marked PR are marked never for Codex (markCodexNever), the
-//     marks' requests are sent or read, and a fix cycle's local round that
-//     runs a role of a kind that went off since it started is cancelled: it
-//     runs again without that kind.
+//     marks' requests and the tasks' are sent or read, and a fix cycle's
+//     local round that runs a role of a kind that went off since it started
+//     is cancelled: it runs again without that kind.
 
 import (
 	"cmp"
@@ -458,15 +466,20 @@ func (e *Engine) askCodexFlag(ctx context.Context, w registry.PRWork, m fixwork.
 }
 
 // effectCodexFlag is the kind of the effect that asks magnum to flag a PR
-// of a task whose own Codex agent was refused (a stage's, or its local
-// round's: askTaskFlags), one per task and PR (codexAsk.key): begun before
-// the request is written and settled ok with magnum's request id as its
-// result ("magnum request <id>"), so a restart sends none twice; one still
-// begun (its request could not be written, or the daemon stopped between
-// the two) is sent again at a tick (tendTaskFlags), and magnum keeps a PR's
-// first flag. The task's own mark (codex_never) keeps the factory's work on
-// the PR off Codex, so the PR's work needs no mark of the factory's: the
-// request is for magnum's own reviews of the PR, and makes no PR work row.
+// of a task marked never for Codex (its own Codex agent refused, a stage's
+// or its local round's, or the PR it publishes after such a refusal:
+// askTaskFlags), one per task and PR (codexAsk.key): begun before the
+// request is written, its request's id noted on it ("magnum request <id>")
+// once written, and settled ok once magnum answered it done, so a restart
+// sends none twice and reads the answer it waits for. One still begun with
+// no note (its request could not be written, or the daemon stopped between
+// the two) is sent again at a tick, and one magnum answered failed (it did
+// not know the PR yet: its poll records a PR after the publish opened it)
+// is sent again once magnum's registry has the PR (tendTaskFlags); magnum
+// keeps a PR's first flag. The task's own mark (codex_never) keeps the
+// factory's work on the PR off Codex, so the PR's work needs no mark of the
+// factory's: the request is for magnum's own reviews of the PR, and makes
+// no PR work row.
 const effectCodexFlag = "codex_flag"
 
 // codexAsk is one request of a task's to flag one of its PRs: the task, the
@@ -509,30 +522,35 @@ func (a codexAsk) same(b codexAsk) bool {
 }
 
 // askTaskFlags asks magnum to flag each PR task t is tied to (its pr_links
-// row and the PR works that name it: registry.TaskPRs) after a Codex
-// refusal of the task's own agent (role's run, at head), the task marked
-// never for Codex first, so magnum's own reviews of the PR never meet Codex
-// again: once for each task and PR, the first refusal's (effectCodexFlag),
-// with no alert of its own (the refusal's handling is the task's, as
-// before). A task with no PR asks nothing.
-func (e *Engine) askTaskFlags(ctx context.Context, t registry.Task, role, run, head string) {
+// row and the PR works that name it: registry.TaskPRs) once the task is
+// marked never for Codex: after a Codex refusal of the task's own agent
+// (role's run, at head), the task marked first, and at the publish of a
+// task marked before it had a PR (no role or run, at the published head:
+// askPublishedFlag), so magnum's own reviews of the PR never meet Codex:
+// once for each task and PR, the first ask's (effectCodexFlag), with no
+// alert of its own (the refusal's handling is the task's, as before). A
+// task with no PR asks nothing. err joins what could not be read or
+// recorded, each also said in a codex_flag event.
+func (e *Engine) askTaskFlags(ctx context.Context, t registry.Task, role, run, head string) error {
+	var errs []error
 	failed := func(what string, err error) {
-		e.log.Error("a Codex refusal of a task: magnum cannot be asked to flag its PRs", "task", t.ID, "role", role, "what", what, "err", err)
-		e.event(ctx, t.ID, "codex_flag", registry.PhaseFail, fmt.Sprintf("Codex refused %s: magnum is not asked to flag the task's PRs, %s "+
-			"(%s)", cmp.Or(role, "an agent"), what, textx.Clip(textx.FirstLine(err.Error()), 200)))
+		errs = append(errs, fmt.Errorf("%s: %w", what, err))
+		e.log.Error("a task marked never for Codex: magnum cannot be asked to flag its PRs", "task", t.ID, "role", role, "what", what, "err", err)
+		e.event(ctx, t.ID, "codex_flag", registry.PhaseFail, fmt.Sprintf("%s: magnum is not asked to flag the task's PRs, %s (%s)",
+			askWhy(role), what, textx.Clip(textx.FirstLine(err.Error()), 200)))
 	}
 	prs, err := e.reg.TaskPRs(ctx, t.ID)
 	if err != nil {
 		failed("its PRs cannot be read", err)
-		return
+		return errors.Join(errs...)
 	}
 	if len(prs) == 0 {
-		return
+		return nil
 	}
 	efs, err := e.reg.EffectsOfKind(ctx, effectCodexFlag)
 	if err != nil {
 		failed("its requests cannot be read", err)
-		return
+		return errors.Join(errs...)
 	}
 	var asked []codexAsk
 	for _, ef := range efs {
@@ -543,7 +561,7 @@ func (e *Engine) askTaskFlags(ctx context.Context, t registry.Task, role, run, h
 	for _, p := range prs {
 		a := codexAsk{task: t.ID, ref: PRRef{Repo: p.Repo, Number: p.Number}, head: head, role: role, run: run}
 		if slices.ContainsFunc(asked, a.same) {
-			continue // one request for each task and PR: the first refusal's
+			continue // one request for each task and PR: the first ask's
 		}
 		asked = append(asked, a)
 		if _, begun, err := e.reg.BeginEffect(ctx, a.key(), effectCodexFlag, t.ID); err != nil {
@@ -554,18 +572,71 @@ func (e *Engine) askTaskFlags(ctx context.Context, t registry.Task, role, run, h
 		}
 		e.sendCodexAsk(ctx, a)
 	}
+	return errors.Join(errs...)
+}
+
+// askWhy is what a task's request to flag its PR comes from: the refused
+// role ("Codex refused fx-cause"), or the task's mark alone for an ask
+// that names none (the publish of a task marked before it had a PR).
+func askWhy(role string) string {
+	if role == "" {
+		return "the task is marked never for Codex"
+	}
+	return "Codex refused " + role
+}
+
+// askReason is the reason ask a's request gives magnum, which its flag
+// keeps as its detail.
+func (a codexAsk) askReason() string {
+	if a.role == "" {
+		return fmt.Sprintf("the factory's task %d is marked never for Codex: Codex refused its work as a cybersecurity risk", a.task)
+	}
+	return fmt.Sprintf("Codex refused %s of the factory's task %d as a cybersecurity risk", a.role, a.task)
+}
+
+// askedRequest is the id of magnum's request an ask's effect noted
+// ("magnum request <id>": sendCodexAsk); false for none.
+func askedRequest(result string) (int64, bool) {
+	s, ok := strings.CutPrefix(result, "magnum request ")
+	if !ok {
+		return 0, false
+	}
+	id, err := strconv.ParseInt(s, 10, 64)
+	return id, err == nil && id > 0
+}
+
+// askPublishedFlag asks magnum to flag the PR task id published at sha
+// when the task is marked never for Codex (its row read again, so a mark
+// that came after the pass read the task counts): askTaskFlags with no
+// refused role or run, the refusal having come before the PR, so magnum's
+// own reviews of a PR whose work Codex refused never run Codex on it. It
+// is asked before the task is published (finishPublish), so a pass that
+// fails here runs again; magnum's answer that it does not know the PR yet
+// (its poll records the PR after the publish opened it) sends the request
+// again once magnum's registry has the PR (tendTaskFlags), before magnum's
+// first round of it, which waits its push quiet period from then.
+func (e *Engine) askPublishedFlag(ctx context.Context, id int64, sha string) error {
+	t, err := e.reg.TaskByID(ctx, id)
+	if err != nil {
+		return fmt.Errorf("read the task's mark never for Codex: %w", err)
+	}
+	if !t.CodexNever {
+		return nil
+	}
+	return e.askTaskFlags(ctx, t, "", "", sha)
 }
 
 // sendCodexAsk writes ask a's request to magnum (engine.ReqCodexFlag, by
-// "the factory", with the refused role, run and head) and settles its
-// effect ok with the request's id. A request that cannot be written leaves
-// the effect begun, is said once while it fails, and goes out at a later
-// tick (tendTaskFlags).
+// "the factory", with the refused role, run and head) and notes its id on
+// the ask's effect, which stays begun until magnum's answer reads back
+// (tendTaskFlags); a build that reads no answer of magnum's (no
+// Deps.Fixes) settles it ok at once. A request that cannot be written
+// leaves the effect begun with no note, is said once while it fails, and
+// goes out at a later tick.
 func (e *Engine) sendCodexAsk(ctx context.Context, a codexAsk) {
 	key := a.key()
 	id, err := e.askMagnum(ctx, engine.ReqCodexFlag, engine.CodexFlagPayload{PRTarget: engine.PRTarget{Repo: a.ref.Repo, Number: a.ref.Number},
-		By: codexFlagBy, Reason: fmt.Sprintf("Codex refused %s of the factory's task %d as a cybersecurity risk", cmp.Or(a.role, "an agent"), a.task),
-		Kind: config.KindCodex, Role: a.role, Run: a.run, Head: a.head})
+		By: codexFlagBy, Reason: a.askReason(), Kind: config.KindCodex, Role: a.role, Run: a.run, Head: a.head})
 	if err != nil {
 		if !e.codexAsks[key] { // said once while it fails
 			e.codexAsks[key] = true
@@ -576,28 +647,107 @@ func (e *Engine) sendCodexAsk(ctx context.Context, a codexAsk) {
 		return
 	}
 	delete(e.codexAsks, key)
-	if err := e.reg.EndEffect(ctx, key, registry.EffectOK, fmt.Sprintf("magnum request %d", id)); err != nil {
+	req := fmt.Sprintf("magnum request %d", id)
+	if e.d.Fixes == nil {
+		err = e.reg.EndEffect(ctx, key, registry.EffectOK, req)
+	} else {
+		err = e.reg.NoteEffect(ctx, key, req)
+	}
+	if err != nil {
 		e.log.Warn("codex flag: record the request of a task's PR; a tick sends it again, and magnum keeps the PR's first flag", "task", a.task,
 			"request", id, "err", err)
 	}
-	e.event(ctx, a.task, "codex_flag", registry.PhaseInfo, fmt.Sprintf("Codex refused %s of the task: magnum was asked to flag its PR %s "+
-		"(magnum request %d), so magnum's own reviews of the PR never run Codex again", cmp.Or(a.role, "an agent"), prLabel(a.ref), id))
+	e.event(ctx, a.task, "codex_flag", registry.PhaseInfo, fmt.Sprintf("%s of the task: magnum was asked to flag its PR %s "+
+		"(magnum request %d), so magnum's own reviews of the PR never run Codex again", askWhy(a.role), prLabel(a.ref), id))
 }
 
-// tendTaskFlags sends again each task's request to flag a PR that is still
-// begun (sendCodexAsk: it could not be written, or the daemon stopped
-// before its effect was settled).
+// tendTaskFlags tends each task's request to flag a PR whose effect is
+// still begun (sendCodexAsk): one with no request noted (it could not be
+// written, or the daemon stopped before the note) is sent; one whose
+// request magnum answered done is settled ok; one magnum answered failed,
+// or no longer holds (it did not know the PR yet: its poll records a PR
+// after the publish opened it; or the request expired while magnum was
+// down), is sent again once magnum's registry has the PR (magnumHas), said
+// once while it lasts, so magnum's flag lands before its first round of
+// the PR; a pending request, or an answer that cannot be read, waits for a
+// later tick.
 func (e *Engine) tendTaskFlags(ctx context.Context) {
 	efs, err := e.reg.OpenEffects(ctx)
 	if err != nil {
 		e.log.Warn("codex flag: read the tasks' requests to flag their PRs", "err", err)
 		return
 	}
+	var again []codexAsk
 	for _, ef := range efs {
-		if a, ok := parseCodexAsk(ef.Key); ok && ef.Kind == effectCodexFlag {
+		a, ok := parseCodexAsk(ef.Key)
+		if !ok || ef.Kind != effectCodexFlag {
+			continue
+		}
+		id, noted := askedRequest(ef.Result)
+		if !noted || e.d.Fixes == nil {
+			e.sendCodexAsk(ctx, a)
+			continue
+		}
+		ans, err := e.d.Fixes.MagnumAnswer(ctx, id)
+		switch {
+		case err != nil, !ans.Gone && ans.State == store.RequestPending:
+			continue // read again next tick
+		case !ans.Gone && ans.State == store.RequestDone:
+			if err := e.reg.EndEffect(ctx, ef.Key, registry.EffectOK, ef.Result); err != nil {
+				e.log.Warn("codex flag: settle the request of a task's PR magnum took; read again next tick", "task", a.task, "request", id, "err", err)
+				continue
+			}
+			delete(e.codexAsks, "answer:"+ef.Key)
+			e.event(ctx, a.task, "codex_flag", registry.PhaseOK, fmt.Sprintf("magnum took the request to flag %s (magnum request %d): its own "+
+				"reviews of the PR run no Codex from now on", prLabel(a.ref), id))
+			continue
+		}
+		if !e.codexAsks["answer:"+ef.Key] { // said once while it lasts
+			e.codexAsks["answer:"+ef.Key] = true
+			why := "magnum's requests table no longer holds it"
+			if !ans.Gone {
+				why = cmp.Or(textx.Clip(textx.FirstLine(ans.Answer), 200), "magnum gave no words")
+			}
+			e.event(ctx, a.task, "codex_flag", registry.PhaseInfo, fmt.Sprintf("magnum has not flagged %s yet (magnum request %d: %s): the "+
+				"factory asks again once magnum's registry has the PR", prLabel(a.ref), id, why))
+		}
+		again = append(again, a)
+	}
+	if len(again) == 0 {
+		return
+	}
+	refs := make([]PRRef, 0, len(again))
+	for _, a := range again {
+		refs = append(refs, a.ref)
+	}
+	has := e.magnumHas(ctx, refs)
+	for _, a := range again {
+		if has[a.ref] {
 			e.sendCodexAsk(ctx, a)
 		}
 	}
+}
+
+// magnumHas reports which of refs magnum's registry has (Magnum.PRStates:
+// Found): each of them with no reader, which nothing can tell, and none
+// while the registry cannot be read (a later tick reads again).
+func (e *Engine) magnumHas(ctx context.Context, refs []PRRef) map[PRRef]bool {
+	out := make(map[PRRef]bool, len(refs))
+	if e.d.Magnum == nil {
+		for _, r := range refs {
+			out[r] = true
+		}
+		return out
+	}
+	states, err := e.d.Magnum.PRStates(ctx, refs)
+	if err != nil {
+		e.log.Info("codex flag: read whether magnum has the tasks' PRs; read again next tick", "err", err)
+		return out
+	}
+	for _, r := range refs {
+		out[r] = states[r].Found
+	}
+	return out
 }
 
 // refusedLocal ends round p of PR work w's cycle (turn t, local review lc,
@@ -652,9 +802,9 @@ func (e *Engine) workRefused(ctx context.Context, ev runtime.Event) {
 
 // codexPass is the tick's part of the Codex flag (the file's doc), before
 // anything starts: the tasks tied to a flagged or marked PR are marked, the
-// marks' requests sent or read, the tasks' requests to flag their PRs that
-// did not go out sent again, and the local rounds of a kind that went off
-// cancelled.
+// marks' requests sent or read, the tasks' requests to flag their PRs read
+// back or sent again (tendTaskFlags), and the local rounds of a kind that
+// went off cancelled.
 func (e *Engine) codexPass(ctx context.Context) {
 	marked, err := e.reg.CodexMarked(ctx)
 	if err != nil {
