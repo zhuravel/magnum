@@ -152,7 +152,8 @@ func TestOnlyARoundThatEndedUnavailableByItselfRunsAgain(t *testing.T) {
 		}
 	})
 	t.Run("a restart", func(t *testing.T) {
-		r := newLocalFixRig(t, cleanRound, unavailableRound, cleanRound)
+		cut := cleanRound // the restart cuts the first call: its answer is never read
+		r := newLocalFixRig(t, cut, unavailableRound, cleanRound)
 		r.review.mu.Lock()
 		r.review.block = make(chan struct{})
 		r.review.mu.Unlock()
