@@ -555,6 +555,9 @@ func (e *Engine) prepareFix(ctx context.Context, pr store.PR, prev FixState, pin
 	if !ok {
 		return nil, fmt.Errorf("no fix role for %s", full)
 	}
+	if err := e.flaggedRole(ctx, label, pr.ID, role); err != nil { // codex_flag.go: the flagged kind never fixes the PR
+		return nil, err
+	}
 	fixer := e.cfg.IdentityByName(role.Identity)
 	switch {
 	case fixer == nil:
@@ -1429,9 +1432,13 @@ func (e *Engine) cloneOf(repo store.Repo) string {
 // when the review found nothing (NoFindings: a job of the others alone,
 // whose run is abandoned and fails when that file could not be written).
 // A run that Submit refused before sending is abandoned; one whose prompt
-// may have arrived is waited for.
+// may have arrived is waited for. A fix role of the kind the PR's Codex
+// flag names starts on no cycle (flaggedRole), whatever asked for it.
 func (e *Engine) fixStart(ctx context.Context, job *fixJob) error {
 	pr := job.pr
+	if err := e.flaggedRole(ctx, fmt.Sprintf("%s#%d", job.repo.FullName(), pr.Number), pr.ID, job.role); err != nil { // codex_flag.go
+		return err
+	}
 	src := e.d.Identities[pr.Identity]
 	if src == nil {
 		return fmt.Errorf("identity %q is not configured", pr.Identity)

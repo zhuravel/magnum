@@ -286,7 +286,7 @@ func (w *resolveWork) take(ctx context.Context) error {
 	if e.rebootDraining(ctx) && !e.deployLive(*job) { // reboot_drain.go: the drain waits for a live deploy, so its resolve goes on; no other starts
 		return wait("the daemon drains for a reboot")
 	}
-	role, err := e.resolveRole(job.Repo, resolveRunFor)
+	role, err := e.resolveRole(ctx, job.Repo, job.Number, resolveRunFor)
 	if err != nil {
 		return err
 	}
@@ -800,10 +800,12 @@ func (e *Engine) resolveDir(id string) string {
 	return filepath.Join(e.d.Layout.State(), "staging-resolve", id)
 }
 
-// resolveRole is the job's agent's role: the fix role of the PR's watch
-// (its kind, model, effort and launch) with no identity, so its pane gets
-// no GitHub env, and no skill or prompt of the fixer's.
-func (e *Engine) resolveRole(repo string, until time.Duration) (config.Role, error) {
+// resolveRole is the job's agent's role on PR number of repo: the fix role
+// of the PR's watch (its kind, model, effort and launch) with no identity,
+// so its pane gets no GitHub env, and no skill or prompt of the fixer's. A
+// role of the kind the PR's Codex flag names never starts on it
+// (flaggedRole), nor does one whose PR magnum cannot read.
+func (e *Engine) resolveRole(ctx context.Context, repo string, number int, until time.Duration) (config.Role, error) {
 	w := e.cfg.WatchFor(repo)
 	if w == nil {
 		return config.Role{}, resolveFail("%s is not watched (no [[watch]] covers it)", repo)
@@ -811,6 +813,20 @@ func (e *Engine) resolveRole(repo string, until time.Duration) (config.Role, err
 	role, ok := e.cfg.FixRoleFor(w)
 	if !ok {
 		return config.Role{}, resolveFail("no fix role for %s: the resolver's agent is the fix role's", repo)
+	}
+	r, err := e.st.RepoByFullName(ctx, repo)
+	var pr store.PR
+	if err == nil {
+		pr, err = e.st.PRByRepoNumber(ctx, r.ID, number)
+	}
+	switch {
+	case errors.Is(err, store.ErrNotFound): // no row: no flag
+	case err != nil:
+		return config.Role{}, resolveFail("its agent does not start: whether Codex flagged %s#%d cannot be read: %v", repo, number, err)
+	default:
+		if err := e.flaggedRole(ctx, fmt.Sprintf("%s#%d", repo, number), pr.ID, role); err != nil {
+			return config.Role{}, resolveFail("its agent does not start: %v", err)
+		}
 	}
 	role.Identity, role.Fix, role.Skill, role.Prompt = "", false, "", ""
 	role.Timeout = config.Duration{Duration: until}

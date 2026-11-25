@@ -125,6 +125,42 @@ type FixerStart struct {
 	Notes    string
 }
 
+// FixerGuard is the engine's last check before the fixer of PR work work
+// starts, resumes, is compacted or gets a prompt (DECISIONS "The factory
+// never runs Codex on a PR magnum flagged"): nil when role may work on the
+// PR, a *WaitError while that cannot be read (the step waits), and any
+// other error when role's kind never works on the PR again (the step does
+// not run, and the error says why).
+type FixerGuard func(ctx context.Context, work int64, role config.Role) error
+
+// GuardFixers sets the check that StartFixer, ResumeFixer, PromptFixer,
+// ContinueFixer, FreshFixer and CompactFixer ask before anything else (the
+// engine sets it once it is built), so a fixer of a kind off its PR's work
+// never starts there, whichever step of the fix lane asks; nil checks
+// nothing.
+func (r *Runtime) GuardFixers(g FixerGuard) {
+	r.guardMu.Lock()
+	defer r.guardMu.Unlock()
+	r.fixerGuard = g
+}
+
+// fixerMay asks the engine's check (GuardFixers) whether role may work on
+// PR work work now: nil, a *WaitError, or an error naming the PR work.
+func (r *Runtime) fixerMay(ctx context.Context, work int64, role config.Role) error {
+	r.guardMu.Lock()
+	g := r.fixerGuard
+	r.guardMu.Unlock()
+	if g == nil {
+		return nil
+	}
+	err := g(ctx, work, role)
+	var wait *WaitError
+	if err == nil || errors.As(err, &wait) {
+		return err
+	}
+	return fmt.Errorf("the fixer of PR work %d does not start: %w", work, err)
+}
+
 // FixerTurn is a fixer's turn StartFixer or PromptFixer started: its run,
 // the report the run writes and the fixer's pane, and Renewed: the live
 // fixer StartFixer parked first acted as another identity than the turn's
@@ -187,6 +223,9 @@ func (r *Runtime) otherIdentity(s store.Session, env map[string]string, role con
 func (r *Runtime) StartFixer(ctx context.Context, f FixerStart) (FixerTurn, error) {
 	if !f.Role.Fix {
 		return FixerTurn{}, fmt.Errorf("the fixer of %s: %s is no fix role", f.Key, f.Role.Name)
+	}
+	if err := r.fixerMay(ctx, f.Work, f.Role); err != nil {
+		return FixerTurn{}, err
 	}
 	pr, err := fixRowIn(ctx, r.st, f.Work)
 	if err != nil {
@@ -320,6 +359,9 @@ func (r *Runtime) ResumeFixer(ctx context.Context, f FixerResume) (FixerResumed,
 	if !f.Role.Fix {
 		return FixerResumed{}, fmt.Errorf("the fixer of %s: %s is no fix role", f.Key, f.Role.Name)
 	}
+	if err := r.fixerMay(ctx, f.Work, f.Role); err != nil {
+		return FixerResumed{}, err
+	}
 	pr, err := fixRowIn(ctx, r.st, f.Work)
 	if err != nil {
 		return FixerResumed{}, fmt.Errorf("the fixer of %s: %w", f.Key, err)
@@ -382,6 +424,9 @@ func (r *Runtime) ResumeFixer(ctx context.Context, f FixerResume) (FixerResumed,
 // T4a.2b's review) is ErrFixerIdentity, as ContinueFixer's, with nothing
 // sent and no run made: no prompt goes out as the old identity.
 func (r *Runtime) PromptFixer(ctx context.Context, f FixerStart) (FixerTurn, error) {
+	if err := r.fixerMay(ctx, f.Work, f.Role); err != nil {
+		return FixerTurn{}, err
+	}
 	pr, err := fixRowIn(ctx, r.st, f.Work)
 	if err != nil {
 		return FixerTurn{}, fmt.Errorf("the fixer of %s: %w", f.Key, err)
@@ -456,6 +501,9 @@ func (r *Runtime) CompactFixer(ctx context.Context, work int64, role string) err
 	if err != nil {
 		return err
 	}
+	if err := r.fixerMay(ctx, work, config.Role{Name: role, Kind: store.Deref(s.AgentKind)}); err != nil { // /compact is a prompt to its kind
+		return err
+	}
 	return r.mgr.Compact(ctx, s)
 }
 
@@ -470,6 +518,9 @@ func (r *Runtime) CompactFixer(ctx context.Context, work int64, role string) err
 // an agent in the pane, which a start would adopt (agents.ErrBusy), and no
 // pane to start in (ErrFixerGone).
 func (r *Runtime) FreshFixer(ctx context.Context, work int64, role config.Role) (fresh bool, err error) {
+	if err := r.fixerMay(ctx, work, role); err != nil {
+		return false, err
+	}
 	pr, err := fixRowIn(ctx, r.st, work)
 	if err != nil {
 		return false, err
@@ -588,6 +639,9 @@ const FixerContinued = "continued"
 // that cannot be made takes the mark back: the turn fails, and its paused
 // run stays its cycle's.
 func (r *Runtime) ContinueFixer(ctx context.Context, f FixerContinue) (FixerTurn, error) {
+	if err := r.fixerMay(ctx, f.Work, f.Role); err != nil {
+		return FixerTurn{}, err
+	}
 	pr, err := fixRowIn(ctx, r.st, f.Work)
 	if err != nil {
 		return FixerTurn{}, fmt.Errorf("the fixer of %s: %w", f.Key, err)

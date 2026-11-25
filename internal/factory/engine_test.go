@@ -34,6 +34,7 @@ var t0 = time.Date(2026, 11, 4, 9, 0, 0, 0, time.UTC)
 // launches, parks and deadline shifts it was asked for.
 type fakeRuntime struct {
 	mu         sync.Mutex
+	guard      runtime.FixerGuard // the engine's check of the fixers (GuardFixers)
 	launches   []int64
 	parks      []int64
 	shifts     []time.Duration

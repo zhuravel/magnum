@@ -45,6 +45,10 @@ type fakeMagnumRequests struct {
 	// lane writes (fakeMagnumFixes.MagnumAnswer reads it by the request's
 	// id); without it, magnum has not answered one yet.
 	attention func(p fixwork.AttentionPayload) (state, words string)
+	// codexFlag, when set, is magnum's answer to each codex-flag request
+	// the factory writes, as attention's; without it, magnum has not
+	// answered one yet.
+	codexFlag func(p engine.CodexFlagPayload) (state, words string)
 }
 
 // magnumRequest is one request the fix lane wrote: its id, kind and
@@ -84,6 +88,12 @@ func (m *fakeMagnumRequests) EnqueueRequest(_ context.Context, kind string, payl
 	}
 	if p, ok := payload.(fixwork.AttentionPayload); ok && kind == fixwork.ReqFixAttention && m.attention != nil {
 		state, words := m.attention(p)
+		m.fixes.mu.Lock()
+		m.fixes.answers[id] = MagnumAnswer{State: state, Answer: words}
+		m.fixes.mu.Unlock()
+	}
+	if p, ok := payload.(engine.CodexFlagPayload); ok && kind == engine.ReqCodexFlag && m.codexFlag != nil {
+		state, words := m.codexFlag(p)
 		m.fixes.mu.Lock()
 		m.fixes.answers[id] = MagnumAnswer{State: state, Answer: words}
 		m.fixes.mu.Unlock()

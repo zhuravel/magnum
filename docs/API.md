@@ -11097,10 +11097,18 @@ type CodexFlagPayload struct {
 	Clear  bool   `json:"clear,omitempty"`
 	Reason string `json:"reason,omitempty"`
 	By     string `json:"by,omitempty"`
+	Kind   string `json:"kind,omitempty"`
+	Role   string `json:"role,omitempty"`
+	Run    string `json:"run,omitempty"`
+	Head   string `json:"head,omitempty"`
 }
     CodexFlagPayload is a `magnum codex-flag set|clear` request: flag the
     PR (Reason: why, from the operator) or clear its flag. By says who asks
-    ("magnum codex-flag").
+    ("magnum codex-flag", "the factory"). Kind, Role, Run and Head name the
+    refusal a flag the factory asks for comes from (DECISIONS "The factory never
+    runs Codex on a PR magnum flagged"): the refused agent's kind ("" is Codex),
+    its role and run, and the head it worked on, which the flag records in place
+    of the PR's head; the CLI sends none of them.
 
 type ConfigRestartMark struct {
 	SHA256  string    `json:"sha256"`
@@ -14457,45 +14465,50 @@ type LocalCase struct {
 	TaskID                                                               int64
 	Work                                                                 int64
 	Repo, Base                                                           string
+	PR                                                                   int
 	Env                                                                  map[string]string
 	ScratchRoot                                                          string
 	NoNotes                                                              bool
 	Remerge                                                              bool
 	RemergeDiff                                                          string
 }
-    LocalCase is one round of the factory's local review: magnum's full
-    review of a change in the task's copy, as a blind dry run, before
-    any PR exists (docs/superpowers/specs/2026-11-03-factory-design.md,
-    section 6.5). Checkout is the copy, BaseSHA and HeadSHA the change's ends,
-    Branch its branch, Title (with the Jira key), Body and TicketMD what the
-    judge reads from files instead of GitHub; Body is the factory's own plan,
-    not a person's description, and AnswersMD the operator's answers to the
-    factory's questions (the task's answers.md, "" when it has none), the only
-    statement of intent a person made: they follow the ticket in the ticket file
-    under one fixed heading. Watch is the repository's [[watch]], whose review
-    roles round 1 runs, Roles the roles of this round and Round its number,
-    from 1. TaskID is the task whose change it is and Repo its repository
-    (owner/name): the round's synthetic PR number (LocalNumber) and its scratch
-    directory (LocalRoot) come from them. Base is the base branch ("" = master),
-    Env the round's environment (engine.LocalRound.Env): the factory gives
-    the copy's, the one its agents get in it; the replay of a local case
-    (RunCase) the per-PR worktree env of the synthetic number, never a copy's.
-    The factory's LocalReviewer takes it. A replay of the round as an eval
-    case (RunCase of a local case) sets ScratchRoot, where the round's scratch
-    directory goes instead of the task's directory (LocalRoot), and NoNotes,
-    which withholds the repository notes (Options.NoNotes); the factory sets
-    neither. Remerge marks the factory's narrow round of a base merge: HeadSHA
-    merges the base into a head the local review passed, Roles holds the judge
-    alone, and it takes RemergeDiff, the merge's remerge diff the factory made
-    in a repository of its own (gitx.Isolated: none of the copy's attributes
-    or merge drivers apply), as the diff and the review boundary; RunLocal
-    writes it as the round's remerge.diff (engine.LocalRound.RemergeFile),
-    and a narrow round without it never starts. Work, in place of TaskID,
-    marks a fix cycle's local round on a PR's fix work (DECISIONS "A fix
-    cycle's local rounds"): the change is the fixer's commits on the PR's head
-    in its fix checkout, the round's synthetic number is LocalWorkNumber(Work,
-    Round), and its scratch directory goes in ScratchRoot, the PR work's folder,
-    which such a round needs.
+    LocalCase is one round of the factory's local review: magnum's full review
+    of a change in the task's copy, as a blind dry run, before any PR exists
+    (docs/superpowers/specs/2026-11-03-factory-design.md, section 6.5). Checkout
+    is the copy, BaseSHA and HeadSHA the change's ends, Branch its branch,
+    Title (with the Jira key), Body and TicketMD what the judge reads from
+    files instead of GitHub; Body is the factory's own plan, not a person's
+    description, and AnswersMD the operator's answers to the factory's
+    questions (the task's answers.md, "" when it has none), the only statement
+    of intent a person made: they follow the ticket in the ticket file under
+    one fixed heading. Watch is the repository's [[watch]], whose review roles
+    round 1 runs, Roles the roles of this round and Round its number, from 1.
+    TaskID is the task whose change it is and Repo its repository (owner/name):
+    the round's synthetic PR number (LocalNumber) and its scratch directory
+    (LocalRoot) come from them. Base is the base branch ("" = master), Env the
+    round's environment (engine.LocalRound.Env): the factory gives the copy's,
+    the one its agents get in it; the replay of a local case (RunCase) the
+    per-PR worktree env of the synthetic number, never a copy's. The factory's
+    LocalReviewer takes it. A replay of the round as an eval case (RunCase
+    of a local case) sets ScratchRoot, where the round's scratch directory
+    goes instead of the task's directory (LocalRoot), and NoNotes, which
+    withholds the repository notes (Options.NoNotes); the factory sets neither.
+    Remerge marks the factory's narrow round of a base merge: HeadSHA merges
+    the base into a head the local review passed, Roles holds the judge alone,
+    and it takes RemergeDiff, the merge's remerge diff the factory made in a
+    repository of its own (gitx.Isolated: none of the copy's attributes or merge
+    drivers apply), as the diff and the review boundary; RunLocal writes it
+    as the round's remerge.diff (engine.LocalRound.RemergeFile), and a narrow
+    round without it never starts. Work, in place of TaskID, marks a fix cycle's
+    local round on a PR's fix work (DECISIONS "A fix cycle's local rounds"):
+    the change is the fixer's commits on the PR's head in its fix checkout,
+    the round's synthetic number is LocalWorkNumber(Work, Round), and its
+    scratch directory goes in ScratchRoot, the PR work's folder, which such a
+    round needs. PR is the number of the real PR of Repo whose work the round
+    reviews (a fix cycle's, a published task's; 0 for none): RunLocal starts
+    no round with a role of the kind that PR's Codex flag in the live registry
+    names (DECISIONS "The factory never runs Codex on a PR magnum flagged"),
+    whatever asked for it.
 
 type LocalFinding struct {
 	Severity, Title, Path    string
@@ -14573,6 +14586,7 @@ type LocalResult struct {
 	Number                      int
 	Tag, Scratch                string
 	Refused                     string
+	RefusedRole, RefusedRun     string
 	Missing                     []string
 	MissingStatus               map[string]string
 	MissingDetail               string
@@ -14589,14 +14603,15 @@ type LocalResult struct {
     counts of the earlier findings still open, the findings themselves, and the
     round's number. Number, Tag and Scratch are the round's synthetic PR number,
     its agents' tag and its scratch directory; Refused the agent kind whose
-    provider refused the round (OutcomeRefused: "codex" for a Codex warning);
-    Missing the reviewer roles whose report the judge went without (a lost pane,
-    a timeout), MissingStatus each one's report status (a pipeline report
-    status, or the health kind its pane showed: usage_limit, login_required,
-    ...), and MissingDetail the report detail of the first of them, in name
-    order, that carries its pane's error line (an agent that died at its launch:
-    agents.PaneErrorOf reads it), "" when none does; Error why a round that did
-    not finish ended, in the round's words.
+    provider refused the round (OutcomeRefused: "codex" for a Codex warning),
+    RefusedRole and RefusedRun the role and the run it refused ("" when the
+    round does not say); Missing the reviewer roles whose report the judge went
+    without (a lost pane, a timeout), MissingStatus each one's report status (a
+    pipeline report status, or the health kind its pane showed: usage_limit,
+    login_required, ...), and MissingDetail the report detail of the first of
+    them, in name order, that carries its pane's error line (an agent that died
+    at its launch: agents.PaneErrorOf reads it), "" when none does; Error why a
+    round that did not finish ended, in the round's words.
 
 func ParseLocalResult(data []byte) LocalResult
     ParseLocalResult reads a judge's result file (the skill's section 8 JSON)
@@ -15316,6 +15331,13 @@ func CheckPrompts(cfg *config.Config) error
     or the stage and its file. The fixer's prompt (a fix role's, fix.md: the
     fix job's agents.RoleData, never a task's) is rendered as magnum's daemon
     renders its own fix role's (fixerCheckData).
+
+func CodexFlagLines(ctx context.Context, cfg *config.Config, reg *registry.Registry, m Magnum) []string
+    CodexFlagLines are the PRs whose fix work the factory runs no Codex on,
+    in words, for `magnum factory status`: each PR work of reg whose PR magnum
+    flagged (m's CodexFlags; none without m, or when its registry cannot be
+    read) or whose work the factory marked ("example/shop#7: Codex flagged ·
+    judge claude-judge"), the judge being the watch's judge_fallback of cfg.
 
 func ConfirmSentence(t registry.Task, frees string, starts string) string
     ConfirmSentence is the y/N question of the ready card's push: the branch it
@@ -16717,6 +16739,7 @@ type Magnum interface {
 	FixRecords(ctx context.Context, refs []PRRef) (map[PRRef]FixRecord, error)
 	FirstPostedRound(ctx context.Context, ref PRRef, since time.Time) (PostedRound, bool, error)
 	CodexOverrule(ctx context.Context) (time.Time, error)
+	CodexFlags(ctx context.Context, refs []PRRef) (map[PRRef]engine.CodexFlag, error)
 }
     Magnum is the review daemon as the factory sees it: busy while its real
     rounds in flight and due fill its limit (max_concurrent_reviews), so a
@@ -16729,7 +16752,9 @@ type Magnum interface {
     task's local review reads (escapes.go), and of your overrule of Codex's
     reading (CodexOverrule: `magnum resume --tool codex`, zero for none),
     which the local review's and the stages' waits on Codex's reading honor,
-    as magnum's caps do (runtime.CodexOverrule).
+    as magnum's caps do (runtime.CodexOverrule), and of the PRs' Codex flags
+    (CodexFlags: store.KVPRCodexFlag, by PR; a read that fails is an error),
+    which keep the flagged kind off a PR's work (codex_off.go).
 
 func NewMagnum(l paths.Layout, cfg *config.Config) Magnum
     NewMagnum is magnum's review daemon of layout l, configured by cfg, as the
@@ -17055,6 +17080,14 @@ type PRState struct {
 	Files         []string
 	DeployingHead bool
 	Stagings      []engine.StagingEnv
+
+	// CodexFlag is the PR's Codex flag in one cell, in engine.CodexFlag's
+	// words: magnum's (Short: "Codex flagged · judge claude-judge"), else,
+	// for a PR the factory fixes, the factory's own mark on its work
+	// ("Codex flagged by the factory · judge claude-judge"); "" for none.
+	// The factory screen's row says it, as the board's does; it never
+	// reaches GitHub.
+	CodexFlag string
 	// Has unexported fields.
 }
     PRState is what magnum's registry says of a factory PR (Magnum.PRStates).
@@ -17786,6 +17819,9 @@ type Runtime interface {
 	TidyFixer(ctx context.Context, work int64) error
 	SweepScratch(ctx context.Context, checkouts []string) error
 	UseHookSocket(path string)
+	// GuardFixers gives the runtime the engine's check that every fixer
+	// start, resume, compaction and prompt asks first (New: fixerMay).
+	GuardFixers(g runtime.FixerGuard)
 	Wake(ctx context.Context, ev agenthooks.Event)
 	WaitWakes()
 	Ended() <-chan struct{}
@@ -18710,6 +18746,10 @@ type PRWork struct {
 	FlippedAt, ImportedAt time.Time
 	WorkedAt              time.Time
 	Created, Updated      time.Time
+	// CodexMark is the factory's own mark on the PR's work after a refusal
+	// of one of its agents (pr_work.codex_mark: MarkCodex, SetCodexMark;
+	// nil for none), kept until magnum's Codex flag of the PR reads back.
+	CodexMark *fixwork.CodexMark
 }
     PRWork is the factory's record of the fix work on one of your PRs (pr_work):
     its repository (owner/name) and number, its task (0 for a PR no factory
@@ -18930,6 +18970,9 @@ func (r *Registry) CloseLoop(ctx context.Context, id int64, exit string) error
     that ended with another exit is ErrConflict, a missing one ErrNotFound,
     and exit must be one of the exits.
 
+func (r *Registry) CodexMarked(ctx context.Context) ([]PRWork, error)
+    CodexMarked are the PR work rows with a Codex mark, by id.
+
 func (r *Registry) CompleteRequest(ctx context.Context, id int64, state, result string) error
     CompleteRequest marks a pending request done or failed with a result
     message. Completing a request twice is ErrConflict.
@@ -19041,11 +19084,22 @@ func (r *Registry) LinkPR(ctx context.Context, l PRLink) error
 func (r *Registry) LinkedPR(ctx context.Context, taskID int64) (PRLink, error)
     LinkedPR returns the PR of a task; a task without one is ErrNotFound.
 
+func (r *Registry) MarkCodex(ctx context.Context, id int64, m fixwork.CodexMark) (fixwork.CodexMark, bool, error)
+    MarkCodex writes m as PR work id's Codex mark when the row has none (the
+    first refusal stands) and returns the mark the row holds then, and whether
+    it is m, written now; a missing row is ErrNotFound.
+
 func (r *Registry) MarkDelivered(ctx context.Context, id int64, delivered string) error
     MarkDelivered settles an unknown entry as yes (the agent got the prompt),
     no (it did not) or abandoned (nobody knows, and nobody sends it again).
     Settling an entry with the verdict it already has is not an error;
     a different verdict is ErrConflict, and a missing entry ErrNotFound.
+
+func (r *Registry) NoteEffect(ctx context.Context, key, result string) error
+    NoteEffect records result on the begun effect under key, which stays begun:
+    what a later pass settles it by (the id of a request whose answer it waits
+    for). Noting an effect that is not begun is ErrConflict, and an unknown key
+    ErrNotFound; a BeginEffect that runs it again clears the note.
 
 func (r *Registry) OpenCycles(ctx context.Context) ([]Cycle, error)
     OpenCycles returns the review rounds that have not ended, a task's and a PR
@@ -19059,6 +19113,12 @@ func (r *Registry) OpenEffects(ctx context.Context) ([]Effect, error)
 func (r *Registry) OpenSuspension(ctx context.Context, taskID int64) (Suspension, error)
     OpenSuspension returns the task's open suspension; a task that is not
     suspended is ErrNotFound.
+
+func (r *Registry) PRTasks(ctx context.Context, repo string, number int) ([]Task, error)
+    PRTasks are the tasks of PR number of repo (owner/name, any case), by id:
+    those pr_links ties to it and the one its PR work names (task_id).
+    Both ways count: a published task's PR's work has no task_id of its own,
+    and pr_links holds the PR.
 
 func (r *Registry) PRWorkByID(ctx context.Context, id int64) (PRWork, error)
     PRWorkByID is PR work row id; ErrNotFound when there is none.
@@ -19207,6 +19267,10 @@ func (r *Registry) SeeFinding(ctx context.Context, cycleID int64, f Finding) (Fi
     findings stay so. f.TaskID may be left 0; f.Outcome, FirstCycle, LastCycle
     and Reopened are the registry's. A missing round is ErrNotFound.
 
+func (r *Registry) SetCodexMark(ctx context.Context, id int64, m *fixwork.CodexMark) error
+    SetCodexMark replaces PR work id's Codex mark with m (nil: none, once
+    magnum's flag of the PR reads back); a missing row is ErrNotFound.
+
 func (r *Registry) SetTracking(ctx context.Context, t Tracking) error
     SetTracking writes task t.TaskID's tracking row whole, replacing the one it
     had. A row needs its try's time; a missing task is ErrNotFound.
@@ -19260,6 +19324,11 @@ func (r *Registry) TaskEvents(ctx context.Context, taskID int64, kind string, li
     or a check of a task's own stage events, stays bounded by its kind and limit
     however long the task's log grows.
 
+func (r *Registry) TaskPRs(ctx context.Context, id int64) ([]TaskPR, error)
+    TaskPRs are the PRs task id is tied to, by repository and number: its
+    pr_links row and the PR works that name it (task_id); none for a task with
+    no PR.
+
 func (r *Registry) Tasks(ctx context.Context) ([]Task, error)
     Tasks returns every task, oldest first.
 
@@ -19292,6 +19361,11 @@ func (r *Registry) UnlinkKey(ctx context.Context, id int64, key string) error
     UnlinkKey takes key back from task id (Jira refused a key LinkKey gave it),
     compare-and-set: a task that holds another key, or none, is no change.
     The key is then free for another task. A missing task is ErrNotFound.
+
+func (r *Registry) UnmarkedTaskPRs(ctx context.Context) ([]TaskPR, error)
+    UnmarkedTaskPRs are the PRs of the tasks that hold work (not done or
+    stopped) and Codex may still work on (codex_never not set), each task once
+    per PR it is tied to, by task: the tasks a flag of their PR marks.
 
 func (r *Registry) UpdatePRWork(ctx context.Context, id int64, from []string, to string, set func(*PRWorkUpdate)) error
     UpdatePRWork changes PR work row id: its phase moves to `to` (with phase_at;
@@ -19420,6 +19494,13 @@ type Task struct {
 	Created, Updated time.Time
 }
     Task is one piece of work: a Jira key or a free prompt, taken to a PR.
+
+type TaskPR struct {
+	TaskID int64
+	Repo   string
+	Number int
+}
+    TaskPR is a task tied to a PR: by pr_links, or by its PR work's task_id.
 
 type TaskUpdate struct {
 	// Has unexported fields.
@@ -19923,6 +20004,14 @@ type FixerContinue struct {
     and marker are the new run's) and Record, the lane's record of the new run
     before its prompt goes out.
 
+type FixerGuard func(ctx context.Context, work int64, role config.Role) error
+    FixerGuard is the engine's last check before the fixer of PR work work
+    starts, resumes, is compacted or gets a prompt (DECISIONS "The factory never
+    runs Codex on a PR magnum flagged"): nil when role may work on the PR,
+    a *WaitError while that cannot be read (the step waits), and any other
+    error when role's kind never works on the PR again (the step does not run,
+    and the error says why).
+
 type FixerLeft struct {
 	Work int64
 	Key  string
@@ -20171,6 +20260,12 @@ func (r *Runtime) FreshFixer(ctx context.Context, work int64, role config.Role) 
     as the engine's quitToRenew. Errors fail the fresh start: herdr still
     lists an agent in the pane, which a start would adopt (agents.ErrBusy),
     and no pane to start in (ErrFixerGone).
+
+func (r *Runtime) GuardFixers(g FixerGuard)
+    GuardFixers sets the check that StartFixer, ResumeFixer, PromptFixer,
+    ContinueFixer, FreshFixer and CompactFixer ask before anything else (the
+    engine sets it once it is built), so a fixer of a kind off its PR's work
+    never starts there, whichever step of the fix lane asks; nil checks nothing.
 
 func (r *Runtime) HerdrUp(ctx context.Context) error
     HerdrUp asks the factory's herdr session whether it answers (a snapshot):
@@ -21315,6 +21410,11 @@ type FixLoop struct {
 	// record says.
 	Unstarted bool
 	StartWait string
+	// CodexMark is the factory's own Codex mark on the PR's work
+	// (pr_work.codex_mark, fixwork.ParseCodexMark; nil for none, and in a
+	// registry older than the column), kept until magnum's flag of the PR
+	// reads back: the factory screen names it as the PR's flag.
+	CodexMark *fixwork.CodexMark
 }
     FixLoop is the factory's fix work on one of your PRs, as a reader of the
     PR's fix data shows it: the PR, its PR work row (Work, its id), where the
@@ -23233,6 +23333,32 @@ func ReadCallReport(f fs.File, path, runID string, ended time.Time) (CallReport,
     ended (zero: not known), and the file's time. ok is false when it does not
     read, or is not that run's report (one report per head: a later run at the
     head rewrote it).
+
+type CodexMark struct {
+	Kind    string    `json:"kind"`
+	Role    string    `json:"role,omitempty"`
+	Run     string    `json:"run,omitempty"`
+	Head    string    `json:"head,omitempty"`
+	Detail  string    `json:"detail,omitempty"`
+	At      time.Time `json:"at"`
+	Request int64     `json:"request,omitempty"`
+	Refused string    `json:"refused,omitempty"`
+}
+    CodexMark is the factory's own mark on a PR's fix work (DECISIONS "The
+    factory never runs Codex on a PR magnum flagged"): an agent of the PR's work
+    whose provider refused it (Kind: "codex" for a Codex cybersecurity warning;
+    the refused Role and Run, the Head it worked on, the refusal's line in
+    Detail, and when, At), kept in the PR work's row (pr_work.codex_mark) until
+    magnum's Codex flag of the PR is read back, so no loop, restart or tick runs
+    that kind on the PR meanwhile. Request is the id of the factory's request
+    to magnum to flag the PR (the engine's codex-flag request; 0 while none was
+    enqueued, which the factory sends again), and Refused magnum's answer when
+    it did not flag the PR (said once; the mark stays, and the work needs you).
+
+func ParseCodexMark(raw string) *CodexMark
+    ParseCodexMark reads a pr_work.codex_mark value: "" is no mark (nil);
+    a value that does not parse is a mark of Codex still, as a Codex flag record
+    that cannot be read is a flag: the account's rule fails closed.
 
 type Conflict struct {
 	Base, SHA string

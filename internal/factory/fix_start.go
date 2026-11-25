@@ -103,6 +103,19 @@ func (e *Engine) startFix(ctx context.Context, w registry.PRWork) bool {
 		e.alert(ctx, w.TaskID, workKey(w)+": no fixer starts: "+why)
 		return false
 	}
+	// codex_off.go: a fixer of a kind off the PR's work (its Codex flag, the
+	// factory's mark, a marked task's) never starts on it, and no fixer of
+	// another kind can take its work: the fix is dropped, naming the flag,
+	// and you are told; while the flag cannot be read, the fix waits in line.
+	switch why, hold := e.fixerOff(ctx, ref, run.role); {
+	case why != "":
+		e.dropQueued(ctx, w, why)
+		e.alert(ctx, w.TaskID, workKey(w)+": no fixer starts: "+why)
+		return false
+	case hold != "":
+		e.fixNote(ctx, w, "codex flag unread", "the fix waits: "+hold)
+		return false
+	}
 	// The fixer's kind paused (a usage limit, a logout, an overload): the
 	// start waits it out in line, taking no lease, which would hold
 	// magnum's rounds for the pause's hours (the engine's held paused fix,

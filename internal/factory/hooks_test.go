@@ -22,6 +22,30 @@ import (
 	"github.com/zhuravel/magnum/internal/paths"
 )
 
+// GuardFixers keeps the engine's check of the fixers (New's), which the
+// fake's fixer starts and prompts ask first, as the runtime's do.
+func (f *fakeRuntime) GuardFixers(g runtime.FixerGuard) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.guard = g
+}
+
+// fixerGuard is the check New gave the runtime.
+func (f *fakeRuntime) fixerGuard() runtime.FixerGuard {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.guard
+}
+
+// mayFixer asks the engine's check of role on PR work work, as the
+// runtime's fixer steps do; nil without one.
+func (f *fakeRuntime) mayFixer(ctx context.Context, work int64, role config.Role) error {
+	if g := f.fixerGuard(); g != nil {
+		return g(ctx, work, role)
+	}
+	return nil
+}
+
 // UseHookSocket records the socket the panes are to name.
 func (f *fakeRuntime) UseHookSocket(path string) {
 	f.mu.Lock()

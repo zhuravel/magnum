@@ -344,6 +344,14 @@ type PRState struct {
 	Files         []string
 	DeployingHead bool
 	Stagings      []engine.StagingEnv
+
+	// CodexFlag is the PR's Codex flag in one cell, in engine.CodexFlag's
+	// words: magnum's (Short: "Codex flagged · judge claude-judge"), else,
+	// for a PR the factory fixes, the factory's own mark on its work
+	// ("Codex flagged by the factory · judge claude-judge"); "" for none.
+	// The factory screen's row says it, as the board's does; it never
+	// reaches GitHub.
+	CodexFlag string
 }
 
 // decision is GitHub's review decision of v as magnum last read it (its
@@ -679,6 +687,11 @@ func (m *magnumRegistry) fillPR(ctx context.Context, st *store.Store, v *PRState
 		return err
 	}
 	v.owned = fixwork.FactoryFixes(raw, owned) // the factory's loop is read for all such PRs at once: fillFactoryFixes
+	if raw, flagged, err := st.GetKV(ctx, store.KVPRCodexFlag(pr.ID)); err != nil {
+		return err
+	} else if flagged { // codex_off.go: a record that does not parse is a flag still
+		v.CodexFlag = engine.ParseCodexFlag(raw).Short()
+	}
 	if err := m.fillOpen(ctx, st, v, repo, pr, pass); err != nil {
 		return err
 	}
@@ -841,6 +854,10 @@ func (m *magnumRegistry) fillFactoryFixes(ctx context.Context, st *store.Store, 
 		v.FixUnread, v.FixOff, v.FixHeld, v.Defaults = loop.Unread, loop.Off != nil, loop.Starts(), loop.Defaults
 		if v.State != store.PRNeedsAttention { // magnum's row holds none: the screens' d lifts the one the factory kept
 			v.KeptAttention = loop.KeptAttention()
+		}
+		if v.CodexFlag == "" && loop.CodexMark != nil { // codex_off.go: the factory's own mark, until magnum's flag reads back
+			o := prOff{ref: v.Ref, mark: loop.CodexMark}
+			v.CodexFlag = o.short(fallbackName(m.cfg, v.Ref.Repo, o))
 		}
 		if loop.Running() {
 			v.Fix, v.Fixing = loop.State(m.fixerRole(v.Ref.Repo)), true
@@ -1418,6 +1435,57 @@ func (m *magnumRegistry) FirstPostedRound(ctx context.Context, ref PRRef, since 
 			Title: f.Title})
 	}
 	return out, true, nil
+}
+
+// CodexFlags reads refs' Codex flags in magnum's registry
+// (store.KVPRCodexFlag), in one opening, read only (codex_off.go): a record
+// that cannot be parsed is a flag still (engine.ParseCodexFlag); a
+// repository or a PR magnum does not know, and no registry, hold none, as
+// evalrun reads an eval case's PR; a read that fails is an error, which the
+// factory takes as a hold of the PR's Codex work, never as no flag.
+func (m *magnumRegistry) CodexFlags(ctx context.Context, refs []PRRef) (map[PRRef]engine.CodexFlag, error) {
+	out := map[PRRef]engine.CodexFlag{}
+	if len(refs) == 0 {
+		return out, nil
+	}
+	st, err := m.open()
+	if st == nil || err != nil {
+		return out, err
+	}
+	defer st.Close()
+	repos := map[string]*store.Repo{}
+	for _, ref := range refs {
+		key := strings.ToLower(ref.Repo)
+		repo, seen := repos[key]
+		if !seen {
+			r, err := st.RepoByFullName(ctx, ref.Repo)
+			switch {
+			case errors.Is(err, store.ErrNotFound):
+			case err != nil:
+				return nil, fmt.Errorf("magnum's registry: %w", err)
+			default:
+				repo = &r
+			}
+			repos[key] = repo
+		}
+		if repo == nil {
+			continue
+		}
+		pr, err := st.PRByRepoNumber(ctx, repo.ID, ref.Number)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		} else if err != nil {
+			return nil, fmt.Errorf("magnum's registry: %w", err)
+		}
+		raw, ok, err := st.GetKV(ctx, store.KVPRCodexFlag(pr.ID))
+		if err != nil {
+			return nil, fmt.Errorf("magnum's registry: %w", err)
+		}
+		if ok {
+			out[ref] = engine.ParseCodexFlag(raw)
+		}
+	}
+	return out, nil
 }
 
 // CodexOverrule is when you last overruled Codex's reading at a [usage] cap

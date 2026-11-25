@@ -153,6 +153,9 @@ func (f *fakeRuntime) newFixerRunLocked() (string, string) {
 }
 
 func (f *fakeRuntime) StartFixer(ctx context.Context, s runtime.FixerStart) (runtime.FixerTurn, error) {
+	if err := f.mayFixer(ctx, s.Work, s.Role); err != nil {
+		return runtime.FixerTurn{}, err
+	}
 	f.mu.Lock()
 	on := f.fixer.onStart
 	f.mu.Unlock()
@@ -204,7 +207,10 @@ func (f *fakeRuntime) promptFixer(ctx context.Context, s runtime.FixerStart) (ru
 // than the resume's role is renewed (parked first, Renewed), as the
 // runtime's, and acts as the resume's identity from then on (unless
 // renewStale).
-func (f *fakeRuntime) ResumeFixer(_ context.Context, r runtime.FixerResume) (runtime.FixerResumed, error) {
+func (f *fakeRuntime) ResumeFixer(ctx context.Context, r runtime.FixerResume) (runtime.FixerResumed, error) {
+	if err := f.mayFixer(ctx, r.Work, r.Role); err != nil {
+		return runtime.FixerResumed{}, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.fixer.calls = append(f.fixer.calls, "resume")
@@ -241,6 +247,9 @@ func (f *fakeRuntime) ResumeFixer(_ context.Context, r runtime.FixerResume) (run
 // kind's pause, unless its pane acts as another identity than the role's
 // now (ErrFixerIdentity, nothing sent: refused), as the runtime's.
 func (f *fakeRuntime) PromptFixer(ctx context.Context, s runtime.FixerStart) (runtime.FixerTurn, error) {
+	if err := f.mayFixer(ctx, s.Work, s.Role); err != nil {
+		return runtime.FixerTurn{}, err
+	}
 	f.mu.Lock()
 	f.fixer.calls = append(f.fixer.calls, "prompt")
 	if w := f.pauses[s.Role.AgentKind()]; w != nil {
@@ -295,7 +304,10 @@ func (f *fakeRuntime) CompactFixer(ctx context.Context, _ int64, _ string) error
 
 // FreshFixer starts the fake fixer fresh, or answers freshErr, or finds it
 // would not quit (notQuit: fresh false, no error).
-func (f *fakeRuntime) FreshFixer(_ context.Context, work int64, role config.Role) (bool, error) {
+func (f *fakeRuntime) FreshFixer(ctx context.Context, work int64, role config.Role) (bool, error) {
+	if err := f.mayFixer(ctx, work, role); err != nil {
+		return false, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.fixer.calls = append(f.fixer.calls, "fresh")
@@ -335,6 +347,9 @@ func (f *fakeRuntime) paneReads() []time.Time {
 // kind, its pane acts as another identity than the role's now
 // (ErrFixerIdentity), or the mark cannot be written (markErr).
 func (f *fakeRuntime) ContinueFixer(ctx context.Context, c runtime.FixerContinue) (runtime.FixerTurn, error) {
+	if err := f.mayFixer(ctx, c.Work, c.Role); err != nil {
+		return runtime.FixerTurn{}, err
+	}
 	f.mu.Lock()
 	f.fixer.calls = append(f.fixer.calls, "continue")
 	may, on := f.fixer.mayStart, f.fixer.onContinue

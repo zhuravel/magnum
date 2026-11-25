@@ -60,7 +60,11 @@ import (
 // the change is the fixer's commits on the PR's head in its fix checkout,
 // the round's synthetic number is LocalWorkNumber(Work, Round), and its
 // scratch directory goes in ScratchRoot, the PR work's folder, which such a
-// round needs.
+// round needs. PR is the number of the real PR of Repo whose work the round
+// reviews (a fix cycle's, a published task's; 0 for none): RunLocal starts
+// no round with a role of the kind that PR's Codex flag in the live
+// registry names (DECISIONS "The factory never runs Codex on a PR magnum
+// flagged"), whatever asked for it.
 type LocalCase struct {
 	Checkout, BaseSHA, HeadSHA, Branch, Title, Body, TicketMD, AnswersMD string
 	Watch                                                                config.Watch
@@ -69,6 +73,7 @@ type LocalCase struct {
 	TaskID                                                               int64
 	Work                                                                 int64
 	Repo, Base                                                           string
+	PR                                                                   int
 	Env                                                                  map[string]string
 	ScratchRoot                                                          string
 	NoNotes                                                              bool
@@ -112,7 +117,9 @@ func (e *ConfigError) Error() string { return e.Key + ": " + e.Why }
 // open, the findings themselves, and the round's number. Number, Tag and
 // Scratch are the round's synthetic PR number, its agents' tag and its
 // scratch directory; Refused the agent kind whose provider refused the
-// round (OutcomeRefused: "codex" for a Codex warning); Missing the reviewer
+// round (OutcomeRefused: "codex" for a Codex warning), RefusedRole and
+// RefusedRun the role and the run it refused ("" when the round does not
+// say); Missing the reviewer
 // roles whose report the judge went without (a lost pane, a timeout),
 // MissingStatus each one's report status (a pipeline report status, or the
 // health kind its pane showed: usage_limit, login_required, ...), and
@@ -130,6 +137,7 @@ type LocalResult struct {
 	Number                      int
 	Tag, Scratch                string
 	Refused                     string
+	RefusedRole, RefusedRun     string
 	Missing                     []string
 	MissingStatus               map[string]string
 	MissingDetail               string
@@ -406,6 +414,9 @@ func RunLocal(ctx context.Context, d Deps, c LocalCase) (LocalResult, error) {
 	case c.Remerge && c.RemergeDiff == "":
 		return LocalResult{}, errors.New("evalrun: a base merge's narrow round needs the merge's remerge diff, which its judge reviews")
 	}
+	if err := localFlagRefusal(ctx, d, c, owner, name); err != nil {
+		return LocalResult{}, err
+	}
 	id, err := LocalIdentity(d.Config, &c.Watch)
 	if err != nil {
 		return LocalResult{}, err
@@ -474,7 +485,7 @@ func RunLocal(ctx context.Context, d Deps, c LocalCase) (LocalResult, error) {
 		out.Outcome, out.Error = pipeline.OutcomeError, runErr.Error()
 	}
 	if res.Refusal != nil {
-		out.Refused = res.Refusal.Kind
+		out.Refused, out.RefusedRole, out.RefusedRun = res.Refusal.Kind, res.Refusal.Role, res.Refusal.RunID
 	}
 	for role, rep := range res.Reports {
 		if rep.Status != pipeline.ReportOK {
@@ -504,6 +515,40 @@ func RunLocal(ctx context.Context, d Deps, c LocalCase) (LocalResult, error) {
 	parsed := ParseLocalResult(data)
 	out.Verdict, out.Counts, out.OpenCounts, out.Findings = parsed.Verdict, parsed.Counts, parsed.OpenCounts, parsed.Findings
 	return out, nil
+}
+
+// localFlagRefusal is why local round c, of the real PR c.PR's work, does
+// not start (nil when it may, and for a round that names no PR): one of its
+// roles runs on the agent kind the PR's Codex flag in the live registry
+// names (prFlag: a record that cannot be parsed is Codex's), or the
+// registry cannot say whether the PR is flagged while one of its roles runs
+// on Codex. It is the last check before the round's panes start, whatever
+// asked for the round (DECISIONS "The factory never runs Codex on a PR
+// magnum flagged").
+func localFlagRefusal(ctx context.Context, d Deps, c LocalCase, owner, name string) error {
+	if c.PR <= 0 {
+		return nil
+	}
+	w := c.Watch
+	if len(c.Roles) > 0 {
+		w.Roles = slices.Clone(c.Roles)
+	}
+	roles := d.Config.RolesFor(&w)
+	f, flagged, err := prFlag(ctx, d, owner, name, c.PR)
+	kind := config.KindCodex
+	if flagged {
+		kind = cmp.Or(f.Kind, config.KindCodex)
+	}
+	i := slices.IndexFunc(roles, func(r config.Role) bool { return r.AgentKind() == kind })
+	switch {
+	case i < 0 || (err == nil && !flagged):
+		return nil
+	case err != nil:
+		return fmt.Errorf("evalrun: local round %d of %s does not start: whether Codex flagged %s#%d cannot be read (%w), and its %s runs on Codex",
+			c.Round, c.owner(), c.Repo, c.PR, err, roles[i].Name)
+	}
+	return fmt.Errorf("evalrun: local round %d of %s does not start: its %s runs on %s, and %s#%d is flagged (%s): %s never works on it again",
+		c.Round, c.owner(), roles[i].Name, f.Who(), c.Repo, c.PR, f.Short(), f.Who())
 }
 
 // runLocalRound is the local round's engine (localRoundFunc): an app of cfg

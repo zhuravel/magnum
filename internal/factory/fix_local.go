@@ -597,18 +597,13 @@ func (e *Engine) tendLocalRound(ctx context.Context, w registry.PRWork, t fixerT
 
 // fixRoles are the roles of round `round` of a fix cycle's local review of
 // watch w's repository: the watch's review roles, without
-// [factory.local_review] later_without after the cycle's first.
-func (e *Engine) fixRoles(w *config.Watch, round int) []string {
-	var out []string
-	for _, r := range e.cfg.RolesFor(w) {
-		if round > 1 && slices.ContainsFunc(e.cfg.Factory.LocalReview.LaterWithout, r.Matches) {
-			continue
-		}
-		if !slices.Contains(out, r.Name) {
-			out = append(out, r.Name)
-		}
-	}
-	return out
+// [factory.local_review] later_without after the cycle's first, and none
+// of a kind off the PR's work (off: its Codex flag, the factory's mark, a
+// marked task's), the judge's place taken by the watch's judge_fallback of
+// another kind: the task's round's filter (localRoles, codex_off.go). gone
+// names a judge of an off kind no judge can replace: the round cannot run.
+func (e *Engine) fixRoles(w *config.Watch, round int, off []string) (roles []string, gone string) {
+	return e.localRoles(w, round, off, false)
 }
 
 // fixRoundWait is what a fix cycle's local round of roles waits for before
@@ -661,7 +656,18 @@ func (e *Engine) startFixRound(ctx context.Context, w registry.PRWork, t fixerTu
 	if p == nil {
 		round++
 	}
-	roles := e.fixRoles(watch, round)
+	off := e.prOffOf(ctx, PRRef{Repo: w.Repo, Number: w.Number}) // codex_off.go: the kinds that never work on the PR again
+	roles, gone := e.fixRoles(watch, round, off.kinds())
+	if gone != "" {
+		judge, _ := e.cfg.RoleByNameOrAlias(nil, gone)
+		e.stopLocal(ctx, w, t, "fix: the fix's local review cannot run: its judge "+e.refusal(off, judge)+", and no judge of another kind "+
+			"takes its place ([pipeline] judge_fallback, or the watch's): the fixer's commits are not pushed")
+		return
+	}
+	if e.runsCodex(roles) && off.held(config.KindCodex) { // the flag fails closed: a read that failed holds Codex's round
+		e.fixNote(ctx, w, "local wait: codex flag unread", "the fix's local round waits: "+heldWords(off))
+		return
+	}
 	what := e.fixRoundWait(ctx, roles)
 	drain := ""
 	if what != "" && e.drainsHeld() { // restart.go: a loop that waits on the drain holds none (DrainWait)
@@ -684,7 +690,9 @@ func (e *Engine) startFixRound(ctx context.Context, w registry.PRWork, t fixerTu
 			e.fixNote(ctx, w, "local cycle", "the fix's local round cannot begin its cycle ("+err.Error()+"): the next tick tries again")
 			return
 		}
-		hash, err := LocalJudgePromptHash(e.cfg, e.d.ReviewCandidate, watch)
+		judged := *watch // the round's own judge: the fallback's on a flagged PR, as magnum's judge of it is
+		judged.Roles = roles
+		hash, err := LocalJudgePromptHash(e.cfg, e.d.ReviewCandidate, &judged)
 		if err != nil {
 			e.log.Warn("fix lane: hash a local round's judge prompt; its request names none", "work", w.ID, "err", err)
 		}
@@ -700,7 +708,7 @@ func (e *Engine) startFixRound(ctx context.Context, w registry.PRWork, t fixerTu
 	fc := e.turnCheckout(w, t)
 	c := evalrun.LocalCase{Checkout: t.CheckoutPath, BaseSHA: lc.from(), HeadSHA: p.Head, Branch: run.pr.HeadRef,
 		Title: fmt.Sprintf("%s#%d", w.Repo, w.Number), Body: fixLocalBody(run.pr, lc), Watch: *watch, Roles: roles, Round: p.N,
-		Work: w.ID, Repo: w.Repo, Base: run.pr.BaseRef, Env: fc.Env, ScratchRoot: filepath.Join(e.workDir(w), "local-review")}
+		Work: w.ID, Repo: w.Repo, PR: w.Number, Base: run.pr.BaseRef, Env: fc.Env, ScratchRoot: filepath.Join(e.workDir(w), "local-review")}
 	if lc.Merge != "" { // U1: the fixer's merge of the base, its resolution in the remerge diff
 		diff, err := e.fixRemergeDiff(ctx, t.CheckoutPath, lc)
 		if err != nil { // more review, never less: from the cycle's base, the base's side included
@@ -760,7 +768,8 @@ func (e *Engine) workCycle(ctx context.Context, w registry.PRWork, head string) 
 // its cycle, or not at all.
 func (e *Engine) launchFixRound(ctx context.Context, w registry.PRWork, p localPass, round int, c evalrun.LocalCase, release func()) {
 	rctx, cancel := context.WithTimeout(e.bgCtx, e.roundCap)
-	r := &localRound{cycle: p.Cycle, n: p.N, round: round, done: make(chan struct{}), cancel: cancel}
+	r := &localRound{cycle: p.Cycle, n: p.N, round: round, done: make(chan struct{}), cancel: cancel, repo: w.Repo, pr: w.Number,
+		roles: slices.Clone(c.Roles)}
 	e.reviewMu.Lock()
 	e.fixReviews[w.ID] = r
 	e.reviewMu.Unlock()
@@ -773,8 +782,16 @@ func (e *Engine) launchFixRound(ctx context.Context, w registry.PRWork, p localP
 		defer close(r.done)
 		defer cancel()
 		defer release()
-		res, err := e.runFixRound(rctx, w, c)
 		bg := context.Background()
+		// codex_off.go: the last check before its panes start, whatever started it: a kind off the PR's work since
+		// the round's start, or a flag that cannot be read for its Codex roles, and it writes nothing and runs again
+		if why := e.roundOff(rctx, w.Repo, w.Number, c.Roles); why != "" {
+			r.drained = true
+			e.event(bg, w.TaskID, "fix.local_round", registry.PhaseFail, fmt.Sprintf("%s: round %d of the fix's local review does not start: %s; "+
+				"it runs again once it may", key, round, why))
+			return
+		}
+		res, err := e.runFixRound(rctx, w, c)
 		switch {
 		case e.bgCtx.Err() != nil || r.stopped.Load():
 			r.drained = true
@@ -852,6 +869,8 @@ func (e *Engine) decideLocal(ctx context.Context, w registry.PRWork, t fixerTurn
 	round := len(lc.Rounds)
 	key := workKey(w)
 	switch {
+	case res.Outcome == pipeline.OutcomeRefused: // codex_off.go: the PR is flagged at once, its words the flag's
+		e.refusedLocal(ctx, w, t, lc, at, p, res, round)
 	case head != p.Head:
 		if !e.endLocalCycle(ctx, w, at, p.Head, registry.ExitUnavailable) {
 			return

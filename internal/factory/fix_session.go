@@ -823,9 +823,15 @@ func (e *Engine) tendHeld(ctx context.Context, w registry.PRWork) {
 // (EventHooksTrust) is a fix.blocked event naming the PR and the dialog's
 // line, with an alert, once per blocked spell (the runtime says each spell
 // once). The loop stays at work: its timeout bounds it, and the time-up
-// line waits for no dialog. Every other event of a fixer's is its run's
+// line waits for no dialog. A refusal (EventRefused: a Codex cybersecurity
+// warning) marks the PR's work and asks magnum to flag the PR
+// (workRefused, codex_off.go). Every other event of a fixer's is its run's
 // state, which the lane reads at the next tick.
 func (e *Engine) fixObserved(ctx context.Context, ev runtime.Event) {
+	if ev.Kind == runtime.EventRefused {
+		e.workRefused(ctx, ev)
+		return
+	}
 	if ev.Kind != runtime.EventBlocked && ev.Kind != runtime.EventHooksTrust {
 		return
 	}

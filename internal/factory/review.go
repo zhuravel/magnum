@@ -244,7 +244,9 @@ type ReviewSummary struct {
 // stopped when the factory ended it (the task stopped being live: nothing
 // of it is read), and what it ended with (written before done closes): a
 // result the round's goroutine wrote to the task's directory, or drained,
-// the daemon stopping it, or err, its result that could not be written.
+// the daemon stopping it, or err, its result that could not be written. A
+// fix cycle's round keeps its PR (repo, pr) and its roles, which the tick
+// checks against the PR's Codex flag while it runs (cancelOffRounds).
 type localRound struct {
 	cycle    int64
 	n, round int
@@ -253,6 +255,9 @@ type localRound struct {
 	stopped  atomic.Bool
 	drained  bool
 	err      error
+	repo     string
+	pr       int
+	roles    []string
 }
 
 func (r *localRound) ended() bool {
@@ -683,8 +688,13 @@ func (b *beforeListing) names(p string) bool {
 // the task's copy, the factory's checks of the head, magnum's real rounds
 // (Magnum.Busy: in flight and due, at its limit; its registry that cannot be read is a
 // wait too, with why), and, when the round runs a Codex role, Codex at or
-// past [usage] codex_soft, and magnum's review session that does not
-// answer (reviewHerdrDown). who and what are the task's wait.
+// past [usage] codex_soft, for a round of the task's published PR a role
+// of a kind off the PR's work (roundOff: magnum's flag, the factory's mark
+// on the PR's work, a marked task's, not the task's own mark alone, which
+// its roles went by; or a flag that cannot be read for a Codex role: the
+// tick marks the task, and the round runs without that kind), and magnum's
+// review session that does not answer (reviewHerdrDown). who and what are
+// the task's wait.
 func (e *Engine) reviewWait(ctx context.Context, t registry.Task, roles []string) (who, what string, err error) {
 	if who, what, ok := e.mayLaunch(); !ok {
 		return who, what, nil
@@ -717,6 +727,9 @@ func (e *Engine) reviewWait(ctx context.Context, t registry.Task, roles []string
 		if what := e.codexSoft(ctx); what != "" {
 			return waitUsage, what, nil
 		}
+	}
+	if why := e.roundOff(ctx, t.Repo, t.PRNumber, roles); why != "" { // codex_off.go: a round of a real PR, every source read
+		return waitReview, "the local review's round waits: " + why, nil
 	}
 	if what := e.reviewHerdrDown(ctx); what != "" {
 		return HoldHerdr, what, nil
@@ -824,38 +837,27 @@ func (e *Engine) readOverrule(ctx context.Context) (time.Time, error) {
 // and magnum's judge_fallback takes the Codex judge's place; in a second
 // opinion (second), the fallback takes it too, and the Codex reviewers
 // stay. A Codex-never task's judge that cannot be replaced so is a
-// needsYou.
+// needsYou. The filter is the one a fix cycle's local round runs too
+// (localRoles, codex_off.go); the task's mark is set from its PR's Codex
+// flag as well (codexPass).
 func (e *Engine) reviewRoles(t registry.Task, w *config.Watch, round int, second bool) ([]string, error) {
-	var out []string
-	for _, r := range e.cfg.RolesFor(w) {
-		if round > 1 && slices.ContainsFunc(e.cfg.Factory.LocalReview.LaterWithout, r.Matches) {
-			continue
-		}
-		if r.AgentKind() == config.KindCodex && (t.CodexNever || (second && r.Judge)) {
-			if !r.Judge {
-				continue // Codex never sees the task again
-			}
-			fb, ok := e.otherJudge(w)
-			switch {
-			case ok:
-				r = fb
-			case t.CodexNever:
-				return nil, needsYou{"Codex never works on " + TaskKey(t) + " again and the review's judge " + r.Name +
-					" runs on Codex: set [pipeline] judge_fallback (or the watch's) to a judge of another kind"}
-			} // a second opinion without its judge keeps the judge: secondRound drops it before
-		}
-		if !slices.Contains(out, r.Name) {
-			out = append(out, r.Name)
-		}
+	var off []string
+	if t.CodexNever {
+		off = []string{config.KindCodex}
+	}
+	out, gone := e.localRoles(w, round, off, second)
+	if gone != "" {
+		return nil, needsYou{"Codex never works on " + TaskKey(t) + " again and the review's judge " + gone +
+			" runs on Codex: set [pipeline] judge_fallback (or the watch's) to a judge of another kind"}
 	}
 	return out, nil
 }
 
-// otherJudge is the watch w's judge_fallback when it is an agent of another
-// kind than Codex: the judge that takes a Codex judge's place.
-func (e *Engine) otherJudge(w *config.Watch) (config.Role, bool) {
-	fb, ok := e.cfg.JudgeFallbackFor(w)
-	return fb, ok && fb.IsAgent() && fb.AgentKind() != config.KindCodex
+// otherJudge is the watch w's judge_fallback when it is an agent of a kind
+// not in avoid (otherJudgeOf, codex_off.go): the judge that takes the place
+// of a judge of such a kind (Codex's, for a second opinion).
+func (e *Engine) otherJudge(w *config.Watch, avoid ...string) (config.Role, bool) {
+	return otherJudgeOf(e.cfg, w, avoid...)
 }
 
 // roundJudge is the judge of a local round as its events and its wait name
@@ -925,7 +927,7 @@ func (e *Engine) localCase(t registry.Task, w config.Watch, c Copy, bh branchHea
 	}
 	return evalrun.LocalCase{Checkout: c.Path, BaseSHA: bh.Base, HeadSHA: bh.Head, Branch: t.Branch, Title: prTitle(t, repo.TitleFormat), Body: read(reportFile),
 		TicketMD: cmp.Or(read(ticketFile), read("prompt.md")), AnswersMD: read(answersFile), Watch: w, Roles: roles, Round: round, TaskID: t.ID, Repo: t.Repo, Base: baseOf(repo),
-		Env: maps.Clone(c.Env)}
+		Env: maps.Clone(c.Env), PR: t.PRNumber}
 }
 
 // launchRound runs local round lc of cycle cy off the loop, holding the
@@ -936,7 +938,9 @@ func (e *Engine) localCase(t registry.Task, w config.Watch, c Copy, bh branchHea
 // result goes to the task's directory as local-review-<n>.json, however it
 // ended: a round over its cap as a timeout, one that could not run as an
 // error, a panic too. A drain, or the factory stopping it (sweepRounds),
-// writes nothing: the round runs again in its cycle.
+// writes nothing: the round runs again in its cycle; so does a round of
+// the task's published PR that its last check before its panes start
+// refuses (roundOff: a role of a kind off the PR's work).
 func (e *Engine) launchRound(ctx context.Context, t registry.Task, cy registry.Cycle, lc evalrun.LocalCase, judge roundJudge, release func()) {
 	rctx, cancel := context.WithTimeout(e.bgCtx, e.roundCap)
 	r := &localRound{cycle: cy.ID, n: cy.N, round: lc.Round, done: make(chan struct{}), cancel: cancel}
@@ -957,6 +961,14 @@ func (e *Engine) launchRound(ctx context.Context, t registry.Task, cy registry.C
 		defer close(r.done)
 		defer cancel()
 		defer release()
+		// codex_off.go: the last check before its panes start, whatever chose its roles: a round of a real PR runs no
+		// role of a kind off the PR's work, nor of Codex while that cannot be read; it writes nothing and runs again
+		if why := e.roundOff(rctx, lc.Repo, lc.PR, lc.Roles); why != "" {
+			r.drained = true
+			e.event(context.Background(), t.ID, "review", registry.PhaseFail, fmt.Sprintf("round %d (cycle %d) does not start: %s; it runs again "+
+				"once it may", lc.Round, cy.N, why))
+			return
+		}
 		var res evalrun.LocalResult
 		var err error
 		func() {
@@ -1390,6 +1402,7 @@ func (e *Engine) roundUndecided(ctx context.Context, t registry.Task, cy registr
 		if err := e.markCodexNever(ctx, t, fmt.Sprintf("Codex refused round %d of the local review", round)); err != nil {
 			return true, err
 		}
+		_ = e.askTaskFlags(ctx, t, res.RefusedRole, res.RefusedRun, cy.HeadBefore) // codex_off.go: once per task and PR; a failure is said in its event
 		return again("refused", "was refused by Codex; Codex never works on "+TaskKey(t)+" again")
 	}
 	switch {

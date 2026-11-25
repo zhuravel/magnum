@@ -348,7 +348,8 @@ func publishedWait(t registry.Task, ref PRRef, st PRState, c prClock) prWait {
 // row says (rowWait). A PR the factory fixes whose loop cannot be read
 // (PRState.FixUnread) says so after it, on the long form and the help line,
 // and the defaults its fixers took (PRState.Defaults) end the long form, as
-// information, with their links (fixwork.DefaultsWords).
+// information, with their links (fixwork.DefaultsWords), and its Codex
+// flag (PRState.CodexFlag) ends both, as the board names it.
 func magnumWait(st PRState, n int, c prClock) prWait {
 	w := magnumWaitOf(st, n, c)
 	if st.FixUnread != "" {
@@ -360,6 +361,12 @@ func magnumWait(st PRState, n int, c prClock) prWait {
 	if len(st.Defaults) > 0 { // fix_defaults.go: the defaults the factory's fixers took, as information
 		w.on.Long = cmp.Or(w.on.Long, w.on.What) + " · " + fixwork.DefaultsWords(st.Defaults, fmt.Sprintf("%s#%d", st.Ref.Repo, n))
 		w.links = append(w.links, fixwork.DefaultLinks(st.Defaults)...)
+	}
+	if st.CodexFlag != "" { // codex_off.go: the PR's Codex flag, as the board's row says it
+		w.on.Long = cmp.Or(w.on.Long, w.on.What) + " · " + st.CodexFlag
+		if w.help != "" {
+			w.help += " · " + st.CodexFlag
+		}
 	}
 	return w
 }
