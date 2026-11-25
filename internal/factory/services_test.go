@@ -64,6 +64,7 @@ func (m *machine) dial(_ context.Context, _, addr string) (net.Conn, error) {
 // as in a daemon that just started, before its first answer. The test's
 // cleanup answers them, before the engine's stop waits for its probes.
 func (m *machine) holdDials(t *testing.T) {
+	t.Helper()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.held = make(chan struct{})
