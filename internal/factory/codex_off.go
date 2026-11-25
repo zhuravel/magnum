@@ -47,6 +47,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -543,10 +544,7 @@ func (e *Engine) tendCodexMarks(ctx context.Context, marked []registry.PRWork, f
 // (the flag cannot be read) cancels nothing: the round started on a read.
 func (e *Engine) cancelOffRounds(ctx context.Context) {
 	e.reviewMu.Lock()
-	rounds := make(map[int64]*localRound, len(e.fixReviews))
-	for id, r := range e.fixReviews {
-		rounds[id] = r
-	}
+	rounds := maps.Clone(e.fixReviews)
 	e.reviewMu.Unlock()
 	for id, r := range rounds {
 		if r.ended() || r.stopped.Load() || r.pr == 0 {

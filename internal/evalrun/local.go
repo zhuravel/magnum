@@ -544,7 +544,7 @@ func localFlagRefusal(ctx context.Context, d Deps, c LocalCase, owner, name stri
 	case i < 0 || (err == nil && !flagged):
 		return nil
 	case err != nil:
-		return fmt.Errorf("evalrun: local round %d of %s does not start: whether Codex flagged %s#%d cannot be read (%v), and its %s runs on Codex",
+		return fmt.Errorf("evalrun: local round %d of %s does not start: whether Codex flagged %s#%d cannot be read (%w), and its %s runs on Codex",
 			c.Round, c.owner(), c.Repo, c.PR, err, roles[i].Name)
 	}
 	return fmt.Errorf("evalrun: local round %d of %s does not start: its %s runs on %s, and %s#%d is flagged (%s): %s never works on it again",
