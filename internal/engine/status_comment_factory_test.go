@@ -115,6 +115,13 @@ func TestEachFactoryRowSaysItsStepInFixedWords(t *testing.T) {
 		{"done", "Fix loop", "done, cycle 3, 2 pushes",
 			func(s *prstatus.Status) { s.FixLoop = prstatus.FixLoop{State: prstatus.FixDone, Cycle: 3, Pushes: 2} }},
 		{"off", "Fix loop", "off", func(s *prstatus.Status) { s.FixLoop = prstatus.FixLoop{State: prstatus.FixOff} }},
+		// A loop that waits for a service of the machine says it in fixed
+		// words: no service, address or time reaches GitHub.
+		{"starting while a service of the machine is down", "Fix loop",
+			"starting: a service of the machine its checkout needs does not answer; it starts once the service answers, cycle 1",
+			func(s *prstatus.Status) {
+				s.FixLoop = prstatus.FixLoop{State: prstatus.FixStarting, Cycle: 1, Waits: prstatus.FixWaitService}
+			}},
 
 		{"no staging", "Staging", "none", func(s *prstatus.Status) { s.Staging = prstatus.Staging{State: prstatus.StagingNone} }},
 		{"nothing deployed to a named env", "Staging", "none",

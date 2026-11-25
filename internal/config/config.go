@@ -670,6 +670,13 @@ type Pool struct {
 	PostCheckout    []string          `toml:"post_checkout"`
 	Databases       []string          `toml:"databases"`
 	Env             map[string]string `toml:"env"`
+	// Services names the machine services the slots need (ServiceMySQL,
+	// ServiceRedis, ServicePostgres), which the check of the machine's
+	// services (internal/services) dials: a round of the pool waits while
+	// one is down. Set, it replaces the inference of the pool's own: nil
+	// (unset) is the MySQL when Databases is set, [] none. Its repository's
+	// [[factory.repo]]'s services join them either way.
+	Services []string `toml:"services"`
 	// ResetDBOnSchemaChange runs ResetDB before the reviewers of a round
 	// whose checkout's files under SchemaPaths differ from those the slot's
 	// databases were last loaded from (slots.CheckSchema), as the first

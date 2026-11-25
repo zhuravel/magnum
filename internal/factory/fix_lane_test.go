@@ -758,6 +758,7 @@ func (h *harness) fixTick() {
 	h.t.Helper()
 	h.tick()
 	h.e.waitBackground()
+	h.e.d.Services.Wait() // services.go: the probes the tick started answer, so the next tick reads them
 	h.tick()
 }
 

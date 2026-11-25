@@ -99,6 +99,42 @@ func TestDurationWordsSaysTheTwoLargestWholeUnits(t *testing.T) {
 	}
 }
 
+// A time is its time of day on the reader's date and its date on any other,
+// never a weekday alone: in local time, whatever the zone.
+func TestClockSaysTheTimeOfDayTodayAndTheDateOtherwise(t *testing.T) {
+	now := time.Date(2026, time.November, 24, 15, 40, 0, 0, time.Local)
+	for _, c := range []struct {
+		t    time.Time
+		want string
+	}{
+		{now.Add(-5 * time.Minute), "15:35"},
+		{time.Date(2026, time.November, 24, 0, 0, 0, 0, time.Local), "00:00"},
+		{now.AddDate(0, 0, -1), "Nov 23 15:40"},
+		{now.AddDate(0, 0, -8), "Nov 16 15:40"},
+		{now.AddDate(-1, 0, 0), "Nov 24 15:40"},
+		{now.Add(time.Hour), "16:40"},
+	} {
+		if got := Clock(c.t, now); got != c.want {
+			t.Errorf("Clock(%s, %s) = %q, want %q", c.t, now, got, c.want)
+		}
+	}
+}
+
+// Just after local midnight a since of 25 minutes before is yesterday's,
+// and says its date: the factory status's needs-you line and its task
+// rows' held line read it alike (one formatter), whatever the test's zone.
+// The clock is the zone's own 00:06, never a zone literal.
+func TestClockJustAfterMidnightSaysYesterdaysDate(t *testing.T) {
+	now := time.Date(2026, time.November, 24, 0, 6, 0, 0, time.Local)
+	since := now.Add(-25 * time.Minute)
+	if got := Clock(since, now); got != "Nov 23 23:41" {
+		t.Fatalf("Clock(%s, %s) = %q, want %q", since, now, got, "Nov 23 23:41")
+	}
+	if got := Clock(now.Add(-6*time.Minute), now); got != "00:00" {
+		t.Fatalf("midnight itself %q, want today's 00:00", got)
+	}
+}
+
 func TestFoldLoginDropsCaseAtAndBotSuffix(t *testing.T) {
 	cases := map[string]string{
 		"zhuravel":          "zhuravel",

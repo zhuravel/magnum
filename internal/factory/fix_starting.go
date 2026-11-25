@@ -65,8 +65,10 @@ func (e *Engine) startWait(ctx context.Context, w registry.PRWork, why string) {
 // clone, or a retry's run after that wait: fix_clone.go), its claim
 // prepares the checkout (a first claim's run), its checkout is not free (no
 // checkout free, a guard's hold, a pane in it, or a retry's run after one
-// of those), or a hold of the factory's holds the claim (the drain, the
-// Mac's memory, a pause).
+// of those), a service of the machine its checkout needs is down
+// (services.go), or a hold of the factory's holds the claim (the drain, the
+// Mac's memory, a pause, a service of the machine whose answer is unknown:
+// no service is down that the words could name).
 func (e *Engine) claimWaitKind(w registry.PRWork, err error) string {
 	e.claimMu.Lock()
 	run, wait := e.fixClaims[w.ID], e.fixWaits[w.ID]
@@ -80,6 +82,8 @@ func (e *Engine) claimWaitKind(w registry.PRWork, err error) string {
 	}
 	h, ok := errors.AsType[heldError](err)
 	switch {
+	case ok && h.who == waitService: // services.go: a service of the machine its checkout needs is down
+		return fixwork.StartWaitService
 	case shellPATH:
 		return fixwork.StartWaitShellPATH
 	case clone:

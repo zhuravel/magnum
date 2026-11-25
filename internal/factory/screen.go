@@ -184,7 +184,7 @@ func ScreenData(ctx context.Context, reg *registry.Registry, agents *store.Store
 			}
 		}
 	default:
-		d.Blocking, d.BlockingLong = blockingLines(s.holds)
+		d.Blocking, d.BlockingLong = blockingLines(s.holds, s.now)
 	}
 	if short, long := s.oldBuildLines(); short != "" {
 		d.Blocking = append(slices.Clone(d.Blocking), short)
@@ -809,7 +809,7 @@ func (s *screen) opensNothing(v *taskView, row tui.FactoryRow) string {
 			who, what := HoldWait(h, s.now)
 			return "nothing runs: it waits on " + who + ": " + what
 		}
-		return fmt.Sprintf("nothing runs: the factory holds every stage (%s since %s)", h.Reason, holdClock(s.now, h.Since))
+		return fmt.Sprintf("nothing runs: the factory holds every stage (%s since %s)", h.Reason, textx.Clock(h.Since, s.now))
 	}
 	if len(row.WaitsOn) == 0 {
 		return "no pane to open: it waits on nothing"
@@ -1572,11 +1572,23 @@ func (s *screen) repos() []string {
 // blockingLines are the blocker lines of the holds of the machine in force,
 // as the daemon last saved them (ReadHolds): short, and with the reason
 // for a wide screen. A repository's infrastructure hold names the
-// repository.
-func blockingLines(hs []Hold) (short, long []string) {
+// repository; a service's that is down past its grace names the service and
+// the fix, and its line at now names since when and what waits (services.go);
+// within the grace it is held, and says so with its reason and since when.
+func blockingLines(hs []Hold, now time.Time) (short, long []string) {
 	for _, h := range hs {
 		if h.Kind == HoldPause || h.Kind == HoldReboot {
 			continue // the daemons' own lines say them (magnum's screen data: cli's controlLines)
+		}
+		if h.Service.Valid() {
+			if line := h.ServiceLine(now); line != "" {
+				short = append(short, h.Service.Kind+" down: start it in your database app")
+				long = append(long, line)
+				continue
+			}
+			_, what := HoldWait(h, now)
+			short, long = append(short, "held: "+h.Reason), append(long, "held: "+what)
+			continue
 		}
 		line := cmp.Or(holdWords[h.Kind], h.Kind+": stages wait")
 		if h.Repo != "" { // a repository's copies: its tasks wait for one, the others go on

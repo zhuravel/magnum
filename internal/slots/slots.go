@@ -158,6 +158,13 @@ type Deps struct {
 	// secret of its own, the App identities' private_key_env: heavy commands
 	// never inherit them (heavyUnset).
 	SecretEnv []string
+	// ServiceDown names a service of the machine pool's databases need that
+	// is down now (a fresh probe: internal/services, Checker.PoolDown), in
+	// words ("Redis on 127.0.0.1:6379 refuses"); "" when none is. A release
+	// whose reload of the databases failed asks it before it breaks the slot
+	// (resetSchema): a reload that failed while a service was down breaks
+	// nothing. nil asks nothing.
+	ServiceDown func(ctx context.Context, pool config.Pool) string
 	// FreeDiskBytes returns the free bytes of the filesystem holding path;
 	// nil uses statfs.
 	FreeDiskBytes func(path string) (uint64, error)
@@ -340,6 +347,18 @@ func ProvisionLog(name string) string { return "provision-" + name + ".log" }
 // SlotLog is the name of slot name's log of its other pool scripts in
 // layout.Logs(): its deps, reset_db and teardown (RunLogged).
 func SlotLog(name string) string { return "slot-" + name + ".log" }
+
+// ServiceDown names a service of the machine pool's databases need that is
+// down now, in words ("Redis on 127.0.0.1:6379 refuses": Deps.ServiceDown, a
+// fresh probe); "" when none is, and when the manager has nothing to ask. A
+// release whose reload of the databases failed twice asks it before it breaks
+// the slot (resetSchema).
+func (m *Manager) ServiceDown(ctx context.Context, pool config.Pool) string {
+	if m.d.ServiceDown == nil {
+		return ""
+	}
+	return m.d.ServiceDown(ctx, pool)
+}
 
 // RunHeavy runs one heavy script in dir (a slot) through mise exec with
 // env, a pool script's way, under timeout, through RunLogged: serialized

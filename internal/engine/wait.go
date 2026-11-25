@@ -59,6 +59,7 @@ const (
 	WaitGitHub        = "github"         // an identity's GitHub budget is below [github] budget_floor: no round starts until its reset
 	WaitIdentity      = "identity"       // the posting identity is unhealthy
 	WaitSlot          = "slot"           // the PR's slot, or a free pool slot
+	WaitService       = "service"        // a service of the machine its pool's slots need (MySQL, Redis) is down, or its answer unknown (services.go)
 	WaitPinned        = "pinned"         // the PR's slot is pinned (magnum open, magnum pin): the round waits for the unpin
 	WaitCapacity      = "capacity"       // max_concurrent_reviews or max_total_working_codex
 	WaitFixing        = "fixing"         // the fix job's fixer works on the PR (fix.go): its re-review comes after
@@ -77,7 +78,8 @@ type Wait struct {
 	Max      int       `json:"max,omitempty"`   // WaitCap: the cap; WaitDelta: rereview_min_lines; WaitRetry: the attempts allowed; WaitFixing: fix_cycles
 	// Subject is WaitKind's paused kind, WaitRequested's Request.Phrase,
 	// WaitRetry's cause in a word or two (retryCause), WaitPinned's pin
-	// origin ("magnum open"; "" when unknown) and WaitGitHub's identity.
+	// origin ("magnum open"; "" when unknown), WaitGitHub's identity and
+	// WaitService's kind of service ("MySQL").
 	Subject string `json:"subject,omitempty"`
 	// Detail is the reason in words, without the round's kind or the time
 	// ("the push quiet period (5m)").
@@ -100,6 +102,12 @@ type Wait struct {
 	// reviewed head, which went without some reviewers' reports
 	// (completionWait, complete.go).
 	Complete bool `json:"complete,omitempty"`
+	// Unchecked: WaitService's service has no answer this daemon trusts yet
+	// (services.State.Trusted: none since its start, or one too old): the
+	// round waits for its check, which runs, not for a service that is down
+	// ("review · MySQL check"; Detail says "waits for the first check of
+	// MySQL on 127.0.0.1:3306").
+	Unchecked bool `json:"unchecked,omitempty"`
 	// Starting: WaitFixing's loop is the factory's and has sent no turn yet
 	// (fix_lease.go): it waits to start and no fixer works, so the short
 	// form says it starts (fixwork.StartingWord), never fixing.
@@ -223,6 +231,11 @@ func (w Wait) short(now time.Time, cause bool) string {
 		what = "identity"
 	case WaitSlot:
 		what = "slot"
+	case WaitService:
+		what = cmp.Or(w.Subject, "a service") + " down"
+		if w.Unchecked {
+			what = cmp.Or(w.Subject, "a service") + " check"
+		}
 	case WaitCapacity:
 		what = "capacity"
 	case WaitFixing:
@@ -275,6 +288,8 @@ func (w Wait) Sentence(ref string, now time.Time) string {
 		s += " starts at the next dispatch"
 	case w.Reason == WaitCIRed:
 		s += " starts at the next dispatch: " + w.Detail
+	case w.Reason == WaitService && w.Unchecked:
+		s += " " + w.Detail // "waits for the first check of MySQL on 127.0.0.1:3306"
 	case w.fromGate():
 		s += " waits: " + w.Detail // the dispatcher's own words, with any time in them
 	default:
@@ -481,7 +496,7 @@ func (e *Engine) throttleWait(ctx context.Context, pr store.PR, w config.Watch, 
 // (gateWait): Detail is its sentence, not a phrase after "waits for".
 func (w Wait) fromGate() bool {
 	switch w.Reason {
-	case WaitKind, WaitBudget, WaitGitHub, WaitIdentity, WaitSlot, WaitPinned, WaitCapacity, WaitOther:
+	case WaitKind, WaitBudget, WaitGitHub, WaitIdentity, WaitSlot, WaitService, WaitPinned, WaitCapacity, WaitOther:
 		return true
 	}
 	return false
@@ -502,6 +517,8 @@ type gate struct {
 	at       time.Time // WaitPinned: when the slot was pinned (zero when unknown)
 	identity string    // WaitGitHub: the identity whose GitHub budget is below the floor
 	until    time.Time // WaitGitHub: when its budget resets; WaitPinned: when an open's hold ends (zero: a lasting pin)
+	// unchecked: WaitService's answer is unknown, not down (services.go)
+	unchecked bool
 }
 
 // otherGate is a gate of no reason of its own (WaitOther).
@@ -515,6 +532,8 @@ type gateCode struct {
 	At       time.Time `json:"at,omitzero"`        // WaitPinned: when
 	Identity string    `json:"identity,omitempty"` // WaitGitHub: whose budget is low
 	Until    time.Time `json:"until,omitzero"`     // WaitGitHub: when it resets; WaitPinned: when an open's hold ends
+	// Unchecked: WaitService's answer is unknown, not down (services.go)
+	Unchecked bool `json:"unchecked,omitempty"`
 }
 
 // gateWait is the wait of the reason the last dispatch gave for skipping
@@ -534,6 +553,8 @@ func (e *Engine) gateWait(ctx context.Context, prID int64, text string) Wait {
 	switch c.Reason {
 	case WaitIdentity, WaitBudget, WaitCapacity, WaitSlot:
 		w.Reason = c.Reason
+	case WaitService: // services.go: the service's kind, "MySQL", down or its answer unknown
+		w.Reason, w.Subject, w.Unchecked = c.Reason, c.Kind, c.Unchecked
 	case WaitPinned:
 		w.Reason, w.Subject, w.Since, w.Until = c.Reason, c.By, c.At, c.Until
 	case WaitGitHub:

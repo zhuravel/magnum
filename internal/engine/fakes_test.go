@@ -2932,6 +2932,13 @@ func (h *harness) awaitRound(before int) {
 }
 
 func (h *harness) settle() {
+	h.settleWork()
+	h.e.d.Services.Wait() // services.go: the probes the tick started answer, so the next tick reads them
+}
+
+// settleWork is settle but for the machine's services' probes, which a test
+// that holds them unanswered leaves running (services_test.go's holdDials).
+func (h *harness) settleWork() {
 	h.e.roundWG.Wait()
 	h.e.retroWG.Wait()
 	h.e.curateWG.Wait()

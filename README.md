@@ -1870,6 +1870,71 @@ rounds (<cause>); it breaks at its release, then `magnum slots repair review4`";
 `slot.schema_reset_failed` event). The cause is the failed command's last line, which for a rake task is the
 line after "aborted!", not its "(See full trace by running task with --trace)" trailer; the readiness file,
 the `round.readiness` event and the judge's machine lines carry it too.
+
+While a service of the machine that a pool's slots need is down, magnum holds the work that needs it and
+says so once. A pool needs the MySQL (`$MAGNUM_MYSQL_DSN`, else 127.0.0.1:3306) when it names `databases`,
+and the Redis its repository's `[[factory.repo]]` env names (`REDIS_URL`, else `REDIS_HOST` and
+`REDIS_PORT`), since the slots share it; a pool with neither checks nothing, unless a block of its repository
+lists its services, Postgres among them (below). The daemon connects to each and closes at once, at most once
+a minute, and never starts, stops or asks anything of it. A round of such a pool does not start, even in the
+PR's own slot: it waits (`review · MySQL down` on the board, the whole line on its card), while the rounds of
+other repositories and of per-PR worktrees go
+on, and a round that runs goes on. No slot of the pool is provisioned, evicted or released meanwhile, and a
+schema reset that fails while the service is down counts nothing toward breaking the slot (its
+`slot.schema_reset_waits` event names the service). For its first 2 minutes down the work is held and
+nothing needs you yet: `magnum status` says `held: MySQL on 127.0.0.1:3306 refuses (since 15:35)` and the
+titles `held: MySQL on 127.0.0.1:3306 down 1m`. After 2 minutes down the daemon says it once, as
+needing you: an event, a toast, a line under `magnum status`'s pauses (`needs you: MySQL on 127.0.0.1:3306
+refuses since 15:35: start it in your database app; reviews of example/shop wait for it`) and on the board's
+and the dashboard's titles (`MySQL on 127.0.0.1:3306 down 12m: start it`). A since of another day says its
+date (`since Nov 16 15:35`). Right after a start, and when the newest answer is older than 2 minutes
+(twice the check's minute) unless the daemon's last tick asked for it, the service's answer is unknown: the
+same work waits for its check, which starts at once (`review · MySQL check` on the board, `review waits for
+the first check of MySQL on 127.0.0.1:3306` on its card; `waits for a fresh check of …` for an old answer),
+and goes on at the next tick once it answers up; nothing says it needs you. A service no watched pool needs
+is never probed, so it holds nothing. Start it in your database app:
+within a minute of its answer the line lifts by itself, a toast says how long it was down, and the rounds,
+releases and resets go on. A down within 10 minutes of that answer says nothing new.
+
+A `[[pool]]` or a `[[factory.repo]]` can name the services its work needs instead, with `services`: `mysql`,
+`redis` and `postgres`, each at most once (any other name, or one named twice, fails to load, naming the block
+and the name). Set, it replaces that block's inference (the MySQL for `databases`, and a factory repository's
+Redis for its Redis offsets); `services = []` needs none; unset keeps the inference. A repository needs what
+its `[[pool]]` and its `[[factory.repo]]` need together, and both daemons hold its work for either's: to drop a
+service the inference adds, set `services` on both blocks. A listed MySQL is the one at `$MAGNUM_MYSQL_DSN`; a
+MySQL off this Mac's loopback (that DSN on another host; a Unix socket is fine) is never probed, listed or
+inferred, since there a connect the check closes before the handshake counts as a failed one, and after the
+server's `max_connect_errors` of them it blocks this Mac: each daemon says so once in its log at its start. A
+listed Redis is at the address the block's env names (`REDIS_URL`, else `REDIS_HOST` and `REDIS_PORT`), else the
+one the repository's other block's env names, else 127.0.0.1:6379; only the check takes that default, and the
+factory's flush still refuses a Redis no env names. A listed Postgres is at the block's `PGHOST` and `PGPORT`
+(the first of a list each; a `PGHOST` that is a path is the directory of the server's socket, which the check
+dials as `<PGHOST>/.s.PGSQL.<port>`), else the other block's, else 127.0.0.1:5432. The check never reads
+`DATABASE_URL`: a stray one may name a production copy and carry its password, and the daemons would connect
+to it once a minute. A port of a listed service's env that is no port fails to load, naming the block and the
+key. A Postgres that is down holds the reviews and the factory's tasks and fixes of the repositories that need
+it, as a Redis does (a MySQL that is down holds every task), with the same words: held for its first 2
+minutes, then needs you. A listed service waits for its first check after a start as an inferred one does
+(`review · Postgres check`). A Rails repository on Postgres whose `reset_db` loads its databases names no
+`databases`, so nothing infers its Postgres: list it, on the pool alone or on both blocks. The line goes above
+the block's `[pool.env]` (or `[factory.repo.env]`) table: under it, it is an env key and the config fails to
+load.
+
+```toml
+[[pool]]
+repo = "your-org/your-app"
+# main_clone, slot_name, slot_path, reset_db and the rest as above
+services = ["postgres"]     # the slots' Postgres: no PGHOST or PGPORT in [pool.env], so 127.0.0.1:5432
+
+[pool.env]
+# the slots' env, as above
+```
+
+A magnum older than the key refuses a config that has it (`unknown keys: [pool.services]`), its CLI included.
+So add the line after `make build`, check it with `bin/magnum config`, then run `magnum install --drain` and
+`magnum factory install --drain`, magnum first; the daemons read the config at their start, so a line added
+later needs both restarted again. Before going back to an older build, remove the lines.
+
 `magnum slots repair <slot>` provisions the slot again and puts it back in the pool. A release that
 stalled half way (an eviction a restart cut, a fetch that failed in a GitHub outage) leaves its slot
 `releasing` (or `dirty_schema`), out of the pool: a PR waiting for a slot with none evictable resumes it,
@@ -6850,7 +6915,26 @@ for each outage). After such a try fails, no tick asks again before the next try
 answers the probe and is gone by the try keeps the hold's schedule instead of making every tick a try; a probe
 that does not answer changes nothing, and a hold of another cause (SSH, DNS, TLS,
 the environment, the same failure on two tasks) keeps its schedule. Every copy of a repository broken with one cause is an infrastructure hold of that repository alone,
-which stops no stage (see **Copies** above). A stage that keeps failing for a cause of its own (gh
+which stops no stage (see **Copies** above). The machine's services that a repository's copies need (the
+MySQL for its `databases`; the Redis its env names, when its copies use Redis offsets), or the services its
+`[[factory.repo]]` and its `[[pool]]` list (`services`, with Postgres; see the slots' section), are checked
+as magnum's review side checks them (a connect, at most once a minute), while the factory has work that needs
+them. While one is down, MySQL holds every stage and any other (Redis, Postgres) the tasks of the
+repositories that need it; each holds the fix claims and the copy releases of those repositories, at no cost
+(no failed start, no backoff), and a fix of another repository claims as usual. After 2 minutes it needs
+you, with one alert (`factory: 1 needs you · factory: you: MySQL on … refuses since 15:35: start it in your
+database app; every task and the fixes of example/shop wait for it`), on the home screen's NEEDS YOU and in `magnum factory status` (`needs
+you: …`); before those 2 minutes the screen's title and the status say it is held (`held: MySQL on
+127.0.0.1:3306 refuses (since 15:35)`), with no alert. Its answer lifts it with one alert that says how long
+it was down, and the claims go on at their next try. Right after a start, and when its newest answer is older
+than 2 minutes and the last tick did not ask for it (the factory checks a service only while work needs it),
+a service's answer is unknown: the work that needs it waits for its check from the tick in which it wants
+it, which starts the probe, and the next tick reads the answer (`held: waits for the first check of MySQL on
+127.0.0.1:3306`, or `… a fresh check …`, on the screen, in fix.waits and in `magnum factory status`; a loop's
+start words on GitHub are the factory's hold, `the factory holds new fixers for now`). It never needs you.
+A copy whose schema reload fails twice while its service is down breaks nothing, as a review slot. A fix loop that waits for a down service says so in its start words, which reach the PR's status comment in
+fixed words (`a service of the machine its checkout needs does not answer`), and raises no start trouble of
+its own. A stage that keeps failing for a cause of its own (gh
 logged out, a token without scope, a push the remote's hooks refuse) is tried again no sooner than a poll after each
 failure, however often other tasks' turns kick a tick (a kicked tick restarts the poll's timer, so a try can come up to
 about two polls after the failure). Your word moves it at once: an answer, a let go, a decision on the card or a retry

@@ -75,6 +75,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [reveal](#reveal) | Package reveal brings the herdr client to the front of the user's terminal: focus the existing client when there is one, otherwise open a new tab or window running `herdr --session <name>`. |
 | [scratch](#scratch) | Package scratch keeps the agents' scratch work (scratch packages and worktrees, probes' builds, copies of the repository, installs, caches and Claude Code's per-session scratchpads) on the volume of the checkout each agent works in, in a folder magnum empties after each round and removes once no live session owns it (DECISIONS "Agents' scratch work goes to a folder on the checkout's volume that magnum removes"). |
 | [scrub](#scrub) | Package scrub masks the secrets, emails and host names in text before magnum keeps or shows it. |
+| [services](#services) | Package services is the check of the machine's services that both daemons' work needs: the MySQL the review slots and the factory's copies use, the Redis of a repository whose copies use Redis, and any service a [[pool]] or a [[factory.repo]] lists (Postgres among them). |
 | [settings](#settings) | Package settings is the core of the settings screen (`magnum settings`): the typed allowlist of the settings it may change (Fields), what the user config says for each (Snapshot), the roles a draft resolves to after a restart (Preview), and the save: the draft becomes in-place edits of ~/.config/magnum/config.toml (internal/confedit), checked as `magnum config` checks a file, shown as a diff (Plan), then written atomically with the previous file kept in the config history (Commit), and the daemon asked to restart on it when idle (RequestRestart). |
 | [slots](#slots) | Package slots manages the checkouts magnum reviews in: the Talkable pool slots (~/Projects/talkable.reviewN, provisioned once with bin/worktree-setup and reused) and per-PR worktrees for small repositories, next to the repository's main clone whatever it is named (~/Projects/<owner>-<name>__worktrees/pr-N). |
 | [sqlitetest](#sqlitetest) | Package sqlitetest keeps a test's SQLite database in memory: a private database on one connection, loaded from the image of a database a test binary migrated once, so the test writes no database file. |
@@ -82,7 +83,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [steps](#steps) | Package steps makes multi-step side effects resumable after a crash. |
 | [store](#store) | Package store is magnum's SQLite registry: repos, PRs, slots, assignments, slot databases, agent sessions, review runs, CLI requests, the audit event log, small key/value state and notification dedup. |
 | [storetest](#storetest) | Package storetest gives tests a registry without migrating one for each of them: the first call in a test binary migrates a template database in memory, and every call starts from a copy of its bytes. |
-| [textx](#textx) | Package textx holds the small text helpers several packages share: clipping to a number of runes, the first line, a short commit SHA, plurals, thousands separators, durations in words and login folding. |
+| [textx](#textx) | Package textx holds the small text helpers several packages share: clipping to a number of runes, the first line, a short commit SHA, plurals, thousands separators, durations in words, a time as a reader at now reads it (Clock) and login folding. |
 | [tui](#tui) | Package tui holds magnum's interactive terminal screens, built on Bubble Tea: the status dashboard (RunDashboard), the PR board (RunPRBoard), the PR picker (RunPicker), the cleanup plan review (RunCleanupPlan), the read-only pane mirror (RunWatch), the settings screen (RunSettings), which `,` also opens over the dashboard and the board and whose field popups are huh forms (charm.land/huh/v2), and the factory's screen (RunFactory: one line per task, grouped by who it waits on, with the decision cards behind them; its data comes through FactorySource, its requests through FactoryActions, and every one that leaves the Mac, starts or stops agents or frees a copy asks y/N on the factory's own action bar, factory_actions.go). |
 | [usage](#usage) | Package usage reads how much of an agent CLI's subscription budget is used. |
 | [webhooks](#webhooks) | Package webhooks reads the events magnum-relay keeps of the GitHub App's webhook deliveries: GET <url>/v1/events, a long poll by cursor, with curl through execx. |
@@ -3965,6 +3966,8 @@ type App struct {
 	Mise string
 	// Scratch is Options.Scratch, the agents manager's scratch space.
 	Scratch *scratch.Space
+	// Services is Options.Services, the check of the machine's services.
+	Services *services.Checker
 	// HookSocket is Options.HookSocket: the pane agents' managers the
 	// engine makes (engine.FromApp) take it too.
 	HookSocket string
@@ -4102,6 +4105,13 @@ type Options struct {
 	// (agents.Deps.Scratch). nil = none: the CLI, a dry run, an eval
 	// replay.
 	Scratch *scratch.Space
+	// Services is the check of the machine's services (internal/services)
+	// the review daemon's command makes with the real dialer: the engine
+	// holds the work a down service needs (engine.Deps.Services), and the
+	// slots' release asks it before it breaks a slot whose reload failed
+	// (slots.Deps.ServiceDown). nil = none: the CLI, a dry run, a test, an
+	// eval replay, which check nothing and hold nothing.
+	Services *services.Checker
 }
     Options tune New.
 
@@ -5326,6 +5336,13 @@ const (
     judge's; DefaultFixPrompt is its default prompt.
 
 const (
+	ServiceMySQL    = "mysql"
+	ServiceRedis    = "redis"
+	ServicePostgres = "postgres"
+)
+    The names the services key of a [[pool]] or a [[factory.repo]] takes.
+
+const (
 	StaleCleanupPush = "push"
 	StaleCleanupAsk  = "ask"
 	StaleCleanupOff  = "off"
@@ -5768,6 +5785,16 @@ func PartialsOf(name string) string
     SharedPrompt for a judge prompt (UsesShared), FactorySharedPrompt for a
     factory prompt (factory-*.md), "" for any other prompt and for the two
     partials files themselves.
+
+func PostgresOf(env map[string]string) (network, addr string, err error)
+    PostgresOf is the Postgres env names, as libpq reads PGHOST and PGPORT:
+    the first host of a list (127.0.0.1 when only PGPORT is set) and the first
+    port of a list (5432 when PGPORT is unset), over tcp; a host that is a path
+    is the directory of the server's socket file, <PGHOST>/.s.PGSQL.<port>, over
+    unix. It never reads DATABASE_URL, nor any URL: one may carry a password,
+    and a stray one may name another machine's database. An env that names
+    neither, or a PGPORT with an entry that is no port, is an error that names
+    the key.
 
 func QuietHoursLabel(spec string, at time.Time) string
     QuietHoursLabel is the quiet-hours window spec (ParseQuietHours) as an
@@ -7000,6 +7027,12 @@ type FactoryRepo struct {
 	Databases []string          `toml:"databases"`
 	CopyFiles []string          `toml:"copy_files"`
 	StripEnv  []string          `toml:"strip_env"`
+	// Services names the machine services the copies need, as a [[pool]]'s
+	// does (Pool.Services). Set, it replaces the inference of the
+	// repository's own: nil (unset) is the MySQL when Databases is set and
+	// the Redis its env names when its copies use Redis offsets
+	// (UsesRedis), [] none. Its repository's [[pool]]'s services join them.
+	Services []string `toml:"services"`
 	// Reviewer is the GitHub login the factory requests as the PR's
 	// reviewer (milestone 2).
 	Reviewer string          `toml:"reviewer"`
@@ -7051,6 +7084,12 @@ type FactoryRepo struct {
     their own, never a second [[pool]] of the repository (Pool turns them into
     the Pool the slot code provisions).
 
+func (r FactoryRepo) CopyEnv(n int) map[string]string
+    CopyEnv is copy n's environment: the repository's env with {copy} and {slot}
+    as the copy's name, {n} as its number and {n*16} as its Redis offset (n ×
+    RedisDBsPerCopy), and RedisOffsetEnv, when the env names it, that offset
+    whatever the env's value. A new map.
+
 func (r FactoryRepo) JiraCommentShadow() bool
     JiraCommentShadow reports whether the factory writes the repository's Jira
     comment in shadow (to the task's folder, never to Jira).
@@ -7079,6 +7118,11 @@ func (r FactoryRepo) RedisDatabases() int
     (max_copies + fix_copies + 1) × 16, since copy n's databases start at n ×
     16 and the fix copies are numbered past the tasks'. 0 when its copies use no
     Redis offset (UsesRedis).
+
+func (r FactoryRepo) ServiceEnv() map[string]string
+    ServiceEnv is the env the check of the machine's services reads the
+    repository's addresses from: its highest copy's (CopyEnv), whose Redis its
+    claims flush.
 
 func (r FactoryRepo) UsesRedis() bool
     UsesRedis reports whether the repository's copies use Redis offsets: its env
@@ -7994,6 +8038,13 @@ type Pool struct {
 	PostCheckout    []string          `toml:"post_checkout"`
 	Databases       []string          `toml:"databases"`
 	Env             map[string]string `toml:"env"`
+	// Services names the machine services the slots need (ServiceMySQL,
+	// ServiceRedis, ServicePostgres), which the check of the machine's
+	// services (internal/services) dials: a round of the pool waits while
+	// one is down. Set, it replaces the inference of the pool's own: nil
+	// (unset) is the MySQL when Databases is set, [] none. Its repository's
+	// [[factory.repo]]'s services join them either way.
+	Services []string `toml:"services"`
 	// ResetDBOnSchemaChange runs ResetDB before the reviewers of a round
 	// whose checkout's files under SchemaPaths differ from those the slot's
 	// databases were last loaded from (slots.CheckSchema), as the first
@@ -8024,6 +8075,10 @@ func (p Pool) Path(n int) string
 
 func (p Pool) ResetsDBOnSchemaChange() bool
     ResetsDBOnSchemaChange is ResetDBOnSchemaChange with its default (true).
+
+func (p Pool) ServiceEnv() map[string]string
+    ServiceEnv is the env the check of the machine's services reads the pool's
+    addresses from: [pool.env] as its highest slot renders it.
 
 func (p Pool) Slot(n int) string
     Slot renders the name of slot n.
@@ -8118,6 +8173,25 @@ type Readiness struct {
 }
     Readiness is a repository's verification readiness step: the commands a
     round runs in the checkout before the reviewers (see Pool.Prepare).
+
+type RedisEndpoint struct {
+	Host, Port, User, Pass string
+	TLS                    bool
+}
+    RedisEndpoint is a Redis server: its host and port, the user and the
+    password a URL gives, and whether it takes TLS (rediss://).
+
+func RedisOf(env map[string]string) (RedisEndpoint, error)
+    RedisOf is the Redis env names: REDIS_URL (redis:// or rediss://, its host
+    and port, 6379 by default, and its user and password), else REDIS_HOST
+    and REDIS_PORT (one of them at least; the other is 127.0.0.1 or 6379).
+    An env that names none, or a value that does not parse, is an error that
+    names the key, never REDIS_URL's value (it may hold a password): a flush of
+    a Redis the factory cannot name could empty the databases of another Redis's
+    tenants, magnum's review slots among them.
+
+func (ep RedisEndpoint) Addr() string
+    Addr is the Redis as host:port.
 
 type Related struct {
 	Lookback time.Duration // a merged PR within it is related
@@ -9708,6 +9782,7 @@ const (
 	WaitGitHub        = "github"         // an identity's GitHub budget is below [github] budget_floor: no round starts until its reset
 	WaitIdentity      = "identity"       // the posting identity is unhealthy
 	WaitSlot          = "slot"           // the PR's slot, or a free pool slot
+	WaitService       = "service"        // a service of the machine its pool's slots need (MySQL, Redis) is down, or its answer unknown (services.go)
 	WaitPinned        = "pinned"         // the PR's slot is pinned (magnum open, magnum pin): the round waits for the unpin
 	WaitCapacity      = "capacity"       // max_concurrent_reviews or max_total_working_codex
 	WaitFixing        = "fixing"         // the fix job's fixer works on the PR (fix.go): its re-review comes after
@@ -9880,6 +9955,11 @@ const KVRetroRunning = "learn.retro_running"
     which the CLI reads before it stops the daemon: set by the tick or the
     request that sees it started, deleted by the first one that sees it ended,
     at a restart for a new build, at shutdown and at every start of the daemon.
+
+const KVServices = "daemon.services_down"
+    KVServices holds the down periods of the machine's services the review
+    daemon tracks (a JSON list of ServiceRecord): `magnum status` and the titles
+    show those whose line stands.
 
 const KVStagingDeploys = "staging.deploy.*"
     KVStagingDeploys matches every staging deploy's record (KVStagingDeploy) in
@@ -11353,6 +11433,13 @@ type Deps struct {
 	// environment gitx gives git); it lifts an infrastructure pause. nil =
 	// no probe: the pause lifts when its backoff ends.
 	Probe func(ctx context.Context, dir string) error
+	// Services checks the machine's services the pools' slots need, the
+	// MySQL and the Redis (services.go, internal/services; app.App.Services,
+	// which FromApp sets): a service that is down holds the rounds and the
+	// slot work of the pools that need it, and the daemon says it once. nil
+	// checks none and holds nothing; only the daemon's builder wires a real
+	// dialer.
+	Services *services.Checker
 
 	// Focus focuses a herdr agent or pane ((*herdr.Client).AgentFocus) and
 	// Reveal brings the herdr client to the front of the terminal
@@ -12794,6 +12881,31 @@ type Rounds interface {
     Rounds runs one review round (*pipeline.Runner, one per identity) and edits
     the reviews its identity posted.
 
+type ServiceRecord struct {
+	Service services.Service `json:"service"`
+	Cause   string           `json:"cause,omitempty"`
+	Repos   []string         `json:"repos,omitempty"`
+	Period  services.Period  `json:"period"`
+}
+    ServiceRecord is a service of the machine in a down period, as the review
+    daemon keeps it (KVServices): the service, why it is down, the repositories
+    whose reviews wait for it and the period.
+
+func ParseServiceRecords(v string) []ServiceRecord
+    ParseServiceRecords reads KVServices's value (none for "" or a value that
+    does not parse).
+
+func (r ServiceRecord) HeldLine(now time.Time) string
+    HeldLine is the record's words at now while its period is within the grace
+    (services.Period.InGrace): "MySQL on 127.0.0.1:3306 refuses (since 15:35)".
+    The reviews of its repositories wait, and nothing needs you yet: `magnum
+    status` and the titles say it is held, and Line comes past the grace.
+
+func (r ServiceRecord) Line(now time.Time) string
+    Line is the record's needs-you line at now: "MySQL on 127.0.0.1:3306 refuses
+    since 15:35: start it in your database app; reviews of example/shop wait for
+    it".
+
 type ShellPATH struct {
 	// Shell is the login shell's base name ("zsh").
 	Shell string `json:"shell"`
@@ -13213,7 +13325,8 @@ type Wait struct {
 	Max      int       `json:"max,omitempty"`   // WaitCap: the cap; WaitDelta: rereview_min_lines; WaitRetry: the attempts allowed; WaitFixing: fix_cycles
 	// Subject is WaitKind's paused kind, WaitRequested's Request.Phrase,
 	// WaitRetry's cause in a word or two (retryCause), WaitPinned's pin
-	// origin ("magnum open"; "" when unknown) and WaitGitHub's identity.
+	// origin ("magnum open"; "" when unknown), WaitGitHub's identity and
+	// WaitService's kind of service ("MySQL").
 	Subject string `json:"subject,omitempty"`
 	// Detail is the reason in words, without the round's kind or the time
 	// ("the push quiet period (5m)").
@@ -13236,6 +13349,12 @@ type Wait struct {
 	// reviewed head, which went without some reviewers' reports
 	// (completionWait, complete.go).
 	Complete bool `json:"complete,omitempty"`
+	// Unchecked: WaitService's service has no answer this daemon trusts yet
+	// (services.State.Trusted: none since its start, or one too old): the
+	// round waits for its check, which runs, not for a service that is down
+	// ("review · MySQL check"; Detail says "waits for the first check of
+	// MySQL on 127.0.0.1:3306").
+	Unchecked bool `json:"unchecked,omitempty"`
 	// Starting: WaitFixing's loop is the factory's and has sent no turn yet
 	// (fix_lease.go): it waits to start and no fixer works, so the short
 	// form says it starts (fixwork.StartingWord), never fixing.
@@ -15309,9 +15428,11 @@ func Guard(next execx.Runner, cfg *config.Config) execx.Runner
 func HoldWait(h Hold, now time.Time) (who, what string)
     HoldWait is the wait a hold gives the task it stops, at now: its who
     ("held") and its what, the hold's reason and since when ("MySQL does not
-    answer (since 17:03)"; a hold of another day says the day too). A drain's
-    reason already names its start (restart.go, control.go), so its wait is the
-    reason alone, never a second "(since …)".
+    answer (since 17:03)"; a hold of another day says the date too: textx.Clock,
+    the one form of a down period's since). A drain's reason already names
+    its start (restart.go, control.go), so its wait is the reason alone,
+    never a second "(since …)"; so is a service's wait for its check (Unchecked:
+    "waits for the first check of MySQL on 127.0.0.1:3306").
 
 func Kick(l paths.Layout) (int, error)
     Kick asks the running factory daemon for a pass now (SIGUSR1); it returns
@@ -15438,8 +15559,8 @@ func RedisDatabasesProbe(repo config.FactoryRepo, timeout time.Duration) (execx.
     copies how many databases it has (`redis-cli -h <host> -p <port> CONFIG
     GET databases`, which answers "databases" and the number on two lines),
     and that Redis as host:port. It is the Redis the env of repo's highest copy
-    names (redisOf), as that copy's claims flush it; an env that names none is
-    an error.
+    names (config.RedisOf), as that copy's claims flush it; an env that names
+    none is an error.
 
 func RemovePause(l paths.Layout) error
     RemovePause removes pause.json whatever it holds, one this user cannot read
@@ -15773,6 +15894,11 @@ type Deps struct {
 	MySQL   func(ctx context.Context) error
 	HerdrUp func(ctx context.Context) error
 	Reveal  func(ctx context.Context) error
+	// Services checks the machine's services the copies need, the MySQL and
+	// the Redis (services.go, internal/services): a service that is down
+	// holds the work that needs it. nil checks none and holds nothing; only
+	// the daemon's builder wires a real dialer.
+	Services *services.Checker
 	// ReviewHerdrUp asks the herdr session of magnum's review panes, where
 	// the local review opens its panes (config.Config.ReviewHerdr: [herdr]
 	// review_session, yours by default), whether it answers; nil takes it
@@ -15979,26 +16105,28 @@ func (e *Engine) RunLocked(ctx context.Context) error
     only after a crash.
 
 func (e *Engine) Tick(ctx context.Context) error
-    Tick runs one pass of the loop: the holds (herdr, disk and memory,
-    then the infrastructure hold and a MySQL ping before a pass that advances),
-    the requests, the published tasks' PRs (followPRs, whether or not the pass
-    advances), their staging status (stagingPass, whose Refreshes run off the
-    loop), the answers of the last batch of reads of the tasks' Jira issues
-    (takeTracking) and the PRs' status files (writePRStatuses), then each live
-    task's advance under its own panic guard (safely), then the Jira comment
-    each task's milestone would keep, in shadow (jiraComments), and the next
-    batch of those reads, off the loop, with what the intake's tries left of
-    the tick's Jira budget (trackJira), the reads of the plans of the Jira moves
-    among them (jira_plans.go). During an infrastructure or a herdr hold no
-    task advances except on the hold's tries (a MySQL hold's try comes at once
-    when its cheap probe says MySQL answers again: probeHold), and while herdr
-    does not answer no copy a base run left detached is swept (sweepDetached,
-    each under safely too); a failure that a hold covers costs its task nothing.
-    Last, the alerts are delivered (deliverAlerts). The returned error joins
-    what failed, for the log; each step records its own. A task's held wait is
-    no error of the tick: logHeld logs it once, at WARN only past heldWarnAfter.
-    A task whose stage failed for a cause of its own is advanced no sooner than
-    a poll after the failure (retryLater).
+    Tick runs one pass of the loop: the holds (the machine's services first,
+    services.go, whose probes run off the loop; herdr, disk and memory, then the
+    infrastructure hold and a MySQL ping before a pass that advances: a MySQL
+    service's hold stops every stage, a Redis's the tasks of the repositories
+    that need it), the requests, the published tasks' PRs (followPRs, whether or
+    not the pass advances), their staging status (stagingPass, whose Refreshes
+    run off the loop), the answers of the last batch of reads of the tasks'
+    Jira issues (takeTracking) and the PRs' status files (writePRStatuses),
+    then each live task's advance under its own panic guard (safely), then the
+    Jira comment each task's milestone would keep, in shadow (jiraComments),
+    and the next batch of those reads, off the loop, with what the intake's
+    tries left of the tick's Jira budget (trackJira), the reads of the plans
+    of the Jira moves among them (jira_plans.go). During an infrastructure or a
+    herdr hold no task advances except on the hold's tries (a MySQL hold's try
+    comes at once when its cheap probe says MySQL answers again: probeHold),
+    and while herdr does not answer no copy a base run left detached is swept
+    (sweepDetached, each under safely too); a failure that a hold covers costs
+    its task nothing. Last, the alerts are delivered (deliverAlerts). The
+    returned error joins what failed, for the log; each step records its own.
+    A task's held wait is no error of the tick: logHeld logs it once, at WARN
+    only past heldWarnAfter. A task whose stage failed for a cause of its own is
+    advanced no sooner than a poll after the failure (retryLater).
 
 type ErrRunning struct {
 	PID  int
@@ -16441,7 +16569,11 @@ type HandoffPayload struct {
 
 type Hold struct {
 	Kind, Reason string
-	Repo         string `json:",omitempty"`
+	Repo         string           `json:",omitempty"`
+	Service      services.Service `json:",omitzero"`
+	Waits        string           `json:",omitempty"`
+	NeedsYou     bool             `json:",omitempty"`
+	Unchecked    bool             `json:",omitempty"`
 	Since, Next  time.Time
 	Tries        int
 }
@@ -16450,7 +16582,21 @@ type Hold struct {
     it holds ("" for all: only an infrastructure hold of a repository whose
     every copy broke the same way has one, copyHolds), since when it holds,
     when it tries again (an infrastructure hold's next try, a herdr hold's next
-    reveal) and how many tries ran.
+    reveal) and how many tries ran. A service of the machine that is down is an
+    infrastructure hold of its own (services.go): Service names it, its reason
+    says it is down ("MySQL on 127.0.0.1:3306 refuses"), Since is the first
+    failed probe of its down period, and Waits the repositories whose work needs
+    it ("example/shop, example/web": a string, so a Hold stays comparable). It
+    holds from that first failed probe; NeedsYou marks it past services.Grace,
+    when its line (ServiceLine) needs you and its alert went out: before,
+    the screen and `magnum factory status` say it is held ("held: MySQL on
+    127.0.0.1:3306 refuses (since 15:35)"). Unchecked marks a service's hold
+    whose answer is unknown (services.State.Trusted: no probe answered since the
+    daemon started, or the newest is too old): it holds what the service's hold
+    holds when it is down, from the tick in which work wants the service until
+    the probe that tick started answers (serviceHold); its reason says it waits
+    for the check ("waits for the first check of MySQL on 127.0.0.1:3306"),
+    and it is never said as needing you.
 
 func ReadHolds(l paths.Layout) ([]Hold, error)
     ReadHolds are the holds of the machine in force as the factory daemon last
@@ -16461,15 +16607,27 @@ func ReadHolds(l paths.Layout) ([]Hold, error)
 func StoppingHold(hs []Hold, t registry.Task) (Hold, bool)
     StoppingHold is the hold in hs that stops the next step of task t: t is a
     task the loop advances (active, or waiting) that names no wait of its own.
-    A hold that stops every stage comes first, then a drain (isDrain). false
-    for a task with a wait, and for a task the loop leaves alone (it needs you,
+    A hold that stops every stage comes first, then a service's hold that
+    stops the task's repository (stopsTask), then a drain (isDrain). false for
+    a task with a wait, and for a task the loop leaves alone (it needs you,
     it is published, it ended).
+
+func (h Hold) ServiceLine(now time.Time) string
+    ServiceLine is hold h's needs-you line at now when it is a service's that
+    has been down past the grace (NeedsYou: "MySQL on 127.0.0.1:3306 refuses
+    since 15:35: start it in your database app; every task and the fixes of
+    example/shop wait for it"), as the home screen and `magnum factory status`
+    say it; "" for any other hold, a service's within its grace among them,
+    which they say is held (HoldWait).
 
 func (h Hold) StopsEveryStage() bool
     StopsEveryStage reports whether hold h stops the next step of every task:
     herdr's hold and the machine's infrastructure hold, which the tick answers
-    by advancing no task (Tick's advance). A repository's infrastructure hold
-    (Repo set) holds its copies alone.
+    by advancing no task (Tick's advance): one with no service, or the MySQL's,
+    down or waiting for its check (Unchecked; services.go). A repository's
+    infrastructure hold (Repo set) holds its copies alone, and any other
+    service's (a Redis, a Postgres) the tasks of the repositories that need it
+    (stopsTask).
 
 type ImportCheck struct {
 	Kinds       []ImportKind `json:"kinds"`
@@ -21742,6 +21900,7 @@ const (
 	StartWaitHold         = "hold"
 	StartWaitShellPATH    = "shell_path"
 	StartWaitClone        = "clone"
+	StartWaitService      = "service"
 )
     The reasons a factory's fix loop waits to start (FixState.StartWait, the
     loop record's start_wait): the fixer an earlier loop left still works in the
@@ -21750,9 +21909,11 @@ const (
     of the factory's holds new fixers (a drain, a pause, the Mac's memory,
     the GitHub budget), a tool the claim runs is not on the daemon's PATH while
     a read of the login shell's PATH is due again (the claim's wait for the
-    shell's PATH), or its repository has no clone yet, which its claim makes,
-    or which another clone step makes now (the clone's wait). Fixed words only:
-    the PR's status comment says them on GitHub.
+    shell's PATH), its repository has no clone yet, which its claim makes,
+    or which another clone step makes now (the clone's wait), or a service of
+    the machine its checkout needs (MySQL, Redis) is down. Fixed words only:
+    the PR's status comment says them on GitHub, so the service's wait names no
+    service, address or time.
 
 const (
 	// PushConfirming: the settle confirms the push (its own retries,
@@ -30286,6 +30447,14 @@ var ErrNotFound = errors.New("mysqlx: database or table not found")
 
 FUNCTIONS
 
+func Endpoint(dsn string) (network, addr string, err error)
+    Endpoint is the network and the address of the server dsn names, as the
+    driver reads them (an empty dsn means DefaultDSN; tcp and 127.0.0.1:3306
+    when the DSN names neither), for a check that only connects to it
+    (internal/services). It returns neither the DSN, nor its user or password,
+    nor the driver's words about it: a DSN the driver refuses is the sanitized
+    ErrInvalidDSN, as Open says it.
+
 func Slug(name string) (slug string, ok bool)
     Slug returns the part of a database name after its last "__". ok is false
     when the name has no "__", an empty base (name starts with "__") or an empty
@@ -33635,9 +33804,10 @@ type FixWait string
     FixWait is why a fix loop waits to start (FixStarting), in the words of
     fixwork's StartWait*: the fixer an earlier loop left still works in the
     checkout, you are in its pane, the checkout is not free yet, the claim
-    prepares it, a hold of the factory's, or a tool the claim runs missing
-    from the daemon's PATH while a read of the login shell's PATH is due;
-    "" for none.
+    prepares it, a hold of the factory's, a tool the claim runs missing from the
+    daemon's PATH while a read of the login shell's PATH is due, or a service
+    of the machine its checkout needs that is down (no service, address or time:
+    fixed words); "" for none.
 
 const (
 	FixWaitEarlierFixer FixWait = "earlier_fixer"
@@ -33646,6 +33816,7 @@ const (
 	FixWaitPreparing    FixWait = "preparing"
 	FixWaitHold         FixWait = "hold"
 	FixWaitShellPATH    FixWait = "shell_path"
+	FixWaitService      FixWait = "service"
 )
     The reasons a fix loop waits to start.
 
@@ -34559,6 +34730,318 @@ func Text(text string) string
 
 ```
 
+## services
+
+```text
+package services // import "github.com/zhuravel/magnum/internal/services"
+
+Package services is the check of the machine's services that both daemons'
+work needs: the MySQL the review slots and the factory's copies use,
+the Redis of a repository whose copies use Redis, and any service a [[pool]]
+or a [[factory.repo]] lists (Postgres among them). Only the operator can start
+them (in the database app); the daemons never start, stop or restart one, and
+the check never sends a byte to one: a probe is a connect and a close (Checker,
+a Dialer the daemons' builders wire and every test fakes), at most once a minute
+for each service in each daemon, off the daemon's loop, its answer cached.
+A daemon says a service down once per down period, past a short grace (Period),
+and holds the work that needs it until it answers.
+
+What a repository needs (ForPool and ForFactoryRepo, the one map both daemons
+read): the union of what its [[pool]] and its [[factory.repo]] each need by
+itself. A section that lists services (its services key: mysql, redis, postgres)
+needs those; one that does not needs what it infers:
+  - MySQL: a [[pool]] or a [[factory.repo]] whose databases is not empty (a
+    pool's release reads schema_migrations, its reset_db loads into it).
+  - Redis: a [[factory.repo]] whose copies use Redis offsets (UsesRedis),
+    at the address its env names; a repository that uses Redis and names none
+    checks none. Its [[pool]]'s slots share that Redis, through the union.
+  - Postgres: none (no key of a section names it); only a list does.
+
+Where each listens:
+  - MySQL: the DSN both daemons open ($MAGNUM_MYSQL_DSN, else mysqlx.DefaultDSN:
+    MySQLAt), on loopback or a Unix socket alone: one off loopback is never
+    probed, and each daemon says so at its start.
+  - Redis: config.RedisOf (REDIS_URL, else REDIS_HOST and REDIS_PORT) of
+    the section's env, else, when listed, of the other section's, else
+    127.0.0.1:6379.
+  - Postgres: config.PostgresOf (PGHOST and PGPORT, never DATABASE_URL) of the
+    section's env, else of the other section's, else 127.0.0.1:5432.
+
+It imports neither daemon's engine, nor the slots.
+
+CONSTANTS
+
+const (
+	// Interval is how often one daemon probes a service at most (Check).
+	Interval = time.Minute
+	// Timeout bounds one probe: a connect that has not answered by then
+	// does not answer.
+	Timeout = 2 * time.Second
+	// FreshAfter is how old the cached answer must be before a failure that
+	// may be the service's takes a probe of its own (Fresh).
+	FreshAfter = 10 * time.Second
+	// StaleAfter is how old a service's newest answer may be before the work
+	// that needs the service takes it as unknown (State.Trusted).
+	StaleAfter = 2 * Interval
+)
+const (
+	CauseRefuses = "refuses"
+	CauseSilent  = "does not answer"
+)
+    The causes of a service that is down (State.Cause), as the words say them.
+
+const (
+	// Grace is how long a service is down before a daemon says so: 2 minutes
+	// after the first failed probe of a down period, so with a probe a minute
+	// the line comes 2 to 3 minutes after the stop. A clean restart of the
+	// database app takes seconds, and the grace hides it.
+	Grace = 2 * time.Minute
+	// FlapWindow is how long after a service answers again a new down still
+	// belongs to the same down period: it says nothing new.
+	FlapWindow = 10 * time.Minute
+)
+const (
+	KindMySQL    = "MySQL"
+	KindRedis    = "Redis"
+	KindPostgres = "Postgres"
+)
+    The kinds of service the check knows (Service.Kind).
+
+const AnswersAgain = "answers again after"
+    AnswersAgain are the words of LiftLine after the service's name, by which a
+    reader knows the news.
+
+
+FUNCTIONS
+
+func Dial(ctx context.Context, network, addr string) (net.Conn, error)
+    Dial is the real Dialer, which only the daemons' builders wire.
+
+func Down(svc Service, cause string) string
+    Down is svc down for cause (CauseRefuses, CauseSilent) in words: "MySQL on
+    127.0.0.1:3306 refuses".
+
+func Held(down string, since, now time.Time) string
+    Held is down (Down's words) since since as the words of a hold within its
+    grace say it at now: "MySQL on 127.0.0.1:3306 refuses (since 15:35)".
+    The work waits; nothing needs you yet.
+
+func LiftLine(svc Service, since, answered, now time.Time) string
+    LiftLine says svc answers again after a period that began at since and ended
+    at answered: "MySQL on 127.0.0.1:3306 answers again after 12 minutes (down
+    since 15:35)".
+
+func Line(down string, since, now time.Time, waits string) string
+    Line is the needs-you line of down (Down's words), down since since, at now,
+    with what waits for it ("reviews of example/shop", Waits; "" says none):
+    "MySQL on 127.0.0.1:3306 refuses since 15:35: start it in your database app;
+    reviews of example/shop wait for it".
+
+func Unchecked(svc Service, s State) string
+    Unchecked are the words of the wait of work that needs svc while its answer
+    s is not Trusted: "waits for the first check of MySQL on 127.0.0.1:3306"
+    before any answer, "waits for a fresh check of MySQL on 127.0.0.1:3306"
+    after one too old. Nothing is known of the service yet, so they never say it
+    needs you.
+
+func Waits(what string, repos []string) string
+    Waits is what waits as the line says it: what ("reviews"), "of" and the
+    repositories ("reviews of example/shop and example/web").
+
+
+TYPES
+
+type Checker struct {
+	// Has unexported fields.
+}
+    Checker probes services and caches their answers, for one daemon. A nil
+    Checker checks nothing: every service is unknown, never down, so it holds
+    nothing (a test fixture, a CLI's App).
+
+func New(dial Dialer, mysqlDSN string, now func() time.Time) *Checker
+    New is a Checker that dials with dial, at the clock now (nil: time.Now),
+    for the MySQL mysqlDSN names ("" is mysqlx.DefaultDSN; one the check cannot
+    dial is none). A nil dial makes no Checker (nil).
+
+func (c *Checker) Check(ctx context.Context, svcs ...Service)
+    Check starts, off the caller's goroutine, a probe of each of svcs whose
+    last one is Interval old or more and none runs: the caller never waits for
+    a dial, and reads the answers later (State). Probes end with ctx, bounded by
+    Timeout.
+
+func (c *Checker) CopiesDown(cfg *config.Config) func(ctx context.Context, pool config.Pool) string
+    CopiesDown is PoolsDown for the factory's copies, whose slot manager is
+    handed a repository's copies as a Pool (config.FactoryRepo.Pool): a copy
+    needs its repository's services (ForFactoryRepo: its [[factory.repo]]'s
+    joined with its [[pool]]'s, a Postgres that pool alone lists among them),
+    never only those that Pool infers, which knows the factory block alone.
+    A pool of a repository with no [[factory.repo]] is PoolDown's. nil for a nil
+    Checker, which asks nothing.
+
+func (c *Checker) Fresh(ctx context.Context, svc Service) State
+    Fresh is svc's answer for a failure that may be the service's (a fix
+    claim's refusal, a schema reset that failed): one probe now, on the caller's
+    goroutine and bounded by Timeout, unless the cached answer is younger than
+    FreshAfter, which it returns. A nil Checker answers unknown.
+
+func (c *Checker) MySQL() Service
+    MySQL is the machine's MySQL both daemons open (zero for none, and for a nil
+    Checker).
+
+func (c *Checker) PoolDown(ctx context.Context, cfg *config.Config, pool config.Pool) string
+    PoolDown is the first service pool's slots need (ForPool) that a fresh probe
+    finds down, in words (Down: "Redis on 127.0.0.1:6379 refuses"); "" when none
+    is, and for a nil Checker. It answers a failure that may be the service's:
+    the slots' reload of the databases (slots.Deps.ServiceDown).
+
+func (c *Checker) PoolsDown(cfg *config.Config) func(ctx context.Context, pool config.Pool) string
+    PoolsDown is PoolDown for cfg's pools as slots.Deps.ServiceDown takes it,
+    so the review slots' manager asks the check before it breaks a slot whose
+    reload failed (the factory's copies ask CopiesDown); nil for a nil Checker,
+    which asks nothing.
+
+func (c *Checker) State(svc Service) State
+    State is svc's cached answer (unknown before a probe ran, and for a nil
+    Checker).
+
+func (c *Checker) Wait()
+    Wait waits for the probes Check started (a stop, a test).
+
+type Dialer func(ctx context.Context, network, addr string) (net.Conn, error)
+    Dialer connects to a service: net.Dialer.DialContext in a daemon (Dial),
+    a fake in every test. A probe dials, then closes what it got: no byte goes
+    to the service.
+
+type Need struct {
+	Service Service
+	Repos   []string
+}
+    Need is a service and the repositories whose work needs it, in the config's
+    order.
+
+func FactoryNeeds(cfg *config.Config, mysql Service) []Need
+    FactoryNeeds are the services the factory's repositories need (their
+    [[pool]]'s among them), each with its repositories.
+
+func PoolNeeds(cfg *config.Config, mysql Service) []Need
+    PoolNeeds are the services the review side's pools need, of the watched
+    repositories only (a [[watch]] covers the pool's repository), each with its
+    repositories.
+
+type Period struct {
+	Since    time.Time `json:"since"`
+	Said     time.Time `json:"said,omitzero"`
+	Answered time.Time `json:"answered,omitzero"`
+	LiftSaid time.Time `json:"lift_said,omitzero"`
+}
+    Period is one down period of a service as a daemon says it (Track): since
+    the first failed probe of the period, when the daemon said it (past Grace),
+    when the service answered again (zero while it is down) and when the daemon
+    said that. The review daemon keeps it in its registry's kv, the factory in
+    memory beside its hold.
+
+func (p Period) InGrace() bool
+    InGrace reports whether p is a down period within its grace: the service is
+    down and nothing was said yet. The work that needs it holds from the first
+    failed probe, and the words say it is held (Held), never that it needs you:
+    that comes past the grace (Stands), with the alert.
+
+func (p Period) Stands() bool
+    Stands reports whether the period's line stands: it was said, and the
+    service has not answered since.
+
+func (p *Period) Track(s State, now time.Time) Say
+    Track moves p by s, the service's state, at now, and says what the daemon
+    says. A period begins at a failed probe (s.Since); past Grace it is said
+    once (SayDown). It ends at the first answer: one that was said says so once
+    (SayUp, with Answered), and one that was not (a restart within the grace) is
+    forgotten. A new down within FlapWindow of that answer belongs to the same
+    period and says nothing new; one after it begins a new period. An unknown
+    state changes nothing.
+
+func (p Period) Zero() bool
+    Zero reports whether p is no period.
+
+type Say int
+    Say is what Track says the daemon says now.
+
+const (
+	// SayNothing says nothing new.
+	SayNothing Say = iota
+	// SayDown says the service has been down past Grace: the daemon says
+	// it, once per down period, as needing you.
+	SayDown
+	// SayUp says the service answers again after a period the daemon said:
+	// the daemon says so, and how long it was down, once.
+	SayUp
+)
+type Service struct {
+	Kind    string `json:"kind"`
+	Network string `json:"network"`
+	Addr    string `json:"addr"`
+}
+    Service is one service of the machine: its kind (KindMySQL, KindRedis,
+    KindPostgres) and where it listens, a network (tcp or unix) and an address
+    (host:port, or a socket's path).
+
+func ForFactoryRepo(cfg *config.Config, r config.FactoryRepo, mysql Service) []Service
+    ForFactoryRepo is what r's copies need: its repository's services, those r
+    needs by itself (its services, else its inference) joined with those its
+    repository's [[pool]] needs by itself. mysql is the machine's MySQL (zero,
+    a DSN the check cannot dial, is none).
+
+func ForPool(cfg *config.Config, pool config.Pool, mysql Service) []Service
+    ForPool is what pool's slots need: its repository's services, those the pool
+    needs by itself (its services, else its inference) joined with those its
+    repository's [[factory.repo]] needs by itself, whose Redis the slots share.
+
+func MySQLAt(dsn string) (Service, error)
+    MySQLAt is the MySQL server dsn names (mysqlx.Endpoint: "" is
+    mysqlx.DefaultDSN), never its user or password. An error, in fixed words,
+    for a DSN the driver refuses or one on a network the check cannot dial,
+    and one, naming the address, for a server over tcp off this Mac's loopback,
+    which the check never probes: there a connect closed before the handshake
+    counts toward max_connect_errors (100 by default) in the server's host
+    cache, and two daemons probing once a minute, with no login between,
+    would get this Mac's host blocked within an hour. A loopback address or a
+    Unix socket keeps the probe: the server keeps no host cache for those.
+
+func (s Service) String() string
+    String names the service as the words say it: "MySQL on 127.0.0.1:3306".
+
+func (s Service) Valid() bool
+    Valid reports whether the check can dial s: a kind, an address, and tcp or
+    unix.
+
+type State struct {
+	Known bool
+	Down  bool
+	Cause string
+	Since time.Time
+	At    time.Time
+}
+    State is what the last probe of a service found: whether one ran (Known),
+    whether it is down and why (Cause), since when it is down in a row (the
+    first failed probe of the streak; zero while it answers) and when the last
+    probe ran (At).
+
+func (s State) Trusted(now, since time.Time) bool
+    Trusted reports whether s, a service's cached answer, is one the work
+    that needs the service may go by at now: a probe answered since the daemon
+    started, and that answer is younger than StaleAfter or came since since,
+    the start of the daemon's previous tick (zero: none). Any other answer
+    is unknown: none yet (a daemon that just started, whose first dispatch
+    must not meet a service that is down), or one older than StaleAfter that
+    the daemon's previous tick did not ask for (the factory checks a service
+    only while work needs it, so its cache can hold an "up" from hours ago).
+    The work that needs a service whose answer is unknown waits for a probe,
+    which it starts (Checker.Check), and goes by that answer at the next tick:
+    the answer the daemon's previous tick asked for is trusted however old,
+    so a daemon whose ticks come further apart than StaleAfter (a long poll,
+    a slow tick) never holds its work for good.
+
+```
+
 ## settings
 
 ```text
@@ -35410,6 +35893,13 @@ type Deps struct {
 	// secret of its own, the App identities' private_key_env: heavy commands
 	// never inherit them (heavyUnset).
 	SecretEnv []string
+	// ServiceDown names a service of the machine pool's databases need that
+	// is down now (a fresh probe: internal/services, Checker.PoolDown), in
+	// words ("Redis on 127.0.0.1:6379 refuses"); "" when none is. A release
+	// whose reload of the databases failed asks it before it breaks the slot
+	// (resetSchema): a reload that failed while a service was down breaks
+	// nothing. nil asks nothing.
+	ServiceDown func(ctx context.Context, pool config.Pool) string
 	// FreeDiskBytes returns the free bytes of the filesystem holding path;
 	// nil uses statfs.
 	FreeDiskBytes func(path string) (uint64, error)
@@ -35822,6 +36312,13 @@ func (m *Manager) RunLogged(ctx context.Context, c execx.Cmd, logName string) er
     stream cut to its last logStreamTail bytes, and the end line. The rotation
     is decided before the begin line for the largest block a command can append,
     so a command's lines land in one file and a log stays under SlotLogMax.
+
+func (m *Manager) ServiceDown(ctx context.Context, pool config.Pool) string
+    ServiceDown names a service of the machine pool's databases need that is
+    down now, in words ("Redis on 127.0.0.1:6379 refuses": Deps.ServiceDown,
+    a fresh probe); "" when none is, and when the manager has nothing to ask.
+    A release whose reload of the databases failed twice asks it before it
+    breaks the slot (resetSchema).
 
 func (m *Manager) SetSaveAlert(alert func(ctx context.Context, f SaveFailure))
     SetSaveAlert names what raises a slot's save that fails, once per slot and
@@ -40195,8 +40692,8 @@ package textx // import "github.com/zhuravel/magnum/internal/textx"
 
 Package textx holds the small text helpers several packages share: clipping
 to a number of runes, the first line, a short commit SHA, plurals, thousands
-separators, durations in words and login folding. It imports only the standard
-library.
+separators, durations in words, a time as a reader at now reads it (Clock) and
+login folding. It imports only the standard library.
 
 FUNCTIONS
 
@@ -40204,6 +40701,13 @@ func Clip(s string, n int) string
     Clip cuts s to at most n runes: a longer s becomes its first n-1 runes,
     spaces at their end dropped, and an ellipsis. n <= 0 means no limit.
     Normalizing s (trimming, collapsing spaces) is the caller's.
+
+func Clock(t, now time.Time) string
+    Clock is when t was for a reader at now, both in local time: the time of day
+    on now's date ("15:35"), else the date before it ("Nov 16 15:35"), never
+    a weekday alone, which reads as this week's. It is the one form of a down
+    period's since (internal/services' lines, both daemons' status and screens),
+    and of the CLI's times.
 
 func Count(n int, one, many string) string
     Count is n and its noun: "1 file", "3 files".
@@ -40837,6 +41341,11 @@ type DaemonFacts struct {
 	// engine.PollFailingShown or longer, the oldest failure first: magnum
 	// sees no new PRs or pushes of them.
 	PollsFailing []WatchFailing
+	// ServicesDown are the services of the machine the review daemon says
+	// are down (engine.KVServices): the rounds and the slot work of the pools
+	// that need them wait; past their grace only the operator can start
+	// them, and within it they are held (ServiceDown.Held).
+	ServicesDown []ServiceDown
 	// NeedsMe counts the open PRs magnum approved that GitHub still blocks
 	// on the operator's approval (PRBoardRow.NeedsMe).
 	NeedsMe int
@@ -42548,6 +43057,16 @@ type RuntimeState struct {
 	Watches    []RuntimeEntry // one per watch owner
 }
     RuntimeState is what the Runtime section shows.
+
+type ServiceDown struct {
+	Service, Kind string
+	Since         time.Time
+	Held          bool
+}
+    ServiceDown is a service of the machine that is down since Since, named with
+    its address (Service: "MySQL on 127.0.0.1:3306") and its kind ("MySQL").
+    Held: it is within its grace (services.Grace), so the work that needs it is
+    held and nothing needs the operator yet.
 
 type SettingField struct {
 	// Target is the draft's key: the setting and its scope instance, unique.

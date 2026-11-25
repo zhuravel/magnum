@@ -578,6 +578,17 @@ func statusGatherPauses(d statusDeps, kv statusKV, r *statusReport) {
 		r.Pauses = append(r.Pauses, statusDrainPause(d, r.Daemon, r.GeneratedAt, *since))
 	}
 	statusGatherPanesMove(d, kv, r)
+	if raw, ok := kv.get(engine.KVServices); ok { // engine/services.go: a service of the machine the pools need is down
+		for _, rec := range engine.ParseServiceRecords(raw) {
+			switch {
+			case rec.Period.Stands(): // past the grace: only you can start it
+				r.Pauses = append(r.Pauses, statusPause{Scope: "needs you", Reason: rec.Line(r.GeneratedAt),
+					Fix: "magnum checks it every minute and goes on by itself once it answers"})
+			case rec.Period.InGrace(): // its reviews wait, and nothing needs you yet
+				r.Pauses = append(r.Pauses, statusPause{Scope: "held", Reason: rec.HeldLine(r.GeneratedAt)})
+			}
+		}
+	}
 	if until := kv.getTime(engine.KVInfraPausedUntil); until != nil {
 		reason, _ := kv.get(engine.KVInfraPausedReason)
 		detail, _ := kv.get(engine.KVInfraPausedDetail)

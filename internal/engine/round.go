@@ -16,6 +16,7 @@ import (
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/identity"
 	"github.com/zhuravel/magnum/internal/pipeline"
+	"github.com/zhuravel/magnum/internal/services"
 	"github.com/zhuravel/magnum/internal/slots"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
@@ -1157,8 +1158,8 @@ func (e *Engine) readinessPlan(ctx context.Context, job *roundJob, kind string) 
 		}
 	}
 	pr := job.repo.FullName() + "#" + strconv.Itoa(job.pr.Number)
-	plan.ResetFailed = func(ctx context.Context, cause string) { e.resetFailed(ctx, slot, pr, cause) }
 	pool := *p
+	plan.ResetFailed = func(ctx context.Context, cause string) { e.resetFailed(ctx, slot, pool, pr, cause) }
 	plan.Recreate = func(ctx context.Context) error { return e.d.Slots.RecreateDatabases(ctx, slot, pool) }
 	return plan
 }
@@ -1170,8 +1171,19 @@ func (e *Engine) readinessPlan(ctx context.Context, job *roundJob, kind string) 
 // and one urgent toast when the count reaches the break, with the cause
 // (the failed command's last line) and the repair. Before it, the judges
 // of every round in the slot worked around the same failed reset and
-// nothing told the operator.
-func (e *Engine) resetFailed(ctx context.Context, slot store.Slot, pr, cause string) {
+// nothing told the operator. A reset that failed while a service of the
+// machine pool needs is down (a fresh probe decides: services.go) is the
+// machine's, not the slot's: it counts nothing, toasts nothing (the toast's
+// fix, a repair, is the wrong one), and one slot.schema_reset_waits event
+// names the service; the slot keeps its unknown schema, so its next round
+// reloads once the service answers.
+func (e *Engine) resetFailed(ctx context.Context, slot store.Slot, pool config.Pool, pr, cause string) {
+	if s, st, down := e.poolServiceDownNow(ctx, pool); down {
+		e.event(ctx, "warn", "slot:"+slot.Name, "slot.schema_reset_waits",
+			fmt.Sprintf("the schema reset failed while %s (%s): it counts nothing toward the slot's break; the next round reloads once it answers",
+				services.Down(s, st.Cause), pr), map[string]any{"pr": pr, "service": s.String()})
+		return
+	}
 	n, err := e.d.Slots.ResetFailed(ctx, slot, cause)
 	if err != nil {
 		e.log.Warn("count the slot's failed schema reset", "slot", slot.Name, "err", err)

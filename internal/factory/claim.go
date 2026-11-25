@@ -472,6 +472,7 @@ func (e *Engine) stopBackground() {
 	done := make(chan struct{})
 	go func() {
 		e.bg.Wait()
+		e.d.Services.Wait() // services.go: a probe in flight, 2 seconds at most
 		close(done)
 	}()
 	wait := e.drainWaitNow()
@@ -571,7 +572,10 @@ func (e *Engine) sweepClaims(ctx context.Context, tasks []registry.Task) {
 // of the fix's repository that failed on the network, while its tries last
 // (cloneRetry, fix_clone.go). A claim a release cut (its context
 // cancelled: a stop, a loop's end) claims again, never the failure of the
-// fix that claims now. Any other error is the fix's failure. The fixes'
+// fix that claims now. A refusal of a service of the machine the fix's
+// repository needs that a fresh probe finds down waits under that
+// service's hold, at no cost (services.go: the check said up a moment
+// before). Any other error is the fix's failure. The fixes'
 // claims are apart from the tasks': max_active never counts them, and
 // [factory] fix_max_active bounds the fix loops (the fix lane's).
 func (e *Engine) claimFix(ctx context.Context, w registry.PRWork) (FixCheckout, error) {
@@ -608,7 +612,7 @@ func (e *Engine) claimFix(ctx context.Context, w registry.PRWork) (FixCheckout, 
 // after wait, the claim before it that waited (nil for a first claim),
 // named in the record of the work a restart would cut.
 func (e *Engine) beginFixClaim(ctx context.Context, w registry.PRWork, wait *claimWait) error {
-	if who, what, ok := e.launchHold(w); !ok { // fix_open_start.go: the pause holds no fix you asked
+	if who, what, ok := e.launchHold(ctx, w); !ok { // fix_open_start.go: the pause holds no fix you asked
 		return heldError{who: who, what: what}
 	}
 	if e.d.Copies == nil {
@@ -678,6 +682,11 @@ func (e *Engine) fixClaimed(ctx context.Context, w registry.PRWork, run *claimRu
 		e.claimMu.Lock()
 		delete(e.fixWaits, w.ID)
 		e.claimMu.Unlock()
+		if h := e.serviceRefused(ctx, w.Repo, err); h != nil { // services.go: the check said up, a fresh probe says down
+			e.event(ctx, w.TaskID, "fix.claim", registry.PhaseFail, fmt.Sprintf("the claim for %s met %s: the fix waits for it, at no cost",
+				workKey(w), h.Reason))
+			return FixCheckout{}, serviceWait(*h, e.now())
+		}
 		e.event(ctx, w.TaskID, "fix.claim", registry.PhaseFail, err.Error())
 		return FixCheckout{}, err
 	}

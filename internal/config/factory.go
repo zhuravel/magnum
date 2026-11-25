@@ -237,6 +237,12 @@ type FactoryRepo struct {
 	Databases []string          `toml:"databases"`
 	CopyFiles []string          `toml:"copy_files"`
 	StripEnv  []string          `toml:"strip_env"`
+	// Services names the machine services the copies need, as a [[pool]]'s
+	// does (Pool.Services). Set, it replaces the inference of the
+	// repository's own: nil (unset) is the MySQL when Databases is set and
+	// the Redis its env names when its copies use Redis offsets
+	// (UsesRedis), [] none. Its repository's [[pool]]'s services join them.
+	Services []string `toml:"services"`
 	// Reviewer is the GitHub login the factory requests as the PR's
 	// reviewer (milestone 2).
 	Reviewer string          `toml:"reviewer"`
@@ -877,6 +883,24 @@ func (r FactoryRepo) RedisDatabases() int {
 // LastCopy is the number of the repository's highest copy, its last fix
 // copy or else its last task copy: max_copies + fix_copies.
 func (r FactoryRepo) LastCopy() int { return r.copyCount() }
+
+// CopyEnv is copy n's environment: the repository's env with {copy} and
+// {slot} as the copy's name, {n} as its number and {n*16} as its Redis
+// offset (n × RedisDBsPerCopy), and RedisOffsetEnv, when the env names it,
+// that offset whatever the env's value. A new map.
+func (r FactoryRepo) CopyEnv(n int) map[string]string {
+	name := r.Pool().Slot(n)
+	offset := strconv.Itoa(n * RedisDBsPerCopy)
+	rep := strings.NewReplacer("{copy}", name, "{slot}", name, "{n*16}", offset, "{n}", strconv.Itoa(n))
+	env := make(map[string]string, len(r.Env))
+	for k, v := range r.Env {
+		env[k] = rep.Replace(v)
+	}
+	if _, ok := env[RedisOffsetEnv]; ok {
+		env[RedisOffsetEnv] = offset
+	}
+	return env
+}
 
 // Pool is the repository's copies as the Pool the slot code provisions:
 // slots named CopyName at Copies, at most MaxCopies of them, none kept
@@ -1521,6 +1545,7 @@ func (c *Config) validateFactoryRepos() []error {
 				bad("env key %q is not a valid variable name", key)
 			}
 		}
+		errs = append(errs, c.validateFactoryServices(r)...)
 		for _, l := range []struct {
 			key  string
 			list []string

@@ -14290,7 +14290,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestASlotWhoseSchemaResetFailsInTwoRoundsIsBrokenForRepair, TestAFailedSchemaResetTellsTheEngineItsCause
   and TestTheSecondRoundWhoseSchemaResetFailsToastsTheRepair. Two rounds, because one failure can be the
   PR's own schema (a migration that does not load), while a second in a row in the same slot, over pushes
-  or PRs, points at the slot. Residual: a slot its PR keeps (no eviction, no close) is not released, so its
+  or PRs, points at the slot (amended 2026-11-24, dbdown: not while a service of the machine the pool needs is
+  down; seven slots broke on a Redis that refused and stayed broken for days. A reset that fails while a fresh
+  probe finds the MySQL or the Redis down counts nothing and toasts nothing, its event names the service, and a
+  release's reload that fails so breaks nothing: the slot keeps its dirty schema). Residual: a slot its PR keeps (no eviction, no close) is not released, so its
   rounds keep failing until the PR lets it go or the operator releases it, which the toast says. Rejected:
   an automatic drop-and-recreate of the databases at release (what the keep rule avoids: minutes of MySQL
   writes per release, and a cause outside the databases would fail again), and breaking the slot at the
@@ -20539,6 +20542,228 @@ skill versions); people add theirs to the sections before it, at the end of the 
     (mutant: the key missing from the plist install writes and loads) and
     TestDoctorWarnsWhenADaemonsJobIsThrottled (mutant: PASS without the key) (internal/cli). No migration, no
     new key.
+
+- **A machine service that refuses is said once as needing you, and the work that needs it waits** (2026-11-24,
+  dbdown). The machine's MySQL and Redis stopped at 15:35 (the database app restarted, and nothing started them
+  again) and stayed down for 1 h 45 min. Only the operator can start them. Nothing said so. The factory's fix loops
+  ended "fix failed" at their claim (its copy's release reads schema_migrations), and the toast read "factory:
+  nothing needs you". The factory's infrastructure hold for a MySQL that does not answer never fired, since Tick
+  pings only while a task is live. The review side wrote 97 `slot.evict_failed` events, one a minute, and its
+  rounds ran degraded. Worse, seven review slots broke in this outage and the ones on 11-19 and 11-20, on
+  "schema reset failed in two rounds: Redis::CannotConnectError: Connection refused", and stayed broken for days.
+  - The check (`internal/services`, a leaf both daemons import; it imports neither daemon, nor the slots) knows
+    three services. One is MySQL at the DSN both daemons open (`$MAGNUM_MYSQL_DSN`, else mysqlx's default, read
+    through `mysqlx.Endpoint`, which returns the network and the address alone). Another is Redis at the
+    address a [[factory.repo]]'s env names (`config.RedisOf`, the one parse of a Redis env, which the factory's
+    flush and the config's load share). The third is Postgres, which only a block's `services` names (dbneeds,
+    below).
+  - A repository maps to its services this way when its blocks list none (each block's inference). MySQL is
+    needed by a [[pool]] or a [[factory.repo]] whose `databases` is not empty. Redis is needed by a
+    [[factory.repo]] that uses Redis offsets and names an address. A [[pool]] needs the Redis of its
+    repository's [[factory.repo]]: its slots share it, the pool has no Redis key of its own, and a new key would
+    do nothing until the config changed. Nothing infers Postgres: no key of a block names its address.
+  - The probe is a connect and a close (a Dialer that only the daemons' builders wire, `services.Dial`). It
+    is bounded to 2 seconds, sends no byte, needs no password, and never starts, stops or asks anything of a
+    service. It runs at most once a minute for each service in each daemon, off the loop, and its answer is
+    cached: a tick never waits for a dial. A failure that may be the service's (a fix claim's refusal, a schema
+    reset that failed) takes one fresh probe, unless the answer is younger than 10 seconds. A daemon with no
+    dialer, every test fixture among them, checks and holds nothing.
+  - Each block names the services its work needs, and Postgres is a third service (2026-11-24, dbneeds). The
+    operator's words: reviews must not start while the MySQL, Redis or Postgres a repository needs is down; one
+    repository needs MySQL and Redis, another Postgres. The inference above cannot see that Postgres: its pool's
+    `reset_db` loads it, and the pool names no `databases` and no Postgres address (its `strip_env` even drops
+    `DATABASE_URL`, so the app's default applies).
+    - `services` on a [[pool]] and on a [[factory.repo]] (`config.Pool.Services`, `config.FactoryRepo.Services`),
+      names from mysql, redis and postgres, lowercase. Set, it replaces that block's own inference; `[]` needs
+      none; unset keeps the inference above. A name it does not take, or one named twice, fails to load, naming
+      the block (`[[pool]] example/shop: services names "pg", which is no service: use mysql, redis or
+      postgres`). An older binary refuses the whole config at load (`unknown keys: [pool.services]`), so the key
+      goes into a config only after the build that knows it (the install below).
+    - A repository needs the union of what its two blocks each need by themselves. `services.ForPool` and
+      `ForFactoryRepo` stay the one map that both daemons, the slots' `ServiceDown`, the start-up gate (below)
+      and the words read. The factory's needs take the pool's list (FactoryNeeds read the factory block alone),
+      and the review side's take the factory block's, as the Redis above does. To drop a service the inference
+      adds, set `services` on both blocks. The union also makes one block's inferred MySQL its repository's.
+    - Addresses. A listed MySQL is the DSN's. A listed Redis is the block's env's (`config.RedisOf`, moved there
+      from the services package so the load and the check read one parse), else the other block's, else
+      127.0.0.1:6379; the factory's flush still refuses a Redis no env names. A listed Postgres is libpq's
+      `PGHOST` and `PGPORT` (`config.PostgresOf`: the first of each list; a `PGHOST` that is a path is the
+      server's socket file, `<PGHOST>/.s.PGSQL.<port>`, over unix) of the block's env, else the other block's,
+      else 127.0.0.1:5432. It is never `DATABASE_URL`: a stray one may name a production copy and carry its
+      password, and two daemons would connect to it once a minute. A listed service's port that does not parse
+      fails to load, naming the block and the key. The probe is the same connect and close, so Postgres gets no
+      byte and logs nothing.
+    - A MySQL off this Mac's loopback is never connect-probed (dbdown's review, its P3 on the probe). There, a
+      connect closed before the handshake counts toward the server's `max_connect_errors` (100 by default), and
+      two daemons once a minute, with no login between, would get this Mac's host blocked within an hour.
+      Loopback and a Unix socket keep the probe, since the server keeps no host cache for them, and the live
+      MySQL is local. `services.MySQLAt` refuses such an address, and each daemon logs that once at its start.
+      Rejected: a login ping instead. The check needs no password and runs no query, a login a minute from each
+      daemon fills the server's log, and "start it in your database app" would be the wrong fix for a server
+      on another host. The factory's tasks keep their own MySQL ping.
+    - Rejected: an address key per service (the envs already name them, and the defaults are the machine's);
+      inferring Postgres from a `PGHOST` in an env (no block names one today, and a list says it plainly).
+  - A down period begins at the first failed probe. Past a 2-minute grace (with a probe a minute the line comes
+    2 to 3 minutes after the stop, and a clean restart of the database app, a few seconds, never says anything)
+    each daemon says it once: an event, an alert or a toast, and a line that needs you. The words are "MySQL on
+    127.0.0.1:3306 refuses since 15:35: start it in your database app; reviews of example/shop wait for it".
+    The first answer lifts the line, and an event and an info alert say once how long it was down. A down within
+    10 minutes of that answer belongs to the same period: its line comes back, and nothing new is said. GitHub
+    never gets these words: the status comment says "held on Magnum's side" for a round, and the factory's loop
+    has a new start wait in fixed words (`fixwork.StartWaitService`, `prstatus.FixWaitService`).
+  - Held, then needs you (fix round 1, the reviewer's P3-1). The hold starts at the first failed probe, but until
+    the grace ends nothing was said, so the words say the work is held: "held: MySQL on 127.0.0.1:3306 refuses
+    (since 15:35)". The factory marks its hold past the grace (`Hold.NeedsYou` in holds.json, when the period
+    stands); before it, the screen's title and `magnum factory status` say "held: …" with no fix, and its
+    `ServiceLine` (the needs-you line) is empty. The review side shows a record within its grace
+    (`services.Period.InGrace`) as a "held" pause of `magnum status` and as "held: MySQL on 127.0.0.1:3306 down
+    1m" (short "MySQL held 1m") in the titles. Before, the factory said "needs you" from the first failed probe.
+  - One form of a down period's since (P3-2): `textx.Clock`, "15:35" on the reader's date and "Nov 16 15:35"
+    on any other, in local time. One `magnum factory status` output mixed "since Tue 23:59" (services.Clock, a
+    weekday alone, which reads as this week's for a date older than a week) and "(since Nov 24 23:59)" (the
+    CLI's inspClock); services.Clock is gone, and inspClock and the factory's hold waits use textx.Clock.
+  - The start-up gate (fix round 1; the operator's databases live on the external volume and start after
+    magnum). A repository's work does not start while the answer of a service it needs is unknown:
+    `services.State.Trusted` says unknown for no answer since the daemon started, and for a newest answer older
+    than 2 × `services.Interval` (`services.StaleAfter`) that the daemon's previous tick did not ask for (the
+    factory checks a service only while work needs it, so its cache can hold an "up" from hours ago). Unknown
+    starts the probe of each such service at once (`Checker.Check`, never a wait for a dial) and holds the work
+    until it answers; an answer of down is the hold above. The answer the previous tick asked for is trusted
+    however old: a daemon whose ticks come further apart than 2 minutes (a long poll, a slow tick) would
+    otherwise hold its work for good, each tick's answer being older than that by the next one. A wake from
+    sleep is not caught by the rule then; a reset that fails on the service still takes its fresh probe.
+    - Unknown holds exactly what down holds, through one predicate in each daemon, which every caller that
+      read down reads (`poolServiceHold` on the review side: the round's gate before the slot switch, the PR's
+      own pool slot included, needSlot and the reconcile's stalled releases; `serviceHold` in the factory:
+      every stage for the MySQL while a task is live, another service's repositories' tasks, the fix claims,
+      both release debts and the loops' start trouble). The paths that take a fresh probe are unchanged.
+    - Both predicates take a repository's services from the one map (`ForPool`, `ForFactoryRepo`; what each
+      daemon probes from `PoolNeeds` and `FactoryNeeds`), so a listed Postgres, and a service only the
+      repository's other block lists, wait for their first check as an inferred MySQL does (the merge of
+      dbneeds onto fix round 1).
+    - Unknown holds a pool's work only when the review daemon probes the pool's service (a watched pool's):
+      the reconcile walks every [[pool]], and an unwatched pool's service is never probed, so its stalled
+      release would wait for good. The factory probes a service from the tick in which work wants it: its
+      unknown holds that work in that tick (`Hold.Unchecked`, in holds.json), and the next tick reads the
+      answer.
+    - Words: "waits for the first check of MySQL on 127.0.0.1:3306" at a start, "waits for a fresh check of
+      MySQL on 127.0.0.1:3306" for an answer too old (`services.Unchecked`): on the board ("review · MySQL
+      check", `Wait.Unchecked`), the cards and `magnum status <ref>`, needSlot's callers ("… while magnum waits
+      for the first check of …"), the factory's title, task rows, fix.waits and `magnum factory status` ("held:
+      waits for the first check of …"). Never needs you, an alert or a toast. On GitHub a round keeps
+      `WaitService` ("held on Magnum's side"), and a loop takes the existing `fixwork.StartWaitHold` ("the factory
+      holds new fixers for now"), not `StartWaitService`, whose "does not answer" would be false before the
+      first check. No new fixed words.
+    - Rejected: the literal rule alone (older than 2 × Interval is unknown, whatever asked for it), which holds
+      every round for good once the ticks come 2 minutes apart; a synchronous probe for a stale answer (a tick
+      never waits for a dial); a second, shorter list of what unknown holds.
+  - The factory builds on its infrastructure hold, not beside it. Each down service is an entry of that hold
+    (Hold.Service and Waits; one record in holds.json for each outage). Past the grace it is a NEEDS YOU blocker
+    with one alert, which needYou counts, so the toast says "factory: 1 needs you". The grace replaces
+    holdNeedsYou's 30 minutes here, since a down service never comes back by itself. The check runs while the
+    factory has work that needs a service: a live task, PR work that is not idle, a release it owes, or the
+    service's own period.
+  - A MySQL that is down stops every stage, as before, and so does an infrastructure hold with no service. Any
+    other service that is down (a Redis, a Postgres) stops the tasks of the repositories that need it (the rule
+    read "not Redis" before dbneeds, which would have stopped every task on the machine for one repository's
+    Postgres). Each holds the fix claims (launchHold, your fix included) and the release debts of those
+    repositories, and nothing else: a fix of a repository that needs no down service claims as before. A claim
+    that meets a refusal while the check still said up takes a fresh probe. Down, it is a wait under the hold,
+    which starts now: no failFix, no failedStart, no backoff. Up, it fails as before. A loop that waits for a
+    service raises no start trouble of its own while the line stands, so five such loops send one alert. With
+    the check, a failed ping whose fresh probe finds MySQL down is the MySQL's hold too, and an older
+    causeMySQL hold folds into it.
+  - On the review side, a round of a pool that needs a down service does not start. It waits with a new reason
+    (`WaitService`; the board says "review · MySQL down", the card the line), gated before the slot switch, so
+    a round in the PR's own held slot waits too. A round of another repository, or in a per-PR worktree, goes
+    on, and a running round goes on. needSlot neither provisions nor evicts nor resumes a release for such a
+    pool, and says why to its callers (dispatch, `magnum open`, the engine's fix, the staging resolve). The
+    reconcile resumes none of its stalled releases.
+  - An outage must not break slots. A round's reset_db that fails while a fresh probe finds a service of the
+    pool down counts nothing toward `slots.BreakAfterResetFailures`, sends no "schema reset failing" toast (it
+    names `magnum slots repair`, the wrong fix), and writes one `slot.schema_reset_waits` event naming the
+    service. A release's reload that fails twice while a service is down breaks nothing either
+    (`slots.Deps.ServiceDown`, which the release asks through `slots.Manager.ServiceDown`): the slot stays
+    dirty_schema with its PR, and its next release reloads once the service answers. The factory's copies ask
+    it too since fix round 1 (P3-6), so a copy whose reload fails twice in the first minute of an outage breaks
+    nothing either. They ask for their repository's services (`services.Checker.CopiesDown`, `ForFactoryRepo`:
+    its two blocks' union), not `PoolsDown` as app.wire's review slots do: a copy's slot manager is handed
+    `FactoryRepo.Pool`, which knows the factory block alone, so a Postgres listed on the [[pool]] alone held
+    the repository's factory work through dbneeds' union but never reached this guard (found in the merge of
+    dbneeds onto fix round 1). The slots broken before this build are not repaired by it.
+  - The review daemon keeps its periods in kv (`daemon.services_down`, `engine.KVServices`), so a restart says
+    nothing again. `magnum status` shows a standing line under pauses as "needs you", and the board's and the
+    dashboard's titles show "MySQL on 127.0.0.1:3306 down 12m: start it" (short "MySQL ✗ 12m"). The factory keeps
+    its periods in memory beside its holds, so a factory restart during an outage says it once more.
+  - Install: `make build`; then, with the operator's yes, each block that needs a service no key infers (a
+    Postgres) gets its `services` line in the config, above the block's `[pool.env]` or `[factory.repo.env]`
+    table (under it, the line is an env key and the config fails to load), and `bin/magnum config` checks the
+    file; then `magnum install --drain`, then `magnum factory install --drain` (fix round 1, P3-5: magnum
+    first). The daemons read the config only at their start, so a line added after the installs needs both
+    restarted once more. A rollback to an older build removes the lines first: an older binary, the CLI
+    included, refuses the whole config. Magnum goes first because the new magnum reads the old factory's
+    status files and the new ones, while the old factory never writes the new start wait; the other order
+    left magnum's older build refusing a factory status file that holds it, and that PR's comment showed no
+    factory part for those minutes. Until the factory restarts on this build, its holds.json has no
+    `NeedsYou` or `Unchecked`, so the CLI shows its service holds as held, not needing you.
+  - Rejected: a second hold beside the factory's infrastructure hold (one outage would be said twice); holding
+    every fix while a service is down (a fix of a repository that needs none would wait for nothing); a new
+    [[pool]] key for Redis; starting the services (only you may); an automatic repair of the slots an earlier
+    outage broke.
+  - Tests, failing first. internal/services: TestTheCheckOnlyConnectsAndCloses,
+    TestACheckProbesEachServiceAtMostOnceAMinute, TestTheCheckNeverWaitsForADial,
+    TestAFreshProbeRunsUnlessTheAnswerIsYoungerThanTenSeconds, TestNoDialerChecksNothing,
+    TestADownPastTheGraceIsSaidOncePerPeriod, TestAnAnswerLiftsTheLineOnceAndAFlapSaysNothingNew,
+    TestWhatARepositoryNeeds, TestRedisOfReadsTheRedisTheEnvNames, TestMySQLAtIsTheDSNsServerAlone,
+    TestTheLineNamesTheServiceTheFixAndWhatWaits, TestPoolDownNamesTheFirstServiceThePoolNeedsThatIsDown;
+    internal/mysqlx: TestEndpointIsTheNetworkAndAddressAlone. internal/factory: TestAFixClaimOnARepositoryWhoseMySQLIsDownWaitsAndStartsWhenItAnswers,
+    TestAFixClaimThatMeetsARefusalWhileTheCheckSaidUpWaits, TestAFixOfARepositoryThatNeedsNoDownServiceClaims,
+    TestAServiceDownPastTheGraceIsSaidOncePerDownPeriod, TestTheFactorysToastAndStatusSayTheServiceNeedsYou,
+    TestAServiceThatAnswersAgainLiftsTheLineAndSaysHowLongItWasDown, TestADownWithinTenMinutesOfALiftSaysNothingNew,
+    TestFiveLoopsThatWaitForOneDownServiceSendOneAlert. internal/engine:
+    TestARoundOfARepositoryWhoseMySQLIsDownDoesNotStart, TestARoundInThePRsOwnHeldSlotWaitsForADownMySQL,
+    TestASlotsReleaseOnARepositoryWhoseMySQLIsDownWritesNoEventAMinute, TestNeedSlotDoesNothingForAPoolWhoseServiceIsDown,
+    TestAResetThatFailsWhileTheRedisIsDownCountsNothing, TestAPoolWaitsForTheRedisItsFactoryRepoNames,
+    TestTheReviewDaemonSaysAServiceDownOnceAndItsLift, and the service's row of
+    TestEachFactoryRowSaysItsStepInFixedWords. internal/slots:
+    TestAReleaseWhoseReloadFailsWhileAServiceIsDownBreaksNothing. internal/cli: TestStatusSaysADownServiceNeedsYou,
+    TestFactoryStatusSaysADownServiceNeedsYou. internal/tui: TestTitlesNameADownServiceOfTheMachine. No migration:
+    kv and holds.json carry the state.
+  - Fix round 1's tests, failing first. internal/textx: TestClockSaysTheTimeOfDayTodayAndTheDateOtherwise,
+    TestClockJustAfterMidnightSaysYesterdaysDate. internal/services: TestALineOfAPeriodEightDaysOldShowsItsDate,
+    TestTheLineJustAfterMidnightSaysYesterdaysDate,
+    TestAnAnswerIsUnknownBeforeAProbeAndOnceTooOldUnlessTheLastTickAskedForIt. internal/factory:
+    TestAServiceDownWithinTheGraceIsHeldAndPastItNeedsYou,
+    TestACachedUpOlderThanTwoIntervalsHoldsAFixClaimUntilAFreshProbeAnswers,
+    TestAReleaseDebtWaitsAtAStartUntilTheFirstAnswer, TestALoopsStartWaitOnAnUnknownServiceIsTheFactorysHold,
+    TestEveryStageWaitsAtAStartForMySQLsFirstAnswer, and the rows of behaviours no test pinned (P3-3):
+    TestABlockerWhoseWorkEndedLiftsWhenItsServiceAnswers, TestAFixCheckoutsReleaseIsNotTriedWhileItsServiceIsDown,
+    TestATasksCopyReleaseIsNotTriedWhileItsServiceIsDown, TestARedisHoldLeavesAnotherRepositorysTasksGoing,
+    TestARedisHoldStopsItsOwnRepositorysTasks, TestAFailedPingWhoseFreshProbeFindsMySQLDownIsTheServicesHold,
+    TestAnOlderMySQLPingHoldFoldsIntoTheServicesHold. internal/engine:
+    TestARoundAfterAStartWaitsForTheFirstCheckOfItsMySQL, TestARepositoryThatNeedsNoServiceIsNotHeldAtAStart,
+    TestNeedSlotDoesNothingAtAStartUntilTheFirstAnswer, TestAStalledReleaseOfAnUnwatchedPoolResumesAfterAStart.
+    internal/cli: TestFactoryStatusSaysADownServiceWithinItsGraceIsHeld,
+    TestStatusSaysADownServiceWithinItsGraceIsHeld, TestTheFactorysCopiesAskTheCheckBeforeTheyBreakACopy.
+    internal/app: TestAnAppWithACheckGivesItsSlotsTheServiceDown. internal/tui:
+    TestTitlesSayADownServiceWithinItsGraceIsHeld. Still no migration.
+  - dbneeds' tests, failing first. internal/config: TestTheServicesKeyKeepsUnsetApartFromEmpty,
+    TestAnUnknownOrTwiceNamedServiceIsRefusedAtLoad, TestAListedServiceWhoseAddressDoesNotParseIsRefusedAtLoad,
+    TestPostgresOfReadsPGHOSTAndPGPORT. internal/services: TestASectionsServicesReplaceItsInference,
+    TestARepositoryNeedsTheUnionOfItsSections, TestAListedRedisNoEnvNamesIsCheckedOn6379,
+    TestPGHOSTAndPGPORTSetAListedPostgressAddress, TestAPGHOSTPathDialsTheSocketFile, TestDatabaseURLIsNeverRead,
+    TestThePostgresProbeSendsNoByte, TestAMySQLOffLoopbackIsNeverConnectProbed. internal/engine:
+    TestAPoolThatListsPostgresWaitsWhileItRefuses, TestAPoolWaitsForThePostgresItsFactoryRepoLists,
+    TestAPoolThatListsNoServicesChecksNothing. internal/factory: TestAPostgresHoldLeavesAnotherRepositorysTaskGoing,
+    TestTheFactoryHoldsTheWorkOfARepositoryWhosePoolListsPostgres. internal/app:
+    TestTheDaemonSaysAtItsStartThatItProbesNoMySQLOffLoopback. No migration; one new key, `services`.
+  - The merge's rows (dbneeds onto fix round 1, and dbneeds' review). internal/engine:
+    TestAPoolThatListsPostgresStartsNoRoundBeforeItsFirstCheckAnswers (listed on the pool, and on its
+    [[factory.repo]] alone). internal/factory: TestAFixClaimWaitsAtAStartForThePostgresItsRepositorysPoolLists.
+    internal/services: TestAListedRedisTakesTheAddressItsRepositorysOtherSectionNames. internal/config: a
+    [[factory.repo]]'s listed Postgres whose port in its pool's env is no port, in
+    TestAListedServiceWhoseAddressDoesNotParseIsRefusedAtLoad. internal/cli:
+    TestTheFactorysCopiesAskForThePostgresTheirRepositorysPoolLists.
 
 ## The factory (2026-11-03)
 
@@ -28600,7 +28825,12 @@ skill versions); people add theirs to the sections before it, at the end of the 
   names as a service that answers on a port is MySQL's: SSH, DNS and TLS failures, a crash of the environment
   and the same failure on two tasks have no cheap question, so they keep today's schedule, as does a repository's
   infrastructure hold (it has its own repair), and a build with no MySQL ping has no probe. No Redis cause is
-  named by a hold in this build, so there is no Redis probe; a cause added later gets one in `holdProbe`. A
+  named by a hold in this build, so there is no Redis probe; a cause added later gets one in `holdProbe`.
+  Amended 2026-11-24 (dbdown): Redis is a cause with a probe now, and so is MySQL, through the check of the
+  machine's services: each down service is an entry of this hold (`Hold.Service`), probed by a connect once a
+  minute off the loop, lifted at its first answer, and a NEEDS YOU after a 2-minute grace, not 30 minutes. With
+  that check, a failed ping whose fresh probe finds MySQL down is the MySQL's entry; `causeMySQL` and this probe
+  stay for a ping the check does not explain and for a daemon with no check. A
   MySQL that flaps (the probe answers, the try's own ping fails) would make every tick a full try that fails
   and counts: 62 tries in 31 minutes, a hold event each, the backoff at its 30-minute cap within 2 minutes. So
   after a try that a probe made due fails, no tick asks the probe before the `Next` that failure scheduled
@@ -34075,7 +34305,12 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestAFailedStartIsNotRetriedBeforeItsBackoff passed with no backoff at all. A machine's failure is not turned
     into a wait in the claim. The backoff bounds the tries, the one alert names the cause, and the next start
     after the backoff goes through once the machine answers. A wait holds the loop's lease and magnum's rounds
-    for the whole outage, where the failed end releases them.
+    for the whole outage, where the failed end releases them. Amended 2026-11-24 (dbdown, "A machine service
+    that refuses is said once as needing you, and the work that needs it waits"): a refused MySQL or Redis that
+    the repository's copies need, and that the check of the machine's services (or a fresh probe at the claim)
+    finds down, is no failure now but a wait under that service's hold, with no failedStart, no backoff and no
+    alert of the loop's. A queued fix waits in line and takes no lease, and the outage is said once, as needing
+    you. A refusal the probe does not see (the service answers its connect) is classed and backs off as above.
   - Point 5: your stop (stopFix, which runs only from the fix_stop request: `magnum abort`, the screen's or the
     board's stop) records in the look's ledger a hold of the loop's head (fixwork.StopHold). Autofix starts no
     loop on that head while the hold stands. Three things end the hold: a new head, a review that magnum posts

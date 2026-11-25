@@ -70,6 +70,27 @@ func TestOpenErrorDoesNotLeakPassword(t *testing.T) {
 		if !errors.Is(err, ErrInvalidDSN) {
 			t.Errorf("Open(%q) error = %v, want ErrInvalidDSN", dsn, err)
 		}
+		if _, _, err := Endpoint(dsn); err == nil || strings.Contains(err.Error(), "hunter2secret") || !errors.Is(err, ErrInvalidDSN) {
+			t.Errorf("Endpoint(%q) error = %v, want the sanitized ErrInvalidDSN", dsn, err)
+		}
+	}
+}
+
+// Endpoint reads where the DSN's server is, the driver's defaults included,
+// and nothing else of it: a check of the machine's MySQL connects there, with
+// no password.
+func TestEndpointIsTheNetworkAndAddressAlone(t *testing.T) {
+	for dsn, want := range map[string][2]string{
+		"": {"tcp", "127.0.0.1:3306"},
+		"root:hunter2secret@tcp(db.example:3307)/": {"tcp", "db.example:3307"},
+		"root:hunter2secret@tcp(127.0.0.1)/x":      {"tcp", "127.0.0.1:3306"},
+		"root:hunter2secret@unix(/tmp/my.sock)/":   {"unix", "/tmp/my.sock"},
+		"root:hunter2secret@/":                     {"tcp", "127.0.0.1:3306"},
+	} {
+		network, addr, err := Endpoint(dsn)
+		if err != nil || network != want[0] || addr != want[1] {
+			t.Errorf("Endpoint(%q) = %q, %q, %v, want %q", dsn, network, addr, err, want)
+		}
 	}
 }
 

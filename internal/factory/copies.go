@@ -17,7 +17,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -918,11 +917,11 @@ const redisFlushTimeout = time.Minute
 
 // flushRedis empties the copy's RedisDBsPerCopy Redis databases from its
 // offset (`redis-cli -h <host> -p <port> -n <db> FLUSHDB`), when its env
-// names one, on the Redis the copy's env names (redisOf): never on the
-// daemon's own default, which a copy pointed at another Redis does not use.
-// A Redis the env does not name is flushed nowhere: the step fails, naming
-// what to set. A database flushed twice (a failed flush's next run) is as
-// empty.
+// names one, on the Redis the copy's env names (config.RedisOf, the parse
+// the check of the machine's services reads too): never on the daemon's own
+// default, which a copy pointed at another Redis does not use. A Redis the
+// env does not name is flushed nowhere: the step fails, naming what to set.
+// A database flushed twice (a failed flush's next run) is as empty.
 func (c *copySet) flushRedis(ctx context.Context, cp Copy) error {
 	v, ok := cp.Env[RedisOffsetEnv]
 	if !ok {
@@ -932,16 +931,16 @@ func (c *copySet) flushRedis(ctx context.Context, cp Copy) error {
 	if err != nil || offset < 0 {
 		return fmt.Errorf("%s of %s is %q, no database number", RedisOffsetEnv, cp.Name, v)
 	}
-	ep, err := redisOf(cp.Env)
+	ep, err := config.RedisOf(cp.Env)
 	if err != nil {
 		return fmt.Errorf("flush the Redis databases of %s: %w", cp.Name, err)
 	}
 	for db := offset; db < offset+RedisDBsPerCopy; db++ {
 		n := strconv.Itoa(db)
-		cmd := ep.cli(redisFlushTimeout, "-n", n, "FLUSHDB")
-		cmd.Unset, cmd.Mutates, cmd.Label = c.unset(), true, "redis-cli flushdb "+n+" of "+cp.Name+" on "+ep.addr()
+		cmd := redisCLI(ep, redisFlushTimeout, "-n", n, "FLUSHDB")
+		cmd.Unset, cmd.Mutates, cmd.Label = c.unset(), true, "redis-cli flushdb "+n+" of "+cp.Name+" on "+ep.Addr()
 		if _, err := c.run.Run(ctx, cmd); err != nil {
-			return fmt.Errorf("flush Redis database %d of %s on %s: %w", db, cp.Name, ep.addr(), err)
+			return fmt.Errorf("flush Redis database %d of %s on %s: %w", db, cp.Name, ep.Addr(), err)
 		}
 	}
 	return nil
@@ -951,90 +950,34 @@ func (c *copySet) flushRedis(ctx context.Context, cp Copy) error {
 // repo's copies how many databases it has (`redis-cli -h <host> -p <port>
 // CONFIG GET databases`, which answers "databases" and the number on two
 // lines), and that Redis as host:port. It is the Redis the env of repo's
-// highest copy names (redisOf), as that copy's claims flush it; an env that
-// names none is an error.
+// highest copy names (config.RedisOf), as that copy's claims flush it; an
+// env that names none is an error.
 func RedisDatabasesProbe(repo config.FactoryRepo, timeout time.Duration) (execx.Cmd, string, error) {
-	ep, err := redisOf(copyEnv(repo, repo.LastCopy()))
+	ep, err := config.RedisOf(copyEnv(repo, repo.LastCopy()))
 	if err != nil {
 		return execx.Cmd{}, "", err
 	}
-	cmd := ep.cli(timeout, "CONFIG", "GET", "databases")
-	cmd.Probe, cmd.Label = true, "redis-cli config get databases on "+ep.addr()
-	return cmd, ep.addr(), nil
+	cmd := redisCLI(ep, timeout, "CONFIG", "GET", "databases")
+	cmd.Probe, cmd.Label = true, "redis-cli config get databases on "+ep.Addr()
+	return cmd, ep.Addr(), nil
 }
 
-// redisEndpoint is a Redis server: its host and port, the user and the
-// password a URL gives, and whether it takes TLS (rediss://).
-type redisEndpoint struct {
-	host, port, user, pass string
-	tls                    bool
-}
-
-// addr is the Redis as host:port.
-func (ep redisEndpoint) addr() string { return ep.host + ":" + ep.port }
-
-// cli is `redis-cli -h <host> -p <port> [--tls] [--user <user>] args…` on
-// the Redis, bounded by timeout, its password in REDISCLI_AUTH, never on
-// the command line.
-func (ep redisEndpoint) cli(timeout time.Duration, args ...string) execx.Cmd {
-	argv := []string{"-h", ep.host, "-p", ep.port}
-	if ep.tls {
+// redisCLI is `redis-cli -h <host> -p <port> [--tls] [--user <user>] args…`
+// on the Redis ep, bounded by timeout, its password in REDISCLI_AUTH, never
+// on the command line.
+func redisCLI(ep config.RedisEndpoint, timeout time.Duration, args ...string) execx.Cmd {
+	argv := []string{"-h", ep.Host, "-p", ep.Port}
+	if ep.TLS {
 		argv = append(argv, "--tls")
 	}
-	if ep.user != "" {
-		argv = append(argv, "--user", ep.user)
+	if ep.User != "" {
+		argv = append(argv, "--user", ep.User)
 	}
 	var env map[string]string
-	if ep.pass != "" {
-		env = map[string]string{"REDISCLI_AUTH": ep.pass}
+	if ep.Pass != "" {
+		env = map[string]string{"REDISCLI_AUTH": ep.Pass}
 	}
 	return execx.Cmd{Name: "redis-cli", Args: append(argv, args...), Env: env, Timeout: timeout}
-}
-
-// redisOf is the Redis the copy's env names: REDIS_URL (redis:// or
-// rediss://, its host and port, 6379 by default, and its user and
-// password), else REDIS_HOST and REDIS_PORT (one of them at least; the
-// other is 127.0.0.1 or 6379). An env that names none, or a value that does
-// not parse, is an error: a flush of a Redis the factory cannot name could
-// empty the databases of another Redis's tenants, magnum's review slots
-// among them.
-func redisOf(env map[string]string) (redisEndpoint, error) {
-	port := func(p string) (string, error) {
-		if n, err := strconv.Atoi(p); err != nil || n < 1 || n > 65535 {
-			return "", fmt.Errorf("%q is no port", p)
-		}
-		return p, nil
-	}
-	if raw := strings.TrimSpace(env["REDIS_URL"]); raw != "" {
-		u, err := url.Parse(raw)
-		if err != nil || (u.Scheme != "redis" && u.Scheme != "rediss") || u.Hostname() == "" {
-			return redisEndpoint{}, errors.New("REDIS_URL in the copy's env is not a redis:// or rediss:// URL with a host")
-		}
-		ep := redisEndpoint{host: u.Hostname(), port: "6379", tls: u.Scheme == "rediss"}
-		if p := u.Port(); p != "" {
-			if ep.port, err = port(p); err != nil {
-				return redisEndpoint{}, fmt.Errorf("REDIS_URL in the copy's env: %w", err)
-			}
-		}
-		if u.User != nil {
-			ep.user = u.User.Username()
-			ep.pass, _ = u.User.Password()
-		}
-		return ep, nil
-	}
-	host, p := strings.TrimSpace(env["REDIS_HOST"]), strings.TrimSpace(env["REDIS_PORT"])
-	if host == "" && p == "" {
-		return redisEndpoint{}, errors.New("the copy's env names no Redis: set REDIS_URL (or REDIS_HOST and REDIS_PORT) in its " +
-			"[[factory.repo]] env, the Redis its databases are on")
-	}
-	ep := redisEndpoint{host: cmp.Or(host, "127.0.0.1"), port: "6379"}
-	if p != "" {
-		var err error
-		if ep.port, err = port(p); err != nil {
-			return redisEndpoint{}, fmt.Errorf("REDIS_PORT in the copy's env: %w", err)
-		}
-	}
-	return ep, nil
 }
 
 // script runs one of the repository's commands in the copy as magnum's
@@ -1333,23 +1276,12 @@ func (c *copySet) pool(repo config.FactoryRepo, n int) config.Pool {
 	return p
 }
 
-// copyEnv is copy n's environment: the repository's env with {copy} and
-// {slot} as the copy's name, {n} as its number and {n*16} as its Redis
-// offset (n × RedisDBsPerCopy), and REDIS_DB_OFFSET, when the env names it,
-// that offset whatever the env's value.
-func copyEnv(repo config.FactoryRepo, n int) map[string]string {
-	name := repo.Pool().Slot(n)
-	offset := strconv.Itoa(n * RedisDBsPerCopy)
-	r := strings.NewReplacer("{copy}", name, "{slot}", name, "{n*16}", offset, "{n}", strconv.Itoa(n))
-	env := make(map[string]string, len(repo.Env))
-	for k, v := range repo.Env {
-		env[k] = r.Replace(v)
-	}
-	if _, ok := env[RedisOffsetEnv]; ok {
-		env[RedisOffsetEnv] = offset
-	}
-	return env
-}
+// copyEnv is copy n's environment (config.FactoryRepo.CopyEnv): the
+// repository's env with {copy} and {slot} as the copy's name, {n} as its
+// number and {n*16} as its Redis offset (n × RedisDBsPerCopy), and
+// REDIS_DB_OFFSET, when the env names it, that offset whatever the env's
+// value.
+func copyEnv(repo config.FactoryRepo, n int) map[string]string { return repo.CopyEnv(n) }
 
 // copyOf is slot sl, copy n of repo, as a Copy: its port is the copy's
 // PORT when its env names one.

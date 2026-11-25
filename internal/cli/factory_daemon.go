@@ -42,6 +42,7 @@ import (
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/reveal"
 	"github.com/zhuravel/magnum/internal/scratch"
+	"github.com/zhuravel/magnum/internal/services"
 	"github.com/zhuravel/magnum/internal/slots"
 	"github.com/zhuravel/magnum/internal/staging"
 	"github.com/zhuravel/magnum/internal/store"
@@ -255,11 +256,17 @@ func (d *factoryDaemon) Close() error {
 // watched repository with no clone, slots.TryClone) under the clone
 // path's lock in l's state directory, which magnum's daemon shares, with
 // the factory as its holder (factory.CloneBy): a clone step that finds it
-// held says "the factory clones …", never magnum.
-func factoryCopySlots(cfg *config.Config, l paths.Layout, d *factoryDaemon, run execx.Runner, git *gitx.Client, dbs slots.MySQL) *slots.Manager {
+// held says "the factory clones …", never magnum. A release whose reload of
+// a copy's databases failed twice asks check, the daemon's check of the
+// machine's services, before it breaks the copy, for the services the
+// copy's repository needs (services.Checker.CopiesDown: its two blocks'
+// union, as the review slots' manager asks PoolsDown; nil asks nothing).
+func factoryCopySlots(cfg *config.Config, l paths.Layout, d *factoryDaemon, run execx.Runner, git *gitx.Client, dbs slots.MySQL,
+	check *services.Checker) *slots.Manager {
 	return slots.New(slots.Deps{Store: d.Agents, Run: run, Git: git, MySQL: dbs,
 		Snapshot: d.Guard.Snapshot, ProcessInfo: d.Guard.ProcessInfo, Layout: l, CloneBy: factory.CloneBy,
-		Log: app.Printf{Logger: d.Log, Level: slog.LevelInfo, Src: "copies"}, SecretEnv: identityKeyEnvs(cfg)})
+		Log: app.Printf{Logger: d.Log, Level: slog.LevelInfo, Src: "copies"}, SecretEnv: identityKeyEnvs(cfg),
+		ServiceDown: check.CopiesDown(cfg)})
 }
 
 // buildFactoryDaemon builds the factory daemon of c's config and layout: its
@@ -419,6 +426,16 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 		deps.MySQL, copyDBs = my.Ping, my
 		d.closers = append(d.closers, my.Close)
 	}
+	// The check of the machine's services the copies need (MySQL at the DSN
+	// above, the Redis a repository's env names; factory/services.go): a
+	// connect and a close, at most once a minute each. Only the daemon wires a
+	// real dialer, and a test binary dials nothing.
+	if !testing.Testing() {
+		deps.Services = services.New(services.Dial, os.Getenv("MAGNUM_MYSQL_DSN"), nil)
+		if _, err := services.MySQLAt(os.Getenv("MAGNUM_MYSQL_DSN")); err != nil { // said once, at the start
+			d.Log.Warn("the check of the machine's services does not probe the MySQL", "why", err.Error())
+		}
+	}
 	// The guard of a copy sees the panes of the herdr sessions, the others'
 	// with their ids prefixed: each session numbers its own from w1, and the
 	// agents store knows only the factory's. Your server not running shows
@@ -447,7 +464,7 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 		Log: app.Printf{Logger: d.Log, Level: slog.LevelInfo, Src: "notify"}}
 	d.Sidebar = &notify.Notifier{Herdr: h, Log: app.Printf{Logger: d.Log, Level: slog.LevelInfo, Src: "notify"}}
 	deps.Notifier, deps.Sidebar = d.Notifier, d.Sidebar.Sidebar
-	d.Copies = factory.NewCopies(cfg, factoryCopySlots(cfg, l, d, run, git, copyDBs), d.Agents, git, run, copyDBs, h.Snapshot,
+	d.Copies = factory.NewCopies(cfg, factoryCopySlots(cfg, l, d, run, git, copyDBs, deps.Services), d.Agents, git, run, copyDBs, h.Snapshot,
 		d.Runtime.Owner, d.Runtime)
 	deps.Copies = d.Copies
 	// The publish: gh as your gh identity, the one the local review runs as.

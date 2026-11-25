@@ -170,6 +170,7 @@ command loads it first (`loaded(t, c)`).
 | `internal/paths`, `fsx`, `textx` | the on-disk layout; the shared file (atomic write) and text helpers, leaves on the stdlib |
 | `internal/scratch` | the agents' scratch folders (stdlib only): each daemon's root at the top of a checkout's volume (`.ms/r`, `.ms/f`), a pane's folder and its env, emptying, removal and the sweep through `os.Root`, and an agent's folders in a round's report folder |
 | `internal/scrub` | the secret scrub both daemons share, a leaf on `execx`: `Text` (secrets, emails, hosts) for what the factory keeps, `Secrets` (no email or host pass) for CI log tails; `scrub.py` in the improvement loop is held to it by a test |
+| `internal/services` | the check of the machine's services both daemons' work needs (MySQL, Redis): which ones a repository needs, a connect-and-close probe at most once a minute off the loop (a Dialer only the daemons' builders wire), a down period said once past its grace; imports neither daemon nor the slots |
 | `internal/relay`, `cmd/magnum-relay`, `deploy/relay` | the webhook relay, a separate internet-facing service (stdlib and SQLite only): signed receiver, journal, listing; its Dockerfile, compose file and deploy guide |
 | `docs/` | API doc (generated), decisions, probe notes (`spikes.md`), gh-dash keys |
 | `.claude/skills/magnum-improve` | the operator's improvement loop (`/magnum-improve` in Claude Code): evidence, analysts, specs, landing |

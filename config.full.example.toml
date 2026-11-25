@@ -156,6 +156,12 @@ databases = [
   "talkable_test__{slug}", "talkable_test_reporting__{slug}",
   "talkable_test_shard_1__{slug}", "talkable_test_shard_1001__{slug}",
 ]
+# services = ["mysql", "redis"]   # the machine services the slots need (mysql, redis, postgres), each checked with a
+#                                 # connect once a minute: a round waits while one is down. Unset: the MySQL when
+#                                 # databases is set; [] none. The repo's [[factory.repo]] services join them (its
+#                                 # Redis, here). A Redis or a Postgres is at the address [pool.env] names (REDIS_URL
+#                                 # or REDIS_HOST/REDIS_PORT; PGHOST/PGPORT, never DATABASE_URL), else the
+#                                 # [[factory.repo]] env's, else 127.0.0.1:6379 or 127.0.0.1:5432
 # Readiness: run in the checkout before the reviewers of every round (`zsh -lc`, the slot's env), then
 # the probes (exit 0 = ready), all within ready_timeout, then a check that the shell runs the Ruby the
 # checkout pins. Failures go to the judge's prompt; they never stop the round.
@@ -266,6 +272,10 @@ databases = [
 # post_checkout = ["pnpm install --frozen-lockfile"]
 # reset_db = ["bin/rails db:schema:load"]
 # databases = ["app_development__{slug}", "app_test__{slug}"]   # named like a pool's: the suffix is how copies' databases are told
+# services = ["postgres"]                  # as on [[pool]]: the machine services the copies need; unset: the MySQL when
+#                                          # databases is set and the Redis env names when it sets REDIS_DB_OFFSET; []
+#                                          # none. The repo's [[pool]] services join them, so to drop one the inference
+#                                          # adds, set services on both blocks
 # installs = [                             # run when the lock file differs from the copy's last install
 #   { lock = "Gemfile.lock", run = "bundle install --jobs 4" },
 #   { lock = "pnpm-lock.yaml", run = "pnpm install --frozen-lockfile" },

@@ -350,7 +350,9 @@ func (w *resolveWork) take(ctx context.Context) error {
 	} else {
 		if slot, err = e.d.Slots.Reserve(ctx, pr, *pool); err != nil {
 			if errors.Is(err, slots.ErrNoFreeSlot) {
-				e.needSlot(ctx, *pool, prSubject(repo, pr.Number))
+				if why := e.needSlot(ctx, *pool, prSubject(repo, pr.Number)); why != "" { // services.go
+					return let(wait("no free slot in the pool while " + why))
+				}
 				return let(wait("no free slot in the pool yet"))
 			}
 			return let(err)

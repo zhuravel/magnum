@@ -45,6 +45,7 @@ import (
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/reveal"
 	"github.com/zhuravel/magnum/internal/scratch"
+	"github.com/zhuravel/magnum/internal/services"
 	"github.com/zhuravel/magnum/internal/slots"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/usage"
@@ -428,6 +429,13 @@ type Deps struct {
 	// environment gitx gives git); it lifts an infrastructure pause. nil =
 	// no probe: the pause lifts when its backoff ends.
 	Probe func(ctx context.Context, dir string) error
+	// Services checks the machine's services the pools' slots need, the
+	// MySQL and the Redis (services.go, internal/services; app.App.Services,
+	// which FromApp sets): a service that is down holds the rounds and the
+	// slot work of the pools that need it, and the daemon says it once. nil
+	// checks none and holds nothing; only the daemon's builder wires a real
+	// dialer.
+	Services *services.Checker
 
 	// Focus focuses a herdr agent or pane ((*herdr.Client).AgentFocus) and
 	// Reveal brings the herdr client to the front of the terminal
@@ -708,6 +716,11 @@ type Engine struct {
 	// the Mac (poll_health.go). Tick goroutine only.
 	tickEnded  time.Time
 	afterSleep bool
+	// tickStart is when this tick began, and servicesSince when the one
+	// before it did: the answers of the machine's services that tick asked
+	// for are trusted however old (services.go, services.State.Trusted).
+	// Tick goroutine only.
+	tickStart, servicesSince time.Time
 	// machineLast is the newest round.environment event noteMachine read,
 	// and machineToasted the groups it offered to the batcher in this run
 	// and when (environment.go). Tick goroutine only.
@@ -1097,6 +1110,7 @@ func FromApp(a *app.App, mods ...func(*Deps)) *Engine {
 	if a.Git != nil {
 		d.Probe = gitProbe(a.Git)
 	}
+	d.Services = a.Services // services.go: the daemon's App alone has one
 	d.Webhooks = webhookSource(a)
 	if a.AgentTag == "" && a.Layout.Valid() {
 		// fix_lease.go: the factory's lease of the PRs it fixes, from its
@@ -1420,6 +1434,7 @@ func (e *Engine) Tick(ctx context.Context) error {
 	}
 	now := e.now()
 	e.afterSleep = e.sleptBefore(now)
+	e.servicesSince, e.tickStart = e.tickStart, now
 	defer func() { e.tickEnded = e.now().Round(0) }()
 	var errs []error
 	e.compares.reset() // a comparison serves the tick that made it
@@ -1451,6 +1466,7 @@ func (e *Engine) Tick(ctx context.Context) error {
 	e.sweepLeaseUnreads(ctx)   // fix_lease.go: a failed read of the factory's lease lasts only while it does
 	_ = e.autofixOpen(ctx)     // fix_open.go: a loop it starts reserves its PR before dispatch can claim it
 	e.restartSessions(ctx, ts) // session_restart.go: a PR whose marked sessions park now waits in dispatch
+	e.checkServices(ctx)       // services.go: the machine's services the pools need, said once; their probes run off the tick
 	e.dispatch(ctx, ts)
 	e.noteWaits(ctx, ts)
 	e.noteStatusComments(ctx) // status_comment.go: after the waits it names

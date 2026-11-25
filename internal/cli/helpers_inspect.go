@@ -20,6 +20,7 @@ import (
 	"github.com/zhuravel/magnum/internal/app"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/textx"
 	"github.com/zhuravel/magnum/internal/tui"
 )
 
@@ -100,14 +101,10 @@ func inspAgo(now time.Time, t *time.Time) string {
 	return tui.HumanDuration(now.Sub(*t)) + " ago"
 }
 
-// inspClock renders t as a local wall-clock time (date added when not today).
-func inspClock(now, t time.Time) string {
-	lt, ln := t.Local(), now.Local()
-	if lt.Year() == ln.Year() && lt.YearDay() == ln.YearDay() {
-		return lt.Format("15:04")
-	}
-	return lt.Format("Jan 2 15:04")
-}
+// inspClock renders t as a local wall-clock time (date added when not
+// today): textx.Clock, the one form of a time the status output says, a
+// down period's since among them.
+func inspClock(now, t time.Time) string { return textx.Clock(t, now) }
 
 // inspMB renders a MySQL size in MB.
 func inspMB(mb float64) string { return tui.HumanBytes(int64(mb * 1024 * 1024)) }

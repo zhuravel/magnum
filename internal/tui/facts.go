@@ -40,6 +40,11 @@ type DaemonFacts struct {
 	// engine.PollFailingShown or longer, the oldest failure first: magnum
 	// sees no new PRs or pushes of them.
 	PollsFailing []WatchFailing
+	// ServicesDown are the services of the machine the review daemon says
+	// are down (engine.KVServices): the rounds and the slot work of the pools
+	// that need them wait; past their grace only the operator can start
+	// them, and within it they are held (ServiceDown.Held).
+	ServicesDown []ServiceDown
 	// NeedsMe counts the open PRs magnum approved that GitHub still blocks
 	// on the operator's approval (PRBoardRow.NeedsMe).
 	NeedsMe int
@@ -98,6 +103,27 @@ func (w WatchFailing) fact(now time.Time) fact {
 	return fact{w.Text(now), cleanText(w.Watch) + " ✗ " + factAge(now.Sub(w.Since))}
 }
 
+// ServiceDown is a service of the machine that is down since Since, named
+// with its address (Service: "MySQL on 127.0.0.1:3306") and its kind
+// ("MySQL"). Held: it is within its grace (services.Grace), so the work
+// that needs it is held and nothing needs the operator yet.
+type ServiceDown struct {
+	Service, Kind string
+	Since         time.Time
+	Held          bool
+}
+
+// fact is s as a title says it: "MySQL on 127.0.0.1:3306 down 12m: start
+// it", short "MySQL ✗ 12m"; within its grace "held: MySQL on
+// 127.0.0.1:3306 down 1m", short "MySQL held 1m".
+func (s ServiceDown) fact(now time.Time) fact {
+	age := factAge(now.Sub(s.Since))
+	if s.Held {
+		return fact{"held: " + cleanText(s.Service) + " down " + age, cleanText(s.Kind) + " held " + age}
+	}
+	return fact{cleanText(s.Service) + " down " + age + ": start it", cleanText(s.Kind) + " ✗ " + age}
+}
+
 // cleanWatchFailing makes w's text safe to draw.
 func cleanWatchFailing(w *WatchFailing) { w.Watch, w.Error = cleanText(w.Watch), cleanText(w.Error) }
 
@@ -106,6 +132,7 @@ func cleanWatchFailing(w *WatchFailing) { w.Watch, w.Error = cleanText(w.Watch),
 func cleanFacts(f DaemonFacts) DaemonFacts {
 	f.SkewOld, f.SkewNew = cleanText(f.SkewOld), cleanText(f.SkewNew)
 	f.PollsFailing = cleanEach(f.PollsFailing, cleanWatchFailing)
+	f.ServicesDown = cleanEach(f.ServicesDown, func(s *ServiceDown) { s.Service, s.Kind = cleanText(s.Service), cleanText(s.Kind) })
 	f.Controls = cleanEach(f.Controls, func(c *ControlFact) { c.Full, c.Short = cleanText(c.Full), cleanText(c.Short) })
 	return f
 }
@@ -115,7 +142,8 @@ type fact struct{ full, short string }
 
 // list is f's facts, most pressing first: an older build (the daemon may
 // refuse what this build offers), a drain and a pause (no round starts),
-// the watches whose polls fail (magnum sees none of their pushes), the PRs
+// a service of the machine that is down (rounds wait for it), the watches
+// whose polls fail (magnum sees none of their pushes), the PRs
 // that wait for the operator's approval, those magnum approved as them, the
 // Codex pace, then the notes and the skill proposals waiting for review.
 func (f DaemonFacts) list(now time.Time) []fact {
@@ -148,6 +176,9 @@ func (f DaemonFacts) list(now time.Time) []fact {
 			full += " · " + textx.Count(f.Held, "request held", "requests held")
 		}
 		out = append(out, fact{full, s})
+	}
+	for _, s := range f.ServicesDown {
+		out = append(out, s.fact(now))
 	}
 	for _, w := range f.PollsFailing {
 		out = append(out, w.fact(now))

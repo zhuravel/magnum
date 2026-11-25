@@ -35,6 +35,7 @@ import (
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/scratch"
+	"github.com/zhuravel/magnum/internal/services"
 	"github.com/zhuravel/magnum/internal/slots"
 	"github.com/zhuravel/magnum/internal/store"
 )
@@ -96,6 +97,13 @@ type Options struct {
 	// (agents.Deps.Scratch). nil = none: the CLI, a dry run, an eval
 	// replay.
 	Scratch *scratch.Space
+	// Services is the check of the machine's services (internal/services)
+	// the review daemon's command makes with the real dialer: the engine
+	// holds the work a down service needs (engine.Deps.Services), and the
+	// slots' release asks it before it breaks a slot whose reload failed
+	// (slots.Deps.ServiceDown). nil = none: the CLI, a dry run, a test, an
+	// eval replay, which check nothing and hold nothing.
+	Services *services.Checker
 }
 
 // App is the wired set of components one process uses.
@@ -114,6 +122,8 @@ type App struct {
 	Mise string
 	// Scratch is Options.Scratch, the agents manager's scratch space.
 	Scratch *scratch.Space
+	// Services is Options.Services, the check of the machine's services.
+	Services *services.Checker
 	// HookSocket is Options.HookSocket: the pane agents' managers the
 	// engine makes (engine.FromApp) take it too.
 	HookSocket string
@@ -257,7 +267,12 @@ func New(cfg *config.Config, layout paths.Layout, opts Options) (*App, error) {
 	}
 	a.GitHub = a.githubFor
 
-	a.AgentTag, a.Mise, a.HookSocket, a.Scratch = opts.AgentTag, opts.Mise, opts.HookSocket, opts.Scratch
+	a.AgentTag, a.Mise, a.HookSocket, a.Scratch, a.Services = opts.AgentTag, opts.Mise, opts.HookSocket, opts.Scratch, opts.Services
+	if a.Services != nil { // said once, at the start: the check probes no MySQL it must not (off loopback) or cannot dial
+		if _, err := services.MySQLAt(dsn); err != nil {
+			a.Logger.Warn("the check of the machine's services does not probe the MySQL", "why", err.Error())
+		}
+	}
 	if a.HookSocket != "" {
 		a.HookFailures = make(chan HookFailure, hookFailureQueue)
 	}
@@ -355,11 +370,12 @@ func (a *App) wire() {
 	if a.MySQL != nil {
 		my, invMy, cleanMy = a.MySQL, a.MySQL, a.MySQL
 	}
+	serviceDown := a.Services.PoolsDown(cfg) // a reload that failed while a service of the machine is down breaks no slot
 	a.Slots = slots.New(slots.Deps{
 		Store: a.Store, Run: a.Runner, Git: a.Git, MySQL: my,
 		Snapshot: a.Guard.Snapshot, ProcessInfo: a.Guard.ProcessInfo,
 		Layout: a.Layout, Log: Printf{Logger: a.Logger, Level: slog.LevelInfo, Src: "slots"},
-		Repos: cfg.Repos, DryRun: a.DryRun, Mise: a.Mise, SecretEnv: keyEnvs(cfg.Identities),
+		Repos: cfg.Repos, DryRun: a.DryRun, Mise: a.Mise, SecretEnv: keyEnvs(cfg.Identities), ServiceDown: serviceDown,
 	})
 	var invGH inventory.GitHub
 	if c := a.pollClient(); c != nil {

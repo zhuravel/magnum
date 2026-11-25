@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -29,6 +30,7 @@ import (
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/scrub"
+	"github.com/zhuravel/magnum/internal/services"
 	"github.com/zhuravel/magnum/internal/textx"
 )
 
@@ -77,12 +79,45 @@ func infraBackoff(tries int) time.Duration {
 // the repository it holds ("" for all: only an infrastructure hold of a
 // repository whose every copy broke the same way has one, copyHolds), since
 // when it holds, when it tries again (an infrastructure hold's next try, a
-// herdr hold's next reveal) and how many tries ran.
+// herdr hold's next reveal) and how many tries ran. A service of the
+// machine that is down is an infrastructure hold of its own (services.go):
+// Service names it, its reason says it is down ("MySQL on 127.0.0.1:3306
+// refuses"), Since is the first failed probe of its down period, and Waits
+// the repositories whose work needs it ("example/shop, example/web": a
+// string, so a Hold stays comparable). It holds from that first failed
+// probe; NeedsYou marks it past services.Grace, when its line (ServiceLine)
+// needs you and its alert went out: before, the screen and `magnum factory
+// status` say it is held ("held: MySQL on 127.0.0.1:3306 refuses (since
+// 15:35)"). Unchecked marks a service's hold whose answer is unknown
+// (services.State.Trusted: no probe answered since the daemon started, or
+// the newest is too old): it holds what the service's hold holds when it is
+// down, from the tick in which work wants the service until the probe that
+// tick started answers (serviceHold); its reason says it waits for the
+// check ("waits for the first check of MySQL on 127.0.0.1:3306"), and it is
+// never said as needing you.
 type Hold struct {
 	Kind, Reason string
-	Repo         string `json:",omitempty"`
+	Repo         string           `json:",omitempty"`
+	Service      services.Service `json:",omitzero"`
+	Waits        string           `json:",omitempty"`
+	NeedsYou     bool             `json:",omitempty"`
+	Unchecked    bool             `json:",omitempty"`
 	Since, Next  time.Time
 	Tries        int
+}
+
+// waitRepos are the repositories of a service's hold (Waits).
+func (h Hold) waitRepos() []string {
+	if h.Waits == "" {
+		return nil
+	}
+	return strings.Split(h.Waits, ", ")
+}
+
+// holdsRepo reports whether hold h, a service's, holds the work of repo:
+// its fix claims and its release debts.
+func (h *Hold) holdsRepo(repo string) bool {
+	return h != nil && h.Service.Valid() && slices.ContainsFunc(h.waitRepos(), func(r string) bool { return strings.EqualFold(r, repo) })
 }
 
 // ErrHeld marks a launch or an effect that the engine held back: the daemon
@@ -182,7 +217,11 @@ const holdProbeTime = 2 * time.Second
 // nil for a cause with none (SSH, DNS, TLS, a crash of the environment, the
 // same failure on two tasks: nothing says cheaply that they are over), a
 // repository's hold, and a build with no MySQL ping. It is the only cause the
-// hold names as a service that answers on a port.
+// hold names as a service that answers on a port. With the check of the
+// machine's services (Deps.Services) a MySQL that does not answer is its own
+// hold, probed by the check (services.go), and this cause is left to a ping
+// that fails while the check's probe connects (a refused login, a build with
+// no check).
 func (e *Engine) holdProbe(h Hold) func(context.Context) error {
 	if h.Kind == HoldInfra && h.Repo == "" && h.Reason == causeMySQL && e.d.MySQL != nil {
 		return e.d.MySQL
@@ -302,8 +341,9 @@ func (e *Engine) clearBlocker(ctx context.Context, key string) {
 var holdsOrder = []string{HoldHerdr, HoldInfra, HoldDrain, HoldReboot, HoldPause, HoldDisk, HoldMemory}
 
 // saveHolds writes the holds in force to holds.json (Layout.FactoryHolds),
-// in holdsOrder, the repositories' infrastructure holds after the
-// machine's, when they changed since the last write of this daemon (and at
+// in holdsOrder, the services' holds and then the repositories'
+// infrastructure holds after the machine's, when they changed since the last
+// write of this daemon (and at
 // its start, before its pidfile, so a restart clears what the last run left
 // before any reader pairs this daemon's pid with them: RunLocked): the
 // screen, another process, draws them. A failed write is logged and tried
@@ -315,7 +355,7 @@ func (e *Engine) saveHolds() {
 			hs = append(hs, *h)
 		}
 		if kind == HoldInfra {
-			for _, key := range e.repoHolds() {
+			for _, key := range append(e.serviceHolds(), e.repoHolds()...) {
 				hs = append(hs, *e.holds[key])
 			}
 		}

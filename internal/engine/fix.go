@@ -772,17 +772,22 @@ func (e *Engine) fixSlotFree(ctx context.Context, repo store.Repo, pr store.PR, 
 	case len(free) > 0:
 		return nil
 	}
-	e.needSlot(ctx, *pool, prSubject(repo, pr.Number))
-	return noFreeFixSlot{repo: pool.Repo, label: label}
+	why := e.needSlot(ctx, *pool, prSubject(repo, pr.Number))
+	return noFreeFixSlot{repo: pool.Repo, label: label, why: why}
 }
 
 // noFreeFixSlot is the refusal of a fix whose PR has no slot while the pool
 // has none free: the retry it names finds the one freed meanwhile. It is
 // slots.ErrNoFreeSlot (errors.Is), so a claim that lost its free slot ends
-// the loop quietly with it (runFix, endFixUnclaimed).
-type noFreeFixSlot struct{ repo, label string }
+// the loop quietly with it (runFix, endFixUnclaimed). why is the service of
+// the machine the pool needs that is down, in words, when one is
+// (services.go: no slot is freed for it meanwhile).
+type noFreeFixSlot struct{ repo, label, why string }
 
 func (e noFreeFixSlot) Error() string {
+	if e.why != "" {
+		return fmt.Sprintf("no free %s slot while %s; run `magnum fix %s` again once it answers", e.repo, e.why, e.label)
+	}
 	return fmt.Sprintf("no free %s slot right now; run `magnum fix %s` again shortly", e.repo, e.label)
 }
 

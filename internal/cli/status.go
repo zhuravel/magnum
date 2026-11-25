@@ -506,7 +506,7 @@ type statusKindCount struct {
 
 // statusPause is one reason automation (or part of it) is held back.
 type statusPause struct {
-	Scope  string     `json:"scope"` // daemon, herdr, infra, codex, claude, watch:<owner>, identity:<name>, github, github:<identity>
+	Scope  string     `json:"scope"` // daemon, herdr, infra, needs you (a down service of the machine past its grace), held (one within its grace), codex, claude, watch:<owner>, identity:<name>, github, github:<identity>
 	Reason string     `json:"reason"`
 	Detail string     `json:"detail,omitempty"`
 	Until  *time.Time `json:"until,omitempty"`

@@ -284,7 +284,9 @@ func (e *Engine) claimForAt(ctx context.Context, pr store.PR, repo store.Repo, b
 	subject := prSubject(repo, pr.Number)
 	if slot, err = e.d.Slots.Reserve(ctx, pr, *pool); err != nil {
 		if errors.Is(err, slots.ErrNoFreeSlot) {
-			e.needSlot(ctx, *pool, subject)
+			if why := e.needSlot(ctx, *pool, subject); why != "" { // services.go: no slot is freed while it is down
+				err = fmt.Errorf("%w while %s", err, why)
+			}
 		}
 		return store.Slot{}, "", err
 	}

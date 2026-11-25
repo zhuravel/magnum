@@ -43,6 +43,7 @@ import (
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/scratch"
 	"github.com/zhuravel/magnum/internal/scrub"
+	"github.com/zhuravel/magnum/internal/services"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
 	"github.com/zhuravel/magnum/internal/usage"
@@ -336,6 +337,11 @@ type Deps struct {
 	MySQL   func(ctx context.Context) error
 	HerdrUp func(ctx context.Context) error
 	Reveal  func(ctx context.Context) error
+	// Services checks the machine's services the copies need, the MySQL and
+	// the Redis (services.go, internal/services): a service that is down
+	// holds the work that needs it. nil checks none and holds nothing; only
+	// the daemon's builder wires a real dialer.
+	Services *services.Checker
 	// ReviewHerdrUp asks the herdr session of magnum's review panes, where
 	// the local review opens its panes (config.Config.ReviewHerdr: [herdr]
 	// review_session, yours by default), whether it answers; nil takes it
@@ -496,6 +502,7 @@ type Engine struct {
 	// and writes it, except the heavy slots (heavyMu), which a stage's
 	// goroutine may release.
 	tickAt    time.Time // when the current tick started
+	prevTick  time.Time // when the tick before it started: its services' answers are trusted (services.State.Trusted)
 	ticks     uint64    // the ticks begun, the current one's number
 	lastSweep time.Time // the last scratch sweep (scratch.go): the startup's, then the tick's daily one
 	tried     bool      // the current tick advanced the tasks: a try of the infrastructure hold
@@ -515,7 +522,11 @@ type Engine struct {
 	inbox        map[int64][]runtime.Event
 	holds        map[string]*Hold
 	blockers     map[string]string
-	recent       map[string]recentFailure
+	// periods are the down periods of the machine's services, by their
+	// holds' keys (serviceHoldKey): what the daemon said of each
+	// (services.go), kept a while after its hold lifted for the flap rule.
+	periods map[string]*services.Period
+	recent  map[string]recentFailure
 	// envFails are the crashes of the machine's environment the tasks'
 	// checks met in this tick (envCrash), which the infrastructure hold
 	// weighs with its other failures; envCrashed has the tasks whose last
@@ -863,6 +874,7 @@ func New(d Deps) *Engine {
 		inbox:         map[int64][]runtime.Event{},
 		holds:         map[string]*Hold{},
 		blockers:      map[string]string{},
+		periods:       map[string]*services.Period{},
 		recent:        map[string]recentFailure{},
 		parked:        map[int64]bool{},
 		repairCauses:  map[string]string{},
@@ -1251,8 +1263,11 @@ func (e *Engine) endHeld(id int64, now time.Time) {
 	e.log.Info("a factory task's wait ended", "task", id, "stage", h.stage, "wait", h.wait, "after", now.Sub(h.since).Round(time.Second))
 }
 
-// Tick runs one pass of the loop: the holds (herdr, disk and memory, then
-// the infrastructure hold and a MySQL ping before a pass that advances),
+// Tick runs one pass of the loop: the holds (the machine's services first,
+// services.go, whose probes run off the loop; herdr, disk and memory, then
+// the infrastructure hold and a MySQL ping before a pass that advances: a
+// MySQL service's hold stops every stage, a Redis's the tasks of the
+// repositories that need it),
 // the requests, the published tasks' PRs (followPRs, whether or not the
 // pass advances), their staging status (stagingPass, whose Refreshes run
 // off the loop), the answers of the last batch of reads of the tasks' Jira
@@ -1273,7 +1288,7 @@ func (e *Engine) endHeld(id int64, now time.Time) {
 // poll after the failure (retryLater).
 func (e *Engine) Tick(ctx context.Context) error {
 	now := e.now()
-	e.tickAt = now
+	e.prevTick, e.tickAt = e.tickAt, now
 	e.ticks++
 	e.holdTry = false
 	e.jiraLeft, e.linearLeft = jiraTriesPerTick, jiraTriesPerTick
@@ -1296,7 +1311,8 @@ func (e *Engine) Tick(ctx context.Context) error {
 	e.sweepClaims(ctx, tasks)
 	e.sweepChecks(tasks)
 	e.sweepRounds(tasks)
-	e.sweepScratch(false) // scratch.go: daily, off the loop
+	e.sweepScratch(false)            // scratch.go: daily, off the loop
+	e.checkServices(ctx, tasks, now) // services.go: the holds of the machine's services, before the work that needs them
 	e.payReleaseDebts(ctx, tasks)
 	e.payFixDebts(ctx)
 	herdrUp := e.checkHerdr(ctx, now)
@@ -1311,13 +1327,15 @@ func (e *Engine) Tick(ctx context.Context) error {
 	// A cause with a cheap probe that answers again makes the hold's try due now, not at its schedule (holds.go).
 	e.probeHold(ctx, herdrUp, now)
 	infra, held := e.holds[HoldInfra]
-	advance := herdrUp && (!held || !now.Before(infra.Next))
+	advance := herdrUp && (!held || !now.Before(infra.Next)) && !e.serviceStopsEveryStage(ctx, len(live(tasks)) > 0)
 	e.tried = advance // a pass that advances is the infrastructure hold's try (hold)
 	var failures []error
 	if advance && e.d.MySQL != nil && len(live(tasks)) > 0 {
 		if err := e.d.MySQL(ctx); err != nil {
-			failures = append(failures, mysqlFailure{err})
 			advance = false
+			if e.mysqlDownNow(ctx) == nil { // services.go: a MySQL the check finds down is its hold, at once
+				failures = append(failures, mysqlFailure{err})
+			}
 		}
 	}
 
@@ -1347,7 +1365,7 @@ func (e *Engine) Tick(ctx context.Context) error {
 			if e.draining.Load() { // the task in progress ended its pass; the next daemon advances the others
 				break
 			}
-			if e.retryLater(t, now) {
+			if e.retryLater(t, now) || e.serviceStopsTask(ctx, t) { // services.go: a Redis its copies need is down, or not checked yet
 				continue
 			}
 			err := e.safely(ctx, t, func(ctx context.Context) error { return e.advance(ctx, t) })

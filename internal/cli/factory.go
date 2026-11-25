@@ -380,7 +380,13 @@ func runFactoryStatusCmd(c *Context, asJSON bool, pos []string) int {
 		}
 		fmt.Fprintln(c.Stdout, line)
 		for _, h := range holds {
-			if factoryHoldShown(h) {
+			switch line := h.ServiceLine(now); {
+			case line != "": // a service of the machine down past its grace: only you can start it
+				fmt.Fprintf(c.Stdout, "needs you: %s\n", statusSafe(line, 0))
+			case h.Service.Valid(): // within its grace: its work waits, nothing needs you yet
+				_, what := factory.HoldWait(h, now)
+				fmt.Fprintf(c.Stdout, "held: %s\n", statusSafe(what, 0))
+			case factoryHoldShown(h):
 				fmt.Fprintf(c.Stdout, "held: %s: %s (since %s)\n", h.Kind, h.Reason, inspClock(now, h.Since))
 			}
 		}
