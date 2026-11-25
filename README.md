@@ -1520,7 +1520,11 @@ link that turned up, your note) leaves it. The first line says where the review 
   draft, muted, or not reviewed (a reply, CI-check or re-decision round is due or runs on it). Your review
   in progress holds the approval silently only when nothing else does. The line comes a tick after
   auto-approval decides, goes when the approval posts and changes with the kind of reason; a reason that
-  changes within its kind (another file of the agents' configuration) edits nothing.
+  changes within its kind (another file of the agents' configuration) edits nothing. For the kinds the
+  head's files fix (its own CI workflows or actions, the AI review agents' configuration, more files than
+  Magnum can check) Magnum's clean review says it too, in the same words, under its verdict line (What an
+  author gets), so the reason stays on the PR once the line here goes; the other kinds change after the
+  review posts and show here alone.
 - A [fix loop](#fixing-your-own-prs) shows as its own line: "Applying automatic fixes, cycle 1 of 3"
   under the posted line while the fixer works, and "Reviewing the fixes in `b2c3d4e`" for its re-review of
   what the fixer pushed, from the loop's state (never the fixer's words). A factory's loop that has sent no turn
@@ -1719,7 +1723,8 @@ findings and no simplifications), `.Event` (`APPROVE`, `COMMENT` or `REQUEST_CHA
 like a broken prompt. Magnum starts the footer with `<!-- magnum:footer -->` after a blank line, puts its
 own notes ("_Reviewed d4e5f6a; 1 commit arrived during the review …_") above it, and replaces it rather than
 adding a second one when it edits the review again; a review whose judge wrote the old footer itself is left
-as it is.
+as it is. `""` turns the footer off, not the line on why a clean review brings no approval, which the same
+edit writes under the verdict line (What an author gets).
 
 ### Watches, pools and repos: what to review and where
 
@@ -2126,7 +2131,13 @@ why ("magnum does not approve it as you: its head's checks fail …"; `auto_appr
 `magnum tui --json`) and a `review.auto_approve_refused` event records each reason once. The PR's
 [status comment](#review-status-comment), where it has one, tells its people the kind of reason under the
 posted review, naming your login, in fixed words that never carry the card's (nothing for the author lists
-or the watch's filters). They do not
+or the watch's filters), for every kind. For the three kinds the head's files fix (the PR changes its own
+workflows or actions, the review agents' instructions or configuration, or more files than GitHub lists),
+Magnum's clean review says it as well, under its verdict line and in the status comment's words, which
+Magnum decides when the round starts and writes in the edit that appends the footer (What an author gets);
+the checks, a reviewer who did not finish, a stop and a failed post change after the review posts, so only
+the status comment says those. GitHub's notification email carries the review as posted, without that
+line, as it carries it without the footer. They do not
 refuse the board's `A` (or `magnum approve --as`) on a row that needs you: there you decide by hand.
 `magnum stats` (APPROVALS) counts, per repository, the window's merges that rested on these approvals
 alone, with no person's approval beside them, and those merged past the head Magnum approved.
@@ -2149,7 +2160,11 @@ refusal); the round's `round.judge` event carries `ci_gate` (`green`, `running`,
 the poll's CI read failed or never ran, which lets the approval through as a green one does) whenever the CI
 gate was asked.
 A post-merge review, a dry run, an eval replay and a round of your own PR comment anyway and are held to
-none. Magnum does not dismiss an approval the judge already posted.
+none. Magnum does not dismiss an approval the judge already posted. Where no `auto_approve_as` login
+approves the repository's PRs and the head's files hold the judge's approval back for good (its own
+workflows or actions, the review agents' instructions or configuration, a file list GitHub cut short), the
+clean review says under its verdict line "Not approved: the PR changes its own CI workflows or actions, so a
+person must review and approve it." (and the same clause for the other two).
 
 `auto_approve_skip_authors` keeps some authors' PRs for a person's review, whatever Magnum's review says
 (a colleague whose PRs must get an explicit human approval): GitHub logins, matched as `skip_authors`
@@ -3307,6 +3322,19 @@ What an author gets, every review alike:
   `post-review` refuses an `APPROVE` (exit 2) and the judge rewrites its file. A
   PR the posting login (or the human behind it) opened gets `COMMENT` both ways, as a post-merge review
   does.
+- **Why it brings no approval**, under the verdict line, written by Magnum, never the judge, on a review
+  that leaves nothing to fix (no P0 to P2, new or still open; only P3s or simplifications count as
+  nothing to fix where Magnum approves as your login, only a clean verdict where only the judge's own
+  approval is held back) posted as a comment, where a clean review would lead to an approval (Approving as
+  you) and the head's files hold it back for good: the PR changes its own CI workflows or actions, the AI
+  review agents' instructions or configuration, or more files than Magnum can check. Its words are the
+  status comment's (`Not approved as alice: the PR changes its own CI workflows or actions, so alice must
+  review and approve it in person.`; `Not approved: …, so a person must review and approve it.` where no
+  `auto_approve_as` login approves the repository), as its own paragraph after `<!-- magnum:approval -->`,
+  in the edit that appends the footer (with `review_footer = ""` too); a later edit replaces it. Nothing
+  for a PR the author lists or the watch's filters keep from auto-approval, a draft, a muted PR, your own
+  PR or a head your login already approved, nor for the kinds of reason that change after the review
+  posts, which only the status comment says. `LGTM :shipit:` stays: it is the verdict on the code.
 - **Only the counted problems under it**, by priority, each as `- P1: <title>`; another reviewer's open
   thread the judge confirmed is one of them, exactly `- P1: <title> (confirmed: <link>)` with a bare URL,
   under the judge's own title. The optional count (`2 optional: 1 P3, 1 simplification.`) and any P3 titles come after them. A

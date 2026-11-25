@@ -20764,6 +20764,71 @@ skill versions); people add theirs to the sections before it, at the end of the 
     [[factory.repo]]'s listed Postgres whose port in its pool's env is no port, in
     TestAListedServiceWhoseAddressDoesNotParseIsRefusedAtLoad. internal/cli:
     TestTheFactorysCopiesAskForThePostgresTheirRepositorysPoolLists.
+- **A clean review says in its body why it brings no approval** (2026-11-25; amends "The status comment says
+  why a clean review brought no approval"). On a colleague's PR that changed its own workflows, Magnum's clean
+  re-review read "No new problems since <sha>. LGTM :shipit:" and posted as a comment. The refusal record
+  named the head and the round (class `workflows`), and the status comment showed the `workflows` line from
+  the round's end until the operator approved the head by hand, when `approvalLine`'s rule ("a head the login
+  approved") took it away: no bug lost it (the record's `changed` time moved only then), but the line sat far
+  up the timeline, and the review, where the author and the operator read, never said why. The operator asked
+  a second time. Now the review says it too, for the three classes the head's files fix (`workflows`,
+  `agent_config`, `too_many_files`: `refusesForGood`). The 2026-10-28 entry rejected the body because the
+  checks and the stops change after the post; these classes do not: the engine decides them at dispatch, for
+  every kind of round (a continue decides again), from the head's file list (`changedFilesRefusal`'s class,
+  never the judge prompt's words: a list GitHub cut short is `filesUnknownShort` in the prompt and
+  `too_many_files` here; a list Magnum cannot read has no class and says nothing on either surface), and hands
+  the pipeline a function of the posted review's commit and its judge's result
+  (`pipeline.RoundInput.ApprovalLine`; `reviewApprovalLineDue`, `reviewApprovalLineFor` in
+  `review_approval_line.go`). The classes that change after the post (`unheard`, `ci_runs`, `ci_fails`,
+  `stopped`, `post_failed`) stay on the status comment alone, which keeps its rules, the login's approval of
+  the head included: "Not approved as zhuravel" beside zhuravel's approval reads wrong, and the review's line
+  keeps the reason on the PR.
+  - When: a clean review could lead to an approval (`approvalPath`: the judge approves a clean review, or the
+    watch approves the repository's PRs as `auto_approve_as`'s login, a commenting identity included, which
+    has no `NoApproval`), the review posted as a comment, and it left nothing to fix. As the login, that is
+    `roundBlocks` on the result alone, as the status comment counts it: no P0 to P2 new or still open and a
+    result that can tell, so a review with only P3s or only simplifications says it. With no login (only the
+    judge's own APPROVE was refused) it is the verdict `clean`, the only one that APPROVE would have posted.
+    The function gives nothing for a review of another commit than the one it was decided for (a round that
+    restarted on a newer head).
+  - Words: one function, `reviewApprovalText`. As the login exactly `publicText`, the status comment's line
+    ("Not approved as zhuravel: the PR changes its own CI workflows or actions, so zhuravel must review and
+    approve it in person."); with no login "Not approved: " and the same clause (`publicCause`, which
+    `publicReason` now shares) with "a person" for the login ("…, so a person must review and approve it."),
+    no @ anywhere. `skills/magnum-review/SKILL.md` and the prompts are unchanged: "LGTM :shipit:" is the
+    review's verdict on the code, and true; the line under it, in Magnum's words, says who approves.
+  - Where: the pipeline writes it in the author-checked edit that appends the footer, one edit for both
+    (`appendFooter`, `withApprovalLine`; a `round.approval_line` event beside `round.footer`), also when
+    `review_footer = ""`, on both paths that append the footer (the review verified at once, `judge.go`, and
+    the adopted one, `unverified.go`): directly under the verdict line, past a re-review's bold lead
+    (`reviewVerdictLine`'s rule), as its own paragraph after `<!-- magnum:approval -->`. A body whose first
+    line is no verdict of a review that leaves nothing to fix gets it above the footer, and a later edit
+    replaces the line after the marker, never doubles it. That edit runs in Magnum after verification,
+    whatever the judge did; the judge copies the prompt's lines and the `post_review` line and could drop,
+    skip or reword one, so neither the prompt nor `post-review` carries it.
+  - Silent, as the status comment's line is: both author lists and every watch filter (a forced round's
+    included; the operator's rule of 2026-10-16, kept on 2026-10-28), a draft, a muted PR, the operator's own
+    PR and the login's, a head the login approved on GitHub, a post-merge review, an eval replay, a dry run
+    and a self-authored round (the pipeline's `selfAuthored`, which covers a PR the posting login opened
+    too); an APPROVE, a changes request and a result that does not parse.
+  - Limits: GitHub's notification email carries the body as posted, without the line, as it does without
+    the footer. An edit GitHub refuses is a warning, as for the footer, and the status comment still says
+    it. A later configuration change that lifts the gate leaves a posted review's line as it is: Magnum
+    edits no posted review again, and reviews posted before the install keep their bodies.
+  - Rejected: the judge's prompt carrying the line to copy, and `post-review` appending it (the judge can
+    skip or reword either); the classes that change after the post on the body (the 2026-10-28 reason holds
+    for them); the trigger on `NoApproval` alone (a commenting identity on a watch that approves as the login
+    has none, yet the login's approval is held back). No migration, no new key.
+  - Tests, failing first. internal/pipeline: TestACleanReviewSaysWhyItBringsNoApprovalUnderItsVerdict,
+    TestTheLineGoesInWithoutAFooter, TestASecondVerificationLeavesOneLine,
+    TestAnAdoptedReviewSaysWhyItBringsNoApproval, TestOnlyACommentSaysWhyItBringsNoApproval,
+    TestWithApprovalLinePutsItUnderTheVerdict. internal/engine: TestEveryRefusalClassOnBothSurfaces,
+    TestTheReviewsLineHasWordsOnlyForTheClassesFixedForTheHead,
+    TestACleanReviewByAnApprovingIdentitySaysWhoMustApprove,
+    TestACommentingIdentityOnAWatchThatApprovesSaysWhoMustApprove,
+    TestWithoutALoginTheReviewSaysAPersonMustApprove, TestAsALoginTheReviewSaysItWhenItLeavesNothingToFix,
+    TestTheAuthorListsKeepTheReviewSilentToo, TestTheFiltersADraftAndAMutedPRKeepTheReviewSilent,
+    TestTooManyFilesReachesTheReviewThoughThePromptCannotTell.
 
 ## The factory (2026-11-03)
 

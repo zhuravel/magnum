@@ -32914,6 +32914,19 @@ type RoundInput struct {
 	// is said as NoApproval is; checks that still run, or pass, let the
 	// APPROVE through. nil = no gate.
 	CIGate func(ctx context.Context, pr store.PR, target string) CIGateResult
+	// ApprovalLine says why the review the round posts brings no approval
+	// although it leaves nothing to fix, in magnum's fixed words, never PR
+	// text: the engine decides it at dispatch, for every kind of round, a
+	// continue too, where a clean review could lead to an approval and the
+	// head's files hold it back for good (its own workflows or actions, the
+	// review agents' configuration, more files than GitHub lists; the
+	// engine's review_approval_line.go). Given the commit the posted review
+	// covers and the judge's result (store.ParseReviewResult), it returns
+	// the line, "" for none. The round writes it under the review's verdict
+	// line in the author-checked edit that appends the footer (appendFooter),
+	// on a review posted as a comment in a round that is not self-authored.
+	// nil = none.
+	ApprovalLine func(head string, sum store.ReviewSummary) string
 	// RestartJudge starts the round's judge once more in its pane, the way
 	// the round started it, when its session is gone, or herdr never
 	// registered its agent, at the own pass's prompt (ownPassTurn) or at
