@@ -30,6 +30,7 @@ type machine struct {
 	mu    sync.Mutex
 	down  map[string]bool
 	dials map[string]int
+	held  chan struct{} // holdDials: each dial waits for it to close
 }
 
 type closeOnly struct{ net.Conn }
@@ -44,12 +45,38 @@ func (m *machine) set(addr string, down bool) {
 
 func (m *machine) dial(_ context.Context, _, addr string) (net.Conn, error) {
 	m.mu.Lock()
+	held := m.held
+	m.mu.Unlock()
+	if held != nil {
+		<-held
+	}
+	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.dials[addr]++
 	if m.down[addr] {
 		return nil, errors.New("dial tcp " + addr + ": connect: connection refused")
 	}
 	return closeOnly{}, nil
+}
+
+// holdDials makes each dial wait until answer: no probe answers meanwhile,
+// as in a daemon that just started, before its first answer. The test's
+// cleanup answers them.
+func (m *machine) holdDials(t *testing.T) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.held = make(chan struct{})
+	t.Cleanup(m.answer)
+}
+
+// answer lets the held dials go on.
+func (m *machine) answer() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.held != nil {
+		close(m.held)
+		m.held = nil
+	}
 }
 
 func (m *machine) dialed(addr string) int {
@@ -72,6 +99,16 @@ func serviceHarness(t *testing.T, databases bool, mods ...func(*harness)) (*harn
 		h.d.Services = c
 	}}, mods...)...)
 	return h, m, c
+}
+
+// tickUnanswered runs a tick whose probes the machine holds unanswered
+// (holdDials), and settles all else it started.
+func tickUnanswered(h *harness) {
+	h.t.Helper()
+	if err := h.e.Tick(h.ctx); err != nil {
+		h.t.Fatalf("tick: %v", err)
+	}
+	h.settleWork()
 }
 
 // tickProbed runs a tick, lets its probes end, and runs another that reads
@@ -276,8 +313,8 @@ func TestAPoolWaitsForTheRedisItsFactoryRepoNames(t *testing.T) {
 		m.set(redisAddr, true)
 		h.startup()
 		tickProbed(h, c)
-		if _, st, down := h.e.poolServiceDown(h.cfg.Pools[0]); !down || st.Cause != services.CauseRefuses {
-			t.Fatalf("the pool's services %+v, want its Redis down", st)
+		if sh, held := h.e.poolServiceHold(h.ctx, h.cfg.Pools[0]); !held || sh.unchecked || !strings.HasPrefix(sh.words, "Redis on 127.0.0.1:6379 refuses since ") {
+			t.Fatalf("the pool's services %+v, want its Redis down", sh)
 		}
 		if m.dialed(mysqlAddr) != 0 {
 			t.Fatal("the check dialed a MySQL the pool does not need")
@@ -292,7 +329,7 @@ func TestAPoolWaitsForTheRedisItsFactoryRepoNames(t *testing.T) {
 			h.advance(time.Minute)
 			tickProbed(h, c)
 		}
-		if g := h.e.serviceGate(h.cfg.Pools[0]); g.text != "" {
+		if g := h.e.serviceGate(h.ctx, h.cfg.Pools[0]); g.text != "" {
 			t.Fatalf("the pool waits for %q", g.text)
 		}
 		if m.dialed(mysqlAddr)+m.dialed(redisAddr) != 0 {

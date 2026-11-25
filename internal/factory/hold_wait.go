@@ -74,9 +74,10 @@ func StoppingHold(hs []Hold, t registry.Task) (Hold, bool) {
 // answer (since 17:03)"; a hold of another day says the date too:
 // textx.Clock, the one form of a down period's since). A drain's
 // reason already names its start (restart.go, control.go), so its wait is the
-// reason alone, never a second "(since …)".
+// reason alone, never a second "(since …)"; so is a service's wait for its
+// check (Unchecked: "waits for the first check of MySQL on 127.0.0.1:3306").
 func HoldWait(h Hold, now time.Time) (who, what string) {
-	if h.isDrain() {
+	if h.isDrain() || h.Unchecked {
 		return waitHeld, h.Reason
 	}
 	return waitHeld, h.Reason + " (since " + textx.Clock(h.Since, now) + ")"

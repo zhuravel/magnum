@@ -88,13 +88,20 @@ func infraBackoff(tries int) time.Duration {
 // probe; NeedsYou marks it past services.Grace, when its line (ServiceLine)
 // needs you and its alert went out: before, the screen and `magnum factory
 // status` say it is held ("held: MySQL on 127.0.0.1:3306 refuses (since
-// 15:35)").
+// 15:35)"). Unchecked marks a service's hold whose answer is unknown
+// (services.State.Trusted: no probe answered since the daemon started, or
+// the newest is too old): it holds what the service's hold holds when it is
+// down, from the tick in which work wants the service until the probe that
+// tick started answers (serviceHold); its reason says it waits for the
+// check ("waits for the first check of MySQL on 127.0.0.1:3306"), and it is
+// never said as needing you.
 type Hold struct {
 	Kind, Reason string
 	Repo         string           `json:",omitempty"`
 	Service      services.Service `json:",omitzero"`
 	Waits        string           `json:",omitempty"`
 	NeedsYou     bool             `json:",omitempty"`
+	Unchecked    bool             `json:",omitempty"`
 	Since, Next  time.Time
 	Tries        int
 }

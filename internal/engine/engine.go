@@ -716,6 +716,11 @@ type Engine struct {
 	// the Mac (poll_health.go). Tick goroutine only.
 	tickEnded  time.Time
 	afterSleep bool
+	// tickStart is when this tick began, and servicesSince when the one
+	// before it did: the answers of the machine's services that tick asked
+	// for are trusted however old (services.go, services.State.Trusted).
+	// Tick goroutine only.
+	tickStart, servicesSince time.Time
 	// machineLast is the newest round.environment event noteMachine read,
 	// and machineToasted the groups it offered to the batcher in this run
 	// and when (environment.go). Tick goroutine only.
@@ -1429,6 +1434,7 @@ func (e *Engine) Tick(ctx context.Context) error {
 	}
 	now := e.now()
 	e.afterSleep = e.sleptBefore(now)
+	e.servicesSince, e.tickStart = e.tickStart, now
 	defer func() { e.tickEnded = e.now().Round(0) }()
 	var errs []error
 	e.compares.reset() // a comparison serves the tick that made it

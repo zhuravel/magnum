@@ -435,7 +435,8 @@ func (e *Engine) noteGate(ctx context.Context, prID int64, g gate) {
 	if prev, _ := e.getKV(ctx, store.KVPRGate(prID)); prev != g.text {
 		e.setKV(ctx, store.KVPRGate(prID), g.text)
 	}
-	b, err := json.Marshal(gateCode{Reason: g.reason, Kind: g.kind, By: g.by, At: g.at, Identity: g.identity, Until: g.until})
+	b, err := json.Marshal(gateCode{Reason: g.reason, Kind: g.kind, By: g.by, At: g.at, Identity: g.identity, Until: g.until,
+		Unchecked: g.unchecked})
 	if err != nil {
 		return
 	}
@@ -618,9 +619,10 @@ func (e *Engine) startRound(ctx context.Context, pr store.PR, repo store.Repo, w
 	}
 	// services.go: a pool slot's round, in a new slot or the PR's own, runs
 	// readiness and its reset, so it waits while a service its pool needs is
-	// down; a per-PR worktree's goes on.
+	// down, or its answer is unknown (the first dispatch after a start); a
+	// per-PR worktree's goes on.
 	if job.pool != nil && (!has || slot.Kind == store.SlotKindPool) {
-		if g := e.serviceGate(*job.pool); g.text != "" {
+		if g := e.serviceGate(ctx, *job.pool); g.text != "" {
 			return false, 0, g
 		}
 	}

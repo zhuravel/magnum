@@ -87,7 +87,7 @@ func (e *Engine) startFix(ctx context.Context, w registry.PRWork) bool {
 		e.dropQueued(ctx, w, "you took the PR out of the factory's fixes")
 		return false
 	}
-	if who, what, ok := e.launchHold(w); !ok { // fix_open_start.go: the pause holds no fix you asked
+	if who, what, ok := e.launchHold(ctx, w); !ok { // fix_open_start.go: the pause holds no fix you asked
 		e.fixNote(ctx, w, "launch: "+who, "the fix waits: "+who+": "+what)
 		return false
 	}

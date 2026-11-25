@@ -16,7 +16,14 @@ package factory
 // nothing else: a fix of a repository that needs no down service claims as
 // before. The check runs while the factory has work that needs a service: a
 // live task, PR work that is not idle, a release it owes, or the service's
-// own down period.
+// own down period. A service whose answer is unknown (none since the daemon
+// started, or one too old: the factory checks a service only while work
+// needs it, so its cache can hold an "up" from hours ago;
+// services.State.Trusted) holds the same work, from the tick in which work
+// wants it, which starts its probe, until the next tick reads the answer:
+// one hold of its own, Unchecked, whose words say it waits for the check
+// ("waits for the first check of MySQL on 127.0.0.1:3306"), never said as
+// needing you, no blocker, no alert (serviceHold).
 
 import (
 	"context"
@@ -43,6 +50,11 @@ func serviceHoldKey(s services.Service) string { return HoldInfra + "@" + s.Stri
 func (e *Engine) checkServices(ctx context.Context, tasks []registry.Task, now time.Time) {
 	if e.d.Services == nil {
 		return
+	}
+	for key, h := range e.holds { // the tick before's waits for a check: this tick's work asks again (serviceHold)
+		if h.Unchecked {
+			delete(e.holds, key)
+		}
 	}
 	needs := services.FactoryNeeds(e.cfg, e.d.Services.MySQL())
 	want := e.servicesWanted(ctx, tasks, needs)
@@ -128,6 +140,10 @@ func (e *Engine) trackService(ctx context.Context, n services.Need, st services.
 		delete(e.periods, key)
 	}
 	h := e.holds[key]
+	if h != nil && h.Unchecked { // the wait for its check: its answer decides now
+		delete(e.holds, key)
+		h = nil
+	}
 	switch {
 	case st.Known && st.Down:
 		if h == nil {
@@ -204,37 +220,114 @@ func (e *Engine) serviceHolds() []string {
 	return keys
 }
 
-// serviceHoldOf is the hold of a service repo's work needs that is down
-// (nil when none is): its fixes' claims and its release debts wait for it.
-func (e *Engine) serviceHoldOf(repo string) *Hold {
-	for _, key := range e.serviceHolds() {
-		if h := e.holds[key]; h.holdsRepo(repo) {
+// serviceHold is the one answer the factory's work reads of the services of
+// the machine svcs it needs: the stages (serviceStopsEveryStage,
+// serviceStopsTask), the fix claims (launchHold), the release debts and the
+// loops' start trouble (serviceHoldOf). It is the hold of the first of them
+// that is down (trackService's; an answer of down no tick tracked yet is
+// tracked now), else, when unknown is set (the work wants the service now),
+// a hold of the first whose answer is unknown (services.State.Trusted: none
+// since the daemon started, or one too old that the tick before did not
+// ask for), Unchecked; the probe of each unknown one starts now, and the
+// next tick's checkServices drops their holds: the answers decide. nil when every one answers, and with no
+// check. Unknown holds exactly what down holds.
+func (e *Engine) serviceHold(ctx context.Context, svcs []services.Service, unknown bool) *Hold {
+	c := e.d.Services
+	if c == nil {
+		return nil
+	}
+	for _, s := range svcs {
+		if h := e.holds[serviceHoldKey(s)]; h != nil && !h.Unchecked {
 			return h
 		}
 	}
-	return nil
+	now := e.now()
+	var held *Hold
+	for _, s := range svcs { // every unknown one's probe starts now: the next tick reads all their answers
+		st := c.State(s)
+		switch {
+		case !st.Trusted(now, e.prevTick):
+			if unknown {
+				c.Check(ctx, s)
+				if h := e.uncheckedHold(s, st, now); held == nil {
+					held = h
+				}
+			}
+		case st.Down && held == nil: // a probe a wait started answered down, and no tick tracked it yet
+			if n, ok := e.serviceNeed(s); ok {
+				e.trackService(ctx, n, st, now)
+				held = e.holds[serviceHoldKey(s)]
+			}
+		}
+	}
+	return held
+}
+
+// uncheckedHold is the hold of service s while its answer st is unknown, at
+// now (serviceHold): Unchecked, its reason the words of the wait for its
+// check, its repositories the ones whose work needs it. One that holds
+// already in this tick stays as it is.
+func (e *Engine) uncheckedHold(s services.Service, st services.State, now time.Time) *Hold {
+	key := serviceHoldKey(s)
+	if h := e.holds[key]; h != nil {
+		return h
+	}
+	h := &Hold{Kind: HoldInfra, Service: s, Unchecked: true, Reason: services.Unchecked(s, st), Since: now}
+	if n, ok := e.serviceNeed(s); ok {
+		h.Waits = strings.Join(n.Repos, ", ")
+	}
+	e.holds[key] = h
+	return h
+}
+
+// serviceNeed is service s with the repositories whose work needs it
+// (services.FactoryNeeds); false when none does.
+func (e *Engine) serviceNeed(s services.Service) (services.Need, bool) {
+	needs := services.FactoryNeeds(e.cfg, e.d.Services.MySQL())
+	if i := slices.IndexFunc(needs, func(n services.Need) bool { return n.Service == s }); i >= 0 {
+		return needs[i], true
+	}
+	return services.Need{}, false
+}
+
+// servicesOf are the services of the machine repo's work needs
+// (services.ForFactoryRepo); none for a repository with no [[factory.repo]],
+// and with no check.
+func (e *Engine) servicesOf(repo string) []services.Service {
+	r, ok := e.cfg.FactoryRepo(repo)
+	if !ok || e.d.Services == nil {
+		return nil
+	}
+	return services.ForFactoryRepo(r, e.d.Services.MySQL())
+}
+
+// serviceHoldOf is the hold of a service repo's work needs that is down, or
+// whose answer is unknown (serviceHold; nil when every one answers): its
+// fixes' claims and its release debts wait for it.
+func (e *Engine) serviceHoldOf(ctx context.Context, repo string) *Hold {
+	return e.serviceHold(ctx, e.servicesOf(repo), true)
 }
 
 // serviceStopsEveryStage reports whether a service's hold stops every stage
-// (the MySQL's).
-func (e *Engine) serviceStopsEveryStage() bool {
-	for _, key := range e.serviceHolds() {
-		if e.holds[key].StopsEveryStage() {
-			return true
-		}
+// (the MySQL's, StopsEveryStage): while it is down, and, while a task would
+// run (live), while its answer is unknown.
+func (e *Engine) serviceStopsEveryStage(ctx context.Context, live bool) bool {
+	if e.d.Services == nil {
+		return false
 	}
-	return false
+	mysql := e.d.Services.MySQL()
+	if _, needed := e.serviceNeed(mysql); !needed {
+		return false
+	}
+	h := e.serviceHold(ctx, []services.Service{mysql}, live)
+	return h != nil && h.StopsEveryStage()
 }
 
-// serviceStopsTask reports whether a service's hold that does not stop
-// every stage (a Redis's) stops task t: t's repository needs the service.
-func (e *Engine) serviceStopsTask(t registry.Task) bool {
-	for _, key := range e.serviceHolds() {
-		if e.holds[key].stopsTask(t) {
-			return true
-		}
-	}
-	return false
+// serviceStopsTask reports whether a service's hold stops task t: a service
+// t's repository needs is down, or its answer is unknown (a Redis's; the
+// MySQL's stops every stage before it).
+func (e *Engine) serviceStopsTask(ctx context.Context, t registry.Task) bool {
+	return e.serviceHold(ctx, e.servicesOf(t.Repo), true) != nil
 }
 
 // mysqlDownNow is the hold of the machine's MySQL after the tick's ping of it
@@ -259,27 +352,22 @@ func (e *Engine) serviceRefused(ctx context.Context, repo string, err error) *Ho
 	if e.d.Services == nil || err == nil || !refusedConn(err) {
 		return nil
 	}
-	r, ok := e.cfg.FactoryRepo(repo)
-	if !ok {
-		return nil
-	}
-	return e.serviceDownNow(ctx, services.ForFactoryRepo(r, e.d.Services.MySQL()))
+	return e.serviceDownNow(ctx, e.servicesOf(repo))
 }
 
 // serviceDownNow probes each of svcs now (Fresh) and holds for the first that
 // is down, as trackService does; nil when none is.
 func (e *Engine) serviceDownNow(ctx context.Context, svcs []services.Service) *Hold {
-	needs := services.FactoryNeeds(e.cfg, e.d.Services.MySQL())
 	for _, s := range svcs {
-		i := slices.IndexFunc(needs, func(n services.Need) bool { return n.Service == s })
-		if i < 0 {
+		n, ok := e.serviceNeed(s)
+		if !ok {
 			continue
 		}
 		st := e.d.Services.Fresh(ctx, s)
 		if !st.Down {
 			continue
 		}
-		e.trackService(ctx, needs[i], st, e.now())
+		e.trackService(ctx, n, st, e.now())
 		return e.holds[serviceHoldKey(s)]
 	}
 	return nil

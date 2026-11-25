@@ -174,7 +174,7 @@ func (e *Engine) startLimit(ctx context.Context, w registry.PRWork) time.Duratio
 // service's hold stands: its NEEDS YOU blocker says the outage once, for
 // every loop it holds (services.go).
 func (e *Engine) startWaitTooLong(ctx context.Context, w registry.PRWork, l fixLoop, why string) {
-	if why == fixwork.StartWaitService && e.serviceHoldOf(w.Repo) != nil {
+	if why == fixwork.StartWaitService && e.serviceHoldOf(ctx, w.Repo) != nil {
 		return
 	}
 	limit := e.startLimit(ctx, w)

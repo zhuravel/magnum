@@ -32,6 +32,7 @@ const (
 type machine struct {
 	mu   sync.Mutex
 	down map[string]bool
+	held chan struct{} // holdDials: each dial waits for it to close
 }
 
 type closeOnly struct{ net.Conn }
@@ -46,11 +47,37 @@ func (m *machine) set(addr string, down bool) {
 
 func (m *machine) dial(_ context.Context, _, addr string) (net.Conn, error) {
 	m.mu.Lock()
+	held := m.held
+	m.mu.Unlock()
+	if held != nil {
+		<-held
+	}
+	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.down[addr] {
 		return nil, errors.New("dial tcp " + addr + ": connect: connection refused")
 	}
 	return closeOnly{}, nil
+}
+
+// holdDials makes each dial wait until answer: no probe answers meanwhile,
+// as in a daemon that just started, before its first answer. The test's
+// cleanup answers them, before the engine's stop waits for its probes.
+func (m *machine) holdDials(t *testing.T) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.held = make(chan struct{})
+	t.Cleanup(m.answer)
+}
+
+// answer lets the held dials go on.
+func (m *machine) answer() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.held != nil {
+		close(m.held)
+		m.held = nil
+	}
 }
 
 // shopRepo is example/shop's [[factory.repo]]: databases on the machine's
@@ -123,7 +150,10 @@ func (r *serviceRig) noFailedStart(when string, w registry.PRWork) {
 }
 
 // mysqlKey is the key of the machine's MySQL's hold.
-var mysqlKey = serviceHoldKey(services.Service{Kind: services.KindMySQL, Network: "tcp", Addr: mysqlAddr})
+var mysqlKey = serviceHoldKey(mysqlService)
+
+// mysqlService is the machine's MySQL as the check dials it.
+var mysqlService = services.Service{Kind: services.KindMySQL, Network: "tcp", Addr: mysqlAddr}
 
 // A fix claim on a repository whose MySQL is down waits, at no cost to the
 // fix (no failed start, no backoff, no "fix failed" alert), and starts its
@@ -164,7 +194,9 @@ func TestAFixClaimOnARepositoryWhoseMySQLIsDownWaitsAndStartsWhenItAnswers(t *te
 func TestAFixClaimThatMeetsARefusalWhileTheCheckSaidUpWaits(t *testing.T) {
 	r := newServiceRig(t)
 	r.fixes.handOver(shopPR)
-	r.minute() // a probe that answers
+	r.minute()
+	r.check.Check(r.ctx, mysqlService) // a probe that answers: the check says up (other work asked for it)
+	r.check.Wait()
 	r.clock.Add(30 * time.Second)
 	r.mysql(true)
 	at := r.clock.Now()

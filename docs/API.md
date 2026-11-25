@@ -9724,7 +9724,7 @@ const (
 	WaitGitHub        = "github"         // an identity's GitHub budget is below [github] budget_floor: no round starts until its reset
 	WaitIdentity      = "identity"       // the posting identity is unhealthy
 	WaitSlot          = "slot"           // the PR's slot, or a free pool slot
-	WaitService       = "service"        // a service of the machine its pool's slots need (MySQL, Redis) is down (services.go)
+	WaitService       = "service"        // a service of the machine its pool's slots need (MySQL, Redis) is down, or its answer unknown (services.go)
 	WaitPinned        = "pinned"         // the PR's slot is pinned (magnum open, magnum pin): the round waits for the unpin
 	WaitCapacity      = "capacity"       // max_concurrent_reviews or max_total_working_codex
 	WaitFixing        = "fixing"         // the fix job's fixer works on the PR (fix.go): its re-review comes after
@@ -13283,6 +13283,12 @@ type Wait struct {
 	// reviewed head, which went without some reviewers' reports
 	// (completionWait, complete.go).
 	Complete bool `json:"complete,omitempty"`
+	// Unchecked: WaitService's service has no answer this daemon trusts yet
+	// (services.State.Trusted: none since its start, or one too old): the
+	// round waits for its check, which runs, not for a service that is down
+	// ("review · MySQL check"; Detail says "waits for the first check of
+	// MySQL on 127.0.0.1:3306").
+	Unchecked bool `json:"unchecked,omitempty"`
 	// Starting: WaitFixing's loop is the factory's and has sent no turn yet
 	// (fix_lease.go): it waits to start and no fixer works, so the short
 	// form says it starts (fixwork.StartingWord), never fixing.
@@ -15343,9 +15349,10 @@ func HoldWait(h Hold, now time.Time) (who, what string)
     HoldWait is the wait a hold gives the task it stops, at now: its who
     ("held") and its what, the hold's reason and since when ("MySQL does not
     answer (since 17:03)"; a hold of another day says the date too: textx.Clock,
-    the one form of a down period's since). A drain's reason already names its
-    start (restart.go, control.go), so its wait is the reason alone, never a
-    second "(since …)".
+    the one form of a down period's since). A drain's reason already names
+    its start (restart.go, control.go), so its wait is the reason alone,
+    never a second "(since …)"; so is a service's wait for its check (Unchecked:
+    "waits for the first check of MySQL on 127.0.0.1:3306").
 
 func Kick(l paths.Layout) (int, error)
     Kick asks the running factory daemon for a pass now (SIGUSR1); it returns
@@ -16486,6 +16493,7 @@ type Hold struct {
 	Service      services.Service `json:",omitzero"`
 	Waits        string           `json:",omitempty"`
 	NeedsYou     bool             `json:",omitempty"`
+	Unchecked    bool             `json:",omitempty"`
 	Since, Next  time.Time
 	Tries        int
 }
@@ -16502,7 +16510,13 @@ type Hold struct {
     holds from that first failed probe; NeedsYou marks it past services.Grace,
     when its line (ServiceLine) needs you and its alert went out: before,
     the screen and `magnum factory status` say it is held ("held: MySQL on
-    127.0.0.1:3306 refuses (since 15:35)").
+    127.0.0.1:3306 refuses (since 15:35)"). Unchecked marks a service's hold
+    whose answer is unknown (services.State.Trusted: no probe answered since the
+    daemon started, or the newest is too old): it holds what the service's hold
+    holds when it is down, from the tick in which work wants the service until
+    the probe that tick started answers (serviceHold); its reason says it waits
+    for the check ("waits for the first check of MySQL on 127.0.0.1:3306"),
+    and it is never said as needing you.
 
 func ReadHolds(l paths.Layout) ([]Hold, error)
     ReadHolds are the holds of the machine in force as the factory daemon last
@@ -34570,6 +34584,9 @@ const (
 	// FreshAfter is how old the cached answer must be before a failure that
 	// may be the service's takes a probe of its own (Fresh).
 	FreshAfter = 10 * time.Second
+	// StaleAfter is how old a service's newest answer may be before the work
+	// that needs the service takes it as unknown (State.Trusted).
+	StaleAfter = 2 * Interval
 )
 const (
 	CauseRefuses = "refuses"
@@ -34622,6 +34639,13 @@ func Line(down string, since, now time.Time, waits string) string
     with what waits for it ("reviews of example/shop", Waits; "" says none):
     "MySQL on 127.0.0.1:3306 refuses since 15:35: start it in your database app;
     reviews of example/shop wait for it".
+
+func Unchecked(svc Service, s State) string
+    Unchecked are the words of the wait of work that needs svc while its answer
+    s is not Trusted: "waits for the first check of MySQL on 127.0.0.1:3306"
+    before any answer, "waits for a fresh check of MySQL on 127.0.0.1:3306"
+    after one too old. Nothing is known of the service yet, so they never say it
+    needs you.
 
 func Waits(what string, repos []string) string
     Waits is what waits as the line says it: what ("reviews"), "of" and the
@@ -34803,6 +34827,21 @@ type State struct {
     whether it is down and why (Cause), since when it is down in a row (the
     first failed probe of the streak; zero while it answers) and when the last
     probe ran (At).
+
+func (s State) Trusted(now, since time.Time) bool
+    Trusted reports whether s, a service's cached answer, is one the work
+    that needs the service may go by at now: a probe answered since the daemon
+    started, and that answer is younger than StaleAfter or came since since,
+    the start of the daemon's previous tick (zero: none). Any other answer
+    is unknown: none yet (a daemon that just started, whose first dispatch
+    must not meet a service that is down), or one older than StaleAfter that
+    the daemon's previous tick did not ask for (the factory checks a service
+    only while work needs it, so its cache can hold an "up" from hours ago).
+    The work that needs a service whose answer is unknown waits for a probe,
+    which it starts (Checker.Check), and goes by that answer at the next tick:
+    the answer the daemon's previous tick asked for is trusted however old,
+    so a daemon whose ticks come further apart than StaleAfter (a long poll,
+    a slow tick) never holds its work for good.
 
 ```
 

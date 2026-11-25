@@ -10,11 +10,16 @@ package engine
 // on), needSlot neither provisions nor evicts nor resumes a release of the
 // pool, and the reconcile resumes none of its stalled releases; a schema
 // reset that fails while a fresh probe finds the service down counts nothing
-// toward the slot's break. Past services.Grace the daemon says it once per
-// down period: an event, an urgent toast, a record in kv (KVServices) that
-// `magnum status` and the screens' titles show as needing you; when it
-// answers again, an event and an info toast say how long it was down, and
-// the line lifts by itself.
+// toward the slot's break. Within services.Grace `magnum status` and the
+// titles say it is held; past it the daemon says it once per down period: an
+// event, an urgent toast, a record in kv (KVServices) that `magnum status`
+// and the screens' titles show as needing you; when it answers again, an
+// event and an info toast say how long it was down, and the line lifts by
+// itself. A service whose answer is unknown (none since the daemon started,
+// or one too old: services.State.Trusted) holds the same work, for the
+// services this daemon probes, until its probe answers: its wait says
+// "waits for the first check of MySQL on 127.0.0.1:3306", and nothing says it
+// needs you (poolServiceHold).
 
 import (
 	"context"
@@ -150,24 +155,62 @@ func (e *Engine) sayServiceUp(ctx context.Context, r ServiceRecord, now time.Tim
 	e.info(notify.Item{Key: fmt.Sprintf("service-up:%s:%d", r.Service, r.Period.Since.Unix()), Title: "magnum: " + line, Line: line})
 }
 
-// poolServiceDown is the first service pool's slots need that the last
-// probe found down, and its state; false when none is (or there is no
-// check).
-func (e *Engine) poolServiceDown(pool config.Pool) (services.Service, services.State, bool) {
-	c := e.d.Services
-	if c == nil {
-		return services.Service{}, services.State{}, false
-	}
-	for _, s := range services.ForPool(e.cfg, pool, c.MySQL()) {
-		if st := c.State(s); st.Down {
-			return s, st, true
-		}
-	}
-	return services.Service{}, services.State{}, false
+// serviceHold is why a pool's work waits for a service of the machine its
+// slots need (poolServiceHold): the service and its words, one that is down
+// ("MySQL on 127.0.0.1:3306 refuses since 15:35: start it in your database
+// app") or, unchecked, one whose answer is unknown ("waits for the first
+// check of MySQL on 127.0.0.1:3306").
+type serviceHold struct {
+	svc       services.Service
+	words     string
+	unchecked bool
 }
 
-// poolServiceDownNow is poolServiceDown after a failure that may be the
-// service's: a fresh probe of each (services.Checker.Fresh).
+// poolServiceHold is the one answer the review side's work reads of the
+// services pool's slots need: a round's gate before its slot (serviceGate),
+// and needSlot and the reconcile's stalled releases (poolWaits). It holds for
+// the first of them the last probe found down, else for the first whose
+// answer is unknown (services.State.Trusted: none since the daemon started,
+// or one too old) and that this daemon probes (a watched pool's,
+// services.PoolNeeds: a service it never probes would hold the work for
+// good), and starts the probe of each such one now; false when every one
+// answers, and with no check. Unknown holds what down holds, its words say
+// it waits for the check, and it is never said as needing you (no kv
+// record, no event, no toast).
+func (e *Engine) poolServiceHold(ctx context.Context, pool config.Pool) (serviceHold, bool) {
+	c := e.d.Services
+	if c == nil {
+		return serviceHold{}, false
+	}
+	svcs := services.ForPool(e.cfg, pool, c.MySQL())
+	for _, s := range svcs {
+		if st := c.State(s); st.Down {
+			return serviceHold{svc: s, words: e.serviceWords(s, st)}, true
+		}
+	}
+	now := e.now()
+	var h serviceHold
+	held := false
+	for _, s := range svcs { // every unknown one's probe starts now: the next tick reads all their answers
+		if st := c.State(s); !st.Trusted(now, e.servicesSince) && e.probes(s) {
+			c.Check(ctx, s)
+			if !held {
+				h, held = serviceHold{svc: s, words: services.Unchecked(s, st), unchecked: true}, true
+			}
+		}
+	}
+	return h, held
+}
+
+// probes reports whether this daemon probes service s: a watched pool needs
+// it (checkServices).
+func (e *Engine) probes(s services.Service) bool {
+	return slices.ContainsFunc(services.PoolNeeds(e.cfg, e.d.Services.MySQL()), func(n services.Need) bool { return n.Service == s })
+}
+
+// poolServiceDownNow is the first service pool's slots need that is down
+// after a failure that may be the service's: a fresh probe of each
+// (services.Checker.Fresh); false when none is (or there is no check).
 func (e *Engine) poolServiceDownNow(ctx context.Context, pool config.Pool) (services.Service, services.State, bool) {
 	c := e.d.Services
 	if c == nil {
@@ -187,23 +230,30 @@ func (e *Engine) serviceWords(s services.Service, st services.State) string {
 	return services.Line(services.Down(s, st.Cause), st.Since, e.now(), "")
 }
 
-// serviceGate holds a round of pool while a service its slots need is down
-// (WaitService, the service's kind its subject); the zero gate otherwise.
-func (e *Engine) serviceGate(pool config.Pool) gate {
-	s, st, down := e.poolServiceDown(pool)
-	if !down {
+// serviceGate holds a round of pool while a service its slots need is down,
+// or its answer is unknown (WaitService, the service's kind its subject,
+// unchecked for the wait for its check: poolServiceHold); the zero gate
+// otherwise.
+func (e *Engine) serviceGate(ctx context.Context, pool config.Pool) gate {
+	h, held := e.poolServiceHold(ctx, pool)
+	if !held {
 		return gate{}
 	}
-	return gate{reason: WaitService, kind: s.Kind, text: e.serviceWords(s, st)}
+	return gate{reason: WaitService, kind: h.svc.Kind, text: h.words, unchecked: h.unchecked}
 }
 
-// poolWaits is why pool's slot work waits ("" when it need not): a service
-// its slots need is down, in the wait's words. needSlot does nothing then,
-// and its callers name it.
-func (e *Engine) poolWaits(pool config.Pool) string {
-	s, st, down := e.poolServiceDown(pool)
-	if !down {
+// poolWaits is why pool's slot work waits ("" when it need not), as a clause
+// its callers put after "while": a service its slots need is down, in the
+// wait's words, or magnum waits for its check ("magnum waits for the first
+// check of MySQL on 127.0.0.1:3306": poolServiceHold). needSlot does nothing
+// then, and its callers name it.
+func (e *Engine) poolWaits(ctx context.Context, pool config.Pool) string {
+	h, held := e.poolServiceHold(ctx, pool)
+	switch {
+	case !held:
 		return ""
+	case h.unchecked:
+		return "magnum " + h.words
 	}
-	return e.serviceWords(s, st)
+	return h.words
 }

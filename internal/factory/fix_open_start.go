@@ -153,14 +153,19 @@ func (e *Engine) autofixQueued(w registry.PRWork) bool {
 // does under `magnum pause` (its loop's next cycles, and its cycles' local
 // rounds, wait for the pause as before). A service of the machine that w's
 // repository needs and that is down holds it too, your fix included
-// (services.go); a fix of a repository that needs none of the services down
-// starts as before.
-func (e *Engine) launchHold(w registry.PRWork) (who, what string, ok bool) {
+// (services.go), and so does one whose answer is unknown (a start, or an
+// answer too old), as held ("waits for the first check of MySQL on …") until
+// its probe answers; a fix of a repository that needs none of the services
+// down starts as before.
+func (e *Engine) launchHold(ctx context.Context, w registry.PRWork) (who, what string, ok bool) {
 	who, what, ok = e.mayLaunch()
 	if !ok && who == HoldPause && w.Cycle <= 1 && !e.autofixQueued(w) {
 		who, what, ok = "", "", true
 	}
-	if h := e.serviceHoldOf(w.Repo); ok && h != nil {
+	if h := e.serviceHoldOf(ctx, w.Repo); ok && h != nil {
+		if h.Unchecked { // its check first: the factory holds new fixers for now (fixwork.StartWaitHold), no service is down
+			return waitHeld, h.Reason, false
+		}
 		hw := serviceWait(*h, e.now())
 		return hw.who, hw.what, false
 	}

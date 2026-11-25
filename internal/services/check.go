@@ -21,6 +21,9 @@ const (
 	// FreshAfter is how old the cached answer must be before a failure that
 	// may be the service's takes a probe of its own (Fresh).
 	FreshAfter = 10 * time.Second
+	// StaleAfter is how old a service's newest answer may be before the work
+	// that needs the service takes it as unknown (State.Trusted).
+	StaleAfter = 2 * Interval
 )
 
 // The causes of a service that is down (State.Cause), as the words say them.
@@ -50,6 +53,35 @@ type State struct {
 	Cause string
 	Since time.Time
 	At    time.Time
+}
+
+// Trusted reports whether s, a service's cached answer, is one the work that
+// needs the service may go by at now: a probe answered since the daemon
+// started, and that answer is younger than StaleAfter or came since since,
+// the start of the daemon's previous tick (zero: none). Any other answer is
+// unknown: none yet (a daemon that just started, whose first dispatch must
+// not meet a service that is down), or one older than StaleAfter that the
+// daemon's previous tick did not ask for (the factory checks a service only
+// while work needs it, so its cache can hold an "up" from hours ago). The
+// work that needs a service whose answer is unknown waits for a probe, which
+// it starts (Checker.Check), and goes by that answer at the next tick: the
+// answer the daemon's previous tick asked for is trusted however old, so a
+// daemon whose ticks come further apart than StaleAfter (a long poll, a slow
+// tick) never holds its work for good.
+func (s State) Trusted(now, since time.Time) bool {
+	return s.Known && (now.Sub(s.At) < StaleAfter || !since.IsZero() && !s.At.Before(since))
+}
+
+// Unchecked are the words of the wait of work that needs svc while its
+// answer s is not Trusted: "waits for the first check of MySQL on
+// 127.0.0.1:3306" before any answer, "waits for a fresh check of MySQL on
+// 127.0.0.1:3306" after one too old. Nothing is known of the service yet, so
+// they never say it needs you.
+func Unchecked(svc Service, s State) string {
+	if !s.Known {
+		return "waits for the first check of " + svc.String()
+	}
+	return "waits for a fresh check of " + svc.String()
 }
 
 // Checker probes services and caches their answers, for one daemon. A nil

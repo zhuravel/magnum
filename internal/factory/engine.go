@@ -495,6 +495,7 @@ type Engine struct {
 	// and writes it, except the heavy slots (heavyMu), which a stage's
 	// goroutine may release.
 	tickAt    time.Time // when the current tick started
+	prevTick  time.Time // when the tick before it started: its services' answers are trusted (services.State.Trusted)
 	ticks     uint64    // the ticks begun, the current one's number
 	lastSweep time.Time // the last scratch sweep (scratch.go): the startup's, then the tick's daily one
 	tried     bool      // the current tick advanced the tasks: a try of the infrastructure hold
@@ -1272,7 +1273,7 @@ func (e *Engine) endHeld(id int64, now time.Time) {
 // poll after the failure (retryLater).
 func (e *Engine) Tick(ctx context.Context) error {
 	now := e.now()
-	e.tickAt = now
+	e.prevTick, e.tickAt = e.tickAt, now
 	e.ticks++
 	e.holdTry = false
 	e.jiraLeft, e.linearLeft = jiraTriesPerTick, jiraTriesPerTick
@@ -1310,7 +1311,7 @@ func (e *Engine) Tick(ctx context.Context) error {
 	// A cause with a cheap probe that answers again makes the hold's try due now, not at its schedule (holds.go).
 	e.probeHold(ctx, herdrUp, now)
 	infra, held := e.holds[HoldInfra]
-	advance := herdrUp && (!held || !now.Before(infra.Next)) && !e.serviceStopsEveryStage()
+	advance := herdrUp && (!held || !now.Before(infra.Next)) && !e.serviceStopsEveryStage(ctx, len(live(tasks)) > 0)
 	e.tried = advance // a pass that advances is the infrastructure hold's try (hold)
 	var failures []error
 	if advance && e.d.MySQL != nil && len(live(tasks)) > 0 {
@@ -1348,7 +1349,7 @@ func (e *Engine) Tick(ctx context.Context) error {
 			if e.draining.Load() { // the task in progress ended its pass; the next daemon advances the others
 				break
 			}
-			if e.retryLater(t, now) || e.serviceStopsTask(t) { // services.go: a Redis its copies need is down
+			if e.retryLater(t, now) || e.serviceStopsTask(ctx, t) { // services.go: a Redis its copies need is down, or not checked yet
 				continue
 			}
 			err := e.safely(ctx, t, func(ctx context.Context) error { return e.advance(ctx, t) })

@@ -98,8 +98,8 @@ func (e *Engine) oweIn(ctx context.Context, debts map[int64]*releaseDebt, id int
 // task once released. A
 // task at work or that waits on you keeps its copy, and a reservation of a
 // task the registry does not have is left alone. A debt whose copy is free
-// is forgotten. A copy of a repository whose service of the machine is down
-// waits for it, untried (services.go).
+// is forgotten. A copy of a repository whose service of the machine is down,
+// or not checked yet (a start), waits for it, untried (services.go).
 func (e *Engine) payReleaseDebts(ctx context.Context, tasks []registry.Task) {
 	if e.d.Copies == nil {
 		return
@@ -125,7 +125,7 @@ func (e *Engine) payReleaseDebts(ctx context.Context, tasks []registry.Task) {
 		run := e.claims[t.ID]
 		d := e.debts[t.ID]
 		e.claimMu.Unlock()
-		if run != nil || (d != nil && now.Before(d.next)) || e.serviceHoldOf(t.Repo) != nil { // services.go: a down service holds it, untried
+		if run != nil || (d != nil && now.Before(d.next)) || e.serviceHoldOf(ctx, t.Repo) != nil { // services.go: a down or unchecked service holds it, untried
 			continue
 		}
 		if e.d.Runtime != nil {
@@ -193,13 +193,13 @@ func (e *Engine) payFixDebts(ctx context.Context) {
 	now := e.now()
 	for _, r := range res {
 		end, ok := ended[r.WorkID]
-		if !ok || e.serviceHoldOf(end.w.Repo) != nil { // services.go: its release waits for the service, with no try
+		if !ok {
 			continue
 		}
 		e.claimMu.Lock()
 		d := e.fixDebts[r.WorkID]
 		e.claimMu.Unlock()
-		if d != nil && now.Before(d.next) {
+		if d != nil && now.Before(d.next) || e.serviceHoldOf(ctx, end.w.Repo) != nil { // services.go: its release waits for the service, with no try
 			continue
 		}
 		if !e.releaseFix(ctx, end.w, r.Checkout, end.why) {

@@ -55,7 +55,7 @@ func (e *Engine) census(sls []store.Slot) poolCensus {
 // of them, since each would fail on it, and returns why its caller waits
 // ("MySQL on 127.0.0.1:3306 refuses since 15:35: …"); "" otherwise.
 func (e *Engine) needSlot(ctx context.Context, pool config.Pool, subject string) string {
-	if why := e.poolWaits(pool); why != "" {
+	if why := e.poolWaits(ctx, pool); why != "" {
 		e.log.Debug("no slot work for a pool whose service is down", "subject", subject, "why", why)
 		return why
 	}
@@ -226,7 +226,7 @@ func (e *Engine) resumeStalledReleases(ctx context.Context) {
 	var pool *config.Pool
 	for i := range e.cfg.Pools {
 		p := &e.cfg.Pools[i]
-		if e.poolWaits(*p) != "" { // services.go: its release would fail on the service; it resumes once it answers
+		if e.poolWaits(ctx, *p) != "" { // services.go: its release would fail on the service; it resumes once it answers
 			continue
 		}
 		sls, err := e.st.ListSlots(ctx, store.SlotFilter{RepoFullName: p.Repo, Kind: store.SlotKindPool})

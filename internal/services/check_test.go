@@ -260,3 +260,37 @@ func TestPoolDownNamesTheFirstServiceThePoolNeedsThatIsDown(t *testing.T) {
 		t.Fatalf("no Checker: %q", got)
 	}
 }
+
+// An answer the work may go by (State.Trusted): none before the first probe
+// answers (a daemon that just started), one younger than 2 × Interval, or
+// one the daemon's previous tick asked for however old (ticks further apart
+// than that never hold the work for good); one older that the previous tick
+// did not ask for (the factory checked the service hours ago) is unknown.
+// The words of the wait for the check never say the service needs you.
+func TestAnAnswerIsUnknownBeforeAProbeAndOnceTooOldUnlessTheLastTickAskedForIt(t *testing.T) {
+	now := t0
+	for _, c := range []struct {
+		name  string
+		st    State
+		since time.Time
+		want  bool
+	}{
+		{"no answer yet", State{}, time.Time{}, false},
+		{"no answer, a tick before", State{}, now.Add(-time.Minute), false},
+		{"90 seconds old", State{Known: true, At: now.Add(-90 * time.Second)}, time.Time{}, true},
+		{"a down answer 90 seconds old", State{Known: true, Down: true, At: now.Add(-90 * time.Second)}, time.Time{}, true},
+		{"2 minutes old", State{Known: true, At: now.Add(-StaleAfter)}, time.Time{}, false},
+		{"hours old, the last tick did not ask", State{Known: true, At: now.Add(-3 * time.Hour)}, now.Add(-45 * time.Second), false},
+		{"5 minutes old, the last tick asked for it", State{Known: true, At: now.Add(-5 * time.Minute)}, now.Add(-5 * time.Minute), true},
+	} {
+		if got := c.st.Trusted(now, c.since); got != c.want {
+			t.Errorf("%s: Trusted = %v, want %v", c.name, got, c.want)
+		}
+	}
+	if got := Unchecked(mysql, State{}); got != "waits for the first check of MySQL on 127.0.0.1:3306" {
+		t.Errorf("before any answer %q", got)
+	}
+	if got := Unchecked(mysql, State{Known: true, At: now.Add(-time.Hour)}); got != "waits for a fresh check of MySQL on 127.0.0.1:3306" {
+		t.Errorf("after one too old %q", got)
+	}
+}
