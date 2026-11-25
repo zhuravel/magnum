@@ -259,10 +259,10 @@ type taskRig struct {
 	live  registry.Task
 }
 
-func newTaskRig(t *testing.T) *taskRig {
+func newTaskRig(t *testing.T, edit ...func(d *Deps)) *taskRig {
 	t.Helper()
 	r := &taskRig{m: &machine{down: map[string]bool{}}, runs: &calls{}}
-	r.harness = newHarness(t, withServices(r.m, &r.check))
+	r.harness = newHarness(t, append([]func(d *Deps){withServices(r.m, &r.check)}, edit...)...)
 	r.cfg.Factory.Repos = append(r.cfg.Factory.Repos, shopRepo())
 	r.live = r.task("PR-12340", registry.TaskActive, "investigate")
 	r.stage(config.FactoryStageAgents, func(_ context.Context, t registry.Task, _ config.FactoryStage) (bool, error) {
