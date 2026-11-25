@@ -41071,7 +41071,7 @@ type CardPR struct {
 
 type CardQuestion struct {
 	Text    string
-	Context string // one line of why it is asked
+	Context string // why it is asked, in markdown: drawn as text, every line of it (readableLines)
 	Example string // one example, drawn behind "Example:"
 	// Options are drawn in the order given, the recommended one first. The
 	// last one is usually "Type your own answer", which has no Means.
@@ -42603,6 +42603,11 @@ type QuestionCard struct {
 	// you, after its y (FixDecidePlan, FixDecide). nil for a task's
 	// questions.
 	Calls *CardCalls
+
+	// After is what goes on once the questions are answered, at the task's
+	// stage, which the header names ("the local review goes on after this
+	// answer"); empty: "coding starts", the words of a gate before coding.
+	After string
 
 	// Has unexported fields.
 }

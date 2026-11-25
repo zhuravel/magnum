@@ -70,6 +70,9 @@ func TestAStopAtTheRoundLimitAsksItsProductQuestionAtOnce(t *testing.T) {
 	if cards.Question == nil || len(cards.Question.Questions) != 1 || row.Move != "answer 1 question" {
 		t.Fatalf("row move %q, question card %+v, want the question's card on NEEDS YOU", row.Move, cards.Question)
 	}
+	if q := cards.Question.Questions[0]; cards.Question.After != "the local review goes on" || q.Context != "app/credit.rb:12\n\n"+refundQuestion.Body {
+		t.Errorf("the card goes on with %q, its context %q, want the local review's words and the finding's place and body", cards.Question.After, q.Context)
+	}
 	if w := cards.Task.WaitingFor; !strings.Contains(w, "you: "+stopWait+"; your answer is the go-on: the writer fixes the findings, then one round") ||
 		len(cards.Task.Findings) != 3 || cards.Task.Retry {
 		t.Errorf("the task card waits for %q with findings %q (retry %v), want the question as the go-on and the stop's findings",

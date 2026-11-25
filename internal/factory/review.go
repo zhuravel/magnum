@@ -1557,23 +1557,14 @@ func (e *Engine) answeredQuestions(ctx context.Context, t registry.Task) (map[st
 // has the writer change the code as the finding asks (its option's label).
 const changeIt = "change it"
 
-// writeReviewQuestions writes the product questions of round `round` as
-// the review stage's questions file (questions-<stage>.json, raised by the
-// stage), which the task's question batch reads: each the finding's title,
-// its place and body as the context, and the two ways on, none
-// recommended.
+// writeReviewQuestions writes the product questions of round `round`
+// (cycle number n) as the review stage's questions file
+// (questions-<stage>.json, raised by the stage), which the task's question
+// batch reads (reviewQuestion).
 func (e *Engine) writeReviewQuestions(dir string, st config.FactoryStage, qs []ReviewItem, round, n int) error {
 	out := make([]QuestionFile, 0, len(qs))
 	for _, q := range qs {
-		where := q.Path
-		if q.Line > 0 {
-			where += ":" + strconv.Itoa(q.Line)
-		}
-		out = append(out, QuestionFile{Text: q.Title, Context: textx.Clip(strings.TrimSpace(strings.Join([]string{where, q.Body}, ": ")), 600),
-			Options: []registry.Option{{Label: changeIt, Means: "the writer changes the code as the finding asks"},
-				{Label: "keep it", Means: "the code stays as it is, and the finding is no defect"}},
-			Why:      "no recommendation: it is the product's call, which the ticket leaves open",
-			Evidence: fmt.Sprintf("round %d of the local review", round)})
+		out = append(out, reviewQuestion(q, round, n))
 	}
 	return writeJSON(filepath.Join(dir, roleQuestionsFile(st.Name)), out)
 }

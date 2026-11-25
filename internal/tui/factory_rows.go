@@ -358,13 +358,20 @@ type QuestionCard struct {
 	// questions.
 	Calls *CardCalls
 
+	// After is what goes on once the questions are answered, at the task's
+	// stage, which the header names ("the local review goes on after this
+	// answer"); empty: "coding starts", the words of a gate before coding.
+	After string
+
 	// The screen's own state, which the factory never fills: the note on the
-	// rule (styled), the line typed in the footer, and the recap's "the
-	// questions changed" variant.
+	// rule (styled), the line typed in the footer, the recap's "the
+	// questions changed" variant, and how far pgdn scrolled the question's
+	// text on a pane too short for it (scroll, in lines).
 	rule    string
 	input   *cardInput
 	changed *recapChange
 	sending bool // the batch is on its way: the recap draws its keys, not its y/N
+	scroll  int
 }
 
 // cardInput is a line typed in a card's footer (your own answer, the note
@@ -396,7 +403,7 @@ type CardCalls struct {
 // CardQuestion is one question with its options and, once answered, its answer.
 type CardQuestion struct {
 	Text    string
-	Context string // one line of why it is asked
+	Context string // why it is asked, in markdown: drawn as text, every line of it (readableLines)
 	Example string // one example, drawn behind "Example:"
 	// Options are drawn in the order given, the recommended one first. The
 	// last one is usually "Type your own answer", which has no Means.

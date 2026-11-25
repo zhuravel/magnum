@@ -35000,6 +35000,34 @@ skill versions); people add theirs to the sections before it, at the end of the 
   `TestTheSidebarTokenNamesTheTaskAndWhatWaitsOnYou` (mutant: today's clip) in internal/factory.
   `TestAnOpenProductQuestionAtMaxRoundsWaitsOnYou` keeps the unsafe stop and no summary, not the retry.
   No migration, no new key.
+  - *The whole question* (the operator's screenshot of the live card: "I don't see a full question, it's
+    truncated"). `writeReviewQuestions` joined the place and the body with `: ` and clipped the context at 600
+    runes, so the title showed three times (the list, the heading, the body's own `**[P2] <title>**`), the card
+    flattened the context to one line and cut it after two. A question from a finding (`reviewQuestion`) now keeps
+    the place on a line of its own and the whole body without its title line (`findingBody`), bounded at 16 KB
+    (`questionContextMax`, far past a real finding: the judge keeps a comment under 150 words besides a reproduction
+    of about 25 lines), a cut one saying so and naming `review-<n>.json`; its evidence names that file. The card
+    keeps the context's lines (`cleanInput`), draws markdown as text (`readableLines`: no `**` or heading signs, a
+    fenced block indented two cells and cut into the width, a blank line between paragraphs; the screen had no
+    renderer of a finding's body: its cards show titles), drops a title the context repeats and splits an older
+    build's `path:line: <title>` head (`questionContext`), and draws no list of one question (the header says `1 of
+    1`). Nothing is clipped: a text longer than the pane scrolls with `pgdn`/`ctrl+d` and `pgup`/`ctrl+u` (half the
+    pane), between a line `3 lines above · pgup` and one `12 more lines below · pgdn reads on`, the options in view,
+    the hint `pgdn pgup read on` added to the card's own. Rejected: the pager (`e`), which needs a file the screen
+    does not write, and drops the card's options from view.
+  - *The recommendation from the Fix* ("I don't see recommended answer"). A finding whose Fix names one change and
+    does not end with `This is the author's call.` recommends `change it`, its why the Fix's first sentence on one
+    line (`fixRecommendation`); one that ends so, or has no Fix, recommends nothing and says why, once: the card
+    drew `no recommendation: no recommendation: it is the product's call…`, and it now drops a reason's own
+    `no recommendation:` prefix, which an older question keeps.
+  - *The header* said `coding starts after this answer` at the local review. `QuestionCard.After` now names what
+    goes on at the task's stage (`questionsAfter`): after a gate the next stage starts (`coding starts`), the local
+    review goes on (`the local review goes on`), any other stage goes on; empty keeps `coding starts`.
+  Tests, failing first: `TestAQuestionFromAFindingKeepsTheWholeFinding` (mutant: today's 600-rune clip),
+  `TestAFindingsFixRecommendsChangeIt` (mutant: none derived), `TestTheQuestionCardNamesWhatGoesOnAfterTheAnswersAtItsStage`
+  in internal/factory; `TestTheQuestionCardDrawsTheWholeFindingAsText` (mutant: today's two-line clip),
+  `TestALongQuestionScrollsOnAShortPane`, `TestPgdnScrollsTheQuestionCard`, `TestTheQuestionCardSaysWhatGoesOnAfterTheAnswer`
+  (mutant: today's words) and `TestNoRecommendationSaysItsReasonOnce` (mutant: today's line) in internal/tui.
 
 ## Learned rules
 

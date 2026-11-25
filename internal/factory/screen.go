@@ -1259,7 +1259,7 @@ func (s *screen) report(t registry.Task) []string {
 // asked of someone with whom and the comment drafted for them.
 func (s *screen) questionCard(v *taskView) *tui.QuestionCard {
 	t := v.t
-	c := &tui.QuestionCard{TaskKey: TaskKey(t), Title: t.Title, Kind: t.Kind, Revision: t.QuestionRev, Needless: true}
+	c := &tui.QuestionCard{TaskKey: TaskKey(t), Title: t.Title, Kind: t.Kind, Revision: t.QuestionRev, Needless: true, After: s.questionsAfter(t)}
 	for _, q := range v.all {
 		if c.Asked.IsZero() || q.Asked.Before(c.Asked) {
 			c.Asked = q.Asked
@@ -1289,6 +1289,32 @@ func (s *screen) questionCard(v *taskView) *tui.QuestionCard {
 	}
 	c.AsOf = c.Asked
 	return c
+}
+
+// questionsAfter is what goes on once task t's questions are answered, as
+// the question card's header names it, from the stage the task is at: at a
+// gate the next stage that is no gate starts ("coding starts"), the local
+// review goes on ("the local review goes on"), and any other stage goes on
+// ("coding goes on"); "" for a stage the config does not name.
+func (s *screen) questionsAfter(t registry.Task) string {
+	kind := s.cfg.Factory.Kinds[t.Kind]
+	i := stageIndex(kind, t.Stage)
+	if i < 0 {
+		return ""
+	}
+	switch st := kind.Stages[i]; st.Type {
+	case config.FactoryStageGate:
+		for _, next := range kind.Stages[i+1:] {
+			if next.Type != config.FactoryStageGate {
+				return stageWhat(next.Name) + " starts"
+			}
+		}
+		return "the task goes on"
+	case config.FactoryStageReview:
+		return "the local review goes on"
+	default:
+		return stageWhat(st.Name) + " goes on"
+	}
 }
 
 // askOption is the question card's option that asks who in Jira instead

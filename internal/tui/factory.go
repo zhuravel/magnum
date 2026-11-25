@@ -391,6 +391,7 @@ type factoryQuestions struct {
 	reasons     bool
 	typing      bool
 	changed     *recapChange
+	scroll      int // how far pgdn scrolled the question's text (QuestionCard.scroll)
 }
 
 // factoryReady is the ready card's own state, by task: the mark (-1: none,
