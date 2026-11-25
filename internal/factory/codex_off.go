@@ -38,7 +38,10 @@ package factory
 //     PR (engine.ReqCodexFlag, by "the factory", with the refused kind,
 //     role, run and head), its request's id kept in the mark so a restart
 //     sends none twice, and only then ends the round, which runs again once
-//     without the refused kind (refusedLocal, fix_local.go's rerunLocal). The
+//     without the refused kind (refusedLocal, fix_local.go's rerunLocal). A
+//     mark the registry does not take ends nothing and asks nothing: the
+//     round stays undecided, so its loop holds the PR and runs nothing on
+//     it, and the next tick decides it again (fail closed). The
 //     mark goes once magnum's flag of the PR reads back: from then on
 //     magnum's flag rules, and `magnum codex-flag clear` lifts it. A
 //     request magnum refused keeps the mark, and the work needs you.
@@ -760,25 +763,31 @@ func (e *Engine) magnumHas(ctx context.Context, refs []PRRef) map[PRRef]bool {
 // factory resolves people's reviews", amending CF7), only now that the
 // mark is in the registry, so the one check runs no role of the refused
 // kind and the fallback judges; the refusal's one toast says so. Its run
-// again refused too, a round that left the checkout at another head
-// (moved), or a mark the registry does not take end the loop needing you,
-// the fixer's commits unpushed, in the flag's words: the last with no
-// rerun and no role of that kind, magnum still asked to flag the PR.
+// again refused too, or a round that left the checkout at another head
+// (moved), end the loop needing you, the fixer's commits unpushed, in the
+// flag's words. A mark the registry does not take decides nothing (fail
+// closed): no end of the round's cycle, no stop, no run again and no
+// request to magnum, whose id would have no mark to live in; the round
+// stays undecided, so its loop holds the PR, nothing pushes and no role
+// runs on it, and the next tick decides it again, its mark first. An end
+// there would leave neither the mark nor, should magnum's request fail
+// too, a flag to keep the kind off the PR's next loops.
 func (e *Engine) refusedLocal(ctx context.Context, w registry.PRWork, t fixerTurn, lc cycleLocal, at *localPass, p localPass,
 	res evalrun.LocalResult, round int, moved bool) {
 	kind := cmp.Or(res.Refused, config.KindCodex)
 	m := fixwork.CodexMark{Kind: kind, Role: res.RefusedRole, Run: res.RefusedRun, Head: p.Head, Detail: textx.Clip(roundError(res.Error), 300),
 		At: e.now().UTC()}
-	stop := ""
 	if err := e.markCodex(ctx, w, m); err != nil {
-		e.askCodexFlag(ctx, w, m) // magnum's flag keeps the kind off the PR's next loops: the mark cannot
-		stop = "the factory's mark on the PR's work could not be written (" + textx.Clip(textx.FirstLine(err.Error()), 200) + "), so it does not run again"
+		e.fixNote(ctx, w, "codex flag: mark", fmt.Sprintf("round %d of the fix's local review was refused, and the factory's mark on the "+
+			"PR's work cannot be written (%s): the round stays undecided and nothing runs on the PR; the next tick decides it again", round,
+			textx.Clip(textx.FirstLine(err.Error()), 200)))
+		return
 	}
 	if !e.endLocalCycle(ctx, w, at, p.Head, registry.ExitUnavailable) {
 		return
 	}
+	stop := ""
 	switch {
-	case stop != "":
 	case moved:
 		stop = "it left the checkout at another head than the fixer's " + textx.ShortSHA(p.Head)
 	case at.Rerun:

@@ -35215,6 +35215,20 @@ skill versions); people add theirs to the sections before it, at the end of the 
     new rules.
   - Daemons: the factory alone (`magnum factory install --drain`, after codexflag's own order); no migration, no
     new key, no new dependency. An older factory reads the new record fields as before.
+  - A refused round whose mark the registry does not take decides nothing (the review of 5e8e2588, P2-1; this
+    replaces the run again's sentence on such a mark). The loop ended needing you there, with magnum asked once to
+    flag the PR; a request that failed too was said once and never sent again (only a marked PR work's request is
+    tended), so neither the mark nor a flag kept Codex off the PR's next loop (your `magnum fix`, or autofix, which
+    an end for a cause leaves free to start again). Now, as before the run again, a mark the registry does not take
+    ends nothing: no end of the round's cycle, no stop, no run again and no request (its id would have no mark to
+    live in, so a request each tick would ask magnum each tick); the round stays undecided, its loop holds the PR,
+    nothing pushes and no role runs on it, said once (`fix.waits`), and the next tick decides it again, its mark
+    first (CF4's order: the mark, the request, the round's end). Rejected: ending the loop once magnum took the
+    request (a request id came back): a taken request is not a flag yet, and until magnum's daemon writes it, or if
+    it refuses it (a PR it does not know), no mark and no flag would keep Codex off the PR's next loop. Test,
+    failing under the loop's end on a failed mark: TestARefusalWhoseMarkIsNotTakenRunsNothingAgain (the registry
+    refuses the mark and magnum every request: three ticks decide nothing and try no request; the mark taken, the
+    round runs again without Codex and its clean run goes to the push; magnum taking requests again, one request).
 
 ## Learned rules
 

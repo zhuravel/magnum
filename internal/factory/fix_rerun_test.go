@@ -2,11 +2,14 @@ package factory
 
 import (
 	"database/sql"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/evalrun"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/factory/registry/registrytest"
@@ -75,10 +78,16 @@ func TestARerunCountsAsItsRound(t *testing.T) {
 	}
 }
 
-// A refusal whose mark the registry does not take starts no run again and
-// no Codex role: the loop ends needing you, naming the flag and the mark it
-// could not write, and magnum is still asked to flag the PR, so a later
-// loop runs no Codex either. Mutant: the run again before the mark.
+// A refusal whose mark the registry does not take decides nothing (fail
+// closed; the review of resolvereviews, P2-1): while the mark cannot be
+// written, and magnum refuses every request too, each tick leaves the
+// round undecided: its cycle stays open, the loop stays in its local
+// review and holds the PR, with no stop, no run again, no Codex role and
+// no request to magnum, and it says so once. Once the registry takes the
+// mark, the next tick writes it and the round runs again without Codex,
+// its clean run sending the fixer to its push; once magnum takes requests
+// again, it is asked once to flag the PR. Mutant: the loop's end on a
+// failed mark (the run again before the mark too).
 func TestARefusalWhoseMarkIsNotTakenRunsNothingAgain(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "factory.db")
 	lr := &localFixRig{review: &fakeReviewer{answers: []func(evalrun.LocalCase) evalrun.LocalResult{refusedRound, cleanRound}},
@@ -94,18 +103,83 @@ func TestARefusalWhoseMarkIsNotTakenRunsNothingAgain(t *testing.T) {
 		BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END`); err != nil {
 		t.Fatal(err)
 	}
+	asked := 0 // the codex-flag requests the factory tried to write, magnum refusing them
+	r.reqs.mu.Lock()
+	r.reqs.err = errors.New("magnum's registry: database is locked")
+	r.reqs.onEnqueue = func(kind string) {
+		if kind == engine.ReqCodexFlag {
+			r.reqs.mu.Lock()
+			asked++
+			r.reqs.mu.Unlock()
+		}
+	}
+	r.reqs.mu.Unlock()
+	triedAsks := func() int {
+		r.reqs.mu.Lock()
+		defer r.reqs.mu.Unlock()
+		return asked
+	}
 	w, run := r.fixerAtWork(r.fixes, shopPR)
-	r.heldTurn(run, headB)
-	for range 2 {
+	r.heldTurn(run, headB) // round 1 is refused, and its mark is not taken
+	for range 3 {
 		r.clock.Add(time.Minute)
 		r.fixTick()
 	}
 	if n := len(r.review.calls()); n != 1 {
 		t.Fatalf("%d local rounds, want the refused one alone: no run again without the mark", n)
 	}
-	r.wantStoppedUnpushed(w, "round 1 of the fix's local review was refused, and the factory's mark on the PR's work could not be written")
-	if reqs := r.codexRequests(); len(reqs) != 1 {
-		t.Fatalf("codex-flag requests %+v, want magnum asked to flag the PR", reqs)
+	if got := r.work(w.ID); got.Phase != registry.PRWorkLocalReview || got.CodexMark != nil {
+		t.Fatalf("the loop is %s with the mark %+v, want it in its local review, the round undecided", got.Phase, got.CodexMark)
+	}
+	if cs := r.workCycles(w.ID); len(cs) != 1 || cs[0].Exit != "" || !cs[0].Ended.IsZero() {
+		t.Fatalf("the work's local rounds %+v, want the refused one still open", cs)
+	}
+	for _, kind := range []string{"fix.needs_you", "fix.local_again", "alert"} {
+		if evs := r.events(0, kind); len(evs) != 0 {
+			t.Fatalf("%s %+v: a refusal whose mark was not taken was decided", kind, evs)
+		}
+	}
+	if evs := r.eventsWith("fix.waits", "the factory's mark on the PR's work cannot be written"); len(evs) != 1 ||
+		!strings.Contains(evs[0].Text, "the round stays undecided") {
+		t.Fatalf("fix.waits %+v, want the undecided round said once", r.events(0, "fix.waits"))
+	}
+	if n := triedAsks(); n != 0 {
+		t.Fatalf("%d codex-flag requests tried, want none before the mark that keeps the request's id", n)
+	}
+	if conts := r.continues(); len(conts) != 0 {
+		t.Fatalf("the cycle's later turns %q, want none while the round is undecided", conts)
+	}
+
+	if _, err := db.Exec(`DROP TRIGGER lose_marks`); err != nil {
+		t.Fatal(err)
+	}
+	r.clock.Add(time.Minute)
+	r.fixTick() // the mark, then the round's run again, which is clean
+	calls := r.review.calls()
+	if len(calls) != 2 || calls[1].HeadSHA != headB {
+		t.Fatalf("local rounds %d (%+v), want round 1's run again on %s", len(calls), calls, headB[:7])
+	}
+	wantNoCodex(t, r.cfg, calls[1])
+	if m := r.work(w.ID).CodexMark; m == nil || m.Kind != config.KindCodex || m.Run != "r-local-1" || m.Request != 0 {
+		t.Fatalf("the factory's mark %+v, want the refused run's, no request taken yet", m)
+	}
+	if conts := r.continues(); len(conts) != 1 || !strings.Contains(conts[0], "found them clean") {
+		t.Fatalf("the cycle's later turns %q, want the push after the clean run again", conts)
+	}
+
+	r.reqs.mu.Lock()
+	r.reqs.err = nil
+	r.reqs.mu.Unlock()
+	for range 2 {
+		r.clock.Add(time.Minute)
+		r.tick()
+	}
+	reqs := r.codexRequests()
+	if len(reqs) != 1 || reqs[0].By != codexFlagBy || reqs[0].Role != "codex-judge" || reqs[0].Run != "r-local-1" || reqs[0].Head != headB {
+		t.Fatalf("codex-flag requests %+v, want magnum asked once, for the refused run", reqs)
+	}
+	if m := r.work(w.ID).CodexMark; m == nil || m.Request == 0 {
+		t.Fatalf("the factory's mark %+v, want the request's id kept", m)
 	}
 }
 

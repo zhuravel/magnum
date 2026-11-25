@@ -636,8 +636,9 @@ forgets the check runs Codex. A Codex refusal in the factory's work on a PR
 asks magnum to flag the PR (`codex-flag` by `the factory`, with the refused role, run and head), with one
 alert: `Codex refused the review as a cybersecurity risk: the PR is flagged, and Codex never works on it
 again`. A refused local round then runs again once without Codex, with the fallback judge, and the loop goes on;
-only a run again that does not finish either (or a mark the registry does not take) ends it needing you,
-nothing pushed. The factory's mark goes once magnum's flag reads
+only a run again that does not finish either ends it needing you, nothing pushed. While the registry does not
+take the mark, the refused round stays undecided: the loop holds the PR and runs nothing on it, asks magnum
+nothing yet, and the next tick tries the mark again. The factory's mark goes once magnum's flag reads
 back, so `magnum codex-flag clear` lifts both; a request magnum refused keeps the mark and alerts you
 once. A task's mark never for Codex stays for good, and `magnum codex-flag clear` does not lift it: a
 refusal's words name what keeps Codex off the PR (magnum's flag, the factory's mark, a task's mark) and
