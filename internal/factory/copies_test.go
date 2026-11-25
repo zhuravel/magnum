@@ -1209,7 +1209,7 @@ func TestClaimFlushesTheCopysRedisDatabases(t *testing.T) {
 // one: a copy pointed at another Redis would have had localhost's
 // databases flushed and its own left dirty. A Redis the env does not name,
 // or names in a way that does not parse, is flushed nowhere: the step
-// fails, naming what to set. The parse is services.RedisOf's, whose own
+// fails, naming what to set. The parse is config.RedisOf's, whose own
 // test reads each form.
 func TestTheFlushEmptiesOnlyARedisTheCopysEnvNames(t *testing.T) {
 	r := newCopiesRig(t, 1)

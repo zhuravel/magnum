@@ -20548,21 +20548,58 @@ skill versions); people add theirs to the sections before it, at the end of the 
   pings only while a task is live. The review side wrote 97 `slot.evict_failed` events, one a minute, and its
   rounds ran degraded. Worse, seven review slots broke in this outage and the ones on 11-19 and 11-20, on
   "schema reset failed in two rounds: Redis::CannotConnectError: Connection refused", and stayed broken for days.
-  - The check (`internal/services`, a leaf both daemons import; it imports neither daemon, nor the slots) knows two
-    services. One is MySQL at the DSN both daemons open (`$MAGNUM_MYSQL_DSN`, else mysqlx's default, read
-    through `mysqlx.Endpoint`, which returns the network and the address alone). The other is Redis at the
-    address a [[factory.repo]]'s env names (`services.RedisOf`, the parse the factory's flush now shares).
-  - A repository maps to its services this way. MySQL is needed by a [[pool]] or a [[factory.repo]] whose
-    `databases` is not empty. Redis is needed by a [[factory.repo]] that uses Redis offsets and names an address.
-    A [[pool]] needs the Redis of its repository's [[factory.repo]]: its slots share it, the pool has no Redis
-    key of its own, and a new key would do nothing until the config changed. Postgres is not checked: no key
-    names it.
+  - The check (`internal/services`, a leaf both daemons import; it imports neither daemon, nor the slots) knows
+    three services. One is MySQL at the DSN both daemons open (`$MAGNUM_MYSQL_DSN`, else mysqlx's default, read
+    through `mysqlx.Endpoint`, which returns the network and the address alone). Another is Redis at the
+    address a [[factory.repo]]'s env names (`config.RedisOf`, the one parse of a Redis env, which the factory's
+    flush and the config's load share). The third is Postgres, which only a block's `services` names (dbneeds,
+    below).
+  - A repository maps to its services this way when its blocks list none (each block's inference). MySQL is
+    needed by a [[pool]] or a [[factory.repo]] whose `databases` is not empty. Redis is needed by a
+    [[factory.repo]] that uses Redis offsets and names an address. A [[pool]] needs the Redis of its
+    repository's [[factory.repo]]: its slots share it, the pool has no Redis key of its own, and a new key would
+    do nothing until the config changed. Nothing infers Postgres: no key of a block names its address.
   - The probe is a connect and a close (a Dialer that only the daemons' builders wire, `services.Dial`). It
     is bounded to 2 seconds, sends no byte, needs no password, and never starts, stops or asks anything of a
     service. It runs at most once a minute for each service in each daemon, off the loop, and its answer is
     cached: a tick never waits for a dial. A failure that may be the service's (a fix claim's refusal, a schema
     reset that failed) takes one fresh probe, unless the answer is younger than 10 seconds. A daemon with no
     dialer, every test fixture among them, checks and holds nothing.
+  - Each block names the services its work needs, and Postgres is a third service (2026-11-24, dbneeds). The
+    operator's words: reviews must not start while the MySQL, Redis or Postgres a repository needs is down; one
+    repository needs MySQL and Redis, another Postgres. The inference above cannot see that Postgres: its pool's
+    `reset_db` loads it, and the pool names no `databases` and no Postgres address (its `strip_env` even drops
+    `DATABASE_URL`, so the app's default applies).
+    - `services` on a [[pool]] and on a [[factory.repo]] (`config.Pool.Services`, `config.FactoryRepo.Services`),
+      names from mysql, redis and postgres, lowercase. Set, it replaces that block's own inference; `[]` needs
+      none; unset keeps the inference above. A name it does not take, or one named twice, fails to load, naming
+      the block (`[[pool]] example/shop: services names "pg", which is no service: use mysql, redis or
+      postgres`). An older binary refuses the whole config at load (`unknown keys: [pool.services]`), so the key
+      goes into a config only after the build that knows it (the install below).
+    - A repository needs the union of what its two blocks each need by themselves. `services.ForPool` and
+      `ForFactoryRepo` stay the one map that both daemons, the slots' `ServiceDown`, the start-up gate (below)
+      and the words read. The factory's needs take the pool's list (FactoryNeeds read the factory block alone),
+      and the review side's take the factory block's, as the Redis above does. To drop a service the inference
+      adds, set `services` on both blocks. The union also makes one block's inferred MySQL its repository's.
+    - Addresses. A listed MySQL is the DSN's. A listed Redis is the block's env's (`config.RedisOf`, moved there
+      from the services package so the load and the check read one parse), else the other block's, else
+      127.0.0.1:6379; the factory's flush still refuses a Redis no env names. A listed Postgres is libpq's
+      `PGHOST` and `PGPORT` (`config.PostgresOf`: the first of each list; a `PGHOST` that is a path is the
+      server's socket file, `<PGHOST>/.s.PGSQL.<port>`, over unix) of the block's env, else the other block's,
+      else 127.0.0.1:5432. It is never `DATABASE_URL`: a stray one may name a production copy and carry its
+      password, and two daemons would connect to it once a minute. A listed service's port that does not parse
+      fails to load, naming the block and the key. The probe is the same connect and close, so Postgres gets no
+      byte and logs nothing.
+    - A MySQL off this Mac's loopback is never connect-probed (dbdown's review, its P3 on the probe). There, a
+      connect closed before the handshake counts toward the server's `max_connect_errors` (100 by default), and
+      two daemons once a minute, with no login between, would get this Mac's host blocked within an hour.
+      Loopback and a Unix socket keep the probe, since the server keeps no host cache for them, and the live
+      MySQL is local. `services.MySQLAt` refuses such an address, and each daemon logs that once at its start.
+      Rejected: a login ping instead. The check needs no password and runs no query, a login a minute from each
+      daemon fills the server's log, and "start it in your database app" would be the wrong fix for a server
+      on another host. The factory's tasks keep their own MySQL ping.
+    - Rejected: an address key per service (the envs already name them, and the defaults are the machine's);
+      inferring Postgres from a `PGHOST` in an env (no block names one today, and a list says it plainly).
   - A down period begins at the first failed probe. Past a 2-minute grace (with a probe a minute the line comes
     2 to 3 minutes after the stop, and a clean restart of the database app, a few seconds, never says anything)
     each daemon says it once: an event, an alert or a toast, and a line that needs you. The words are "MySQL on
@@ -20597,6 +20634,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
       own pool slot included, needSlot and the reconcile's stalled releases; `serviceHold` in the factory:
       every stage for the MySQL while a task is live, another service's repositories' tasks, the fix claims,
       both release debts and the loops' start trouble). The paths that take a fresh probe are unchanged.
+    - Both predicates take a repository's services from the one map (`ForPool`, `ForFactoryRepo`; what each
+      daemon probes from `PoolNeeds` and `FactoryNeeds`), so a listed Postgres, and a service only the
+      repository's other block lists, wait for their first check as an inferred MySQL does (the merge of
+      dbneeds onto fix round 1).
     - Unknown holds a pool's work only when the review daemon probes the pool's service (a watched pool's):
       the reconcile walks every [[pool]], and an unwatched pool's service is never probed, so its stalled
       release would wait for good. The factory probes a service from the tick in which work wants it: its
@@ -20619,8 +20660,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
     holdNeedsYou's 30 minutes here, since a down service never comes back by itself. The check runs while the
     factory has work that needs a service: a live task, PR work that is not idle, a release it owes, or the
     service's own period.
-  - A MySQL that is down stops every stage, as before. A Redis that is down stops the tasks of the repositories
-    that need it. Either holds the fix claims (launchHold, your fix included) and the release debts of those
+  - A MySQL that is down stops every stage, as before, and so does an infrastructure hold with no service. Any
+    other service that is down (a Redis, a Postgres) stops the tasks of the repositories that need it (the rule
+    read "not Redis" before dbneeds, which would have stopped every task on the machine for one repository's
+    Postgres). Each holds the fix claims (launchHold, your fix included) and the release debts of those
     repositories, and nothing else: a fix of a repository that needs no down service claims as before. A claim
     that meets a refusal while the check still said up takes a fresh probe. Down, it is a wait under the hold,
     which starts now: no failFix, no failedStart, no backoff. Up, it fails as before. A loop that waits for a
@@ -20646,12 +20689,17 @@ skill versions); people add theirs to the sections before it, at the end of the 
     nothing again. `magnum status` shows a standing line under pauses as "needs you", and the board's and the
     dashboard's titles show "MySQL on 127.0.0.1:3306 down 12m: start it" (short "MySQL ✗ 12m"). The factory keeps
     its periods in memory beside its holds, so a factory restart during an outage says it once more.
-  - Install: `make build`, then `magnum install --drain`, then `magnum factory install --drain` (fix round 1,
-    P3-5: magnum first). The new magnum reads the old factory's status files and the new ones, while the old
-    factory never writes the new start wait; the other order left magnum's older build refusing a factory
-    status file that holds it, and that PR's comment showed no factory part for those minutes. Until the
-    factory restarts on this build, its holds.json has no `NeedsYou` or `Unchecked`, so the CLI shows its
-    service holds as held, not needing you.
+  - Install: `make build`; then, with the operator's yes, each block that needs a service no key infers (a
+    Postgres) gets its `services` line in the config, above the block's `[pool.env]` or `[factory.repo.env]`
+    table (under it, the line is an env key and the config fails to load), and `bin/magnum config` checks the
+    file; then `magnum install --drain`, then `magnum factory install --drain` (fix round 1, P3-5: magnum
+    first). The daemons read the config only at their start, so a line added after the installs needs both
+    restarted once more. A rollback to an older build removes the lines first: an older binary, the CLI
+    included, refuses the whole config. Magnum goes first because the new magnum reads the old factory's
+    status files and the new ones, while the old factory never writes the new start wait; the other order
+    left magnum's older build refusing a factory status file that holds it, and that PR's comment showed no
+    factory part for those minutes. Until the factory restarts on this build, its holds.json has no
+    `NeedsYou` or `Unchecked`, so the CLI shows its service holds as held, not needing you.
   - Rejected: a second hold beside the factory's infrastructure hold (one outage would be said twice); holding
     every fix while a service is down (a fix of a repository that needs none would wait for nothing); a new
     [[pool]] key for Redis; starting the services (only you may); an automatic repair of the slots an earlier
@@ -20674,7 +20722,7 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestEachFactoryRowSaysItsStepInFixedWords. internal/slots:
     TestAReleaseWhoseReloadFailsWhileAServiceIsDownBreaksNothing. internal/cli: TestStatusSaysADownServiceNeedsYou,
     TestFactoryStatusSaysADownServiceNeedsYou. internal/tui: TestTitlesNameADownServiceOfTheMachine. No migration:
-    kv and holds.json carry the state. No new config key.
+    kv and holds.json carry the state.
   - Fix round 1's tests, failing first. internal/textx: TestClockSaysTheTimeOfDayTodayAndTheDateOtherwise,
     TestClockJustAfterMidnightSaysYesterdaysDate. internal/services: TestALineOfAPeriodEightDaysOldShowsItsDate,
     TestTheLineJustAfterMidnightSaysYesterdaysDate,
@@ -20692,7 +20740,17 @@ skill versions); people add theirs to the sections before it, at the end of the 
     internal/cli: TestFactoryStatusSaysADownServiceWithinItsGraceIsHeld,
     TestStatusSaysADownServiceWithinItsGraceIsHeld, TestTheFactorysCopiesAskTheCheckBeforeTheyBreakACopy.
     internal/app: TestAnAppWithACheckGivesItsSlotsTheServiceDown. internal/tui:
-    TestTitlesSayADownServiceWithinItsGraceIsHeld. Still no migration and no new key.
+    TestTitlesSayADownServiceWithinItsGraceIsHeld. Still no migration.
+  - dbneeds' tests, failing first. internal/config: TestTheServicesKeyKeepsUnsetApartFromEmpty,
+    TestAnUnknownOrTwiceNamedServiceIsRefusedAtLoad, TestAListedServiceWhoseAddressDoesNotParseIsRefusedAtLoad,
+    TestPostgresOfReadsPGHOSTAndPGPORT. internal/services: TestASectionsServicesReplaceItsInference,
+    TestARepositoryNeedsTheUnionOfItsSections, TestAListedRedisNoEnvNamesIsCheckedOn6379,
+    TestPGHOSTAndPGPORTSetAListedPostgressAddress, TestAPGHOSTPathDialsTheSocketFile, TestDatabaseURLIsNeverRead,
+    TestThePostgresProbeSendsNoByte, TestAMySQLOffLoopbackIsNeverConnectProbed. internal/engine:
+    TestAPoolThatListsPostgresWaitsWhileItRefuses, TestAPoolWaitsForThePostgresItsFactoryRepoLists,
+    TestAPoolThatListsNoServicesChecksNothing. internal/factory: TestAPostgresHoldLeavesAnotherRepositorysTaskGoing,
+    TestTheFactoryHoldsTheWorkOfARepositoryWhosePoolListsPostgres. internal/app:
+    TestTheDaemonSaysAtItsStartThatItProbesNoMySQLOffLoopback. No migration; one new key, `services`.
 
 ## The factory (2026-11-03)
 

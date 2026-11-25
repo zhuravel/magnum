@@ -8,37 +8,6 @@ import (
 	"github.com/zhuravel/magnum/internal/config"
 )
 
-// The Redis a copy's env names: REDIS_URL (its host, port, user and
-// password), else REDIS_HOST and REDIS_PORT; an env that names none, or a
-// value that does not parse, is refused (the factory's flush and the check
-// both read it).
-func TestRedisOfReadsTheRedisTheEnvNames(t *testing.T) {
-	for _, c := range []struct {
-		env  map[string]string
-		want RedisEndpoint
-	}{
-		{map[string]string{"REDIS_URL": "redis://redis.local:6390/3"}, RedisEndpoint{Host: "redis.local", Port: "6390"}},
-		{map[string]string{"REDIS_URL": "rediss://alice:s3cret@redis.local"}, RedisEndpoint{Host: "redis.local", Port: "6379", User: "alice",
-			Pass: "s3cret", TLS: true}},
-		{map[string]string{"REDIS_URL": "redis://:s3cret@127.0.0.1:6381"}, RedisEndpoint{Host: "127.0.0.1", Port: "6381", Pass: "s3cret"}},
-		{map[string]string{"REDIS_HOST": "redis.local"}, RedisEndpoint{Host: "redis.local", Port: "6379"}},
-		{map[string]string{"REDIS_PORT": "6382"}, RedisEndpoint{Host: "127.0.0.1", Port: "6382"}},
-	} {
-		if got, err := RedisOf(c.env); err != nil || got != c.want {
-			t.Errorf("RedisOf(%v) = %+v, %v; want %+v", c.env, got, err, c.want)
-		}
-	}
-	for _, env := range []map[string]string{{}, {"REDIS_URL": "http://redis.local"}, {"REDIS_URL": "redis://"}, {"REDIS_PORT": "six"},
-		{"REDIS_URL": "redis://redis.local:65536"}} {
-		if got, err := RedisOf(env); err == nil {
-			t.Errorf("RedisOf(%v) = %+v, want it refused", env, got)
-		}
-	}
-	if s := (RedisEndpoint{Host: "127.0.0.1", Port: "6379", Pass: "s3cret"}).Service(); s != (Service{Kind: KindRedis, Network: "tcp", Addr: "127.0.0.1:6379"}) {
-		t.Fatalf("the Redis as the check dials it = %+v, want its address alone", s)
-	}
-}
-
 // The MySQL of the DSN both daemons open is its network and address, never
 // its user or password; a DSN on a network the check cannot dial checks no
 // MySQL.
@@ -99,10 +68,10 @@ func TestWhatARepositoryNeeds(t *testing.T) {
 	if got := ForPool(cfg, cfg.Pools[0], Service{}); !slices.Equal(got, []Service{shopRedis}) {
 		t.Fatalf("with no MySQL to dial example/shop's pool needs %v, want its Redis alone", got)
 	}
-	if got := ForFactoryRepo(cfg.Factory.Repos[0], mysql); !slices.Equal(got, []Service{mysql, shopRedis}) {
+	if got := ForFactoryRepo(cfg, cfg.Factory.Repos[0], mysql); !slices.Equal(got, []Service{mysql, shopRedis}) {
 		t.Fatalf("example/shop's copies need %v", got)
 	}
-	if got := ForFactoryRepo(cfg.Factory.Repos[1], mysql); len(got) != 0 {
+	if got := ForFactoryRepo(cfg, cfg.Factory.Repos[1], mysql); len(got) != 0 {
 		t.Fatalf("example/docs's copies need %v, want nothing: they name no Redis and no databases", got)
 	}
 	want := []Need{{Service: mysql, Repos: []string{"example/shop"}}, {Service: shopRedis, Repos: []string{"example/shop"}}}

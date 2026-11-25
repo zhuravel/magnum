@@ -31,16 +31,18 @@ const waitHeld = "held"
 
 // StopsEveryStage reports whether hold h stops the next step of every task:
 // herdr's hold and the machine's infrastructure hold, which the tick answers
-// by advancing no task (Tick's advance), a MySQL that is down among them
-// (services.go). A repository's infrastructure hold (Repo set) holds its
-// copies alone, and a Redis that is down the tasks of the repositories that
-// need it (stopsTask).
+// by advancing no task (Tick's advance): one with no service, or the
+// MySQL's, down or waiting for its check (Unchecked; services.go). A
+// repository's infrastructure hold (Repo set) holds its copies alone, and
+// any other service's (a Redis, a Postgres) the tasks of the repositories
+// that need it (stopsTask).
 func (h Hold) StopsEveryStage() bool {
-	return h.Repo == "" && (h.Kind == HoldInfra && h.Service.Kind != services.KindRedis || h.Kind == HoldHerdr)
+	return h.Repo == "" && (h.Kind == HoldInfra && (h.Service.Kind == "" || h.Service.Kind == services.KindMySQL) || h.Kind == HoldHerdr)
 }
 
 // stopsTask reports whether hold h, a service's that does not stop every
-// stage, stops task t's stages: t's repository needs the service.
+// stage (any but the MySQL's), stops task t's stages: t's repository needs
+// the service.
 func (h Hold) stopsTask(t registry.Task) bool { return !h.StopsEveryStage() && h.holdsRepo(t.Repo) }
 
 // isDrain reports whether hold h is a drain (HoldDrain, HoldReboot): nothing

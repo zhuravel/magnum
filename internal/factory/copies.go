@@ -37,7 +37,6 @@ import (
 	"github.com/zhuravel/magnum/internal/mysqlx"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/scrub"
-	"github.com/zhuravel/magnum/internal/services"
 	"github.com/zhuravel/magnum/internal/slots"
 	"github.com/zhuravel/magnum/internal/steps"
 	"github.com/zhuravel/magnum/internal/store"
@@ -918,7 +917,7 @@ const redisFlushTimeout = time.Minute
 
 // flushRedis empties the copy's RedisDBsPerCopy Redis databases from its
 // offset (`redis-cli -h <host> -p <port> -n <db> FLUSHDB`), when its env
-// names one, on the Redis the copy's env names (services.RedisOf, the parse
+// names one, on the Redis the copy's env names (config.RedisOf, the parse
 // the check of the machine's services reads too): never on the daemon's own
 // default, which a copy pointed at another Redis does not use. A Redis the
 // env does not name is flushed nowhere: the step fails, naming what to set.
@@ -932,7 +931,7 @@ func (c *copySet) flushRedis(ctx context.Context, cp Copy) error {
 	if err != nil || offset < 0 {
 		return fmt.Errorf("%s of %s is %q, no database number", RedisOffsetEnv, cp.Name, v)
 	}
-	ep, err := services.RedisOf(cp.Env)
+	ep, err := config.RedisOf(cp.Env)
 	if err != nil {
 		return fmt.Errorf("flush the Redis databases of %s: %w", cp.Name, err)
 	}
@@ -951,10 +950,10 @@ func (c *copySet) flushRedis(ctx context.Context, cp Copy) error {
 // repo's copies how many databases it has (`redis-cli -h <host> -p <port>
 // CONFIG GET databases`, which answers "databases" and the number on two
 // lines), and that Redis as host:port. It is the Redis the env of repo's
-// highest copy names (services.RedisOf), as that copy's claims flush it; an
+// highest copy names (config.RedisOf), as that copy's claims flush it; an
 // env that names none is an error.
 func RedisDatabasesProbe(repo config.FactoryRepo, timeout time.Duration) (execx.Cmd, string, error) {
-	ep, err := services.RedisOf(copyEnv(repo, repo.LastCopy()))
+	ep, err := config.RedisOf(copyEnv(repo, repo.LastCopy()))
 	if err != nil {
 		return execx.Cmd{}, "", err
 	}
@@ -966,7 +965,7 @@ func RedisDatabasesProbe(repo config.FactoryRepo, timeout time.Duration) (execx.
 // redisCLI is `redis-cli -h <host> -p <port> [--tls] [--user <user>] args…`
 // on the Redis ep, bounded by timeout, its password in REDISCLI_AUTH, never
 // on the command line.
-func redisCLI(ep services.RedisEndpoint, timeout time.Duration, args ...string) execx.Cmd {
+func redisCLI(ep config.RedisEndpoint, timeout time.Duration, args ...string) execx.Cmd {
 	argv := []string{"-h", ep.Host, "-p", ep.Port}
 	if ep.TLS {
 		argv = append(argv, "--tls")

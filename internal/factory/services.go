@@ -10,20 +10,23 @@ package factory
 // one lift that says how long it was down; a flap within services.FlapWindow
 // of the lift is the same outage and says nothing new. A MySQL that is down
 // stops every stage, as the infrastructure hold of a MySQL that does not
-// answer did (with the check, it is that hold); a Redis that is down stops
-// the stages of the tasks of the repositories that need it. Either holds the
-// fix claims (launchHold) and the release debts of those repositories, and
-// nothing else: a fix of a repository that needs no down service claims as
-// before. The check runs while the factory has work that needs a service: a
-// live task, PR work that is not idle, a release it owes, or the service's
-// own down period. A service whose answer is unknown (none since the daemon
-// started, or one too old: the factory checks a service only while work
-// needs it, so its cache can hold an "up" from hours ago;
-// services.State.Trusted) holds the same work, from the tick in which work
-// wants it, which starts its probe, until the next tick reads the answer:
-// one hold of its own, Unchecked, whose words say it waits for the check
-// ("waits for the first check of MySQL on 127.0.0.1:3306"), never said as
-// needing you, no blocker, no alert (serviceHold).
+// answer did (with the check, it is that hold); any other that is down (a
+// Redis, a Postgres) stops the stages of the tasks of the repositories that
+// need it. Each holds the fix claims (launchHold) and the release debts of
+// those repositories, and nothing else: a fix of a repository that needs no
+// down service claims as before. The check runs while the factory has work
+// that needs a service: a live task, PR work that is not idle, a release it
+// owes, or the service's own down period. A service whose answer is unknown
+// (none since the daemon started, or one too old: the factory checks a
+// service only while work needs it, so its cache can hold an "up" from hours
+// ago; services.State.Trusted) holds the same work, from the tick in which
+// work wants it, which starts its probe, until the next tick reads the
+// answer: one hold of its own, Unchecked, whose words say it waits for the
+// check ("waits for the first check of MySQL on 127.0.0.1:3306"), never said
+// as needing you, no blocker, no alert (serviceHold). Which services a
+// repository needs is the one map's (services.ForFactoryRepo and
+// FactoryNeeds: its two sections' union, a listed Postgres among them), for
+// the down and the unknown alike.
 
 import (
 	"context"
@@ -291,14 +294,15 @@ func (e *Engine) serviceNeed(s services.Service) (services.Need, bool) {
 }
 
 // servicesOf are the services of the machine repo's work needs
-// (services.ForFactoryRepo); none for a repository with no [[factory.repo]],
-// and with no check.
+// (services.ForFactoryRepo: its [[factory.repo]]'s joined with its
+// [[pool]]'s, a listed Postgres among them); none for a repository with no
+// [[factory.repo]], and with no check.
 func (e *Engine) servicesOf(repo string) []services.Service {
 	r, ok := e.cfg.FactoryRepo(repo)
 	if !ok || e.d.Services == nil {
 		return nil
 	}
-	return services.ForFactoryRepo(r, e.d.Services.MySQL())
+	return services.ForFactoryRepo(e.cfg, r, e.d.Services.MySQL())
 }
 
 // serviceHoldOf is the hold of a service repo's work needs that is down, or
@@ -324,8 +328,8 @@ func (e *Engine) serviceStopsEveryStage(ctx context.Context, live bool) bool {
 }
 
 // serviceStopsTask reports whether a service's hold stops task t: a service
-// t's repository needs is down, or its answer is unknown (a Redis's; the
-// MySQL's stops every stage before it).
+// t's repository needs is down, or its answer is unknown (a Redis's, a
+// Postgres's; the MySQL's stops every stage before it).
 func (e *Engine) serviceStopsTask(ctx context.Context, t registry.Task) bool {
 	return e.serviceHold(ctx, e.servicesOf(t.Repo), true) != nil
 }

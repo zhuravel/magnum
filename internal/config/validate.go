@@ -237,6 +237,7 @@ func (c *Config) Validate() error {
 		}
 		errs = append(errs, validateCopyFiles("pool "+p.Repo, p.CopyFiles)...)
 		errs = append(errs, validateReadiness("pool "+p.Repo, p.Prepare, p.Ready, p.ReadyTimeout)...)
+		errs = append(errs, c.validatePoolServices(p)...)
 		if c.WatchFor(p.Repo) == nil {
 			errs = append(errs, fmt.Errorf("pool %s: no [[watch]] covers it", p.Repo))
 		}
