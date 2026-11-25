@@ -34818,6 +34818,23 @@ skill versions); people add theirs to the sections before it, at the end of the 
     mark not standing, MarkCodex overwriting it; and askCodexFlag's guard of a mark whose request went out cut), and
     TestACodexMarkThatDoesNotParseIsACodexMark (internal/factory/registry; mutant: ParseCodexMark returning nil).
     Tests only, with a hook on the fake magnum's Busy read (onBusy: between a round's choice of roles and its start).
+  - A Codex refusal of a task's own agent asks magnum to flag the task's PRs (the review of 5e93b2b2, P3-4).
+    codexRefused marked the task codex_never and asked nothing, so magnum's own reviews of the task's published PR
+    could run Codex on it once more and get the second warning, the 2026-11-24 case in reverse. Now, once the task is
+    marked (codexRefused for a stage's agent, roundUndecided for its local round), askTaskFlags asks magnum to flag
+    each PR the task is tied to (its pr_links row and the PR works that name it, registry.TaskPRs), once per task and
+    PR, the first refusal's: a ReqCodexFlag by "the factory" with the refused kind, role, run and head, as a fix
+    loop's refusal sends. The request's id lives with the task, with no migration: an effect of the task's (kind
+    codex_flag, key codex-flag:<task>:<repo>#<number>:<head>:<role>:<run>), begun before the request is written and
+    settled ok with "magnum request <id>", so a second refusal and a restart send none; one still begun (the request
+    could not be written: said once while it fails) goes out at a later tick (tendTaskFlags, codexPass), and the
+    startup names it as an effect in flight. No PR work row is made for the PR (the factory's mark is a PR work's; the
+    task's own codex_never keeps the factory's work on the PR off Codex, PRTasks), so no fix-lane decision sees a new
+    row. A task with no PR asks nothing; a task tied to several PRs asks once for each; the request raises no alert of
+    its own (a stage's refusal raises none, its Codex roles run as their fallback). Kept: a task marked before it has a
+    PR asks nothing when it publishes one. Tests, failing first: TestARefusedStageAgentAsksMagnumToFlagEachPROfItsTaskOnce,
+    TestATasksFlagRequestThatCannotBeWrittenGoesOutOnceLater, TestACodexRefusalInAPublishedTasksRoundAsksMagnumToFlagItsPR;
+    and TestARefusedStageAgentOfATaskWithNoPRAsksMagnumNothing. registry.TaskPRs is new (docs/API.md).
 
 ## Learned rules
 

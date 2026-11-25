@@ -357,6 +357,8 @@ func (e *Engine) openEffects(ctx context.Context) {
 			who, guard = "the tick", "the comment file is written again; nothing goes to Jira (shadow)"
 		case registry.EffectJiraSeen:
 			who, guard = "the tick", "what was seen is recorded again from the tracking row; nothing goes to Jira (shadow)"
+		case effectCodexFlag:
+			who, guard = "the tick", "magnum keeps the PR's first flag, so a request to flag it sent twice flags nothing twice"
 		}
 		e.event(ctx, ef.TaskID, "effect", registry.PhaseInfo, fmt.Sprintf("%s was in flight when the daemon stopped: %s runs "+
 			"it again, and %s", ef.Key, who, guard))

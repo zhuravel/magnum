@@ -639,9 +639,10 @@ type Engine struct {
 	// daemon's name as the holder of the loops' leases (fixHolder).
 	fixRuns  map[int64]*fixRun
 	fixNotes map[int64]string
-	// codexAsks are the PR works whose request to flag their PR could not
-	// be written, said once while it fails (askCodexFlag, codex_off.go).
-	codexAsks map[int64]bool
+	// codexAsks are the requests to flag a PR that could not be written,
+	// said once while it fails: a PR work's ("work:<id>", askCodexFlag) and
+	// a task's (its effect's key, sendCodexAsk; codex_off.go).
+	codexAsks map[string]bool
 	// fixParkOwed are the PR works whose loop record owes the park of the
 	// fixer its loop's end could not park (fix_park.go), filled from the
 	// records once after a start (fixParkScanned).
@@ -881,7 +882,7 @@ func New(d Deps) *Engine {
 		fixCompacts:   map[int64]*fixCompaction{},
 		fixRuns:       map[int64]*fixRun{},
 		fixNotes:      map[int64]string{},
-		codexAsks:     map[int64]bool{},
+		codexAsks:     map[string]bool{},
 		fixParkOwed:   map[int64]bool{},
 		autofixNoRole: map[int64]bool{},
 		statusErrs:    map[int64]bool{},
@@ -1623,7 +1624,10 @@ func (e *Engine) observe(ctx context.Context) {
 // codex_never event row, and is tried again after a failure until it lands,
 // the task is gone, or ctx ends (markTries at most); one that gives up says
 // so in the log and in a codex_never fail event. A refusal of another kind's
-// role marks nothing.
+// role marks nothing. Once the task is marked (now or before), magnum is
+// asked to flag each PR the task is tied to, once per task and PR
+// (askTaskFlags, codex_off.go), so magnum's own reviews of it never meet
+// Codex again; a task with no PR asks nothing.
 func (e *Engine) codexRefused(ctx context.Context, ev runtime.Event) {
 	if role, ok := e.cfg.FactoryRole(ev.Role); !ok || role.AgentKind() != config.KindCodex {
 		return
@@ -1640,6 +1644,7 @@ func (e *Engine) codexRefused(ctx context.Context, ev runtime.Event) {
 			continue
 		}
 		if t.CodexNever {
+			e.askTaskFlags(ctx, t, ev.Role, ev.RunID, t.HeadSHA) // codex_off.go: once per task and PR, a request already made asks nothing
 			return
 		}
 		if e.beforeMark != nil {
@@ -1651,6 +1656,7 @@ func (e *Engine) codexRefused(ctx context.Context, ev runtime.Event) {
 		}); err == nil {
 			e.event(ctx, t.ID, "codex_never", registry.PhaseInfo,
 				ev.Role+" was refused by Codex; Codex never works on "+TaskKey(t)+" again: "+ev.Reason)
+			e.askTaskFlags(ctx, t, ev.Role, ev.RunID, t.HeadSHA) // codex_off.go: the task's mark first, then magnum's flag of its PRs
 			return
 		}
 	}

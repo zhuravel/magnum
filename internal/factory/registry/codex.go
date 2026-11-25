@@ -103,6 +103,27 @@ type TaskPR struct {
 	Number int
 }
 
+// TaskPRs are the PRs task id is tied to, by repository and number: its
+// pr_links row and the PR works that name it (task_id); none for a task
+// with no PR.
+func (r *Registry) TaskPRs(ctx context.Context, id int64) ([]TaskPR, error) {
+	rows, err := r.db.QueryContext(ctx, `SELECT task_id, repo, number FROM pr_links WHERE task_id = ?
+UNION SELECT task_id, repo, number FROM pr_work WHERE task_id = ?
+ORDER BY 2, 3`, id, id)
+	if err != nil {
+		return nil, fmt.Errorf("the PRs of task %d: %w", id, err)
+	}
+	out, err := collect(rows, func(sc scanner) (TaskPR, error) {
+		var p TaskPR
+		err := sc.Scan(&p.TaskID, &p.Repo, &p.Number)
+		return p, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("the PRs of task %d: %w", id, err)
+	}
+	return out, nil
+}
+
 // UnmarkedTaskPRs are the PRs of the tasks that hold work (not done or
 // stopped) and Codex may still work on (codex_never not set), each task
 // once per PR it is tied to, by task: the tasks a flag of their PR marks.

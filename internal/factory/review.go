@@ -1389,6 +1389,7 @@ func (e *Engine) roundUndecided(ctx context.Context, t registry.Task, cy registr
 		if err := e.markCodexNever(ctx, t, fmt.Sprintf("Codex refused round %d of the local review", round)); err != nil {
 			return true, err
 		}
+		e.askTaskFlags(ctx, t, res.RefusedRole, res.RefusedRun, cy.HeadBefore) // codex_off.go: magnum's flag of the task's PRs, once each
 		return again("refused", "was refused by Codex; Codex never works on "+TaskKey(t)+" again")
 	}
 	switch {

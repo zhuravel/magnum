@@ -19140,6 +19140,11 @@ func (r *Registry) TaskEvents(ctx context.Context, taskID int64, kind string, li
     or a check of a task's own stage events, stays bounded by its kind and limit
     however long the task's log grows.
 
+func (r *Registry) TaskPRs(ctx context.Context, id int64) ([]TaskPR, error)
+    TaskPRs are the PRs task id is tied to, by repository and number: its
+    pr_links row and the PR works that name it (task_id); none for a task with
+    no PR.
+
 func (r *Registry) Tasks(ctx context.Context) ([]Task, error)
     Tasks returns every task, oldest first.
 

@@ -639,7 +639,9 @@ the PR is flagged, and Codex never works on it again`. The factory's mark goes o
 back, so `magnum codex-flag clear` lifts both; a request magnum refused keeps the mark and alerts you
 once. A task's mark never for Codex stays for good, and `magnum codex-flag clear` does not lift it: a
 refusal's words name what keeps Codex off the PR (magnum's flag, the factory's mark, a task's mark) and
-what lifts each. The factory screen's PR row and `magnum factory status` (`codex flag example/shop#7: Codex flagged ·
+what lifts each. A Codex refusal of a task's own agent (a stage's, or its local round's) marks the task and
+asks magnum to flag each PR the task is tied to, once per PR and with no alert of its own, so magnum's own
+reviews of the PR never run Codex on it either. The factory screen's PR row and `magnum factory status` (`codex flag example/shop#7: Codex flagged ·
 judge claude-judge`, `codex_flags` in `--json`) name the flag in the board's words, `Codex flagged by the
 factory · judge claude-judge` for the factory's own mark; no flag word reaches GitHub. magnum's own fix
 and the staging resolver's agent refuse a fix role of the flagged kind on a flagged PR, naming the flag.

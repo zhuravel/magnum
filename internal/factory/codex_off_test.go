@@ -969,3 +969,161 @@ func TestASecondRefusalOnAMarkedPRKeepsTheFirstMarkAndAsksNoMore(t *testing.T) {
 		t.Fatalf("codex-flag requests %+v, want the first refusal's alone", reqs)
 	}
 }
+
+// refuseTask hands the observe pass a Codex refusal of task's stage agent
+// fx-cause, run run.
+func (h *harness) refuseTask(task registry.Task, run string) {
+	h.t.Helper()
+	h.rt.mu.Lock()
+	h.rt.events = append(h.rt.events, runtime.Event{TaskID: task.ID, Role: "fx-cause", RunID: run, Kind: runtime.EventRefused,
+		Reason: "codex: this content was flagged for possible cybersecurity risk"})
+	h.rt.mu.Unlock()
+	h.e.observe(h.ctx)
+}
+
+// codexAsks are the factory's effects that ask magnum to flag a task's PR.
+func (h *harness) codexAsks() []registry.Effect {
+	h.t.Helper()
+	efs, err := h.reg.EffectsOfKind(h.ctx, effectCodexFlag)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return efs
+}
+
+// A Codex refusal of a task's own stage agent marks the task, then asks
+// magnum to flag each PR the task is tied to (its pr_links row, and a PR
+// work that names it), once for each, by the factory with the refused
+// role, run and head, so magnum's own reviews of them never meet Codex
+// again. The request's id stays with the task (its effect), so a second
+// refusal and a restart ask nothing more; the request raises no alert.
+func TestARefusedStageAgentAsksMagnumToFlagEachPROfItsTaskOnce(t *testing.T) {
+	r := newLocalFixRig(t, cleanRound)
+	task := r.task("PR-99075", registry.TaskPublished, "")
+	if err := r.reg.TransitionTask(r.ctx, task.ID, nil, "", func(u *registry.TaskUpdate) { u.Set("head_sha", headC) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.reg.LinkPR(r.ctx, registry.PRLink{TaskID: task.ID, Repo: "example/shop", Number: 7}); err != nil {
+		t.Fatal(err)
+	}
+	other, err := r.reg.EnsurePRWork(r.ctx, "example/shop", 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.reg.UpdatePRWork(r.ctx, other.ID, nil, "", func(u *registry.PRWorkUpdate) { u.Task(task.ID) }); err != nil {
+		t.Fatal(err)
+	}
+	r.refuseTask(task, "r-cause-1")
+	if !r.reload(task.ID).CodexNever {
+		t.Fatal("the refused task is not marked never for Codex")
+	}
+	reqs := r.codexRequests()
+	if len(reqs) != 2 {
+		t.Fatalf("codex-flag requests %+v, want one for each of the task's two PRs", reqs)
+	}
+	for i, n := range []int{7, 8} {
+		if q := reqs[i]; q.Repo != "example/shop" || q.Number != n || q.By != "the factory" || q.Kind != config.KindCodex || q.Role != "fx-cause" ||
+			q.Run != "r-cause-1" || q.Head != headC || q.Clear {
+			t.Fatalf("the request for #%d is %+v, want the factory's naming fx-cause's refused run r-cause-1 at %s", n, q, headC[:7])
+		}
+	}
+	for _, ef := range r.codexAsks() {
+		if ef.TaskID != task.ID || ef.State != registry.EffectOK || !strings.HasPrefix(ef.Result, "magnum request ") {
+			t.Fatalf("the request's effect %+v, want the task's, settled with magnum's request id", ef)
+		}
+	}
+	r.refuseTask(task, "r-cause-2")
+	r.restart()
+	for range 3 {
+		r.tick()
+	}
+	if reqs := r.codexRequests(); len(reqs) != 2 {
+		t.Fatalf("codex-flag requests %+v after a second refusal and a restart, want the first two", reqs)
+	}
+	if alerts := r.events(task.ID, "alert"); len(alerts) != 0 {
+		t.Fatalf("alerts %+v, want none: the request raises no alert", alerts)
+	}
+	if evs := r.events(task.ID, "codex_flag"); len(evs) != 2 || !strings.Contains(evs[0].Text, "magnum was asked to flag its PR example/shop#7") {
+		t.Fatalf("codex_flag events %+v, want one for each request", evs)
+	}
+}
+
+// A task with no PR asks magnum nothing when Codex refuses its agent: it is
+// marked never for Codex alone.
+func TestARefusedStageAgentOfATaskWithNoPRAsksMagnumNothing(t *testing.T) {
+	r := newLocalFixRig(t, cleanRound)
+	task := r.task("PR-99076", registry.TaskActive, "investigate")
+	r.refuseTask(task, "r-cause-1")
+	if !r.reload(task.ID).CodexNever {
+		t.Fatal("the refused task is not marked never for Codex")
+	}
+	if reqs := r.codexRequests(); len(reqs) != 0 {
+		t.Fatalf("codex-flag requests %+v for a task with no PR, want none", reqs)
+	}
+	if efs := r.codexAsks(); len(efs) != 0 {
+		t.Fatalf("effects %+v for a task with no PR, want none", efs)
+	}
+}
+
+// A task's request that cannot be written (magnum's registry refuses it)
+// is said once while it fails and goes out at a later tick, once, and
+// none after it, across a restart too.
+func TestATasksFlagRequestThatCannotBeWrittenGoesOutOnceLater(t *testing.T) {
+	r := newLocalFixRig(t, cleanRound)
+	task := r.task("PR-99077", registry.TaskPublished, "")
+	if err := r.reg.LinkPR(r.ctx, registry.PRLink{TaskID: task.ID, Repo: "example/shop", Number: 7}); err != nil {
+		t.Fatal(err)
+	}
+	r.reqs.mu.Lock()
+	r.reqs.err = errors.New("magnum's registry is at schema 40 and this build needs 41")
+	r.reqs.mu.Unlock()
+	r.refuseTask(task, "r-cause-1")
+	r.tick()
+	if reqs := r.codexRequests(); len(reqs) != 0 {
+		t.Fatalf("codex-flag requests %+v while magnum's registry refuses them", reqs)
+	}
+	if evs := r.events(task.ID, "codex_flag"); len(evs) != 1 || evs[0].Phase != registry.PhaseFail ||
+		!strings.Contains(evs[0].Text, "magnum could not be asked to flag example/shop#7") {
+		t.Fatalf("codex_flag events %+v, want the failed request said once", evs)
+	}
+	r.reqs.mu.Lock()
+	r.reqs.err = nil
+	r.reqs.mu.Unlock()
+	r.tick()
+	if reqs := r.codexRequests(); len(reqs) != 1 || reqs[0].Role != "fx-cause" || reqs[0].Run != "r-cause-1" {
+		t.Fatalf("codex-flag requests %+v, want the one asked again", reqs)
+	}
+	r.restart()
+	for range 3 {
+		r.tick()
+	}
+	if reqs := r.codexRequests(); len(reqs) != 1 {
+		t.Fatalf("codex-flag requests %+v after a restart and three ticks, want one", reqs)
+	}
+}
+
+// A Codex refusal of a published task's local round of its PR asks magnum
+// to flag the PR, once, with the refused role, run and head, as a stage
+// agent's does.
+func TestACodexRefusalInAPublishedTasksRoundAsksMagnumToFlagItsPR(t *testing.T) {
+	r := newReviewRig(t, refusedRound, result())
+	reqs := &fakeMagnumRequests{}
+	r.deps.MagnumRequests, r.e.d.MagnumRequests = reqs, reqs
+	task, head := r.reviewTask("PR-12383")
+	task = r.publishedRound(task)
+	r.run(8, func() bool { return len(r.rv.calls()) >= 2 })
+	if !r.reload(task.ID).CodexNever {
+		t.Fatal("the task is not Codex-never after a Codex refusal")
+	}
+	got := reqs.ofKind(engine.ReqCodexFlag)
+	if len(got) != 1 {
+		t.Fatalf("codex-flag requests %+v, want one", got)
+	}
+	var p engine.CodexFlagPayload
+	if err := json.Unmarshal([]byte(got[0].payload), &p); err != nil {
+		t.Fatal(err)
+	}
+	if p.Repo != "example/shop" || p.Number != 7 || p.By != "the factory" || p.Role != "codex-judge" || p.Run != "r-local-1" || p.Head != head {
+		t.Fatalf("the request %+v, want the factory's naming codex-judge's refused run r-local-1 at the round's head", p)
+	}
+}
