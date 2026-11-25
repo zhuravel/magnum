@@ -13,7 +13,10 @@ package factory
 //     repository and number, and the PR work's task: registry.PRTasks). A
 //     read that fails holds the PR's Codex work this time (a wait, said
 //     once), never a failure and never Codex; a PR magnum does not know has
-//     no magnum flag, and no Magnum reader reads none.
+//     no magnum flag, and no Magnum reader reads none. The words of a step
+//     it refuses name what keeps the kind off and what lifts each
+//     (keepers): `magnum codex-flag clear` lifts magnum's flag, never a
+//     task's mark, which stays for good.
 //   - The first layer: every place that starts an agent for a PR's work
 //     asks it: a fix cycle's local round drops the off kind's roles, its
 //     judge giving its place to the watch's judge_fallback of another kind
@@ -102,6 +105,55 @@ func (o prOff) kinds() []string {
 
 // off reports whether kind never works on the PR again.
 func (o prOff) off(kind string) bool { return slices.Contains(o.kinds(), kind) }
+
+// of is o narrowed to what keeps kind off the PR's work: magnum's flag and
+// the factory's mark when they name kind (Codex when they name none), and
+// the tasks' marks for Codex.
+func (o prOff) of(kind string) prOff {
+	k := prOff{ref: o.ref, unread: o.unread}
+	if o.flag != nil && cmp.Or(o.flag.Kind, config.KindCodex) == kind {
+		k.flag = o.flag
+	}
+	if o.mark != nil && cmp.Or(o.mark.Kind, config.KindCodex) == kind {
+		k.mark = o.mark
+	}
+	if kind == config.KindCodex {
+		k.tasks = o.tasks
+	}
+	return k
+}
+
+// keepers say what keeps the kind off the PR's work, each with what lifts
+// it: magnum's flag, which `magnum codex-flag clear` lifts; the factory's
+// own mark on the PR's work, which goes once magnum's flag of the PR reads
+// back (one whose request magnum refused, once `magnum codex-flag set`
+// flags the PR); and the mark never for Codex of a task tied to the PR,
+// which stays for good and which clear does not lift. Nothing promises
+// that clear lifts a mark it does not.
+func (o prOff) keepers() string {
+	label := prLabel(o.ref)
+	var out []string
+	if o.flag != nil {
+		out = append(out, "magnum's flag keeps it off (`magnum codex-flag clear "+label+"` lifts that flag)")
+	}
+	switch {
+	case o.mark != nil && o.mark.Refused != "":
+		out = append(out, "the factory's own mark on the PR's work keeps it off: magnum did not flag the PR ("+o.mark.Refused+
+			"), and the mark goes once `magnum codex-flag set "+label+"` flags it")
+	case o.mark != nil:
+		out = append(out, "the factory's own mark on the PR's work keeps it off until magnum's flag of the PR reads back")
+	}
+	switch len(o.tasks) {
+	case 0:
+	case 1:
+		out = append(out, "the mark never for Codex of "+o.tasks[0]+", a task tied to the PR, keeps it off for good (`magnum codex-flag clear` "+
+			"does not lift it)")
+	default:
+		out = append(out, "the marks never for Codex of "+strings.Join(o.tasks, ", ")+", tasks tied to the PR, keep it off for good "+
+			"(`magnum codex-flag clear` does not lift them)")
+	}
+	return strings.Join(out, "; ")
+}
 
 // held reports whether the PR's work of kind waits: whether the PR is
 // flagged could not be read, and a flag that cannot be read counts as
@@ -215,11 +267,17 @@ func fallbackName(cfg *config.Config, repo string, o prOff) string {
 }
 
 // refusal is why role, of a kind o keeps off the PR, does not work on it:
-// the flag named in its words.
+// the flag named in its words, then what keeps the role's kind off and
+// what lifts each (keepers, of what keeps that kind off alone).
 func (e *Engine) refusal(o prOff, role config.Role) string {
-	who := agents.KindName(role.AgentKind())
-	return fmt.Sprintf("%s runs on %s, and %s is flagged (%s): %s never works on it again; `magnum codex-flag clear %s` lifts the flag",
-		role.Name, who, prLabel(o.ref), o.short(fallbackName(e.cfg, o.ref.Repo, o)), who, prLabel(o.ref))
+	kind := role.AgentKind()
+	k, who := o.of(kind), agents.KindName(kind)
+	s := fmt.Sprintf("%s runs on %s, and %s is flagged (%s): %s never works on it again", role.Name, who, prLabel(o.ref),
+		k.short(fallbackName(e.cfg, o.ref.Repo, o)), who)
+	if why := k.keepers(); why != "" {
+		s += "; " + why
+	}
+	return s
 }
 
 // heldWords is what a step of kind waits for while whether the PR is

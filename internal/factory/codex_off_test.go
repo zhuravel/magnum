@@ -192,6 +192,76 @@ func TestACodexFixerDoesNotStartOnAFlaggedPR(t *testing.T) {
 	}
 }
 
+// The refusal's words name what keeps Codex off the PR's work and what
+// lifts each, never promising that `magnum codex-flag clear` lifts a mark
+// it does not: magnum's flag, which clear lifts; the factory's own mark on
+// the PR's work, which goes once magnum's flag reads back (or once you flag
+// a PR magnum would not); and the mark never for Codex of a task tied to
+// the PR, which stays for good. On a PR whose only source is that task's
+// mark, `magnum fix` is refused with the task's words, and none says clear
+// lifts it.
+func TestARefusalNamesWhatKeepsCodexOffAndWhatLiftsIt(t *testing.T) {
+	r := newLocalFixRig(t, cleanRound)
+	codexFixer(&r.deps)
+	r.fixes.handOver(shopPR)
+	ask := func() string {
+		t.Helper()
+		_, err := r.e.fixQueue(r.ctx, shopPR)
+		if err == nil {
+			t.Fatal("magnum fix on a PR Codex is kept off was not refused")
+		}
+		return err.Error()
+	}
+	const lead = "fx-fixer runs on Codex, and example/shop#7 is flagged ("
+
+	r.magnum.flag(shopPR, &magnumFlag)
+	if got := ask(); !strings.Contains(got, lead+"Codex flagged · judge claude-judge): Codex never works on it again; magnum's flag keeps it "+
+		"off (`magnum codex-flag clear example/shop#7` lifts that flag)") {
+		t.Fatalf("magnum's flag alone: %q, want it named with the clear that lifts it", got)
+	}
+	r.magnum.flag(shopPR, nil)
+
+	w, err := r.reg.EnsurePRWork(r.ctx, shopPR.Repo, shopPR.Number)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mark := fixwork.CodexMark{Kind: config.KindCodex, Role: "codex-judge", Run: "r-local-1", Head: headB, At: t0, Request: 101}
+	if _, _, err := r.reg.MarkCodex(r.ctx, w.ID, mark); err != nil {
+		t.Fatal(err)
+	}
+	if got := ask(); !strings.Contains(got, lead+"Codex flagged by the factory · judge claude-judge): Codex never works on it again; the "+
+		"factory's own mark on the PR's work keeps it off until magnum's flag of the PR reads back") || strings.Contains(got, "clear") {
+		t.Fatalf("the factory's mark alone: %q, want it named, with no clear that would lift it", got)
+	}
+	mark.Refused = "example/shop#7 is not watched"
+	if err := r.reg.SetCodexMark(r.ctx, w.ID, &mark); err != nil {
+		t.Fatal(err)
+	}
+	if got := ask(); !strings.Contains(got, "the factory's own mark on the PR's work keeps it off: magnum did not flag the PR (example/shop#7 is "+
+		"not watched), and the mark goes once `magnum codex-flag set example/shop#7` flags it") || strings.Contains(got, "clear") {
+		t.Fatalf("a mark whose request magnum refused: %q, want the set that lets it go", got)
+	}
+	if err := r.reg.SetCodexMark(r.ctx, w.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	task := r.task("PR-99070", registry.TaskPublished, "")
+	if err := r.reg.LinkPR(r.ctx, registry.PRLink{TaskID: task.ID, Repo: "example/shop", Number: 7}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.e.markCodexNever(r.ctx, task, "Codex refused round 2 of the local review"); err != nil {
+		t.Fatal(err)
+	}
+	got := ask()
+	if !strings.Contains(got, lead+"Codex flagged by the factory · judge claude-judge): Codex never works on it again; the mark never for "+
+		"Codex of PR-99070, a task tied to the PR, keeps it off for good (`magnum codex-flag clear` does not lift it)") {
+		t.Fatalf("the task's mark alone: %q, want the task's mark named, kept for good", got)
+	}
+	if strings.Contains(got, "lifts") {
+		t.Fatalf("the task's mark alone: %q promises that something lifts it", got)
+	}
+}
+
 // The flag fails closed: a flag record that cannot be parsed is a flag (the
 // round runs without Codex), and a magnum registry that cannot be read
 // holds the round (a wait, said once while it lasts), which runs once the

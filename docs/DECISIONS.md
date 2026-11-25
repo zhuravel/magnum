@@ -34787,6 +34787,14 @@ skill versions); people add theirs to the sections before it, at the end of the 
     the flag without the role and run), then `magnum factory install --drain` (its migration and the checks). On its
     first tick the new factory marks codex_never each task tied to a flagged PR: expected. The PRs you took out of
     autofix stay out until you turn them back on.
+  - The refusal's words name what keeps the kind off and what lifts each (the review of 5e93b2b2, P3-1). They said
+    `magnum codex-flag clear <PR>` lifts the flag on every PR, also where only a linked task's codex_never keeps Codex
+    off, which clear does not lift (Kept, above: the safe side of the account's rule), and where a mark whose request
+    magnum refused does. Now the words name each source of the refused role's kind alone (prOff.of): magnum's flag,
+    which `magnum codex-flag clear <PR>` lifts; the factory's own mark on the PR's work, which goes once magnum's flag
+    of the PR reads back, or, magnum having refused the request, once `magnum codex-flag set <PR>` flags it; and the
+    mark never for Codex of a task tied to the PR, which stays for good (`magnum codex-flag clear` does not lift it).
+    Test, failing first: TestARefusalNamesWhatKeepsCodexOffAndWhatLiftsIt.
 
 ## Learned rules
 
