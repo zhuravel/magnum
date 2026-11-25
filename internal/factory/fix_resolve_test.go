@@ -20,6 +20,27 @@ import (
 // (fix_open_loops.go), a final end hands what it handed before, and an end
 // for a cause hands nothing, so the other reviewers' items stay work.
 
+// The factory screen's PR row of a loop at work names what its fixer works
+// and what an earlier loop's final cycle left you, from the look's fresh
+// verdict (FixItemsLeft); with nothing left to you, or a stale verdict, the
+// row says what it said before.
+func TestTheScreenNamesWhatTheFixerWorksAndWhatIsLeftToYou(t *testing.T) {
+	st := PRState{HasOpen: true, Open: fixwork.OpenVerdict{Verdict: fixwork.OpenFixing, Why: "fixing, cycle 1 of 3", Open: 7,
+		Needs: []fixwork.OpenNeed{{Kind: fixwork.ItemReview, Reason: fixwork.ReasonRemark, URL: shopPage + "#pullrequestreview-9001"}}},
+		Fix: fixwork.FixState{Phase: fixwork.FixPhaseFixing, Cycle: 1, Cap: 3}}
+	if w := fixingWait(st, 7); !strings.Contains(w.on.What, "(cycle 1 of 3); 6 items for its fixer, 1 left to you") {
+		t.Errorf("the row says %q, want what the fixer works and what is left to you", w.on.What)
+	}
+	st.Stale = true
+	if w := fixingWait(st, 7); strings.Contains(w.on.What, "left to you") {
+		t.Errorf("the row of a stale verdict says %q", w.on.What)
+	}
+	st.Stale, st.Open.Needs = false, nil
+	if w := fixingWait(st, 7); w.on.What != "magnum fixes #7 (cycle 1 of 3)" {
+		t.Errorf("the row with nothing left to you says %q", w.on.What)
+	}
+}
+
 // markedCycle records, as this build's noteCycle and the cycle's end do, a
 // cycle of the shop PR's fixer that fixed magnum's review run review at at,
 // its report at report, its end and the keys a final end handed.

@@ -262,6 +262,11 @@ type Ledger struct {
 	// stalemate's bound, for people and bots alike (SortOpen). Unset in a
 	// ledger of magnum's, whose look keeps its pushback rule.
 	Resolves bool `json:"resolves,omitempty"`
+	// Repaired says the factory's look re-opened, once, the other
+	// reviewers' items an earlier build of its loops handed at an end for a
+	// cause (the factory's fix_open_repair.go); unset in a ledger of
+	// magnum's.
+	Repaired bool `json:"repaired,omitempty"`
 	// Cycles is the last of the factory's fix cycles on the PR (the
 	// sequence of its cycles record) that the factory's look read for the
 	// loops that ended: the factory's own cursor, beside Cursor (an id in

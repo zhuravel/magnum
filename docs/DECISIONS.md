@@ -5098,6 +5098,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
   the keys and the words alone; TestAnApprovalAcceptsTheReviewersEarlierItemsOnly also holds that the reviewer's
   reply in their thread and a body edited after the approval stay open (comparing the thread's root, or the
   remark's creation, fails it); TestALoopsNeedsYouWithAReplyKeepsItsRules pins the loop's rules.
+  - Amended 2026-11-25 ("The factory resolves people's reviews"): on a PR the factory fixes no change request waits
+    by pushback (fixwork.Ledger.Resolves); the rule above holds for magnum's own look alone.
 - **Team hooks and a PR's mise file stay as they are** (2026-11-10, the operator's decision after a read-only
   audit). When a PR leaves the project configuration alone, a Claude session loads the team's
   `.claude/settings.json`. A team's PostToolUse hook can then run linters (rubocop, eslint, haml-lint,
@@ -30732,6 +30734,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
     check): `TestAPublicFindingTheLocalRoundMissedIsAnEscape` (an escape far from the local findings, a P3 and a P1
     the last round's P3 was near left out, the record written once, the next cycle queued) and
     `TestAPublicReversalOfALocalFixNeedsYou` (a P2 a line from the P2 the fixer fixed locally: held, the place named).
+  - Amended 2026-11-25 ("The factory resolves people's reviews"): a round that did not finish runs again once, on
+    the same head, as the same round; only its run again not finishing either needs you.
 - **T4a.3b's review P3s and the fix round's P3-8** (2026-11-15, item 0 of T4b). Each finding's test, before T4b's CI
   fix. P3-1, P3-2, P3-3, P3-5 and P3-7 pin code that was right, each proved by the mutant the review names; P3-4, P3-6
   and P3-8 change behavior, their tests failing first.
@@ -31649,6 +31653,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
     magnum's first commit (17f40550, 2026-10-04), a week before the fix loop (2026-10-11): "fix" in their names
     means a bug fix, and they pin magnum's poll and dispatch, which stay in magnum. They stay in the engine for good,
     and T8 must not delete them.
+  - Amended 2026-11-25 ("The factory resolves people's reviews"): a cycle that ended for a cause (its local review,
+    a failed turn, your stop, …) hands nothing; each cycle's end is recorded in its cycles.json entry, and a marked
+    cycle is read from the record alone, never from the files beside its report.
 - **The merge of T4d.1 with T4c.1: one fetch of a PR's base, and the seams** (2026-11-16, the merge of T4d.1's
   fix-round tip into master with T4c.1, with the reviewer's binding lines on V3's one off-loop fetcher and X1).
   - **One fetch of a base, one check of a merge** (V3, the index's baseConflict line). Both branches ported the
@@ -35101,6 +35108,113 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestARefusedStageAgentOfAMarkedTaskTiedToAPRSinceAsksMagnumToFlagIt: a task Codex refused while it had no PR,
     then named by a PR work, asks magnum to flag that PR at the next refusal of its stage agent, with that refusal's
     role, run and head, and a third refusal asks nothing more. Test only.
+  - Amended 2026-11-25 ("The factory resolves people's reviews"): a refused fix round no longer ends the loop; it
+    runs again once without the refused kind, with the flag's one alert (CF7).
+- **The factory resolves people's reviews** (2026-11-25, the operator's rule "factory should absolutely resolve
+  reviews"; amends "The factory's open verdict" (the hand-off), the pushback rule of "The look reads a PR its own raise
+  holds…", "A fix cycle's local rounds" and "The factory never runs Codex on a PR magnum flagged" (CF7)). Live, on
+  2026-11-24: a colleague requested changes on an own PR with 6 inline threads; autofix started a loop, and its
+  fixer fixed all 6 in held commits; Codex refused round 2 of the fix's local review; the loop ended needing you
+  with 7 commits unpushed and no reply; the look then handed the review body and the 6 threads, so the next loop's
+  fixer found them `waits` and answered none; and the colleague had been in the ledger's Waited since a failed
+  loop's hand-off of 2026-11-18, so every later change request of theirs counted as pushback only the author could
+  settle. Nothing answered the colleague. A person's review on your own PR is the fixer's work; only a real call
+  reaches you, the ones the 2026-11-19 rule names, under the fixer's Needs you; a technical failure is never a
+  reason to hand a reviewer's items to you.
+  - A cycle's end (fix_open_loops.go). noteCycle marks each new cycle (lookCycle.Marked), and its end is written
+    into its entry, found by its runs, before the PR work leaves its busy phases: `final` at the settle that read
+    the report (decideTurn), with the keys it hands computed then from the cycle's own external file (Hands, as
+    lookLoopsEnded computed them); else a cause: `local` (the local review stopped it: its round did not finish
+    after its run again, a refusal with no run again, an unsafe stop at the cap, a round that moved the checkout or
+    could not run), `failed` (the fixer's run failed or timed out, it did not start, its session went, a report that
+    does not fit the skill, a push that failed, a held turn that pushed, the settle failed), `unconfirmed`, `head`
+    (the skill's report of a checkout not at the prompt's head: it judged nothing), `merge` (a merge `magnum push`
+    handed over that the daemon held for your y or would not push: the fixer judged nothing), `stopped` (your stop
+    or abort) and `ended` (endFixLoop's net: any other end of the loop while the cycle was at work). A final end
+    stands: a later stop or failure never changes it (the live stop that handed a pushed cycle's three bot comments
+    and its review stays right); the late settle's final end may follow `unconfirmed`. The look reads a marked cycle
+    from the record alone, since the report's path is keyed by the head and a later loop at the same head writes
+    its files over the ones beside it (live: two pairs of cycles named one report path): a final end hands its keys
+    and its review and counts toward handing magnum's threads and the conflict, as before; a cause, or no end
+    recorded, hands nothing and counts for nothing; the cursor moves past each. An entry of an earlier build (no
+    mark) hands as before. A drain ends no cycle: the loop goes on from its records after the restart.
+  - Why the hand-off stays whole for a final cycle and not "the report's Needs you lines alone": a held turn's
+    report is not the fixer's last word, and a final cycle that handed only its Needs you lines would stop handing
+    the bodies it judged "asks for nothing", which only the hand-off retires (SortOpen: a handed bot's body is
+    seen), so autofix would start on them again and again. Calls on a loop's own end (the local cap's finding, a
+    merge held for your y, a parent conflict) reach you through its attention, as before, never through the
+    hand-off.
+  - Words. An end for a cause adds `; the other reviewers' items stay the fixer's: the next loop works them` when
+    its file gave its fixer open items, and an end that leaves commits unpushed names the fixer's held HEAD (`the
+    fixer's held HEAD is <sha7>, its unpushed commits kept by the checkout's guard`) for a pick by hand. The
+    unpushed commits are not reused: the claim puts the next loop's copy back at the PR's head, which often moved,
+    and no finished round reviewed them; the rerun below keeps them within a loop. The factory screen's row of a
+    loop at work and `magnum factory status` (`fix <ref>: <verdict>: <why>`, `fixes` in its JSON) name what its
+    fixers work and what a final cycle left you (factory.FixItemsLeft: "; 6 items for its fixer, 1 left to you").
+    No new word reaches GitHub.
+  - The bound. An end that hands nothing leaves the items as work, so autofix may start a loop on them at once,
+    the operator's wish. Rule 2 holds starts while magnum's row carries the loop's attention; when magnum refused
+    the raise (live: the PR was in a round), autofix_max_loops (3 in 24 hours by default) bounds them, each loop
+    counting at its first turn. Neither changed (TestNoFourthLoopAfterThreeCauseEndsWithin24Hours).
+  - The run again (fix_local.go). A round that ended unavailable by itself (a refusal, an error, a time-out, needs
+    attention, blocked, unheard, no outcome, a result that does not parse) runs again once, on the same head with
+    the fixer's commits, in a review cycle of its own that takes the round's place (localPass.Again, Rerun, First),
+    so a round and its run again are one round for fixLocalRounds, the cap, the carry's count and the words ("round
+    2 of 2"); fix.local_again says "round <n> of the fix's local review runs again (<why>)". After a refusal it
+    starts only once the factory's mark is in the registry, through the one check (no role of the refused kind, the
+    fallback judging: "… runs again without Codex, which refused it: the PR is flagged"), with the flag's one alert
+    and no needs-you alert unless the run again fails; a mark the registry does not take ends the loop needing you
+    naming the flag, with no run again and no role of that kind, magnum still asked to flag the PR (askCodexFlag),
+    so a later loop runs no Codex either; no judge of another kind ends it as before. codexflag's cancel of a round
+    for a flag or a mark that came while it ran is the same run again (offRerun: in the round's own cycle). No run
+    again: a round that left the checkout at another head (needs you, as before), and a round cut by your stop or
+    abort, a drain or a release (their own paths: a drain's cut round runs again in its cycle at the next daemon,
+    uncounted). A run again that ends unavailable ends the loop needing you, and its cycle hands nothing.
+  - Pushback (fixwork.Ledger.Resolves). In the factory no change request waits by pushback: one switch the factory
+    sets (factoryLedger: the look's step, a queued fix's decision at its start, a CI fix by hand's waits, every
+    cycle's external file) makes pushback() false, SeedWaited and NoteWaited note nothing, LoopWaits and
+    LastReadWaits give no pushback key, and WaitKeys drops the ones an earlier build's loop record kept. The
+    factory's ledger drops Waited at its first look (the live entry came from a failed loop's hand-off too). A
+    reviewer's new change request, and their pushback on an answer, are the fixer's: it fixes what they ask, or
+    answers again with its reason, and goes to you only as a call the skill's stop classes name, under Needs you
+    (skills/magnum-fix/SKILL.md unchanged: the `waits` mark is the code's). What still waits for you: what a final
+    cycle handed, a thread the fixer answered twice whose reviewer answered again (FixerReplies >= 2) and a thread a
+    fixer resolved, the stalemate's bound, the same for people and bots. Waited and PushedBack stay in fixwork for
+    magnum's own look (internal/engine's fix_open.go and fix_ci.go), whose rules do not change: no non-test file of
+    internal/engine changed and no engine test was edited. `magnum factory fix --compare` decides on magnum's
+    ledger as imported, as before.
+  - The repair (fix_open_repair.go). The look's first step on a PR's work in this build re-opens, once (the
+    ledger's Repaired), the other reviewers' keys (`thread:`, `remark:`; never a `review:` key, which would start an
+    autofix loop on an old review of magnum's, nor magnum's threads) in Handed that were handed within 14 days
+    before it at an end for a cause: for the keys handed at one time T, the newest cycles.json entry with At at or
+    before T, no push of the factory's (pr_work.Pushed) after its At and at or before T, and a review cycle of the
+    PR work started at or after that At that ended unavailable at or before T, or a fix.failed or fix.stopped event
+    of the PR work's key (its text's prefix, never its words) after that At and at or before T. No other evidence:
+    turn.json and loop.json hold the newest loop alone, and the files beside a cycle's report may be another
+    loop's. One fix.reopened event per PR work that re-opened anything, with the count and the cause. Live: the 7
+    keys handed at 17:30Z after a local round ended unavailable re-open; the 4 handed at your stop after a push stay; a
+    `review:` key handed at a failed loop and a held merge's hand-off show no such evidence and stay.
+  - Rejected: handing the Needs you lines alone (above); reusing the unpushed commits across loops (above); a
+    second copy of SortOpen; a migration (the cycles record is a file, its new fields omitempty).
+  - Tests, failing first under their mutants: TestALoopThatEndsForACauseHandsNothingAndTheNextLoopWorksItsThreads
+    (today's hand-off), TestAPushedCycleFollowedByAStopHandsThePushedCyclesItems (the loop's end applied to every
+    cycle), TestAFinalCyclesBotBodyIsHandedAndSeen (hand nothing from every cycle),
+    TestTwoCyclesAtOneHeadHandTheirOwnKeys (the file beside the report path), TestTheLooksHandOffOfALoopThatEnded
+    and TestTheHandedKeysComeFromTheFixersFile for an old record (it hands nothing),
+    TestNoFourthLoopAfterThreeCauseEndsWithin24Hours (such a start not counted),
+    TestAFinalReportsNeedsYouChangeRequestIsHanded (a final report's Needs you items not handed),
+    TestARefusedRoundTwoRunsAgainWithoutCodexAndTheLoopPushes (today's end), TestALocalRoundThatDidNotFinishNeedsYouUnpushed
+    (an endless rerun), TestARefusalWhoseMarkIsNotTakenRunsNothingAgain (the run again before the mark),
+    TestARerunCountsAsItsRound (counted as a new round), TestOnlyARoundThatEndedUnavailableByItselfRunsAgain (a cut
+    round's relaunch counted as its run again), TestTheReviewersPlainReplyAndChangeRequestAreTheFixersWork (today's
+    pushback rule), TestACIFixByHandLeavesWhatWaitsForYouAlone (LastReadWaits' pushback keys),
+    TestTheFirstLookReopensWhatALoopHandedAtAnEndForACause (no repair; the evidence without the push check; no
+    bound; every key), TestALedgerThatResolvesHoldsNoChangeRequestByPushback (internal/fixwork),
+    TestTheScreenNamesWhatTheFixerWorksAndWhatIsLeftToYou and TestFactoryStatusNamesWhatTheFixersWorkAndWhatIsLeftToYou
+    (internal/cli). The factory tests that pinned the pushback rule and a refused round's end are rewritten to the
+    new rules.
+  - Daemons: the factory alone (`magnum factory install --drain`, after codexflag's own order); no migration, no
+    new key, no new dependency. An older factory reads the new record fields as before.
 
 ## Learned rules
 

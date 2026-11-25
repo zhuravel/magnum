@@ -15404,6 +15404,14 @@ func FinishReviewRefusal(cfg *config.Config, t registry.Task) error
     retry or your answers come first), as is one done, stopped, published,
     failed or queued, or at another stage.
 
+func FixItemsLeft(v fixwork.OpenVerdict, fresh bool) string
+    FixItemsLeft says, after the words of a fix loop at work on a PR whose
+    look's verdict is v (fresh: it tells the PR's state now), what its fixers
+    work and what a final cycle of an earlier loop left you (DECISIONS "The
+    factory resolves people's reviews"): "; 6 items for its fixer, 1 left to
+    you", from the verdict's open items and needs; "" while nothing is left to
+    you, or the verdict is no loop's.
+
 func FixLoopsOf(ctx context.Context, l paths.Layout, refs []PRRef) (map[PRRef]FixLoops, error)
     FixLoopsOf counts, per PR of refs, the fix loops magnum's registry in
     layout l recorded: its fix.start events of cycle 1 (a later cycle is
@@ -24153,6 +24161,11 @@ type Ledger struct {
 	// stalemate's bound, for people and bots alike (SortOpen). Unset in a
 	// ledger of magnum's, whose look keeps its pushback rule.
 	Resolves bool `json:"resolves,omitempty"`
+	// Repaired says the factory's look re-opened, once, the other
+	// reviewers' items an earlier build of its loops handed at an end for a
+	// cause (the factory's fix_open_repair.go); unset in a ledger of
+	// magnum's.
+	Repaired bool `json:"repaired,omitempty"`
 	// Cycles is the last of the factory's fix cycles on the PR (the
 	// sequence of its cycles record) that the factory's look read for the
 	// loops that ended: the factory's own cursor, beside Cursor (an id in

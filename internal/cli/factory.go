@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -16,6 +17,7 @@ import (
 	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/factoryread"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/launchd"
 	"github.com/zhuravel/magnum/internal/paths"
@@ -209,12 +211,14 @@ func newFactoryStatusCmd(c *Context) *cobra.Command {
 // factoryStatusJSON is `magnum factory status --json`. CodexFlags are the
 // PRs whose fix work the factory runs no Codex on, in the board's words
 // (factory.CodexFlagLines: "example/shop#7: Codex flagged · judge
-// claude-judge").
+// claude-judge"). Fixes are the look's verdicts of fixing or needs you of the
+// PRs the factory fixes, in its words (factoryFixItems).
 type factoryStatusJSON struct {
 	Daemon     factoryDaemonJSON `json:"daemon"`
 	Daemons    []daemonControl   `json:"daemons"`
 	Tasks      []factoryTaskJSON `json:"tasks"`
 	CodexFlags []string          `json:"codex_flags,omitempty"`
+	Fixes      []string          `json:"fixes,omitempty"`
 }
 
 type factoryDaemonJSON struct {
@@ -340,6 +344,7 @@ func runFactoryStatusCmd(c *Context, asJSON bool, pos []string) int {
 	}
 	autofix := factoryAutofixHolds(c, now) // what keeps autofix off a PR: your stop's hold, a failed start's backoff
 	flags := factoryCodexFlags(c)          // the PRs whose work runs no Codex: magnum's flag, the factory's mark
+	fixes := factoryFixItems(c)            // what the factory's fixers work on each PR, and what a final cycle left you
 	for _, j := range jobs {               // a loop that has sent no turn yet waits to start (factory_drain.go: fixJobState)
 		work = append(work, factory.WorkItem{Kind: factory.WorkFix, Since: j.Since,
 			What: fmt.Sprintf("fix loop of %s#%d (%s)", j.Repo, j.Number, fixJobState(j))})
@@ -347,7 +352,7 @@ func runFactoryStatusCmd(c *Context, asJSON bool, pos []string) int {
 	shell := factoryShellPATH(c, pid)
 	if asJSON {
 		out := factoryStatusJSON{Daemon: factoryDaemonJSON{Running: pid > 0, PID: pid, ShellPATH: shell}, Daemons: daemons, Tasks: []factoryTaskJSON{},
-			CodexFlags: flags}
+			CodexFlags: flags, Fixes: fixes}
 		for _, h := range holds {
 			out.Daemon.Holds = append(out.Daemon.Holds, factoryHoldJSON{Kind: h.Kind, Repo: h.Repo, Reason: h.Reason, Since: h.Since})
 		}
@@ -405,6 +410,9 @@ func runFactoryStatusCmd(c *Context, asJSON bool, pos []string) int {
 	for _, line := range flags {
 		fmt.Fprintln(c.Stdout, "codex flag "+statusSafe(line, 0))
 	}
+	for _, line := range fixes {
+		fmt.Fprintln(c.Stdout, "fix "+statusSafe(line, 0))
+	}
 	if len(tasks) == 0 {
 		fmt.Fprintln(c.Stdout, "no tasks")
 		return 0
@@ -454,6 +462,42 @@ func factoryAutofixHolds(c *Context, now time.Time) []string {
 		if f := w.Ledger.StartFail; f != nil && now.Before(f.Next) {
 			out = append(out, label+f.Words(now))
 		}
+	}
+	return out
+}
+
+// factoryFixItems are the PRs the factory fixes whose look's verdict
+// (open.json in each PR work's folder, read only) is fixing or needs you, in
+// its words, with what a loop at work's fixers work and what an earlier
+// loop's final cycle left you (factory.FixItemsLeft): "example/shop#7:
+// fixing: starts a fix loop on 6 threads of people; 1 item waits for you: 1
+// review body of a person". A registry that cannot be read, and a verdict
+// that does not read, name none.
+func factoryFixItems(c *Context) []string {
+	if !fsx.Exists(c.Layout.FactoryDB()) {
+		return nil
+	}
+	reg, err := openFactoryRegistry(c.Layout)
+	if err != nil {
+		return nil
+	}
+	defer reg.Close()
+	ws, err := reg.PRWorkIn(context.Background(), registry.PRWorkIdle, registry.PRWorkQueued, registry.PRWorkFixing, registry.PRWorkLocalReview,
+		registry.PRWorkPushing, registry.PRWorkReviewing, registry.PRWorkHeld)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, w := range ws {
+		b, err := os.ReadFile(filepath.Join(c.Layout.FactoryPRWork(w.Repo, w.Number), "open.json"))
+		if err != nil {
+			continue
+		}
+		v, ok := fixwork.ParseOpenVerdict(string(b))
+		if !ok || v.Verdict != fixwork.OpenFixing && v.Verdict != fixwork.OpenNeedsYou {
+			continue
+		}
+		out = append(out, fmt.Sprintf("%s#%d: %s: %s%s", w.Repo, w.Number, v.Verdict, v.Why, factory.FixItemsLeft(v, true)))
 	}
 	return out
 }

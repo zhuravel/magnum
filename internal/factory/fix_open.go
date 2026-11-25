@@ -256,16 +256,19 @@ func (e *Engine) lookPassOf(ctx context.Context, owners []string, now time.Time)
 }
 
 // lookOpenPR is the look's step on one PR, in the engine's lookOpen's
-// order: the facts and the read, the 24-hour prune of Starts, lookLift,
-// openPrune and the spell, the decision, the CI and runs hooks (each
-// followed by the decision again), the acts' hooks, LoopWaits, lookStart,
-// and the write. The step's ledger is the factory's (factoryLedger): its
-// fixers resolve people's reviews, so no reviewer waits by pushback (the
-// engine's SeedWaited and NoteWaited note nothing there).
+// order: the facts and the read, the repair of what an earlier build's
+// loops handed at an end for a cause (once: lookRepair), the 24-hour prune
+// of Starts, lookLift, openPrune and the spell, the decision, the CI and
+// runs hooks (each followed by the decision again), the acts' hooks,
+// LoopWaits, lookStart, and the write. The step's ledger is the factory's
+// (factoryLedger): its fixers resolve people's reviews, so no reviewer
+// waits by pushback (the engine's SeedWaited and NoteWaited note nothing
+// there).
 func (e *Engine) lookOpenPR(ctx context.Context, c *openCand, pass lookPass, reads *int) {
 	s := &lookStep{c: c, l: factoryLedger(c.in.w.Ledger)} // the step changes it in place, and lookWrite compares it with the one read
 	defer s.endActs()                                     // fix_open_runs.go: no token outlives the step
 	e.lookFacts(ctx, s, pass, reads)
+	e.lookRepair(ctx, s) // fix_open_repair.go: once, what an earlier build's loops handed at an end for a cause
 	s.pruneStarts()
 	e.lookLift(ctx, s) // fix_open_needs.go
 	e.lookDecide(s)
