@@ -34940,6 +34940,66 @@ skill versions); people add theirs to the sections before it, at the end of the 
     own folder change magnum's daemon too: `magnum factory install --drain`, then `magnum install --drain` (magnum's
     engine code is unchanged; its clone step is slots'). The follow-up's P3-4 changes slots again (MF9): the same two
     installs.
+- **A stop of the local review shows its product questions at once, and your answer is its go-on** (2026-11-25, the
+  operator: "what kind of weird UI is that that I need to go retry something instead of it clearly showing me
+  questions that it needs answered"). A task's 8th round ended with 3 P2s, one of them the judge's product question.
+  `questionsOpen` made the round limit's stop unsafe, the task waited on a long line, and the question reached him
+  only after `r` (`capFix` wrote it, `fixPhase` raised it). This amends the round limit's entries above ("your retry
+  asks it first") and the cap's ("any other stop is for you", for its product questions).
+  - *The raise.* A stop for you whose round has product questions open (`endAtRound` at the round limit and at your
+    end, `stopAtCap` at the cap) writes them as the review stage's questions, as a round that goes on does
+    (`writeReviewQuestions`, the same file and fields), and `stopWith` raises them as it moves the task
+    (`raiseStop`: `askQuestions`, one revision). `review-stop.json` says so (`asked`). At the cap a safe stop with
+    `cap_go_on` above 0 already went on by itself and raised them on its next pass (`goOnAtCap`, `capFix`); so the
+    cap hid them behind `r` only with `cap_go_on = 0` or on a stop that is not safe for another reason, and both raise
+    them now. A daemon that stops between the cycle's end and the raise raises them at its next pass (`toldOfStop`,
+    `stopTold`).
+  - *The go-on.* When nothing but the questions keeps the stop for you (`unsafeWhy` finds nothing:
+    `review-stop.json`'s `by_answers`), the task waits on them (`you: 1 product question from the local review's last
+    round`, `stopQuestionsWhat`, one of `questionsWaitRe`'s waits), and the last answer lets it go on through your
+    retry's own transition (`goOn`, which `retryTask` now calls too; no retry input is recorded: your answers are).
+    The pass after it is the retry's: `toldOfStop` finds the alert of the questions' wait, `capFix` hands the round's
+    findings to the writer (asking nothing again: the stop wrote them, and `askQuestions` asks no question twice),
+    `fixPhase`, the writer's turn, `closeFix`. At the round limit exactly one round follows (its cycle is at or past
+    `max_rounds`, so `endAtRound` decides: a safe stop passes with what is left under KNOWN, any other stops for you
+    again); after the cap or your end, a fresh loop. `capFix`'s event named "a fresh loop" at the round limit too; it
+    now names what follows (`goOnAfter`: `before one round that reviews the fix, which the round limit ends`), and
+    `your answers let the loop go on` when they did. With `cap_go_on = 0` a stop safe but for its questions goes on
+    by your answers too: the questions are all it asks of you, and your answers are your act.
+  - *`change it` and `keep it`.* The writer's fix turn owed a commit only for the findings that were not questions
+    (`reviewTurn.live`); a question you answered `change it` is now among them (`liveIDs`), so a turn that commits
+    nothing for it gets the fix turn that asks for the commit. A round whose only blocking findings are questions
+    you answered otherwise read as "the verdict blocks with nothing flagged" and handed them to the writer as
+    findings; such a round blocks no more (`roundItems.decided`), and what you kept is left for the card.
+  - *A stop unsafe for another reason too* (a P0 or P1, a blocking verdict, a finding declined) raises its questions
+    at once and keeps its own line as the wait: your answers do not move it (`afterAnswers` moves only a wait on
+    questions), the task card's WAITING FOR says `answer 1 product question first (enter opens them), then the stop:
+    …; your answers alone do not lift it: after them, r lets the writer fix the findings, then …` and, once they are
+    answered, `its product questions are answered: r lets …`. No card of the stops framework was added: the stop's
+    remaining decision is your retry (or `S`, `x`), keys the card has.
+  - *The card.* A stop whose answers are its go-on keeps its findings on the task card under WAITING FOR (`capStop`
+    takes either wait), headed `1 product question from the local review's last round; your answer is the go-on: the
+    writer fixes the findings, then one round that reviews the fix, which the round limit ends`. Home's row moves
+    `answer 1 question`, and `enter` opens the question card.
+  - *Older stops.* A stop an older build made (`asked` unset, the task still on its line, its question findings none
+    of which the task asked) gets them raised on the first tick (`raiseOldStops`, before the live tasks advance): on
+    its questions when its loop and round say nothing else keeps it (`unsafeWhy`), else beside its line, with one
+    event and, for a wait that moved, one alert. The mark and the questions, once open or answered, raise nothing
+    again; a task retried and answered before the build (its stop fixed, or its wait moved) is left alone.
+  - *The sidebar token* named a wait by `alertShort`'s kind (`needs you: questions`) or a 40-rune clip of a stop's
+    long line. "blocked" is no word of the factory's for a copy: `magnum factory status` prints no copy line (only
+    `--json` has `copy`), and the word is herdr's own status of the agent in the task's workspace. The token now
+    names the task and its wait as home's narrow row does (`needs you: PR-12345: 1 product question`,
+    `sidebarWait`); the toasts keep `alertShort`, whose kinds `alertStands` compares.
+  Tests, failing first: `TestAStopAtTheRoundLimitAsksItsProductQuestionAtOnce` (mutant: today's stop),
+  `TestTheAnswerToAStopsProductQuestionIsItsGoOn` (mutants: the answer stored and the task still waiting; `capFix`
+  raising the questions again; today's words), `TestAQuestionAtTheCapWithNoGoOnsIsAskedAtOnce` (mutant: the cap path
+  unchanged), `TestAStopWithAP1AndAProductQuestionAsksItAndStillWaitsForYourRetry` (mutant: answered, then active),
+  `TestAChangeItAnswerAtAStopIsTheWritersAndKeepItIsLeftForTheCard` (mutant: the answers ignored),
+  `TestAStopOfAnOlderBuildRaisesItsQuestionOnTheFirstTickOnce` (mutants: no repair; raised every tick) and
+  `TestTheSidebarTokenNamesTheTaskAndWhatWaitsOnYou` (mutant: today's clip) in internal/factory.
+  `TestAnOpenProductQuestionAtMaxRoundsWaitsOnYou` keeps the unsafe stop and no summary, not the retry.
+  No migration, no new key.
 
 ## Learned rules
 

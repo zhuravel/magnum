@@ -6078,7 +6078,9 @@ does when the factory itself needs you (an infrastructure or herdr hold that las
 notification through osascript when herdr cannot show it), the alerts within 2 minutes of the first merged into
 one, `factory: 3 need you · PR-12345 questions · PR-12360 ready to push`, whose count is everything that waits on
 you when it fires, the factory's own blockers included. A task's workspaces in the factory's herdr session also
-carry its sidebar token, `needs you: <what>` while it waits on you and empty once it does not, sent again every
+carry its sidebar token, `needs you: <task>: <what>` while it waits on you (`needs you: PR-12345: 1 product
+question`, `needs you: PR-12345: 3 questions`: the task and its wait as home's narrow row says it, beside herdr's own
+status of the workspace's agent, which may read `blocked` while it idles) and empty once it does not, sent again every
 12 hours while it stands. The toasts hold in `[daemon] quiet_hours`, while the factory screen has your focus, and
 while you are in a factory pane: herdr's focus on one, for at most `[factory] human_cooldown` after herdr last showed
 you at work in a factory pane (herdr's focus alone proves nothing of you, so a pane you only read holds no toast).
@@ -6392,8 +6394,10 @@ finding can be one case of a mechanism (a mapping, a list of cases, a switch), w
 with a spec. It names the repository's precheck `lint` and `jest` lines, which the writer runs before its turn ends,
 as the coding stage's prompt does. A fix turn after a failed check names the command that failed, which the writer
 runs until it passes before it commits. A product question among the
-findings joins the task's question batch first; one you answered `change it` that a later round still finds is a
-finding the writer gets to fix, and one you answered `keep it` is left for the card. A judge's result whose planned
+findings joins the task's question batch first; your `change it` makes its change the writer's to make (its fix turn
+owes a commit for it, as for any finding), one you answered `change it` that a later round still finds is a
+finding the writer gets to fix, and one you answered `keep it` is left for the card (a round whose only blocking
+findings are questions you kept blocks no more). A judge's result whose planned
 review does not parse still hands the writer the findings its provenance names, without their bodies. Every round is a review cycle with its findings, followed by
 their fingerprints: one that comes back twice after its fix is a doubt, and when only doubts block the loop
 ends on the oscillation. A round at the cap that still blocks goes on by itself while the loop converges: no P0
@@ -6415,7 +6419,7 @@ those findings, each with its priority, place and title; magnum's review of the 
 round of a task's life counts toward `[factory.local_review] max_rounds` (8; 0 turns the limit off, 30 at most): a fresh
 loop's after your retry, an extra round's, a go-on's, a second opinion's. A round that ends at the task's 8th round or
 later and still blocks starts no other, before any cap or go-on: a safe stop (the same test as the go-on's, and no
-product question left open, which only you answer: your retry after the stop asks it first) passes the
+product question left open, which only you answer) passes the
 stage with the round's open findings left under the ready card's KNOWN (a product question you answered `change it`
 that the round still finds among them as a defect, which the card's `w` sends), whose line says `the local review ended
 at the round limit (8 rounds) with 3 findings still open, unfixed (KNOWN)` (`(8 rounds; it ran 14)` for a task the limit
@@ -6437,9 +6441,20 @@ findings after 3 review rounds (blocking 11 → 8 → 5, P1 5 → 3 → 0; verdi
 the trend of what each round gave the writer, the judge's verdict and the first 3 findings. The task card lists
 the findings under WAITING FOR, one a line (8 at most, and a count). A daemon that stops between ending that round's cycle and telling you tells you at
 its next start. The cap round's findings are in `review-<n>.json`, as a fixing round's are. Your "go on" at the head
-that round reviewed hands them to the writer first (its product questions to you first), and the fresh loop's
+that round reviewed hands them to the writer first, and the fresh loop's
 round 1 reviews the writer's head. A "go on" after a new head (a send back's commits, a merge of the base, your own
-commit) starts the fresh loop at once. The loop's end (`review-summary.json`)
+commit) starts the fresh loop at once. A stop for you whose round has product questions open (at the round limit,
+at your end, or at the cap: one that is not safe, or any with `cap_go_on = 0`) raises them at once as question
+cards, as a round that goes on raises its own: `r` never stands between you and them. When nothing else keeps the
+stop for you (a P0 or P1, a blocking verdict, a declined finding), the task waits on them (`you: 1 product question
+from the local review's last round`; the task card adds `your answer is the go-on: the writer fixes the findings,
+then …` and lists the findings), and your last answer is the go-on, as your retry was: no `r`. The writer fixes the
+round's other findings (and, for your `change it`, that one), then at the round limit one round reviews the fix and
+the limit decides again (a safe stop passes, with what is left under KNOWN), and after the cap or your end a fresh
+loop reviews it. A stop that is not safe for another reason too still waits on its own line, its questions beside
+it: the card says to answer them first (`enter` opens them), then `r` lets the writer fix the findings; your answers
+alone do not lift it. A stop an older build made, its questions left for your retry, gets them raised on the
+first tick, once. The loop's end (`review-summary.json`)
 lists what is left for the ready card: the P3s and simplifications, the declined findings with their risks, the
 doubts, and the reviewers a round went without. The P3s are the "known defects": the card's `w` sends them (not the
 simplifications, doubts or declined findings) to the writer before the push, as a send back with the reason `known`

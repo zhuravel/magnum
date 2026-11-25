@@ -602,12 +602,14 @@ func (e *Engine) waitForAnswers(ctx context.Context, t registry.Task, open []reg
 // before coding"; a stage that a role's questions suspended: "1 question
 // before coding goes on"; a stop's question adds the decision it asks for:
 // "1 question before coding goes on: <the stop>: skip this check for this
-// task, run it with a longer bound or drop the task?"), else on the first
-// one you asked ("rev-ann: a question in Jira").
+// task, run it with a longer bound or drop the task?"; the product questions
+// of a stop of the local review whose answers are its go-on: "1 product
+// question from the local review's last round"), else on the first one you
+// asked ("rev-ann: a question in Jira").
 func (e *Engine) questionsWait(t registry.Task, open []registry.Question, asks map[string]ask) (state, who, what string) {
 	onYou, first, byLogin := questionsAsked(open, asks)
 	if onYou > 0 || first == "" {
-		what = e.questionsBefore(t, max(onYou, 1))
+		what = cmp.Or(e.stopQuestionsWhat(t, open, max(onYou, 1)), e.questionsBefore(t, max(onYou, 1)))
 		if d := e.stopDecisionWords(t, open); d != "" { // a stop's question: the decision it asks for, never "retry"
 			what += ": " + d
 		}
@@ -667,8 +669,10 @@ func (e *Engine) questionsBefore(t registry.Task, n int) string {
 	return plural(n, "question") + " before " + stageWhat(t.Stage) + " goes on"
 }
 
-// questionsWaitRe are the waits of questionsWait.
-var questionsWaitRe = regexp.MustCompile(`^(\d+ questions? before .+|a question in Jira|\d+ questions in Jira)$`)
+// questionsWaitRe are the waits of questionsWait (a stop's product
+// questions: stopQuestionsWaitRe's).
+var questionsWaitRe = regexp.MustCompile(`^(\d+ questions? before .+|a question in Jira|\d+ questions in Jira|` +
+	strings.TrimSuffix(strings.TrimPrefix(stopQuestionsWaitRe.String(), "^"), "$") + `)$`)
 
 // waitsOnQuestions reports whether task t waits for answers to its
 // questions (questionsWait), on you or on someone you asked.

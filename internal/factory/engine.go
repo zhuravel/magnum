@@ -1344,6 +1344,7 @@ func (e *Engine) Tick(ctx context.Context) error {
 		if tasks, err = e.reg.Tasks(ctx); err != nil { // the requests may have moved some
 			return fmt.Errorf("factory tick: %w", err)
 		}
+		e.raiseOldStops(ctx, tasks) // review_ask.go: a stop an older build made, its product questions never raised
 		lt := live(tasks)
 		for _, t := range lt {
 			if e.draining.Load() { // the task in progress ended its pass; the next daemon advances the others

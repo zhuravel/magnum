@@ -136,18 +136,20 @@ func limitWords(limit, rounds int) string {
 // endAtRound ends the loop at the end of cycle cy's round (the last of
 // loop; res its result, rr its findings, sum the loop's summary as the
 // round left it) by end: a safe stop (unsafeWhy, and no product question
-// open: questionsOpen; your retry after the stop asks them first, capFix)
-// writes the summary with the round's open findings as its leftovers (a
-// change you asked for that the round still finds as a defect: owedChanges;
-// exit round_limit, or ended_by_you), records the end, ends the cycle (end.exit) and passes the
-// stage; any other records the end and stops for you on the round's
-// findings, as at the cap (stopOnFindings), its words naming the limit or
-// you. A recorded end (recorded) keeps its verdict on safety. Your request
-// it answers goes last.
+// open: questionsOpen) writes the summary with the round's open findings as
+// its leftovers (a change you asked for that the round still finds as a
+// defect: owedChanges; exit round_limit, or ended_by_you), records the end,
+// ends the cycle (end.exit) and passes the stage; any other records the end
+// and stops for you on the round's findings, as at the cap (stopOnFindings),
+// its words naming the limit or you. Its product questions are raised at
+// once (review_ask.go), and when nothing but them keeps it for you (unsafeWhy
+// finds nothing) your answers are its go-on. A recorded end (recorded)
+// keeps its verdict on safety. Your request it answers goes last.
 func (e *Engine) endAtRound(ctx context.Context, t registry.Task, st config.FactoryStage, cy registry.Cycle, loop []registry.Cycle,
 	res evalrun.LocalResult, rr roundRead, sum ReviewSummary, end loopEnd, recorded bool) (bool, error) {
 	dir := e.d.Layout.FactoryTaskDir(t.ID)
-	why := cmp.Or(unsafeWhy(dir, loop, res), questionsOpen(len(rr.questions)))
+	unsafe := unsafeWhy(dir, loop, res)
+	why := cmp.Or(unsafe, questionsOpen(len(rr.questions)))
 	if !recorded {
 		end.Safe = why == ""
 	}
@@ -163,7 +165,7 @@ func (e *Engine) endAtRound(ctx context.Context, t registry.Task, st config.Fact
 		if end.By == endByYou {
 			because = "you ended the local review"
 		}
-		if err := e.stopOnFindings(ctx, t, st, cy, slices.Concat(rr.live, rr.questions), head, end.exit(), because); err != nil {
+		if err := e.stopOnFindings(ctx, t, st, cy, len(loop), rr.live, rr.questions, head, end.exit(), because, unsafe == ""); err != nil {
 			return false, err
 		}
 		return false, dropFinish(dir, end)

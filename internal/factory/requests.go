@@ -533,11 +533,7 @@ func (e *Engine) retryTask(ctx context.Context, p RetryPayload) (string, error) 
 		}
 		same, undo = same+accepted, u
 	}
-	if err := e.reg.TransitionTask(ctx, t.ID, []string{registry.TaskNeedsYou}, registry.TaskActive, func(u *registry.TaskUpdate) {
-		u.Set("waits_who", "")
-		u.Set("waits_what", "")
-		u.Because("you let it go on")
-	}); err != nil {
+	if err := e.goOn(ctx, t, "you let it go on"); err != nil {
 		if undo != nil {
 			undo()
 		}
@@ -547,21 +543,39 @@ func (e *Engine) retryTask(ctx context.Context, p RetryPayload) (string, error) 
 		e.log.Warn("record a retry", "task", t.ID, "err", err)
 		same += "; " + retryUnrecorded
 	}
+	return fmt.Sprintf("%s goes on at %s", TaskKey(t), cmp.Or(t.Stage, "its first stage")) + same + e.pausedNote(), nil
+}
+
+// goOn lets task t, which waits on you, go on at its stage (because says
+// why): your retry's go-on (retryTask), and the one your last answer to the
+// product questions of a stop of the local review makes when they are its
+// go-on (afterAnswers). The task moves to work with no wait, a stop's
+// question of stops.json that waits for your answer is closed as before it
+// (closeStops), and what the loop knew of the task is dropped: its panics,
+// its failures in a row, its publish's failures, its agents' run (the stage
+// is rebuilt from the registry and the agents store, as after a restart:
+// what the loop knew of it is what sent the task to you, a role stuck with
+// no turn at work, which the rebuild hands the runtime to recover,
+// agentsRunOf) and its checks' failures.
+func (e *Engine) goOn(ctx context.Context, t registry.Task, because string) error {
+	if err := e.reg.TransitionTask(ctx, t.ID, []string{registry.TaskNeedsYou}, registry.TaskActive, func(u *registry.TaskUpdate) {
+		u.Set("waits_who", "")
+		u.Set("waits_what", "")
+		u.Because(because)
+	}); err != nil {
+		return err
+	}
 	if err := e.closeStops(ctx, t); err != nil { // your retry answers a stop's question as before it: none stays open
 		e.log.Warn("close the stop questions a retry answers", "task", t.ID, "err", err)
 	}
 	delete(e.panics, t.ID)
 	delete(e.lastFail, t.ID)
 	delete(e.publishFails, t.ID)
-	// The stage is rebuilt from the registry and the agents store, as after a
-	// restart: what the loop knew of it is what sent the task to you (a role
-	// stuck with no turn at work, which the rebuild hands the runtime to
-	// recover, agentsRunOf).
 	delete(e.agentRuns, t.ID)
 	e.checksMu.Lock()
 	delete(e.checkFails, t.ID)
 	e.checksMu.Unlock()
-	return fmt.Sprintf("%s goes on at %s", TaskKey(t), cmp.Or(t.Stage, "its first stage")) + same + e.pausedNote(), nil
+	return nil
 }
 
 // asksOnCheckAt reports whether task t's question of a check that named no
