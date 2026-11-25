@@ -10,7 +10,13 @@ package factory
 // works them. Only the other reviewers' keys (thread: and remark:) handed
 // within repairWindow before the look, never a review: key (re-opening an
 // old review of magnum's would start an autofix loop on it) and never
-// magnum's own threads. The evidence of the keys handed at one time T is
+// magnum's own threads; and only those handed at or after the PR work's
+// import (pr_work.imported_at): a ledger an import brought is magnum's,
+// its hand-offs magnum's own, made before it, which the factory's records
+// say nothing of (the review of resolvereviews, P3-2: a PR handed back to
+// magnum and over again brings magnum's ledger, its repair mark unset, and
+// the factory's records of the earlier flip could match its hand-offs by
+// chance). The evidence of the keys handed at one time T is
 // structured and the factory's own: the cycle is the newest entry of the
 // PR's cycles record with At at or before T; the factory pushed nothing
 // between its At and T (pr_work.Pushed); and a review cycle of the PR work
@@ -44,9 +50,11 @@ const (
 	repairEventsMax = 2000
 )
 
-// lookRepair re-opens, once per PR work (the ledger's Repaired), the other
-// reviewers' items the step's ledger's Handed holds that a loop of the
-// factory's handed at an end for a cause (this file's doc), and says how
+// lookRepair re-opens, once per PR work's ledger (its Repaired: a ledger
+// an import brings has none, and its hand-offs, before the import, are
+// never weighed), the other reviewers' items the step's ledger's Handed
+// holds that a loop of the factory's handed at an end for a cause, since
+// the PR work's import (this file's doc), and says how
 // many and why (fix.reopened). A read that fails re-opens nothing and
 // leaves the mark unset: the next look tries again.
 func (e *Engine) lookRepair(ctx context.Context, s *lookStep) {
@@ -56,7 +64,7 @@ func (e *Engine) lookRepair(ctx context.Context, s *lookStep) {
 	}
 	groups := map[time.Time][]string{}
 	for k, at := range l.Handed {
-		if (strings.HasPrefix(k, "thread:") || strings.HasPrefix(k, "remark:")) && !at.Before(now.Add(-repairWindow)) {
+		if (strings.HasPrefix(k, "thread:") || strings.HasPrefix(k, "remark:")) && !at.Before(now.Add(-repairWindow)) && !at.Before(w.ImportedAt) {
 			groups[at] = append(groups[at], k)
 		}
 	}

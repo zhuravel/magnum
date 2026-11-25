@@ -5468,7 +5468,8 @@ stages = [
   screen's row of a loop at work and `magnum factory status` (`fix <ref>: …`, `fixes` in its JSON) name what its
   fixers work and what a final cycle left you ("; 6 items for its fixer, 1 left to you"). On its first look at a
   PR, this build re-opens once what an earlier build's loops handed at such an end within 14 days
-  (`fix.reopened`).
+  (`fix.reopened`), and only what was handed since the PR's records were imported: what Magnum handed before
+  a handover, a second one included, stays as it was.
 - **A colleague's change request.** A fixer of the factory's that judged a person's review body (one that requests
   changes or comments) to ask for nothing beyond its review's inline threads writes `no reply: asks for nothing`
   in its report, and the loop keeps that judgment by the review's id, for the text it read. Under `autofix =

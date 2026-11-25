@@ -35240,6 +35240,19 @@ skill versions); people add theirs to the sections before it, at the end of the 
     second decision. Test, failing under magnum's ledger in the compare: TestTheCompareDecidesOnTheFactorysLedger
     (rev-ann's change request after she waited: the factory's verdict starts a loop on it, each difference named;
     a second PR whose verdict magnum counts 2 open where both rules count 1 keeps that difference unexplained).
+  - The repair weighs only hand-offs at or after the PR work's import (the review of 5e8e2588, P3-2). A re-import
+    (the PR handed back to magnum, then over again) writes magnum's ledger into the row, its Repaired unset and its
+    Handed holding magnum's own hand-offs, so the first look weighed them against the factory's records of the
+    earlier flip, which match them only by chance (a cycle, then a failed loop with nothing pushed, before
+    magnum's hand-off, re-opened it). Now lookRepair takes a key only when it was handed at or after
+    pr_work.imported_at (a row with none weighs every key): every hand-off magnum made came before the import
+    that brought it, and every one of the factory's after. Chosen over keeping the mark across a re-import, which
+    leaves the case where this build's first look comes after the PR went back to magnum: the re-import's ledger
+    would be repaired then against the same records. The live repair is unchanged where the PR's work was imported
+    before the hand-offs it re-opens. Test, failing under the repair without the import's bound (the re-imported
+    ledger's every hand-off weighed, as its cleared mark let before): TestAReimportedLedgerReopensNoneOfMagnumsHandOffs
+    (an earlier flip's cycle and failed loop, magnum's three thread hand-offs after them, a re-import: none
+    re-opened, no fix.reopened, the ledger marked repaired).
 
 ## Learned rules
 

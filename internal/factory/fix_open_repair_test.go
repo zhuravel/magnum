@@ -120,3 +120,60 @@ func TestTheFirstLookReopensWhatALoopHandedAtAnEndForACause(t *testing.T) {
 		t.Errorf("the repair ran again: handed %v, events %+v", r.ledger().Handed, r.events(0, "fix.reopened"))
 	}
 }
+
+// A re-import (the PR handed back to magnum, then over to the factory
+// again) brings magnum's ledger, its repair mark unset, whose Handed holds
+// magnum's own hand-offs, made before the import. The repair weighs only
+// hand-offs at or after the PR work's import (the review of resolvereviews,
+// P3-2), so it re-opens none of them, though the factory's records of its
+// earlier flip (a cycle, then a loop that failed, nothing pushed) would
+// match them: they stay handed, no fix.reopened is written, and the ledger
+// is marked repaired. Mutant: the repair without the import's bound (the
+// re-imported ledger's every hand-off weighed, as its cleared mark let
+// before).
+func TestAReimportedLedgerReopensNoneOfMagnumsHandOffs(t *testing.T) {
+	r := newLookRig(t)
+	r.cfg.Factory.Fix = config.FactoryFixOff               // the look decides, and starts nothing
+	r.cycleWith("run-a", "r-review-a", r.clock.Now(), nil) // the factory's earlier flip: a loop that failed, nothing pushed
+	r.clock.Add(20 * time.Minute)
+	if err := r.reg.AppendEvent(r.ctx, 0, "fix.failed", registry.PhaseFail, "example/shop#7: its fix loop failed (the fixer's run failed)"); err != nil {
+		t.Fatal(err)
+	}
+	r.clock.Add(time.Minute)
+	r.look() // this build's first look of the earlier flip: nothing handed, the ledger marked repaired
+	if !r.ledger().Repaired {
+		t.Fatal("the first look left the ledger's repair mark unset")
+	}
+
+	r.clock.Add(time.Hour) // magnum fixes the PR again, and its loop hands rev-ann's threads
+	threads, keys := rowThreads(4322459000, 3, r.clock.Now().Add(-time.Hour))
+	handed := map[string]time.Time{}
+	for _, k := range keys {
+		handed[k] = r.clock.Now()
+	}
+	r.clock.Add(time.Hour) // handed over to the factory again
+	again := r.clock.Now()
+	r.fixes.mu.Lock()
+	r.fixes.owners[shopPR] = fixwork.FixOwner{Owner: fixwork.OwnerFactory, At: again, By: "magnum fix --handover"}
+	r.fixes.imports[shopPR] = FixImport{Ledger: &fixwork.Ledger{Since: flipAt, Handed: handed}}
+	r.fixes.mu.Unlock()
+	r.e.importFixes(r.ctx)
+	if w := r.work(r.w.ID); !w.FlippedAt.Equal(again) || w.Ledger.Repaired || len(w.Ledger.Handed) != len(keys) {
+		t.Fatalf("the work after the re-import: flipped %v, ledger %+v; want magnum's ledger of the new flip", w.FlippedAt, w.Ledger)
+	}
+	r.threads.set(7, threads...)
+	r.clock.Add(time.Minute)
+	r.look()
+	l := r.ledger()
+	for _, k := range keys {
+		if _, ok := l.Handed[k]; !ok {
+			t.Errorf("handed = %v: %s, magnum's hand-off before the re-import, was re-opened", l.Handed, k)
+		}
+	}
+	if evs := r.events(0, "fix.reopened"); len(evs) != 0 {
+		t.Errorf("fix.reopened %+v, want none", evs)
+	}
+	if !l.Repaired {
+		t.Error("the re-imported ledger's repair mark is unset after its first look")
+	}
+}
