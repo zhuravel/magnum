@@ -34807,6 +34807,17 @@ skill versions); people add theirs to the sections before it, at the end of the 
     nothing more. Rejected: carrying the off kinds in LocalCase, which the factory would fill when it chooses the
     roles, so no later than the first layer, while evalrun cannot read the factory's registry. Tests, failing first:
     TestAPublishedTasksRoundWaitsOnAMarkOfItsPRsWork, TestATasksRoundLaunchedWithAKindOffItsPRStartsNoPane.
+  - Rows for the seven mutants the review of 5e93b2b2 found surviving on their whole packages (P3-3), each failing
+    under its mutant on its whole package: TestAFixRoundWhoseRolesPredateAMarkDoesNotStart (a mark that lands between
+    a fix round's choice of roles and its start, before any cancel pass; mutant: roundOff cut from launchFixRound),
+    TestTheFactorysMarkAloneMarksTheLinkedTask (the factory's mark alone, asked or refused by magnum, marks the linked
+    task; mutant: markTasks on magnum's flags alone), TestMagnumsFlagReaderFailsClosedAndTheRoundWaits (the daemon's
+    reader of magnum's registry is an error when the kv read fails, and the fix round waits; mutant: that error read
+    as no flag), TestAPRWorksOwnMarkedTaskKeepsCodexOffItsRound (the PR work's own task_id, pr_links empty; mutant:
+    the join through pr_links alone), TestASecondRefusalOnAMarkedPRKeepsTheFirstMarkAndAsksNoMore (mutants: the first
+    mark not standing, MarkCodex overwriting it; and askCodexFlag's guard of a mark whose request went out cut), and
+    TestACodexMarkThatDoesNotParseIsACodexMark (internal/factory/registry; mutant: ParseCodexMark returning nil).
+    Tests only, with a hook on the fake magnum's Busy read (onBusy: between a round's choice of roles and its start).
 
 ## Learned rules
 
