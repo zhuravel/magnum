@@ -30419,6 +30419,10 @@ const DefaultDSN = "root:@tcp(127.0.0.1:3306)/?timeout=5s"
     come from the context passed to each method, or from callTimeout and
     dropTimeout when it has none.
 
+const SchemaVersionsMax = 10_000
+    SchemaVersionsMax bounds the versions one SchemaMigrationsIn asks about,
+    and so the rows it reads.
+
 
 VARIABLES
 
@@ -30519,6 +30523,15 @@ func (c *Client) Recreate(ctx context.Context, name string, g Guard) error
     so a retry is harmless; the server's defaults when it was gone). A refusal
     wraps ErrGuard and sends nothing to the server; a character set or collation
     that is not an identifier drops nothing.
+
+func (c *Client) SchemaMigrationsIn(ctx context.Context, dbName string, versions []string) (map[string]bool, error)
+    SchemaMigrationsIn returns which of versions dbName's Rails
+    schema_migrations holds, in one query: SELECT version … WHERE version
+    IN (…), LIMIT the number asked, each version a placeholder, never in
+    the statement's text. It asks about at most SchemaVersionsMax versions,
+    so it reads at most as many rows; more is an error and sends nothing,
+    as is a bad name. No versions asks nothing. A missing database or table
+    wraps ErrNotFound.
 
 func (c *Client) SchemaMigrationsMax(ctx context.Context, dbName string) (string, error)
     SchemaMigrationsMax returns MAX(version) from dbName's Rails

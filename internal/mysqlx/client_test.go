@@ -340,6 +340,74 @@ func TestSchemaMigrationsMaxRejectsBadName(t *testing.T) {
 	}
 }
 
+// SchemaMigrationsIn asks in one query which of the versions the database
+// holds: each version a placeholder, the rows bounded by the versions
+// asked; the answer names the ones it holds.
+func TestSchemaMigrationsInAsksForTheVersionsInOneQuery(t *testing.T) {
+	srv := &fakeServer{onQuery: func(string, []driver.NamedValue) ([]string, [][]driver.Value, error) {
+		return []string{"version"}, [][]driver.Value{{[]byte("20261014090000")}, {[]byte("20261021113000")}}, nil
+	}}
+	c := newFakeClient(t, srv)
+	want := []string{"20261014090000", "20261110120000", "20261021113000"}
+	got, err := c.SchemaMigrationsIn(context.Background(), "talkable_development__review1", want)
+	if err != nil || !reflect.DeepEqual(got, map[string]bool{"20261014090000": true, "20261021113000": true}) {
+		t.Fatalf("got %v, %v; want the two versions it holds", got, err)
+	}
+	qs := srv.queried()
+	if len(qs) != 1 {
+		t.Fatalf("%d queries, want one", len(qs))
+	}
+	if q := flat(qs[0].SQL); q != "SELECT version FROM `talkable_development__review1`.`schema_migrations` WHERE version IN (?, ?, ?) LIMIT ?" {
+		t.Fatalf("unexpected SQL: %s", q)
+	}
+	var args []any
+	for _, a := range qs[0].Args {
+		args = append(args, a.Value)
+	}
+	if !reflect.DeepEqual(args, []any{want[0], want[1], want[2], int64(3)}) {
+		t.Fatalf("args %v, want the versions and the limit 3", args)
+	}
+}
+
+// It asks about at most SchemaVersionsMax versions: one more is refused
+// with no query, none asks nothing, and a missing database or table is
+// ErrNotFound, as is not a bad name, which sends nothing either.
+func TestSchemaMigrationsInIsBounded(t *testing.T) {
+	srv := &fakeServer{onQuery: func(string, []driver.NamedValue) ([]string, [][]driver.Value, error) {
+		return []string{"version"}, nil, nil
+	}}
+	c := newFakeClient(t, srv)
+	ctx := context.Background()
+	many := make([]string, SchemaVersionsMax+1)
+	for i := range many {
+		many[i] = fmt.Sprintf("2026%010d", i)
+	}
+	if _, err := c.SchemaMigrationsIn(ctx, "talkable_development__review1", many); err == nil {
+		t.Fatal("asked about more versions than the bound")
+	}
+	if got, err := c.SchemaMigrationsIn(ctx, "talkable_development__review1", nil); err != nil || len(got) != 0 {
+		t.Fatalf("no versions = %v, %v; want none", got, err)
+	}
+	if _, err := c.SchemaMigrationsIn(ctx, "x`; DROP DATABASE y; --", many[:1]); err == nil {
+		t.Fatal("accepted an injection-shaped name")
+	}
+	if n := len(srv.queried()); n != 0 {
+		t.Fatalf("%d queries, want none", n)
+	}
+	if _, err := c.SchemaMigrationsIn(ctx, "talkable_development__review1", many[:SchemaVersionsMax]); err != nil {
+		t.Fatalf("the bound itself: %v", err)
+	}
+	if qs := srv.queried(); len(qs) != 1 || qs[0].Args[len(qs[0].Args)-1].Value != int64(SchemaVersionsMax) {
+		t.Fatalf("queries %d, want one with LIMIT %d", len(qs), SchemaVersionsMax)
+	}
+	gone := &fakeServer{onQuery: func(string, []driver.NamedValue) ([]string, [][]driver.Value, error) {
+		return nil, nil, &mysqldrv.MySQLError{Number: 1146, Message: "gone"}
+	}}
+	if _, err := newFakeClient(t, gone).SchemaMigrationsIn(ctx, "talkable_development__review1", many[:1]); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a missing table = %v, want ErrNotFound", err)
+	}
+}
+
 func TestDropIssuesQuotedDrop(t *testing.T) {
 	srv := &fakeServer{}
 	c := newFakeClient(t, srv)
