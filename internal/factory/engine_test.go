@@ -900,7 +900,6 @@ func (f *fakeRuntime) parked() []int64 {
 // answers releaseErr, or frees the task's reservation.
 type fakeCopies struct {
 	mu         sync.Mutex
-	guard      runtime.FixerGuard // the engine's check of the fixers (GuardFixers)
 	started    []string
 	stopped    []string
 	released   []int64
