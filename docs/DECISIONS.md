@@ -34860,6 +34860,12 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestANoteKeepsTheEffectBegunWithItsResult (internal/factory/registry);
     TestARefusedStageAgentAsksMagnumToFlagEachPROfItsTaskOnce now reads magnum's answers before it finds the effects
     settled. registry.NoteEffect is new (docs/API.md). No migration, no new key.
+  - A row pins the ask of a task marked before (the review of 10e3a009, P3-1): codexRefused's branch for a task
+    already marked is what asks for a PR the task was tied to after its first refusal, outside the publish (a PR work
+    that names it), and with that ask cut the whole factory package passed.
+    TestARefusedStageAgentOfAMarkedTaskTiedToAPRSinceAsksMagnumToFlagIt: a task Codex refused while it had no PR,
+    then named by a PR work, asks magnum to flag that PR at the next refusal of its stage agent, with that refusal's
+    role, run and head, and a third refusal asks nothing more. Test only.
 
 ## Learned rules
 

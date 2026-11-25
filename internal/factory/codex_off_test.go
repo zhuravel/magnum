@@ -1083,6 +1083,47 @@ func TestARefusedStageAgentOfATaskWithNoPRAsksMagnumNothing(t *testing.T) {
 	}
 }
 
+// A refused stage agent of a task marked never for Codex before (its first
+// refusal came while it had no PR) and tied to a PR since (a PR work that
+// names it) asks magnum to flag that PR at once, by the factory with the
+// refused role, run and head: the marked branch of codexRefused asks too,
+// not only the first mark, and once per task and PR, so a later refusal
+// asks nothing more.
+func TestARefusedStageAgentOfAMarkedTaskTiedToAPRSinceAsksMagnumToFlagIt(t *testing.T) {
+	r := newLocalFixRig(t, cleanRound)
+	task := r.task("PR-99078", registry.TaskActive, "investigate")
+	if err := r.reg.TransitionTask(r.ctx, task.ID, nil, "", func(u *registry.TaskUpdate) { u.Set("head_sha", headC) }); err != nil {
+		t.Fatal(err)
+	}
+	r.refuseTask(task, "r-cause-1")
+	if !r.reload(task.ID).CodexNever {
+		t.Fatal("the refused task is not marked never for Codex")
+	}
+	if reqs := r.codexRequests(); len(reqs) != 0 {
+		t.Fatalf("codex-flag requests %+v while the task has no PR, want none", reqs)
+	}
+	w, err := r.reg.EnsurePRWork(r.ctx, "example/shop", 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.reg.UpdatePRWork(r.ctx, w.ID, nil, "", func(u *registry.PRWorkUpdate) { u.Task(task.ID) }); err != nil {
+		t.Fatal(err)
+	}
+	r.rt.mu.Lock()
+	r.rt.events = nil // the first refusal was seen: the runtime hands each event once
+	r.rt.mu.Unlock()
+	r.refuseTask(task, "r-cause-2")
+	reqs := r.codexRequests()
+	if len(reqs) != 1 || reqs[0].Repo != "example/shop" || reqs[0].Number != 8 || reqs[0].By != "the factory" || reqs[0].Kind != config.KindCodex ||
+		reqs[0].Role != "fx-cause" || reqs[0].Run != "r-cause-2" || reqs[0].Head != headC {
+		t.Fatalf("codex-flag requests %+v, want one for example/shop#8 naming fx-cause's refused run r-cause-2 at %s", reqs, headC[:7])
+	}
+	r.refuseTask(task, "r-cause-3")
+	if reqs := r.codexRequests(); len(reqs) != 1 {
+		t.Fatalf("codex-flag requests %+v after another refusal, want the one", reqs)
+	}
+}
+
 // A task's request that cannot be written (magnum's registry refuses it)
 // is said once while it fails and goes out at a later tick, once, and
 // none after it, across a restart too.
