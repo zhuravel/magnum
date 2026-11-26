@@ -35800,6 +35800,17 @@ skill versions); people add theirs to the sections before it, at the end of the 
     B at its investigation with its Codex role fx-cause at work is stacked on a marked A; B's next pass rebuilds the
     run with the mark, quits B's Codex sessions, and runs the role as its Claude fallback, the Codex role getting no
     prompt more. Test only.
+  - The stack's merge changes B's copy as a claim's steps do (stacktask's review, P3-4). It waited while B's copy was
+    at work (copyIdle: a turn of B's agents in flight, you in one of B's panes), but no row pinned that, and its
+    fast-forward of B's branch asked no guard of the copy (slots.Guard: a person's agent or process in it, their
+    changes, a HEAD that moved), which every claim step asks. Now the fast-forward is Copies.FastForward: under the
+    copy's own lock, after the copy's guard (copySet.guard), the copy's checkout recorded at the merge after it. A
+    hold is a wait on the copy, as a claim's is, B's row naming it and the merge it holds; the merge is tried again
+    after claimBackoff (one to five minutes: stackWaits, as a QA reload's), so a person's console in the copy costs
+    no begin and fail rows each tick. The commit made before a hold is left unreferenced, and the next try makes
+    its own. Tests, failing first: TestAStackedTasksMergeWaitsWhileItsCopyIsAtWorkOrHeld (a turn in flight, you in
+    the pane, a person's process; the process moved B's branch under it) and TestTheFastForwardOfATasksCopyGoesThroughItsGuard
+    (no such method). docs/API.md (Copies) follows. No migration, no new key.
 
 ## Learned rules
 

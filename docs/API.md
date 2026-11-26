@@ -15814,6 +15814,7 @@ type ComparedPR struct {
 type Copies interface {
 	Claim(ctx context.Context, t registry.Task) (Copy, error)
 	Release(ctx context.Context, t registry.Task, reason string) error
+	FastForward(ctx context.Context, t registry.Task, c Copy, sha string) error
 	Free(ctx context.Context) (int, error)
 	Reserved(ctx context.Context) ([]Reservation, error)
 	ClaimFix(ctx context.Context, w registry.PRWork) (FixCheckout, error)
@@ -15851,7 +15852,10 @@ type Copies interface {
     fix_open_base.go, fetch into it), its release (a per-PR checkout's removal)
     and the checkouts the PRs' fix work holds. Before QA starts a copy's server,
     SchemaBehind reads how its development database lacks the code's migrations,
-    and ResetDB reloads its databases (copies_schema.go).
+    and ResetDB reloads its databases (copies_schema.go). FastForward moves a
+    task's branch in its copy to a commit of the factory's own on top of its
+    head (a stacked task's merge of its base, stack.go) after the copy's guard,
+    as a claim's steps do.
 
 func NewCopies(cfg *config.Config, sm *slots.Manager, st *store.Store, git *gitx.Client, run execx.Runner, my CopyDatabases,
 	panes func(context.Context) (herdr.Snapshot, error), owner func(context.Context, registry.Task) (store.PR, error),

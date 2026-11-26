@@ -60,6 +60,41 @@ func TestTheCopiesGuardSeesYourPaneThatSharesAFactoryPanesID(t *testing.T) {
 	}
 }
 
+// The factory's fast-forward of a task's branch in its copy (a stacked
+// task's merge of its base) goes through the copy's guard, as a claim's
+// steps do: your console in the copy holds it, and the branch stays where it
+// is; once you leave, the branch moves to the commit, and the copy's
+// checkout is recorded there, so the next guard sees no drift.
+func TestTheFastForwardOfATasksCopyGoesThroughItsGuard(t *testing.T) {
+	r := newCopiesRig(t, 1)
+	task := r.branchTask("PR-1")
+	c := r.claim(task)
+	head := r.gitIn(c.Path, "rev-parse", "HEAD")
+	merge := r.gitIn(c.Path, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "the factory's merge")
+	r.yourHerdr.pane("w1", "w1:p2", filepath.Join(c.Path, "app"), "", herdr.Process{PID: 77, Name: "ruby", Cmdline: "bin/rails console"})
+
+	err := r.c.FastForward(r.ctx, task, c, merge)
+	if h, ok := slots.AsHold(err); !ok || h.Reason != slots.HoldForegroundProcess {
+		t.Fatalf("FastForward = %v, want the guard's hold for your console", err)
+	}
+	if got := r.gitIn(c.Path, "rev-parse", "HEAD"); got != head {
+		t.Fatalf("the copy at %s under your console, want its branch kept at %s", got, head)
+	}
+
+	r.yourHerdr.mu.Lock()
+	r.yourHerdr.snap = herdr.Snapshot{}
+	r.yourHerdr.mu.Unlock()
+	if err := r.c.FastForward(r.ctx, task, c, merge); err != nil {
+		t.Fatalf("FastForward = %v once you left", err)
+	}
+	if got, branch := r.gitIn(c.Path, "rev-parse", "HEAD"), r.gitIn(c.Path, "branch", "--show-current"); got != merge || branch != task.Branch {
+		t.Fatalf("the copy at %s on %q, want %s on its branch %s", got, branch, merge, task.Branch)
+	}
+	if sl := r.slot(c.Name); store.Deref(sl.CheckedOutSHA) != merge {
+		t.Fatalf("%s's checkout recorded at %q, want the fast-forward's %s", c.Name, store.Deref(sl.CheckedOutSHA), merge)
+	}
+}
+
 // A pane of the factory's herdr session in a copy that no session row of
 // the factory's names (someone opened it there) holds the copy; the shell a
 // parked session left in it does not.

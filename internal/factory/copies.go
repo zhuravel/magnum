@@ -735,6 +735,34 @@ func (c *copySet) guard(ctx context.Context, t registry.Task, pr store.PR, sl st
 	return c.slots.Guard(ctx, sl)
 }
 
+// FastForward moves task t's branch in copy cp to sha, a commit of the
+// factory's own on top of its head (a stacked task's merge of its base,
+// stack.go), as a claim's steps change a copy: under the copy's own lock,
+// after the copy's guard (guard: no factory pane works in it, and magnum's
+// slot guard lets it go, so a person's agent or process in it holds it with
+// a slots.ErrHold), its checkout recorded at sha after (ownHead).
+func (c *copySet) FastForward(ctx context.Context, t registry.Task, cp Copy, sha string) error {
+	sl, err := c.st.SlotByName(ctx, cp.Name)
+	if err != nil {
+		return fmt.Errorf("fast-forward in %s: %w", cp.Name, err)
+	}
+	cp.Path = cmp.Or(cp.Path, sl.Path)
+	pr, err := c.owner(ctx, t)
+	if err != nil {
+		return fmt.Errorf("fast-forward in %s: %w", cp.Name, err)
+	}
+	unlock := c.lockCopy(cp.Name)
+	defer unlock()
+	if err := c.guard(ctx, t, pr, sl, cp); err != nil {
+		return err
+	}
+	if err := c.git.FastForward(ctx, cp.Path, sha); err != nil {
+		return err
+	}
+	_, _, err = c.ownHead(ctx, t, sl, cp)
+	return err
+}
+
 // ownHead reads the copy's HEAD and branch and, when HEAD is the tip of the
 // task's own branch, records it as the copy's checkout (checked_out_sha):
 // the factory's work, as magnum's checkouts are magnum's, which the branch

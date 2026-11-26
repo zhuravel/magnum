@@ -1014,6 +1014,12 @@ type fakeCopies struct {
 	// onStart runs at each StartServer, after its record (a test's server
 	// log).
 	onStart func(c Copy)
+	// The fast-forwards of a task's branch (stack_test.go): ffs name each
+	// ("<copy> <sha>"), ffErrs are what the next ones return, one each (nil
+	// once they run out), and ff moves the branch (nil: this rig moves none).
+	ffs    []string
+	ffErrs []error
+	ff     func(ctx context.Context, c Copy, sha string) error
 }
 
 // copiesLog is what the fake copies were asked to do so far: the servers

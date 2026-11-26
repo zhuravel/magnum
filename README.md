@@ -6729,13 +6729,16 @@ card's diff and conflicts, and the publish. At B's next pass past its coding sta
 flight, B's head must hold A's settled head: a clean merge is the factory's own commit in B's copy (merge-tree and
 commit-tree in a repository of its own, by the bot of the repository's fixer App, the watch's `fix_identity`, as
 its author and committer, as the fix lane's merge of a parent is, never your login: the commit is unsigned, and an
-unsigned commit under your name, beside your signed ones, would not be yours; then the copy fast-forwarded: a
-`stack` step with begin, ok and fail events), and B's coding stage then runs the factory's proof and precheck at
-the merge with no writer turn (a failure there is the writer's, its prompt naming the merge); a conflict goes to
-B's writer, whose prompt names A, its head to merge (`git merge <sha>`, never A's branch), the conflicted files and
-both plans, bounded as a merge of the base is. With no fixer App (a watch without `fix_identity`) the factory
-commits no merge: a clean merge is B's writer's turn too, its prompt naming the commit and that it merges with no
-conflict. The local review then takes the merge as a merge of the base, its trusted second parent A's
+unsigned commit under your name, beside your signed ones, would not be yours; then the copy fast-forwarded through
+the copy's guard, as a claim's steps change a copy: a `stack` step with begin, ok and fail events), and B's coding
+stage then runs the factory's proof and precheck at the merge with no writer turn (a failure there is the
+writer's, its prompt naming the merge); a conflict goes to B's writer, whose prompt names A, its head to merge
+(`git merge <sha>`, never A's branch), the conflicted files and both plans, bounded as a merge of the base is. The
+merge waits while B's copy is at work (a turn of B's agents in flight there, or you in one of B's panes) or the
+copy's guard holds it (a person's agent or process in the copy, tried again after a backoff, from a minute up to
+five), and B's row names what holds it (`… (PR-12346 merges PR-12345's head abc1234abc12 then)`). With no fixer
+App (a watch without `fix_identity`) the factory commits no merge: a clean merge is B's writer's turn too, its
+prompt naming the commit and that it merges with no conflict. The local review then takes the merge as a merge of the base, its trusted second parent A's
 head from `stack.json`: a clean merge gets no round, a resolved conflict the narrow round, anything else a full
 one. A later move of A's settled head (a new card after a send back, A's merge of the base, A's push) reaches B the
 same way at its next pass; B's card is stale until then, and a push on it is refused and the card drawn again. A

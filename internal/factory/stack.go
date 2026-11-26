@@ -560,9 +560,14 @@ func (e *Engine) stackPass(ctx context.Context, t registry.Task, st config.Facto
 		return false, err
 	}
 	if has {
+		delete(e.stackWaits, t.ID)
 		return false, e.stackHeld(ctx, t, dir, rec, target)
 	}
-	if err := e.copyIdle(ctx, t); err != nil {
+	if w, ok := e.stackWaits[t.ID]; ok && e.now().Before(w.next) { // the copy's guard held the merge: the next try after its backoff
+		e.waitOn(ctx, t, waitCopy, w.what)
+		return false, heldError{who: waitCopy, what: w.what}
+	}
+	if err := e.copyIdle(ctx, t); err != nil { // a turn of t's agents in flight in its copy, or you in one of its panes
 		if h, ok := errors.AsType[heldError](err); ok {
 			e.waitOn(ctx, t, h.who, h.what+" ("+TaskKey(t)+" merges "+name+" then)")
 		}
@@ -676,6 +681,7 @@ func (e *Engine) mergeIntoStacked(ctx context.Context, t registry.Task, c Copy, 
 	if err != nil {
 		return err
 	}
+	delete(e.stackWaits, t.ID)
 	if len(conflicts) > 0 || merge == "" {
 		return e.stageFailed(ctx, t, e.mergeTheStack(ctx, t, rec, target, name, conflicts, noBot))
 	}
@@ -713,8 +719,10 @@ func (e *Engine) stackSigner(t registry.Task) (who gitx.Signature, why string) {
 // repository's fixer App's bot: stackSigner), the commit, in a repository
 // of the factory's own whose objects are the copy's (IsolatedWrite: no
 // attribute, hook or merge driver of the copy's), then the copy's branch
-// fast-forwarded to it. A conflict commits nothing and is returned for the
-// writer; so does a clean merge with no who (merge "").
+// fast-forwarded to it through the copy's guard, as a claim's steps change
+// a copy (Copies.FastForward: a person's agent or process in it holds it,
+// a wait: stackCopyHeld). A conflict commits nothing and is returned for
+// the writer; so does a clean merge with no who (merge "").
 func (e *Engine) stackMerge(ctx context.Context, t registry.Task, c Copy, target, name string, who *gitx.Signature) (merge string,
 	conflicts []string, err error) {
 	git := e.d.Git
@@ -729,12 +737,15 @@ func (e *Engine) stackMerge(ctx context.Context, t registry.Task, c Copy, target
 		return err
 	})
 	if err == nil && merge != "" {
-		err = git.FastForward(ctx, c.Path, merge)
+		err = e.d.Copies.FastForward(ctx, t, c, merge)
 	}
 	switch {
 	case err != nil:
 		e.event(ctx, t.ID, "stack", registry.PhaseFail, fmt.Sprintf("the merge of %s into %s: %s", name, t.Branch,
 			textx.Clip(textx.FirstLine(err.Error()), 300)))
+		if what := claimWaitWhat(err); what != "" { // the copy's guard held it
+			return "", nil, e.stackCopyHeld(ctx, t, name, what)
+		}
 		return "", nil, err
 	case len(conflicts) > 0:
 		e.event(ctx, t.ID, "stack", registry.PhaseOK, fmt.Sprintf("%s conflicts with %s in %s: the writer merges it", name, t.Branch,
@@ -747,6 +758,21 @@ func (e *Engine) stackMerge(ctx context.Context, t registry.Task, c Copy, target
 	}
 	e.event(ctx, t.ID, "stack", registry.PhaseOK, fmt.Sprintf("merged %s into %s with no conflict: the head is %s", name, t.Branch, short(merge)))
 	return merge, nil, nil
+}
+
+// stackCopyHeld is the wait of stacked task t whose merge of its base (named
+// name) the copy's guard held (what: claimWaitWhat's words, a person's agent
+// or process in the copy, a factory pane in it): the task waits on the copy,
+// as a claim the guard holds does, and its next pass tries the merge again
+// only after a backoff (claimBackoff, stackWaits), so a hold costs it no
+// event each tick.
+func (e *Engine) stackCopyHeld(ctx context.Context, t registry.Task, name, what string) error {
+	w := e.stackWaits[t.ID]
+	w.what, w.tries = what+" ("+TaskKey(t)+" merges "+name+" then)", w.tries+1
+	w.next = e.now().Add(claimBackoff(w.tries))
+	e.stackWaits[t.ID] = w
+	e.waitOn(ctx, t, waitCopy, w.what)
+	return heldError{who: waitCopy, what: w.what}
 }
 
 // mergeTheStack sends stacked task t back to its coding stage to merge

@@ -182,10 +182,13 @@ type Copy = runtime.Copy
 // (a per-PR checkout's removal) and the checkouts the PRs' fix work holds.
 // Before QA starts a copy's server, SchemaBehind reads how its development
 // database lacks the code's migrations, and ResetDB reloads its databases
-// (copies_schema.go).
+// (copies_schema.go). FastForward moves a task's branch in its copy to a
+// commit of the factory's own on top of its head (a stacked task's merge
+// of its base, stack.go) after the copy's guard, as a claim's steps do.
 type Copies interface {
 	Claim(ctx context.Context, t registry.Task) (Copy, error)
 	Release(ctx context.Context, t registry.Task, reason string) error
+	FastForward(ctx context.Context, t registry.Task, c Copy, sha string) error
 	Free(ctx context.Context) (int, error)
 	Reserved(ctx context.Context) ([]Reservation, error)
 	ClaimFix(ctx context.Context, w registry.PRWork) (FixCheckout, error)
@@ -731,6 +734,10 @@ type Engine struct {
 	// lists them). The loop's own.
 	qaReloadWaits   map[int64]qaReloadWait
 	qaSchemaRepairs map[int64]int
+	// stackWaits are the stacked tasks whose merge of their base the copy's
+	// guard held, by task: the next try after a backoff, as a QA reload's
+	// (stack.go: stackCopyHeld). The loop's own.
+	stackWaits map[int64]qaReloadWait
 
 	// run is Deps.Run behind the deny list (Guard). The factory's checks of
 	// a task's head (its proof and its precheck) run off the loop, one per
@@ -943,6 +950,7 @@ func New(d Deps) *Engine {
 		agentRuns:     map[int64]*agentsRun{},
 		qaSessions:    map[int64]*qaSession{},
 		qaReloadWaits: map[int64]qaReloadWait{},
+		stackWaits:    map[int64]qaReloadWait{},
 		run:           Guard(d.Run, d.Config),
 		checks:        map[int64]*headCheck{},
 		checkNotes:    map[int64]string{},
