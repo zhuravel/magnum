@@ -14,6 +14,7 @@ import (
 	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/factory/runtime"
+	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
 )
@@ -66,9 +67,16 @@ func (tt *talkTest) task(t *testing.T, key, state string) registry.Task {
 // in pane, as Runtime.Talk leaves it.
 func (tt *talkTest) liaison(t *testing.T, task registry.Task, name, pane string) {
 	t.Helper()
+	seedLiaison(t, tt.ctx.Layout, task, name, pane)
+}
+
+// seedLiaison puts task's liaison in the factory's agents store of layout:
+// its live session named name in pane, as Runtime.Talk leaves it.
+func seedLiaison(t *testing.T, layout paths.Layout, task registry.Task, name, pane string) {
+	t.Helper()
 	ctx := context.Background()
-	storetest.Seed(t, tt.ctx.Layout.FactoryAgentsDB())
-	st, err := store.Open(tt.ctx.Layout.FactoryAgentsDB())
+	storetest.Seed(t, layout.FactoryAgentsDB())
+	st, err := store.Open(layout.FactoryAgentsDB())
 	if err != nil {
 		t.Fatal(err)
 	}

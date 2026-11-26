@@ -117,6 +117,8 @@ var factoryKeyHelp = []struct {
 		{"d", "on a row with a PR: you did on GitHub what its fixer left you, as the board's d (y/N): back to reviewed, no review runs"},
 		{"z", "on a row with a PR: snooze its automatic reviews for 2h, or lift the snooze (y/N)"},
 		{"M U", "on a row with a PR: mute its automatic reviews, unmute them (y/N); a task's PR's question says what it does to its fix loop"},
+		{"T", "on a task's row: talk with its liaison, the agent that explains the task and acts on your word, as magnum factory talk " +
+			"(y/N): the daemon starts it or finds it, then you step into its pane; not on a done task, nor on your PR's row"},
 		{"/", "filter the rows by key, title, repository or PR number as you type: enter keeps it, esc clears it"},
 		{"O", "the owner scope, the board's O: every owner, each one alone (daemon.default_repo's first), every one again; both screens open in the one you left (the walk a ignores it and the filter)"},
 		{reportKey, "the fixer's report (claude-fix.md) in the pager, on a row whose fix loop left you items, else QA's summary.md (asks nothing); " +
@@ -152,6 +154,7 @@ var factoryKeyHelp = []struct {
 		{"d", "the diff"},
 		{"+ −", "on a published or a done task's card: rate the task, then a digit says why (1 the cause and the fix, 2 how much it changed, " +
 			"3 how it followed my words, 4 the tests, 5 the time it took me) and esc skips the reason; asks nothing: rating again stores a new rating"},
+		{"T", "talk with the task's liaison, as on home (y/N)"},
 		{"x", "drop: stop its agents, free its copy, keep the branch (y/N)"}, {"o", "step into its pane, or follow what the factory runs for it (OUTPUT names it; ctrl-c, then q, comes back); with neither, it says why nothing opens"},
 		{"b t", "its PR, its Jira issue in the browser (asks nothing)"},
 		{reportKey, "the report of magnum's fixer, when its fix loop left you items, else QA's summary.md where A is offered (asks nothing)"},

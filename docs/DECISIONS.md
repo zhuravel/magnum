@@ -35756,9 +35756,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
   `TestTheLiveRepairDecidesQAFromTheWalkThatStopped` and
   `TestAQAStopTheLiveRepairCannotTakeStaysYours` in internal/factory; the rows that pinned the old words now want the
   why, and `TestTheWalkerGetsTheBrowserTheRunAndTheAcceptanceChecks` the prompt's words on the cap.
-- **The factory screen's own actions show on their rows and in the chips, and a plan's question is never lost to a
-  stray key or a refresh** (2026-11-26, the operator's live case: "IMO tui lacks visibility of what's happening, and
-  hence I don't trust it much"; he approved the screen-visibility design's parts in order, this is part 1, its B1 and
+- **The factory screen's own actions show on their rows and in the chips, a plan's question is never lost to a
+  stray key or a refresh, and `T` talks with a task's liaison** (2026-11-26, the operator's live case: "IMO tui lacks
+  visibility of what's happening, and hence I don't trust it much"; `T` from his question the same day, as the
+  round's amendment; he approved the screen-visibility design's parts in order, this is part 1, its B1 and
   B4.1; reverses "Home's rows draw none" in "The factory screen's E deploys a row's PR to staging…" for the screen's
   own actions, and, for a plan's question, "any other key cancels" in "The factory screen is its own screen over a
   narrow adapter" and the plan's question dropped by `cardGone`, `rebind` and `rebindReady`). He pressed `E` on a
@@ -35817,6 +35818,19 @@ skill versions); people add theirs to the sections before it, at the end of the 
     plan's question keeps (`factoryQuestion.logID`) for `ActionLog.endPlan`; every drop goes through
     `factoryBar.dropPlan`, which logs its words and ends the plan's entry. A plan of replies replaced because you
     changed them says `dropped, you changed the replies`.
+  - *The liaison's key.* The operator works from the screen and never knew the liaison exists: it was reachable only
+    through `magnum factory talk <task>` (its slice 1 left the screen's key to a slice 2 that never came). `T`, which
+    no view of the screen used, on a task's row on home and on its task card asks `Talk with PR-12345's liaison? It
+    starts one Claude agent for this task in the factory's session, or finds the one already there` (wrapped), and
+    `y` runs `FactoryActions.Talk` off the screen's loop (the row's mark: `sending talk 0:12`): the cli's
+    `factoryActions.Talk` sends the command's request (`ReqTalk`, the screen's surface, `factoryTalkWait`) and, once
+    the daemon answered, steps into the liaison's pane as `Open` steps into a task's (`liaisonTarget`, `focusPane`,
+    `revealSession`). A pane it cannot focus, or a terminal it cannot bring forward, is said in the answer and fails
+    nothing, as the command exits 0 then: the liaison talks all the same. A done task (home's DONE TODAY, its card)
+    is refused before any question with the command's words (`PR-12302 is done: a task that ended has no liaison to
+    talk with`); a stopped task has no row, and a failed one the daemon refuses with the same words after the `y`. A
+    row of your PR has no task: `T` says so and asks nothing, and its card's hints offer none; a task's card offers
+    `T talk`, and `?` lists it on home and on the task card.
   Rejected: `n` and `esc` holding the plan as well (a no would then never drop anything, and the held list would
   fill); a held-again plan taking a new 10 minutes (the daemon's wait runs from the plan's answer, and P's `y` binds
   nothing of its plan); dropping a plan's question on a refresh that keeps its row and PR (the operator lost the
@@ -35831,7 +35845,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
   keeping no row), `TestADroppedPlanLeavesItsRowALineForTenMinutes` (mutant: a note that never ends),
   `TestAFailedRowActionLeavesItsRowARedLine` (mutant: a refusal drawn dim), `TestADeployLeftQueuedMarksItsRow`
   (mutant: no queued note), `TestARowMarkKeepsTheRowOneLine` at 100 and 140 columns (mutant: the long words in any
-  column) and the golden `held-140.txt` (`TestFactoryHomeWithAHeldPlanAt140`) in internal/tui;
+  column) and the golden `held-140.txt` (`TestFactoryHomeWithAHeldPlanAt140`), `TestTOnATaskRowAsksThenTalksWithItsLiaison`
+  (mutant: `T` talking at once, unasked), `TestTRefusesADoneTask` (mutant: no refusal of a done task) and
+  `TestNoTOnAPRRowWithoutATask` (mutant: `T` asking on your PR's row) in internal/tui, and
+  `TestTheScreensTalkSendsTheTalkRequestAndStepsIntoTheLiaison` (mutant: no step into the liaison's pane) in
+  internal/cli;
   `TestFactoryEOnAHomeRowChoosesTheEnvsThenDeploysAfterThePlan` now wants `n`'s drop words, and
   `TestTheMenuListsFixCIAndAsksTheSameQuestion` the held plan asked again with no second plan after a click.
 

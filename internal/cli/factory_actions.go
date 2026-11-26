@@ -258,6 +258,43 @@ func (a *factoryActions) Open(ctx context.Context, taskID int64) (tui.ActionResu
 	return tui.ActionResult{Text: text}, nil
 }
 
+// Talk is the screen's T on a task's row or card, as `magnum factory talk`:
+// the talk request with the screen as its surface and the command's wait
+// (factoryTalkWait: the daemon starts an agent), then, once the daemon
+// answered, the step into the liaison's pane as Open steps into a task's
+// agent: herdr focuses it on the factory's session (liaisonTarget), and the
+// terminal on that session comes to the front. A refusal is the daemon's
+// words; a talk not answered yet steps into nothing and says so. A step that
+// fails is said in the answer, which is no failure: the liaison talks all
+// the same, as the command exits 0 then.
+func (a *factoryActions) Talk(ctx context.Context, taskID int64) (tui.ActionResult, error) {
+	q, running, err := a.request(ctx, factory.ReqTalk, factory.TalkPayload{TaskID: taskID, Surface: screenSurface}, factoryTalkWait)
+	if err != nil {
+		return tui.ActionResult{}, err
+	}
+	res, err := outcome(q, running)
+	if err != nil || q.State != registry.RequestDone {
+		return res, err
+	}
+	target, err := liaisonTarget(ctx, a.c, taskID)
+	if err == nil {
+		err = a.focusPane(ctx, target)
+	}
+	if err != nil {
+		res.Text += fmt.Sprintf("\ncould not focus the liaison's pane in the %s herdr session: %v", a.c.Config.FactoryHerdr().Name, err)
+	}
+	out, rerr := a.revealSession(ctx)
+	switch {
+	case rerr != nil:
+		res.Text += fmt.Sprintf("\nbringing the terminal to the front failed: %v (fix [terminal] in config.toml)", rerr)
+	case err == nil && out != "":
+		res.Text += "\nyou're in the pane of the liaison; " + out
+	case err == nil:
+		res.Text += "\nyou're in the pane of the liaison"
+	}
+	return res, nil
+}
+
 // OpenBrowser opens url in the browser, the screen's b (the task's PR) and
 // t (its Jira issue), with the board's opener on the factory commands'
 // runner: no registry of the board's is opened for it, and nothing is

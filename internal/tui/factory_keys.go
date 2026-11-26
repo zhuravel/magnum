@@ -623,6 +623,34 @@ func prFixOffVerb(pr FactoryPR) string {
 	return "fix off"
 }
 
+// talkKey is T on task id's row (home's) or its task card: its liaison, as
+// `magnum factory talk <task>` (FactoryActions.Talk: the daemon starts the
+// liaison or finds it, then the screen steps into its pane), behind y/N.
+// A done task is refused with the command's words before anything is
+// asked (the daemon refuses a stopped or failed one, which home does not
+// tell apart); a row of your PR has no task, and no liaison.
+func (m *factoryModel) talkKey(id int64) tea.Cmd {
+	r, onHome := m.row(id)
+	key := m.taskKey(id)
+	switch {
+	case id <= 0 || r.yourPR():
+		return m.note("T talks with a task's liaison: " + key + " is a PR with no task")
+	case onHome && r.Group == GroupDone:
+		return m.note(key + " is done: a task that ended has no liaison to talk with")
+	case m.act == nil:
+		return m.note(noActions)
+	}
+	act := m.act
+	was := m.bar.asking
+	cmd := m.ask(&factoryFollow{kind: followTask, task: id}, onRow(id, "talk"),
+		"Talk with "+key+"'s liaison? It starts one Claude agent for this task in the factory's session, or finds the one already there",
+		func(ctx context.Context) (ActionResult, error) { return act.Talk(ctx, id) })
+	if q := m.bar.asking; was == nil && q != nil {
+		q.label, q.wrap = "Talk with "+key+"'s liaison", true
+	}
+	return cmd
+}
+
 // stepIn steps into the pane of the task (asks nothing, spec 9.D).
 func (m *factoryModel) stepIn(task int64) tea.Cmd {
 	if m.act == nil {
@@ -686,6 +714,10 @@ func (m *factoryModel) homeKey(k string) (tea.Cmd, bool) {
 	case "E":
 		if r, ok := m.selectedRow(); ok {
 			return m.stagingKey(r), true
+		}
+	case "T":
+		if r, ok := m.selectedRow(); ok {
+			return m.talkKey(r.ID), true
 		}
 	case "r", "R", "z", "M", "U":
 		if r, ok := m.selectedRow(); ok {
@@ -1560,6 +1592,10 @@ func (m factoryModel) taskCard() TaskCard {
 		c.Hints = slices.Insert(c.Hints, max(len(c.Hints)-2, 0), hint{"K", "stop magnum"})
 	}
 	c.Hints = slices.Insert(c.Hints, max(len(c.Hints)-2, 0), m.undoHints(r, !c.Retry)...) // before esc and ?
+	// T talks with the task's liaison, which a task that ended has none of (talkKey).
+	if m.act != nil && r.Group != GroupDone {
+		c.Hints = slices.Insert(c.Hints, max(len(c.Hints)-2, 0), hint{"T", "talk"})
+	}
 	if deployFirst {
 		c.Hints = slices.Insert(c.Hints, min(1, len(c.Hints)), e)
 	}
@@ -1690,6 +1726,8 @@ func (m *factoryModel) taskCardKey(k string) (tea.Cmd, bool) {
 		return m.note("x drops a task: " + m.taskKey(task) + " is your PR (K stops magnum's loop)"), true
 	case r.yourPR() && k == "d": // your PR has no diff of the factory's: d marks what its fixer left done
 		return m.doneKey(r, followPR), true
+	case k == "T":
+		return m.talkKey(task), true
 	}
 	switch k {
 	case "a": // the walk's next card; off a walk, its first

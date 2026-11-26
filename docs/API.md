@@ -41743,6 +41743,11 @@ type FactoryActions interface {
 	// finishes, none starts after it, and the stage ends as at the round
 	// limit (the task card's S, as `magnum factory finish-review`).
 	FinishReview(ctx context.Context, taskID int64) (ActionResult, error)
+	// Talk starts the liaison of a task, or finds it, and steps into its
+	// pane: T on a task's row or its task card, as `magnum factory talk`
+	// (the same request and wait, then the step in as Open's). The screen
+	// asked y/N first.
+	Talk(ctx context.Context, taskID int64) (ActionResult, error)
 }
     FactoryActions are the screen's requests to the factory. Each runs from a
     command on the screen's context; the ones that change something return what

@@ -153,6 +153,25 @@ type fakeFactoryActions struct {
 	rateErr   error
 	rateText  string                  // Rate's answer; empty: a default one
 	started   func(text, kind string) // the source learns of the new task
+	talks     []int64                 // the tasks Talk was asked for
+	talkErr   error                   // Talk's refusal, when set
+}
+
+func (a *fakeFactoryActions) Talk(_ context.Context, task int64) (ActionResult, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.talks = append(a.talks, task)
+	if a.talkErr != nil {
+		return ActionResult{}, a.talkErr
+	}
+	return ActionResult{Text: "the liaison talks in pane p_9 of the factory's herdr session\nyou're in the pane of the liaison"}, nil
+}
+
+// talked is the tasks Talk was asked for, in order.
+func (a *fakeFactoryActions) talked() []int64 {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Clone(a.talks)
 }
 
 func (a *fakeFactoryActions) Start(_ context.Context, text, kind, repo string, wordsOnly bool) (ActionResult, error) {
@@ -334,13 +353,14 @@ func (a *fakeFactoryActions) FinishReview(_ context.Context, task int64) (Action
 
 // calls counts the requests that change something (starts, answers,
 // decisions, stops, retries, ratings, QA's accepts, the ends of local
-// reviews, magnum's fix, fix off and abort, and the board's row actions on
-// PRs).
+// reviews, magnum's fix, fix off and abort, the board's row actions on
+// PRs, and the talks with a liaison).
 func (a *fakeFactoryActions) calls() int {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return len(a.starts) + len(a.answers) + len(a.decides) + len(a.stops) + len(a.retries) + len(a.acceptsQA) + len(a.finishes) +
-		len(a.fixes) + len(a.fixOffs) + len(a.aborts) + len(a.prActs) + len(a.rates) + len(a.ciFixes) + len(a.callPosts) + len(a.dones)
+		len(a.fixes) + len(a.fixOffs) + len(a.aborts) + len(a.prActs) + len(a.rates) + len(a.ciFixes) + len(a.callPosts) + len(a.dones) +
+		len(a.talks)
 }
 
 // testClock is the screen's clock in tests: fixed until a test moves it.
