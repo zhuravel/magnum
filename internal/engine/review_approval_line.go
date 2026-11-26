@@ -25,7 +25,8 @@ package engine
 // after the post and stay on the status comment alone. Silent, as the
 // status comment's line is: both author lists, every watch filter (a
 // forced round's included), a draft, a muted PR, the operator's or the
-// login's own PR, a head the login approved, a post-merge review, an eval
+// login's own PR, a head the login approved (on GitHub, or by an approval
+// of magnum's as the login that stands on it), a post-merge review, an eval
 // replay and a dry run.
 
 import (
@@ -74,7 +75,8 @@ func (e *Engine) planReviewApprovalLine(ctx context.Context, job *roundJob, rs *
 // run or the operator's own PR, nor where the status comment's line is
 // silent for the PR: the author lists (authorRefusal), a draft or a muted
 // PR (prStateRefusal), the watch's filters (watchRefusal, a forced round's
-// included), the login's own PR and a head the login approved on GitHub.
+// included), the login's own PR, a head the login approved on GitHub, and
+// one an approval of magnum's as the login stands on (approvalStandsOn).
 func (e *Engine) reviewApprovalLineDue(ctx context.Context, job *roundJob, rs *roundSetup, dryRun bool) (text string, asLogin bool) {
 	pr := job.pr
 	if job.postMerge || job.evalHead != "" || dryRun || e.ownPR(pr) || !e.approvalPath(job, rs) {
@@ -95,10 +97,27 @@ func (e *Engine) reviewApprovalLineDue(ctx context.Context, job *roundJob, rs *r
 	if id := e.cfg.AutoApproveFor(c.Repo); id != nil {
 		login = id.Login
 	}
-	if login != "" && (github.SameAccount(github.Account(deref(pr.AuthorLogin), deref(pr.AuthorType)), login) || loginApproved(pr, login)) {
+	if login != "" && (github.SameAccount(github.Account(deref(pr.AuthorLogin), deref(pr.AuthorType)), login) || loginApproved(pr, login) ||
+		e.approvalStandsOn(ctx, pr, login)) {
 		return "", false
 	}
 	return reviewApprovalText(f.public, login), login != ""
+}
+
+// approvalStandsOn reports whether an approval of magnum's as login may
+// stand on pr's head as the registry has it (approvalStands of the PR's
+// latest automatic approval, which the operator's A records too), as the
+// status comment's line weighs it: GitHub's latest reviews may not list it
+// yet. A read that fails counts as one, so the review says nothing it
+// cannot tell, as for a file list magnum cannot read.
+func (e *Engine) approvalStandsOn(ctx context.Context, pr store.PR, login string) bool {
+	latest, err := e.st.LatestAutoApprovals(ctx, []int64{pr.ID})
+	if err != nil {
+		e.log.Warn("read a PR's automatic approvals for its review's line; the review says nothing of its approval", "pr", pr.ID, "err", err)
+		return true
+	}
+	a, ok := latest[pr.ID]
+	return ok && approvalStands(&a, pr.HeadSHA, login)
 }
 
 // reviewApprovalLineFor is the pipeline's ApprovalLine of text, decided at

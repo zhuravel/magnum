@@ -440,3 +440,50 @@ func TestTheLoginsOwnPRKeepsTheReviewSilent(t *testing.T) {
 		t.Fatalf("review's line = %q, want none: the PR is alice's own", got)
 	}
 }
+
+// An approval of magnum's as the login that stands on the head as the
+// registry has it (the operator's A, recorded as an automatic approval),
+// which GitHub's latest reviews do not list yet, keeps the review silent,
+// as it keeps the status comment (approvalStands): the line a round of the
+// head decides at its dispatch is none while one is posted or stands, and
+// back once it is withdrawn.
+func TestAnApprovalThatStandsOnTheHeadKeepsTheReviewSilent(t *testing.T) {
+	h, _ := newAutoHarness(t, approvesAsAlice)
+	h.reviewedAnn(prSpec{head: "b1", files: aliceWorkflowFiles})
+	pr := h.pr(2)
+	line := func() string {
+		job := &roundJob{pr: pr, repo: store.Repo{Owner: "talkable", Name: "talkable"}, kind: pipeline.KindRereview}
+		text, _ := h.e.reviewApprovalLineDue(h.ctx, job, &roundSetup{kind: pipeline.KindRereview, target: "b1"}, false)
+		return text
+	}
+	if got := line(); got != aliceWorkflows {
+		t.Fatalf("with no approval of magnum's: %q, want %q", got, aliceWorkflows)
+	}
+	if loginApproved(pr, "alice") {
+		t.Fatal("GitHub's latest reviews list alice's approval of b1")
+	}
+	a, err := h.st.InsertAutoApproval(h.ctx, store.AutoApproval{PRID: pr.ID, RunID: "r-operator", HeadSHA: "b1", Identity: "alice",
+		Login: "alice"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := line(); got != "" {
+		t.Fatalf("an approval of b1 being posted: %q, want none", got)
+	}
+	if err := h.st.TransitionAutoApproval(h.ctx, a.ID, []string{store.AutoPosting}, store.AutoStanding, func(u *store.AutoApprovalUpdate) {
+		u.Set("review_id", int64(7002))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := line(); got != "" {
+		t.Fatalf("an approval of b1 that stands: %q, want none", got)
+	}
+	if err := h.st.TransitionAutoApproval(h.ctx, a.ID, []string{store.AutoStanding}, store.AutoDismissed, func(u *store.AutoApprovalUpdate) {
+		u.Set("ended_by", store.AutoEndedOperator)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := line(); got != aliceWorkflows {
+		t.Fatalf("once the approval is withdrawn: %q, want %q", got, aliceWorkflows)
+	}
+}

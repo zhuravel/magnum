@@ -3340,8 +3340,9 @@ What an author gets, every review alike:
   `auto_approve_as` login approves the repository), as its own paragraph after `<!-- magnum:approval -->`,
   in the edit that appends the footer (with `review_footer = ""` too); a later edit replaces it. Nothing
   for a PR the author lists or the watch's filters keep from auto-approval, a draft, a muted PR, your own
-  PR or a head your login already approved, nor for the kinds of reason that change after the review
-  posts, which only the status comment says. `LGTM :shipit:` stays: it is the verdict on the code.
+  PR or a head your login already approved (on GitHub, or by Magnum's approval as it that stands, your
+  `A` included), nor for the kinds of reason that change after the review posts, which only the status
+  comment says. `LGTM :shipit:` stays: it is the verdict on the code.
 - **Only the counted problems under it**, by priority, each as `- P1: <title>`; another reviewer's open
   thread the judge confirmed is one of them, exactly `- P1: <title> (confirmed: <link>)` with a bare URL,
   under the judge's own title. The optional count (`2 optional: 1 P3, 1 simplification.`) and any P3 titles come after them. A

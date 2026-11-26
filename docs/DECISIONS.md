@@ -20856,6 +20856,15 @@ skill versions); people add theirs to the sections before it, at the end of the 
     (internal/postreview) and TestPostReviewRefusesThisApprovalMarker (internal/pipeline: the marker post-review
     refuses is the one the pipeline writes after). README's list of what `post-review` checks follows;
     `ApprovalMarker` is in docs/API.md.
+  - The review's line weighs Magnum's own approval of the head too, as the status comment's does
+    (explainapproval's review, P3-3): `reviewApprovalLineDue` mirrored `loginApproved` but not
+    `approvalStands`, so an approval of Magnum's as the login that stands on the head as the registry has it
+    (the operator's `A`, recorded as an automatic approval; posting, standing, being withdrawn, or a withdrawal
+    GitHub refused for good), which GitHub's latest reviews do not list until the next poll, got "Not approved
+    as …" beside it. Now `approvalStandsOn` reads the PR's latest automatic approval (one query, at dispatch)
+    and such an approval gives no line; a read that fails gives none either, as a file list Magnum cannot read
+    does, with a warning. Test, failing first: TestAnApprovalThatStandsOnTheHeadKeepsTheReviewSilent (an
+    approval of the head being posted, then standing: no line; once withdrawn, the workflows line again).
 
 ## The factory (2026-11-03)
 
