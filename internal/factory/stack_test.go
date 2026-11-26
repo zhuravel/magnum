@@ -465,6 +465,56 @@ func TestStackingOnATaskMarkedNeverForCodexMarksTheStackedTaskFirst(t *testing.T
 	}
 }
 
+// A mark of the task below that comes after the stack and its merge reaches
+// the stacked task at its next pass, before its stage runs (stackPass's
+// mark, the only path that marks it then): B merged an unmarked A, then A is
+// marked never for Codex by a refusal of its own; your send back of B's card
+// starts B's next pass, which marks B, with an event naming A, before its
+// writer's turn, and no local round of B's after it runs a Codex role.
+func TestAMarkOfTheTaskBelowAfterTheMergeMarksTheStackedTaskAtItsNextPass(t *testing.T) {
+	r := newStackRig(t)
+	a, b, _, _ := r.stackPair("PR-12532", "PR-12533", "app/notes.rb",
+		map[string]string{"app/notes.rb": noteRB, "spec/models/notes_spec.rb": noteSpec}, "spec/models/notes_spec.rb")
+	r.stack(b, a)
+	r.toStackedCard(b)
+	if r.reload(b.ID).CodexNever {
+		t.Fatal("B is marked never for Codex before A is")
+	}
+	if err := r.e.markCodexNever(r.ctx, r.reload(a.ID), "Codex refused fx-cause"); err != nil {
+		t.Fatal(err)
+	}
+
+	writer, rounds := len(r.rt.promptsTo("fx-writer")), len(r.rv.calls())
+	if q := r.decideOn(b.ID, r.card(b.ID), ChoiceSendBack, "scope", "keep the note's class short"); q.State != registry.RequestDone {
+		t.Fatalf("B's send back: %s %q", q.State, q.Result)
+	}
+	r.run(3, func() bool { return len(r.rt.promptsTo("fx-writer")) > writer })
+	if got := r.reload(b.ID); !got.CodexNever || len(r.rt.promptsTo("fx-writer")) != writer+1 {
+		t.Fatalf("B (Codex never %v) with %d writer prompts more, want it marked by the pass that sends its writer's turn", got.CodexNever,
+			len(r.rt.promptsTo("fx-writer"))-writer)
+	}
+	evs := r.events(b.ID, "codex_never")
+	if len(evs) != 1 || !strings.Contains(evs[0].Text, "PR-12533 is stacked on PR-12532, which is marked never for Codex") {
+		t.Fatalf("codex_never events %+v, want one naming A", evs)
+	}
+
+	r.commit("PR-12533 a shorter note", map[string]string{"app/notes.rb": "class Note\n  # short\nend\n"})
+	r.taskFile(b.ID, proofFile, `{"specs": ["spec/models/notes_spec.rb"]}`)
+	r.ended(b, "fx-writer")
+	r.toStackedCard(b)
+	calls := r.rv.calls()
+	if len(calls) == rounds {
+		t.Fatal("no local round of B after its send back")
+	}
+	for _, c := range calls[rounds:] {
+		for _, role := range c.Roles {
+			if rl, ok := r.cfg.RoleByNameOrAlias(nil, role); ok && rl.AgentKind() == config.KindCodex {
+				t.Errorf("round %d of B after A's mark runs the Codex role %s", c.Round, role)
+			}
+		}
+	}
+}
+
 // An unstack before any merge leaves nothing of the stack: B's base is the
 // repository's again. After a merge B keeps A's merged commits: the y/N
 // and the answer say its PR would carry both, the factory reverts nothing,

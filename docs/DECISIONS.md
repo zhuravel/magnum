@@ -35789,6 +35789,12 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestTheFactorysStackMergeIsTheFixerAppsCommit (the author and committer were the operator's noreply login) and
     TestWithNoFixerAppAStackedTasksCleanMergeIsItsWritersTurn (the factory committed the merge as your login); the
     stack's other rows run with a fixer App (newStackRig).
+  - A row pins the mark of a pass (stacktask's review, P3-2): when A is marked never for Codex after B was stacked
+    on it and merged it, stackPass's mark is the only path that marks an unpublished B, and with it cut the whole
+    factory package passed. TestAMarkOfTheTaskBelowAfterTheMergeMarksTheStackedTaskAtItsNextPass: B merged an
+    unmarked A, A is then marked by a refusal of its own, and your send back of B's card starts B's next pass, which
+    marks B, its event naming A, before the writer's turn; no local round of B's after it runs a Codex role. Test
+    only.
 
 ## Learned rules
 
