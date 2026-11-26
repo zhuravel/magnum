@@ -101,7 +101,7 @@ var holdWords = map[string]string{
 
 // flashKinds are the requests whose answer is news for the status rule:
 // yours, not the screen's own focus reports and previews.
-var flashKinds = []string{ReqStart, ReqAnswer, ReqDecide, ReqStop, ReqRetry, ReqLetGo, ReqRate, ReqFinishReview}
+var flashKinds = []string{ReqStart, ReqAnswer, ReqOverride, ReqDecide, ReqStop, ReqRetry, ReqLetGo, ReqRate, ReqFinishReview}
 
 // ScreenData is the factory screen's data at now for an operator last seen
 // on home at lastSeen (zero: never): see the file's comment. agents may be
@@ -187,6 +187,10 @@ func ScreenData(ctx context.Context, reg *registry.Registry, agents *store.Store
 		d.Blocking, d.BlockingLong = blockingLines(s.holds, s.now)
 	}
 	if short, long := s.oldBuildLines(); short != "" {
+		d.Blocking = append(slices.Clone(d.Blocking), short)
+		d.BlockingLong = append(slices.Clone(d.BlockingLong), long)
+	}
+	if short, long := s.pastFellLines(); short != "" {
 		d.Blocking = append(slices.Clone(d.Blocking), short)
 		d.BlockingLong = append(slices.Clone(d.BlockingLong), long)
 	}

@@ -5153,6 +5153,14 @@ const (
     The values of [factory] fix: the factory fixes your own PRs, or not yet.
 
 const (
+	FactoryPastOn     = "on"
+	FactoryPastShadow = "shadow"
+	FactoryPastOff    = "off"
+)
+    The values of [factory] past_answers: the questions gate answers from your
+    past answers, records what it would have answered, or neither.
+
+const (
 	ContextUsedGroup = "used" // the percent of the context used
 	ContextLeftGroup = "left" // the percent left
 )
@@ -5539,6 +5547,12 @@ const EmbeddedFixSkill = "builtin:skills/magnum-fix/SKILL.md"
 const EmbeddedSkill = "builtin:skills/magnum-review/SKILL.md"
     EmbeddedSkill names the binary's own copy of the judge skill (magnum.Skill)
     as a skill source: what a judge gets without a checkout.
+
+const FactoryAnswererRole = "fx-answerer"
+    FactoryAnswererRole is the factory's answerer ([[factory.role]]
+    fx-answerer): the role that answers a question of the questions gate from
+    your past answers ([factory] past_answers). It runs on Claude alone and
+    reads only the two files the factory writes for it.
 
 const FactoryFixerRole = "fx-fixer"
     FactoryFixerRole is the factory's fixer ([[factory.role]] fx-fixer):
@@ -6728,6 +6742,18 @@ type Factory struct {
 	// it while the question stays open for you, and another answer of yours
 	// goes to the writer. false: every question waits for your answer.
 	ProvisionalLoneAnswer bool `toml:"provisional_lone_answer"`
+
+	// PastAnswers is how the questions gate uses your past answers
+	// (FactoryPastOn, the default, FactoryPastShadow or FactoryPastOff):
+	// on, a question your own answers decide (a cited answer of yours to a
+	// question of the same task, or to the same process question of
+	// another task, within 90 days) is answered from it by the answerer
+	// (FactoryAnswererRole, Claude only), in one turn of at most 5 minutes
+	// that holds the alert, and listed on the cards for you to override;
+	// shadow runs the turn and records what it would have answered, and
+	// answers nothing; off runs none. The factory falls back to shadow by
+	// itself while you overrode more than 1 of its last 10 answers.
+	PastAnswers string `toml:"past_answers"`
 
 	// FixGoOn is how many times one stage's attempt gives a role whose
 	// change the factory's checks still refuse at its cap of fix turns 2
@@ -15132,6 +15158,9 @@ const AmendPrompt = "factory-amend.md"
     your answers change the plan: the report stage's roles get it in place of
     their own prompt.
 
+const AnswerPrompt = "factory-answer.md"
+    AnswerPrompt is the prompt of the answerer's turn of the questions gate.
+
 const CloneBy = "the factory"
     CloneBy is who the factory's clone steps are in a clone's lock
     (slots.Deps.CloneBy of the copies' slot manager), as a clone step that finds
@@ -15211,6 +15240,9 @@ const RedisOffsetEnv = config.RedisOffsetEnv
 const ReqFinishReview = "finish_review"
     ReqFinishReview is your request to end a task's local review now
     (FinishReviewPayload).
+
+const ReqOverride = "override"
+    ReqOverride is the request of your override (OverridePayload).
 
 const RetryFixTurns = 2
     RetryFixTurns is how many more fix turns a role whose change the factory's
@@ -16989,6 +17021,18 @@ type Outage struct {
     2 at least) is broken, or being repaired, with the same one. No claim gets a
     copy of it until a repair works.
 
+type OverridePayload struct {
+	TaskID   int64
+	Revision int
+	Question int
+	Answer   string
+	Surface  string
+}
+    OverridePayload is a ReqOverride: your answer to question Question (from 0)
+    of revision Revision of task TaskID, which the answerer answered from your
+    past answers: an option's label or your own words, never an ask. Surface is
+    where you gave it, for the record of your input.
+
 type PRCI interface {
 	BaseChecks(ctx context.Context, name, owner, repo, sha string) ([]github.CommitWithChecks, error)
 	Actions(ctx context.Context, name string) (CIActionsClient, func(), error)
@@ -17340,11 +17384,13 @@ type PromptData struct {
 	// configured ({files} and {base} in them): the writer's prompts name them
 	// for the writer to run before its turn ends; none without them.
 	Checks []string
-	// Changed names, in the judge's amend turn (AmendPrompt), the questions
-	// coding went on the recommended answer of and you answered otherwise
-	// ("question 1 of revision 2 (asked by fx-critic)", by their place in
-	// answers.md): coding began, and the writer follows the amended report
-	// next. "" in any other turn, and for an amend before coding.
+	// Changed names, in the judge's amend turn (AmendPrompt), what coding
+	// went on that you answered otherwise: the recommended answer of a
+	// question, or the answer the factory gave from your past answers to
+	// one, by its place in answers.md ("the recommended answer of question 1
+	// of revision 2 (asked by fx-critic)": changedBegan): coding began, and
+	// the writer follows the amended report next. "" in any other turn, and
+	// for an amend before coding.
 	Changed string
 	// LastFix is set in the local review's fix turn (factory-review-fix.md)
 	// whose fix passes the stage with no review round after it: a stop at
@@ -17378,6 +17424,11 @@ type PromptData struct {
 	// (RecommendPrompt), the questions it gets and the file it writes, in
 	// TaskDir; "" in any other turn.
 	Recommend, Recommendations string
+	// PastQuestions, PastAnswers and PastDecisions are, in the answerer's
+	// turn of the questions gate (AnswerPrompt), the questions it gets,
+	// your past answers it may cite and the file it writes, in TaskDir; ""
+	// in any other turn. The answerer reads those two files alone.
+	PastQuestions, PastAnswers, PastDecisions string
 }
     PromptData is what a factory prompt (factory-*.md, with the blocks of
     factory-shared.md) renders with: paths, keys and commands, never the
@@ -21088,6 +21139,16 @@ type PR struct {
 func (p PR) String() string
     String is "owner/name#N", "" for none.
 
+type PastTotals struct {
+	Answered   int `json:"answered"`
+	Overridden int `json:"overridden"`
+	Kept       int `json:"kept"`
+}
+    PastTotals count the answers the answerer gave from your past answers over a
+    report's tasks ([factory] past_answers): Answered in all, of them Overridden
+    by you, and Kept (Answered less Overridden). They count apart from the take
+    rate, which counts your answers alone.
+
 type Quality struct {
 	EscapesState string   `json:"escapes_state"`
 	Escapes      *Escapes `json:"escapes"`
@@ -21159,6 +21220,9 @@ type Report struct {
 	// recorded): your explicit signals, from the registry's records.
 	Take    *TakeTotals
 	Ratings *RatingTotals
+	// Past counts the answers the answerer gave from your past answers, kept
+	// and overridden (nil when none was given), apart from Take.
+	Past *PastTotals
 }
     Report is the stats of the tasks started at or after Since (the zero time:
     all of them), oldest first, and the baseline to read them against (nil when

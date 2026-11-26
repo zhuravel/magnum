@@ -61,10 +61,18 @@ func (e *Engine) runGate(ctx context.Context, t registry.Task, st config.Factory
 // gateQuestions is the no_open_questions gate: the questions the task's
 // files hold are asked (awaitAnswers), and once none is open, an amend of
 // the report that the answers made due runs first; the amended questions
-// are asked in turn. A lone question asked after a batch you answered may
-// pass on its recommended option (passOnRecommendation), and stays open.
+// are asked in turn. Before a batch waits for you, the answerer answers the
+// questions your past answers decide (answerFromPast, past.go), and a lone
+// question asked after a batch you answered may pass on its recommended
+// option (passOnRecommendation), and stays open. As the gate passes, the
+// answers the answerer gave are recorded as what coding goes on
+// (recordPastAtGate), so your override after it reaches the writer.
 func (e *Engine) gateQuestions(ctx context.Context, t registry.Task, st config.FactoryStage) (bool, error) {
-	return e.settleAnswers(ctx, t, st, true)
+	done, err := e.settleAnswers(ctx, t, st, true)
+	if err != nil || !done {
+		return done, err
+	}
+	return true, e.recordPastAtGate(ctx, t, st)
 }
 
 // settleAnswers is the questions gate st's loop over task t: an amend in
@@ -274,8 +282,10 @@ func (e *Engine) awaitAnswers(ctx context.Context, t registry.Task) (bool, error
 }
 
 // awaitAnswersOn is awaitAnswers, with strict as askQuestions takes it;
-// at a questions gate (lone, the gate's stage), a lone question asked after
-// a batch you answered passes on its recommended option instead of waiting
+// at a questions gate (lone, the gate's stage), the answerer first answers
+// the questions your past answers decide, the gate holding while it runs
+// (answerFromPast), then a lone question asked after a batch you answered
+// passes on its recommended option instead of waiting
 // (passOnRecommendation).
 func (e *Engine) awaitAnswersOn(ctx context.Context, t registry.Task, strict bool, lone *config.FactoryStage) (bool, error) {
 	if err := e.writeAnswers(ctx, t); err != nil {
@@ -292,6 +302,15 @@ func (e *Engine) awaitAnswersOn(ctx context.Context, t registry.Task, strict boo
 		return false, nil
 	}
 	if lone != nil {
+		if held, err := e.answerFromPast(ctx, t, *lone, open); err != nil || held {
+			return true, err
+		}
+		if open, err = e.openQuestions(ctx, t.ID); err != nil { // the answerer's answers are the questions' now
+			return true, err
+		}
+		if open = e.holding(t, open); len(open) == 0 {
+			return false, nil
+		}
 		if passed, err := e.passOnRecommendation(ctx, t, *lone, open); err != nil || passed {
 			return err != nil, err
 		}
@@ -695,9 +714,11 @@ func plural(n int, noun string) string {
 }
 
 // amendDue reports whether your answers changed the plan since report.md
-// was written: a question you answered after it took another option than
-// the recommended one, or your own words, or the ticket of the Jira issue
-// your answer linked the task to was read after it (linkedTicket). Intake's
+// was written: a question answered after it (by you, or by the answerer
+// from your past answers) took another option than the recommended one, or
+// your own words, or you overrode the answerer's answer after it, or the
+// ticket of the Jira issue your answer linked the task to was read after it
+// (linkedTicket). Intake's
 // question which Jira issue the task is counts only by that ticket: "no
 // issue" changes no plan, whatever was recommended. A kind with no stage
 // that writes the report has nothing to amend it with.
@@ -722,7 +743,7 @@ func (e *Engine) amendDue(ctx context.Context, t registry.Task) (bool, error) {
 		return false, err
 	}
 	return slices.ContainsFunc(qs, func(q registry.Question) bool {
-		return q.State == registry.QuestionAnswered && !q.TookRecommendation && !isWhichIssue(q) && q.Answered.After(at) &&
+		return q.State == registry.QuestionAnswered && (!q.TookRecommendation || q.Overridden()) && !isWhichIssue(q) && q.Answered.After(at) &&
 			!stops.isStopQuestion(q)
 	}), nil
 }
