@@ -1270,7 +1270,7 @@ func (s *screen) questionCard(v *taskView) *tui.QuestionCard {
 			switch {
 			case turn.Ended.IsZero():
 				cq.Forming = turn.Role + ", up to " + recommendBoundWords
-			case turn.Outcome != recommendFormed:
+			case turn.Outcome != recommendFormed && !turn.gave(QuestionKey(q.Text)): // the bound, a failure, off; the role's reason stays
 				cq.Why = turn.Why
 			}
 		}

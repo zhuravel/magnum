@@ -24,7 +24,9 @@ package factory
 // one turn over the task's life, a restart asks nothing twice, and the
 // card says "recommendation: forming (<role>, up to 10 minutes)" while it
 // runs and, after the bound with none, "no recommendation: <role> gave none
-// within 10 minutes".
+// within 10 minutes". A question the role answered with no option keeps the
+// role's own reason (Gave): the turn's words show only on a question it did
+// not answer (the bound, a failure, a role off the task).
 
 import (
 	"context"
@@ -75,7 +77,10 @@ const (
 
 // recommendTurn is a recommendation turn as recommend.json keeps it: the
 // questions it got (their QuestionKey), the role as it ran, when it began
-// and ended, what came of it and why, and whether its session was parked.
+// and ended, what came of it and why, the questions the role answered
+// (Gave: an option with its why, or none with its own reason, which the
+// question keeps: registry.RecommendQuestion), and whether its session was
+// parked.
 type recommendTurn struct {
 	Keys    []string  `json:"keys"`
 	Role    string    `json:"role,omitempty"`
@@ -83,8 +88,14 @@ type recommendTurn struct {
 	Ended   time.Time `json:"ended,omitzero"`
 	Outcome string    `json:"outcome,omitempty"`
 	Why     string    `json:"why,omitempty"`
+	Gave    []string  `json:"gave,omitempty"`
 	Parked  bool      `json:"parked,omitempty"`
 }
+
+// gave reports whether the role of turn answered the question of key: its
+// recommendation, or its reason to give none, is the question's own (the
+// card shows the question's why, never the turn's count).
+func (t recommendTurn) gave(key string) bool { return slices.Contains(t.Gave, key) }
 
 // recommendInput is a question as recommend-questions.json hands it to the
 // role.
@@ -370,10 +381,11 @@ func (e *Engine) settleRecommend(ctx context.Context, t registry.Task, dir strin
 		case off != "":
 			turn.Outcome, turn.Why = recommendOff, off
 		case ok:
-			n, err := e.applyRecommendations(ctx, t, *turn, recs)
+			n, gave, err := e.applyRecommendations(ctx, t, *turn, recs)
 			if err != nil {
 				return err
 			}
+			turn.Gave = gave
 			turn.Outcome, turn.Why = recommendFormed, fmt.Sprintf("%s recommended an answer to %d of %d", turn.Role, n, len(turn.Keys))
 			if n == 0 {
 				turn.Outcome = recommendNone
@@ -456,15 +468,16 @@ func readRecommendations(dir string, since time.Time) ([]recommendation, bool) {
 // text, the option of the label given (or none, with the reason, when the
 // role gave no option), each why on one line. A question answered since,
 // or one whose label matches no option, keeps what it has. n counts the
-// questions that got an option.
-func (e *Engine) applyRecommendations(ctx context.Context, t registry.Task, turn recommendTurn, recs []recommendation) (n int, err error) {
+// questions that got an option, and gave are the keys of those that took
+// the role's answer, an option or its reason for none.
+func (e *Engine) applyRecommendations(ctx context.Context, t registry.Task, turn recommendTurn, recs []recommendation) (n int, gave []string, err error) {
 	cur, err := e.reg.TaskByID(ctx, t.ID)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	open, err := openQuestionsOf(ctx, e.reg, cur)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	for _, r := range recs {
 		k := QuestionKey(r.Question)
@@ -480,11 +493,14 @@ func (e *Engine) applyRecommendations(ctx context.Context, t registry.Task, turn
 		}
 		ok, err := e.reg.RecommendQuestion(ctx, q.ID, option, why)
 		if err != nil {
-			return n, err
+			return n, gave, err
+		}
+		if ok {
+			gave = append(gave, k)
 		}
 		if ok && option >= 0 {
 			n++
 		}
 	}
-	return n, nil
+	return n, gave, nil
 }

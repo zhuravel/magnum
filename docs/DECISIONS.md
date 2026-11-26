@@ -35398,6 +35398,16 @@ skill versions); people add theirs to the sections before it, at the end of the 
   `TestACodexRefusalOfAnAskedTurnIsItsTasksRefusal` (mutant: today's settle of a liaison's turn) in
   internal/factory/runtime. No migration, no new key; `runtime.AskGuard` and `Runtime.GuardAsks` are new
   (docs/API.md).
+- **The stop's questions after their review** (2026-11-26, the review of the stop's questions and their recommendation
+  turn, P3-1 to P3-4, merged with "The factory resolves people's reviews"; amends the two entries above).
+  - *The planner's own reason.* A planner that declines to recommend an answer writes its reason
+    (`factory-recommend.md` asks it to say what you must decide), and the question keeps it
+    (`registry.RecommendQuestion`), but the card put the turn's count over it (`no recommendation: fx-judge
+    recommended an answer to 0 of 1`). The turn now records the questions its role answered, an option or a reason
+    for none (`recommend.json`'s `gave`), and the card shows the turn's words only on a question the turn did not
+    answer (its bound, a failure, a role off the task). Test, failing first:
+    `TestAPlannersReasonForNoRecommendationReachesTheCard` (mutant: the turn's words over every question it gave
+    none) in internal/factory.
 
 ## Learned rules
 

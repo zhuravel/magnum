@@ -119,3 +119,22 @@ func TestAnAnswerBeforeTheRecommendationStands(t *testing.T) {
 		t.Errorf("%d writer prompts, want the go-on's fix turn", r.fixPrompts())
 	}
 }
+
+// A planner that declines to recommend an answer gives its own reason (the
+// prompt asks it to say what you must decide), and the card shows that
+// reason, once, never the turn's count ("recommended an answer to 0 of
+// 1"): the turn's words are only for a question it did not answer.
+func TestAPlannersReasonForNoRecommendationReachesTheCard(t *testing.T) {
+	r := newReviewRig(t, result(capFinding(1, "P2"), refundQuestion))
+	task, _ := r.reviewTask("PR-12629")
+	r.toStopAtLimit(task, 1)
+	own := "Whether refunds show here is the product's call: the ticket and the plan say nothing of it."
+	r.recommends(task, [3]string{refundQuestion.Title, "", own})
+	r.run(2, nil)
+	if qs := r.newestQuestions(task.ID); len(qs) != 1 || qs[0].Recommended != -1 || qs[0].Why != own {
+		t.Fatalf("questions %+v, want no option, with the planner's reason", qs)
+	}
+	if forming, why, rec := r.cardQuestion(task); forming != "" || rec != -1 || why != own {
+		t.Errorf("the card forms %q, recommends %d with why %q, want none with the planner's reason %q", forming, rec, why, own)
+	}
+}
