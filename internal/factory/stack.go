@@ -39,12 +39,15 @@ package factory
 // narrow round, anything else a full one, its trusted second parent A's
 // settled head from stack.json. A later
 // move of A's settled head (a new card after a send back, A's merge of the
-// base, A's push) reaches B the same way at its next pass; B's card is
-// stale until then. A task marked never for Codex marks B at the stack,
-// before any merge (stackMark): B holds A's code once it merges it.
+// base, A's push) reaches B the same way at its next pass; A's new card
+// sends B back from its own card for it (wakeStacked). A task marked never
+// for Codex marks B at the stack, before any merge (stackMark), and at each
+// tick after (markStacked): B holds A's code once it merges it.
 //
-// B's push waits for A's PR (stackPushRefusal), and B's PR opens on A's
-// branch with the stack line in its body, in magnum's words. Once A
+// B's push waits for A's PR (stackPushRefusal), and for A to hold the
+// newest commit of the repository's base B's branch holds (the base check,
+// stack_base.go), and B's PR opens on A's branch with the stack line in
+// its body, in magnum's words. Once A
 // merges, an unpublished B's stack ends by itself: its base is the
 // repository's again, and its next pass merges the base GitHub reports, so
 // its card shows B alone. A published B's PR is read on GitHub: retargeted
@@ -107,8 +110,9 @@ func stackLine(pr int) string { return fmt.Sprintf("Stacked on #%d; review that 
 // stackRecord is stack.json: the task stacked on task On (Key its key as
 // stacked, Branch its branch), its base now (Base: On's settled head, a
 // commit), the settled head its branch holds (Merged, "" before one),
-// when it was stacked and when its base last moved, and its end once On
-// merged (Ended: the stack no longer sets the base).
+// when it was stacked and when its base last moved, its end once On
+// merged (Ended: the stack no longer sets the base), and its newest base
+// check (Gap: stack_base.go).
 type stackRecord struct {
 	On      int64     `json:"on"`
 	Key     string    `json:"key"`
@@ -118,6 +122,7 @@ type stackRecord struct {
 	Stacked time.Time `json:"stacked"`
 	Moved   time.Time `json:"moved,omitzero"`
 	Ended   *stackEnd `json:"ended,omitempty"`
+	Gap     *stackGap `json:"gap,omitempty"`
 }
 
 // stackEnd is the end of a stack once its lower task merged: when, the base
@@ -453,6 +458,15 @@ func (e *Engine) stackRequest(ctx context.Context, p StackPayload) (string, erro
 	e.atCardAgain(ctx, b, "you stacked it on "+TaskKey(a))
 	answer := fmt.Sprintf("%s is stacked on %s at %s: %s merges it at its next pass and runs its checks again", TaskKey(b), TaskKey(a),
 		short(head), TaskKey(b))
+	// stack_base.go: the warning of a base b's branch holds that a lacks; a
+	// check that cannot be made now is made again at b's card and push.
+	if g, err := e.baseGap(ctx, b, &rec, e.cfgRepo(b).MainClone); err != nil {
+		e.log.Info("a stack's base check at the request", "task", b.ID, "err", err)
+	} else if g.Lacks != "" {
+		answer += fmt.Sprintf("; but %s's branch holds %s, which %s's head lacks: %s merges %s first, then %s merges its new head, "+
+			"and %s's push waits for it", TaskKey(b), baseCommit(e.cfgRepo(b), g.Lacks), TaskKey(a), TaskKey(a), baseOf(e.cfgRepo(b)),
+			TaskKey(b), TaskKey(b))
+	}
 	if b.State == registry.TaskNeedsYou && !strings.HasPrefix(b.WaitsWhat, readyWait) {
 		answer += "; it waits on you now, so the merge comes after your answer or retry"
 	}
@@ -765,12 +779,24 @@ func (e *Engine) stackHeld(ctx context.Context, t registry.Task, dir string, rec
 }
 
 // mergeIntoStacked merges target (named name) into stacked task t's head in
-// copy c: a conflict goes to the writer (mergeTheStack), and so does a clean
-// merge while the repository has no fixer App to commit it as
+// copy c (mergeBaseInto): its stack's base, or once the task below merged,
+// the repository's.
+func (e *Engine) mergeIntoStacked(ctx context.Context, t registry.Task, c Copy, repo config.FactoryRepo, rec stackRecord, target, name string) error {
+	stack := int64(0)
+	if rec.Ended == nil {
+		stack = rec.On
+	}
+	return e.mergeBaseInto(ctx, t, c, repo, target, name, stack)
+}
+
+// mergeBaseInto merges target (named name), a commit of task t's base (of
+// the stack on task stack, or of the repository's base for 0), into t's
+// head in copy c: a conflict goes to the writer (mergeTheStack), and so does
+// a clean merge while the repository has no fixer App to commit it as
 // (stackSigner); any other clean merge is the factory's own commit
 // (stackMerge), whose checks the coding stage then runs with no writer turn
 // (reworkStackMerged, mergedChecks).
-func (e *Engine) mergeIntoStacked(ctx context.Context, t registry.Task, c Copy, repo config.FactoryRepo, rec stackRecord, target, name string) error {
+func (e *Engine) mergeBaseInto(ctx context.Context, t registry.Task, c Copy, repo config.FactoryRepo, target, name string, stack int64) error {
 	bh, err := e.branchHead(ctx, t, c, repo)
 	switch {
 	case err != nil:
@@ -791,12 +817,9 @@ func (e *Engine) mergeIntoStacked(ctx context.Context, t registry.Task, c Copy, 
 	}
 	delete(e.stackWaits, t.ID)
 	if len(conflicts) > 0 || merge == "" {
-		return e.stageFailed(ctx, t, e.mergeTheStack(ctx, t, rec, target, name, conflicts, noBot))
+		return e.stageFailed(ctx, t, e.mergeTheStack(ctx, t, stack, target, name, conflicts, noBot))
 	}
-	rw := reworkRecord{Kind: reworkStackMerged, Base: name, BaseSHA: target, Head: t.HeadSHA, Moved: merge, At: e.now()}
-	if rec.Ended == nil {
-		rw.Stack = rec.On
-	}
+	rw := reworkRecord{Kind: reworkStackMerged, Base: name, BaseSHA: target, Head: t.HeadSHA, Moved: merge, Stack: stack, At: e.now()}
 	if card, err := ReadReadyCard(e.d.Layout, t.ID); err == nil {
 		rw.Card = card.Revision
 	}
@@ -883,13 +906,15 @@ func (e *Engine) stackCopyHeld(ctx context.Context, t registry.Task, name, what 
 	return heldError{who: waitCopy, what: w.what}
 }
 
-// mergeTheStack sends stacked task t back to its coding stage to merge
-// target (named name), which conflicts with its head in conflicts, or, with
+// mergeTheStack sends task t back to its coding stage to merge target
+// (named name), a commit of its base (the stack's on task stack, or the
+// repository's for 0), which conflicts with its head in conflicts, or, with
 // none, merges cleanly while the factory has no fixer App to commit it as
-// (noBot: stackSigner's why): the writer's prompt names the lower task, its
-// head, the files and both plans. As mergeTheBase, the same conflict at the
-// same target a second time, and maxBaseMerges merges in a row, need you.
-func (e *Engine) mergeTheStack(ctx context.Context, t registry.Task, rec stackRecord, target, name string, conflicts []string,
+// (noBot: stackSigner's why): for a stack the writer's prompt names the
+// lower task, its head, the files and both plans, else it is a merge of
+// origin/<base>. As mergeTheBase, the same conflict at the same target a
+// second time, and maxBaseMerges merges in a row, need you.
+func (e *Engine) mergeTheStack(ctx context.Context, t registry.Task, stack int64, target, name string, conflicts []string,
 	noBot string) error {
 	dir := e.d.Layout.FactoryTaskDir(t.ID)
 	files := textx.Clip(strings.Join(conflicts, ", "), 200)
@@ -899,8 +924,12 @@ func (e *Engine) mergeTheStack(ctx context.Context, t registry.Task, rec stackRe
 		why = fmt.Sprintf("%s merges into %s with no conflict, and %s", name, short(t.HeadSHA), noBot)
 		again = why + "; the writer was sent to merge it already"
 	}
-	yours := fmt.Sprintf("merge it on %s in the copy (`git merge %s`) and commit it, then `magnum factory retry %d`; or unstack the task",
-		t.Branch, target, t.ID)
+	or := "unstack the task"
+	if stack == 0 {
+		or = "drop the task"
+	}
+	yours := fmt.Sprintf("merge it on %s in the copy (`git merge %s`) and commit it, then `magnum factory retry %d`; or %s",
+		t.Branch, target, t.ID, or)
 	if _, ok := sameConflict(dir, target, conflicts); ok {
 		return needsYou{again + ": " + yours}
 	}
@@ -911,10 +940,8 @@ func (e *Engine) mergeTheStack(ctx context.Context, t registry.Task, rec stackRe
 		}
 		return needsYou{row + ": " + yours}
 	}
-	rw := reworkRecord{Kind: reworkMergeBase, Base: name, BaseSHA: target, Conflicts: conflicts, Head: t.HeadSHA, At: e.now()}
-	if rec.Ended == nil {
-		rw.Stack = rec.On
-	} else {
+	rw := reworkRecord{Kind: reworkMergeBase, Base: name, BaseSHA: target, Conflicts: conflicts, Head: t.HeadSHA, Stack: stack, At: e.now()}
+	if stack == 0 {
 		rw.Base = "origin/" + baseOf(e.cfgRepo(t))
 	}
 	if card, err := ReadReadyCard(e.d.Layout, t.ID); err == nil {
@@ -996,7 +1023,11 @@ func (e *Engine) stackPushRefusal(ctx context.Context, t registry.Task, card Rea
 		e.redraw(ctx, t, TaskKey(a)+"'s head moved since the card")
 		return fmt.Sprintf("%s's head moved to %s since the card: %s merges it first, and the card is drawn again", TaskKey(a), short(head),
 			TaskKey(t)), nil
-	case a.PRNumber == 0:
+	}
+	if why := e.stackGapRefusal(ctx, t, a, &rec); why != "" { // stack_base.go: a holds the base t's branch holds first
+		return why, nil
+	}
+	if a.PRNumber == 0 {
 		return pushedWait(a), nil
 	}
 	return "", nil
@@ -1041,6 +1072,9 @@ func (e *Engine) stackPublish(ctx context.Context, t registry.Task, pub *publish
 	}
 	if a.PRNumber == 0 || a.State == registry.TaskStopped || a.State == registry.TaskFailed {
 		return "nothing is pushed: " + pushedWait(a), nil
+	}
+	if why := e.stackGapRefusal(ctx, t, a, &rec); why != "" { // stack_base.go: checked again at the publish
+		return "nothing is pushed: " + why, nil
 	}
 	link, err := e.reg.LinkedPR(ctx, a.ID)
 	if err != nil {

@@ -551,9 +551,13 @@ type cardState struct {
 // runReady runs one pass of the ready stage of task t: your push decision
 // bound to the change as it is passes the stage (the publish comes next);
 // else, the card's conditions holding (readyProblem, your gh identity, the
-// branch at the task's head), a conflict with a fresh origin/<base> sends
-// the task back to merge it, and otherwise the card is drawn (a new
-// revision when what it shows changed) and the task waits on you. A task
+// branch at the task's head), a base commit a task stacked on it holds and
+// its head lacks sends it back to merge that first (mergeForStacked), a
+// conflict with a fresh origin/<base> sends the task back to merge it, and
+// otherwise the card is drawn (a new revision when what it shows changed)
+// and the task waits on you; a stacked task's card nudges the task below to
+// merge a base commit it lacks (stackCheckAtCard), and a new card sends the
+// tasks stacked on it back to merge its head (wakeStacked). A task
 // whose card QA keeps goes back to its qa stage (qaBack). A question coding
 // went on the recommended answer of, still open, holds the card: the task
 // waits on you for its answer (provisionalWhat), and no push is offered
@@ -609,6 +613,9 @@ func (e *Engine) runReady(ctx context.Context, t registry.Task, _ config.Factory
 	if ok, err := e.pushApproved(ctx, t, now); err != nil || ok {
 		return ok, err
 	}
+	if back, err := e.mergeForStacked(ctx, t, c, repo); err != nil || back { // stack_base.go: a base commit a task stacked on t holds
+		return false, err
+	}
 	if err := e.nameRemoteBranch(ctx, &t); err != nil {
 		return false, e.stageFailed(ctx, t, err)
 	}
@@ -622,11 +629,13 @@ func (e *Engine) runReady(ctx context.Context, t registry.Task, _ config.Factory
 	}
 	if len(f.Conflicts) > 0 { // the card names them, and the writer merges the base (GitHub's commit) before you read one
 		if rec, ok := e.stackOf(t.ID); ok { // stack.go: a stacked task's base, never origin/<base>
-			return false, e.stageFailed(ctx, t, e.mergeTheStack(ctx, t, rec, f.baseSHA, rec.baseName(), f.Conflicts, ""))
+			return false, e.stageFailed(ctx, t, e.mergeTheStack(ctx, t, rec.On, f.baseSHA, rec.baseName(), f.Conflicts, ""))
 		}
 		return false, e.stageFailed(ctx, t, e.mergeTheBase(ctx, t, card, "origin/"+baseOf(repo), f.baseSHA, f.Conflicts))
 	}
 	e.toOperator(ctx, t, fmt.Sprintf("%s (card %d): %s", readyWait, card.Revision, card.Title), "the ready card")
+	e.stackCheckAtCard(ctx, t, c) // stack_base.go: the task below merges the base t holds first, while you read t's card
+	e.wakeStacked(ctx, t, card.Head)
 	return false, nil
 }
 

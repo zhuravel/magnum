@@ -67,10 +67,27 @@ func (s *screen) stackLineOf(t registry.Task, rec stackRecord) string {
 	switch {
 	case a.State == registry.TaskStopped || a.State == registry.TaskFailed:
 		return fmt.Sprintf("stacked on %s, which was dropped: s unstacks %s, whose push waits for it", rec.Key, TaskKey(t))
+	case s.lacks(t, rec) != "":
+		return fmt.Sprintf("stacked on %s at %s, %s", rec.Key, short(rec.Base), s.lacks(t, rec))
 	case a.PRNumber == 0:
 		return fmt.Sprintf("stacked on %s (not pushed yet) at %s: %s's push waits for it", rec.Key, short(rec.Base), TaskKey(t))
 	}
 	return fmt.Sprintf("stacked on %s (#%d) at %s: its PR opens on %s's branch", rec.Key, a.PRNumber, short(rec.Base), rec.Key)
+}
+
+// lacks says, of stacked task t whose stack rec's base check found that
+// the task below lacks a commit of the base t's branch holds (stack.json's
+// gap, stack_base.go), what follows: "which lacks master's abc1234abc12
+// that PR-2's branch holds: PR-1 merges it first, and PR-2's push waits for
+// it"; "" for none.
+func (s *screen) lacks(t registry.Task, rec stackRecord) string {
+	sha, ok := rec.lacksNow()
+	if !ok {
+		return ""
+	}
+	repo, _ := s.cfg.FactoryRepo(t.Repo)
+	return fmt.Sprintf("which lacks %s that %s's branch holds: %s merges it first, and %s's push waits for it", baseCommit(repo, sha),
+		TaskKey(t), rec.Key, TaskKey(t))
 }
 
 // stackCandidate is the task s stacks task t on: of the tasks StackRefusal
@@ -128,6 +145,11 @@ func (s *screen) readyStack(t registry.Task) (line, noPush string) {
 	case a.State == registry.TaskStopped || a.State == registry.TaskFailed:
 		return "stacked on " + rec.Key + " (dropped)", fmt.Sprintf("%s was dropped: unstack %s (s on its task card) to push it alone",
 			rec.Key, TaskKey(t))
+	case s.lacks(t, rec) != "":
+		sha, _ := rec.lacksNow()
+		repo, _ := s.cfg.FactoryRepo(t.Repo)
+		return fmt.Sprintf("stacked on %s, %s", rec.Key, s.lacks(t, rec)), fmt.Sprintf("waits for %s to merge %s first", rec.Key,
+			baseCommit(repo, sha))
 	case a.PRNumber == 0:
 		return "stacked on " + rec.Key + " (not pushed yet)", pushedWait(a)
 	}
