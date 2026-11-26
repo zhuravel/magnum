@@ -35756,6 +35756,52 @@ skill versions); people add theirs to the sections before it, at the end of the 
   `TestTheLiveRepairDecidesQAFromTheWalkThatStopped` and
   `TestAQAStopTheLiveRepairCannotTakeStaysYours` in internal/factory; the rows that pinned the old words now want the
   why, and `TestTheWalkerGetsTheBrowserTheRunAndTheAcceptanceChecks` the prompt's words on the cap.
+- **A changes request whose reviewer you asked again waits on that reviewer, not on you** (2026-11-26, a published
+  PR live; amends "A PR's row says magnum's outcome and whom it waits on, the outcome decides its group, and
+  "looking at" is said only while it is true"). A published PR had one changes request, a colleague's (GitHub's gate
+  read whole, its only opinion). You answered it, resolved its threads and asked the colleague for a review again:
+  magnum's registry held them among the PR's requested reviewers and the new request in its timeline, while GitHub's
+  `reviewDecision` stays CHANGES_REQUESTED until they review again. The factory screen still put the PR in NEEDS
+  YOU, `you: … · <login> asked for changes`, move `answer them`, while it waited on the colleague. GitHub drops a
+  reviewer from a PR's requested reviewers when they submit a review, so a reviewer whose latest opinion asks for
+  changes and who is requested now was asked after that changes request: no review time is needed to tell it.
+  - *The row.* With GitHub's gate at CHANGES_REQUESTED (`nextWait`, by magnum's row and by the look's idle verdict
+    alike), `changesWait` decides. A gate GitHub returned whole whose every changes request's reviewer is in
+    `PRState.Asked` waits on the reviewers: `reviewers: … · rev-ann asked for changes · asked again 40m ago` (the
+    age of the newest of those asks when the timeline names it, none otherwise), short `asked rev-ann again`, no
+    move, since that ask. With some asked again it needs you as before, naming only the others (`· alice asked for
+    changes`, `answer alice`). With none asked again, a ghost's changes request (nobody asks a ghost), or a gate
+    GitHub cut at 100 opinions (which may hide a changes request nobody asked again), the words of before. Logins
+    match as accounts (`github.SameAccount`, as the poll's `review_requested` and the factory's own ask again
+    compare a requested reviewer with a login): in any case, with an App's `[bot]` kept. The poll writes the gate's
+    opinions and the requested reviewers alike in Account form from GraphQL's `__typename` (`reviewGate`,
+    `fillDetails`), so one account carries the same suffix in both, and an App and the user of its name are two
+    reviewers. `opinionsOf`, `approvalsOf` (the APPR cell still counts the changes request: GitHub still blocks the
+    merge on it) and the card's reviewers line, which names both facts, are unchanged.
+  - *Since.* The look's idle verdict keeps its words (`nothing open at … · no approval yet`) through your ask, so its
+    `since` alone kept WAITED at when the PR went idle. The verdict's wait now takes the later of that and the newest
+    ask of the reviewers it waits on, as magnum's row's did. The plain wait on the reviewers asked
+    (`asked rev-ann 17h ago`) takes it too: before that ask the PR waited on you to ask one.
+  - *What follows.* Every reader of the row's wait follows it: your own PR's row (`ownRow`, through `magnumWait`),
+    the PR's status file and so magnum's status comment on the PR (`nowOf`: `prstatus.WhoReviewers`), the digest's
+    "new for you", the screen's title and `a`'s walk (they count the rows in NEEDS YOU), and the owner and
+    repository scopes (they narrow those rows). The factory's toasts with their count ("factory: N need you") and
+    herdr's sidebar token read the task's own wait in the factory's registry (`waitsOnYou`) and the fix lane's
+    alerts, never GitHub's gate, and are unchanged. On the review daemon's side no screen decides from another
+    person's changes request that a PR waits on you: `store.NeedsMe`'s lift is your own changes request, which a
+    request for your review leaves yours; the board's ready view, `prview`'s merge block and `prs --json`'s
+    `review_decision` say that GitHub blocks the merge, which stays true until the reviewer reviews again. No file
+    of the engine changed.
+  Rejected: comparing the changes request's time with the ask's (the gate keeps no review time, and GitHub's rule on
+  requested reviewers needs none); a match by `github.SameLogin` (an App's ask would answer a user's changes request);
+  the wait on the reviewers with only some asked again (the others' changes requests are still yours to answer).
+  Tests, failing first: `TestAChangesRequestWhoseReviewerWasAskedAgainWaitsOnThem` (by magnum's row and by the
+  look's verdict: one asked again, with and without the ask's time, both of two asked again, one of two, another
+  reviewer asked, a gate cut short, a login's case, an App and the user of its name; mutants: today's switch, any
+  instead of every, the ask's login not checked, the Complete check cut, an exact compare, `SameLogin`, the
+  verdict's `since` alone), `TestYourPRWhoseReviewerWasAskedAgainWaitsOnThem`,
+  `TestTheStatusFileSaysAPRAskedAgainWaitsOnItsReviewers` and `TestAPRAskedAgainIsNoNewsForYou` (mutant: today's
+  switch) in internal/factory. README follows. No migration, no new key.
 - **A factory question your past answers decide is answered from them, with its citation** (2026-11-26, the
   operator's decisions on the design of past answers, slice 1; `[factory] past_answers`, default `"on"`). Of 76
   questions in 12 tasks, all answered on the screen, batches waited 28 minutes on average, and what repeated across
