@@ -1029,8 +1029,9 @@ const prBodyStackFile = "pr-body-stack.md"
 const stackRetryEvery = 10 * time.Minute
 
 // followStacks follows the published tasks stacked on another (the file's
-// comment): a mark of the lower task's Codex refusal reaches them, and
-// once it merged, each one's PR is read on GitHub, retargeted to the base
+// comment; a mark of the lower task's Codex refusal reaches them at the
+// tick's codexPass, markStacked): once it merged, each one's PR is read on
+// GitHub, retargeted to the base
 // when GitHub did not (`gh pr edit --base`, as your login, which opened
 // it, the stack line out of its body in the same edit: retargetPR), and
 // its merge of the base queued as a merge-only fix loop
@@ -1049,13 +1050,7 @@ func (e *Engine) followStacks(ctx context.Context, tasks []registry.Task) {
 			continue
 		}
 		a, err := e.reg.TaskByID(ctx, rec.On)
-		if err != nil {
-			continue
-		}
-		if _, err := e.stackMark(ctx, t, a); err != nil {
-			e.log.Warn("mark a stacked task never for Codex", "task", t.ID, "err", err)
-		}
-		if a.State != registry.TaskDone || e.d.GitHub == nil {
+		if err != nil || a.State != registry.TaskDone || e.d.GitHub == nil {
 			continue
 		}
 		if err := e.retargetStacked(ctx, t, a, &rec); err != nil {

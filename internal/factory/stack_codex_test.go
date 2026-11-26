@@ -125,6 +125,55 @@ func TestAStackedTasksPassMarkQuitsItsCodexSessions(t *testing.T) {
 	}
 }
 
+// A published task stacked on a task that gets marked never for Codex is
+// marked at the next tick, with an event naming the task below, and magnum
+// is asked to flag its PR, once, by the factory (askTaskFlags): no pass of
+// a published task runs, so the tick's mark (markStacked) is the one that
+// reaches it.
+func TestAPublishedStackedTaskIsMarkedAndItsPRFlaggedOnceTheTaskBelowIs(t *testing.T) {
+	r := newLocalFixRig(t, cleanRound)
+	a := r.task("PR-99082", registry.TaskNeedsYou, "ready")
+	b := r.task("PR-99083", registry.TaskPublished, "publish")
+	if err := r.reg.TransitionTask(r.ctx, b.ID, nil, "", func(u *registry.TaskUpdate) {
+		u.Set("pr_number", 8)
+		u.Set("head_sha", headC)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	w, err := r.reg.EnsurePRWork(r.ctx, "example/shop", 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.reg.UpdatePRWork(r.ctx, w.ID, nil, "", func(u *registry.PRWorkUpdate) { u.Task(b.ID) }); err != nil {
+		t.Fatal(err)
+	}
+	r.taskFile(b.ID, stackFile, fmt.Sprintf(`{"on": %d, "key": "PR-99082", "base": "%s", "merged": "%s", "stacked": "2026-11-26T09:00:00Z"}`,
+		a.ID, headA, headA))
+	r.tick()
+	if r.reload(b.ID).CodexNever || len(r.codexRequests()) != 0 {
+		t.Fatal("B is marked, or its PR asked for, before A is marked")
+	}
+
+	if err := r.reg.TransitionTask(r.ctx, a.ID, nil, "", func(u *registry.TaskUpdate) { u.Set("codex_never", true) }); err != nil {
+		t.Fatal(err)
+	}
+	r.tick()
+	if !r.reload(b.ID).CodexNever {
+		t.Fatal("the published B is not marked after A's mark")
+	}
+	if evs := r.events(b.ID, "codex_never"); len(evs) != 1 || !strings.Contains(evs[0].Text, "PR-99083 is stacked on PR-99082, which is marked never for Codex") {
+		t.Fatalf("codex_never events %+v, want one naming A", evs)
+	}
+	reqs := r.codexRequests()
+	if len(reqs) != 1 || reqs[0].Repo != "example/shop" || reqs[0].Number != 8 || reqs[0].By != "the factory" || reqs[0].Head != headC {
+		t.Fatalf("codex-flag requests %+v, want one for example/shop#8 by the factory at B's head", reqs)
+	}
+	r.tick()
+	if reqs := r.codexRequests(); len(reqs) != 1 {
+		t.Fatalf("codex-flag requests %+v after another tick, want the one", reqs)
+	}
+}
+
 // Each tick marks every task that holds the code of a task marked never
 // for Codex, before the tasks are read and any stage runs (codexPass:
 // markStacked), in any state: one at work at an agents stage (its Codex
