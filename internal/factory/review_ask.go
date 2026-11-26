@@ -11,8 +11,9 @@ package factory
 // local review's last round"), and the last answer lets the task go on as
 // your retry does (goOn), through the same pass after it: capFix hands
 // the round's other findings to the writer (a "change it" among them is
-// the writer's to change, liveIDs), and its fix starts the next round, the
-// one round past the round limit or a fresh loop. A stop that is not safe
+// the writer's to change, liveIDs), and its fix starts the next round: the
+// one round that the round limit, or your end, which stays in force across
+// the fix, ends, or a fresh loop after the cap. A stop that is not safe
 // for another reason too raises its questions at once all the same, and
 // waits on its own line beside them: your answers alone never lift it, and
 // the card says what does (your retry). A stop a build before this one
@@ -177,16 +178,17 @@ func goOnAfter(dir string, s reviewStop) string {
 
 // stopEnded is where stop s of the loop came, in task directory dir ("at
 // the round limit", "at your end", "at the cap"), and what runs after the
-// writer's fix of its findings: at the round limit one round reviews the
-// fix and the limit decides after it (endAtRound); after the cap or your
-// end a fresh loop reviews it.
+// writer's fix of its findings: at the round limit, or after your end,
+// which stays in force across the fix (endInForce), one round reviews the
+// fix and the limit or your end decides after it (endAtRound); after the
+// cap a fresh loop reviews it.
 func stopEnded(dir string, s reviewStop) (where, then string) {
 	end, ok := readLoopEnd(dir)
 	switch {
 	case ok && end.Cycle == s.Cycle && end.By == endByLimit && !end.Safe:
 		return "at the round limit", "one round that reviews the fix, which the round limit ends"
 	case ok && end.Cycle == s.Cycle && end.By == endByYou && !end.Safe:
-		return "at your end", "a fresh loop"
+		return "at your end", "one round that reviews the fix, which your end ends"
 	}
 	return "at the cap", "a fresh loop"
 }

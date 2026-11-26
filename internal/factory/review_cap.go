@@ -472,8 +472,8 @@ func capItem(i ReviewItem) string {
 // as a closed fix does. The questions among the findings are put to you
 // first, as fixPhase does for any round; a stop that raised them at once
 // (reviewStop.Asked) asks nothing again. Its event names what reviews the
-// fix: a fresh loop, or at the round limit the one round the limit ends
-// (goOnAfter).
+// fix: a fresh loop, or at the round limit or your end the one round the
+// limit or your end ends (goOnAfter).
 func (e *Engine) capFix(ctx context.Context, t registry.Task, st config.FactoryStage, cy registry.Cycle, cycles []registry.Cycle) (ReviewFile, bool, error) {
 	dir := e.d.Layout.FactoryTaskDir(t.ID)
 	if s, ok := readReviewStop(dir); ok && s.Cycle == cy.ID && s.Fixed {

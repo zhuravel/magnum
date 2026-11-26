@@ -35275,7 +35275,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
     findings to the writer (asking nothing again: the stop wrote them, and `askQuestions` asks no question twice),
     `fixPhase`, the writer's turn, `closeFix`. At the round limit exactly one round follows (its cycle is at or past
     `max_rounds`, so `endAtRound` decides: a safe stop passes with what is left under KNOWN, any other stops for you
-    again); after the cap or your end, a fresh loop. `capFix`'s event named "a fresh loop" at the round limit too; it
+    again); after your end, one round too, which your end ends (your end stays in force: "The stop's questions after
+    their review" below); after the cap, a fresh loop. `capFix`'s event named "a fresh loop" at the round limit too; it
     now names what follows (`goOnAfter`: `before one round that reviews the fix, which the round limit ends`), and
     `your answers let the loop go on` when they did. With `cap_go_on = 0` a stop safe but for its questions goes on
     by your answers too: the questions are all it asks of you, and your answers are your act.
@@ -35433,6 +35434,24 @@ skill versions); people add theirs to the sections before it, at the end of the 
     already. Test, failing first: `TestTheCardsTextKeepsWhatCodeHoldsAndANumberSign` (rows for a code span, a
     double-backtick span, a number sign and a word's underscores fail on today's; a code block and a heading are
     guards; mutant: today's) in internal/tui.
+  - *Your end stays in force across its stop* (the operator's answer of 2026-11-26 to the review's P3-5; amends
+    "The local review stops at a round limit, and `magnum factory finish-review` ends it now": "the stop for you
+    that an operator's end leaves takes the cap's paths"). After your end (`S`) stopped for you at a round's end (a
+    product question open, or any other unsafe stop), its go-on had the writer fix the round's findings and then
+    started a fresh loop, as after the cap: `endAtRound` answers your request at the stop and drops it, so the
+    round after the fix had no end to meet. Now the stop's end record decides it: `review-end.json` holds your end
+    at that cycle, not safe and not between rounds, and the task's round right after it, the one that reviews the
+    fix (or a head since), ends the loop by your end again (`endInForce`, read by `endBy` after a request of yours
+    and before the limit), as the round past the limit does at the round limit: a safe stop passes the stage with
+    what is left under KNOWN (`ended_by_you`), any other stops for you again, and its go-on gives the writer's fix
+    and one round again. A clean round there gets no second opinion (`secondHeld`). No new `S` is needed. The words
+    follow: `capFix`'s event and the task card's WAITING FOR say `one round that reviews the fix, which your end
+    ends` (`stopEnded`), never a fresh loop. Your answers and your retry go on alike: the end stays in force
+    whichever lets the loop go on. Your end between rounds (`endHeld`) is unchanged: the writer fixed already, no
+    product question can be open, and your retry starts a fresh loop. Test, failing first:
+    `TestYourEndStaysInForceAcrossTheFixOfItsStop` (your end while round 1 runs, a P2 and a product question; keep it;
+    the writer fixes the P2; round 2 finds another P2 and passes the stage, `ended_by_you`; mutant: a fresh loop,
+    today's) in internal/factory.
 
 ## Learned rules
 

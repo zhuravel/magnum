@@ -152,6 +152,56 @@ func TestTheAnswersGoOnIsTheRetrysWhoeverAnswered(t *testing.T) {
 	}
 }
 
+// Your end of the local review stays in force across the fix of the stop it
+// made (the operator's answer of 2026-11-26): you end the review while
+// round 1 runs, the round ends with a P2 and a product question open, so the
+// stop waits on the question; your answer keep it is its go-on, the writer
+// fixes the P2, and one round reviews the fix, which your end ends: a safe
+// stop, its P2 left under KNOWN, and the stage passes. No fresh loop
+// starts, and the go-on's words name the one round. Mutant: a fresh loop
+// (today's: the writer gets round 2's P2 and round 3 follows).
+func TestYourEndStaysInForceAcrossTheFixOfItsStop(t *testing.T) {
+	r := newReviewRig(t, result(capFinding(1, "P2"), refundQuestion), result(capFinding(2, "P2")), result())
+	ch := make(chan struct{})
+	r.rv.block = ch
+	task, _ := r.reviewTask("PR-12632")
+	r.startBlockedRound()
+	r.finish(task.ID)
+	r.unblock()
+	close(ch)
+	r.run(12, func() bool { return !isLive(r.reload(task.ID)) })
+	got := r.reload(task.ID)
+	if cs := r.cycles(task.ID); got.State != registry.TaskNeedsYou || got.WaitsWhat != stopWait || len(cs) != 1 || cs[0].Exit != registry.ExitOperator {
+		t.Fatalf("task %s waits %q; cycles %+v, want your end's stop on its product question", got.State, got.WaitsWhat, cs)
+	}
+	then := "then one round that reviews the fix, which your end ends"
+	if _, cards := r.screenRow(got); !strings.Contains(cards.Task.WaitingFor, then) {
+		t.Errorf("the task card waits for %q, want %q", cards.Task.WaitingFor, then)
+	}
+	r.mustAnswer(AnswerPayload{TaskID: task.ID, Revision: got.QuestionRev, Answers: map[int]string{0: keepIt}})
+	fix := r.toFixPrompt(task, 1)
+	events := r.eventTexts(task.ID, "review")
+	if !slices.ContainsFunc(events, func(s string) bool {
+		return strings.HasPrefix(s, "your answers let the loop go on") && strings.Contains(s, "which cycle 1 reviewed at your end") &&
+			strings.HasSuffix(s, "before one round that reviews the fix, which your end ends")
+	}) || slices.ContainsFunc(events, func(s string) bool { return strings.Contains(s, "before a fresh loop") }) {
+		t.Errorf("review events %q, want the go-on naming one round that your end ends, not a fresh loop", events)
+	}
+	r.writerFixes(task, fix.N, fixedCredit(1), nil)
+	r.run(12, func() bool { return r.reload(task.ID).Stage != "local_review" || !isLive(r.reload(task.ID)) })
+	got = r.reload(task.ID)
+	if got.Stage != "pr_body" || len(r.rv.calls()) != 2 || r.fixPrompts() != 1 {
+		t.Fatalf("task %s at %s waits %q after %d rounds and %d fix turns, want past the review at the one round after the fix",
+			got.State, got.Stage, got.WaitsWhat, len(r.rv.calls()), r.fixPrompts())
+	}
+	if sum := r.summary(task.ID); sum.Exit != exitByYou || !slices.Contains(leftTitles(sum), capFinding(2, "P2").Title) {
+		t.Errorf("summary %+v, want your end's, round 2's P2 left under KNOWN", sum)
+	}
+	if cs := r.cycles(task.ID); len(cs) != 2 || cs[1].Exit != registry.ExitOperator {
+		t.Errorf("cycles %+v, want round 2 ended by your end", cs)
+	}
+}
+
 // inputsOf are the task's inputs of kind.
 func (r *reviewRig) inputsOf(id int64, kind string) []registry.Input {
 	r.t.Helper()
