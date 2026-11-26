@@ -35408,6 +35408,16 @@ skill versions); people add theirs to the sections before it, at the end of the 
     answer (its bound, a failure, a role off the task). Test, failing first:
     `TestAPlannersReasonForNoRecommendationReachesTheCard` (mutant: the turn's words over every question it gave
     none) in internal/factory.
+  - *The go-on's cleanup.* The last answer went on through `goOn` only while the task waited on you; with the branch
+    cut the plain move to work still went on (`toldOfStop` counted the stop as told), so no row held it, and an
+    answer of a colleague you asked the question of in Jira (the task waits on them, `a question in Jira`; you give
+    their answer with `magnum factory answer`) took that plain move. Both now go on through `goOn`
+    (`answersGoOn`: the wait on you names the stop's questions, or the task waits in Jira at its review stage on a
+    stop of its newest cycle whose answers are its go-on, not fixed), which moves a waiting task as well as one that
+    needs you, so its cleanup is the retry's: the stops' questions closed, and the loop's memory of the task's
+    panics, failures, agents' run and checks dropped. Test, failing first:
+    `TestTheAnswersGoOnIsTheRetrysWhoeverAnswered` (a panic before the stop and one after the go-on; mutants: the
+    branch cut, for both; the wait on you alone, for the colleague's answer) in internal/factory.
 
 ## Learned rules
 

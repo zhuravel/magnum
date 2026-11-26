@@ -138,6 +138,36 @@ func byAnswersStop(t registry.Task) bool {
 	return t.State == registry.TaskNeedsYou && t.WaitsWho == waitsYou && stopQuestionsWaitRe.MatchString(t.WaitsWhat)
 }
 
+// answersGoOn reports whether task t, which waits on its questions and
+// has none open (afterAnswers), waited on the product questions of a stop
+// of its local review whose answers are its go-on: on you (byAnswersStop's
+// wait), or on a colleague you asked one of them of in Jira (the task waits
+// on them, "a question in Jira"), the stop its newest cycle's
+// (review-stop.json: asked, its answers the go-on, not fixed). Either way
+// the last answer goes on through your retry's own path (goOn), whose
+// cleanup is the retry's: the stops' questions closed, and the loop's
+// memory of the task's panics, failures, agents' run and checks dropped.
+func (e *Engine) answersGoOn(ctx context.Context, t registry.Task) (bool, error) {
+	if byAnswersStop(t) {
+		return true, nil
+	}
+	if t.State != registry.TaskWaiting {
+		return false, nil
+	}
+	if st, ok := e.stageOf(t, t.Stage); !ok || st.Type != config.FactoryStageReview {
+		return false, nil
+	}
+	s, ok := readReviewStop(e.d.Layout.FactoryTaskDir(t.ID))
+	if !ok || !s.Asked || !s.ByAnswers || s.Fixed {
+		return false, nil
+	}
+	cycles, err := e.reg.Cycles(ctx, t.ID)
+	if err != nil {
+		return false, err
+	}
+	return len(cycles) > 0 && cycles[len(cycles)-1].ID == s.Cycle, nil
+}
+
 // goOnAfter is what runs after the writer's fix of stop s's findings, in
 // task directory dir (stopEnded's then).
 func goOnAfter(dir string, s reviewStop) string {

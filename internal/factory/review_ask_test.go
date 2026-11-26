@@ -117,6 +117,41 @@ func TestTheAnswerToAStopsProductQuestionIsItsGoOn(t *testing.T) {
 	}
 }
 
+// The last answer to a stop's product question goes on through your
+// retry's own path (goOn), whoever gave it, you or a colleague you asked in
+// Jira (you give their answer): its cleanup drops what the loop remembered
+// of the task, so a panic of its stage before the stop and one after the
+// go-on are no "the factory failed twice". Mutant: the go-on branch cut
+// (the plain move to work keeps the count).
+func TestTheAnswersGoOnIsTheRetrysWhoeverAnswered(t *testing.T) {
+	for _, via := range []string{"you", "a colleague in Jira"} {
+		t.Run(via, func(t *testing.T) {
+			r := newReviewRig(t, result(capFinding(1, "P2"), refundQuestion), result())
+			task, _ := r.reviewTask("PR-12631")
+			if err := r.e.panicked(r.ctx, task, "the round's result parser exploded", nil); err == nil {
+				t.Fatal("a panic settled as no error")
+			}
+			got := r.toStopAtLimit(task, 1)
+			if via != "you" {
+				r.mustAnswer(AnswerPayload{TaskID: task.ID, Revision: got.QuestionRev, Answers: map[int]string{0: askPrefix + "rev-ann"}})
+				if w := r.reload(task.ID); w.State != registry.TaskWaiting || w.WaitsWho != "rev-ann" {
+					t.Fatalf("task %s waits on %s for %q, want rev-ann's answer in Jira", w.State, w.WaitsWho, w.WaitsWhat)
+				}
+			}
+			r.mustAnswer(AnswerPayload{TaskID: task.ID, Revision: got.QuestionRev, Answers: map[int]string{0: keepIt}})
+			after := r.reload(task.ID)
+			if after.State != registry.TaskActive {
+				t.Fatalf("task %s waits %q after the last answer, want it gone on", after.State, after.WaitsWhat)
+			}
+			_ = r.e.panicked(r.ctx, after, "the round's result parser exploded again", nil)
+			if w := r.reload(task.ID); w.State == registry.TaskNeedsYou {
+				t.Fatalf("task waits %q: the go-on kept the panic before the stop", w.WaitsWhat)
+			}
+			r.toFixPrompt(task, 1)
+		})
+	}
+}
+
 // inputsOf are the task's inputs of kind.
 func (r *reviewRig) inputsOf(id int64, kind string) []registry.Input {
 	r.t.Helper()

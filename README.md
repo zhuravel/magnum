@@ -6523,7 +6523,9 @@ at your end, or at the cap: one that is not safe, or any with `cap_go_on = 0`) r
 cards, as a round that goes on raises its own: `r` never stands between you and them. When nothing else keeps the
 stop for you (a P0 or P1, a blocking verdict, a declined finding), the task waits on them (`you: 1 product question
 from the local review's last round`; the task card adds `your answer is the go-on: the writer fixes the findings,
-then …` and lists the findings), and your last answer is the go-on, as your retry was: no `r`. The writer fixes the
+then …` and lists the findings), and your last answer is the go-on, as your retry was: no `r` (so is the answer of
+a colleague you asked one of them of in Jira, once you give it), and the counts that sent the task to you start again,
+as after a retry. The writer fixes the
 round's other findings (and, for your `change it`, that one), then at the round limit one round reviews the fix and
 the limit decides again (a safe stop passes, with what is left under KNOWN), and after the cap or your end a fresh
 loop reviews it. A stop that is not safe for another reason too still waits on its own line, its questions beside

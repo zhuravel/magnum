@@ -547,9 +547,10 @@ func (e *Engine) retryTask(ctx context.Context, p RetryPayload) (string, error) 
 }
 
 // goOn lets task t, which waits on you, go on at its stage (because says
-// why): your retry's go-on (retryTask), and the one your last answer to the
+// why): your retry's go-on (retryTask), and the one the last answer to the
 // product questions of a stop of the local review makes when they are its
-// go-on (afterAnswers). The task moves to work with no wait, a stop's
+// go-on (afterAnswers), yours or a colleague's you asked in Jira (the task
+// waits on them then, not on you). The task moves to work with no wait, a stop's
 // question of stops.json that waits for your answer is closed as before it
 // (closeStops), and what the loop knew of the task is dropped: its panics,
 // its failures in a row, its publish's failures, its agents' run (the stage
@@ -558,7 +559,7 @@ func (e *Engine) retryTask(ctx context.Context, p RetryPayload) (string, error) 
 // no turn at work, which the rebuild hands the runtime to recover,
 // agentsRunOf) and its checks' failures.
 func (e *Engine) goOn(ctx context.Context, t registry.Task, because string) error {
-	if err := e.reg.TransitionTask(ctx, t.ID, []string{registry.TaskNeedsYou}, registry.TaskActive, func(u *registry.TaskUpdate) {
+	if err := e.reg.TransitionTask(ctx, t.ID, []string{registry.TaskNeedsYou, registry.TaskWaiting}, registry.TaskActive, func(u *registry.TaskUpdate) {
 		u.Set("waits_who", "")
 		u.Set("waits_what", "")
 		u.Because(because)
