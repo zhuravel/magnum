@@ -14,7 +14,7 @@ package factory
 // for the same reload, and the server boots once more (the net,
 // qaBootFailed). A run reloads once: a boot that fails so after its reload
 // is QA that could not run, naming the reload, the databases and the log.
-// The first tick of this build lets a task go on once that QA stopped so
+// A daemon start of this build lets a task go on once that QA stopped so
 // before it (repairQASchema).
 
 import (
@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime/debug"
@@ -273,59 +274,103 @@ type qaSchemaRepair struct {
 }
 
 // repairQASchema lets go on, once, each task that QA stopped on a copy
-// behind the code's migrations before this build reloaded such a copy, at
-// the first tick of each daemon start. The evidence, all of it: the task
+// behind the code's migrations before this build reloaded such a copy. The
+// first tick of each daemon start lists them (qaSchemaCandidate: the task
 // needs you at a qa stage, its wait is QA's own words for a server that
-// ended before it answered (qaUnavailablePrefix, qaServerEndedWords), its
-// newest run spent its boots (boot_tries), and its copy's development
-// database lacks some of the code's migrations now (Copies.SchemaBehind,
-// one query). Such a task goes on at its stage as your retry lets it
-// (goOn), with an event that names the evidence: its QA starts a fresh run,
-// which reloads the databases before its server starts. The mark in its
-// folder (qaSchemaRepairFile), written first, keeps it to once per task; a
-// read that fails is logged and marks nothing, so the next start reads
+// ended before it answered, qaUnavailablePrefix and qaServerEndedWords, its
+// newest run spent its boots, boot_tries, and its folder holds no mark of
+// an earlier repair), and that tick and the ones after it read each one's
+// copy until it was read once (repairQASchemaOf): a read that fails reads
+// again at the next tick, so a MySQL not up at the start waits for no
+// restart, and one that no longer qualifies (you let it go on) is dropped.
+// One whose copy's development database lacks some of the code's
+// migrations goes on at its stage as your retry lets it (goOn), with an
+// event that names the evidence: its QA starts a fresh run, which reloads
+// the databases before its server starts. The mark in its folder
+// (qaSchemaRepairFile), written once it went on, keeps it to once per task
+// across starts; a go-on that fails marks nothing, and the next tick tries
 // again.
 func (e *Engine) repairQASchema(ctx context.Context, tasks []registry.Task) {
-	if e.qaSchemaRepaired || e.d.Copies == nil {
+	if e.d.Copies == nil {
 		return
 	}
-	e.qaSchemaRepaired = true
-	for _, t := range tasks {
-		if !e.qaSchemaStopped(t) {
-			continue
+	if e.qaSchemaRepairs == nil { // this start's first tick
+		e.qaSchemaRepairs = map[int64]int{}
+		for _, t := range tasks {
+			if _, ok := e.qaSchemaCandidate(t); ok {
+				e.qaSchemaRepairs[t.ID] = 0
+			}
 		}
-		dir := e.d.Layout.FactoryTaskDir(t.ID)
-		mark := filepath.Join(dir, qaSchemaRepairFile)
-		if _, err := os.Lstat(mark); !errors.Is(err, fs.ErrNotExist) {
-			continue // repaired once (or the mark cannot be read: never twice)
-		}
-		run, ok := readQARun(dir)
-		if !ok || run.BootTries < qaBootMore {
-			continue
-		}
-		rctx, cancel := context.WithTimeout(ctx, qaSchemaReadCap)
-		gap, err := e.d.Copies.SchemaBehind(rctx, Copy{Name: t.Copy})
-		cancel()
-		if err != nil {
-			e.log.Warn("read the migrations of a copy QA stopped on; the next start reads them again", "task", t.ID, "copy", t.Copy, "err", err)
-			continue
-		}
-		if gap.Missing == 0 {
-			continue
-		}
-		if err := writeJSON(mark, qaSchemaRepair{At: e.now(), Run: run.N, Copy: t.Copy, Missing: gap.Missing, Newest: gap.Newest}); err != nil {
-			e.log.Warn("mark a task QA stopped on a copy behind the code's migrations", "task", t.ID, "err", err)
-			continue
-		}
-		because := fmt.Sprintf("QA run %d's server ended before it answered, and %s's development database lacks %d of the code's "+
-			"migrations (newest %s): the factory lets it go on once by itself, and QA reloads the databases before its server starts",
-			run.N, t.Copy, gap.Missing, gap.Newest)
-		if err := e.goOn(ctx, t, because); err != nil {
-			e.log.Warn("let a task QA stopped on a copy behind the code's migrations go on", "task", t.ID, "err", err)
-			continue
-		}
-		e.event(ctx, t.ID, "qa", registry.PhaseInfo, because)
 	}
+	if len(e.qaSchemaRepairs) == 0 {
+		return
+	}
+	listed := make(map[int64]bool, len(tasks))
+	for _, t := range tasks {
+		listed[t.ID] = true
+		fails, due := e.qaSchemaRepairs[t.ID]
+		if !due {
+			continue
+		}
+		run, ok := e.qaSchemaCandidate(t)
+		if !ok || e.repairQASchemaOf(ctx, t, run, fails) {
+			delete(e.qaSchemaRepairs, t.ID)
+			continue
+		}
+		e.qaSchemaRepairs[t.ID] = fails + 1
+	}
+	maps.DeleteFunc(e.qaSchemaRepairs, func(id int64, _ int) bool { return !listed[id] })
+}
+
+// repairQASchemaOf reads the copy of task t, which QA stopped in its run
+// run (qaSchemaCandidate), and lets t go on when its development database
+// lacks some of the code's migrations (repairQASchema). It reports whether
+// t is settled: its copy was read, and t went on or stays needing you. A
+// read or a go-on that fails settles nothing; fails counts the tries that
+// failed before, and only a first failed read is a warning.
+func (e *Engine) repairQASchemaOf(ctx context.Context, t registry.Task, run qaRun, fails int) bool {
+	rctx, cancel := context.WithTimeout(ctx, qaSchemaReadCap)
+	gap, err := e.d.Copies.SchemaBehind(rctx, Copy{Name: t.Copy})
+	cancel()
+	switch {
+	case err != nil:
+		if fails == 0 {
+			e.log.Warn("read the migrations of a copy QA stopped on; the next ticks read them again", "task", t.ID, "copy", t.Copy, "err", err)
+		}
+		return false
+	case gap.Missing == 0:
+		return true
+	}
+	because := fmt.Sprintf("QA run %d's server ended before it answered, and %s's development database lacks %d of the code's "+
+		"migrations (newest %s): the factory lets it go on once by itself, and QA reloads the databases before its server starts",
+		run.N, t.Copy, gap.Missing, gap.Newest)
+	if err := e.goOn(ctx, t, because); err != nil {
+		e.log.Warn("let a task QA stopped on a copy behind the code's migrations go on; the next tick tries again", "task", t.ID, "err", err)
+		return false
+	}
+	mark := filepath.Join(e.d.Layout.FactoryTaskDir(t.ID), qaSchemaRepairFile)
+	if err := writeJSON(mark, qaSchemaRepair{At: e.now(), Run: run.N, Copy: t.Copy, Missing: gap.Missing, Newest: gap.Newest}); err != nil {
+		// It went on, so it is no candidate while it works: nothing to try again.
+		e.log.Warn("mark a task QA stopped on a copy behind the code's migrations, which went on", "task", t.ID, "err", err)
+	}
+	e.event(ctx, t.ID, "qa", registry.PhaseInfo, because)
+	return true
+}
+
+// qaSchemaCandidate is task t's newest QA run when t is one repairQASchema
+// reads: QA stopped it (qaSchemaStopped), its newest run spent its boots,
+// and its folder holds no mark of an earlier repair (nor a mark that cannot
+// be read: never twice).
+func (e *Engine) qaSchemaCandidate(t registry.Task) (qaRun, bool) {
+	if !e.qaSchemaStopped(t) {
+		return qaRun{}, false
+	}
+	dir := e.d.Layout.FactoryTaskDir(t.ID)
+	if _, err := os.Lstat(filepath.Join(dir, qaSchemaRepairFile)); !errors.Is(err, fs.ErrNotExist) {
+		return qaRun{}, false
+	}
+	run, ok := readQARun(dir)
+	return run, ok && run.BootTries >= qaBootMore
 }
 
 // qaSchemaStopped reports whether task t is one QA stopped as repairQASchema

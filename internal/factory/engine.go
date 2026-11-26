@@ -701,11 +701,12 @@ type Engine struct {
 	qaProbe    func(ctx context.Context, url, host string) (status int, err error)
 	// qaReloadWaits are the QA runs whose reload of their copy's databases
 	// the copy's guard held, by task: the next try after a backoff
-	// (qa_schema.go). qaSchemaRepaired says the first tick's repair of the
-	// tasks QA stopped on a copy behind the code's migrations ran
-	// (repairQASchema). The loop's own.
-	qaReloadWaits    map[int64]qaReloadWait
-	qaSchemaRepaired bool
+	// (qa_schema.go). qaSchemaRepairs are the tasks QA stopped on a copy
+	// behind the code's migrations that this start's repair has yet to read,
+	// with the tries that failed (repairQASchema; nil until its first tick
+	// lists them). The loop's own.
+	qaReloadWaits   map[int64]qaReloadWait
+	qaSchemaRepairs map[int64]int
 
 	// run is Deps.Run behind the deny list (Guard). The factory's checks of
 	// a task's head (its proof and its precheck) run off the loop, one per

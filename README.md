@@ -7197,9 +7197,11 @@ fixes = 2                                      # the writer's turns for QA's def
   that could not run, naming the reload, the databases and the log, since a migration the code adds without
   its schema dump stays pending after a reload. A read that fails before the boot ends nothing: the boot goes
   ahead. The log is the output of the PR's code: no word of it is quoted. A task that QA sent to you before
-  this, because the copy's server ended before it answered at both boots, goes on once by itself at a
-  daemon's first tick when its copy's development database lacks the code's migrations then
-  (`qa-schema-repair.json` in its folder marks it), and its next QA run reloads the databases first.
+  this, because the copy's server ended before it answered at both boots, goes on once by itself after a
+  daemon starts when its copy's development database lacks the code's migrations then: the first tick lists
+  such tasks, and a read of the database that fails there (MySQL not up yet) is tried again at the next ticks
+  (`qa-schema-repair.json` in its folder marks the task once it went on), and its next QA run reloads the
+  databases first.
 - **One at a time.** One QA runs on the Mac at a time (`factory-qa.lock` in the state directory); a QA run holds
   the task's heavy slot, and another task's QA waits ("another QA runs on this Mac"). The copy's server runs
   with `BROWSER=true` and the factory's shims first on its `PATH` (`factory-shims/` in the state directory),

@@ -35409,13 +35409,15 @@ skill versions); people add theirs to the sections before it, at the end of the 
     code adds without its schema dump stays pending after a reload: dump it into its database's schema file, or
     migrate those databases yourself; then `magnum factory retry <id>``. Another failed boot after a reload names
     the reload and the log too.
-  - **The live repair.** At each daemon start's first tick (`repairQASchema`), a task that needs you at a qa stage,
-    whose wait starts with QA's own words for a server that ended before it answered, whose newest run spent its
-    boots, and whose copy's development database lacks the code's migrations now (the same check), goes on once,
-    through the retry's own transition (`goOn`, which `retryTask` runs too, with no input recorded as yours), with
-    an event naming that evidence; `qa-schema-repair.json` in its folder, written first, keeps it to once per task.
-    QA then starts a fresh run, which reloads before its server starts. A read that fails marks nothing (the next
-    start reads again).
+  - **The live repair.** Each daemon start's first tick (`repairQASchema`) lists the tasks that need you at a qa
+    stage, whose wait starts with QA's own words for a server that ended before it answered, whose newest run spent
+    its boots and whose folder holds no mark of an earlier repair; that tick and the ones after it read each one's
+    copy until it was read once. One whose copy's development database lacks the code's migrations then (the same
+    check) goes on once, through the retry's own transition (`goOn`, which `retryTask` runs too, with no input
+    recorded as yours), with an event naming that evidence, and `qa-schema-repair.json` in its folder, written once
+    it went on, keeps it to once per task across starts. QA then starts a fresh run, which reloads before its server
+    starts. A read that fails, or a go-on the registry does not take, marks nothing, and the next tick tries again;
+    a task you let go on meanwhile is dropped from the list.
   Rejected: reading every database (no key maps a database to its folder, and the net covers them); reading
   `MAX` alone with the declared version (a missing middle version under a matching newest is this case); a reload
   for any version of the code (a task's own migration would reload its database before its writer ran it, at
@@ -35439,6 +35441,17 @@ skill versions); people add theirs to the sections before it, at the end of the 
   `Copies` interface's `SchemaBehind` and `ResetDB`, `NewCopies` and `mysqlx.SchemaMigrationsIn` are in
   docs/API.md. No migration, no new key; the factory daemon needs `magnum factory install --drain`, magnum's
   daemon nothing.
+  - The live repair reads again on later ticks, and marks a task only once it went on (qaschema's review, P3-1).
+    It read only at a start's first tick and wrote its mark before `goOn`: a read that failed there (a MySQL not up
+    yet after a reboot) left the task needing you until the next daemon start or your retry, and a go-on the
+    registry did not take left the task marked and needing you for good. Now the first tick lists the tasks
+    (`qaSchemaCandidate`) and every tick reads the ones not read yet (`repairQASchemaOf`; only the first failed
+    read of a task is a warning), and the mark follows the go-on. A mark that fails to write after the go-on needs
+    no try again: the task works, so it is no candidate any more; only a later stop of the same kind after a
+    restart would go on once more. Tests, failing first: TestAFailedFirstReadRepairsTheTaskAtALaterTick (the first
+    tick's read fails, nothing marked; the next tick reads, the task goes on and is marked; three more ticks, one
+    go-on in all) and TestAGoOnThatFailsLeavesNoMarkAndALaterTickGoesOn (the first tick's go-on fails: no mark;
+    the next tick goes on and marks).
 
 ## Learned rules
 

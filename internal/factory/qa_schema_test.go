@@ -2,6 +2,7 @@ package factory
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -462,5 +463,98 @@ func TestAQATaskWhoseCopyIsAtTheCodesVersionsStaysNeedingYou(t *testing.T) {
 	}
 	if n := r.copies.reads() - reads; n != 1 {
 		t.Fatalf("the repair read %d copies, want the one QA stopped on the server's end", n)
+	}
+}
+
+// repairEvent is the go-on the live repair of task id names, once per go-on.
+const repairEvent = "the factory lets it go on once by itself"
+
+// repairs counts the go-ons of the live repair among task id's qa events.
+func (r *qaRig) repairs(id int64) int {
+	n := 0
+	for _, s := range r.qaEventTexts(id) {
+		if strings.Contains(s, repairEvent) {
+			n++
+		}
+	}
+	return n
+}
+
+// A read of the copy's migrations that fails at a start's first tick (its
+// MySQL not up yet) marks nothing and reads again at the next tick, which
+// lets the task go on, once: the repair reads each task it listed until
+// it was read once, with no restart.
+func TestAFailedFirstReadRepairsTheTaskAtALaterTick(t *testing.T) {
+	r := newSchemaQARig(t)
+	task := stopQAOnServerEnd(r, "PR-12460")
+	r.copies.setGap("factory1", 3, "20261021113000")
+	r.copies.mu.Lock()
+	r.copies.gapErr = errors.New("dial tcp 127.0.0.1:3306: connect: connection refused")
+	r.copies.mu.Unlock()
+	reads := r.copies.reads()
+	r.restartDaemon()
+	r.tick()
+	r.e.waitBackground()
+	if n := r.copies.reads() - reads; n != 1 {
+		t.Fatalf("the first tick read %d copies, want the one QA stopped on", n)
+	}
+	dir := r.layout.FactoryTaskDir(task.ID)
+	if got := r.reload(task.ID); got.State != registry.TaskNeedsYou {
+		t.Fatalf("after a failed read the task is %s, want it still needing you", got.State)
+	}
+	if _, err := os.Stat(filepath.Join(dir, qaSchemaRepairFile)); err == nil {
+		t.Fatal("a failed read marked the task as repaired")
+	}
+	r.copies.mu.Lock()
+	r.copies.gapErr = nil
+	r.copies.mu.Unlock()
+	r.tick()
+	r.e.waitBackground()
+	if got := r.reload(task.ID); got.State == registry.TaskNeedsYou {
+		t.Fatalf("after the read worked the task still needs you: %q", got.WaitsWhat)
+	}
+	if _, err := os.Stat(filepath.Join(dir, qaSchemaRepairFile)); err != nil {
+		t.Fatalf("no mark of the repair: %v", err)
+	}
+	for range 3 {
+		r.tick()
+		r.e.waitBackground()
+	}
+	if n := r.repairs(task.ID); n != 1 {
+		t.Fatalf("%d go-ons of the repair, want one", n)
+	}
+}
+
+// A go-on that fails (the registry did not take it) marks nothing, and a
+// later tick lets the task go on, once, and marks it then.
+func TestAGoOnThatFailsLeavesNoMarkAndALaterTickGoesOn(t *testing.T) {
+	r := newSchemaQARig(t)
+	task := stopQAOnServerEnd(r, "PR-12461")
+	r.copies.setGap("factory1", 3, "20261021113000")
+	r.restartDaemon()
+	tasks, err := r.reg.Tasks(r.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cut, cancel := context.WithCancel(r.ctx)
+	cancel()
+	r.e.repairQASchema(cut, tasks) // the first tick's repair, whose go-on the registry refuses: its context ended
+	dir := r.layout.FactoryTaskDir(task.ID)
+	if got := r.reload(task.ID); got.State != registry.TaskNeedsYou {
+		t.Fatalf("after a failed go-on the task is %s, want it still needing you", got.State)
+	}
+	if _, err := os.Stat(filepath.Join(dir, qaSchemaRepairFile)); err == nil {
+		t.Fatal("a go-on that failed marked the task as repaired")
+	}
+	r.tick()
+	r.e.waitBackground()
+	if got := r.reload(task.ID); got.State == registry.TaskNeedsYou {
+		t.Fatalf("a later tick left the task needing you: %q", got.WaitsWhat)
+	}
+	if _, err := os.Stat(filepath.Join(dir, qaSchemaRepairFile)); err != nil {
+		t.Fatalf("no mark of the repair: %v", err)
+	}
+	if n := r.repairs(task.ID); n != 1 {
+		t.Fatalf("%d go-ons of the repair, want one", n)
 	}
 }
