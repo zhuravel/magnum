@@ -20841,6 +20841,13 @@ skill versions); people add theirs to the sections before it, at the end of the 
     P3-1): with `loginApproved` cut from `reviewApprovalLineDue` the whole engine package passed.
     TestAHeadTheLoginApprovedBeforeTheRoundKeepsTheReviewSilent: alice's approval of the head in GitHub's latest
     reviews when the round of a workflows head starts, a clean review: no line on either surface. Test only.
+  - A row pins the silence for the login's own PR (explainapproval's review, P3-2): with the author check
+    (`github.SameAccount` of the author and the login) cut from `reviewApprovalLineDue` the whole engine package
+    passed. A valid configuration makes `auto_approve_as` an identity of kind gh, whose login `SelfLogins` counts
+    as the operator's, so `ownPR` keeps such a PR silent before the check; the check stays, as `approvalLine`'s
+    does, and TestTheLoginsOwnPRKeepsTheReviewSilent gives alice's identity another kind (the harness validates
+    nothing) so that it alone decides: alice's PR of a workflows head, a clean review, no line on either
+    surface. Test only.
 
 ## The factory (2026-11-03)
 

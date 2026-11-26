@@ -421,3 +421,22 @@ func TestAHeadTheLoginApprovedBeforeTheRoundKeepsTheReviewSilent(t *testing.T) {
 		t.Fatalf("review's line = %q, want none: alice approved the head", got)
 	}
 }
+
+// The login's own PR keeps the review silent, as it keeps the status
+// comment (approvalLine's rule): alice, whom the watch approves the
+// repository's PRs as, opened it. A valid configuration makes
+// auto_approve_as an identity of kind gh, whose login SelfLogins counts as
+// the operator's, so ownPR keeps such a PR silent first; here alice's
+// identity is of another kind (the harness validates nothing), so that the
+// login's own check alone decides.
+func TestTheLoginsOwnPRKeepsTheReviewSilent(t *testing.T) {
+	h, _ := newAutoHarness(t, approvesAsAlice, func(h *harness) { h.cfg.IdentityByName("alice").Kind = "app" })
+	h.reviewedPR2(prSpec{n: 2, head: "b1", author: "alice", files: aliceWorkflowFiles})
+	if h.e.ownPR(h.pr(2)) {
+		t.Fatal("alice's PR is the operator's own")
+	}
+	h.wantNoApprovalLine()
+	if got := h.bodyLine(); got != "" {
+		t.Fatalf("review's line = %q, want none: the PR is alice's own", got)
+	}
+}
