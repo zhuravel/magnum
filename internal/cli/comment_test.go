@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -72,6 +73,9 @@ type commentHarness struct {
 	replies    int
 	requests   [][]string
 	titleSends int
+	// sent are the replies posted in threads 31, 41 and 51, by thread, as
+	// the threads list then holds them: the App's comments.
+	sent map[int64][]map[string]any
 }
 
 func newCommentHarness(t *testing.T, edit func(*config.Config)) *commentHarness {
@@ -116,6 +120,9 @@ func newCommentHarness(t *testing.T, edit func(*config.Config)) *commentHarness 
 			return jsonResult(map[string]any{"id": 4321, "html_url": "https://github.com/talkable/talkable/pull/5#discussion_r4321",
 				"user": map[string]any{"login": "fixer-app[bot]", "type": "Bot"}})
 		}},
+		{Prefix: []string{"gh", "api", "-X", "POST", "repos/talkable/talkable/pulls/5/comments/31/replies"}, Fn: h.reply(31)},
+		{Prefix: []string{"gh", "api", "-X", "POST", "repos/talkable/talkable/pulls/5/comments/41/replies"}, Fn: h.reply(41)},
+		{Prefix: []string{"gh", "api", "-X", "POST", "repos/talkable/talkable/pulls/5/comments/51/replies"}, Fn: h.reply(51)},
 		{Prefix: []string{"gh", "api", "-X", "POST", "repos/talkable/talkable/issues/5/comments"}, Fn: h.postComment},
 		{Prefix: []string{"gh", "api", "-X", "PATCH", "repos/talkable/talkable/pulls/5"}, Fn: func(c execx.Cmd) (execx.Result, error) {
 			var req struct{ Title string }
@@ -137,6 +144,33 @@ func newCommentHarness(t *testing.T, edit func(*config.Config)) *commentHarness 
 	commentStdinTTY = func() bool { return false }
 	t.Cleanup(func() { commentRunner, commentStdin, commentStdinTTY = prevRun, prevIn, prevTTY })
 	return h
+}
+
+// reply answers a reply POST in the thread of comment root as the fixer
+// App: comment 4400+n, kept in sent for the threads list.
+func (h *commentHarness) reply(root int64) func(execx.Cmd) (execx.Result, error) {
+	return func(c execx.Cmd) (execx.Result, error) {
+		var req struct{ Body string }
+		_ = json.Unmarshal(c.Stdin, &req)
+		h.replies++
+		id := 4400 + h.replies
+		url := fmt.Sprintf("https://github.com/talkable/talkable/pull/5#discussion_r%d", id)
+		if h.sent == nil {
+			h.sent = map[int64][]map[string]any{}
+		}
+		h.sent[root] = append(h.sent[root], map[string]any{"databaseId": id, "body": req.Body, "url": url, "createdAt": "2026-10-06T12:30:00Z",
+			"authorAssociation": "NONE", "author": map[string]any{"login": "fixer-app", "__typename": "Bot"}})
+		return jsonResult(map[string]any{"id": id, "html_url": url, "user": map[string]any{"login": "fixer-app[bot]", "type": "Bot"}})
+	}
+}
+
+// withSent is thread node, whose first comment is root, with the replies
+// posted in it since (sent).
+func (h *commentHarness) withSent(node map[string]any, root int64) map[string]any {
+	comments := node["comments"].(map[string]any)
+	nodes := append(comments["nodes"].([]map[string]any), h.sent[root]...)
+	comments["nodes"], comments["totalCount"] = nodes, len(nodes)
+	return node
 }
 
 func jsonResult(v any) (execx.Result, error) {
@@ -190,9 +224,9 @@ func (h *commentHarness) graphql(c execx.Cmd) (execx.Result, error) {
 	if strings.Contains(string(c.Stdin), "reviewThreads") {
 		threads := []any{
 			threadNode("PRRT_1", [3]string{"11", "rev-ann", "User"}, [3]string{"12", "alice", "User"}),
-			threadNode("PRRT_3", [3]string{"31", "review-app", "Bot"}),
-			threadNode("PRRT_4", [3]string{"41", "old-app", "Bot"}),
-			threadNode("PRRT_5", [3]string{"51", "zhuravel", "User"}),
+			h.withSent(threadNode("PRRT_3", [3]string{"31", "review-app", "Bot"}), 31),
+			h.withSent(threadNode("PRRT_4", [3]string{"41", "old-app", "Bot"}), 41),
+			h.withSent(threadNode("PRRT_5", [3]string{"51", "zhuravel", "User"}), 51),
 		}
 		return jsonResult(map[string]any{"data": map[string]any{"repository": map[string]any{"pullRequest": map[string]any{
 			"reviewThreads": map[string]any{"pageInfo": map[string]any{"hasNextPage": false, "endCursor": ""}, "nodes": threads}}}}})
@@ -445,71 +479,79 @@ func TestCommentRecordsEachPostInTheRegistry(t *testing.T) {
 	}
 }
 
-// A reply in a thread the PR's last reviewer started is refused even when
-// that login is no identity of the config any more: the registry's
-// last_review_login counts among magnum's.
-func TestCommentRefusesAThreadOfThePRsLastReviewer(t *testing.T) {
+// A reply in a thread the PR's last reviewer started goes out as a fix
+// reply even when that login is no identity of the config any more: the
+// registry's last_review_login counts among magnum's. Each is recorded as
+// a fix reply, never with its text, and the same line run again finds it
+// and posts nothing more. Before, both were refused.
+func TestCommentSignsAReplyInAThreadOfThePRsLastReviewerAsAFixReply(t *testing.T) {
 	h := newCommentHarness(t, nil)
-	repo, err := h.st.UpsertRepo(t.Context(), store.Repo{NodeID: "R_tt", Owner: "talkable", Name: "talkable", Mode: store.RepoModePerPR})
-	if err != nil {
+	id := h.prRow(t, "review-app")
+	if err := h.st.UpdatePR(t.Context(), id, func(u *store.PRUpdate) { u.Set("last_review_login", "old-app[bot]") }); err != nil {
 		t.Fatal(err)
 	}
-	res, err := h.st.UpsertPRFromGitHub(t.Context(), store.GitHubPR{RepoID: repo.ID, NodeID: "PR_5", Number: 5, URL: "https://github.com/talkable/talkable/pull/5",
-		HeadSHA: "abc1234def5678", AuthorLogin: new("alice"), GHState: store.GHOpen, InitialState: store.PRReviewed, Identity: "review-app"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := h.st.UpdatePR(t.Context(), res.PR.ID, func(u *store.PRUpdate) { u.Set("last_review_login", "old-app[bot]") }); err != nil {
-		t.Fatal(err)
-	}
-	for _, id := range []string{"31", "41"} {
-		code, got := h.exec("It is right.", "talkable/talkable#5", "--reply-to", id)
-		if code != 2 || got["status"] != "invalid" || !strings.Contains(h.out.String(), "a thread magnum's review started") {
-			t.Errorf("comment %s: exit %d, stdout %s", id, code, h.out)
+	for _, root := range []int64{31, 41} {
+		ref := strconv.FormatInt(root, 10)
+		code, got := h.exec("It is right.", "talkable/talkable#5", "--reply-to", ref)
+		comment, _ := got["comment"].(map[string]any)
+		if code != 0 || got["status"] != "posted" || comment["fix"] != true || len(h.sent[root]) != 1 ||
+			h.sent[root][0]["body"] != "It is right.\n\n"+postreview.FixReplyMarker {
+			t.Fatalf("comment %s: exit %d, stdout %s, sent %v", ref, code, h.out, h.sent[root])
+		}
+		if !strings.Contains(h.errb.String(), "posted a fix reply in the thread of comment "+ref) {
+			t.Errorf("comment %s: stderr %q", ref, h.errb)
+		}
+		if code, got := h.exec("It is right.", "talkable/talkable#5", "--reply-to", ref); code != 0 || got["status"] != "already_posted" || len(h.sent[root]) != 1 {
+			t.Errorf("comment %s again: exit %d, stdout %s, %d sent", ref, code, h.out, len(h.sent[root]))
 		}
 	}
-	if h.replies != 0 {
-		t.Errorf("replied %d times", h.replies)
+	evs, err := h.st.EventsBySubject(t.Context(), "pr:talkable/talkable#5", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs = slices.DeleteFunc(evs, func(e store.Event) bool { return e.Kind != "comment.posted" })
+	if len(evs) != 2 {
+		t.Fatalf("events = %+v, want the two fix replies", evs)
+	}
+	for _, e := range evs {
+		var d map[string]any
+		if err := json.Unmarshal(e.Data, &d); err != nil {
+			t.Fatal(err)
+		}
+		if d["fix"] != true || !strings.Contains(e.Message, "a fix reply in a thread magnum's review started") || strings.Contains(e.Message+string(e.Data), "It is right") {
+			t.Errorf("event %q, data %v", e.Message, d)
+		}
 	}
 }
 
 // A reply in a thread the PR's own identity or one of its former ones
-// started is refused, since the poll and the threads file take those
+// started is a fix reply, since the poll and the threads file take those
 // threads for magnum's: a PR pinned to your gh identity (magnum review
 // --as), or one whose watch moved from your gh identity to an App
-// (pr.N.former_identities). With neither, a thread you started by hand is
-// one the App may answer.
-func TestCommentRefusesAThreadOfThePRsOwnOrFormerIdentity(t *testing.T) {
+// (pr.N.former_identities). With neither, a thread you started by hand
+// gets the App's comment, as before.
+func TestCommentSignsAReplyInAThreadOfThePRsOwnOrFormerIdentityAsAFixReply(t *testing.T) {
 	for name, tc := range map[string]struct {
 		identity, former string
-		refused          bool
+		fix              bool
 	}{
-		"pinned to your gh identity": {identity: "zhuravel", refused: true},
-		"a former gh identity":       {identity: "review-app", former: `["zhuravel"]`, refused: true},
+		"pinned to your gh identity": {identity: "zhuravel", fix: true},
+		"a former gh identity":       {identity: "review-app", former: `["zhuravel"]`, fix: true},
 		"neither":                    {identity: "review-app"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newCommentHarness(t, nil)
-			repo, err := h.st.UpsertRepo(t.Context(), store.Repo{NodeID: "R_tt", Owner: "talkable", Name: "talkable", Mode: store.RepoModePerPR})
-			if err != nil {
-				t.Fatal(err)
-			}
-			res, err := h.st.UpsertPRFromGitHub(t.Context(), store.GitHubPR{RepoID: repo.ID, NodeID: "PR_5", Number: 5, URL: "https://github.com/talkable/talkable/pull/5",
-				HeadSHA: "abc1234def5678", AuthorLogin: new("alice"), GHState: store.GHOpen, InitialState: store.PRReviewed, Identity: tc.identity})
-			if err != nil {
-				t.Fatal(err)
-			}
+			id := h.prRow(t, tc.identity)
 			if tc.former != "" {
-				if err := h.st.SetKV(t.Context(), engine.KVPRFormerIdentities(res.PR.ID), tc.former); err != nil {
+				if err := h.st.SetKV(t.Context(), engine.KVPRFormerIdentities(id), tc.former); err != nil {
 					t.Fatal(err)
 				}
 			}
 			code, got := h.exec("It is right.", "talkable/talkable#5", "--reply-to", "51", "--dry-run")
-			switch {
-			case tc.refused && (code != 2 || got["status"] != "invalid" || !strings.Contains(h.out.String(), "a thread magnum's review started (zhuravel)")):
-				t.Errorf("exit %d, stdout %s: want it refused", code, h.out)
-			case !tc.refused && (code != 0 || got["status"] != "dry_run"):
-				t.Errorf("exit %d, stdout %s: want it planned", code, h.out)
+			comment, _ := got["comment"].(map[string]any)
+			fix, _ := comment["fix"].(bool)
+			if code != 0 || got["status"] != "dry_run" || fix != tc.fix {
+				t.Errorf("exit %d, stdout %s: want a dry run, fix reply %v", code, h.out, tc.fix)
 			}
 		})
 	}
@@ -639,12 +681,18 @@ func TestCommentHelpSaysWhatAsWhomAndWhatItRefuses(t *testing.T) {
 		"the remark's own link alone on the next line", "#pullrequestreview-N", "#issuecomment-N",
 		// The App's login checked before the first write, and a copy by
 		// another account never posted again.
-		"GET /app", "by another account than the App is refused", "a directory of mode 0700"} {
+		"GET /app", "by another account than the App is refused", "a directory of mode 0700",
+		// A reply in magnum's thread is a fix reply, and what holds it back.
+		"the fix marker <!-- magnum:fix -->", "its next poll starts a reply round", "a reply while a fix runs on the pull request",
+		"left you a call to decide", "--decide <thread>=", "a registry of magnum's or the factory's it cannot read"} {
 		if !strings.Contains(help, want) {
 			t.Errorf("help lacks %q:\n%s", want, out)
 		}
 	}
 	if strings.Contains(help, "never prints, logs or stores") {
 		t.Errorf("help says the token is never stored:\n%s", out)
+	}
+	if strings.Contains(help, "or in a thread magnum's review started (answer those yourself") {
+		t.Errorf("help still refuses magnum's threads:\n%s", out)
 	}
 }

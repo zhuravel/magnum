@@ -20871,6 +20871,76 @@ skill versions); people add theirs to the sections before it, at the end of the 
     a workflows head's re-review decides alice's line; with the registry's approvals unreadable it decides none
     and logs a warning; once they read again, the line is back. Test only.
 
+- **A chat session's reply in a thread Magnum's review started is the author's answer: `magnum comment
+  --reply-to` posts it as a fix reply** (2026-11-26, reverses the refusal of Magnum's own threads in "What a chat
+  session writes on GitHub goes out as the watch's fixer App", 2026-11-10). A chat session answered Magnum's
+  findings on a PR with the operator's approval of each verdict, pushed the fix and replied through `magnum
+  comment --reply-to`, as the operator's rule says; both replies were refused ("a comment of magnum's own there
+  answers nothing; answer it on GitHub yourself, or let the fixer answer it (magnum fix)"). The operator called
+  it an artificial limit: replies must go out when review comments are resolved, never under their login, and
+  `magnum fix` is not the flow there. Their decision: a chat session's reply in Magnum's thread, made with their
+  approval, is the author's answer, and the reply round it starts (the re-review reads it, then acks or rebuts)
+  is the wanted result, not a hazard.
+  - The marker. In a thread whose first comment is by `MagnumThreadLogins` (for a PR in the registry
+    `PRThreadLogins` and its `last_review_login`, as before) the reply goes out as the watch's fixer App, as
+    before, with a blank line and `<!-- magnum:fix -->` (`FixReplyMarker`), never `<!-- magnum:comment -->`. It
+    is then the body and the author of an App fixer's fix-reply, so every reader takes it as the fixer's answer:
+    the poll (`repliesOf`: the fixer App's reply in Magnum's thread counts as the author's) and the reply round
+    it starts, the threads file (a reply, not Magnum's own), the fix loop and the look (`MagnumThreadsOf`:
+    answered; `CallOpen`: a call closes), the retro (`FixerAuthor`). Anywhere else (another reviewer's thread,
+    the conversation) nothing changes: the comment marker, Magnum's own word. A body never carries both:
+    `checkSigned` refuses a text with any `<!-- magnum:` marker and the command appends exactly one; with both
+    the readers would disagree (the fix marker is the author's answer and closes a call, the comment marker is
+    no one's word and closes none). The length check keeps the comment marker, the longer one, since it runs
+    before the thread is read. `findSigned`'s read of a thread is split (`reviewThreadOf`, `signedIn`) so the
+    marker is chosen after the one read of the threads, and its guard parameter goes (fix-reply passed none).
+  - What holds it back (`CommentOptions.Hold`, internal/cli/comment_hold.go; asked only when the reply would go
+    out, on a dry run too; each a problem, exit 2, nothing posted, the line's title and review requests
+    neither). A fix run in flight on the PR, whose fixer's pane answers Magnum's threads itself, so the chat's
+    answer would race it: Magnum's loop row (`pr.N.fix`) in phase fixing (a loop that waits for its re-review
+    holds nothing: that round reads the reply), the factory's PR work row in fixing, local_review or pushing
+    (`registry.PRWorkBusy`), or its lease held (a holder and an end after now, whatever the phase). A call the
+    fixer left you to decide in that thread (`attention.DecisionCall` with the thread's root among the calls of
+    the PR's attention of kind fix on Magnum's row, which Magnum's loop and the factory's raise alike, or of
+    the attention the factory's loop keeps itself, `factoryread.FixLoop.KeptAttention`): a fix-marked reply
+    after the call closes it (`fixwork.CallOpen`) with no decision of yours, so no fixer would build it. It is
+    refused, rather than taken as the decision or posted beside it, so the thread keeps one answer: the refusal
+    names `magnum fix <pr> --decide <thread>="<your choice>"` and the factory screen's call card, whose fixer
+    builds the decision and answers there. A call that asks for this very reply (`FixedCall`: "reply fixed in
+    … in magnum's thread") and a call in another thread hold nothing. A registry that cannot be read refuses
+    with the reason, never read as "no fixer": Magnum's (a failed read, a loop row that does not parse) and the
+    factory's (`factoryread.LeaseOf`'s error, or the loop's record that does not read while the loop is held).
+    The CLI reads Magnum's registry through the handle it opened already (`GetKV`, `PRByID`) and the factory's
+    read only through factoryread (`LeaseOf`, then `ReadFixLoops` for a held loop); a registry that does not
+    exist, or has no row of the PR, holds nothing.
+  - The stalemate needs no change. In an argued thread (two rebuttals of Magnum's) the reply is one more answer
+    that is not Magnum's own, so the threads file marks the thread stop (`rebuttals`): the judge replies there no
+    more and post-review refuses to, the judge still decides the finding, and a finding it keeps flags the PR
+    for you again (`noteStalemates`: a new last reply is not the one you saw). Your own answer comes back to you
+    only when the judge disagrees, as for any author's answer there.
+  - Retry. The same words signed with the fix marker already in the thread with nobody else's comment after them
+    (`postedLast`) are the retry's: the App's (an earlier run's, or fix-reply's under an App fixer) or the PR's
+    author's (fix-reply's under a gh fixer, which posts as the author; the pull request is read once, only when
+    such a copy is there). An author's copy is reported as there ("…, by alice") and not recorded as the App's
+    post. The same words with the comment marker are not the same reply, the same fix-marked words by anyone
+    else are refused (`alreadyByOther`), and after someone else's word (the judge's) they go out again.
+  - Words. The dry run says "would post a fix reply in the thread of comment N, signed with the fix marker:
+    magnum's next poll takes it as the author's answer and starts a reply round"; a post says "posted a fix
+    reply in the thread of comment N", and its `comment.posted` carries `fix: true`. The help loses the refusal
+    and gains the rule and its refusals; README follows.
+  - Rejected: taking the reply in a thread with an open call as the decision (it is the App's word, and its fix
+    marker closes the call, so the fixer would never build it), and posting it beside the call (the call and the
+    reply would contradict each other). Not done: telling the chat's fix reply from the fixer's in the retro
+    (`FixerAuthor` says no person's answer, though you approved it). Tests, failing first:
+    TestCommentRepliesInMagnumsThreadAsAFixReply, TestCommentHoldsAFixReplyBackAsTheHoldSays,
+    TestCommentDryRunSaysAFixReplyStartsAReplyRound and TestCommentPostsAFixReplyOnce (internal/postreview);
+    TestCommentSignsAReplyInAThreadOfThePRsLastReviewerAsAFixReply,
+    TestCommentSignsAReplyInAThreadOfThePRsOwnOrFormerIdentityAsAFixReply,
+    TestCommentRefusesAFixReplyWhileAFixRuns, TestCommentRefusesAFixReplyWhenARegistryCannotBeRead and
+    TestCommentRefusesAFixReplyInAThreadWithTheFixersOpenCall (internal/cli); TestCommentEndsTheBodyWithTheCommentMarker
+    now pins that nothing changes elsewhere, and TestCommentHelpSaysWhatAsWhomAndWhatItRefuses the help. docs/API.md
+    follows (`CommentOptions.Hold`, `CommentPart.Fix`, `Posted.Fix`, the markers' docs). No migration, no new key.
+
 ## The factory (2026-11-03)
 
 `magnum factory` and its first milestone (1a); the design is

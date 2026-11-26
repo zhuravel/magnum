@@ -76,10 +76,21 @@ const commentLong = "Post on a pull request of a watched repository as the watch
 	"watch without fix_identity, a fix_identity that is your gh identity or the App magnum reviews as, and a " +
 	"repository outside the App's token_repositories, each naming the key to set; a comment that is empty, carries " +
 	"a <!-- magnum: marker, names a local path or is longer than GitHub takes; a reply to a comment that is not this " +
-	"pull request's, or in a thread magnum's review started (answer those yourself, or let the fixer); a title that " +
+	"pull request's; a title that " +
 	"is empty, more than one line or longer than 256 characters; a login that is no person's (an App, a team, an @) " +
 	"or the pull request's author; and a review agent's pane or a factory agent's.\n\n" +
-	"It appends a blank line and <!-- magnum:comment -->, by which magnum knows the comment as its own: never your " +
+	"A reply in a thread magnum's review started (by a watch's posting identity, any App, the pull request's own " +
+	"identity or a former one, or its last reviewer) is your answer to magnum's finding: it goes out as the App with " +
+	"a blank line and the fix marker <!-- magnum:fix --> appended, as the fixer's replies are, so magnum takes it as " +
+	"the author's answer: its next poll starts a reply round, whose judge reads it and acks or rebuts. There it " +
+	"refuses, with nothing posted (on --dry-run too), a reply while a fix runs on the pull request (magnum's fixer at " +
+	"work, or the factory's fix loop fixing, in local review, pushing or holding its lease: the fixer's pane answers " +
+	"those threads itself; run the same line again once it waits for its re-review or ends), a thread in which the " +
+	"fixer left you a call to decide (the fix reply would close it with no decision: decide it with magnum fix <pr> " +
+	"--decide <thread>=\"<your choice>\" or the factory screen's call card), and a registry of magnum's or the " +
+	"factory's it cannot read to tell. The same fix reply already there, the App's or the one fix-reply posted as the " +
+	"pull request's author with the same words, gets nothing more.\n\n" +
+	"Anywhere else it appends a blank line and <!-- magnum:comment -->, by which magnum knows the comment as its own: never your " +
 	"word, never a reply that starts a review round or a fix loop; a reviewer's answer after it counts as usual. To " +
 	"answer a review body or a comment on the conversation, start with a quote of its first line (\"> …\"), put the " +
 	"remark's own link alone on the next line (its URL, ending in #pullrequestreview-N or #issuecomment-N, and " +
@@ -203,6 +214,7 @@ func runComment(c *Context, f commentFlags, pos []string) int {
 	ctx, stop := signalContext()
 	defer stop()
 	subject := "pr:" + full + fmt.Sprintf("#%d", number)
+	var prID int64 // magnum's row of the PR, for the hold of a fix reply (0: none)
 	if st != nil {
 		r, err := st.RepoByFullName(ctx, full)
 		switch {
@@ -231,9 +243,11 @@ func runComment(c *Context, f commentFlags, pos []string) int {
 				if p.LastReviewLogin != nil && *p.LastReviewLogin != "" {
 					o.MagnumLogins = append(o.MagnumLogins, *p.LastReviewLogin)
 				}
+				prID = p.ID
 			}
 		}
 	}
+	o.Hold = commentHold(st, prID, c.Layout, full, number)
 
 	src, gh := app.NewIdentity(c.Config, c.Layout, commentRunner(), *id)
 	env, err := src.Env(ctx)
@@ -275,9 +289,10 @@ type commentRecorder struct {
 	missing         bool // no registry: nothing recorded
 }
 
-// record writes p's event: the post's kind and link, never its text. A
-// comment's goes out once (store.AppendEventOnce, by its id), so a retry
-// that finds the comment records it if the first run could not.
+// record writes p's event: the post's kind and link (a fix reply's with
+// fix), never its text. A comment's goes out once (store.AppendEventOnce,
+// by its id), so a retry that finds the comment records it if the first
+// run could not.
 func (r *commentRecorder) record(ctx context.Context, p postreview.Posted) {
 	if r.st == nil {
 		r.missing = true
@@ -293,6 +308,9 @@ func (r *commentRecorder) record(ctx context.Context, p postreview.Posted) {
 	if len(p.Reviewers) > 0 {
 		data["reviewers"] = p.Reviewers
 	}
+	if p.Fix {
+		data["fix"] = true
+	}
 	level, as := "info", "as "+r.login
 	if p.Author != "" {
 		// GitHub shows the comment by someone else: the warning names whom.
@@ -306,6 +324,9 @@ func (r *commentRecorder) record(ctx context.Context, p postreview.Posted) {
 	}
 	what := map[string]string{postreview.PostConversation: "a comment on the conversation", postreview.PostReply: "a reply in a review thread",
 		postreview.PostTitle: "a new title", postreview.PostReviewRequest: "a review request of " + strings.Join(p.Reviewers, ", ")}[p.Kind]
+	if p.Fix {
+		what = "a fix reply in a thread magnum's review started"
+	}
 	ev := store.Event{Level: level, Subject: &r.subject, Kind: commentPostedKind, Message: fmt.Sprintf("magnum comment posted %s %s: %s", what, as, p.URL), Data: b}
 	if p.CommentID != 0 {
 		_, err = r.st.AppendEventOnce(ctx, ev, fmt.Sprintf("comment:%d", p.CommentID))

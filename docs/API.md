@@ -6228,12 +6228,14 @@ func (c *Config) LearnRole() Role
 
 func (c *Config) MagnumThreadLogins() []string
     MagnumThreadLogins are the logins whose review threads magnum's review
-    started, in Account form, each once: every watch's posting identity
-    (the operator's gh login too, in a config that posts as it) and every
-    App identity, whatever it is for (a former reviewer's identity is a
-    declared one). A comment of magnum's own in such a thread answers nothing:
+    started, in Account form, each once: every watch's posting identity (the
+    operator's gh login too, in a config that posts as it) and every App
+    identity, whatever it is for (a former reviewer's identity is a declared
+    one). `magnum comment` posts its reply in such a thread as a fix reply
+    (postreview.FixReplyMarker), the author's answer to magnum's finding:
     the daemon's poll, which reads no comment text, takes the fixer App's reply
-    there for the author's.
+    there for the author's and starts a reply round, and every other reader
+    takes it as the fixer's answer.
 
 func (c *Config) MaxSimplificationsFor(fullName string) int
     MaxSimplificationsFor is how many simplifications the judge posts
@@ -33386,17 +33388,22 @@ const ApprovalMarker = "<!-- magnum:approval -->"
     marker for its own and replace it.
 
 const CommentMarker = "<!-- magnum:comment -->"
-    CommentMarker ends every comment `magnum comment` posts: a chat session's
-    comment, posted as the watch's fixer App. By it magnum tells these comments
-    from the author's replies and from the fixer's (FixReplyMarker): they are
-    magnum's own word, never the author's, and never a reply that starts a
-    review round or a fix loop. As with the fix marker, it means that only in a
-    comment of one of magnum's logins.
+    CommentMarker ends every comment `magnum comment` posts outside the threads
+    magnum's review started: a chat session's comment, posted as the watch's
+    fixer App. By it magnum tells these comments from the author's replies
+    and from the fixer's (FixReplyMarker): they are magnum's own word, never
+    the author's, and never a reply that starts a review round or a fix loop.
+    Its reply in one of magnum's own threads is the author's answer and carries
+    FixReplyMarker instead, never both. As with the fix marker, it means that
+    only in a comment of one of magnum's logins.
 
 const FixReplyMarker = "<!-- magnum:fix -->"
     FixReplyMarker ends every reply the fixer posts (skills/magnum-fix/SKILL.md,
-    section 6). The fixer posts as the PR's author, the operator, whose login a
-    gh identity shares, so the retro (learn.OwnThreads) tells its answers from
+    section 6), and every reply `magnum comment` posts for a chat session in
+    a thread magnum's review started (RunComment): there the chat's answer is
+    the author's, which every reader takes as the fixer's. The fixer posts as
+    the PR's author, the operator, whose login a gh identity shares, or as the
+    watch's fixer App, so the retro (learn.OwnThreads) tells its answers from
     the author's by this marker alone.
 
 const FooterMarker = "<!-- magnum:footer -->"
@@ -33474,6 +33481,7 @@ type CommentOptions struct {
 	Login          string
 	Identity       string
 	MagnumLogins   []string
+	Hold           func(ctx context.Context, root int64) []string
 	DryRun         bool
 }
     CommentOptions name what `magnum comment` does on a pull request:
@@ -33483,7 +33491,14 @@ type CommentOptions struct {
     the one GitHub must show as the author, and Identity the name of its
     [[identity]]; MagnumLogins are the logins whose threads magnum's review
     started (config.Config.MagnumThreadLogins, or for a PR in the registry
-    PRThreadLogins, and the PR's last reviewer), where it refuses to reply.
+    PRThreadLogins, and the PR's last reviewer), where its reply is a fix reply
+    (RunComment). Hold, asked of such a reply before it goes out (on a dry run
+    too), names what holds it back, each a problem: a fix run in flight on the
+    pull request, whose fixer's pane answers magnum's threads itself; a call the
+    fixer left you to decide in that thread (root: the id of its first comment),
+    which a fix reply would close with no decision; a registry that cannot be
+    read, which leaves both unknown. nil, or no problem, holds nothing back. The
+    CLI reads magnum's registry and the factory's for it (cli/comment_hold.go).
     DryRun reads and checks everything and posts nothing.
 
 func (o CommentOptions) Check() (out CommentOutcome, ok bool)
@@ -33518,24 +33533,29 @@ type CommentOutcome struct {
 
 func RunComment(ctx context.Context, gh CommentGitHub, o CommentOptions, text []byte, onPosted func(Posted)) CommentOutcome
     RunComment does what o names on its pull request as the App o.Login (gh
-    is its client): text, when it says something, signed with CommentMarker,
-    as a reply in the thread of o.ReplyTo (to its first comment) or on the
-    conversation; then the title; then the review requests. Everything is
-    checked before the first write: the line and text (fix-reply's rules: empty,
-    a magnum marker, a local path, too long), the pull request (its author is
-    never asked for a review), the comment id (one of this pull request's,
-    and in no thread magnum's review started: the daemon's poll reads no
-    comment text and would take the App's reply there for the author's).
-    A comment the same as one of the App's already there with nobody else's
-    after it (postedLast; on the conversation nobody else's review either,
-    reviewedSince) is not posted again, a title already so is not sent,
-    and a login asked already is skipped, so after an unclear failure the same
-    line runs again safely. GitHub must show the App as each comment's author:
-    another account there is StatusInvalid (otherAuthor) and nothing more goes
-    out, and the newest copy of the same comment found by another account is
-    StatusInvalid before the first write (alreadyByOther). onPosted (nil: none)
-    hears of each post, with the author GitHub showed when it is not the App,
-    and of a comment found already there.
+    is its client): text, when it says something, as a reply in the thread of
+    o.ReplyTo (to its first comment) or on the conversation; then the title;
+    then the review requests. The text is signed with CommentMarker, magnum's
+    own word, except a reply in a thread magnum's review started (replyTarget):
+    that is the author's answer to magnum's finding, signed with FixReplyMarker
+    as the fixer's replies are, so the daemon's poll takes it as the author's
+    reply and starts a reply round, and every other reader as the fixer's
+    answer. Everything is checked before the first write: the line and text
+    (fix-reply's rules: empty, a magnum marker, a local path, too long once
+    marked with the longer comment marker), the pull request (its author is
+    never asked for a review), the comment id (one of this pull request's),
+    and for a fix reply what o.Hold says holds it back. A comment the same as
+    one of the App's already there with nobody else's after it (postedLast;
+    on the conversation nobody else's review either, reviewedSince; in magnum's
+    thread fix-reply's with the same words as the PR's author too) is not
+    posted again, a title already so is not sent, and a login asked already
+    is skipped, so after an unclear failure the same line runs again safely.
+    GitHub must show the App as each comment's author: another account there
+    is StatusInvalid (otherAuthor) and nothing more goes out, and the newest
+    copy of the same comment found by another account is StatusInvalid before
+    the first write (alreadyByOther). onPosted (nil: none) hears of each post,
+    with the author GitHub showed when it is not the App, and of a comment of
+    the App's found already there.
 
 func (o CommentOutcome) ExitCode() int
     ExitCode is 0 when everything is on GitHub (posted, already there) or a dry
@@ -33554,13 +33574,18 @@ type CommentPart struct {
 	URL     string `json:"url,omitempty"`
 	Already bool   `json:"already"`
 	Planned bool   `json:"planned,omitempty"`
+	Fix     bool   `json:"fix,omitempty"`
 	// Author is who GitHub shows wrote the comment posted when that is not
-	// the App (Posted.Author); "" when it is.
+	// the App (Posted.Author), or who wrote the fix reply found already
+	// there when fix-reply posted it as the PR's author (a gh fixer); ""
+	// when it is the App.
 	Author string `json:"author,omitempty"`
 }
     CommentPart is the comment of an outcome: on the conversation or a reply
-    in the thread of Thread (its first comment), its id and link, posted,
-    found already there, or (dry run) planned.
+    in the thread of Thread (its first comment), its id and link, posted, found
+    already there, or (dry run) planned. Fix says the reply is a fix reply,
+    signed with FixReplyMarker: the thread is one magnum's review started,
+    and magnum takes the reply as the author's answer.
 
 type Deps struct {
 	GitHub GitHub
@@ -33755,6 +33780,7 @@ type Posted struct {
 	URL       string   // the comment's link; the pull request's for a title or a review request
 	Reviewers []string // the logins asked (PostReviewRequest)
 	Already   bool     // the comment was there already: nothing posted now
+	Fix       bool     // a fix reply in a thread magnum's review started (FixReplyMarker)
 	// Author is who GitHub shows wrote the comment when that is not the
 	// App (Account form; "an account it does not name" when it named
 	// none): a wrong login in the config, or a post under a person's

@@ -14,11 +14,13 @@ import (
 	"github.com/zhuravel/magnum/internal/textx"
 )
 
-// CommentMarker ends every comment `magnum comment` posts: a chat
-// session's comment, posted as the watch's fixer App. By it magnum tells
-// these comments from the author's replies and from the fixer's
-// (FixReplyMarker): they are magnum's own word, never the author's, and
-// never a reply that starts a review round or a fix loop. As with the fix
+// CommentMarker ends every comment `magnum comment` posts outside the
+// threads magnum's review started: a chat session's comment, posted as the
+// watch's fixer App. By it magnum tells these comments from the author's
+// replies and from the fixer's (FixReplyMarker): they are magnum's own
+// word, never the author's, and never a reply that starts a review round
+// or a fix loop. Its reply in one of magnum's own threads is the author's
+// answer and carries FixReplyMarker instead, never both. As with the fix
 // marker, it means that only in a comment of one of magnum's logins.
 const CommentMarker = "<!-- magnum:comment -->"
 
@@ -49,8 +51,15 @@ const maxTitle = 256
 // form), the one GitHub must show as the author, and Identity the name of
 // its [[identity]]; MagnumLogins are the logins whose threads magnum's
 // review started (config.Config.MagnumThreadLogins, or for a PR in the
-// registry PRThreadLogins, and the PR's last reviewer), where it refuses
-// to reply. DryRun reads and checks
+// registry PRThreadLogins, and the PR's last reviewer), where its reply is
+// a fix reply (RunComment). Hold, asked of such a reply before it goes
+// out (on a dry run too), names what holds it back, each a problem: a fix
+// run in flight on the pull request, whose fixer's pane answers magnum's
+// threads itself; a call the fixer left you to decide in that thread
+// (root: the id of its first comment), which a fix reply would close with
+// no decision; a registry that cannot be read, which leaves both unknown.
+// nil, or no problem, holds nothing back. The CLI reads magnum's registry
+// and the factory's for it (cli/comment_hold.go). DryRun reads and checks
 // everything and posts nothing.
 type CommentOptions struct {
 	Owner, Repo    string
@@ -61,6 +70,7 @@ type CommentOptions struct {
 	Login          string
 	Identity       string
 	MagnumLogins   []string
+	Hold           func(ctx context.Context, root int64) []string
 	DryRun         bool
 }
 
@@ -171,6 +181,7 @@ type Posted struct {
 	URL       string   // the comment's link; the pull request's for a title or a review request
 	Reviewers []string // the logins asked (PostReviewRequest)
 	Already   bool     // the comment was there already: nothing posted now
+	Fix       bool     // a fix reply in a thread magnum's review started (FixReplyMarker)
 	// Author is who GitHub shows wrote the comment when that is not the
 	// App (Account form; "an account it does not name" when it named
 	// none): a wrong login in the config, or a post under a person's
@@ -180,7 +191,9 @@ type Posted struct {
 
 // CommentPart is the comment of an outcome: on the conversation or a
 // reply in the thread of Thread (its first comment), its id and link,
-// posted, found already there, or (dry run) planned.
+// posted, found already there, or (dry run) planned. Fix says the reply
+// is a fix reply, signed with FixReplyMarker: the thread is one magnum's
+// review started, and magnum takes the reply as the author's answer.
 type CommentPart struct {
 	Kind    string `json:"kind"`
 	Thread  int64  `json:"thread,omitempty"`
@@ -188,8 +201,11 @@ type CommentPart struct {
 	URL     string `json:"url,omitempty"`
 	Already bool   `json:"already"`
 	Planned bool   `json:"planned,omitempty"`
+	Fix     bool   `json:"fix,omitempty"`
 	// Author is who GitHub shows wrote the comment posted when that is not
-	// the App (Posted.Author); "" when it is.
+	// the App (Posted.Author), or who wrote the fix reply found already
+	// there when fix-reply posted it as the PR's author (a gh fixer); ""
+	// when it is the App.
 	Author string `json:"author,omitempty"`
 }
 
@@ -246,11 +262,19 @@ func (o CommentOutcome) parts() []string {
 	if c := o.Comment; c != nil {
 		where, there := "a comment on the conversation", "the comment is already on the conversation"
 		if c.Kind == PostReply {
-			where, there = fmt.Sprintf("a reply in the thread of comment %d", c.Thread), fmt.Sprintf("the reply is already in the thread of comment %d", c.Thread)
+			reply := "reply"
+			if c.Fix {
+				reply = "fix reply"
+			}
+			where, there = fmt.Sprintf("a %s in the thread of comment %d", reply, c.Thread), fmt.Sprintf("the %s is already in the thread of comment %d", reply, c.Thread)
 		}
 		switch {
+		case c.Already && c.Author != "":
+			out = append(out, there+", by "+c.Author+": "+c.URL)
 		case c.Already:
 			out = append(out, there+": "+c.URL)
+		case c.Planned && c.Fix:
+			out = append(out, "would post "+where+", signed with the fix marker: magnum's next poll takes it as the author's answer and starts a reply round")
 		case c.Planned:
 			out = append(out, "would post "+where)
 		case c.ID != 0 && c.Author != "":
@@ -308,25 +332,30 @@ func (o CommentOutcome) Summary() string {
 }
 
 // RunComment does what o names on its pull request as the App o.Login
-// (gh is its client): text, when it says something, signed with
-// CommentMarker, as a reply in the thread of o.ReplyTo (to its first
-// comment) or on the conversation; then the title; then the review
-// requests. Everything is checked before the first write: the line and
-// text (fix-reply's rules: empty, a magnum marker, a local path, too long),
-// the pull request (its author is never asked for a review), the comment
-// id (one of this pull request's, and in no thread magnum's review
-// started: the daemon's poll reads no comment text and would take the
-// App's reply there for the author's). A comment the same as one of the
+// (gh is its client): text, when it says something, as a reply in the
+// thread of o.ReplyTo (to its first comment) or on the conversation; then
+// the title; then the review requests. The text is signed with
+// CommentMarker, magnum's own word, except a reply in a thread magnum's
+// review started (replyTarget): that is the author's answer to magnum's
+// finding, signed with FixReplyMarker as the fixer's replies are, so the
+// daemon's poll takes it as the author's reply and starts a reply round,
+// and every other reader as the fixer's answer. Everything is checked
+// before the first write: the line and text (fix-reply's rules: empty, a
+// magnum marker, a local path, too long once marked with the longer
+// comment marker), the pull request (its author is never asked for a
+// review), the comment id (one of this pull request's), and for a fix
+// reply what o.Hold says holds it back. A comment the same as one of the
 // App's already there with nobody else's after it (postedLast; on the
-// conversation nobody else's review either, reviewedSince) is not posted
-// again, a title already so is not sent, and a login asked already is
-// skipped, so after an unclear failure the same line runs again safely.
+// conversation nobody else's review either, reviewedSince; in magnum's
+// thread fix-reply's with the same words as the PR's author too) is not
+// posted again, a title already so is not sent, and a login asked already
+// is skipped, so after an unclear failure the same line runs again safely.
 // GitHub must show the App as each comment's author: another account
 // there is StatusInvalid (otherAuthor) and nothing more goes out, and the
 // newest copy of the same comment found by another account is
 // StatusInvalid before the first write (alreadyByOther). onPosted
 // (nil: none) hears of each post, with the author GitHub showed when it is
-// not the App, and of a comment found already there.
+// not the App, and of a comment of the App's found already there.
 func RunComment(ctx context.Context, gh CommentGitHub, o CommentOptions, text []byte, onPosted func(Posted)) CommentOutcome {
 	out, ok := o.CheckText(text)
 	if !ok {
@@ -344,10 +373,21 @@ func RunComment(ctx context.Context, gh CommentGitHub, o CommentOptions, text []
 	logins := uniqueLogins(o.RequestReviews)
 
 	var pr github.Pull
+	read := false
+	pull := func() (github.Pull, error) { // read once, when a part needs it
+		if read {
+			return pr, nil
+		}
+		p, err := gh.Pull(ctx, o.Owner, o.Repo, o.Number)
+		if err != nil {
+			return github.Pull{}, fmt.Errorf("read the pull request: %w", err)
+		}
+		pr, read = p, true
+		return pr, nil
+	}
 	if o.Title != nil || len(logins) > 0 {
-		var err error
-		if pr, err = gh.Pull(ctx, o.Owner, o.Repo, o.Number); err != nil {
-			out.Status, out.Message = StatusError, "read the pull request: "+err.Error()
+		if _, err := pull(); err != nil {
+			out.Status, out.Message = StatusError, err.Error()
 			return out
 		}
 		for _, l := range logins {
@@ -356,14 +396,17 @@ func RunComment(ctx context.Context, gh CommentGitHub, o CommentOptions, text []
 			}
 		}
 	}
-	prURL := cmp.Or(pr.URL, fmt.Sprintf("https://github.com/%s/%s/pull/%d", o.Owner, o.Repo, o.Number))
 	body := signedBody(string(text), CommentMarker)
 	var target signedTarget
+	fix := false
 	if hasText {
-		mine := func(author string) bool { return github.SameAccount(author, o.Login) }
 		var found []string
 		var err error
-		target, found, err = findSigned(ctx, gh, o.Owner, o.Repo, o.Number, o.ReplyTo, o.ReplyTo == 0, body, mine, o.magnumThread)
+		if o.ReplyTo != 0 {
+			target, body, fix, found, err = o.replyTarget(ctx, gh, string(text), pull)
+		} else {
+			target, found, err = findSigned(ctx, gh, o.Owner, o.Repo, o.Number, 0, true, body, o.mine)
+		}
 		if err == nil && o.ReplyTo == 0 && target.Already != nil {
 			var later bool
 			if later, err = o.reviewedSince(ctx, gh, target.Already.CreatedAt); later {
@@ -390,11 +433,15 @@ func RunComment(ctx context.Context, gh CommentGitHub, o CommentOptions, text []
 		if o.ReplyTo != 0 {
 			kind = PostReply
 		}
-		out.Comment = &CommentPart{Kind: kind, Thread: target.Thread, Planned: o.DryRun}
+		out.Comment = &CommentPart{Kind: kind, Thread: target.Thread, Planned: o.DryRun, Fix: fix}
 		if a := target.Already; a != nil {
 			out.Comment.ID, out.Comment.URL, out.Comment.Already = a.ID, a.URL, true
+			if !o.mine(a.Author) {
+				out.Comment.Author = a.Author // fix-reply's, as the PR's author
+			}
 		}
 	}
+	prURL := cmp.Or(pr.URL, fmt.Sprintf("https://github.com/%s/%s/pull/%d", o.Owner, o.Repo, o.Number))
 	titleSo := o.Title != nil && pr.Title == title
 	var ask, asked []string
 	for _, l := range logins {
@@ -424,25 +471,8 @@ func RunComment(ctx context.Context, gh CommentGitHub, o CommentOptions, text []
 		out.Status, out.Message = StatusError, err.Error()
 		return out
 	}
-	if c := out.Comment; c != nil {
-		if c.Already {
-			onPosted(Posted{Kind: c.Kind, CommentID: c.ID, Thread: c.Thread, URL: c.URL, Already: true})
-		} else {
-			posted, err := postSigned(ctx, gh, o.Owner, o.Repo, o.Number, target, body)
-			if err != nil {
-				out.Comment = nil
-				out.Status, out.Message = StatusError, err.Error()
-				return out
-			}
-			if !github.SameAccount(posted.Author, o.Login) {
-				c.ID, c.URL, c.Author = posted.ID, posted.URL, cmp.Or(posted.Author, "an account it does not name")
-				onPosted(Posted{Kind: c.Kind, CommentID: c.ID, Thread: c.Thread, URL: c.URL, Author: c.Author})
-				out.Status, out.Problems = StatusInvalid, []string{o.otherAuthor(posted, c.Author)}
-				return out
-			}
-			c.ID, c.URL = posted.ID, posted.URL
-			onPosted(Posted{Kind: c.Kind, CommentID: c.ID, Thread: c.Thread, URL: c.URL})
-		}
+	if !o.postComment(ctx, gh, &out, target, body, onPosted) {
+		return out
 	}
 	if o.Title != nil {
 		if !titleSo {
@@ -467,6 +497,40 @@ func RunComment(ctx context.Context, gh CommentGitHub, o CommentOptions, text []
 		out.Status = StatusPosted
 	}
 	return out
+}
+
+// postComment does the comment part of out (none: nothing to do): one
+// found already there is told to onPosted when it is the App's own (a fix
+// reply fix-reply posted as the PR's author is never this command's post,
+// so nothing records it), else body goes to target and onPosted hears of
+// it. It reports false when RunComment stops there, with out saying why: a
+// post that failed (StatusError), or GitHub showing it by another account
+// than the App (StatusInvalid, otherAuthor).
+func (o CommentOptions) postComment(ctx context.Context, gh CommentGitHub, out *CommentOutcome, target signedTarget, body string,
+	onPosted func(Posted)) bool {
+	c := out.Comment
+	switch {
+	case c == nil:
+	case c.Already && c.Author == "":
+		onPosted(Posted{Kind: c.Kind, CommentID: c.ID, Thread: c.Thread, URL: c.URL, Already: true, Fix: c.Fix})
+	case c.Already: // fix-reply's answer as the PR's author: nothing to record
+	default:
+		posted, err := postSigned(ctx, gh, o.Owner, o.Repo, o.Number, target, body)
+		if err != nil {
+			out.Comment = nil
+			out.Status, out.Message = StatusError, err.Error()
+			return false
+		}
+		if !o.mine(posted.Author) {
+			c.ID, c.URL, c.Author = posted.ID, posted.URL, cmp.Or(posted.Author, "an account it does not name")
+			onPosted(Posted{Kind: c.Kind, CommentID: c.ID, Thread: c.Thread, URL: c.URL, Author: c.Author, Fix: c.Fix})
+			out.Status, out.Problems = StatusInvalid, []string{o.otherAuthor(posted, c.Author)}
+			return false
+		}
+		c.ID, c.URL = posted.ID, posted.URL
+		onPosted(Posted{Kind: c.Kind, CommentID: c.ID, Thread: c.Thread, URL: c.URL, Fix: c.Fix})
+	}
+	return true
 }
 
 // otherAuthor is the problem of a comment GitHub shows by by, not by the
@@ -519,18 +583,56 @@ func (o CommentOptions) reviewedSince(ctx context.Context, gh CommentGitHub, at 
 	return !complete, nil
 }
 
-// magnumThread refuses a thread magnum's review started (its first
-// comment by one of o.MagnumLogins): a comment of magnum's own there
-// answers nothing, and the daemon's poll would read the App's reply as
-// the author's.
-func (o CommentOptions) magnumThread(thread []github.ThreadComment) []string {
+// mine reports whether author (Account form) is the App o.Login.
+func (o CommentOptions) mine(author string) bool { return github.SameAccount(author, o.Login) }
+
+// magnumThread reports whether thread (its comments, oldest first) is one
+// magnum's review started: its first comment is by one of o.MagnumLogins.
+// The App's reply there answers magnum's finding for the author, and the
+// daemon's poll, which reads no comment text, takes it as the author's
+// reply (engine's repliesOf), so it goes out as a fix reply.
+func (o CommentOptions) magnumThread(thread []github.ThreadComment) bool {
 	root := thread[0]
 	by := github.Account(root.AuthorLogin, root.AuthorType)
-	if !slices.ContainsFunc(o.MagnumLogins, func(l string) bool { return github.SameAccount(l, by) }) {
-		return nil
+	return slices.ContainsFunc(o.MagnumLogins, func(l string) bool { return github.SameAccount(l, by) })
+}
+
+// replyTarget reads where o's reply of text goes: the review thread that
+// holds comment o.ReplyTo, read once (reviewThreadOf). In a thread magnum's
+// review started (magnumThread) the reply is a fix reply (fix true): body
+// is text signed with FixReplyMarker, the same words already there count
+// as the retry's when the App wrote them or, for fix-reply under a gh
+// fixer, the PR's author (read with pull, once, only when such a copy is
+// there), and o.Hold names what holds it back when it would go out (not
+// when it is there already). Anywhere else it is a comment of magnum's
+// own, signed with CommentMarker, and only the App's copies count. A
+// comment that is no review comment of the pull request is a problem; a
+// failed read is err.
+func (o CommentOptions) replyTarget(ctx context.Context, gh CommentGitHub, text string, pull func() (github.Pull, error)) (
+	t signedTarget, body string, fix bool, problems []string, err error) {
+	all, problems, err := reviewThreadOf(ctx, gh, o.Owner, o.Repo, o.Number, o.ReplyTo)
+	if err != nil || len(problems) > 0 {
+		return signedTarget{}, "", false, problems, err
 	}
-	return []string{fmt.Sprintf("comment %d is in a thread magnum's review started (%s): a comment of magnum's own there answers nothing; "+
-		"answer it on GitHub yourself, or let the fixer answer it (magnum fix)", o.ReplyTo, by)}
+	if !o.magnumThread(all) {
+		body = signedBody(text, CommentMarker)
+		return signedIn(all, body, o.mine), body, false, nil, nil
+	}
+	body = signedBody(text, FixReplyMarker)
+	t = signedIn(all, body, o.mine)
+	if t.Other != nil {
+		pr, err := pull()
+		if err != nil {
+			return signedTarget{}, "", true, nil, err
+		}
+		if pr.Author != "" && github.SameAccount(t.Other.Author, pr.Author) {
+			t = signedIn(all, body, func(a string) bool { return o.mine(a) || github.SameAccount(a, pr.Author) })
+		}
+	}
+	if t.Already == nil && o.Hold != nil {
+		problems = o.Hold(ctx, t.Thread)
+	}
+	return t, body, true, problems, nil
 }
 
 // uniqueLogins is logins trimmed, each once (any case), in order.

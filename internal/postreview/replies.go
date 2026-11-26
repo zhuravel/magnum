@@ -47,8 +47,11 @@ func ReplyMarker(runID, kind string) string {
 }
 
 // FixReplyMarker ends every reply the fixer posts (skills/magnum-fix/SKILL.md,
-// section 6). The fixer posts as the PR's author, the operator, whose login
-// a gh identity shares, so the retro (learn.OwnThreads) tells its answers
+// section 6), and every reply `magnum comment` posts for a chat session in
+// a thread magnum's review started (RunComment): there the chat's answer is
+// the author's, which every reader takes as the fixer's. The fixer posts as
+// the PR's author, the operator, whose login a gh identity shares, or as
+// the watch's fixer App, so the retro (learn.OwnThreads) tells its answers
 // from the author's by this marker alone.
 const FixReplyMarker = "<!-- magnum:fix -->"
 
@@ -409,8 +412,10 @@ func (o FixReplyOutcome) Summary() string {
 }
 
 // signedBody is what a signed post's text becomes on GitHub: the text, a
-// blank line and marker (FixReplyMarker for the fixer's replies,
-// CommentMarker for magnum comment's).
+// blank line and marker (FixReplyMarker for the fixer's replies and magnum
+// comment's in magnum's threads, CommentMarker for magnum comment's
+// others). A post carries one marker only: checkSigned refuses text with
+// any magnum marker of its own.
 func signedBody(text, marker string) string {
 	return strings.TrimRight(text, " \t\r\n") + "\n\n" + marker
 }
@@ -498,49 +503,68 @@ func newestSame(n int, at func(int) (body, author string), body string) int {
 // findSigned reads where body, a signed post, goes on the pull request
 // owner/repo#number: with issue the conversation, read newest first until
 // a page holds body; else the review thread that holds comment commentID
-// (any comment of it), read once. A comment in none of the threads (one of
-// another pull request, or of none) is a problem, and so is whatever guard
-// (nil: none) finds wrong with the thread's comments. Already is the same
-// body posted with nobody else's comment after it (postedLast) among the
-// comments by an author mine accepts (nil: anyone): a retry's post, which
-// gets nothing more. With mine, the newest copy of body by an author it
-// does not accept is Other, and Already stays nil: an earlier run's post
-// under another account, which the caller refuses to post again. A failed
-// read is err.
+// (any comment of it), read once (reviewThreadOf, signedIn). A comment in
+// none of the threads (one of another pull request, or of none) is a
+// problem. Already is the same body posted with nobody else's comment
+// after it (postedLast) among the comments by an author mine accepts (nil:
+// anyone): a retry's post, which gets nothing more. With mine, the newest
+// copy of body by an author it does not accept is Other, and Already stays
+// nil: an earlier run's post under another account, which the caller
+// refuses to post again. A failed read is err.
 func findSigned(ctx context.Context, gh FixReplyGitHub, owner, repo string, number int, commentID int64, issue bool, body string,
-	mine func(author string) bool, guard func(thread []github.ThreadComment) []string) (signedTarget, []string, error) {
-	accept := func(b, author string) (string, string) {
+	mine func(author string) bool) (signedTarget, []string, error) {
+	if !issue {
+		all, problems, err := reviewThreadOf(ctx, gh, owner, repo, number, commentID)
+		if err != nil || len(problems) > 0 {
+			return signedTarget{}, problems, err
+		}
+		return signedIn(all, body, mine), nil, nil
+	}
+	same := func(c github.PRComment) bool { return sameFixReply(c.Body, body) }
+	comments, _, err := gh.IssueComments(ctx, owner, repo, number, same)
+	if err != nil {
+		return signedTarget{}, nil, fmt.Errorf("read the pull request's comments: %w", err)
+	}
+	at := func(i int) (string, string) {
+		return comments[i].Body, github.Account(comments[i].AuthorLogin, comments[i].AuthorType)
+	}
+	found := func(i int) signedFound {
+		c := comments[i]
+		return signedFound{ID: c.ID, URL: c.URL, Author: github.Account(c.AuthorLogin, c.AuthorType), CreatedAt: c.CreatedAt}
+	}
+	if i := newestSame(len(comments), at, body); i >= 0 && mine != nil && !mine(found(i).Author) {
+		f := found(i)
+		return signedTarget{Other: &f}, nil, nil
+	}
+	accept := acceptedBy(mine)
+	if i := postedLast(len(comments), func(i int) (string, string) { return accept(at(i)) }, body); i >= 0 {
+		f := found(i)
+		return signedTarget{Already: &f}, nil, nil
+	}
+	return signedTarget{}, nil, nil
+}
+
+// acceptedBy is what postedLast reads of a comment (its body and author)
+// when only the authors mine accepts (nil: anyone) count: another author's
+// body is none, so their comment is someone else's after the post.
+func acceptedBy(mine func(author string) bool) func(b, author string) (string, string) {
+	return func(b, author string) (string, string) {
 		if mine != nil && !mine(author) {
 			return "", author // never the same post: someone else's comment after it
 		}
 		return b, author
 	}
-	if issue {
-		same := func(c github.PRComment) bool { return sameFixReply(c.Body, body) }
-		comments, _, err := gh.IssueComments(ctx, owner, repo, number, same)
-		if err != nil {
-			return signedTarget{}, nil, fmt.Errorf("read the pull request's comments: %w", err)
-		}
-		at := func(i int) (string, string) {
-			return comments[i].Body, github.Account(comments[i].AuthorLogin, comments[i].AuthorType)
-		}
-		found := func(i int) signedFound {
-			c := comments[i]
-			return signedFound{ID: c.ID, URL: c.URL, Author: github.Account(c.AuthorLogin, c.AuthorType), CreatedAt: c.CreatedAt}
-		}
-		if i := newestSame(len(comments), at, body); i >= 0 && mine != nil && !mine(found(i).Author) {
-			f := found(i)
-			return signedTarget{Other: &f}, nil, nil
-		}
-		if i := postedLast(len(comments), func(i int) (string, string) { return accept(at(i)) }, body); i >= 0 {
-			f := found(i)
-			return signedTarget{Already: &f}, nil, nil
-		}
-		return signedTarget{}, nil, nil
-	}
+}
+
+// reviewThreadOf reads the review threads of owner/repo#number once and
+// gives the comments, oldest first, of the one that holds comment
+// commentID (any comment of it). A comment in none of them (one of another
+// pull request, or of none) is a problem, worded for a list GitHub cut
+// short too; a failed read is err.
+func reviewThreadOf(ctx context.Context, gh FixReplyGitHub, owner, repo string, number int, commentID int64) ([]github.ThreadComment, []string, error) {
 	threads, complete, err := gh.AllReviewThreads(ctx, owner, repo, number)
 	if err != nil {
-		return signedTarget{}, nil, fmt.Errorf("read the review threads: %w", err)
+		return nil, nil, fmt.Errorf("read the review threads: %w", err)
 	}
 	i := slices.IndexFunc(threads, func(t github.Thread) bool {
 		return slices.ContainsFunc(t.AllComments(), func(c github.ThreadComment) bool { return c.ID == commentID })
@@ -550,14 +574,17 @@ func findSigned(ctx context.Context, gh FixReplyGitHub, owner, repo string, numb
 		if !complete {
 			problem = fmt.Sprintf("comment %d is in none of the first %d review threads of %s/%s#%d", commentID, github.MaxReviewThreads, owner, repo, number)
 		}
-		return signedTarget{}, []string{problem}, nil
+		return nil, []string{problem}, nil
 	}
-	all := threads[i].AllComments()
-	if guard != nil {
-		if problems := guard(all); len(problems) > 0 {
-			return signedTarget{}, problems, nil
-		}
-	}
+	return threads[i].AllComments(), nil, nil
+}
+
+// signedIn is where body, a signed post, goes in the review thread all
+// (its comments, oldest first): a reply to its first comment, with the
+// same post already there (Already) or by an author mine does not accept
+// (Other), as findSigned reads them.
+func signedIn(all []github.ThreadComment, body string, mine func(author string) bool) signedTarget {
+	accept := acceptedBy(mine)
 	first, replies := all[0].ID, all[1:]
 	at := func(j int) (string, string) {
 		return replies[j].Body, github.Account(replies[j].AuthorLogin, replies[j].AuthorType)
@@ -568,13 +595,13 @@ func findSigned(ctx context.Context, gh FixReplyGitHub, owner, repo string, numb
 	}
 	if j := newestSame(len(replies), at, body); j >= 0 && mine != nil && !mine(found(j).Author) {
 		f := found(j)
-		return signedTarget{Thread: first, Other: &f}, nil, nil
+		return signedTarget{Thread: first, Other: &f}
 	}
 	if j := postedLast(len(replies), func(j int) (string, string) { return accept(at(j)) }, body); j >= 0 {
 		f := found(j)
-		return signedTarget{Thread: first, Already: &f}, nil, nil
+		return signedTarget{Thread: first, Already: &f}
 	}
-	return signedTarget{Thread: first}, nil, nil
+	return signedTarget{Thread: first}
 }
 
 // postSigned posts body to t: a reply to its thread's first comment (the
@@ -616,7 +643,7 @@ func RunFixReply(ctx context.Context, gh FixReplyGitHub, o FixReplyOptions, text
 		return FixReplyOutcome{Status: StatusInvalid, Problems: problems}
 	}
 	body := signedBody(string(text), FixReplyMarker)
-	t, problems, err := findSigned(ctx, gh, o.Owner, o.Repo, o.Number, o.CommentID, o.Issue, body, nil, nil)
+	t, problems, err := findSigned(ctx, gh, o.Owner, o.Repo, o.Number, o.CommentID, o.Issue, body, nil)
 	switch {
 	case err != nil:
 		return FixReplyOutcome{Status: StatusError, Message: err.Error()}
