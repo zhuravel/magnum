@@ -41528,6 +41528,15 @@ type CardQuestion struct {
 	Thread     int64
 	URL, Place string
 
+	// Past is where the answer came from when the answerer gave it from
+	// your past answers ("from your answer in task 11 (revision 1,
+	// question 2), Nov 20"): the card and the recap tag it, and o overrides
+	// it with the marked option, or your own words, after its y/N. Revision
+	// and Index (from 0) are its place, which the override names. Empty:
+	// your answer, or none yet.
+	Past            string
+	Revision, Index int
+
 	// Has unexported fields.
 }
     CardQuestion is one question with its options and, once answered, its
@@ -41835,6 +41844,11 @@ type FactoryActions interface {
 	Start(ctx context.Context, text, kind, repo string, wordsOnly bool) (ActionResult, error)
 	Preview(ctx context.Context, text, repo string) (NewTaskForm, error)
 	Answer(ctx context.Context, taskID int64, rev int, answers map[int]string, needless map[int]string) (ActionResult, error)
+	// Override replaces the answer the answerer gave question idx (from 0)
+	// of revision rev of a task from your past answers with yours, answer
+	// (an option's label or your own words), as `magnum factory override`:
+	// the screen asked y/N first.
+	Override(ctx context.Context, taskID int64, rev, idx int, answer string) (ActionResult, error)
 	Decide(ctx context.Context, taskID int64, choice, reason, note string, bound ReadyBinding) (ActionResult, error)
 	Stop(ctx context.Context, taskID int64) (ActionResult, error)
 	Retry(ctx context.Context, taskID int64) (ActionResult, error)
@@ -41962,6 +41976,10 @@ type FactoryCards struct {
 	Task     TaskCard
 	Question *QuestionCard
 	Ready    *ReadyCard
+	// Past is the card of the task's answers the answerer gave from your
+	// past answers that stand (QuestionCard.Override), which the ready
+	// card's o opens to override one; nil for none.
+	Past *QuestionCard
 	// Bind is the ready card's head and hashes as the factory drew it; the
 	// screen fills in its own times and sends it with the decision.
 	Bind ReadyBinding
@@ -43036,6 +43054,12 @@ type QuestionCard struct {
 	// answer"); empty: "coding starts", the words of a gate before coding.
 	After string
 
+	// Override makes the card the one of a task's answers the answerer gave
+	// from your past answers (FactoryCards.Past), which the ready card's o
+	// opens: each question is one to override (o, after its y/N), never a
+	// batch to send.
+	Override bool
+
 	// Has unexported fields.
 }
     QuestionCard is the agents' questions before coding, one at a time,
@@ -43138,6 +43162,11 @@ type ReadyCard struct {
 	// Failed are the checks that failed ("rubocop: 2 offenses"), drawn under
 	// PROOF behind a red ✗; the recommendation is then send back.
 	Failed []string
+	// PastAnswers are the ANSWERED FOR YOU list: the answers the answerer
+	// gave from your past answers that stand, one each, with its source
+	// ("question 2 of revision 1, fx-judge: one PR, from your answer in task
+	// 11 (revision 1, question 1), Nov 20"); o opens them to override one.
+	PastAnswers []string
 	// QA is the QA row, after PROOF: what the change's visual QA found
 	// ("clean: 3 pages walked at abc1234, 1 note", "not needed: no
 	// user-facing file changed"); empty: no row. QAReport is the QA run's

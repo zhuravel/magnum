@@ -113,6 +113,10 @@ type FactoryCards struct {
 	Task     TaskCard
 	Question *QuestionCard
 	Ready    *ReadyCard
+	// Past is the card of the task's answers the answerer gave from your
+	// past answers that stand (QuestionCard.Override), which the ready
+	// card's o opens to override one; nil for none.
+	Past *QuestionCard
 	// Bind is the ready card's head and hashes as the factory drew it; the
 	// screen fills in its own times and sends it with the decision.
 	Bind ReadyBinding
@@ -222,6 +226,11 @@ type FactoryActions interface {
 	Start(ctx context.Context, text, kind, repo string, wordsOnly bool) (ActionResult, error)
 	Preview(ctx context.Context, text, repo string) (NewTaskForm, error)
 	Answer(ctx context.Context, taskID int64, rev int, answers map[int]string, needless map[int]string) (ActionResult, error)
+	// Override replaces the answer the answerer gave question idx (from 0)
+	// of revision rev of a task from your past answers with yours, answer
+	// (an option's label or your own words), as `magnum factory override`:
+	// the screen asked y/N first.
+	Override(ctx context.Context, taskID int64, rev, idx int, answer string) (ActionResult, error)
 	Decide(ctx context.Context, taskID int64, choice, reason, note string, bound ReadyBinding) (ActionResult, error)
 	Stop(ctx context.Context, taskID int64) (ActionResult, error)
 	Retry(ctx context.Context, taskID int64) (ActionResult, error)
@@ -392,6 +401,10 @@ type factoryQuestions struct {
 	typing      bool
 	changed     *recapChange
 	scroll      int // how far pgdn scrolled the question's text (QuestionCard.scroll)
+	// past: the card on is the task's answers from your past answers
+	// (FactoryCards.Past), opened by the ready card's o; overriding: the
+	// line typed is your own words to override one with.
+	past, overriding bool
 }
 
 // factoryReady is the ready card's own state, by task: the mark (-1: none,
@@ -485,6 +498,9 @@ const (
 	followStop // a drop from the task card: home, once it is done
 	followPR   // f, F, K, r, R, z, M or U on a PR: on a walk, its card leaves for the next
 	followDone // d on a call card: its replies not posted are dropped, and the card leaves
+	// followOverride is o on an answer from your past answers: the card of
+	// those answers goes back to the ready card it was opened from.
+	followOverride
 )
 
 // factoryFollow is what the screen does when an action it asked ends: an

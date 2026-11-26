@@ -695,6 +695,42 @@ func TestAnOverrideBarsItsCite(t *testing.T) {
 	}
 }
 
+// The ready card lists the answers given for you with their sources, and
+// the card of them behind o; an override takes the answer off both.
+func TestTheReadyCardListsAnswersGivenForYou(t *testing.T) {
+	r := newReadyRig(t)
+	other, cite := r.yourAnswer("PR-12838", otherPRs, "one PR", "one PR", "several PRs")
+	task := r.codingTask("PR-12839", "feature")
+	if err := r.reg.ReplaceQuestions(r.ctx, task.ID, 1, []registry.Question{toQuestion(prsAgain, "fx-judge")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.reg.AnswerFromPast(r.ctx, task.ID, 1, 0, "one PR", cite); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := r.cardOf(r.reload(task.ID))
+	_, cards := r.screenRow(got)
+	cited, err := r.reg.QuestionsByID(r.ctx, []int64{cite})
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := "from your answer in task " + strconv.FormatInt(other.ID, 10) + " (revision 1, question 1), " +
+		cited[cite].Answered.Local().Format("Jan 2") // the card's day is local, as the code shows it
+
+	if cards.Ready == nil || !slices.Equal(cards.Ready.PastAnswers, []string{"question 1 of revision 1, fx-judge: one PR, " + source}) {
+		t.Fatalf("the ready card %+v, want its ANSWERED FOR YOU line", cards.Ready)
+	}
+	if cards.Past == nil || !cards.Past.Override || len(cards.Past.Questions) != 1 || cards.Past.Questions[0].Past != source ||
+		cards.Past.Questions[0].Revision != 1 || cards.Past.Questions[0].Index != 0 {
+		t.Fatalf("the card of the answers %+v, want the one, with its source and place", cards.Past)
+	}
+	if q := r.sendOverride(OverridePayload{TaskID: task.ID, Revision: 1, Question: 0, Answer: "two PRs"}); q.State != registry.RequestDone {
+		t.Fatalf("the override: %s %q", q.State, q.Result)
+	}
+	if _, cards := r.screenRow(r.reload(task.ID)); cards.Past != nil || (cards.Ready != nil && len(cards.Ready.PastAnswers) != 0) {
+		t.Fatalf("after the override: ready %+v, past %+v; want neither listing it", cards.Ready, cards.Past)
+	}
+}
+
 // In shadow the answerer's turn runs beside your alert and answers nothing:
 // what it would have answered is recorded, and your answer settles it.
 func TestShadowRecordsAndAnswersNothing(t *testing.T) {

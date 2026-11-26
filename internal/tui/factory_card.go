@@ -148,7 +148,7 @@ func cleanQuestionCard(c QuestionCard) QuestionCard {
 	for i, q := range c.Questions {
 		q.Text, q.Context, q.Example = cleanText(q.Text), cleanInput(q.Context), cleanText(q.Example) // the context keeps its lines and indents
 		q.Why, q.Answer, q.Asks, q.Forming = cleanText(q.Why), cleanText(q.Answer), cleanText(q.Asks), cleanText(q.Forming)
-		q.Place = cleanText(q.Place) // URL is a link b opens, never drawn
+		q.Place, q.Past = cleanText(q.Place), cleanText(q.Past) // URL is a link b opens, never drawn
 		q.Comment = strings.Join(cleanLines(q.Comment), "\n")
 		q.Options = slices.Clone(q.Options)
 		for j, o := range q.Options {
@@ -168,7 +168,7 @@ func cleanReadyCard(c ReadyCard) ReadyCard {
 	c.Doubts, c.Flags, c.Leftovers, c.FixedAfter = cleanAll(c.Doubts), cleanAll(c.Flags), cleanAll(c.Leftovers), cleanAll(c.FixedAfter)
 	c.Unread, c.Reasons, c.Hints = cleanAll(c.Unread), cleanAll(c.Reasons), cleanHints(c.Hints)
 	c.Copy, c.NoPush, c.Failed = cleanText(c.Copy), cleanText(c.NoPush), cleanAll(c.Failed)
-	c.QA = cleanText(c.QA) // QAReport is a path the pager opens, never drawn
+	c.QA, c.PastAnswers = cleanText(c.QA), cleanAll(c.PastAnswers) // QAReport is a path the pager opens, never drawn
 	c.Known = max(c.Known, 0)
 	c.Files = slices.Clone(c.Files)
 	for i := range c.Files {
@@ -562,6 +562,9 @@ func (p *cardPainter) questionCard(c QuestionCard, height int) string {
 	case n > 1:
 		starts = fmt.Sprintf("%s after all %d", after, n)
 	}
+	if c.Override { // the answers given for you, each to override on its own: nothing starts after them
+		asked, starts = "", "answered for you from your past answers"
+	}
 	head := []string{
 		p.titleLine(p.chip(hint{"esc", "back"}), seg{c.TaskKey, p.st.Accent}, seg{where, noStyle}),
 		p.factsLine(c.Title, c.Kind, asked, starts),
@@ -605,6 +608,10 @@ func (p *cardPainter) questionCard(c QuestionCard, height int) string {
 			text += p.g.sep + "nothing is marked: pick one (j k)"
 		}
 		parts.choice = append(parts.choice, p.textRows(1, p.st.Dim, wrapText(text, p.wrapW(1), 0))...)
+	}
+	if q.Past != "" { // answered for you: what it is, and where it came from, under the options
+		text := "answered from your past answers: " + q.Answer + p.g.sep + q.Past
+		parts.choice = append(parts.choice, p.textRows(1, p.st.Warn, wrapText(text, p.wrapW(1), 0))...)
 	}
 	own := p.questionHints(c, q, cur)
 	if c.Calls != nil {
@@ -758,6 +765,8 @@ func cleanLine(s string) string { return cleanInput(strings.ReplaceAll(s, "\n", 
 // answerTag is where an answer came from, in the recap's words.
 func answerTag(q CardQuestion) string {
 	switch {
+	case q.Past != "":
+		return pastTag
 	case q.Recommended < 0:
 		return "there was no recommendation"
 	case q.TookRecommendation:
@@ -779,7 +788,10 @@ func (p *cardPainter) questionList(c QuestionCard, cur int) []string {
 		switch {
 		case q.Answer != "":
 			word, st := "your answer", p.st.Dim
-			if q.TookRecommendation && q.Recommended >= 0 {
+			switch {
+			case q.Past != "": // the answerer's, which o overrides: a second look
+				word, st = pastTag, p.st.Warn
+			case q.TookRecommendation && q.Recommended >= 0:
 				word, st = "recommended", p.st.OK
 			}
 			stats[i] = cell{{word, st}}
@@ -894,6 +906,13 @@ func (p *cardPainter) optionList(opts []CardOption, cursor, recommended int, why
 // questionHints are the question card's own key hints: enter only when the
 // mark is on an option, − when the card takes it.
 func (p *cardPainter) questionHints(c QuestionCard, q CardQuestion, cur int) []hint {
+	if q.Past != "" { // an answer from your past answers: o overrides it with the marked option
+		hs := []hint{{"o", "override with the marked one"}, {"j k", "move"}}
+		if cur > 0 {
+			hs = append(hs, hint{"backspace", "previous"})
+		}
+		return append(hs, hint{"esc", "back"})
+	}
 	var hs []hint
 	if c.Cursor >= 0 && c.Cursor < len(q.Options) {
 		hs = append(hs, hint{"enter", "take the marked one"})
@@ -915,6 +934,9 @@ func (p *cardPainter) questionHints(c QuestionCard, q CardQuestion, cur int) []h
 }
 
 // the recap
+
+// pastTag is the tag of an answer the answerer gave from your past answers.
+const pastTag = "from your past answers"
 
 // splitAnswers numbers the answers and the asks (an answer that asks someone
 // through a drafted Jira comment) of a batch, from 1. An answer the factory
@@ -1043,6 +1065,9 @@ func (p *cardPainter) recap(c QuestionCard, height int) string {
 			ps = append(ps, rightAt(p.width-cardTagMargin, cell{{tag, tagSt}}))
 		}
 		body = append(body, p.line(ps...))
+		if q.Past != "" { // its source, and that its card's o overrides it
+			body = append(body, p.textRows(textX, p.st.Dim, wrapText(q.Past+p.g.sep+"its card's o overrides it", p.wrapW(textX), 0))...)
+		}
 		if q.Comment == "" {
 			continue
 		}
