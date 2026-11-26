@@ -40,7 +40,8 @@ import (
 // verdict of any other version is refused.
 const QAVerdictVersion = 1
 
-// QAMaxShots is the most screenshots one QA run may leave in its folder.
+// QAMaxShots is the most screenshots one QA run may leave in its folder:
+// its walker's PNGs, the factory's own browser profile there aside.
 const QAMaxShots = 30
 
 // The classes of a QA defect. The factory finds the first three, the
@@ -505,7 +506,8 @@ func qaWord(s string) string {
 // readQAVerdict reads verdict.json in the QA run's folder runRel (relative
 // to task directory taskDir, "qa/1-abc1234") for a stage that started at
 // since, and checks it against want: version QAVerdictVersion at want's
-// head; at most want.MaxPages pages and QAMaxShots PNGs in the folder; each
+// head; at most want.MaxPages pages and QAMaxShots PNGs of the walker's in
+// the folder (countQAShots: the browser's profile aside); each
 // page with an id of its own and a path, its shot a PNG, its probe this
 // run's (want.Nonce) on the copy's own server (a host on this Mac and
 // want.Port), its console log there, each file a local path inside the
@@ -677,7 +679,10 @@ func uncoveredQAChecks(v QAVerdict, checks []string) []string {
 }
 
 // countQAShots is the number of PNG files in the run's folder runPath and
-// below it.
+// below it, the walker's: never one in the factory's own browser profile
+// (browserProfile), which sits there while the walk runs and holds PNGs of
+// Chrome's own, and which the walk never reads (a browser that writes in it
+// as the walk runs cannot fail the count either).
 func countQAShots(runPath string) (int, error) {
 	root, err := os.OpenRoot(runPath)
 	if err != nil {
@@ -688,6 +693,9 @@ func countQAShots(runPath string) (int, error) {
 	err = fs.WalkDir(root.FS(), ".", func(p string, de fs.DirEntry, err error) error {
 		if err != nil {
 			return err
+		}
+		if p == browserProfile && de.IsDir() {
+			return fs.SkipDir
 		}
 		if de.Type().IsRegular() && strings.EqualFold(path.Ext(p), ".png") {
 			n++
