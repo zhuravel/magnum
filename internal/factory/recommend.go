@@ -41,6 +41,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/scrub"
@@ -360,7 +361,9 @@ func (e *Engine) askState(id int64) (running bool, failed error) {
 // a failed ask, a role that went off the task's work since it began (a
 // Codex refusal of the turn among the causes: turnOff) or the bound past
 // ends it with none, and an ended turn's
-// session is parked once its ask no longer runs (EndAsk). A turn recorded
+// session is parked once its ask no longer runs and you are not in its pane
+// (EndAsk): until then the turn stays the newest, unparked, and no later
+// turn begins on a live session whose prompt went out. A turn recorded
 // while a talk ran is asked now.
 func (e *Engine) settleRecommend(ctx context.Context, t registry.Task, dir string, turns []recommendTurn) error {
 	turn := &turns[len(turns)-1]
@@ -399,9 +402,11 @@ func (e *Engine) settleRecommend(ctx context.Context, t registry.Task, dir strin
 		e.event(ctx, t.ID, "questions", registry.PhaseInfo, "the recommendation of the local review's product questions: "+turn.Why)
 	}
 	if !running && turn.Role != "" {
-		if err := e.d.Runtime.EndAsk(ctx, t, turn.Role); err != nil {
+		switch err := e.d.Runtime.EndAsk(ctx, t, turn.Role); {
+		case errors.Is(err, agents.ErrHumanActive): // you are in its pane: parked once you left, and no turn begins before
+		case err != nil:
 			e.log.Warn("park the role a recommendation asked", "task", t.ID, "role", turn.Role, "err", err)
-		} else {
+		default:
 			turn.Parked = true
 		}
 	} else if turn.Role == "" {

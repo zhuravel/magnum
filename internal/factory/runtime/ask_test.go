@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
@@ -73,6 +74,57 @@ func TestAskAsksTheEnginesCheckFirst(t *testing.T) {
 	}
 	if p := g.h.promptTexts(); len(p) != 1 || p[0] != askPrompt {
 		t.Fatalf("prompts %q, want the ask's once", p)
+	}
+}
+
+// You in the pane of a role Ask started (a recommendation's planner, beside
+// the task's liaison) when its turn ends: EndAsk parks nothing and says so
+// (agents.ErrHumanActive), the session stays live, and its caller, which
+// parks it at each settle, parks it once you left; a later turn of the role
+// then starts afresh and gets its prompt. Mutant: today's EndAsk, nil with
+// you in the pane, so its caller took the session as parked and the later
+// turn met the live one whose prompt went out: no prompt.
+func TestAnAskedTurnYouAreInIsParkedOnceYouLeftAndTheNextGetsItsPrompt(t *testing.T) {
+	g := newRig(t)
+	role := g.role("fx-cause")
+	if _, err := g.r.Ask(g.ctx, g.task, role, askPrompt); err != nil {
+		t.Fatalf("Ask: %v", err)
+	}
+	name := g.askAgent("fx-cause")
+	g.h.setSession(name, "sid-ask")
+	g.observe() // at work on it
+	g.h.setStatus(name, herdr.StatusIdle)
+	g.observeN(3) // its turn ended
+	pr := g.liaisonRowOf()
+	if err := g.st.UpdatePR(g.ctx, pr.ID, func(u *store.PRUpdate) { u.Set("human_active_at", g.clock.Now()) }); err != nil {
+		t.Fatal(err)
+	}
+	held := 0 // the settles that found you in the pane, a minute apart
+	for {
+		err := g.r.EndAsk(g.ctx, g.task, "fx-cause")
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, agents.ErrHumanActive) {
+			t.Fatalf("EndAsk with you in the pane = %v, want agents.ErrHumanActive", err)
+		}
+		if _, err := g.st.LiveSessionByPRRole(g.ctx, pr.ID, "fx-cause"); err != nil {
+			t.Fatalf("the session while you are in its pane: %v, want it live", err)
+		}
+		if held++; held > 60 {
+			t.Fatal("EndAsk never parked the session after you left")
+		}
+		g.clock.Add(time.Minute)
+	}
+	next := askPrompt + " Two more questions came."
+	if _, err := g.r.Ask(g.ctx, g.task, role, next); err != nil {
+		t.Fatalf("the later Ask: %v", err)
+	}
+	if p := g.h.promptTexts(); len(p) != 2 || p[1] != next {
+		t.Fatalf("prompts %q, want the later turn's prompt after the first", p)
+	}
+	if held == 0 {
+		t.Error("EndAsk parked the session with you in its pane")
 	}
 }
 

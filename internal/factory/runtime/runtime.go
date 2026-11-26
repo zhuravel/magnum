@@ -909,8 +909,12 @@ func (r *Runtime) Ask(ctx context.Context, t registry.Task, role config.Role, pr
 }
 
 // EndAsk parks the session of role (as it runs) that Ask started for task
-// t, unless you are in its pane: no row, or no live session of it, is
-// nothing to park.
+// t: no row, or no live session of it, is nothing to park. While you are in
+// its pane it parks nothing and says so (an error wrapping
+// agents.ErrHumanActive): the session stays live, and its caller parks it
+// once you left, so no later Ask of the role meets a live session whose
+// prompt went out (Ask sends a session's first prompt once) and sends it
+// nothing.
 func (r *Runtime) EndAsk(ctx context.Context, t registry.Task, role string) error {
 	pr, err := liaisonRowIn(ctx, r.st, t.ID)
 	if errors.Is(err, store.ErrNotFound) {
@@ -923,8 +927,11 @@ func (r *Runtime) EndAsk(ctx context.Context, t registry.Task, role string) erro
 	if errors.Is(err, store.ErrNotFound) {
 		return nil
 	}
-	if err != nil || r.operatorOn(ctx, pr, role) {
+	if err != nil {
 		return err
+	}
+	if r.operatorOn(ctx, pr, role) {
+		return fmt.Errorf("park %s of %s: you are in its pane: %w", role, taskKey(t), agents.ErrHumanActive)
 	}
 	_, err = r.mgr.ParkSessions(ctx, pr, []int64{s.ID})
 	return err

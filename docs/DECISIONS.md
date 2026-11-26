@@ -35418,6 +35418,14 @@ skill versions); people add theirs to the sections before it, at the end of the 
     panics, failures, agents' run and checks dropped. Test, failing first:
     `TestTheAnswersGoOnIsTheRetrysWhoeverAnswered` (a panic before the stop and one after the go-on; mutants: the
     branch cut, for both; the wait on you alone, for the colleague's answer) in internal/factory.
+  - *The planner's pane you are in.* `EndAsk` parked nothing while you were in the planner's pane and answered
+    nil, so `settleRecommend` marked the turn parked with its session live; the next turn of that role then met a
+    live session whose first prompt went out, `Ask` sent nothing (a session's first prompt goes once), and the card
+    said the role gave none within 10 minutes. `EndAsk` now says so (`agents.ErrHumanActive`): the turn stays the
+    newest and unparked, the settle tries the park at each tick without a warning, no later turn begins before it,
+    and once you left the session is parked and a later turn starts afresh with its prompt. Test, failing first:
+    `TestAnAskedTurnYouAreInIsParkedOnceYouLeftAndTheNextGetsItsPrompt` (mutant: today's nil) in
+    internal/factory/runtime. `Runtime.EndAsk`'s doc changes (docs/API.md).
 
 ## Learned rules
 
