@@ -35467,6 +35467,13 @@ skill versions); people add theirs to the sections before it, at the end of the 
     due (`reset_db_due`). Test, failing first: TestARunThatReloadedThenStoppedStaysNeedingYouAfterARestart (a run
     whose reload loaded nothing, two boots that end before they answer, a restart and three ticks: the task still
     needs you, no read, no mark, one reload in all).
+  - A row pins that a task you let go on drops off the repair's list (the review of the merge of qaschema, P3-B):
+    with the drop of a task that no longer qualifies cut (`repairQASchema`'s `!ok ||`), the whole factory package
+    passed, and such a task stayed listed while its reads failed, so when it later needed you for another cause
+    the repair read its copy behind and let it go on. TestATaskYouLetGoOnDropsOffTheRepairsList: the first tick
+    lists the task and its read fails, you retry it, its next QA run sends it to you on a server that never
+    answers, MySQL answers and the copy reads behind: three ticks leave it needing you, with no go-on and no mark.
+    Test only.
 - **A stop of the local review shows its product questions at once, and your answer is its go-on** (2026-11-25, the
   operator: "what kind of weird UI is that that I need to go retry something instead of it clearly showing me
   questions that it needs answered"). A task's 8th round ended with 3 P2s, one of them the judge's product question.

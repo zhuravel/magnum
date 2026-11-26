@@ -627,3 +627,51 @@ func TestARunThatReloadedThenStoppedStaysNeedingYouAfterARestart(t *testing.T) {
 		t.Fatalf("reloads %q, want the run's one alone", rl)
 	}
 }
+
+// A task the repair listed, whose read failed, and that you let go on is
+// dropped from the repair's list once it no longer qualifies: when its next
+// QA run sends it to you for another cause (a server that never answers),
+// the repair lets it not go on, though its copy reads behind the code's
+// migrations by then.
+func TestATaskYouLetGoOnDropsOffTheRepairsList(t *testing.T) {
+	r := newSchemaQARig(t)
+	task := stopQAOnServerEnd(r, "PR-12464")
+	r.copies.setGap("factory1", 3, "20261021113000")
+	r.copies.mu.Lock()
+	r.copies.gapErr = errors.New("dial tcp 127.0.0.1:3306: connect: connection refused")
+	r.copies.mu.Unlock()
+	r.restartDaemon()
+	r.tick()
+	r.e.waitBackground()
+	if _, listed := r.e.qaSchemaRepairs[task.ID]; !listed {
+		t.Fatal("the repair did not list the task QA stopped on the server's end")
+	}
+	r.setProbe(func(bool, int) (int, error) { return 0, errRefused }) // the next run's server never answers
+	if _, err := r.reg.EnqueueRequest(r.ctx, ReqRetry, RetryPayload{TaskID: task.ID, Surface: "cli"}); err != nil {
+		t.Fatal(err)
+	}
+	r.run(2, nil) // your retry, then its QA run's start
+	if got := r.reload(task.ID); got.State == registry.TaskNeedsYou {
+		t.Fatalf("your retry left the task needing you: %q", got.WaitsWhat)
+	}
+	got := r.toYou(task)
+	if strings.HasPrefix(got.WaitsWhat, qaUnavailablePrefix+qaServerEndedWords) || !strings.Contains(got.WaitsWhat, "did not answer /up") {
+		t.Fatalf("the task waits %q, want QA's stop on a server that never answered", got.WaitsWhat)
+	}
+	r.copies.mu.Lock()
+	r.copies.gapErr = nil // MySQL answers now, and the copy reads behind
+	r.copies.mu.Unlock()
+	for range 3 {
+		r.tick()
+		r.e.waitBackground()
+	}
+	if got := r.reload(task.ID); got.State != registry.TaskNeedsYou {
+		t.Fatalf("the task is %s, want it still needing you: you let it go on, and it needs you for another cause", got.State)
+	}
+	if n := r.repairs(task.ID); n != 0 {
+		t.Fatalf("%d go-ons of the repair, want none", n)
+	}
+	if _, err := os.Stat(filepath.Join(r.layout.FactoryTaskDir(task.ID), qaSchemaRepairFile)); err == nil {
+		t.Fatal("the task is marked as repaired")
+	}
+}
