@@ -35788,12 +35788,13 @@ skill versions); people add theirs to the sections before it, at the end of the 
     a merge alone costs about 1.5 hours). Rejected: the brief's "a fresh local review loop" after every merge, and
     the factory's merge of a conflict with markers left for the writer.
   - A later move of A's settled head reaches B the same way at B's next pass (stackMoved records it, with an event);
-    B's card is stale until then, and a push on it is refused and the card drawn again. After B's publish, A's
+    A's new card sends B back from its own card for it (wakeStacked, below: the base check), and a push on a card
+    drawn before the move is refused and the card drawn again. After B's publish, A's
     pushes reach B through B's fix loop's merge of its parent, which reads the base GitHub names for B's PR (A's
     branch); a conflict there is the PR's conflict, which the look counts as work.
-  - A task marked never for Codex marks B at the stack, before any merge, with an event naming A (stackMark, again
-    at each of B's passes and follows, for a mark that comes later): once B holds A's code, B's Codex roles would read
-    what Codex refused in A. The mark stays after an unstack, as every mark stays; a B with a PR already asks magnum
+  - A task marked never for Codex marks B at the stack, before any merge, with an event naming A (stackMark; a mark
+    that comes later reaches B at each tick and at its pass: below, P1): once B holds A's code, B's Codex roles would
+    read what Codex refused in A. The mark stays after an unstack, as every mark stays; a B with a PR already asks magnum
     to flag it (askTaskFlags), and one published later asks at its publish (askPublishedFlag).
   - B's push is refused until A's PR exists (`waits for <A> to be pushed: it is stacked on it`); B's PR opens on A's
     PR's branch, and the factory appends `Stacked on #<A>; review that first.` to its body itself, in magnum's words
@@ -35838,11 +35839,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestWithNoFixerAppAStackedTasksCleanMergeIsItsWritersTurn (the factory committed the merge as your login); the
     stack's other rows run with a fixer App (newStackRig).
   - A row pins the mark of a pass (stacktask's review, P3-2): when A is marked never for Codex after B was stacked
-    on it and merged it, stackPass's mark is the only path that marks an unpublished B, and with it cut the whole
-    factory package passed. TestAMarkOfTheTaskBelowAfterTheMergeMarksTheStackedTaskAtItsNextPass: B merged an
-    unmarked A, A is then marked by a refusal of its own, and your send back of B's card starts B's next pass, which
-    marks B, its event naming A, before the writer's turn; no local round of B's after it runs a Codex role. Test
-    only.
+    on it and merged it, stackPass's mark was then the only path that marked an unpublished B, and with it cut the
+    whole factory package passed. TestAMarkOfTheTaskBelowAfterTheMergeMarksTheStackedTaskAtItsNextPass: B merged an
+    unmarked A, A is then marked by a refusal of its own, and the tick of your send back of B's card marks B, its
+    event naming A, before the writer's turn; no local round of B's after it runs a Codex role. Test only. (Since
+    P1, below, the tick's markStacked marks B in this row, and stackPass's mark is pinned by rows of its own.)
   - A row pins that the mark ends B's Codex sessions (stacktask's review, P3-3): stackMark drops the stage's run the
     loop keeps (agentRuns), and with that cut only a known flake failed. TestStackingOnAMarkedTaskEndsTheStackedTasksCodexSessions:
     B at its investigation with its Codex role fx-cause at work is stacked on a marked A; B's next pass rebuilds the
@@ -35866,10 +35867,95 @@ skill versions); people add theirs to the sections before it, at the end of the 
     the publish put before it, every other byte kept (a person's edits, \r\n line endings), as `--body-file` of the
     same `gh pr edit --base` (GitHub.EditPRBase's bodyFile, pr-body-retarget.md in B's folder); a body without the
     line is left as it is, and a body that cannot be read holds the retarget to the next tick, as a failed view
-    does. A retarget GitHub made itself (A's branch deleted) edits nothing, so its line stays, as before: the
-    operator's answer names the factory's edit. Tests, failing first: TestTheFactorysRetargetTakesTheStackLineOutOfThePRsBody
+    does. A retarget GitHub made itself (A's branch deleted) takes the line out too, in an edit of the body alone
+    (below: the stack's fix round). Tests, failing first: TestTheFactorysRetargetTakesTheStackLineOutOfThePRsBody
     (the edit kept the body), TestWithoutStackLineKeepsTheRestOfTheBody and TestTheGitHubClientRetargetsAPRWithItsBodyInOneEdit
     (no such method). docs/API.md (GitHub) follows. No migration, no new key.
+  - A pass that marks B never for Codex ends there, and each tick marks every task that holds a marked task's code
+    before the tasks are read (2026-11-26, the stack's review, P1: Codex account safety). stackPass marked B when A
+    had been marked since, then went on with the copy of B it read before the mark: a local round of B's ran
+    codex-judge and codex-review after the mark (the reviewer's probe), and an agents stage of B's was rebuilt from
+    that copy with quitCodex false and kept, so B's Codex sessions never quit while their Claude fallbacks ran beside
+    them. Now stackPass ends the pass when its mark marks B (back), so B's stage runs at its next pass, read again;
+    the mark comes before the check for git. And codexPass, which runs before the tasks are read, marks every task
+    not marked that holds the code of a task that is, in any state (markStacked, after markTasks, so a mark
+    markTasks made reaches the tasks on it in the same pass): stacked on it (stack.json, the stack ended or not), or
+    unstacked from it after its branch merged that task's head (unstacked.json, which the brief did not name: such a
+    branch holds the refused content just the same). That closes the window while B waits on you or is published,
+    where no pass of B's runs; stackPass's mark is left for a mark made later in the same tick (a refusal in A's own
+    pass). Both go through inheritMark: markCodexNever, the one mark path, the stage's run dropped (its Codex
+    sessions quit at the next pass), a PR of B's asked to be flagged (askTaskFlags). Tests, failing first:
+    TestAStackedTaskMarkedAtItsPassRunsNoCodexRoleInThatPass (B's local round held by magnum's busy wait, A marked
+    after the tick's codexPass, through the tick's MySQL check as the seam, as a refusal in A's own pass of the tick
+    marks it: that tick marks B and starts no round, and B's next round runs no Codex role; mutant: the pass going on
+    after the mark), TestAStackedTasksPassMarkQuitsItsCodexSessions (B's investigation quits its Codex session and
+    runs the fallback; same mutant) and TestTheTickMarksEveryTaskThatHoldsAMarkedTasksCode (at work, its Codex session
+    quit in that tick; waiting on you; an ended stack; unstacked after a merge; never a task on an unmarked task;
+    mutant: markStacked cut).
+  - The mark of a published B is the tick's (the stack's review, the surviving mutant at stack.go:994). followStacks
+    marked a published B whose A was marked later, and no row pinned it. Since P1 nothing marks a task between
+    codexPass and followStacks, so that mark could never fire: it goes, and
+    TestAPublishedStackedTaskIsMarkedAndItsPRFlaggedOnceTheTaskBelowIs pins the mark that reaches a published B: A
+    marked, the next tick marks B, its event naming A, and asks magnum to flag B's PR once, by the factory, at B's
+    head (askTaskFlags). Mutant: markStacked cut.
+  - The stack line goes when GitHub retargets B itself too (the stack's review, the operator's intent: stack.go:1027).
+    In a repository that deletes a PR's head branch on merge, GitHub's retarget is the usual path, and the factory
+    edited nothing there, so most stacks kept the stale line. Now followStacks, finding B's PR on the base already,
+    reads its body (PRBody) and, when withoutStackLine finds the line, sends one body-only edit as your login, which
+    opened the PR (GitHub.EditPRBody: `gh pr edit <n> --body-file pr-body-retarget.md`), every other byte kept (dropStackLine);
+    a body without it gets no edit, and a read or an edit that fails holds the step to the next tick (the stack's end
+    records the retarget only after it). Rows: TestTheFactorysRetargetTakesTheStackLineOutOfThePRsBody gains the
+    GitHub-retargeted cases (mutant: the line kept), and TestTheGitHubClientRetargetsAPRWithItsBodyInOneEdit the
+    body-only gh call. docs/API.md (GitHub) follows.
+  - An unstack waits while B's writer is in its turn to merge A's head (the stack's review, stack.go:478 with
+    mergeProblem). You could unstack B during that turn: the daemon answered "its base is the repository's base
+    again" and wrote no unstacked.json, while rework.json stayed and the writer was told again to `git merge <A's
+    head>`, and the task card's y/N had said B keeps A's changes. Of the two ways the brief allowed, the unstack waits
+    for the turn: while B is back at its writer for the stack's merge (rework.json of a merge of the base naming the
+    stack, B live), UnstackPlan refuses with words, which the CLI and the task card's `s` say (TaskCard.StackNo), and
+    s asks nothing. Rejected: taking the pending merge as made at the unstack. The turn is still merging, with
+    conflicts in the copy, and only its end tells what B's branch holds: the card and unstacked.json would say B
+    keeps A's changes before the branch holds them, and a record set aside under a turn not yet prompted leaves that
+    turn with no word of the merge. Once the turn ended and B waits on you, the unstack takes: a merge B's head holds
+    is kept (unstacked.json, the "keeps" words), one it does not hold is asked for no more (rework.json set aside),
+    and the answer says so (`…, and its writer is not asked again to merge <A>'s head <sha>`). The screen runs no git,
+    so its y/N in that state names both outcomes; it now counts only the factory's own merge (stack_merged) as kept,
+    not a writer's merge under way. Rows: TestAnUnstackWaitsForTheStackMergeTurnThenAsksForTheMergeNoMore (mutants:
+    the merge record kept, the writer told to merge again; the unstack taken during the turn) and the card's `s` in
+    TestTheTaskCardsStackKeyAsksYNAndSendsTheStack (internal/tui). docs/API.md (TaskCard, UnstackPlan) follows.
+  - The stack's base check (2026-11-26, the operator's choice). When B's branch started from a newer commit of the
+    base than A's settled head holds, B's PR on A's branch shows the base's newer commits as B's own changes: a
+    stacked PR elsewhere showed about 2,000 unrelated lines that way. So the factory checks whether A's settled head
+    holds the newest base commit B's branch holds (baseGap: the merge base of B's head with the commit the base is at
+    on GitHub, read in a repository of the factory's own, as baseOnGitHub reads it, never the copy's origin/<base>;
+    kept in stack.json's gap and read again only when B's head or A's settled head moved, so it costs one read of
+    GitHub per move). It runs at the stack request (the answer warns), at B's card, at your push of B's card and at
+    B's publish; B's STACK line and its ready card say it. When A lacks the commit, A merges the base first, through
+    the path a task's merge of its base takes (mergeBaseInto, the stack merge's code made to serve any task's base:
+    a clean merge is the factory's own commit as the fixer App's bot, its checks with no writer turn and no local
+    round; a conflict, or no fixer App, is A's writer's turn, with the narrow round for a resolved conflict), and B
+    merges A's new settled head:
+    - an unpublished A: B's card sends A back from A's own card (atCardAgain), and A's ready stage merges that
+      commit before it draws a card (mergeForStacked, after an approved push, which goes on as approved); A's new
+      card sends each task stacked on it that waits at its card back to merge its new head (wakeStacked), so neither
+      push of yours comes first. Why at B's card and not at the stack or B's pass: B then waits on you, so A's work and
+      B's never run on one copy at once, and you read B's card while A merges;
+    - a published A: its merge of its parent is queued once per check, a merge-only fix loop through the
+      merge-parent request's path, as for a stacked PR once its lower task merged (queueParentMerge); one that
+      cannot be queued is said with `P` on A's row;
+    - until A holds the commit, your push of B's card is refused and B's publish waits, naming why and what A does
+      (A sent back from its card, at work at a stage, waiting on you first, or the queue's answer); a check that
+      cannot be made refuses too, with why.
+    A B on the same base as A, or an older one, merges nothing more. Why the commit B holds and not the base's tip:
+    it is the least A must take for B's PR to show B alone, and the tip may bring changes neither task needs.
+    Rows: TestAStackedTaskOnANewerBaseWaitsForTheTaskBelowToMergeIt (the warning, B's push refused, A's clean merge
+    with no round, A's new card sending B back, both published, B's PR on A's branch showing B's two files and no
+    file of master's; mutant: the check cut), TestAStackedTaskOnTheSameBasePublishesWithNoExtraMerge (A untouched at
+    its card head, no stack event of A's, both published; mutant: the check finding a gap every time),
+    TestAStackedTaskOnANewerBaseThanAPublishedTaskWaitsForItsMergeOfTheParent (the published A's queue, here a daemon
+    with no fix loops, named in B's refused push) and TestTheCardsSayTheTaskBelowLacksTheBaseTheStackedTaskHolds (the
+    STACK line, the ready card's flag and its no push). No migration (the check lives in stack.json), no new key, no
+    new dependencies; the factory install alone.
 
 ## Learned rules
 

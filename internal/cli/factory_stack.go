@@ -28,10 +28,12 @@ func newFactoryStackCmd(c *Context) *cobra.Command {
 			"local review's diff, the proof's base run, the precheck, QA's change list, the ready card and the publish all read "+
 			"it. At its next pass B merges it (a clean merge is the factory's own commit, whose checks run with no writer turn; "+
 			"a conflict goes to B's writer, naming A, the files and both plans), and a later move of A's settled head reaches B "+
-			"the same way. B's push waits for A's PR, and B's PR opens on A's branch with \"Stacked on #<A>; review that first.\" "+
+			"the same way. B's push waits for A's PR, and, when B's branch holds a newer commit of the base than A's settled head, "+
+			"for A to merge the base first (the stack's answer warns of it); B's PR opens on A's branch with \"Stacked on #<A>; review that first.\" "+
 			"in its body. Refused, with the reason: another repository, A dropped or merged, A with no ready card and no PR, B "+
 			"published, a cycle, and a chain (a stack is one task deep). A marked never for Codex marks B too, before any merge. "+
-			"--off undoes B's stack before its publish: before a merge nothing is left of it; after one, B keeps A's merged "+
+			"--off undoes B's stack before its publish, once a turn of B's writer to merge A's head ended (that merge decides what "+
+			"B keeps): before a merge nothing is left of it; after one, B keeps A's merged "+
 			"changes, its PR would carry both, and the factory reverts nothing. The command says what happens and asks y/N on a "+
 			"terminal (only y sends the request, and it waits for the daemon's answer as `retry` does; off a terminal it asks "+
 			"nothing and sends nothing); --dry-run says it and sends nothing.",
