@@ -20962,6 +20962,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
     (the base moved and took a file; the read fails and the kept list stands, the head is approved, and the next
     try stores the head's list), TestAWholeReadThatKeepsFailingBacksOff (a 422: reads at polls 1, 2, 4 and 8 of
     12, one more after 30 minutes, the Details read only for them).
+  - A row pins that a failed read of the head inside `ListFilesAt` gives no list (fullfiles' review, P3-1): with
+    a `PullSHAs` error answered by the pages as the head's list, the whole github package passed.
+    TestListFilesAtGivesNoListWhenTheHeadReadFails: the two pages, then a 502 on the head, and no list. Test only.
 
 ## The factory (2026-11-03)
 

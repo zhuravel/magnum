@@ -184,11 +184,14 @@ func TestListFilesRejectsBadArguments(t *testing.T) {
 
 // wholePages serves example/shop#7's files from pages (page 1 first; a page
 // beyond them is empty, a nil page fails with a 502) and the pull request
-// with its head after them.
+// with its head after them (head "": that read fails with a 502).
 func wholePages(t *testing.T, head string, pages ...[]map[string]string) *execx.Fake {
 	t.Helper()
 	return &execx.Fake{Rules: []execx.Rule{{Prefix: []string{"gh", "api"}, Fn: func(c execx.Cmd) (execx.Result, error) {
 		if c.Args[1] == "repos/example/shop/pulls/7" {
+			if head == "" {
+				return failResult(c, []byte(`{"message":"Server Error"}`), []byte("gh: Server Error (HTTP 502)\n"))
+			}
 			return okResult([]byte(`{"base":{"sha":"base1"},"head":{"sha":"` + head + `"}}`))
 		}
 		var page int
@@ -285,5 +288,21 @@ func TestListFilesAtGivesNoListWhenAPageFails(t *testing.T) {
 	}
 	if n := len(f.Calls); n != 2 {
 		t.Fatalf("calls = %q, want the two pages alone", callPaths(f))
+	}
+}
+
+// The head is read after the pages, and a read of it that fails gives no
+// list either: the pages name no commit, and without the head nothing
+// says they are the list of the head asked for.
+func TestListFilesAtGivesNoListWhenTheHeadReadFails(t *testing.T) {
+	f := wholePages(t, "", filePage("a", 100), filePage("b", 27))
+	files, complete, err := (&Client{Run: f}).ListFilesAt(context.Background(), "example", "shop", 7, "abc123")
+	if err == nil || files != nil || complete {
+		t.Fatalf("files = %d, complete = %v, err = %v: want an error and no list", len(files), complete, err)
+	}
+	want := []string{"repos/example/shop/pulls/7/files?per_page=100&page=1", "repos/example/shop/pulls/7/files?per_page=100&page=2",
+		"repos/example/shop/pulls/7"}
+	if got := callPaths(f); !slices.Equal(got, want) {
+		t.Fatalf("calls = %q, want the pages and the head", got)
 	}
 }
