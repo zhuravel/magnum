@@ -87,7 +87,7 @@ type copySet struct {
 	st    *store.Store
 	git   *gitx.Client
 	run   execx.Runner
-	my    slots.MySQL
+	my    CopyDatabases
 	panes func(context.Context) (herdr.Snapshot, error)
 	owner func(context.Context, registry.Task) (store.PR, error)
 	// atWork is the runtime: who of a task is at work in its copy, and who
@@ -143,8 +143,9 @@ var _ CopiesAtWork = (*runtime.Runtime)(nil)
 // st, the factory's agents store (Layout.FactoryAgentsDB, magnum's schema),
 // whose guard sees herdr.GuardView; git and run run the claim protocol's
 // commands, my reads a copy's development database (nil: no reset_db at a
-// claim), panes is the factory's herdr session's snapshot (a pane in a copy
-// that no session row names holds it; nil: no such check), owner is the
+// claim, and no check of it before QA's boot), panes is the factory's herdr
+// session's snapshot (a pane in a copy that no session row names holds it;
+// nil: no such check), owner is the
 // runtime's Owner, the task's row in st a copy is claimed for, and atWork
 // the runtime, who of the claiming task is at work in the copy (AtWork:
 // its own sessions hold a claim only then) and who of a PR work's fixer is
@@ -153,7 +154,7 @@ var _ CopiesAtWork = (*runtime.Runtime)(nil)
 // sm.ProvisionPool (FactoryRepo.Pool with the copy's env), up to
 // max_copies. sm saves what a copy's or a fix checkout's tree held before
 // it discards it in the factory's folders (saveDir).
-func NewCopies(cfg *config.Config, sm *slots.Manager, st *store.Store, git *gitx.Client, run execx.Runner, my slots.MySQL,
+func NewCopies(cfg *config.Config, sm *slots.Manager, st *store.Store, git *gitx.Client, run execx.Runner, my CopyDatabases,
 	panes func(context.Context) (herdr.Snapshot, error), owner func(context.Context, registry.Task) (store.PR, error),
 	atWork CopiesAtWork) Copies {
 	sm.SetSaveDir(func(_ store.Slot, pr store.PR) string { return saveDir(cfg.Layout, pr) })
@@ -676,13 +677,26 @@ type claimStep func(name string, fn func(ctx context.Context) error) error
 
 // readyData is the part of a claim protocol that readies copy cp's data
 // for the code checked out, after the checkout, in order: reset_db when the
-// development database holds a migration that code lacks, each installs
-// entry whose lockfile differs from the copy's last install, and a flush of
-// the copy's Redis databases, each one that has work to do a step (step).
+// development database holds a migration that code lacks (foreignSchema) or
+// lacks one a load of the code's db/schema.rb records (schemaGap: a task's
+// own migration above the declared version is none), each installs entry
+// whose lockfile differs from the copy's last install, and a flush of the
+// copy's Redis databases, each one that has work to do a step (step): the
+// reset_db of a claim runs once in it, and a read that fails fails the
+// claim, which its next claim runs again.
 func (c *copySet) readyData(ctx context.Context, repo config.FactoryRepo, sl store.Slot, cp Copy, step claimStep) error {
-	if why, err := c.foreignSchema(ctx, repo, sl, cp); err != nil {
+	why, err := c.foreignSchema(ctx, repo, sl, cp)
+	if err != nil {
 		return err
-	} else if why != "" {
+	}
+	if why == "" {
+		gap, err := c.schemaGap(ctx, repo, sl, cp)
+		if err != nil {
+			return err
+		}
+		why = gap.lacks()
+	}
+	if why != "" {
 		if err := step("reset_db", func(ctx context.Context) error { return c.resetDB(ctx, repo, cp, why) }); err != nil {
 			return err
 		}
@@ -794,7 +808,8 @@ func (c *copySet) createBranch(ctx context.Context, t registry.Task, repo config
 // (MAX(schema_migrations.version)) is none the code checked out (a task's,
 // a PR's) has, neither a file of db/migrate nor the version db/schema.rb
 // declares. Another task or PR migrated it. A database at a version the
-// code has is kept (the task migrates it further itself).
+// code has is kept here (the task migrates it further itself), unless it
+// lacks one of the code's dumped versions below it (schemaGap).
 func (c *copySet) foreignSchema(ctx context.Context, repo config.FactoryRepo, sl store.Slot, cp Copy) (string, error) {
 	db := devDatabase(repo.Pool().DBNames(slots.SlotDBSlug(sl)))
 	if c.my == nil || db == "" || len(repo.ResetDB) == 0 {
@@ -818,7 +833,7 @@ func (c *copySet) foreignSchema(ctx context.Context, repo config.FactoryRepo, sl
 
 // resetDB runs the repository's reset_db commands in the copy.
 func (c *copySet) resetDB(ctx context.Context, repo config.FactoryRepo, cp Copy, why string) error {
-	c.event(ctx, cp.Name, "info", "factory.copy_reset_db", why+": reset_db")
+	c.event(ctx, cp.Name, "info", kindCopyResetDB, why+": reset_db")
 	for _, s := range repo.ResetDB {
 		if err := c.script(ctx, cp, s, slots.ResetDBTimeout); err != nil {
 			return err
@@ -853,6 +868,23 @@ const schemaFileMax = 16 << 20
 // schema_migrations keeps them: those of db/migrate's files and the one
 // db/schema.rb declares (underscores removed).
 func codeVersions(dir string) (map[string]bool, error) {
+	known, err := migrationVersions(dir)
+	if err != nil {
+		return nil, err
+	}
+	declared, err := declaredVersion(dir)
+	if err != nil {
+		return nil, err
+	}
+	if declared != "" {
+		known[declared] = true
+	}
+	return known, nil
+}
+
+// migrationVersions are the versions of the checkout at dir's db/migrate
+// files.
+func migrationVersions(dir string) (map[string]bool, error) {
 	known := map[string]bool{}
 	entries, err := os.ReadDir(filepath.Join(dir, "db", "migrate"))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -863,17 +895,23 @@ func codeVersions(dir string) (map[string]bool, error) {
 			known[m[1]] = true
 		}
 	}
+	return known, nil
+}
+
+// declaredVersion is the version the checkout at dir's db/schema.rb
+// declares (underscores removed), "" for no such file or none in it.
+func declaredVersion(dir string) (string, error) {
 	b, err := fsx.ReadRegular(filepath.Join(dir, slots.SchemaFile), schemaFileMax)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
+		return "", nil
 	case err != nil:
-		return nil, fmt.Errorf("read %s: %w", slots.SchemaFile, err)
-	default:
-		if m := schemaRe.FindSubmatch(b); m != nil {
-			known[strings.ReplaceAll(string(m[1]), "_", "")] = true
-		}
+		return "", fmt.Errorf("read %s: %w", slots.SchemaFile, err)
 	}
-	return known, nil
+	if m := schemaRe.FindSubmatch(b); m != nil {
+		return strings.ReplaceAll(string(m[1]), "_", ""), nil
+	}
+	return "", nil
 }
 
 // lockFileMax caps a lockfile an install hashes.

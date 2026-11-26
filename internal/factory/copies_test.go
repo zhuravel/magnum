@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
@@ -230,7 +231,7 @@ func newCopiesRig(t *testing.T, maxCopies int) *copiesRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &copiesRig{t: t, ctx: t.Context(), root: root, clock: storetest.NewClock(t0), dbs: &copyDBs{version: map[string]string{}},
+	r := &copiesRig{t: t, ctx: t.Context(), root: root, clock: storetest.NewClock(t0), dbs: &copyDBs{version: map[string]map[string]bool{}},
 		failSetup: map[string]int{}, failScript: map[string]int{}, stderrFor: map[string]string{}, blocks: map[string]chan struct{}{}, entered: make(chan string, 8), nextPID: 4242,
 		factoryHerdr: &fakeHerdrView{}, yourHerdr: &fakeHerdrView{},
 		devTools: "9333\n/devtools/browser/x\n", browserBins: map[string]bool{config.DefaultFactoryBrowsers[0]: true}}
@@ -620,9 +621,9 @@ func (r *copiesRig) mise(c execx.Cmd) (execx.Result, error) {
 	switch mc.Script {
 	case "bin/worktree-setup":
 		r.write(filepath.Join(mc.Dir, "tmp", ".worktree-db-slug"), slot)
-		r.dbs.set(schemaAt(mc.Dir), dbs...)
+		r.dbs.load(mc.Dir, dbs...)
 	case "bin/rails db:schema:load":
-		r.dbs.set(schemaAt(mc.Dir), dbs...)
+		r.dbs.load(mc.Dir, dbs...)
 	}
 	return execx.Result{}, nil
 }
@@ -780,25 +781,74 @@ func (r *copiesRig) spawn(_ context.Context, dir string, env map[string]string, 
 func lstart(t time.Time) string { return t.Local().Format("Mon Jan _2 15:04:05 2006") }
 
 // copyDBs is the MySQL server of the copies' databases: each database's
-// MAX(schema_migrations.version).
+// schema_migrations, its versions. ins counts the SchemaMigrationsIn reads,
+// and inErr fails each one while it is set.
 type copyDBs struct {
 	mu      sync.Mutex
-	version map[string]string
+	version map[string]map[string]bool
 	down    bool // ListPrefixed fails as a MySQL that is down does
+	ins     int
+	inErr   error
 }
 
+// set makes version the one version of each database names holds, as a
+// migration of another task's branch run on it leaves its newest.
 func (d *copyDBs) set(version string, names ...string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for _, n := range names {
-		d.version[n] = version
+		d.version[n] = map[string]bool{version: true}
 	}
 }
 
+// load is a schema load of the checkout at dir into each database names,
+// as Rails' records it: the version its db/schema.rb declares and every
+// version of its db/migrate at or below it.
+func (d *copyDBs) load(dir string, names ...string) {
+	declared := schemaAt(dir)
+	vs := map[string]bool{declared: true}
+	entries, _ := os.ReadDir(filepath.Join(dir, "db", "migrate"))
+	for _, e := range entries {
+		if v, _, ok := strings.Cut(e.Name(), "_"); ok && len(v) == len(declared) && v <= declared {
+			vs[v] = true
+		}
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, n := range names {
+		d.version[n] = maps.Clone(vs)
+	}
+}
+
+// drop removes version from database name's schema_migrations, as a
+// database that never ran that migration lacks it.
+func (d *copyDBs) drop(name, version string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	delete(d.version[name], version)
+}
+
+// get is database name's newest version.
 func (d *copyDBs) get(name string) string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.version[name]
+	return newestOf(d.version[name])
+}
+
+// has reports whether database name holds version.
+func (d *copyDBs) has(name, version string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.version[name][version]
+}
+
+// newestOf is the newest of the versions vs (fixed width: as strings).
+func newestOf(vs map[string]bool) string {
+	newest := ""
+	for v := range vs {
+		newest = max(newest, v)
+	}
+	return newest
 }
 
 func (d *copyDBs) ListPrefixed(_ context.Context, prefixes []string) ([]mysqlx.Database, error) {
@@ -821,11 +871,43 @@ func (d *copyDBs) ListPrefixed(_ context.Context, prefixes []string) ([]mysqlx.D
 func (d *copyDBs) SchemaMigrationsMax(_ context.Context, db string) (string, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	v, ok := d.version[db]
+	vs, ok := d.version[db]
 	if !ok {
 		return "", fmt.Errorf("fake: %s: %w", db, mysqlx.ErrNotFound)
 	}
-	return v, nil
+	return newestOf(vs), nil
+}
+
+// SchemaMigrationsIn answers as mysqlx's does: which of versions the
+// database holds, at most mysqlx.SchemaVersionsMax of them asked.
+func (d *copyDBs) SchemaMigrationsIn(_ context.Context, db string, versions []string) (map[string]bool, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.ins++
+	if len(versions) > mysqlx.SchemaVersionsMax {
+		return nil, fmt.Errorf("fake: %d versions asked", len(versions))
+	}
+	if d.inErr != nil {
+		return nil, d.inErr
+	}
+	vs, ok := d.version[db]
+	if !ok {
+		return nil, fmt.Errorf("fake: %s: %w", db, mysqlx.ErrNotFound)
+	}
+	have := map[string]bool{}
+	for _, v := range versions {
+		if vs[v] {
+			have[v] = true
+		}
+	}
+	return have, nil
+}
+
+// reads is how many SchemaMigrationsIn reads ran.
+func (d *copyDBs) reads() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.ins
 }
 
 func (d *copyDBs) DropAll(_ context.Context, names []string, _ mysqlx.Guard) []mysqlx.DropResult {
