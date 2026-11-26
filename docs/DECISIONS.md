@@ -20928,6 +20928,13 @@ skill versions); people add theirs to the sections before it, at the end of the 
     magnum's next poll takes it as the author's answer and starts a reply round"; a post says "posted a fix
     reply in the thread of comment N", and its `comment.posted` carries `fix: true`. The help loses the refusal
     and gains the rule and its refusals; README follows.
+  - The engine's code is unchanged: the poll reads no comment text, and the fixer App's reply in Magnum's thread
+    already counted as the author's (`repliesOf`, `isFixer`), so only its doc comment changes (no more "which is
+    why magnum comment refuses"), and so does `fixwork.MagnumThread`'s (a fix-marked reply of the chat's answers
+    the finding; a comment-marked one answers none). A row guards the poll's side:
+    TestAChatSessionsFixReplyInMagnumsThreadStartsOneReplyRound (internal/engine: the App's remark in Magnum's
+    thread is a pending reply in a thread, and after reply_debounce the judge alone runs one reply round on the
+    reviewed head; the same remark polled again starts no second one). It passes on the base, being a guard.
   - Rejected: taking the reply in a thread with an open call as the decision (it is the App's word, and its fix
     marker closes the call, so the fixer would never build it), and posting it beside the call (the call and the
     reply would contradict each other). Not done: telling the chat's fix reply from the fixer's in the retro

@@ -719,8 +719,9 @@ type Item struct {
 // rebuttal (a reply of magnum's whose marker says rebuttal or that has
 // none; a fixer's reply or a chat session's magnum comment is none), and
 // whether it was answered: a reply by the PR author, or a fix-marked reply
-// by one of magnum's logins, the latest of them made at AnsweredAt (a
-// magnum comment answers none of magnum's own findings).
+// by one of magnum's logins (a chat session's `magnum comment` reply here
+// among them), the latest of them made at AnsweredAt (a comment-marked
+// one answers none of magnum's own findings).
 type MagnumThread struct {
 	RootID     int64     `json:"root_id"`
 	URL        string    `json:"url,omitempty"`
