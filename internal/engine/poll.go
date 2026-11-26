@@ -98,7 +98,10 @@ func (e *Engine) poll(ctx context.Context) error {
 // and the kick a request sends cannot cut it short. The poll calls it where
 // it holds no PR row it decides on afterwards: before each GitHub read of
 // the radar (its pages included), the CI rollups and the Details
-// (betweenCalls), before each repository and before each PR it applies. So
+// (betweenCalls), before each page of a PR's whole file list and its head
+// (withWholeFiles, betweenCalls: before the PR's upsert, which reads the
+// row afresh, as during the Details), before each repository and before
+// each PR it applies. So
 // a request waits for one GitHub call, the daemon stays the only writer of
 // the PR and slot rows a request changes, and the order of requests holds.
 // A nested call (a handler reading GitHub) does nothing.
@@ -405,7 +408,7 @@ func (e *Engine) applyRadarPRs(ctx context.Context, w config.Watch, gh GitHub, r
 	full := repo.FullName()
 	selfLogins := e.watchLogins(w)
 	compares := maxComparesPerRepo
-	fileFetches := maxFileFetchesPerRepo
+	fileCalls := maxFileCallsPerRepo
 	var errs []error
 	inRadar := map[string]bool{}
 	for _, p := range prs {
@@ -441,7 +444,7 @@ func (e *Engine) applyRadarPRs(ctx context.Context, w config.Watch, gh GitHub, r
 			if exists {
 				known = cur.ID
 			}
-			renamed = e.withRESTFiles(ctx, gh, repo, known, d, &in, &fileFetches) // whole_files.go
+			renamed = e.withRESTFiles(ctx, gh, repo, known, d, &in, &fileCalls) // whole_files.go
 		}
 		if !exists {
 			in.InitialState = store.PRBaseline
@@ -460,7 +463,7 @@ func (e *Engine) applyRadarPRs(ctx context.Context, w config.Watch, gh GitHub, r
 			continue
 		}
 		e.keepRenamedFiles(ctx, res.PR.ID, renamed)
-		if !firstSync && e.wantsFiles(ctx, w, res, now) && e.fetchChangedFiles(ctx, gh, w, repo, res.PR, &fileFetches) {
+		if !firstSync && e.wantsFiles(ctx, w, res, now) && e.fetchChangedFiles(ctx, gh, w, repo, res.PR, &fileCalls) {
 			res.Changed = true // a fresh file list: classify again (skip_paths)
 		}
 		// A review request, or a draft marked ready, is recorded before the

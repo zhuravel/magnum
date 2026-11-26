@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -10,40 +11,80 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
 )
 
 // wholeGH is the harness's fake GitHub with ListFiles (filesGH) and
 // ListFilesAt: the whole list GitHub's REST API gives of each PR number,
-// whether that one is cut too, a failure (err, every read's; next, the
-// next reads' of a PR, in turn), and the reads ("#<n>@<head>"). earlier
-// makes the harness's poll client an earlier build's, which reads no list
-// whole (filesGH alone).
+// read in pages as the client reads them (github.PullFilesPages of the
+// caller's count, each a call, then the head's), a failure (err, every
+// read's; next, the next reads' of a PR, in turn: at the first page), the
+// reads ("#<n>@<head>"), the calls they made, and onCall, run at each
+// call after github.BetweenCalls with the PR's number and "page <n>" or
+// "head". earlier makes the harness's poll client an earlier build's,
+// which reads no list whole (filesGH alone).
 type wholeGH struct {
 	*filesGH
 	wmu     sync.Mutex
 	whole   map[int][]string
-	cut     map[int]bool
 	err     error
 	next    map[int][]error
 	reads   []string
+	calls   int
+	onCall  func(n int, what string)
 	earlier bool
 }
 
-func (g *wholeGH) ListFilesAt(_ context.Context, owner, repo string, number int, head string) ([]string, bool, error) {
+func (g *wholeGH) ListFilesAt(ctx context.Context, owner, repo string, number int, head string, count int) (github.FileList, error) {
 	g.record(fmt.Sprintf("whole_files:%s/%s#%d@%s", owner, repo, number, head))
 	g.wmu.Lock()
-	defer g.wmu.Unlock()
 	g.reads = append(g.reads, fmt.Sprintf("#%d@%s", number, head))
 	err := g.err
 	if q := g.next[number]; len(q) > 0 {
 		err, g.next[number] = q[0], q[1:]
 	}
-	if err != nil {
-		return nil, false, err
+	all, onCall := slices.Clone(g.whole[number]), g.onCall
+	g.wmu.Unlock()
+	call := func(what string) {
+		github.BetweenCalls(ctx)
+		g.wmu.Lock()
+		g.calls++
+		g.wmu.Unlock()
+		if onCall != nil {
+			onCall(number, what)
+		}
 	}
-	return slices.Clone(g.whole[number]), !g.cut[number], nil
+	var list github.FileList
+	for page := 1; page <= github.PullFilesPages(count); page++ {
+		call(fmt.Sprintf("page %d", page))
+		if err != nil {
+			return github.FileList{}, err
+		}
+		chunk := all[min((page-1)*100, len(all)):min(page*100, len(all))]
+		list.Paths = append(list.Paths, chunk...)
+		if len(chunk) < 100 {
+			list.Complete = true
+			break
+		}
+	}
+	call("head")
+	return list, nil
+}
+
+// callsMade is how many calls the whole reads made.
+func (g *wholeGH) callsMade() int {
+	g.wmu.Lock()
+	defer g.wmu.Unlock()
+	return g.calls
+}
+
+// onEachCall runs fn at each call of a whole read (wholeGH.onCall).
+func (g *wholeGH) onEachCall(fn func(n int, what string)) {
+	g.wmu.Lock()
+	g.onCall = fn
+	g.wmu.Unlock()
 }
 
 // failNext makes the next reads of PR #n fail with errs, in turn (a nil
@@ -64,15 +105,6 @@ func (g *wholeGH) setWhole(number int, files []string) {
 		g.whole = map[int][]string{}
 	}
 	g.whole[number] = files
-}
-
-func (g *wholeGH) setCut(number int) {
-	g.wmu.Lock()
-	defer g.wmu.Unlock()
-	if g.cut == nil {
-		g.cut = map[int]bool{}
-	}
-	g.cut[number] = true
 }
 
 func (g *wholeGH) fail(err error) {
@@ -215,24 +247,21 @@ func TestAListGitHubCannotGiveWholeStaysTooManyFiles(t *testing.T) {
 	storetest.Parallel(t)
 	for _, tc := range []struct {
 		name      string
-		changed   int  // the Details' count (0: the list's length)
-		cut       bool // the REST list is cut too
+		changed   int // the Details' count (0: the list's length)
+		n         int // the REST list's length (0: 127)
 		err       error
 		wantReads int
 		want      string
 	}{
 		{name: "past GitHub's cap", changed: 3001, want: "it changes more than the 100 files GitHub listed"},
-		{name: "the REST list cut", cut: true, wantReads: 1, want: "it changes more than the 127 files GitHub listed"},
+		{name: "the REST list cut", n: github.PullFilesCap, wantReads: 1, want: "it changes more than the 3000 files GitHub listed"},
 		{name: "a page that fails", err: errors.New("github list files: HTTP 502"), wantReads: 1,
 			want: "it changes more than the 100 files GitHub listed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, wg := wholeHarness(t)
-			files := bigList(127, nil)
+			files := bigList(cmp.Or(tc.n, 127), nil)
 			wg.setWhole(2, files)
-			if tc.cut {
-				wg.setCut(2)
-			}
 			wg.fail(tc.err)
 			spec := cutSpec("b1", files)
 			if tc.changed > 0 {
@@ -257,9 +286,10 @@ func TestAListGitHubCannotGiveWholeStaysTooManyFiles(t *testing.T) {
 	}
 }
 
-// A head's list is read whole once: later polls that read the Details of
-// the same head again (a label, a comment) take the list kept for it, and
-// only a new head is read again.
+// A head's list is read whole once per base branch: later polls that read
+// the Details of the same head again (a label, a comment, a base that moved
+// on: GitHub lists the files against the merge base, which stays) take the
+// list kept for it, and only a retarget or a new head is read again.
 func TestAHeadsWholeListIsReadOnce(t *testing.T) {
 	h, wg := wholeHarness(t)
 	files := bigList(127, nil)
@@ -280,14 +310,33 @@ func TestAHeadsWholeListIsReadOnce(t *testing.T) {
 	if got := wg.readsOf(2); !slices.Equal(got, []string{"#2@b1"}) {
 		t.Fatalf("whole reads = %q, want one of b1", got)
 	}
+	h.gh.mu.Lock()
+	h.gh.baseOid = "base-tip-2"
+	h.gh.mu.Unlock()
+	h.advance(time.Minute)
+	h.open(prSpec{n: 1, head: "base1"}, cutSpec("b1", files))
+	h.tick()
+	wantWholeList(t, h, files)
+	if got := wg.readsOf(2); !slices.Equal(got, []string{"#2@b1"}) {
+		t.Fatalf("whole reads = %q after the base moved on, want the one of b1", got)
+	}
+	retarget := cutSpec("b1", files)
+	retarget.base = "release"
+	h.advance(time.Minute)
+	h.open(prSpec{n: 1, head: "base1"}, retarget)
+	h.tick()
+	wantWholeList(t, h, files)
+	if got := wg.readsOf(2); !slices.Equal(got, []string{"#2@b1", "#2@b1"}) {
+		t.Fatalf("whole reads = %q after the retarget, want b1's again", got)
+	}
 	moved := bigList(130, nil)
 	wg.setWhole(2, moved)
 	h.advance(time.Minute)
 	h.open(prSpec{n: 1, head: "base1"}, cutSpec("b2", moved))
 	h.tick()
 	wantWholeList(t, h, moved)
-	if got := wg.readsOf(2); !slices.Equal(got, []string{"#2@b1", "#2@b2"}) {
-		t.Fatalf("whole reads = %q, want one of b1 and one of b2", got)
+	if got := wg.readsOf(2); !slices.Equal(got, []string{"#2@b1", "#2@b1", "#2@b2"}) {
+		t.Fatalf("whole reads = %q, want b1's twice and one of b2", got)
 	}
 }
 
@@ -581,4 +630,86 @@ func TestAWholeReadThatKeepsFailingBacksOff(t *testing.T) {
 	if f, ok, err := h.st.PRFilesOf(h.ctx, h.pr(2).ID); err != nil || !ok || !f.Truncated {
 		t.Fatalf("#2's list = %d paths, cut %v (%v, %v): want it cut", len(f.Paths), f.Truncated, ok, err)
 	}
+}
+
+// A whole read that fails spends the rest of the poll's file calls: the
+// poll asks a GitHub that just failed nothing more, and the next PR's read
+// waits for the next poll, which reads both.
+func TestAFailedWholeReadEndsThePollsFileCalls(t *testing.T) {
+	h, wg := wholeHarness(t)
+	files := bigList(127, nil)
+	wg.setWhole(2, files)
+	wg.setWhole(3, files)
+	wg.failNext(2, errors.New("github list files: HTTP 502"))
+	h.open(prSpec{n: 1, head: "base1"}, cutSpec("b1", files), prSpec{n: 3, head: "c1", files: files[:100], filesTruncated: true,
+		changedFiles: len(files)})
+	h.tick()
+	if got := wg.readsOf(3); len(got) != 0 {
+		t.Fatalf("whole reads of #3 = %q in the poll whose read of #2 failed, want none", got)
+	}
+	h.advance(time.Minute)
+	h.tick()
+	if got2, got3 := wg.readsOf(2), wg.readsOf(3); len(got2) != 2 || len(got3) != 1 {
+		t.Fatalf("whole reads = %q and %q, want #2's again and #3's at the next poll", got2, got3)
+	}
+}
+
+// One poll makes at most maxFileCallsPerRepo calls per repository to list
+// files: a whole read counts its pages and the head (22 for 2,000 files),
+// not one read, so of three PRs of 2,000 files the poll reads two (44
+// calls) and the third, which would make 66, waits for the next poll.
+func TestAPollsWholeReadsStayWithinItsFileCalls(t *testing.T) {
+	h, wg := wholeHarness(t)
+	files := bigList(2000, nil)
+	specs := []prSpec{{n: 1, head: "base1"}}
+	for n := 2; n <= 4; n++ {
+		wg.setWhole(n, files)
+		specs = append(specs, prSpec{n: n, head: fmt.Sprintf("h%d", n), files: files[:100], filesTruncated: true, changedFiles: len(files)})
+	}
+	h.open(specs...)
+	h.tick()
+	if n := wg.callsMade(); n != 2*wholeReadCalls(len(files)) || n > maxFileCallsPerRepo {
+		t.Fatalf("calls of the first poll = %d, want %d, at most %d", n, 2*wholeReadCalls(len(files)), maxFileCallsPerRepo)
+	}
+	if got := wg.readsOf(4); len(got) != 0 {
+		t.Fatalf("whole reads of #4 = %q in the first poll, want none", got)
+	}
+	h.advance(time.Minute)
+	h.tick()
+	if got := wg.readsOf(4); len(got) != 1 {
+		t.Fatalf("whole reads of #4 = %q, want one at the next poll", got)
+	}
+	for n := 2; n <= 4; n++ {
+		if f, ok, err := h.st.PRFilesOf(h.ctx, h.pr(n).ID); err != nil || !ok || f.Truncated || len(f.Paths) != len(files) {
+			t.Fatalf("#%d's list = %d paths, cut %v (%v, %v): want the whole %d", n, len(f.Paths), f.Truncated, ok, err, len(files))
+		}
+	}
+}
+
+// A request pressed while the poll reads a whole file list (pin, mute,
+// review, ...) is answered between the read's calls, not after the whole
+// read: it runs before the PR's upsert, as during the Details read.
+func TestARequestDuringAWholeReadIsAnsweredBetweenItsCalls(t *testing.T) {
+	h, wg := wholeHarness(t)
+	files := bigList(127, nil)
+	wg.setWhole(2, files)
+	var id int64
+	atHead := ""
+	wg.onEachCall(func(n int, what string) {
+		switch {
+		case n == 2 && what == "page 1":
+			id = h.enqueue(ReqPin, TargetPayload{Slot: "review1"})
+		case n == 2 && what == "head":
+			atHead = h.request(id).State
+		}
+	})
+	h.open(prSpec{n: 1, head: "base1"}, cutSpec("b1", files))
+	h.tick()
+	if atHead != store.RequestDone {
+		t.Fatalf("the pin pressed at the read's first page was %q at its head's read, want done", atHead)
+	}
+	if !h.slot("review1").Pinned {
+		t.Fatal("review1 not pinned")
+	}
+	wantWholeList(t, h, files)
 }

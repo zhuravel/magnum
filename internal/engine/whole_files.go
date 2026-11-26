@@ -14,12 +14,18 @@ import (
 
 // wholeLister is the GitHub capability the poll reads a file list the
 // Details cut with (*github.Client has it): every file a PR changes at its
-// head, through REST (ListFilesAt).
+// head, through REST, in the pages the Details' count of files needs
+// (ListFilesAt).
 type wholeLister interface {
-	ListFilesAt(ctx context.Context, owner, repo string, number int, head string) ([]string, bool, error)
+	ListFilesAt(ctx context.Context, owner, repo string, number int, head string, count int) (github.FileList, error)
 }
 
 var _ wholeLister = (*github.Client)(nil)
+
+// wholeReadCalls is what a whole read of a list the Details count count
+// files of counts against the poll's file calls (maxFileCallsPerRepo): its
+// pages and the head, as many calls as ListFilesAt makes at most.
+func wholeReadCalls(count int) int { return github.PullFilesPages(count) + 1 }
 
 // wholeRetryMax is the longest a whole read that failed waits for its
 // next try (wholeRetry.dueAt).
@@ -124,16 +130,20 @@ func readsWhole(gh GitHub, d github.PRDetails, in *store.GitHubPR) (wholeLister,
 // withWholeFiles puts in place of in's file list, the first page of 100 of
 // a head the Details d cut (readsWhole), every file the PR changes at that
 // head: GitHub's REST list read whole by lister, the poll's identity
-// (ListFilesAt: every page, a rename by both its names, the head checked
-// after them),
+// (ListFilesAt: every page the Details' count needs, a rename by both its
+// names, the head checked after them),
 // after the Details' own paths. What reads the registry's list (pr_files)
 // then decides on every file: the auto-approval's gates and the judge's
 // approval gates, the review's line on its approval, the status comment's,
 // the reload check of a session's project config, skip_paths, the related
-// PRs, the CI starts and the staging's migrations. It reads once per head:
-// the list read for the same head, base branch, base tip and Details' list
-// (kvPRRenamedFiles of prID, 0 for a PR the registry does not know yet; a
-// record read whole, renamedFiles.Whole) serves again without a call. The
+// PRs, the CI starts and the staging's migrations. It reads once per head
+// and base branch: the list read for the same head, base branch and
+// Details' list (kvPRRenamedFiles of prID, 0 for a PR the registry does not
+// know yet; a record read whole, keptWhole) serves again without a call,
+// whatever the base's tip: GitHub lists a PR's files against the merge base
+// of its head and base, which a base that moves on leaves in place (a base
+// that takes some of the head's commits changes the Details' list too, and
+// that reads the list again), while a retarget reads it again. The
 // list stays cut where GitHub's REST list is (complete false: more files
 // than it lists), so the gates refuse the head as one of more files than
 // GitHub lists, as they do a list the Details cut. When it reads no whole
@@ -148,12 +158,12 @@ func (e *Engine) withWholeFiles(ctx context.Context, lister wholeLister, repo st
 	budget *int) *renamedFiles {
 	head, key := in.Files.HeadSHA, wholeKey{repo.FullName(), in.Number}
 	kept, hasKept := e.keptWhole(ctx, prID, head, d.BaseRefName)
-	if hasKept && kept.serves(d, head) {
+	if hasKept && slices.Equal(kept.Listed, d.Files) {
 		delete(e.wholeRetry, key)
 		in.Files.Paths, in.Files.Truncated = slices.Clone(kept.Paths), kept.Cut
 		return nil
 	}
-	files, complete, ok := e.readWhole(ctx, lister, repo, key, d, head, budget)
+	list, ok := e.readWhole(ctx, lister, repo, key, d, head, budget)
 	if !ok {
 		if hasKept && kept.covers(d) {
 			in.Files.Paths, in.Files.Truncated = slices.Clone(kept.Paths), false
@@ -161,14 +171,14 @@ func (e *Engine) withWholeFiles(ctx context.Context, lister wholeLister, repo st
 		return nil
 	}
 	paths := slices.Clone(in.Files.Paths)
-	for _, f := range files {
+	for _, f := range list.Paths {
 		if !slices.Contains(paths, f) {
 			paths = append(paths, f)
 		}
 	}
-	in.Files.Paths, in.Files.Truncated = paths, !complete
+	in.Files.Paths, in.Files.Truncated = paths, !list.Complete
 	return &renamedFiles{Head: head, Base: d.BaseRefName, BaseOid: d.BaseRefOid, Listed: slices.Clone(d.Files),
-		Paths: slices.Clone(paths), Cut: !complete, Whole: true}
+		Paths: slices.Clone(paths), Cut: !list.Complete, Whole: true}
 }
 
 // keptWhole is the record of head read whole for an earlier poll
@@ -189,30 +199,37 @@ func (e *Engine) keptWhole(ctx context.Context, prID int64, head, base string) (
 // readWhole reads the whole list of head, which the Details d name, of the
 // PR key names (lister.ListFilesAt), unless the poll tries it later
 // (Engine.wholeRetry): a read that failed waits out its backoff
-// (withWholeDue), and one the poll's file reads (budget) cannot fit is
-// put off to the next poll. A read that fails (a page, a head that moved
-// while the pages were read) spends the poll's file reads, as
-// fetchChangedFiles' failure does, warns once per distinct error, and is
-// tried again: at the next poll, then 2, 4, 8 ... polls after the last
-// try, never more than wholeRetryMax after it. ok is false when it read no
-// list.
+// (withWholeDue), and one the poll's file calls left (budget) cannot fit
+// (wholeReadCalls) is put off to the next poll. The CLI's and the screen's
+// requests are answered between its calls (betweenCalls), as during the
+// Details read: the PR's upsert, which reads its row afresh, comes after.
+// A read that fails (a page, a head that moved while the pages were read,
+// a list GitHub's Details belie: wholeMismatch) spends the poll's file
+// calls, as fetchChangedFiles' failure does, warns once per distinct
+// error, and is tried again: at the next poll, then 2, 4, 8 ... polls after
+// the last try, never more than wholeRetryMax after it. ok is false when it
+// read no list.
 func (e *Engine) readWhole(ctx context.Context, lister wholeLister, repo store.Repo, key wholeKey, d github.PRDetails, head string,
-	budget *int) (files []string, complete, ok bool) {
+	budget *int) (list github.FileList, ok bool) {
 	r := e.wholeRetry[key]
 	if r != nil && (r.head != head || r.base != d.BaseRefName) {
 		delete(e.wholeRetry, key)
 		r = nil
 	}
+	calls := wholeReadCalls(d.ChangedFiles)
 	switch {
 	case r != nil && !r.due:
-		return nil, false, false
-	case *budget <= 0:
+		return github.FileList{}, false
+	case *budget < calls:
 		e.retryWhole(key, head, d.BaseRefName)
-		return nil, false, false
+		return github.FileList{}, false
 	}
-	*budget--
+	*budget -= calls
 	full := repo.FullName()
-	files, complete, err := lister.ListFilesAt(ctx, repo.Owner, repo.Name, key.number, head)
+	list, err := lister.ListFilesAt(e.betweenCalls(ctx), repo.Owner, repo.Name, key.number, head, d.ChangedFiles)
+	if err == nil {
+		err = wholeMismatch(list, d)
+	}
 	if err != nil {
 		*budget = 0 // as fetchChangedFiles: the rest of the poll asks a GitHub that just failed nothing more
 		r = e.retryWhole(key, head, d.BaseRefName)
@@ -223,11 +240,23 @@ func (e *Engine) readWhole(ctx context.Context, lister wholeLister, repo store.R
 				fmt.Sprintf("the whole file list of #%d (GitHub's Details listed %d of its %d files): %v "+
 					"(it stays cut until a later poll reads it)", key.number, len(d.Files), d.ChangedFiles, err), nil)
 		}
-		return nil, false, false
+		return github.FileList{}, false
 	}
 	e.changed("whole:"+full, "")
 	delete(e.wholeRetry, key)
-	return files, complete, true
+	return list, true
+}
+
+// wholeMismatch is why list, read whole for the head the Details d name,
+// is no list of it (nil: it is one): a last page that was full stops the
+// read short of GitHub's list only at GitHub's cap (PullFilesMaxPages
+// pages: the list is cut then, not wrong); before it, GitHub lists more
+// files than its Details count.
+func wholeMismatch(list github.FileList, d github.PRDetails) error {
+	if !list.Complete && github.PullFilesPages(d.ChangedFiles) < github.PullFilesMaxPages {
+		return fmt.Errorf("GitHub lists more of its files than the %d its Details count", d.ChangedFiles)
+	}
+	return nil
 }
 
 // retryWhole is the PR's whole read the poll tries again

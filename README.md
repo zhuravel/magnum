@@ -2087,11 +2087,16 @@ ends (each tick looks again, for a post to retry or a PR that changed), only whe
   git compared the slot's files with a merge base, so an ignored `__pycache__/*.pyc` an earlier PR's round
   left there, an uncommitted edit, a stacked PR's base branch, or a compare git could not make would hold
   the PR back for something its commits do not change, and each pass decides again. GitHub's Details list
-  a PR's first 100 files; for a longer list the poll reads the whole one once per head, as the identity that
-  polls, through REST (`pulls/{n}/files`, 100 a page, then the PR's head, which must still be the one the
-  Details named), so every file decides, past the first 100 as within them. A PR GitHub lists no whole list
+  a PR's first 100 files; for a longer list the poll reads the whole one once per head and base branch (a
+  base that moves on reads nothing again, as GitHub lists the files against the merge base; a retarget reads
+  it again), as the identity that polls, through REST (`pulls/{n}/files`, 100 a page, as many pages as the
+  Details' count of files needs, then the PR's head, which must still be the one the Details named), so every
+  file decides, past the first 100 as within them. A poll makes at most 60 calls per repository to list files:
+  a whole read counts its pages and the head (3 for 127 files, 31 for 3,000), every other file list 3, and a
+  read that does not fit waits for the next poll; a request from the CLI or a screen is answered between the
+  read's calls. A PR GitHub lists no whole list
   of is not approved ("more files than Magnum can check"): more than the 3,000 files its REST list holds, a
-  page that fails, or a head that moved while the pages were read. Such a read is tried again, with its
+  list longer than the Details count, a page that fails, or a head that moved while the pages were read. Such a read is tried again, with its
   Details: at the next poll, then 2, 4 and 8 polls after the last try and so on, never more than 30 minutes
   after it, until a read works or the head or base branch moves (the daemon keeps these tries in memory: after
   a restart, the PR's next move reads the list again). A failed read of a head whose whole list Magnum keeps
@@ -2422,7 +2427,7 @@ clean -fd`) before anything else runs on it.
 The judge also knows the repository's other PRs on the same files, since a round otherwise sees only its
 own PR (two open PRs fixing one flaky spec in different ways went unnoticed). The Details the poll reads
 for a changed PR carry its changed paths (GitHub's first 100, and the rest of a longer list read through
-REST once per head; one GitHub cannot give whole, past 3,000 files, is marked truncated), which
+REST once per head and base branch; one GitHub cannot give whole, past 3,000 files, is marked truncated), which
 the registry keeps per PR with the head they belong to, refreshed only when the head moves and kept after
 the PR merges. Every judge prompt (the own pass, the candidates phase, a round's one prompt, a delta
 check) then names `related.json` in the report directory as `related_prs`, when there is any: the open

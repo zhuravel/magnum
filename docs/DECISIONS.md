@@ -20882,18 +20882,21 @@ skill versions); people add theirs to the sections before it, at the end of the 
     (`FilesComplete` false), before the PR's upsert (`withRESTFiles`, `withWholeFiles` in
     `internal/engine/whole_files.go`), so the registry's list (`pr_files`) is whole before the PR is queued and
     before a dispatch decides on it. Through REST as the identity that polls: `github.Client.ListFilesAt` reads
-    `pulls/{n}/files?per_page=100` page by page (at most `PullFilesMaxPages`, 30), a rename by both its names as
+    `pulls/{n}/files?per_page=100` page by page, the pages the Details' count of files needs and the one that
+    shows the list ends (`PullFilesPages`, at most `PullFilesMaxPages`, 30), a rename by both its names as
     `ListFiles` gives them, then the PR (`PullSHAs`): the pages name no commit, so a head other than the
     Details' after them fails the read. A head the Details count past 3,000 files (`PullFilesCap`) is not read.
     Cost: one REST request per 100 files and one for the head, no GraphQL point (3 requests for 127 files, 31
-    for 3,000), each read one of the repository's 20 file reads per poll (`maxFileFetchesPerRepo`). Not off the
+    for 3,000), counted against the repository's file-list calls per poll (`maxFileCallsPerRepo`, 60; see the
+    bound below). Not off the
     poll's path: the poll takes seconds already, a large PR is rare and read once per head, and a list read
     after the poll would let a round dispatched in between say "more files than Magnum can check" under its
     verdict of a head auto-approval then approves.
   - The cache: the per-PR record of a head's REST list that the paths renames leave already used
-    (`pr.<id>.renamed_files`, `renamedFiles`), with a new field `whole`: the head, base branch, base tip and the
-    Details' own 100 it was read for, and every path. A later read of the same head's Details (a label, a
-    comment, magnum's own review) takes it without a call; a new head, base or base tip reads again. A record
+    (`pr.<id>.renamed_files`, `renamedFiles`), with a new field `whole`: the head, base branch and the Details'
+    own 100 it was read for, and every path (the base tip is kept too, but no longer keys it: see the bound
+    below). A later read of the same head's Details (a label, a comment, magnum's own review, a base that moved
+    on) takes it without a call; a new head, a retarget or another Details' 100 reads again. A record
     without `whole` (the paths renames leave, an earlier build's) never lifts the cut. Not a column of
     `pr_files`: the poll rewrites that list from each Details read, and the record is what carries the whole
     list through the rewrite. No migration.
@@ -20969,6 +20972,28 @@ skill versions); people add theirs to the sections before it, at the end of the 
     or a list of another head, the whole engine package passed, though README says a list longer than GitHub
     gives is never skipped. TestSkipPathsNeverSkipsOnACutListOrAnotherHeads: 3,500 files under docs/ (no whole
     read, the registry's 100 cut) queue the PR; a whole list of t1 skips nothing at t2. Test only.
+  - The bound in calls, the requests and the cache key (fullfiles' review, P3-3). The poll's file budget counted
+    reads, 20 per repository, and a whole read was one of them though it makes up to 31 calls: up to 620
+    sequential gh calls per repository in one poll (60 before). It now counts calls: `maxFileCallsPerRepo`, 60
+    (the 20 reads of up to 3 pages it allowed before), a `ListFiles` read counting its 3 pages
+    (`listFilesCalls`), a whole read its pages and the head (`wholeReadCalls`: `PullFilesPages` of the
+    Details' count, plus 1: 3 for 127 files, 22 for 2,000, 31 for 3,000), and `ListFilesAt` reads no page past
+    the count's (it takes the count; a last page that is full before GitHub's cap is a list longer than the
+    Details count, a failure that is tried again, `wholeMismatch`). So one poll makes at most 60 file-list
+    calls per repository; a whole read that does not fit what is left waits for the next poll (the retry, at
+    once), and a failure spends the rest. The CLI's and the screen's requests are answered between the read's
+    calls (`betweenCalls`, before the PR's upsert, which reads its row afresh, as during the Details read), so
+    a request waits for one GitHub call, not 31. The cached list is keyed on the head, the base branch's name
+    and the Details' 100, no longer the base's tip: GitHub lists a PR's files against the merge base of its
+    head and base (three-dot), which a base that moves on leaves in place, so a moved master read a large PR
+    again for nothing; a base that takes some of the head's commits changes the Details' 100 too, and a
+    retarget (a new base name) reads again.
+    Tests, failing first: TestAFailedWholeReadEndsThePollsFileCalls (the review's M7: with the budget kept on a
+    failure, #3 was read in the poll whose read of #2 failed), TestAPollsWholeReadsStayWithinItsFileCalls (three
+    PRs of 2,000 files: two reads, 44 calls, in the first poll, the third at the next),
+    TestAHeadsWholeListIsReadOnce (now also a base tip that moved: no read; a retarget: a read),
+    TestARequestDuringAWholeReadIsAnsweredBetweenItsCalls (internal/engine), TestListFilesAtReadsNoPagePastTheCount
+    (internal/github). No migration: the record keeps the fields it had.
 
 ## The factory (2026-11-03)
 

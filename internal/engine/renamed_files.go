@@ -23,7 +23,9 @@ type renamedFiles struct {
 	// named them: what GitHub compared the head with, which decides the
 	// path a rename leaves (a retarget can change it while the head and
 	// the new paths stay). A record without them (an earlier build's)
-	// serves no list.
+	// serves no list. A list read whole serves by its base branch alone
+	// (withWholeFiles): GitHub lists a PR's files against the merge base of
+	// its head and base, which a base tip that moves on leaves in place.
 	Base    string   `json:"base"`
 	BaseOid string   `json:"base_oid"`
 	Listed  []string `json:"listed"` // the Details' list (PRDetails.Files)
@@ -95,13 +97,13 @@ func (e *Engine) withRenamedFrom(ctx context.Context, gh GitHub, repo store.Repo
 	switch {
 	case !ok:
 		err = fmt.Errorf("its GitHub client cannot list a PR's files")
-	case *budget <= 0:
-		err = fmt.Errorf("the poll's %d file lists are spent", maxFileFetchesPerRepo)
+	case *budget < listFilesCalls:
+		err = fmt.Errorf("the poll's %d file-list calls are spent", maxFileCallsPerRepo)
 	}
 	var files []string
 	complete := false
 	if err == nil {
-		*budget--
+		*budget -= listFilesCalls
 		files, complete, err = lister.ListFiles(ctx, repo.Owner, repo.Name, in.Number)
 	}
 	if err != nil {

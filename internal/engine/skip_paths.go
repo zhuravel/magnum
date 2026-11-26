@@ -14,9 +14,24 @@ import (
 )
 
 // maxFileFetchesPerRepo caps the ListFiles fetches one repository's poll
-// makes; PRs over the cap (or after a failed fetch) are asked again on a
-// later poll.
+// makes (maxFileCallsPerRepo counts them in calls); PRs over the cap (or
+// after a failed fetch) are asked again on a later poll.
 const maxFileFetchesPerRepo = 20
+
+// listFilesCalls is what a ListFiles read counts against the poll's file
+// calls (maxFileCallsPerRepo): its most pages, three.
+const listFilesCalls = 3
+
+// maxFileCallsPerRepo caps the GitHub calls one repository's poll makes to
+// list PRs' files (skip_paths' lists, the paths renames leave, the whole
+// lists of the PRs past the Details' 100 files): 60, the
+// maxFileFetchesPerRepo reads of up to three pages it allowed before the
+// whole lists. A ListFiles read counts listFilesCalls, a whole read its
+// pages and the head (wholeReadCalls: 3 for 127 files, 31 for 3,000), so a
+// whole read of a long list counts as what it costs, not as one read. A
+// read that does not fit what is left waits for a later poll, and a failure
+// spends the rest.
+const maxFileCallsPerRepo = maxFileFetchesPerRepo * listFilesCalls
 
 // mutedReason is what eligibility.Classify says about a muted PR.
 const mutedReason = "muted"
@@ -75,10 +90,10 @@ func (e *Engine) fetchChangedFiles(ctx context.Context, gh GitHub, w config.Watc
 	if c, ok := e.cachedFiles(ctx, pr.ID); ok && c.Head == pr.HeadSHA {
 		return false
 	}
-	if *budget <= 0 {
+	if *budget < listFilesCalls {
 		return false
 	}
-	*budget--
+	*budget -= listFilesCalls
 	full := repo.FullName()
 	files, complete, err := lister.ListFiles(ctx, repo.Owner, repo.Name, pr.Number)
 	if err != nil {

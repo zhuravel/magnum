@@ -25307,6 +25307,13 @@ func ParseRef(s, defaultRepo string) (owner, repo string, number int, err error)
     https://github.com/o/r/pull/N[/...], "o/r#N", "r#N" (owner from
     defaultRepo), "#N" or "N" (both from defaultRepo, "owner/name").
 
+func PullFilesPages(count int) int
+    PullFilesPages is how many pages of 100 ListFilesAt reads of a pull request
+    the caller counts count files of: the pages that hold them and the one that
+    shows the list ends there, at most PullFilesMaxPages. With the read of the
+    head after them, such a read makes at most PullFilesPages(count)+1 calls (3
+    for 127 files, 31 for 3,000).
+
 func SameAccount(a, b string) bool
     SameAccount compares two logins in Account form case-insensitively:
     "zhuravel[bot]" and "zhuravel" are different accounts.
@@ -25741,16 +25748,17 @@ func (c *Client) ListFiles(ctx context.Context, owner, repo string, number int) 
     conclusions from the list (GitHub itself caps this endpoint at 3000 files).
     A missing repository or pull request is an error matching ErrNotFound.
 
-func (c *Client) ListFilesAt(ctx context.Context, owner, repo string, number int, head string) (files []string, complete bool, err error)
+func (c *Client) ListFilesAt(ctx context.Context, owner, repo string, number int, head string, count int) (FileList, error)
     ListFilesAt reads every file a pull request changes at head, as ListFiles
-    names them (a rename by both its names), up to PullFilesMaxPages pages
-    of 100 (GitHub's own cap, PullFilesCap), and then the pull request's head
-    (PullSHAs): the endpoint names no commit, so pages read while the head moved
-    would be another head's list, and a head other than head after the pages is
-    an error. complete is false when the last page read was full: GitHub lists
-    no more. A page that fails is an error, and no list: a caller never takes
-    part of the pages for the whole. A missing repository or pull request is an
-    error matching ErrNotFound.
+    names them (a rename by both its names), in at most PullFilesPages(count)
+    pages of 100, count being the files the caller expects (the Details'
+    ChangedFiles), and then the pull request's head (PullSHAs): the endpoint
+    names no commit, so pages read while the head moved would be another head's
+    list, and a head other than head after the pages is an error. The list is
+    not Complete when the last page read was full: GitHub's cap (PullFilesCap),
+    or more files than count. A page or a read of the head that fails is an
+    error, and no list: a caller never takes part of the pages for the whole.
+    A missing repository or pull request is an error matching ErrNotFound.
 
 func (c *Client) Pull(ctx context.Context, owner, repo string, number int) (Pull, error)
     Pull reads pull request number (GET /repos/{o}/{r}/pulls/{n}). A missing
@@ -25990,6 +25998,18 @@ type FileDelta struct {
 	Lines int
 }
     FileDelta is one changed file of a comparison (CompareFiles).
+
+type FileList struct {
+	// Paths are the files, a rename by both its names (as ListFiles gives
+	// them).
+	Paths []string
+	// Complete is false when the last page read was full: GitHub may list
+	// more files than were read, past its cap (PullFilesCap) or past the
+	// pages the caller's count of files needed (PullFilesPages).
+	Complete bool
+}
+    FileList is the files a pull request changes at a head, as ListFilesAt read
+    them.
 
 type GraphQLError struct {
 	Type    string   // NOT_FOUND, FORBIDDEN, RATE_LIMIT, ...; "" for validation errors
