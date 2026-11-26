@@ -16605,6 +16605,7 @@ type GitHub interface {
 	ViewPR(ctx context.Context, repo string, number int) (PRView, error)
 	PRBody(ctx context.Context, repo string, number int) (string, error)
 	EditPRBase(ctx context.Context, repo string, number int, base, bodyFile string) error
+	EditPRBody(ctx context.Context, repo string, number int, bodyFile string) error
 	ActiveLogin(ctx context.Context, repo string) (string, error)
 	MergeMethods(ctx context.Context, repo string) (MergeMethods, error)
 	BranchSHA(ctx context.Context, repo, branch string) (string, error)
@@ -16621,8 +16622,10 @@ type GitHub interface {
     GitHub: the publish pushes only to such a URL (pushTarget). EditPRBase
     retargets a PR to base, and with a bodyFile ("" for none) sets its body to
     that file's text in the same edit, as the login that opened it: a stacked
-    task's PR once the task below it merged and GitHub did not retarget it,
-    the stack line gone from its body (followStacks), which PRBody reads.
+    task's PR once the task below it merged and GitHub did not retarget it, the
+    stack line gone from its body (followStacks), which PRBody reads; EditPRBody
+    sets the body alone, as that login: such a PR that GitHub retargeted itself,
+    the stack line gone.
 
 func NewGitHub(cfg *config.Config, run execx.Runner) GitHub
     NewGitHub is the factory's GitHub over run: gh as your gh identity for each

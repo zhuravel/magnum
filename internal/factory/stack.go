@@ -49,8 +49,10 @@ package factory
 // repository's again, and its next pass merges the base GitHub reports, so
 // its card shows B alone. A published B's PR is read on GitHub: retargeted
 // to A's base by the factory when GitHub did not (A's branch kept), the
-// stack line out of its body in the same edit (retargetPR), then its merge
-// of the base queued as a merge-only fix loop (followStacks). An
+// stack line out of its body in the same edit (retargetPR), or, when GitHub
+// retargeted it itself (A's branch deleted), the stack line out of its body
+// in an edit of the body alone (dropStackLine); then its merge of the base
+// queued as a merge-only fix loop (followStacks). An
 // unstack before any merge leaves no trace; after one, B keeps A's merged
 // commits, and the factory reverts nothing (unstacked.json says so).
 
@@ -1031,10 +1033,11 @@ const stackRetryEvery = 10 * time.Minute
 // followStacks follows the published tasks stacked on another (the file's
 // comment; a mark of the lower task's Codex refusal reaches them at the
 // tick's codexPass, markStacked): once it merged, each one's PR is read on
-// GitHub, retargeted to the base
-// when GitHub did not (`gh pr edit --base`, as your login, which opened
-// it, the stack line out of its body in the same edit: retargetPR), and
-// its merge of the base queued as a merge-only fix loop
+// GitHub, retargeted to the base when GitHub did not (`gh pr edit --base`,
+// as your login, which opened it, the stack line out of its body in the
+// same edit: retargetPR), its stack line taken out of its body alone when
+// GitHub did (dropStackLine), and its merge of the base queued as a
+// merge-only fix loop
 // (mergeParent), whose clean merge needs no y: the fix loop's parent merge
 // pushes a clean merge without one. A loop that cannot be queued (the
 // factory's fixes off for the PR, magnum's registry not yet at the new
@@ -1081,8 +1084,13 @@ func (e *Engine) retargetStacked(ctx context.Context, t, a registry.Task, rec *s
 		}
 		switch v.Base {
 		case base:
+			also, err := e.dropStackLine(ctx, t, a)
+			if err != nil {
+				return err
+			}
 			end.Retarget = "github"
-			e.event(ctx, t.ID, "stack", registry.PhaseOK, fmt.Sprintf("%s merged and GitHub retargeted #%d to %s", rec.Key, t.PRNumber, base))
+			e.event(ctx, t.ID, "stack", registry.PhaseOK, fmt.Sprintf("%s merged and GitHub retargeted #%d to %s%s", rec.Key, t.PRNumber, base,
+				also))
 		default:
 			by, err := e.retargetPR(ctx, t, a, rec.Key, v.Base, base)
 			if err != nil {
@@ -1123,9 +1131,9 @@ func (e *Engine) retargetStacked(ctx context.Context, t, a registry.Task, rec *s
 	return nil
 }
 
-// prBodyRetargetFile is the body a stacked task's PR takes at the factory's
-// retarget once the task below it merged: the PR's body on GitHub without
-// the stack line.
+// prBodyRetargetFile is the body a stacked task's PR takes once the task
+// below it merged, at the factory's retarget or after GitHub's: the PR's
+// body on GitHub without the stack line.
 const prBodyRetargetFile = "pr-body-retarget.md"
 
 // retargetPR retargets published task t's PR, which still targets from, to
@@ -1160,6 +1168,38 @@ func (e *Engine) retargetPR(ctx context.Context, t, a registry.Task, key, from, 
 	}
 	e.event(ctx, t.ID, "stack", registry.PhaseOK, fmt.Sprintf("retargeted #%d to %s as %s%s", t.PRNumber, base, login, also))
 	return "factory as " + login, nil
+}
+
+// dropStackLine takes the stack line naming the PR of task a, the task
+// below it that merged, out of the body of published task t's PR that
+// GitHub retargeted itself (a's branch deleted after its merge): the body
+// is read on GitHub, and when the line is there (withoutStackLine) one
+// body-only edit (EditPRBody, pr-body-retarget.md) sets it with every other
+// byte kept, as your login, which opened the PR; a body without it is left
+// as it is. also is the event's words for it ("" for none).
+func (e *Engine) dropStackLine(ctx context.Context, t, a registry.Task) (also string, err error) {
+	login, err := e.prLogin(t)
+	if err != nil {
+		return "", err
+	}
+	body, err := e.d.GitHub.PRBody(ctx, t.Repo, t.PRNumber)
+	if err != nil {
+		return "", err
+	}
+	kept, ok := withoutStackLine(body, a.PRNumber)
+	if !ok {
+		return "", nil
+	}
+	file := filepath.Join(e.d.Layout.FactoryTaskDir(t.ID), prBodyRetargetFile)
+	if err := fsx.WriteFileAtomic(file, []byte(kept), 0o600); err != nil {
+		return "", err
+	}
+	if err := e.d.GitHub.EditPRBody(ctx, t.Repo, t.PRNumber, file); err != nil {
+		e.event(ctx, t.ID, "stack", registry.PhaseFail, fmt.Sprintf("the edit of #%d's body, the stack line out: %s", t.PRNumber,
+			textx.Clip(textx.FirstLine(err.Error()), 300)))
+		return "", err
+	}
+	return ", and the factory took the stack line out of its body as " + login, nil
 }
 
 // withoutStackLine is body without the line that names PR pr as the stack's

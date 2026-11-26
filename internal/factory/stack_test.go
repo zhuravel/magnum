@@ -847,20 +847,27 @@ func TestAPublishedStackedPRIsRetargetedWhenGitHubDidNotAndMergesTheBase(t *test
 	}
 }
 
-// The factory's retarget of a published B once A merged takes the stack
-// line out of B's PR body in the same edit (the operator's answer of
-// 2026-11-26): the body is read on GitHub, the line naming A's PR and the
-// blank line before it go, and every other byte stays, a person's edits
-// and line endings too; a body without the line is left as it is.
+// Once A merged, the stack line goes out of a published B's PR body (the
+// operator's answers of 2026-11-26): in the factory's retarget's own edit
+// when GitHub did not retarget the PR, and in one edit of the body alone
+// when GitHub did (A's branch deleted after its merge). The body is read
+// on GitHub, the line naming A's PR and the blank line before it go, and
+// every other byte stays, a person's edits and line endings too; a body
+// without the line is left as it is, with no edit of its own.
 func TestTheFactorysRetargetTakesTheStackLineOutOfThePRsBody(t *testing.T) {
 	const kept = "## What\r\n\r\nCredit rules.\n"
+	const withLine = kept + "\nStacked on #4501; review that first.\n\n> rev-ann: the copy keeps its rules\n"
 	for _, tc := range []struct {
 		name, body string
+		github     bool // GitHub retargeted the PR itself
+		edits      []string
 		bodies     []string
 	}{
-		{"with the stack line", kept + "\nStacked on #4501; review that first.\n\n> rev-ann: the copy keeps its rules\n",
+		{"with the stack line", withLine, false, []string{"#7 master"}, []string{kept + "\n> rev-ann: the copy keeps its rules\n"}},
+		{"without it", kept + "\nStacked on #4502; review that first.\n", false, []string{"#7 master"}, nil},
+		{"retargeted by GitHub, with the stack line", withLine, true, []string{"#7 body"},
 			[]string{kept + "\n> rev-ann: the copy keeps its rules\n"}},
-		{"without it", kept + "\nStacked on #4502; review that first.\n", nil},
+		{"retargeted by GitHub, without it", kept + "\nStacked on #4502; review that first.\n", true, nil, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := merging(t)
@@ -879,14 +886,28 @@ func TestTheFactorysRetargetTakesTheStackLineOutOfThePRsBody(t *testing.T) {
 			r.taskFile(b.ID, stackFile, string(bs))
 			r.gh.mu.Lock()
 			r.gh.base, r.gh.body = a.Branch, tc.body
+			if tc.github {
+				r.gh.base = "master"
+			}
 			r.gh.mu.Unlock()
 			r.tick()
 
 			r.gh.mu.Lock()
 			edits, bodies := slices.Clone(r.gh.edits), slices.Clone(r.gh.bodies)
 			r.gh.mu.Unlock()
-			if !slices.Equal(edits, []string{"#7 master"}) || !slices.Equal(bodies, tc.bodies) {
-				t.Fatalf("retargets %v with bodies %q, want one retarget to master with %q", edits, bodies, tc.bodies)
+			if !slices.Equal(edits, tc.edits) || !slices.Equal(bodies, tc.bodies) {
+				t.Fatalf("edits %v with bodies %q, want %v with %q", edits, bodies, tc.edits, tc.bodies)
+			}
+			end, _ := readStack(r.layout.FactoryTaskDir(b.ID))
+			if want := map[bool]string{false: "factory as zhuravel", true: "github"}[tc.github]; end.Ended == nil || end.Ended.Retarget != want {
+				t.Fatalf("the stack's end %+v, want the retarget %q", end.Ended, want)
+			}
+			r.tick()
+			r.gh.mu.Lock()
+			again := slices.Clone(r.gh.edits)
+			r.gh.mu.Unlock()
+			if len(again) != len(tc.edits) {
+				t.Fatalf("edits %v after a second tick, want none more", again)
 			}
 		})
 	}

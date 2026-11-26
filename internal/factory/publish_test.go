@@ -175,7 +175,8 @@ func TestTheGitHubClientReadsABranchsCommitOnGitHubAsYou(t *testing.T) {
 
 // The GitHub client reads a PR's body as your gh login and retargets the
 // PR with its new body in one edit (`gh pr edit --base --body-file`), or
-// with none when it is given no body file; an answer with no body is an
+// with none when it is given no body file, and sets a body alone (`gh pr
+// edit --body-file`), each as that login; an answer with no body is an
 // error that never quotes the answer.
 func TestTheGitHubClientRetargetsAPRWithItsBodyInOneEdit(t *testing.T) {
 	answer := `{"body": "## What\r\n\r\nCredit rules.\n"}`
@@ -204,12 +205,16 @@ func TestTheGitHubClientRetargetsAPRWithItsBodyInOneEdit(t *testing.T) {
 	if err := gh.EditPRBase(ctx, "example/shop", 8, "master", ""); err != nil {
 		t.Fatal(err)
 	}
+	if err := gh.EditPRBody(ctx, "example/shop", 9, "/tasks/3/pr-body-retarget.md"); err != nil {
+		t.Fatal(err)
+	}
 	n := len(run.cmds)
 	for i, want := range [][]string{
 		{"pr", "edit", "7", "--repo", "example/shop", "--base", "master", "--body-file", "/tasks/2/pr-body-retarget.md"},
 		{"pr", "edit", "8", "--repo", "example/shop", "--base", "master"},
+		{"pr", "edit", "9", "--repo", "example/shop", "--body-file", "/tasks/3/pr-body-retarget.md"},
 	} {
-		if c := run.cmds[n-2+i]; !slices.Equal(c.Args, want) || !c.Mutates || !slices.Contains(c.Unset, "GH_TOKEN") {
+		if c := run.cmds[n-3+i]; !slices.Equal(c.Args, want) || !c.Mutates || !slices.Contains(c.Unset, "GH_TOKEN") {
 			t.Fatalf("gh %q (mutates %v), unset %v; want %q as your login", c.Args, c.Mutates, c.Unset, want)
 		}
 	}

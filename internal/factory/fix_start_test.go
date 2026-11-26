@@ -21,7 +21,7 @@ import (
 // headErr failing that read, its base (ViewPR's Base: "" unless set),
 // which EditPRBase retargets and records (edits: "#<n> <base>"), and its
 // body (PRBody), which an edit with a body file sets (bodies: each such
-// edit's file text).
+// edit's file text), and a body-only edit (EditPRBody: edits "#<n> body").
 type fixGitHub struct {
 	mu      sync.Mutex
 	head    string
@@ -46,6 +46,18 @@ func (g *fixGitHub) EditPRBase(_ context.Context, _ string, number int, base, bo
 	}
 	g.edits = append(g.edits, fmt.Sprintf("#%d %s", number, base))
 	g.base = base
+	return nil
+}
+
+func (g *fixGitHub) EditPRBody(_ context.Context, _ string, number int, bodyFile string) error {
+	b, err := os.ReadFile(bodyFile)
+	if err != nil {
+		return err
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.body, g.bodies = string(b), append(g.bodies, string(b))
+	g.edits = append(g.edits, fmt.Sprintf("#%d body", number))
 	return nil
 }
 

@@ -232,6 +232,23 @@ func (f *fakeGitHub) EditPRBase(_ context.Context, _ string, number int, base, b
 	return fmt.Errorf("no PR #%d", number)
 }
 
+// EditPRBody sets PR number's body to bodyFile's text.
+func (f *fakeGitHub) EditPRBody(_ context.Context, _ string, number int, bodyFile string) error {
+	b, err := os.ReadFile(bodyFile)
+	if err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, p := range f.prs {
+		if p.view.Number == number {
+			f.prs[i].body = string(b)
+			return nil
+		}
+	}
+	return fmt.Errorf("no PR #%d", number)
+}
+
 // PRBody is PR number's body: the one it opened with, or its edit's.
 func (f *fakeGitHub) PRBody(_ context.Context, _ string, number int) (string, error) {
 	f.mu.Lock()

@@ -388,6 +388,14 @@ func (g ghClient) EditPRBase(ctx context.Context, repo string, number int, base,
 	return err
 }
 
+// EditPRBody sets the body of PR number of repo to bodyFile's text, as your
+// login, which opened it (`gh pr edit <n> --body-file <file>`).
+func (g ghClient) EditPRBody(ctx context.Context, repo string, number int, bodyFile string) error {
+	_, err := g.gh(ctx, repo, fmt.Sprintf("gh pr edit %s#%d --body-file", repo, number), true,
+		"pr", "edit", strconv.Itoa(number), "--repo", repo, "--body-file", bodyFile)
+	return err
+}
+
 // PRBody reads the body of PR number of repo, as your login (`gh pr view
 // <n> --json body`): "" for a PR with none, an error for an answer with no
 // body.
