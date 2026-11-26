@@ -37,6 +37,7 @@ import (
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/factoryread"
 	"github.com/zhuravel/magnum/internal/fixwork"
+	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
 	"github.com/zhuravel/magnum/internal/tui"
@@ -408,7 +409,9 @@ func magnumWaitOf(st PRState, n int, c prClock) prWait {
 		return rowWait(st, n, c)
 	case st.HasOpen && !st.Stale:
 		w := verdictWait(st, n, c)
-		w.since = cmp.Or(st.Open.Since, st.Open.At)
+		// an idle verdict's words stay while you ask a reviewer: the PR waits
+		// on them since the ask, when it is the later (nextWait's since)
+		w.since = later(cmp.Or(st.Open.Since, st.Open.At), w.since)
 		return w
 	case st.State == store.PRNeedsAttention || st.Stalemate:
 		return attentionWait(st, n)
@@ -633,9 +636,10 @@ func outcomeOf(st PRState) (what, count string, problems bool) {
 // CI first (failed: you; running, or a required check that has not run:
 // CI, until c.settle after the push, when it did not run and is yours to
 // start, as the look's rule 11 has it); then GitHub's review gate: approved or no review required, your
-// merge; changes asked, your answer; the reviewers asked, with how long
-// ago; nobody asked, you to ask one. A gate magnum has not read waits on
-// the reviewers. since is the newest ask.
+// merge; changes asked, your answer, or the reviewers who asked for them
+// once you asked each again (changesWait); the reviewers asked, with how
+// long ago; nobody asked, you to ask one. A gate magnum has not read waits
+// on the reviewers. since is the newest ask of the reviewers it waits on.
 func nextWait(st PRState, n int, clean string, ci bool, c prClock) prWait {
 	with := func(next string) string { return clean + " · " + next }
 	if ci && st.CI != nil {
@@ -683,10 +687,7 @@ func nextWait(st PRState, n int, clean string, ci bool, c prClock) prWait {
 		}
 		return merge("approved, merge is yours")
 	case g.Decision == "CHANGES_REQUESTED":
-		by := cmp.Or(opinionsOf(g, "CHANGES_REQUESTED"), "a reviewer")
-		w := youWait(with(by+" asked for changes"), by+" asked for changes", "")
-		w.move, w.moveShort = "answer "+by, "answer them"
-		return w
+		return changesWait(st, with, c)
 	case g.Decision == "":
 		w := merge("no review required, merge is yours")
 		w.on.Short = "merge is yours"
@@ -708,6 +709,58 @@ func nextWait(st PRState, n int, clean string, ci bool, c prClock) prWait {
 	}
 	w := youWait(with("no reviewer asked"), "no reviewer asked", "")
 	w.move, w.moveShort = "ask a reviewer", "ask one"
+	return w
+}
+
+// changesWait is what PR st waits on while GitHub's review gate asks for
+// changes (with puts magnum's side before the words). Once you asked each
+// reviewer whose latest opinion asks for changes for a review again (in
+// st.Asked: GitHub drops a reviewer from the requested reviewers when they
+// review, so one listed there was asked after their changes request), in a
+// gate GitHub returned whole, it waits on them ("rev-ann asked for changes
+// · asked again 40m ago", the age of the newest ask when the timeline names
+// it; short "asked rev-ann again"), since that ask. Otherwise it waits on
+// your answer: to those not asked again when some were, else to every one
+// (a gate cut short may hide a changes request nobody asked again). Logins
+// match as accounts (github.SameAccount: in any case, an App's "[bot]"
+// kept, as the poll writes both lists), so an App and the user of its name
+// are two reviewers; a ghost is never asked again.
+func changesWait(st PRState, with func(string) string, c prClock) prWait {
+	g := st.Gate
+	var again, left []string
+	missed := false
+	var since time.Time
+	for _, o := range g.Opinions {
+		if o.State != "CHANGES_REQUESTED" {
+			continue
+		}
+		switch i := slices.IndexFunc(st.Asked, func(a ReviewAsk) bool { return github.SameAccount(a.Who, o.Login) }); {
+		case i >= 0:
+			again = append(again, o.Login)
+			since = later(since, st.Asked[i].At)
+		case o.Login != "":
+			left, missed = append(left, o.Login), true
+		default: // a ghost's: nobody asks it again
+			missed = true
+		}
+	}
+	by := opinionsOf(g, "CHANGES_REQUESTED")
+	switch {
+	case g.Complete && len(again) > 0 && !missed:
+		who := andList(again)
+		next := who + " asked for changes · asked again"
+		if !since.IsZero() {
+			next += " " + shortAge(max(c.now.Sub(since), 0)) + " ago"
+		}
+		w := waitsWait(waitReviewers, with(next), "asked "+who+" again", "")
+		w.since = since
+		return w
+	case g.Complete && len(again) > 0:
+		by = andList(left)
+	}
+	by = cmp.Or(by, "a reviewer")
+	w := youWait(with(by+" asked for changes"), by+" asked for changes", "")
+	w.move, w.moveShort = "answer "+by, "answer them"
 	return w
 }
 
