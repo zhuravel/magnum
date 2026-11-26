@@ -35426,6 +35426,13 @@ skill versions); people add theirs to the sections before it, at the end of the 
     and once you left the session is parked and a later turn starts afresh with its prompt. Test, failing first:
     `TestAnAskedTurnYouAreInIsParkedOnceYouLeftAndTheNextGetsItsPrompt` (mutant: today's nil) in
     internal/factory/runtime. `Runtime.EndAsk`'s doc changes (docs/API.md).
+  - *Markdown in code.* `readableLines` dropped every `**` and `__` and every `#` that led a line, so `` `__init__` ``
+    read `init` and `#123 is open` read `123 is open`. It now drops them only outside a code span (a run of
+    backticks to the next run of as many: `plainLine`), keeps a `__` between two letters or digits (`snake__case`),
+    and drops a line's `#`s only as a heading's (one to six and a space, or alone); a fenced block's lines were kept
+    already. Test, failing first: `TestTheCardsTextKeepsWhatCodeHoldsAndANumberSign` (rows for a code span, a
+    double-backtick span, a number sign and a word's underscores fail on today's; a code block and a heading are
+    guards; mutant: today's) in internal/tui.
 
 ## Learned rules
 

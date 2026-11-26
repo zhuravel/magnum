@@ -62,7 +62,8 @@ func nonBlankLines(ss ...string) []string {
 
 // readableLines are the lines of markdown s at width: each paragraph line
 // wrapped at its words, without its emphasis marks (** and __) or its
-// heading signs, one blank line between paragraphs, and the lines of a
+// heading signs (plainLine: a code span keeps its marks, and a line's
+// "#123" is no heading), one blank line between paragraphs, and the lines of a
 // fenced code block indented two cells, cut into the width (a cut line goes
 // on four cells in). Nothing is left out.
 func readableLines(s string, width int) []string {
@@ -80,8 +81,7 @@ func readableLines(s string, width int) []string {
 			blank = false
 			continue
 		}
-		t = strings.NewReplacer("**", "", "__", "").Replace(strings.TrimSpace(t))
-		t = strings.TrimSpace(strings.TrimLeft(t, "#"))
+		t = plainLine(strings.TrimSpace(t))
 		if t == "" {
 			if !blank && len(out) > 0 {
 				out = append(out, "")
@@ -96,6 +96,73 @@ func readableLines(s string, width int) []string {
 		out = out[:len(out)-1]
 	}
 	return out
+}
+
+// headingRe is the head of a markdown heading: one to six "#" and a space,
+// or alone on the line; a "#" a word follows ("#123 is open") is text.
+var headingRe = regexp.MustCompile(`^#{1,6}(?:\s+|$)`)
+
+// plainLine is markdown line t, trimmed, as text: its heading signs and its
+// emphasis marks (** and __) dropped, but never what a code span holds (its
+// backticks and its text stay: `__init__`, `a ** b`), nor a __ between two
+// letters or digits (snake__case).
+func plainLine(t string) string {
+	t = headingRe.ReplaceAllString(t, "")
+	var b strings.Builder
+	for i := 0; i < len(t); {
+		switch {
+		case t[i] == '`':
+			n := tickRun(t, i)
+			end := i + n
+			if j := closingTicks(t, end, n); j >= 0 {
+				end = j + n
+			}
+			b.WriteString(t[i:end])
+			i = end
+		case strings.HasPrefix(t[i:], "**"), strings.HasPrefix(t[i:], "__") && !inWord(t, i):
+			i += 2
+		default:
+			b.WriteByte(t[i])
+			i++
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// tickRun is the length of the run of backticks in s at i.
+func tickRun(s string, i int) int {
+	n := 0
+	for i+n < len(s) && s[i+n] == '`' {
+		n++
+	}
+	return n
+}
+
+// closingTicks is where the next run of exactly n backticks starts in s at
+// or after from, the end of a code span its opening run of n began; -1 for
+// none (the opening run is text).
+func closingTicks(s string, from, n int) int {
+	for i := from; i < len(s); {
+		if s[i] != '`' {
+			i++
+			continue
+		}
+		m := tickRun(s, i)
+		if m == n {
+			return i
+		}
+		i += m
+	}
+	return -1
+}
+
+// inWord reports whether the two bytes at i of s stand between two letters
+// or digits (a byte of a multibyte rune counts as a letter's).
+func inWord(s string, i int) bool {
+	word := func(c byte) bool {
+		return c >= 0x80 || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+	}
+	return i > 0 && i+2 < len(s) && word(s[i-1]) && word(s[i+2])
 }
 
 // cutLine is line cut into lines of width cells at most, each line after

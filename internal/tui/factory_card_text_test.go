@@ -58,6 +58,28 @@ func TestTheQuestionCardDrawsTheWholeFindingAsText(t *testing.T) {
 	}
 }
 
+// The card's text drops markdown's marks, never what code holds: a code
+// span keeps its __ and ** (`__init__`), as a fenced block's lines do, a __
+// between two letters stays, and a line that starts with "#" and a word
+// ("#123 is open") is text, where a heading's "## " goes. Mutant: today's
+// (every ** and __, and every leading #, dropped).
+func TestTheCardsTextKeepsWhatCodeHoldsAndANumberSign(t *testing.T) {
+	for _, tc := range []struct{ name, in, want string }{
+		{"a code span", "Call `__init__` once and keep `a ** b`: **this** reads plain.", "Call `__init__` once and keep `a ** b`: this reads plain."},
+		{"a double-backtick span", "Read ``x__y` `` and __this__.", "Read ``x__y` `` and this."},
+		{"a code block", "```python\ndef __init__(self, **kwargs):\n```", "  def __init__(self, **kwargs):"},
+		{"a number sign", "#123 is open, and #7 too.", "#123 is open, and #7 too."},
+		{"a heading", "## Fix\n\nShow a note.", "Fix\n\nShow a note."},
+		{"a word's underscores", "Keep snake__case and __bold__ apart.", "Keep snake__case and bold apart."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := strings.Join(readableLines(tc.in, 200), "\n"); got != tc.want {
+				t.Errorf("readableLines(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
 // On a pane too short for the whole question its text scrolls: a line says
 // how many lines are below and that pgdn reads on, the card's keys name it,
 // the options stay in view, and pgdn's scroll brings the Fix into view
