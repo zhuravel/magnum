@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/store"
@@ -19,6 +21,77 @@ type wholeLister interface {
 
 var _ wholeLister = (*github.Client)(nil)
 
+// wholeRetryMax is the longest a whole read that failed waits for its
+// next try (wholeRetry.dueAt).
+const wholeRetryMax = 30 * time.Minute
+
+// wholeKey names a PR among the whole reads the poll tries again
+// (Engine.wholeRetry).
+type wholeKey struct {
+	repo   string // owner/name
+	number int
+}
+
+// wholeRetry is a PR's whole read (withWholeFiles) that the poll tries
+// again (Engine.wholeRetry), kept in memory: the head and base branch it is
+// for, the reads of them that failed in a row (0: one the poll's file reads
+// could not fit, which the next poll makes), the polls of its repository
+// since the last try, when that one failed, and whether this poll tries it
+// (withWholeDue). A read that works, a list kept for the head that serves,
+// and a new head or base branch end it. A daemon restart forgets it: the
+// epoch poll (detailsEpoch) reads the Details and the whole list of every
+// head magnum reviewed again when a build brings a new epoch, and the next
+// move of the PR (a push, a review, magnum's own included) reads them in
+// any case.
+type wholeRetry struct {
+	head, base string
+	fails      int
+	polls      int
+	at         time.Time
+	due        bool
+}
+
+// dueAt reports whether the poll at now tries r again: a read the file
+// reads put off at once, one that failed at the next poll after its first
+// failure, then 2, 4, 8 ... polls after the last, and never later than
+// wholeRetryMax after it.
+func (r *wholeRetry) dueAt(now time.Time) bool {
+	return r.fails == 0 || r.polls >= 1<<min(r.fails-1, 16) || !now.Before(r.at.Add(wholeRetryMax))
+}
+
+// withWholeDue is always, the radar PRs fetchDetails reads the Details of
+// whatever changed, with those of repository full whose whole read the poll
+// tries again at this one (Engine.wholeRetry): their Details are read, and
+// their list with them (withWholeFiles). It counts this poll for each read
+// of the repository it keeps, marks the due ones (wholeRetry.due), and ends
+// the read of a PR the radar no longer lists or lists at another head or
+// base branch (the move reads its Details, and its list with them).
+func (e *Engine) withWholeDue(always map[int]bool, full string, prs []github.PRRadar, now time.Time) map[int]bool {
+	out, cloned := always, false
+	for k, r := range e.wholeRetry {
+		if k.repo != full {
+			continue
+		}
+		i := slices.IndexFunc(prs, func(p github.PRRadar) bool { return p.Number == k.number })
+		if i < 0 || prs[i].HeadRefOid != r.head || (prs[i].BaseRefName != "" && prs[i].BaseRefName != r.base) {
+			delete(e.wholeRetry, k)
+			continue
+		}
+		r.polls++
+		if r.due = r.dueAt(now); !r.due {
+			continue
+		}
+		if !cloned {
+			out, cloned = maps.Clone(always), true
+			if out == nil {
+				out = map[int]bool{}
+			}
+		}
+		out[k.number] = true
+	}
+	return out
+}
+
 // withRESTFiles completes in's file list, as the Details d name it, from
 // GitHub's REST list of the PR's files: every file of a list the Details
 // cut where the poll can read it whole (readsWhole, withWholeFiles), else
@@ -29,6 +102,7 @@ func (e *Engine) withRESTFiles(ctx context.Context, gh GitHub, repo store.Repo, 
 	if lister, ok := readsWhole(gh, d, in); ok {
 		return e.withWholeFiles(ctx, lister, repo, prID, d, in, budget)
 	}
+	delete(e.wholeRetry, wholeKey{repo.FullName(), in.Number}) // nothing to read whole, so nothing to try again
 	return e.withRenamedFrom(ctx, gh, repo, prID, d, in, budget)
 }
 
@@ -62,42 +136,30 @@ func readsWhole(gh GitHub, d github.PRDetails, in *store.GitHubPR) (wholeLister,
 // record read whole, renamedFiles.Whole) serves again without a call. The
 // list stays cut where GitHub's REST list is (complete false: more files
 // than it lists), so the gates refuse the head as one of more files than
-// GitHub lists, as they do a list the Details cut. A read that fails (a
-// page, a head that moved while the pages were read, the poll's file reads
-// spent) keeps the Details' cut list, with the same refusal, spends the
-// poll's file reads (budget), as fetchChangedFiles' failure does, and names
-// no updatedAt: the next poll reads the Details again when the PR moved
-// since the stored one (a new head, a review), and this list with them. It
-// returns the record to keep once the PR is upserted (nil: none new).
+// GitHub lists, as they do a list the Details cut. When it reads no whole
+// list (readWhole: a read that failed, one put off), a whole list kept for
+// the same head and base branch that still holds what the Details list
+// (renamedFiles.covers: the base moved, and GitHub's first 100 with it)
+// stays in place, never the cut one; else the Details' cut list stands,
+// with the same refusal, until the poll reads the list again
+// (Engine.wholeRetry). It returns the record to keep once the PR is
+// upserted (nil: none new).
 func (e *Engine) withWholeFiles(ctx context.Context, lister wholeLister, repo store.Repo, prID int64, d github.PRDetails, in *store.GitHubPR,
 	budget *int) *renamedFiles {
-	head := in.Files.HeadSHA
-	if prID != 0 {
-		var r renamedFiles
-		if v, ok := e.getKV(ctx, kvPRRenamedFiles(prID)); ok && json.Unmarshal([]byte(v), &r) == nil && r.Whole && r.serves(d, head) {
-			in.Files.Paths, in.Files.Truncated = slices.Clone(r.Paths), r.Cut
-			return nil
-		}
+	head, key := in.Files.HeadSHA, wholeKey{repo.FullName(), in.Number}
+	kept, hasKept := e.keptWhole(ctx, prID, head, d.BaseRefName)
+	if hasKept && kept.serves(d, head) {
+		delete(e.wholeRetry, key)
+		in.Files.Paths, in.Files.Truncated = slices.Clone(kept.Paths), kept.Cut
+		return nil
 	}
-	full := repo.FullName()
-	var files []string
-	complete := false
-	err := fmt.Errorf("the poll's %d file lists are spent", maxFileFetchesPerRepo)
-	if *budget > 0 {
-		*budget--
-		files, complete, err = lister.ListFilesAt(ctx, repo.Owner, repo.Name, in.Number, head)
-	}
-	if err != nil {
-		*budget = 0 // as fetchChangedFiles: the rest of the poll asks a GitHub that just failed nothing more
-		in.GHUpdatedAt = nil
-		if e.changed("whole:"+full, err.Error()) {
-			e.event(ctx, "warn", "repo:"+full, "poll.files_error",
-				fmt.Sprintf("the whole file list of #%d (GitHub's Details listed %d of its %d files): %v "+
-					"(it stays cut until a later poll reads it)", in.Number, len(d.Files), d.ChangedFiles, err), nil)
+	files, complete, ok := e.readWhole(ctx, lister, repo, key, d, head, budget)
+	if !ok {
+		if hasKept && kept.covers(d) {
+			in.Files.Paths, in.Files.Truncated = slices.Clone(kept.Paths), false
 		}
 		return nil
 	}
-	e.changed("whole:"+full, "")
 	paths := slices.Clone(in.Files.Paths)
 	for _, f := range files {
 		if !slices.Contains(paths, f) {
@@ -107,6 +169,80 @@ func (e *Engine) withWholeFiles(ctx context.Context, lister wholeLister, repo st
 	in.Files.Paths, in.Files.Truncated = paths, !complete
 	return &renamedFiles{Head: head, Base: d.BaseRefName, BaseOid: d.BaseRefOid, Listed: slices.Clone(d.Files),
 		Paths: slices.Clone(paths), Cut: !complete, Whole: true}
+}
+
+// keptWhole is the record of head read whole for an earlier poll
+// (kvPRRenamedFiles of prID, renamedFiles.Whole) against base, the base
+// branch the Details name now; ok false when there is none (prID 0: a PR
+// the registry does not know yet).
+func (e *Engine) keptWhole(ctx context.Context, prID int64, head, base string) (r renamedFiles, ok bool) {
+	if prID == 0 {
+		return renamedFiles{}, false
+	}
+	v, found := e.getKV(ctx, kvPRRenamedFiles(prID))
+	if !found || json.Unmarshal([]byte(v), &r) != nil {
+		return renamedFiles{}, false
+	}
+	return r, r.Whole && r.Head == head && r.Base != "" && r.Base == base
+}
+
+// readWhole reads the whole list of head, which the Details d name, of the
+// PR key names (lister.ListFilesAt), unless the poll tries it later
+// (Engine.wholeRetry): a read that failed waits out its backoff
+// (withWholeDue), and one the poll's file reads (budget) cannot fit is
+// put off to the next poll. A read that fails (a page, a head that moved
+// while the pages were read) spends the poll's file reads, as
+// fetchChangedFiles' failure does, warns once per distinct error, and is
+// tried again: at the next poll, then 2, 4, 8 ... polls after the last
+// try, never more than wholeRetryMax after it. ok is false when it read no
+// list.
+func (e *Engine) readWhole(ctx context.Context, lister wholeLister, repo store.Repo, key wholeKey, d github.PRDetails, head string,
+	budget *int) (files []string, complete, ok bool) {
+	r := e.wholeRetry[key]
+	if r != nil && (r.head != head || r.base != d.BaseRefName) {
+		delete(e.wholeRetry, key)
+		r = nil
+	}
+	switch {
+	case r != nil && !r.due:
+		return nil, false, false
+	case *budget <= 0:
+		e.retryWhole(key, head, d.BaseRefName)
+		return nil, false, false
+	}
+	*budget--
+	full := repo.FullName()
+	files, complete, err := lister.ListFilesAt(ctx, repo.Owner, repo.Name, key.number, head)
+	if err != nil {
+		*budget = 0 // as fetchChangedFiles: the rest of the poll asks a GitHub that just failed nothing more
+		r = e.retryWhole(key, head, d.BaseRefName)
+		r.fails++
+		r.polls, r.at, r.due = 0, e.now(), false
+		if e.changed("whole:"+full, err.Error()) {
+			e.event(ctx, "warn", "repo:"+full, "poll.files_error",
+				fmt.Sprintf("the whole file list of #%d (GitHub's Details listed %d of its %d files): %v "+
+					"(it stays cut until a later poll reads it)", key.number, len(d.Files), d.ChangedFiles, err), nil)
+		}
+		return nil, false, false
+	}
+	e.changed("whole:"+full, "")
+	delete(e.wholeRetry, key)
+	return files, complete, true
+}
+
+// retryWhole is the PR's whole read the poll tries again
+// (Engine.wholeRetry), a new one for head and base when there is none,
+// which the next poll tries.
+func (e *Engine) retryWhole(key wholeKey, head, base string) *wholeRetry {
+	if r := e.wholeRetry[key]; r != nil {
+		return r
+	}
+	if e.wholeRetry == nil {
+		e.wholeRetry = map[wholeKey]*wholeRetry{}
+	}
+	r := &wholeRetry{head: head, base: base}
+	e.wholeRetry[key] = r
+	return r
 }
 
 // wholeFilesOf is pr's file list in the registry (pr_files) when it lists

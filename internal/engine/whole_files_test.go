@@ -16,15 +16,17 @@ import (
 
 // wholeGH is the harness's fake GitHub with ListFiles (filesGH) and
 // ListFilesAt: the whole list GitHub's REST API gives of each PR number,
-// whether that one is cut too, a failure, and the reads ("#<n>@<head>").
-// earlier makes the harness's poll client an earlier build's, which reads
-// no list whole (filesGH alone).
+// whether that one is cut too, a failure (err, every read's; next, the
+// next reads' of a PR, in turn), and the reads ("#<n>@<head>"). earlier
+// makes the harness's poll client an earlier build's, which reads no list
+// whole (filesGH alone).
 type wholeGH struct {
 	*filesGH
 	wmu     sync.Mutex
 	whole   map[int][]string
 	cut     map[int]bool
 	err     error
+	next    map[int][]error
 	reads   []string
 	earlier bool
 }
@@ -34,10 +36,25 @@ func (g *wholeGH) ListFilesAt(_ context.Context, owner, repo string, number int,
 	g.wmu.Lock()
 	defer g.wmu.Unlock()
 	g.reads = append(g.reads, fmt.Sprintf("#%d@%s", number, head))
-	if g.err != nil {
-		return nil, false, g.err
+	err := g.err
+	if q := g.next[number]; len(q) > 0 {
+		err, g.next[number] = q[0], q[1:]
+	}
+	if err != nil {
+		return nil, false, err
 	}
 	return slices.Clone(g.whole[number]), !g.cut[number], nil
+}
+
+// failNext makes the next reads of PR #n fail with errs, in turn (a nil
+// one works).
+func (g *wholeGH) failNext(n int, errs ...error) {
+	g.wmu.Lock()
+	defer g.wmu.Unlock()
+	if g.next == nil {
+		g.next = map[int][]error{}
+	}
+	g.next[n] = append(g.next[n], errs...)
 }
 
 func (g *wholeGH) setWhole(number int, files []string) {
@@ -397,4 +414,127 @@ func TestSkipPathsReadsTheWholeListPastItsOwnCap(t *testing.T) {
 	h.tick()
 	pr := h.wantState(2, store.PRIneligible)
 	wantSkipReason(t, pr, "skip_paths: all 350 changed files match")
+}
+
+// detailsReadsOf is how many Details reads asked for PR #n.
+func detailsReadsOf(h *harness, n int) int {
+	count := 0
+	for _, c := range h.ghCalls("details:") {
+		_, nums, _ := strings.Cut(c[len("details:"):], ":")
+		if slices.Contains(strings.Fields(strings.Trim(nums, "[]")), fmt.Sprint(n)) {
+			count++
+		}
+	}
+	return count
+}
+
+// The epoch poll's whole read of a head an earlier build refused as one
+// of more files than GitHub lists fails (a 502): the head is not left
+// refused until its PR moves. The next poll reads its Details and its list
+// again, and the clean list approves it.
+func TestAWholeReadThatFailsOnTheEpochPollIsReadAgain(t *testing.T) {
+	h, wg := wholeHarness(t)
+	wg.setEarlier(true)
+	files := bigList(127, nil)
+	wg.setWhole(2, files)
+	h.open(prSpec{n: 1, head: "base1"}, cutSpec("b1", files))
+	h.tick()
+	h.reviewTo(2, "b1")
+	h.flush()
+	h.wantRefused(2, "it changes more than the 100 files GitHub listed")
+	// This build starts, and the epoch poll's read of the list fails.
+	wg.setEarlier(false)
+	wg.failNext(2, errors.New("github list files: HTTP 502"))
+	h.e.setKV(h.ctx, kvRepoDetailsEpoch(h.pr(2).RepoID), "3")
+	h.advance(time.Minute)
+	h.tick()
+	if got := wg.readsOf(2); len(got) != 1 {
+		t.Fatalf("whole reads = %q, want the epoch poll's", got)
+	}
+	if got := h.created(); len(got) != 0 {
+		t.Fatalf("posted = %q on the cut list", got)
+	}
+	h.advance(time.Minute)
+	h.tick()
+	h.flush()
+	if got := wg.readsOf(2); !slices.Equal(got, []string{"#2@b1", "#2@b1"}) {
+		t.Fatalf("whole reads = %q, want the failed one and one more", got)
+	}
+	wantWholeList(t, h, files)
+	if got := h.created(); len(got) != 1 || !strings.HasPrefix(got[0], "APPROVE@b1:") {
+		t.Fatalf("posted = %q, want the approval of b1 (held back for %q)", got, h.autoRefused(2))
+	}
+}
+
+// A failed read never puts the cut list in place of the whole list the
+// registry keeps for the same head and base branch. The base moved on and
+// took one of the head's files, so GitHub's Details of the head list
+// another first 100; the read of its list again fails, and the list kept,
+// which holds every file the Details list now, stands until the next poll
+// reads the head's list. The head is approved, never refused as one of
+// more files than GitHub lists.
+func TestAWholeListSurvivesAFailedReadOfTheSameHead(t *testing.T) {
+	h, wg := wholeHarness(t)
+	files := bigList(127, nil)
+	wg.setWhole(2, files)
+	h.open(prSpec{n: 1, head: "base1"}, cutSpec("b1", files))
+	h.tick()
+	wantWholeList(t, h, files)
+	shrunk := files[1:]
+	wg.setWhole(2, shrunk)
+	wg.failNext(2, errors.New("github list files: HTTP 502"))
+	h.gh.mu.Lock()
+	h.gh.baseOid = "base-tip-2"
+	h.gh.mu.Unlock()
+	h.advance(time.Minute)
+	h.open(prSpec{n: 1, head: "base1"}, cutSpec("b1", shrunk))
+	h.tick()
+	if got := wg.readsOf(2); len(got) != 2 {
+		t.Fatalf("whole reads = %q, want the read after the base moved", got)
+	}
+	wantWholeList(t, h, files)
+	h.reviewTo(2, "b1")
+	h.flush()
+	if got := h.created(); len(got) != 1 || !strings.HasPrefix(got[0], "APPROVE@b1:") {
+		t.Fatalf("posted = %q, want the approval of b1 (held back for %q)", got, h.autoRefused(2))
+	}
+	if got := wg.readsOf(2); len(got) != 3 {
+		t.Fatalf("whole reads = %q, want one more after the failed one", got)
+	}
+	wantWholeList(t, h, shrunk)
+}
+
+// A read that keeps failing (GitHub answers 422) is tried again with a
+// backoff, not at every poll: at the next poll, then 2, 4 and 8 polls after
+// the last try, and never more than 30 minutes after it. Its Details are
+// read only for those tries.
+func TestAWholeReadThatKeepsFailingBacksOff(t *testing.T) {
+	h, wg := wholeHarness(t)
+	files := bigList(127, nil)
+	wg.setWhole(2, files)
+	wg.fail(errors.New("github list files: HTTP 422"))
+	h.open(prSpec{n: 1, head: "base1"}, cutSpec("b1", files))
+	var at []int
+	for poll := 1; poll <= 12; poll++ {
+		before := len(wg.readsOf(2))
+		h.advance(30 * time.Second)
+		h.tick()
+		if len(wg.readsOf(2)) > before {
+			at = append(at, poll)
+		}
+	}
+	if !slices.Equal(at, []int{1, 2, 4, 8}) {
+		t.Fatalf("whole reads at polls %v, want 1, 2, 4 and 8", at)
+	}
+	h.advance(wholeRetryMax)
+	h.tick()
+	if got := wg.readsOf(2); len(got) != 5 {
+		t.Fatalf("whole reads = %d, want one more 30 minutes after the last", len(got))
+	}
+	if n := detailsReadsOf(h, 2); n != 5 {
+		t.Fatalf("Details reads of #2 = %d, want one per whole read", n)
+	}
+	if f, ok, err := h.st.PRFilesOf(h.ctx, h.pr(2).ID); err != nil || !ok || !f.Truncated {
+		t.Fatalf("#2's list = %d paths, cut %v (%v, %v): want it cut", len(f.Paths), f.Truncated, ok, err)
+	}
 }

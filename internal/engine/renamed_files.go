@@ -44,6 +44,17 @@ func (r renamedFiles) serves(d github.PRDetails, head string) bool {
 	return r.Head == head && r.Base != "" && r.Base == d.BaseRefName && r.BaseOid == d.BaseRefOid && slices.Equal(r.Listed, d.Files)
 }
 
+// covers reports whether r, a list of the same head and base branch read
+// whole and not cut (withWholeFiles), still holds what the Details d list
+// of the head now: every path they list, and at least as many paths as
+// they count files. A base that moves on can take some of the head's
+// commits, and GitHub's list of the head then shrinks: r holds more, never
+// less, until the poll reads the list again. A path the Details list that r
+// lacks makes it no whole list of the head any more.
+func (r renamedFiles) covers(d github.PRDetails) bool {
+	return !r.Cut && len(r.Paths) >= d.ChangedFiles && !slices.ContainsFunc(d.Files, func(p string) bool { return !slices.Contains(r.Paths, p) })
+}
+
 // withRenamedFrom adds to in's file list, which the Details d name a rename
 // in by its new path only (d.FilesRenamed), the paths its renames leave,
 // from GitHub's REST list of the PR's files (ListFiles names both): a PR

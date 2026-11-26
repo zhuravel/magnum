@@ -2091,8 +2091,12 @@ ends (each tick looks again, for a post to retry or a PR that changed), only whe
   polls, through REST (`pulls/{n}/files`, 100 a page, then the PR's head, which must still be the one the
   Details named), so every file decides, past the first 100 as within them. A PR GitHub lists no whole list
   of is not approved ("more files than Magnum can check"): more than the 3,000 files its REST list holds, a
-  page that fails, or a head that moved while the pages were read (the poll after the PR next moves reads
-  it again). A standing approval is held to this gate again when the PR is retargeted to another base branch, and
+  page that fails, or a head that moved while the pages were read. Such a read is tried again, with its
+  Details: at the next poll, then 2, 4 and 8 polls after the last try and so on, never more than 30 minutes
+  after it, until a read works or the head or base branch moves (the daemon keeps these tries in memory: after
+  a restart, the PR's next move reads the list again). A failed read of a head whose whole list Magnum keeps
+  (the base moved on, and GitHub's first 100 with it) keeps that list while it holds every file the Details
+  list, never the cut one. A standing approval is held to this gate again when the PR is retargeted to another base branch, and
   withdrawn when it refuses (until the head's file list was read against the base branch the PR now names,
   the gate refuses too); a push whose file list this gate refuses for good (the agents' config, its own
   workflows or actions, more files than GitHub lists) withdraws a standing approval at once, before the

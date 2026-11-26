@@ -680,6 +680,11 @@ type Engine struct {
 	// deltaLooked is, by PR, the head whose small delta dispatch measured
 	// again in this run (settleSmallDelta, delta.go). Tick goroutine only.
 	deltaLooked map[int64]string
+	// wholeRetry are the whole file lists of PRs past the Details' first
+	// 100 files whose read failed or did not fit the poll's file reads, by
+	// PR, which the poll reads again with a backoff (whole_files.go). Tick
+	// goroutine only; a restart forgets them (wholeRetry).
+	wholeRetry map[wholeKey]*wholeRetry
 	// logged: when each repeating error was last logged (logOnce, util.go).
 	logged map[string]time.Time
 	// compares are this tick's GitHub comparisons (compare.go).

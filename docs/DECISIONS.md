@@ -20899,9 +20899,28 @@ skill versions); people add theirs to the sections before it, at the end of the 
     list through the rewrite. No migration.
   - What stays cut: a REST list cut at GitHub's cap (30 full pages), a page that fails, a head that moved
     while the pages were read, the poll's file reads spent. The Details' cut list stays, and `too_many_files`
-    and its words stand. A failure spends the rest of the poll's file reads, warns once per distinct error
-    (`poll.files_error`) and names no updatedAt, so the poll after the PR next moves (a push, a review, magnum's
-    own included) reads the Details and the list again.
+    and its words stand. A failure spends the rest of the poll's file reads and warns once per distinct error
+    (`poll.files_error`).
+  - The retry (fullfiles' review, P2): a read that fails, or that the poll's file reads cannot fit, is kept in
+    memory (`Engine.wholeRetry`: the PR, its head and base branch, the failures in a row, the polls since the
+    last try), and `fetchDetails` reads the Details of a PR whose read is due (`withWholeDue`), as it does those
+    of a PR whose CI run it awaits, so the list is read with them. The backoff, per PR: the next poll after the
+    first failure, then 2, 4, 8 polls (and so on) after the last try, never more than 30 minutes after it
+    (`wholeRetryMax`); a read the file reads put off goes at the next poll. A read that works, the list kept
+    for the head that serves, a new head or base branch (the radar's or the Details'), and a PR the radar no
+    longer lists end it. Before, the only retry was the updatedAt the failure left unnamed, which reads the
+    Details again only when GitHub's updatedAt moves: a failure on the epoch poll, on a read for a CI change or
+    for a moved base tip was never tried again, and one transient error could put the cut 100 in place of a
+    whole list kept and refuse a clean PR for good. That reset is gone, as the retry replaces it (kept, it read
+    the Details at every poll, which the backoff would have read for nothing). A restart forgets the retries:
+    the epoch poll of a build that brings a new `detailsEpoch` reads every reviewed head again, and the PR's
+    next move (a push, a review, magnum's own included) reads its Details and list in any case.
+  - A failed read never replaces a whole list the registry keeps for the same head with a cut one: the record
+    of the head read whole against the base branch the Details name now (`keptWhole`) stays in place while it
+    holds every path the Details list and at least their count of paths (`renamedFiles.covers`: a base that
+    moves on can take some of the head's commits, and GitHub's list of the head shrinks; the kept list holds
+    more, never less, until a read works). One that lacks a path the Details list is no whole list of the head
+    any more, so the cut list stands then.
   - The readers: every reader of `pr_files` reads the whole list with no change of its own. The auto-approval
     gates (`changedFilesRefusal`: `workflows` and `agent_config` from every file, `too_many_files` only for a
     list GitHub cannot give whole), a standing approval's moved head (`movedHeadRefusal`), the judge's
@@ -20938,6 +20957,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `workflows` with a workflow at 120, also past the record the earlier build kept of the head's renames),
     TestAClaudeConfigPastTheDetailsPageParksAReloadingSession,
     TestSkipPathsReadsTheWholeListPastItsOwnCap.
+  - The retry's tests, failing first (internal/engine): TestAWholeReadThatFailsOnTheEpochPollIsReadAgain (a 502 on
+    the epoch poll; the next poll reads it and approves the head), TestAWholeListSurvivesAFailedReadOfTheSameHead
+    (the base moved and took a file; the read fails and the kept list stands, the head is approved, and the next
+    try stores the head's list), TestAWholeReadThatKeepsFailingBacksOff (a 422: reads at polls 1, 2, 4 and 8 of
+    12, one more after 30 minutes, the Details read only for them).
 
 ## The factory (2026-11-03)
 
