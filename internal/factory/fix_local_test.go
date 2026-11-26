@@ -460,6 +460,8 @@ func TestARestartDuringALocalRoundRunsItAgainInItsCycle(t *testing.T) {
 	if got := r.work(w.ID); got.Phase != registry.PRWorkLocalReview {
 		t.Fatalf("the loop is %s while its local round runs, want local_review", got.Phase)
 	}
+	// The round's review call is made off the loop: wait for it before the restart cuts it.
+	waitFor(t, "the round's review call", func() bool { return len(r.review.calls()) == 1 })
 	r.restart()
 	r.review.mu.Lock()
 	r.review.block = nil

@@ -9,7 +9,12 @@ package factory
 // ledger's cursor of the factory's cycles at the last one a cycles.json of
 // an earlier flip holds, so none of them hands anything), at
 // the time of magnum's verdict (its At), and compares it with magnum's
-// verdict (pr.<id>.open).
+// verdict (pr.<id>.open). It decides on the ledger as the factory's look
+// reads it (factoryLedger: no change request waits for you by pushback,
+// DECISIONS "The factory resolves people's reviews"), so its verdict is
+// the factory's real one; a difference that magnum's pushback rule alone
+// makes (the same decision on magnum's ledger agrees with magnum's
+// verdict there) is named, never counted (pushbackExplains).
 //
 // The decision is the look's again mode (lookStep.again, as lookStands
 // decides a queued fix at its start): lookFacts, the 24-hour prune of
@@ -344,8 +349,13 @@ func magnumPauseWords(ctx context.Context, st *store.Store) (string, error) {
 }
 
 // compareOne decides the factory's verdict of in's PR, at magnum's
-// verdict's At (the engine's clock, set by its caller), and sets it beside
-// magnum's (the file's doc).
+// verdict's At (the engine's clock, set by its caller), on the factory's
+// own ledger (factoryLedger, as its look's step reads it: no change request
+// waits for you by pushback), and sets it beside magnum's (the file's
+// doc). A difference left unexplained is weighed against the same decision
+// on magnum's ledger as imported (its pushback rule): one that decision
+// does not make is the factory's resolving of people's reviews
+// (pushbackExplains).
 func (e *Engine) compareOne(ctx context.Context, in compareInput) ComparedPR {
 	w := registry.PRWork{Repo: in.ref.Repo, Number: in.ref.Number, Phase: registry.PRWorkIdle, FixOff: in.imp.Off}
 	if in.imp.Ledger != nil {
@@ -360,9 +370,24 @@ func (e *Engine) compareOne(ctx context.Context, in compareInput) ComparedPR {
 	if in.imp.CIRerun != nil {
 		w.CIRerun = *in.imp.CIRerun
 	}
+	s, v := e.compareDecide(ctx, in, w, factoryLedger(w.Ledger))
+	p := ComparedPR{PR: prLabel(in.ref), Magnum: in.verdict, Factory: v}
+	p.Diffs = compareVerdicts(in, s, v)
+	if slices.ContainsFunc(p.Diffs, func(d VerdictDiff) bool { return d.Explained == "" }) {
+		ms, mv := e.compareDecide(ctx, in, w, w.Ledger.Clone())
+		pushbackExplains(p.Diffs, compareVerdicts(in, ms, mv))
+	}
+	return p
+}
+
+// compareDecide decides in's PR, PR work w as the import would write it,
+// on ledger l (the file's doc: the look's again mode, its prune and seed
+// changing l alone, no write, no read of GitHub, no git), and its verdict:
+// a start the ledger says still stands is said as the start says it.
+func (e *Engine) compareDecide(ctx context.Context, in compareInput, w registry.PRWork, l fixwork.Ledger) (*lookStep, fixwork.OpenVerdict) {
 	c := openCand{in: lookInput{w: w, optional: in.imp.Optional}, watch: in.watch, look: in.look}
-	s := &lookStep{c: &c, l: w.Ledger.Clone(), again: true} // its prune and seed change the copy alone: it writes nothing
-	reads := openReadsPerTick                               // no read of GitHub
+	s := &lookStep{c: &c, l: l, again: true}
+	reads := openReadsPerTick // no read of GitHub
 	e.lookFacts(ctx, s, in.pass, &reads)
 	s.f.Approved, s.f.AfterCount = e.openApproval(ctx, s) // no fixer's turn, so no checkout: the ledger's count, else -1, and no git
 	s.pruneStarts()
@@ -371,9 +396,28 @@ func (e *Engine) compareOne(ctx context.Context, in compareInput) ComparedPR {
 	if s.v.Verdict == fixwork.OpenFixing && len(s.work) > 0 {
 		v, _ = s.startStands()
 	}
-	p := ComparedPR{PR: prLabel(in.ref), Magnum: in.verdict, Factory: v}
-	p.Diffs = compareVerdicts(in, s, v)
-	return p
+	return s, v
+}
+
+// comparePushback names a difference that magnum's pushback rule alone
+// makes (pushbackExplains).
+const comparePushback = "magnum's pushback rule leaves a reviewer's change request to you (its ledger's Waited); the factory resolves " +
+	"people's reviews, so its fixer works it"
+
+// pushbackExplains names, among diffs (the factory's verdict's differences
+// from magnum's), each one left unexplained that magnum's pushback rule
+// alone makes: the decision on magnum's ledger as imported, whose
+// differences are onMagnums, agrees with magnum's verdict in that field.
+// The two decisions differ in the ledger's Resolves and Waited alone, so
+// such a difference is the factory's resolving of people's reviews
+// (DECISIONS "The factory resolves people's reviews"), no fault of its
+// look's.
+func pushbackExplains(diffs, onMagnums []VerdictDiff) {
+	for i, d := range diffs {
+		if d.Explained == "" && !slices.ContainsFunc(onMagnums, func(m VerdictDiff) bool { return m.Field == d.Field }) {
+			diffs[i].Explained = comparePushback
+		}
+	}
 }
 
 // startStands is the step's verdict of fixing as the ledger's last start

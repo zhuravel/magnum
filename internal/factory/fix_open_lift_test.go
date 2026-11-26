@@ -17,7 +17,7 @@ import (
 // The look's lift (fix_open_needs.go): the ports of the engine's
 // fix_open_lift_test.go, under their names. Its pure tests (on fixwork's
 // code) moved into fixwork's needs_test.go;
-// TestALaterCIFixLeavesAnAcceptedItemAndThePushbackAlone, T4d.4's (the
+// TestALaterCIFixLeavesAnAcceptedItemAloneAndWorksTheChangeRequest, T4d.4's (the
 // look's CI fix), is the last of them. A test whose meaning is a loop the
 // look starts ports its verdict half here; the start's half is T4d.2's
 // (DECISIONS).
@@ -203,8 +203,10 @@ func lookApproval(id int64, at time.Time) github.Review {
 // and you never answered it: the approval accepts it, and the look lifts
 // the attention it raised, with no step of yours, and its event says that
 // the reviewer approved, not that you answered. A change request of
-// theirs after the approval takes it back: the item waits for you again,
-// never for a fixer, and the look raises it.
+// theirs after the approval takes it back: the item a final cycle left you
+// waits for you again, and their new change request is the fixer's (the
+// factory resolves people's reviews: no pushback), whose loop starts
+// beside it.
 func TestTheReviewersLaterApprovalLiftsWhatTheyAsked(t *testing.T) {
 	r := raisedChangeRequest(t)
 	cr := lookChangeRequest(9001, t0.Add(-time.Hour))
@@ -222,13 +224,13 @@ func TestTheReviewersLaterApprovalLiftsWhatTheyAsked(t *testing.T) {
 	r.clock.Add(10 * time.Minute)
 	r.reviewsAre(cr, lookApproval(9002, r.clock.Now().Add(-10*time.Minute)), lookChangeRequest(9003, r.clock.Now()))
 	r.readAgain()
-	r.clock.Add(time.Minute)
-	r.tick()
-	pr := r.wantRow(store.PRNeedsAttention)
-	if !strings.Contains(store.Deref(pr.LastError), shopPage+"#pullrequestreview-9001") {
-		t.Errorf("magnum's words = %q, want the change request that waits for you again", store.Deref(pr.LastError))
+	v := r.wantOpen(fixwork.OpenFixing, "starts a fix loop on 1 review body of a person; 1 item waits for you: 1 review body of a person")
+	if len(v.Needs) != 1 || v.Needs[0].URL != shopPage+"#pullrequestreview-9001" {
+		t.Errorf("needs %+v; want the old change request waiting for you beside the new one, the fixer's", v.Needs)
 	}
-	r.wantNothingQueued()
+	if n := len(r.raises()); n != 1 {
+		t.Errorf("raises = %d, want the first alone: the new change request is the fixer's", n)
+	}
 }
 
 // An item its reviewer accepted waits for no one, but a loop that starts
@@ -271,9 +273,10 @@ func TestALaterLoopLeavesAnAcceptedItemAlone(t *testing.T) {
 // fixer left carries the waits a later loop does (the look's LoopWaits, in
 // its ask): its next cycles, on the re-review's findings, get a file that
 // lists her accepted thread, which they leave alone, and her change request
-// made while the CI fix ran, her pushback. The earlier loop's hand-off of
-// her thread is seeded (the engine's test ran that loop and the raise).
-func TestALaterCIFixLeavesAnAcceptedItemAndThePushbackAlone(t *testing.T) {
+// made while the CI fix ran, unmarked: the factory resolves people's
+// reviews, so it is the fixer's (no pushback). The earlier loop's hand-off
+// of her thread is seeded (the engine's test ran that loop and the raise).
+func TestALaterCIFixLeavesAnAcceptedItemAloneAndWorksTheChangeRequest(t *testing.T) {
 	r := newCIRig(t)
 	const id = 4322458360
 	th := thread(id, "lib/sandbox.rb", 185, t0.Add(-3*time.Hour), []string{"rev-ann"}, "Why does it run twice?")
@@ -313,14 +316,19 @@ func TestALaterCIFixLeavesAnAcceptedItemAndThePushbackAlone(t *testing.T) {
 	if len(x.Threads) != 1 || x.Threads[0].CommentID != id || !x.Threads[0].Waits {
 		t.Errorf("cycle 2's threads %+v, want her accepted thread waiting", x.Threads)
 	}
-	if i := slices.IndexFunc(x.Conversation, func(c fixwork.ExternalRemark) bool { return c.ID == 9003 }); i < 0 || !x.Conversation[i].Waits {
-		t.Errorf("cycle 2's conversation %+v, want her change request during the CI fix waiting", x.Conversation)
+	if i := slices.IndexFunc(x.Conversation, func(c fixwork.ExternalRemark) bool { return c.ID == 9003 }); i < 0 || x.Conversation[i].Waits {
+		t.Errorf("cycle 2's conversation %+v, want her change request during the CI fix as the fixer's, unmarked", x.Conversation)
 	}
 }
 
 // A CI fix by hand (`magnum fix --ci`, the screens' c) carries the look's
 // waits too: over the look's raise of her thread, its next cycles leave
-// that thread to you, and her change request made while the CI fix ran.
+// that thread to you. It marks no change request waiting: its waits hold no
+// pushback key (LastReadWaits of the factory's ledger, which resolves
+// people's reviews, though the ledger it read still remembers rev-ann as
+// waited), so her change request made while the CI fix ran is its next
+// cycle's fixer's. Mutant: LastReadWaits of the ledger as read, whose
+// pushback key the loop's record keeps.
 func TestACIFixByHandLeavesWhatWaitsForYouAlone(t *testing.T) {
 	r := newCIRig(t)
 	const id = 4322458360
@@ -333,11 +341,16 @@ func TestACIFixByHandLeavesWhatWaitsForYouAlone(t *testing.T) {
 	l.Handed = map[string]time.Time{key: t0.Add(-2 * time.Hour)}
 	l.Read.Others = []fixwork.Item{{Key: key, Class: fixwork.ClassPerson, Kind: fixwork.ItemThread, URL: link, By: "rev-ann"}}
 	l.Raised, l.RaisedMsg = []string{key}, raised
+	l.Waited = map[string]time.Time{"rev-ann": t0.Add(-2 * time.Hour)} // an earlier build's memory
 	if err := r.reg.UpdatePRWork(r.ctx, w.ID, nil, "", func(u *registry.PRWorkUpdate) { u.Ledger(l) }); err != nil {
 		t.Fatal(err)
 	}
 	r.fixes.setCI(func(c *FixCIPR) { c.PR.State, c.PR.LastError = store.PRNeedsAttention, new(raised) })
 	w, run := r.ciAtWork()
+	if lp, _, err := r.e.readLoop(w); err != nil || slices.ContainsFunc(lp.Waits, func(k string) bool { return strings.HasPrefix(k, "changes:") }) ||
+		!slices.Contains(lp.Waits, key) {
+		t.Fatalf("the CI fix's waits %v (%v), want her thread's key and no pushback key", lp.Waits, err)
+	}
 	r.threads.mu.Lock()
 	r.threads.reviews[7] = []github.Review{lookChangeRequest(9003, r.clock.Now().Add(time.Second))} // while the CI fix runs
 	r.threads.mu.Unlock()
@@ -357,8 +370,8 @@ func TestACIFixByHandLeavesWhatWaitsForYouAlone(t *testing.T) {
 	if len(x.Threads) != 1 || x.Threads[0].CommentID != id || !x.Threads[0].Waits {
 		t.Errorf("cycle 2's threads %+v, want her thread waiting for you", x.Threads)
 	}
-	if i := slices.IndexFunc(x.Conversation, func(c fixwork.ExternalRemark) bool { return c.ID == 9003 }); i < 0 || !x.Conversation[i].Waits {
-		t.Errorf("cycle 2's conversation %+v, want her change request during the CI fix waiting", x.Conversation)
+	if i := slices.IndexFunc(x.Conversation, func(c fixwork.ExternalRemark) bool { return c.ID == 9003 }); i < 0 || x.Conversation[i].Waits {
+		t.Errorf("cycle 2's conversation %+v, want her change request during the CI fix as the fixer's, unmarked", x.Conversation)
 	}
 }
 
@@ -366,9 +379,13 @@ func TestACIFixByHandLeavesWhatWaitsForYouAlone(t *testing.T) {
 // attention; then the reviewer wrote again. A plain comment of theirs is an
 // item of its own, which a loop works on: the look starts one (T4d.2's
 // start, added at its merge), whose fixer gets the comment as its work. A
-// change request instead is pushback: it waits for you, as the item it
-// answers did, never for a fixer, and the look raises it.
-func TestTheReviewersPlainReplyIsItsOwnItemAndAChangeRequestWaitsForYou(t *testing.T) {
+// change request of theirs made after their item waited for you is the
+// fixer's too (the factory resolves people's reviews: no pushback): the look
+// starts a loop on it, raises nothing, and its fixer gets it unmarked. A
+// pushback that asks to reverse your decision is the fixer's to list under
+// Needs you (the skill's stop classes). Mutant: today's pushback rule (the
+// look's step on the ledger as read, which seeds rev-ann as waited).
+func TestTheReviewersPlainReplyAndChangeRequestAreTheFixersWork(t *testing.T) {
 	answered := func(t *testing.T) *lookRig {
 		t.Helper()
 		r := raisedChangeRequest(t)
@@ -405,13 +422,17 @@ func TestTheReviewersPlainReplyIsItsOwnItemAndAChangeRequestWaitsForYou(t *testi
 		r := answered(t)
 		r.reviewsAre(lookChangeRequest(9001, t0.Add(-time.Hour)), lookChangeRequest(9002, r.clock.Now()))
 		r.readAgain()
-		r.clock.Add(time.Minute)
-		r.tick()
-		pr := r.wantRow(store.PRNeedsAttention)
-		if !strings.Contains(store.Deref(pr.LastError), shopPage+"#pullrequestreview-9002") {
-			t.Errorf("magnum's words = %q, want the pushback's link", store.Deref(pr.LastError))
+		r.wantOpen(fixwork.OpenFixing, "starts a fix loop on 1 review body of a person")
+		if n := len(r.raises()); n != 1 {
+			t.Errorf("raises = %d: the reviewer's change request was raised, want it as work", n)
 		}
-		r.wantNothingQueued()
+		r.e.waitBackground()
+		r.tick()
+		r.wantAutofixLoop()
+		x := r.turnFile()
+		if i := slices.IndexFunc(x.Conversation, func(c fixwork.ExternalRemark) bool { return c.ID == 9002 }); i < 0 || x.Conversation[i].Waits {
+			t.Errorf("the loop's conversation %+v, want the reviewer's change request as its fixer's work", x.Conversation)
+		}
 	})
 }
 
@@ -436,8 +457,8 @@ func TestAChangeRequestMadeBeforeTheReviewersItemWaitedIsWork(t *testing.T) {
 	r.reviewsAre(cr)
 	r.pause(time.Time{}, "")
 	r.readAgain() // the look sees the thread wait, and the change request as work; the start waits
-	if at, ok := r.ledger().Waited["rev-ann"]; !ok || !at.After(cr.SubmittedAt) {
-		t.Fatalf("waited = %v, want rev-ann waited for from the loop's hand-off, after her change request", r.ledger().Waited)
+	if l := r.ledger(); len(l.Waited) != 0 {
+		t.Fatalf("waited = %v, want none: the factory resolves people's reviews", l.Waited)
 	}
 	r.clock.Add(time.Minute)
 	r.tick() // nothing new on GitHub
@@ -463,14 +484,15 @@ func TestAChangeRequestMadeBeforeTheReviewersItemWaitedIsWork(t *testing.T) {
 	}
 }
 
-// Pushback counts from when the loop handed the reviewer's item, not from
-// the first read that shows it wait: here your conversation comment, a
-// reply magnum has not re-decided, holds the look's read from the loop's
-// end (no raise holds the PR yet), and the reviewer asks for changes
-// meanwhile. The first read after the reply's round sorts her change
-// request as pushback beside her thread: both wait for you and are raised,
-// and no loop starts on it.
-func TestAChangeRequestAfterTheLoopHandedHerItemWaitsForYouBeforeAnyReadSawIt(t *testing.T) {
+// A change request a reviewer makes after a loop handed her item is the
+// fixer's (the factory resolves people's reviews: no pushback), however the
+// look read it: here your conversation comment, a reply magnum has not
+// re-decided, holds the look's read from the loop's end (no raise holds the
+// PR yet), and the reviewer asks for changes meanwhile. The first read
+// after the reply's round sorts her thread as waiting for you and her change
+// request as work, and the look starts a loop on it beside her thread,
+// raising nothing.
+func TestAChangeRequestAfterTheLoopHandedHerItemIsTheFixersWork(t *testing.T) {
 	r := newLookRig(t)
 	r.magnumTakesAttention()
 	th := colleague(4322458360, "rev-ann", "Why does it run twice?")
@@ -487,27 +509,26 @@ func TestAChangeRequestAfterTheLoopHandedHerItemWaitsForYouBeforeAnyReadSawIt(t 
 	r.reviewsAre(lookChangeRequest(9002, r.clock.Now()))
 	r.edit(shopPR, func(l *FixLook) { l.PR.RepliesReadAt = new(r.clock.Now()) }) // the reply's round
 	r.readAgain()
-	r.clock.Add(time.Minute)
-	r.tick()
-	pr := r.wantRow(store.PRNeedsAttention)
-	if msg := store.Deref(pr.LastError); !strings.Contains(msg, shopPage+"#pullrequestreview-9002") || !strings.Contains(msg, shopPage+"#discussion_r4322458360") {
-		t.Errorf("magnum's words = %q, want her thread and her change request", msg)
+	v := r.wantOpen(fixwork.OpenFixing, "starts a fix loop on 1 review body of a person; 1 item waits for you: 1 thread of a person")
+	if len(v.Needs) != 1 || v.Needs[0].URL != shopPage+"#discussion_r4322458360" {
+		t.Errorf("needs = %+v, want her thread alone: her change request is the fixer's", v.Needs)
 	}
-	r.wantNothingQueued()
+	if n := len(r.raises()); n != 0 {
+		t.Errorf("raises = %d: her change request is work, her thread waits beside it", n)
+	}
 }
 
 // A change request a reviewer makes while a loop runs beside her item that
-// waits for you is pushback all the same. The verdict: once a loop handed
-// her thread, which still waits for you, her change request is a need
-// (pushback, from the hand-off on), and another reviewer's change request
-// is work, which the loop the look starts answers (with [factory] fix off
-// here, so that the look decides on both before any loop starts). The
-// look's loop (T4d.2's start, added at its merge; the engine's test): the
-// loop the look starts on the lint thread beside her thread carries the
-// pushback key (LoopWaits, in its ask), so while its first cycle runs both
-// reviewers ask for changes, and its next cycle's file, read again from
-// GitHub, marks hers waiting and leaves alice's to the fixer.
-func TestAChangeRequestDuringALoopWaitsForYouInItsNextCycle(t *testing.T) {
+// waits for you is the fixer's, as another reviewer's is (the factory
+// resolves people's reviews: no pushback). The verdict: once a loop handed
+// her thread, which still waits for you, her change request is work beside
+// it, as alice's is (with [factory] fix off here, so that the look decides
+// on both before any loop starts). The look's loop (T4d.2's start, added
+// at its merge): the loop the look starts on the lint thread beside her
+// thread carries no pushback key (LoopWaits of the factory's ledger), so
+// while its first cycle runs both reviewers ask for changes, and its next
+// cycle's file, read again from GitHub, leaves both to the fixer.
+func TestAChangeRequestDuringALoopIsItsNextCyclesWork(t *testing.T) {
 	person := colleague(4322458360, "rev-ann", "Why does it run twice?")
 	lint := thread(4322458500, "spec/a_spec.rb", 12, t0.Add(-time.Hour), []string{"lint-bot"}, "Repeated describe block")
 	alices := func(at time.Time) github.Review {
@@ -524,21 +545,14 @@ func TestAChangeRequestDuringALoopWaitsForYouInItsNextCycle(t *testing.T) {
 		r.cycleWith("run-f1", "r-review", r.clock.Now(), handedFile(person))
 		r.threads.set(7, person, lint)
 		r.readAgain() // loop 1 left her thread to you; the lint thread is work beside it
-		if _, ok := r.ledger().Waited["rev-ann"]; !ok {
-			t.Fatalf("waited = %v, want rev-ann from the hand-off", r.ledger().Waited)
-		}
 		r.clock.Add(time.Minute)
 		r.reviewsAre(lookChangeRequest(9002, r.clock.Now()), alices(r.clock.Now()))
 		r.readAgain()
 		r.clock.Add(5 * time.Minute)
 		r.tick()
-		v := r.wantOpen(fixwork.OpenFixing, "2 items wait for you: 1 thread of a person and 1 review body of a person")
-		needs := map[string]bool{}
-		for _, n := range v.Needs {
-			needs[n.URL] = true
-		}
-		if len(v.Needs) != 2 || !needs[shopPage+"#pullrequestreview-9002"] || !needs[shopPage+"#discussion_r4322458360"] {
-			t.Errorf("needs = %+v, want her thread and her change request waiting for you, alice's as work", v.Needs)
+		v := r.wantOpen(fixwork.OpenFixing, "1 item waits for you: 1 thread of a person")
+		if len(v.Needs) != 1 || v.Needs[0].URL != shopPage+"#discussion_r4322458360" {
+			t.Errorf("needs = %+v, want her thread alone waiting for you, both change requests as work", v.Needs)
 		}
 		if n := len(r.raises()); n != 0 {
 			t.Errorf("raises = %d: a person's items wait beside work, never raised", n)
@@ -567,8 +581,8 @@ func TestAChangeRequestDuringALoopWaitsForYouInItsNextCycle(t *testing.T) {
 		for _, c := range r.externalOf(w.ID).Conversation {
 			waits[c.ID] = c.Waits
 		}
-		if !waits[9002] || waits[9003] {
-			t.Errorf("waits in cycle 2's conversation = %v, want rev-ann's change request alone", waits)
+		if _, ok := waits[9002]; !ok || waits[9002] || waits[9003] {
+			t.Errorf("waits in cycle 2's conversation = %v, want both change requests listed for the fixer, unmarked", waits)
 		}
 	})
 }

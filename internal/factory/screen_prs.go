@@ -897,6 +897,7 @@ func fixingWait(st PRState, n int) prWait {
 		what += fmt.Sprintf(" (cycle %d of %d)", st.Fix.Cycle, st.Fix.Cap)
 	}
 	what += carriedWaits(st) // fix_reversal.go: the calls the loop carries while it runs
+	what += FixItemsLeft(st.Open, st.HasOpen && !st.Stale)
 	w := waitsWait("agent", what, clauseShort(what), "")
 	w.mark = tui.MarkWorking
 	return w
@@ -948,6 +949,19 @@ func rereviewWait(st PRState, n int) prWait {
 		what += " next: its round waits to start"
 	}
 	return waitsWait(waitMagnum, what+cycle+carriedWaits(st), clauseShort(what+cycle), "")
+}
+
+// FixItemsLeft says, after the words of a fix loop at work on a PR whose
+// look's verdict is v (fresh: it tells the PR's state now), what its fixers
+// work and what a final cycle of an earlier loop left you (DECISIONS "The
+// factory resolves people's reviews"): "; 6 items for its fixer, 1 left to
+// you", from the verdict's open items and needs; "" while nothing is left
+// to you, or the verdict is no loop's.
+func FixItemsLeft(v fixwork.OpenVerdict, fresh bool) string {
+	if !fresh || v.Verdict != fixwork.OpenFixing || len(v.Needs) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("; %s for its fixer, %d left to you", textx.Count(max(v.Open-len(v.Needs), 0), "item", "items"), len(v.Needs))
 }
 
 // carriedWaits says, after the words of PR st's fix loop at work, the calls

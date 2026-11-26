@@ -87,25 +87,28 @@ func TestAReadCutShortOrFailedPrunesNoHandedKey(t *testing.T) {
 	}
 }
 
-// A waited reviewer SeedWaited writes from a loop's hand-off marks the PR
-// worked by itself (nothing else of the ledger grows), and so does a key
-// handed by itself: a CI fix's first cycle fixes no review, and its fixer's
-// file hands a thread. Mutants: ledgerWorked without its seeded clause, and
-// without its Handed clause.
-func TestASeededWaitAloneAndAHandedKeyAloneEachMarkThePRWorked(t *testing.T) {
-	t.Run("a seeded wait", func(t *testing.T) {
+// The factory's look seeds no waited reviewer from a loop's hand-off (its
+// ledger Resolves: no change request waits by pushback), and its switch
+// alone, with the waited reviewers a ledger of magnum's held dropped, marks
+// no PR worked; a key handed by itself does: a CI fix's first cycle fixes
+// no review, and its fixer's file hands a thread. Mutants: the look's step
+// on magnum's ledger as it is (no factoryLedger), and ledgerWorked without
+// its Handed clause.
+func TestAHandOffSeedsNoWaitAndAHandedKeyAloneMarksThePRWorked(t *testing.T) {
+	t.Run("no seeded wait", func(t *testing.T) {
 		r := newLookRig(t)
 		th := r.colleagueThread(4322458360)
 		r.threads.set(7, th)
 		key := fixwork.ThreadKey(4322458360, 4322458360)
-		r.seedLedger(fixwork.Ledger{Since: r.clock.Now().Add(-3 * time.Hour), Handed: map[string]time.Time{key: r.clock.Now().Add(-2 * time.Hour)}})
+		r.seedLedger(fixwork.Ledger{Since: r.clock.Now().Add(-3 * time.Hour), Handed: map[string]time.Time{key: r.clock.Now().Add(-2 * time.Hour)},
+			Waited: map[string]time.Time{"alice": r.clock.Now().Add(-5 * time.Hour)}})
 		r.look()
 		l, w := r.ledger(), r.work(r.w.ID)
-		if !l.Waited["rev-ann"].Equal(r.clock.Now().Add(-2 * time.Hour)) {
-			t.Fatalf("waited = %v, want rev-ann from the hand-off", l.Waited)
+		if len(l.Waited) != 0 || !l.Resolves {
+			t.Fatalf("waited = %v, resolves %v; want no waited reviewer in the factory's ledger, which resolves", l.Waited, l.Resolves)
 		}
-		if w.WorkedAt.IsZero() {
-			t.Error("worked_at unset after a waited reviewer seeded from a hand-off")
+		if !w.WorkedAt.IsZero() {
+			t.Errorf("worked_at %s after the switch alone, want unset", w.WorkedAt)
 		}
 	})
 	t.Run("a handed key", func(t *testing.T) {

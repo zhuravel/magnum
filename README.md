@@ -633,9 +633,12 @@ source again right before its panes start (a task's round waits while one of its
 off the PR), and the local round's runner refuses a flagged kind's role on the PR's round, so nothing that
 forgets the check runs Codex. A Codex refusal in the factory's work on a PR
 (a local round, a fixer) flags the PR at once: the factory marks the PR's work in its registry first, then
-asks magnum to flag the PR (`codex-flag` by `the factory`, with the refused role, run and head), then the
-loop ends needing you, nothing pushed, with one alert: `Codex refused the review as a cybersecurity risk:
-the PR is flagged, and Codex never works on it again`. The factory's mark goes once magnum's flag reads
+asks magnum to flag the PR (`codex-flag` by `the factory`, with the refused role, run and head), with one
+alert: `Codex refused the review as a cybersecurity risk: the PR is flagged, and Codex never works on it
+again`. A refused local round then runs again once without Codex, with the fallback judge, and the loop goes on;
+only a run again that does not finish either ends it needing you, nothing pushed. While the registry does not
+take the mark, the refused round stays undecided: the loop holds the PR and runs nothing on it, asks magnum
+nothing yet, and the next tick tries the mark again. The factory's mark goes once magnum's flag reads
 back, so `magnum codex-flag clear` lifts both; a request magnum refused keeps the mark and alerts you
 once. A task's mark never for Codex stays for good, and `magnum codex-flag clear` does not lift it: a
 refusal's words name what keeps Codex off the PR (magnum's flag, the factory's mark, a task's mark) and
@@ -4251,7 +4254,9 @@ to you, a change request of theirs made since (its review body) waits for you as
 when it comes while a later loop or CI fix runs (that loop's next cycle marks it `waits`): it pushes back on your
 answer or asks again, which only you can settle. It counts from that loop's end as the look recorded it, however
 late the look then reads the PR (a reply of yours it has not re-decided, a low GitHub budget and failed reads hold
-the read). One they made before (while the loop that left their item ran) is work. A plain comment of theirs after
+the read). One they made before (while the loop that left their item ran) is work. On a PR the factory fixes, no change
+request waits this way (the factory resolves people's reviews, below): a reviewer's new change request is its
+fixer's, whatever their earlier items, and reaches you only as a call its fixer lists under Needs you. A plain comment of theirs after
 your answer is an item of its own, which a loop works on, and so is their reply in a thread. A reply of yours that Magnum has not re-decided
 (your conversation comment answers Magnum's review too) holds the look's read until the reply's round, except on
 a PR that the look's own raise holds, where no reply round can start: the look reads your answer and lifts the
@@ -4707,7 +4712,9 @@ or whether `--handover all` stands, `d` asks you to try again shortly.
   commits after it, the reason to be off and the optional calls. Each difference prints with both values. One
   that Magnum's own start explains (its wait for a slot of its pool, its re-read of the PR, its refusal of a PR
   it hands over) or its ledger explains (a start it refused at that very look, a count of commits after the
-  approval it lacks) is named and does not count, and the two daemons' words of `magnum pause` count as one. A
+  approval it lacks) is named and does not count, and the two daemons' words of `magnum pause` count as one. The
+  factory decides on its own ledger, as its look does, so a colleague's change request that Magnum's pushback
+  rule leaves to you is its fixer's work there; a difference that rule alone makes is named and does not count. A
   PR the factory fixes, one returning to Magnum, one Magnum has no verdict of or a stale one, and one whose loop
   Magnum runs or holds in line are listed apart; one whose records the import would refuse fails. It exits 1 on
   an unexplained difference or a failure, and the day stops there; `--json` prints the same. It reads Magnum's
@@ -5436,6 +5443,38 @@ stages = [
   them out, starts no cycle and ends needing you, saying so. `magnum fix --decide <thread>="<the other option>"`
   takes a default's thread once the loop ended, though Magnum's review found nothing more, and the next fixer
   builds your choice; while the loop runs it is refused with nothing posted, as on a thread the loop holds.
+- **The factory resolves people's reviews.** A colleague's inline threads, review body and change request on your
+  own PR are the fixer's work: it fixes each, or answers it with its reason. What still comes to you is a real
+  call, which the fixer lists under `Needs you` (a reversal of one of your decisions, new storage, two reviewers
+  who disagree), the calls on a loop's own end (the local review's cap, a merge held for your y, a conflict with
+  the parent), and what a loop's final cycle left you: a cycle whose last turn went out with its push and reply
+  lines and whose report was read and settled hands, as before, every item of its file it left unanswered, a
+  bot's summary it judged to ask for nothing included (seen, it drops out). A cycle that ended for a cause hands
+  nothing: its local review did not finish (twice) or was refused with no run again, its fixer failed, timed out
+  or did not start, its report did not fit the skill, its push failed or was not confirmed, a held turn pushed,
+  the fixer reported a checkout not at the prompt's head, a handed merge was held or refused, or you stopped the
+  loop. The fixer's own report of that cycle is not its last word, so the other reviewers' items stay its work:
+  the end's words say "the other reviewers' items stay the fixer's: the next loop works them" and name the
+  fixer's held HEAD when its commits stay unpushed (`the fixer's held HEAD is <sha7>`, kept by the checkout's
+  guard for a pick by hand; the next loop redoes the work from the PR's head). Each cycle's end is recorded in its
+  entry of `cycles.json` in the PR's folder (`final`, `local`, `failed`, `unconfirmed`, `head`, `merge`,
+  `stopped` or `ended`, with the keys a final end hands), because a later loop at the same head writes its files
+  over the ones beside an earlier report; a later stop never changes an earlier cycle's final end. Autofix may then
+  start a new loop on those items at once: it is bounded as before, by the loop's attention while magnum's row
+  carries it, else by `autofix_max_loops` (3 loops in 24 hours). A local round that did not finish (refused, an
+  error, a time-out, blocked, a result that does not parse) runs again once, on the same head with the fixer's
+  commits, as the same round ("round 1 of the fix's local review runs again (review unavailable (error))"); after a
+  refusal it runs once the factory's mark is written, without the refused kind and with the fallback judge
+  ("… runs again without Codex, which refused it: the PR is flagged"), with the flag's one alert. Only a run
+  again that does not finish either ends the loop needing you. A round cut by your stop, a drain or a release is
+  not run again. No change request of a colleague's waits for you by pushback on a PR the factory fixes: the
+  fixer works it, and answers again with its reason when they push back. The stalemate's bound stays: a thread
+  the fixer answered twice whose reviewer answered again, and one a fixer resolved, wait for you. The factory
+  screen's row of a loop at work and `magnum factory status` (`fix <ref>: …`, `fixes` in its JSON) name what its
+  fixers work and what a final cycle left you ("; 6 items for its fixer, 1 left to you"). On its first look at a
+  PR, this build re-opens once what an earlier build's loops handed at such an end within 14 days
+  (`fix.reopened`), and only what was handed since the PR's records were imported: what Magnum handed before
+  a handover, a second one included, stays as it was.
 - **A colleague's change request.** A fixer of the factory's that judged a person's review body (one that requests
   changes or comments) to ask for nothing beyond its review's inline threads writes `no reply: asks for nothing`
   in its report, and the loop keeps that judgment by the review's id, for the text it read. Under `autofix =

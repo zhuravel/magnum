@@ -640,6 +640,10 @@ func (e *Engine) stopFix(ctx context.Context, pr PRRef) (string, error) {
 	}
 	e.clearParkDebt(w) // fix_park.go: the park an earlier end owed is made
 	settling := w.Phase == registry.PRWorkHeld && e.settleDue(w)
+	stay := "" // fix_open_loops.go: the cycle you stopped hands nothing, recorded before the phase moves; a final one stands
+	if began := w.Phase != registry.PRWorkQueued || w.Cycle > 1; began {
+		stay = othersStay(e.endOpenFixCycles(w, e.loopOf(w).StartedAt, cycleEndStopped))
+	}
 	if err := e.reg.UpdatePRWork(ctx, w.ID, []string{w.Phase}, registry.PRWorkIdle, nil); err != nil {
 		return "", err
 	}
@@ -700,7 +704,7 @@ func (e *Engine) stopFix(ctx context.Context, pr PRRef) (string, error) {
 	if !released {
 		answer += "; its checkout goes once nothing holds it"
 	}
-	what, answer = what+held+cleared, answer+cleared // the hold is said in the event, the verdict and the status
+	what, answer = what+stay+held+cleared, answer+stay+cleared // the hold is said in the event, the verdict and the status
 	e.event(ctx, w.TaskID, "fix.stopped", registry.PhaseInfo, what)
 	return answer, nil
 }

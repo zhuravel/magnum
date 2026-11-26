@@ -114,9 +114,8 @@ type openCand struct {
 // the needs it decided, the waits of a loop it would start (LoopWaits),
 // the PR's read fingerprint (openPrint), what a loop beside your calls
 // would carry of them (beside: besideCarry), this tick's read of GitHub
-// (read; nil when none was made), whether the waited reviewers changed
-// from a hand-off (seeded: SeedWaited), and the step's batch of Actions
-// calls (acts: nil until the CI hooks ask one; fix_open_runs.go). The hooks
+// (read; nil when none was made), and the step's batch of Actions calls
+// (acts: nil until the CI hooks ask one; fix_open_runs.go). The hooks
 // change it in memory; the step writes it once, at its end (lookWrite).
 // again marks the decision a queued fix of the look's makes again at its
 // start (lookStands): no read of GitHub, no check of the base and no write.
@@ -138,12 +137,23 @@ type lookStep struct {
 	fp          string
 	beside      []fixwork.FixCarry
 	read        *externalRead
-	seeded      bool
 	acts        *ciBatch
 }
 
 // decide decides the verdict on the step's facts (fixwork.DecideOpen).
 func (s *lookStep) decide() { s.v, s.work, s.needs = fixwork.DecideOpen(s.f) }
+
+// factoryLedger is a copy of l as the factory's fix lane reads and writes
+// it (fixwork.Ledger.Resolves; DECISIONS "The factory resolves people's
+// reviews"): its fixers resolve people's reviews, so no change request
+// waits for you by pushback, and the reviewers a ledger of magnum's, or of
+// an earlier build of the factory, remembered as waiting (Waited) are
+// dropped. The look writes it at its first step on the PR.
+func factoryLedger(l fixwork.Ledger) fixwork.Ledger {
+	c := l.Clone()
+	c.Resolves, c.Waited = true, nil
+	return c
+}
 
 // lookPass is what the look reads once per tick (MagnumFixes.LookPass):
 // the watches' poll records and magnum's pauses that ended; none when the
@@ -246,15 +256,19 @@ func (e *Engine) lookPassOf(ctx context.Context, owners []string, now time.Time)
 }
 
 // lookOpenPR is the look's step on one PR, in the engine's lookOpen's
-// order: the facts and the read, the 24-hour prune of Starts, lookLift,
-// openPrune, SeedWaited and the spell, the decision, the CI and runs hooks
-// (each followed by the decision again), the acts' hooks, NoteWaited and
-// LoopWaits, lookStart, and the write.
+// order: the facts and the read, the repair of what an earlier build's
+// loops handed at an end for a cause (once: lookRepair), the 24-hour prune
+// of Starts, lookLift, openPrune and the spell, the decision, the CI and
+// runs hooks (each followed by the decision again), the acts' hooks,
+// LoopWaits, lookStart, and the write. The step's ledger is the factory's
+// (factoryLedger): its fixers resolve people's reviews, so no reviewer
+// waits by pushback (the engine's SeedWaited and NoteWaited note nothing
+// there).
 func (e *Engine) lookOpenPR(ctx context.Context, c *openCand, pass lookPass, reads *int) {
-	s := &lookStep{c: c, l: c.in.w.Ledger.Clone()} // the step changes it in place, and lookWrite compares it with the one read
-	defer s.endActs()                              // fix_open_runs.go: no token outlives the step
+	s := &lookStep{c: c, l: factoryLedger(c.in.w.Ledger)} // the step changes it in place, and lookWrite compares it with the one read
+	defer s.endActs()                                     // fix_open_runs.go: no token outlives the step
 	e.lookFacts(ctx, s, pass, reads)
-	now := s.f.Now
+	e.lookRepair(ctx, s) // fix_open_repair.go: once, what an earlier build's loops handed at an end for a cause
 	s.pruneStarts()
 	e.lookLift(ctx, s) // fix_open_needs.go
 	e.lookDecide(s)
@@ -273,8 +287,7 @@ func (e *Engine) lookOpenPR(ctx context.Context, c *openCand, pass lookPass, rea
 	case s.v.Dispatch && e.lookDispatch(ctx, s): // fix_open_runs.go
 		s.decide()
 	}
-	s.endActs()                  // fix_open_runs.go: the batch's token is released before a fixer starts
-	s.l.NoteWaited(s.needs, now) // a change request their reviewers make from now on waits for you
+	s.endActs() // fix_open_runs.go: the batch's token is released before a fixer starts
 	s.waits = s.l.LoopWaits(s.f.Items, s.needs)
 	e.lookStart(ctx, s) // fix_open_start.go
 	e.lookCalls(ctx, s) // fix_look_calls.go: the calls the raise names
@@ -290,17 +303,19 @@ func (s *lookStep) pruneStarts() {
 
 // lookDecide is the step's decision on its facts (lookOpenPR, and a queued
 // fix's at its start, lookStands): a whole read prunes the handed and raised
-// keys, pushback counts from a loop's hand-off (SeedWaited), the spell of
-// activity moves on, rule 11's CI fix facts are read from the PR work's CI
-// record, and fixwork.DecideOpen decides.
+// keys, pushback counts from a loop's hand-off (SeedWaited: nothing in the
+// factory's ledger, which Resolves; the compare's second decision, on
+// magnum's ledger as imported, seeds as magnum's look does, which tells
+// the differences its pushback rule makes: pushbackExplains), the spell of
+// activity moves on, rule 11's CI fix
+// facts are read from the PR work's CI record, and fixwork.DecideOpen
+// decides.
 func (e *Engine) lookDecide(s *lookStep) {
 	now, pr := s.f.Now, s.f.PR
 	if s.f.Whole && !s.f.Failed && len(s.f.Cut) == 0 {
 		openPrune(&s.l, s.f.Items)
 	}
-	waited := maps.Clone(s.l.Waited)
-	s.l.SeedWaited(s.f.Items) // pushback counts from the loop's hand-off, however late the look reads it
-	s.seeded = !maps.Equal(waited, s.l.Waited)
+	s.l.SeedWaited(s.f.Items) // the compare's decision on magnum's ledger: pushback counts from the loop's hand-off, however late the look reads it
 	gap := max(s.f.Settle.Quiet, fixwork.OpenStalePolls*e.cfg.Daemon.PollInterval.Duration)
 	s.l.Spell = s.l.Spell.Next(pr, s.f.Settle.Quiet, gap, now, s.f.Fix != nil || s.f.FixBad || s.f.Held != "")
 	reviewed := time.Time{}
@@ -540,7 +555,7 @@ func (e *Engine) lookWrite(ctx context.Context, s *lookStep) {
 	before, err1 := json.Marshal(w.Ledger)
 	after, err2 := json.Marshal(s.l)
 	if err1 == nil && err2 == nil && !bytes.Equal(before, after) {
-		worked := ledgerWorked(w.Ledger, s.l, s.seeded)
+		worked := ledgerWorked(w.Ledger, s.l)
 		if err := e.reg.UpdatePRWork(ctx, w.ID, nil, "", func(u *registry.PRWorkUpdate) {
 			u.Ledger(s.l)
 			if worked {
@@ -576,17 +591,17 @@ func (e *Engine) lookWrite(ctx context.Context, s *lookStep) {
 // ledgerWorked reports whether the ledger's change from before to after is
 // a memory of the factory's work, which marks the PR worked (worked_at): a
 // key handed, a review worked on, a head the factory pushed, a key raised
-// or a start added, or a waited reviewer written from a hand-off (seeded:
-// SeedWaited). A change of the read's cache alone (the read, the base
+// or a start added. A change of the read's cache alone (the read, the base
 // check, the spell, the approval's count, the failed reads, the waits and
-// refusals, and the waited reviewers NoteWaited writes, which are the
-// read's) does not, nor does a prune: else the first look at a flipped PR
-// would mark it worked, and it could never go back to magnum.
-func ledgerWorked(before, after fixwork.Ledger, seeded bool) bool {
+// refusals), the factory's own switch (Resolves, with the waited reviewers
+// a ledger of magnum's held, factoryLedger) does not, nor does a prune:
+// else the first look at a flipped PR would mark it worked, and it could
+// never go back to magnum.
+func ledgerWorked(before, after fixwork.Ledger) bool {
 	grew := func(old, cur []string) bool {
 		return slices.ContainsFunc(cur, func(k string) bool { return !slices.Contains(old, k) })
 	}
-	return seeded || grew(slices.Collect(maps.Keys(before.Handed)), slices.Collect(maps.Keys(after.Handed))) ||
+	return grew(slices.Collect(maps.Keys(before.Handed)), slices.Collect(maps.Keys(after.Handed))) ||
 		grew(before.Reviews, after.Reviews) || grew(before.FixerHeads, after.FixerHeads) || grew(before.Raised, after.Raised) ||
 		slices.ContainsFunc(after.Starts, func(at time.Time) bool { return !slices.ContainsFunc(before.Starts, at.Equal) })
 }

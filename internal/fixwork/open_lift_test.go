@@ -128,6 +128,56 @@ func TestAPushbackKeyMarksTheReviewersLaterChangeRequestsWaiting(t *testing.T) {
 	}
 }
 
+// A ledger that Resolves (the factory's: its fixers resolve people's
+// reviews) keeps no change request waiting by pushback, whatever Waited
+// holds: the reviewer's later change request is work, no hand-off seeds and
+// no need notes a waited reviewer, a loop's waits (LoopWaits, LastReadWaits)
+// hold no pushback key, and WaitKeys drops the ones a loop's record kept, so
+// no cycle's file marks the change request. What still waits for you is the
+// same as in a ledger of magnum's: an item a loop was handed, a thread a
+// fixer resolved and one the fixer answered twice whose reviewer answered
+// again (the stalemate's bound). Mutant: pushback without the switch.
+func TestALedgerThatResolvesHoldsNoChangeRequestByPushback(t *testing.T) {
+	since := openNow.Add(-time.Hour)
+	later := Item{Key: "remark:9002", Class: ClassPerson, Kind: ItemReview, URL: prPage + "#pullrequestreview-9002", By: "rev-ann", ChangesAt: openNow.Add(-time.Minute)}
+	handed := personThread(4100)
+	handed.By = "rev-ann"
+	resolved, twice := personThread(4200), personThread(4300)
+	resolved.Resolved, twice.FixerReplies = true, 2
+	key := "changes:rev-ann@" + strconv.FormatInt(since.UnixNano(), 10)
+	f := idleFacts()
+	f.Items = []Item{later, handed, resolved, twice}
+	f.Ledger.Resolves = true
+	f.Ledger.Waited = map[string]time.Time{"rev-ann": since} // an earlier build's memory
+	f.Ledger.Handed = map[string]time.Time{handed.Key: since}
+	work, needs := SortOpen(f.Items, f.Ledger)
+	if !slices.Equal(itemKeys(work), []string{later.Key}) || !slices.Equal(itemKeys(needs), itemKeys([]Item{handed, resolved, twice})) {
+		t.Errorf("work %v, needs %v; want the change request as work, the handed, resolved and twice-answered threads waiting", itemKeys(work),
+			itemKeys(needs))
+	}
+	l := Ledger{Resolves: true, Handed: map[string]time.Time{handed.Key: since}}
+	l.SeedWaited([]Item{handed})
+	l.NoteWaited([]Item{handed, resolved}, openNow)
+	if len(l.Waited) != 0 {
+		t.Errorf("waited = %v after a seed and a note, want none", l.Waited)
+	}
+	l.Waited = map[string]time.Time{"rev-ann": since}
+	l.Read.Others = []Item{later, handed}
+	if keys := l.LoopWaits(f.Items, []Item{handed}); !slices.Equal(keys, []string{handed.Key}) {
+		t.Errorf("loop waits = %v, want the handed thread's key alone", keys)
+	}
+	if keys := l.LastReadWaits(); !slices.Equal(keys, []string{handed.Key}) {
+		t.Errorf("last read waits = %v, want the handed thread's key alone", keys)
+	}
+	kept := []string{handed.Key, key}
+	if got := l.WaitKeys(kept); !slices.Equal(got, []string{handed.Key}) || len(kept) != 2 {
+		t.Errorf("wait keys = %v (of %v), want the pushback key dropped from a copy", got, kept)
+	}
+	if got := (Ledger{}).WaitKeys(kept); !slices.Equal(got, kept) {
+		t.Errorf("a ledger of magnum's: wait keys = %v, want %v as they are", got, kept)
+	}
+}
+
 // A ledger's clone shares nothing with it: the factory's look changes its
 // step's ledger in place (a prune, a seed, a request's answer, an alert)
 // and compares it with the one it read before it writes, so a change made

@@ -41,7 +41,11 @@ package factory
 //     fixer) writes the factory's mark first, then asks magnum to flag the
 //     PR (engine.ReqCodexFlag, by "the factory", with the refused kind,
 //     role, run and head), its request's id kept in the mark so a restart
-//     sends none twice, and only then ends the round (refusedLocal). The
+//     sends none twice, and only then ends the round, which runs again once
+//     without the refused kind (refusedLocal, fix_local.go's rerunLocal). A
+//     mark the registry does not take ends nothing and asks nothing: the
+//     round stays undecided, so its loop holds the PR and runs nothing on
+//     it, and the next tick decides it again (fail closed). The
 //     mark goes once magnum's flag of the PR reads back: from then on
 //     magnum's flag rules, and `magnum codex-flag clear` lifts it. A
 //     request magnum refused keeps the mark, and the work needs you.
@@ -66,7 +70,8 @@ package factory
 //     flagged or marked PR are marked never for Codex (markCodexNever), the
 //     marks' requests and the tasks' are sent or read, and a fix cycle's
 //     local round that runs a role of a kind that went off since it started
-//     is cancelled: it runs again without that kind.
+//     is cancelled: it runs again without that kind, as its one rerun
+//     (fix_local.go: offRerun).
 
 import (
 	"cmp"
@@ -830,29 +835,53 @@ func (e *Engine) magnumHas(ctx context.Context, refs []PRRef) map[PRRef]bool {
 	return out
 }
 
-// refusedLocal ends round p of PR work w's cycle (turn t, local review lc,
+// refusedLocal takes round p of PR work w's cycle (turn t, local review lc,
 // the round's record at, round `round` of the cycle), which its provider
 // refused (res: pipeline.OutcomeRefused): the factory's mark first, then
 // magnum is asked to flag the PR (markCodex), then the round's cycle ends
-// unavailable and the loop needs you, the fixer's commits unpushed, in the
-// flag's words, whose end's alert is the refusal's one toast. A mark that
-// cannot be written ends nothing: the next tick decides the round again.
+// unavailable, and the round runs again once (rerunLocal: DECISIONS "The
+// factory resolves people's reviews", amending CF7), only now that the
+// mark is in the registry, so the one check runs no role of the refused
+// kind and the fallback judges; the refusal's one toast says so. Its run
+// again refused too, or a round that left the checkout at another head
+// (moved), end the loop needing you, the fixer's commits unpushed, in the
+// flag's words. A mark the registry does not take decides nothing (fail
+// closed): no end of the round's cycle, no stop, no run again and no
+// request to magnum, whose id would have no mark to live in; the round
+// stays undecided, so its loop holds the PR, nothing pushes and no role
+// runs on it, and the next tick decides it again, its mark first. An end
+// there would leave neither the mark nor, should magnum's request fail
+// too, a flag to keep the kind off the PR's next loops.
 func (e *Engine) refusedLocal(ctx context.Context, w registry.PRWork, t fixerTurn, lc cycleLocal, at *localPass, p localPass,
-	res evalrun.LocalResult, round int) {
+	res evalrun.LocalResult, round int, moved bool) {
 	kind := cmp.Or(res.Refused, config.KindCodex)
 	m := fixwork.CodexMark{Kind: kind, Role: res.RefusedRole, Run: res.RefusedRun, Head: p.Head, Detail: textx.Clip(roundError(res.Error), 300),
 		At: e.now().UTC()}
 	if err := e.markCodex(ctx, w, m); err != nil {
-		e.fixNote(ctx, w, "codex flag: mark", "the refused local round's mark cannot be written ("+textx.Clip(textx.FirstLine(err.Error()), 200)+
-			"): the next tick decides the round again")
+		e.fixNote(ctx, w, "codex flag: mark", fmt.Sprintf("round %d of the fix's local review was refused, and the factory's mark on the "+
+			"PR's work cannot be written (%s): the round stays undecided and nothing runs on the PR; the next tick decides it again", round,
+			textx.Clip(textx.FirstLine(err.Error()), 200)))
 		return
 	}
 	if !e.endLocalCycle(ctx, w, at, p.Head, registry.ExitUnavailable) {
 		return
 	}
-	t = e.settleLocal(ctx, w, t, lc)
-	e.stopLocal(ctx, w, t, fmt.Sprintf("fix: %s; round %d of the fix's local review was refused, so the fixer's commits are not pushed",
-		refusedWords(kind), round))
+	stop := ""
+	switch {
+	case moved:
+		stop = "it left the checkout at another head than the fixer's " + textx.ShortSHA(p.Head)
+	case at.Rerun:
+		stop = "it had run again once already"
+	}
+	if stop != "" {
+		t = e.settleLocal(ctx, w, t, lc)
+		e.stopLocal(ctx, w, t, fmt.Sprintf("fix: %s; round %d of the fix's local review was refused, and %s: the fixer's commits are not pushed",
+			refusedWords(kind), round, stop))
+		return
+	}
+	who := agents.KindName(kind)
+	e.alert(ctx, w.TaskID, fmt.Sprintf("%s: %s; round %d of the fix's local review runs again without %s", workKey(w), refusedWords(kind), round, who))
+	e.rerunLocal(ctx, w, t, lc, at, round, "without "+who+", which refused it: the PR is flagged")
 }
 
 // workRefused takes a refusal of an agent of a PR's work that the observe
@@ -1009,6 +1038,7 @@ func (e *Engine) cancelOffRounds(ctx context.Context) {
 			continue
 		}
 		role, _ := e.cfg.RoleByNameOrAlias(nil, r.roles[i])
+		r.off = e.refusal(o, role) // fix_local.go: the round's one rerun (offRerun)
 		r.stopped.Store(true)
 		r.cancel()
 		e.event(ctx, 0, "fix.local_round", registry.PhaseInfo, fmt.Sprintf("%s#%d: round %d of the fix's local review (PR work %d) is cancelled: %s; "+

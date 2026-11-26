@@ -389,8 +389,8 @@ func (e *Engine) lookStands(ctx context.Context, w registry.PRWork) startRefusal
 		idle = withoutQueued(idle)
 	}
 	c := openCand{in: e.lookInputOf(idle), watch: watch, look: look}
-	s := &lookStep{c: &c, l: idle.Ledger.Clone(), again: true} // its prune and seed change the copy alone: it writes nothing
-	reads := openReadsPerTick                                  // no read of GitHub
+	s := &lookStep{c: &c, l: factoryLedger(idle.Ledger), again: true} // its prune changes the copy alone: it writes nothing
+	reads := openReadsPerTick                                         // no read of GitHub
 	e.lookFacts(ctx, s, e.lookPassOf(ctx, []string{watch.Owner}, e.now()), &reads)
 	s.pruneStarts()
 	e.lookDecide(s)

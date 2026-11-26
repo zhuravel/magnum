@@ -258,6 +258,9 @@ type localRound struct {
 	repo     string
 	pr       int
 	roles    []string
+	// off is why the tick cancelled a fix round for a kind off its PR's work
+	// (cancelOffRounds, on the tick's goroutine): its one rerun (offRerun).
+	off string
 }
 
 func (r *localRound) ended() bool {

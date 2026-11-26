@@ -249,8 +249,24 @@ type Ledger struct {
 	// items waited for the author, with when the first began to: a loop's
 	// hand-off of it (seedWaited), else the look that first saw it wait
 	// (noteWaited). A change request of theirs since waits for the author
-	// too (pushback).
+	// too (pushback). Never in a ledger that Resolves.
 	Waited map[string]time.Time `json:"waited,omitempty"`
+	// Resolves says the ledger is the factory's, whose fixers resolve
+	// people's reviews (DECISIONS "The factory resolves people's reviews"):
+	// no change request waits for the author by pushback. Waited is never
+	// seeded or noted (SeedWaited, NoteWaited), pushback is false, neither
+	// LoopWaits nor LastReadWaits gives a pushback key, and WaitKeys drops
+	// the ones a loop's record kept. What still waits for the author is
+	// what a loop's final cycle handed (Handed), a thread a fixer resolved,
+	// and one the fixer answered twice whose reviewer answered again: the
+	// stalemate's bound, for people and bots alike (SortOpen). Unset in a
+	// ledger of magnum's, whose look keeps its pushback rule.
+	Resolves bool `json:"resolves,omitempty"`
+	// Repaired says the factory's look re-opened, once, the other
+	// reviewers' items an earlier build of its loops handed at an end for a
+	// cause (the factory's fix_open_repair.go); unset in a ledger of
+	// magnum's.
+	Repaired bool `json:"repaired,omitempty"`
 	// Cycles is the last of the factory's fix cycles on the PR (the
 	// sequence of its cycles record) that the factory's look read for the
 	// loops that ended: the factory's own cursor, beside Cursor (an id in
@@ -460,9 +476,10 @@ func (l Ledger) leftToAuthor(it Item) bool {
 // changes made after one of that reviewer's items began to wait for the
 // author (PushedBack): they push back on the author's answer, or ask
 // again, which only the author can settle. Their plain comment is no
-// pushback: it is an item of its own, never handed, so work.
+// pushback: it is an item of its own, never handed, so work. Never in a
+// ledger that Resolves: the factory's fixer works the change request.
 func (l Ledger) pushback(it Item) bool {
-	return it.Class == ClassPerson && PushedBack(l.Waited, it.By, it.ChangesAt)
+	return !l.Resolves && it.Class == ClassPerson && PushedBack(l.Waited, it.By, it.ChangesAt)
 }
 
 // PushedBack reports whether a change request by by whose latest word
@@ -514,9 +531,13 @@ func PushbacksOf(keys []string) map[string]time.Time {
 // LoopWaits are the FixState.Waits of a loop the look starts beside needs:
 // the keys of needs and of the items it would wait for you on that their
 // reviewer accepted (acceptedWaits), then a pushback key for each reviewer
-// of Waited (pushbackKey), sorted.
+// of Waited (pushbackKey), sorted; none of those in a ledger that
+// Resolves.
 func (l Ledger) LoopWaits(items, needs []Item) []string {
 	keys := waitsOf(append(slices.Clone(needs), acceptedWaits(items, l)...))
+	if l.Resolves {
+		return keys
+	}
 	var pushbacks []string
 	for by, since := range l.Waited {
 		pushbacks = append(pushbacks, pushbackKey(by, since))
@@ -525,12 +546,24 @@ func (l Ledger) LoopWaits(items, needs []Item) []string {
 	return append(keys, pushbacks...)
 }
 
+// WaitKeys are keys, a loop's FixState.Waits, as the ledger has its loops'
+// files mark them (ExternalItems.Waiting): without their pushback keys in a
+// ledger that Resolves (a loop's record of an earlier build may hold
+// some), keys as they are otherwise.
+func (l Ledger) WaitKeys(keys []string) []string {
+	if !l.Resolves {
+		return keys
+	}
+	return slices.DeleteFunc(slices.Clone(keys), func(k string) bool { return strings.HasPrefix(k, pushbackPrefix) })
+}
+
 // LastReadWaits are the FixState.Waits of a loop that starts outside the
 // look (a CI fix by hand, fix_ci.go): loopWaits over the other reviewers'
 // items of the look's last read (Read.Others), seeded and sorted as the
 // look seeds and sorts them (seedWaited, SortOpen) on a copy of l's
 // reviewers, so its next cycles leave alone what a loop the look starts
-// would. The key of an item that moved since that read marks nothing.
+// would. The key of an item that moved since that read marks nothing. A
+// ledger that Resolves seeds nothing and gives no pushback key.
 func (l Ledger) LastReadWaits() []string {
 	l.Waited = maps.Clone(l.Waited)
 	l.SeedWaited(l.Read.Others)
@@ -544,8 +577,12 @@ func (l Ledger) LastReadWaits() []string {
 // saw that loop end). Their change requests since are pushback from the
 // first look whose read shows the item, though a reply magnum had not
 // re-decided, a low budget or failed reads kept the look from seeing it
-// wait before; one made while that loop ran stays work.
+// wait before; one made while that loop ran stays work. A ledger that
+// Resolves seeds nothing.
 func (l *Ledger) SeedWaited(items []Item) {
+	if l.Resolves {
+		return
+	}
 	for _, it := range items {
 		if at, ok := l.Handed[it.Key]; ok {
 			l.waitedFrom(it, at)
@@ -557,8 +594,11 @@ func (l *Ledger) SeedWaited(items []Item) {
 // of the person's items of needs, which wait for the author (a thread a
 // fixer resolved, never handed, too). A reviewer stays there for the PR's
 // life: an approval of theirs and a new change request can come in one
-// read.
+// read. A ledger that Resolves notes nothing.
 func (l *Ledger) NoteWaited(needs []Item, now time.Time) {
+	if l.Resolves {
+		return
+	}
 	for _, it := range needs {
 		l.waitedFrom(it, now)
 	}
