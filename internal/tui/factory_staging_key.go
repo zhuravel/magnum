@@ -89,9 +89,7 @@ func (m *factoryModel) raiseHeldPlan(row int64, key, why string) (cmd tea.Cmd, h
 		return nil, false
 	case why != "":
 		h := m.bar.unhold(i)
-		text := planDropText(h.q, "dropped", why)
-		m.bar.log.add(logEntry{at: m.now(), what: h.q.label, text: text})
-		return m.note(text), true
+		return m.note(m.bar.dropPlan(h.q, "dropped", why)), true
 	case m.bar.busy != "":
 		return m.bar.show("wait: "+m.bar.busy+" runs", factoryFlashWait), true
 	}

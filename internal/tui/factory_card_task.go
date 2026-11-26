@@ -17,7 +17,7 @@ import (
 )
 
 func (p *cardPainter) task(c TaskCard, height, scroll int) (string, int) {
-	p.f.Spinner = c.Spinner
+	p.f.Spinner, p.askKeys = c.Spinner, c.askKeys
 	facts := []string{c.Branch, c.PR, c.Copy}
 	if c.Repo != "" { // the repository and its PR first: "example/talkable #4530"
 		facts = []string{strings.TrimSpace(c.Repo + " " + c.PR), c.Branch, c.Copy}

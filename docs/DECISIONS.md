@@ -35756,6 +35756,46 @@ skill versions); people add theirs to the sections before it, at the end of the 
   `TestTheLiveRepairDecidesQAFromTheWalkThatStopped` and
   `TestAQAStopTheLiveRepairCannotTakeStaysYours` in internal/factory; the rows that pinned the old words now want the
   why, and `TestTheWalkerGetsTheBrowserTheRunAndTheAcceptanceChecks` the prompt's words on the cap.
+- **A plan's question on the factory screen is never lost to a stray key or a refresh** (2026-11-26, the operator's
+  live case: "IMO tui lacks visibility of what's happening, and hence I don't trust it much"; he approved the
+  screen-visibility design's parts in order, this is its B4.1; reverses, for a plan's question, "any other key
+  cancels" in "The factory screen is its own screen over a narrow adapter" and the plan's question dropped by
+  `cardGone`, `rebind` and `rebindReady`). He pressed `E` on a PR, the plan answered 15 s later while the cursor was
+  on another row, the question was held out of sight and dropped after 10 minutes, nothing deployed, and nothing
+  said why. A plan's question that did go up died on any key but `y`, `j` and `k` included (which did not even move),
+  thrown away with a 5-second note the action log never kept, and `!` drew the plan's own run as a green ✓, which
+  read as a deploy done.
+  - *The keys.* While a plan's question is up (`E`'s, `P`'s, `c`'s, `enter`'s on a call card's recap), only `y` runs
+    it. `n`, `N` and `esc` drop the plan (`factoryBar.key`, `dropsPlan`): the footer and the action log say
+    `<label>: dropped, you said no; nothing was run (<key> plans again)`. Any other key holds it again
+    (`factoryBar.hold`, which keeps the time its plan answered, so its 10 minutes run on, and keeps the list oldest
+    first) and is not taken: the screen handles it as without a question (`answerKey`), so `j` and `k` move, `E` on
+    its row asks it again at once, `enter` opens the card, `q` quits. The footer names the keys of a plan's question
+    (`planConfirmKeys`: `y confirms, n drops it, any other key keeps it`, or `y confirms, n drops it` where the long
+    form does not fit; `confirmLineAs` tries the forms in turn, and the cards take them as `askKeys`). Every other
+    question keeps its rule: `y` runs it, any other key cancels it.
+  - *A refresh and a click.* `factoryBar.cancel`, which a click while a question waits, `rebind` (the call card's
+    questions at a new revision), `rebindReady` and `cardGone` call, holds a plan's question again instead of
+    cancelling it, and says nothing (the rule's marker says it is held). `dropHeld` runs right after each update, so a
+    plan whose row left home or whose PR is no longer open, merged or closed is dropped then with those words, as a
+    held one always was. `cardGone` now takes the question down on your PR's card too, once its row left home (it
+    stayed up on home before).
+  - *The action log.* A plan's own run that answered with a question is logged with the plan's state
+    (`logEntry.plan`, `planWaits`): `◷ … Plan the staging deploy of PR-12345 · plan answered: waits for your y` in the
+    waiting mark, until the `y` (`you said y`) or the drop (`dropped, <why>`, `taken down, the plan waited 10 min`),
+    then in a dim dash, never ✓: what it planned did not run. `ActionLog.add` returns the entry's id, which the
+    plan's question keeps (`factoryQuestion.logID`) for `ActionLog.endPlan`; every drop goes through
+    `factoryBar.dropPlan`, which logs its words and ends the plan's entry. A plan of replies replaced because you
+    changed them says `dropped, you changed the replies`.
+  Rejected: `n` and `esc` holding the plan as well (a no would then never drop anything, and the held list would
+  fill); a held-again plan taking a new 10 minutes (the daemon's wait runs from the plan's answer, and P's `y` binds
+  nothing of its plan); dropping a plan's question on a refresh that keeps its row and PR (the operator lost the
+  deploy exactly so). Tests, failing first: `TestAMoveKeyOnAPlansQuestionHoldsItAgain` (mutant: today's cancel, and
+  a hold that resets the plan's time), `TestNOrEscDropsAPlan` (mutant: `n` holding the plan),
+  `TestTheLogNeverTicksAPlan` (mutant: today's ✓) and `TestARefreshThatRebindsTheCardHoldsThePlansQuestionAgain`
+  (mutant: `cancel` dropping a plan's question) in internal/tui; `TestFactoryEOnAHomeRowChoosesTheEnvsThenDeploysAfterThePlan`
+  now wants `n`'s drop words, and `TestTheMenuListsFixCIAndAsksTheSameQuestion` the held plan asked again with no
+  second plan after a click.
 
 ## Learned rules
 

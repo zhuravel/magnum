@@ -170,7 +170,8 @@ var factoryKeyHelp = []struct {
 // then the words.
 func (m factoryModel) helpContent(w int) []string {
 	width := max(w-6, 20)
-	lines := []string{m.st.Title.Render("Keys"), m.st.Dim.Render("y only confirms: any other key cancels a question.")}
+	lines := []string{m.st.Title.Render("Keys"), m.st.Dim.Render("y only confirms: any other key cancels a question."),
+		truncate(m.st.Dim.Render("A plan's question (E P c, enter on a recap): n or esc drops it; any other key holds it and acts as usual."), width)}
 	for _, sec := range factoryKeyHelp {
 		lines = append(lines, "", m.st.Section.Render(sec.title))
 		for _, h := range sec.keys {

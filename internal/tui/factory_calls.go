@@ -243,7 +243,7 @@ func (m *factoryModel) planReplies(c QuestionCard) tea.Cmd {
 		return m.note("no reply to post: answer a call first")
 	}
 	if i := m.bar.heldOf(&planOf{row: task, key: "enter"}); i >= 0 && !maps.Equal(m.bar.held[i].q.follow.sent, f.sent) {
-		m.bar.unhold(i) // a plan of other replies: these are planned anew
+		m.bar.log.endPlan(m.bar.unhold(i).q.logID, "dropped, you changed the replies") // a plan of other replies: these are planned anew
 	}
 	if cmd, held := m.raiseHeldPlan(task, "enter", ""); held {
 		return cmd

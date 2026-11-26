@@ -747,7 +747,9 @@ func (m *factoryModel) loaded(msg factoryDataMsg) tea.Cmd {
 // to a new revision: those to a question it asks again, with the same
 // option, stay; the rest are dropped. The open card's question and mark
 // start over when its revision changed; the command expires the note of a
-// question it drops.
+// question it drops. A plan's question up there (a call card's replies)
+// is held again, never dropped (factoryBar.cancel): enter on the recap
+// asks it again, while it stands.
 func (m *factoryModel) rebind() tea.Cmd {
 	var cmds []tea.Cmd
 	for id, b := range m.batches {
@@ -789,7 +791,7 @@ func (m *factoryModel) rebind() tea.Cmd {
 // it was: a card gone, or drawn again for a new head or new hashes, takes its
 // state with it, and the card on screen starts over unread (no mark, no
 // diff read, shown now), its question dropped (the command expires the
-// note it leaves).
+// note it leaves; a plan's would be held again, factoryBar.cancel).
 func (m *factoryModel) rebindReady() tea.Cmd {
 	var cmds []tea.Cmd
 	for id, rs := range m.readies {
@@ -809,8 +811,11 @@ func (m *factoryModel) rebindReady() tea.Cmd {
 }
 
 // cardGone leaves a decision card the factory no longer shows (the task
-// moved on), unless the action that moved it is still in flight; a question
-// about it is dropped.
+// moved on), unless the action that moved it is still in flight, and the
+// card of your PR once its row left home; a question about it is taken
+// down: a plan's is held again (factoryBar.cancel), and dropHeld, right
+// after, drops it with its words when its row or its PR is gone; any other
+// is cancelled.
 func (m *factoryModel) cardGone() tea.Cmd {
 	if m.inflight != nil && m.inflight.task == m.task {
 		return nil
@@ -824,6 +829,8 @@ func (m *factoryModel) cardGone() tea.Cmd {
 		gone = !ok || cards.Ready == nil
 	case fvTask:
 		if _, onHome := m.row(m.task); m.task < 0 && !onHome { // your PR merged or closed: no card is left
+			m.bar.cancel() // its own note follows
+			m.asked = nil
 			m.goHome()
 			return m.bar.show(m.cardName+" is no longer open", factoryFlashNote)
 		}

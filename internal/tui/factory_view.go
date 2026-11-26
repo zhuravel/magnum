@@ -214,6 +214,9 @@ type factoryPainter struct {
 	// counted are the rows the chips count: every row of home, those the
 	// filter and the scope hide too.
 	counted []FactoryRow
+	// askKeys are the keys a card's question names after its y/N ("" for
+	// confirmKeys): a plan's own (planConfirmKeys).
+	askKeys string
 }
 
 // renderFactory draws the home screen in width cells and at most height

@@ -81,6 +81,7 @@ type ActionLog struct {
 	mu      sync.Mutex
 	entries []logEntry
 	gen     int64 // counts the changes: the frame caches key on it
+	seq     int64 // the last entry's id
 }
 
 // NewActionLog returns an empty log.
@@ -97,21 +98,49 @@ type logEntry struct {
 	// answered is when the daemon answered the last of reqs that the
 	// action left pending; zero while one is pending, or none was.
 	answered time.Time
+	// plan is what became of a plan's own run that answered with a
+	// question (the factory bar's E, P, c and enter on a call card's
+	// recap), after "plan answered: ": planWaits until the y or the drop,
+	// then which of them; "" for any other outcome. A plan's run is never
+	// drawn as done: what it planned has not run.
+	plan string
+	id   int64 // the log's own, from add
 }
+
+// planWaits is a plan's state while its question waits for your y.
+const planWaits = "waits for your y"
 
 func (e logEntry) pending() bool { return slices.ContainsFunc(e.reqs, Request.pending) }
 
 // add records an outcome, dropping the oldest beyond actionLogSize; one
-// with a request still pending goes only when every other has.
-func (l *ActionLog) add(e logEntry) {
+// with a request still pending goes only when every other has. It returns
+// the entry's id, which endPlan takes.
+func (l *ActionLog) add(e logEntry) int64 {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.seq++
+	e.id = l.seq
 	e.reqs = slices.Clone(e.reqs)
 	l.entries = append(l.entries, e)
 	for len(l.entries) > actionLogSize {
 		i := max(slices.IndexFunc(l.entries, func(e logEntry) bool { return !e.pending() }), 0)
 		l.entries = slices.Delete(l.entries, i, i+1)
 	}
+	l.gen++
+	return e.id
+}
+
+// endPlan says what became of the plan whose run is entry id while it
+// waits for your y (words: "you said y", or why it was dropped); nothing
+// for an entry the log no longer keeps, or whose plan ended already.
+func (l *ActionLog) endPlan(id int64, words string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	i := slices.IndexFunc(l.entries, func(e logEntry) bool { return e.id == id })
+	if id == 0 || i < 0 || l.entries[i].plan != planWaits {
+		return
+	}
+	l.entries[i].plan = words
 	l.gen++
 }
 
@@ -282,10 +311,15 @@ func logContent(st styles, g glyphs, entries []logEntry, width int) []string {
 		switch {
 		case e.err != "" || slices.ContainsFunc(e.reqs, func(q Request) bool { return q.State == RequestFailed }):
 			mark, style = g.fail, st.Err
-		case e.pending():
+		case e.pending() || e.plan == planWaits:
 			mark, style = g.queued, st.Warn
+		case e.plan != "": // the plan was answered or dropped: its own run did nothing to tick
+			mark, style = g.dash, st.Dim
 		}
 		head = style.Render(mark) + " " + head
+		if e.plan != "" {
+			head += style.Render(" · plan answered: " + e.plan)
+		}
 		for _, q := range e.reqs {
 			state := q.State
 			if q.pending() {

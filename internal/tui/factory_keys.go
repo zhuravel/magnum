@@ -145,9 +145,17 @@ func (m *factoryModel) seeHomeOf(home bool) tea.Cmd {
 
 // answerKey is a key while a question waits: y runs it, any other key
 // cancels it. On the recap the key then does what it does there (a digit
-// opens its question, esc goes back), and the recap asks again.
+// opens its question, esc goes back), and the recap asks again. A plan's
+// question is dropped only by n or esc; any other key holds it again
+// (factoryBar.key) and then does what it does without a question, so j and
+// k move the cursor and the plan waits for its key on its row.
 func (m *factoryModel) answerKey(msg tea.KeyPressMsg) tea.Cmd {
-	cmd, _ := m.bar.key(msg)
+	cmd, taken := m.bar.key(msg)
+	if !taken { // a plan's question held again: the key acts as usual
+		m.asked = nil
+		m.bar.key(msg) // a failure kept in the footer ends with any key, as without a question
+		return m.viewKey(msg)
+	}
 	if m.bar.busy != "" && m.asked != nil { // y: it runs
 		m.inflight, m.asked = m.asked, nil
 		return cmd
@@ -1029,7 +1037,7 @@ func (m factoryModel) questionCard() (QuestionCard, bool) {
 	c.sending = m.bar.busy != "" && m.inflight != nil && m.inflight.kind == followAnswer
 	c.rule = m.rule()
 	if m.view == fvQuestion || c.Calls != nil { // a task's recap draws its own question; a call card's is its plan's
-		c.Ask = m.bar.question()
+		c.Ask, c.askKeys = m.bar.question(), m.bar.questionKeys()
 	}
 	switch {
 	case len(c.Questions) == 0:
@@ -1493,7 +1501,7 @@ func (m factoryModel) taskCard() TaskCard {
 	}
 	c.Cursor = m.taskCursor(c)
 	c.Spinner = m.anim
-	c.Ask, c.askWrap = m.bar.question(), m.bar.asksWrapped()
+	c.Ask, c.askWrap, c.askKeys = m.bar.question(), m.bar.asksWrapped(), m.bar.questionKeys()
 	c.rule = m.rule()
 	p := newCardPainter(m.viewWidth(), m.st, m.g, m.now())
 	if v := m.pendingRating(); v != 0 && c.Ask == "" {
