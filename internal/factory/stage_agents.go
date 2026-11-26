@@ -1442,7 +1442,10 @@ func (e *Engine) mergeAsked(ctx context.Context, t registry.Task, a registry.Att
 // turn, or whose end fact needs you (why). For a change it names the
 // stage's cap: a recheck (recheckFailed) checks a role this run of the
 // stage failed, and your retry rebuilds the stage, whose end of the turn
-// (fixOrWait) names the cap your retry at the cap set.
+// (fixOrWait) names the cap your retry at the cap set. A file that is not
+// valid is named with why, as its nudge said it (noValidWhy): "the fx-qa
+// agent wrote no valid qa/1-abc1234/verdict.json: page P1: probe … is not
+// the factory's probe of this run: …".
 func noValidFile(r *stageRole, p *endProblem) string {
 	switch {
 	case p.operator:
@@ -1452,8 +1455,26 @@ func noValidFile(r *stageRole, p *endProblem) string {
 	case p.change:
 		return changeWait(r, p, fixBudget{max: StageFixTurns})
 	}
-	return "the " + r.runAs.Name + " agent wrote no valid " + p.file
+	what := noValidPrefix(r.runAs.Name, p.file)
+	if why := noValidWhy(p.why); why != "" {
+		what += ": " + why
+	}
+	return what
 }
+
+// noValidWhyRunes clips the why a wait on a file that is not valid names.
+const noValidWhyRunes = 200
+
+// noValidPrefix is the start of the wait of a task whose role wrote no
+// valid file after its nudge: "the fx-qa agent wrote no valid
+// qa/1-abc1234/verdict.json", which every build since the first wrote
+// (an older one wrote it alone, with no why).
+func noValidPrefix(role, file string) string { return "the " + role + " agent wrote no valid " + file }
+
+// noValidWhy is why as such a wait names it: on one line, masked
+// (scrub.Text: the why may quote an error that names a file or a host),
+// at most noValidWhyRunes runes.
+func noValidWhy(why string) string { return textx.Clip(oneLine(scrub.Text(why)), noValidWhyRunes) }
 
 // ledgerRun reports whether runID is a run of role r in attempt a that the
 // ledger holds (a fresh session the watchdog started gets a run of its

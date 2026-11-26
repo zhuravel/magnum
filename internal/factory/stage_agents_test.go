@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
@@ -1019,8 +1020,28 @@ func TestAQuestionsGateIsNeverSkippedByWidth(t *testing.T) {
 	}
 }
 
+// A wait on a file that is not valid names why on one line, masked, and
+// clipped at 200 runes; a problem with no why names the file alone.
+func TestTheWaitOnAFileThatIsNotValidNamesWhyClipped(t *testing.T) {
+	role := &stageRole{runAs: config.Role{Name: "fx-cause"}}
+	token := "ghp_" + strings.Repeat("A1b2", 9)
+	why := "not valid JSON\n(token " + token + ") " + strings.Repeat("x", 400)
+	got := noValidFile(role, &endProblem{file: "findings-fx-cause.md", why: why})
+	lead := "the fx-cause agent wrote no valid findings-fx-cause.md: "
+	if !strings.HasPrefix(got, lead+"not valid JSON (token ") || strings.Contains(got, "\n") || strings.Contains(got, "A1b2") ||
+		!strings.HasSuffix(got, "…") {
+		t.Fatalf("wait = %q, want why on one line, masked and clipped", got)
+	}
+	if n := utf8.RuneCountInString(strings.TrimPrefix(got, lead)); n != noValidWhyRunes {
+		t.Fatalf("why is %d runes, want %d", n, noValidWhyRunes)
+	}
+	if got := noValidFile(role, &endProblem{file: "findings-fx-cause.md"}); got != "the fx-cause agent wrote no valid findings-fx-cause.md" {
+		t.Fatalf("wait = %q, want the file alone", got)
+	}
+}
+
 // Review Focus 4: a role that ends without its file gets one nudge, and
-// then the task waits on you, naming the role and the file.
+// then the task waits on you, naming the role, the file and why.
 func TestAMissingFindingsFileGetsOneNudgeThenNeedsYou(t *testing.T) {
 	h := newHarness(t)
 	task := h.kindTask("PR-12324", "bug", "investigate")
@@ -1046,8 +1067,8 @@ func TestAMissingFindingsFileGetsOneNudgeThenNeedsYou(t *testing.T) {
 	h.tick()
 
 	got := h.reload(task.ID)
-	if got.State != registry.TaskNeedsYou || got.WaitsWho != "you" || got.WaitsWhat != "the fx-cause agent wrote no valid findings-fx-cause.md" {
-		t.Fatalf("task %s, waits %q: %q; want needs_you, you: the fx-cause agent wrote no valid findings-fx-cause.md",
+	if got.State != registry.TaskNeedsYou || got.WaitsWho != "you" || got.WaitsWhat != "the fx-cause agent wrote no valid findings-fx-cause.md: missing" {
+		t.Fatalf("task %s, waits %q: %q; want needs_you, you: the fx-cause agent wrote no valid findings-fx-cause.md: missing",
 			got.State, got.WaitsWho, got.WaitsWhat)
 	}
 	if n := len(h.rt.promptsTo("fx-cause")); n != 2 {
@@ -1096,9 +1117,9 @@ func TestAMalformedQuestionsFileDoesNotPass(t *testing.T) {
 	h.ended(task, "fx-judge")
 	h.tick()
 	got := h.reload(task.ID)
-	if got.State != registry.TaskNeedsYou || got.Stage != "judge" || got.WaitsWhat != "the fx-judge agent wrote no valid questions.json" {
-		t.Fatalf("task %s at %s waits %q, want needs_you at judge: the fx-judge agent wrote no valid questions.json",
-			got.State, got.Stage, got.WaitsWhat)
+	want := "the fx-judge agent wrote no valid questions.json: not valid JSON (unexpected end of JSON input): write a list of questions, `[]` for none"
+	if got.State != registry.TaskNeedsYou || got.Stage != "judge" || got.WaitsWhat != want {
+		t.Fatalf("task %s at %s waits %q, want needs_you at judge: %s", got.State, got.Stage, got.WaitsWhat, want)
 	}
 }
 
@@ -2180,7 +2201,7 @@ func TestARestartKeepsWhatTheEndFactsDecided(t *testing.T) {
 	}
 	h.ended(task, "fx-cause")
 	h.tick()
-	want := "the fx-cause agent wrote no valid findings-fx-cause.md"
+	want := "the fx-cause agent wrote no valid findings-fx-cause.md: missing"
 	if got := h.reload(task.ID); got.State != registry.TaskNeedsYou || got.WaitsWhat != want {
 		t.Fatalf("task %s waits %q, want needs_you: %s", got.State, got.WaitsWhat, want)
 	}
@@ -2236,7 +2257,7 @@ func TestARestartSendsNoPromptTwice(t *testing.T) {
 	h.ended(task, "fx-cause")
 	h.tick()
 	got := h.reload(task.ID)
-	if got.State != registry.TaskNeedsYou || got.WaitsWhat != "the fx-cause agent wrote no valid findings-fx-cause.md" {
+	if got.State != registry.TaskNeedsYou || got.WaitsWhat != "the fx-cause agent wrote no valid findings-fx-cause.md: missing" {
 		t.Fatalf("task %s waits %q, want needs_you after the one nudge", got.State, got.WaitsWhat)
 	}
 	if n := len(h.rt.allPrompts()); n != 4 {

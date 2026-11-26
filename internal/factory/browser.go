@@ -35,6 +35,12 @@ const (
 	browserPoll      = 100 * time.Millisecond
 )
 
+// browserProfile is the folder of the factory's Chrome profile in a QA
+// run's folder: the factory's own while the browser runs (Chrome writes
+// files of its own there, PNGs among them), deleted with the browser. None
+// of its files is a shot of the walker's (countQAShots).
+const browserProfile = "chrome"
+
 // devToolsActivePort is the file of its profile a Chrome started with
 // --remote-debugging-port=0 writes its port to: the port on the first line,
 // the browser's path on the second.
@@ -80,7 +86,7 @@ func (c *copySet) StartBrowser(ctx context.Context, cp Copy, dir string) (string
 	if err := c.stopBrowser(ctx, cp.Name, "a new QA run starts its own"); err != nil {
 		return "", err
 	}
-	profile := filepath.Join(dir, "chrome")
+	profile := filepath.Join(dir, browserProfile)
 	for _, d := range []string{profile, c.cfg.Layout.Logs()} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return "", fmt.Errorf("start the factory's Chrome for %s: %w", cp.Name, err)
@@ -213,7 +219,7 @@ func (c *copySet) endBrowser(ctx context.Context, name string, rec serverRecord)
 		}
 	}
 	if c.taskFolder(rec.Path) { // a record's folder elsewhere is never deleted
-		if err := os.RemoveAll(filepath.Join(rec.Path, "chrome")); err != nil {
+		if err := os.RemoveAll(filepath.Join(rec.Path, browserProfile)); err != nil {
 			return ran, err
 		}
 	}

@@ -35708,6 +35708,38 @@ skill versions); people add theirs to the sections before it, at the end of the 
     fails over four polls, one more after a restart, none once the mark keeps the second's id; mutants: no request;
     a request each tick) in internal/factory; `TestARefusalWhoseMarkIsNotTakenRunsNothingAgain` now wants magnum asked
     while the mark fails, none taken while magnum refuses.
+- **QA's cap of 30 shots counts the walker's PNGs alone, and a stop on a file that is not valid says why**
+  (2026-11-26, a live task's QA; amends "The factory reads a QA walker's verdict and finds escaped markup, missing
+  translations and error pages itself": "more than 30 PNGs in the run's folder"). A walk of 12 pages was refused at
+  its end, `110 shots in its folder: at most 30`, then again after its nudge, and the task went to NEEDS YOU saying
+  only "the fx-qa agent wrote no valid qa/<run>/verdict.json": you could not see why, and the walk was thrown away.
+  The walker had left 12 PNGs, all in `pages/`, which it did not touch after the nudge. The other 98 were elsewhere
+  in the run's folder at both checks and gone after the teardown at the stop, which deletes one folder there: the
+  factory's own Chrome profile (`chrome/`), where Chrome writes files of its own as it runs, and no other subfolder
+  was left. `countQAShots` walked the whole folder, so the factory counted its own browser's files, which the walker
+  could do nothing about, and the folder read valid once the profile was gone. Both checks ran after the turn's end
+  (the runs' `ended_at`), on files that had settled (the verdict written before it, `pages/` unchanged since before
+  the nudge): it was no read of a turn still at work.
+  - *The cap.* `countQAShots` skips the profile (`browserProfile`, the folder `StartBrowser` makes and `endBrowser`
+    deletes); every other PNG under the run's folder is the walker's and counts, the pages' shots and any it took to
+    look around, at most 30 (`QAMaxShots`). `factory-qa.md` says so plainly: the factory counts every PNG the walker
+    leaves under the run's folder and refuses the verdict over 30, so it deletes each screenshot it took only to look
+    around before it writes the verdict.
+  - *The stop's words.* A role that wrote no valid file after its nudge stops with why, as the nudge said it, for
+    every role's file (`noValidFile`, `noValidWhy`: on one line, masked by `scrub.Text`, at most 200 runes), in the
+    task's wait and its alert: `the fx-qa agent wrote no valid qa/1-abc1234/verdict.json: 41 shots in its folder: at
+    most 30`. A problem with no why names the file alone, as before.
+  Rejected: counting only the shots the verdict names (the cause was the factory's own files, and a walker's scratch
+  shots would then stay in the task's folder with no bound); a settle, or a read again at the next tick before the
+  stop (each check ran after the turn's end on settled files, and would have counted the same 110); a probe's JSON
+  quoted twice read as the probe (the brief's first guess at the cause: the run's probes were quoted once, which the
+  factory reads since the QA walker landed). Tests, failing first:
+  `TestTheShotCapCountsNoPNGOfTheFactorysBrowserProfile` and `TestAWalkerThatDeletesItsScratchShotsAfterTheNudgeGoesOn`
+  (the profile's 98 PNGs, the walker's 40 scratch shots, the nudge, the prune, the stage goes on; mutant: today's
+  count), `TestAStopOnAnInvalidVerdictNamesWhyInTheWaitAndTheAlert` and
+  `TestTheWaitOnAFileThatIsNotValidNamesWhyClipped` (mutant: today's words) in internal/factory; the rows that
+  pinned the old words now want the why, and `TestTheWalkerGetsTheBrowserTheRunAndTheAcceptanceChecks` the prompt's
+  words on the cap.
 
 ## Learned rules
 
