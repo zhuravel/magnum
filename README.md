@@ -6614,6 +6614,22 @@ something other than the base, a merge into another head than the reviewed one, 
 or read on GitHub, a conflict left exactly as git's merge wrote it, or a remerge diff git cannot produce. `base-merge.json` in the task's directory records the check,
 so a restart decides alike.
 
+QA's fix is the other exception: after the writer fixed QA's defects (Visual QA, below), the rounds of the review's
+fresh loop review the fix alone. Each is a full round of the watch's roles (`later_without` after the loop's first)
+whose diff starts at the head the review passed and QA walked, so every role takes `git diff <passed>..<head>` as
+the change, the fix and any fix of the loop's own findings since; its description names that range in the factory's
+words before the plan. Its findings go to the writer, and it counts toward `cycles` and `max_rounds`, as any round's;
+no second opinion follows it, its end keeps what the review before the fix left under KNOWN, and the card says `the
+local review re-reviewed QA's fix alone (<passed>..<head>, 1 file)`. Before each such round, once it may start, the
+factory reads git in a repository of its own, and the round reviews the whole change, as before, with a review event
+saying why, when the range is no fix's: the passed head is not an ancestor of the round's head (a rewrite), a merge is
+among its commits, it changes more than 10 files or more than 200 code lines (counted as the delta check counts them:
+no blank line, comment or documentation file), git shows no line of one of its files (a binary other than a modified
+one, a mode) or it changes none, or more than 3 of its files are outside the change the passed review read (the files
+the passed head changes from where the change starts on GitHub). A loop whose check read the whole change once stays
+whole to its end. `fix-review.json` in the task's directory records QA's fix and the loop's newest check before its
+round begins, so a restart decides alike.
+
 One clean round is a noisy answer: two runs of the same roles on one head disagreed on a P2 in 2 of 4 PRs, and the
 same judge run again mostly repeats itself. So a round that ends clean with the watch's judge on Codex gets a
 second opinion before the stage ends (`[factory.local_review] second_judge`: `"wide"`, the default, on a wide
@@ -7252,7 +7268,9 @@ fixes = 2                                      # the writer's turns for QA's def
   here, and a review never clears a QA defect. `console_error` and `broken_layout` are P3 notes.
 - **The fix loop.** QA's defects that block go to the writer for one fix turn (`defects-<n>.json` in the run's
   folder, `factory-qa-fix.md`): it fixes them test first and commits, the task goes back through the local
-  review and QA, at most `fixes` times per task. A defect that comes back after its fix still blocks, and no
+  review and QA, at most `fixes` times per task. The review's rounds then review the fix's commits alone, from the
+  head the review passed, while they stay within a fix's bounds (10 files, 200 code lines, 3 files outside the change
+  the review read; see the local review above), else the whole change. A defect that comes back after its fix still blocks, and no
   QA defect becomes a known note. The writer's decline (with its risk) stops the task for you: only you accept
   a defect QA finds. The next run checks each fix on its page: the walker gets the pages of the defects
   handed to the writer since the last run that passed (`recheck.json` in the run's folder) to walk again in

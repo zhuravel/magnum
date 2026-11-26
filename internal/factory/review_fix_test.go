@@ -1,0 +1,277 @@
+package factory
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/gitx"
+)
+
+// reviewedQATask is a bug task at its qa stage after its local review: its
+// round 1 at the writer's head (the rig's first answer, clean) passed the
+// stage. head is the head the review passed.
+func (r *qaRig) reviewedQATask(key string) (registry.Task, string) {
+	r.t.Helper()
+	task, head := r.reviewTask(key)
+	r.taskFile(task.ID, acceptanceFile, qaAcceptance)
+	if got := r.toQAAt(task, 1); got != head {
+		r.t.Fatalf("QA at %s, want the head round 1 reviewed %s", short(got), short(head))
+	}
+	if sum := r.summary(task.ID); sum.Exit != registry.ExitClean || sum.Head != head {
+		r.t.Fatalf("summary %+v, want the review's clean end at %s", sum, short(head))
+	}
+	return r.reload(task.ID), head
+}
+
+// toQAFix walks QA at head with the escaped tooltip and hands its defect to
+// the writer: its fix turn is next.
+func (r *qaRig) toQAFix(task registry.Task, head string) {
+	r.t.Helper()
+	r.toWalker(task)
+	r.walk(task, escapedWalk("/settings/security"), escapedProbes)
+	r.toWriter(task, 1)
+	if rf := r.qaDefects(task.ID, 1, head); len(rf.Findings) != 1 {
+		r.t.Fatalf("defects-1.json %+v, want the escaped tooltip", rf)
+	}
+}
+
+// fixReviewOf is the task's fix-review.json.
+func (r *qaRig) fixReviewOf(id int64) fixReview {
+	r.t.Helper()
+	rec, ok := readFixReview(r.layout.FactoryTaskDir(id))
+	if !ok {
+		r.t.Fatalf("no %s in the task's directory", fixReviewFile)
+	}
+	return rec
+}
+
+// A QA fix of one file gets a round of its range alone (the operator's
+// choice of 2026-11-26: a whole-branch review after a fix took about a third
+// of another factory's time, and one after a one-line fix made 28 changes in
+// 26 files after QA): the round after the fix diffs from the head the local
+// review passed and QA walked, never from where the change starts on GitHub,
+// runs the watch's roles, and its description names the range before the
+// plan. It is a cycle of the loop like any; its clean end passes the stage
+// with the check in the summary, no second opinion follows it, and QA walks
+// the fix next.
+func TestAQAFixOfOneFileGetsARoundOfItsRangeAlone(t *testing.T) {
+	r := newQARig(t)
+	task, head := r.reviewedQATask("PR-12470")
+	r.toQAFix(task, head)
+	r.writerFixesQA(task, 1, head, fixedCredit(1), nil)
+	fix := r.toQAAt(task, 2)
+	calls := r.rv.calls()
+	first, again := calls[0], calls[1]
+	if fix == head || again.HeadSHA != fix || again.BaseSHA != head || first.BaseSHA == head || again.Round != 1 ||
+		!slices.Equal(again.Roles, first.Roles) {
+		t.Fatalf("the round after the fix: base %s, head %s, round %d, roles %v; want %s..%s, round 1 of a fresh loop, the roles of "+
+			"round 1 (%v, from %s)", short(again.BaseSHA), short(again.HeadSHA), again.Round, again.Roles, short(head), short(fix), first.Roles,
+			short(first.BaseSHA))
+	}
+	for _, want := range []string{"QA's fix, reviewed alone", "from " + short(head) + " to " + short(fix), "QA run 1"} {
+		if !strings.Contains(again.Body, want) {
+			t.Errorf("the round's description lacks %q:\n%s", want, again.Body)
+		}
+	}
+	rec := r.fixReviewOf(task.ID)
+	if c := rec.Check; rec.Run != 1 || rec.From != head || rec.Fix != fix || rec.Start != fix || c == nil || c.Kind != fixNarrow ||
+		c.From != head || c.Head != fix || !slices.Equal(c.Files, []string{"app/credit.rb"}) || len(c.Unseen) != 0 ||
+		rec.Carried.Head != head {
+		t.Fatalf("%s %+v (check %+v), want QA run 1's fix checked narrow: app/credit.rb alone", fixReviewFile, rec, c)
+	}
+	cs := r.cycles(task.ID)
+	if len(cs) != 2 || cs[1].HeadBefore != fix || cs[1].Exit != registry.ExitClean {
+		t.Fatalf("cycles %+v, want the fix's round as cycle 2, clean", cs)
+	}
+	if sum := r.summary(task.ID); sum.Head != fix || sum.Exit != registry.ExitClean || sum.FixRange == nil || sum.FixRange.From != head ||
+		sum.FixRange.Head != fix {
+		t.Fatalf("summary %+v (fix range %+v), want the clean end at the fix with its range", sum, sum.FixRange)
+	}
+	begins := r.eventsWith(task.ID, "review", "(cycle 2) at "+short(fix))
+	if len(begins) != 1 || !strings.Contains(begins[0], "; judge ") ||
+		!strings.HasSuffix(begins[0], "; QA's fix alone: "+short(head)+".."+short(fix)) {
+		t.Errorf("cycle 2's begin events %q, want one naming its judge, then the fix's range", begins)
+	}
+	if evs := r.eventsWith(task.ID, "review", "round 1 reviews "+short(head)+".."+short(fix)+" alone (1 file"); len(evs) != 1 {
+		t.Errorf("review events %+v, want the check's", r.events(task.ID, "review"))
+	}
+	r.toWalker(task)
+	r.walk(task, oneSecurityPage(), cleanProbes)
+	r.run(4, func() bool { return r.reload(task.ID).Stage != "qa" })
+	if got := r.reload(task.ID); got.Stage != "pr_body" || len(r.rv.calls()) != 2 {
+		t.Fatalf("task %s at %s waits %q: %q after %d review rounds, want pr_body after 2", got.State, got.Stage, got.WaitsWho, got.WaitsWhat,
+			len(r.rv.calls()))
+	}
+	r.qaFree(task.ID)
+}
+
+// A QA fix whose range passes the bound (here more than fixRangeLines code
+// lines) is no fix's range: the round after it reviews the whole change,
+// from where it starts on GitHub, as before, and an event says why.
+func TestAQAFixPastTheBoundGetsTheWholeChangeReviewed(t *testing.T) {
+	r := newQARig(t)
+	task, head := r.reviewedQATask("PR-12471")
+	r.toQAFix(task, head)
+	big := fixedCredit(1)["app/credit.rb"]
+	for i := range fixRangeLines + 10 {
+		big += fmt.Sprintf("LIMIT_%d = %d\n", i, i)
+	}
+	r.writerFixesQA(task, 1, head, map[string]string{"app/credit.rb": big}, nil)
+	fix := r.toQAAt(task, 2)
+	calls := r.rv.calls()
+	if again := calls[1]; again.HeadSHA != fix || again.BaseSHA != calls[0].BaseSHA || strings.Contains(again.Body, "QA's fix") {
+		t.Fatalf("the round after the fix: %s..%s, want the whole change from %s", short(again.BaseSHA), short(again.HeadSHA),
+			short(calls[0].BaseSHA))
+	}
+	want := fmt.Sprintf("it changes %d code lines, more than %d", fixRangeLines+10, fixRangeLines)
+	if c := r.fixReviewOf(task.ID).Check; c == nil || c.Kind != fixFull || c.Why != want || c.Head != fix {
+		t.Fatalf("the check %+v, want full: %s", c, want)
+	}
+	if evs := r.eventsWith(task.ID, "review", "reviews the whole change: "+want); len(evs) != 1 {
+		t.Errorf("review events %+v, want one saying why the round reviews the whole change", r.events(task.ID, "review"))
+	}
+	if sum := r.summary(task.ID); sum.Head != fix || sum.FixRange != nil {
+		t.Errorf("summary %+v, want the whole change's end at the fix, with no fix range", sum)
+	}
+}
+
+// A QA fix that rewrites the head the local review passed (the writer
+// amended its commit) leaves that head off the branch: the range from it
+// is no fix's, so the round after it reviews the whole change.
+func TestAQAFixThatRewritesTheReviewedHeadGetsTheWholeChangeReviewed(t *testing.T) {
+	r := newQARig(t)
+	task, head := r.reviewedQATask("PR-12472")
+	r.toQAFix(task, head)
+	r.write(r.copyDir, "app/credit.rb", fixedCredit(1)["app/credit.rb"])
+	r.git(r.copyDir, "add", "--", "app/credit.rb")
+	r.git(r.copyDir, "commit", "--quiet", "--amend", "--no-edit")
+	r.writerFixesQA(task, 1, head, nil, nil)
+	fix := r.toQAAt(task, 2)
+	calls := r.rv.calls()
+	if again := calls[1]; fix == head || again.HeadSHA != fix || again.BaseSHA != calls[0].BaseSHA || strings.Contains(again.Body, "QA's fix") {
+		t.Fatalf("the round after the fix: %s..%s, want the whole change from %s", short(again.BaseSHA), short(again.HeadSHA),
+			short(calls[0].BaseSHA))
+	}
+	want := short(head) + ", which the local review passed, is not an ancestor of " + short(fix)
+	if c := r.fixReviewOf(task.ID).Check; c == nil || c.Kind != fixFull || c.Why != want {
+		t.Fatalf("the check %+v, want full: %s", c, want)
+	}
+}
+
+// The round of a fix's range is a round of the loop: its P2 blocks and goes
+// to the writer as review-<n>.json, as any round's, and the next round
+// reviews the range again, from the head the review passed to the writer's
+// fix of the finding, which settles fixed there.
+func TestANarrowRoundsP2GoesToTheWriterAsTheLoopsFindingsDo(t *testing.T) {
+	answers := rounds(3, result()) // the review before QA, the fix's round (its P2 below), the round of its fix
+	answers[1] = result(unitFinding)
+	r := newQARig(t, answers...)
+	task, head := r.reviewedQATask("PR-12473")
+	r.toQAFix(task, head)
+	r.writerFixesQA(task, 1, head, fixedCredit(1), nil)
+	r.toWriter(task, 2)
+	calls := r.rv.calls()
+	fix := calls[1].HeadSHA
+	if len(calls) != 2 || calls[1].BaseSHA != head {
+		t.Fatalf("rounds %+v, want the fix's range %s..%s", calls, short(head), short(fix))
+	}
+	rf, ok, err := readReviewFile(r.layout.FactoryTaskDir(task.ID), 2)
+	if err != nil || !ok || rf.Head != fix || len(rf.Findings) != 1 || rf.Findings[0].Title != unitFinding.Title {
+		t.Fatalf("%s %+v (%v, %v), want the narrow round's P2 for the writer", reviewFile(2), rf, ok, err)
+	}
+	if ps := r.rt.promptsTo("fx-writer"); !strings.Contains(ps[1].Text, reviewFile(2)) {
+		t.Fatalf("the writer's prompt does not name %s:\n%s", reviewFile(2), ps[1].Text)
+	}
+	r.writerFixes(task, 2, fixedCredit(2), nil)
+	fix2 := r.toQAAt(task, 3)
+	calls = r.rv.calls()
+	if third := calls[2]; third.BaseSHA != head || third.HeadSHA != fix2 || third.Round != 2 ||
+		!strings.Contains(third.Body, "from "+short(head)+" to "+short(fix2)) {
+		t.Fatalf("round 2 of the fix's loop: %s..%s, round %d, want %s..%s, round 2", short(third.BaseSHA), short(third.HeadSHA), third.Round,
+			short(head), short(fix2))
+	}
+	cs := r.cycles(task.ID)
+	if len(cs) != 3 || cs[1].HeadBefore != fix || cs[1].HeadAfter != fix2 || cs[1].Exit != "" || cs[2].Exit != registry.ExitClean {
+		t.Fatalf("cycles %+v, want the narrow round's fix, then its clean round", cs)
+	}
+	if f := r.findings(task.ID)[Fingerprint(unitFinding)]; f.Outcome != registry.FindingFixed {
+		t.Errorf("the narrow round's finding %+v, want it fixed", f)
+	}
+	if sum := r.summary(task.ID); sum.Head != fix2 || sum.FixRange == nil || sum.FixRange.From != head || sum.FixRange.Head != fix2 {
+		t.Errorf("summary %+v (fix range %+v), want the loop's clean end at %s on the fix's range", sum, sum.FixRange, short(fix2))
+	}
+}
+
+// The bounds of a fix's range a round reviews alone: at most fixRangeFiles
+// files and fixRangeLines code lines, of which at most fixRangeUnseen are
+// outside the change the passed review read; a range of no file, or with a
+// file git shows no line of, is the whole change's too.
+func TestTheFixRangesBoundsAreItsFilesItsLinesAndTheFilesTheReviewNeverRead(t *testing.T) {
+	lines := func(n int) []string {
+		out := make([]string, n)
+		for i := range out {
+			out[i] = fmt.Sprintf("LIMIT_%d = %d", i, i)
+		}
+		return out
+	}
+	file := func(path string, n int) gitx.FileLines {
+		return gitx.FileLines{Path: path, Status: 'M', Added: lines(n)}
+	}
+	files := func(n int, prefix string) []gitx.FileLines {
+		out := make([]gitx.FileLines, n)
+		for i := range out {
+			out[i] = file(fmt.Sprintf("%s%d.rb", prefix, i), 1)
+		}
+		return out
+	}
+	seen := []gitx.FileChange{{Path: "app/credit.rb", Status: 'M'}}
+	for i := range fixRangeFiles {
+		seen = append(seen, gitx.FileChange{Path: fmt.Sprintf("app/seen%d.rb", i), Status: 'M'})
+	}
+	for _, tc := range []struct {
+		name  string
+		files []gitx.FileLines
+		kind  string
+		why   string
+	}{
+		{"one file", []gitx.FileLines{file("app/credit.rb", 3)}, fixNarrow, ""},
+		{"the files' bound", files(fixRangeFiles, "app/seen"), fixNarrow, ""},
+		{"past the files' bound", files(fixRangeFiles+1, "app/seen"), fixFull, "it changes 11 files, more than 10"},
+		{"the lines' bound", []gitx.FileLines{file("app/credit.rb", fixRangeLines)}, fixNarrow, ""},
+		{"past the lines' bound", []gitx.FileLines{file("app/credit.rb", fixRangeLines+1)}, fixFull, "it changes 201 code lines, more than 200"},
+		{"the unseen files' bound", append(files(fixRangeUnseen, "spec/new"), file("app/credit.rb", 1)), fixNarrow, ""},
+		{"past the unseen files' bound", files(fixRangeUnseen+1, "spec/new"), fixFull,
+			"4 of its files are outside the change the local review passed, more than 3: spec/new0.rb, spec/new1.rb, spec/new2.rb and 1 more"},
+		{"no file", nil, fixFull, "its commits change no file"},
+		{"a file of no line", []gitx.FileLines{{Path: "app/credit.rb", Status: 'M'}}, fixFull, "git shows no line of a file of it (a binary or a mode)"},
+	} {
+		var fr FixRange
+		kind, why := fixRangeKind(&fr, tc.files, seen)
+		if kind != tc.kind || why != tc.why {
+			t.Errorf("%s: %s (%q), want %s (%q)", tc.name, kind, why, tc.kind, tc.why)
+		}
+		if kind == fixNarrow && len(fr.Files) != len(tc.files) {
+			t.Errorf("%s: the check names %v, want the range's %d files", tc.name, fr.Files, len(tc.files))
+		}
+	}
+}
+
+// The ready card's recommendation names a loop that reviewed QA's fix alone,
+// with its range and its files.
+func TestTheReadyCardNamesALoopThatReviewedQAsFixAlone(t *testing.T) {
+	from, head := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	card := ReadyCardFile{Head: head, Review: ReviewSummary{Exit: registry.ExitClean, Rounds: 1, Head: head,
+		FixRange: &FixRange{From: from, Head: head, Run: 1, Kind: fixNarrow, Files: []string{"app/credit.rb"}, Lines: 2}}}
+	choice, why := readyRecommendation(card, nil)
+	if want := "the local review re-reviewed QA's fix alone (" + short(from) + ".." + short(head) + ", 1 file); "; choice != ChoicePush ||
+		!strings.HasPrefix(why, want) {
+		t.Errorf("the card recommends %s: %q, want push, first %q", choice, why, want)
+	}
+	card.Review.FixRange = nil
+	if _, why := readyRecommendation(card, nil); strings.Contains(why, "QA's fix") {
+		t.Errorf("a card of a whole review names QA's fix: %q", why)
+	}
+}

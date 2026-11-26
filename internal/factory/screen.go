@@ -1410,11 +1410,17 @@ func noPushOf(card ReadyCardFile) string {
 // factory ran itself that failed at its head (failed). A push's why starts
 // with the check of a base merge the review summary carries, when there is
 // one ("base merged cleanly: no review round", or the narrow round and its
-// files: BaseMerge.cardWords).
+// files: BaseMerge.cardWords), and the range of QA's fix its loop reviewed
+// alone (FixRange.cardWords).
 func readyRecommendation(card ReadyCardFile, failed []string) (choice, why string) {
 	choice, why = readyWhy(card, failed)
-	if w := card.Review.BaseMerge.cardWords(); w != "" && choice == ChoicePush {
-		why = w + "; " + why
+	if choice != ChoicePush {
+		return choice, why
+	}
+	for _, w := range []string{card.Review.FixRange.cardWords(), card.Review.BaseMerge.cardWords()} {
+		if w != "" {
+			why = w + "; " + why
+		}
 	}
 	return choice, why
 }

@@ -298,9 +298,11 @@ func secondIn(dir string, loop []registry.Cycle) int {
 // (secondIn): its judge and its round, and at the head the clean round it
 // followed reviewed, that round's leftovers and doubts sum lacks; and, for
 // a loop a base merge's narrow round began, with that merge and what the
-// review before it left (withMerge).
+// review before it left (withMerge), and for a loop whose last round
+// reviewed QA's fix alone, with that fix's check and what the review before
+// the fix left (withFix).
 func withSecond(dir string, loop []registry.Cycle, sum ReviewSummary) ReviewSummary {
-	sum = withMerge(dir, loop, sum)
+	sum = withFix(dir, loop, withMerge(dir, loop, sum))
 	i := secondIn(dir, loop)
 	if i < 0 {
 		return sum
@@ -395,7 +397,8 @@ func (e *Engine) secondSpent(ctx context.Context, t registry.Task, so secondOpin
 // round is not the last a loop numbers; each of these that fails is an
 // event saying so, and a narrow change or "never" none. A base merge's
 // narrow round (narrowAt) gets none, with an event: it read the merge's
-// remerge diff alone, and the change before it passed. The opinion is
+// remerge diff alone, and the change before it passed; so does a round that
+// reviewed QA's fix alone (fixNarrowAt). The opinion is
 // written first, its event next, and cy ends with the loop going on: the
 // next round is the second opinion (secondRound). A daemon that stopped
 // after the write ends cy now, and writes the event if it did not.
@@ -413,6 +416,11 @@ func (e *Engine) decideSecond(ctx context.Context, t registry.Task, c Copy, cy r
 	if narrowAt(dir, cy.HeadBefore) { // the round read a base merge's remerge diff alone: the change before it passed the review
 		e.event(ctx, t.ID, "review", registry.PhaseInfo, fmt.Sprintf("no second opinion after round %d (cycle %d): it reviewed the base merge's "+
 			"remerge diff alone, and the change before the merge passed the local review", round, cy.N))
+		return false, nil
+	}
+	if fr, ok := fixNarrowAt(dir, cy.HeadBefore); ok { // review_fix.go: the round read QA's fix alone, and the change before it passed
+		e.event(ctx, t.ID, "review", registry.PhaseInfo, fmt.Sprintf("no second opinion after round %d (cycle %d): it reviewed QA's fix alone "+
+			"(%s..%s), and the change before the fix passed the local review", round, cy.N, short(fr.From), short(fr.Head)))
 		return false, nil
 	}
 	var unfinished registry.Cycle
