@@ -67,16 +67,41 @@ type Question struct {
 	Flag, FlagWhy string
 	// VoidedBy is the revision that voided the question, 0 if none did.
 	VoidedBy int
+	// AnsweredBy is who gave the answer that stands: AnsweredByYou, or
+	// AnsweredByPast (the answerer, from your past answers). CiteID is the
+	// id of the question whose answer of yours the answerer cited, 0 for
+	// none; it stays after your override (OverrideAnswer), so a question
+	// with a cite that you answered is an answer of the answerer's you
+	// overrode (Overridden).
+	AnsweredBy string
+	CiteID     int64
 }
 
-const questionColumns = "id, task_id, revision, idx, text, context, example, options_json, recommended, why, answer, state, raised_by, evidence, asked_at, shown_at, answered_at, took_recommendation, flag, flag_why, voided_by"
+// Who gave an answer (Question.AnsweredBy, AnswerEdit.By): you, or the
+// answerer from your past answers.
+const (
+	AnsweredByYou  = ""
+	AnsweredByPast = "past"
+)
+
+// FromPast reports whether q's answer that stands is the answerer's, from
+// your past answers.
+func (q Question) FromPast() bool {
+	return q.State == QuestionAnswered && q.AnsweredBy == AnsweredByPast
+}
+
+// Overridden reports whether q's answer is yours over one the answerer
+// gave from your past answers: it keeps the cite you overrode.
+func (q Question) Overridden() bool { return q.CiteID > 0 && q.AnsweredBy == AnsweredByYou }
+
+const questionColumns = "id, task_id, revision, idx, text, context, example, options_json, recommended, why, answer, state, raised_by, evidence, asked_at, shown_at, answered_at, took_recommendation, flag, flag_why, voided_by, answered_by, cite_id"
 
 func scanQuestion(sc scanner) (Question, error) {
 	var q Question
 	var options string
 	err := sc.Scan(&q.ID, &q.TaskID, &q.Revision, &q.Index, &q.Text, &q.Context, &q.Example, &options,
 		&q.Recommended, &q.Why, &q.Answer, &q.State, &q.RaisedBy, &q.Evidence, timeCol{&q.Asked}, timeCol{&q.Shown},
-		timeCol{&q.Answered}, &q.TookRecommendation, &q.Flag, &q.FlagWhy, &q.VoidedBy)
+		timeCol{&q.Answered}, &q.TookRecommendation, &q.Flag, &q.FlagWhy, &q.VoidedBy, &q.AnsweredBy, &q.CiteID)
 	if err != nil {
 		return Question{}, err
 	}
@@ -196,7 +221,7 @@ func (r *Registry) AnswerBatch(ctx context.Context, taskID int64, rev int, answe
 			if err != nil {
 				return fmt.Errorf("answer batch of task %d: %w", taskID, err)
 			}
-			if err := addAnswer(ctx, tx, id, answers[idx], now); err != nil {
+			if err := addAnswer(ctx, tx, id, answers[idx], AnsweredByYou, now); err != nil {
 				return fmt.Errorf("answer batch of task %d: %w", taskID, err)
 			}
 		}
@@ -204,17 +229,18 @@ func (r *Registry) AnswerBatch(ctx context.Context, taskID int64, rev int, answe
 	})
 }
 
-func addAnswer(ctx context.Context, tx *sql.Tx, questionID int64, answer, at string) error {
-	_, err := tx.ExecContext(ctx, "INSERT INTO question_answers (question_id, answer, at) VALUES (?, ?, ?)", questionID, answer, at)
+func addAnswer(ctx context.Context, tx *sql.Tx, questionID int64, answer, by, at string) error {
+	_, err := tx.ExecContext(ctx, "INSERT INTO question_answers (question_id, answer, answered_by, at) VALUES (?, ?, ?, ?)", questionID, answer, by, at)
 	return err
 }
 
-// ReviseAnswer replaces the answer of an answered question of the task's
+// ReviseAnswer replaces your answer of an answered question of the task's
 // newest revision and keeps the old one in the answer history. The same words
 // again are not an edit. It returns ErrNotFound when the task does not exist,
 // ErrStaleRevision when rev is not its newest revision and ErrConflict when
-// the question is not answered (AnswerBatch answers an open one). The question
-// keeps the time of its first answer.
+// the question is not answered (AnswerBatch answers an open one) or its
+// answer is the answerer's, from your past answers (OverrideAnswer replaces
+// that one). The question keeps the time of its first answer.
 func (r *Registry) ReviseAnswer(ctx context.Context, taskID int64, rev, idx int, answer string) error {
 	if strings.TrimSpace(answer) == "" {
 		return fmt.Errorf("revise answer of task %d: the answer to question %d is blank", taskID, idx)
@@ -228,8 +254,9 @@ func (r *Registry) ReviseAnswer(ctx context.Context, taskID int64, rev, idx int,
 			return fmt.Errorf("revise answer of task %d: %w: revision %d, newest is %d", taskID, ErrStaleRevision, rev, newest)
 		}
 		var id int64
-		var state, current string
-		err = tx.QueryRowContext(ctx, "SELECT id, state, answer FROM questions WHERE task_id = ? AND revision = ? AND idx = ?", taskID, rev, idx).Scan(&id, &state, &current)
+		var state, current, by string
+		err = tx.QueryRowContext(ctx, "SELECT id, state, answer, answered_by FROM questions WHERE task_id = ? AND revision = ? AND idx = ?",
+			taskID, rev, idx).Scan(&id, &state, &current, &by)
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("revise answer of task %d: %w: no question %d in revision %d", taskID, ErrConflict, idx, rev)
 		}
@@ -239,22 +266,27 @@ func (r *Registry) ReviseAnswer(ctx context.Context, taskID int64, rev, idx int,
 		if state != QuestionAnswered {
 			return fmt.Errorf("revise answer of task %d: %w: question %d of revision %d is %s, not answered", taskID, ErrConflict, idx, rev, state)
 		}
+		if by != AnsweredByYou {
+			return fmt.Errorf("revise answer of task %d: %w: question %d of revision %d was answered from your past answers", taskID, ErrConflict, idx, rev)
+		}
 		if current == answer {
 			return nil
 		}
 		if _, err := tx.ExecContext(ctx, "UPDATE questions SET answer = ?, took_recommendation = "+tookRecommendation+" WHERE id = ?", answer, answer, id); err != nil {
 			return fmt.Errorf("revise answer of task %d: %w", taskID, err)
 		}
-		if err := addAnswer(ctx, tx, id, answer, store.FormatTime(r.now())); err != nil {
+		if err := addAnswer(ctx, tx, id, answer, AnsweredByYou, store.FormatTime(r.now())); err != nil {
 			return fmt.Errorf("revise answer of task %d: %w", taskID, err)
 		}
 		return nil
 	})
 }
 
-// AnswerEdit is one answer a question has had and when it was given.
+// AnswerEdit is one answer a question has had, who gave it (AnsweredByYou,
+// AnsweredByPast) and when.
 type AnswerEdit struct {
 	Answer string
+	By     string
 	At     time.Time
 }
 
@@ -262,13 +294,13 @@ type AnswerEdit struct {
 // each edit, oldest first; a question that was never answered, or does not
 // exist, has none.
 func (r *Registry) AnswerHistory(ctx context.Context, questionID int64) ([]AnswerEdit, error) {
-	rows, err := r.db.QueryContext(ctx, "SELECT answer, at FROM question_answers WHERE question_id = ? ORDER BY id", questionID)
+	rows, err := r.db.QueryContext(ctx, "SELECT answer, answered_by, at FROM question_answers WHERE question_id = ? ORDER BY id", questionID)
 	if err != nil {
 		return nil, fmt.Errorf("answer history of question %d: %w", questionID, err)
 	}
 	edits, err := collect(rows, func(sc scanner) (AnswerEdit, error) {
 		var e AnswerEdit
-		err := sc.Scan(&e.Answer, timeCol{&e.At})
+		err := sc.Scan(&e.Answer, &e.By, timeCol{&e.At})
 		return e, err
 	})
 	if err != nil {
