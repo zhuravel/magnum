@@ -894,7 +894,10 @@ is a comment anyway; a full pass, a post-merge review, a reply round, a CI check
 Nor does a re-review in a repository with no approval to hold: where a clean review comments anyway (the
 `no_findings_event` of the identity it posts as, or of its `[[repo]]` block, is `COMMENT`) and Magnum does
 not approve as you (no `auto_approve` for it), the clean re-review posts its comment without the line and
-no full pass follows.
+no full pass follows. Nor does a re-review of a head whose files hold the approval back for good (the PR
+changes its own workflows or actions, the review agents' instructions or configuration, or more files
+than GitHub lists): no full pass could approve that head, so none follows, and its clean review says who
+must approve it instead (What an author gets).
 Auto-approval as you waits for the full pass too. `round.approval_hold` says why a round holds
 (`engine.round_start` carries `approval_hold`), `pr.approval_full_pass` that the full pass follows, whose
 `round.full_pass` names the rule `approval` (`before_approval` in its start event), and the card's last
@@ -1532,7 +1535,11 @@ link that turned up, your note) leaves it. The first line says where the review 
   draft, muted, or not reviewed (a reply, CI-check or re-decision round is due or runs on it). Your review
   in progress holds the approval silently only when nothing else does. The line comes a tick after
   auto-approval decides, goes when the approval posts and changes with the kind of reason; a reason that
-  changes within its kind (another file of the agents' configuration) edits nothing.
+  changes within its kind (another file of the agents' configuration) edits nothing. For the kinds the
+  head's files fix (its own CI workflows or actions, the AI review agents' configuration, more files than
+  Magnum can check) Magnum's clean review says it too, in the same words, under its verdict line (What an
+  author gets), so the reason stays on the PR once the line here goes; the other kinds change after the
+  review posts and show here alone.
 - A [fix loop](#fixing-your-own-prs) shows as its own line: "Applying automatic fixes, cycle 1 of 3"
   under the posted line while the fixer works, and "Reviewing the fixes in `b2c3d4e`" for its re-review of
   what the fixer pushed, from the loop's state (never the fixer's words). A factory's loop that has sent no turn
@@ -1731,7 +1738,8 @@ findings and no simplifications), `.Event` (`APPROVE`, `COMMENT` or `REQUEST_CHA
 like a broken prompt. Magnum starts the footer with `<!-- magnum:footer -->` after a blank line, puts its
 own notes ("_Reviewed d4e5f6a; 1 commit arrived during the review …_") above it, and replaces it rather than
 adding a second one when it edits the review again; a review whose judge wrote the old footer itself is left
-as it is.
+as it is. `""` turns the footer off, not the line on why a clean review brings no approval, which the same
+edit writes under the verdict line (What an author gets).
 
 ### Watches, pools and repos: what to review and where
 
@@ -2138,7 +2146,13 @@ why ("magnum does not approve it as you: its head's checks fail …"; `auto_appr
 `magnum tui --json`) and a `review.auto_approve_refused` event records each reason once. The PR's
 [status comment](#review-status-comment), where it has one, tells its people the kind of reason under the
 posted review, naming your login, in fixed words that never carry the card's (nothing for the author lists
-or the watch's filters). They do not
+or the watch's filters), for every kind. For the three kinds the head's files fix (the PR changes its own
+workflows or actions, the review agents' instructions or configuration, or more files than GitHub lists),
+Magnum's clean review says it as well, under its verdict line and in the status comment's words, which
+Magnum decides when the round starts and writes in the edit that appends the footer (What an author gets);
+the checks, a reviewer who did not finish, a stop and a failed post change after the review posts, so only
+the status comment says those. GitHub's notification email carries the review as posted, without that
+line, as it carries it without the footer. They do not
 refuse the board's `A` (or `magnum approve --as`) on a row that needs you: there you decide by hand.
 `magnum stats` (APPROVALS) counts, per repository, the window's merges that rested on these approvals
 alone, with no person's approval beside them, and those merged past the head Magnum approved.
@@ -2161,7 +2175,11 @@ refusal); the round's `round.judge` event carries `ci_gate` (`green`, `running`,
 the poll's CI read failed or never ran, which lets the approval through as a green one does) whenever the CI
 gate was asked.
 A post-merge review, a dry run, an eval replay and a round of your own PR comment anyway and are held to
-none. Magnum does not dismiss an approval the judge already posted.
+none. Magnum does not dismiss an approval the judge already posted. Where no `auto_approve_as` login
+approves the repository's PRs and the head's files hold the judge's approval back for good (its own
+workflows or actions, the review agents' instructions or configuration, a file list GitHub cut short), the
+clean review says under its verdict line "Not approved: the PR changes its own CI workflows or actions, so a
+person must review and approve it." (and the same clause for the other two).
 
 `auto_approve_skip_authors` keeps some authors' PRs for a person's review, whatever Magnum's review says
 (a colleague whose PRs must get an explicit human approval): GitHub logins, matched as `skip_authors`
@@ -3230,7 +3248,8 @@ there and runs the line, which:
 
 1. checks the file: a known event, bodies that are not empty and fit GitHub's 65,536 characters, sides
    `RIGHT` (the default) or `LEFT`, a `start_line` before `line` on the same side, no
-   `<!-- magnum:footer -->` (Magnum appends the footer), no local path (one starting `/private/`,
+   `<!-- magnum:footer -->` (Magnum appends the footer) and no `<!-- magnum:approval -->` (Magnum writes
+   why a clean review brings no approval), no local path (one starting `/private/`,
    `/var/folders/`, `/Users/` or `~/`, or a `/tmp/` or `/Volumes/` path that is there on this machine, as
    the judge's scratch files and checkouts are; outside a repository path or URL; the problem names it, in
    a reply too), and appends
@@ -3319,6 +3338,20 @@ What an author gets, every review alike:
   `post-review` refuses an `APPROVE` (exit 2) and the judge rewrites its file. A
   PR the posting login (or the human behind it) opened gets `COMMENT` both ways, as a post-merge review
   does.
+- **Why it brings no approval**, under the verdict line, written by Magnum, never the judge, on a review
+  that leaves nothing to fix (no P0 to P2, new or still open; only P3s or simplifications count as
+  nothing to fix where Magnum approves as your login, only a clean verdict where only the judge's own
+  approval is held back) posted as a comment, where a clean review would lead to an approval (Approving as
+  you) and the head's files hold it back for good: the PR changes its own CI workflows or actions, the AI
+  review agents' instructions or configuration, or more files than Magnum can check. Its words are the
+  status comment's (`Not approved as alice: the PR changes its own CI workflows or actions, so alice must
+  review and approve it in person.`; `Not approved: …, so a person must review and approve it.` where no
+  `auto_approve_as` login approves the repository), as its own paragraph after `<!-- magnum:approval -->`,
+  in the edit that appends the footer (with `review_footer = ""` too); a later edit replaces it. Nothing
+  for a PR the author lists or the watch's filters keep from auto-approval, a draft, a muted PR, your own
+  PR or a head your login already approved (on GitHub, or by Magnum's approval as it that stands, your
+  `A` included), nor for the kinds of reason that change after the review posts, which only the status
+  comment says. `LGTM :shipit:` stays: it is the verdict on the code.
 - **Only the counted problems under it**, by priority, each as `- P1: <title>`; another reviewer's open
   thread the judge confirmed is one of them, exactly `- P1: <title> (confirmed: <link>)` with a bare URL,
   under the judge's own title. The optional count (`2 optional: 1 P3, 1 simplification.`) and any P3 titles come after them. A
@@ -5685,7 +5718,9 @@ stages = [
   gets `n*16` there whatever the value, its 16 Redis databases. `PORT` in `env` is the copy's server port.
   Each claim then creates the task's branch at `origin/<base>` (tracking nothing) on its first claim, or
   checks it out when it has one, runs `reset_db` when the development
-  database's newest migration is none the task's code has, runs each `installs` entry whose lockfile changed
+  database's newest migration is none the task's code has, or when it lacks one of the versions a load of the
+  code's `db/schema.rb` records (the declared one and each `db/migrate` version at or below it; a task's own
+  migration above it is its writer's to run, and reloads nothing), once per claim, runs each `installs` entry whose lockfile changed
   since the copy's last install, and flushes the copy's 16 Redis databases (`redis-cli -h <host> -p <port> -n <db>
   FLUSHDB`) on the Redis the copy's `env` names: its `REDIS_URL` (`redis://` or `rediss://`), else `REDIS_HOST` and
   `REDIS_PORT`. An `env` that names `REDIS_DB_OFFSET` and no Redis flushes nothing: the claim's step fails and asks you
@@ -7175,6 +7210,28 @@ fixes = 2                                      # the writer's turns for QA's def
   native value setter, then its input and change events), whatever the repository's QA skill or `sign_in`
   says. The factory then stops the browser and the server, proves the port is free, and checks every saved
   page itself; the walker's "looks fine" proves nothing.
+- **The copy's databases.** Rails in development refuses to boot while a database lacks a migration of the
+  code ("You have 2 pending migrations"), as a copy's does once the task's branch takes a base whose
+  migrations its databases never ran. So before the server starts, QA reads the copy's development database
+  (one query of its `schema_migrations`, at most 10,000 versions) against the versions a load of the code's
+  `db/schema.rb` records: the version it declares and each `db/migrate` version at or below it. One that is
+  missing reloads the copy's databases with the repository's `reset_db` before the server starts
+  (`factory1's development database lacked 3 of the code's migrations (newest 20261021113000): reset_db before
+  its server starts`), through the copy's guard (your agent or console in the copy holds it, and the task waits,
+  trying again after 1, 2, 4, then every 5 minutes), under the run's heavy slot and the Mac's QA lock; its
+  minutes count toward neither `boot` nor `cap`. A migration above the declared version is the task's own,
+  not dumped yet, and reloads nothing. The check reads the development database alone, so a boot that fails
+  with Rails' words of pending migrations (`pending migration`, `migrations are pending`, in any case) in its
+  own bytes of the server's log (the last 64 KB after the log's size before the start: the log keeps every
+  boot) reloads too, then boots once more. A run reloads once: a boot that fails so after its reload is QA
+  that could not run, naming the reload, the databases and the log, since a migration the code adds without
+  its schema dump stays pending after a reload. A read that fails before the boot ends nothing: the boot goes
+  ahead. The log is the output of the PR's code: no word of it is quoted. A task that QA sent to you before
+  this, because the copy's server ended before it answered at both boots, goes on once by itself after a
+  daemon starts, when its copy's development database lacks the code's migrations then, and its next QA run
+  reloads the databases first: the daemon's first tick lists such tasks, a read of the database that fails
+  (MySQL not up yet) is tried again at the next ticks, and `qa-schema-repair.json` in the task's folder marks
+  it once it went on.
 - **One at a time.** One QA runs on the Mac at a time (`factory-qa.lock` in the state directory); a QA run holds
   the task's heavy slot, and another task's QA waits ("another QA runs on this Mac"). The copy's server runs
   with `BROWSER=true` and the factory's shims first on its `PATH` (`factory-shims/` in the state directory),
@@ -7197,7 +7254,8 @@ fixes = 2                                      # the writer's turns for QA's def
 - **When QA needs you.** The task waits on you with what happened and `magnum factory retry <id>`: the server
   did not answer within `boot`, or its process ended before it answered (both after one more boot; the end
   names the server's log, and fails the boot at once, so a command that stays in the foreground, as `overmind
-  start` and `rails server` do, is what `server` must be), the port answered before the server started, `when`
+  start` and `rails server` do, is what `server` must be), the server still refused to boot with pending
+  migrations after the run's reload, or the reload's `reset_db` failed, the port answered before the server started, `when`
   failed, the run went over its `cap`, the Mac's memory stopped it twice, the walker wrote no valid
   `verdict.json` after one nudge, it reached no page, or it could not reach a state of the change. For a walk
   that reached its pages, found nothing that blocks there and could not reach a state, a plain retry walks

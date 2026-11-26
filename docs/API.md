@@ -15789,6 +15789,8 @@ type Copies interface {
 	PruneFixKept(ctx context.Context, w registry.PRWork) ([]string, error)
 	StartServer(ctx context.Context, c Copy) error
 	StopServer(ctx context.Context, c Copy) error
+	SchemaBehind(ctx context.Context, c Copy) (SchemaGap, error)
+	ResetDB(ctx context.Context, t registry.Task, c Copy, why string) ([]string, error)
 	ServerRunning(ctx context.Context, c Copy) (bool, error)
 	StartBrowser(ctx context.Context, c Copy, dir string) (cdp string, err error)
 	StopBrowser(ctx context.Context, c Copy) error
@@ -15797,40 +15799,42 @@ type Copies interface {
 	Repair(ctx context.Context, name string) error
 	Outages(ctx context.Context) ([]Outage, error)
 }
-    Copies are the repositories' copies the tasks work in (copies.go): a claim
-    for a task (the copy it used last first), its release, how many are free,
-    the copies reserved and for which task, the copy's local server (whether it
-    still runs, which a QA boot asks between its probes), the factory's headless
-    Chrome for a copy's QA run (its profile in dir/chrome, cdp its DevTools
-    endpoint, http://127.0.0.1:<port>), the reconcile of the servers and the
-    browsers after a restart, and the broken copies (the one whose backoff
-    repair is due, its repair, and the repositories whose every copy broke the
-    same way: repair.go). The fixes of your PRs claim checkouts of their own
-    (fix_copies.go): a fix copy, set apart from the tasks', or a per-PR checkout
-    without databases, at the PR's remote head, its move to the daemon's merge
-    of the PR's parent (MoveFix, the claim's protocol at the merge), the main
-    clone a fix of the PR works from (FixClone: the request's and the ask's look
-    at the merge with the base, and the look's base check, fix_open_base.go,
-    fetch into it), its release (a per-PR checkout's removal) and the checkouts
-    the PRs' fix work holds.
+    Copies are the repositories' copies the tasks work in (copies.go):
+    a claim for a task (the copy it used last first), its release, how many
+    are free, the copies reserved and for which task, the copy's local server
+    (whether it still runs, which a QA boot asks between its probes), the
+    factory's headless Chrome for a copy's QA run (its profile in dir/chrome,
+    cdp its DevTools endpoint, http://127.0.0.1:<port>), the reconcile of the
+    servers and the browsers after a restart, and the broken copies (the one
+    whose backoff repair is due, its repair, and the repositories whose every
+    copy broke the same way: repair.go). The fixes of your PRs claim checkouts
+    of their own (fix_copies.go): a fix copy, set apart from the tasks',
+    or a per-PR checkout without databases, at the PR's remote head, its move to
+    the daemon's merge of the PR's parent (MoveFix, the claim's protocol at the
+    merge), the main clone a fix of the PR works from (FixClone: the request's
+    and the ask's look at the merge with the base, and the look's base check,
+    fix_open_base.go, fetch into it), its release (a per-PR checkout's removal)
+    and the checkouts the PRs' fix work holds. Before QA starts a copy's server,
+    SchemaBehind reads how its development database lacks the code's migrations,
+    and ResetDB reloads its databases (copies_schema.go).
 
-func NewCopies(cfg *config.Config, sm *slots.Manager, st *store.Store, git *gitx.Client, run execx.Runner, my slots.MySQL,
+func NewCopies(cfg *config.Config, sm *slots.Manager, st *store.Store, git *gitx.Client, run execx.Runner, my CopyDatabases,
 	panes func(context.Context) (herdr.Snapshot, error), owner func(context.Context, registry.Task) (store.PR, error),
 	atWork CopiesAtWork) Copies
     NewCopies returns the factory's copies: sm is magnum's slot manager over st,
     the factory's agents store (Layout.FactoryAgentsDB, magnum's schema), whose
     guard sees herdr.GuardView; git and run run the claim protocol's commands,
-    my reads a copy's development database (nil: no reset_db at a claim),
-    panes is the factory's herdr session's snapshot (a pane in a copy that no
-    session row names holds it; nil: no such check), owner is the runtime's
-    Owner, the task's row in st a copy is claimed for, and atWork the runtime,
-    who of the claiming task is at work in the copy (AtWork: its own sessions
-    hold a claim only then) and who of a PR work's fixer is at work in its
-    checkout (FixAtWork: its sessions hold a move, MoveFix, only then); nil:
-    they always do. A claim adds copy n on demand with sm.ProvisionPool
-    (FactoryRepo.Pool with the copy's env), up to max_copies. sm saves what a
-    copy's or a fix checkout's tree held before it discards it in the factory's
-    folders (saveDir).
+    my reads a copy's development database (nil: no reset_db at a claim,
+    and no check of it before QA's boot), panes is the factory's herdr session's
+    snapshot (a pane in a copy that no session row names holds it; nil: no such
+    check), owner is the runtime's Owner, the task's row in st a copy is claimed
+    for, and atWork the runtime, who of the claiming task is at work in the copy
+    (AtWork: its own sessions hold a claim only then) and who of a PR work's
+    fixer is at work in its checkout (FixAtWork: its sessions hold a move,
+    MoveFix, only then); nil: they always do. A claim adds copy n on demand with
+    sm.ProvisionPool (FactoryRepo.Pool with the copy's env), up to max_copies.
+    sm saves what a copy's or a fix checkout's tree held before it discards it
+    in the factory's folders (saveDir).
 
 type CopiesAtWork interface {
 	AtWork(ctx context.Context, t registry.Task) (role string, you bool, err error)
@@ -15845,6 +15849,15 @@ type Copy = runtime.Copy
     Copy is a task's copy of a repository: its name and path, its number (copy
     {n}), the port of its server and its environment (runtime.Copy: a launch
     runs the task's panes in it).
+
+type CopyDatabases interface {
+	slots.MySQL
+	SchemaMigrationsIn(ctx context.Context, dbName string, versions []string) (map[string]bool, error)
+}
+    CopyDatabases is what the copies read of their databases: magnum's
+    slot code's MySQL, and which of the code's migration versions a
+    database holds (mysqlx.Client.SchemaMigrationsIn, one query of at most
+    mysqlx.SchemaVersionsMax versions).
 
 type DecidePayload struct {
 	TaskID                                              int64
@@ -17872,6 +17885,18 @@ type Runtime interface {
     context figure (FixerPane), its compaction (CompactFixer) and fresh start
     (FreshFixer), a paused turn's continue (ContinueFixer), a run's state,
     the time-up line and the park.
+
+type SchemaGap struct {
+	DB      string
+	Missing int
+	Newest  string
+}
+    SchemaGap is how a copy's development database lacks the code checked out
+    in the copy: the database it read (devDatabase), how many of the versions a
+    load of the code's db/schema.rb records it lacks (dumpedVersions), and the
+    newest of them. Missing is 0 when it lacks none, and when nothing was read:
+    no MySQL, no reset_db, no db/schema.rb that declares a version, or no such
+    database or schema_migrations table.
 
 type ScreenOptions struct {
 	Config *config.Config
@@ -30511,6 +30536,10 @@ const DefaultDSN = "root:@tcp(127.0.0.1:3306)/?timeout=5s"
     come from the context passed to each method, or from callTimeout and
     dropTimeout when it has none.
 
+const SchemaVersionsMax = 10_000
+    SchemaVersionsMax bounds the versions one SchemaMigrationsIn asks about,
+    and so the rows it reads.
+
 
 VARIABLES
 
@@ -30611,6 +30640,15 @@ func (c *Client) Recreate(ctx context.Context, name string, g Guard) error
     so a retry is harmless; the server's defaults when it was gone). A refusal
     wraps ErrGuard and sends nothing to the server; a character set or collation
     that is not an identifier drops nothing.
+
+func (c *Client) SchemaMigrationsIn(ctx context.Context, dbName string, versions []string) (map[string]bool, error)
+    SchemaMigrationsIn returns which of versions dbName's Rails
+    schema_migrations holds, in one query: SELECT version … WHERE version
+    IN (…), LIMIT the number asked, each version a placeholder, never in
+    the statement's text. It asks about at most SchemaVersionsMax versions,
+    so it reads at most as many rows; more is an error and sends nothing,
+    as is a bad name. No versions asks nothing. A missing database or table
+    wraps ErrNotFound.
 
 func (c *Client) SchemaMigrationsMax(ctx context.Context, dbName string) (string, error)
     SchemaMigrationsMax returns MAX(version) from dbName's Rails
@@ -33006,6 +33044,19 @@ type RoundInput struct {
 	// is said as NoApproval is; checks that still run, or pass, let the
 	// APPROVE through. nil = no gate.
 	CIGate func(ctx context.Context, pr store.PR, target string) CIGateResult
+	// ApprovalLine says why the review the round posts brings no approval
+	// although it leaves nothing to fix, in magnum's fixed words, never PR
+	// text: the engine decides it at dispatch, for every kind of round, a
+	// continue too, where a clean review could lead to an approval and the
+	// head's files hold it back for good (its own workflows or actions, the
+	// review agents' configuration, more files than GitHub lists; the
+	// engine's review_approval_line.go). Given the commit the posted review
+	// covers and the judge's result (store.ParseReviewResult), it returns
+	// the line, "" for none. The round writes it under the review's verdict
+	// line in the author-checked edit that appends the footer (appendFooter),
+	// on a review posted as a comment in a round that is not self-authored.
+	// nil = none.
+	ApprovalLine func(head string, sum store.ReviewSummary) string
 	// RestartJudge starts the round's judge once more in its pane, the way
 	// the round started it, when its session is gone, or herdr never
 	// registered its agent, at the own pass's prompt (ownPassTurn) or at
@@ -33326,6 +33377,12 @@ const (
 	SideLeft  = "LEFT"  // the base's lines: deleted or context
 )
     Sides of an inline comment.
+
+const ApprovalMarker = "<!-- magnum:approval -->"
+    ApprovalMarker starts the line magnum writes under a verified review's
+    verdict line on why it brings no approval (pipeline's approvalMarker);
+    a judge never writes it: magnum's edit would take the line after a judge's
+    marker for its own and replace it.
 
 const CommentMarker = "<!-- magnum:comment -->"
     CommentMarker ends every comment `magnum comment` posts: a chat session's

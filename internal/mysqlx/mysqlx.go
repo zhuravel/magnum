@@ -35,7 +35,8 @@ const DefaultDSN = "root:@tcp(127.0.0.1:3306)/?timeout=5s"
 // (the engine's single heavy worker) for good. A caller's own deadline,
 // longer or shorter, is kept. Variables so tests can shorten them.
 var (
-	// callTimeout bounds Ping, the listings and SchemaMigrationsMax.
+	// callTimeout bounds Ping, the listings, SchemaMigrationsMax and
+	// SchemaMigrationsIn.
 	callTimeout = 30 * time.Second
 	// dropTimeout bounds one Drop: dropping a big schema takes a while. A
 	// DROP the deadline cut short may still finish on the server; Drop's
@@ -280,6 +281,55 @@ func (c *Client) SchemaMigrationsMax(ctx context.Context, dbName string) (string
 		return "", fmt.Errorf("mysqlx: schema_migrations max of %s: %w", dbName, mapNotFound(err))
 	}
 	return v.String, nil
+}
+
+// SchemaVersionsMax bounds the versions one SchemaMigrationsIn asks about,
+// and so the rows it reads.
+const SchemaVersionsMax = 10_000
+
+// SchemaMigrationsIn returns which of versions dbName's Rails
+// schema_migrations holds, in one query: SELECT version … WHERE version IN
+// (…), LIMIT the number asked, each version a placeholder, never in the
+// statement's text. It asks about at most SchemaVersionsMax versions, so it
+// reads at most as many rows; more is an error and sends nothing, as is a
+// bad name. No versions asks nothing. A missing database or table wraps
+// ErrNotFound.
+func (c *Client) SchemaMigrationsIn(ctx context.Context, dbName string, versions []string) (map[string]bool, error) {
+	q, err := quoteIdent(dbName)
+	if err != nil {
+		return nil, fmt.Errorf("mysqlx: schema_migrations of %s: %w", dbName, err)
+	}
+	if len(versions) > SchemaVersionsMax {
+		return nil, fmt.Errorf("mysqlx: schema_migrations of %s: %d versions, at most %d in one query", dbName, len(versions), SchemaVersionsMax)
+	}
+	have := map[string]bool{}
+	if len(versions) == 0 {
+		return have, nil
+	}
+	args := make([]any, 0, len(versions)+1)
+	for _, v := range versions {
+		args = append(args, v)
+	}
+	args = append(args, len(versions))
+	ctx, cancel := bounded(ctx, callTimeout)
+	defer cancel()
+	rows, err := c.db.QueryContext(ctx, "SELECT version FROM "+q+".`schema_migrations` WHERE version IN ("+
+		strings.Repeat("?, ", len(versions)-1)+"?) LIMIT ?", args...)
+	if err != nil {
+		return nil, fmt.Errorf("mysqlx: schema_migrations of %s: %w", dbName, mapNotFound(err))
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			return nil, fmt.Errorf("mysqlx: scan schema_migrations of %s: %w", dbName, err)
+		}
+		have[v] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("mysqlx: schema_migrations of %s: %w", dbName, mapNotFound(err))
+	}
+	return have, nil
 }
 
 // Drop removes one database (DROP DATABASE IF EXISTS, so a retry after a crash

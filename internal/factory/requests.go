@@ -546,18 +546,24 @@ func (e *Engine) retryTask(ctx context.Context, p RetryPayload) (string, error) 
 	return fmt.Sprintf("%s goes on at %s", TaskKey(t), cmp.Or(t.Stage, "its first stage")) + same + e.pausedNote(), nil
 }
 
-// goOn lets task t, which waits on you, go on at its stage (because says
-// why): your retry's go-on (retryTask), and the one the last answer to the
-// product questions of a stop of the local review makes when they are its
-// go-on (afterAnswers), yours or a colleague's you asked in Jira (the task
-// waits on them then, not on you). The task moves to work with no wait, a stop's
-// question of stops.json that waits for your answer is closed as before it
-// (closeStops), and what the loop knew of the task is dropped: its panics,
-// its failures in a row, its publish's failures, its agents' run (the stage
-// is rebuilt from the registry and the agents store, as after a restart:
-// what the loop knew of it is what sent the task to you, a role stuck with
-// no turn at work, which the rebuild hands the runtime to recover,
-// agentsRunOf) and its checks' failures.
+// goOn lets task t, which waits on you or on a colleague you asked, go on at
+// its stage (because says why, in the task's span): the one transition of
+// every go-on, your retry's (retryTask) and each one the factory makes by
+// itself where your retry would, so none copies it: the one the last answer
+// to the product questions of a stop of the local review makes when they are
+// its go-on (afterAnswers, answersGoOn), yours or a colleague's you asked in
+// Jira (the task waits on them then, not on you, so it moves from waiting as
+// well as from needs you), and the live repair's of a task QA stopped on a
+// copy behind the code's migrations (repairQASchemaOf). The task moves to work
+// with no wait, a stop's question of stops.json that waits for your answer
+// is closed as before it (closeStops), and what the loop knew of the task is
+// dropped: its panics, its failures in a row, its publish's failures, its
+// agents' run (the stage is rebuilt from the registry and the agents store,
+// as after a restart: what the loop knew of it is what sent the task to
+// you, a role stuck with no turn at work, which the rebuild hands the
+// runtime to recover, agentsRunOf) and its checks' failures. Each caller
+// checks the task's state first: a retry and the repair take only a task
+// that needs you.
 func (e *Engine) goOn(ctx context.Context, t registry.Task, because string) error {
 	if err := e.reg.TransitionTask(ctx, t.ID, []string{registry.TaskNeedsYou, registry.TaskWaiting}, registry.TaskActive, func(u *registry.TaskUpdate) {
 		u.Set("waits_who", "")

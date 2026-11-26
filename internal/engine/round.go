@@ -301,8 +301,9 @@ func (e *Engine) prepare(ctx context.Context, job *roundJob) (pipeline.RoundInpu
 		rs.ciRed = true
 		e.noteCIRound(ctx, pr.ID, rs.target, job.startedAt) // ci_red.go
 	}
-	e.planApprovalHold(ctx, job, &rs, dryRun)  // approval_hold.go
-	e.planApprovalGates(ctx, job, &rs, dryRun) // approval_gates.go
+	e.planApprovalHold(ctx, job, &rs, dryRun)       // approval_hold.go
+	e.planApprovalGates(ctx, job, &rs, dryRun)      // approval_gates.go
+	e.planReviewApprovalLine(ctx, job, &rs, dryRun) // review_approval_line.go
 
 	in := e.roundInput(ctx, job, rs, ws, dryRun)
 	e.sidebar(ctx, ws.WorkspaceID, map[string]string{"magnum": "reviewing " + textx.ShortSHA(rs.target)})
@@ -661,6 +662,7 @@ func (e *Engine) roundInput(ctx context.Context, job *roundJob, rs roundSetup, w
 		Audit:        rs.audit,
 		HoldApproval: job.approvalHold != "",
 		NoApproval:   job.noApproval,
+		ApprovalLine: job.reviewApprovalLine,
 	}
 	if job.ciGated {
 		in.CIGate = e.judgeCIGate(job)

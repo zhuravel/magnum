@@ -25,6 +25,8 @@ func TestParseRefusesEachInvalidReview(t *testing.T) {
 		{"lowercase event", review("comment", "x"), `event "comment"`},
 		{"empty body", review("COMMENT", "  \n"), "body is empty"},
 		{"footer in body", review("COMMENT", "No problems found.\n\n<!-- magnum:footer -->\nAbout"), "magnum appends the footer"},
+		{"approval line in body", review("COMMENT", "No problems found.\n\n<!-- magnum:approval -->\nNot approved."),
+			"body carries <!-- magnum:approval -->: magnum writes why a clean review brings no approval"},
 		{"body too long", review("COMMENT", long), "GitHub takes at most 65536"},
 		{"body too long with the marker", review("COMMENT", nearLimit), "the run marker included"},
 		{"comment without path", review("COMMENT", "x", comment("", 3, "")), "comments[0]: path is empty"},

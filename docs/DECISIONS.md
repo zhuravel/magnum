@@ -20766,6 +20766,105 @@ skill versions); people add theirs to the sections before it, at the end of the 
     [[factory.repo]]'s listed Postgres whose port in its pool's env is no port, in
     TestAListedServiceWhoseAddressDoesNotParseIsRefusedAtLoad. internal/cli:
     TestTheFactorysCopiesAskForThePostgresTheirRepositorysPoolLists.
+- **A clean review says in its body why it brings no approval** (2026-11-25; amends "The status comment says
+  why a clean review brought no approval"). On a colleague's PR that changed its own workflows, Magnum's clean
+  re-review read "No new problems since <sha>. LGTM :shipit:" and posted as a comment. The refusal record
+  named the head and the round (class `workflows`), and the status comment showed the `workflows` line from
+  the round's end until the operator approved the head by hand, when `approvalLine`'s rule ("a head the login
+  approved") took it away: no bug lost it (the record's `changed` time moved only then), but the line sat far
+  up the timeline, and the review, where the author and the operator read, never said why. The operator asked
+  a second time. Now the review says it too, for the three classes the head's files fix (`workflows`,
+  `agent_config`, `too_many_files`: `refusesForGood`). The 2026-10-28 entry rejected the body because the
+  checks and the stops change after the post; these classes do not: the engine decides them at dispatch, for
+  every kind of round (a continue decides again), from the head's file list (`changedFilesRefusal`'s class,
+  never the judge prompt's words: a list GitHub cut short is `filesUnknownShort` in the prompt and
+  `too_many_files` here; a list Magnum cannot read has no class and says nothing on either surface), and hands
+  the pipeline a function of the posted review's commit and its judge's result
+  (`pipeline.RoundInput.ApprovalLine`; `reviewApprovalLineDue`, `reviewApprovalLineFor` in
+  `review_approval_line.go`). The classes that change after the post (`unheard`, `ci_runs`, `ci_fails`,
+  `stopped`, `post_failed`) stay on the status comment alone, which keeps its rules, the login's approval of
+  the head included: "Not approved as zhuravel" beside zhuravel's approval reads wrong, and the review's line
+  keeps the reason on the PR.
+  - When: a clean review could lead to an approval (`approvalPath`: the judge approves a clean review, or the
+    watch approves the repository's PRs as `auto_approve_as`'s login, a commenting identity included, which
+    has no `NoApproval`), the review posted as a comment, and it left nothing to fix. As the login, that is
+    `roundBlocks` on the result alone, as the status comment counts it: no P0 to P2 new or still open and a
+    result that can tell, so a review with only P3s or only simplifications says it. With no login (only the
+    judge's own APPROVE was refused) it is the verdict `clean`, the only one that APPROVE would have posted.
+    The function gives nothing for a review of another commit than the one it was decided for (a round that
+    restarted on a newer head).
+  - Words: one function, `reviewApprovalText`. As the login exactly `publicText`, the status comment's line
+    ("Not approved as zhuravel: the PR changes its own CI workflows or actions, so zhuravel must review and
+    approve it in person."); with no login "Not approved: " and the same clause (`publicCause`, which
+    `publicReason` now shares) with "a person" for the login ("…, so a person must review and approve it."),
+    no @ anywhere. `skills/magnum-review/SKILL.md` and the prompts are unchanged: "LGTM :shipit:" is the
+    review's verdict on the code, and true; the line under it, in Magnum's words, says who approves.
+  - Where: the pipeline writes it in the author-checked edit that appends the footer, one edit for both
+    (`appendFooter`, `withApprovalLine`; a `round.approval_line` event beside `round.footer`), also when
+    `review_footer = ""`, on both paths that append the footer (the review verified at once, `judge.go`, and
+    the adopted one, `unverified.go`): directly under the verdict line, past a re-review's bold lead
+    (`reviewVerdictLine`'s rule), as its own paragraph after `<!-- magnum:approval -->`. A body whose first
+    line is no verdict of a review that leaves nothing to fix gets it above the footer, and a later edit
+    replaces the line after the marker, never doubles it. That edit runs in Magnum after verification,
+    whatever the judge did; the judge copies the prompt's lines and the `post_review` line and could drop,
+    skip or reword one, so neither the prompt nor `post-review` carries it.
+  - Silent, as the status comment's line is: both author lists and every watch filter (a forced round's
+    included; the operator's rule of 2026-10-16, kept on 2026-10-28), a draft, a muted PR, the operator's own
+    PR and the login's, a head the login approved on GitHub, a post-merge review, an eval replay, a dry run
+    and a self-authored round (the pipeline's `selfAuthored`, which covers a PR the posting login opened
+    too); an APPROVE, a changes request and a result that does not parse.
+  - The hold (amends "An approval rests on a whole-PR read"): a head whose files hold its approval back for
+    good holds no approval for a full pass (`approvalHoldDue` gives ""). The full pass could not approve
+    that head (`approvalPath`'s own doc says a hold must not add such a pass and a false line), and the
+    prompt's "A full pass of the whole PR follows before approval." would stand beside "Not approved as …".
+    Its clean re-review posts with the line alone, and no full pass is forced after it.
+  - Limits: GitHub's notification email carries the body as posted, without the line, as it does without
+    the footer. An edit GitHub refuses is a warning, as for the footer, and the status comment still says
+    it. A later configuration change that lifts the gate leaves a posted review's line as it is: Magnum
+    edits no posted review again, and reviews posted before the install keep their bodies.
+  - Rejected: the judge's prompt carrying the line to copy, and `post-review` appending it (the judge can
+    skip or reword either); the classes that change after the post on the body (the 2026-10-28 reason holds
+    for them); the trigger on `NoApproval` alone (a commenting identity on a watch that approves as the login
+    has none, yet the login's approval is held back). No migration, no new key.
+  - Tests, failing first. internal/pipeline: TestACleanReviewSaysWhyItBringsNoApprovalUnderItsVerdict,
+    TestTheLineGoesInWithoutAFooter, TestASecondVerificationLeavesOneLine,
+    TestAnAdoptedReviewSaysWhyItBringsNoApproval, TestOnlyACommentSaysWhyItBringsNoApproval,
+    TestWithApprovalLinePutsItUnderTheVerdict. internal/engine: TestEveryRefusalClassOnBothSurfaces,
+    TestTheReviewsLineHasWordsOnlyForTheClassesFixedForTheHead,
+    TestACleanReviewByAnApprovingIdentitySaysWhoMustApprove,
+    TestACommentingIdentityOnAWatchThatApprovesSaysWhoMustApprove,
+    TestWithoutALoginTheReviewSaysAPersonMustApprove, TestAsALoginTheReviewSaysItWhenItLeavesNothingToFix,
+    TestTheAuthorListsKeepTheReviewSilentToo, TestTheFiltersADraftAndAMutedPRKeepTheReviewSilent,
+    TestTooManyFilesReachesTheReviewThoughThePromptCannotTell, TestAHeadRefusedForGoodHoldsNoApprovalForAFullPass
+    (a held re-review of a workflows head forced a full pass).
+  - A row pins the silence for a head the login approved on GitHub before the round (explainapproval's review,
+    P3-1): with `loginApproved` cut from `reviewApprovalLineDue` the whole engine package passed.
+    TestAHeadTheLoginApprovedBeforeTheRoundKeepsTheReviewSilent: alice's approval of the head in GitHub's latest
+    reviews when the round of a workflows head starts, a clean review: no line on either surface. Test only.
+  - A row pins the silence for the login's own PR (explainapproval's review, P3-2): with the author check
+    (`github.SameAccount` of the author and the login) cut from `reviewApprovalLineDue` the whole engine package
+    passed. A valid configuration makes `auto_approve_as` an identity of kind gh, whose login `SelfLogins` counts
+    as the operator's, so `ownPR` keeps such a PR silent before the check; the check stays, as `approvalLine`'s
+    does, and TestTheLoginsOwnPRKeepsTheReviewSilent gives alice's identity another kind (the harness validates
+    nothing) so that it alone decides: alice's PR of a workflows head, a clean review, no line on either
+    surface. Test only.
+  - `post-review` refuses a body that carries `<!-- magnum:approval -->` (`postreview.ApprovalMarker`), as it
+    refuses the footer's marker (explainapproval's review, P3-4): `withApprovalLine` takes the line after the
+    first such marker for its own, so a judge's marker would have Magnum's edit replace the judge's next line
+    with its own, or write its line there. The judge gets status invalid (exit 2) naming it, and writes its file
+    again. Tests, failing first: TestParseRefusesEachInvalidReview's "approval line in body" row
+    (internal/postreview) and TestPostReviewRefusesThisApprovalMarker (internal/pipeline: the marker post-review
+    refuses is the one the pipeline writes after). README's list of what `post-review` checks follows;
+    `ApprovalMarker` is in docs/API.md.
+  - The review's line weighs Magnum's own approval of the head too, as the status comment's does
+    (explainapproval's review, P3-3): `reviewApprovalLineDue` mirrored `loginApproved` but not
+    `approvalStands`, so an approval of Magnum's as the login that stands on the head as the registry has it
+    (the operator's `A`, recorded as an automatic approval; posting, standing, being withdrawn, or a withdrawal
+    GitHub refused for good), which GitHub's latest reviews do not list until the next poll, got "Not approved
+    as …" beside it. Now `approvalStandsOn` reads the PR's latest automatic approval (one query, at dispatch)
+    and such an approval gives no line; a read that fails gives none either, as a file list Magnum cannot read
+    does, with a warning. Test, failing first: TestAnApprovalThatStandsOnTheHeadKeepsTheReviewSilent (an
+    approval of the head being posted, then standing: no line; once withdrawn, the workflows line again).
 
 ## The factory (2026-11-03)
 
@@ -35253,6 +35352,112 @@ skill versions); people add theirs to the sections before it, at the end of the 
     ledger's every hand-off weighed, as its cleared mark let before): TestAReimportedLedgerReopensNoneOfMagnumsHandOffs
     (an earlier flip's cycle and failed loop, magnum's three thread hand-offs after them, a re-import: none
     re-opened, no fix.reopened, the ledger marked repaired).
+- **A copy's development database that lacks the code's migrations is reloaded before its server starts**
+  (2026-11-25, self-healing; amends the claim's `reset_db` of "The factory's copies are magnum's slots over the
+  factory's own store" and the Known gaps line of the shard migrations entry). A task's branch took master, whose
+  migrations of the last weeks the copy's development database never ran. The claim's `foreignSchema` reads only
+  `MAX(schema_migrations.version)` and resets only a database whose newest version the code does not have
+  (another task migrated it); a database at a version the code has was kept ("the task migrates it further
+  itself"), and nothing migrated it. QA started the copy's server twice, Rails in development refused to boot
+  ("You have 2 pending migrations"), and the task needed you, with a `retry` that would fail the same way.
+  - **Behind.** A version of `db/migrate` at or below the version `db/schema.rb` declares, or that version
+    itself, that the development database's `schema_migrations` lacks (`schemaGap`, `dumpedVersions`): those are
+    the versions a load of `db/schema.rb` records (Rails' `assume_migrated_upto_version`), so one reload meets the
+    check and it cannot loop. A version above the declared one is a migration not dumped yet, the task's own,
+    which its writer runs and whose migrate dumps the schema: it is never asked, at a claim or before QA. With no
+    `db/schema.rb` (or none declared) there is no check, `foreignSchema` alone; its own case stays as it is.
+  - **The read.** One query, `mysqlx.Client.SchemaMigrationsIn`: `SELECT version … WHERE version IN (?, …) LIMIT
+    n`, the versions as placeholders, at most `mysqlx.SchemaVersionsMax` (10,000) of them, the newest at or below
+    the declared one, so at most as many rows; the copies take it through `factory.CopyDatabases` (magnum's slot
+    MySQL and the read), and magnum's daemon reads nothing new. Only the development database (`devDatabase`) is
+    read: the copy's other databases (a reporting one, the shards) have their own folders and schema files, and
+    no key maps a database to its folder; `reset_db` loads them all.
+  - **At the claim.** `readyData` runs the check after `foreignSchema` finds nothing, and a database behind is
+    reloaded by the claim's `reset_db` step (`<db> lacks 3 of the code's migrations (newest <v>): reset_db`), a
+    step of the claim's subject, so at most once per claim; a read that fails fails the claim, which the next one
+    runs again, as `foreignSchema`'s does. Safe for a task with a migration of its own (above the declared
+    version, never asked); a reload costs minutes and the copy's development data, which the seeds rebuild.
+    `readyData` is a task copy's and a fix copy's, so both get it. `mergedSchema` (after a merge of the parent)
+    stays: the check covers a base whose migrations are dumped, which is the base's normal case, but not a
+    merged migration above the declared version or a checkout with no `db/schema.rb`, which `mergedSchema`
+    still reloads for (and the claim's step runs once after it).
+  - **Before QA's boot.** QA's boot is the only start of a copy's server (`startServer`, from `qa.go`). Once the
+    run holds the task's heavy slot and the Mac's QA lock (and a pass runs only while the services hold lets
+    MySQL work), `startQASession` reads the check on the loop (within 10 seconds) and a database behind is
+    reloaded off the loop in the session (`startQAReload`: `Copies.ResetDB`, under the copy's own lock, after the
+    copy's guard, paneIn and magnum's slot guard, with begin, ok and fail rows of `factory.copy_reset_db` in the
+    agents store) before the port's check and the server's start, which the pass after it runs
+    (`qaReloadEnded`, `bootQASession`). A restart in its middle runs it again (the run records its reload only
+    once it ran). A guard that holds it ends the session and the task waits on the hold (`copy: held: …`), tried
+    again after 1, 2, 4, then every 5 minutes; a `reset_db` that fails is QA that could not run, naming it and the
+    databases. Its minutes count toward neither the boot's bound (`bootQA` counts from the server's start) nor the
+    run's cap: the first reload runs before the run's first start (`began`), and for a later one `qaBounded`
+    passes over a session that reloads and `began` moves past the reload's minutes. A read that fails ends
+    nothing: the boot goes ahead.
+  - **The net.** The check reads the development database alone, so a boot that fails with Rails' words in its
+    own bytes of the server's log reloads too: the log is opened to append and keeps every boot, so the boot
+    records its size before the start and a failed boot reads at most the last 64 KB after it, matching
+    `pending migration` (Rails 7.1 on) or `migrations are pending` (`ActiveRecord::PendingMigrationError`'s older
+    words) in any case. The log is the PR's code's output: a match chooses only one reload of the copy's own
+    databases, and no word of it is quoted. The net's reload (`qa-run.json`'s `reset_db_due`, then `reset_db`)
+    boots once more whatever boots the run had; a run reloads once, the pre-boot one included.
+  - **Words.** The event, the task's wait and the run's record: `<copy>'s development database lacked <n> of the
+    code's migrations (newest <v>): reset_db before its server starts`, or for the net `<copy>'s server refused
+    to boot with pending migrations: reset_db, then its server starts once more`. A boot that fails so after the
+    run's reload is unavailable at once (a boot more would meet the same databases): `<copy>'s server still
+    refused to boot with pending migrations after reset_db loaded <databases>; its log is <log>. A migration the
+    code adds without its schema dump stays pending after a reload: dump it into its database's schema file, or
+    migrate those databases yourself; then `magnum factory retry <id>``. Another failed boot after a reload names
+    the reload and the log too.
+  - **The live repair.** Each daemon start's first tick (`repairQASchema`) lists the tasks that need you at a qa
+    stage, whose wait starts with QA's own words for a server that ended before it answered, whose newest run spent
+    its boots and whose folder holds no mark of an earlier repair; that tick and the ones after it read each one's
+    copy until it was read once. One whose copy's development database lacks the code's migrations then (the same
+    check) goes on once, through the retry's own transition (`goOn`, which `retryTask` runs too, with no input
+    recorded as yours), with an event naming that evidence, and `qa-schema-repair.json` in its folder, written once
+    it went on, keeps it to once per task across starts. QA then starts a fresh run, which reloads before its server
+    starts. A read that fails, or a go-on the registry does not take, marks nothing, and the next tick tries again;
+    a task you let go on meanwhile is dropped from the list.
+  Rejected: reading every database (no key maps a database to its folder, and the net covers them); reading
+  `MAX` alone with the declared version (a missing middle version under a matching newest is this case); a reload
+  for any version of the code (a task's own migration would reload its database before its writer ran it, at
+  every claim); a whole-log match (the log keeps an earlier boot's words, so a boot that failed otherwise would
+  reload); a second reload per run (the reload loads what the schema files hold: a second meets the same
+  databases). Known gap, unchanged here: the review slots' `devSchemaDiffers` compares `MAX` with the declared
+  version, so a slot that lacks a middle version under a matching newest keeps it (its fingerprint check reloads
+  on any change of the schema files). Tests, failing first: `TestSchemaMigrationsInAsksForTheVersionsInOneQuery`
+  and `TestSchemaMigrationsInIsBounded` (internal/mysqlx);
+  `TestClaimReloadsADatabaseThatLacksOneOfTheCodesMigrations`,
+  `TestTheTasksOwnMigrationAboveTheDeclaredVersionTriggersNoReload`, `TestTheCopysReloadBeforeQAGoesThroughItsGuard`,
+  `TestACopyBehindTheCodesMigrationsIsReloadedBeforeQAStartsItsServer`,
+  `TestADatabaseAtTheCodesVersionsIsNotReloadedBeforeQA`,
+  `TestABootThatFailsWithPendingMigrationsReloadsOnceAndBootsAgain`,
+  `TestASecondFailedBootAfterTheReloadEndsQAUnavailableNamingTheReload`,
+  `TestABootThatFailsWithPendingMigrationsOfAShardReloadsThroughTheNet`, `TestAnEarlierBootsPendingWordsTriggerNoReload`,
+  `TestTheBootReadsOnlyItsOwnBytesOfTheServerLog`, `TestAPersonInTheCopyHoldsTheReloadBeforeQA`,
+  `TestAQATaskStoppedOnACopyBehindTheCodeGoesOnOnceAtTheFirstTick` and
+  `TestAQATaskWhoseCopyIsAtTheCodesVersionsStaysNeedingYou` (internal/factory); `TestAFailedReadOfTheMigrationsFailsTheClaim`
+  pins the claim's failed read. README's copies and QA text follow; `factory.CopyDatabases`, `SchemaGap`, the
+  `Copies` interface's `SchemaBehind` and `ResetDB`, `NewCopies` and `mysqlx.SchemaMigrationsIn` are in
+  docs/API.md. No migration, no new key; the factory daemon needs `magnum factory install --drain`, magnum's
+  daemon nothing.
+  - The live repair reads again on later ticks, and marks a task only once it went on (qaschema's review, P3-1).
+    It read only at a start's first tick and wrote its mark before `goOn`: a read that failed there (a MySQL not up
+    yet after a reboot) left the task needing you until the next daemon start or your retry, and a go-on the
+    registry did not take left the task marked and needing you for good. Now the first tick lists the tasks
+    (`qaSchemaCandidate`) and every tick reads the ones not read yet (`repairQASchemaOf`; only the first failed
+    read of a task is a warning), and the mark follows the go-on. A mark that fails to write after the go-on needs
+    no try again: the task works, so it is no candidate any more; only a later stop of the same kind after a
+    restart would go on once more. Tests, failing first: TestAFailedFirstReadRepairsTheTaskAtALaterTick (the first
+    tick's read fails, nothing marked; the next tick reads, the task goes on and is marked; three more ticks, one
+    go-on in all) and TestAGoOnThatFailsLeavesNoMarkAndALaterTickGoesOn (the first tick's go-on fails: no mark;
+    the next tick goes on and marks).
+  - A row pins the run's one reload before a boot (qaschema's review, P3-2): with `qaReloadDue`'s bound (no
+    reload once `qa-run.json`'s `reset_db` is set) cut, the whole factory package passed, and a run whose reload
+    ran and whose boot then failed for another cause reloaded again before its one more boot, while the check
+    still said behind. TestARunThatReloadedBootsOnceMoreWithNoSecondReload: a `reset_db` that exits 0 and loads
+    nothing, two boots that end before they answer: one reload, two boots, QA unavailable naming the reload.
+    Test only.
 - **A stop of the local review shows its product questions at once, and your answer is its go-on** (2026-11-25, the
   operator: "what kind of weird UI is that that I need to go retry something instead of it clearly showing me
   questions that it needs answered"). A task's 8th round ended with 3 P2s, one of them the judge's product question.
@@ -35270,7 +35475,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - *The go-on.* When nothing but the questions keeps the stop for you (`unsafeWhy` finds nothing:
     `review-stop.json`'s `by_answers`), the task waits on them (`you: 1 product question from the local review's last
     round`, `stopQuestionsWhat`, one of `questionsWaitRe`'s waits), and the last answer lets it go on through your
-    retry's own transition (`goOn`, which `retryTask` now calls too; no retry input is recorded: your answers are).
+    retry's own transition (`goOn`, which `retryTask` and the live repair of a QA stop above call too; no retry
+    input is recorded: your answers are).
     The pass after it is the retry's: `toldOfStop` finds the alert of the questions' wait, `capFix` hands the round's
     findings to the writer (asking nothing again: the stop wrote them, and `askQuestions` asks no question twice),
     `fixPhase`, the writer's turn, `closeFix`. At the round limit exactly one round follows (its cycle is at or past

@@ -84,34 +84,160 @@ const simplifyAlias = "simplify"
 
 // appendFooter renders the identity's footer template for the verified
 // review p (res is the judge's result: whether the review is clean) and
-// appends it, after a blank line and footerMarker, through the
-// author-checked edit AppendToReview makes (round.footer). It replaces a
-// footer magnum appended before, so verifying a review again changes
-// nothing. review_footer = "" appends nothing; a footer that does not
-// render, or an edit GitHub refuses, is a warning.
+// appends it, after a blank line and footerMarker, and writes the line on
+// why the review brings no approval (approvalLine) under its verdict line
+// (withApprovalLine), both in the one author-checked edit AppendToReview
+// makes (round.footer, round.approval_line). It replaces a footer and a
+// line magnum wrote before, so verifying a review again changes nothing.
+// review_footer = "" appends no footer, and the line goes in all the same;
+// a footer that does not render, or an edit GitHub refuses, is a warning.
 func (rd *round) appendFooter(ctx context.Context, p *postedReview, res *judgeResult) {
-	tmpl := rd.idCfg.Footer()
-	if p == nil || p.id == 0 || tmpl == "" || rd.in.DryRun {
+	if p == nil || p.id == 0 || rd.in.DryRun {
 		return
+	}
+	line, footer := rd.approvalLine(p, res), rd.footerText(ctx, p, res)
+	if line == "" && footer == "" {
+		return
+	}
+	var lined, footed bool
+	changed, err := rd.r.editReview(ctx, rd.owner, rd.name, rd.in.PR.Number, p.id, func(body string) (string, bool) {
+		body, lined = withApprovalLine(body, line)
+		if footer != "" {
+			body, footed = withFooter(body, footerMarker+"\n"+footer)
+		}
+		return body, lined || footed
+	})
+	if err != nil {
+		rd.warn(ctx, "review %d: could not append %s: %v", p.id, editedWhat(line, footer), err)
+		return
+	}
+	if changed && footed {
+		rd.event(ctx, "info", "round.footer", fmt.Sprintf("review %d: appended the identity's footer", p.id), map[string]any{"review_id": p.id})
+	}
+	if changed && lined {
+		rd.event(ctx, "info", "round.approval_line", fmt.Sprintf("review %d: wrote why it brings no approval under its verdict", p.id),
+			map[string]any{"review_id": p.id})
+	}
+}
+
+// footerText is the identity's footer of the verified review p, rendered
+// (res is the judge's result); "" for review_footer = "", or a footer that
+// does not render (a warning).
+func (rd *round) footerText(ctx context.Context, p *postedReview, res *judgeResult) string {
+	tmpl := rd.idCfg.Footer()
+	if tmpl == "" {
+		return ""
 	}
 	text, err := config.RenderFooter(tmpl, rd.footerData(p, res))
 	if err != nil {
 		rd.warn(ctx, "review %d: the footer does not render: %v", p.id, err)
-		return
+		return ""
 	}
-	if text == "" {
-		return
+	return text
+}
+
+// editedWhat names what appendFooter's edit of a review wrote, for its
+// warning.
+func editedWhat(line, footer string) string {
+	switch {
+	case line == "":
+		return "the footer"
+	case footer == "":
+		return "why it brings no approval"
 	}
-	changed, err := rd.r.editReview(ctx, rd.owner, rd.name, rd.in.PR.Number, p.id, func(body string) (string, bool) {
-		return withFooter(body, footerMarker+"\n"+text)
-	})
-	if err != nil {
-		rd.warn(ctx, "review %d: could not append the footer: %v", p.id, err)
-		return
+	return "the footer and why it brings no approval"
+}
+
+// approvalMarker starts the line magnum writes under a verified review's
+// verdict line on why it brings no approval (withApprovalLine): a later
+// edit replaces the line after it instead of adding a second one.
+const approvalMarker = "<!-- magnum:approval -->"
+
+// approvalLine is the line the verified review p says under its verdict
+// line on why it brings no approval (RoundInput.ApprovalLine, decided at
+// dispatch), "" for none: the round has none, its review is no comment
+// (an APPROVE, a changes request), the round is self-authored, or the
+// judge's result (res) does not parse or leaves something to fix by the
+// engine's rule.
+func (rd *round) approvalLine(p *postedReview, res *judgeResult) string {
+	decide := rd.in.ApprovalLine
+	if decide == nil || res == nil || rd.selfAuthored() {
+		return ""
 	}
-	if changed {
-		rd.event(ctx, "info", "round.footer", fmt.Sprintf("review %d: appended the identity's footer", p.id), map[string]any{"review_id": p.id})
+	event := normalizeEvent(p.state)
+	if event == "" {
+		event = normalizeEvent(res.Event)
 	}
+	var sum store.ReviewSummary
+	if event != "COMMENTED" || !store.ParseReviewResult([]byte(res.Raw), &sum) {
+		return ""
+	}
+	return decide(cmp.Or(p.commit, rd.in.TargetSHA), sum)
+}
+
+// nothingToFixStarts are the starts of the verdict lines of a review that
+// leaves nothing to fix (the review skill's section 7): a clean one, a
+// re-review's, one with optional findings alone.
+var nothingToFixStarts = []string{"No problems found", "No new problems since", "No blocking problems."}
+
+// withApprovalLine puts line, after approvalMarker on a line of its own,
+// as its own paragraph in body: in place of the line after an earlier
+// approvalMarker, else directly under the verdict line (verdictLineAt),
+// else as the last paragraph above the footer (appendNote). false when
+// line is "" or body carries it there already.
+func withApprovalLine(body, line string) (string, bool) {
+	if line == "" {
+		return body, false
+	}
+	lines := strings.Split(body, "\n")
+	if i := slices.IndexFunc(lines, func(l string) bool { return strings.TrimSpace(l) == approvalMarker }); i >= 0 {
+		next := ""
+		if i+1 < len(lines) {
+			next = strings.TrimSpace(lines[i+1])
+		}
+		switch {
+		case next == line:
+			return body, false
+		case next != "" && !strings.HasPrefix(next, "<!--"): // the earlier line; never the footer's marker
+			lines[i+1] = line
+		default:
+			lines = slices.Insert(lines, i+1, line)
+		}
+		return strings.Join(lines, "\n"), true
+	}
+	v := verdictLineAt(lines)
+	if v < 0 {
+		return appendNote(body, approvalMarker+"\n"+line)
+	}
+	block := []string{"", approvalMarker, line}
+	if v+1 < len(lines) && strings.TrimSpace(lines[v+1]) != "" {
+		block = append(block, "")
+	}
+	return strings.Join(slices.Insert(lines, v+1, block...), "\n"), true
+}
+
+// verdictLineAt is the index in lines of a review body's verdict line when
+// it is one of a review that leaves nothing to fix (nothingToFixStarts),
+// read as the engine's reviewVerdictLine reads it: the first line that is
+// not blank, past a bold lead alone on its line ("**Re-review a → b:**");
+// -1 for any other.
+func verdictLineAt(lines []string) int {
+	for i, l := range lines {
+		l = strings.TrimSpace(l)
+		if rest, ok := strings.CutPrefix(l, "**"); ok {
+			if _, after, ok := strings.Cut(rest, "**"); ok {
+				l = strings.TrimSpace(after) // past the lead: "" when the verdict is on the next line
+			}
+		}
+		if l == "" {
+			continue
+		}
+		if slices.ContainsFunc(nothingToFixStarts, func(s string) bool { return strings.HasPrefix(l, s) }) {
+			return i
+		}
+		return -1
+	}
+	return -1
 }
 
 // footerData is what the footer template of review p renders with: the

@@ -57,6 +57,10 @@ func TestCallsOnAStalledServerEndAtTheirOwnDeadline(t *testing.T) {
 		_, err := c.SchemaMigrationsMax(ctx, "talkable_development__review1")
 		return err
 	})
+	within(t, "SchemaMigrationsIn", 2*time.Second, func() error {
+		_, err := c.SchemaMigrationsIn(ctx, "talkable_development__review1", []string{"20260620120000"})
+		return err
+	})
 	start := time.Now()
 	within(t, "Drop", 2*time.Second, func() error { return c.Drop(ctx, "talkable_development__review3", reviewGuard) })
 	if took := time.Since(start); took < 150*time.Millisecond {

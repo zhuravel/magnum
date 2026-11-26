@@ -998,6 +998,22 @@ type fakeCopies struct {
 	repaired     []string
 	repairCtxErr []error
 	outages      []Outage
+	// The copies' databases (qa_schema_test.go): gaps are what SchemaBehind
+	// answers for a copy (none: it lacks nothing), gapErr its error, and
+	// gapReads counts its reads; resets name the copies ResetDB ran in, with
+	// its why ("<copy>: <why>"), resetErrs are what the next ResetDB calls
+	// return, one each (nil once they run out), resetDBs the databases it
+	// names, and onReset runs at each reset.
+	gaps      map[string]SchemaGap
+	gapErr    error
+	gapReads  int
+	resets    []string
+	resetErrs []error
+	resetDBs  []string
+	onReset   func(c Copy)
+	// onStart runs at each StartServer, after its record (a test's server
+	// log).
+	onStart func(c Copy)
 }
 
 // copiesLog is what the fake copies were asked to do so far: the servers
@@ -1119,6 +1135,9 @@ func (f *fakeCopies) StartServer(_ context.Context, c Copy) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.started = append(f.started, c.Name)
+	if f.onStart != nil {
+		f.onStart(c)
+	}
 	if len(f.startErrs) > 0 {
 		err := f.startErrs[0]
 		f.startErrs = f.startErrs[1:]

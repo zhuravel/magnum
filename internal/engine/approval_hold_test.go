@@ -410,3 +410,30 @@ func TestNoApprovalHoldInARepoThatCannotApprove(t *testing.T) {
 		})
 	}
 }
+
+// A re-review that approve_after_full_pass would hold, on a head that
+// changes its own workflows, holds nothing: no full pass could approve
+// that head. Its prompt asks no "A full pass … follows" line, its clean
+// review carries the workflows line alone, and no full pass follows it.
+func TestAHeadRefusedForGoodHoldsNoApprovalForAFullPass(t *testing.T) {
+	h := holdHarness(t, []string{store.VerdictBlocking, store.VerdictBlocking, store.VerdictBlocking, store.VerdictClean},
+		func(h *harness) { h.gh.defaultFiles = []string{"app/models/order.rb", ".github/workflows/ci.yml"} })
+	h.reviewedPR(2, "b1")
+	pushAndRereview(t, h, "b2")
+	pushAndRereview(t, h, "b3")
+	in := pushAndRereview(t, h, "b4")
+	if in.HoldApproval || in.NoApproval != workflowsShort {
+		t.Fatalf("hold %v, no approval %q: want no hold, and the gate's refusal", in.HoldApproval, in.NoApproval)
+	}
+	clean := resultSummary(t, "b4", map[string]any{"verdict": store.VerdictClean, "findings": map[string]int{}})
+	if got := in.ApprovalLine("b4", clean); got != personWorkflows {
+		t.Fatalf("review's line = %q, want %q", got, personWorkflows)
+	}
+	if evs := approvalEvents(t, h, 2, "round.approval_hold"); len(evs) != 0 {
+		t.Fatalf("round.approval_hold events: %+v", evs)
+	}
+	pr := h.pr(2)
+	if v, _ := kvValue(h, store.KVPRFresh(pr.ID)); pr.Forced || v == store.FreshFullPass {
+		t.Fatalf("forced %v, fresh %q: want no full pass after the clean re-review", pr.Forced, v)
+	}
+}
