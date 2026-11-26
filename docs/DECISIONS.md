@@ -35795,6 +35795,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
     unmarked A, A is then marked by a refusal of its own, and your send back of B's card starts B's next pass, which
     marks B, its event naming A, before the writer's turn; no local round of B's after it runs a Codex role. Test
     only.
+  - A row pins that the mark ends B's Codex sessions (stacktask's review, P3-3): stackMark drops the stage's run the
+    loop keeps (agentRuns), and with that cut only a known flake failed. TestStackingOnAMarkedTaskEndsTheStackedTasksCodexSessions:
+    B at its investigation with its Codex role fx-cause at work is stacked on a marked A; B's next pass rebuilds the
+    run with the mark, quits B's Codex sessions, and runs the role as its Claude fallback, the Codex role getting no
+    prompt more. Test only.
 
 ## Learned rules
 

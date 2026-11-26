@@ -515,6 +515,50 @@ func TestAMarkOfTheTaskBelowAfterTheMergeMarksTheStackedTaskAtItsNextPass(t *tes
 	}
 }
 
+// A task at work with a Codex role that you stack on a task marked never for
+// Codex has its Codex session end at the stack's mark: the stack drops the
+// stage's run the loop keeps (agentRuns), so B's next pass rebuilds it with
+// the mark, quits B's Codex sessions and runs the role as its Claude
+// fallback, writing the same file; the Codex role gets no prompt more.
+func TestStackingOnAMarkedTaskEndsTheStackedTasksCodexSessions(t *testing.T) {
+	h := newHarness(t)
+	a := h.kindTask("PR-12534", "bug", "ready")
+	if err := h.reg.TransitionTask(h.ctx, a.ID, nil, registry.TaskNeedsYou, func(u *registry.TaskUpdate) {
+		u.Set("codex_never", true)
+		u.Set("waits_who", waitsYou)
+		u.Set("waits_what", readyWait+" (card 1): PR-12534 title")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h.taskFile(a.ID, readyCardFile, `{"revision": 1, "head": "abc1234abc1234abc1234abc1234abc1234abc12", "branch": "zhuravel-PR-12534-copy"}`)
+	b := h.kindTask("PR-12535", "bug", "investigate")
+	h.startStage(b)
+	if got := h.rt.launchedRoles(); len(got) != 1 || !slices.Contains(got[0], "fx-cause") {
+		t.Fatalf("launches %v, want B's investigation with its Codex role fx-cause", got)
+	}
+
+	if q := h.ask(ReqStack, StackPayload{TaskID: b.ID, On: a.ID, Surface: "screen"}); q.State != registry.RequestDone {
+		t.Fatalf("the stack request: %s %q", q.State, q.Result)
+	}
+	if !h.reload(b.ID).CodexNever {
+		t.Fatal("B is not marked never for Codex after its stack on a marked A")
+	}
+	h.tick()
+	if got := h.rt.codexQuits(); !slices.Equal(got, []int64{b.ID}) {
+		t.Fatalf("QuitCodex calls %v, want B's at the pass after the stack", got)
+	}
+	launches := h.rt.launchedRoles()
+	if len(launches) != 2 || !slices.Equal(launches[1], []string{"fx-cause-claude"}) {
+		t.Fatalf("launches %v, want the fallback fx-cause-claude after the first", launches)
+	}
+	if ps := h.rt.promptsTo("fx-cause-claude"); len(ps) != 1 || !strings.Contains(ps[0].Text, "findings-fx-cause.md") {
+		t.Fatalf("the fallback's prompts %+v, want one naming findings-fx-cause.md", ps)
+	}
+	if n := len(h.rt.promptsTo("fx-cause")); n != 1 {
+		t.Fatalf("fx-cause got %d prompts, want none after the mark", n)
+	}
+}
+
 // An unstack before any merge leaves nothing of the stack: B's base is the
 // repository's again. After a merge B keeps A's merged commits: the y/N
 // and the answer say its PR would carry both, the factory reverts nothing,
