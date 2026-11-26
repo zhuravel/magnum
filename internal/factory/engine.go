@@ -664,6 +664,12 @@ type Engine struct {
 	// round's mark that could not be written after its loop ended
 	// ("unmarked:<id>", unmarked), said once until a mark is written.
 	codexAsks map[string]bool
+	// flagAsked are the PR works whose refused agent's mark the registry
+	// did not take, each with the id of the request this daemon wrote
+	// magnum to flag the PR meanwhile (askUnmarked): once per daemon start,
+	// since no mark holds the id; the mark, once written, takes it
+	// (markCodex).
+	flagAsked map[int64]int64
 	// fixParkOwed are the PR works whose loop record owes the park of the
 	// fixer its loop's end could not park (fix_park.go), filled from the
 	// records once after a start (fixParkScanned).
@@ -910,6 +916,7 @@ func New(d Deps) *Engine {
 		fixRuns:       map[int64]*fixRun{},
 		fixNotes:      map[int64]string{},
 		codexAsks:     map[string]bool{},
+		flagAsked:     map[int64]int64{},
 		fixParkOwed:   map[int64]bool{},
 		autofixNoRole: map[int64]bool{},
 		statusErrs:    map[int64]bool{},

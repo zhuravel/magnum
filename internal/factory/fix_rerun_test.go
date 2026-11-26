@@ -82,8 +82,9 @@ func TestARerunCountsAsItsRound(t *testing.T) {
 // closed; the review of resolvereviews, P2-1): while the mark cannot be
 // written, and magnum refuses every request too, each tick leaves the
 // round undecided: its cycle stays open, the loop stays in its local
-// review and holds the PR, with no stop, no run again, no Codex role and
-// no request to magnum, and it says so once. Once the registry takes the
+// review and holds the PR, with no stop, no run again and no Codex role,
+// it says so once, and it tries to ask magnum to flag the PR (item 9:
+// askUnmarked), which magnum refuses here, so none is taken. Once the registry takes the
 // mark, the next tick writes it and the round runs again without Codex,
 // its clean run sending the fixer to its push; once magnum takes requests
 // again, it is asked once to flag the PR. Mutant: the loop's end on a
@@ -143,8 +144,9 @@ func TestARefusalWhoseMarkIsNotTakenRunsNothingAgain(t *testing.T) {
 		!strings.Contains(evs[0].Text, "the round stays undecided") {
 		t.Fatalf("fix.waits %+v, want the undecided round said once", r.events(0, "fix.waits"))
 	}
-	if n := triedAsks(); n != 0 {
-		t.Fatalf("%d codex-flag requests tried, want none before the mark that keeps the request's id", n)
+	if n := triedAsks(); n == 0 || len(r.codexRequests()) != 0 {
+		t.Fatalf("%d codex-flag requests tried, %d taken, want magnum asked while the mark cannot be written, none taken", n,
+			len(r.codexRequests()))
 	}
 	if conts := r.continues(); len(conts) != 0 {
 		t.Fatalf("the cycle's later turns %q, want none while the round is undecided", conts)
@@ -251,6 +253,61 @@ func TestARefusedRoundYouStoppedIsMarkedOnceTheRegistryTakesIt(t *testing.T) {
 	calls := r.review.calls()
 	if len(calls) != 2 {
 		t.Fatalf("local rounds %d, want the next loop's", len(calls))
+	}
+	wantNoCodex(t, r.cfg, calls[1])
+}
+
+// While the registry does not take a refused round's mark, magnum is asked
+// to flag the PR once per daemon start (the reviewer's item 9; magnum
+// keeps a PR's first flag): the request lives in memory, as no mark holds
+// its id, so the ticks while the mark fails ask nothing more, and a
+// restarted daemon asks once again. Once the registry takes the mark, it
+// keeps that request's id: no request after it. Mutants: no request; a
+// request each tick.
+func TestAMarkThatFailsAsksMagnumToFlagThePROncePerDaemon(t *testing.T) {
+	r, drop := markLosingRig(t, refusedRound, cleanRound)
+	w, run := r.fixerAtWork(r.fixes, shopPR)
+	r.heldTurn(run, headB) // round 1 is refused, and its mark is not taken
+	for range 3 {
+		r.clock.Add(time.Minute)
+		r.fixTick()
+	}
+	reqs := r.codexRequests()
+	if len(reqs) != 1 || reqs[0].By != codexFlagBy || reqs[0].Kind != config.KindCodex || reqs[0].Role != "codex-judge" ||
+		reqs[0].Run != "r-local-1" || reqs[0].Head != headB || reqs[0].Repo != "example/shop" || reqs[0].Number != 7 {
+		t.Fatalf("codex-flag requests %+v, want one for the refused run while the mark fails", reqs)
+	}
+	if got := r.work(w.ID); got.Phase != registry.PRWorkLocalReview || got.CodexMark != nil {
+		t.Fatalf("the work is %s with the mark %+v, want the round undecided, unmarked", got.Phase, got.CodexMark)
+	}
+	r.restart()
+	r.clock.Add(r.e.fixLeaseFor() + time.Minute) // the stopped daemon's lease runs out
+	for range 2 {
+		r.fixTick()
+	}
+	if n := len(r.codexRequests()); n != 2 {
+		t.Fatalf("%d codex-flag requests after a restart, want the next daemon's one more", n)
+	}
+	var last int64 // the next daemon's request
+	r.reqs.mu.Lock()
+	for _, q := range r.reqs.reqs {
+		if q.kind == engine.ReqCodexFlag {
+			last = q.id
+		}
+	}
+	r.reqs.mu.Unlock()
+	drop()
+	r.clock.Add(time.Minute)
+	r.fixTick() // the mark, then the round's run again without Codex
+	if m := r.work(w.ID).CodexMark; m == nil || m.Run != "r-local-1" || m.Request != last {
+		t.Fatalf("the factory's mark %+v, want the refused run's with request %d", m, last)
+	}
+	if n := len(r.codexRequests()); n != 2 {
+		t.Fatalf("%d codex-flag requests once the mark is written, want no more", n)
+	}
+	calls := r.review.calls()
+	if len(calls) != 2 {
+		t.Fatalf("local rounds %d, want the refused one and its run again", len(calls))
 	}
 	wantNoCodex(t, r.cfg, calls[1])
 }

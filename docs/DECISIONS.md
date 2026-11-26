@@ -35400,7 +35400,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
   internal/factory/runtime. No migration, no new key; `runtime.AskGuard` and `Runtime.GuardAsks` are new
   (docs/API.md).
 - **The stop's questions after their review** (2026-11-26, the review of the stop's questions and their recommendation
-  turn, P3-1 to P3-4, merged with "The factory resolves people's reviews"; amends the two entries above).
+  turn, P3-1 to P3-4, the operator's answer to its P3-5, and two Codex items of the review of "The factory resolves
+  people's reviews", with which they merged; amends the two entries above and the ones each bullet names).
   - *The planner's own reason.* A planner that declines to recommend an answer writes its reason
     (`factory-recommend.md` asks it to say what you must decide), and the question keeps it
     (`registry.RecommendQuestion`), but the card put the turn's count over it (`no recommendation: fx-judge
@@ -35468,6 +35469,18 @@ skill versions); people add theirs to the sections before it, at the end of the 
     the refusal before. Test, failing first: `TestARefusedRoundYouStoppedIsMarkedOnceTheRegistryTakesIt` (the mark
     fails, you stop the loop, magnum takes no request; once the registry takes it the work is marked, the cycle
     ends, and the next loop's round runs no Codex; mutant: today's stop) in internal/factory.
+  - *Magnum asked while the mark fails* (resolvereviews' fix round, its concern 2; amends the same bullet's "no
+    request"). While the registry did not take the mark, magnum was not asked to flag the PR, since the request's id
+    had no mark to live in, so a push of yours or a hand request could start a magnum round with Codex meanwhile. Now
+    a mark that fails (`refusedLocal`, `markEnded`, a refused fixer's `workRefused`) asks magnum to flag the PR once
+    per daemon start (`askUnmarked`): the request's id lives in the daemon's memory (`flagAsked`), so the ticks while
+    the mark fails ask nothing more, a request that cannot be written is said once and asked again at the next tick,
+    and the next daemon asks once more, which is harmless as magnum keeps a PR's first flag. The mark, once the
+    registry takes it, keeps that request's id (`markCodex`), so `tendCodexMarks` reads its answer and no request
+    follows. Tests, failing first: `TestAMarkThatFailsAsksMagnumToFlagThePROncePerDaemon` (one request while the mark
+    fails over four polls, one more after a restart, none once the mark keeps the second's id; mutants: no request;
+    a request each tick) in internal/factory; `TestARefusalWhoseMarkIsNotTakenRunsNothingAgain` now wants magnum asked
+    while the mark fails, none taken while magnum refuses.
 
 ## Learned rules
 

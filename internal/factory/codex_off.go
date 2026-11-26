@@ -43,9 +43,11 @@ package factory
 //     role, run and head), its request's id kept in the mark so a restart
 //     sends none twice, and only then ends the round, which runs again once
 //     without the refused kind (refusedLocal, fix_local.go's rerunLocal). A
-//     mark the registry does not take ends nothing and asks nothing: the
-//     round stays undecided, so its loop holds the PR and runs nothing on
-//     it, and the next tick decides it again (fail closed). The mark does
+//     mark the registry does not take ends nothing: the round stays
+//     undecided, so its loop holds the PR and runs nothing on it, the next
+//     tick decides it again (fail closed), and magnum is asked to flag the
+//     PR meanwhile once per daemon start (askUnmarked: the request's id in
+//     memory, the mark's once it is written). The mark does
 //     not depend on the loop being alive: a loop that ends, or that you
 //     stop, with such a round undecided marks it at its end (stopFixRound:
 //     markEnded), and one the registry still does not take leaves the
@@ -511,13 +513,18 @@ func refusedWords(kind string) string {
 // stands: registry.MarkCodex) and asks magnum to flag the PR unless the
 // mark's request went out already (askCodexFlag): the mark is written
 // first, so a request that cannot be sent goes out at a later tick
-// (tendCodexMarks), and none is sent twice. An error is a mark that could
-// not be written: nothing else happened.
+// (tendCodexMarks), and none is sent twice; a request this daemon sent
+// while the mark could not be written (askUnmarked) is the mark's. An
+// error is a mark that could not be written: nothing else happened.
 func (e *Engine) markCodex(ctx context.Context, w registry.PRWork, m fixwork.CodexMark) error {
+	if id := e.flagAsked[w.ID]; id != 0 && m.Request == 0 {
+		m.Request = id
+	}
 	cur, written, err := e.reg.MarkCodex(ctx, w.ID, m)
 	if err != nil {
 		return err
 	}
+	delete(e.flagAsked, w.ID)
 	delete(e.codexAsks, "unmarked:"+strconv.FormatInt(w.ID, 10)) // a later mark that fails is said again
 	if written {
 		who := agents.KindName(cur.Kind)
@@ -538,8 +545,7 @@ func (e *Engine) askCodexFlag(ctx context.Context, w registry.PRWork, m fixwork.
 	if m.Request != 0 {
 		return
 	}
-	id, err := e.askMagnum(ctx, engine.ReqCodexFlag, engine.CodexFlagPayload{PRTarget: engine.PRTarget{Repo: w.Repo, Number: w.Number},
-		By: codexFlagBy, Reason: refusedWords(m.Kind), Kind: m.Kind, Role: m.Role, Run: m.Run, Head: m.Head})
+	id, err := e.askMagnum(ctx, engine.ReqCodexFlag, codexFlagOf(w, m))
 	if err != nil {
 		if key := "work:" + strconv.FormatInt(w.ID, 10); !e.codexAsks[key] { // said once while it fails
 			e.codexAsks[key] = true
@@ -556,6 +562,43 @@ func (e *Engine) askCodexFlag(ctx context.Context, w registry.PRWork, m fixwork.
 	}
 	e.event(ctx, w.TaskID, "fix.codex_mark", registry.PhaseInfo, fmt.Sprintf("%s: magnum was asked to flag the PR (magnum request %d)",
 		workKey(w), id))
+}
+
+// codexFlagOf is the request that asks magnum to flag PR work w's PR for
+// mark m: by "the factory", with the refused kind, role, run and head.
+func codexFlagOf(w registry.PRWork, m fixwork.CodexMark) engine.CodexFlagPayload {
+	return engine.CodexFlagPayload{PRTarget: engine.PRTarget{Repo: w.Repo, Number: w.Number}, By: codexFlagBy, Reason: refusedWords(m.Kind),
+		Kind: m.Kind, Role: m.Role, Run: m.Run, Head: m.Head}
+}
+
+// askUnmarked asks magnum to flag PR work w's PR for mark m, which the
+// registry did not take (a refused local round's: refusedLocal, markEnded;
+// a refused fixer's: workRefused), once per daemon start (the reviewer's
+// item 9): no mark holds the request's id, so it lives in memory
+// (flagAsked), and the ticks while the mark fails ask nothing more; magnum
+// keeps a PR's first flag, so the next daemon's one request more is
+// harmless. The mark, once the registry takes it, keeps this request's id
+// (markCodex): no request after it. A request that cannot be written is
+// said once while it fails, and asked again at the next tick.
+func (e *Engine) askUnmarked(ctx context.Context, w registry.PRWork, m fixwork.CodexMark) {
+	if e.flagAsked[w.ID] != 0 {
+		return
+	}
+	key := "unmarked-ask:" + strconv.FormatInt(w.ID, 10)
+	id, err := e.askMagnum(ctx, engine.ReqCodexFlag, codexFlagOf(w, m))
+	if err != nil {
+		if !e.codexAsks[key] { // said once while it fails
+			e.codexAsks[key] = true
+			e.event(ctx, w.TaskID, "fix.codex_mark", registry.PhaseFail, fmt.Sprintf("%s: magnum is not asked yet to flag the PR while the "+
+				"factory's mark cannot be written (%s): the factory asks again at its next ticks", workKey(w),
+				textx.Clip(textx.FirstLine(err.Error()), 200)))
+		}
+		return
+	}
+	delete(e.codexAsks, key)
+	e.flagAsked[w.ID] = id
+	e.event(ctx, w.TaskID, "fix.codex_mark", registry.PhaseInfo, fmt.Sprintf("%s: magnum was asked to flag the PR (magnum request %d) while "+
+		"the factory's mark cannot be written: this daemon asks it once", workKey(w), id))
 }
 
 // effectCodexFlag is the kind of the effect that asks magnum to flag a PR
@@ -854,12 +897,13 @@ func (e *Engine) magnumHas(ctx context.Context, refs []PRRef) map[PRRef]bool {
 // again refused too, or a round that left the checkout at another head
 // (moved), end the loop needing you, the fixer's commits unpushed, in the
 // flag's words. A mark the registry does not take decides nothing (fail
-// closed): no end of the round's cycle, no stop, no run again and no
-// request to magnum, whose id would have no mark to live in; the round
-// stays undecided, so its loop holds the PR, nothing pushes and no role
-// runs on it, and the next tick decides it again, its mark first. An end
-// there would leave neither the mark nor, should magnum's request fail
-// too, a flag to keep the kind off the PR's next loops.
+// closed): no end of the round's cycle, no stop and no run again; magnum
+// is asked to flag the PR once per daemon start meanwhile (askUnmarked,
+// its id in memory, as no mark holds it); the round stays undecided, so
+// its loop holds the PR, nothing pushes and no role runs on it, and the
+// next tick decides it again, its mark first. An end there would leave
+// neither the mark nor, should magnum's request fail too, a flag to keep
+// the kind off the PR's next loops.
 func (e *Engine) refusedLocal(ctx context.Context, w registry.PRWork, t fixerTurn, lc cycleLocal, at *localPass, p localPass,
 	res evalrun.LocalResult, round int, moved bool) {
 	m := refusedMark(res, p.Head, e.now())
@@ -868,6 +912,7 @@ func (e *Engine) refusedLocal(ctx context.Context, w registry.PRWork, t fixerTur
 		e.fixNote(ctx, w, "codex flag: mark", fmt.Sprintf("round %d of the fix's local review was refused, and the factory's mark on the "+
 			"PR's work cannot be written (%s): the round stays undecided and nothing runs on the PR; the next tick decides it again", round,
 			textx.Clip(textx.FirstLine(err.Error()), 200)))
+		e.askUnmarked(ctx, w, m) // magnum's flag meanwhile, once per daemon start
 		return
 	}
 	if !e.endLocalCycle(ctx, w, at, p.Head, registry.ExitUnavailable) {
@@ -910,15 +955,17 @@ func (e *Engine) markEnded(ctx context.Context, w registry.PRWork, c registry.Cy
 	if err != nil || !ok || res.Outcome != pipeline.OutcomeRefused {
 		return true
 	}
+	m := refusedMark(res, c.HeadBefore, e.now())
 	cur, err := e.reg.PRWorkByID(ctx, w.ID)
 	if err == nil && cur.CodexMark != nil {
 		return true
 	}
 	if err == nil {
-		err = e.markCodex(ctx, cur, refusedMark(res, c.HeadBefore, e.now()))
+		err = e.markCodex(ctx, cur, m)
 	}
 	if err != nil {
 		e.unmarked(ctx, w, c, err)
+		e.askUnmarked(ctx, w, m) // magnum's flag meanwhile, once per daemon start
 		return false
 	}
 	return true
@@ -1015,6 +1062,7 @@ func (e *Engine) workRefused(ctx context.Context, ev runtime.Event) {
 			"err", err)
 		e.event(context.WithoutCancel(ctx), w.TaskID, "fix.codex_mark", registry.PhaseFail, fmt.Sprintf("%s: %s was refused, and the PR's "+
 			"work could not be marked: %v", workKey(w), ev.Role, err))
+		e.askUnmarked(ctx, w, m) // magnum's flag meanwhile, once per daemon start
 	}
 }
 
