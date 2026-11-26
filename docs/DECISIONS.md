@@ -35756,6 +35756,27 @@ skill versions); people add theirs to the sections before it, at the end of the 
   `TestTheLiveRepairDecidesQAFromTheWalkThatStopped` and
   `TestAQAStopTheLiveRepairCannotTakeStaysYours` in internal/factory; the rows that pinned the old words now want the
   why, and `TestTheWalkerGetsTheBrowserTheRunAndTheAcceptanceChecks` the prompt's words on the cap.
+- **The plan judge and the critic hold the plan to four completeness rules** (2026-11-26, the operator's choice
+  after a comparison with another factory, whose planner learned them from its failed evals). `factory-judge.md`
+  lists them after the report's sections, before the acceptance checks, as rules the plan is held to;
+  `factory-critic.md` lists the same four after its own list of what a plan misses, and the critic writes each
+  rule the plan breaks as a concern (`critic.md`), so it reaches the operator's questions through the critic's
+  questions file as any concern does. The rules, each one sentence: follow every reader of a value the change
+  touches, cache keys and serializers included, and say each one in the plan; when the change touches who may do
+  something, find every place that decides it (the server's guard, the route's rule, the links and buttons that
+  lead there) and make them agree; write a spec's expected values as literals, not as values computed by the code
+  under test; check whether the ticket fixes a bug that is already on the base and left wrong data behind, and if
+  so the plan says how that data gets repaired, or why not. The judge's fourth rule says "check whether", not "ask
+  whether": its prompt's "Ask there" means a question for the operator, and the rule is the judge's own check.
+  - *No new field.* The plan's shape is checked in three places: the report end fact (`report.md` opens on
+    `## Architecture decisions` and has `## Helpers` and a `## Files` that names a file), `acceptance.json`'s
+    checks (an id and a `then` each) and `critic.md` (not empty). Each rule is about what the plan's text says, the
+    Plan section's steps and the specs it names, or about a concern the critic writes in prose; none needs a
+    section, a field or a check of its own, so none is added.
+  Rejected: a section per rule in `report.md` (a plan with nothing to say there would write `none` four times, and
+  the end fact would check a heading, not the rule). Test, failing first:
+  `TestThePlanJudgeAndItsCriticHoldThePlanToTheCompletenessRules` (each rule once, in its prompt's list; mutant: a
+  rule removed from either prompt) in internal/factory.
 
 ## Learned rules
 

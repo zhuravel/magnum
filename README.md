@@ -5654,7 +5654,13 @@ stages = [
   wide plan and the `narrow_critic` stage `fx-critic-narrow` (Codex, `high`, `xhigh` under `spend = "high"`) on a
   narrow one, both with `factory-critic.md` and both handing a Codex refusal to `fx-critic-claude`; the card
   shows the other one as skipped, with the width that skipped it when the task's skip event names it (a task
-  from before the narrow critic shows it only as skipped). A feature's points have two readers on the same
+  from before the narrow critic shows it only as skipped). The judge holds its plan to four rules that failed
+  plans broke, and the critic holds the judge's plan to them, each rule the plan breaks one of its concerns: name
+  every reader of a value the change touches, cache keys and serializers included; when the change touches who
+  may do something, make every place that decides it agree (the server's guard, the route's rule, the links and
+  buttons that lead there); write a spec's expected values as literals, never as values the code under test
+  computes; and for a bug already on the base that left wrong data behind, say how that data gets repaired, or
+  why not. No file checks them: `report.md`'s sections and `acceptance.json` keep their shape. A feature's points have two readers on the same
   prompt, each kept from the other's findings: `fx-points` (Claude) and its Codex twin `fx-points-codex`, the
   second reader. The judge merges their readings: what both raise is one point, and the twin's open questions
   reach you only through the judge's `questions.json`, which asks what they add to `fx-points`' questions,
