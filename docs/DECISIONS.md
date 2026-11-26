@@ -20994,6 +20994,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestAHeadsWholeListIsReadOnce (now also a base tip that moved: no read; a retarget: a read),
     TestARequestDuringAWholeReadIsAnsweredBetweenItsCalls (internal/engine), TestListFilesAtReadsNoPagePastTheCount
     (internal/github). No migration: the record keeps the fields it had.
+  - A row pins that a list the Details gave whole is never read through REST (fullfiles' review, P3-4): with
+    `readsWhole` ignoring `FilesComplete` (every PR's list read whole at every head), the whole engine package
+    passed. TestAListTheDetailsGaveWholeIsNeverReadAgain: a PR of 100 files is approved with no call of a whole
+    read. Test only.
 
 ## The factory (2026-11-03)
 

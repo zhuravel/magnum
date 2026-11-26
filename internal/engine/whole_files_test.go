@@ -206,6 +206,24 @@ func TestAPRPastTheDetailsPageIsApprovedOnItsWholeList(t *testing.T) {
 	}
 }
 
+// A PR whose Details list every file (100 or fewer: FilesComplete) is never
+// read through REST: its list is whole already, and it is approved on it.
+func TestAListTheDetailsGaveWholeIsNeverReadAgain(t *testing.T) {
+	h, wg := wholeHarness(t)
+	files := bigList(100, nil)
+	h.open(prSpec{n: 1, head: "base1"}, prSpec{n: 2, head: "b1", files: files, changedFiles: len(files)})
+	h.tick()
+	wantWholeList(t, h, files)
+	h.reviewTo(2, "b1")
+	h.flush()
+	if got := h.created(); len(got) != 1 || !strings.HasPrefix(got[0], "APPROVE@b1:") {
+		t.Fatalf("posted = %q, want the approval of b1 (held back for %q)", got, h.autoRefused(2))
+	}
+	if n := wg.callsMade(); n != 0 {
+		t.Fatalf("whole reads made %d calls (%q, %q), want none", n, wg.readsOf(1), wg.readsOf(2))
+	}
+}
+
 // What the Details' page left out decides as what it lists: a workflow at
 // position 115 refuses the head as one that changes its own workflows, and
 // a .claude/ file at position 120 as one that changes the agents' config,
