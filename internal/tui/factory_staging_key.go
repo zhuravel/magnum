@@ -140,7 +140,7 @@ func (m *factoryModel) chooseKey(k string) tea.Cmd {
 	}
 	m.bar.choose = nil
 	p := planOf{row: m.bar.chooseRow, view: m.view, key: "E", name: c.label, ref: c.ref}
-	return m.bar.start("Plan the staging deploy of "+c.label, m.stagingPlan(p, envs))
+	return m.bar.startOn(planOn(p.row, "E"), "Plan the staging deploy of "+c.label, m.stagingPlan(p, envs))
 }
 
 // stagingPlan is the daemon's plan of p's PR's deploy to envs, whose

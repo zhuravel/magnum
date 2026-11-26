@@ -95,6 +95,11 @@ type factoryFrame struct {
 	input                          *typedText
 	owners                         bool
 	hidden                         int
+	// marks are the screen's own actions on the rows, by FactoryRow.ID, one
+	// each (factory_marks.go), drawn first in WAITS ON; plans counts the
+	// plans that wait for your y, which the chips say.
+	marks map[int64]rowMark
+	plans int
 }
 
 const (
@@ -628,11 +633,52 @@ func (p *factoryPainter) whoStyle(w WaitsOn) lipgloss.Style {
 	return p.st.Accent
 }
 
-// waitsCell is the row's WAITS ON cell in layout l: the yellow fact of
+// waitsCell is the row's WAITS ON cell in layout l: the screen's own
+// action on the row (its mark, factory_marks.go, in l's form), then the
+// rest (waitsRest).
+func (p *factoryPainter) waitsCell(r FactoryRow, l factoryLayout) cell {
+	rest := p.waitsRest(r, l)
+	m, ok := p.f.marks[r.ID]
+	if !ok {
+		return rest
+	}
+	text := p.g.markText(m, formLong) // the long words wherever they fit, the short ones (100 columns) else
+	if l.waits == formShort && p.markRoom(text, rest) > l.waitsW {
+		text = p.g.markText(m, formShort)
+	}
+	return append(cell{{text, p.markStyle(m)}, {p.g.sep, p.st.Dim}}, rest...)
+}
+
+// factoryMarkRest is how much of the rest of a WAITS ON cell a row's mark
+// leaves in view at least: who the row waits on.
+const factoryMarkRest = 12
+
+// markRoom is the room a mark's text asks of WAITS ON before rest, the rest
+// of its cell: the text whole, the separator and rest's first cells (up to
+// factoryMarkRest), so the cell is cut in rest, never in the mark.
+func (p *factoryPainter) markRoom(text string, rest cell) int {
+	return ansi.StringWidth(text) + ansi.StringWidth(p.g.sep) + min(rest.width(), factoryMarkRest)
+}
+
+// waitsWidth is the room row r's WAITS ON cell asks of layout l: its rest's
+// (waitsRest), or its mark's in l's form when that is wider (markRoom). A
+// mark widens the column only as far as it needs to be drawn whole: the
+// rest of its row's cell gives up its end to it, so the table keeps its
+// layout while a mark comes and goes.
+func (p *factoryPainter) waitsWidth(r FactoryRow, l factoryLayout) int {
+	rest := p.waitsRest(r, l)
+	w := rest.width()
+	if m, ok := p.f.marks[r.ID]; ok {
+		w = max(w, p.markRoom(p.g.markText(m, l.waits), rest))
+	}
+	return w
+}
+
+// waitsRest is the row's WAITS ON cell after its mark: the yellow fact of
 // Jira done while its PR is open when l has no STATUS column to say it
 // (jiraDoneOpen), the PR's marks (prMarks), then what it waits on, in l's
 // form.
-func (p *factoryPainter) waitsCell(r FactoryRow, l factoryLayout) cell {
+func (p *factoryPainter) waitsRest(r FactoryRow, l factoryLayout) cell {
 	form := l.waits
 	var c cell
 	if r.jiraDoneOpen() && l.statusW == 0 {
@@ -660,6 +706,21 @@ func (p *factoryPainter) waitsCell(r FactoryRow, l factoryLayout) cell {
 		}
 	}
 	return c
+}
+
+// markStyle is the color of row mark m: a refusal red, a plan that waits
+// for your y yellow, an action in flight or queued in the accent, a
+// dropped plan dim.
+func (p *factoryPainter) markStyle(m rowMark) lipgloss.Style {
+	switch m.kind {
+	case markFailed:
+		return p.st.Err
+	case markNeedsY:
+		return p.st.Warn
+	case markDropped:
+		return p.st.Dim
+	}
+	return p.st.Accent
 }
 
 // ranFor is how long the step a blocker names has run ("3m", "40s"), on
@@ -972,7 +1033,7 @@ func (p *factoryPainter) measure(l factoryLayout) factoryLayout {
 		}
 		l.keyW = max(l.keyW, ansi.StringWidth(r.keyText(l)))
 		l.titleW = max(l.titleW, ansi.StringWidth(r.titleText(l)))
-		l.waitsW = max(l.waitsW, p.waitsCell(r, l).width())
+		l.waitsW = max(l.waitsW, p.waitsWidth(r, l))
 		l.moveW = max(l.moveW, ansi.StringWidth(l.moveOf(r)))
 		if r.CI != nil {
 			l.ciW = max(l.ciW, len("CI"), min(p.ciText(r, l.pr).width(), ciCap))
@@ -1402,7 +1463,8 @@ func factoryPlural(n int, one, many string) string {
 }
 
 // chipLine counts the rows by group: the tasks and your PRs that need you
-// apart ("1 task and 2 PRs need you"), the rows that wait on others with
+// apart ("1 task and 2 PRs need you"), the plans that wait for your y
+// (plansChip), the rows that wait on others with
 // those an agent or magnum's fixer works on now (the moving mark: "3 wait
 // on others, 2 at work"), your PRs magnum leaves alone ("1 left alone":
 // they ask nothing, and nothing works on them) and the tasks done today.
@@ -1484,6 +1546,9 @@ func (p *factoryPainter) chipLine() string {
 	if chip != "" {
 		room -= ansi.StringWidth(chip) + factoryChipGap
 	}
+	if plans := p.plansChip(); plans != "" { // after what needs you: they wait for your y too
+		parts = append(parts, plans)
+	}
 	left := ""
 fit:
 	for _, waitPart := range waitParts {
@@ -1506,6 +1571,20 @@ fit:
 		return truncate(left, p.width)
 	}
 	return spread(left, chip, p.width)
+}
+
+// plansChip counts the plans that wait for your y, held or up ("1 plan
+// waits for your y"), in yellow; "" for none. A screen narrower than 140
+// columns says it short ("2 plans: y").
+func (p *factoryPainter) plansChip() string {
+	n := p.f.plans
+	switch {
+	case n <= 0:
+		return ""
+	case p.width < factoryDefaultW:
+		return p.st.Warn.Render(factoryPlural(n, "plan", "plans") + ": y")
+	}
+	return p.st.Warn.Render(factoryPlural(n, "plan waits", "plans wait") + " for your y")
 }
 
 func (p *factoryPainter) hintsLine() string {

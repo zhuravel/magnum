@@ -35756,15 +35756,45 @@ skill versions); people add theirs to the sections before it, at the end of the 
   `TestTheLiveRepairDecidesQAFromTheWalkThatStopped` and
   `TestAQAStopTheLiveRepairCannotTakeStaysYours` in internal/factory; the rows that pinned the old words now want the
   why, and `TestTheWalkerGetsTheBrowserTheRunAndTheAcceptanceChecks` the prompt's words on the cap.
-- **A plan's question on the factory screen is never lost to a stray key or a refresh** (2026-11-26, the operator's
-  live case: "IMO tui lacks visibility of what's happening, and hence I don't trust it much"; he approved the
-  screen-visibility design's parts in order, this is its B4.1; reverses, for a plan's question, "any other key
-  cancels" in "The factory screen is its own screen over a narrow adapter" and the plan's question dropped by
-  `cardGone`, `rebind` and `rebindReady`). He pressed `E` on a PR, the plan answered 15 s later while the cursor was
-  on another row, the question was held out of sight and dropped after 10 minutes, nothing deployed, and nothing
-  said why. A plan's question that did go up died on any key but `y`, `j` and `k` included (which did not even move),
-  thrown away with a 5-second note the action log never kept, and `!` drew the plan's own run as a green ✓, which
-  read as a deploy done.
+- **The factory screen's own actions show on their rows and in the chips, and a plan's question is never lost to a
+  stray key or a refresh** (2026-11-26, the operator's live case: "IMO tui lacks visibility of what's happening, and
+  hence I don't trust it much"; he approved the screen-visibility design's parts in order, this is part 1, its B1 and
+  B4.1; reverses "Home's rows draw none" in "The factory screen's E deploys a row's PR to staging…" for the screen's
+  own actions, and, for a plan's question, "any other key cancels" in "The factory screen is its own screen over a
+  narrow adapter" and the plan's question dropped by `cardGone`, `rebind` and `rebindReady`). He pressed `E` on a
+  PR, the plan answered 15 s later while the cursor was on another row, the question was held out of sight and
+  dropped after 10 minutes, nothing deployed, and the row kept `outdated` with nothing saying why: a held plan's
+  only word was the rule's marker, while the footer had nothing else to say, and home's rows drew nothing the screen
+  itself did. A plan's question that did go up died on any key but `y`, `j` and `k` included (which did not even
+  move), thrown away with a 5-second note the action log never kept, and `!` drew the plan's own run as a green ✓,
+  which read as a deploy done.
+  - *The rows' marks* (`factory_marks.go`). The bar knows the row of the action in flight (`busyOn`, `busyAt`, from
+    `startOn` for a plan's own run, `planOn`, and from the question for a `y`, `askOn`, `onRow`), the plans held or
+    up, and what an action left on its row (`notes`: a plan dropped, `dropPlan`; an action refused or left with a
+    request of magnum's pending, `update`), each for `rowNoteFor` (10 minutes, `heldPlanFor`), pruned before and
+    after each update. `factoryBar.marks` gives each row one mark (`rowMark`: a kind and its words, long and short),
+    the most pressing (`pickMark`): refused (red: `deploy refused 21:30 (! says why)`, `refused 21:30 (!)`), a plan
+    that waits for your `y` (yellow: `deploy plan ready · E then y`, `plan: E, y`), the action in flight with its
+    timer (`planning deploy 0:14` and `planning 0:14` for a plan's own run, `sending fix 0:02` for a `y`'s), queued at
+    magnum (`deploy queued at magnum (request 812)`, `queued at magnum`), a plan dropped (dim: `deploy plan dropped
+    21:27, nothing deployed`, `plan dropped 21:27`). Every key that sends a request on a row marks it, by a noun:
+    `E`, `P`, `c` and `enter` on a call card's recap (`deploy`, `parent merge`, `CI fix`, `replies`); `f`, `F`, `K`,
+    `d`, `r`, `R`, `z`, `M`, `U`, `o`'s restore (`fix`, `fix off`/`fix on`, `stop`, `done mark`, `review`, `fresh
+    review`, `snooze`/`unsnooze`, `mute`/`unmute`, `restore`); a task card's retry, drop, `A`, `S` and rating, the
+    ready card's decision and the recap's `y` (`retry`, `drop`, `QA accept`, `review end`, `rating`, `push`, `send
+    back`, `drop`, `answers`). A new action on a row takes the place of what the last one left there. Home draws the
+    mark first in the row's WAITS ON (`waitsCell`), wherever the cursor is, the long words wherever they fit with the
+    first cells of the rest after them, else the short (`markRoom`); the column grows only as far as the mark needs to
+    be drawn whole (`waitsWidth`): the rest of the row's cell gives up its end, so the table keeps its layout while a
+    mark comes and goes, and the row stays one line. The task card draws it first on WAITING FOR (`TaskCard.mark`,
+    `waitingRows`), with no WAITING FOR of its own too. The chips say `1 plan waits for your y` after what needs you
+    (`plansChip`; `1 plan: y` below 140 columns), counting the plans held and the one up. The marks are in the frame's
+    data, so a timer's second changes the frame's fingerprint only as its words change; a tick a second
+    (`factoryClockMsg`, `startClock`) redraws it while a row's action runs. The data shape is the registries' too: a
+    later slice reads the requests and the deploys from magnum's and the factory's registries into the same
+    `rowMark` and picks among them with `pickMark`, which survives a restart and covers the factory's own queued
+    requests (a factory request's `ActionResult` carries no `Requests`, so this slice marks none queued at the
+    factory).
   - *The keys.* While a plan's question is up (`E`'s, `P`'s, `c`'s, `enter`'s on a call card's recap), only `y` runs
     it. `n`, `N` and `esc` drop the plan (`factoryBar.key`, `dropsPlan`): the footer and the action log say
     `<label>: dropped, you said no; nothing was run (<key> plans again)`. Any other key holds it again
@@ -35790,12 +35820,20 @@ skill versions); people add theirs to the sections before it, at the end of the 
   Rejected: `n` and `esc` holding the plan as well (a no would then never drop anything, and the held list would
   fill); a held-again plan taking a new 10 minutes (the daemon's wait runs from the plan's answer, and P's `y` binds
   nothing of its plan); dropping a plan's question on a refresh that keeps its row and PR (the operator lost the
-  deploy exactly so). Tests, failing first: `TestAMoveKeyOnAPlansQuestionHoldsItAgain` (mutant: today's cancel, and
-  a hold that resets the plan's time), `TestNOrEscDropsAPlan` (mutant: `n` holding the plan),
-  `TestTheLogNeverTicksAPlan` (mutant: today's ✓) and `TestARefreshThatRebindsTheCardHoldsThePlansQuestionAgain`
-  (mutant: `cancel` dropping a plan's question) in internal/tui; `TestFactoryEOnAHomeRowChoosesTheEnvsThenDeploysAfterThePlan`
-  now wants `n`'s drop words, and `TestTheMenuListsFixCIAndAsksTheSameQuestion` the held plan asked again with no
-  second plan after a click.
+  deploy exactly so); a second line under a marked row (rows stay one line, his standing rule); the mark measured
+  into WAITS ON whole with the rest of its cell (one row's mark stepped the whole table down to the short forms
+  while it showed); a mark of every action, a pane or a page opened included (they send no request and end at
+  once). Tests, failing first: `TestAMoveKeyOnAPlansQuestionHoldsItAgain` (mutant: today's cancel, and a hold that
+  resets the plan's time), `TestNOrEscDropsAPlan` (mutant: `n` holding the plan), `TestTheLogNeverTicksAPlan`
+  (mutant: today's ✓) and `TestARefreshThatRebindsTheCardHoldsThePlansQuestionAgain` (mutant: `cancel` dropping a
+  plan's question); `TestAHeldPlanMarksItsRowWhereverTheCursorIs` (mutant: no mark on the task card),
+  `TestTheChipsCountHeldPlans` (mutant: no plans in the chips), `TestTheActionInFlightMarksItsRow` (mutant: `startOn`
+  keeping no row), `TestADroppedPlanLeavesItsRowALineForTenMinutes` (mutant: a note that never ends),
+  `TestAFailedRowActionLeavesItsRowARedLine` (mutant: a refusal drawn dim), `TestADeployLeftQueuedMarksItsRow`
+  (mutant: no queued note), `TestARowMarkKeepsTheRowOneLine` at 100 and 140 columns (mutant: the long words in any
+  column) and the golden `held-140.txt` (`TestFactoryHomeWithAHeldPlanAt140`) in internal/tui;
+  `TestFactoryEOnAHomeRowChoosesTheEnvsThenDeploysAfterThePlan` now wants `n`'s drop words, and
+  `TestTheMenuListsFixCIAndAsksTheSameQuestion` the held plan asked again with no second plan after a click.
 
 ## Learned rules
 

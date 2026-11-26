@@ -252,7 +252,7 @@ func (m *factoryModel) planReplies(c QuestionCard) tea.Cmd {
 		return m.note(noActions)
 	}
 	act := m.act
-	return m.bar.start("Plan your replies on "+key, func(ctx context.Context) (ActionResult, error) {
+	return m.bar.startOn(planOn(task, "enter"), "Plan your replies on "+key, func(ctx context.Context) (ActionResult, error) {
 		res, err := act.FixDecidePlan(ctx, ref, replies)
 		if err == nil && res.Ask != "" {
 			asked := res.Decide
@@ -289,7 +289,7 @@ func (m *factoryModel) doneKey(r FactoryRow, follow factoryFollowKind) tea.Cmd {
 		return m.note(why)
 	}
 	act, ref, seen := m.act, row.ref, row.seen
-	cmd := m.ask(&factoryFollow{kind: follow, task: r.ID}, actionQuestion(actFixDone, row), func(ctx context.Context) (ActionResult, error) {
+	cmd := m.ask(&factoryFollow{kind: follow, task: r.ID}, onRow(r.ID, "done mark"), actionQuestion(actFixDone, row), func(ctx context.Context) (ActionResult, error) {
 		return act.FixDone(ctx, ref, seen)
 	})
 	if row.kept != "" && m.bar.asking != nil { // a kept attention is named whole, since y lifts all it says (the board's rowAction)

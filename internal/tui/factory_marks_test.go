@@ -1,0 +1,232 @@
+package tui
+
+import (
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/charmbracelet/x/ansi"
+)
+
+// The screen's own actions show on their rows wherever the cursor is, and
+// on the task card's WAITING FOR line: an action in flight with its timer,
+// a plan that waits for your y, and for 10 minutes after it a plan dropped,
+// an action refused (red, the log says why) or left queued at magnum; one
+// mark a row, the most pressing first. The chips count the plans that wait
+// for your y. Before, home's rows drew none of the screen's own actions: a
+// plan that answered while the cursor was elsewhere was held out of sight,
+// dropped after 10 minutes, and the row kept "outdated" with nothing saying
+// why.
+
+// rowLineOf is home's line of the row keyed key.
+func (h *factoryHarness) rowLineOf(key string) string {
+	h.t.Helper()
+	return lineOf(h.t, h.view(), " "+key+" ")
+}
+
+// planHeldOn plans the staging deploy to void of the row keyed key, which
+// answers on the help: the plan is held, and home is back with the cursor
+// on the first row.
+func (h *factoryHarness) planHeldOn(key string) {
+	h.t.Helper()
+	h.press("g")
+	h.selectRow(key)
+	h.press("E", "1")
+	next, plan := h.m.Update(keyMsg("enter"))
+	h.m = next.(factoryModel)
+	h.press("?")
+	h.run(plan)
+	h.press("esc", "g")
+	if len(h.m.bar.held) == 0 {
+		h.t.Fatalf("the plan of %s is not held:\n%s", key, h.view())
+	}
+}
+
+const readyE = "deploy plan ready · E then y"
+
+// A held plan marks its row on home wherever the cursor is, not the row
+// under the cursor, and the row's task card says it first on WAITING FOR.
+func TestAHeldPlanMarksItsRowWhereverTheCursorIs(t *testing.T) {
+	h := testStaged(t, 160, 40)
+	h.planHeldOn("PR-12320")
+	h.press("j")
+	r, _ := h.m.selectedRow()
+	if r.Key == "PR-12320" {
+		t.Fatal("the cursor is still on PR-12320's row")
+	}
+	mustContain(t, h.rowLineOf("PR-12320"), readyE+" · you:")
+	mustNotContain(t, h.rowLineOf(r.Key), "plan ready")
+	h.open("PR-12320")
+	if h.m.view != fvTask {
+		t.Fatalf("view %v, want PR-12320's task card", h.m.view)
+	}
+	mustContain(t, lineOf(t, h.view(), "WAITING FOR"), "WAITING FOR  "+readyE)
+}
+
+// The chips count the plans that wait for your y, held or up: two held,
+// one held and one up, one after the y, none after an n; short below 140
+// columns.
+func TestTheChipsCountHeldPlans(t *testing.T) {
+	h := testPlanned(t, 140, 40)
+	chips := func() string { return strings.Split(h.view(), "\n")[1] }
+	mustNotContain(t, chips(), "for your y")
+	h.planHeldOn("PR-12345")
+	plan := h.startHeld("P")
+	h.press("?")
+	h.run(plan)
+	h.press("esc")
+	mustContain(t, chips(), "● 3 tasks need you, 5 decisions · 2 plans wait for your y · 3 wait on others")
+	h.press("g")
+	h.selectRow("PR-12345")
+	h.press("P")
+	if h.m.bar.question() == "" {
+		t.Fatalf("P on its row asks nothing:\n%s", h.view())
+	}
+	mustContain(t, chips(), "2 plans wait for your y")
+	h.press("y")
+	mustContain(t, chips(), "1 plan waits for your y")
+	h.press("E", "n")
+	mustNotContain(t, chips(), "for your y")
+
+	n := testPlanned(t, 100, 40)
+	n.planHeldOn("PR-12345")
+	mustContain(t, strings.Split(n.view(), "\n")[1], "· 1 plan: y ·")
+}
+
+// The action in flight marks its row with its timer, wherever the cursor
+// is: a plan's own run says what it plans, the y's what it sends; the mark
+// goes when the action ends (a plan held then marks the row as ready).
+func TestTheActionInFlightMarksItsRow(t *testing.T) {
+	h := testStaged(t, 160, 40)
+	h.press("g")
+	h.selectRow("PR-12320")
+	h.press("E", "1")
+	next, plan := h.m.Update(keyMsg("enter"))
+	h.m = next.(factoryModel)
+	mustContain(t, h.rowLineOf("PR-12320"), "planning deploy 0:00 · you:")
+	h.clock.add(14 * time.Second)
+	h.press("j")
+	mustContain(t, h.rowLineOf("PR-12320"), "planning deploy 0:14 · you:")
+	h.run(plan)
+	line := h.rowLineOf("PR-12320")
+	mustContain(t, line, readyE)
+	mustNotContain(t, line, "planning")
+
+	h.press("k", "E")
+	next, deploy := h.m.Update(keyMsg("y"))
+	h.m = next.(factoryModel)
+	h.clock.add(3 * time.Second)
+	mustContain(t, h.rowLineOf("PR-12320"), "sending deploy 0:03 · you:")
+	h.run(deploy)
+	mustNotContain(t, h.rowLineOf("PR-12320"), "sending", "plan")
+
+	s := testStaged(t, 100, 40)
+	s.press("g")
+	s.selectRow("PR-12320")
+	s.press("E", "1")
+	next, _ = s.m.Update(keyMsg("enter"))
+	s.m = next.(factoryModel)
+	s.clock.add(7 * time.Second)
+	mustContain(t, s.rowLineOf("PR-12320"), "planning 0:07")
+}
+
+// A plan dropped leaves its row a line saying so, with when and that
+// nothing ran, for 10 minutes; then the line goes.
+func TestADroppedPlanLeavesItsRowALineForTenMinutes(t *testing.T) {
+	h := testPlanned(t, 200, 40)
+	h.planOnRow()
+	dropped := "deploy plan dropped " + h.clock.at.Format("15:04") + ", nothing deployed · you:"
+	h.press("n", "j")
+	mustContain(t, h.rowLineOf("PR-12345"), dropped)
+	h.clock.add(rowNoteFor - time.Second)
+	h.feed(factoryTickMsg{})
+	mustContain(t, h.rowLineOf("PR-12345"), dropped)
+	h.clock.add(time.Second)
+	h.feed(factoryTickMsg{})
+	mustNotContain(t, h.rowLineOf("PR-12345"), "dropped")
+
+	o := testPlanned(t, 200, 40)
+	o.planHeldOn("PR-12345")
+	o.clock.add(heldPlanFor)
+	o.press("j")
+	mustContain(t, o.rowLineOf("PR-12345"), "deploy plan dropped "+o.clock.at.Format("15:04")+", nothing deployed")
+}
+
+// An action on a row that fails leaves the row a red line, the action and
+// when it was refused, with ! for why, for 10 minutes: E's plan refused,
+// and f's fix.
+func TestAFailedRowActionLeavesItsRowARedLine(t *testing.T) {
+	h := testStaged(t, 200, 40)
+	h.act.stagingPlanErr = errors.New("example/talkable#4530 is merged: nothing to deploy")
+	h.press("g")
+	h.selectRow("PR-12320")
+	h.press("E", "1", "enter", "j")
+	refused := "deploy refused " + h.clock.at.Format("15:04") + " (! says why)"
+	styled := lineWith(t, h.m.View().Content, " PR-12320 ")
+	if !strings.Contains(styled, h.m.st.Err.Render(refused)) {
+		t.Errorf("PR-12320's row has no red %q:\n%q", refused, styled)
+	}
+	h.clock.add(time.Minute)
+	h.press("k", "f", "y", "j")
+	refused = "fix refused " + h.clock.at.Format("15:04") + " (! says why)"
+	h.act.fixErr = errors.New("example/talkable#4530: magnum has not reviewed its head")
+	h.press("k", "f", "y", "j")
+	styled = lineWith(t, h.m.View().Content, " PR-12320 ")
+	if !strings.Contains(styled, h.m.st.Err.Render(refused)) {
+		t.Errorf("PR-12320's row has no red %q:\n%q", refused, ansi.Strip(styled))
+	}
+	h.clock.add(rowNoteFor)
+	h.feed(factoryTickMsg{})
+	mustNotContain(t, h.rowLineOf("PR-12320"), "refused")
+}
+
+// A deploy magnum's daemon has not answered when the action ends leaves
+// its row a line naming the request, for 10 minutes.
+func TestADeployLeftQueuedMarksItsRow(t *testing.T) {
+	h := testStaged(t, 200, 40)
+	h.act.stagingPending = true
+	h.press("g")
+	h.selectRow("PR-12320")
+	h.press("E", "1", "enter", "y", "j")
+	mustContain(t, h.rowLineOf("PR-12320"), "deploy queued at magnum (request 7) · you:")
+}
+
+// A row's mark keeps the row one line, at 100 columns (its short form) and
+// at 140 (its long one): the next row is the next line, and no line is
+// wider than the screen.
+func TestARowMarkKeepsTheRowOneLine(t *testing.T) {
+	for _, c := range []struct {
+		w    int
+		mark string
+	}{{100, "plan: E, y"}, {140, readyE}} {
+		h := testPlanned(t, c.w, 40)
+		h.planHeldOn("PR-12345")
+		lines := strings.Split(h.view(), "\n")
+		i := 0
+		for i < len(lines) && !strings.Contains(lines[i], " PR-12345 ") {
+			i++
+		}
+		if i+1 >= len(lines) {
+			t.Fatalf("%d: no row of PR-12345:\n%s", c.w, h.view())
+		}
+		mustContain(t, lines[i], c.mark+" · you:")
+		if !strings.Contains(lines[i+1], " PR-12360 ") {
+			t.Errorf("%d: the line after PR-12345's row is not PR-12360's: %q", c.w, lines[i+1])
+		}
+		for n, l := range lines {
+			if w := ansi.StringWidth(l); w > c.w {
+				t.Errorf("%d: line %d is %d cells wide: %q", c.w, n+1, w, l)
+			}
+		}
+	}
+}
+
+// Home at 140 columns with a plan held: its row says so with the cursor on
+// another row, the chips count it, the rule names its key.
+func TestFactoryHomeWithAHeldPlanAt140(t *testing.T) {
+	h := testPlanned(t, 140, 24)
+	h.planHeldOn("PR-12345")
+	h.expireNote()
+	checkFactoryFrame(t, "held-140.txt", h.view(), 140)
+}

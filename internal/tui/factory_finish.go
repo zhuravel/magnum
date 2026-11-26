@@ -26,7 +26,7 @@ func (m *factoryModel) askFinish(c TaskCard) tea.Cmd {
 	}
 	task, act := m.task, m.act
 	was := m.bar.asking
-	cmd := m.ask(&factoryFollow{kind: followTask, task: task}, c.FinishReview,
+	cmd := m.ask(&factoryFollow{kind: followTask, task: task}, onRow(task, "review end"), c.FinishReview,
 		func(ctx context.Context) (ActionResult, error) { return act.FinishReview(ctx, task) })
 	if was == nil && m.bar.asking != nil {
 		m.bar.asking.wrap = true

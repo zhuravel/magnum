@@ -122,6 +122,7 @@ type fakeFactoryActions struct {
 	ciPlans   []string          // the PRs FixCIPlan was asked for
 	ciFixes   []string          // the CI fixes FixCI started (ciFixCall: the PR and its binding)
 	ciPlanErr error             // FixCIPlan's refusal, when set
+	fixErr    error             // Fix's refusal, when set (the call is recorded all the same)
 	// stagingPlans are StagingPlan's calls ("<ref> <env,env>"),
 	// stagingDeploys StagingDeploy's ("<ref> <env,env> at <head> seen
 	// <migration>"); stagingAsk, when set, is the plan's question,
@@ -252,7 +253,7 @@ func (a *fakeFactoryActions) Fix(_ context.Context, ref string) (ActionResult, e
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.fixes = append(a.fixes, ref)
-	return ActionResult{Text: "fix queued for " + ref}, nil
+	return ActionResult{Text: "fix queued for " + ref}, a.fixErr
 }
 
 func (a *fakeFactoryActions) FixOff(_ context.Context, ref string, off bool) (ActionResult, error) {
@@ -1343,13 +1344,13 @@ func TestEveryViewDrawsTheBarsQuestion(t *testing.T) {
 	noop := func(context.Context) (ActionResult, error) { return ActionResult{}, nil }
 	h := testFactory(t, 100, 40)
 	h.open("PR-12345")
-	h.m.ask(&factoryFollow{}, "Probe the question card?", noop)
+	h.m.ask(&factoryFollow{}, nil, "Probe the question card?", noop)
 	mustContain(t, h.view(), "Probe the question card?", "y/N")
 	h.press("n")
 	for _, key := range []string{"?", logKey} {
 		b := testFactory(t, 100, 40)
 		b.press(key)
-		b.m.ask(&factoryFollow{}, "Probe the box?", noop)
+		b.m.ask(&factoryFollow{}, nil, "Probe the box?", noop)
 		mustContain(t, b.view(), "Probe the box?", "y/N")
 	}
 }

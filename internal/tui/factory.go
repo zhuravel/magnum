@@ -321,6 +321,7 @@ func RunFactory(ctx context.Context, src FactorySource, act FactoryActions, opts
 const (
 	factoryRefresh     = 3 * time.Second
 	factoryAnimEvery   = 125 * time.Millisecond
+	factoryClockEvery  = time.Second            // the timer of a row's action in flight
 	factoryPreviewWait = 400 * time.Millisecond // the pause in typing before the new task's preview is read
 	factoryTitleMax    = 48                     // the runes of a prompt task's title a y/N names
 )
@@ -332,7 +333,10 @@ type (
 	}
 	factoryTickMsg struct{}
 	// factoryAnimMsg is the next frame of the working marks.
-	factoryAnimMsg       struct{}
+	factoryAnimMsg struct{}
+	// factoryClockMsg is the next second of the timer on the row of the
+	// action in flight.
+	factoryClockMsg      struct{}
 	factoryPreviewDueMsg struct{ seq int }
 	factoryPreviewMsg    struct {
 		text, repo string
@@ -558,6 +562,7 @@ type factoryModel struct {
 	seenSent   time.Time // when the screen last told the factory you saw home (seeHome)
 	anim       int
 	animating  bool
+	clocking   bool // a factoryClockMsg is on its way: the timer of the action in flight on its row
 
 	editor   func(ctx context.Context, path string) *exec.Cmd // the editor ctrl+g runs on the new task's text
 	draftDir string                                           // where its file is written; "" = the system's temporary directory
@@ -651,7 +656,22 @@ func (m factoryModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if a := m.startAnim(); a != nil {
 		cmd = tea.Batch(cmd, a)
 	}
+	if c := m.startClock(); c != nil {
+		cmd = tea.Batch(cmd, c)
+	}
 	return m, cmd
+}
+
+// startClock starts the timer of the action in flight on its row
+// (factoryBar.busyOn) when none is on its way: a frame a second while it
+// runs, whose mark's words change with it; factoryClockMsg ends the chain
+// once no row's action runs.
+func (m *factoryModel) startClock() tea.Cmd {
+	if m.clocking || m.bar.busyOn == nil {
+		return nil
+	}
+	m.clocking = true
+	return m.opts.Tick(factoryClockEvery, func(time.Time) tea.Msg { return factoryClockMsg{} })
 }
 
 // update changes the model for msg in place and returns what to run.
@@ -674,6 +694,8 @@ func (m *factoryModel) update(msg tea.Msg) tea.Cmd {
 		if m.moving() {
 			m.anim++
 		}
+	case factoryClockMsg:
+		m.clocking = false // Update starts the next second while a row's action runs
 	case factoryDoneMsg:
 		f := m.inflight
 		m.inflight = nil
@@ -895,6 +917,7 @@ const heldPlanFor = 10 * time.Minute
 // longer the row's open PR, or which magnum's registry says is merged or
 // closed (none of these while a refresh fails: the rows are stale).
 func (m *factoryModel) dropHeld() tea.Cmd {
+	m.bar.pruneNotes(m.now()) // the rows' marks of what ended rowNoteFor ago
 	down := m.bar.takeDownOld()
 	if len(m.bar.held) == 0 {
 		return down
@@ -974,7 +997,7 @@ func (m *factoryModel) keepRecapAsking() {
 		f.sentNeedless[batchKey(c.Questions[i])] = why
 	}
 	act := m.act
-	_ = m.ask(f, sentence, func(ctx context.Context) (ActionResult, error) {
+	_ = m.ask(f, onRow(task, "answers"), sentence, func(ctx context.Context) (ActionResult, error) {
 		return act.Answer(ctx, task, rev, answers, needless)
 	}) // a question asks for no timer
 }
@@ -1413,6 +1436,7 @@ func (m factoryModel) homeFrame() factoryFrame {
 		}
 	}
 	f.Hints = m.homeHints()
+	f.marks, f.plans = m.bar.marks(m.now()), m.bar.plansWaiting() // the screen's own actions, on their rows wherever the cursor is
 	f.rule = m.bar.view(max(m.viewWidth()-4, 1))
 	if m.loadErr != nil && m.bar.onlyMarker() { // the refresh failure wins over the held plans' marker
 		f.rule = ""
