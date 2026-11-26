@@ -1,0 +1,400 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/store/storetest"
+)
+
+// wholeGH is the harness's fake GitHub with ListFiles (filesGH) and
+// ListFilesAt: the whole list GitHub's REST API gives of each PR number,
+// whether that one is cut too, a failure, and the reads ("#<n>@<head>").
+// earlier makes the harness's poll client an earlier build's, which reads
+// no list whole (filesGH alone).
+type wholeGH struct {
+	*filesGH
+	wmu     sync.Mutex
+	whole   map[int][]string
+	cut     map[int]bool
+	err     error
+	reads   []string
+	earlier bool
+}
+
+func (g *wholeGH) ListFilesAt(_ context.Context, owner, repo string, number int, head string) ([]string, bool, error) {
+	g.record(fmt.Sprintf("whole_files:%s/%s#%d@%s", owner, repo, number, head))
+	g.wmu.Lock()
+	defer g.wmu.Unlock()
+	g.reads = append(g.reads, fmt.Sprintf("#%d@%s", number, head))
+	if g.err != nil {
+		return nil, false, g.err
+	}
+	return slices.Clone(g.whole[number]), !g.cut[number], nil
+}
+
+func (g *wholeGH) setWhole(number int, files []string) {
+	g.wmu.Lock()
+	defer g.wmu.Unlock()
+	if g.whole == nil {
+		g.whole = map[int][]string{}
+	}
+	g.whole[number] = files
+}
+
+func (g *wholeGH) setCut(number int) {
+	g.wmu.Lock()
+	defer g.wmu.Unlock()
+	if g.cut == nil {
+		g.cut = map[int]bool{}
+	}
+	g.cut[number] = true
+}
+
+func (g *wholeGH) fail(err error) {
+	g.wmu.Lock()
+	g.err = err
+	g.wmu.Unlock()
+}
+
+func (g *wholeGH) setEarlier(on bool) {
+	g.wmu.Lock()
+	g.earlier = on
+	g.wmu.Unlock()
+}
+
+// readsOf are the whole reads of PR #n, oldest first.
+func (g *wholeGH) readsOf(n int) []string {
+	g.wmu.Lock()
+	defer g.wmu.Unlock()
+	return slices.DeleteFunc(slices.Clone(g.reads), func(r string) bool { return !strings.HasPrefix(r, fmt.Sprintf("#%d@", n)) })
+}
+
+// useWhole makes wg the harness's zhuravel client, as a mod of newHarness.
+func useWhole(wg *wholeGH) func(*harness) {
+	return func(h *harness) {
+		wg.filesGH = &filesGH{fakeGH: h.gh}
+		h.d.GitHub = func(id string) GitHub {
+			if id != "zhuravel" {
+				return nil
+			}
+			wg.wmu.Lock()
+			defer wg.wmu.Unlock()
+			if wg.earlier {
+				return wg.filesGH
+			}
+			return wg
+		}
+	}
+}
+
+// wholeHarness is an auto-approval harness whose zhuravel client reads a
+// PR's files whole (wholeGH); the repository's first sync is done.
+func wholeHarness(t *testing.T, mods ...func(*harness)) (*harness, *wholeGH) {
+	t.Helper()
+	wg := &wholeGH{}
+	h, _ := newAutoHarness(t, append([]func(*harness){useWhole(wg)}, mods...)...)
+	h.open(prSpec{n: 1, head: "base1"})
+	h.startup()
+	h.tick()
+	return h, wg
+}
+
+// bigList is n application files with the paths at (1-based positions) in
+// their places.
+func bigList(n int, at map[int]string) []string {
+	out := make([]string, n)
+	for i := range out {
+		out[i] = fmt.Sprintf("app/models/m%03d.rb", i+1)
+		if p, ok := at[i+1]; ok {
+			out[i] = p
+		}
+	}
+	return out
+}
+
+// cutSpec is PR #2 at head as the Details list it: the first 100 of
+// files, cut.
+func cutSpec(head string, files []string) prSpec {
+	return prSpec{n: 2, head: head, files: files[:100], filesTruncated: true, changedFiles: len(files)}
+}
+
+// wantWholeList fails unless PR #2's stored list is files, whole.
+func wantWholeList(t *testing.T, h *harness, files []string) {
+	t.Helper()
+	f, ok, err := h.st.PRFilesOf(h.ctx, h.pr(2).ID)
+	if err != nil || !ok || f.Truncated || !slices.Equal(f.Paths, files) {
+		t.Fatalf("#2's list = %d paths, cut %v (%v, %v): want the whole %d", len(f.Paths), f.Truncated, ok, err, len(files))
+	}
+}
+
+// The operator's case: a colleague's PR of 127 files, none a workflow or
+// the agents' config, with a clean review. GitHub's Details list 100 of
+// them; the poll reads the list whole once, through REST, the registry
+// keeps every file, and the approval as the operator goes through, where
+// an earlier build refused it for good (too_many_files).
+func TestAPRPastTheDetailsPageIsApprovedOnItsWholeList(t *testing.T) {
+	h, wg := wholeHarness(t)
+	files := bigList(127, nil)
+	wg.setWhole(2, files)
+	h.open(prSpec{n: 1, head: "base1"}, cutSpec("b1", files))
+	h.tick()
+	wantWholeList(t, h, files)
+	h.reviewTo(2, "b1")
+	h.flush()
+	if got := h.created(); len(got) != 1 || !strings.HasPrefix(got[0], "APPROVE@b1:") {
+		t.Fatalf("posted = %q, want the approval of b1 (held back for %q)", got, h.autoRefused(2))
+	}
+	if got := wg.readsOf(2); !slices.Equal(got, []string{"#2@b1"}) {
+		t.Fatalf("whole reads = %q, want one of b1", got)
+	}
+}
+
+// What the Details' page left out decides as what it lists: a workflow at
+// position 115 refuses the head as one that changes its own workflows, and
+// a .claude/ file at position 120 as one that changes the agents' config,
+// each with its class and words, never as one of more files than GitHub
+// lists.
+func TestAFilePastTheDetailsPageRefusesTheHeadInItsOwnClass(t *testing.T) {
+	storetest.Parallel(t)
+	for _, tc := range []struct {
+		name, want string
+		at         map[int]string
+		class      publicRefusal
+	}{
+		{"a workflow", workflowsRefusal, map[int]string{115: ".github/workflows/deploy.yml"}, publicWorkflows},
+		{"the agents' config", "it changes the review agents' instructions or hooks (.claude/settings.json)",
+			map[int]string{120: ".claude/settings.json"}, publicAgentConfig},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, wg := wholeHarness(t)
+			files := bigList(127, tc.at)
+			wg.setWhole(2, files)
+			h.open(prSpec{n: 1, head: "base1"}, cutSpec("b1", files))
+			h.tick()
+			h.reviewTo(2, "b1")
+			h.flush()
+			h.wantRefused(2, tc.want)
+			v, _ := h.e.getKV(h.ctx, KVPRAutoApproveRefused(h.pr(2).ID))
+			if r, _ := ParseAutoApproveRefused(v); r.Public != string(tc.class) {
+				t.Fatalf("the refusal's class = %q, want %q", r.Public, tc.class)
+			}
+		})
+	}
+}
+
+// A list GitHub's REST API cuts too stays cut, and so does one it cannot
+// give: more files than GitHub lists at all (the Details count past 3,000:
+// no read), a REST list cut at its cap, a page that fails. The head is
+// refused as one of more files than GitHub lists, in today's words.
+func TestAListGitHubCannotGiveWholeStaysTooManyFiles(t *testing.T) {
+	storetest.Parallel(t)
+	for _, tc := range []struct {
+		name      string
+		changed   int  // the Details' count (0: the list's length)
+		cut       bool // the REST list is cut too
+		err       error
+		wantReads int
+		want      string
+	}{
+		{name: "past GitHub's cap", changed: 3001, want: "it changes more than the 100 files GitHub listed"},
+		{name: "the REST list cut", cut: true, wantReads: 1, want: "it changes more than the 127 files GitHub listed"},
+		{name: "a page that fails", err: errors.New("github list files: HTTP 502"), wantReads: 1,
+			want: "it changes more than the 100 files GitHub listed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, wg := wholeHarness(t)
+			files := bigList(127, nil)
+			wg.setWhole(2, files)
+			if tc.cut {
+				wg.setCut(2)
+			}
+			wg.fail(tc.err)
+			spec := cutSpec("b1", files)
+			if tc.changed > 0 {
+				spec.changedFiles = tc.changed
+			}
+			h.open(prSpec{n: 1, head: "base1"}, spec)
+			h.tick()
+			if got := wg.readsOf(2); len(got) != tc.wantReads {
+				t.Fatalf("whole reads = %q, want %d", got, tc.wantReads)
+			}
+			if f, ok, err := h.st.PRFilesOf(h.ctx, h.pr(2).ID); err != nil || !ok || !f.Truncated {
+				t.Fatalf("#2's list = %d paths, cut %v (%v, %v): want it cut", len(f.Paths), f.Truncated, ok, err)
+			}
+			h.reviewTo(2, "b1")
+			h.flush()
+			h.wantRefused(2, tc.want)
+			v, _ := h.e.getKV(h.ctx, KVPRAutoApproveRefused(h.pr(2).ID))
+			if r, _ := ParseAutoApproveRefused(v); r.Public != string(publicTooManyFiles) {
+				t.Fatalf("the refusal's class = %q, want too_many_files", r.Public)
+			}
+		})
+	}
+}
+
+// A head's list is read whole once: later polls that read the Details of
+// the same head again (a label, a comment) take the list kept for it, and
+// only a new head is read again.
+func TestAHeadsWholeListIsReadOnce(t *testing.T) {
+	h, wg := wholeHarness(t)
+	files := bigList(127, nil)
+	wg.setWhole(2, files)
+	h.open(prSpec{n: 1, head: "base1"}, cutSpec("b1", files))
+	h.tick()
+	for i := range 3 {
+		h.advance(time.Minute)
+		spec := cutSpec("b1", files)
+		spec.labels = []string{fmt.Sprintf("label-%d", i)}
+		h.open(prSpec{n: 1, head: "base1"}, spec)
+		h.tick()
+		wantWholeList(t, h, files)
+	}
+	if got := h.ghCalls("details:"); len(got) < 4 {
+		t.Fatalf("Details reads = %d, want one per poll that moved the PR", len(got))
+	}
+	if got := wg.readsOf(2); !slices.Equal(got, []string{"#2@b1"}) {
+		t.Fatalf("whole reads = %q, want one of b1", got)
+	}
+	moved := bigList(130, nil)
+	wg.setWhole(2, moved)
+	h.advance(time.Minute)
+	h.open(prSpec{n: 1, head: "base1"}, cutSpec("b2", moved))
+	h.tick()
+	wantWholeList(t, h, moved)
+	if got := wg.readsOf(2); !slices.Equal(got, []string{"#2@b1", "#2@b2"}) {
+		t.Fatalf("whole reads = %q, want one of b1 and one of b2", got)
+	}
+}
+
+// A head an earlier build refused for good as one of more files than
+// GitHub lists (too_many_files), whose head does not move, is weighed
+// again once: the first poll of its repository on this build reads its
+// Details again (detailsEpoch), and its list whole with them. A clean list
+// makes the head a candidate as any other (approved as the operator, its
+// refusal gone); a workflow past the first 100 makes the refusal one of
+// class workflows, in its words. The record the earlier build kept of the
+// head's renames (the REST list it read at another moment, here without
+// the workflow) never stands for the whole list. Later polls read nothing
+// more.
+func TestATooManyFilesRefusalOfAnEarlierBuildIsWeighedAgain(t *testing.T) {
+	storetest.Parallel(t)
+	for _, tc := range []struct {
+		name     string
+		at       map[int]string
+		renamed  bool // the head renames a file: the earlier build kept the REST list of its renames
+		approved bool
+		want     string
+		class    publicRefusal
+	}{
+		{name: "clean", approved: true},
+		{name: "a workflow", at: map[int]string{120: ".github/workflows/deploy.yml"}, want: workflowsRefusal, class: publicWorkflows},
+		{name: "a workflow past the earlier build's record of the renames", at: map[int]string{120: ".github/workflows/deploy.yml"},
+			renamed: true, want: workflowsRefusal, class: publicWorkflows},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, wg := wholeHarness(t)
+			wg.setEarlier(true)
+			files := bigList(127, tc.at)
+			wg.setWhole(2, files)
+			wg.filesGH.set(2, files[:100]...)
+			spec := cutSpec("b1", files)
+			spec.renamed = tc.renamed
+			h.open(prSpec{n: 1, head: "base1"}, spec)
+			h.tick()
+			h.reviewTo(2, "b1")
+			h.flush()
+			h.wantRefused(2, "it changes more than the 100 files GitHub listed")
+			if got := wg.readsOf(2); len(got) != 0 {
+				t.Fatalf("the earlier build read the list whole: %q", got)
+			}
+			if n := wg.filesGH.fetches(2); n != btoi(tc.renamed) {
+				t.Fatalf("the earlier build read the paths the renames leave %d times, want %d", n, btoi(tc.renamed))
+			}
+			// This build starts: its poll client reads lists whole, and the
+			// repository's Details were read by an earlier epoch.
+			wg.setEarlier(false)
+			h.e.setKV(h.ctx, kvRepoDetailsEpoch(h.pr(2).RepoID), "3")
+			h.advance(time.Minute)
+			h.tick()
+			h.flush()
+			if got := wg.readsOf(2); !slices.Equal(got, []string{"#2@b1"}) {
+				t.Fatalf("whole reads = %q, want one of b1", got)
+			}
+			wantWholeList(t, h, files)
+			v, _ := h.e.getKV(h.ctx, KVPRAutoApproveRefused(h.pr(2).ID))
+			r, recorded := ParseAutoApproveRefused(v)
+			posted := h.created()
+			switch {
+			case tc.approved && (len(posted) != 1 || !strings.HasPrefix(posted[0], "APPROVE@b1:") || recorded):
+				t.Fatalf("posted = %q, refusal %+v: want the approval of b1 and no refusal", posted, r)
+			case !tc.approved && (len(posted) != 0 || r.Reason != tc.want || r.Public != string(tc.class)):
+				t.Fatalf("posted = %q, refusal %+v: want none posted, refused %q (%s)", posted, r, tc.want, tc.class)
+			}
+			for range 3 {
+				h.advance(time.Minute)
+				h.tick()
+			}
+			if got := wg.readsOf(2); len(got) != 1 {
+				t.Fatalf("whole reads = %q after later polls, want the one", got)
+			}
+		})
+	}
+}
+
+// A .claude/ file at position 120, past the Details' page, decides the
+// reload check of a running Claude session as one the first page lists:
+// the session is parked before the checkout moves to the new head, by the
+// PR's whole list (git is not asked, here it would find nothing).
+func TestAClaudeConfigPastTheDetailsPageParksAReloadingSession(t *testing.T) {
+	wg := &wholeGH{}
+	g := &projectGit{}
+	h := newHarness(t, func(h *harness) { h.d.Git = g }, useWhole(wg))
+	h.reviewedPR(2, "b1")
+	at := reloadingClaude(h)
+	files := bigList(127, map[int]string{120: ".claude/settings.json"})
+	wg.setWhole(2, files)
+	h.advance(30 * time.Minute)
+	h.open(prSpec{n: 1, head: "base1"}, cutSpec("b2", files))
+	h.tick()
+	h.advance(5 * time.Minute)
+	h.tick()
+	if rounds := h.rd.all(); len(rounds) != 2 {
+		t.Fatalf("rounds = %d, want the re-review", len(rounds))
+	}
+	if len(*at) == 0 {
+		t.Fatalf("claude-review was not parked before the checkout moved to b2 (git asked: %q)", g.all())
+	}
+	if calls := g.all(); len(calls) != 0 {
+		t.Fatalf("git comparisons = %q, want none: the whole list decides", calls)
+	}
+}
+
+// skip_paths reads its own list (ListFiles, at most 300 files): one it cut
+// gives way to the registry's list of the head once the poll read that
+// one whole, so a PR of 350 files all under docs/ is skipped.
+func TestSkipPathsReadsTheWholeListPastItsOwnCap(t *testing.T) {
+	wg := &wholeGH{}
+	h := newHarness(t, func(h *harness) { h.cfg.Watches[0].SkipPaths = docsGlobs }, useWhole(wg))
+	h.open(prSpec{n: 1, head: "base1"})
+	h.startup()
+	h.tick()
+	files := make([]string, 350)
+	for i := range files {
+		files[i] = fmt.Sprintf("docs/page%03d.md", i+1)
+	}
+	wg.filesGH.set(2, files[:300]...)
+	wg.filesGH.setIncomplete(2)
+	wg.setWhole(2, files)
+	h.openWith(prSpec{n: 2, head: "s1", files: files[:100], filesTruncated: true, changedFiles: len(files)})
+	h.tick()
+	pr := h.wantState(2, store.PRIneligible)
+	wantSkipReason(t, pr, "skip_paths: all 350 changed files match")
+}

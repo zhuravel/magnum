@@ -100,16 +100,28 @@ func (e *Engine) fetchChangedFiles(ctx context.Context, gh GitHub, w config.Watc
 
 // pathSkipReason is why skip_paths rejects pr ("" = it does not): the cached
 // file list is for the PR's current head, complete, and every file matches a
-// glob of the watch. It only reads the cache; the poller fills it.
+// glob of the watch. A cached list ListFiles cut (more than its 300 files)
+// gives way to the registry's list of the head when that one is whole
+// (wholeFilesOf: the poll read it whole, withWholeFiles). It only reads the
+// caches; the poller fills them.
 func (e *Engine) pathSkipReason(ctx context.Context, w config.Watch, pr store.PR) string {
 	if len(w.SkipPaths) == 0 {
 		return ""
 	}
 	c, ok := e.cachedFiles(ctx, pr.ID)
-	if !ok || c.Head != pr.HeadSHA || !c.Complete || !w.PathsSkipped(c.Files) {
+	if !ok || c.Head != pr.HeadSHA {
 		return ""
 	}
-	return fmt.Sprintf("skip_paths: all %d changed files match", len(c.Files))
+	files := c.Files
+	if !c.Complete {
+		if files, ok = e.wholeFilesOf(ctx, pr); !ok {
+			return ""
+		}
+	}
+	if !w.PathsSkipped(files) {
+		return ""
+	}
+	return fmt.Sprintf("skip_paths: all %d changed files match", len(files))
 }
 
 // wantsFiles reports whether the poller should make sure the PR's file list

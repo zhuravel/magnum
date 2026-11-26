@@ -14,7 +14,8 @@ import (
 func kvPRRenamedFiles(id int64) string { return fmt.Sprintf("pr.%d.renamed_files", id) }
 
 // renamedFiles is a head's file list with the paths its renames leave
-// (withRenamedFrom): the head, the base branch and its tip, and the
+// (withRenamedFrom), or every file of a head whose Details' list GitHub cut
+// (withWholeFiles, Whole): the head, the base branch and its tip, and the
 // Details' list it was read for, and the list the registry keeps for it.
 type renamedFiles struct {
 	Head string `json:"head"`
@@ -28,6 +29,12 @@ type renamedFiles struct {
 	Listed  []string `json:"listed"` // the Details' list (PRDetails.Files)
 	Paths   []string `json:"paths"`  // Listed and the previous paths of its renames
 	Cut     bool     `json:"cut"`    // the REST list was cut too (ListFiles' complete is false)
+	// Whole: the REST list was read whole for a list the Details cut
+	// (ListFilesAt: every page, the head checked after them), so Paths
+	// is every file of the head unless Cut. A record without it (the
+	// paths renames leave, an earlier build's) never lifts the Details'
+	// cut.
+	Whole bool `json:"whole,omitempty"`
 }
 
 // serves reports whether r, a record read for an earlier poll, is the
@@ -49,7 +56,8 @@ func (r renamedFiles) serves(d github.PRDetails, head string) bool {
 // again, since the path a rename leaves is the new base's.
 // The list stays cut where the Details cut it (at 100 files), whatever the
 // REST list says (it was read at another moment), and is cut where the
-// REST list is. It returns the record to keep once the PR is upserted
+// REST list is; the poll reads such a list whole instead where it can
+// (readsWhole, withWholeFiles). It returns the record to keep once the PR is upserted
 // (nil: none new).
 // When the REST list cannot be read (no lister, an error, the poll's file
 // fetches spent), in keeps no file list and no updatedAt, and names the

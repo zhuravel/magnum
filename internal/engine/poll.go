@@ -322,9 +322,12 @@ func (e *Engine) pollRows(ctx context.Context, repoID int64, radar []github.PRRa
 // the file list an earlier build kept lacks (withRenamedFrom). "3"
 // (2026-11-10): the base branch each list was read against
 // (store.PRFiles.BaseRef), which the gate of a retargeted PR's standing
-// approval waits for (baseGateRefusal). Bump it only for such a change:
-// each bump costs one Details batch per repository.
-const detailsEpoch = "3"
+// approval waits for (baseGateRefusal). "4" (2026-11-26): every file of a
+// head whose Details' list GitHub cut at 100 (withWholeFiles), so a head an
+// earlier build refused as one of more files than GitHub lists
+// (too_many_files) is weighed again on its whole list. Bump it only for
+// such a change: each bump costs one Details batch per repository.
+const detailsEpoch = "4"
 
 // kvRepoDetailsEpoch holds the detailsEpoch of the last poll of the
 // repository that read the Details of every open PR magnum reviewed at its
@@ -435,7 +438,7 @@ func (e *Engine) applyRadarPRs(ctx context.Context, w config.Watch, gh GitHub, r
 			if exists {
 				known = cur.ID
 			}
-			renamed = e.withRenamedFrom(ctx, gh, repo, known, d, &in, &fileFetches) // renamed_files.go
+			renamed = e.withRESTFiles(ctx, gh, repo, known, d, &in, &fileFetches) // whole_files.go
 		}
 		if !exists {
 			in.InitialState = store.PRBaseline

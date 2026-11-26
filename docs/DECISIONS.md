@@ -20865,6 +20865,74 @@ skill versions); people add theirs to the sections before it, at the end of the 
     and such an approval gives no line; a read that fails gives none either, as a file list Magnum cannot read
     does, with a warning. Test, failing first: TestAnApprovalThatStandsOnTheHeadKeepsTheReviewSilent (an
     approval of the head being posted, then standing: no line; once withdrawn, the workflows line again).
+- **A PR of more than 100 files is read whole** (2026-11-26; amends "The judge knows the related PRs", whose
+  cost note of 2026-10-06 left a longer list cut). The operator asked why a colleague's PR of 127 changed files
+  with a clean review was not approved: Magnum refused it for good, "Magnum cannot tell whether it changes the
+  review agents' instructions or hooks, or its own workflows or actions: it changes more than the 100 files
+  GitHub listed" (`too_many_files`). The Details read one page of 100 files, and that entry read no second page
+  because a GraphQL page per head would cost a point each: a cost choice, not a safety rule. Asked, the operator
+  chose to read the whole list, so a large PR is approved when none of its files touches its workflows or the
+  agents' config, and a PR past GitHub's own REST limit stays "approve by hand".
+  - Where and when: in the poll, inline, when it reads the Details of a head whose list GitHub cut
+    (`FilesComplete` false), before the PR's upsert (`withRESTFiles`, `withWholeFiles` in
+    `internal/engine/whole_files.go`), so the registry's list (`pr_files`) is whole before the PR is queued and
+    before a dispatch decides on it. Through REST as the identity that polls: `github.Client.ListFilesAt` reads
+    `pulls/{n}/files?per_page=100` page by page (at most `PullFilesMaxPages`, 30), a rename by both its names as
+    `ListFiles` gives them, then the PR (`PullSHAs`): the pages name no commit, so a head other than the
+    Details' after them fails the read. A head the Details count past 3,000 files (`PullFilesCap`) is not read.
+    Cost: one REST request per 100 files and one for the head, no GraphQL point (3 requests for 127 files, 31
+    for 3,000), each read one of the repository's 20 file reads per poll (`maxFileFetchesPerRepo`). Not off the
+    poll's path: the poll takes seconds already, a large PR is rare and read once per head, and a list read
+    after the poll would let a round dispatched in between say "more files than Magnum can check" under its
+    verdict of a head auto-approval then approves.
+  - The cache: the per-PR record of a head's REST list that the paths renames leave already used
+    (`pr.<id>.renamed_files`, `renamedFiles`), with a new field `whole`: the head, base branch, base tip and the
+    Details' own 100 it was read for, and every path. A later read of the same head's Details (a label, a
+    comment, magnum's own review) takes it without a call; a new head, base or base tip reads again. A record
+    without `whole` (the paths renames leave, an earlier build's) never lifts the cut. Not a column of
+    `pr_files`: the poll rewrites that list from each Details read, and the record is what carries the whole
+    list through the rewrite. No migration.
+  - What stays cut: a REST list cut at GitHub's cap (30 full pages), a page that fails, a head that moved
+    while the pages were read, the poll's file reads spent. The Details' cut list stays, and `too_many_files`
+    and its words stand. A failure spends the rest of the poll's file reads, warns once per distinct error
+    (`poll.files_error`) and names no updatedAt, so the poll after the PR next moves (a push, a review, magnum's
+    own included) reads the Details and the list again.
+  - The readers: every reader of `pr_files` reads the whole list with no change of its own. The auto-approval
+    gates (`changedFilesRefusal`: `workflows` and `agent_config` from every file, `too_many_files` only for a
+    list GitHub cannot give whole), a standing approval's moved head (`movedHeadRefusal`), the judge's
+    approval gates (`filesUnknownShort` only for such a list), the review's approval line and the status
+    comment (by the refusal's class), the needs-you words (`reviseNoApprovalReasons`), the approval hold, the
+    reload check of a running Claude session (`headProbe`: the whole list decides where git did for a cut
+    one), the related PRs (`related.json`), the CI starts and re-runs ("GitHub did not list every file" only
+    for such a list), the staging's migrations before a merge, and the factory's reads of the registry.
+    `skip_paths` keeps its own list (`ListFiles`, at most 300 files): one it cut gives way to the registry's
+    when that one is whole (`pathSkipReason`, `wholeFilesOf`). The launch of a session decides by git in the
+    checkout (`agents`' `checkoutProject`) and never read GitHub's list: a `.claude/` file at any position
+    started the PR's Claude sessions with `--setting-sources user` before this change too.
+  - Heads an earlier build refused: `detailsEpoch` "4". The first poll of each repository on this build reads
+    the Details of every open PR magnum reviewed at its head once, and the whole list of each cut one with
+    them, once per head (the record). The auto-approval pass of the same tick weighs the head with every gate,
+    as any candidate (every reviewer heard, else the completion; the CI gate; GitHub's reviews): a clean list
+    approves and the refusal record goes; a workflow or an agent-config file past the first 100 makes it
+    `workflows` or `agent_config`, with their words and a new event. The gates read the registry on every
+    pass, so nothing but the cut list held such a head; no sweep of the refusal records is needed.
+  - Limits: a review whose line already said "more files than Magnum can check" keeps it (Magnum edits no
+    posted review again), as does one dispatched while the read failed. The head check after the pages
+    catches a push between the Details and the pages, not a push and a force push back to the same head
+    within the read.
+  - Rejected: a second GraphQL page (a query per page, a point each, with no head pinned to it either);
+    reading the list after the poll (a round could dispatch on the cut list); a sweep of the refusal records.
+    No new key.
+  - Tests, failing first. internal/github: TestListFilesAtReadsEveryPageThenTheHead,
+    TestListFilesAtStopsAtGitHubsCap, TestListFilesAtRefusesPagesOfAHeadThatMoved,
+    TestListFilesAtGivesNoListWhenAPageFails. internal/engine: TestAPRPastTheDetailsPageIsApprovedOnItsWholeList
+    (127 files, a clean review: approved, the list read once), TestAFilePastTheDetailsPageRefusesTheHeadInItsOwnClass
+    (a workflow at 115: `workflows`; a `.claude/settings.json` at 120: `agent_config`),
+    TestAListGitHubCannotGiveWholeStaysTooManyFiles (past 3,000, a REST list cut, a page that fails),
+    TestAHeadsWholeListIsReadOnce, TestATooManyFilesRefusalOfAnEarlierBuildIsWeighedAgain (approved when clean,
+    `workflows` with a workflow at 120, also past the record the earlier build kept of the head's renames),
+    TestAClaudeConfigPastTheDetailsPageParksAReloadingSession,
+    TestSkipPathsReadsTheWholeListPastItsOwnCap.
 
 ## The factory (2026-11-03)
 

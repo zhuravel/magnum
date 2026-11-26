@@ -1964,7 +1964,8 @@ that resumed it), after half an hour more in its new state. The count is kept in
 (`slot.<id>.release_resumes`), so a restart does not start it over. A free slot above a pool's `min` is removed once it has been idle for
 `idle_remove_after` (168h when unset or 0; a negative value is refused). A watch's `skip_paths` (path globs where `**` spans
 directories, such as `["docs/**", "**/*.md"]`) skips a PR whose changed files all match, while a forced
-`magnum review` still runs it. A watch's `skip_bot_authors` (default `true`) skips every bot's PR, and its
+`magnum review` still runs it; a PR of more than the 300 files its own list reads is decided on the whole
+list the poll read of its head (up to 3,000 files), and one longer still is never skipped. A watch's `skip_bot_authors` (default `true`) skips every bot's PR, and its
 `allow_bot_authors` names the bots whose PRs are reviewed all the same, such as `["helper[bot]"]` above for
 an App that writes code for the team, while the dependency bots' PRs stay skipped: GitHub logins, matched as `skip_authors`
 matches them (any case, with or without `[bot]`; none empty or with a space; `helper` or `helper[bot]`, never
@@ -2076,9 +2077,13 @@ ends (each tick looks again, for a post to retry or a PR that changed), only whe
   teammate's machine once merged. That a session of the head left the config out does not count by itself:
   git compared the slot's files with a merge base, so an ignored `__pycache__/*.pyc` an earlier PR's round
   left there, an uncommitted edit, a stacked PR's base branch, or a compare git could not make would hold
-  the PR back for something its commits do not change, and each pass decides again. A PR of more files than
-  GitHub lists (100) is not approved either, even when the REST list read for its renames names them all. A
-  standing approval is held to this gate again when the PR is retargeted to another base branch, and
+  the PR back for something its commits do not change, and each pass decides again. GitHub's Details list
+  a PR's first 100 files; for a longer list the poll reads the whole one once per head, as the identity that
+  polls, through REST (`pulls/{n}/files`, 100 a page, then the PR's head, which must still be the one the
+  Details named), so every file decides, past the first 100 as within them. A PR GitHub lists no whole list
+  of is not approved ("more files than Magnum can check"): more than the 3,000 files its REST list holds, a
+  page that fails, or a head that moved while the pages were read (the poll after the PR next moves reads
+  it again). A standing approval is held to this gate again when the PR is retargeted to another base branch, and
   withdrawn when it refuses (until the head's file list was read against the base branch the PR now names,
   the gate refuses too); a push whose file list this gate refuses for good (the agents' config, its own
   workflows or actions, more files than GitHub lists) withdraws a standing approval at once, before the
@@ -2403,7 +2408,8 @@ clean -fd`) before anything else runs on it.
 
 The judge also knows the repository's other PRs on the same files, since a round otherwise sees only its
 own PR (two open PRs fixing one flaky spec in different ways went unnoticed). The Details the poll reads
-for a changed PR carry its changed paths (GitHub's first 100; a longer list is marked truncated), which
+for a changed PR carry its changed paths (GitHub's first 100, and the rest of a longer list read through
+REST once per head; one GitHub cannot give whole, past 3,000 files, is marked truncated), which
 the registry keeps per PR with the head they belong to, refreshed only when the head moves and kept after
 the PR merges. Every judge prompt (the own pass, the candidates phase, a round's one prompt, a delta
 check) then names `related.json` in the report directory as `related_prs`, when there is any: the open
@@ -3015,8 +3021,9 @@ and resumed once the new head is checked out; one that works or is blocked holds
 works as the early park's does. It sends one ctrl+c and a second later the kind's `exit_keys` (Claude:
 `/exit`), each after the same look at a bare prompt. Claude ignores two ctrl+c at its idle prompt. The
 checkout's fetch runs first, and the head it fetched decides, against the base the session compared its
-config with: by the PR's file list when the list is complete, of that head and of the PR's own base branch,
-else (a PR of more files than the list holds, a stacked or retargeted PR, whose session compared with
+config with: by the PR's file list when the list is complete, of that head and of the PR's own base branch
+(a list past the Details' first 100 files counts once the poll read it whole),
+else (a PR of more files than GitHub lists, a stacked or retargeted PR, whose session compared with
 `origin/<default branch>`) by git, every file that head changes since its merge base with that base,
 matched by Magnum rather than by git's pathspec; a file a link of the config leads to, a path on the way to
 one, or a file the instruction files import, counts (the links and imports on the slot's disk and in the
@@ -7548,8 +7555,8 @@ that is not open), and `magnum staging` alone every open PR of the repositories 
 pushed or an older head on any of them, or deploying to one; `--json` prints `{ref, head, stagings, deploys}`, or a
 list of them (`[]` for none), and `magnum tui --json` carries each row's `stagings` and `staging_deploys`.
 
-**Before the merge.** An open PR whose head changes a migration (its file list from GitHub's Details, the first 100
-paths, names a file under a `db/*migrate*/` directory; `db/schema.rb` does not count) while every env was read and
+**Before the merge.** An open PR whose head changes a migration (its file list from GitHub, the Details' first 100
+paths and the rest read whole for a longer list, names a file under a `db/*migrate*/` directory; `db/schema.rb` does not count) while every env was read and
 holds none of the head (`none` or `outdated`) has one more line on its card, wrapped on a narrow one: "deploy to a
 staging before the merge (it changes db/migrate/20261109_add_index.rb) (E deploys it)". The line names the first
 migration in byte order and counts the rest ("(it changes db/migrate/20261109_add_index.rb and 1 more migration)", "…

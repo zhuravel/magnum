@@ -279,8 +279,9 @@ type PRState struct {
 // (rateLimit(dryRun: true), 2026-10-06) priced batches of 1, 10, 20 and 40
 // at 1, 1, 1 and 3 points without them and 1, 1, 2 and 3 with them. A second
 // page would be a query of its own (a point each) for every head of a PR
-// with more than 100 files, so there is none: FilesComplete says the list
-// was cut. The activity timeline (PRDetails.ActivityAt) adds one connection
+// with more than 100 files, so there is none here: FilesComplete says the
+// list was cut, and the poller reads such a list whole through REST once
+// per head (ListFilesAt, no GraphQL point; 2026-11-26). The activity timeline (PRDetails.ActivityAt) adds one connection
 // of ten small nodes per pull request: the dry run priced batches of 1, 10,
 // 20, 30 and 40 at 1, 1, 2, 3 and 4 points with it and 1, 1, 2, 2 and 3
 // without (2026-10-06), at most one point more per batch. The review gate
