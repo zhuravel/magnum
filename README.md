@@ -3239,7 +3239,8 @@ there and runs the line, which:
 
 1. checks the file: a known event, bodies that are not empty and fit GitHub's 65,536 characters, sides
    `RIGHT` (the default) or `LEFT`, a `start_line` before `line` on the same side, no
-   `<!-- magnum:footer -->` (Magnum appends the footer), no local path (one starting `/private/`,
+   `<!-- magnum:footer -->` (Magnum appends the footer) and no `<!-- magnum:approval -->` (Magnum writes
+   why a clean review brings no approval), no local path (one starting `/private/`,
    `/var/folders/`, `/Users/` or `~/`, or a `/tmp/` or `/Volumes/` path that is there on this machine, as
    the judge's scratch files and checkouts are; outside a repository path or URL; the problem names it, in
    a reply too), and appends

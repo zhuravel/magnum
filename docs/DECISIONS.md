@@ -20848,6 +20848,14 @@ skill versions); people add theirs to the sections before it, at the end of the 
     does, and TestTheLoginsOwnPRKeepsTheReviewSilent gives alice's identity another kind (the harness validates
     nothing) so that it alone decides: alice's PR of a workflows head, a clean review, no line on either
     surface. Test only.
+  - `post-review` refuses a body that carries `<!-- magnum:approval -->` (`postreview.ApprovalMarker`), as it
+    refuses the footer's marker (explainapproval's review, P3-4): `withApprovalLine` takes the line after the
+    first such marker for its own, so a judge's marker would have Magnum's edit replace the judge's next line
+    with its own, or write its line there. The judge gets status invalid (exit 2) naming it, and writes its file
+    again. Tests, failing first: TestParseRefusesEachInvalidReview's "approval line in body" row
+    (internal/postreview) and TestPostReviewRefusesThisApprovalMarker (internal/pipeline: the marker post-review
+    refuses is the one the pipeline writes after). README's list of what `post-review` checks follows;
+    `ApprovalMarker` is in docs/API.md.
 
 ## The factory (2026-11-03)
 

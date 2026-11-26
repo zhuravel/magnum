@@ -33318,6 +33318,12 @@ const (
 )
     Sides of an inline comment.
 
+const ApprovalMarker = "<!-- magnum:approval -->"
+    ApprovalMarker starts the line magnum writes under a verified review's
+    verdict line on why it brings no approval (pipeline's approvalMarker);
+    a judge never writes it: magnum's edit would take the line after a judge's
+    marker for its own and replace it.
+
 const CommentMarker = "<!-- magnum:comment -->"
     CommentMarker ends every comment `magnum comment` posts: a chat session's
     comment, posted as the watch's fixer App. By it magnum tells these comments
