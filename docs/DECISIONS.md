@@ -35458,6 +35458,15 @@ skill versions); people add theirs to the sections before it, at the end of the 
     still said behind. TestARunThatReloadedBootsOnceMoreWithNoSecondReload: a `reset_db` that exits 0 and loads
     nothing, two boots that end before they answer: one reload, two boots, QA unavailable naming the reload.
     Test only.
+  - The live repair takes no task whose QA run already reloaded (the review of the merge of qaschema, P3-A).
+    `qaSchemaCandidate` read only the wait's words, the boots spent and the mark, and a failed boot after a reload
+    that loaded nothing still waits on QA's words for a server that ended before it answered (with the reload's
+    note), so after a daemon restart the repair let such a task go on and its fresh run ran `reset_db` again:
+    minutes and the copy's development data, which the one reload per run bounds within a run, for a stop that is
+    no stop "QA sent to you before this". Now a candidate's newest run has no reload, neither ran (`reset_db`) nor
+    due (`reset_db_due`). Test, failing first: TestARunThatReloadedThenStoppedStaysNeedingYouAfterARestart (a run
+    whose reload loaded nothing, two boots that end before they answer, a restart and three ticks: the task still
+    needs you, no read, no mark, one reload in all).
 - **A stop of the local review shows its product questions at once, and your answer is its go-on** (2026-11-25, the
   operator: "what kind of weird UI is that that I need to go retry something instead of it clearly showing me
   questions that it needs answered"). A task's 8th round ended with 3 P2s, one of them the judge's product question.

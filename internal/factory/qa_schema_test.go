@@ -585,3 +585,45 @@ func TestAGoOnThatFailsLeavesNoMarkAndALaterTickGoesOn(t *testing.T) {
 		t.Fatalf("%d go-ons of the repair, want one", n)
 	}
 }
+
+// A task whose QA run of this build reloaded its copy's databases, then
+// stopped on a server that ended before it answered at both boots, is no
+// task QA sent to you before this build: after a restart the repair lists
+// it not, reads nothing and lets it not go on, so its databases are not
+// reloaded a second time (the run's reload met them already).
+func TestARunThatReloadedThenStoppedStaysNeedingYouAfterARestart(t *testing.T) {
+	r := newSchemaQARig(t)
+	r.copies.setGap("factory1", 3, "20261021113000")
+	r.copies.resetDBs = qaDBs
+	r.copies.onReset = func(c Copy) { r.copies.setGap(c.Name, 3, "20261021113000") } // it loaded nothing
+	r.copies.endAtStart = 2
+	task, _ := r.qaTask("PR-12463")
+	got := r.toYou(task)
+	if !strings.HasPrefix(got.WaitsWhat, qaUnavailablePrefix+qaServerEndedWords) {
+		t.Fatalf("the task waits %q, want QA's stop on the server's end", got.WaitsWhat)
+	}
+	if run, _ := readQARun(r.layout.FactoryTaskDir(task.ID)); run.ResetDB == nil {
+		t.Fatalf("qa-run.json %+v, want the run's reload in it", run)
+	}
+	reads := r.copies.reads()
+	r.restartDaemon()
+	for range 3 {
+		r.tick()
+		r.e.waitBackground()
+	}
+	if got := r.reload(task.ID); got.State != registry.TaskNeedsYou {
+		t.Fatalf("after a restart the task is %s, want it still needing you: its run reloaded", got.State)
+	}
+	if n := r.repairs(task.ID); n != 0 {
+		t.Fatalf("%d go-ons of the repair, want none", n)
+	}
+	if _, err := os.Stat(filepath.Join(r.layout.FactoryTaskDir(task.ID), qaSchemaRepairFile)); err == nil {
+		t.Fatal("the task is marked as repaired")
+	}
+	if n := r.copies.reads() - reads; n != 0 {
+		t.Fatalf("the repair read %d copies, want none", n)
+	}
+	if rl := r.copies.reloads(); len(rl) != 1 {
+		t.Fatalf("reloads %q, want the run's one alone", rl)
+	}
+}

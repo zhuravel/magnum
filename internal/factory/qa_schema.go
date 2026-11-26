@@ -278,18 +278,18 @@ type qaSchemaRepair struct {
 // first tick of each daemon start lists them (qaSchemaCandidate: the task
 // needs you at a qa stage, its wait is QA's own words for a server that
 // ended before it answered, qaUnavailablePrefix and qaServerEndedWords, its
-// newest run spent its boots, boot_tries, and its folder holds no mark of
-// an earlier repair), and that tick and the ones after it read each one's
-// copy until it was read once (repairQASchemaOf): a read that fails reads
-// again at the next tick, so a MySQL not up at the start waits for no
-// restart, and one that no longer qualifies (you let it go on) is dropped.
-// One whose copy's development database lacks some of the code's
-// migrations goes on at its stage as your retry lets it (goOn), with an
-// event that names the evidence: its QA starts a fresh run, which reloads
-// the databases before its server starts. The mark in its folder
-// (qaSchemaRepairFile), written once it went on, keeps it to once per task
-// across starts; a go-on that fails marks nothing, and the next tick tries
-// again.
+// newest run spent its boots, boot_tries, with no reload, reset_db and
+// reset_db_due, and its folder holds no mark of an earlier repair), and
+// that tick and the ones after it read each one's copy until it was read
+// once (repairQASchemaOf): a read that fails reads again at the next tick,
+// so a MySQL not up at the start waits for no restart, and one that no
+// longer qualifies (you let it go on) is dropped. One whose copy's
+// development database lacks some of the code's migrations goes on at its
+// stage as your retry lets it (goOn), with an event that names the
+// evidence: its QA starts a fresh run, which reloads the databases before
+// its server starts. The mark in its folder (qaSchemaRepairFile), written
+// once it went on, keeps it to once per task across starts; a go-on that
+// fails marks nothing, and the next tick tries again.
 func (e *Engine) repairQASchema(ctx context.Context, tasks []registry.Task) {
 	if e.d.Copies == nil {
 		return
@@ -358,9 +358,12 @@ func (e *Engine) repairQASchemaOf(ctx context.Context, t registry.Task, run qaRu
 }
 
 // qaSchemaCandidate is task t's newest QA run when t is one repairQASchema
-// reads: QA stopped it (qaSchemaStopped), its newest run spent its boots,
-// and its folder holds no mark of an earlier repair (nor a mark that cannot
-// be read: never twice).
+// reads: QA stopped it (qaSchemaStopped), its newest run spent its boots
+// with no reload of its copy's databases, ran or due (a run of this build
+// that reloaded met the databases its reload left, and the stop of a run
+// whose reload is due is the reload's own: a go-on would only reload
+// again), and its folder holds no mark of an earlier repair (nor a mark
+// that cannot be read: never twice).
 func (e *Engine) qaSchemaCandidate(t registry.Task) (qaRun, bool) {
 	if !e.qaSchemaStopped(t) {
 		return qaRun{}, false
@@ -370,7 +373,7 @@ func (e *Engine) qaSchemaCandidate(t registry.Task) (qaRun, bool) {
 		return qaRun{}, false
 	}
 	run, ok := readQARun(dir)
-	return run, ok && run.BootTries >= qaBootMore
+	return run, ok && run.BootTries >= qaBootMore && run.ResetDB == nil && run.ResetDBDue == ""
 }
 
 // qaSchemaStopped reports whether task t is one QA stopped as repairQASchema
