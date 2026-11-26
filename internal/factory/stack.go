@@ -418,7 +418,7 @@ func (e *Engine) stackRequest(ctx context.Context, p StackPayload) (string, erro
 	}
 	// The mark first: once b holds a's code, b's Codex roles would read what
 	// Codex refused in a.
-	if err := e.stackMark(ctx, b, a); err != nil {
+	if _, err := e.stackMark(ctx, b, a); err != nil {
 		return "", err
 	}
 	rec := stackRecord{On: a.ID, Key: TaskKey(a), Branch: a.Branch, Base: head, Stacked: e.now()}
@@ -453,20 +453,72 @@ func (e *Engine) atCardAgain(ctx context.Context, t registry.Task, why string) {
 
 // stackMark marks task b never for Codex when a, the task it is stacked on,
 // is (a Codex refusal of a's content): b holds a's code once it merges it.
-func (e *Engine) stackMark(ctx context.Context, b, a registry.Task) error {
+// marked reports whether it marked b now.
+func (e *Engine) stackMark(ctx context.Context, b, a registry.Task) (marked bool, err error) {
 	if !a.CodexNever || b.CodexNever {
-		return nil
+		return false, nil
 	}
-	if err := e.markCodexNever(ctx, b, fmt.Sprintf("%s is stacked on %s, which is marked never for Codex: %s holds its code", TaskKey(b),
-		TaskKey(a), TaskKey(b))); err != nil {
+	return true, e.inheritMark(ctx, b, fmt.Sprintf("%s is stacked on %s, which is marked never for Codex: %s holds its code", TaskKey(b),
+		TaskKey(a), TaskKey(b)))
+}
+
+// inheritMark marks task b never for Codex because it holds the code of a
+// task that is marked (why): the task's one mark path (markCodexNever), the
+// stage's run the loop keeps dropped, so that b's next pass rebuilds it with
+// the mark and quits b's Codex sessions, and, for a PR of b's already,
+// magnum asked to flag it, as at a publish (codex_off.go).
+func (e *Engine) inheritMark(ctx context.Context, b registry.Task, why string) error {
+	if err := e.markCodexNever(ctx, b, why); err != nil {
 		return err
 	}
-	delete(e.agentRuns, b.ID) // the stage is rebuilt with the mark: its Codex sessions quit
-	if b.PRNumber > 0 {       // a PR of b's already: magnum flags it, as at a publish (codex_off.go)
+	delete(e.agentRuns, b.ID)
+	if b.PRNumber > 0 {
 		b.CodexNever = true
 		_ = e.askTaskFlags(ctx, b, "", "", b.HeadSHA)
 	}
 	return nil
+}
+
+// markStacked is codexPass's part of the stack (codex_off.go), before the
+// tasks are read and anything starts: each task that is not marked never
+// for Codex and holds the code of a task that is, in any state, is marked
+// (inheritMark): stacked on it (stack.json, its stack ended or not), or
+// unstacked from it after its branch merged that task's head
+// (unstacked.json). So no pass of the task runs on a copy of it read before
+// the mark, a task that waits on you or is published is marked too, and a
+// mark that fails is tried again at the next tick.
+func (e *Engine) markStacked(ctx context.Context) {
+	tasks, err := e.reg.Tasks(ctx)
+	if err != nil {
+		e.log.Warn("codex flag: read the tasks a stack's mark reaches", "err", err)
+		return
+	}
+	marked := map[int64]registry.Task{}
+	for _, t := range tasks {
+		if t.CodexNever {
+			marked[t.ID] = t
+		}
+	}
+	if len(marked) == 0 {
+		return
+	}
+	for _, b := range tasks {
+		if b.CodexNever {
+			continue
+		}
+		var err error
+		dir := e.d.Layout.FactoryTaskDir(b.ID)
+		if rec, ok := readStack(dir); ok {
+			_, err = e.stackMark(ctx, b, marked[rec.On])
+		} else if u, ok := readUnstacked(dir); ok && marked[u.On].CodexNever {
+			a := marked[u.On]
+			err = e.inheritMark(ctx, b, fmt.Sprintf("%s was stacked on %s, which is marked never for Codex, and its branch merged %s's "+
+				"head %s: %s holds its code", TaskKey(b), TaskKey(a), TaskKey(a), short(u.Kept), TaskKey(b)))
+		}
+		if err != nil {
+			e.log.Warn("codex flag: mark a stacked task never for Codex; tried again next tick", "task", b.ID, "err", err)
+		}
+	}
 }
 
 // unstack undoes task b's stack (the file's comment), with your input
@@ -518,12 +570,13 @@ func (e *Engine) holdsBase(ctx context.Context, t registry.Task, base string) bo
 // kind), before its stage runs (the file's comment): the mark of a's Codex
 // refusal, the move of its base to a's settled head, the end of the stack
 // once a merged, and, past its coding stage with its stage idle, the merge
-// of its base into its head. back reports whether the task went back to its
-// coding stage.
+// of its base into its head. back reports whether the pass ends here: the
+// task went back to its coding stage, or the pass marked it never for
+// Codex.
 func (e *Engine) stackPass(ctx context.Context, t registry.Task, st config.FactoryStage, i int) (back bool, err error) {
 	dir := e.d.Layout.FactoryTaskDir(t.ID)
 	rec, ok := readStack(dir)
-	if !ok || (rec.Ended != nil && rec.Ended.Done) || t.State == registry.TaskPublished || e.d.Git == nil {
+	if !ok || (rec.Ended != nil && rec.Ended.Done) || t.State == registry.TaskPublished {
 		return false, nil
 	}
 	a, err := e.reg.TaskByID(ctx, rec.On)
@@ -533,8 +586,16 @@ func (e *Engine) stackPass(ctx context.Context, t registry.Task, st config.Facto
 	case err != nil:
 		return false, err
 	}
-	if err := e.stackMark(ctx, t, a); err != nil {
-		return false, err
+	// A mark of a since the tick's codexPass (a refusal in a's own pass of
+	// this tick) marks t, and the pass ends with it: the rest of it would run
+	// on t as read before the mark (a round's roles, an agents stage's run
+	// rebuilt without quitting its Codex sessions), so t's stage runs at its
+	// next pass, read again.
+	if marked, err := e.stackMark(ctx, t, a); err != nil || marked {
+		return marked, err
+	}
+	if e.d.Git == nil {
+		return false, nil
 	}
 	if a.State == registry.TaskStopped || a.State == registry.TaskFailed { // dropped: the card names it, and the unstack is yours
 		return false, nil
@@ -991,7 +1052,7 @@ func (e *Engine) followStacks(ctx context.Context, tasks []registry.Task) {
 		if err != nil {
 			continue
 		}
-		if err := e.stackMark(ctx, t, a); err != nil {
+		if _, err := e.stackMark(ctx, t, a); err != nil {
 			e.log.Warn("mark a stacked task never for Codex", "task", t.ID, "err", err)
 		}
 		if a.State != registry.TaskDone || e.d.GitHub == nil {

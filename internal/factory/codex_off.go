@@ -75,14 +75,18 @@ package factory
 //     mark keeps Codex off the factory's work on the PR for good.
 //   - A task stacked on a task marked never for Codex (stack.go:
 //     stackMark) gets the same mark of its own, through markCodexNever, at
-//     the stack and at each of its passes and follows after, before its
-//     stage runs: it holds the code Codex refused. Its Codex sessions end
-//     (its stage's run is rebuilt with the mark), and a PR it has is asked
-//     for as above (askTaskFlags; askPublishedFlag at its publish): no
-//     second mark, the pr_links of its own PRs join it to them.
+//     the stack, at each tick before the tasks are read (markStacked, in
+//     any state of the task, its stack ended or undone after a merge too),
+//     and at its pass when the task below was marked in that tick, which
+//     then ends the pass: it holds the code Codex refused, and no pass runs
+//     on a copy of it read before the mark. Its Codex sessions end (its
+//     stage's run is rebuilt with the mark), and a PR it has is asked for as
+//     above (askTaskFlags; askPublishedFlag at its publish): no second mark,
+//     the pr_links of its own PRs join it to them.
 //   - Each tick (codexPass), before anything starts: the tasks tied to a
-//     flagged or marked PR are marked never for Codex (markCodexNever), the
-//     marks' requests and the tasks' are sent or read, and a fix cycle's
+//     flagged or marked PR are marked never for Codex (markCodexNever), then
+//     the tasks stacked on a marked task (markStacked), the marks' requests
+//     and the tasks' are sent or read, and a fix cycle's
 //     local round that runs a role of a kind that went off since it started
 //     is cancelled: it runs again without that kind, as its one rerun
 //     (fix_local.go: offRerun).
@@ -1075,10 +1079,10 @@ func (e *Engine) workRefused(ctx context.Context, ev runtime.Event) {
 
 // codexPass is the tick's part of the Codex flag (the file's doc), before
 // anything starts: a refused round whose loop ended before its mark was
-// written is marked (markRefusedRounds), the tasks tied to a flagged or marked PR are marked, the
-// marks' requests sent or read, the tasks' requests to flag their PRs read
-// back or sent again (tendTaskFlags), and the local rounds of a kind that
-// went off cancelled.
+// written is marked (markRefusedRounds), the tasks tied to a flagged or marked PR are marked, then
+// the tasks stacked on a marked task (markStacked), the marks' requests sent
+// or read, the tasks' requests to flag their PRs read back or sent again
+// (tendTaskFlags), and the local rounds of a kind that went off cancelled.
 func (e *Engine) codexPass(ctx context.Context) {
 	e.markRefusedRounds(ctx) // a refused round whose loop ended before its mark: marked first, so this pass tends the mark
 	marked, err := e.reg.CodexMarked(ctx)
@@ -1105,6 +1109,7 @@ func (e *Engine) codexPass(ctx context.Context) {
 		}
 	}
 	e.markTasks(ctx, links, marked, flags)
+	e.markStacked(ctx) // after markTasks: a task below marked just now marks the tasks on it in this pass
 	e.tendCodexMarks(ctx, marked, flags, read)
 	e.tendTaskFlags(ctx)
 	e.cancelOffRounds(ctx)

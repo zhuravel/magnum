@@ -556,11 +556,12 @@ func TestStackingOnATaskMarkedNeverForCodexMarksTheStackedTaskFirst(t *testing.T
 }
 
 // A mark of the task below that comes after the stack and its merge reaches
-// the stacked task at its next pass, before its stage runs (stackPass's
-// mark, the only path that marks it then): B merged an unmarked A, then A is
-// marked never for Codex by a refusal of its own; your send back of B's card
-// starts B's next pass, which marks B, with an event naming A, before its
-// writer's turn, and no local round of B's after it runs a Codex role.
+// the stacked task before its next stage runs (the tick's markStacked, or
+// its pass's mark when A was marked in that tick: stack_codex_test.go): B
+// merged an unmarked A, then A is marked never for Codex by a refusal of
+// its own; the tick of your send back of B's card marks B, with an event
+// naming A, before its writer's turn, and no local round of B's after it
+// runs a Codex role.
 func TestAMarkOfTheTaskBelowAfterTheMergeMarksTheStackedTaskAtItsNextPass(t *testing.T) {
 	r := newStackRig(t)
 	a, b, _, _ := r.stackPair("PR-12532", "PR-12533", "app/notes.rb",
