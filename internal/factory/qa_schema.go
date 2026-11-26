@@ -46,9 +46,9 @@ const (
 	// qaLogRead bounds what a failed boot reads of its server's log: the
 	// last 64 KB of the bytes the boot wrote.
 	qaLogRead = 64 << 10
-	// qaSchemaRepairFile marks, in the task's folder, the task the first
-	// tick let go on once after QA stopped on a copy behind the code's
-	// migrations (repairQASchema).
+	// qaSchemaRepairFile marks, in the task's folder, the task the live
+	// repair let go on once after QA stopped on a copy behind the code's
+	// migrations (repairQASchema: at a start's first tick or a later one).
 	qaSchemaRepairFile = "qa-schema-repair.json"
 )
 
@@ -262,9 +262,10 @@ func qaPendingMigrations(path string, from int64) bool {
 	return slices.ContainsFunc(qaPendingWords, func(w []byte) bool { return bytes.Contains(low, w) })
 }
 
-// qaSchemaRepair is qaSchemaRepairFile: when the first tick let the task go
-// on, the QA run that had stopped, and what its copy's development database
-// lacked.
+// qaSchemaRepair is qaSchemaRepairFile: when the live repair let the task
+// go on (a start's first tick, or a later one whose read of the copy worked
+// first), the QA run that had stopped, and what its copy's development
+// database lacked.
 type qaSchemaRepair struct {
 	At      time.Time `json:"at"`
 	Run     int       `json:"run"`

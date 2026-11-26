@@ -1376,7 +1376,10 @@ func (e *Engine) Tick(ctx context.Context) error {
 		}
 	}
 
-	e.repairQASchema(ctx, tasks) // qa_schema.go: the first tick's go-on of the tasks QA stopped on a copy behind the code's migrations
+	// qa_schema.go: the go-on, once, of each task QA stopped on a copy behind
+	// the code's migrations, listed at a start's first tick: that tick or a
+	// later one, once it read the task's copy, lets it go on.
+	e.repairQASchema(ctx, tasks)
 	e.handleRequests(ctx)
 	if herdrUp {
 		e.fixLane(ctx) // fix_lane.go: the fixes of your PRs, after their requests
