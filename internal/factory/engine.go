@@ -660,7 +660,9 @@ type Engine struct {
 	fixNotes map[int64]string
 	// codexAsks are the requests to flag a PR that could not be written,
 	// said once while it fails: a PR work's ("work:<id>", askCodexFlag) and
-	// a task's (its effect's key, sendCodexAsk; codex_off.go).
+	// a task's (its effect's key, sendCodexAsk; codex_off.go); and a refused
+	// round's mark that could not be written after its loop ended
+	// ("unmarked:<id>", unmarked), said once until a mark is written.
 	codexAsks map[string]bool
 	// fixParkOwed are the PR works whose loop record owes the park of the
 	// fixer its loop's end could not park (fix_park.go), filled from the

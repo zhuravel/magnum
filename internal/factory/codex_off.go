@@ -45,7 +45,12 @@ package factory
 //     without the refused kind (refusedLocal, fix_local.go's rerunLocal). A
 //     mark the registry does not take ends nothing and asks nothing: the
 //     round stays undecided, so its loop holds the PR and runs nothing on
-//     it, and the next tick decides it again (fail closed). The
+//     it, and the next tick decides it again (fail closed). The mark does
+//     not depend on the loop being alive: a loop that ends, or that you
+//     stop, with such a round undecided marks it at its end (stopFixRound:
+//     markEnded), and one the registry still does not take leaves the
+//     round's review cycle open, which each tick reads (markRefusedRounds)
+//     until the mark is written and the cycle ends. The
 //     mark goes once magnum's flag of the PR reads back: from then on
 //     magnum's flag rules, and `magnum codex-flag clear` lifts it. A
 //     request magnum refused keeps the mark, and the work needs you.
@@ -82,6 +87,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
@@ -90,6 +96,7 @@ import (
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/factory/runtime"
 	"github.com/zhuravel/magnum/internal/fixwork"
+	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/scrub"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
@@ -511,6 +518,7 @@ func (e *Engine) markCodex(ctx context.Context, w registry.PRWork, m fixwork.Cod
 	if err != nil {
 		return err
 	}
+	delete(e.codexAsks, "unmarked:"+strconv.FormatInt(w.ID, 10)) // a later mark that fails is said again
 	if written {
 		who := agents.KindName(cur.Kind)
 		e.event(ctx, w.TaskID, "fix.codex_mark", registry.PhaseInfo, fmt.Sprintf("%s: %s refused %s (run %s at %s): the factory marks the "+
@@ -854,9 +862,8 @@ func (e *Engine) magnumHas(ctx context.Context, refs []PRRef) map[PRRef]bool {
 // too, a flag to keep the kind off the PR's next loops.
 func (e *Engine) refusedLocal(ctx context.Context, w registry.PRWork, t fixerTurn, lc cycleLocal, at *localPass, p localPass,
 	res evalrun.LocalResult, round int, moved bool) {
-	kind := cmp.Or(res.Refused, config.KindCodex)
-	m := fixwork.CodexMark{Kind: kind, Role: res.RefusedRole, Run: res.RefusedRun, Head: p.Head, Detail: textx.Clip(roundError(res.Error), 300),
-		At: e.now().UTC()}
+	m := refusedMark(res, p.Head, e.now())
+	kind := m.Kind
 	if err := e.markCodex(ctx, w, m); err != nil {
 		e.fixNote(ctx, w, "codex flag: mark", fmt.Sprintf("round %d of the fix's local review was refused, and the factory's mark on the "+
 			"PR's work cannot be written (%s): the round stays undecided and nothing runs on the PR; the next tick decides it again", round,
@@ -882,6 +889,108 @@ func (e *Engine) refusedLocal(ctx context.Context, w registry.PRWork, t fixerTur
 	who := agents.KindName(kind)
 	e.alert(ctx, w.TaskID, fmt.Sprintf("%s: %s; round %d of the fix's local review runs again without %s", workKey(w), refusedWords(kind), round, who))
 	e.rerunLocal(ctx, w, t, lc, at, round, "without "+who+", which refused it: the PR is flagged")
+}
+
+// refusedMark is the factory's mark of a fix cycle's local round that its
+// provider refused (res), at head, the head the round reviewed, written at.
+func refusedMark(res evalrun.LocalResult, head string, at time.Time) fixwork.CodexMark {
+	return fixwork.CodexMark{Kind: cmp.Or(res.Refused, config.KindCodex), Role: res.RefusedRole, Run: res.RefusedRun, Head: head,
+		Detail: textx.Clip(roundError(res.Error), 300), At: at.UTC()}
+}
+
+// markEnded writes the factory's mark for the local round of PR work w's
+// review cycle c whose loop ended, or was stopped, before it decided the
+// round (stopFixRound, markRefusedRounds): when the round's result is a
+// refusal and the work has no mark yet. false is a mark the registry did
+// not take: the round's cycle stays open, which the tick reads again
+// (markRefusedRounds) until the mark is written, and it is said once
+// (unmarked). A result that is no refusal, or none, is nothing to mark.
+func (e *Engine) markEnded(ctx context.Context, w registry.PRWork, c registry.Cycle) bool {
+	res, ok, err := readRoundResult(e.workDir(w), c.N)
+	if err != nil || !ok || res.Outcome != pipeline.OutcomeRefused {
+		return true
+	}
+	cur, err := e.reg.PRWorkByID(ctx, w.ID)
+	if err == nil && cur.CodexMark != nil {
+		return true
+	}
+	if err == nil {
+		err = e.markCodex(ctx, cur, refusedMark(res, c.HeadBefore, e.now()))
+	}
+	if err != nil {
+		e.unmarked(ctx, w, c, err)
+		return false
+	}
+	return true
+}
+
+// unmarked says once, while it lasts (codexAsks: "unmarked:<work>"), that
+// the factory's mark of PR work w's refused local round of review cycle c
+// cannot be written (err), its loop ended: the round's cycle stays open,
+// and each tick tries the mark again (markRefusedRounds).
+func (e *Engine) unmarked(ctx context.Context, w registry.PRWork, c registry.Cycle, err error) {
+	key := "unmarked:" + strconv.FormatInt(w.ID, 10)
+	if e.codexAsks[key] {
+		return
+	}
+	e.codexAsks[key] = true
+	e.event(ctx, w.TaskID, "fix.codex_mark", registry.PhaseFail, fmt.Sprintf("%s: the fix's local round of review cycle %d was refused, and "+
+		"its loop ended before the factory's mark on the PR's work was written, which the registry does not take (%s): the round's cycle "+
+		"stays open, and the factory writes the mark at its next ticks", workKey(w), c.N, textx.Clip(textx.FirstLine(err.Error()), 200)))
+}
+
+// markRefusedRounds writes, at each tick, the factory's mark of a PR work
+// whose fix cycle's local round ended refused and was never decided, its
+// loop gone (the account rule: a refused round's mark does not depend on its
+// loop being alive): a review cycle of the work still open, whose result is
+// a refusal, which the work's loop does not tend (tendsRound: a loop at
+// that round decides it, refusedLocal marking it), as your stop or the
+// loop's end leaves one whose mark the registry did not take (stopFixRound:
+// markEnded). Once the mark is in the registry the cycle ends as the stop
+// would have ended it (operator), and nothing reads the round again: a mark
+// lifted since (magnum's flag ruling, `magnum codex-flag clear`) is never
+// written again from it.
+func (e *Engine) markRefusedRounds(ctx context.Context) {
+	open, err := e.reg.OpenCycles(ctx)
+	if err != nil {
+		e.log.Warn("codex flag: read the open local rounds", "err", err)
+		return
+	}
+	for _, c := range open {
+		if c.WorkID == 0 {
+			continue
+		}
+		w, err := e.reg.PRWorkByID(ctx, c.WorkID)
+		if err != nil || e.tendsRound(w, c.ID) {
+			continue
+		}
+		res, ok, err := readRoundResult(e.workDir(w), c.N)
+		if err != nil || !ok || res.Outcome != pipeline.OutcomeRefused || !e.markEnded(ctx, w, c) {
+			continue
+		}
+		if err := e.reg.EndCycle(ctx, c.ID, c.HeadBefore, "", registry.ExitOperator, 0); err != nil && !errors.Is(err, registry.ErrConflict) {
+			e.log.Warn("codex flag: end a refused round's cycle once its mark is written", "work", w.ID, "cycle", c.ID, "err", err)
+			continue
+		}
+		e.event(ctx, w.TaskID, "fix.codex_mark", registry.PhaseInfo, fmt.Sprintf("%s: the factory's mark of the refused local round of review "+
+			"cycle %d is in the registry, after its loop ended: the round's cycle ends, and no later loop runs its kind on the PR", workKey(w), c.N))
+	}
+}
+
+// tendsRound reports whether PR work w's loop decides its local round of
+// review cycle id itself: it is at its local review on that round (its
+// turn's open one), or its turn cannot be read (the loop's own pass fails
+// the turn, and the loop's end marks the round: stopFixRound).
+func (e *Engine) tendsRound(w registry.PRWork, id int64) bool {
+	if w.Phase != registry.PRWorkLocalReview {
+		return false
+	}
+	t, ok, err := e.readTurn(w)
+	if err != nil {
+		return true
+	}
+	p := t.Local.open()
+	return ok && p != nil && p.Cycle == id
 }
 
 // workRefused takes a refusal of an agent of a PR's work that the observe
@@ -910,11 +1019,13 @@ func (e *Engine) workRefused(ctx context.Context, ev runtime.Event) {
 }
 
 // codexPass is the tick's part of the Codex flag (the file's doc), before
-// anything starts: the tasks tied to a flagged or marked PR are marked, the
+// anything starts: a refused round whose loop ended before its mark was
+// written is marked (markRefusedRounds), the tasks tied to a flagged or marked PR are marked, the
 // marks' requests sent or read, the tasks' requests to flag their PRs read
 // back or sent again (tendTaskFlags), and the local rounds of a kind that
 // went off cancelled.
 func (e *Engine) codexPass(ctx context.Context) {
+	e.markRefusedRounds(ctx) // a refused round whose loop ended before its mark: marked first, so this pass tends the mark
 	marked, err := e.reg.CodexMarked(ctx)
 	if err != nil {
 		e.log.Warn("codex flag: read the PR works the factory marked", "err", err)

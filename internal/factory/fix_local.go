@@ -866,7 +866,10 @@ func (e *Engine) runFixRound(ctx context.Context, w registry.PRWork, c evalrun.L
 
 // stopFixRound ends the local round of PR work w that runs off the loop, if
 // one does (its loop ended or was stopped: nothing of it is read), and
-// closes its open review cycle as the operator's end.
+// closes its open review cycle as the operator's end; a round that ended
+// refused, undecided, gets its mark first (codex_off.go: markEnded), and
+// one the registry does not take leaves the cycle open for the tick to
+// mark (markRefusedRounds).
 func (e *Engine) stopFixRound(ctx context.Context, w registry.PRWork) {
 	e.reviewMu.Lock()
 	r := e.fixReviews[w.ID]
@@ -881,6 +884,9 @@ func (e *Engine) stopFixRound(ctx context.Context, w registry.PRWork) {
 		return
 	}
 	if p := t.Local.open(); p != nil {
+		if !e.markEnded(ctx, w, registry.Cycle{ID: p.Cycle, WorkID: w.ID, N: p.N, HeadBefore: p.Head}) {
+			return
+		}
 		if err := e.reg.EndCycle(ctx, p.Cycle, p.Head, "", registry.ExitOperator, 0); err != nil && !errors.Is(err, registry.ErrConflict) {
 			e.log.Warn("fix lane: end the local round of a loop that ended", "work", w.ID, "err", err)
 		}

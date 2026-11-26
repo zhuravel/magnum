@@ -35452,6 +35452,22 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `TestYourEndStaysInForceAcrossTheFixOfItsStop` (your end while round 1 runs, a P2 and a product question; keep it;
     the writer fixes the P2; round 2 finds another P2 and passes the stage, `ended_by_you`; mutant: a fresh loop,
     today's) in internal/factory.
+  - *A refused round's mark without its loop* (resolvereviews' fix round, its concern 3, before dispatch; the account
+    rule; amends "A refused round whose mark the registry does not take decides nothing" in "The factory resolves
+    people's reviews"). While the registry did not take a refused fix round's mark, the round stayed undecided only
+    as long as its loop lived: your stop or `magnum abort` (both the factory's `stopFix`) and any other end of the
+    loop (`endFixLoop`) closed the round's review cycle as yours (`stopFixRound`), and nothing tried the mark again,
+    so a later loop could run Codex on the PR. The end now tries the mark first (`markEnded`: the open round's result
+    a refusal, the work unmarked); one the registry still does not take leaves the round's cycle open, said once
+    (`fix.codex_mark`). Each tick (`codexPass`, first: `markRefusedRounds`) reads the open review cycles of PR works
+    whose loop does not tend them (`tendsRound`: a loop at that round decides it, `refusedLocal` marking it) and
+    whose result is a refusal, writes the mark of each work with none, every tick until the registry takes it, and
+    then ends the cycle as the stop would have (`operator`). The open cycle is the evidence and goes with the mark,
+    so a mark lifted later (magnum's flag ruling, `magnum codex-flag clear`) is never written again from that round.
+    A stop that finds a refused round's result undecided with the registry working marks it at once, where it lost
+    the refusal before. Test, failing first: `TestARefusedRoundYouStoppedIsMarkedOnceTheRegistryTakesIt` (the mark
+    fails, you stop the loop, magnum takes no request; once the registry takes it the work is marked, the cycle
+    ends, and the next loop's round runs no Codex; mutant: today's stop) in internal/factory.
 
 ## Learned rules
 

@@ -183,6 +183,78 @@ func TestARefusalWhoseMarkIsNotTakenRunsNothingAgain(t *testing.T) {
 	}
 }
 
+// markLosingRig is a local fix rig on a registry file whose PR work rows
+// take no Codex mark (a trigger, as a disk that fails the write), answers
+// its local rounds' results; drop lifts the trigger.
+func markLosingRig(t *testing.T, answers ...func(evalrun.LocalCase) evalrun.LocalResult) (r *localFixRig, drop func()) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "factory.db")
+	r = &localFixRig{review: &fakeReviewer{answers: answers}, magnum: &fakeMagnum{posted: map[PRRef][]PostedRound{}}}
+	r.settleRig = newSettleRig(t, r.wire(t), func(d *Deps) { d.Registry = registrytest.OpenFile(t, path, registry.Options{Clock: d.Clock}) })
+	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	if _, err := db.Exec(`CREATE TRIGGER lose_marks BEFORE UPDATE OF codex_mark ON pr_work WHEN NEW.codex_mark != ''
+		BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END`); err != nil {
+		t.Fatal(err)
+	}
+	return r, func() {
+		t.Helper()
+		if _, err := db.Exec(`DROP TRIGGER lose_marks`); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A refused round whose mark the registry did not take is marked though
+// its loop is gone (resolvereviews' fix round, its concern 3; the account
+// rule): your stop of the loop (`magnum abort` stops it the same way)
+// leaves the round's review cycle open rather than ending it as yours, and
+// each tick tries the mark until the registry takes it; then the cycle
+// ends, and no later loop runs Codex on the PR, though magnum never
+// flagged it. Mutant: today's stop (the cycle ended as yours, the mark
+// never written).
+func TestARefusedRoundYouStoppedIsMarkedOnceTheRegistryTakesIt(t *testing.T) {
+	r, drop := markLosingRig(t, refusedRound, cleanRound)
+	r.reqs.mu.Lock()
+	r.reqs.err = errors.New("magnum's registry: database is locked") // magnum never flags the PR: the factory's mark alone keeps Codex off
+	r.reqs.mu.Unlock()
+	w, run := r.fixerAtWork(r.fixes, shopPR)
+	r.heldTurn(run, headB) // round 1 is refused, and its mark is not taken
+	if _, err := r.e.stopFix(r.ctx, shopPR); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		r.clock.Add(time.Minute)
+		r.tick()
+	}
+	if got := r.work(w.ID); got.Phase != registry.PRWorkIdle || got.CodexMark != nil {
+		t.Fatalf("the work is %s with the mark %+v, want it stopped and unmarked while the registry refuses", got.Phase, got.CodexMark)
+	}
+	if evs := r.eventsWith("fix.codex_mark", "its loop ended before the factory's mark on the PR's work was written"); len(evs) != 1 {
+		t.Errorf("fix.codex_mark %+v, want the unmarked round said once", r.events(0, "fix.codex_mark"))
+	}
+	drop()
+	r.clock.Add(time.Minute)
+	r.tick()
+	if m := r.work(w.ID).CodexMark; m == nil || m.Kind != config.KindCodex || m.Run != "r-local-1" || m.Head != headB {
+		t.Fatalf("the factory's mark %+v, want the refused run r-local-1's at %s", m, headB[:7])
+	}
+	if cs := r.workCycles(w.ID); len(cs) != 1 || cs[0].Ended.IsZero() || cs[0].Exit != registry.ExitOperator {
+		t.Fatalf("the work's local rounds %+v, want the refused one ended once marked", cs)
+	}
+	r.nextLoop()
+	_, run2 := r.turnOf(w.ID)
+	r.heldTurn(run2, headC)
+	calls := r.review.calls()
+	if len(calls) != 2 {
+		t.Fatalf("local rounds %d, want the next loop's", len(calls))
+	}
+	wantNoCodex(t, r.cfg, calls[1])
+}
+
 // A round cut by your stop is not run again: the loop is idle, the round's
 // cycle ends as yours and its cycle hands nothing, and no tick runs it. A
 // round a restart cut runs again in its cycle at the next daemon, which is
