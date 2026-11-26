@@ -416,6 +416,50 @@ func TestSkipPathsReadsTheWholeListPastItsOwnCap(t *testing.T) {
 	wantSkipReason(t, pr, "skip_paths: all 350 changed files match")
 }
 
+// docPages is n pages under docs/.
+func docPages(n int) []string {
+	out := make([]string, n)
+	for i := range out {
+		out[i] = fmt.Sprintf("docs/page%04d.md", i+1)
+	}
+	return out
+}
+
+// skip_paths gives way to the registry's list only when that one is whole
+// and of the PR's head (wholeFilesOf): a list cut at GitHub's cap (3,500
+// files, all under docs/: the poll reads none whole, and the registry keeps
+// the Details' cut 100) never skips the PR, nor does the whole list of
+// another head.
+func TestSkipPathsNeverSkipsOnACutListOrAnotherHeads(t *testing.T) {
+	wg := &wholeGH{}
+	h := newHarness(t, func(h *harness) { h.cfg.Watches[0].SkipPaths = docsGlobs }, useWhole(wg))
+	h.open(prSpec{n: 1, head: "base1"})
+	h.startup()
+	h.tick()
+	big, whole := docPages(3500), docPages(350)
+	wg.filesGH.set(2, big[:300]...)
+	wg.filesGH.setIncomplete(2)
+	wg.filesGH.set(3, whole[:300]...)
+	wg.filesGH.setIncomplete(3)
+	wg.setWhole(3, whole)
+	h.openWith(prSpec{n: 2, head: "s1", files: big[:100], filesTruncated: true, changedFiles: len(big)},
+		prSpec{n: 3, head: "t1", files: whole[:100], filesTruncated: true, changedFiles: len(whole)})
+	h.tick()
+	if got := wg.readsOf(2); len(got) != 0 {
+		t.Fatalf("whole reads of #2 = %q, want none past GitHub's cap", got)
+	}
+	wantSkipReason(t, h.wantState(2, store.PRQueued), "")
+	pr := h.wantState(3, store.PRIneligible)
+	wantSkipReason(t, pr, "skip_paths: all 350 changed files match")
+	// The PR moved on to t2: skip_paths' own list of t2 is cut, and the
+	// registry's whole list is t1's.
+	pr.HeadSHA = "t2"
+	h.e.setKV(h.ctx, kvPRFiles(pr.ID), fmt.Sprintf(`{"head":"t2","complete":false,"files":[%q]}`, whole[0]))
+	if got := h.e.pathSkipReason(h.ctx, *h.cfg.WatchFor("talkable/talkable"), pr); got != "" {
+		t.Fatalf("skip reason of t2 = %q, want none on t1's list", got)
+	}
+}
+
 // detailsReadsOf is how many Details reads asked for PR #n.
 func detailsReadsOf(h *harness, n int) int {
 	count := 0

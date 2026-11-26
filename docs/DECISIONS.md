@@ -20965,6 +20965,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - A row pins that a failed read of the head inside `ListFilesAt` gives no list (fullfiles' review, P3-1): with
     a `PullSHAs` error answered by the pages as the head's list, the whole github package passed.
     TestListFilesAtGivesNoListWhenTheHeadReadFails: the two pages, then a 502 on the head, and no list. Test only.
+  - Rows pin `skip_paths`' guards on its fallback (fullfiles' review, P3-2): with `wholeFilesOf` taking a cut list,
+    or a list of another head, the whole engine package passed, though README says a list longer than GitHub
+    gives is never skipped. TestSkipPathsNeverSkipsOnACutListOrAnotherHeads: 3,500 files under docs/ (no whole
+    read, the registry's 100 cut) queue the PR; a whole list of t1 skips nothing at t2. Test only.
 
 ## The factory (2026-11-03)
 
