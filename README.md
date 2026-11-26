@@ -6774,12 +6774,17 @@ a1b2c3d, 2 optional (P3×2)`, `no findings at a1b2c3d`) never waits on magnum: a
 failed: Completion`, your move `fix the CI`), a running one or a required check that has not run on `CI` (`· CI
 runs: 25/41`, `· Completion has not run at a1b2c3d`) until `[pipeline] settle_max` after the push, and then on you
 (`· Completion did not run at a1b2c3d: run its workflow on the PR's branch, or push`), then GitHub's review gate: approved, or no review required, waits on your merge (`· approved by
-rev-ann, merge is yours`), changes asked on your answer (`· rev-cid asked for changes`), the reviewers asked on
+rev-ann, merge is yours`), changes asked on your answer (`· rev-cid asked for changes`) until you ask each reviewer
+who asked for them for a review again, then on them (`reviewers: … · rev-cid asked for changes · asked again 40m
+ago`, short `asked rev-cid again`, no move; GitHub drops a reviewer from the requested ones when they review, so one
+listed there was asked after their changes request; with only some asked again, your answer to the others, by
+name; a gate GitHub cut at 100 opinions keeps it yours), the reviewers asked on
 them (`reviewers: … · asked rev-ann 17h ago`), nobody asked on you (`· no reviewer asked`). A wait on your merge,
 by the verdict or by magnum's row, of a change that adds a migration and is on no staging says the staging deploy
 first, its move `E` (**A staging deploy before the merge**, above). A fix loop shows as soon as it
 starts (its row in magnum's registry), before the look's next verdict says `fixing`. WAITED counts from when the PR began to wait as it does (the
-verdict's `since`, a loop's start, the close), or from the publish or a reopen when that is later, so a PR that
+verdict's `since`, or the newest ask of the reviewers it waits on when that is later, a loop's start, the close),
+or from the publish or a reopen when that is later, so a PR that
 came to need you while you were away is "new for you" in the digest. A published task
 is never DONE TODAY on the day of its PR any more: its PR is open. Each tick follows the PRs, whether or not it
 advances: a merged PR makes its task done (DONE TODAY, `merged 14:02` at the PR's merge time, so a PR merged
