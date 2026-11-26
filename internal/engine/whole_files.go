@@ -251,10 +251,22 @@ func (e *Engine) readWhole(ctx context.Context, lister wholeLister, repo store.R
 // is no list of it (nil: it is one): a last page that was full stops the
 // read short of GitHub's list only at GitHub's cap (PullFilesMaxPages
 // pages: the list is cut then, not wrong); before it, GitHub lists more
-// files than its Details count.
+// files than its Details count. A list read to its end counts as whole
+// only when it holds at least the files the Details count of the same head
+// (list.Entries, a rename once, as they count it) and every path they list:
+// a shorter one, or one without a path of theirs, says GitHub's two answers
+// disagree, and the list stays cut until a later read agrees (no short list
+// from GitHub is known: a defence in depth).
 func wholeMismatch(list github.FileList, d github.PRDetails) error {
-	if !list.Complete && github.PullFilesPages(d.ChangedFiles) < github.PullFilesMaxPages {
+	switch {
+	case !list.Complete && github.PullFilesPages(d.ChangedFiles) < github.PullFilesMaxPages:
 		return fmt.Errorf("GitHub lists more of its files than the %d its Details count", d.ChangedFiles)
+	case !list.Complete:
+		return nil
+	case list.Entries < d.ChangedFiles:
+		return fmt.Errorf("GitHub lists %d of the %d files its Details count", list.Entries, d.ChangedFiles)
+	case slices.ContainsFunc(d.Files, func(p string) bool { return !slices.Contains(list.Paths, p) }):
+		return fmt.Errorf("GitHub's list of its files lacks one of the %d its Details list", len(d.Files))
 	}
 	return nil
 }

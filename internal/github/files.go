@@ -24,7 +24,8 @@ const PullFilesCap = PullFilesMaxPages * filesPerPage
 // conclusions from the list (GitHub itself caps this endpoint at 3000 files).
 // A missing repository or pull request is an error matching ErrNotFound.
 func (c *Client) ListFiles(ctx context.Context, owner, repo string, number int) (files []string, complete bool, err error) {
-	return c.listFiles(ctx, owner, repo, number, filesMaxPages)
+	list, err := c.listFiles(ctx, owner, repo, number, filesMaxPages)
+	return list.Paths, list.Complete, err
 }
 
 // FileList is the files a pull request changes at a head, as ListFilesAt
@@ -33,6 +34,9 @@ type FileList struct {
 	// Paths are the files, a rename by both its names (as ListFiles gives
 	// them).
 	Paths []string
+	// Entries is how many files GitHub listed: a rename once, as the
+	// Details count them (PRDetails.ChangedFiles).
+	Entries int
 	// Complete is false when the last page read was full: GitHub may list
 	// more files than were read, past its cap (PullFilesCap) or past the
 	// pages the caller's count of files needed (PullFilesPages).
@@ -63,7 +67,7 @@ func (c *Client) ListFilesAt(ctx context.Context, owner, repo string, number int
 	if head == "" {
 		return FileList{}, fmt.Errorf("github: list files %s/%s#%d: no head named", owner, repo, number)
 	}
-	files, complete, err := c.listFiles(ctx, owner, repo, number, PullFilesPages(count))
+	list, err := c.listFiles(ctx, owner, repo, number, PullFilesPages(count))
 	if err != nil {
 		return FileList{}, err
 	}
@@ -75,18 +79,19 @@ func (c *Client) ListFilesAt(ctx context.Context, owner, repo string, number int
 		return FileList{}, fmt.Errorf("github: list files %s/%s#%d: its head is %s now, not %s, so the pages may be another head's",
 			owner, repo, number, shortRef(now), shortRef(head))
 	}
-	return FileList{Paths: files, Complete: complete}, nil
+	return list, nil
 }
 
 // listFiles reads up to maxPages pages of the files a pull request changes
-// (ListFiles, ListFilesAt): complete is false when the last one was full.
-func (c *Client) listFiles(ctx context.Context, owner, repo string, number, maxPages int) (files []string, complete bool, err error) {
+// (ListFiles, ListFilesAt): not Complete when the last one was full.
+func (c *Client) listFiles(ctx context.Context, owner, repo string, number, maxPages int) (FileList, error) {
 	if err := checkRepo(owner, repo); err != nil {
-		return nil, false, err
+		return FileList{}, err
 	}
 	if number < 1 {
-		return nil, false, fmt.Errorf("github: invalid pull request number %d", number)
+		return FileList{}, fmt.Errorf("github: invalid pull request number %d", number)
 	}
+	var list FileList
 	for page := 1; page <= maxPages; page++ {
 		var entries []struct {
 			Filename         string `json:"filename"`
@@ -95,19 +100,21 @@ func (c *Client) listFiles(ctx context.Context, owner, repo string, number, maxP
 		path := fmt.Sprintf("repos/%s/%s/pulls/%d/files?per_page=%d&page=%d", owner, repo, number, filesPerPage, page)
 		op := fmt.Sprintf("list files %s/%s#%d page %d", owner, repo, number, page)
 		if err := c.rest(ctx, op, "GET", path, nil, false, &entries); err != nil {
-			return nil, false, err
+			return FileList{}, err
 		}
+		list.Entries += len(entries)
 		for _, e := range entries {
 			if e.Filename != "" {
-				files = append(files, e.Filename)
+				list.Paths = append(list.Paths, e.Filename)
 			}
 			if e.PreviousFilename != "" && e.PreviousFilename != e.Filename {
-				files = append(files, e.PreviousFilename)
+				list.Paths = append(list.Paths, e.PreviousFilename)
 			}
 		}
 		if len(entries) < filesPerPage {
-			return files, true, nil
+			list.Complete = true
+			return list, nil
 		}
 	}
-	return files, false, nil
+	return list, nil
 }

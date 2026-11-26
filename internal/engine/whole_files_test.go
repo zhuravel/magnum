@@ -63,7 +63,7 @@ func (g *wholeGH) ListFilesAt(ctx context.Context, owner, repo string, number in
 			return github.FileList{}, err
 		}
 		chunk := all[min((page-1)*100, len(all)):min(page*100, len(all))]
-		list.Paths = append(list.Paths, chunk...)
+		list.Paths, list.Entries = append(list.Paths, chunk...), list.Entries+len(chunk)
 		if len(chunk) < 100 {
 			list.Complete = true
 			break
@@ -296,6 +296,43 @@ func TestAListGitHubCannotGiveWholeStaysTooManyFiles(t *testing.T) {
 			h.reviewTo(2, "b1")
 			h.flush()
 			h.wantRefused(2, tc.want)
+			v, _ := h.e.getKV(h.ctx, KVPRAutoApproveRefused(h.pr(2).ID))
+			if r, _ := ParseAutoApproveRefused(v); r.Public != string(publicTooManyFiles) {
+				t.Fatalf("the refusal's class = %q, want too_many_files", r.Public)
+			}
+		})
+	}
+}
+
+// A REST list read to its end that GitHub's Details of the same head belie
+// stays incomplete: one that names fewer files than the Details count (120
+// of 127), or that lacks a path the Details list. The registry keeps the
+// Details' cut 100, and the head is refused as one of more files than
+// GitHub lists, in its words.
+func TestAShortRESTListStaysIncomplete(t *testing.T) {
+	storetest.Parallel(t)
+	files := bigList(127, nil)
+	for _, tc := range []struct {
+		name string
+		rest []string
+	}{
+		{"fewer files than the Details count", files[:120]},
+		{"a path the Details list missing", append(slices.Clone(files[1:]), "app/models/other.rb")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, wg := wholeHarness(t)
+			wg.setWhole(2, tc.rest)
+			h.open(prSpec{n: 1, head: "base1"}, cutSpec("b1", files))
+			h.tick()
+			if got := wg.readsOf(2); len(got) != 1 {
+				t.Fatalf("whole reads = %q, want one", got)
+			}
+			if f, ok, err := h.st.PRFilesOf(h.ctx, h.pr(2).ID); err != nil || !ok || !f.Truncated || len(f.Paths) != 100 {
+				t.Fatalf("#2's list = %d paths, cut %v (%v, %v): want the Details' 100, cut", len(f.Paths), f.Truncated, ok, err)
+			}
+			h.reviewTo(2, "b1")
+			h.flush()
+			h.wantRefused(2, "it changes more than the 100 files GitHub listed")
 			v, _ := h.e.getKV(h.ctx, KVPRAutoApproveRefused(h.pr(2).ID))
 			if r, _ := ParseAutoApproveRefused(v); r.Public != string(publicTooManyFiles) {
 				t.Fatalf("the refusal's class = %q, want too_many_files", r.Public)

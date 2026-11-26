@@ -20998,6 +20998,14 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `readsWhole` ignoring `FilesComplete` (every PR's list read whole at every head), the whole engine package
     passed. TestAListTheDetailsGaveWholeIsNeverReadAgain: a PR of 100 files is approved with no call of a whole
     read. Test only.
+  - A whole list is cross-checked with the Details (fullfiles' review, P3-5): its completeness rested on "the
+    last page was short" alone, and the union with the Details' 100 hid a short REST list. Now a list read to
+    its end counts as whole only when it holds at least the files the Details of the same head count
+    (`FileList.Entries`, a rename once, as `ChangedFiles` counts it) and every path they list
+    (`wholeMismatch`); otherwise it is a failure, the Details' cut list stands (`too_many_files`), and the
+    retry reads it again. No report of GitHub giving a short list was found: a defence in depth. Test, failing
+    first: TestAShortRESTListStaysIncomplete (120 entries of the 127 counted; 127 entries without the
+    Details' first path), and `Entries` in TestListFilesAtReadsEveryPageThenTheHead (internal/github).
 
 ## The factory (2026-11-03)
 

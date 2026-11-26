@@ -2096,7 +2096,7 @@ ends (each tick looks again, for a post to retry or a PR that changed), only whe
   read that does not fit waits for the next poll; a request from the CLI or a screen is answered between the
   read's calls. A PR GitHub lists no whole list
   of is not approved ("more files than Magnum can check"): more than the 3,000 files its REST list holds, a
-  list longer than the Details count, a page that fails, or a head that moved while the pages were read. Such a read is tried again, with its
+  list longer or shorter than the Details count or without a path they list, a page that fails, or a head that moved while the pages were read. Such a read is tried again, with its
   Details: at the next poll, then 2, 4 and 8 polls after the last try and so on, never more than 30 minutes
   after it, until a read works or the head or base branch moves (the daemon keeps these tries in memory: after
   a restart, the PR's next move reads the list again). A failed read of a head whose whole list Magnum keeps

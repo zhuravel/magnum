@@ -26003,6 +26003,9 @@ type FileList struct {
 	// Paths are the files, a rename by both its names (as ListFiles gives
 	// them).
 	Paths []string
+	// Entries is how many files GitHub listed: a rename once, as the
+	// Details count them (PRDetails.ChangedFiles).
+	Entries int
 	// Complete is false when the last page read was full: GitHub may list
 	// more files than were read, past its cap (PullFilesCap) or past the
 	// pages the caller's count of files needed (PullFilesPages).
