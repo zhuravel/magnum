@@ -20837,6 +20837,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestTheAuthorListsKeepTheReviewSilentToo, TestTheFiltersADraftAndAMutedPRKeepTheReviewSilent,
     TestTooManyFilesReachesTheReviewThoughThePromptCannotTell, TestAHeadRefusedForGoodHoldsNoApprovalForAFullPass
     (a held re-review of a workflows head forced a full pass).
+  - A row pins the silence for a head the login approved on GitHub before the round (explainapproval's review,
+    P3-1): with `loginApproved` cut from `reviewApprovalLineDue` the whole engine package passed.
+    TestAHeadTheLoginApprovedBeforeTheRoundKeepsTheReviewSilent: alice's approval of the head in GitHub's latest
+    reviews when the round of a workflows head starts, a clean review: no line on either surface. Test only.
 
 ## The factory (2026-11-03)
 

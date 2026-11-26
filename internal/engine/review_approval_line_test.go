@@ -34,10 +34,16 @@ func annsPR(spec prSpec) prSpec {
 // comment shows what auto-approval decided at the round's end.
 func (h *harness) reviewedAnn(spec prSpec) {
 	h.t.Helper()
+	h.reviewedPR2(annsPR(spec))
+}
+
+// reviewedPR2 is reviewedAnn of PR #2 as spec, whoever authored it.
+func (h *harness) reviewedPR2(spec prSpec) {
+	h.t.Helper()
 	h.open(prSpec{n: 1, head: "base1"})
 	h.startup()
 	h.tick()
-	h.open(prSpec{n: 1, head: "base1"}, annsPR(spec))
+	h.open(prSpec{n: 1, head: "base1"}, spec)
 	h.tick()
 	h.reviewTo(2, spec.head)
 	h.flush()
@@ -397,5 +403,21 @@ func TestTooManyFilesReachesTheReviewThoughThePromptCannotTell(t *testing.T) {
 	}
 	if got := h.bodyLine(); got != aliceTooManyFiles {
 		t.Fatalf("review's line = %q, want %q", got, aliceTooManyFiles)
+	}
+}
+
+// A head the login approved on GitHub before the round keeps the review
+// silent, as it keeps the status comment (approvalLine's rule): "Not
+// approved as alice" under a review of the head alice approved reads wrong.
+func TestAHeadTheLoginApprovedBeforeTheRoundKeepsTheReviewSilent(t *testing.T) {
+	h, _ := newAutoHarness(t, approvesAsAlice)
+	h.reviewedAnn(prSpec{head: "b1", files: aliceWorkflowFiles, reviews: []github.LatestReview{
+		{State: "APPROVED", AuthorLogin: "alice", AuthorType: "User", CommitOid: "b1", SubmittedAt: h.clock.Now()}}})
+	if !loginApproved(h.pr(2), "alice") {
+		t.Fatal("GitHub's latest reviews of #2 hold no approval of b1 by alice")
+	}
+	h.wantNoApprovalLine()
+	if got := h.bodyLine(); got != "" {
+		t.Fatalf("review's line = %q, want none: alice approved the head", got)
 	}
 }
