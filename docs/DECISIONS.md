@@ -35452,6 +35452,12 @@ skill versions); people add theirs to the sections before it, at the end of the 
     tick's read fails, nothing marked; the next tick reads, the task goes on and is marked; three more ticks, one
     go-on in all) and TestAGoOnThatFailsLeavesNoMarkAndALaterTickGoesOn (the first tick's go-on fails: no mark;
     the next tick goes on and marks).
+  - A row pins the run's one reload before a boot (qaschema's review, P3-2): with `qaReloadDue`'s bound (no
+    reload once `qa-run.json`'s `reset_db` is set) cut, the whole factory package passed, and a run whose reload
+    ran and whose boot then failed for another cause reloaded again before its one more boot, while the check
+    still said behind. TestARunThatReloadedBootsOnceMoreWithNoSecondReload: a `reset_db` that exits 0 and loads
+    nothing, two boots that end before they answer: one reload, two boots, QA unavailable naming the reload.
+    Test only.
 
 ## Learned rules
 

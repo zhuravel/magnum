@@ -264,6 +264,33 @@ func TestASecondFailedBootAfterTheReloadEndsQAUnavailableNamingTheReload(t *test
 	r.qaFree(task.ID)
 }
 
+// A run reloads once (qaReloadDue): one whose reload ran before its boot,
+// and whose boot then failed for another cause (no words of pending
+// migrations), boots once more with no second reload, though the check
+// still says the copy lacks the code's migrations (a reset_db that exited 0
+// and loaded nothing); QA is then unavailable, naming the reload.
+func TestARunThatReloadedBootsOnceMoreWithNoSecondReload(t *testing.T) {
+	r := newSchemaQARig(t)
+	r.copies.setGap("factory1", 3, "20261021113000")
+	r.copies.resetDBs = qaDBs
+	r.copies.onReset = func(c Copy) { r.copies.setGap(c.Name, 3, "20261021113000") } // it loaded nothing
+	r.copies.endAtStart = 2
+	task, _ := r.qaTask("PR-12462")
+	got := r.toYou(task)
+	if rl := r.copies.reloads(); len(rl) != 1 || !strings.Contains(rl[0], "lacked 3 of the code's migrations") {
+		t.Fatalf("reloads %q, want the run's one, before its first boot", rl)
+	}
+	if l := r.copies.log(); len(l.started) != 2 {
+		t.Fatalf("servers started %v, want the boot and one more", l.started)
+	}
+	for _, want := range []string{qaUnavailablePrefix + qaServerEndedWords, "reset_db loaded " + strings.Join(qaDBs, ", ") + " before its boot"} {
+		if !strings.Contains(got.WaitsWhat, want) {
+			t.Errorf("the task waits %q, want %q in it", got.WaitsWhat, want)
+		}
+	}
+	r.qaFree(task.ID)
+}
+
 // The check reads the development database alone: a boot that fails with
 // pending migrations while it is at the code's versions (a shard's lacks
 // them) reloads once through the log's net, and the run goes on.
