@@ -24,15 +24,20 @@ package factory
 // At each pass of B past its coding stage, with its stage idle (stackPass),
 // B's head must hold A's settled head: a clean merge is the factory's own
 // commit in B's copy (stackMerge: merge-tree and commit-tree in a
-// repository of the factory's own, then a fast-forward of the copy, a step
+// repository of the factory's own, by the repository's fixer App's bot,
+// never your login: stackSigner; then a fast-forward of the copy through
+// its guard, as a claim's steps change a copy: Copies.FastForward; a step
 // with begin, ok and fail events), and B's coding stage then runs the
 // factory's checks at the merge with no writer turn (mergedChecks); a
 // conflict is the writer's turn, whose prompt names A's key, its head, the
 // conflicted files and both plans (mergeTheStack: the base merge's
-// rework.json, bounded by sameConflict and mergesInARow). The local review
-// then takes the merge as a merge of the base (review_merge.go): a clean one
-// gets no round, a resolved conflict the narrow round, anything else a full
-// one, its trusted second parent A's settled head from stack.json. A later
+// rework.json, bounded by sameConflict and mergesInARow), and so is a clean
+// merge while the repository has no fixer App. The merge waits while B's
+// copy is at work (copyIdle) or its guard holds it (stackCopyHeld). The
+// local review then takes the merge as a merge of the base
+// (review_merge.go): a clean one gets no round, a resolved conflict the
+// narrow round, anything else a full one, its trusted second parent A's
+// settled head from stack.json. A later
 // move of A's settled head (a new card after a send back, A's merge of the
 // base, A's push) reaches B the same way at its next pass; B's card is
 // stale until then. A task marked never for Codex marks B at the stack,
@@ -43,8 +48,9 @@ package factory
 // merges, an unpublished B's stack ends by itself: its base is the
 // repository's again, and its next pass merges the base GitHub reports, so
 // its card shows B alone. A published B's PR is read on GitHub: retargeted
-// to A's base by the factory when GitHub did not (A's branch kept), then
-// its merge of the base queued as a merge-only fix loop (followStacks). An
+// to A's base by the factory when GitHub did not (A's branch kept), the
+// stack line out of its body in the same edit (retargetPR), then its merge
+// of the base queued as a merge-only fix loop (followStacks). An
 // unstack before any merge leaves no trace; after one, B keeps A's merged
 // commits, and the factory reverts nothing (unstacked.json says so).
 
@@ -965,7 +971,8 @@ const stackRetryEvery = 10 * time.Minute
 // comment): a mark of the lower task's Codex refusal reaches them, and
 // once it merged, each one's PR is read on GitHub, retargeted to the base
 // when GitHub did not (`gh pr edit --base`, as your login, which opened
-// it), and its merge of the base queued as a merge-only fix loop
+// it, the stack line out of its body in the same edit: retargetPR), and
+// its merge of the base queued as a merge-only fix loop
 // (mergeParent), whose clean merge needs no y: the fix loop's parent merge
 // pushes a clean merge without one. A loop that cannot be queued (the
 // factory's fixes off for the PR, magnum's registry not yet at the new
@@ -990,7 +997,7 @@ func (e *Engine) followStacks(ctx context.Context, tasks []registry.Task) {
 		if a.State != registry.TaskDone || e.d.GitHub == nil {
 			continue
 		}
-		if err := e.retargetStacked(ctx, t, &rec); err != nil {
+		if err := e.retargetStacked(ctx, t, a, &rec); err != nil {
 			e.log.Warn("follow a stacked task's PR after its lower task merged", "task", t.ID, "err", err)
 		}
 		if err := writeJSON(filepath.Join(dir, stackFile), rec); err != nil {
@@ -1000,9 +1007,9 @@ func (e *Engine) followStacks(ctx context.Context, tasks []registry.Task) {
 }
 
 // retargetStacked is followStacks for published task t, whose stack rec's
-// lower task merged: rec.Ended records each step, so a step done is not
+// lower task a merged: rec.Ended records each step, so a step done is not
 // done again.
-func (e *Engine) retargetStacked(ctx context.Context, t registry.Task, rec *stackRecord) error {
+func (e *Engine) retargetStacked(ctx context.Context, t, a registry.Task, rec *stackRecord) error {
 	repo, err := e.factoryRepo(t)
 	if err != nil {
 		return err
@@ -1021,19 +1028,11 @@ func (e *Engine) retargetStacked(ctx context.Context, t registry.Task, rec *stac
 			end.Retarget = "github"
 			e.event(ctx, t.ID, "stack", registry.PhaseOK, fmt.Sprintf("%s merged and GitHub retargeted #%d to %s", rec.Key, t.PRNumber, base))
 		default:
-			login, err := e.prLogin(t)
+			by, err := e.retargetPR(ctx, t, a, rec.Key, v.Base, base)
 			if err != nil {
 				return err
 			}
-			e.event(ctx, t.ID, "stack", registry.PhaseBegin, fmt.Sprintf("%s merged and #%d still targets %s: the factory retargets it to %s as %s",
-				rec.Key, t.PRNumber, v.Base, base, login))
-			if err := e.d.GitHub.EditPRBase(ctx, t.Repo, t.PRNumber, base); err != nil {
-				e.event(ctx, t.ID, "stack", registry.PhaseFail, fmt.Sprintf("the retarget of #%d to %s: %s", t.PRNumber, base,
-					textx.Clip(textx.FirstLine(err.Error()), 300)))
-				return err
-			}
-			end.Retarget = "factory as " + login
-			e.event(ctx, t.ID, "stack", registry.PhaseOK, fmt.Sprintf("retargeted #%d to %s as %s", t.PRNumber, base, login))
+			end.Retarget = by
 		}
 	}
 	if end.Merge != "" && (end.Tried.IsZero() || e.now().Sub(end.Tried) < stackRetryEvery) {
@@ -1066,4 +1065,63 @@ func (e *Engine) retargetStacked(ctx context.Context, t registry.Task, rec *stac
 		}
 	}
 	return nil
+}
+
+// prBodyRetargetFile is the body a stacked task's PR takes at the factory's
+// retarget once the task below it merged: the PR's body on GitHub without
+// the stack line.
+const prBodyRetargetFile = "pr-body-retarget.md"
+
+// retargetPR retargets published task t's PR, which still targets from, to
+// base once the task a it is stacked on (key) merged, as your login, which
+// opened it (the operator's answer of 2026-11-26): one edit (EditPRBase)
+// that also takes the stack line naming a's PR out of the PR's body, read on
+// GitHub first, every other byte of it kept (withoutStackLine,
+// pr-body-retarget.md); a body without the line is left as it is. by is
+// who retargeted it, for the stack's end.
+func (e *Engine) retargetPR(ctx context.Context, t, a registry.Task, key, from, base string) (by string, err error) {
+	login, err := e.prLogin(t)
+	if err != nil {
+		return "", err
+	}
+	body, err := e.d.GitHub.PRBody(ctx, t.Repo, t.PRNumber)
+	if err != nil {
+		return "", err
+	}
+	file, also := "", ""
+	if kept, ok := withoutStackLine(body, a.PRNumber); ok {
+		file, also = filepath.Join(e.d.Layout.FactoryTaskDir(t.ID), prBodyRetargetFile), ", the stack line out of its body"
+		if err := fsx.WriteFileAtomic(file, []byte(kept), 0o600); err != nil {
+			return "", err
+		}
+	}
+	e.event(ctx, t.ID, "stack", registry.PhaseBegin, fmt.Sprintf("%s merged and #%d still targets %s: the factory retargets it to %s as %s%s",
+		key, t.PRNumber, from, base, login, also))
+	if err := e.d.GitHub.EditPRBase(ctx, t.Repo, t.PRNumber, base, file); err != nil {
+		e.event(ctx, t.ID, "stack", registry.PhaseFail, fmt.Sprintf("the retarget of #%d to %s: %s", t.PRNumber, base,
+			textx.Clip(textx.FirstLine(err.Error()), 300)))
+		return "", err
+	}
+	e.event(ctx, t.ID, "stack", registry.PhaseOK, fmt.Sprintf("retargeted #%d to %s as %s%s", t.PRNumber, base, login, also))
+	return "factory as " + login, nil
+}
+
+// withoutStackLine is body without the line that names PR pr as the stack's
+// (stackLine, a line of its own, its line ending \n or \r\n) and the blank
+// line the publish put before it, every other byte kept; ok is false, and
+// body is as it was, when no line of it is the stack line.
+func withoutStackLine(body string, pr int) (kept string, ok bool) {
+	want := stackLine(pr)
+	lines := strings.SplitAfter(body, "\n")
+	for i, l := range lines {
+		if strings.TrimRight(l, "\r\n") != want {
+			continue
+		}
+		from := i
+		if i > 0 && strings.TrimRight(lines[i-1], "\r\n") == "" {
+			from = i - 1
+		}
+		return strings.Join(lines[:from], "") + strings.Join(lines[i+1:], ""), true
+	}
+	return body, false
 }

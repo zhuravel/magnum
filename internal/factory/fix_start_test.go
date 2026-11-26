@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -17,8 +18,10 @@ import (
 )
 
 // fixGitHub is GitHub as the fix lane reads it: the PR's head (ViewPR),
-// headErr failing that read, and its base (ViewPR's Base: "" unless set),
-// which EditPRBase retargets and records (edits: "#<n> <base>").
+// headErr failing that read, its base (ViewPR's Base: "" unless set),
+// which EditPRBase retargets and records (edits: "#<n> <base>"), and its
+// body (PRBody), which an edit with a body file sets (bodies: each such
+// edit's file text).
 type fixGitHub struct {
 	mu      sync.Mutex
 	head    string
@@ -27,14 +30,29 @@ type fixGitHub struct {
 	onView  func() // runs at each read, without the lock
 	base    string
 	edits   []string
+	body    string
+	bodies  []string
 }
 
-func (g *fixGitHub) EditPRBase(_ context.Context, _ string, number int, base string) error {
+func (g *fixGitHub) EditPRBase(_ context.Context, _ string, number int, base, bodyFile string) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if bodyFile != "" {
+		b, err := os.ReadFile(bodyFile)
+		if err != nil {
+			return err
+		}
+		g.body, g.bodies = string(b), append(g.bodies, string(b))
+	}
 	g.edits = append(g.edits, fmt.Sprintf("#%d %s", number, base))
 	g.base = base
 	return nil
+}
+
+func (g *fixGitHub) PRBody(context.Context, string, int) (string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.body, nil
 }
 
 func (g *fixGitHub) ViewPR(_ context.Context, _ string, number int) (PRView, error) {

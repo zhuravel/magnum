@@ -164,6 +164,7 @@ func (f *fakeGitHub) ActiveLogin(context.Context, string) (string, error) {
 type fakePR struct {
 	branch string
 	view   PRView
+	body   string
 }
 
 // prCreate is one CreatePR call: its arguments and the body file's text.
@@ -184,7 +185,7 @@ func (f *fakeGitHub) CreatePR(_ context.Context, repo, base, branch, title, body
 	n := 4501 + len(f.prs)
 	v := PRView{Number: n, URL: fmt.Sprintf("https://github.com/%s/pull/%d", repo, n), Author: "zhuravel", Base: base,
 		HeadSHA: f.r.gitOut(f.r.origin, "rev-parse", "refs/heads/"+branch)}
-	f.prs = append(f.prs, fakePR{branch: branch, view: v})
+	f.prs = append(f.prs, fakePR{branch: branch, view: v, body: string(b)})
 	return v, nil
 }
 
@@ -210,17 +211,37 @@ func (f *fakeGitHub) ViewPR(_ context.Context, _ string, number int) (PRView, er
 	return PRView{}, fmt.Errorf("no PR #%d", number)
 }
 
-// EditPRBase retargets PR number: its view's base from then on.
-func (f *fakeGitHub) EditPRBase(_ context.Context, _ string, number int, base string) error {
+// EditPRBase retargets PR number: its view's base from then on, and with a
+// body file its body.
+func (f *fakeGitHub) EditPRBase(_ context.Context, _ string, number int, base, bodyFile string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for i, p := range f.prs {
 		if p.view.Number == number {
 			f.prs[i].view.Base = base
+			if bodyFile != "" {
+				b, err := os.ReadFile(bodyFile)
+				if err != nil {
+					return err
+				}
+				f.prs[i].body = string(b)
+			}
 			return nil
 		}
 	}
 	return fmt.Errorf("no PR #%d", number)
+}
+
+// PRBody is PR number's body: the one it opened with, or its edit's.
+func (f *fakeGitHub) PRBody(_ context.Context, _ string, number int) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, p := range f.prs {
+		if p.view.Number == number {
+			return p.body, nil
+		}
+	}
+	return "", fmt.Errorf("no PR #%d", number)
 }
 
 func (f *fakeGitHub) edited(v PRView) PRView {

@@ -6750,7 +6750,10 @@ review that first.` in magnum's words (`pr-body-stack.md`; `pr-body.md`, which t
 Once A merges, an unpublished B's stack ends by itself: its push waits while its next pass merges the base GitHub
 reports, so its card shows B alone. A published B's PR is read on GitHub then: GitHub retargets it only when A's
 branch is deleted, so the factory retargets it to the base itself when GitHub did not (`gh pr edit --base`, as
-your login, which opened it), and queues its merge of the base at once as a merge-only fix loop (`magnum
+your login, which opened it), in one edit that also takes the stack line out of its body (`--body-file
+pr-body-retarget.md`: the body read on GitHub, the line naming A's PR and the blank line before it gone, every
+other byte kept; a body without the line is left as it is), and queues its merge of the base at once as a
+merge-only fix loop (`magnum
 merge-parent`'s, whose clean merge is pushed with no y, as the fix loop's parent merge pushes one); one it cannot
 queue (the factory's fixes off for the PR, say) is said once, with `P` on its row to merge it. Until A merges, A's
 pushes reach a published B through B's fix loop's merge of its parent, A's branch. `s` on a stacked task's card

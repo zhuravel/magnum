@@ -35761,7 +35761,7 @@ skill versions); people add theirs to the sections before it, at the end of the 
     That merge needs no y of yours: the fix loop's parent merge already pushes a clean merge without one, and a
     conflict goes to the fixer as any merge of the parent does. A loop it cannot queue (the factory's fixes off for
     the PR, magnum's registry not yet at the new base, which it waits for) is said once with `P`, and tried again
-    every 10 minutes. The stack line stays in B's PR body, now stale: an edit of the body is the operator's.
+    every 10 minutes. The factory's retarget takes the stack line out of B's PR body in the same edit (below).
   - An unstack before B's publish removes stack.json: before a merge nothing is left; after one B keeps A's merged
     commits, so B's diff from the base carries both changes. The factory reverts nothing (a revert of a merge would
     have to be reverted again when A lands); the y/N and unstacked.json say so, and the choice is yours: one PR that
@@ -35811,6 +35811,17 @@ skill versions); people add theirs to the sections before it, at the end of the 
     its own. Tests, failing first: TestAStackedTasksMergeWaitsWhileItsCopyIsAtWorkOrHeld (a turn in flight, you in
     the pane, a person's process; the process moved B's branch under it) and TestTheFastForwardOfATasksCopyGoesThroughItsGuard
     (no such method). docs/API.md (Copies) follows. No migration, no new key.
+  - The retarget takes the stack line out of B's PR body (2026-11-26, the operator's answer to stacktask's review,
+    P3-6). After A merged, B's PR body kept `Stacked on #<A>; review that first.`, stale, and the edit of the body was
+    left to you. Now the factory's retarget (retargetPR) reads the body on GitHub (GitHub.PRBody, as your login) and,
+    when a line of its own is the stack line naming A's PR, sends the body without it and without the blank line
+    the publish put before it, every other byte kept (a person's edits, \r\n line endings), as `--body-file` of the
+    same `gh pr edit --base` (GitHub.EditPRBase's bodyFile, pr-body-retarget.md in B's folder); a body without the
+    line is left as it is, and a body that cannot be read holds the retarget to the next tick, as a failed view
+    does. A retarget GitHub made itself (A's branch deleted) edits nothing, so its line stays, as before: the
+    operator's answer names the factory's edit. Tests, failing first: TestTheFactorysRetargetTakesTheStackLineOutOfThePRsBody
+    (the edit kept the body), TestWithoutStackLineKeepsTheRestOfTheBody and TestTheGitHubClientRetargetsAPRWithItsBodyInOneEdit
+    (no such method). docs/API.md (GitHub) follows. No migration, no new key.
 
 ## Learned rules
 

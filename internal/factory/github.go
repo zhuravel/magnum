@@ -373,15 +373,37 @@ func isGitHubRepoURL(repo, url string) bool {
 	return ok && r.Host == "github.com" && strings.EqualFold(r.FullName(), repo)
 }
 
-// EditPRBase retargets PR number of repo to base, as your login, which
-// opened it (`gh pr edit <n> --base <base>`).
-func (g ghClient) EditPRBase(ctx context.Context, repo string, number int, base string) error {
+// EditPRBase retargets PR number of repo to base, and with a bodyFile sets
+// its body to that file's text in the same edit, as your login, which
+// opened it (`gh pr edit <n> --base <base> [--body-file <file>]`).
+func (g ghClient) EditPRBase(ctx context.Context, repo string, number int, base, bodyFile string) error {
 	if !gitx.ShellSafeRef(base) {
 		return fmt.Errorf("gh pr edit %s#%d: the base %q has characters magnum does not pass on", repo, number, base)
 	}
-	_, err := g.gh(ctx, repo, fmt.Sprintf("gh pr edit %s#%d --base %s", repo, number, base), true,
-		"pr", "edit", strconv.Itoa(number), "--repo", repo, "--base", base)
+	args := []string{"pr", "edit", strconv.Itoa(number), "--repo", repo, "--base", base}
+	if bodyFile != "" {
+		args = append(args, "--body-file", bodyFile)
+	}
+	_, err := g.gh(ctx, repo, fmt.Sprintf("gh pr edit %s#%d --base %s", repo, number, base), true, args...)
 	return err
+}
+
+// PRBody reads the body of PR number of repo, as your login (`gh pr view
+// <n> --json body`): "" for a PR with none, an error for an answer with no
+// body.
+func (g ghClient) PRBody(ctx context.Context, repo string, number int) (string, error) {
+	res, err := g.gh(ctx, repo, fmt.Sprintf("gh pr view %s#%d body", repo, number), false,
+		"pr", "view", strconv.Itoa(number), "--repo", repo, "--json", "body")
+	if err != nil {
+		return "", err
+	}
+	var p struct {
+		Body *string `json:"body"`
+	}
+	if err := json.Unmarshal(res.Stdout, &p); err != nil || p.Body == nil {
+		return "", fmt.Errorf("gh pr view %s#%d: no body in its answer", repo, number) // never the answer: PR text
+	}
+	return *p.Body, nil
 }
 
 // ViewPR reads PR number of repo back.

@@ -173,6 +173,48 @@ func TestTheGitHubClientReadsABranchsCommitOnGitHubAsYou(t *testing.T) {
 	}
 }
 
+// The GitHub client reads a PR's body as your gh login and retargets the
+// PR with its new body in one edit (`gh pr edit --base --body-file`), or
+// with none when it is given no body file; an answer with no body is an
+// error that never quotes the answer.
+func TestTheGitHubClientRetargetsAPRWithItsBodyInOneEdit(t *testing.T) {
+	answer := `{"body": "## What\r\n\r\nCredit rules.\n"}`
+	run := &ghRunner{answer: func(execx.Cmd) string { return answer }}
+	cfg := config.Defaults()
+	cfg.Identities = []config.Identity{{Name: "zhuravel", Kind: "gh", Login: "zhuravel"}}
+	gh := NewGitHub(cfg, run)
+	ctx := t.Context()
+
+	if body, err := gh.PRBody(ctx, "example/shop", 7); err != nil || body != "## What\r\n\r\nCredit rules.\n" {
+		t.Fatalf("PRBody = %q, %v", body, err)
+	}
+	if c := run.cmds[0]; !slices.Equal(c.Args, []string{"pr", "view", "7", "--repo", "example/shop", "--json", "body"}) || c.Mutates ||
+		c.Env["GH_HOST"] != "github.com" || !slices.Contains(c.Unset, "GH_TOKEN") {
+		t.Fatalf("gh %q (mutates %v), env %v, unset %v; want a read of the body as your login", c.Args, c.Mutates, c.Env, c.Unset)
+	}
+	answer = `{"body": null}`
+	if body, err := gh.PRBody(ctx, "example/shop", 7); err == nil || strings.Contains(err.Error(), "null") {
+		t.Fatalf("PRBody of an answer with no body = %q, %v; want an error that quotes nothing", body, err)
+	}
+
+	answer = ""
+	if err := gh.EditPRBase(ctx, "example/shop", 7, "master", "/tasks/2/pr-body-retarget.md"); err != nil {
+		t.Fatal(err)
+	}
+	if err := gh.EditPRBase(ctx, "example/shop", 8, "master", ""); err != nil {
+		t.Fatal(err)
+	}
+	n := len(run.cmds)
+	for i, want := range [][]string{
+		{"pr", "edit", "7", "--repo", "example/shop", "--base", "master", "--body-file", "/tasks/2/pr-body-retarget.md"},
+		{"pr", "edit", "8", "--repo", "example/shop", "--base", "master"},
+	} {
+		if c := run.cmds[n-2+i]; !slices.Equal(c.Args, want) || !c.Mutates || !slices.Contains(c.Unset, "GH_TOKEN") {
+			t.Fatalf("gh %q (mutates %v), unset %v; want %q as your login", c.Args, c.Mutates, c.Unset, want)
+		}
+	}
+}
+
 // The publish checks the card's review again before it pushes: a task at
 // its publish stage whose review is no longer clean at the approved head
 // needs you, and nothing leaves the Mac.

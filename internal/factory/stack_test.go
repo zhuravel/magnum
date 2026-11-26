@@ -845,3 +845,72 @@ func TestAPublishedStackedPRIsRetargetedWhenGitHubDidNotAndMergesTheBase(t *test
 		})
 	}
 }
+
+// The factory's retarget of a published B once A merged takes the stack
+// line out of B's PR body in the same edit (the operator's answer of
+// 2026-11-26): the body is read on GitHub, the line naming A's PR and the
+// blank line before it go, and every other byte stays, a person's edits
+// and line endings too; a body without the line is left as it is.
+func TestTheFactorysRetargetTakesTheStackLineOutOfThePRsBody(t *testing.T) {
+	const kept = "## What\r\n\r\nCredit rules.\n"
+	for _, tc := range []struct {
+		name, body string
+		bodies     []string
+	}{
+		{"with the stack line", kept + "\nStacked on #4501; review that first.\n\n> rev-ann: the copy keeps its rules\n",
+			[]string{kept + "\n> rev-ann: the copy keeps its rules\n"}},
+		{"without it", kept + "\nStacked on #4502; review that first.\n", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := merging(t)
+			r.cfg.Factory.Repos = append(r.cfg.Factory.Repos, config.FactoryRepo{Repo: "example/shop", Base: "master", MainClone: "/clones/shop"})
+			r.git.set(func(g *fakeMergeGit) { g.behind = true })
+			a := r.kindTask("PR-12562", "bug", "publish")
+			b := r.kindTask("PR-12563", "bug", "publish")
+			if err := r.reg.TransitionTask(r.ctx, a.ID, nil, registry.TaskDone, func(u *registry.TaskUpdate) { u.Set("pr_number", 4501) }); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.reg.TransitionTask(r.ctx, b.ID, nil, registry.TaskPublished, func(u *registry.TaskUpdate) { u.Set("pr_number", 7) }); err != nil {
+				t.Fatal(err)
+			}
+			rec := stackRecord{On: a.ID, Key: "PR-12562", Branch: a.Branch, Base: headA, Merged: headA, Stacked: r.clock.Now()}
+			bs, _ := json.Marshal(rec)
+			r.taskFile(b.ID, stackFile, string(bs))
+			r.gh.mu.Lock()
+			r.gh.base, r.gh.body = a.Branch, tc.body
+			r.gh.mu.Unlock()
+			r.tick()
+
+			r.gh.mu.Lock()
+			edits, bodies := slices.Clone(r.gh.edits), slices.Clone(r.gh.bodies)
+			r.gh.mu.Unlock()
+			if !slices.Equal(edits, []string{"#7 master"}) || !slices.Equal(bodies, tc.bodies) {
+				t.Fatalf("retargets %v with bodies %q, want one retarget to master with %q", edits, bodies, tc.bodies)
+			}
+		})
+	}
+}
+
+// withoutStackLine takes out the line that names the PR as the stack's, as
+// a line of its own wherever it is, with the blank line before it, and
+// keeps every other byte; any other body is left as it was.
+func TestWithoutStackLineKeepsTheRestOfTheBody(t *testing.T) {
+	const line = "Stacked on #4501; review that first."
+	for _, tc := range []struct {
+		body, want string
+		ok         bool
+	}{
+		{"## What\n\nCredit rules.\n\n" + line + "\n", "## What\n\nCredit rules.\n", true},
+		{"## What\n\nCredit rules.\n\n" + line, "## What\n\nCredit rules.\n", true},
+		{"## What\r\n\r\nCredit rules.\r\n\r\n" + line + "\r\n", "## What\r\n\r\nCredit rules.\r\n", true},
+		{line + "\n\n## What\n", "\n## What\n", true},
+		{"Credit rules.\n" + line + "\nMore.\n", "Credit rules.\nMore.\n", true},
+		{"Credit rules.\n\nSee " + line + "\n", "Credit rules.\n\nSee " + line + "\n", false},
+		{"Credit rules.\n\nStacked on #45011; review that first.\n", "Credit rules.\n\nStacked on #45011; review that first.\n", false},
+		{"", "", false},
+	} {
+		if got, ok := withoutStackLine(tc.body, 4501); got != tc.want || ok != tc.ok {
+			t.Errorf("withoutStackLine(%q) = %q, %v; want %q, %v", tc.body, got, ok, tc.want, tc.ok)
+		}
+	}
+}
