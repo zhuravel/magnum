@@ -20893,10 +20893,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
     after the poll would let a round dispatched in between say "more files than Magnum can check" under its
     verdict of a head auto-approval then approves.
   - The cache: the per-PR record of a head's REST list that the paths renames leave already used
-    (`pr.<id>.renamed_files`, `renamedFiles`), with a new field `whole`: the head, base branch and the Details'
-    own 100 it was read for, and every path (the base tip is kept too, but no longer keys it: see the bound
-    below). A later read of the same head's Details (a label, a comment, magnum's own review, a base that moved
-    on) takes it without a call; a new head, a retarget or another Details' 100 reads again. A record
+    (`pr.<id>.renamed_files`, `renamedFiles`), with new fields `whole` and `entries`: the head, base branch,
+    the Details' own 100 it was read for and the files GitHub listed, and every path (the base tip is kept
+    too, but no longer keys it: see the bound below). A later read of the same head's Details (a label, a
+    comment, magnum's own review, a base whose tip moved ahead) takes it without a call while they count as
+    many files as it holds; a new head, a retarget, another count or another Details' 100 reads again. A record
     without `whole` (the paths renames leave, an earlier build's) never lifts the cut. Not a column of
     `pr_files`: the poll rewrites that list from each Details read, and the record is what carries the whole
     list through the rewrite. No migration.
@@ -20920,10 +20921,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
     next move (a push, a review, magnum's own included) reads its Details and list in any case.
   - A failed read never replaces a whole list the registry keeps for the same head with a cut one: the record
     of the head read whole against the base branch the Details name now (`keptWhole`) stays in place while it
-    holds every path the Details list and at least their count of paths (`renamedFiles.covers`: a base that
-    moves on can take some of the head's commits, and GitHub's list of the head shrinks; the kept list holds
-    more, never less, until a read works). One that lacks a path the Details list is no whole list of the head
-    any more, so the cut list stands then.
+    holds every path the Details list and at least their count of files (`renamedFiles.covers`, by its
+    `entries` since fix round 2: a merge base that moves can shrink GitHub's list of the head; the kept list
+    holds more, never less, until a read works). One that lacks a path the Details list, or holds fewer files
+    than they count, is no whole list of the head any more, so the cut list stands then.
   - The readers: every reader of `pr_files` reads the whole list with no change of its own. The auto-approval
     gates (`changedFilesRefusal`: `workflows` and `agent_config` from every file, `too_many_files` only for a
     list GitHub cannot give whole), a standing approval's moved head (`movedHeadRefusal`), the judge's
@@ -20985,9 +20986,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
     calls (`betweenCalls`, before the PR's upsert, which reads its row afresh, as during the Details read), so
     a request waits for one GitHub call, not 31. The cached list is keyed on the head, the base branch's name
     and the Details' 100, no longer the base's tip: GitHub lists a PR's files against the merge base of its
-    head and base (three-dot), which a base that moves on leaves in place, so a moved master read a large PR
-    again for nothing; a base that takes some of the head's commits changes the Details' 100 too, and a
-    retarget (a new base name) reads again.
+    head and base (three-dot), which a base whose tip moves ahead leaves in place, so a moved master read a
+    large PR again for nothing; a retarget (a new base name) reads again. (Wrong as first landed: a merge base
+    that moves does not always change the Details' 100; fix round 2 below adds the count of files to the key.)
     Tests, failing first: TestAFailedWholeReadEndsThePollsFileCalls (the review's M7: with the budget kept on a
     failure, #3 was read in the poll whose read of #2 failed), TestAPollsWholeReadsStayWithinItsFileCalls (three
     PRs of 2,000 files: two reads, 44 calls, in the first poll, the third at the next),
@@ -21006,6 +21007,20 @@ skill versions); people add theirs to the sections before it, at the end of the 
     retry reads it again. No report of GitHub giving a short list was found: a defence in depth. Test, failing
     first: TestAShortRESTListStaysIncomplete (120 entries of the 127 counted; 127 entries without the
     Details' first path), and `Entries` in TestListFilesAtReadsEveryPageThenTheHead (internal/github).
+  - Fix round 2 (the review of 435bc4b5, P2, account safety): a kept whole list served after the merge base
+    moved. P3-3 keyed it on the head, the base branch's name and the Details' first 100, saying a base that
+    takes some of the head's commits changes those 100 too: not generally true. The merge base can move
+    without the head (a stacked PR's parent branch rewritten, a base that takes a commit the head later
+    reverts), and GitHub's list then grows; files past position 100 leave the first 100 as they were. The
+    review's probe: 127 files read whole, the base moved, GitHub listed `lib/AGENTS.md` at 128 with the same
+    first 100, no read, and an APPROVE posted. Now the record keeps `entries` (`FileList.Entries`, in its kv
+    JSON: no migration), and it serves only while the Details' `ChangedFiles` equals it, besides the head,
+    the base branch's name and the first 100; a record without it (an earlier build's) serves nothing and is
+    read again once. `covers` compares `entries`, not the paths (which count a rename twice), with the count.
+    A list whose count and first 100 stay the same while a file past 100 is swapped for another would still
+    serve: no case of it is known, and keying on the base's tip again would read every large PR at each move
+    of master. Test, failing first: TestAMergeBaseThatMovesReadsTheWholeListAgain (the review's probe: read
+    again, refused as `agent_config`).
 
 ## The factory (2026-11-03)
 

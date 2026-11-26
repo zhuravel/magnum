@@ -23,9 +23,12 @@ type renamedFiles struct {
 	// named them: what GitHub compared the head with, which decides the
 	// path a rename leaves (a retarget can change it while the head and
 	// the new paths stay). A record without them (an earlier build's)
-	// serves no list. A list read whole serves by its base branch alone
-	// (withWholeFiles): GitHub lists a PR's files against the merge base of
-	// its head and base, which a base tip that moves on leaves in place.
+	// serves no list. A list read whole serves by its base branch, its
+	// first 100 and its Entries, not the tip (withWholeFiles): GitHub lists a
+	// PR's files against the merge base of its head and base, which a base
+	// tip that moves ahead leaves in place, and a merge base that moves
+	// (a stacked PR's parent rewritten) shows in the Details' count or first
+	// 100.
 	Base    string   `json:"base"`
 	BaseOid string   `json:"base_oid"`
 	Listed  []string `json:"listed"` // the Details' list (PRDetails.Files)
@@ -37,6 +40,12 @@ type renamedFiles struct {
 	// paths renames leave, an earlier build's) never lifts the Details'
 	// cut.
 	Whole bool `json:"whole,omitempty"`
+	// Entries is how many files the whole read listed (FileList.Entries: a
+	// rename once, as the Details' ChangedFiles counts it): the record
+	// serves only while the Details count as many (withWholeFiles), so a
+	// list GitHub grew past its first 100 is read again. A record without
+	// it (an earlier build's) serves no list and is read again once.
+	Entries int `json:"entries,omitempty"`
 }
 
 // serves reports whether r, a record read for an earlier poll, is the
@@ -48,13 +57,14 @@ func (r renamedFiles) serves(d github.PRDetails, head string) bool {
 
 // covers reports whether r, a list of the same head and base branch read
 // whole and not cut (withWholeFiles), still holds what the Details d list
-// of the head now: every path they list, and at least as many paths as
-// they count files. A base that moves on can take some of the head's
-// commits, and GitHub's list of the head then shrinks: r holds more, never
-// less, until the poll reads the list again. A path the Details list that r
-// lacks makes it no whole list of the head any more.
+// of the head now: every path they list, and at least as many files as
+// they count (Entries, a rename once as they count it; the paths count a
+// rename twice). A merge base that moves can shrink GitHub's list of the
+// head: r then holds more, never less, until the poll reads the list
+// again. A path the Details list that r lacks, or more files than it
+// holds, makes it no whole list of the head any more.
 func (r renamedFiles) covers(d github.PRDetails) bool {
-	return !r.Cut && len(r.Paths) >= d.ChangedFiles && !slices.ContainsFunc(d.Files, func(p string) bool { return !slices.Contains(r.Paths, p) })
+	return !r.Cut && r.Entries >= d.ChangedFiles && !slices.ContainsFunc(d.Files, func(p string) bool { return !slices.Contains(r.Paths, p) })
 }
 
 // withRenamedFrom adds to in's file list, which the Details d name a rename

@@ -304,6 +304,41 @@ func TestAListGitHubCannotGiveWholeStaysTooManyFiles(t *testing.T) {
 	}
 }
 
+// The merge base of the head and its base can move without the head (a
+// stacked PR's parent rewritten): GitHub's list of the head then grows,
+// here by an agent's instruction file at position 128, past the Details'
+// first 100, which stay the same. The Details' count (128) no longer
+// matches the 127 files the kept list holds, so the list is read again,
+// and the head is refused as one that changes the agents' config, never
+// approved on the old list.
+func TestAMergeBaseThatMovesReadsTheWholeListAgain(t *testing.T) {
+	h, wg := wholeHarness(t)
+	files := bigList(127, nil)
+	wg.setWhole(2, files)
+	h.open(prSpec{n: 1, head: "base1"}, cutSpec("b1", files))
+	h.tick()
+	wantWholeList(t, h, files)
+	grown := append(slices.Clone(files), "lib/AGENTS.md")
+	wg.setWhole(2, grown)
+	h.gh.mu.Lock()
+	h.gh.baseOid = "base-tip-2"
+	h.gh.mu.Unlock()
+	h.advance(time.Minute)
+	h.open(prSpec{n: 1, head: "base1"}, cutSpec("b1", grown))
+	h.tick()
+	if got := wg.readsOf(2); !slices.Equal(got, []string{"#2@b1", "#2@b1"}) {
+		t.Fatalf("whole reads = %q, want b1's again once the merge base moved", got)
+	}
+	wantWholeList(t, h, grown)
+	h.reviewTo(2, "b1")
+	h.flush()
+	h.wantRefused(2, "lib/AGENTS.md")
+	v, _ := h.e.getKV(h.ctx, KVPRAutoApproveRefused(h.pr(2).ID))
+	if r, _ := ParseAutoApproveRefused(v); r.Public != string(publicAgentConfig) {
+		t.Fatalf("the refusal's class = %q, want agent_config", r.Public)
+	}
+}
+
 // A REST list read to its end that GitHub's Details of the same head belie
 // stays incomplete: one that names fewer files than the Details count (120
 // of 127), or that lacks a path the Details list. The registry keeps the
