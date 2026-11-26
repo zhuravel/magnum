@@ -15,10 +15,14 @@ import (
 const stackKey = "s"
 
 // askStack asks the y/N of task card c's Stack, and its y stacks the task
-// (or undoes its stack); a card that offers none says so and asks nothing.
-// The question wraps, as S's does: it names both tasks and what follows.
+// (or undoes its stack); a card that offers none says why (StackNo) or so,
+// and asks nothing. The question wraps, as S's does: it names both tasks
+// and what follows.
 func (m *factoryModel) askStack(c TaskCard) tea.Cmd {
-	if c.Stack == "" {
+	switch {
+	case c.Stack == "" && c.StackNo != "":
+		return m.note(c.StackNo)
+	case c.Stack == "":
 		return m.note(stackKey + " stacks a task on another of its repository with a ready card: " + c.Key + " has none to stack on")
 	}
 	task, act, on := m.task, m.act, c.StackOn

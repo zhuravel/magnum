@@ -702,6 +702,82 @@ func TestAnUnstackRestoresTheBaseOrSaysWhatTheBranchKeeps(t *testing.T) {
 	}
 }
 
+// An unstack while the stacked task's writer is in its turn to merge the
+// task below's head is refused, with words, until that turn ends, and the
+// card's s says the same and offers no y/N: the merge under way decides
+// what B's branch keeps. Once B waits on you with that merge not made, the
+// unstack takes: B's base is the repository's again, the merge record is
+// set aside, and no later turn of B's writer is sent to merge A's head.
+func TestAnUnstackWaitsForTheStackMergeTurnThenAsksForTheMergeNoMore(t *testing.T) {
+	r := newStackRig(t)
+	a, b, aHead, _ := r.stackPair("PR-12592", "PR-12593", "app/credit.rb",
+		map[string]string{"app/credit.rb": twentyRB, "spec/models/credit_twenty_spec.rb": twentySpec}, "spec/models/credit_twenty_spec.rb")
+	writer := len(r.rt.promptsTo("fx-writer"))
+	if q := r.stack(b, a); q.State != registry.RequestDone {
+		t.Fatalf("the stack request: %s %q", q.State, q.Result)
+	}
+	r.run(4, func() bool { return len(r.rt.promptsTo("fx-writer")) > writer })
+	if got := r.reload(b.ID); got.Stage != "coding" || !isLive(got) || len(r.rt.promptsTo("fx-writer")) != writer+1 {
+		t.Fatalf("B %s at %s: want its writer's turn to merge A's head", got.State, got.Stage)
+	}
+	const refused = "PR-12593 is back at its writer to merge PR-12592's head "
+	if _, err := UnstackPlan(r.layout, r.reload(b.ID), false); err == nil || !strings.HasPrefix(err.Error(), refused+short(aHead)) {
+		t.Fatalf("the unstack's y/N during the merge turn: %v, want it refused", err)
+	}
+	q := r.ask(ReqStack, StackPayload{TaskID: b.ID, Off: true, Surface: "screen"})
+	if q.State != registry.RequestFailed || !strings.HasPrefix(q.Result, refused) || !strings.Contains(q.Result, "unstack it once that merge") {
+		t.Fatalf("the unstack during the merge turn: %s %q, want it refused until the turn ends", q.State, q.Result)
+	}
+	if rec := r.stackOfTask(b.ID); rec.On != a.ID {
+		t.Fatalf("B's stack %+v after a refused unstack", rec)
+	}
+
+	// The turn ends with no merge, and B waits on you (as when its coding
+	// stage stops); the unstack takes now.
+	if err := r.reg.TransitionTask(r.ctx, b.ID, nil, registry.TaskNeedsYou, func(u *registry.TaskUpdate) {
+		u.Set("waits_who", waitsYou)
+		u.Set("waits_what", "the fx-writer agent stopped")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if plan, err := UnstackPlan(r.layout, r.reload(b.ID), false); err != nil ||
+		!strings.Contains(plan, "its writer is not asked again to merge PR-12592's head "+short(aHead)) {
+		t.Fatalf("the unstack's y/N once B waits on you: %q, %v", plan, err)
+	}
+	q = r.ask(ReqStack, StackPayload{TaskID: b.ID, Off: true, Surface: "screen"})
+	if q.State != registry.RequestDone || q.Result != "PR-12593 is unstacked from PR-12592: its base is the repository's base again, and its "+
+		"writer is not asked again to merge PR-12592's head "+short(aHead) {
+		t.Fatalf("the unstack once B waits on you: %s %q", q.State, q.Result)
+	}
+	if _, ok := readRework(r.layout.FactoryTaskDir(b.ID)); ok {
+		t.Fatal("rework.json stayed: the merge of A's head is still asked for")
+	}
+	if _, ok := readUnstacked(r.layout.FactoryTaskDir(b.ID)); ok {
+		t.Fatal("unstacked.json says B keeps A's changes, which its branch never merged")
+	}
+
+	// Your retry: B's writer finishes its turn, and the coding stage passes
+	// with no turn sent to merge A's head.
+	writer = len(r.rt.promptsTo("fx-writer"))
+	if q := r.ask(ReqRetry, RetryPayload{TaskID: b.ID, Surface: "screen"}); q.State != registry.RequestDone {
+		t.Fatalf("B's retry: %s %q", q.State, q.Result)
+	}
+	r.run(3, func() bool { return len(r.rt.promptsTo("fx-writer")) > writer })
+	for range 3 {
+		r.taskFile(b.ID, proofFile, `{"specs": ["spec/models/credit_twenty_spec.rb"]}`)
+		r.ended(b, "fx-writer")
+		r.run(3, func() bool { return r.reload(b.ID).Stage != "coding" })
+	}
+	for _, p := range r.rt.promptsTo("fx-writer")[writer:] {
+		if strings.Contains(p.Text, aHead) {
+			t.Fatalf("a writer's prompt after the unstack names A's head %s:\n%s", short(aHead), p.Text)
+		}
+	}
+	if got := r.reload(b.ID); got.Stage == "coding" {
+		t.Fatalf("B %s at coding waits %q after its retry, want its coding stage passed", got.State, got.WaitsWhat)
+	}
+}
+
 // Once A merges, an unpublished B's stack ends by itself: its push waits
 // while its next pass merges the base GitHub reports (A's squash among it),
 // and its card shows B's change alone, from that base.

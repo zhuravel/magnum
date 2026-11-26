@@ -17,19 +17,24 @@ import (
 )
 
 // stackCard is the task card's stack of task t: the y/N of s (ask, "" for
-// no s), the task s stacks it on (on, 0 for an unstack) and the STACK line
-// (line, "" for none).
-func (s *screen) stackCard(t registry.Task) (ask string, on int64, line string) {
+// no s), the task s stacks it on (on, 0 for an unstack), the STACK line
+// (line, "" for none), and why s does nothing now on a stacked task's card
+// (no, "" for none: UnstackPlan's refusal, as while its writer merges its
+// base).
+func (s *screen) stackCard(t registry.Task) (ask string, on int64, line, no string) {
 	dir := s.l.FactoryTaskDir(t.ID)
 	rec, ok := readStack(dir)
 	if ok && rec.Ended == nil {
 		line = s.stackLineOf(t, rec)
 		merged := rec.Merged != ""
-		if rw, ok := readRework(dir); ok && rw.Stack == rec.On {
-			merged = true // a merge of its base made or under way: the branch keeps it
+		if rw, ok := readRework(dir); ok && rw.Stack == rec.On && rw.Kind == reworkStackMerged {
+			merged = true // the factory's own merge of its base, made: the branch keeps it
 		}
-		ask, _ = UnstackPlan(s.l, t, merged)
-		return ask, 0, line
+		ask, err := UnstackPlan(s.l, t, merged)
+		if err != nil {
+			return "", 0, line, err.Error()
+		}
+		return ask, 0, line, ""
 	}
 	switch {
 	case ok && rec.Ended.Done:
@@ -42,13 +47,13 @@ func (s *screen) stackCard(t registry.Task) (ask string, on int64, line string) 
 	}
 	a, found := s.stackCandidate(t)
 	if !found {
-		return "", 0, line
+		return "", 0, line, ""
 	}
 	head := ""
 	if card, err := ReadReadyCard(s.l, a.ID); err == nil {
 		head = card.Head
 	}
-	return StackQuestion(t, a, head), a.ID, line
+	return StackQuestion(t, a, head), a.ID, line, ""
 }
 
 // stackLineOf is the STACK line of task t stacked as rec says: the task

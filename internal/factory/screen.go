@@ -992,7 +992,7 @@ func (s *screen) taskCard(v *taskView, row tui.FactoryRow) tui.TaskCard {
 		}
 	}
 	c.FinishReview = s.finishAsk(t)
-	c.Stack, c.StackOn, c.StackLine = s.stackCard(t) // screen_stack.go
+	c.Stack, c.StackOn, c.StackLine, c.StackNo = s.stackCard(t) // screen_stack.go
 	c.Stages = s.stages(v, row)
 	for _, x := range v.agents {
 		c.Agents = append(c.Agents, s.cardAgent(x))

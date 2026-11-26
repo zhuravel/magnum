@@ -68,4 +68,25 @@ func TestTheTaskCardsStackKeyAsksYNAndSendsTheStack(t *testing.T) {
 	if plain.act.calls() != 0 {
 		t.Fatalf("s on a card that offers no stack sent %d requests", plain.act.calls())
 	}
+
+	// A stacked task whose writer merges its base: s says why it does not
+	// unstack now, and asks nothing.
+	const no = "PR-12393 is back at its writer to merge PR-12392's head abc1234abc12, as its stack asked: unstack it once that merge " +
+		"passed PR-12393's checks (PR-12393 then keeps PR-12392's changes) or PR-12393 waits on you"
+	merging := testFactory(t, 140, 40)
+	merging.src.change(func(d *FactoryData) {
+		c := d.Cards[5]
+		c.Task = fixtureRetryCard()
+		c.Task.Retry = false
+		c.Task.StackLine, c.Task.StackNo = "stacked on PR-12392 (#4501) at abc1234abc12: its PR opens on PR-12392's branch", no
+		d.Cards[5] = c
+	})
+	merging.press("ctrl+r")
+	merging.open("PR-12330")
+	merging.press("s")
+	mustContain(t, cardSquash(merging.view()), "PR-12393 is back at its writer to merge PR-12392's head")
+	merging.press("y")
+	if merging.act.calls() != 0 {
+		t.Fatalf("s while the writer merges the base sent %d requests", merging.act.calls())
+	}
 }

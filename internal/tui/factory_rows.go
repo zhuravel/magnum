@@ -701,10 +701,13 @@ type TaskCard struct {
 	// (its PR then opens on that task's branch: `magnum factory stack`), or,
 	// with StackOn 0, undoes its stack; "" for no s. StackLine is the card's
 	// STACK line: what the task is stacked on and what that means for its
-	// push, or what an ended or undone stack left ("" for no line).
+	// push, or what an ended or undone stack left ("" for no line). StackNo
+	// is why s does nothing on a stacked task's card now (its writer merging
+	// its base: the unstack waits for that turn), which s says; "" for none.
 	Stack     string
 	StackOn   int64
 	StackLine string
+	StackNo   string
 	// QAReport is the report of the QA run whose stop AcceptQA names
 	// (summary.md, absolute), which e opens in the pager there; "" for none.
 	QAReport string

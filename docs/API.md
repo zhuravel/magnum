@@ -15655,9 +15655,13 @@ func TaskKey(t registry.Task) string
 
 func UnstackPlan(l paths.Layout, b registry.Task, merged bool) (string, error)
     UnstackPlan is the y/N of undoing task b's stack in layout l, or why not
-    (none, or b published: its PR's base is GitHub's). merged says whether
-    b's branch holds its base already (the merge made, or b started from it):
-    b then keeps those commits, and its PR would carry both changes.
+    (none, b published: its PR's base is GitHub's, or b back at its writer
+    to merge its base, its turn not ended: the merge under way decides what
+    b's branch keeps, so the unstack waits for it). merged says whether b's
+    branch holds its base already (the merge made, or b started from it):
+    b then keeps those commits, and its PR would carry both changes. A writer's
+    merge of the base asked for and not made, its turn ended (b waits on you),
+    is asked for no more.
 
 func WriteDrain(l paths.Layout, value string) error
     WriteDrain asks the factory daemon of layout l for a drain: value is
@@ -43766,10 +43770,13 @@ type TaskCard struct {
 	// (its PR then opens on that task's branch: `magnum factory stack`), or,
 	// with StackOn 0, undoes its stack; "" for no s. StackLine is the card's
 	// STACK line: what the task is stacked on and what that means for its
-	// push, or what an ended or undone stack left ("" for no line).
+	// push, or what an ended or undone stack left ("" for no line). StackNo
+	// is why s does nothing on a stacked task's card now (its writer merging
+	// its base: the unstack waits for that turn), which s says; "" for none.
 	Stack     string
 	StackOn   int64
 	StackLine string
+	StackNo   string
 	// QAReport is the report of the QA run whose stop AcceptQA names
 	// (summary.md, absolute), which e opens in the pager there; "" for none.
 	QAReport string

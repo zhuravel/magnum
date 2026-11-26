@@ -372,11 +372,16 @@ func StackPlan(ctx context.Context, reg *registry.Registry, l paths.Layout, b, a
 }
 
 // UnstackPlan is the y/N of undoing task b's stack in layout l, or why not
-// (none, or b published: its PR's base is GitHub's). merged says whether
-// b's branch holds its base already (the merge made, or b started from it):
-// b then keeps those commits, and its PR would carry both changes.
+// (none, b published: its PR's base is GitHub's, or b back at its writer
+// to merge its base, its turn not ended: the merge under way decides what
+// b's branch keeps, so the unstack waits for it). merged says whether b's
+// branch holds its base already (the merge made, or b started from it): b
+// then keeps those commits, and its PR would carry both changes. A
+// writer's merge of the base asked for and not made, its turn ended (b
+// waits on you), is asked for no more.
 func UnstackPlan(l paths.Layout, b registry.Task, merged bool) (string, error) {
-	rec, ok := readStack(l.FactoryTaskDir(b.ID))
+	dir := l.FactoryTaskDir(b.ID)
+	rec, ok := readStack(dir)
 	switch {
 	case !ok || rec.Ended != nil:
 		return "", fmt.Errorf("%s is stacked on nothing", TaskKey(b))
@@ -385,6 +390,17 @@ func UnstackPlan(l paths.Layout, b registry.Task, merged bool) (string, error) {
 			b.PRNumber)
 	}
 	kb := TaskKey(b)
+	if rw, ok := pendingStackMerge(dir, rec); ok {
+		switch {
+		case isLive(b):
+			return "", fmt.Errorf("%s is back at its writer to merge %s's head %s, as its stack asked: unstack it once that merge passed "+
+				"%s's checks (%s then keeps %s's changes) or %s waits on you", kb, rec.Key, short(rw.BaseSHA), kb, kb, rec.Key, kb)
+		case !merged: // what the turn that ended left is git's to say, which the screen does not run: the y/N names both
+			return fmt.Sprintf("Unstack %s from %s: its base is the repository's base again, and its writer is not asked again to merge "+
+				"%s's head %s (a merge of it its branch holds already stays: its PR would carry both, and the factory reverts nothing)?", kb,
+				rec.Key, rec.Key, short(rw.BaseSHA)), nil
+		}
+	}
 	if merged || rec.Merged != "" {
 		return fmt.Sprintf("Unstack %s from %s: %s keeps %s's changes, which its branch merged: its PR would carry both, and the factory "+
 			"reverts nothing?", kb, rec.Key, kb, rec.Key), nil
@@ -523,13 +539,30 @@ func (e *Engine) markStacked(ctx context.Context) {
 	}
 }
 
+// pendingStackMerge is rework.json in dir when it sends its task back to
+// its writer to merge the base of stack rec (a merge of the base naming
+// the task below), not set aside yet: the coding stage passes only once
+// that commit is in the task's head (mergeProblem).
+func pendingStackMerge(dir string, rec stackRecord) (reworkRecord, bool) {
+	rw, ok := readRework(dir)
+	return rw, ok && rw.Kind == reworkMergeBase && rw.Stack > 0 && rw.Stack == rec.On
+}
+
 // unstack undoes task b's stack (the file's comment), with your input
-// recorded: refused for b published or stacked on nothing. After a merge
-// (b's head holds the base) unstacked.json keeps what b keeps.
+// recorded: refused for b published or stacked on nothing, and while b's
+// writer is in its turn to merge its base (UnstackPlan). After a merge (b's
+// head holds the base) unstacked.json keeps what b keeps. A merge its
+// writer was sent for and whose turn ended is set aside (consumeRework):
+// no later turn of b's is sent to make it.
 func (e *Engine) unstack(ctx context.Context, b registry.Task, surface string) (string, error) {
 	dir := e.d.Layout.FactoryTaskDir(b.ID)
 	rec, _ := readStack(dir)
+	rw, pending := pendingStackMerge(dir, rec)
+	kept := cmp.Or(rec.Merged, rec.Base)
 	merged := rec.Merged != "" || e.holdsBase(ctx, b, rec.Base)
+	if !merged && pending && e.holdsBase(ctx, b, rw.BaseSHA) {
+		merged, kept = true, rw.BaseSHA
+	}
 	if _, err := UnstackPlan(e.d.Layout, b, merged); err != nil {
 		return "", err
 	}
@@ -538,8 +571,14 @@ func (e *Engine) unstack(ctx context.Context, b registry.Task, surface string) (
 	}
 	kb := TaskKey(b)
 	answer := fmt.Sprintf("%s is unstacked from %s: its base is the repository's base again", kb, rec.Key)
+	if pending {
+		e.consumeRework(b.ID)
+		if !merged {
+			answer += fmt.Sprintf(", and its writer is not asked again to merge %s's head %s", rec.Key, short(rw.BaseSHA))
+		}
+	}
 	if merged {
-		if err := writeJSON(filepath.Join(dir, unstackedFile), unstackedRecord{On: rec.On, Key: rec.Key, Kept: cmp.Or(rec.Merged, rec.Base),
+		if err := writeJSON(filepath.Join(dir, unstackedFile), unstackedRecord{On: rec.On, Key: rec.Key, Kept: kept,
 			At: e.now()}); err != nil {
 			e.log.Warn("record what an unstack keeps", "task", b.ID, "err", err)
 		}
