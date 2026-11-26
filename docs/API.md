@@ -25170,6 +25170,11 @@ const MaxReviews = reviewsPageSize * reviewsMaxPages
     MaxReviews is how many reviews AllReviews reads at most (reviewsMaxPages
     pages of reviewsPageSize).
 
+const PullFilesCap = PullFilesMaxPages * filesPerPage
+    PullFilesCap is the most files GitHub lists of a pull request through REST
+    (PullFilesMaxPages pages of 100): ListFilesAt cannot read a longer list
+    whole.
+
 const PullFilesMaxPages = 30
     PullFilesMaxPages is how many pages of 100 PullFiles reads: GitHub's own cap
     for the endpoint, 3000 files.
@@ -25675,6 +25680,17 @@ func (c *Client) ListFiles(ctx context.Context, owner, repo string, number int) 
     full: the PR changes more files than were read and a caller must not draw
     conclusions from the list (GitHub itself caps this endpoint at 3000 files).
     A missing repository or pull request is an error matching ErrNotFound.
+
+func (c *Client) ListFilesAt(ctx context.Context, owner, repo string, number int, head string) (files []string, complete bool, err error)
+    ListFilesAt reads every file a pull request changes at head, as ListFiles
+    names them (a rename by both its names), up to PullFilesMaxPages pages
+    of 100 (GitHub's own cap, PullFilesCap), and then the pull request's head
+    (PullSHAs): the endpoint names no commit, so pages read while the head moved
+    would be another head's list, and a head other than head after the pages is
+    an error. complete is false when the last page read was full: GitHub lists
+    no more. A page that fails is an error, and no list: a caller never takes
+    part of the pages for the whole. A missing repository or pull request is an
+    error matching ErrNotFound.
 
 func (c *Client) Pull(ctx context.Context, owner, repo string, number int) (Pull, error)
     Pull reads pull request number (GET /repos/{o}/{r}/pulls/{n}). A missing

@@ -181,3 +181,109 @@ func TestListFilesRejectsBadArguments(t *testing.T) {
 		t.Errorf("calls = %d", len(f.Calls))
 	}
 }
+
+// wholePages serves example/shop#7's files from pages (page 1 first; a page
+// beyond them is empty, a nil page fails with a 502) and the pull request
+// with its head after them.
+func wholePages(t *testing.T, head string, pages ...[]map[string]string) *execx.Fake {
+	t.Helper()
+	return &execx.Fake{Rules: []execx.Rule{{Prefix: []string{"gh", "api"}, Fn: func(c execx.Cmd) (execx.Result, error) {
+		if c.Args[1] == "repos/example/shop/pulls/7" {
+			return okResult([]byte(`{"base":{"sha":"base1"},"head":{"sha":"` + head + `"}}`))
+		}
+		var page int
+		if _, err := fmt.Sscanf(c.Args[1], "repos/example/shop/pulls/7/files?per_page=100&page=%d", &page); err != nil {
+			t.Errorf("unexpected call %q", c.Args[1])
+			return failResult(c, nil, []byte("gh: Not Found (HTTP 404)\n"))
+		}
+		body := []map[string]string{}
+		if page <= len(pages) {
+			if body = pages[page-1]; body == nil {
+				return failResult(c, []byte(`{"message":"Server Error"}`), []byte("gh: Server Error (HTTP 502)\n"))
+			}
+		}
+		b, err := json.Marshal(body)
+		if err != nil {
+			t.Error(err)
+		}
+		return okResult(b)
+	}}}}
+}
+
+// callPaths are the paths of the fake's calls, in order.
+func callPaths(f *execx.Fake) []string {
+	var out []string
+	for _, c := range f.Calls {
+		out = append(out, c.Args[1])
+	}
+	return out
+}
+
+// A list past the Details' first 100 is read whole: every page, a rename
+// by both its names, then the pull request's head, which is the one the
+// caller named.
+func TestListFilesAtReadsEveryPageThenTheHead(t *testing.T) {
+	page2 := filePage("b", 26)
+	page2 = append(page2, map[string]string{"filename": ".github/workflows/ci.yml", "previous_filename": "ci/old.yml", "status": "renamed"})
+	f := wholePages(t, "abc123", filePage("a", 100), page2)
+	files, complete, err := (&Client{Run: f}).ListFilesAt(context.Background(), "example", "shop", 7, "abc123")
+	if err != nil || !complete {
+		t.Fatalf("complete = %v, err = %v", complete, err)
+	}
+	if len(files) != 128 || files[0] != "a0" || !slices.Contains(files, ".github/workflows/ci.yml") || !slices.Contains(files, "ci/old.yml") {
+		t.Fatalf("files = %d, want the 127 entries and the path the rename leaves", len(files))
+	}
+	want := []string{"repos/example/shop/pulls/7/files?per_page=100&page=1", "repos/example/shop/pulls/7/files?per_page=100&page=2",
+		"repos/example/shop/pulls/7"}
+	if got := callPaths(f); !slices.Equal(got, want) {
+		t.Fatalf("calls = %q, want %q", got, want)
+	}
+	for _, c := range f.Calls {
+		if c.Mutates {
+			t.Errorf("%q marked as a write", c.Args[1])
+		}
+	}
+}
+
+// GitHub lists at most 3,000 files of a pull request: thirty full pages
+// leave the list cut (complete false), and no page past them is asked.
+func TestListFilesAtStopsAtGitHubsCap(t *testing.T) {
+	pages := make([][]map[string]string, PullFilesMaxPages+1)
+	for i := range pages {
+		pages[i] = filePage(fmt.Sprintf("p%d-", i), 100)
+	}
+	f := wholePages(t, "abc123", pages...)
+	files, complete, err := (&Client{Run: f}).ListFilesAt(context.Background(), "example", "shop", 7, "abc123")
+	if err != nil || complete || len(files) != PullFilesCap {
+		t.Fatalf("files = %d, complete = %v, err = %v: want %d, cut", len(files), complete, err, PullFilesCap)
+	}
+	if n := len(f.Calls); n != PullFilesMaxPages+1 {
+		t.Fatalf("calls = %d, want %d pages and the head", n, PullFilesMaxPages)
+	}
+}
+
+// The pages name no commit: a head that moved while they were read makes
+// them no list of the head asked for, so the call fails and gives none.
+func TestListFilesAtRefusesPagesOfAHeadThatMoved(t *testing.T) {
+	f := wholePages(t, "def456", filePage("a", 100), filePage("b", 27))
+	files, complete, err := (&Client{Run: f}).ListFilesAt(context.Background(), "example", "shop", 7, "abc123")
+	if err == nil || files != nil || complete {
+		t.Fatalf("files = %d, complete = %v, err = %v: want an error and no list", len(files), complete, err)
+	}
+	if !strings.Contains(err.Error(), "def456") {
+		t.Errorf("err = %v, want it to name the head GitHub has", err)
+	}
+}
+
+// A page that fails gives no list, never the pages before it, and asks no
+// head.
+func TestListFilesAtGivesNoListWhenAPageFails(t *testing.T) {
+	f := wholePages(t, "abc123", filePage("a", 100), nil)
+	files, complete, err := (&Client{Run: f}).ListFilesAt(context.Background(), "example", "shop", 7, "abc123")
+	if err == nil || files != nil || complete {
+		t.Fatalf("files = %d, complete = %v, err = %v: want an error and no list", len(files), complete, err)
+	}
+	if n := len(f.Calls); n != 2 {
+		t.Fatalf("calls = %q, want the two pages alone", callPaths(f))
+	}
+}
