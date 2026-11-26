@@ -73,6 +73,13 @@ package factory
 //     waits its push quiet period after. A later `magnum codex-flag clear`
 //     stands: an ask once taken is never sent again, and the task's own
 //     mark keeps Codex off the factory's work on the PR for good.
+//   - A task stacked on a task marked never for Codex (stack.go:
+//     stackMark) gets the same mark of its own, through markCodexNever, at
+//     the stack and at each of its passes and follows after, before its
+//     stage runs: it holds the code Codex refused. Its Codex sessions end
+//     (its stage's run is rebuilt with the mark), and a PR it has is asked
+//     for as above (askTaskFlags; askPublishedFlag at its publish): no
+//     second mark, the pr_links of its own PRs join it to them.
 //   - Each tick (codexPass), before anything starts: the tasks tied to a
 //     flagged or marked PR are marked never for Codex (markCodexNever), the
 //     marks' requests and the tasks' are sent or read, and a fix cycle's

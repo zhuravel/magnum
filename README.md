@@ -655,8 +655,9 @@ and other tasks' marks; a Codex role waits while a flag cannot be read), and the
 the role starts; else the question card says `no recommendation: fx-cause is off for this task (…)`, and a
 turn whose role goes off while it runs ends so at once. A task marked before it has a PR asks at its publish: when
 magnum answers that it does not know the new PR yet, the factory asks again once magnum's poll recorded the
-PR, inside the push quiet period magnum's first round of a new PR waits, so that round runs without Codex.
-Once magnum took the request the factory never asks again, so a later `magnum codex-flag clear` stands on
+PR, inside the push quiet period magnum's first round of a new PR waits, so that round runs without Codex. A
+task stacked on a task so marked (**Stacked tasks**) gets the same mark of its own, which asks the same way for a
+PR it has or publishes. Once magnum took the request the factory never asks again, so a later `magnum codex-flag clear` stands on
 magnum's side, while the task's mark keeps Codex off the factory's own work on the PR. The factory screen's PR row and `magnum factory status` (`codex flag example/shop#7: Codex flagged ·
 judge claude-judge`, `codex_flags` in `--json`) name the flag in the board's words, `Codex flagged by the
 factory · judge claude-judge` for the factory's own mark; no flag word reaches GitHub. magnum's own fix
@@ -6742,7 +6743,9 @@ prompt naming the commit and that it merges with no conflict. The local review t
 head from `stack.json`: a clean merge gets no round, a resolved conflict the narrow round, anything else a full
 one. A later move of A's settled head (a new card after a send back, A's merge of the base, A's push) reaches B the
 same way at its next pass; B's card is stale until then, and a push on it is refused and the card drawn again. A
-task marked never for Codex marks B at the stack, before any merge (B holds A's code), and the mark stays. B's
+task marked never for Codex marks B at the stack, before any merge (B holds A's code), and an A marked later marks
+B at B's next pass, before its stage runs; the mark is B's own, as a refusal's is (its Codex sessions end, and its
+roles run as their fallbacks), and it stays. B's
 card says `STACK  stacked on <A> (#<n>) at <sha>` (or `(not pushed yet) …: <B>'s push waits for it`); its ready
 card names `stacked on <A> (#<n>)` first among its FLAGS, and its push is refused until A's PR exists (`waits for
 <A> to be pushed: it is stacked on it`). B's PR opens on A's PR's branch, its body ending with `Stacked on #<A>;
