@@ -35729,6 +35729,20 @@ skill versions); people add theirs to the sections before it, at the end of the 
     every role's file (`noValidFile`, `noValidWhy`: on one line, masked by `scrub.Text`, at most 200 runes), in the
     task's wait and its alert: `the fx-qa agent wrote no valid qa/1-abc1234/verdict.json: 41 shots in its folder: at
     most 30`. A problem with no why names the file alone, as before.
+  - *The live repair.* The stage cannot take a finished walk's verdict by itself: the stop's teardown recorded the
+    run interrupted by its task, and after your retry `qaDecide` starts a fresh run, which walks every page again. So
+    a daemon start of this build lets such a task go on once by itself and decides QA from the walk that stopped
+    (`repairQAWalks`, as `repairQASchema` does): the start's first tick lists each task that needs you at a qa stage
+    on an older build's words for the verdict of its newest run (`the <role> agent wrote no valid
+    <run>/verdict.json`, exactly, with no why: a stop of this build names why, and stays yours), whose run ended
+    interrupted by its task (`qaCutTask`) at the task's head and passed no stage, whose verdict reads valid now
+    (`readQAVerdict` against the run's head, nonce, port and page cap and the acceptance checks, as at the turn's
+    end), and whose folder holds no `qa-walk-repair.json`. That tick, or a later one when the go-on fails, lets it go
+    on (`goOn`, with a qa event naming the evidence), then decides the walk as `endWalk` would have with the session
+    gone (`decideOldWalk`: `evaluateQA`, then `passQA` for a clean walk, the result for defects, which the stage's
+    next pass hands the writer, `passBlocked` for a second walk that missed the same states, else you with QA's own
+    reason), and marks the folder. A decision that fails after the go-on leaves the run as the stop recorded it, so
+    the stage walks again, as your retry would. No later tick of the start lists a task.
   Rejected: counting only the shots the verdict names (the cause was the factory's own files, and a walker's scratch
   shots would then stay in the task's folder with no bound); a settle, or a read again at the next tick before the
   stop (each check ran after the turn's end on settled files, and would have counted the same 110); a probe's JSON
@@ -35737,9 +35751,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
   `TestTheShotCapCountsNoPNGOfTheFactorysBrowserProfile` and `TestAWalkerThatDeletesItsScratchShotsAfterTheNudgeGoesOn`
   (the profile's 98 PNGs, the walker's 40 scratch shots, the nudge, the prune, the stage goes on; mutant: today's
   count), `TestAStopOnAnInvalidVerdictNamesWhyInTheWaitAndTheAlert` and
-  `TestTheWaitOnAFileThatIsNotValidNamesWhyClipped` (mutant: today's words) in internal/factory; the rows that
-  pinned the old words now want the why, and `TestTheWalkerGetsTheBrowserTheRunAndTheAcceptanceChecks` the prompt's
-  words on the cap.
+  `TestTheWaitOnAFileThatIsNotValidNamesWhyClipped` (mutant: today's words),
+  `TestAQAWalkAnOlderBuildRefusedGoesOnOnceAtTheFirstTick` (mutants: no repair; the repair listing at every tick),
+  `TestTheLiveRepairDecidesQAFromTheWalkThatStopped` and
+  `TestAQAStopTheLiveRepairCannotTakeStaysYours` in internal/factory; the rows that pinned the old words now want the
+  why, and `TestTheWalkerGetsTheBrowserTheRunAndTheAcceptanceChecks` the prompt's words on the cap.
 
 ## Learned rules
 

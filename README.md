@@ -7263,7 +7263,11 @@ fixes = 2                                      # the writer's turns for QA's def
   failed, the run went over its `cap`, the Mac's memory stopped it twice, the walker wrote no valid
   `verdict.json` after one nudge (the wait says why, as the nudge did: `the fx-qa agent wrote no valid
   qa/1-abc1234/verdict.json: 41 shots in its folder: at most 30`), it reached no page, or it could not reach a state
-  of the change. For a walk
+  of the change. A task an older build sent to you saying only that the walker wrote no valid `verdict.json` (no
+  why after it), whose verdict reads valid now, goes on once by itself after a daemon starts, and QA decides from
+  that walk with no walk more, as at a walk's end: clean passes, defects go to the writer, a state it could not
+  reach comes back to you with QA's own reason. The daemon's first tick lists such tasks, and
+  `qa-walk-repair.json` in the task's folder marks each once it went on. For a walk
   that reached its pages, found nothing that blocks there and could not reach a state, a plain retry walks
   once more: a second such walk at the same head goes on with the states flagged only when every state it
   misses is of an acceptance check the first one missed (`check` in `verdict.json`, an id of
