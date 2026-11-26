@@ -640,9 +640,9 @@ func (e *Engine) paneHold(now time.Time) string {
 // sidebarTokens reports each task's sidebar token on each workspace of its
 // live sessions when it changed there, when the workspace is new, after a
 // start or after a herdr hold, and before herdr's TTL would drop it:
-// "needs you: <what>" while the task waits on you, empty otherwise. No
-// toast hold applies to it, and one deadline bounds the whole pass. A
-// report that fails is tried again on the next tick.
+// "needs you: <key>: <what>" while the task waits on you (sidebarWait),
+// empty otherwise. No toast hold applies to it, and one deadline bounds the
+// whole pass. A report that fails is tried again on the next tick.
 func (e *Engine) sidebarTokens(ctx context.Context, now time.Time, tasks []registry.Task) {
 	if e.d.Sidebar == nil || e.d.Runtime == nil {
 		return
@@ -674,7 +674,7 @@ func (e *Engine) sidebarTokens(ctx context.Context, now time.Time, tasks []regis
 		}
 		want := ""
 		if waitsOnYou(t) {
-			want = "needs you: " + alertShort(t.WaitsWhat)
+			want = sidebarWait(t)
 		}
 		was, is := a.tokens[t.ID], map[string]sidebarToken{} // a workspace it no longer has is forgotten
 		for _, w := range ws {
@@ -715,9 +715,23 @@ func alertLine(text string) string {
 	return who + " " + alertShort(strings.TrimPrefix(what, waitsYou+": "))
 }
 
-// alertShort is a wait's reason as a toast's line and the sidebar token
-// say it: "questions" (however many), "ready to push", else the screen's
-// short form of it or its first words.
+// sidebarWait is the sidebar token of task t, which waits on you: the task
+// and its wait as home's row says it on a narrow screen, so herdr's sidebar
+// beside the task's workspaces (whose agents herdr itself may call
+// "blocked") names what waits on you: "needs you: PR-12345: 1 product
+// question", "needs you: PR-12345: ready to push", a long wait's head up to
+// its reason, clipped.
+func sidebarWait(t registry.Task) string {
+	what := cmp.Or(shortWhat(waitsYou, t.WaitsWhat), t.WaitsWhat)
+	if strings.HasPrefix(what, readyWait) {
+		what = readyWait
+	}
+	return "needs you: " + TaskKey(t) + ": " + textx.Clip(what, alertWhatRunes)
+}
+
+// alertShort is a wait's reason as a toast's line says it: "questions"
+// (however many), "ready to push", else the screen's short form of it or
+// its first words.
 func alertShort(what string) string {
 	switch {
 	case questionsWaitRe.MatchString(what):

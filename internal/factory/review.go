@@ -52,6 +52,7 @@ import (
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/scrub"
+	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
 	"github.com/zhuravel/magnum/internal/usage"
 )
@@ -428,14 +429,19 @@ const reviewStopFile = "review-stop.json"
 // stop at the cap the line's head (the count, the trend and the verdict),
 // the cap round's findings for the writer, which the task card lists, and
 // whether the fix turn of your "go on" at its head is over (Fixed: capFix),
-// at which head the factory's checks passed it (FixedAt).
+// at which head the factory's checks passed it (FixedAt). Asked says the
+// stop raised the product questions among its findings at once, as the
+// review stage's questions (review_ask.go), and ByAnswers that your answers
+// to them are its go-on: nothing else keeps it for you.
 type reviewStop struct {
-	Cycle    int64        `json:"cycle"`
-	Why      string       `json:"why"`
-	Head     string       `json:"head,omitempty"`
-	Findings []ReviewItem `json:"findings,omitempty"`
-	Fixed    bool         `json:"fixed,omitempty"`
-	FixedAt  string       `json:"fixed_at,omitempty"`
+	Cycle     int64        `json:"cycle"`
+	Why       string       `json:"why"`
+	Head      string       `json:"head,omitempty"`
+	Findings  []ReviewItem `json:"findings,omitempty"`
+	Fixed     bool         `json:"fixed,omitempty"`
+	FixedAt   string       `json:"fixed_at,omitempty"`
+	Asked     bool         `json:"asked,omitempty"`
+	ByAnswers bool         `json:"by_answers,omitempty"`
 }
 
 // readReviewStop reads review-stop.json in dir; ok is false when there is
@@ -456,7 +462,9 @@ func (e *Engine) stopForYou(ctx context.Context, t registry.Task, cy registry.Cy
 // s.Why. s goes to the task's directory first, the cycle ends next, the
 // move comes last: a daemon that stops before the move finds the ended cycle
 // with no word to you since and makes the move then (toldOfStop), never a
-// fresh loop.
+// fresh loop. A stop that asks its product questions (s.Asked) raises them
+// as it moves the task (raiseStop): on the questions when your answers are
+// its go-on, else on s.Why with the questions open beside it.
 func (e *Engine) stopWith(ctx context.Context, t registry.Task, cy registry.Cycle, exit string, s reviewStop, because string) error {
 	s.Cycle = cy.ID
 	if err := writeJSON(filepath.Join(e.d.Layout.FactoryTaskDir(t.ID), reviewStopFile), s); err != nil {
@@ -471,6 +479,9 @@ func (e *Engine) stopWith(ctx context.Context, t registry.Task, cy registry.Cycl
 			return err
 		}
 	}
+	if s.Asked {
+		return e.raiseStop(ctx, t, s, because)
+	}
 	e.toOperator(ctx, t, s.Why, because)
 	return nil
 }
@@ -478,7 +489,8 @@ func (e *Engine) stopWith(ctx context.Context, t registry.Task, cy registry.Cycl
 // toldOfStop reports whether you were told of the loop's stop on cycle cy
 // (an alert since the cycle ended): a live task told so is one you let go
 // on, and a fresh loop starts. One not told is moved to you now, with the
-// stop's reason (review-stop.json). A stop at the cap that went on by
+// stop's reason (review-stop.json); a stop that raises its product
+// questions raises them now and waits on them (stopTold). A stop at the cap that went on by
 // itself (goOnAtCap) waits on nobody: its event and alert are written now
 // if a restart came before them (sayGoOn), and it goes on.
 func (e *Engine) toldOfStop(ctx context.Context, t registry.Task, cy registry.Cycle) (bool, error) {
@@ -495,11 +507,11 @@ func (e *Engine) toldOfStop(ctx context.Context, t registry.Task, cy registry.Cy
 		return true, nil
 	}
 	why := "the local review stopped (" + cy.Exit + ")"
-	if b, err := os.ReadFile(filepath.Join(e.d.Layout.FactoryTaskDir(t.ID), reviewStopFile)); err == nil {
-		var s reviewStop
-		if json.Unmarshal(b, &s) == nil && s.Cycle == cy.ID && s.Why != "" {
-			why = s.Why
-		}
+	switch s, ok := readReviewStop(e.d.Layout.FactoryTaskDir(t.ID)); {
+	case ok && s.Cycle == cy.ID && s.Asked: // a stop that raises its questions: a restart came before the move
+		return e.stopTold(ctx, t, s)
+	case ok && s.Cycle == cy.ID && s.Why != "":
+		why = s.Why
 	}
 	e.toOperator(ctx, t, why, "the local review stopped for you")
 	return false, nil
@@ -1302,7 +1314,7 @@ func (e *Engine) decideRound(ctx context.Context, t registry.Task, st config.Fac
 			"verdict %s): it goes on, extra round %d of %d", round, cy.N, plural(len(live)+len(questions), "blocking finding"), res.Verdict, next, extra))
 	}
 	if len(questions) > 0 {
-		if err := e.writeReviewQuestions(dir, st, questions, round); err != nil {
+		if err := e.writeReviewQuestions(dir, st, questions, round, cy.N); err != nil {
 			return false, err
 		}
 	}
@@ -1343,9 +1355,10 @@ func (e *Engine) readRound(ctx context.Context, t registry.Task, cy registry.Cyc
 		return roundRead{}, err
 	}
 	rr.roundItems = e.sortRound(seen, answered)
-	if rr.blocks && len(rr.live)+len(rr.questions)+len(rr.doubts)+len(rr.rebutted) == 0 {
+	if rr.blocks && len(rr.live)+len(rr.questions)+len(rr.doubts)+len(rr.rebutted) == 0 && (rr.decided == 0 || res.Verdict == store.VerdictBlocking) {
 		// The judge's verdict blocks with no P0 to P2 among the findings:
-		// the writer gets what it flagged.
+		// the writer gets what it flagged. A round whose blocking findings
+		// are product questions you decided blocks no more: you kept them.
 		for _, s := range seen {
 			if !s.f.Simplification {
 				rr.live = append(rr.live, s.item)
@@ -1425,8 +1438,11 @@ func (e *Engine) roundUndecided(ctx context.Context, t registry.Task, cy registr
 // roundItems are a round's findings by what they do to its loop: live ones
 // go to the writer, questions to you first, doubts (a finding reopened
 // twice) and rebutted or waived ones are told, leftovers do not block.
+// decided counts the product questions among the leftovers that you
+// answered otherwise than "change it": they blocked, and you decided them.
 type roundItems struct {
 	live, questions, doubts, rebutted, leftovers []ReviewItem
+	decided                                      int
 }
 
 // sortRound sorts the findings a round saw (seen) by what they do to its
@@ -1447,6 +1463,7 @@ func (e *Engine) sortRound(seen []seenFinding, answered map[string]string) round
 			r.live = append(r.live, item) // you said change it, and the round finds it still: the writer did not
 		case s.f.Question && answered[QuestionKey(item.Title)] != "":
 			r.leftovers = append(r.leftovers, item) // you decided it: keep it
+			r.decided++
 		case s.f.Question:
 			r.questions = append(r.questions, item)
 		case s.reg.Reopened >= 2:
@@ -1556,23 +1573,14 @@ func (e *Engine) answeredQuestions(ctx context.Context, t registry.Task) (map[st
 // has the writer change the code as the finding asks (its option's label).
 const changeIt = "change it"
 
-// writeReviewQuestions writes the product questions of round `round` as
-// the review stage's questions file (questions-<stage>.json, raised by the
-// stage), which the task's question batch reads: each the finding's title,
-// its place and body as the context, and the two ways on, none
-// recommended.
-func (e *Engine) writeReviewQuestions(dir string, st config.FactoryStage, qs []ReviewItem, round int) error {
+// writeReviewQuestions writes the product questions of round `round`
+// (cycle number n) as the review stage's questions file
+// (questions-<stage>.json, raised by the stage), which the task's question
+// batch reads (reviewQuestion).
+func (e *Engine) writeReviewQuestions(dir string, st config.FactoryStage, qs []ReviewItem, round, n int) error {
 	out := make([]QuestionFile, 0, len(qs))
 	for _, q := range qs {
-		where := q.Path
-		if q.Line > 0 {
-			where += ":" + strconv.Itoa(q.Line)
-		}
-		out = append(out, QuestionFile{Text: q.Title, Context: textx.Clip(strings.TrimSpace(strings.Join([]string{where, q.Body}, ": ")), 600),
-			Options: []registry.Option{{Label: changeIt, Means: "the writer changes the code as the finding asks"},
-				{Label: "keep it", Means: "the code stays as it is, and the finding is no defect"}},
-			Why:      "no recommendation: it is the product's call, which the ticket leaves open",
-			Evidence: fmt.Sprintf("round %d of the local review", round)})
+		out = append(out, reviewQuestion(q, round, n))
 	}
 	return writeJSON(filepath.Join(dir, roleQuestionsFile(st.Name)), out)
 }
@@ -1613,11 +1621,9 @@ func (e *Engine) fixPhase(ctx context.Context, t registry.Task, st config.Factor
 		if len(roles) == 0 {
 			return false, e.stageFailed(ctx, t, needsYou{"no stage of the " + t.Kind + " kind writes the change: the local review has no writer to fix it"})
 		}
-		var live []string
-		for _, i := range rf.Findings {
-			if !i.Question {
-				live = append(live, i.ID)
-			}
+		live, err := e.liveIDs(ctx, t, rf)
+		if err != nil {
+			return false, err
 		}
 		turn := config.FactoryStage{Name: st.Name, Type: config.FactoryStageAgents, Roles: roles, End: config.FactoryEndProof, Prompt: ReviewFixPrompt}
 		if done, err = e.runTurn(ctx, t, turn, agentsTurn{review: &reviewTurn{n: cy.N, reviewed: cy.HeadBefore, live: live}}); err != nil || !done {
@@ -1625,6 +1631,27 @@ func (e *Engine) fixPhase(ctx context.Context, t registry.Task, st config.Factor
 		}
 	}
 	return false, e.closeFix(ctx, t, cy, rf)
+}
+
+// liveIDs are the ids of round rf's findings that need the writer's fix
+// (reviewTurn.live): every one but a product question, and a product
+// question you answered "change it" (changeIt), whose change the writer
+// owes as it owes any fix; one you answered otherwise stays as it is.
+func (e *Engine) liveIDs(ctx context.Context, t registry.Task, rf ReviewFile) ([]string, error) {
+	var answered map[string]string
+	var live []string
+	for _, i := range rf.Findings {
+		if i.Question && answered == nil {
+			var err error
+			if answered, err = e.answeredQuestions(ctx, t); err != nil {
+				return nil, err
+			}
+		}
+		if !i.Question || strings.EqualFold(strings.TrimSpace(answered[QuestionKey(i.Title)]), changeIt) {
+			live = append(live, i.ID)
+		}
+	}
+	return live, nil
 }
 
 // fixDone reports whether a fix turn of round rf passed: an attempt of the

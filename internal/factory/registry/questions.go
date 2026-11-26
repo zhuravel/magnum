@@ -302,6 +302,21 @@ func (r *Registry) ShowQuestionsAt(ctx context.Context, taskID int64, rev int, a
 	return nil
 }
 
+// RecommendQuestion gives question id, while it is open and recommends
+// nothing, a recommendation formed after it was asked: option (an index
+// into its options; -1 for none) and why (the reason, or why there is
+// none). ok is false when the question is answered, voided or recommends
+// already: an answer given before the recommendation stands, untouched.
+func (r *Registry) RecommendQuestion(ctx context.Context, id int64, option int, why string) (ok bool, err error) {
+	res, err := r.db.ExecContext(ctx, "UPDATE questions SET recommended = ?, why = ? WHERE id = ? AND state = ? AND recommended < 0 AND "+
+		"? < COALESCE(json_array_length(options_json), 0)", option, why, id, QuestionOpen, option)
+	if err != nil {
+		return false, fmt.Errorf("recommend question %d: %w", id, err)
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
+}
+
 // FlagQuestion records the operator's verdict on question id: needless, needed
 // or unclear, with the reason in words. A later flag replaces an earlier one. A
 // missing question is ErrNotFound.

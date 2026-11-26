@@ -601,7 +601,10 @@ func (e *Engine) recordAnswer(ctx context.Context, t registry.Task, q registry.Q
 // its open questions now say: to work when none is open, else on whom it
 // waits for them (questionsWait), without a second alert. Your answers end
 // the wait after a failure of its stage (retryLater), as a retry does: the
-// tick they kick runs it.
+// tick they kick runs it. The last answer to the product questions of a
+// stop of the local review whose answers are its go-on lets the task go on
+// as your retry does (goOn), whoever gave it (answersGoOn: you, or a
+// colleague you asked one of them of in Jira, whose answer you gave).
 func (e *Engine) afterAnswers(ctx context.Context, t registry.Task) error {
 	delete(e.lastFail, t.ID)
 	cur, err := e.reg.TaskByID(ctx, t.ID)
@@ -616,6 +619,15 @@ func (e *Engine) afterAnswers(ctx context.Context, t registry.Task) error {
 		return err
 	}
 	open = e.holding(cur, open)
+	if len(open) == 0 {
+		on, err := e.answersGoOn(ctx, cur)
+		if err != nil {
+			return err
+		}
+		if on { // the last answer to a stop's product questions is its go-on, as your retry
+			return e.goOn(ctx, cur, "your answers to the stop's product questions let it go on")
+		}
+	}
 	state, who, what := registry.TaskActive, "", ""
 	because := "your answers"
 	if len(open) > 0 {

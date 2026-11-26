@@ -119,6 +119,11 @@ type Runtime interface {
 	PaneFocus() runtime.PaneFocus
 	Workspaces(ctx context.Context, t registry.Task) ([]string, error)
 	Talk(ctx context.Context, t registry.Task, prompt string) (pane string, err error)
+	// Ask starts a role for one turn beside the task's liaison and sends it
+	// prompt; EndAsk parks it (recommend.go), or, while you are in its pane,
+	// parks nothing and says so (agents.ErrHumanActive).
+	Ask(ctx context.Context, t registry.Task, role config.Role, prompt string) (pane string, err error)
+	EndAsk(ctx context.Context, t registry.Task, role string) error
 	StartFixer(ctx context.Context, f runtime.FixerStart) (runtime.FixerTurn, error)
 	ResumeFixer(ctx context.Context, f runtime.FixerResume) (runtime.FixerResumed, error)
 	PromptFixer(ctx context.Context, f runtime.FixerStart) (runtime.FixerTurn, error)
@@ -142,6 +147,9 @@ type Runtime interface {
 	// GuardFixers gives the runtime the engine's check that every fixer
 	// start, resume, compaction and prompt asks first (New: fixerMay).
 	GuardFixers(g runtime.FixerGuard)
+	// GuardAsks gives the runtime the engine's check that Ask asks before it
+	// starts a role (New: askMay).
+	GuardAsks(g runtime.AskGuard)
 	Wake(ctx context.Context, ev agenthooks.Event)
 	WaitWakes()
 	Ended() <-chan struct{}
@@ -657,8 +665,16 @@ type Engine struct {
 	fixNotes map[int64]string
 	// codexAsks are the requests to flag a PR that could not be written,
 	// said once while it fails: a PR work's ("work:<id>", askCodexFlag) and
-	// a task's (its effect's key, sendCodexAsk; codex_off.go).
+	// a task's (its effect's key, sendCodexAsk; codex_off.go); and a refused
+	// round's mark that could not be written after its loop ended
+	// ("unmarked:<id>", unmarked), said once until a mark is written.
 	codexAsks map[string]bool
+	// flagAsked are the PR works whose refused agent's mark the registry
+	// did not take, each with the id of the request this daemon wrote
+	// magnum to flag the PR meanwhile (askUnmarked): once per daemon start,
+	// since no mark holds the id; the mark, once written, takes it
+	// (markCodex).
+	flagAsked map[int64]int64
 	// fixParkOwed are the PR works whose loop record owes the park of the
 	// fixer its loop's end could not park (fix_park.go), filled from the
 	// records once after a start (fixParkScanned).
@@ -679,6 +695,11 @@ type Engine struct {
 	// (talkRequest); talkMu guards the set.
 	talkMu  sync.Mutex
 	talking map[int64]bool
+	// askFails are the Ask calls of a recommendation turn that failed, by
+	// task (recommend.go), and asking the tasks whose Ask runs; talkMu
+	// guards both.
+	askFails map[int64]error
+	asking   map[int64]bool
 
 	// agentRuns are the agents stages' attempts in progress, by task
 	// (runAgents): the loop's own, rebuilt from the registry after a
@@ -908,6 +929,7 @@ func New(d Deps) *Engine {
 		fixRuns:       map[int64]*fixRun{},
 		fixNotes:      map[int64]string{},
 		codexAsks:     map[string]bool{},
+		flagAsked:     map[int64]int64{},
 		fixParkOwed:   map[int64]bool{},
 		autofixNoRole: map[int64]bool{},
 		statusErrs:    map[int64]bool{},
@@ -955,6 +977,7 @@ func New(d Deps) *Engine {
 	d.Scratch.SetWork(e.spaceWork) // scratch.go: the removals of its agents managers' space
 	if d.Runtime != nil {
 		d.Runtime.GuardFixers(e.fixerMay) // codex_off.go: no fixer of a kind off its PR's work starts, whoever asks
+		d.Runtime.GuardAsks(e.askMay)     // codex_off.go: no role Ask starts is of a kind off its task's work
 	}
 	return e
 }
@@ -1353,7 +1376,10 @@ func (e *Engine) Tick(ctx context.Context) error {
 		}
 	}
 
-	e.repairQASchema(ctx, tasks) // qa_schema.go: the first tick's go-on of the tasks QA stopped on a copy behind the code's migrations
+	// qa_schema.go: the go-on, once, of each task QA stopped on a copy behind
+	// the code's migrations, listed at a start's first tick: that tick or a
+	// later one, once it read the task's copy, lets it go on.
+	e.repairQASchema(ctx, tasks)
 	e.handleRequests(ctx)
 	if herdrUp {
 		e.fixLane(ctx) // fix_lane.go: the fixes of your PRs, after their requests
@@ -1375,6 +1401,7 @@ func (e *Engine) Tick(ctx context.Context) error {
 		if tasks, err = e.reg.Tasks(ctx); err != nil { // the requests may have moved some
 			return fmt.Errorf("factory tick: %w", err)
 		}
+		e.raiseOldStops(ctx, tasks) // review_ask.go: a stop an older build made, its product questions never raised
 		lt := live(tasks)
 		for _, t := range lt {
 			if e.draining.Load() { // the task in progress ended its pass; the next daemon advances the others
@@ -1407,6 +1434,9 @@ func (e *Engine) Tick(ctx context.Context) error {
 				e.endHeld(id, now)
 			}
 		}
+	}
+	if fresh, err := e.reg.Tasks(ctx); err == nil { // the passes may have raised questions: read again
+		e.formRecommendations(ctx, fresh) // recommend.go: the local review's product questions with no recommendation
 	}
 	e.jiraComments(ctx, tasks) // the Jira comment of each task's milestone, in shadow: a file in its folder
 	e.trackJira(ctx, tasks)    // a batch off the loop reads the issues, with what the intake's tries left of the tick's Jira budget
@@ -1629,6 +1659,13 @@ func (e *Engine) observe(ctx context.Context) {
 			e.Kick()
 			continue
 		}
+		if ev.Kind == runtime.EventRefused && ev.Surface == runtime.SurfaceLiaison {
+			// A turn on the task's liaison's row (a recommendation's): the task's refusal, as a stage agent's, never a
+			// run of its stage; the next tick ends the turn (recommend.go: turnOff).
+			e.codexRefused(ctx, ev)
+			e.Kick()
+			continue
+		}
 		e.inbox[ev.TaskID] = append(e.inbox[ev.TaskID], ev)
 		if box := e.inbox[ev.TaskID]; len(box) > maxInbox {
 			e.inbox[ev.TaskID] = box[len(box)-maxInbox:]
@@ -1649,8 +1686,9 @@ func (e *Engine) observe(ctx context.Context) {
 	}
 }
 
-// codexRefused marks the task of a refused Codex role never for Codex again
-// (Task.CodexNever), at once and in the registry, so no restart and no stage
+// codexRefused marks the task of a refused Codex role (a stage's, or a
+// turn's on the task's liaison's row: a recommendation's, SurfaceLiaison)
+// never for Codex again (Task.CodexNever), at once and in the registry, so no restart and no stage
 // lets Codex back on it: a cybersecurity or abuse warning is never retried
 // (the account is at stake). The update sets the mark in whatever state the
 // task is (no state to compare: the task may move meanwhile), with a

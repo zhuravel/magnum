@@ -20865,6 +20865,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
     and such an approval gives no line; a read that fails gives none either, as a file list Magnum cannot read
     does, with a warning. Test, failing first: TestAnApprovalThatStandsOnTheHeadKeepsTheReviewSilent (an
     approval of the head being posted, then standing: no line; once withdrawn, the workflows line again).
+  - A row pins that a failed read of Magnum's approvals keeps the review's line out (the review of the merge of
+    explainapproval, P3-C): with `approvalStandsOn` answering false on a failed read, the whole engine package
+    passed, though the entry above says a read that fails gives no line. TestAFailedReadOfMagnumsApprovalsKeepsTheReviewSilent:
+    a workflows head's re-review decides alice's line; with the registry's approvals unreadable it decides none
+    and logs a warning; once they read again, the line is back. Test only.
 - **A PR of more than 100 files is read whole** (2026-11-26; amends "The judge knows the related PRs", whose
   cost note of 2026-10-06 left a longer list cut). The operator asked why a colleague's PR of 127 changed files
   with a clean review was not approved: Magnum refused it for good, "Magnum cannot tell whether it changes the
@@ -35526,6 +35531,251 @@ skill versions); people add theirs to the sections before it, at the end of the 
     still said behind. TestARunThatReloadedBootsOnceMoreWithNoSecondReload: a `reset_db` that exits 0 and loads
     nothing, two boots that end before they answer: one reload, two boots, QA unavailable naming the reload.
     Test only.
+  - The live repair takes no task whose QA run already reloaded (the review of the merge of qaschema, P3-A).
+    `qaSchemaCandidate` read only the wait's words, the boots spent and the mark, and a failed boot after a reload
+    that loaded nothing still waits on QA's words for a server that ended before it answered (with the reload's
+    note), so after a daemon restart the repair let such a task go on and its fresh run ran `reset_db` again:
+    minutes and the copy's development data, which the one reload per run bounds within a run, for a stop that is
+    no stop "QA sent to you before this". Now a candidate's newest run has no reload, neither ran (`reset_db`) nor
+    due (`reset_db_due`). Test, failing first: TestARunThatReloadedThenStoppedStaysNeedingYouAfterARestart (a run
+    whose reload loaded nothing, two boots that end before they answer, a restart and three ticks: the task still
+    needs you, no read, no mark, one reload in all).
+  - A row pins that a task you let go on drops off the repair's list (the review of the merge of qaschema, P3-B):
+    with the drop of a task that no longer qualifies cut (`repairQASchema`'s `!ok ||`), the whole factory package
+    passed, and such a task stayed listed while its reads failed, so when it later needed you for another cause
+    the repair read its copy behind and let it go on. TestATaskYouLetGoOnDropsOffTheRepairsList: the first tick
+    lists the task and its read fails, you retry it, its next QA run sends it to you on a server that never
+    answers, MySQL answers and the copy reads behind: three ticks leave it needing you, with no go-on and no mark.
+    Test only.
+- **A stop of the local review shows its product questions at once, and your answer is its go-on** (2026-11-25, the
+  operator: "what kind of weird UI is that that I need to go retry something instead of it clearly showing me
+  questions that it needs answered"). A task's 8th round ended with 3 P2s, one of them the judge's product question.
+  `questionsOpen` made the round limit's stop unsafe, the task waited on a long line, and the question reached him
+  only after `r` (`capFix` wrote it, `fixPhase` raised it). This amends the round limit's entries above ("your retry
+  asks it first") and the cap's ("any other stop is for you", for its product questions).
+  - *The raise.* A stop for you whose round has product questions open (`endAtRound` at the round limit and at your
+    end, `stopAtCap` at the cap) writes them as the review stage's questions, as a round that goes on does
+    (`writeReviewQuestions`, the same file and fields), and `stopWith` raises them as it moves the task
+    (`raiseStop`: `askQuestions`, one revision). `review-stop.json` says so (`asked`). At the cap a safe stop with
+    `cap_go_on` above 0 already went on by itself and raised them on its next pass (`goOnAtCap`, `capFix`); so the
+    cap hid them behind `r` only with `cap_go_on = 0` or on a stop that is not safe for another reason, and both raise
+    them now. A daemon that stops between the cycle's end and the raise raises them at its next pass (`toldOfStop`,
+    `stopTold`).
+  - *The go-on.* When nothing but the questions keeps the stop for you (`unsafeWhy` finds nothing:
+    `review-stop.json`'s `by_answers`), the task waits on them (`you: 1 product question from the local review's last
+    round`, `stopQuestionsWhat`, one of `questionsWaitRe`'s waits), and the last answer lets it go on through your
+    retry's own transition (`goOn`, which `retryTask` and the live repair of a QA stop above call too; no retry
+    input is recorded: your answers are).
+    The pass after it is the retry's: `toldOfStop` finds the alert of the questions' wait, `capFix` hands the round's
+    findings to the writer (asking nothing again: the stop wrote them, and `askQuestions` asks no question twice),
+    `fixPhase`, the writer's turn, `closeFix`. At the round limit exactly one round follows (its cycle is at or past
+    `max_rounds`, so `endAtRound` decides: a safe stop passes with what is left under KNOWN, any other stops for you
+    again); after your end, one round too, which your end ends (your end stays in force: "The stop's questions after
+    their review" below); after the cap, a fresh loop. `capFix`'s event named "a fresh loop" at the round limit too; it
+    now names what follows (`goOnAfter`: `before one round that reviews the fix, which the round limit ends`), and
+    `your answers let the loop go on` when they did. With `cap_go_on = 0` a stop safe but for its questions goes on
+    by your answers too: the questions are all it asks of you, and your answers are your act.
+  - *`change it` and `keep it`.* The writer's fix turn owed a commit only for the findings that were not questions
+    (`reviewTurn.live`); a question you answered `change it` is now among them (`liveIDs`), so a turn that commits
+    nothing for it gets the fix turn that asks for the commit. A round whose only blocking findings are questions
+    you answered otherwise read as "the verdict blocks with nothing flagged" and handed them to the writer as
+    findings; such a round blocks no more (`roundItems.decided`), and what you kept is left for the card.
+  - *A stop unsafe for another reason too* (a P0 or P1, a blocking verdict, a finding declined) raises its questions
+    at once and keeps its own line as the wait: your answers do not move it (`afterAnswers` moves only a wait on
+    questions), the task card's WAITING FOR says `answer 1 product question first (enter opens them), then the stop:
+    …; your answers alone do not lift it: after them, r lets the writer fix the findings, then …` and, once they are
+    answered, `its product questions are answered: r lets …`. No card of the stops framework was added: the stop's
+    remaining decision is your retry (or `S`, `x`), keys the card has.
+  - *The card.* A stop whose answers are its go-on keeps its findings on the task card under WAITING FOR (`capStop`
+    takes either wait), headed `1 product question from the local review's last round; your answer is the go-on: the
+    writer fixes the findings, then one round that reviews the fix, which the round limit ends`. Home's row moves
+    `answer 1 question`, and `enter` opens the question card.
+  - *Older stops.* A stop an older build made (`asked` unset, the task still on its line, its question findings none
+    of which the task asked) gets them raised on the first tick (`raiseOldStops`, before the live tasks advance): on
+    its questions when its loop and round say nothing else keeps it (`unsafeWhy`), else beside its line, with one
+    event and, for a wait that moved, one alert. The mark and the questions, once open or answered, raise nothing
+    again; a task retried and answered before the build (its stop fixed, or its wait moved) is left alone.
+  - *The sidebar token* named a wait by `alertShort`'s kind (`needs you: questions`) or a 40-rune clip of a stop's
+    long line. "blocked" is no word of the factory's for a copy: `magnum factory status` prints no copy line (only
+    `--json` has `copy`), and the word is herdr's own status of the agent in the task's workspace. The token now
+    names the task and its wait as home's narrow row does (`needs you: PR-12345: 1 product question`,
+    `sidebarWait`); the toasts keep `alertShort`, whose kinds `alertStands` compares.
+  Tests, failing first: `TestAStopAtTheRoundLimitAsksItsProductQuestionAtOnce` (mutant: today's stop),
+  `TestTheAnswerToAStopsProductQuestionIsItsGoOn` (mutants: the answer stored and the task still waiting; `capFix`
+  raising the questions again; today's words), `TestAQuestionAtTheCapWithNoGoOnsIsAskedAtOnce` (mutant: the cap path
+  unchanged), `TestAStopWithAP1AndAProductQuestionAsksItAndStillWaitsForYourRetry` (mutant: answered, then active),
+  `TestAChangeItAnswerAtAStopIsTheWritersAndKeepItIsLeftForTheCard` (mutant: the answers ignored),
+  `TestAStopOfAnOlderBuildRaisesItsQuestionOnTheFirstTickOnce` (mutants: no repair; raised every tick) and
+  `TestTheSidebarTokenNamesTheTaskAndWhatWaitsOnYou` (mutant: today's clip) in internal/factory.
+  `TestAnOpenProductQuestionAtMaxRoundsWaitsOnYou` keeps the unsafe stop and no summary, not the retry.
+  No migration, no new key.
+  - *The whole question* (the operator's screenshot of the live card: "I don't see a full question, it's
+    truncated"). `writeReviewQuestions` joined the place and the body with `: ` and clipped the context at 600
+    runes, so the title showed three times (the list, the heading, the body's own `**[P2] <title>**`), the card
+    flattened the context to one line and cut it after two. A question from a finding (`reviewQuestion`) now keeps
+    the place on a line of its own and the whole body without its title line (`findingBody`), bounded at 16 KB
+    (`questionContextMax`, far past a real finding: the judge keeps a comment under 150 words besides a reproduction
+    of about 25 lines), a cut one saying so and naming `review-<n>.json`; its evidence names that file. The card
+    keeps the context's lines (`cleanInput`), draws markdown as text (`readableLines`: no `**` or heading signs, a
+    fenced block indented two cells and cut into the width, a blank line between paragraphs; the screen had no
+    renderer of a finding's body: its cards show titles), drops a title the context repeats and splits an older
+    build's `path:line: <title>` head (`questionContext`), and draws no list of one question (the header says `1 of
+    1`). Nothing is clipped: a text longer than the pane scrolls with `pgdn`/`ctrl+d` and `pgup`/`ctrl+u` (half the
+    pane), between a line `3 lines above · pgup` and one `12 more lines below · pgdn reads on`, the options in view,
+    the hint `pgdn pgup read on` added to the card's own. Rejected: the pager (`e`), which needs a file the screen
+    does not write, and drops the card's options from view.
+  - *The recommendation from the Fix* ("I don't see recommended answer"). A finding whose Fix names one change and
+    does not end with `This is the author's call.` recommends `change it`, its why the Fix's first sentence on one
+    line (`fixRecommendation`); one that ends so, or has no Fix, recommends nothing and says why, once: the card
+    drew `no recommendation: no recommendation: it is the product's call…`, and it now drops a reason's own
+    `no recommendation:` prefix, which an older question keeps.
+  - *The header* said `coding starts after this answer` at the local review. `QuestionCard.After` now names what
+    goes on at the task's stage (`questionsAfter`): after a gate the next stage starts (`coding starts`), the local
+    review goes on (`the local review goes on`), any other stage goes on; empty keeps `coding starts`.
+  Tests, failing first: `TestAQuestionFromAFindingKeepsTheWholeFinding` (mutant: today's 600-rune clip),
+  `TestAFindingsFixRecommendsChangeIt` (mutant: none derived), `TestTheQuestionCardNamesWhatGoesOnAfterTheAnswersAtItsStage`
+  in internal/factory; `TestTheQuestionCardDrawsTheWholeFindingAsText` (mutant: today's two-line clip),
+  `TestALongQuestionScrollsOnAShortPane`, `TestPgdnScrollsTheQuestionCard`, `TestTheQuestionCardSaysWhatGoesOnAfterTheAnswer`
+  (mutant: today's words) and `TestNoRecommendationSaysItsReasonOnce` (mutant: today's line) in internal/tui.
+  - *The formed recommendation.* A product question of the local review with no recommendation from its finding
+    (an author's call, no Fix) gets one formed by one short turn of a role that holds the task's context and did
+    not write the code under review: the first role of the kind's report stage (the planner), else its writer, as
+    the task runs it (`Runtime.RunsAs`: a Codex role's fallback on a task Codex never works on). The turn runs
+    beside the task's liaison (`Runtime.Ask`: its row and workspace, the task's folder as the working directory, a
+    fresh session of the role, its prompt `factory-recommend.md` sent once), so it needs no copy and claims none (a
+    stop keeps the task's copy anyway); the role reads `recommend-questions.json` and the copy, writes
+    `recommendations.json`, and is parked after (`EndAsk`). One turn takes every such question of the task, at
+    most 10 minutes, no retry; `recommend.json` keeps each turn (its questions, its role, its times, its outcome),
+    so a question gets one turn over the task's life and a restart asks nothing twice (a turn recorded while a talk
+    ran, or before a restart cut its ask, is asked once its begin event is missing). Each recommendation it gives
+    an open question becomes the question's (`registry.RecommendQuestion`, only on an open question that has
+    none: an answer given before it stands). The question shows at once: the card says `recommendation: forming
+    (fx-judge, up to 10 minutes)` (`CardQuestion.Forming`) and takes an answer, then the recommendation and its
+    why, or `no recommendation: fx-judge gave none within 10 minutes`. Since `writeReviewQuestions` is shared, a
+    round's questions that goes on get the same. The tick's pass runs after the stages', on the tasks read again,
+    so a stop's questions get their turn in the tick that raised them; a drain begins none. Rejected: the writer's
+    next fix turn (it comes after the answers), and a turn of an attempt (`runTurn` needs the task live, and its
+    attempt would count as the review stage's fix). The turn honors the task's Codex mark, and, since the merge
+    with codexflag, codexflag's one check (the entry below). Tests, failing first:
+    `TestAFormedRecommendationReachesTheCard` (mutant: no turn),
+    `TestARecommendationNoneWithinItsBoundSaysSo` (mutant: the card waits for it),
+    `TestAnAnswerBeforeTheRecommendationStands` (mutant: the answer overridden) in internal/factory;
+    `TestTheCardSaysARecommendationIsForming` in internal/tui. No migration: the questions' `recommended` and `why`
+    columns hold it.
+- **The recommendation turn honors the Codex flag** (2026-11-25, the merge of the stop's questions with codexflag;
+  amends "The factory never runs Codex on a PR magnum flagged" and the formed recommendation above). The short turn
+  that forms a product question's recommendation (`Runtime.Ask`: the kind's planner, `fx-judge` by default, on the
+  task's liaison's row) is an agent start on a task's work, and before the merge it went only by the task's own
+  mark (`RunsAs`: a Codex role's `codex_fallback`), never by the PR's flag; its Codex refusal reached no one, since
+  the observe pass settled a turn on a liaison's row with no look at its screen.
+  - *The check.* The turn goes through codexflag's one check, with the role as the task runs it: `askOff` (RunsAs,
+    then `taskOff`: Codex on a task marked never for Codex, or a kind off a PR the task is tied to, each of its
+    `pr_links` rows, PR works and its published PR read through `prOffOf`: magnum's flag, the factory's mark on the
+    PR's work, another task's mark). A role so off starts no turn: the turn is recorded ended (`recommend.json`,
+    outcome `off`) and the card says `no recommendation: fx-cause is off for this task (it runs on Codex, which never
+    works on PR-12345 again, and [factory] codex_fallback names no role for it)`, or, for a PR's flag, `(it runs on
+    Codex, and example/shop#7 is flagged (Codex flagged · judge claude-judge): Codex never works on it again;
+    magnum's flag keeps it off (…))`, once; a question still gets one turn over its task's life. A Codex role whose
+    PRs' flags cannot be read waits (no turn this tick, said once in the task's events), as codexflag holds Codex
+    work; a Claude role goes on. A turn in flight whose role goes off since (`turnOff`, at each settle) ends at once
+    with the same words and its session is parked, never waiting out its 10 minutes. The runtime's Ask asks the
+    engine's check last (`GuardAsks`, `askMay`, wired by `New` as `GuardFixers` is), so a caller that forgets the
+    first runs no off kind: a refusal there ends the turn with its words, a wait starts nothing.
+  - *A refusal of the turn.* A Codex session on a liaison's row whose screen after its prompt shows a refusal
+    (`liaisonCompleted`) is its task's refusal, as a stage agent's: the runtime notes it (`RunsAs` falls back at
+    once), quits the session and reports `EventRefused` on `SurfaceLiaison`, which the engine hands to
+    `codexRefused` and never to the task's stage: the task is marked never for Codex and magnum is asked to flag each
+    PR it is tied to, once per task and PR (`askTaskFlags`), and the next tick ends the turn (`turnOff`). This covers
+    the liaison's own turns too; a Claude session on the row is read as before.
+  Tests, failing first: `TestARecommendationRoleOffForTheTaskStartsNoTurn` (mutant: the turn starts),
+  `TestACodexRefusalOfTheRecommendationTurnMarksTheTaskAndAsksForItsPRsFlags` (mutants: the liaison's refusal not
+  handed to `codexRefused`; no `turnOff` at the settle), `TestTheEngineGuardsTheRuntimesAsks` (mutant: `New` wires no
+  check) in internal/factory; `TestAskAsksTheEnginesCheckFirst` (mutant: Ask asks no check) and
+  `TestACodexRefusalOfAnAskedTurnIsItsTasksRefusal` (mutant: today's settle of a liaison's turn) in
+  internal/factory/runtime. No migration, no new key; `runtime.AskGuard` and `Runtime.GuardAsks` are new
+  (docs/API.md).
+- **The stop's questions after their review** (2026-11-26, the review of the stop's questions and their recommendation
+  turn, P3-1 to P3-4, the operator's answer to its P3-5, and two Codex items of the review of "The factory resolves
+  people's reviews", with which they merged; amends the two entries above and the ones each bullet names).
+  - *The planner's own reason.* A planner that declines to recommend an answer writes its reason
+    (`factory-recommend.md` asks it to say what you must decide), and the question keeps it
+    (`registry.RecommendQuestion`), but the card put the turn's count over it (`no recommendation: fx-judge
+    recommended an answer to 0 of 1`). The turn now records the questions its role answered, an option or a reason
+    for none (`recommend.json`'s `gave`), and the card shows the turn's words only on a question the turn did not
+    answer (its bound, a failure, a role off the task). Test, failing first:
+    `TestAPlannersReasonForNoRecommendationReachesTheCard` (mutant: the turn's words over every question it gave
+    none) in internal/factory.
+  - *The go-on's cleanup.* The last answer went on through `goOn` only while the task waited on you; with the branch
+    cut the plain move to work still went on (`toldOfStop` counted the stop as told), so no row held it, and an
+    answer of a colleague you asked the question of in Jira (the task waits on them, `a question in Jira`; you give
+    their answer with `magnum factory answer`) took that plain move. Both now go on through `goOn`
+    (`answersGoOn`: the wait on you names the stop's questions, or the task waits in Jira at its review stage on a
+    stop of its newest cycle whose answers are its go-on, not fixed), which moves a waiting task as well as one that
+    needs you, so its cleanup is the retry's: the stops' questions closed, and the loop's memory of the task's
+    panics, failures, agents' run and checks dropped. Test, failing first:
+    `TestTheAnswersGoOnIsTheRetrysWhoeverAnswered` (a panic before the stop and one after the go-on; mutants: the
+    branch cut, for both; the wait on you alone, for the colleague's answer) in internal/factory.
+  - *The planner's pane you are in.* `EndAsk` parked nothing while you were in the planner's pane and answered
+    nil, so `settleRecommend` marked the turn parked with its session live; the next turn of that role then met a
+    live session whose first prompt went out, `Ask` sent nothing (a session's first prompt goes once), and the card
+    said the role gave none within 10 minutes. `EndAsk` now says so (`agents.ErrHumanActive`): the turn stays the
+    newest and unparked, the settle tries the park at each tick without a warning, no later turn begins before it,
+    and once you left the session is parked and a later turn starts afresh with its prompt. Test, failing first:
+    `TestAnAskedTurnYouAreInIsParkedOnceYouLeftAndTheNextGetsItsPrompt` (mutant: today's nil) in
+    internal/factory/runtime. `Runtime.EndAsk`'s doc changes (docs/API.md).
+  - *Markdown in code.* `readableLines` dropped every `**` and `__` and every `#` that led a line, so `` `__init__` ``
+    read `init` and `#123 is open` read `123 is open`. It now drops them only outside a code span (a run of
+    backticks to the next run of as many: `plainLine`), keeps a `__` between two letters or digits (`snake__case`),
+    and drops a line's `#`s only as a heading's (one to six and a space, or alone); a fenced block's lines were kept
+    already. Test, failing first: `TestTheCardsTextKeepsWhatCodeHoldsAndANumberSign` (rows for a code span, a
+    double-backtick span, a number sign and a word's underscores fail on today's; a code block and a heading are
+    guards; mutant: today's) in internal/tui.
+  - *Your end stays in force across its stop* (the operator's answer of 2026-11-26 to the review's P3-5; amends
+    "The local review stops at a round limit, and `magnum factory finish-review` ends it now": "the stop for you
+    that an operator's end leaves takes the cap's paths"). After your end (`S`) stopped for you at a round's end (a
+    product question open, or any other unsafe stop), its go-on had the writer fix the round's findings and then
+    started a fresh loop, as after the cap: `endAtRound` answers your request at the stop and drops it, so the
+    round after the fix had no end to meet. Now the stop's end record decides it: `review-end.json` holds your end
+    at that cycle, not safe and not between rounds, and the task's round right after it, the one that reviews the
+    fix (or a head since), ends the loop by your end again (`endInForce`, read by `endBy` after a request of yours
+    and before the limit), as the round past the limit does at the round limit: a safe stop passes the stage with
+    what is left under KNOWN (`ended_by_you`), any other stops for you again, and its go-on gives the writer's fix
+    and one round again. A clean round there gets no second opinion (`secondHeld`). No new `S` is needed. The words
+    follow: `capFix`'s event and the task card's WAITING FOR say `one round that reviews the fix, which your end
+    ends` (`stopEnded`), never a fresh loop. Your answers and your retry go on alike: the end stays in force
+    whichever lets the loop go on. Your end between rounds (`endHeld`) is unchanged: the writer fixed already, no
+    product question can be open, and your retry starts a fresh loop. Test, failing first:
+    `TestYourEndStaysInForceAcrossTheFixOfItsStop` (your end while round 1 runs, a P2 and a product question; keep it;
+    the writer fixes the P2; round 2 finds another P2 and passes the stage, `ended_by_you`; mutant: a fresh loop,
+    today's) in internal/factory.
+  - *A refused round's mark without its loop* (resolvereviews' fix round, its concern 3, before dispatch; the account
+    rule; amends "A refused round whose mark the registry does not take decides nothing" in "The factory resolves
+    people's reviews"). While the registry did not take a refused fix round's mark, the round stayed undecided only
+    as long as its loop lived: your stop or `magnum abort` (both the factory's `stopFix`) and any other end of the
+    loop (`endFixLoop`) closed the round's review cycle as yours (`stopFixRound`), and nothing tried the mark again,
+    so a later loop could run Codex on the PR. The end now tries the mark first (`markEnded`: the open round's result
+    a refusal, the work unmarked); one the registry still does not take leaves the round's cycle open, said once
+    (`fix.codex_mark`). Each tick (`codexPass`, first: `markRefusedRounds`) reads the open review cycles of PR works
+    whose loop does not tend them (`tendsRound`: a loop at that round decides it, `refusedLocal` marking it) and
+    whose result is a refusal, writes the mark of each work with none, every tick until the registry takes it, and
+    then ends the cycle as the stop would have (`operator`). The open cycle is the evidence and goes with the mark,
+    so a mark lifted later (magnum's flag ruling, `magnum codex-flag clear`) is never written again from that round.
+    A stop that finds a refused round's result undecided with the registry working marks it at once, where it lost
+    the refusal before. Test, failing first: `TestARefusedRoundYouStoppedIsMarkedOnceTheRegistryTakesIt` (the mark
+    fails, you stop the loop, magnum takes no request; once the registry takes it the work is marked, the cycle
+    ends, and the next loop's round runs no Codex; mutant: today's stop) in internal/factory.
+  - *Magnum asked while the mark fails* (resolvereviews' fix round, its concern 2; amends the same bullet's "no
+    request"). While the registry did not take the mark, magnum was not asked to flag the PR, since the request's id
+    had no mark to live in, so a push of yours or a hand request could start a magnum round with Codex meanwhile. Now
+    a mark that fails (`refusedLocal`, `markEnded`, a refused fixer's `workRefused`) asks magnum to flag the PR once
+    per daemon start (`askUnmarked`): the request's id lives in the daemon's memory (`flagAsked`), so the ticks while
+    the mark fails ask nothing more, a request that cannot be written is said once and asked again at the next tick,
+    and the next daemon asks once more, which is harmless as magnum keeps a PR's first flag. The mark, once the
+    registry takes it, keeps that request's id (`markCodex`), so `tendCodexMarks` reads its answer and no request
+    follows. Tests, failing first: `TestAMarkThatFailsAsksMagnumToFlagThePROncePerDaemon` (one request while the mark
+    fails over four polls, one more after a restart, none once the mark keeps the second's id; mutants: no request;
+    a request each tick) in internal/factory; `TestARefusalWhoseMarkIsNotTakenRunsNothingAgain` now wants magnum asked
+    while the mark fails, none taken while magnum refuses.
 
 ## Learned rules
 

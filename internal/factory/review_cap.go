@@ -74,29 +74,42 @@ func highPriority(res evalrun.LocalResult) bool {
 // fixing round's do, for the fix turn of your "go on" at its head (capFix),
 // and you get the count (doubts among it), the trend of the loop's blocking
 // and P1 counts, the judge's verdict and the findings, on the NEEDS YOU line
-// and, from review-stop.json, the task card.
+// and, from review-stop.json, the task card. Its product questions are
+// raised at once, and a stop safe but for them (capSafe: one that cap_go_on
+// 0 keeps for you) goes on by your answers.
 func (e *Engine) stopAtCap(ctx context.Context, t registry.Task, st config.FactoryStage, cy registry.Cycle, loop []registry.Cycle,
 	res evalrun.LocalResult, live, questions, doubts []ReviewItem) error {
+	dir := e.d.Layout.FactoryTaskDir(t.ID)
 	head := func() string {
-		return capHead(e.d.Layout.FactoryTaskDir(t.ID), loop, res, len(live)+len(questions)+len(doubts))
+		return capHead(dir, loop, res, len(live)+len(questions)+len(doubts))
 	}
-	return e.stopOnFindings(ctx, t, st, cy, slices.Concat(live, questions), head, registry.ExitCap, "the local review's cap")
+	return e.stopOnFindings(ctx, t, st, cy, len(loop), live, questions, head, registry.ExitCap, "the local review's cap", capSafe(dir, loop, res))
 }
 
-// stopOnFindings stops the loop for you on cycle cy with exit (stopWith):
-// its findings for the writer, items, go to review-<n>.json, as a fixing
-// round's do, for the fix turn of your "go on" at its head (capFix), and
-// headOf (read once that file is written: the loop's trend counts it) and
-// the first of them make the NEEDS YOU line, all of them the task card's
-// list (review-stop.json).
-func (e *Engine) stopOnFindings(ctx context.Context, t registry.Task, st config.FactoryStage, cy registry.Cycle, items []ReviewItem,
-	headOf func() string, exit, because string) error {
-	rf, err := e.writeReview(ctx, t, st, cy, items)
+// stopOnFindings stops the loop for you on cycle cy, round `round` of its
+// loop, with exit (stopWith): its findings for the writer, live and
+// questions, go to review-<n>.json, as a fixing round's do, for the fix turn
+// of your "go on" at its head (capFix), and headOf (read once that file is
+// written: the loop's trend counts it) and the first of them make the NEEDS
+// YOU line, all of them the task card's list (review-stop.json). Its product
+// questions go to the review stage's questions file, as a round's that goes
+// on (writeReviewQuestions), and stopWith raises them as it moves the task;
+// safe (nothing but the questions keeps the stop for you) makes your answers
+// its go-on.
+func (e *Engine) stopOnFindings(ctx context.Context, t registry.Task, st config.FactoryStage, cy registry.Cycle, round int,
+	live, questions []ReviewItem, headOf func() string, exit, because string, safe bool) error {
+	rf, err := e.writeReview(ctx, t, st, cy, slices.Concat(live, questions))
 	if err != nil {
 		return err
 	}
 	head := headOf()
-	s := reviewStop{Why: head + ": " + itemsLine(rf.Findings), Head: head, Findings: rf.Findings}
+	s := reviewStop{Why: head + ": " + itemsLine(rf.Findings), Head: head, Findings: rf.Findings, Asked: len(questions) > 0,
+		ByAnswers: len(questions) > 0 && safe}
+	if s.Asked {
+		if err := e.writeReviewQuestions(e.d.Layout.FactoryTaskDir(t.ID), st, questions, round, cy.N); err != nil {
+			return err
+		}
+	}
 	return e.stopWith(ctx, t, cy, exit, s, because)
 }
 
@@ -457,7 +470,10 @@ func capItem(i ReviewItem) string {
 // fix (review-stop.json's Fixed, closeFix): a new head (a send back's
 // commits, the base merged, your own commit) starts the fresh loop at once,
 // as a closed fix does. The questions among the findings are put to you
-// first, as fixPhase does for any round.
+// first, as fixPhase does for any round; a stop that raised them at once
+// (reviewStop.Asked) asks nothing again. Its event names what reviews the
+// fix: a fresh loop, or at the round limit or your end the one round the
+// limit or your end ends (goOnAfter).
 func (e *Engine) capFix(ctx context.Context, t registry.Task, st config.FactoryStage, cy registry.Cycle, cycles []registry.Cycle) (ReviewFile, bool, error) {
 	dir := e.d.Layout.FactoryTaskDir(t.ID)
 	if s, ok := readReviewStop(dir); ok && s.Cycle == cy.ID && s.Fixed {
@@ -486,12 +502,22 @@ func (e *Engine) capFix(ctx context.Context, t registry.Task, st config.FactoryS
 			qs = append(qs, i)
 		}
 	}
-	if len(qs) > 0 {
-		if err := e.writeReviewQuestions(dir, st, qs, len(loopCycles(cycles[:len(cycles)-1]))+1); err != nil {
+	stop, stopped := readReviewStop(dir)
+	if stopped && stop.Cycle != cy.ID {
+		stopped = false
+	}
+	if len(qs) > 0 && !(stopped && stop.Asked) { // a stop that raised them at once wrote them then: none is asked twice
+		if err := e.writeReviewQuestions(dir, st, qs, len(loopCycles(cycles[:len(cycles)-1]))+1, cy.N); err != nil {
 			return rf, false, err
 		}
 	}
-	who, then := "you let the loop go on", "a fresh loop"
+	who, where, then := "you let the loop go on", "at the cap", "a fresh loop"
+	if stopped {
+		where, then = stopEnded(dir, stop)
+		if stop.ByAnswers {
+			who = "your answers let the loop go on"
+		}
+	}
 	if g, auto, err := goOnOf(dir, cy.ID); err != nil {
 		return rf, false, err
 	} else if auto {
@@ -500,8 +526,8 @@ func (e *Engine) capFix(ctx context.Context, t registry.Task, st config.FactoryS
 			then = "the stage passes, not reviewed again"
 		}
 	}
-	e.event(ctx, t.ID, "review", registry.PhaseInfo, fmt.Sprintf("%s at %s, which cycle %d reviewed at the cap: the writer fixes its %s (%s) before %s",
-		who, short(cy.HeadBefore), cy.N, plural(len(rf.Findings), "finding"), reviewFile(cy.N), then))
+	e.event(ctx, t.ID, "review", registry.PhaseInfo, fmt.Sprintf("%s at %s, which cycle %d reviewed %s: the writer fixes its %s (%s) before %s",
+		who, short(cy.HeadBefore), cy.N, where, plural(len(rf.Findings), "finding"), reviewFile(cy.N), then))
 	return rf, true, nil
 }
 

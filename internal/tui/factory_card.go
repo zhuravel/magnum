@@ -18,6 +18,7 @@ package tui
 // tags on the right ("recommended") end five cells from the edge.
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strconv"
@@ -136,7 +137,7 @@ func cleanHints(hs []hint) []hint {
 }
 
 func cleanQuestionCard(c QuestionCard) QuestionCard {
-	c.TaskKey, c.Title, c.Kind = cleanText(c.TaskKey), cleanText(c.Title), cleanText(c.Kind)
+	c.TaskKey, c.Title, c.Kind, c.After = cleanText(c.TaskKey), cleanText(c.Title), cleanText(c.Kind), cleanText(c.After)
 	c.NeedlessReasons, c.Hints = cleanAll(c.NeedlessReasons), cleanHints(c.Hints)
 	if c.Calls != nil {
 		calls := *c.Calls
@@ -145,8 +146,8 @@ func cleanQuestionCard(c QuestionCard) QuestionCard {
 	}
 	qs := make([]CardQuestion, len(c.Questions))
 	for i, q := range c.Questions {
-		q.Text, q.Context, q.Example = cleanText(q.Text), cleanText(q.Context), cleanText(q.Example)
-		q.Why, q.Answer, q.Asks = cleanText(q.Why), cleanText(q.Answer), cleanText(q.Asks)
+		q.Text, q.Context, q.Example = cleanText(q.Text), cleanInput(q.Context), cleanText(q.Example) // the context keeps its lines and indents
+		q.Why, q.Answer, q.Asks, q.Forming = cleanText(q.Why), cleanText(q.Answer), cleanText(q.Asks), cleanText(q.Forming)
 		q.Place = cleanText(q.Place) // URL is a link b opens, never drawn
 		q.Comment = strings.Join(cleanLines(q.Comment), "\n")
 		q.Options = slices.Clone(q.Options)
@@ -554,11 +555,12 @@ func (p *cardPainter) questionCard(c QuestionCard, height int) string {
 	if !c.Asked.IsZero() {
 		asked = "asked " + agoText(p.now.Sub(c.Asked))
 	}
+	after := cmp.Or(c.After, "coding starts")
 	switch {
 	case n == 1:
-		starts = "coding starts after this answer"
+		starts = after + " after this answer"
 	case n > 1:
-		starts = fmt.Sprintf("coding starts after all %d", n)
+		starts = fmt.Sprintf("%s after all %d", after, n)
 	}
 	head := []string{
 		p.titleLine(p.chip(hint{"esc", "back"}), seg{c.TaskKey, p.st.Accent}, seg{where, noStyle}),
@@ -574,13 +576,17 @@ func (p *cardPainter) questionCard(c QuestionCard, height int) string {
 		return frame
 	}
 	q := c.Questions[cur]
+	text, context, example := p.questionReading(q)
 	parts := questionParts{
 		list: p.questionList(c, cur), cur: cur,
-		text:    p.textRows(1, p.st.Label, wrapText(q.Text, p.wrapW(1), 3)),
-		context: p.textRows(1, p.st.Dim, wrapText(q.Context, p.wrapW(1), 2)),
+		text:    p.textRows(1, p.st.Label, text),
+		context: p.textRows(1, p.st.Dim, context),
+		example: p.textRows(1, p.st.Dim, example),
+		scroll:  c.scroll,
+		marker:  func(s string) string { return p.textRows(1, p.st.Dim, []string{s})[0] },
 	}
-	if q.Example != "" {
-		parts.example = p.textRows(1, p.st.Dim, wrapText("Example: "+q.Example, p.wrapW(1), 2))
+	if n == 1 && c.Calls == nil { // the header says "question 1 of 1": a list of one would draw the question a second time
+		parts.list = nil
 	}
 	rec := -1
 	if q.Recommended >= 0 && q.Recommended < len(q.Options) {
@@ -589,19 +595,23 @@ func (p *cardPainter) questionCard(c QuestionCard, height int) string {
 	parts.choice = p.optionList(q.Options, c.Cursor, rec, q.Why)
 	if rec < 0 && len(q.Options) > 0 && c.Calls == nil { // a call card recommends nothing: the fixer left it to you
 		text := "no recommendation"
-		if q.Why != "" {
-			text += ": " + q.Why
+		if why := strings.TrimSpace(strings.TrimPrefix(q.Why, "no recommendation:")); why != "" { // the reason, said once
+			text += ": " + why
+		}
+		if q.Forming != "" { // one is on its way: the question takes your answer meanwhile
+			text = "recommendation: forming (" + q.Forming + ")"
 		}
 		if c.Cursor < 0 || c.Cursor >= len(q.Options) {
 			text += p.g.sep + "nothing is marked: pick one (j k)"
 		}
-		parts.choice = append(parts.choice, p.textRows(1, p.st.Dim, wrapText(text, p.wrapW(1), 2))...)
+		parts.choice = append(parts.choice, p.textRows(1, p.st.Dim, wrapText(text, p.wrapW(1), 0))...)
 	}
 	own := p.questionHints(c, q, cur)
 	if c.Calls != nil {
 		own = callHints(c, q)
 	}
-	foot := []string{p.hintsLine(orHints(c.Hints, own))}
+	hints := orHints(c.Hints, own)
+	foot := []string{p.hintsLine(hints)}
 	switch {
 	case c.Ask != "": // a key answers it first: it is drawn over the line you type
 		foot = p.askLines(c.Ask)
@@ -614,39 +624,62 @@ func (p *cardPainter) questionCard(c QuestionCard, height int) string {
 	if height > 0 {
 		room = max(height-len(head)-1-len(foot), 0)
 	}
-	body := parts.fit(room)
+	body, windowed := parts.fit(room)
+	if windowed && c.Ask == "" && c.input == nil && len(c.NeedlessReasons) == 0 { // the keys that read on, beside the card's
+		foot = []string{p.hintsLine(append(slices.Clone(hints), hint{scrollKeys, "read on"}))}
+	}
 	frame, _ := p.assemble(head, body, p.markInView(body, room), c.rule, foot, height)
 	return frame
 }
 
+// scrollKeys are the keys that scroll the question card's text on a pane
+// too short for it (pgdn and ctrl+d on, pgup and ctrl+u back), as its hint
+// names them.
+const scrollKeys = "pgdn pgup"
+
+// questionReading is the text of question q as the card draws it, wrapped
+// to its width, every line of it: the question, its context as text
+// (readableLines: the question's title and place once, no markdown marks,
+// code indented) and its example.
+func (p *cardPainter) questionReading(q CardQuestion) (text, context, example []string) {
+	text = wrapText(q.Text, p.wrapW(1), 0)
+	context = readableLines(questionContext(q.Text, q.Context), p.wrapW(1))
+	if q.Example != "" {
+		example = wrapText("Example: "+q.Example, p.wrapW(1), 0)
+	}
+	return text, context, example
+}
+
 // questionParts are the pieces of the question card's body: the batch's
 // questions, the question on the card (cur) with its context and example,
-// and its options (choice), which stay in view.
+// its options (choice), which stay in view, how far pgdn scrolled the text
+// (scroll) and how a marker line of the scroll is drawn (marker).
 type questionParts struct {
 	list                   []string
 	cur                    int
 	text, context, example []string
 	choice                 []string
+	scroll                 int
+	marker                 func(string) string
 }
 
 // fit lays the parts out in room lines (room < 0: all of them). On a short
 // pane they give way in this order, the least needed first: the blanks, the
-// example, the context, the other questions of the batch, the line of the
-// question on the card; the question and its options stay.
-func (q questionParts) fit(room int) []string {
-	cat := func(blanks bool, list []string, ex, ctx bool) []string {
+// other questions of the batch, the line of the question on the card. The
+// question's text (the question, its context and its example) never goes
+// silently: what does not fit scrolls (windowed), a line above it and one
+// below it saying how many lines each way are out of view and the keys that
+// show them, and the options stay in view. Too short a pane even for that
+// keeps the question and its options, which assemble cuts and counts.
+func (q questionParts) fit(room int) (lines []string, windowed bool) {
+	reading := slices.Concat(q.text, q.context, q.example)
+	cat := func(blanks bool, list, read []string) []string {
 		var out []string
 		out = append(out, list...)
 		if blanks {
 			out = append(out, "")
 		}
-		out = append(out, q.text...)
-		if ctx {
-			out = append(out, q.context...)
-		}
-		if ex {
-			out = append(out, q.example...)
-		}
+		out = append(out, read...)
 		if blanks {
 			out = append(out, "")
 		}
@@ -656,19 +689,43 @@ func (q questionParts) fit(room int) []string {
 	if q.cur >= 0 && q.cur < len(q.list) {
 		mine = q.list[q.cur : q.cur+1]
 	}
-	steps := [][]string{
-		cat(true, q.list, true, true),
-		cat(false, q.list, true, true),
-		cat(false, q.list, false, true),
-		cat(false, q.list, false, false),
-		cat(false, mine, false, false),
-	}
-	for _, s := range steps {
+	for _, s := range [][]string{cat(true, q.list, reading), cat(false, q.list, reading), cat(false, mine, reading)} {
 		if room < 0 || len(s) <= room {
-			return s
+			return s, false
 		}
 	}
-	return cat(false, nil, false, false)
+	avail := room - len(q.choice) - len(mine)
+	if avail < 3 {
+		mine, avail = nil, room-len(q.choice)
+	}
+	if avail < 3 || q.marker == nil {
+		return cat(false, nil, q.text), false
+	}
+	return cat(false, mine, q.window(reading, avail)), true
+}
+
+// window is the part of reading that avail lines show from the scroll on,
+// with the marker lines that say what is out of view above it and below it.
+func (q questionParts) window(reading []string, avail int) []string {
+	start := min(max(q.scroll, 0), len(reading)-(avail-1)) // the last lines and the marker above them
+	shown := avail
+	if start > 0 {
+		shown--
+	}
+	below := len(reading) - start - shown
+	if below > 0 {
+		shown--
+		below++
+	}
+	var out []string
+	if start > 0 {
+		out = append(out, q.marker(fmt.Sprintf("%s above · pgup", plural(start, "line"))))
+	}
+	out = append(out, reading[start:start+shown]...)
+	if below > 0 {
+		out = append(out, q.marker(fmt.Sprintf("%s below · pgdn reads on", plural(below, "more line"))))
+	}
+	return out
 }
 
 // markInView is the first body line to draw so that the line under the mark
