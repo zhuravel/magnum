@@ -7,8 +7,12 @@ package factory
 // its end, or, between rounds, the writer's fix of the last round's
 // findings (finishBetween), ends the stage under the round limit's rule: a
 // safe stop goes to the ready card, which says the review was ended by you,
-// any other waits on you. A daemon that stops anywhere between decides
-// alike after its restart.
+// any other waits on you. Your end at a round's end stays in force across
+// the stop it made: its go-on (your answers to its product questions, or
+// your retry) has the writer fix the round's findings, then one round
+// reviews the fix and your end decides again (review_end.go: endInForce),
+// never a fresh loop. A daemon that stops anywhere between decides alike
+// after its restart.
 
 import (
 	"cmp"

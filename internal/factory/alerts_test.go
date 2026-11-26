@@ -214,7 +214,7 @@ func TestAnAlertBecomesAToastAndASidebarToken(t *testing.T) {
 	r.rt.setWorkspaces(task.ID, "w1")
 	r.e.toOperator(r.ctx, task, "3 questions before coding", "a test")
 	r.tick()
-	if tok, ok := r.side.token("w1"); tok != "needs you: questions" {
+	if tok, ok := r.side.token("w1"); tok != "needs you: PR-12345: 3 questions" {
 		t.Fatalf("sidebar token %q (reported %v), want it at once", tok, ok)
 	}
 	r.wantToasts("before the 2 minutes")
@@ -318,7 +318,7 @@ func TestNoToastWhileTheScreenHasFocus(t *testing.T) {
 	if got := r.texts(task.ID, alertHeld); !slices.Equal(got, []string{"PR-12345 questions: held, the factory screen has your focus"}) {
 		t.Fatalf("hold events %q, want one", got)
 	}
-	if tok, _ := r.side.token("w1"); tok != "needs you: questions" {
+	if tok, _ := r.side.token("w1"); tok != "needs you: PR-12345: 3 questions" {
 		t.Errorf("sidebar token %q, want it shown: the holds are the toasts'", tok)
 	}
 }
@@ -827,7 +827,7 @@ func TestTheSidebarTokenFollowsTheTasksWorkspacesAndHerdrComingBack(t *testing.T
 	r.tick()
 	r.rt.setWorkspaces(task.ID, "w1", "w2")
 	r.tick()
-	if tok, _ := r.side.token("w2"); tok != "needs you: questions" {
+	if tok, _ := r.side.token("w2"); tok != "needs you: PR-12345: 3 questions" {
 		t.Fatalf("token on the workspace the task gained %q", tok)
 	}
 	reports := r.side.reports

@@ -91,8 +91,11 @@ const SurfaceLiaison = "liaison"
 
 // Event is one thing the runtime saw on a run of a task's role. Turns are
 // an EventTyped's, and Surface where they were typed: SurfaceLiaison for
-// the task's liaison's pane, "" for a pane of the task's roles. Work is the
-// pr_work id of an event of a PR's fixer (fixer.go), whose TaskID is 0.
+// the task's liaison's pane, "" for a pane of the task's roles. An
+// EventRefused on SurfaceLiaison is a Codex refusal of a turn on the task's
+// liaison's row (the liaison's, or a role's Ask started there): the task's
+// refusal, no run of its stage. Work is the pr_work id of an event of a
+// PR's fixer (fixer.go), whose TaskID is 0.
 type Event struct {
 	TaskID  int64
 	Work    int64

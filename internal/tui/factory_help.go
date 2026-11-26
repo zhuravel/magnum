@@ -121,6 +121,7 @@ var factoryKeyHelp = []struct {
 		{"m", "mouse on / off"}, {"ctrl+r", "refresh"}, {"q", "quit"}}},
 	{"Question card", []hint{{"j k", "move the mark"}, {"1-9", "answer and move on (nothing is sent yet)"},
 		{"enter", "take the marked one"}, {"−", "then a digit: the question was needless, and why"},
+		{"pgdn pgup", "scroll the question, its context and its example when the pane is too short for them (also ctrl+d, ctrl+u)"},
 		{"backspace", "the previous question"}, {"esc", "back, the answers kept"}}},
 	{"Recap", []hint{{"y", "send the batch (the one y)"}, {"1-9", "change that answer"}, {"esc", "back to the questions"}}},
 	{"Call card", []hint{{"", "the decision calls a PR's fixer left you (enter on its row, a walks to it): the finding, the fixer's words, " +

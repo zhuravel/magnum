@@ -5098,6 +5098,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
   the keys and the words alone; TestAnApprovalAcceptsTheReviewersEarlierItemsOnly also holds that the reviewer's
   reply in their thread and a body edited after the approval stay open (comparing the thread's root, or the
   remark's creation, fails it); TestALoopsNeedsYouWithAReplyKeepsItsRules pins the loop's rules.
+  - Amended 2026-11-25 ("The factory resolves people's reviews"): on a PR the factory fixes no change request waits
+    by pushback (fixwork.Ledger.Resolves); the rule above holds for magnum's own look alone.
 - **Team hooks and a PR's mise file stay as they are** (2026-11-10, the operator's decision after a read-only
   audit). When a PR leaves the project configuration alone, a Claude session loads the team's
   `.claude/settings.json`. A team's PostToolUse hook can then run linters (rubocop, eslint, haml-lint,
@@ -20764,6 +20766,110 @@ skill versions); people add theirs to the sections before it, at the end of the 
     [[factory.repo]]'s listed Postgres whose port in its pool's env is no port, in
     TestAListedServiceWhoseAddressDoesNotParseIsRefusedAtLoad. internal/cli:
     TestTheFactorysCopiesAskForThePostgresTheirRepositorysPoolLists.
+- **A clean review says in its body why it brings no approval** (2026-11-25; amends "The status comment says
+  why a clean review brought no approval"). On a colleague's PR that changed its own workflows, Magnum's clean
+  re-review read "No new problems since <sha>. LGTM :shipit:" and posted as a comment. The refusal record
+  named the head and the round (class `workflows`), and the status comment showed the `workflows` line from
+  the round's end until the operator approved the head by hand, when `approvalLine`'s rule ("a head the login
+  approved") took it away: no bug lost it (the record's `changed` time moved only then), but the line sat far
+  up the timeline, and the review, where the author and the operator read, never said why. The operator asked
+  a second time. Now the review says it too, for the three classes the head's files fix (`workflows`,
+  `agent_config`, `too_many_files`: `refusesForGood`). The 2026-10-28 entry rejected the body because the
+  checks and the stops change after the post; these classes do not: the engine decides them at dispatch, for
+  every kind of round (a continue decides again), from the head's file list (`changedFilesRefusal`'s class,
+  never the judge prompt's words: a list GitHub cut short is `filesUnknownShort` in the prompt and
+  `too_many_files` here; a list Magnum cannot read has no class and says nothing on either surface), and hands
+  the pipeline a function of the posted review's commit and its judge's result
+  (`pipeline.RoundInput.ApprovalLine`; `reviewApprovalLineDue`, `reviewApprovalLineFor` in
+  `review_approval_line.go`). The classes that change after the post (`unheard`, `ci_runs`, `ci_fails`,
+  `stopped`, `post_failed`) stay on the status comment alone, which keeps its rules, the login's approval of
+  the head included: "Not approved as zhuravel" beside zhuravel's approval reads wrong, and the review's line
+  keeps the reason on the PR.
+  - When: a clean review could lead to an approval (`approvalPath`: the judge approves a clean review, or the
+    watch approves the repository's PRs as `auto_approve_as`'s login, a commenting identity included, which
+    has no `NoApproval`), the review posted as a comment, and it left nothing to fix. As the login, that is
+    `roundBlocks` on the result alone, as the status comment counts it: no P0 to P2 new or still open and a
+    result that can tell, so a review with only P3s or only simplifications says it. With no login (only the
+    judge's own APPROVE was refused) it is the verdict `clean`, the only one that APPROVE would have posted.
+    The function gives nothing for a review of another commit than the one it was decided for (a round that
+    restarted on a newer head).
+  - Words: one function, `reviewApprovalText`. As the login exactly `publicText`, the status comment's line
+    ("Not approved as zhuravel: the PR changes its own CI workflows or actions, so zhuravel must review and
+    approve it in person."); with no login "Not approved: " and the same clause (`publicCause`, which
+    `publicReason` now shares) with "a person" for the login ("…, so a person must review and approve it."),
+    no @ anywhere. `skills/magnum-review/SKILL.md` and the prompts are unchanged: "LGTM :shipit:" is the
+    review's verdict on the code, and true; the line under it, in Magnum's words, says who approves.
+  - Where: the pipeline writes it in the author-checked edit that appends the footer, one edit for both
+    (`appendFooter`, `withApprovalLine`; a `round.approval_line` event beside `round.footer`), also when
+    `review_footer = ""`, on both paths that append the footer (the review verified at once, `judge.go`, and
+    the adopted one, `unverified.go`): directly under the verdict line, past a re-review's bold lead
+    (`reviewVerdictLine`'s rule), as its own paragraph after `<!-- magnum:approval -->`. A body whose first
+    line is no verdict of a review that leaves nothing to fix gets it above the footer, and a later edit
+    replaces the line after the marker, never doubles it. That edit runs in Magnum after verification,
+    whatever the judge did; the judge copies the prompt's lines and the `post_review` line and could drop,
+    skip or reword one, so neither the prompt nor `post-review` carries it.
+  - Silent, as the status comment's line is: both author lists and every watch filter (a forced round's
+    included; the operator's rule of 2026-10-16, kept on 2026-10-28), a draft, a muted PR, the operator's own
+    PR and the login's, a head the login approved on GitHub, a post-merge review, an eval replay, a dry run
+    and a self-authored round (the pipeline's `selfAuthored`, which covers a PR the posting login opened
+    too); an APPROVE, a changes request and a result that does not parse.
+  - The hold (amends "An approval rests on a whole-PR read"): a head whose files hold its approval back for
+    good holds no approval for a full pass (`approvalHoldDue` gives ""). The full pass could not approve
+    that head (`approvalPath`'s own doc says a hold must not add such a pass and a false line), and the
+    prompt's "A full pass of the whole PR follows before approval." would stand beside "Not approved as …".
+    Its clean re-review posts with the line alone, and no full pass is forced after it.
+  - Limits: GitHub's notification email carries the body as posted, without the line, as it does without
+    the footer. An edit GitHub refuses is a warning, as for the footer, and the status comment still says
+    it. A later configuration change that lifts the gate leaves a posted review's line as it is: Magnum
+    edits no posted review again, and reviews posted before the install keep their bodies.
+  - Rejected: the judge's prompt carrying the line to copy, and `post-review` appending it (the judge can
+    skip or reword either); the classes that change after the post on the body (the 2026-10-28 reason holds
+    for them); the trigger on `NoApproval` alone (a commenting identity on a watch that approves as the login
+    has none, yet the login's approval is held back). No migration, no new key.
+  - Tests, failing first. internal/pipeline: TestACleanReviewSaysWhyItBringsNoApprovalUnderItsVerdict,
+    TestTheLineGoesInWithoutAFooter, TestASecondVerificationLeavesOneLine,
+    TestAnAdoptedReviewSaysWhyItBringsNoApproval, TestOnlyACommentSaysWhyItBringsNoApproval,
+    TestWithApprovalLinePutsItUnderTheVerdict. internal/engine: TestEveryRefusalClassOnBothSurfaces,
+    TestTheReviewsLineHasWordsOnlyForTheClassesFixedForTheHead,
+    TestACleanReviewByAnApprovingIdentitySaysWhoMustApprove,
+    TestACommentingIdentityOnAWatchThatApprovesSaysWhoMustApprove,
+    TestWithoutALoginTheReviewSaysAPersonMustApprove, TestAsALoginTheReviewSaysItWhenItLeavesNothingToFix,
+    TestTheAuthorListsKeepTheReviewSilentToo, TestTheFiltersADraftAndAMutedPRKeepTheReviewSilent,
+    TestTooManyFilesReachesTheReviewThoughThePromptCannotTell, TestAHeadRefusedForGoodHoldsNoApprovalForAFullPass
+    (a held re-review of a workflows head forced a full pass).
+  - A row pins the silence for a head the login approved on GitHub before the round (explainapproval's review,
+    P3-1): with `loginApproved` cut from `reviewApprovalLineDue` the whole engine package passed.
+    TestAHeadTheLoginApprovedBeforeTheRoundKeepsTheReviewSilent: alice's approval of the head in GitHub's latest
+    reviews when the round of a workflows head starts, a clean review: no line on either surface. Test only.
+  - A row pins the silence for the login's own PR (explainapproval's review, P3-2): with the author check
+    (`github.SameAccount` of the author and the login) cut from `reviewApprovalLineDue` the whole engine package
+    passed. A valid configuration makes `auto_approve_as` an identity of kind gh, whose login `SelfLogins` counts
+    as the operator's, so `ownPR` keeps such a PR silent before the check; the check stays, as `approvalLine`'s
+    does, and TestTheLoginsOwnPRKeepsTheReviewSilent gives alice's identity another kind (the harness validates
+    nothing) so that it alone decides: alice's PR of a workflows head, a clean review, no line on either
+    surface. Test only.
+  - `post-review` refuses a body that carries `<!-- magnum:approval -->` (`postreview.ApprovalMarker`), as it
+    refuses the footer's marker (explainapproval's review, P3-4): `withApprovalLine` takes the line after the
+    first such marker for its own, so a judge's marker would have Magnum's edit replace the judge's next line
+    with its own, or write its line there. The judge gets status invalid (exit 2) naming it, and writes its file
+    again. Tests, failing first: TestParseRefusesEachInvalidReview's "approval line in body" row
+    (internal/postreview) and TestPostReviewRefusesThisApprovalMarker (internal/pipeline: the marker post-review
+    refuses is the one the pipeline writes after). README's list of what `post-review` checks follows;
+    `ApprovalMarker` is in docs/API.md.
+  - The review's line weighs Magnum's own approval of the head too, as the status comment's does
+    (explainapproval's review, P3-3): `reviewApprovalLineDue` mirrored `loginApproved` but not
+    `approvalStands`, so an approval of Magnum's as the login that stands on the head as the registry has it
+    (the operator's `A`, recorded as an automatic approval; posting, standing, being withdrawn, or a withdrawal
+    GitHub refused for good), which GitHub's latest reviews do not list until the next poll, got "Not approved
+    as …" beside it. Now `approvalStandsOn` reads the PR's latest automatic approval (one query, at dispatch)
+    and such an approval gives no line; a read that fails gives none either, as a file list Magnum cannot read
+    does, with a warning. Test, failing first: TestAnApprovalThatStandsOnTheHeadKeepsTheReviewSilent (an
+    approval of the head being posted, then standing: no line; once withdrawn, the workflows line again).
+  - A row pins that a failed read of Magnum's approvals keeps the review's line out (the review of the merge of
+    explainapproval, P3-C): with `approvalStandsOn` answering false on a failed read, the whole engine package
+    passed, though the entry above says a read that fails gives no line. TestAFailedReadOfMagnumsApprovalsKeepsTheReviewSilent:
+    a workflows head's re-review decides alice's line; with the registry's approvals unreadable it decides none
+    and logs a warning; once they read again, the line is back. Test only.
 
 ## The factory (2026-11-03)
 
@@ -30732,6 +30838,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
     check): `TestAPublicFindingTheLocalRoundMissedIsAnEscape` (an escape far from the local findings, a P3 and a P1
     the last round's P3 was near left out, the record written once, the next cycle queued) and
     `TestAPublicReversalOfALocalFixNeedsYou` (a P2 a line from the P2 the fixer fixed locally: held, the place named).
+  - Amended 2026-11-25 ("The factory resolves people's reviews"): a round that did not finish runs again once, on
+    the same head, as the same round; only its run again not finishing either needs you.
 - **T4a.3b's review P3s and the fix round's P3-8** (2026-11-15, item 0 of T4b). Each finding's test, before T4b's CI
   fix. P3-1, P3-2, P3-3, P3-5 and P3-7 pin code that was right, each proved by the mutant the review names; P3-4, P3-6
   and P3-8 change behavior, their tests failing first.
@@ -31649,6 +31757,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
     magnum's first commit (17f40550, 2026-10-04), a week before the fix loop (2026-10-11): "fix" in their names
     means a bug fix, and they pin magnum's poll and dispatch, which stay in magnum. They stay in the engine for good,
     and T8 must not delete them.
+  - Amended 2026-11-25 ("The factory resolves people's reviews"): a cycle that ended for a cause (its local review,
+    a failed turn, your stop, …) hands nothing; each cycle's end is recorded in its cycles.json entry, and a marked
+    cycle is read from the record alone, never from the files beside its report.
 - **The merge of T4d.1 with T4c.1: one fetch of a PR's base, and the seams** (2026-11-16, the merge of T4d.1's
   fix-round tip into master with T4c.1, with the reviewer's binding lines on V3's one off-loop fetcher and X1).
   - **One fetch of a base, one check of a merge** (V3, the index's baseConflict line). Both branches ported the
@@ -35101,6 +35212,502 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestARefusedStageAgentOfAMarkedTaskTiedToAPRSinceAsksMagnumToFlagIt: a task Codex refused while it had no PR,
     then named by a PR work, asks magnum to flag that PR at the next refusal of its stage agent, with that refusal's
     role, run and head, and a third refusal asks nothing more. Test only.
+  - Amended 2026-11-25 ("The factory resolves people's reviews"): a refused fix round no longer ends the loop; it
+    runs again once without the refused kind, with the flag's one alert (CF7).
+- **The factory resolves people's reviews** (2026-11-25, the operator's rule "factory should absolutely resolve
+  reviews"; amends "The factory's open verdict" (the hand-off), the pushback rule of "The look reads a PR its own raise
+  holds…", "A fix cycle's local rounds" and "The factory never runs Codex on a PR magnum flagged" (CF7)). Live, on
+  2026-11-24: a colleague requested changes on an own PR with 6 inline threads; autofix started a loop, and its
+  fixer fixed all 6 in held commits; Codex refused round 2 of the fix's local review; the loop ended needing you
+  with 7 commits unpushed and no reply; the look then handed the review body and the 6 threads, so the next loop's
+  fixer found them `waits` and answered none; and the colleague had been in the ledger's Waited since a failed
+  loop's hand-off of 2026-11-18, so every later change request of theirs counted as pushback only the author could
+  settle. Nothing answered the colleague. A person's review on your own PR is the fixer's work; only a real call
+  reaches you, the ones the 2026-11-19 rule names, under the fixer's Needs you; a technical failure is never a
+  reason to hand a reviewer's items to you.
+  - A cycle's end (fix_open_loops.go). noteCycle marks each new cycle (lookCycle.Marked), and its end is written
+    into its entry, found by its runs, before the PR work leaves its busy phases: `final` at the settle that read
+    the report (decideTurn), with the keys it hands computed then from the cycle's own external file (Hands, as
+    lookLoopsEnded computed them); else a cause: `local` (the local review stopped it: its round did not finish
+    after its run again, a refusal with no run again, an unsafe stop at the cap, a round that moved the checkout or
+    could not run), `failed` (the fixer's run failed or timed out, it did not start, its session went, a report that
+    does not fit the skill, a push that failed, a held turn that pushed, the settle failed), `unconfirmed`, `head`
+    (the skill's report of a checkout not at the prompt's head: it judged nothing), `merge` (a merge `magnum push`
+    handed over that the daemon held for your y or would not push: the fixer judged nothing), `stopped` (your stop
+    or abort) and `ended` (endFixLoop's net: any other end of the loop while the cycle was at work). A final end
+    stands: a later stop or failure never changes it (the live stop that handed a pushed cycle's three bot comments
+    and its review stays right); the late settle's final end may follow `unconfirmed`. The look reads a marked cycle
+    from the record alone, since the report's path is keyed by the head and a later loop at the same head writes
+    its files over the ones beside it (live: two pairs of cycles named one report path): a final end hands its keys
+    and its review and counts toward handing magnum's threads and the conflict, as before; a cause, or no end
+    recorded, hands nothing and counts for nothing; the cursor moves past each. An entry of an earlier build (no
+    mark) hands as before. A drain ends no cycle: the loop goes on from its records after the restart.
+  - Why the hand-off stays whole for a final cycle and not "the report's Needs you lines alone": a held turn's
+    report is not the fixer's last word, and a final cycle that handed only its Needs you lines would stop handing
+    the bodies it judged "asks for nothing", which only the hand-off retires (SortOpen: a handed bot's body is
+    seen), so autofix would start on them again and again. Calls on a loop's own end (the local cap's finding, a
+    merge held for your y, a parent conflict) reach you through its attention, as before, never through the
+    hand-off.
+  - Words. An end for a cause adds `; the other reviewers' items stay the fixer's: the next loop works them` when
+    its file gave its fixer open items, and an end that leaves commits unpushed names the fixer's held HEAD (`the
+    fixer's held HEAD is <sha7>, its unpushed commits kept by the checkout's guard`) for a pick by hand. The
+    unpushed commits are not reused: the claim puts the next loop's copy back at the PR's head, which often moved,
+    and no finished round reviewed them; the rerun below keeps them within a loop. The factory screen's row of a
+    loop at work and `magnum factory status` (`fix <ref>: <verdict>: <why>`, `fixes` in its JSON) name what its
+    fixers work and what a final cycle left you (factory.FixItemsLeft: "; 6 items for its fixer, 1 left to you").
+    No new word reaches GitHub.
+  - The bound. An end that hands nothing leaves the items as work, so autofix may start a loop on them at once,
+    the operator's wish. Rule 2 holds starts while magnum's row carries the loop's attention; when magnum refused
+    the raise (live: the PR was in a round), autofix_max_loops (3 in 24 hours by default) bounds them, each loop
+    counting at its first turn. Neither changed (TestNoFourthLoopAfterThreeCauseEndsWithin24Hours).
+  - The run again (fix_local.go). A round that ended unavailable by itself (a refusal, an error, a time-out, needs
+    attention, blocked, unheard, no outcome, a result that does not parse) runs again once, on the same head with
+    the fixer's commits, in a review cycle of its own that takes the round's place (localPass.Again, Rerun, First),
+    so a round and its run again are one round for fixLocalRounds, the cap, the carry's count and the words ("round
+    2 of 2"); fix.local_again says "round <n> of the fix's local review runs again (<why>)". After a refusal it
+    starts only once the factory's mark is in the registry, through the one check (no role of the refused kind, the
+    fallback judging: "… runs again without Codex, which refused it: the PR is flagged"), with the flag's one alert
+    and no needs-you alert unless the run again fails; a mark the registry does not take ends the loop needing you
+    naming the flag, with no run again and no role of that kind, magnum still asked to flag the PR (askCodexFlag),
+    so a later loop runs no Codex either; no judge of another kind ends it as before. codexflag's cancel of a round
+    for a flag or a mark that came while it ran is the same run again (offRerun: in the round's own cycle). No run
+    again: a round that left the checkout at another head (needs you, as before), and a round cut by your stop or
+    abort, a drain or a release (their own paths: a drain's cut round runs again in its cycle at the next daemon,
+    uncounted). A run again that ends unavailable ends the loop needing you, and its cycle hands nothing.
+  - Pushback (fixwork.Ledger.Resolves). In the factory no change request waits by pushback: one switch the factory
+    sets (factoryLedger: the look's step, a queued fix's decision at its start, a CI fix by hand's waits, every
+    cycle's external file) makes pushback() false, SeedWaited and NoteWaited note nothing, LoopWaits and
+    LastReadWaits give no pushback key, and WaitKeys drops the ones an earlier build's loop record kept. The
+    factory's ledger drops Waited at its first look (the live entry came from a failed loop's hand-off too). A
+    reviewer's new change request, and their pushback on an answer, are the fixer's: it fixes what they ask, or
+    answers again with its reason, and goes to you only as a call the skill's stop classes name, under Needs you
+    (skills/magnum-fix/SKILL.md unchanged: the `waits` mark is the code's). What still waits for you: what a final
+    cycle handed, a thread the fixer answered twice whose reviewer answered again (FixerReplies >= 2) and a thread a
+    fixer resolved, the stalemate's bound, the same for people and bots. Waited and PushedBack stay in fixwork for
+    magnum's own look (internal/engine's fix_open.go and fix_ci.go), whose rules do not change: no non-test file of
+    internal/engine changed and no engine test was edited. `magnum factory fix --compare` decides on magnum's
+    ledger as imported, as before.
+  - The repair (fix_open_repair.go). The look's first step on a PR's work in this build re-opens, once (the
+    ledger's Repaired), the other reviewers' keys (`thread:`, `remark:`; never a `review:` key, which would start an
+    autofix loop on an old review of magnum's, nor magnum's threads) in Handed that were handed within 14 days
+    before it at an end for a cause: for the keys handed at one time T, the newest cycles.json entry with At at or
+    before T, no push of the factory's (pr_work.Pushed) after its At and at or before T, and a review cycle of the
+    PR work started at or after that At that ended unavailable at or before T, or a fix.failed or fix.stopped event
+    of the PR work's key (its text's prefix, never its words) after that At and at or before T. No other evidence:
+    turn.json and loop.json hold the newest loop alone, and the files beside a cycle's report may be another
+    loop's. One fix.reopened event per PR work that re-opened anything, with the count and the cause. Live: the 7
+    keys handed at 17:30Z after a local round ended unavailable re-open; the 4 handed at your stop after a push stay; a
+    `review:` key handed at a failed loop and a held merge's hand-off show no such evidence and stay.
+  - Rejected: handing the Needs you lines alone (above); reusing the unpushed commits across loops (above); a
+    second copy of SortOpen; a migration (the cycles record is a file, its new fields omitempty).
+  - Tests, failing first under their mutants: TestALoopThatEndsForACauseHandsNothingAndTheNextLoopWorksItsThreads
+    (today's hand-off), TestAPushedCycleFollowedByAStopHandsThePushedCyclesItems (the loop's end applied to every
+    cycle), TestAFinalCyclesBotBodyIsHandedAndSeen (hand nothing from every cycle),
+    TestTwoCyclesAtOneHeadHandTheirOwnKeys (the file beside the report path), TestTheLooksHandOffOfALoopThatEnded
+    and TestTheHandedKeysComeFromTheFixersFile for an old record (it hands nothing),
+    TestNoFourthLoopAfterThreeCauseEndsWithin24Hours (such a start not counted),
+    TestAFinalReportsNeedsYouChangeRequestIsHanded (a final report's Needs you items not handed),
+    TestARefusedRoundTwoRunsAgainWithoutCodexAndTheLoopPushes (today's end), TestALocalRoundThatDidNotFinishNeedsYouUnpushed
+    (an endless rerun), TestARefusalWhoseMarkIsNotTakenRunsNothingAgain (the run again before the mark),
+    TestARerunCountsAsItsRound (counted as a new round), TestOnlyARoundThatEndedUnavailableByItselfRunsAgain (a cut
+    round's relaunch counted as its run again), TestTheReviewersPlainReplyAndChangeRequestAreTheFixersWork (today's
+    pushback rule), TestACIFixByHandLeavesWhatWaitsForYouAlone (LastReadWaits' pushback keys),
+    TestTheFirstLookReopensWhatALoopHandedAtAnEndForACause (no repair; the evidence without the push check; no
+    bound; every key), TestALedgerThatResolvesHoldsNoChangeRequestByPushback (internal/fixwork),
+    TestTheScreenNamesWhatTheFixerWorksAndWhatIsLeftToYou and TestFactoryStatusNamesWhatTheFixersWorkAndWhatIsLeftToYou
+    (internal/cli). The factory tests that pinned the pushback rule and a refused round's end are rewritten to the
+    new rules.
+  - Daemons: the factory alone (`magnum factory install --drain`, after codexflag's own order); no migration, no
+    new key, no new dependency. An older factory reads the new record fields as before.
+  - A refused round whose mark the registry does not take decides nothing (the review of 5e8e2588, P2-1; this
+    replaces the run again's sentence on such a mark). The loop ended needing you there, with magnum asked once to
+    flag the PR; a request that failed too was said once and never sent again (only a marked PR work's request is
+    tended), so neither the mark nor a flag kept Codex off the PR's next loop (your `magnum fix`, or autofix, which
+    an end for a cause leaves free to start again). Now, as before the run again, a mark the registry does not take
+    ends nothing: no end of the round's cycle, no stop, no run again and no request (its id would have no mark to
+    live in, so a request each tick would ask magnum each tick); the round stays undecided, its loop holds the PR,
+    nothing pushes and no role runs on it, said once (`fix.waits`), and the next tick decides it again, its mark
+    first (CF4's order: the mark, the request, the round's end). Rejected: ending the loop once magnum took the
+    request (a request id came back): a taken request is not a flag yet, and until magnum's daemon writes it, or if
+    it refuses it (a PR it does not know), no mark and no flag would keep Codex off the PR's next loop. Test,
+    failing under the loop's end on a failed mark: TestARefusalWhoseMarkIsNotTakenRunsNothingAgain (the registry
+    refuses the mark and magnum every request: three ticks decide nothing and try no request; the mark taken, the
+    round runs again without Codex and its clean run goes to the push; magnum taking requests again, one request).
+  - `magnum factory fix --compare` decides on the factory's own ledger (the review of 5e8e2588, P3-1; this replaces
+    "decides on magnum's ledger as imported, as before" above). On magnum's ledger its "factory verdict" kept
+    magnum's pushback rule, so on a PR whose colleague had waited it said needs you where the factory's look starts
+    a loop on the change request. Now compareOne decides on factoryLedger, as the look's step does, and a
+    difference left unexplained is weighed against the same decision on magnum's ledger as imported: a field where
+    that decision agrees with magnum's verdict is named (the two decisions differ in the ledger's Resolves and
+    Waited alone, so the difference is the factory's resolving of people's reviews), never counted, so the switch
+    day does not stop on it; a field where it does not agree still counts. lookDecide's SeedWaited stays for that
+    second decision. Test, failing under magnum's ledger in the compare: TestTheCompareDecidesOnTheFactorysLedger
+    (rev-ann's change request after she waited: the factory's verdict starts a loop on it, each difference named;
+    a second PR whose verdict magnum counts 2 open where both rules count 1 keeps that difference unexplained).
+  - The repair weighs only hand-offs at or after the PR work's import (the review of 5e8e2588, P3-2). A re-import
+    (the PR handed back to magnum, then over again) writes magnum's ledger into the row, its Repaired unset and its
+    Handed holding magnum's own hand-offs, so the first look weighed them against the factory's records of the
+    earlier flip, which match them only by chance (a cycle, then a failed loop with nothing pushed, before
+    magnum's hand-off, re-opened it). Now lookRepair takes a key only when it was handed at or after
+    pr_work.imported_at (a row with none weighs every key): every hand-off magnum made came before the import
+    that brought it, and every one of the factory's after. Chosen over keeping the mark across a re-import, which
+    leaves the case where this build's first look comes after the PR went back to magnum: the re-import's ledger
+    would be repaired then against the same records. The live repair is unchanged where the PR's work was imported
+    before the hand-offs it re-opens. Test, failing under the repair without the import's bound (the re-imported
+    ledger's every hand-off weighed, as its cleared mark let before): TestAReimportedLedgerReopensNoneOfMagnumsHandOffs
+    (an earlier flip's cycle and failed loop, magnum's three thread hand-offs after them, a re-import: none
+    re-opened, no fix.reopened, the ledger marked repaired).
+- **A copy's development database that lacks the code's migrations is reloaded before its server starts**
+  (2026-11-25, self-healing; amends the claim's `reset_db` of "The factory's copies are magnum's slots over the
+  factory's own store" and the Known gaps line of the shard migrations entry). A task's branch took master, whose
+  migrations of the last weeks the copy's development database never ran. The claim's `foreignSchema` reads only
+  `MAX(schema_migrations.version)` and resets only a database whose newest version the code does not have
+  (another task migrated it); a database at a version the code has was kept ("the task migrates it further
+  itself"), and nothing migrated it. QA started the copy's server twice, Rails in development refused to boot
+  ("You have 2 pending migrations"), and the task needed you, with a `retry` that would fail the same way.
+  - **Behind.** A version of `db/migrate` at or below the version `db/schema.rb` declares, or that version
+    itself, that the development database's `schema_migrations` lacks (`schemaGap`, `dumpedVersions`): those are
+    the versions a load of `db/schema.rb` records (Rails' `assume_migrated_upto_version`), so one reload meets the
+    check and it cannot loop. A version above the declared one is a migration not dumped yet, the task's own,
+    which its writer runs and whose migrate dumps the schema: it is never asked, at a claim or before QA. With no
+    `db/schema.rb` (or none declared) there is no check, `foreignSchema` alone; its own case stays as it is.
+  - **The read.** One query, `mysqlx.Client.SchemaMigrationsIn`: `SELECT version … WHERE version IN (?, …) LIMIT
+    n`, the versions as placeholders, at most `mysqlx.SchemaVersionsMax` (10,000) of them, the newest at or below
+    the declared one, so at most as many rows; the copies take it through `factory.CopyDatabases` (magnum's slot
+    MySQL and the read), and magnum's daemon reads nothing new. Only the development database (`devDatabase`) is
+    read: the copy's other databases (a reporting one, the shards) have their own folders and schema files, and
+    no key maps a database to its folder; `reset_db` loads them all.
+  - **At the claim.** `readyData` runs the check after `foreignSchema` finds nothing, and a database behind is
+    reloaded by the claim's `reset_db` step (`<db> lacks 3 of the code's migrations (newest <v>): reset_db`), a
+    step of the claim's subject, so at most once per claim; a read that fails fails the claim, which the next one
+    runs again, as `foreignSchema`'s does. Safe for a task with a migration of its own (above the declared
+    version, never asked); a reload costs minutes and the copy's development data, which the seeds rebuild.
+    `readyData` is a task copy's and a fix copy's, so both get it. `mergedSchema` (after a merge of the parent)
+    stays: the check covers a base whose migrations are dumped, which is the base's normal case, but not a
+    merged migration above the declared version or a checkout with no `db/schema.rb`, which `mergedSchema`
+    still reloads for (and the claim's step runs once after it).
+  - **Before QA's boot.** QA's boot is the only start of a copy's server (`startServer`, from `qa.go`). Once the
+    run holds the task's heavy slot and the Mac's QA lock (and a pass runs only while the services hold lets
+    MySQL work), `startQASession` reads the check on the loop (within 10 seconds) and a database behind is
+    reloaded off the loop in the session (`startQAReload`: `Copies.ResetDB`, under the copy's own lock, after the
+    copy's guard, paneIn and magnum's slot guard, with begin, ok and fail rows of `factory.copy_reset_db` in the
+    agents store) before the port's check and the server's start, which the pass after it runs
+    (`qaReloadEnded`, `bootQASession`). A restart in its middle runs it again (the run records its reload only
+    once it ran). A guard that holds it ends the session and the task waits on the hold (`copy: held: …`), tried
+    again after 1, 2, 4, then every 5 minutes; a `reset_db` that fails is QA that could not run, naming it and the
+    databases. Its minutes count toward neither the boot's bound (`bootQA` counts from the server's start) nor the
+    run's cap: the first reload runs before the run's first start (`began`), and for a later one `qaBounded`
+    passes over a session that reloads and `began` moves past the reload's minutes. A read that fails ends
+    nothing: the boot goes ahead.
+  - **The net.** The check reads the development database alone, so a boot that fails with Rails' words in its
+    own bytes of the server's log reloads too: the log is opened to append and keeps every boot, so the boot
+    records its size before the start and a failed boot reads at most the last 64 KB after it, matching
+    `pending migration` (Rails 7.1 on) or `migrations are pending` (`ActiveRecord::PendingMigrationError`'s older
+    words) in any case. The log is the PR's code's output: a match chooses only one reload of the copy's own
+    databases, and no word of it is quoted. The net's reload (`qa-run.json`'s `reset_db_due`, then `reset_db`)
+    boots once more whatever boots the run had; a run reloads once, the pre-boot one included.
+  - **Words.** The event, the task's wait and the run's record: `<copy>'s development database lacked <n> of the
+    code's migrations (newest <v>): reset_db before its server starts`, or for the net `<copy>'s server refused
+    to boot with pending migrations: reset_db, then its server starts once more`. A boot that fails so after the
+    run's reload is unavailable at once (a boot more would meet the same databases): `<copy>'s server still
+    refused to boot with pending migrations after reset_db loaded <databases>; its log is <log>. A migration the
+    code adds without its schema dump stays pending after a reload: dump it into its database's schema file, or
+    migrate those databases yourself; then `magnum factory retry <id>``. Another failed boot after a reload names
+    the reload and the log too.
+  - **The live repair.** Each daemon start's first tick (`repairQASchema`) lists the tasks that need you at a qa
+    stage, whose wait starts with QA's own words for a server that ended before it answered, whose newest run spent
+    its boots and whose folder holds no mark of an earlier repair; that tick and the ones after it read each one's
+    copy until it was read once. One whose copy's development database lacks the code's migrations then (the same
+    check) goes on once, through the retry's own transition (`goOn`, which `retryTask` runs too, with no input
+    recorded as yours), with an event naming that evidence, and `qa-schema-repair.json` in its folder, written once
+    it went on, keeps it to once per task across starts. QA then starts a fresh run, which reloads before its server
+    starts. A read that fails, or a go-on the registry does not take, marks nothing, and the next tick tries again;
+    a task you let go on meanwhile is dropped from the list.
+  Rejected: reading every database (no key maps a database to its folder, and the net covers them); reading
+  `MAX` alone with the declared version (a missing middle version under a matching newest is this case); a reload
+  for any version of the code (a task's own migration would reload its database before its writer ran it, at
+  every claim); a whole-log match (the log keeps an earlier boot's words, so a boot that failed otherwise would
+  reload); a second reload per run (the reload loads what the schema files hold: a second meets the same
+  databases). Known gap, unchanged here: the review slots' `devSchemaDiffers` compares `MAX` with the declared
+  version, so a slot that lacks a middle version under a matching newest keeps it (its fingerprint check reloads
+  on any change of the schema files). Tests, failing first: `TestSchemaMigrationsInAsksForTheVersionsInOneQuery`
+  and `TestSchemaMigrationsInIsBounded` (internal/mysqlx);
+  `TestClaimReloadsADatabaseThatLacksOneOfTheCodesMigrations`,
+  `TestTheTasksOwnMigrationAboveTheDeclaredVersionTriggersNoReload`, `TestTheCopysReloadBeforeQAGoesThroughItsGuard`,
+  `TestACopyBehindTheCodesMigrationsIsReloadedBeforeQAStartsItsServer`,
+  `TestADatabaseAtTheCodesVersionsIsNotReloadedBeforeQA`,
+  `TestABootThatFailsWithPendingMigrationsReloadsOnceAndBootsAgain`,
+  `TestASecondFailedBootAfterTheReloadEndsQAUnavailableNamingTheReload`,
+  `TestABootThatFailsWithPendingMigrationsOfAShardReloadsThroughTheNet`, `TestAnEarlierBootsPendingWordsTriggerNoReload`,
+  `TestTheBootReadsOnlyItsOwnBytesOfTheServerLog`, `TestAPersonInTheCopyHoldsTheReloadBeforeQA`,
+  `TestAQATaskStoppedOnACopyBehindTheCodeGoesOnOnceAtTheFirstTick` and
+  `TestAQATaskWhoseCopyIsAtTheCodesVersionsStaysNeedingYou` (internal/factory); `TestAFailedReadOfTheMigrationsFailsTheClaim`
+  pins the claim's failed read. README's copies and QA text follow; `factory.CopyDatabases`, `SchemaGap`, the
+  `Copies` interface's `SchemaBehind` and `ResetDB`, `NewCopies` and `mysqlx.SchemaMigrationsIn` are in
+  docs/API.md. No migration, no new key; the factory daemon needs `magnum factory install --drain`, magnum's
+  daemon nothing.
+  - The live repair reads again on later ticks, and marks a task only once it went on (qaschema's review, P3-1).
+    It read only at a start's first tick and wrote its mark before `goOn`: a read that failed there (a MySQL not up
+    yet after a reboot) left the task needing you until the next daemon start or your retry, and a go-on the
+    registry did not take left the task marked and needing you for good. Now the first tick lists the tasks
+    (`qaSchemaCandidate`) and every tick reads the ones not read yet (`repairQASchemaOf`; only the first failed
+    read of a task is a warning), and the mark follows the go-on. A mark that fails to write after the go-on needs
+    no try again: the task works, so it is no candidate any more; only a later stop of the same kind after a
+    restart would go on once more. Tests, failing first: TestAFailedFirstReadRepairsTheTaskAtALaterTick (the first
+    tick's read fails, nothing marked; the next tick reads, the task goes on and is marked; three more ticks, one
+    go-on in all) and TestAGoOnThatFailsLeavesNoMarkAndALaterTickGoesOn (the first tick's go-on fails: no mark;
+    the next tick goes on and marks).
+  - A row pins the run's one reload before a boot (qaschema's review, P3-2): with `qaReloadDue`'s bound (no
+    reload once `qa-run.json`'s `reset_db` is set) cut, the whole factory package passed, and a run whose reload
+    ran and whose boot then failed for another cause reloaded again before its one more boot, while the check
+    still said behind. TestARunThatReloadedBootsOnceMoreWithNoSecondReload: a `reset_db` that exits 0 and loads
+    nothing, two boots that end before they answer: one reload, two boots, QA unavailable naming the reload.
+    Test only.
+  - The live repair takes no task whose QA run already reloaded (the review of the merge of qaschema, P3-A).
+    `qaSchemaCandidate` read only the wait's words, the boots spent and the mark, and a failed boot after a reload
+    that loaded nothing still waits on QA's words for a server that ended before it answered (with the reload's
+    note), so after a daemon restart the repair let such a task go on and its fresh run ran `reset_db` again:
+    minutes and the copy's development data, which the one reload per run bounds within a run, for a stop that is
+    no stop "QA sent to you before this". Now a candidate's newest run has no reload, neither ran (`reset_db`) nor
+    due (`reset_db_due`). Test, failing first: TestARunThatReloadedThenStoppedStaysNeedingYouAfterARestart (a run
+    whose reload loaded nothing, two boots that end before they answer, a restart and three ticks: the task still
+    needs you, no read, no mark, one reload in all).
+  - A row pins that a task you let go on drops off the repair's list (the review of the merge of qaschema, P3-B):
+    with the drop of a task that no longer qualifies cut (`repairQASchema`'s `!ok ||`), the whole factory package
+    passed, and such a task stayed listed while its reads failed, so when it later needed you for another cause
+    the repair read its copy behind and let it go on. TestATaskYouLetGoOnDropsOffTheRepairsList: the first tick
+    lists the task and its read fails, you retry it, its next QA run sends it to you on a server that never
+    answers, MySQL answers and the copy reads behind: three ticks leave it needing you, with no go-on and no mark.
+    Test only.
+- **A stop of the local review shows its product questions at once, and your answer is its go-on** (2026-11-25, the
+  operator: "what kind of weird UI is that that I need to go retry something instead of it clearly showing me
+  questions that it needs answered"). A task's 8th round ended with 3 P2s, one of them the judge's product question.
+  `questionsOpen` made the round limit's stop unsafe, the task waited on a long line, and the question reached him
+  only after `r` (`capFix` wrote it, `fixPhase` raised it). This amends the round limit's entries above ("your retry
+  asks it first") and the cap's ("any other stop is for you", for its product questions).
+  - *The raise.* A stop for you whose round has product questions open (`endAtRound` at the round limit and at your
+    end, `stopAtCap` at the cap) writes them as the review stage's questions, as a round that goes on does
+    (`writeReviewQuestions`, the same file and fields), and `stopWith` raises them as it moves the task
+    (`raiseStop`: `askQuestions`, one revision). `review-stop.json` says so (`asked`). At the cap a safe stop with
+    `cap_go_on` above 0 already went on by itself and raised them on its next pass (`goOnAtCap`, `capFix`); so the
+    cap hid them behind `r` only with `cap_go_on = 0` or on a stop that is not safe for another reason, and both raise
+    them now. A daemon that stops between the cycle's end and the raise raises them at its next pass (`toldOfStop`,
+    `stopTold`).
+  - *The go-on.* When nothing but the questions keeps the stop for you (`unsafeWhy` finds nothing:
+    `review-stop.json`'s `by_answers`), the task waits on them (`you: 1 product question from the local review's last
+    round`, `stopQuestionsWhat`, one of `questionsWaitRe`'s waits), and the last answer lets it go on through your
+    retry's own transition (`goOn`, which `retryTask` and the live repair of a QA stop above call too; no retry
+    input is recorded: your answers are).
+    The pass after it is the retry's: `toldOfStop` finds the alert of the questions' wait, `capFix` hands the round's
+    findings to the writer (asking nothing again: the stop wrote them, and `askQuestions` asks no question twice),
+    `fixPhase`, the writer's turn, `closeFix`. At the round limit exactly one round follows (its cycle is at or past
+    `max_rounds`, so `endAtRound` decides: a safe stop passes with what is left under KNOWN, any other stops for you
+    again); after your end, one round too, which your end ends (your end stays in force: "The stop's questions after
+    their review" below); after the cap, a fresh loop. `capFix`'s event named "a fresh loop" at the round limit too; it
+    now names what follows (`goOnAfter`: `before one round that reviews the fix, which the round limit ends`), and
+    `your answers let the loop go on` when they did. With `cap_go_on = 0` a stop safe but for its questions goes on
+    by your answers too: the questions are all it asks of you, and your answers are your act.
+  - *`change it` and `keep it`.* The writer's fix turn owed a commit only for the findings that were not questions
+    (`reviewTurn.live`); a question you answered `change it` is now among them (`liveIDs`), so a turn that commits
+    nothing for it gets the fix turn that asks for the commit. A round whose only blocking findings are questions
+    you answered otherwise read as "the verdict blocks with nothing flagged" and handed them to the writer as
+    findings; such a round blocks no more (`roundItems.decided`), and what you kept is left for the card.
+  - *A stop unsafe for another reason too* (a P0 or P1, a blocking verdict, a finding declined) raises its questions
+    at once and keeps its own line as the wait: your answers do not move it (`afterAnswers` moves only a wait on
+    questions), the task card's WAITING FOR says `answer 1 product question first (enter opens them), then the stop:
+    …; your answers alone do not lift it: after them, r lets the writer fix the findings, then …` and, once they are
+    answered, `its product questions are answered: r lets …`. No card of the stops framework was added: the stop's
+    remaining decision is your retry (or `S`, `x`), keys the card has.
+  - *The card.* A stop whose answers are its go-on keeps its findings on the task card under WAITING FOR (`capStop`
+    takes either wait), headed `1 product question from the local review's last round; your answer is the go-on: the
+    writer fixes the findings, then one round that reviews the fix, which the round limit ends`. Home's row moves
+    `answer 1 question`, and `enter` opens the question card.
+  - *Older stops.* A stop an older build made (`asked` unset, the task still on its line, its question findings none
+    of which the task asked) gets them raised on the first tick (`raiseOldStops`, before the live tasks advance): on
+    its questions when its loop and round say nothing else keeps it (`unsafeWhy`), else beside its line, with one
+    event and, for a wait that moved, one alert. The mark and the questions, once open or answered, raise nothing
+    again; a task retried and answered before the build (its stop fixed, or its wait moved) is left alone.
+  - *The sidebar token* named a wait by `alertShort`'s kind (`needs you: questions`) or a 40-rune clip of a stop's
+    long line. "blocked" is no word of the factory's for a copy: `magnum factory status` prints no copy line (only
+    `--json` has `copy`), and the word is herdr's own status of the agent in the task's workspace. The token now
+    names the task and its wait as home's narrow row does (`needs you: PR-12345: 1 product question`,
+    `sidebarWait`); the toasts keep `alertShort`, whose kinds `alertStands` compares.
+  Tests, failing first: `TestAStopAtTheRoundLimitAsksItsProductQuestionAtOnce` (mutant: today's stop),
+  `TestTheAnswerToAStopsProductQuestionIsItsGoOn` (mutants: the answer stored and the task still waiting; `capFix`
+  raising the questions again; today's words), `TestAQuestionAtTheCapWithNoGoOnsIsAskedAtOnce` (mutant: the cap path
+  unchanged), `TestAStopWithAP1AndAProductQuestionAsksItAndStillWaitsForYourRetry` (mutant: answered, then active),
+  `TestAChangeItAnswerAtAStopIsTheWritersAndKeepItIsLeftForTheCard` (mutant: the answers ignored),
+  `TestAStopOfAnOlderBuildRaisesItsQuestionOnTheFirstTickOnce` (mutants: no repair; raised every tick) and
+  `TestTheSidebarTokenNamesTheTaskAndWhatWaitsOnYou` (mutant: today's clip) in internal/factory.
+  `TestAnOpenProductQuestionAtMaxRoundsWaitsOnYou` keeps the unsafe stop and no summary, not the retry.
+  No migration, no new key.
+  - *The whole question* (the operator's screenshot of the live card: "I don't see a full question, it's
+    truncated"). `writeReviewQuestions` joined the place and the body with `: ` and clipped the context at 600
+    runes, so the title showed three times (the list, the heading, the body's own `**[P2] <title>**`), the card
+    flattened the context to one line and cut it after two. A question from a finding (`reviewQuestion`) now keeps
+    the place on a line of its own and the whole body without its title line (`findingBody`), bounded at 16 KB
+    (`questionContextMax`, far past a real finding: the judge keeps a comment under 150 words besides a reproduction
+    of about 25 lines), a cut one saying so and naming `review-<n>.json`; its evidence names that file. The card
+    keeps the context's lines (`cleanInput`), draws markdown as text (`readableLines`: no `**` or heading signs, a
+    fenced block indented two cells and cut into the width, a blank line between paragraphs; the screen had no
+    renderer of a finding's body: its cards show titles), drops a title the context repeats and splits an older
+    build's `path:line: <title>` head (`questionContext`), and draws no list of one question (the header says `1 of
+    1`). Nothing is clipped: a text longer than the pane scrolls with `pgdn`/`ctrl+d` and `pgup`/`ctrl+u` (half the
+    pane), between a line `3 lines above · pgup` and one `12 more lines below · pgdn reads on`, the options in view,
+    the hint `pgdn pgup read on` added to the card's own. Rejected: the pager (`e`), which needs a file the screen
+    does not write, and drops the card's options from view.
+  - *The recommendation from the Fix* ("I don't see recommended answer"). A finding whose Fix names one change and
+    does not end with `This is the author's call.` recommends `change it`, its why the Fix's first sentence on one
+    line (`fixRecommendation`); one that ends so, or has no Fix, recommends nothing and says why, once: the card
+    drew `no recommendation: no recommendation: it is the product's call…`, and it now drops a reason's own
+    `no recommendation:` prefix, which an older question keeps.
+  - *The header* said `coding starts after this answer` at the local review. `QuestionCard.After` now names what
+    goes on at the task's stage (`questionsAfter`): after a gate the next stage starts (`coding starts`), the local
+    review goes on (`the local review goes on`), any other stage goes on; empty keeps `coding starts`.
+  Tests, failing first: `TestAQuestionFromAFindingKeepsTheWholeFinding` (mutant: today's 600-rune clip),
+  `TestAFindingsFixRecommendsChangeIt` (mutant: none derived), `TestTheQuestionCardNamesWhatGoesOnAfterTheAnswersAtItsStage`
+  in internal/factory; `TestTheQuestionCardDrawsTheWholeFindingAsText` (mutant: today's two-line clip),
+  `TestALongQuestionScrollsOnAShortPane`, `TestPgdnScrollsTheQuestionCard`, `TestTheQuestionCardSaysWhatGoesOnAfterTheAnswer`
+  (mutant: today's words) and `TestNoRecommendationSaysItsReasonOnce` (mutant: today's line) in internal/tui.
+  - *The formed recommendation.* A product question of the local review with no recommendation from its finding
+    (an author's call, no Fix) gets one formed by one short turn of a role that holds the task's context and did
+    not write the code under review: the first role of the kind's report stage (the planner), else its writer, as
+    the task runs it (`Runtime.RunsAs`: a Codex role's fallback on a task Codex never works on). The turn runs
+    beside the task's liaison (`Runtime.Ask`: its row and workspace, the task's folder as the working directory, a
+    fresh session of the role, its prompt `factory-recommend.md` sent once), so it needs no copy and claims none (a
+    stop keeps the task's copy anyway); the role reads `recommend-questions.json` and the copy, writes
+    `recommendations.json`, and is parked after (`EndAsk`). One turn takes every such question of the task, at
+    most 10 minutes, no retry; `recommend.json` keeps each turn (its questions, its role, its times, its outcome),
+    so a question gets one turn over the task's life and a restart asks nothing twice (a turn recorded while a talk
+    ran, or before a restart cut its ask, is asked once its begin event is missing). Each recommendation it gives
+    an open question becomes the question's (`registry.RecommendQuestion`, only on an open question that has
+    none: an answer given before it stands). The question shows at once: the card says `recommendation: forming
+    (fx-judge, up to 10 minutes)` (`CardQuestion.Forming`) and takes an answer, then the recommendation and its
+    why, or `no recommendation: fx-judge gave none within 10 minutes`. Since `writeReviewQuestions` is shared, a
+    round's questions that goes on get the same. The tick's pass runs after the stages', on the tasks read again,
+    so a stop's questions get their turn in the tick that raised them; a drain begins none. Rejected: the writer's
+    next fix turn (it comes after the answers), and a turn of an attempt (`runTurn` needs the task live, and its
+    attempt would count as the review stage's fix). The turn honors the task's Codex mark, and, since the merge
+    with codexflag, codexflag's one check (the entry below). Tests, failing first:
+    `TestAFormedRecommendationReachesTheCard` (mutant: no turn),
+    `TestARecommendationNoneWithinItsBoundSaysSo` (mutant: the card waits for it),
+    `TestAnAnswerBeforeTheRecommendationStands` (mutant: the answer overridden) in internal/factory;
+    `TestTheCardSaysARecommendationIsForming` in internal/tui. No migration: the questions' `recommended` and `why`
+    columns hold it.
+- **The recommendation turn honors the Codex flag** (2026-11-25, the merge of the stop's questions with codexflag;
+  amends "The factory never runs Codex on a PR magnum flagged" and the formed recommendation above). The short turn
+  that forms a product question's recommendation (`Runtime.Ask`: the kind's planner, `fx-judge` by default, on the
+  task's liaison's row) is an agent start on a task's work, and before the merge it went only by the task's own
+  mark (`RunsAs`: a Codex role's `codex_fallback`), never by the PR's flag; its Codex refusal reached no one, since
+  the observe pass settled a turn on a liaison's row with no look at its screen.
+  - *The check.* The turn goes through codexflag's one check, with the role as the task runs it: `askOff` (RunsAs,
+    then `taskOff`: Codex on a task marked never for Codex, or a kind off a PR the task is tied to, each of its
+    `pr_links` rows, PR works and its published PR read through `prOffOf`: magnum's flag, the factory's mark on the
+    PR's work, another task's mark). A role so off starts no turn: the turn is recorded ended (`recommend.json`,
+    outcome `off`) and the card says `no recommendation: fx-cause is off for this task (it runs on Codex, which never
+    works on PR-12345 again, and [factory] codex_fallback names no role for it)`, or, for a PR's flag, `(it runs on
+    Codex, and example/shop#7 is flagged (Codex flagged · judge claude-judge): Codex never works on it again;
+    magnum's flag keeps it off (…))`, once; a question still gets one turn over its task's life. A Codex role whose
+    PRs' flags cannot be read waits (no turn this tick, said once in the task's events), as codexflag holds Codex
+    work; a Claude role goes on. A turn in flight whose role goes off since (`turnOff`, at each settle) ends at once
+    with the same words and its session is parked, never waiting out its 10 minutes. The runtime's Ask asks the
+    engine's check last (`GuardAsks`, `askMay`, wired by `New` as `GuardFixers` is), so a caller that forgets the
+    first runs no off kind: a refusal there ends the turn with its words, a wait starts nothing.
+  - *A refusal of the turn.* A Codex session on a liaison's row whose screen after its prompt shows a refusal
+    (`liaisonCompleted`) is its task's refusal, as a stage agent's: the runtime notes it (`RunsAs` falls back at
+    once), quits the session and reports `EventRefused` on `SurfaceLiaison`, which the engine hands to
+    `codexRefused` and never to the task's stage: the task is marked never for Codex and magnum is asked to flag each
+    PR it is tied to, once per task and PR (`askTaskFlags`), and the next tick ends the turn (`turnOff`). This covers
+    the liaison's own turns too; a Claude session on the row is read as before.
+  Tests, failing first: `TestARecommendationRoleOffForTheTaskStartsNoTurn` (mutant: the turn starts),
+  `TestACodexRefusalOfTheRecommendationTurnMarksTheTaskAndAsksForItsPRsFlags` (mutants: the liaison's refusal not
+  handed to `codexRefused`; no `turnOff` at the settle), `TestTheEngineGuardsTheRuntimesAsks` (mutant: `New` wires no
+  check) in internal/factory; `TestAskAsksTheEnginesCheckFirst` (mutant: Ask asks no check) and
+  `TestACodexRefusalOfAnAskedTurnIsItsTasksRefusal` (mutant: today's settle of a liaison's turn) in
+  internal/factory/runtime. No migration, no new key; `runtime.AskGuard` and `Runtime.GuardAsks` are new
+  (docs/API.md).
+- **The stop's questions after their review** (2026-11-26, the review of the stop's questions and their recommendation
+  turn, P3-1 to P3-4, the operator's answer to its P3-5, and two Codex items of the review of "The factory resolves
+  people's reviews", with which they merged; amends the two entries above and the ones each bullet names).
+  - *The planner's own reason.* A planner that declines to recommend an answer writes its reason
+    (`factory-recommend.md` asks it to say what you must decide), and the question keeps it
+    (`registry.RecommendQuestion`), but the card put the turn's count over it (`no recommendation: fx-judge
+    recommended an answer to 0 of 1`). The turn now records the questions its role answered, an option or a reason
+    for none (`recommend.json`'s `gave`), and the card shows the turn's words only on a question the turn did not
+    answer (its bound, a failure, a role off the task). Test, failing first:
+    `TestAPlannersReasonForNoRecommendationReachesTheCard` (mutant: the turn's words over every question it gave
+    none) in internal/factory.
+  - *The go-on's cleanup.* The last answer went on through `goOn` only while the task waited on you; with the branch
+    cut the plain move to work still went on (`toldOfStop` counted the stop as told), so no row held it, and an
+    answer of a colleague you asked the question of in Jira (the task waits on them, `a question in Jira`; you give
+    their answer with `magnum factory answer`) took that plain move. Both now go on through `goOn`
+    (`answersGoOn`: the wait on you names the stop's questions, or the task waits in Jira at its review stage on a
+    stop of its newest cycle whose answers are its go-on, not fixed), which moves a waiting task as well as one that
+    needs you, so its cleanup is the retry's: the stops' questions closed, and the loop's memory of the task's
+    panics, failures, agents' run and checks dropped. Test, failing first:
+    `TestTheAnswersGoOnIsTheRetrysWhoeverAnswered` (a panic before the stop and one after the go-on; mutants: the
+    branch cut, for both; the wait on you alone, for the colleague's answer) in internal/factory.
+  - *The planner's pane you are in.* `EndAsk` parked nothing while you were in the planner's pane and answered
+    nil, so `settleRecommend` marked the turn parked with its session live; the next turn of that role then met a
+    live session whose first prompt went out, `Ask` sent nothing (a session's first prompt goes once), and the card
+    said the role gave none within 10 minutes. `EndAsk` now says so (`agents.ErrHumanActive`): the turn stays the
+    newest and unparked, the settle tries the park at each tick without a warning, no later turn begins before it,
+    and once you left the session is parked and a later turn starts afresh with its prompt. Test, failing first:
+    `TestAnAskedTurnYouAreInIsParkedOnceYouLeftAndTheNextGetsItsPrompt` (mutant: today's nil) in
+    internal/factory/runtime. `Runtime.EndAsk`'s doc changes (docs/API.md).
+  - *Markdown in code.* `readableLines` dropped every `**` and `__` and every `#` that led a line, so `` `__init__` ``
+    read `init` and `#123 is open` read `123 is open`. It now drops them only outside a code span (a run of
+    backticks to the next run of as many: `plainLine`), keeps a `__` between two letters or digits (`snake__case`),
+    and drops a line's `#`s only as a heading's (one to six and a space, or alone); a fenced block's lines were kept
+    already. Test, failing first: `TestTheCardsTextKeepsWhatCodeHoldsAndANumberSign` (rows for a code span, a
+    double-backtick span, a number sign and a word's underscores fail on today's; a code block and a heading are
+    guards; mutant: today's) in internal/tui.
+  - *Your end stays in force across its stop* (the operator's answer of 2026-11-26 to the review's P3-5; amends
+    "The local review stops at a round limit, and `magnum factory finish-review` ends it now": "the stop for you
+    that an operator's end leaves takes the cap's paths"). After your end (`S`) stopped for you at a round's end (a
+    product question open, or any other unsafe stop), its go-on had the writer fix the round's findings and then
+    started a fresh loop, as after the cap: `endAtRound` answers your request at the stop and drops it, so the
+    round after the fix had no end to meet. Now the stop's end record decides it: `review-end.json` holds your end
+    at that cycle, not safe and not between rounds, and the task's round right after it, the one that reviews the
+    fix (or a head since), ends the loop by your end again (`endInForce`, read by `endBy` after a request of yours
+    and before the limit), as the round past the limit does at the round limit: a safe stop passes the stage with
+    what is left under KNOWN (`ended_by_you`), any other stops for you again, and its go-on gives the writer's fix
+    and one round again. A clean round there gets no second opinion (`secondHeld`). No new `S` is needed. The words
+    follow: `capFix`'s event and the task card's WAITING FOR say `one round that reviews the fix, which your end
+    ends` (`stopEnded`), never a fresh loop. Your answers and your retry go on alike: the end stays in force
+    whichever lets the loop go on. Your end between rounds (`endHeld`) is unchanged: the writer fixed already, no
+    product question can be open, and your retry starts a fresh loop. Test, failing first:
+    `TestYourEndStaysInForceAcrossTheFixOfItsStop` (your end while round 1 runs, a P2 and a product question; keep it;
+    the writer fixes the P2; round 2 finds another P2 and passes the stage, `ended_by_you`; mutant: a fresh loop,
+    today's) in internal/factory.
+  - *A refused round's mark without its loop* (resolvereviews' fix round, its concern 3, before dispatch; the account
+    rule; amends "A refused round whose mark the registry does not take decides nothing" in "The factory resolves
+    people's reviews"). While the registry did not take a refused fix round's mark, the round stayed undecided only
+    as long as its loop lived: your stop or `magnum abort` (both the factory's `stopFix`) and any other end of the
+    loop (`endFixLoop`) closed the round's review cycle as yours (`stopFixRound`), and nothing tried the mark again,
+    so a later loop could run Codex on the PR. The end now tries the mark first (`markEnded`: the open round's result
+    a refusal, the work unmarked); one the registry still does not take leaves the round's cycle open, said once
+    (`fix.codex_mark`). Each tick (`codexPass`, first: `markRefusedRounds`) reads the open review cycles of PR works
+    whose loop does not tend them (`tendsRound`: a loop at that round decides it, `refusedLocal` marking it) and
+    whose result is a refusal, writes the mark of each work with none, every tick until the registry takes it, and
+    then ends the cycle as the stop would have (`operator`). The open cycle is the evidence and goes with the mark,
+    so a mark lifted later (magnum's flag ruling, `magnum codex-flag clear`) is never written again from that round.
+    A stop that finds a refused round's result undecided with the registry working marks it at once, where it lost
+    the refusal before. Test, failing first: `TestARefusedRoundYouStoppedIsMarkedOnceTheRegistryTakesIt` (the mark
+    fails, you stop the loop, magnum takes no request; once the registry takes it the work is marked, the cycle
+    ends, and the next loop's round runs no Codex; mutant: today's stop) in internal/factory.
+  - *Magnum asked while the mark fails* (resolvereviews' fix round, its concern 2; amends the same bullet's "no
+    request"). While the registry did not take the mark, magnum was not asked to flag the PR, since the request's id
+    had no mark to live in, so a push of yours or a hand request could start a magnum round with Codex meanwhile. Now
+    a mark that fails (`refusedLocal`, `markEnded`, a refused fixer's `workRefused`) asks magnum to flag the PR once
+    per daemon start (`askUnmarked`): the request's id lives in the daemon's memory (`flagAsked`), so the ticks while
+    the mark fails ask nothing more, a request that cannot be written is said once and asked again at the next tick,
+    and the next daemon asks once more, which is harmless as magnum keeps a PR's first flag. The mark, once the
+    registry takes it, keeps that request's id (`markCodex`), so `tendCodexMarks` reads its answer and no request
+    follows. Tests, failing first: `TestAMarkThatFailsAsksMagnumToFlagThePROncePerDaemon` (one request while the mark
+    fails over four polls, one more after a restart, none once the mark keeps the second's id; mutants: no request;
+    a request each tick) in internal/factory; `TestARefusalWhoseMarkIsNotTakenRunsNothingAgain` now wants magnum asked
+    while the mark fails, none taken while magnum refuses.
 - **A factory task can be stacked on another's branch** (2026-11-25, the operator's request: two tasks of one
   repository that started from the same master commit changed ten of the same files, and a merge of one's head into
   the other's conflicted in two; the factory screen had no way to stack their PRs, and he chose to have the factory

@@ -957,7 +957,7 @@ func (s *screen) taskCard(v *taskView, row tui.FactoryRow) tui.TaskCard {
 		Started: t.Created, PR: row.GitHub, PRURL: prURL(t, v.link), Issue: t.JiraKey, IssueURL: s.issueURL(t), Retry: v.retry,
 		Rate: t.State == registry.TaskPublished || t.State == registry.TaskDone} // + and − rate a task once it is out or merged
 	parts := make([]string, 0, len(row.WaitsOn)+len(v.letGo))
-	stopHead, stopItems, capped := s.capStop(t)
+	stopHead, stopItems, capped := s.capStop(v)
 	for i, w := range row.WaitsOn {
 		what := w.What
 		if i == 0 && capped && w.OnYou && what == t.WaitsWhat { // a stop at the cap: its findings follow, one a line
@@ -1006,20 +1006,48 @@ func (s *screen) taskCard(v *taskView, row tui.FactoryRow) tui.TaskCard {
 // for (review-stop.json): the head of its NEEDS YOU line (the count, the
 // trend and the verdict) and its findings as the card lists them (capItem);
 // ok is false for a task that does not wait on you for it (its wait is not
-// the stop's line), and for a stop without findings (another cause, an
-// older build's).
-func (s *screen) capStop(t registry.Task) (head string, items []string, ok bool) {
+// the stop's line, nor its product questions whose answers are its go-on),
+// and for a stop without findings (another cause, an older build's). The
+// head says what decides the stop: your answers when they are its go-on,
+// and what runs after them; else, beside its questions still open, that
+// they come first and that your retry lifts it after them (stopDecision).
+func (s *screen) capStop(v *taskView) (head string, items []string, ok bool) {
+	t := v.t
 	if t.State != registry.TaskNeedsYou {
 		return "", nil, false
 	}
-	st, found := readReviewStop(s.l.FactoryTaskDir(t.ID))
-	if !found || st.Head == "" || len(st.Findings) == 0 || st.Fixed || st.Why != t.WaitsWhat {
+	dir := s.l.FactoryTaskDir(t.ID)
+	st, found := readReviewStop(dir)
+	byAnswers := st.ByAnswers && stopQuestionsWaitRe.MatchString(t.WaitsWhat)
+	if !found || st.Head == "" || len(st.Findings) == 0 || st.Fixed || (st.Why != t.WaitsWhat && !byAnswers) {
 		return "", nil, false
 	}
 	for _, i := range st.Findings {
 		items = append(items, capItem(i))
 	}
-	return st.Head, items, true
+	return stopDecision(st, t.WaitsWhat, v.onYou, goOnAfter(dir, st)), items, true
+}
+
+// stopDecision is the head of the task card's WAITING FOR line for stop st
+// of the local review, what the task waits on (wait), onYou of its
+// questions open on you and then what runs after the writer's fix
+// (goOnAfter): your answers to its product questions as its go-on ("1
+// product question from the local review's last round; your answer is the
+// go-on: the writer fixes the findings, then one round that reviews the
+// fix, which the round limit ends"); else the stop's own head, after its
+// questions to answer first when they are open, and your retry that lifts
+// it once they are answered.
+func stopDecision(st reviewStop, wait string, onYou int, then string) string {
+	switch {
+	case st.ByAnswers && wait != st.Why:
+		return wait + "; your answer is the go-on: the writer fixes the findings, then " + then
+	case st.Asked && onYou > 0:
+		return fmt.Sprintf("answer %s first (enter opens them), then the stop: %s; your answers alone do not lift it: after them, "+
+			"r lets the writer fix the findings, then %s", plural(onYou, "product question"), st.Head, then)
+	case st.Asked:
+		return st.Head + "; its product questions are answered: r lets the writer fix the findings, then " + then
+	}
+	return st.Head
 }
 
 // finishAsk is the y/N of the task card's S for task t, which ends its
@@ -1237,12 +1265,21 @@ func (s *screen) report(t registry.Task) []string {
 // asked of someone with whom and the comment drafted for them.
 func (s *screen) questionCard(v *taskView) *tui.QuestionCard {
 	t := v.t
-	c := &tui.QuestionCard{TaskKey: TaskKey(t), Title: t.Title, Kind: t.Kind, Revision: t.QuestionRev, Needless: true}
+	c := &tui.QuestionCard{TaskKey: TaskKey(t), Title: t.Title, Kind: t.Kind, Revision: t.QuestionRev, Needless: true, After: s.questionsAfter(t)}
+	turns, _ := readRecommends(s.l.FactoryTaskDir(t.ID)) // the recommendations a role forms (recommend.go); unread, none
 	for _, q := range v.all {
 		if c.Asked.IsZero() || q.Asked.Before(c.Asked) {
 			c.Asked = q.Asked
 		}
 		cq := tui.CardQuestion{Text: q.Text, Context: q.Context, Example: q.Example, Recommended: q.Recommended, Why: q.Why}
+		if turn, ok := recommendTurnOf(turns, QuestionKey(q.Text)); ok && q.State == registry.QuestionOpen && q.Recommended < 0 {
+			switch {
+			case turn.Ended.IsZero():
+				cq.Forming = turn.Role + ", up to " + recommendBoundWords
+			case turn.Outcome != recommendFormed && !turn.gave(QuestionKey(q.Text)): // the bound, a failure, off; the role's reason stays
+				cq.Why = turn.Why
+			}
+		}
 		if _, went := v.provs[QuestionKey(q.Text)]; went && q.State == registry.QuestionOpen { // the mark of spec 08
 			cq.Why = strings.TrimSpace(q.Why + " (" + provisionalMark + "; another answer of yours goes to the writer)")
 		}
@@ -1267,6 +1304,32 @@ func (s *screen) questionCard(v *taskView) *tui.QuestionCard {
 	}
 	c.AsOf = c.Asked
 	return c
+}
+
+// questionsAfter is what goes on once task t's questions are answered, as
+// the question card's header names it, from the stage the task is at: at a
+// gate the next stage that is no gate starts ("coding starts"), the local
+// review goes on ("the local review goes on"), and any other stage goes on
+// ("coding goes on"); "" for a stage the config does not name.
+func (s *screen) questionsAfter(t registry.Task) string {
+	kind := s.cfg.Factory.Kinds[t.Kind]
+	i := stageIndex(kind, t.Stage)
+	if i < 0 {
+		return ""
+	}
+	switch st := kind.Stages[i]; st.Type {
+	case config.FactoryStageGate:
+		for _, next := range kind.Stages[i+1:] {
+			if next.Type != config.FactoryStageGate {
+				return stageWhat(next.Name) + " starts"
+			}
+		}
+		return "the task goes on"
+	case config.FactoryStageReview:
+		return "the local review goes on"
+	default:
+		return stageWhat(st.Name) + " goes on"
+	}
 }
 
 // askOption is the question card's option that asks who in Jira instead
@@ -1680,12 +1743,14 @@ func lastSign(x store.Session) time.Time {
 func isAgents(who string) bool { return who == "agent" || who == "agents" }
 
 // shortWhat is a wait's short form for a narrow screen ("" when it is
-// short already): a count of questions, "full" for the disk or the memory,
-// else the wait up to its reason.
+// short already): a count of questions ("1 product question" for a stop's),
+// "full" for the disk or the memory, else the wait up to its reason.
 func shortWhat(who, what string) string {
 	switch {
 	case who == waitMemory || who == HoldDisk:
 		return "full"
+	case stopQuestionsWaitRe.MatchString(what):
+		return strings.TrimSuffix(what, stopQuestionsFrom)
 	case questionsWaitRe.MatchString(what) && !strings.HasSuffix(what, " in Jira"):
 		f := strings.Fields(what)
 		return f[0] + " " + f[1]

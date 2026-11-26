@@ -37,9 +37,10 @@ func (r *settleRig) externalOf(id int64) fixwork.ExternalItems {
 // the external file its cycle's prompt names, the thread handed before at
 // its latest comment, the thread of a call that waits beside the loop by
 // its first comment though its reviewer wrote there again (a call key,
-// fixwork.CallKeys), and the change requests of a reviewer who pushed back
-// made after their pushback (rule 9's items: a pushback key); a thread
-// never handed is the fixer's.
+// fixwork.CallKeys); a thread never handed is the fixer's, and so is the
+// change request of a reviewer an earlier build's loop record keeps a
+// pushback key of (the factory resolves people's reviews: WaitKeys drops
+// the key). Mutant: the loop's Waits marked as they are.
 func TestTheFactorysFixerLeavesAWaitingThreadAlone(t *testing.T) {
 	r := newSettleRig(t)
 	at := t0.Add(-3 * time.Hour)
@@ -69,8 +70,8 @@ func TestTheFactorysFixerLeavesAWaitingThreadAlone(t *testing.T) {
 	if !waits[4322458400] || !waits[4322458367] || waits[4322458500] || len(waits) != 3 {
 		t.Fatalf("waits in cycle 2's file = %v, want the handed thread and the call's alone", waits)
 	}
-	if len(x.Conversation) != 1 || !x.Conversation[0].Waits {
-		t.Fatalf("the conversation %+v, want the change request of the reviewer who pushed back waiting", x.Conversation)
+	if len(x.Conversation) != 1 || x.Conversation[0].Waits {
+		t.Fatalf("the conversation %+v, want the change request as the fixer's, unmarked though an earlier build's key names its reviewer", x.Conversation)
 	}
 	turns := r.rt.fixerTurns()
 	if last := turns[len(turns)-1]; last.External != fixwork.ExternalFile || last.Cycle != 2 {

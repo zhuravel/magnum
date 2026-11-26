@@ -181,6 +181,11 @@ type PromptData struct {
 	// merge whose checks failed (its commit), with StackFailed what failed.
 	StackKey, StackBranch, StackSHA, StackName, StackPlan string
 	StackMerged, StackFailed                              string
+	// Recommend and Recommendations are, in the turn that forms the
+	// recommendations of the local review's product questions
+	// (RecommendPrompt), the questions it gets and the file it writes, in
+	// TaskDir; "" in any other turn.
+	Recommend, Recommendations string
 }
 
 // agentsRun is what the loop knows of a task's agents stage attempt.
@@ -2314,6 +2319,9 @@ func (e *Engine) promptData(ctx context.Context, t registry.Task, st config.Fact
 	if st.End == config.FactoryEndReport {
 		d.SatOut = strings.Join(e.satOutFindings(ctx, t), " and ")
 	}
+	if st.Prompt == RecommendPrompt { // recommend.go
+		d.Recommend, d.Recommendations = in(recommendInFile), in(recommendOutFile)
+	}
 	if st.Prompt == AmendPrompt {
 		cs, err := e.pendingChanges(ctx, t)
 		if err != nil {
@@ -2556,6 +2564,7 @@ func CheckPrompts(cfg *config.Config) error {
 			check(fmt.Sprintf("factory kind %s, stage %s", name, st.Name), role, st.Prompt)
 			if st.End == config.FactoryEndReport {
 				check(fmt.Sprintf("factory kind %s, the amend of its %s stage", name, st.Name), role, AmendPrompt)
+				check(fmt.Sprintf("factory kind %s, the recommendation turn of its %s stage's planner", name, st.Name), role, RecommendPrompt)
 			}
 			if st.End == config.FactoryEndProof {
 				check(fmt.Sprintf("factory kind %s, the local review's fix turn of its %s stage's writer", name, st.Name), role, ReviewFixPrompt)
@@ -2603,6 +2612,7 @@ func PromptNames(cfg *config.Config) []string {
 	add(AmendPrompt)
 	add(ReviewFixPrompt)
 	add(QAFixPrompt)
+	add(RecommendPrompt)
 	return names
 }
 
@@ -2646,7 +2656,8 @@ func checkData(role config.Role) PromptData {
 		QASession: "magnum-qa-1-1", QAMaxPages: 12,
 		QAMaxShots: 30, Changed: "question 1 of revision 2 (asked by fx-critic)", LastFix: true, BaseRef: "origin/master",
 		StackKey: "PR-2", StackBranch: "factory-below", StackSHA: "abc1234abcde", StackName: "PR-2's head abc1234abcde",
-		StackPlan: "/factory/tasks/2/" + reportFile, StackMerged: "def5678abcde", StackFailed: "the factory's proof: spec/models/credit_spec.rb fails"}
+		StackPlan: "/factory/tasks/2/" + reportFile, StackMerged: "def5678abcde", StackFailed: "the factory's proof: spec/models/credit_spec.rb fails",
+		Recommend: dir + "/" + recommendInFile, Recommendations: dir + "/" + recommendOutFile}
 }
 
 // lostAnswered reports whether role r of attempt a has a lost or a loop

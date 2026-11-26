@@ -244,6 +244,16 @@ func TestRealServerLifecycle(t *testing.T) {
 		}
 	})
 
+	t.Run("schema migrations in", func(t *testing.T) {
+		got, err := c.SchemaMigrationsIn(ctx, rev1, []string{"20260620120000", "20990101000000"})
+		if err != nil || len(got) != 1 || !got["20260620120000"] {
+			t.Fatalf("got %v, %v; want the one version it holds", got, err)
+		}
+		if _, err := c.SchemaMigrationsIn(ctx, rev2, []string{"20260620120000"}); !errors.Is(err, ErrNotFound) {
+			t.Errorf("database without schema_migrations: want ErrNotFound, got %v", err)
+		}
+	})
+
 	g := Guard{AllowRegexp: regexp.MustCompile(`^review\d+$`), Prefix: testPrefix}
 
 	t.Run("drop honours the guard", func(t *testing.T) {

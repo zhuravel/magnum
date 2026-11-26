@@ -131,9 +131,16 @@ func TestALocalRoundThatMovedTheCheckoutNeedsYouUnpushed(t *testing.T) {
 }
 
 // wantStoppedUnpushed fails unless PR work w's loop ended needing you with
-// words, its round's cycle unavailable, with no push turn and no
+// words, its round's one cycle unavailable, with no push turn and no
 // re-review asked.
 func (r *localFixRig) wantStoppedUnpushed(w registry.PRWork, words string) {
+	r.t.Helper()
+	r.wantStoppedAfter(w, 1, words)
+}
+
+// wantStoppedAfter is wantStoppedUnpushed after n local rounds, each ended
+// unavailable (a round and its run again: 2).
+func (r *localFixRig) wantStoppedAfter(w registry.PRWork, n int, words string) {
 	r.t.Helper()
 	if got := r.work(w.ID); got.Phase != registry.PRWorkHeld {
 		r.t.Errorf("the loop is %s, want held for you", got.Phase)
@@ -144,8 +151,8 @@ func (r *localFixRig) wantStoppedUnpushed(w registry.PRWork, words string) {
 	if conts := r.continues(); len(conts) != 0 {
 		r.t.Errorf("the cycle's later turns %q, want no push turn", conts)
 	}
-	if cs := r.workCycles(w.ID); len(cs) != 1 || cs[0].Exit != registry.ExitUnavailable {
-		r.t.Errorf("the work's local rounds %+v, want one ended unavailable", cs)
+	if cs := r.workCycles(w.ID); len(cs) != n || slices.ContainsFunc(cs, func(c registry.Cycle) bool { return c.Exit != registry.ExitUnavailable }) {
+		r.t.Errorf("the work's local rounds %+v, want %d ended unavailable", cs, n)
 	}
 	for _, q := range r.reqs.reqs {
 		if q.kind == "review" {
@@ -155,8 +162,11 @@ func (r *localFixRig) wantStoppedUnpushed(w registry.PRWork, words string) {
 }
 
 // A local round that did not finish (its review unavailable: an error, a
-// timeout) needs you: it never reads as clean, so the fixer's commits are
-// not pushed.
+// timeout) never reads as clean: it runs again once, on the same head with
+// the fixer's commits, the same roles, as the same round (DECISIONS "The
+// factory resolves people's reviews"), and a run again that does not
+// finish either needs you, the fixer's commits not pushed. The loop's end
+// is a cause: its cycle hands nothing. Mutant: an endless rerun.
 func TestALocalRoundThatDidNotFinishNeedsYouUnpushed(t *testing.T) {
 	for _, outcome := range []string{pipeline.OutcomeError, pipeline.OutcomeTimeout} {
 		t.Run(outcome, func(t *testing.T) {
@@ -165,7 +175,18 @@ func TestALocalRoundThatDidNotFinishNeedsYouUnpushed(t *testing.T) {
 			})
 			w, run := r.fixerAtWork(r.fixes, shopPR)
 			r.heldTurn(run, headB)
-			r.wantStoppedUnpushed(w, "round 1 of the fix's local review did not finish (review unavailable ("+outcome+"))")
+			r.fixTick() // its run again
+			r.wantStoppedAfter(w, 2, "round 1 of the fix's local review did not finish (review unavailable ("+outcome+")), and it had run again once already")
+			calls := r.review.calls()
+			if len(calls) != 2 || calls[1].HeadSHA != headB || !slices.Equal(calls[1].Roles, calls[0].Roles) {
+				t.Fatalf("local rounds %+v, want the round and its run again on %s with the same roles", calls, headB[:7])
+			}
+			if evs := r.eventsWith("fix.local_again", "round 1 of the fix's local review runs again (review unavailable ("+outcome+"))"); len(evs) != 1 {
+				t.Errorf("fix.local_again %+v, want the round's run again", r.events(0, "fix.local_again"))
+			}
+			if rec := r.shopCycles(); len(rec.Cycles) != 1 || rec.Cycles[0].End != cycleEndLocal {
+				t.Errorf("the cycles record %+v, want the cycle ended for its local review", rec.Cycles)
+			}
 		})
 	}
 }

@@ -65,11 +65,11 @@ func TestSettlementSaysTheOperatorTypedIntoTheFixersPaneDuringTheRun(t *testing.
 		r.rt.endFixer(run, store.RunEnded, "", false)
 		r.fixTick()
 		evs := r.events(0, "fix.failed")
-		if len(evs) != 1 || !strings.Contains(evs[0].Text, "fix run failed: ") || !strings.HasSuffix(evs[0].Text, said) {
+		if len(evs) != 1 || !strings.Contains(evs[0].Text, "fix run failed: ") || !strings.Contains(evs[0].Text, said) {
 			t.Fatalf("fix.failed %+v, want the run's failure, then %q", evs, said)
 		}
-		if l := r.loop(w.ID); l.Attention == nil || !strings.HasSuffix(l.Attention.Why, said) {
-			t.Fatalf("the attention %+v, want it to end %q", l.Attention, said)
+		if l := r.loop(w.ID); l.Attention == nil || !strings.Contains(l.Attention.Why, said) {
+			t.Fatalf("the attention %+v, want it to say %q", l.Attention, said)
 		}
 	})
 	// A run whose push failed names the typing too, as one that wrote no
@@ -84,11 +84,11 @@ func TestSettlementSaysTheOperatorTypedIntoTheFixersPaneDuringTheRun(t *testing.
 		r.rt.endFixer(run, store.RunEnded, "", false)
 		r.fixTick()
 		evs := r.events(0, "fix.failed")
-		if len(evs) != 1 || !strings.Contains(evs[0].Text, "fix run failed: the fixer's push failed: ") || !strings.HasSuffix(evs[0].Text, said) {
+		if len(evs) != 1 || !strings.Contains(evs[0].Text, "fix run failed: the fixer's push failed: ") || !strings.Contains(evs[0].Text, said) {
 			t.Fatalf("fix.failed %+v, want the failed push, then %q", evs, said)
 		}
-		if l := r.loop(w.ID); l.Attention == nil || !strings.HasSuffix(l.Attention.Why, said) {
-			t.Fatalf("the attention %+v, want it to end %q", l.Attention, said)
+		if l := r.loop(w.ID); l.Attention == nil || !strings.Contains(l.Attention.Why, said) {
+			t.Fatalf("the attention %+v, want it to say %q", l.Attention, said)
 		}
 	})
 }

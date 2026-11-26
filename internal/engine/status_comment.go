@@ -730,18 +730,29 @@ func publicText(p publicRefusal, login string) string {
 // <login>:" (publicText), and a withdrawal's dismissal message
 // (standingWithdrawal); "" for a class a withdrawal never has.
 func publicReason(p publicRefusal, login string) string {
-	inPerson := ", so " + login + " must review and approve it in person"
+	if cause := publicCause(p); cause != "" {
+		return cause + ", so " + login + " must review and approve it in person"
+	}
 	switch p {
-	case publicWorkflows:
-		return "the PR changes its own CI workflows or actions" + inPerson
-	case publicAgentConfig:
-		return "the PR changes the instructions or configuration of the AI review agents" + inPerson
-	case publicTooManyFiles:
-		return "the PR changes more files than Magnum can check" + inPerson
 	case publicUnheard:
 		return "one of Magnum's reviewers did not finish on this head, and Magnum approves only a complete review"
 	case publicCIFails:
 		return "some checks of this head fail, and Magnum approves as " + login + " only once they pass"
+	}
+	return ""
+}
+
+// publicCause is what the PR does that a refusal of class p holds back for
+// good (refusesForGood), as the clause before who must approve it in
+// person (publicReason, reviewApprovalText); "" for any other class.
+func publicCause(p publicRefusal) string {
+	switch p {
+	case publicWorkflows:
+		return "the PR changes its own CI workflows or actions"
+	case publicAgentConfig:
+		return "the PR changes the instructions or configuration of the AI review agents"
+	case publicTooManyFiles:
+		return "the PR changes more files than Magnum can check"
 	}
 	return ""
 }

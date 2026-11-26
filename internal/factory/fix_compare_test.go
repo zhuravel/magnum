@@ -579,3 +579,51 @@ func TestTheCompareReadsNoCyclesTheFactoryLeftFromAnEarlierFlip(t *testing.T) {
 		t.Fatalf("apart %+v, compared %+v, %d unexplained; want the PR apart as a failure, the record named", got.Apart, got.PRs, got.Unexplained)
 	}
 }
+
+// The compare decides the factory's verdict on the factory's own ledger
+// (factoryLedger, which Resolves: the review of resolvereviews, P3-1), as
+// the factory's look does: a change request rev-ann made after one of her
+// items waited for you (magnum's ledger's Waited) is the factory's
+// fixer's work, where magnum's pushback rule leaves it to you. Each
+// difference that rule alone makes (the decision on magnum's ledger as
+// imported agrees with magnum's verdict there) is named, never counted;
+// one it does not make still counts (#2: magnum's verdict counts 2 open
+// where both rules count 1). Mutant: magnum's ledger in the compare.
+func TestTheCompareDecidesOnTheFactorysLedger(t *testing.T) {
+	r := newCompareRig(t)
+	pushedBack := func(n int, open int) {
+		pr := r.pr(n, cleanResult, "", nil, nil)
+		page := "https://github.com/example/shop/pull/" + itoa(int64(n)) + "#pullrequestreview-9001"
+		cr := fixwork.Item{Key: "remark:9001", Class: fixwork.ClassPerson, Kind: fixwork.ItemReview, URL: page, By: "rev-ann",
+			ChangesAt: r.moved.Add(-time.Hour)}
+		l := fixwork.Ledger{Waited: map[string]time.Time{"rev-ann": r.moved.Add(-2 * time.Hour)},
+			Read: fixwork.LedgerRead{Print: openPrint(pr), At: time.Now().Add(-5 * time.Minute).UTC(), Head: pr.HeadSHA, Others: []fixwork.Item{cr}}}
+		r.looked(pr, fixwork.OpenVerdict{Verdict: fixwork.OpenNeedsYou, Why: "1 item needs you: 1 review body of a person", Open: open,
+			Needs: []fixwork.OpenNeed{{Kind: fixwork.ItemReview, Reason: fixwork.ReasonRemark, URL: page}}}, l)
+	}
+	pushedBack(1, 1)
+	pushedBack(2, 2)
+	got := r.compare()
+	for _, n := range []int{1, 2} {
+		if p := compared(t, got, n); p.Factory.Verdict != fixwork.OpenFixing || p.Factory.Why != "starts a fix loop on 1 review body of a person" ||
+			len(p.Factory.Needs) != 0 {
+			t.Fatalf("#%d: the factory's verdict %+v, want its look's: a loop on rev-ann's change request", n, p.Factory)
+		}
+	}
+	p := compared(t, got, 1)
+	if len(p.Diffs) == 0 {
+		t.Fatalf("#1: no difference from magnum's verdict %+v", p.Magnum)
+	}
+	for _, d := range p.Diffs {
+		if !strings.Contains(d.Explained, "pushback") || !strings.Contains(d.Explained, "resolves people's reviews") {
+			t.Errorf("#1: %+v is not named as magnum's pushback rule", d)
+		}
+	}
+	two := compared(t, got, 2)
+	if i := slices.IndexFunc(two.Diffs, func(d VerdictDiff) bool { return d.Field == "open" }); i < 0 || two.Diffs[i].Explained != "" {
+		t.Errorf("#2: differences %+v, want its open count unexplained: magnum's pushback rule counts 1 too", two.Diffs)
+	}
+	if got.Unexplained != 1 {
+		t.Fatalf("%d unexplained, want #2's open count alone: %+v", got.Unexplained, got.PRs)
+	}
+}

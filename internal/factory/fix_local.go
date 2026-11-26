@@ -35,8 +35,9 @@ package factory
 //     allowed round that still blocks, or a blocking round the fixer then
 //     committed nothing on, is the cap: its safe stop (cap_go_on's rule: no
 //     P0 or P1, no blocking verdict, cap_go_on above 0) pushes, any other
-//     stop needs you, its commits unpushed, as does a round that did not
-//     finish.
+//     stop needs you, its commits unpushed. A round that did not finish runs
+//     again once, on the same head, as the same round (rerunLocal, offRerun),
+//     and needs you only when its run again did not finish either.
 //   - The push. A turn of the same fixer, prompted to go on with the skill
 //     from its push: the push line, the description, the replies and the
 //     report naming every commit the push sent. Its end is settled as any
@@ -159,6 +160,19 @@ type localPass struct {
 	Exit       string `json:"exit,omitempty"`
 	Blocking   int    `json:"blocking,omitempty"`
 	Handed     bool   `json:"handed,omitempty"`
+	// Again says why the round runs again, once (DECISIONS "The factory
+	// resolves people's reviews"): its run ended unavailable by itself (a
+	// refusal, an error, a time-out, needs attention, blocked, unheard, no
+	// outcome, a result that does not parse: rerunLocal), or the tick
+	// cancelled it for a kind off the PR's work since its start
+	// (cancelOffRounds: offRerun). Rerun says the pass is that run again,
+	// First the first run's review cycle (0 for a cancel's, which runs again
+	// in its own). A round and its rerun are one round: of fixLocalRounds, of
+	// the cap, of the carry's count and of the words ("round 2 of 2"); a
+	// rerun that ends unavailable ends the loop needing you.
+	Again string `json:"again,omitempty"`
+	Rerun bool   `json:"rerun,omitempty"`
+	First int64  `json:"first,omitempty"`
 }
 
 // holds reports whether l holds its cycle's push: a held turn's end goes to
@@ -176,6 +190,16 @@ func (l *cycleLocal) last() *localPass {
 // open is the cycle's local round that has not ended, nil for none.
 func (l *cycleLocal) open() *localPass {
 	if p := l.last(); p != nil && !p.Ended {
+		return p
+	}
+	return nil
+}
+
+// again is the cycle's last local round when it waits to run again
+// (rerunLocal): it ended, why is in Again, and its rerun has not begun;
+// nil for none.
+func (l *cycleLocal) again() *localPass {
+	if p := l.last(); p != nil && p.Ended && p.Again != "" && !p.Rerun {
 		return p
 	}
 	return nil
@@ -580,6 +604,10 @@ func (e *Engine) tendLocalRound(ctx context.Context, w registry.PRWork, t fixerT
 			e.fixNote(ctx, w, "local round lost", r.err.Error()+": the round runs again")
 			return
 		}
+		if p != nil && r.cycle == p.Cycle && r.off != "" { // codex_off.go: cancelled for a kind off the PR's work, its one rerun
+			e.offRerun(ctx, w, t, run, r.round, r.off)
+			return
+		}
 	}
 	if p != nil {
 		res, ok, err := readRoundResult(e.workDir(w), p.N)
@@ -651,9 +679,9 @@ func (e *Engine) startFixRound(ctx context.Context, w registry.PRWork, t fixerTu
 		return
 	}
 	lc := *t.Local
-	p := lc.open()
+	p, again := lc.open(), lc.again()
 	round := len(lc.Rounds)
-	if p == nil {
+	if p == nil && again == nil { // a round's run again is that round (rerunLocal)
 		round++
 	}
 	off := e.prOffOf(ctx, PRRef{Repo: w.Repo, Number: w.Number}) // codex_off.go: the kinds that never work on the PR again
@@ -696,7 +724,14 @@ func (e *Engine) startFixRound(ctx context.Context, w registry.PRWork, t fixerTu
 		if err != nil {
 			e.log.Warn("fix lane: hash a local round's judge prompt; its request names none", "work", w.ID, "err", err)
 		}
-		lc.Rounds = append(slices.Clone(lc.Rounds), localPass{Cycle: c.ID, N: c.N, Head: lc.Head, Base: lc.from(), PromptHash: hash})
+		pass := localPass{Cycle: c.ID, N: c.N, Head: lc.Head, Base: lc.from(), PromptHash: hash}
+		lc.Rounds = slices.Clone(lc.Rounds)
+		if again != nil { // its run again, in a review cycle of its own, takes the round's place: one round
+			pass.Again, pass.Rerun, pass.First = again.Again, true, again.Cycle
+			lc.Rounds[len(lc.Rounds)-1] = pass
+		} else {
+			lc.Rounds = append(lc.Rounds, pass)
+		}
 		t.Local = &lc
 		if err := e.writeTurn(w, t); err != nil {
 			release()
@@ -831,7 +866,10 @@ func (e *Engine) runFixRound(ctx context.Context, w registry.PRWork, c evalrun.L
 
 // stopFixRound ends the local round of PR work w that runs off the loop, if
 // one does (its loop ended or was stopped: nothing of it is read), and
-// closes its open review cycle as the operator's end.
+// closes its open review cycle as the operator's end; a round that ended
+// refused, undecided, gets its mark first (codex_off.go: markEnded), and
+// one the registry does not take leaves the cycle open for the tick to
+// mark (markRefusedRounds).
 func (e *Engine) stopFixRound(ctx context.Context, w registry.PRWork) {
 	e.reviewMu.Lock()
 	r := e.fixReviews[w.ID]
@@ -846,6 +884,9 @@ func (e *Engine) stopFixRound(ctx context.Context, w registry.PRWork) {
 		return
 	}
 	if p := t.Local.open(); p != nil {
+		if !e.markEnded(ctx, w, registry.Cycle{ID: p.Cycle, WorkID: w.ID, N: p.N, HeadBefore: p.Head}) {
+			return
+		}
 		if err := e.reg.EndCycle(ctx, p.Cycle, p.Head, "", registry.ExitOperator, 0); err != nil && !errors.Is(err, registry.ErrConflict) {
 			e.log.Warn("fix lane: end the local round of a loop that ended", "work", w.ID, "err", err)
 		}
@@ -869,8 +910,8 @@ func (e *Engine) decideLocal(ctx context.Context, w registry.PRWork, t fixerTurn
 	round := len(lc.Rounds)
 	key := workKey(w)
 	switch {
-	case res.Outcome == pipeline.OutcomeRefused: // codex_off.go: the PR is flagged at once, its words the flag's
-		e.refusedLocal(ctx, w, t, lc, at, p, res, round)
+	case res.Outcome == pipeline.OutcomeRefused: // codex_off.go: the PR is flagged at once, its words the flag's, and the round runs again
+		e.refusedLocal(ctx, w, t, lc, at, p, res, round, head != p.Head)
 	case head != p.Head:
 		if !e.endLocalCycle(ctx, w, at, p.Head, registry.ExitUnavailable) {
 			return
@@ -882,9 +923,13 @@ func (e *Engine) decideLocal(ctx context.Context, w registry.PRWork, t fixerTurn
 		if !e.endLocalCycle(ctx, w, at, p.Head, registry.ExitUnavailable) {
 			return
 		}
+		if !at.Rerun { // once, on the same head, with the fixer's commits
+			e.rerunLocal(ctx, w, t, lc, at, round, "("+why+")")
+			return
+		}
 		t = e.settleLocal(ctx, w, t, lc)
-		e.stopLocal(ctx, w, t, fmt.Sprintf("fix: round %d of the fix's local review did not finish (%s): the fixer's commits are not pushed",
-			round, why))
+		e.stopLocal(ctx, w, t, fmt.Sprintf("fix: round %d of the fix's local review did not finish (%s), and it had run again once already: "+
+			"the fixer's commits are not pushed", round, why))
 	case !blocks:
 		if !e.endLocalCycle(ctx, w, at, p.Head, registry.ExitClean) {
 			return
@@ -914,6 +959,47 @@ func (e *Engine) decideLocal(ctx context.Context, w registry.PRWork, t fixerTurn
 		t = e.settleLocal(ctx, w, t, lc)
 		e.stopAtLocalCap(ctx, w, t, lc, *at, "")
 	}
+}
+
+// rerunLocal runs round `round` of PR work w's cycle (turn t, local review
+// lc) again, once, its run having ended unavailable (at, its record, ended
+// so): words say why ("(review unavailable (error))", "without Codex,
+// which refused it: the PR is flagged") in fix.local_again, and in the
+// pass's Again. The next step is the round, on the same head with the
+// fixer's commits, in a review cycle of its own that takes the round's
+// place (startFixRound), its roles through the one check (fixRoles: a kind
+// off the PR's work since, Codex after its refusal, runs no role, and the
+// judge is the fallback).
+func (e *Engine) rerunLocal(ctx context.Context, w registry.PRWork, t fixerTurn, lc cycleLocal, at *localPass, round int, words string) {
+	at.Again, lc.Next = words, localNextRound
+	e.event(ctx, w.TaskID, "fix.local_again", registry.PhaseInfo, fmt.Sprintf("%s: round %d of the fix's local review runs again %s", workKey(w),
+		round, words))
+	e.tendLocal(ctx, w, e.settleLocal(ctx, w, t, lc))
+}
+
+// offRerun takes round `round` of PR work w's cycle (turn t, run), which the
+// tick cancelled for a kind off the PR's work since its start (why: the
+// flag's words, cancelOffRounds), as its one rerun: it runs again in its
+// review cycle without that kind (the pass marked Rerun), and a cancel of
+// its rerun ends the loop needing you, the fixer's commits unpushed.
+func (e *Engine) offRerun(ctx context.Context, w registry.PRWork, t fixerTurn, run *fixRun, round int, why string) {
+	lc := *t.Local
+	lc.Rounds = slices.Clone(lc.Rounds)
+	at := &lc.Rounds[len(lc.Rounds)-1]
+	if at.Rerun {
+		if !e.endLocalCycle(ctx, w, at, at.Head, registry.ExitUnavailable) {
+			return
+		}
+		t = e.settleLocal(ctx, w, t, lc)
+		e.stopLocal(ctx, w, t, fmt.Sprintf("fix: round %d of the fix's local review was cancelled (%s), and it had run again once already: "+
+			"the fixer's commits are not pushed", round, why))
+		return
+	}
+	at.Again, at.Rerun = "(cancelled: "+why+")", true
+	t = e.settleLocal(ctx, w, t, lc)
+	e.event(ctx, w.TaskID, "fix.local_again", registry.PhaseInfo, fmt.Sprintf("%s: round %d of the fix's local review runs again %s", workKey(w),
+		round, at.Again))
+	e.startFixRound(ctx, w, t, run)
 }
 
 // endLocalCycle ends round at's review cycle at head with exit (once: a

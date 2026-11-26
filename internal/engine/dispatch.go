@@ -98,6 +98,11 @@ type roundJob struct {
 	// written (pipeline.RoundInput.CIGate).
 	noApproval string
 	ciGated    bool
+	// reviewApprovalLine is the line the round's review says under its
+	// verdict line on why it brings no approval (review_approval_line.go:
+	// planReviewApprovalLine, at the round's setup;
+	// pipeline.RoundInput.ApprovalLine); nil = none.
+	reviewApprovalLine func(head string, sum store.ReviewSummary) string
 
 	// postMerge: GitHub had merged the PR when the round was dispatched, so
 	// it is a post-merge review (post_merge.go); mergeBase is the commit it

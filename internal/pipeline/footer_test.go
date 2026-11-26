@@ -19,6 +19,15 @@ func TestPostReviewRefusesThisFooterMarker(t *testing.T) {
 	}
 }
 
+// post-review refuses a judge-written line on why a review brings no
+// approval by the marker this package writes the line after
+// (withApprovalLine).
+func TestPostReviewRefusesThisApprovalMarker(t *testing.T) {
+	if postreview.ApprovalMarker != approvalMarker {
+		t.Fatalf("post-review refuses %q, the line follows %q", postreview.ApprovalMarker, approvalMarker)
+	}
+}
+
 // The footer the judge wrote itself before magnum appended one (the old
 // default line).
 const judgeWrittenFooter = "_Automated review by [Magnum](https://github.com/zhuravel/magnum). Reply on a thread with `fixed`, `not a bug: <why>` or `won't fix: <why>`; " +

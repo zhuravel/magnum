@@ -970,7 +970,7 @@ func (m factoryModel) nextOpen(c *QuestionCard, after int) int {
 // setQuestion puts question cur on the card: the mark on the operator's
 // answer, else on the recommendation, else on none.
 func (m *factoryModel) setQuestion(c *QuestionCard, cur int) {
-	m.q.cur, m.q.cursor, m.q.reasons, m.q.typing = cur, -1, false, false
+	m.q.cur, m.q.cursor, m.q.reasons, m.q.typing, m.q.scroll = cur, -1, false, false, 0
 	q := c.Questions[cur]
 	if a, ok := m.batches[m.task].answerOf(batchKey(q)); ok && a.option >= 0 {
 		m.q.cursor = a.option
@@ -1013,7 +1013,7 @@ func (m factoryModel) questionCard() (QuestionCard, bool) {
 		c.Questions[i] = q
 	}
 	c.Current = min(max(m.q.cur, 0), max(len(c.Questions)-1, 0))
-	c.Cursor = m.q.cursor
+	c.Cursor, c.scroll = m.q.cursor, m.q.scroll
 	if m.q.reasons {
 		c.NeedlessReasons = reasonWords(factoryNeedlessReasons)
 	}
@@ -1111,6 +1111,11 @@ func (m *factoryModel) questionKey(k string) (tea.Cmd, bool) {
 		m.q.cursor = min(max(m.q.cursor+1, 0), len(q.Options)-1)
 	case "k", "up":
 		m.q.cursor = max(m.q.cursor-1, 0)
+	case "pgdown", "ctrl+d": // the question's text on a pane too short for it (the card names the keys then)
+		text, context, example := newCardPainter(m.viewWidth(), m.st, m.g, m.now()).questionReading(q)
+		m.q.scroll = min(m.q.scroll+m.questionPage(), len(text)+len(context)+len(example))
+	case "pgup", "ctrl+u":
+		m.q.scroll = max(m.q.scroll-m.questionPage(), 0)
 	case "enter":
 		if m.q.cursor < 0 || m.q.cursor >= len(q.Options) {
 			if c.Calls != nil {
@@ -1137,6 +1142,10 @@ func (m *factoryModel) questionKey(k string) (tea.Cmd, bool) {
 	}
 	return nil, true
 }
+
+// questionPage is how many lines pgdn and pgup scroll the question card's
+// text: half the pane, three at least.
+func (m factoryModel) questionPage() int { return max(m.viewHeight()/2, 3) }
 
 // take answers question cur with option i and moves on (no y/N: nothing is
 // sent before the batch's y); your own words are typed first.

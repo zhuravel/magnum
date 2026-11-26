@@ -10,7 +10,10 @@ package factory
 // question open) passes the stage with the round's open findings left for
 // the ready card's KNOWN row, and
 // any other stops for you as at the cap, its words naming the limit or you,
-// your retry handing its findings to the writer. review-end.json records
+// your retry (or your answers to its product questions) handing its
+// findings to the writer, after which one round reviews the fix and the
+// limit, or your end, which stays in force across the fix (endInForce),
+// decides again: never a fresh loop. review-end.json records
 // the end by its cycle before the cycle ends, so a restart decides alike,
 // and a pass after it (endedAt) passes the stage at the head it ended at,
 // or starts a fresh loop at a head since, whose round ends at the limit
@@ -104,7 +107,8 @@ func readLoopEnd(dir string) (loopEnd, bool) {
 // endBy is the end of the loop at the end of cycle cy's round, in task
 // directory dir: the one recorded for cy (a restart came between, and it
 // is decided alike: recorded), else yours when your request waits
-// (finish-review), else one by the round limit when cy is the task's
+// (finish-review) or your end of the round before stays in force across
+// its stop (endInForce), else one by the round limit when cy is the task's
 // max_rounds-th round or later; ok is false for none.
 func (e *Engine) endBy(dir string, cy registry.Cycle) (end loopEnd, recorded, ok bool) {
 	if end, ok := readLoopEnd(dir); ok && end.Cycle == cy.ID {
@@ -115,11 +119,32 @@ func (e *Engine) endBy(dir string, cy registry.Cycle) (end loopEnd, recorded, ok
 		end.By, end.Asked, end.Limit = endByYou, m.At, 0
 		return end, false, true
 	}
+	if prior, ok := endInForce(dir, cy); ok {
+		end.By, end.Asked, end.Limit = endByYou, prior.Asked, 0
+		return end, false, true
+	}
 	if end.Limit > 0 && cy.N >= end.Limit {
 		end.By = endByLimit
 		return end, false, true
 	}
 	return loopEnd{}, false, false
+}
+
+// endInForce is your end that stays in force across the stop it made for
+// you (the operator's answer of 2026-11-26): review-end.json in dir records
+// your end at a round's end that was not safe (not one between rounds), and
+// cy is the task's round right after that one, the round that reviews the
+// writer's fix of its findings (or a head since). That round ends the loop
+// by your end again, as the round past the limit does at the round limit:
+// a safe stop passes the stage, any other stops for you again; no fresh
+// loop starts, and no new request of yours is needed (the stop answered
+// the one it was decided on). ok is false for none.
+func endInForce(dir string, cy registry.Cycle) (loopEnd, bool) {
+	end, ok := readLoopEnd(dir)
+	if !ok || end.By != endByYou || end.Safe || end.Between || end.Cycle == cy.ID || cy.N != end.Rounds+1 {
+		return loopEnd{}, false
+	}
+	return end, true
 }
 
 // limitWords are the words of an end at the round limit: "at the round
@@ -136,18 +161,20 @@ func limitWords(limit, rounds int) string {
 // endAtRound ends the loop at the end of cycle cy's round (the last of
 // loop; res its result, rr its findings, sum the loop's summary as the
 // round left it) by end: a safe stop (unsafeWhy, and no product question
-// open: questionsOpen; your retry after the stop asks them first, capFix)
-// writes the summary with the round's open findings as its leftovers (a
-// change you asked for that the round still finds as a defect: owedChanges;
-// exit round_limit, or ended_by_you), records the end, ends the cycle (end.exit) and passes the
-// stage; any other records the end and stops for you on the round's
-// findings, as at the cap (stopOnFindings), its words naming the limit or
-// you. A recorded end (recorded) keeps its verdict on safety. Your request
-// it answers goes last.
+// open: questionsOpen) writes the summary with the round's open findings as
+// its leftovers (a change you asked for that the round still finds as a
+// defect: owedChanges; exit round_limit, or ended_by_you), records the end,
+// ends the cycle (end.exit) and passes the stage; any other records the end
+// and stops for you on the round's findings, as at the cap (stopOnFindings),
+// its words naming the limit or you. Its product questions are raised at
+// once (review_ask.go), and when nothing but them keeps it for you (unsafeWhy
+// finds nothing) your answers are its go-on. A recorded end (recorded)
+// keeps its verdict on safety. Your request it answers goes last.
 func (e *Engine) endAtRound(ctx context.Context, t registry.Task, st config.FactoryStage, cy registry.Cycle, loop []registry.Cycle,
 	res evalrun.LocalResult, rr roundRead, sum ReviewSummary, end loopEnd, recorded bool) (bool, error) {
 	dir := e.d.Layout.FactoryTaskDir(t.ID)
-	why := cmp.Or(unsafeWhy(dir, loop, res), questionsOpen(len(rr.questions)))
+	unsafe := unsafeWhy(dir, loop, res)
+	why := cmp.Or(unsafe, questionsOpen(len(rr.questions)))
 	if !recorded {
 		end.Safe = why == ""
 	}
@@ -163,7 +190,7 @@ func (e *Engine) endAtRound(ctx context.Context, t registry.Task, st config.Fact
 		if end.By == endByYou {
 			because = "you ended the local review"
 		}
-		if err := e.stopOnFindings(ctx, t, st, cy, slices.Concat(rr.live, rr.questions), head, end.exit(), because); err != nil {
+		if err := e.stopOnFindings(ctx, t, st, cy, len(loop), rr.live, rr.questions, head, end.exit(), because, unsafe == ""); err != nil {
 			return false, err
 		}
 		return false, dropFinish(dir, end)
@@ -310,10 +337,13 @@ func summaryExitAt(dir, head string, exits ...string) bool {
 // run after clean cycle cy (in task directory dir), when it is decided
 // (decideSecond) and while it waits to begin (dropSecond): the task ran
 // [factory.local_review] max_rounds rounds, or you asked to end its local
-// review; "" when it may.
+// review, or your end stays in force for cy (endInForce); "" when it may.
 func (e *Engine) secondHeld(dir string, cy registry.Cycle) string {
 	if _, ok := readFinish(dir); ok {
 		return "you asked to end the local review"
+	}
+	if _, ok := endInForce(dir, cy); ok {
+		return "you ended the local review, and its round after your stop's fix is the last"
 	}
 	if limit := e.cfg.Factory.LocalReview.MaxRounds; limit > 0 && cy.N >= limit {
 		return fmt.Sprintf("the task ran %s, at [factory.local_review] max_rounds %d", plural(cy.N, "round"), limit)

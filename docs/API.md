@@ -15194,6 +15194,10 @@ const ReasonKnown = "known"
     defects of the card's review (knownDefects): the factory writes its note
     from the card, so it takes no note of yours.
 
+const RecommendPrompt = "factory-recommend.md"
+    RecommendPrompt is the prompt of the turn that forms the recommendations of
+    the local review's product questions.
+
 const RedisDBsPerCopy = config.RedisDBsPerCopy
     RedisDBsPerCopy is how many Redis databases a copy has: copy n's start at n
     × RedisDBsPerCopy (REDIS_DB_OFFSET).
@@ -15407,6 +15411,14 @@ func FinishReviewRefusal(cfg *config.Config, t registry.Task) error
     at a review stage of its kind. A task that waits on you is refused (your
     retry or your answers come first), as is one done, stopped, published,
     failed or queued, or at another stage.
+
+func FixItemsLeft(v fixwork.OpenVerdict, fresh bool) string
+    FixItemsLeft says, after the words of a fix loop at work on a PR whose
+    look's verdict is v (fresh: it tells the PR's state now), what its fixers
+    work and what a final cycle of an earlier loop left you (DECISIONS "The
+    factory resolves people's reviews"): "; 6 items for its fixer, 1 left to
+    you", from the verdict's open items and needs; "" while nothing is left to
+    you, or the verdict is no loop's.
 
 func FixLoopsOf(ctx context.Context, l paths.Layout, refs []PRRef) (map[PRRef]FixLoops, error)
     FixLoopsOf counts, per PR of refs, the fix loops magnum's registry in
@@ -15812,6 +15824,8 @@ type Copies interface {
 	PruneFixKept(ctx context.Context, w registry.PRWork) ([]string, error)
 	StartServer(ctx context.Context, c Copy) error
 	StopServer(ctx context.Context, c Copy) error
+	SchemaBehind(ctx context.Context, c Copy) (SchemaGap, error)
+	ResetDB(ctx context.Context, t registry.Task, c Copy, why string) ([]string, error)
 	ServerRunning(ctx context.Context, c Copy) (bool, error)
 	StartBrowser(ctx context.Context, c Copy, dir string) (cdp string, err error)
 	StopBrowser(ctx context.Context, c Copy) error
@@ -15820,40 +15834,42 @@ type Copies interface {
 	Repair(ctx context.Context, name string) error
 	Outages(ctx context.Context) ([]Outage, error)
 }
-    Copies are the repositories' copies the tasks work in (copies.go): a claim
-    for a task (the copy it used last first), its release, how many are free,
-    the copies reserved and for which task, the copy's local server (whether it
-    still runs, which a QA boot asks between its probes), the factory's headless
-    Chrome for a copy's QA run (its profile in dir/chrome, cdp its DevTools
-    endpoint, http://127.0.0.1:<port>), the reconcile of the servers and the
-    browsers after a restart, and the broken copies (the one whose backoff
-    repair is due, its repair, and the repositories whose every copy broke the
-    same way: repair.go). The fixes of your PRs claim checkouts of their own
-    (fix_copies.go): a fix copy, set apart from the tasks', or a per-PR checkout
-    without databases, at the PR's remote head, its move to the daemon's merge
-    of the PR's parent (MoveFix, the claim's protocol at the merge), the main
-    clone a fix of the PR works from (FixClone: the request's and the ask's look
-    at the merge with the base, and the look's base check, fix_open_base.go,
-    fetch into it), its release (a per-PR checkout's removal) and the checkouts
-    the PRs' fix work holds.
+    Copies are the repositories' copies the tasks work in (copies.go):
+    a claim for a task (the copy it used last first), its release, how many
+    are free, the copies reserved and for which task, the copy's local server
+    (whether it still runs, which a QA boot asks between its probes), the
+    factory's headless Chrome for a copy's QA run (its profile in dir/chrome,
+    cdp its DevTools endpoint, http://127.0.0.1:<port>), the reconcile of the
+    servers and the browsers after a restart, and the broken copies (the one
+    whose backoff repair is due, its repair, and the repositories whose every
+    copy broke the same way: repair.go). The fixes of your PRs claim checkouts
+    of their own (fix_copies.go): a fix copy, set apart from the tasks',
+    or a per-PR checkout without databases, at the PR's remote head, its move to
+    the daemon's merge of the PR's parent (MoveFix, the claim's protocol at the
+    merge), the main clone a fix of the PR works from (FixClone: the request's
+    and the ask's look at the merge with the base, and the look's base check,
+    fix_open_base.go, fetch into it), its release (a per-PR checkout's removal)
+    and the checkouts the PRs' fix work holds. Before QA starts a copy's server,
+    SchemaBehind reads how its development database lacks the code's migrations,
+    and ResetDB reloads its databases (copies_schema.go).
 
-func NewCopies(cfg *config.Config, sm *slots.Manager, st *store.Store, git *gitx.Client, run execx.Runner, my slots.MySQL,
+func NewCopies(cfg *config.Config, sm *slots.Manager, st *store.Store, git *gitx.Client, run execx.Runner, my CopyDatabases,
 	panes func(context.Context) (herdr.Snapshot, error), owner func(context.Context, registry.Task) (store.PR, error),
 	atWork CopiesAtWork) Copies
     NewCopies returns the factory's copies: sm is magnum's slot manager over st,
     the factory's agents store (Layout.FactoryAgentsDB, magnum's schema), whose
     guard sees herdr.GuardView; git and run run the claim protocol's commands,
-    my reads a copy's development database (nil: no reset_db at a claim),
-    panes is the factory's herdr session's snapshot (a pane in a copy that no
-    session row names holds it; nil: no such check), owner is the runtime's
-    Owner, the task's row in st a copy is claimed for, and atWork the runtime,
-    who of the claiming task is at work in the copy (AtWork: its own sessions
-    hold a claim only then) and who of a PR work's fixer is at work in its
-    checkout (FixAtWork: its sessions hold a move, MoveFix, only then); nil:
-    they always do. A claim adds copy n on demand with sm.ProvisionPool
-    (FactoryRepo.Pool with the copy's env), up to max_copies. sm saves what a
-    copy's or a fix checkout's tree held before it discards it in the factory's
-    folders (saveDir).
+    my reads a copy's development database (nil: no reset_db at a claim,
+    and no check of it before QA's boot), panes is the factory's herdr session's
+    snapshot (a pane in a copy that no session row names holds it; nil: no such
+    check), owner is the runtime's Owner, the task's row in st a copy is claimed
+    for, and atWork the runtime, who of the claiming task is at work in the copy
+    (AtWork: its own sessions hold a claim only then) and who of a PR work's
+    fixer is at work in its checkout (FixAtWork: its sessions hold a move,
+    MoveFix, only then); nil: they always do. A claim adds copy n on demand with
+    sm.ProvisionPool (FactoryRepo.Pool with the copy's env), up to max_copies.
+    sm saves what a copy's or a fix checkout's tree held before it discards it
+    in the factory's folders (saveDir).
 
 type CopiesAtWork interface {
 	AtWork(ctx context.Context, t registry.Task) (role string, you bool, err error)
@@ -15868,6 +15884,15 @@ type Copy = runtime.Copy
     Copy is a task's copy of a repository: its name and path, its number (copy
     {n}), the port of its server and its environment (runtime.Copy: a launch
     runs the task's panes in it).
+
+type CopyDatabases interface {
+	slots.MySQL
+	SchemaMigrationsIn(ctx context.Context, dbName string, versions []string) (map[string]bool, error)
+}
+    CopyDatabases is what the copies read of their databases: magnum's
+    slot code's MySQL, and which of the code's migration versions a
+    database holds (mysqlx.Client.SchemaMigrationsIn, one query of at most
+    mysqlx.SchemaVersionsMax versions).
 
 type DecidePayload struct {
 	TaskID                                              int64
@@ -17399,6 +17424,11 @@ type PromptData struct {
 	// merge whose checks failed (its commit), with StackFailed what failed.
 	StackKey, StackBranch, StackSHA, StackName, StackPlan string
 	StackMerged, StackFailed                              string
+	// Recommend and Recommendations are, in the turn that forms the
+	// recommendations of the local review's product questions
+	// (RecommendPrompt), the questions it gets and the file it writes, in
+	// TaskDir; "" in any other turn.
+	Recommend, Recommendations string
 }
     PromptData is what a factory prompt (factory-*.md, with the blocks of
     factory-shared.md) renders with: paths, keys and commands, never the
@@ -17840,6 +17870,11 @@ type Runtime interface {
 	PaneFocus() runtime.PaneFocus
 	Workspaces(ctx context.Context, t registry.Task) ([]string, error)
 	Talk(ctx context.Context, t registry.Task, prompt string) (pane string, err error)
+	// Ask starts a role for one turn beside the task's liaison and sends it
+	// prompt; EndAsk parks it (recommend.go), or, while you are in its pane,
+	// parks nothing and says so (agents.ErrHumanActive).
+	Ask(ctx context.Context, t registry.Task, role config.Role, prompt string) (pane string, err error)
+	EndAsk(ctx context.Context, t registry.Task, role string) error
 	StartFixer(ctx context.Context, f runtime.FixerStart) (runtime.FixerTurn, error)
 	ResumeFixer(ctx context.Context, f runtime.FixerResume) (runtime.FixerResumed, error)
 	PromptFixer(ctx context.Context, f runtime.FixerStart) (runtime.FixerTurn, error)
@@ -17863,6 +17898,9 @@ type Runtime interface {
 	// GuardFixers gives the runtime the engine's check that every fixer
 	// start, resume, compaction and prompt asks first (New: fixerMay).
 	GuardFixers(g runtime.FixerGuard)
+	// GuardAsks gives the runtime the engine's check that Ask asks before it
+	// starts a role (New: askMay).
+	GuardAsks(g runtime.AskGuard)
 	Wake(ctx context.Context, ev agenthooks.Event)
 	WaitWakes()
 	Ended() <-chan struct{}
@@ -17901,6 +17939,18 @@ type Runtime interface {
     context figure (FixerPane), its compaction (CompactFixer) and fresh start
     (FreshFixer), a paused turn's continue (ContinueFixer), a run's state,
     the time-up line and the park.
+
+type SchemaGap struct {
+	DB      string
+	Missing int
+	Newest  string
+}
+    SchemaGap is how a copy's development database lacks the code checked out
+    in the copy: the database it read (devDatabase), how many of the versions a
+    load of the code's db/schema.rb records it lacks (dumpedVersions), and the
+    newest of them. Missing is 0 when it lacks none, and when nothing was read:
+    no MySQL, no reset_db, no db/schema.rb that declares a version, or no such
+    database or schema_migrations table.
 
 type ScreenOptions struct {
 	Config *config.Config
@@ -19203,6 +19253,13 @@ func (r *Registry) RecentEvents(ctx context.Context, limit int, kinds ...string)
     task and of the daemon itself, newest first (limit <= 0: all). No kind is no
     event.
 
+func (r *Registry) RecommendQuestion(ctx context.Context, id int64, option int, why string) (ok bool, err error)
+    RecommendQuestion gives question id, while it is open and recommends
+    nothing, a recommendation formed after it was asked: option (an index into
+    its options; -1 for none) and why (the reason, or why there is none).
+    ok is false when the question is answered, voided or recommends already:
+    an answer given before the recommendation stands, untouched.
+
 func (r *Registry) RecordArtifact(ctx context.Context, a Artifact) error
     RecordArtifact stores a as a new revision of its kind and path, unless the
     latest revision of that kind and path already has the same sha256 (a no-op:
@@ -19872,6 +19929,13 @@ func WorkspaceLabel(t registry.Task, a registry.Attempt) string
 
 TYPES
 
+type AskGuard func(ctx context.Context, t registry.Task, role config.Role) error
+    AskGuard is the engine's last check before Ask starts role (as task t
+    runs it) for the task (DECISIONS "The recommendation turn honors the Codex
+    flag"): nil when role may work on the task, a *WaitError while that cannot
+    be read (nothing starts), and any other error when role's kind is off the
+    task or a PR it is tied to (nothing starts, and the error says why).
+
 type CodexOverrule struct {
 	Read func(ctx context.Context) (time.Time, error)
 	Log  *slog.Logger
@@ -19966,9 +20030,12 @@ type Event struct {
 	Surface string
 }
     Event is one thing the runtime saw on a run of a task's role. Turns are
-    an EventTyped's, and Surface where they were typed: SurfaceLiaison for
-    the task's liaison's pane, "" for a pane of the task's roles. Work is the
-    pr_work id of an event of a PR's fixer (fixer.go), whose TaskID is 0.
+    an EventTyped's, and Surface where they were typed: SurfaceLiaison for the
+    task's liaison's pane, "" for a pane of the task's roles. An EventRefused
+    on SurfaceLiaison is a Codex refusal of a turn on the task's liaison's row
+    (the liaison's, or a role's Ask started there): the task's refusal, no run
+    of its stage. Work is the pr_work id of an event of a PR's fixer (fixer.go),
+    whose TaskID is 0.
 
 type EventKind string
     EventKind is what happened to a run of a factory agent.
@@ -20203,6 +20270,19 @@ type Runtime struct {
 func New(d Deps) (*Runtime, error)
     New builds the runtime over d.
 
+func (r *Runtime) Ask(ctx context.Context, t registry.Task, role config.Role, prompt string) (string, error)
+    Ask starts role, as task t runs it (RunsAs: a Codex role's fallback on
+    a task Codex never works on), for one turn beside the task's liaison:
+    on the liaison's row and in its workspace, whose working directory
+    is the task's folder, never the copy, so no copy is claimed for it.
+    The engine's check (GuardAsks) comes first: a role of a kind off the task's
+    work starts nothing. The role starts in a fresh session (no conversation
+    of it is resumed) and gets prompt as its first, once (firstPromptDue):
+    a live one whose prompt went out gets nothing. It returns the pane. Asks
+    and talks take turns (talkLock). A Codex refusal of its turn is the task's
+    (liaisonCompleted). The factory's recommendation of a product question asks
+    the kind's planner so (recommend.go), and parks it after (EndAsk).
+
 func (r *Runtime) AtWork(ctx context.Context, t registry.Task) (role string, you bool, err error)
     AtWork names who is at work in task t's copy, "" for nobody: the role whose
     run is in flight (pending, submitted or working: its agent may be changing
@@ -20247,6 +20327,14 @@ func (r *Runtime) DBLockCommand(copyPath string, role config.Role) string
     --`, the prompts' .DBLockCommand): the roles of a task take turns on the
     copy's databases.
 
+func (r *Runtime) EndAsk(ctx context.Context, t registry.Task, role string) error
+    EndAsk parks the session of role (as it runs) that Ask started for task t:
+    no row, or no live session of it, is nothing to park. While you are in its
+    pane it parks nothing and says so (an error wrapping agents.ErrHumanActive):
+    the session stays live, and its caller parks it once you left, so no later
+    Ask of the role meets a live session whose prompt went out (Ask sends a
+    session's first prompt once) and sends it nothing.
+
 func (r *Runtime) Ended() <-chan struct{}
     Ended is the agents manager's Ended: a channel that closes once a pass,
     or a hook's look, ends a run or loses a session after it was taken, so the
@@ -20287,6 +20375,11 @@ func (r *Runtime) FreshFixer(ctx context.Context, work int64, role config.Role) 
     as the engine's quitToRenew. Errors fail the fresh start: herdr still
     lists an agent in the pane, which a start would adopt (agents.ErrBusy),
     and no pane to start in (ErrFixerGone).
+
+func (r *Runtime) GuardAsks(g AskGuard)
+    GuardAsks sets the check Ask asks before it starts anything (the engine sets
+    it once it is built), so a role of a kind off the task's work never starts
+    there, whoever asks; nil checks nothing.
 
 func (r *Runtime) GuardFixers(g FixerGuard)
     GuardFixers sets the check that StartFixer, ResumeFixer, PromptFixer,
@@ -24203,8 +24296,24 @@ type Ledger struct {
 	// items waited for the author, with when the first began to: a loop's
 	// hand-off of it (seedWaited), else the look that first saw it wait
 	// (noteWaited). A change request of theirs since waits for the author
-	// too (pushback).
+	// too (pushback). Never in a ledger that Resolves.
 	Waited map[string]time.Time `json:"waited,omitempty"`
+	// Resolves says the ledger is the factory's, whose fixers resolve
+	// people's reviews (DECISIONS "The factory resolves people's reviews"):
+	// no change request waits for the author by pushback. Waited is never
+	// seeded or noted (SeedWaited, NoteWaited), pushback is false, neither
+	// LoopWaits nor LastReadWaits gives a pushback key, and WaitKeys drops
+	// the ones a loop's record kept. What still waits for the author is
+	// what a loop's final cycle handed (Handed), a thread a fixer resolved,
+	// and one the fixer answered twice whose reviewer answered again: the
+	// stalemate's bound, for people and bots alike (SortOpen). Unset in a
+	// ledger of magnum's, whose look keeps its pushback rule.
+	Resolves bool `json:"resolves,omitempty"`
+	// Repaired says the factory's look re-opened, once, the other
+	// reviewers' items an earlier build of its loops handed at an end for a
+	// cause (the factory's fix_open_repair.go); unset in a ledger of
+	// magnum's.
+	Repaired bool `json:"repaired,omitempty"`
 	// Cycles is the last of the factory's fix cycles on the PR (the
 	// sequence of its cycles record) that the factory's look read for the
 	// loops that ended: the factory's own cursor, beside Cursor (an id in
@@ -24273,8 +24382,9 @@ func (l Ledger) LastReadWaits() []string
     look (a CI fix by hand, fix_ci.go): loopWaits over the other reviewers'
     items of the look's last read (Read.Others), seeded and sorted as the look
     seeds and sorts them (seedWaited, SortOpen) on a copy of l's reviewers,
-    so its next cycles leave alone what a loop the look starts would. The key of
-    an item that moved since that read marks nothing.
+    so its next cycles leave alone what a loop the look starts would. The key
+    of an item that moved since that read marks nothing. A ledger that Resolves
+    seeds nothing and gives no pushback key.
 
 func (l Ledger) LookCallTimes() map[int64]time.Time
     LookCallTimes are the threads of l's look calls whose key the look's raise
@@ -24286,13 +24396,14 @@ func (l Ledger) LoopWaits(items, needs []Item) []string
     LoopWaits are the FixState.Waits of a loop the look starts beside needs:
     the keys of needs and of the items it would wait for you on that their
     reviewer accepted (acceptedWaits), then a pushback key for each reviewer of
-    Waited (pushbackKey), sorted.
+    Waited (pushbackKey), sorted; none of those in a ledger that Resolves.
 
 func (l *Ledger) NoteWaited(needs []Item, now time.Time)
     NoteWaited records in l.Waited, at now the first time, the reviewers of
     the person's items of needs, which wait for the author (a thread a fixer
     resolved, never handed, too). A reviewer stays there for the PR's life:
     an approval of theirs and a new change request can come in one read.
+    A ledger that Resolves notes nothing.
 
 func (l Ledger) RaisedCalls(pr store.PR, kind string) []LookCall
     RaisedCalls are l's look calls a reader shows as calls (the factory screen's
@@ -24311,7 +24422,7 @@ func (l *Ledger) SeedWaited(items []Item)
     Their change requests since are pushback from the first look whose read
     shows the item, though a reply magnum had not re-decided, a low budget or
     failed reads kept the look from seeing it wait before; one made while that
-    loop ran stays work.
+    loop ran stays work. A ledger that Resolves seeds nothing.
 
 func (l Ledger) StartsSince(since time.Time) int
     StartsSince are the autofix starts at or after since.
@@ -24328,6 +24439,12 @@ func (l *Ledger) SyncLookCalls(up bool, find func(root int64, url string) (LookC
     read (Read.Mine). The calls of keys no longer raised go: a whole read prunes
     the key of a thread answered since (a reply of yours, or the fixer's),
     and the lift drops them all.
+
+func (l Ledger) WaitKeys(keys []string) []string
+    WaitKeys are keys, a loop's FixState.Waits, as the ledger has its loops'
+    files mark them (ExternalItems.Waiting): without their pushback keys in a
+    ledger that Resolves (a loop's record of an earlier build may hold some),
+    keys as they are otherwise.
 
 type LedgerConflict struct {
 	Head      string    `json:"head,omitempty"`
@@ -30482,6 +30599,10 @@ const DefaultDSN = "root:@tcp(127.0.0.1:3306)/?timeout=5s"
     come from the context passed to each method, or from callTimeout and
     dropTimeout when it has none.
 
+const SchemaVersionsMax = 10_000
+    SchemaVersionsMax bounds the versions one SchemaMigrationsIn asks about,
+    and so the rows it reads.
+
 
 VARIABLES
 
@@ -30582,6 +30703,15 @@ func (c *Client) Recreate(ctx context.Context, name string, g Guard) error
     so a retry is harmless; the server's defaults when it was gone). A refusal
     wraps ErrGuard and sends nothing to the server; a character set or collation
     that is not an identifier drops nothing.
+
+func (c *Client) SchemaMigrationsIn(ctx context.Context, dbName string, versions []string) (map[string]bool, error)
+    SchemaMigrationsIn returns which of versions dbName's Rails
+    schema_migrations holds, in one query: SELECT version … WHERE version
+    IN (…), LIMIT the number asked, each version a placeholder, never in
+    the statement's text. It asks about at most SchemaVersionsMax versions,
+    so it reads at most as many rows; more is an error and sends nothing,
+    as is a bad name. No versions asks nothing. A missing database or table
+    wraps ErrNotFound.
 
 func (c *Client) SchemaMigrationsMax(ctx context.Context, dbName string) (string, error)
     SchemaMigrationsMax returns MAX(version) from dbName's Rails
@@ -32977,6 +33107,19 @@ type RoundInput struct {
 	// is said as NoApproval is; checks that still run, or pass, let the
 	// APPROVE through. nil = no gate.
 	CIGate func(ctx context.Context, pr store.PR, target string) CIGateResult
+	// ApprovalLine says why the review the round posts brings no approval
+	// although it leaves nothing to fix, in magnum's fixed words, never PR
+	// text: the engine decides it at dispatch, for every kind of round, a
+	// continue too, where a clean review could lead to an approval and the
+	// head's files hold it back for good (its own workflows or actions, the
+	// review agents' configuration, more files than GitHub lists; the
+	// engine's review_approval_line.go). Given the commit the posted review
+	// covers and the judge's result (store.ParseReviewResult), it returns
+	// the line, "" for none. The round writes it under the review's verdict
+	// line in the author-checked edit that appends the footer (appendFooter),
+	// on a review posted as a comment in a round that is not self-authored.
+	// nil = none.
+	ApprovalLine func(head string, sum store.ReviewSummary) string
 	// RestartJudge starts the round's judge once more in its pane, the way
 	// the round started it, when its session is gone, or herdr never
 	// registered its agent, at the own pass's prompt (ownPassTurn) or at
@@ -33297,6 +33440,12 @@ const (
 	SideLeft  = "LEFT"  // the base's lines: deleted or context
 )
     Sides of an inline comment.
+
+const ApprovalMarker = "<!-- magnum:approval -->"
+    ApprovalMarker starts the line magnum writes under a verified review's
+    verdict line on why it brings no approval (pipeline's approvalMarker);
+    a judge never writes it: magnum's edit would take the line after a judge's
+    marker for its own and replace it.
 
 const CommentMarker = "<!-- magnum:comment -->"
     CommentMarker ends every comment `magnum comment` posts: a chat session's
@@ -41260,7 +41409,7 @@ type CardPR struct {
 
 type CardQuestion struct {
 	Text    string
-	Context string // one line of why it is asked
+	Context string // why it is asked, in markdown: drawn as text, every line of it (readableLines)
 	Example string // one example, drawn behind "Example:"
 	// Options are drawn in the order given, the recommended one first. The
 	// last one is usually "Type your own answer", which has no Means.
@@ -41270,7 +41419,12 @@ type CardQuestion struct {
 	Recommended int
 	// Why is the reason of the recommendation. With no recommendation it is
 	// why there is none ("the ticket and the code give no hint").
-	Why        string
+	Why string
+	// Forming, with no recommendation yet, names who forms one and its
+	// bound ("fx-judge, up to 10 minutes"): the card says "recommendation:
+	// forming (…)" in place of "no recommendation", and the question takes
+	// an answer all the same. Empty: none is being formed.
+	Forming    string
 	Answer     string // the answer as the recap says it; empty: not answered
 	AnsweredAt time.Time
 
@@ -42796,6 +42950,11 @@ type QuestionCard struct {
 	// you, after its y (FixDecidePlan, FixDecide). nil for a task's
 	// questions.
 	Calls *CardCalls
+
+	// After is what goes on once the questions are answered, at the task's
+	// stage, which the header names ("the local review goes on after this
+	// answer"); empty: "coding starts", the words of a gate before coding.
+	After string
 
 	// Has unexported fields.
 }

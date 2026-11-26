@@ -11,7 +11,10 @@ package factory
 // look, once no loop is at work on the PR, hands the keys of the items
 // those files left unanswered and the reviews those cycles fixed, with
 // magnum's threads and the conflict of its last read, and counts the
-// reviews as worked. Its cursor is the ledger's Cycles, the factory's own
+// reviews as worked: for a cycle whose end was final alone, which this
+// build records in the cycle's entry with the keys it hands (endFixCycle;
+// DECISIONS "The factory resolves people's reviews"), and an end for a
+// cause hands nothing. Its cursor is the ledger's Cycles, the factory's own
 // (the imported Cursor is an id in magnum's events, never compared with
 // it), which the import sets at the record's last cycle (atCycles), so a
 // record an earlier flip left hands nothing after a new one. The heads the
@@ -31,12 +34,14 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/textx"
 )
 
 const (
@@ -65,6 +70,96 @@ type lookCycle struct {
 	Report string    `json:"report,omitempty"`
 	Review string    `json:"review,omitempty"`
 	At     time.Time `json:"at"`
+	// Marked says the entry is this build's (noteCycle; DECISIONS "The
+	// factory resolves people's reviews"): its end goes in End when the
+	// cycle ends (endFixCycle: final, or the cause of an end that hands
+	// nothing), and a final end's keys of the other reviewers' items in
+	// Hands, computed then from the cycle's own external file. The look
+	// reads a marked cycle from the record alone: the report's path is
+	// keyed by the PR's head, so a later loop at the same head writes its
+	// own files over the ones beside it. An entry of an earlier build (no
+	// mark) hands as that build did, from the file beside its report; a
+	// marked one with no end recorded hands nothing. Each is omitted when
+	// unset, so an older factory reads the record as before.
+	Marked bool     `json:"marked,omitempty"`
+	End    string   `json:"end,omitempty"`
+	Hands  []string `json:"hands,omitempty"`
+}
+
+// The ends of a cycle (lookCycle.End). A final end: the fixer's last turn of
+// the cycle went out with the push and reply lines (a cycle not held, or a
+// held cycle's push turn), its report was read and settled, and its
+// `## Pushed` is not `push failed`; it hands every unanswered item of its
+// external file, magnum's review it fixed, and counts toward handing
+// magnum's threads and the conflict. Every other end is a cause, and its
+// cycle hands nothing: the other reviewers' items stay the fixer's work,
+// which the next loop takes.
+const (
+	cycleEndFinal       = "final"
+	cycleEndLocal       = "local"       // its local review stopped it: a round unavailable after its rerun, a refusal with no rerun, an unsafe stop at the cap, a round that moved the checkout or could not run
+	cycleEndFailed      = "failed"      // the fixer's turn failed: its run failed or timed out, it did not start or its session went, a report that does not fit the skill, a push that failed, a held turn that pushed, the settle failed
+	cycleEndUnconfirmed = "unconfirmed" // GitHub did not confirm its push (the late settle may still find it: a final end then)
+	cycleEndHead        = "head"        // the skill's report of a checkout not at the head its prompt named
+	cycleEndMerge       = "merge"       // the fixer's merge `magnum push` handed over, which the daemon held for your y or would not push: the fixer judged nothing
+	cycleEndStopped     = "stopped"     // your stop or abort
+	cycleEndLoop        = "ended"       // its loop ended while it was at work, by any other path
+)
+
+// othersStayWords say, after the words of a cycle's end for a cause, that
+// it hands nothing (DECISIONS "The factory resolves people's reviews").
+const othersStayWords = "; the other reviewers' items stay the fixer's: the next loop works them"
+
+// othersStay is othersStayWords when the cycle's external file gave its
+// fixer open items (open: openOthers), "" when it gave none.
+func othersStay(open int) string {
+	if open == 0 {
+		return ""
+	}
+	return othersStayWords
+}
+
+// openOthersOf counts the items open in the external file beside report
+// (openOthers; none without a file).
+func openOthersOf(report string) int {
+	x, ok := readCycleFile(report)
+	if !ok {
+		return 0
+	}
+	return openOthers(x)
+}
+
+// causeWords are what the words of the end of turn t's cycle for a cause
+// add (open: the items its file gave its fixer open): that the other
+// reviewers' items stay the fixer's, and, when the fixer's commits stay
+// unpushed, its held HEAD, which the checkout's guard keeps
+// (refs/magnum/factory-kept/), for a pick by hand: the next loop redoes the
+// work from the PR's head.
+func causeWords(t fixerTurn, open int) string {
+	words := othersStay(open)
+	head := t.HeadAfter
+	if t.Local != nil && t.Local.Head != "" {
+		head = t.Local.Head
+	}
+	if head != "" && head != t.HeadBefore && head != t.Confirmed && head != t.Pushed {
+		words += "; the fixer's held HEAD is " + textx.ShortSHA(head) + ", its unpushed commits kept by the checkout's guard"
+	}
+	return words
+}
+
+// notAtHead reports whether rep is the skill's report of a checkout that is
+// not at the head its prompt named (section 2, step 3): nothing pushed, and
+// every Needs you entry, one at least, with that reason. Its fixer judged
+// nothing, so its cycle hands nothing.
+func notAtHead(rep fixwork.FixReport) bool {
+	if len(rep.Pushed) > 0 || len(rep.NeedsYou) == 0 {
+		return false
+	}
+	for _, n := range rep.NeedsYou {
+		if !strings.Contains(n, "the checkout is not at the reviewed head") && !strings.Contains(n, "the checkout is not at the prompt's head") {
+			return false
+		}
+	}
+	return true
 }
 
 // cyclesPath is cycles.json of PR work w.
@@ -147,12 +242,20 @@ func (e *Engine) noteCycle(w registry.PRWork, run *fixRun, id string, ci bool) {
 	if !ci && e.loopOf(w).Mode != FixModeMerge {
 		c.Review = run.pr.Review.RunID
 	}
+	c.Marked = true // its end goes in the record (endFixCycle)
 	rec.Seq++
 	c.Seq = rec.Seq
 	rec.Cycles = append(rec.Cycles, c)
 	if n := len(rec.Cycles); n > fixCyclesMax {
 		rec.Cycles = slices.Clone(rec.Cycles[n-fixCyclesMax:])
 	}
+	if err := saveCycles(path, rec); err != nil {
+		e.log.Warn("fix lane: record the PR's cycle", "work", w.ID, "err", err)
+	}
+}
+
+// saveCycles writes the cycles record rec to path.
+func saveCycles(path string, rec lookCycles) error {
 	b, err := json.MarshalIndent(rec, "", "  ")
 	if err == nil {
 		err = os.MkdirAll(filepath.Dir(path), 0o700)
@@ -160,9 +263,133 @@ func (e *Engine) noteCycle(w registry.PRWork, run *fixRun, id string, ci bool) {
 	if err == nil {
 		err = fsx.WriteFileAtomic(path, b, 0o600)
 	}
-	if err != nil {
-		e.log.Warn("fix lane: record the PR's cycle", "work", w.ID, "err", err)
+	return err
+}
+
+// endFixCycle records end, final or a cause (the cycleEnd words), in the entry
+// of PR work w's cycles record of the cycle whose turn t is (the marked
+// entry noteCycle wrote for one of its runs), before the loop leaves its
+// busy phases: a final end with the keys it hands (handsOf the external file
+// beside t's report, the cycle's own at its end). A cycle's end stands once
+// written: a later stop or failure of its loop never changes it, but for a
+// final end over the cause unconfirmed (the late settle of a push GitHub
+// showed late). An entry of an earlier build, a turn with no run, and a
+// record that does not read record nothing: the first hands as before, the
+// others nothing. open counts the other reviewers' items the cycle's file
+// gave its fixer open (unanswered, waiting for no one), which a cause end's
+// words say stay the fixer's (othersStayWords).
+func (e *Engine) endFixCycle(w registry.PRWork, t fixerTurn, end string) (open int) {
+	x, handed := readCycleFile(t.Report)
+	if handed {
+		open = openOthers(x)
 	}
+	if t.Run == "" {
+		return open
+	}
+	runs := append(slices.Clone(t.Runs), t.Run)
+	e.updateCycles(w, func(rec *lookCycles) bool {
+		for i := len(rec.Cycles) - 1; i >= 0; i-- {
+			c := &rec.Cycles[i]
+			if !c.Marked || !slices.Contains(runs, c.Run) {
+				continue
+			}
+			if c.End != "" && (end != cycleEndFinal || c.End != cycleEndUnconfirmed) {
+				return false
+			}
+			c.End, c.Hands = end, nil
+			if end == cycleEndFinal && handed {
+				c.Hands = handsOf(x)
+			}
+			return true
+		}
+		return false
+	})
+	return open
+}
+
+// endOpenFixCycles records end, a cause, in each marked entry of PR work w's
+// cycles record from since on (its loop's start) whose end is not recorded:
+// the cycles of a loop that ends by a path that did not end them (your
+// stop, an end of the loop that no settle wrote). open counts the other
+// reviewers' items open in the files beside their reports, which are
+// theirs: no other loop ran since.
+func (e *Engine) endOpenFixCycles(w registry.PRWork, since time.Time, end string) (open int) {
+	e.updateCycles(w, func(rec *lookCycles) bool {
+		changed := false
+		for i := range rec.Cycles {
+			c := &rec.Cycles[i]
+			if !c.Marked || c.End != "" || c.At.Before(since) {
+				continue
+			}
+			c.End, changed = end, true
+			if x, ok := readCycleFile(c.Report); ok {
+				open = max(open, openOthers(x))
+			}
+		}
+		return changed
+	})
+	return open
+}
+
+// updateCycles changes PR work w's cycles record with change, and writes it
+// when change says it changed it; a record that does not read is kept as it
+// is (logged), and so is one a write fails on.
+func (e *Engine) updateCycles(w registry.PRWork, change func(*lookCycles) bool) {
+	path := e.cyclesPath(w)
+	rec, err := readCycles(path)
+	if err != nil {
+		e.log.Warn("fix lane: the record of the PR's cycles does not read; a cycle's end is not recorded", "work", w.ID, "err", err)
+		return
+	}
+	if !change(&rec) {
+		return
+	}
+	if err := saveCycles(path, rec); err != nil {
+		e.log.Warn("fix lane: record the end of the PR's cycle", "work", w.ID, "err", err)
+	}
+}
+
+// readCycleFile is the external file beside report (false for none, or no
+// report).
+func readCycleFile(report string) (fixwork.ExternalItems, bool) {
+	if report == "" {
+		return fixwork.ExternalItems{}, false
+	}
+	return fixwork.ReadExternalFile(filepath.Dir(report))
+}
+
+// handsOf are the keys of the items of x, a cycle's external file, that its
+// fixer left unanswered: the ones a final end of the cycle hands.
+func handsOf(x fixwork.ExternalItems) []string {
+	var keys []string
+	for _, t := range x.Threads {
+		if !t.Answered && len(t.Comments) > 0 {
+			keys = append(keys, fixwork.ThreadKey(t.CommentID, t.Comments[len(t.Comments)-1].ID))
+		}
+	}
+	for _, r := range x.Conversation {
+		if !r.Answered {
+			keys = append(keys, fixwork.RemarkKey(r))
+		}
+	}
+	return keys
+}
+
+// openOthers counts the items of x, a cycle's external file, open for its
+// fixer: unanswered, and waiting for no one.
+func openOthers(x fixwork.ExternalItems) int {
+	n := 0
+	for _, t := range x.Threads {
+		if !t.Answered && !t.Waits {
+			n++
+		}
+	}
+	for _, r := range x.Conversation {
+		if !r.Answered && !r.Waits {
+			n++
+		}
+	}
+	return n
 }
 
 // lookLoop is the look's read of the PR's fix loop into the step's facts
@@ -249,7 +476,11 @@ func lookFixState(in lookInput) *fixwork.FixState {
 // handed; the reviews are ones a loop worked on. Items that showed up
 // during a loop and are in no file are not handed. A cycle of a loop that
 // started before the look tracked the PR (first, its first look, or before
-// Since) hands nothing.
+// Since) hands nothing. A marked cycle (this build's) is read from the
+// record alone: a final end hands the keys it recorded (Hands) and its
+// review, and counts toward magnum's threads and the conflict; an end for a
+// cause, or none recorded, hands nothing and counts for nothing, so the
+// other reviewers' items it had stay work. The cursor moves past each.
 func (e *Engine) lookLoopsEnded(s *lookStep, first bool) {
 	w, l := s.c.in.w, &s.l
 	rec, err := readCycles(e.cyclesPath(w))
@@ -275,6 +506,9 @@ func (e *Engine) lookLoopsEnded(s *lookStep, first bool) {
 		if first || c.At.Before(l.Since) { // before the look tracked the PR
 			continue
 		}
+		if c.Marked && c.End != cycleEndFinal { // an end for a cause, or none recorded: it hands nothing
+			continue
+		}
 		loops++
 		if c.Review != "" {
 			hand(fixwork.ReviewKey(c.Review))
@@ -282,22 +516,14 @@ func (e *Engine) lookLoopsEnded(s *lookStep, first bool) {
 				l.Reviews = append(l.Reviews, fixwork.ReviewKey(c.Review))
 			}
 		}
-		if c.Report == "" {
-			continue
-		}
-		x, ok := fixwork.ReadExternalFile(filepath.Dir(c.Report))
-		if !ok {
-			continue
-		}
-		for _, t := range x.Threads {
-			if !t.Answered && len(t.Comments) > 0 {
-				hand(fixwork.ThreadKey(t.CommentID, t.Comments[len(t.Comments)-1].ID))
+		keys := c.Hands
+		if !c.Marked { // an earlier build's entry: the file beside its report
+			if x, ok := readCycleFile(c.Report); ok {
+				keys = handsOf(x)
 			}
 		}
-		for _, r := range x.Conversation {
-			if !r.Answered {
-				hand(fixwork.RemarkKey(r))
-			}
+		for _, k := range keys {
+			hand(k)
 		}
 	}
 	if loops > 0 {

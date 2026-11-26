@@ -421,7 +421,7 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 		d.Linear = &linear.Client{Runner: run, TokenFile: cfg.Linear.TokenFile}
 		deps.Linear = d.Linear
 	}
-	var copyDBs slots.MySQL
+	var copyDBs factory.CopyDatabases
 	if my := factoryMySQL(cfg, d.Log); my != nil {
 		deps.MySQL, copyDBs = my.Ping, my
 		d.closers = append(d.closers, my.Close)

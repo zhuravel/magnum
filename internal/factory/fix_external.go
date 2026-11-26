@@ -168,8 +168,8 @@ func (e *Engine) readExternal(ctx context.Context, w registry.PRWork, pr FixPR, 
 // run left there, with a fix.external warning.
 func (e *Engine) writeExternal(ctx context.Context, w registry.PRWork, run *fixRun, l fixLoop, read externalRead, dir string) (path,
 	unread string, decided []fixwork.HeldThread) {
-	x := read.items.Waiting(l.Waits)
-	x, decided = x.Holding(l.Holds) // fix_reversal.go: the threads the loop holds, but those you decided
+	x := read.items.Waiting(factoryLedger(w.Ledger).WaitKeys(l.Waits)) // a pushback key of an earlier build's loop marks nothing
+	x, decided = x.Holding(l.Holds)                                    // fix_reversal.go: the threads the loop holds, but those you decided
 	x.Fixer = e.fixerPostsAs(w, x.Author)
 	path = filepath.Join(dir, fixwork.ExternalFile)
 	err, cause := read.err, ""

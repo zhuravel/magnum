@@ -59,6 +59,12 @@ const MaxBody = 65536
 // (pipeline's footerMarker); a judge never writes it.
 const FooterMarker = "<!-- magnum:footer -->"
 
+// ApprovalMarker starts the line magnum writes under a verified review's
+// verdict line on why it brings no approval (pipeline's approvalMarker); a
+// judge never writes it: magnum's edit would take the line after a judge's
+// marker for its own and replace it.
+const ApprovalMarker = "<!-- magnum:approval -->"
+
 // Review is the file the judge writes: the review to post. Comments use
 // GitHub's fields (path, line, side, start_line, start_side, body).
 type Review struct {
@@ -110,6 +116,8 @@ func Parse(data []byte, o Options) (r Review, appended bool, problems []string) 
 		problems = append(problems, "body is empty")
 	case strings.Contains(r.Body, FooterMarker):
 		problems = append(problems, "body carries "+FooterMarker+": magnum appends the footer, leave it out")
+	case strings.Contains(r.Body, ApprovalMarker):
+		problems = append(problems, "body carries "+ApprovalMarker+": magnum writes why a clean review brings no approval, leave it out")
 	case localPath(r.Body) != "":
 		problems = append(problems, localPathProblem(r.Body))
 	}
