@@ -3,6 +3,7 @@ package engine
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -485,5 +486,44 @@ func TestAnApprovalThatStandsOnTheHeadKeepsTheReviewSilent(t *testing.T) {
 	}
 	if got := line(); got != aliceWorkflows {
 		t.Fatalf("once the approval is withdrawn: %q, want %q", got, aliceWorkflows)
+	}
+}
+
+// A read of magnum's own approvals that fails keeps the review's line out,
+// as a file list magnum cannot read does, with a warning: the review says
+// nothing it cannot tell (approvalStandsOn). The line comes back once the
+// read works.
+func TestAFailedReadOfMagnumsApprovalsKeepsTheReviewSilent(t *testing.T) {
+	var buf syncBuffer
+	h, _ := newAutoHarness(t, approvesAsAlice, func(h *harness) {
+		h.d.Logger = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	})
+	h.reviewedAnn(prSpec{head: "b1", files: aliceWorkflowFiles})
+	pr := h.pr(2)
+	line := func() string {
+		job := &roundJob{pr: pr, repo: store.Repo{Owner: "talkable", Name: "talkable"}, kind: pipeline.KindRereview}
+		text, _ := h.e.reviewApprovalLineDue(h.ctx, job, &roundSetup{kind: pipeline.KindRereview, target: "b1"}, false)
+		return text
+	}
+	if got := line(); got != aliceWorkflows {
+		t.Fatalf("with the read working: %q, want %q", got, aliceWorkflows)
+	}
+	exec := func(q string) {
+		t.Helper()
+		if _, err := h.st.DB().ExecContext(h.ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const warning = "read a PR's automatic approvals for its review's line"
+	exec(`ALTER TABLE auto_approvals RENAME TO auto_approvals_away`) // the read fails
+	if got := line(); got != "" {
+		t.Fatalf("with the read failing: %q, want none", got)
+	}
+	if !strings.Contains(strings.Join(warnLines(&buf), "\n"), warning) {
+		t.Fatalf("no warning of the failed read in:\n%s", strings.Join(warnLines(&buf), "\n"))
+	}
+	exec(`ALTER TABLE auto_approvals_away RENAME TO auto_approvals`)
+	if got := line(); got != aliceWorkflows {
+		t.Fatalf("once the read works again: %q, want %q", got, aliceWorkflows)
 	}
 }

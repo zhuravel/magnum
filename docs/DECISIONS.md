@@ -20865,6 +20865,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
     and such an approval gives no line; a read that fails gives none either, as a file list Magnum cannot read
     does, with a warning. Test, failing first: TestAnApprovalThatStandsOnTheHeadKeepsTheReviewSilent (an
     approval of the head being posted, then standing: no line; once withdrawn, the workflows line again).
+  - A row pins that a failed read of Magnum's approvals keeps the review's line out (the review of the merge of
+    explainapproval, P3-C): with `approvalStandsOn` answering false on a failed read, the whole engine package
+    passed, though the entry above says a read that fails gives no line. TestAFailedReadOfMagnumsApprovalsKeepsTheReviewSilent:
+    a workflows head's re-review decides alice's line; with the registry's approvals unreadable it decides none
+    and logs a warning; once they read again, the line is back. Test only.
 
 ## The factory (2026-11-03)
 
