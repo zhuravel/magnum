@@ -1012,8 +1012,8 @@ func TestATurnAfterTheAnswersThatFailsItsEndFactGetsOneNudgeThenNeedsYou(t *test
 		t.Fatalf("the writer's prompts begin %q, want its first, the answers and one nudge", leads)
 	}
 	got := h.reload(task.ID)
-	if got.State != registry.TaskNeedsYou || got.WaitsWhat != "the fx-writer agent wrote no valid findings-fx-writer.md" {
-		t.Fatalf("task %s waits %q, want needs_you: the fx-writer agent wrote no valid findings-fx-writer.md", got.State, got.WaitsWhat)
+	if got.State != registry.TaskNeedsYou || got.WaitsWhat != "the fx-writer agent wrote no valid findings-fx-writer.md: missing" {
+		t.Fatalf("task %s waits %q, want needs_you: the fx-writer agent wrote no valid findings-fx-writer.md: missing", got.State, got.WaitsWhat)
 	}
 }
 

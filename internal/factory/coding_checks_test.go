@@ -210,8 +210,10 @@ func TestAMalformedProofFileGetsOneNudgeThenNeedsYou(t *testing.T) {
 	if len(ps) != 2 || !strings.HasPrefix(ps[1].Text, nudgeLead) || !strings.Contains(ps[1].Text, proofFile) {
 		t.Fatalf("the writer's prompts %+v; want one nudge about proof.json", ps)
 	}
-	if got := r.reload(task.ID); got.State != registry.TaskNeedsYou || got.WaitsWhat != "the fx-writer agent wrote no valid proof.json" {
-		t.Fatalf("task %s waits %q; want needs_you: the fx-writer agent wrote no valid proof.json", got.State, got.WaitsWhat)
+	want := `the fx-writer agent wrote no valid proof.json: not valid JSON (json: cannot unmarshal string into Go struct field ProofFile.specs ` +
+		`of type []string): write {"specs": ["spec/…_spec.rb"]}`
+	if got := r.reload(task.ID); got.State != registry.TaskNeedsYou || got.WaitsWhat != want {
+		t.Fatalf("task %s waits %q; want needs_you: %s", got.State, got.WaitsWhat, want)
 	}
 }
 

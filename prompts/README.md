@@ -620,7 +620,7 @@ precheck passed at the head: the factory runs them itself, off its loop), and `q
 in the run's folder, newer than its turn's start, valid for the run and covering every acceptance check;
 then the factory's own checks of the pages it saved decide whether QA passes). A role whose file is missing or
 malformed gets one nudge naming the file and what is wrong; then the task waits on you, "the <role> agent
-wrote no valid <file>". A writer whose change fails the factory's checks gets fix turns naming what failed
+wrote no valid <file>: <what is wrong>" (as the nudge said it, on one line, at most 200 characters). A writer whose change fails the factory's checks gets fix turns naming what failed
 and the file of the runs (`factory-proof.json` or `precheck.md`), up to 5 fix turns in the stage's attempt (its
 first prompt, the watchdog's nudges, the resume of a lost pane and the prompts of your answers spend none);
 then the task waits on you, "the fx-writer agent's change does not pass after 5 fix turns in the stage: <why>". Your

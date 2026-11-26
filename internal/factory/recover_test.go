@@ -681,7 +681,7 @@ func TestRetryReturnsATaskThatNeedsYouToItsStage(t *testing.T) {
 	h.tick() // fx-cause is nudged
 	h.ended(task, "fx-cause")
 	h.tick()
-	h.waitsOn(task.ID, registry.TaskNeedsYou, waitsYou, "the fx-cause agent wrote no valid findings-fx-cause.md")
+	h.waitsOn(task.ID, registry.TaskNeedsYou, waitsYou, "the fx-cause agent wrote no valid findings-fx-cause.md: missing")
 
 	h.taskFile(task.ID, findingsFile("fx-cause"), "the cause is app/models/campaign.rb:88\n")
 	q := h.retry(task.ID)

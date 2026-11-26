@@ -1105,7 +1105,8 @@ func (s *stageAtStop) StopServer(ctx context.Context, c Copy) error {
 // factory's Chrome by its env), and its prompt names the session's DevTools
 // endpoint with the flags that attach to it (http://127.0.0.1:<port>: a bare
 // port is localhost to agent-browser, and the Chrome listens on 127.0.0.1
-// alone), the run's verdict, the probe and the acceptance checks.
+// alone), the run's verdict, the probe, the acceptance checks and the cap
+// of the PNGs it may leave in the run's folder.
 func TestTheWalkerGetsTheBrowserTheRunAndTheAcceptanceChecks(t *testing.T) {
 	r := newQARig(t)
 	task, head := r.qaTask("PR-12430")
@@ -1130,7 +1131,9 @@ func TestTheWalkerGetsTheBrowserTheRunAndTheAcceptanceChecks(t *testing.T) {
 	runDir := filepath.Join(dir, "qa", "1-"+head[:7])
 	for _, want := range []string{"http://127.0.0.1:9333", "--session " + session + " --cdp http://127.0.0.1:9333 ",
 		filepath.Join(runDir, "verdict.json"), filepath.Join(runDir, "probe.js"), filepath.Join(dir, "acceptance.json"),
-		"http://app.example.localhost:3001", "> " + runDir + "/pages/"} {
+		"http://app.example.localhost:3001", "> " + runDir + "/pages/",
+		"The factory counts every PNG file you leave under " + runDir + ", the pages' shots and any other, and refuses the verdict " +
+			"over 30: delete each screenshot you took only to look around before you write the verdict."} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the walker's prompt lacks %q:\n%s", want, text)
 		}
@@ -1288,6 +1291,81 @@ func TestAnInvalidVerdictGetsOneNudgeThenNeedsYou(t *testing.T) {
 	}
 	if _, ok := readQASummary(r.layout.FactoryTaskDir(task.ID)); ok {
 		t.Fatal("an invalid verdict passed the stage")
+	}
+	r.qaFree(task.ID)
+}
+
+// A walker whose first verdict leaves more than 30 shots in the run's
+// folder gets the nudge naming its count, and once it deleted its scratch
+// shots and wrote the verdict again, the stage goes on, while the factory's
+// own Chrome profile in the folder holds 98 PNGs of Chrome's own: the cap
+// counts the walker's PNGs alone (a run so was refused at both checks for
+// the profile's icons, which the teardown then deleted).
+func TestAWalkerThatDeletesItsScratchShotsAfterTheNudgeGoesOn(t *testing.T) {
+	r := newQARig(t)
+	task, head := r.qaTask("PR-12463")
+	r.toWalker(task)
+	v := oneSecurityPage()
+	run := r.savePages(task, v, map[string]string{"P1": "clean-tooltip.json"})
+	runPath := r.runDir(task.ID, run.N, run.Head)
+	for i := range 98 { // the factory's Chrome, as it runs, keeps PNGs of its own in its profile
+		r.runFile(runPath, fmt.Sprintf("%s/Default/Web Applications/Manifest Resources/app%d/Icons/%d.png", browserProfile, i/14, i%14), pngMagic)
+	}
+	for i := range 40 { // the walker's own screenshots as it looked around
+		r.runFile(runPath, fmt.Sprintf("scratch/%02d.png", i), pngMagic)
+	}
+	r.writeVerdict(task, run, v)
+	r.ended(task, "fx-qa")
+	r.run(3, func() bool { return len(r.rt.promptsTo("fx-qa")) > 1 })
+	ps := r.rt.promptsTo("fx-qa")
+	if len(ps) != 2 || !strings.HasPrefix(ps[1].Text, nudgeLead) || !strings.Contains(ps[1].Text, "41 shots in its folder: at most 30") {
+		t.Fatalf("the walker's prompts %+v, want its nudge naming its 41 shots", ps)
+	}
+	if err := os.RemoveAll(filepath.Join(runPath, "scratch")); err != nil {
+		t.Fatal(err)
+	}
+	r.writeVerdict(task, run, v)
+	r.ended(task, "fx-qa")
+	r.run(6, func() bool { return r.reload(task.ID).Stage != "qa" })
+	if got := r.reload(task.ID); got.State == registry.TaskNeedsYou || got.Stage == "qa" {
+		t.Fatalf("task %s at %s waits %q, want past QA", got.State, got.Stage, got.WaitsWhat)
+	}
+	if sum, ok := readQASummary(r.layout.FactoryTaskDir(task.ID)); !ok || sum.Outcome != QAOutcomeClean || sum.Head != head {
+		t.Fatalf("qa-summary.json %+v (%v), want clean at the head", sum, ok)
+	}
+}
+
+// The stop after the nudge names why the verdict is not valid, as the nudge
+// did, in the task's wait and in its alert: a probe of another run's nonce
+// is named with its page and file.
+func TestAStopOnAnInvalidVerdictNamesWhyInTheWaitAndTheAlert(t *testing.T) {
+	r := newQARig(t)
+	task, head := r.qaTask("PR-12462")
+	r.toWalker(task)
+	v := oneSecurityPage()
+	run := r.savePages(task, v, map[string]string{"P1": "clean-tooltip.json"})
+	runPath := r.runDir(task.ID, run.N, run.Head)
+	b, err := os.ReadFile(filepath.Join(runPath, v.Pages[0].Probe))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.runFile(runPath, v.Pages[0].Probe, strings.Replace(string(b), `"`+run.Nonce+`"`, `"0ther"`, 1))
+	r.writeVerdict(task, run, v)
+	r.ended(task, "fx-qa")
+	r.run(3, func() bool { return len(r.rt.promptsTo("fx-qa")) > 1 })
+	r.ended(task, "fx-qa")
+	got := r.toYou(task)
+	want := "the fx-qa agent wrote no valid qa/1-" + head[:7] + "/verdict.json: page P1: probe pages/01-p1-signed_in-after.json " +
+		"is not the factory's probe of this run: evaluate the run's probe script in the page and save the JSON it returns, unchanged"
+	if got.WaitsWhat != want {
+		t.Fatalf("the task waits %q, want %q", got.WaitsWhat, want)
+	}
+	alerts := r.events(task.ID, "alert")
+	if !slices.ContainsFunc(alerts, func(ev registry.Event) bool { return ev.Text == "PR-12462: you: "+want }) {
+		t.Fatalf("alerts %+v, want the stop's why in one", alerts)
+	}
+	if ps := r.rt.promptsTo("fx-qa"); !strings.Contains(ps[1].Text, "page P1: probe pages/01-p1-signed_in-after.json is not the factory's probe") {
+		t.Fatalf("the nudge %q, want the same why", ps[1].Text)
 	}
 	r.qaFree(task.ID)
 }

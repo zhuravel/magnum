@@ -15183,7 +15183,8 @@ const QAFixPrompt = "factory-qa-fix.md"
     the coding stage's roles get it in place of their own prompt.
 
 const QAMaxShots = 30
-    QAMaxShots is the most screenshots one QA run may leave in its folder.
+    QAMaxShots is the most screenshots one QA run may leave in its folder:
+    its walker's PNGs, the factory's own browser profile there aside.
 
 const QAVerdictVersion = 1
     QAVerdictVersion is the version of the QA verdict this build reads;

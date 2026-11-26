@@ -7220,7 +7220,10 @@ fixes = 2                                      # the writer's turns for QA's def
   `ready`, starts its own headless Chrome (a profile of its own in the run's folder, never your browser), and
   runs one walker turn. The walker attaches to that Chrome only (`--cdp http://127.0.0.1:<port>`), walks the changed pages in the states the
   acceptance checks name, saves each page's shot, the factory's probe of it and its console log under the
-  run's folder (`qa/<n>-<sha7>` in the task's directory), and writes `verdict.json` last. It never focuses a
+  run's folder (`qa/<n>-<sha7>` in the task's directory), and writes `verdict.json` last. It may leave at most 30
+  PNG files there, its pages' shots and any other it took to look around: the factory's own Chrome profile in the
+  folder (`chrome/`, deleted with the browser), which holds PNGs of Chrome's own while the walk runs, counts none.
+  It never focuses a
   password field: on macOS a focused one turns on Secure Input for the whole Mac until the browser exits, and
   your hotkeys (dictation, launchers) stop. A local password is set by one script with no focus (the field's
   native value setter, then its input and change events), whatever the repository's QA skill or `sign_in`
@@ -7274,7 +7277,13 @@ fixes = 2                                      # the writer's turns for QA's def
   start` and `rails server` do, is what `server` must be), the server still refused to boot with pending
   migrations after the run's reload, or the reload's `reset_db` failed, the port answered before the server started, `when`
   failed, the run went over its `cap`, the Mac's memory stopped it twice, the walker wrote no valid
-  `verdict.json` after one nudge, it reached no page, or it could not reach a state of the change. For a walk
+  `verdict.json` after one nudge (the wait says why, as the nudge did: `the fx-qa agent wrote no valid
+  qa/1-abc1234/verdict.json: 41 shots in its folder: at most 30`), it reached no page, or it could not reach a state
+  of the change. A task an older build sent to you saying only that the walker wrote no valid `verdict.json` (no
+  why after it), whose verdict reads valid now, goes on once by itself after a daemon starts, and QA decides from
+  that walk with no walk more, as at a walk's end: clean passes, defects go to the writer, a state it could not
+  reach comes back to you with QA's own reason. The daemon's first tick lists such tasks, and
+  `qa-walk-repair.json` in the task's folder marks each once it went on. For a walk
   that reached its pages, found nothing that blocks there and could not reach a state, a plain retry walks
   once more: a second such walk at the same head goes on with the states flagged only when every state it
   misses is of an acceptance check the first one missed (`check` in `verdict.json`, an id of

@@ -553,8 +553,10 @@ func (e *Engine) retryTask(ctx context.Context, p RetryPayload) (string, error) 
 // to the product questions of a stop of the local review makes when they are
 // its go-on (afterAnswers, answersGoOn), yours or a colleague's you asked in
 // Jira (the task waits on them then, not on you, so it moves from waiting as
-// well as from needs you), and the live repair's of a task QA stopped on a
-// copy behind the code's migrations (repairQASchemaOf). The task moves to work
+// well as from needs you), the live repair's of a task QA stopped on a copy
+// behind the code's migrations (repairQASchemaOf), and the live repair's of a
+// task an older build's QA stopped on a verdict that reads valid now
+// (repairQAWalkOf). The task moves to work
 // with no wait, a stop's question of stops.json that waits for your answer
 // is closed as before it (closeStops), and what the loop knew of the task is
 // dropped: its panics, its failures in a row, its publish's failures, its
@@ -562,7 +564,7 @@ func (e *Engine) retryTask(ctx context.Context, p RetryPayload) (string, error) 
 // as after a restart: what the loop knew of it is what sent the task to
 // you, a role stuck with no turn at work, which the rebuild hands the
 // runtime to recover, agentsRunOf) and its checks' failures. Each caller
-// checks the task's state first: a retry and the repair take only a task
+// checks the task's state first: a retry and the repairs take only a task
 // that needs you.
 func (e *Engine) goOn(ctx context.Context, t registry.Task, because string) error {
 	if err := e.reg.TransitionTask(ctx, t.ID, []string{registry.TaskNeedsYou, registry.TaskWaiting}, registry.TaskActive, func(u *registry.TaskUpdate) {

@@ -725,9 +725,13 @@ type Engine struct {
 	// (qa_schema.go). qaSchemaRepairs are the tasks QA stopped on a copy
 	// behind the code's migrations that this start's repair has yet to read,
 	// with the tries that failed (repairQASchema; nil until its first tick
-	// lists them). The loop's own.
+	// lists them). qaWalkRepairs are the tasks whose QA walk an older build
+	// stopped on a verdict that reads valid now, which this start's repair
+	// has yet to let go on (repairQAWalks; nil until its first tick lists
+	// them). The loop's own.
 	qaReloadWaits   map[int64]qaReloadWait
 	qaSchemaRepairs map[int64]int
+	qaWalkRepairs   map[int64]bool
 
 	// run is Deps.Run behind the deny list (Guard). The factory's checks of
 	// a task's head (its proof and its precheck) run off the loop, one per
@@ -1380,6 +1384,10 @@ func (e *Engine) Tick(ctx context.Context) error {
 	// the code's migrations, listed at a start's first tick: that tick or a
 	// later one, once it read the task's copy, lets it go on.
 	e.repairQASchema(ctx, tasks)
+	// qa_walk_repair.go: the go-on, once, of each task an older build's QA
+	// stopped on a walker's verdict that reads valid now, listed at a start's
+	// first tick: QA decides from that walk, with no walk more.
+	e.repairQAWalks(ctx, tasks)
 	e.handleRequests(ctx)
 	if herdrUp {
 		e.fixLane(ctx) // fix_lane.go: the fixes of your PRs, after their requests

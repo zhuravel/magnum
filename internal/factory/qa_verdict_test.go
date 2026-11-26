@@ -391,6 +391,31 @@ func TestReadQAVerdictTakesAValidRun(t *testing.T) {
 	}
 }
 
+// The cap of 30 shots counts the walker's PNGs alone: the factory's own
+// Chrome profile in the run's folder (chrome/), which holds PNGs of
+// Chrome's own while the walk runs, counts none, wherever they sit in it;
+// the same PNGs anywhere else in the folder are the walker's, and count.
+func TestTheShotCapCountsNoPNGOfTheFactorysBrowserProfile(t *testing.T) {
+	icons := func(r *verdictRun, dir string) {
+		for i := range 98 {
+			r.write(fmt.Sprintf("%s/Default/Web Applications/Manifest Resources/app%d/Icons/%d.png", dir, i/14, i%14), pngMagic)
+		}
+	}
+	r := newVerdictRun(t)
+	icons(r, browserProfile)
+	if _, p := r.read(); p != nil {
+		t.Fatalf("a run whose browser profile holds 98 PNGs was refused: %s", p)
+	}
+	if n, err := countQAShots(r.runPath); err != nil || n != 2 {
+		t.Fatalf("shots = %d (%v), want the walker's 2", n, err)
+	}
+	scratch := newVerdictRun(t)
+	icons(scratch, "scratch")
+	if _, p := scratch.read(); p == nil || !strings.Contains(p.why, "100 shots in its folder: at most 30") {
+		t.Fatalf("problem = %v, want the walker's 100 shots refused", p)
+	}
+}
+
 // What the factory refuses in a verdict: one written before the stage, of
 // another version or head, files outside the run's folder or missing, a
 // shot that is not a PNG, a probe that is not this run's, a page off the
