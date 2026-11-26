@@ -35729,9 +35729,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
     diff from the round's BaseSHA, and origin/<A's branch> need not exist before A is pushed.
   - The merge into B reuses the unpublished task's base merge, not the fix loop's parent merge: at B's pass past its
     coding stage with its stage idle (stageIdle, as an answer that changed the plan waits for), a clean merge is the
-    factory's own commit (merge-tree and commit-tree in a repository of its own with the copy's objects, by your
-    login's noreply address, then the copy fast-forwarded), and the coding stage runs the proof and the precheck at
-    it with no writer turn (rework.json of kind stack_merged: mergedChecks passes the stage on the checks alone; a
+    factory's own commit (merge-tree and commit-tree in a repository of its own with the copy's objects, by the
+    repository's fixer App's bot, then the copy fast-forwarded), and the coding stage runs the proof and the
+    precheck at it with no writer turn (rework.json of kind stack_merged: mergedChecks passes the stage on the checks alone; a
     failure the writer can fix hands it the stage, its prompt naming the merge and what failed). A conflict is the
     writer's turn, its prompt naming A's key, the head to merge (`git merge <sha>`, never A's branch), the files
     and both plans; mergeProblem, sameConflict and mergesInARow bound it as they bound a merge of the base. The
@@ -35775,6 +35775,20 @@ skill versions); people add theirs to the sections before it, at the end of the 
     (internal/factory); TestTheTaskCardsStackKeyAsksYNAndSendsTheStack (internal/tui); TestFactoryStackAsksYNThenSendsTheRequest
     (internal/cli). The factory install alone (`magnum factory install --drain`): the prompts, the request and the
     screen's key; no file of magnum's engine changes, and no skill. No migration, no new key, no new dependencies.
+  - The factory's merge commit is the fixer App's bot's, never your login's (2026-11-26, stacktask's review, P3-1).
+    It was authored and committed as your login's noreply address, unsigned (gitx.CommitTree signs nothing, by
+    rule), while your own commits are signed: an unsigned commit under your name, beside your signed ones, is not
+    yours, and with vigilant mode GitHub shows it "Unverified". Now stackSigner names the bot of the repository's
+    fixer App (FactoryFixerFor: the watch's fix_identity; fixerSignature: a dedicated App with its bot's user id)
+    as its author and committer, as the fix lane's daemon merge signs its commit-tree. With no fixer App the
+    factory commits no merge: the clean merge is the writer's turn, as a conflict is (mergeTheStack with no
+    conflict; the writer's prompt says it merges with no conflict and names the commit, never A's branch), as a
+    merge of the fix lane's is its fixer's without a fixer App; git's own merge then gets no local round.
+    Rejected: refusing the merge with words until you set a fix_identity, which would stop every stack of a
+    repository without one at each move of A's head, where the writer's turn delivers. Tests, failing first:
+    TestTheFactorysStackMergeIsTheFixerAppsCommit (the author and committer were the operator's noreply login) and
+    TestWithNoFixerAppAStackedTasksCleanMergeIsItsWritersTurn (the factory committed the merge as your login); the
+    stack's other rows run with a fixer App (newStackRig).
 
 ## Learned rules
 

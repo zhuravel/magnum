@@ -622,7 +622,7 @@ func (e *Engine) runReady(ctx context.Context, t registry.Task, _ config.Factory
 	}
 	if len(f.Conflicts) > 0 { // the card names them, and the writer merges the base (GitHub's commit) before you read one
 		if rec, ok := e.stackOf(t.ID); ok { // stack.go: a stacked task's base, never origin/<base>
-			return false, e.stageFailed(ctx, t, e.mergeTheStack(ctx, t, rec, f.baseSHA, rec.baseName(), f.Conflicts))
+			return false, e.stageFailed(ctx, t, e.mergeTheStack(ctx, t, rec, f.baseSHA, rec.baseName(), f.Conflicts, ""))
 		}
 		return false, e.stageFailed(ctx, t, e.mergeTheBase(ctx, t, card, "origin/"+baseOf(repo), f.baseSHA, f.Conflicts))
 	}

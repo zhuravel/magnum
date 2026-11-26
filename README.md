@@ -6727,11 +6727,15 @@ base reads it: B's branch and `base.json`, the writer's prompts (`{{.BaseRef}}`)
 precheck, QA's change list, the local review's diff, the second opinion's width, the base merge's check, the ready
 card's diff and conflicts, and the publish. At B's next pass past its coding stage, with nothing of its stage in
 flight, B's head must hold A's settled head: a clean merge is the factory's own commit in B's copy (merge-tree and
-commit-tree by your login in a repository of its own, then the copy fast-forwarded: a `stack` step with begin,
-ok and fail events), and B's coding stage then runs the factory's proof and precheck at the merge with no writer
-turn (a failure there is the writer's, its prompt naming the merge); a conflict goes to B's writer, whose prompt
-names A, its head to merge (`git merge <sha>`, never A's branch), the conflicted files and both plans, bounded as a
-merge of the base is. The local review then takes the merge as a merge of the base, its trusted second parent A's
+commit-tree in a repository of its own, by the bot of the repository's fixer App, the watch's `fix_identity`, as
+its author and committer, as the fix lane's merge of a parent is, never your login: the commit is unsigned, and an
+unsigned commit under your name, beside your signed ones, would not be yours; then the copy fast-forwarded: a
+`stack` step with begin, ok and fail events), and B's coding stage then runs the factory's proof and precheck at
+the merge with no writer turn (a failure there is the writer's, its prompt naming the merge); a conflict goes to
+B's writer, whose prompt names A, its head to merge (`git merge <sha>`, never A's branch), the conflicted files and
+both plans, bounded as a merge of the base is. With no fixer App (a watch without `fix_identity`) the factory
+commits no merge: a clean merge is B's writer's turn too, its prompt naming the commit and that it merges with no
+conflict. The local review then takes the merge as a merge of the base, its trusted second parent A's
 head from `stack.json`: a clean merge gets no round, a resolved conflict the narrow round, anything else a full
 one. A later move of A's settled head (a new card after a send back, A's merge of the base, A's push) reaches B the
 same way at its next pass; B's card is stale until then, and a push on it is refused and the card drawn again. A

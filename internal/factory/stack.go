@@ -652,9 +652,11 @@ func (e *Engine) stackHeld(ctx context.Context, t registry.Task, dir string, rec
 }
 
 // mergeIntoStacked merges target (named name) into stacked task t's head in
-// copy c: a conflict goes to the writer (mergeTheStack), a clean merge is
-// the factory's own commit (stackMerge), whose checks the coding stage then
-// runs with no writer turn (reworkStackMerged, mergedChecks).
+// copy c: a conflict goes to the writer (mergeTheStack), and so does a clean
+// merge while the repository has no fixer App to commit it as
+// (stackSigner); any other clean merge is the factory's own commit
+// (stackMerge), whose checks the coding stage then runs with no writer turn
+// (reworkStackMerged, mergedChecks).
 func (e *Engine) mergeIntoStacked(ctx context.Context, t registry.Task, c Copy, repo config.FactoryRepo, rec stackRecord, target, name string) error {
 	bh, err := e.branchHead(ctx, t, c, repo)
 	switch {
@@ -665,16 +667,17 @@ func (e *Engine) mergeIntoStacked(ctx context.Context, t registry.Task, c Copy, 
 	case bh.Head != t.HeadSHA:
 		return e.headMoved(ctx, t, bh.Head)
 	}
-	login, err := e.prLogin(t)
-	if err != nil {
-		return e.stageFailed(ctx, t, err)
+	var by *gitx.Signature
+	who, noBot := e.stackSigner(t)
+	if noBot == "" {
+		by = &who
 	}
-	merge, conflicts, err := e.stackMerge(ctx, t, c, target, name, gitx.Signature{Name: login, Email: login + "@users.noreply.github.com"})
+	merge, conflicts, err := e.stackMerge(ctx, t, c, target, name, by)
 	if err != nil {
 		return err
 	}
-	if len(conflicts) > 0 {
-		return e.stageFailed(ctx, t, e.mergeTheStack(ctx, t, rec, target, name, conflicts))
+	if len(conflicts) > 0 || merge == "" {
+		return e.stageFailed(ctx, t, e.mergeTheStack(ctx, t, rec, target, name, conflicts, noBot))
 	}
 	rw := reworkRecord{Kind: reworkStackMerged, Base: name, BaseSHA: target, Head: t.HeadSHA, Moved: merge, At: e.now()}
 	if rec.Ended == nil {
@@ -687,23 +690,42 @@ func (e *Engine) mergeIntoStacked(ctx context.Context, t registry.Task, c Copy, 
 		"with no writer turn", name, t.Branch, short(merge)))
 }
 
+// stackSigner is who the factory's own merge of stacked task t's base is
+// by, its author and its committer: the bot of the repository's fixer App
+// (FactoryFixerFor: the watch's fix_identity; fixerSignature: a dedicated
+// App with its bot's user id), as the fix lane's daemon merge signs its
+// commit-tree, never your login. The commit is unsigned (gitx.CommitTree),
+// and an unsigned commit under your name, beside your signed ones, would not
+// be yours. why says why there is none: the merge is then the writer's
+// turn, as a merge of the fix lane's is its fixer's without a fixer App.
+func (e *Engine) stackSigner(t registry.Task) (who gitx.Signature, why string) {
+	if role, ok := e.cfg.FactoryFixerFor(e.cfg.WatchFor(t.Repo)); ok {
+		if _, who, app := e.fixerSignature(role.Identity); app {
+			return who, ""
+		}
+	}
+	return gitx.Signature{}, "the factory commits a merge of its own only as the repository's fixer App (a [[watch]]'s fix_identity), " +
+		"and " + t.Repo + " has none"
+}
+
 // stackMerge is the factory's merge of target (named name) into task t's
-// head in copy c, a guarded step: the merge-tree and the commit (by who,
-// your login) in a repository of the factory's own whose objects are the
-// copy's (IsolatedWrite: no attribute, hook or merge driver of the copy's),
-// then the copy's branch fast-forwarded to it. A conflict commits nothing
-// and is returned for the writer.
-func (e *Engine) stackMerge(ctx context.Context, t registry.Task, c Copy, target, name string, who gitx.Signature) (merge string,
+// head in copy c, a guarded step: the merge-tree and, with who (the
+// repository's fixer App's bot: stackSigner), the commit, in a repository
+// of the factory's own whose objects are the copy's (IsolatedWrite: no
+// attribute, hook or merge driver of the copy's), then the copy's branch
+// fast-forwarded to it. A conflict commits nothing and is returned for the
+// writer; so does a clean merge with no who (merge "").
+func (e *Engine) stackMerge(ctx context.Context, t registry.Task, c Copy, target, name string, who *gitx.Signature) (merge string,
 	conflicts []string, err error) {
 	git := e.d.Git
 	e.event(ctx, t.ID, "stack", registry.PhaseBegin, fmt.Sprintf("merges %s into %s at %s in %s", name, t.Branch, short(t.HeadSHA), c.Name))
 	err = git.IsolatedWrite(ctx, c.Path, func(iso string) error {
 		tree, cs, err := git.MergeTree(ctx, iso, t.HeadSHA, target)
-		if err != nil || len(cs) > 0 {
+		if err != nil || len(cs) > 0 || who == nil {
 			conflicts = cs
 			return err
 		}
-		merge, err = git.CommitTree(ctx, iso, tree, []string{t.HeadSHA, target}, fmt.Sprintf("Merge %s into %s", name, t.Branch), who)
+		merge, err = git.CommitTree(ctx, iso, tree, []string{t.HeadSHA, target}, fmt.Sprintf("Merge %s into %s", name, t.Branch), *who)
 		return err
 	})
 	if err == nil && merge != "" {
@@ -718,26 +740,42 @@ func (e *Engine) stackMerge(ctx context.Context, t registry.Task, c Copy, target
 		e.event(ctx, t.ID, "stack", registry.PhaseOK, fmt.Sprintf("%s conflicts with %s in %s: the writer merges it", name, t.Branch,
 			textx.Clip(strings.Join(conflicts, ", "), 200)))
 		return "", conflicts, nil
+	case merge == "":
+		e.event(ctx, t.ID, "stack", registry.PhaseOK, fmt.Sprintf("%s merges into %s with no conflict, and the factory commits no merge "+
+			"without a fixer App: the writer merges it", name, t.Branch))
+		return "", nil, nil
 	}
 	e.event(ctx, t.ID, "stack", registry.PhaseOK, fmt.Sprintf("merged %s into %s with no conflict: the head is %s", name, t.Branch, short(merge)))
 	return merge, nil, nil
 }
 
 // mergeTheStack sends stacked task t back to its coding stage to merge
-// target (named name), which conflicts with its head in conflicts: the
-// writer's prompt names the lower task, its head, the files and both plans.
-// As mergeTheBase, the same conflict at the same target a second time, and
-// maxBaseMerges merges in a row, need you.
-func (e *Engine) mergeTheStack(ctx context.Context, t registry.Task, rec stackRecord, target, name string, conflicts []string) error {
+// target (named name), which conflicts with its head in conflicts, or, with
+// none, merges cleanly while the factory has no fixer App to commit it as
+// (noBot: stackSigner's why): the writer's prompt names the lower task, its
+// head, the files and both plans. As mergeTheBase, the same conflict at the
+// same target a second time, and maxBaseMerges merges in a row, need you.
+func (e *Engine) mergeTheStack(ctx context.Context, t registry.Task, rec stackRecord, target, name string, conflicts []string,
+	noBot string) error {
 	dir := e.d.Layout.FactoryTaskDir(t.ID)
 	files := textx.Clip(strings.Join(conflicts, ", "), 200)
+	why := fmt.Sprintf("%s conflicts with %s in %s", name, short(t.HeadSHA), files)
+	again := fmt.Sprintf("the same conflict with %s in %s, which the writer was sent to merge already", name, files)
+	if len(conflicts) == 0 {
+		why = fmt.Sprintf("%s merges into %s with no conflict, and %s", name, short(t.HeadSHA), noBot)
+		again = why + "; the writer was sent to merge it already"
+	}
+	yours := fmt.Sprintf("merge it on %s in the copy (`git merge %s`) and commit it, then `magnum factory retry %d`; or unstack the task",
+		t.Branch, target, t.ID)
 	if _, ok := sameConflict(dir, target, conflicts); ok {
-		return needsYou{fmt.Sprintf("the same conflict with %s in %s, which the writer was sent to merge already: merge it on %s in the copy "+
-			"(`git merge %s`) and commit it, then `magnum factory retry %d`; or unstack the task", name, files, t.Branch, target, t.ID)}
+		return needsYou{again + ": " + yours}
 	}
 	if n := mergesInARow(dir); n >= maxBaseMerges {
-		return needsYou{fmt.Sprintf("%s conflicted with %s %d times in a row, now in %s: merge it on %s in the copy (`git merge %s`) and "+
-			"commit it, then `magnum factory retry %d`; or unstack the task", name, t.Branch, n, files, t.Branch, target, t.ID)}
+		row := fmt.Sprintf("%s conflicted with %s %d times in a row, now in %s", name, t.Branch, n, files)
+		if len(conflicts) == 0 {
+			row = fmt.Sprintf("the writer merged into %s %d times in a row, and now %s", t.Branch, n, why)
+		}
+		return needsYou{row + ": " + yours}
 	}
 	rw := reworkRecord{Kind: reworkMergeBase, Base: name, BaseSHA: target, Conflicts: conflicts, Head: t.HeadSHA, At: e.now()}
 	if rec.Ended == nil {
@@ -748,7 +786,7 @@ func (e *Engine) mergeTheStack(ctx context.Context, t registry.Task, rec stackRe
 	if card, err := ReadReadyCard(e.d.Layout, t.ID); err == nil {
 		rw.Card = card.Revision
 	}
-	return e.backToCoding(ctx, t, rw, liveStates, fmt.Sprintf("%s conflicts with %s in %s: the writer merges it", name, short(t.HeadSHA), files))
+	return e.backToCoding(ctx, t, rw, liveStates, why+": the writer merges it")
 }
 
 // cfgRepo is task t's [[factory.repo]], its zero value when none.

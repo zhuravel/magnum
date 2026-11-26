@@ -25,6 +25,18 @@ const (
 
 var twentyRB = strings.Replace(creditRB, "    0\n", "    20\n", 1)
 
+// newStackRig is the ready rig of a repository whose watch names a fixer
+// App (fix_identity), as whose bot the factory commits its own merge of a
+// stacked task's base (stackSigner).
+func newStackRig(t *testing.T) *readyRig {
+	t.Helper()
+	r := newReadyRig(t)
+	r.cfg.Identities = append(r.cfg.Identities,
+		config.Identity{Name: "fixer-app", Kind: "app", Login: "fixer-app[bot]", AppID: 5, UserID: 99, TokenRepositories: []string{"shop"}})
+	r.cfg.Watches[0].FixIdentity = "fixer-app"
+	return r
+}
+
 // toCardWith takes task b, at its coding stage with its branch in the copy,
 // to its ready card with the writer's commit of files and proof.json naming
 // spec: the task waits on you there; head is the commit.
@@ -96,7 +108,7 @@ func (r *readyRig) toStackedCard(b registry.Task) {
 // trusted second parent A's head from stack.json), and B's next card shows
 // B's change alone, from A's head, with the stack named.
 func TestAStackedTaskMergesTheTaskBelowCleanlyWithNoWriterTurnAndNoRound(t *testing.T) {
-	r := newReadyRig(t)
+	r := newStackRig(t)
 	a, b, aHead, bHead := r.stackPair("PR-12500", "PR-12501", "app/notes.rb",
 		map[string]string{"app/notes.rb": noteRB, "spec/models/notes_spec.rb": noteSpec}, "spec/models/notes_spec.rb")
 	writer, rounds := len(r.rt.promptsTo("fx-writer")), len(r.rv.calls())
@@ -159,7 +171,7 @@ func TestAStackedTaskMergesTheTaskBelowCleanlyWithNoWriterTurnAndNoRound(t *test
 // its remerge diff), not a full one: the merge check's trusted second
 // parent is A's head from stack.json.
 func TestAStackedTasksConflictWithTheTaskBelowGoesToItsWriterAndANarrowRound(t *testing.T) {
-	r := newReadyRig(t)
+	r := newStackRig(t)
 	a, b, aHead, bHead := r.stackPair("PR-12502", "PR-12503", "app/credit.rb",
 		map[string]string{"app/credit.rb": twentyRB, "spec/models/credit_twenty_spec.rb": twentySpec}, "spec/models/credit_twenty_spec.rb")
 	writer, rounds := len(r.rt.promptsTo("fx-writer")), len(r.rv.calls())
@@ -212,12 +224,77 @@ func TestAStackedTasksConflictWithTheTaskBelowGoesToItsWriterAndANarrowRound(t *
 	}
 }
 
+// The factory's own merge of a stacked task's base is the commit of the
+// repository's fixer App's bot, its author and its committer, as the fix
+// lane's daemon merge is, never your login: the commit is unsigned, and an
+// unsigned commit under your name, beside your signed ones, would not be
+// yours.
+func TestTheFactorysStackMergeIsTheFixerAppsCommit(t *testing.T) {
+	r := newStackRig(t)
+	a, b, aHead, bHead := r.stackPair("PR-12508", "PR-12509", "app/notes.rb",
+		map[string]string{"app/notes.rb": noteRB, "spec/models/notes_spec.rb": noteSpec}, "spec/models/notes_spec.rb")
+	r.stack(b, a)
+	r.toStackedCard(b)
+
+	head := r.reload(b.ID).HeadSHA
+	if ps := r.parents(head); !slices.Equal(ps, []string{bHead, aHead}) {
+		t.Fatalf("B's head %s has parents %v, want the factory's merge of A's head", short(head), ps)
+	}
+	bot := "fixer-app[bot] <" + fixerAppEmail + ">"
+	if who := r.git(r.copyDir, "log", "-1", "--format=%an <%ae>|%cn <%ce>", head); who != bot+"|"+bot {
+		t.Fatalf("the merge's author|committer %q, want the fixer App's bot %s as both", who, bot)
+	}
+}
+
+// With no fixer App to commit it as (the watch names no fix_identity), the
+// factory commits no merge of its own: a stacked task's clean merge of its
+// base is its writer's turn, whose prompt names the commit to merge, never
+// its branch, and that it merges with no conflict; the writer's merge, git's
+// own, gets no local round, and the card shows B's change from A's head.
+func TestWithNoFixerAppAStackedTasksCleanMergeIsItsWritersTurn(t *testing.T) {
+	r := newReadyRig(t)
+	a, b, aHead, bHead := r.stackPair("PR-12510", "PR-12511", "app/notes.rb",
+		map[string]string{"app/notes.rb": noteRB, "spec/models/notes_spec.rb": noteSpec}, "spec/models/notes_spec.rb")
+	writer, rounds := len(r.rt.promptsTo("fx-writer")), len(r.rv.calls())
+	if q := r.stack(b, a); q.State != registry.RequestDone {
+		t.Fatalf("the stack request: %s %q", q.State, q.Result)
+	}
+	r.run(4, func() bool { return len(r.rt.promptsTo("fx-writer")) > writer })
+	if got := r.reload(b.ID); got.Stage != "coding" || r.git(r.copyDir, "rev-parse", "HEAD") != bHead {
+		t.Fatalf("B %s at %s, its copy at %s: want its writer's merge turn, nothing committed by the factory", got.State, got.Stage,
+			short(r.git(r.copyDir, "rev-parse", "HEAD")))
+	}
+	ps := r.rt.promptsTo("fx-writer")
+	if len(ps) != writer+1 {
+		t.Fatalf("the writer got %d prompts, want its merge turn", len(ps)-writer)
+	}
+	text := ps[len(ps)-1].Text
+	for _, want := range []string{"stacked on PR-12510", "`git merge " + aHead + "`", "with no conflict", "only as the repository's fixer App",
+		"never its branch", "starts at " + aHead} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("the merge turn's prompt lacks %q:\n%s", want, text)
+		}
+	}
+	r.clock.Add(time.Minute)
+	r.gitOut(r.copyDir, "merge", "--quiet", "--no-edit", aHead)
+	merged := r.git(r.copyDir, "rev-parse", "HEAD")
+	r.taskFile(b.ID, proofFile, `{"specs": ["spec/models/notes_spec.rb"]}`)
+	r.ended(b, "fx-writer")
+	r.toStackedCard(b)
+	if calls := r.rv.calls(); len(calls) != rounds {
+		t.Fatalf("local rounds %d after the writer's clean merge, want none", len(calls)-rounds)
+	}
+	if c := r.card(b.ID); c.Head != merged || c.Base != aHead {
+		t.Fatalf("B's card at %s from %s, want the writer's merge from A's head", short(c.Head), short(c.Base))
+	}
+}
+
 // B's push waits for A's PR, with words, and once A is published B's PR
 // opens on A's branch, its body ending with the stack line in magnum's
 // words; the card's body (pr-body.md, which the card hashed) stays as it
 // was.
 func TestAStackedTasksPushWaitsForTheTaskBelowThenOpensOnItsBranch(t *testing.T) {
-	r := newReadyRig(t)
+	r := newStackRig(t)
 	a, b, aHead, _ := r.stackPair("PR-12504", "PR-12505", "app/notes.rb",
 		map[string]string{"app/notes.rb": noteRB, "spec/models/notes_spec.rb": noteSpec}, "spec/models/notes_spec.rb")
 	r.stack(b, a)
@@ -264,7 +341,7 @@ func TestAStackedTasksPushWaitsForTheTaskBelowThenOpensOnItsBranch(t *testing.T)
 // A commit on A's branch after its card is no settled head: B never merges
 // it.
 func TestAStackedTaskTakesTheTaskBelowsNewCardHeadNeverItsBranchTip(t *testing.T) {
-	r := newReadyRig(t)
+	r := newStackRig(t)
 	a, b, aHead, _ := r.stackPair("PR-12506", "PR-12507", "app/notes.rb",
 		map[string]string{"app/notes.rb": noteRB, "spec/models/notes_spec.rb": noteSpec}, "spec/models/notes_spec.rb")
 	r.stack(b, a)
@@ -348,7 +425,7 @@ func TestAStackIsRefusedWhereItCannotHold(t *testing.T) {
 		t.Fatalf("B on a published A: %v, want it taken", err)
 	}
 
-	r := newReadyRig(t)
+	r := newStackRig(t)
 	ta, _ := r.toCard("PR-12522")
 	other := r.kindTask("PR-12523", "bug", "coding")
 	if q := r.stack(ta, other); q.State != registry.RequestFailed || !strings.Contains(q.Result, "PR-12523 has no ready card yet") {
@@ -363,7 +440,7 @@ func TestAStackIsRefusedWhereItCannotHold(t *testing.T) {
 // before any merge, with an event naming it: once B holds A's code, B's
 // Codex roles would read what Codex refused in A.
 func TestStackingOnATaskMarkedNeverForCodexMarksTheStackedTaskFirst(t *testing.T) {
-	r := newReadyRig(t)
+	r := newStackRig(t)
 	a, b, _, _ := r.stackPair("PR-12530", "PR-12531", "app/notes.rb",
 		map[string]string{"app/notes.rb": noteRB, "spec/models/notes_spec.rb": noteSpec}, "spec/models/notes_spec.rb")
 	if err := r.reg.TransitionTask(r.ctx, a.ID, nil, "", func(u *registry.TaskUpdate) { u.Set("codex_never", true) }); err != nil {
@@ -393,7 +470,7 @@ func TestStackingOnATaskMarkedNeverForCodexMarksTheStackedTaskFirst(t *testing.T
 // and the answer say its PR would carry both, the factory reverts nothing,
 // and B's next card shows both changes from the base.
 func TestAnUnstackRestoresTheBaseOrSaysWhatTheBranchKeeps(t *testing.T) {
-	r := newReadyRig(t)
+	r := newStackRig(t)
 	a, _ := r.toCard("PR-12540")
 	b := r.codingTask("PR-12541", "bug")
 	repo := r.e.cfgRepo(b)
@@ -417,7 +494,7 @@ func TestAnUnstackRestoresTheBaseOrSaysWhatTheBranchKeeps(t *testing.T) {
 		t.Fatal("stack.json stayed")
 	}
 
-	r2 := newReadyRig(t)
+	r2 := newStackRig(t)
 	a2, b2, aHead, _ := r2.stackPair("PR-12542", "PR-12543", "app/notes.rb",
 		map[string]string{"app/notes.rb": noteRB, "spec/models/notes_spec.rb": noteSpec}, "spec/models/notes_spec.rb")
 	r2.stack(b2, a2)
@@ -444,7 +521,7 @@ func TestAnUnstackRestoresTheBaseOrSaysWhatTheBranchKeeps(t *testing.T) {
 // while its next pass merges the base GitHub reports (A's squash among it),
 // and its card shows B's change alone, from that base.
 func TestAStackedTaskWhoseTaskBelowMergedMergesTheBaseAndShowsItselfAlone(t *testing.T) {
-	r := newReadyRig(t)
+	r := newStackRig(t)
 	a, b, aHead, _ := r.stackPair("PR-12550", "PR-12551", "app/notes.rb",
 		map[string]string{"app/notes.rb": noteRB, "spec/models/notes_spec.rb": noteSpec}, "spec/models/notes_spec.rb")
 	r.stack(b, a)
