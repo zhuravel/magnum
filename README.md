@@ -9268,7 +9268,8 @@ make test        # check-private, the complexity ratchet (make lint-ratchet), go
                  # one gate per machine at a time: it waits while another checkout's gate holds /tmp/magnum-make-test.lock
 make test-race PKGS="./internal/x"   # go test -race on the packages you touched, under the same lock and zone
 make lint-ratchet   # gocyclo and nestif over the whole tree (.golangci.yml's thresholds and ratchet); fails on any hit
-make lint        # golangci-lint with .golangci.yml (mise pins 2.15.0); make lint-fix applies only the safe fixes
+make lint        # golangci-lint with .golangci.yml (mise pins 2.15.0); make lint-fix applies only the safe fixes;
+                 # a run waits for another golangci-lint run on the machine (allow-serial-runners) instead of failing
 make vuln        # govulncheck: known vulnerabilities the code reaches
 make api-doc     # regenerate docs/API.md; make api-doc-check fails when it differs from the exported API
 mise run dev     # air: rebuild and restart the foreground daemon on save (`magnum install` hands it back)
