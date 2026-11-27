@@ -251,6 +251,10 @@ func (e *Engine) mergeForStacked(ctx context.Context, a registry.Task, c Copy, r
 			continue
 		}
 		name := baseCommit(repo, lacks)
+		if w, ok := e.stackWaits[a.ID]; ok && e.now().Before(w.next) { // the copy's guard held the merge: the next try after its backoff
+			e.waitOn(ctx, a, waitCopy, w.what)
+			return true, heldError{who: waitCopy, what: w.what}
+		}
 		if err := e.copyIdle(ctx, a); err != nil { // a turn of a's agents in flight in its copy, or you in one of its panes
 			if h, ok := errors.AsType[heldError](err); ok {
 				e.waitOn(ctx, a, h.who, h.what+" ("+TaskKey(a)+" merges "+name+" then)")

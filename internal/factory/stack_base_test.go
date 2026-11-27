@@ -6,8 +6,10 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/slots"
 )
 
 // masterMoves commits a change of master's own on the rig's origin (a
@@ -194,5 +196,68 @@ func TestTheCardsSayTheTaskBelowLacksTheBaseTheStackedTaskHolds(t *testing.T) {
 	stack(strings.Repeat("b", 40)) // a check of the stack's older base
 	if c := r.data(screenNow).Cards[b.ID].Task; strings.Contains(c.StackLine, "lacks") {
 		t.Fatalf("B's STACK line %q from a check of an older base", c.StackLine)
+	}
+}
+
+// The task below's merge for a stacked task's base check changes its copy
+// only as the stack's own merge does: while a turn of A's agents is in
+// flight in A's copy, or you are in one of A's panes (copyIdle), or the
+// copy's guard holds it (a person's process in it: Copies.FastForward),
+// the merge waits, naming what holds it and the merge it holds, and A's
+// branch stays where it is; a hold of the guard is tried again only after
+// its backoff (stackWaits), as the stack's merge is. Once that ends, A
+// merges the base and draws its new card.
+func TestTheTaskBelowsMergeForTheBaseCheckWaitsWhileItsCopyIsAtWorkOrHeld(t *testing.T) {
+	const console = "bin/rails console (pid 77) in factory1"
+	for _, tc := range []struct {
+		name, who, wait string
+		hold, lift      func(r *readyRig)
+		tries           int // the fast-forwards asked while it waits
+	}{
+		{"a turn in flight", waitAgent, "the fx-writer agent works in the copy",
+			func(r *readyRig) { r.rt.setAtWork("fx-writer") }, func(r *readyRig) { r.rt.setAtWork("") }, 0},
+		{"you in the pane", waitAgent, "you're in the fx-writer pane",
+			func(r *readyRig) { r.rt.setOperatorIn("fx-writer") }, func(r *readyRig) { r.rt.setOperatorIn("") }, 0},
+		{"a person's process", waitCopy, "held: " + slots.HoldForegroundProcess + ": " + console,
+			func(r *readyRig) {
+				r.copies.mu.Lock()
+				r.copies.ffErrs = []error{slots.ErrHold{Reason: slots.HoldForegroundProcess, Detail: console}}
+				r.copies.mu.Unlock()
+			}, func(r *readyRig) { r.clock.Add(2 * time.Minute) }, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newStackRig(t)
+			a, aHead := r.toCard("PR-12619")
+			m2 := r.masterMoves()
+			b := r.codingTask("PR-12620", "bug")
+			r.toCardWith(b, "app/notes.rb", map[string]string{"app/notes.rb": noteRB, "spec/models/notes_spec.rb": noteSpec},
+				"spec/models/notes_spec.rb")
+			r.stack(r.reload(b.ID), r.reload(a.ID))
+			r.toStackedCard(b)
+			if got := r.reload(a.ID); got.State != registry.TaskActive {
+				t.Fatalf("A %s waits %q, want it sent back from its card by B's", got.State, got.WaitsWhat)
+			}
+			r.git(r.copyDir, "switch", "--quiet", a.Branch)
+			ffs := len(r.copies.fastForwards())
+			tc.hold(r)
+			r.run(3, nil)
+			got := r.reload(a.ID)
+			if got.WaitsWho != tc.who || !strings.HasPrefix(got.WaitsWhat, tc.wait) ||
+				!strings.HasSuffix(got.WaitsWhat, "(PR-12619 merges master's "+short(m2)+" then)") {
+				t.Fatalf("A waits %q: %q, want %s: %s naming the merge it holds", got.WaitsWho, got.WaitsWhat, tc.who, tc.wait)
+			}
+			if head := r.git(r.copyDir, "rev-parse", "HEAD"); head != aHead {
+				t.Fatalf("A's copy at %s while it waits, want its branch kept at %s", short(head), short(aHead))
+			}
+			if n := len(r.copies.fastForwards()) - ffs; n != tc.tries {
+				t.Fatalf("%d fast-forwards while it waits, want %d", n, tc.tries)
+			}
+
+			tc.lift(r)
+			r.toBody(a)
+			if ps := r.parents(r.reload(a.ID).HeadSHA); !slices.Equal(ps, []string{aHead, m2}) {
+				t.Fatalf("A's head has parents %v, want the factory's merge of master's %s once nothing holds it", ps, short(m2))
+			}
+		})
 	}
 }
