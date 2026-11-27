@@ -46,7 +46,8 @@ var (
 )
 
 // commentHarness runs `magnum comment` against a fake GitHub: pull request
-// talkable/talkable#5 by alice, with rev-ann's thread (comments 11 and
+// talkable/talkable#5 by author (default alice, a colleague; zhuravel in
+// newOwnCommentHarness, your own), with rev-ann's thread (comments 11 and
 // 12), a thread magnum's review App started (31), one a former
 // reviewer's App started (41) and one you started as zhuravel (51), and
 // no reviews; the conversation and the review requests
@@ -68,6 +69,7 @@ type commentHarness struct {
 	slug       string
 	poster     [2]string
 	title      string
+	author     string
 	requested  []string
 	comments   []map[string]any // the conversation, as GraphQL lists it
 	replies    int
@@ -107,7 +109,7 @@ func newCommentHarness(t *testing.T, edit func(*config.Config)) *commentHarness 
 	if edit != nil {
 		edit(cfg)
 	}
-	h := &commentHarness{t: t, layout: layout, title: "Fix the total", slug: "fixer-app", poster: [2]string{"fixer-app", "Bot"},
+	h := &commentHarness{t: t, layout: layout, title: "Fix the total", author: "alice", slug: "fixer-app", poster: [2]string{"fixer-app", "Bot"},
 		out: &bytes.Buffer{}, errb: &bytes.Buffer{}}
 	h.st = storetest.OpenFile(t, layout.DB())
 	h.c = &Context{Version: "test", Layout: layout, preset: cfg, Stdout: h.out, Stderr: h.errb}
@@ -204,7 +206,7 @@ func (h *commentHarness) pull() map[string]any {
 		requested = append(requested, map[string]any{"login": l, "type": "User"})
 	}
 	return map[string]any{"number": 5, "title": h.title, "state": "open", "html_url": "https://github.com/talkable/talkable/pull/5",
-		"user": map[string]any{"login": "alice", "type": "User"}, "requested_reviewers": requested}
+		"user": map[string]any{"login": h.author, "type": "User"}, "requested_reviewers": requested}
 }
 
 // threadNode is one review thread of the fake's list: its comments by
@@ -485,7 +487,7 @@ func TestCommentRecordsEachPostInTheRegistry(t *testing.T) {
 // a fix reply, never with its text, and the same line run again finds it
 // and posts nothing more. Before, both were refused.
 func TestCommentSignsAReplyInAThreadOfThePRsLastReviewerAsAFixReply(t *testing.T) {
-	h := newCommentHarness(t, nil)
+	h := newOwnCommentHarness(t)
 	id := h.prRow(t, "review-app")
 	if err := h.st.UpdatePR(t.Context(), id, func(u *store.PRUpdate) { u.Set("last_review_login", "old-app[bot]") }); err != nil {
 		t.Fatal(err)
@@ -540,7 +542,7 @@ func TestCommentSignsAReplyInAThreadOfThePRsOwnOrFormerIdentityAsAFixReply(t *te
 		"neither":                    {identity: "review-app"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			h := newCommentHarness(t, nil)
+			h := newOwnCommentHarness(t)
 			id := h.prRow(t, tc.identity)
 			if tc.former != "" {
 				if err := h.st.SetKV(t.Context(), engine.KVPRFormerIdentities(id), tc.former); err != nil {

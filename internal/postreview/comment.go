@@ -52,15 +52,19 @@ const maxTitle = 256
 // its [[identity]]; MagnumLogins are the logins whose threads magnum's
 // review started (config.Config.MagnumThreadLogins, or for a PR in the
 // registry PRThreadLogins, and the PR's last reviewer), where its reply is
-// a fix reply (RunComment). Hold, asked of such a reply of text in the
-// thread whose first comment is root before it goes out (on a dry run
-// too), names what holds it back (problems: a fix run in flight on the
-// pull request, whose fixer's pane answers magnum's threads itself; a
-// registry that cannot be read, which leaves that unknown) and what the
-// output says of it (notes: the fixer's open choice in that thread, which
-// the reply answers). nil holds nothing back and says nothing. The CLI
-// reads magnum's registry and the factory's for it (cli/comment_hold.go).
-// DryRun reads and checks everything and posts nothing.
+// a fix reply (RunComment) on a pull request one of your own logins opened
+// (Self: config.Config.SelfMatch, as the rest of magnum tells your PRs;
+// nil: none is yours); on anyone else's the reply there is refused, since
+// magnum would take the App's reply as that author's answer. Hold, asked
+// of such a reply of text in the thread whose first comment is root before
+// it goes out (on a dry run too), names what holds it back (problems: a
+// fix run in flight on the pull request, whose fixer's pane answers
+// magnum's threads itself; a registry that cannot be read, which leaves
+// that unknown) and what the output says of it (notes: the fixer's open
+// choice in that thread, which the reply answers). nil holds nothing back
+// and says nothing. The CLI reads magnum's registry and the factory's for
+// it (cli/comment_hold.go). DryRun reads and checks everything and posts
+// nothing.
 type CommentOptions struct {
 	Owner, Repo    string
 	Number         int
@@ -70,6 +74,7 @@ type CommentOptions struct {
 	Login          string
 	Identity       string
 	MagnumLogins   []string
+	Self           func(login string) bool
 	Hold           func(ctx context.Context, root int64, text string) (problems, notes []string)
 	DryRun         bool
 }
@@ -618,15 +623,17 @@ type replyPlan struct {
 
 // replyTarget reads where o's reply of text goes: the review thread that
 // holds comment o.ReplyTo, read once (reviewThreadOf). In a thread magnum's
-// review started (magnumThread) the reply is a fix reply (fix true): body
-// is text signed with FixReplyMarker, the same words already there count
-// as the retry's when the App wrote them or, for fix-reply under a gh
-// fixer, the PR's author (read with pull, once, only when such a copy is
-// there), and o.Hold names what holds it back and what to say of it when
-// it would go out (not when it is there already). Anywhere else it is a
-// comment of magnum's own, signed with CommentMarker, and only the App's
-// copies count. A comment that is no review comment of the pull request is
-// a problem; a failed read is err.
+// review started (magnumThread) the pull request is read (pull, once): on
+// one whose author is none of your logins (o.Self) the reply is refused,
+// since magnum would take the App's reply there as that author's answer;
+// on yours it is a fix reply (fix true): body is text signed with
+// FixReplyMarker, the same words already there count as the retry's when
+// the App wrote them or, for fix-reply under a gh fixer, the PR's author,
+// and o.Hold names what holds it back and what to say of it when it would
+// go out (not when it is there already). Anywhere else it is a comment of
+// magnum's own, signed with CommentMarker, and only the App's copies
+// count. A comment that is no review comment of the pull request is a
+// problem; a failed read is err.
 func (o CommentOptions) replyTarget(ctx context.Context, gh CommentGitHub, text string, pull func() (github.Pull, error)) (replyPlan, error) {
 	all, problems, err := reviewThreadOf(ctx, gh, o.Owner, o.Repo, o.Number, o.ReplyTo)
 	if err != nil || len(problems) > 0 {
@@ -636,16 +643,19 @@ func (o CommentOptions) replyTarget(ctx context.Context, gh CommentGitHub, text 
 		body := signedBody(text, CommentMarker)
 		return replyPlan{target: signedIn(all, body, o.mine), body: body}, nil
 	}
+	pr, err := pull()
+	if err != nil {
+		return replyPlan{}, err
+	}
+	if o.Self == nil || !o.Self(pr.Author) {
+		by := cmp.Or(pr.Author, "ghost")
+		return replyPlan{problems: []string{fmt.Sprintf("comment %d is in a thread magnum's review started on %s/%s#%d, a PR of %s's: magnum would "+
+			"take the App's reply there as %s's answer; nothing posted: answer it on GitHub yourself", o.ReplyTo, o.Owner, o.Repo, o.Number, by, by)}}, nil
+	}
 	p := replyPlan{body: signedBody(text, FixReplyMarker), fix: true}
 	p.target = signedIn(all, p.body, o.mine)
-	if p.target.Other != nil {
-		pr, err := pull()
-		if err != nil {
-			return replyPlan{}, err
-		}
-		if pr.Author != "" && github.SameAccount(p.target.Other.Author, pr.Author) {
-			p.target = signedIn(all, p.body, func(a string) bool { return o.mine(a) || github.SameAccount(a, pr.Author) })
-		}
+	if p.target.Other != nil && github.SameAccount(p.target.Other.Author, pr.Author) {
+		p.target = signedIn(all, p.body, func(a string) bool { return o.mine(a) || github.SameAccount(a, pr.Author) })
 	}
 	if p.target.Already == nil && o.Hold != nil {
 		p.problems, p.notes = o.Hold(ctx, p.target.Thread, text)

@@ -33628,6 +33628,7 @@ type CommentOptions struct {
 	Login          string
 	Identity       string
 	MagnumLogins   []string
+	Self           func(login string) bool
 	Hold           func(ctx context.Context, root int64, text string) (problems, notes []string)
 	DryRun         bool
 }
@@ -33638,15 +33639,19 @@ type CommentOptions struct {
     the one GitHub must show as the author, and Identity the name of its
     [[identity]]; MagnumLogins are the logins whose threads magnum's review
     started (config.Config.MagnumThreadLogins, or for a PR in the registry
-    PRThreadLogins, and the PR's last reviewer), where its reply is a fix reply
-    (RunComment). Hold, asked of such a reply of text in the thread whose first
-    comment is root before it goes out (on a dry run too), names what holds
-    it back (problems: a fix run in flight on the pull request, whose fixer's
-    pane answers magnum's threads itself; a registry that cannot be read, which
-    leaves that unknown) and what the output says of it (notes: the fixer's open
-    choice in that thread, which the reply answers). nil holds nothing back
-    and says nothing. The CLI reads magnum's registry and the factory's for it
-    (cli/comment_hold.go). DryRun reads and checks everything and posts nothing.
+    PRThreadLogins, and the PR's last reviewer), where its reply is a fix
+    reply (RunComment) on a pull request one of your own logins opened (Self:
+    config.Config.SelfMatch, as the rest of magnum tells your PRs; nil: none is
+    yours); on anyone else's the reply there is refused, since magnum would take
+    the App's reply as that author's answer. Hold, asked of such a reply of text
+    in the thread whose first comment is root before it goes out (on a dry run
+    too), names what holds it back (problems: a fix run in flight on the pull
+    request, whose fixer's pane answers magnum's threads itself; a registry that
+    cannot be read, which leaves that unknown) and what the output says of it
+    (notes: the fixer's open choice in that thread, which the reply answers).
+    nil holds nothing back and says nothing. The CLI reads magnum's registry
+    and the factory's for it (cli/comment_hold.go). DryRun reads and checks
+    everything and posts nothing.
 
 func (o CommentOptions) Check() (out CommentOutcome, ok bool)
     Check is the outcome RunComment refuses o with (ok false) before it reads

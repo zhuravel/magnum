@@ -82,10 +82,10 @@ func commentWorld(t *testing.T) (*world, *commentPull) {
 }
 
 // copts names pull request 5, a reply in the thread of comment replyTo (0:
-// the conversation), as the fixer App.
+// the conversation), as the fixer App; alice, who opened it, is you.
 func copts(replyTo int64) CommentOptions {
 	return CommentOptions{Owner: "talkable", Repo: "talkable", Number: 5, ReplyTo: replyTo, Login: appLogin, Identity: "fixer-app",
-		MagnumLogins: []string{"talkable[bot]", appLogin, "old-app[bot]"}}
+		MagnumLogins: []string{"talkable[bot]", appLogin, "old-app[bot]"}, Self: func(l string) bool { return github.SameAccount(l, "alice") }}
 }
 
 // runComment runs magnum comment on o with text on stdin and returns what

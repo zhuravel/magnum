@@ -19,8 +19,17 @@ import (
 	"github.com/zhuravel/magnum/internal/store"
 )
 
-// prRow records talkable/talkable#5 in the harness's registry, reviewed
-// as identity, and returns its id.
+// newOwnCommentHarness is newCommentHarness with pull request 5 your own:
+// GitHub names zhuravel, your gh identity, as its author.
+func newOwnCommentHarness(t *testing.T) *commentHarness {
+	t.Helper()
+	h := newCommentHarness(t, nil)
+	h.author = "zhuravel"
+	return h
+}
+
+// prRow records talkable/talkable#5 in the harness's registry, by the
+// harness's author and reviewed as identity, and returns its id.
 func (h *commentHarness) prRow(t *testing.T, identity string) int64 {
 	t.Helper()
 	repo, err := h.st.UpsertRepo(t.Context(), store.Repo{NodeID: "R_tt", Owner: "talkable", Name: "talkable", Mode: store.RepoModePerPR})
@@ -28,7 +37,7 @@ func (h *commentHarness) prRow(t *testing.T, identity string) int64 {
 		t.Fatal(err)
 	}
 	res, err := h.st.UpsertPRFromGitHub(t.Context(), store.GitHubPR{RepoID: repo.ID, NodeID: "PR_5", Number: 5, URL: "https://github.com/talkable/talkable/pull/5",
-		HeadSHA: "abc1234def5678", AuthorLogin: new("alice"), GHState: store.GHOpen, InitialState: store.PRReviewed, Identity: identity})
+		HeadSHA: "abc1234def5678", AuthorLogin: new(h.author), GHState: store.GHOpen, InitialState: store.PRReviewed, Identity: identity})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +156,7 @@ func TestCommentRefusesAFixReplyWhileAFixRuns(t *testing.T) {
 		"a lease that ran out":                  {factory: registry.PRWorkQueued, until: time.Now().Add(-time.Minute)},
 	} {
 		t.Run(name, func(t *testing.T) {
-			h := newCommentHarness(t, nil)
+			h := newOwnCommentHarness(t)
 			id := h.prRow(t, "review-app")
 			if tc.magnum != "" {
 				h.fixLoopRow(t, id, tc.magnum)
@@ -171,7 +180,7 @@ func TestCommentRefusesAFixReplyWhileAFixRuns(t *testing.T) {
 // registry that is no database are refusals; outside magnum's threads
 // nothing is read, and the comment goes out as before.
 func TestCommentRefusesAFixReplyWhenARegistryCannotBeRead(t *testing.T) {
-	h := newCommentHarness(t, nil)
+	h := newOwnCommentHarness(t)
 	id := h.prRow(t, "review-app")
 	if err := h.st.SetKV(t.Context(), engine.KVPRFix(id), "{"); err != nil {
 		t.Fatal(err)
@@ -179,7 +188,7 @@ func TestCommentRefusesAFixReplyWhenARegistryCannotBeRead(t *testing.T) {
 	h.wantHeld(t, "magnum's fix records of talkable/talkable#5 cannot be read (its fix loop row "+engine.KVPRFix(id)+" does not parse), so "+
 		"whether its fixer works on the PR or left you a call in this thread is unknown; nothing posted: run the same line again once they read")
 
-	h = newCommentHarness(t, nil)
+	h = newOwnCommentHarness(t)
 	h.prRow(t, "review-app")
 	if err := os.MkdirAll(filepath.Dir(h.layout.FactoryDB()), 0o700); err != nil {
 		t.Fatal(err)
@@ -272,7 +281,7 @@ func TestCommentAFixReplyAnswersTheFixersOpenChoice(t *testing.T) {
 		"a fix that asks for this reply": {msg(attention.FixedCall("31", url("31"), "abc1234def5678", true)), "Fixed in abc1234.", nil},
 	} {
 		t.Run(name, func(t *testing.T) {
-			h := newCommentHarness(t, nil)
+			h := newOwnCommentHarness(t)
 			needs(h, h.prRow(t, "review-app"), tc.attention)
 			h.wantNotes(t, tc.text, tc.notes)
 		})
@@ -280,7 +289,7 @@ func TestCommentAFixReplyAnswersTheFixersOpenChoice(t *testing.T) {
 
 	// The attention the factory's loop keeps itself (an ineligible PR of a
 	// manual repository), with magnum's row reviewed.
-	h := newCommentHarness(t, nil)
+	h := newOwnCommentHarness(t)
 	h.prRow(t, "review-app")
 	h.factoryWork(t, registry.PRWorkHeld, time.Time{})
 	dir := h.layout.FactoryPRWork("talkable/talkable", 5)
@@ -296,4 +305,25 @@ func TestCommentAFixReplyAnswersTheFixersOpenChoice(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.wantNotes(t, "Kept the guard: the spec needs it.", note("decide magnum's P2 on app/x.rb:12"))
+}
+
+// On a colleague's PR (its author, alice, is none of your logins, as
+// config.Config.SelfMatch tells them: your gh identities and the watches'
+// posting identities) a reply in a thread magnum's review started is
+// refused, on a dry run too (the operator's decision, 2026-11-27): magnum
+// would take the App's reply there as alice's answer. Another reviewer's
+// thread and the conversation of that PR get the App's comment, as before.
+func TestCommentRefusesAReplyInMagnumsThreadOnAColleaguesPR(t *testing.T) {
+	h := newCommentHarness(t, nil)
+	h.prRow(t, "review-app")
+	h.wantHeld(t, "comment 31 is in a thread magnum's review started on talkable/talkable#5, a PR of alice's: magnum would take the App's "+
+		"reply there as alice's answer; nothing posted: answer it on GitHub yourself")
+	code, got := h.exec("Renamed.", "talkable/talkable#5", "--reply-to", "11")
+	if comment, _ := got["comment"].(map[string]any); code != 0 || got["status"] != "posted" || comment["fix"] != nil || h.replies != 1 {
+		t.Errorf("another reviewer's thread: exit %d, stdout %s", code, h.out)
+	}
+	code, got = h.exec("Thanks for the review.", "talkable/talkable#5")
+	if code != 0 || got["status"] != "posted" || len(h.comments) != 1 || !strings.HasSuffix(fmt.Sprint(h.comments[0]["body"]), postreview.CommentMarker) {
+		t.Errorf("the conversation: exit %d, stdout %s", code, h.out)
+	}
 }

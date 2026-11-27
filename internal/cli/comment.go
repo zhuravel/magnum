@@ -180,7 +180,7 @@ func runComment(c *Context, f commentFlags, pos []string) int {
 	}
 	login := id.Login
 	o := postreview.CommentOptions{Owner: owner, Repo: repo, Number: number, ReplyTo: f.replyTo, RequestReviews: f.reviewers, Title: f.title,
-		Login: login, Identity: id.Name, MagnumLogins: c.Config.MagnumThreadLogins(), DryRun: f.dryRun}
+		Login: login, Identity: id.Name, MagnumLogins: c.Config.MagnumThreadLogins(), Self: c.Config.SelfMatch(), DryRun: f.dryRun}
 	base, ok := o.Check()
 	if !ok {
 		return commentPrint(c, base)
