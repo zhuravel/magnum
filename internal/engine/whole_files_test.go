@@ -785,6 +785,35 @@ func TestAWholeReadThatKeepsFailingBacksOffWhileThePRMoves(t *testing.T) {
 	}
 }
 
+// A list longer than the Details count (150 counted, three full pages
+// listed) is no list of the head GitHub's two answers agree on: the read
+// reads no page past the count's two, keeps no record (never a cut list
+// that would refuse the head until it moves), and the next poll reads it
+// again.
+func TestAListLongerThanItsCountKeepsNoRecord(t *testing.T) {
+	h, wg := wholeHarness(t)
+	files := bigList(300, nil)
+	wg.setWhole(2, files)
+	spec := cutSpec("b1", files)
+	spec.changedFiles = 150
+	h.open(prSpec{n: 1, head: "base1"}, spec)
+	h.tick()
+	if got := wg.readsOf(2); len(got) != 1 {
+		t.Fatalf("whole reads = %q, want one", got)
+	}
+	if v, ok := h.e.getKV(h.ctx, kvPRRenamedFiles(h.pr(2).ID)); ok {
+		t.Fatalf("a record of %d bytes kept for a list longer than its count, want none", len(v))
+	}
+	if f, ok, err := h.st.PRFilesOf(h.ctx, h.pr(2).ID); err != nil || !ok || !f.Truncated || len(f.Paths) != 100 {
+		t.Fatalf("#2's list = %d paths, cut %v (%v, %v): want the Details' 100, cut", len(f.Paths), f.Truncated, ok, err)
+	}
+	h.advance(time.Minute)
+	h.tick()
+	if got := wg.readsOf(2); len(got) != 2 {
+		t.Fatalf("whole reads = %q, want one more at the next poll", got)
+	}
+}
+
 // A whole read that fails spends the rest of the poll's file calls: the
 // poll asks a GitHub that just failed nothing more, and the next PR's read
 // waits for the next poll, which reads both.

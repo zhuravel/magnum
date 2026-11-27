@@ -21031,6 +21031,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
     failure would be read again at every Details read the PR's moves cause (up to 31 calls each, the poll's
     file calls spent each time). TestAWholeReadThatKeepsFailingBacksOffWhileThePRMoves: a 422, the PR moving
     at each of 12 polls (its Details read at each), the list read only at polls 1, 2, 4 and 8. Test only.
+  - A row pins that a list longer than the Details count is a retry, not a cut list (the review of 435bc4b5,
+    P3-C): with `wholeMismatch` taking it (M11), the whole engine package passed, and the list would be kept
+    cut, the head refused as `too_many_files` until it moved. TestAListLongerThanItsCountKeepsNoRecord: a count
+    of 150 and three full pages listed; two pages read, no record kept, the Details' cut 100 stored, and the
+    next poll reads again. Test only.
 
 ## The factory (2026-11-03)
 
