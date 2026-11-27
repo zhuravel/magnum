@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/slots"
 )
@@ -259,5 +260,40 @@ func TestTheTaskBelowsMergeForTheBaseCheckWaitsWhileItsCopyIsAtWorkOrHeld(t *tes
 				t.Fatalf("A's head has parents %v, want the factory's merge of master's %s once nothing holds it", ps, short(m2))
 			}
 		})
+	}
+}
+
+// A published task below that lacks the base commit a stacked task holds
+// merges its parent through its fix loop: the factory queues the merge-only
+// loop once per check (Gap.Asked), through the merge-parent request's own
+// path, and B's push waits naming the queue's answer; the same check asks
+// nothing again.
+func TestAPublishedTaskBelowLackingTheBaseQueuesItsMergeOfTheParentOnce(t *testing.T) {
+	r := merging(t)
+	r.cfg.Factory.Repos = append(r.cfg.Factory.Repos, config.FactoryRepo{Repo: "example/shop", Base: "master", MainClone: "/clones/shop"})
+	r.git.set(func(g *fakeMergeGit) { g.behind = true })
+	a := r.kindTask("PR-12623", "bug", "publish")
+	b := r.kindTask("PR-12624", "bug", "ready")
+	if err := r.reg.TransitionTask(r.ctx, a.ID, nil, registry.TaskPublished, func(u *registry.TaskUpdate) { u.Set("pr_number", shopPR.Number) }); err != nil {
+		t.Fatal(err)
+	}
+	a = r.reload(a.ID)
+	lacks := strings.Repeat("f", 40)
+	rec := stackRecord{On: a.ID, Key: "PR-12623", Branch: a.Branch, Base: headA, Merged: headA, Stacked: r.clock.Now(),
+		Gap: &stackGap{Head: headB, Base: headA, Lacks: lacks, At: r.clock.Now()}}
+	words := r.e.gapNudge(r.ctx, b, a, &rec, lacks)
+	w := r.shopWork()
+	if _, queued := r.e.queuedMerge(w); w.Phase != registry.PRWorkQueued || !queued {
+		t.Fatalf("#7's work %s (a merge queued: %v), want A's merge of its parent queued (%q)", w.Phase, queued, words)
+	}
+	if !strings.HasPrefix(words, "PR-12623's merge of master into #7: ") || rec.Gap.Asked == "" || !strings.Contains(words, rec.Gap.Asked) {
+		t.Fatalf("the words %q (asked %q), want the queue's answer named", words, rec.Gap.Asked)
+	}
+	asked := rec.Gap.Asked
+	if again := r.e.gapNudge(r.ctx, b, a, &rec, lacks); again != words || rec.Gap.Asked != asked {
+		t.Fatalf("the same check again said %q (asked %q), want the first answer, nothing asked again", again, rec.Gap.Asked)
+	}
+	if evs := r.events(b.ID, "stack"); len(evs) != 1 || !strings.Contains(evs[0].Text, "PR-12623's merge of master into #7, for PR-12624's base") {
+		t.Fatalf("B's stack events %+v, want one naming the queued merge", evs)
 	}
 }
