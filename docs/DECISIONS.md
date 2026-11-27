@@ -21076,6 +21076,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
     review named: at the Details read a record that still serves is served without a call (`withWholeFiles`,
     a list GitHub cut at its cap among them), so seeding it costs only its place in the Details batch, and
     the record read per cut list goes. Test, failing first: TestARestartReadsAgainAListWhoseKeptRecordNoLongerServes.
+  - A row pins that the seed runs once per start (the review of c12596a0, P3-3): with `wholeSeeded` never set
+    (M9), the whole engine package passed, and a PR past GitHub's cap got a Details read at every poll.
+    TestTheRestartSeedRunsOncePerStart: a PR of 3,500 files; after a restart, 5 polls make the seed's one
+    Details read and no whole read. Test only.
 
 ## The factory (2026-11-03)
 

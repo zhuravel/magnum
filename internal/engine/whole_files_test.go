@@ -1013,6 +1013,30 @@ func TestARestartReadsAgainAListWhoseKeptRecordNoLongerServes(t *testing.T) {
 	wantWholeList(t, h, grown)
 }
 
+// The restart's seed runs once per start of the daemon, at each
+// repository's first poll: a PR past GitHub's cap (3,500 files, its list
+// cut for good, never read whole) gets one Details read from it, not one at
+// every poll.
+func TestTheRestartSeedRunsOncePerStart(t *testing.T) {
+	h, wg := wholeHarness(t)
+	files := bigList(3500, nil)
+	h.open(prSpec{n: 1, head: "base1"}, cutSpec("b1", files))
+	h.tick()
+	h.e = New(h.d)
+	h.startup()
+	before := detailsReadsOf(h, 2)
+	for range 5 {
+		h.advance(time.Minute)
+		h.tick()
+	}
+	if n := detailsReadsOf(h, 2) - before; n != 1 {
+		t.Fatalf("Details reads of #2 in 5 polls after the restart = %d, want the seed's one", n)
+	}
+	if got := wg.readsOf(2); len(got) != 0 {
+		t.Fatalf("whole reads = %q, want none past GitHub's cap", got)
+	}
+}
+
 // A whole read that fails spends the rest of the poll's file calls: the
 // poll asks a GitHub that just failed nothing more, and the next PR's read
 // waits for the next poll, which reads both.
