@@ -19,9 +19,10 @@ import (
 // watch's fixer App. By it magnum tells these comments from the author's
 // replies and from the fixer's (FixReplyMarker): they are magnum's own
 // word, never the author's, and never a reply that starts a review round
-// or a fix loop. Its reply in one of magnum's own threads is the author's
-// answer and carries FixReplyMarker instead, never both. As with the fix
-// marker, it means that only in a comment of one of magnum's logins.
+// or a fix loop. Its reply in one of magnum's own threads on your PR is
+// the author's answer and carries FixReplyMarker instead, never both (on
+// a colleague's PR it is refused). As with the fix marker, it means that
+// only in a comment of one of magnum's logins.
 const CommentMarker = "<!-- magnum:comment -->"
 
 // IsComment reports whether body carries CommentMarker.

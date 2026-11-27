@@ -684,9 +684,13 @@ func TestCommentHelpSaysWhatAsWhomAndWhatItRefuses(t *testing.T) {
 		// The App's login checked before the first write, and a copy by
 		// another account never posted again.
 		"GET /app", "by another account than the App is refused", "a directory of mode 0700",
-		// A reply in magnum's thread is a fix reply, and what holds it back.
-		"the fix marker <!-- magnum:fix -->", "its next poll starts a reply round", "a reply while a fix runs on the pull request",
-		"left you a call to decide", "--decide <thread>=", "a registry of magnum's or the factory's it cannot read"} {
+		// A reply in magnum's thread on your PR is a fix reply, what holds
+		// it back, what it says of the fixer's open choice, and a
+		// colleague's PR refused.
+		"on a pull request you opened", "the fix marker <!-- magnum:fix -->", "its next poll starts a reply round",
+		"a reply while a fix runs on the pull request", "a registry of magnum's or the factory's it cannot read",
+		"this reply answers the fixer's open choice in this thread", "the change it names must be on the branch already",
+		"On a colleague's pull request", "answer it on GitHub yourself"} {
 		if !strings.Contains(help, want) {
 			t.Errorf("help lacks %q:\n%s", want, out)
 		}
@@ -694,7 +698,7 @@ func TestCommentHelpSaysWhatAsWhomAndWhatItRefuses(t *testing.T) {
 	if strings.Contains(help, "never prints, logs or stores") {
 		t.Errorf("help says the token is never stored:\n%s", out)
 	}
-	if strings.Contains(help, "or in a thread magnum's review started (answer those yourself") {
-		t.Errorf("help still refuses magnum's threads:\n%s", out)
+	if strings.Contains(help, "or in a thread magnum's review started (answer those yourself") || strings.Contains(help, "--decide") {
+		t.Errorf("help still refuses magnum's threads on your PRs, or points at magnum fix --decide:\n%s", out)
 	}
 }

@@ -6245,11 +6245,12 @@ func (c *Config) MagnumThreadLogins() []string
     started, in Account form, each once: every watch's posting identity (the
     operator's gh login too, in a config that posts as it) and every App
     identity, whatever it is for (a former reviewer's identity is a declared
-    one). `magnum comment` posts its reply in such a thread as a fix reply
-    (postreview.FixReplyMarker), the author's answer to magnum's finding:
-    the daemon's poll, which reads no comment text, takes the fixer App's reply
-    there for the author's and starts a reply round, and every other reader
-    takes it as the fixer's answer.
+    one). On a PR of the operator's own (SelfMatch) `magnum comment` posts
+    its reply in such a thread as a fix reply (postreview.FixReplyMarker),
+    the author's answer to magnum's finding: the daemon's poll, which reads
+    no comment text, takes the fixer App's reply there for the author's and
+    starts a reply round, and every other reader takes it as the fixer's answer.
+    On a colleague's PR it refuses the reply there.
 
 func (c *Config) MaxSimplificationsFor(fullName string) int
     MaxSimplificationsFor is how many simplifications the judge posts
@@ -33540,18 +33541,19 @@ const CommentMarker = "<!-- magnum:comment -->"
     fixer App. By it magnum tells these comments from the author's replies
     and from the fixer's (FixReplyMarker): they are magnum's own word, never
     the author's, and never a reply that starts a review round or a fix loop.
-    Its reply in one of magnum's own threads is the author's answer and carries
-    FixReplyMarker instead, never both. As with the fix marker, it means that
-    only in a comment of one of magnum's logins.
+    Its reply in one of magnum's own threads on your PR is the author's answer
+    and carries FixReplyMarker instead, never both (on a colleague's PR it is
+    refused). As with the fix marker, it means that only in a comment of one of
+    magnum's logins.
 
 const FixReplyMarker = "<!-- magnum:fix -->"
     FixReplyMarker ends every reply the fixer posts (skills/magnum-fix/SKILL.md,
-    section 6), and every reply `magnum comment` posts for a chat session in
-    a thread magnum's review started (RunComment): there the chat's answer is
-    the author's, which every reader takes as the fixer's. The fixer posts as
-    the PR's author, the operator, whose login a gh identity shares, or as the
-    watch's fixer App, so the retro (learn.OwnThreads) tells its answers from
-    the author's by this marker alone.
+    section 6), and every reply `magnum comment` posts for a chat session in a
+    thread magnum's review started on your PR (RunComment): there the chat's
+    answer is the author's, which every reader takes as the fixer's. The fixer
+    posts as the PR's author, the operator, whose login a gh identity shares,
+    or as the watch's fixer App, so the retro (learn.OwnThreads) tells its
+    answers from the author's by this marker alone.
 
 const FooterMarker = "<!-- magnum:footer -->"
     FooterMarker starts the footer magnum appends to a verified review

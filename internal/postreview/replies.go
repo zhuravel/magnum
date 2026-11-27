@@ -48,8 +48,9 @@ func ReplyMarker(runID, kind string) string {
 
 // FixReplyMarker ends every reply the fixer posts (skills/magnum-fix/SKILL.md,
 // section 6), and every reply `magnum comment` posts for a chat session in
-// a thread magnum's review started (RunComment): there the chat's answer is
-// the author's, which every reader takes as the fixer's. The fixer posts as
+// a thread magnum's review started on your PR (RunComment): there the
+// chat's answer is the author's, which every reader takes as the fixer's.
+// The fixer posts as
 // the PR's author, the operator, whose login a gh identity shares, or as
 // the watch's fixer App, so the retro (learn.OwnThreads) tells its answers
 // from the author's by this marker alone.

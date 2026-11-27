@@ -80,16 +80,20 @@ const commentLong = "Post on a pull request of a watched repository as the watch
 	"is empty, more than one line or longer than 256 characters; a login that is no person's (an App, a team, an @) " +
 	"or the pull request's author; and a review agent's pane or a factory agent's.\n\n" +
 	"A reply in a thread magnum's review started (by a watch's posting identity, any App, the pull request's own " +
-	"identity or a former one, or its last reviewer) is your answer to magnum's finding: it goes out as the App with " +
-	"a blank line and the fix marker <!-- magnum:fix --> appended, as the fixer's replies are, so magnum takes it as " +
-	"the author's answer: its next poll starts a reply round, whose judge reads it and acks or rebuts. There it " +
-	"refuses, with nothing posted (on --dry-run too), a reply while a fix runs on the pull request (magnum's fixer at " +
-	"work, or the factory's fix loop fixing, in local review, pushing or holding its lease: the fixer's pane answers " +
-	"those threads itself; run the same line again once it waits for its re-review or ends), a thread in which the " +
-	"fixer left you a call to decide (the fix reply would close it with no decision: decide it with magnum fix <pr> " +
-	"--decide <thread>=\"<your choice>\" or the factory screen's call card), and a registry of magnum's or the " +
-	"factory's it cannot read to tell. The same fix reply already there, the App's or the one fix-reply posted as the " +
-	"pull request's author with the same words, gets nothing more.\n\n" +
+	"identity or a former one, or its last reviewer) on a pull request you opened (its author is one of your logins: " +
+	"your gh identities and every watch's posting identity) is your answer to magnum's finding: it goes out as the App " +
+	"with a blank line and the fix marker <!-- magnum:fix --> appended, as the fixer's replies are, so magnum takes it " +
+	"as the author's answer: its next poll starts a reply round, whose judge reads it and acks or rebuts. In a thread " +
+	"where the fixer left you a call to decide, the reply is your decision: it closes the fixer's choice, and the dry " +
+	"run and the post say \"this reply answers the fixer's open choice in this thread (<the call>): no fixer builds a " +
+	"choice after it, so the change it names must be on the branch already\"; a declined call's won't fix or not a bug " +
+	"is the very answer it asks for and says nothing. There it refuses, with nothing posted (on --dry-run too), a " +
+	"reply while a fix runs on the pull request (magnum's fixer at work, or the factory's fix loop fixing, in local " +
+	"review, pushing or holding its lease: the fixer's pane answers those threads itself; run the same line again once " +
+	"it waits for its re-review or ends) and a registry of magnum's or the factory's it cannot read to tell. On a " +
+	"colleague's pull request (its author is none of your logins) such a reply is refused: magnum would take the App's " +
+	"reply there as that author's answer, so answer it on GitHub yourself. The same fix reply already there, the App's " +
+	"or the one fix-reply posted as the pull request's author with the same words, gets nothing more.\n\n" +
 	"Anywhere else it appends a blank line and <!-- magnum:comment -->, by which magnum knows the comment as its own: never your " +
 	"word, never a reply that starts a review round or a fix loop; a reviewer's answer after it counts as usual. To " +
 	"answer a review body or a comment on the conversation, start with a quote of its first line (\"> …\"), put the " +
