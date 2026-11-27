@@ -275,6 +275,7 @@ func (e *Engine) pollRepo(ctx context.Context, w config.Watch, gh GitHub, rr git
 	// its upserts read.
 	awaited := e.awaitCIRuns(e.betweenCalls(ctx), w, full, rr.PRs, byNode, now) // fix_open_ci.go
 	held := e.heldMergesIn(ctx, repo)                                           // fix_held_merge.go: their base's tip is in the Details alone
+	e.seedWholeRetry(ctx, repo, stored)                                         // whole_files.go: a restart's first poll of the repository
 	always := e.withWholeDue(withHeld(awaited, held), full, rr.PRs, now)        // whole_files.go: the whole file lists read again
 	details, needed := e.fetchDetails(e.betweenCalls(ctx), gh, repo.ID, full, rr.PRs, byNode, always)
 	errs, inRadar := e.applyRadarPRs(ctx, w, gh, repo, rr.PRs, byNode, details, needed, firstSync, now)

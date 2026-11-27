@@ -814,6 +814,31 @@ func TestAListLongerThanItsCountKeepsNoRecord(t *testing.T) {
 	}
 }
 
+// A restart forgets the reads the poll tries again, and its first poll of
+// the repository puts them back from the registry: a read that failed (a
+// 502) before the restart, of a PR that does not move after it, is read at
+// that poll, and the list is whole, never left cut until the PR moves.
+func TestAWholeReadARestartForgotIsReadAgain(t *testing.T) {
+	h, wg := wholeHarness(t)
+	files := bigList(127, nil)
+	wg.setWhole(2, files)
+	wg.failNext(2, errors.New("github list files: HTTP 502"))
+	h.open(prSpec{n: 1, head: "base1"}, cutSpec("b1", files))
+	h.tick()
+	if got := wg.readsOf(2); len(got) != 1 {
+		t.Fatalf("whole reads = %q, want the one that failed", got)
+	}
+	// The daemon restarts on the same registry: a new engine, its retries gone.
+	h.e = New(h.d)
+	h.startup()
+	h.advance(time.Minute)
+	h.tick()
+	if got := wg.readsOf(2); !slices.Equal(got, []string{"#2@b1", "#2@b1"}) {
+		t.Fatalf("whole reads = %q, want b1's again at the first poll after the restart", got)
+	}
+	wantWholeList(t, h, files)
+}
+
 // A whole read that fails spends the rest of the poll's file calls: the
 // poll asks a GitHub that just failed nothing more, and the next PR's read
 // waits for the next poll, which reads both.

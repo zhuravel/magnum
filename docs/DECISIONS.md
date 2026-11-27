@@ -20916,9 +20916,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
     Details again only when GitHub's updatedAt moves: a failure on the epoch poll, on a read for a CI change or
     for a moved base tip was never tried again, and one transient error could put the cut 100 in place of a
     whole list kept and refuse a clean PR for good. That reset is gone, as the retry replaces it (kept, it read
-    the Details at every poll, which the backoff would have read for nothing). A restart forgets the retries:
-    the epoch poll of a build that brings a new `detailsEpoch` reads every reviewed head again, and the PR's
-    next move (a push, a review, magnum's own included) reads its Details and list in any case.
+    the Details at every poll, which the backoff would have read for nothing). A restart empties the retries,
+    and the first poll of each repository after it puts them back (`seedWholeRetry`, since fix round 2: see
+    below).
   - A failed read never replaces a whole list the registry keeps for the same head with a cut one: the record
     of the head read whole against the base branch the Details name now (`keptWhole`) stays in place while it
     holds every path the Details list and at least their count of files (`renamedFiles.covers`, by its
@@ -21036,6 +21036,18 @@ skill versions); people add theirs to the sections before it, at the end of the 
     cut, the head refused as `too_many_files` until it moved. TestAListLongerThanItsCountKeepsNoRecord: a count
     of 150 and three full pages listed; two pages read, no record kept, the Details' cut 100 stored, and the
     next poll reads again. Test only.
+  - The restart seed (the review of 435bc4b5, P3-D; self-healing, approved by default): the retry set lived in
+    memory alone, so a read that failed before a restart (the epoch poll's, say) left the list cut until the
+    PR moved; the review's probe: a 502, a restart, six polls with no read. Now the first poll of each
+    repository after the daemon starts (`Engine.wholeSeeded`) puts every open PR whose `pr_files` is cut at the
+    row's head, with no record of that head read whole against its base branch (`keptWhole`), into the retry
+    set as due (fails 0): `seedWholeRetry`, one registry query per repository (`PRsWithFiles`) and a read of
+    the record of each cut one. Their Details join the poll's one batch, and the 60 file calls bound the
+    reads (one that does not fit waits for the next poll); a PR past GitHub's cap, or one whose Details now
+    list it whole, ends its try at its Details. A failed query seeds nothing and is tried at the next poll.
+    Live, 13 open PRs keep a cut list: each costs a place in a Details batch and one whole read per restart.
+    Test, failing first: TestAWholeReadARestartForgotIsReadAgain (a 502, a new engine on the same registry,
+    and the first poll reads the list whole).
 
 ## The factory (2026-11-03)
 

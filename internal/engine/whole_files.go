@@ -44,11 +44,11 @@ type wholeKey struct {
 // could not fit, which the next poll makes), the polls of its repository
 // since the last try, when that one failed, and whether this poll tries it
 // (withWholeDue). A read that works, a list kept for the head that serves,
-// and a new head or base branch end it. A daemon restart forgets it: the
-// epoch poll (detailsEpoch) reads the Details and the whole list of every
-// head magnum reviewed again when a build brings a new epoch, and the next
-// move of the PR (a push, a review, magnum's own included) reads them in
-// any case.
+// and a new head or base branch end it. A daemon restart forgets it, and
+// the first poll of each repository after the start puts it back
+// (seedWholeRetry): every open PR whose registry list is cut at its head
+// with no record of that head read whole is tried again at once, its
+// backoff starting over.
 type wholeRetry struct {
 	head, base string
 	fails      int
@@ -63,6 +63,50 @@ type wholeRetry struct {
 // wholeRetryMax after it.
 func (r *wholeRetry) dueAt(now time.Time) bool {
 	return r.fails == 0 || r.polls >= 1<<min(r.fails-1, 16) || !now.Before(r.at.Add(wholeRetryMax))
+}
+
+// seedWholeRetry fills the whole reads the poll tries again
+// (Engine.wholeRetry) on the first poll of repo since the daemon started
+// (Engine.wholeSeeded), when a restart emptied them: every open PR of
+// stored, the poll's rows, whose list in the registry (pr_files) is cut at
+// the row's head with no record of that head read whole against its base
+// branch (keptWhole) is due at this poll (fails 0). So a read that failed
+// before the restart is not left until the PR moves. One registry query
+// for the repository's lists (PRsWithFiles) and a read of the record of
+// each cut one; the poll's file calls (maxFileCallsPerRepo) bound the
+// reads, and a PR past GitHub's cap or whose Details list it whole ends its
+// try at its Details (withRESTFiles). A query that fails seeds nothing and
+// is tried at the next poll.
+func (e *Engine) seedWholeRetry(ctx context.Context, repo store.Repo, stored []store.PR) {
+	if e.wholeSeeded[repo.ID] {
+		return
+	}
+	lists, err := e.st.PRsWithFiles(ctx, repo.ID, 0, e.now(), time.Time{})
+	if err != nil {
+		e.warnUnlessStopped(ctx, err, "whole file lists to read again", "repo", repo.FullName())
+		return
+	}
+	if e.wholeSeeded == nil {
+		e.wholeSeeded = map[int64]bool{}
+	}
+	e.wholeSeeded[repo.ID] = true
+	cut := map[int64]store.PRFiles{}
+	for _, l := range lists {
+		if l.GHState == store.GHOpen && l.Files.Truncated {
+			cut[l.ID] = l.Files
+		}
+	}
+	for _, pr := range stored {
+		f, ok := cut[pr.ID]
+		if !ok || pr.GHState != store.GHOpen || f.HeadSHA != pr.HeadSHA {
+			continue
+		}
+		base := deref(pr.BaseRef)
+		if _, whole := e.keptWhole(ctx, pr.ID, pr.HeadSHA, base); whole {
+			continue
+		}
+		e.retryWhole(wholeKey{repo.FullName(), pr.Number}, pr.HeadSHA, base)
+	}
 }
 
 // withWholeDue is always, the radar PRs fetchDetails reads the Details of
