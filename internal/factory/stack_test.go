@@ -989,6 +989,78 @@ func TestTheFactorysRetargetTakesTheStackLineOutOfThePRsBody(t *testing.T) {
 	}
 }
 
+// After GitHub's own retarget, taking the stack line out of B's PR body is
+// a step of its own: a body edit that keeps failing never holds B's merge of
+// the base, which is queued at once; the step is tried again only after its
+// backoff, its third failure in a row raises an alert, and once GitHub
+// takes the edit the line is gone and nothing more is tried.
+func TestAFailingBodyEditStillQueuesTheMergeOfTheBase(t *testing.T) {
+	r := merging(t)
+	r.cfg.Factory.Repos = append(r.cfg.Factory.Repos, config.FactoryRepo{Repo: "example/shop", Base: "master", MainClone: "/clones/shop"})
+	r.git.set(func(g *fakeMergeGit) { g.behind = true })
+	a := r.kindTask("PR-12621", "bug", "publish")
+	b := r.kindTask("PR-12622", "bug", "publish")
+	if err := r.reg.TransitionTask(r.ctx, a.ID, nil, registry.TaskDone, func(u *registry.TaskUpdate) { u.Set("pr_number", 4501) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.reg.TransitionTask(r.ctx, b.ID, nil, registry.TaskPublished, func(u *registry.TaskUpdate) { u.Set("pr_number", 7) }); err != nil {
+		t.Fatal(err)
+	}
+	rec := stackRecord{On: a.ID, Key: "PR-12621", Branch: a.Branch, Base: headA, Merged: headA, Stacked: r.clock.Now()}
+	bs, _ := json.Marshal(rec)
+	r.taskFile(b.ID, stackFile, string(bs))
+	const kept = "## What\n\nCredit rules.\n"
+	r.gh.mu.Lock()
+	r.gh.base, r.gh.body, r.gh.bodyErr = "master", kept+"\nStacked on #4501; review that first.\n", errors.New("gh: HTTP 502")
+	r.gh.mu.Unlock()
+	tries := func() int {
+		r.gh.mu.Lock()
+		defer r.gh.mu.Unlock()
+		return r.gh.bodyTries
+	}
+
+	r.tick()
+	w := r.shopWork()
+	if _, queued := r.e.queuedMerge(w); w.Phase != registry.PRWorkQueued || !queued {
+		end, _ := readStack(r.layout.FactoryTaskDir(b.ID))
+		t.Fatalf("#7's work %s (a merge queued: %v) while the body edit fails, want its merge of the base queued (the stack's end %+v)",
+			w.Phase, queued, end.Ended)
+	}
+	end, _ := readStack(r.layout.FactoryTaskDir(b.ID))
+	if e := end.Ended; e == nil || e.Retarget != "github" || e.Line != "" || e.LineTries != 1 || tries() != 1 {
+		t.Fatalf("the stack's end %+v after %d body edits, want GitHub's retarget recorded and the line's step failed once", end.Ended, tries())
+	}
+	r.tick()
+	if n := tries(); n != 1 {
+		t.Fatalf("%d body edits within the backoff, want 1", n)
+	}
+	for range 2 {
+		r.clock.Add(6 * time.Minute)
+		r.tick()
+	}
+	if n, alerts := tries(), r.events(b.ID, "alert"); n != 3 || len(alerts) != 1 ||
+		!strings.Contains(alerts[0].Text, "could not take the stack line \"Stacked on #4501; review that first.\" out of #7's body 3 times") {
+		t.Fatalf("%d body edits, alerts %+v; want one alert at the third failure", n, alerts)
+	}
+	r.gh.mu.Lock()
+	r.gh.bodyErr = nil
+	r.gh.mu.Unlock()
+	r.clock.Add(6 * time.Minute)
+	r.tick()
+	r.gh.mu.Lock()
+	bodies := slices.Clone(r.gh.bodies)
+	r.gh.mu.Unlock()
+	end, _ = readStack(r.layout.FactoryTaskDir(b.ID))
+	if !slices.Equal(bodies, []string{kept}) || end.Ended == nil || end.Ended.Line != "taken out as zhuravel" || !end.Ended.settled() {
+		t.Fatalf("bodies %q, the stack's end %+v; want the line out and the end settled", bodies, end.Ended)
+	}
+	r.clock.Add(6 * time.Minute)
+	r.tick()
+	if n := tries(); n != 4 {
+		t.Fatalf("%d body edits after the line went, want none more", n)
+	}
+}
+
 // withoutStackLine takes out the line that names the PR as the stack's, as
 // a line of its own wherever it is, with the blank line before it, and
 // keeps every other byte; any other body is left as it was.

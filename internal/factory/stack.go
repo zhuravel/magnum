@@ -129,13 +129,26 @@ type stackRecord struct {
 // an unpublished task merges then, and for a published one who retargeted
 // its PR (Retarget: "github", or "factory as <login>"), what its merge of
 // the base became (Merge: the queued loop's answer, or why none), when it
-// was last tried, and whether nothing is left to do (Done).
+// was last tried, and whether nothing is left of it (Done); after GitHub's
+// own retarget, the step that takes the stack line out of its body (Line:
+// what it did, "" before; LineTries its failures in a row, LineNext its
+// next try after them).
 type stackEnd struct {
-	At       time.Time `json:"at"`
-	Retarget string    `json:"retarget,omitempty"`
-	Merge    string    `json:"merge,omitempty"`
-	Tried    time.Time `json:"tried,omitzero"`
-	Done     bool      `json:"done,omitempty"`
+	At        time.Time `json:"at"`
+	Retarget  string    `json:"retarget,omitempty"`
+	Merge     string    `json:"merge,omitempty"`
+	Tried     time.Time `json:"tried,omitzero"`
+	Done      bool      `json:"done,omitempty"`
+	Line      string    `json:"line,omitempty"`
+	LineTries int       `json:"line_tries,omitempty"`
+	LineNext  time.Time `json:"line_next,omitzero"`
+}
+
+// settled reports whether a published task's stack end left nothing to do:
+// its merge of the base done, and after GitHub's own retarget the stack
+// line's step too.
+func (end *stackEnd) settled() bool {
+	return end != nil && end.Done && (end.Retarget != "github" || end.Line != "")
 }
 
 // readStack reads stack.json in dir; ok is false when there is none or it
@@ -1168,7 +1181,7 @@ func (e *Engine) followStacks(ctx context.Context, tasks []registry.Task) {
 		}
 		dir := e.d.Layout.FactoryTaskDir(t.ID)
 		rec, ok := readStack(dir)
-		if !ok || (rec.Ended != nil && rec.Ended.Done) {
+		if !ok || rec.Ended.settled() {
 			continue
 		}
 		a, err := e.reg.TaskByID(ctx, rec.On)
@@ -1202,14 +1215,9 @@ func (e *Engine) retargetStacked(ctx context.Context, t, a registry.Task, rec *s
 			return err
 		}
 		switch v.Base {
-		case base:
-			also, err := e.dropStackLine(ctx, t, a)
-			if err != nil {
-				return err
-			}
+		case base: // recorded first: the stack line's own step below never holds the merge of the base
 			end.Retarget = "github"
-			e.event(ctx, t.ID, "stack", registry.PhaseOK, fmt.Sprintf("%s merged and GitHub retargeted #%d to %s%s", rec.Key, t.PRNumber, base,
-				also))
+			e.event(ctx, t.ID, "stack", registry.PhaseOK, fmt.Sprintf("%s merged and GitHub retargeted #%d to %s", rec.Key, t.PRNumber, base))
 		default:
 			by, err := e.retargetPR(ctx, t, a, rec.Key, v.Base, base)
 			if err != nil {
@@ -1218,7 +1226,10 @@ func (e *Engine) retargetStacked(ctx context.Context, t, a registry.Task, rec *s
 			end.Retarget = by
 		}
 	}
-	if end.Merge != "" && (end.Tried.IsZero() || e.now().Sub(end.Tried) < stackRetryEvery) {
+	if end.Retarget == "github" && end.Line == "" {
+		e.stackLineStep(ctx, t, a, rec.Key, end)
+	}
+	if end.Done || end.Merge != "" && (end.Tried.IsZero() || e.now().Sub(end.Tried) < stackRetryEvery) {
 		return nil
 	}
 	if e.d.Fixes == nil {
@@ -1289,14 +1300,47 @@ func (e *Engine) retargetPR(ctx context.Context, t, a registry.Task, key, from, 
 	return "factory as " + login, nil
 }
 
+// stackLineAlertAfter is how many failures in a row of the stack line's step
+// after GitHub's own retarget raise an alert.
+const stackLineAlertAfter = 3
+
+// stackLineStep is the stack line's own step after GitHub retargeted
+// published task t's PR itself, once task a (key) below it merged: the line
+// out of the body (dropStackLine), recorded in end.Line. A failure (a body
+// that cannot be read, an edit GitHub refuses) holds nothing else, B's
+// merge of the base above all: it is tried again after a backoff
+// (claimBackoff, from a minute up to five: end.LineNext), and the
+// stackLineAlertAfter-th failure in a row raises an alert.
+func (e *Engine) stackLineStep(ctx context.Context, t, a registry.Task, key string, end *stackEnd) {
+	if !end.LineNext.IsZero() && e.now().Before(end.LineNext) {
+		return
+	}
+	done, err := e.dropStackLine(ctx, t, a)
+	if err == nil {
+		end.Line, end.LineTries, end.LineNext = done, 0, time.Time{}
+		return
+	}
+	end.LineTries++
+	end.LineNext = e.now().Add(claimBackoff(end.LineTries))
+	why := textx.Clip(textx.FirstLine(err.Error()), 300)
+	e.event(ctx, t.ID, "stack", registry.PhaseFail, fmt.Sprintf("the stack line out of #%d's body (%s merged): %s; tried again at %s", t.PRNumber,
+		key, why, clock(end.LineNext)))
+	if end.LineTries == stackLineAlertAfter {
+		e.alert(ctx, t.ID, fmt.Sprintf("%s: the factory could not take the stack line \"%s\" out of #%d's body %d times in a row: %s; edit "+
+			"the body on GitHub, and the factory sees the line gone at its next try", TaskKey(t), stackLine(a.PRNumber), t.PRNumber,
+			end.LineTries, why))
+	}
+}
+
 // dropStackLine takes the stack line naming the PR of task a, the task
 // below it that merged, out of the body of published task t's PR that
 // GitHub retargeted itself (a's branch deleted after its merge): the body
 // is read on GitHub, and when the line is there (withoutStackLine) one
 // body-only edit (EditPRBody, pr-body-retarget.md) sets it with every other
-// byte kept, as your login, which opened the PR; a body without it is left
-// as it is. also is the event's words for it ("" for none).
-func (e *Engine) dropStackLine(ctx context.Context, t, a registry.Task) (also string, err error) {
+// byte kept, as your login, which opened the PR (the operator's answer of
+// 2026-11-26); a body without it is left as it is. done says what it did,
+// with an event when it took the line out.
+func (e *Engine) dropStackLine(ctx context.Context, t, a registry.Task) (done string, err error) {
 	login, err := e.prLogin(t)
 	if err != nil {
 		return "", err
@@ -1307,18 +1351,17 @@ func (e *Engine) dropStackLine(ctx context.Context, t, a registry.Task) (also st
 	}
 	kept, ok := withoutStackLine(body, a.PRNumber)
 	if !ok {
-		return "", nil
+		return "none in the body", nil
 	}
 	file := filepath.Join(e.d.Layout.FactoryTaskDir(t.ID), prBodyRetargetFile)
 	if err := fsx.WriteFileAtomic(file, []byte(kept), 0o600); err != nil {
 		return "", err
 	}
 	if err := e.d.GitHub.EditPRBody(ctx, t.Repo, t.PRNumber, file); err != nil {
-		e.event(ctx, t.ID, "stack", registry.PhaseFail, fmt.Sprintf("the edit of #%d's body, the stack line out: %s", t.PRNumber,
-			textx.Clip(textx.FirstLine(err.Error()), 300)))
 		return "", err
 	}
-	return ", and the factory took the stack line out of its body as " + login, nil
+	e.event(ctx, t.ID, "stack", registry.PhaseOK, fmt.Sprintf("took the stack line out of #%d's body as %s", t.PRNumber, login))
+	return "taken out as " + login, nil
 }
 
 // withoutStackLine is body without the line that names PR pr as the stack's
