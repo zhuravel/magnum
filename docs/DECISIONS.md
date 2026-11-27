@@ -21080,6 +21080,15 @@ skill versions); people add theirs to the sections before it, at the end of the 
     (M9), the whole engine package passed, and a PR past GitHub's cap got a Details read at every poll.
     TestTheRestartSeedRunsOncePerStart: a PR of 3,500 files; after a restart, 5 polls make the seed's one
     Details read and no whole read. Test only.
+  - A list longer than the Details' count serves for the count it was read for (the review of c12596a0, P3-4):
+    `wholeMismatch` takes a list read to its end that names at least the files the Details count, but the
+    serve check asked its entries to equal the count, so one that named more (a count of 127, 150 listed)
+    was read again at every Details read (the review's probe: 6 polls with the PR moving, 6 whole reads, 18
+    calls). The record now keeps `count`, the Details' `ChangedFiles` the read was made for, and serves while
+    the Details still give it (besides the head, the base branch, the base of the last sync and the first
+    100); `entries` stays for `covers`. A record without `count` (round 2's) serves nothing and is read
+    again once. Test, failing first: TestAListOfMoreFilesThanTheCountIsReadOnceForThatCount (6 polls, one
+    read).
 
 ## The factory (2026-11-03)
 

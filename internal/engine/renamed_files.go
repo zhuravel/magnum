@@ -41,11 +41,17 @@ type renamedFiles struct {
 	// cut.
 	Whole bool `json:"whole,omitempty"`
 	// Entries is how many files the whole read listed (FileList.Entries: a
-	// rename once, as the Details' ChangedFiles counts it): the record
-	// serves only while the Details count as many (withWholeFiles), so a
-	// list GitHub grew past its first 100 is read again. A record without
-	// it (an earlier build's) serves no list and is read again once.
+	// rename once, as the Details' ChangedFiles counts it), which covers
+	// holds against the Details' count.
 	Entries int `json:"entries,omitempty"`
+	// Count is the Details' count of files the whole read was made for
+	// (PRDetails.ChangedFiles, at most Entries: GitHub's REST list may name
+	// more): the record serves only while the Details give the same count
+	// (withWholeFiles), so a list GitHub grew past its first 100 is read
+	// again, and one that listed more than the count is not read again at
+	// each Details read. A record without it (an earlier build's) serves no
+	// list and is read again once.
+	Count int `json:"count,omitempty"`
 }
 
 // serves reports whether r, a record read for an earlier poll, is the

@@ -1013,6 +1013,31 @@ func TestARestartReadsAgainAListWhoseKeptRecordNoLongerServes(t *testing.T) {
 	wantWholeList(t, h, grown)
 }
 
+// A list read to its end that names more files than the Details count
+// (150 of a count of 127) is kept whole for the count it was read for, and
+// serves while the Details still give that count: the PR moving at every
+// poll reads it once, not at each Details read.
+func TestAListOfMoreFilesThanTheCountIsReadOnceForThatCount(t *testing.T) {
+	h, wg := wholeHarness(t)
+	files := bigList(150, nil)
+	wg.setWhole(2, files)
+	for poll := 1; poll <= 6; poll++ {
+		spec := cutSpec("b1", files)
+		spec.changedFiles = 127
+		spec.labels = []string{fmt.Sprintf("label-%d", poll)}
+		h.advance(time.Minute)
+		h.open(prSpec{n: 1, head: "base1"}, spec)
+		h.tick()
+		wantWholeList(t, h, files)
+	}
+	if n := detailsReadsOf(h, 2); n != 6 {
+		t.Fatalf("Details reads of #2 = %d, want one per poll (the PR moved at each)", n)
+	}
+	if got := wg.readsOf(2); len(got) != 1 {
+		t.Fatalf("whole reads = %q, want one for the count it was read for", got)
+	}
+}
+
 // The restart's seed runs once per start of the daemon, at each
 // repository's first poll: a PR past GitHub's cap (3,500 files, its list
 // cut for good, never read whole) gets one Details read from it, not one at
