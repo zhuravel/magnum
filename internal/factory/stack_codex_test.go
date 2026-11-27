@@ -6,8 +6,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 )
 
@@ -240,5 +242,169 @@ func TestTheTickMarksEveryTaskThatHoldsAMarkedTasksCode(t *testing.T) {
 	}
 	if h.reload(onOther.ID).CodexNever {
 		t.Fatal("a task stacked on an unmarked task was marked")
+	}
+}
+
+// holdRounds makes the rig's reviewer hold each round until release, or its
+// cancel.
+func (r *reviewRig) holdRounds() (release func()) {
+	r.t.Helper()
+	block := make(chan struct{})
+	r.rv.mu.Lock()
+	r.rv.block = block
+	r.rv.mu.Unlock()
+	return func() {
+		r.rv.mu.Lock()
+		r.rv.block = nil
+		r.rv.mu.Unlock()
+		close(block)
+	}
+}
+
+// codexRoles are the Codex roles among a round's roles.
+func codexRoles(cfg *config.Config, roles []string) []string {
+	var out []string
+	for _, name := range roles {
+		if rl, ok := cfg.RoleByNameOrAlias(nil, name); ok && rl.AgentKind() == config.KindCodex {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// ends waits up to 10 seconds for round lr to end; false when it is still
+// in flight then.
+func ends(lr *localRound) bool {
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if lr.ended() {
+			return true
+		}
+		time.Sleep(time.Millisecond)
+	}
+	return false
+}
+
+// roundStarts ticks until task id has a local round in flight, waiting for
+// the work off the loop between ticks only while it has none (a held
+// round would hold that wait): the round.
+func (r *reviewRig) roundStarts(id int64) *localRound {
+	r.t.Helper()
+	for range 16 {
+		r.tick()
+		if lr := r.e.roundOf(id); lr != nil && !lr.ended() {
+			return lr
+		}
+		r.e.waitBackground()
+	}
+	r.t.Fatal("no local round started")
+	return nil
+}
+
+// A stacked task's local round already in flight with Codex roles is
+// cancelled at the mark it inherits (the review's probe): B merged an
+// unmarked A, its round runs codex-judge and codex-review, A is marked, and
+// the next ticks mark B and cancel the round, with an event that says why;
+// it runs again in its cycle without Codex, and no Codex role of B's runs
+// after the mark.
+func TestAStackedTasksRoundInFlightIsCancelledAtTheMarkItInherits(t *testing.T) {
+	r := newStackRig(t)
+	a, b, _, _ := r.stackPair("PR-12602", "PR-12603", "app/notes.rb",
+		map[string]string{"app/notes.rb": noteRB, "spec/models/notes_spec.rb": noteSpec}, "spec/models/notes_spec.rb")
+	r.stack(b, a)
+	r.toStackedCard(b)
+	writer := len(r.rt.promptsTo("fx-writer"))
+	if q := r.decideOn(b.ID, r.card(b.ID), ChoiceSendBack, "scope", "keep the note's class short"); q.State != registry.RequestDone {
+		t.Fatalf("B's send back: %s %q", q.State, q.Result)
+	}
+	r.run(3, func() bool { return len(r.rt.promptsTo("fx-writer")) > writer })
+	rounds := len(r.rv.calls())
+	release := r.holdRounds()
+	defer func() {
+		if release != nil {
+			release()
+		}
+	}()
+	r.commit("PR-12603 a shorter note", map[string]string{"app/notes.rb": "class Note\n  # short\nend\n"})
+	r.taskFile(b.ID, proofFile, `{"specs": ["spec/models/notes_spec.rb"]}`)
+	r.ended(b, "fx-writer")
+	first := r.roundStarts(b.ID)
+	if len(codexRoles(r.cfg, first.roles)) == 0 {
+		t.Fatalf("B's round runs %v, want a Codex role among them", first.roles)
+	}
+
+	if err := r.reg.TransitionTask(r.ctx, a.ID, nil, "", func(u *registry.TaskUpdate) { u.Set("codex_never", true) }); err != nil {
+		t.Fatal(err)
+	}
+	r.tick()
+	r.tick()
+	if !r.reload(b.ID).CodexNever {
+		t.Fatal("B is not marked after A's mark")
+	}
+	if !ends(first) {
+		t.Fatal("B's round with Codex roles still runs after B's mark")
+	}
+	if !slices.ContainsFunc(r.events(b.ID, "review"), func(ev registry.Event) bool {
+		return strings.Contains(ev.Text, "of the local review is cancelled at the mark: PR-12603 is stacked on PR-12602, which is marked never for Codex")
+	}) {
+		t.Fatalf("review events %+v, want the round's cancel at the mark, saying why", r.events(b.ID, "review"))
+	}
+	release()
+	release = nil
+	r.run(6, func() bool { return len(r.rv.calls()) > rounds+1 })
+	calls := r.rv.calls()
+	if len(calls) < rounds+2 {
+		t.Fatal("no round of B's ran again after the cancel")
+	}
+	for _, c := range calls[rounds+1:] {
+		if cr := codexRoles(r.cfg, c.Roles); len(cr) > 0 {
+			t.Errorf("round %d of B after the mark runs the Codex roles %v", c.Round, cr)
+		}
+	}
+}
+
+// A task's own local round in flight is cancelled at its own mark too, the
+// same path: the round of a published task's PR runs Codex roles, magnum
+// flags the PR, and the tick that marks the task cancels the round, which
+// runs again without Codex.
+func TestATasksRoundInFlightIsCancelledAtItsOwnMark(t *testing.T) {
+	r := newReviewRig(t, result())
+	task, _ := r.reviewTask("PR-12604")
+	task = r.publishedRound(task)
+	release := r.holdRounds()
+	defer func() {
+		if release != nil {
+			release()
+		}
+	}()
+	r.startBlockedRound()
+	first := r.e.roundOf(task.ID)
+	if cr := codexRoles(r.cfg, r.rv.calls()[0].Roles); len(cr) == 0 || first == nil {
+		t.Fatalf("round 1 runs %v, want a Codex role among them", r.rv.calls()[0].Roles)
+	}
+	r.magnum.flag(PRRef{Repo: "example/shop", Number: 7}, &engine.CodexFlag{Kind: config.KindCodex, By: "magnum"})
+	r.tick()
+	if !r.reload(task.ID).CodexNever {
+		t.Fatal("the task is not marked after magnum flagged its PR")
+	}
+	if !ends(first) {
+		t.Fatal("the task's round with Codex roles still runs after its mark")
+	}
+	if !slices.ContainsFunc(r.events(task.ID, "review"), func(ev registry.Event) bool {
+		return strings.Contains(ev.Text, "round 1 (cycle 1) of the local review is cancelled at the mark: magnum flagged its PR example/shop#7")
+	}) {
+		t.Fatalf("review events %+v, want the round's cancel at the mark", r.events(task.ID, "review"))
+	}
+	release()
+	release = nil
+	r.run(6, func() bool { return len(r.rv.calls()) > 1 })
+	calls := r.rv.calls()
+	if len(calls) < 2 {
+		t.Fatal("no round ran again after the cancel")
+	}
+	for _, c := range calls[1:] {
+		if cr := codexRoles(r.cfg, c.Roles); len(cr) > 0 {
+			t.Errorf("round %d after the mark runs the Codex roles %v", c.Round, cr)
+		}
 	}
 }

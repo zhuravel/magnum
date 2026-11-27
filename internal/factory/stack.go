@@ -495,7 +495,8 @@ func (e *Engine) stackMark(ctx context.Context, b, a registry.Task) (marked bool
 }
 
 // inheritMark marks task b never for Codex because it holds the code of a
-// task that is marked (why): the task's one mark path (markCodexNever), the
+// task that is marked (why): the task's one mark path (markCodexNever,
+// which cancels b's local round in flight that runs a Codex role), the
 // stage's run the loop keeps dropped, so that b's next pass rebuilds it with
 // the mark and quits b's Codex sessions, and, for a PR of b's already,
 // magnum asked to flag it, as at a publish (codex_off.go).

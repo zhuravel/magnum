@@ -946,7 +946,7 @@ func (e *Engine) localCase(t registry.Task, w config.Watch, c Copy, bh branchHea
 // refuses (roundOff: a role of a kind off the PR's work).
 func (e *Engine) launchRound(ctx context.Context, t registry.Task, cy registry.Cycle, lc evalrun.LocalCase, judge roundJudge, release func()) {
 	rctx, cancel := context.WithTimeout(e.bgCtx, e.roundCap)
-	r := &localRound{cycle: cy.ID, n: cy.N, round: lc.Round, done: make(chan struct{}), cancel: cancel}
+	r := &localRound{cycle: cy.ID, n: cy.N, round: lc.Round, done: make(chan struct{}), cancel: cancel, roles: lc.Roles}
 	e.reviewMu.Lock()
 	e.reviews[t.ID] = r
 	e.reviewMu.Unlock()
@@ -1796,7 +1796,10 @@ func endedText(sum ReviewSummary) string {
 }
 
 // markCodexNever marks task t never for Codex again (a refusal of a local
-// round, why), with a codex_never event; a task marked already is left.
+// round, why), with a codex_never event; a task marked already is left. The
+// task's local round in flight that runs a Codex role is cancelled at the
+// mark (cancelCodexRound), whatever the mark's source: the task's own
+// refusal or flagged PR, or a task whose code it holds (stack.go).
 func (e *Engine) markCodexNever(ctx context.Context, t registry.Task, why string) error {
 	if t.CodexNever {
 		return nil
@@ -1808,7 +1811,24 @@ func (e *Engine) markCodexNever(ctx context.Context, t registry.Task, why string
 		return err
 	}
 	e.event(ctx, t.ID, "codex_never", registry.PhaseInfo, why+"; Codex never works on "+TaskKey(t)+" again")
+	e.cancelCodexRound(ctx, t, why)
 	return nil
+}
+
+// cancelCodexRound stops task t's local round in flight when it runs a
+// Codex role, t just marked never for Codex (why), as sweepRounds stops a
+// round: it writes nothing, its Codex sessions end with its context, and it
+// runs again in its cycle, its roles chosen again from the task read with
+// the mark (reviewRoles), so without Codex.
+func (e *Engine) cancelCodexRound(ctx context.Context, t registry.Task, why string) {
+	r := e.roundOf(t.ID)
+	if r == nil || r.ended() || r.stopped.Load() || !e.runsCodex(r.roles) {
+		return
+	}
+	r.stopped.Store(true)
+	r.cancel()
+	e.event(ctx, t.ID, "review", registry.PhaseInfo, fmt.Sprintf("round %d (cycle %d) of the local review is cancelled at the mark: %s, and "+
+		"it runs %s; it runs again in its cycle without Codex", r.round, r.n, why, strings.Join(r.roles, ", ")))
 }
 
 // writeJSON writes v to path as indented JSON, atomically and private.
