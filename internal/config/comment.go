@@ -52,9 +52,12 @@ func (c *Config) CommentIdentity(fullName string) (*Watch, *Identity, error) {
 // started, in Account form, each once: every watch's posting identity (the
 // operator's gh login too, in a config that posts as it) and every App
 // identity, whatever it is for (a former reviewer's identity is a declared
-// one). A comment of magnum's own in such a thread answers nothing: the
-// daemon's poll, which reads no comment text, takes the fixer App's reply
-// there for the author's.
+// one). On a PR of the operator's own (SelfMatch) `magnum comment` posts
+// its reply in such a thread as a fix reply (postreview.FixReplyMarker),
+// the author's answer to magnum's finding: the daemon's poll, which reads
+// no comment text, takes the fixer App's reply there for the author's and
+// starts a reply round, and every other reader takes it as the fixer's
+// answer. On a colleague's PR it refuses the reply there.
 func (c *Config) MagnumThreadLogins() []string {
 	var out []string
 	add := func(l string) {

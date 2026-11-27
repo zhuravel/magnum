@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/github"
+	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/postreview"
 	"github.com/zhuravel/magnum/internal/store"
 )
@@ -138,8 +139,9 @@ func TestAChatCommentIsNoAuthorsWordAndNoRemark(t *testing.T) {
 
 // In one of magnum's own threads the App's chat comment is no rebuttal of
 // magnum's (no fix loop answers it) and no answer to the finding: the
-// look opens no item for it. magnum comment refuses to post there; this
-// is the reader's side. Before, the comment read as magnum's rebuttal.
+// look opens no item for it. magnum comment signs its reply there with
+// the fix marker instead (an answer); this is the reader's side of a
+// comment-marked one. Before, the comment read as magnum's rebuttal.
 func TestAChatCommentInMagnumsThreadIsNoRebuttal(t *testing.T) {
 	root := github.ThreadComment{ID: 200, AuthorLogin: "talkable", AuthorType: "Bot", Body: "**[P2] wrong total**", URL: prPage + "#discussion_r200",
 		CreatedAt: itemsAt, ReviewID: 101}
@@ -204,8 +206,9 @@ func TestAResolvedThreadTheAppAnsweredIsNoItem(t *testing.T) {
 // The poll reads no comment text: the App's conversation comment and its
 // reply in another reviewer's thread start no reply round, whatever their
 // marker, as before. A pin, next to
-// TestAnAppFixersReplyInMagnumsThreadStartsAReplyRound; magnum comment
-// refuses magnum's own threads, where the App's reply would.
+// TestAnAppFixersReplyInMagnumsThreadStartsAReplyRound; in magnum's own
+// threads the App's reply does, which is what magnum comment's fix reply
+// there is for (TestAChatSessionsFixReplyInMagnumsThreadStartsOneReplyRound).
 func TestAChatCommentStartsNoReplyRound(t *testing.T) {
 	h := newHarness(t, withFixerApp)
 	h.reviewedPR(2, "b1")
@@ -215,4 +218,43 @@ func TestAChatCommentStartsNoReplyRound(t *testing.T) {
 		{Review: true, At: h.clock.Now(), Author: fixerAppLogin, Bot: true, Association: "NONE", Answers: []string{"rev-ann"}, AnswersKnown: true, Comments: 1},
 	}})
 	h.wantState(2, store.PRReviewed)
+}
+
+// A chat session's reply in one of magnum's threads goes out as the
+// fixer App, signed with the fix marker (`magnum comment --reply-to`,
+// 2026-11-26): the author's answer the operator approved. The poll, which
+// reads no comment text, counts the App's reply there as the author's, and
+// once reply_debounce has passed the judge alone runs one reply round on
+// the reviewed head, which reads it and answers; the reply it read starts
+// no second round. A guard: repliesOf did not change for it, and
+// TestAnAppFixersReplyInMagnumsThreadStartsAReplyRound pins the wait.
+func TestAChatSessionsFixReplyInMagnumsThreadStartsOneReplyRound(t *testing.T) {
+	h := newHarness(t, withFixerApp)
+	h.reviewedPR(2, "b1")
+	repliedRounds(h)
+	h.advance(10 * time.Minute)
+	chat := threadReply(h, fixerAppLogin)
+	chat.Bot, chat.Association = true, "NONE"
+	reqPoll(h, prSpec{n: 2, head: "b1", remarks: []github.Remark{chat}})
+	if pr := h.wantState(2, store.PRRereviewPending); len(pr.PendingReplies()) != 1 || !github.SameAccount(pr.PendingReplies()[0].By, fixerAppLogin) ||
+		!pr.PendingReplies()[0].Thread {
+		t.Fatalf("pending replies = %+v, want the App's in magnum's thread", pr.PendingReplies())
+	}
+	h.advance(3 * time.Minute)
+	h.tick()
+	ins := h.rd.all()
+	if len(ins) != 2 {
+		t.Fatalf("rounds = %d, want the review and one reply round", len(ins))
+	}
+	if in := ins[1]; in.Kind != pipeline.KindRereview || !in.SameHead || in.Replies != 1 || in.TargetSHA != "b1" ||
+		!slices.Equal(roleNames(in.Roles), []string{"codex-judge"}) {
+		t.Fatalf("reply round input: kind %s same head %v replies %d target %s roles %v", in.Kind, in.SameHead, in.Replies, in.TargetSHA, roleNames(in.Roles))
+	}
+	h.wantState(2, store.PRReviewed)
+	h.advance(10 * time.Minute)
+	reqPoll(h, prSpec{n: 2, head: "b1", remarks: []github.Remark{chat}})
+	h.tick()
+	if n := len(h.rd.all()); n != 2 {
+		t.Fatalf("rounds = %d: the reply it read started another", n)
+	}
 }
