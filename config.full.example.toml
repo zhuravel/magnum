@@ -405,6 +405,8 @@ databases = [
 # sensitive = ["Gemfile.lock", ".github/workflows/**", "config/**", "db/schema.rb"]   # files the ready card flags
 # provisional_lone_answer = false          # every question waits for your answer (default true: coding starts on the
 #                                          # recommended answer of a lone question after a batch you answered)
+# past_answers = "shadow"                  # the answerer records what it would answer from your past answers and
+#                                          # answers nothing (default "on": it answers what they decide; "off": no turn)
 # [factory.local_review]
 # cycles = 3                               # at most this many local review rounds
 # max_rounds = 8                           # the most rounds over a task's life (0 = no limit): at it, a safe stop goes
