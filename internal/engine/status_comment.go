@@ -20,7 +20,9 @@ package engine
 // verdict in a few words and fixed words for the waits, never a PR's text
 // nor an error's, and never why a PR is left out. Of auto-approval it says
 // only approvalLine's fixed words: the login magnum approves as and the
-// class of why a clean review brought no approval, never the gate's own. On
+// class of why a clean review brought no approval, never the gate's own,
+// and for a class the head's files fix, those files (the PR's own paths,
+// public on the PR, each in a code span: approval_files.go). On
 // a PR a factory task published, the comment carries the factory part below
 // those lines (status_comment_factory.go), from the status file the factory
 // daemon writes, in the comment's own fixed words: it changes neither
@@ -637,7 +639,9 @@ func (e *Engine) approvalLineFor(ctx context.Context, pr store.PR, reads statusR
 }
 
 // approvalLine is the line under a posted review of pr (last: its summary)
-// on why it brought no approval as a.login, in fixed words (publicText);
+// on why it brought no approval as a.login, in fixed words (publicText; for
+// a class fixed for the head, heldText, which names the head's files of
+// each class the record holds, the PR's own paths in code spans);
 // "" when there is none to say: no login; a PR GitHub closed, that is not
 // reviewed (a round is due or runs on it), a draft, muted, or the login's
 // own; a review after magnum's round (a manual verdict); an approval of the
@@ -666,8 +670,11 @@ func approvalLine(pr store.PR, last store.ReviewSummary, a approvalReads) string
 		return publicText(publicStopped, a.login)
 	}
 	if r := a.refused; r != nil && r.Head == pr.HeadSHA && r.RunID == last.RunID {
-		if p := publicRefusal(r.Public); p == publicUnheard && completing {
+		switch p := publicRefusal(r.Public); {
+		case p == publicUnheard && completing:
 			return completingText(a.login)
+		case refusesForGood(p):
+			return heldText(p, r.Classes, a.login) // the head's files of each class, or the class's words in an older record
 		}
 		return publicText(publicRefusal(r.Public), a.login)
 	}
@@ -706,11 +713,13 @@ func approvalStands(a *store.AutoApproval, head, login string) bool {
 
 // publicText is what the status comment says of a refusal of class p as
 // login (plain text: an @ would notify them at every edit), in the third
-// person; "" for a class it has no words for, which says nothing.
+// person; "" for a class it has no words for, which says nothing. A class
+// fixed for the head says the class's words (heldText with no files, as
+// for a record an older build wrote).
 func publicText(p publicRefusal, login string) string {
 	switch p {
 	case publicWorkflows, publicAgentConfig, publicTooManyFiles:
-		return "Not approved as " + login + ": " + publicReason(p, login) + "."
+		return heldText(p, nil, login)
 	case publicUnheard:
 		return "Not approved as " + login + ": " + publicReason(p, login) + ". The next review, or a review by " + login + ", decides."
 	case publicCIRuns:
@@ -744,15 +753,11 @@ func publicReason(p publicRefusal, login string) string {
 
 // publicCause is what the PR does that a refusal of class p holds back for
 // good (refusesForGood), as the clause before who must approve it in
-// person (publicReason, reviewApprovalText); "" for any other class.
+// person, in the class's words alone (publicReason: a withdrawal's
+// dismissal message); "" for any other class.
 func publicCause(p publicRefusal) string {
-	switch p {
-	case publicWorkflows:
-		return "the PR changes its own CI workflows or actions"
-	case publicAgentConfig:
-		return "the PR changes the instructions or configuration of the AI review agents"
-	case publicTooManyFiles:
-		return "the PR changes more files than Magnum can check"
+	if what := changedClause(p, nil); what != "" {
+		return "the PR changes " + what
 	}
 	return ""
 }

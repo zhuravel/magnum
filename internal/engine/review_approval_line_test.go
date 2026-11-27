@@ -15,13 +15,21 @@ import (
 )
 
 // The review's line for each class fixed for the head, as alice (the
-// status comment's words: publicText), and with no login.
+// status comment's words: heldText), and with no login: personWorkflows of
+// a list that changes .github/workflows/ci.yml, personAgentConfig of one
+// that changes app/AGENTS.md, and the class's words alone
+// (person*Class: heldText with no files).
 const (
 	aliceTooManyFiles = "Not approved as alice: the PR changes more files than Magnum can check, so alice must review and approve it in person."
-	personWorkflows   = "Not approved: the PR changes its own CI workflows or actions, so a person must review and approve it."
-	personAgentConfig = "Not approved: the PR changes the instructions or configuration of the AI review agents, so a person must review " +
-		"and approve it."
+	aliceSettings     = "Not approved as alice: the PR changes `.claude/settings.json` (instructions or configuration for AI review agents), " +
+		"so alice must review and approve it in person."
+	personWorkflows    = "Not approved: the PR changes `.github/workflows/ci.yml` (its own CI workflows), so a person must review and approve it."
+	personAgentConfig  = "Not approved: the PR changes `app/AGENTS.md` (instructions for AI review agents), so a person must review and approve it."
 	personTooManyFiles = "Not approved: the PR changes more files than Magnum can check, so a person must review and approve it."
+
+	personWorkflowsClass   = "Not approved: the PR changes its own CI workflows or actions, so a person must review and approve it."
+	personAgentConfigClass = "Not approved: the PR changes the instructions or configuration of the AI review agents, so a person must " +
+		"review and approve it."
 )
 
 // annsPR is PR #2 as spec, authored by rev-ann.
@@ -160,7 +168,7 @@ func TestEveryRefusalClassOnBothSurfaces(t *testing.T) {
 	}{
 		{name: "workflows", spec: prSpec{head: "b1", files: aliceWorkflowFiles}, status: aliceWorkflows, body: aliceWorkflows},
 		{name: "agent_config", spec: prSpec{head: "b1", files: []string{"app/models/order.rb", ".claude/settings.json"}},
-			status: aliceAgentConfig, body: aliceAgentConfig},
+			status: aliceSettings, body: aliceSettings},
 		{name: "too_many_files", spec: prSpec{head: "b1", files: []string{"app/models/order.rb"}, filesTruncated: true},
 			status: aliceTooManyFiles, body: aliceTooManyFiles},
 		{name: "unheard", spec: prSpec{head: "b1"}, before: func(_ *harness, plan *autoPlan) {
@@ -204,22 +212,23 @@ func TestEveryRefusalClassOnBothSurfaces(t *testing.T) {
 // "a person" with none, never an @; nothing for a class that can change
 // after the review posts, nor for a refusal without a class.
 func TestTheReviewsLineHasWordsOnlyForTheClassesFixedForTheHead(t *testing.T) {
-	person := map[publicRefusal]string{publicWorkflows: personWorkflows, publicAgentConfig: personAgentConfig, publicTooManyFiles: personTooManyFiles}
+	person := map[publicRefusal]string{publicWorkflows: personWorkflowsClass, publicAgentConfig: personAgentConfigClass,
+		publicTooManyFiles: personTooManyFiles}
 	for _, p := range []publicRefusal{publicWorkflows, publicAgentConfig, publicTooManyFiles, publicUnheard, publicCIRuns, publicCIFails,
 		publicStopped, publicPostFailed, ""} {
 		want := ""
 		if refusesForGood(p) {
 			want = publicText(p, "alice")
 		}
-		if got := reviewApprovalText(p, "alice"); got != want {
+		if got := reviewApprovalText(p, nil, "alice"); got != want {
 			t.Errorf("%q as alice: %q, want %q", p, got, want)
 		}
-		if got := reviewApprovalText(p, ""); got != person[p] || strings.Contains(got, "@") {
+		if got := reviewApprovalText(p, nil, ""); got != person[p] || strings.Contains(got, "@") {
 			t.Errorf("%q with no login: %q, want %q", p, got, person[p])
 		}
 	}
 	for _, p := range []publicRefusal{publicWorkflows, publicAgentConfig, publicTooManyFiles} {
-		if reviewApprovalText(p, "alice") == "" {
+		if reviewApprovalText(p, nil, "alice") == "" {
 			t.Errorf("%q has no words", p)
 		}
 	}

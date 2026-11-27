@@ -3,6 +3,7 @@ package engine
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -16,11 +17,19 @@ import (
 )
 
 // The status comment's words for each class of refusal, as alice (the
-// login magnum approves as in these tests).
+// login magnum approves as in these tests): aliceWorkflows of
+// aliceWorkflowFiles, aliceAgentConfig of a list that changes what
+// CLAUDE.md links to (docs/guide.md), and the class's words alone, which a
+// record an older build wrote says (aliceWorkflowsClass,
+// aliceAgentConfigClass).
 const (
-	aliceWorkflows   = "Not approved as alice: the PR changes its own CI workflows or actions, so alice must review and approve it in person."
-	aliceAgentConfig = "Not approved as alice: the PR changes the instructions or configuration of the AI review agents, so alice must review " +
-		"and approve it in person."
+	aliceWorkflows = "Not approved as alice: the PR changes `.github/workflows/ci.yml` (its own CI workflows), so alice must review and " +
+		"approve it in person."
+	aliceAgentConfig = "Not approved as alice: the PR changes `docs/guide.md` (instructions or configuration for AI review agents), so " +
+		"alice must review and approve it in person."
+	aliceWorkflowsClass   = "Not approved as alice: the PR changes its own CI workflows or actions, so alice must review and approve it in person."
+	aliceAgentConfigClass = "Not approved as alice: the PR changes the instructions or configuration of the AI review agents, so alice must " +
+		"review and approve it in person."
 	aliceUnheard = "Not approved as alice: one of Magnum's reviewers did not finish on this head, and Magnum approves only a complete " +
 		"review. The next review, or a review by alice, decides."
 	aliceCIRuns     = "Approval as alice waits for the checks of this head to pass."
@@ -113,14 +122,14 @@ func (h *harness) wantNoApprovalLine() {
 // never approves, and the author saw a clean review and no approval. The
 // status comment says under the posted line why, and who must approve: the
 // login magnum approves as, as plain text (an @ would notify them on every
-// edit), never the path.
+// edit), and the PR's own file that holds it back, never the card's words.
 func TestACleanReviewOfAWorkflowChangeSaysWhoMustApprove(t *testing.T) {
 	h, _ := newAutoHarness(t, approvesAsAlice)
 	h.reviewedFor(prSpec{head: "b1", files: aliceWorkflowFiles})
 	h.wantRefused(2, workflowsWords)
 	h.wantApprovalLine(aliceWorkflows)
 	body := h.statusComment(2).body
-	for _, bad := range []string{"@alice", ".github/workflows", "approve by hand"} {
+	for _, bad := range []string{"@alice", "approve by hand", "app/models/order.rb"} {
 		if strings.Contains(body, bad) {
 			t.Fatalf("the status comment says %q:\n%s", bad, body)
 		}
@@ -199,32 +208,26 @@ func TestALaterRoundsWithdrawalBringsTheLineBackOnTheNewHead(t *testing.T) {
 	}
 }
 
-// A reason that changes within its class (a second link of the agents'
-// configuration whose target the head changes, once GitHub lists another
-// file for the head) is a new event and a new card, and nothing on GitHub:
-// the comment reads as before.
+// A reason that changes within its class while the files the line names
+// stay (GitHub lists the head's two instruction files in another order, so
+// the card names the other one first) is a new event and a new card, and
+// nothing on GitHub: the comment reads as before. A third file of the class
+// changes the line, in one edit, and with the card's reason unchanged the
+// record takes the files with no second event.
 func TestAnUnchangedClassEditsNothing(t *testing.T) {
-	h, _ := newAutoHarness(t, approvesAsAlice, func(h *harness) {
-		h.d.Git = fakeGit{links: map[string]map[string]string{"b1": {"CLAUDE.md": "docs/guide.md", ".claude": "shared/claude"}}}
-	})
-	h.open(prSpec{n: 1, head: "base1"})
-	h.startup()
-	h.tick()
-	h.open(prSpec{n: 1, head: "base1"}, bobRevs(prSpec{head: "b1", files: []string{"docs/guide.md"}}))
-	h.tick()
-	h.reviewTo(2, "b1")
-	h.flush()
-	h.flush()
-	h.wantRefused(2, "(CLAUDE.md)")
-	h.wantApprovalLine(aliceAgentConfig)
+	h, _ := newAutoHarness(t, approvesAsAlice)
+	h.reviewedFor(prSpec{head: "b1", files: []string{"b/CLAUDE.md", "a/AGENTS.md"}})
+	h.wantRefused(2, "(b/CLAUDE.md)")
+	const both = "Not approved as alice: the PR changes `a/AGENTS.md` and `b/CLAUDE.md` (instructions for AI review agents), so alice " +
+		"must review and approve it in person."
+	h.wantApprovalLine(both)
 	edits, calls := h.statusComment(2).edits, h.gh.count("edit_issue_comment:")
 
-	h.advance(time.Minute)
-	h.open(prSpec{n: 1, head: "base1"}, bobRevs(prSpec{head: "b1", files: []string{"docs/guide.md", "shared/claude/settings.json"}}))
+	h.moveTo(prSpec{head: "b1", files: []string{"a/AGENTS.md", "b/CLAUDE.md"}})
 	h.tick()
 	h.flush()
 	h.flush()
-	if got := h.autoRefused(2); !strings.Contains(got, "(CLAUDE.md, .claude)") {
+	if got := h.autoRefused(2); !strings.Contains(got, "(a/AGENTS.md)") {
 		t.Fatalf("held back for %q, want the new reason", got)
 	}
 	if n := len(h.events("review.auto_approve_refused")); n != 2 {
@@ -233,7 +236,47 @@ func TestAnUnchangedClassEditsNothing(t *testing.T) {
 	if c := h.statusComment(2); c.edits != edits || h.gh.count("edit_issue_comment:") != calls {
 		t.Fatalf("the status comment was edited for a reason of the same class:\n%s", c.body)
 	}
+	h.wantApprovalLine(both)
+
+	h.moveTo(prSpec{head: "b1", files: []string{"a/AGENTS.md", "b/CLAUDE.md", "c/CLAUDE.md"}})
+	h.tick()
+	h.flush()
+	h.flush()
+	h.wantApprovalLine("Not approved as alice: the PR changes `a/AGENTS.md`, `b/CLAUDE.md` and `c/CLAUDE.md` (instructions for AI review " +
+		"agents), so alice must review and approve it in person.")
+	if n := h.statusComment(2).edits - edits; n != 1 {
+		t.Fatalf("edits = %d, want the one that names the third file", n)
+	}
+	if n := len(h.events("review.auto_approve_refused")); n != 2 {
+		t.Fatalf("refusal events = %d, want none for files of the same reason", n)
+	}
+}
+
+// A file the head changes that a link of the agents' configuration leads
+// to (CLAUDE.md -> docs/guide.md) is named as the PR's own path, never the
+// link's; a second link's target the head changes (once GitHub lists
+// another file for the head) is named beside it, in one edit.
+func TestTheLineNamesTheFilesTheAgentsLinksLeadTo(t *testing.T) {
+	h, _ := newAutoHarness(t, approvesAsAlice, func(h *harness) {
+		h.d.Git = fakeGit{links: map[string]map[string]string{"b1": {"CLAUDE.md": "docs/guide.md", ".claude": "shared/claude"}}}
+	})
+	h.reviewedFor(prSpec{head: "b1", files: []string{"app/models/order.rb", "docs/guide.md"}})
+	h.wantRefused(2, "(CLAUDE.md)")
 	h.wantApprovalLine(aliceAgentConfig)
+	edits := h.statusComment(2).edits
+
+	h.moveTo(prSpec{head: "b1", files: []string{"app/models/order.rb", "docs/guide.md", "shared/claude/settings.json"}})
+	h.tick()
+	h.flush()
+	h.flush()
+	if got := h.autoRefused(2); !strings.Contains(got, "(CLAUDE.md, .claude)") {
+		t.Fatalf("held back for %q, want the new reason", got)
+	}
+	h.wantApprovalLine("Not approved as alice: the PR changes `docs/guide.md` and `shared/claude/settings.json` (instructions or " +
+		"configuration for AI review agents), so alice must review and approve it in person.")
+	if n := h.statusComment(2).edits - edits; n != 1 {
+		t.Fatalf("edits = %d, want one", n)
+	}
 }
 
 // alice's own changes request by hand stops auto-approval of the PR; the
@@ -716,9 +759,9 @@ func TestNoApprovalLineWithoutAutoApproveOrALogin(t *testing.T) {
 	})
 }
 
-// A refusal recorded before the records named a class (an older build's)
-// gains it on the next pass without a second event: its reason did not
-// change. The line follows.
+// A refusal recorded before the records named a class or its files (an
+// older build's) gains them on the next pass without a second event: its
+// reason did not change. The line follows, naming the file.
 func TestAnOldRefusalRecordGainsItsClassWithoutASecondEvent(t *testing.T) {
 	h, _ := newAutoHarness(t, approvesAsAlice)
 	h.reviewedFor(prSpec{head: "b1", files: aliceWorkflowFiles})
@@ -728,10 +771,11 @@ func TestAnOldRefusalRecordGainsItsClassWithoutASecondEvent(t *testing.T) {
 	if !ok || rec.Public != string(publicWorkflows) {
 		t.Fatalf("record = %+v, want the class %s", rec, publicWorkflows)
 	}
-	rec.Public = ""
+	classes := rec.Classes
+	rec.Public, rec.Classes = "", nil
 	b, _ := json.Marshal(rec)
 	h.e.setKV(h.ctx, key, string(b))
-	if strings.Contains(string(b), `"public"`) {
+	if strings.Contains(string(b), `"public"`) || strings.Contains(string(b), `"classes"`) {
 		t.Fatalf("an older record names a class: %s", b)
 	}
 
@@ -739,8 +783,9 @@ func TestAnOldRefusalRecordGainsItsClassWithoutASecondEvent(t *testing.T) {
 	h.startup()
 	h.flush()
 	got, ok := ParseAutoApproveRefused(mustKV(t, h, key))
-	if !ok || got.Public != string(publicWorkflows) || got.Reason != rec.Reason || !got.At.Equal(rec.At) {
-		t.Fatalf("record = %+v, want %+v with the class", got, rec)
+	if !ok || got.Public != string(publicWorkflows) || got.Reason != rec.Reason || !got.At.Equal(rec.At) ||
+		!reflect.DeepEqual(got.Classes, classes) || len(classes) != 1 {
+		t.Fatalf("record = %+v, want %+v with the class and its files %+v", got, rec, classes)
 	}
 	h.wantRefused(2, workflowsWords) // one event still
 	h.flush()
