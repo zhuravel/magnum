@@ -645,7 +645,7 @@ func TestEveryFactoryPromptCarriesTheFactoryModeRules(t *testing.T) {
 	cfg := config.Defaults()
 	d := fullPromptData()
 	for _, name := range factoryPrompts() {
-		if name == liaisonPrompt { // the liaison asks you itself and works in no copy: its own test pins its rules
+		if name == liaisonPrompt || name == AnswerPrompt { // each works in no copy (the liaison asks you itself): its own test pins its rules
 			continue
 		}
 		text := renderFactory(t, cfg, name, d)

@@ -5153,6 +5153,14 @@ const (
     The values of [factory] fix: the factory fixes your own PRs, or not yet.
 
 const (
+	FactoryPastOn     = "on"
+	FactoryPastShadow = "shadow"
+	FactoryPastOff    = "off"
+)
+    The values of [factory] past_answers: the questions gate answers from your
+    past answers, records what it would have answered, or neither.
+
+const (
 	ContextUsedGroup = "used" // the percent of the context used
 	ContextLeftGroup = "left" // the percent left
 )
@@ -5539,6 +5547,12 @@ const EmbeddedFixSkill = "builtin:skills/magnum-fix/SKILL.md"
 const EmbeddedSkill = "builtin:skills/magnum-review/SKILL.md"
     EmbeddedSkill names the binary's own copy of the judge skill (magnum.Skill)
     as a skill source: what a judge gets without a checkout.
+
+const FactoryAnswererRole = "fx-answerer"
+    FactoryAnswererRole is the factory's answerer ([[factory.role]]
+    fx-answerer): the role that answers a question of the questions gate from
+    your past answers ([factory] past_answers). It runs on Claude alone and
+    reads only the two files the factory writes for it.
 
 const FactoryFixerRole = "fx-fixer"
     FactoryFixerRole is the factory's fixer ([[factory.role]] fx-fixer):
@@ -6728,6 +6742,18 @@ type Factory struct {
 	// it while the question stays open for you, and another answer of yours
 	// goes to the writer. false: every question waits for your answer.
 	ProvisionalLoneAnswer bool `toml:"provisional_lone_answer"`
+
+	// PastAnswers is how the questions gate uses your past answers
+	// (FactoryPastOn, the default, FactoryPastShadow or FactoryPastOff):
+	// on, a question your own answers decide (a cited answer of yours to a
+	// question of the same task, or to the same process question of
+	// another task, within 90 days) is answered from it by the answerer
+	// (FactoryAnswererRole, Claude only), in one turn of at most 5 minutes
+	// that holds the alert, and listed on the cards for you to override;
+	// shadow runs the turn and records what it would have answered, and
+	// answers nothing; off runs none. The factory falls back to shadow by
+	// itself while you overrode more than 1 of its last 10 answers.
+	PastAnswers string `toml:"past_answers"`
 
 	// FixGoOn is how many times one stage's attempt gives a role whose
 	// change the factory's checks still refuse at its cap of fix turns 2
@@ -15132,6 +15158,9 @@ const AmendPrompt = "factory-amend.md"
     your answers change the plan: the report stage's roles get it in place of
     their own prompt.
 
+const AnswerPrompt = "factory-answer.md"
+    AnswerPrompt is the prompt of the answerer's turn of the questions gate.
+
 const CloneBy = "the factory"
     CloneBy is who the factory's clone steps are in a clone's lock
     (slots.Deps.CloneBy of the copies' slot manager), as a clone step that finds
@@ -15211,6 +15240,9 @@ const RedisOffsetEnv = config.RedisOffsetEnv
 const ReqFinishReview = "finish_review"
     ReqFinishReview is your request to end a task's local review now
     (FinishReviewPayload).
+
+const ReqOverride = "override"
+    ReqOverride is the request of your override (OverridePayload).
 
 const ReqStack = "stack"
     ReqStack is a request to stack a task on another, or to undo its stack
@@ -17041,6 +17073,18 @@ type Outage struct {
     2 at least) is broken, or being repaired, with the same one. No claim gets a
     copy of it until a repair works.
 
+type OverridePayload struct {
+	TaskID   int64
+	Revision int
+	Question int
+	Answer   string
+	Surface  string
+}
+    OverridePayload is a ReqOverride: your answer to question Question (from 0)
+    of revision Revision of task TaskID, which the answerer answered from your
+    past answers: an option's label or your own words, never an ask. Surface is
+    where you gave it, for the record of your input.
+
 type PRCI interface {
 	BaseChecks(ctx context.Context, name, owner, repo, sha string) ([]github.CommitWithChecks, error)
 	Actions(ctx context.Context, name string) (CIActionsClient, func(), error)
@@ -17392,11 +17436,13 @@ type PromptData struct {
 	// configured ({files} and {base} in them): the writer's prompts name them
 	// for the writer to run before its turn ends; none without them.
 	Checks []string
-	// Changed names, in the judge's amend turn (AmendPrompt), the questions
-	// coding went on the recommended answer of and you answered otherwise
-	// ("question 1 of revision 2 (asked by fx-critic)", by their place in
-	// answers.md): coding began, and the writer follows the amended report
-	// next. "" in any other turn, and for an amend before coding.
+	// Changed names, in the judge's amend turn (AmendPrompt), what coding
+	// went on that you answered otherwise: the recommended answer of a
+	// question, or the answer the factory gave from your past answers to
+	// one, by its place in answers.md ("the recommended answer of question 1
+	// of revision 2 (asked by fx-critic)": changedBegan): coding began, and
+	// the writer follows the amended report next. "" in any other turn, and
+	// for an amend before coding.
 	Changed string
 	// LastFix is set in the local review's fix turn (factory-review-fix.md)
 	// whose fix passes the stage with no review round after it: a stop at
@@ -17444,6 +17490,11 @@ type PromptData struct {
 	// (RecommendPrompt), the questions it gets and the file it writes, in
 	// TaskDir; "" in any other turn.
 	Recommend, Recommendations string
+	// PastQuestions, PastAnswers and PastDecisions are, in the answerer's
+	// turn of the questions gate (AnswerPrompt), the questions it gets,
+	// your past answers it may cite and the file it writes, in TaskDir; ""
+	// in any other turn. The answerer reads those two files alone.
+	PastQuestions, PastAnswers, PastDecisions string
 }
     PromptData is what a factory prompt (factory-*.md, with the blocks of
     factory-shared.md) renders with: paths, keys and commands, never the
@@ -18372,6 +18423,13 @@ const (
     it was needed, or it was unclear.
 
 const (
+	AnsweredByYou  = ""
+	AnsweredByPast = "past"
+)
+    Who gave an answer (Question.AnsweredBy, AnswerEdit.By): you, or the
+    answerer from your past answers.
+
+const (
 	RequestPending = "pending"
 	RequestDone    = "done"
 	RequestFailed  = "failed"
@@ -18485,12 +18543,20 @@ func AnswersMarkdown(qs []Question) string
     AnswersMarkdown is a task's answers.md, rendered from its question rows qs
     (by revision and position, as Questions returns them): each answered one,
     by revision and position, with whether the answer took the recommended
-    option, another option or the operator's own words, its secrets redacted
-    (execx.Redact); a question asked again (the same text, QuestionKey) shows
-    only its newest answer, the one that stands; "" when none is answered. The
-    factory writes it into the task's directory, and `magnum eval add` renders
-    the answers a local round read with it when it rebuilds them from the rows
-    as they stood when the round began.
+    option, another option or the operator's own words, or is the answerer's
+    from his past answers, its secrets redacted (execx.Redact); a question
+    asked again (the same text, QuestionKey) shows only its newest answer,
+    the one that stands; "" when none is answered. The factory writes it into
+    the task's directory (AnswersMarkdownCited, which names the places of the
+    answers the answerer cited), and `magnum eval add` renders the answers a
+    local round read with it when it rebuilds them from the rows as they stood
+    when the round began.
+
+func AnswersMarkdownCited(qs []Question, cites map[int64]Question) string
+    AnswersMarkdownCited is AnswersMarkdown with cites, the questions the
+    answerer cited by id: an answer it gave from one names that answer's place
+    (its task, revision and position), never its words, and says it is not the
+    operator's word on this question.
 
 func JiraCommentKey(id int64, milestone string) string
     JiraCommentKey is the key of task id's Jira comment at milestone.
@@ -18528,9 +18594,11 @@ TYPES
 
 type AnswerEdit struct {
 	Answer string
+	By     string
 	At     time.Time
 }
-    AnswerEdit is one answer a question has had and when it was given.
+    AnswerEdit is one answer a question has had, who gave it (AnsweredByYou,
+    AnsweredByPast) and when.
 
 type Artifact struct {
 	TaskID int64
@@ -18925,6 +18993,17 @@ func (u *PRWorkUpdate) Worked()
     Worked notes that the factory worked the PR (a start, a push, a reply,
     a ledger change): worked_at keeps the first time after the import.
 
+type PastOutcome struct {
+	QuestionID, TaskID, Cite int64
+	At                       time.Time
+	Shadow, Missed           bool
+}
+    PastOutcome is one answer of the answerer's that you settled: one it gave
+    (Shadow false: kept, or Missed when you overrode it), or one it would have
+    given while past_answers was shadow (Shadow: Missed when your answer to the
+    question is not its label). At is when the answerer gave it, Cite the answer
+    of yours it cited.
+
 type Question struct {
 	ID       int64
 	TaskID   int64
@@ -18954,9 +19033,25 @@ type Question struct {
 	Flag, FlagWhy string
 	// VoidedBy is the revision that voided the question, 0 if none did.
 	VoidedBy int
+	// AnsweredBy is who gave the answer that stands: AnsweredByYou, or
+	// AnsweredByPast (the answerer, from your past answers). CiteID is the
+	// id of the question whose answer of yours the answerer cited, 0 for
+	// none; it stays after your override (OverrideAnswer), so a question
+	// with a cite that you answered is an answer of the answerer's you
+	// overrode (Overridden).
+	AnsweredBy string
+	CiteID     int64
 }
     Question is one question of a task to the operator. A revision is the set of
     questions the agents asked at one time; Index is the position within it.
+
+func (q Question) FromPast() bool
+    FromPast reports whether q's answer that stands is the answerer's, from your
+    past answers.
+
+func (q Question) Overridden() bool
+    Overridden reports whether q's answer is yours over one the answerer gave
+    from your past answers: it keeps the cite you overrode.
 
 type Rating struct {
 	TaskID          int64
@@ -19008,10 +19103,24 @@ func (r *Registry) AnswerBatch(ctx context.Context, taskID int64, rev int, answe
     (ReviseAnswer edits an answered one). Questions the batch does not name stay
     open. An empty batch or a blank answer is refused.
 
+func (r *Registry) AnswerFromPast(ctx context.Context, taskID int64, rev, idx int, answer string, citeID int64) error
+    AnswerFromPast answers question idx of revision rev of the task with answer,
+    the answerer's, from your answer to question citeID: the question is
+    answered (AnsweredByPast, its cite kept, the history row the answerer's),
+    and the take of the recommendation is recorded as for your answer.
+    It returns ErrNotFound when the task does not exist, ErrStaleRevision when
+    rev is not its newest revision, and ErrConflict when the question is not
+    open (you answered it meanwhile: your answer stands).
+
 func (r *Registry) AnswerHistory(ctx context.Context, questionID int64) ([]AnswerEdit, error)
     AnswerHistory returns every answer a question has had, the first one and
     each edit, oldest first; a question that was never answered, or does not
     exist, has none.
+
+func (r *Registry) AnsweredSince(ctx context.Context, since time.Time) ([]Question, error)
+    AnsweredSince are the answered questions of every task answered at or after
+    since, whoever answered them, by task, revision and position: the rows the
+    factory's corpus of your past answers is taken from.
 
 func (r *Registry) AppendEvent(ctx context.Context, taskID int64, kind, phase, text string) error
     AppendEvent writes an audit row at the clock's time. taskID 0 is an event of
@@ -19229,6 +19338,15 @@ func (r *Registry) OpenSuspension(ctx context.Context, taskID int64) (Suspension
     OpenSuspension returns the task's open suspension; a task that is not
     suspended is ErrNotFound.
 
+func (r *Registry) OverrideAnswer(ctx context.Context, id int64, answer string) error
+    OverrideAnswer replaces the answer the answerer gave question id from
+    your past answers with yours, in any revision: the answer is yours
+    (AnsweredByYou) from now (Answered is the override's time, the one your
+    answer stands from), the cite stays (Overridden: barred from later answers),
+    and the history keeps both. It returns ErrNotFound for no such question
+    and ErrConflict for one whose answer is not the answerer's (open, voided,
+    or yours already).
+
 func (r *Registry) PRTasks(ctx context.Context, repo string, number int) ([]Task, error)
     PRTasks are the tasks of PR number of repo (owner/name, any case), by id:
     those pr_links ties to it and the one its PR work names (task_id).
@@ -19246,6 +19364,12 @@ func (r *Registry) PRWorkOf(ctx context.Context, repo string, number int) (PRWor
     PRWorkOf is the PR work row of PR number of repo (any case); ErrNotFound
     when the factory has none.
 
+func (r *Registry) PastOutcomes(ctx context.Context) ([]PastOutcome, error)
+    PastOutcomes are the answerer's settled outcomes, newest first: every answer
+    it gave, and every shadow answer whose question you answered since (the
+    newest row of the question's text in its task, QuestionKey). A shadow answer
+    of a question you did not answer yet is not settled.
+
 func (r *Registry) PendingRequests(ctx context.Context, limit int) ([]Request, error)
     PendingRequests returns up to limit pending requests, oldest first (limit <=
     0 = all), so a consumer can skip a request it already handed to a background
@@ -19259,6 +19383,9 @@ func (r *Registry) PruneRequests(ctx context.Context, before time.Time, kinds ..
 func (r *Registry) Questions(ctx context.Context, taskID int64) ([]Question, error)
     Questions returns every question of a task, voided and answered ones
     included, by revision and position.
+
+func (r *Registry) QuestionsByID(ctx context.Context, ids []int64) (map[int64]Question, error)
+    QuestionsByID are the questions of ids that exist, by id.
 
 func (r *Registry) Ratings(ctx context.Context, taskID int64) ([]Rating, error)
     Ratings returns a task's ratings in the order they were given.
@@ -19334,6 +19461,11 @@ func (r *Registry) RecordRoleRun(ctx context.Context, rr RoleRun) error
     The attempt must exist (ErrNotFound), the role is required, and Outcome must
     be one of the outcomes or failed:<cause>.
 
+func (r *Registry) RecordShadow(ctx context.Context, id int64, label string, citeID int64) error
+    RecordShadow records what the answerer would have answered question id
+    while past_answers is shadow: the label of the option, from your answer to
+    question citeID. Nothing is answered.
+
 func (r *Registry) ReleasePRWorkLease(ctx context.Context, id int64, holder string) error
     ReleasePRWorkLease ends holder's lease on PR work row id; a lease of another
     holder, or none, is left as it is.
@@ -19357,12 +19489,13 @@ func (r *Registry) Resume(ctx context.Context, taskID int64) error
     so a suspension resumes once.
 
 func (r *Registry) ReviseAnswer(ctx context.Context, taskID int64, rev, idx int, answer string) error
-    ReviseAnswer replaces the answer of an answered question of the task's
+    ReviseAnswer replaces your answer of an answered question of the task's
     newest revision and keeps the old one in the answer history. The same words
     again are not an edit. It returns ErrNotFound when the task does not exist,
     ErrStaleRevision when rev is not its newest revision and ErrConflict when
-    the question is not answered (AnswerBatch answers an open one). The question
-    keeps the time of its first answer.
+    the question is not answered (AnswerBatch answers an open one) or its answer
+    is the answerer's, from your past answers (OverrideAnswer replaces that
+    one). The question keeps the time of its first answer.
 
 func (r *Registry) RoleRuns(ctx context.Context, attemptID string) ([]RoleRun, error)
     RoleRuns returns the roles of an attempt in the order they were first
@@ -21083,6 +21216,16 @@ type PR struct {
 func (p PR) String() string
     String is "owner/name#N", "" for none.
 
+type PastTotals struct {
+	Answered   int `json:"answered"`
+	Overridden int `json:"overridden"`
+	Kept       int `json:"kept"`
+}
+    PastTotals count the answers the answerer gave from your past answers over a
+    report's tasks ([factory] past_answers): Answered in all, of them Overridden
+    by you, and Kept (Answered less Overridden). They count apart from the take
+    rate, which counts your answers alone.
+
 type Quality struct {
 	EscapesState string   `json:"escapes_state"`
 	Escapes      *Escapes `json:"escapes"`
@@ -21154,6 +21297,9 @@ type Report struct {
 	// recorded): your explicit signals, from the registry's records.
 	Take    *TakeTotals
 	Ratings *RatingTotals
+	// Past counts the answers the answerer gave from your past answers, kept
+	// and overridden (nil when none was given), apart from Take.
+	Past *PastTotals
 }
     Report is the stats of the tasks started at or after Since (the zero time:
     all of them), oldest first, and the baseline to read them against (nil when
@@ -41459,6 +41605,15 @@ type CardQuestion struct {
 	Thread     int64
 	URL, Place string
 
+	// Past is where the answer came from when the answerer gave it from
+	// your past answers ("from your answer in task 11 (revision 1,
+	// question 2), Nov 20"): the card and the recap tag it, and o overrides
+	// it with the marked option, or your own words, after its y/N. Revision
+	// and Index (from 0) are its place, which the override names. Empty:
+	// your answer, or none yet.
+	Past            string
+	Revision, Index int
+
 	// Has unexported fields.
 }
     CardQuestion is one question with its options and, once answered, its
@@ -41766,6 +41921,11 @@ type FactoryActions interface {
 	Start(ctx context.Context, text, kind, repo string, wordsOnly bool) (ActionResult, error)
 	Preview(ctx context.Context, text, repo string) (NewTaskForm, error)
 	Answer(ctx context.Context, taskID int64, rev int, answers map[int]string, needless map[int]string) (ActionResult, error)
+	// Override replaces the answer the answerer gave question idx (from 0)
+	// of revision rev of a task from your past answers with yours, answer
+	// (an option's label or your own words), as `magnum factory override`:
+	// the screen asked y/N first.
+	Override(ctx context.Context, taskID int64, rev, idx int, answer string) (ActionResult, error)
 	Decide(ctx context.Context, taskID int64, choice, reason, note string, bound ReadyBinding) (ActionResult, error)
 	Stop(ctx context.Context, taskID int64) (ActionResult, error)
 	Retry(ctx context.Context, taskID int64) (ActionResult, error)
@@ -41897,6 +42057,10 @@ type FactoryCards struct {
 	Task     TaskCard
 	Question *QuestionCard
 	Ready    *ReadyCard
+	// Past is the card of the task's answers the answerer gave from your
+	// past answers that stand (QuestionCard.Override), which the ready
+	// card's o opens to override one; nil for none.
+	Past *QuestionCard
 	// Bind is the ready card's head and hashes as the factory drew it; the
 	// screen fills in its own times and sends it with the decision.
 	Bind ReadyBinding
@@ -42971,6 +43135,12 @@ type QuestionCard struct {
 	// answer"); empty: "coding starts", the words of a gate before coding.
 	After string
 
+	// Override makes the card the one of a task's answers the answerer gave
+	// from your past answers (FactoryCards.Past), which the ready card's o
+	// opens: each question is one to override (o, after its y/N), never a
+	// batch to send.
+	Override bool
+
 	// Has unexported fields.
 }
     QuestionCard is the agents' questions before coding, one at a time,
@@ -43073,6 +43243,11 @@ type ReadyCard struct {
 	// Failed are the checks that failed ("rubocop: 2 offenses"), drawn under
 	// PROOF behind a red ✗; the recommendation is then send back.
 	Failed []string
+	// PastAnswers are the ANSWERED FOR YOU list: the answers the answerer
+	// gave from your past answers that stand, one each, with its source
+	// ("question 2 of revision 1, fx-judge: one PR, from your answer in task
+	// 11 (revision 1, question 1), Nov 20"); o opens them to override one.
+	PastAnswers []string
 	// QA is the QA row, after PROOF: what the change's visual QA found
 	// ("clean: 3 pages walked at abc1234, 1 note", "not needed: no
 	// user-facing file changed"); empty: no row. QAReport is the QA run's

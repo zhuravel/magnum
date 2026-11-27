@@ -35802,6 +35802,101 @@ skill versions); people add theirs to the sections before it, at the end of the 
   verdict's `since` alone), `TestYourPRWhoseReviewerWasAskedAgainWaitsOnThem`,
   `TestTheStatusFileSaysAPRAskedAgainWaitsOnItsReviewers` and `TestAPRAskedAgainIsNoNewsForYou` (mutant: today's
   switch) in internal/factory. README follows. No migration, no new key.
+- **A factory question your past answers decide is answered from them, with its citation** (2026-11-26, the
+  operator's decisions on the design of past answers, slice 1; `[factory] past_answers`, default `"on"`). Of 76
+  questions in 12 tasks, all answered on the screen, batches waited 28 minutes on average, and what repeated across
+  tasks was the same process question in other words (how many PRs, a flag first, an ADR, this ticket or a separate
+  one). At the `no_open_questions` gate, which raised 75 of the 76, the answerer (`fx-answerer`, `factory-answer.md`)
+  now answers the questions your own answers decide before the batch reaches you, and you override what it got
+  wrong.
+  - *The corpus* (`pastCorpus`): every answer you gave in the factory, any repository, the newest per question (by
+    task and `QuestionKey`), answered at most 90 days ago, redacted (`execx.Redact`); never an answer the answerer
+    gave (a question whose newest answer is its own is left out whole), a question you asked of someone (`asks.json`,
+    or a drafted comment `jira-comment-<rev>-<n>.md` in its folder, which outlives the answer), a voided question,
+    one you flagged unclear, one of the never-list, or a cite you overrode. Your override is your newest answer, and
+    is in it. It is written per turn to `past-answers.json` in the task's folder, 0600, under the state directory,
+    never in a repository, and read again from the registry at the turn's end: the answerer may write in its folder,
+    so the check never trusts a file it could change.
+  - *Process or product* (`pastTopic`): another task's answer settles only a process question, a product question
+    only an answer of its own task (the operator's call). The factory finds the topic in the question's own words,
+    one of `pr-count` (a PR or pull request, and how many, one, two, separate, split, stack…), `flag-first` (a
+    feature flag, behind a flag, a toggle), `adr`, `ticket-scope` (a ticket or Jira issue, and separate, follow-up,
+    another…), and "" (a product question) for none or more than one. Another task's answer is in the corpus only
+    with a topic; the answerer gets each question's topic and each answer's, and whether it is of this task, and the
+    prompt says the rule; the check holds it (an answer of another task is taken only for the same topic).
+  - *The never-list* (`pastNever`), in Go, before the turn (the question gets none) and after it (no answer is
+    taken): intake's question, the reproduction question, the factory's own, a stop's decision (and the local
+    review's product questions, slice 2's), one asked of someone, and any whose text, context, example or options
+    name credentials, tokens, logins, permissions or secrets; production; deploys, merges or releases; migrations,
+    the schema, tables, columns, indexes or `db/`; a delete, drop, purge or force. After the turn it also reads the
+    cited answer's words and the option taken.
+  - *The turn*: a Claude role with no codex fallback (`magnum config` refuses another kind, or a `codex_fallback`
+    entry for it, unless `past_answers = "off"`), `--tools Read,Write`, one turn per batch through `Runtime.Ask` in
+    the task's folder, never the copy (its prompt renders with no copy), bounded at 5 minutes, recorded in
+    `answerer.json` as `recommend.go` records its turns: a question gets one turn over its life, the ask's event marks
+    it as asked, so a restart asks nothing twice. A batch none of whose questions your answers could decide (no
+    answer of this task, and none of another task on its topic) runs no turn.
+  - *The bar* (`pastBar`), in Go: the decision answers; its option is a label of this question (never your own
+    words or an ask); the cite is not barred and is an id of the corpus read now; the quote is that answer word for
+    word; every id in `also` agrees with it (the same answer, as an option is matched); no other answer of yours to
+    the same question (or, for another task's, to the same topic) disagrees; another task's only for the same topic;
+    and the never-list leaves the question, the cited answer and the option. Anything else stays with you.
+  - *The hold*: in on mode the gate holds the alert while the turn runs (the task at work, `fx-answerer: answers 2
+    questions from your past answers, up to 5 minutes`), at most the bound; then what is left asks you as today, and
+    the recommendations and the lone-question pass go on for it. The tick settles a turn a task's gate no longer runs
+    (`formPastAnswers`), and parks its session once its ask ended.
+  - *An answer that stands* is the question's own (`registry.AnswerFromPast`: `answered_by = 'past'`, `cite_id`, a
+    history row of the answerer's), never yours: no input of yours is recorded, `answers.md` says the factory answered
+    it from your answer in task 11 (revision 1, question 2), not your word on it (another task by its place, never its
+    words: Codex roles read `answers.md`), a batch answered whole never needs you (an event and a quiet alert,
+    `alert_quiet`, which `!` lists and nothing toasts), the question card tags it with its source and date, and the
+    ready card lists it under ANSWERED FOR YOU.
+  - *The override*: `o` (y/N) on the question card's answer, or on the ready card's list (its card of them), or
+    `magnum factory override <task> [<rev>.]<q> --option <n> | --text <file>`, a new request (`override`) on any
+    revision: the answer becomes yours (`OverrideAnswer`: `answered_by = ''`, its time the override's, the cite kept,
+    so the cite is barred and the stats count it overridden). The rework path is the provisional answers':
+    `recordPastAtGate` writes each answer from your past answers to `provisional.json` with source `past` as the gate
+    passes (an override before that is your answer at the gate, which its amend follows), and `pendingChanges` now
+    compares your answer with the label coding went on instead of `!TookRecommendation`, so an override to the
+    recommended option is a change too; `amendDue` counts an override after the report. In coding the judge amends
+    (told coding began on the answer the factory gave from your past answers), then the writer; past coding the task
+    goes back to coding; once its PR is out the override is recorded only, and the result says the PR does not change
+    by itself.
+  - *Accuracy*: the take rate leaves the answerer's answers out (an overridden one is your answer and counts), and so
+    do your answered batches; a line of its own counts them (`Answered from your past answers: n, overridden k (x%
+    kept)`). With `"shadow"` the turn runs beside your alert and records what it would have answered
+    (`registry.RecordShadow`, the table `past_shadow`), which your answer settles. While more than 1 of the
+    answerer's last 10 settled outcomes missed (an override, or a shadow answer yours differs from:
+    `registry.PastOutcomes`), on falls back to shadow by itself: an event of the factory's own says so once
+    (`past_answers`), the screen's title line says `past answers: shadow`, and it is on again, with an event, once at
+    most 1 of its last 10 would have missed, so its shadow answers bring it back.
+  - *Migration 0012*: `questions.answered_by` ('' or 'past') and `questions.cite_id` (the cited question's id, kept
+    after an override), `question_answers.answered_by` (`by` is an SQL keyword), and the table `past_shadow`
+    (question, label, cite, time: what a shadow turn would have answered, no answer the question had, so not a
+    history row). Every older answer is yours with no cite. magnum's read of the factory registry selects its columns
+    by name and needs nothing.
+  - Nothing on this path is macOS-only (no Keychain, no osascript, no zsh): the corpus is a JSON file the factory
+    writes with Go, under the state directory.
+  Rejected: an answer that stays open until you confirm it (it saves waiting, not questions, and the provisional pass
+  never fired); the alert at once with the answerer racing you (fewer pings, and batches wait 28 minutes anyway);
+  rules the agent writes as a source (one wrong rule changes every later answer; your standing decisions file is
+  slice 2); another task's answer settling a product question; your Claude Code transcripts as a source (mostly
+  code questions); a fall back that waits for you to lift it (its shadow answers say when it is right again).
+  Tests, failing first (none compiles on the base): `TestAQuestionYourAnswerDecidesIsAnsweredWithItsCitation`,
+  `TestTheGateHoldsTheAlertWhileTheAnswererRuns`, `TestTheNeverListAsksWithoutATurn`,
+  `TestABadCiteQuoteOwnWordsOrAskIsRefused`, `TestCitedAnswersThatDisagreeAsk`,
+  `TestTheCorpusHoldsOnlyYourNewestAnswers`, `TestAnOverrideInCodingAmendsThenReachesTheWriter`,
+  `TestAnOverridePastCodingGoesBackToCoding`, `TestAnOverrideToTheRecommendedOptionIsAChange`,
+  `TestAnOverrideBarsItsCite`, `TestTheReadyCardListsAnswersGivenForYou`, `TestShadowRecordsAndAnswersNothing`,
+  `TestOffRunsNoTurn`, `TestTooManyOverridesFallBackToShadow`,
+  `TestTheAnswererIsNeverCodexAndAnswersMdNamesOtherTasksByPlace`, `TestARestartAsksNothingTwice` and
+  `TestWhatTheAnswererLeavesOpenGoesOnAsBefore` in internal/factory; `TestAnAnswerFromPastAnswersIsTheAnswerersWithItsCite`,
+  `TestAnOverrideMakesTheAnswerYoursAndKeepsTheCite`, `TestPastOutcomesSettleLiveAndShadowAnswersNewestFirst`,
+  `TestAnswersMarkdownNamesACitedAnswerByPlace` and `TestThePastAnswersMigrationMakesEveryOlderAnswerYours` in
+  internal/factory/registry; `TestStatsKeepTheTakeRateApartFromPastAnswers` in internal/factory/stats;
+  `TestTheCardMarksAPastAnswerAndOOverridesIt` in internal/tui; `TestPastAnswersTakesOnShadowOrOff` in
+  internal/config; `TestFactoryOverrideSendsYourOverride` in internal/cli. The harness keeps `past_answers` off
+  for every other test, which pins today's gate.
 - **A factory task can be stacked on another's branch** (2026-11-25, the operator's request: two tasks of one
   repository that started from the same master commit changed ten of the same files, and a merge of one's head into
   the other's conflicted in two; the factory screen had no way to stack their PRs, and he chose to have the factory

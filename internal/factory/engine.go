@@ -711,6 +711,10 @@ type Engine struct {
 	// guards both.
 	askFails map[int64]error
 	asking   map[int64]bool
+	// pastFell is whether the answerer fell back to shadow at the last look
+	// (past.go: notePastMode says each change once); nil until the first
+	// look reads it from the newest event.
+	pastFell *bool
 
 	// agentRuns are the agents stages' attempts in progress, by task
 	// (runAgents): the loop's own, rebuilt from the registry after a
@@ -1462,6 +1466,7 @@ func (e *Engine) Tick(ctx context.Context) error {
 	}
 	if fresh, err := e.reg.Tasks(ctx); err == nil { // the passes may have raised questions: read again
 		e.formRecommendations(ctx, fresh) // recommend.go: the local review's product questions with no recommendation
+		e.formPastAnswers(ctx, fresh)     // past.go: the answerer's turns in flight, a shadow one beside your alert
 	}
 	e.jiraComments(ctx, tasks) // the Jira comment of each task's milestone, in shadow: a file in its folder
 	e.trackJira(ctx, tasks)    // a batch off the loop reads the issues, with what the intake's tries left of the tick's Jira budget

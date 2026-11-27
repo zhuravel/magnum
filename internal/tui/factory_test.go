@@ -116,6 +116,7 @@ type fakeFactoryActions struct {
 	openPRs   []string        // the PRs OpenPR stepped into magnum's pane of
 	acceptsQA []int64         // the tasks AcceptQA was asked for
 	finishes  []int64         // the tasks FinishReview was asked for
+	overrides []string        // the overrides: "<task> <revision>.<question from 1> <answer>"
 	stacks    []factoryStackCall
 	rates     []factoryRateCall // Rate's calls
 	plans     []string          // the PRs MergeParentPlan was asked for
@@ -325,6 +326,13 @@ func (a *fakeFactoryActions) AcceptQA(_ context.Context, task int64) (ActionResu
 	return ActionResult{Text: "it goes on; QA lets 1 defect the writer declined pass"}, nil
 }
 
+func (a *fakeFactoryActions) Override(_ context.Context, task int64, rev, idx int, answer string) (ActionResult, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.overrides = append(a.overrides, fmt.Sprintf("%d %d.%d %s", task, rev, idx+1, answer))
+	return ActionResult{Text: "you overrode the answer; the judge amends the report, then the writer follows it"}, nil
+}
+
 func (a *fakeFactoryActions) FinishReview(_ context.Context, task int64) (ActionResult, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -355,7 +363,7 @@ func (a *fakeFactoryActions) calls() int {
 	defer a.mu.Unlock()
 	return len(a.starts) + len(a.answers) + len(a.decides) + len(a.stops) + len(a.retries) + len(a.acceptsQA) + len(a.finishes) +
 		len(a.fixes) + len(a.fixOffs) + len(a.aborts) + len(a.prActs) + len(a.rates) + len(a.ciFixes) + len(a.callPosts) + len(a.dones) +
-		len(a.stacks)
+		len(a.overrides) + len(a.stacks)
 }
 
 // testClock is the screen's clock in tests: fixed until a test moves it.

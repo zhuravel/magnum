@@ -1274,6 +1274,7 @@ func newHarness(t *testing.T, edit ...func(d *Deps)) *harness {
 	clock := storetest.NewClock(t0)
 	reg := registrytest.OpenWith(t, registry.Options{Clock: clock.Now})
 	cfg := config.Defaults()
+	cfg.Factory.PastAnswers = config.FactoryPastOff // the answerer from your past answers: its own tests turn it on (past_test.go)
 	h := &harness{t: t, ctx: t.Context(), clock: clock, reg: reg, cfg: cfg, rt: &fakeRuntime{cfg: cfg, reg: reg}, copies: &fakeCopies{},
 		layout: paths.Layout{Home: t.TempDir()}, codex: &codexGauge{}}
 	d := Deps{Config: cfg, Layout: h.layout, Registry: reg, Runtime: h.rt, Copies: h.copies, Clock: clock.Now,

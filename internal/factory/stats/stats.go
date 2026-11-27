@@ -262,6 +262,9 @@ type Report struct {
 	// recorded): your explicit signals, from the registry's records.
 	Take    *TakeTotals
 	Ratings *RatingTotals
+	// Past counts the answers the answerer gave from your past answers, kept
+	// and overridden (nil when none was given), apart from Take.
+	Past *PastTotals
 }
 
 // JiraMoves count the factory's plans of the Jira moves of a report's
@@ -436,8 +439,9 @@ func (r Report) MarshalJSON() ([]byte, error) {
 		Quality        *QualityTotals `json:"quality,omitempty"`
 		JiraMoves      *JiraMoves     `json:"jira_moves,omitempty"`
 		Take           *TakeTotals    `json:"take,omitempty"`
+		Past           *PastTotals    `json:"past_answers,omitempty"`
 		Ratings        *RatingTotals  `json:"ratings,omitempty"`
-	}{since, nonNilTasks(r.Tasks), r.Baseline, byHand, r.FixLoopsUnread, r.Quality(), r.JiraMoves, r.Take, r.Ratings})
+	}{since, nonNilTasks(r.Tasks), r.Baseline, byHand, r.FixLoopsUnread, r.Quality(), r.JiraMoves, r.Take, r.Past, r.Ratings})
 }
 
 // QualityTotals are the quality numbers over a report's tasks with a PR:
@@ -554,7 +558,7 @@ func ComputeAt(ctx context.Context, reg *registry.Registry, since, now time.Time
 		rep.Tasks = append(rep.Tasks, ts)
 		ids[t.ID] = true
 	}
-	rep.Take, rep.Ratings = sig.totals()
+	rep.Take, rep.Past, rep.Ratings = sig.totals()
 	plans, err := reg.JiraPlans(ctx)
 	if err != nil {
 		return Report{}, err
@@ -873,7 +877,8 @@ func sourcesOf(q registry.Question, relays map[string]bool) []string {
 }
 
 // answeredBatches counts the answered batches of questions: one for each
-// revision with an answered question, however many submissions answered it.
+// revision with a question you answered (an answer the answerer gave from
+// your past answers is none), however many submissions answered it.
 // The time is the operator's on them: for each such revision, from the first
 // time its questions were shown to the first answer, at most cardCap (a
 // revision never shown has no time to measure).
@@ -881,7 +886,7 @@ func answeredBatches(qs []registry.Question) (batches int, onCards time.Duration
 	type revision struct{ shown, answered time.Time }
 	byRevision := map[int]*revision{}
 	for _, q := range qs {
-		if q.State != registry.QuestionAnswered || q.Answered.IsZero() {
+		if q.State != registry.QuestionAnswered || q.Answered.IsZero() || q.FromPast() { // the answerer's answer is no batch of yours
 			continue
 		}
 		rv := byRevision[q.Revision]
@@ -992,6 +997,7 @@ func (r Report) Markdown() string {
 	r.fixLoopsMarkdown(&b)
 	r.qualityMarkdown(&b)
 	r.takeMarkdown(&b)
+	r.pastMarkdown(&b)
 	r.ratingsMarkdown(&b)
 	r.jiraMovesMarkdown(&b)
 	b.WriteString("\n## Against the baseline\n\n")

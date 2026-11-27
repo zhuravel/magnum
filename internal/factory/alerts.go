@@ -66,8 +66,14 @@ const (
 	alertDropped = "alert_dropped"
 )
 
-// alertKinds are the events `!` lists: the alerts and their delivery.
-var alertKinds = []string{"alert", alertToast, alertHeld, alertDropped}
+// alertQuiet is a quiet alert: news `!` lists with the alerts that never
+// toasts, since its task does not wait on you (a batch the answerer
+// answered whole from your past answers: past.go).
+const alertQuiet = "alert_quiet"
+
+// alertKinds are the events `!` lists: the alerts and their delivery, and
+// the quiet alerts.
+var alertKinds = []string{"alert", alertToast, alertHeld, alertDropped, alertQuiet}
 
 const (
 	// alertMerge is how long the first alert waits for others to merge

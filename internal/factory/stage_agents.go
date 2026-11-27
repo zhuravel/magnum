@@ -134,11 +134,13 @@ type PromptData struct {
 	// configured ({files} and {base} in them): the writer's prompts name them
 	// for the writer to run before its turn ends; none without them.
 	Checks []string
-	// Changed names, in the judge's amend turn (AmendPrompt), the questions
-	// coding went on the recommended answer of and you answered otherwise
-	// ("question 1 of revision 2 (asked by fx-critic)", by their place in
-	// answers.md): coding began, and the writer follows the amended report
-	// next. "" in any other turn, and for an amend before coding.
+	// Changed names, in the judge's amend turn (AmendPrompt), what coding
+	// went on that you answered otherwise: the recommended answer of a
+	// question, or the answer the factory gave from your past answers to
+	// one, by its place in answers.md ("the recommended answer of question 1
+	// of revision 2 (asked by fx-critic)": changedBegan): coding began, and
+	// the writer follows the amended report next. "" in any other turn, and
+	// for an amend before coding.
 	Changed string
 	// LastFix is set in the local review's fix turn (factory-review-fix.md)
 	// whose fix passes the stage with no review round after it: a stop at
@@ -186,6 +188,11 @@ type PromptData struct {
 	// (RecommendPrompt), the questions it gets and the file it writes, in
 	// TaskDir; "" in any other turn.
 	Recommend, Recommendations string
+	// PastQuestions, PastAnswers and PastDecisions are, in the answerer's
+	// turn of the questions gate (AnswerPrompt), the questions it gets,
+	// your past answers it may cite and the file it writes, in TaskDir; ""
+	// in any other turn. The answerer reads those two files alone.
+	PastQuestions, PastAnswers, PastDecisions string
 }
 
 // agentsRun is what the loop knows of a task's agents stage attempt.
@@ -2343,13 +2350,16 @@ func (e *Engine) promptData(ctx context.Context, t registry.Task, st config.Fact
 	if st.Prompt == RecommendPrompt { // recommend.go
 		d.Recommend, d.Recommendations = in(recommendInFile), in(recommendOutFile)
 	}
+	if st.Prompt == AnswerPrompt { // past.go
+		d.PastQuestions, d.PastAnswers, d.PastDecisions = in(pastInFile), in(pastCorpusFile), in(pastOutFile)
+	}
 	if st.Prompt == AmendPrompt {
 		cs, err := e.pendingChanges(ctx, t)
 		if err != nil {
 			e.log.Warn("read the answers that changed the plan after coding began", "task", t.ID, "err", err)
 		}
 		if len(cs) > 0 {
-			d.Changed = changedWhich(cs)
+			d.Changed = changedBegan(cs)
 		}
 	}
 	if st.End == config.FactoryEndFindings {
