@@ -52,15 +52,15 @@ const maxTitle = 256
 // its [[identity]]; MagnumLogins are the logins whose threads magnum's
 // review started (config.Config.MagnumThreadLogins, or for a PR in the
 // registry PRThreadLogins, and the PR's last reviewer), where its reply is
-// a fix reply (RunComment). Hold, asked of such a reply before it goes
-// out (on a dry run too), names what holds it back, each a problem: a fix
-// run in flight on the pull request, whose fixer's pane answers magnum's
-// threads itself; a call the fixer left you to decide in that thread
-// (root: the id of its first comment), which a fix reply would close with
-// no decision; a registry that cannot be read, which leaves both unknown.
-// nil, or no problem, holds nothing back. The CLI reads magnum's registry
-// and the factory's for it (cli/comment_hold.go). DryRun reads and checks
-// everything and posts nothing.
+// a fix reply (RunComment). Hold, asked of such a reply of text in the
+// thread whose first comment is root before it goes out (on a dry run
+// too), names what holds it back (problems: a fix run in flight on the
+// pull request, whose fixer's pane answers magnum's threads itself; a
+// registry that cannot be read, which leaves that unknown) and what the
+// output says of it (notes: the fixer's open choice in that thread, which
+// the reply answers). nil holds nothing back and says nothing. The CLI
+// reads magnum's registry and the factory's for it (cli/comment_hold.go).
+// DryRun reads and checks everything and posts nothing.
 type CommentOptions struct {
 	Owner, Repo    string
 	Number         int
@@ -70,7 +70,7 @@ type CommentOptions struct {
 	Login          string
 	Identity       string
 	MagnumLogins   []string
-	Hold           func(ctx context.Context, root int64) []string
+	Hold           func(ctx context.Context, root int64, text string) (problems, notes []string)
 	DryRun         bool
 }
 
@@ -227,8 +227,10 @@ type ReviewRequestPart struct {
 // CommentOutcome is what RunComment printed: a status (StatusPosted,
 // StatusAlreadyPosted, StatusDryRun, StatusInvalid or StatusError), the
 // pull request, the identity and the login it posts as, and each part
-// done, found done or planned. Event is the CLI's note of a registry
-// record it could not write.
+// done, found done or planned. Notes are what the line says of the
+// comment beside it (CommentOptions.Hold's: the fixer's open choice a fix
+// reply answers). Event is the CLI's note of a registry record it could
+// not write.
 type CommentOutcome struct {
 	Status         string             `json:"status"`
 	Message        string             `json:"message,omitempty"`
@@ -237,6 +239,7 @@ type CommentOutcome struct {
 	Identity       string             `json:"identity,omitempty"`
 	As             string             `json:"as,omitempty"`
 	Comment        *CommentPart       `json:"comment,omitempty"`
+	Notes          []string           `json:"notes,omitempty"`
 	Title          *TitlePart         `json:"title,omitempty"`
 	ReviewRequests *ReviewRequestPart `json:"review_requests,omitempty"`
 	Event          string             `json:"event,omitempty"`
@@ -256,7 +259,8 @@ func (o CommentOutcome) ExitCode() int {
 	return 1
 }
 
-// parts says each part of o in a few words (ids and links, no text).
+// parts says each part of o in a few words (ids and links, no text), the
+// comment's notes after it.
 func (o CommentOutcome) parts() []string {
 	var out []string
 	if c := o.Comment; c != nil {
@@ -282,6 +286,7 @@ func (o CommentOutcome) parts() []string {
 		case c.ID != 0:
 			out = append(out, "posted "+where+": "+c.URL)
 		}
+		out = append(out, o.Notes...)
 	}
 	if t := o.Title; t != nil {
 		switch {
@@ -344,7 +349,8 @@ func (o CommentOutcome) Summary() string {
 // magnum marker, a local path, too long once marked with the longer
 // comment marker), the pull request (its author is never asked for a
 // review), the comment id (one of this pull request's), and for a fix
-// reply what o.Hold says holds it back. A comment the same as one of the
+// reply what o.Hold says holds it back (its notes go into the outcome's
+// Notes, said with the comment). A comment the same as one of the
 // App's already there with nobody else's after it (postedLast; on the
 // conversation nobody else's review either, reviewedSince; in magnum's
 // thread fix-reply's with the same words as the PR's author too) is not
@@ -398,12 +404,13 @@ func RunComment(ctx context.Context, gh CommentGitHub, o CommentOptions, text []
 	}
 	body := signedBody(string(text), CommentMarker)
 	var target signedTarget
-	fix := false
+	var plan replyPlan // a reply's
 	if hasText {
 		var found []string
 		var err error
 		if o.ReplyTo != 0 {
-			target, body, fix, found, err = o.replyTarget(ctx, gh, string(text), pull)
+			plan, err = o.replyTarget(ctx, gh, string(text), pull)
+			target, body, found = plan.target, plan.body, plan.problems
 		} else {
 			target, found, err = findSigned(ctx, gh, o.Owner, o.Repo, o.Number, 0, true, body, o.mine)
 		}
@@ -433,7 +440,8 @@ func RunComment(ctx context.Context, gh CommentGitHub, o CommentOptions, text []
 		if o.ReplyTo != 0 {
 			kind = PostReply
 		}
-		out.Comment = &CommentPart{Kind: kind, Thread: target.Thread, Planned: o.DryRun, Fix: fix}
+		out.Comment = &CommentPart{Kind: kind, Thread: target.Thread, Planned: o.DryRun, Fix: plan.fix}
+		out.Notes = plan.notes
 		if a := target.Already; a != nil {
 			out.Comment.ID, out.Comment.URL, out.Comment.Already = a.ID, a.URL, true
 			if !o.mine(a.Author) {
@@ -597,42 +605,52 @@ func (o CommentOptions) magnumThread(thread []github.ThreadComment) bool {
 	return slices.ContainsFunc(o.MagnumLogins, func(l string) bool { return github.SameAccount(l, by) })
 }
 
+// replyPlan is a reply as replyTarget reads it: where it goes (target), its
+// signed body, whether it is a fix reply, the problems that hold it back
+// and the notes the line says of it.
+type replyPlan struct {
+	target   signedTarget
+	body     string
+	fix      bool
+	problems []string
+	notes    []string
+}
+
 // replyTarget reads where o's reply of text goes: the review thread that
 // holds comment o.ReplyTo, read once (reviewThreadOf). In a thread magnum's
 // review started (magnumThread) the reply is a fix reply (fix true): body
 // is text signed with FixReplyMarker, the same words already there count
 // as the retry's when the App wrote them or, for fix-reply under a gh
 // fixer, the PR's author (read with pull, once, only when such a copy is
-// there), and o.Hold names what holds it back when it would go out (not
-// when it is there already). Anywhere else it is a comment of magnum's
-// own, signed with CommentMarker, and only the App's copies count. A
-// comment that is no review comment of the pull request is a problem; a
-// failed read is err.
-func (o CommentOptions) replyTarget(ctx context.Context, gh CommentGitHub, text string, pull func() (github.Pull, error)) (
-	t signedTarget, body string, fix bool, problems []string, err error) {
+// there), and o.Hold names what holds it back and what to say of it when
+// it would go out (not when it is there already). Anywhere else it is a
+// comment of magnum's own, signed with CommentMarker, and only the App's
+// copies count. A comment that is no review comment of the pull request is
+// a problem; a failed read is err.
+func (o CommentOptions) replyTarget(ctx context.Context, gh CommentGitHub, text string, pull func() (github.Pull, error)) (replyPlan, error) {
 	all, problems, err := reviewThreadOf(ctx, gh, o.Owner, o.Repo, o.Number, o.ReplyTo)
 	if err != nil || len(problems) > 0 {
-		return signedTarget{}, "", false, problems, err
+		return replyPlan{problems: problems}, err
 	}
 	if !o.magnumThread(all) {
-		body = signedBody(text, CommentMarker)
-		return signedIn(all, body, o.mine), body, false, nil, nil
+		body := signedBody(text, CommentMarker)
+		return replyPlan{target: signedIn(all, body, o.mine), body: body}, nil
 	}
-	body = signedBody(text, FixReplyMarker)
-	t = signedIn(all, body, o.mine)
-	if t.Other != nil {
+	p := replyPlan{body: signedBody(text, FixReplyMarker), fix: true}
+	p.target = signedIn(all, p.body, o.mine)
+	if p.target.Other != nil {
 		pr, err := pull()
 		if err != nil {
-			return signedTarget{}, "", true, nil, err
+			return replyPlan{}, err
 		}
-		if pr.Author != "" && github.SameAccount(t.Other.Author, pr.Author) {
-			t = signedIn(all, body, func(a string) bool { return o.mine(a) || github.SameAccount(a, pr.Author) })
+		if pr.Author != "" && github.SameAccount(p.target.Other.Author, pr.Author) {
+			p.target = signedIn(all, p.body, func(a string) bool { return o.mine(a) || github.SameAccount(a, pr.Author) })
 		}
 	}
-	if t.Already == nil && o.Hold != nil {
-		problems = o.Hold(ctx, t.Thread)
+	if p.target.Already == nil && o.Hold != nil {
+		p.problems, p.notes = o.Hold(ctx, p.target.Thread, text)
 	}
-	return t, body, true, problems, nil
+	return p, nil
 }
 
 // uniqueLogins is logins trimmed, each once (any case), in order.

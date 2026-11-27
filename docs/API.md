@@ -33628,7 +33628,7 @@ type CommentOptions struct {
 	Login          string
 	Identity       string
 	MagnumLogins   []string
-	Hold           func(ctx context.Context, root int64) []string
+	Hold           func(ctx context.Context, root int64, text string) (problems, notes []string)
 	DryRun         bool
 }
     CommentOptions name what `magnum comment` does on a pull request:
@@ -33639,14 +33639,14 @@ type CommentOptions struct {
     [[identity]]; MagnumLogins are the logins whose threads magnum's review
     started (config.Config.MagnumThreadLogins, or for a PR in the registry
     PRThreadLogins, and the PR's last reviewer), where its reply is a fix reply
-    (RunComment). Hold, asked of such a reply before it goes out (on a dry run
-    too), names what holds it back, each a problem: a fix run in flight on the
-    pull request, whose fixer's pane answers magnum's threads itself; a call the
-    fixer left you to decide in that thread (root: the id of its first comment),
-    which a fix reply would close with no decision; a registry that cannot be
-    read, which leaves both unknown. nil, or no problem, holds nothing back. The
-    CLI reads magnum's registry and the factory's for it (cli/comment_hold.go).
-    DryRun reads and checks everything and posts nothing.
+    (RunComment). Hold, asked of such a reply of text in the thread whose first
+    comment is root before it goes out (on a dry run too), names what holds
+    it back (problems: a fix run in flight on the pull request, whose fixer's
+    pane answers magnum's threads itself; a registry that cannot be read, which
+    leaves that unknown) and what the output says of it (notes: the fixer's open
+    choice in that thread, which the reply answers). nil holds nothing back
+    and says nothing. The CLI reads magnum's registry and the factory's for it
+    (cli/comment_hold.go). DryRun reads and checks everything and posts nothing.
 
 func (o CommentOptions) Check() (out CommentOutcome, ok bool)
     Check is the outcome RunComment refuses o with (ok false) before it reads
@@ -33668,6 +33668,7 @@ type CommentOutcome struct {
 	Identity       string             `json:"identity,omitempty"`
 	As             string             `json:"as,omitempty"`
 	Comment        *CommentPart       `json:"comment,omitempty"`
+	Notes          []string           `json:"notes,omitempty"`
 	Title          *TitlePart         `json:"title,omitempty"`
 	ReviewRequests *ReviewRequestPart `json:"review_requests,omitempty"`
 	Event          string             `json:"event,omitempty"`
@@ -33675,8 +33676,9 @@ type CommentOutcome struct {
     CommentOutcome is what RunComment printed: a status (StatusPosted,
     StatusAlreadyPosted, StatusDryRun, StatusInvalid or StatusError), the
     pull request, the identity and the login it posts as, and each part done,
-    found done or planned. Event is the CLI's note of a registry record it could
-    not write.
+    found done or planned. Notes are what the line says of the comment beside
+    it (CommentOptions.Hold's: the fixer's open choice a fix reply answers).
+    Event is the CLI's note of a registry record it could not write.
 
 func RunComment(ctx context.Context, gh CommentGitHub, o CommentOptions, text []byte, onPosted func(Posted)) CommentOutcome
     RunComment does what o names on its pull request as the App o.Login (gh
@@ -33691,18 +33693,19 @@ func RunComment(ctx context.Context, gh CommentGitHub, o CommentOptions, text []
     (fix-reply's rules: empty, a magnum marker, a local path, too long once
     marked with the longer comment marker), the pull request (its author is
     never asked for a review), the comment id (one of this pull request's),
-    and for a fix reply what o.Hold says holds it back. A comment the same as
-    one of the App's already there with nobody else's after it (postedLast;
-    on the conversation nobody else's review either, reviewedSince; in magnum's
-    thread fix-reply's with the same words as the PR's author too) is not
-    posted again, a title already so is not sent, and a login asked already
-    is skipped, so after an unclear failure the same line runs again safely.
-    GitHub must show the App as each comment's author: another account there
-    is StatusInvalid (otherAuthor) and nothing more goes out, and the newest
-    copy of the same comment found by another account is StatusInvalid before
-    the first write (alreadyByOther). onPosted (nil: none) hears of each post,
-    with the author GitHub showed when it is not the App, and of a comment of
-    the App's found already there.
+    and for a fix reply what o.Hold says holds it back (its notes go into the
+    outcome's Notes, said with the comment). A comment the same as one of
+    the App's already there with nobody else's after it (postedLast; on the
+    conversation nobody else's review either, reviewedSince; in magnum's thread
+    fix-reply's with the same words as the PR's author too) is not posted again,
+    a title already so is not sent, and a login asked already is skipped, so
+    after an unclear failure the same line runs again safely. GitHub must show
+    the App as each comment's author: another account there is StatusInvalid
+    (otherAuthor) and nothing more goes out, and the newest copy of the same
+    comment found by another account is StatusInvalid before the first write
+    (alreadyByOther). onPosted (nil: none) hears of each post, with the author
+    GitHub showed when it is not the App, and of a comment of the App's found
+    already there.
 
 func (o CommentOutcome) ExitCode() int
     ExitCode is 0 when everything is on GitHub (posted, already there) or a dry

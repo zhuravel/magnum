@@ -2,8 +2,10 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +15,7 @@ import (
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/factory/registry/registrytest"
 	"github.com/zhuravel/magnum/internal/fixwork"
+	"github.com/zhuravel/magnum/internal/postreview"
 	"github.com/zhuravel/magnum/internal/store"
 )
 
@@ -190,23 +193,58 @@ func TestCommentRefusesAFixReplyWhenARegistryCannotBeRead(t *testing.T) {
 	}
 }
 
-// A thread in which the fixer left you a call to decide holds the fix
-// reply back: a fix-marked reply after the call closes it with no decision
-// of yours (fixwork.CallOpen), so no fixer would build it. The refusal
-// names what decides it (`magnum fix --decide`, the factory screen's call
-// card), whose fixer then builds the decision and answers the thread: one
-// answer there. The call comes from the PR's attention on magnum's row
-// (magnum's loop or the factory's raised it) or from the attention the
-// factory's loop keeps itself. A call in another thread, and a call that
-// asks for this very reply (a fix the fixer could not answer), hold
-// nothing. With the rule cut, the reply closed the call.
-func TestCommentRefusesAFixReplyInAThreadWithTheFixersOpenCall(t *testing.T) {
+// wantNotes runs a fix reply of text in magnum's thread 31, as a dry run
+// and then posted, and wants each to go out (exit 0) with notes (none:
+// nil) in the JSON and on stderr.
+func (h *commentHarness) wantNotes(t *testing.T, text string, notes []string) {
+	t.Helper()
+	for _, dry := range []bool{true, false} {
+		args, status := []string{"talkable/talkable#5", "--reply-to", "31"}, "posted"
+		if dry {
+			args, status = append(args, "--dry-run"), "dry_run"
+		}
+		code, got := h.exec(text, args...)
+		var said []string
+		if raw, ok := got["notes"].([]any); ok {
+			for _, n := range raw {
+				said = append(said, fmt.Sprint(n))
+			}
+		}
+		if code != 0 || got["status"] != status || !slices.Equal(said, notes) {
+			t.Errorf("dry run %v: exit %d, stdout %s; want %s with notes %q", dry, code, h.out, status, notes)
+		}
+		for _, n := range notes {
+			if !strings.Contains(h.errb.String(), n) {
+				t.Errorf("dry run %v: stderr %q lacks the note", dry, h.errb)
+			}
+		}
+	}
+	if len(h.sent[31]) != 1 || !strings.HasSuffix(fmt.Sprint(h.sent[31][0]["body"]), postreview.FixReplyMarker) {
+		t.Errorf("sent %v, want the one fix reply", h.sent[31])
+	}
+}
+
+// A thread in which the fixer left you a call to decide holds nothing back
+// (the operator's decision, 2026-11-27): the chat's reply, made with your
+// approval, is your decision. Its fix marker closes the call
+// (fixwork.CallOpen), so no fixer builds a choice after it, and the dry run
+// and the post say so, with the call's own words: the change the reply
+// names must be on the branch already. A declined call answered "won't
+// fix" or "not a bug" gets the very answer it asks for, and nothing is
+// said; answered with a fix, it is said. The call comes from the PR's
+// attention on magnum's row (magnum's loop or the factory's raised it) or
+// from the attention the factory's loop keeps itself. A call in another
+// thread, and a call that asks for this very reply (a fix the fixer could
+// not answer), say nothing. Before, each call refused the reply and sent
+// the chat session to `magnum fix --decide`, which posts as you.
+func TestCommentAFixReplyAnswersTheFixersOpenChoice(t *testing.T) {
 	const ref = "talkable/talkable#5"
 	url := func(id string) string { return "https://github.com/talkable/talkable/pull/5#discussion_r" + id }
 	report := "/state/reviews/talkable/talkable/5/fix-report.md"
-	decide := func(thread string) attention.FixCall {
+	choice := func(thread string) attention.FixCall {
 		return attention.AuthorsCall(thread, url(thread), "P2", "app/x.rb:12", ref, true)
 	}
+	declined := attention.DeclinedCall("31", url("31"), "P1", "app/y.rb:7", ref, true)
 	msg := func(calls ...attention.FixCall) string { return attention.FixCallsText(calls, "", report) }
 	needs := func(h *commentHarness, id int64, m string) {
 		t.Helper()
@@ -217,30 +255,32 @@ func TestCommentRefusesAFixReplyInAThreadWithTheFixersOpenCall(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	wantCall := func(names string) string {
-		return "the fixer left you a call to decide in this thread (" + names + " names it): a fix reply here would close it with no decision " +
-			"of yours, so no fixer would build it; nothing posted: decide it with `magnum fix talkable/talkable#5 --decide 31=\"<your choice>\"` " +
-			"(or the factory screen's call card), and the fixer builds your decision and answers the thread"
+	note := func(call string) []string {
+		return []string{"this reply answers the fixer's open choice in this thread (" + call + "): no fixer builds a choice after it, so the " +
+			"change it names must be on the branch already"}
 	}
 
-	h := newCommentHarness(t, nil)
-	needs(h, h.prRow(t, "review-app"), msg(decide("31")))
-	h.wantHeld(t, wantCall("the attention of talkable/talkable#5"))
-
-	for name, m := range map[string]string{
-		"a call in another thread":        msg(decide("41")),
-		"a fix that asks for this answer": msg(attention.FixedCall("31", url("31"), "abc1234def5678", true)),
+	for name, tc := range map[string]struct {
+		attention, text string
+		notes           []string
+	}{
+		"an author's choice":             {msg(choice("31")), "Kept the guard: the spec needs it.", note("decide magnum's P2 on app/x.rb:12")},
+		"a declined call, won't fix":     {msg(declined), "Won't fix: the guard stays for the jobs.", nil},
+		"a declined call, not a bug":     {msg(declined), "Not a bug: the caller checks it.", nil},
+		"a declined call, fixed":         {msg(declined), "Fixed in abc1234.", note("decide magnum's P1 on app/y.rb:7")},
+		"a call in another thread":       {msg(choice("41")), "Kept the guard: the spec needs it.", nil},
+		"a fix that asks for this reply": {msg(attention.FixedCall("31", url("31"), "abc1234def5678", true)), "Fixed in abc1234.", nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newCommentHarness(t, nil)
-			needs(h, h.prRow(t, "review-app"), m)
-			h.wantPosted(t)
+			needs(h, h.prRow(t, "review-app"), tc.attention)
+			h.wantNotes(t, tc.text, tc.notes)
 		})
 	}
 
 	// The attention the factory's loop keeps itself (an ineligible PR of a
 	// manual repository), with magnum's row reviewed.
-	h = newCommentHarness(t, nil)
+	h := newCommentHarness(t, nil)
 	h.prRow(t, "review-app")
 	h.factoryWork(t, registry.PRWorkHeld, time.Time{})
 	dir := h.layout.FactoryPRWork("talkable/talkable", 5)
@@ -248,12 +288,12 @@ func TestCommentRefusesAFixReplyInAThreadWithTheFixersOpenCall(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec, err := json.Marshal(map[string]any{"work": 1, "by": "magnum fix", "ended": "needs_you",
-		"attention": map[string]any{"why": msg(decide("31")), "cause": "needs_you", "at": time.Now().UTC(), "kept": "abc1234def5678"}})
+		"attention": map[string]any{"why": msg(choice("31")), "cause": "needs_you", "at": time.Now().UTC(), "kept": "abc1234def5678"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "loop.json"), rec, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	h.wantHeld(t, wantCall("the attention the factory keeps for talkable/talkable#5"))
+	h.wantNotes(t, "Kept the guard: the spec needs it.", note("decide magnum's P2 on app/x.rb:12"))
 }

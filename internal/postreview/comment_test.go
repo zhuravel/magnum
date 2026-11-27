@@ -145,9 +145,9 @@ func TestCommentEndsTheBodyWithTheCommentMarker(t *testing.T) {
 	w, _ := commentWorld(t)
 	w.threads = []fakeThread{thread(rev(11, "Rename this?"), human(12, "Which name?"))}
 	text := "Renamed to `order_total` in a1b2c3d.\n"
-	noHold := func(context.Context, int64) []string {
+	noHold := func(context.Context, int64, string) ([]string, []string) {
 		t.Error("the hold was asked outside magnum's threads")
-		return nil
+		return nil, nil
 	}
 	o := copts(12)
 	o.Hold = noHold
@@ -271,29 +271,37 @@ func TestCommentRefusesACommentOfAnotherPR(t *testing.T) {
 // decision, 2026-11-26): it goes out as the App, signed with the fix
 // marker and not the comment marker, so every reader takes it as the
 // fixer's answer and the daemon's poll starts a reply round. Before, it
-// was refused. The hold is asked of the thread's first comment before it
-// goes out, and the caller hears of a fix reply.
+// was refused. The hold is asked of the thread's first comment and the
+// reply's text before it goes out, the line says the hold's notes after
+// the reply, and the caller hears of a fix reply.
 func TestCommentRepliesInMagnumsThreadAsAFixReply(t *testing.T) {
 	w, _ := commentWorld(t)
 	w.threads = []fakeThread{
 		thread(bot(11, "**[P2] wrong total**"), human(12, "Is it?")),
 		thread(fakeComment{ID: 21, Author: "old-app", Bot: true, Body: "**[P3] a name**"}),
 	}
+	note := "this reply answers the fixer's open choice in this thread"
 	for id, root := range map[int64]int64{12: 11, 21: 21} {
 		var asked []int64
 		o := copts(id)
-		o.Hold = func(_ context.Context, root int64) []string { asked = append(asked, root); return nil }
 		text := "It is right: the spec covers it (" + strconv.FormatInt(id, 10) + ")."
+		o.Hold = func(_ context.Context, root int64, said string) ([]string, []string) {
+			asked = append(asked, root)
+			if said != text {
+				t.Errorf("the hold was asked of %q, want the reply's text", said)
+			}
+			return nil, []string{note}
+		}
 		out, posted := w.runComment(o, text)
 		if out.Status != StatusPosted || out.ExitCode() != 0 || out.Comment == nil || out.Comment.Kind != PostReply || !out.Comment.Fix ||
-			out.Comment.Thread != root || !slices.Equal(asked, []int64{root}) {
+			out.Comment.Thread != root || !slices.Equal(asked, []int64{root}) || !slices.Equal(out.Notes, []string{note}) {
 			t.Fatalf("comment %d: outcome = %+v (comment %+v), hold asked of %v", id, out, out.Comment, asked)
 		}
 		sent := w.replies[len(w.replies)-1]
 		if want := text + "\n\n" + FixReplyMarker; sent.CommentID != root || sent.Body != want || IsComment(sent.Body) {
 			t.Errorf("comment %d: reply %+v, want %q to comment %d", id, sent, want, root)
 		}
-		if s := out.Summary(); s != "as fixer-app[bot]: posted a fix reply in the thread of comment "+strconv.FormatInt(root, 10)+": "+out.Comment.URL {
+		if s := out.Summary(); s != "as fixer-app[bot]: posted a fix reply in the thread of comment "+strconv.FormatInt(root, 10)+": "+out.Comment.URL+"; "+note {
 			t.Errorf("comment %d: summary = %q", id, s)
 		}
 		if len(posted) != 1 || !posted[0].Fix || posted[0].Thread != root {
@@ -305,11 +313,11 @@ func TestCommentRepliesInMagnumsThreadAsAFixReply(t *testing.T) {
 	}
 }
 
-// What holds a fix reply back (a fix in flight, the fixer's open call in
-// the thread, a registry that cannot be read: the caller's Hold) is a
-// problem, exit 2, with nothing posted, on a dry run too; a title in the
-// same line does not go out either. The reply already there is a retry's,
-// and the hold is not asked.
+// What holds a fix reply back (a fix in flight, a registry that cannot be
+// read: the caller's Hold) is a problem, exit 2, with nothing posted, on a
+// dry run too; a title in the same line does not go out either, and the
+// hold's notes are not said. The reply already there is a retry's, and
+// the hold is not asked.
 func TestCommentHoldsAFixReplyBackAsTheHoldSays(t *testing.T) {
 	w, p := commentWorld(t)
 	w.threads = []fakeThread{thread(bot(11, "**[P2] wrong total**"))}
@@ -318,9 +326,9 @@ func TestCommentHoldsAFixReplyBackAsTheHoldSays(t *testing.T) {
 	for _, dry := range []bool{false, true} {
 		o := copts(11)
 		o.DryRun, o.Title = dry, &title
-		o.Hold = func(context.Context, int64) []string { return []string{held} }
+		o.Hold = func(context.Context, int64, string) ([]string, []string) { return []string{held}, []string{"a note"} }
 		out, posted := w.runComment(o, "It is right.")
-		if out.Status != StatusInvalid || out.ExitCode() != 2 || !slices.Equal(out.Problems, []string{held}) || len(posted) != 0 {
+		if out.Status != StatusInvalid || out.ExitCode() != 2 || !slices.Equal(out.Problems, []string{held}) || len(posted) != 0 || out.Notes != nil {
 			t.Errorf("dry run %v: outcome = %+v, want the hold's problem", dry, out)
 		}
 		if !strings.HasPrefix(out.Summary(), "refused (1 problem); nothing posted: "+held) {
@@ -333,9 +341,9 @@ func TestCommentHoldsAFixReplyBackAsTheHoldSays(t *testing.T) {
 
 	w.threads[0].Comments = append(w.threads[0].Comments, app(12, "It is right.\n\n"+FixReplyMarker))
 	o := copts(11)
-	o.Hold = func(context.Context, int64) []string {
+	o.Hold = func(context.Context, int64, string) ([]string, []string) {
 		t.Error("the hold was asked of a reply already there")
-		return []string{held}
+		return []string{held}, nil
 	}
 	if out, _ := w.runComment(o, "It is right."); out.Status != StatusAlreadyPosted || out.Comment == nil || out.Comment.ID != 12 || !out.Comment.Fix {
 		t.Errorf("already there: outcome = %+v", out)
@@ -361,6 +369,12 @@ func TestCommentDryRunSaysAFixReplyStartsAReplyRound(t *testing.T) {
 	}
 	if w.writes() != 0 || len(posted) != 0 {
 		t.Errorf("a dry run wrote: %d writes, posted %+v", w.writes(), posted)
+	}
+	// The hold's note follows the plan.
+	note := "this reply answers the fixer's open choice in this thread (decide magnum's P2 on app/x.rb:12)"
+	o.Hold = func(context.Context, int64, string) ([]string, []string) { return nil, []string{note} }
+	if out, _ := w.runComment(o, "It is right."); out.Status != StatusDryRun || out.Summary() != want+"; "+note {
+		t.Errorf("with a note: summary = %q", out.Summary())
 	}
 }
 
