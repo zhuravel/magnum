@@ -20937,8 +20937,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
     reviewed head; the same remark polled again starts no second one). It passes on the base, being a guard.
   - Rejected: taking the reply in a thread with an open call as the decision (it is the App's word, and its fix
     marker closes the call, so the fixer would never build it), and posting it beside the call (the call and the
-    reply would contradict each other). Not done: telling the chat's fix reply from the fixer's in the retro
-    (`FixerAuthor` says no person's answer, though you approved it). Tests, failing first:
+    reply would contradict each other). A known gap, left for a later round (the review's finding 4): the retro
+    tags these replies as the fixer's (`learn.fixerReply`: `FixerAuthor`, no person's answer), so it loses the
+    verdicts you approved through a chat session, declines included; telling the chat's fix reply from the
+    fixer's needs a mark the readers do not have yet. Tests, failing first:
     TestCommentRepliesInMagnumsThreadAsAFixReply, TestCommentHoldsAFixReplyBackAsTheHoldSays,
     TestCommentDryRunSaysAFixReplyStartsAReplyRound and TestCommentPostsAFixReplyOnce (internal/postreview);
     TestCommentSignsAReplyInAThreadOfThePRsLastReviewerAsAFixReply,
