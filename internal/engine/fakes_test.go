@@ -78,6 +78,10 @@ type prSpec struct {
 	files          []string
 	filesTruncated bool
 	renamed        bool
+	// changedFiles is the Details' count of the PR's changed files (0 =
+	// the PR's number); additions their added lines (0 = ten times it).
+	changedFiles int
+	additions    int
 	// activity is the Details' activity time (zero = GitHub returned no
 	// timeline).
 	activity time.Time
@@ -907,7 +911,7 @@ func (g *fakeGH) Details(ctx context.Context, owner, repo string, numbers []int)
 				HeadRefName: "feature", BaseRefName: specBase(p), State: "OPEN", IsDraft: p.draft, IsCrossRepository: p.fork,
 				HeadRefOid: p.head, BaseRefOid: cmp.Or(g.baseOid, fakeBaseOid), Assignees: append([]string{}, p.assignees...),
 				ReviewRequests: []github.Reviewer{}, LatestReviews: append([]github.LatestReview{}, p.reviews...),
-				Additions: 10 * n, Deletions: n, ChangedFiles: n, Commits: 1,
+				Additions: cmp.Or(p.additions, 10*n), Deletions: n, ChangedFiles: cmp.Or(p.changedFiles, n), Commits: 1,
 				CI: github.CIRollup{SHA: p.head, State: p.ci, Total: len(p.checks), Complete: true, Checks: append([]github.Check{}, p.checks...),
 					Counts: specCounts(p)}}
 			if p.noBaseOid {

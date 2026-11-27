@@ -98,7 +98,10 @@ func (e *Engine) poll(ctx context.Context) error {
 // and the kick a request sends cannot cut it short. The poll calls it where
 // it holds no PR row it decides on afterwards: before each GitHub read of
 // the radar (its pages included), the CI rollups and the Details
-// (betweenCalls), before each repository and before each PR it applies. So
+// (betweenCalls), before each page of a PR's whole file list and its head
+// (withWholeFiles, betweenCalls: before the PR's upsert, which reads the
+// row afresh, as during the Details), before each repository and before
+// each PR it applies. So
 // a request waits for one GitHub call, the daemon stays the only writer of
 // the PR and slot rows a request changes, and the order of requests holds.
 // A nested call (a handler reading GitHub) does nothing.
@@ -272,7 +275,9 @@ func (e *Engine) pollRepo(ctx context.Context, w config.Watch, gh GitHub, rr git
 	// its upserts read.
 	awaited := e.awaitCIRuns(e.betweenCalls(ctx), w, full, rr.PRs, byNode, now) // fix_open_ci.go
 	held := e.heldMergesIn(ctx, repo)                                           // fix_held_merge.go: their base's tip is in the Details alone
-	details, needed := e.fetchDetails(e.betweenCalls(ctx), gh, repo.ID, full, rr.PRs, byNode, withHeld(awaited, held))
+	e.seedWholeRetry(ctx, repo, stored)                                         // whole_files.go: a restart's first poll of the repository
+	always := e.withWholeDue(withHeld(awaited, held), full, rr.PRs, now)        // whole_files.go: the whole file lists read again
+	details, needed := e.fetchDetails(e.betweenCalls(ctx), gh, repo.ID, full, rr.PRs, byNode, always)
 	errs, inRadar := e.applyRadarPRs(ctx, w, gh, repo, rr.PRs, byNode, details, needed, firstSync, now)
 
 	var missing []store.PR
@@ -322,9 +327,12 @@ func (e *Engine) pollRows(ctx context.Context, repoID int64, radar []github.PRRa
 // the file list an earlier build kept lacks (withRenamedFrom). "3"
 // (2026-11-10): the base branch each list was read against
 // (store.PRFiles.BaseRef), which the gate of a retargeted PR's standing
-// approval waits for (baseGateRefusal). Bump it only for such a change:
-// each bump costs one Details batch per repository.
-const detailsEpoch = "3"
+// approval waits for (baseGateRefusal). "4" (2026-11-26): every file of a
+// head whose Details' list GitHub cut at 100 (withWholeFiles), so a head an
+// earlier build refused as one of more files than GitHub lists
+// (too_many_files) is weighed again on its whole list. Bump it only for
+// such a change: each bump costs one Details batch per repository.
+const detailsEpoch = "4"
 
 // kvRepoDetailsEpoch holds the detailsEpoch of the last poll of the
 // repository that read the Details of every open PR magnum reviewed at its
@@ -342,7 +350,9 @@ func kvRepoDetailsEpoch(repoID int64) string { return fmt.Sprintf("repo.%d.detai
 // as it was. A PR whose start of the CI workflow waits for its run
 // (awaited, awaitCIRuns) has its checks fetched on every poll, whatever
 // the rollup says, and so has a PR whose merge of the parent magnum holds
-// for your y (withHeld), whose base's tip only the Details name. Until a poll of the repository on this build read them
+// for your y (withHeld), whose base's tip only the Details name, and a PR
+// whose whole file list the poll reads again at this one (withWholeDue),
+// whose read needs the Details. Until a poll of the repository on this build read them
 // (kvRepoDetailsEpoch), every open PR magnum reviewed at its head is
 // fetched too.
 func (e *Engine) fetchDetails(ctx context.Context, gh GitHub, repoID int64, full string, prs []github.PRRadar, byNode map[string]store.PR, awaited map[int]bool) (map[int]github.PRDetails, map[int]bool) {
@@ -399,7 +409,7 @@ func (e *Engine) applyRadarPRs(ctx context.Context, w config.Watch, gh GitHub, r
 	full := repo.FullName()
 	selfLogins := e.watchLogins(w)
 	compares := maxComparesPerRepo
-	fileFetches := maxFileFetchesPerRepo
+	fileCalls := maxFileCallsPerRepo
 	var errs []error
 	inRadar := map[string]bool{}
 	for _, p := range prs {
@@ -435,7 +445,7 @@ func (e *Engine) applyRadarPRs(ctx context.Context, w config.Watch, gh GitHub, r
 			if exists {
 				known = cur.ID
 			}
-			renamed = e.withRenamedFrom(ctx, gh, repo, known, d, &in, &fileFetches) // renamed_files.go
+			renamed = e.withRESTFiles(ctx, gh, repo, known, d, &in, &fileCalls) // whole_files.go
 		}
 		if !exists {
 			in.InitialState = store.PRBaseline
@@ -454,7 +464,7 @@ func (e *Engine) applyRadarPRs(ctx context.Context, w config.Watch, gh GitHub, r
 			continue
 		}
 		e.keepRenamedFiles(ctx, res.PR.ID, renamed)
-		if !firstSync && e.wantsFiles(ctx, w, res, now) && e.fetchChangedFiles(ctx, gh, w, repo, res.PR, &fileFetches) {
+		if !firstSync && e.wantsFiles(ctx, w, res, now) && e.fetchChangedFiles(ctx, gh, w, repo, res.PR, &fileCalls) {
 			res.Changed = true // a fresh file list: classify again (skip_paths)
 		}
 		// A review request, or a draft marked ready, is recorded before the

@@ -21081,6 +21081,263 @@ skill versions); people add theirs to the sections before it, at the end of the 
   checkout's lint held the lock; with it on, the ratchet waited for the full lint and both ended 0. Not
   tested in Go: a golangci-lint setting has no Go test, and a test of the lock would race other checkouts'
   runs. README and AGENTS.md's Gate section follow. No migration, no new dependency.
+- **A PR of more than 100 files is read whole** (2026-11-26; amends "The judge knows the related PRs", whose
+  cost note of 2026-10-06 left a longer list cut). The operator asked why a colleague's PR of 127 changed files
+  with a clean review was not approved: Magnum refused it for good, "Magnum cannot tell whether it changes the
+  review agents' instructions or hooks, or its own workflows or actions: it changes more than the 100 files
+  GitHub listed" (`too_many_files`). The Details read one page of 100 files, and that entry read no second page
+  because a GraphQL page per head would cost a point each: a cost choice, not a safety rule. Asked, the operator
+  chose to read the whole list, so a large PR is approved when none of its files touches its workflows or the
+  agents' config, and a PR past GitHub's own REST limit stays "approve by hand".
+  - Where and when: in the poll, inline, when it reads the Details of a head whose list GitHub cut
+    (`FilesComplete` false), before the PR's upsert (`withRESTFiles`, `withWholeFiles` in
+    `internal/engine/whole_files.go`), so the registry's list (`pr_files`) is whole before the PR is queued and
+    before a dispatch decides on it. Through REST as the identity that polls: `github.Client.ListFilesAt` reads
+    `pulls/{n}/files?per_page=100` page by page, the pages the Details' count of files needs and the one that
+    shows the list ends (`PullFilesPages`, at most `PullFilesMaxPages`, 30), a rename by both its names as
+    `ListFiles` gives them, then the PR (`PullSHAs`): the pages name no commit, so a head other than the
+    Details' after them fails the read. A head the Details count past 3,000 files (`PullFilesCap`) is not read.
+    Cost: one REST request per 100 files and one for the head, no GraphQL point (3 requests for 127 files, 31
+    for 3,000), counted against the repository's file-list calls per poll (`maxFileCallsPerRepo`, 60; see the
+    bound below). Not off the
+    poll's path: the poll takes seconds already, a large PR is rare and read once per head, and a list read
+    after the poll would let a round dispatched in between say "more files than Magnum can check" under its
+    verdict of a head auto-approval then approves.
+  - The cache: the per-PR record of a head's REST list that the paths renames leave already used
+    (`pr.<id>.renamed_files`, `renamedFiles`), with new fields `whole` and `entries`: the head, base branch,
+    the Details' own 100 it was read for and the files GitHub listed, and every path (the base tip is kept
+    too, but no longer keys it: see the bound below). A later read of the same head's Details (a label, a
+    comment, magnum's own review, a base whose tip moved ahead) takes it without a call while they count as
+    many files as it holds; a new head, a retarget, another count or another Details' 100 reads again. A record
+    without `whole` (the paths renames leave, an earlier build's) never lifts the cut. Not a column of
+    `pr_files`: the poll rewrites that list from each Details read, and the record is what carries the whole
+    list through the rewrite. No migration.
+  - What stays cut: a REST list cut at GitHub's cap (30 full pages), a page that fails, a head that moved
+    while the pages were read, the poll's file reads spent. The Details' cut list stays, and `too_many_files`
+    and its words stand. A failure spends the rest of the poll's file reads and warns once per distinct error
+    (`poll.files_error`).
+  - The retry (fullfiles' review, P2): a read that fails, or that the poll's file reads cannot fit, is kept in
+    memory (`Engine.wholeRetry`: the PR, its head and base branch, the failures in a row, the polls since the
+    last try), and `fetchDetails` reads the Details of a PR whose read is due (`withWholeDue`), as it does those
+    of a PR whose CI run it awaits, so the list is read with them. The backoff, per PR: the next poll after the
+    first failure, then 2, 4, 8 polls (and so on) after the last try, never more than 30 minutes after it
+    (`wholeRetryMax`); a read the file reads put off goes at the next poll. A read that works, the list kept
+    for the head that serves, a new head or base branch (the radar's or the Details'), and a PR the radar no
+    longer lists end it. Before, the only retry was the updatedAt the failure left unnamed, which reads the
+    Details again only when GitHub's updatedAt moves: a failure on the epoch poll, on a read for a CI change or
+    for a moved base tip was never tried again, and one transient error could put the cut 100 in place of a
+    whole list kept and refuse a clean PR for good. That reset is gone, as the retry replaces it (kept, it read
+    the Details at every poll, which the backoff would have read for nothing). A restart empties the retries,
+    and the first poll of each repository after it puts them back (`seedWholeRetry`, since fix round 2: see
+    below).
+  - A failed read never replaces a whole list the registry keeps for the same head with a cut one: the record
+    of the head read whole against the base branch the Details name now (`keptWhole`) stays in place while it
+    holds every path the Details list and at least their count of files (`renamedFiles.covers`, by its
+    `entries` since fix round 2: a merge base that moves can shrink GitHub's list of the head; the kept list
+    holds more, never less, until a read works). One that lacks a path the Details list, or holds fewer files
+    than they count, is no whole list of the head any more, so the cut list stands then.
+  - The readers: every reader of `pr_files` reads the whole list with no change of its own. The auto-approval
+    gates (`changedFilesRefusal`: `workflows` and `agent_config` from every file, `too_many_files` only for a
+    list GitHub cannot give whole), a standing approval's moved head (`movedHeadRefusal`), the judge's
+    approval gates (`filesUnknownShort` only for such a list), the review's approval line and the status
+    comment (by the refusal's class), the needs-you words (`reviseNoApprovalReasons`), the approval hold, the
+    reload check of a running Claude session (`headProbe`: the whole list decides where git did for a cut
+    one), the related PRs (`related.json`), the CI starts and re-runs ("GitHub did not list every file" only
+    for such a list), the staging's migrations before a merge, and the factory's reads of the registry.
+    `skip_paths` keeps its own list (`ListFiles`, at most 300 files): one it cut gives way to the registry's
+    when that one is whole (`pathSkipReason`, `wholeFilesOf`). The launch of a session decides by git in the
+    checkout (`agents`' `checkoutProject`) and never read GitHub's list: a `.claude/` file at any position
+    started the PR's Claude sessions with `--setting-sources user` before this change too.
+  - Heads an earlier build refused: `detailsEpoch` "4". The first poll of each repository on this build reads
+    the Details of every open PR magnum reviewed at its head once, and the whole list of each cut one with
+    them, once per head (the record). The auto-approval pass of the same tick weighs the head with every gate,
+    as any candidate (every reviewer heard, else the completion; the CI gate; GitHub's reviews): a clean list
+    approves and the refusal record goes; a workflow or an agent-config file past the first 100 makes it
+    `workflows` or `agent_config`, with their words and a new event. The gates read the registry on every
+    pass, so nothing but the cut list held such a head; no sweep of the refusal records is needed.
+  - Limits: a review whose line already said "more files than Magnum can check" keeps it (Magnum edits no
+    posted review again), as does one dispatched while the read failed. The head check after the pages
+    catches a push between the Details and the pages, not a push and a force push back to the same head
+    within the read.
+  - Rejected: a second GraphQL page (a query per page, a point each, with no head pinned to it either);
+    reading the list after the poll (a round could dispatch on the cut list); a sweep of the refusal records.
+    No new key.
+  - Tests, failing first. internal/github: TestListFilesAtReadsEveryPageThenTheHead,
+    TestListFilesAtStopsAtGitHubsCap, TestListFilesAtRefusesPagesOfAHeadThatMoved,
+    TestListFilesAtGivesNoListWhenAPageFails. internal/engine: TestAPRPastTheDetailsPageIsApprovedOnItsWholeList
+    (127 files, a clean review: approved, the list read once), TestAFilePastTheDetailsPageRefusesTheHeadInItsOwnClass
+    (a workflow at 115: `workflows`; a `.claude/settings.json` at 120: `agent_config`),
+    TestAListGitHubCannotGiveWholeStaysTooManyFiles (past 3,000, a REST list cut, a page that fails),
+    TestAHeadsWholeListIsReadOnce, TestATooManyFilesRefusalOfAnEarlierBuildIsWeighedAgain (approved when clean,
+    `workflows` with a workflow at 120, also past the record the earlier build kept of the head's renames),
+    TestAClaudeConfigPastTheDetailsPageParksAReloadingSession,
+    TestSkipPathsReadsTheWholeListPastItsOwnCap.
+  - The retry's tests, failing first (internal/engine): TestAWholeReadThatFailsOnTheEpochPollIsReadAgain (a 502 on
+    the epoch poll; the next poll reads it and approves the head), TestAWholeListSurvivesAFailedReadOfTheSameHead
+    (the base moved and took a file; the read fails and the kept list stands, the head is approved, and the next
+    try stores the head's list), TestAWholeReadThatKeepsFailingBacksOff (a 422: reads at polls 1, 2, 4 and 8 of
+    12, one more after 30 minutes, the Details read only for them).
+  - A row pins that a failed read of the head inside `ListFilesAt` gives no list (fullfiles' review, P3-1): with
+    a `PullSHAs` error answered by the pages as the head's list, the whole github package passed.
+    TestListFilesAtGivesNoListWhenTheHeadReadFails: the two pages, then a 502 on the head, and no list. Test only.
+  - Rows pin `skip_paths`' guards on its fallback (fullfiles' review, P3-2): with `wholeFilesOf` taking a cut list,
+    or a list of another head, the whole engine package passed, though README says a list longer than GitHub
+    gives is never skipped. TestSkipPathsNeverSkipsOnACutListOrAnotherHeads: 3,500 files under docs/ (no whole
+    read, the registry's 100 cut) queue the PR; a whole list of t1 skips nothing at t2. Test only.
+  - The bound in calls, the requests and the cache key (fullfiles' review, P3-3). The poll's file budget counted
+    reads, 20 per repository, and a whole read was one of them though it makes up to 31 calls: up to 620
+    sequential gh calls per repository in one poll (60 before). It now counts calls: `maxFileCallsPerRepo`, 60
+    (the 20 reads of up to 3 pages it allowed before), a `ListFiles` read counting its 3 pages
+    (`listFilesCalls`), a whole read its pages and the head (`wholeReadCalls`: `PullFilesPages` of the
+    Details' count, plus 1: 3 for 127 files, 22 for 2,000, 31 for 3,000), and `ListFilesAt` reads no page past
+    the count's (it takes the count; a last page that is full before GitHub's cap is a list longer than the
+    Details count, a failure that is tried again, `wholeMismatch`). So one poll makes at most 60 file-list
+    calls per repository; a whole read that does not fit what is left waits for the next poll (the retry, at
+    once), and a failure spends the rest. The CLI's and the screen's requests are answered between the read's
+    calls (`betweenCalls`, before the PR's upsert, which reads its row afresh, as during the Details read), so
+    a request waits for one GitHub call, not 31. The cached list is keyed on the head, the base branch's name
+    and the Details' 100, no longer the base's tip: GitHub lists a PR's files against the merge base of its
+    head and base (three-dot), which a base whose tip moves ahead leaves in place, so a moved master read a
+    large PR again for nothing; a retarget (a new base name) reads again. (Wrong as first landed: a merge base
+    that moves does not always change the Details' 100; fix round 2 below adds the count of files to the key.)
+    Tests, failing first: TestAFailedWholeReadEndsThePollsFileCalls (the review's M7: with the budget kept on a
+    failure, #3 was read in the poll whose read of #2 failed), TestAPollsWholeReadsStayWithinItsFileCalls (three
+    PRs of 2,000 files: two reads, 44 calls, in the first poll, the third at the next),
+    TestAHeadsWholeListIsReadOnce (now also a base tip that moved: no read; a retarget: a read),
+    TestARequestDuringAWholeReadIsAnsweredBetweenItsCalls (internal/engine), TestListFilesAtReadsNoPagePastTheCount
+    (internal/github). No migration: the record keeps the fields it had.
+  - A row pins that a list the Details gave whole is never read through REST (fullfiles' review, P3-4): with
+    `readsWhole` ignoring `FilesComplete` (every PR's list read whole at every head), the whole engine package
+    passed. TestAListTheDetailsGaveWholeIsNeverReadAgain: a PR of 100 files is approved with no call of a whole
+    read. Test only.
+  - A whole list is cross-checked with the Details (fullfiles' review, P3-5): its completeness rested on "the
+    last page was short" alone, and the union with the Details' 100 hid a short REST list. Now a list read to
+    its end counts as whole only when it holds at least the files the Details of the same head count
+    (`FileList.Entries`, a rename once, as `ChangedFiles` counts it) and every path they list
+    (`wholeMismatch`); otherwise it is a failure, the Details' cut list stands (`too_many_files`), and the
+    retry reads it again. No report of GitHub giving a short list was found: a defence in depth. Test, failing
+    first: TestAShortRESTListStaysIncomplete (120 entries of the 127 counted; 127 entries without the
+    Details' first path), and `Entries` in TestListFilesAtReadsEveryPageThenTheHead (internal/github).
+  - Fix round 2 (the review of 435bc4b5, P2, account safety): a kept whole list served after the merge base
+    moved. P3-3 keyed it on the head, the base branch's name and the Details' first 100, saying a base that
+    takes some of the head's commits changes those 100 too: not generally true. The merge base can move
+    without the head (a stacked PR's parent branch rewritten, a base that takes a commit the head later
+    reverts), and GitHub's list then grows; files past position 100 leave the first 100 as they were. The
+    review's probe: 127 files read whole, the base moved, GitHub listed `lib/AGENTS.md` at 128 with the same
+    first 100, no read, and an APPROVE posted. Now the record keeps `entries` (`FileList.Entries`, in its kv
+    JSON: no migration), and it serves only while the Details' `ChangedFiles` equals it, besides the head,
+    the base branch's name and the first 100; a record without it (an earlier build's) serves nothing and is
+    read again once. `covers` compares `entries`, not the paths (which count a rename twice), with the count.
+    A list whose count and first 100 stay the same while a file past 100 is swapped for another would still
+    serve (wrong to leave: fix round 3 below keys the list on the base of the PR's last sync, which is not the
+    base's tip and costs no read when master moves). Test, failing first:
+    TestAMergeBaseThatMovesReadsTheWholeListAgain (the review's probe: read again, refused as `agent_config`).
+  - A row pins the safety half of `covers` (the review of 435bc4b5, P3-A): with `covers` taking any uncut kept
+    list (M5), the whole engine package passed, so a failed read could keep a stale whole list though the
+    Details now list a path it lacks. TestAKeptListLackingADetailsPathGivesWayToTheCutList: the merge base
+    moved and the first 100 name a new path (the count the same); the read fails, the Details' cut 100 stand,
+    and the head is refused as `too_many_files`. Test only.
+  - A row pins the backoff when the PR's Details are read for another reason (the review of 435bc4b5, P3-B):
+    with the not-due guard of `readWhole` dropped (M3), the whole engine package passed, so a persistent
+    failure would be read again at every Details read the PR's moves cause (up to 31 calls each, the poll's
+    file calls spent each time). TestAWholeReadThatKeepsFailingBacksOffWhileThePRMoves: a 422, the PR moving
+    at each of 12 polls (its Details read at each), the list read only at polls 1, 2, 4 and 8. Test only.
+  - A row pins that a list longer than the Details count is a retry, not a cut list (the review of 435bc4b5,
+    P3-C): with `wholeMismatch` taking it (M11), the whole engine package passed, and the list would be kept
+    cut, the head refused as `too_many_files` until it moved. TestAListLongerThanItsCountKeepsNoRecord: a count
+    of 150 and three full pages listed; two pages read, no record kept, the Details' cut 100 stored, and the
+    next poll reads again. Test only.
+  - The restart seed (the review of 435bc4b5, P3-D; self-healing, approved by default): the retry set lived in
+    memory alone, so a read that failed before a restart (the epoch poll's, say) left the list cut until the
+    PR moved; the review's probe: a 502, a restart, six polls with no read. Now the first poll of each
+    repository after the daemon starts (`Engine.wholeSeeded`) puts every open PR whose `pr_files` is cut at the
+    row's head into the retry set as due (fails 0): `seedWholeRetry`, one registry query per repository
+    (`PRsWithFiles`; as first landed it skipped a head with a whole record, see fix round 3). Their Details join the poll's one batch, and the 60 file calls bound the
+    reads (one that does not fit waits for the next poll); a PR past GitHub's cap, or one whose Details now
+    list it whole, ends its try at its Details. A failed query seeds nothing and is tried at the next poll.
+    Live, 13 open PRs keep a cut list: each costs a place in a Details batch and one whole read per restart.
+    Test, failing first: TestAWholeReadARestartForgotIsReadAgain (a 502, a new engine on the same registry,
+    and the first poll reads the list whole).
+  - Fix round 3 (the review of c12596a0, P2, account safety): the kept whole list is keyed on the base GitHub
+    compares the head with, the base of the PR's last sync (`PRDetails.BaseRefOid`, the record's `base_oid`),
+    besides the head, the base branch's name, the count and the first 100, in the serve check and in
+    `covers`. Round 2 left a file past 100 swapped for another (count and first 100 the same) to serve, on the
+    belief that the base's oid is the branch's tip and keying on it would read every large PR at each move of
+    master. It is not the tip (`BaseRefOid` is the base of the PR's last sync, which trails the branch until
+    GitHub syncs the PR: 144 open master PRs of the busiest repository share 38 values, grouped by their push
+    dates), so a moved master reads nothing again, while a sync known to change an unchanged head's list (a
+    rewritten base, a retarget away and back) reads the list again, 3 calls for 127 files. (A push of the head
+    leaves `BaseRefOid` behind, as fix round 4 below says; the record is per head, so a new head reads anyway.) The review's probe: the base synced, GitHub listed
+    `lib/AGENTS.md` in place of file 127; no read, and APPROVE posted; with the read failing, `covers` kept
+    the stale list and APPROVE posted. Rejected: the branch's tip (`BaseTipOid`: sound, but a read of every
+    reviewed large PR after each master merge, for nothing as GitHub computes the list), and the compare API's
+    merge base (one more call at every Details read, against the live tip). Tests, failing first:
+    TestASwapPastTheFirst100AfterABaseSyncIsNeverApproved (the read works: `agent_config`; the read fails:
+    `too_many_files`), and TestAHeadsWholeListIsReadOnce (a tip that moves reads nothing, a sync reads again)
+    and TestAWholeListSurvivesAFailedReadOfTheSameHead (after a sync a failed read gives the cut list until the
+    retry) amended.
+  - Rows pin the count in `covers` (the review of c12596a0, P3-1): with `covers` without the count (M3), or
+    counting paths, which count a rename twice (M2), the whole engine package passed. TestAKeptListHoldsTheDetailsCountOfFiles:
+    against the same base the Details count 128 with the same first 100; a kept list of 127 files, and one of
+    127 files with a rename (128 paths), is no list of the head, and a failed read leaves the cut 100 and
+    `too_many_files`. Test only.
+  - The restart seed takes every open cut list at the row's head (the review of c12596a0, P3-2): it skipped a
+    head with a whole record (`keptWhole`), so a record that no longer serves (the base synced and the count
+    grew, the read failed, the cut list stored) left the head `too_many_files` after a restart until the PR
+    moved (the review's probe: 6 polls, no read). It now seeds them all, the simpler of the two fixes the
+    review named: at the Details read a record that still serves is served without a call (`withWholeFiles`,
+    a list GitHub cut at its cap among them), so seeding it costs only its place in the Details batch, and
+    the record read per cut list goes. Test, failing first: TestARestartReadsAgainAListWhoseKeptRecordNoLongerServes.
+  - A row pins that the seed runs once per start (the review of c12596a0, P3-3): with `wholeSeeded` never set
+    (M9), the whole engine package passed, and a PR past GitHub's cap got a Details read at every poll.
+    TestTheRestartSeedRunsOncePerStart: a PR of 3,500 files; after a restart, 5 polls make the seed's one
+    Details read and no whole read. Test only.
+  - A list longer than the Details' count serves for the count it was read for (the review of c12596a0, P3-4):
+    `wholeMismatch` takes a list read to its end that names at least the files the Details count, but the
+    serve check asked its entries to equal the count, so one that named more (a count of 127, 150 listed)
+    was read again at every Details read (the review's probe: 6 polls with the PR moving, 6 whole reads, 18
+    calls). The record now keeps `count`, the Details' `ChangedFiles` the read was made for, and serves while
+    the Details still give it (besides the head, the base branch, the base of the last sync and the first
+    100); `entries` stays for `covers`. A record without `count` (round 2's) serves nothing and is read
+    again once. Test, failing first: TestAListOfMoreFilesThanTheCountIsReadOnceForThatCount (6 polls, one
+    read).
+  - Fix round 4 (the review of 69e264e5, P3-2, safety): the kept list is keyed on the PR's size too. A list
+    GitHub recomputed without moving `BaseRefOid`, with the same count and first 100 (a file past 100 swapped
+    for another), still served: the review's probe, one read and APPROVE posted. The record now keeps the
+    Details' `additions` and `deletions` (the same response, no call; `since.go` reads them already), and the
+    serve check and `covers` ask them equal (`renamedFiles.sameSize`), besides all they asked before. A record
+    without them (an earlier build's) has no `count` either, so it serves nothing and is read again once.
+    Left: a swap that keeps the size too (the same lines added and removed); none is known. Test, failing
+    first: TestAnEqualCountSwapPastTheFirst100IsReadAgain (the same base, count and first 100, the additions
+    moved: read again; the read works: `agent_config`; it fails: `too_many_files`).
+  - A base synced while the pages are read is a failed read (the review of 69e264e5, P3-3, safety):
+    `ListFilesAt` checked the head after the pages and dropped the base the same read gives, so a sync between
+    two pages (an agent's instruction file put at position 50, a page already read) stored the mixed pages as
+    whole: the review's probe, 126 paths without the file and APPROVE posted. Now `ListFilesAt` returns that
+    base (`FileList.Base`, `PullSHAs`' `base.sha`, no call of its own), and `wholeMismatch` fails the read (it
+    is tried again) when it is not the Details' `BaseRefOid`, as it does for a head that moved. Left: the window
+    between that read and the Details, which a sync that the Details do not show yet keeps cut, not wrong.
+    Tests, failing first: TestABaseSyncWhileThePagesAreReadIsReadAgain (internal/engine: `too_many_files` while
+    the Details trail the sync, then `agent_config`, never approved), and `Base` in
+    TestListFilesAtReadsEveryPageThenTheHead (internal/github).
+  - TestAKeptListLackingADetailsPathGivesWayToTheCutList keeps the same base (the review of 69e264e5, P3-1): it
+    moved `BaseRefOid`, so the base check refused first and neither older check had a test any more (M8,
+    `covers` without its Details-path check, and M9, the serve check without the first 100, passed the whole
+    engine package). Against the same base, count and size, the first 100 name a path the kept list lacks:
+    both mutants fail it again (M8: the stale list kept whole; M9: no read). These checks are what still catch
+    a list GitHub recomputes without moving the base. Test only.
+  - A row pins the seed's cut-list filter (the review of 69e264e5, P3-5, cost only): with the seed taking uncut
+    lists too (M12), the whole engine package passed, and every open PR with a list (about 148 in the busiest
+    repository) would get a Details read at each start. TestARestartSeedsNoListStoredWhole: a list stored
+    whole gets no Details read after a restart. Test only.
+  - The words on `BaseRefOid` (the review of 69e264e5, P3-4): README, `renamedFiles` and `withWholeFiles` said
+    GitHub lists a PR's files against `BaseRefOid` and moves it at every sync, a push of the head among them.
+    It does not in general: a push of the head leaves it behind (live, 25 open master PRs whose heads moved in
+    a week all keep one base while master took 8 merges). It moves at the syncs known to change an unchanged
+    head's list (a rewritten base, a retarget), and the key stays sound as the record is per head. README's
+    line on the lists not taken also says what this build does: a list shorter than the count or without a
+    path the Details list, and one that fills every page the count needs, are refused (and read again), while
+    one that ends with more files than the count is taken whole. Words only.
 
 ## The factory (2026-11-03)
 
