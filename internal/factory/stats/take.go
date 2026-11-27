@@ -70,9 +70,21 @@ type RatingTotals struct {
 	Noise    int            `json:"noise"`
 }
 
-// signals gathers the take rates and the ratings of the tasks it is given.
+// PastTotals count the answers the answerer gave from your past answers
+// over a report's tasks ([factory] past_answers): Answered in all, of them
+// Overridden by you, and Kept (Answered less Overridden). They count apart
+// from the take rate, which counts your answers alone.
+type PastTotals struct {
+	Answered   int `json:"answered"`
+	Overridden int `json:"overridden"`
+	Kept       int `json:"kept"`
+}
+
+// signals gathers the take rates, the answers from your past answers and
+// the ratings of the tasks it is given.
 type signals struct {
 	take    TakeTotals
+	past    PastTotals
 	ratings RatingTotals
 }
 
@@ -84,14 +96,22 @@ func newSignals() *signals {
 }
 
 // addTask counts task t: its answered questions that carried a recommendation
-// (qs are all its questions, relays the roles that ran its report stage), its
-// decisions ds on a card that carried one, and its ratings, which it reads.
+// and that you answered (qs are all its questions, relays the roles that ran
+// its report stage), apart from the answers the answerer gave from your past
+// answers (kept, or overridden by you), its decisions ds on a card that
+// carried one, and its ratings, which it reads.
 func (s *signals) addTask(ctx context.Context, reg *registry.Registry, t registry.Task, qs []registry.Question, relays map[string]bool,
 	ds []registry.Decision) error {
 	last := map[string]registry.Question{} // by text: the newest answered one that carried a recommendation
 	var order []string
 	for _, q := range qs {
-		if q.State != registry.QuestionAnswered || q.Recommended < 0 {
+		if q.State == registry.QuestionAnswered && q.CiteID > 0 { // given from your past answers: kept, or overridden by you
+			s.past.Answered++
+			if q.Overridden() {
+				s.past.Overridden++
+			}
+		}
+		if q.State != registry.QuestionAnswered || q.Recommended < 0 || q.FromPast() { // the take rate is your answers' alone
 			continue
 		}
 		if _, ok := last[q.Text]; !ok {
@@ -144,18 +164,37 @@ func (s *signals) addTask(ctx context.Context, reg *registry.Registry, t registr
 }
 
 // totals are the take rates (nil when no answered question carried a
-// recommendation and no decision recorded one) and the ratings (nil when
-// there are none).
-func (s *signals) totals() (*TakeTotals, *RatingTotals) {
+// recommendation and no decision recorded one), the answers from your past
+// answers (nil when there are none) and the ratings (nil when there are
+// none).
+func (s *signals) totals() (*TakeTotals, *PastTotals, *RatingTotals) {
 	var take *TakeTotals
+	var past *PastTotals
 	var ratings *RatingTotals
 	if s.take.Questions.Of > 0 || s.take.Decisions.Of > 0 {
 		take = &s.take
 	}
+	if s.past.Answered > 0 {
+		s.past.Kept = s.past.Answered - s.past.Overridden
+		past = &s.past
+	}
 	if s.ratings.Count > 0 {
 		ratings = &s.ratings
 	}
-	return take, ratings
+	return take, past, ratings
+}
+
+// pastMarkdown is the line of the answers from your past answers: how many,
+// how many you overrode and the share kept. None, no line.
+func (r Report) pastMarkdown(b *strings.Builder) {
+	p := r.Past
+	if p == nil {
+		return
+	}
+	kept := Take{Of: p.Answered, Took: p.Kept}
+	fmt.Fprintf(b, "\n## Answered from your past answers\n\nAnswered from your past answers: %d, overridden %d (%s kept).\n\nThe "+
+		"factory's answerer gave these at the questions gate from a cited answer of yours; the take rate above counts your own answers "+
+		"alone. Overridden: you replaced its answer with yours (o, or `magnum factory override`).\n", p.Answered, p.Overridden, kept.share())
 }
 
 // takeMarkdown is the section of the recommendations taken: the questions in

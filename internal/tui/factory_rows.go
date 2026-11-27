@@ -363,6 +363,12 @@ type QuestionCard struct {
 	// answer"); empty: "coding starts", the words of a gate before coding.
 	After string
 
+	// Override makes the card the one of a task's answers the answerer gave
+	// from your past answers (FactoryCards.Past), which the ready card's o
+	// opens: each question is one to override (o, after its y/N), never a
+	// batch to send.
+	Override bool
+
 	// The screen's own state, which the factory never fills: the note on the
 	// rule (styled), the line typed in the footer, the recap's "the
 	// questions changed" variant, and how far pgdn scrolled the question's
@@ -438,6 +444,15 @@ type CardQuestion struct {
 	// task's question.
 	Thread     int64
 	URL, Place string
+
+	// Past is where the answer came from when the answerer gave it from
+	// your past answers ("from your answer in task 11 (revision 1,
+	// question 2), Nov 20"): the card and the recap tag it, and o overrides
+	// it with the marked option, or your own words, after its y/N. Revision
+	// and Index (from 0) are its place, which the override names. Empty:
+	// your answer, or none yet.
+	Past            string
+	Revision, Index int
 
 	// sent marks an answer the factory already has: the recap shows it, and
 	// the batch of the screen neither sends nor counts it.
@@ -561,6 +576,11 @@ type ReadyCard struct {
 	// Failed are the checks that failed ("rubocop: 2 offenses"), drawn under
 	// PROOF behind a red ✗; the recommendation is then send back.
 	Failed []string
+	// PastAnswers are the ANSWERED FOR YOU list: the answers the answerer
+	// gave from your past answers that stand, one each, with its source
+	// ("question 2 of revision 1, fx-judge: one PR, from your answer in task
+	// 11 (revision 1, question 1), Nov 20"); o opens them to override one.
+	PastAnswers []string
 	// QA is the QA row, after PROOF: what the change's visual QA found
 	// ("clean: 3 pages walked at abc1234, 1 note", "not needed: no
 	// user-facing file changed"); empty: no row. QAReport is the QA run's

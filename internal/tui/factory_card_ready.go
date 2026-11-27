@@ -250,6 +250,9 @@ func (p *cardPainter) readyLists(c ReadyCard, f readyFit) []string {
 	if len(c.FixedAfter) > 0 {
 		body = append(body, p.fixedAfterRows(c.FixedAfter, f.fixed, f.knownOne, wrapW)...)
 	}
+	if len(c.PastAnswers) > 0 {
+		body = append(body, p.pastRows(c.PastAnswers, wrapW)...)
+	}
 	shots := cell{{"none", p.st.Dim}}
 	if c.Screenshots > 0 {
 		text := strconv.Itoa(c.Screenshots)
@@ -286,11 +289,24 @@ func (p *cardPainter) fixedAfterRows(items []string, keep int, one bool, wrapW i
 	return p.labelRows(label, cardReadyX, cells)
 }
 
+// pastRows are the ANSWERED FOR YOU list: its heading, with the count,
+// across the label column (the words are longer than it), then each answer
+// the answerer gave from your past answers, a second look before the push
+// (yellow, as FLAGS), which o opens to override one.
+func (p *cardPainter) pastRows(items []string, wrapW int) []string {
+	out := []string{p.line(at(1, p.width-1, seg{"ANSWERED FOR YOU (" + strconv.Itoa(len(items)) + ")", p.st.Header}))}
+	return append(out, p.labelRows("", cardReadyX, p.hangingCells(items, wrapW, p.st.Warn))...)
+}
+
 // readyHints are the ready card's own key hints: e for the QA run's shots
-// (its report) only when the card has one, and w for the known defects
-// only when it counts some.
+// (its report) only when the card has one, w for the known defects only
+// when it counts some, and o only when it lists answers from your past
+// answers.
 func (p *cardPainter) readyHints(c ReadyCard) []hint {
 	hs := []hint{{"d", "read the diff"}}
+	if len(c.PastAnswers) > 0 {
+		hs = append(hs, hint{"o", "override an answer"})
+	}
 	if c.QAReport != "" {
 		hs = append(hs, hint{reportKey, "QA shots"})
 	}

@@ -969,6 +969,10 @@ func (m *factoryModel) followed(f *factoryFollow, err error) tea.Cmd {
 			delete(m.batches, f.task)
 			cmds = append(cmds, m.leaveDecision(f.task))
 		}
+	case followOverride:
+		if err == nil && m.q.past && m.task == f.task && m.view == fvQuestion {
+			m.leavePast()
+		}
 	}
 	return tea.Batch(cmds...)
 }
@@ -1040,14 +1044,96 @@ func (m *factoryModel) setQuestion(c *QuestionCard, cur int) {
 	q := c.Questions[cur]
 	if a, ok := m.batches[m.task].answerOf(batchKey(q)); ok && a.option >= 0 {
 		m.q.cursor = a.option
+	} else if i := slices.IndexFunc(q.Options, func(o CardOption) bool { return sameAnswer(o.Label, q.Answer) }); q.Past != "" && i >= 0 {
+		m.q.cursor = i // the answer from your past answers: o overrides it with the option you mark instead
 	} else if q.Recommended >= 0 && q.Recommended < len(q.Options) {
 		m.q.cursor = q.Recommended
 	}
 }
 
+// sameAnswer reports whether answers a and b are the same words: trimmed,
+// case aside, without a final period (the factory's rule for an option).
+func sameAnswer(a, b string) bool {
+	norm := func(s string) string { return strings.TrimRight(strings.ToLower(strings.TrimSpace(s)), ".") }
+	return norm(a) == norm(b)
+}
+
+// questionSrc is the question card the open task shows: its questions, or
+// the card of its answers from your past answers (factoryQuestions.past),
+// which the ready card's o opened.
+func (m factoryModel) questionSrc() *QuestionCard {
+	if m.q.past {
+		return m.data.Cards[m.task].Past
+	}
+	return m.data.Cards[m.task].Question
+}
+
+// openPast opens the card of the open task's answers from your past answers
+// over its ready card, on its first: o there overrides one.
+func (m *factoryModel) openPast() {
+	c := m.data.Cards[m.task].Past
+	m.q = factoryQuestions{past: true}
+	m.view = fvQuestion
+	m.setQuestion(c, 0)
+}
+
+// leavePast goes back from the card of the answers from your past answers
+// to the task's ready card, or home when it has none any more.
+func (m *factoryModel) leavePast() {
+	m.q = factoryQuestions{}
+	if m.data.Cards[m.task].Ready != nil {
+		m.view = fvReady
+		return
+	}
+	m.goHome()
+}
+
+// pastKey is a key on q, question cur of card c, an answer the answerer gave
+// from your past answers: a digit marks an option, and o or enter overrides
+// the answer with the marked one after its y/N (askOverride). handled is
+// false for the card's other keys.
+func (m *factoryModel) pastKey(k string, q CardQuestion) (tea.Cmd, bool) {
+	if k == "o" || k == "enter" {
+		return m.askOverride(q, ""), true
+	}
+	if i, err := strconv.Atoi(k); err == nil && i >= 1 && i <= min(len(q.Options), 9) {
+		m.q.cursor = i - 1
+		return nil, true
+	}
+	return nil, false
+}
+
+// askOverride asks y/N for the override of q's answer from your past
+// answers with typed (your own words), or with the marked option; the own
+// option marked opens the line to type them first. The answer it has is no
+// override.
+func (m *factoryModel) askOverride(q CardQuestion, typed string) tea.Cmd {
+	answer := typed
+	if answer == "" {
+		if m.q.cursor < 0 || m.q.cursor >= len(q.Options) {
+			return m.note("mark the answer you want (j k), then o")
+		}
+		o := q.Options[m.q.cursor]
+		if o.Own {
+			m.q.typing, m.q.overriding = true, true
+			m.input.SetValue("")
+			return nil
+		}
+		answer = optionSends(o)
+	}
+	if sameAnswer(answer, q.Answer) {
+		return m.note("that is its answer already: mark another (j k), then o")
+	}
+	act, task, rev, idx := m.act, m.task, q.Revision, q.Index
+	sentence := fmt.Sprintf("Override the answer to question %d of revision %d with %q?", idx+1, rev, answer)
+	return m.ask(&factoryFollow{kind: followOverride, task: task}, onRow(task, "override"), sentence, func(ctx context.Context) (ActionResult, error) {
+		return act.Override(ctx, task, rev, idx, answer)
+	})
+}
+
 // questionCard is the open task's question card, the batch's answers in it.
 func (m factoryModel) questionCard() (QuestionCard, bool) {
-	src := m.data.Cards[m.task].Question
+	src := m.questionSrc()
 	if src == nil {
 		return QuestionCard{}, false
 	}
@@ -1141,8 +1227,12 @@ func lowerFirst(s string) string {
 }
 
 func (m *factoryModel) questionKey(k string) (tea.Cmd, bool) {
-	c := m.data.Cards[m.task].Question
+	c := m.questionSrc()
 	if c == nil || len(c.Questions) == 0 {
+		if k == "esc" && m.q.past {
+			m.leavePast()
+			return nil, true
+		}
 		if k == "esc" {
 			m.goHome()
 			return nil, true
@@ -1172,6 +1262,11 @@ func (m *factoryModel) questionKey(k string) (tea.Cmd, bool) {
 			return m.doneKey(r, followDone), true
 		}
 	}
+	if q.Past != "" { // an answer from your past answers: its own keys, ahead of the question's
+		if cmd, ok := m.pastKey(k, q); ok {
+			return cmd, true
+		}
+	}
 	switch k {
 	case "j", "down":
 		m.q.cursor = min(max(m.q.cursor+1, 0), len(q.Options)-1)
@@ -1199,6 +1294,10 @@ func (m *factoryModel) questionKey(k string) (tea.Cmd, bool) {
 			m.setQuestion(c, cur-1)
 		}
 	case "esc":
+		if m.q.past {
+			m.leavePast()
+			break
+		}
 		m.goHome()
 	default:
 		if i, err := strconv.Atoi(k); err == nil && i >= 1 && i <= min(len(q.Options), 9) {
@@ -1296,7 +1395,7 @@ func (m *factoryModel) inputKey(msg tea.KeyPressMsg) tea.Cmd {
 	text := strings.TrimSpace(m.input.Value())
 	switch msg.String() {
 	case "esc":
-		m.q.typing = false
+		m.q.typing, m.q.overriding = false, false
 		if rs := m.readies[m.task]; rs != nil {
 			rs.noting = false
 		}
@@ -1307,6 +1406,10 @@ func (m *factoryModel) inputKey(msg tea.KeyPressMsg) tea.Cmd {
 		}
 		if m.view == fvReady {
 			return m.askSendBack(text)
+		}
+		if c := m.questionSrc(); m.q.overriding && c != nil && m.q.cur < len(c.Questions) { // your own words over an answer from your past answers
+			m.q.typing, m.q.overriding = false, false
+			return m.askOverride(c.Questions[m.q.cur], text)
 		}
 		m.q.typing = false
 		c := m.data.Cards[m.task].Question
@@ -1419,6 +1522,12 @@ func (m *factoryModel) readyKey(k string) (tea.Cmd, bool) {
 		return m.doReady(c, rs.cursor), true
 	case "d":
 		return m.openDiff(m.task), true
+	case "o":
+		if len(c.PastAnswers) == 0 || m.data.Cards[m.task].Past == nil { // no answer to override: o steps into the pane
+			return nil, false
+		}
+		m.openPast()
+		return nil, true
 	case knownKey:
 		if c.Known <= 0 { // the card offers no such key
 			return nil, false
