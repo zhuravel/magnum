@@ -5,7 +5,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/gitx"
 )
@@ -316,5 +318,112 @@ func TestEndingTheLoopOfQAsFixBetweenRoundsKeepsTheEarlierKnownAndTheRange(t *te
 		if !strings.Contains(why, want) {
 			t.Errorf("the card's recommendation %q lacks %q", why, want)
 		}
+	}
+}
+
+// A clean end of the loop of QA's fix keeps what the review before the fix
+// left: its round read the fix alone, so the earlier review's P3 stays under
+// KNOWN beside the range.
+func TestACleanEndOfTheLoopOfQAsFixKeepsTheEarlierKnown(t *testing.T) {
+	r := newQARig(t, result(nitFinding), result()) // round 1 leaves a P3; the fix's round is clean
+	task, head := r.reviewedQATask("PR-12475")
+	r.toQAFix(task, head)
+	r.writerFixesQA(task, 1, head, fixedCredit(1), nil)
+	fix := r.toQAAt(task, 2)
+	if sum := r.summary(task.ID); sum.Exit != registry.ExitClean || sum.Head != fix || sum.FixRange == nil ||
+		!slices.Equal(titlesOf(sum.Leftovers), []string{nitFinding.Title}) {
+		t.Fatalf("summary %+v (fix range %+v), want the clean end at %s keeping round 1's P3", sum, sum.FixRange, short(fix))
+	}
+}
+
+// A loop of QA's fix whose check read the whole change once stays whole to
+// its end: the writer's fix of the narrow round's P2 passes the bound, so the
+// next round reviews the whole change, and the round after the writer took
+// it back within the bound still does.
+func TestALoopOfQAsFixThatWentWholeStaysWhole(t *testing.T) {
+	answers := rounds(4, result())
+	answers[1], answers[2] = result(capFinding(1, "P2")), result(capFinding(2, "P2"))
+	r := newQARig(t, answers...)
+	task, head := r.reviewedQATask("PR-12476")
+	r.toQAFix(task, head)
+	r.writerFixesQA(task, 1, head, fixedCredit(1), nil)
+	r.toWriter(task, 2)
+	big := fixedCredit(2)["app/credit.rb"]
+	for i := range fixRangeLines + 10 {
+		big += fmt.Sprintf("LIMIT_%d = %d\n", i, i)
+	}
+	r.writerFixes(task, 2, map[string]string{"app/credit.rb": big}, nil)
+	r.toWriter(task, 3)
+	r.writerFixes(task, 3, fixedCredit(3), nil)
+	r.toQAAt(task, 4)
+	calls := r.rv.calls()
+	if calls[1].BaseSHA != head || calls[2].BaseSHA != calls[0].BaseSHA || calls[3].BaseSHA != calls[0].BaseSHA {
+		t.Fatalf("the loop's rounds start at %s, %s, %s; want %s, then the whole change from %s twice", short(calls[1].BaseSHA),
+			short(calls[2].BaseSHA), short(calls[3].BaseSHA), short(head), short(calls[0].BaseSHA))
+	}
+	if c := r.fixReviewOf(task.ID).Check; c == nil || c.Kind != fixFull || c.Head != calls[2].HeadSHA {
+		t.Errorf("the newest check %+v, want round 2's, full", c)
+	}
+	if sum := r.summary(task.ID); sum.FixRange != nil {
+		t.Errorf("summary %+v, want a whole end with no fix range", sum)
+	}
+}
+
+// QA's fix commits followed by a merge (the writer merged the base after its
+// fix) are no fix's range: the round after it reviews the whole change.
+func TestAQAFixFollowedByAMergeGetsTheWholeChangeReviewed(t *testing.T) {
+	r := newQARig(t)
+	task, head := r.reviewedQATask("PR-12477")
+	r.toQAFix(task, head)
+	r.moveMaster("README", "shop, now with a base change\n")
+	r.clock.Add(time.Minute)
+	r.commit(task.JiraKey+" fixes what QA found", fixedCredit(1))
+	r.git(r.copyDir, "fetch", "--quiet", "origin")
+	r.git(r.copyDir, "merge", "--quiet", "--no-edit", "origin/master")
+	r.writerFixesQA(task, 1, head, nil, nil)
+	fix := r.toQAAt(task, 2)
+	calls := r.rv.calls()
+	if again := calls[1]; again.HeadSHA != fix || again.BaseSHA == head || strings.Contains(again.Body, "QA's fix") {
+		t.Fatalf("the round after the fix: %s..%s, want the whole change, not from %s", short(again.BaseSHA), short(again.HeadSHA), short(head))
+	}
+	if c := r.fixReviewOf(task.ID).Check; c == nil || c.Kind != fixFull || !strings.Contains(c.Why, "hold a merge") {
+		t.Fatalf("the check %+v, want full: a merge among its commits", c)
+	}
+}
+
+// No second opinion follows a round of QA's fix alone, whatever weighs for
+// one (second_judge "always", the watch's judge on Codex, no opinion spent):
+// the change before the fix passed, and an event says so.
+func TestNoSecondOpinionFollowsARoundOfQAsFixAlone(t *testing.T) {
+	r := newQARig(t)
+	task, head := r.reviewedQATask("PR-12478")
+	r.cfg.Factory.LocalReview.SecondJudge = config.FactorySecondJudgeAlways
+	r.toQAFix(task, head)
+	r.writerFixesQA(task, 1, head, fixedCredit(1), nil)
+	fix := r.toQAAt(task, 2)
+	if calls := r.rv.calls(); len(calls) != 2 || calls[1].BaseSHA != head {
+		t.Fatalf("rounds %+v, want the fix's range alone and no second opinion", roundsOf(calls))
+	}
+	want := "no second opinion after round 1 (cycle 2): it reviewed QA's fix alone (" + short(head) + ".." + short(fix) + ")"
+	if evs := r.reviewEvents(task.ID, registry.PhaseInfo, want); len(evs) != 1 {
+		t.Errorf("review events %+v, want one saying %q", r.events(task.ID, "review"), want)
+	}
+}
+
+// A QA fix at a head the local review never passed (no review-summary.json
+// there: QA ran with no loop of the review before it) has no passed review
+// to start a range at: the round after it reviews the whole change, and no
+// check of a range is made.
+func TestAQAFixAtAHeadNoReviewPassedGetsTheWholeChangeReviewed(t *testing.T) {
+	r := newQARig(t)
+	task, head := r.qaTask("PR-12479")
+	r.toQAFix(task, head)
+	r.writerFixesQA(task, 1, head, fixedCredit(1), nil)
+	fix := r.toQAAt(task, 1)
+	if calls := r.rv.calls(); calls[0].HeadSHA != fix || calls[0].BaseSHA == head || strings.Contains(calls[0].Body, "QA's fix") {
+		t.Fatalf("the round after the fix: %s..%s, want the whole change", short(calls[0].BaseSHA), short(calls[0].HeadSHA))
+	}
+	if rec := r.fixReviewOf(task.ID); rec.Start != "" || rec.Check != nil {
+		t.Errorf("%s %+v, want QA's fix recorded and no range checked", fixReviewFile, rec)
 	}
 }
