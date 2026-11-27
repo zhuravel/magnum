@@ -1457,7 +1457,7 @@ func (m factoryModel) homeFrame() factoryFrame {
 		}
 	}
 	f.Hints = m.homeHints()
-	f.marks, f.plans = m.bar.marks(m.now()), m.bar.plansWaiting() // the screen's own actions, on their rows wherever the cursor is
+	f.marks, f.plans = m.bar.marks(m.now(), fvHome), m.bar.plansWaiting() // the screen's own actions, on their rows wherever the cursor is
 	f.rule = m.bar.view(max(m.viewWidth()-4, 1))
 	if m.loadErr != nil && m.bar.onlyMarker() { // the refresh failure wins over the held plans' marker
 		f.rule = ""

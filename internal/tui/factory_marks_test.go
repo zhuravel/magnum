@@ -318,6 +318,41 @@ func TestTheTimerTicksEachSecondWhileARowsActionRuns(t *testing.T) {
 	}
 }
 
+// A plan's mark names the key that asks it again where the mark is drawn:
+// P's on home "P then y", on the task card, where P is no key, "P on its
+// row on home"; a call card's replies on home, where enter opens the card,
+// "enter on its recap"; so does a plan unanswered.
+func TestAPlansMarkNamesTheKeyThatWorksWhereItIsDrawn(t *testing.T) {
+	h := testStaged(t, 200, 40)
+	h.press("g")
+	h.selectRow("PR-12320")
+	next, plan := h.m.Update(keyMsg("P"))
+	h.m = next.(factoryModel)
+	h.press("?")
+	h.run(plan)
+	h.press("esc", "j")
+	mustContain(t, h.rowLineOf("PR-12320"), "parent merge plan ready · P then y")
+	h.open("PR-12320")
+	mustContain(t, lineOf(t, h.view(), "WAITING FOR"), "parent merge plan ready · P on its row on home, then y")
+
+	c, _ := testCalls(t, 200, 40)
+	c.act.callBind = &factoryDecideAsked
+	plan = c.startCallsPlan()
+	c.press("esc", "esc")
+	c.run(plan)
+	c.press("g")
+	mustContain(t, c.rowLineOf("#4602"), "replies plan ready · enter on its recap, then y")
+
+	u := testStaged(t, 200, 40)
+	u.act.planPending = true
+	u.press("g")
+	u.selectRow("PR-12320")
+	u.press("P", "j")
+	mustContain(t, u.rowLineOf("PR-12320"), "· P plans again")
+	u.open("PR-12320")
+	mustContain(t, lineOf(t, u.view(), "WAITING FOR"), "· P on its row on home plans again")
+}
+
 // pendingPlan is a plan's dry run magnum's daemon has not answered within
 // the wait: request 812, pending, and no question.
 func pendingPlan() ActionResult {

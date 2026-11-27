@@ -357,7 +357,7 @@ func dropsPlan(k string) bool { return k == "n" || k == "N" || k == "esc" }
 
 // planConfirmKeys are the keys a plan's question names after its y/N, in
 // the forms confirmLineAs tries, the fullest first.
-const planConfirmKeys = "y confirms, n drops it, any other key keeps it|y confirms, n drops it"
+const planConfirmKeys = "y confirms, n or esc drops it, any other key keeps it|y confirms, n or esc drops it"
 
 // key takes a key press. With a question up, y or Y starts its action and
 // any other key cancels it, taken true; a plan's question (E's, P's, c's,
@@ -492,7 +492,8 @@ func (b *factoryBar) update(msg tea.Msg) (cmd tea.Cmd, taken bool) {
 		switch {
 		case on == nil || msg.queued == 0:
 		case on.plan != "": // only the plan was asked: no merge, CI fix or post follows its answer
-			b.noteRow(on.row, planUnansweredMark(on.plan, msg.queued))
+			card := planUnansweredMark(on.plan, msg.queued, fvTask)
+			b.noteRowAt(on.row, planUnansweredMark(on.plan, msg.queued, fvHome), &card)
 		default:
 			b.noteRow(on.row, queuedMark(on.noun, msg.queued))
 		}

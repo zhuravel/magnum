@@ -42,9 +42,12 @@ type rowMark struct {
 const rowNoteFor = heldPlanFor
 
 // rowNote is a mark an action left on its row, and when, by the screen's
-// wall clock.
+// wall clock; card is its words on the task card where they differ from
+// home's (a key home's mark names that does something else there), nil
+// for the same.
 type rowNote struct {
 	mark rowMark
+	card *rowMark
 	at   time.Time
 }
 
@@ -114,10 +117,34 @@ func inFlightMark(a rowAction, ran time.Duration) rowMark {
 	return rowMark{kind: markInFlight, long: verb + " " + a.noun + " " + t, short: verb + " " + t}
 }
 
-// needsYMark is the mark of a plan of key that waits for your y.
-func needsYMark(key string) rowMark {
+// planKeyAt is the key that asks a plan of key again, as a mark drawn at
+// where (home, or the task card) names it: E and c on the row and on its
+// card, P on its row on home alone, and a call card's replies by enter on
+// its recap (heldKeyWhere's words where the bare key does something else
+// there: enter on home opens the card).
+func planKeyAt(key string, where factoryView) string {
+	switch {
+	case key == "P" && where != fvHome:
+		return heldKeyWhere(&planOf{key: key})
+	case key == "enter":
+		return heldKeyWhere(&planOf{key: key})
+	}
+	return key
+}
+
+// needsYMark is the mark of a plan of key that waits for your y, drawn at
+// where (planKeyAt): "deploy plan ready · E then y", "parent merge plan
+// ready · P on its row on home, then y" on a task card.
+func needsYMark(key string, where factoryView) rowMark {
 	noun, _ := planWords(key)
-	return rowMark{kind: markNeedsY, long: noun + " plan ready · " + key + " then y", short: "plan: " + key + ", y"}
+	k, short := planKeyAt(key, where), key
+	if strings.Contains(k, " ") {
+		k += ","
+	}
+	if key == "enter" {
+		short = "recap"
+	}
+	return rowMark{kind: markNeedsY, long: noun + " plan ready · " + k + " then y", short: "plan: " + short + ", y"}
 }
 
 // droppedMark is the mark of a plan of key dropped at.
@@ -156,11 +183,12 @@ func queuedMark(noun string, id int64) rowMark {
 // planUnansweredMark is the mark of a plan of key whose dry run, request
 // id, magnum's daemon had not answered when the screen stopped waiting:
 // only the plan was asked, so nothing follows its answer (the screen
-// follows no request), and the key plans again.
-func planUnansweredMark(key string, id int64) rowMark {
+// follows no request), and its key, as a mark drawn at where names it
+// (planKeyAt), plans again.
+func planUnansweredMark(key string, id int64, where factoryView) rowMark {
 	noun, none := planWords(key)
-	return rowMark{kind: markQueued, long: fmt.Sprintf("%s plan unanswered (request %d), %s · %s plans again", noun, id, none, key),
-		short: "plan unanswered"}
+	return rowMark{kind: markQueued, long: fmt.Sprintf("%s plan unanswered (request %d), %s · %s plans again", noun, id, none,
+		planKeyAt(key, where)), short: "plan unanswered"}
 }
 
 // firstPending is the id of the first request of reqs still pending; 0 for
@@ -173,14 +201,17 @@ func firstPending(reqs []Request) int64 {
 }
 
 // noteRow leaves mark m on row for rowNoteFor, in place of what it had.
-func (b *factoryBar) noteRow(row int64, m rowMark) {
+func (b *factoryBar) noteRow(row int64, m rowMark) { b.noteRowAt(row, m, nil) }
+
+// noteRowAt is noteRow with card, m's words on the task card (nil: m's).
+func (b *factoryBar) noteRowAt(row int64, m rowMark, card *rowMark) {
 	if row == 0 {
 		return
 	}
 	if b.notes == nil {
 		b.notes = map[int64]rowNote{}
 	}
-	b.notes[row] = rowNote{mark: m, at: b.now().Round(0)} // the wall clock's, as a plan's age
+	b.notes[row] = rowNote{mark: m, card: card, at: b.now().Round(0)} // the wall clock's, as a plan's age
 }
 
 // pruneNotes forgets the notes rowNoteFor old at now.
@@ -188,23 +219,28 @@ func (b *factoryBar) pruneNotes(now time.Time) {
 	maps.DeleteFunc(b.notes, func(_ int64, n rowNote) bool { return now.Round(0).Sub(n.at) >= rowNoteFor })
 }
 
-// marks are the rows' marks at now, one per row, the most pressing of what
-// the bar knows of it (pickMark): a note younger than rowNoteFor, a plan
-// held or up, the action in flight with how long it has run.
-func (b *factoryBar) marks(now time.Time) map[int64]rowMark {
+// marks are the rows' marks at now, as drawn at where (home, or the task
+// card: the keys they name work there), one per row, the most pressing of
+// what the bar knows of it (pickMark): a note younger than rowNoteFor, a
+// plan held or up, the action in flight with how long it has run.
+func (b *factoryBar) marks(now time.Time, where factoryView) map[int64]rowMark {
 	by := map[int64][]rowMark{}
 	for row, n := range b.notes {
-		if now.Round(0).Sub(n.at) < rowNoteFor {
+		switch {
+		case now.Round(0).Sub(n.at) >= rowNoteFor:
+		case n.card != nil && where != fvHome:
+			by[row] = append(by[row], *n.card)
+		default:
 			by[row] = append(by[row], n.mark)
 		}
 	}
 	for _, h := range b.held {
 		if p := h.q.plan; p != nil {
-			by[p.row] = append(by[p.row], needsYMark(p.key))
+			by[p.row] = append(by[p.row], needsYMark(p.key, where))
 		}
 	}
 	if q := b.asking; q != nil && q.plan != nil {
-		by[q.plan.row] = append(by[q.plan.row], needsYMark(q.plan.key))
+		by[q.plan.row] = append(by[q.plan.row], needsYMark(q.plan.key, where))
 	}
 	if a := b.busyOn; a != nil {
 		by[a.row] = append(by[a.row], inFlightMark(*a, now.Sub(b.busyAt)))

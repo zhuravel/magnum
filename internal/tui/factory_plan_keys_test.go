@@ -44,7 +44,7 @@ func (h *factoryHarness) logEntries() []logEntry {
 func TestAMoveKeyOnAPlansQuestionHoldsItAgain(t *testing.T) {
 	h := testPlanned(t, 140, 40)
 	h.planOnRow()
-	mustContain(t, h.view(), "y/N  y confirms, n drops it")
+	mustContain(t, h.view(), "y/N  y confirms, n or esc drops it")
 	mustNotContain(t, h.view(), "any other key cancels")
 	at := h.m.selIdx
 	h.press("j")

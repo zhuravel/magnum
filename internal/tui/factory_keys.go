@@ -1670,7 +1670,7 @@ func (m factoryModel) taskCard() TaskCard {
 	c.Spinner = m.anim
 	c.Ask, c.askWrap, c.askKeys = m.bar.question(), m.bar.asksWrapped(), m.bar.questionKeys()
 	c.rule = m.rule()
-	if mk, ok := m.bar.marks(m.now())[m.task]; ok { // the screen's own action on the row, as home's row draws it
+	if mk, ok := m.bar.marks(m.now(), fvTask)[m.task]; ok { // the screen's own action on the row, as home's row draws it
 		c.mark = &mk
 	}
 	p := newCardPainter(m.viewWidth(), m.st, m.g, m.now())
