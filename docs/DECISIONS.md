@@ -35888,6 +35888,40 @@ skill versions); people add theirs to the sections before it, at the end of the 
   `TestTheFixRangesBoundsAreItsFilesItsLinesAndTheFilesTheReviewNeverRead` and
   `TestTheReadyCardNamesALoopThatReviewedQAsFixAlone` in internal/factory.
 
+  After review (2026-11-27, NOT GO on one P2):
+  - *Every end of the loop keeps the same.* `withFix` read the loop's narrow check at the summary's head. Your end
+    between rounds (`finishBetween`) writes the summary at the writer's fix of the last round's findings, which no round
+    reviewed, so the check was not found there: the card and the PR body lost the earlier review's leftovers, doubts,
+    FIXED AFTER items and missing reviewers, and the card no longer named the range ("0 findings still open"). The
+    check is now read at the head of the loop's last round (`loop[len(loop)-1].HeadBefore`), which every end keys
+    alike: a clean end or an oscillation, the round limit's or yours at a round's end (the summary at that round's
+    head), and yours between rounds or a pass after the cap (the summary at the writer's fix). Each keeps what the
+    review before the fix left under KNOWN (leftovers, doubts, FIXED AFTER, the reviewers it went without) and names
+    the range. Chosen over the summary's head with a second key for the fix's head: the loop's last round is what the
+    range was checked at, whatever head the end writes the summary at.
+  - *A pass with fixes no round reviewed starts no range.* A review that passed with FIXED AFTER items (a pass after
+    the cap, `cap_fixed`; your end between rounds; one a base merge's narrow round or a loop of QA's fix carried)
+    passed no head clean: its summary's head holds the writer's fixes of its last round, "not reviewed again". A
+    range from it would leave them unreviewed for good, where the whole loop of before reviewed them. So QA's fix after
+    such a pass gets the whole change, with the check recorded full before any git read (`unreviewedFixes`: `the
+    review passed at <head> with 2 findings fixed after its last round (FIXED AFTER), which no round reviewed`).
+    Rejected: a range from the head of that loop's last round, which would review the fixes and QA's fix alone; it
+    needs a second start beside the passed summary's head (the cap round's or your end's cycle), and a range from a
+    head whose round blocked, for an exit that is itself the exception.
+  - *The words.* The round's description says that a step of the plan the diff does not show is not missing: it is
+    in the change up to the passed head, which the review read before.
+  Tests, failing first: `TestEndingTheLoopOfQAsFixBetweenRoundsKeepsTheEarlierKnownAndTheRange` (the review's probe:
+  round 1 leaves a P3, QA's fix gets a narrow round with a P2, the writer fixes it, you end the review between
+  rounds; mutant: the summary's head as the key) and `TestAQAFixAfterAPassWithFixesNoRoundReviewedGetsTheWholeChange`
+  (a pass after the cap, then QA's fix; mutant: the range from the summary's head). Rows for rules no test pinned:
+  `TestACleanEndOfTheLoopOfQAsFixKeepsTheEarlierKnown` (mutant: `keptFrom` cut in `withFix`),
+  `TestALoopOfQAsFixThatWentWholeStaysWhole` (mutant: the stays-whole case cut),
+  `TestAQAFixFollowedByAMergeGetsTheWholeChangeReviewed` (mutant: the merge check cut),
+  `TestNoSecondOpinionFollowsARoundOfQAsFixAlone` (`second_judge = "always"`, the watch's Codex judge; mutant: the
+  skip cut) and `TestAQAFixAtAHeadNoReviewPassedGetsTheWholeChangeReviewed` (mutant: the `passedAt` guard cut, now
+  `passedSummary`); `TestAQAFixOfOneFileGetsARoundOfItsRangeAlone` checks the description's sentence and the plan
+  after it.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

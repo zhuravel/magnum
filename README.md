@@ -6618,9 +6618,15 @@ QA's fix is the other exception: after the writer fixed QA's defects (Visual QA,
 fresh loop review the fix alone. Each is a full round of the watch's roles (`later_without` after the loop's first)
 whose diff starts at the head the review passed and QA walked, so every role takes `git diff <passed>..<head>` as
 the change, the fix and any fix of the loop's own findings since; its description names that range in the factory's
-words before the plan. Its findings go to the writer, and it counts toward `cycles` and `max_rounds`, as any round's;
-no second opinion follows it, its end keeps what the review before the fix left under KNOWN, and the card says `the
-local review re-reviewed QA's fix alone (<passed>..<head>, 1 file)`. Before each such round, once it may start, the
+words before the plan, and says that a step of the plan the diff does not show is not missing, as the review read it
+before. Its findings go to the writer, and it counts toward `cycles` and `max_rounds`, as any round's; no second
+opinion follows it. Every end of its loop keeps what the review before the fix left under KNOWN (its leftovers,
+doubts, FIXED AFTER items and the reviewers it went without) and names the range: a clean end or an oscillation, the
+round limit's or yours at a round's end, and yours between rounds or a pass after the cap, whose summary sits at the
+writer's last fix, which no round reviewed; the card says `the local review re-reviewed QA's fix alone
+(<passed>..<head>, 1 file)`. A review that passed with fixes no round reviewed (FIXED AFTER: a pass after the cap, your
+end between rounds) passed no head clean, so QA's fix after it gets the whole change reviewed, those fixes with it.
+Before each round of the range, once it may start, the
 factory reads git in a repository of its own, and the round reviews the whole change, as before, with a review event
 saying why, when the range is no fix's: the passed head is not an ancestor of the round's head (a rewrite), a merge is
 among its commits, it changes more than 10 files or more than 200 code lines (counted as the delta check counts them:
@@ -7275,7 +7281,8 @@ fixes = 2                                      # the writer's turns for QA's def
   folder, `factory-qa-fix.md`): it fixes them test first and commits, the task goes back through the local
   review and QA, at most `fixes` times per task. The review's rounds then review the fix's commits alone, from the
   head the review passed, while they stay within a fix's bounds (10 files, 200 code lines, 3 files outside the change
-  the review read; see the local review above), else the whole change. A defect that comes back after its fix still blocks, and no
+  the review read; see the local review above), else the whole change, as after a review that passed with fixes no
+  round reviewed (FIXED AFTER). A defect that comes back after its fix still blocks, and no
   QA defect becomes a known note. The writer's decline (with its risk) stops the task for you: only you accept
   a defect QA finds. The next run checks each fix on its page: the walker gets the pages of the defects
   handed to the writer since the last run that passed (`recheck.json` in the run's folder) to walk again in
