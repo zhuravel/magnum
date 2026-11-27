@@ -689,7 +689,7 @@ func TestAnUnstackRestoresTheBaseOrSaysWhatTheBranchKeeps(t *testing.T) {
 		t.Fatalf("the unstack's y/N after a merge: %q, %v", plan, err)
 	}
 	q = r2.ask(ReqStack, StackPayload{TaskID: b2.ID, Off: true, Surface: "screen"})
-	if q.State != registry.RequestDone || !strings.Contains(q.Result, "it keeps PR-12542's changes, which its branch merged, so its PR would carry both") {
+	if q.State != registry.RequestDone || !strings.Contains(q.Result, "it keeps PR-12542's changes (its head "+short(aHead)+"), which its branch merged, so its PR would carry both") {
 		t.Fatalf("the unstack after a merge: %s %q", q.State, q.Result)
 	}
 	if u, ok := readUnstacked(r2.layout.FactoryTaskDir(b2.ID)); !ok || u.Kept != aHead || u.Key != "PR-12542" {

@@ -364,8 +364,13 @@ func (e *Engine) mergeProblem(ctx context.Context, t registry.Task, c Copy, head
 		return nil, nil
 	}
 	merged, err := e.d.Git.IsAncestor(ctx, c.Path, rw.BaseSHA, head)
-	if err != nil || merged {
+	switch {
+	case err != nil:
 		return nil, err
+	case merged && rw.Stack > 0: // stack_held.go: the branch holds the task below's head from now on, whatever its stack's base moves to
+		return nil, e.noteStackMerge(ctx, t, rw)
+	case merged:
+		return nil, nil
 	}
 	what := rw.Base // origin/<base>, a ref the writer may merge; a stacked task's base is a commit
 	if rw.Stack > 0 || rw.Kind == reworkStackMerged {

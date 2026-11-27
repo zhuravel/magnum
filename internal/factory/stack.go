@@ -111,8 +111,9 @@ func stackLine(pr int) string { return fmt.Sprintf("Stacked on #%d; review that 
 // stacked, Branch its branch), its base now (Base: On's settled head, a
 // commit), the settled head its branch holds (Merged, "" before one),
 // when it was stacked and when its base last moved, its end once On
-// merged (Ended: the stack no longer sets the base), and its newest base
-// check (Gap: stack_base.go).
+// merged (Ended: the stack no longer sets the base), its newest base check
+// (Gap: stack_base.go), and every base it ever named (Bases, oldest first,
+// Base among them: what the unstack checks the branch for).
 type stackRecord struct {
 	On      int64     `json:"on"`
 	Key     string    `json:"key"`
@@ -123,6 +124,19 @@ type stackRecord struct {
 	Moved   time.Time `json:"moved,omitzero"`
 	Ended   *stackEnd `json:"ended,omitempty"`
 	Gap     *stackGap `json:"gap,omitempty"`
+	Bases   []string  `json:"bases,omitempty"`
+}
+
+// named are every base stack rec ever named, Base and Merged among them,
+// oldest first, each once.
+func (rec stackRecord) named() []string {
+	out := slices.Clone(rec.Bases)
+	for _, sha := range []string{rec.Merged, rec.Base} {
+		if sha != "" && !slices.Contains(out, sha) {
+			out = append(out, sha)
+		}
+	}
+	return out
 }
 
 // stackEnd is the end of a stack once its lower task merged: when, the base
@@ -468,7 +482,7 @@ func (e *Engine) stackRequest(ctx context.Context, p StackPayload) (string, erro
 			return "", err
 		}
 	}
-	rec := stackRecord{On: a.ID, Key: TaskKey(a), Branch: a.Branch, Base: head, Stacked: e.now()}
+	rec := stackRecord{On: a.ID, Key: TaskKey(a), Branch: a.Branch, Base: head, Stacked: e.now(), Bases: []string{head}}
 	if err := writeJSON(filepath.Join(e.d.Layout.FactoryTaskDir(b.ID), stackFile), rec); err != nil {
 		return "", err
 	}
@@ -597,11 +611,13 @@ func (e *Engine) unstack(ctx context.Context, b registry.Task, surface string) (
 	rec, _ := readStack(dir)
 	rw, pending := pendingStackMerge(dir, rec)
 	held := e.unstackHolds(ctx, b, rec, rw, pending)
-	if _, err := UnstackPlan(e.d.Layout, b, held.Sure); err != nil {
+	sure, unsure, newest := heldHeads(held)
+	merged := sure != ""
+	if _, err := UnstackPlan(e.d.Layout, b, merged); err != nil {
 		return "", err
 	}
-	if held.Head != "" { // stack_held.go: the link that keeps a Codex mark of the task below reaching b, before the stack goes
-		if err := e.noteHeld(b.ID, held); err != nil {
+	for _, h := range held { // stack_held.go: the links that keep a Codex mark of the task below reaching b, before the stack goes
+		if err := e.noteHeld(b.ID, h); err != nil {
 			return "", err
 		}
 	}
@@ -610,23 +626,23 @@ func (e *Engine) unstack(ctx context.Context, b registry.Task, surface string) (
 	}
 	kb := TaskKey(b)
 	answer := fmt.Sprintf("%s is unstacked from %s: its base is the repository's base again", kb, rec.Key)
-	if held.Head != "" && !held.Sure {
-		answer += fmt.Sprintf("; the factory cannot tell whether its branch holds %s's head %s, so a Codex mark of %s still reaches it", rec.Key,
-			short(held.Head), rec.Key)
-	}
-	if pending {
-		e.consumeRework(b.ID)
-		if !held.Sure {
-			answer += fmt.Sprintf(", and its writer is not asked again to merge %s's head %s", rec.Key, short(rw.BaseSHA))
-		}
-	}
-	if held.Sure {
-		if err := writeJSON(filepath.Join(dir, unstackedFile), unstackedRecord{On: rec.On, Key: rec.Key, Kept: held.Head,
+	if merged {
+		if err := writeJSON(filepath.Join(dir, unstackedFile), unstackedRecord{On: rec.On, Key: rec.Key, Kept: newest,
 			At: e.now()}); err != nil {
 			e.log.Warn("record what an unstack keeps", "task", b.ID, "err", err)
 		}
-		answer = fmt.Sprintf("%s is unstacked from %s: it keeps %s's changes, which its branch merged, so its PR would carry both; the "+
-			"factory reverts nothing (drop %s, or send %s back with a note, to change that)", kb, rec.Key, rec.Key, rec.Key, kb)
+		answer = fmt.Sprintf("%s is unstacked from %s: it keeps %s's changes (its head %s), which its branch merged, so its PR would carry "+
+			"both; the factory reverts nothing (drop %s, or send %s back with a note, to change that)", kb, rec.Key, rec.Key, sure, rec.Key, kb)
+	}
+	if unsure != "" {
+		answer += fmt.Sprintf("; the factory cannot tell whether its branch holds %s's head %s, so a Codex mark of %s still reaches it", rec.Key,
+			unsure, rec.Key)
+	}
+	if pending {
+		e.consumeRework(b.ID)
+		if !slices.ContainsFunc(held, func(h heldCode) bool { return h.Sure && h.Head == rw.BaseSHA }) {
+			answer += fmt.Sprintf(", and its writer is not asked again to merge %s's head %s", rec.Key, short(rw.BaseSHA))
+		}
 	}
 	if _, err := e.recordInput(ctx, registry.Input{TaskID: b.ID, Kind: registry.InputDecision, Surface: cmp.Or(surface, "cli"), Stage: b.Stage,
 		Text: "unstack from " + rec.Key}); err != nil {
@@ -639,31 +655,49 @@ func (e *Engine) unstack(ctx context.Context, b registry.Task, surface string) (
 }
 
 // unstackHolds is what stacked task b's branch holds of the task below as
-// its stack rec is undone: the head it merged (rec.Merged), or else the one
-// its branch tip holds (branchHolds: the stack's base, or the head a merge
-// record of the stack, rw when pending, names), Sure; a head it cannot tell
-// is held, Sure false (the link is kept); none (Head "") when the branch
-// holds none.
-func (e *Engine) unstackHolds(ctx context.Context, b registry.Task, rec stackRecord, rw reworkRecord, pending bool) heldCode {
-	h := heldCode{On: rec.On, Key: rec.Key}
-	if rec.Merged != "" {
-		h.Head, h.Sure = rec.Merged, true
-		return h
-	}
-	heads := []string{rec.Base}
-	if pending && rw.BaseSHA != rec.Base {
+// its stack rec is undone, of every base the stack ever named (rec.named:
+// an older head of the task below a writer merged before the base moved
+// on, too) and the head a pending merge record of the stack names (rw): the
+// head it merged (rec.Merged) and each one its branch tip holds
+// (branchHolds), Sure; each one it cannot tell, Sure false (the link is
+// kept); none when the branch holds none. Oldest first.
+func (e *Engine) unstackHolds(ctx context.Context, b registry.Task, rec stackRecord, rw reworkRecord, pending bool) []heldCode {
+	heads := rec.named()
+	if pending && rw.BaseSHA != "" && !slices.Contains(heads, rw.BaseSHA) {
 		heads = append(heads, rw.BaseSHA)
 	}
+	var out []heldCode
 	for _, sha := range heads {
+		h := heldCode{On: rec.On, Key: rec.Key, Head: sha}
+		if sha == rec.Merged {
+			h.Sure = true
+			out = append(out, h)
+			continue
+		}
 		switch has, err := e.branchHolds(ctx, b, sha); {
 		case err != nil:
-			h.Head = cmp.Or(h.Head, sha)
+			out = append(out, h)
 		case has:
-			h.Head, h.Sure = sha, true
-			return h
+			h.Sure = true
+			out = append(out, h)
 		}
 	}
-	return h
+	return out
+}
+
+// heldHeads splits held, as unstackHolds found it, into the heads the
+// branch holds for sure and those the factory cannot tell, in words
+// ("abc1234abc12 and def5678def56"), and the newest it holds for sure.
+func heldHeads(held []heldCode) (sure, unsure, newest string) {
+	var s, u []string
+	for _, h := range held {
+		if h.Sure {
+			s, newest = append(s, short(h.Head)), h.Head
+		} else {
+			u = append(u, short(h.Head))
+		}
+	}
+	return strings.Join(s, " and "), strings.Join(u, " and "), newest
 }
 
 // stackPass is the pass of stacked task t, at stage st (index i of its
@@ -783,6 +817,9 @@ func (e *Engine) stackMoved(ctx context.Context, t, a registry.Task, repo config
 		return err
 	}
 	was := rec.Base
+	if rec.Bases = rec.named(); !slices.Contains(rec.Bases, head) { // every base it named stays: the unstack checks the branch for each
+		rec.Bases = append(rec.Bases, head)
+	}
 	rec.Base, rec.Moved = head, e.now()
 	if err := writeJSON(filepath.Join(dir, stackFile), rec); err != nil {
 		return err

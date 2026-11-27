@@ -71,6 +71,18 @@ func (e *Engine) noteHeld(id int64, h heldCode) error {
 	return writeJSON(filepath.Join(dir, heldFile), held)
 }
 
+// noteStackMerge notes in held.json, sure, the head of the task below a
+// stack (rw.Stack) that task t's head holds once its coding stage checked
+// the merge that rework record rw asked for (mergeProblem): a writer's
+// merge of an older head stays known after the stack's base moved on.
+func (e *Engine) noteStackMerge(ctx context.Context, t registry.Task, rw reworkRecord) error {
+	key := ""
+	if a, err := e.reg.TaskByID(ctx, rw.Stack); err == nil {
+		key = TaskKey(a)
+	}
+	return e.noteHeld(t.ID, heldCode{On: rw.Stack, Key: key, Head: rw.BaseSHA, Sure: true})
+}
+
 // branchHolds reports whether task t's branch holds commit sha: its tip in
 // the main clone of its repository (refs/heads/<branch>, which the copies
 // share), never the head the registry recorded; err when that cannot be

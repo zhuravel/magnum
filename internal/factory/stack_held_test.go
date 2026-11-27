@@ -1,6 +1,7 @@
 package factory
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -81,7 +82,7 @@ func TestAnUnstackReadsTheBranchTipForWhatItHolds(t *testing.T) {
 func (r *readyRig) unstackKeeps(a, b registry.Task, aHead string) {
 	r.t.Helper()
 	q := r.ask(ReqStack, StackPayload{TaskID: b.ID, Off: true, Surface: "screen"})
-	if q.State != registry.RequestDone || !strings.Contains(q.Result, "it keeps "+a.JiraKey+"'s changes, which its branch merged") {
+	if q.State != registry.RequestDone || !strings.Contains(q.Result, "it keeps "+a.JiraKey+"'s changes (its head "+short(aHead)+"), which its branch merged") {
 		r.t.Fatalf("the unstack: %s %q, want B keeping A's changes", q.State, q.Result)
 	}
 	if u, ok := readUnstacked(r.layout.FactoryTaskDir(b.ID)); !ok || u.Kept != aHead {
@@ -151,5 +152,64 @@ func TestAnUnstackedTasksPassMarksItBeforeItsStageLaunchesCodex(t *testing.T) {
 	}
 	if launches := h.rt.launchedRoles(); len(launches) == 0 || !slices.Contains(launches[0], "fx-cause-claude") {
 		t.Fatalf("launches %v, want B's investigation with the fallback fx-cause-claude", launches)
+	}
+}
+
+// An unstack keeps the link to every head of A that B's branch merged,
+// whichever it was (the review of 93fd832f's probe): with no fixer App, B's
+// writer merges A's head H1; A's card moves to H2 while that turn runs; the
+// coding stage's check of the merge notes H1 in held.json; B is sent back to
+// merge H2 and waits on you; the unstack finds H1 in B's branch among the
+// bases the stack named, says B keeps A's changes at H1, and A's later
+// mark marks B.
+func TestAnUnstackKeepsTheLinkToAnOlderHeadTheWriterMerged(t *testing.T) {
+	r := newReadyRig(t)
+	a, b, h1, _ := r.stackPair("PR-12625", "PR-12626", "app/notes.rb",
+		map[string]string{"app/notes.rb": noteRB, "spec/models/notes_spec.rb": noteSpec}, "spec/models/notes_spec.rb")
+	writer := len(r.rt.promptsTo("fx-writer"))
+	r.stack(b, a)
+	r.run(4, func() bool { return len(r.rt.promptsTo("fx-writer")) > writer })
+	if len(r.rt.promptsTo("fx-writer")) != writer+1 {
+		t.Fatal("no writer's turn to merge A's head")
+	}
+	r.clock.Add(time.Minute)
+	r.gitOut(r.copyDir, "merge", "--quiet", "--no-edit", h1)
+
+	// A's card moves to H2 while B's merge turn runs.
+	bBranch := b.Branch
+	r.git(r.copyDir, "switch", "--quiet", a.Branch)
+	h2 := r.commit("PR-12625 a commit for its next card", map[string]string{"app/points.rb": "class Points\nend\n"})
+	r.git(r.copyDir, "switch", "--quiet", bBranch)
+	card := r.card(a.ID)
+	card.Revision, card.Head = card.Revision+1, h2
+	cb, _ := json.Marshal(card)
+	r.taskFile(a.ID, readyCardFile, string(cb))
+	r.tick()
+	if rec := r.stackOfTask(b.ID); rec.Base != h2 {
+		t.Fatalf("B's base %s, want A's new card head %s", short(rec.Base), short(h2))
+	}
+
+	writer = len(r.rt.promptsTo("fx-writer"))
+	r.taskFile(b.ID, proofFile, `{"specs": ["spec/models/notes_spec.rb"]}`)
+	r.ended(b, "fx-writer")
+	r.run(12, func() bool { return len(r.rt.promptsTo("fx-writer")) > writer })
+	if held := readHeld(r.layout.FactoryTaskDir(b.ID)); !slices.ContainsFunc(held, func(h heldCode) bool {
+		return h.On == a.ID && h.Head == h1 && h.Sure
+	}) {
+		t.Fatalf("held.json %+v after the coding stage checked the merge of %s, want it held for sure", held, short(h1))
+	}
+	if rw, ok := readRework(r.layout.FactoryTaskDir(b.ID)); !ok || rw.BaseSHA != h2 {
+		t.Fatalf("rework.json %+v (%v), want B sent back to merge A's new head %s", rw, ok, short(h2))
+	}
+	r.waitOnYou(b)
+
+	q := r.ask(ReqStack, StackPayload{TaskID: b.ID, Off: true, Surface: "screen"})
+	if q.State != registry.RequestDone || !strings.Contains(q.Result, "it keeps PR-12625's changes (its head "+short(h1)+"), which its branch merged") {
+		t.Fatalf("the unstack: %s %q, want B keeping A's changes at %s", q.State, q.Result, short(h1))
+	}
+	r.markNow(a)
+	r.tick()
+	if !r.reload(b.ID).CodexNever {
+		t.Fatal("B, whose branch holds A's head H1, is not marked after A's mark")
 	}
 }
