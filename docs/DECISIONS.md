@@ -36874,6 +36874,38 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestAStackedTasksQAFixIsReviewedAloneFromTheTaskBelowsHead and the card's commits counted from A's head (M8), and
     the cancel at a refusal in codexRefused, which a liaison's turn reaches while the task's round runs (M3,
     TestALiaisonsRefusalMidRoundCancelsItAndMarksTheTasksThatHoldItsCode). No migration, no new key.
+  - One conservative rule for the links a stack leaves, in place of an exact reading of B's state (2026-11-28, the
+    review of aa46aa02, P2). Four reviews in a row found a new way for an unstack to lose B's link to A's code: a
+    writer's merge not checked yet, an older head of A's, and last a merge in progress in B's copy (resolved and
+    staged, MERGE_HEAD set, B waiting on you), which the branch tip did not show; the writer then committed it, and
+    A's later mark left B unmarked. Each fix read a little more of B's state. Now, when a stack goes (an unstack, or
+    a new stack in place of an ended one), the links come from one rule (stack_held.go: stackTook, stackLinks): if B
+    took code of A's (a merge record that names the stack, current or set aside; Merged; a branch started from a
+    named base; more than one base named; a tip that holds a named head or that the factory cannot read), every
+    head the stack named is a link in held.json, sure when B's branch tip holds it and not sure otherwise, and a
+    not-sure link marks B as a sure one does; if B took nothing, no link. A branch the main clone does not have
+    holds nothing, which also ends the review's over-mark of a B unstacked before it had a branch. The cost is
+    accepted: B can lose Codex roles it did not need to lose, and they run as their Claude fallbacks; a lost link
+    puts the operator's Codex account at risk, his hard line. This replaces the entry above on noteStackMerge and
+    unstackHolds: held.json is written only when a stack goes, so the writes at the factory's merge, at stackHeld
+    and at the coding stage's check of a writer's merge are gone, and UnstackPlan reads B's folder for the same rule
+    (no merged argument; the screen runs no git). Row: TestAnUnstackDuringAMergeInProgressKeepsTheLinkAndBRunsWithoutCodex
+    (the probe; mutant: the tip-only decision).
+  - stack.json's Bases is what names a moved base (the review's M2): named() returns Bases as it is, and falls back
+    to Merged and Base only for a record without Bases, so stackMoved's append is no longer covered by named()
+    folding the old Base in. Row: TestAStacksBasesGrowAsTheTaskBelowMovesAndTheUnstackLinksThemAll (H1, H2, H3;
+    mutant: the append cut).
+  - Rows for the reach of a mark through held.json alone in the same call (M9:
+    TestAMarkReachesATaskLinkedOnlyThroughHeldJSONInTheSameCall, mutant: holdsWhy's held.json loop cut) and for one
+    codex_never event per mark: markCodexNever reads the task again before it marks it, since the stacked task's
+    own pass after markHolders still held it as the tick read it and wrote a second, identical event
+    (TestAMarkInTheTaskBelowsPassWritesOneEventForTheStackedTask, mutant: the read cut).
+  - codexRefused drops the agents stage's run at a liaison's refusal, as markCodexNever does (the review's item 5).
+    A stage agent's refusal keeps the run: its event goes to the stage's inbox, which quits the Codex sessions and
+    sets the refused role's files aside before the fallback launches (a drop there broke those rows). The review
+    found no window for a liaison's refusal by argument; the row shows one: with the run kept, the next pass did not
+    quit the task's Codex session. Row: TestALiaisonsRefusalDropsTheAgentsStagesRun (mutant: the drop cut). No
+    migration, no new key.
 
 ## Learned rules
 
