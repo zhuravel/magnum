@@ -351,6 +351,41 @@ func TestAMarkReachesTheTasksThatHoldItsCodeInTheSameCall(t *testing.T) {
 	}
 }
 
+// The mark of a task reaches, in the same call, a task linked to its code
+// only through held.json (the review of aa46aa02, its surviving mutant M9):
+// B merged A, is unstacked while its local round with Codex roles is in
+// flight (no stack.json any more, A's head in held.json), and the call that
+// marks A marks B and cancels that round, with no tick between.
+func TestAMarkReachesATaskLinkedOnlyThroughHeldJSONInTheSameCall(t *testing.T) {
+	r := newStackRig(t)
+	a, b, first, _, release := r.stackedRoundHeld("PR-12644", "PR-12645")
+	defer release()
+	if q := r.ask(ReqStack, StackPayload{TaskID: b.ID, Off: true, Surface: "screen"}); q.State != registry.RequestDone {
+		t.Fatalf("the unstack: %s %q", q.State, q.Result)
+	}
+	if _, ok := readStack(r.layout.FactoryTaskDir(b.ID)); ok {
+		t.Fatal("stack.json stayed after the unstack")
+	}
+	if held := readHeld(r.layout.FactoryTaskDir(b.ID)); len(held) == 0 || held[0].On != a.ID {
+		t.Fatalf("held.json %+v, want B's link to A", held)
+	}
+	if lr := r.e.roundOf(b.ID); lr != first || first.ended() {
+		t.Fatal("B's round did not stay in flight through the unstack")
+	}
+	if err := r.e.markCodexNever(r.ctx, r.reload(a.ID), "Codex refused round 1 of the local review"); err != nil {
+		t.Fatal(err)
+	}
+	if !r.reload(b.ID).CodexNever {
+		t.Fatal("B, linked to A's code through held.json, is not marked in the call that marked A")
+	}
+	if !ends(first) {
+		t.Fatal("B's round with Codex roles still runs after the call that marked A")
+	}
+	if evs := r.events(b.ID, "codex_never"); len(evs) != 1 || !strings.Contains(evs[0].Text, "PR-12645's branch merged PR-12644's head") {
+		t.Fatalf("B's codex_never events %+v, want one naming A's head its branch merged", evs)
+	}
+}
+
 // A stacked task's local round already in flight with Codex roles is
 // cancelled at the mark it inherits (the review's probe): B merged an
 // unmarked A, its round runs codex-judge and codex-review, A is marked, and
