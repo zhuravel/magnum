@@ -427,3 +427,36 @@ func TestAQAFixAtAHeadNoReviewPassedGetsTheWholeChangeReviewed(t *testing.T) {
 		t.Errorf("%s %+v, want QA's fix recorded and no range checked", fixReviewFile, rec)
 	}
 }
+
+// A review that passed with fixes no round reviewed (here at the cap, past
+// the task's go-ons: FIXED AFTER) passed no head clean: QA's fix after it
+// gets the whole change reviewed, the writer's fixes at the cap with it,
+// and the check says why.
+func TestAQAFixAfterAPassWithFixesNoRoundReviewedGetsTheWholeChange(t *testing.T) {
+	r := newQARig(t, result(capFindings(1, 2)...), result(capFindings(3, 4)...), result())
+	r.shortCap(1)
+	task, _ := r.reviewTask("PR-12480")
+	r.taskFile(task.ID, acceptanceFile, qaAcceptance)
+	first := r.toFixPrompt(task, 1)
+	r.writerFixes(task, first.N, fixedCredit(1), nil)
+	last := r.toFixPrompt(task, 2)
+	r.writerFixes(task, last.N, fixedCredit(2), nil)
+	fixed := r.toQAAt(task, 2)
+	if sum := r.summary(task.ID); sum.Exit != exitCapFixed || sum.Head != fixed || len(sum.FixedAfter) != 2 {
+		t.Fatalf("summary %+v, want the pass after the cap at %s with 2 findings fixed after", sum, short(fixed))
+	}
+	r.toQAFix(task, fixed)
+	r.writerFixesQA(task, 1, fixed, fixedCredit(3), nil)
+	fix := r.toQAAt(task, 3)
+	if again := r.rv.calls()[2]; again.HeadSHA != fix || again.BaseSHA == fixed || strings.Contains(again.Body, "QA's fix") {
+		t.Fatalf("the round after QA's fix: %s..%s, want the whole change, not from %s", short(again.BaseSHA), short(again.HeadSHA),
+			short(fixed))
+	}
+	want := "the review passed at " + short(fixed) + " with 2 findings fixed after its last round (FIXED AFTER), which no round reviewed"
+	if c := r.fixReviewOf(task.ID).Check; c == nil || c.Kind != fixFull || c.Why != want || c.Head != fix {
+		t.Fatalf("the check %+v, want full: %s", c, want)
+	}
+	if evs := r.eventsWith(task.ID, "review", "reviews the whole change: "+want); len(evs) != 1 {
+		t.Errorf("review events %+v, want one saying why the round reviews the whole change", r.events(task.ID, "review"))
+	}
+}

@@ -19,6 +19,8 @@ package factory
 // git in a repository of its own with the copy's objects (checkFixRange),
 // and the round reviews the whole change, as before, with an event saying
 // why, when the range is no fix's:
+//   - the review passed with fixes no round reviewed (its summary's FIXED
+//     AFTER: unreviewedFixes), so no round passed its head clean;
 //   - the head the review passed is not an ancestor of the round's head, or
 //     a merge is among the commits since;
 //   - the range changes more than fixRangeFiles files or fixRangeLines code
@@ -125,28 +127,32 @@ func noteQAFix(dir string, run qaRun, fix string) error {
 // record (rec), and either the check its loop made at the round's head
 // already (decided: a restart before the round began, a round that runs
 // again in its cycle) or a check to make (check), the loop's first when
-// first. The zero value: the round reviews the whole change, as before.
+// first; whole says why a first round's check is full before any read (the
+// passed review left fixes no round reviewed: unreviewedFixes).
+// The zero value: the round reviews the whole change, as before.
 type fixRound struct {
 	rec     fixReview
 	decided *FixRange
 	check   bool
 	first   bool
+	whole   string
 }
 
 // fixRoundOf is what QA's fix, recorded in the task directory dir, makes of
 // the round to start at head in loop (its cycles so far, the round's own
 // cycle among them when it runs again): a fresh loop's first round at the
 // fix's head, while the review's end before it (review-summary.json, one of
-// passedExits) is at the head QA walked, is checked, and so is each later
-// round of the loop that began there while the loop's newest check read
-// the range alone.
+// passedExits) is at the head QA walked, is checked (full at once when that
+// review left fixes no round reviewed), and so is each later round of the
+// loop that began there while the loop's newest check read the range alone.
 func fixRoundOf(dir string, loop []registry.Cycle, head string) fixRound {
 	rec, ok := readFixReview(dir)
 	if !ok || head == "" {
 		return fixRound{}
 	}
+	sum, passed := passedSummary(dir, rec.From)
 	inLoop := len(loop) > 0 && rec.Start != "" && loop[0].HeadBefore == rec.Start
-	first := len(loop) == 0 && rec.Fix == head && passedAt(dir, rec.From)
+	first := len(loop) == 0 && rec.Fix == head && passed
 	switch {
 	case !inLoop && !first:
 		return fixRound{}
@@ -156,27 +162,48 @@ func fixRoundOf(dir string, loop []registry.Cycle, head string) fixRound {
 	case inLoop && (rec.Check == nil || rec.Check.Kind != fixNarrow):
 		return fixRound{} // the loop read the whole change once: it stays whole
 	}
-	return fixRound{rec: rec, check: true, first: first}
+	fx := fixRound{rec: rec, check: true, first: first}
+	if first {
+		fx.whole = unreviewedFixes(sum)
+	}
+	return fx
 }
 
-// passedAt reports whether the local review passed at head:
-// review-summary.json in dir ends there with one of passedExits.
-func passedAt(dir, head string) bool {
+// passedSummary is review-summary.json in dir when the local review passed
+// at head: it ends there with one of passedExits.
+func passedSummary(dir, head string) (ReviewSummary, bool) {
 	sum, ok := readSummary(dir)
-	return ok && head != "" && sum.Head == head && slices.Contains(passedExits, sum.Exit)
+	return sum, ok && head != "" && sum.Head == head && slices.Contains(passedExits, sum.Exit)
+}
+
+// unreviewedFixes says why a review that passed at its summary's head (sum)
+// is no start of a fix's range ("" when it is): its loop ended on the
+// writer's fixes of its last round's findings, which no round reviewed
+// (FIXED AFTER: a pass after the cap, your end between rounds, or one a
+// base merge's narrow round or a loop of QA's fix carried), so the head is
+// one no round passed clean, and a range from it would leave those fixes
+// unreviewed for good. The whole change is reviewed instead, those fixes
+// with it, as every head after QA's fix was before.
+func unreviewedFixes(sum ReviewSummary) string {
+	if len(sum.FixedAfter) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("the review passed at %s with %s fixed after its last round (FIXED AFTER), which no round reviewed",
+		short(sum.Head), plural(len(sum.FixedAfter), "finding"))
 }
 
 // baseAndFix is roundBase with QA's fix (fx: fixRoundOf) of round `round`
 // of task t in copy c at head: the base the round's diff starts at on
 // GitHub, and the check of the fix's range when the round reviews it alone
 // (nil when it reviews the whole change). A check to make runs in the
-// repository of the factory's own the base was read in (checkFixRange), and
-// is recorded with its event before the round begins (recordFixRange).
+// repository of the factory's own the base was read in (checkFixRange), or
+// is full at once with its why (fx.whole), and is recorded with its event
+// before the round begins (recordFixRange).
 func (e *Engine) baseAndFix(ctx context.Context, t registry.Task, c Copy, repo config.FactoryRepo, fx fixRound, head string,
 	round int) (string, *FixRange, error) {
 	var checked *FixRange
 	var also func(iso string, b gitHubBase) error
-	if fx.check {
+	if fx.check && fx.whole == "" {
 		also = func(iso string, b gitHubBase) error {
 			fr, err := e.checkFixRange(ctx, iso, b, fx.rec, head)
 			checked = &fr
@@ -186,6 +213,9 @@ func (e *Engine) baseAndFix(ctx context.Context, t registry.Task, c Copy, repo c
 	base, err := e.roundBase(ctx, t, c, repo, head, round, also)
 	if err != nil {
 		return "", nil, err
+	}
+	if fx.check && fx.whole != "" {
+		checked = &FixRange{From: fx.rec.From, Head: head, Run: fx.rec.Run, Kind: fixFull, Why: fx.whole}
 	}
 	if checked != nil {
 		if err := e.recordFixRange(ctx, t, fx, *checked, round); err != nil {
