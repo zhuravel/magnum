@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 	"time"
@@ -23,6 +24,9 @@ type pendingAction struct {
 	// cut at the screen's edge (askLines), since y answers all it names:
 	// a staging deploy's migrations and its warning, which comes last.
 	wrap bool
+	// keys are the keys the question names after its y/N; "" for
+	// confirmKeys (the factory screen's plans name their own).
+	keys string
 }
 
 // confirms reports whether k answers yes to a pending action. Only y
@@ -38,13 +42,22 @@ const (
 // confirmLine is a pending question in width cells: the question (cut to
 // fit, so "y/N" always shows), then the keys when there is room.
 func (st styles) confirmLine(question string, width int) string {
+	return st.confirmLineAs(question, "", width)
+}
+
+// confirmLineAs is confirmLine naming keys after the y/N ("" for
+// confirmKeys): their first form that fits, the forms split by "|", the
+// fullest first.
+func (st styles) confirmLineAs(question, keys string, width int) string {
 	q := question
 	if width > 0 {
 		q = truncate(question, max(width-len(confirmYN), 1))
 	}
 	line := st.Warn.Render(q + confirmYN)
-	if width <= 0 || ansi.StringWidth(q)+len(confirmYN)+2+len(confirmKeys) <= width {
-		line += "  " + st.Dim.Render(confirmKeys)
+	for form := range strings.SplitSeq(cmp.Or(keys, confirmKeys), "|") {
+		if width <= 0 || ansi.StringWidth(q)+len(confirmYN)+2+ansi.StringWidth(form) <= width {
+			return line + "  " + st.Dim.Render(form)
+		}
 	}
 	return line
 }
@@ -56,17 +69,17 @@ func (st styles) confirmLine(question string, width int) string {
 // last). The caller puts the lines before the last above its footer.
 func (st styles) askLines(q *pendingAction, width, room int) []string {
 	if !q.wrap || width <= 0 || ansi.StringWidth(q.question)+len(confirmYN) <= width {
-		return []string{st.confirmLine(q.question, width)}
+		return []string{st.confirmLineAs(q.question, q.keys, width)}
 	}
 	lines := wrapText(q.question, width-len(confirmYN), max(room, 1))
 	if len(lines) == 0 {
-		return []string{st.confirmLine(q.question, width)}
+		return []string{st.confirmLineAs(q.question, q.keys, width)}
 	}
 	out := make([]string, len(lines))
 	for i, l := range lines[:len(lines)-1] {
 		out[i] = st.Warn.Render(truncate(strings.TrimRight(l, " "), width))
 	}
-	out[len(out)-1] = st.confirmLine(strings.TrimRight(lines[len(lines)-1], " "), width)
+	out[len(out)-1] = st.confirmLineAs(strings.TrimRight(lines[len(lines)-1], " "), q.keys, width)
 	return out
 }
 

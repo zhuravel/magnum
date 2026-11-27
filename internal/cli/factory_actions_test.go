@@ -424,6 +424,124 @@ func TestOpenStepsIntoTheTasksPaneOnTheFactorySession(t *testing.T) {
 	}
 }
 
+// A request the factory daemon answered failed is its refusal, and the
+// screen's result says so (Refused), with the daemon's words as the error;
+// a request queued with no daemon running, and one the daemon answered,
+// are no refusal.
+func TestTheScreenTellsTheDaemonsRefusalFromAFailure(t *testing.T) {
+	storetest.Serial(t)
+	ctx := t.Context()
+	at := newScreenActionsTest(t, 250, func(registry.Request) (string, string) {
+		return registry.RequestFailed, "PR-12360 is active, not waiting on you"
+	})
+	if res, err := at.act.Retry(ctx, 7); err == nil || !res.Refused {
+		t.Errorf("a refused retry: %+v, %v; want the daemon's refusal", res, err)
+	}
+	if res, err := newScreenActionsTest(t, 0, nil).act.Stop(ctx, 7); err != nil || res.Refused {
+		t.Errorf("a stop with no daemon running: %+v, %v; want no refusal", res, err)
+	}
+	if res, err := newScreenActionsTest(t, 250, nil).act.Stop(ctx, 7); err != nil || res.Refused {
+		t.Errorf("a stop the daemon answered: %+v, %v; want no refusal", res, err)
+	}
+}
+
+// The screen's T is `magnum factory talk`: the talk request for the task
+// with the screen as its surface, the daemon's answer, then the step into
+// the liaison's pane (herdr focuses the liaison's agent, the terminal on
+// the factory's session comes to the front). A refusal is the daemon's
+// words and steps into nothing; a liaison the agents store does not have
+// is said in the answer, the terminal still brought to the front.
+func TestTheScreensTalkSendsTheTalkRequestAndStepsIntoTheLiaison(t *testing.T) {
+	storetest.Serial(t)
+	refuse := false
+	at := newScreenActionsTest(t, 250, func(q registry.Request) (string, string) {
+		if refuse {
+			return registry.RequestFailed, "PR-12345 is done: a task that ended has no liaison to talk with"
+		}
+		return registry.RequestDone, "the liaison of PR-12345 talks in pane p_9 of the factory's herdr session"
+	})
+	reg := at.registry(t)
+	ctx := t.Context()
+	task, err := reg.CreateTask(ctx, registry.Task{JiraKey: "PR-12345", Kind: "bug", Repo: "talkable/talkable", State: registry.TaskNeedsYou,
+		Stage: "report"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var focused []string
+	revealed := 0
+	at.act.focusPane = func(_ context.Context, target string) error {
+		focused = append(focused, target)
+		return nil
+	}
+	at.act.revealSession = func(context.Context) (string, error) {
+		revealed++
+		return "brought the terminal to the front", nil
+	}
+
+	res, err := at.act.Talk(ctx, task.ID)
+	if err != nil || len(focused) != 0 || revealed != 1 || !strings.Contains(res.Text, "could not focus the liaison's pane") {
+		t.Fatalf("a talk with no liaison in the agents store: %+v, %v; focused %q, revealed %d", res, err, focused, revealed)
+	}
+	if len(at.seen) != 1 || at.seen[0].Kind != factory.ReqTalk ||
+		payloadOf[factory.TalkPayload](t, at.seen[0]) != (factory.TalkPayload{TaskID: task.ID, Surface: "screen"}) {
+		t.Fatalf("requests %+v, want one talk of task %d from the screen", at.seen, task.ID)
+	}
+
+	seedLiaison(t, at.ctx.Layout, task, "factory-liaison/liaison-1-fx-liaison", "p_9")
+	res, err = at.act.Talk(ctx, task.ID)
+	if err != nil || !slices.Equal(focused, []string{"factory-liaison/liaison-1-fx-liaison"}) || revealed != 2 {
+		t.Fatalf("talk: %+v, %v; focused %q, revealed %d", res, err, focused, revealed)
+	}
+	if want := "the liaison of PR-12345 talks in pane p_9 of the factory's herdr session\nyou're in the pane of the liaison; " +
+		"brought the terminal to the front"; res.Text != want {
+		t.Errorf("talk answered\n%q\nwant\n%q", res.Text, want)
+	}
+
+	refuse = true
+	if _, err := at.act.Talk(ctx, task.ID); err == nil || err.Error() != "PR-12345 is done: a task that ended has no liaison to talk with" {
+		t.Errorf("a refused talk: %v", err)
+	}
+	if len(focused) != 1 || revealed != 2 {
+		t.Errorf("a refused talk stepped in: focused %q, revealed %d", focused, revealed)
+	}
+}
+
+// A talk the factory daemon has not answered within the wait, and one
+// queued with no factory daemon running, step into nothing, not even with
+// the liaison live in the agents store, and fail saying so: never a done
+// line, and no refusal.
+func TestTheScreensTalkNotAnsweredStepsIntoNothingAndSaysSo(t *testing.T) {
+	storetest.Serial(t)
+	ctx := t.Context()
+	for _, c := range []struct {
+		name string
+		pid  int
+		want string
+	}{
+		{"pending", 250, "has not answered request 1 within 3m0s"},
+		{"no daemon", 0, "no factory daemon runs"},
+	} {
+		at := newScreenActionsTest(t, c.pid, nil)
+		daemonSys.Sleep = func(context.Context, time.Duration) error { return context.Canceled } // the wait ends with the request pending
+		task, err := at.registry(t).CreateTask(ctx, registry.Task{JiraKey: "PR-12345", Kind: "bug", Repo: "talkable/talkable",
+			State: registry.TaskNeedsYou, Stage: "report"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		seedLiaison(t, at.ctx.Layout, task, "factory-liaison/liaison-1-fx-liaison", "p_9")
+		focused, revealed := 0, 0
+		at.act.focusPane = func(context.Context, string) error { focused++; return nil }
+		at.act.revealSession = func(context.Context) (string, error) { revealed++; return "", nil }
+		res, err := at.act.Talk(ctx, task.ID)
+		if err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "nothing to step into") || res.Refused {
+			t.Errorf("%s: %+v, %v; want a failure saying %q and that nothing is stepped into", c.name, res, err, c.want)
+		}
+		if focused != 0 || revealed != 0 {
+			t.Errorf("%s: stepped in: focused %d, revealed %d", c.name, focused, revealed)
+		}
+	}
+}
+
 // Diff is the pager on the ready card's diff in the task's copy, its files
 // in the card's order; it only builds the command, and a task with no
 // ready card has none.

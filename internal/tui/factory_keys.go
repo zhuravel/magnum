@@ -145,9 +145,17 @@ func (m *factoryModel) seeHomeOf(home bool) tea.Cmd {
 
 // answerKey is a key while a question waits: y runs it, any other key
 // cancels it. On the recap the key then does what it does there (a digit
-// opens its question, esc goes back), and the recap asks again.
+// opens its question, esc goes back), and the recap asks again. A plan's
+// question is dropped only by n or esc; any other key holds it again
+// (factoryBar.key) and then does what it does without a question, so j and
+// k move the cursor and the plan waits for its key on its row.
 func (m *factoryModel) answerKey(msg tea.KeyPressMsg) tea.Cmd {
-	cmd, _ := m.bar.key(msg)
+	cmd, taken := m.bar.key(msg)
+	if !taken { // a plan's question held again: the key acts as usual
+		m.asked = nil
+		m.bar.key(msg) // a failure kept in the footer ends with any key, as without a question
+		return m.viewKey(msg)
+	}
 	if m.bar.busy != "" && m.asked != nil { // y: it runs
 		m.inflight, m.asked = m.asked, nil
 		return cmd
@@ -163,13 +171,15 @@ func (m *factoryModel) answerKey(msg tea.KeyPressMsg) tea.Cmd {
 	return tea.Batch(cmd, more)
 }
 
-// ask puts sentence on the bar for run, and remembers what follows it.
-func (m *factoryModel) ask(f *factoryFollow, sentence string, run factoryAction) tea.Cmd {
+// ask puts sentence on the bar for run, and remembers what follows it; on
+// is the row the action is of, whose mark the y's action takes (onRow; nil
+// for none: a new task's start).
+func (m *factoryModel) ask(f *factoryFollow, on *rowAction, sentence string, run factoryAction) tea.Cmd {
 	if m.act == nil {
 		return m.note(noActions)
 	}
 	was := m.bar.asking
-	cmd := m.bar.ask(sentence, run)
+	cmd := m.bar.askOn(on, sentence, run)
 	if was == nil && m.bar.asking != nil {
 		m.asked = f
 	}
@@ -282,7 +292,7 @@ func (m *factoryModel) openMagnum(r FactoryRow) tea.Cmd {
 	pr, key, act := *r.PR, prLabel(r), m.act
 	run := func(ctx context.Context) (ActionResult, error) { return act.OpenPR(ctx, pr.Ref) }
 	if pr.Restores {
-		return m.ask(nil, OpenRestoreQuestion(key, pr.Hold), run)
+		return m.ask(nil, onRow(r.ID, "restore"), OpenRestoreQuestion(key, pr.Hold), run)
 	}
 	return m.bar.start("Open magnum's pane of "+key, run)
 }
@@ -312,7 +322,7 @@ func (m *factoryModel) prKey(k string, r FactoryRow) tea.Cmd {
 	f := &factoryFollow{kind: followPR, task: r.ID} // on a walk, its card leaves for the next
 	switch {
 	case k == "f":
-		return m.ask(f, "Fix "+key+": magnum's fixer takes what is open now?", func(ctx context.Context) (ActionResult, error) {
+		return m.ask(f, onRow(r.ID, "fix"), "Fix "+key+": magnum's fixer takes what is open now?", func(ctx context.Context) (ActionResult, error) {
 			return act.Fix(ctx, pr.Ref)
 		})
 	case k == "P": // the daemon's plan first (a dry run changes nothing); its question puts the merge behind y
@@ -327,7 +337,7 @@ func (m *factoryModel) prKey(k string, r FactoryRow) tea.Cmd {
 			return m.note(noActions)
 		}
 		view := m.view
-		return m.bar.start("Plan the merge of the parent of "+key, func(ctx context.Context) (ActionResult, error) {
+		return m.bar.startOn(planOn(r.ID, "P"), "Plan the merge of the parent of "+key, func(ctx context.Context) (ActionResult, error) {
 			res, err := act.MergeParentPlan(ctx, pr.Ref)
 			if err == nil && res.Ask != "" && res.Parent != nil { // y sends the merge bound to what the plan asked about
 				asked := *res.Parent
@@ -338,19 +348,19 @@ func (m *factoryModel) prKey(k string, r FactoryRow) tea.Cmd {
 			return res, err
 		})
 	case k == "F" && pr.FixOff:
-		return m.ask(f, "Switch fix on again for "+key+"?", func(ctx context.Context) (ActionResult, error) {
+		return m.ask(f, onRow(r.ID, "fix on"), "Switch fix on again for "+key+"?", func(ctx context.Context) (ActionResult, error) {
 			return act.FixOff(ctx, pr.Ref, false)
 		})
 	case k == "F" && pr.Off != "":
 		return m.note(cleanText(pr.Off))
 	case k == "F":
-		return m.ask(f, "Switch fix off for "+key+": autofix leaves it to you?", func(ctx context.Context) (ActionResult, error) {
+		return m.ask(f, onRow(r.ID, "fix off"), "Switch fix off for "+key+": autofix leaves it to you?", func(ctx context.Context) (ActionResult, error) {
 			return act.FixOff(ctx, pr.Ref, true)
 		})
 	case !pr.Fixing:
 		return m.note("no fix loop runs on " + key)
 	}
-	return m.ask(f, "Stop what magnum runs on "+key+" (its fix loop and the re-review the loop forced)?",
+	return m.ask(f, onRow(r.ID, "stop"), "Stop what magnum runs on "+key+" (its fix loop and the re-review the loop forced)?",
 		func(ctx context.Context) (ActionResult, error) { return act.Abort(ctx, pr.Ref) })
 }
 
@@ -382,7 +392,7 @@ func (m *factoryModel) fixCIKey(r FactoryRow) tea.Cmd {
 		return m.note(noActions)
 	}
 	view := m.view
-	return m.bar.start("Plan the CI fix of "+key, func(ctx context.Context) (ActionResult, error) {
+	return m.bar.startOn(planOn(r.ID, "c"), "Plan the CI fix of "+key, func(ctx context.Context) (ActionResult, error) {
 		res, err := act.FixCIPlan(ctx, pr.Ref)
 		if err == nil && res.Ask != "" && res.CIFix != nil { // y starts the CI fix bound to what the plan asked about
 			asked := *res.CIFix
@@ -425,7 +435,31 @@ func (m *factoryModel) prActKey(k string, r FactoryRow, reviewOnR bool) tea.Cmd 
 			q = strings.TrimSuffix(q, "?") + "; " + e + "?"
 		}
 	}
-	return m.ask(&factoryFollow{kind: followPR, task: r.ID}, q, m.prActRun(a, row))
+	return m.ask(&factoryFollow{kind: followPR, task: r.ID}, onRow(r.ID, prActNoun(a, row)), q, m.prActRun(a, row))
+}
+
+// prActNoun names row action a on row's PR on its row's mark ("sending
+// review 0:02", "mute refused 21:30"): the review, the fresh review, the
+// snooze or its lift, the mute, the unmute (M too, on a merged PR whose
+// flag a mute dismissed).
+func prActNoun(a rowAct, row actRow) string {
+	switch a {
+	case actFresh:
+		return "fresh review"
+	case actSnooze:
+		if row.snoozed() {
+			return "unsnooze"
+		}
+		return "snooze"
+	case actMute:
+		if what, _ := muteActFor(row.ghState, row.mergedUnreviewed, row.flagDismissed); what != muteRestore {
+			return "mute"
+		}
+		return "unmute"
+	case actUnmute:
+		return "unmute"
+	}
+	return "review"
 }
 
 // prActRow is what the board's row actions know of row r's PR: its
@@ -589,6 +623,34 @@ func prFixOffVerb(pr FactoryPR) string {
 	return "fix off"
 }
 
+// talkKey is T on task id's row (home's) or its task card: its liaison, as
+// `magnum factory talk <task>` (FactoryActions.Talk: the daemon starts the
+// liaison or finds it, then the screen steps into its pane), behind y/N.
+// A done task is refused with the command's words before anything is
+// asked (the daemon refuses a stopped or failed one, which home does not
+// tell apart); a row of your PR has no task, and no liaison.
+func (m *factoryModel) talkKey(id int64) tea.Cmd {
+	r, onHome := m.row(id)
+	key := m.taskKey(id)
+	switch {
+	case id <= 0 || r.yourPR():
+		return m.note("T talks with a task's liaison: " + key + " is a PR with no task")
+	case onHome && r.Group == GroupDone:
+		return m.note(key + " is done: a task that ended has no liaison to talk with")
+	case m.act == nil:
+		return m.note(noActions)
+	}
+	act := m.act
+	was := m.bar.asking
+	cmd := m.ask(&factoryFollow{kind: followTask, task: id}, onRow(id, "talk"),
+		"Talk with "+key+"'s liaison? It starts one Claude agent for this task in the factory's session, or finds the one already there",
+		func(ctx context.Context) (ActionResult, error) { return act.Talk(ctx, id) })
+	if q := m.bar.asking; was == nil && q != nil {
+		q.label, q.wrap = "Talk with "+key+"'s liaison", true
+	}
+	return cmd
+}
+
 // stepIn steps into the pane of the task (asks nothing, spec 9.D).
 func (m *factoryModel) stepIn(task int64) tea.Cmd {
 	if m.act == nil {
@@ -652,6 +714,10 @@ func (m *factoryModel) homeKey(k string) (tea.Cmd, bool) {
 	case "E":
 		if r, ok := m.selectedRow(); ok {
 			return m.stagingKey(r), true
+		}
+	case "T":
+		if r, ok := m.selectedRow(); ok {
+			return m.talkKey(r.ID), true
 		}
 	case "r", "R", "z", "M", "U":
 		if r, ok := m.selectedRow(); ok {
@@ -1060,7 +1126,7 @@ func (m *factoryModel) askOverride(q CardQuestion, typed string) tea.Cmd {
 	}
 	act, task, rev, idx := m.act, m.task, q.Revision, q.Index
 	sentence := fmt.Sprintf("Override the answer to question %d of revision %d with %q?", idx+1, rev, answer)
-	return m.ask(&factoryFollow{kind: followOverride, task: task}, sentence, func(ctx context.Context) (ActionResult, error) {
+	return m.ask(&factoryFollow{kind: followOverride, task: task}, onRow(task, "override"), sentence, func(ctx context.Context) (ActionResult, error) {
 		return act.Override(ctx, task, rev, idx, answer)
 	})
 }
@@ -1115,7 +1181,7 @@ func (m factoryModel) questionCard() (QuestionCard, bool) {
 	c.sending = m.bar.busy != "" && m.inflight != nil && m.inflight.kind == followAnswer
 	c.rule = m.rule()
 	if m.view == fvQuestion || c.Calls != nil { // a task's recap draws its own question; a call card's is its plan's
-		c.Ask = m.bar.question()
+		c.Ask, c.askKeys = m.bar.question(), m.bar.questionKeys()
 	}
 	switch {
 	case len(c.Questions) == 0:
@@ -1532,7 +1598,7 @@ func (m *factoryModel) decide(sentence, choice, reason, note string) tea.Cmd {
 	if rec := c.shownRecommendation(); rec >= 0 {
 		bound.Recommended = readyChoices[rec]
 	}
-	return m.ask(&factoryFollow{kind: followDecide, task: task}, sentence, func(ctx context.Context) (ActionResult, error) {
+	return m.ask(&factoryFollow{kind: followDecide, task: task}, onRow(task, strings.ReplaceAll(choice, "_", " ")), sentence, func(ctx context.Context) (ActionResult, error) {
 		return act.Decide(ctx, task, choice, reason, note, bound)
 	})
 }
@@ -1602,8 +1668,11 @@ func (m factoryModel) taskCard() TaskCard {
 	}
 	c.Cursor = m.taskCursor(c)
 	c.Spinner = m.anim
-	c.Ask, c.askWrap = m.bar.question(), m.bar.asksWrapped()
+	c.Ask, c.askWrap, c.askKeys = m.bar.question(), m.bar.asksWrapped(), m.bar.questionKeys()
 	c.rule = m.rule()
+	if mk, ok := m.bar.marks(m.now(), fvTask)[m.task]; ok { // the screen's own action on the row, as home's row draws it
+		c.mark = &mk
+	}
 	p := newCardPainter(m.viewWidth(), m.st, m.g, m.now())
 	if v := m.pendingRating(); v != 0 && c.Ask == "" {
 		c.rateAsk, c.rateReasons = "Why "+p.ratingSign(v)+"?", reasonWords(factoryRatingReasons)
@@ -1632,6 +1701,10 @@ func (m factoryModel) taskCard() TaskCard {
 		c.Hints = slices.Insert(c.Hints, max(len(c.Hints)-2, 0), hint{"K", "stop magnum"})
 	}
 	c.Hints = slices.Insert(c.Hints, max(len(c.Hints)-2, 0), m.undoHints(r, !c.Retry)...) // before esc and ?
+	// T talks with the task's liaison, which a task that ended has none of (talkKey).
+	if m.act != nil && r.Group != GroupDone {
+		c.Hints = slices.Insert(c.Hints, max(len(c.Hints)-2, 0), hint{"T", "talk"})
+	}
 	if deployFirst {
 		c.Hints = slices.Insert(c.Hints, min(1, len(c.Hints)), e)
 	}
@@ -1762,6 +1835,8 @@ func (m *factoryModel) taskCardKey(k string) (tea.Cmd, bool) {
 		return m.note("x drops a task: " + m.taskKey(task) + " is your PR (K stops magnum's loop)"), true
 	case r.yourPR() && k == "d": // your PR has no diff of the factory's: d marks what its fixer left done
 		return m.doneKey(r, followPR), true
+	case k == "T":
+		return m.talkKey(task), true
 	}
 	switch k {
 	case "a": // the walk's next card; off a walk, its first
@@ -1789,13 +1864,13 @@ func (m *factoryModel) taskCardKey(k string) (tea.Cmd, bool) {
 		if !c.Retry { // the review of its PR, as the board's r
 			return m.cardPRActKey(k, r, false), true
 		}
-		return m.ask(&factoryFollow{kind: followTask, task: task},
+		return m.ask(&factoryFollow{kind: followTask, task: task}, onRow(task, "retry"),
 			"Retry "+c.Key+": it goes on at its stage, which checks again what stopped it?",
 			func(ctx context.Context) (ActionResult, error) { return act.Retry(ctx, task) }), true
 	case "R", "z", "M", "U":
 		return m.cardPRActKey(k, r, c.Retry), true
 	case "x":
-		return m.ask(&factoryFollow{kind: followStop, task: task}, "Drop "+c.Key+": stop its agents, free its copy, keep the branch?",
+		return m.ask(&factoryFollow{kind: followStop, task: task}, onRow(task, "drop"), "Drop "+c.Key+": stop its agents, free its copy, keep the branch?",
 			func(ctx context.Context) (ActionResult, error) { return act.Stop(ctx, task) }), true
 	case acceptQAKey:
 		return m.askAcceptQA(c), true
@@ -1859,7 +1934,7 @@ func (m *factoryModel) rate(task int64, value int, reason string) tea.Cmd {
 	diff := m.diffs[task] == diffRead
 	sign := newCardPainter(m.viewWidth(), m.st, m.g, m.now()).ratingSign(value)
 	ascii := m.g.mode == IconsASCII
-	return m.bar.start("Rate "+m.taskKey(task)+" "+sign, func(ctx context.Context) (ActionResult, error) {
+	return m.bar.startOn(onRow(task, "rating"), "Rate "+m.taskKey(task)+" "+sign, func(ctx context.Context) (ActionResult, error) {
 		res, err := act.Rate(ctx, task, value, reason, diff)
 		if ascii { // the factory writes the minus sign; these glyphs draw a hyphen
 			res.Text = strings.ReplaceAll(res.Text, "−", "-")
@@ -2103,7 +2178,7 @@ func (m *factoryModel) askStart() tea.Cmd {
 	case severalRepos(f) && repo == "":
 		return m.note("cannot start: which repository? " + repoKey + " picks one")
 	case kind == "" && f.WordsOnly: // a key Jira does not know: your words, the key kept as words (spec 9.C)
-		return m.ask(&factoryFollow{kind: followStart}, "Start from your words only"+repoIn(f)+"?", func(ctx context.Context) (ActionResult, error) {
+		return m.ask(&factoryFollow{kind: followStart}, nil, "Start from your words only"+repoIn(f)+"?", func(ctx context.Context) (ActionResult, error) {
 			return act.Start(ctx, text, "", repo, true)
 		})
 	case kind == "":
@@ -2116,7 +2191,7 @@ func (m *factoryModel) askStart() tea.Cmd {
 	case f.NotJira != "":
 		key = f.NotJira
 	}
-	return m.ask(&factoryFollow{kind: followStart, key: key}, startSentence(f, kind), func(ctx context.Context) (ActionResult, error) {
+	return m.ask(&factoryFollow{kind: followStart, key: key}, nil, startSentence(f, kind), func(ctx context.Context) (ActionResult, error) {
 		return act.Start(ctx, text, kind, repo, false)
 	})
 }

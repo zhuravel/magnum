@@ -7,8 +7,10 @@ package factory
 // fix's end fact of the local review and the run's reply file,
 // reviewTurn.reply), until an attempt after the file's passed. The proof
 // and the precheck run at the new head through the proof end fact; then
-// the task goes back to the local review, whose loop starts afresh (its
-// last cycle reviewed another head), and QA runs after it, at most
+// the task goes back to the local review, whose fresh loop reviews the
+// fix's range alone, from the head the review passed and QA walked, while
+// that range is a fix's (review_fix.go: noteQAFix records the fix), else
+// the whole change, and QA runs after it, at most
 // [factory.repo.qa] fixes turns a task. A defect QA finds that blocks
 // never becomes a known note (roadmap R56), and only you can accept it:
 // one that comes back after its fix still blocks, named so, never a doubt;
@@ -405,10 +407,11 @@ func qaFixItem(i int, d QADefect, pg QAPage, runPath string, h qaHanded) ReviewI
 // head the writer committed nothing, so it declined every defect with its
 // risk (commitProblem passes no other turn without a commit): the task
 // needs you at once, as only you can accept a defect QA finds. At a new head
-// the local review and QA run again (backToReview), unless the review
-// passed at that head since (the move landed: QA's fresh run there is
-// next); a defect the writer declined beside its commit reaches you once QA
-// finds it again (qaStartFix).
+// the local review and QA run again (backToReview), the review's loop on
+// the fix's range when it is a fix's (noteQAFix records the fix first),
+// unless the review passed at that head since (the move landed: QA's fresh
+// run there is next); a defect the writer declined beside its commit
+// reaches you once QA finds it again (qaStartFix).
 func (e *Engine) closeQAFix(ctx context.Context, t registry.Task, run qaRun, res QAResult, rf ReviewFile) (bool, error) {
 	cur, err := e.reg.TaskByID(ctx, t.ID)
 	if err != nil {
@@ -434,6 +437,9 @@ func (e *Engine) closeQAFix(ctx context.Context, t registry.Task, run qaRun, res
 		if ids[i.ID] {
 			declined++
 		}
+	}
+	if err := noteQAFix(dir, run, cur.HeadSHA); err != nil { // review_fix.go: the review's next loop reviews the fix's range
+		return true, err
 	}
 	e.event(ctx, t.ID, "qa", registry.PhaseOK, fmt.Sprintf("run %d's fix at %s: %d fixed, %d declined", run.N, textx.ShortSHA(cur.HeadSHA),
 		len(rf.Findings)-declined, declined))
@@ -477,7 +483,8 @@ func (e *Engine) qaFixReviewed(ctx context.Context, t registry.Task) (bool, erro
 // backToReview sends task t from its qa stage back to the review stage of
 // its kind before it (reviewStageBefore), with its attempt count reset and
 // its wait cleared, because: the review starts a fresh loop (its last cycle
-// reviewed another head), and QA runs after it. A kind with no review stage
+// reviewed another head; after QA's fix, of the fix's range when it is a
+// fix's: review_fix.go), and QA runs after it. A kind with no review stage
 // there leaves the task where it is.
 func (e *Engine) backToReview(ctx context.Context, t registry.Task, because string) error {
 	name := e.reviewStageBefore(t)

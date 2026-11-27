@@ -6242,12 +6242,15 @@ func (c *Config) LearnRole() Role
 
 func (c *Config) MagnumThreadLogins() []string
     MagnumThreadLogins are the logins whose review threads magnum's review
-    started, in Account form, each once: every watch's posting identity
-    (the operator's gh login too, in a config that posts as it) and every
-    App identity, whatever it is for (a former reviewer's identity is a
-    declared one). A comment of magnum's own in such a thread answers nothing:
-    the daemon's poll, which reads no comment text, takes the fixer App's reply
-    there for the author's.
+    started, in Account form, each once: every watch's posting identity (the
+    operator's gh login too, in a config that posts as it) and every App
+    identity, whatever it is for (a former reviewer's identity is a declared
+    one). On a PR of the operator's own (SelfMatch) `magnum comment` posts
+    its reply in such a thread as a fix reply (postreview.FixReplyMarker),
+    the author's answer to magnum's finding: the daemon's poll, which reads
+    no comment text, takes the fixer App's reply there for the author's and
+    starts a reply round, and every other reader takes it as the fixer's answer.
+    On a colleague's PR it refuses the reply there.
 
 func (c *Config) MaxSimplificationsFor(fullName string) int
     MaxSimplificationsFor is how many simplifications the judge posts
@@ -10895,6 +10898,13 @@ type AutoApproveRefused struct {
 	// comment says in its fixed words; "" for one GitHub hears nothing of,
 	// and in a record an older build wrote.
 	Public string `json:"public,omitempty"`
+	// Classes are the classes fixed for the head that its files hit, each
+	// with its files (Public's first: the review agents' configuration, then
+	// its own workflows or actions), which the status comment's line and the
+	// review's name (heldText); none for any other class, a list GitHub cut
+	// short included, and in a record an older build wrote, whose line says
+	// Public's words alone.
+	Classes []RefusedClass `json:"classes,omitempty"`
 }
     AutoApproveRefused is why auto-approval holds a PR back (autoGateRefusal),
     for the head (Head) and magnum's latest posted round (RunID) it decided
@@ -12764,6 +12774,16 @@ func (r *Recorder) Ops() []PlannedOp
 
 func (r *Recorder) Record(ctx context.Context, subject, action, detail string)
     Record notes one planned side effect.
+
+type RefusedClass struct {
+	Class string   `json:"class"`
+	Files []string `json:"files"`
+	More  int      `json:"more,omitempty"`
+}
+    RefusedClass is one class of a refusal fixed for the head (refusesForGood)
+    that the head's files hit, and those files: the paths as GitHub lists them,
+    the PR's own (public on the PR), sorted, at most maxClassFiles of them
+    (Files), and how many more (More).
 
 type RepairPayload struct {
 	Slot string `json:"slot"`
@@ -16452,6 +16472,24 @@ type FixPushes interface {
     (identity.App.DaemonPushEnv; identity.ErrWorkflowsNotGranted for an App that
     lacks the permission, ErrNoWorkflowsToken for an identity that mints none).
 
+type FixRange struct {
+	From   string   `json:"from"`
+	Head   string   `json:"head"`
+	Run    int      `json:"run"`
+	Kind   string   `json:"kind"`
+	Files  []string `json:"files,omitempty"`
+	Lines  int      `json:"lines,omitempty"`
+	Unseen []string `json:"unseen,omitempty"`
+	Why    string   `json:"why,omitempty"`
+}
+    FixRange is the check of a round of the local review after QA's fix
+    (review_fix.go): the range from From, the head the local review passed
+    and QA walked, to Head, the round's; Run, the QA run whose defects the fix
+    fixed; what the check made of it (Kind: narrow, the round reviews the range
+    alone, or full, the whole change); for a narrow one the range's Files, its
+    code Lines and its files outside the change the passed review read (Unseen);
+    and Why a full one is no fix's range.
+
 type FixReReview struct {
 	Request int64
 	Gone    bool
@@ -17825,6 +17863,10 @@ type ReviewSummary struct {
 	// the review there with no round, or a narrow round's, whose loop
 	// this summary ends. nil for any other review.
 	BaseMerge *BaseMerge `json:"base_merge,omitempty"`
+	// FixRange is the check of QA's fix whose range the loop's last round
+	// reviewed alone (review_fix.go): the head the review passed before the
+	// fix, the fix's files and code lines. nil for any other review.
+	FixRange *FixRange `json:"fix_range,omitempty"`
 }
     ReviewSummary is review-summary.json: how the local review ended (exit clean
     or oscillation, or cap_fixed for a loop that passed at its cap after the
@@ -24664,14 +24706,15 @@ type MagnumThread struct {
 	Answered   bool      `json:"answered,omitempty"`
 	AnsweredAt time.Time `json:"answered_at,omitzero"`
 }
-    MagnumThread is an unresolved review thread one of magnum's logins started:
-    its first comment's id and link, the review it belongs to, its latest
-    comment's id and time, whether that latest comment is magnum's rebuttal (a
-    reply of magnum's whose marker says rebuttal or that has none; a fixer's
-    reply or a chat session's magnum comment is none), and whether it was
-    answered: a reply by the PR author, or a fix-marked reply by one of magnum's
-    logins, the latest of them made at AnsweredAt (a magnum comment answers none
-    of magnum's own findings).
+    MagnumThread is an unresolved review thread one of magnum's logins
+    started: its first comment's id and link, the review it belongs to,
+    its latest comment's id and time, whether that latest comment is magnum's
+    rebuttal (a reply of magnum's whose marker says rebuttal or that has none;
+    a fixer's reply or a chat session's magnum comment is none), and whether
+    it was answered: a reply by the PR author, or a fix-marked reply by one of
+    magnum's logins (a chat session's `magnum comment` reply here among them),
+    the latest of them made at AnsweredAt (a comment-marked one answers none of
+    magnum's own findings).
 
 func MagnumThreadsOf(threads []github.Thread, own []string, author string) []MagnumThread
     MagnumThreadsOf are the unresolved threads of threads that one of own
@@ -33571,18 +33614,24 @@ const ApprovalMarker = "<!-- magnum:approval -->"
     marker for its own and replace it.
 
 const CommentMarker = "<!-- magnum:comment -->"
-    CommentMarker ends every comment `magnum comment` posts: a chat session's
-    comment, posted as the watch's fixer App. By it magnum tells these comments
-    from the author's replies and from the fixer's (FixReplyMarker): they are
-    magnum's own word, never the author's, and never a reply that starts a
-    review round or a fix loop. As with the fix marker, it means that only in a
-    comment of one of magnum's logins.
+    CommentMarker ends every comment `magnum comment` posts outside the threads
+    magnum's review started: a chat session's comment, posted as the watch's
+    fixer App. By it magnum tells these comments from the author's replies
+    and from the fixer's (FixReplyMarker): they are magnum's own word, never
+    the author's, and never a reply that starts a review round or a fix loop.
+    Its reply in one of magnum's own threads on your PR is the author's answer
+    and carries FixReplyMarker instead, never both (on a colleague's PR it is
+    refused). As with the fix marker, it means that only in a comment of one of
+    magnum's logins.
 
 const FixReplyMarker = "<!-- magnum:fix -->"
     FixReplyMarker ends every reply the fixer posts (skills/magnum-fix/SKILL.md,
-    section 6). The fixer posts as the PR's author, the operator, whose login a
-    gh identity shares, so the retro (learn.OwnThreads) tells its answers from
-    the author's by this marker alone.
+    section 6), and every reply `magnum comment` posts for a chat session in a
+    thread magnum's review started on your PR (RunComment): there the chat's
+    answer is the author's, which every reader takes as the fixer's. The fixer
+    posts as the PR's author, the operator, whose login a gh identity shares,
+    or as the watch's fixer App, so the retro (learn.OwnThreads) tells its
+    answers from the author's by this marker alone.
 
 const FooterMarker = "<!-- magnum:footer -->"
     FooterMarker starts the footer magnum appends to a verified review
@@ -33659,6 +33708,8 @@ type CommentOptions struct {
 	Login          string
 	Identity       string
 	MagnumLogins   []string
+	Self           func(login string) bool
+	Hold           func(ctx context.Context, root int64, text string) (problems, notes []string)
 	DryRun         bool
 }
     CommentOptions name what `magnum comment` does on a pull request:
@@ -33668,8 +33719,19 @@ type CommentOptions struct {
     the one GitHub must show as the author, and Identity the name of its
     [[identity]]; MagnumLogins are the logins whose threads magnum's review
     started (config.Config.MagnumThreadLogins, or for a PR in the registry
-    PRThreadLogins, and the PR's last reviewer), where it refuses to reply.
-    DryRun reads and checks everything and posts nothing.
+    PRThreadLogins, and the PR's last reviewer), where its reply is a fix
+    reply (RunComment) on a pull request one of your own logins opened (Self:
+    config.Config.SelfMatch, as the rest of magnum tells your PRs; nil: none is
+    yours); on anyone else's the reply there is refused, since magnum would take
+    the App's reply as that author's answer. Hold, asked of such a reply of text
+    in the thread whose first comment is root before it goes out (on a dry run
+    too), names what holds it back (problems: a fix run in flight on the pull
+    request, whose fixer's pane answers magnum's threads itself; a registry that
+    cannot be read, which leaves that unknown) and what the output says of it
+    (notes: the fixer's open choice in that thread, which the reply answers).
+    nil holds nothing back and says nothing. The CLI reads magnum's registry
+    and the factory's for it (cli/comment_hold.go). DryRun reads and checks
+    everything and posts nothing.
 
 func (o CommentOptions) Check() (out CommentOutcome, ok bool)
     Check is the outcome RunComment refuses o with (ok false) before it reads
@@ -33691,6 +33753,7 @@ type CommentOutcome struct {
 	Identity       string             `json:"identity,omitempty"`
 	As             string             `json:"as,omitempty"`
 	Comment        *CommentPart       `json:"comment,omitempty"`
+	Notes          []string           `json:"notes,omitempty"`
 	Title          *TitlePart         `json:"title,omitempty"`
 	ReviewRequests *ReviewRequestPart `json:"review_requests,omitempty"`
 	Event          string             `json:"event,omitempty"`
@@ -33698,29 +33761,36 @@ type CommentOutcome struct {
     CommentOutcome is what RunComment printed: a status (StatusPosted,
     StatusAlreadyPosted, StatusDryRun, StatusInvalid or StatusError), the
     pull request, the identity and the login it posts as, and each part done,
-    found done or planned. Event is the CLI's note of a registry record it could
-    not write.
+    found done or planned. Notes are what the line says of the comment beside
+    it (CommentOptions.Hold's: the fixer's open choice a fix reply answers).
+    Event is the CLI's note of a registry record it could not write.
 
 func RunComment(ctx context.Context, gh CommentGitHub, o CommentOptions, text []byte, onPosted func(Posted)) CommentOutcome
     RunComment does what o names on its pull request as the App o.Login (gh
-    is its client): text, when it says something, signed with CommentMarker,
-    as a reply in the thread of o.ReplyTo (to its first comment) or on the
-    conversation; then the title; then the review requests. Everything is
-    checked before the first write: the line and text (fix-reply's rules: empty,
-    a magnum marker, a local path, too long), the pull request (its author is
-    never asked for a review), the comment id (one of this pull request's,
-    and in no thread magnum's review started: the daemon's poll reads no
-    comment text and would take the App's reply there for the author's).
-    A comment the same as one of the App's already there with nobody else's
-    after it (postedLast; on the conversation nobody else's review either,
-    reviewedSince) is not posted again, a title already so is not sent,
-    and a login asked already is skipped, so after an unclear failure the same
-    line runs again safely. GitHub must show the App as each comment's author:
-    another account there is StatusInvalid (otherAuthor) and nothing more goes
-    out, and the newest copy of the same comment found by another account is
-    StatusInvalid before the first write (alreadyByOther). onPosted (nil: none)
-    hears of each post, with the author GitHub showed when it is not the App,
-    and of a comment found already there.
+    is its client): text, when it says something, as a reply in the thread of
+    o.ReplyTo (to its first comment) or on the conversation; then the title;
+    then the review requests. The text is signed with CommentMarker, magnum's
+    own word, except a reply in a thread magnum's review started (replyTarget):
+    that is the author's answer to magnum's finding, signed with FixReplyMarker
+    as the fixer's replies are, so the daemon's poll takes it as the author's
+    reply and starts a reply round, and every other reader as the fixer's
+    answer. Everything is checked before the first write: the line and text
+    (fix-reply's rules: empty, a magnum marker, a local path, too long once
+    marked with the longer comment marker), the pull request (its author is
+    never asked for a review), the comment id (one of this pull request's),
+    and for a fix reply what o.Hold says holds it back (its notes go into the
+    outcome's Notes, said with the comment). A comment the same as one of
+    the App's already there with nobody else's after it (postedLast; on the
+    conversation nobody else's review either, reviewedSince; in magnum's thread
+    fix-reply's with the same words as the PR's author too) is not posted again,
+    a title already so is not sent, and a login asked already is skipped, so
+    after an unclear failure the same line runs again safely. GitHub must show
+    the App as each comment's author: another account there is StatusInvalid
+    (otherAuthor) and nothing more goes out, and the newest copy of the same
+    comment found by another account is StatusInvalid before the first write
+    (alreadyByOther). onPosted (nil: none) hears of each post, with the author
+    GitHub showed when it is not the App, and of a comment of the App's found
+    already there.
 
 func (o CommentOutcome) ExitCode() int
     ExitCode is 0 when everything is on GitHub (posted, already there) or a dry
@@ -33739,13 +33809,18 @@ type CommentPart struct {
 	URL     string `json:"url,omitempty"`
 	Already bool   `json:"already"`
 	Planned bool   `json:"planned,omitempty"`
+	Fix     bool   `json:"fix,omitempty"`
 	// Author is who GitHub shows wrote the comment posted when that is not
-	// the App (Posted.Author); "" when it is.
+	// the App (Posted.Author), or who wrote the fix reply found already
+	// there when fix-reply posted it as the PR's author (a gh fixer); ""
+	// when it is the App.
 	Author string `json:"author,omitempty"`
 }
     CommentPart is the comment of an outcome: on the conversation or a reply
-    in the thread of Thread (its first comment), its id and link, posted,
-    found already there, or (dry run) planned.
+    in the thread of Thread (its first comment), its id and link, posted, found
+    already there, or (dry run) planned. Fix says the reply is a fix reply,
+    signed with FixReplyMarker: the thread is one magnum's review started,
+    and magnum takes the reply as the author's answer.
 
 type Deps struct {
 	GitHub GitHub
@@ -33940,6 +34015,7 @@ type Posted struct {
 	URL       string   // the comment's link; the pull request's for a title or a review request
 	Reviewers []string // the logins asked (PostReviewRequest)
 	Already   bool     // the comment was there already: nothing posted now
+	Fix       bool     // a fix reply in a thread magnum's review started (FixReplyMarker)
 	// Author is who GitHub shows wrote the comment when that is not the
 	// App (Account form; "an account it does not name" when it named
 	// none): a wrong login in the config, or a post under a person's
@@ -41344,6 +41420,12 @@ type ActionResult struct {
 	Text string
 	// Requests are the daemon requests it queued, as last read.
 	Requests []Request
+	// Refused says a daemon refused the action: it answered a request the
+	// action sent failed, with its own words as the action's error (a
+	// factory request; one of magnum's says so in Requests). A failure
+	// without it (no answer within the wait, no daemon running, a local
+	// error) failed: the factory screen never calls it refused.
+	Refused bool
 	// Ask is the question an action that only planned asks before its
 	// next step, ending in "?": the daemon's plan of a merge of the parent
 	// (MergeParentPlan), which the screen puts as y/N before it merges.
@@ -41942,6 +42024,11 @@ type FactoryActions interface {
 	// finishes, none starts after it, and the stage ends as at the round
 	// limit (the task card's S, as `magnum factory finish-review`).
 	FinishReview(ctx context.Context, taskID int64) (ActionResult, error)
+	// Talk starts the liaison of a task, or finds it, and steps into its
+	// pane: T on a task's row or its task card, as `magnum factory talk`
+	// (the same request and wait, then the step in as Open's). The screen
+	// asked y/N first.
+	Talk(ctx context.Context, taskID int64) (ActionResult, error)
 }
     FactoryActions are the screen's requests to the factory. Each runs from a
     command on the screen's context; the ones that change something return what

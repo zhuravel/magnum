@@ -49,6 +49,9 @@ type (
 		label, text string
 		err         error
 		next        *factoryQuestion // the y/N the action's result asks before its next step (ActionResult.nextFactory)
+		logID       int64            // the action's entry in the log: a plan's, which says what became of the plan
+		queued      int64            // a request of magnum's the action left pending (firstPending); 0 for none
+		refused     bool             // a daemon refused the action (refusedBy); a failure without it failed
 	}
 	// factoryExpireMsg ends the footer note numbered seq, unless a newer note
 	// replaced it.
@@ -85,6 +88,12 @@ type factoryQuestion struct {
 	// card's replies posted leave their card: followAnswer), set as the
 	// screen's asked whenever the plan's question goes up; nil for none.
 	follow *factoryFollow
+	// logID is the plan's own run's entry in the action log, which says
+	// the plan waits for your y until the y or the drop (ActionLog.endPlan).
+	logID int64
+	// on is the row the y's action is of, for the row's mark while it runs
+	// and after it (factory_marks.go); nil for none.
+	on *rowAction
 }
 
 // planOf is the row a plan's question belongs to: the row's id
@@ -126,6 +135,14 @@ type factoryBar struct {
 	// that the operator did not ask for there. The rule says they wait
 	// (heldMarker) while it has nothing else to say.
 	held []heldPlan
+	// busyOn is the row of the action in flight and busyAt when it started,
+	// for the row's mark and its timer; nil for an action of no row's.
+	// notes are the marks the screen's actions left on their rows (a plan
+	// dropped, an action refused or left queued), each for rowNoteFor
+	// (factory_marks.go).
+	busyOn *rowAction
+	busyAt time.Time
+	notes  map[int64]rowNote
 
 	flash     string
 	flashKind factoryFlashKind
@@ -156,14 +173,23 @@ func (b *factoryBar) drop() {
 	b.asking, b.choose, b.held, b.dropped = nil, nil, nil, true
 }
 
-// hold keeps q, a plan's question that answered, for its key on its row:
-// one per row and key, a newer one in place of an older.
+// hold keeps q, a plan's question, for its key on its row: one per row and
+// key, a newer one in place of an older, oldest first. A plan that just
+// answered takes the time now; one held again after it was up (a key not
+// y, n or esc, a refresh) keeps the time its plan answered, so its 10
+// minutes run on.
 func (b *factoryBar) hold(q *factoryQuestion) {
 	if i := b.heldOf(q.plan); i >= 0 {
 		b.held = slices.Delete(b.held, i, i+1)
 	}
-	q.at = b.now().Round(0) // the wall clock's: the monotonic one stops while the Mac sleeps
-	b.held = append(b.held, heldPlan{q: q})
+	if q.at.IsZero() {
+		q.at = b.now().Round(0) // the wall clock's: the monotonic one stops while the Mac sleeps
+	}
+	i := slices.IndexFunc(b.held, func(h heldPlan) bool { return h.q.at.After(q.at) })
+	if i < 0 {
+		i = len(b.held)
+	}
+	b.held = slices.Insert(b.held, i, heldPlan{q: q})
 }
 
 // unhold takes held plan i off the list, and gives it back.
@@ -238,12 +264,25 @@ func planDropText(q *factoryQuestion, verb, why string) string {
 	return q.label + ": " + verb + ", " + why + "; nothing was run (" + heldKeyWhere(q.plan) + " plans again)"
 }
 
+// dropPlan is plan question q taken off the screen for good (verb:
+// dropped, taken down) for why: the action log gets its words, the plan's
+// own run there says so (ActionLog.endPlan), and its row says the plan was
+// dropped for rowNoteFor. It returns the words, for the footer.
+func (b *factoryBar) dropPlan(q *factoryQuestion, verb, why string) string {
+	text := planDropText(q, verb, why)
+	b.log.add(logEntry{at: b.now(), what: q.label, text: text})
+	b.log.endPlan(q.logID, verb+", "+why)
+	if p := q.plan; p != nil {
+		b.noteRow(p.row, droppedMark(p.key, b.now()))
+	}
+	return text
+}
+
 // dropHeldNote is the note of held plan h dropped for why: in the action
 // log always, and in the footer only while it says nothing else, so it
 // never takes the place of another action's outcome or failure.
 func (b *factoryBar) dropHeldNote(h heldPlan, why string) tea.Cmd {
-	text := planDropText(h.q, "dropped", why)
-	b.log.add(logEntry{at: b.now(), what: h.q.label, text: text})
+	text := b.dropPlan(h.q, "dropped", why)
 	if b.flash != "" {
 		return nil
 	}
@@ -273,8 +312,7 @@ func (b *factoryBar) takeDownOld() tea.Cmd {
 // came too late) or while no failure is kept there, which stays until a
 // key.
 func (b *factoryBar) takeDown(q *factoryQuestion, keyed bool) tea.Cmd {
-	text := planDropText(q, "taken down", heldAgeWords())
-	b.log.add(logEntry{at: b.now(), what: q.label, text: text})
+	text := b.dropPlan(q, "taken down", heldAgeWords())
 	if !keyed && b.flash != "" && b.flashKind == factoryFlashFailed {
 		return nil
 	}
@@ -292,6 +330,12 @@ func (b *factoryBar) applyStyles(st styles) { b.st = st }
 // A question asked while another waits is dropped without a note: the
 // question on the bar is what waits, and it stays drawn.
 func (b *factoryBar) ask(sentence string, run factoryAction) tea.Cmd {
+	return b.askOn(nil, sentence, run)
+}
+
+// askOn is ask for an action on row on (nil: no row's), whose row the y's
+// action marks.
+func (b *factoryBar) askOn(on *rowAction, sentence string, run factoryAction) tea.Cmd {
 	switch {
 	case run == nil || b.dropped || b.asking != nil || b.choose != nil:
 		return nil
@@ -300,17 +344,29 @@ func (b *factoryBar) ask(sentence string, run factoryAction) tea.Cmd {
 	}
 	sentence = cleanText(sentence)
 	label := cmp.Or(strings.TrimSpace(strings.TrimSuffix(sentence, "?")), "action")
-	b.asking = &factoryQuestion{sentence: sentence, label: label, run: run}
+	b.asking = &factoryQuestion{sentence: sentence, label: label, run: run, on: on}
 	if b.flashKind != factoryFlashFailed { // a failure stays until a key, beside the question on a card
 		b.flash = ""
 	}
 	return nil
 }
 
-// key takes a key press: with a question up, every key answers it (y or Y
-// starts the action, any other key cancels it) and taken is true. Without
-// one, taken is false and the screen handles the key; a failure kept in the
-// footer is cleared by it first.
+// dropsPlan reports whether k says no to a plan's question: n (N) and esc
+// drop the plan; any other key but y keeps it held.
+func dropsPlan(k string) bool { return k == "n" || k == "N" || k == "esc" }
+
+// planConfirmKeys are the keys a plan's question names after its y/N, in
+// the forms confirmLineAs tries, the fullest first.
+const planConfirmKeys = "y confirms, n or esc drops it, any other key keeps it|y confirms, n or esc drops it"
+
+// key takes a key press. With a question up, y or Y starts its action and
+// any other key cancels it, taken true; a plan's question (E's, P's, c's,
+// a call card's replies) is dropped only by n or esc, and any other key
+// holds it again (it waits for its key on its row, as a plan that answered
+// elsewhere does) and is not taken: the screen then handles the key as
+// usual, so j and k move. Without a question, taken is false and the
+// screen handles the key; a failure kept in the footer is cleared by it
+// first.
 func (b *factoryBar) key(msg tea.KeyPressMsg) (cmd tea.Cmd, taken bool) {
 	q := b.asking
 	if q == nil {
@@ -319,19 +375,30 @@ func (b *factoryBar) key(msg tea.KeyPressMsg) (cmd tea.Cmd, taken bool) {
 		}
 		return nil, false
 	}
+	k := msg.String()
 	b.asking = nil
 	switch {
-	case !confirms(msg.String()):
+	case q.plan != nil && !confirms(k) && !dropsPlan(k):
+		b.hold(q)
+		return nil, false
+	case q.plan != nil && dropsPlan(k):
+		return b.show(b.dropPlan(q, "dropped", "you said no"), factoryFlashNote), true
+	case !confirms(k):
 		return b.show(q.label+": cancelled, nothing was run", factoryFlashNote), true
 	case planTooOld(q, b.now()): // the 10 minutes run until y
 		return b.takeDown(q, true), true
 	}
-	return b.run(q.label, q.run), true
+	if q.plan != nil {
+		b.log.endPlan(q.logID, "you said y")
+	}
+	return b.run(q.label, q.on, q.run), true
 }
 
-// cancel answers a question up with no, as any key but y does (a click
-// while it waits), and closes E's chooser up; it reports whether there was
-// either.
+// cancel takes a question up off the bar, unanswered (a click while it
+// waits, a refresh that leaves its card): a plan's is held again, as any
+// key but y, n and esc holds it, and nothing is said (the rule's marker
+// says it is held); any other is cancelled, with a note. It closes E's
+// chooser up too, and reports whether there was a question or a chooser.
 func (b *factoryBar) cancel() (tea.Cmd, bool) {
 	if c := b.choose; c != nil {
 		b.choose = nil
@@ -342,6 +409,10 @@ func (b *factoryBar) cancel() (tea.Cmd, bool) {
 	}
 	q := b.asking
 	b.asking = nil
+	if q.plan != nil {
+		b.hold(q)
+		return nil, true
+	}
 	return b.show(q.label+": cancelled, nothing was run", factoryFlashNote), true
 }
 
@@ -349,30 +420,47 @@ func (b *factoryBar) cancel() (tea.Cmd, bool) {
 // unless another runs or a question waits; its outcome goes to the footer
 // and the log as any other's.
 func (b *factoryBar) start(label string, run factoryAction) tea.Cmd {
+	return b.startOn(nil, label, run)
+}
+
+// startOn is start for an action on row on (nil: no row's: a pane, a page),
+// which the row's mark shows while it runs and after it (a plan's own run:
+// E's, P's, c's, a call card's replies).
+func (b *factoryBar) startOn(on *rowAction, label string, run factoryAction) tea.Cmd {
 	switch {
 	case run == nil || b.dropped || b.asking != nil || b.choose != nil:
 		return nil
 	case b.busy != "":
 		return b.show("wait: "+b.busy+" runs", factoryFlashWait)
 	}
-	return b.run(cmp.Or(strings.TrimSpace(cleanText(label)), "action"), run)
+	return b.run(cmp.Or(strings.TrimSpace(cleanText(label)), "action"), on, run)
 }
 
-// run starts run in the background. Its time is taken here, on the
-// screen's turn: the clock is never read on the action's goroutine.
-func (b *factoryBar) run(label string, run factoryAction) tea.Cmd {
+// run starts run in the background, on row on (nil: no row's), whose mark
+// it takes: what an earlier action left there is no more. Its time is
+// taken here, on the screen's turn: the clock is never read on the
+// action's goroutine.
+func (b *factoryBar) run(label string, on *rowAction, run factoryAction) tea.Cmd {
 	b.busy, b.flash = label, ""
+	b.busyOn, b.busyAt = on, b.now()
+	if on != nil {
+		delete(b.notes, on.row)
+	}
 	// The command holds copies, not b: the screen's model is copied on every
 	// update, and the action ends on its own goroutine.
 	ctx, log, at := b.ctx, b.log, b.now()
 	return func() tea.Msg {
 		res, err := run(ctx)
 		e := logEntry{at: at, what: label, text: res.Text} // no reqs: the bar follows none
-		if err != nil {
+		switch {
+		case err != nil:
 			e.err = err.Error()
+		case res.nextFactory != nil: // a plan: its question waits for your y, nothing it planned ran
+			e.plan = planWaits
 		}
-		log.add(e)
-		return factoryDoneMsg{label: label, text: res.Text, err: err, next: res.nextFactory}
+		id := log.add(e)
+		return factoryDoneMsg{label: label, text: res.Text, err: err, next: res.nextFactory, logID: id,
+			queued: firstPending(res.Requests), refused: err != nil && refusedBy(res)}
 	}
 }
 
@@ -380,18 +468,34 @@ func (b *factoryBar) run(label string, run factoryAction) tea.Cmd {
 func (b *factoryBar) update(msg tea.Msg) (cmd tea.Cmd, taken bool) {
 	switch msg := msg.(type) {
 	case factoryDoneMsg:
-		b.busy = ""
+		on := b.busyOn
+		b.busy, b.busyOn = "", nil
 		if msg.err != nil {
+			if on != nil {
+				b.noteRow(on.row, failureMark(on.noun, msg.refused, b.now()))
+			}
 			return b.show(msg.label+" failed: "+errLine(msg.err), factoryFlashFailed), true
 		}
 		if msg.next != nil && !b.dropped { // a plan: its question, cleaned (the daemon's words), is held; the screen raises it on its row
 			q := *msg.next
-			q.sentence, q.label = cleanText(q.sentence), cleanText(q.label)
+			q.sentence, q.label, q.logID = cleanText(q.sentence), cleanText(q.label), msg.logID
+			if p := q.plan; p != nil && q.on == nil { // its y's action marks the plan's row
+				noun, _ := planWords(p.key)
+				q.on = onRow(p.row, noun)
+			}
 			b.hold(&q)
 			if b.flashKind != factoryFlashFailed { // a failure kept in the footer stays until a key, the marker after it
 				b.flash = ""
 			}
 			return nil, true
+		}
+		switch {
+		case on == nil || msg.queued == 0:
+		case on.plan != "": // only the plan was asked: no merge, CI fix or post follows its answer
+			card := planUnansweredMark(on.plan, msg.queued, fvTask)
+			b.noteRowAt(on.row, planUnansweredMark(on.plan, msg.queued, fvHome), &card)
+		default:
+			b.noteRow(on.row, queuedMark(on.noun, msg.queued))
 		}
 		return b.show(cmp.Or(lastLine(msg.text), msg.label+": done"), factoryFlashDone), true
 	case factoryExpireMsg:
@@ -421,7 +525,7 @@ func (b *factoryBar) show(text string, kind factoryFlashKind) tea.Cmd {
 func (b *factoryBar) view(width int) string {
 	switch {
 	case b.asking != nil:
-		return b.st.confirmLine(b.asking.sentence, width)
+		return b.st.confirmLineAs(b.asking.sentence, b.questionKeys(), width)
 	case b.choose != nil:
 		return b.choose.line(b.st, width)
 	}
@@ -435,7 +539,17 @@ func (b *factoryBar) askLines(width, room int) []string {
 	if b.asking == nil {
 		return nil
 	}
-	return b.st.askLines(&pendingAction{question: b.asking.sentence, wrap: b.asking.wrap}, width, room)
+	return b.st.askLines(&pendingAction{question: b.asking.sentence, wrap: b.asking.wrap, keys: b.questionKeys()}, width, room)
+}
+
+// questionKeys are the keys the question waiting names after its y/N:
+// planConfirmKeys for a plan's, "" (confirmKeys) for any other, and when
+// none waits.
+func (b *factoryBar) questionKeys() string {
+	if b.asking != nil && b.asking.plan != nil {
+		return planConfirmKeys
+	}
+	return ""
 }
 
 // onlyMarker reports whether the footer would say nothing but the held

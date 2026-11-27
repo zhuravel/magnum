@@ -123,6 +123,12 @@ type fakeFactoryActions struct {
 	ciPlans   []string          // the PRs FixCIPlan was asked for
 	ciFixes   []string          // the CI fixes FixCI started (ciFixCall: the PR and its binding)
 	ciPlanErr error             // FixCIPlan's refusal, when set
+	fixErr    error             // Fix's failure, when set (the call is recorded all the same)
+	fixRefuse bool              // fixErr is the daemon's own answer: Fix says it was refused
+	// planPending makes MergeParentPlan's and FixCIPlan's dry run one
+	// magnum's daemon has not answered within the wait: request 812, still
+	// pending, no question.
+	planPending bool
 	// stagingPlans are StagingPlan's calls ("<ref> <env,env>"),
 	// stagingDeploys StagingDeploy's ("<ref> <env,env> at <head> seen
 	// <migration>"); stagingAsk, when set, is the plan's question,
@@ -132,6 +138,7 @@ type fakeFactoryActions struct {
 	stagingAsk                   string
 	stagingPlanErr               error
 	stagingPending               bool
+	stagingRefused               bool // stagingPlanErr is the daemon's own answer: the plan's request comes back failed
 	// prActs are the board's row actions the screen ran on PRs, as
 	// "<call> <ref>" ("review owner/name#12", "fresh owner/name#12",
 	// "snooze 2h0m0s owner/name#12", "unsnooze", "mute", "unmute").
@@ -153,6 +160,25 @@ type fakeFactoryActions struct {
 	rateErr   error
 	rateText  string                  // Rate's answer; empty: a default one
 	started   func(text, kind string) // the source learns of the new task
+	talks     []int64                 // the tasks Talk was asked for
+	talkErr   error                   // Talk's refusal, when set
+}
+
+func (a *fakeFactoryActions) Talk(_ context.Context, task int64) (ActionResult, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.talks = append(a.talks, task)
+	if a.talkErr != nil {
+		return ActionResult{}, a.talkErr
+	}
+	return ActionResult{Text: "the liaison talks in pane p_9 of the factory's herdr session\nyou're in the pane of the liaison"}, nil
+}
+
+// talked is the tasks Talk was asked for, in order.
+func (a *fakeFactoryActions) talked() []int64 {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Clone(a.talks)
 }
 
 func (a *fakeFactoryActions) Start(_ context.Context, text, kind, repo string, wordsOnly bool) (ActionResult, error) {
@@ -253,7 +279,7 @@ func (a *fakeFactoryActions) Fix(_ context.Context, ref string) (ActionResult, e
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.fixes = append(a.fixes, ref)
-	return ActionResult{Text: "fix queued for " + ref}, nil
+	return ActionResult{Text: "fix queued for " + ref, Refused: a.fixErr != nil && a.fixRefuse}, a.fixErr
 }
 
 func (a *fakeFactoryActions) FixOff(_ context.Context, ref string, off bool) (ActionResult, error) {
@@ -341,14 +367,14 @@ func (a *fakeFactoryActions) FinishReview(_ context.Context, task int64) (Action
 
 // calls counts the requests that change something (starts, answers,
 // decisions, stops, retries, ratings, QA's accepts, the ends of local
-// reviews, magnum's fix, fix off and abort, and the board's row actions on
-// PRs).
+// reviews, magnum's fix, fix off and abort, the board's row actions on
+// PRs, the talks with a liaison and the overrides from past answers).
 func (a *fakeFactoryActions) calls() int {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return len(a.starts) + len(a.answers) + len(a.decides) + len(a.stops) + len(a.retries) + len(a.acceptsQA) + len(a.finishes) +
 		len(a.fixes) + len(a.fixOffs) + len(a.aborts) + len(a.prActs) + len(a.rates) + len(a.ciFixes) + len(a.callPosts) + len(a.dones) +
-		len(a.overrides)
+		len(a.talks) + len(a.overrides)
 }
 
 // testClock is the screen's clock in tests: fixed until a test moves it.
@@ -1352,13 +1378,13 @@ func TestEveryViewDrawsTheBarsQuestion(t *testing.T) {
 	noop := func(context.Context) (ActionResult, error) { return ActionResult{}, nil }
 	h := testFactory(t, 100, 40)
 	h.open("PR-12345")
-	h.m.ask(&factoryFollow{}, "Probe the question card?", noop)
+	h.m.ask(&factoryFollow{}, nil, "Probe the question card?", noop)
 	mustContain(t, h.view(), "Probe the question card?", "y/N")
 	h.press("n")
 	for _, key := range []string{"?", logKey} {
 		b := testFactory(t, 100, 40)
 		b.press(key)
-		b.m.ask(&factoryFollow{}, "Probe the box?", noop)
+		b.m.ask(&factoryFollow{}, nil, "Probe the box?", noop)
 		mustContain(t, b.view(), "Probe the box?", "y/N")
 	}
 }

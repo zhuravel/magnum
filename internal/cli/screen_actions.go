@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -152,6 +153,11 @@ func (s *screenActions) run(ctx context.Context, cmd string, body func(ctx conte
 	code := body(ctx, s.c, d)
 	all, errs := s.all.take(), s.errs.take()
 	res, fsent := tui.ActionResult{Text: strings.TrimSpace(all), Requests: s.sent}, s.fsent
+	// A daemon refused the action when it answered one of its requests
+	// failed: magnum's (Requests say so too) or the factory's, which a fix
+	// action routes there (fsent).
+	res.Refused = slices.ContainsFunc(s.sent, func(q tui.Request) bool { return q.State == tui.RequestFailed }) ||
+		slices.ContainsFunc(fsent, func(q registry.Request) bool { return q.State == registry.RequestFailed })
 	s.sent, s.fsent = nil, nil
 	if code == 0 {
 		return res, fsent, nil

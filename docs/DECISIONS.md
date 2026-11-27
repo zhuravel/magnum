@@ -20870,6 +20870,217 @@ skill versions); people add theirs to the sections before it, at the end of the 
     passed, though the entry above says a read that fails gives no line. TestAFailedReadOfMagnumsApprovalsKeepsTheReviewSilent:
     a workflows head's re-review decides alice's line; with the registry's approvals unreadable it decides none
     and logs a warning; once they read again, the line is back. Test only.
+- **Magnum names the files that hold an approval back** (2026-11-27; amends "The status comment says why a clean
+  review brought no approval" and "A clean review says in its body why it brings no approval"). A colleague's PR
+  changed `devops/terraform/CLAUDE.md` and `.github/workflows/terraform-scripts.yml`. Magnum's clean review posted
+  with no approval; the refusal record held one class and one file (`agent_config`, the CLAUDE.md), the workflow
+  was named nowhere, and the status comment said "Not approved as <login>: the PR changes the instructions or
+  configuration of the AI review agents, so <login> must review and approve it in person.", naming no file, so the
+  operator took the workflow for the reason. The line also went for 22 minutes while a reply round waited
+  (`rereview_pending`), and for good once the operator approved the head by hand, so the PR showed no reason at
+  all. The operator: the reason was not clearly disclosed by Magnum.
+  - Every class and its files. `changedFilesRefusal` (`filesRefusal`) gives every class fixed for the head that
+    the head's files hit, each with its files (`autoRefusal.classes`, kept in the refusal record as `classes`:
+    `RefusedClass`, the class, at most three files (`maxClassFiles`) sorted by path, and how many more): the
+    agents' configuration first (`agentConfigRefusal` returns every instruction file and project config path the
+    list holds, or, when it holds none, each path that changes what a link of the agents leads to: the links are
+    read only then, as before), then its own workflows or actions (a file of the agents' configuration is not
+    counted again). A list GitHub cut short stays `too_many_files` alone, with no files. The record's class
+    (`public`), its reason (the card's and the event's words) and the judge prompt's words stay the first
+    class's. The fingerprint `noteAutoRefused` compares takes the classes too, so a later file list of the head
+    that names other files under the same reason rewrites the record as it stood, with no second event.
+  - Words: one function, `heldText` (`approval_files.go`), for both lines (`approvalLine`,
+    `reviewApprovalText`): "Not approved as alice: the PR changes `devops/terraform/CLAUDE.md` (instructions for
+    AI review agents) and `.github/workflows/terraform-scripts.yml` (its own CI workflows), so alice must review
+    and approve it in person."; with no login "Not approved: the PR changes …, so a person must review and
+    approve it.". Within a class "`a`, `b` and `c`", past three "`a`, `b`, `c` and 1 more"; the classes are
+    joined by "and". The label is "instructions for AI review agents" when every file named is an instruction
+    file (`agentInstructionFiles`), and "instructions or configuration for AI review agents" for any other (a
+    project config, a file a link leads to) or a file not shown; "its own CI workflows" for files under
+    `.github/workflows/` alone, "its own CI workflows or actions" otherwise. `too_many_files` keeps "more files
+    than Magnum can check", and a withdrawal's dismissal message keeps the class's clause (`publicReason`).
+  - Cleaning: the paths are the PR's own and public on the PR, but text the PR chose, so each goes in a code
+    span (`fileSpan`): its control, format (bidi, zero-width) and line or paragraph separator characters become
+    spaces, the fence is one backtick longer than the path's longest run (a backtick of its own stays, as
+    CommonMark reads it), padded with a space where the path starts or ends with a backtick or a space. Nothing
+    in a code span renders on GitHub: no emphasis, link, mention, HTML or task list. A path holding `<!--`,
+    which starts Magnum's own markers (the footer's, where `withFooter` cuts the body, the approval line's, the
+    status comment's), is counted with the files not shown, never named; with none shown the clause is the count
+    ("1 file (its own CI workflows or actions)"). This lifts "never names a path" of the 2026-10-28 entry for
+    these files alone: the card's reason, a reviewer, a check, a filter and an author list still never reach
+    GitHub.
+  - A record an older build wrote (its class, its one file in the card's reason, no `classes`) says the
+    class's words, as that build did ("the PR changes the instructions or configuration of the AI review
+    agents"): the reason is the card's words, never GitHub's. The first pass of the gates after the restart
+    writes the files into it, as it stood, with no second event, and the line then names them. No migration:
+    the record is kv JSON.
+  - Rejected: the files in the card's reason too (every live record's event words would change at the restart,
+    a second event each); reading the head's links when an instruction file already refuses it (a git read per
+    head the gates never needed); leaving out a path with a backtick or a control character, as the factory's
+    prompts do (it would hide the very file to look at); the raw path in backticks (a backtick of its own ends
+    the span, and the rest renders).
+  - Tests, failing first (internal/engine): TestBothLinesNameEveryClassAndItsFiles (both classes and both files
+    on both surfaces as alice, and on the review's with no login; mutant: the first class only),
+    TestFourWorkflowFilesNameThreeAndCountTheRest (mutant: no bound), TestAPathWithABacktickOrMarkdownIsCleaned
+    (mutant: the raw path), TestAnOlderBuildsRecordSaysTheClassWordsUntilItGainsItsFiles and
+    TestTheLineNamesTheFilesTheAgentsLinksLeadTo. TestAnUnchangedClassEditsNothing now lists the head's two
+    instruction files in another order (a new reason, the same files: no edit), then a third (one edit, no
+    second event); TestAnOldRefusalRecordGainsItsClassWithoutASecondEvent drops the classes too, and the other
+    tests' words name their files.
+  - No flap (amends the 2026-10-28 entry's "a reply, CI-check or re-decision round due or running takes it out
+    of `reviewed`, and the line with it, until the round ends"). A record of a class fixed for the head, of the
+    head and the review's round, keeps its line while a round on the reviewed head is due or runs (the states
+    `rereview_pending`, `claiming`, `reviewing`, `verifying`, `paused`, the set a completion's line already
+    shows in), as it shows after the round: no such round changes the head's files. Only a new head, a merge, a
+    close, a round that leaves something to fix, or the login's approval of the head changes it. The other classes
+    keep the rule: checks, a stop or a failed post may change while the round runs. Test, failing first under
+    today's state check: TestAReplyRoundOnTheReviewedHeadKeepsALineTheHeadsFilesFix (the workflows line while the
+    reply round is due and while it runs, with no edit of the comment; checks that still run go meanwhile and
+    come back), which replaces TestAReplyRoundOnTheReviewedHeadHidesTheLineWhileItRuns.
+  - The reason stays after a hand approval. This reverses the rule that the line goes once the login approves
+    the head ("GitHub's latest reviews hold no approval of the head by the login" in the 2026-10-28 entry, kept
+    for the status comment by the 2026-11-25 one: "Not approved as zhuravel" beside zhuravel's approval reads
+    wrong) for the classes fixed for the head alone: once GitHub's latest reviews hold the login's approval of
+    the head, the line turns to the past tense with the same clause (`approvedText`): "alice approved it in
+    person: Magnum does not approve a PR that changes `.github/workflows/ci.yml` (its own CI workflows)."
+    (with the class's words for a record an older build wrote), so the PR keeps its reason; it is asked before
+    the stop, which a hand review may set and which no longer matters then. A head the login approved before
+    the round shows it too, while the review's line stays silent (decided at dispatch, it never turns to the
+    past tense). "In person" means just that: while an approval of Magnum's as the login stands on the head
+    (`approvalStands`: the operator's `A`, recorded as an automatic approval, which GitHub lists as the
+    login's too), the line says nothing, as before. The other classes (the checks, a reviewer unheard, a stop,
+    a failed post) still go at a hand approval. Tests, failing first under today's removal:
+    TestAHandApprovalLeavesThePastTenseLineForAClassTheHeadsFilesFix (the workflows line in the past tense; no
+    line for checks that still run; the record stands both ways), which replaces
+    TestNoApprovalLineOnceTheLoginApprovedTheHead, and TestThePastTenseIsForAnApprovalInPersonAlone (none while
+    Magnum's approval as alice stands; an older record's class words in the past tense);
+    TestAHeadTheLoginApprovedBeforeTheRoundKeepsTheReviewSilent now expects the past tense on the status comment.
+
+- **A chat session's reply in a thread Magnum's review started is the author's answer: `magnum comment
+  --reply-to` posts it as a fix reply** (2026-11-26, reverses the refusal of Magnum's own threads in "What a chat
+  session writes on GitHub goes out as the watch's fixer App", 2026-11-10). A chat session answered Magnum's
+  findings on a PR with the operator's approval of each verdict, pushed the fix and replied through `magnum
+  comment --reply-to`, as the operator's rule says; both replies were refused ("a comment of magnum's own there
+  answers nothing; answer it on GitHub yourself, or let the fixer answer it (magnum fix)"). The operator called
+  it an artificial limit: replies must go out when review comments are resolved, never under their login, and
+  `magnum fix` is not the flow there. Their decision: a chat session's reply in Magnum's thread, made with their
+  approval, is the author's answer, and the reply round it starts (the re-review reads it, then acks or rebuts)
+  is the wanted result, not a hazard. The review of the first round (NOT GO) brought two more decisions of
+  theirs (2026-11-27): "Let the chat's reply answer it" (a thread holding the fixer's open choice takes the
+  reply as their decision; the chat made the change itself, and the re-review judges it) and "Refuse on
+  colleagues' PRs" (only their own PRs take the rule).
+  - Whose PR. The rule holds on a PR whose author (GitHub's pull request, read once) is one of your logins, as
+    the rest of Magnum tells your PRs (`config.Config.SelfMatch`: your gh identities and every watch's posting
+    identity; `CommentOptions.Self`). On anyone else's PR a reply in Magnum's thread is refused, exit 2 and
+    nothing posted, on a dry run too: "comment N is in a thread magnum's review started on <ref>, a PR of
+    <author>'s: magnum would take the App's reply there as <author>'s answer; nothing posted: answer it on
+    GitHub yourself". There the poll would count the App's reply as the colleague's answer and start a reply
+    round, and the retro would tag it the fixer's, though neither the colleague nor a fixer wrote it. That PR's
+    conversation and its other reviewers' threads take the comment marker, as before.
+  - The marker. In a thread whose first comment is by `MagnumThreadLogins` (for a PR in the registry
+    `PRThreadLogins` and its `last_review_login`, as before) the reply goes out as the watch's fixer App, as
+    before, with a blank line and `<!-- magnum:fix -->` (`FixReplyMarker`), never `<!-- magnum:comment -->`. It
+    is then the body and the author of an App fixer's fix-reply, so every reader takes it as the fixer's answer:
+    the poll (`repliesOf`: the fixer App's reply in Magnum's thread counts as the author's) and the reply round
+    it starts, the threads file (a reply, not Magnum's own), the fix loop and the look (`MagnumThreadsOf`:
+    answered; `CallOpen`: a call closes), the retro (`FixerAuthor`). Anywhere else (another reviewer's thread,
+    the conversation) nothing changes: the comment marker, Magnum's own word. A body never carries both:
+    `checkSigned` refuses a text with any `<!-- magnum:` marker and the command appends exactly one; with both
+    the readers would disagree (the fix marker is the author's answer and closes a call, the comment marker is
+    no one's word and closes none). The length check keeps the comment marker, the longer one, since it runs
+    before the thread is read. `findSigned`'s read of a thread is split (`reviewThreadOf`, `signedIn`) so the
+    marker is chosen after the one read of the threads, and its guard parameter goes (fix-reply passed none).
+  - What holds it back (`CommentOptions.Hold`, internal/cli/comment_hold.go; asked only when the reply would go
+    out, on a dry run too; each a problem, exit 2, nothing posted, the line's title and review requests
+    neither). A fix run in flight on the PR, whose fixer's pane answers Magnum's threads itself, so the chat's
+    answer would race it: Magnum's loop row (`pr.N.fix`) in phase fixing (a loop that waits for its re-review
+    holds nothing: that round reads the reply), the factory's PR work row in fixing, local_review or pushing
+    (`registry.PRWorkBusy`), or its lease held (a holder and an end after now, whatever the phase). A registry
+    that cannot be read to tell refuses with the reason, never read as "no fixer": Magnum's (a failed read, a
+    loop row that does not parse) and the factory's (`factoryread.LeaseOf`'s error): "… fix records of <ref>
+    cannot be read (<cause>), so whether its fixer works on the PR is unknown; nothing posted: run the same line
+    again once they read". The CLI reads Magnum's registry through the handle it opened already (`GetKV`) and
+    the factory's read only through factoryread (`LeaseOf`: the PR work row's phase and lease); a registry that
+    does not exist, or has no row of the PR, holds nothing.
+  - The fixer's open choice holds nothing back (the operator's decision; the review's P2). A call the fixer left
+    you to decide in that thread (`attention.DecisionCall` with the thread's root among the calls of the PR's
+    attention of kind fix on Magnum's row, which Magnum's loop and the factory's raise alike) takes the reply as
+    your decision. Its fix marker closes the call (`fixwork.CallOpen`), so no fixer builds a choice after it,
+    and the line says so (`CommentOptions.Hold`'s notes, `CommentOutcome.Notes`, in the dry run and the post):
+    "this reply answers the fixer's open choice in this thread (<the call's first words>): no fixer builds a
+    choice after it, so the change it names must be on the branch already". A declined call answered "won't
+    fix" or "not a bug" (`pipeline.ClassifyReply`) is the very answer it asks for and says nothing (the engine
+    then asks only for the resolution, `fixwork.EntryAnswered`); one answered otherwise, and an author's choice,
+    get the note. A call that asks for this very reply (`FixedCall`) and a call in another thread say nothing.
+    A failed read of the PR's row or attention only leaves the note out. No refusal's words point a chat
+    session at `magnum fix --decide`, which posts under your login. The review's finding 2 (the look's ledger
+    calls, `pr.N.fix_decided` and `FixState.Carried`, which that refusal could not see) is moot with no
+    open-call refusal left, and what served only it went: the factory side's read of its loop's record (the
+    attention it keeps itself) and its refusal when that record did not read.
+  - The stalemate needs no change. In an argued thread (two rebuttals of Magnum's) the reply is one more answer
+    that is not Magnum's own, so the threads file marks the thread stop (`rebuttals`): the judge replies there no
+    more and post-review refuses to, the judge still decides the finding, and a finding it keeps flags the PR
+    for you again (`noteStalemates`: a new last reply is not the one you saw). Your own answer comes back to you
+    only when the judge disagrees, as for any author's answer there.
+  - Retry. The same words signed with the fix marker already in the thread with nobody else's comment after them
+    (`postedLast`) are the retry's: the App's (an earlier run's, or fix-reply's under an App fixer) or the PR's
+    author's (fix-reply's under a gh fixer, which posts as the author; the pull request, read once for whose PR
+    it is, names the author). An author's copy is reported as there ("…, by alice") and not recorded as the App's
+    post. The same words with the comment marker are not the same reply, the same fix-marked words by anyone
+    else are refused (`alreadyByOther`), and after someone else's word (the judge's) they go out again.
+  - Words. The dry run says "would post a fix reply in the thread of comment N, signed with the fix marker:
+    magnum's next poll takes it as the author's answer and starts a reply round"; a post says "posted a fix
+    reply in the thread of comment N", and its `comment.posted` carries `fix: true`; the open-choice note follows
+    either. The help loses the refusal and gains the rule, the note, the colleague's-PR refusal and the holds;
+    README follows, in the comments-from-chat-sessions text and in the commands table where `magnum comment` is
+    described, since the rule is not only about fixing your own PRs.
+  - The engine's code is unchanged: the poll reads no comment text, and the fixer App's reply in Magnum's thread
+    already counted as the author's (`repliesOf`, `isFixer`), so only its doc comment changes (no more "which is
+    why magnum comment refuses"), and so does `fixwork.MagnumThread`'s (a fix-marked reply of the chat's answers
+    the finding; a comment-marked one answers none). A row guards the poll's side:
+    TestAChatSessionsFixReplyInMagnumsThreadStartsOneReplyRound (internal/engine: the App's remark in Magnum's
+    thread is a pending reply in a thread, and after reply_debounce the judge alone runs one reply round on the
+    reviewed head; the same remark polled again starts no second one). It passes on the base, being a guard.
+  - Rejected: refusing a reply in a thread with an open call and naming `magnum fix --decide` (the first round's
+    rule: it turned away the "won't fix" a declined call asks for, and its remedy posts under your login, which
+    your request ruled out); keeping the fix reply on colleagues' PRs and saying what it does there (the
+    operator's call: refuse). A known gap, left for a later round (the review's finding 4): the retro
+    tags these replies as the fixer's (`learn.fixerReply`: `FixerAuthor`, no person's answer), so it loses the
+    verdicts you approved through a chat session, declines included; telling the chat's fix reply from the
+    fixer's needs a mark the readers do not have yet. Tests, failing first:
+    TestCommentRepliesInMagnumsThreadAsAFixReply, TestCommentHoldsAFixReplyBackAsTheHoldSays,
+    TestCommentDryRunSaysAFixReplyStartsAReplyRound and TestCommentPostsAFixReplyOnce (internal/postreview);
+    TestCommentSignsAReplyInAThreadOfThePRsLastReviewerAsAFixReply,
+    TestCommentSignsAReplyInAThreadOfThePRsOwnOrFormerIdentityAsAFixReply,
+    TestCommentRefusesAFixReplyWhileAFixRuns, TestCommentRefusesAFixReplyWhenARegistryCannotBeRead,
+    TestCommentAFixReplyAnswersTheFixersOpenChoice (an author's choice and a declined call answered with a fix
+    get the note, a declined call's won't fix and not a bug none; it replaced the first round's refusal row)
+    and TestCommentRefusesAReplyInMagnumsThreadOnAColleaguesPR (internal/cli); TestCommentEndsTheBodyWithTheCommentMarker
+    now pins that nothing changes elsewhere, and TestCommentHelpSaysWhatAsWhomAndWhatItRefuses the help. docs/API.md
+    follows (`CommentOptions.Hold` and `Self`, `CommentOutcome.Notes`, `CommentPart.Fix`, `Posted.Fix`, the
+    markers' docs). No migration, no new key.
+
+- **A golangci-lint run waits for another one on the machine instead of failing the gate** (2026-11-27,
+  after at least eight `make test` runs died at lint-ratchet in a day, each rerun green and each costing up
+  to an hour of the gate queue). golangci-lint takes `golangci-lint.lock` in `os.TempDir()` and, by default,
+  gives up after 5 seconds with "parallel golangci-lint is running". `make lint` (minutes) holds it outside
+  the gate lock, so any `make test` whose lint-ratchet (about a second) started meanwhile failed; a rerun
+  waited for the gate lock again. `.golangci.yml` now sets `run.allow-serial-runners: true` (golangci-lint
+  v2's key, in its configuration file reference, "Allow multiple golangci-lint instances running, but
+  serialize them around a lock"; `golangci-lint config verify` accepts it at the pinned 2.15.0 and rejects a
+  misspelled one): a run then waits for the lock without a limit (it tries again each second). The key is in
+  the file, so it holds whatever `GOLANGCI_LINT` a caller passes, including the `... #` form builders use for
+  `--new-from-rev`. No deadlock: lint-ratchet holds the gate lock while it waits for golangci-lint's lock,
+  but `make lint` and `make lint-fix` never take the gate lock, so no run holds golangci-lint's lock while it
+  waits for the gate lock, and no cycle can form. CI is unchanged: each job has a runner of its own, so its
+  golangci-lint finds no other run. Rejected: `allow-parallel-runners` (no lock at all: two full runs would
+  each use every CPU, which is what the lock is for), a retry loop in the Makefile (it would only guess the
+  other run's length), and `make lint` under the gate lock (a lint of minutes would hold every other
+  checkout's gate). Proved on a live machine: with the key off, a full lint (`--new-from-rev`) and a
+  lint-ratchet started 3 seconds later both ended "parallel golangci-lint is running" (exit 3), as another
+  checkout's lint held the lock; with it on, the ratchet waited for the full lint and both ended 0. Not
+  tested in Go: a golangci-lint setting has no Go test, and a test of the lock would race other checkouts'
+  runs. README and AGENTS.md's Gate section follow. No migration, no new dependency.
 - **A PR of more than 100 files is read whole** (2026-11-26; amends "The judge knows the related PRs", whose
   cost note of 2026-10-06 left a longer list cut). The operator asked why a colleague's PR of 127 changed files
   with a clean review was not approved: Magnum refused it for good, "Magnum cannot tell whether it changes the
@@ -36116,6 +36327,248 @@ skill versions); people add theirs to the sections before it, at the end of the 
   `TestTheCardMarksAPastAnswerAndOOverridesIt` in internal/tui; `TestPastAnswersTakesOnShadowOrOff` in
   internal/config; `TestFactoryOverrideSendsYourOverride` in internal/cli. The harness keeps `past_answers` off
   for every other test, which pins today's gate.
+- **The plan judge and the critic hold the plan to four completeness rules** (2026-11-26, the operator's choice
+  after a comparison with another factory, whose planner learned them from its failed evals). `factory-judge.md`
+  lists them after the report's sections, before the acceptance checks, as rules the plan is held to;
+  `factory-critic.md` lists the same four after its own list of what a plan misses, and the critic writes each
+  rule the plan breaks as a concern (`critic.md`), so it reaches the operator's questions through the critic's
+  questions file as any concern does. The rules, each one sentence: follow every reader of a value the change
+  touches, cache keys and serializers included, and say each one in the plan; when the change touches who may do
+  something, find every place that decides it (the server's guard, the route's rule, the links and buttons that
+  lead there) and make them agree; write a spec's expected values as literals, not as values computed by the code
+  under test; check whether the ticket fixes a bug that is already on the base and left wrong data behind, and if
+  so the plan says how that data gets repaired, or why not. The judge's fourth rule says "check whether", not "ask
+  whether": its prompt's "Ask there" means a question for the operator, and the rule is the judge's own check.
+  - *No new field.* The plan's shape is checked in three places: the report end fact (`report.md` opens on
+    `## Architecture decisions` and has `## Helpers` and a `## Files` that names a file), `acceptance.json`'s
+    checks (an id and a `then` each) and `critic.md` (not empty). Each rule is about what the plan's text says, the
+    Plan section's steps and the specs it names, or about a concern the critic writes in prose; none needs a
+    section, a field or a check of its own, so none is added.
+  Rejected: a section per rule in `report.md` (a plan with nothing to say there would write `none` four times, and
+  the end fact would check a heading, not the rule). Test, failing first:
+  `TestThePlanJudgeAndItsCriticHoldThePlanToTheCompletenessRules` (each rule once, in its prompt's list; mutant: a
+  rule removed from either prompt) in internal/factory.
+- **After QA's fix, the local review's rounds review the fix's range alone** (2026-11-26, the operator's choice after
+  a comparison with another factory: whole-branch reviews after fixes took about a third of its time, and one such
+  review after a one-line fix made 28 changes in 26 files after QA). Until now QA's fix sent the task back to the local
+  review, "whose loop starts afresh (its last cycle reviewed another head)", and that loop's rounds reviewed the whole
+  change again. No entry gives a reason the loop must review the whole change after a fix: the QA fix loop's entry
+  says only that the last cycle reviewed another head, and the local review's own entry that "the stage passes only
+  on a loop that reviewed the task's head", which a loop on the fix's range does (its rounds run at the task's head,
+  on the change since the head the review passed), as the base merge's narrow round already reads it.
+  - *The shape: a full round whose diff is the range.* `closeQAFix` records the fix before the move to the review
+    (`noteQAFix`: `fix-review.json`, QA's run, the head it walked and the fix's head). The fresh loop's first round at
+    the fix's head, while `review-summary.json` ends with one of the passing exits at the head QA walked, and each
+    later round of that loop, is checked (`fixRoundOf`, `checkFixRange`) and, within the bounds, runs as any round
+    (the watch's roles, `later_without` after the loop's first) with its case's base at the head the review passed
+    (`LocalCase.BaseSHA`), so every role's prompt takes `git diff <passed>..<head>` as the change and the review
+    boundary; the description names the range in the factory's words before the plan (`fixReviewBody`). Chosen over
+    the base merge's shape (the judge alone on a diff file the factory writes): the code already makes the base the
+    diff for every role and the judge (`claude-review-local.md`, `codex review --base`, `judge-shared.md`'s local
+    paragraph, `claude-simplify.md`), as a fix cycle's local rounds review a fixer's commits, so nothing changes in
+    evalrun, the engine, the pipeline or a prompt; and a fix is new code no reviewer read, where a merge's two sides
+    were reviewed already and only its resolution is new. `magnum eval add` freezes such a round faithfully: its base
+    is read from the round's `prepass.json`, its description from its scratch directory.
+  - *The bound* (`fixRangeKind`): at most 10 files (`fixRangeFiles`), 200 code lines (`fixRangeLines`, counted as the
+    delta check counts them: `codeLines`, now shared with the fix loop's skip rule, so no blank line, comment or
+    documentation file), and 3 files outside the change the passed review read (`fixRangeUnseen`: the files the passed
+    head changes from where the change starts on GitHub, `ChangedFiles` from the base's tip read with the round's
+    base). A QA fix is a page's defect fixed test first: a template or a helper and a request or view spec, a few
+    files and tens of lines; the bound leaves several such defects in one run room (QA hands all of a run's defects
+    in one turn) and is five times the fix loop's skip bound (40 lines, for a fix that gets no round at all), while a
+    rework past it gets the whole review. The 3 outside files leave room for the new spec each defect's fix brings.
+  - *The full loop* (an event says why: `QA's fix since <passed>, which the local review passed (QA run <n>): round
+    <k> at <head> reviews the whole change: <why>`): the passed head is not an ancestor of the round's head (the
+    writer rewrote it), a merge is among the commits since, the range is past a bound, git shows no line of one of
+    its files (but a modified binary) or it changes none, or a read git cannot make. The reads run through gitx in a
+    repository of the factory's own with the copy's objects (`Isolated`, inside `roundBase`'s read of the base on
+    GitHub, `baseOnGitHub`'s `also`), once the round may start, so a round that waits reads nothing, and a copy's
+    replace ref or commit-graph cannot make the passed head read as an ancestor. A loop whose check read the whole
+    change once stays whole to its end; a fresh loop after a stop at the cap, a send back, your commit or the base
+    merged reviews the whole change, as before.
+  - *What stays.* The fix turn's end fact runs the proof and the precheck at the new head, and QA walks after the
+    review, as before. The round is a review cycle of the loop: its findings block and go to the writer as
+    `review-<n>.json`, it counts toward `cycles` (the cap) and `max_rounds`, and a round at the limit after QA's fix
+    is narrow too. No second opinion follows it (an event says why), as none follows a base merge's narrow round: the
+    change before the fix passed. Its loop's end keeps what the review before the fix left (`withFix`, through
+    `withSecond`, with `keptFrom`, now shared with `withMerge`) and carries the check as `review-summary.json`'s
+    `fix_range`, which the ready card's recommendation names (`the local review re-reviewed QA's fix alone
+    (<passed>..<head>, 1 file)`).
+  - *The record, for the escapes and the stats.* No migration: a round of the range is a `review_cycles` row like any
+    (`BeginCycle` at the round's head, its findings by `SeeFinding`, its exit), so the escape check reads its findings
+    as the task's local findings at that cycle's head, and `magnum factory stats` counts it among the task's rounds and
+    reads its judge from its begin event, which ends `; QA's fix alone: <passed>..<head>` after the judge
+    (`roundScope`, which the base merge's narrow words now use too; `factoryread`'s and the stats' patterns read past
+    it). `fix-review.json` records the loop's start, the summary it carries and its newest check before the round
+    begins, so a restart, and a round that runs again in its cycle, decide alike.
+  - *A CI fix before publish*: there is none. The factory sees CI only after the publish, where a fix cycle's local
+    rounds already review the fixer's commits alone.
+  Rejected: the judge alone on the range (a fix is unreviewed code, and the delta check's judge-only rounds on GitHub
+  stop at 30 lines with no added file); a bound relative to the change's size (a large change would let a large
+  rework through); a migration for a narrow column (the begin event, the file and the round's own base say it).
+  Tests, failing first: `TestAQAFixOfOneFileGetsARoundOfItsRangeAlone` (mutant: today's fresh loop of the whole
+  change), `TestAQAFixPastTheBoundGetsTheWholeChangeReviewed` (mutant: always narrow),
+  `TestAQAFixThatRewritesTheReviewedHeadGetsTheWholeChangeReviewed` (mutant: the ancestor check cut),
+  `TestANarrowRoundsP2GoesToTheWriterAsTheLoopsFindingsDo` (mutant: a narrow round's findings ignored),
+  `TestTheFixRangesBoundsAreItsFilesItsLinesAndTheFilesTheReviewNeverRead` and
+  `TestTheReadyCardNamesALoopThatReviewedQAsFixAlone` in internal/factory.
+
+  After review (2026-11-27, NOT GO on one P2):
+  - *Every end of the loop keeps the same.* `withFix` read the loop's narrow check at the summary's head. Your end
+    between rounds (`finishBetween`) writes the summary at the writer's fix of the last round's findings, which no round
+    reviewed, so the check was not found there: the card and the PR body lost the earlier review's leftovers, doubts,
+    FIXED AFTER items and missing reviewers, and the card no longer named the range ("0 findings still open"). The
+    check is now read at the head of the loop's last round (`loop[len(loop)-1].HeadBefore`), which every end keys
+    alike: a clean end or an oscillation, the round limit's or yours at a round's end (the summary at that round's
+    head), and yours between rounds or a pass after the cap (the summary at the writer's fix). Each keeps what the
+    review before the fix left under KNOWN (leftovers, doubts, FIXED AFTER, the reviewers it went without) and names
+    the range. Chosen over the summary's head with a second key for the fix's head: the loop's last round is what the
+    range was checked at, whatever head the end writes the summary at.
+  - *A pass with fixes no round reviewed starts no range.* A review that passed with FIXED AFTER items (a pass after
+    the cap, `cap_fixed`; your end between rounds; one a base merge's narrow round or a loop of QA's fix carried)
+    passed no head clean: its summary's head holds the writer's fixes of its last round, "not reviewed again". A
+    range from it would leave them unreviewed for good, where the whole loop of before reviewed them. So QA's fix after
+    such a pass gets the whole change, with the check recorded full before any git read (`unreviewedFixes`: `the
+    review passed at <head> with 2 findings fixed after its last round (FIXED AFTER), which no round reviewed`).
+    Rejected: a range from the head of that loop's last round, which would review the fixes and QA's fix alone; it
+    needs a second start beside the passed summary's head (the cap round's or your end's cycle), and a range from a
+    head whose round blocked, for an exit that is itself the exception.
+  - *The words.* The round's description says that a step of the plan the diff does not show is not missing: it is
+    in the change up to the passed head, which the review read before.
+  Tests, failing first: `TestEndingTheLoopOfQAsFixBetweenRoundsKeepsTheEarlierKnownAndTheRange` (the review's probe:
+  round 1 leaves a P3, QA's fix gets a narrow round with a P2, the writer fixes it, you end the review between
+  rounds; mutant: the summary's head as the key) and `TestAQAFixAfterAPassWithFixesNoRoundReviewedGetsTheWholeChange`
+  (a pass after the cap, then QA's fix; mutant: the range from the summary's head). Rows for rules no test pinned:
+  `TestACleanEndOfTheLoopOfQAsFixKeepsTheEarlierKnown` (mutant: `keptFrom` cut in `withFix`),
+  `TestALoopOfQAsFixThatWentWholeStaysWhole` (mutant: the stays-whole case cut),
+  `TestAQAFixFollowedByAMergeGetsTheWholeChangeReviewed` (mutant: the merge check cut),
+  `TestNoSecondOpinionFollowsARoundOfQAsFixAlone` (`second_judge = "always"`, the watch's Codex judge; mutant: the
+  skip cut) and `TestAQAFixAtAHeadNoReviewPassedGetsTheWholeChangeReviewed` (mutant: the `passedAt` guard cut, now
+  `passedSummary`); `TestAQAFixOfOneFileGetsARoundOfItsRangeAlone` checks the description's sentence and the plan
+  after it.
+- **The factory screen's own actions show on their rows and in the chips, a plan's question is never lost to a
+  stray key or a refresh, and `T` talks with a task's liaison** (2026-11-26, the operator's live case: "IMO tui lacks
+  visibility of what's happening, and hence I don't trust it much"; `T` from his question the same day, as the
+  round's amendment; he approved the screen-visibility design's parts in order, this is part 1, its B1 and
+  B4.1; reverses "Home's rows draw none" in "The factory screen's E deploys a row's PR to staging…" for the screen's
+  own actions, and, for a plan's question, "any other key cancels" in "The factory screen is its own screen over a
+  narrow adapter" and the plan's question dropped by `cardGone`, `rebind` and `rebindReady`). He pressed `E` on a
+  PR, the plan answered 15 s later while the cursor was on another row, the question was held out of sight and
+  dropped after 10 minutes, nothing deployed, and the row kept `outdated` with nothing saying why: a held plan's
+  only word was the rule's marker, while the footer had nothing else to say, and home's rows drew nothing the screen
+  itself did. A plan's question that did go up died on any key but `y`, `j` and `k` included (which did not even
+  move), thrown away with a 5-second note the action log never kept, and `!` drew the plan's own run as a green ✓,
+  which read as a deploy done.
+  - *The rows' marks* (`factory_marks.go`). The bar knows the row of the action in flight (`busyOn`, `busyAt`, from
+    `startOn` for a plan's own run, `planOn`, and from the question for a `y`, `askOn`, `onRow`), the plans held or
+    up, and what an action left on its row (`notes`: a plan dropped, `dropPlan`; an action refused or left with a
+    request of magnum's pending, `update`), each for `rowNoteFor` (10 minutes, `heldPlanFor`), pruned before and
+    after each update. `factoryBar.marks` gives each row one mark (`rowMark`: a kind and its words, long and short),
+    the most pressing (`pickMark`): refused (red: `deploy refused 21:30 (! says why)`, `refused 21:30 (!)`), a plan
+    that waits for your `y` (yellow: `deploy plan ready · E then y`, `plan: E, y`), the action in flight with its
+    timer (`planning deploy 0:14` and `planning 0:14` for a plan's own run, `sending fix 0:02` for a `y`'s), queued at
+    magnum (`deploy queued at magnum (request 812)`, `queued at magnum`), a plan dropped (dim: `deploy plan dropped
+    21:27, nothing deployed`, `plan dropped 21:27`). Every key that sends a request on a row marks it, by a noun:
+    `E`, `P`, `c` and `enter` on a call card's recap (`deploy`, `parent merge`, `CI fix`, `replies`); `f`, `F`, `K`,
+    `d`, `r`, `R`, `z`, `M`, `U`, `o`'s restore (`fix`, `fix off`/`fix on`, `stop`, `done mark`, `review`, `fresh
+    review`, `snooze`/`unsnooze`, `mute`/`unmute`, `restore`); a task card's retry, drop, `A`, `S` and rating, the
+    ready card's decision and the recap's `y` (`retry`, `drop`, `QA accept`, `review end`, `rating`, `push`, `send
+    back`, `drop`, `answers`). A new action on a row takes the place of what the last one left there. Home draws the
+    mark first in the row's WAITS ON (`waitsCell`), wherever the cursor is, the long words wherever they fit with the
+    first cells of the rest after them, else the short (`markRoom`); the column grows only as far as the mark needs to
+    be drawn whole (`waitsWidth`): the rest of the row's cell gives up its end, so the table keeps its layout while a
+    mark comes and goes, and the row stays one line. The task card draws it first on WAITING FOR (`TaskCard.mark`,
+    `waitingRows`), with no WAITING FOR of its own too. The chips say `1 plan waits for your y` after what needs you
+    (`plansChip`; `1 plan: y` below 140 columns), counting the plans held and the one up. The marks are in the frame's
+    data, so a timer's second changes the frame's fingerprint only as its words change; a tick a second
+    (`factoryClockMsg`, `startClock`) redraws it while a row's action runs. The data shape is the registries' too: a
+    later slice reads the requests and the deploys from magnum's and the factory's registries into the same
+    `rowMark` and picks among them with `pickMark`, which survives a restart and covers the factory's own queued
+    requests (a factory request's `ActionResult` carries no `Requests`, so this slice marks none queued at the
+    factory).
+  - *The keys.* While a plan's question is up (`E`'s, `P`'s, `c`'s, `enter`'s on a call card's recap), only `y` runs
+    it. `n`, `N` and `esc` drop the plan (`factoryBar.key`, `dropsPlan`): the footer and the action log say
+    `<label>: dropped, you said no; nothing was run (<key> plans again)`. Any other key holds it again
+    (`factoryBar.hold`, which keeps the time its plan answered, so its 10 minutes run on, and keeps the list oldest
+    first) and is not taken: the screen handles it as without a question (`answerKey`), so `j` and `k` move, `E` on
+    its row asks it again at once, `enter` opens the card, `q` quits. The footer names the keys of a plan's question
+    (`planConfirmKeys`: `y confirms, n drops it, any other key keeps it`, or `y confirms, n drops it` where the long
+    form does not fit; `confirmLineAs` tries the forms in turn, and the cards take them as `askKeys`). Every other
+    question keeps its rule: `y` runs it, any other key cancels it.
+  - *A refresh and a click.* `factoryBar.cancel`, which a click while a question waits, `rebind` (the call card's
+    questions at a new revision), `rebindReady` and `cardGone` call, holds a plan's question again instead of
+    cancelling it, and says nothing (the rule's marker says it is held). `dropHeld` runs right after each update, so a
+    plan whose row left home or whose PR is no longer open, merged or closed is dropped then with those words, as a
+    held one always was. `cardGone` now takes the question down on your PR's card too, once its row left home (it
+    stayed up on home before).
+  - *The action log.* A plan's own run that answered with a question is logged with the plan's state
+    (`logEntry.plan`, `planWaits`): `◷ … Plan the staging deploy of PR-12345 · plan answered: waits for your y` in the
+    waiting mark, until the `y` (`you said y`) or the drop (`dropped, <why>`, `taken down, the plan waited 10 min`),
+    then in a dim dash, never ✓: what it planned did not run. `ActionLog.add` returns the entry's id, which the
+    plan's question keeps (`factoryQuestion.logID`) for `ActionLog.endPlan`; every drop goes through
+    `factoryBar.dropPlan`, which logs its words and ends the plan's entry. A plan of replies replaced because you
+    changed them says `dropped, you changed the replies`.
+  - *The liaison's key.* The operator works from the screen and never knew the liaison exists: it was reachable only
+    through `magnum factory talk <task>` (its slice 1 left the screen's key to a slice 2 that never came). `T`, which
+    no view of the screen used, on a task's row on home and on its task card asks `Talk with PR-12345's liaison? It
+    starts one Claude agent for this task in the factory's session, or finds the one already there` (wrapped), and
+    `y` runs `FactoryActions.Talk` off the screen's loop (the row's mark: `sending talk 0:12`): the cli's
+    `factoryActions.Talk` sends the command's request (`ReqTalk`, the screen's surface, `factoryTalkWait`) and, once
+    the daemon answered, steps into the liaison's pane as `Open` steps into a task's (`liaisonTarget`, `focusPane`,
+    `revealSession`). A pane it cannot focus, or a terminal it cannot bring forward, is said in the answer and fails
+    nothing, as the command exits 0 then: the liaison talks all the same. A done task (home's DONE TODAY, its card)
+    is refused before any question with the command's words (`PR-12302 is done: a task that ended has no liaison to
+    talk with`); a stopped task has no row, and a failed one the daemon refuses with the same words after the `y`. A
+    row of your PR has no task: `T` says so and asks nothing, and its card's hints offer none; a task's card offers
+    `T talk`, and `?` lists it on home and on the task card.
+  - *The review's fix round* (the review of the round's head: one P2, five P3s). (1) A plan's own dry run that
+    magnum's daemon had not answered within the wait (P's, c's, a call card's replies') came back pending with no
+    question, and its row read `parent merge queued at magnum (request 812)`, though only the plan was asked and
+    nothing merges, starts or posts when it answers (the screen follows no request). A plan's own run now notes
+    `planUnansweredMark`: `CI fix plan unanswered (request 812), nothing started · c plans again`, short `plan
+    unanswered`; any other action keeps `queued at magnum`. (2) Every failure read `refused`, a plan magnum never
+    answered within 10 minutes and a daemon not running included. `ActionResult.Refused` says a daemon answered the
+    action's request failed (the cli's `outcome` and `Answer` for the factory's requests, `screenActions.run` for a
+    board action's, magnum's or routed to the factory); the row says `refused` then, or when a request of magnum's
+    in `Requests` came back failed (`refusedBy`), and `failed` for every other failure (`failureMark`: `fix failed
+    21:30 (! says why)`). (3) Rows now pin the pick order (E held and f refused on one row show the refusal) and a
+    new action's taking the old note's place, (4) the one-second tick (the clock message alone schedules the next
+    second; none after the action ends), (5) the screen's talk the daemon has not answered, or that no factory
+    daemon runs for, which steps into nothing and fails saying so instead of a green done line. (6) A plan's mark
+    names the key that asks it where the mark is drawn (`marks(now, where)`, `planKeyAt`, `heldKeyWhere`'s words):
+    `parent merge plan ready · P on its row on home, then y` on the task card, where P is no key, `replies plan
+    ready · enter on its recap, then y` on home, where enter opens the card; a plan unanswered keeps the card's
+    words beside home's (`rowNote.card`). The plan question's footer names esc beside n: `y confirms, n or esc drops
+    it, any other key keeps it`. Master's override from past answers (`o`, merged in) sends its request behind its
+    own y/N, a question that is no plan's, and marks its task's row as every request does (`override`). Tests,
+    failing first: `TestAnUnansweredPlanIsNeverMarkedAsItsActionQueued` (mutant: the plan branch dropped),
+    `TestAFailureNoDaemonAnsweredIsNoRefusal` (mutant: one word for every failure),
+    `TestARowShowsItsMostPressingMarkAndANewActionReplacesTheOld` (mutants: the least pressing picked; the old note
+    kept), `TestTheTimerTicksEachSecondWhileARowsActionRuns` (mutant: no tick), `TestAPlansMarkNamesTheKeyThatWorksWhereItIsDrawn`
+    (mutant: marks drawn without where) in internal/tui; `TestTheScreenTellsTheDaemonsRefusalFromAFailure` (mutant:
+    a refusal without `Refused`) and `TestTheScreensTalkNotAnsweredStepsIntoNothingAndSaysSo` (mutant: the step in
+    while pending) in internal/cli.
+  Rejected: `n` and `esc` holding the plan as well (a no would then never drop anything, and the held list would
+  fill); a held-again plan taking a new 10 minutes (the daemon's wait runs from the plan's answer, and P's `y` binds
+  nothing of its plan); dropping a plan's question on a refresh that keeps its row and PR (the operator lost the
+  deploy exactly so); a second line under a marked row (rows stay one line, his standing rule); the mark measured
+  into WAITS ON whole with the rest of its cell (one row's mark stepped the whole table down to the short forms
+  while it showed); a mark of every action, a pane or a page opened included (they send no request and end at
+  once). Tests, failing first: `TestAMoveKeyOnAPlansQuestionHoldsItAgain` (mutant: today's cancel, and a hold that
+  resets the plan's time), `TestNOrEscDropsAPlan` (mutant: `n` holding the plan), `TestTheLogNeverTicksAPlan`
+  (mutant: today's ✓) and `TestARefreshThatRebindsTheCardHoldsThePlansQuestionAgain` (mutant: `cancel` dropping a
+  plan's question); `TestAHeldPlanMarksItsRowWhereverTheCursorIs` (mutant: no mark on the task card),
+  `TestTheChipsCountHeldPlans` (mutant: no plans in the chips), `TestTheActionInFlightMarksItsRow` (mutant: `startOn`
+  keeping no row), `TestADroppedPlanLeavesItsRowALineForTenMinutes` (mutant: a note that never ends),
+  `TestAFailedRowActionLeavesItsRowARedLine` (mutant: a refusal drawn dim), `TestADeployLeftQueuedMarksItsRow`
+  (mutant: no queued note), `TestARowMarkKeepsTheRowOneLine` at 100 and 140 columns (mutant: the long words in any
+  column) and the golden `held-140.txt` (`TestFactoryHomeWithAHeldPlanAt140`), `TestTOnATaskRowAsksThenTalksWithItsLiaison`
+  (mutant: `T` talking at once, unasked), `TestTRefusesADoneTask` (mutant: no refusal of a done task) and
+  `TestNoTOnAPRRowWithoutATask` (mutant: `T` asking on your PR's row) in internal/tui, and
+  `TestTheScreensTalkSendsTheTalkRequestAndStepsIntoTheLiaison` (mutant: no step into the liaison's pane) in
+  internal/cli;
+  `TestFactoryEOnAHomeRowChoosesTheEnvsThenDeploysAfterThePlan` now wants `n`'s drop words, and
+  `TestTheMenuListsFixCIAndAsksTheSameQuestion` the held plan asked again with no second plan after a click.
 
 ## Learned rules
 

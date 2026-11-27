@@ -15,7 +15,8 @@ package engine
 // it back for good (refusesForGood: its own workflows or actions, the
 // review agents' configuration, more files than GitHub lists) hands the
 // pipeline, at dispatch, the line in the status comment's words
-// (reviewApprovalText: publicText as the login; with no login, the judge's
+// (reviewApprovalText: heldText as the login, which names the head's files
+// of each class they hit, approval_files.go; with no login, the judge's
 // own approval refused, the same clause with "a person" in place of the
 // login), which the pipeline writes under the posted review's verdict line
 // in the edit that appends the footer, when the review posted as a comment
@@ -38,19 +39,14 @@ import (
 
 // reviewApprovalText is the line a review that leaves nothing to fix says
 // under its verdict line when a refusal of class p, fixed for the head
-// (refusesForGood), holds its approval back: as login (auto_approve_as),
-// the status comment's own line (publicText); with no login (only the
-// judge's own approval is refused), "Not approved: " and the same clause
-// with "a person" in place of the login, no @ anywhere. "" for any other
-// class, which can change after the review posts.
-func reviewApprovalText(p publicRefusal, login string) string {
-	switch {
-	case !refusesForGood(p):
-		return ""
-	case login != "":
-		return publicText(p, login)
-	}
-	return "Not approved: " + publicCause(p) + ", so a person must review and approve it."
+// (refusesForGood), holds its approval back, naming the head's files of
+// each class it hit (classes): as login (auto_approve_as), the status
+// comment's own line (heldText); with no login (only the judge's own
+// approval is refused), "Not approved: " and the same clause with "a
+// person" in place of the login, no @ anywhere. "" for any other class,
+// which can change after the review posts.
+func reviewApprovalText(p publicRefusal, classes []RefusedClass, login string) string {
+	return heldText(p, classes, login)
 }
 
 // planReviewApprovalLine settles the line the review of the round rs sets
@@ -101,7 +97,7 @@ func (e *Engine) reviewApprovalLineDue(ctx context.Context, job *roundJob, rs *r
 		e.approvalStandsOn(ctx, pr, login)) {
 		return "", false
 	}
-	return reviewApprovalText(f.public, login), login != ""
+	return reviewApprovalText(f.public, f.classes, login), login != ""
 }
 
 // approvalStandsOn reports whether an approval of magnum's as login may

@@ -378,6 +378,7 @@ type QuestionCard struct {
 	changed *recapChange
 	sending bool // the batch is on its way: the recap draws its keys, not its y/N
 	scroll  int
+	askKeys string // the keys Ask names after its y/N ("" for confirmKeys): a plan's own (planConfirmKeys)
 }
 
 // cardInput is a line typed in a card's footer (your own answer, the note
@@ -728,6 +729,10 @@ type TaskCard struct {
 
 	rule    string // the screen's note on the rule (styled)
 	askWrap bool   // Ask wraps over as many of the footer's lines as it needs (factoryQuestion.wrap)
+	askKeys string // the keys Ask names after its y/N ("" for confirmKeys): a plan's own (planConfirmKeys)
+	// mark is the screen's own action on the task's row, which WAITING FOR
+	// says first, as home's row does (factory_marks.go); nil for none.
+	mark *rowMark
 	// rateAsk and rateReasons are the footer's question for the reason of a
 	// rating just given ("Why +?") and the reasons it takes, picked by their
 	// digit; esc gives the rating with none. The screen sets them.

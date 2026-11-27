@@ -25,7 +25,7 @@ func (m *factoryModel) askAcceptQA(c TaskCard) tea.Cmd {
 		return nil
 	}
 	task, act := m.task, m.act
-	return m.ask(&factoryFollow{kind: followTask, task: task},
+	return m.ask(&factoryFollow{kind: followTask, task: task}, onRow(task, "QA accept"),
 		"Accept for "+c.Key+": "+c.AcceptQA+", which the PR body then names as accepted by you?",
 		func(ctx context.Context) (ActionResult, error) { return act.AcceptQA(ctx, task) })
 }

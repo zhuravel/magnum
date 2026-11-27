@@ -5,7 +5,8 @@ package tui
 // selects a row on home and a double click is enter; a right click opens a
 // menu built from the view's own keys, dimmed by their refusals, and an
 // item runs its key's path, y/N question included. A click while a question
-// waits answers it with no, as any key but y does, and starts nothing.
+// waits takes it down unanswered (a plan's is held again, any other is
+// cancelled) and starts nothing.
 
 import (
 	"cmp"
@@ -58,8 +59,9 @@ func (m *factoryModel) wheel(b tea.MouseButton) {
 	}
 }
 
-// click is a button going down: it answers a question with no (and closes
-// E's chooser), works the menu, selects or opens a row, or opens the menu.
+// click is a button going down: it takes a question down (a plan's held
+// again) and closes E's chooser, works the menu, selects or opens a row,
+// or opens the menu.
 func (m *factoryModel) click(ev tea.Mouse) tea.Cmd {
 	m.filtering = false // a click hands the keys back from the filter, which it keeps
 	switch {

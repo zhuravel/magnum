@@ -17,7 +17,7 @@ import (
 )
 
 func (p *cardPainter) task(c TaskCard, height, scroll int) (string, int) {
-	p.f.Spinner = c.Spinner
+	p.f.Spinner, p.askKeys = c.Spinner, c.askKeys
 	facts := []string{c.Branch, c.PR, c.Copy}
 	if c.Repo != "" { // the repository and its PR first: "example/talkable #4530"
 		facts = []string{strings.TrimSpace(c.Repo + " " + c.PR), c.Branch, c.Copy}
@@ -39,8 +39,8 @@ func (p *cardPainter) task(c TaskCard, height, scroll int) (string, int) {
 		p.factsLine(facts[0], facts[1:]...),
 		"",
 	}
-	if c.WaitingFor != "" {
-		head = append(head, p.waitingRows(p.waitingText(c))...)
+	if c.WaitingFor != "" || c.mark != nil {
+		head = append(head, p.waitingRows(p.waitingText(c), c.mark)...)
 		head = append(head, p.followRows(c.Follow)...)
 		head = append(head, p.fixNeedRows(c.FixNeeds)...)
 		head = append(head, p.findingRows(c.Findings)...)
@@ -90,20 +90,35 @@ func (p *cardPainter) taskHints(c TaskCard) []hint {
 	return append(hs, hint{"d", "diff"}, hint{"l", "log"}, hint{"+ " + p.minus(), "rate"}, hint{"esc", "back"}, hint{"?", "more"})
 }
 
-// waitingRows is the WAITING FOR block: who the task waits on, in the color
-// of the home list, and why.
-func (p *cardPainter) waitingRows(text string) []string {
+// waitingRows is the WAITING FOR block: the screen's own action on the
+// task's row first when it has one (mark, in its color, as home's row
+// draws it), then who the task waits on, in the color of the home list,
+// and why.
+func (p *cardPainter) waitingRows(text string, mark *rowMark) []string {
 	const label = "WAITING FOR"
 	x := 1 + len(label) + 2
 	who, _, ok := strings.Cut(text, ": ")
 	ok = ok && who != "" && !strings.Contains(who, " ")
+	lead := ""
+	if mark != nil {
+		lead = p.g.markText(*mark, formLong)
+		text = strings.TrimSuffix(lead+p.g.sep+text, p.g.sep)
+	}
 	lines := wrapText(text, p.wrapW(x), 3)
 	cells := make([]cell, len(lines))
 	for i, l := range lines {
-		cells[i] = cell{{l, noStyle}}
-		if i == 0 && ok && strings.HasPrefix(l, who+":") {
-			cells[i] = cell{{who + ":", p.whoStyle(WaitsOn{Who: who})}, {strings.TrimPrefix(l, who+":"), noStyle}}
+		var cl cell
+		if i == 0 && lead != "" && strings.HasPrefix(l, lead) {
+			cl, l = cell{{lead, p.markStyle(*mark)}}, strings.TrimPrefix(l, lead)
+			if rest, cut := strings.CutPrefix(l, p.g.sep); cut {
+				cl, l = append(cl, seg{p.g.sep, p.st.Dim}), rest
+			}
 		}
+		if i == 0 && ok && strings.HasPrefix(l, who+":") {
+			cells[i] = append(cl, seg{who + ":", p.whoStyle(WaitsOn{Who: who})}, seg{strings.TrimPrefix(l, who+":"), noStyle})
+			continue
+		}
+		cells[i] = append(cl, seg{l, noStyle})
 	}
 	return p.labelRowsAs(label, p.st.Section, x, cells)
 }

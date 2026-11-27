@@ -285,6 +285,11 @@ type FactoryActions interface {
 	// finishes, none starts after it, and the stage ends as at the round
 	// limit (the task card's S, as `magnum factory finish-review`).
 	FinishReview(ctx context.Context, taskID int64) (ActionResult, error)
+	// Talk starts the liaison of a task, or finds it, and steps into its
+	// pane: T on a task's row or its task card, as `magnum factory talk`
+	// (the same request and wait, then the step in as Open's). The screen
+	// asked y/N first.
+	Talk(ctx context.Context, taskID int64) (ActionResult, error)
 }
 
 // FactoryOptions tune the factory screen.
@@ -330,6 +335,7 @@ func RunFactory(ctx context.Context, src FactorySource, act FactoryActions, opts
 const (
 	factoryRefresh     = 3 * time.Second
 	factoryAnimEvery   = 125 * time.Millisecond
+	factoryClockEvery  = time.Second            // the timer of a row's action in flight
 	factoryPreviewWait = 400 * time.Millisecond // the pause in typing before the new task's preview is read
 	factoryTitleMax    = 48                     // the runes of a prompt task's title a y/N names
 )
@@ -341,7 +347,10 @@ type (
 	}
 	factoryTickMsg struct{}
 	// factoryAnimMsg is the next frame of the working marks.
-	factoryAnimMsg       struct{}
+	factoryAnimMsg struct{}
+	// factoryClockMsg is the next second of the timer on the row of the
+	// action in flight.
+	factoryClockMsg      struct{}
 	factoryPreviewDueMsg struct{ seq int }
 	factoryPreviewMsg    struct {
 		text, repo string
@@ -574,6 +583,7 @@ type factoryModel struct {
 	seenSent   time.Time // when the screen last told the factory you saw home (seeHome)
 	anim       int
 	animating  bool
+	clocking   bool // a factoryClockMsg is on its way: the timer of the action in flight on its row
 
 	editor   func(ctx context.Context, path string) *exec.Cmd // the editor ctrl+g runs on the new task's text
 	draftDir string                                           // where its file is written; "" = the system's temporary directory
@@ -667,7 +677,22 @@ func (m factoryModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if a := m.startAnim(); a != nil {
 		cmd = tea.Batch(cmd, a)
 	}
+	if c := m.startClock(); c != nil {
+		cmd = tea.Batch(cmd, c)
+	}
 	return m, cmd
+}
+
+// startClock starts the timer of the action in flight on its row
+// (factoryBar.busyOn) when none is on its way: a frame a second while it
+// runs, whose mark's words change with it; factoryClockMsg ends the chain
+// once no row's action runs.
+func (m *factoryModel) startClock() tea.Cmd {
+	if m.clocking || m.bar.busyOn == nil {
+		return nil
+	}
+	m.clocking = true
+	return m.opts.Tick(factoryClockEvery, func(time.Time) tea.Msg { return factoryClockMsg{} })
 }
 
 // update changes the model for msg in place and returns what to run.
@@ -690,6 +715,8 @@ func (m *factoryModel) update(msg tea.Msg) tea.Cmd {
 		if m.moving() {
 			m.anim++
 		}
+	case factoryClockMsg:
+		m.clocking = false // Update starts the next second while a row's action runs
 	case factoryDoneMsg:
 		f := m.inflight
 		m.inflight = nil
@@ -763,7 +790,9 @@ func (m *factoryModel) loaded(msg factoryDataMsg) tea.Cmd {
 // to a new revision: those to a question it asks again, with the same
 // option, stay; the rest are dropped. The open card's question and mark
 // start over when its revision changed; the command expires the note of a
-// question it drops.
+// question it drops. A plan's question up there (a call card's replies)
+// is held again, never dropped (factoryBar.cancel): enter on the recap
+// asks it again, while it stands.
 func (m *factoryModel) rebind() tea.Cmd {
 	var cmds []tea.Cmd
 	for id, b := range m.batches {
@@ -805,7 +834,7 @@ func (m *factoryModel) rebind() tea.Cmd {
 // it was: a card gone, or drawn again for a new head or new hashes, takes its
 // state with it, and the card on screen starts over unread (no mark, no
 // diff read, shown now), its question dropped (the command expires the
-// note it leaves).
+// note it leaves; a plan's would be held again, factoryBar.cancel).
 func (m *factoryModel) rebindReady() tea.Cmd {
 	var cmds []tea.Cmd
 	for id, rs := range m.readies {
@@ -825,8 +854,11 @@ func (m *factoryModel) rebindReady() tea.Cmd {
 }
 
 // cardGone leaves a decision card the factory no longer shows (the task
-// moved on), unless the action that moved it is still in flight; a question
-// about it is dropped.
+// moved on), unless the action that moved it is still in flight, and the
+// card of your PR once its row left home; a question about it is taken
+// down: a plan's is held again (factoryBar.cancel), and dropHeld, right
+// after, drops it with its words when its row or its PR is gone; any other
+// is cancelled.
 func (m *factoryModel) cardGone() tea.Cmd {
 	if m.inflight != nil && m.inflight.task == m.task {
 		return nil
@@ -840,6 +872,8 @@ func (m *factoryModel) cardGone() tea.Cmd {
 		gone = !ok || cards.Ready == nil
 	case fvTask:
 		if _, onHome := m.row(m.task); m.task < 0 && !onHome { // your PR merged or closed: no card is left
+			m.bar.cancel() // its own note follows
+			m.asked = nil
 			m.goHome()
 			return m.bar.show(m.cardName+" is no longer open", factoryFlashNote)
 		}
@@ -904,6 +938,7 @@ const heldPlanFor = 10 * time.Minute
 // longer the row's open PR, or which magnum's registry says is merged or
 // closed (none of these while a refresh fails: the rows are stale).
 func (m *factoryModel) dropHeld() tea.Cmd {
+	m.bar.pruneNotes(m.now()) // the rows' marks of what ended rowNoteFor ago
 	down := m.bar.takeDownOld()
 	if len(m.bar.held) == 0 {
 		return down
@@ -983,7 +1018,7 @@ func (m *factoryModel) keepRecapAsking() {
 		f.sentNeedless[batchKey(c.Questions[i])] = why
 	}
 	act := m.act
-	_ = m.ask(f, sentence, func(ctx context.Context) (ActionResult, error) {
+	_ = m.ask(f, onRow(task, "answers"), sentence, func(ctx context.Context) (ActionResult, error) {
 		return act.Answer(ctx, task, rev, answers, needless)
 	}) // a question asks for no timer
 }
@@ -1422,6 +1457,7 @@ func (m factoryModel) homeFrame() factoryFrame {
 		}
 	}
 	f.Hints = m.homeHints()
+	f.marks, f.plans = m.bar.marks(m.now(), fvHome), m.bar.plansWaiting() // the screen's own actions, on their rows wherever the cursor is
 	f.rule = m.bar.view(max(m.viewWidth()-4, 1))
 	if m.loadErr != nil && m.bar.onlyMarker() { // the refresh failure wins over the held plans' marker
 		f.rule = ""
