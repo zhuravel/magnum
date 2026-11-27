@@ -21309,6 +21309,16 @@ skill versions); people add theirs to the sections before it, at the end of the 
     Left: a swap that keeps the size too (the same lines added and removed); none is known. Test, failing
     first: TestAnEqualCountSwapPastTheFirst100IsReadAgain (the same base, count and first 100, the additions
     moved: read again; the read works: `agent_config`; it fails: `too_many_files`).
+  - A base synced while the pages are read is a failed read (the review of 69e264e5, P3-3, safety):
+    `ListFilesAt` checked the head after the pages and dropped the base the same read gives, so a sync between
+    two pages (an agent's instruction file put at position 50, a page already read) stored the mixed pages as
+    whole: the review's probe, 126 paths without the file and APPROVE posted. Now `ListFilesAt` returns that
+    base (`FileList.Base`, `PullSHAs`' `base.sha`, no call of its own), and `wholeMismatch` fails the read (it
+    is tried again) when it is not the Details' `BaseRefOid`, as it does for a head that moved. Left: the window
+    between that read and the Details, which a sync that the Details do not show yet keeps cut, not wrong.
+    Tests, failing first: TestABaseSyncWhileThePagesAreReadIsReadAgain (internal/engine: `too_many_files` while
+    the Details trail the sync, then `agent_config`, never approved), and `Base` in
+    TestListFilesAtReadsEveryPageThenTheHead (internal/github).
 
 ## The factory (2026-11-03)
 

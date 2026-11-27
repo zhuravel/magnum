@@ -37,6 +37,12 @@ type FileList struct {
 	// Entries is how many files GitHub listed: a rename once, as the
 	// Details count them (PRDetails.ChangedFiles).
 	Entries int
+	// Base is the pull request's base as its read after the pages gave it
+	// (PullSHAs' base.sha: the base of its last sync, PRDetails.BaseRefOid
+	// in the Details): a caller holds it against the base it read the
+	// Details at, since a sync while the pages were read can change the
+	// list past the pages already read.
+	Base string
 	// Complete is false when the last page read was full: GitHub may list
 	// more files than were read, past its cap (PullFilesCap) or past the
 	// pages the caller's count of files needed (PullFilesPages).
@@ -57,8 +63,9 @@ func PullFilesPages(count int) int {
 // pages of 100, count being the files the caller expects (the Details'
 // ChangedFiles), and then the pull request's head (PullSHAs): the endpoint
 // names no commit, so pages read while the head moved would be another
-// head's list, and a head other than head after the pages is an error. The
-// list is not Complete when the last page read was full: GitHub's cap
+// head's list, and a head other than head after the pages is an error; the
+// base the same read gives is the list's Base, for the caller to hold
+// against its own. The list is not Complete when the last page read was full: GitHub's cap
 // (PullFilesCap), or more files than count. A page or a read of the head
 // that fails is an error, and no list: a caller never takes part of the
 // pages for the whole. A missing repository or pull request is an error
@@ -71,7 +78,7 @@ func (c *Client) ListFilesAt(ctx context.Context, owner, repo string, number int
 	if err != nil {
 		return FileList{}, err
 	}
-	_, now, err := c.PullSHAs(ctx, owner, repo, number)
+	base, now, err := c.PullSHAs(ctx, owner, repo, number)
 	if err != nil {
 		return FileList{}, err
 	}
@@ -79,6 +86,7 @@ func (c *Client) ListFilesAt(ctx context.Context, owner, repo string, number int
 		return FileList{}, fmt.Errorf("github: list files %s/%s#%d: its head is %s now, not %s, so the pages may be another head's",
 			owner, repo, number, shortRef(now), shortRef(head))
 	}
+	list.Base = base
 	return list, nil
 }
 

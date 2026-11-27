@@ -297,7 +297,11 @@ func (e *Engine) readWhole(ctx context.Context, lister wholeLister, repo store.R
 }
 
 // wholeMismatch is why list, read whole for the head the Details d name,
-// is no list of it (nil: it is one): a last page that was full stops the
+// is no list of it (nil: it is one): a base the read after the pages gave
+// other than the Details' (list.Base, BaseRefOid) is a sync while the pages
+// or the Details were read, which can change the list past the pages
+// already read, so it is read again, as a head that moved is. A last page
+// that was full stops the
 // read short of GitHub's list only at GitHub's cap (PullFilesMaxPages
 // pages: the list is cut then, not wrong); before it, GitHub lists more
 // files than its Details count. A list read to its end counts as whole
@@ -308,6 +312,8 @@ func (e *Engine) readWhole(ctx context.Context, lister wholeLister, repo store.R
 // from GitHub is known: a defence in depth).
 func wholeMismatch(list github.FileList, d github.PRDetails) error {
 	switch {
+	case d.BaseRefOid != "" && list.Base != d.BaseRefOid:
+		return fmt.Errorf("GitHub synced its base while its pages were read")
 	case !list.Complete && github.PullFilesPages(d.ChangedFiles) < github.PullFilesMaxPages:
 		return fmt.Errorf("GitHub lists more of its files than the %d its Details count", d.ChangedFiles)
 	case !list.Complete:

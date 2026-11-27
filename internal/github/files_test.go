@@ -230,8 +230,9 @@ func TestListFilesAtReadsEveryPageThenTheHead(t *testing.T) {
 	page2 = append(page2, map[string]string{"filename": ".github/workflows/ci.yml", "previous_filename": "ci/old.yml", "status": "renamed"})
 	f := wholePages(t, "abc123", filePage("a", 100), page2)
 	list, err := (&Client{Run: f}).ListFilesAt(context.Background(), "example", "shop", 7, "abc123", 127)
-	if err != nil || !list.Complete || list.Entries != 127 {
-		t.Fatalf("complete = %v, entries = %d, err = %v: want 127 entries, complete", list.Complete, list.Entries, err)
+	if err != nil || !list.Complete || list.Entries != 127 || list.Base != "base1" {
+		t.Fatalf("complete = %v, entries = %d, base = %q, err = %v: want 127 entries, complete, base1 (the head read's)",
+			list.Complete, list.Entries, list.Base, err)
 	}
 	files := list.Paths
 	if len(files) != 128 || files[0] != "a0" || !slices.Contains(files, ".github/workflows/ci.yml") || !slices.Contains(files, "ci/old.yml") {

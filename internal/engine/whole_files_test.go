@@ -31,12 +31,16 @@ type wholeGH struct {
 	wmu     sync.Mutex
 	whole   map[int][]string
 	renamed map[string]string // a path's previous name, listed after it (a rename: one entry, two paths)
-	err     error
-	next    map[int][]error
-	reads   []string
-	calls   int
-	onCall  func(n int, what string)
-	earlier bool
+	// restBase is the base the head read after the pages gives ("": the
+	// Details', the fake GitHub's baseOid): a sync the Details do not show
+	// yet.
+	restBase string
+	err      error
+	next     map[int][]error
+	reads    []string
+	calls    int
+	onCall   func(n int, what string)
+	earlier  bool
 }
 
 func (g *wholeGH) ListFilesAt(ctx context.Context, owner, repo string, number int, head string, count int) (github.FileList, error) {
@@ -47,7 +51,7 @@ func (g *wholeGH) ListFilesAt(ctx context.Context, owner, repo string, number in
 	if q := g.next[number]; len(q) > 0 {
 		err, g.next[number] = q[0], q[1:]
 	}
-	all, onCall, renamed := slices.Clone(g.whole[number]), g.onCall, maps.Clone(g.renamed)
+	onCall := g.onCall
 	g.wmu.Unlock()
 	call := func(what string) {
 		github.BetweenCalls(ctx)
@@ -64,6 +68,9 @@ func (g *wholeGH) ListFilesAt(ctx context.Context, owner, repo string, number in
 		if err != nil {
 			return github.FileList{}, err
 		}
+		g.wmu.Lock() // each page reads GitHub's list as it is then
+		all, renamed := slices.Clone(g.whole[number]), maps.Clone(g.renamed)
+		g.wmu.Unlock()
 		chunk := all[min((page-1)*100, len(all)):min(page*100, len(all))]
 		for _, p := range chunk {
 			list.Paths = append(list.Paths, p)
@@ -78,6 +85,14 @@ func (g *wholeGH) ListFilesAt(ctx context.Context, owner, repo string, number in
 		}
 	}
 	call("head")
+	g.wmu.Lock()
+	list.Base = g.restBase
+	g.wmu.Unlock()
+	if list.Base == "" {
+		g.fakeGH.mu.Lock()
+		list.Base = cmp.Or(g.fakeGH.baseOid, fakeBaseOid)
+		g.fakeGH.mu.Unlock()
+	}
 	return list, nil
 }
 
@@ -393,6 +408,54 @@ func TestAnEqualCountSwapPastTheFirst100IsReadAgain(t *testing.T) {
 				t.Fatalf("the refusal's class = %q, want %s", r.Public, tc.class)
 			}
 		})
+	}
+}
+
+// GitHub syncs the PR's base between the read's first and second page,
+// which puts an agent's instruction file at position 50, a page already
+// read: the head read after the pages names the new base, not the one the
+// Details named, so the pages are no list of the head. The cut list stands
+// (too_many_files) while the Details trail the sync, and once they name
+// it the list is read again and the head refused as one that changes the
+// agents' config. Never approved on the pages read across the sync.
+func TestABaseSyncWhileThePagesAreReadIsReadAgain(t *testing.T) {
+	h, wg := wholeHarness(t)
+	files := bigList(127, nil)
+	synced := slices.Clone(files)
+	synced[49] = "lib/AGENTS.md"
+	wg.setWhole(2, files)
+	synced1 := false
+	wg.onEachCall(func(n int, what string) {
+		if n == 2 && what == "page 2" && !synced1 {
+			synced1 = true
+			wg.wmu.Lock()
+			wg.whole[2], wg.restBase = synced, "base-sync-2"
+			wg.wmu.Unlock()
+		}
+	})
+	h.open(prSpec{n: 1, head: "base1"}, cutSpec("b1", files))
+	h.tick()
+	if f, ok, err := h.st.PRFilesOf(h.ctx, h.pr(2).ID); err != nil || !ok || !f.Truncated {
+		t.Fatalf("#2's list = %d paths, cut %v (%v, %v): want the Details' cut 100", len(f.Paths), f.Truncated, ok, err)
+	}
+	h.reviewTo(2, "b1")
+	h.flush()
+	h.wantRefused(2, "it changes more than the 100 files GitHub listed")
+	// The Details catch up with the sync.
+	h.gh.mu.Lock()
+	h.gh.baseOid = "base-sync-2"
+	h.gh.mu.Unlock()
+	h.advance(wholeRetryMax)
+	h.open(prSpec{n: 1, head: "base1"}, cutSpec("b1", synced))
+	h.tick()
+	h.flush()
+	wantWholeList(t, h, synced)
+	if got := h.created(); len(got) != 0 {
+		t.Fatalf("posted = %q, want none", got)
+	}
+	v, _ := h.e.getKV(h.ctx, KVPRAutoApproveRefused(h.pr(2).ID))
+	if r, _ := ParseAutoApproveRefused(v); r.Public != string(publicAgentConfig) {
+		t.Fatalf("the refusal's class = %q (%q), want agent_config", r.Public, r.Reason)
 	}
 }
 
