@@ -26,13 +26,14 @@ func (r *qaRig) reviewedQATask(key string) (registry.Task, string) {
 	return r.reload(task.ID), head
 }
 
-// toQAFix walks QA at head with the escaped tooltip and hands its defect to
-// the writer: its fix turn is next.
+// toQAFix walks QA run 1 at head with the escaped tooltip and hands its
+// defect to the writer: its fix turn is next.
 func (r *qaRig) toQAFix(task registry.Task, head string) {
 	r.t.Helper()
+	n := len(r.rt.promptsTo("fx-writer")) + 1
 	r.toWalker(task)
 	r.walk(task, escapedWalk("/settings/security"), escapedProbes)
-	r.toWriter(task, 1)
+	r.toWriter(task, n)
 	if rf := r.qaDefects(task.ID, 1, head); len(rf.Findings) != 1 {
 		r.t.Fatalf("defects-1.json %+v, want the escaped tooltip", rf)
 	}
@@ -273,5 +274,47 @@ func TestTheReadyCardNamesALoopThatReviewedQAsFixAlone(t *testing.T) {
 	card.Review.FixRange = nil
 	if _, why := readyRecommendation(card, nil); strings.Contains(why, "QA's fix") {
 		t.Errorf("a card of a whole review names QA's fix: %q", why)
+	}
+}
+
+// Your end of the loop of QA's fix between rounds (the writer fixed the
+// narrow round's P2, and the next round waits) keeps what the review before
+// the fix left, as the loop's other ends do: the summary, at the writer's
+// fix that no round reviewed, keeps that review's P3 under KNOWN beside the
+// P2 fixed after, and names the range the loop's last round reviewed, which
+// the card says.
+func TestEndingTheLoopOfQAsFixBetweenRoundsKeepsTheEarlierKnownAndTheRange(t *testing.T) {
+	answers := rounds(3, result())
+	answers[0], answers[1] = result(nitFinding), result(unitFinding) // round 1 leaves a P3; the fix's round finds a P2
+	r := newQARig(t, answers...)
+	task, head := r.reviewedQATask("PR-12474")
+	r.toQAFix(task, head)
+	r.writerFixesQA(task, 1, head, fixedCredit(1), nil)
+	r.toWriter(task, 2)
+	fix := r.rv.calls()[1].HeadSHA
+	r.magnum.set("magnum reviews example/shop#9 now")
+	r.writerFixes(task, 2, fixedCredit(2), nil)
+	fixed := r.git(r.copyDir, "rev-parse", "HEAD")
+	r.run(8, func() bool { return r.reload(task.ID).WaitsWho == waitMagnum })
+	if got := r.reload(task.ID); got.HeadSHA != fixed || len(r.rv.calls()) != 2 {
+		t.Fatalf("task at %s after %d rounds, want the next round waiting at the writer's fix %s", short(got.HeadSHA), len(r.rv.calls()),
+			short(fixed))
+	}
+	r.finish(task.ID)
+	r.magnum.set("")
+	r.run(4, func() bool { return r.reload(task.ID).Stage != "local_review" })
+	sum := r.summary(task.ID)
+	if sum.Exit != exitByYou || sum.Head != fixed || !slices.Equal(titlesOf(sum.Leftovers), []string{nitFinding.Title}) ||
+		!slices.Equal(titlesOf(sum.FixedAfter), []string{unitFinding.Title}) || sum.FixRange == nil || sum.FixRange.From != head ||
+		sum.FixRange.Head != fix {
+		t.Fatalf("summary %+v (fix range %+v), want your end at %s keeping round 1's P3 and the range %s..%s", sum, sum.FixRange,
+			short(fixed), short(head), short(fix))
+	}
+	_, why := readyRecommendation(ReadyCardFile{Head: fixed, Review: sum}, nil)
+	for _, want := range []string{"the local review re-reviewed QA's fix alone (" + short(head) + ".." + short(fix) + ", 1 file)",
+		"with 1 finding still open, unfixed (KNOWN)"} {
+		if !strings.Contains(why, want) {
+			t.Errorf("the card's recommendation %q lacks %q", why, want)
+		}
 	}
 }

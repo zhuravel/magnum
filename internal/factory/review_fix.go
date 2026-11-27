@@ -336,16 +336,21 @@ func fixNarrowAt(dir, head string) (FixRange, bool) {
 
 // withFix is sum, the end of a loop, with QA's fix whose range the loop's
 // last round reviewed alone (fix-review.json: the loop began at the fix's
-// head, and its newest check, at sum's head, is narrow): the check, for the
-// ready card, and what the review that passed before the fix left that sum
-// lacks (keptFrom), since the loop read the fix alone. Any other sum is
+// head, and its newest check, at the head of the loop's last round, is
+// narrow): the check, for the ready card, and what the review that passed
+// before the fix left that sum lacks (keptFrom), since the loop read the fix
+// alone. The check is read at the last round's head, never at sum's, so
+// every end of the loop keeps them alike: a clean or an oscillating end, the
+// round limit's or yours at a round's end (sum at the round's head), and
+// yours between rounds or a pass after the cap (sum at the writer's fix of
+// that round's findings, which no round reviewed). Any other sum is
 // returned as it is.
 func withFix(dir string, loop []registry.Cycle, sum ReviewSummary) ReviewSummary {
 	rec, ok := readFixReview(dir)
 	if !ok || len(loop) == 0 || rec.Start == "" || loop[0].HeadBefore != rec.Start {
 		return sum
 	}
-	fr, ok := fixNarrowAt(dir, sum.Head)
+	fr, ok := fixNarrowAt(dir, loop[len(loop)-1].HeadBefore)
 	if !ok {
 		return sum
 	}
