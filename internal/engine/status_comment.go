@@ -646,7 +646,8 @@ func (e *Engine) approvalLineFor(ctx context.Context, pr store.PR, reads statusR
 // reviewed (a round is due or runs on it), a draft, muted, or the login's
 // own; a review after magnum's round (a manual verdict); an approval of the
 // head by the login on GitHub (GitHub's latest reviews) or one of magnum's
-// as the login that stands on it (approvalStands); a round that left
+// as the login that stands on it (approvalStands), but for the past tense
+// below; a round that left
 // something to fix or cannot tell; and a refusal record of another head or
 // round, or without a class. A stop of auto-approval of the PR wins over
 // the record. While the completion of a review that did not hear every
@@ -657,7 +658,12 @@ func (e *Engine) approvalLineFor(ctx context.Context, pr store.PR, reads statusR
 // round on the reviewed head is due or runs (a reply round, a judge check
 // of red CI, a re-decision: rereview_pending, claiming, a round's states),
 // as after it: no such round changes those files, so the line does not
-// come and go with it.
+// come and go with it. Once GitHub's latest reviews hold the login's
+// approval of the head and no approval of magnum's as the login stands on
+// it (so the login approved it in person, never through magnum), such a
+// record's line turns to the past tense (approvedText) instead of going,
+// before a stop: the reason stays on the PR. Every other class says
+// nothing then, as before.
 func approvalLine(pr store.PR, last store.ReviewSummary, a approvalReads) string {
 	onHead := pr.State == store.PRReviewed || pr.State == store.PRRereviewPending || pr.State == store.PRClaiming ||
 		slices.Contains(statusRoundStates, pr.State)
@@ -667,11 +673,16 @@ func approvalLine(pr store.PR, last store.ReviewSummary, a approvalReads) string
 	switch {
 	case a.login == "", pr.GHState != store.GHOpen, pr.State != store.PRReviewed && !completing && !fixed, pr.IsDraft, pr.Muted,
 		github.SameAccount(github.Account(deref(pr.AuthorLogin), deref(pr.AuthorType)), a.login),
-		last.ReviewID == 0, last.ReviewID != deref(pr.LastReviewID), loginApproved(pr, a.login),
-		approvalStands(a.approval, pr.HeadSHA, a.login):
+		last.ReviewID == 0, last.ReviewID != deref(pr.LastReviewID):
 		return ""
 	}
 	if blocks, known := roundBlocks(last, ""); blocks || !known {
+		return ""
+	}
+	if stands := approvalStands(a.approval, pr.HeadSHA, a.login); stands || loginApproved(pr, a.login) {
+		if fixed && !stands { // the login approved the head in person: why Magnum did not stays, in the past tense
+			return approvedText(publicRefusal(r.Public), r.Classes, a.login)
+		}
 		return ""
 	}
 	if a.hold != nil && a.hold.Held {

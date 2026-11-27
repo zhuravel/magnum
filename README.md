@@ -1537,20 +1537,22 @@ link that turned up, your note) leaves it. The first line says where the review 
   the watch's filters (a manual repository, a bot, a label, `skip_paths`, a Codex flag) keep from
   auto-approval, it says nothing at all, whatever else held the approval back or stopped it, and the
   comment reads as on a watch without auto-approval. It says nothing either for your own PR, a head the
-  login already approved on GitHub or
-  that Magnum's approval as the login still stands on, a review that left something to fix or whose result
-  cannot tell, a reason the next poll mends or that carries an error (a file list or a round record Magnum
-  cannot read, a post it tries again), while a held review's full pass follows, and while the PR is a
-  draft, muted, or not reviewed (a reply, CI-check or re-decision round is due or runs on it), except for
-  the kinds the head's files fix, whose line stays while such a round on the reviewed head is due or runs,
-  as after it: only a new head, a merge or a close changes it. Your review
-  in progress holds the approval silently only when nothing else does. The line comes a tick after
+  login already approved on GitHub or that Magnum's approval as the login still stands on (your `A`
+  included), a review that left something to fix or whose result cannot tell, a reason the next poll mends
+  or that carries an error (a file list or a round record Magnum cannot read, a post it tries again), while
+  a held review's full pass follows, and while the PR is a draft, muted, or not reviewed (a reply, CI-check
+  or re-decision round is due or runs on it). The kinds the head's files fix are the exception twice: their
+  line stays while such a round on the reviewed head is due or runs, as after it, and once the login
+  approved the head on GitHub (in person: no approval of Magnum's as it stands on the head) it stays in the
+  past tense with the same clause, "alice approved it in person: Magnum does not approve a PR that changes
+  `.github/workflows/ci.yml` (its own CI workflows)."; only a new head, a merge or a close changes it. Your
+  review in progress holds the approval silently only when nothing else does. The line comes a tick after
   auto-approval decides, goes when the approval posts and changes with the kind of reason or the files it
   names; a reason that changes within its kind while those files stay edits nothing. For the kinds the
   head's files fix (its own CI workflows or actions, the AI review agents' configuration, more files than
   Magnum can check) Magnum's clean review says it too, in the same words, under its verdict line (What an
-  author gets), so the reason stays on the PR once the line here goes; the other kinds change after the
-  review posts and show here alone.
+  author gets), though not under a review of a head the login approved before it; the other kinds change
+  after the review posts and show here alone.
 - A [fix loop](#fixing-your-own-prs) shows as its own line: "Applying automatic fixes, cycle 1 of 3"
   under the posted line while the fixer works, and "Reviewing the fixes in `b2c3d4e`" for its re-review of
   what the fixer pushed, from the loop's state (never the fixer's words). A factory's loop that has sent no turn

@@ -417,8 +417,10 @@ func TestTooManyFilesReachesTheReviewThoughThePromptCannotTell(t *testing.T) {
 }
 
 // A head the login approved on GitHub before the round keeps the review
-// silent, as it keeps the status comment (approvalLine's rule): "Not
-// approved as alice" under a review of the head alice approved reads wrong.
+// silent: "Not approved as alice" under a review of the head alice
+// approved reads wrong. The status comment says why in the past tense
+// (approvalLine's rule for a class the head's files fix), which a body
+// posted once could not follow.
 func TestAHeadTheLoginApprovedBeforeTheRoundKeepsTheReviewSilent(t *testing.T) {
 	h, _ := newAutoHarness(t, approvesAsAlice)
 	h.reviewedAnn(prSpec{head: "b1", files: aliceWorkflowFiles, reviews: []github.LatestReview{
@@ -426,7 +428,8 @@ func TestAHeadTheLoginApprovedBeforeTheRoundKeepsTheReviewSilent(t *testing.T) {
 	if !loginApproved(h.pr(2), "alice") {
 		t.Fatal("GitHub's latest reviews of #2 hold no approval of b1 by alice")
 	}
-	h.wantNoApprovalLine()
+	h.wantApprovalLine("alice approved it in person: Magnum does not approve a PR that changes `.github/workflows/ci.yml` (its own CI " +
+		"workflows).")
 	if got := h.bodyLine(); got != "" {
 		t.Fatalf("review's line = %q, want none: alice approved the head", got)
 	}

@@ -20937,6 +20937,24 @@ skill versions); people add theirs to the sections before it, at the end of the 
     today's state check: TestAReplyRoundOnTheReviewedHeadKeepsALineTheHeadsFilesFix (the workflows line while the
     reply round is due and while it runs, with no edit of the comment; checks that still run go meanwhile and
     come back), which replaces TestAReplyRoundOnTheReviewedHeadHidesTheLineWhileItRuns.
+  - The reason stays after a hand approval. This reverses the rule that the line goes once the login approves
+    the head ("GitHub's latest reviews hold no approval of the head by the login" in the 2026-10-28 entry, kept
+    for the status comment by the 2026-11-25 one: "Not approved as zhuravel" beside zhuravel's approval reads
+    wrong) for the classes fixed for the head alone: once GitHub's latest reviews hold the login's approval of
+    the head, the line turns to the past tense with the same clause (`approvedText`): "alice approved it in
+    person: Magnum does not approve a PR that changes `.github/workflows/ci.yml` (its own CI workflows)."
+    (with the class's words for a record an older build wrote), so the PR keeps its reason; it is asked before
+    the stop, which a hand review may set and which no longer matters then. A head the login approved before
+    the round shows it too, while the review's line stays silent (decided at dispatch, it never turns to the
+    past tense). "In person" means just that: while an approval of Magnum's as the login stands on the head
+    (`approvalStands`: the operator's `A`, recorded as an automatic approval, which GitHub lists as the
+    login's too), the line says nothing, as before. The other classes (the checks, a reviewer unheard, a stop,
+    a failed post) still go at a hand approval. Tests, failing first under today's removal:
+    TestAHandApprovalLeavesThePastTenseLineForAClassTheHeadsFilesFix (the workflows line in the past tense; no
+    line for checks that still run; the record stands both ways), which replaces
+    TestNoApprovalLineOnceTheLoginApprovedTheHead, and TestThePastTenseIsForAnApprovalInPersonAlone (none while
+    Magnum's approval as alice stands; an older record's class words in the past tense);
+    TestAHeadTheLoginApprovedBeforeTheRoundKeepsTheReviewSilent now expects the past tense on the status comment.
 
 ## The factory (2026-11-03)
 

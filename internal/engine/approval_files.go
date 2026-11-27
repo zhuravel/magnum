@@ -11,7 +11,9 @@ package engine
 // with its class, from the refusal's record (AutoApproveRefused.Classes):
 // the paths are the PR's own and public on the PR, put in code spans
 // (fileSpan) so that nothing of theirs renders, and a record an older build
-// wrote (no classes) says the class's words alone, as before.
+// wrote (no classes) says the class's words alone, as before. Once the
+// login approved the head in person the status comment keeps the same
+// clause in the past tense (approvedText), so the reason stays on the PR.
 
 import (
 	"fmt"
@@ -41,6 +43,19 @@ func heldText(p publicRefusal, classes []RefusedClass, login string) string {
 		return "Not approved: the PR changes " + what + ", so a person must review and approve it."
 	}
 	return "Not approved as " + login + ": the PR changes " + what + ", so " + login + " must review and approve it in person."
+}
+
+// approvedText is the status comment's line once login approved the head
+// in person, of a refusal of class p fixed for the head, with the same
+// clause as heldText's: "alice approved it in person: Magnum does not
+// approve a PR that changes `.github/workflows/ci.yml` (its own CI
+// workflows)."; "" for any other class.
+func approvedText(p publicRefusal, classes []RefusedClass, login string) string {
+	what := changedClause(p, classes)
+	if !refusesForGood(p) || what == "" || login == "" {
+		return ""
+	}
+	return login + " approved it in person: Magnum does not approve a PR that changes " + what + "."
 }
 
 // changedClause is what the PR changes that a refusal of class p holds back

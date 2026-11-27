@@ -301,18 +301,75 @@ func TestAStoppedAutoApprovalSpeaksInTheThirdPerson(t *testing.T) {
 }
 
 // Once GitHub lists alice's approval of the head (she approved it in
-// person), the line goes: nothing waits for her any more.
-func TestNoApprovalLineOnceTheLoginApprovedTheHead(t *testing.T) {
+// person), nothing waits for her any more. On a colleague's PR whose
+// workflow held the approval back, the line then went for good and the PR
+// showed no reason at all: a class the head's files fix now stays, in the
+// past tense, with the same files; a class that can change (checks that
+// still run) says nothing, as before. The record stands either way.
+func TestAHandApprovalLeavesThePastTenseLineForAClassTheHeadsFilesFix(t *testing.T) {
+	storetest.Parallel(t)
+	const approved = "alice approved it in person: Magnum does not approve a PR that changes `.github/workflows/ci.yml` (its own " +
+		"CI workflows)."
+	for _, tc := range []struct {
+		name         string
+		spec         prSpec
+		line, reason string
+		after        string
+	}{
+		{"its own workflows", prSpec{head: "b1", files: aliceWorkflowFiles}, aliceWorkflows, workflowsWords, approved},
+		{"checks that still run", prSpec{head: "b1", ci: "PENDING"}, aliceCIRuns, ciRunsWords, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, _ := newAutoHarness(t, approvesAsAlice)
+			h.reviewedFor(tc.spec)
+			h.wantApprovalLine(tc.line)
+			spec := tc.spec
+			spec.reviews = []github.LatestReview{{State: "APPROVED", AuthorLogin: "alice", AuthorType: "User", CommitOid: "b1",
+				SubmittedAt: h.clock.Now()}}
+			h.moveTo(spec)
+			h.flush()
+			h.flush()
+			if tc.after == "" {
+				h.wantNoApprovalLine()
+			} else {
+				h.wantApprovalLine(tc.after)
+			}
+			if got := h.autoRefused(2); got != tc.reason {
+				t.Fatalf("held back for %q, want the record standing", got)
+			}
+		})
+	}
+}
+
+// The past tense says that the login approved the head in person, which an
+// approval of magnum's as the login (the operator's A, recorded as an
+// automatic approval, which GitHub also lists as the login's) is not: while
+// one stands on the head the line says nothing, as before. A record an
+// older build wrote says the class's words in the past tense too.
+func TestThePastTenseIsForAnApprovalInPersonAlone(t *testing.T) {
 	h, _ := newAutoHarness(t, approvesAsAlice)
 	h.reviewedFor(prSpec{head: "b1", files: aliceWorkflowFiles})
-	h.wantApprovalLine(aliceWorkflows)
-	h.moveTo(prSpec{head: "b1", files: aliceWorkflowFiles, reviews: []github.LatestReview{
-		{State: "APPROVED", AuthorLogin: "alice", AuthorType: "User", CommitOid: "b1", SubmittedAt: h.clock.Now()}}})
+	h.moveTo(prSpec{head: "b1", files: aliceWorkflowFiles, reviews: []github.LatestReview{{State: "APPROVED", AuthorLogin: "alice",
+		AuthorType: "User", CommitOid: "b1", SubmittedAt: h.clock.Now()}}})
 	h.flush()
-	h.flush()
-	h.wantNoApprovalLine()
-	if got := h.autoRefused(2); got != workflowsWords {
-		t.Fatalf("held back for %q, want the record standing: her approval alone silences the line", got)
+	pr, last := h.pr(2), h.lastSummary()
+	rec := h.refusalRecord()
+	reads := approvalReads{repo: "talkable/talkable", login: "alice", refused: &rec}
+	if got, want := approvalLine(pr, last, reads), "alice approved it in person: Magnum does not approve a PR that changes "+
+		"`.github/workflows/ci.yml` (its own CI workflows)."; got != want {
+		t.Fatalf("in person: %q, want %q", got, want)
+	}
+	reads.approval = &store.AutoApproval{HeadSHA: "b1", Identity: "alice", Login: "alice", State: store.AutoStanding, ReviewID: 7002}
+	if got := approvalLine(pr, last, reads); got != "" {
+		t.Fatalf("magnum's approval as alice stands: %q, want none", got)
+	}
+	reads.approval = nil
+	old := rec
+	old.Classes = nil
+	reads.refused = &old
+	if got, want := approvalLine(pr, last, reads), "alice approved it in person: Magnum does not approve a PR that changes its own CI "+
+		"workflows or actions."; got != want {
+		t.Fatalf("an older record: %q, want %q", got, want)
 	}
 }
 
