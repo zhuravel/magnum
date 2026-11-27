@@ -757,6 +757,34 @@ func TestAWholeReadThatKeepsFailingBacksOff(t *testing.T) {
 	}
 }
 
+// The backoff holds when the PR moves at every poll (a label, a comment):
+// its Details are read at each, but a read that keeps failing (422) is
+// tried only at polls 1, 2, 4 and 8, never at every Details read.
+func TestAWholeReadThatKeepsFailingBacksOffWhileThePRMoves(t *testing.T) {
+	h, wg := wholeHarness(t)
+	files := bigList(127, nil)
+	wg.setWhole(2, files)
+	wg.fail(errors.New("github list files: HTTP 422"))
+	var at []int
+	for poll := 1; poll <= 12; poll++ {
+		before := len(wg.readsOf(2))
+		spec := cutSpec("b1", files)
+		spec.labels = []string{fmt.Sprintf("label-%d", poll)}
+		h.advance(30 * time.Second)
+		h.open(prSpec{n: 1, head: "base1"}, spec)
+		h.tick()
+		if len(wg.readsOf(2)) > before {
+			at = append(at, poll)
+		}
+	}
+	if !slices.Equal(at, []int{1, 2, 4, 8}) {
+		t.Fatalf("whole reads at polls %v, want 1, 2, 4 and 8", at)
+	}
+	if n := detailsReadsOf(h, 2); n != 12 {
+		t.Fatalf("Details reads of #2 = %d, want one per poll (the PR moved at each)", n)
+	}
+}
+
 // A whole read that fails spends the rest of the poll's file calls: the
 // poll asks a GitHub that just failed nothing more, and the next PR's read
 // waits for the next poll, which reads both.

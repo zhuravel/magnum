@@ -21026,6 +21026,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
     Details now list a path it lacks. TestAKeptListLackingADetailsPathGivesWayToTheCutList: the merge base
     moved and the first 100 name a new path (the count the same); the read fails, the Details' cut 100 stand,
     and the head is refused as `too_many_files`. Test only.
+  - A row pins the backoff when the PR's Details are read for another reason (the review of 435bc4b5, P3-B):
+    with the not-due guard of `readWhole` dropped (M3), the whole engine package passed, so a persistent
+    failure would be read again at every Details read the PR's moves cause (up to 31 calls each, the poll's
+    file calls spent each time). TestAWholeReadThatKeepsFailingBacksOffWhileThePRMoves: a 422, the PR moving
+    at each of 12 polls (its Details read at each), the list read only at polls 1, 2, 4 and 8. Test only.
 
 ## The factory (2026-11-03)
 
