@@ -441,3 +441,33 @@ func TestATasksRoundInFlightIsCancelledAtItsOwnMark(t *testing.T) {
 		}
 	}
 }
+
+// Every mark drops the task's agents stage's run the loop keeps, a mark from
+// a flagged PR too (codexPass's markTasks, not a stack's): the task at its
+// investigation with its Codex role fx-cause at work is tied to its PR,
+// magnum flags the PR, and the tick that marks the task rebuilds the run
+// with the mark, quits the task's Codex session and runs the role as its
+// Claude fallback.
+func TestAMarkFromAFlaggedPRDropsTheAgentsStagesRun(t *testing.T) {
+	m := &fakeMagnum{}
+	h := newHarness(t, func(d *Deps) { d.Magnum = m })
+	task := h.kindTask("PR-12629", "bug", "investigate")
+	h.startStage(task)
+	if got := h.rt.launchedRoles(); len(got) != 1 || !slices.Contains(got[0], "fx-cause") {
+		t.Fatalf("launches %v, want the investigation with its Codex role fx-cause", got)
+	}
+	if err := h.reg.LinkPR(h.ctx, registry.PRLink{TaskID: task.ID, Repo: "example/shop", Number: 7}); err != nil {
+		t.Fatal(err)
+	}
+	m.flag(PRRef{Repo: "example/shop", Number: 7}, &magnumFlag)
+	h.tick()
+	if !h.reload(task.ID).CodexNever {
+		t.Fatal("the task is not marked after magnum flagged its PR")
+	}
+	if got := h.rt.codexQuits(); !slices.Equal(got, []int64{task.ID}) {
+		t.Fatalf("QuitCodex calls %v, want the task's in the tick that marked it", got)
+	}
+	if launches := h.rt.launchedRoles(); len(launches) != 2 || !slices.Equal(launches[1], []string{"fx-cause-claude"}) {
+		t.Fatalf("launches %v, want the fallback fx-cause-claude after the first", launches)
+	}
+}
