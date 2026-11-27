@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -279,6 +280,42 @@ func TestARowShowsItsMostPressingMarkAndANewActionReplacesTheOld(t *testing.T) {
 	mustNotContain(t, line, "refused")
 	n.run(fix)
 	mustNotContain(t, n.rowLineOf("PR-12320"), "refused")
+}
+
+// While a row's action runs, a tick a second redraws its timer: the clock
+// message alone moves it on and schedules the next second; once the action
+// ended, the tick on its way schedules none.
+func TestTheTimerTicksEachSecondWhileARowsActionRuns(t *testing.T) {
+	h := testStaged(t, 200, 40)
+	clocks := 0
+	h.m.opts.Tick = func(_ time.Duration, fn func(time.Time) tea.Msg) tea.Cmd {
+		if _, ok := fn(time.Time{}).(factoryClockMsg); ok {
+			clocks++
+		}
+		return nil // the test fires the ticks it wants
+	}
+	h.press("g")
+	h.selectRow("PR-12320")
+	h.press("E", "1")
+	if clocks != 0 {
+		t.Fatalf("%d ticks before any action ran", clocks)
+	}
+	next, plan := h.m.Update(keyMsg("enter"))
+	h.m = next.(factoryModel)
+	if clocks != 1 {
+		t.Fatalf("the plan started %d ticks, want 1", clocks)
+	}
+	h.clock.add(time.Second)
+	h.feed(factoryClockMsg{})
+	if clocks != 2 {
+		t.Fatalf("the tick scheduled %d more, want the next second", clocks-1)
+	}
+	mustContain(t, h.rowLineOf("PR-12320"), "planning deploy 0:01")
+	h.run(plan)
+	h.feed(factoryClockMsg{}) // the tick on its way when the plan answered
+	if clocks != 2 || h.m.clocking {
+		t.Errorf("after the action: %d ticks scheduled, one on its way %v; want none more", clocks-2, h.m.clocking)
+	}
 }
 
 // pendingPlan is a plan's dry run magnum's daemon has not answered within
