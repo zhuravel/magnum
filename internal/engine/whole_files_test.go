@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -29,6 +30,7 @@ type wholeGH struct {
 	*filesGH
 	wmu     sync.Mutex
 	whole   map[int][]string
+	renamed map[string]string // a path's previous name, listed after it (a rename: one entry, two paths)
 	err     error
 	next    map[int][]error
 	reads   []string
@@ -45,7 +47,7 @@ func (g *wholeGH) ListFilesAt(ctx context.Context, owner, repo string, number in
 	if q := g.next[number]; len(q) > 0 {
 		err, g.next[number] = q[0], q[1:]
 	}
-	all, onCall := slices.Clone(g.whole[number]), g.onCall
+	all, onCall, renamed := slices.Clone(g.whole[number]), g.onCall, maps.Clone(g.renamed)
 	g.wmu.Unlock()
 	call := func(what string) {
 		github.BetweenCalls(ctx)
@@ -63,7 +65,13 @@ func (g *wholeGH) ListFilesAt(ctx context.Context, owner, repo string, number in
 			return github.FileList{}, err
 		}
 		chunk := all[min((page-1)*100, len(all)):min(page*100, len(all))]
-		list.Paths, list.Entries = append(list.Paths, chunk...), list.Entries+len(chunk)
+		for _, p := range chunk {
+			list.Paths = append(list.Paths, p)
+			if prev, ok := renamed[p]; ok {
+				list.Paths = append(list.Paths, prev)
+			}
+		}
+		list.Entries += len(chunk)
 		if len(chunk) < 100 {
 			list.Complete = true
 			break
@@ -336,6 +344,54 @@ func TestAMergeBaseThatMovesReadsTheWholeListAgain(t *testing.T) {
 	v, _ := h.e.getKV(h.ctx, KVPRAutoApproveRefused(h.pr(2).ID))
 	if r, _ := ParseAutoApproveRefused(v); r.Public != string(publicAgentConfig) {
 		t.Fatalf("the refusal's class = %q, want agent_config", r.Public)
+	}
+}
+
+// A failed read keeps the whole list of the head only while it holds at
+// least the files the Details count, by its entries (a rename once, as they
+// count it), never its paths (a rename twice). Against the same base, the
+// Details count 128 files with the same first 100: a kept list of 127 (one
+// with a rename among them: 128 paths) is no list of the head, and when the
+// read fails the cut list stands, refused as one of more files than GitHub
+// lists, never approved.
+func TestAKeptListHoldsTheDetailsCountOfFiles(t *testing.T) {
+	storetest.Parallel(t)
+	for _, tc := range []struct {
+		name    string
+		renamed bool // file 120 of the kept list is a rename
+	}{
+		{name: "a list grown past it"},
+		{name: "a rename among the files kept", renamed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, wg := wholeHarness(t)
+			files := bigList(127, nil)
+			wg.setWhole(2, files)
+			if tc.renamed {
+				wg.wmu.Lock()
+				wg.renamed = map[string]string{files[119]: "app/old/m120.rb"}
+				wg.wmu.Unlock()
+			}
+			h.open(prSpec{n: 1, head: "base1"}, cutSpec("b1", files))
+			h.tick()
+			if f, ok, err := h.st.PRFilesOf(h.ctx, h.pr(2).ID); err != nil || !ok || f.Truncated || len(f.Paths) != 127+btoi(tc.renamed) {
+				t.Fatalf("#2's list = %d paths, cut %v (%v, %v): want the whole list", len(f.Paths), f.Truncated, ok, err)
+			}
+			grown := append(slices.Clone(files), "app/models/m999.rb")
+			wg.fail(errors.New("github list files: HTTP 502"))
+			h.advance(time.Minute)
+			h.open(prSpec{n: 1, head: "base1"}, cutSpec("b1", grown))
+			h.tick()
+			if got := wg.readsOf(2); len(got) != 2 {
+				t.Fatalf("whole reads = %q, want the read once the count grew", got)
+			}
+			if f, ok, err := h.st.PRFilesOf(h.ctx, h.pr(2).ID); err != nil || !ok || !f.Truncated || len(f.Paths) != 100 {
+				t.Fatalf("#2's list = %d paths, cut %v (%v, %v): want the Details' 100, cut", len(f.Paths), f.Truncated, ok, err)
+			}
+			h.reviewTo(2, "b1")
+			h.flush()
+			h.wantRefused(2, "it changes more than the 100 files GitHub listed")
+		})
 	}
 }
 

@@ -21065,6 +21065,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `too_many_files`), and TestAHeadsWholeListIsReadOnce (a tip that moves reads nothing, a sync reads again)
     and TestAWholeListSurvivesAFailedReadOfTheSameHead (after a sync a failed read gives the cut list until the
     retry) amended.
+  - Rows pin the count in `covers` (the review of c12596a0, P3-1): with `covers` without the count (M3), or
+    counting paths, which count a rename twice (M2), the whole engine package passed. TestAKeptListHoldsTheDetailsCountOfFiles:
+    against the same base the Details count 128 with the same first 100; a kept list of 127 files, and one of
+    127 files with a rename (128 paths), is no list of the head, and a failed read leaves the cut 100 and
+    `too_many_files`. Test only.
 
 ## The factory (2026-11-03)
 
