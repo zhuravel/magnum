@@ -20,15 +20,18 @@ func kvPRRenamedFiles(id int64) string { return fmt.Sprintf("pr.%d.renamed_files
 type renamedFiles struct {
 	Head string `json:"head"`
 	// Base and BaseOid are the PR's base branch and the base of its last
-	// sync (PRDetails.BaseRefOid, not the branch's tip: it moves only when
-	// GitHub syncs the PR) as the Details named them: what GitHub compared
-	// the head with, which decides the path a rename leaves and every file
-	// it lists (a retarget or a rewritten base can change them while the
-	// head stays). A record without them (an earlier build's) serves no
-	// list. A list read whole serves by both, its first 100 and its Entries
-	// (withWholeFiles): a base branch whose tip moves ahead moves no
-	// BaseOid, and a sync that changes the list past the first 100 with the
-	// same count does.
+	// sync as the Details named them (PRDetails.BaseRefOid, not the
+	// branch's tip). Base decides the path a rename leaves (a retarget can
+	// change it while the head and the new paths stay). GitHub moves
+	// BaseOid at the syncs known to change the list of an unchanged head (a
+	// rewritten base, a retarget), not when the base branch's tip moves
+	// ahead, and a push of the head leaves it where it was (no matter: the
+	// record is per head, and a new head is read anyway). A record without
+	// them (an earlier build's) serves no list. A list read whole serves by
+	// both (withWholeFiles), with its first 100, its Count and the PR's
+	// size: a moved master reads nothing again, and such a sync, which can
+	// change the list past the first 100 with the count as it was, reads it
+	// again.
 	Base    string   `json:"base"`
 	BaseOid string   `json:"base_oid"`
 	Listed  []string `json:"listed"` // the Details' list (PRDetails.Files)

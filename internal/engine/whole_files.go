@@ -185,12 +185,13 @@ func readsWhole(gh GitHub, d github.PRDetails, in *store.GitHubPR) (wholeLister,
 // read for (renamedFiles.Count; a list that named more files than that
 // count, Entries, serves as well) and the same size of the PR (additions
 // and deletions, sameSize: a list recomputed with the count, the first 100
-// and the base as they were, a file past 100 swapped, changes it). GitHub lists a PR's files against that base, which
-// moves only when GitHub syncs the PR (a push, a retarget, a rewritten base),
-// not when the base branch's tip moves ahead: a moved master reads nothing
-// again, while a sync, which can change the list past the first 100 with
-// the count and the first 100 as they were, reads it again, as a retarget
-// does. The
+// and the base as they were, a file past 100 swapped, changes it). GitHub
+// moves that base at the syncs known to change the list of an unchanged
+// head (a rewritten base, a retarget), not when the base branch's tip moves
+// ahead, and a push of the head leaves it (the record is per head, and a
+// new head is read anyway): a moved master reads nothing again, while such
+// a sync, which can change the list past the first 100 with the count and
+// the first 100 as they were, reads it again. The
 // list stays cut where GitHub's REST list is (complete false: more files
 // than it lists), so the gates refuse the head as one of more files than
 // GitHub lists, as they do a list the Details cut. When it reads no whole

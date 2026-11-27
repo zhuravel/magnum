@@ -21265,8 +21265,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
     belief that the base's oid is the branch's tip and keying on it would read every large PR at each move of
     master. It is not the tip (`BaseRefOid` is the base of the PR's last sync, which trails the branch until
     GitHub syncs the PR: 144 open master PRs of the busiest repository share 38 values, grouped by their push
-    dates), so a moved master reads nothing again, while a sync (a push, a retarget away and back, a rewritten
-    base) reads the list again, 3 calls for 127 files. The review's probe: the base synced, GitHub listed
+    dates), so a moved master reads nothing again, while a sync known to change an unchanged head's list (a
+    rewritten base, a retarget away and back) reads the list again, 3 calls for 127 files. (A push of the head
+    leaves `BaseRefOid` behind, as fix round 4 below says; the record is per head, so a new head reads anyway.) The review's probe: the base synced, GitHub listed
     `lib/AGENTS.md` in place of file 127; no read, and APPROVE posted; with the read failing, `covers` kept
     the stale list and APPROVE posted. Rejected: the branch's tip (`BaseTipOid`: sound, but a read of every
     reviewed large PR after each master merge, for nothing as GitHub computes the list), and the compare API's
@@ -21329,6 +21330,14 @@ skill versions); people add theirs to the sections before it, at the end of the 
     lists too (M12), the whole engine package passed, and every open PR with a list (about 148 in the busiest
     repository) would get a Details read at each start. TestARestartSeedsNoListStoredWhole: a list stored
     whole gets no Details read after a restart. Test only.
+  - The words on `BaseRefOid` (the review of 69e264e5, P3-4): README, `renamedFiles` and `withWholeFiles` said
+    GitHub lists a PR's files against `BaseRefOid` and moves it at every sync, a push of the head among them.
+    It does not in general: a push of the head leaves it behind (live, 25 open master PRs whose heads moved in
+    a week all keep one base while master took 8 merges). It moves at the syncs known to change an unchanged
+    head's list (a rewritten base, a retarget), and the key stays sound as the record is per head. README's
+    line on the lists not taken also says what this build does: a list shorter than the count or without a
+    path the Details list, and one that fills every page the count needs, are refused (and read again), while
+    one that ends with more files than the count is taken whole. Words only.
 
 ## The factory (2026-11-03)
 
