@@ -471,37 +471,70 @@ func TestAStaleLineGoesOnADraftOrAMutedPR(t *testing.T) {
 }
 
 // A reply round on the reviewed head takes the PR out of reviewed while it
-// is due and runs (auto-approval waits for it): the line goes meanwhile and
+// is due and runs (auto-approval waits for it). On a colleague's PR whose
+// workflow held the approval back, the line went for the 22 minutes such a
+// round waited: a class the head's files fix stays, while the round is due
+// and while it runs, with no edit of the comment, as after it. A class that
+// can change after the round (checks that still run) goes meanwhile and
 // comes back once the round ends with the review's record unchanged.
-func TestAReplyRoundOnTheReviewedHeadHidesTheLineWhileItRuns(t *testing.T) {
-	h, _ := newAutoHarness(t, approvesAsAlice)
-	h.reviewedFor(prSpec{head: "b1", files: aliceWorkflowFiles})
-	h.wantApprovalLine(aliceWorkflows)
-	h.advance(10 * time.Minute)
-	h.holdRounds()
-	before := len(h.rd.all())
-	reqPollNoSettle(h, bobRevs(prSpec{head: "b1", files: aliceWorkflowFiles, remarks: []github.Remark{threadReply(h, "bob-rev")}}))
-	h.advance(3 * time.Minute)
-	if err := h.e.Tick(h.ctx); err != nil {
-		t.Fatal(err)
+func TestAReplyRoundOnTheReviewedHeadKeepsALineTheHeadsFilesFix(t *testing.T) {
+	storetest.Parallel(t)
+	for _, tc := range []struct {
+		name  string
+		spec  prSpec
+		line  string
+		keeps bool
+	}{
+		{"its own workflows", prSpec{head: "b1", files: aliceWorkflowFiles}, aliceWorkflows, true},
+		{"checks that still run", prSpec{head: "b1", ci: "PENDING"}, aliceCIRuns, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, _ := newAutoHarness(t, approvesAsAlice)
+			h.reviewedFor(tc.spec)
+			h.wantApprovalLine(tc.line)
+			edits := h.statusComment(2).edits
+			during := func(when string) {
+				t.Helper()
+				if st := h.pr(2).State; st == store.PRReviewed {
+					t.Fatalf("state = %s %s", st, when)
+				}
+				if tc.keeps {
+					h.wantApprovalLine(tc.line)
+				} else {
+					h.wantNoApprovalLine()
+				}
+			}
+			h.advance(10 * time.Minute)
+			h.holdRounds()
+			before := len(h.rd.all())
+			spec := tc.spec
+			spec.remarks = []github.Remark{threadReply(h, "bob-rev")}
+			reqPollNoSettle(h, bobRevs(spec))
+			h.wantState(2, store.PRRereviewPending)
+			during("while the reply round is due")
+			h.advance(3 * time.Minute)
+			if err := h.e.Tick(h.ctx); err != nil {
+				t.Fatal(err)
+			}
+			h.awaitRound(before)
+			if ins := h.rd.all(); ins[len(ins)-1].Replies == 0 {
+				t.Fatalf("round %d is no reply round", len(ins))
+			}
+			h.advance(2 * time.Minute)
+			if err := h.e.Tick(h.ctx); err != nil {
+				t.Fatal(err)
+			}
+			during("while the reply round runs")
+			h.releaseRound()
+			h.flush()
+			h.flush()
+			h.wantState(2, store.PRReviewed)
+			h.wantApprovalLine(tc.line)
+			if n := h.statusComment(2).edits - edits; tc.keeps && n != 0 {
+				t.Fatalf("edits = %d through the reply round, want none", n)
+			}
+		})
 	}
-	h.awaitRound(before)
-	if ins := h.rd.all(); ins[len(ins)-1].Replies == 0 {
-		t.Fatalf("round %d is no reply round", len(ins))
-	}
-	h.advance(2 * time.Minute)
-	if err := h.e.Tick(h.ctx); err != nil {
-		t.Fatal(err)
-	}
-	if st := h.pr(2).State; st == store.PRReviewed {
-		t.Fatalf("state = %s while the reply round runs", st)
-	}
-	h.wantNoApprovalLine()
-	h.releaseRound()
-	h.flush()
-	h.flush()
-	h.wantState(2, store.PRReviewed)
-	h.wantApprovalLine(aliceWorkflows)
 }
 
 // A round whose result cannot tell whether something is left to fix (an

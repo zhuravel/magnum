@@ -652,12 +652,20 @@ func (e *Engine) approvalLineFor(ctx context.Context, pr store.PR, reads statusR
 // the record. While the completion of a review that did not hear every
 // reviewer waits or runs (completion.waitsFor; the PR waits in line or a
 // round runs), the line says that magnum runs the missing reviewer again
-// (completingText).
+// (completingText). A record of a class the head's files fix
+// (refusesForGood), of the head and the round, keeps its line while a
+// round on the reviewed head is due or runs (a reply round, a judge check
+// of red CI, a re-decision: rereview_pending, claiming, a round's states),
+// as after it: no such round changes those files, so the line does not
+// come and go with it.
 func approvalLine(pr store.PR, last store.ReviewSummary, a approvalReads) string {
-	completing := a.completion != nil && a.completion.waitsFor(pr) &&
-		(pr.State == store.PRReviewed || pr.State == store.PRRereviewPending || pr.State == store.PRClaiming || slices.Contains(statusRoundStates, pr.State))
+	onHead := pr.State == store.PRReviewed || pr.State == store.PRRereviewPending || pr.State == store.PRClaiming ||
+		slices.Contains(statusRoundStates, pr.State)
+	completing := a.completion != nil && a.completion.waitsFor(pr) && onHead
+	r := a.refused
+	fixed := onHead && r != nil && r.Head == pr.HeadSHA && r.RunID == last.RunID && refusesForGood(publicRefusal(r.Public))
 	switch {
-	case a.login == "", pr.GHState != store.GHOpen, pr.State != store.PRReviewed && !completing, pr.IsDraft, pr.Muted,
+	case a.login == "", pr.GHState != store.GHOpen, pr.State != store.PRReviewed && !completing && !fixed, pr.IsDraft, pr.Muted,
 		github.SameAccount(github.Account(deref(pr.AuthorLogin), deref(pr.AuthorType)), a.login),
 		last.ReviewID == 0, last.ReviewID != deref(pr.LastReviewID), loginApproved(pr, a.login),
 		approvalStands(a.approval, pr.HeadSHA, a.login):
@@ -669,7 +677,7 @@ func approvalLine(pr store.PR, last store.ReviewSummary, a approvalReads) string
 	if a.hold != nil && a.hold.Held {
 		return publicText(publicStopped, a.login)
 	}
-	if r := a.refused; r != nil && r.Head == pr.HeadSHA && r.RunID == last.RunID {
+	if r != nil && r.Head == pr.HeadSHA && r.RunID == last.RunID {
 		switch p := publicRefusal(r.Public); {
 		case p == publicUnheard && completing:
 			return completingText(a.login)

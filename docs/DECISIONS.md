@@ -20927,6 +20927,16 @@ skill versions); people add theirs to the sections before it, at the end of the 
     instruction files in another order (a new reason, the same files: no edit), then a third (one edit, no
     second event); TestAnOldRefusalRecordGainsItsClassWithoutASecondEvent drops the classes too, and the other
     tests' words name their files.
+  - No flap (amends the 2026-10-28 entry's "a reply, CI-check or re-decision round due or running takes it out
+    of `reviewed`, and the line with it, until the round ends"). A record of a class fixed for the head, of the
+    head and the review's round, keeps its line while a round on the reviewed head is due or runs (the states
+    `rereview_pending`, `claiming`, `reviewing`, `verifying`, `paused`, the set a completion's line already
+    shows in), as it shows after the round: no such round changes the head's files. Only a new head, a merge, a
+    close, a round that leaves something to fix, or the login's approval of the head changes it. The other classes
+    keep the rule: checks, a stop or a failed post may change while the round runs. Test, failing first under
+    today's state check: TestAReplyRoundOnTheReviewedHeadKeepsALineTheHeadsFilesFix (the workflows line while the
+    reply round is due and while it runs, with no edit of the comment; checks that still run go meanwhile and
+    come back), which replaces TestAReplyRoundOnTheReviewedHeadHidesTheLineWhileItRuns.
 
 ## The factory (2026-11-03)
 

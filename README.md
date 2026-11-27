@@ -1541,7 +1541,9 @@ link that turned up, your note) leaves it. The first line says where the review 
   that Magnum's approval as the login still stands on, a review that left something to fix or whose result
   cannot tell, a reason the next poll mends or that carries an error (a file list or a round record Magnum
   cannot read, a post it tries again), while a held review's full pass follows, and while the PR is a
-  draft, muted, or not reviewed (a reply, CI-check or re-decision round is due or runs on it). Your review
+  draft, muted, or not reviewed (a reply, CI-check or re-decision round is due or runs on it), except for
+  the kinds the head's files fix, whose line stays while such a round on the reviewed head is due or runs,
+  as after it: only a new head, a merge or a close changes it. Your review
   in progress holds the approval silently only when nothing else does. The line comes a tick after
   auto-approval decides, goes when the approval posts and changes with the kind of reason or the files it
   names; a reason that changes within its kind while those files stay edits nothing. For the kinds the
