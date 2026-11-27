@@ -21325,6 +21325,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
     engine package). Against the same base, count and size, the first 100 name a path the kept list lacks:
     both mutants fail it again (M8: the stale list kept whole; M9: no read). These checks are what still catch
     a list GitHub recomputes without moving the base. Test only.
+  - A row pins the seed's cut-list filter (the review of 69e264e5, P3-5, cost only): with the seed taking uncut
+    lists too (M12), the whole engine package passed, and every open PR with a list (about 148 in the busiest
+    repository) would get a Details read at each start. TestARestartSeedsNoListStoredWhole: a list stored
+    whole gets no Details read after a restart. Test only.
 
 ## The factory (2026-11-03)
 

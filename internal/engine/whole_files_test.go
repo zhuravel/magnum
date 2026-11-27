@@ -1148,6 +1148,31 @@ func TestAListOfMoreFilesThanTheCountIsReadOnceForThatCount(t *testing.T) {
 	}
 }
 
+// The restart's seed takes the cut lists alone: a PR whose list the
+// registry keeps whole gets no Details read from it after a restart (each
+// open PR's would cost a place in a Details batch at every start).
+func TestARestartSeedsNoListStoredWhole(t *testing.T) {
+	h, wg := wholeHarness(t)
+	files := bigList(127, nil)
+	wg.setWhole(2, files)
+	h.open(prSpec{n: 1, head: "base1"}, cutSpec("b1", files))
+	h.tick()
+	wantWholeList(t, h, files)
+	h.e = New(h.d)
+	h.startup()
+	before := detailsReadsOf(h, 2)
+	for range 2 {
+		h.advance(time.Minute)
+		h.tick()
+	}
+	if n := detailsReadsOf(h, 2) - before; n != 0 {
+		t.Fatalf("Details reads of #2 after the restart = %d, want none for a list stored whole", n)
+	}
+	if got := wg.readsOf(2); len(got) != 1 {
+		t.Fatalf("whole reads = %q, want the one before the restart", got)
+	}
+}
+
 // The restart's seed runs once per start of the daemon, at each
 // repository's first poll: a PR past GitHub's cap (3,500 files, its list
 // cut for good, never read whole) gets one Details read from it, not one at
