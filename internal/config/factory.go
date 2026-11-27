@@ -79,6 +79,18 @@ type Factory struct {
 	// goes to the writer. false: every question waits for your answer.
 	ProvisionalLoneAnswer bool `toml:"provisional_lone_answer"`
 
+	// PastAnswers is how the questions gate uses your past answers
+	// (FactoryPastOn, the default, FactoryPastShadow or FactoryPastOff):
+	// on, a question your own answers decide (a cited answer of yours to a
+	// question of the same task, or to the same process question of
+	// another task, within 90 days) is answered from it by the answerer
+	// (FactoryAnswererRole, Claude only), in one turn of at most 5 minutes
+	// that holds the alert, and listed on the cards for you to override;
+	// shadow runs the turn and records what it would have answered, and
+	// answers nothing; off runs none. The factory falls back to shadow by
+	// itself while you overrode more than 1 of its last 10 answers.
+	PastAnswers string `toml:"past_answers"`
+
 	// FixGoOn is how many times one stage's attempt gives a role whose
 	// change the factory's checks still refuse at its cap of fix turns 2
 	// more fix turns by itself, while its last turns make progress (fewer
@@ -645,6 +657,20 @@ const (
 	FactoryFixOff = "off"
 )
 
+// The values of [factory] past_answers: the questions gate answers from
+// your past answers, records what it would have answered, or neither.
+const (
+	FactoryPastOn     = "on"
+	FactoryPastShadow = "shadow"
+	FactoryPastOff    = "off"
+)
+
+// FactoryAnswererRole is the factory's answerer ([[factory.role]]
+// fx-answerer): the role that answers a question of the questions gate from
+// your past answers ([factory] past_answers). It runs on Claude alone and
+// reads only the two files the factory writes for it.
+const FactoryAnswererRole = "fx-answerer"
+
 // DefaultFixMaxActive is [factory] fix_max_active's default: 2 fix loops at
 // once on the first day of the factory's fixes, raised after a clean day.
 const DefaultFixMaxActive = 2
@@ -710,6 +736,7 @@ func DefaultFactory() Factory {
 			"chore":   {"upgrade", "bump", "dependency", "gem", "rename", "cleanup", "refactor"},
 		},
 		ProvisionalLoneAnswer: true,
+		PastAnswers:           FactoryPastOn,
 		FixGoOn:               DefaultFixGoOn,
 		Fix:                   FactoryFixOff,
 		FixMaxActive:          DefaultFixMaxActive,
@@ -764,6 +791,11 @@ func DefaultFactoryRoles() []Role {
 		{Name: "fx-liaison", Kind: KindClaude, Effort: "high", Prompt: "factory-liaison.md", Timeout: Duration{24 * time.Hour},
 			OnPermissionPrompt: PermissionWait,
 			Why:                "talk with you about the task: ask its questions, explain, act on your word", Doing: "talking with you"},
+		// The answerer of the questions gate from your past answers (FactoryAnswererRole): no stage names it, the
+		// gate asks it one short turn in the task's folder, never the copy, with Read and Write alone.
+		{Name: FactoryAnswererRole, Kind: KindClaude, Effort: "high", Prompt: "factory-answer.md", Timeout: Duration{5 * time.Minute},
+			Args: []string{"--tools", "Read,Write"},
+			Why:  "answer a question from your past answers, citing one, or leave it to you", Doing: "answering from your past answers"},
 		// The fixer of your own PRs (FactoryFixerRole): magnum's fix role moved into the factory, with its prompt and
 		// skill. No stage names it; the fix lane starts it, as the fix identity of the PR's watch (FactoryFixerFor).
 		{Name: FactoryFixerRole, Kind: KindClaude, Fix: true, Model: "opus", Effort: "high", Skill: DefaultFixSkill, Prompt: DefaultFixPrompt,
@@ -1118,7 +1150,35 @@ func (c *Config) validateFactory() []error {
 	errs = append(errs, c.validateFactoryPickers()...)
 	errs = append(errs, c.validateFactoryRepos()...)
 	errs = append(errs, c.validateFactoryFix()...)
+	errs = append(errs, c.validatePastAnswers()...)
 	return errs
+}
+
+// validatePastAnswers checks [factory] past_answers: on, shadow or off;
+// and unless off, the answerer (FactoryAnswererRole) is a role of the
+// claude kind (your past answers never go to Codex) with no codex_fallback
+// entry, which would say it may run elsewhere.
+func (c *Config) validatePastAnswers() []error {
+	f := c.Factory
+	switch f.PastAnswers {
+	case FactoryPastOn, FactoryPastShadow:
+	case FactoryPastOff:
+		return nil
+	default:
+		return []error{fmt.Errorf("factory.past_answers must be %q, %q or %q, got %q", FactoryPastOn, FactoryPastShadow, FactoryPastOff, f.PastAnswers)}
+	}
+	r, ok := c.FactoryRole(FactoryAnswererRole)
+	switch {
+	case !ok:
+		return []error{fmt.Errorf("factory.past_answers = %q needs the [[factory.role]] %s (past_answers = %q turns it off)", f.PastAnswers,
+			FactoryAnswererRole, FactoryPastOff)}
+	case r.AgentKind() != KindClaude:
+		return []error{fmt.Errorf("factory role %s must be of the %s kind, not %s: your past answers never go to Codex or another CLI",
+			FactoryAnswererRole, KindClaude, r.AgentKind())}
+	case f.CodexFallback[FactoryAnswererRole] != "":
+		return []error{fmt.Errorf("factory.codex_fallback names %s: the answerer runs on Claude alone and has no fallback", FactoryAnswererRole)}
+	}
+	return nil
 }
 
 // MaxFixCopies is the most fix_copies a [[factory.repo]] takes.
