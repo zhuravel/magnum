@@ -124,6 +124,10 @@ type fakeFactoryActions struct {
 	ciFixes   []string          // the CI fixes FixCI started (ciFixCall: the PR and its binding)
 	ciPlanErr error             // FixCIPlan's refusal, when set
 	fixErr    error             // Fix's refusal, when set (the call is recorded all the same)
+	// planPending makes MergeParentPlan's and FixCIPlan's dry run one
+	// magnum's daemon has not answered within the wait: request 812, still
+	// pending, no question.
+	planPending bool
 	// stagingPlans are StagingPlan's calls ("<ref> <env,env>"),
 	// stagingDeploys StagingDeploy's ("<ref> <env,env> at <head> seen
 	// <migration>"); stagingAsk, when set, is the plan's question,

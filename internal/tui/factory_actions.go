@@ -488,7 +488,11 @@ func (b *factoryBar) update(msg tea.Msg) (cmd tea.Cmd, taken bool) {
 			}
 			return nil, true
 		}
-		if on != nil && msg.queued != 0 {
+		switch {
+		case on == nil || msg.queued == 0:
+		case on.plan != "": // only the plan was asked: no merge, CI fix or post follows its answer
+			b.noteRow(on.row, planUnansweredMark(on.plan, msg.queued))
+		default:
 			b.noteRow(on.row, queuedMark(on.noun, msg.queued))
 		}
 		return b.show(cmp.Or(lastLine(msg.text), msg.label+": done"), factoryFlashDone), true

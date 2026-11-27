@@ -140,6 +140,16 @@ func queuedMark(noun string, id int64) rowMark {
 	return rowMark{kind: markQueued, long: fmt.Sprintf("%s queued at magnum (request %d)", noun, id), short: "queued at magnum"}
 }
 
+// planUnansweredMark is the mark of a plan of key whose dry run, request
+// id, magnum's daemon had not answered when the screen stopped waiting:
+// only the plan was asked, so nothing follows its answer (the screen
+// follows no request), and the key plans again.
+func planUnansweredMark(key string, id int64) rowMark {
+	noun, none := planWords(key)
+	return rowMark{kind: markQueued, long: fmt.Sprintf("%s plan unanswered (request %d), %s · %s plans again", noun, id, none, key),
+		short: "plan unanswered"}
+}
+
 // firstPending is the id of the first request of reqs still pending; 0 for
 // none.
 func firstPending(reqs []Request) int64 {

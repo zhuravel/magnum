@@ -23,6 +23,9 @@ func (a *fakeFactoryActions) FixCIPlan(_ context.Context, ref string) (ActionRes
 	if a.ciPlanErr != nil {
 		return ActionResult{Text: "progress line\n" + a.ciPlanErr.Error()}, a.ciPlanErr
 	}
+	if a.planPending {
+		return pendingPlan(), nil
+	}
 	asked := ciFixAsked
 	return ActionResult{Text: "dry run", Ask: ciFixAsk(ref), CIFix: &asked}, nil
 }

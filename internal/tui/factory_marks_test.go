@@ -230,3 +230,33 @@ func TestFactoryHomeWithAHeldPlanAt140(t *testing.T) {
 	h.expireNote()
 	checkFactoryFrame(t, "held-140.txt", h.view(), 140)
 }
+
+// pendingPlan is a plan's dry run magnum's daemon has not answered within
+// the wait: request 812, pending, and no question.
+func pendingPlan() ActionResult {
+	return ActionResult{Text: "the daemon has not answered request 812 yet", Requests: []Request{{ID: 812, Kind: "fix", State: RequestPending}}}
+}
+
+// A plan's own dry run that magnum's daemon has not answered when the screen
+// stops waiting marks its row as a plan unanswered that nothing follows,
+// never as the merge or the CI fix queued: only the plan was asked, and
+// the screen follows no request.
+func TestAnUnansweredPlanIsNeverMarkedAsItsActionQueued(t *testing.T) {
+	p := testStaged(t, 200, 40)
+	p.act.planPending = true
+	p.press("g")
+	p.selectRow("PR-12320")
+	p.press("P", "j")
+	line := p.rowLineOf("PR-12320")
+	mustContain(t, line, "parent merge plan unanswered (request 812), nothing merged")
+	mustNotContain(t, line, "parent merge queued")
+
+	c := testYours(t, 200, 40)
+	c.act.planPending = true
+	c.press("g")
+	c.selectRow("#4602")
+	c.press("c", "g")
+	line = c.rowLineOf("#4602")
+	mustContain(t, line, "CI fix plan unanswered (request 812), nothing started")
+	mustNotContain(t, line, "CI fix queued")
+}
