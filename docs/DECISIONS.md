@@ -35897,6 +35897,125 @@ skill versions); people add theirs to the sections before it, at the end of the 
   `TestTheCardMarksAPastAnswerAndOOverridesIt` in internal/tui; `TestPastAnswersTakesOnShadowOrOff` in
   internal/config; `TestFactoryOverrideSendsYourOverride` in internal/cli. The harness keeps `past_answers` off
   for every other test, which pins today's gate.
+- **The plan judge and the critic hold the plan to four completeness rules** (2026-11-26, the operator's choice
+  after a comparison with another factory, whose planner learned them from its failed evals). `factory-judge.md`
+  lists them after the report's sections, before the acceptance checks, as rules the plan is held to;
+  `factory-critic.md` lists the same four after its own list of what a plan misses, and the critic writes each
+  rule the plan breaks as a concern (`critic.md`), so it reaches the operator's questions through the critic's
+  questions file as any concern does. The rules, each one sentence: follow every reader of a value the change
+  touches, cache keys and serializers included, and say each one in the plan; when the change touches who may do
+  something, find every place that decides it (the server's guard, the route's rule, the links and buttons that
+  lead there) and make them agree; write a spec's expected values as literals, not as values computed by the code
+  under test; check whether the ticket fixes a bug that is already on the base and left wrong data behind, and if
+  so the plan says how that data gets repaired, or why not. The judge's fourth rule says "check whether", not "ask
+  whether": its prompt's "Ask there" means a question for the operator, and the rule is the judge's own check.
+  - *No new field.* The plan's shape is checked in three places: the report end fact (`report.md` opens on
+    `## Architecture decisions` and has `## Helpers` and a `## Files` that names a file), `acceptance.json`'s
+    checks (an id and a `then` each) and `critic.md` (not empty). Each rule is about what the plan's text says, the
+    Plan section's steps and the specs it names, or about a concern the critic writes in prose; none needs a
+    section, a field or a check of its own, so none is added.
+  Rejected: a section per rule in `report.md` (a plan with nothing to say there would write `none` four times, and
+  the end fact would check a heading, not the rule). Test, failing first:
+  `TestThePlanJudgeAndItsCriticHoldThePlanToTheCompletenessRules` (each rule once, in its prompt's list; mutant: a
+  rule removed from either prompt) in internal/factory.
+- **After QA's fix, the local review's rounds review the fix's range alone** (2026-11-26, the operator's choice after
+  a comparison with another factory: whole-branch reviews after fixes took about a third of its time, and one such
+  review after a one-line fix made 28 changes in 26 files after QA). Until now QA's fix sent the task back to the local
+  review, "whose loop starts afresh (its last cycle reviewed another head)", and that loop's rounds reviewed the whole
+  change again. No entry gives a reason the loop must review the whole change after a fix: the QA fix loop's entry
+  says only that the last cycle reviewed another head, and the local review's own entry that "the stage passes only
+  on a loop that reviewed the task's head", which a loop on the fix's range does (its rounds run at the task's head,
+  on the change since the head the review passed), as the base merge's narrow round already reads it.
+  - *The shape: a full round whose diff is the range.* `closeQAFix` records the fix before the move to the review
+    (`noteQAFix`: `fix-review.json`, QA's run, the head it walked and the fix's head). The fresh loop's first round at
+    the fix's head, while `review-summary.json` ends with one of the passing exits at the head QA walked, and each
+    later round of that loop, is checked (`fixRoundOf`, `checkFixRange`) and, within the bounds, runs as any round
+    (the watch's roles, `later_without` after the loop's first) with its case's base at the head the review passed
+    (`LocalCase.BaseSHA`), so every role's prompt takes `git diff <passed>..<head>` as the change and the review
+    boundary; the description names the range in the factory's words before the plan (`fixReviewBody`). Chosen over
+    the base merge's shape (the judge alone on a diff file the factory writes): the code already makes the base the
+    diff for every role and the judge (`claude-review-local.md`, `codex review --base`, `judge-shared.md`'s local
+    paragraph, `claude-simplify.md`), as a fix cycle's local rounds review a fixer's commits, so nothing changes in
+    evalrun, the engine, the pipeline or a prompt; and a fix is new code no reviewer read, where a merge's two sides
+    were reviewed already and only its resolution is new. `magnum eval add` freezes such a round faithfully: its base
+    is read from the round's `prepass.json`, its description from its scratch directory.
+  - *The bound* (`fixRangeKind`): at most 10 files (`fixRangeFiles`), 200 code lines (`fixRangeLines`, counted as the
+    delta check counts them: `codeLines`, now shared with the fix loop's skip rule, so no blank line, comment or
+    documentation file), and 3 files outside the change the passed review read (`fixRangeUnseen`: the files the passed
+    head changes from where the change starts on GitHub, `ChangedFiles` from the base's tip read with the round's
+    base). A QA fix is a page's defect fixed test first: a template or a helper and a request or view spec, a few
+    files and tens of lines; the bound leaves several such defects in one run room (QA hands all of a run's defects
+    in one turn) and is five times the fix loop's skip bound (40 lines, for a fix that gets no round at all), while a
+    rework past it gets the whole review. The 3 outside files leave room for the new spec each defect's fix brings.
+  - *The full loop* (an event says why: `QA's fix since <passed>, which the local review passed (QA run <n>): round
+    <k> at <head> reviews the whole change: <why>`): the passed head is not an ancestor of the round's head (the
+    writer rewrote it), a merge is among the commits since, the range is past a bound, git shows no line of one of
+    its files (but a modified binary) or it changes none, or a read git cannot make. The reads run through gitx in a
+    repository of the factory's own with the copy's objects (`Isolated`, inside `roundBase`'s read of the base on
+    GitHub, `baseOnGitHub`'s `also`), once the round may start, so a round that waits reads nothing, and a copy's
+    replace ref or commit-graph cannot make the passed head read as an ancestor. A loop whose check read the whole
+    change once stays whole to its end; a fresh loop after a stop at the cap, a send back, your commit or the base
+    merged reviews the whole change, as before.
+  - *What stays.* The fix turn's end fact runs the proof and the precheck at the new head, and QA walks after the
+    review, as before. The round is a review cycle of the loop: its findings block and go to the writer as
+    `review-<n>.json`, it counts toward `cycles` (the cap) and `max_rounds`, and a round at the limit after QA's fix
+    is narrow too. No second opinion follows it (an event says why), as none follows a base merge's narrow round: the
+    change before the fix passed. Its loop's end keeps what the review before the fix left (`withFix`, through
+    `withSecond`, with `keptFrom`, now shared with `withMerge`) and carries the check as `review-summary.json`'s
+    `fix_range`, which the ready card's recommendation names (`the local review re-reviewed QA's fix alone
+    (<passed>..<head>, 1 file)`).
+  - *The record, for the escapes and the stats.* No migration: a round of the range is a `review_cycles` row like any
+    (`BeginCycle` at the round's head, its findings by `SeeFinding`, its exit), so the escape check reads its findings
+    as the task's local findings at that cycle's head, and `magnum factory stats` counts it among the task's rounds and
+    reads its judge from its begin event, which ends `; QA's fix alone: <passed>..<head>` after the judge
+    (`roundScope`, which the base merge's narrow words now use too; `factoryread`'s and the stats' patterns read past
+    it). `fix-review.json` records the loop's start, the summary it carries and its newest check before the round
+    begins, so a restart, and a round that runs again in its cycle, decide alike.
+  - *A CI fix before publish*: there is none. The factory sees CI only after the publish, where a fix cycle's local
+    rounds already review the fixer's commits alone.
+  Rejected: the judge alone on the range (a fix is unreviewed code, and the delta check's judge-only rounds on GitHub
+  stop at 30 lines with no added file); a bound relative to the change's size (a large change would let a large
+  rework through); a migration for a narrow column (the begin event, the file and the round's own base say it).
+  Tests, failing first: `TestAQAFixOfOneFileGetsARoundOfItsRangeAlone` (mutant: today's fresh loop of the whole
+  change), `TestAQAFixPastTheBoundGetsTheWholeChangeReviewed` (mutant: always narrow),
+  `TestAQAFixThatRewritesTheReviewedHeadGetsTheWholeChangeReviewed` (mutant: the ancestor check cut),
+  `TestANarrowRoundsP2GoesToTheWriterAsTheLoopsFindingsDo` (mutant: a narrow round's findings ignored),
+  `TestTheFixRangesBoundsAreItsFilesItsLinesAndTheFilesTheReviewNeverRead` and
+  `TestTheReadyCardNamesALoopThatReviewedQAsFixAlone` in internal/factory.
+
+  After review (2026-11-27, NOT GO on one P2):
+  - *Every end of the loop keeps the same.* `withFix` read the loop's narrow check at the summary's head. Your end
+    between rounds (`finishBetween`) writes the summary at the writer's fix of the last round's findings, which no round
+    reviewed, so the check was not found there: the card and the PR body lost the earlier review's leftovers, doubts,
+    FIXED AFTER items and missing reviewers, and the card no longer named the range ("0 findings still open"). The
+    check is now read at the head of the loop's last round (`loop[len(loop)-1].HeadBefore`), which every end keys
+    alike: a clean end or an oscillation, the round limit's or yours at a round's end (the summary at that round's
+    head), and yours between rounds or a pass after the cap (the summary at the writer's fix). Each keeps what the
+    review before the fix left under KNOWN (leftovers, doubts, FIXED AFTER, the reviewers it went without) and names
+    the range. Chosen over the summary's head with a second key for the fix's head: the loop's last round is what the
+    range was checked at, whatever head the end writes the summary at.
+  - *A pass with fixes no round reviewed starts no range.* A review that passed with FIXED AFTER items (a pass after
+    the cap, `cap_fixed`; your end between rounds; one a base merge's narrow round or a loop of QA's fix carried)
+    passed no head clean: its summary's head holds the writer's fixes of its last round, "not reviewed again". A
+    range from it would leave them unreviewed for good, where the whole loop of before reviewed them. So QA's fix after
+    such a pass gets the whole change, with the check recorded full before any git read (`unreviewedFixes`: `the
+    review passed at <head> with 2 findings fixed after its last round (FIXED AFTER), which no round reviewed`).
+    Rejected: a range from the head of that loop's last round, which would review the fixes and QA's fix alone; it
+    needs a second start beside the passed summary's head (the cap round's or your end's cycle), and a range from a
+    head whose round blocked, for an exit that is itself the exception.
+  - *The words.* The round's description says that a step of the plan the diff does not show is not missing: it is
+    in the change up to the passed head, which the review read before.
+  Tests, failing first: `TestEndingTheLoopOfQAsFixBetweenRoundsKeepsTheEarlierKnownAndTheRange` (the review's probe:
+  round 1 leaves a P3, QA's fix gets a narrow round with a P2, the writer fixes it, you end the review between
+  rounds; mutant: the summary's head as the key) and `TestAQAFixAfterAPassWithFixesNoRoundReviewedGetsTheWholeChange`
+  (a pass after the cap, then QA's fix; mutant: the range from the summary's head). Rows for rules no test pinned:
+  `TestACleanEndOfTheLoopOfQAsFixKeepsTheEarlierKnown` (mutant: `keptFrom` cut in `withFix`),
+  `TestALoopOfQAsFixThatWentWholeStaysWhole` (mutant: the stays-whole case cut),
+  `TestAQAFixFollowedByAMergeGetsTheWholeChangeReviewed` (mutant: the merge check cut),
+  `TestNoSecondOpinionFollowsARoundOfQAsFixAlone` (`second_judge = "always"`, the watch's Codex judge; mutant: the
+  skip cut) and `TestAQAFixAtAHeadNoReviewPassedGetsTheWholeChangeReviewed` (mutant: the `passedAt` guard cut, now
+  `passedSummary`); `TestAQAFixOfOneFileGetsARoundOfItsRangeAlone` checks the description's sentence and the plan
+  after it.
 - **The factory screen's own actions show on their rows and in the chips, a plan's question is never lost to a
   stray key or a refresh, and `T` talks with a task's liaison** (2026-11-26, the operator's live case: "IMO tui lacks
   visibility of what's happening, and hence I don't trust it much"; `T` from his question the same day, as the

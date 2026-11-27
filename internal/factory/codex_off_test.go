@@ -828,7 +828,7 @@ func TestATasksRoundLaunchedWithAKindOffItsPRStartsNoPane(t *testing.T) {
 		t.Fatal(err)
 	}
 	lc := evalrun.LocalCase{HeadSHA: head, Roles: []string{"codex-review", "codex-judge"}, Round: 1, TaskID: task.ID, Repo: "example/shop", PR: 7}
-	r.e.launchRound(r.ctx, task, cy, lc, roundJudge{}, func() {})
+	r.e.launchRound(r.ctx, task, cy, lc, roundJudge{}, roundScope{}, func() {})
 	r.e.waitBackground()
 	if calls := r.rv.calls(); len(calls) != 0 {
 		t.Fatalf("a round of Codex roles started on the marked PR: %+v", calls)

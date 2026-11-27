@@ -512,6 +512,15 @@ func (e *Engine) fixCodeLines(ctx context.Context, dir, base, head string) (engi
 	if err != nil {
 		return engine.DeltaSize{}, err
 	}
+	return codeLines(files), nil
+}
+
+// codeLines measures files, a diff file by file (gitx.DiffLines), as the
+// delta check measures a delta (engine.MeasureDelta): each file's removed
+// and added lines one run, an added file's lines counted as any other's; a
+// file git shows no line of (binary, a mode alone) is unread, so the
+// measure is not readable unless it is a modified binary file.
+func codeLines(files []gitx.FileLines) engine.DeltaSize {
 	deltas := make([]github.FileDelta, 0, len(files))
 	for _, f := range files {
 		d := github.FileDelta{Path: f.Path, Status: "modified"}
@@ -534,7 +543,7 @@ func (e *Engine) fixCodeLines(ctx context.Context, dir, base, head string) (engi
 		d.Patch = b.String()
 		deltas = append(deltas, d)
 	}
-	return engine.MeasureDelta(deltas), nil
+	return engine.MeasureDelta(deltas)
 }
 
 // tendLocal tends PR work w's turn t whose held fix ended (state
