@@ -22,7 +22,11 @@ func (a *fakeFactoryActions) StagingPlan(_ context.Context, ref string, envs []s
 	defer a.mu.Unlock()
 	a.stagingPlans = append(a.stagingPlans, ref+" "+strings.Join(envs, ","))
 	if a.stagingPlanErr != nil {
-		return ActionResult{Text: "dry run"}, a.stagingPlanErr
+		res := ActionResult{Text: "dry run"}
+		if a.stagingRefused { // the daemon's own answer: its request failed
+			res.Requests = []Request{{ID: 9, Kind: "staging_deploy", State: RequestFailed, Result: a.stagingPlanErr.Error()}}
+		}
+		return res, a.stagingPlanErr
 	}
 	ask := a.stagingAsk
 	if ask == "" {

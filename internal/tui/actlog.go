@@ -24,6 +24,12 @@ type ActionResult struct {
 	Text string
 	// Requests are the daemon requests it queued, as last read.
 	Requests []Request
+	// Refused says a daemon refused the action: it answered a request the
+	// action sent failed, with its own words as the action's error (a
+	// factory request; one of magnum's says so in Requests). A failure
+	// without it (no answer within the wait, no daemon running, a local
+	// error) failed: the factory screen never calls it refused.
+	Refused bool
 	// Ask is the question an action that only planned asks before its
 	// next step, ending in "?": the daemon's plan of a merge of the parent
 	// (MergeParentPlan), which the screen puts as y/N before it merges.

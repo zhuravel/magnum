@@ -41,7 +41,7 @@ var factoryWords = [][2]string{
 	{"planning deploy 0:14", "first in WAITS ON, wherever the cursor is: your E (P, c, enter on a recap) asks magnum's daemon for its plan, so long; sending fix 0:02 a y's request on its way"},
 	{"deploy plan ready · E then y", "a plan waits for your y: its key on its row asks it again (the chips count them: 1 plan waits for your y)"},
 	{"deploy plan dropped 21:27", "you said n, it waited 10 min, or its row or PR went: nothing ran (shown 10 min, as the next two)"},
-	{"fix refused 21:30 (! says why)", "red: an action on the row failed; ! has the daemon's words"},
+	{"fix refused 21:30 (! says why)", "red: the daemon refused an action on the row (fix failed 21:30: it failed otherwise, no answer in time, no daemon); ! says why"},
 	{"queued at magnum (request 812)", "magnum's daemon had not answered the request when the screen stopped waiting"},
 	{"muted", "M muted the PR: magnum starts no automatic review or autofix loop on it (U unmutes it)"},
 	{"snoozed → 16:09", "z snoozed the PR until then: no automatic review or fix loop starts on it (z lifts it)"},

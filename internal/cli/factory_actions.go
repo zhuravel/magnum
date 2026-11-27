@@ -115,7 +115,7 @@ func (a *factoryActions) Answer(ctx context.Context, taskID int64, rev int, answ
 		return tui.ActionResult{}, err
 	}
 	if q.State == registry.RequestFailed {
-		return tui.ActionResult{}, a.answerRefused(ctx, taskID, rev, q.Result)
+		return tui.ActionResult{Refused: true}, a.answerRefused(ctx, taskID, rev, q.Result)
 	}
 	return outcome(q, running)
 }
@@ -566,14 +566,15 @@ func (a *factoryActions) send(ctx context.Context, kind string, payload any) (tu
 }
 
 // outcome is what the screen says of request q as last read: the daemon's
-// answer, its refusal as an error, or that it waits for the daemon (with
-// none running, for one to start).
+// answer, its refusal as an error (Refused: the screen's row says refused,
+// any other failure failed), or that it waits for the daemon (with none
+// running, for one to start).
 func outcome(q registry.Request, running bool) (tui.ActionResult, error) {
 	switch q.State {
 	case registry.RequestDone:
 		return tui.ActionResult{Text: q.Result}, nil
 	case registry.RequestFailed:
-		return tui.ActionResult{}, errors.New(q.Result)
+		return tui.ActionResult{Refused: true}, errors.New(q.Result)
 	}
 	if !running {
 		return tui.ActionResult{Text: fmt.Sprintf("queued as request %d, but no factory daemon runs: `magnum factory install` loads it, "+

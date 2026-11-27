@@ -424,6 +424,27 @@ func TestOpenStepsIntoTheTasksPaneOnTheFactorySession(t *testing.T) {
 	}
 }
 
+// A request the factory daemon answered failed is its refusal, and the
+// screen's result says so (Refused), with the daemon's words as the error;
+// a request queued with no daemon running, and one the daemon answered,
+// are no refusal.
+func TestTheScreenTellsTheDaemonsRefusalFromAFailure(t *testing.T) {
+	storetest.Serial(t)
+	ctx := t.Context()
+	at := newScreenActionsTest(t, 250, func(registry.Request) (string, string) {
+		return registry.RequestFailed, "PR-12360 is active, not waiting on you"
+	})
+	if res, err := at.act.Retry(ctx, 7); err == nil || !res.Refused {
+		t.Errorf("a refused retry: %+v, %v; want the daemon's refusal", res, err)
+	}
+	if res, err := newScreenActionsTest(t, 0, nil).act.Stop(ctx, 7); err != nil || res.Refused {
+		t.Errorf("a stop with no daemon running: %+v, %v; want no refusal", res, err)
+	}
+	if res, err := newScreenActionsTest(t, 250, nil).act.Stop(ctx, 7); err != nil || res.Refused {
+		t.Errorf("a stop the daemon answered: %+v, %v; want no refusal", res, err)
+	}
+}
+
 // The screen's T is `magnum factory talk`: the talk request for the task
 // with the screen as its surface, the daemon's answer, then the step into
 // the liaison's pane (herdr focuses the liaison's agent, the terminal on

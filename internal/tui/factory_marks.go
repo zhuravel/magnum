@@ -127,11 +127,24 @@ func droppedMark(key string, at time.Time) rowMark {
 		short: "plan dropped " + at.Format("15:04")}
 }
 
-// refusedMark is the mark of the action noun that failed at: the action
+// failureMark is the mark of the action noun that failed at: "refused"
+// when a daemon refused it (refusedBy), "failed" for any other failure (no
+// answer within the wait, no daemon running, a local error); the action
 // log says why.
-func refusedMark(noun string, at time.Time) rowMark {
-	return rowMark{kind: markFailed, long: noun + " refused " + at.Format("15:04") + " (" + logKey + " says why)",
-		short: "refused " + at.Format("15:04") + " (" + logKey + ")"}
+func failureMark(noun string, refused bool, at time.Time) rowMark {
+	word := "failed"
+	if refused {
+		word = "refused"
+	}
+	return rowMark{kind: markFailed, long: noun + " " + word + " " + at.Format("15:04") + " (" + logKey + " says why)",
+		short: word + " " + at.Format("15:04") + " (" + logKey + ")"}
+}
+
+// refusedBy reports whether a daemon refused the action res is the result
+// of: it says so (ActionResult.Refused, a factory request answered failed),
+// or a request of magnum's it sent was answered failed.
+func refusedBy(res ActionResult) bool {
+	return res.Refused || slices.ContainsFunc(res.Requests, func(q Request) bool { return q.State == RequestFailed })
 }
 
 // queuedMark is the mark of the action noun whose request id magnum's

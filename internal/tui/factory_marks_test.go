@@ -154,11 +154,13 @@ func TestADroppedPlanLeavesItsRowALineForTenMinutes(t *testing.T) {
 }
 
 // An action on a row that fails leaves the row a red line, the action and
-// when it was refused, with ! for why, for 10 minutes: E's plan refused,
-// and f's fix.
+// when it failed, with ! for why, for 10 minutes: E's plan the daemon
+// refused (its request answered failed) says refused, f's fix that failed
+// with no request of the daemon's answered says failed.
 func TestAFailedRowActionLeavesItsRowARedLine(t *testing.T) {
 	h := testStaged(t, 200, 40)
 	h.act.stagingPlanErr = errors.New("example/talkable#4530 is merged: nothing to deploy")
+	h.act.stagingRefused = true
 	h.press("g")
 	h.selectRow("PR-12320")
 	h.press("E", "1", "enter", "j")
@@ -169,16 +171,30 @@ func TestAFailedRowActionLeavesItsRowARedLine(t *testing.T) {
 	}
 	h.clock.add(time.Minute)
 	h.press("k", "f", "y", "j")
-	refused = "fix refused " + h.clock.at.Format("15:04") + " (! says why)"
+	failed := "fix failed " + h.clock.at.Format("15:04") + " (! says why)"
 	h.act.fixErr = errors.New("example/talkable#4530: magnum has not reviewed its head")
 	h.press("k", "f", "y", "j")
 	styled = lineWith(t, h.m.View().Content, " PR-12320 ")
-	if !strings.Contains(styled, h.m.st.Err.Render(refused)) {
-		t.Errorf("PR-12320's row has no red %q:\n%q", refused, ansi.Strip(styled))
+	if !strings.Contains(styled, h.m.st.Err.Render(failed)) {
+		t.Errorf("PR-12320's row has no red %q:\n%q", failed, ansi.Strip(styled))
 	}
 	h.clock.add(rowNoteFor)
 	h.feed(factoryTickMsg{})
-	mustNotContain(t, h.rowLineOf("PR-12320"), "refused")
+	mustNotContain(t, h.rowLineOf("PR-12320"), "failed")
+}
+
+// A plan the daemon did not answer within the wait, an error of the
+// screen's and not the daemon's answer, failed: the row never says the
+// daemon refused it.
+func TestAFailureNoDaemonAnsweredIsNoRefusal(t *testing.T) {
+	h := testStaged(t, 200, 40)
+	h.act.stagingPlanErr = errors.New("magnum's daemon has not planned the staging deploy of example/talkable#4530 within 10m0s")
+	h.press("g")
+	h.selectRow("PR-12320")
+	h.press("E", "1", "enter", "j")
+	line := h.rowLineOf("PR-12320")
+	mustContain(t, line, "deploy failed "+h.clock.at.Format("15:04")+" (! says why)")
+	mustNotContain(t, line, "refused")
 }
 
 // A deploy magnum's daemon has not answered when the action ends leaves

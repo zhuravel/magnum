@@ -137,6 +137,7 @@ type fakeFactoryActions struct {
 	stagingAsk                   string
 	stagingPlanErr               error
 	stagingPending               bool
+	stagingRefused               bool // stagingPlanErr is the daemon's own answer: the plan's request comes back failed
 	// prActs are the board's row actions the screen ran on PRs, as
 	// "<call> <ref>" ("review owner/name#12", "fresh owner/name#12",
 	// "snooze 2h0m0s owner/name#12", "unsnooze", "mute", "unmute").
