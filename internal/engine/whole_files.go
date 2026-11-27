@@ -181,25 +181,25 @@ func readsWhole(gh GitHub, d github.PRDetails, in *store.GitHubPR) (wholeLister,
 // approval gates, the review's line on its approval, the status comment's,
 // the reload check of a session's project config, skip_paths, the related
 // PRs, the CI starts and the staging's migrations. It reads once per head
-// and base branch while GitHub's list of them stays the same: the list read
-// for the same head and base branch (kvPRRenamedFiles of prID, 0 for a PR
-// the registry does not know yet; a record read whole, keptWhole) serves
-// again without a call while the Details list the same first 100 and count
-// as many files as it held (renamedFiles.Entries), whatever the base's tip.
-// GitHub lists a PR's files against the merge base of its head and base,
-// which a base whose tip moves ahead leaves in place; but the merge base can
-// move without the head (a stacked PR's parent branch rewritten, a base
-// that takes a commit the head later reverts), and GitHub's list then
-// changes, past the first 100 as well as within them: a list kept from
-// before serves only while the Details' count and first 100 agree with it,
-// else it is read again, as it is after a retarget. The
+// and base GitHub compares it with: the list read for the same head, base
+// branch and base of the PR's last sync (BaseRefOid, the record's BaseOid;
+// kvPRRenamedFiles of prID, 0 for a PR the registry does not know yet; a
+// record read whole, keptWhole) serves again without a call while the
+// Details also list the same first 100 and count as many files as it held
+// (renamedFiles.Entries). GitHub lists a PR's files against that base, which
+// moves only when GitHub syncs the PR (a push, a retarget, a rewritten base),
+// not when the base branch's tip moves ahead: a moved master reads nothing
+// again, while a sync, which can change the list past the first 100 with
+// the count and the first 100 as they were, reads it again, as a retarget
+// does. The
 // list stays cut where GitHub's REST list is (complete false: more files
 // than it lists), so the gates refuse the head as one of more files than
 // GitHub lists, as they do a list the Details cut. When it reads no whole
 // list (readWhole: a read that failed, one put off), a whole list kept for
-// the same head and base branch that still holds what the Details list
-// (renamedFiles.covers: every path of their first 100, and at least their
-// count of files) stays in place, never the cut one; else the Details' cut
+// the same head, base branch and base of the last sync that still holds
+// what the Details list (renamedFiles.covers: every path of their first
+// 100, and at least their count of files) stays in place, never the cut
+// one; else the Details' cut
 // list stands, with the same refusal, until the poll reads the list again
 // (Engine.wholeRetry). It returns the record to keep once the PR is
 // upserted (nil: none new).
@@ -207,7 +207,7 @@ func (e *Engine) withWholeFiles(ctx context.Context, lister wholeLister, repo st
 	budget *int) *renamedFiles {
 	head, key := in.Files.HeadSHA, wholeKey{repo.FullName(), in.Number}
 	kept, hasKept := e.keptWhole(ctx, prID, head, d.BaseRefName)
-	if hasKept && kept.Entries == d.ChangedFiles && slices.Equal(kept.Listed, d.Files) {
+	if hasKept && kept.BaseOid == d.BaseRefOid && kept.Entries == d.ChangedFiles && slices.Equal(kept.Listed, d.Files) {
 		delete(e.wholeRetry, key)
 		in.Files.Paths, in.Files.Truncated = slices.Clone(kept.Paths), kept.Cut
 		return nil

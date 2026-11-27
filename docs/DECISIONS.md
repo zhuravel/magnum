@@ -21018,9 +21018,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
     the base branch's name and the first 100; a record without it (an earlier build's) serves nothing and is
     read again once. `covers` compares `entries`, not the paths (which count a rename twice), with the count.
     A list whose count and first 100 stay the same while a file past 100 is swapped for another would still
-    serve: no case of it is known, and keying on the base's tip again would read every large PR at each move
-    of master. Test, failing first: TestAMergeBaseThatMovesReadsTheWholeListAgain (the review's probe: read
-    again, refused as `agent_config`).
+    serve (wrong to leave: fix round 3 below keys the list on the base of the PR's last sync, which is not the
+    base's tip and costs no read when master moves). Test, failing first:
+    TestAMergeBaseThatMovesReadsTheWholeListAgain (the review's probe: read again, refused as `agent_config`).
   - A row pins the safety half of `covers` (the review of 435bc4b5, P3-A): with `covers` taking any uncut kept
     list (M5), the whole engine package passed, so a failed read could keep a stale whole list though the
     Details now list a path it lacks. TestAKeptListLackingADetailsPathGivesWayToTheCutList: the merge base
@@ -21048,6 +21048,23 @@ skill versions); people add theirs to the sections before it, at the end of the 
     Live, 13 open PRs keep a cut list: each costs a place in a Details batch and one whole read per restart.
     Test, failing first: TestAWholeReadARestartForgotIsReadAgain (a 502, a new engine on the same registry,
     and the first poll reads the list whole).
+  - Fix round 3 (the review of c12596a0, P2, account safety): the kept whole list is keyed on the base GitHub
+    compares the head with, the base of the PR's last sync (`PRDetails.BaseRefOid`, the record's `base_oid`),
+    besides the head, the base branch's name, the count and the first 100, in the serve check and in
+    `covers`. Round 2 left a file past 100 swapped for another (count and first 100 the same) to serve, on the
+    belief that the base's oid is the branch's tip and keying on it would read every large PR at each move of
+    master. It is not the tip (`BaseRefOid` is the base of the PR's last sync, which trails the branch until
+    GitHub syncs the PR: 144 open master PRs of the busiest repository share 38 values, grouped by their push
+    dates), so a moved master reads nothing again, while a sync (a push, a retarget away and back, a rewritten
+    base) reads the list again, 3 calls for 127 files. The review's probe: the base synced, GitHub listed
+    `lib/AGENTS.md` in place of file 127; no read, and APPROVE posted; with the read failing, `covers` kept
+    the stale list and APPROVE posted. Rejected: the branch's tip (`BaseTipOid`: sound, but a read of every
+    reviewed large PR after each master merge, for nothing as GitHub computes the list), and the compare API's
+    merge base (one more call at every Details read, against the live tip). Tests, failing first:
+    TestASwapPastTheFirst100AfterABaseSyncIsNeverApproved (the read works: `agent_config`; the read fails:
+    `too_many_files`), and TestAHeadsWholeListIsReadOnce (a tip that moves reads nothing, a sync reads again)
+    and TestAWholeListSurvivesAFailedReadOfTheSameHead (after a sync a failed read gives the cut list until the
+    retry) amended.
 
 ## The factory (2026-11-03)
 

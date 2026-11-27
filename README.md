@@ -2087,11 +2087,12 @@ ends (each tick looks again, for a post to retry or a PR that changed), only whe
   git compared the slot's files with a merge base, so an ignored `__pycache__/*.pyc` an earlier PR's round
   left there, an uncommitted edit, a stacked PR's base branch, or a compare git could not make would hold
   the PR back for something its commits do not change, and each pass decides again. GitHub's Details list
-  a PR's first 100 files; for a longer list the poll reads the whole one once per head and base branch, and
-  again whenever the Details count another number of files or list another first 100 (GitHub lists the files
-  against the merge base of the head and base: a base whose tip moves ahead reads nothing again, but a merge
-  base that moves without the head, a stacked PR's parent rewritten, changes the list, past the first 100 too;
-  a retarget reads it again), as the identity that polls, through REST (`pulls/{n}/files`, 100 a page, as many pages as the
+  a PR's first 100 files; for a longer list the poll reads the whole one once per head and the base GitHub
+  compares it with (the base branch and the base of the PR's last sync, `baseRefOid`), and again whenever the
+  Details count another number of files or list another first 100 (GitHub lists the files against that base,
+  which moves only when GitHub syncs the PR: a base branch whose tip moves ahead reads nothing again, while a
+  sync, a stacked PR's parent rewritten say, can change the list past the first 100 and reads it again, as a
+  retarget does), as the identity that polls, through REST (`pulls/{n}/files`, 100 a page, as many pages as the
   Details' count of files needs, then the PR's head, which must still be the one the Details named), so every
   file decides, past the first 100 as within them. A poll makes at most 60 calls per repository to list files:
   a whole read counts its pages and the head (3 for 127 files, 31 for 3,000), every other file list 3, and a
@@ -2103,7 +2104,7 @@ ends (each tick looks again, for a post to retry or a PR that changed), only whe
   after it, until a read works or the head or base branch moves (the daemon keeps these tries in memory; after
   a restart, its first poll of each repository tries again every open PR whose list it keeps cut at the PR's
   head with no whole list of that head). A failed read of a head whose whole list Magnum keeps
-  (its merge base moved, and GitHub's count or first 100 with it) keeps that list while it holds every path
+  (against the same base of the PR's last sync, GitHub's count or first 100 changed) keeps that list while it holds every path
   the Details list and at least their count of files, never the cut one. A standing approval is held to this gate again when the PR is retargeted to another base branch, and
   withdrawn when it refuses (until the head's file list was read against the base branch the PR now names,
   the gate refuses too); a push whose file list this gate refuses for good (the agents' config, its own

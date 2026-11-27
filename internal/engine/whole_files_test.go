@@ -411,10 +411,12 @@ func TestAShortRESTListStaysIncomplete(t *testing.T) {
 	}
 }
 
-// A head's list is read whole once per base branch: later polls that read
-// the Details of the same head again (a label, a comment, a base that moved
-// on: GitHub lists the files against the merge base, which stays) take the
-// list kept for it, and only a retarget or a new head is read again.
+// A head's list is read whole once per base GitHub compares it with: later
+// polls that read the Details of the same head again (a label, a comment,
+// a base branch whose tip moved ahead: GitHub lists the files against the
+// base of the PR's last sync, BaseRefOid, which stays) take the list kept
+// for it, and only a sync of the PR's base, a retarget or a new head is
+// read again.
 func TestAHeadsWholeListIsReadOnce(t *testing.T) {
 	h, wg := wholeHarness(t)
 	files := bigList(127, nil)
@@ -436,14 +438,24 @@ func TestAHeadsWholeListIsReadOnce(t *testing.T) {
 		t.Fatalf("whole reads = %q, want one of b1", got)
 	}
 	h.gh.mu.Lock()
-	h.gh.baseOid = "base-tip-2"
+	h.gh.baseTip = "base-tip-2" // master moved ahead; the PR is not synced
 	h.gh.mu.Unlock()
 	h.advance(time.Minute)
 	h.open(prSpec{n: 1, head: "base1"}, cutSpec("b1", files))
 	h.tick()
 	wantWholeList(t, h, files)
 	if got := wg.readsOf(2); !slices.Equal(got, []string{"#2@b1"}) {
-		t.Fatalf("whole reads = %q after the base moved on, want the one of b1", got)
+		t.Fatalf("whole reads = %q after the base's tip moved on, want the one of b1", got)
+	}
+	h.gh.mu.Lock()
+	h.gh.baseOid = "base-sync-2" // GitHub synced the PR's base
+	h.gh.mu.Unlock()
+	h.advance(time.Minute)
+	h.open(prSpec{n: 1, head: "base1"}, cutSpec("b1", files))
+	h.tick()
+	wantWholeList(t, h, files)
+	if got := wg.readsOf(2); !slices.Equal(got, []string{"#2@b1", "#2@b1"}) {
+		t.Fatalf("whole reads = %q after a sync of the PR's base, want b1's again", got)
 	}
 	retarget := cutSpec("b1", files)
 	retarget.base = "release"
@@ -451,7 +463,7 @@ func TestAHeadsWholeListIsReadOnce(t *testing.T) {
 	h.open(prSpec{n: 1, head: "base1"}, retarget)
 	h.tick()
 	wantWholeList(t, h, files)
-	if got := wg.readsOf(2); !slices.Equal(got, []string{"#2@b1", "#2@b1"}) {
+	if got := wg.readsOf(2); !slices.Equal(got, []string{"#2@b1", "#2@b1", "#2@b1"}) {
 		t.Fatalf("whole reads = %q after the retarget, want b1's again", got)
 	}
 	moved := bigList(130, nil)
@@ -460,8 +472,8 @@ func TestAHeadsWholeListIsReadOnce(t *testing.T) {
 	h.open(prSpec{n: 1, head: "base1"}, cutSpec("b2", moved))
 	h.tick()
 	wantWholeList(t, h, moved)
-	if got := wg.readsOf(2); !slices.Equal(got, []string{"#2@b1", "#2@b1", "#2@b2"}) {
-		t.Fatalf("whole reads = %q, want b1's twice and one of b2", got)
+	if got := wg.readsOf(2); !slices.Equal(got, []string{"#2@b1", "#2@b1", "#2@b1", "#2@b2"}) {
+		t.Fatalf("whole reads = %q, want b1's three times and one of b2", got)
 	}
 }
 
@@ -685,41 +697,113 @@ func TestAWholeReadThatFailsOnTheEpochPollIsReadAgain(t *testing.T) {
 }
 
 // A failed read never puts the cut list in place of the whole list the
-// registry keeps for the same head and base branch. The base moved on and
-// took one of the head's files, so GitHub's Details of the head list
-// another first 100; the read of its list again fails, and the list kept,
-// which holds every file the Details list now, stands until the next poll
-// reads the head's list. The head is approved, never refused as one of
-// more files than GitHub lists.
+// registry keeps for the same head, base branch and base of the PR's last
+// sync. GitHub's Details of the head list one file fewer (another first
+// 100) against the same base; the read of its list again fails, and the
+// list kept, which holds every file the Details list now, stands until the
+// next poll reads the head's list. After a sync of the PR's base
+// (BaseRefOid moved), the list kept is no list of the head any more: a
+// failed read gives the Details' cut list until the retry reads the
+// head's list. Either way the head is approved once its list is whole.
 func TestAWholeListSurvivesAFailedReadOfTheSameHead(t *testing.T) {
-	h, wg := wholeHarness(t)
-	files := bigList(127, nil)
-	wg.setWhole(2, files)
-	h.open(prSpec{n: 1, head: "base1"}, cutSpec("b1", files))
-	h.tick()
-	wantWholeList(t, h, files)
-	shrunk := files[1:]
-	wg.setWhole(2, shrunk)
-	wg.failNext(2, errors.New("github list files: HTTP 502"))
-	h.gh.mu.Lock()
-	h.gh.baseOid = "base-tip-2"
-	h.gh.mu.Unlock()
-	h.advance(time.Minute)
-	h.open(prSpec{n: 1, head: "base1"}, cutSpec("b1", shrunk))
-	h.tick()
-	if got := wg.readsOf(2); len(got) != 2 {
-		t.Fatalf("whole reads = %q, want the read after the base moved", got)
+	storetest.Parallel(t)
+	for _, tc := range []struct {
+		name string
+		sync bool // GitHub synced the PR's base (BaseRefOid moved)
+	}{
+		{name: "the same base"},
+		{name: "a sync of the base", sync: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, wg := wholeHarness(t)
+			files := bigList(127, nil)
+			wg.setWhole(2, files)
+			h.open(prSpec{n: 1, head: "base1"}, cutSpec("b1", files))
+			h.tick()
+			wantWholeList(t, h, files)
+			shrunk := files[1:]
+			wg.setWhole(2, shrunk)
+			wg.failNext(2, errors.New("github list files: HTTP 502"))
+			if tc.sync {
+				h.gh.mu.Lock()
+				h.gh.baseOid = "base-sync-2"
+				h.gh.mu.Unlock()
+			}
+			h.advance(time.Minute)
+			h.open(prSpec{n: 1, head: "base1"}, cutSpec("b1", shrunk))
+			h.tick()
+			if got := wg.readsOf(2); len(got) != 2 {
+				t.Fatalf("whole reads = %q, want the read after the list changed", got)
+			}
+			if tc.sync {
+				if f, ok, err := h.st.PRFilesOf(h.ctx, h.pr(2).ID); err != nil || !ok || !f.Truncated || !slices.Equal(f.Paths, shrunk[:100]) {
+					t.Fatalf("#2's list = %d paths, cut %v (%v, %v): want the Details' 100, cut, until the retry", len(f.Paths), f.Truncated, ok, err)
+				}
+			} else {
+				wantWholeList(t, h, files)
+			}
+			h.reviewTo(2, "b1")
+			h.flush()
+			if got := h.created(); len(got) != 1 || !strings.HasPrefix(got[0], "APPROVE@b1:") {
+				t.Fatalf("posted = %q, want the approval of b1 (held back for %q)", got, h.autoRefused(2))
+			}
+			if got := wg.readsOf(2); len(got) != 3 {
+				t.Fatalf("whole reads = %q, want one more after the failed one", got)
+			}
+			wantWholeList(t, h, shrunk)
+		})
 	}
-	wantWholeList(t, h, files)
-	h.reviewTo(2, "b1")
-	h.flush()
-	if got := h.created(); len(got) != 1 || !strings.HasPrefix(got[0], "APPROVE@b1:") {
-		t.Fatalf("posted = %q, want the approval of b1 (held back for %q)", got, h.autoRefused(2))
+}
+
+// A sync of the PR's base (BaseRefOid moved, a stacked PR's parent
+// rewritten say) can change GitHub's list past its first 100 with the
+// count and the first 100 as they were: here an agent's instruction file
+// takes the place of file 127. The list kept from before the sync never
+// stands for the head's: a read that works refuses the head as one that
+// changes the agents' config, and a read that fails leaves the Details'
+// cut list, refused as one of more files than GitHub lists. Never
+// approved.
+func TestASwapPastTheFirst100AfterABaseSyncIsNeverApproved(t *testing.T) {
+	storetest.Parallel(t)
+	for _, tc := range []struct {
+		name  string
+		fails bool
+		want  string
+		class publicRefusal
+	}{
+		{name: "the read works", want: "lib/AGENTS.md", class: publicAgentConfig},
+		{name: "the read fails", fails: true, want: "it changes more than the 100 files GitHub listed", class: publicTooManyFiles},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, wg := wholeHarness(t)
+			files := bigList(127, nil)
+			wg.setWhole(2, files)
+			h.open(prSpec{n: 1, head: "base1"}, cutSpec("b1", files))
+			h.tick()
+			wantWholeList(t, h, files)
+			swapped := append(slices.Clone(files[:126]), "lib/AGENTS.md")
+			wg.setWhole(2, swapped)
+			if tc.fails {
+				wg.fail(errors.New("github list files: HTTP 502"))
+			}
+			h.gh.mu.Lock()
+			h.gh.baseOid = "base-sync-2"
+			h.gh.mu.Unlock()
+			h.advance(time.Minute)
+			h.open(prSpec{n: 1, head: "base1"}, cutSpec("b1", swapped))
+			h.tick()
+			if got := wg.readsOf(2); len(got) != 2 {
+				t.Fatalf("whole reads = %q, want b1's again after the sync", got)
+			}
+			h.reviewTo(2, "b1")
+			h.flush()
+			h.wantRefused(2, tc.want)
+			v, _ := h.e.getKV(h.ctx, KVPRAutoApproveRefused(h.pr(2).ID))
+			if r, _ := ParseAutoApproveRefused(v); r.Public != string(tc.class) {
+				t.Fatalf("the refusal's class = %q, want %s", r.Public, tc.class)
+			}
+		})
 	}
-	if got := wg.readsOf(2); len(got) != 3 {
-		t.Fatalf("whole reads = %q, want one more after the failed one", got)
-	}
-	wantWholeList(t, h, shrunk)
 }
 
 // A read that keeps failing (GitHub answers 422) is tried again with a
