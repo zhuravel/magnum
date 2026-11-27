@@ -36593,6 +36593,30 @@ skill versions); people add theirs to the sections before it, at the end of the 
     4): TestAPublishedTaskBelowLackingTheBaseQueuesItsMergeOfTheParentOnce (the merge-only loop queued through the
     merge-parent request's path, B's words naming the answer, nothing asked again for the same check). No
     migration, no new key in this round.
+  - An unstack never loses the link to a head of A that B's branch merged, whichever it was (2026-11-27, the review
+    of 93fd832f, P2). held.json missed a writer's merge of A's head H1 when A's settled head moved to H2 before B's
+    next pass past coding: the unstack checked only H2, said the base was the repository's again, and A's later mark
+    left B unmarked. Both fixes: (a) mergeProblem, the coding stage's check that a stack merge is in the head, notes
+    it in held.json, sure (noteStackMerge); (b) stack.json keeps every base the stack named (Bases, which stackMoved
+    adds to), and the unstack checks B's branch for each (unstackHolds returns every head held, sure or not), its
+    answer naming the heads B keeps. README's "a writer's merge not yet checked counts" is now true. Row:
+    TestAnUnstackKeepsTheLinkToAnOlderHeadTheWriterMerged (the probe, no fixer App; mutants: (a)'s write cut, (b)'s
+    read cut).
+  - A mark reaches the tasks that hold the marked task's code in the same call (the review of 93fd832f, the
+    one-tick window): a B whose pass came earlier in the tick than A's refused round kept its round and its agents
+    stage's Codex sessions until the next tick's markStacked, up to a poll later. markCodexNever now ends with
+    markHolders (every task not marked that is stacked on the task or holds its code in held.json, marked through
+    inheritMark there and then), and so does codexRefused, the stage agent's and the liaison's mark, which sets the
+    mark itself. Rows: TestAMarkReachesTheTasksThatHoldItsCodeInTheSameCall (mutant: the immediate mark cut) and
+    TestALiaisonsRefusalMidRoundCancelsItAndMarksTheTasksThatHoldItsCode.
+  - Every mark drops the task's agents stage's run (the review of 93fd832f, the builder's concern 1): the drop moves
+    from inheritMark into markCodexNever, so a mark through markTasks (a flagged PR) rebuilds the run with the mark
+    and quits its Codex sessions too. Row: TestAMarkFromAFlaggedPRDropsTheAgentsStagesRun (mutant: the drop in
+    inheritMark only).
+  - Rows for the review's survivors: TestAnUnstackThatCannotReadTheBranchKeepsTheLinkAsNotSure (M5),
+    TestAStackedTasksQAFixIsReviewedAloneFromTheTaskBelowsHead and the card's commits counted from A's head (M8), and
+    the cancel at a refusal in codexRefused, which a liaison's turn reaches while the task's round runs (M3,
+    TestALiaisonsRefusalMidRoundCancelsItAndMarksTheTasksThatHoldItsCode). No migration, no new key.
 
 ## Learned rules
 

@@ -657,9 +657,11 @@ turn whose role goes off while it runs ends so at once. A task marked before it 
 magnum answers that it does not know the new PR yet, the factory asks again once magnum's poll recorded the
 PR, inside the push quiet period magnum's first round of a new PR waits, so that round runs without Codex. A
 task stacked on a task so marked, or whose branch merged its head (**Stacked tasks**), gets the same mark of its
-own, which asks the same way for a PR it has or publishes. Whatever marks a task, its local round in flight that
-runs a Codex role is cancelled at the mark (`round <n> (cycle <c>) of the local review is cancelled at the mark:
-…`) and runs again in its cycle without Codex. Once magnum took the request the factory never asks again, so a later `magnum codex-flag clear` stands on
+own, which asks the same way for a PR it has or publishes. Whatever marks a task (its own refusal, its liaison's,
+its flagged PR, a task whose code it holds), its local round in flight that runs a Codex role is cancelled at the
+mark (`round <n> (cycle <c>) of the local review is cancelled at the mark: …`) and runs again in its cycle without
+Codex, its agents stage's run is rebuilt with the mark at its next pass, and the tasks that hold its code are
+marked in the same call. Once magnum took the request the factory never asks again, so a later `magnum codex-flag clear` stands on
 magnum's side, while the task's mark keeps Codex off the factory's own work on the PR. The factory screen's PR row and `magnum factory status` (`codex flag example/shop#7: Codex flagged ·
 judge claude-judge`, `codex_flags` in `--json`) name the flag in the board's words, `Codex flagged by the
 factory · judge claude-judge` for the factory's own mark; no flag word reaches GitHub. magnum's own fix
@@ -6857,14 +6859,16 @@ head from `stack.json`: a clean merge gets no round, a resolved conflict the nar
 one. A later move of A's settled head (a new card after a send back, A's merge of the base, A's push) reaches B the
 same way at its next pass; A's new card sends B back from its own card for it, and a push on a card drawn before
 the move is refused and the card drawn again. A task marked never for Codex marks B at the stack, before any merge
-(B holds A's code), and an A marked later marks B at the next tick, before the tasks are read and any stage runs,
-in any state of B's (at work, waiting on you, published, its stack ended, or stacked elsewhere since), and at B's
-own pass when A was marked in that same tick, which then ends the pass so that nothing runs on B as read before the
-mark. The link outlives the stack: `held.json` in B's folder lists every task whose head B's branch merged, written
-when the merge is made (the factory's own, a head that holds the stack's base, an unstack that finds the branch
-holding it) and never taken out, so an unstack or a new stack keeps it; whether B's branch holds a head is read
-from its tip in the main clone (`refs/heads/<branch>`, which the copies share), never from the head the registry
-recorded, and one the factory cannot tell is kept as held. The mark is B's own, as a refusal's is, and it stays:
+(B holds A's code), and an A marked later marks B in the same call that marks A, in any state of B's (at work,
+waiting on you, published, its stack ended, or stacked elsewhere since), and again at each tick before the tasks
+are read and at B's own pass, which then ends, so that nothing runs on B as read before the mark. The link outlives
+the stack: `held.json` in B's folder lists every task whose head B's branch merged, written when the merge is made
+(the factory's own; the coding stage's check of a writer's merge, so an older head of A's merged before A's head
+moved on stays known; a head that holds the stack's base; an unstack that finds the branch holding it) and never
+taken out, so an unstack or a new stack keeps it; `stack.json` keeps every base the stack named, and the unstack
+checks B's branch for each. Whether B's branch holds a head is read from its tip in the main clone
+(`refs/heads/<branch>`, which the copies share), never from the head the registry recorded, and one the factory
+cannot tell is kept as held. The mark is B's own, as a refusal's is, and it stays:
 its Codex sessions end (its stage's run is rebuilt with the mark, and a local round in flight that runs a Codex role
 is cancelled, with an event saying why, and runs again in its cycle without Codex, as any mark of a task cancels
 its round now), and its roles run as their fallbacks.
@@ -6906,11 +6910,13 @@ the base at once as a merge-only fix loop (`magnum
 merge-parent`'s, whose clean merge is pushed with no y, as the fix loop's parent merge pushes one); one it cannot
 queue (the factory's fixes off for the PR, say) is said once, with `P` on its row to merge it. Until A merges, A's
 pushes reach a published B through B's fix loop's merge of its parent, A's branch. `s` on a stacked task's card
-undoes the stack before its publish: before a merge nothing is left of it; after one (read from B's branch tip, so
-the factory's own merge and a writer's merge not yet checked count), B keeps A's merged commits, the y/N says its
-PR would carry both, and the factory reverts nothing (drop A, or send B back with a note, to change that); the card
-then says so (`unstacked from <A>: …`), and `held.json` keeps the link; a branch the factory cannot read keeps it
-too, and the answer says the factory cannot tell. While B's writer is in its turn to merge A's head,
+undoes the stack before its publish: before a merge nothing is left of it; after one (read from B's branch tip for
+every base the stack named, so the factory's own merge, a writer's merge not yet checked and an older head of A's
+merged before the base moved on all count), B keeps A's merged commits, the answer names the heads it holds (`it
+keeps <A>'s changes (its head <sha>), which its branch merged, …`), the y/N says its PR would carry both, and the
+factory reverts nothing (drop A, or send B back with a note, to change that); the card then says so (`unstacked
+from <A>: …`), and `held.json` keeps the link; a branch the factory cannot read keeps it too, and the answer says
+the factory cannot tell. While B's writer is in its turn to merge A's head,
 the unstack waits for that turn (`<B> is back at its writer to merge <A>'s head <sha>, as its stack asked: unstack
 it once that merge passed <B>'s checks (<B> then keeps <A>'s changes) or <B> waits on you`; the card's `s` says it
 and asks nothing): the merge under way decides what B's branch keeps. Once B waits on you with that merge not made,
