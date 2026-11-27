@@ -21021,6 +21021,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
     serve: no case of it is known, and keying on the base's tip again would read every large PR at each move
     of master. Test, failing first: TestAMergeBaseThatMovesReadsTheWholeListAgain (the review's probe: read
     again, refused as `agent_config`).
+  - A row pins the safety half of `covers` (the review of 435bc4b5, P3-A): with `covers` taking any uncut kept
+    list (M5), the whole engine package passed, so a failed read could keep a stale whole list though the
+    Details now list a path it lacks. TestAKeptListLackingADetailsPathGivesWayToTheCutList: the merge base
+    moved and the first 100 name a new path (the count the same); the read fails, the Details' cut 100 stand,
+    and the head is refused as `too_many_files`. Test only.
 
 ## The factory (2026-11-03)
 

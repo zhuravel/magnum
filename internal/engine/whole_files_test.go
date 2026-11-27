@@ -339,6 +339,41 @@ func TestAMergeBaseThatMovesReadsTheWholeListAgain(t *testing.T) {
 	}
 }
 
+// A failed read keeps the whole list of the head only while it holds what
+// the Details list now: the merge base moved, and GitHub's first 100 name a
+// path the kept list never had (the count stays 127). The read of the list
+// fails, and the cut list stands, refused as one of more files than
+// GitHub lists, never approved on the stale list.
+func TestAKeptListLackingADetailsPathGivesWayToTheCutList(t *testing.T) {
+	h, wg := wholeHarness(t)
+	files := bigList(127, nil)
+	wg.setWhole(2, files)
+	h.open(prSpec{n: 1, head: "base1"}, cutSpec("b1", files))
+	h.tick()
+	wantWholeList(t, h, files)
+	swapped := append([]string{"app/models/a000.rb"}, files[1:]...)
+	wg.fail(errors.New("github list files: HTTP 502"))
+	h.gh.mu.Lock()
+	h.gh.baseOid = "base-tip-2"
+	h.gh.mu.Unlock()
+	h.advance(time.Minute)
+	h.open(prSpec{n: 1, head: "base1"}, cutSpec("b1", swapped))
+	h.tick()
+	if got := wg.readsOf(2); len(got) != 2 {
+		t.Fatalf("whole reads = %q, want the read after the merge base moved", got)
+	}
+	if f, ok, err := h.st.PRFilesOf(h.ctx, h.pr(2).ID); err != nil || !ok || !f.Truncated || !slices.Equal(f.Paths, swapped[:100]) {
+		t.Fatalf("#2's list = %d paths, cut %v (%v, %v): want the Details' 100, cut", len(f.Paths), f.Truncated, ok, err)
+	}
+	h.reviewTo(2, "b1")
+	h.flush()
+	h.wantRefused(2, "it changes more than the 100 files GitHub listed")
+	v, _ := h.e.getKV(h.ctx, KVPRAutoApproveRefused(h.pr(2).ID))
+	if r, _ := ParseAutoApproveRefused(v); r.Public != string(publicTooManyFiles) {
+		t.Fatalf("the refusal's class = %q, want too_many_files", r.Public)
+	}
+}
+
 // A REST list read to its end that GitHub's Details of the same head belie
 // stays incomplete: one that names fewer files than the Details count (120
 // of 127), or that lacks a path the Details list. The registry keeps the
