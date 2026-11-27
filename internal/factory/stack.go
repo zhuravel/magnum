@@ -380,8 +380,9 @@ func StackPlan(ctx context.Context, reg *registry.Registry, l paths.Layout, b, a
 // (none, b published: its PR's base is GitHub's, or b back at its writer
 // to merge its base, its turn not ended: the merge under way decides what
 // b's branch keeps, so the unstack waits for it). merged says whether b's
-// branch holds its base already (the merge made, or b started from it): b
-// then keeps those commits, and its PR would carry both changes. A
+// branch holds its base already (the merge made, or b started from it), as
+// b's held.json does when it names the task below: b then keeps those
+// commits, and its PR would carry both changes. A
 // writer's merge of the base asked for and not made, its turn ended (b
 // waits on you), is asked for no more.
 func UnstackPlan(l paths.Layout, b registry.Task, merged bool) (string, error) {
@@ -395,6 +396,9 @@ func UnstackPlan(l paths.Layout, b registry.Task, merged bool) (string, error) {
 			b.PRNumber)
 	}
 	kb := TaskKey(b)
+	if slices.ContainsFunc(readHeld(dir), func(h heldCode) bool { return h.On == rec.On && h.Sure }) {
+		merged = true // stack_held.go: its branch merged the task below's head (the factory's own merge, or one its head held)
+	}
 	if rw, ok := pendingStackMerge(dir, rec); ok {
 		switch {
 		case isLive(b):
@@ -444,11 +448,18 @@ func (e *Engine) stackRequest(ctx context.Context, p StackPayload) (string, erro
 	if _, err := e.stackMark(ctx, b, a); err != nil {
 		return "", err
 	}
+	// stack_held.go: an ended stack this one replaces keeps its link in
+	// held.json, as an unstack does; held.json itself is never taken out.
+	if old, ok := readStack(e.d.Layout.FactoryTaskDir(b.ID)); ok && old.Merged != "" {
+		if err := e.noteHeld(b.ID, heldCode{On: old.On, Key: old.Key, Head: old.Merged, Sure: true}); err != nil {
+			return "", err
+		}
+	}
 	rec := stackRecord{On: a.ID, Key: TaskKey(a), Branch: a.Branch, Base: head, Stacked: e.now()}
 	if err := writeJSON(filepath.Join(e.d.Layout.FactoryTaskDir(b.ID), stackFile), rec); err != nil {
 		return "", err
 	}
-	_ = os.Remove(filepath.Join(e.d.Layout.FactoryTaskDir(b.ID), unstackedFile))
+	_ = os.Remove(filepath.Join(e.d.Layout.FactoryTaskDir(b.ID), unstackedFile)) // the words of the last unstack; held.json stays
 	if _, err := e.recordInput(ctx, registry.Input{TaskID: b.ID, Kind: registry.InputDecision, Surface: cmp.Or(p.Surface, "cli"), Stage: b.Stage,
 		Text: "stack on " + TaskKey(a)}); err != nil {
 		e.log.Warn("record a stack", "task", b.ID, "err", err)
@@ -516,10 +527,10 @@ func (e *Engine) inheritMark(ctx context.Context, b registry.Task, why string) e
 // tasks are read and anything starts: each task that is not marked never
 // for Codex and holds the code of a task that is, in any state, is marked
 // (inheritMark): stacked on it (stack.json, its stack ended or not), or
-// unstacked from it after its branch merged that task's head
-// (unstacked.json). So no pass of the task runs on a copy of it read before
-// the mark, a task that waits on you or is published is marked too, and a
-// mark that fails is tried again at the next tick.
+// holding its code (held.json, stack_held.go: its branch merged that task's
+// head, whatever stack it has since). So no pass of the task runs on a copy
+// of it read before the mark, a task that waits on you or is published is
+// marked too, and a mark that fails is tried again at the next tick.
 func (e *Engine) markStacked(ctx context.Context) {
 	tasks, err := e.reg.Tasks(ctx)
 	if err != nil {
@@ -541,12 +552,11 @@ func (e *Engine) markStacked(ctx context.Context) {
 		}
 		var err error
 		dir := e.d.Layout.FactoryTaskDir(b.ID)
-		if rec, ok := readStack(dir); ok {
+		held := readHeld(dir)
+		if rec, ok := readStack(dir); ok && marked[rec.On].CodexNever {
 			_, err = e.stackMark(ctx, b, marked[rec.On])
-		} else if u, ok := readUnstacked(dir); ok && marked[u.On].CodexNever {
-			a := marked[u.On]
-			err = e.inheritMark(ctx, b, fmt.Sprintf("%s was stacked on %s, which is marked never for Codex, and its branch merged %s's "+
-				"head %s: %s holds its code", TaskKey(b), TaskKey(a), TaskKey(a), short(u.Kept), TaskKey(b)))
+		} else if i := slices.IndexFunc(held, func(h heldCode) bool { return marked[h.On].CodexNever }); i >= 0 {
+			err = e.inheritMark(ctx, b, codeHeldWhy(b, marked[held[i].On], held[i]))
 		}
 		if err != nil {
 			e.log.Warn("codex flag: mark a stacked task never for Codex; tried again next tick", "task", b.ID, "err", err)
@@ -573,27 +583,32 @@ func (e *Engine) unstack(ctx context.Context, b registry.Task, surface string) (
 	dir := e.d.Layout.FactoryTaskDir(b.ID)
 	rec, _ := readStack(dir)
 	rw, pending := pendingStackMerge(dir, rec)
-	kept := cmp.Or(rec.Merged, rec.Base)
-	merged := rec.Merged != "" || e.holdsBase(ctx, b, rec.Base)
-	if !merged && pending && e.holdsBase(ctx, b, rw.BaseSHA) {
-		merged, kept = true, rw.BaseSHA
-	}
-	if _, err := UnstackPlan(e.d.Layout, b, merged); err != nil {
+	held := e.unstackHolds(ctx, b, rec, rw, pending)
+	if _, err := UnstackPlan(e.d.Layout, b, held.Sure); err != nil {
 		return "", err
+	}
+	if held.Head != "" { // stack_held.go: the link that keeps a Codex mark of the task below reaching b, before the stack goes
+		if err := e.noteHeld(b.ID, held); err != nil {
+			return "", err
+		}
 	}
 	if err := os.Remove(filepath.Join(dir, stackFile)); err != nil {
 		return "", err
 	}
 	kb := TaskKey(b)
 	answer := fmt.Sprintf("%s is unstacked from %s: its base is the repository's base again", kb, rec.Key)
+	if held.Head != "" && !held.Sure {
+		answer += fmt.Sprintf("; the factory cannot tell whether its branch holds %s's head %s, so a Codex mark of %s still reaches it", rec.Key,
+			short(held.Head), rec.Key)
+	}
 	if pending {
 		e.consumeRework(b.ID)
-		if !merged {
+		if !held.Sure {
 			answer += fmt.Sprintf(", and its writer is not asked again to merge %s's head %s", rec.Key, short(rw.BaseSHA))
 		}
 	}
-	if merged {
-		if err := writeJSON(filepath.Join(dir, unstackedFile), unstackedRecord{On: rec.On, Key: rec.Key, Kept: kept,
+	if held.Sure {
+		if err := writeJSON(filepath.Join(dir, unstackedFile), unstackedRecord{On: rec.On, Key: rec.Key, Kept: held.Head,
 			At: e.now()}); err != nil {
 			e.log.Warn("record what an unstack keeps", "task", b.ID, "err", err)
 		}
@@ -610,16 +625,32 @@ func (e *Engine) unstack(ctx context.Context, b registry.Task, surface string) (
 	return answer, nil
 }
 
-// holdsBase reports whether task t's head holds base (in the main clone of
-// its repository, which shares the copies' objects); false when it cannot
-// tell.
-func (e *Engine) holdsBase(ctx context.Context, t registry.Task, base string) bool {
-	repo, ok := e.cfg.FactoryRepo(t.Repo)
-	if !ok || e.d.Git == nil || base == "" || t.HeadSHA == "" {
-		return false
+// unstackHolds is what stacked task b's branch holds of the task below as
+// its stack rec is undone: the head it merged (rec.Merged), or else the one
+// its branch tip holds (branchHolds: the stack's base, or the head a merge
+// record of the stack, rw when pending, names), Sure; a head it cannot tell
+// is held, Sure false (the link is kept); none (Head "") when the branch
+// holds none.
+func (e *Engine) unstackHolds(ctx context.Context, b registry.Task, rec stackRecord, rw reworkRecord, pending bool) heldCode {
+	h := heldCode{On: rec.On, Key: rec.Key}
+	if rec.Merged != "" {
+		h.Head, h.Sure = rec.Merged, true
+		return h
 	}
-	has, err := e.d.Git.IsAncestor(ctx, repo.MainClone, base, t.HeadSHA)
-	return err == nil && has
+	heads := []string{rec.Base}
+	if pending && rw.BaseSHA != rec.Base {
+		heads = append(heads, rw.BaseSHA)
+	}
+	for _, sha := range heads {
+		switch has, err := e.branchHolds(ctx, b, sha); {
+		case err != nil:
+			h.Head = cmp.Or(h.Head, sha)
+		case has:
+			h.Head, h.Sure = sha, true
+			return h
+		}
+	}
+	return h
 }
 
 // stackPass is the pass of stacked task t, at stage st (index i of its
@@ -630,6 +661,11 @@ func (e *Engine) holdsBase(ctx context.Context, t registry.Task, base string) bo
 // task went back to its coding stage, or the pass marked it never for
 // Codex.
 func (e *Engine) stackPass(ctx context.Context, t registry.Task, st config.FactoryStage, i int) (back bool, err error) {
+	// stack_held.go: a mark since the tick's codexPass of a task whose code
+	// t's branch holds, stacked or not, ends the pass as a stack's does.
+	if marked, err := e.heldMark(ctx, t); err != nil || marked {
+		return marked, err
+	}
 	dir := e.d.Layout.FactoryTaskDir(t.ID)
 	rec, ok := readStack(dir)
 	if !ok || (rec.Ended != nil && rec.Ended.Done) || t.State == registry.TaskPublished {
@@ -764,8 +800,9 @@ func (e *Engine) stackTarget(ctx context.Context, repo config.FactoryRepo, rec s
 	return tip.sha, tip.name, nil
 }
 
-// stackHeld records that stacked task t's head holds target (rec.Merged),
-// and ends the stack whose lower task merged once its head holds the base.
+// stackHeld records that stacked task t's head holds target (rec.Merged,
+// and held.json: t holds the code of the task below), and ends the stack
+// whose lower task merged once its head holds the base.
 func (e *Engine) stackHeld(ctx context.Context, t registry.Task, dir string, rec stackRecord, target string) error {
 	switch {
 	case rec.Ended != nil:
@@ -774,6 +811,9 @@ func (e *Engine) stackHeld(ctx context.Context, t registry.Task, dir string, rec
 	case rec.Merged == target:
 		return nil
 	default:
+		if err := e.noteHeld(t.ID, heldCode{On: rec.On, Key: rec.Key, Head: target, Sure: true}); err != nil {
+			return err
+		}
 		rec.Merged = target
 	}
 	return writeJSON(filepath.Join(dir, stackFile), rec)
@@ -819,6 +859,11 @@ func (e *Engine) mergeBaseInto(ctx context.Context, t registry.Task, c Copy, rep
 	delete(e.stackWaits, t.ID)
 	if len(conflicts) > 0 || merge == "" {
 		return e.stageFailed(ctx, t, e.mergeTheStack(ctx, t, stack, target, name, conflicts, noBot))
+	}
+	if rec, ok := e.stackOf(t.ID); ok && stack > 0 { // stack_held.go: the branch holds the task below's code from now on
+		if err := e.noteHeld(t.ID, heldCode{On: rec.On, Key: rec.Key, Head: target, Sure: true}); err != nil {
+			return err
+		}
 	}
 	rw := reworkRecord{Kind: reworkStackMerged, Base: name, BaseSHA: target, Head: t.HeadSHA, Moved: merge, Stack: stack, At: e.now()}
 	if card, err := ReadReadyCard(e.d.Layout, t.ID); err == nil {

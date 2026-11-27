@@ -15687,13 +15687,13 @@ func TaskKey(t registry.Task) string
 
 func UnstackPlan(l paths.Layout, b registry.Task, merged bool) (string, error)
     UnstackPlan is the y/N of undoing task b's stack in layout l, or why not
-    (none, b published: its PR's base is GitHub's, or b back at its writer
-    to merge its base, its turn not ended: the merge under way decides what
-    b's branch keeps, so the unstack waits for it). merged says whether b's
-    branch holds its base already (the merge made, or b started from it):
-    b then keeps those commits, and its PR would carry both changes. A writer's
-    merge of the base asked for and not made, its turn ended (b waits on you),
-    is asked for no more.
+    (none, b published: its PR's base is GitHub's, or b back at its writer to
+    merge its base, its turn not ended: the merge under way decides what b's
+    branch keeps, so the unstack waits for it). merged says whether b's branch
+    holds its base already (the merge made, or b started from it), as b's
+    held.json does when it names the task below: b then keeps those commits,
+    and its PR would carry both changes. A writer's merge of the base asked for
+    and not made, its turn ended (b waits on you), is asked for no more.
 
 func WriteDrain(l paths.Layout, value string) error
     WriteDrain asks the factory daemon of layout l for a drain: value is

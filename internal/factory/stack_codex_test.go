@@ -180,10 +180,9 @@ func TestAPublishedStackedTaskIsMarkedAndItsPRFlaggedOnceTheTaskBelowIs(t *testi
 // for Codex, before the tasks are read and any stage runs (codexPass:
 // markStacked), in any state: one at work at an agents stage (its Codex
 // session quits in that same tick), one that waits on you at its card (no
-// pass of it runs), one whose stack ended, and one unstacked after its
-// branch merged the marked task's head; each with an event naming the task
-// below. A task stacked on an unmarked task, and one unstacked before any
-// merge, are left.
+// pass of it runs), one whose stack ended, and one whose branch merged the
+// marked task's head, stacked no more (held.json); each with an event
+// naming the task below. A task stacked on an unmarked task is left.
 func TestTheTickMarksEveryTaskThatHoldsAMarkedTasksCode(t *testing.T) {
 	h := newHarness(t)
 	a, b := stackedAtWork(h, "PR-12574", "PR-12575")
@@ -202,8 +201,8 @@ func TestTheTickMarksEveryTaskThatHoldsAMarkedTasksCode(t *testing.T) {
 	ended := h.kindTask("PR-12577", "bug", "ready")
 	stack(ended.ID, a, `, "ended": {"at": "2026-11-26T10:00:00Z"}`)
 	unstacked := h.kindTask("PR-12578", "bug", "ready")
-	h.taskFile(unstacked.ID, unstackedFile, fmt.Sprintf(`{"on": %d, "key": "PR-12574", "kept": "abc1234abc1234abc1234abc1234abc1234abc12", `+
-		`"at": "2026-11-26T10:00:00Z"}`, a.ID))
+	h.taskFile(unstacked.ID, heldFile, fmt.Sprintf(`[{"on": %d, "key": "PR-12574", "head": "abc1234abc1234abc1234abc1234abc1234abc12", `+
+		`"sure": true, "at": "2026-11-26T10:00:00Z"}]`, a.ID))
 	other := h.kindTask("PR-12579", "bug", "ready")
 	onOther := h.kindTask("PR-12580", "bug", "ready")
 	stack(onOther.ID, other, "")
@@ -227,7 +226,7 @@ func TestTheTickMarksEveryTaskThatHoldsAMarkedTasksCode(t *testing.T) {
 		{b, "PR-12575 is stacked on PR-12574, which is marked never for Codex"},
 		{waiting, "PR-12576 is stacked on PR-12574, which is marked never for Codex"},
 		{ended, "PR-12577 is stacked on PR-12574, which is marked never for Codex"},
-		{unstacked, "PR-12578 was stacked on PR-12574, which is marked never for Codex, and its branch merged PR-12574's head abc1234abc12"},
+		{unstacked, "PR-12578's branch merged PR-12574's head abc1234abc12, and PR-12574 is marked never for Codex: PR-12578 holds its code"},
 	} {
 		if !h.reload(tc.task.ID).CodexNever {
 			t.Errorf("%s is not marked after one tick", TaskKey(tc.task))
