@@ -264,17 +264,26 @@ func (a *factoryActions) Open(ctx context.Context, taskID int64) (tui.ActionResu
 // answered, the step into the liaison's pane as Open steps into a task's
 // agent: herdr focuses it on the factory's session (liaisonTarget), and the
 // terminal on that session comes to the front. A refusal is the daemon's
-// words; a talk not answered yet steps into nothing and says so. A step that
-// fails is said in the answer, which is no failure: the liaison talks all
-// the same, as the command exits 0 then.
+// words; a talk the daemon has not answered within the wait, and one queued
+// with no factory daemon running, step into nothing and fail saying so,
+// never a done line (no refusal: the row says failed). A step that fails
+// after an answer is said in the answer, which is no failure: the liaison
+// talks all the same, as the command exits 0 then.
 func (a *factoryActions) Talk(ctx context.Context, taskID int64) (tui.ActionResult, error) {
 	q, running, err := a.request(ctx, factory.ReqTalk, factory.TalkPayload{TaskID: taskID, Surface: screenSurface}, factoryTalkWait)
 	if err != nil {
 		return tui.ActionResult{}, err
 	}
 	res, err := outcome(q, running)
-	if err != nil || q.State != registry.RequestDone {
+	switch {
+	case err != nil:
 		return res, err
+	case !running: // queued for a daemon to start: no liaison to step into
+		return tui.ActionResult{}, fmt.Errorf("queued as request %d, but no factory daemon runs: `magnum factory install` loads it, "+
+			"and it starts the liaison if it runs within 30 minutes; nothing to step into", q.ID)
+	case q.State != registry.RequestDone: // the daemon is still starting it: no pane to step into yet
+		return tui.ActionResult{}, fmt.Errorf("the factory daemon has not answered request %d within %s: the liaison may still start, "+
+			"and T on its row steps into it then; nothing to step into yet", q.ID, factoryTalkWait)
 	}
 	target, err := liaisonTarget(ctx, a.c, taskID)
 	if err == nil {

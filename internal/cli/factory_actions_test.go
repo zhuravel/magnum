@@ -506,6 +506,42 @@ func TestTheScreensTalkSendsTheTalkRequestAndStepsIntoTheLiaison(t *testing.T) {
 	}
 }
 
+// A talk the factory daemon has not answered within the wait, and one
+// queued with no factory daemon running, step into nothing, not even with
+// the liaison live in the agents store, and fail saying so: never a done
+// line, and no refusal.
+func TestTheScreensTalkNotAnsweredStepsIntoNothingAndSaysSo(t *testing.T) {
+	storetest.Serial(t)
+	ctx := t.Context()
+	for _, c := range []struct {
+		name string
+		pid  int
+		want string
+	}{
+		{"pending", 250, "has not answered request 1 within 3m0s"},
+		{"no daemon", 0, "no factory daemon runs"},
+	} {
+		at := newScreenActionsTest(t, c.pid, nil)
+		daemonSys.Sleep = func(context.Context, time.Duration) error { return context.Canceled } // the wait ends with the request pending
+		task, err := at.registry(t).CreateTask(ctx, registry.Task{JiraKey: "PR-12345", Kind: "bug", Repo: "talkable/talkable",
+			State: registry.TaskNeedsYou, Stage: "report"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		seedLiaison(t, at.ctx.Layout, task, "factory-liaison/liaison-1-fx-liaison", "p_9")
+		focused, revealed := 0, 0
+		at.act.focusPane = func(context.Context, string) error { focused++; return nil }
+		at.act.revealSession = func(context.Context) (string, error) { revealed++; return "", nil }
+		res, err := at.act.Talk(ctx, task.ID)
+		if err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "nothing to step into") || res.Refused {
+			t.Errorf("%s: %+v, %v; want a failure saying %q and that nothing is stepped into", c.name, res, err, c.want)
+		}
+		if focused != 0 || revealed != 0 {
+			t.Errorf("%s: stepped in: focused %d, revealed %d", c.name, focused, revealed)
+		}
+	}
+}
+
 // Diff is the pager on the ready card's diff in the task's copy, its files
 // in the card's order; it only builds the command, and a task with no
 // ready card has none.
