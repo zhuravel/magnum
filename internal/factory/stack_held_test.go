@@ -359,3 +359,62 @@ func TestAnUnstackDuringAMergeInProgressKeepsTheLinkAndBRunsWithoutCodex(t *test
 		}
 	}
 }
+
+// moveCard moves task a's ready card to a new commit on a's branch that adds
+// file (back on task b's branch after it), and ticks once, so that the pass
+// of b, stacked on a, sees a's settled head move: the commit.
+func (r *readyRig) moveCard(a, b registry.Task, file string) string {
+	r.t.Helper()
+	r.git(r.copyDir, "switch", "--quiet", a.Branch)
+	head := r.commit(a.JiraKey+" a commit for its next card: "+file, map[string]string{file: "# " + file + "\n"})
+	r.git(r.copyDir, "switch", "--quiet", b.Branch)
+	card := r.card(a.ID)
+	card.Revision, card.Head = card.Revision+1, head
+	cb, err := json.Marshal(card)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	r.taskFile(a.ID, readyCardFile, string(cb))
+	r.tick()
+	return head
+}
+
+// stack.json's Bases grows as A's settled head moves (the review of
+// aa46aa02, its surviving mutant M2): B, stacked on A at H1, is sent to its
+// writer to merge it; A's card moves to H2, then to H3, each seen at B's
+// pass, and stack.json names H1, H2 and H3; once B waits on you, the
+// unstack links all three heads, none sure (B's branch merged none).
+func TestAStacksBasesGrowAsTheTaskBelowMovesAndTheUnstackLinksThemAll(t *testing.T) {
+	r := newReadyRig(t)
+	a, b, h1, _ := r.stackPair("PR-12642", "PR-12643", "app/notes.rb",
+		map[string]string{"app/notes.rb": noteRB, "spec/models/notes_spec.rb": noteSpec}, "spec/models/notes_spec.rb")
+	writer := len(r.rt.promptsTo("fx-writer"))
+	r.stack(b, a)
+	r.run(4, func() bool { return len(r.rt.promptsTo("fx-writer")) > writer })
+	if len(r.rt.promptsTo("fx-writer")) != writer+1 {
+		t.Fatal("no writer's turn to merge A's head")
+	}
+	h2 := r.moveCard(a, b, "app/points.rb")
+	h3 := r.moveCard(a, b, "app/badges.rb")
+	if rec := r.stackOfTask(b.ID); rec.Base != h3 || !slices.Equal(rec.Bases, []string{h1, h2, h3}) {
+		t.Fatalf("stack.json at %s with bases %v, want A's heads %s, %s and %s", short(rec.Base), rec.Bases, short(h1), short(h2), short(h3))
+	}
+	r.waitOnYou(b)
+
+	q := r.ask(ReqStack, StackPayload{TaskID: b.ID, Off: true, Surface: "screen"})
+	if q.State != registry.RequestDone || !strings.Contains(q.Result, "it keeps a link to PR-12642's heads "+short(h1)+", "+short(h2)+" and "+
+		short(h3)+": if PR-12642 is ever marked never for Codex, PR-12643 is marked too") {
+		t.Fatalf("the unstack: %s %q, want links to all three heads", q.State, q.Result)
+	}
+	held := readHeld(r.layout.FactoryTaskDir(b.ID))
+	var heads []string
+	for _, h := range held {
+		if h.On != a.ID || h.Sure {
+			t.Fatalf("held.json %+v, want A's heads, none sure", held)
+		}
+		heads = append(heads, h.Head)
+	}
+	if !slices.Equal(heads, []string{h1, h2, h3}) {
+		t.Fatalf("held.json links %v, want %s, %s and %s", heads, short(h1), short(h2), short(h3))
+	}
+}

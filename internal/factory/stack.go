@@ -131,10 +131,15 @@ type stackRecord struct {
 	Bases   []string  `json:"bases,omitempty"`
 }
 
-// named are every base stack rec ever named, Base and Merged among them,
-// oldest first, each once.
+// named are every base stack rec ever named, oldest first, each once:
+// Bases, which the stack request starts and each move of the base adds to
+// (stackMoved); a record with none (one a test or an older build wrote)
+// names its Merged and Base.
 func (rec stackRecord) named() []string {
-	out := slices.Clone(rec.Bases)
+	if len(rec.Bases) > 0 {
+		return slices.Clone(rec.Bases)
+	}
+	var out []string
 	for _, sha := range []string{rec.Merged, rec.Base} {
 		if sha != "" && !slices.Contains(out, sha) {
 			out = append(out, sha)
@@ -776,7 +781,7 @@ func (e *Engine) stackMoved(ctx context.Context, t, a registry.Task, repo config
 		return err
 	}
 	was := rec.Base
-	if rec.Bases = rec.named(); !slices.Contains(rec.Bases, head) { // every base it named stays: the unstack checks the branch for each
+	if rec.Bases = rec.named(); !slices.Contains(rec.Bases, head) { // every base it named stays: the unstack links each (stack_held.go)
 		rec.Bases = append(rec.Bases, head)
 	}
 	rec.Base, rec.Moved = head, e.now()
