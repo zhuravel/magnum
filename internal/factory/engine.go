@@ -1760,8 +1760,11 @@ func (e *Engine) codexRefused(ctx context.Context, ev runtime.Event) {
 		}); err == nil {
 			e.event(ctx, t.ID, "codex_never", registry.PhaseInfo,
 				ev.Role+" was refused by Codex; Codex never works on "+TaskKey(t)+" again: "+ev.Reason)
-			e.cancelCodexRound(ctx, t, ev.Role+" was refused by Codex") // review.go: a local round in flight with Codex roles
-			_ = e.askTaskFlags(ctx, t, ev.Role, ev.RunID, t.HeadSHA)    // codex_off.go: the task's mark first, then magnum's flag of its PRs
+			// review.go: a local round of the task's in flight with Codex roles (a liaison's turn can be refused while one
+			// runs); stack_held.go: the tasks that hold its code, marked at once, as markCodexNever marks them.
+			e.cancelCodexRound(ctx, t, ev.Role+" was refused by Codex")
+			e.markHolders(ctx, t)
+			_ = e.askTaskFlags(ctx, t, ev.Role, ev.RunID, t.HeadSHA) // codex_off.go: the task's mark first, then magnum's flag of its PRs
 			return
 		}
 	}

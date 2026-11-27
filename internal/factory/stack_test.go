@@ -189,6 +189,9 @@ func TestAStackedTaskMergesTheTaskBelowCleanlyWithNoWriterTurnAndNoRound(t *test
 	if c.Head != got.HeadSHA || c.Base != aHead || !slices.Equal(files, []string{"app/notes.rb", "spec/models/notes_spec.rb"}) {
 		t.Fatalf("B's card at %s from %s with %v, want B's change alone from A's head %s", short(c.Head), short(c.Base), files, short(aHead))
 	}
+	if c.Commits != 2 { // B's change and the factory's merge, counted from A's head (cardBaseOf, through changeStart's callback)
+		t.Fatalf("B's card counts %d commits, want 2 from A's head %s", c.Commits, short(aHead))
+	}
 	if c.Stack == nil || c.Stack.Task != a.ID || c.Stack.Head != aHead {
 		t.Fatalf("the card's stack %+v, want A at %s", c.Stack, short(aHead))
 	}

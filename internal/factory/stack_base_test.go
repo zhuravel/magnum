@@ -2,6 +2,7 @@ package factory
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -296,4 +297,58 @@ func TestAPublishedTaskBelowLackingTheBaseQueuesItsMergeOfTheParentOnce(t *testi
 	if evs := r.events(b.ID, "stack"); len(evs) != 1 || !strings.Contains(evs[0].Text, "PR-12623's merge of master into #7, for PR-12624's base") {
 		t.Fatalf("B's stack events %+v, want one naming the queued merge", evs)
 	}
+}
+
+// A stacked task's QA fix gets a round of its range alone, checked against
+// the change from A's head, the stack's base (roundBase through
+// changeStart's callback, checkFixRange in the stack's own read): B's first
+// round reviews B's change from A's head, QA hands B's writer a defect, and
+// the round after the fix reviews the fix's range alone, its check narrow
+// with the fix's file seen in the change from A's head.
+func TestAStackedTasksQAFixIsReviewedAloneFromTheTaskBelowsHead(t *testing.T) {
+	r := newQARig(t)
+	a := r.kindTask("PR-12634", "bug", "ready")
+	b := r.codingTask("PR-12635", "bug")
+	aHead := r.commit("PR-12634 its change", map[string]string{"app/points.rb": "class Points\nend\n"})
+	r.taskFile(a.ID, readyCardFile, fmt.Sprintf(`{"revision": 1, "head": %q, "branch": %q}`, aHead, a.Branch))
+	if err := r.reg.TransitionTask(r.ctx, a.ID, nil, registry.TaskNeedsYou, func(u *registry.TaskUpdate) {
+		u.Set("waits_who", waitsYou)
+		u.Set("waits_what", readyWait+" (card 1): PR-12634 title")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rec, _ := json.Marshal(stackRecord{On: a.ID, Key: "PR-12634", Branch: a.Branch, Base: aHead, Merged: aHead, Bases: []string{aHead},
+		Stacked: r.clock.Now()})
+	r.taskFile(b.ID, stackFile, string(rec))
+	head := r.fix(b)
+	if err := r.reg.TransitionTask(r.ctx, b.ID, nil, registry.TaskActive, func(u *registry.TaskUpdate) {
+		u.Set("stage", "local_review")
+		u.Set("head_sha", head)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r.taskFile(b.ID, acceptanceFile, qaAcceptance)
+	if got := r.toQAAt(r.reload(b.ID), 1); got != head {
+		t.Fatalf("QA at %s, want the head round 1 reviewed %s", short(got), short(head))
+	}
+	if first := r.rv.calls()[0]; first.BaseSHA != aHead {
+		t.Fatalf("B's round 1 from %s, want A's head %s", short(first.BaseSHA), short(aHead))
+	}
+	task := r.reload(b.ID)
+	r.toQAFix(task, head)
+	r.writerFixesQA(task, 1, head, fixedCredit(1), nil)
+	fix := r.toQAAt(task, 2)
+	again := r.rv.calls()[1]
+	if again.HeadSHA != fix || again.BaseSHA != head {
+		t.Fatalf("the round after the fix: %s..%s, want the fix's range %s..%s alone", short(again.BaseSHA), short(again.HeadSHA), short(head),
+			short(fix))
+	}
+	fr := r.fixReviewOf(b.ID)
+	if c := fr.Check; c == nil || c.Kind != fixNarrow || !slices.Equal(c.Files, []string{"app/credit.rb"}) || len(c.Unseen) != 0 {
+		t.Fatalf("the fix's check %+v, want narrow: app/credit.rb, seen in the change from A's head", c)
+	}
+	r.toWalker(task)
+	r.walk(task, oneSecurityPage(), cleanProbes)
+	r.run(4, func() bool { return r.reload(task.ID).Stage != "qa" })
+	r.qaFree(b.ID)
 }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/factory/runtime"
 )
 
 // markNow marks task a never for Codex in the registry, as a refusal of its
@@ -211,5 +212,83 @@ func TestAnUnstackKeepsTheLinkToAnOlderHeadTheWriterMerged(t *testing.T) {
 	r.tick()
 	if !r.reload(b.ID).CodexNever {
 		t.Fatal("B, whose branch holds A's head H1, is not marked after A's mark")
+	}
+}
+
+// An unstack that cannot read B's branch (here a daemon with no git to read
+// the main clone with) keeps the link as not sure: held.json names A's head,
+// sure false, the answer says the factory cannot tell, and A's later mark
+// marks B, with words that say B may hold A's code.
+func TestAnUnstackThatCannotReadTheBranchKeepsTheLinkAsNotSure(t *testing.T) {
+	h := newHarness(t)
+	a := h.kindTask("PR-12630", "bug", "ready")
+	b := h.kindTask("PR-12631", "bug", "ready")
+	const aHead = "abc1234abc1234abc1234abc1234abc1234abc12"
+	h.taskFile(b.ID, stackFile, fmt.Sprintf(`{"on": %d, "key": "PR-12630", "base": %q, "bases": [%q], "stacked": %q}`, a.ID, aHead, aHead,
+		t0.Format(time.RFC3339)))
+	for _, id := range []int64{a.ID, b.ID} {
+		if err := h.reg.TransitionTask(h.ctx, id, nil, registry.TaskNeedsYou, func(u *registry.TaskUpdate) {
+			u.Set("waits_who", waitsYou)
+			u.Set("waits_what", readyWait+" (card 1): a title")
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	q := h.ask(ReqStack, StackPayload{TaskID: b.ID, Off: true, Surface: "screen"})
+	if q.State != registry.RequestDone || !strings.Contains(q.Result, "the factory cannot tell whether its branch holds PR-12630's head "+
+		short(aHead)+", so a Codex mark of PR-12630 still reaches it") {
+		t.Fatalf("the unstack: %s %q, want it saying the factory cannot tell", q.State, q.Result)
+	}
+	if held := readHeld(h.layout.FactoryTaskDir(b.ID)); len(held) != 1 || held[0].On != a.ID || held[0].Head != aHead || held[0].Sure {
+		t.Fatalf("held.json %+v, want A's head kept as not sure", held)
+	}
+	if err := h.reg.TransitionTask(h.ctx, a.ID, nil, "", func(u *registry.TaskUpdate) { u.Set("codex_never", true) }); err != nil {
+		t.Fatal(err)
+	}
+	h.tick()
+	if !h.reload(b.ID).CodexNever {
+		t.Fatal("B, which may hold A's code, is not marked after A's mark")
+	}
+	if evs := h.events(b.ID, "codex_never"); len(evs) != 1 || !strings.Contains(evs[0].Text, "PR-12631's branch may hold PR-12630's head") {
+		t.Fatalf("codex_never events %+v, want one saying B may hold A's code", evs)
+	}
+}
+
+// A refusal of a task's liaison's turn while the task's local round runs
+// (codexRefused, which marks the task itself) cancels that round when it
+// runs a Codex role, and marks at once the tasks that hold the task's code,
+// as markCodexNever does: no tick between.
+func TestALiaisonsRefusalMidRoundCancelsItAndMarksTheTasksThatHoldItsCode(t *testing.T) {
+	r := newReviewRig(t, result())
+	task, _ := r.reviewTask("PR-12632")
+	holder := r.kindTask("PR-12633", "bug", "ready")
+	r.taskFile(holder.ID, stackFile, fmt.Sprintf(`{"on": %d, "key": "PR-12632", "base": %q, "stacked": %q}`, task.ID,
+		"abc1234abc1234abc1234abc1234abc1234abc12", t0.Format(time.RFC3339)))
+	if err := r.reg.TransitionTask(r.ctx, holder.ID, nil, registry.TaskNeedsYou, func(u *registry.TaskUpdate) {
+		u.Set("waits_who", waitsYou)
+		u.Set("waits_what", readyWait+" (card 1): a title")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	release := r.holdRounds()
+	defer release()
+	r.startBlockedRound()
+	first := r.e.roundOf(task.ID)
+	if first == nil || len(codexRoles(r.cfg, first.roles)) == 0 {
+		t.Fatal("no round in flight with a Codex role")
+	}
+	r.rt.mu.Lock()
+	r.rt.events = append(r.rt.events, runtime.Event{TaskID: task.ID, Role: "fx-cause", RunID: "r-recommend-1", Kind: runtime.EventRefused,
+		Reason: "codex: this content was flagged for possible cybersecurity risk", Surface: runtime.SurfaceLiaison})
+	r.rt.mu.Unlock()
+	r.e.observe(r.ctx)
+	if !r.reload(task.ID).CodexNever {
+		t.Fatal("the task is not marked after its liaison's refusal")
+	}
+	if !ends(first) {
+		t.Fatal("the task's round with Codex roles still runs after its liaison's refusal")
+	}
+	if !r.reload(holder.ID).CodexNever {
+		t.Fatal("the task stacked on it is not marked at the refusal")
 	}
 }
