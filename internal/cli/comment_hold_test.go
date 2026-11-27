@@ -186,7 +186,7 @@ func TestCommentRefusesAFixReplyWhenARegistryCannotBeRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.wantHeld(t, "magnum's fix records of talkable/talkable#5 cannot be read (its fix loop row "+engine.KVPRFix(id)+" does not parse), so "+
-		"whether its fixer works on the PR or left you a call in this thread is unknown; nothing posted: run the same line again once they read")
+		"whether its fixer works on the PR is unknown; nothing posted: run the same line again once they read")
 
 	h = newOwnCommentHarness(t)
 	h.prRow(t, "review-app")
@@ -241,11 +241,11 @@ func (h *commentHarness) wantNotes(t *testing.T, text string, notes []string) {
 // names must be on the branch already. A declined call answered "won't
 // fix" or "not a bug" gets the very answer it asks for, and nothing is
 // said; answered with a fix, it is said. The call comes from the PR's
-// attention on magnum's row (magnum's loop or the factory's raised it) or
-// from the attention the factory's loop keeps itself. A call in another
-// thread, and a call that asks for this very reply (a fix the fixer could
-// not answer), say nothing. Before, each call refused the reply and sent
-// the chat session to `magnum fix --decide`, which posts as you.
+// attention on magnum's row (magnum's loop or the factory's raised it). A
+// call in another thread, and a call that asks for this very reply (a fix
+// the fixer could not answer), say nothing. Before, each call refused the
+// reply and sent the chat session to `magnum fix --decide`, which posts as
+// you.
 func TestCommentAFixReplyAnswersTheFixersOpenChoice(t *testing.T) {
 	const ref = "talkable/talkable#5"
 	url := func(id string) string { return "https://github.com/talkable/talkable/pull/5#discussion_r" + id }
@@ -287,8 +287,9 @@ func TestCommentAFixReplyAnswersTheFixersOpenChoice(t *testing.T) {
 		})
 	}
 
-	// The attention the factory's loop keeps itself (an ineligible PR of a
-	// manual repository), with magnum's row reviewed.
+	// The factory's loop held for you is read no further than its row: its
+	// record, which only an open-call refusal read, holds nothing back even
+	// when it does not read (item 3 of the review's fix round).
 	h := newOwnCommentHarness(t)
 	h.prRow(t, "review-app")
 	h.factoryWork(t, registry.PRWorkHeld, time.Time{})
@@ -296,15 +297,10 @@ func TestCommentAFixReplyAnswersTheFixersOpenChoice(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	rec, err := json.Marshal(map[string]any{"work": 1, "by": "magnum fix", "ended": "needs_you",
-		"attention": map[string]any{"why": msg(choice("31")), "cause": "needs_you", "at": time.Now().UTC(), "kept": "abc1234def5678"}})
-	if err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "loop.json"), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "loop.json"), rec, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	h.wantNotes(t, "Kept the guard: the spec needs it.", note("decide magnum's P2 on app/x.rb:12"))
+	h.wantNotes(t, "Kept the guard: the spec needs it.", nil)
 }
 
 // On a colleague's PR (its author, alice, is none of your logins, as

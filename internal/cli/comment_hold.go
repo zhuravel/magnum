@@ -9,13 +9,14 @@ package cli
 // A call the fixer left you to decide in that thread holds nothing back
 // (the operator's decision, 2026-11-27): the chat's reply, made with your
 // approval, is your decision; it closes the call (fixwork.CallOpen), so no
-// fixer builds a choice after it, and the line says so. Both registries
-// are read only, when the reply would go out: magnum's through the handle
-// the command opened (its fix loop row, the PR's row and its attention's
-// kind) and the factory's through factoryread (the PR work row's phase and
-// lease, and the loop's record for the attention it keeps itself). A
-// registry that cannot be read refuses the reply too, with the reason: a
-// read that failed is never taken for "no fixer".
+// fixer builds a choice after it, and the line says so, from the PR's
+// attention on magnum's row. Both registries are read only, when the reply
+// would go out: magnum's through the handle the command opened (its fix
+// loop row, then the PR's row and its attention's kind for the note) and
+// the factory's through factoryread (the PR work row's phase and lease). A
+// registry that cannot be read to tell whether a fixer works refuses the
+// reply, with the reason: a read that failed is never taken for "no
+// fixer". A failed read of the attention only leaves the note out.
 
 import (
 	"context"
@@ -39,104 +40,94 @@ import (
 // none yet) with the PR's row prID (0: magnum has none), and the
 // factory's registry in layout l. It names, each with nothing posted, a
 // fix run in flight (magnumFixHold, factoryFixHold) and a registry that
-// cannot be read, and notes the fixer's open choice in the thread whose
-// first comment is root that the reply of text answers (openChoiceNote).
+// cannot be read to tell, and notes the fixer's open choice in the thread
+// whose first comment is root that the reply of text answers
+// (choiceNotes).
 func commentHold(st *store.Store, prID int64, l paths.Layout, full string, number int) func(ctx context.Context, root int64, text string) ([]string, []string) {
 	return func(ctx context.Context, root int64, text string) ([]string, []string) {
 		ref := fmt.Sprintf("%s#%d", full, number)
-		problems, notes := magnumFixHold(ctx, st, prID, ref, root, text)
-		more, also := factoryFixHold(ctx, l, full, number, ref, root, text, time.Now())
-		return append(problems, more...), append(notes, also...)
+		problems := append(magnumFixHold(ctx, st, prID, ref), factoryFixHold(ctx, l, full, number, ref, time.Now())...)
+		if len(problems) > 0 {
+			return problems, nil
+		}
+		return nil, choiceNotes(ctx, st, prID, ref, root, text)
 	}
 }
 
-// magnumFixHold is what magnum's registry holds the fix reply of text back
-// for: its fix loop of the PR in phase fixing (its fixer at work), or a
-// read that fails (a loop row that does not parse among them); and what it
-// notes: the PR's attention of kind fix naming the fixer's open choice in
-// the thread of root (openChoiceNote). Nothing when magnum has no registry
-// or no row of the PR.
-func magnumFixHold(ctx context.Context, st *store.Store, prID int64, ref string, root int64, text string) (problems, notes []string) {
+// magnumFixHold is what magnum's registry holds the fix reply back for:
+// its fix loop of the PR in phase fixing (its fixer at work), or a read
+// that fails (a loop row that does not parse among them). None when
+// magnum has no registry or no row of the PR.
+func magnumFixHold(ctx context.Context, st *store.Store, prID int64, ref string) []string {
 	if st == nil || prID == 0 {
-		return nil, nil
+		return nil
 	}
 	unread := func(err error) []string {
-		return []string{fmt.Sprintf("magnum's fix records of %s cannot be read (%v), so whether its fixer works on the PR or left you a call in "+
-			"this thread is unknown; nothing posted: run the same line again once they read", ref, err)}
+		return []string{fmt.Sprintf("magnum's fix records of %s cannot be read (%v), so whether its fixer works on the PR is unknown; nothing "+
+			"posted: run the same line again once they read", ref, err)}
 	}
 	raw, ok, err := st.GetKV(ctx, engine.KVPRFix(prID))
-	if err != nil {
-		return unread(err), nil
+	switch {
+	case err != nil:
+		return unread(err)
+	case !ok:
+		return nil
 	}
-	if ok {
-		loop, parsed := fixwork.ParseFixState(raw)
-		switch {
-		case !parsed:
-			return unread(fmt.Errorf("its fix loop row %s does not parse", engine.KVPRFix(prID))), nil
-		case loop.Phase == fixwork.FixPhaseFixing:
-			return []string{fmt.Sprintf("magnum's fixer works on %s now (fix loop cycle %d of %d): its pane answers magnum's threads itself, so "+
-				"a reply here now would race it; nothing posted: run the same line again once the loop waits for its re-review or ends "+
-				"(`magnum status %s` shows it), or stop the loop with `magnum abort %s`", ref, loop.Cycle, loop.Cap, ref, ref)}, nil
-		}
+	loop, parsed := fixwork.ParseFixState(raw)
+	switch {
+	case !parsed:
+		return unread(fmt.Errorf("its fix loop row %s does not parse", engine.KVPRFix(prID)))
+	case loop.Phase == fixwork.FixPhaseFixing:
+		return []string{fmt.Sprintf("magnum's fixer works on %s now (fix loop cycle %d of %d): its pane answers magnum's threads itself, so "+
+			"a reply here now would race it; nothing posted: run the same line again once the loop waits for its re-review or ends "+
+			"(`magnum status %s` shows it), or stop the loop with `magnum abort %s`", ref, loop.Cycle, loop.Cap, ref, ref)}
+	}
+	return nil
+}
+
+// choiceNotes are the notes of the fix reply of text in the thread of
+// root from the PR's attention of kind fix on magnum's row, which
+// magnum's loop and the factory's raise alike (openChoiceNote). A read
+// that fails, no registry and no row of the PR say nothing: the note
+// holds nothing back.
+func choiceNotes(ctx context.Context, st *store.Store, prID int64, ref string, root int64, text string) []string {
+	if st == nil || prID == 0 {
+		return nil
 	}
 	pr, err := st.PRByID(ctx, prID)
-	if err != nil {
-		return unread(err), nil
-	}
-	if pr.State != store.PRNeedsAttention {
-		return nil, nil
+	if err != nil || pr.State != store.PRNeedsAttention {
+		return nil
 	}
 	kind, _, err := st.GetKV(ctx, engine.KVPRAttention(prID))
 	if err != nil {
-		return unread(err), nil
+		return nil
 	}
-	return nil, openChoiceNote(attention.Explain(kind, store.Deref(pr.LastError), ref), root, text)
+	return openChoiceNote(attention.Explain(kind, store.Deref(pr.LastError), ref), root, text)
 }
 
 // factoryFixHold is what the factory's registry in layout l holds the fix
-// reply of text back for at now: the PR's fix loop in a phase with an agent
-// or a push (fixing, local_review, pushing: registry.PRWorkBusy), a lease
-// on its fixes that runs, or a read that fails; and what it notes: the
-// attention the loop kept for you itself (factoryread.FixLoop.KeptAttention,
-// an ineligible PR of a manual repository) naming the fixer's open choice
-// in the thread of root (openChoiceNote). Nothing when the factory has no
+// reply back for at now: the PR's fix loop in a phase with an agent or a
+// push (fixing, local_review, pushing: registry.PRWorkBusy), a lease on
+// its fixes that runs, or a read that fails. None when the factory has no
 // registry, no PR work table or no row of the PR.
-func factoryFixHold(ctx context.Context, l paths.Layout, full string, number int, ref string, root int64, text string,
-	now time.Time) (problems, notes []string) {
-	unread := func(err error) []string {
-		return []string{fmt.Sprintf("the factory's fix records of %s cannot be read (%v), so whether its fixer works on the PR or left you a "+
-			"call in this thread is unknown; nothing posted: run the same line again once they read", ref, err)}
-	}
+func factoryFixHold(ctx context.Context, l paths.Layout, full string, number int, ref string, now time.Time) []string {
 	lease, err := factoryread.LeaseOf(ctx, l.FactoryDB(), full, number)
 	switch {
 	case err != nil:
-		return unread(err), nil
+		return []string{fmt.Sprintf("the factory's fix records of %s cannot be read (%v), so whether its fixer works on the PR is unknown; "+
+			"nothing posted: run the same line again once they read", ref, err)}
 	case lease.ID == 0:
-		return nil, nil
+		return nil
 	case registry.PRWorkBusy(lease.Phase):
 		return []string{fmt.Sprintf("the factory's fixer works on %s now (its fix loop is in phase %s, cycle %d of %d): its pane answers "+
 			"magnum's threads itself, so a reply here now would race it; nothing posted: run the same line again once the loop waits for "+
-			"magnum's re-review or ends (`magnum status %s` shows it)", ref, lease.Phase, lease.Cycle, lease.Cap, ref)}, nil
+			"magnum's re-review or ends (`magnum status %s` shows it)", ref, lease.Phase, lease.Cycle, lease.Cap, ref)}
 	case lease.Holder != "" && lease.Until.After(now):
 		return []string{fmt.Sprintf("the factory holds the lease on the fixes of %s (its fix loop is in phase %s): its fixer may start on "+
 			"magnum's threads at any moment, so a reply here now would race it; nothing posted: run the same line again once the lease "+
-			"ends (`magnum status %s` shows the loop)", ref, lease.Phase, ref)}, nil
-	case lease.Phase != registry.PRWorkHeld:
-		return nil, nil // only a loop held for you keeps an attention of its own
+			"ends (`magnum status %s` shows the loop)", ref, lease.Phase, ref)}
 	}
-	loops, err := readFactoryLoops(ctx, l, []factoryread.PR{{Repo: full, Number: number}})
-	if err != nil {
-		return unread(err), nil
-	}
-	loop, _ := loops.Of(full, number)
-	if loop.Unread != "" {
-		return unread(fmt.Errorf("%s", loop.Unread)), nil
-	}
-	msg := loop.KeptAttention()
-	if msg == "" {
-		return nil, nil
-	}
-	return nil, openChoiceNote(attention.Explain(attention.KindFix, msg, ref), root, text)
+	return nil
 }
 
 // openChoiceNote is what the line says of the fix reply of text in the
