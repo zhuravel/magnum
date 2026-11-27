@@ -83,8 +83,10 @@ func TestAnUnstackReadsTheBranchTipForWhatItHolds(t *testing.T) {
 func (r *readyRig) unstackKeeps(a, b registry.Task, aHead string) {
 	r.t.Helper()
 	q := r.ask(ReqStack, StackPayload{TaskID: b.ID, Off: true, Surface: "screen"})
-	if q.State != registry.RequestDone || !strings.Contains(q.Result, "it keeps "+a.JiraKey+"'s changes (its head "+short(aHead)+"), which its branch merged") {
-		r.t.Fatalf("the unstack: %s %q, want B keeping A's changes", q.State, q.Result)
+	if q.State != registry.RequestDone || !strings.Contains(q.Result, "its branch holds "+a.JiraKey+"'s head "+short(aHead)+", so its PR would "+
+		"carry both") || !strings.Contains(q.Result, "it keeps a link to "+a.JiraKey+"'s head "+short(aHead)+": if "+a.JiraKey+" is ever "+
+		"marked never for Codex, "+b.JiraKey+" is marked too") {
+		r.t.Fatalf("the unstack: %s %q, want B keeping A's changes and a link to them", q.State, q.Result)
 	}
 	if u, ok := readUnstacked(r.layout.FactoryTaskDir(b.ID)); !ok || u.Kept != aHead {
 		r.t.Fatalf("unstacked.json %+v (%v), want A's head %s kept", u, ok, short(aHead))
@@ -156,13 +158,12 @@ func TestAnUnstackedTasksPassMarksItBeforeItsStageLaunchesCodex(t *testing.T) {
 	}
 }
 
-// An unstack keeps the link to every head of A that B's branch merged,
-// whichever it was (the review of 93fd832f's probe): with no fixer App, B's
-// writer merges A's head H1; A's card moves to H2 while that turn runs; the
-// coding stage's check of the merge notes H1 in held.json; B is sent back to
-// merge H2 and waits on you; the unstack finds H1 in B's branch among the
-// bases the stack named, says B keeps A's changes at H1, and A's later
-// mark marks B.
+// An unstack keeps a link to every head of A the stack named, whichever one
+// B's branch merged (the review of 93fd832f's probe): with no fixer App, B's
+// writer merges A's head H1; A's card moves to H2 while that turn runs; B is
+// sent back to merge H2 and waits on you; the unstack links both heads, H1
+// sure (B's branch holds it) and H2 not sure, says B's branch holds A's
+// head H1, and A's later mark marks B.
 func TestAnUnstackKeepsTheLinkToAnOlderHeadTheWriterMerged(t *testing.T) {
 	r := newReadyRig(t)
 	a, b, h1, _ := r.stackPair("PR-12625", "PR-12626", "app/notes.rb",
@@ -194,19 +195,21 @@ func TestAnUnstackKeepsTheLinkToAnOlderHeadTheWriterMerged(t *testing.T) {
 	r.taskFile(b.ID, proofFile, `{"specs": ["spec/models/notes_spec.rb"]}`)
 	r.ended(b, "fx-writer")
 	r.run(12, func() bool { return len(r.rt.promptsTo("fx-writer")) > writer })
-	if held := readHeld(r.layout.FactoryTaskDir(b.ID)); !slices.ContainsFunc(held, func(h heldCode) bool {
-		return h.On == a.ID && h.Head == h1 && h.Sure
-	}) {
-		t.Fatalf("held.json %+v after the coding stage checked the merge of %s, want it held for sure", held, short(h1))
-	}
 	if rw, ok := readRework(r.layout.FactoryTaskDir(b.ID)); !ok || rw.BaseSHA != h2 {
 		t.Fatalf("rework.json %+v (%v), want B sent back to merge A's new head %s", rw, ok, short(h2))
 	}
 	r.waitOnYou(b)
 
 	q := r.ask(ReqStack, StackPayload{TaskID: b.ID, Off: true, Surface: "screen"})
-	if q.State != registry.RequestDone || !strings.Contains(q.Result, "it keeps PR-12625's changes (its head "+short(h1)+"), which its branch merged") {
-		t.Fatalf("the unstack: %s %q, want B keeping A's changes at %s", q.State, q.Result, short(h1))
+	if q.State != registry.RequestDone || !strings.Contains(q.Result, "it keeps a link to PR-12625's heads "+short(h1)+" and "+short(h2)) ||
+		!strings.Contains(q.Result, "its branch holds PR-12625's head "+short(h1)+", so its PR would carry both") {
+		t.Fatalf("the unstack: %s %q, want links to A's heads %s and %s, and B keeping A's changes at %s", q.State, q.Result, short(h1),
+			short(h2), short(h1))
+	}
+	held := readHeld(r.layout.FactoryTaskDir(b.ID))
+	if !slices.ContainsFunc(held, func(h heldCode) bool { return h.On == a.ID && h.Head == h1 && h.Sure }) ||
+		!slices.ContainsFunc(held, func(h heldCode) bool { return h.On == a.ID && h.Head == h2 && !h.Sure }) {
+		t.Fatalf("held.json %+v, want %s sure and %s not sure", held, short(h1), short(h2))
 	}
 	r.markNow(a)
 	r.tick()
@@ -216,9 +219,10 @@ func TestAnUnstackKeepsTheLinkToAnOlderHeadTheWriterMerged(t *testing.T) {
 }
 
 // An unstack that cannot read B's branch (here a daemon with no git to read
-// the main clone with) keeps the link as not sure: held.json names A's head,
-// sure false, the answer says the factory cannot tell, and A's later mark
-// marks B, with words that say B may hold A's code.
+// the main clone with) keeps the link as not sure, though nothing in B's
+// folder says B took A's code: held.json names A's head, sure false, the
+// answer names the link, and A's later mark marks B, with words that say B
+// may hold A's code.
 func TestAnUnstackThatCannotReadTheBranchKeepsTheLinkAsNotSure(t *testing.T) {
 	h := newHarness(t)
 	a := h.kindTask("PR-12630", "bug", "ready")
@@ -235,9 +239,9 @@ func TestAnUnstackThatCannotReadTheBranchKeepsTheLinkAsNotSure(t *testing.T) {
 		}
 	}
 	q := h.ask(ReqStack, StackPayload{TaskID: b.ID, Off: true, Surface: "screen"})
-	if q.State != registry.RequestDone || !strings.Contains(q.Result, "the factory cannot tell whether its branch holds PR-12630's head "+
-		short(aHead)+", so a Codex mark of PR-12630 still reaches it") {
-		t.Fatalf("the unstack: %s %q, want it saying the factory cannot tell", q.State, q.Result)
+	if q.State != registry.RequestDone || !strings.Contains(q.Result, "it keeps a link to PR-12630's head "+short(aHead)+": if PR-12630 is "+
+		"ever marked never for Codex, PR-12631 is marked too") || strings.Contains(q.Result, "its branch holds") {
+		t.Fatalf("the unstack: %s %q, want it naming the link alone", q.State, q.Result)
 	}
 	if held := readHeld(h.layout.FactoryTaskDir(b.ID)); len(held) != 1 || held[0].On != a.ID || held[0].Head != aHead || held[0].Sure {
 		t.Fatalf("held.json %+v, want A's head kept as not sure", held)
@@ -290,5 +294,68 @@ func TestALiaisonsRefusalMidRoundCancelsItAndMarksTheTasksThatHoldItsCode(t *tes
 	}
 	if !r.reload(holder.ID).CodexNever {
 		t.Fatal("the task stacked on it is not marked at the refusal")
+	}
+}
+
+// An unstack while B's writer is in the middle of its merge of A's head
+// (the review of aa46aa02's probe: the conflict resolved and staged,
+// MERGE_HEAD in B's copy, B waiting on you) keeps a link to A's head, not
+// sure: a merge of it was asked of B (stack_held.go's rule). The writer then
+// commits the merge, so B's branch holds A's head, and A is marked: B is
+// marked in that same call, and once you retry it, its next local round
+// runs no Codex role.
+func TestAnUnstackDuringAMergeInProgressKeepsTheLinkAndBRunsWithoutCodex(t *testing.T) {
+	r := newStackRig(t)
+	a, b, aHead, _ := r.stackPair("PR-12640", "PR-12641", "app/credit.rb",
+		map[string]string{"app/credit.rb": twentyRB, "spec/models/credit_twenty_spec.rb": twentySpec}, "spec/models/credit_twenty_spec.rb")
+	writer := len(r.rt.promptsTo("fx-writer"))
+	r.stack(b, a)
+	r.run(4, func() bool { return len(r.rt.promptsTo("fx-writer")) > writer })
+	r.gitOut(r.copyDir, "merge", "--quiet", "--no-commit", "--no-ff", aHead)
+	r.write(r.copyDir, "app/credit.rb", strings.Replace(creditRB, "    0\n", resolvedSum, 1))
+	r.git(r.copyDir, "add", "-A")
+	if got := r.git(r.copyDir, "rev-parse", "--verify", "MERGE_HEAD"); got != aHead {
+		t.Fatalf("MERGE_HEAD %q, want B's merge of A's head %s in progress", got, short(aHead))
+	}
+	r.waitOnYou(b)
+
+	q := r.ask(ReqStack, StackPayload{TaskID: b.ID, Off: true, Surface: "screen"})
+	if q.State != registry.RequestDone || !strings.Contains(q.Result, "it keeps a link to PR-12640's head "+short(aHead)+": if PR-12640 is "+
+		"ever marked never for Codex, PR-12641 is marked too") {
+		t.Fatalf("the unstack: %s %q, want the link to A's head", q.State, q.Result)
+	}
+	if held := readHeld(r.layout.FactoryTaskDir(b.ID)); len(held) != 1 || held[0].On != a.ID || held[0].Head != aHead || held[0].Sure {
+		t.Fatalf("held.json %+v, want A's head %s linked, not sure", held, short(aHead))
+	}
+
+	r.git(r.copyDir, "commit", "--quiet", "--no-edit")
+	if err := r.e.markCodexNever(r.ctx, r.reload(a.ID), "Codex refused round 1 of the local review"); err != nil {
+		t.Fatal(err)
+	}
+	if !r.reload(b.ID).CodexNever {
+		t.Fatal("B, whose branch now holds A's head, is not marked in the call that marked A")
+	}
+
+	rounds := len(r.rv.calls())
+	writer = len(r.rt.promptsTo("fx-writer"))
+	if q := r.ask(ReqRetry, RetryPayload{TaskID: b.ID, Surface: "screen"}); q.State != registry.RequestDone {
+		t.Fatalf("B's retry: %s %q", q.State, q.Result)
+	}
+	r.run(3, func() bool { return len(r.rt.promptsTo("fx-writer")) > writer })
+	for range 3 {
+		r.taskFile(b.ID, proofFile, `{"specs": ["spec/models/credit_twenty_spec.rb"]}`)
+		r.ended(b, "fx-writer")
+		r.run(3, func() bool { return r.reload(b.ID).Stage != "coding" })
+	}
+	r.run(8, func() bool { return len(r.rv.calls()) > rounds })
+	calls := r.rv.calls()
+	if len(calls) == rounds {
+		got := r.reload(b.ID)
+		t.Fatalf("no local round of B's after its mark (B %s at %s waits %q)", got.State, got.Stage, got.WaitsWhat)
+	}
+	for _, c := range calls[rounds:] {
+		if cr := codexRoles(r.cfg, c.Roles); len(cr) > 0 {
+			t.Errorf("round %d of B after the mark runs the Codex roles %v", c.Round, cr)
+		}
 	}
 }

@@ -1,19 +1,25 @@
 package factory
 
 // The code a task's branch holds of other tasks (the review of 6d20cee2,
-// P2): a task stacked on another merges its head, and an unstack, a new
-// stack or the stack's end never takes that code out of the branch. So the
-// factory keeps one record of every task whose head the branch merged,
-// held.json in the task's folder, written when the merge is made (the
-// factory's own merge, a head that holds the stack's base, an unstack that
-// finds the branch holding it) and never removed. A Codex mark of any task
-// in it reaches the task holding its code: at each tick before the tasks
-// are read (markStacked) and at the task's own pass (heldMark), as a stack's
-// does. Whether the branch holds a head is read from its tip in the main
-// clone (refs/heads/<branch>, which the copies share), never from the head
-// the registry recorded, which the coding stage writes only when it passes;
-// one the factory cannot tell is kept as held (Sure false), since the
-// account is at stake.
+// P2): a task stacked on another takes its code (a merge of its head, or a
+// branch started from it), and an unstack, a new stack or the stack's end
+// never takes that code out of the branch. While stack.json names the task
+// below, a Codex mark of it reaches the stacked task through stack.json.
+// When a stack goes (an unstack, or a new stack in place of an ended one),
+// held.json in the task's folder keeps the link, written then by one
+// conservative rule (stackLinks; the review of aa46aa02, the fourth way
+// found for a reading of the branch's state to lose a link): when the task
+// took code of the task below (stackTook: a merge of its head was ever
+// asked, its branch started from one, or the task below moved under it),
+// every head the stack named is a link, sure when the branch's tip in the
+// main clone holds it and not sure otherwise. A link of either kind marks
+// the task with the task below. A link too many costs the task its Codex
+// roles, which run as their Claude fallback; a link lost would let Codex
+// read what it refused, on the operator's account. held.json is never
+// removed. A Codex mark of a task in it reaches the task that holds its
+// code in the call that marks it (markHolders), at each tick before the
+// tasks are read (markStacked) and at the task's own pass (heldMark), as a
+// stack's does.
 
 import (
 	"context"
@@ -26,15 +32,18 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/gitx"
+	"github.com/zhuravel/magnum/internal/textx"
 )
 
 // heldFile is held.json in a task's folder: the tasks whose code its branch
 // holds (heldCode), never removed.
 const heldFile = "held.json"
 
-// heldCode is a task whose head a branch merged: its id and key, the head,
-// whether the factory saw the branch hold it (Sure; false: it could not
-// tell, and keeps the link), and when.
+// heldCode is a link to a head of a task whose code a branch took: its id
+// and key, the head, whether the branch's tip held it when the link was
+// written (Sure; false: it did not, or the factory could not read it, and
+// the link marks the task all the same), and when.
 type heldCode struct {
 	On   int64     `json:"on"`
 	Key  string    `json:"key"`
@@ -71,22 +80,88 @@ func (e *Engine) noteHeld(id int64, h heldCode) error {
 	return writeJSON(filepath.Join(dir, heldFile), held)
 }
 
-// noteStackMerge notes in held.json, sure, the head of the task below a
-// stack (rw.Stack) that task t's head holds once its coding stage checked
-// the merge that rework record rw asked for (mergeProblem): a writer's
-// merge of an older head stays known after the stack's base moved on.
-func (e *Engine) noteStackMerge(ctx context.Context, t registry.Task, rw reworkRecord) error {
-	key := ""
-	if a, err := e.reg.TaskByID(ctx, rw.Stack); err == nil {
-		key = TaskKey(a)
+// stackTook reports whether the task whose folder is dir took code of the
+// task below its stack rec, read from the folder alone (the screen asks it
+// too, and runs no git): a merge of the task below's head was ever asked of
+// it (a merge record that names the stack, rework.json or one set aside:
+// the factory's own merge or a writer's turn), its head was seen holding a
+// base (Merged), its branch started from a base the stack named
+// (base.json), or the stack named more than one base (the task below moved
+// under it). heads are every head of the task below the stack named (named,
+// and the merge records'), oldest first.
+func stackTook(dir string, rec stackRecord) (heads []string, took bool) {
+	heads = rec.named()
+	took = rec.Merged != "" || len(heads) > 1
+	for _, rw := range stackReworks(dir, rec.On) {
+		took = true
+		if rw.BaseSHA != "" && !slices.Contains(heads, rw.BaseSHA) {
+			heads = append(heads, rw.BaseSHA)
+		}
 	}
-	return e.noteHeld(t.ID, heldCode{On: rw.Stack, Key: key, Head: rw.BaseSHA, Sure: true})
+	var start baseRecord
+	if b, err := os.ReadFile(filepath.Join(dir, baseFile)); err == nil && json.Unmarshal(b, &start) == nil && start.Base != "" &&
+		slices.Contains(heads, start.Base) {
+		took = true
+	}
+	return heads, took
+}
+
+// stackReworks are the merge records in dir (rework.json, and those set
+// aside as rework-<k>.json) that name the stack on task on: each a merge of
+// its head asked of the task, the factory's own or its writer's.
+func stackReworks(dir string, on int64) []reworkRecord {
+	names, _ := filepath.Glob(filepath.Join(dir, "rework*.json"))
+	var out []reworkRecord
+	for _, name := range names {
+		var rw reworkRecord
+		if b, err := os.ReadFile(name); err == nil && json.Unmarshal(b, &rw) == nil && rw.Stack == on {
+			out = append(out, rw)
+		}
+	}
+	return out
+}
+
+// stackLinks are the links to the task below that task b's stack rec
+// leaves in held.json as it goes (an unstack, or a new stack in place of an
+// ended one), by the file's one conservative rule: when b took code of the
+// task below (stackTook), when its branch holds a head the stack named, or
+// when the factory cannot read its branch, every head the stack named is a
+// link, Sure when b's branch tip holds it (branchHolds) and not sure
+// otherwise; none when b took nothing.
+func (e *Engine) stackLinks(ctx context.Context, b registry.Task, rec stackRecord) []heldCode {
+	heads, took := stackTook(e.d.Layout.FactoryTaskDir(b.ID), rec)
+	links := make([]heldCode, 0, len(heads))
+	for _, sha := range heads {
+		has, err := e.branchHolds(ctx, b, sha)
+		if err != nil {
+			e.log.Info("a stack's links: the branch cannot be read, so the head is a link", "task", b.ID, "head", short(sha), "err", err)
+		}
+		took = took || has || err != nil
+		links = append(links, heldCode{On: rec.On, Key: rec.Key, Head: sha, Sure: has})
+	}
+	if !took {
+		return nil
+	}
+	return links
+}
+
+// linkWords say what links to the task below (key) task b keeps: "it
+// keeps a link to PR-1's heads abc1234abc12 and def5678def56: if PR-1 is
+// ever marked never for Codex, PR-2 is marked too".
+func linkWords(b registry.Task, key string, heads []string) string {
+	shorts := make([]string, 0, len(heads))
+	for _, sha := range heads {
+		shorts = append(shorts, short(sha))
+	}
+	return fmt.Sprintf("it keeps a link to %s's %s %s: if %s is ever marked never for Codex, %s is marked too", key,
+		textx.Plural(len(heads), "head", "heads"), andList(shorts), key, TaskKey(b))
 }
 
 // branchHolds reports whether task t's branch holds commit sha: its tip in
 // the main clone of its repository (refs/heads/<branch>, which the copies
-// share), never the head the registry recorded; err when that cannot be
-// told (no branch, no main clone, a read git cannot make).
+// share), never the head the registry recorded; a branch the main clone
+// does not have (none yet) holds nothing; err when that cannot be told (no
+// main clone, a read git cannot make).
 func (e *Engine) branchHolds(ctx context.Context, t registry.Task, sha string) (bool, error) {
 	repo, ok := e.cfg.FactoryRepo(t.Repo)
 	switch {
@@ -95,17 +170,25 @@ func (e *Engine) branchHolds(ctx context.Context, t registry.Task, sha string) (
 	case !ok || repo.MainClone == "" || e.d.Git == nil:
 		return false, errors.New("this factory has no main clone of " + t.Repo + " to read")
 	case t.Branch == "":
-		return false, errors.New(TaskKey(t) + " has no branch")
+		return false, nil
 	}
-	return e.d.Git.IsAncestor(ctx, repo.MainClone, sha, "refs/heads/"+t.Branch)
+	tip, err := e.d.Git.RevParse(ctx, repo.MainClone, "refs/heads/"+t.Branch)
+	switch {
+	case errors.Is(err, gitx.ErrNoSuchRef):
+		return false, nil
+	case err != nil:
+		return false, err
+	}
+	return e.d.Git.IsAncestor(ctx, repo.MainClone, sha, tip)
 }
 
 // codeHeldWhy is why task b holds code of task a, marked never for Codex, by
 // its held.json entry h.
 func codeHeldWhy(b, a registry.Task, h heldCode) string {
 	if !h.Sure {
-		return fmt.Sprintf("%s's branch may hold %s's head %s (the factory could not tell), and %s is marked never for Codex: %s is "+
-			"marked as if it held it", TaskKey(b), TaskKey(a), short(h.Head), TaskKey(a), TaskKey(b))
+		return fmt.Sprintf("%s's branch may hold %s's head %s (its stack took %s's code, and its tip was not seen holding that head), "+
+			"and %s is marked never for Codex: %s is marked as if it held it", TaskKey(b), TaskKey(a), short(h.Head), TaskKey(a),
+			TaskKey(a), TaskKey(b))
 	}
 	return fmt.Sprintf("%s's branch merged %s's head %s, and %s is marked never for Codex: %s holds its code", TaskKey(b), TaskKey(a),
 		short(h.Head), TaskKey(a), TaskKey(b))

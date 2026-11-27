@@ -668,7 +668,7 @@ func TestAnUnstackRestoresTheBaseOrSaysWhatTheBranchKeeps(t *testing.T) {
 	if ref, _ := r.e.upstreamOf(b, repo); ref != r.card(a.ID).Head {
 		t.Fatalf("B starts from %q, want A's head", ref)
 	}
-	if plan, err := UnstackPlan(r.layout, b, false); err != nil || plan != "Unstack PR-12541 from PR-12540: its base is the repository's base again?" {
+	if plan, err := UnstackPlan(r.layout, b); err != nil || plan != "Unstack PR-12541 from PR-12540: its base is the repository's base again?" {
 		t.Fatalf("the unstack's y/N before a merge: %q, %v", plan, err)
 	}
 	q := r.ask(ReqStack, StackPayload{TaskID: b.ID, Off: true, Surface: "screen"})
@@ -687,12 +687,13 @@ func TestAnUnstackRestoresTheBaseOrSaysWhatTheBranchKeeps(t *testing.T) {
 		map[string]string{"app/notes.rb": noteRB, "spec/models/notes_spec.rb": noteSpec}, "spec/models/notes_spec.rb")
 	r2.stack(b2, a2)
 	r2.toStackedCard(b2)
-	if plan, err := UnstackPlan(r2.layout, r2.reload(b2.ID), false); err != nil ||
-		!strings.Contains(plan, "PR-12543 keeps PR-12542's changes, which its branch merged: its PR would carry both, and the factory reverts nothing?") {
+	if plan, err := UnstackPlan(r2.layout, r2.reload(b2.ID)); err != nil || !strings.HasSuffix(plan, "it keeps a link to PR-12542's head "+
+		short(aHead)+": if PR-12542 is ever marked never for Codex, PR-12543 is marked too; PR-12542's changes that its branch merged stay: "+
+		"its PR would carry both, and the factory reverts nothing?") {
 		t.Fatalf("the unstack's y/N after a merge: %q, %v", plan, err)
 	}
 	q = r2.ask(ReqStack, StackPayload{TaskID: b2.ID, Off: true, Surface: "screen"})
-	if q.State != registry.RequestDone || !strings.Contains(q.Result, "it keeps PR-12542's changes (its head "+short(aHead)+"), which its branch merged, so its PR would carry both") {
+	if q.State != registry.RequestDone || !strings.Contains(q.Result, "its branch holds PR-12542's head "+short(aHead)+", so its PR would carry both") {
 		t.Fatalf("the unstack after a merge: %s %q", q.State, q.Result)
 	}
 	if u, ok := readUnstacked(r2.layout.FactoryTaskDir(b2.ID)); !ok || u.Kept != aHead || u.Key != "PR-12542" {
@@ -708,9 +709,10 @@ func TestAnUnstackRestoresTheBaseOrSaysWhatTheBranchKeeps(t *testing.T) {
 // An unstack while the stacked task's writer is in its turn to merge the
 // task below's head is refused, with words, until that turn ends, and the
 // card's s says the same and offers no y/N: the merge under way decides
-// what B's branch keeps. Once B waits on you with that merge not made, the
-// unstack takes: B's base is the repository's again, the merge record is
-// set aside, and no later turn of B's writer is sent to merge A's head.
+// what B's branch keeps. Once B waits on you, the unstack takes: B's base is
+// the repository's again, the merge record is set aside, no later turn of
+// B's writer is sent to merge A's head, and B keeps a link to A's head (a
+// merge of it was asked: stack_held.go), not sure.
 func TestAnUnstackWaitsForTheStackMergeTurnThenAsksForTheMergeNoMore(t *testing.T) {
 	r := newStackRig(t)
 	a, b, aHead, _ := r.stackPair("PR-12592", "PR-12593", "app/credit.rb",
@@ -724,7 +726,7 @@ func TestAnUnstackWaitsForTheStackMergeTurnThenAsksForTheMergeNoMore(t *testing.
 		t.Fatalf("B %s at %s: want its writer's turn to merge A's head", got.State, got.Stage)
 	}
 	const refused = "PR-12593 is back at its writer to merge PR-12592's head "
-	if _, err := UnstackPlan(r.layout, r.reload(b.ID), false); err == nil || !strings.HasPrefix(err.Error(), refused+short(aHead)) {
+	if _, err := UnstackPlan(r.layout, r.reload(b.ID)); err == nil || !strings.HasPrefix(err.Error(), refused+short(aHead)) {
 		t.Fatalf("the unstack's y/N during the merge turn: %v, want it refused", err)
 	}
 	q := r.ask(ReqStack, StackPayload{TaskID: b.ID, Off: true, Surface: "screen"})
@@ -743,14 +745,18 @@ func TestAnUnstackWaitsForTheStackMergeTurnThenAsksForTheMergeNoMore(t *testing.
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if plan, err := UnstackPlan(r.layout, r.reload(b.ID), false); err != nil ||
+	if plan, err := UnstackPlan(r.layout, r.reload(b.ID)); err != nil ||
 		!strings.Contains(plan, "its writer is not asked again to merge PR-12592's head "+short(aHead)) {
 		t.Fatalf("the unstack's y/N once B waits on you: %q, %v", plan, err)
 	}
 	q = r.ask(ReqStack, StackPayload{TaskID: b.ID, Off: true, Surface: "screen"})
 	if q.State != registry.RequestDone || q.Result != "PR-12593 is unstacked from PR-12592: its base is the repository's base again, and its "+
-		"writer is not asked again to merge PR-12592's head "+short(aHead) {
+		"writer is not asked again to merge PR-12592's head "+short(aHead)+"; it keeps a link to PR-12592's head "+short(aHead)+": if "+
+		"PR-12592 is ever marked never for Codex, PR-12593 is marked too" {
 		t.Fatalf("the unstack once B waits on you: %s %q", q.State, q.Result)
+	}
+	if held := readHeld(r.layout.FactoryTaskDir(b.ID)); len(held) != 1 || held[0].Head != aHead || held[0].Sure {
+		t.Fatalf("held.json %+v, want A's head %s linked, not sure", held, short(aHead))
 	}
 	if _, ok := readRework(r.layout.FactoryTaskDir(b.ID)); ok {
 		t.Fatal("rework.json stayed: the merge of A's head is still asked for")

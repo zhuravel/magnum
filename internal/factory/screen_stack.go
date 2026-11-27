@@ -26,11 +26,7 @@ func (s *screen) stackCard(t registry.Task) (ask string, on int64, line, no stri
 	rec, ok := readStack(dir)
 	if ok && rec.Ended == nil {
 		line = s.stackLineOf(t, rec)
-		merged := rec.Merged != ""
-		if rw, ok := readRework(dir); ok && rw.Stack == rec.On && rw.Kind == reworkStackMerged {
-			merged = true // the factory's own merge of its base, made: the branch keeps it
-		}
-		ask, err := UnstackPlan(s.l, t, merged)
+		ask, err := UnstackPlan(s.l, t)
 		if err != nil {
 			return "", 0, line, err.Error()
 		}

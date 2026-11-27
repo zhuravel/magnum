@@ -56,8 +56,12 @@ package factory
 // retargeted it itself (A's branch deleted), the stack line out of its body
 // in an edit of the body alone (dropStackLine); then its merge of the base
 // queued as a merge-only fix loop (followStacks). An
-// unstack before any merge leaves no trace; after one, B keeps A's merged
-// commits, and the factory reverts nothing (unstacked.json says so).
+// unstack of a B that took nothing of A's leaves no trace; once a merge of
+// A's head was asked of B (or B's branch started from one, or A moved under
+// it), B keeps a link to every head of A's the stack named (held.json,
+// stack_held.go's one conservative rule), and whatever B's branch merged
+// stays: the factory reverts nothing (unstacked.json says so when B's
+// branch holds a head of A's).
 
 import (
 	"cmp"
@@ -405,14 +409,12 @@ func StackPlan(ctx context.Context, reg *registry.Registry, l paths.Layout, b, a
 
 // UnstackPlan is the y/N of undoing task b's stack in layout l, or why not
 // (none, b published: its PR's base is GitHub's, or b back at its writer
-// to merge its base, its turn not ended: the merge under way decides what
-// b's branch keeps, so the unstack waits for it). merged says whether b's
-// branch holds its base already (the merge made, or b started from it), as
-// b's held.json does when it names the task below: b then keeps those
-// commits, and its PR would carry both changes. A
-// writer's merge of the base asked for and not made, its turn ended (b
-// waits on you), is asked for no more.
-func UnstackPlan(l paths.Layout, b registry.Task, merged bool) (string, error) {
+// to merge its base, its turn not ended: the unstack waits for that turn).
+// A writer's merge of the base asked for, its turn ended (b waits on you),
+// is asked for no more. When b took code of the task below (stackTook,
+// read from b's folder: the screen runs no git), the y/N says the links
+// the unstack keeps (stack_held.go) and that what b's branch merged stays.
+func UnstackPlan(l paths.Layout, b registry.Task) (string, error) {
 	dir := l.FactoryTaskDir(b.ID)
 	rec, ok := readStack(dir)
 	switch {
@@ -423,25 +425,19 @@ func UnstackPlan(l paths.Layout, b registry.Task, merged bool) (string, error) {
 			b.PRNumber)
 	}
 	kb := TaskKey(b)
-	if slices.ContainsFunc(readHeld(dir), func(h heldCode) bool { return h.On == rec.On && h.Sure }) {
-		merged = true // stack_held.go: its branch merged the task below's head (the factory's own merge, or one its head held)
-	}
+	q := fmt.Sprintf("Unstack %s from %s: its base is the repository's base again", kb, rec.Key)
 	if rw, ok := pendingStackMerge(dir, rec); ok {
-		switch {
-		case isLive(b):
+		if isLive(b) {
 			return "", fmt.Errorf("%s is back at its writer to merge %s's head %s, as its stack asked: unstack it once that merge passed "+
 				"%s's checks (%s then keeps %s's changes) or %s waits on you", kb, rec.Key, short(rw.BaseSHA), kb, kb, rec.Key, kb)
-		case !merged: // what the turn that ended left is git's to say, which the screen does not run: the y/N names both
-			return fmt.Sprintf("Unstack %s from %s: its base is the repository's base again, and its writer is not asked again to merge "+
-				"%s's head %s (a merge of it its branch holds already stays: its PR would carry both, and the factory reverts nothing)?", kb,
-				rec.Key, rec.Key, short(rw.BaseSHA)), nil
 		}
+		q += fmt.Sprintf(", and its writer is not asked again to merge %s's head %s", rec.Key, short(rw.BaseSHA))
 	}
-	if merged || rec.Merged != "" {
-		return fmt.Sprintf("Unstack %s from %s: %s keeps %s's changes, which its branch merged: its PR would carry both, and the factory "+
-			"reverts nothing?", kb, rec.Key, kb, rec.Key), nil
+	if heads, took := stackTook(dir, rec); took {
+		q += fmt.Sprintf("; %s; %s's changes that its branch merged stay: its PR would carry both, and the factory reverts nothing",
+			linkWords(b, rec.Key, heads), rec.Key)
 	}
-	return fmt.Sprintf("Unstack %s from %s: its base is the repository's base again?", kb, rec.Key), nil
+	return q + "?", nil
 }
 
 // stackRequest answers a ReqStack: the stack, or with Off its undoing.
@@ -475,11 +471,13 @@ func (e *Engine) stackRequest(ctx context.Context, p StackPayload) (string, erro
 	if _, err := e.stackMark(ctx, b, a); err != nil {
 		return "", err
 	}
-	// stack_held.go: an ended stack this one replaces keeps its link in
-	// held.json, as an unstack does; held.json itself is never taken out.
-	if old, ok := readStack(e.d.Layout.FactoryTaskDir(b.ID)); ok && old.Merged != "" {
-		if err := e.noteHeld(b.ID, heldCode{On: old.On, Key: old.Key, Head: old.Merged, Sure: true}); err != nil {
-			return "", err
+	// stack_held.go: an ended stack this one replaces leaves its links in
+	// held.json by the rule an unstack keeps; held.json is never taken out.
+	if old, ok := readStack(e.d.Layout.FactoryTaskDir(b.ID)); ok {
+		for _, h := range e.stackLinks(ctx, b, old) {
+			if err := e.noteHeld(b.ID, h); err != nil {
+				return "", err
+			}
 		}
 	}
 	rec := stackRecord{On: a.ID, Key: TaskKey(a), Branch: a.Branch, Base: head, Stacked: e.now(), Bases: []string{head}}
@@ -600,21 +598,21 @@ func pendingStackMerge(dir string, rec stackRecord) (reworkRecord, bool) {
 
 // unstack undoes task b's stack (the file's comment), with your input
 // recorded: refused for b published or stacked on nothing, and while b's
-// writer is in its turn to merge its base (UnstackPlan). After a merge (b's
-// head holds the base) unstacked.json keeps what b keeps. A merge its
-// writer was sent for and whose turn ended is set aside (consumeRework):
-// no later turn of b's is sent to make it.
+// writer is in its turn to merge its base (UnstackPlan). The links the
+// stack leaves go to held.json first (stackLinks, stack_held.go), and the
+// answer names them; when b's branch tip holds a head of the task below,
+// unstacked.json keeps what b keeps. A merge its writer was sent for and
+// whose turn ended is set aside (consumeRework): no later turn of b's is
+// sent to make it.
 func (e *Engine) unstack(ctx context.Context, b registry.Task, surface string) (string, error) {
+	if _, err := UnstackPlan(e.d.Layout, b); err != nil {
+		return "", err
+	}
 	dir := e.d.Layout.FactoryTaskDir(b.ID)
 	rec, _ := readStack(dir)
 	rw, pending := pendingStackMerge(dir, rec)
-	held := e.unstackHolds(ctx, b, rec, rw, pending)
-	sure, unsure, newest := heldHeads(held)
-	merged := sure != ""
-	if _, err := UnstackPlan(e.d.Layout, b, merged); err != nil {
-		return "", err
-	}
-	for _, h := range held { // stack_held.go: the links that keep a Codex mark of the task below reaching b, before the stack goes
+	links := e.stackLinks(ctx, b, rec)
+	for _, h := range links { // stack_held.go: the links that keep a Codex mark of the task below reaching b, before the stack goes
 		if err := e.noteHeld(b.ID, h); err != nil {
 			return "", err
 		}
@@ -623,24 +621,33 @@ func (e *Engine) unstack(ctx context.Context, b registry.Task, surface string) (
 		return "", err
 	}
 	kb := TaskKey(b)
+	var heads, sure []string
+	for _, h := range links {
+		if heads = append(heads, h.Head); h.Sure {
+			sure = append(sure, h.Head)
+		}
+	}
 	answer := fmt.Sprintf("%s is unstacked from %s: its base is the repository's base again", kb, rec.Key)
-	if merged {
-		if err := writeJSON(filepath.Join(dir, unstackedFile), unstackedRecord{On: rec.On, Key: rec.Key, Kept: newest,
+	if pending {
+		e.consumeRework(b.ID)
+		if !slices.Contains(sure, rw.BaseSHA) {
+			answer += fmt.Sprintf(", and its writer is not asked again to merge %s's head %s", rec.Key, short(rw.BaseSHA))
+		}
+	}
+	if len(heads) > 0 {
+		answer += "; " + linkWords(b, rec.Key, heads)
+	}
+	if len(sure) > 0 {
+		if err := writeJSON(filepath.Join(dir, unstackedFile), unstackedRecord{On: rec.On, Key: rec.Key, Kept: sure[len(sure)-1],
 			At: e.now()}); err != nil {
 			e.log.Warn("record what an unstack keeps", "task", b.ID, "err", err)
 		}
-		answer = fmt.Sprintf("%s is unstacked from %s: it keeps %s's changes (its head %s), which its branch merged, so its PR would carry "+
-			"both; the factory reverts nothing (drop %s, or send %s back with a note, to change that)", kb, rec.Key, rec.Key, sure, rec.Key, kb)
-	}
-	if unsure != "" {
-		answer += fmt.Sprintf("; the factory cannot tell whether its branch holds %s's head %s, so a Codex mark of %s still reaches it", rec.Key,
-			unsure, rec.Key)
-	}
-	if pending {
-		e.consumeRework(b.ID)
-		if !slices.ContainsFunc(held, func(h heldCode) bool { return h.Sure && h.Head == rw.BaseSHA }) {
-			answer += fmt.Sprintf(", and its writer is not asked again to merge %s's head %s", rec.Key, short(rw.BaseSHA))
+		shorts := make([]string, 0, len(sure))
+		for _, sha := range sure {
+			shorts = append(shorts, short(sha))
 		}
+		answer += fmt.Sprintf("; its branch holds %s's %s %s, so its PR would carry both, and the factory reverts nothing (drop %s, or "+
+			"send %s back with a note, to change that)", rec.Key, textx.Plural(len(sure), "head", "heads"), andList(shorts), rec.Key, kb)
 	}
 	if _, err := e.recordInput(ctx, registry.Input{TaskID: b.ID, Kind: registry.InputDecision, Surface: cmp.Or(surface, "cli"), Stage: b.Stage,
 		Text: "unstack from " + rec.Key}); err != nil {
@@ -650,52 +657,6 @@ func (e *Engine) unstack(ctx context.Context, b registry.Task, surface string) (
 	e.atCardAgain(ctx, b, "you unstacked it from "+rec.Key)
 	e.Kick()
 	return answer, nil
-}
-
-// unstackHolds is what stacked task b's branch holds of the task below as
-// its stack rec is undone, of every base the stack ever named (rec.named:
-// an older head of the task below a writer merged before the base moved
-// on, too) and the head a pending merge record of the stack names (rw): the
-// head it merged (rec.Merged) and each one its branch tip holds
-// (branchHolds), Sure; each one it cannot tell, Sure false (the link is
-// kept); none when the branch holds none. Oldest first.
-func (e *Engine) unstackHolds(ctx context.Context, b registry.Task, rec stackRecord, rw reworkRecord, pending bool) []heldCode {
-	heads := rec.named()
-	if pending && rw.BaseSHA != "" && !slices.Contains(heads, rw.BaseSHA) {
-		heads = append(heads, rw.BaseSHA)
-	}
-	var out []heldCode
-	for _, sha := range heads {
-		h := heldCode{On: rec.On, Key: rec.Key, Head: sha}
-		if sha == rec.Merged {
-			h.Sure = true
-			out = append(out, h)
-			continue
-		}
-		switch has, err := e.branchHolds(ctx, b, sha); {
-		case err != nil:
-			out = append(out, h)
-		case has:
-			h.Sure = true
-			out = append(out, h)
-		}
-	}
-	return out
-}
-
-// heldHeads splits held, as unstackHolds found it, into the heads the
-// branch holds for sure and those the factory cannot tell, in words
-// ("abc1234abc12 and def5678def56"), and the newest it holds for sure.
-func heldHeads(held []heldCode) (sure, unsure, newest string) {
-	var s, u []string
-	for _, h := range held {
-		if h.Sure {
-			s, newest = append(s, short(h.Head)), h.Head
-		} else {
-			u = append(u, short(h.Head))
-		}
-	}
-	return strings.Join(s, " and "), strings.Join(u, " and "), newest
 }
 
 // stackPass is the pass of stacked task t, at stage st (index i of its
@@ -848,9 +809,8 @@ func (e *Engine) stackTarget(ctx context.Context, repo config.FactoryRepo, rec s
 	return tip.sha, tip.name, nil
 }
 
-// stackHeld records that stacked task t's head holds target (rec.Merged,
-// and held.json: t holds the code of the task below), and ends the stack
-// whose lower task merged once its head holds the base.
+// stackHeld records that stacked task t's head holds target (rec.Merged),
+// and ends the stack whose lower task merged once its head holds the base.
 func (e *Engine) stackHeld(ctx context.Context, t registry.Task, dir string, rec stackRecord, target string) error {
 	switch {
 	case rec.Ended != nil:
@@ -859,9 +819,6 @@ func (e *Engine) stackHeld(ctx context.Context, t registry.Task, dir string, rec
 	case rec.Merged == target:
 		return nil
 	default:
-		if err := e.noteHeld(t.ID, heldCode{On: rec.On, Key: rec.Key, Head: target, Sure: true}); err != nil {
-			return err
-		}
 		rec.Merged = target
 	}
 	return writeJSON(filepath.Join(dir, stackFile), rec)
@@ -907,11 +864,6 @@ func (e *Engine) mergeBaseInto(ctx context.Context, t registry.Task, c Copy, rep
 	delete(e.stackWaits, t.ID)
 	if len(conflicts) > 0 || merge == "" {
 		return e.stageFailed(ctx, t, e.mergeTheStack(ctx, t, stack, target, name, conflicts, noBot))
-	}
-	if rec, ok := e.stackOf(t.ID); ok && stack > 0 { // stack_held.go: the branch holds the task below's code from now on
-		if err := e.noteHeld(t.ID, heldCode{On: rec.On, Key: rec.Key, Head: target, Sure: true}); err != nil {
-			return err
-		}
 	}
 	rw := reworkRecord{Kind: reworkStackMerged, Base: name, BaseSHA: target, Head: t.HeadSHA, Moved: merge, Stack: stack, At: e.now()}
 	if card, err := ReadReadyCard(e.d.Layout, t.ID); err == nil {

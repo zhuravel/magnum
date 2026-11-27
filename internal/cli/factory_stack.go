@@ -75,7 +75,7 @@ func runFactoryStackCmd(c *Context, dry, off bool, on string, pos []string) int 
 	var a registry.Task
 	var plan string
 	if off {
-		plan, err = factory.UnstackPlan(c.Layout, b, false)
+		plan, err = factory.UnstackPlan(c.Layout, b)
 	} else if a, err = factoryTaskOf(ctx, reg, on); err == nil {
 		plan, err = factory.StackPlan(ctx, reg, c.Layout, b, a)
 	}
