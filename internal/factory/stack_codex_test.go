@@ -300,6 +300,57 @@ func (r *reviewRig) roundStarts(id int64) *localRound {
 	return nil
 }
 
+// stackedRoundHeld takes task B (key kb), stacked on task A (key ka) and
+// merged, through a send back to a local round of its own that runs a Codex
+// role, held in flight (holdRounds: release ends the hold): both tasks, the
+// round, the reviewer's calls before it, and release.
+func (r *readyRig) stackedRoundHeld(ka, kb string) (a, b registry.Task, first *localRound, rounds int, release func()) {
+	r.t.Helper()
+	a, b, _, _ = r.stackPair(ka, kb, "app/notes.rb",
+		map[string]string{"app/notes.rb": noteRB, "spec/models/notes_spec.rb": noteSpec}, "spec/models/notes_spec.rb")
+	r.stack(b, a)
+	r.toStackedCard(b)
+	writer := len(r.rt.promptsTo("fx-writer"))
+	if q := r.decideOn(b.ID, r.card(b.ID), ChoiceSendBack, "scope", "keep the note's class short"); q.State != registry.RequestDone {
+		r.t.Fatalf("B's send back: %s %q", q.State, q.Result)
+	}
+	r.run(3, func() bool { return len(r.rt.promptsTo("fx-writer")) > writer })
+	rounds = len(r.rv.calls())
+	release = r.holdRounds()
+	r.commit(kb+" a shorter note", map[string]string{"app/notes.rb": "class Note\n  # short\nend\n"})
+	r.taskFile(b.ID, proofFile, `{"specs": ["spec/models/notes_spec.rb"]}`)
+	r.ended(b, "fx-writer")
+	first = r.roundStarts(b.ID)
+	if len(codexRoles(r.cfg, first.roles)) == 0 {
+		release()
+		r.t.Fatalf("B's round runs %v, want a Codex role among them", first.roles)
+	}
+	return r.reload(a.ID), r.reload(b.ID), first, rounds, release
+}
+
+// The mark of a task marks at once every task that holds its code, in the
+// same call (markHolders): A's own round refused in its pass, after B's pass
+// of the tick, marks A through markCodexNever, and B, whose round with Codex
+// roles is in flight, is marked and its round cancelled then, with no tick
+// between, never a poll later at the next tick's markStacked.
+func TestAMarkReachesTheTasksThatHoldItsCodeInTheSameCall(t *testing.T) {
+	r := newStackRig(t)
+	a, b, first, _, release := r.stackedRoundHeld("PR-12627", "PR-12628")
+	defer release()
+	if err := r.e.markCodexNever(r.ctx, a, "Codex refused round 1 of the local review"); err != nil {
+		t.Fatal(err)
+	}
+	if !r.reload(b.ID).CodexNever {
+		t.Fatal("B is not marked in the call that marked A")
+	}
+	if !ends(first) {
+		t.Fatal("B's round with Codex roles still runs after the call that marked A")
+	}
+	if evs := r.events(b.ID, "codex_never"); len(evs) != 1 || !strings.Contains(evs[0].Text, "PR-12628 is stacked on PR-12627, which is marked never for Codex") {
+		t.Fatalf("B's codex_never events %+v, want one naming A", evs)
+	}
+}
+
 // A stacked task's local round already in flight with Codex roles is
 // cancelled at the mark it inherits (the review's probe): B merged an
 // unmarked A, its round runs codex-judge and codex-review, A is marked, and
@@ -308,29 +359,12 @@ func (r *reviewRig) roundStarts(id int64) *localRound {
 // after the mark.
 func TestAStackedTasksRoundInFlightIsCancelledAtTheMarkItInherits(t *testing.T) {
 	r := newStackRig(t)
-	a, b, _, _ := r.stackPair("PR-12602", "PR-12603", "app/notes.rb",
-		map[string]string{"app/notes.rb": noteRB, "spec/models/notes_spec.rb": noteSpec}, "spec/models/notes_spec.rb")
-	r.stack(b, a)
-	r.toStackedCard(b)
-	writer := len(r.rt.promptsTo("fx-writer"))
-	if q := r.decideOn(b.ID, r.card(b.ID), ChoiceSendBack, "scope", "keep the note's class short"); q.State != registry.RequestDone {
-		t.Fatalf("B's send back: %s %q", q.State, q.Result)
-	}
-	r.run(3, func() bool { return len(r.rt.promptsTo("fx-writer")) > writer })
-	rounds := len(r.rv.calls())
-	release := r.holdRounds()
+	a, b, first, rounds, release := r.stackedRoundHeld("PR-12602", "PR-12603")
 	defer func() {
 		if release != nil {
 			release()
 		}
 	}()
-	r.commit("PR-12603 a shorter note", map[string]string{"app/notes.rb": "class Note\n  # short\nend\n"})
-	r.taskFile(b.ID, proofFile, `{"specs": ["spec/models/notes_spec.rb"]}`)
-	r.ended(b, "fx-writer")
-	first := r.roundStarts(b.ID)
-	if len(codexRoles(r.cfg, first.roles)) == 0 {
-		t.Fatalf("B's round runs %v, want a Codex role among them", first.roles)
-	}
 
 	if err := r.reg.TransitionTask(r.ctx, a.ID, nil, "", func(u *registry.TaskUpdate) { u.Set("codex_never", true) }); err != nil {
 		t.Fatal(err)

@@ -1817,7 +1817,8 @@ func endedText(sum ReviewSummary) string {
 // round, why), with a codex_never event; a task marked already is left. The
 // task's local round in flight that runs a Codex role is cancelled at the
 // mark (cancelCodexRound), whatever the mark's source: the task's own
-// refusal or flagged PR, or a task whose code it holds (stack.go).
+// refusal or flagged PR, or a task whose code it holds (stack.go); and every
+// task that holds its code is marked at once (markHolders, stack_held.go).
 func (e *Engine) markCodexNever(ctx context.Context, t registry.Task, why string) error {
 	if t.CodexNever {
 		return nil
@@ -1830,6 +1831,7 @@ func (e *Engine) markCodexNever(ctx context.Context, t registry.Task, why string
 	}
 	e.event(ctx, t.ID, "codex_never", registry.PhaseInfo, why+"; Codex never works on "+TaskKey(t)+" again")
 	e.cancelCodexRound(ctx, t, why)
+	e.markHolders(ctx, t)
 	return nil
 }
 

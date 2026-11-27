@@ -528,8 +528,7 @@ func (e *Engine) stackMark(ctx context.Context, b, a registry.Task) (marked bool
 	if !a.CodexNever || b.CodexNever {
 		return false, nil
 	}
-	return true, e.inheritMark(ctx, b, fmt.Sprintf("%s is stacked on %s, which is marked never for Codex: %s holds its code", TaskKey(b),
-		TaskKey(a), TaskKey(b)))
+	return true, e.inheritMark(ctx, b, stackedWhy(b, a))
 }
 
 // inheritMark marks task b never for Codex because it holds the code of a

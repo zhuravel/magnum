@@ -111,6 +111,54 @@ func codeHeldWhy(b, a registry.Task, h heldCode) string {
 		short(h.Head), TaskKey(a), TaskKey(b))
 }
 
+// holdsWhy is why task b holds the code of task a, which is marked never
+// for Codex: stacked on it (stack.json, ended or not), or its branch merged
+// a head of a's (held.json); "" for neither.
+func (e *Engine) holdsWhy(b, a registry.Task) string {
+	dir := e.d.Layout.FactoryTaskDir(b.ID)
+	if rec, ok := readStack(dir); ok && rec.On == a.ID {
+		return stackedWhy(b, a)
+	}
+	for _, h := range readHeld(dir) {
+		if h.On == a.ID {
+			return codeHeldWhy(b, a, h)
+		}
+	}
+	return ""
+}
+
+// stackedWhy is why task b, stacked on task a, which is marked never for
+// Codex, is marked too.
+func stackedWhy(b, a registry.Task) string {
+	return fmt.Sprintf("%s is stacked on %s, which is marked never for Codex: %s holds its code", TaskKey(b), TaskKey(a), TaskKey(b))
+}
+
+// markHolders marks at once, through inheritMark, every task not marked
+// that holds the code of task a, which markCodexNever just marked (holdsWhy:
+// stacked on it, or its branch merged a head of a's), in any state: their
+// local rounds in flight with a Codex role are cancelled and their agents
+// stages' runs dropped in the same call, so none runs on with Codex until
+// the next tick's markStacked (up to a poll later, when a is marked in its
+// own pass after theirs). A read that fails is left to that tick.
+func (e *Engine) markHolders(ctx context.Context, a registry.Task) {
+	tasks, err := e.reg.Tasks(ctx)
+	if err != nil {
+		e.log.Warn("codex flag: read the tasks that hold a marked task's code; the next tick marks them", "task", a.ID, "err", err)
+		return
+	}
+	a.CodexNever = true
+	for _, b := range tasks {
+		if b.CodexNever || b.ID == a.ID {
+			continue
+		}
+		if why := e.holdsWhy(b, a); why != "" {
+			if err := e.inheritMark(ctx, b, why); err != nil {
+				e.log.Warn("codex flag: mark a task that holds a marked task's code; the next tick tries again", "task", b.ID, "err", err)
+			}
+		}
+	}
+}
+
 // heldMark marks task t never for Codex when a task whose code its branch
 // holds (held.json) is marked (inheritMark), at t's pass before its stage
 // runs: a mark since the tick's codexPass reaches it there, stacked or not;
