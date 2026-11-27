@@ -2103,7 +2103,7 @@ ends (each tick looks again, for a post to retry or a PR that changed), only whe
   Details: at the next poll, then 2, 4 and 8 polls after the last try and so on, never more than 30 minutes
   after it, until a read works or the head or base branch moves (the daemon keeps these tries in memory; after
   a restart, its first poll of each repository tries again every open PR whose list it keeps cut at the PR's
-  head with no whole list of that head). A failed read of a head whose whole list Magnum keeps
+  head). A failed read of a head whose whole list Magnum keeps
   (against the same base of the PR's last sync, GitHub's count or first 100 changed) keeps that list while it holds every path
   the Details list and at least their count of files, never the cut one. A standing approval is held to this gate again when the PR is retargeted to another base branch, and
   withdrawn when it refuses (until the head's file list was read against the base branch the PR now names,

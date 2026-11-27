@@ -47,8 +47,7 @@ type wholeKey struct {
 // and a new head or base branch end it. A daemon restart forgets it, and
 // the first poll of each repository after the start puts it back
 // (seedWholeRetry): every open PR whose registry list is cut at its head
-// with no record of that head read whole is tried again at once, its
-// backoff starting over.
+// is tried again at once, its backoff starting over.
 type wholeRetry struct {
 	head, base string
 	fails      int
@@ -69,14 +68,17 @@ func (r *wholeRetry) dueAt(now time.Time) bool {
 // (Engine.wholeRetry) on the first poll of repo since the daemon started
 // (Engine.wholeSeeded), when a restart emptied them: every open PR of
 // stored, the poll's rows, whose list in the registry (pr_files) is cut at
-// the row's head with no record of that head read whole against its base
-// branch (keptWhole) is due at this poll (fails 0). So a read that failed
-// before the restart is not left until the PR moves. One registry query
-// for the repository's lists (PRsWithFiles) and a read of the record of
-// each cut one; the poll's file calls (maxFileCallsPerRepo) bound the
-// reads, and a PR past GitHub's cap or whose Details list it whole ends its
-// try at its Details (withRESTFiles). A query that fails seeds nothing and
-// is tried at the next poll.
+// the row's head is due at this poll (fails 0). So a read that failed
+// before the restart is not left until the PR moves, whether or not a
+// record of the head was read whole before it (one that no longer serves,
+// after a sync of the base or a count that moved, is what left the list
+// cut). Every such PR is seeded: at its Details read, a record that still
+// serves is served without a call (withWholeFiles, a list GitHub cut at
+// its cap among them), a PR past GitHub's cap or whose Details list it
+// whole ends its try (withRESTFiles), and the others are read. One
+// registry query for the repository's lists (PRsWithFiles); the poll's
+// file calls (maxFileCallsPerRepo) bound the reads. A query that fails
+// seeds nothing and is tried at the next poll.
 func (e *Engine) seedWholeRetry(ctx context.Context, repo store.Repo, stored []store.PR) {
 	if e.wholeSeeded[repo.ID] {
 		return
@@ -97,15 +99,9 @@ func (e *Engine) seedWholeRetry(ctx context.Context, repo store.Repo, stored []s
 		}
 	}
 	for _, pr := range stored {
-		f, ok := cut[pr.ID]
-		if !ok || pr.GHState != store.GHOpen || f.HeadSHA != pr.HeadSHA {
-			continue
+		if f, ok := cut[pr.ID]; ok && pr.GHState == store.GHOpen && f.HeadSHA == pr.HeadSHA {
+			e.retryWhole(wholeKey{repo.FullName(), pr.Number}, pr.HeadSHA, deref(pr.BaseRef))
 		}
-		base := deref(pr.BaseRef)
-		if _, whole := e.keptWhole(ctx, pr.ID, pr.HeadSHA, base); whole {
-			continue
-		}
-		e.retryWhole(wholeKey{repo.FullName(), pr.Number}, pr.HeadSHA, base)
 	}
 }
 

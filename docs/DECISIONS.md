@@ -21040,9 +21040,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
     memory alone, so a read that failed before a restart (the epoch poll's, say) left the list cut until the
     PR moved; the review's probe: a 502, a restart, six polls with no read. Now the first poll of each
     repository after the daemon starts (`Engine.wholeSeeded`) puts every open PR whose `pr_files` is cut at the
-    row's head, with no record of that head read whole against its base branch (`keptWhole`), into the retry
-    set as due (fails 0): `seedWholeRetry`, one registry query per repository (`PRsWithFiles`) and a read of
-    the record of each cut one. Their Details join the poll's one batch, and the 60 file calls bound the
+    row's head into the retry set as due (fails 0): `seedWholeRetry`, one registry query per repository
+    (`PRsWithFiles`; as first landed it skipped a head with a whole record, see fix round 3). Their Details join the poll's one batch, and the 60 file calls bound the
     reads (one that does not fit waits for the next poll); a PR past GitHub's cap, or one whose Details now
     list it whole, ends its try at its Details. A failed query seeds nothing and is tried at the next poll.
     Live, 13 open PRs keep a cut list: each costs a place in a Details batch and one whole read per restart.
@@ -21070,6 +21069,13 @@ skill versions); people add theirs to the sections before it, at the end of the 
     against the same base the Details count 128 with the same first 100; a kept list of 127 files, and one of
     127 files with a rename (128 paths), is no list of the head, and a failed read leaves the cut 100 and
     `too_many_files`. Test only.
+  - The restart seed takes every open cut list at the row's head (the review of c12596a0, P3-2): it skipped a
+    head with a whole record (`keptWhole`), so a record that no longer serves (the base synced and the count
+    grew, the read failed, the cut list stored) left the head `too_many_files` after a restart until the PR
+    moved (the review's probe: 6 polls, no read). It now seeds them all, the simpler of the two fixes the
+    review named: at the Details read a record that still serves is served without a call (`withWholeFiles`,
+    a list GitHub cut at its cap among them), so seeding it costs only its place in the Details batch, and
+    the record read per cut list goes. Test, failing first: TestARestartReadsAgainAListWhoseKeptRecordNoLongerServes.
 
 ## The factory (2026-11-03)
 

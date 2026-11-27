@@ -979,6 +979,40 @@ func TestAWholeReadARestartForgotIsReadAgain(t *testing.T) {
 	wantWholeList(t, h, files)
 }
 
+// The restart's seed takes a cut list whose head was read whole before
+// too: the base synced and GitHub's count grew to 128, the read failed, and
+// the registry keeps the Details' cut 100 beside a record of 127 that no
+// longer serves. After a restart, the first poll reads the list again and
+// it is whole, never left cut until the PR moves.
+func TestARestartReadsAgainAListWhoseKeptRecordNoLongerServes(t *testing.T) {
+	h, wg := wholeHarness(t)
+	files := bigList(127, nil)
+	wg.setWhole(2, files)
+	h.open(prSpec{n: 1, head: "base1"}, cutSpec("b1", files))
+	h.tick()
+	wantWholeList(t, h, files)
+	grown := append(slices.Clone(files), "app/models/m999.rb")
+	wg.setWhole(2, grown)
+	wg.failNext(2, errors.New("github list files: HTTP 502"))
+	h.gh.mu.Lock()
+	h.gh.baseOid = "base-sync-2"
+	h.gh.mu.Unlock()
+	h.advance(time.Minute)
+	h.open(prSpec{n: 1, head: "base1"}, cutSpec("b1", grown))
+	h.tick()
+	if f, ok, err := h.st.PRFilesOf(h.ctx, h.pr(2).ID); err != nil || !ok || !f.Truncated {
+		t.Fatalf("#2's list = %d paths, cut %v (%v, %v): want it cut after the failed read", len(f.Paths), f.Truncated, ok, err)
+	}
+	h.e = New(h.d)
+	h.startup()
+	h.advance(time.Minute)
+	h.tick()
+	if got := wg.readsOf(2); len(got) != 3 {
+		t.Fatalf("whole reads = %q, want one more at the first poll after the restart", got)
+	}
+	wantWholeList(t, h, grown)
+}
+
 // A whole read that fails spends the rest of the poll's file calls: the
 // poll asks a GitHub that just failed nothing more, and the next PR's read
 // waits for the next poll, which reads both.
