@@ -247,6 +247,40 @@ func TestFactoryHomeWithAHeldPlanAt140(t *testing.T) {
 	checkFactoryFrame(t, "held-140.txt", h.view(), 140)
 }
 
+// A row has one mark, the most pressing of what it has: E's plan held and
+// f refused on one row show the refusal; a new action started on that row
+// takes the place of what the last one left, so it shows sending, never
+// the old refusal.
+func TestARowShowsItsMostPressingMarkAndANewActionReplacesTheOld(t *testing.T) {
+	h := testStaged(t, 200, 40)
+	h.planHeldOn("PR-12320")
+	h.act.fixErr, h.act.fixRefuse = errors.New("example/talkable#4530: a fix loop runs on it"), true
+	h.selectRow("PR-12320")
+	h.press("f", "y", "j")
+	line := h.rowLineOf("PR-12320")
+	mustContain(t, line, "fix refused "+h.clock.at.Format("15:04"))
+	mustNotContain(t, line, "plan ready")
+	if len(h.m.bar.held) != 1 {
+		t.Fatalf("the held plan is gone: %+v", h.m.bar.held)
+	}
+
+	n := testStaged(t, 200, 40)
+	n.act.fixErr, n.act.fixRefuse = errors.New("example/talkable#4530: a fix loop runs on it"), true
+	n.press("g")
+	n.selectRow("PR-12320")
+	n.press("f", "y", "j")
+	mustContain(t, n.rowLineOf("PR-12320"), "fix refused")
+	n.act.fixErr = nil
+	n.press("k", "f")
+	next, fix := n.m.Update(keyMsg("y"))
+	n.m = next.(factoryModel)
+	line = n.rowLineOf("PR-12320")
+	mustContain(t, line, "sending fix 0:00")
+	mustNotContain(t, line, "refused")
+	n.run(fix)
+	mustNotContain(t, n.rowLineOf("PR-12320"), "refused")
+}
+
 // pendingPlan is a plan's dry run magnum's daemon has not answered within
 // the wait: request 812, pending, and no question.
 func pendingPlan() ActionResult {

@@ -123,7 +123,8 @@ type fakeFactoryActions struct {
 	ciPlans   []string          // the PRs FixCIPlan was asked for
 	ciFixes   []string          // the CI fixes FixCI started (ciFixCall: the PR and its binding)
 	ciPlanErr error             // FixCIPlan's refusal, when set
-	fixErr    error             // Fix's refusal, when set (the call is recorded all the same)
+	fixErr    error             // Fix's failure, when set (the call is recorded all the same)
+	fixRefuse bool              // fixErr is the daemon's own answer: Fix says it was refused
 	// planPending makes MergeParentPlan's and FixCIPlan's dry run one
 	// magnum's daemon has not answered within the wait: request 812, still
 	// pending, no question.
@@ -278,7 +279,7 @@ func (a *fakeFactoryActions) Fix(_ context.Context, ref string) (ActionResult, e
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.fixes = append(a.fixes, ref)
-	return ActionResult{Text: "fix queued for " + ref}, a.fixErr
+	return ActionResult{Text: "fix queued for " + ref, Refused: a.fixErr != nil && a.fixRefuse}, a.fixErr
 }
 
 func (a *fakeFactoryActions) FixOff(_ context.Context, ref string, off bool) (ActionResult, error) {
