@@ -78,7 +78,9 @@ blanket `golangci-lint run --fix` (errorlint's fix breaks `internal/pipeline/res
 linters are in `make test` (`make lint-ratchet`, about a second): `--new-from-rev` reports a gocyclo or
 nestif hit only where a change touched the func or if line, so the gate lints them over the whole tree. A
 function your change pushes past a threshold fails the gate: split it, never add it to `.golangci.yml`'s
-ratchet, whose names only shrink.
+ratchet, whose names only shrink. A golangci-lint run waits for another one on the machine instead of
+failing (`run.allow-serial-runners`; it takes no gate lock, so `make lint-ratchet` waits for it, never the
+other way round).
 
 Run `make test-race PKGS=…` on the packages you touched before `make test`. It passes `-timeout 30m`
 (a `-timeout` in `TESTFLAGS` overrides it), since go test's 10-minute default is not enough, and turns

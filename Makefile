@@ -96,7 +96,9 @@ check-private:
 	scripts/check-logins.sh
 
 ## lint: golangci-lint with .golangci.yml (the version mise.toml pins); not part of `test` until the backlog is cleared
-## (its complexity linters are, through lint-ratchet)
+## (its complexity linters are, through lint-ratchet). It takes no GATE_LOCK: golangci-lint waits for another run of its
+## own on the machine (.golangci.yml's run.allow-serial-runners), so lint-ratchet, which holds GATE_LOCK, waits for a
+## lint here and a lint here never waits for a gate
 lint:
 	$(GOLANGCI_LINT) run ./...
 

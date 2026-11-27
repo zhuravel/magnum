@@ -20975,6 +20975,28 @@ skill versions); people add theirs to the sections before it, at the end of the 
     follows (`CommentOptions.Hold` and `Self`, `CommentOutcome.Notes`, `CommentPart.Fix`, `Posted.Fix`, the
     markers' docs). No migration, no new key.
 
+- **A golangci-lint run waits for another one on the machine instead of failing the gate** (2026-11-27,
+  after at least eight `make test` runs died at lint-ratchet in a day, each rerun green and each costing up
+  to an hour of the gate queue). golangci-lint takes `golangci-lint.lock` in `os.TempDir()` and, by default,
+  gives up after 5 seconds with "parallel golangci-lint is running". `make lint` (minutes) holds it outside
+  the gate lock, so any `make test` whose lint-ratchet (about a second) started meanwhile failed; a rerun
+  waited for the gate lock again. `.golangci.yml` now sets `run.allow-serial-runners: true` (golangci-lint
+  v2's key, in its configuration file reference, "Allow multiple golangci-lint instances running, but
+  serialize them around a lock"; `golangci-lint config verify` accepts it at the pinned 2.15.0 and rejects a
+  misspelled one): a run then waits for the lock without a limit (it tries again each second). The key is in
+  the file, so it holds whatever `GOLANGCI_LINT` a caller passes, including the `... #` form builders use for
+  `--new-from-rev`. No deadlock: lint-ratchet holds the gate lock while it waits for golangci-lint's lock,
+  but `make lint` and `make lint-fix` never take the gate lock, so no run holds golangci-lint's lock while it
+  waits for the gate lock, and no cycle can form. CI is unchanged: each job has a runner of its own, so its
+  golangci-lint finds no other run. Rejected: `allow-parallel-runners` (no lock at all: two full runs would
+  each use every CPU, which is what the lock is for), a retry loop in the Makefile (it would only guess the
+  other run's length), and `make lint` under the gate lock (a lint of minutes would hold every other
+  checkout's gate). Proved on a live machine: with the key off, a full lint (`--new-from-rev`) and a
+  lint-ratchet started 3 seconds later both ended "parallel golangci-lint is running" (exit 3), as another
+  checkout's lint held the lock; with it on, the ratchet waited for the full lint and both ended 0. Not
+  tested in Go: a golangci-lint setting has no Go test, and a test of the lock would race other checkouts'
+  runs. README and AGENTS.md's Gate section follow. No migration, no new dependency.
+
 ## The factory (2026-11-03)
 
 `magnum factory` and its first milestone (1a); the design is
