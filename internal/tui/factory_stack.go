@@ -27,7 +27,11 @@ func (m *factoryModel) askStack(c TaskCard) tea.Cmd {
 	}
 	task, act, on := m.task, m.act, c.StackOn
 	was := m.bar.asking
-	cmd := m.ask(&factoryFollow{kind: followTask, task: task}, c.Stack,
+	noun := "stack"
+	if on == 0 {
+		noun = "unstack"
+	}
+	cmd := m.ask(&factoryFollow{kind: followTask, task: task}, onRow(task, noun), c.Stack,
 		func(ctx context.Context) (ActionResult, error) { return act.Stack(ctx, task, on, on == 0) })
 	if was == nil && m.bar.asking != nil {
 		m.bar.asking.wrap = true

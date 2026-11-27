@@ -19,6 +19,17 @@ version: "2"
 run:
   timeout: 10m
   tests: true
+  # A run waits for another golangci-lint run on this machine instead of failing. golangci-lint takes a lock
+  # file (golangci-lint.lock in os.TempDir()) and, by default, gives up after 5 seconds with "parallel
+  # golangci-lint is running": with many checkouts here, a `make test` died at lint-ratchet (a second of work)
+  # whenever another checkout's `make lint` (minutes) held it, and each rerun waited for the gate lock again.
+  # allow-serial-runners (golangci-lint v2, "run" in the configuration file's reference) waits without a limit,
+  # whatever command line a caller passes in $(GOLANGCI_LINT), since it is read from this file. The wait cannot
+  # deadlock the gate: `make lint-ratchet` holds the gate lock while it waits for this lock, but `make lint` and
+  # `make lint-fix` never take the gate lock, so nothing holds this lock while it waits for the gate lock.
+  # Not allow-parallel-runners: two runs at once would each use every CPU. CI is not changed by this: each job
+  # runs on a machine of its own, so its golangci-lint finds no other run.
+  allow-serial-runners: true
   # concurrency defaults to the CPU count; lower it on a loaded machine with --concurrency.
 
 issues:

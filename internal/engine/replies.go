@@ -106,12 +106,15 @@ func (e *Engine) ownLogins(ctx context.Context, w config.Watch, pr store.PR) []s
 // App, config.Config.FixerLogins) counts as the author's would: it answers
 // magnum for the author, though GitHub gives an App no association with
 // the repository; its remark anywhere else counts for nothing. A Remark
-// carries no comment text, so the App's chat comment (`magnum comment`,
-// postreview.CommentMarker) cannot be told from its fix reply here: in
-// another reviewer's thread or on the conversation it counts for nothing,
-// and in one of own's threads it would start a reply round, which is why
-// magnum comment refuses to post in a thread magnum's review started.
-// Nil when the Details carry no timeline.
+// carries no comment text, so the App's chat comment (`magnum comment`)
+// cannot be told from its fix reply here: in another reviewer's thread or
+// on the conversation it counts for nothing, and in one of own's threads
+// it starts a reply round, which is what it is for: on the operator's own
+// PR magnum comment signs its reply there with postreview.FixReplyMarker,
+// the author's answer the operator approved, and refuses it while a fix
+// runs on the PR; on a colleague's PR it refuses the reply there, since
+// this poll would take it as the colleague's. Nil when the Details carry
+// no timeline.
 func repliesOf(d github.PRDetails, own, fixers []string) []store.Reply {
 	if d.Remarks == nil {
 		return nil

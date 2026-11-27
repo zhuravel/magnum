@@ -22,7 +22,11 @@ func (a *fakeFactoryActions) StagingPlan(_ context.Context, ref string, envs []s
 	defer a.mu.Unlock()
 	a.stagingPlans = append(a.stagingPlans, ref+" "+strings.Join(envs, ","))
 	if a.stagingPlanErr != nil {
-		return ActionResult{Text: "dry run"}, a.stagingPlanErr
+		res := ActionResult{Text: "dry run"}
+		if a.stagingRefused { // the daemon's own answer: its request failed
+			res.Requests = []Request{{ID: 9, Kind: "staging_deploy", State: RequestFailed, Result: a.stagingPlanErr.Error()}}
+		}
+		return res, a.stagingPlanErr
 	}
 	ask := a.stagingAsk
 	if ask == "" {
@@ -87,8 +91,9 @@ const stagedDeploy = "example/talkable#4530 void at abcdef1234 seen db/migrate/1
 // of the row's envs, each with its state; enter with none chosen says to
 // choose one first; 1 and enter ask the daemon's plan of void (a dry run)
 // and put its question as the y/N; n deploys nothing, y deploys bound to
-// the plan's envs, head and what it named. Before, E was no key of the
-// factory screen: a task's PR went to staging from the board alone.
+// the plan's envs, head and what it named (n drops the plan, and says so).
+// Before, E was no key of the factory screen: a task's PR went to staging
+// from the board alone.
 func TestFactoryEOnAHomeRowChoosesTheEnvsThenDeploysAfterThePlan(t *testing.T) {
 	h := testStaged(t, 160, 40)
 	h.press("g")
@@ -106,7 +111,7 @@ func TestFactoryEOnAHomeRowChoosesTheEnvsThenDeploysAfterThePlan(t *testing.T) {
 	mustContain(t, h.view(), stagingAsk("example/talkable#4530", []string{"void"})+" y/N")
 	h.press("n")
 	v := h.view()
-	mustContain(t, v, "cancelled, nothing was run")
+	mustContain(t, v, "dropped, you said no; nothing was run")
 	mustNotContain(t, v, "y/N")
 	h.wantStaging([]string{"example/talkable#4530 void"}, nil)
 

@@ -31,7 +31,11 @@ func TestTheTaskCardsStackKeyAsksYNAndSendsTheStack(t *testing.T) {
 	if h.act.calls() != 0 {
 		t.Fatal("s stacked the task before y")
 	}
-	h.press("s", "y")
+	h.press("s")
+	next, send := h.m.Update(keyMsg("y"))
+	h.m = next.(factoryModel)
+	mustContain(t, cardSquash(h.view()), "sending stack 0:00") // the row's mark while the request runs, as every action key's
+	h.run(send)
 	if !slices.Equal(h.act.stacks, []factoryStackCall{{task: 5, on: 4}}) || h.act.calls() != 1 {
 		t.Fatalf("stacks %+v (%d calls), want task 5 on task 4", h.act.stacks, h.act.calls())
 	}

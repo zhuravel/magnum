@@ -61,6 +61,9 @@ func (a *fakeFactoryActions) MergeParentPlan(_ context.Context, ref string) (Act
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.plans = append(a.plans, ref)
+	if a.planPending {
+		return pendingPlan(), nil
+	}
 	asked := mergePlanAsked
 	return ActionResult{Text: "dry run", Ask: mergePlanAsk(ref), Parent: &asked}, nil
 }

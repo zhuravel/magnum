@@ -82,10 +82,10 @@ func commentWorld(t *testing.T) (*world, *commentPull) {
 }
 
 // copts names pull request 5, a reply in the thread of comment replyTo (0:
-// the conversation), as the fixer App.
+// the conversation), as the fixer App; alice, who opened it, is you.
 func copts(replyTo int64) CommentOptions {
 	return CommentOptions{Owner: "talkable", Repo: "talkable", Number: 5, ReplyTo: replyTo, Login: appLogin, Identity: "fixer-app",
-		MagnumLogins: []string{"talkable[bot]", appLogin, "old-app[bot]"}}
+		MagnumLogins: []string{"talkable[bot]", appLogin, "old-app[bot]"}, Self: func(l string) bool { return github.SameAccount(l, "alice") }}
 }
 
 // runComment runs magnum comment on o with text on stdin and returns what
@@ -139,12 +139,22 @@ func TestCommentCarriesAMarkerOfItsOwn(t *testing.T) {
 // does: the text, a blank line and the comment marker, on gh's stdin and
 // never in argv, as a reply to the first comment of the thread the id
 // names (any of its comments) or on the conversation; each post is
-// reported to the caller, which records it.
+// reported to the caller, which records it. Outside magnum's threads it is
+// never a fix reply, and nothing is asked of the hold.
 func TestCommentEndsTheBodyWithTheCommentMarker(t *testing.T) {
 	w, _ := commentWorld(t)
 	w.threads = []fakeThread{thread(rev(11, "Rename this?"), human(12, "Which name?"))}
 	text := "Renamed to `order_total` in a1b2c3d.\n"
-	out, posted := w.runComment(copts(12), text)
+	noHold := func(context.Context, int64, string) ([]string, []string) {
+		t.Error("the hold was asked outside magnum's threads")
+		return nil, nil
+	}
+	o := copts(12)
+	o.Hold = noHold
+	out, posted := w.runComment(o, text)
+	if out.Comment != nil && out.Comment.Fix {
+		t.Errorf("a reply in another reviewer's thread is a fix reply: %+v", out.Comment)
+	}
 	if out.Status != StatusPosted || out.ExitCode() != 0 || out.Comment == nil || out.Comment.Kind != PostReply || out.Comment.Thread != 11 ||
 		out.Comment.ID != 5001 || out.Comment.URL != "https://github.com/talkable/talkable/pull/5#discussion_r5001" || out.As != appLogin ||
 		out.Identity != "fixer-app" || out.PR != "talkable/talkable#5" {
@@ -162,8 +172,11 @@ func TestCommentEndsTheBodyWithTheCommentMarker(t *testing.T) {
 	}
 
 	conv := "> Please split this.\nhttps://github.com/talkable/talkable/pull/5#issuecomment-77\n\nSplit in a1b2c3d."
-	out, posted = w.runComment(copts(0), conv)
-	if out.Status != StatusPosted || out.Comment == nil || out.Comment.Kind != PostConversation || out.Comment.Thread != 0 || out.Comment.ID != 7001 {
+	o = copts(0)
+	o.Hold = noHold
+	out, posted = w.runComment(o, conv)
+	if out.Status != StatusPosted || out.Comment == nil || out.Comment.Kind != PostConversation || out.Comment.Thread != 0 || out.Comment.ID != 7001 ||
+		out.Comment.Fix || slices.ContainsFunc(posted, func(p Posted) bool { return p.Fix }) {
 		t.Fatalf("conversation: outcome = %+v (comment %+v)", out, out.Comment)
 	}
 	if len(w.issuePosts) != 1 || w.issuePosts[0] != conv+"\n\n"+CommentMarker {
@@ -253,25 +266,184 @@ func TestCommentRefusesACommentOfAnotherPR(t *testing.T) {
 	}
 }
 
-// A thread magnum's review started (by the reviewer's login or a former
-// one) is refused: the daemon's poll reads no comment text, so the App's
-// reply there would read as the author's and start a reply round.
-func TestCommentRefusesAReplyInMagnumsOwnThread(t *testing.T) {
+// A reply in a thread magnum's review started (by the reviewer's login or a
+// former one) is the author's answer to magnum's finding (the operator's
+// decision, 2026-11-26): it goes out as the App, signed with the fix
+// marker and not the comment marker, so every reader takes it as the
+// fixer's answer and the daemon's poll starts a reply round. Before, it
+// was refused. The hold is asked of the thread's first comment and the
+// reply's text before it goes out, the line says the hold's notes after
+// the reply, and the caller hears of a fix reply.
+func TestCommentRepliesInMagnumsThreadAsAFixReply(t *testing.T) {
 	w, _ := commentWorld(t)
 	w.threads = []fakeThread{
 		thread(bot(11, "**[P2] wrong total**"), human(12, "Is it?")),
 		thread(fakeComment{ID: 21, Author: "old-app", Bot: true, Body: "**[P3] a name**"}),
 	}
-	for id, by := range map[int64]string{12: "talkable[bot]", 21: "old-app[bot]"} {
-		out, posted := w.runComment(copts(id), "It is: see the spec.")
-		want := "comment " + strconv.FormatInt(id, 10) + " is in a thread magnum's review started (" + by + "): a comment of magnum's own there answers nothing; " +
-			"answer it on GitHub yourself, or let the fixer answer it (magnum fix)"
-		if out.Status != StatusInvalid || out.ExitCode() != 2 || len(out.Problems) != 1 || out.Problems[0] != want || len(posted) != 0 {
-			t.Errorf("comment %d: outcome = %+v, want %q", id, out, want)
+	note := "this reply answers the fixer's open choice in this thread"
+	for id, root := range map[int64]int64{12: 11, 21: 21} {
+		var asked []int64
+		o := copts(id)
+		text := "It is right: the spec covers it (" + strconv.FormatInt(id, 10) + ")."
+		o.Hold = func(_ context.Context, root int64, said string) ([]string, []string) {
+			asked = append(asked, root)
+			if said != text {
+				t.Errorf("the hold was asked of %q, want the reply's text", said)
+			}
+			return nil, []string{note}
+		}
+		out, posted := w.runComment(o, text)
+		if out.Status != StatusPosted || out.ExitCode() != 0 || out.Comment == nil || out.Comment.Kind != PostReply || !out.Comment.Fix ||
+			out.Comment.Thread != root || !slices.Equal(asked, []int64{root}) || !slices.Equal(out.Notes, []string{note}) {
+			t.Fatalf("comment %d: outcome = %+v (comment %+v), hold asked of %v", id, out, out.Comment, asked)
+		}
+		sent := w.replies[len(w.replies)-1]
+		if want := text + "\n\n" + FixReplyMarker; sent.CommentID != root || sent.Body != want || IsComment(sent.Body) {
+			t.Errorf("comment %d: reply %+v, want %q to comment %d", id, sent, want, root)
+		}
+		if s := out.Summary(); s != "as fixer-app[bot]: posted a fix reply in the thread of comment "+strconv.FormatInt(root, 10)+": "+out.Comment.URL+"; "+note {
+			t.Errorf("comment %d: summary = %q", id, s)
+		}
+		if len(posted) != 1 || !posted[0].Fix || posted[0].Thread != root {
+			t.Errorf("comment %d: posted = %+v, want the fix reply", id, posted)
 		}
 	}
-	if w.writes() != 0 {
-		t.Errorf("posted %d times", w.writes())
+	if w.writes() != 2 {
+		t.Errorf("%d writes, want 2", w.writes())
+	}
+}
+
+// What holds a fix reply back (a fix in flight, a registry that cannot be
+// read: the caller's Hold) is a problem, exit 2, with nothing posted, on a
+// dry run too; a title in the same line does not go out either, and the
+// hold's notes are not said. The reply already there is a retry's, and
+// the hold is not asked.
+func TestCommentHoldsAFixReplyBackAsTheHoldSays(t *testing.T) {
+	w, p := commentWorld(t)
+	w.threads = []fakeThread{thread(bot(11, "**[P2] wrong total**"))}
+	held := "magnum's fixer works on talkable/talkable#5 now"
+	title := "Fix the order total"
+	for _, dry := range []bool{false, true} {
+		o := copts(11)
+		o.DryRun, o.Title = dry, &title
+		o.Hold = func(context.Context, int64, string) ([]string, []string) { return []string{held}, []string{"a note"} }
+		out, posted := w.runComment(o, "It is right.")
+		if out.Status != StatusInvalid || out.ExitCode() != 2 || !slices.Equal(out.Problems, []string{held}) || len(posted) != 0 || out.Notes != nil {
+			t.Errorf("dry run %v: outcome = %+v, want the hold's problem", dry, out)
+		}
+		if !strings.HasPrefix(out.Summary(), "refused (1 problem); nothing posted: "+held) {
+			t.Errorf("dry run %v: summary = %q", dry, out.Summary())
+		}
+	}
+	if w.writes() != 0 || len(p.titles) != 0 {
+		t.Fatalf("%d writes, titles %q: want nothing", w.writes(), p.titles)
+	}
+
+	w.threads[0].Comments = append(w.threads[0].Comments, app(12, "It is right.\n\n"+FixReplyMarker))
+	o := copts(11)
+	o.Hold = func(context.Context, int64, string) ([]string, []string) {
+		t.Error("the hold was asked of a reply already there")
+		return []string{held}, nil
+	}
+	if out, _ := w.runComment(o, "It is right."); out.Status != StatusAlreadyPosted || out.Comment == nil || out.Comment.ID != 12 || !out.Comment.Fix {
+		t.Errorf("already there: outcome = %+v", out)
+	}
+}
+
+// A dry run says the reply goes out as a fix reply, and that magnum's next
+// poll takes it as the author's answer and starts a reply round. Before, it
+// said a plain reply (and the reply was refused).
+func TestCommentDryRunSaysAFixReplyStartsAReplyRound(t *testing.T) {
+	w, _ := commentWorld(t)
+	w.threads = []fakeThread{thread(bot(11, "**[P2] wrong total**"), human(12, "Is it?"))}
+	o := copts(12)
+	o.DryRun = true
+	out, posted := w.runComment(o, "It is right.")
+	if out.Status != StatusDryRun || out.Comment == nil || !out.Comment.Planned || !out.Comment.Fix || out.Comment.Thread != 11 {
+		t.Fatalf("outcome = %+v (comment %+v)", out, out.Comment)
+	}
+	want := "dry run as fixer-app[bot] (identity fixer-app): nothing posted; would post a fix reply in the thread of comment 11, signed with the fix " +
+		"marker: magnum's next poll takes it as the author's answer and starts a reply round"
+	if s := out.Summary(); s != want {
+		t.Errorf("summary = %q\nwant      %q", s, want)
+	}
+	if w.writes() != 0 || len(posted) != 0 {
+		t.Errorf("a dry run wrote: %d writes, posted %+v", w.writes(), posted)
+	}
+	// The hold's note follows the plan.
+	note := "this reply answers the fixer's open choice in this thread (decide magnum's P2 on app/x.rb:12)"
+	o.Hold = func(context.Context, int64, string) ([]string, []string) { return nil, []string{note} }
+	if out, _ := w.runComment(o, "It is right."); out.Status != StatusDryRun || out.Summary() != want+"; "+note {
+		t.Errorf("with a note: summary = %q", out.Summary())
+	}
+}
+
+// A retry of a fix reply posts nothing: the same words signed with the fix
+// marker already in magnum's thread count as there when the App wrote them
+// (an earlier run's, or fix-reply's as the App) or the PR's author did
+// (fix-reply's under a gh fixer, which posts as the author; the caller
+// records no post of its own then). Only the fix-marked words count, not
+// the same words with the comment marker; the same words by anyone else
+// are refused as another account's copy, and after someone else's comment
+// they go out again.
+func TestCommentPostsAFixReplyOnce(t *testing.T) {
+	text := "It is right: the spec covers it."
+	fixed := text + "\n\n" + FixReplyMarker
+	w, _ := commentWorld(t)
+	w.threads = []fakeThread{thread(bot(11, "**[P2] wrong total**"))}
+	first, _ := w.runComment(copts(11), text)
+	again, posted := w.runComment(copts(11), text+"\n")
+	if first.Status != StatusPosted || again.Status != StatusAlreadyPosted || again.ExitCode() != 0 || again.Comment == nil || !again.Comment.Fix ||
+		again.Comment.ID != first.Comment.ID || w.writes() != 1 {
+		t.Fatalf("first = %+v, again = %+v, %d writes", first, again, w.writes())
+	}
+	if len(posted) != 1 || !posted[0].Already || !posted[0].Fix || posted[0].CommentID != first.Comment.ID {
+		t.Errorf("posted = %+v, want the App's fix reply found", posted)
+	}
+	if s := again.Summary(); s != "as fixer-app[bot]: the fix reply is already in the thread of comment 11: "+first.Comment.URL {
+		t.Errorf("summary = %q", s)
+	}
+
+	for name, tc := range map[string]struct {
+		comments []fakeComment
+		status   string
+		id       int64
+		author   string
+		posted   int
+	}{
+		"fix-reply's as the App":            {[]fakeComment{app(12, fixed)}, StatusAlreadyPosted, 12, "", 1},
+		"fix-reply's as the PR's author":    {[]fakeComment{human(12, fixed)}, StatusAlreadyPosted, 12, "alice", 0},
+		"the author's, then their own word": {[]fakeComment{human(12, fixed), human(13, "Thanks.")}, StatusAlreadyPosted, 12, "alice", 0},
+		"the comment marker's words":        {[]fakeComment{app(12, text+"\n\n"+CommentMarker)}, StatusPosted, 5001, "", 1},
+		"after the judge's word":            {[]fakeComment{app(12, fixed), bot(13, "Still wrong.")}, StatusPosted, 5001, "", 1},
+		"another reviewer's copy":           {[]fakeComment{rev(12, fixed)}, StatusInvalid, 0, "", 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, _ := commentWorld(t)
+			w.threads = []fakeThread{thread(append([]fakeComment{bot(11, "**[P2] wrong total**")}, tc.comments...)...)}
+			out, posted := w.runComment(copts(11), text)
+			if out.Status != tc.status || len(posted) != tc.posted {
+				t.Fatalf("outcome = %+v (comment %+v), posted %+v; want %s with %d heard", out, out.Comment, posted, tc.status, tc.posted)
+			}
+			if tc.status == StatusInvalid {
+				if len(out.Problems) != 1 || !strings.Contains(out.Problems[0], "comment 12 (https://github.com/talkable/talkable/pull/5#discussion_r12) by rev-ann, not fixer-app[bot]") {
+					t.Errorf("problems = %q", out.Problems)
+				}
+				return
+			}
+			if out.Comment.ID != tc.id || out.Comment.Author != tc.author || !out.Comment.Fix {
+				t.Errorf("comment = %+v, want %d by %q", out.Comment, tc.id, tc.author)
+			}
+			if wantWrites := map[bool]int{true: 0, false: 1}[tc.status == StatusAlreadyPosted]; w.writes() != wantWrites {
+				t.Errorf("%d writes, want %d", w.writes(), wantWrites)
+			}
+		})
+	}
+	w, _ = commentWorld(t)
+	w.threads = []fakeThread{thread(bot(11, "**[P2] wrong total**"), human(12, fixed))}
+	out, _ := w.runComment(copts(11), text)
+	if s := out.Summary(); s != "as fixer-app[bot]: the fix reply is already in the thread of comment 11, by alice: https://github.com/talkable/talkable/pull/5#discussion_r12" {
+		t.Errorf("fix-reply's as the author: summary = %q", s)
 	}
 }
 

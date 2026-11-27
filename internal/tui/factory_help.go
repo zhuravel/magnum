@@ -38,6 +38,11 @@ var factoryWords = [][2]string{
 	{"outdated", "an older commit of the PR is on that staging server, its head is not"},
 	{"– and ?", "nothing of the PR on that staging server; ? its status could not be read"},
 	{"WAITED", "how long it has waited on this"},
+	{"planning deploy 0:14", "first in WAITS ON, wherever the cursor is: your E (P, c, enter on a recap) asks magnum's daemon for its plan, so long; sending fix 0:02 a y's request on its way"},
+	{"deploy plan ready · E then y", "a plan waits for your y: its key on its row asks it again (the chips count them: 1 plan waits for your y)"},
+	{"deploy plan dropped 21:27", "you said n, it waited 10 min, or its row or PR went: nothing ran (shown 10 min, as the next two)"},
+	{"fix refused 21:30 (! says why)", "red: the daemon refused an action on the row (fix failed 21:30: it failed otherwise, no answer in time, no daemon); ! says why"},
+	{"queued at magnum (request 812)", "magnum's daemon had not answered the request when the screen stopped waiting"},
 	{"muted", "M muted the PR: magnum starts no automatic review or autofix loop on it (U unmutes it)"},
 	{"snoozed → 16:09", "z snoozed the PR until then: no automatic review or fix loop starts on it (z lifts it)"},
 	{"all repos · widget", "the repository scope, as the board's: every repository, or the one magnum factory --repo names (and the rows that name none)"},
@@ -112,6 +117,8 @@ var factoryKeyHelp = []struct {
 		{"d", "on a row with a PR: you did on GitHub what its fixer left you, as the board's d (y/N): back to reviewed, no review runs"},
 		{"z", "on a row with a PR: snooze its automatic reviews for 2h, or lift the snooze (y/N)"},
 		{"M U", "on a row with a PR: mute its automatic reviews, unmute them (y/N); a task's PR's question says what it does to its fix loop"},
+		{"T", "on a task's row: talk with its liaison, the agent that explains the task and acts on your word, as magnum factory talk " +
+			"(y/N): the daemon starts it or finds it, then you step into its pane; not on a done task, nor on your PR's row"},
 		{"/", "filter the rows by key, title, repository or PR number as you type: enter keeps it, esc clears it"},
 		{"O", "the owner scope, the board's O: every owner, each one alone (daemon.default_repo's first), every one again; both screens open in the one you left (the walk a ignores it and the filter)"},
 		{reportKey, "the fixer's report (claude-fix.md) in the pager, on a row whose fix loop left you items, else QA's summary.md (asks nothing); " +
@@ -152,6 +159,7 @@ var factoryKeyHelp = []struct {
 		{"d", "the diff"},
 		{"+ −", "on a published or a done task's card: rate the task, then a digit says why (1 the cause and the fix, 2 how much it changed, " +
 			"3 how it followed my words, 4 the tests, 5 the time it took me) and esc skips the reason; asks nothing: rating again stores a new rating"},
+		{"T", "talk with the task's liaison, as on home (y/N)"},
 		{"x", "drop: stop its agents, free its copy, keep the branch (y/N)"}, {"o", "step into its pane, or follow what the factory runs for it (OUTPUT names it; ctrl-c, then q, comes back); with neither, it says why nothing opens"},
 		{"b t", "its PR, its Jira issue in the browser (asks nothing)"},
 		{reportKey, "the report of magnum's fixer, when its fix loop left you items, else QA's summary.md where A is offered (asks nothing)"},
@@ -175,7 +183,8 @@ var factoryKeyHelp = []struct {
 // then the words.
 func (m factoryModel) helpContent(w int) []string {
 	width := max(w-6, 20)
-	lines := []string{m.st.Title.Render("Keys"), m.st.Dim.Render("y only confirms: any other key cancels a question.")}
+	lines := []string{m.st.Title.Render("Keys"), m.st.Dim.Render("y only confirms: any other key cancels a question."),
+		truncate(m.st.Dim.Render("A plan's question (E P c, enter on a recap): n or esc drops it; any other key holds it and acts as usual."), width)}
 	for _, sec := range factoryKeyHelp {
 		lines = append(lines, "", m.st.Section.Render(sec.title))
 		for _, h := range sec.keys {

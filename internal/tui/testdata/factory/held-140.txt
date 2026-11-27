@@ -1,0 +1,24 @@
+ magnum factory · all repos · talkable                                                                memory full: new tasks wait · ↻ 14:09 
+ ● 3 tasks need you, 5 decisions · 1 plan waits for your y · 3 wait on others, 1 at work · 1 done                     1 rule to approve (L) 
+
+ NEEDS YOU                                WAITS ON                                     YOUR MOVE        VOID      BART      BASTION   WAITED
+› ● PR-12310  #4512   Deploy list on ca…  you: reply to alice · agent: fixing bart     post reply       QA ✓      conflict  QA 4/9        2h
+  ● PR-12345          Credit expiry rem…  deploy plan ready · E then y · you: 3 ques…  answer them      latest    CI        –            41m
+  ● PR-12360          Custom activities…  you: ready to push · 3 files +48 −6          diff, then push                                   12m
+
+ WAITS ON OTHERS
+  ⣷ PR-12371          Coupon CSV export…  agent: finding the cause, 2 of 3 done                                                           9m
+  ◷ PR-12330  #4527   Advocate offer em…  rev-ann: review of #4527                                      QA ✓      latest    outdated      3h
+  ◷ PR-12388          Weekly gem upgrad…  memory: full, starts below 80% swap                                                            18m
+
+ DONE TODAY
+  ✓ PR-12302  #4519   Remove old sync j…  nothing: merged 13:20 · not rated yet                         QA ✓      latest    QA ✓
+
+
+
+
+
+
+── plan of PR-12345 ready: E on its row asks ───────────────────────────────────────────────────────────────────────────────────────────────
+ alice on #4512: "Do we need the deploy list for archived campaigns too?" · reply drafted · also: agent fixing 2 conflicts in bart, 10m
+ enter task card · a oldest ask · o pane fixing bart · n new task · ? more

@@ -23,6 +23,9 @@ func (a *fakeFactoryActions) FixCIPlan(_ context.Context, ref string) (ActionRes
 	if a.ciPlanErr != nil {
 		return ActionResult{Text: "progress line\n" + a.ciPlanErr.Error()}, a.ciPlanErr
 	}
+	if a.planPending {
+		return pendingPlan(), nil
+	}
 	asked := ciFixAsked
 	return ActionResult{Text: "dry run", Ask: ciFixAsk(ref), CIFix: &asked}, nil
 }
@@ -222,7 +225,7 @@ func TestTheMenuListsFixCIAndAsksTheSameQuestion(t *testing.T) {
 	}
 	h.press("enter")
 	mustContain(t, h.view(), ciFixAsk("example/talkable#4602")+" y/N")
-	h.feed(tea.MouseClickMsg{X: 5, Y: 5, Button: tea.MouseLeft})
+	h.feed(tea.MouseClickMsg{X: 5, Y: 5, Button: tea.MouseLeft}) // takes the plan's question down: held, never dropped
 	mustNotContain(t, h.view(), "y/N")
 	h.wantCI([]string{"example/talkable#4602"}, nil)
 
@@ -235,8 +238,8 @@ func TestTheMenuListsFixCIAndAsksTheSameQuestion(t *testing.T) {
 	for range i {
 		h.press("j")
 	}
-	h.press("enter", "y")
-	h.wantCI([]string{"example/talkable#4602", "example/talkable#4602"}, []string{ciFixCall("example/talkable#4602", ciFixAsked)})
+	h.press("enter", "y") // the held plan's question, with no second plan
+	h.wantCI([]string{"example/talkable#4602"}, []string{ciFixCall("example/talkable#4602", ciFixAsked)})
 }
 
 // The help names c on home and on the task card, and your PR's card offers

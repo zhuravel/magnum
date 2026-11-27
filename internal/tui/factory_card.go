@@ -411,7 +411,7 @@ func (p *cardPainter) askLinesIn(most int, sentences ...string) []string {
 	w := p.width - 1
 	one := strings.Join(sentences, " ")
 	if ansi.StringWidth(one)+len(confirmYN) <= w || len(sentences) == 0 {
-		return []string{" " + p.st.confirmLine(one, w)}
+		return []string{" " + p.st.confirmLineAs(one, p.askKeys, w)}
 	}
 	lines := sentences
 	if len(lines) != 2 || ansi.StringWidth(lines[0]) > w || ansi.StringWidth(lines[1])+len(confirmYN) > w {
@@ -421,7 +421,7 @@ func (p *cardPainter) askLinesIn(most int, sentences ...string) []string {
 	for i, l := range lines {
 		out[i] = " " + p.st.Warn.Render(truncate(l, w))
 	}
-	out[len(out)-1] = " " + p.st.confirmLine(lines[len(lines)-1], w)
+	out[len(out)-1] = " " + p.st.confirmLineAs(lines[len(lines)-1], p.askKeys, w)
 	return out
 }
 
@@ -545,6 +545,7 @@ func (p *cardPainter) mark(selected bool) seg {
 // the question card
 
 func (p *cardPainter) questionCard(c QuestionCard, height int) string {
+	p.askKeys = c.askKeys
 	n := len(c.Questions)
 	cur := min(max(c.Current, 0), max(n-1, 0))
 	where := "no questions"
@@ -1030,6 +1031,7 @@ func (p *cardPainter) recapSummary(c QuestionCard, answers, asks []int) string {
 }
 
 func (p *cardPainter) recap(c QuestionCard, height int) string {
+	p.askKeys = c.askKeys
 	qs := c.Questions
 	head := []string{
 		p.titleLine(p.chip(hint{"esc", "back"}), seg{c.TaskKey, p.st.Accent}, seg{"your answers", noStyle}),
