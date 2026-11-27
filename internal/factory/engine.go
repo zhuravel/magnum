@@ -1763,6 +1763,12 @@ func (e *Engine) codexRefused(ctx context.Context, ev runtime.Event) {
 			// review.go: a local round of the task's in flight with Codex roles (a liaison's turn can be refused while one
 			// runs); stack_held.go: the tasks that hold its code, marked at once, as markCodexNever marks them.
 			e.cancelCodexRound(ctx, t, ev.Role+" was refused by Codex")
+			if ev.Surface == runtime.SurfaceLiaison {
+				// The agents stage's run, rebuilt with the mark at its next pass, as markCodexNever drops it: no event
+				// of the liaison's reaches the stage, whose run would keep its Codex sessions. A stage agent's refusal
+				// goes to the stage's inbox, which quits them and sets the refused role's files aside first.
+				delete(e.agentRuns, t.ID)
+			}
 			e.markHolders(ctx, t)
 			_ = e.askTaskFlags(ctx, t, ev.Role, ev.RunID, t.HeadSHA) // codex_off.go: the task's mark first, then magnum's flag of its PRs
 			return

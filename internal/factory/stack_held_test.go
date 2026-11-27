@@ -297,6 +297,37 @@ func TestALiaisonsRefusalMidRoundCancelsItAndMarksTheTasksThatHoldItsCode(t *tes
 	}
 }
 
+// A refusal of a task's liaison's turn while its agents stage is at work
+// drops the stage's run, as every mark does (the review of aa46aa02, item 5):
+// the next pass rebuilds the run with the mark, quits the task's Codex
+// session and runs the role as its Claude fallback.
+func TestALiaisonsRefusalDropsTheAgentsStagesRun(t *testing.T) {
+	h := newHarness(t)
+	task := h.kindTask("PR-12648", "bug", "investigate")
+	h.startStage(task)
+	if _, ok := h.e.agentRuns[task.ID]; !ok {
+		t.Fatal("no run of the task's agents stage at work")
+	}
+	h.rt.mu.Lock()
+	h.rt.events = append(h.rt.events, runtime.Event{TaskID: task.ID, Role: "fx-cause", RunID: "r-recommend-1", Kind: runtime.EventRefused,
+		Reason: "codex: this content was flagged for possible cybersecurity risk", Surface: runtime.SurfaceLiaison})
+	h.rt.mu.Unlock()
+	h.e.observe(h.ctx)
+	if !h.reload(task.ID).CodexNever {
+		t.Fatal("the task is not marked after its liaison's refusal")
+	}
+	if _, ok := h.e.agentRuns[task.ID]; ok {
+		t.Fatal("the agents stage's run built before the mark is still kept after the liaison's refusal")
+	}
+	h.tick()
+	if got := h.rt.codexQuits(); !slices.Equal(got, []int64{task.ID}) {
+		t.Fatalf("QuitCodex calls %v, want the task's at the pass after the refusal", got)
+	}
+	if launches := h.rt.launchedRoles(); len(launches) != 2 || !slices.Equal(launches[1], []string{"fx-cause-claude"}) {
+		t.Fatalf("launches %v, want the fallback fx-cause-claude after the first", launches)
+	}
+}
+
 // An unstack while B's writer is in the middle of its merge of A's head
 // (the review of aa46aa02's probe: the conflict resolved and staged,
 // MERGE_HEAD in B's copy, B waiting on you) keeps a link to A's head, not
