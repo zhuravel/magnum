@@ -74,15 +74,20 @@ package factory
 //     stands: an ask once taken is never sent again, and the task's own
 //     mark keeps Codex off the factory's work on the PR for good.
 //   - A task stacked on a task marked never for Codex (stack.go:
-//     stackMark) gets the same mark of its own, through markCodexNever, at
-//     the stack, at each tick before the tasks are read (markStacked, in
-//     any state of the task, its stack ended or undone after a merge too),
-//     and at its pass when the task below was marked in that tick, which
-//     then ends the pass: it holds the code Codex refused, and no pass runs
-//     on a copy of it read before the mark. Its Codex sessions end (its
-//     stage's run is rebuilt with the mark), and a PR it has is asked for as
-//     above (askTaskFlags; askPublishedFlag at its publish): no second mark,
-//     the pr_links of its own PRs join it to them.
+//     stackMark), or whose branch merged such a task's head (held.json,
+//     stack_held.go, kept whatever stack it has since), gets the same mark
+//     of its own, through markCodexNever, at the stack, at each tick before
+//     the tasks are read (markStacked, in any state of the task), and at
+//     its pass when that task was marked in that tick, which then ends the
+//     pass: it holds the code Codex refused, and no pass runs on a copy of
+//     it read before the mark. Its Codex sessions end (its stage's run is
+//     rebuilt with the mark), and a PR it has is asked for as above
+//     (askTaskFlags; askPublishedFlag at its publish): no second mark, the
+//     pr_links of its own PRs join it to them.
+//   - Any mark of a task (its own refusal, its flagged PR, a task whose code
+//     it holds) cancels its local round in flight that runs a Codex role
+//     (cancelCodexRound, review.go): it runs again in its cycle without
+//     Codex.
 //   - Each tick (codexPass), before anything starts: the tasks tied to a
 //     flagged or marked PR are marked never for Codex (markCodexNever), then
 //     the tasks stacked on a marked task (markStacked), the marks' requests

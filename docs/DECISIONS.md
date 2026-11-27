@@ -36021,8 +36021,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
     the mark comes before the check for git. And codexPass, which runs before the tasks are read, marks every task
     not marked that holds the code of a task that is, in any state (markStacked, after markTasks, so a mark
     markTasks made reaches the tasks on it in the same pass): stacked on it (stack.json, the stack ended or not), or
-    unstacked from it after its branch merged that task's head (unstacked.json, which the brief did not name: such a
-    branch holds the refused content just the same). That closes the window while B waits on you or is published,
+    holding its code after its branch merged that task's head (held.json since the second fix round, below; first
+    unstacked.json, which the brief did not name: such a branch holds the refused content just the same). That
+    closes the window while B waits on you or is published,
     where no pass of B's runs; stackPass's mark is left for a mark made later in the same tick (a refusal in A's own
     pass). Both go through inheritMark: markCodexNever, the one mark path, the stage's run dropped (its Codex
     sessions quit at the next pass), a PR of B's asked to be flagged (askTaskFlags). Tests, failing first:
@@ -36097,6 +36098,48 @@ skill versions); people add theirs to the sections before it, at the end of the 
     with no fix loops, named in B's refused push) and TestTheCardsSayTheTaskBelowLacksTheBaseTheStackedTaskHolds (the
     STACK line, the ready card's flag and its no push). No migration (the check lives in stack.json), no new key, no
     new dependencies; the factory install alone.
+  - A mark cancels the task's local round in flight that runs a Codex role (2026-11-27, the review of 6d20cee2, P1;
+    Codex-account safety, your hard rule: after a Codex warning on a task, no Codex session sees that task's code
+    again, through any task that holds it). At an inherited mark only the agents stage's run was dropped, so B's
+    round already in flight went on with codex-judge and codex-review (the reviewer's probe); cancelOffRounds
+    cancels fix rounds only, and sweepRounds rounds of tasks that are not live. A task's own round of its published
+    PR had the same gap when magnum flagged the PR mid-round. Now markCodexNever, the one mark path, and the stage
+    agent's refusal mark (codexRefused) call cancelCodexRound: the round in flight whose roles hold a Codex role is
+    stopped and cancelled as sweepRounds stops one, with a review event that says why; it writes nothing and runs
+    again in its cycle, its roles chosen from the task read with the mark. The same code serves the task's own mark.
+    Rows: TestAStackedTasksRoundInFlightIsCancelledAtTheMarkItInherits (the probe; mutant: the cancel cut) and
+    TestATasksRoundInFlightIsCancelledAtItsOwnMark.
+  - One record of the code a task's branch merged, held.json (the review of 6d20cee2, P2). The link that kept a
+    mark of A reaching B was lost or not read after an unstack: the unstack read "merged" from the registry's head,
+    which the coding stage writes only when it passes (the factory's own merge, or a writer's committed merge not
+    yet checked, left no record, and the answer said the base was the repository's again); a new stack removed
+    unstacked.json, the only link; and stackPass returned early for a B with no stack.json. Now held.json in B's
+    folder lists every task whose head B's branch merged (id, key, head, whether the factory saw it held), noted
+    when the merge is made (the factory's own, a head that holds the stack's base, an unstack that finds the branch
+    holding it, a new stack replacing an ended one with a merge), and never taken out. Whether the branch holds a
+    head is read from its tip in the main clone (refs/heads/<branch>, which the copies share: branchHolds); one the
+    factory cannot tell is kept as held, sure false, and the unstack's answer says so. markStacked and each task's
+    pass (heldMark, first in stackPass, stacked or not) read it; the y/N of the unstack counts it as merged.
+    unstacked.json stays the screen's words alone. This replaced holdsBase and the unstack's branch no head could
+    reach (the review's M11). Rows: TestAnUnstackReadsTheBranchTipForWhatItHolds (the factory's merge and the
+    writer's merge; mutant: the registry's head), TestANewStackKeepsTheLinkToTheCodeTheBranchMergedBefore (mutant:
+    the record removed at a new stack), TestAnUnstackedTasksPassMarksItBeforeItsStageLaunchesCodex (mutant: the
+    pass check cut).
+  - The task below's merge for the base check honours the copy as B's merge does (the review of 6d20cee2, P3): it
+    waited on copyIdle with no row (the surviving M8), and ignored the guard's backoff, so a person's process in A's
+    copy cost a begin and a fail row and a commit-tree every pass. It now reads stackWaits first.
+    TestTheTaskBelowsMergeForTheBaseCheckWaitsWhileItsCopyIsAtWorkOrHeld (mutants: copyIdle cut; the backoff cut).
+  - GitHub's own retarget is recorded first, and the stack line's removal is a step of its own (the review of
+    6d20cee2, P3): a body that could not be read or an edit GitHub refused returned before the merge step, so B's
+    merge-only fix loop was never queued, a fail row came every tick and nothing told you. Now the merge is queued
+    at once; the line's step (stack.json's end.Line, LineTries, LineNext) is tried again after a backoff of one to
+    five minutes, its third failure in a row raises an alert, and a published stack is followed until both are
+    settled. The body-only edit stays as your login, your answer of 2026-11-26. TestAFailingBodyEditStillQueuesTheMergeOfTheBase
+    (mutant: today's order).
+  - A row for the published A's merge of its parent with fix loops on (the review of 6d20cee2, the builder's concern
+    4): TestAPublishedTaskBelowLackingTheBaseQueuesItsMergeOfTheParentOnce (the merge-only loop queued through the
+    merge-parent request's path, B's words naming the answer, nothing asked again for the same check). No
+    migration, no new key in this round.
 
 ## Learned rules
 

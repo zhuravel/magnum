@@ -656,8 +656,10 @@ the role starts; else the question card says `no recommendation: fx-cause is off
 turn whose role goes off while it runs ends so at once. A task marked before it has a PR asks at its publish: when
 magnum answers that it does not know the new PR yet, the factory asks again once magnum's poll recorded the
 PR, inside the push quiet period magnum's first round of a new PR waits, so that round runs without Codex. A
-task stacked on a task so marked (**Stacked tasks**) gets the same mark of its own, which asks the same way for a
-PR it has or publishes. Once magnum took the request the factory never asks again, so a later `magnum codex-flag clear` stands on
+task stacked on a task so marked, or whose branch merged its head (**Stacked tasks**), gets the same mark of its
+own, which asks the same way for a PR it has or publishes. Whatever marks a task, its local round in flight that
+runs a Codex role is cancelled at the mark (`round <n> (cycle <c>) of the local review is cancelled at the mark:
+…`) and runs again in its cycle without Codex. Once magnum took the request the factory never asks again, so a later `magnum codex-flag clear` stands on
 magnum's side, while the task's mark keeps Codex off the factory's own work on the PR. The factory screen's PR row and `magnum factory status` (`codex flag example/shop#7: Codex flagged ·
 judge claude-judge`, `codex_flags` in `--json`) name the flag in the board's words, `Codex flagged by the
 factory · judge claude-judge` for the factory's own mark; no flag word reaches GitHub. magnum's own fix
@@ -6789,10 +6791,16 @@ one. A later move of A's settled head (a new card after a send back, A's merge o
 same way at its next pass; A's new card sends B back from its own card for it, and a push on a card drawn before
 the move is refused and the card drawn again. A task marked never for Codex marks B at the stack, before any merge
 (B holds A's code), and an A marked later marks B at the next tick, before the tasks are read and any stage runs,
-in any state of B's (at work, waiting on you, published, its stack ended, or unstacked after its branch merged A's
-head), and at B's own pass when A was marked in that same tick, which then ends the pass so that nothing runs on B
-as read before the mark; the mark is B's own, as a refusal's is (its Codex sessions end, and its roles run as their
-fallbacks), and it stays.
+in any state of B's (at work, waiting on you, published, its stack ended, or stacked elsewhere since), and at B's
+own pass when A was marked in that same tick, which then ends the pass so that nothing runs on B as read before the
+mark. The link outlives the stack: `held.json` in B's folder lists every task whose head B's branch merged, written
+when the merge is made (the factory's own, a head that holds the stack's base, an unstack that finds the branch
+holding it) and never taken out, so an unstack or a new stack keeps it; whether B's branch holds a head is read
+from its tip in the main clone (`refs/heads/<branch>`, which the copies share), never from the head the registry
+recorded, and one the factory cannot tell is kept as held. The mark is B's own, as a refusal's is, and it stays:
+its Codex sessions end (its stage's run is rebuilt with the mark, and a local round in flight that runs a Codex role
+is cancelled, with an event saying why, and runs again in its cycle without Codex, as any mark of a task cancels
+its round now), and its roles run as their fallbacks.
 
 The base check: a B whose branch started from a newer commit of the base than A's settled head holds would show
 the base's newer commits as its own changes in its PR on A's branch (a stacked PR elsewhere showed about 2,000
@@ -6803,7 +6811,8 @@ master's <sha>, which <A>'s head lacks: <A> merges master first, then <B> merges
 waits for it`), and so do B's STACK line and its ready card. B's card sends A back from A's own card to merge that
 commit: A's ready stage merges it before it draws a card, the way a task merges its base (a clean merge is the
 factory's own commit as the fixer App's bot, its checks with no writer turn and no local round; a conflict, or no
-fixer App, is A's writer's turn, and a resolved conflict gets the narrow round), and A's new card sends B back to
+fixer App, is A's writer's turn, and a resolved conflict gets the narrow round; it waits while A's copy is at work
+or its guard holds it, tried again after the guard's backoff, as B's own merge is), and A's new card sends B back to
 merge A's new head. A published A's merge is its fix loop's merge of its parent, which the factory queues once
 (`P` on its row merges it when the factory cannot). Until A holds the commit, B's push is refused and its publish
 waits, saying why and what A does (`waits for <A> to merge master's <sha> first: <B>'s branch holds it and <A>'s
@@ -6822,15 +6831,19 @@ reports, so its card shows B alone. A published B's PR is read on GitHub then: G
 branch is deleted, so the factory retargets it to the base itself when GitHub did not (`gh pr edit --base`, as
 your login, which opened it), in one edit that also takes the stack line out of its body (`--body-file
 pr-body-retarget.md`: the body read on GitHub, the line naming A's PR and the blank line before it gone, every
-other byte kept; a body without the line is left as it is); when GitHub retargeted it itself, the factory takes the
-line out the same way in one edit of the body alone (`gh pr edit <n> --body-file`, as your login). Either way it
-queues B's merge of the base at once as a merge-only fix loop (`magnum
+other byte kept; a body without the line is left as it is); when GitHub retargeted it itself, the factory records
+that first and takes the line out the same way in an edit of the body alone (`gh pr edit <n> --body-file`, as your
+login, your answer of 2026-11-26), a step of its own: one that fails holds nothing else, is tried again after a
+backoff (one to five minutes), and its third failure in a row raises an alert. Either way it queues B's merge of
+the base at once as a merge-only fix loop (`magnum
 merge-parent`'s, whose clean merge is pushed with no y, as the fix loop's parent merge pushes one); one it cannot
 queue (the factory's fixes off for the PR, say) is said once, with `P` on its row to merge it. Until A merges, A's
 pushes reach a published B through B's fix loop's merge of its parent, A's branch. `s` on a stacked task's card
-undoes the stack before its publish: before a merge nothing is left of it; after one, B keeps A's merged commits,
-the y/N says its PR would carry both, and the factory reverts nothing (drop A, or send B back with a note, to
-change that); the card then says so (`unstacked from <A>: …`). While B's writer is in its turn to merge A's head,
+undoes the stack before its publish: before a merge nothing is left of it; after one (read from B's branch tip, so
+the factory's own merge and a writer's merge not yet checked count), B keeps A's merged commits, the y/N says its
+PR would carry both, and the factory reverts nothing (drop A, or send B back with a note, to change that); the card
+then says so (`unstacked from <A>: …`), and `held.json` keeps the link; a branch the factory cannot read keeps it
+too, and the answer says the factory cannot tell. While B's writer is in its turn to merge A's head,
 the unstack waits for that turn (`<B> is back at its writer to merge <A>'s head <sha>, as its stack asked: unstack
 it once that merge passed <B>'s checks (<B> then keeps <A>'s changes) or <B> waits on you`; the card's `s` says it
 and asks nothing): the merge under way decides what B's branch keeps. Once B waits on you with that merge not made,
