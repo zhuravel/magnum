@@ -10898,6 +10898,13 @@ type AutoApproveRefused struct {
 	// comment says in its fixed words; "" for one GitHub hears nothing of,
 	// and in a record an older build wrote.
 	Public string `json:"public,omitempty"`
+	// Classes are the classes fixed for the head that its files hit, each
+	// with its files (Public's first: the review agents' configuration, then
+	// its own workflows or actions), which the status comment's line and the
+	// review's name (heldText); none for any other class, a list GitHub cut
+	// short included, and in a record an older build wrote, whose line says
+	// Public's words alone.
+	Classes []RefusedClass `json:"classes,omitempty"`
 }
     AutoApproveRefused is why auto-approval holds a PR back (autoGateRefusal),
     for the head (Head) and magnum's latest posted round (RunID) it decided
@@ -12767,6 +12774,16 @@ func (r *Recorder) Ops() []PlannedOp
 
 func (r *Recorder) Record(ctx context.Context, subject, action, detail string)
     Record notes one planned side effect.
+
+type RefusedClass struct {
+	Class string   `json:"class"`
+	Files []string `json:"files"`
+	More  int      `json:"more,omitempty"`
+}
+    RefusedClass is one class of a refusal fixed for the head (refusesForGood)
+    that the head's files hit, and those files: the paths as GitHub lists them,
+    the PR's own (public on the PR), sorted, at most maxClassFiles of them
+    (Files), and how many more (More).
 
 type RepairPayload struct {
 	Slot string `json:"slot"`

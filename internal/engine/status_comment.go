@@ -20,7 +20,9 @@ package engine
 // verdict in a few words and fixed words for the waits, never a PR's text
 // nor an error's, and never why a PR is left out. Of auto-approval it says
 // only approvalLine's fixed words: the login magnum approves as and the
-// class of why a clean review brought no approval, never the gate's own. On
+// class of why a clean review brought no approval, never the gate's own,
+// and for a class the head's files fix, those files (the PR's own paths,
+// public on the PR, each in a code span: approval_files.go). On
 // a PR a factory task published, the comment carries the factory part below
 // those lines (status_comment_factory.go), from the status file the factory
 // daemon writes, in the comment's own fixed words: it changes neither
@@ -637,37 +639,61 @@ func (e *Engine) approvalLineFor(ctx context.Context, pr store.PR, reads statusR
 }
 
 // approvalLine is the line under a posted review of pr (last: its summary)
-// on why it brought no approval as a.login, in fixed words (publicText);
+// on why it brought no approval as a.login, in fixed words (publicText; for
+// a class fixed for the head, heldText, which names the head's files of
+// each class the record holds, the PR's own paths in code spans);
 // "" when there is none to say: no login; a PR GitHub closed, that is not
 // reviewed (a round is due or runs on it), a draft, muted, or the login's
 // own; a review after magnum's round (a manual verdict); an approval of the
 // head by the login on GitHub (GitHub's latest reviews) or one of magnum's
-// as the login that stands on it (approvalStands); a round that left
+// as the login that stands on it (approvalStands), but for the past tense
+// below; a round that left
 // something to fix or cannot tell; and a refusal record of another head or
 // round, or without a class. A stop of auto-approval of the PR wins over
 // the record. While the completion of a review that did not hear every
 // reviewer waits or runs (completion.waitsFor; the PR waits in line or a
 // round runs), the line says that magnum runs the missing reviewer again
-// (completingText).
+// (completingText). A record of a class the head's files fix
+// (refusesForGood), of the head and the round, keeps its line while a
+// round on the reviewed head is due or runs (a reply round, a judge check
+// of red CI, a re-decision: rereview_pending, claiming, a round's states),
+// as after it: no such round changes those files, so the line does not
+// come and go with it. Once GitHub's latest reviews hold the login's
+// approval of the head and no approval of magnum's as the login stands on
+// it (so the login approved it in person, never through magnum), such a
+// record's line turns to the past tense (approvedText) instead of going,
+// before a stop: the reason stays on the PR. Every other class says
+// nothing then, as before.
 func approvalLine(pr store.PR, last store.ReviewSummary, a approvalReads) string {
-	completing := a.completion != nil && a.completion.waitsFor(pr) &&
-		(pr.State == store.PRReviewed || pr.State == store.PRRereviewPending || pr.State == store.PRClaiming || slices.Contains(statusRoundStates, pr.State))
+	onHead := pr.State == store.PRReviewed || pr.State == store.PRRereviewPending || pr.State == store.PRClaiming ||
+		slices.Contains(statusRoundStates, pr.State)
+	completing := a.completion != nil && a.completion.waitsFor(pr) && onHead
+	r := a.refused
+	fixed := onHead && r != nil && r.Head == pr.HeadSHA && r.RunID == last.RunID && refusesForGood(publicRefusal(r.Public))
 	switch {
-	case a.login == "", pr.GHState != store.GHOpen, pr.State != store.PRReviewed && !completing, pr.IsDraft, pr.Muted,
+	case a.login == "", pr.GHState != store.GHOpen, pr.State != store.PRReviewed && !completing && !fixed, pr.IsDraft, pr.Muted,
 		github.SameAccount(github.Account(deref(pr.AuthorLogin), deref(pr.AuthorType)), a.login),
-		last.ReviewID == 0, last.ReviewID != deref(pr.LastReviewID), loginApproved(pr, a.login),
-		approvalStands(a.approval, pr.HeadSHA, a.login):
+		last.ReviewID == 0, last.ReviewID != deref(pr.LastReviewID):
 		return ""
 	}
 	if blocks, known := roundBlocks(last, ""); blocks || !known {
 		return ""
 	}
+	if stands := approvalStands(a.approval, pr.HeadSHA, a.login); stands || loginApproved(pr, a.login) {
+		if fixed && !stands { // the login approved the head in person: why Magnum did not stays, in the past tense
+			return approvedText(publicRefusal(r.Public), r.Classes, a.login)
+		}
+		return ""
+	}
 	if a.hold != nil && a.hold.Held {
 		return publicText(publicStopped, a.login)
 	}
-	if r := a.refused; r != nil && r.Head == pr.HeadSHA && r.RunID == last.RunID {
-		if p := publicRefusal(r.Public); p == publicUnheard && completing {
+	if r != nil && r.Head == pr.HeadSHA && r.RunID == last.RunID {
+		switch p := publicRefusal(r.Public); {
+		case p == publicUnheard && completing:
 			return completingText(a.login)
+		case refusesForGood(p):
+			return heldText(p, r.Classes, a.login) // the head's files of each class, or the class's words in an older record
 		}
 		return publicText(publicRefusal(r.Public), a.login)
 	}
@@ -706,11 +732,13 @@ func approvalStands(a *store.AutoApproval, head, login string) bool {
 
 // publicText is what the status comment says of a refusal of class p as
 // login (plain text: an @ would notify them at every edit), in the third
-// person; "" for a class it has no words for, which says nothing.
+// person; "" for a class it has no words for, which says nothing. A class
+// fixed for the head says the class's words (heldText with no files, as
+// for a record an older build wrote).
 func publicText(p publicRefusal, login string) string {
 	switch p {
 	case publicWorkflows, publicAgentConfig, publicTooManyFiles:
-		return "Not approved as " + login + ": " + publicReason(p, login) + "."
+		return heldText(p, nil, login)
 	case publicUnheard:
 		return "Not approved as " + login + ": " + publicReason(p, login) + ". The next review, or a review by " + login + ", decides."
 	case publicCIRuns:
@@ -744,15 +772,11 @@ func publicReason(p publicRefusal, login string) string {
 
 // publicCause is what the PR does that a refusal of class p holds back for
 // good (refusesForGood), as the clause before who must approve it in
-// person (publicReason, reviewApprovalText); "" for any other class.
+// person, in the class's words alone (publicReason: a withdrawal's
+// dismissal message); "" for any other class.
 func publicCause(p publicRefusal) string {
-	switch p {
-	case publicWorkflows:
-		return "the PR changes its own CI workflows or actions"
-	case publicAgentConfig:
-		return "the PR changes the instructions or configuration of the AI review agents"
-	case publicTooManyFiles:
-		return "the PR changes more files than Magnum can check"
+	if what := changedClause(p, nil); what != "" {
+		return "the PR changes " + what
 	}
 	return ""
 }

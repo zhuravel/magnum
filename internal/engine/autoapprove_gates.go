@@ -24,6 +24,7 @@ package engine
 // own A, stand.
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -59,13 +60,44 @@ type AutoApproveRefused struct {
 	// comment says in its fixed words; "" for one GitHub hears nothing of,
 	// and in a record an older build wrote.
 	Public string `json:"public,omitempty"`
+	// Classes are the classes fixed for the head that its files hit, each
+	// with its files (Public's first: the review agents' configuration, then
+	// its own workflows or actions), which the status comment's line and the
+	// review's name (heldText); none for any other class, a list GitHub cut
+	// short included, and in a record an older build wrote, whose line says
+	// Public's words alone.
+	Classes []RefusedClass `json:"classes,omitempty"`
+}
+
+// RefusedClass is one class of a refusal fixed for the head
+// (refusesForGood) that the head's files hit, and those files: the paths
+// as GitHub lists them, the PR's own (public on the PR), sorted, at most
+// maxClassFiles of them (Files), and how many more (More).
+type RefusedClass struct {
+	Class string   `json:"class"`
+	Files []string `json:"files"`
+	More  int      `json:"more,omitempty"`
+}
+
+// maxClassFiles is how many of a class's files a refusal records and the
+// lines name (RefusedClass); "and N more" counts the rest.
+const maxClassFiles = 3
+
+// refusedClass is class p's RefusedClass of files, the head's files of
+// it: sorted, the first maxClassFiles kept.
+func refusedClass(p publicRefusal, files []string) RefusedClass {
+	files = slices.Sorted(slices.Values(files))
+	keep := min(len(files), maxClassFiles)
+	return RefusedClass{Class: string(p), Files: files[:keep:keep], More: len(files) - keep}
 }
 
 // publicRefusal is the class of a refusal of auto-approval that GitHub may
 // hear of: the status comment's line (approvalLine) and the dismissal
 // message of a withdrawal (standingWithdrawal) say its fixed words
 // (publicText, publicReason), never the refusal's own, which can name a
-// path, a reviewer role and its status, a filter or an author list. ""
+// path, a reviewer role and its status, a filter or an author list; the
+// files of a class fixed for the head come from the record's classes
+// (AutoApproveRefused.Classes, heldText), never from its reason. ""
 // says nothing in the status comment, and in a withdrawal only that magnum
 // no longer approves the PR automatically: the author lists, the watch's
 // filters, a reason that carries an error's text or heals at the next
@@ -99,12 +131,21 @@ type autoRefusal struct {
 	// ciMissingRefusal waits for (ciAnswer's, in missingWhat's words:
 	// "required check Completion"); "" for any other refusal.
 	missing string
+	// classes are the files refusal's classes fixed for the head, each with
+	// its files (AutoApproveRefused.Classes); none for any other refusal.
+	classes []RefusedClass
 }
 
 // fingerprint is what noteAutoRefused compares a refusal recorded for the
-// card by: its head, round, reason and class.
+// card by: its head, round, reason and class, and the classes' files
+// after them (forgetAutoRefused reads the round as the second field).
 func (r AutoApproveRefused) fingerprint() string {
-	return r.Head + "|" + r.RunID + "|" + r.Reason + "|" + r.Public
+	fp := r.Head + "|" + r.RunID + "|" + r.Reason + "|" + r.Public
+	if len(r.Classes) > 0 {
+		b, _ := json.Marshal(r.Classes)
+		fp += "|" + string(b)
+	}
+	return fp
 }
 
 // ParseAutoApproveRefused reads a KVPRAutoApproveRefused value.
@@ -423,6 +464,10 @@ var filesGateWords = []string{filesUnknownShort, agentConfigShort, workflowsShor
 // never name a path the PR chose (approvalGatesDue). The refusal's class
 // is that of the files it found, or of a list GitHub cut short; a list
 // magnum cannot read or has none of has none (the next poll mends it).
+// Its classes are every class the head's files hit, each with its files
+// (refusedClass; a file of the agents' configuration is not one of its
+// workflows too), which the status comment's and the review's lines name;
+// its why and short stay the first class's.
 func (e *Engine) changedFilesRefusal(ctx context.Context, pr store.PR) (r autoRefusal, short string) {
 	return e.filesRefusal(ctx, pr, pr.HeadSHA)
 }
@@ -445,12 +490,20 @@ func (e *Engine) filesRefusal(ctx context.Context, pr store.PR, linksAt string) 
 	}
 	at := pr
 	at.HeadSHA = linksAt
-	why, unknownWhy := e.agentConfigRefusal(ctx, at, paths)
+	why, config, unknownWhy := e.agentConfigRefusal(ctx, at, paths)
+	workflows := slices.DeleteFunc(slices.Clone(paths), func(p string) bool { return !changesWorkflow(p) || slices.Contains(config, p) })
+	var classes []RefusedClass
 	if why != "" {
-		return autoRefusal{why: why, public: publicAgentConfig}, agentConfigShort
+		classes = append(classes, refusedClass(publicAgentConfig, config))
 	}
-	if slices.ContainsFunc(paths, changesWorkflow) {
-		return autoRefusal{why: workflowsRefusal, public: publicWorkflows}, workflowsShort
+	if len(workflows) > 0 {
+		classes = append(classes, refusedClass(publicWorkflows, workflows))
+	}
+	switch {
+	case why != "":
+		return autoRefusal{why: why, public: publicAgentConfig, classes: classes}, agentConfigShort
+	case len(workflows) > 0:
+		return autoRefusal{why: workflowsRefusal, public: publicWorkflows, classes: classes}, workflowsShort
 	}
 	const what = agentConfigWhat + ", or its own workflows or actions"
 	switch {
@@ -488,29 +541,41 @@ func (e *Engine) filesRefusal(ctx context.Context, pr store.PR, linksAt string) 
 // left there, the base branch's commits behind a stale origin/<base>, a
 // compare git could not make, a record an older build wrote. Such files
 // steer the review agents, and their hooks run on every teammate's machine
-// once merged.
-func (e *Engine) agentConfigRefusal(ctx context.Context, pr store.PR, paths []string) (why, unknown string) {
+// once merged. files are the paths of the list that hit: every instruction
+// file and project config path in it, or, when it has none (the links are
+// read only then, as before), each path that changes what a link leads to.
+func (e *Engine) agentConfigRefusal(ctx context.Context, pr store.PR, paths []string) (why string, files []string, unknown string) {
 	kinds := e.projectKinds()
+	first := ""
 	for _, p := range paths {
 		if name, hit := agentConfigPath(kinds, p); hit {
-			return "it changes " + agentConfigWhat + " (" + name + ")", ""
+			first = cmp.Or(first, name)
+			files = append(files, p)
 		}
 	}
+	if first != "" {
+		return "it changes " + agentConfigWhat + " (" + first + ")", files, ""
+	}
 	if len(paths) == 0 {
-		return "", ""
+		return "", nil, ""
 	}
 	targets, err := e.configLinks(ctx, pr)
 	if err != nil {
-		return "", "it cannot read where the head's links lead"
+		return "", nil, "it cannot read where the head's links lead"
 	}
 	names, maybe := changedLinks(targets, paths)
 	switch {
 	case len(names) > 0:
-		return "it changes " + agentConfigWhat + " (" + strings.Join(names, ", ") + ")", ""
+		for _, p := range paths {
+			if hit, _ := changedLinks(targets, []string{p}); len(hit) > 0 {
+				files = append(files, p)
+			}
+		}
+		return "it changes " + agentConfigWhat + " (" + strings.Join(names, ", ") + ")", files, ""
 	case maybe:
-		return "", "a path outside ASCII may name what a link of the head leads to"
+		return "", nil, "a path outside ASCII may name what a link of the head leads to"
 	}
-	return "", ""
+	return "", nil, ""
 }
 
 // agentConfigPath reports whether p, a path the PR changes, is one of the
@@ -591,14 +656,15 @@ func (e *Engine) projectKinds() []string {
 // status comment (approvalLine), and writes a review.auto_approve_refused
 // event for a reason new to the PR's head and round. A run of "" is a
 // refusal of the PR whatever round reviewed it (authorRefusal): recorded
-// once per head. A record that differs in its class alone (one an older
-// build wrote) is rewritten as it stood, with no second event, and a
-// failed post (publicPostFailed) writes none: review.auto_approve_failed
+// once per head. A record that differs in its class or its classes' files
+// alone (one an older build wrote, or a later file list of the head that
+// names other files of the same reason) is rewritten as it stood, with no
+// second event, and a failed post (publicPostFailed) writes none: review.auto_approve_failed
 // records it. e.autoRefused keeps what it recorded, so an unchanged answer
 // costs no registry write (after a restart, one read).
 func (e *Engine) noteAutoRefused(ctx context.Context, c store.RepoPR, run string, r autoRefusal) {
 	pr := c.PR
-	rec := AutoApproveRefused{Head: pr.HeadSHA, RunID: run, Reason: r.why, Public: string(r.public), At: e.now()}
+	rec := AutoApproveRefused{Head: pr.HeadSHA, RunID: run, Reason: r.why, Public: string(r.public), Classes: r.classes, At: e.now()}
 	fp := ""
 	if r.why != "" {
 		fp = rec.fingerprint()

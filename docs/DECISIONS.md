@@ -20870,6 +20870,91 @@ skill versions); people add theirs to the sections before it, at the end of the 
     passed, though the entry above says a read that fails gives no line. TestAFailedReadOfMagnumsApprovalsKeepsTheReviewSilent:
     a workflows head's re-review decides alice's line; with the registry's approvals unreadable it decides none
     and logs a warning; once they read again, the line is back. Test only.
+- **Magnum names the files that hold an approval back** (2026-11-27; amends "The status comment says why a clean
+  review brought no approval" and "A clean review says in its body why it brings no approval"). A colleague's PR
+  changed `devops/terraform/CLAUDE.md` and `.github/workflows/terraform-scripts.yml`. Magnum's clean review posted
+  with no approval; the refusal record held one class and one file (`agent_config`, the CLAUDE.md), the workflow
+  was named nowhere, and the status comment said "Not approved as <login>: the PR changes the instructions or
+  configuration of the AI review agents, so <login> must review and approve it in person.", naming no file, so the
+  operator took the workflow for the reason. The line also went for 22 minutes while a reply round waited
+  (`rereview_pending`), and for good once the operator approved the head by hand, so the PR showed no reason at
+  all. The operator: the reason was not clearly disclosed by Magnum.
+  - Every class and its files. `changedFilesRefusal` (`filesRefusal`) gives every class fixed for the head that
+    the head's files hit, each with its files (`autoRefusal.classes`, kept in the refusal record as `classes`:
+    `RefusedClass`, the class, at most three files (`maxClassFiles`) sorted by path, and how many more): the
+    agents' configuration first (`agentConfigRefusal` returns every instruction file and project config path the
+    list holds, or, when it holds none, each path that changes what a link of the agents leads to: the links are
+    read only then, as before), then its own workflows or actions (a file of the agents' configuration is not
+    counted again). A list GitHub cut short stays `too_many_files` alone, with no files. The record's class
+    (`public`), its reason (the card's and the event's words) and the judge prompt's words stay the first
+    class's. The fingerprint `noteAutoRefused` compares takes the classes too, so a later file list of the head
+    that names other files under the same reason rewrites the record as it stood, with no second event.
+  - Words: one function, `heldText` (`approval_files.go`), for both lines (`approvalLine`,
+    `reviewApprovalText`): "Not approved as alice: the PR changes `devops/terraform/CLAUDE.md` (instructions for
+    AI review agents) and `.github/workflows/terraform-scripts.yml` (its own CI workflows), so alice must review
+    and approve it in person."; with no login "Not approved: the PR changes …, so a person must review and
+    approve it.". Within a class "`a`, `b` and `c`", past three "`a`, `b`, `c` and 1 more"; the classes are
+    joined by "and". The label is "instructions for AI review agents" when every file named is an instruction
+    file (`agentInstructionFiles`), and "instructions or configuration for AI review agents" for any other (a
+    project config, a file a link leads to) or a file not shown; "its own CI workflows" for files under
+    `.github/workflows/` alone, "its own CI workflows or actions" otherwise. `too_many_files` keeps "more files
+    than Magnum can check", and a withdrawal's dismissal message keeps the class's clause (`publicReason`).
+  - Cleaning: the paths are the PR's own and public on the PR, but text the PR chose, so each goes in a code
+    span (`fileSpan`): its control, format (bidi, zero-width) and line or paragraph separator characters become
+    spaces, the fence is one backtick longer than the path's longest run (a backtick of its own stays, as
+    CommonMark reads it), padded with a space where the path starts or ends with a backtick or a space. Nothing
+    in a code span renders on GitHub: no emphasis, link, mention, HTML or task list. A path holding `<!--`,
+    which starts Magnum's own markers (the footer's, where `withFooter` cuts the body, the approval line's, the
+    status comment's), is counted with the files not shown, never named; with none shown the clause is the count
+    ("1 file (its own CI workflows or actions)"). This lifts "never names a path" of the 2026-10-28 entry for
+    these files alone: the card's reason, a reviewer, a check, a filter and an author list still never reach
+    GitHub.
+  - A record an older build wrote (its class, its one file in the card's reason, no `classes`) says the
+    class's words, as that build did ("the PR changes the instructions or configuration of the AI review
+    agents"): the reason is the card's words, never GitHub's. The first pass of the gates after the restart
+    writes the files into it, as it stood, with no second event, and the line then names them. No migration:
+    the record is kv JSON.
+  - Rejected: the files in the card's reason too (every live record's event words would change at the restart,
+    a second event each); reading the head's links when an instruction file already refuses it (a git read per
+    head the gates never needed); leaving out a path with a backtick or a control character, as the factory's
+    prompts do (it would hide the very file to look at); the raw path in backticks (a backtick of its own ends
+    the span, and the rest renders).
+  - Tests, failing first (internal/engine): TestBothLinesNameEveryClassAndItsFiles (both classes and both files
+    on both surfaces as alice, and on the review's with no login; mutant: the first class only),
+    TestFourWorkflowFilesNameThreeAndCountTheRest (mutant: no bound), TestAPathWithABacktickOrMarkdownIsCleaned
+    (mutant: the raw path), TestAnOlderBuildsRecordSaysTheClassWordsUntilItGainsItsFiles and
+    TestTheLineNamesTheFilesTheAgentsLinksLeadTo. TestAnUnchangedClassEditsNothing now lists the head's two
+    instruction files in another order (a new reason, the same files: no edit), then a third (one edit, no
+    second event); TestAnOldRefusalRecordGainsItsClassWithoutASecondEvent drops the classes too, and the other
+    tests' words name their files.
+  - No flap (amends the 2026-10-28 entry's "a reply, CI-check or re-decision round due or running takes it out
+    of `reviewed`, and the line with it, until the round ends"). A record of a class fixed for the head, of the
+    head and the review's round, keeps its line while a round on the reviewed head is due or runs (the states
+    `rereview_pending`, `claiming`, `reviewing`, `verifying`, `paused`, the set a completion's line already
+    shows in), as it shows after the round: no such round changes the head's files. Only a new head, a merge, a
+    close, a round that leaves something to fix, or the login's approval of the head changes it. The other classes
+    keep the rule: checks, a stop or a failed post may change while the round runs. Test, failing first under
+    today's state check: TestAReplyRoundOnTheReviewedHeadKeepsALineTheHeadsFilesFix (the workflows line while the
+    reply round is due and while it runs, with no edit of the comment; checks that still run go meanwhile and
+    come back), which replaces TestAReplyRoundOnTheReviewedHeadHidesTheLineWhileItRuns.
+  - The reason stays after a hand approval. This reverses the rule that the line goes once the login approves
+    the head ("GitHub's latest reviews hold no approval of the head by the login" in the 2026-10-28 entry, kept
+    for the status comment by the 2026-11-25 one: "Not approved as zhuravel" beside zhuravel's approval reads
+    wrong) for the classes fixed for the head alone: once GitHub's latest reviews hold the login's approval of
+    the head, the line turns to the past tense with the same clause (`approvedText`): "alice approved it in
+    person: Magnum does not approve a PR that changes `.github/workflows/ci.yml` (its own CI workflows)."
+    (with the class's words for a record an older build wrote), so the PR keeps its reason; it is asked before
+    the stop, which a hand review may set and which no longer matters then. A head the login approved before
+    the round shows it too, while the review's line stays silent (decided at dispatch, it never turns to the
+    past tense). "In person" means just that: while an approval of Magnum's as the login stands on the head
+    (`approvalStands`: the operator's `A`, recorded as an automatic approval, which GitHub lists as the
+    login's too), the line says nothing, as before. The other classes (the checks, a reviewer unheard, a stop,
+    a failed post) still go at a hand approval. Tests, failing first under today's removal:
+    TestAHandApprovalLeavesThePastTenseLineForAClassTheHeadsFilesFix (the workflows line in the past tense; no
+    line for checks that still run; the record stands both ways), which replaces
+    TestNoApprovalLineOnceTheLoginApprovedTheHead, and TestThePastTenseIsForAnApprovalInPersonAlone (none while
+    Magnum's approval as alice stands; an older record's class words in the past tense);
+    TestAHeadTheLoginApprovedBeforeTheRoundKeepsTheReviewSilent now expects the past tense on the status comment.
 
 - **A chat session's reply in a thread Magnum's review started is the author's answer: `magnum comment
   --reply-to` posts it as a fix reply** (2026-11-26, reverses the refusal of Magnum's own threads in "What a chat

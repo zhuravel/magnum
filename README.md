@@ -1513,33 +1513,46 @@ link that turned up, your note) leaves it. The first line says where the review 
 - **Why no approval came**, on a repository Magnum [approves as you](#approving-as-you): under the posted
   line of a review that left nothing to fix, one line says why Magnum did not approve the head as
   `auto_approve_as`, naming its login as plain text (never `@alice`, which would notify it at every edit),
-  in the third person and in fixed words for each kind of reason: "Not approved as alice: the PR changes
-  its own CI workflows or actions, so alice must review and approve it in person." (and the same for a PR
-  that changes the instructions or configuration of the AI review agents, or more files than Magnum can
-  check); "Not approved as alice: one of Magnum's reviewers did not finish on this head, and Magnum
-  approves only a complete review. The next review, or a review by alice, decides."; while Magnum runs
-  that reviewer again (a completion, described with a round's restarts under Configuration) "Not approved as
-  alice yet: one of Magnum's reviewers did not finish on this head, and Magnum runs it again. Magnum
-  approves only a complete review.", and the line before once it gives up on the head; "Approval as alice
-  waits for the checks of this head to pass." (with "Some fail now." when they fail); "Magnum stopped
-  approving this PR as alice. A review by alice decides." once your changes request by hand, a dismissal or
-  `magnum unapprove` stopped it; and "The approval as alice did not post. Magnum told alice." when its
-  last attempt failed. It never names a path, a reviewer, a check or the reason's own words. On a PR the
-  author lists (`auto_approve_skip_authors`, `auto_approve_authors`) or the watch's filters (a manual
-  repository, a bot, a label, `skip_paths`, a Codex flag) keep from auto-approval, it says nothing at all,
-  whatever else held the approval back or stopped it, and the comment reads as on a watch without
-  auto-approval. It says nothing either for your own PR, a head the login already approved on GitHub or
-  that Magnum's approval as the login still stands on, a review that left something to fix or whose result
-  cannot tell, a reason the next poll mends or that carries an error (a file list or a round record Magnum
-  cannot read, a post it tries again), while a held review's full pass follows, and while the PR is a
-  draft, muted, or not reviewed (a reply, CI-check or re-decision round is due or runs on it). Your review
-  in progress holds the approval silently only when nothing else does. The line comes a tick after
-  auto-approval decides, goes when the approval posts and changes with the kind of reason; a reason that
-  changes within its kind (another file of the agents' configuration) edits nothing. For the kinds the
+  in the third person and in fixed words for each kind of reason. For the kinds the head's files fix it
+  names each file with its kind, every kind the files hit: "Not approved as alice: the PR changes
+  `devops/terraform/CLAUDE.md` (instructions for AI review agents) and
+  `.github/workflows/terraform-scripts.yml` (its own CI workflows), so alice must review and approve it in
+  person." (a project config of the agents, such as `.claude/settings.json` or a file one of their links
+  leads to, reads "instructions or configuration for AI review agents", a local action "its own CI
+  workflows or actions"; at most three files a kind, then "and 2 more"; each path in a code span, so that
+  nothing in it renders, and a path holding `<!--` counted, never shown), and "Not approved as alice: the
+  PR changes more files than Magnum can check, so alice must review and approve it in person." for a file
+  list GitHub cut short (a refusal an older build recorded says the kind alone, "the PR changes its own
+  CI workflows or actions", until the first pass after the restart names the files). The other kinds:
+  "Not approved as alice: one of Magnum's reviewers did not finish on this head, and Magnum approves only a
+  complete review. The next review, or a review by alice, decides."; while Magnum runs that reviewer again
+  (a completion, described with a round's restarts under Configuration) "Not approved as alice yet: one of
+  Magnum's reviewers did not finish on this head, and Magnum runs it again. Magnum approves only a complete
+  review.", and the line before once it gives up on the head; "Approval as alice waits for the checks of
+  this head to pass." (with "Some fail now." when they fail); "Magnum stopped approving this PR as alice. A
+  review by alice decides." once your changes request by hand, a dismissal or `magnum unapprove` stopped
+  it; and "The approval as alice did not post. Magnum told alice." when its last attempt failed. It never
+  names a reviewer, a check or the reason's own words, nor any path but those files, which are the PR's
+  own and public on it. On a PR the author lists (`auto_approve_skip_authors`, `auto_approve_authors`) or
+  the watch's filters (a manual repository, a bot, a label, `skip_paths`, a Codex flag) keep from
+  auto-approval, it says nothing at all, whatever else held the approval back or stopped it, and the
+  comment reads as on a watch without auto-approval. It says nothing either for your own PR, a head the
+  login already approved on GitHub or that Magnum's approval as the login still stands on (your `A`
+  included), a review that left something to fix or whose result cannot tell, a reason the next poll mends
+  or that carries an error (a file list or a round record Magnum cannot read, a post it tries again), while
+  a held review's full pass follows, and while the PR is a draft, muted, or not reviewed (a reply, CI-check
+  or re-decision round is due or runs on it). The kinds the head's files fix are the exception twice: their
+  line stays while such a round on the reviewed head is due or runs, as after it, and once the login
+  approved the head on GitHub (in person: no approval of Magnum's as it stands on the head) it stays in the
+  past tense with the same clause, "alice approved it in person: Magnum does not approve a PR that changes
+  `.github/workflows/ci.yml` (its own CI workflows)."; only a new head, a merge or a close changes it. Your
+  review in progress holds the approval silently only when nothing else does. The line comes a tick after
+  auto-approval decides, goes when the approval posts and changes with the kind of reason or the files it
+  names; a reason that changes within its kind while those files stay edits nothing. For the kinds the
   head's files fix (its own CI workflows or actions, the AI review agents' configuration, more files than
   Magnum can check) Magnum's clean review says it too, in the same words, under its verdict line (What an
-  author gets), so the reason stays on the PR once the line here goes; the other kinds change after the
-  review posts and show here alone.
+  author gets), though not under a review of a head the login approved before it; the other kinds change
+  after the review posts and show here alone.
 - A [fix loop](#fixing-your-own-prs) shows as its own line: "Applying automatic fixes, cycle 1 of 3"
   under the posted line while the fixer works, and "Reviewing the fixes in `b2c3d4e`" for its re-review of
   what the fixer pushed, from the loop's state (never the fixer's words). A factory's loop that has sent no turn
@@ -2178,8 +2191,9 @@ A post-merge review, a dry run, an eval replay and a round of your own PR commen
 none. Magnum does not dismiss an approval the judge already posted. Where no `auto_approve_as` login
 approves the repository's PRs and the head's files hold the judge's approval back for good (its own
 workflows or actions, the review agents' instructions or configuration, a file list GitHub cut short), the
-clean review says under its verdict line "Not approved: the PR changes its own CI workflows or actions, so a
-person must review and approve it." (and the same clause for the other two).
+clean review says under its verdict line "Not approved: the PR changes `.github/workflows/ci.yml` (its own CI
+workflows), so a person must review and approve it." (each file of each kind its files hit, as the status
+comment's line names them, and "more files than Magnum can check" for a list GitHub cut short).
 
 `auto_approve_skip_authors` keeps some authors' PRs for a person's review, whatever Magnum's review says
 (a colleague whose PRs must get an explicit human approval): GitHub logins, matched as `skip_authors`
@@ -3344,9 +3358,11 @@ What an author gets, every review alike:
   approval is held back) posted as a comment, where a clean review would lead to an approval (Approving as
   you) and the head's files hold it back for good: the PR changes its own CI workflows or actions, the AI
   review agents' instructions or configuration, or more files than Magnum can check. Its words are the
-  status comment's (`Not approved as alice: the PR changes its own CI workflows or actions, so alice must
-  review and approve it in person.`; `Not approved: …, so a person must review and approve it.` where no
-  `auto_approve_as` login approves the repository), as its own paragraph after `<!-- magnum:approval -->`,
+  status comment's, naming each file with its kind (``Not approved as alice: the PR changes
+  `devops/terraform/CLAUDE.md` (instructions for AI review agents) and
+  `.github/workflows/terraform-scripts.yml` (its own CI workflows), so alice must review and approve it in
+  person.``; `Not approved: …, so a person must review and approve it.` where no `auto_approve_as` login
+  approves the repository), as its own paragraph after `<!-- magnum:approval -->`,
   in the edit that appends the footer (with `review_footer = ""` too); a later edit replaces it. Nothing
   for a PR the author lists or the watch's filters keep from auto-approval, a draft, a muted PR, your own
   PR or a head your login already approved (on GitHub, or by Magnum's approval as it that stands, your

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -89,11 +90,11 @@ func TestAnAuthorOutsideTheAllowlistIsNeverAutoApproved(t *testing.T) {
 func TestAnUnknownAuthorIsNotOnTheAllowlist(t *testing.T) {
 	h, _ := newAutoHarness(t, allowBobRev)
 	unknown := store.RepoPR{Repo: "talkable/talkable", PR: store.PR{Number: 2}}
-	if got := h.e.authorRefusal(unknown); got != (autoRefusal{why: notAllowedReason}) {
+	if got := h.e.authorRefusal(unknown); !reflect.DeepEqual(got, autoRefusal{why: notAllowedReason}) {
 		t.Fatalf("an unknown author with an allowlist: %+v, want %q of no class", got, notAllowedReason)
 	}
 	h.cfg.Watches[0].AutoApproveAuthors = nil
-	if got := h.e.authorRefusal(unknown); got != (autoRefusal{}) {
+	if got := h.e.authorRefusal(unknown); !reflect.DeepEqual(got, autoRefusal{}) {
 		t.Fatalf("an unknown author without an allowlist: %+v", got)
 	}
 }
