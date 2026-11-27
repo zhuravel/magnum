@@ -21319,6 +21319,12 @@ skill versions); people add theirs to the sections before it, at the end of the 
     Tests, failing first: TestABaseSyncWhileThePagesAreReadIsReadAgain (internal/engine: `too_many_files` while
     the Details trail the sync, then `agent_config`, never approved), and `Base` in
     TestListFilesAtReadsEveryPageThenTheHead (internal/github).
+  - TestAKeptListLackingADetailsPathGivesWayToTheCutList keeps the same base (the review of 69e264e5, P3-1): it
+    moved `BaseRefOid`, so the base check refused first and neither older check had a test any more (M8,
+    `covers` without its Details-path check, and M9, the serve check without the first 100, passed the whole
+    engine package). Against the same base, count and size, the first 100 name a path the kept list lacks:
+    both mutants fail it again (M8: the stale list kept whole; M9: no read). These checks are what still catch
+    a list GitHub recomputes without moving the base. Test only.
 
 ## The factory (2026-11-03)
 
