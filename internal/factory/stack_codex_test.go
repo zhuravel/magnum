@@ -28,6 +28,27 @@ func markLater(d *Deps, reg *registry.Registry, a registry.Task) {
 	}
 }
 
+// One mark of the stacked task, one codex_never event (the review of
+// aa46aa02's probe): A's own local round is refused, and A's pass that
+// decides it marks A and, through markHolders, B, stacked on A and at work
+// at its investigation; B's pass later in that tick, on B as the tick read
+// it before the mark, finds A marked and marks B again, which writes
+// nothing (markCodexNever reads the task again first): B has one event.
+func TestAMarkInTheTaskBelowsPassWritesOneEventForTheStackedTask(t *testing.T) {
+	r := newReviewRig(t, refusedRound)
+	a, _ := r.reviewTask("PR-12646")
+	b := r.kindTask("PR-12647", "bug", "investigate")
+	r.taskFile(b.ID, stackFile, fmt.Sprintf(`{"on": %d, "key": "PR-12646", "branch": %q, "base": "abc1234abc1234abc1234abc1234abc1234abc12", `+
+		`"stacked": "2026-11-26T09:00:00Z"}`, a.ID, a.Branch))
+	r.run(6, func() bool { return r.reload(a.ID).CodexNever })
+	if !r.reload(a.ID).CodexNever || !r.reload(b.ID).CodexNever {
+		t.Fatal("A and B are not both marked after A's refused round")
+	}
+	if evs := r.events(b.ID, "codex_never"); len(evs) != 1 || !strings.Contains(evs[0].Text, "PR-12647 is stacked on PR-12646") {
+		t.Fatalf("B's codex_never events %+v, want one naming A", evs)
+	}
+}
+
 // A mark of the task below that lands after the tick's codexPass marks the
 // stacked task at its pass, and that pass ends there: nothing of it runs on
 // the copy of the task read before the mark. B merged an unmarked A, and

@@ -1819,9 +1819,19 @@ func endedText(sum ReviewSummary) string {
 // mark (cancelCodexRound) and its agents stage's run the loop keeps is
 // dropped (agentRuns), whatever the mark's source: the task's own refusal
 // or flagged PR, or a task whose code it holds (stack.go); and every task
-// that holds its code is marked at once (markHolders, stack_held.go).
+// that holds its code is marked at once (markHolders, stack_held.go). The
+// task is read again first: the caller's copy can predate a mark made since
+// in the same tick (markHolders marks a stacked task in the pass of the task
+// below, and the stacked task's own pass then holds it as the tick read
+// it), so a mark writes its event once.
 func (e *Engine) markCodexNever(ctx context.Context, t registry.Task, why string) error {
 	if t.CodexNever {
+		return nil
+	}
+	switch cur, err := e.reg.TaskByID(ctx, t.ID); {
+	case err != nil:
+		return err
+	case cur.CodexNever:
 		return nil
 	}
 	if err := e.reg.TransitionTask(ctx, t.ID, nil, "", func(u *registry.TaskUpdate) {
