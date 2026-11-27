@@ -37,9 +37,12 @@ import (
 // GitHub (baseOnGitHub). Without one the round does not start on a guessed
 // base: the task waits saying why, and the error fails the stage's pass,
 // which is tried again a poll later and needs you after a few tries
-// (taskFailed).
-func (e *Engine) roundBase(ctx context.Context, t registry.Task, c Copy, repo config.FactoryRepo, head string, round int) (string, error) {
-	b, err := e.baseOnGitHub(ctx, repo, c, head, nil)
+// (taskFailed). also, when set, runs in the repository of the factory's own
+// the base was read in (baseOnGitHub), with the base found: the check of a
+// QA fix's range (checkFixRange).
+func (e *Engine) roundBase(ctx context.Context, t registry.Task, c Copy, repo config.FactoryRepo, head string, round int,
+	also func(iso string, b gitHubBase) error) (string, error) {
+	b, err := e.baseOnGitHub(ctx, repo, c, head, also)
 	switch {
 	case err == nil:
 		return b.base, nil

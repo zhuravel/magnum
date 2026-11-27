@@ -16455,6 +16455,24 @@ type FixPushes interface {
     (identity.App.DaemonPushEnv; identity.ErrWorkflowsNotGranted for an App that
     lacks the permission, ErrNoWorkflowsToken for an identity that mints none).
 
+type FixRange struct {
+	From   string   `json:"from"`
+	Head   string   `json:"head"`
+	Run    int      `json:"run"`
+	Kind   string   `json:"kind"`
+	Files  []string `json:"files,omitempty"`
+	Lines  int      `json:"lines,omitempty"`
+	Unseen []string `json:"unseen,omitempty"`
+	Why    string   `json:"why,omitempty"`
+}
+    FixRange is the check of a round of the local review after QA's fix
+    (review_fix.go): the range from From, the head the local review passed
+    and QA walked, to Head, the round's; Run, the QA run whose defects the fix
+    fixed; what the check made of it (Kind: narrow, the round reviews the range
+    alone, or full, the whole change); for a narrow one the range's Files, its
+    code Lines and its files outside the change the passed review read (Unseen);
+    and Why a full one is no fix's range.
+
 type FixReReview struct {
 	Request int64
 	Gone    bool
@@ -17828,6 +17846,10 @@ type ReviewSummary struct {
 	// the review there with no round, or a narrow round's, whose loop
 	// this summary ends. nil for any other review.
 	BaseMerge *BaseMerge `json:"base_merge,omitempty"`
+	// FixRange is the check of QA's fix whose range the loop's last round
+	// reviewed alone (review_fix.go): the head the review passed before the
+	// fix, the fix's files and code lines. nil for any other review.
+	FixRange *FixRange `json:"fix_range,omitempty"`
 }
     ReviewSummary is review-summary.json: how the local review ended (exit clean
     or oscillation, or cap_fixed for a loop that passed at its cap after the
