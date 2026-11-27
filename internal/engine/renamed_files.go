@@ -52,6 +52,22 @@ type renamedFiles struct {
 	// each Details read. A record without it (an earlier build's) serves no
 	// list and is read again once.
 	Count int `json:"count,omitempty"`
+	// Additions and Deletions are the Details' size of the PR the whole
+	// read was made for (PRDetails.Additions, .Deletions, from the same
+	// response, no call of their own): the record serves, and covers a
+	// failed read, only while the Details give the same, so a list GitHub
+	// recomputed with the count, the first 100 and the base as they were (a
+	// file past 100 swapped for another) is read again. A record without
+	// them (an earlier build's) has no Count either, so it serves no list
+	// and is read again once.
+	Additions int `json:"additions,omitempty"`
+	Deletions int `json:"deletions,omitempty"`
+}
+
+// sameSize reports whether the Details d give the size of the PR that r
+// was read whole for (Additions, Deletions).
+func (r renamedFiles) sameSize(d github.PRDetails) bool {
+	return r.Additions == d.Additions && r.Deletions == d.Deletions
 }
 
 // serves reports whether r, a record read for an earlier poll, is the
@@ -65,14 +81,15 @@ func (r renamedFiles) serves(d github.PRDetails, head string) bool {
 // whole and not cut (withWholeFiles), still holds what the Details d list
 // of the head now: read against the same base of the PR's last sync
 // (BaseOid; after a sync GitHub's list can differ past the first 100, so a
-// list read before it is no list of the head), every path they list, and
-// at least as many files as they count (Entries, a rename once as they
-// count it; the paths count a rename twice). Against the same base, r may
+// list read before it is no list of the head) and the same size of the PR
+// (sameSize: a list recomputed otherwise changes it), every path they
+// list, and at least as many files as they count (Entries, a rename once
+// as they count it; the paths count a rename twice). Against the same base, r may
 // hold more, never less, until the poll reads the list again. A path the
 // Details list that r lacks, or more files than it holds, makes it no
 // whole list of the head any more.
 func (r renamedFiles) covers(d github.PRDetails) bool {
-	return !r.Cut && r.BaseOid == d.BaseRefOid && r.Entries >= d.ChangedFiles &&
+	return !r.Cut && r.BaseOid == d.BaseRefOid && r.sameSize(d) && r.Entries >= d.ChangedFiles &&
 		!slices.ContainsFunc(d.Files, func(p string) bool { return !slices.Contains(r.Paths, p) })
 }
 

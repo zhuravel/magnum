@@ -21300,6 +21300,15 @@ skill versions); people add theirs to the sections before it, at the end of the 
     100); `entries` stays for `covers`. A record without `count` (round 2's) serves nothing and is read
     again once. Test, failing first: TestAListOfMoreFilesThanTheCountIsReadOnceForThatCount (6 polls, one
     read).
+  - Fix round 4 (the review of 69e264e5, P3-2, safety): the kept list is keyed on the PR's size too. A list
+    GitHub recomputed without moving `BaseRefOid`, with the same count and first 100 (a file past 100 swapped
+    for another), still served: the review's probe, one read and APPROVE posted. The record now keeps the
+    Details' `additions` and `deletions` (the same response, no call; `since.go` reads them already), and the
+    serve check and `covers` ask them equal (`renamedFiles.sameSize`), besides all they asked before. A record
+    without them (an earlier build's) has no `count` either, so it serves nothing and is read again once.
+    Left: a swap that keeps the size too (the same lines added and removed); none is known. Test, failing
+    first: TestAnEqualCountSwapPastTheFirst100IsReadAgain (the same base, count and first 100, the additions
+    moved: read again; the read works: `agent_config`; it fails: `too_many_files`).
 
 ## The factory (2026-11-03)
 

@@ -183,7 +183,9 @@ func readsWhole(gh GitHub, d github.PRDetails, in *store.GitHubPR) (wholeLister,
 // record read whole, keptWhole) serves again without a call while the
 // Details also list the same first 100 and give the count of files it was
 // read for (renamedFiles.Count; a list that named more files than that
-// count, Entries, serves as well). GitHub lists a PR's files against that base, which
+// count, Entries, serves as well) and the same size of the PR (additions
+// and deletions, sameSize: a list recomputed with the count, the first 100
+// and the base as they were, a file past 100 swapped, changes it). GitHub lists a PR's files against that base, which
 // moves only when GitHub syncs the PR (a push, a retarget, a rewritten base),
 // not when the base branch's tip moves ahead: a moved master reads nothing
 // again, while a sync, which can change the list past the first 100 with
@@ -204,7 +206,7 @@ func (e *Engine) withWholeFiles(ctx context.Context, lister wholeLister, repo st
 	budget *int) *renamedFiles {
 	head, key := in.Files.HeadSHA, wholeKey{repo.FullName(), in.Number}
 	kept, hasKept := e.keptWhole(ctx, prID, head, d.BaseRefName)
-	if hasKept && kept.BaseOid == d.BaseRefOid && kept.Count == d.ChangedFiles && slices.Equal(kept.Listed, d.Files) {
+	if hasKept && kept.BaseOid == d.BaseRefOid && kept.Count == d.ChangedFiles && kept.sameSize(d) && slices.Equal(kept.Listed, d.Files) {
 		delete(e.wholeRetry, key)
 		in.Files.Paths, in.Files.Truncated = slices.Clone(kept.Paths), kept.Cut
 		return nil
@@ -224,7 +226,8 @@ func (e *Engine) withWholeFiles(ctx context.Context, lister wholeLister, repo st
 	}
 	in.Files.Paths, in.Files.Truncated = paths, !list.Complete
 	return &renamedFiles{Head: head, Base: d.BaseRefName, BaseOid: d.BaseRefOid, Listed: slices.Clone(d.Files),
-		Paths: slices.Clone(paths), Cut: !list.Complete, Whole: true, Entries: list.Entries, Count: d.ChangedFiles}
+		Paths: slices.Clone(paths), Cut: !list.Complete, Whole: true, Entries: list.Entries, Count: d.ChangedFiles,
+		Additions: d.Additions, Deletions: d.Deletions}
 }
 
 // keptWhole is the record of head read whole for an earlier poll

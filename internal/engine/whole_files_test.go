@@ -347,6 +347,55 @@ func TestAMergeBaseThatMovesReadsTheWholeListAgain(t *testing.T) {
 	}
 }
 
+// GitHub can recompute a PR's list with the count, the first 100 and the
+// base of its last sync as they were: here an agent's instruction file
+// takes the place of file 127. The PR's size changes with it (its
+// additions), so the list kept is read again: a read that works refuses
+// the head as one that changes the agents' config, and a read that fails
+// leaves the Details' cut list, refused as one of more files than GitHub
+// lists. Never approved on the old list.
+func TestAnEqualCountSwapPastTheFirst100IsReadAgain(t *testing.T) {
+	storetest.Parallel(t)
+	for _, tc := range []struct {
+		name  string
+		fails bool
+		want  string
+		class publicRefusal
+	}{
+		{name: "the read works", want: "lib/AGENTS.md", class: publicAgentConfig},
+		{name: "the read fails", fails: true, want: "it changes more than the 100 files GitHub listed", class: publicTooManyFiles},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, wg := wholeHarness(t)
+			files := bigList(127, nil)
+			wg.setWhole(2, files)
+			h.open(prSpec{n: 1, head: "base1"}, cutSpec("b1", files))
+			h.tick()
+			wantWholeList(t, h, files)
+			swapped := append(slices.Clone(files[:126]), "lib/AGENTS.md")
+			wg.setWhole(2, swapped)
+			if tc.fails {
+				wg.fail(errors.New("github list files: HTTP 502"))
+			}
+			spec := cutSpec("b1", swapped)
+			spec.additions = 999
+			h.advance(time.Minute)
+			h.open(prSpec{n: 1, head: "base1"}, spec)
+			h.tick()
+			if got := wg.readsOf(2); len(got) != 2 {
+				t.Fatalf("whole reads = %q, want b1's again once the PR's size moved", got)
+			}
+			h.reviewTo(2, "b1")
+			h.flush()
+			h.wantRefused(2, tc.want)
+			v, _ := h.e.getKV(h.ctx, KVPRAutoApproveRefused(h.pr(2).ID))
+			if r, _ := ParseAutoApproveRefused(v); r.Public != string(tc.class) {
+				t.Fatalf("the refusal's class = %q, want %s", r.Public, tc.class)
+			}
+		})
+	}
+}
+
 // A failed read keeps the whole list of the head only while it holds at
 // least the files the Details count, by its entries (a rename once, as they
 // count it), never its paths (a rename twice). Against the same base, the
