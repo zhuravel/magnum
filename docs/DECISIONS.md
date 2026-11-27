@@ -35972,6 +35972,33 @@ skill versions); people add theirs to the sections before it, at the end of the 
     talk with`); a stopped task has no row, and a failed one the daemon refuses with the same words after the `y`. A
     row of your PR has no task: `T` says so and asks nothing, and its card's hints offer none; a task's card offers
     `T talk`, and `?` lists it on home and on the task card.
+  - *The review's fix round* (the review of the round's head: one P2, five P3s). (1) A plan's own dry run that
+    magnum's daemon had not answered within the wait (P's, c's, a call card's replies') came back pending with no
+    question, and its row read `parent merge queued at magnum (request 812)`, though only the plan was asked and
+    nothing merges, starts or posts when it answers (the screen follows no request). A plan's own run now notes
+    `planUnansweredMark`: `CI fix plan unanswered (request 812), nothing started · c plans again`, short `plan
+    unanswered`; any other action keeps `queued at magnum`. (2) Every failure read `refused`, a plan magnum never
+    answered within 10 minutes and a daemon not running included. `ActionResult.Refused` says a daemon answered the
+    action's request failed (the cli's `outcome` and `Answer` for the factory's requests, `screenActions.run` for a
+    board action's, magnum's or routed to the factory); the row says `refused` then, or when a request of magnum's
+    in `Requests` came back failed (`refusedBy`), and `failed` for every other failure (`failureMark`: `fix failed
+    21:30 (! says why)`). (3) Rows now pin the pick order (E held and f refused on one row show the refusal) and a
+    new action's taking the old note's place, (4) the one-second tick (the clock message alone schedules the next
+    second; none after the action ends), (5) the screen's talk the daemon has not answered, or that no factory
+    daemon runs for, which steps into nothing and fails saying so instead of a green done line. (6) A plan's mark
+    names the key that asks it where the mark is drawn (`marks(now, where)`, `planKeyAt`, `heldKeyWhere`'s words):
+    `parent merge plan ready · P on its row on home, then y` on the task card, where P is no key, `replies plan
+    ready · enter on its recap, then y` on home, where enter opens the card; a plan unanswered keeps the card's
+    words beside home's (`rowNote.card`). The plan question's footer names esc beside n: `y confirms, n or esc drops
+    it, any other key keeps it`. Master's override from past answers (`o`, merged in) sends its request behind its
+    own y/N, a question that is no plan's, and marks its task's row as every request does (`override`). Tests,
+    failing first: `TestAnUnansweredPlanIsNeverMarkedAsItsActionQueued` (mutant: the plan branch dropped),
+    `TestAFailureNoDaemonAnsweredIsNoRefusal` (mutant: one word for every failure),
+    `TestARowShowsItsMostPressingMarkAndANewActionReplacesTheOld` (mutants: the least pressing picked; the old note
+    kept), `TestTheTimerTicksEachSecondWhileARowsActionRuns` (mutant: no tick), `TestAPlansMarkNamesTheKeyThatWorksWhereItIsDrawn`
+    (mutant: marks drawn without where) in internal/tui; `TestTheScreenTellsTheDaemonsRefusalFromAFailure` (mutant:
+    a refusal without `Refused`) and `TestTheScreensTalkNotAnsweredStepsIntoNothingAndSaysSo` (mutant: the step in
+    while pending) in internal/cli.
   Rejected: `n` and `esc` holding the plan as well (a no would then never drop anything, and the held list would
   fill); a held-again plan taking a new 10 minutes (the daemon's wait runs from the plan's answer, and P's `y` binds
   nothing of its plan); dropping a plan's question on a refresh that keeps its row and PR (the operator lost the
