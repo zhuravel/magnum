@@ -349,8 +349,9 @@ func fixReviewBody(fr FixRange, plan string) string {
 	return fmt.Sprintf("QA's fix, reviewed alone. The factory's local review passed this change at %s. QA then walked its pages there "+
 		"and found defects that block (QA run %d), and the writer fixed them: the commits from %s to %s are that fix, with the writer's "+
 		"fixes of this review's findings when it had any, and they are this round's diff. The change up to %s passed the review; its "+
-		"plan follows, for context. This paragraph is the factory's.\n\n%s", short(fr.From), fr.Run, short(fr.From), short(fr.Head),
-		short(fr.From), plan)
+		"plan follows, for context. A step of the plan that this diff does not show is not missing: it is in the change up to %s, "+
+		"which the review read before. This paragraph is the factory's.\n\n%s", short(fr.From), fr.Run, short(fr.From), short(fr.Head),
+		short(fr.From), short(fr.From), plan)
 }
 
 // fixNarrowAt is the check of a round at head that reviewed QA's fix alone

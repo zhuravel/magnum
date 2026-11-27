@@ -63,6 +63,8 @@ func (r *qaRig) fixReviewOf(id int64) fixReview {
 func TestAQAFixOfOneFileGetsARoundOfItsRangeAlone(t *testing.T) {
 	r := newQARig(t)
 	task, head := r.reviewedQATask("PR-12470")
+	plan := "## Plan\n- count the activities\n- show the points on the security settings\n"
+	r.taskFile(task.ID, reportFile, plan)
 	r.toQAFix(task, head)
 	r.writerFixesQA(task, 1, head, fixedCredit(1), nil)
 	fix := r.toQAAt(task, 2)
@@ -74,10 +76,14 @@ func TestAQAFixOfOneFileGetsARoundOfItsRangeAlone(t *testing.T) {
 			"round 1 (%v, from %s)", short(again.BaseSHA), short(again.HeadSHA), again.Round, again.Roles, short(head), short(fix), first.Roles,
 			short(first.BaseSHA))
 	}
-	for _, want := range []string{"QA's fix, reviewed alone", "from " + short(head) + " to " + short(fix), "QA run 1"} {
+	for _, want := range []string{"QA's fix, reviewed alone", "from " + short(head) + " to " + short(fix), "QA run 1",
+		"A step of the plan that this diff does not show is not missing: it is in the change up to " + short(head) + ", which the review read before."} {
 		if !strings.Contains(again.Body, want) {
 			t.Errorf("the round's description lacks %q:\n%s", want, again.Body)
 		}
+	}
+	if !strings.HasSuffix(again.Body, "\n\n"+plan) {
+		t.Errorf("the round's description does not end with the plan:\n%s", again.Body)
 	}
 	rec := r.fixReviewOf(task.ID)
 	if c := rec.Check; rec.Run != 1 || rec.From != head || rec.Fix != fix || rec.Start != fix || c == nil || c.Kind != fixNarrow ||
