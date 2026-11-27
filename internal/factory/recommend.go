@@ -312,23 +312,24 @@ func (e *Engine) beginRecommend(ctx context.Context, t registry.Task, dir string
 	if !e.beginTalk(t.ID) { // a talk runs: the turn begins once it ended (settleRecommend asks again)
 		return nil
 	}
-	e.ask(t, role, runAs, prompt)
+	e.ask(t, role, runAs, prompt, recommendWhat(t))
 	e.event(ctx, t.ID, "questions", registry.PhaseInfo, fmt.Sprintf("the local review's %s: %s forms the recommendation, up to %s",
 		plural(len(qs), "product question"), runAs.Name, recommendBoundWords))
 	return nil
 }
 
 // ask asks role (run as runAs) for task t with prompt, off the loop, as a
-// talk runs; its failure is kept for the next settle. The caller holds the
-// task's talk mark (beginTalk), which the ask's end drops.
-func (e *Engine) ask(t registry.Task, role, runAs config.Role, prompt string) {
+// talk runs, for what (the work's words: "the recommendations of ..."); its
+// failure is kept for the next settle. The caller holds the task's talk
+// mark (beginTalk), which the ask's end drops.
+func (e *Engine) ask(t registry.Task, role, runAs config.Role, prompt, what string) {
 	e.talkMu.Lock()
 	if e.asking == nil {
 		e.asking = map[int64]bool{}
 	}
 	e.asking[t.ID] = true
 	e.talkMu.Unlock()
-	endWork := e.beginWork(WorkTalk, t.ID, "ask "+runAs.Name+" for the recommendations of "+TaskKey(t)+"'s product questions")
+	endWork := e.beginWork(WorkTalk, t.ID, "ask "+runAs.Name+" for "+what)
 	e.bg.Go(func() {
 		defer endWork()
 		defer e.endTalk(t.ID)
@@ -343,6 +344,12 @@ func (e *Engine) ask(t registry.Task, role, runAs config.Role, prompt string) {
 			e.askFails[t.ID] = err
 		}
 	})
+}
+
+// recommendWhat is what a recommendation turn of task t asks for, as the
+// work in flight names it.
+func recommendWhat(t registry.Task) string {
+	return "the recommendations of " + TaskKey(t) + "'s product questions"
 }
 
 // askState is whether task t's Ask still runs, and the error of one that
@@ -438,7 +445,7 @@ func (e *Engine) askIfDue(ctx context.Context, t registry.Task, turn recommendTu
 		e.endTalk(t.ID)
 		return err
 	}
-	e.ask(t, role, runAs, prompt)
+	e.ask(t, role, runAs, prompt, recommendWhat(t))
 	return nil
 }
 

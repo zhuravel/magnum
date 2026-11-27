@@ -794,7 +794,11 @@ func (e *Engine) writeAnswers(ctx context.Context, t registry.Task) error {
 	if err != nil {
 		return err
 	}
-	text := answersMarkdown(qs)
+	cites, err := e.citesOf(ctx, qs)
+	if err != nil {
+		return err
+	}
+	text := registry.AnswersMarkdownCited(qs, cites)
 	if more := provisionalMarkdown(qs, recs); more != "" {
 		if text == "" {
 			text = answersHead
@@ -828,3 +832,18 @@ func (e *Engine) writeAnswers(ctx context.Context, t registry.Task) error {
 // answersMarkdown is answers.md of questions qs (registry.AnswersMarkdown,
 // which `magnum eval add` renders a round's answers with too).
 func answersMarkdown(qs []registry.Question) string { return registry.AnswersMarkdown(qs) }
+
+// citesOf are the questions the answerer cited for the answers of qs it
+// gave from your past answers, by id: answers.md names each by its place.
+func (e *Engine) citesOf(ctx context.Context, qs []registry.Question) (map[int64]registry.Question, error) {
+	var ids []int64
+	for _, q := range qs {
+		if q.FromPast() {
+			ids = append(ids, q.CiteID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	return e.reg.QuestionsByID(ctx, ids)
+}

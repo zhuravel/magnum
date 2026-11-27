@@ -101,7 +101,7 @@ var holdWords = map[string]string{
 
 // flashKinds are the requests whose answer is news for the status rule:
 // yours, not the screen's own focus reports and previews.
-var flashKinds = []string{ReqStart, ReqAnswer, ReqDecide, ReqStop, ReqRetry, ReqLetGo, ReqRate, ReqFinishReview}
+var flashKinds = []string{ReqStart, ReqAnswer, ReqOverride, ReqDecide, ReqStop, ReqRetry, ReqLetGo, ReqRate, ReqFinishReview}
 
 // ScreenData is the factory screen's data at now for an operator last seen
 // on home at lastSeen (zero: never): see the file's comment. agents may be
@@ -190,6 +190,10 @@ func ScreenData(ctx context.Context, reg *registry.Registry, agents *store.Store
 		d.Blocking = append(slices.Clone(d.Blocking), short)
 		d.BlockingLong = append(slices.Clone(d.BlockingLong), long)
 	}
+	if short, long := s.pastFellLines(); short != "" {
+		d.Blocking = append(slices.Clone(d.Blocking), short)
+		d.BlockingLong = append(slices.Clone(d.BlockingLong), long)
+	}
 	if ownErr != nil {
 		d.Blocking = append(slices.Clone(d.Blocking), ownUnread)
 		d.BlockingLong = append(slices.Clone(d.BlockingLong), ownUnreadLong(ownErr))
@@ -257,6 +261,11 @@ type taskView struct {
 	asks   map[string]ask
 	onYou  int            // open questions that wait on you
 	card   *ReadyCardFile // its ready card, while it waits on you there
+	// past are the answers the answerer gave from your past answers that
+	// stand, in any revision (past.go), and cites the questions they cite,
+	// by id: the cards list them, and o overrides one.
+	past  []registry.Question
+	cites map[int64]registry.Question
 	// prov are the open questions on you that coding went on the
 	// recommended answer of and that hold nothing yet (provisional.json, by
 	// key in provs): they put the task in NEEDS YOU while it works.
@@ -495,7 +504,12 @@ func (s *screen) readQuestions(v *taskView) error {
 	if err != nil {
 		return err
 	}
+	var citeIDs []int64
 	for _, q := range qs {
+		if q.FromPast() {
+			v.past = append(v.past, q)
+			citeIDs = append(citeIDs, q.CiteID)
+		}
 		if q.Revision != v.t.QuestionRev {
 			continue
 		}
@@ -503,6 +517,9 @@ func (s *screen) readQuestions(v *taskView) error {
 		if q.State == registry.QuestionOpen {
 			v.open = append(v.open, q)
 		}
+	}
+	if v.cites, err = s.reg.QuestionsByID(s.ctx, citeIDs); err != nil {
+		return err
 	}
 	if v.asks, err = readAsksIn(s.l.FactoryTaskDir(v.t.ID)); err != nil {
 		return err
@@ -578,6 +595,7 @@ func (s *screen) task(v *taskView) (tui.FactoryRow, tui.FactoryCards, int) {
 		cards.Ready = s.readyCard(v)
 		cards.Bind = tui.ReadyBinding{HeadSHA: v.card.Head, ReportHash: v.card.ReportHash, DiffHash: v.card.DiffHash}
 	}
+	cards.Past = s.pastCard(v)
 	return row, cards, decisions
 }
 
@@ -1294,10 +1312,48 @@ func (s *screen) questionCard(v *taskView) *tui.QuestionCard {
 		if q.State == registry.QuestionAnswered {
 			cq.Answer, cq.AnsweredAt, cq.TookRecommendation = q.Answer, q.Answered, q.TookRecommendation
 		}
+		if q.FromPast() { // the answerer's, from your past answers: its source, and o overrides it
+			cq.Past, cq.Revision, cq.Index = pastSource(q, v.cites[q.CiteID]), q.Revision, q.Index
+		}
 		c.Questions = append(c.Questions, cq)
 	}
 	c.AsOf = c.Asked
 	return c
+}
+
+// pastCard is the card of task v's answers the answerer gave from your
+// past answers that stand, in any revision, for your override (the ready
+// card's o opens it): each with its options, its answer and its source;
+// nil for none.
+func (s *screen) pastCard(v *taskView) *tui.QuestionCard {
+	if len(v.past) == 0 {
+		return nil
+	}
+	t := v.t
+	c := &tui.QuestionCard{TaskKey: TaskKey(t), Title: t.Title, Kind: t.Kind, Override: true}
+	for _, q := range v.past {
+		cq := tui.CardQuestion{Text: q.Text, Context: q.Context, Example: q.Example, Recommended: q.Recommended, Why: q.Why, Answer: q.Answer,
+			AnsweredAt: q.Answered, TookRecommendation: q.TookRecommendation, Past: pastSource(q, v.cites[q.CiteID]), Revision: q.Revision,
+			Index: q.Index}
+		for _, o := range q.Options {
+			cq.Options = append(cq.Options, tui.CardOption{Label: o.Label, Means: o.Means})
+		}
+		cq.Options = append(cq.Options, tui.CardOption{Label: ownAnswer, Own: true})
+		c.Questions = append(c.Questions, cq)
+	}
+	return c
+}
+
+// pastLines are the ready card's ANSWERED FOR YOU lines of task v: each
+// answer the answerer gave from your past answers that stands, its question
+// by place, the answer and its source.
+func pastLines(v *taskView) []string {
+	var out []string
+	for _, q := range v.past {
+		out = append(out, fmt.Sprintf("question %d of revision %d, %s: %s, %s", q.Index+1, q.Revision, q.RaisedBy,
+			strings.TrimSpace(q.Answer), pastSource(q, v.cites[q.CiteID])))
+	}
+	return out
 }
 
 // questionsAfter is what goes on once task t's questions are answered, as
@@ -1388,6 +1444,7 @@ func (s *screen) readyCard(v *taskView) *tui.ReadyCard {
 		c.Leftovers = append(c.Leftovers, qaKnownLines(*q)...)
 	}
 	c.Failed = failedChecksOf(s.ctx, s.reg, t.ID, card.Head)
+	c.PastAnswers = pastLines(v)
 	c.NoPush = noPushOf(*card)
 	choice, why := readyRecommendation(*card, c.Failed)
 	c.Recommended, c.Why = slices.Index(readyChoices, choice), why
