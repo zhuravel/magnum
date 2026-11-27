@@ -504,8 +504,18 @@ func withMerge(dir string, loop []registry.Cycle, sum ReviewSummary) ReviewSumma
 	if !ok || rec.Kind != mergeNarrow || rec.Head != loop[0].HeadBefore {
 		return sum
 	}
-	bm, was := rec.BaseMerge, rec.Carried
+	bm := rec.BaseMerge
+	sum = keptFrom(sum, rec.Carried)
 	sum.BaseMerge = &bm
+	return sum
+}
+
+// keptFrom is sum, the end of a loop whose rounds read a part of the change
+// alone (a base merge's remerge diff, QA's fix), with what was, the summary
+// of the review that passed before it, left that sum lacks: its leftovers,
+// doubts, the findings fixed after its last round and the reviewers its
+// rounds went without.
+func keptFrom(sum, was ReviewSummary) ReviewSummary {
 	sum.Leftovers, sum.Doubts = mergeItems(sum.Leftovers, was.Leftovers), mergeItems(sum.Doubts, was.Doubts)
 	sum.FixedAfter = mergeItems(sum.FixedAfter, was.FixedAfter)
 	missing := slices.Concat(sum.Missing, was.Missing)
@@ -513,6 +523,15 @@ func withMerge(dir string, loop []registry.Cycle, sum ReviewSummary) ReviewSumma
 	sum.Missing = slices.Compact(missing)
 	return sum
 }
+
+// roundScope is what a round reviews short of the whole change, as the end
+// of its begin event (begin) and of the task's wait while it runs (wait); the
+// zero value for the whole change.
+type roundScope struct{ begin, wait string }
+
+// mergeScope is the scope of a base merge's narrow round.
+var mergeScope = roundScope{begin: "; narrow: the judge alone on the base merge's remerge diff",
+	wait: " (narrow: the judge alone on the base merge's remerge diff)"}
 
 // narrowRoles are the roles of task t's round in cycle cy (nil: a new one,
 // at the task's head), roles the round's otherwise, and narrow is true for

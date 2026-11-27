@@ -237,6 +237,10 @@ type ReviewSummary struct {
 	// the review there with no round, or a narrow round's, whose loop
 	// this summary ends. nil for any other review.
 	BaseMerge *BaseMerge `json:"base_merge,omitempty"`
+	// FixRange is the check of QA's fix whose range the loop's last round
+	// reviewed alone (review_fix.go): the head the review passed before the
+	// fix, the fix's files and code lines. nil for any other review.
+	FixRange *FixRange `json:"fix_range,omitempty"`
 }
 
 // localRound is a round that runs off the loop: its cycle (id and number),
@@ -416,7 +420,7 @@ func (e *Engine) reviewPass(ctx context.Context, t registry.Task, st config.Fact
 			return done, err
 		}
 	}
-	return false, e.startRound(ctx, t, c, nil, len(loop)+1)
+	return false, e.startRound(ctx, t, c, nil, loop, len(loop)+1)
 }
 
 // reviewStopFile is review-stop.json in the task's directory: why the loop
@@ -530,18 +534,21 @@ func loopCycles(cs []registry.Cycle) []registry.Cycle {
 	return cs
 }
 
-// startRound starts round `round` of the loop in copy c, in cycle cy (a
-// round that runs again: a restart, a hang, a refusal) or in a new one,
-// once it may: not while the daemon drains (a stop's drain, or install's),
-// and after the waits of the lowest priority (reviewWait) and a heavy slot.
-// Its roles are the watch's (reviewRoles), the judge_fallback in the
-// judge's place for the task's second opinion (secondRound), the judge
-// alone at a head whose base merge base-merge.json names narrow (narrowAt:
-// its case's Remerge, with the merge's remerge diff made apart from the
-// copy, remergeDiff), its case the change at the task's proven head
-// (localCase) from where it starts on GitHub (roundBase: without that base
-// no round starts); the round runs off the loop (launchRound).
-func (e *Engine) startRound(ctx context.Context, t registry.Task, c Copy, cy *registry.Cycle, round int) error {
+// startRound starts round `round` of the loop (its cycles so far, cy's
+// among them) in copy c, in cycle cy (a round that runs again: a restart, a
+// hang, a refusal) or in a new one, once it may: not while the daemon
+// drains (a stop's drain, or install's), and after the waits of the lowest
+// priority (reviewWait) and a heavy slot. Its roles are the watch's
+// (reviewRoles), the judge_fallback in the judge's place for the task's
+// second opinion (secondRound), the judge alone at a head whose base merge
+// base-merge.json names narrow (narrowAt: its case's Remerge, with the
+// merge's remerge diff made apart from the copy, remergeDiff), its case the
+// change at the task's proven head (localCase) from where it starts on
+// GitHub (roundBase: without that base no round starts), or, in the loop
+// after QA's fix, the fix's range alone from the head the review passed,
+// when its check finds it a fix's (review_fix.go: baseAndFix); the round
+// runs off the loop (launchRound).
+func (e *Engine) startRound(ctx context.Context, t registry.Task, c Copy, cy *registry.Cycle, loop []registry.Cycle, round int) error {
 	if e.startsHeld() {
 		return nil
 	}
@@ -615,18 +622,31 @@ func (e *Engine) startRound(ctx context.Context, t registry.Task, c Copy, cy *re
 	if !ok {
 		return nil // the task waits "heavy: …"
 	}
+	var fx fixRound
+	if !narrow && !second { // review_fix.go: a base merge's narrow round and a second opinion review as they do
+		fx = fixRoundOf(e.d.Layout.FactoryTaskDir(t.ID), loop, bh.Head)
+	}
 	// The diff starts where the change starts on GitHub, never at the copy's
 	// origin/<base>, whose remote the writer's pane can rewrite: read once
 	// the round may start, so a pass that waits reads GitHub not at all.
-	if lc.BaseSHA, err = e.roundBase(ctx, t, c, repo, bh.Head, round); err != nil {
+	// After QA's fix, the round reviews the fix's range alone, from the head
+	// the review passed, when its check finds it a fix's.
+	base, fixed, err := e.baseAndFix(ctx, t, c, repo, fx, bh.Head, round)
+	if err != nil {
 		release()
 		return err
+	}
+	lc.BaseSHA = base
+	var scope roundScope
+	if fixed != nil {
+		lc.BaseSHA, lc.Body, scope = fixed.From, fixReviewBody(*fixed, lc.Body), fixed.scope()
 	}
 	if narrow { // made once the round may start: a pass that waits makes no repository of its own
 		if lc.RemergeDiff, err = e.remergeDiff(ctx, t, c, lc.HeadSHA); err != nil {
 			release()
 			return err
 		}
+		scope = mergeScope
 	}
 	if cy == nil {
 		begun, err := e.reg.BeginCycle(ctx, t.ID, bh.Head, skillHash(e.d.ReviewCandidate))
@@ -651,7 +671,7 @@ func (e *Engine) startRound(ctx context.Context, t registry.Task, c Copy, cy *re
 			return err
 		}
 	}
-	e.launchRound(ctx, t, *cy, lc, e.judgeOf(roles, so, second), release)
+	e.launchRound(ctx, t, *cy, lc, e.judgeOf(roles, so, second), scope, release)
 	return nil
 }
 
@@ -936,28 +956,26 @@ func (e *Engine) localCase(t registry.Task, w config.Watch, c Copy, bh branchHea
 // launchRound runs local round lc of cycle cy off the loop, holding the
 // heavy slot (release frees it), on the engine's context and within
 // roundCap, while the task waits saying the round runs (and, for a second
-// opinion, with which judge: judge) and the record of the work a restart
-// would cut names it; its begin event names its roles and its judge. Its
+// opinion, with which judge: judge; for a round short of the whole change,
+// what it reviews: scope) and the record of the work a restart would cut
+// names it; its begin event names its roles, its judge and its scope. Its
 // result goes to the task's directory as local-review-<n>.json, however it
 // ended: a round over its cap as a timeout, one that could not run as an
 // error, a panic too. A drain, or the factory stopping it (sweepRounds),
 // writes nothing: the round runs again in its cycle; so does a round of
 // the task's published PR that its last check before its panes start
 // refuses (roundOff: a role of a kind off the PR's work).
-func (e *Engine) launchRound(ctx context.Context, t registry.Task, cy registry.Cycle, lc evalrun.LocalCase, judge roundJudge, release func()) {
+func (e *Engine) launchRound(ctx context.Context, t registry.Task, cy registry.Cycle, lc evalrun.LocalCase, judge roundJudge, scope roundScope,
+	release func()) {
 	rctx, cancel := context.WithTimeout(e.bgCtx, e.roundCap)
 	r := &localRound{cycle: cy.ID, n: cy.N, round: lc.Round, done: make(chan struct{}), cancel: cancel, roles: lc.Roles}
 	e.reviewMu.Lock()
 	e.reviews[t.ID] = r
 	e.reviewMu.Unlock()
 	endWork := e.beginWork(WorkRound, t.ID, fmt.Sprintf("local review round %d of %s", lc.Round, TaskKey(t)))
-	narrow, narrowWait := "", ""
-	if lc.Remerge { // the base merge's narrow round
-		narrow, narrowWait = "; narrow: the judge alone on the base merge's remerge diff", " (narrow: the judge alone on the base merge's remerge diff)"
-	}
-	e.waitOn(ctx, t, waitReview, fmt.Sprintf("round %d of the local review runs%s%s", lc.Round, judge.wait(), narrowWait))
+	e.waitOn(ctx, t, waitReview, fmt.Sprintf("round %d of the local review runs%s%s", lc.Round, judge.wait(), scope.wait))
 	e.event(ctx, t.ID, "review", registry.PhaseBegin, fmt.Sprintf("round %d (cycle %d) at %s: %s%s%s", lc.Round, cy.N, short(lc.HeadSHA),
-		strings.Join(lc.Roles, ", "), judge.begin(), narrow))
+		strings.Join(lc.Roles, ", "), judge.begin(), scope.begin))
 	path := filepath.Join(e.d.Layout.FactoryTaskDir(t.ID), reviewRoundFile(cy.N))
 	e.bg.Go(func() {
 		defer endWork()
@@ -1039,7 +1057,7 @@ func (e *Engine) goOnCycle(ctx context.Context, t registry.Task, st config.Facto
 		return false, err
 	}
 	if !ok {
-		return false, e.startRound(ctx, t, c, &cy, round)
+		return false, e.startRound(ctx, t, c, &cy, loop, round)
 	}
 	if t.WaitsWho == waitReview {
 		e.waitOn(ctx, t, "", "")

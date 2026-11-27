@@ -455,6 +455,52 @@ func TestThePlanJudgeAsksADoubtThatChangesWhatAUserSeesAndNobodyDecidedInsteadOf
 	}
 }
 
+// The plan's completeness rules, from a comparison with another factory
+// whose planner learned them from failed evals: the plan judge holds its
+// plan to them before it writes the acceptance checks, and the critic holds
+// the judge's plan to them, each one it breaks a concern. Each rule renders
+// once, in its prompt's list.
+func TestThePlanJudgeAndItsCriticHoldThePlanToTheCompletenessRules(t *testing.T) {
+	d := fullPromptData()
+	for _, c := range []struct {
+		prompt, list, before string
+		rules                []string
+	}{
+		{"factory-judge.md", "Hold the plan to these rules, which plans that failed broke:\n", d.Acceptance + ", JSON", []string{
+			"Follow every reader of a value the change touches, cache keys and serializers included, and say each one in the plan.",
+			"When the change touches who may do something, find every place that decides it (the server's guard, the route's rule, " +
+				"the links and buttons that lead there) and make them agree.",
+			"Write a spec's expected values as literals, not as values computed by the code under test.",
+			"Check whether the ticket fixes a bug that is already on the base and left wrong data behind; if so, the plan says how " +
+				"that data gets repaired, or why not.",
+		}},
+		{"factory-critic.md", "Hold the plan to these rules, which plans that failed broke, and write each one it breaks as a concern:\n",
+			"Write " + d.TaskDir + "/critic.md", []string{
+				"It follows every reader of a value the change touches, cache keys and serializers included, and names each one.",
+				"When the change touches who may do something, it finds every place that decides it (the server's guard, the route's " +
+					"rule, the links and buttons that lead there) and makes them agree.",
+				"Its specs write their expected values as literals, not as values computed by the code under test.",
+				"When the ticket fixes a bug that is already on the base and left wrong data behind, it says how that data gets " +
+					"repaired, or why not.",
+			}},
+	} {
+		text := renderFactory(t, config.Defaults(), c.prompt, d)
+		_, list, ok := strings.Cut(text, c.list)
+		if ok {
+			list, _, ok = strings.Cut(list, c.before)
+		}
+		if !ok {
+			t.Errorf("%s has no list of the plan's rules before %q:\n%s", c.prompt, c.before, text)
+			continue
+		}
+		for _, rule := range c.rules {
+			if !strings.Contains(list, "- "+rule+"\n") || strings.Count(text, rule) != 1 {
+				t.Errorf("%s's list of the plan's rules lacks %q once:\n%s", c.prompt, rule, list)
+			}
+		}
+	}
+}
+
 // renderInStage renders the prompt of role name in stage of task t's kind,
 // as the stage sends it.
 func (h *harness) renderInStage(t registry.Task, stage, name string) string {

@@ -38,8 +38,13 @@ import (
 // stack.go). Without one the round does not start on a guessed base: the
 // task waits saying why, and the error fails the stage's pass, which is
 // tried again a poll later and needs you after a few tries (taskFailed).
-func (e *Engine) roundBase(ctx context.Context, t registry.Task, c Copy, repo config.FactoryRepo, head string, round int) (string, error) {
-	b, err := e.changeStart(ctx, t, repo, c, head, nil)
+// also, when set, runs in the repository of the factory's own the base was
+// read in (changeStart: baseOnGitHub's, or the stack's), with the base
+// found: the check of a QA fix's range (checkFixRange), whose change starts
+// at the stack's base for a stacked task.
+func (e *Engine) roundBase(ctx context.Context, t registry.Task, c Copy, repo config.FactoryRepo, head string, round int,
+	also func(iso string, b gitHubBase) error) (string, error) {
+	b, err := e.changeStart(ctx, t, repo, c, head, also)
 	switch {
 	case err == nil:
 		return b.base, nil

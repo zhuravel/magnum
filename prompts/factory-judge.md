@@ -13,6 +13,12 @@ Read every findings file ({{.Findings}}), and check each claim you rely on again
 - `## Doubts`: what you are not sure of, or `none`.
 - `## Files`: the files the change touches, one path per line (`- path`).
 
+Hold the plan to these rules, which plans that failed broke:
+- Follow every reader of a value the change touches, cache keys and serializers included, and say each one in the plan.
+- When the change touches who may do something, find every place that decides it (the server's guard, the route's rule, the links and buttons that lead there) and make them agree.
+- Write a spec's expected values as literals, not as values computed by the code under test.
+- Check whether the ticket fixes a bug that is already on the base and left wrong data behind; if so, the plan says how that data gets repaired, or why not.
+
 {{.Acceptance}}, JSON, `{"checks": [{"id": "A1", "point": "...", "given": "...", "then": "...", "how": "..."}]}`: at least one check, from the ticket, each a fact that proves the task (`point` the ticket's point, `given` the setup, `then` what must hold, `how` the spec or the QA step that checks it). The writer and QA reuse them.
 
 {{.Questions}}, `[]` when no question is open. {{template "questions" .}} Ask there:
