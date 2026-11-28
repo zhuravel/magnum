@@ -944,6 +944,14 @@ type RoleData struct {
 	// answer; false and "" otherwise.
 	CIOnly bool
 	CIFile string
+	// QAOnly, QAFile and QAEnv are the fix prompt's too: the run fixes the
+	// bugs the factory's staging QA found on the staging environment QAEnv
+	// (the factory's QA-only fix) from QAFile, qa-bugs.json beside the report
+	// (each bug's class, acceptance check, page path, state and shot: the
+	// factory's reading of the staging pages, data), with no finding or other
+	// reviewer's item to answer; false and "" otherwise.
+	QAOnly        bool
+	QAFile, QAEnv string
 	// WhiteboardSession is the whiteboard prompt's (Manager.WhiteboardPrompt;
 	// empty for every other role, ReviewURL and ReviewFile its review as
 	// for the fix prompt): the Whiteboard session of an earlier head of the
@@ -1059,6 +1067,11 @@ type FixPromptInput struct {
 	// replies in no thread.
 	CIOnly bool
 	CIFile string
+	// QAOnly: the run fixes the bugs the factory's staging QA found on the
+	// environment QAEnv from QAFile, qa-bugs.json beside the report, which
+	// the factory wrote (data), and replies in no thread.
+	QAOnly        bool
+	QAFile, QAEnv string
 	// HoldPush: the run's push waits for the factory's local review of its
 	// commits (RoleData.HoldPush).
 	HoldPush bool
@@ -1106,7 +1119,7 @@ func (m *Manager) FixPrompt(pr store.PR, role Role, run store.Run, in FixPromptI
 		DBLockCommand: in.DBLockCommand, FixReplyCommand: in.FixReplyCommand, SkillPath: m.d.Config.SkillFile(config.RoleSkillPath(spec, m.d.Layout)),
 		FixSyncCommand: in.FixSyncCommand, PushCommand: in.PushCommand, FixerLogin: in.FixerLogin, NoFindings: in.NoFindings, NoReview: in.NoReview,
 		NotesParts: in.NotesParts, OwnPR: in.OwnPR, MergeOnly: in.MergeOnly, CIOnly: in.CIOnly && in.CIFile != "", CIFile: in.CIFile, HoldPush: in.HoldPush,
-		TakeDefaults: in.TakeDefaults,
+		TakeDefaults: in.TakeDefaults, QAOnly: in.QAOnly && in.QAFile != "", QAFile: in.QAFile, QAEnv: in.QAEnv,
 	}
 	if in.MergedSHA != "" {
 		d.MergedBase, d.MergedSHA = in.MergedBase, in.MergedSHA

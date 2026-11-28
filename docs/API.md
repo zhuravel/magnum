@@ -1729,6 +1729,11 @@ type FixPromptInput struct {
 	// replies in no thread.
 	CIOnly bool
 	CIFile string
+	// QAOnly: the run fixes the bugs the factory's staging QA found on the
+	// environment QAEnv from QAFile, qa-bugs.json beside the report, which
+	// the factory wrote (data), and replies in no thread.
+	QAOnly        bool
+	QAFile, QAEnv string
 	// HoldPush: the run's push waits for the factory's local review of its
 	// commits (RoleData.HoldPush).
 	HoldPush bool
@@ -3595,6 +3600,14 @@ type RoleData struct {
 	// answer; false and "" otherwise.
 	CIOnly bool
 	CIFile string
+	// QAOnly, QAFile and QAEnv are the fix prompt's too: the run fixes the
+	// bugs the factory's staging QA found on the staging environment QAEnv
+	// (the factory's QA-only fix) from QAFile, qa-bugs.json beside the report
+	// (each bug's class, acceptance check, page path, state and shot: the
+	// factory's reading of the staging pages, data), with no finding or other
+	// reviewer's item to answer; false and "" otherwise.
+	QAOnly        bool
+	QAFile, QAEnv string
 	// WhiteboardSession is the whiteboard prompt's (Manager.WhiteboardPrompt;
 	// empty for every other role, ReviewURL and ReviewFile its review as
 	// for the fix prompt): the Whiteboard session of an earlier head of the
@@ -15113,6 +15126,13 @@ const (
 	FaultConfirm = "confirm"
 )
 const (
+	QABugsFile = "qa-bugs.json"
+)
+    The files of a QA-only fix: its ask in the PR work's folder, and the bugs
+    file, which the ask keeps under qa/<head>/ there and the fixer reads beside
+    its report.
+
+const (
 	// ReqFix starts a fix loop on your PR (FixPayload).
 	ReqFix = "fix"
 	// ReqFixOff takes your PR out of the factory's fixes, ReqFixOn puts it
@@ -20351,6 +20371,7 @@ type FixerStart struct {
 	Record   func(ctx context.Context, run store.Run) error
 	External string
 	CI       string
+	QA       string
 	Notes    string
 }
     FixerStart is a fixer's turn as the fix lane starts it (StartFixer):
@@ -20364,16 +20385,17 @@ type FixerStart struct {
     is the name of the file of the other reviewers' items that Record wrote
     beside the run's report (fixwork.ExternalFile), which the prompt names there
     (Input.ExternalFile) when Record wrote it: the report's directory is the
-    run's, made only once the turn starts, and a file the lane could not read
-    or write is named nowhere (the fixer then answers magnum's findings alone).
-    CI, when set, is the name of the CI reader's file that Record wrote beside
-    the run's report (fixwork.CIFailuresFile, a CI fix's), which the prompt
-    names there (Input.CIFile) when Record wrote it. Notes, when set, is the
-    repository's notes file, of which the fixer reads a copy frozen beside
-    the run's report as its prompt is written, in parts (agents.FreezeNotes,
-    Input.NotesParts), as a round's roles read theirs: a rewrite of the live
-    file while the fixer works changes nothing it was given, and a repository
-    without notes gives it none.
+    run's, made only once the turn starts, and a file the lane could not read or
+    write is named nowhere (the fixer then answers magnum's findings alone). CI,
+    when set, is the name of the CI reader's file that Record wrote beside the
+    run's report (fixwork.CIFailuresFile, a CI fix's), which the prompt names
+    there (Input.CIFile) when Record wrote it; QA, likewise, the name of the
+    bugs file of a QA-only fix (qa-bugs.json, the factory's staging QA's), named
+    there as Input.QAFile. Notes, when set, is the repository's notes file,
+    of which the fixer reads a copy frozen beside the run's report as its prompt
+    is written, in parts (agents.FreezeNotes, Input.NotesParts), as a round's
+    roles read theirs: a rewrite of the live file while the fixer works changes
+    nothing it was given, and a repository without notes gives it none.
 
 type FixerTurn struct {
 	Run, Report, Pane string

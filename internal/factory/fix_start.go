@@ -242,7 +242,10 @@ type startRefusal struct {
 // magnum's findings, whose review it starts on is clean: it starts only
 // while rule 11 still gives it, as its ask decided, from magnum's registry
 // alone (ciStartRefusal: its check may have passed while it waited in line,
-// F1 of T4b's review), else it is dropped with rule 11's words. A fix on a
+// F1 of T4b's review), else it is dropped with rule 11's words. A QA-only
+// fix (queuedQAFix, fix_qa.go) needs no finding of magnum's either: it
+// starts at the head staging QA walked, and is dropped once the PR moved
+// off it, as any first cycle; by is staging QA. A fix on a
 // head no review of magnum's stood at in a manual repository (the ask's
 // NoReview) starts only while none does and the factory covers the PR there
 // (unreviewedStands, fix_manual.go), with no review of magnum's at all.
@@ -269,6 +272,7 @@ func (e *Engine) fixStartable(ctx context.Context, w registry.PRWork, ref PRRef)
 	}
 	held, err := e.queuedHeld(w)
 	ci, isCI := e.queuedCIFix(w)
+	_, isQA := e.queuedQAFix(w)  // fix_qa.go
 	ask, asked := e.queuedAsk(w) // fix_open_start.go
 	switch {
 	case err != nil:
@@ -298,6 +302,7 @@ func (e *Engine) fixStartable(ctx context.Context, w registry.PRWork, ref PRRef)
 		if no := e.lookStands(ctx, w); no.why != "" {
 			return FixPR{}, "", no
 		}
+	case isQA: // fix_qa.go: staging QA's bugs at the head it walked need no finding of magnum's
 	case !fp.HasReview:
 		return FixPR{}, "", startRefusal{why: "magnum has posted no review of the PR: nothing to fix"}
 	case isCI:
@@ -316,6 +321,8 @@ func (e *Engine) fixStartable(ctx context.Context, w registry.PRWork, ref PRRef)
 		by = cmp.Or(held.By, by)
 	case isCI:
 		by = cmp.Or(ci.By, by)
+	case isQA:
+		by = qaFixBy
 	case asked:
 		by = cmp.Or(ask.By, by) // autofix's: the look's, or autofix = "own"'s
 	}
@@ -343,6 +350,7 @@ func (e *Engine) dropStart(ctx context.Context, w registry.PRWork, why string) {
 	delete(e.fixNotes, w.ID)
 	e.dropParent(w)       // fix_parent.go: a merge of the parent a retry of the start left
 	e.ciUnstarted(ctx, w) // fix_ci.go: a CI fix whose turn never went out does not count
+	e.dropQAFix(w)        // fix_qa.go
 	e.event(ctx, w.TaskID, "fix.dropped", registry.PhaseInfo, workKey(w)+": "+why)
 	if !autofix {
 		e.alert(ctx, w.TaskID, workKey(w)+": fix dropped: "+why)
@@ -440,6 +448,7 @@ func (e *Engine) dropQueued(ctx context.Context, w registry.PRWork, why string) 
 		e.log.Warn("fix lane: drop a queued fix", "work", w.ID, "err", err)
 	}
 	e.dropParent(w) // fix_parent.go: a merge asked goes with it
+	e.dropQAFix(w)  // fix_qa.go: so does a QA fix
 	e.fixRefused(ctx, w, why)
 }
 

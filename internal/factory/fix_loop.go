@@ -151,6 +151,14 @@ type fixLoop struct {
 	// findings. The next cycles fix the re-review's findings.
 	CIHead   string   `json:"ci_head,omitempty"`
 	CIChecks []string `json:"ci_checks,omitempty"`
+	// QAHead is the head the loop's first cycle fixed staging QA's bugs at
+	// (a QA-only fix, fix_qa.go), QAEnv the staging env QA found them on and
+	// QABugs their file in the PR work's folder, which the first turn gets
+	// beside its report; "" for any other loop. The next cycles fix the
+	// re-review's findings.
+	QAHead string `json:"qa_head,omitempty"`
+	QAEnv  string `json:"qa_env,omitempty"`
+	QABugs string `json:"qa_bugs,omitempty"`
 	// Mode is FixModeMerge for a loop that merges the PR's parent alone
 	// (fix_parent_request.go), "" for a fix; Asked is the plan its y bound
 	// it to (nil: `--yes`), which its step checks again after its fetch.
@@ -657,6 +665,11 @@ func (e *Engine) beginLoop(w registry.PRWork, by string, ci *fixwork.CIFixStart)
 	if a, ok := e.queuedMerge(w); ok { // fix_parent_request.go: a merge of the parent alone, bound to its y
 		l.Mode, l.Asked = FixModeMerge, a.Asked
 	}
+	qa, isQA := e.queuedQAFix(w)
+	if isQA { // fix_qa.go: its first cycle fixes staging QA's bugs alone
+		l.QAHead, l.QAEnv, l.QABugs = qa.Head, qa.Env, qa.Bugs
+		l.Waits = factoryLedger(w.Ledger).LastReadWaits() // its next cycles leave alone what waits for you, as a CI fix's
+	}
 	if a, ok := e.queuedConflict(w); ok { // fix_parent_conflict.go: a fix of a conflict alone
 		l.ForMerge = &a.Conflict
 	}
@@ -672,6 +685,9 @@ func (e *Engine) beginLoop(w registry.PRWork, by string, ci *fixwork.CIFixStart)
 		return fmt.Errorf("the loop's record cannot be written (%w)", err)
 	}
 	e.dropDecided(w) // fix_decided.go: the loop's record holds the decide's calls now (nextLoop)
+	if isQA {
+		e.dropQAFix(w) // the loop's record holds the QA fix now
+	}
 	return nil
 }
 

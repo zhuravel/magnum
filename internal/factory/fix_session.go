@@ -352,10 +352,13 @@ func (e *Engine) startTurn(ctx context.Context, w registry.PRWork) {
 		return
 	}
 	ci := l.CIHead != "" // fix_ci.go: the loop's first cycle fixes the failed CI, from the CI reader's file alone
-	external, ciFile := fixwork.ExternalFile, ""
+	qa := l.QAHead != "" // fix_qa.go: or staging QA's bugs, from their file alone
+	external, ciFile, qaFile := fixwork.ExternalFile, "", ""
 	switch {
 	case ci:
 		external, ciFile = "", fixwork.CIFailuresFile
+	case qa:
+		external, qaFile = "", QABugsFile
 	case merging:
 		external = ""
 	}
@@ -363,12 +366,21 @@ func (e *Engine) startTurn(ctx context.Context, w registry.PRWork) {
 	turn := fixerTurn{Work: w.ID, Cycle: w.Cycle, Checkout: fc.Name, CheckoutPath: fc.Path, HeadBefore: fc.Head, Identity: run.role.Identity,
 		Timeout: run.role.Timeout.Duration, State: turnRunning, Local: local}
 	started, err := e.d.Runtime.StartFixer(ctx, runtime.FixerStart{Work: w.ID, Key: workKey(w), Checkout: fc.Path, Env: e.fixerEnv(run, fc),
-		Role: run.role, Cycle: w.Cycle, Input: in, External: external, CI: ciFile, Notes: e.notesOf(w), Record: func(ctx context.Context, r store.Run) error {
+		Role: run.role, Cycle: w.Cycle, Input: in, External: external, CI: ciFile, QA: qaFile, Notes: e.notesOf(w),
+		Record: func(ctx context.Context, r store.Run) error {
 			if ci { // no other reviewer's item: the CI fix answers nobody (the engine's CI fix mode)
 				turn.Run, turn.Report, turn.Started = r.ID, store.Deref(r.ReportPath), e.now()
 				e.placeReview(w, run, turn.Report)
 				if fixwork.CopyCIFiles(w.CIFix.Read.File, filepath.Dir(turn.Report)) == "" {
 					return errors.New("the file of the failed CI, all the fixer would fix, could not be written beside the report")
+				}
+				return e.writeTurn(w, turn)
+			}
+			if qa { // no other reviewer's item: the QA fix answers nobody
+				turn.Run, turn.Report, turn.Started = r.ID, store.Deref(r.ReportPath), e.now()
+				e.placeReview(w, run, turn.Report)
+				if !copyQABugs(l.QABugs, filepath.Dir(turn.Report)) {
+					return errors.New("staging QA's bugs file, all the fixer would fix, could not be written beside the report")
 				}
 				return e.writeTurn(w, turn)
 			}
@@ -452,6 +464,8 @@ func (e *Engine) turnStarted(ctx context.Context, w registry.PRWork, run *fixRun
 	case err != nil || !ok || w.Cycle > 1:
 	case l.CIHead != "": // fix_ci.go
 		what, ci = "the failed CI of "+strings.Join(l.CIChecks, ", "), true
+	case l.QAHead != "": // fix_qa.go
+		what = "staging QA's bugs on " + l.QAEnv
 	case l.Others && l.ForMerge == nil: // fix_others.go; fix_manual.go: a head magnum has not reviewed names no review
 		what = "the other reviewers' items (" + l.alone(run.pr).why() + ")"
 	case l.NoReview: // fix_manual.go: the merge alone, on a head magnum has not reviewed
@@ -573,6 +587,8 @@ func (e *Engine) fixerInput(w registry.PRWork, run *fixRun, fc FixCheckout, ci b
 		}
 	}
 	switch l := e.loopOf(w); {
+	case l.QAHead != "" && w.Cycle <= 1: // fix_qa.go: staging QA's bugs alone, from their file beside the report
+		in.QAOnly, in.QAEnv, in.TakeDefaults = true, l.QAEnv, false
 	case l.Mode == FixModeMerge:
 		in.MergeOnly, in.OwnPR, in.ReviewURL, in.ReviewFile, in.TakeDefaults = true, false, "", "", false
 	case l.NoReview: // fix_manual.go: no review of magnum's stands at the head, in a manual repository: the prompt names none

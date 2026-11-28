@@ -36630,6 +36630,25 @@ skill versions); people add theirs to the sections before it, at the end of the 
   `TestStagingQAIsOffUntilQAURLAndSignInAreSet` and `TestTheSignInCommandExpandsItsHome` in internal/config (no such
   keys), `TestStartBrowserFindsALinuxChromeOnThePath` in internal/factory (no Chrome found off the Mac's paths).
 
+- **The QA-only fix (stagingqa slice 1, 2026-11-28).** After the publish the fixer is the PR's writer, so the bugs
+  staging QA finds go to the PR's fixer, as a fix loop whose first cycle fixes them alone, a mirror of the CI fix's
+  CI-only mode (`fix_qa.go`). `queueQAFix` refuses as every fix ask does (`fixWorkAskable`: a PR magnum fixes, a fixer
+  of a kind off the PR's work, which names the Codex flag, a loop at work), and when the fix lane is off or the daemon
+  drains; else it keeps the ask in `qa-fix.json` in the PR work's folder with the bugs file under `qa/<head>/`, and
+  queues the first cycle at the head QA walked. Its start needs no finding of magnum's (`fixStartable`'s `isQA`: the
+  head QA walked was likely reviewed clean), only that head: a head that moved drops it, as any first cycle. The
+  loop's record takes the ask (`QAHead`, `QAEnv`, `QABugs`) and drops it; the first turn gets `qa-bugs.json` beside
+  its report (a turn that cannot have it gets no prompt) and the fix prompt's QA-only mode (`prompts/fix.md`,
+  `agents.FixPromptInput.QAOnly`, `runtime.FixerStart.QA`): the bugs file as data, the env named, a failing spec first
+  where one can show the bug, a decline under Needs you with its reason and risk (which ends the loop held for you),
+  no reply, and the plain push line, so magnum's forced re-review follows; its local review runs as for any fix
+  cycle (a CI fix's skips it: its push answers a red check, this one changes code a reviewer reads). Rejected: a new
+  fixer role or agent for QA fixes (the PR's fixer has the checkout, the identity and the push); `--ci`'s push
+  (a QA fix may well change a workflow file's neighbours, and CI config is not its concern); handing magnum's review
+  findings in the same turn (one cause per first cycle, as the CI fix). Tests, failing first:
+  `TestTheQAOnlyFixPromptNamesTheBugsFile` in internal/agents (no QA-only mode), `TestAQAFixStartsInQAOnlyModeWithItsBugsFile`,
+  `TestACodexOffPRGetsNoCodexQAFix` and `TestAQAFixWhoseHeadMovedIsDropped` in internal/factory (no queueQAFix).
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill
