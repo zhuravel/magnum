@@ -124,14 +124,16 @@ ORDER BY 2, 3`, id, id)
 	return out, nil
 }
 
-// UnmarkedTaskPRs are the PRs of the tasks that hold work (not done or
-// stopped) and Codex may still work on (codex_never not set), each task
-// once per PR it is tied to, by task: the tasks a flag of their PR marks.
+// UnmarkedTaskPRs are the PRs of the tasks Codex may still work on
+// (codex_never not set), in any state, done and stopped among them (a
+// stopped task's PR stays open, and a task linked to another by a stack
+// reaches it with its mark), each task once per PR it is tied to, by task:
+// the tasks a flag of their PR marks.
 func (r *Registry) UnmarkedTaskPRs(ctx context.Context) ([]TaskPR, error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT l.task_id, l.repo, l.number FROM pr_links l JOIN tasks t ON t.id = l.task_id
-  WHERE t.codex_never = 0 AND t.`+holdsWork+`
+  WHERE t.codex_never = 0
 UNION SELECT w.task_id, w.repo, w.number FROM pr_work w JOIN tasks t ON t.id = w.task_id
-  WHERE t.codex_never = 0 AND t.`+holdsWork+`
+  WHERE t.codex_never = 0
 ORDER BY 1, 2, 3`)
 	if err != nil {
 		return nil, fmt.Errorf("the tasks' PRs: %w", err)

@@ -19808,9 +19808,11 @@ func (r *Registry) UnlinkKey(ctx context.Context, id int64, key string) error
     The key is then free for another task. A missing task is ErrNotFound.
 
 func (r *Registry) UnmarkedTaskPRs(ctx context.Context) ([]TaskPR, error)
-    UnmarkedTaskPRs are the PRs of the tasks that hold work (not done or
-    stopped) and Codex may still work on (codex_never not set), each task once
-    per PR it is tied to, by task: the tasks a flag of their PR marks.
+    UnmarkedTaskPRs are the PRs of the tasks Codex may still work on
+    (codex_never not set), in any state, done and stopped among them (a stopped
+    task's PR stays open, and a task linked to another by a stack reaches it
+    with its mark), each task once per PR it is tied to, by task: the tasks a
+    flag of their PR marks.
 
 func (r *Registry) UpdatePRWork(ctx context.Context, id int64, from []string, to string, set func(*PRWorkUpdate)) error
     UpdatePRWork changes PR work row id: its phase moves to `to` (with phase_at;
