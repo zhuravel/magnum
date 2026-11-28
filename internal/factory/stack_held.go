@@ -96,7 +96,7 @@ func (e *Engine) noteHeld(id int64, h heldCode) error {
 	dir := e.d.Layout.FactoryTaskDir(id)
 	held, err := readHeld(dir)
 	if err != nil {
-		return fmt.Errorf("%s of task %d is left as it is: %w", heldFile, id, err)
+		return fmt.Errorf("%s of task %d %w: %w", heldFile, id, errHeldLeft, err)
 	}
 	if i := slices.IndexFunc(held, func(x heldCode) bool { return x.On == h.On && x.Head == h.Head && x.Above == h.Above }); i >= 0 {
 		if held[i].Sure || !h.Sure {
@@ -109,6 +109,14 @@ func (e *Engine) noteHeld(id int64, h heldCode) error {
 	}
 	return writeJSON(filepath.Join(dir, heldFile), held)
 }
+
+// linkStack's errors that its refusal gives its own advice for
+// (linkAdvice): a held.json that cannot be read, left as it is, and the
+// stack's record that cannot be written, both links written already.
+var (
+	errHeldLeft    = errors.New("is left as it is")
+	errStackRecord = errors.New("the stack's record cannot be written")
+)
 
 // effectStackLink is the effect kind of a stack's record in the factory
 // registry (linkStack): one per pair, keyed by both tasks' ids
@@ -131,11 +139,14 @@ func stackLinkPair(key string) (b, a int64, ok bool) {
 // stack_link, ended ok), so the stack requests' fallback names it even when
 // the stack request ends failed after the stack took (its completion
 // failed, or a panic after stack.json). A held.json that cannot be read on
-// either side refuses it all, and neither link is written; err says whose.
+// either side refuses it all, and neither link is written; err says whose
+// (errHeldLeft). A record that cannot be written refuses the stack after
+// both links (errStackRecord): the two are linked, and a begun record names
+// the pair as an ended one does.
 func (e *Engine) linkStack(ctx context.Context, b, a registry.Task, head string) error {
 	for _, t := range []registry.Task{b, a} {
 		if _, err := readHeld(e.d.Layout.FactoryTaskDir(t.ID)); err != nil {
-			return fmt.Errorf("%s's %s is left as it is: %w", TaskKey(t), heldFile, err)
+			return fmt.Errorf("%s's %s %w: %w", TaskKey(t), heldFile, errHeldLeft, err)
 		}
 	}
 	if err := e.noteHeld(b.ID, heldCode{On: a.ID, Key: TaskKey(a), Head: head}); err != nil {
@@ -146,13 +157,65 @@ func (e *Engine) linkStack(ctx context.Context, b, a registry.Task, head string)
 	}
 	key := stackLinkKey(b.ID, a.ID)
 	if _, run, err := e.reg.BeginEffect(ctx, key, effectStackLink, b.ID); err != nil {
-		return fmt.Errorf("the stack's record cannot be written: %w", err)
+		return fmt.Errorf("%w: %w", errStackRecord, err)
 	} else if run {
 		if err := e.reg.EndEffect(ctx, key, registry.EffectOK, TaskKey(b)+" stacked on "+TaskKey(a)); err != nil {
-			return fmt.Errorf("the stack's record cannot be written: %w", err)
+			return fmt.Errorf("%w: %w", errStackRecord, err)
 		}
 	}
 	return nil
+}
+
+// linkAdvice is what a stack that linkStack refused (err) asks of you, in
+// words true of its cause: a held.json that cannot be read is never written
+// over, and once it is moved aside the next tick writes its links back from
+// the stack requests; a record that cannot be written comes after both
+// links, so the two are linked already, and the stack sent again takes once
+// the factory's registry takes the write (it ends a record left begun); a
+// held.json that cannot be written, the same once it can.
+func linkAdvice(err error) string {
+	switch {
+	case errors.Is(err, errHeldLeft):
+		return "move it aside to stack it: the factory then writes its links back from its stack requests"
+	case errors.Is(err, errStackRecord):
+		return "both tasks' held.json link them already, so they stay linked; send the stack again once the factory's registry takes the write"
+	}
+	return "send the stack again once held.json can be written"
+}
+
+// stackLinkAtStart is the startup's word on the stack's record ef that a
+// stop, a crash or a failed write left begun (openEffects), and its end.
+// The record begins after both links are written (linkStack), so it names a
+// linked pair whatever its state (stackHistory reads begun and ended ones
+// alike). While its stack request is pending and young enough to be taken
+// (requestTTL; pending are the pending requests, read once at the start,
+// unless perr), the request ends it when it stacks the two again. Else
+// nothing ever would, and every start would name it again: it is ended ok
+// now, said once, and links the pair as before. Ending it is chosen over
+// saying it once: a begun record would stay among the effects in flight for
+// good, and saying it once would need a memory of what each start said.
+func (e *Engine) stackLinkAtStart(ctx context.Context, ef registry.Effect, pending []registry.Request, perr error) string {
+	const linked = "it names its pair still, so the two tasks stay linked (stack_held.go)"
+	if perr != nil {
+		return fmt.Sprintf("%s was in flight when the daemon stopped, and the pending requests cannot be read (%s): the record stays begun, "+
+			"and the next start looks again; %s", ef.Key, textx.Clip(textx.FirstLine(perr.Error()), 200), linked)
+	}
+	b, a, _ := stackLinkPair(ef.Key)
+	now := e.now()
+	for _, q := range pending {
+		var p StackPayload
+		if q.Kind != ReqStack || now.Sub(q.Created) > requestTTL || json.Unmarshal(q.Payload, &p) != nil || p.Off || p.TaskID != b || p.On != a {
+			continue
+		}
+		return fmt.Sprintf("%s was in flight when the daemon stopped: its stack request %d is still pending, and ends the record when it "+
+			"stacks the two again (the next start ends it otherwise); %s", ef.Key, q.ID, linked)
+	}
+	if err := e.reg.EndEffect(ctx, ef.Key, registry.EffectOK, "the pair linked; ended at a start, its stack request no longer pending"); err != nil {
+		return fmt.Sprintf("%s was in flight when the daemon stopped, and its stack request no longer runs: the record cannot be ended (%s), "+
+			"so the next start names it again; %s", ef.Key, textx.Clip(textx.FirstLine(err.Error()), 200), linked)
+	}
+	return fmt.Sprintf("%s was in flight when the daemon stopped, and its stack request no longer runs (it ended, or expired): the record "+
+		"is ended now, as both links were written before it began; %s", ef.Key, linked)
 }
 
 // stackHistory is every task each task was ever stacked with, by task,

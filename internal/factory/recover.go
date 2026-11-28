@@ -343,14 +343,29 @@ func unknownWait(roles []string) string {
 // openEffects names each effect a stop or a crash left begun: its stage
 // runs it again, its own guard first, and never repeats a step it finds
 // done (publish: the remote branch and the PRs of the branch are read
-// before any step; a Jira plan reads the issue again, jira_plans.go).
+// before any step; a Jira plan reads the issue again, jira_plans.go). A
+// stack's record has its own words, and is ended here once its request no
+// longer runs (stackLinkAtStart, stack_held.go).
 func (e *Engine) openEffects(ctx context.Context) {
 	es, err := e.reg.OpenEffects(ctx)
 	if err != nil {
 		e.log.Warn("read the effects in flight at the startup", "err", err)
 		return
 	}
+	var (
+		pending []registry.Request
+		perr    error
+		read    bool
+	)
 	for _, ef := range es {
+		if ef.Kind == effectStackLink {
+			if !read {
+				pending, perr = e.reg.PendingRequests(ctx, 0)
+				read = true
+			}
+			e.event(ctx, ef.TaskID, "effect", registry.PhaseInfo, e.stackLinkAtStart(ctx, ef, pending, perr))
+			continue
+		}
 		who, guard := "its stage", "its guard runs again before any step"
 		switch ef.Kind {
 		case "publish":
@@ -364,8 +379,6 @@ func (e *Engine) openEffects(ctx context.Context) {
 		case effectCodexFlag:
 			who, guard = "the tick", "it reads magnum's answer to the request noted on it first, and magnum keeps the PR's first flag, so a "+
 				"request to flag it sent twice flags nothing twice"
-		case effectStackLink:
-			who, guard = "the stack request", "a begun record names its pair already, so the two tasks stay linked (stack_held.go)"
 		}
 		e.event(ctx, ef.TaskID, "effect", registry.PhaseInfo, fmt.Sprintf("%s was in flight when the daemon stopped: %s runs "+
 			"it again, and %s", ef.Key, who, guard))

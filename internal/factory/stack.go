@@ -488,10 +488,10 @@ func (e *Engine) stackRequest(ctx context.Context, p StackPayload) (string, erro
 	// stack_held.go: the links both ways and the stack's record, before
 	// stack.json and before any merge, turn or change of a copy; a held.json
 	// that cannot be read refuses the stack, as it is never written over.
-	// The links of any stack before stay as they are.
+	// The links of any stack before stay as they are. The refusal's advice
+	// is its cause's (linkAdvice).
 	if err := e.linkStack(ctx, b, a, head); err != nil {
-		return "", fmt.Errorf("%s cannot be stacked on %s: %w (move it aside to stack it: the factory then writes its links back "+
-			"from its stack requests)", TaskKey(b), TaskKey(a), err)
+		return "", fmt.Errorf("%s cannot be stacked on %s: %w (%s)", TaskKey(b), TaskKey(a), err, linkAdvice(err))
 	}
 	// A b marked never for Codex marks a now: linked for good, a would come
 	// to hold b's code once b's PR merges into its branch.

@@ -200,8 +200,9 @@ func TestAStackIsRefusedWhenTheTaskBelowsHeldJSONDoesNotParse(t *testing.T) {
 		t.Fatal(err)
 	}
 	q := h.ask(ReqStack, StackPayload{TaskID: b.ID, On: a.ID, Surface: "screen"})
-	if q.State != registry.RequestFailed || !strings.Contains(q.Result, "PR-12733 cannot be stacked on PR-12732: PR-12732's held.json") {
-		t.Fatalf("the stack request: %s %q, want it refused naming A's held.json", q.State, q.Result)
+	if q.State != registry.RequestFailed || !strings.Contains(q.Result, "PR-12733 cannot be stacked on PR-12732: PR-12732's held.json") ||
+		!strings.Contains(q.Result, "(move it aside to stack it") {
+		t.Fatalf("the stack request: %s %q, want it refused naming A's held.json, and to move it aside", q.State, q.Result)
 	}
 	if got, _ := os.ReadFile(path); string(got) != "[{\"on\": " {
 		t.Fatalf("A's held.json is %q after the refusal, want it left as it was", got)
