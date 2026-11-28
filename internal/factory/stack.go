@@ -608,8 +608,11 @@ func (e *Engine) markStacked(ctx context.Context) {
 		}
 	}
 	for _, b := range tasks {
-		links, bad := e.heldLinks(b, hist)
-		if histErr == nil || bad != "" {
+		links, lost, herr := e.heldLinks(b, hist)
+		if herr == nil && len(lost) > 0 && e.healHeld(ctx, b, lost) == nil { // stack_held.go: written back from the stack requests
+			lost = nil
+		}
+		if bad := heldBad(lost, herr); histErr == nil || bad != "" {
 			e.sayHeldBad(ctx, b, bad, hist)
 		}
 		if b.CodexNever || len(marked) == 0 {
@@ -656,9 +659,10 @@ func (e *Engine) unstack(ctx context.Context, b registry.Task, surface string) (
 	if err != nil {
 		e.log.Warn("an unstack: read the stack requests", "task", b.ID, "err", err)
 	}
-	links, bad := e.heldLinks(b, hist)
+	links, lost, herr := e.heldLinks(b, hist)
+	bad := heldBad(lost, herr)
 	heads, sure, _ := linkHeads(links, rec.On, false)
-	if _, herr := readHeld(dir); herr == nil {
+	if herr == nil {
 		for _, sha := range heads {
 			if slices.Contains(sure, sha) {
 				continue
@@ -685,7 +689,7 @@ func (e *Engine) unstack(ctx context.Context, b registry.Task, surface string) (
 	if w := keptWords(b, rec.Key, heads, bad); w != "" {
 		answer += "; " + w
 	}
-	if below, _ := e.heldLinks(registry.Task{ID: rec.On}, hist); slices.ContainsFunc(below, func(h heldCode) bool { return h.On == b.ID && h.Above }) {
+	if below, _, _ := e.heldLinks(registry.Task{ID: rec.On}, hist); slices.ContainsFunc(below, func(h heldCode) bool { return h.On == b.ID && h.Above }) {
 		answer += "; " + belowWords(rec.Key, b)
 	}
 	if len(sure) > 0 {

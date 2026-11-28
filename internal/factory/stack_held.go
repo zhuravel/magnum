@@ -16,10 +16,12 @@ package factory
 // new head of B its pass sees in A's (stackPass), as is B's head when its
 // PR merges into A's branch (stackPRMerged). A link is not sure until the
 // branch's tip is seen holding its head, then sure; both kinds mark the
-// task. A held.json that cannot be read is never written over; one that is
-// gone or lacks a stack is read back from the factory registry's stack
-// requests (stackHistory, both ways): a task is then marked with every
-// task it was ever stacked with, and an alert says so. A link too many
+// task. The factory registry's stack requests (stackHistory, both ways)
+// keep every task linked when held.json fails: one that is gone or lacks a
+// stack gets the links they name written back at the next tick (healHeld,
+// said once in an event); one that cannot be read is never written over,
+// marks the task with every task it was ever stacked with, and raises an
+// alert that stands until the file is right again. A link too many
 // costs a task its Codex roles, which run as their Claude fallback, and
 // only once the other is marked never for Codex (a mark of B takes Codex
 // off A even if B's PR never merged into it); a link lost would let Codex
@@ -142,25 +144,50 @@ func (e *Engine) stackHistory(ctx context.Context) (linkHistory, error) {
 
 // heldLinks are task t's links (held.json), and, for each link the stack
 // history hist names and held.json does not (it is gone, it lacks that
-// stack, or it cannot be read), a link of unknown head read back from it;
-// bad says what is wrong with held.json then ("" when nothing is), in
-// words.
-func (e *Engine) heldLinks(t registry.Task, hist linkHistory) (links []heldCode, bad string) {
-	links, err := readHeld(e.d.Layout.FactoryTaskDir(t.ID))
-	if err != nil {
-		bad = "cannot be read (" + textx.Clip(err.Error(), 160) + "), and the factory leaves it as it is"
-	}
-	var lost int
+// stack, or it cannot be read), a link of unknown head read back from it
+// (lost, among links too); err is why held.json cannot be read.
+func (e *Engine) heldLinks(t registry.Task, hist linkHistory) (links, lost []heldCode, err error) {
+	links, err = readHeld(e.d.Layout.FactoryTaskDir(t.ID))
 	for _, l := range hist[t.ID] {
 		if !slices.ContainsFunc(links, func(h heldCode) bool { return h.On == l.On && h.Above == l.Above }) {
-			lost++
-			links = append(links, l)
+			lost = append(lost, l)
 		}
 	}
-	if lost > 0 && bad == "" {
-		bad = "lacks its link to " + textx.Plural(lost, "a task", "tasks") + " it was stacked with"
+	return append(links, lost...), lost, err
+}
+
+// heldBad says what is wrong with a held.json that cannot be read (err) or
+// lacks the links lost (heldLinks), in words; "" when nothing is.
+func heldBad(lost []heldCode, err error) string {
+	switch {
+	case err != nil:
+		return "cannot be read (" + textx.Clip(err.Error(), 160) + "), and the factory leaves it as it is"
+	case len(lost) > 0:
+		return "lacks its link to " + textx.Plural(len(lost), "a task", "tasks") + " it was stacked with"
 	}
-	return links, bad
+	return ""
+}
+
+// healHeld writes back into task t's held.json, which can be read (or is
+// gone), the links its stack requests name and it lacks (lost: heads
+// unknown, not sure), and says so once in an event: it is then what its
+// stacks wrote, and sayHeldBad's alert ends. err when a link cannot be
+// written: the alert stands then.
+func (e *Engine) healHeld(ctx context.Context, t registry.Task, lost []heldCode) error {
+	var keys []string
+	for _, l := range lost {
+		if a, err := e.reg.TaskByID(ctx, l.On); err == nil {
+			l.Key = TaskKey(a)
+		}
+		if err := e.noteHeld(t.ID, l); err != nil {
+			return err
+		}
+		keys = append(keys, cmp.Or(l.Key, fmt.Sprintf("task %d", l.On)))
+	}
+	e.event(ctx, t.ID, "stack", registry.PhaseInfo, fmt.Sprintf("%s's %s lacked its %s to %s, which its stack requests name: the factory "+
+		"wrote %s back (heads unknown, not sure)", TaskKey(t), heldFile, textx.Plural(len(lost), "link", "links"), andList(keys),
+		textx.Plural(len(lost), "it", "them")))
+	return nil
 }
 
 // heldAlertWords are the words of the alert that a task's held.json cannot
@@ -204,8 +231,8 @@ func heldAlert(text string) bool { return strings.Contains(text, heldAlertWords)
 // stacks wrote, by the stack history the tick read: sayHeldBad's alert
 // stands while it is.
 func (e *Engine) heldStillBad(t registry.Task) bool {
-	_, bad := e.heldLinks(t, e.stackHist)
-	return bad != ""
+	_, lost, err := e.heldLinks(t, e.stackHist)
+	return heldBad(lost, err) != ""
 }
 
 // linkWords say the links task b keeps to the task below (key), its heads
@@ -319,7 +346,7 @@ func (e *Engine) holdsWhy(b, a registry.Task, hist linkHistory) string {
 	if rec, ok := readStack(e.d.Layout.FactoryTaskDir(b.ID)); ok && rec.On == a.ID {
 		return stackedWhy(b, a)
 	}
-	links, _ := e.heldLinks(b, hist)
+	links, _, _ := e.heldLinks(b, hist)
 	if i := slices.IndexFunc(links, func(h heldCode) bool { return h.On == a.ID }); i >= 0 {
 		return codeHeldWhy(b, a, links[i])
 	}
@@ -436,7 +463,7 @@ func (e *Engine) heldMark(ctx context.Context, t registry.Task) (marked bool, er
 	if t.CodexNever {
 		return false, nil
 	}
-	links, _ := e.heldLinks(t, e.stackHist)
+	links, _, _ := e.heldLinks(t, e.stackHist)
 	for _, h := range links {
 		a, err := e.reg.TaskByID(ctx, h.On)
 		switch {

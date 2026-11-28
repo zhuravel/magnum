@@ -153,14 +153,16 @@ func TestAWritersUnaskedMergeWhileStackedKeepsBLinked(t *testing.T) {
 }
 
 // A held.json that is gone, or that does not parse, keeps B linked to every
-// task it was ever stacked on, read back from the factory registry's stack
-// requests, with an alert that says so; one that does not parse is never
-// written over (a new stack is refused with words).
+// task it was ever stacked with, read back from the factory registry's
+// stack requests. One that is gone gets the links written back at the next
+// tick, said once in an event, with no alert; one that does not parse is
+// never written over (a new stack is refused with words), and an alert
+// says so.
 func TestAHeldJSONGoneOrUnreadableKeepsBLinked(t *testing.T) {
 	cases := []struct {
-		name    string
-		damage  func(path string) error
-		refused bool
+		name       string
+		damage     func(path string) error
+		unreadable bool
 	}{
 		{"gone", os.Remove, false},
 		{"unreadable", func(path string) error { return os.WriteFile(path, []byte("[{\"on\": "), 0o600) }, true},
@@ -180,7 +182,7 @@ func TestAHeldJSONGoneOrUnreadableKeepsBLinked(t *testing.T) {
 				t.Fatal(err)
 			}
 			before, _ := os.ReadFile(path)
-			if c.refused {
+			if c.unreadable {
 				q := r.stack(r.reload(b.ID), r.reload(other.ID))
 				if q.State != registry.RequestFailed || !strings.Contains(q.Result, "PR-12670 cannot be stacked") ||
 					!strings.Contains(q.Result, heldFile) {
@@ -198,14 +200,99 @@ func TestAHeldJSONGoneOrUnreadableKeepsBLinked(t *testing.T) {
 			if evs := r.events(b.ID, "codex_never"); len(evs) != 1 || !strings.Contains(evs[0].Text, "its stack requests say so") {
 				t.Fatalf("codex_never events %+v, want one saying the stack requests link B to A", evs)
 			}
-			if !slices.ContainsFunc(r.events(b.ID, "alert"), func(ev registry.Event) bool {
+			alerted := slices.ContainsFunc(r.events(b.ID, "alert"), func(ev registry.Event) bool {
 				return strings.Contains(ev.Text, heldAlertWords) && strings.Contains(ev.Text, "PR-12669")
-			}) {
-				t.Fatalf("alerts %+v, want one saying B is marked with the tasks it was stacked on", r.events(b.ID, "alert"))
+			})
+			after, _ := os.ReadFile(path)
+			if c.unreadable {
+				if !alerted || string(after) != string(before) {
+					t.Fatalf("alerts %+v, %s %q: want one saying B is marked with the tasks it was stacked with, and the file left as it was",
+						r.events(b.ID, "alert"), heldFile, after)
+				}
+				return
 			}
-			if after, _ := os.ReadFile(path); string(after) != string(before) {
-				t.Fatalf("%s is %q after the mark, want it left as %q", heldFile, after, before)
+			if alerted || !slices.ContainsFunc(r.heldOf(b.ID), func(h heldCode) bool { return h.On == a.ID && !h.Above && h.Key == "PR-12669" }) ||
+				!slices.ContainsFunc(r.events(b.ID, "stack"), func(ev registry.Event) bool { return strings.Contains(ev.Text, "wrote it back") }) {
+				t.Fatalf("alerts %+v, %s %q, stack events %+v: want no alert, A's link written back, and an event saying so",
+					r.events(b.ID, "alert"), heldFile, after, r.events(b.ID, "stack"))
 			}
 		})
+	}
+}
+
+// heldAlertsOf are task id's alerts that its held.json is not what its
+// stacks wrote (sayHeldBad).
+func (r *readyRig) heldAlertsOf(id int64) []registry.Event {
+	r.t.Helper()
+	var out []registry.Event
+	for _, ev := range r.events(id, "alert") {
+		if heldAlert(ev.Text) {
+			out = append(out, ev)
+		}
+	}
+	return out
+}
+
+// stands reports whether alert ev stands now, as the alerts' delivery asks.
+func (r *readyRig) stands(ev registry.Event) bool {
+	r.t.Helper()
+	tasks, err := r.reg.Tasks(r.ctx)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	byID := map[int64]registry.Task{}
+	for _, t := range tasks {
+		byID[t.ID] = t
+	}
+	return r.e.alertStands(r.ctx, byID, ev)
+}
+
+// The factory's remedy for an unreadable held.json settles (the review of
+// a5942dcb's P3-1): B's file does not parse, and the tick alerts once, an
+// alert that stands; you move the file aside, as the refusal says, and
+// stack B again; the next tick writes the stack requests' links back into
+// the new file, says so in an event, and the alert stands no more; a new
+// daemon raises none.
+func TestAHeldJSONMovedAsideIsWrittenBackAndItsAlertSettles(t *testing.T) {
+	r := newStackRig(t)
+	other, _ := r.toCard("PR-12686")
+	a, aHead := r.toCard("PR-12687")
+	b := r.kindTask("PR-12688", "bug", "investigate")
+	if q := r.stack(b, r.reload(a.ID)); q.State != registry.RequestDone {
+		t.Fatalf("the stack request: %s %q", q.State, q.Result)
+	}
+	r.unstackNow(r.reload(b.ID), "PR-12687", aHead)
+	path := filepath.Join(r.layout.FactoryTaskDir(b.ID), heldFile)
+	if err := os.WriteFile(path, []byte("[{\"on\": "), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.tick()
+	alerts := r.heldAlertsOf(b.ID)
+	if len(alerts) != 1 || !r.stands(alerts[0]) {
+		t.Fatalf("alerts %+v, want one that stands while %s does not parse", alerts, heldFile)
+	}
+
+	if err := os.Rename(path, path+".bad"); err != nil {
+		t.Fatal(err)
+	}
+	if q := r.stack(r.reload(b.ID), r.reload(other.ID)); q.State != registry.RequestDone {
+		t.Fatalf("the stack once the file is moved aside: %s %q", q.State, q.Result)
+	}
+	r.tick()
+	if r.stands(alerts[0]) {
+		t.Fatalf("the alert stands once %s is right again", heldFile)
+	}
+	held := r.heldOf(b.ID)
+	if !slices.ContainsFunc(held, func(h heldCode) bool { return h.On == a.ID && h.Key == "PR-12687" }) ||
+		!slices.ContainsFunc(held, func(h heldCode) bool { return h.On == other.ID }) {
+		t.Fatalf("held.json %+v, want the link to A written back beside the new stack's", held)
+	}
+	if !slices.ContainsFunc(r.events(b.ID, "stack"), func(ev registry.Event) bool { return strings.Contains(ev.Text, "wrote it back") }) {
+		t.Fatalf("stack events %+v, want one saying the link was written back", r.events(b.ID, "stack"))
+	}
+	r.restart()
+	r.tick()
+	if got := r.heldAlertsOf(b.ID); len(got) != 1 {
+		t.Fatalf("alerts %+v after a new daemon, want the one: the file is right", got)
 	}
 }
