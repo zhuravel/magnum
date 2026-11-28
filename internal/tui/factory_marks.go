@@ -1,16 +1,19 @@
 package tui
 
-// The marks the factory screen's own actions leave on their rows: the
-// action in flight, with its timer; a plan that waits for your y; and, for
-// rowNoteFor after it, a plan dropped, an action refused, an action left
-// queued at magnum. Home draws a row's one mark first in its WAITS ON cell,
-// wherever the cursor is, and the task card first on its WAITING FOR line;
-// the chips count the plans that wait for a y. The bar keeps them for this
-// sitting of the screen. A mark is data apart from where it came from
-// (rowMark): marks read from the registries' requests, which survive a
-// restart, are weighed beside these by the same pick (pickMark).
+// The marks on the factory screen's rows: what the screen's own actions
+// left there (the action in flight, with its timer; a plan that waits for
+// your y; and, for rowNoteFor after it, a plan dropped, an action refused,
+// an action left queued at magnum), which the bar keeps for this sitting of
+// the screen, and what the daemons hold of the row (savedMarks: its
+// requests, FactoryRow.Asks, and its PR's staging deploys), read from their
+// registries each frame, which survive a restart. Home draws a row's one
+// mark first in its WAITS ON cell, wherever the cursor is, and the task
+// card first on its WAITING FOR line; the chips count the plans that wait
+// for a y and the requests queued at the daemons. A mark is data apart from
+// where it came from (rowMark), and one pick weighs them all (pickMark).
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -23,18 +26,33 @@ import (
 type markKind int
 
 const (
-	markFailed   markKind = iota // an action on the row was refused: red
-	markNeedsY                   // a plan of the row waits for your y, held or up: yellow
-	markInFlight                 // the action in flight is the row's, with its timer
-	markQueued                   // an action on the row was left queued at magnum
-	markDropped                  // a plan of the row was dropped: dim
+	markFailed    markKind = iota // an action on the row was refused or failed, here or at a daemon: red
+	markNeedsYou                  // a staging deploy of the row's PR stopped for you: yellow
+	markNeedsY                    // a plan of the row waits for your y, held or up: yellow
+	markInFlight                  // the action in flight is the row's, with its timer
+	markQueued                    // a request of the row's waits at a daemon
+	markDeploying                 // a staging deploy of the row's PR runs
+	markDone                      // a request of the row's was answered, a deploy of its PR ended done: green
+	markDropped                   // a plan of the row was dropped, or answered with no y after it: dim
 )
 
 // rowMark is a row's mark: its kind and its words, long (home from 140
-// columns, and the task card) and short (home at 100 columns).
+// columns, and the task card) and short (home at 100 columns); the request
+// it is of (zero: none), and whether a done is unsure (pushed, no
+// deployment confirms it: yellow, not green).
 type rowMark struct {
 	kind        markKind
 	long, short string
+	req         askRef
+	unsure      bool
+}
+
+// askRef names a request at a daemon (AskMagnum, AskFactory): a note of the
+// screen's own that names one gives way to the daemons' mark of it, which
+// is newer (factoryModel.rowMarks).
+type askRef struct {
+	daemon string
+	id     int64
 }
 
 // rowNoteFor is how long a refused, queued or dropped mark stays on its
@@ -177,24 +195,205 @@ func refusedBy(res ActionResult) bool {
 // queuedMark is the mark of the action noun whose request id magnum's
 // daemon had not answered when the action ended.
 func queuedMark(noun string, id int64) rowMark {
-	return rowMark{kind: markQueued, long: fmt.Sprintf("%s queued at magnum (request %d)", noun, id), short: "queued at magnum"}
+	return rowMark{kind: markQueued, long: fmt.Sprintf("%s queued at magnum (request %d)", noun, id), short: "queued at magnum",
+		req: askRef{AskMagnum, id}}
 }
 
 // planUnansweredMark is the mark of a plan of key whose dry run, request
-// id, magnum's daemon had not answered when the screen stopped waiting:
-// only the plan was asked, so nothing follows its answer (the screen
-// follows no request), and its key, as a mark drawn at where names it
-// (planKeyAt), plans again.
-func planUnansweredMark(key string, id int64, where factoryView) rowMark {
+// id at daemon, the daemon had not answered when the screen stopped
+// waiting, or has not answered yet while nothing waits for it (a screen
+// opened since): only the plan was asked, so nothing follows its answer
+// (the screen follows no request), and its key, as a mark drawn at where
+// names it (planKeyAt), plans again. A plan of the factory's says so; one
+// of magnum's, where the screen's plans go unless the factory fixes the
+// PR, says nothing more.
+func planUnansweredMark(key, daemon string, id int64, where factoryView) rowMark {
 	noun, none := planWords(key)
-	return rowMark{kind: markQueued, long: fmt.Sprintf("%s plan unanswered (request %d), %s · %s plans again", noun, id, none,
-		planKeyAt(key, where)), short: "plan unanswered"}
+	of := ""
+	if daemon == AskFactory {
+		of = "factory "
+	}
+	return rowMark{kind: markQueued, long: fmt.Sprintf("%s plan unanswered (%srequest %d), %s · %s plans again", noun, of, id, none,
+		planKeyAt(key, where)), short: "plan unanswered", req: askRef{daemon, id}}
+}
+
+// planFailureMark is the mark of a plan of key whose own run failed at,
+// refused by a daemon (refusedBy) or failed otherwise: "deploy plan failed
+// 21:30, nothing deployed (! says why)"; only the plan was asked.
+func planFailureMark(key string, refused bool, at time.Time) rowMark {
+	noun, none := planWords(key)
+	word := "failed"
+	if refused {
+		word = "refused"
+	}
+	return rowMark{kind: markFailed, long: noun + " plan " + word + " " + at.Format("15:04") + ", " + none + " (" + logKey + " says why)",
+		short: "plan " + word + " " + at.Format("15:04") + " (" + logKey + ")"}
+}
+
+// daemonWords is how a mark names daemon d (AskMagnum, AskFactory).
+func daemonWords(d string) string {
+	if d == AskFactory {
+		return "the factory"
+	}
+	return "magnum"
+}
+
+// clockIn is t on now's clock, "21:30".
+func clockIn(t, now time.Time) string { return t.In(now.Location()).Format("15:04") }
+
+// askMark is the mark of a, a request a daemon holds of a row, at now and
+// drawn at where; false once it was answered rowNoteFor ago or more:
+// queued at its daemon while pending (a plan's dry run unanswered, which
+// nothing follows); refused, or failed when nobody refused it (Withdrawn);
+// a plan's dry run answered with no y after it; any other answer, done.
+func askMark(a FactoryAsk, now time.Time, where factoryView) (rowMark, bool) {
+	noun := cmp.Or(a.Noun, "request")
+	var m rowMark
+	switch {
+	case a.State == RequestPending && a.Plan != "":
+		return planUnansweredMark(a.Plan, a.Daemon, a.ID, where), true
+	case a.State == RequestPending:
+		m = rowMark{kind: markQueued, long: fmt.Sprintf("%s queued at %s %s (request %d)", noun, daemonWords(a.Daemon), clockIn(a.At, now), a.ID),
+			short: "queued at " + strings.TrimPrefix(daemonWords(a.Daemon), "the ")}
+	case a.Ended.IsZero() || now.Round(0).Sub(a.Ended.Round(0)) >= rowNoteFor:
+		return rowMark{}, false
+	case a.State == RequestFailed && a.Plan != "":
+		m = planFailureMark(a.Plan, !a.Withdrawn, a.Ended.In(now.Location()))
+	case a.State == RequestFailed:
+		m = failureMark(noun, !a.Withdrawn, a.Ended.In(now.Location()))
+	case a.Plan != "":
+		pn, none := planWords(a.Plan)
+		at := clockIn(a.Ended, now)
+		m = rowMark{kind: markDropped, long: pn + " plan answered " + at + ", no y: " + none, short: "plan answered " + at}
+	default:
+		at := clockIn(a.Ended, now)
+		m = rowMark{kind: markDone, long: noun + " answered by " + daemonWords(a.Daemon) + " " + at, short: "answered " + at}
+	}
+	m.req = askRef{a.Daemon, a.ID}
+	return m, true
+}
+
+// deployMarks are the marks of ds, a PR's staging deploys, at now, one of
+// each kind they have: the ones that run (deploying, with the newest one's
+// step and how long it has been at it), stopped for you (E resumes them),
+// and, for rowNoteFor after they ended, failed and done (pushed with no
+// deployment confirming it: unsure); a cancelled one has none.
+func deployMarks(ds []StagingDeploy, now time.Time) []rowMark {
+	var live, needs, failed, done, unsure []StagingDeploy
+	for _, d := range ds {
+		recent := !d.At.IsZero() && now.Round(0).Sub(d.At.Round(0)) < rowNoteFor
+		switch {
+		case d.Live:
+			live = append(live, d)
+		case d.State == "needs you":
+			needs = append(needs, d)
+		case !recent:
+		case d.State == "failed":
+			failed = append(failed, d)
+		case d.State == "done" && d.Unconfirmed:
+			unsure = append(unsure, d)
+		case d.State == "done":
+			done = append(done, d)
+		}
+	}
+	var out []rowMark
+	if len(live) > 0 {
+		d := newestDeploy(live)
+		out = append(out, rowMark{kind: markDeploying, long: "deploying " + deployEnvs(live) + ": " + deployStepWords(d) + " " +
+			shortAge(max(now.Sub(d.At), 0)), short: "deploying"})
+	}
+	if len(needs) > 0 {
+		out = append(out, rowMark{kind: markNeedsYou, long: "deploy to " + deployEnvs(needs) + " needs you · E resumes it", short: "deploy: E resumes"})
+	}
+	if len(failed) > 0 {
+		at := newestDeploy(failed).At.In(now.Location())
+		m := failureMark("deploy to "+deployEnvs(failed), false, at)
+		m.short = "deploy failed " + at.Format("15:04") + " (" + logKey + ")"
+		out = append(out, m)
+	}
+	if len(unsure) > 0 {
+		at := clockIn(newestDeploy(unsure).At, now)
+		out = append(out, rowMark{kind: markDone, unsure: true, long: "deploy to " + deployEnvs(unsure) + " pushed " + at + ", unconfirmed",
+			short: "pushed? " + at})
+	}
+	if len(done) > 0 {
+		at := clockIn(newestDeploy(done).At, now)
+		out = append(out, rowMark{kind: markDone, long: "deployed to " + deployEnvs(done) + " " + at, short: "deployed " + at})
+	}
+	return out
+}
+
+// newestDeploy is the deploy of ds whose last event came last.
+func newestDeploy(ds []StagingDeploy) StagingDeploy {
+	return slices.MaxFunc(ds, func(a, b StagingDeploy) int { return a.At.Compare(b.At) })
+}
+
+// deployEnvs names the envs of ds, each once, in their order: "void, bart".
+func deployEnvs(ds []StagingDeploy) string {
+	var envs []string
+	for _, d := range ds {
+		if !slices.Contains(envs, d.Env) {
+			envs = append(envs, d.Env)
+		}
+	}
+	return strings.Join(envs, ", ")
+}
+
+// deployStepWords is what live deploy d does now, in a mark's words: queued
+// behind another deploy of its env, or its step ("CI" while ci.yml runs on
+// its merge).
+func deployStepWords(d StagingDeploy) string {
+	if d.State == "queued" {
+		return "queued"
+	}
+	switch d.Step {
+	case "claim", "plan":
+		return "starting"
+	case "merge":
+		return "merging"
+	case "verify":
+		return "checking the merge"
+	case "push":
+		return "pushing"
+	case "watch":
+		return "CI"
+	case "confirm":
+		return "waiting for its deployment"
+	case "build":
+		return "building"
+	}
+	return cmp.Or(d.Step, "running")
+}
+
+// savedMarks are the marks of what the daemons hold of row r at now, drawn
+// at where: its requests (askMark) and its PR's staging deploys
+// (deployMarks).
+func savedMarks(r FactoryRow, now time.Time, where factoryView) []rowMark {
+	var out []rowMark
+	for _, a := range r.Asks {
+		if m, ok := askMark(a, now, where); ok {
+			out = append(out, m)
+		}
+	}
+	if r.PR != nil {
+		out = append(out, deployMarks(r.PR.StagingDeploys, now)...)
+	}
+	return out
 }
 
 // firstPending is the id of the first request of reqs still pending; 0 for
 // none.
 func firstPending(reqs []Request) int64 {
 	if i := slices.IndexFunc(reqs, Request.pending); i >= 0 {
+		return reqs[i].ID
+	}
+	return 0
+}
+
+// firstFailed is the id of the first request of reqs answered failed; 0
+// for none.
+func firstFailed(reqs []Request) int64 {
+	if i := slices.IndexFunc(reqs, func(q Request) bool { return q.State == RequestFailed }); i >= 0 {
 		return reqs[i].ID
 	}
 	return 0
@@ -221,9 +420,26 @@ func (b *factoryBar) pruneNotes(now time.Time) {
 
 // marks are the rows' marks at now, as drawn at where (home, or the task
 // card: the keys they name work there), one per row, the most pressing of
-// what the bar knows of it (pickMark): a note younger than rowNoteFor, a
-// plan held or up, the action in flight with how long it has run.
+// what the bar knows of it (pickMark over candidates).
 func (b *factoryBar) marks(now time.Time, where factoryView) map[int64]rowMark {
+	return pickEach(b.candidates(now, where))
+}
+
+// pickEach is the most pressing mark of each row of by (pickMark).
+func pickEach(by map[int64][]rowMark) map[int64]rowMark {
+	out := make(map[int64]rowMark, len(by))
+	for row, ms := range by {
+		if m, ok := pickMark(ms); ok {
+			out[row] = m
+		}
+	}
+	return out
+}
+
+// candidates are the marks the bar knows of each row at now, as drawn at
+// where: a note younger than rowNoteFor, a plan held or up, the action in
+// flight with how long it has run.
+func (b *factoryBar) candidates(now time.Time, where factoryView) map[int64][]rowMark {
 	by := map[int64][]rowMark{}
 	for row, n := range b.notes {
 		switch {
@@ -245,11 +461,106 @@ func (b *factoryBar) marks(now time.Time, where factoryView) map[int64]rowMark {
 	if a := b.busyOn; a != nil {
 		by[a.row] = append(by[a.row], inFlightMark(*a, now.Sub(b.busyAt)))
 	}
-	out := make(map[int64]rowMark, len(by))
-	for row, ms := range by {
-		out[row], _ = pickMark(ms)
+	return by
+}
+
+// daemonLines are !'s block of what the daemons hold of home's rows, as
+// their registries keep it (it survives a restart), in width cells: each
+// row's requests pending or answered within rowNoteFor, and its PR's
+// staging deploys that run, need you, or ended within rowNoteFor, each
+// with when, the row's key and the daemon's own words (why a refusal
+// refused), newest first.
+func (m factoryModel) daemonLines(width int) []string {
+	type entry struct {
+		at   time.Time
+		text string
 	}
-	return out
+	now := m.now()
+	var es []entry
+	for _, r := range m.data.Rows {
+		key := cleanText(r.Key)
+		for _, a := range r.Asks {
+			if _, ok := askMark(a, now, fvHome); ok {
+				es = append(es, entry{cmp.Or(a.Ended, a.At), key + " " + askLogWords(a)})
+			}
+		}
+		if r.PR == nil {
+			continue
+		}
+		for _, d := range r.PR.StagingDeploys {
+			recent := !d.At.IsZero() && now.Round(0).Sub(d.At.Round(0)) < rowNoteFor
+			if d.State == "cancelled" || !d.Live && d.State != "needs you" && !recent {
+				continue
+			}
+			text := key + " deploy to " + cleanText(d.Env) + ": " + StagingDeploySummary(d, now)
+			if words := StagingDeployWords(d); len(words) > 0 {
+				text += ": " + strings.Join(words, "; ")
+			}
+			es = append(es, entry{d.At, text})
+		}
+	}
+	lines := []string{m.st.Title.Render("At the daemons (from their registries, newest first)")}
+	if len(es) == 0 {
+		return append(lines, m.st.Dim.Render(fmt.Sprintf("nothing queued, and nothing answered in the last %d minutes", int(rowNoteFor/time.Minute))))
+	}
+	slices.SortStableFunc(es, func(a, b entry) int { return b.at.Compare(a.at) })
+	for _, e := range es {
+		for i, l := range wrapText(cleanText(e.text), max(width-9, 20), 4) {
+			lead := m.st.Dim.Render(e.at.In(now.Location()).Format("15:04:05")) + " "
+			if i > 0 {
+				lead = spaces(9)
+			}
+			lines = append(lines, lead+l)
+		}
+	}
+	return lines
+}
+
+// askLogWords are a's words in !: what it asks, its state, the daemon and
+// the request, then the daemon's answer ("deploy refused at magnum (request
+// 812): asked 12m ago, ...").
+func askLogWords(a FactoryAsk) string {
+	noun := cmp.Or(a.Noun, "request")
+	if a.Plan != "" {
+		noun += " plan"
+	}
+	state := "answered"
+	switch {
+	case a.State == RequestPending:
+		state = "queued"
+	case a.State == RequestFailed && a.Withdrawn:
+		state = "failed (no daemon answered its wake-up)"
+	case a.State == RequestFailed:
+		state = "refused"
+	}
+	text := fmt.Sprintf("%s %s at %s (request %d)", noun, state, daemonWords(a.Daemon), a.ID)
+	if a.Words != "" {
+		text += ": " + a.Words
+	}
+	return text
+}
+
+// rowMarks are the rows' marks at now as drawn at where (home, or the task
+// card), one a row: the most pressing (pickMark) of what the screen's own
+// actions left on it (factoryBar.candidates, first, so a tie keeps the
+// screen's) and of what the daemons' registries hold of it (savedMarks),
+// which survive a restart. A note of the screen's that names a request the
+// registries hold gives way to their mark of it: theirs is the newer word
+// of it (a request left queued that was answered since).
+func (m factoryModel) rowMarks(where factoryView) map[int64]rowMark {
+	now := m.now()
+	by := m.bar.candidates(now, where)
+	for _, r := range m.data.Rows {
+		saved := savedMarks(r, now, where)
+		if len(saved) == 0 {
+			continue
+		}
+		mem := slices.DeleteFunc(by[r.ID], func(mk rowMark) bool {
+			return mk.req.id != 0 && slices.ContainsFunc(saved, func(s rowMark) bool { return s.req == mk.req })
+		})
+		by[r.ID] = append(mem, saved...)
+	}
+	return pickEach(by)
 }
 
 // plansWaiting counts the plans that wait for your y: held, and the one

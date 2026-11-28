@@ -95,11 +95,13 @@ type factoryFrame struct {
 	input                          *typedText
 	owners                         bool
 	hidden                         int
-	// marks are the screen's own actions on the rows, by FactoryRow.ID, one
-	// each (factory_marks.go), drawn first in WAITS ON; plans counts the
-	// plans that wait for your y, which the chips say.
-	marks map[int64]rowMark
-	plans int
+	// marks are the rows' marks (the screen's own actions on them, what the
+	// daemons hold of them), by FactoryRow.ID, one each (factory_marks.go),
+	// drawn first in WAITS ON; plans counts the plans that wait for your y
+	// and queued the requests the daemons have not answered
+	// (FactoryData.Queued), which the chips say.
+	marks         map[int64]rowMark
+	plans, queued int
 }
 
 const (
@@ -708,16 +710,19 @@ func (p *factoryPainter) waitsRest(r FactoryRow, l factoryLayout) cell {
 	return c
 }
 
-// markStyle is the color of row mark m: a refusal red, a plan that waits
-// for your y yellow, an action in flight or queued in the accent, a
-// dropped plan dim.
+// markStyle is the color of row mark m: a failure red, a deploy that needs
+// you and a plan that waits for your y yellow, a done green (yellow when a
+// deployment does not confirm it), a dropped plan dim, the rest (in
+// flight, queued, deploying) in the accent.
 func (p *factoryPainter) markStyle(m rowMark) lipgloss.Style {
-	switch m.kind {
-	case markFailed:
+	switch {
+	case m.kind == markFailed:
 		return p.st.Err
-	case markNeedsY:
+	case m.kind == markNeedsYou || m.kind == markNeedsY || m.kind == markDone && m.unsure:
 		return p.st.Warn
-	case markDropped:
+	case m.kind == markDone:
+		return p.st.OK
+	case m.kind == markDropped:
 		return p.st.Dim
 	}
 	return p.st.Accent
@@ -1549,6 +1554,9 @@ func (p *factoryPainter) chipLine() string {
 	if plans := p.plansChip(); plans != "" { // after what needs you: they wait for your y too
 		parts = append(parts, plans)
 	}
+	if queued := p.queuedChip(); queued != "" {
+		parts = append(parts, queued)
+	}
 	left := ""
 fit:
 	for _, waitPart := range waitParts {
@@ -1585,6 +1593,20 @@ func (p *factoryPainter) plansChip() string {
 		return p.st.Warn.Render(factoryPlural(n, "plan", "plans") + ": y")
 	}
 	return p.st.Warn.Render(factoryPlural(n, "plan waits", "plans wait") + " for your y")
+}
+
+// queuedChip counts the requests the daemons have not answered yet ("2
+// queued at the daemons"), in the accent the rows' queued marks have; ""
+// for none. A screen narrower than 140 columns says it short ("2 queued").
+func (p *factoryPainter) queuedChip() string {
+	n := p.f.queued
+	switch {
+	case n <= 0:
+		return ""
+	case p.width < factoryDefaultW:
+		return p.st.Accent.Render(fmt.Sprintf("%d queued", n))
+	}
+	return p.st.Accent.Render(fmt.Sprintf("%d queued at the daemons", n))
 }
 
 func (p *factoryPainter) hintsLine() string {

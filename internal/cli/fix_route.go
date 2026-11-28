@@ -311,7 +311,7 @@ func (d *actDeps) sendFactory(ctx context.Context, kind string, payload any, wai
 	}
 	out.PID, out.KickErr = controlSys.FactoryKick(d.Layout)
 	if out.PID == 0 { // it stopped since the check: nothing runs it now
-		why := "no factory daemon answered, so nothing runs it"
+		why := factoryWithdrawnWords
 		switch err := reg.CompleteRequest(context.WithoutCancel(ctx), id, registry.RequestFailed, why); {
 		case err == nil:
 			out.Req.State, out.Req.Result = registry.RequestFailed, why

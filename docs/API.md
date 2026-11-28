@@ -41246,6 +41246,12 @@ const (
     The ready card's choices, as Decide sends them.
 
 const (
+	AskMagnum  = "magnum"
+	AskFactory = "factory"
+)
+    The daemons a FactoryAsk is held by.
+
+const (
 	NeedsMeApprove = "approve"
 	NeedsMeLift    = "lift"
 )
@@ -42134,6 +42140,29 @@ type FactoryApprovals struct {
     CHANGES_REQUESTED, REVIEW_REQUIRED; "" when the base branch requires no
     review).
 
+type FactoryAsk struct {
+	// Daemon is who holds it (AskMagnum, AskFactory) and ID its id there.
+	Daemon string
+	ID     int64
+	// Noun is what it asks in the screen's words ("deploy", "fix",
+	// "parent merge", "review", "retry"); Plan is the key that plans it
+	// again for a plan's own dry run (E, P, c, enter) that no request of
+	// its kind followed (a plan a y followed is no ask), "" for any other
+	// request.
+	Noun, Plan string
+	// State is RequestPending, RequestDone or RequestFailed; At is when it
+	// was queued, Ended when it was answered (zero while pending).
+	State     string
+	At, Ended time.Time
+	// Words is the daemon's answer, its first line ("" while pending),
+	// which ! says.
+	Words string
+	// Withdrawn says the CLI failed the request itself, since no daemon
+	// answered its wake-up: nothing ran it, and no daemon refused it.
+	Withdrawn bool
+}
+    FactoryAsk is a request one of the daemons holds of a row (FactoryRow.Asks).
+
 type FactoryCards struct {
 	Task     TaskCard
 	Question *QuestionCard
@@ -42177,6 +42206,10 @@ type FactoryData struct {
 	// rows they were is kept, as the board keeps its scope on a load that
 	// failed.
 	OwnUnread bool
+	// Queued counts the requests the daemons have not answered yet, of a
+	// row or of none (a new task's start), the screen's own focus reports
+	// and previews left out: the chips say "N queued at the daemons".
+	Queued int
 }
     FactoryData is one read of the factory: home's rows and chips and every
     task's cards. Rows are drawn grouped by Group (factory_rows.go); Cards are
@@ -42431,6 +42464,16 @@ type FactoryRow struct {
 	// task's has (yourPR); and on a task's row whose PR magnum read. nil on
 	// a task's row without one.
 	PR *FactoryPR
+
+	// Asks are the requests the daemons hold of the row, as their
+	// registries keep them (they survive a restart of the screen): of its
+	// PR (magnum's by the payload's PR, the factory's fix kinds by theirs)
+	// and of its task (the factory's task kinds by their task), each
+	// pending or answered within the last 10 minutes, the newest first.
+	// The row draws the most pressing of them, beside its PR's staging
+	// deploys and the screen's own actions, as its one mark
+	// (factory_marks.go).
+	Asks []FactoryAsk
 }
     FactoryRow is one task on the home list, one line.
 

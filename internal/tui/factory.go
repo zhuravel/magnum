@@ -99,6 +99,10 @@ type FactoryData struct {
 	// rows they were is kept, as the board keeps its scope on a load that
 	// failed.
 	OwnUnread bool
+	// Queued counts the requests the daemons have not answered yet, of a
+	// row or of none (a new task's start), the screen's own focus reports
+	// and previews left out: the chips say "N queued at the daemons".
+	Queued int
 }
 
 // FactoryAlert is one alert the factory raised: when, and what it said.
@@ -1457,7 +1461,8 @@ func (m factoryModel) homeFrame() factoryFrame {
 		}
 	}
 	f.Hints = m.homeHints()
-	f.marks, f.plans = m.bar.marks(m.now(), fvHome), m.bar.plansWaiting() // the screen's own actions, on their rows wherever the cursor is
+	// the screen's own actions and what the daemons hold, on their rows wherever the cursor is
+	f.marks, f.plans, f.queued = m.rowMarks(fvHome), m.bar.plansWaiting(), d.Queued
 	f.rule = m.bar.view(max(m.viewWidth()-4, 1))
 	if m.loadErr != nil && m.bar.onlyMarker() { // the refresh failure wins over the held plans' marker
 		f.rule = ""

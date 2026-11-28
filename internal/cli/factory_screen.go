@@ -262,7 +262,7 @@ func (s *factoryScreenSource) Frame(ctx context.Context) (tui.FactoryData, error
 	}
 	d.OwnUnread = own != nil && own.failed
 	s.cards.Store(&cards)
-	s.prFacts(ctx, d.Rows)
+	s.prFacts(ctx, &d, reg)
 	if short, long := factoryScreenControlLines(ctx, s.c, fpid, s.now()); len(short) > 0 { // status_daemons.go: first, the most pressing
 		d.Blocking, d.BlockingLong = append(short, d.Blocking...), append(long, d.BlockingLong...)
 	}
@@ -300,22 +300,30 @@ func (w *ownReadWatch) OwnPRs(ctx context.Context) ([]factory.PRState, error) {
 // be read, leave its facts unread: the keys then refuse only on what the
 // rest of the row tells, and magnum's daemon decides the rest. A PR whose
 // factory loop kept an attention (tui.FactoryPR.KeptAttention) that
-// magnum's row does not hold has its digest as the attention d sends.
-func (s *factoryScreenSource) prFacts(ctx context.Context, rows []tui.FactoryRow) {
+// magnum's row does not hold has its digest as the attention d sends. In
+// the same opening, and from reg (the factory's registry, nil when there
+// is none), every row gets the requests the daemons hold of it and d the
+// count of those they have not answered (daemonAsks).
+func (s *factoryScreenSource) prFacts(ctx context.Context, d *tui.FactoryData, reg *registry.Registry) {
+	rows := d.Rows
+	var st *store.Store
+	if fsx.Exists(s.c.Layout.DB()) {
+		opened, err := store.OpenWith(s.c.Layout.DB(), store.Options{QueryOnly: true, BeforeMigrate: func(from, to int) error {
+			return fmt.Errorf("magnum's registry is at schema %d and this build reads %d", from, to)
+		}})
+		if err == nil {
+			st = opened
+			defer st.Close()
+		}
+	}
+	s.daemonAsks(ctx, st, reg, d)
 	if !slices.ContainsFunc(rows, func(r tui.FactoryRow) bool { return r.PR != nil }) {
 		return
 	}
 	s.stagingEnvs(rows)
-	if !fsx.Exists(s.c.Layout.DB()) {
+	if st == nil {
 		return
 	}
-	st, err := store.OpenWith(s.c.Layout.DB(), store.Options{QueryOnly: true, BeforeMigrate: func(from, to int) error {
-		return fmt.Errorf("magnum's registry is at schema %d and this build reads %d", from, to)
-	}})
-	if err != nil {
-		return
-	}
-	defer st.Close()
 	now := s.now()
 	deploys := stagingDeployValues(ctx, st, s.c.Config) // every staging deploy's record, in one read
 	for i, r := range rows {

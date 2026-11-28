@@ -109,7 +109,7 @@ func (rc reqClient) send(ctx context.Context, kind string, payload any, o reqSen
 	}
 	out.PID, out.KickErr = rc.kick()
 	if o.NeedDaemon && out.PID == 0 {
-		why := "no daemon answered, so nothing runs it"
+		why := withdrawnWords
 		// The withdrawal runs even when ctx ended while the kick looked:
 		// a request left pending runs when a daemon starts.
 		switch err := rc.st.CompleteRequest(context.WithoutCancel(ctx), id, store.RequestFailed, why); {
