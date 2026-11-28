@@ -469,6 +469,12 @@ func (e *Engine) runTurn(ctx context.Context, t registry.Task, st config.Factory
 		return false, e.stageFailed(ctx, t, err)
 	}
 	run.copy, run.change = c, nil // changeInRun sets the change this pass hands
+	// codex_off.go: no Codex role starts or gets a prompt while a PR the
+	// task's work is tied to, its own or a linked task's, is off Codex or
+	// cannot be read.
+	if stop, err := e.stageCodexOff(ctx, t, run); stop || err != nil {
+		return false, err
+	}
 	if a.State == registry.AttemptLaunching {
 		var err error
 		may := e.mayLaunch

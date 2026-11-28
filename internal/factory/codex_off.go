@@ -437,8 +437,7 @@ func (e *Engine) taskOff(ctx context.Context, t registry.Task, role config.Role)
 		if kind != config.KindCodex {
 			return "", "" // a flag that cannot be read is Codex's (prOff.held)
 		}
-		return "", "whether Codex may work on the PRs of " + TaskKey(t) + " cannot be read (the factory's registry: " +
-			textx.Clip(textx.FirstLine(scrub.Text(err.Error())), 200) + "): its Codex work waits until it can"
+		return "", refsUnread(t, err)
 	}
 	for _, ref := range refs {
 		switch o := e.prOffOf(ctx, ref); {
@@ -451,21 +450,120 @@ func (e *Engine) taskOff(ctx context.Context, t registry.Task, role config.Role)
 	return "", hold
 }
 
-// taskRefs are the PRs task t is tied to: its pr_links row and the PR works
-// that name it (registry.TaskPRs), and its published PR.
+// taskRefs are the PRs task t's work is tied to: its own (ownRefs), and
+// those of every task a stack links it to, either way (linkedTasks,
+// stack_held.go: a flag of A's PR is a flag of the code B holds, and B's PR
+// opens on A's branch), so a linked task's flagged PR refuses Codex to t at
+// once, and holds it while that cannot be read, as t's own PR does.
 func (e *Engine) taskRefs(ctx context.Context, t registry.Task) ([]PRRef, error) {
+	refs, err := e.ownRefs(ctx, t, nil)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := e.linkedTasks(ctx, t)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		lt, err := e.reg.TaskByID(ctx, id)
+		switch {
+		case errors.Is(err, registry.ErrNotFound):
+			continue
+		case err != nil:
+			return nil, err
+		}
+		if refs, err = e.ownRefs(ctx, lt, refs); err != nil {
+			return nil, err
+		}
+	}
+	return refs, nil
+}
+
+// ownRefs adds to refs the PRs task t itself is tied to: its pr_links row
+// and the PR works that name it (registry.TaskPRs), and its published PR,
+// each once.
+func (e *Engine) ownRefs(ctx context.Context, t registry.Task, refs []PRRef) ([]PRRef, error) {
 	prs, err := e.reg.TaskPRs(ctx, t.ID)
 	if err != nil {
 		return nil, err
 	}
-	refs := make([]PRRef, 0, len(prs)+1)
-	for _, p := range prs {
-		refs = append(refs, PRRef{Repo: p.Repo, Number: p.Number})
+	add := func(ref PRRef) {
+		if !slices.ContainsFunc(refs, func(r PRRef) bool { return r.Number == ref.Number && strings.EqualFold(r.Repo, ref.Repo) }) {
+			refs = append(refs, ref)
+		}
 	}
-	if t.PRNumber > 0 && !slices.ContainsFunc(refs, func(r PRRef) bool { return r.Number == t.PRNumber && strings.EqualFold(r.Repo, t.Repo) }) {
-		refs = append(refs, PRRef{Repo: t.Repo, Number: t.PRNumber})
+	for _, p := range prs {
+		add(PRRef{Repo: p.Repo, Number: p.Number})
+	}
+	if t.PRNumber > 0 {
+		add(PRRef{Repo: t.Repo, Number: t.PRNumber})
 	}
 	return refs, nil
+}
+
+// taskRoundOff is why a local round with roles of task t may not run now:
+// one of its roles is off a PR its work is tied to, its own or a linked
+// task's (refsOff over taskRefs), or of Codex while those PRs cannot be
+// read (refsUnread); "" when it may.
+func (e *Engine) taskRoundOff(ctx context.Context, t registry.Task, roles []string) string {
+	refs, err := e.taskRefs(ctx, t)
+	if err != nil {
+		if e.runsCodex(roles) {
+			return refsUnread(t, err)
+		}
+		return ""
+	}
+	return e.refsOff(ctx, refs, roles)
+}
+
+// refsUnread is what Codex work of task t waits for while the PRs its work
+// is tied to cannot be read (taskRefs failed with err).
+func refsUnread(t registry.Task, err error) string {
+	return "whether Codex may work on the PRs of " + TaskKey(t) + " cannot be read (the factory's registry: " +
+		textx.Clip(textx.FirstLine(scrub.Text(err.Error())), 200) + "): its Codex work waits until it can"
+}
+
+// refsOff is why a local round with roles of task t's work may not run now
+// (roundOff over each PR of refs, taskRefs: its own and its linked tasks'):
+// one of its roles is of a kind off one of them, or of Codex while that
+// cannot be read; "" when it may.
+func (e *Engine) refsOff(ctx context.Context, refs []PRRef, roles []string) string {
+	for _, ref := range refs {
+		if why := e.roundOff(ctx, ref.Repo, ref.Number, roles); why != "" {
+			return why
+		}
+	}
+	return ""
+}
+
+// waitCodexFlag is the WaitsWho of a task whose Codex work waits while
+// whether a PR its work is tied to is flagged cannot be read
+// (stageCodexOff).
+const waitCodexFlag = "codex flag"
+
+// stageCodexOff is the agents stage's check before it starts or prompts a
+// Codex role of run for task t (runTurn): a PR the task's work is tied to,
+// its own or a linked task's (taskRefs), off Codex now (magnum's flag, the
+// factory's mark, another task's mark) marks the task (markCodexNever,
+// which drops the run: the next pass runs the roles as their fallbacks),
+// and while whether it is cannot be read the stage waits, naming the PR,
+// as that PR's own work does. The tick's codexPass marks the task too, but
+// only at its next tick and only while magnum's flags read; this holds in
+// between. stop reports that the pass ends here.
+func (e *Engine) stageCodexOff(ctx context.Context, t registry.Task, run *agentsRun) (stop bool, err error) {
+	i := slices.IndexFunc(run.roles, func(r *stageRole) bool { return r.runAs.AgentKind() == config.KindCodex })
+	if i < 0 || t.CodexNever { // a task marked already: its run quits its Codex sessions and runs their fallbacks (quitCodex)
+		return false, nil
+	}
+	role := run.roles[i].runAs
+	switch why, hold := e.taskOff(ctx, t, role); {
+	case why != "":
+		return true, e.markCodexNever(ctx, t, fmt.Sprintf("%s's %s %s", TaskKey(t), role.Name, strings.TrimPrefix(why, "it ")))
+	case hold != "":
+		e.waitOn(ctx, t, waitCodexFlag, hold)
+		return true, heldError{who: waitCodexFlag, what: hold}
+	}
+	return false, nil
 }
 
 // offForTask is a role that does not work for a task, its kind off the

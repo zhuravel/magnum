@@ -201,6 +201,31 @@ func (e *Engine) stackHistory(ctx context.Context) (linkHistory, error) {
 	return hist, nil
 }
 
+// linkedTasks are the tasks task t is linked to by a stack, either way, by
+// id, each once: the one its stack.json names, and each its held.json and
+// the stack requests name (heldLinks over stackHistory, read now: taskRefs
+// is asked off the loop too, by the runtime's Ask and the local round).
+func (e *Engine) linkedTasks(ctx context.Context, t registry.Task) ([]int64, error) {
+	var ids []int64
+	add := func(id int64) {
+		if id > 0 && id != t.ID && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	if rec, ok := readStack(e.d.Layout.FactoryTaskDir(t.ID)); ok {
+		add(rec.On)
+	}
+	hist, err := e.stackHistory(ctx)
+	if err != nil {
+		return nil, err
+	}
+	links, _, _ := e.heldLinks(t, hist)
+	for _, h := range links {
+		add(h.On)
+	}
+	return ids, nil
+}
+
 // heldLinks are task t's links (held.json), and, for each link the stack
 // history hist names and held.json does not (it is gone, it lacks that
 // stack, or it cannot be read), a link of unknown head read back from it

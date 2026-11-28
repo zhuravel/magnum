@@ -751,7 +751,7 @@ func (e *Engine) reviewWait(ctx context.Context, t registry.Task, roles []string
 			return waitUsage, what, nil
 		}
 	}
-	if why := e.roundOff(ctx, t.Repo, t.PRNumber, roles); why != "" { // codex_off.go: a round of a real PR, every source read
+	if why := e.taskRoundOff(ctx, t, roles); why != "" { // codex_off.go: every PR the task's work is tied to, a linked task's too
 		return waitReview, "the local review's round waits: " + why, nil
 	}
 	if what := e.reviewHerdrDown(ctx); what != "" {
@@ -977,14 +977,24 @@ func (e *Engine) launchRound(ctx context.Context, t registry.Task, cy registry.C
 	e.event(ctx, t.ID, "review", registry.PhaseBegin, fmt.Sprintf("round %d (cycle %d) at %s: %s%s%s", lc.Round, cy.N, short(lc.HeadSHA),
 		strings.Join(lc.Roles, ", "), judge.begin(), scope.begin))
 	path := filepath.Join(e.d.Layout.FactoryTaskDir(t.ID), reviewRoundFile(cy.N))
+	refs, refsErr := e.taskRefs(ctx, t) // codex_off.go: read on the loop; their flags are read again right before the panes start
 	e.bg.Go(func() {
 		defer endWork()
 		defer close(r.done)
 		defer cancel()
 		defer release()
-		// codex_off.go: the last check before its panes start, whatever chose its roles: a round of a real PR runs no
-		// role of a kind off the PR's work, nor of Codex while that cannot be read; it writes nothing and runs again
-		if why := e.roundOff(rctx, lc.Repo, lc.PR, lc.Roles); why != "" {
+		// codex_off.go: the last check before its panes start, whatever chose its roles: a round of a real PR, or of a
+		// task linked to one, runs no role of a kind off the PR's work, nor of Codex while that cannot be read; it writes
+		// nothing and runs again
+		why := e.roundOff(rctx, lc.Repo, lc.PR, lc.Roles)
+		switch {
+		case why != "":
+		case refsErr != nil && e.runsCodex(lc.Roles):
+			why = refsUnread(t, refsErr)
+		default:
+			why = e.refsOff(rctx, refs, lc.Roles)
+		}
+		if why != "" {
 			r.drained = true
 			e.event(context.Background(), t.ID, "review", registry.PhaseFail, fmt.Sprintf("round %d (cycle %d) does not start: %s; it runs again "+
 				"once it may", lc.Round, cy.N, why))
