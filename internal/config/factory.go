@@ -713,8 +713,10 @@ const (
 
 // FactoryAnswererRole is the factory's answerer ([[factory.role]]
 // fx-answerer): the role that answers a question of the questions gate from
-// your past answers ([factory] past_answers). It runs on Claude alone and
-// reads only the two files the factory writes for it.
+// your past answers ([factory] past_answers). It runs on Claude alone, with
+// the Read and Write tools only; its prompt keeps it to the two files the
+// factory writes for it and the one it writes, and nothing else does (those
+// tools reach any path).
 const FactoryAnswererRole = "fx-answerer"
 
 // DefaultFixMaxActive is [factory] fix_max_active's default: 2 fix loops at

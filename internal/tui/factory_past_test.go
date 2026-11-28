@@ -91,3 +91,24 @@ func TestTheCardMarksAPastAnswerAndOOverridesIt(t *testing.T) {
 	}
 	mustContain(t, h.view(), "PR-12360 · ready to push")
 }
+
+// The card of a ready card's answers from your past answers, which o opens,
+// stays across the screen's refreshes: its task asks no question, so the
+// card is the ready card's (questionSrc), never a question card the
+// factory stopped drawing. esc goes back to the ready card, as the
+// override's answer does.
+func TestThePastCardOfAReadyCardStaysAcrossRefreshes(t *testing.T) {
+	h := testPastFactory(t)
+	h.open("PR-12360")
+	h.press("o")
+	h.feed(factoryTickMsg{})
+	h.feed(factoryTickMsg{})
+	v := h.view()
+	mustContain(t, v, "answered for you from your past answers", "How many PRs should the fix ship as?")
+	mustNotContain(t, v, "no longer waits on that card")
+	if h.m.view != fvQuestion || !h.m.q.past || h.m.task != 3 {
+		t.Fatalf("view %v, past %v, task %d after two refreshes; want the past card of task 3 still open", h.m.view, h.m.q.past, h.m.task)
+	}
+	h.press("esc")
+	mustContain(t, h.view(), "PR-12360 · ready to push")
+}

@@ -5570,8 +5570,10 @@ const EmbeddedSkill = "builtin:skills/magnum-review/SKILL.md"
 const FactoryAnswererRole = "fx-answerer"
     FactoryAnswererRole is the factory's answerer ([[factory.role]]
     fx-answerer): the role that answers a question of the questions gate from
-    your past answers ([factory] past_answers). It runs on Claude alone and
-    reads only the two files the factory writes for it.
+    your past answers ([factory] past_answers). It runs on Claude alone,
+    with the Read and Write tools only; its prompt keeps it to the two files the
+    factory writes for it and the one it writes, and nothing else does (those
+    tools reach any path).
 
 const FactoryFixerRole = "fx-fixer"
     FactoryFixerRole is the factory's fixer ([[factory.role]] fx-fixer):
@@ -22015,10 +22017,12 @@ type LocalQuestion struct {
     LocalQuestion is one of a task's answered questions: its row, with the
     fields answers.md renders (registry.AnswersMarkdown: its revision, position,
     text, options, recommendation, answer, who raised it, when it was first
-    answered and whether its answer takes the recommendation), and every answer
-    it had (History, question_answers, oldest first). A row from before the
-    registry kept them has none: its one answer is the one given when it was
-    answered.
+    answered, whether its answer takes the recommendation, and who gave the
+    answer that stands with the answer it cited: AnsweredBy and CiteID,
+    the factory's answerer from your past answers), and every answer it had
+    (History, question_answers, oldest first, each with who gave it). A row from
+    before the registry kept them has none: its one answer is the one given when
+    it was answered.
 
 type LocalRound struct {
 	Cycle   int
@@ -22061,10 +22065,12 @@ func LocalReview(ctx context.Context, path string, taskID int64) (LocalTask, err
 func (t LocalTask) AnswersAt(at time.Time) (qs []registry.Question, left int)
     AnswersAt are t's questions as they stood at at (a round's start),
     by revision and position, for registry.AnswersMarkdown: each one answered
-    before at, with its newest answer before at and whether that answer takes
-    the recommendation (as the factory decides it: the recommended label,
-    spaces trimmed). left counts the answers given at at or later, first answers
-    and revisions alike, which are not there.
+    before at, with its newest answer before at, who gave that answer (the
+    answerer's from your past answers reads as its own, which answers.md says,
+    though you overrode it since) and whether it takes the recommendation
+    (as the factory decides it: the recommended label, spaces trimmed). left
+    counts the answers given at at or later, first answers and revisions alike,
+    which are not there.
 
 type PR struct {
 	Repo   string

@@ -931,7 +931,7 @@ provisional_lone_answer = true    # the questions gate passes on the recommended
                                   # writer (past coding, the task goes back to coding). false: every question waits
 past_answers = "on"               # the questions gate answers a question your own answers decide: the answerer
                                   # (fx-answerer below, Claude only) gets one turn of at most 5 minutes per batch,
-                                  # reads only the batch and your past answers (every answer you gave in the
+                                  # is given the batch and your past answers (every answer you gave in the
                                   # factory, any repository, the newest per question, at most 90 days old, redacted;
                                   # another task's only for a process question: how many PRs, a flag first, an ADR,
                                   # this ticket or a separate one), and answers one only with an option of its own
@@ -1205,7 +1205,7 @@ kind = "claude"                   # past_answers); no stage names it, the gate a
 effort = "high"                   # never the copy. Claude only: no codex_fallback entry, and `magnum config` refuses
 prompt = "factory-answer.md"      # another kind
 timeout = "5m"                    # the gate waits for it at most this long, the alert held meanwhile
-args = ["--tools", "Read,Write"]  # it reads its two files and writes its one: no shell, no web, no MCP tool
+args = ["--tools", "Read,Write"]  # no shell, web or MCP tool; they reach any path, its prompt keeps it to its 3 files
 why = "answer a question from your past answers, citing one, or leave it to you"
 doing = "answering from your past answers"
 
