@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/factory/registry/registrytest"
@@ -277,5 +278,29 @@ func TestAStackRecordLinksTheStackedTaskAfterItsUnstackAndLostHeldJSON(t *testin
 	}
 	if !h.reload(b.ID).CodexNever {
 		t.Fatal("B, unstacked from A with its held.json lost, is not marked in the call that marked A: the record does not link B to A")
+	}
+}
+
+// A begun record whose stack request is still pending at the start but past
+// its time-to-live (the review of 8983b56c, M8): the next pass of the
+// requests lets it expire, so nothing would end the record; the start ends
+// it, saying the request no longer runs.
+func TestABegunStackRecordWhoseRequestOutlivedItsTimeIsEndedAtTheStart(t *testing.T) {
+	h, db, a, b := recordHarness(t, "PR-12797", "PR-12798")
+	loseStackAnswers(t, db)
+	id := h.stackLeftBegun(db, a, b)
+	if q := h.request(id); q.State != registry.RequestPending {
+		t.Fatalf("the request %s after its completion failed, want it pending", q.State)
+	}
+	execSQL(t, db, `DROP TRIGGER fail_stack_records`)
+	h.clock.Add(requestTTL + time.Minute)
+	key := stackLinkKey(b.ID, a.ID)
+	h.e.openEffects(h.ctx)
+	if ef := h.effect(key); ef.State != registry.EffectOK {
+		t.Fatalf("the record is %s after the start, want it ended: its request is past its time-to-live", ef.State)
+	}
+	if evs := h.startWords(b.ID, key); len(evs) != 1 || !strings.Contains(evs[0].Text,
+		"its stack request no longer runs (it ended, or expired): the record is ended now") {
+		t.Fatalf("the start's events %+v, want one saying the request no longer runs", evs)
 	}
 }

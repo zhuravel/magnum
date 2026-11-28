@@ -37452,6 +37452,32 @@ skill versions); people add theirs to the sections before it, at the end of the 
     without the linked tasks' PRs, the ask only for tasks that hold work, markStacked skipping stopped and done
     tasks, a begun record ignored, the record one way only, a start that never ends the record or ends it whatever
     its request, and the record's advice cut. No migration, no new key.
+  - The at-once Codex check follows every link (2026-11-29, the review of 8983b56c: P1, P2 and the P3s). The tick's
+    marks go link by link (markCodexNever, markHolders, inheritMark), so they reach a task two links from a flagged PR,
+    but the at-once check read only the tasks linked directly: B, stacked on A, which once took Z's code, started its
+    Codex role on Z's flag. linkedTasks now walks every task the links reach, both ways, each once (safe on a
+    cycle), and a source that cannot be read on the way (the stack requests, a held.json) fails the walk, so the
+    Codex work waits; a shorter list would let Codex read refused code. The cost: a held.json that does not parse holds
+    the Codex work of every task its links reach until it is right, with its alert as before.
+  - A hold of the agents stage's Codex check right after a restart kept none of the run's rebuilt events (a run that
+    ended, a pause), so the task stalled. The events now go back to the front of the task's inbox while the run stays
+    the one the loop keeps (keepRebuilt), as youOf keeps the events it does not handle. Chosen over dropping the run,
+    whose rebuild has effects of its own (recoverLost) and would run at each held pass, and over the check before the
+    rebuild, since only the run knows each role's kind. The check also ends its own `codex flag` wait once it lets the
+    pass go on: neither a launch nor a pass that prompted ends it.
+  - A published stacked task's fix lane reads the linked PRs too: fixerOff (so `magnum fix`, the queued start and the
+    runtime's fixerMay) and the fix round's wait and last check read the PRs of the tasks tied to the PR and of every
+    task their links reach (linkedRefs). magnum's own review rounds of the task's PR stay out of scope (an engine
+    change, queued): they go by magnum's flags alone, which the factory asks for when its tick marks the task, so
+    they keep a window of at most one factory tick after a linked task's flag, plus the time the factory cannot read
+    magnum's flags. README says so.
+  - Rows: stack_flag_test.go (the review's two probes, the mirror case, a link only the history holds, a held.json
+    that cannot be read on the way, the restart's rebuilt ends, the wait's end), stack_round_test.go (each layer of the
+    local round: a flag after the wait, a flag at the wait, a taskRefs that fails at the wait and only at the start),
+    fix_linked_test.go (the fixer and the fix round, flagged and unread) and stack_record_test.go (a pending request
+    past its time-to-live). Mutants: the walk cut to one link, the history cut (M6), a held.json read failure
+    ignored, keepRebuilt cut, the wait's end cut, M4, M5, M11, the start alone and M11b, the fix lane on its own PR
+    (and each of its three layers), and the time-to-live ignored (M8). No migration, no new key.
 
 ## Learned rules
 

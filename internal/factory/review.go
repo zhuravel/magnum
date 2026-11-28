@@ -711,13 +711,14 @@ func (b *beforeListing) names(p string) bool {
 // the task's copy, the factory's checks of the head, magnum's real rounds
 // (Magnum.Busy: in flight and due, at its limit; its registry that cannot be read is a
 // wait too, with why), and, when the round runs a Codex role, Codex at or
-// past [usage] codex_soft, for a round of the task's published PR a role
-// of a kind off the PR's work (roundOff: magnum's flag, the factory's mark
+// past [usage] codex_soft, a role of a kind off a PR the task's work is tied
+// to, its published PR or one of every task the stacks' links reach
+// (taskRoundOff: roundOff over taskRefs; magnum's flag, the factory's mark
 // on the PR's work, a marked task's, not the task's own mark alone, which
-// its roles went by; or a flag that cannot be read for a Codex role: the
-// tick marks the task, and the round runs without that kind), and magnum's
-// review session that does not answer (reviewHerdrDown). who and what are
-// the task's wait.
+// its roles went by), or a Codex role while one of those flags, or the
+// links on the way, cannot be read (the tick marks the task once they
+// read, and the round runs without that kind), and magnum's review session
+// that does not answer (reviewHerdrDown). who and what are the task's wait.
 func (e *Engine) reviewWait(ctx context.Context, t registry.Task, roles []string) (who, what string, err error) {
 	if who, what, ok := e.mayLaunch(); !ok {
 		return who, what, nil
@@ -962,9 +963,10 @@ func (e *Engine) localCase(t registry.Task, w config.Watch, c Copy, bh branchHea
 // result goes to the task's directory as local-review-<n>.json, however it
 // ended: a round over its cap as a timeout, one that could not run as an
 // error, a panic too. A drain, or the factory stopping it (sweepRounds),
-// writes nothing: the round runs again in its cycle; so does a round of
-// the task's published PR that its last check before its panes start
-// refuses (roundOff: a role of a kind off the PR's work).
+// writes nothing: the round runs again in its cycle; so does a round that
+// its last check before its panes start refuses (roundOff over taskRefs,
+// read on the loop: a role of a kind off a PR the task's work is tied to,
+// its own or a linked task's, or a Codex role while one cannot be read).
 func (e *Engine) launchRound(ctx context.Context, t registry.Task, cy registry.Cycle, lc evalrun.LocalCase, judge roundJudge, scope roundScope,
 	release func()) {
 	rctx, cancel := context.WithTimeout(e.bgCtx, e.roundCap)

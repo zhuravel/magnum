@@ -23,18 +23,28 @@ package factory
 //     (localRoles, the same filter as a task's round: reviewRoles), and
 //     needs you when there is none; a fix, a CI fix, a merge of the parent
 //     and autofix are refused, and a queued fix dropped, when the fixer's
-//     kind is off (fixerOff). A linked task's stages and rounds go by the
-//     task's mark, which the tick sets from the PR's (codexPass). A task's
-//     recommendation turn (recommend.go) starts no role of a kind off the
-//     task or a PR it is tied to (taskOff: its mark, each PR's prOffOf),
-//     before it begins and while it runs, its card saying why.
+//     kind is off (fixerOff). The PR's work is also the work of the PRs it
+//     is tied to through its tasks: a task's own PRs, and those of every
+//     task the stacks' links reach, both ways, however many links away
+//     (taskRefs over linkedTasks, stack_held.go; a fix's: linkedRefs). So a
+//     flag of one of them refuses a kind at once, before the tick's mark of
+//     the task (codexPass), and a Codex role waits while one cannot be
+//     read: a task's stage agents (stageCodexOff), its local round's wait
+//     (taskRoundOff), its recommendation turn (recommend.go: taskOff,
+//     before it begins and while it runs, its card saying why), and, for a
+//     published task's PR, its fixer (fixerOff) and its fix round's wait
+//     (linkedRoundOff). magnum's own review rounds of the task's PR go by
+//     magnum's flags alone: they learn of the flag of a linked task's PR
+//     once the tick marks the task and asks magnum to flag its PR (at most a
+//     tick later, and not while the factory cannot read magnum's flags).
 //   - The second layer: the last step before a pane of the off kind starts
 //     refuses it, so a call site that forgets the first fails closed: the
 //     runtime's every fixer start, resume, compaction and prompt
-//     (runtime.Runtime.GuardFixers: fixerMay), a fix cycle's local round
-//     right before it runs (roundOff), a task's round of its published PR
-//     at its wait and right before it runs (roundOff too: every source, not
-//     the task's own mark alone), the runtime's Ask of a recommendation
+//     (runtime.Runtime.GuardFixers: fixerMay, over the linked PRs too), a
+//     fix cycle's local round right before it runs (roundOff, then
+//     linkedRoundOff), a task's local round at its wait and right before it
+//     runs (roundOff over taskRefs: every source, not the task's own mark
+//     alone), the runtime's Ask of a recommendation
 //     turn (runtime.Runtime.GuardAsks: askMay), and the local round's
 //     runner (evalrun.LocalCase.PR: magnum's flag).
 //   - A refusal of an agent of the PR's work (a fix cycle's local round, a
@@ -511,10 +521,11 @@ func (e *Engine) taskOff(ctx context.Context, t registry.Task, role config.Role)
 }
 
 // taskRefs are the PRs task t's work is tied to: its own (ownRefs), and
-// those of every task a stack links it to, either way (linkedTasks,
-// stack_held.go: a flag of A's PR is a flag of the code B holds, and B's PR
-// opens on A's branch), so a linked task's flagged PR refuses Codex to t at
-// once, and holds it while that cannot be read, as t's own PR does.
+// those of every task the stacks' links reach from it, either way and
+// however many links away (linkedTasks, stack_held.go: a flag of A's PR is
+// a flag of the code B holds, and B's PR opens on A's branch), so a linked
+// task's flagged PR refuses Codex to t at once, and holds it while that
+// cannot be read, as t's own PR does.
 func (e *Engine) taskRefs(ctx context.Context, t registry.Task) ([]PRRef, error) {
 	refs, err := e.ownRefs(ctx, t, nil)
 	if err != nil {

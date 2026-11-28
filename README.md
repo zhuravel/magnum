@@ -664,11 +664,15 @@ Codex, its agents stage's run is rebuilt with the mark at its next pass, and the
 marked in the same call, both ways: a task stacked on it, and the task below when a task stacked on it is marked
 (see **Stacked tasks**). A flagged PR marks its task in any state: the tick reads magnum's flags for the PR of every
 task not marked yet, a stopped or done task's among them, since a stopped task's PR stays open and its mark reaches
-the task a stack links it to. A task's Codex work is checked against its own PRs and the PRs of every task a stack
-links it to, both ways, so magnum's flag of a linked task's PR refuses Codex to the task at once: its next Codex
-stage agent and its local round with a Codex role do not start, before any tick marks it. While magnum's flags cannot
-be read, the task's Codex work waits (`codex flag`), naming the linked task's PR, as that task's own Codex work does.
-A task marked already (read again from the registry) is left, so a mark writes one `codex_never` event. Once magnum took the request the factory never asks again, so a later `magnum codex-flag clear` stands on
+the task a stack links it to. The factory checks a task's Codex work against its own PRs and the PRs of every task
+the stacks' links reach, both ways and however many links away. So magnum's flag of such a PR refuses Codex to the
+task at once, before any tick marks it: its next Codex stage agent, its local round with a Codex role, its
+recommendation turn, and, for its published PR, its Codex fixer and its fix round with a Codex role do not start.
+While magnum's flags cannot be read, or a held.json on the way cannot be read, that Codex work waits (`codex flag` for
+a stage), naming the PR, as the linked task's own Codex work does. magnum's own review rounds of the task's PR go by
+magnum's flags alone: they learn of the linked task's flag when the factory's tick marks the task and asks magnum to
+flag its PR. That leaves them a window of at most one factory tick after the flag, plus the time the factory cannot read
+magnum's flags. A task marked already (read again from the registry) is left, so a mark writes one `codex_never` event. Once magnum took the request the factory never asks again, so a later `magnum codex-flag clear` stands on
 magnum's side, while the task's mark keeps Codex off the factory's own work on the PR. The factory screen's PR row and `magnum factory status` (`codex flag example/shop#7: Codex flagged ·
 judge claude-judge`, `codex_flags` in `--json`) name the flag in the board's words, `Codex flagged by the
 factory · judge claude-judge` for the factory's own mark; no flag word reaches GitHub. magnum's own fix
