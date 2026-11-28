@@ -380,12 +380,13 @@ func (r *readyRig) moveCard(a, b registry.Task, file string) string {
 	return head
 }
 
-// stack.json's Bases grows as A's settled head moves (the review of
-// aa46aa02, its surviving mutant M2): B, stacked on A at H1, is sent to its
+// Each head of A's the stack names is linked in B's held.json as it is
+// named (the review of aa46aa02's M2; stack.json keeps no list of bases
+// since the review of a5942dcb): B, stacked on A at H1, is sent to its
 // writer to merge it; A's card moves to H2, then to H3, each seen at B's
-// pass, and stack.json names H1, H2 and H3; once B waits on you, the
-// unstack links all three heads, none sure (B's branch merged none).
-func TestAStacksBasesGrowAsTheTaskBelowMovesAndTheUnstackLinksThemAll(t *testing.T) {
+// pass, and held.json links H1, H2 and H3 before any unstack; once B waits
+// on you, the unstack names all three, none sure (B's branch merged none).
+func TestEachHeadOfTheTaskBelowIsLinkedAsTheStackNamesIt(t *testing.T) {
 	r := newReadyRig(t)
 	a, b, h1, _ := r.stackPair("PR-12642", "PR-12643", "app/notes.rb",
 		map[string]string{"app/notes.rb": noteRB, "spec/models/notes_spec.rb": noteSpec}, "spec/models/notes_spec.rb")
@@ -397,8 +398,11 @@ func TestAStacksBasesGrowAsTheTaskBelowMovesAndTheUnstackLinksThemAll(t *testing
 	}
 	h2 := r.moveCard(a, b, "app/points.rb")
 	h3 := r.moveCard(a, b, "app/badges.rb")
-	if rec := r.stackOfTask(b.ID); rec.Base != h3 || !slices.Equal(rec.Bases, []string{h1, h2, h3}) {
-		t.Fatalf("stack.json at %s with bases %v, want A's heads %s, %s and %s", short(rec.Base), rec.Bases, short(h1), short(h2), short(h3))
+	if rec := r.stackOfTask(b.ID); rec.Base != h3 {
+		t.Fatalf("stack.json at %s, want A's newest head %s", short(rec.Base), short(h3))
+	}
+	for _, h := range []string{h1, h2, h3} {
+		r.linkedTo(b, a, h, false)
 	}
 	r.waitOnYou(b)
 

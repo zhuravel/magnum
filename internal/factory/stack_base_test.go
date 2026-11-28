@@ -317,7 +317,7 @@ func TestAStackedTasksQAFixIsReviewedAloneFromTheTaskBelowsHead(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	rec, _ := json.Marshal(stackRecord{On: a.ID, Key: "PR-12634", Branch: a.Branch, Base: aHead, Merged: aHead, Bases: []string{aHead},
+	rec, _ := json.Marshal(stackRecord{On: a.ID, Key: "PR-12634", Branch: a.Branch, Base: aHead, Merged: aHead,
 		Stacked: r.clock.Now()})
 	r.taskFile(b.ID, stackFile, string(rec))
 	head := r.fix(b)

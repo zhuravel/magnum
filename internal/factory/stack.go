@@ -31,7 +31,7 @@ package factory
 // factory's checks at the merge with no writer turn (mergedChecks); a
 // conflict is the writer's turn, whose prompt names A's key, its head, the
 // conflicted files and both plans (mergeTheStack: the base merge's
-// rework.json, bounded by sameConflict and mergesInARow), and so is a clean
+// rework.json, bounded by sameConflict and mergeRun), and so is a clean
 // merge while the repository has no fixer App. The merge waits while B's
 // copy is at work (copyIdle) or its guard holds it (stackCopyHeld). The
 // local review then takes the merge as a merge of the base
@@ -113,9 +113,10 @@ func stackLine(pr int) string { return fmt.Sprintf("Stacked on #%d; review that 
 // stacked, Branch its branch), its base now (Base: On's settled head, a
 // commit), the settled head its branch holds (Merged, "" before one),
 // when it was stacked and when its base last moved, its end once On
-// merged (Ended: the stack no longer sets the base), its newest base check
-// (Gap: stack_base.go), and every base it ever named (Bases, oldest first,
-// Base among them: what the unstack checks the branch for).
+// merged (Ended: the stack no longer sets the base), and its newest base
+// check (Gap: stack_base.go). Every base it named is linked in held.json as
+// it is named (stack_held.go), so stack.json keeps the base it sets now
+// alone.
 type stackRecord struct {
 	On      int64     `json:"on"`
 	Key     string    `json:"key"`
@@ -126,24 +127,6 @@ type stackRecord struct {
 	Moved   time.Time `json:"moved,omitzero"`
 	Ended   *stackEnd `json:"ended,omitempty"`
 	Gap     *stackGap `json:"gap,omitempty"`
-	Bases   []string  `json:"bases,omitempty"`
-}
-
-// named are every base stack rec ever named, oldest first, each once:
-// Bases, which the stack request starts and each move of the base adds to
-// (stackMoved); a record with none (one a test or an older build wrote)
-// names its Merged and Base.
-func (rec stackRecord) named() []string {
-	if len(rec.Bases) > 0 {
-		return slices.Clone(rec.Bases)
-	}
-	var out []string
-	for _, sha := range []string{rec.Merged, rec.Base} {
-		if sha != "" && !slices.Contains(out, sha) {
-			out = append(out, sha)
-		}
-	}
-	return out
 }
 
 // stackEnd is the end of a stack once its lower task merged: when, the base
@@ -513,7 +496,7 @@ func (e *Engine) stackRequest(ctx context.Context, p StackPayload) (string, erro
 			return "", err
 		}
 	}
-	rec := stackRecord{On: a.ID, Key: TaskKey(a), Branch: a.Branch, Base: head, Stacked: e.now(), Bases: []string{head}}
+	rec := stackRecord{On: a.ID, Key: TaskKey(a), Branch: a.Branch, Base: head, Stacked: e.now()}
 	if err := writeJSON(filepath.Join(e.d.Layout.FactoryTaskDir(b.ID), stackFile), rec); err != nil {
 		return "", err
 	}
@@ -831,9 +814,6 @@ func (e *Engine) stackMoved(ctx context.Context, t, a registry.Task, repo config
 		return err
 	}
 	was := rec.Base
-	if rec.Bases = rec.named(); !slices.Contains(rec.Bases, head) { // every base it named stays
-		rec.Bases = append(rec.Bases, head)
-	}
 	// stack_held.go: the new head is linked as it is named, before stack.json
 	// names it; a held.json that cannot be read is left as it is (its alert
 	// says so, and the stack requests keep t linked to the task below).
