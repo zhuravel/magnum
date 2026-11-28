@@ -15710,9 +15710,11 @@ func UnstackPlan(l paths.Layout, b registry.Task) (string, error)
     (none, b published: its PR's base is GitHub's, or b back at its writer
     to merge its base, its turn not ended: the unstack waits for that turn).
     A writer's merge of the base asked for, its turn ended (b waits on you),
-    is asked for no more. When b took code of the task below (stackTook, read
-    from b's folder: the screen runs no git), the y/N says the links the unstack
-    keeps (stack_held.go) and that what b's branch merged stays.
+    is asked for no more. The y/N says the link b keeps to the task below as
+    held.json has it (stack_held.go: stacked once on it, linked to it for good),
+    and, when b's branch was seen holding a head of it, that its PR would carry
+    both changes. It reads b's folder alone: the screen runs no git and reads no
+    stack requests.
 
 func WriteDrain(l paths.Layout, value string) error
     WriteDrain asks the factory daemon of layout l for a drain: value is
@@ -19254,6 +19256,10 @@ func (r *Registry) Cycles(ctx context.Context, taskID int64) ([]Cycle, error)
 
 func (r *Registry) Decisions(ctx context.Context, taskID int64) ([]Decision, error)
     Decisions returns a task's decisions in the order they were made.
+
+func (r *Registry) DoneRequests(ctx context.Context, kind string) ([]Request, error)
+    DoneRequests returns the requests of kind the daemon took (done), oldest
+    first: a history the daemon reads back, for kinds it never prunes.
 
 func (r *Registry) EffectByKey(ctx context.Context, key string) (Effect, error)
     EffectByKey looks up an effect; a missing one is ErrNotFound.

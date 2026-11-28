@@ -751,6 +751,13 @@ type Engine struct {
 	// guard held, by task: the next try after a backoff, as a QA reload's
 	// (stack.go: stackCopyHeld). The loop's own.
 	stackWaits map[int64]qaReloadWait
+	// stackHist is every task each task was ever stacked on, as the tick's
+	// codexPass read it from the stack requests (stack_held.go:
+	// stackHistory), for the passes of that tick; heldAlerts is what the
+	// alert of a task's held.json said last (sayHeldBad), by task. The
+	// loop's own.
+	stackHist  map[int64][]int64
+	heldAlerts map[int64]string
 
 	// run is Deps.Run behind the deny list (Guard). The factory's checks of
 	// a task's head (its proof and its precheck) run off the loop, one per
@@ -964,6 +971,7 @@ func New(d Deps) *Engine {
 		qaSessions:    map[int64]*qaSession{},
 		qaReloadWaits: map[int64]qaReloadWait{},
 		stackWaits:    map[int64]qaReloadWait{},
+		heldAlerts:    map[int64]string{},
 		run:           Guard(d.Run, d.Config),
 		checks:        map[int64]*headCheck{},
 		checkNotes:    map[int64]string{},

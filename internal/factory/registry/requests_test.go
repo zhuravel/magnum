@@ -59,6 +59,41 @@ func TestRequestsCompleteOnce(t *testing.T) {
 	}
 }
 
+// DoneRequests lists the requests of one kind the daemon took, oldest
+// first, with their payloads: a pending one, a failed one and another
+// kind's are left out.
+func TestDoneRequestsListOneKindTheDaemonTookOldestFirst(t *testing.T) {
+	t.Parallel()
+	r, _ := openAt(t)
+	ctx := t.Context()
+	ids := map[string]int64{}
+	for _, name := range []string{"first", "failed", "other", "second", "pending"} {
+		kind := "stack"
+		if name == "other" {
+			kind = "retry"
+		}
+		id, err := r.EnqueueRequest(ctx, kind, map[string]string{"name": name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[name] = id
+	}
+	for name, state := range map[string]string{"first": registry.RequestDone, "failed": registry.RequestFailed, "other": registry.RequestDone,
+		"second": registry.RequestDone} {
+		if err := r.CompleteRequest(ctx, ids[name], state, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	done, err := r.DoneRequests(ctx, "stack")
+	if err != nil || len(done) != 2 || done[0].ID != ids["first"] || done[1].ID != ids["second"] {
+		t.Fatalf("DoneRequests = %+v, %v; want the two done stack requests, oldest first", done, err)
+	}
+	var payload map[string]string
+	if err := json.Unmarshal(done[1].Payload, &payload); err != nil || payload["name"] != "second" {
+		t.Errorf("payload %s, %v", done[1].Payload, err)
+	}
+}
+
 func TestRequestsRefuseWhatTheDaemonCannotRead(t *testing.T) {
 	t.Parallel()
 	r := registrytest.Open(t)

@@ -370,6 +370,9 @@ func (e *Engine) alertStands(ctx context.Context, byID map[int64]registry.Task, 
 	if !ok {
 		return false
 	}
+	if heldAlert(ev.Text) { // stack_held.go: a held.json not what its stacks wrote, while it is not
+		return e.heldStillBad(t)
+	}
 	if newsAlert(ev.Text) { // news of a task that went on without you: it stands while the task is at work
 		return isLive(t)
 	}

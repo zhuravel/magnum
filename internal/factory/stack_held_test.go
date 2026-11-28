@@ -12,6 +12,16 @@ import (
 	"github.com/zhuravel/magnum/internal/factory/runtime"
 )
 
+// mustHeld is held.json in dir, which must parse (none when there is none).
+func mustHeld(tb testing.TB, dir string) []heldCode {
+	tb.Helper()
+	held, err := readHeld(dir)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	return held
+}
+
 // markNow marks task a never for Codex in the registry, as a refusal of its
 // own does.
 func (r *readyRig) markNow(a registry.Task) {
@@ -84,14 +94,14 @@ func (r *readyRig) unstackKeeps(a, b registry.Task, aHead string) {
 	r.t.Helper()
 	q := r.ask(ReqStack, StackPayload{TaskID: b.ID, Off: true, Surface: "screen"})
 	if q.State != registry.RequestDone || !strings.Contains(q.Result, "its branch holds "+a.JiraKey+"'s head "+short(aHead)+", so its PR would "+
-		"carry both") || !strings.Contains(q.Result, "it keeps a link to "+a.JiraKey+"'s head "+short(aHead)+": if "+a.JiraKey+" is ever "+
+		"carry both") || !strings.Contains(q.Result, b.JiraKey+" keeps its link to "+a.JiraKey+"'s head "+short(aHead)+": if "+a.JiraKey+" is ever "+
 		"marked never for Codex, "+b.JiraKey+" is marked too") {
 		r.t.Fatalf("the unstack: %s %q, want B keeping A's changes and a link to them", q.State, q.Result)
 	}
 	if u, ok := readUnstacked(r.layout.FactoryTaskDir(b.ID)); !ok || u.Kept != aHead {
 		r.t.Fatalf("unstacked.json %+v (%v), want A's head %s kept", u, ok, short(aHead))
 	}
-	if held := readHeld(r.layout.FactoryTaskDir(b.ID)); !slices.ContainsFunc(held, func(h heldCode) bool {
+	if held := mustHeld(r.t, r.layout.FactoryTaskDir(b.ID)); !slices.ContainsFunc(held, func(h heldCode) bool {
 		return h.On == a.ID && h.Head == aHead && h.Sure
 	}) {
 		r.t.Fatalf("held.json %+v, want A's head %s held", held, short(aHead))
@@ -119,7 +129,7 @@ func TestANewStackKeepsTheLinkToTheCodeTheBranchMergedBefore(t *testing.T) {
 	if q := r.stack(r.reload(b.ID), r.reload(c.ID)); q.State != registry.RequestDone {
 		t.Fatalf("the stack on C: %s %q", q.State, q.Result)
 	}
-	if held := readHeld(r.layout.FactoryTaskDir(b.ID)); !slices.ContainsFunc(held, func(h heldCode) bool { return h.On == a.ID && h.Head == aHead }) {
+	if held := mustHeld(t, r.layout.FactoryTaskDir(b.ID)); !slices.ContainsFunc(held, func(h heldCode) bool { return h.On == a.ID && h.Head == aHead }) {
 		t.Fatalf("held.json %+v after the new stack, want A's head %s still held", held, short(aHead))
 	}
 	r.markNow(a)
@@ -201,12 +211,12 @@ func TestAnUnstackKeepsTheLinkToAnOlderHeadTheWriterMerged(t *testing.T) {
 	r.waitOnYou(b)
 
 	q := r.ask(ReqStack, StackPayload{TaskID: b.ID, Off: true, Surface: "screen"})
-	if q.State != registry.RequestDone || !strings.Contains(q.Result, "it keeps a link to PR-12625's heads "+short(h1)+" and "+short(h2)) ||
+	if q.State != registry.RequestDone || !strings.Contains(q.Result, "PR-12626 keeps its link to PR-12625's heads "+short(h1)+" and "+short(h2)) ||
 		!strings.Contains(q.Result, "its branch holds PR-12625's head "+short(h1)+", so its PR would carry both") {
 		t.Fatalf("the unstack: %s %q, want links to A's heads %s and %s, and B keeping A's changes at %s", q.State, q.Result, short(h1),
 			short(h2), short(h1))
 	}
-	held := readHeld(r.layout.FactoryTaskDir(b.ID))
+	held := mustHeld(t, r.layout.FactoryTaskDir(b.ID))
 	if !slices.ContainsFunc(held, func(h heldCode) bool { return h.On == a.ID && h.Head == h1 && h.Sure }) ||
 		!slices.ContainsFunc(held, func(h heldCode) bool { return h.On == a.ID && h.Head == h2 && !h.Sure }) {
 		t.Fatalf("held.json %+v, want %s sure and %s not sure", held, short(h1), short(h2))
@@ -215,46 +225,6 @@ func TestAnUnstackKeepsTheLinkToAnOlderHeadTheWriterMerged(t *testing.T) {
 	r.tick()
 	if !r.reload(b.ID).CodexNever {
 		t.Fatal("B, whose branch holds A's head H1, is not marked after A's mark")
-	}
-}
-
-// An unstack that cannot read B's branch (here a daemon with no git to read
-// the main clone with) keeps the link as not sure, though nothing in B's
-// folder says B took A's code: held.json names A's head, sure false, the
-// answer names the link, and A's later mark marks B, with words that say B
-// may hold A's code.
-func TestAnUnstackThatCannotReadTheBranchKeepsTheLinkAsNotSure(t *testing.T) {
-	h := newHarness(t)
-	a := h.kindTask("PR-12630", "bug", "ready")
-	b := h.kindTask("PR-12631", "bug", "ready")
-	const aHead = "abc1234abc1234abc1234abc1234abc1234abc12"
-	h.taskFile(b.ID, stackFile, fmt.Sprintf(`{"on": %d, "key": "PR-12630", "base": %q, "bases": [%q], "stacked": %q}`, a.ID, aHead, aHead,
-		t0.Format(time.RFC3339)))
-	for _, id := range []int64{a.ID, b.ID} {
-		if err := h.reg.TransitionTask(h.ctx, id, nil, registry.TaskNeedsYou, func(u *registry.TaskUpdate) {
-			u.Set("waits_who", waitsYou)
-			u.Set("waits_what", readyWait+" (card 1): a title")
-		}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	q := h.ask(ReqStack, StackPayload{TaskID: b.ID, Off: true, Surface: "screen"})
-	if q.State != registry.RequestDone || !strings.Contains(q.Result, "it keeps a link to PR-12630's head "+short(aHead)+": if PR-12630 is "+
-		"ever marked never for Codex, PR-12631 is marked too") || strings.Contains(q.Result, "its branch holds") {
-		t.Fatalf("the unstack: %s %q, want it naming the link alone", q.State, q.Result)
-	}
-	if held := readHeld(h.layout.FactoryTaskDir(b.ID)); len(held) != 1 || held[0].On != a.ID || held[0].Head != aHead || held[0].Sure {
-		t.Fatalf("held.json %+v, want A's head kept as not sure", held)
-	}
-	if err := h.reg.TransitionTask(h.ctx, a.ID, nil, "", func(u *registry.TaskUpdate) { u.Set("codex_never", true) }); err != nil {
-		t.Fatal(err)
-	}
-	h.tick()
-	if !h.reload(b.ID).CodexNever {
-		t.Fatal("B, which may hold A's code, is not marked after A's mark")
-	}
-	if evs := h.events(b.ID, "codex_never"); len(evs) != 1 || !strings.Contains(evs[0].Text, "PR-12631's branch may hold PR-12630's head") {
-		t.Fatalf("codex_never events %+v, want one saying B may hold A's code", evs)
 	}
 }
 
@@ -330,8 +300,8 @@ func TestALiaisonsRefusalDropsTheAgentsStagesRun(t *testing.T) {
 
 // An unstack while B's writer is in the middle of its merge of A's head
 // (the review of aa46aa02's probe: the conflict resolved and staged,
-// MERGE_HEAD in B's copy, B waiting on you) keeps a link to A's head, not
-// sure: a merge of it was asked of B (stack_held.go's rule). The writer then
+// MERGE_HEAD in B's copy, B waiting on you) keeps B's link to A's head, not
+// sure, made at the stack (stack_held.go). The writer then
 // commits the merge, so B's branch holds A's head, and A is marked: B is
 // marked in that same call, and once you retry it, its next local round
 // runs no Codex role.
@@ -351,11 +321,11 @@ func TestAnUnstackDuringAMergeInProgressKeepsTheLinkAndBRunsWithoutCodex(t *test
 	r.waitOnYou(b)
 
 	q := r.ask(ReqStack, StackPayload{TaskID: b.ID, Off: true, Surface: "screen"})
-	if q.State != registry.RequestDone || !strings.Contains(q.Result, "it keeps a link to PR-12640's head "+short(aHead)+": if PR-12640 is "+
+	if q.State != registry.RequestDone || !strings.Contains(q.Result, "PR-12641 keeps its link to PR-12640's head "+short(aHead)+": if PR-12640 is "+
 		"ever marked never for Codex, PR-12641 is marked too") {
 		t.Fatalf("the unstack: %s %q, want the link to A's head", q.State, q.Result)
 	}
-	if held := readHeld(r.layout.FactoryTaskDir(b.ID)); len(held) != 1 || held[0].On != a.ID || held[0].Head != aHead || held[0].Sure {
+	if held := mustHeld(t, r.layout.FactoryTaskDir(b.ID)); len(held) != 1 || held[0].On != a.ID || held[0].Head != aHead || held[0].Sure {
 		t.Fatalf("held.json %+v, want A's head %s linked, not sure", held, short(aHead))
 	}
 
@@ -433,11 +403,11 @@ func TestAStacksBasesGrowAsTheTaskBelowMovesAndTheUnstackLinksThemAll(t *testing
 	r.waitOnYou(b)
 
 	q := r.ask(ReqStack, StackPayload{TaskID: b.ID, Off: true, Surface: "screen"})
-	if q.State != registry.RequestDone || !strings.Contains(q.Result, "it keeps a link to PR-12642's heads "+short(h1)+", "+short(h2)+" and "+
+	if q.State != registry.RequestDone || !strings.Contains(q.Result, "PR-12643 keeps its link to PR-12642's heads "+short(h1)+", "+short(h2)+" and "+
 		short(h3)+": if PR-12642 is ever marked never for Codex, PR-12643 is marked too") {
 		t.Fatalf("the unstack: %s %q, want links to all three heads", q.State, q.Result)
 	}
-	held := readHeld(r.layout.FactoryTaskDir(b.ID))
+	held := mustHeld(t, r.layout.FactoryTaskDir(b.ID))
 	var heads []string
 	for _, h := range held {
 		if h.On != a.ID || h.Sure {

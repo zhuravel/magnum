@@ -653,8 +653,9 @@ func TestStackingOnAMarkedTaskEndsTheStackedTasksCodexSessions(t *testing.T) {
 	}
 }
 
-// An unstack before any merge leaves nothing of the stack: B's base is the
-// repository's again. After a merge B keeps A's merged commits: the y/N
+// An unstack before any merge leaves nothing of the stack but its link
+// (stack_held.go: stacked once on A, linked to A for good): B's base is
+// the repository's again. After a merge B keeps A's merged commits: the y/N
 // and the answer say its PR would carry both, the factory reverts nothing,
 // and B's next card shows both changes from the base.
 func TestAnUnstackRestoresTheBaseOrSaysWhatTheBranchKeeps(t *testing.T) {
@@ -665,14 +666,17 @@ func TestAnUnstackRestoresTheBaseOrSaysWhatTheBranchKeeps(t *testing.T) {
 	if q := r.stack(b, r.reload(a.ID)); q.State != registry.RequestDone {
 		t.Fatalf("the stack request: %s %q", q.State, q.Result)
 	}
-	if ref, _ := r.e.upstreamOf(b, repo); ref != r.card(a.ID).Head {
+	aHead := r.card(a.ID).Head
+	if ref, _ := r.e.upstreamOf(b, repo); ref != aHead {
 		t.Fatalf("B starts from %q, want A's head", ref)
 	}
-	if plan, err := UnstackPlan(r.layout, b); err != nil || plan != "Unstack PR-12541 from PR-12540: its base is the repository's base again?" {
+	link := "PR-12541 keeps its link to PR-12540's head " + short(aHead) + ": if PR-12540 is ever marked never for Codex, PR-12541 is marked too"
+	if plan, err := UnstackPlan(r.layout, b); err != nil || plan != "Unstack PR-12541 from PR-12540: its base is the repository's base again; "+
+		link+"?" {
 		t.Fatalf("the unstack's y/N before a merge: %q, %v", plan, err)
 	}
 	q := r.ask(ReqStack, StackPayload{TaskID: b.ID, Off: true, Surface: "screen"})
-	if q.State != registry.RequestDone || q.Result != "PR-12541 is unstacked from PR-12540: its base is the repository's base again" {
+	if q.State != registry.RequestDone || q.Result != "PR-12541 is unstacked from PR-12540: its base is the repository's base again; "+link {
 		t.Fatalf("the unstack: %s %q", q.State, q.Result)
 	}
 	if ref, _ := r.e.upstreamOf(b, repo); ref != "origin/master" {
@@ -687,7 +691,7 @@ func TestAnUnstackRestoresTheBaseOrSaysWhatTheBranchKeeps(t *testing.T) {
 		map[string]string{"app/notes.rb": noteRB, "spec/models/notes_spec.rb": noteSpec}, "spec/models/notes_spec.rb")
 	r2.stack(b2, a2)
 	r2.toStackedCard(b2)
-	if plan, err := UnstackPlan(r2.layout, r2.reload(b2.ID)); err != nil || !strings.HasSuffix(plan, "it keeps a link to PR-12542's head "+
+	if plan, err := UnstackPlan(r2.layout, r2.reload(b2.ID)); err != nil || !strings.HasSuffix(plan, "PR-12543 keeps its link to PR-12542's head "+
 		short(aHead)+": if PR-12542 is ever marked never for Codex, PR-12543 is marked too; PR-12542's changes that its branch merged stay: "+
 		"its PR would carry both, and the factory reverts nothing?") {
 		t.Fatalf("the unstack's y/N after a merge: %q, %v", plan, err)
@@ -711,8 +715,8 @@ func TestAnUnstackRestoresTheBaseOrSaysWhatTheBranchKeeps(t *testing.T) {
 // card's s says the same and offers no y/N: the merge under way decides
 // what B's branch keeps. Once B waits on you, the unstack takes: B's base is
 // the repository's again, the merge record is set aside, no later turn of
-// B's writer is sent to merge A's head, and B keeps a link to A's head (a
-// merge of it was asked: stack_held.go), not sure.
+// B's writer is sent to merge A's head, and B keeps its link to A's head,
+// made at the stack (stack_held.go), not sure.
 func TestAnUnstackWaitsForTheStackMergeTurnThenAsksForTheMergeNoMore(t *testing.T) {
 	r := newStackRig(t)
 	a, b, aHead, _ := r.stackPair("PR-12592", "PR-12593", "app/credit.rb",
@@ -751,11 +755,11 @@ func TestAnUnstackWaitsForTheStackMergeTurnThenAsksForTheMergeNoMore(t *testing.
 	}
 	q = r.ask(ReqStack, StackPayload{TaskID: b.ID, Off: true, Surface: "screen"})
 	if q.State != registry.RequestDone || q.Result != "PR-12593 is unstacked from PR-12592: its base is the repository's base again, and its "+
-		"writer is not asked again to merge PR-12592's head "+short(aHead)+"; it keeps a link to PR-12592's head "+short(aHead)+": if "+
+		"writer is not asked again to merge PR-12592's head "+short(aHead)+"; PR-12593 keeps its link to PR-12592's head "+short(aHead)+": if "+
 		"PR-12592 is ever marked never for Codex, PR-12593 is marked too" {
 		t.Fatalf("the unstack once B waits on you: %s %q", q.State, q.Result)
 	}
-	if held := readHeld(r.layout.FactoryTaskDir(b.ID)); len(held) != 1 || held[0].Head != aHead || held[0].Sure {
+	if held := mustHeld(t, r.layout.FactoryTaskDir(b.ID)); len(held) != 1 || held[0].Head != aHead || held[0].Sure {
 		t.Fatalf("held.json %+v, want A's head %s linked, not sure", held, short(aHead))
 	}
 	if _, ok := readRework(r.layout.FactoryTaskDir(b.ID)); ok {

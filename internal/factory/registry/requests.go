@@ -111,6 +111,20 @@ func (r *Registry) LastDone(ctx context.Context, since time.Time, kinds ...strin
 	return q, true, nil
 }
 
+// DoneRequests returns the requests of kind the daemon took (done), oldest
+// first: a history the daemon reads back, for kinds it never prunes.
+func (r *Registry) DoneRequests(ctx context.Context, kind string) ([]Request, error) {
+	rows, err := r.db.QueryContext(ctx, "SELECT "+requestColumns+" FROM requests WHERE kind = ? AND state = ? ORDER BY id", kind, RequestDone)
+	if err != nil {
+		return nil, fmt.Errorf("done requests of kind %s: %w", kind, err)
+	}
+	qs, err := collect(rows, scanRequest)
+	if err != nil {
+		return nil, fmt.Errorf("done requests of kind %s: %w", kind, err)
+	}
+	return qs, nil
+}
+
 // ForgetPayload empties the payload of request id once it is done or
 // failed (a pending one is ErrConflict: the daemon still reads it), so a
 // request that carried your draft (a preview) keeps none of it.

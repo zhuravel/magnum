@@ -247,7 +247,7 @@ func TestTheTickMarksEveryTaskThatHoldsAMarkedTasksCode(t *testing.T) {
 		{b, "PR-12575 is stacked on PR-12574, which is marked never for Codex"},
 		{waiting, "PR-12576 is stacked on PR-12574, which is marked never for Codex"},
 		{ended, "PR-12577 is stacked on PR-12574, which is marked never for Codex"},
-		{unstacked, "PR-12578's branch merged PR-12574's head abc1234abc12, and PR-12574 is marked never for Codex: PR-12578 holds its code"},
+		{unstacked, "PR-12578's branch holds PR-12574's head abc1234abc12, and PR-12574 is marked never for Codex: PR-12578 holds its code"},
 	} {
 		if !h.reload(tc.task.ID).CodexNever {
 			t.Errorf("%s is not marked after one tick", TaskKey(tc.task))
@@ -387,7 +387,7 @@ func TestAMarkReachesATaskLinkedOnlyThroughHeldJSONInTheSameCall(t *testing.T) {
 	if _, ok := readStack(r.layout.FactoryTaskDir(b.ID)); ok {
 		t.Fatal("stack.json stayed after the unstack")
 	}
-	if held := readHeld(r.layout.FactoryTaskDir(b.ID)); len(held) == 0 || held[0].On != a.ID {
+	if held := mustHeld(t, r.layout.FactoryTaskDir(b.ID)); len(held) == 0 || held[0].On != a.ID {
 		t.Fatalf("held.json %+v, want B's link to A", held)
 	}
 	if lr := r.e.roundOf(b.ID); lr != first || first.ended() {
@@ -402,7 +402,7 @@ func TestAMarkReachesATaskLinkedOnlyThroughHeldJSONInTheSameCall(t *testing.T) {
 	if !ends(first) {
 		t.Fatal("B's round with Codex roles still runs after the call that marked A")
 	}
-	if evs := r.events(b.ID, "codex_never"); len(evs) != 1 || !strings.Contains(evs[0].Text, "PR-12645's branch merged PR-12644's head") {
+	if evs := r.events(b.ID, "codex_never"); len(evs) != 1 || !strings.Contains(evs[0].Text, "PR-12645's branch holds PR-12644's head") {
 		t.Fatalf("B's codex_never events %+v, want one naming A's head its branch merged", evs)
 	}
 }
