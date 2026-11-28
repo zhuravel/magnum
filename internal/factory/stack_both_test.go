@@ -139,3 +139,114 @@ func (r *localFixRig) heldOf(id int64) []heldCode {
 	r.t.Helper()
 	return mustHeld(r.t, r.layout.FactoryTaskDir(id))
 }
+
+// harnessPair is the harness's task A (key ka, at its ready card) and task
+// B (key kb, at its investigation), with B's mark first when marked, before
+// any stack.
+func harnessPair(h *harness, ka, kb string, marked bool) (a, b registry.Task) {
+	h.t.Helper()
+	a = h.kindTask(ka, "bug", "ready")
+	h.taskFile(a.ID, readyCardFile, `{"revision": 1, "head": "`+headA+`"}`)
+	b = h.kindTask(kb, "bug", "investigate")
+	if marked {
+		if err := h.reg.TransitionTask(h.ctx, b.ID, nil, "", func(u *registry.TaskUpdate) { u.Set("codex_never", true) }); err != nil {
+			h.t.Fatal(err)
+		}
+	}
+	return h.reload(a.ID), h.reload(b.ID)
+}
+
+// stackIn stacks task b on task a in harness h, as the screen's s sends it,
+// and fails unless it is taken.
+func (h *harness) stackIn(b, a registry.Task) {
+	h.t.Helper()
+	if q := h.ask(ReqStack, StackPayload{TaskID: b.ID, On: a.ID, Surface: "screen"}); q.State != registry.RequestDone {
+		h.t.Fatalf("the stack request: %s %q", q.State, q.Result)
+	}
+}
+
+// A's pass reads the stack requests' reverse direction for its links when
+// its held.json cannot be read (the review of 956779fc's surviving mutant
+// M7b): B is marked after the tick's codexPass, in the registry alone (no
+// call marks its holders), and A's pass in that tick marks A.
+func TestATaskBelowsPassReadsTheStackRequestsReverseDirection(t *testing.T) {
+	h := newHarness(t)
+	a, b := harnessPair(h, "PR-12730", "PR-12731", false)
+	h.stackIn(b, a)
+	if err := os.WriteFile(filepath.Join(h.layout.FactoryTaskDir(a.ID), heldFile), []byte("[{\"on\": "), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.reg.TransitionTask(h.ctx, a.ID, nil, registry.TaskActive, func(u *registry.TaskUpdate) { u.Set("stage", "investigate") }); err != nil {
+		t.Fatal(err)
+	}
+	markLater(&h.e.d, h.reg, b)
+	h.tick()
+	if !h.reload(a.ID).CodexNever {
+		t.Fatal("A is not marked by its pass in the tick of B's mark, its held.json unreadable")
+	}
+	if evs := h.events(a.ID, "codex_never"); len(evs) != 1 || !strings.Contains(evs[0].Text, "PR-12731 was stacked on PR-12730 (its stack requests say so") {
+		t.Fatalf("A's codex_never events %+v, want one saying the stack requests link it to B", evs)
+	}
+}
+
+// A stack is refused when A's held.json does not parse, with words naming
+// A's file (the review of 956779fc's surviving mutant M10): neither link is
+// written, and A's file is left as it was.
+func TestAStackIsRefusedWhenTheTaskBelowsHeldJSONDoesNotParse(t *testing.T) {
+	h := newHarness(t)
+	a, b := harnessPair(h, "PR-12732", "PR-12733", false)
+	path := filepath.Join(h.layout.FactoryTaskDir(a.ID), heldFile)
+	if err := os.WriteFile(path, []byte("[{\"on\": "), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	q := h.ask(ReqStack, StackPayload{TaskID: b.ID, On: a.ID, Surface: "screen"})
+	if q.State != registry.RequestFailed || !strings.Contains(q.Result, "PR-12733 cannot be stacked on PR-12732: PR-12732's held.json") {
+		t.Fatalf("the stack request: %s %q, want it refused naming A's held.json", q.State, q.Result)
+	}
+	if got, _ := os.ReadFile(path); string(got) != "[{\"on\": " {
+		t.Fatalf("A's held.json is %q after the refusal, want it left as it was", got)
+	}
+	if _, err := os.Stat(filepath.Join(h.layout.FactoryTaskDir(b.ID), heldFile)); err == nil {
+		t.Fatal("B's held.json was written by a refused stack")
+	}
+	if _, ok := readStack(h.layout.FactoryTaskDir(b.ID)); ok {
+		t.Fatal("stack.json was written by a refused stack")
+	}
+}
+
+// A B marked never for Codex stacked on an unmarked A marks A in the
+// request itself, with one event (the review of 956779fc's surviving mutant
+// M11): no tick between.
+func TestAMarkedTaskStackedOnAnUnmarkedOneMarksItInTheRequest(t *testing.T) {
+	h := newHarness(t)
+	a, b := harnessPair(h, "PR-12734", "PR-12735", true)
+	h.stackIn(b, a)
+	if !h.reload(a.ID).CodexNever {
+		t.Fatal("A is not marked by the request that stacked the marked B on it")
+	}
+	if evs := h.events(a.ID, "codex_never"); len(evs) != 1 || !strings.Contains(evs[0].Text, "PR-12735 is stacked on PR-12734 and is marked never for Codex") {
+		t.Fatalf("A's codex_never events %+v, want one naming B", evs)
+	}
+}
+
+// The tick marks a published A through its link to B, stacked on it, when
+// B is marked in the registry alone (the review of 956779fc's surviving
+// mutant M13): no pass of a published task runs, so the tick is its reach.
+func TestTheTickMarksAPublishedTaskBelowThroughItsLink(t *testing.T) {
+	h := newHarness(t)
+	a, b := harnessPair(h, "PR-12736", "PR-12737", false)
+	h.stackIn(b, a)
+	if err := h.reg.TransitionTask(h.ctx, a.ID, nil, registry.TaskPublished, func(u *registry.TaskUpdate) { u.Set("pr_number", 7) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.reg.TransitionTask(h.ctx, b.ID, nil, "", func(u *registry.TaskUpdate) { u.Set("codex_never", true) }); err != nil {
+		t.Fatal(err)
+	}
+	h.tick()
+	if !h.reload(a.ID).CodexNever {
+		t.Fatal("the published A is not marked at the tick after B's mark")
+	}
+	if evs := h.events(a.ID, "codex_never"); len(evs) != 1 || !strings.Contains(evs[0].Text, "PR-12737 was stacked on PR-12736") {
+		t.Fatalf("A's codex_never events %+v, want one saying B was stacked on it", evs)
+	}
+}
