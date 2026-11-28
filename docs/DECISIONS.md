@@ -36731,6 +36731,23 @@ skill versions); people add theirs to the sections before it, at the end of the 
     roles have a shell. Rejected: Claude permission deny rules for the role (a second configuration of Claude per
     role, for a reach the shell roles have anyway; the bar is what keeps a wrong answer out). Words only, besides the
     prompt's sentence.
+- **Past answers after the second review: tighter topics, no file left with no turn, and rows for two cleanups**
+  (2026-11-28, the review of the round above, its four P3s).
+  - *The topics, tighter* (finding 1). The phrases still gave a process topic to product questions about the
+    product's own toggles, tickets, flags and ADRs: "Should the advanced settings sit behind a toggle?",
+    "Should staff be able to create a feature flag?", "Should the API return a feature flag or null…?", "Should a
+    failed sync open a new ticket?", "Should the customer's reply stay in the same ticket?", "Does the merchant see
+    the scope of the ticket?", "Should the hotel report show the ADR?", "How many PRs should the widget be able to
+    show?" and the like. `toggle` is gone from `flag-first`, and "a feature flag" counts only after a verb the change
+    takes it with (need, get, use, have, with); `adr` takes an ADR only after need, write, add or require, never "the
+    ADR"; `ticket-scope` takes a new, another or the same ticket only with Jira, or after a filing or scope verb
+    (file, split, move, belong, go), "in" or "out of" only this ticket, and the scope only of this ticket; `pr-count`'s
+    verbs after "how many PRs should…" lose `be` and `take`. `factory-answer.md` now tells the answerer that the topic
+    is the factory's guess from the words, so a question about the product's own toggles, tickets or flags is a
+    product question whatever its topic says. A process question in other words gets no topic and is left to you or
+    to an answer of its own task, as before. Test: `TestThePastTopicIsAProcessPhraseNotALoneWord` has each of the
+    review's product phrasings wanting "" and the process shapes the new phrases take (mutant: the round's phrases,
+    which fail 12 product rows and one process row).
 
 ## Learned rules
 

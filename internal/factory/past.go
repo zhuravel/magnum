@@ -1016,7 +1016,7 @@ var pastTopics = []struct {
 	phrases []*regexp.Regexp
 }{
 	{"pr-count", []*regexp.Regexp{
-		topicPhrase(`how many (?:prs|pull requests)(?:\s*\?|\s+(?:should|does|do|will|would|must|can)\s+(?:\S+\s+){0,4}?(?:ship|split|go|land|take|need|be)\b)`, false),
+		topicPhrase(`how many (?:prs|pull requests)(?:\s*\?|\s+(?:should|does|do|will|would|must|can)\s+(?:\S+\s+){0,4}?(?:ship|split|go|land|need)\b)`, false),
 		topicPhrase(`(?:one|a single|single) (?:pr|pull request) or\b`, false),
 		topicPhrase(`(?:ship|ships|go|goes|land|lands|split|splits)\b(?:\s+\S+){0,3}?\s+(?:as|in|into|across) `+
 			`(?:one|a single|two|three|several|multiple|stacked|smaller) (?:prs?|pull requests?)`, true),
@@ -1024,17 +1024,21 @@ var pastTopics = []struct {
 		topicPhrase(`its own (?:pr|pull request)`, true),
 		topicPhrase(`stacked (?:prs|pull requests)`, true),
 	}},
-	{"flag-first", []*regexp.Regexp{
-		topicPhrase(`(?:behind|under) (?:a|the|its own) (?:feature[ -]?)?(?:flag|toggle)`, true),
-		topicPhrase(`(?:a|its own) feature[ -]?(?:flag|toggle)`, true),
+	{"flag-first", []*regexp.Regexp{ // a flag the change ships behind, never the product's own toggles or flags
+		topicPhrase(`(?:behind|under) (?:a|the|its own) (?:feature[ -]?)?flag`, true),
+		topicPhrase(`(?:need|needs|get|gets|use|uses|have|has|with) (?:a|its own) feature[ -]?flag`, true),
 		topicPhrase(`(?:feature[ -]?)?flag(?:ged)? first`, true),
 	}},
-	{"adr", []*regexp.Regexp{topicPhrase(`(?:an|the|its own|a new) (?:adr|architecture decision record)`, true)}},
-	{"ticket-scope", []*regexp.Regexp{
-		topicPhrase(`(?:a separate|another|a follow[- ]?up|a new|its own) (?:ticket|jira issue)`, true),
-		topicPhrase(`(?:in|within|part of) (?:this|the same) (?:ticket|jira issue)`, true),
-		topicPhrase(`(?:this|the) ticket'?s scope\b`, false),
-		topicPhrase(`scope of (?:this|the) (?:ticket|jira issue)\b`, false),
+	{"adr", []*regexp.Regexp{ // an ADR the change needs or the plan writes, never "the ADR" a report shows
+		topicPhrase(`(?:need|needs|write|writes|add|adds|require|requires) (?:an|its own|a new) (?:adr|architecture decision record)`, true),
+	}},
+	{"ticket-scope", []*regexp.Regexp{ // this ticket or another one for the work: a new, another or the same ticket only with Jira, or a filing or scope verb
+		topicPhrase(`(?:a separate|a follow[- ]?up) (?:ticket|jira issue)`, true),
+		topicPhrase(`(?:a new|another|its own|the same) jira (?:ticket|issue)`, true),
+		topicPhrase(`(?:file|filed|split|move|moved|belong|belongs|go|goes)\b(?:\s+\S+){0,3}?\s+(?:a new|another|the same) (?:ticket|jira issue)`, true),
+		topicPhrase(`(?:in|within|part of|out of) this (?:ticket|jira issue)`, true),
+		topicPhrase(`this ticket'?s scope\b`, false),
+		topicPhrase(`scope of this (?:ticket|jira issue)\b`, false),
 	}},
 }
 

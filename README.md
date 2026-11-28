@@ -6423,10 +6423,13 @@ newest per question, at most 90 days old, redacted: never an answer the answerer
 someone, a voided one, one you flagged unclear, one of the never-list below, one whose answer you overrode, or
 one of another task that is never for Codex (Codex refused it). Another task's answer is there only for a
 process question, as the factory finds one in a phrase of the question's own words, never a lone word (how many
-PRs it ships as, one PR or two, a separate PR, behind a feature flag, a feature flag first, an ADR, a separate
-ticket, in this ticket): a toggle, a ticket's mockup or a PR page in a product question make no process
-question, nor do the phrases of two topics. A product question is settled only by an answer of the same task, and the answerer gets each question's topic and each answer's, and whether
-it is of this task, by the same rule the check below holds. Never answered so, before the turn or after it:
+PRs it ships as, one PR or two, a separate PR, behind a feature flag, needs a feature flag, a feature flag
+first, needs or writes an ADR, a separate or follow-up ticket, another Jira ticket, goes in another ticket, in
+this ticket): a toggle, the ADR a report shows, a ticket a customer opens or a PR page in a product question
+make no process question, nor do the phrases of two topics. A product question is settled only by an answer of
+the same task, and the answerer gets each question's topic and each answer's, and whether it is of this task, by
+the same rule the check below holds; its prompt says the topic is the factory's guess from the words, so a
+question about the product's own toggles, tickets or flags is a product question whatever its topic says. Never answered so, before the turn or after it:
 intake's question, the reproduction question, the factory's own questions, a stop's decision, a question asked
 of someone, and any whose words name credentials, tokens, logins, permissions or secrets, production, deploys,
 merges or releases, migrations, the schema, tables, columns, indexes or `db/`, or a delete, drop, purge or
