@@ -471,8 +471,10 @@ func (e *Engine) runTurn(ctx context.Context, t registry.Task, st config.Factory
 	run.copy, run.change = c, nil // changeInRun sets the change this pass hands
 	// codex_off.go: no Codex role starts or gets a prompt while a PR the
 	// task's work is tied to, its own or a linked task's, is off Codex or
-	// cannot be read.
-	if stop, err := e.stageCodexOff(ctx, t, run); stop || err != nil {
+	// cannot be read. A pass it stops hands the rebuild's events to none:
+	// they wait in the inbox for the next (keepRebuilt).
+	if stop, err := e.stageCodexOff(ctx, &t, run); stop || err != nil {
+		e.keepRebuilt(t.ID, run, rebuilt)
 		return false, err
 	}
 	if a.State == registry.AttemptLaunching {
@@ -571,6 +573,25 @@ func (e *Engine) youOf(ctx context.Context, tp *registry.Task, st config.Factory
 		}
 	}
 	return you, asks
+}
+
+// keepRebuilt puts the events of a run agentsRunOf just rebuilt (a restart,
+// your retry: a run that ended, a pause, read from the store) at the front
+// of task id's inbox, when its pass ends before youOf took them and run is
+// still the run the loop keeps: the next pass takes the kept run, which
+// brings no events of its own, and youOf takes these from the inbox, as it
+// keeps the events it does not handle. Without it, a pass that a hold
+// stops after the rebuild (stageCodexOff) would lose them, and the task
+// would wait for ends it never sees again. A run dropped since (a mark) is
+// rebuilt at the next pass, with its events again, so nothing is kept for
+// it. Putting them back is chosen over dropping the run (its rebuild has
+// effects of its own, recoverLost, and would run at each held pass) and
+// over the check before the rebuild (only the run knows which kind each
+// role runs as).
+func (e *Engine) keepRebuilt(id int64, run *agentsRun, rebuilt []runtime.Event) {
+	if len(rebuilt) > 0 && e.agentRuns[id] == run {
+		e.inbox[id] = append(slices.Clone(rebuilt), e.inbox[id]...)
+	}
 }
 
 // needsYou is what an agents stage waits on you for (an agent that needs

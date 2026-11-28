@@ -549,19 +549,25 @@ const waitCodexFlag = "codex flag"
 // and while whether it is cannot be read the stage waits, naming the PR,
 // as that PR's own work does. The tick's codexPass marks the task too, but
 // only at its next tick and only while magnum's flags read; this holds in
-// between. stop reports that the pass ends here.
-func (e *Engine) stageCodexOff(ctx context.Context, t registry.Task, run *agentsRun) (stop bool, err error) {
-	i := slices.IndexFunc(run.roles, func(r *stageRole) bool { return r.runAs.AgentKind() == config.KindCodex })
-	if i < 0 || t.CodexNever { // a task marked already: its run quits its Codex sessions and runs their fallbacks (quitCodex)
-		return false, nil
+// between. stop reports that the pass ends here. A pass the check lets go
+// on ends the task's wait on it (waitCodexFlag), in *tp too: neither a
+// launch (heldWait) nor a pass that prompted (agentWait) ends that wait.
+func (e *Engine) stageCodexOff(ctx context.Context, tp *registry.Task, run *agentsRun) (stop bool, err error) {
+	t := *tp
+	// A task marked already: its run quits its Codex sessions and runs their fallbacks (quitCodex).
+	if i := slices.IndexFunc(run.roles, func(r *stageRole) bool { return r.runAs.AgentKind() == config.KindCodex }); i >= 0 && !t.CodexNever {
+		role := run.roles[i].runAs
+		switch why, hold := e.taskOff(ctx, t, role); {
+		case why != "":
+			return true, e.markCodexNever(ctx, t, fmt.Sprintf("%s's %s %s", TaskKey(t), role.Name, strings.TrimPrefix(why, "it ")))
+		case hold != "":
+			e.waitOn(ctx, t, waitCodexFlag, hold)
+			return true, heldError{who: waitCodexFlag, what: hold}
+		}
 	}
-	role := run.roles[i].runAs
-	switch why, hold := e.taskOff(ctx, t, role); {
-	case why != "":
-		return true, e.markCodexNever(ctx, t, fmt.Sprintf("%s's %s %s", TaskKey(t), role.Name, strings.TrimPrefix(why, "it ")))
-	case hold != "":
-		e.waitOn(ctx, t, waitCodexFlag, hold)
-		return true, heldError{who: waitCodexFlag, what: hold}
+	if t.WaitsWho == waitCodexFlag {
+		e.waitOn(ctx, t, "", "")
+		tp.WaitsWho, tp.WaitsWhat = "", ""
 	}
 	return false, nil
 }

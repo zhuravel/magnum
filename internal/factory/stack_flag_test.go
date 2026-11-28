@@ -320,3 +320,67 @@ func TestAWalkThatCannotReadAHeldJSONOnTheWayHoldsCodex(t *testing.T) {
 		t.Fatalf("taskOff = %q, %q, want B's Codex work held while A's held.json cannot be read", why, hold)
 	}
 }
+
+// A restart while magnum's flags cannot be read (the review of 8983b56c,
+// P2): B, stacked on a published A, had its three roles prompted, and
+// their runs ended with valid findings before the daemon stopped. The
+// first pass after the start rebuilds the run with those ends, and its
+// Codex check holds it; once the flags read again, B goes on to its judge,
+// its 3 runs verified.
+func TestARestartWhileTheFlagsCannotBeReadKeepsTheRebuiltEnds(t *testing.T) {
+	h, m := flagHarness(t)
+	a := h.published(h.kindTask("PR-12778", "bug", "ready").ID, refA)
+	b := h.kindTask("PR-12779", "bug", "investigate")
+	h.stackedByHand(b, a)
+	h.startStage(b)
+	runs := map[string]string{}
+	for _, role := range []string{"fx-repro", "fx-cause", "fx-history"} {
+		runs[role] = h.lastRun(role)
+		h.taskFile(b.ID, findingsFile(role), role+" found it in app/models/campaign.rb:88\n")
+		h.rt.endRuns(role)
+	}
+	m.failFlags(errors.New("magnum's registry is a version behind this build"))
+	h.crash()
+	h.startStage(b) // the claim of its copy again, then the pass that rebuilds the run
+	if got := h.reload(b.ID); got.WaitsWho != waitCodexFlag {
+		t.Fatalf("B waits %q: %q after the start, want its Codex check's hold", got.WaitsWho, got.WaitsWhat)
+	}
+	m.failFlags(nil)
+	h.tick()
+	h.tick()
+	if got := h.reload(b.ID); got.Stage != "judge" {
+		t.Fatalf("B %s at %s waits %q, want it at its judge", got.State, got.Stage, got.WaitsWhat)
+	}
+	for role, run := range runs {
+		if !slices.Contains(h.rt.verifies(), verifyCall{RunID: run, OK: true}) {
+			t.Errorf("%s's run %s from before the restart was not verified: %+v", role, run, h.rt.verifies())
+		}
+	}
+}
+
+// Row (a) of the walk carried on (P3-1): once magnum's flags read again,
+// the tick marks B with Z, its wait on the Codex flag ends, and its
+// investigation's roles start, as their fallbacks.
+func TestACodexFlagWaitEndsOnceTheFlagsReadAgain(t *testing.T) {
+	h, m := flagHarness(t)
+	_, _, b := h.twoLinks("PR-12780", "PR-12781", "PR-12782")
+	m.flag(refZ, &engine.CodexFlag{Kind: config.KindCodex, By: "magnum"})
+	m.failFlags(errors.New("magnum's registry is a version behind this build"))
+	h.startStage(b)
+	if got := h.reload(b.ID); got.WaitsWho != waitCodexFlag {
+		t.Fatalf("B waits %q: %q while the flags cannot be read, want the Codex flag", got.WaitsWho, got.WaitsWhat)
+	}
+	m.failFlags(nil)
+	h.tick()
+	h.tick()
+	got := h.reload(b.ID)
+	if !got.CodexNever {
+		t.Fatal("B is not marked once Z's flag reads")
+	}
+	if got.WaitsWho == waitCodexFlag {
+		t.Fatalf("B still waits %q: %q once the flags read again", got.WaitsWho, got.WaitsWhat)
+	}
+	if h.launched("fx-cause") || !h.launched("fx-cause-claude") {
+		t.Fatalf("launches %v, want the roles started, fx-cause as its fallback fx-cause-claude", h.rt.launchedRoles())
+	}
+}
