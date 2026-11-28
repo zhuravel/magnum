@@ -2,6 +2,7 @@ package tui
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -156,8 +157,9 @@ func TestADroppedPlanLeavesItsRowALineForTenMinutes(t *testing.T) {
 
 // An action on a row that fails leaves the row a red line, the action and
 // when it failed, with ! for why, for 10 minutes: E's plan the daemon
-// refused (its request answered failed) says refused, f's fix that failed
-// with no request of the daemon's answered says failed.
+// refused (its request answered failed) says its plan refused and that
+// nothing deployed, f's fix that failed with no request of the daemon's
+// answered says failed.
 func TestAFailedRowActionLeavesItsRowARedLine(t *testing.T) {
 	h := testStaged(t, 200, 40)
 	h.act.stagingPlanErr = errors.New("example/talkable#4530 is merged: nothing to deploy")
@@ -165,7 +167,7 @@ func TestAFailedRowActionLeavesItsRowARedLine(t *testing.T) {
 	h.press("g")
 	h.selectRow("PR-12320")
 	h.press("E", "1", "enter", "j")
-	refused := "deploy refused " + h.clock.at.Format("15:04") + " (! says why)"
+	refused := "deploy plan refused " + h.clock.at.Format("15:04") + ", nothing deployed (! says why)"
 	styled := lineWith(t, h.m.View().Content, " PR-12320 ")
 	if !strings.Contains(styled, h.m.st.Err.Render(refused)) {
 		t.Errorf("PR-12320's row has no red %q:\n%q", refused, styled)
@@ -186,16 +188,23 @@ func TestAFailedRowActionLeavesItsRowARedLine(t *testing.T) {
 
 // A plan the daemon did not answer within the wait, an error of the
 // screen's and not the daemon's answer, failed: the row never says the
-// daemon refused it.
+// daemon refused it, and names the plan, never a deploy that was not
+// asked, and that nothing deployed; short at 100 columns. Before, E's plan
+// read "deploy failed 14:09 (! says why)", as a deploy that failed would.
 func TestAFailureNoDaemonAnsweredIsNoRefusal(t *testing.T) {
-	h := testStaged(t, 200, 40)
-	h.act.stagingPlanErr = errors.New("magnum's daemon has not planned the staging deploy of example/talkable#4530 within 10m0s")
-	h.press("g")
-	h.selectRow("PR-12320")
-	h.press("E", "1", "enter", "j")
-	line := h.rowLineOf("PR-12320")
-	mustContain(t, line, "deploy failed "+h.clock.at.Format("15:04")+" (! says why)")
-	mustNotContain(t, line, "refused")
+	for _, c := range []struct {
+		w    int
+		want string
+	}{{200, "deploy plan failed %s, nothing deployed (! says why)"}, {100, "plan failed %s (!)"}} {
+		h := testStaged(t, c.w, 40)
+		h.act.stagingPlanErr = errors.New("magnum's daemon has not planned the staging deploy of example/talkable#4530 within 10m0s")
+		h.press("g")
+		h.selectRow("PR-12320")
+		h.press("E", "1", "enter", "j")
+		line := h.rowLineOf("PR-12320")
+		mustContain(t, line, fmt.Sprintf(c.want, h.clock.at.Format("15:04")))
+		mustNotContain(t, line, "refused", "deploy failed")
+	}
 }
 
 // A deploy magnum's daemon has not answered when the action ends leaves

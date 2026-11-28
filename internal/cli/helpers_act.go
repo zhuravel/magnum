@@ -128,7 +128,7 @@ type actDeps struct {
 	// factorySent hears every request a fix action sends the factory daemon
 	// (sendFactory), as last read: the screens read a plan's answer from
 	// it, and follow none of them (the sender waits for the answer).
-	factorySent func(registry.Request)
+	factorySent func(factoryOutcome)
 	// freg is the factory's registry, opened by the first request sent to
 	// the factory daemon (factoryRegistry) and closed with d.
 	freg *registry.Registry

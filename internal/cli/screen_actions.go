@@ -38,6 +38,10 @@ type screenActions struct {
 	// (a fix action on a PR it fixes: fix_route.go), as last read: the
 	// sender waited for each, so the screens follow none of them.
 	fsent []registry.Request
+	// withdrawn are the requests of sent and fsent the CLI failed itself, no
+	// daemon answering its wake-up (reqOutcome.Withdrawn,
+	// factoryOutcome.Withdrawn): no daemon refused them.
+	withdrawn map[askRef]bool
 	// retired are the act deps a move of magnum's panes replaced (deps):
 	// a reader that took them before (Runtime, daemonState) may still use
 	// them, so they close with the screens.
@@ -88,13 +92,37 @@ func (s *screenActions) deps() (*actDeps, error) {
 	}
 	// The screen owns the terminal: no prompt, confirmation or key wait.
 	d.Stdin, d.in, d.StdinTTY, d.StdoutTTY = strings.NewReader(""), nil, false, false
-	d.sent = func(o reqOutcome) { s.sent = append(s.sent, screenRequest(o.Req)) } // under s.mu, as the action runs
-	d.factorySent = func(q registry.Request) { s.fsent = append(s.fsent, q) }
+	d.sent = func(o reqOutcome) { // under s.mu, as the action runs
+		s.sent = append(s.sent, screenRequest(o.Req))
+		s.withdraw(tui.AskMagnum, o.Req.ID, o.Withdrawn)
+	}
+	d.factorySent = func(o factoryOutcome) {
+		s.fsent = append(s.fsent, o.Req)
+		s.withdraw(tui.AskFactory, o.Req.ID, o.Withdrawn)
+	}
 	s.d = d
 	s.stMu.Lock()
 	s.st = d.Store
 	s.stMu.Unlock()
 	return d, nil
+}
+
+// askRef names a request at a daemon (tui.AskMagnum, tui.AskFactory).
+type askRef struct {
+	daemon string
+	id     int64
+}
+
+// withdraw notes request id of daemon as one the CLI withdrew itself, when
+// it is.
+func (s *screenActions) withdraw(daemon string, id int64, withdrawn bool) {
+	if !withdrawn {
+		return
+	}
+	if s.withdrawn == nil {
+		s.withdrawn = map[askRef]bool{}
+	}
+	s.withdrawn[askRef{daemon, id}] = true
 }
 
 // screenRequest is a request as the screens follow it.
@@ -149,16 +177,20 @@ func (s *screenActions) run(ctx context.Context, cmd string, body func(ctx conte
 	}
 	s.all.take()
 	s.errs.take()
-	s.sent, s.fsent = nil, nil
+	s.sent, s.fsent, s.withdrawn = nil, nil, nil
 	code := body(ctx, s.c, d)
 	all, errs := s.all.take(), s.errs.take()
 	res, fsent := tui.ActionResult{Text: strings.TrimSpace(all), Requests: s.sent}, s.fsent
 	// A daemon refused the action when it answered one of its requests
 	// failed: magnum's (Requests say so too) or the factory's, which a fix
-	// action routes there (fsent).
-	res.Refused = slices.ContainsFunc(s.sent, func(q tui.Request) bool { return q.State == tui.RequestFailed }) ||
-		slices.ContainsFunc(fsent, func(q registry.Request) bool { return q.State == registry.RequestFailed })
-	s.sent, s.fsent = nil, nil
+	// action routes there (fsent); never one the CLI withdrew itself, which
+	// no daemon answered.
+	res.Refused = slices.ContainsFunc(s.sent, func(q tui.Request) bool {
+		return q.State == tui.RequestFailed && !s.withdrawn[askRef{tui.AskMagnum, q.ID}]
+	}) || slices.ContainsFunc(fsent, func(q registry.Request) bool {
+		return q.State == registry.RequestFailed && !s.withdrawn[askRef{tui.AskFactory, q.ID}]
+	})
+	s.sent, s.fsent, s.withdrawn = nil, nil, nil
 	if code == 0 {
 		return res, fsent, nil
 	}

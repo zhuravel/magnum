@@ -124,6 +124,15 @@ type LetGoPayload struct {
 	Role, Surface string
 }
 
+// expiredPrefix starts the answer of a request the daemon let expire
+// (requestTTL): "expired after 31m".
+const expiredPrefix = "expired after "
+
+// Expired reports whether result is the answer of a request the daemon let
+// expire, older than its TTL when it came to it: nothing ran it, and no
+// daemon refused it.
+func Expired(result string) bool { return strings.HasPrefix(strings.TrimSpace(result), expiredPrefix) }
+
 const (
 	// requestTTL is how long a request may wait for the daemon; an older
 	// one fails as expired: whoever sent it gave up long ago, and what it
@@ -150,7 +159,7 @@ func (e *Engine) handleRequests(ctx context.Context) {
 	now := e.now()
 	for _, q := range reqs {
 		if age := now.Sub(q.Created); age > requestTTL {
-			e.complete(ctx, q, fmt.Errorf("expired after %s", shortAge(age)), "")
+			e.complete(ctx, q, errors.New(expiredPrefix+shortAge(age)), "")
 			continue
 		}
 		e.handleRequest(ctx, q)

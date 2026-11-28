@@ -168,6 +168,59 @@ func (c *Client) Status(pr PR, envs []Env) []EnvStatus {
 	return out
 }
 
+// EnvRead is an environment as the last Refresh of its repository read it:
+// when its branch's tip was made (its committer time: the branch's last
+// push, near enough; zero when the window holds no commit), when its
+// newest deployment was created, whatever its status (zero: none listed),
+// when the first push after that deployment was made (the oldest tip of
+// the branch's first-parent chain made after it; zero: none since, or no
+// deployment), and whether its deployments are readable at all.
+type EnvRead struct {
+	Env         Env
+	TipAt       time.Time
+	DeployedAt  time.Time
+	FirstPushAt time.Time
+	Readable    bool
+}
+
+// EnvReads is each of envs, in their order, as the last Refresh of repo
+// read it (EnvRead), from that read alone: no git, no network. An env the
+// read has no branch of, or could not read, is left out; without a
+// Refresh, with one that failed, or with one older than StaleAfter, there
+// are none.
+func (c *Client) EnvReads(repo string, envs []Env) []EnvRead {
+	st := c.get(repo)
+	if st == nil || st.Err != "" || c.d.Now().Sub(st.At) > StaleAfter {
+		return nil
+	}
+	var out []EnvRead
+	for _, env := range envs {
+		e := st.Envs[env.Branch]
+		if e == nil || e.Err != "" {
+			continue
+		}
+		r := EnvRead{Env: env}
+		if len(e.Chain) > 0 {
+			r.TipAt = e.Chain[0].At
+		}
+		dep := st.deploysOf(env, e)
+		r.Readable = dep.Readable
+		for _, d := range dep.List {
+			if dep.Readable && d.CreatedAt.After(r.DeployedAt) {
+				r.DeployedAt = d.CreatedAt
+			}
+		}
+		for _, tip := range e.Chain { // newest first: the last one made after the deployment is the first push since
+			if r.DeployedAt.IsZero() || !tip.At.After(r.DeployedAt) {
+				break
+			}
+			r.FirstPushAt = tip.At
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
 // status is where pr stands on env, the runs and paths from src.
 func (st *state) status(pr PR, env Env, now time.Time, src source) EnvStatus {
 	s := EnvStatus{Env: env, State: StateUnknown}

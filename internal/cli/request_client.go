@@ -74,6 +74,9 @@ type reqOutcome struct {
 	KickErr error
 	// Skew is the daemon's build skew (engine.SkewNote), "" when none.
 	Skew string
+	// Withdrawn says the client failed the request itself: no daemon
+	// answered its wake-up, so nothing ran it and no daemon refused it.
+	Withdrawn bool
 }
 
 // ID is the request's id.
@@ -109,12 +112,12 @@ func (rc reqClient) send(ctx context.Context, kind string, payload any, o reqSen
 	}
 	out.PID, out.KickErr = rc.kick()
 	if o.NeedDaemon && out.PID == 0 {
-		why := "no daemon answered, so nothing runs it"
+		why := withdrawnWords
 		// The withdrawal runs even when ctx ended while the kick looked:
 		// a request left pending runs when a daemon starts.
 		switch err := rc.st.CompleteRequest(context.WithoutCancel(ctx), id, store.RequestFailed, why); {
 		case err == nil:
-			out.Req.State, out.Req.Result = store.RequestFailed, &why
+			out.Req.State, out.Req.Result, out.Withdrawn = store.RequestFailed, &why, true
 			if out.KickErr != nil {
 				return out, fmt.Errorf("%w (waking it failed: %w)", errNoDaemon, out.KickErr)
 			}
