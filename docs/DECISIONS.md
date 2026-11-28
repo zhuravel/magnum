@@ -36633,6 +36633,12 @@ skill versions); people add theirs to the sections before it, at the end of the 
     a first check is the one after the check's restart. Stress, 12 runs of the test binary side by side
     (`-test.count=100` each): 131 of 1,200 runs failed before (load about 370), none of 1,200 after (load about
     250); with one CPU (`-cpu 1`), 97 of 100 before and none of 100 after.
+  - `TestAFixClaimThatMeetsARefusalWhileTheCheckSaidUpWaits` (internal/factory) found no MySQL hold after the
+    claim met the refusal. The same cause in its rig: the check said up for MySQL alone, but the shop needs Redis
+    too, whose first probe the fix's tick started off the loop; when it had not answered by the time the claim
+    looked, the claim waited for Redis's first check and began a tick later, so its refusal came after the test
+    looked. The check now says up for both before the claim. Stress, as above: 183 of 1,200 runs failed before
+    (load about 370), none of 1,200 after (load about 250); with one CPU, 97 of 100 before and none of 100 after.
 
 ## Learned rules
 
