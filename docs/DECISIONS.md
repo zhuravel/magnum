@@ -36906,6 +36906,29 @@ skill versions); people add theirs to the sections before it, at the end of the 
     found no window for a liaison's refusal by argument; the row shows one: with the run kept, the next pass did not
     quit the task's Codex session. Row: TestALiaisonsRefusalDropsTheAgentsStagesRun (mutant: the drop cut). No
     migration, no new key.
+  - Stacked once on A, linked to A for good (2026-11-28, the review of bf7ba5ae, P2). The conservative rule above
+    still lost a link: the cap's merge of A's head the factory asks of you, after three merges of master in a row,
+    left no sign the rule read, and a merge you made by hand reached B's branch after the unstack wrote no link; a
+    merge B's writer made unasked while B coded stacked was a second. Five reviews found five such ways, each
+    because the unstack decided the link from signs of what B did, so the decision is gone. held.json gets a link to
+    A's head when the stack request is taken (before stack.json, a merge, a turn or a change of B's copy), and one to
+    each head the stack names after; a link is not sure until B's tip is seen holding its head, both kinds mark B,
+    and nothing removes one (an unstack, a new stack, a restart). This replaces the rule above and every claim that
+    the unstack decides: stackTook and its signals are gone, with the writes of an ended stack's links. A held.json
+    that does not parse is never written over (readHeld returns its error; a new stack is refused with words), and
+    one that is gone or lacks a stack is read back from the factory registry's stack requests (DoneRequests: never
+    pruned, their payloads kept, both tasks by id; the stack events and the inputs name tasks by key, and an input
+    may fail to record): B is marked with every task it was ever stacked on, and an alert says so while the file is
+    not what its stacks wrote. The cost is accepted: a B that took nothing of A's loses its Codex roles to their
+    Claude fallbacks if A is ever marked, which happened to 2 tasks so far; a lost link puts the operator's Codex
+    account at risk. Rows (stack_link_test.go): the link before the first merge, the stack at its investigation
+    undone at once, the review's two probes, held.json gone and unreadable, and the new stack's row; mutants: the
+    link at the stack cut, a new stack writing held.json afresh, the stack requests' fallback cut, a held.json that
+    does not parse read as empty.
+  - The cap's words say what the merges in a row were (the review's note): the cap still counts every merge of a
+    base in a row, and "<source> conflicted with <branch> 3 times in a row" now stands only when all were of the
+    same source; else the words list them ("… after 3 merges in a row the writer was sent for: origin/master 3
+    times"). Row: TestTheCapsWordsSayWhatTheMergesInARowWere (mutant: the mixed words cut). No migration, no new key.
 
 ## Learned rules
 
