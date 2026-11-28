@@ -36950,6 +36950,138 @@ skill versions); people add theirs to the sections before it, at the end of the 
   `TestAServerErrorIsCritical` (the error_page kept) and `TestAQAFixWhoseHeadMovedIsDropped` (the drop unmarked) in
   internal/factory; `TestTheStagingWalkerRunsOnClaudeAlone` (no kind check) in internal/config.
 
+- **The factory screen's rows show what both daemons hold of them, read from their registries; a staging cell
+  reads the deploy records, a staging env nothing deploys is flagged once, and the status rule says a late
+  failure** (2026-11-27, part 2 of the screen-visibility design the operator approved in order: its B2, B4.2 and
+  B4.3, and the review of part 1's P3s; reverses "The marks last as long as the screen" of part 1's entry above,
+  and "Home's rows draw none" for the daemons' records). The live case since part 1: a deploy pushed to three
+  stagings and was confirmed on one; on the other two magnum's confirm step gave up after 50 minutes, `pushed, not
+  confirmed`, because those environments had recorded no GitHub deployment for six days, and the screen kept
+  `deploying` with no end. And every mark lived in the screen's memory: a request queued at either daemon, a
+  refusal after the screen's wait, a plan answered with no `y` after it and a deploy in flight were gone once the
+  screen closed, and nothing ever said a request was queued at the factory.
+  - *The reads* (cli `daemonAsks`, in `prFacts`, once per frame): in the one query-only opening of magnum's
+    registry `prFacts` already makes, and from the factory's registry, every pending request (up to 500) and the
+    newest 200 by id (`RecentRequests`: the pending ones by the index on state, magnum's
+    `requests_state_created` and the factory's partial `requests_pending`, whose `WHERE` the query spells out so
+    the planner takes it; the newest by the primary key backwards; never by `handled_at`, which has no index; the
+    screen's own focus reports and previews left out). They are matched to the rows by what they name: magnum's
+    by the payload's PR (repo and number, or a ref against `daemon.default_repo`, so `#1` never matches `#12`),
+    the factory's fix kinds by their `PRRef`, its task kinds by their task (the words kinds' emptied payloads
+    match nothing once answered). A row carries them as `FactoryRow.Asks`, pending or answered within 10 minutes;
+    a plan's dry run that a later request of its kind on its PR followed (its `y`, or a newer plan) is none; a
+    request the CLI withdrew itself, no daemon answering its wake-up, is `Withdrawn`. The pending ones of both
+    daemons are `FactoryData.Queued`. The deploys were already read per frame (`StagingDeploys`).
+  - *The marks* (`savedMarks`, `askMark`, `deployMarks`). The painter weighs them with the screen's own marks in
+    one pick (`factoryModel.rowMarks`, `pickMark`), the design's order: failed, a deploy that needs you, a plan
+    held for your `y`, the action in flight, queued, deploying, done, dropped. Words: `deploy refused 21:30 (!
+    says why)` (`failed` for a withdrawn one), `fix queued at the factory 14:02 (request 31)` (`queued at
+    factory`), `deploy plan answered 21:17, no y: nothing deployed` (dim), `parent merge plan unanswered (factory
+    request 9), nothing merged · P plans again`, `review answered by magnum 21:30` (green), `deploying void,
+    bart: CI 3m` (the newest live deploy's step and how long it has been at it; `deploying`), `deploy to bastion
+    needs you · E resumes it`, `deploy to bart failed 21:41 (! says why)`, `deploy to void pushed 21:44,
+    unconfirmed` (yellow). A note of the screen's that names a request the registries hold gives way to their
+    newer word of it (`askRef`), so one mark shows: a deploy left `queued at magnum (request 7)` that magnum
+    answered since reads its answer. `!` starts with `At the daemons`, each such request and deploy with the
+    daemon's own words (the refusal's why), and the stalled envs; the chips add `N queued at the daemons` (`N
+    queued` below 140 columns).
+  - *The cells* (cli `deployCells`, on the row and its task card). An env a deploy of the PR's head runs on says
+    `deploying` where the staging read has not seen the push yet (outdated, none, unknown); one whose newest ended
+    deploy of the head is done and unconfirmed says `pushed, unconfirmed` (`pushed?`, yellow) where the read says
+    `deploying`, which it would say for good: no deployment is on its way. Every other state stays the read's;
+    E's chooser lists the new one as pushed, not confirmed. A record is kept 24 hours after its end, so a cell
+    reads `deploying` again after that; the stalled env's flag says why.
+  - *Stalled envs.* The review daemon keeps, from the staging read it already makes once a minute
+    (`staging.Client.EnvReads`, a pure lookup over the last Refresh: each env's tip time and its newest
+    deployment's, whatever its status), one kv record `staging.envs` (`engine.KVStagingEnvs`), written when it
+    changes; a repository whose Refresh has not returned in this daemon keeps what a restart left. The screen
+    reads it with one `GetKV` a frame and no GitHub call, and flags each env whose newest deployment is over a day
+    old while its branch took a push since (`StagingEnvRead.Stalled`) once, on home's blocker line (`void: no
+    deploy since Nov 20`; the wide form adds that its deploys stay unconfirmed), and in `!`. Rejected: the screen
+    reading the mirror's state file (on the external volume, whose reads a rebuilt binary blocks on until macOS
+    grants it access), and the factory daemon's `staging.json` (its Refresh covers the published tasks'
+    repositories alone, never a repository of your PRs only).
+  - *The status rule* (B4.3). `registry.LastEnded` (done or failed) replaces `LastDone`, the fix kinds join
+    `flashKinds`, and a refused request reads `14:05 retry refused: PR-12345 is active` in red with the failure's
+    mark (`FactoryData.FlashFailed`); one the CLI withdrew says `failed` (`factory.WithdrawnResult`, the words
+    the CLI's withdrawal now uses).
+  - *The review of part 1* (P3-1 to P3-5). A request the CLI withdrew itself (the daemon alive at the check, gone
+    at the wake-up) is `failed`, never `refused`: `reqOutcome.Withdrawn` and `factoryOutcome.Withdrawn` mark it,
+    `screenActions.run` leaves it out of `Refused`, and the screen's `refusedBy` trusts `Refused` alone. Rows now
+    pin the factory's refusal of a routed fix, a refused answer batch (`answers refused 21:30`) and the
+    override's row mark (`sending override`, `override refused`). A plan's own run that failed reads `deploy
+    plan failed 21:30, nothing deployed (! says why)` (`plan failed 21:30 (!)`), never as a deploy that failed.
+  Rejected: a mark for each request on a row (rows stay one line, his standing rule); the factory's words kinds
+  matched after their answer (their payloads are emptied by design: your words go); a "done" mark for a plan
+  answered (it reads as if something ran: it says `no y: nothing deployed`); `!`'s daemons' block read on demand
+  (B3, a later slice, reads the PR's events and requests there; this block is the rows' data). Tests:
+  `TestRecentRequestsKeepEveryPendingOne` in internal/store and internal/factory/registry (mutant: no pending
+  part); `TestFactoryRowsCarryTheirPRsQueuedRequests` (mutants: a followed plan kept, a PR matched by prefix,
+  the factory's pending ones not counted, no withdrawn flag), `TestAStagingCellReadsTheDeployRecordOfTheHead`
+  (mutants: no unconfirmed overlay, any head's record), `TestTheFrameReadsAGaveUpDeployIntoItsRowsCell` (mutants:
+  `prFacts` without the cells, without the stalled envs), `TestTheScreenFlagsAStagingEnvThatTakesPushesButNoDeployment`
+  (mutant: a stall without a push since), `TestAWithdrawnRequestIsNoRefusal` (mutant: today's check on the state
+  alone), `TestARoutedFixTheFactoryRefusedIsRefused` (mutant: the factory's clause dropped) and
+  `TestARefusedAnswerBatchIsRefused` (mutant: `Answer` without `Refused`) in internal/cli;
+  `TestADeployRefusedAfterTheWaitShowsOnItsRowAfterARestart`, `TestAPlanAnsweredWithNoYMarksItsRow`,
+  `TestALiveDeployMarksItsHomeRow` (mutants: no saved marks, no live deploy), `TestTheRowMarkPicksTheMostPressing`
+  (mutants: needs you out of order, the screen's note kept beside the daemons' word of it),
+  `TestAConfirmThatGaveUpReadsPushedUnconfirmed`, `TestAStalledStagingEnvIsFlaggedOnceOnHomeAndInTheLog`,
+  `TestALateRefusalIsRedOnTheStatusRule`, `TestARequestTheCLIWithdrewReadsFailed` (mutant: a failed request
+  read as refused), `TestARefusedAnswerBatchReadsAnswersRefused`, `TestTheOverrideMarksItsTaskRow` (mutant: no
+  row) and `TestAFailureNoDaemonAnsweredIsNoRefusal` (now the plan's words; mutant: the plan branch dropped) in
+  internal/tui; `TestEnvReadsSayTheTipAndTheNewestDeployment` (mutant: successful deployments alone) in
+  internal/staging; `TestTheTickKeepsEachStagingEnvsLastPushAndDeployment` (mutants: no record, a restart's
+  entries dropped) in internal/engine; `TestLastEndedIsTheNewestAnsweredRequestOfItsKinds` and
+  `TestTheStatusRuleSaysALateRefusal` (mutants: failures left out, the fix kinds left out, a withdrawal read as
+  refused) in internal/factory. No migration, no new config key; magnum's daemon writes the new kv record.
+  - *The review's fix round* (the review of the round's head: two P2s, seven P3s and a note; the point is that the
+    operator can trust every word the screen says, so a false alarm or a line of JSON is the defect itself).
+    (1) The status rule showed a plan's raw JSON: with the fix kinds in its news, a dry run the factory answered
+    (merge_parent, fix_ci, fix_decide: the plan as a JSON line, then its words) left it green with the JSON. A
+    plan's answer is now no news: `registry.LastEnded` leaves out an answer that starts as a JSON object, so the
+    rule keeps the news before it. Rejected: the plan's words on the rule (`would merge master into the branch` in
+    green with a tick reads as an action done, the misreading part 1 took out of `!`; the row already says what
+    became of the plan). (2) The stalled flag fired during a normal deploy to an env idle for over a day: from
+    magnum's push until Jenkins recorded the deployment (13 minutes in the live case) the tip was newer than the
+    last deployment. `staging.EnvRead` and the record now keep `FirstPushAt`, the oldest tip of the branch's
+    first-parent chain made after the newest deployment, and `Stalled` needs it older than `StagingStallGrace`,
+    twice `staging.ConfirmAfterCI` (100 minutes): Jenkins waits up to that long for ci.yml, and the confirm step
+    as long again for the deployment. The first push, not the newest, starts the grace, so pushing again never
+    hides a stall. (3) The requests the daemons send each other took the row's mark: a benign refusal of the
+    factory's `fix_attention` read red and hid a held plan. Only the kinds a key of the screens sends mark a row
+    now: magnum's `staging_deploy`, `fix`, `snooze`, `mute`, `unmute`, `open`, and `review` and `abort` without a
+    `fix_ref`; the factory's `fix`, `fix_off`, `fix_on`, `fix_done`, `fix_decide`, `fix_ci`, `merge_parent`,
+    `fix_stop`, `retry`, `stop`, `rate`, `finish_review`, `answer`, `decide`, `override` and `talk`. Every other
+    kind is quiet (`FactoryAsk.Quiet`: `fix_attention`, `codex-flag`, `fix_handover`, a review or abort with
+    `fix_ref`, the factory's `handoff`, `fix_fault` and `let_go`, and the commands' own): `!` lists it, dim. (4) An
+    expired request read `refused`: magnum's `expired: queued while no daemon ran` (now `engine.ExpireMessage`)
+    and the factory's `expired after 31m` (`factory.Expired`) are `FactoryAsk.Expired`, and read `review expired
+    09:12, nothing ran` (dim) on the row, `expired` in `!`, and `14:05 retry expired after 31m: nothing ran it`
+    dim on the rule (`FactoryData.FlashExpired`), never red. (5) `!` gave a deploy's and a plan's answer as JSON:
+    the ask's words are now the first line of words after a JSON first line, for every kind with that shape; the
+    fixtures use the daemons' real format (the answer as JSON, then its words). (6) Rows now pin a factory request
+    withdrawn with `WithdrawnResult` (`Withdrawn`, the row `failed`), the `deployed to void` and `deploy to bart
+    pushed …, unconfirmed` marks, an unconfirmed record beside a `latest` or a `CI` cell (the read's stays), and
+    `staging.envs` written once for ticks with the same reads (its `updated_at` kept). (7) `LastEnded`'s doc said
+    the requests stay few through `PruneRequests`; the factory prunes only the screen's focus reports and
+    previews, so the read, with no index on `handled_at`, scans every other request, about one per action of
+    yours. Tests: `TestTheStatusRuleSaysALateRefusal` (a merge_parent dry run answered with `FixPlan.result()`;
+    an expiry; mutants: plans back in the news, the expiry read as a refusal) and
+    `TestLastEndedIsTheNewestAnsweredRequestOfItsKinds` in internal/factory;
+    `TestEnvReadsSayTheTipAndTheNewestDeployment` (mutant: the newest tip as the first push) in internal/staging;
+    `TestAStagingEnvStallsOnlyPastTheDeploysOwnBound` (mutants: the grace dropped, the newest tip in place of the
+    first push) and `TestTheTickKeepsEachStagingEnvsLastPushAndDeployment` (written once; the mutant that drops
+    the engine's compare is equivalent, since `SetKV` itself leaves an identical value and its `updated_at`
+    alone) in internal/engine; `TestAsksReadEachAnswerAsWhatItIs` (mutants: the first line restored, no expiry,
+    no withdrawal, every kind keyed), `TestTheScreenFlagsAStagingEnvThatTakesPushesButNoDeployment` (a first push
+    5 minutes old) and `TestAStagingCellReadsTheDeployRecordOfTheHead` (mutant: an unconfirmed record over any
+    cell) in internal/cli; `TestARequestTheDaemonsSendEachOtherTakesNoRowMark` (mutant: a quiet ask marked),
+    `TestAnExpiredRequestReadsExpiredNeverRefused` (mutant: an expiry read as a refusal),
+    `TestAWithdrawnAskReadsFailed` (mutant: `askMark` ignoring `Withdrawn`), `TestADeployThatEndedMarksItsRow`
+    (mutants: no deployed mark, no unconfirmed mark) and `TestTheStatusRuleSaysAnExpiryDim` (mutant: the
+    expiry drawn as done) in internal/tui. No migration, no new config key.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

@@ -54,6 +54,9 @@ type Staging interface {
 	// word for a cleanup that waits for it.
 	Tend(ctx context.Context, repos []string) error
 	ConfirmCleanup(ctx context.Context, id staging.EffectID) error
+	// EnvReads is each env as the last Refresh of a repository read it
+	// (its branch's last push, its newest deployment): a pure lookup.
+	EnvReads(repo string, envs []staging.Env) []staging.EnvRead
 	Close()
 }
 
@@ -200,6 +203,7 @@ func (e *Engine) stagings(ctx context.Context) {
 		e.warnUnlessStopped(ctx, err, "staging: read the open PRs", "repo", repo)
 		sweep = false // its PRs are not known: drop nothing this tick
 	}
+	e.keepStagingEnvs(ctx, s, repos)
 	if !sweep {
 		return
 	}
@@ -208,6 +212,91 @@ func (e *Engine) stagings(ctx context.Context) {
 		if _, err := fmt.Sscanf(k, "pr.%d.staging", &id); err == nil && KVPRStaging(id) == k && !keep[k] {
 			e.delKV(ctx, k)
 		}
+	}
+}
+
+// KVStagingEnvs holds the staging envs as the review daemon's last Refresh
+// of each staging repository read them (a list of StagingEnvRead as JSON,
+// in the config's order): when each branch's tip was made and when its
+// newest deployment was, so the factory screen flags an env that takes
+// pushes but records no deployment (StagingEnvRead.Stalled), Jenkins
+// stuck, with no read of GitHub of its own. Written when it changes; a
+// repository whose Refresh has not returned in this daemon keeps the
+// entries a restart left. The daemon alone writes it.
+const KVStagingEnvs = "staging.envs"
+
+// StagingStallAfter is how old an env's newest deployment may be while
+// its branch takes pushes before the env is stalled (StagingEnvRead.Stalled).
+const StagingStallAfter = 24 * time.Hour
+
+// StagingStallGrace is how long after the first push since an env's newest
+// deployment the env may still record none before it is stalled: twice
+// the deploy's confirm bound (staging.ConfirmAfterCI, 50 minutes), since
+// Jenkins waits up to that long for ci.yml and the confirm step then waits
+// as long again for the deployment. A deploy on its normal path records
+// its deployment within it, so it never reads as stalled meanwhile.
+const StagingStallGrace = 2 * staging.ConfirmAfterCI
+
+// StagingEnvRead is a staging env as KVStagingEnvs keeps it: its
+// repository and name, when its branch's tip was made (its last push, near
+// enough), when its newest deployment was created, whatever its status
+// (zero: none listed), and when the first push after that deployment was
+// made (zero: none since).
+type StagingEnvRead struct {
+	Repo        string    `json:"repo"`
+	Env         string    `json:"env"`
+	TipAt       time.Time `json:"tip_at,omitzero"`
+	DeployedAt  time.Time `json:"deployed_at,omitzero"`
+	FirstPushAt time.Time `json:"first_push_at,omitzero"`
+}
+
+// Stalled reports whether r's env, at now, has recorded no deployment for
+// more than StagingStallAfter and none since a push that is older than
+// StagingStallGrace: nothing deploys it, so a deploy there stays pushed
+// and unconfirmed, whatever magnum does. A deploy on its way (its push
+// younger than the grace) never stalls an env that was idle for long.
+func (r StagingEnvRead) Stalled(now time.Time) bool {
+	return !r.DeployedAt.IsZero() && now.Sub(r.DeployedAt) > StagingStallAfter && r.FirstPushAt.After(r.DeployedAt) &&
+		now.Sub(r.FirstPushAt) > StagingStallGrace
+}
+
+// ParseStagingEnvs reads a KVStagingEnvs value; nil when it cannot be read.
+func ParseStagingEnvs(v string) []StagingEnvRead {
+	var out []StagingEnvRead
+	if json.Unmarshal([]byte(v), &out) != nil {
+		return nil
+	}
+	return out
+}
+
+// keepStagingEnvs writes KVStagingEnvs from s's last read of each of repos
+// whose Refresh returned in this daemon (the others keep what the record
+// held), its envs whose deployments are readable alone, when it changed.
+func (e *Engine) keepStagingEnvs(ctx context.Context, s Staging, repos []string) {
+	old, _, err := e.st.GetKV(ctx, KVStagingEnvs)
+	if err != nil {
+		e.warnUnlessStopped(ctx, err, "staging: read the envs' record")
+		return
+	}
+	prev := ParseStagingEnvs(old)
+	out := []StagingEnvRead{}
+	for _, repo := range repos {
+		e.stagingMu.Lock()
+		read := e.stagingRead[strings.ToLower(repo)]
+		e.stagingMu.Unlock()
+		if !read {
+			out = append(out, slices.DeleteFunc(slices.Clone(prev), func(p StagingEnvRead) bool { return !strings.EqualFold(p.Repo, repo) })...)
+			continue
+		}
+		for _, r := range s.EnvReads(repo, StagingEnvs(e.cfg, repo)) {
+			if r.Readable {
+				out = append(out, StagingEnvRead{Repo: repo, Env: r.Env.Name, TipAt: r.TipAt.UTC(), DeployedAt: r.DeployedAt.UTC(),
+					FirstPushAt: r.FirstPushAt.UTC()})
+			}
+		}
+	}
+	if b, err := json.Marshal(out); err == nil && string(b) != old {
+		e.setKV(ctx, KVStagingEnvs, string(b))
 	}
 }
 

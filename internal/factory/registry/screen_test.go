@@ -3,6 +3,7 @@ package registry_test
 import (
 	"database/sql"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -61,6 +62,7 @@ func TestTheScreensReadsUseIndexes(t *testing.T) {
 	for _, q := range []struct{ sql, index string }{
 		{"EXPLAIN QUERY PLAN SELECT id FROM events WHERE kind IN ('alert') ORDER BY id DESC LIMIT 200", "events_kind"},
 		{"EXPLAIN QUERY PLAN SELECT id FROM ledger WHERE task_id = 1 AND delivered = 'abandoned'", "ledger_task"},
+		{"EXPLAIN QUERY PLAN SELECT id FROM requests WHERE state = 'pending' AND kind NOT IN ('focus') ORDER BY id LIMIT 500", "requests_pending"},
 	} {
 		plan := queryPlan(t, db, q.sql)
 		if !strings.Contains(strings.Join(plan, "; "), q.index) {
@@ -69,10 +71,60 @@ func TestTheScreensReadsUseIndexes(t *testing.T) {
 	}
 }
 
+// The factory screen reads every pending request and the newest n by id
+// in one bounded read: a pending one older than the newest n is kept, a
+// pending one among them comes once, the screen's own focus reports and
+// previews skipped are in neither part, and the list is oldest first.
+func TestRecentRequestsKeepEveryPendingOne(t *testing.T) {
+	t.Parallel()
+	r := registrytest.Open(t)
+	ctx := t.Context()
+	enqueue := func(kind string) int64 {
+		t.Helper()
+		id, err := r.EnqueueRequest(ctx, kind, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	old := enqueue("retry")     // pending, older than the newest 5
+	skipped := enqueue("focus") // pending, of a kind left out
+	var ids []int64
+	for range 8 {
+		id := enqueue("fix")
+		if err := r.CompleteRequest(ctx, id, registry.RequestFailed, "refused"); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	newest := enqueue("merge_parent") // pending, and among the newest
+	enqueue("preview")                // left out of the newest too
+	got, err := r.RecentRequests(ctx, 5, "focus", "preview")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotIDs []int64
+	for _, q := range got {
+		gotIDs = append(gotIDs, q.ID)
+	}
+	want := append([]int64{old}, append(slices.Clone(ids[4:]), newest)...)
+	if !slices.Equal(gotIDs, want) {
+		t.Fatalf("RecentRequests(5) = %v, want %v (the old pending one, the newest 5 not skipped, oldest first; not %d)", gotIDs, want, skipped)
+	}
+	if got[0].State != registry.RequestPending || got[1].State != registry.RequestFailed || got[1].Result != "refused" {
+		t.Errorf("the requests read %+v and %+v", got[0], got[1])
+	}
+	if none, err := r.RecentRequests(ctx, 0); err != nil || len(none) != 4 {
+		t.Errorf("RecentRequests(0) = %+v, %v; want the 4 pending ones alone, none skipped", none, err)
+	}
+}
+
 // The status rule's news is the newest request of the given kinds the
-// daemon answered done since a time: typed, never parsed from an event, and
-// never crowded out by newer requests of other kinds or by a failure.
-func TestLastDoneIsTheNewestAnsweredRequestOfItsKinds(t *testing.T) {
+// daemon answered since a time, done or failed (a late refusal is news
+// too): typed, never parsed from an event, never crowded out by newer
+// requests of other kinds, never a pending one, and never a plan's answer
+// (a dry run's JSON line), which did nothing.
+func TestLastEndedIsTheNewestAnsweredRequestOfItsKinds(t *testing.T) {
 	t.Parallel()
 	r, clk := openAt(t)
 	ctx := t.Context()
@@ -93,13 +145,24 @@ func TestLastDoneIsTheNewestAnsweredRequestOfItsKinds(t *testing.T) {
 	for range 30 {
 		complete("focus", registry.RequestDone, "the screen has focus")
 	}
-	complete("retry", registry.RequestFailed, "PR-12345 is active")
-	q, ok, err := r.LastDone(ctx, t0, "start", "retry")
+	q, ok, err := r.LastEnded(ctx, t0, "start", "retry")
 	if err != nil || !ok || q.ID != start || q.Result != "started PR-12345 as task 2" {
-		t.Fatalf("LastDone = %+v %v %v, want the second start", q, ok, err)
+		t.Fatalf("LastEnded = %+v %v %v, want the second start", q, ok, err)
 	}
-	if _, ok, err := r.LastDone(ctx, clk.Now(), "start"); err != nil || ok {
-		t.Errorf("LastDone since now = %v %v, want none", ok, err)
+	retry := complete("retry", registry.RequestFailed, "PR-12345 is active")
+	if _, err := r.EnqueueRequest(ctx, "retry", nil); err != nil { // pending: no news yet
+		t.Fatal(err)
+	}
+	q, ok, err = r.LastEnded(ctx, t0, "start", "retry")
+	if err != nil || !ok || q.ID != retry || q.State != registry.RequestFailed || q.Result != "PR-12345 is active" {
+		t.Fatalf("LastEnded = %+v %v %v, want the refused retry", q, ok, err)
+	}
+	complete("retry", registry.RequestDone, `{"ref":"example/talkable#4602","kind":"merge_parent"}`+"\nwould merge master into the branch")
+	if q, ok, err := r.LastEnded(ctx, t0, "start", "retry"); err != nil || !ok || q.ID != retry {
+		t.Errorf("LastEnded = %+v %v %v, want the refused retry still: a plan's answer is no news", q, ok, err)
+	}
+	if _, ok, err := r.LastEnded(ctx, clk.Now(), "start", "retry"); err != nil || ok {
+		t.Errorf("LastEnded since now = %v %v, want none", ok, err)
 	}
 }
 

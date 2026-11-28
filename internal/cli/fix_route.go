@@ -229,6 +229,9 @@ type factoryOutcome struct {
 	PID     int
 	KickErr error
 	Waited  time.Duration
+	// Withdrawn says the CLI failed the request itself: no factory daemon
+	// answered its wake-up, so nothing ran it and no daemon refused it.
+	Withdrawn bool
 }
 
 // Pending reports that the factory daemon has not answered yet.
@@ -307,14 +310,14 @@ func (d *actDeps) sendFactory(ctx context.Context, kind string, payload any, wai
 	}
 	out := factoryOutcome{Req: registry.Request{ID: id, Kind: kind, State: registry.RequestPending}, Waited: wait}
 	if d.factorySent != nil {
-		defer func() { d.factorySent(out.Req) }()
+		defer func() { d.factorySent(out) }()
 	}
 	out.PID, out.KickErr = controlSys.FactoryKick(d.Layout)
 	if out.PID == 0 { // it stopped since the check: nothing runs it now
-		why := "no factory daemon answered, so nothing runs it"
+		why := factoryWithdrawnWords
 		switch err := reg.CompleteRequest(context.WithoutCancel(ctx), id, registry.RequestFailed, why); {
 		case err == nil:
-			out.Req.State, out.Req.Result = registry.RequestFailed, why
+			out.Req.State, out.Req.Result, out.Withdrawn = registry.RequestFailed, why, true
 			return out, errNoFactoryDaemon
 		case errors.Is(err, registry.ErrConflict): // a factory daemon took it meanwhile: its answer
 		default:

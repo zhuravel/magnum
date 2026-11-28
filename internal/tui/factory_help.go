@@ -34,7 +34,9 @@ var factoryWords = [][2]string{
 	{"VOID, BART", "the staging servers of the PR's repository, one column each: where the task's PR stands there, read at most once a minute (on a wide screen, how long it has stood so)"},
 	{"latest", "the PR's head is live on that staging server: a deploy holds it"},
 	{"CI, CI ✗", "the PR's head is on the staging branch and waits for its CI (running, or red on another change); ✗: it failed on the PR's own change"},
-	{"deploying", "the PR's head is on the staging branch, the server not on it yet"},
+	{"deploying", "the PR's head is on the staging branch, the server not on it yet, or magnum's deploy of the head runs"},
+	{"pushed, unconfirmed", "magnum's deploy pushed the head and gave up waiting for a deployment that holds it (pushed? on a narrow screen)"},
+	{"void: no deploy since Nov 20", "on the title: that staging server has recorded no GitHub deployment for over a day though its branch took pushes since; ! says more"},
 	{"outdated", "an older commit of the PR is on that staging server, its head is not"},
 	{"– and ?", "nothing of the PR on that staging server; ? its status could not be read"},
 	{"QA, QA ✓, QA ✗ 2", "the factory's staging QA of the live head there: walking, passed, or 2 bugs (QA … waits to walk, QA – skipped by you, QA ! needs you); the task card's STAGING QA line says why"},
@@ -44,6 +46,11 @@ var factoryWords = [][2]string{
 	{"deploy plan dropped 21:27", "you said n, it waited 10 min, or its row or PR went: nothing ran (shown 10 min, as the next two)"},
 	{"fix refused 21:30 (! says why)", "red: the daemon refused an action on the row (fix failed 21:30: it failed otherwise, no answer in time, no daemon); ! says why"},
 	{"queued at magnum (request 812)", "magnum's daemon had not answered the request when the screen stopped waiting"},
+	{"fix queued at the factory 14:02 (request 31)", "what a daemon holds of the row, read from its registry each frame, so a screen opened since shows it too: queued, refused, answered (10 min); ! lists it with the daemon's words"},
+	{"review expired 09:12, nothing ran", "dim: a daemon let the request expire (queued while no daemon ran, or past the factory's 30 minutes): nothing ran it, nobody refused it"},
+	{"deploy plan answered 21:17, no y", "a plan's dry run a daemon answered with no y after it (the screen that asked it closed): nothing deployed"},
+	{"deploying void, bart: CI 3m", "a staging deploy of the row's PR runs (its newest step, so long); deploy to void needs you: E resumes it"},
+	{"2 queued at the daemons", "in the chips: the requests neither daemon has answered yet"},
 	{"muted", "M muted the PR: magnum starts no automatic review or autofix loop on it (U unmutes it)"},
 	{"snoozed → 16:09", "z snoozed the PR until then: no automatic review or fix loop starts on it (z lifts it)"},
 	{"all repos · widget", "the repository scope, as the board's: every repository, or the one magnum factory --repo names (and the rows that name none)"},
@@ -200,12 +207,14 @@ func (m factoryModel) helpContent(w int) []string {
 	return lines
 }
 
-// logContent is the action log's lines at screen width w, then the alerts,
-// newest first, each with its time.
+// logContent is at screen width w what the daemons hold of home's rows
+// (daemonLines), the action log's lines, then the alerts, newest first,
+// each with its time.
 func (m factoryModel) logContent(w int) []string {
 	width := max(w-6, 20)
 	entries, _ := m.bar.log.snapshot()
-	lines := logContent(m.st, m.g, entries, width)
+	lines := append(m.daemonLines(width), "")
+	lines = append(lines, logContent(m.st, m.g, entries, width)...)
 	lines = append(lines, "", m.st.Title.Render("Alerts (newest first)"))
 	if len(m.data.Alerts) == 0 {
 		return append(lines, m.st.Dim.Render("no alerts yet"))

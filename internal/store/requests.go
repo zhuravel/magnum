@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -45,6 +46,39 @@ func (s *Store) PendingRequests(ctx context.Context, limit int) ([]Request, erro
 	reqs, err := collect(rows, scanRequest)
 	if err != nil {
 		return nil, fmt.Errorf("pending requests: %w", err)
+	}
+	return reqs, nil
+}
+
+// RecentPendingMax bounds the pending requests one RecentRequests read
+// returns, the oldest first: a daemon answers them within a tick, so only
+// one that is down for long holds this many.
+const RecentPendingMax = 500
+
+// RecentRequests returns every pending request (up to RecentPendingMax)
+// and the newest n requests by id, whatever their state, oldest first,
+// leaving the kinds of skip out of both: what the factory screen reads of
+// the daemon's requests each frame. One read, bounded by its two parts: the
+// pending ones by the index on state (requests_state_created), the newest
+// by the primary key read backwards, never by handled_at, which has no
+// index.
+func (s *Store) RecentRequests(ctx context.Context, n int, skip ...string) ([]Request, error) {
+	notIn, args := "", anys(skip)
+	if len(skip) > 0 {
+		notIn = " AND kind NOT IN (" + placeholders(len(skip)) + ")"
+	}
+	c := cols("", requestColumns)
+	q := "SELECT " + c + " FROM (SELECT " + c + " FROM requests WHERE state = '" + RequestPending + "'" + notIn +
+		fmt.Sprintf(" ORDER BY id LIMIT %d)", RecentPendingMax) +
+		" UNION SELECT " + c + " FROM (SELECT " + c + " FROM requests WHERE 1" + notIn + " ORDER BY id DESC LIMIT ?) ORDER BY id"
+	all := append(append(slices.Clone(args), args...), max(n, 0))
+	rows, err := s.db.QueryContext(ctx, q, all...)
+	if err != nil {
+		return nil, fmt.Errorf("recent requests: %w", err)
+	}
+	reqs, err := collect(rows, scanRequest)
+	if err != nil {
+		return nil, fmt.Errorf("recent requests: %w", err)
 	}
 	return reqs, nil
 }

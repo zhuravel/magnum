@@ -51,6 +51,7 @@ type (
 		next        *factoryQuestion // the y/N the action's result asks before its next step (ActionResult.nextFactory)
 		logID       int64            // the action's entry in the log: a plan's, which says what became of the plan
 		queued      int64            // a request of magnum's the action left pending (firstPending); 0 for none
+		failed      int64            // a request of magnum's the action had answered failed (firstFailed); 0 for none
 		refused     bool             // a daemon refused the action (refusedBy); a failure without it failed
 	}
 	// factoryExpireMsg ends the footer note numbered seq, unless a newer note
@@ -460,7 +461,7 @@ func (b *factoryBar) run(label string, on *rowAction, run factoryAction) tea.Cmd
 		}
 		id := log.add(e)
 		return factoryDoneMsg{label: label, text: res.Text, err: err, next: res.nextFactory, logID: id,
-			queued: firstPending(res.Requests), refused: err != nil && refusedBy(res)}
+			queued: firstPending(res.Requests), failed: firstFailed(res.Requests), refused: err != nil && refusedBy(res)}
 	}
 }
 
@@ -472,7 +473,14 @@ func (b *factoryBar) update(msg tea.Msg) (cmd tea.Cmd, taken bool) {
 		b.busy, b.busyOn = "", nil
 		if msg.err != nil {
 			if on != nil {
-				b.noteRow(on.row, failureMark(on.noun, msg.refused, b.now()))
+				m := failureMark(on.noun, msg.refused, b.now())
+				if on.plan != "" { // only the plan was asked: nothing it plans ran
+					m = planFailureMark(on.plan, msg.refused, b.now())
+				}
+				if msg.failed != 0 {
+					m.req = askRef{AskMagnum, msg.failed}
+				}
+				b.noteRow(on.row, m)
 			}
 			return b.show(msg.label+" failed: "+errLine(msg.err), factoryFlashFailed), true
 		}
@@ -492,8 +500,8 @@ func (b *factoryBar) update(msg tea.Msg) (cmd tea.Cmd, taken bool) {
 		switch {
 		case on == nil || msg.queued == 0:
 		case on.plan != "": // only the plan was asked: no merge, CI fix or post follows its answer
-			card := planUnansweredMark(on.plan, msg.queued, fvTask)
-			b.noteRowAt(on.row, planUnansweredMark(on.plan, msg.queued, fvHome), &card)
+			card := planUnansweredMark(on.plan, AskMagnum, msg.queued, fvTask)
+			b.noteRowAt(on.row, planUnansweredMark(on.plan, AskMagnum, msg.queued, fvHome), &card)
 		default:
 			b.noteRow(on.row, queuedMark(on.noun, msg.queued))
 		}

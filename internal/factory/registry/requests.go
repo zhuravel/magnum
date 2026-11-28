@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -81,6 +82,44 @@ func (r *Registry) PendingRequests(ctx context.Context, limit int) ([]Request, e
 	return reqs, nil
 }
 
+// RecentPendingMax bounds the pending requests one RecentRequests read
+// returns, the oldest first: the daemon answers them within a tick and
+// expires the rest after 30 minutes, so only a daemon down for long holds
+// this many.
+const RecentPendingMax = 500
+
+// RecentRequests returns every pending request (up to RecentPendingMax)
+// and the newest n requests by id, whatever their state, oldest first,
+// leaving the kinds of skip out of both (the screens' own focus reports
+// and previews): what the factory screen reads of the daemon's requests
+// each frame. One read, bounded by its two parts: the pending ones by the
+// partial index requests_pending (its WHERE in the query's words, so the
+// planner takes it), the newest by the primary key read backwards, never
+// by handled_at, which has no index.
+func (r *Registry) RecentRequests(ctx context.Context, n int, skip ...string) ([]Request, error) {
+	notIn, args := "", []any{}
+	if len(skip) > 0 {
+		notIn = " AND kind NOT IN (" + placeholders(len(skip)) + ")"
+		for _, k := range skip {
+			args = append(args, k)
+		}
+	}
+	q := "SELECT " + requestColumns + " FROM (SELECT " + requestColumns + " FROM requests WHERE state = '" + RequestPending + "'" + notIn +
+		fmt.Sprintf(" ORDER BY id LIMIT %d)", RecentPendingMax) +
+		" UNION SELECT " + requestColumns + " FROM (SELECT " + requestColumns + " FROM requests WHERE 1" + notIn +
+		" ORDER BY id DESC LIMIT ?) ORDER BY id"
+	all := append(append(slices.Clone(args), args...), max(n, 0))
+	rows, err := r.db.QueryContext(ctx, q, all...)
+	if err != nil {
+		return nil, fmt.Errorf("recent requests: %w", err)
+	}
+	reqs, err := collect(rows, scanRequest)
+	if err != nil {
+		return nil, fmt.Errorf("recent requests: %w", err)
+	}
+	return reqs, nil
+}
+
 // RequestByID looks up a request; a missing one is ErrNotFound.
 func (r *Registry) RequestByID(ctx context.Context, id int64) (Request, error) {
 	q, err := scanRequest(r.db.QueryRowContext(ctx, "SELECT "+requestColumns+" FROM requests WHERE id = ?", id))
@@ -90,23 +129,29 @@ func (r *Registry) RequestByID(ctx context.Context, id int64) (Request, error) {
 	return q, nil
 }
 
-// LastDone is the newest request of kinds the daemon answered done at or
-// after since (false for none): the status rule's news, read typed.
-func (r *Registry) LastDone(ctx context.Context, since time.Time, kinds ...string) (Request, bool, error) {
+// LastEnded is the newest request of kinds the daemon answered, done or
+// failed, at or after since (false for none), a plan's answer left out (a
+// dry run's: a JSON line, then its words, which did nothing): the status
+// rule's news, read typed. The read scans the requests table (handled_at
+// has no index): PruneRequests drops only the screen's own focus reports
+// and previews after a day, and every other request stays for good, about
+// one per action of yours, so the scan grows with the factory's use, by
+// hundreds of rows a year, not by the screen's frames.
+func (r *Registry) LastEnded(ctx context.Context, since time.Time, kinds ...string) (Request, bool, error) {
 	if len(kinds) == 0 {
 		return Request{}, false, nil
 	}
-	args := []any{RequestDone, store.FormatTime(since)}
+	args := []any{RequestPending, store.FormatTime(since)}
 	for _, k := range kinds {
 		args = append(args, k)
 	}
-	q, err := scanRequest(r.db.QueryRowContext(ctx, "SELECT "+requestColumns+" FROM requests WHERE state = ? AND handled_at >= ? AND kind IN ("+
-		placeholders(len(kinds))+") ORDER BY handled_at DESC, id DESC LIMIT 1", args...))
+	q, err := scanRequest(r.db.QueryRowContext(ctx, "SELECT "+requestColumns+" FROM requests WHERE state <> ? AND handled_at >= ? AND kind IN ("+
+		placeholders(len(kinds))+") AND substr(ltrim(result), 1, 1) <> '{' ORDER BY handled_at DESC, id DESC LIMIT 1", args...))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Request{}, false, nil
 	}
 	if err != nil {
-		return Request{}, false, fmt.Errorf("last done request: %w", err)
+		return Request{}, false, fmt.Errorf("last ended request: %w", err)
 	}
 	return q, true, nil
 }
