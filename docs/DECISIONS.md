@@ -36615,6 +36615,20 @@ skill versions); people add theirs to the sections before it, at the end of the 
     (`questionSrc`: there, the ready card's answers from your past answers), so the card stays until the override's
     answer or esc takes you back to the ready card, and it leaves once the factory lists none of them. Test, failing
     first: `TestThePastCardOfAReadyCardStaysAcrossRefreshes` in internal/tui (mutant: today's check).
+  - *Other tasks' words leave the folder with the turn* (finding 1). `past-answers.json` holds other tasks' questions
+    and your answers to them, and `past-decisions.json` quotes them; both stayed in the task's folder after the turn,
+    where every later role is told to read "the files the other agents of this task wrote", Codex roles among them,
+    and the corpus took answers of tasks marked never for Codex too. Now the corpus leaves out every other task whose
+    `codex_never` is set (Codex refused it, and the account is at stake), and the turn's three files
+    (`past-questions.json`, `past-answers.json`, `past-decisions.json`) are removed once the turn ended
+    (`dropPastFiles`: when its answers are taken, its bound passed or its ask failed, and again at each pass until its
+    session is parked, so a decision written late goes too; a turn that could not begin removes what it wrote).
+    `answerer.json` keeps what came of the turn, and the registry its answers. No exposure today (no Codex role runs
+    after the questions gate in the default kinds, and no live answer has a process topic), so this closes the path
+    before a kind opens it. Tests: `TestTheCorpusHoldsOnlyYourNewestAnswers` now leaves out a never-for-Codex task's
+    process answer (mutant: the skip cut), `TestAQuestionYourAnswerDecidesIsAnsweredWithItsCitation` and
+    `TestTheGateHoldsTheAlertWhileTheAnswererRuns` want the files gone after a turn that answered and one whose bound
+    passed (mutant: no removal).
 
 ## Learned rules
 

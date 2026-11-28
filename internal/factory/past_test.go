@@ -2,6 +2,8 @@ package factory
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -129,6 +131,21 @@ func (h *harness) pastTurns(id int64) []pastTurn {
 	return turns
 }
 
+// pastFilesLeft are the files of an answerer's turn still in task id's
+// folder: the batch, your past answers and its decisions.
+func (h *harness) pastFilesLeft(id int64) []string {
+	h.t.Helper()
+	var left []string
+	for _, name := range []string{pastInFile, pastCorpusFile, pastOutFile} {
+		if _, err := os.Stat(filepath.Join(h.layout.FactoryTaskDir(id), name)); err == nil {
+			left = append(left, name)
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			h.t.Fatal(err)
+		}
+	}
+	return left
+}
+
 // sendOverride sends p as the screen's o does and runs the tick that
 // answers it; it returns the request as the tick left it.
 func (h *harness) sendOverride(p OverridePayload) registry.Request {
@@ -233,6 +250,9 @@ func TestAQuestionYourAnswerDecidesIsAnsweredWithItsCitation(t *testing.T) {
 	if ends := h.rt.endAskCalls(); !slices.Contains(ends, strconv.FormatInt(task.ID, 10)+"/"+config.FactoryAnswererRole) {
 		t.Errorf("parks %q, want the answerer's session parked", ends)
 	}
+	if left := h.pastFilesLeft(task.ID); len(left) != 0 {
+		t.Errorf("the turn's files %q are still in the task's folder, want them gone once it ended", left)
+	}
 }
 
 // The gate holds the alert while the answerer's turn runs, at most its 5
@@ -261,6 +281,9 @@ func TestTheGateHoldsTheAlertWhileTheAnswererRuns(t *testing.T) {
 	turns := h.pastTurns(task.ID)
 	if len(turns) != 1 || turns[0].Outcome != pastNone || turns[0].Why != "fx-answerer gave none within 5 minutes" || !turns[0].Parked {
 		t.Fatalf("turns %+v, want one ended with none within its bound, parked", turns)
+	}
+	if left := h.pastFilesLeft(task.ID); len(left) != 0 {
+		t.Fatalf("the turn's files %q are still in the task's folder, want them gone once it ended", left)
 	}
 	h.tick()
 	if n := len(h.rt.askCalls()); n != 1 {
@@ -432,8 +455,9 @@ func TestCitedAnswersThatDisagreeAsk(t *testing.T) {
 // The corpus holds your newest answer to each question, redacted, within
 // 90 days, your override of an answer the answerer gave among them: never
 // the answerer's answer, a question you asked of someone, one you flagged
-// unclear, a voided one, one of the never-list, a cite you overrode, or
-// another task's product question.
+// unclear, a voided one, one of the never-list, a cite you overrode,
+// another task's product question, or another task's process answer when
+// that task is never for Codex (its words would reach this task's folder).
 func TestTheCorpusHoldsOnlyYourNewestAnswers(t *testing.T) {
 	h := pastHarness(t)
 	_, stale := h.yourAnswer("PR-12820", "Should the old export ship as one PR?", "one PR", "one PR", "two PRs")
@@ -441,6 +465,13 @@ func TestTheCorpusHoldsOnlyYourNewestAnswers(t *testing.T) {
 	_, product := h.yourAnswer("PR-12821", "Does the export skip paused plans?", "skip them", "skip them", "send it anyway")
 	_, barredID := h.yourAnswer("PR-12822", "Should the import ship as one PR?", "one PR", "one PR", "two PRs")
 	_, process := h.yourAnswer("PR-12823", otherPRs, "one PR, ghp_"+strings.Repeat("a", 36), "one PR", "several PRs")
+	refused, refusedID := h.yourAnswer("PR-12826", "Should the coupon export ship as one PR or two?", "one PR", "one PR", "two PRs")
+	if err := h.reg.TransitionTask(h.ctx, refused.ID, nil, "", func(u *registry.TaskUpdate) { // Codex refused it: never for Codex
+		u.Set("codex_never", true)
+		u.Because("a Codex refusal")
+	}); err != nil {
+		t.Fatal(err)
+	}
 	overridden, err := h.reg.CreateTask(h.ctx, registry.Task{JiraKey: "PR-12824", Kind: "feature", Repo: "example/shop", Title: "t",
 		State: registry.TaskDone})
 	if err != nil {
@@ -498,7 +529,8 @@ func TestTheCorpusHoldsOnlyYourNewestAnswers(t *testing.T) {
 	newest, override := h.questionID(task.ID, pausedFirst.Text), h.questionID(overridden.ID, prsAgain.Text)
 	if want := []int64{process, override, newest}; !slices.Equal(slices.Sorted(slices.Values(ids)), slices.Sorted(slices.Values(want))) {
 		t.Fatalf("the corpus holds %v, want only your newest answer here (%d), the other tasks' process answers (%d) and your "+
-			"override (%d); stale %d, product %d, barred %d out", ids, newest, process, override, stale, product, barredID)
+			"override (%d); stale %d, product %d, barred %d, never for Codex %d out", ids, newest, process, override, stale, product, barredID,
+			refusedID)
 	}
 	if !barred[barredID] {
 		t.Errorf("barred %v, want the cite you overrode", barred)

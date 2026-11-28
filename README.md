@@ -6416,8 +6416,8 @@ answers decide (`[factory] past_answers`, on by default). One short turn of the 
 questions (`past-questions.json`) and your past answers it may cite (`past-answers.json`, mode 0600, under the
 state directory, never in a repository). Those are every answer you gave in the factory, any repository, the
 newest per question, at most 90 days old, redacted: never an answer the answerer gave, a question you asked of
-someone, a voided one, one you flagged unclear, one of the never-list below, or one whose answer you overrode.
-Another task's answer is there only for a process question, as the factory finds one in the question's own
+someone, a voided one, one you flagged unclear, one of the never-list below, one whose answer you overrode, or
+one of another task that is never for Codex (Codex refused it). Another task's answer is there only for a process question, as the factory finds one in the question's own
 words (how many PRs, a feature flag first, an ADR, this ticket or a separate one): a product question is settled
 only by an answer of the same task, and the answerer gets each question's topic and each answer's, and whether
 it is of this task, by the same rule the check below holds. Never answered so, before the turn or after it:
@@ -6425,7 +6425,9 @@ intake's question, the reproduction question, the factory's own questions, a sto
 of someone, and any whose words name credentials, tokens, logins, permissions or secrets, production, deploys,
 merges or releases, migrations, the schema, tables, columns, indexes or `db/`, or a delete, drop, purge or
 force. A batch none of whose questions your answers could decide runs no turn. The answerer writes
-`past-decisions.json`; an answer stands only when the factory checks it: it is one of the question's options
+`past-decisions.json`, and once the turn ended the factory removes the three files from the folder (`answerer.json`
+keeps what came of it), so no later role there reads another task's words. An answer stands only when the factory
+checks it: it is one of the question's options
 (never your own words or an ask), its cite is one of the answers it was given and not one you overrode, its quote
 is that answer word for word, every other answer it cites agrees, no other answer of yours to the same question
 disagrees, and another task's answer settles only the same process question. Anything else stays with you. The

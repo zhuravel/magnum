@@ -9,13 +9,15 @@ package factory
 // never the copy, and reads the two files the factory writes there: the
 // batch's questions it may answer (past-questions.json) and your past
 // answers it may cite (past-answers.json, 0600, under the state directory,
-// never in the repository). It writes past-decisions.json.
+// never in the repository). It writes past-decisions.json. Once the turn
+// ended, the three files are removed from the folder (dropPastFiles).
 //
 // The corpus (pastCorpus) is every answer you gave in the factory, any
 // repository, the newest per question, answered at most pastWindow ago,
 // redacted (execx.Redact): never an answer the answerer gave, a question
 // you asked of someone, a voided one, one you flagged unclear, one of the
-// never-list, or one whose cite you overrode (barred). Another task's
+// never-list, one whose cite you overrode (barred), or one of another task
+// marked never for Codex. Another task's
 // answer is in it only for a process question, as pastTopic finds one in
 // the question's own words (how many PRs, a feature flag first, an ADR,
 // this ticket or a separate one): a product question is settled only by an
@@ -444,6 +446,9 @@ func (e *Engine) beginPast(ctx context.Context, t registry.Task, st config.Facto
 	if err != nil {
 		turn.Ended, turn.Outcome, turn.Why, turn.Parked = turn.Started, pastFailed, askFailWhy(cmp.Or(turn.Role, config.FactoryAnswererRole), err), true
 		e.event(ctx, t.ID, "questions", registry.PhaseFail, "answers from your past answers: "+turn.Why)
+		if err := dropPastFiles(dir); err != nil { // a file written before the one that failed
+			e.log.Warn("remove the answerer's files", "task", t.ID, "err", err)
+		}
 		return turn, writeJSON(filepath.Join(dir, pastFile), append(turns, turn))
 	}
 	if err := writeJSON(filepath.Join(dir, pastFile), append(turns, turn)); err != nil {
@@ -552,6 +557,9 @@ func (e *Engine) settlePast(ctx context.Context, t registry.Task, dir string, tu
 		turn.Ended = now
 		e.event(ctx, t.ID, "questions", registry.PhaseInfo, "answers from your past answers: "+turn.Why)
 	}
+	if err := dropPastFiles(dir); err != nil { // each pass until the session is parked: a decision written late goes too
+		e.log.Warn("remove the answerer's files", "task", t.ID, "err", err)
+	}
 	if !running && turn.Role != "" {
 		switch err := e.d.Runtime.EndAsk(ctx, t, turn.Role); {
 		case errors.Is(err, agents.ErrHumanActive): // you are in its pane: parked once you left
@@ -570,6 +578,22 @@ func (e *Engine) settlePast(ctx context.Context, t registry.Task, dir string, tu
 		return e.afterPast(ctx, t, *turn)
 	}
 	return nil
+}
+
+// dropPastFiles removes the files of an answerer's turn that ended from task
+// directory dir: the batch it got, your past answers it might cite (other
+// tasks' words among them) and its decisions (their quotes), which the
+// task's later agents, Codex roles among them, would read as the files the
+// other agents of the task wrote. answerer.json keeps what came of the turn,
+// and the registry the answers.
+func dropPastFiles(dir string) error {
+	var errs []error
+	for _, name := range []string{pastInFile, pastCorpusFile, pastOutFile} {
+		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // readPastDecisions reads past-decisions.json in dir when it was written at
@@ -746,7 +770,10 @@ func (e *Engine) recordPastAtGate(ctx context.Context, t registry.Task, st confi
 // since now less pastWindow, never an answer the answerer gave (a question
 // whose newest answer is its own is not in it), a question you asked of
 // someone, one you flagged unclear, one of the never-list, or a barred
-// one; another task's only with a process topic (pastTopic).
+// one; another task's only with a process topic (pastTopic), and never one
+// of a task marked never for Codex (Task.CodexNever: Codex refused it), whose
+// words the corpus file would bring into this task's folder, where its
+// Codex roles read what the other agents wrote.
 func (e *Engine) pastCorpus(ctx context.Context, t registry.Task, now time.Time) ([]pastEntry, map[int64]bool, error) {
 	outcomes, err := e.reg.PastOutcomes(ctx)
 	if err != nil {
@@ -776,6 +803,7 @@ func (e *Engine) pastCorpus(ctx context.Context, t registry.Task, now time.Time)
 		newest[k] = q
 	}
 	asked := map[int64]map[string]bool{}
+	codexNever := map[int64]bool{} // the other tasks', by id
 	var out []pastEntry
 	for _, k := range order {
 		q := newest[k]
@@ -783,6 +811,18 @@ func (e *Engine) pastCorpus(ctx context.Context, t registry.Task, now time.Time)
 		if q.AnsweredBy != registry.AnsweredByYou || q.Flag == registry.FlagUnclear || barred[q.ID] || (q.TaskID != t.ID && topic == "") ||
 			strings.HasPrefix(strings.TrimSpace(q.Answer), askPrefix) || pastNeverOwn(q) != "" || neverWords(pastWords(q)...) != "" {
 			continue
+		}
+		if q.TaskID != t.ID {
+			if _, ok := codexNever[q.TaskID]; !ok {
+				other, err := e.reg.TaskByID(ctx, q.TaskID)
+				if err != nil {
+					return nil, nil, err
+				}
+				codexNever[q.TaskID] = other.CodexNever
+			}
+			if codexNever[q.TaskID] {
+				continue
+			}
 		}
 		if _, ok := asked[q.TaskID]; !ok {
 			if asked[q.TaskID], err = e.askedOf(ctx, q.TaskID); err != nil {
