@@ -54,6 +54,24 @@ const (
 	QABrokenLayout  = "broken_layout"
 	QAConsoleError  = "console_error"
 	QAFlow          = "flow"
+	// QAServerError is a staging page's 5xx, its own status or one its
+	// console shows (staging QA alone: detectServerError): P1, and it blocks.
+	QAServerError = "server_error"
+	// QACheckFailed is an acceptance check a staging walk's row says FAIL
+	// (a bug of qa-bugs.json, never a verdict's defect).
+	QACheckFailed = "check_failed"
+)
+
+// The results of a staging verdict's row (QARow.Result), and the causes of
+// a BLOCKED one (QARow.Cause): the walk's own harness (a sign-in that
+// expired, a selector, the tool), or the app (a page that would not load, a
+// state the app does not let the walker reach).
+const (
+	QARowPass    = "PASS"
+	QARowFail    = "FAIL"
+	QARowBlocked = "BLOCKED"
+	QACauseHarn  = "harness"
+	QACauseApp   = "app"
 )
 
 // The outcomes of a QA run: clean, defects (one blocks), unavailable (no
@@ -72,7 +90,9 @@ const (
 // version (QAVerdictVersion), the copy's head it walked, the pages it
 // captured, its defects, the states it could not reach (Blocked) and the
 // acceptance checks no page shows (NotShown). Base, URL and Walker are the
-// factory's to fill.
+// factory's to fill. A staging walk's verdict (staging_qa.go) adds Rows, one
+// per acceptance check, which decide with the factory's own checks of the
+// pages; its Summary is the walker's word, read and never trusted.
 type QAVerdict struct {
 	Version  int          `json:"version"`
 	Head     string       `json:"head"`
@@ -83,6 +103,19 @@ type QAVerdict struct {
 	Defects  []QADefect   `json:"defects"`
 	Blocked  []QABlocked  `json:"blocked"`
 	NotShown []QANotShown `json:"not_shown"`
+	Rows     []QARow      `json:"rows,omitempty"`
+	Summary  string       `json:"summary,omitempty"`
+}
+
+// QARow is a staging walk's result of one acceptance check: its id, PASS,
+// FAIL or BLOCKED, the cause of a BLOCKED one (harness or app), the page
+// that shows it ("" for none) and why, in the walker's words.
+type QARow struct {
+	Check  string `json:"check"`
+	Result string `json:"result"`
+	Cause  string `json:"cause,omitempty"`
+	Page   string `json:"page,omitempty"`
+	Why    string `json:"why,omitempty"`
 }
 
 // QAPage is one page the walker captured: its id (P1), the path it loaded,
@@ -169,12 +202,19 @@ type QAProbe struct {
 
 // qaWant is what a verdict is checked against: the copy's head, the run's
 // probe nonce, the copy's port, the most pages, and the acceptance checks'
-// ids, each of which a page, a blocked step or a not_shown entry covers.
+// ids, each of which a page, a blocked step or a not_shown entry covers. A
+// staging walk's names the env (Env) and its host (Host) in place of the
+// port: every probe is an https:// page on that host, and each acceptance
+// check has one row (QARow).
 type qaWant struct {
 	Head, Nonce    string
 	Port, MaxPages int
 	Checks         []string
+	Env, Host      string
 }
+
+// staging reports whether w checks a staging walk's verdict.
+func (w qaWant) staging() bool { return w.Host != "" }
 
 // Who found a defect.
 const (
@@ -195,10 +235,40 @@ const (
 // qaClasses are the classes a verdict may name; qaBlockingClasses block
 // whatever their severity and whoever found them.
 var (
-	qaClasses         = []string{QAEscapedMarkup, QARawI18nKey, QAErrorPage, QABrokenLayout, QAConsoleError, QAFlow}
-	qaBlockingClasses = []string{QAEscapedMarkup, QARawI18nKey, QAErrorPage}
+	qaClasses         = []string{QAEscapedMarkup, QARawI18nKey, QAErrorPage, QABrokenLayout, QAConsoleError, QAFlow, QAServerError}
+	qaBlockingClasses = []string{QAEscapedMarkup, QARawI18nKey, QAErrorPage, QAServerError}
 	qaSeverities      = []string{"P1", "P2", "P3"}
 )
+
+// qaConsole5xx is a console line of a response with a 5xx status (Chrome's
+// "Failed to load resource: the server responded with a status of 502").
+var qaConsole5xx = regexp.MustCompile(`(?i)\bstatus(?: code)?(?: of)? 5[0-9]{2}\b`)
+
+// detectServerError is staging QA's server_error find on page (P1, at most
+// one): its probe's status of 500 or more, else a console line that shows
+// a 5xx response. A shared staging can answer a 5xx because another deploy
+// runs (the disturbed rule, staging_qa.go), never a local server.
+func detectServerError(page QAPage, p QAProbe, console []string) []QADefect {
+	title, quote := "", ""
+	switch {
+	case p.Status >= 500:
+		title = "a server error (status " + strconv.Itoa(p.Status) + ")"
+	default:
+		for _, line := range console {
+			if qaConsole5xx.MatchString(line) {
+				title, quote = "a server error in the console", qaClip(line)
+				break
+			}
+		}
+	}
+	if title == "" {
+		return nil
+	}
+	d := QADefect{ID: page.ID + ":" + QAServerError, Class: QAServerError, Severity: "P1", Page: page.ID, Title: title, Quote: quote,
+		Source: qaSourceFactory}
+	d.Fingerprint = qaFingerprint(d, page.Path)
+	return []QADefect{d}
+}
 
 // qaPageClasses are the classes the factory's detectors judge a whole page
 // by: a walker's defect of one of them on a page where the factory found
@@ -514,8 +584,11 @@ func qaWord(s string) string {
 // folder; each defect with an id of its own, a known class and severity,
 // on one of the pages; and each acceptance check of want covered by a
 // page, a blocked step or a not_shown entry. The walker's defects come back
-// as the factory keeps them (walkerDefect). A problem's file is
-// <runRel>/verdict.json.
+// as the factory keeps them (walkerDefect). A staging walk's verdict
+// (want.Host set) is at the head the walk is for, its probes on the env's
+// host over https, at least one page and one row, and its rows cover each
+// acceptance check (checkQARows) in place of the pages' checks. A
+// problem's file is <runRel>/verdict.json.
 func readQAVerdict(taskDir, runRel string, since time.Time, want qaWant) (QAVerdict, *endProblem) {
 	file := path.Join(filepath.ToSlash(runRel), qaVerdictFile)
 	bad := func(format string, a ...any) (QAVerdict, *endProblem) {
@@ -532,7 +605,10 @@ func readQAVerdict(taskDir, runRel string, since time.Time, want qaWant) (QAVerd
 	if v.Version != QAVerdictVersion {
 		return bad("version %d: the factory reads version %d only", v.Version, QAVerdictVersion)
 	}
-	if v.Head != want.Head {
+	switch {
+	case v.Head != want.Head && want.staging():
+		return bad("head %s is not the head %s this walk is for: write the head the prompt names", qaWord(v.Head), want.Head)
+	case v.Head != want.Head:
 		return bad("head %s is not the copy's HEAD %s: write the copy's git rev-parse HEAD", qaWord(v.Head), want.Head)
 	}
 	runPath := filepath.Join(taskDir, filepath.FromSlash(runRel))
@@ -561,10 +637,64 @@ func readQAVerdict(taskDir, runRel string, since time.Time, want qaWant) (QAVerd
 		ids[d.ID] = true
 		v.Defects[i] = walkerDefect(d, pages[d.Page])
 	}
+	if want.staging() {
+		switch { // a pass the factory never checked is none: its host, its 5xx and its pages' finds need a page
+		case len(v.Pages) == 0:
+			return bad("no page: save the pages that show each check (shot, probe, console) and list them in pages")
+		case len(v.Rows) == 0:
+			return bad("no row: give each acceptance check a row, PASS, FAIL or BLOCKED (with no acceptance checks, a row per change you walked)")
+		}
+		if why := checkQARows(v.Rows, pages, want.Checks); why != "" {
+			return bad("%s", why)
+		}
+		return v, nil
+	}
 	if missing := uncoveredQAChecks(v, want.Checks); len(missing) > 0 {
 		return bad("acceptance check %s is in no page's checks, no blocked step and no not_shown entry", strings.Join(missing, ", "))
 	}
 	return v, nil
+}
+
+// checkQARows is what is wrong with a staging verdict's rows ("" for
+// nothing): pages maps its page ids to their paths, checks are the
+// acceptance checks' ids. Each row names a known check once, a result of
+// PASS, FAIL or BLOCKED, a cause of harness or app for a BLOCKED one alone,
+// and a page of the verdict (a PASS or FAIL row always: the page that shows
+// it, which the factory checks; a BLOCKED one may name none); each check
+// has its row.
+func checkQARows(rows []QARow, pages map[string]string, checks []string) string {
+	seen := map[string]bool{}
+	for _, r := range rows {
+		_, onPage := pages[r.Page]
+		switch {
+		case r.Check == "" || seen[r.Check]:
+			return "row " + qaWord(r.Check) + ": its check is empty or has two rows: give each acceptance check one row"
+		case len(checks) > 0 && !slices.Contains(checks, r.Check):
+			return "row " + qaWord(r.Check) + ": not an acceptance check of the task"
+		case r.Result != QARowPass && r.Result != QARowFail && r.Result != QARowBlocked:
+			return "row " + qaWord(r.Check) + ": result " + qaWord(r.Result) + " is not PASS, FAIL or BLOCKED"
+		case r.Result == QARowBlocked && r.Cause != QACauseHarn && r.Cause != QACauseApp:
+			return "row " + qaWord(r.Check) + ": a BLOCKED row's cause is harness or app, not " + qaWord(r.Cause)
+		case r.Result != QARowBlocked && r.Cause != "":
+			return "row " + qaWord(r.Check) + ": only a BLOCKED row has a cause"
+		case r.Result != QARowBlocked && !onPage:
+			return "row " + qaWord(r.Check) + ": a " + r.Result + " row names the page that shows it: page " + qaWord(r.Page) +
+				" is not the id of one of its pages"
+		case r.Page != "" && !onPage:
+			return "row " + qaWord(r.Check) + ": page " + qaWord(r.Page) + " is not the id of one of its pages"
+		}
+		seen[r.Check] = true
+	}
+	var missing []string
+	for _, c := range checks {
+		if !seen[c] {
+			missing = append(missing, c)
+		}
+	}
+	if len(missing) > 0 {
+		return "acceptance check " + strings.Join(missing, ", ") + " has no row: give each check a row, PASS, FAIL or BLOCKED"
+	}
+	return ""
 }
 
 // checkQAPage is what is wrong with page pg of a verdict ("" for nothing);
@@ -604,7 +734,11 @@ func checkQAPage(runPath string, pg QAPage, want qaWant, seen map[string]string)
 	case probe.Error != "":
 		return "probe " + qaWord(pg.Probe) + " says the probe failed in the page: evaluate it again once the page has loaded"
 	}
-	if !qaOnServer(probe.URL, want.Port) {
+	switch {
+	case want.staging() && !qaOnHost(probe.URL, want.Host):
+		return fmt.Sprintf("probe %s shows a page at %s, which is not on %s's own host %s over https: leave it out",
+			qaWord(pg.Probe), qaURLHost(probe.URL), want.Env, want.Host)
+	case !want.staging() && !qaOnServer(probe.URL, want.Port):
 		return fmt.Sprintf("probe %s shows a page at %s, which is not on the copy's own server (port %d on this Mac): "+
 			"leave it out", qaWord(pg.Probe), qaURLHost(probe.URL), want.Port)
 	}
@@ -624,6 +758,16 @@ func qaOnServer(raw string, port int) bool {
 		return false
 	}
 	return config.LocalHost(u.Hostname()) && u.Port() == strconv.Itoa(port)
+}
+
+// qaOnHost reports whether raw is a page of a staging env whose host is
+// host: https, that host exactly (case aside), no other port than 443.
+func qaOnHost(raw, host string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" {
+		return false
+	}
+	return strings.EqualFold(u.Hostname(), host) && (u.Port() == "" || u.Port() == "443")
 }
 
 // qaURLHost is the host and port of URL raw, never its path or query, as

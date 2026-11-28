@@ -678,6 +678,7 @@ func (e *Engine) stopFix(ctx context.Context, pr PRRef) (string, error) {
 	delete(e.fixNotes, w.ID)
 	e.dropCompaction(w.ID)
 	e.dropParent(w)        // fix_parent.go: a merge of the parent off the loop stops with it, quietly
+	e.dropQAFix(w)         // fix_qa.go: a QA fix still queued stops with it
 	e.stopFixRound(ctx, w) // fix_local.go: no local round runs on in a checkout let go
 	released := e.releaseFix(ctx, w, "", "its fix loop was stopped")
 	e.liftStartTrouble(ctx, w, false) // fix_start_trouble.go: a wait's attention lifts at the loop's end

@@ -584,10 +584,16 @@ func (s *screen) task(v *taskView) (tui.FactoryRow, tui.FactoryCards, int) {
 		row.Frees = s.frees(v)
 	}
 	row.Stagings = stagingCellsOf(s.cfg, s.stagings, t, cmp.Or(v.link.Number, t.PRNumber), s.down)
+	var qa stagingQARecord // staging_qa.go: each env's staging QA, in its cell and a line of the card
+	if t.State == registry.TaskPublished && len(row.Stagings) > 0 {
+		qa = readStagingQA(s.l.FactoryTaskDir(t.ID))
+		row.Stagings = withStagingQA(row.Stagings, s.cfg, t, qa)
+	}
 	row.JiraStatus = jiraStatusOf(s.tracking, t, s.down)
 	row.Help = s.help(v, row)
 	cards := tui.FactoryCards{Task: s.taskCard(v, row)}
 	cards.Task.Stagings, cards.Task.JiraStatus, cards.Task.JiraPlan = row.Stagings, row.JiraStatus, jiraPlanOf(s.cfg, s.plans, t)
+	cards.Task.StagingQA = stagingQALines(s.cfg, t, qa)
 	switch {
 	case s.onQuestions(v): // the task's own questions win the slot
 		cards.Question = s.questionCard(v)

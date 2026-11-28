@@ -386,7 +386,13 @@ databases = [
 #   [[factory.repo.staging]]               # staging environments: a branch the factory merges into after your approval
 #   name = "alpha"
 #   branch = "staging-alpha"
-#   qa = "qa"                              # the skill that tests it ("" = no QA)
+#   qa = "qa"                              # staging QA on with url and sign_in (the walker reads this skill for page
+#                                          # conventions and data only; "" = no QA); without them QA stays off here
+#   url = "https://alpha.example.com"      # the env on the open internet, never this machine; the walk's one host
+#   sign_in = ["~/bin/qa-sign-in", "alpha"]  # signs the factory's browser in, outside any pane, with no shell;
+#                                          # it reads the QA account's secret itself (security, secret-tool, a 0600 file)
+#   settle = "15m"                         # waits this long after a deployment before QA walks (default 15m, at most 2h)
+#   data = "a QA site named after the task, made in the UI"   # one line: the test data the walker makes
 #
 #   [[factory.repo.staging]]
 #   name = "beta"
@@ -401,7 +407,8 @@ databases = [
 # [factory]                                # a few keys you may set (the rest, with their meaning, are in config.defaults.toml)
 # max_active = 3                           # tasks with live agents or a held copy at once
 # browser = "/Applications/Chromium.app/Contents/MacOS/Chromium"   # the headless Chrome of QA (default: Google
-#                                          # Chrome, else Chromium, in /Applications)
+#                                          # Chrome, else Chromium, in /Applications; on Linux the first of
+#                                          # google-chrome, google-chrome-stable, chromium, chromium-browser on the PATH)
 # sensitive = ["Gemfile.lock", ".github/workflows/**", "config/**", "db/schema.rb"]   # files the ready card flags
 # provisional_lone_answer = false          # every question waits for your answer (default true: coding starts on the
 #                                          # recommended answer of a lone question after a batch you answered)

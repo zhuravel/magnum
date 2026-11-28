@@ -815,6 +815,23 @@ func (p *factoryPainter) stageCell(c StagingCell, form factoryForm) cell {
 		if ascii {
 			text = pick("QA fail", "QA x")
 		}
+		if c.Count != "" { // the bugs staging QA found
+			text += " " + c.Count
+		}
+	case "qa-wait":
+		text = "QA …"
+		if ascii {
+			text = "QA ..."
+		}
+	case "qa-skip":
+		text, style = pick("QA skipped", "QA –"), p.st.Dim
+		if ascii {
+			text = pick("QA skipped", "QA -")
+		}
+	case "qa-accepted":
+		text, style = pick("QA accepted", "QA acc"), p.st.Warn
+	case "qa-you":
+		text, style = "QA !", p.st.Warn
 	case "latest":
 		text, style = "latest", p.st.OK
 	default:

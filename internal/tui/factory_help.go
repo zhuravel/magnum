@@ -37,6 +37,7 @@ var factoryWords = [][2]string{
 	{"deploying", "the PR's head is on the staging branch, the server not on it yet"},
 	{"outdated", "an older commit of the PR is on that staging server, its head is not"},
 	{"– and ?", "nothing of the PR on that staging server; ? its status could not be read"},
+	{"QA, QA ✓, QA ✗ 2", "the factory's staging QA of the live head there: walking, passed, or 2 bugs (QA … waits to walk, QA – skipped by you, QA ! needs you); the task card's STAGING QA line says why"},
 	{"WAITED", "how long it has waited on this"},
 	{"planning deploy 0:14", "first in WAITS ON, wherever the cursor is: your E (P, c, enter on a recap) asks magnum's daemon for its plan, so long; sending fix 0:02 a y's request on its way"},
 	{"deploy plan ready · E then y", "a plan waits for your y: its key on its row asks it again (the chips count them: 1 plan waits for your y)"},

@@ -183,6 +183,17 @@ type PromptData struct {
 	// merge whose checks failed (its commit), with StackFailed what failed.
 	StackKey, StackBranch, StackSHA, StackName, StackPlan string
 	StackMerged, StackFailed                              string
+	// The staging walker's turn (StagingQAPrompt, staging_qa.go), each ""
+	// in any other: StagingEnv, StagingURL and StagingHead are the env, its
+	// URL and the PR's head the walk is for; StagingSite the QA site, named
+	// after the task, the walker makes its data in; StagingData and
+	// StagingSkill the env's data and qa; StagingNotes the verdict of the walk
+	// before, whose harness rows a walk again avoids ("" for a first walk);
+	// StagingLocal the task's last local QA result (qa-summary.json, "" for
+	// none). QARun, QACDP, QASession, QAProbe, QAVerdict, QAChanged,
+	// QAMaxPages and QAMaxShots are the walk's, as the local walker's are.
+	StagingEnv, StagingURL, StagingHead, StagingSite      string
+	StagingData, StagingSkill, StagingNotes, StagingLocal string
 	// Recommend and Recommendations are, in the turn that forms the
 	// recommendations of the local review's product questions
 	// (RecommendPrompt), the questions it gets and the file it writes, in
@@ -2350,6 +2361,9 @@ func (e *Engine) promptData(ctx context.Context, t registry.Task, st config.Fact
 	if st.Prompt == RecommendPrompt { // recommend.go
 		d.Recommend, d.Recommendations = in(recommendInFile), in(recommendOutFile)
 	}
+	if st.Prompt == StagingQAPrompt { // staging_qa.go: the walk in flight
+		e.stagingPromptData(&d, t, dir)
+	}
 	if st.Prompt == AnswerPrompt { // past.go
 		d.PastQuestions, d.PastAnswers, d.PastDecisions = in(pastInFile), in(pastCorpusFile), in(pastOutFile)
 	}
@@ -2661,6 +2675,7 @@ func fixerCheckData() []any {
 		DBLockCommand: agents.DBLockLine("magnum", "/factory/copies/fix1", config.FactoryFixerRole), FixReplyCommand: "magnum fix-reply",
 		SkillPath: "/magnum/factory-skill/abc/SKILL.md", FixSyncCommand: "magnum fix-sync", PushCommand: agents.PushLine("magnum", "", "master"),
 		FixerLogin: "fixer-app[bot]", NoFindings: true, OwnPR: true, MergeOnly: true, CIOnly: true, CIFile: dir + "/ci-failures.json",
+		QAOnly: true, QAFile: dir + "/" + QABugsFile, QAEnv: "void",
 		ConflictBase: "master", ConflictSHA: sha, ConflictPaths: []string{"app/models/credit.rb"}, ConflictFiles: 1,
 		MergedBase: "master", MergedSHA: sha,
 		NotesParts: agents.NotesParts{Path: dir + "/notes.md", Bytes: 10, Lines: 2, Parts: []agents.NotesPart{{From: 1, To: 2, Command: "sed -n '1,2p' notes.md"}}}}
@@ -2688,7 +2703,10 @@ func checkData(role config.Role) PromptData {
 		QAMaxShots: 30, Changed: "question 1 of revision 2 (asked by fx-critic)", LastFix: true, BaseRef: "origin/master",
 		StackKey: "PR-2", StackBranch: "factory-below", StackSHA: "abc1234abcde", StackName: "PR-2's head abc1234abcde",
 		StackPlan: "/factory/tasks/2/" + reportFile, StackMerged: "def5678abcde", StackFailed: "the factory's proof: spec/models/credit_spec.rb fails",
-		Recommend: dir + "/" + recommendInFile, Recommendations: dir + "/" + recommendOutFile}
+		Recommend: dir + "/" + recommendInFile, Recommendations: dir + "/" + recommendOutFile,
+		StagingEnv: "void", StagingURL: "https://void.example.com", StagingHead: "abc1234abcde", StagingSite: "magnum-qa-pr-1",
+		StagingData: "a QA site named after the task", StagingSkill: "example:qa", StagingNotes: dir + "/staging-qa/void/1-abc1234/verdict.json",
+		StagingLocal: dir + "/" + qaSummaryFile}
 }
 
 // lostAnswered reports whether role r of attempt a has a lost or a loop
