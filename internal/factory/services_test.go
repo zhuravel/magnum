@@ -191,12 +191,15 @@ func TestAFixClaimOnARepositoryWhoseMySQLIsDownWaitsAndStartsWhenItAnswers(t *te
 // still said MySQL answers. One fresh probe decides: it is down, so the
 // claim waits under the hold, which starts now, with no failed start and
 // no backoff; the loop's start words name the service (fixed words), and it
-// starts once MySQL answers.
+// starts once MySQL answers. The check said up for both services the shop
+// needs, its Redis too: a service with no answer yet would hold the claim
+// for its first check (serviceHold) unless its probe, which the fix's tick
+// starts off the loop, happened to answer before the claim looked.
 func TestAFixClaimThatMeetsARefusalWhileTheCheckSaidUpWaits(t *testing.T) {
 	r := newServiceRig(t)
 	r.fixes.handOver(shopPR)
 	r.minute()
-	r.check.Check(r.ctx, mysqlService) // a probe that answers: the check says up (other work asked for it)
+	r.check.Check(r.ctx, mysqlService, redisService) // probes that answer: the check says up (other work asked for them)
 	r.check.Wait()
 	r.clock.Add(30 * time.Second)
 	r.mysql(true)

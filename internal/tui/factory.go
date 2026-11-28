@@ -875,7 +875,9 @@ func (m *factoryModel) rebindReady() tea.Cmd {
 }
 
 // cardGone leaves a decision card the factory no longer shows (the task
-// moved on), unless the action that moved it is still in flight, and the
+// moved on; the card of a ready card's answers from your past answers, which
+// o opened, is gone once the factory lists none of them, questionSrc),
+// unless the action that moved it is still in flight, and the
 // card of your PR once its row left home; a question about it is taken
 // down: a plan's is held again (factoryBar.cancel), and dropHeld, right
 // after, drops it with its words when its row or its PR is gone; any other
@@ -888,7 +890,7 @@ func (m *factoryModel) cardGone() tea.Cmd {
 	gone := false
 	switch m.view {
 	case fvQuestion, fvRecap:
-		gone = (!ok || cards.Question == nil) && m.q.changed == nil
+		gone = (!ok || m.questionSrc() == nil) && m.q.changed == nil
 	case fvReady:
 		gone = !ok || cards.Ready == nil
 	case fvTask:

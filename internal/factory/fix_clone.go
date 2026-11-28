@@ -306,13 +306,15 @@ func (e *Engine) cloneRetry(run *claimRun, f cloneFailed) (*claimWait, error) {
 
 // cloneWhat is the clone PR work w's claim makes or waits for, in its
 // words ("no clone of example/shop yet: the factory clones it into …");
-// "" when it neither clones nor waits for a clone.
+// "" when it neither clones nor waits for a clone. A claim the engine still
+// keeps is read whether its goroutine runs or ended since, as
+// claimWaitKind reads it.
 func (e *Engine) cloneWhat(w registry.PRWork) string {
 	e.claimMu.Lock()
 	defer e.claimMu.Unlock()
 	run, wait := e.fixClaims[w.ID], e.fixWaits[w.ID]
 	switch {
-	case run != nil && !run.ended():
+	case run != nil:
 		if what := run.cloning.Load(); what != nil {
 			return *what
 		}

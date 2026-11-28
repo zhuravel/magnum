@@ -111,10 +111,15 @@ func TestAReleaseDebtWaitsAtAStartUntilTheFirstAnswer(t *testing.T) {
 // (fixwork.StartWaitHold, "the factory holds new fixers for now"), never on
 // a service that does not answer (StartWaitService), whose words on GitHub
 // would be false before the first check; once MySQL and Redis answer, the
-// claim goes on.
+// claim goes on. Before the start the check knew both services' answers,
+// so the loop's first wait is its checkout's alone: with none yet, its
+// first minute would wait for the first checks too, unless the probes its
+// tick starts off the loop happened to answer before the claim looked.
 func TestALoopsStartWaitOnAnUnknownServiceIsTheFactorysHold(t *testing.T) {
 	r := newServiceRig(t)
 	r.fixes.handOver(shopPR)
+	r.check.Check(r.ctx, mysqlService, redisService) // probes that answer: the check says up (other work asked for them)
+	r.check.Wait()
 	r.busyClaims(true) // the loop starts, and waits for a checkout
 	w := r.queueFix(shopPR, headA)
 	r.minute()

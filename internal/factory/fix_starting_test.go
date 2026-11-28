@@ -1,8 +1,10 @@
 package factory
 
 import (
+	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fixwork"
@@ -153,4 +155,72 @@ func TestALoopWhoseFirstClaimWaitsForTheShellsPATHSaysSo(t *testing.T) {
 	if why, _ := r.startWaitOf(w.ID); why != fixwork.StartWaitHold {
 		t.Fatalf("under the drain the loop record says %q, want the factory's hold", why)
 	}
+}
+
+// A claim whose goroutine ended before the loop reads why it waits (the
+// next call takes its result) is still the claim the loop waits on, as
+// while it runs: a first claim prepares the checkout, one that clones
+// names its clone, and a retry after the wait for magnum's clone waits for
+// the clone, whose start trouble names magnum's clone, never a checkout
+// that is not free. Under load a retry's claim answered before
+// claimWaitKind read it, and the loop said its checkout was not free (the
+// flake of TestALoopWaitsToStartWhileMagnumClonesItsRepository). Mutant: a
+// claim read as the loop's only while its goroutine runs (run.ended()).
+func TestAClaimThatEndedBeforeTheLoopReadsItIsStillTheLoopsWait(t *testing.T) {
+	// ended is the loop's claim of PR work id with its goroutine ended before
+	// the loop reads why it waits, as under load: the wait's kind, and the
+	// clone it names.
+	ended := func(r *settleRig, id int64) (kind, clone string) {
+		t.Helper()
+		w := r.work(id)
+		_, err := r.e.claimFix(r.ctx, w)
+		if !errors.Is(err, ErrHeld) {
+			t.Fatalf("claimFix = %v, want the wait of the claim it began", err)
+		}
+		r.e.waitBackground()
+		return r.e.claimWaitKind(w, err), r.e.cloneWhat(w)
+	}
+	busy := noCopy{what: "all 2 busy"}
+	t.Run("a first claim", func(t *testing.T) {
+		r := newSettleRig(t)
+		r.fixes.handOver(shopPR)
+		r.failingClaimsWith(busy)
+		w := r.queueFix(shopPR, headA)
+		if kind, _ := ended(r, w.ID); kind != fixwork.StartWaitPreparing {
+			t.Fatalf("the loop waits to start for %q, want its claim's preparing", kind)
+		}
+	})
+	t.Run("a first claim that clones", func(t *testing.T) {
+		r := newSettleRig(t)
+		r.fixes.handOver(shopPR)
+		r.failingClaimsWith(busy)
+		r.copies.mu.Lock()
+		r.copies.fix.cloning = cloningAt
+		r.copies.mu.Unlock()
+		w := r.queueFix(shopPR, headA)
+		if kind, clone := ended(r, w.ID); kind != fixwork.StartWaitClone || clone != cloningAt {
+			t.Fatalf("the loop waits to start for %q, naming %q: want the clone, %q", kind, clone, cloningAt)
+		}
+	})
+	t.Run("a retry after magnum's clone", func(t *testing.T) {
+		r := newSettleRig(t)
+		r.fixes.handOver(shopPR)
+		magnums := "no clone of example/shop yet: magnum clones it into /clones/shop now"
+		r.failingClaimsWith(noCopy{what: magnums, clone: &cloneTarget{path: "/clones/shop"}})
+		w := r.queueFix(shopPR, headA)
+		r.fixTick() // the first claim, and its wait for magnum's clone
+		if why, _ := r.startWaitOf(w.ID); why != fixwork.StartWaitClone {
+			t.Fatalf("the loop waits to start for %q, want the clone", why)
+		}
+		r.clock.Add(time.Hour)
+		kind, clone := ended(r, w.ID)
+		if kind != fixwork.StartWaitClone || clone != magnums {
+			t.Fatalf("the retry's loop waits to start for %q, naming %q: want magnum's clone", kind, clone)
+		}
+		r.e.startWait(r.ctx, r.work(w.ID), kind) // as startTurn says it
+		want := "the fix loop has waited 1 hour to start (" + magnums + ")"
+		if evs := r.eventsWith("fix.cannot_start", want); len(evs) != 1 {
+			t.Fatalf("fix.cannot_start %+v, want one naming magnum's clone", r.events(0, "fix.cannot_start"))
+		}
+	})
 }
