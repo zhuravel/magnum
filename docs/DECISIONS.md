@@ -36658,6 +36658,19 @@ skill versions); people add theirs to the sections before it, at the end of the 
     first: `TestThePastTopicIsAProcessPhraseNotALoneWord`, a table of process questions that keep their topic and
     product questions that read as "" (the review's three among them; today's classifier failed 12 rows; mutants:
     today's word lists, bare `toggle` back, and phrases without `pastEnd`).
+  - *A replay tells the answerer's answers from yours* (finding 7). The slice's entry said magnum's read of the
+    factory registry "selects its columns by name and needs nothing"; it selected neither `answered_by` nor
+    `cite_id`, so when `magnum eval add` rebuilt `answers.md` for a local round (`factoryread.LocalTask.AnswersAt`,
+    `registry.AnswersMarkdown`), an answer from your past answers read as your own word. `answeredQuestions` now
+    reads both, and `answerHistories` each history row's `answered_by`; `AnswersAt` takes who gave the answer that
+    stood at the round's start, so an answer you overrode after the round began reads as the answerer's, as the
+    round read it, and one you overrode before as yours. A replay names its source as `the operator's answer to
+    another question` (it reads no cited question's place; the factory's own `answers.md` names it). A factory
+    registry from before its migration 0012 (the factory daemon not yet reinstalled on this build) has neither
+    column: the read checks the tables' columns (`tableColumns`, now on the read's transaction too) and takes every
+    answer as yours, never an error. Tests, failing first: `TestLocalReviewTellsTheAnswerersAnswersFromTheOperators`
+    (mutant: today's columns) and `TestLocalReviewReadsARegistryThatKeepsNoAnswerer` (mutant: the columns selected
+    without the check) in internal/factoryread.
 
 ## Learned rules
 

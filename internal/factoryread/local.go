@@ -38,10 +38,12 @@ type LocalTask struct {
 // LocalQuestion is one of a task's answered questions: its row, with the
 // fields answers.md renders (registry.AnswersMarkdown: its revision,
 // position, text, options, recommendation, answer, who raised it, when it
-// was first answered and whether its answer takes the recommendation), and
-// every answer it had (History, question_answers, oldest first). A row from
-// before the registry kept them has none: its one answer is the one given
-// when it was answered.
+// was first answered, whether its answer takes the recommendation, and who
+// gave the answer that stands with the answer it cited: AnsweredBy and
+// CiteID, the factory's answerer from your past answers), and every answer
+// it had (History, question_answers, oldest first, each with who gave it).
+// A row from before the registry kept them has none: its one answer is the
+// one given when it was answered.
 type LocalQuestion struct {
 	registry.Question
 	History []registry.AnswerEdit
@@ -49,15 +51,17 @@ type LocalQuestion struct {
 
 // AnswersAt are t's questions as they stood at at (a round's start), by
 // revision and position, for registry.AnswersMarkdown: each one answered
-// before at, with its newest answer before at and whether that answer
-// takes the recommendation (as the factory decides it: the recommended
-// label, spaces trimmed). left counts the answers given at at or later,
-// first answers and revisions alike, which are not there.
+// before at, with its newest answer before at, who gave that answer (the
+// answerer's from your past answers reads as its own, which answers.md
+// says, though you overrode it since) and whether it takes the
+// recommendation (as the factory decides it: the recommended label, spaces
+// trimmed). left counts the answers given at at or later, first answers and
+// revisions alike, which are not there.
 func (t LocalTask) AnswersAt(at time.Time) (qs []registry.Question, left int) {
 	for _, lq := range t.Questions {
 		history := lq.History
 		if len(history) == 0 {
-			history = []registry.AnswerEdit{{Answer: lq.Answer, At: lq.Answered}}
+			history = []registry.AnswerEdit{{Answer: lq.Answer, By: lq.AnsweredBy, At: lq.Answered}}
 		}
 		q, stood := lq.Question, false
 		for _, e := range history {
@@ -70,7 +74,7 @@ func (t LocalTask) AnswersAt(at time.Time) (qs []registry.Question, left int) {
 			} else {
 				q.Answer, q.TookRecommendation = lq.Answer, lq.TookRecommendation
 			}
-			stood = true
+			q.AnsweredBy, stood = e.By, true
 		}
 		if stood {
 			qs = append(qs, q)
@@ -246,10 +250,25 @@ func roundsBegun(ctx context.Context, tx *sql.Tx, taskID int64, rounds []LocalRo
 }
 
 // answeredQuestions are task taskID's answered questions, by revision and
-// position, each with every answer it had, oldest first.
+// position, each with who gave the answer that stands and the answer it
+// cited (answered_by, cite_id: the factory's answerer, from your past
+// answers) and every answer it had, oldest first, each with who gave it. A
+// registry from before the factory kept who answered (its migration 0012)
+// reads every answer as yours, with no cite.
 func answeredQuestions(ctx context.Context, tx *sql.Tx, taskID int64) ([]LocalQuestion, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id, revision, idx, text, options_json, recommended, answer, raised_by, answered_at, took_recommendation
-FROM questions WHERE task_id = ? AND state = 'answered' ORDER BY revision, idx`, taskID)
+	cols, err := tableColumns(ctx, tx, "questions")
+	if err != nil {
+		return nil, err
+	}
+	by, cite := "''", "0"
+	if cols["answered_by"] {
+		by = "answered_by"
+	}
+	if cols["cite_id"] {
+		cite = "cite_id"
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id, revision, idx, text, options_json, recommended, answer, raised_by, answered_at, took_recommendation, `+ //nolint:gosec // G202: column names or literals, never input
+		by+`, `+cite+` FROM questions WHERE task_id = ? AND state = 'answered' ORDER BY revision, idx`, taskID)
 	if err != nil {
 		return nil, err
 	}
@@ -260,7 +279,7 @@ FROM questions WHERE task_id = ? AND state = 'answered' ORDER BY revision, idx`,
 		var options string
 		var at sql.NullString
 		if err := rows.Scan(&q.ID, &q.Revision, &q.Index, &q.Text, &options, &q.Recommended, &q.Answer, &q.RaisedBy, &at,
-			&q.TookRecommendation); err != nil {
+			&q.TookRecommendation, &q.AnsweredBy, &q.CiteID); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(options), &q.Options); err != nil {
@@ -283,10 +302,19 @@ FROM questions WHERE task_id = ? AND state = 'answered' ORDER BY revision, idx`,
 }
 
 // answerHistories adds to each of qs every answer it had (question_answers),
-// oldest first.
+// oldest first, with who gave it (yours in a registry that does not keep
+// it).
 func answerHistories(ctx context.Context, tx *sql.Tx, taskID int64, qs []LocalQuestion) error {
-	rows, err := tx.QueryContext(ctx, `SELECT a.question_id, a.answer, a.at FROM question_answers a JOIN questions q ON q.id = a.question_id
-WHERE q.task_id = ? AND q.state = 'answered' ORDER BY a.id`, taskID)
+	cols, err := tableColumns(ctx, tx, "question_answers")
+	if err != nil {
+		return err
+	}
+	by := "''"
+	if cols["answered_by"] {
+		by = "a.answered_by"
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT a.question_id, a.answer, `+by+`, a.at FROM question_answers a JOIN questions q ON q.id = a.question_id `+ //nolint:gosec // G202: a column name or a literal, never input
+		`WHERE q.task_id = ? AND q.state = 'answered' ORDER BY a.id`, taskID)
 	if err != nil {
 		return err
 	}
@@ -299,7 +327,7 @@ WHERE q.task_id = ? AND q.state = 'answered' ORDER BY a.id`, taskID)
 		var id int64
 		var e registry.AnswerEdit
 		var at string
-		if err := rows.Scan(&id, &e.Answer, &at); err != nil {
+		if err := rows.Scan(&id, &e.Answer, &e.By, &at); err != nil {
 			return err
 		}
 		if e.At, err = time.Parse(time.RFC3339Nano, at); err != nil {
