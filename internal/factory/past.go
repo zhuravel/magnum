@@ -984,32 +984,69 @@ func neverWords(texts ...string) string {
 	return ""
 }
 
-// pastTopics are the process topics another task's answer may settle,
-// each with the regexps a question's own words must all match.
+// pastEnd is where most process phrases must end: at the question's end or
+// a mark, or before a word that goes on with the same decision (or, and,
+// first, too, instead, before, after, needed, required, for it or this),
+// so that the words inside a longer noun ("one PR page", "a flag icon", "a
+// separate PR comment") are no phrase.
+const pastEnd = `(?:\s*[?.,;:!)]|\s*$|\s+(?:or|and|first|too|instead|before|after|needed|required|for (?:it|this|that|the change|the fix))\b)`
+
+// topicPhrase is a process phrase as pastTopics match it: core, case aside,
+// from a word's start; with end, it ends where the decision does (pastEnd).
+func topicPhrase(core string, end bool) *regexp.Regexp {
+	if end {
+		core += pastEnd
+	}
+	return regexp.MustCompile(`(?i)\b` + core)
+}
+
+// pastTopics are the process topics another task's answer may settle, each
+// with its phrases, any of which a question's own words must hold. They are
+// phrases, never lone words: a product question may name a PR, a toggle or
+// a ticket ("Should the toggle on the settings page default to on?", "Does
+// the new banner follow the ticket mockup?") without asking how the change
+// ships, and a product question is settled only by an answer of its own task.
+// A phrase missed leaves the question to you (or to an answer of this task).
 var pastTopics = []struct {
-	name string
-	all  []*regexp.Regexp
+	name    string
+	phrases []*regexp.Regexp
 }{
-	{"pr-count", []*regexp.Regexp{regexp.MustCompile(`(?i)\b(prs?|pull requests?)\b`),
-		regexp.MustCompile(`(?i)\b(how many|one|two|single|separate|split|stack(ed)?|several|multiple)\b`)}},
-	{"flag-first", []*regexp.Regexp{regexp.MustCompile(`(?i)\b(feature[ -]?flags?|behind a flag|flag(ged)? first|toggles?)\b`)}},
-	{"adr", []*regexp.Regexp{regexp.MustCompile(`(?i)\b(adrs?|architecture decision records?)\b`)}},
-	{"ticket-scope", []*regexp.Regexp{regexp.MustCompile(`(?i)\b(tickets?|jira issues?)\b`),
-		regexp.MustCompile(`(?i)\b(separate|follow[- ]?up|another|new|own|same|this one)\b`)}},
+	{"pr-count", []*regexp.Regexp{
+		topicPhrase(`how many (?:prs|pull requests)(?:\s*\?|\s+(?:should|does|do|will|would|must|can)\s+(?:\S+\s+){0,4}?(?:ship|split|go|land|take|need|be)\b)`, false),
+		topicPhrase(`(?:one|a single|single) (?:pr|pull request) or\b`, false),
+		topicPhrase(`(?:ship|ships|go|goes|land|lands|split|splits)\b(?:\s+\S+){0,3}?\s+(?:as|in|into|across) `+
+			`(?:one|a single|two|three|several|multiple|stacked|smaller) (?:prs?|pull requests?)`, true),
+		topicPhrase(`(?:a |its own )?separate (?:prs?|pull requests?)`, true),
+		topicPhrase(`its own (?:pr|pull request)`, true),
+		topicPhrase(`stacked (?:prs|pull requests)`, true),
+	}},
+	{"flag-first", []*regexp.Regexp{
+		topicPhrase(`(?:behind|under) (?:a|the|its own) (?:feature[ -]?)?(?:flag|toggle)`, true),
+		topicPhrase(`(?:a|its own) feature[ -]?(?:flag|toggle)`, true),
+		topicPhrase(`(?:feature[ -]?)?flag(?:ged)? first`, true),
+	}},
+	{"adr", []*regexp.Regexp{topicPhrase(`(?:an|the|its own|a new) (?:adr|architecture decision record)`, true)}},
+	{"ticket-scope", []*regexp.Regexp{
+		topicPhrase(`(?:a separate|another|a follow[- ]?up|a new|its own) (?:ticket|jira issue)`, true),
+		topicPhrase(`(?:in|within|part of) (?:this|the same) (?:ticket|jira issue)`, true),
+		topicPhrase(`(?:this|the) ticket'?s scope\b`, false),
+		topicPhrase(`scope of (?:this|the) (?:ticket|jira issue)\b`, false),
+	}},
 }
 
 // pastTopic is the process topic of a question's text (pr-count,
 // flag-first, adr, ticket-scope), "" for a product question: one that
-// matches none, or more than one.
+// holds no topic's phrase, or phrases of more than one.
 func pastTopic(text string) string {
 	topic := ""
 	for _, p := range pastTopics {
-		if !slices.ContainsFunc(p.all, func(re *regexp.Regexp) bool { return !re.MatchString(text) }) {
-			if topic != "" {
-				return ""
-			}
-			topic = p.name
+		if !slices.ContainsFunc(p.phrases, func(re *regexp.Regexp) bool { return re.MatchString(text) }) {
+			continue
 		}
+		if topic != "" {
+			return ""
+		}
+		topic = p.name
 	}
 	return topic
 }

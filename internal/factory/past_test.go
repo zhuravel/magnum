@@ -978,6 +978,49 @@ func TestWhatTheAnswererLeavesOpenGoesOnAsBefore(t *testing.T) {
 	}
 }
 
+// A process topic is a phrase of the question's own words, never a lone
+// word: a product question that only uses the words (a toggle, a ticket's
+// mockup, a PR page) is a product question, "", which only an answer of its
+// own task settles; so is one of two topics. The process questions the
+// factory's tasks repeat keep their topic.
+func TestThePastTopicIsAProcessPhraseNotALoneWord(t *testing.T) {
+	for text, want := range map[string]string{
+		// Process questions.
+		"How many PRs should the reminder ship as?":                          "pr-count",
+		"Should the export ship as one PR or several?":                       "pr-count",
+		"Should the old export ship as one PR?":                              "pr-count",
+		"Should the change be split into two PRs?":                           "pr-count",
+		"Should the export's spec go in a separate PR?":                      "pr-count",
+		"Should the change ship behind a feature flag first?":                "flag-first",
+		"Does the change need a feature flag?":                               "flag-first",
+		"Should the new page be flagged first?":                              "flag-first",
+		"Does the change need an ADR?":                                       "adr",
+		"Should the plan write an ADR for this?":                             "adr",
+		"Should the coupon fix go in a separate ticket?":                     "ticket-scope",
+		"Should the old export be fixed in this ticket, or a follow-up one?": "ticket-scope",
+		"Is the export in the scope of this ticket?":                         "ticket-scope",
+		// Product questions (the review's three first).
+		"Should the toggle on the settings page default to on?":        "",
+		"Does the new banner follow the ticket mockup or the old one?": "",
+		"Should the reminder link to one PR page for every merchant?":  "",
+		"Does the dashboard show how many PRs each merchant opened?":   "",
+		"Should the bot post one PR comment or two?":                   "",
+		"Does the feature flag page list archived flags?":              "",
+		"Should the banner hide behind a flag icon?":                   "",
+		"Should the new ticket form ask for an email?":                 "",
+		"Should the report show the ADR by month?":                     "",
+		"Should the export flag first-time buyers?":                    "",
+		"Should the summary go in a separate PR comment?":              "",
+		"Does the reminder skip merchants whose plan is paused?":       "",
+		// Two topics at once.
+		"Should the change ship behind a feature flag, in one PR or two?": "",
+	} {
+		if got := pastTopic(text); got != want {
+			t.Errorf("%q: topic %q, want %q", text, got, want)
+		}
+	}
+}
+
 // The never-list reads the question again after the turn: one you asked of
 // someone while the answerer read it stays with whom you asked, whatever
 // the answerer decided.

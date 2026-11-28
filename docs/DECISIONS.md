@@ -36639,6 +36639,25 @@ skill versions); people add theirs to the sections before it, at the end of the 
     option means reaches `past-questions.json` redacted; mutant: `beginPast` without `execx.Redact`) and
     `TestAnOverrideIsNeverAnAsk` (`ask:rev-ann` as an override, which the CLI's `--text` can send, is refused, the
     answer from your past answers stands and nobody is asked; mutant: the refusal cut in `overrideRequest`).
+  - *A process topic is a phrase* (finding 6). `pastTopic` matched lone words: a PR or pull request with one, two,
+    separate…; a ticket with new, same, own…; a bare toggle. So product questions read as process ones ("Should the
+    toggle on the settings page default to on?" as `flag-first`, "Does the new banner follow the ticket mockup…" as
+    `ticket-scope`, "…link to one PR page…" as `pr-count`), and both the Go check and the answerer's topic let
+    another task's answer settle them, against your decision 5; only the answerer's own judgement stood in the way.
+    Each topic is now a list of phrases, any one of which the question's text holds (`topicPhrase`): `pr-count` how
+    many PRs it ships, splits or goes as, one PR or…, ships, goes, lands or splits as or into one, two, several,
+    stacked… PRs, a separate PR, its own PR, stacked PRs; `flag-first` behind or under a flag or toggle, a feature
+    flag or toggle, a feature flag (or flagged) first; `adr` an, the or a new ADR; `ticket-scope` a separate, another,
+    a follow-up, a new or its own ticket, in or part of this or the same ticket, this ticket's scope, the scope of
+    this ticket. Most must end where the decision does (`pastEnd`: the question's end, a mark, or or, and, first,
+    too, instead, before, after, needed, required, for it or this), so the same words inside a longer noun (one PR
+    page, a flag icon, a separate PR comment, a new ticket form) are none; bare `toggle` is gone. A question with
+    phrases of two topics is still a product question. The rule errs toward asking you: a process question in other
+    words gets no topic, and only an answer of its own task can settle it. Rejected: a model's call on the topic (the
+    check in Go is the point, and the answerer already judges whether an answer decides the question). Test, failing
+    first: `TestThePastTopicIsAProcessPhraseNotALoneWord`, a table of process questions that keep their topic and
+    product questions that read as "" (the review's three among them; today's classifier failed 12 rows; mutants:
+    today's word lists, bare `toggle` back, and phrases without `pastEnd`).
 
 ## Learned rules
 
