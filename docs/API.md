@@ -18474,6 +18474,11 @@ const ReadyWait = "ready to push"
     push (card 2): PR-12345 a title"): the stats find the card's wait by these
     words, whatever the kind names the stage that draws it.
 
+const RecentPendingMax = 500
+    RecentPendingMax bounds the pending requests one RecentRequests read
+    returns, the oldest first: the daemon answers them within a tick and expires
+    the rest after 30 minutes, so only a daemon down for long holds this many.
+
 const RoleIntake = "intake"
     RoleIntake is the Role of the input that starts a task: the words it was
     started with, whether they are recorded as its text (a prompt, a key alone)
@@ -19359,6 +19364,16 @@ func (r *Registry) RecentEvents(ctx context.Context, limit int, kinds ...string)
     RecentEvents returns the newest limit events of the given kinds, of every
     task and of the daemon itself, newest first (limit <= 0: all). No kind is no
     event.
+
+func (r *Registry) RecentRequests(ctx context.Context, n int, skip ...string) ([]Request, error)
+    RecentRequests returns every pending request (up to RecentPendingMax) and
+    the newest n requests by id, whatever their state, oldest first, leaving the
+    kinds of skip out of both (the screens' own focus reports and previews):
+    what the factory screen reads of the daemon's requests each frame.
+    One read, bounded by its two parts: the pending ones by the partial index
+    requests_pending (its WHERE in the query's words, so the planner takes it),
+    the newest by the primary key read backwards, never by handled_at, which has
+    no index.
 
 func (r *Registry) RecommendQuestion(ctx context.Context, id int64, option int, why string) (ok bool, err error)
     RecommendQuestion gives question id, while it is open and recommends
@@ -38210,6 +38225,11 @@ const NotesUnusedRounds = 20
     NotesUnusedRounds is how many judge rounds a harness file must have existed
     for, with no recorded use, to be a curation candidate.
 
+const RecentPendingMax = 500
+    RecentPendingMax bounds the pending requests one RecentRequests read
+    returns, the oldest first: a daemon answers them within a tick, so only one
+    that is down for long holds this many.
+
 const RequiredWorkflowPrefix = "workflow:"
     RequiredWorkflowPrefix marks a required check naming a whole GitHub Actions
     workflow ("workflow:CI"), as config.RequiredWorkflowPrefix does for [[repo]]
@@ -40648,6 +40668,14 @@ func (s *Store) Prune(ctx context.Context, keepEvents, keepRequests time.Duratio
     like any other; a sequence that did run again would repeat its steps, which
     package steps already requires to be idempotent. Superseded generations are
     pruned by age as before.
+
+func (s *Store) RecentRequests(ctx context.Context, n int, skip ...string) ([]Request, error)
+    RecentRequests returns every pending request (up to RecentPendingMax) and
+    the newest n requests by id, whatever their state, oldest first, leaving the
+    kinds of skip out of both: what the factory screen reads of the daemon's
+    requests each frame. One read, bounded by its two parts: the pending ones by
+    the index on state (requests_state_created), the newest by the primary key
+    read backwards, never by handled_at, which has no index.
 
 func (s *Store) RecordFindings(ctx context.Context, runID string, prID int64, round int, fs []Finding) error
     RecordFindings replaces the findings recorded for runID with fs in one

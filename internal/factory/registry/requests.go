@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -77,6 +78,44 @@ func (r *Registry) PendingRequests(ctx context.Context, limit int) ([]Request, e
 	reqs, err := collect(rows, scanRequest)
 	if err != nil {
 		return nil, fmt.Errorf("pending requests: %w", err)
+	}
+	return reqs, nil
+}
+
+// RecentPendingMax bounds the pending requests one RecentRequests read
+// returns, the oldest first: the daemon answers them within a tick and
+// expires the rest after 30 minutes, so only a daemon down for long holds
+// this many.
+const RecentPendingMax = 500
+
+// RecentRequests returns every pending request (up to RecentPendingMax)
+// and the newest n requests by id, whatever their state, oldest first,
+// leaving the kinds of skip out of both (the screens' own focus reports
+// and previews): what the factory screen reads of the daemon's requests
+// each frame. One read, bounded by its two parts: the pending ones by the
+// partial index requests_pending (its WHERE in the query's words, so the
+// planner takes it), the newest by the primary key read backwards, never
+// by handled_at, which has no index.
+func (r *Registry) RecentRequests(ctx context.Context, n int, skip ...string) ([]Request, error) {
+	notIn, args := "", []any{}
+	if len(skip) > 0 {
+		notIn = " AND kind NOT IN (" + placeholders(len(skip)) + ")"
+		for _, k := range skip {
+			args = append(args, k)
+		}
+	}
+	q := "SELECT " + requestColumns + " FROM (SELECT " + requestColumns + " FROM requests WHERE state = '" + RequestPending + "'" + notIn +
+		fmt.Sprintf(" ORDER BY id LIMIT %d)", RecentPendingMax) +
+		" UNION SELECT " + requestColumns + " FROM (SELECT " + requestColumns + " FROM requests WHERE 1" + notIn +
+		" ORDER BY id DESC LIMIT ?) ORDER BY id"
+	all := append(append(slices.Clone(args), args...), max(n, 0))
+	rows, err := r.db.QueryContext(ctx, q, all...)
+	if err != nil {
+		return nil, fmt.Errorf("recent requests: %w", err)
+	}
+	reqs, err := collect(rows, scanRequest)
+	if err != nil {
+		return nil, fmt.Errorf("recent requests: %w", err)
 	}
 	return reqs, nil
 }
