@@ -646,6 +646,38 @@ func TestThreeMergesOfTheBaseInARowNeedYou(t *testing.T) {
 	}
 }
 
+// The cap's words count only the merges of what the task merges now (the
+// review of bf7ba5ae's note): "<A>'s head conflicted with <branch> 3 times
+// in a row" when the three were of A, of whichever heads; when the merges
+// before were of master or of another stack, the words say what they were.
+func TestTheCapsWordsSayWhatTheMergesInARowWere(t *testing.T) {
+	master := reworkRecord{Kind: reworkMergeBase, Base: "origin/master"}
+	ofA := func(sha string) reworkRecord {
+		return reworkRecord{Kind: reworkMergeBase, Base: "PR-1's head " + sha, Stack: 7}
+	}
+	other := reworkRecord{Kind: reworkMergeBase, Base: "PR-2's head ccc3333ccc33", Stack: 8}
+	for _, c := range []struct {
+		name   string
+		run    []reworkRecord
+		source string
+		want   string
+	}{
+		{"all of A", []reworkRecord{ofA("aaa1111aaa11"), ofA("bbb2222bbb22"), ofA("bbb2222bbb22")}, "PR-1's head",
+			"PR-1's head conflicted with b 3 times in a row, now in a.rb"},
+		{"all of master", []reworkRecord{master, master, master}, "origin/master",
+			"origin/master conflicted with b 3 times in a row, now in a.rb"},
+		{"master before A", []reworkRecord{master, master, master}, "PR-1's head",
+			"PR-1's head conflicts with b, now in a.rb, after 3 merges in a row the writer was sent for: origin/master 3 times"},
+		{"mixed", []reworkRecord{master, other, ofA("aaa1111aaa11"), master}, "origin/master",
+			"origin/master conflicts with b, now in a.rb, after 4 merges in a row the writer was sent for: origin/master 2 times, PR-2's head " +
+				"once and PR-1's head once"},
+	} {
+		if got := capRow(c.run, c.source, "b", "a.rb"); got != c.want {
+			t.Errorf("%s: capRow = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
 func TestAMasterConflictAtTheCardSendsTheWriterToMergeTheBase(t *testing.T) {
 	r := newReadyRig(t)
 	task, head := r.toConflict("PR-12384", nil)

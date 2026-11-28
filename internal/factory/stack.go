@@ -1015,10 +1015,15 @@ func (e *Engine) mergeTheStack(ctx context.Context, t registry.Task, stack int64
 	if _, ok := sameConflict(dir, target, conflicts); ok {
 		return needsYou{again + ": " + yours}
 	}
-	if n := mergesInARow(dir); n >= maxBaseMerges {
-		row := fmt.Sprintf("%s conflicted with %s %d times in a row, now in %s", name, t.Branch, n, files)
+	if run := mergeRun(dir); len(run) >= maxBaseMerges { // stage_ready.go: the cap counts every merge in a row; its words say what each was
+		source := mergeSource(reworkRecord{Base: name, Stack: stack})
+		if stack == 0 {
+			source = "origin/" + baseOf(e.cfgRepo(t))
+		}
+		row := capRow(run, source, t.Branch, files)
 		if len(conflicts) == 0 {
-			row = fmt.Sprintf("the writer merged into %s %d times in a row, and now %s", t.Branch, n, why)
+			what, _ := runWords(run)
+			row = fmt.Sprintf("the writer merged into %s %d times in a row (%s), and now %s", t.Branch, len(run), what, why)
 		}
 		return needsYou{row + ": " + yours}
 	}

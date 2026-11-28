@@ -107,9 +107,11 @@ func TestTheCapsMergeYouMakeByHandAfterAnUnstackKeepsBLinked(t *testing.T) {
 	writer := len(r.rt.promptsTo("fx-writer"))
 	r.stack(b, a)
 	r.run(6, func() bool { return r.reload(b.ID).State == registry.TaskNeedsYou })
-	if got := r.reload(b.ID); got.State != registry.TaskNeedsYou || !strings.Contains(got.WaitsWhat, "times in a row") ||
+	if got := r.reload(b.ID); got.State != registry.TaskNeedsYou || !strings.Contains(got.WaitsWhat, "PR-12664's head conflicts with "+b.Branch+
+		", now in app/credit.rb, after 3 merges in a row the writer was sent for: origin/master 3 times") ||
 		len(r.rt.promptsTo("fx-writer")) != writer {
-		t.Fatalf("B %s waits %q, want the cap's merge asked of you, no writer turn", got.State, got.WaitsWhat)
+		t.Fatalf("B %s waits %q, want the cap's merge asked of you, its words naming the merges of master, and no writer turn", got.State,
+			got.WaitsWhat)
 	}
 	r.gitOut(r.copyDir, "merge", "--quiet", "--no-commit", "--no-ff", aHead)
 	r.write(r.copyDir, "app/credit.rb", strings.Replace(creditRB, "    0\n", resolvedSum, 1))

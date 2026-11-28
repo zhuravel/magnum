@@ -863,10 +863,9 @@ func (e *Engine) mergeTheBase(ctx context.Context, t registry.Task, card ReadyCa
 			"merge it on %s in the copy and commit it, then `magnum factory retry %d`: the factory's checks run again at the new head "+
 			"before a new card; or drop the task", base, short(baseSHA), textx.Clip(strings.Join(conflicts, ", "), 200), prev.Card, t.Branch, t.ID)}
 	}
-	if n := mergesInARow(dir); n >= maxBaseMerges {
-		return needsYou{fmt.Sprintf("%s conflicted with %s %d times in a row, now in %s, each merge a fresh local review: merge it on %s "+
-			"in the copy and commit it, then `magnum factory retry %d`; or drop the task", base, t.Branch, n, textx.Clip(strings.Join(conflicts, ", "),
-			200), t.Branch, t.ID)}
+	if run := mergeRun(dir); len(run) >= maxBaseMerges {
+		return needsYou{fmt.Sprintf("%s, each merge a fresh local review: merge it on %s in the copy and commit it, then `magnum factory "+
+			"retry %d`; or drop the task", capRow(run, base, t.Branch, textx.Clip(strings.Join(conflicts, ", "), 200)), t.Branch, t.ID)}
 	}
 	rw := reworkRecord{Kind: reworkMergeBase, Base: base, BaseSHA: baseSHA, Conflicts: conflicts, Card: card.Revision, Head: t.HeadSHA,
 		At: e.now()}
@@ -878,22 +877,70 @@ func (e *Engine) mergeTheBase(ctx context.Context, t registry.Task, card ReadyCa
 // writer back for: the next conflict needs you.
 const maxBaseMerges = 3
 
-// mergesInARow counts the newest turns back from the card in dir (the ones
-// set aside, rework-<k>.json, newest first) that merged the base, up to the
-// first of another kind.
-func mergesInARow(dir string) int {
-	n := 0
+// mergeRun is the newest turns back from the card in dir (the ones set
+// aside, rework-<k>.json) that merged a base, in a row up to the newest of
+// another kind, oldest first: of the repository's base or of a stack's,
+// each its own (Stack, Base). The cap counts them all; its words say what
+// they merged (capRow).
+func mergeRun(dir string) []reworkRecord {
+	var run []reworkRecord
 	for k := 1; fsx.Exists(filepath.Join(dir, fmt.Sprintf("rework-%d.json", k))); k++ {
 		var rw reworkRecord
 		b, err := os.ReadFile(filepath.Join(dir, fmt.Sprintf("rework-%d.json", k)))
 		switch {
 		case err != nil, json.Unmarshal(b, &rw) != nil, rw.Kind != reworkMergeBase:
-			n = 0
+			run = nil
 		default:
-			n++
+			run = append(run, rw)
 		}
 	}
-	return n
+	return run
+}
+
+// mergeSource names what merge record rw merged: the repository's base
+// ("origin/master"), or a stack's task below ("PR-1's head").
+func mergeSource(rw reworkRecord) string {
+	if key, _, ok := strings.Cut(rw.Base, "'s head "); ok && rw.Stack > 0 {
+		return key + "'s head"
+	}
+	return rw.Base
+}
+
+// capRow is the cap's words for the merge of source (mergeSource's words)
+// into branch that needs you after the merges of run, conflicted in files:
+// "PR-1's head conflicted with <branch> 3 times in a row, now in a.rb" when
+// every merge of run was of source; else what they were ("PR-1's head
+// conflicts with <branch>, now in a.rb, after 3 merges in a row the writer
+// was sent for: origin/master 2 times and PR-2's head once").
+func capRow(run []reworkRecord, source, branch, files string) string {
+	if what, only := runWords(run); only != source {
+		return fmt.Sprintf("%s conflicts with %s, now in %s, after %d merges in a row the writer was sent for: %s", source, branch, files,
+			len(run), what)
+	}
+	return fmt.Sprintf("%s conflicted with %s %d times in a row, now in %s", source, branch, len(run), files)
+}
+
+// runWords say what the merges of run were, by what each merged, oldest
+// first ("origin/master 2 times and PR-1's head once"), and only is that
+// one source when they all merged it ("" when they did not).
+func runWords(run []reworkRecord) (what, only string) {
+	var sources []string
+	count := map[string]int{}
+	for _, rw := range run {
+		s := mergeSource(rw)
+		if count[s] == 0 {
+			sources = append(sources, s)
+		}
+		count[s]++
+	}
+	parts := make([]string, 0, len(sources))
+	for _, s := range sources {
+		parts = append(parts, s+" "+textx.Plural(count[s], "once", strconv.Itoa(count[s])+" times"))
+	}
+	if len(sources) == 1 {
+		only = sources[0]
+	}
+	return andList(parts), only
 }
 
 // headMoved sends task t, whose branch moved to head after the coding
