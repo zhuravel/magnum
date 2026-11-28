@@ -125,6 +125,9 @@ type fakeFactoryActions struct {
 	ciPlanErr error             // FixCIPlan's refusal, when set
 	fixErr    error             // Fix's failure, when set (the call is recorded all the same)
 	fixRefuse bool              // fixErr is the daemon's own answer: Fix says it was refused
+	// fixWithdrawn: Fix's request of magnum's comes back failed, withdrawn
+	// by the CLI itself (no daemon answered its wake-up), not refused.
+	fixWithdrawn bool
 	// planPending makes MergeParentPlan's and FixCIPlan's dry run one
 	// magnum's daemon has not answered within the wait: request 812, still
 	// pending, no question.
@@ -156,12 +159,17 @@ type fakeFactoryActions struct {
 
 	preview   func(text, repo string) (NewTaskForm, error)
 	answerErr error
-	decideErr error
-	rateErr   error
-	rateText  string                  // Rate's answer; empty: a default one
-	started   func(text, kind string) // the source learns of the new task
-	talks     []int64                 // the tasks Talk was asked for
-	talkErr   error                   // Talk's refusal, when set
+	// answerRefused: answerErr is the daemon's own answer, the batch's
+	// request answered failed (Refused); overrideErr is the factory's
+	// refusal of an override.
+	answerRefused bool
+	overrideErr   error
+	decideErr     error
+	rateErr       error
+	rateText      string                  // Rate's answer; empty: a default one
+	started       func(text, kind string) // the source learns of the new task
+	talks         []int64                 // the tasks Talk was asked for
+	talkErr       error                   // Talk's refusal, when set
 }
 
 func (a *fakeFactoryActions) Talk(_ context.Context, task int64) (ActionResult, error) {
@@ -207,7 +215,7 @@ func (a *fakeFactoryActions) Answer(_ context.Context, task int64, rev int, answ
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.answers = append(a.answers, factoryAnswerCall{task, rev, maps.Clone(answers), maps.Clone(needless)})
-	return ActionResult{Text: "PR-12345: 2 answers; it goes on"}, a.answerErr
+	return ActionResult{Text: "PR-12345: 2 answers; it goes on", Refused: a.answerErr != nil && a.answerRefused}, a.answerErr
 }
 
 func (a *fakeFactoryActions) Decide(_ context.Context, task int64, choice, reason, note string, bound ReadyBinding) (ActionResult, error) {
@@ -279,7 +287,11 @@ func (a *fakeFactoryActions) Fix(_ context.Context, ref string) (ActionResult, e
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.fixes = append(a.fixes, ref)
-	return ActionResult{Text: "fix queued for " + ref, Refused: a.fixErr != nil && a.fixRefuse}, a.fixErr
+	res := ActionResult{Text: "fix queued for " + ref, Refused: a.fixErr != nil && a.fixRefuse}
+	if a.fixWithdrawn { // the CLI failed magnum's request itself: no daemon answered its wake-up
+		res.Requests = []Request{{ID: 5, Kind: "fix", State: RequestFailed, Result: "no daemon answered, so nothing runs it"}}
+	}
+	return res, a.fixErr
 }
 
 func (a *fakeFactoryActions) FixOff(_ context.Context, ref string, off bool) (ActionResult, error) {
@@ -355,6 +367,9 @@ func (a *fakeFactoryActions) Override(_ context.Context, task int64, rev, idx in
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.overrides = append(a.overrides, fmt.Sprintf("%d %d.%d %s", task, rev, idx+1, answer))
+	if a.overrideErr != nil {
+		return ActionResult{Refused: true}, a.overrideErr // the factory daemon's own answer
+	}
 	return ActionResult{Text: "you overrode the answer; the judge amends the report, then the writer follows it"}, nil
 }
 

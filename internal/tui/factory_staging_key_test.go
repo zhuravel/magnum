@@ -23,8 +23,9 @@ func (a *fakeFactoryActions) StagingPlan(_ context.Context, ref string, envs []s
 	a.stagingPlans = append(a.stagingPlans, ref+" "+strings.Join(envs, ","))
 	if a.stagingPlanErr != nil {
 		res := ActionResult{Text: "dry run"}
-		if a.stagingRefused { // the daemon's own answer: its request failed
+		if a.stagingRefused { // the daemon's own answer: its request failed, which the CLI says
 			res.Requests = []Request{{ID: 9, Kind: "staging_deploy", State: RequestFailed, Result: a.stagingPlanErr.Error()}}
+			res.Refused = true
 		}
 		return res, a.stagingPlanErr
 	}

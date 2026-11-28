@@ -186,11 +186,10 @@ func failureMark(noun string, refused bool, at time.Time) rowMark {
 }
 
 // refusedBy reports whether a daemon refused the action res is the result
-// of: it says so (ActionResult.Refused, a factory request answered failed),
-// or a request of magnum's it sent was answered failed.
-func refusedBy(res ActionResult) bool {
-	return res.Refused || slices.ContainsFunc(res.Requests, func(q Request) bool { return q.State == RequestFailed })
-}
+// of: its result says so (ActionResult.Refused), never a request failed
+// alone, which the CLI itself fails when no daemon answered its wake-up
+// (the CLI leaves those out of Refused).
+func refusedBy(res ActionResult) bool { return res.Refused }
 
 // queuedMark is the mark of the action noun whose request id magnum's
 // daemon had not answered when the action ended.
