@@ -51,6 +51,17 @@ func (f *fakeMagnum) failFlags(err error) {
 	f.flagErr = err
 }
 
+// failFlagsOf makes every read of magnum's flags that asks for PR ref fail
+// with err (nil: it reads again), the other PRs' reads going on.
+func (f *fakeMagnum) failFlagsOf(ref PRRef, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.flagErrOf == nil {
+		f.flagErrOf = map[PRRef]error{}
+	}
+	f.flagErrOf[ref] = err
+}
+
 // refusedRound is a local round Codex refused: codex-judge's run
 // r-local-1, as the round's refusal names it.
 func refusedRound(evalrun.LocalCase) evalrun.LocalResult {

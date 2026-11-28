@@ -94,9 +94,11 @@ type fakeMagnum struct {
 	overruledAt time.Time
 	overruleErr error
 	// flags are the PRs' Codex flags CodexFlags reads (flag sets one),
-	// and flagErr fails that read (failFlags).
-	flags   map[PRRef]engine.CodexFlag
-	flagErr error
+	// and flagErr fails that read (failFlags); flagErrOf fails a read that
+	// asks for one of its PRs (failFlagsOf).
+	flags     map[PRRef]engine.CodexFlag
+	flagErr   error
+	flagErrOf map[PRRef]error
 	// onBusy, when set, runs at each Busy read, outside the lock: a test's
 	// way in between a local round's choice of roles and its start.
 	onBusy func()
@@ -107,6 +109,11 @@ func (f *fakeMagnum) CodexFlags(_ context.Context, refs []PRRef) (map[PRRef]engi
 	defer f.mu.Unlock()
 	if f.flagErr != nil {
 		return nil, f.flagErr
+	}
+	for _, r := range refs {
+		if err := f.flagErrOf[r]; err != nil {
+			return nil, err
+		}
 	}
 	out := map[PRRef]engine.CodexFlag{}
 	for _, r := range refs { // magnum's registry compares the repository's name case aside

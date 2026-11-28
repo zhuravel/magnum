@@ -705,6 +705,15 @@ func (e *Engine) startFixRound(ctx context.Context, w registry.PRWork, t fixerTu
 		e.fixNote(ctx, w, "local wait: codex flag unread", "the fix's local round waits: "+heldWords(off))
 		return
 	}
+	// codex_off.go: a PR the work is tied to through its tasks (a published
+	// stacked task's linked tasks') off a role's kind holds the round until
+	// the tick marks the task, which takes that kind off the PR's own work.
+	ref := PRRef{Repo: w.Repo, Number: w.Number}
+	linked, linkErr := e.linkedRefs(ctx, ref)
+	if why := e.linkedRoundOff(ctx, ref, linked, linkErr, roles); why != "" {
+		e.fixNote(ctx, w, "local wait: "+why, "the fix's local round waits: "+why)
+		return
+	}
 	what := e.fixRoundWait(ctx, roles)
 	drain := ""
 	if what != "" && e.drainsHeld() { // restart.go: a loop that waits on the drain holds none (DrainWait)
@@ -822,14 +831,21 @@ func (e *Engine) launchFixRound(ctx context.Context, w registry.PRWork, p localP
 	e.event(ctx, w.TaskID, "fix.local_round", registry.PhaseBegin, fmt.Sprintf("%s: round %d of %d of the fix's local review (cycle %d of the PR "+
 		"work, fix cycle %d) at %s: %s", key, round, fixLocalRounds, p.N, w.Cycle, short(p.Head), strings.Join(c.Roles, ", ")))
 	path := filepath.Join(e.workDir(w), reviewRoundFile(p.N))
+	ref := PRRef{Repo: w.Repo, Number: w.Number}
+	linked, linkErr := e.linkedRefs(ctx, ref) // codex_off.go: read on the loop; their flags are read again right before the panes start
 	e.bg.Go(func() {
 		defer close(r.done)
 		defer cancel()
 		defer release()
 		bg := context.Background()
 		// codex_off.go: the last check before its panes start, whatever started it: a kind off the PR's work since
-		// the round's start, or a flag that cannot be read for its Codex roles, and it writes nothing and runs again
-		if why := e.roundOff(rctx, w.Repo, w.Number, c.Roles); why != "" {
+		// the round's start, or off a PR the work is tied to through its tasks, or a flag that cannot be read for its
+		// Codex roles, and it writes nothing and runs again
+		why := e.roundOff(rctx, w.Repo, w.Number, c.Roles)
+		if why == "" {
+			why = e.linkedRoundOff(rctx, ref, linked, linkErr, c.Roles)
+		}
+		if why != "" {
 			r.drained = true
 			e.event(bg, w.TaskID, "fix.local_round", registry.PhaseFail, fmt.Sprintf("%s: round %d of the fix's local review does not start: %s; "+
 				"it runs again once it may", key, round, why))

@@ -384,38 +384,98 @@ func (e *Engine) localRoles(w *config.Watch, round int, off []string, second boo
 }
 
 // fixerOff says why the fixer role does not start on PR ref's work, its
-// kind off it (the flag's words), or what it waits for while that cannot be
-// read (hold); both "" when it may start. The asks of a fix, a CI fix, a
-// merge of the parent and autofix (fixWorkAskable) and a queued fix's start
-// (startFix) ask it before anything is queued or claimed.
+// kind off it or off a PR the work is tied to through its tasks
+// (linkedRefs), the flag's words, or what it waits for while that cannot be
+// read (hold, the PR's own first); both "" when it may start. The asks of
+// a fix, a CI fix, a merge of the parent and autofix (fixWorkAskable), a
+// queued fix's start (startFix) and the runtime's last check (fixerMay)
+// ask it before anything is queued, claimed or sent.
 func (e *Engine) fixerOff(ctx context.Context, ref PRRef, role config.Role) (why, hold string) {
-	o := e.prOffOf(ctx, ref)
-	switch kind := role.AgentKind(); {
-	case o.off(kind):
-		return e.refusal(o, role), ""
-	case o.held(kind):
-		return "", heldWords(o)
+	kind := role.AgentKind()
+	linked, err := e.linkedRefs(ctx, ref)
+	for _, r := range append([]PRRef{ref}, linked...) {
+		switch o := e.prOffOf(ctx, r); {
+		case o.off(kind):
+			return e.refusal(o, role), ""
+		case o.held(kind) && hold == "":
+			hold = heldWords(o)
+		}
 	}
-	return "", ""
+	if hold == "" && err != nil && kind == config.KindCodex {
+		hold = linkedUnread(ref, err)
+	}
+	return "", hold
+}
+
+// linkedRefs are the PRs the work on PR ref is tied to besides ref: the
+// PRs of each task tied to ref (registry.PRTasks: its pr_links row, its PR
+// work's task) and of every task a stack links such a task to (taskRefs),
+// each once. A published stacked task's PR holds the code of the tasks it
+// is linked to, so their flags keep Codex off its fixer and its fix rounds
+// at once, not only once the tick marks the task. A read that fails is
+// err, and the Codex work waits (linkedUnread).
+func (e *Engine) linkedRefs(ctx context.Context, ref PRRef) ([]PRRef, error) {
+	ts, err := e.reg.PRTasks(ctx, ref.Repo, ref.Number)
+	if err != nil {
+		return nil, err
+	}
+	same := func(a PRRef) func(PRRef) bool {
+		return func(b PRRef) bool { return a.Number == b.Number && strings.EqualFold(a.Repo, b.Repo) }
+	}
+	var out []PRRef
+	for _, t := range ts {
+		refs, err := e.taskRefs(ctx, t)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range refs {
+			if !same(ref)(r) && !slices.ContainsFunc(out, same(r)) {
+				out = append(out, r)
+			}
+		}
+	}
+	return out, nil
+}
+
+// linkedUnread is what Codex work on PR ref waits for while the PRs its
+// tasks are linked to cannot be read (linkedRefs failed with err).
+func linkedUnread(ref PRRef, err error) string {
+	return "whether Codex may work on the PRs linked to " + prLabel(ref) + " cannot be read (" +
+		textx.Clip(textx.FirstLine(scrub.Text(err.Error())), 200) + "): its Codex work waits until it can"
+}
+
+// linkedRoundOff is why a fix cycle's local round with roles on PR ref may
+// not run now for a PR the work is tied to through its tasks (refsOff over
+// linkedRefs; the PR's own is roundOff's), or of Codex while those cannot
+// be read (linkedUnread); "" when it may. refs and err are linkedRefs'
+// answer, read on the loop.
+func (e *Engine) linkedRoundOff(ctx context.Context, ref PRRef, refs []PRRef, err error, roles []string) string {
+	if err != nil {
+		if e.runsCodex(roles) {
+			return linkedUnread(ref, err)
+		}
+		return ""
+	}
+	return e.refsOff(ctx, refs, roles)
 }
 
 // fixerMay is the runtime's last check before the fixer of PR work work
 // starts, resumes, is compacted or gets a prompt (runtime.FixerGuard, which
 // New gives the runtime): nil when role may work on the PR, a
 // *runtime.WaitError while that cannot be read (the step waits, as for a
-// pause), and an error naming the flag when its kind is off the PR's work.
+// pause), and an error naming the flag when its kind is off the PR's work
+// or off a PR the work is tied to through its tasks (fixerOff).
 func (e *Engine) fixerMay(ctx context.Context, work int64, role config.Role) error {
 	w, err := e.reg.PRWorkByID(ctx, work)
 	if err != nil {
 		return &runtime.WaitError{Who: "codex flag", What: "the PR work's row cannot be read (" + textx.Clip(textx.FirstLine(err.Error()), 200) +
 			"): whether its fixer may work on the PR is not known"}
 	}
-	o := e.prOffOf(ctx, PRRef{Repo: w.Repo, Number: w.Number})
-	switch kind := role.AgentKind(); {
-	case o.off(kind):
-		return errors.New(e.refusal(o, role))
-	case o.held(kind):
-		return &runtime.WaitError{Who: "codex flag", What: heldWords(o)}
+	switch why, hold := e.fixerOff(ctx, PRRef{Repo: w.Repo, Number: w.Number}, role); {
+	case why != "":
+		return errors.New(why)
+	case hold != "":
+		return &runtime.WaitError{Who: "codex flag", What: hold}
 	}
 	return nil
 }
@@ -517,9 +577,10 @@ func (e *Engine) taskRoundOff(ctx context.Context, t registry.Task, roles []stri
 }
 
 // refsUnread is what Codex work of task t waits for while the PRs its work
-// is tied to cannot be read (taskRefs failed with err).
+// is tied to cannot be read (taskRefs failed with err: the factory's
+// registry, or a held.json on the way).
 func refsUnread(t registry.Task, err error) string {
-	return "whether Codex may work on the PRs of " + TaskKey(t) + " cannot be read (the factory's registry: " +
+	return "whether Codex may work on the PRs of " + TaskKey(t) + " cannot be read (" +
 		textx.Clip(textx.FirstLine(scrub.Text(err.Error())), 200) + "): its Codex work waits until it can"
 }
 
