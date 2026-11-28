@@ -1,0 +1,1251 @@
+package factory
+
+// Staging QA, slice 1 (the operator's design of 2026-11-26 and its
+// decisions; DECISIONS "Staging QA, slice 1"): a published task's PR is
+// walked on each staging environment of its repository whose QA is on
+// (config.FactoryStaging.QAOn), in the config's order, an env with `after`
+// once QA on that env passed, was accepted or skipped at the head. The
+// factory deploys nothing here: it walks a head already live on the env
+// (your E and y deploy it, or anyone's deploy), and it writes no staging
+// deploy request.
+//
+// A walk starts only on a settled head (stagingQAWait, each condition's
+// words the env's wait): the PR open in magnum's registry, no fix loop at
+// work on it, its CI green at the head, magnum's review of the head
+// leaving nothing open, the head itself in the env's newest successful
+// deployment (staging status latest, InTip the head; one not on the env has
+// the move "E deploys it"), and the env's settle (15 minutes by default)
+// past that deployment; one walk per env at a time across the tasks, and one
+// walk per task. An env whose head is not live says why in plain words,
+// with how old the env's newest deployment is ("void has recorded no
+// deployment since Nov 20"), and 90 minutes after the push it raises a flag,
+// once per head, while the wait goes on.
+//
+// The walk: the factory's own headless Chrome (Copies.StartBrowser, its
+// profile in the run's folder), signed in outside any pane by the env's
+// sign_in command (staging_qa_signin.go), then the staging walker
+// (config.FactoryStagingWalkerRole, factory-qa-staging.md) asked beside the
+// task's liaison (Runtime.Ask), with the browser's DevTools address, the
+// env's URL, the acceptance checks, the PR's files and the task's last local
+// QA run, and its denied tools widened by the env's sign_in command, its
+// file and the sign-in's output. Its verdict (qa_verdict.go: rows, the env's
+// host, the factory's probe) gets one nudge when the factory refuses it
+// (Runtime.AskAgain); the walk is capped at 50 minutes. The factory decides
+// (judgeWalk), from the rows and its own checks of the saved pages, never
+// the walker's summary: a FAIL row, a defect of a blocking class or of P1 or
+// P2, or a 5xx (server_error, P1) is a bug. A deployment of the env during
+// the walk (its newest successful deployment moved) disturbs the run: none
+// of its bugs is handed, and the env is walked once more after its next
+// settle; a second disturbed run waits on you. A walk blocked by its own
+// harness alone walks once more with its verdict as notes; then you. Bugs go
+// to the PR's fixer as a QA-only fix (fix_qa.go), at most stagingQAFixMax
+// per env per task; the fixer's push is a new head, which needs a new
+// deploy and a new walk. What needs you (bugs past the cap, a second
+// harness or disturbed run, a check the app blocked, a sign-in that failed,
+// a verdict refused after its nudge) raises one alert, and `magnum factory
+// retry <task> --staging <env>` walks again, with --accept-qa accepts the
+// bugs at the head (a new head blocks them again), with --skip ends the env
+// skipped.
+//
+// Everything is in staging-qa.json in the task's folder, so a restart keeps
+// it: a walk the daemon's stop cut (stopStagingWalks) or a crash left is
+// interrupted, counts toward nothing, and starts afresh. The screen draws
+// each env's state on the PR's row (its staging cell) and one line per env on
+// the task's card.
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/staging"
+	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/textx"
+	"github.com/zhuravel/magnum/internal/tui"
+)
+
+// StagingQAPrompt is the staging walker's prompt.
+const StagingQAPrompt = "factory-qa-staging.md"
+
+// stagingQAFile is staging QA's record in the task's folder.
+const stagingQAFile = "staging-qa.json"
+
+// The bounds of staging QA: a walk's cap, the flag of a head not live after
+// its push, the QA fixes per env and task, the version of the record.
+const (
+	stagingWalkCap   = 50 * time.Minute
+	stagingLiveFlag  = 90 * time.Minute
+	stagingQAFixMax  = 2
+	stagingQAVersion = 1
+)
+
+// The states of an env's staging QA (stagingQAEnv.State).
+const (
+	StagingQAWaiting  = "waiting"
+	StagingQAWalking  = "walking"
+	StagingQAPassed   = "passed"
+	StagingQABugs     = "bugs"
+	StagingQAAccepted = "accepted"
+	StagingQASkipped  = "skipped"
+	StagingQAYou      = "you"
+)
+
+// The outcomes of a walk (stagingQARun.Outcome).
+const (
+	walkPassed      = "passed"
+	walkBugs        = "bugs"
+	walkHarness     = "harness"
+	walkDisturbed   = "disturbed"
+	walkUnavailable = "unavailable"
+	walkInterrupted = "interrupted"
+)
+
+// The phases of a walk in flight (stagingWalk.phase): the sign-in off the
+// loop, the walker's ask off the loop, the walk itself.
+const (
+	phaseSignIn = "sign-in"
+	phaseAsk    = "ask"
+	phaseWalk   = "walk"
+)
+
+// stagingQARecord is staging-qa.json: each env's staging QA, by its name.
+type stagingQARecord struct {
+	Version int            `json:"version"`
+	Envs    []stagingQAEnv `json:"envs"`
+}
+
+// stagingQAEnv is one env's staging QA of the task's PR: the head its state
+// is at, the state and why (the wait's words), since when it stood, its
+// runs, the QA fixes handed (each at its head), the head you accepted its
+// bugs at, whether you skipped it, when you asked a walk again, the head
+// whose 90-minute flag went up, and the words of its last alert (one per
+// cause).
+type stagingQAEnv struct {
+	Env       string           `json:"env"`
+	Head      string           `json:"head,omitempty"`
+	State     string           `json:"state"`
+	Why       string           `json:"why,omitempty"`
+	Move      string           `json:"move,omitempty"`
+	Since     time.Time        `json:"since,omitzero"`
+	Runs      []stagingQARun   `json:"runs,omitempty"`
+	Fixes     []stagingQAFixed `json:"fixes,omitempty"`
+	Accepted  string           `json:"accepted,omitempty"`
+	Skipped   bool             `json:"skipped,omitempty"`
+	WalkAsked time.Time        `json:"walk_asked,omitzero"`
+	Flagged   string           `json:"flagged,omitempty"`
+	Alerted   string           `json:"alerted,omitempty"`
+}
+
+// stagingQAFixed is a QA fix staging QA handed the PR's fixer: the head and
+// the run whose bugs it fixes, and when.
+type stagingQAFixed struct {
+	Head string    `json:"head"`
+	Run  int       `json:"run"`
+	At   time.Time `json:"at"`
+}
+
+// stagingQARun is one walk: its number, the head, its folder in the task's
+// (staging-qa/<env>/<n>-<sha7>), the env's newest deployment at its start
+// (its tip and time: the disturbed rule), the browser's DevTools address,
+// the probe's nonce, why it walks again (harness, disturbed: "" for a first
+// walk), when it started, when its walker was asked, whether its verdict was
+// nudged (and the hash of the one refused), when it ended, how and why, what
+// cut an interrupted one, its rows' counts and its bugs.
+type stagingQARun struct {
+	N        int       `json:"n"`
+	Head     string    `json:"head"`
+	Dir      string    `json:"dir"`
+	Tip      string    `json:"tip,omitempty"`
+	TipAt    time.Time `json:"tip_at,omitzero"`
+	CDP      string    `json:"cdp,omitempty"`
+	Nonce    string    `json:"nonce"`
+	Again    string    `json:"again,omitempty"`
+	Started  time.Time `json:"started"`
+	Asked    time.Time `json:"asked,omitzero"`
+	Nudged   string    `json:"nudged,omitempty"`
+	Ended    time.Time `json:"ended,omitzero"`
+	Outcome  string    `json:"outcome,omitempty"`
+	Why      string    `json:"why,omitempty"`
+	Cut      string    `json:"cut,omitempty"`
+	Checks   int       `json:"checks,omitempty"`
+	Pass     int       `json:"pass,omitempty"`
+	Fail     int       `json:"fail,omitempty"`
+	Blocked  int       `json:"blocked,omitempty"`
+	Bugs     int       `json:"bugs,omitempty"`
+	BugsFile string    `json:"bugs_file,omitempty"`
+}
+
+// stagingBugs is qa-bugs.json in a run's folder: the env, the head, the run
+// and its bugs, which the QA fix hands the fixer.
+type stagingBugs struct {
+	Env  string       `json:"env"`
+	Head string       `json:"head"`
+	Run  int          `json:"run"`
+	Bugs []stagingBug `json:"bugs"`
+}
+
+// stagingBug is one bug of a walk: its class (a defect's, or check_failed
+// for a FAIL row), severity, acceptance check, the page's path and state,
+// its shot's path and a title (the walker's words, clipped and masked).
+type stagingBug struct {
+	Class    string `json:"class"`
+	Severity string `json:"severity"`
+	Check    string `json:"check,omitempty"`
+	Path     string `json:"path,omitempty"`
+	State    string `json:"state,omitempty"`
+	Shot     string `json:"shot,omitempty"`
+	Title    string `json:"title,omitempty"`
+}
+
+// stagingWalk is a walk in flight in the daemon's memory: its task, env,
+// repository and run, its phase, and the result of the phase's goroutine
+// (written before done closes).
+type stagingWalk struct {
+	task  int64
+	env   string
+	repo  string
+	n     int
+	phase string
+	done  chan struct{}
+	exit  int
+	err   error
+}
+
+func (w *stagingWalk) finished() bool {
+	select {
+	case <-w.done:
+		return true
+	default:
+		return false
+	}
+}
+
+// walkKey is task id's walk of env in the daemon's memory.
+func walkKey(id int64, env string) string { return strconv.FormatInt(id, 10) + "/" + env }
+
+// stagingRunDir is run n's folder at head on env, relative to the task's.
+func stagingRunDir(env string, n int, head string) string {
+	return fmt.Sprintf("staging-qa/%s/%d-%s", env, n, textx.ShortSHA(head))
+}
+
+// stagingBrowser is the factory's browser of task id's walk of env (its
+// copy name in Copies.StartBrowser: one per task and env).
+func stagingBrowser(id int64, env string) Copy {
+	return Copy{Name: "staging-" + strconv.FormatInt(id, 10) + "-" + env}
+}
+
+// stagingQASite is the QA site named after task t that the walker makes
+// its data in.
+func stagingQASite(t registry.Task) string {
+	return "magnum-qa-" + strings.ToLower(cmp.Or(t.JiraKey, "task-"+strconv.FormatInt(t.ID, 10)))
+}
+
+// readStagingQA reads staging-qa.json in task directory dir: none, or one
+// that does not read, is an empty record (written whole again).
+func readStagingQA(dir string) stagingQARecord {
+	b, err := os.ReadFile(filepath.Join(dir, stagingQAFile))
+	if err != nil {
+		return stagingQARecord{Version: stagingQAVersion}
+	}
+	var r stagingQARecord
+	if json.Unmarshal(b, &r) != nil {
+		return stagingQARecord{Version: stagingQAVersion}
+	}
+	r.Version = stagingQAVersion
+	return r
+}
+
+// env is r's entry of env name, made when it has none.
+func (r *stagingQARecord) env(name string) *stagingQAEnv {
+	for i := range r.Envs {
+		if r.Envs[i].Env == name {
+			return &r.Envs[i]
+		}
+	}
+	r.Envs = append(r.Envs, stagingQAEnv{Env: name, State: StagingQAWaiting})
+	return &r.Envs[len(r.Envs)-1]
+}
+
+// find is r's entry of env name, nil for none.
+func (r stagingQARecord) find(name string) *stagingQAEnv {
+	for i := range r.Envs {
+		if r.Envs[i].Env == name {
+			return &r.Envs[i]
+		}
+	}
+	return nil
+}
+
+// set makes the env's state state at head, for why (and the move it names);
+// Since moves only with the state or the head.
+func (v *stagingQAEnv) set(state, head, why, move string, now time.Time) {
+	if v.State != state || v.Head != head {
+		v.Since = now
+	}
+	v.State, v.Head, v.Why, v.Move = state, head, why, move
+}
+
+// inFlight is the env's run that has not ended, nil for none.
+func (v *stagingQAEnv) inFlight() *stagingQARun {
+	if n := len(v.Runs); n > 0 && v.Runs[n-1].Ended.IsZero() {
+		return &v.Runs[n-1]
+	}
+	return nil
+}
+
+// lastAt is the env's newest run at head that ended and was not
+// interrupted, nil for none; cut is the newest interrupted one after it.
+func (v *stagingQAEnv) lastAt(head string) (last, cut *stagingQARun) {
+	for i := len(v.Runs) - 1; i >= 0; i-- {
+		r := &v.Runs[i]
+		switch {
+		case r.Head != head || r.Ended.IsZero():
+		case r.Outcome == walkInterrupted:
+			if cut == nil { // the newest cut after the last that ended
+				cut = r
+			}
+		default:
+			return r, cut
+		}
+	}
+	return nil, cut
+}
+
+// fixAt reports whether a QA fix was handed for run n at head.
+func (v *stagingQAEnv) fixAt(head string, n int) bool {
+	return slices.ContainsFunc(v.Fixes, func(f stagingQAFixed) bool { return f.Head == head && f.Run == n })
+}
+
+// clears reports whether the env lets an env after it go on at head:
+// passed or accepted there, or skipped.
+func (v *stagingQAEnv) clears(head string) bool {
+	return v.Skipped || v.Head == head && (v.State == StagingQAPassed || v.State == StagingQAAccepted)
+}
+
+// stagingQAOn are repo's staging envs whose QA is on, in the config's order.
+func stagingQAOn(repo config.FactoryRepo) []config.FactoryStaging {
+	var out []config.FactoryStaging
+	for _, s := range repo.Staging {
+		if s.QAOn() {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// stagingQAPass is the tick's staging QA of the published tasks (see the
+// file's comment): refs are their PRs, states magnum's view of them, and
+// stagings their staging statuses this tick; mayStart says a walk may start
+// (herdr answers). A task's record is written only when it changed.
+func (e *Engine) stagingQAPass(ctx context.Context, tasks []registry.Task, refs map[int64]PRRef, states map[PRRef]PRState,
+	stagings map[int64]taskStaging, mayStart bool) {
+	if states == nil {
+		return
+	}
+	for _, t := range tasks {
+		ref, ok := refs[t.ID]
+		if !ok || t.State != registry.TaskPublished {
+			continue
+		}
+		repo, ok := e.cfg.FactoryRepo(t.Repo)
+		if !ok || len(stagingQAOn(repo)) == 0 {
+			continue
+		}
+		e.stagingQATask(ctx, t, ref, states[ref], stagings[t.ID], repo, mayStart)
+	}
+}
+
+// stagingQATask is stagingQAPass of task t, its PR ref as magnum tells it
+// (st) and its staging statuses ts.
+func (e *Engine) stagingQATask(ctx context.Context, t registry.Task, ref PRRef, st PRState, ts taskStaging, repo config.FactoryRepo,
+	mayStart bool) {
+	dir := e.d.Layout.FactoryTaskDir(t.ID)
+	f := readStagingQA(dir)
+	before, _ := json.Marshal(f)
+	for _, env := range stagingQAOn(repo) {
+		s, sok := envStatusOf(ts, env.Name)
+		e.stagingQAEnvStep(ctx, t, ref, st, s, sok, env, &f, mayStart)
+	}
+	if after, _ := json.Marshal(f); !bytes.Equal(after, before) {
+		if err := writeJSON(filepath.Join(dir, stagingQAFile), f); err != nil {
+			e.log.Warn("staging QA: write its record", "task", t.ID, "err", err)
+		}
+	}
+}
+
+// envStatusOf is env's status of ts, false when the tick read none.
+func envStatusOf(ts taskStaging, env string) (staging.EnvStatus, bool) {
+	for _, s := range ts.envs {
+		if s.Env.Name == env {
+			return s, true
+		}
+	}
+	return staging.EnvStatus{}, false
+}
+
+// stagingQAEnvStep is one tick of env's staging QA of task t (record f).
+func (e *Engine) stagingQAEnvStep(ctx context.Context, t registry.Task, ref PRRef, st PRState, s staging.EnvStatus, sok bool,
+	env config.FactoryStaging, f *stagingQARecord, mayStart bool) {
+	rec, now := f.env(env.Name), e.now()
+	head := st.Head
+	if run := rec.inFlight(); run != nil {
+		e.tendWalk(ctx, t, s, sok, env, rec, run)
+		return
+	}
+	switch {
+	case !st.Found || st.GHState != store.GHOpen || head == "":
+		rec.set(StagingQAWaiting, rec.Head, "magnum's registry has no open PR of the task's", "", now)
+		return
+	case rec.Skipped:
+		rec.set(StagingQASkipped, head, "skipped by you", "", now)
+		return
+	}
+	last, cut := rec.lastAt(head)
+	again := ""
+	if cut != nil {
+		again = cut.Again // a walk the daemon cut walks again as it was, uncounted
+	}
+	asked := last != nil && rec.WalkAsked.After(last.Started) // your retry walks again, with a walk's allowances
+	if last != nil && !asked {
+		switch {
+		case last.Outcome == walkPassed:
+			rec.set(StagingQAPassed, head, passedWords(*last), "", now)
+			return
+		case rec.Accepted == head: // your accept at this head: its bugs, or what it could not walk, pass
+			rec.set(StagingQAAccepted, head, last.Outcome+" at "+textx.ShortSHA(head)+" accepted by you", "", now)
+			return
+		case last.Outcome == walkBugs:
+			e.stagingQABugs(ctx, t, ref, env, rec, last)
+			return
+		case last.Outcome == walkHarness && last.Again != walkHarness:
+			again = walkHarness
+		case last.Outcome == walkDisturbed && last.Again != walkDisturbed:
+			again = walkDisturbed
+		default:
+			e.stagingQAYou(ctx, t, env, rec, head, last.Why)
+			return
+		}
+	}
+	if why, move := e.stagingQAWait(ctx, t, st, s, sok, env, f); why != "" {
+		e.stagingQAWaits(rec, head, why, move, stale(rec, head))
+		return
+	}
+	if !mayStart {
+		rec.set(StagingQAWaiting, head, "herdr does not answer: no walker starts", "", now)
+		return
+	}
+	e.beginWalk(ctx, t, st, s, env, rec, again)
+}
+
+// stale is the words of env rec's newest verdict at another head than
+// head, "" for none: a new head makes the verdict stale, and what you
+// accepted there blocks again.
+func stale(rec *stagingQAEnv, head string) string {
+	for _, r := range slices.Backward(rec.Runs) {
+		if r.Head == head {
+			return ""
+		}
+		if r.Ended.IsZero() || r.Outcome == walkInterrupted {
+			continue
+		}
+		w := "stale: " + r.Outcome + " at " + textx.ShortSHA(r.Head)
+		if rec.Accepted == r.Head {
+			w += " (accepted by you there)"
+		}
+		return w
+	}
+	return ""
+}
+
+// stagingQAWaits sets env rec's wait at head for why (and the move it
+// names), with an older head's verdict marked stale.
+func (e *Engine) stagingQAWaits(rec *stagingQAEnv, head, why, move, old string) {
+	if old != "" {
+		why = old + "; " + why
+	}
+	rec.set(StagingQAWaiting, head, why, move, e.now())
+}
+
+// passedWords are a run's words once it passed: "passed at abc1234 · 9/9
+// checks".
+func passedWords(r stagingQARun) string {
+	w := "passed at " + textx.ShortSHA(r.Head)
+	if r.Checks > 0 {
+		w += fmt.Sprintf(" · %d/%d checks", r.Pass, r.Checks)
+	}
+	return w
+}
+
+// stagingQAYou makes env rec need you at head for why, with one alert per
+// cause.
+func (e *Engine) stagingQAYou(ctx context.Context, t registry.Task, env config.FactoryStaging, rec *stagingQAEnv, head, why string) {
+	words := why + "; `magnum factory retry " + TaskKey(t) + " --staging " + env.Name + "` walks again, with --accept-qa accepts, with --skip skips"
+	rec.set(StagingQAYou, head, words, "", e.now())
+	if key := head + "|" + why; rec.Alerted != key {
+		rec.Alerted = key
+		e.alert(ctx, t.ID, TaskKey(t)+": you: QA on "+env.Name+": "+why)
+	}
+}
+
+// stagingQABugs is env rec's state after run last found bugs at its head
+// (one you accepted there is the caller's): handed to the fixer (k of
+// stagingQAFixMax); handed now (stagingQAFix, the QA-only fix), else its
+// refusal said, tried again at the next tick; or, past the cap, yours.
+func (e *Engine) stagingQABugs(ctx context.Context, t registry.Task, ref PRRef, env config.FactoryStaging, rec *stagingQAEnv, last *stagingQARun) {
+	head, now := last.Head, e.now()
+	bugs := plural(last.Bugs, "bug")
+	switch {
+	case rec.fixAt(head, last.N):
+		k := slices.IndexFunc(rec.Fixes, func(f stagingQAFixed) bool { return f.Head == head && f.Run == last.N }) + 1
+		rec.set(StagingQABugs, head, fmt.Sprintf("%s → fixer (%d of %d)", bugs, k, stagingQAFixMax), "", now)
+		return
+	case len(rec.Fixes) >= stagingQAFixMax:
+		e.stagingQAYou(ctx, t, env, rec, head, fmt.Sprintf("%s at %s after %d QA fixes on %s", bugs, textx.ShortSHA(head), stagingQAFixMax, env.Name))
+		return
+	}
+	hand := e.stagingQAFix
+	if hand == nil {
+		hand = e.queueQAFix
+	}
+	path := filepath.Join(e.d.Layout.FactoryTaskDir(t.ID), filepath.FromSlash(last.BugsFile))
+	if _, err := hand(ctx, t.ID, ref, env.Name, head, last.N, path); err != nil {
+		why := bugs + "; the QA fix is not handed: " + textx.Clip(textx.FirstLine(execx.Redact(err.Error())), 300)
+		if rec.Why != why {
+			e.event(ctx, t.ID, "staging_qa", registry.PhaseInfo, fmt.Sprintf("QA on %s, run %d at %s: the QA fix is not handed: %s", env.Name,
+				last.N, textx.ShortSHA(head), textx.Clip(textx.FirstLine(execx.Redact(err.Error())), 300)))
+		}
+		rec.set(StagingQABugs, head, why, "", now)
+		return
+	}
+	rec.Fixes = append(rec.Fixes, stagingQAFixed{Head: head, Run: last.N, At: now.UTC()})
+	e.event(ctx, t.ID, "staging_qa", registry.PhaseOK, fmt.Sprintf("QA on %s, run %d at %s: %s handed to the PR's fixer (QA fix %d of %d)",
+		env.Name, last.N, textx.ShortSHA(head), bugs, len(rec.Fixes), stagingQAFixMax))
+	rec.set(StagingQABugs, head, fmt.Sprintf("%s → fixer (%d of %d)", bugs, len(rec.Fixes), stagingQAFixMax), "", now)
+}
+
+// stagingQAWait is why env's walk at st's head does not start now, ""
+// when it may, and the move it names (E: the head is not on the env), in
+// the order the file's comment gives.
+func (e *Engine) stagingQAWait(ctx context.Context, t registry.Task, st PRState, s staging.EnvStatus, sok bool, env config.FactoryStaging,
+	f *stagingQARecord) (why, move string) {
+	head := st.Head
+	short := textx.ShortSHA(head)
+	if env.After != "" {
+		if a := f.find(env.After); a == nil || !a.clears(head) {
+			w := "waits for QA on " + env.After
+			if a != nil && a.Why != "" && a.Head == head {
+				w += " (" + a.Why + ")"
+			}
+			return w + "; skipping " + env.After + " lets it go on", ""
+		}
+	}
+	for _, o := range f.Envs {
+		if o.Env != env.Name && o.inFlight() != nil {
+			return "QA on " + o.Env + " walks first", ""
+		}
+	}
+	if why := e.settledWhy(ctx, t, st); why != "" {
+		return why, ""
+	}
+	if why, move := e.liveWhy(ctx, t, st, s, sok, env, f.env(env.Name)); why != "" {
+		return why, move
+	}
+	if at := s.DeployedAt.Add(env.SettleFor()); e.now().Before(at) {
+		return fmt.Sprintf("QA on %s starts at %s, once its deployment of %s settles (%s)", env.Name, clock(at), short, shortAge(env.SettleFor())), ""
+	}
+	if other := e.walkOn(ctx, t, env.Name); other != "" {
+		return other + "'s QA walks " + env.Name + ": one walk per environment at a time", ""
+	}
+	if who, what, ok := e.mayLaunch(); !ok {
+		return "the walk waits: " + cmp.Or(what, who), ""
+	}
+	return "", ""
+}
+
+// settledWhy is why st's head is not settled for QA, "" when it is: no
+// fix loop at work, CI green, magnum's review of the head clean, magnum's
+// row not needing you.
+func (e *Engine) settledWhy(ctx context.Context, t registry.Task, st PRState) string {
+	head := st.Head
+	short := textx.ShortSHA(head)
+	if st.Fixing || st.FixHeld != "" {
+		return "a fix loop works on the PR"
+	}
+	ref, err := e.prRefOf(ctx, t)
+	if err != nil {
+		return "the task's PR link cannot be read"
+	}
+	if w, err := e.reg.PRWorkOf(ctx, ref.Repo, ref.Number); err == nil &&
+		(registry.PRWorkBusy(w.Phase) || w.Phase == registry.PRWorkQueued || w.Phase == registry.PRWorkReviewing) {
+		return "a fix loop works on the PR (" + w.Phase + ")"
+	}
+	if st.CI == nil {
+		return "CI at " + short + " is not read yet"
+	}
+	switch state, name, _ := ciOf(st.CI); state {
+	case "failed":
+		return strings.TrimSpace("CI failed at " + short + ": " + name)
+	case "pending":
+		return "CI runs at " + short
+	case "stale":
+		return "CI of " + short + " is not read yet"
+	case "missing":
+		return name + " has not run at " + short
+	}
+	if st.Review == nil || st.Review.SHA != head {
+		return "magnum has not reviewed " + short + " yet"
+	}
+	if what, _, problems := outcomeOf(st); problems {
+		return "magnum's review leaves " + what
+	}
+	if st.State == store.PRNeedsAttention {
+		return "magnum's row of the PR needs you"
+	}
+	return ""
+}
+
+// liveWhy is why st's head is not live on env as status s tells it, ""
+// when it is (latest, the head itself in the tip), and the move it names.
+// A head the env has not taken in has the move E; a pushed one waits on the
+// env's CI and deployment, saying how old the env's newest deployment is,
+// with a flag raised once per head 90 minutes after the push (rec's
+// Flagged).
+func (e *Engine) liveWhy(ctx context.Context, t registry.Task, st PRState, s staging.EnvStatus, sok bool, env config.FactoryStaging,
+	rec *stagingQAEnv) (string, string) {
+	head, name := st.Head, env.Name
+	short := textx.ShortSHA(head)
+	const moveE = "E deploys it"
+	switch {
+	case !sok:
+		return name + "'s staging status is not read yet", ""
+	case s.State == staging.StateUnknown:
+		return name + "'s staging status is unknown: " + textx.Clip(textx.FirstLine(s.Why), 200), ""
+	case s.State == staging.StateNone:
+		return short + " is not on " + name + ": E deploys it to " + name + " for QA", moveE
+	case s.State == staging.StateOutdated:
+		return "an older head of the PR is on " + name + ", not " + short + ": E deploys it to " + name + " for QA", moveE
+	case s.State == staging.StateLatest && s.InTip == head && !s.DeployedAt.IsZero():
+		return "", ""
+	case s.State == staging.StateLatest && s.InTip == head:
+		return name + "'s deployment time is not read yet", ""
+	case s.State == staging.StateLatest:
+		return name + "'s status of " + short + " is not read yet", ""
+	}
+	why := ""
+	switch s.Detail {
+	case staging.DetailCIRunning:
+		why = name + "'s CI runs on the deploy of " + short
+	case staging.DetailCIFailedOurs:
+		why = name + "'s CI failed on the PR's merge"
+	case staging.DetailCIFailedNotOurs:
+		why = name + "'s CI failed on another change"
+	default:
+		why = name + " has recorded no deployment of " + short + " yet"
+	}
+	if !s.DeployedAt.IsZero() {
+		why += "; " + name + " has recorded no deployment since " + s.DeployedAt.Local().Format("Jan 2 15:04")
+	}
+	if !s.PushedAt.IsZero() && e.now().Sub(s.PushedAt) >= stagingLiveFlag {
+		why += "; not live 90 minutes after its push"
+		if rec.Flagged != head {
+			rec.Flagged = head
+			e.alert(ctx, t.ID, TaskKey(t)+": QA on "+name+": "+why)
+		}
+	}
+	return "QA on " + name + " waits: " + why, ""
+}
+
+// walkOn is the key of another task whose walk of env (repository t's)
+// is in flight, "" for none.
+func (e *Engine) walkOn(ctx context.Context, t registry.Task, env string) string {
+	e.walkMu.Lock()
+	other := int64(0)
+	for _, w := range e.walks {
+		if w.task != t.ID && w.env == env && strings.EqualFold(w.repo, t.Repo) {
+			other = w.task
+			break
+		}
+	}
+	e.walkMu.Unlock()
+	if other == 0 {
+		return ""
+	}
+	if o, err := e.reg.TaskByID(ctx, other); err == nil {
+		return TaskKey(o)
+	}
+	return "task " + strconv.FormatInt(other, 10)
+}
+
+// walkOf is task id's walk of env in flight, nil for none.
+func (e *Engine) walkOf(id int64, env string) *stagingWalk {
+	e.walkMu.Lock()
+	defer e.walkMu.Unlock()
+	return e.walks[walkKey(id, env)]
+}
+
+// beginWalk begins a walk of env at st's head (again: why it walks again,
+// "" for a first walk): its folder, the probe and the PR's files, the
+// factory's browser, then the sign-in off the loop. A browser that does not
+// start ends the run needing you.
+func (e *Engine) beginWalk(ctx context.Context, t registry.Task, st PRState, s staging.EnvStatus, env config.FactoryStaging, rec *stagingQAEnv,
+	again string) {
+	now, head := e.now(), st.Head
+	n := 1
+	if k := len(rec.Runs); k > 0 {
+		n = rec.Runs[k-1].N + 1
+	}
+	nonce := make([]byte, 16)
+	if _, err := rand.Read(nonce); err != nil {
+		e.log.Warn("staging QA: a nonce", "task", t.ID, "err", err)
+		return
+	}
+	run := stagingQARun{N: n, Head: head, Dir: stagingRunDir(env.Name, n, head), Tip: s.DeployedTip, TipAt: s.DeployedAt,
+		Nonce: hex.EncodeToString(nonce), Again: again, Started: now}
+	runPath := filepath.Join(e.d.Layout.FactoryTaskDir(t.ID), filepath.FromSlash(run.Dir))
+	err := os.MkdirAll(runPath, 0o700)
+	if err == nil {
+		err = os.WriteFile(filepath.Join(runPath, qaProbeFile), qaProbeScript(run.Nonce), 0o600)
+	}
+	if err == nil {
+		err = os.WriteFile(filepath.Join(runPath, qaChangedFile), []byte(strings.Join(st.Files, "\n")+"\n"), 0o600)
+	}
+	if err != nil {
+		e.log.Warn("staging QA: the run's folder", "task", t.ID, "env", env.Name, "err", err)
+		return
+	}
+	rec.Runs = append(rec.Runs, run)
+	r := &rec.Runs[len(rec.Runs)-1]
+	words := fmt.Sprintf("QA on %s at %s, run %d, begins: the factory's browser starts and signs in", env.Name, textx.ShortSHA(head), n)
+	if again != "" {
+		words += " (a walk again after a " + again + " run)"
+	}
+	e.event(ctx, t.ID, "staging_qa", registry.PhaseBegin, words)
+	if e.d.Copies == nil || e.d.Runtime == nil {
+		e.endRun(ctx, t, env, rec, r, walkUnavailable, "this factory daemon has no browser or no agents to walk with", "")
+		return
+	}
+	cdp, err := e.d.Copies.StartBrowser(ctx, stagingBrowser(t.ID, env.Name), runPath)
+	if err != nil {
+		e.endRun(ctx, t, env, rec, r, walkUnavailable, "the factory's browser did not start: "+textx.Clip(textx.FirstLine(execx.Redact(err.Error())), 200), "")
+		return
+	}
+	r.CDP = cdp
+	w := &stagingWalk{task: t.ID, env: env.Name, repo: t.Repo, n: n, phase: phaseSignIn, done: make(chan struct{})}
+	e.walkMu.Lock()
+	e.walks[walkKey(t.ID, env.Name)] = w
+	e.walkMu.Unlock()
+	out := e.signInOut(t.ID, env.Name)
+	e.bg.Go(func() {
+		defer close(w.done)
+		w.exit, w.err = e.signIn(e.bgCtx, env, cdp, out)
+	})
+	rec.set(StagingQAWalking, head, fmt.Sprintf("signing in on %s since %s (run %d)", env.Name, clock(now), n), "", now)
+}
+
+// tendWalk is a tick of env's walk run in flight (see the file's comment).
+func (e *Engine) tendWalk(ctx context.Context, t registry.Task, s staging.EnvStatus, sok bool, env config.FactoryStaging, rec *stagingQAEnv,
+	run *stagingQARun) {
+	w := e.walkOf(t.ID, env.Name)
+	if w == nil || w.n != run.N { // the daemon that began it is gone without its stop: a crash
+		e.endRun(ctx, t, env, rec, run, walkInterrupted, "the daemon that walked it is gone", qaCutCrash)
+		return
+	}
+	now := e.now()
+	switch {
+	case !w.finished() && w.phase == phaseSignIn:
+		return
+	case !w.finished():
+		rec.set(StagingQAWalking, run.Head, fmt.Sprintf("the walker starts on %s (run %d)", env.Name, run.N), "", now)
+		return
+	case w.phase == phaseSignIn && w.err != nil:
+		e.endRun(ctx, t, env, rec, run, walkUnavailable, "the sign-in command for "+env.Name+" "+w.err.Error(), "")
+		return
+	case w.phase == phaseSignIn && w.exit != 0:
+		e.endRun(ctx, t, env, rec, run, walkUnavailable, fmt.Sprintf("the sign-in command for %s exited with status %d", env.Name, w.exit), "")
+		return
+	case w.phase == phaseSignIn:
+		e.askWalker(ctx, t, env, rec, run, w)
+		return
+	case w.phase == phaseAsk && w.err != nil:
+		e.endRun(ctx, t, env, rec, run, walkUnavailable, "the walker did not start: "+textx.Clip(textx.FirstLine(execx.Redact(w.err.Error())), 200), "")
+		return
+	case w.phase == phaseAsk:
+		w.phase, run.Asked = phaseWalk, now
+		e.event(ctx, t.ID, "staging_qa", registry.PhaseInfo, fmt.Sprintf("QA on %s, run %d: the walker walks, up to %s", env.Name, run.N,
+			shortAge(stagingWalkCap)))
+	}
+	rec.set(StagingQAWalking, run.Head, fmt.Sprintf("walking %s since %s (run %d)", env.Name, clock(run.Started), run.N), "", now)
+	e.checkWalk(ctx, t, s, sok, env, rec, run)
+}
+
+// askWalker renders the staging walker's prompt for run and asks the
+// walker off the loop, its denied tools widened (stagingWalkerRole).
+func (e *Engine) askWalker(ctx context.Context, t registry.Task, env config.FactoryStaging, rec *stagingQAEnv, run *stagingQARun, w *stagingWalk) {
+	role, ok := e.cfg.FactoryRole(config.FactoryStagingWalkerRole)
+	if !ok {
+		e.endRun(ctx, t, env, rec, run, walkUnavailable, "no staging walker role ("+config.FactoryStagingWalkerRole+") is configured", "")
+		return
+	}
+	role = stagingWalkerRole(role, env, e.signInDir())
+	runAs := role
+	if e.d.Runtime != nil {
+		if r, err := e.d.Runtime.RunsAs(t, role); err == nil {
+			runAs = r
+		}
+	}
+	if why, _ := e.taskOff(ctx, t, runAs); why != "" { // codex_off.go: a walker of a kind off the task never starts
+		e.endRun(ctx, t, env, rec, run, walkUnavailable, runAs.Name+" is off for this task: "+why, "")
+		return
+	}
+	prompt, err := e.renderRole(ctx, t, config.FactoryStage{Prompt: StagingQAPrompt}, role, runAs, Copy{})
+	if err != nil {
+		e.endRun(ctx, t, env, rec, run, walkUnavailable, "the walker's prompt does not render: "+textx.Clip(textx.FirstLine(err.Error()), 200), "")
+		return
+	}
+	w.phase, w.done, w.err = phaseAsk, make(chan struct{}), nil
+	done := w.done
+	e.bg.Go(func() {
+		defer close(done)
+		_, err := e.d.Runtime.Ask(e.bgCtx, t, role, prompt)
+		w.err = err
+	})
+}
+
+// stagingWalkerRole is role with its denied tools widened for env: the
+// sign-in command, by its path and its name, its file (no read, no edit),
+// and the sign-in's output folder (no read).
+func stagingWalkerRole(role config.Role, env config.FactoryStaging, out string) config.Role {
+	var deny []string
+	if len(env.SignIn) > 0 && filepath.IsAbs(env.SignIn[0]) {
+		p := env.SignIn[0]
+		deny = append(deny, "Bash("+p+":*)", "Bash("+filepath.Base(p)+":*)", "Read(/"+p+")", "Edit(/"+p+")")
+	}
+	deny = append(deny, "Read(/"+out+"/**)")
+	role.Args = slices.Clone(role.Args)
+	for i, a := range role.Args {
+		if v, ok := strings.CutPrefix(a, "--disallowedTools="); ok {
+			role.Args[i] = "--disallowedTools=" + strings.Join(append([]string{v}, deny...), ",")
+			return role
+		}
+	}
+	role.Args = append(role.Args, "--disallowedTools="+strings.Join(deny, ","))
+	return role
+}
+
+// checkWalk reads run's verdict once the walker wrote it: one the factory
+// refuses gets one nudge (AskAgain, the problem named), then ends the run
+// needing you; a valid one ends it as the factory judges it (judgeWalk). A
+// walk past stagingWalkCap with no verdict needs you.
+func (e *Engine) checkWalk(ctx context.Context, t registry.Task, s staging.EnvStatus, sok bool, env config.FactoryStaging, rec *stagingQAEnv,
+	run *stagingQARun) {
+	dir := e.d.Layout.FactoryTaskDir(t.ID)
+	path := filepath.Join(dir, filepath.FromSlash(run.Dir), qaVerdictFile)
+	b, err := os.ReadFile(path)
+	if err != nil {
+		if e.now().Sub(run.Started) >= stagingWalkCap {
+			e.endRun(ctx, t, env, rec, run, walkUnavailable, "the walker wrote no verdict within "+shortAge(stagingWalkCap), "")
+		}
+		return
+	}
+	sum := sha256.Sum256(b)
+	hash := hex.EncodeToString(sum[:8])
+	if hash == run.Nudged { // the verdict the nudge asked again for is not written yet
+		if e.now().Sub(run.Started) >= stagingWalkCap {
+			e.endRun(ctx, t, env, rec, run, walkUnavailable, "the walker wrote no valid verdict within "+shortAge(stagingWalkCap), "")
+		}
+		return
+	}
+	v, p := e.readStagingVerdict(dir, env, *run)
+	if p != nil {
+		if run.Nudged != "" {
+			e.endRun(ctx, t, env, rec, run, walkUnavailable, "the walker's verdict is refused after its nudge: "+p.String(), "")
+			return
+		}
+		role, _ := e.cfg.FactoryRole(config.FactoryStagingWalkerRole)
+		text := "The factory refused your verdict: " + p.String() + ". Fix it and write " + path + " again, then end your turn."
+		if err := e.d.Runtime.AskAgain(ctx, t, stagingWalkerRole(role, env, e.signInDir()), text); err != nil {
+			e.endRun(ctx, t, env, rec, run, walkUnavailable, "the walker's verdict is refused ("+p.String()+") and its nudge did not go out: "+
+				textx.Clip(textx.FirstLine(execx.Redact(err.Error())), 200), "")
+			return
+		}
+		run.Nudged = hash
+		e.event(ctx, t.ID, "staging_qa", registry.PhaseInfo, fmt.Sprintf("QA on %s, run %d: the walker's verdict is refused, nudged once: %s",
+			env.Name, run.N, p.String()))
+		return
+	}
+	if !sok || s.State == staging.StateUnknown { // the disturbed rule reads the env's newest deployment at the end
+		return
+	}
+	outcome, why := e.judgeWalk(dir, env, run, v, s)
+	e.endRun(ctx, t, env, rec, run, outcome, why, "")
+}
+
+// readStagingVerdict reads run's verdict as a staging walk's
+// (readQAVerdict with the env's host and the acceptance checks' rows).
+func (e *Engine) readStagingVerdict(dir string, env config.FactoryStaging, run stagingQARun) (QAVerdict, *endProblem) {
+	checks, p := qaAcceptanceChecks(dir)
+	if p != nil {
+		checks = nil // a task without acceptance checks: the pages and the factory's checks decide
+	}
+	return readQAVerdict(dir, run.Dir, time.Time{}, qaWant{Head: run.Head, Nonce: run.Nonce, MaxPages: config.DefaultQAMaxPages, Checks: checks,
+		Env: env.Name, Host: env.Host()})
+}
+
+// judgeWalk decides run from its valid verdict v and the factory's own
+// checks of the pages, s the env's status at its end: see the file's
+// comment. Bugs are written to qa-bugs.json in the run's folder.
+func (e *Engine) judgeWalk(dir string, env config.FactoryStaging, run *stagingQARun, v QAVerdict, s staging.EnvStatus) (string, string) {
+	runPath := filepath.Join(dir, filepath.FromSlash(run.Dir))
+	pages := map[string]QAPage{}
+	var found []QADefect
+	for _, pg := range v.Pages {
+		pages[pg.ID] = pg
+		probe, err := readQAProbe(runPath, pg.Probe)
+		if err != nil {
+			return walkUnavailable, "the walker's probe " + qaFileWhy(pg.Probe, err)
+		}
+		console, err := readQAConsole(runPath, pg.Console)
+		if err != nil {
+			return walkUnavailable, "the walker's console " + qaFileWhy(pg.Console, err)
+		}
+		pg.Path = cmp.Or(qaProbePath(probe.URL), pg.Path)
+		found = append(found, detectQA(pg, probe, console)...)
+		found = append(found, detectServerError(pg, probe, console)...)
+	}
+	_, blocking, _ := qaOutcome(QAVerdict{Pages: v.Pages, Defects: v.Defects}, found)
+	if len(v.Pages) == 0 {
+		blocking = nil
+	}
+	var bugs []stagingBug
+	harness, app := 0, 0
+	run.Checks, run.Pass, run.Fail, run.Blocked = len(v.Rows), 0, 0, 0
+	for _, r := range v.Rows {
+		switch r.Result {
+		case QARowPass:
+			run.Pass++
+		case QARowFail:
+			run.Fail++
+			pg := pages[r.Page]
+			bugs = append(bugs, stagingBug{Class: QACheckFailed, Severity: "P1", Check: r.Check, Path: qaClip(pg.Path), State: qaClip(pg.State),
+				Shot: shotPath(runPath, pg.Shot), Title: qaClip(r.Why)})
+		case QARowBlocked:
+			run.Blocked++
+			if r.Cause == QACauseHarn {
+				harness++
+			} else {
+				app++
+			}
+		}
+	}
+	for _, d := range blocking {
+		pg := pages[d.Page]
+		bugs = append(bugs, stagingBug{Class: d.Class, Severity: d.Severity, Path: qaClip(pg.Path), State: qaClip(pg.State),
+			Shot: shotPath(runPath, pg.Shot), Title: qaClip(d.Title)})
+	}
+	run.Bugs = len(bugs)
+	disturbed := s.DeployedTip != run.Tip || !s.DeployedAt.Equal(run.TipAt)
+	switch {
+	case len(bugs) == 0 && run.Blocked == 0 && run.Fail == 0:
+		return walkPassed, passedWords(*run)
+	case disturbed:
+		return walkDisturbed, fmt.Sprintf("%s had a deployment during the walk: its %s and %s count none", env.Name, plural(len(bugs), "bug"),
+			plural(run.Blocked, "blocked check"))
+	case len(bugs) > 0:
+		run.BugsFile = path.Join(run.Dir, QABugsFile)
+		if err := writeJSON(filepath.Join(runPath, QABugsFile), stagingBugs{Env: env.Name, Head: run.Head, Run: run.N, Bugs: bugs}); err != nil {
+			return walkUnavailable, "the bugs file cannot be written: " + err.Error()
+		}
+		return walkBugs, fmt.Sprintf("%s at %s (%s)", plural(len(bugs), "bug"), textx.ShortSHA(run.Head), bugClasses(bugs))
+	case app > 0:
+		return walkUnavailable, fmt.Sprintf("%s blocked by the app at %s", plural(app, "check"), textx.ShortSHA(run.Head))
+	}
+	return walkHarness, fmt.Sprintf("%s blocked by the walk's own harness at %s", plural(harness, "check"), textx.ShortSHA(run.Head))
+}
+
+// shotPath is the absolute path of shot rel in the run's folder, "" for
+// none or one that leaves it.
+func shotPath(runPath, rel string) string {
+	if rel == "" || !filepath.IsLocal(rel) {
+		return ""
+	}
+	return filepath.Join(runPath, rel)
+}
+
+// bugClasses names bugs' classes with their counts, in order: "check_failed,
+// server_error×2".
+func bugClasses(bugs []stagingBug) string {
+	var order []string
+	n := map[string]int{}
+	for _, b := range bugs {
+		if n[b.Class] == 0 {
+			order = append(order, b.Class)
+		}
+		n[b.Class]++
+	}
+	for i, c := range order {
+		if n[c] > 1 {
+			order[i] = fmt.Sprintf("%s×%d", c, n[c])
+		}
+	}
+	return strings.Join(order, ", ")
+}
+
+// endRun ends env's run with outcome, for why (cut: what cut an interrupted
+// one): its walker parked and its browser stopped, its walk gone from the
+// daemon's memory, an event, and the env's state as the next tick decides
+// it (an end that needs you says so at once).
+func (e *Engine) endRun(ctx context.Context, t registry.Task, env config.FactoryStaging, rec *stagingQAEnv, run *stagingQARun, outcome, why, cut string) {
+	e.walkMu.Lock()
+	delete(e.walks, walkKey(t.ID, env.Name))
+	e.walkMu.Unlock()
+	if e.d.Runtime != nil && run.CDP != "" { // a walker may have been asked: no session parks nothing
+		if err := e.d.Runtime.EndAsk(ctx, t, config.FactoryStagingWalkerRole); err != nil {
+			e.log.Warn("staging QA: park the walker", "task", t.ID, "env", env.Name, "err", err)
+		}
+	}
+	if e.d.Copies != nil {
+		if err := e.d.Copies.StopBrowser(ctx, stagingBrowser(t.ID, env.Name)); err != nil {
+			e.log.Warn("staging QA: stop the factory's browser", "task", t.ID, "env", env.Name, "err", err)
+		}
+	}
+	run.Ended, run.Outcome, run.Why, run.Cut = e.now(), outcome, why, cut
+	phase := registry.PhaseOK
+	switch outcome {
+	case walkUnavailable, walkBugs:
+		phase = registry.PhaseFail
+	case walkInterrupted, walkHarness, walkDisturbed:
+		phase = registry.PhaseInfo
+	}
+	e.event(ctx, t.ID, "staging_qa", phase, fmt.Sprintf("QA on %s, run %d at %s: %s: %s", env.Name, run.N, textx.ShortSHA(run.Head), outcome, why))
+	now := e.now()
+	switch outcome { // the next tick decides the rest: the hand of the bugs, a walk again
+	case walkUnavailable:
+		e.stagingQAYou(ctx, t, env, rec, run.Head, why)
+	case walkPassed:
+		rec.set(StagingQAPassed, run.Head, passedWords(*run), "", now)
+	case walkBugs:
+		rec.set(StagingQABugs, run.Head, why, "", now)
+	default:
+		rec.set(StagingQAWaiting, run.Head, why+": QA walks again", "", now)
+	}
+}
+
+// stopStagingWalks ends every walk in flight as the daemon stops
+// (RunLocked): each run interrupted by the drain, uncounted, its walker
+// parked and its browser stopped; the next daemon walks it afresh.
+func (e *Engine) stopStagingWalks(ctx context.Context) {
+	e.walkMu.Lock()
+	walks := slices.Collect(func(yield func(*stagingWalk) bool) {
+		for _, w := range e.walks {
+			if !yield(w) {
+				return
+			}
+		}
+	})
+	e.walkMu.Unlock()
+	for _, w := range walks {
+		t, err := e.reg.TaskByID(ctx, w.task)
+		if err != nil {
+			continue
+		}
+		env, ok := e.stagingEnv(t, w.env)
+		if !ok {
+			continue
+		}
+		dir := e.d.Layout.FactoryTaskDir(t.ID)
+		f := readStagingQA(dir)
+		rec := f.env(w.env)
+		if run := rec.inFlight(); run != nil && run.N == w.n {
+			e.endRun(ctx, t, env, rec, run, walkInterrupted, "the daemon stopped", qaCutDrain)
+			rec.set(StagingQAWaiting, run.Head, "the daemon stopped the walk: the next daemon walks again", "", e.now())
+			if err := writeJSON(filepath.Join(dir, stagingQAFile), f); err != nil {
+				e.log.Warn("staging QA: record a walk the stop cut", "task", t.ID, "err", err)
+			}
+		}
+	}
+}
+
+// stagingEnv is task t's repository's staging env name with QA on.
+func (e *Engine) stagingEnv(t registry.Task, name string) (config.FactoryStaging, bool) {
+	repo, ok := e.cfg.FactoryRepo(t.Repo)
+	if !ok {
+		return config.FactoryStaging{}, false
+	}
+	i := slices.IndexFunc(repo.Staging, func(s config.FactoryStaging) bool { return s.Name == name && s.QAOn() })
+	if i < 0 {
+		return config.FactoryStaging{}, false
+	}
+	return repo.Staging[i], true
+}
+
+// stagingPromptData fills the staging walker's fields of d for task t (its
+// directory dir) from the walk in flight.
+func (e *Engine) stagingPromptData(d *PromptData, t registry.Task, dir string) {
+	f := readStagingQA(dir)
+	for _, rec := range f.Envs {
+		run := rec.inFlight()
+		if run == nil {
+			continue
+		}
+		env, ok := e.stagingEnv(t, rec.Env)
+		if !ok {
+			continue
+		}
+		runDir := filepath.Join(dir, filepath.FromSlash(run.Dir))
+		d.StagingEnv, d.StagingURL, d.StagingHead, d.StagingSite = env.Name, strings.TrimRight(env.URL, "/"), run.Head, stagingQASite(t)
+		d.StagingData, d.StagingSkill = env.Data, env.QA
+		d.QARun, d.QACDP, d.QASession = runDir, run.CDP, "magnum-staging-"+strconv.FormatInt(t.ID, 10)+"-"+env.Name+"-"+strconv.Itoa(run.N)
+		d.QAProbe, d.QAVerdict, d.QAChanged = filepath.Join(runDir, qaProbeFile), filepath.Join(runDir, qaVerdictFile), filepath.Join(runDir, qaChangedFile)
+		d.QAMaxPages, d.QAMaxShots = config.DefaultQAMaxPages, QAMaxShots
+		if run.Again == walkHarness {
+			if i := slices.IndexFunc(rec.Runs, func(r stagingQARun) bool { return r.Head == run.Head && r.Outcome == walkHarness }); i >= 0 {
+				d.StagingNotes = filepath.Join(dir, filepath.FromSlash(rec.Runs[i].Dir), qaVerdictFile)
+			}
+		}
+		if _, err := os.Stat(filepath.Join(dir, qaSummaryFile)); err == nil {
+			d.StagingLocal = filepath.Join(dir, qaSummaryFile)
+		}
+		return
+	}
+}
+
+// stagingQAAction is your word on env's staging QA of task t (`magnum
+// factory retry <task> --staging <env>`): walk it again, accept its bugs at
+// its head, or skip it.
+func (e *Engine) stagingQAAction(ctx context.Context, p RetryPayload) (string, error) {
+	t, err := e.reg.TaskByID(ctx, p.TaskID)
+	if err != nil {
+		return "", err
+	}
+	if t.State != registry.TaskPublished {
+		return "", fmt.Errorf("%s is not published: staging QA walks a published task's PR", TaskKey(t))
+	}
+	if _, ok := e.stagingEnv(t, p.Staging); !ok {
+		return "", fmt.Errorf("%s's repository has no staging env %q with QA on (qa, url and sign_in)", TaskKey(t), p.Staging)
+	}
+	dir := e.d.Layout.FactoryTaskDir(t.ID)
+	f := readStagingQA(dir)
+	rec := f.env(p.Staging)
+	now := e.now()
+	var words string
+	switch {
+	case p.AcceptQA && p.Skip:
+		return "", errors.New("accept or skip, not both")
+	case p.AcceptQA:
+		last, _ := rec.lastAt(rec.Head)
+		if rec.Head == "" || last == nil || last.Outcome == walkPassed {
+			return "", fmt.Errorf("QA on %s left nothing to accept at %s", p.Staging, cmp.Or(textx.ShortSHA(rec.Head), "the PR's head"))
+		}
+		rec.Accepted = rec.Head
+		rec.set(StagingQAAccepted, rec.Head, "accepted by you at "+textx.ShortSHA(rec.Head), "", now)
+		words = fmt.Sprintf("%s: QA on %s is accepted at %s; a new head is walked again", TaskKey(t), p.Staging, textx.ShortSHA(rec.Head))
+	case p.Skip:
+		rec.Skipped = true
+		rec.set(StagingQASkipped, rec.Head, "skipped by you", "", now)
+		words = fmt.Sprintf("%s: QA on %s is skipped", TaskKey(t), p.Staging)
+	default:
+		if rec.inFlight() != nil {
+			return "", fmt.Errorf("QA on %s walks now", p.Staging)
+		}
+		rec.Skipped, rec.WalkAsked = false, now
+		words = fmt.Sprintf("%s: QA walks %s again once its head is settled and live there", TaskKey(t), p.Staging)
+	}
+	if err := writeJSON(filepath.Join(dir, stagingQAFile), f); err != nil {
+		return "", err
+	}
+	e.event(ctx, t.ID, "staging_qa", registry.PhaseInfo, words+" (your word)")
+	if _, err := e.recordInput(ctx, registry.Input{TaskID: t.ID, Kind: registry.InputRetry, Surface: p.Surface, Stage: "staging-qa"}); err != nil {
+		e.log.Warn("record a staging QA word", "task", t.ID, "err", err)
+	}
+	e.Kick()
+	return words, nil
+}
+
+// withStagingQA is a published task t's row's staging cells with each env's
+// staging QA (record f) in them: an env whose QA is on (cfg) shows its QA's
+// state, walking (qa), passed (qa-pass), accepted by you (qa-accepted),
+// bugs with their count (qa-fail), skipped (qa-skip) or yours (qa-you); a
+// waiting env keeps its deploy's cell unless the head is live there
+// (qa-wait). An env with no QA, or with no record yet, keeps its cell.
+func withStagingQA(cells []tui.StagingCell, cfg *config.Config, t registry.Task, f stagingQARecord) []tui.StagingCell {
+	if len(cells) == 0 || len(f.Envs) == 0 {
+		return cells
+	}
+	repo, ok := cfg.FactoryRepo(t.Repo)
+	if !ok {
+		return cells
+	}
+	out := slices.Clone(cells)
+	for i, c := range out {
+		rec := f.find(c.Name)
+		if rec == nil || !slices.ContainsFunc(repo.Staging, func(s config.FactoryStaging) bool { return s.Name == c.Name && s.QAOn() }) {
+			continue
+		}
+		switch rec.State {
+		case StagingQAWalking:
+			out[i].State = "qa"
+		case StagingQAPassed:
+			out[i].State = "qa-pass"
+		case StagingQAAccepted:
+			out[i].State = "qa-accepted"
+		case StagingQABugs:
+			out[i].State, out[i].Count = "qa-fail", "0"
+			if last, _ := rec.lastAt(rec.Head); last != nil {
+				out[i].Count = strconv.Itoa(last.Bugs)
+			}
+		case StagingQASkipped:
+			out[i].State = "qa-skip"
+		case StagingQAYou:
+			out[i].State, out[i].OnYou = "qa-you", true
+		case StagingQAWaiting:
+			if c.State == "latest" {
+				out[i].State = "qa-wait"
+			}
+		}
+	}
+	return out
+}
+
+// stagingQALines are the task card's STAGING QA lines of task t (record
+// f): one per env whose QA is on (cfg), in the config's order, its name and
+// its state's words on one line ("void · passed at abc1234 · 9/9 checks",
+// "void · 2 bugs → fixer (1 of 2)", "bastion · waits for QA on void"); none
+// before the factory's first pass of the task's QA.
+func stagingQALines(cfg *config.Config, t registry.Task, f stagingQARecord) []string {
+	repo, ok := cfg.FactoryRepo(t.Repo)
+	if !ok || len(f.Envs) == 0 {
+		return nil
+	}
+	var out []string
+	for _, env := range stagingQAOn(repo) {
+		rec := f.find(env.Name)
+		if rec == nil {
+			continue
+		}
+		why := rec.Why
+		switch {
+		case rec.State == StagingQAYou:
+			why = "needs you: " + why
+		case rec.Move != "" && !strings.Contains(why, rec.Move):
+			why += " · " + rec.Move
+		}
+		out = append(out, env.Name+" · "+oneLine(cmp.Or(why, rec.State)))
+	}
+	return out
+}

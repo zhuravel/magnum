@@ -133,10 +133,13 @@ type fakeRuntime struct {
 	talk  func(ctx context.Context, t registry.Task, prompt string) (string, error)
 	// asks are the Ask calls in order (the role's name as it runs, in
 	// talkCall's prompt beside the task), askErr what Ask answers, endAsks
-	// the EndAsk calls ("<task id>/<role>").
-	asks    []askCall
-	askErr  error
-	endAsks []string
+	// the EndAsk calls ("<task id>/<role>"); againAsks are the AskAgain
+	// calls, in askCall's shape, onAsk runs at each Ask (with f.mu free).
+	asks      []askCall
+	askErr    error
+	endAsks   []string
+	againAsks []askCall
+	onAsk     func(t registry.Task, role config.Role, prompt string)
 	// The hooks (hooks_test.go): hookSocket is UseHookSocket's path, wakes
 	// the Wake calls and wakeCtxs their contexts, observes the Observe
 	// calls, waitWakes the WaitWakes calls; order is the sequence of the
@@ -208,11 +211,12 @@ func (f *fakeRuntime) Talk(ctx context.Context, t registry.Task, prompt string) 
 	return "p_1", nil
 }
 
-// askCall is an Ask the engine made: the task, the role as it runs and
-// the prompt.
+// askCall is an Ask the engine made: the task, the role as it runs, its
+// args and the prompt.
 type askCall struct {
 	task   int64
 	role   string
+	args   []string
 	prompt string
 }
 
@@ -227,9 +231,28 @@ func (f *fakeRuntime) Ask(ctx context.Context, t registry.Task, role config.Role
 		}
 	}
 	f.mu.Lock()
+	on := f.onAsk
+	f.asks = append(f.asks, askCall{task: t.ID, role: runAs.Name, args: slices.Clone(runAs.Args), prompt: prompt})
+	err = f.askErr
+	f.mu.Unlock()
+	if on != nil && err == nil {
+		on(t, runAs, prompt)
+	}
+	return "p_ask", err
+}
+
+func (f *fakeRuntime) AskAgain(_ context.Context, t registry.Task, role config.Role, text string) error {
+	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.asks = append(f.asks, askCall{task: t.ID, role: runAs.Name, prompt: prompt})
-	return "p_ask", f.askErr
+	f.againAsks = append(f.againAsks, askCall{task: t.ID, role: role.Name, prompt: text})
+	return nil
+}
+
+// againCalls are the AskAgain calls so far.
+func (f *fakeRuntime) againCalls() []askCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.againAsks)
 }
 
 func (f *fakeRuntime) EndAsk(_ context.Context, t registry.Task, role string) error {

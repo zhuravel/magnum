@@ -908,6 +908,37 @@ func (r *Runtime) Ask(ctx context.Context, t registry.Task, role config.Role, pr
 	return pane, nil
 }
 
+// AskAgain sends text to the live session of role (as task t runs it)
+// that Ask started, as a nudge in its conversation (a staging walker's
+// verdict the factory refused: staging_qa.go): the engine's check
+// (GuardAsks) first, as Ask's; a role with no live session gets nothing and
+// the error says so. Asks and talks take turns (talkLock).
+func (r *Runtime) AskAgain(ctx context.Context, t registry.Task, role config.Role, text string) error {
+	r.talkMu.Lock()
+	defer r.talkMu.Unlock()
+	tl := r.talkLock(t.ID)
+	tl.Lock()
+	defer tl.Unlock()
+	runAs, err := r.RunsAs(t, role)
+	if err != nil {
+		return fmt.Errorf("ask %s of %s again: %w", role.Name, taskKey(t), err)
+	}
+	if err := r.askMay(ctx, t, runAs); err != nil {
+		return err
+	}
+	pr, err := liaisonRowIn(ctx, r.st, t.ID)
+	if err != nil {
+		return fmt.Errorf("ask %s of %s again: %w", runAs.Name, taskKey(t), err)
+	}
+	if _, live, err := r.liveLiaison(ctx, pr, runAs.Name); err != nil || !live {
+		return cmp.Or(err, fmt.Errorf("ask %s of %s again: it has no live session", runAs.Name, taskKey(t)))
+	}
+	if _, err := r.mgr.Prompt(ctx, pr, agents.Role(runAs.Name), store.RunNudge, text); err != nil {
+		return fmt.Errorf("ask %s of %s again: %w", runAs.Name, taskKey(t), err)
+	}
+	return nil
+}
+
 // EndAsk parks the session of role (as it runs) that Ask started for task
 // t: no row, or no live session of it, is nothing to park. While you are in
 // its pane it parks nothing and says so (an error wrapping

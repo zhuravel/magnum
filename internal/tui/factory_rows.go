@@ -250,8 +250,11 @@ type WaitsOn struct {
 // StagingCell is one staging server's column on a row. State is one of
 // "none", "outdated", "merging", "conflict", "ci", "ci-fail" (the staging
 // branch's CI failed on the PR's own change), "deploying", "qa", "qa-pass",
-// "qa-fail", "latest" or "unknown". Count is the progress of a "ci" or "qa"
-// cell ("12/41", "4/9"). Seen is when the factory's read first saw its
+// "qa-fail", "latest" or "unknown", and for the factory's staging QA of a
+// live head "qa-wait" (it waits to walk), "qa-skip" (you skipped it),
+// "qa-accepted" (you accepted its bugs at the head) and "qa-you" (it needs
+// you). Count is the progress of a "ci" or "qa" cell ("12/41", "4/9"), and
+// the bugs of a "qa-fail" cell ("2"). Seen is when the factory's read first saw its
 // state: a wide screen and the task card show its age, how long the state
 // has stood as the reads tell it.
 type StagingCell struct {
@@ -664,6 +667,11 @@ type TaskCard struct {
 	// ran in the last day (its row's FactoryPR.StagingDeploys), drawn under
 	// the STAGINGS line in the board card's words; none: no lines.
 	StagingDeploys []StagingDeploy
+	// StagingQA are the factory's staging QA of a published task's PR, one
+	// line per env whose QA is on ("void · passed at a1b2c3d · 9/9 checks",
+	// "bastion · waits for QA on void"), drawn under STAGING QA; none: no
+	// lines.
+	StagingQA []string
 	// JiraStatus is where the task's Jira issue stands, as its row's
 	// JiraStatus says it; nil: not read.
 	JiraStatus *FactoryJiraStatus

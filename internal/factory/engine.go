@@ -124,6 +124,9 @@ type Runtime interface {
 	// parks nothing and says so (agents.ErrHumanActive).
 	Ask(ctx context.Context, t registry.Task, role config.Role, prompt string) (pane string, err error)
 	EndAsk(ctx context.Context, t registry.Task, role string) error
+	// AskAgain nudges the live session Ask started for role (a staging
+	// walker whose verdict the factory refused: staging_qa.go).
+	AskAgain(ctx context.Context, t registry.Task, role config.Role, text string) error
 	StartFixer(ctx context.Context, f runtime.FixerStart) (runtime.FixerTurn, error)
 	ResumeFixer(ctx context.Context, f runtime.FixerResume) (runtime.FixerResumed, error)
 	PromptFixer(ctx context.Context, f runtime.FixerStart) (runtime.FixerTurn, error)
@@ -827,6 +830,15 @@ type Engine struct {
 	// tests.
 	stg          stagingReads
 	stagingWrite func(path string, b []byte) error
+	// walks are the staging QA walks in flight (staging_qa.go), by task and
+	// env, behind walkMu: their preparation off the loop (the factory's
+	// browser and the sign-in) and the walker's ask. signInRun runs a
+	// sign-in command (nil: runSignIn), and stagingQAFix hands a run's bugs
+	// to the PR's fixer (nil: queueQAFix): seams of the tests.
+	walkMu       sync.Mutex
+	walks        map[string]*stagingWalk
+	signInRun    func(ctx context.Context, argv, extra, unset []string, out string) (int, error)
+	stagingQAFix func(ctx context.Context, id int64, ref PRRef, env, head string, run int, bugs string) (string, error)
 	// esc is the record of the escape checks that run off the loop
 	// (escapes.go); its mutex guards it. ciSeen is, per published task, the
 	// head and result of the PR's CI the follow last wrote to its checks,
@@ -943,6 +955,7 @@ func New(d Deps) *Engine {
 		statusErrs:    map[int64]bool{},
 		statusFinal:   map[int64]bool{},
 		stg:           newStagingReads(),
+		walks:         map[string]*stagingWalk{},
 		esc:           newEscapeChecks(),
 		ciSeen:        map[int64]string{},
 		agentRuns:     map[int64]*agentsRun{},
@@ -1110,6 +1123,9 @@ func (e *Engine) RunLocked(ctx context.Context) error {
 	// A QA run's server and browser stop with the daemon, a drain's or a
 	// signal's, on a context of their own (it runs before stopBackground).
 	defer e.stopQASessions(context.WithoutCancel(ctx))
+	// So does a staging walk's browser and walker (staging_qa.go): the walk
+	// is interrupted by the stop, uncounted, and the next daemon walks again.
+	defer e.stopStagingWalks(context.WithoutCancel(ctx))
 	e.endDrainAtStart(ctx)
 	e.endRebootDrainAtStart(ctx) // control.go: a drain for a reboot ends at the first start on another boot
 	e.takeControls(ctx)          // control.go: one that stays holds from the start, before the startup's recovery
@@ -1406,7 +1422,8 @@ func (e *Engine) Tick(ctx context.Context) error {
 	}
 	states := e.followPRs(ctx, tasks, refs) // its moves are compare-and-set from published: a request's stop since wins
 	stagings := e.stagingPass(tasks, refs, states)
-	e.takeTracking(ctx) // the last batch's reads of the issues, which the status files carry
+	e.stagingQAPass(ctx, tasks, refs, states, stagings, herdrUp) // staging_qa.go: the walks of the live heads, none without herdr
+	e.takeTracking(ctx)                                          // the last batch's reads of the issues, which the status files carry
 	e.writePRStatuses(ctx, tasks, states, stagings)
 
 	if advance {

@@ -126,5 +126,47 @@ func TestTaskCardSaysWhereItsPRStandsOnEachStaging(t *testing.T) {
 func TestTheHelpGlossesTheStagingCells(t *testing.T) {
 	h := testFactory(t, 140, 80)
 	help := ansi.Strip(strings.Join(h.m.helpContent(140), "\n"))
-	mustContain(t, help, "VOID, BART", "CI ✗", "deploying", "outdated")
+	mustContain(t, help, "VOID, BART", "CI ✗", "deploying", "outdated", "QA ✗ 2", "needs you")
+}
+
+// The factory's staging QA shows in one cell per env on the row (walking,
+// passed, bugs with their count, waiting, skipped, yours), never wider
+// than the screen, and in one line per env under the card's STAGING QA
+// label, each line one line, cut at the edge.
+func TestStagingQAShowsInOneCellAndOneLinePerEnv(t *testing.T) {
+	f := fixtureStagings()
+	f.Rows[0].Stagings = []StagingCell{{Name: "void", State: "qa-fail", Count: "2"}, {Name: "bart", State: "qa-wait"}, {Name: "bastion", State: "qa-you", OnYou: true}}
+	f.Rows[1].Stagings = []StagingCell{{Name: "void", State: "qa"}, {Name: "bart", State: "qa-skip"}, {Name: "bastion", State: "qa-accepted"}}
+	frame, _ := factoryFrameOf(f, 200, factoryHomeHeight, true, IconsUnicode, factoryNow)
+	mustContain(t, ansi.Strip(frame), "QA ✗ 2", "QA …", "QA !", "QA skipped", "QA accepted")
+	for _, mode := range []IconMode{IconsUnicode, IconsASCII} {
+		for _, w := range factoryWidths(40) {
+			frame, _ := factoryFrameOf(f, w, factoryHomeHeight, true, mode, factoryNow)
+			for i, l := range strings.Split(frame, "\n") {
+				if lw := ansi.StringWidth(l); lw > w {
+					t.Errorf("%s %d: line %d is %d cells wide: %q", mode, w, i+1, lw, ansi.Strip(l))
+				}
+			}
+		}
+	}
+	c := fixtureStagingCard()
+	c.StagingQA = []string{"void · 2 bugs → fixer (1 of 2)", "bastion · waits for QA on void (2 bugs → fixer (1 of 2)); skipping void lets it go on"}
+	card := plainCard(drawTask(c, 0), 100)
+	if l := cardLineWith(t, card, "STAGING QA"); strings.TrimSpace(l) != "STAGING QA   void · 2 bugs → fixer (1 of 2)" {
+		t.Errorf("the first STAGING QA line is %q", l)
+	}
+	if !strings.Contains(card, "bastion · waits for QA on void") {
+		t.Errorf("the card lacks bastion's line:\n%s", card)
+	}
+	for _, w := range factoryWidths(40) {
+		for i, l := range strings.Split(ansi.Strip(drawTask(c, 0)(w, 0, true, IconsUnicode)), "\n") {
+			if lw := ansi.StringWidth(l); lw > w {
+				t.Errorf("card %d: line %d is %d cells wide: %q", w, i+1, lw, l)
+			}
+		}
+	}
+	c.StagingQA = nil
+	if strings.Contains(plainCard(drawTask(c, 0), 100), "STAGING QA") {
+		t.Error("a card without staging QA draws its label")
+	}
 }

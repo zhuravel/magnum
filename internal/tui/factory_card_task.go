@@ -313,6 +313,13 @@ func (p *cardPainter) prSection(card TaskCard) []string {
 		}
 		out = append(out, p.stagingDeployRows(x, card.StagingDeploys)...)
 	}
+	for i, l := range card.StagingQA { // one line per env, the label on the first
+		label := ""
+		if i == 0 {
+			label = "STAGING QA"
+		}
+		out = append(out, p.line(at(1, x-1, seg{label, p.st.Section}), placed{x, max(p.width-1-x, 1), cell{{l, noStyle}}}))
+	}
 	if js := card.JiraStatus; js != nil {
 		more := append(p.jiraParts(js), p.jiraFailure(js), p.jiraDoneOpen(card))
 		cl, under := p.besides(x, p.jiraText(cmp.Or(card.Issue, card.Key), js, p.width-1-x), more...)

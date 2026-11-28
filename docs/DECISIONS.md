@@ -36649,6 +36649,67 @@ skill versions); people add theirs to the sections before it, at the end of the 
   `TestTheQAOnlyFixPromptNamesTheBugsFile` in internal/agents (no QA-only mode), `TestAQAFixStartsInQAOnlyModeWithItsBugsFile`,
   `TestACodexOffPRGetsNoCodexQAFix` and `TestAQAFixWhoseHeadMovedIsDropped` in internal/factory (no queueQAFix).
 
+- **Staging QA, slice 1 (stagingqa, 2026-11-28).** The operator's design (decisions of 2026-11-26: magnum's walker in a
+  staging mode, a settled head, a QA account per env signed in outside panes, data only through the UI) and its
+  answer of 2026-11-27 (open internet, app login only), slice 1: the factory walks a published task's PR on each env
+  whose QA is on (`staging_qa.go`), in the config's order, and deploys nothing: no staging deploy request is written
+  (the operator's `E` and `y`, or anyone's deploy, put the head there). Order: an env with `after` waits until QA on
+  that env passed, was accepted or skipped at the head, whatever its own state, so bastion waits for void even while
+  void records no deployment (the live fact of 2026-11-27); the wait says so in plain words (`waits for QA on void
+  (QA on void waits: void has recorded no deployment of a1b2c3d yet; void has recorded no deployment since Nov 20
+  09:14); skipping void lets it go on`), and `--skip` on void is the one key that lets bastion go on: the operator's
+  design reads "void, then bastion", and `after` is the config's own word for it, so the factory never decides by
+  itself to skip an env; going on without void after a bound would be a decision of his. The trigger (each
+  condition the env's wait): the PR open, no fix loop at work (magnum's row or the factory's PR work), CI green,
+  magnum's review of the head clean, its row not needing you, the head itself in the env's newest successful
+  deployment (none or outdated: the move `E deploys it`), the env's `settle` past that deployment, one walk per env
+  across tasks and one per task, and the launch holds. A head pushed but not deployed 90 minutes after its push
+  raises one alert per head while the wait goes on. The walk: the factory's own headless Chrome
+  (`Copies.StartBrowser`, a copy name of its own per task and env, its profile in the run's folder), the env's
+  `sign_in` run off the loop outside any pane (`staging_qa_signin.go`: argv, no shell, the browser's DevTools
+  address, the env's URL and name in `MAGNUM_STAGING_*`, its output in a 0600 file of the daemon's state outside
+  every task's folder, never read back; a wait, an event or an alert names its exit status alone, and an error
+  names no path), then the staging walker (`fx-qa-staging`, Claude, `factory-qa-staging.md`) asked beside the
+  task's liaison (`Runtime.Ask`, in the task's folder: no copy is claimed), its denied tools the role's (every MCP
+  tool, Claude in Chrome, `security` and `secret-tool` bare and by path) widened per walk by the env's `sign_in`
+  program by its path and its name, `Read` and `Edit` of its file, and `Read` of the sign-in's output folder. Its
+  verdict is the local walker's plus `rows` (one per acceptance check: PASS, FAIL or BLOCKED with `harness` or
+  `app`) and a `summary` the factory reads and never trusts; every probe must be the run's, on the env's host over
+  https (`qaWant.Host`); a refused verdict gets one nudge in the walker's conversation (`Runtime.AskAgain`), then
+  needs you; a walk is capped at 50 minutes. The factory decides (`judgeWalk`): a FAIL row, a defect of P1 or P2 or
+  of a blocking class, and `server_error` (new, P1, blocking: a page's status of 500 or more, or a console line of a
+  5xx response; staging only, as `detectServerError`) are bugs, in `qa-bugs.json` beside the verdict, handed to the
+  fixer as a QA-only fix (the part before), at most 2 per env and task, a third time needing you; a refused hand
+  (the fix lane off, a PR magnum fixes, a Codex flag) is said on the env with why, counts nothing, and is tried
+  again each tick. A deployment of the env during the walk (its newest successful deployment's tip or time moved)
+  disturbs the run: nothing of it is handed, the env walks once more after the new deployment settles, and a
+  second disturbed walk needs you; a disturbed walk with every row PASS and nothing that blocks still passes. A walk
+  blocked by its own harness alone walks once more with its verdict as notes (`.StagingNotes`), then needs you; an
+  app-blocked check needs you at once. `magnum factory retry <task> --staging <env>` walks again, `--accept-qa`
+  accepts at the head (a new head blocks again), `--skip` skips the env for the task (a new request field on the
+  retry: an older daemon refuses the unknown field). A new head makes the env's last verdict stale (`stale: passed
+  at a1b2c3d; …`). Everything is in `staging-qa.json` in the task's folder: a walk the daemon's stop cut
+  (`stopStagingWalks`, on the drain) or a crash left is interrupted, uncounted, and walked afresh, so a drain does
+  not wait for a 50-minute walk. The screen: the env's staging cell shows its QA (`QA`, `QA ✓`, `QA ✗ 2`, `QA …`,
+  `QA –`, `QA !`, `QA accepted`), the task card one STAGING QA line per env with why; rows stay one line.
+  Not built in slice 1, said so: the factory's own deploy (slice 2), a verdict carried across a head that changes
+  nothing user-facing, the diff as a file (the walker gets the PR's files), access headers (none are needed), a
+  QA site's cleanup, the repair budget of 4, the screen's `A`, `S`, `r` and `e` keys (the retry flags are the
+  words), and the home row's QA wait before "merge is yours". Rejected: the walker in a stage of the published
+  task (the stage machinery moves a task to NEEDS YOU and owns a copy; a published task has neither); the sign-in
+  on the loop (up to 3 minutes); the sign-in's secret read by magnum and typed by the factory into the page (a
+  login form is the app's to know, and the secret would pass through magnum); a walk registered as work a drain
+  waits for (50 minutes of drain). Tests, failing first (no staging QA on the base): in internal/factory
+  `TestStagingQAStartsOnlyOnALiveSettledHead`, `TestStagingQAWaitsForTheSettle`, `TestStagingQANeverWalksAnOutdatedHead`,
+  `TestTheFactoryWritesNoStagingDeployInSlice1`, `TestTheStagingWalkerCannotRunSecurity`,
+  `TestSignInRunsOutsideAPaneAndLogsNoOutput` (a real `/bin/sh` script printing a fake secret),
+  `TestStagingVerdictCountsRowsNotTheSummary`, `TestStagingVerdictRefusesAPageOffTheEnvsHost`, `TestAServerErrorIsCritical`,
+  `TestADeploymentDuringTheWalkDisturbsTheRun`, `TestHarnessOnlyBlocksWalkOnceMore`, `TestAppBugsGoToAQAOnlyFixCycle`,
+  `TestAcceptBindsToTheHead`, `TestSkipEndsTheEnv`, `TestANewHeadMakesTheVerdictStale`, `TestStagingQASurvivesARestart`,
+  `TestOneWalkPerEnvAtATime`, `TestNoQAWithoutTheEnvsQAKey` and `TestTheScreenShowsEachEnvsQAInOneLine`;
+  `TestAskAgainNudgesTheLiveAskedSessionAlone` in internal/factory/runtime; `TestStagingQAShowsInOneCellAndOneLinePerEnv`
+  in internal/tui; `TestFactoryRetryStagingSendsYourWordOnTheEnvsQA` in internal/cli.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

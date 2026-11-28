@@ -92,6 +92,49 @@ func TestFactoryRetryAcceptQASendsYourAcceptance(t *testing.T) {
 	}
 }
 
+// `magnum factory retry <task> --staging <env>` sends your word on a
+// published task's staging QA there: a walk again, with --accept-qa its
+// bugs accepted at the head, with --skip the env skipped; --skip without
+// --staging, and --skip with --accept-qa, are refused before any request.
+func TestFactoryRetryStagingSendsYourWordOnTheEnvsQA(t *testing.T) {
+	storetest.Serial(t)
+	var got factory.RetryPayload
+	sent := 0
+	dt := newFactoryStartTest(t, 250, func(q registry.Request) (string, string) {
+		sent++
+		if err := json.Unmarshal(q.Payload, &got); err != nil {
+			t.Error(err)
+		}
+		return registry.RequestDone, "PR-12374: QA on void is skipped"
+	})
+	reg, err := registry.Open(dt.ctx.Layout.FactoryDB(), registry.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := reg.CreateTask(context.Background(), registry.Task{JiraKey: "PR-12374", Kind: "bug", Repo: "example/shop", State: registry.TaskPublished})
+	reg.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		args []string
+		want factory.RetryPayload
+	}{
+		{[]string{"--staging", "void"}, factory.RetryPayload{TaskID: task.ID, Surface: "cli", Staging: "void"}},
+		{[]string{"--staging", "void", "--accept-qa"}, factory.RetryPayload{TaskID: task.ID, Surface: "cli", Staging: "void", AcceptQA: true}},
+		{[]string{"--staging", "void", "--skip"}, factory.RetryPayload{TaskID: task.ID, Surface: "cli", Staging: "void", Skip: true}},
+	} {
+		if code := dt.run("factory", append([]string{"retry", "PR-12374"}, tc.args...)...); code != 0 || got != tc.want {
+			t.Fatalf("%v: exit %d, payload %+v, stderr %s", tc.args, code, got, dt.stderr)
+		}
+	}
+	for _, bad := range [][]string{{"--skip"}, {"--staging", "void", "--skip", "--accept-qa"}} {
+		if code := dt.run("factory", append([]string{"retry", "PR-12374"}, bad...)...); code == 0 || sent != 3 {
+			t.Fatalf("%v: exit %d, %d requests; want it refused before any", bad, code, sent)
+		}
+	}
+}
+
 // `magnum factory retry --surface liaison` records the retry, and an accept
 // it carries, as the liaison's, as answer and decide do: an accept the
 // liaison runs on your word in its chat is never your input at the CLI. A

@@ -1175,6 +1175,19 @@ why = "look at the changed pages in a browser, in the states the ticket names"
 doing = "walking the pages"
 
 [[factory.role]]
+name = "fx-qa-staging"            # the staging walker: walks a published PR's head on a staging env with QA on,
+kind = "claude"                   # its acceptance checks row by row; no stage names it, staging QA starts it
+effort = "high"
+prompt = "factory-qa-staging.md"
+timeout = "50m"                   # a walk's cap
+args = ["--no-chrome", "--disallowedTools=mcp__*,Bash(open:*),Bash(/usr/bin/open:*),Bash(osascript:*),Bash(/usr/bin/osascript:*),Bash(security:*),Bash(/usr/bin/security:*),Bash(secret-tool:*),Bash(/usr/bin/secret-tool:*)"]
+                                  # the factory's Chrome alone, already signed in, and no keychain or secret store:
+                                  # each walk also denies the env's sign_in command and its file, and the sign-in's
+                                  # output, by their paths
+why = "walk the change on a staging environment, each acceptance check a row"
+doing = "walking a staging"
+
+[[factory.role]]
 name = "fx-liaison"               # talks with you about one task; no stage names it, so no stage launches it
 kind = "claude"
 effort = "high"

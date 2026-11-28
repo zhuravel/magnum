@@ -5585,6 +5585,12 @@ const FactorySharedPrompt = prompts.FactoryShared
     Every factory prompt is parsed with it, resolved as SharedPrompt is;
     ResolvePrompt refuses the name itself (ErrSharedPrompt).
 
+const FactoryStagingWalkerRole = "fx-qa-staging"
+    FactoryStagingWalkerRole is the staging walker: magnum's walker in a staging
+    mode, which staging QA asks beside a published task's liaison to walk the
+    PR's head on a staging environment (internal/factory's staging_qa.go).
+    No stage names it.
+
 const LearnRoleName = "retro"
     LearnRoleName is the name of the role the retro's classifying agent runs as
     (LearnRole).
@@ -15173,10 +15179,28 @@ const (
 	QABrokenLayout  = "broken_layout"
 	QAConsoleError  = "console_error"
 	QAFlow          = "flow"
+	// QAServerError is a staging page's 5xx, its own status or one its
+	// console shows (staging QA alone: detectServerError): P1, and it blocks.
+	QAServerError = "server_error"
+	// QACheckFailed is an acceptance check a staging walk's row says FAIL
+	// (a bug of qa-bugs.json, never a verdict's defect).
+	QACheckFailed = "check_failed"
 )
     The classes of a QA defect. The factory finds the first three, the console's
     errors and a page that scrolls sideways itself; flow is the walker's alone
     (a step of a check that does not do what it says).
+
+const (
+	QARowPass    = "PASS"
+	QARowFail    = "FAIL"
+	QARowBlocked = "BLOCKED"
+	QACauseHarn  = "harness"
+	QACauseApp   = "app"
+)
+    The results of a staging verdict's row (QARow.Result), and the causes of a
+    BLOCKED one (QARow.Cause): the walk's own harness (a sign-in that expired,
+    a selector, the tool), or the app (a page that would not load, a state the
+    app does not let the walker reach).
 
 const (
 	QAOutcomeClean       = "clean"
@@ -15233,6 +15257,17 @@ const (
 	ChoiceDrop     = "drop"
 )
     The choices of the ready card.
+
+const (
+	StagingQAWaiting  = "waiting"
+	StagingQAWalking  = "walking"
+	StagingQAPassed   = "passed"
+	StagingQABugs     = "bugs"
+	StagingQAAccepted = "accepted"
+	StagingQASkipped  = "skipped"
+	StagingQAYou      = "you"
+)
+    The states of an env's staging QA (stagingQAEnv.State).
 
 const AmendPrompt = "factory-amend.md"
     AmendPrompt is the prompt of the judge's turn that amends report.md when
@@ -15342,6 +15377,9 @@ const StageFixTurns = runtime.MaxStagePrompts - 1
     got no other prompt reaches both at once. Only fix turns count (fixTurn):
     the watchdog's nudge of a hung turn, the resume of a lost pane, the nudge
     for a file and the prompt of your answers spend none (fixBudgetOf).
+
+const StagingQAPrompt = "factory-qa-staging.md"
+    StagingQAPrompt is the staging walker's prompt.
 
 
 VARIABLES
@@ -17518,6 +17556,17 @@ type PromptData struct {
 	QARun, QAURL, QACDP, QAProbe, QAVerdict, QAChanged string
 	QASignIn, QAData, QASkill, QASession, QARecheck    string
 	QAMaxPages, QAMaxShots                             int
+	// The staging walker's turn (StagingQAPrompt, staging_qa.go), each ""
+	// in any other: StagingEnv, StagingURL and StagingHead are the env, its
+	// URL and the PR's head the walk is for; StagingSite the QA site, named
+	// after the task, the walker makes its data in; StagingData and
+	// StagingSkill the env's data and qa; StagingNotes the verdict of the walk
+	// before, whose harness rows a walk again avoids ("" for a first walk);
+	// StagingLocal the task's last local QA result (qa-summary.json, "" for
+	// none). QARun, QACDP, QASession, QAProbe, QAVerdict, QAChanged,
+	// QAMaxPages and QAMaxShots are the walk's, as the local walker's are.
+	StagingEnv, StagingURL, StagingHead, StagingSite      string
+	StagingData, StagingSkill, StagingNotes, StagingLocal string
 	// Recommend and Recommendations are, in the turn that forms the
 	// recommendations of the local review's product questions
 	// (RecommendPrompt), the questions it gets and the file it writes, in
@@ -17743,6 +17792,17 @@ func (r QAResult) CardLine() string
     CardLine is the ready card's QA line of r, the QA run that passed the stage
     (qaCardLine), as `magnum factory decide` prints it: "" for none.
 
+type QARow struct {
+	Check  string `json:"check"`
+	Result string `json:"result"`
+	Cause  string `json:"cause,omitempty"`
+	Page   string `json:"page,omitempty"`
+	Why    string `json:"why,omitempty"`
+}
+    QARow is a staging walk's result of one acceptance check: its id, PASS,
+    FAIL or BLOCKED, the cause of a BLOCKED one (harness or app), the page that
+    shows it ("" for none) and why, in the walker's words.
+
 type QAVerdict struct {
 	Version  int          `json:"version"`
 	Head     string       `json:"head"`
@@ -17753,11 +17813,16 @@ type QAVerdict struct {
 	Defects  []QADefect   `json:"defects"`
 	Blocked  []QABlocked  `json:"blocked"`
 	NotShown []QANotShown `json:"not_shown"`
+	Rows     []QARow      `json:"rows,omitempty"`
+	Summary  string       `json:"summary,omitempty"`
 }
     QAVerdict is verdict.json, the walker's verdict on one QA run: its version
     (QAVerdictVersion), the copy's head it walked, the pages it captured, its
     defects, the states it could not reach (Blocked) and the acceptance checks
-    no page shows (NotShown). Base, URL and Walker are the factory's to fill.
+    no page shows (NotShown). Base, URL and Walker are the factory's to fill. A
+    staging walk's verdict (staging_qa.go) adds Rows, one per acceptance check,
+    which decide with the factory's own checks of the pages; its Summary is the
+    walker's word, read and never trusted.
 
 type QuestionFile struct {
 	Text        string            `json:"text"`
@@ -17842,6 +17907,12 @@ type RetryPayload struct {
 	// at once with the states flagged, and the PR body names each as
 	// accepted by you.
 	AcceptQA bool
+	// Staging is a staging env of a published task's PR (staging_qa.go):
+	// the retry walks staging QA there again, with AcceptQA accepts the bugs
+	// its newest walk found at its head (a new head blocks them again), and
+	// with Skip ends it skipped. "" for a retry of the task's stage.
+	Staging string `json:",omitempty"`
+	Skip    bool   `json:",omitempty"`
 }
     RetryPayload is a ReqRetry: task TaskID, which waits on you, goes on at its
     stage. Surface is where you asked, for the record of your input.
@@ -17976,6 +18047,9 @@ type Runtime interface {
 	// parks nothing and says so (agents.ErrHumanActive).
 	Ask(ctx context.Context, t registry.Task, role config.Role, prompt string) (pane string, err error)
 	EndAsk(ctx context.Context, t registry.Task, role string) error
+	// AskAgain nudges the live session Ask started for role (a staging
+	// walker whose verdict the factory refused: staging_qa.go).
+	AskAgain(ctx context.Context, t registry.Task, role config.Role, text string) error
 	StartFixer(ctx context.Context, f runtime.FixerStart) (runtime.FixerTurn, error)
 	ResumeFixer(ctx context.Context, f runtime.FixerResume) (runtime.FixerResumed, error)
 	PromptFixer(ctx context.Context, f runtime.FixerStart) (runtime.FixerTurn, error)
@@ -20458,6 +20532,13 @@ func (r *Runtime) Ask(ctx context.Context, t registry.Task, role config.Role, pr
     and talks take turns (talkLock). A Codex refusal of its turn is the task's
     (liaisonCompleted). The factory's recommendation of a product question asks
     the kind's planner so (recommend.go), and parks it after (EndAsk).
+
+func (r *Runtime) AskAgain(ctx context.Context, t registry.Task, role config.Role, text string) error
+    AskAgain sends text to the live session of role (as task t runs it) that
+    Ask started, as a nudge in its conversation (a staging walker's verdict
+    the factory refused: staging_qa.go): the engine's check (GuardAsks) first,
+    as Ask's; a role with no live session gets nothing and the error says so.
+    Asks and talks take turns (talkLock).
 
 func (r *Runtime) AtWork(ctx context.Context, t registry.Task) (role string, you bool, err error)
     AtWork names who is at work in task t's copy, "" for nobody: the role whose
@@ -43874,8 +43955,11 @@ type StagingCell struct {
     StagingCell is one staging server's column on a row. State is one of "none",
     "outdated", "merging", "conflict", "ci", "ci-fail" (the staging branch's
     CI failed on the PR's own change), "deploying", "qa", "qa-pass", "qa-fail",
-    "latest" or "unknown". Count is the progress of a "ci" or "qa" cell
-    ("12/41", "4/9"). Seen is when the factory's read first saw its state:
+    "latest" or "unknown", and for the factory's staging QA of a live head
+    "qa-wait" (it waits to walk), "qa-skip" (you skipped it), "qa-accepted"
+    (you accepted its bugs at the head) and "qa-you" (it needs you). Count is
+    the progress of a "ci" or "qa" cell ("12/41", "4/9"), and the bugs of a
+    "qa-fail" cell ("2"). Seen is when the factory's read first saw its state:
     a wide screen and the task card show its age, how long the state has stood
     as the reads tell it.
 
@@ -44003,6 +44087,11 @@ type TaskCard struct {
 	// ran in the last day (its row's FactoryPR.StagingDeploys), drawn under
 	// the STAGINGS line in the board card's words; none: no lines.
 	StagingDeploys []StagingDeploy
+	// StagingQA are the factory's staging QA of a published task's PR, one
+	// line per env whose QA is on ("void · passed at a1b2c3d · 9/9 checks",
+	// "bastion · waits for QA on void"), drawn under STAGING QA; none: no
+	// lines.
+	StagingQA []string
 	// JiraStatus is where the task's Jira issue stands, as its row's
 	// JiraStatus says it; nil: not read.
 	JiraStatus *FactoryJiraStatus

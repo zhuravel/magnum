@@ -725,6 +725,20 @@ const DefaultFixMaxActive = 2
 // It acts as the fix identity of the PR's watch (FactoryFixerFor).
 const FactoryFixerRole = "fx-fixer"
 
+// FactoryStagingWalkerRole is the staging walker: magnum's walker in a
+// staging mode, which staging QA asks beside a published task's liaison to
+// walk the PR's head on a staging environment (internal/factory's
+// staging_qa.go). No stage names it.
+const FactoryStagingWalkerRole = "fx-qa-staging"
+
+// stagingWalkerDenied are the tools the staging walker's role is denied:
+// every MCP tool, open and osascript (bare and by their paths), and
+// Keychain's security and Linux's secret-tool, so the walker reaches no
+// secret store; each walk adds the env's sign-in command, its file and
+// the sign-in's output.
+const stagingWalkerDenied = "mcp__*,Bash(open:*),Bash(/usr/bin/open:*),Bash(osascript:*),Bash(/usr/bin/osascript:*)," +
+	"Bash(security:*),Bash(/usr/bin/security:*),Bash(secret-tool:*),Bash(/usr/bin/secret-tool:*)"
+
 // Fixes reports whether the factory fixes your own PRs ([factory] fix =
 // "on").
 func (f Factory) Fixes() bool { return f.Fix == FactoryFixOn }
@@ -837,6 +851,12 @@ func DefaultFactoryRoles() []Role {
 		{Name: "fx-qa", Kind: KindClaude, Effort: "high", Prompt: "factory-qa.md", Timeout: Duration{35 * time.Minute},
 			Args: []string{"--no-chrome", "--disallowedTools=mcp__*,Bash(open:*),Bash(/usr/bin/open:*),Bash(osascript:*),Bash(/usr/bin/osascript:*)"},
 			Why:  "look at the changed pages in a browser, in the states the ticket names", Doing: "walking the pages"},
+		// The staging walker (FactoryStagingWalkerRole): no stage names it, staging QA starts it beside the task's liaison
+		// with the factory's Chrome already signed in; it may reach no keychain or secret store either, and each walk denies
+		// it the env's sign_in command, its file and the sign-in's output too, by their paths.
+		{Name: FactoryStagingWalkerRole, Kind: KindClaude, Effort: "high", Prompt: "factory-qa-staging.md", Timeout: Duration{50 * time.Minute},
+			Args: []string{"--no-chrome", "--disallowedTools=" + stagingWalkerDenied},
+			Why:  "walk the change on a staging environment, each acceptance check a row", Doing: "walking a staging"},
 		// The liaison talks with you about a task; no stage names it. It asks you itself (AskUserQuestion), so
 		// magnum leaves its dialogs to you.
 		{Name: "fx-liaison", Kind: KindClaude, Effort: "high", Prompt: "factory-liaison.md", Timeout: Duration{24 * time.Hour},

@@ -164,3 +164,35 @@ func TestACodexRefusalOfAnAskedTurnIsItsTasksRefusal(t *testing.T) {
 		t.Fatalf("the refused session %+v (%v), want it quit", s, err)
 	}
 }
+
+// AskAgain sends a nudge to the live session Ask started, in its
+// conversation (a staging walker's verdict the factory refused): the
+// engine's check first, and nothing for a role with no live session.
+func TestAskAgainNudgesTheLiveAskedSessionAlone(t *testing.T) {
+	g := newRig(t)
+	role := g.role("fx-cause")
+	const nudge = "The factory refused your verdict: page P1 is off the env's host. Write it again."
+	if err := g.r.AskAgain(g.ctx, g.task, role, nudge); err == nil {
+		t.Fatal("AskAgain with no session of the role went through")
+	}
+	if _, err := g.r.Ask(g.ctx, g.task, role, askPrompt); err != nil {
+		t.Fatalf("Ask: %v", err)
+	}
+	g.h.setSession(g.askAgent("fx-cause"), "sid-ask")
+	g.observe()
+	refused := errors.New("fx-cause is off for this task")
+	g.r.GuardAsks(func(context.Context, registry.Task, config.Role) error { return refused })
+	if err := g.r.AskAgain(g.ctx, g.task, role, nudge); !errors.Is(err, refused) {
+		t.Fatalf("AskAgain with the check refusing = %v, want the refusal", err)
+	}
+	g.r.GuardAsks(nil)
+	if err := g.r.AskAgain(g.ctx, g.task, role, nudge); err != nil {
+		t.Fatalf("AskAgain: %v", err)
+	}
+	if p := g.h.promptTexts(); len(p) != 2 || p[0] != askPrompt || p[1] != nudge {
+		t.Fatalf("prompts %q, want the ask's, then the nudge", p)
+	}
+	if s := g.h.startCalls(); len(s) != 1 {
+		t.Fatalf("agents started %+v, want the one Ask started", s)
+	}
+}
