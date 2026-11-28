@@ -660,8 +660,11 @@ task stacked on a task so marked, or whose branch merged its head (**Stacked tas
 own, which asks the same way for a PR it has or publishes. Whatever marks a task (its own refusal, its liaison's,
 its flagged PR, a task whose code it holds), its local round in flight that runs a Codex role is cancelled at the
 mark (`round <n> (cycle <c>) of the local review is cancelled at the mark: …`) and runs again in its cycle without
-Codex, its agents stage's run is rebuilt with the mark at its next pass, and the tasks that hold its code are
-marked in the same call; a task marked already (read again from the registry) is left, so a mark writes one
+Codex, its agents stage's run is rebuilt with the mark at its next pass, and the tasks a stack links it to are
+marked in the same call, both ways: a task stacked on it, and the task below when a task stacked on it is marked
+(see **Stacked tasks**). A flagged PR marks its task in any state: the tick reads magnum's flags for the PR of every
+task not marked yet, a stopped or done task's among them, since a stopped task's PR stays open and its mark reaches
+the task a stack links it to. A task marked already (read again from the registry) is left, so a mark writes one
 `codex_never` event. Once magnum took the request the factory never asks again, so a later `magnum codex-flag clear` stands on
 magnum's side, while the task's mark keeps Codex off the factory's own work on the PR. The factory screen's PR row and `magnum factory status` (`codex flag example/shop#7: Codex flagged ·
 judge claude-judge`, `codex_flags` in `--json`) name the flag in the board's words, `Codex flagged by the
