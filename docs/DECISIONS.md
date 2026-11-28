@@ -36624,6 +36624,15 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `claimWaitKind` reading `run.ended()` again fails its three rows; `cloneWhat` reading it alone fails the clone's.
     Stress, 12 runs of the test binary side by side (`-test.count=200` each): 10 of 1,200 runs failed on master's
     code (100 each, load 11 to 25), none of 2,400 after the fix.
+  - `TestALoopsStartWaitOnAnUnknownServiceIsTheFactorysHold` (internal/factory) found two `fix.waits` naming the
+    first check of MySQL where it wanted one. The rig's, not the code's: the check knew no answer of a service when
+    the loop started, and the tick that wants a service starts its probe off the loop; the work waits for the first
+    check until the next tick reads the answer (`serviceHold`, by design), unless the probe's goroutine happened to
+    answer before the claim looked, which the test took for granted. The check now knows MySQL's and Redis's
+    answers before the loop starts, the test's premise (its first wait is its checkout's alone), so the one wait for
+    a first check is the one after the check's restart. Stress, 12 runs of the test binary side by side
+    (`-test.count=100` each): 131 of 1,200 runs failed before (load about 370), none of 1,200 after (load about
+    250); with one CPU (`-cpu 1`), 97 of 100 before and none of 100 after.
 
 ## Learned rules
 
