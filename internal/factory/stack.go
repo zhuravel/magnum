@@ -457,6 +457,16 @@ func (e *Engine) stackRequest(ctx context.Context, p StackPayload) (string, erro
 	if err != nil {
 		return "", err
 	}
+	// A request handled again for a pair already stacked (its answer lost
+	// to a failed completion, or asked twice) is done: the stack stands,
+	// its links and its record are made sure, and the stack requests name
+	// the pair.
+	if rec, ok := e.stackOf(b.ID); ok && rec.On == a.ID {
+		if err := e.linkStack(ctx, b, a, rec.Base); err != nil {
+			return "", fmt.Errorf("%s is stacked on %s already, but %w", TaskKey(b), TaskKey(a), err)
+		}
+		return fmt.Sprintf("%s is stacked on %s already, at %s", TaskKey(b), TaskKey(a), short(rec.Base)), nil
+	}
 	if err := StackRefusal(ctx, e.reg, e.d.Layout, b, a); err != nil {
 		return "", err
 	}
@@ -475,19 +485,13 @@ func (e *Engine) stackRequest(ctx context.Context, p StackPayload) (string, erro
 	if _, err := e.stackMark(ctx, b, a); err != nil {
 		return "", err
 	}
-	// stack_held.go: the links both ways, before stack.json and before any
-	// merge, turn or change of a copy (b's to a's head, a's to b's: b's PR
-	// opens on a's branch); a held.json that cannot be read refuses the
-	// stack, as it is never written over. The links of any stack before stay
-	// as they are.
-	for _, l := range []struct {
-		of registry.Task
-		h  heldCode
-	}{{b, heldCode{On: a.ID, Key: TaskKey(a), Head: head}}, {a, heldCode{On: b.ID, Key: TaskKey(b), Head: b.HeadSHA, Above: true}}} {
-		if err := e.noteHeld(l.of.ID, l.h); err != nil {
-			return "", fmt.Errorf("%s cannot be stacked on %s: %w (move it aside to stack it: the factory then writes its links back "+
-				"from its stack requests)", TaskKey(b), TaskKey(a), err)
-		}
+	// stack_held.go: the links both ways and the stack's record, before
+	// stack.json and before any merge, turn or change of a copy; a held.json
+	// that cannot be read refuses the stack, as it is never written over.
+	// The links of any stack before stay as they are.
+	if err := e.linkStack(ctx, b, a, head); err != nil {
+		return "", fmt.Errorf("%s cannot be stacked on %s: %w (move it aside to stack it: the factory then writes its links back "+
+			"from its stack requests)", TaskKey(b), TaskKey(a), err)
 	}
 	// A b marked never for Codex marks a now: linked for good, a would come
 	// to hold b's code once b's PR merges into its branch.

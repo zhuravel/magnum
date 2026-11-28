@@ -364,6 +364,8 @@ func (e *Engine) openEffects(ctx context.Context) {
 		case effectCodexFlag:
 			who, guard = "the tick", "it reads magnum's answer to the request noted on it first, and magnum keeps the PR's first flag, so a "+
 				"request to flag it sent twice flags nothing twice"
+		case effectStackLink:
+			who, guard = "the stack request", "a begun record names its pair already, so the two tasks stay linked (stack_held.go)"
 		}
 		e.event(ctx, ef.TaskID, "effect", registry.PhaseInfo, fmt.Sprintf("%s was in flight when the daemon stopped: %s runs "+
 			"it again, and %s", ef.Key, who, guard))

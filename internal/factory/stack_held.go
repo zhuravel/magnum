@@ -110,25 +110,80 @@ func (e *Engine) noteHeld(id int64, h heldCode) error {
 	return writeJSON(filepath.Join(dir, heldFile), held)
 }
 
+// effectStackLink is the effect kind of a stack's record in the factory
+// registry (linkStack): one per pair, keyed by both tasks' ids
+// (stackLinkKey), never pruned.
+const effectStackLink = "stack_link"
+
+// stackLinkKey is the key of the record of task b stacked on task a.
+func stackLinkKey(b, a int64) string { return fmt.Sprintf("stack-link:%d:%d", b, a) }
+
+// stackLinkPair is the pair a stack's record names: b stacked on a.
+func stackLinkPair(key string) (b, a int64, ok bool) {
+	n, err := fmt.Sscanf(key, "stack-link:%d:%d", &b, &a)
+	return b, a, err == nil && n == 2 && b > 0 && a > 0
+}
+
+// linkStack writes the links of task b stacked on task a at a's head head,
+// before stack.json and before any merge, turn or change of a copy: b's
+// held.json links a's head, a's links b's head (Above: b's PR opens on a's
+// branch), and the factory registry records the pair (an effect of kind
+// stack_link, ended ok), so the stack requests' fallback names it even when
+// the stack request ends failed after the stack took (its completion
+// failed, or a panic after stack.json). A held.json that cannot be read on
+// either side refuses it all, and neither link is written; err says whose.
+func (e *Engine) linkStack(ctx context.Context, b, a registry.Task, head string) error {
+	for _, t := range []registry.Task{b, a} {
+		if _, err := readHeld(e.d.Layout.FactoryTaskDir(t.ID)); err != nil {
+			return fmt.Errorf("%s's %s is left as it is: %w", TaskKey(t), heldFile, err)
+		}
+	}
+	if err := e.noteHeld(b.ID, heldCode{On: a.ID, Key: TaskKey(a), Head: head}); err != nil {
+		return err
+	}
+	if err := e.noteHeld(a.ID, heldCode{On: b.ID, Key: TaskKey(b), Head: b.HeadSHA, Above: true}); err != nil {
+		return err
+	}
+	key := stackLinkKey(b.ID, a.ID)
+	if _, run, err := e.reg.BeginEffect(ctx, key, effectStackLink, b.ID); err != nil {
+		return fmt.Errorf("the stack's record cannot be written: %w", err)
+	} else if run {
+		if err := e.reg.EndEffect(ctx, key, registry.EffectOK, TaskKey(b)+" stacked on "+TaskKey(a)); err != nil {
+			return fmt.Errorf("the stack's record cannot be written: %w", err)
+		}
+	}
+	return nil
+}
+
 // stackHistory is every task each task was ever stacked with, by task,
 // oldest first, both ways (B's link to A, and A's to B, Above), from the
 // factory registry's stack requests the daemon took (kind stack, done, not
-// an unstack). It is the source a held.json that is gone or cannot be read
-// falls back on: every stack is such a request (the screen's s and
-// `magnum factory stack` both send one), the registry prunes none of them
-// (only the screen's focus and preview requests) and forgets none of their
-// payloads (only the words' kinds), and each names both tasks by id; the
-// stack events and your inputs name the tasks by key alone, and an input
-// that fails to record is only logged.
+// an unstack), and from the stacks' records (linkStack's effects of kind
+// stack_link, which name the pair even when its request ended failed after
+// the stack took). It is the source a held.json that is gone or cannot be
+// read falls back on: every stack is such a request (the screen's s and
+// `magnum factory stack` both send one), and its handling writes the record
+// before stack.json; the registry prunes neither (only the screen's focus
+// and preview requests, and no effect) and forgets none of their payloads
+// (only the words' kinds), and each names both tasks by id; the stack
+// events and your inputs name the tasks by key alone, and an input that
+// fails to record is only logged. A request refused writes no record, so no
+// pair that never stacked is named.
 func (e *Engine) stackHistory(ctx context.Context) (linkHistory, error) {
 	qs, err := e.reg.DoneRequests(ctx, ReqStack)
 	if err != nil {
 		return nil, err
 	}
+	efs, err := e.reg.EffectsOfKind(ctx, effectStackLink)
+	if err != nil {
+		return nil, err
+	}
 	hist := linkHistory{}
-	add := func(id int64, h heldCode) {
-		if !slices.Contains(hist[id], h) {
-			hist[id] = append(hist[id], h)
+	add := func(b, a int64) {
+		for id, h := range map[int64]heldCode{b: {On: a}, a: {On: b, Above: true}} {
+			if !slices.Contains(hist[id], h) {
+				hist[id] = append(hist[id], h)
+			}
 		}
 	}
 	for _, q := range qs {
@@ -136,8 +191,12 @@ func (e *Engine) stackHistory(ctx context.Context) (linkHistory, error) {
 		if json.Unmarshal(q.Payload, &p) != nil || p.Off || p.On <= 0 || p.TaskID <= 0 {
 			continue
 		}
-		add(p.TaskID, heldCode{On: p.On})
-		add(p.On, heldCode{On: p.TaskID, Above: true})
+		add(p.TaskID, p.On)
+	}
+	for _, ef := range efs {
+		if b, a, ok := stackLinkPair(ef.Key); ok {
+			add(b, a)
+		}
 	}
 	return hist, nil
 }
