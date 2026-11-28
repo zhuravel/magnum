@@ -36639,6 +36639,22 @@ skill versions); people add theirs to the sections before it, at the end of the 
     looked, the claim waited for Redis's first check and began a tick later, so its refusal came after the test
     looked. The check now says up for both before the claim. Stress, as above: 183 of 1,200 runs failed before
     (load about 370), none of 1,200 after (load about 250); with one CPU, 97 of 100 before and none of 100 after.
+  - Five tests of internal/staging failed together with `exec: WaitDelay expired before I/O complete` on git, at
+    load about 100. The rig's, not the code's: each commit, merge and fetch of the rig's own git (the hermetic
+    runner's: `newOrigin`, the deploy world's coworkers) starts `git maintenance run --auto --detach`
+    (maintenance.autoDetach's default since git 2.47; GIT_TRACE2 shows the detach on every commit), whose daemon
+    holds the command's stdout and stderr after git exits, until its first steps close them. A loaded machine (a
+    swapping one most of all: the forked daemon's first pages) can put those steps off past execx's WaitDelay (5
+    seconds, its kill grace), and then os/exec gives up on the pipes with exactly those words, as a probe of a
+    descendant that keeps them (`sh -c 'sleep 7 & exit 0'` through the hermetic runner) showed after 5.0 seconds.
+    The code's own git commands leave no such daemon: `gitOptions` sets gc.autoDetach and maintenance.autoDetach
+    false, and each command reads no global config (GIT_CONFIG_GLOBAL=/dev/null). The hermetic runner's git now
+    reads a global config of the rig's own that turns automatic maintenance and gc off, and a commit of the rig's
+    starts no maintenance at all (the probe's trace: none, where it had one); the code's commands never read it,
+    as they set their own GIT_CONFIG_GLOBAL. Not done: a longer WaitDelay, which is execx's kill grace too, and
+    would only make the wait for a descendant longer. CPU load alone did not show the failure: 10 runs of the
+    package's test binary side by side (`-test.count=2` each, load 180 to 785) passed 20 of 20 before, and 20 of
+    20 after the fix (load 170 to 550).
 
 ## Learned rules
 
