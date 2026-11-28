@@ -36767,6 +36767,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
     both files are written; it is recorded failed and both files are gone. It calls `beginPast` alone, as the gate
     does: the tick's sweep after the gate would hide a turn that left them (mutant: the removal in `pastNotBegun`
     cut, the review's M4, which survived the whole package).
+  - *The past card's leaving, pinned* (finding 4). `TestThePastCardLeavesOnceTheFactoryListsNoneOfItsAnswers` in
+    internal/tui: the card of a ready card's answers from your past answers is open, the factory lists none of them
+    any more (the override was answered through the CLI, say), and the next refresh goes home with `<task> no longer
+    waits on that card` (mutant: `cardGone` keeping the card while it is the past card, the review's M11, which
+    survived the whole package). Test only.
 
 ## Learned rules
 

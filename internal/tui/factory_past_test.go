@@ -112,3 +112,25 @@ func TestThePastCardOfAReadyCardStaysAcrossRefreshes(t *testing.T) {
 	h.press("esc")
 	mustContain(t, h.view(), "PR-12360 · ready to push")
 }
+
+// The card of a ready card's answers from your past answers leaves once the
+// factory lists none of them (the override was answered through the CLI,
+// say): the next refresh goes home and says the task no longer waits on it.
+func TestThePastCardLeavesOnceTheFactoryListsNoneOfItsAnswers(t *testing.T) {
+	h := testPastFactory(t)
+	h.open("PR-12360")
+	h.press("o")
+	mustContain(t, h.view(), "answered for you from your past answers")
+	h.src.change(func(d *FactoryData) {
+		c := d.Cards[3]
+		r := *c.Ready
+		r.PastAnswers = nil
+		c.Ready, c.Past = &r, nil
+		d.Cards[3] = c
+	})
+	h.feed(factoryTickMsg{})
+	if h.m.view != fvHome {
+		t.Fatalf("view %v after the refresh, want home: the card's answers are gone", h.m.view)
+	}
+	mustContain(t, h.view(), "PR-12360 no longer waits on that card")
+}
