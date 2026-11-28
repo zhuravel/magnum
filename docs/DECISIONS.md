@@ -37435,6 +37435,23 @@ skill versions); people add theirs to the sections before it, at the end of the 
     fallback reads beside the done requests; chosen over counting failed requests whose stack.json names the pair,
     which an unstack would drop. Rows: the two probes and a stopped task alone, the lost and the never-ending
     answer, and the four survivors' rows (M7b, M10, M11, M13). No migration, no new key.
+  - A linked task's flagged PR refuses Codex to the task at once (2026-11-28, the review of e12e4c74: P1 and the
+    P3s). magnum's flag of A's PR reached B, stacked on A, only at the factory's next tick, and never while magnum's
+    flags could not be read: taskRefs listed only B's own PRs, and the agents stage went by B's mark alone. taskRefs
+    now lists the PRs of every task B is linked to, both ways (stack.json, held.json, the stack history), and the
+    agents stage checks them before a Codex role starts (stageCodexOff, through taskOff, the check a question's
+    recommendation makes): a flagged PR marks B there, and a flag that cannot be read holds B's Codex work (`codex flag`),
+    naming the PR. The local round reads the same list. The cost: each check reads the stack history once more.
+    A stack's record left begun (its end failed) still links the pair. A start ends such a record once its request is
+    no longer pending, said once, instead of the old words that the request runs it again at every start: a begun
+    record would stay in flight for good, and saying it once would need a memory of starts. A record that cannot
+    be written now has its own refusal words: both held.json files link the pair already, so the stack sent again
+    takes; "move it aside" stays for a held.json that cannot be read. Rows: stack_flag_test.go (the flags unread, the
+    flag after the tick's codexPass at a stage agent and at a local round, the reverse direction, the control),
+    stack_stopped_test.go (M9, M10) and stack_record_test.go (M8, M11, the start's two cases); mutants: taskRefs
+    without the linked tasks' PRs, the ask only for tasks that hold work, markStacked skipping stopped and done
+    tasks, a begun record ignored, the record one way only, a start that never ends the record or ends it whatever
+    its request, and the record's advice cut. No migration, no new key.
 
 ## Learned rules
 
