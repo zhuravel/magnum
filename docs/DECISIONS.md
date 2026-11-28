@@ -37053,6 +37053,27 @@ skill versions); people add theirs to the sections before it, at the end of the 
     base in a row, and "<source> conflicted with <branch> 3 times in a row" now stands only when all were of the
     same source; else the words list them ("… after 3 merges in a row the writer was sent for: origin/master 3
     times"). Row: TestTheCapsWordsSayWhatTheMergesInARowWere (mutant: the mixed words cut). No migration, no new key.
+  - The link both ways (2026-11-28, the review of a5942dcb, P2): the moment B is stacked on A, each holds a link to
+    the other, and neither is ever removed. Fix5's rule covered B taking A's code; the factory opens B's PR on A's
+    branch, so B's PR merged on GitHub puts B's code into A's branch while A is open, and nothing linked A to B. The
+    stack request now writes A's link to B's head beside B's link to A's (Above in held.json), each head of B's that
+    B's pass sees is linked in A's file (linkBelow), and B's PR merged while its stack sets its base makes A's link
+    sure and, with B marked or its PR flagged, marks A at once, asking magnum to flag A's PR (stackPRMerged, which
+    also covers a stack an older build took). The stack requests' fallback reaches both ways. A B marked at the
+    request marks A there. The cost, the coordinator's call in the spirit the operator approved for fix5: a mark of
+    B takes Codex off A even if B's PR never merged into A. Rows (stack_both_test.go): the link and B's mark marking
+    A in the same call, A's held.json gone, and the review's probe; mutants: the reverse link cut, the merge's mark
+    cut, the fallback's reverse direction cut, the link per head of B's cut.
+  - held.json heals itself (the review's P3-1): a file that is gone, or lacks a stack's link, gets the links the
+    stack requests name written back at the next tick (healHeld, said once in an event), so the alert of that state
+    ends and a new daemon raises none; only a file that does not parse alerts, never written over, and its alert
+    stands until the file is right. Row: TestAHeldJSONMovedAsideIsWrittenBackAndItsAlertSettles (mutants: no
+    write-back; alertStands' held branch cut).
+  - A published B's stack refusal names no hand retarget (P3-2): `gh pr edit --base` onto A's branch would give B's
+    branch A's code with no stack request and no link, so the words now say a task stacks only before its publish.
+  - Rows for the review's surviving mutants (P3-3): a stack merge's sure link before any unstack, markHolders and
+    heldMark reading the stack requests. stack.json keeps no list of bases (P3-4): held.json links each as it is
+    named. No migration, no new key.
 
 ## Learned rules
 

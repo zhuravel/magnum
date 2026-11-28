@@ -6898,18 +6898,26 @@ the move is refused and the card drawn again. A task marked never for Codex mark
 (B holds A's code), and an A marked later marks B in the same call that marks A, in any state of B's (at work,
 waiting on you, published, its stack ended, or stacked elsewhere since), and again at each tick before the tasks
 are read and at B's own pass, which then ends, so that nothing runs on B as read before the mark; B gets one
-`codex_never` event for it. The link outlives the stack, by one rule: stacked once on A, linked to A for good. When
-the factory takes the stack request, before `stack.json` and before any merge, turn or change of B's copy, it writes
-a link to A's head into `held.json` in B's folder, and a link to each new head as the stack names it (`stack.json`
-keeps every base the stack named). A link is not sure until B's branch tip in the main clone (`refs/heads/<branch>`,
-which the copies share) is seen holding its head, then sure, and both kinds mark B the same way. Nothing removes a
-link: not an unstack, not a new stack, not a restart, whatever B did or did not merge. A `held.json` that does not
-parse is never written over (a new stack of B's is refused, with words), and one that is gone or lacks a stack is
-read back from the factory registry's stack requests, which name both tasks by id and are never pruned: B is then
-marked with every task it was ever stacked on, and an alert says so (`…: the factory marks it with every task it
-was ever stacked on, as its stack requests name them (<A>); …`) while the file stays that way. The cost: a B that
-took nothing of A's (stacked and unstacked before any merge, say) loses its Codex roles, which then run as their
-Claude fallbacks, if A is ever marked never for Codex. The mark is B's own, as a refusal's is, and it stays:
+`codex_never` event for it. The link outlives the stack, by one rule: the moment B is stacked on A, each holds a
+link to the other, and neither link is ever removed. B can take A's code (its merges of A's head), and A can take
+B's: B's PR opens on A's branch, so its merge on GitHub puts B's code into A's branch while A is open. When the
+factory takes the stack request, before `stack.json` and before any merge, turn or change of a copy, it writes a
+link to A's head into `held.json` in B's folder and a link to B's head into A's. Each new head of A's the stack
+names is linked in B's file, and each new head of B's its pass sees is linked in A's. When B's PR merges while its
+stack still sets its base, A's link to B's merged head is made sure, and if B is marked never for Codex, or magnum
+flagged its PR, A is marked at once and magnum is asked to flag A's PR. A link is not sure until the branch's tip
+in the main clone (`refs/heads/<branch>`, which the copies share) is seen holding its head, then sure, and both
+kinds mark the task the same way: if either task is ever marked never for Codex, the other is marked too, in the
+same call. Nothing removes a link: not an unstack, not a new stack, not a restart, whatever either task did or did
+not merge. The factory registry's stack requests name both tasks by id and are never pruned, so a `held.json` that
+fails on either side still marks. One that is gone, or lacks a stack's link, gets the links they name written back
+at the next tick, said once in an event. One that does not parse is never written over (a new stack is refused,
+with words): the task is marked with every task it was ever stacked with, and an alert says so (`…: the factory
+marks it with every task it was ever stacked with, as its stack requests name them (<A>); …`) until you move the
+file aside, after which the factory writes the links back and the alert ends. The cost: a task that took nothing
+of the other's loses its Codex roles, which then run as their Claude fallbacks, if the other is ever marked never
+for Codex. A mark of B also takes Codex off A, even if B's PR never merged into A. The mark is the task's own, as a
+refusal's is, and it stays:
 its Codex sessions end (its stage's run is rebuilt with the mark, and a local round in flight that runs a Codex role
 is cancelled, with an event saying why, and runs again in its cycle without Codex, as any mark of a task cancels
 its round now), and its roles run as their fallbacks.
@@ -6951,9 +6959,9 @@ the base at once as a merge-only fix loop (`magnum
 merge-parent`'s, whose clean merge is pushed with no y, as the fix loop's parent merge pushes one); one it cannot
 queue (the factory's fixes off for the PR, say) is said once, with `P` on its row to merge it. Until A merges, A's
 pushes reach a published B through B's fix loop's merge of its parent, A's branch. `s` on a stacked task's card
-undoes the stack before its publish. B's links stay (the rule above): the y/N and the answer say so (`<B> keeps its
-link to <A>'s heads <sha> and <sha>: if <A> is ever marked never for Codex, <B> is marked too`), and B keeps
-whatever of A's its branch merged. For each head B's branch tip holds, the answer adds `its branch holds <A>'s head
+undoes the stack before its publish. Both tasks' links stay (the rule above): the y/N and the answer say so (`<B>
+keeps its link to <A>'s heads <sha> and <sha>: if <A> is ever marked never for Codex, <B> is marked too; <A> keeps its
+link to <B>: if <B> is ever marked never for Codex, <A> is marked too`), and B keeps whatever of A's its branch merged. For each head B's branch tip holds, the answer adds `its branch holds <A>'s head
 <sha>, so its PR would carry both, and the factory reverts nothing (drop <A>, or send <B> back with a note, to change
 that)`, and the card then says so (`unstacked from <A>: …`). While B's writer is in its turn to merge A's head, the
 unstack waits for that turn
