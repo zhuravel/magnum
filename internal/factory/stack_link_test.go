@@ -296,3 +296,67 @@ func TestAHeldJSONMovedAsideIsWrittenBackAndItsAlertSettles(t *testing.T) {
 		t.Fatalf("alerts %+v after a new daemon, want the one: the file is right", got)
 	}
 }
+
+// A stack's merge makes its link sure while the stack still sets B's base,
+// before any unstack (the review of a5942dcb's surviving mutant M3): the
+// factory's clean merge of A's head, and B's next pass sees its head hold
+// it (stackHeld).
+func TestAStackMergeMakesItsLinkSureBeforeAnyUnstack(t *testing.T) {
+	r := newStackRig(t)
+	a, b, aHead, _ := r.stackPair("PR-12689", "PR-12690", "app/notes.rb",
+		map[string]string{"app/notes.rb": noteRB, "spec/models/notes_spec.rb": noteSpec}, "spec/models/notes_spec.rb")
+	r.stack(b, a)
+	r.linkedTo(b, a, aHead, false)
+	r.toStackedCard(b)
+	if rec := r.stackOfTask(b.ID); rec.Merged != aHead {
+		t.Fatalf("stack.json %+v, want A's head %s merged", rec, short(aHead))
+	}
+	r.linkedTo(b, a, aHead, true)
+}
+
+// A mark of A reaches, in the call that marks it, a B whose held.json is
+// gone, through the stack requests (the review of a5942dcb's surviving
+// mutant M9): markHolders reads them itself, never the tick's copy alone.
+func TestAMarkReachesATaskWhoseHeldJSONIsGoneInTheSameCall(t *testing.T) {
+	r := newStackRig(t)
+	a, aHead := r.toCard("PR-12691")
+	b := r.kindTask("PR-12692", "bug", "investigate")
+	if q := r.stack(b, r.reload(a.ID)); q.State != registry.RequestDone {
+		t.Fatalf("the stack request: %s %q", q.State, q.Result)
+	}
+	r.unstackNow(r.reload(b.ID), "PR-12691", aHead)
+	if err := os.Remove(filepath.Join(r.layout.FactoryTaskDir(b.ID), heldFile)); err != nil {
+		t.Fatal(err)
+	}
+	r.markedNow(a, b)
+}
+
+// B's pass reads the stack requests for its links when its held.json
+// cannot be read (the review of a5942dcb's surviving mutant M14): A is
+// marked after the tick's codexPass (as a refusal in A's own pass marks
+// it), and B's pass in that tick marks B by the stack requests, before its
+// stage runs.
+func TestATasksPassReadsTheStackRequestsWhenItsHeldJSONCannotBeRead(t *testing.T) {
+	r := newStackRig(t)
+	a, aHead := r.toCard("PR-12693")
+	b := r.kindTask("PR-12694", "bug", "investigate")
+	if q := r.stack(b, r.reload(a.ID)); q.State != registry.RequestDone {
+		t.Fatalf("the stack request: %s %q", q.State, q.Result)
+	}
+	r.unstackNow(r.reload(b.ID), "PR-12693", aHead)
+	if err := os.WriteFile(filepath.Join(r.layout.FactoryTaskDir(b.ID), heldFile), []byte("[{\"on\": "), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.tick()
+	if r.reload(b.ID).CodexNever {
+		t.Fatal("B is marked before A is")
+	}
+	markLater(&r.e.d, r.reg, a)
+	r.tick()
+	if !r.reload(b.ID).CodexNever {
+		t.Fatal("B is not marked by its pass in the tick of A's mark, its held.json unreadable")
+	}
+	if evs := r.events(b.ID, "codex_never"); len(evs) != 1 || !strings.Contains(evs[0].Text, "its stack requests say so") {
+		t.Fatalf("codex_never events %+v, want one saying the stack requests link B to A", evs)
+	}
+}
