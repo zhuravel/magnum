@@ -22,14 +22,16 @@ import (
 // (pushed, not confirmed: no deployment holds its merge), the cell says
 // unconfirmed where the read says deploying, which it would say with no end.
 // A deploy of another head changes nothing, and latest and CI stay as the
-// read says them. Before, a cell said outdated while the deploy ran, and
+// read says them, an unconfirmed record beside them included (a deployment
+// that came after the confirm step gave up holds the head). Before, a cell said outdated while the deploy ran, and
 // deploying for good once it gave up.
 func TestAStagingCellReadsTheDeployRecordOfTheHead(t *testing.T) {
 	const head, old = "a1a1a1a1", "b2b2b2b2"
 	at := time.Date(2026, 11, 26, 21, 17, 0, 0, time.UTC)
 	seen := at.Add(-time.Hour)
 	cells := []tui.StagingCell{{Name: "void", State: "outdated", Seen: seen}, {Name: "bart", State: "deploying", Seen: seen},
-		{Name: "bastion", State: "deploying", Seen: seen}, {Name: "nine", State: "latest", Seen: seen}, {Name: "ten", State: "ci", Seen: seen}}
+		{Name: "bastion", State: "deploying", Seen: seen}, {Name: "nine", State: "latest", Seen: seen}, {Name: "ten", State: "ci", Seen: seen},
+		{Name: "eleven", State: "latest", Seen: seen}, {Name: "twelve", State: "ci", Seen: seen}}
 	ds := []tui.StagingDeploy{
 		{Env: "void", Head: head, State: "running", Live: true, At: at},
 		{Env: "bart", Head: head, State: "done", Unconfirmed: true, At: at},
@@ -37,10 +39,13 @@ func TestAStagingCellReadsTheDeployRecordOfTheHead(t *testing.T) {
 		{Env: "bastion", Head: old, State: "done", Unconfirmed: true, At: at},
 		{Env: "nine", Head: head, State: "running", Live: true, At: at},
 		{Env: "ten", Head: head, State: "running", Live: true, At: at},
+		{Env: "eleven", Head: head, State: "done", Unconfirmed: true, At: at}, // a deployment came after all: the read says latest
+		{Env: "twelve", Head: head, State: "done", Unconfirmed: true, At: at},
 	}
 	got := deployCells(cells, ds, head)
 	want := []tui.StagingCell{{Name: "void", State: "deploying"}, {Name: "bart", State: "unconfirmed", Seen: at},
-		{Name: "bastion", State: "deploying", Seen: seen}, {Name: "nine", State: "latest", Seen: seen}, {Name: "ten", State: "ci", Seen: seen}}
+		{Name: "bastion", State: "deploying", Seen: seen}, {Name: "nine", State: "latest", Seen: seen}, {Name: "ten", State: "ci", Seen: seen},
+		{Name: "eleven", State: "latest", Seen: seen}, {Name: "twelve", State: "ci", Seen: seen}}
 	for i := range want {
 		if got[i] != want[i] {
 			t.Errorf("%s: %+v, want %+v", want[i].Name, got[i], want[i])

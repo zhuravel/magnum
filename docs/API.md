@@ -42253,7 +42253,14 @@ type FactoryAsk struct {
 	Words string
 	// Withdrawn says the CLI failed the request itself, since no daemon
 	// answered its wake-up: nothing ran it, and no daemon refused it.
-	Withdrawn bool
+	// Expired says the daemon let it expire, older than its wait when it
+	// came to it: nothing ran it, and no daemon refused it either.
+	Withdrawn, Expired bool
+	// Quiet says no key of the screens sends a request of its kind: one
+	// the daemons send each other (the factory's fix_attention, its
+	// re-review of a fix), or a command's. ! lists it, dim; it takes no row
+	// mark, so it never hides what the row's own actions left there.
+	Quiet bool
 }
     FactoryAsk is a request one of the daemons holds of a row (FactoryRow.Asks).
 

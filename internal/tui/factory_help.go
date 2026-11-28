@@ -46,6 +46,7 @@ var factoryWords = [][2]string{
 	{"fix refused 21:30 (! says why)", "red: the daemon refused an action on the row (fix failed 21:30: it failed otherwise, no answer in time, no daemon); ! says why"},
 	{"queued at magnum (request 812)", "magnum's daemon had not answered the request when the screen stopped waiting"},
 	{"fix queued at the factory 14:02 (request 31)", "what a daemon holds of the row, read from its registry each frame, so a screen opened since shows it too: queued, refused, answered (10 min); ! lists it with the daemon's words"},
+	{"review expired 09:12, nothing ran", "dim: a daemon let the request expire (queued while no daemon ran, or past the factory's 30 minutes): nothing ran it, nobody refused it"},
 	{"deploy plan answered 21:17, no y", "a plan's dry run a daemon answered with no y after it (the screen that asked it closed): nothing deployed"},
 	{"deploying void, bart: CI 3m", "a staging deploy of the row's PR runs (its newest step, so long); deploy to void needs you: E resumes it"},
 	{"2 queued at the daemons", "in the chips: the requests neither daemon has answered yet"},

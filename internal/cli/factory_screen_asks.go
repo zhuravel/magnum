@@ -134,10 +134,16 @@ func (a rowAsk) of(r tui.FactoryRow) bool {
 	return a.task > 0 && r.ID == a.task
 }
 
-// askWords are a daemon's answer as an ask carries it: its first line,
-// bounded.
+// askWords are a daemon's answer as an ask carries it, in words, bounded:
+// its first line, or, for an answer whose first line is JSON (a staging
+// deploy's, a plan's: the answer as JSON, then its words), the first line
+// of words after it, never the JSON.
 func askWords(result string) string {
-	return textx.Clip(textx.FirstLine(strings.TrimSpace(result)), askWordsMax)
+	first, rest, _ := strings.Cut(strings.TrimSpace(result), "\n")
+	if strings.HasPrefix(strings.TrimSpace(first), "{") && json.Valid([]byte(first)) {
+		first = textx.FirstLine(strings.TrimSpace(rest))
+	}
+	return textx.Clip(strings.TrimSpace(first), askWordsMax)
 }
 
 // magnumAskPayload is what an ask reads of a request of magnum's: the PR it
@@ -186,8 +192,28 @@ func magnumAsk(q store.Request, defRepo string) (rowAsk, bool) {
 	case p.DryRun:
 		a.Noun += " dry run"
 	}
-	a.Withdrawn = q.State == store.RequestFailed && strings.TrimSpace(store.Deref(q.Result)) == withdrawnWords
+	result := strings.TrimSpace(store.Deref(q.Result))
+	a.Withdrawn = q.State == store.RequestFailed && result == withdrawnWords
+	a.Expired = q.State == store.RequestFailed && result == engine.ExpireMessage
+	a.Quiet = !magnumKeyed(q.Kind, p)
 	return a, true
+}
+
+// magnumKeyed reports whether a request of magnum's of kind with payload p
+// is one a key of the screens sends (E's deploy, f, F, d, P, c and a call
+// card's replies, r and R, K, z, M, U, o's restore): a request no key sends
+// (one the factory sends magnum, fix_attention, codex-flag, a review or an
+// abort of its fix, fix_handover; one a command sends) is quiet: ! lists
+// it, and it takes no row mark.
+func magnumKeyed(kind string, p magnumAskPayload) bool {
+	refed := len(p.FixRef) > 0 && string(p.FixRef) != "null"
+	switch kind {
+	case engine.ReqStagingDeploy, engine.ReqFix, engine.ReqSnooze, engine.ReqMute, engine.ReqUnmute, engine.ReqOpen:
+		return true
+	case engine.ReqReview, engine.ReqAbort:
+		return !refed
+	}
+	return false
 }
 
 // magnumNoun is what a request of magnum's of kind with payload p asks, in
@@ -286,9 +312,21 @@ func factoryAsk(q registry.Request) (rowAsk, bool) {
 	default:
 		return rowAsk{}, false
 	}
-	a.Withdrawn = q.State == registry.RequestFailed && strings.TrimSpace(q.Result) == factoryWithdrawnWords
+	result := strings.TrimSpace(q.Result)
+	a.Withdrawn = q.State == registry.RequestFailed && result == factoryWithdrawnWords
+	a.Expired = q.State == registry.RequestFailed && factory.Expired(result)
+	a.Quiet = !slices.Contains(factoryKeyed, q.Kind)
 	return a, true
 }
+
+// factoryKeyed are the factory's request kinds a key of the screens sends:
+// the fix kinds of f, F, d, P, c, K and a call card's replies, and the task
+// kinds of r, x, A, S, + and -, the ready card, the questions, o's override
+// and T. The others (handoff, fix_fault, let_go: a command's) are quiet:
+// ! lists them, and they take no row mark.
+var factoryKeyed = []string{factory.ReqFix, factory.ReqFixOff, factory.ReqFixOn, factory.ReqFixDone, factory.ReqFixDecide,
+	factory.ReqFixCI, factory.ReqMergeParent, factory.ReqFixStop, factory.ReqRetry, factory.ReqStop, factory.ReqRate,
+	factory.ReqFinishReview, factory.ReqAnswer, factory.ReqDecide, factory.ReqOverride, factory.ReqTalk}
 
 // factoryFixNoun is what a fix kind of the factory's asks and the key that
 // plans it (for its dry run).

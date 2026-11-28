@@ -240,12 +240,23 @@ func daemonWords(d string) string {
 // clockIn is t on now's clock, "21:30".
 func clockIn(t, now time.Time) string { return t.In(now.Location()).Format("15:04") }
 
+// askShown reports whether a is drawn at now (a row's mark, a line in !):
+// pending, or answered less than rowNoteFor before.
+func askShown(a FactoryAsk, now time.Time) bool {
+	return a.State == RequestPending || !a.Ended.IsZero() && now.Round(0).Sub(a.Ended.Round(0)) < rowNoteFor
+}
+
 // askMark is the mark of a, a request a daemon holds of a row, at now and
-// drawn at where; false once it was answered rowNoteFor ago or more:
-// queued at its daemon while pending (a plan's dry run unanswered, which
-// nothing follows); refused, or failed when nobody refused it (Withdrawn);
-// a plan's dry run answered with no y after it; any other answer, done.
+// drawn at where; false once it was answered rowNoteFor ago or more, and
+// for a quiet one (FactoryAsk.Quiet: no key of the screens sends its kind),
+// which ! lists alone: queued at its daemon while pending (a plan's dry run
+// unanswered, which nothing follows); expired, dim, when the daemon let it
+// expire; refused, or failed when nobody refused it (Withdrawn); a plan's
+// dry run answered with no y after it; any other answer, done.
 func askMark(a FactoryAsk, now time.Time, where factoryView) (rowMark, bool) {
+	if a.Quiet || !askShown(a, now) {
+		return rowMark{}, false
+	}
 	noun := cmp.Or(a.Noun, "request")
 	var m rowMark
 	switch {
@@ -254,8 +265,14 @@ func askMark(a FactoryAsk, now time.Time, where factoryView) (rowMark, bool) {
 	case a.State == RequestPending:
 		m = rowMark{kind: markQueued, long: fmt.Sprintf("%s queued at %s %s (request %d)", noun, daemonWords(a.Daemon), clockIn(a.At, now), a.ID),
 			short: "queued at " + strings.TrimPrefix(daemonWords(a.Daemon), "the ")}
-	case a.Ended.IsZero() || now.Round(0).Sub(a.Ended.Round(0)) >= rowNoteFor:
-		return rowMark{}, false
+	case a.State == RequestFailed && a.Expired:
+		at := clockIn(a.Ended, now)
+		none := "nothing ran"
+		if a.Plan != "" {
+			pn, planNone := planWords(a.Plan)
+			noun, none = pn+" plan", planNone
+		}
+		m = rowMark{kind: markDropped, long: noun + " expired " + at + ", " + none, short: "expired " + at}
 	case a.State == RequestFailed && a.Plan != "":
 		m = planFailureMark(a.Plan, !a.Withdrawn, a.Ended.In(now.Location()))
 	case a.State == RequestFailed:
@@ -465,7 +482,8 @@ func (b *factoryBar) candidates(now time.Time, where factoryView) map[int64][]ro
 
 // daemonLines are !'s block of what the daemons hold of home's rows, as
 // their registries keep it (it survives a restart), in width cells: each
-// row's requests pending or answered within rowNoteFor, and its PR's
+// row's requests pending or answered within rowNoteFor (those the daemons
+// send each other dim: they take no row mark), and its PR's
 // staging deploys that run, need you, or ended within rowNoteFor, each
 // with when, the row's key and the daemon's own words (why a refusal
 // refused), newest first.
@@ -473,14 +491,15 @@ func (m factoryModel) daemonLines(width int) []string {
 	type entry struct {
 		at   time.Time
 		text string
+		dim  bool // a request the daemons send each other (FactoryAsk.Quiet)
 	}
 	now := m.now()
 	var es []entry
 	for _, r := range m.data.Rows {
 		key := cleanText(r.Key)
 		for _, a := range r.Asks {
-			if _, ok := askMark(a, now, fvHome); ok {
-				es = append(es, entry{cmp.Or(a.Ended, a.At), key + " " + askLogWords(a)})
+			if askShown(a, now) {
+				es = append(es, entry{cmp.Or(a.Ended, a.At), key + " " + askLogWords(a), a.Quiet})
 			}
 		}
 		if r.PR == nil {
@@ -495,11 +514,11 @@ func (m factoryModel) daemonLines(width int) []string {
 			if words := StagingDeployWords(d); len(words) > 0 {
 				text += ": " + strings.Join(words, "; ")
 			}
-			es = append(es, entry{d.At, text})
+			es = append(es, entry{at: d.At, text: text})
 		}
 	}
 	for _, e := range m.data.StalledEnvs {
-		es = append(es, entry{e.PushedAt, stalledWords(e, now)})
+		es = append(es, entry{at: e.PushedAt, text: stalledWords(e, now)})
 	}
 	lines := []string{m.st.Title.Render("At the daemons (from their registries, newest first)")}
 	if len(es) == 0 {
@@ -511,6 +530,9 @@ func (m factoryModel) daemonLines(width int) []string {
 			lead := m.st.Dim.Render(e.at.In(now.Location()).Format("15:04:05")) + " "
 			if i > 0 {
 				lead = spaces(9)
+			}
+			if e.dim {
+				l = m.st.Dim.Render(l)
 			}
 			lines = append(lines, lead+l)
 		}
@@ -551,6 +573,8 @@ func askLogWords(a FactoryAsk) string {
 	switch {
 	case a.State == RequestPending:
 		state = "queued"
+	case a.State == RequestFailed && a.Expired:
+		state = "expired"
 	case a.State == RequestFailed && a.Withdrawn:
 		state = "failed (no daemon answered its wake-up)"
 	case a.State == RequestFailed:

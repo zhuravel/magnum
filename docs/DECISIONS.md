@@ -36816,6 +36816,52 @@ skill versions); people add theirs to the sections before it, at the end of the 
   entries dropped) in internal/engine; `TestLastEndedIsTheNewestAnsweredRequestOfItsKinds` and
   `TestTheStatusRuleSaysALateRefusal` (mutants: failures left out, the fix kinds left out, a withdrawal read as
   refused) in internal/factory. No migration, no new config key; magnum's daemon writes the new kv record.
+  - *The review's fix round* (the review of the round's head: two P2s, seven P3s and a note; the point is that the
+    operator can trust every word the screen says, so a false alarm or a line of JSON is the defect itself).
+    (1) The status rule showed a plan's raw JSON: with the fix kinds in its news, a dry run the factory answered
+    (merge_parent, fix_ci, fix_decide: the plan as a JSON line, then its words) left it green with the JSON. A
+    plan's answer is now no news: `registry.LastEnded` leaves out an answer that starts as a JSON object, so the
+    rule keeps the news before it. Rejected: the plan's words on the rule (`would merge master into the branch` in
+    green with a tick reads as an action done, the misreading part 1 took out of `!`; the row already says what
+    became of the plan). (2) The stalled flag fired during a normal deploy to an env idle for over a day: from
+    magnum's push until Jenkins recorded the deployment (13 minutes in the live case) the tip was newer than the
+    last deployment. `staging.EnvRead` and the record now keep `FirstPushAt`, the oldest tip of the branch's
+    first-parent chain made after the newest deployment, and `Stalled` needs it older than `StagingStallGrace`,
+    twice `staging.ConfirmAfterCI` (100 minutes): Jenkins waits up to that long for ci.yml, and the confirm step
+    as long again for the deployment. The first push, not the newest, starts the grace, so pushing again never
+    hides a stall. (3) The requests the daemons send each other took the row's mark: a benign refusal of the
+    factory's `fix_attention` read red and hid a held plan. Only the kinds a key of the screens sends mark a row
+    now: magnum's `staging_deploy`, `fix`, `snooze`, `mute`, `unmute`, `open`, and `review` and `abort` without a
+    `fix_ref`; the factory's `fix`, `fix_off`, `fix_on`, `fix_done`, `fix_decide`, `fix_ci`, `merge_parent`,
+    `fix_stop`, `retry`, `stop`, `rate`, `finish_review`, `answer`, `decide`, `override` and `talk`. Every other
+    kind is quiet (`FactoryAsk.Quiet`: `fix_attention`, `codex-flag`, `fix_handover`, a review or abort with
+    `fix_ref`, the factory's `handoff`, `fix_fault` and `let_go`, and the commands' own): `!` lists it, dim. (4) An
+    expired request read `refused`: magnum's `expired: queued while no daemon ran` (now `engine.ExpireMessage`)
+    and the factory's `expired after 31m` (`factory.Expired`) are `FactoryAsk.Expired`, and read `review expired
+    09:12, nothing ran` (dim) on the row, `expired` in `!`, and `14:05 retry expired after 31m: nothing ran it`
+    dim on the rule (`FactoryData.FlashExpired`), never red. (5) `!` gave a deploy's and a plan's answer as JSON:
+    the ask's words are now the first line of words after a JSON first line, for every kind with that shape; the
+    fixtures use the daemons' real format (the answer as JSON, then its words). (6) Rows now pin a factory request
+    withdrawn with `WithdrawnResult` (`Withdrawn`, the row `failed`), the `deployed to void` and `deploy to bart
+    pushed …, unconfirmed` marks, an unconfirmed record beside a `latest` or a `CI` cell (the read's stays), and
+    `staging.envs` written once for ticks with the same reads (its `updated_at` kept). (7) `LastEnded`'s doc said
+    the requests stay few through `PruneRequests`; the factory prunes only the screen's focus reports and
+    previews, so the read, with no index on `handled_at`, scans every other request, about one per action of
+    yours. Tests: `TestTheStatusRuleSaysALateRefusal` (a merge_parent dry run answered with `FixPlan.result()`;
+    an expiry; mutants: plans back in the news, the expiry read as a refusal) and
+    `TestLastEndedIsTheNewestAnsweredRequestOfItsKinds` in internal/factory;
+    `TestEnvReadsSayTheTipAndTheNewestDeployment` (mutant: the newest tip as the first push) in internal/staging;
+    `TestAStagingEnvStallsOnlyPastTheDeploysOwnBound` (mutants: the grace dropped, the newest tip in place of the
+    first push) and `TestTheTickKeepsEachStagingEnvsLastPushAndDeployment` (written once; the mutant that drops
+    the engine's compare is equivalent, since `SetKV` itself leaves an identical value and its `updated_at`
+    alone) in internal/engine; `TestAsksReadEachAnswerAsWhatItIs` (mutants: the first line restored, no expiry,
+    no withdrawal, every kind keyed), `TestTheScreenFlagsAStagingEnvThatTakesPushesButNoDeployment` (a first push
+    5 minutes old) and `TestAStagingCellReadsTheDeployRecordOfTheHead` (mutant: an unconfirmed record over any
+    cell) in internal/cli; `TestARequestTheDaemonsSendEachOtherTakesNoRowMark` (mutant: a quiet ask marked),
+    `TestAnExpiredRequestReadsExpiredNeverRefused` (mutant: an expiry read as a refusal),
+    `TestAWithdrawnAskReadsFailed` (mutant: `askMark` ignoring `Withdrawn`), `TestADeployThatEndedMarksItsRow`
+    (mutants: no deployed mark, no unconfirmed mark) and `TestTheStatusRuleSaysAnExpiryDim` (mutant: the
+    expiry drawn as done) in internal/tui. No migration, no new config key.
 
 ## Learned rules
 

@@ -3,6 +3,7 @@ package cli
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/factory/registry/registrytest"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
 	"github.com/zhuravel/magnum/internal/tui"
@@ -94,11 +96,13 @@ func TestFactoryRowsCarryTheirPRsQueuedRequests(t *testing.T) {
 	}
 	widget12 := engine.PRTarget{Repo: "example/widget", Number: 12}
 	menqueue(engine.ReqStagingDeploy, engine.StagingDeployPayload{PRTarget: widget12, Envs: []string{"void"}, DryRun: true}, store.RequestDone,
-		"dry run: would merge a1a1a1a into staging-void")
+		`{"ref":"example/widget#12","head":"a1a1a1a","dry_run":true,"pusher":"","asked_by":"","envs":null,"text":"dry run: would merge a1a1a1a into staging-void"}`+
+			"\ndry run: would merge a1a1a1a into staging-void")
 	deploy := menqueue(engine.ReqStagingDeploy, engine.StagingDeployPayload{PRTarget: widget12, Envs: []string{"void"}, Head: "a1a1a1a"},
 		store.RequestPending, "")
 	mergePlan := menqueue(engine.ReqFix, engine.FixPayload{PRTarget: engine.PRTarget{Ref: "example/widget#1"}, Mode: engine.FixModeMerge,
-		DryRun: true}, store.RequestDone, "dry run: would merge master into the branch")
+		DryRun: true}, store.RequestDone, `{"ref":"example/widget#1","asked":{"tip":"b2b2b2b"},"text":"dry run: would merge master into the branch"}`+
+		"\ndry run: would merge master into the branch")
 	withdrawn := menqueue(engine.ReqFix, engine.FixPayload{PRTarget: engine.PRTarget{Repo: "example/widget", Number: 1}}, store.RequestFailed,
 		withdrawnWords)
 	menqueue(engine.ReqReview, engine.ReviewPayload{PRTarget: engine.PRTarget{Repo: "example/shop", Number: 12}}, store.RequestPending, "")
@@ -180,6 +184,100 @@ func TestFactoryRowsCarryTheirPRsQueuedRequests(t *testing.T) {
 	}
 	if len(got["widget#12"]) != 1 || len(got["PR-12341"]) != 2 || len(got["widget#1"]) != 0 {
 		t.Errorf("after %s: %v, want the pending ones alone", askShownFor, got)
+	}
+}
+
+// The asks read each request as what it is, in the daemons' real answer
+// formats: an answer that is JSON then words (a staging deploy's, a plan's,
+// magnum's and the factory's) carries its words, never the JSON; a request
+// a daemon let expire is expired, magnum's ("expired: queued while no
+// daemon ran") and the factory's ("expired after 31m") alike, never a
+// refusal; one the CLI withdrew from the factory is withdrawn; and the
+// requests no key of the screens sends (the factory's fix_attention, its
+// re-review and its abort with fix_ref, codex-flag, a hand-off) are quiet:
+// ! lists them, and they take no row mark.
+func TestAsksReadEachAnswerAsWhatItIs(t *testing.T) {
+	ref := "example/widget#12"
+	asJSON := func(v any, words string) string {
+		t.Helper()
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b) + "\n" + words // the daemons' result(): the answer as JSON, then its words
+	}
+	deployWords := "dry run: would merge a1a1a1a into staging-void (clean)"
+	mergeWords := "dry run: would merge master at b2b2b2b into the branch"
+	planWords := "would merge master into the branch"
+	at := time.Now()
+	sq := func(kind, state, result string, payload any) store.Request {
+		t.Helper()
+		b, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return store.Request{ID: 1, Kind: kind, Payload: b, State: state, Result: &result, CreatedAt: at, HandledAt: &at}
+	}
+	widget := engine.PRTarget{Repo: "example/widget", Number: 12}
+	for _, c := range []struct {
+		name  string
+		q     store.Request
+		check func(a rowAsk) bool
+	}{
+		{"a deploy plan's words", sq(engine.ReqStagingDeploy, store.RequestDone, asJSON(engine.StagingDeployAnswer{Ref: ref, Head: "a1a1a1a",
+			DryRun: true, Text: deployWords}, deployWords), engine.StagingDeployPayload{PRTarget: widget, DryRun: true}),
+			func(a rowAsk) bool { return a.Words == deployWords && a.Plan == "E" }},
+		{"a merge plan's words", sq(engine.ReqFix, store.RequestDone, asJSON(engine.MergePlan{Ref: ref, Asked: engine.MergeAsked{Tip: "b2b2b2b"},
+			Text: mergeWords}, mergeWords), engine.FixPayload{PRTarget: widget, Mode: engine.FixModeMerge, DryRun: true}),
+			func(a rowAsk) bool { return a.Words == mergeWords && a.Plan == "P" }},
+		{"magnum's expiry", sq(engine.ReqReview, store.RequestFailed, engine.ExpireMessage, engine.ReviewPayload{PRTarget: widget}),
+			func(a rowAsk) bool { return a.Expired && !a.Withdrawn && !a.Quiet }},
+		{"the factory's fix_attention", sq(fixwork.ReqFixAttention, store.RequestFailed, "example/widget#12 is reviewing: the factory raises "+
+			"the attention once it ends", engine.TargetPayload{PRTarget: widget}), func(a rowAsk) bool { return a.Quiet }},
+		{"the factory's re-review", sq(engine.ReqReview, store.RequestDone, "queued", engine.ReviewPayload{PRTarget: widget,
+			FixRef: &fixwork.FixRef{}}), func(a rowAsk) bool { return a.Quiet && a.Noun == "re-review" }},
+		{"the factory's codex-flag", sq(engine.ReqCodexFlag, store.RequestDone, "flagged", engine.CodexFlagPayload{PRTarget: widget}),
+			func(a rowAsk) bool { return a.Quiet }},
+		{"your review", sq(engine.ReqReview, store.RequestDone, "queued", engine.ReviewPayload{PRTarget: widget}),
+			func(a rowAsk) bool { return !a.Quiet }},
+	} {
+		a, ok := magnumAsk(c.q, "")
+		if !ok || !c.check(a) {
+			t.Errorf("%s: %+v (%v)", c.name, a, ok)
+		}
+	}
+
+	fq := func(kind, state, result string, payload any) registry.Request {
+		t.Helper()
+		b, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return registry.Request{ID: 1, Kind: kind, Payload: b, State: state, Result: result, Created: at, Handled: at}
+	}
+	pr := factory.PRRef{Repo: "example/widget", Number: 12}
+	plan := factory.FixPlan{Ref: ref, Kind: factory.ReqMergeParent, Asked: factory.FixAsked{Ref: ref, Kind: factory.ReqMergeParent, Head: "a1a1a1a"},
+		Text: planWords}
+	for _, c := range []struct {
+		name  string
+		q     registry.Request
+		check func(a rowAsk) bool
+	}{
+		{"the factory's plan's words", fq(factory.ReqMergeParent, registry.RequestDone, asJSON(plan, planWords),
+			factory.MergeParentPayload{PRRef: pr, DryRun: true}), func(a rowAsk) bool { return a.Words == planWords && a.Plan == "P" }},
+		{"the factory's expiry", fq(factory.ReqRetry, registry.RequestFailed, "expired after 31m", factory.RetryPayload{TaskID: 7}),
+			func(a rowAsk) bool { return a.Expired && !a.Withdrawn }},
+		{"the CLI's withdrawal", fq(factory.ReqFixOff, registry.RequestFailed, factory.WithdrawnResult, factory.FixSwitchPayload{PRRef: pr}),
+			func(a rowAsk) bool { return a.Withdrawn && !a.Expired }},
+		{"a hand-off", fq(factory.ReqHandoff, registry.RequestDone, "assigned", factory.HandoffPayload{PRRef: pr}),
+			func(a rowAsk) bool { return a.Quiet }},
+		{"your retry", fq(factory.ReqRetry, registry.RequestDone, "it goes on", factory.RetryPayload{TaskID: 7}),
+			func(a rowAsk) bool { return !a.Quiet && !a.Expired }},
+	} {
+		a, ok := factoryAsk(c.q)
+		if !ok || !c.check(a) {
+			t.Errorf("%s: %+v (%v)", c.name, a, ok)
+		}
 	}
 }
 
