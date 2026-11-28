@@ -116,3 +116,45 @@ func TestAStoppedTasksFlaggedPRMarksIt(t *testing.T) {
 		t.Fatalf("codex_never events %+v, want one naming magnum's flag", evs)
 	}
 }
+
+// A refused, B, stacked on it and stopped with its PR open, is marked in
+// the call that marked A, and magnum is asked to flag B's PR: magnum's own
+// reviews of it would run Codex on A's code (the review of e12e4c74, P3-1).
+func TestAStoppedTaskMarkedWithTheTaskItIsStackedOnHasItsPRFlagged(t *testing.T) {
+	r := newLocalFixRig(t, cleanRound)
+	a, b := r.stackedPair("PR-12750", "PR-12751", registry.TaskPublished, registry.TaskStopped)
+	if err := r.e.markCodexNever(r.ctx, a, "Codex refused round 1 of the local review"); err != nil {
+		t.Fatal(err)
+	}
+	if !r.reload(b.ID).CodexNever {
+		t.Fatal("the stopped B is not marked in the call that marked A")
+	}
+	if !r.askedFor(8) {
+		t.Fatalf("codex-flag requests %+v, want one for the stopped B's PR #8", r.codexRequests())
+	}
+}
+
+// A marked in the registry alone (its mark's call did not reach B), the
+// tick's markStacked marks B, stopped, and magnum is asked to flag B's PR:
+// for a stopped or done task, that tick is the only retry (the review of
+// e12e4c74, P3-2).
+func TestTheTickMarksAStoppedTaskStackedOnAMarkedOne(t *testing.T) {
+	r := newLocalFixRig(t, cleanRound)
+	a, b := r.stackedPair("PR-12752", "PR-12753", registry.TaskPublished, registry.TaskStopped)
+	if err := r.reg.TransitionTask(r.ctx, a.ID, nil, "", func(u *registry.TaskUpdate) { u.Set("codex_never", true) }); err != nil {
+		t.Fatal(err)
+	}
+	if r.reload(b.ID).CodexNever {
+		t.Fatal("B is marked before the tick")
+	}
+	r.tick()
+	if !r.reload(b.ID).CodexNever {
+		t.Fatal("the stopped B is not marked at the tick after A's mark")
+	}
+	if evs := r.events(b.ID, "codex_never"); len(evs) != 1 || !strings.Contains(evs[0].Text, "PR-12753 is stacked on PR-12752") {
+		t.Fatalf("B's codex_never events %+v, want one saying it is stacked on A", evs)
+	}
+	if !r.askedFor(8) {
+		t.Fatalf("codex-flag requests %+v, want one for the stopped B's PR #8", r.codexRequests())
+	}
+}
