@@ -11,13 +11,16 @@ package factory
 // in its environment, nothing on its standard input, and its output goes to
 // a 0600 file of the daemon's state, outside every task's folder (the
 // walker's working directory), which the factory never reads back: an event,
-// a log line, a wait or an alert names the exit status alone. The walker's
-// role is denied the command, its file and that output (stagingWalkerRole).
+// a log line, a wait or an alert names the exit status alone. The file goes
+// when its walk ends, however it ended (dropSignIn), and the factory's start
+// sweeps those a crash left (sweepSignIns). The walker's role is denied the
+// command, its file and that output (stagingWalkerRole).
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -48,6 +51,28 @@ func (e *Engine) signInDir() string { return filepath.Join(e.d.Layout.State(), "
 
 func (e *Engine) signInOut(id int64, env string) string {
 	return filepath.Join(e.signInDir(), strconv.FormatInt(id, 10)+"-"+env+".out")
+}
+
+// dropSignIn removes task id's sign-in output on env: its walk ended
+// (passed, failed, disturbed or cut), and nothing reads it.
+func (e *Engine) dropSignIn(id int64, env string) {
+	if err := os.Remove(e.signInOut(id, env)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		e.log.Warn("staging QA: remove the sign-in's output", "task", id, "env", env, "err", startWhy(err))
+	}
+}
+
+// sweepSignIns removes every sign-in output at the factory's start: no
+// walk runs then, so each is one a crash left.
+func (e *Engine) sweepSignIns() {
+	ents, err := os.ReadDir(e.signInDir())
+	if err != nil {
+		return
+	}
+	for _, de := range ents {
+		if err := os.Remove(filepath.Join(e.signInDir(), de.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			e.log.Warn("staging QA: sweep a sign-in's output a crash left", "err", startWhy(err))
+		}
+	}
 }
 
 // signIn runs env's sign-in command for the factory's browser at cdp, its

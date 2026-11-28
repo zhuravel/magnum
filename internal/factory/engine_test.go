@@ -212,15 +212,20 @@ func (f *fakeRuntime) Talk(ctx context.Context, t registry.Task, prompt string) 
 }
 
 // askCall is an Ask the engine made: the task, the role as it runs, its
-// args and the prompt.
+// args, the prompt and the env AskIn added to the pane (nil for Ask's).
 type askCall struct {
 	task   int64
 	role   string
 	args   []string
 	prompt string
+	env    map[string]string
 }
 
 func (f *fakeRuntime) Ask(ctx context.Context, t registry.Task, role config.Role, prompt string) (string, error) {
+	return f.AskIn(ctx, t, role, prompt, nil)
+}
+
+func (f *fakeRuntime) AskIn(ctx context.Context, t registry.Task, role config.Role, prompt string, env map[string]string) (string, error) {
 	runAs, err := f.RunsAs(t, role)
 	if err != nil {
 		return "", err
@@ -232,7 +237,7 @@ func (f *fakeRuntime) Ask(ctx context.Context, t registry.Task, role config.Role
 	}
 	f.mu.Lock()
 	on := f.onAsk
-	f.asks = append(f.asks, askCall{task: t.ID, role: runAs.Name, args: slices.Clone(runAs.Args), prompt: prompt})
+	f.asks = append(f.asks, askCall{task: t.ID, role: runAs.Name, args: slices.Clone(runAs.Args), prompt: prompt, env: maps.Clone(env)})
 	err = f.askErr
 	f.mu.Unlock()
 	if on != nil && err == nil {

@@ -25,10 +25,12 @@ package factory
 // profile in the run's folder), signed in outside any pane by the env's
 // sign_in command (staging_qa_signin.go), then the staging walker
 // (config.FactoryStagingWalkerRole, factory-qa-staging.md) asked beside the
-// task's liaison (Runtime.Ask), with the browser's DevTools address, the
-// env's URL, the acceptance checks, the PR's files and the task's last local
-// QA run, and its denied tools widened by the env's sign_in command, its
-// file and the sign-in's output. Its verdict (qa_verdict.go: rows, the env's
+// task's liaison (Runtime.AskIn), with the browser's DevTools address (in
+// its prompt and its pane's env, stagingWalkerEnv), the env's URL, the
+// acceptance checks, the PR's files and the task's last local QA run, its
+// denied tools widened by the env's sign_in command, its file and the
+// sign-in's output, and its own shims of security and secret-tool first on
+// its PATH. Its verdict (qa_verdict.go: rows, the env's
 // host, the factory's probe) gets one nudge when the factory refuses it
 // (Runtime.AskAgain); the walk is capped at 50 minutes. The factory decides
 // (judgeWalk), from the rows and its own checks of the saved pages, never
@@ -74,6 +76,7 @@ import (
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/staging"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
@@ -818,13 +821,78 @@ func (e *Engine) askWalker(ctx context.Context, t registry.Task, env config.Fact
 		e.endRun(ctx, t, env, rec, run, walkUnavailable, "the walker's prompt does not render: "+textx.Clip(textx.FirstLine(err.Error()), 200), "")
 		return
 	}
+	paneEnv, err := e.stagingWalkerEnv(t, env, *run)
+	if err != nil {
+		e.endRun(ctx, t, env, rec, run, walkUnavailable, "the walker's shims cannot be written: "+textx.Clip(textx.FirstLine(err.Error()), 200), "")
+		return
+	}
 	w.phase, w.done, w.err = phaseAsk, make(chan struct{}), nil
 	done := w.done
 	e.bg.Go(func() {
 		defer close(done)
-		_, err := e.d.Runtime.Ask(e.bgCtx, t, role, prompt)
+		_, err := e.d.Runtime.AskIn(e.bgCtx, t, role, prompt, paneEnv)
 		w.err = err
 	})
+}
+
+// stagingShims is the staging walker's own shims folder in the factory's
+// (its open and osascript, as the local walker's, and its security and
+// secret-tool), kept apart so the copies' servers, which put the factory's
+// shims first on their PATH, never meet the two refusals.
+func (e *Engine) stagingShims() string {
+	return filepath.Join(e.d.Layout.FactoryShims(), "staging-walker")
+}
+
+// The staging walker's shims of Keychain's security and Linux's
+// secret-tool: each says on stderr, in one line, what it refused and exits
+// 1, and prints nothing of the real tool's.
+const (
+	securityShim   = "#!/bin/sh\nprintf 'magnum factory: refused `security`: the staging walker reaches no keychain\\n' >&2; exit 1\n"
+	secretToolShim = "#!/bin/sh\nprintf 'magnum factory: refused `secret-tool`: the staging walker reaches no secret store\\n' >&2; exit 1\n" //nolint:gosec // G101: a refusal's words, no credential
+)
+
+// ensureStagingShims writes the staging walker's shims into dir, executable:
+// open and osascript (openShim, osascriptShim), security and secret-tool.
+func ensureStagingShims(dir string) error {
+	if err := ensureShims(dir); err != nil {
+		return err
+	}
+	for name, body := range map[string]string{"security": securityShim, "secret-tool": secretToolShim} {
+		if err := fsx.WriteFileAtomic(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// stagingWalkerEnv is the env the staging walker's pane starts with, beside
+// the liaison's, as the local walker's (qaWalkerCopy, qaBrowser): its
+// browser tool attached to run's Chrome (AGENT_BROWSER_CDP and its session,
+// the prompt's flags), so a command that leaves the flags out still reaches
+// the signed-in browser and no other; BROWSER=true; and the staging
+// walker's shims first on its PATH, the daemon's after, with
+// CLAUDE_ENV_FILE putting them first again before each Bash command.
+func (e *Engine) stagingWalkerEnv(t registry.Task, env config.FactoryStaging, run stagingQARun) (map[string]string, error) {
+	shims := e.stagingShims()
+	if err := ensureStagingShims(shims); err != nil {
+		return nil, err
+	}
+	envFile, err := ensureQAClaudeEnv(shims)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{"BROWSER": "true", qaEnvClaudeEnv: envFile, "PATH": shims, qaEnvCDP: run.CDP,
+		qaEnvSession: stagingBrowserSession(t.ID, env.Name, run.N), qaEnvIdle: strconv.FormatInt(qaBrowserIdle.Milliseconds(), 10)}
+	if p := e.getenv("PATH"); p != "" {
+		out["PATH"] += ":" + p
+	}
+	return out, nil
+}
+
+// stagingBrowserSession is the walker's own session of its browser tool in
+// task id's run n on env.
+func stagingBrowserSession(id int64, env string, n int) string {
+	return "magnum-staging-" + strconv.FormatInt(id, 10) + "-" + env + "-" + strconv.Itoa(n)
 }
 
 // stagingWalkerRole is role with its denied tools widened for env: the
@@ -1024,6 +1092,7 @@ func (e *Engine) endRun(ctx context.Context, t registry.Task, env config.Factory
 			e.log.Warn("staging QA: stop the factory's browser", "task", t.ID, "env", env.Name, "err", err)
 		}
 	}
+	e.dropSignIn(t.ID, env.Name) // staging_qa_signin.go: its output goes with its walk, however it ended
 	run.Ended, run.Outcome, run.Why, run.Cut = e.now(), outcome, why, cut
 	phase := registry.PhaseOK
 	switch outcome {
@@ -1110,7 +1179,7 @@ func (e *Engine) stagingPromptData(d *PromptData, t registry.Task, dir string) {
 		runDir := filepath.Join(dir, filepath.FromSlash(run.Dir))
 		d.StagingEnv, d.StagingURL, d.StagingHead, d.StagingSite = env.Name, strings.TrimRight(env.URL, "/"), run.Head, stagingQASite(t)
 		d.StagingData, d.StagingSkill = env.Data, env.QA
-		d.QARun, d.QACDP, d.QASession = runDir, run.CDP, "magnum-staging-"+strconv.FormatInt(t.ID, 10)+"-"+env.Name+"-"+strconv.Itoa(run.N)
+		d.QARun, d.QACDP, d.QASession = runDir, run.CDP, stagingBrowserSession(t.ID, env.Name, run.N)
 		d.QAProbe, d.QAVerdict, d.QAChanged = filepath.Join(runDir, qaProbeFile), filepath.Join(runDir, qaVerdictFile), filepath.Join(runDir, qaChangedFile)
 		d.QAMaxPages, d.QAMaxShots = config.DefaultQAMaxPages, QAMaxShots
 		if run.Again == walkHarness {

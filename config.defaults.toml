@@ -1183,7 +1183,9 @@ timeout = "50m"                   # a walk's cap
 args = ["--no-chrome", "--disallowedTools=mcp__*,Bash(open:*),Bash(/usr/bin/open:*),Bash(osascript:*),Bash(/usr/bin/osascript:*),Bash(security:*),Bash(/usr/bin/security:*),Bash(secret-tool:*),Bash(/usr/bin/secret-tool:*)"]
                                   # the factory's Chrome alone, already signed in, and no keychain or secret store:
                                   # each walk also denies the env's sign_in command and its file, and the sign-in's
-                                  # output, by their paths
+                                  # output, by their paths; its pane's PATH starts with shims whose security and
+                                  # secret-tool refuse (an absolute path the rules do not name, or an interpreter,
+                                  # is past both)
 why = "walk the change on a staging environment, each acceptance check a row"
 doing = "walking a staging"
 

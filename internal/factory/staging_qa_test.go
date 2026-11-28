@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -389,6 +390,139 @@ func TestTheStagingWalkerCannotRunSecurity(t *testing.T) {
 	}
 }
 
+// The walker's pane carries its browser as the local walker's does, in its
+// env (AGENT_BROWSER_CDP, the run's own session of the tool), so a command
+// that leaves the prompt's --cdp out still reaches the signed-in browser;
+// and the staging walker's shims come first on its PATH, again before each
+// Bash command (CLAUDE_ENV_FILE): its security and secret-tool exit 1 with
+// one line of words and print nothing of the real tool's, and its open and
+// osascript open and run nothing.
+func TestTheStagingWalkersPaneCarriesItsBrowserAndTheShims(t *testing.T) {
+	r := newStagingQARig(t)
+	run := r.toWalk("void")
+	asks := r.rt.askCalls()
+	if len(asks) != 1 {
+		t.Fatalf("asks %+v", asks)
+	}
+	env, shims := asks[0].env, r.e.stagingShims()
+	session := stagingBrowserSession(r.task.ID, "void", run.N)
+	if env[qaEnvCDP] != "http://127.0.0.1:9333" || env[qaEnvSession] != session || env["BROWSER"] != "true" {
+		t.Fatalf("the walker's env %v, want its browser attached (session %s)", env, session)
+	}
+	if !strings.Contains(asks[0].prompt, "--session "+session+" --cdp http://127.0.0.1:9333") {
+		t.Errorf("the prompt's flags name another session than the env's %s", session)
+	}
+	if !strings.HasPrefix(env["PATH"], shims+":") {
+		t.Fatalf("the walker's PATH %q, want the shims %s first", env["PATH"], shims)
+	}
+	if b, err := os.ReadFile(env[qaEnvClaudeEnv]); err != nil || !strings.Contains(string(b), "export PATH='"+shims+"':") {
+		t.Fatalf("CLAUDE_ENV_FILE %s: %q, %v; want it to put the shims first", env[qaEnvClaudeEnv], b, err)
+	}
+	for _, name := range []string{"security", "secret-tool"} {
+		var stdout, stderr strings.Builder
+		cmd := exec.Command(filepath.Join(shims, name), "find-generic-password", "-w", "-s", "qa")
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		err := cmd.Run()
+		if exit, ok := errors.AsType[*exec.ExitError](err); !ok || exit.ExitCode() == 0 || stdout.Len() != 0 ||
+			strings.Count(stderr.String(), "\n") != 1 || !strings.Contains(stderr.String(), "refused `"+name+"`") {
+			t.Errorf("the %s shim: %v, stdout %q, stderr %q; want exit 1, one line of words, no output", name, err, stdout.String(), stderr.String())
+		}
+	}
+	for _, name := range []string{"open", "osascript"} {
+		if fi, err := os.Stat(filepath.Join(shims, name)); err != nil || fi.Mode().Perm()&0o100 == 0 {
+			t.Errorf("the %s shim: %v, %v", name, fi, err)
+		}
+	}
+	if strings.HasPrefix(shims, r.layout.FactoryShims()+string(filepath.Separator)) == false {
+		t.Errorf("the shims %s are not the factory's", shims)
+	}
+	if _, err := os.Stat(filepath.Join(r.layout.FactoryShims(), "security")); !os.IsNotExist(err) {
+		t.Errorf("the copies' servers' shims hold a security shim: %v", err)
+	}
+}
+
+// A sign-in's output goes when its walk ends, however it ended: passed, a
+// sign-in that failed, a deployment that disturbed it, the daemon's stop.
+// While the walk runs it is there.
+func TestTheSignInOutputGoesWhenItsWalkEnds(t *testing.T) {
+	for name, end := range map[string]func(r *stagingQARig, run stagingQARun){
+		"passed": func(r *stagingQARig, run stagingQARun) {
+			r.verdictOf(run, []QARow{passRow}, "", voidPage)
+			r.step()
+		},
+		"disturbed": func(r *stagingQARig, run stagingQARun) {
+			r.verdictOf(run, []QARow{failRow}, "", voidPage)
+			r.live("void", prHead, r.clock.Now())
+			r.step()
+		},
+		"cut by the stop": func(r *stagingQARig, _ stagingQARun) { r.e.stopStagingWalks(r.ctx) },
+	} {
+		r := newStagingQARig(t)
+		run := r.toWalk("void")
+		out := r.e.signInOut(r.task.ID, "void")
+		if _, err := os.Stat(out); err != nil {
+			t.Fatalf("%s: the sign-in's output while its walk runs: %v", name, err)
+		}
+		end(r, run)
+		if rec := r.env("void"); rec.inFlight() != nil {
+			t.Fatalf("%s: the walk still runs: %+v", name, rec)
+		}
+		if _, err := os.Stat(out); !os.IsNotExist(err) {
+			t.Errorf("%s: the sign-in's output stays after its walk: %v", name, err)
+		}
+	}
+	r := newStagingQARig(t)
+	r.exit = 1 // a sign-in that failed ends its walk
+	for range 3 {
+		r.step()
+	}
+	if got := r.env("void"); got.State != StagingQAYou {
+		t.Fatalf("a failed sign-in: %+v", got)
+	}
+	if _, err := os.Stat(r.e.signInOut(r.task.ID, "void")); !os.IsNotExist(err) {
+		t.Errorf("a failed sign-in's output stays: %v", err)
+	}
+}
+
+// The factory's start sweeps the sign-ins' outputs a crash left: no walk
+// runs then.
+func TestTheFactorysStartSweepsTheSignInOutputsACrashLeft(t *testing.T) {
+	r := newStagingQARig(t)
+	left := r.e.signInOut(41, "void")
+	if err := os.MkdirAll(filepath.Dir(left), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(left, []byte("left by a crash\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.e.startup(r.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(left); !os.IsNotExist(err) {
+		t.Fatalf("a crash's sign-in output stays after the start: %v", err)
+	}
+}
+
+// An env whose qa predates url and sign_in has its QA off: the factory's
+// start logs it once, the ticks walk nothing on it, and an env with QA on
+// walks as before.
+func TestTheFactoryLogsStagingQAOffOnceAtItsStart(t *testing.T) {
+	r := newStagingQARig(t)
+	r.cfg.Factory.Repos[0].Staging[2].URL, r.cfg.Factory.Repos[0].Staging[2].SignIn = "", nil // bastion: qa alone
+	const line = "staging QA is off on bastion: set url and sign_in to turn it on"
+	if err := r.e.startup(r.ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.toWalk("void")
+	r.step()
+	if n := strings.Count(r.log.String(), line); n != 1 {
+		t.Fatalf("the log names bastion's QA off %d times, want once:\n%s", n, r.log.String())
+	}
+	if rec := r.record().find("bastion"); rec != nil {
+		t.Fatalf("bastion, QA off, has a record: %+v", rec)
+	}
+}
+
 // The sign-in runs outside any pane, as the env's command with no shell: a
 // secret it prints reaches its 0600 output file alone, never an event, the
 // log, the walker's prompt or the record; a sign-in that fails shows its
@@ -411,12 +545,18 @@ func TestSignInRunsOutsideAPaneAndLogsNoOutput(t *testing.T) {
 			r.step()
 		}
 		out := r.e.signInOut(r.task.ID, "void")
-		b, err := os.ReadFile(out)
-		if err != nil || !strings.Contains(string(b), secret) {
-			t.Fatalf("exit %s: the output file %q, %v; want the command's output", exit, b, err)
-		}
-		if fi, err := os.Stat(out); err != nil || fi.Mode().Perm() != 0o600 || strings.HasPrefix(out, r.layout.FactoryTasks()) {
-			t.Fatalf("exit %s: the output file %s: %v, %v; want 0600, outside the tasks' folders", exit, out, fi.Mode(), err)
+		if exit == "3" { // the walk ended at the failed sign-in: its output went with it
+			if _, err := os.Stat(out); !os.IsNotExist(err) {
+				t.Fatalf("exit 3: the output file of an ended walk stays: %v", err)
+			}
+		} else {
+			b, err := os.ReadFile(out)
+			if err != nil || !strings.Contains(string(b), secret) {
+				t.Fatalf("exit %s: the output file %q, %v; want the command's output", exit, b, err)
+			}
+			if fi, err := os.Stat(out); err != nil || fi.Mode().Perm() != 0o600 || strings.HasPrefix(out, r.layout.FactoryTasks()) {
+				t.Fatalf("exit %s: the output file %s: %v, %v; want 0600, outside the tasks' folders", exit, out, fi.Mode(), err)
+			}
 		}
 		evs, err := r.reg.Events(r.ctx, r.task.ID, 0)
 		if err != nil {

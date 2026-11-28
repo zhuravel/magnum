@@ -386,9 +386,10 @@ databases = [
 #   [[factory.repo.staging]]               # staging environments: a branch the factory merges into after your approval
 #   name = "alpha"
 #   branch = "staging-alpha"
-#   qa = "qa"                              # staging QA on (the walker reads this skill for conventions only; "" = no QA)
-#   url = "https://alpha.example.com"      # with qa: the env on the open internet, never this machine; the walk's one host
-#   sign_in = ["~/bin/qa-sign-in", "alpha"]  # with qa: signs the factory's browser in, outside any pane, with no shell;
+#   qa = "qa"                              # staging QA on with url and sign_in (the walker reads this skill for page
+#                                          # conventions and data only; "" = no QA); without them QA stays off here
+#   url = "https://alpha.example.com"      # the env on the open internet, never this machine; the walk's one host
+#   sign_in = ["~/bin/qa-sign-in", "alpha"]  # signs the factory's browser in, outside any pane, with no shell;
 #                                          # it reads the QA account's secret itself (security, secret-tool, a 0600 file)
 #   settle = "15m"                         # waits this long after a deployment before QA walks (default 15m, at most 2h)
 #   data = "a QA site named after the task, made in the UI"   # one line: the test data the walker makes

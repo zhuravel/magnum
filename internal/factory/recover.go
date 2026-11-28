@@ -45,6 +45,10 @@ func (e *Engine) startup(ctx context.Context) error {
 		return fmt.Errorf("factory startup: %w", err)
 	}
 	e.retryShellPATH() // shell_path.go: off the loop, after the start's record
+	e.sweepSignIns()   // staging_qa_signin.go: the sign-ins' outputs a crash left
+	for _, w := range e.cfg.StagingQAOff() {
+		e.log.Warn(w) // a qa key without url or sign_in: QA off on its env, said once a start
+	}
 	for _, t := range tasks {
 		err := e.safely(ctx, t, func(ctx context.Context) error { return e.resumeDetached(ctx, t) })
 		if err != nil && !errors.Is(err, ErrHeld) && !errors.Is(err, errPanicked) {

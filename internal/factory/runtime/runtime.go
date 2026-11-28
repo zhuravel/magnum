@@ -864,6 +864,14 @@ func (r *Runtime) askMay(ctx context.Context, t registry.Task, role config.Role)
 // question asks the kind's planner so (recommend.go), and parks it after
 // (EndAsk).
 func (r *Runtime) Ask(ctx context.Context, t registry.Task, role config.Role, prompt string) (string, error) {
+	return r.AskIn(ctx, t, role, prompt, nil)
+}
+
+// AskIn is Ask with env added to the env of the role's pane when Ask starts
+// it (the liaison's, env's keys winning): the staging walker's pane gets
+// its browser's attachment and the factory's shims first on its PATH there
+// (staging_qa.go). A live session keeps the env its pane started with.
+func (r *Runtime) AskIn(ctx context.Context, t registry.Task, role config.Role, prompt string, env map[string]string) (string, error) {
 	r.talkMu.Lock()
 	defer r.talkMu.Unlock()
 	tl := r.talkLock(t.ID)
@@ -886,7 +894,9 @@ func (r *Runtime) Ask(ctx context.Context, t registry.Task, role config.Role, pr
 	}
 	if !live {
 		dir := r.d.Layout.FactoryTaskDir(t.ID)
-		ws, err := r.mgr.EnsureWorkspace(ctx, pr, dir, r.liaisonEnv(t), liaisonLabel(t), []config.Role{runAs})
+		paneEnv := r.liaisonEnv(t)
+		maps.Copy(paneEnv, env)
+		ws, err := r.mgr.EnsureWorkspace(ctx, pr, dir, paneEnv, liaisonLabel(t), []config.Role{runAs})
 		if err != nil {
 			return "", fmt.Errorf("ask %s of %s: %w", runAs.Name, taskKey(t), err)
 		}

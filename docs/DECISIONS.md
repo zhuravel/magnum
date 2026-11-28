@@ -36710,6 +36710,36 @@ skill versions); people add theirs to the sections before it, at the end of the 
   `TestAskAgainNudgesTheLiveAskedSessionAlone` in internal/factory/runtime; `TestStagingQAShowsInOneCellAndOneLinePerEnv`
   in internal/tui; `TestFactoryRetryStagingSendsYourWordOnTheEnvsQA` in internal/cli.
 
+- **Staging QA, fix round 1: the config of today loads, and three fences (stagingqa-fix1, 2026-11-28).** The operator's
+  live config sets `qa` on two staging envs with neither `url` nor `sign_in` (the key predates slice 1), and slice 1
+  refused it, so neither daemon would have started on the install; nobody edits his config.toml for an install. So a
+  `qa` missing `url`, `sign_in` or both is no error: the config loads, QA is off on that env (`QAOn` already needed
+  all three), and `Config.StagingQAOff` gives one line per env naming what is missing (`staging QA is off on void:
+  set url and sign_in to turn it on`, `… set sign_in …`, `… set url …`), which `magnum config` and `magnum doctor`
+  print as warnings (`factoryWarnings`) and the factory daemon logs once at its start (`startup`). A value that is
+  set must be valid, now with or without `qa` (an http url, a local host, credentials, a query or a fragment, a
+  relative `sign_in` program, a `settle` out of bounds, `data` of two lines refuse): those are keys only he writes
+  when he turns QA on, and an install runs `magnum config` before any restart. This supersedes the slice 1 entry's
+  "`magnum config` refuses `qa` without the other two" and its note for the operator. The fences: the walker's pane
+  gets its browser in its env as the local walker's does (`AGENT_BROWSER_CDP`, its own `AGENT_BROWSER_SESSION`,
+  `BROWSER=true`: `Runtime.AskIn`, Ask with env added to the pane), so a command without `--cdp` reaches the
+  signed-in browser and no other; its PATH starts with shims of its own (`factory-shims/staging-walker`, kept apart
+  from the copies' servers' shims, put first again before each Bash command by its `CLAUDE_ENV_FILE`) whose
+  `security` and `secret-tool` exit 1 with one line of words and print nothing of the real tool's, beside the same
+  `open` and `osascript`; this is defence in depth, not a wall (a path the deny rules do not name, a copy of the tool,
+  an interpreter with a PATH of its own are past both, and the operator accepted that panes may read local secrets).
+  A sign-in's output goes when its walk ends, however it ends (`dropSignIn` in `endRun`: passed, failed, disturbed,
+  cut), and the factory's start sweeps the ones a crash left (`sweepSignIns`). `server_error` stays a blocking class
+  in local QA too, as slice 1 made it: a 5xx is a bug wherever a walker meets it. README says what `qa` means now: it
+  turns staging QA on (with `url` and `sign_in`) and names the skill the walker reads for page conventions and test
+  data only. Tests, failing first: `TestTheConfigOfTodayLoadsWithStagingQAOff` (the config.toml shape of today, loaded
+  from a file) and `TestAQAKeyWithoutURLOrSignInLoadsWithQAOff` (each missing key named; mutant: slice 1's refusal)
+  and the reworked `TestStagingQAKeysAreValidated` (a set http url refuses with or without `qa`) in internal/config;
+  `TestTheStagingWalkersPaneCarriesItsBrowserAndTheShims` (mutants: the env cut, the shims cut),
+  `TestTheSignInOutputGoesWhenItsWalkEnds` and `TestTheFactorysStartSweepsTheSignInOutputsACrashLeft` (mutant: no
+  removal) and `TestTheFactoryLogsStagingQAOffOnceAtItsStart` in internal/factory; `TestAskInStartsTheRolesPaneWithItsEnv`
+  in internal/factory/runtime (mutant: the env not added to the pane).
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

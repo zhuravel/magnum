@@ -5152,7 +5152,7 @@ skip_specs_for_kinds = ["chore"]
 [[factory.repo.staging]]
 name = "alpha"
 branch = "staging-alpha"
-qa = "qa"                            # staging QA on: needs url and sign_in
+qa = "qa"                            # staging QA on with url and sign_in (off without them)
 url = "https://alpha.example.com"
 sign_in = ["~/bin/qa-sign-in", "alpha"]   # signs the factory's browser in; reads its secret itself
 settle = "15m"                       # after a deployment (default 15m, at most 2h)
@@ -6062,14 +6062,20 @@ stages = [
   anything that starts with production), an optional `qa` skill and an optional `after`, another environment of
   the repository whose QA must pass first (no cycles). [Staging status](#staging-status) reads which PRs are live on them,
   and only these environments are ever [deployed to](#staging-deploys), on your word. Staging QA's keys are off until
-  you set them: `qa` (the skill the walker reads for the repository's conventions only) needs `url`, the env's
-  `https://` address on the open internet (never `localhost`, `*.localhost` or a loopback address: `magnum config`
-  refuses them), and `sign_in`, the command that signs the factory's own browser in with the env's QA account: an
-  absolute program (`~` expands) and its arguments, run with no shell and no `PATH` search, so the same line works
-  on a Mac (a wrapper of Keychain's `security`) and on a Linux server (a wrapper of `secret-tool` or of a 0600 file);
-  the command reads the secret itself, so neither the secret nor where it lives is ever in magnum's config. `settle`
-  (default `15m`, at most `2h`) is how long after a deployment QA waits, and `data` one line on the test data the
-  walker makes through the UI.
+  you set them, and [staging QA](#staging-qa) runs on an env only with all three of `qa`, `url` and `sign_in`. `qa`
+  turns it on and names the skill the walker reads for the repository's page conventions and test data only (the
+  factory's own walker walks, never that skill's steps); `url` is the env's `https://` address on the open internet;
+  `sign_in` is the command that signs the factory's own browser in with the env's QA account: an absolute program
+  (`~` expands) and its arguments, run with no shell and no `PATH` search, so the same line works on a Mac (a wrapper
+  of Keychain's `security`) and on a Linux server (a wrapper of `secret-tool` or of a 0600 file); the command reads
+  the secret itself, so neither the secret nor where it lives is ever in magnum's config. `settle` (default `15m`, at
+  most `2h`) is how long after a deployment QA waits, and `data` one line on the test data the walker makes through
+  the UI. A `qa` without `url` and `sign_in` (a config written before them) loads with QA off on that env, and so
+  does one with only one of them: `magnum config` and `magnum doctor` say `staging QA is off on void: set url and
+  sign_in to turn it on` (or name the one missing key), and the factory daemon logs it once at its start. A key that
+  is set must be valid, with or without `qa`, or `magnum config` refuses the config: a `url` that is not `https://`,
+  is on this machine (`localhost`, `*.localhost`, a loopback address) or carries credentials, a query or a fragment;
+  a `sign_in` whose program is not absolute; a `settle` outside 0 to `2h`; `data` of more than one line.
 
 The factory daemon is a second daemon in the same binary, with its own launchd job
 (`zhuravel.magnum.factory`), registry (`factory/factory.db` in the data directory), pid, lock and log
@@ -7484,11 +7490,19 @@ The walk: the factory starts its own headless Chrome (`[factory] browser`, on a 
 Chromium on the `PATH`) and runs the env's `sign_in` command outside any pane, with the browser's DevTools address,
 the env's URL and its name in `MAGNUM_STAGING_CDP`, `MAGNUM_STAGING_URL` and `MAGNUM_STAGING_ENV`, no shell, at
 most 3 minutes; its output goes to `<state dir>/factory-sign-in/<task>-<env>.out` (0600), which the factory never
-reads: only its exit status reaches a wait, an event or an alert. The walker (`fx-qa-staging`, Claude, beside the
-task's liaison) then gets the signed-in browser, the env's URL and the PR's head, the acceptance checks, the PR's
-files and the task's last local QA run, never the sign-in command; its role denies every MCP tool, Claude in Chrome,
-Keychain's `security` and Linux's `secret-tool`, and for each walk the env's `sign_in` program by its path and its
-name, its file and the sign-in's output folder. It makes test data only through the UI, in a QA site named after the
+reads: only its exit status reaches a wait, an event or an alert, and the file goes when its walk ends, however it
+ends (a start sweeps the ones a crash left). The walker (`fx-qa-staging`, Claude, beside the task's liaison) then
+gets the signed-in browser, both in its prompt's flags and in its pane's env (`AGENT_BROWSER_CDP` and its own
+`AGENT_BROWSER_SESSION`, as the local walker), so a command without `--cdp` still reaches that browser; the env's URL
+and the PR's head, the acceptance checks, the PR's files and the task's last local QA run, never the sign-in command.
+Its role denies every MCP tool, Claude in Chrome, Keychain's `security` and Linux's `secret-tool`, and for each walk the
+env's `sign_in` program by its path and its name, its file and the sign-in's output folder; its PATH starts with shims
+of its own (`<state dir>/factory-shims/staging-walker`, put first again before each Bash command by its
+`CLAUDE_ENV_FILE`) whose `security` and `secret-tool` exit 1 saying they refused, and whose `open` and `osascript` do
+nothing. That is defence in depth, not a wall: the tool called by an absolute path the rules do not name
+(`/usr/local/bin/secret-tool`, a copy of `/usr/bin/security`), or from inside an interpreter (`python -c`, `sh -c` with
+a PATH of its own), is past both the rules and the shims, as a pane may read your local files. It makes test data only
+through the UI, in a QA site named after the
 task (`magnum-qa-pr-12345`), never in a console, and writes `verdict.json` under
 `<task>/staging-qa/<env>/<n>-<sha7>/`: its pages (each probed by the factory's script, on the env's own host over
 https alone) and one row per acceptance check, PASS, FAIL or BLOCKED with its cause, `harness` or `app`. A verdict

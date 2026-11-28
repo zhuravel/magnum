@@ -6463,6 +6463,14 @@ func (c *Config) Stages(w *Watch) [][]Role
     dependencies outside the watch's set are ignored), then the judge alone.
     Validation guarantees After is acyclic.
 
+func (c *Config) StagingQAOff() []string
+    StagingQAOff are the staging envs whose qa is set while QA is off for lack
+    of url or sign_in, one line each naming what is missing ("staging QA is off
+    on void: set url and sign_in to turn it on"): a qa key that predates staging
+    QA's keys loads, and does nothing until they are set. `magnum config` and
+    `magnum doctor` print them (Warnings), and the factory daemon logs them once
+    at its start.
+
 func (c *Config) Stagings(repo string) []FactoryStaging
     Stagings returns the staging environments of the [[factory.repo]] for
     owner/name (case ignored), in the order the block lists them: a copy,
@@ -7235,14 +7243,15 @@ type FactoryStaging struct {
     machine's), the one host the walker's pages may be on; SignIn the command
     (an absolute program, then its arguments, run with no shell) that signs
     the factory's own browser in with the env's QA account, outside any pane:
-    it reads the account's secret itself (Keychain's security on a Mac,
-    a 0600 file or secret-tool on Linux), so neither the secret nor its path
-    is ever magnum's. Settle is how long after a deployment QA waits before it
-    walks (DefaultStagingSettle when unset, at most MaxStagingSettle): Sidekiq
-    and the caches catch up. Data is one line on the test data the walker makes,
-    through the UI alone. Staging QA runs on an env only with QA, URL and SignIn
-    set (QAOn), and Validate refuses QA without the other two. Config.Stagings
-    lists a repository's; internal/staging reads which PRs are live on them.
+    it reads the account's secret itself (Keychain's security on a Mac, a 0600
+    file or secret-tool on Linux), so neither the secret nor its path is ever
+    magnum's. Settle is how long after a deployment QA waits before it walks
+    (DefaultStagingSettle when unset, at most MaxStagingSettle): Sidekiq and the
+    caches catch up. Data is one line on the test data the walker makes, through
+    the UI alone. Staging QA runs on an env only with QA, URL and SignIn set
+    (QAOn); a QA without the other two loads with QA off there (StagingQAOff),
+    while a URL or a SignIn that is set must be valid. Config.Stagings lists a
+    repository's; internal/staging reads which PRs are live on them.
 
 func (s FactoryStaging) Host() string
     Host is the host of s's URL, in lower case ("" for a URL that does not
@@ -18046,6 +18055,9 @@ type Runtime interface {
 	// prompt; EndAsk parks it (recommend.go), or, while you are in its pane,
 	// parks nothing and says so (agents.ErrHumanActive).
 	Ask(ctx context.Context, t registry.Task, role config.Role, prompt string) (pane string, err error)
+	// AskIn is Ask with env added to the role's pane (the staging walker's
+	// browser and shims: staging_qa.go).
+	AskIn(ctx context.Context, t registry.Task, role config.Role, prompt string, env map[string]string) (pane string, err error)
 	EndAsk(ctx context.Context, t registry.Task, role string) error
 	// AskAgain nudges the live session Ask started for role (a staging
 	// walker whose verdict the factory refused: staging_qa.go).
@@ -20539,6 +20551,12 @@ func (r *Runtime) AskAgain(ctx context.Context, t registry.Task, role config.Rol
     the factory refused: staging_qa.go): the engine's check (GuardAsks) first,
     as Ask's; a role with no live session gets nothing and the error says so.
     Asks and talks take turns (talkLock).
+
+func (r *Runtime) AskIn(ctx context.Context, t registry.Task, role config.Role, prompt string, env map[string]string) (string, error)
+    AskIn is Ask with env added to the env of the role's pane when Ask starts
+    it (the liaison's, env's keys winning): the staging walker's pane gets
+    its browser's attachment and the factory's shims first on its PATH there
+    (staging_qa.go). A live session keeps the env its pane started with.
 
 func (r *Runtime) AtWork(ctx context.Context, t registry.Task) (role string, you bool, err error)
     AtWork names who is at work in task t's copy, "" for nobody: the role whose

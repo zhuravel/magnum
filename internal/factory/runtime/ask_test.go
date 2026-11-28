@@ -165,6 +165,31 @@ func TestACodexRefusalOfAnAskedTurnIsItsTasksRefusal(t *testing.T) {
 	}
 }
 
+// AskIn starts the role's pane with the env it adds beside the liaison's
+// (the staging walker's browser and shims), its keys winning; Ask adds
+// none.
+func TestAskInStartsTheRolesPaneWithItsEnv(t *testing.T) {
+	g := newRig(t)
+	env := map[string]string{"AGENT_BROWSER_CDP": "http://127.0.0.1:9333", "PATH": "/state/factory-shims/staging-walker:/usr/bin"}
+	if _, err := g.r.AskIn(g.ctx, g.task, g.role("fx-cause"), askPrompt, env); err != nil {
+		t.Fatalf("AskIn: %v", err)
+	}
+	g.h.mu.Lock()
+	var envs []map[string]string
+	for _, c := range g.h.creates {
+		envs = append(envs, c.Env)
+	}
+	for _, s := range g.h.splits {
+		envs = append(envs, s.Env)
+	}
+	g.h.mu.Unlock()
+	if !slices.ContainsFunc(envs, func(e map[string]string) bool {
+		return e["AGENT_BROWSER_CDP"] == env["AGENT_BROWSER_CDP"] && e["PATH"] == env["PATH"] && e["MAGNUM_FACTORY_TASK"] != ""
+	}) {
+		t.Fatalf("the panes' envs %v, want the role's with the added env beside the liaison's", envs)
+	}
+}
+
 // AskAgain sends a nudge to the live session Ask started, in its
 // conversation (a staging walker's verdict the factory refused): the
 // engine's check first, and nothing for a role with no live session.

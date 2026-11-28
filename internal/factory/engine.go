@@ -123,6 +123,9 @@ type Runtime interface {
 	// prompt; EndAsk parks it (recommend.go), or, while you are in its pane,
 	// parks nothing and says so (agents.ErrHumanActive).
 	Ask(ctx context.Context, t registry.Task, role config.Role, prompt string) (pane string, err error)
+	// AskIn is Ask with env added to the role's pane (the staging walker's
+	// browser and shims: staging_qa.go).
+	AskIn(ctx context.Context, t registry.Task, role config.Role, prompt string, env map[string]string) (pane string, err error)
 	EndAsk(ctx context.Context, t registry.Task, role string) error
 	// AskAgain nudges the live session Ask started for role (a staging
 	// walker whose verdict the factory refused: staging_qa.go).

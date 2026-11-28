@@ -506,8 +506,9 @@ type FactoryPrecheck struct {
 // after a deployment QA waits before it walks (DefaultStagingSettle when
 // unset, at most MaxStagingSettle): Sidekiq and the caches catch up. Data
 // is one line on the test data the walker makes, through the UI alone.
-// Staging QA runs on an env only with QA, URL and SignIn set (QAOn), and
-// Validate refuses QA without the other two. Config.Stagings lists a
+// Staging QA runs on an env only with QA, URL and SignIn set (QAOn); a QA
+// without the other two loads with QA off there (StagingQAOff), while a URL
+// or a SignIn that is set must be valid. Config.Stagings lists a
 // repository's; internal/staging reads which PRs are live on them.
 type FactoryStaging struct {
 	Name   string   `toml:"name"`
@@ -853,7 +854,8 @@ func DefaultFactoryRoles() []Role {
 			Why:  "look at the changed pages in a browser, in the states the ticket names", Doing: "walking the pages"},
 		// The staging walker (FactoryStagingWalkerRole): no stage names it, staging QA starts it beside the task's liaison
 		// with the factory's Chrome already signed in; it may reach no keychain or secret store either, and each walk denies
-		// it the env's sign_in command, its file and the sign-in's output too, by their paths.
+		// it the env's sign_in command, its file and the sign-in's output too, by their paths; its pane's PATH starts
+		// with the factory's shims of security and secret-tool, which refuse.
 		{Name: FactoryStagingWalkerRole, Kind: KindClaude, Effort: "high", Prompt: "factory-qa-staging.md", Timeout: Duration{50 * time.Minute},
 			Args: []string{"--no-chrome", "--disallowedTools=" + stagingWalkerDenied},
 			Why:  "walk the change on a staging environment, each acceptance check a row", Doing: "walking a staging"},
@@ -2086,13 +2088,15 @@ func validateFactoryStaging(where string, r FactoryRepo) []error {
 	return errs
 }
 
-// validateStagingQA checks the QA keys of staging env s: with qa set, an
-// https:// url on a host that is not this machine's (staging QA reaches the
-// environment over the open internet, never a local server), with no
-// credentials, query or fragment, and a sign_in whose program is an
-// absolute path after ~ expands (it runs with no shell and no PATH search,
-// on a Mac or a Linux server alike); a settle between 0 (the default) and
-// MaxStagingSettle, and data of one line, whether or not qa is set.
+// validateStagingQA checks the QA keys of staging env s that are set,
+// whether or not qa is: a url that is https:// on a host that is not this
+// machine's (staging QA reaches the environment over the open internet,
+// never a local server), with no credentials, query or fragment; a sign_in
+// whose program is an absolute path after ~ expands (it runs with no shell
+// and no PATH search, on a Mac or a Linux server alike); a settle between 0
+// (the default) and MaxStagingSettle; data of one line. A qa with no url or
+// no sign_in is no error: QA is off on the env until both are set
+// (StagingQAOff says so), so a config whose qa predates them loads.
 func validateStagingQA(where string, s FactoryStaging) []error {
 	var errs []error
 	bad := func(format string, a ...any) {
@@ -2104,23 +2108,46 @@ func validateStagingQA(where string, s FactoryStaging) []error {
 	if strings.ContainsFunc(s.Data, unicode.IsControl) {
 		bad("data must be one line")
 	}
-	if s.QA == "" {
-		return errs
-	}
-	if err := checkHTTPSURL(s.URL, "the environment's https:// URL (qa is set)", "the environment's address (https://void.example.com)"); err != nil {
-		bad("url %v", err)
-	} else if LocalHost(s.Host()) {
-		bad("url %q is on this machine: staging QA walks the environment itself, never a local server", s.URL)
+	if s.URL != "" {
+		if err := checkHTTPSURL(s.URL, "the environment's https:// URL", "the environment's address (https://void.example.com)"); err != nil {
+			bad("url %v", err)
+		} else if LocalHost(s.Host()) {
+			bad("url %q is on this machine: staging QA walks the environment itself, never a local server", s.URL)
+		}
 	}
 	switch {
 	case len(s.SignIn) == 0:
-		bad("qa needs sign_in, the command that signs the factory's browser in with the env's QA account (it reads its secret itself)")
 	case !filepath.IsAbs(s.SignIn[0]):
 		bad("sign_in's program must be an absolute path after ~ expands (it runs with no shell and no PATH search), got %q", s.SignIn[0])
 	case slices.ContainsFunc(s.SignIn, func(a string) bool { return strings.ContainsFunc(a, unicode.IsControl) }):
 		bad("sign_in holds a control character")
 	}
 	return errs
+}
+
+// StagingQAOff are the staging envs whose qa is set while QA is off for
+// lack of url or sign_in, one line each naming what is missing ("staging QA
+// is off on void: set url and sign_in to turn it on"): a qa key that predates
+// staging QA's keys loads, and does nothing until they are set. `magnum
+// config` and `magnum doctor` print them (Warnings), and the factory daemon
+// logs them once at its start.
+func (c *Config) StagingQAOff() []string {
+	var out []string
+	for _, r := range c.Factory.Repos {
+		for _, s := range r.Staging {
+			var missing []string
+			if s.URL == "" {
+				missing = append(missing, "url")
+			}
+			if len(s.SignIn) == 0 {
+				missing = append(missing, "sign_in")
+			}
+			if s.QA != "" && len(missing) > 0 {
+				out = append(out, fmt.Sprintf("staging QA is off on %s: set %s to turn it on", s.Name, strings.Join(missing, " and ")))
+			}
+		}
+	}
+	return out
 }
 
 // factoryStageWith is the first kind (by name) and stage that run both role
@@ -2182,8 +2209,9 @@ func (c *Config) refusedFilesStay() []string {
 // does not set aside (refusedFilesStay), a codex_fallback entry for a role
 // that is not on Codex (the entry hands it no work, but one whose fallback
 // runs beside it in a stage still makes it that stage's second reader,
-// which asks no one itself), and, once a repository is configured, a
-// later_without role no [[role]] has.
+// which asks no one itself), once a repository is configured, a
+// later_without role no [[role]] has, and a staging env whose qa is set with
+// QA off for lack of url or sign_in (StagingQAOff).
 func (c *Config) factoryWarnings() []string {
 	var out []string
 	for _, r := range c.Factory.Roles {
@@ -2213,5 +2241,6 @@ func (c *Config) factoryWarnings() []string {
 			}
 		}
 	}
+	out = append(out, c.StagingQAOff()...) // a qa key that predates url and sign_in: QA off on its env
 	return out
 }
