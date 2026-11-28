@@ -267,7 +267,8 @@ func answeredQuestions(ctx context.Context, tx *sql.Tx, taskID int64) ([]LocalQu
 	if cols["cite_id"] {
 		cite = "cite_id"
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id, revision, idx, text, options_json, recommended, answer, raised_by, answered_at, took_recommendation, `+ //nolint:gosec // G202: column names or literals, never input
+	// by and cite are column names or literals, never input.
+	rows, err := tx.QueryContext(ctx, `SELECT id, revision, idx, text, options_json, recommended, answer, raised_by, answered_at, took_recommendation, `+
 		by+`, `+cite+` FROM questions WHERE task_id = ? AND state = 'answered' ORDER BY revision, idx`, taskID)
 	if err != nil {
 		return nil, err
@@ -313,7 +314,7 @@ func answerHistories(ctx context.Context, tx *sql.Tx, taskID int64, qs []LocalQu
 	if cols["answered_by"] {
 		by = "a.answered_by"
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT a.question_id, a.answer, `+by+`, a.at FROM question_answers a JOIN questions q ON q.id = a.question_id `+ //nolint:gosec // G202: a column name or a literal, never input
+	rows, err := tx.QueryContext(ctx, `SELECT a.question_id, a.answer, `+by+`, a.at FROM question_answers a JOIN questions q ON q.id = a.question_id `+
 		`WHERE q.task_id = ? AND q.state = 'answered' ORDER BY a.id`, taskID)
 	if err != nil {
 		return err
