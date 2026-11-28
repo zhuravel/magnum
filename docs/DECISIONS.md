@@ -36748,6 +36748,25 @@ skill versions); people add theirs to the sections before it, at the end of the 
     to an answer of its own task, as before. Test: `TestThePastTopicIsAProcessPhraseNotALoneWord` has each of the
     review's product phrasings wanting "" and the process shapes the new phrases take (mutant: the round's phrases,
     which fail 12 product rows and one process row).
+  - *No answerer's file without a turn* (finding 2). `beginPast` wrote `past-questions.json` and `past-answers.json`
+    first and recorded the turn last, against its own doc: a crash between the writes, or a failed write of
+    `answerer.json`, left both files with no turn to remove them, for the task's life when no later turn began (you
+    answered meanwhile, `past_answers` off, a drain). Now the turn is recorded first, then its files are written
+    (`pastRecorded`, a test's seam, runs between the two); a restart between them leaves a turn with no files, which
+    `settlePast` ends unasked (`fx-answerer was never asked: the factory had not written its files`) instead of
+    asking the answerer to read files that are not there. And whenever no turn is in flight (`pastIdle`: none, or
+    the newest ended and parked) the tick's pass (`formPastAnswers`) and the gate (`answerFromPast`, before it reads
+    on) remove the three files (`sweepPast`), so one an older build or a failed removal left goes too, at any mode. A
+    turn that cannot begin removes what it wrote (`pastNotBegun`, which both failures before the ask share). Tests:
+    `TestPastFilesNoTurnHoldsGoAtTheNextTick` (no turn, and an ended and parked one, `past_answers` off; mutant:
+    the tick's sweep cut), `TestTheGateSweepsPastFilesNoTurnHolds` (`answerFromPast` alone; mutant: the gate's sweep
+    cut), `TestTheAnswerersTurnIsRecordedBeforeItsFiles` (mutant: the files first, as before) and
+    `TestATurnWhoseFilesWereNeverWrittenEndsUnasked` (mutant: the check cut, which asks the answerer).
+  - *A turn that cannot begin, pinned* (finding 3). `TestATurnThatCannotBeginRemovesWhatItWrote`: the earlier
+    decisions `beginPast` clears (`past-decisions.json`) are a folder that cannot be removed, so the turn fails after
+    both files are written; it is recorded failed and both files are gone. It calls `beginPast` alone, as the gate
+    does: the tick's sweep after the gate would hide a turn that left them (mutant: the removal in `pastNotBegun`
+    cut, the review's M4, which survived the whole package).
 
 ## Learned rules
 

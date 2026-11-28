@@ -6434,8 +6434,10 @@ intake's question, the reproduction question, the factory's own questions, a sto
 of someone, and any whose words name credentials, tokens, logins, permissions or secrets, production, deploys,
 merges or releases, migrations, the schema, tables, columns, indexes or `db/`, or a delete, drop, purge or
 force. A batch none of whose questions your answers could decide runs no turn. The answerer writes
-`past-decisions.json`, and once the turn ended the factory removes the three files from the folder (`answerer.json`
-keeps what came of it), so no later role there reads another task's words. An answer stands only when the factory
+`past-decisions.json`. The factory records the turn in `answerer.json` before it writes the two files, and removes
+the three files from the folder once the turn ended and on every pass while no turn is in flight (a turn recorded
+whose files a restart never let it write ends unasked), so neither a crash nor a failed write leaves another task's
+words there for a later role; `answerer.json` keeps what came of each turn. An answer stands only when the factory
 checks it: it is one of the question's options
 (never your own words or an ask), its cite is one of the answers it was given and not one you overrode, its quote
 is that answer word for word, every other answer it cites agrees, no other answer of yours to the same question

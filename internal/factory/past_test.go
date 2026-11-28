@@ -1163,3 +1163,163 @@ func TestAnOverrideIsNeverAnAsk(t *testing.T) {
 		t.Fatalf("asks %+v (%v), want none", asks, err)
 	}
 }
+
+// questionsGate is the questions gate of the feature kind, as the tick runs
+// it.
+func (h *harness) questionsGate() config.FactoryStage {
+	h.t.Helper()
+	k := h.cfg.Factory.Kinds["feature"]
+	i := stageIndex(k, "questions")
+	if i < 0 {
+		h.t.Fatal("the feature kind has no questions stage")
+	}
+	return k.Stages[i]
+}
+
+// strayPastFiles writes the answerer's two files into task id's folder, as
+// a crash or a failed write leaves them, with no turn that knows of them.
+func (h *harness) strayPastFiles(id int64) {
+	h.t.Helper()
+	h.taskFile(id, pastInFile, `[{"question":"Does the reminder skip merchants whose plan is paused?"}]`)
+	h.taskFile(id, pastCorpusFile, `[{"id":1,"question":"Does the reminder skip paused plans?","answer":"skip them"}]`)
+}
+
+// The answerer's files never outlive the turns: two a crash or a failed
+// write left in a task's folder with no turn in flight (none, or the newest
+// ended and parked) go at the next tick, even with past_answers off, so no
+// later role there reads another task's words.
+func TestPastFilesNoTurnHoldsGoAtTheNextTick(t *testing.T) {
+	for name, turns := range map[string][]pastTurn{
+		"no turn": nil,
+		"the newest ended and parked": {{Keys: []string{QuestionKey(pausedAgain.Text)}, Mode: config.FactoryPastOn, Gate: "questions",
+			Role: config.FactoryAnswererRole, Started: time.Date(2026, 11, 4, 9, 0, 0, 0, time.UTC),
+			Ended: time.Date(2026, 11, 4, 9, 1, 0, 0, time.UTC), Outcome: pastNone, Parked: true}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := pastHarness(t)
+			h.cfg.Factory.PastAnswers = config.FactoryPastOff // no turn begins
+			task := h.pastGate("PR-12861")
+			if turns != nil {
+				if err := writeJSON(filepath.Join(h.layout.FactoryTaskDir(task.ID), pastFile), turns); err != nil {
+					t.Fatal(err)
+				}
+			}
+			h.strayPastFiles(task.ID)
+			h.tick()
+			if left := h.pastFilesLeft(task.ID); len(left) != 0 {
+				t.Fatalf("the files %q are still in the task's folder with no turn in flight, want them gone", left)
+			}
+			if n := len(h.rt.askCalls()); n != 0 {
+				t.Fatalf("%d asks, want none", n)
+			}
+		})
+	}
+}
+
+// The gate sweeps them too before it reads on, when no turn is in flight
+// and none begins (every question had its turn), so a stage that starts in
+// the same tick never finds them.
+func TestTheGateSweepsPastFilesNoTurnHolds(t *testing.T) {
+	h := pastHarness(t)
+	task := h.pastGate("PR-12862")
+	if _, err := h.e.askQuestions(h.ctx, task, true); err != nil {
+		t.Fatal(err)
+	}
+	dir := h.layout.FactoryTaskDir(task.ID)
+	if err := writeJSON(filepath.Join(dir, pastFile), []pastTurn{{Keys: []string{QuestionKey(pausedAgain.Text)}, Mode: config.FactoryPastOn,
+		Gate: "questions", Role: config.FactoryAnswererRole, Started: h.clock.Now(), Ended: h.clock.Now(), Outcome: pastNone, Parked: true}}); err != nil {
+		t.Fatal(err)
+	}
+	h.strayPastFiles(task.ID)
+	open, err := h.e.openQuestions(h.ctx, task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if held, err := h.e.answerFromPast(h.ctx, h.reload(task.ID), h.questionsGate(), open); err != nil || held {
+		t.Fatalf("held %v (%v), want no hold: the question had its turn", held, err)
+	}
+	if left := h.pastFilesLeft(task.ID); len(left) != 0 {
+		t.Fatalf("the files %q are still in the task's folder after the gate's pass, want them gone", left)
+	}
+}
+
+// A turn is recorded before its files are written: a restart between the
+// two leaves a turn that knows of them, never files that no turn removes.
+func TestTheAnswerersTurnIsRecordedBeforeItsFiles(t *testing.T) {
+	h := pastHarness(t)
+	task := h.pastGate("PR-12863")
+	dir := h.layout.FactoryTaskDir(task.ID)
+	seen := false
+	h.e.pastRecorded = func() {
+		seen = true
+		turns, err := readPastTurns(dir)
+		if err != nil || len(turns) != 1 || !turns[0].Ended.IsZero() {
+			t.Errorf("turns %+v (%v) as the files are written, want the turn recorded in flight", turns, err)
+		}
+		if left := h.pastFilesLeft(task.ID); len(left) != 0 {
+			t.Errorf("the files %q are written before the turn is recorded", left)
+		}
+	}
+	h.tick()
+	h.e.waitBackground()
+	if !seen {
+		t.Fatal("no turn was recorded")
+	}
+	if left := h.pastFilesLeft(task.ID); len(left) != 2 {
+		t.Fatalf("the files %q once the turn began, want the batch and your past answers", left)
+	}
+}
+
+// A turn recorded whose files were never written (a restart came between
+// the two) ends at the next tick unasked, saying so, and its question asks
+// you: the answerer never reads files that are not there.
+func TestATurnWhoseFilesWereNeverWrittenEndsUnasked(t *testing.T) {
+	h := pastHarness(t)
+	task := h.pastGate("PR-12864")
+	if err := writeJSON(filepath.Join(h.layout.FactoryTaskDir(task.ID), pastFile), []pastTurn{{Keys: []string{QuestionKey(pausedAgain.Text)},
+		Mode: config.FactoryPastOn, Gate: "questions", Role: config.FactoryAnswererRole, Started: h.clock.Now()}}); err != nil {
+		t.Fatal(err)
+	}
+	h.tick()
+	h.e.waitBackground()
+	if n := len(h.rt.askCalls()); n != 0 {
+		t.Fatalf("%d asks, want none: the turn's files were never written", n)
+	}
+	turns := h.pastTurns(task.ID)
+	if len(turns) != 1 || turns[0].Ended.IsZero() || turns[0].Outcome != pastFailed ||
+		turns[0].Why != "fx-answerer was never asked: the factory had not written its files" {
+		t.Fatalf("turns %+v, want the one ended unasked, saying why", turns)
+	}
+	if got := h.reload(task.ID); got.State != registry.TaskNeedsYou || got.WaitsWhat != "1 question before coding" {
+		t.Fatalf("task %s waits %q, want the question on you", got.State, got.WaitsWhat)
+	}
+}
+
+// A turn that cannot begin once its files are written removes them: here
+// the earlier decisions it clears (past-decisions.json) are a folder that
+// cannot be removed. beginPast is called alone, as the gate calls it: the
+// tick's sweep after the gate would hide a turn that left them.
+func TestATurnThatCannotBeginRemovesWhatItWrote(t *testing.T) {
+	h := pastHarness(t)
+	task := h.pastGate("PR-12865")
+	dir := h.layout.FactoryTaskDir(task.ID)
+	if err := os.MkdirAll(filepath.Join(dir, pastOutFile, "kept"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	turn, err := h.e.beginPast(h.ctx, task, h.questionsGate(), dir, nil, []registry.Question{toQuestion(pausedAgain, "fx-critic")}, nil,
+		config.FactoryPastOn)
+	if err != nil || turn.Outcome != pastFailed || turn.Ended.IsZero() || !turn.Parked {
+		t.Fatalf("turn %+v (%v), want one that failed to begin", turn, err)
+	}
+	if turns := h.pastTurns(task.ID); len(turns) != 1 || turns[0].Outcome != pastFailed {
+		t.Fatalf("answerer.json %+v, want the failed turn", turns)
+	}
+	for _, name := range []string{pastInFile, pastCorpusFile} {
+		if _, err := os.Stat(filepath.Join(dir, name)); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s: %v, want it removed", name, err)
+		}
+	}
+	if n := len(h.rt.askCalls()); n != 0 {
+		t.Fatalf("%d asks, want none", n)
+	}
+}

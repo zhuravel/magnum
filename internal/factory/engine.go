@@ -589,6 +589,10 @@ type Engine struct {
 	// beforeMark runs right before codexRefused writes its mark (a test's
 	// seam: another writer moving the task meanwhile); nil in a daemon.
 	beforeMark func()
+	// pastRecorded runs right after beginPast recorded an answerer's turn,
+	// before its files are written (a test's seam: a restart between the
+	// two); nil in a daemon.
+	pastRecorded func()
 	// jiraTries are the next tries of the tasks that wait for Jira or for
 	// Linear (retryJira, linkedTicket), by task: a task waits for one at a
 	// time.

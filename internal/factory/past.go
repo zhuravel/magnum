@@ -312,7 +312,10 @@ func (e *Engine) answerFromPast(ctx context.Context, t registry.Task, st config.
 	if err != nil {
 		return false, err
 	}
-	if n := len(turns); n > 0 && (turns[n-1].Ended.IsZero() || !turns[n-1].Parked) {
+	if pastIdle(turns) { // no turn in flight: a file one left goes before the gate reads on
+		e.sweepPast(t, dir)
+	} else {
+		n := len(turns)
 		if err := e.settlePast(ctx, t, dir, turns); err != nil {
 			return false, err
 		}
@@ -413,9 +416,11 @@ func (e *Engine) pastWanted(ctx context.Context, t registry.Task, open []registr
 // beginPast begins the answerer's turn of questions qs of task t (task
 // directory dir, its turns so far, at questions gate st, in mode): the
 // turn is recorded first, then its two files are written and the answerer
-// is asked off the loop. A config without a Claude answerer, or a prompt or
-// a file that cannot be written, records a turn that ended and why, and the
-// questions wait for you.
+// is asked off the loop, so no file is ever in the folder without a turn
+// that removes it (a restart between the two leaves a turn with no files,
+// which settlePast ends unasked). A config without a Claude answerer, or a
+// prompt or a file that cannot be written, records a turn that ended and
+// why (pastNotBegun), and the questions wait for you.
 func (e *Engine) beginPast(ctx context.Context, t registry.Task, st config.FactoryStage, dir string, turns []pastTurn, qs []registry.Question,
 	corpus []pastEntry, mode string) (pastTurn, error) {
 	turn := pastTurn{Mode: mode, Gate: st.Name, Started: e.now()}
@@ -435,9 +440,16 @@ func (e *Engine) beginPast(ctx context.Context, t registry.Task, st config.Facto
 		turn.Role = role.Name
 		prompt, err = e.renderRole(ctx, t, config.FactoryStage{Prompt: AnswerPrompt}, role, role, Copy{})
 	}
-	if err == nil {
-		err = writeJSON(filepath.Join(dir, pastInFile), in)
+	if err != nil {
+		return e.pastNotBegun(ctx, t, dir, turns, turn, err)
 	}
+	if err := writeJSON(filepath.Join(dir, pastFile), append(turns, turn)); err != nil { // the turn first: no file is written without it
+		return turn, err
+	}
+	if e.pastRecorded != nil {
+		e.pastRecorded()
+	}
+	err = writeJSON(filepath.Join(dir, pastInFile), in)
 	if err == nil {
 		err = writeJSON(filepath.Join(dir, pastCorpusFile), corpus) // 0600, as every file writeJSON writes
 	}
@@ -448,21 +460,24 @@ func (e *Engine) beginPast(ctx context.Context, t registry.Task, st config.Facto
 		}
 	}
 	if err != nil {
-		turn.Ended, turn.Outcome, turn.Why, turn.Parked = turn.Started, pastFailed, askFailWhy(cmp.Or(turn.Role, config.FactoryAnswererRole), err), true
-		e.event(ctx, t.ID, "questions", registry.PhaseFail, "answers from your past answers: "+turn.Why)
-		if err := dropPastFiles(dir); err != nil { // a file written before the one that failed
-			e.log.Warn("remove the answerer's files", "task", t.ID, "err", err)
-		}
-		return turn, writeJSON(filepath.Join(dir, pastFile), append(turns, turn))
-	}
-	if err := writeJSON(filepath.Join(dir, pastFile), append(turns, turn)); err != nil {
-		return turn, err
+		return e.pastNotBegun(ctx, t, dir, turns, turn, err)
 	}
 	if !e.beginTalk(t.ID) { // a talk runs: the turn is asked once it ended (askPastIfDue)
 		return turn, nil
 	}
 	e.askPast(ctx, t, role, prompt, turn)
 	return turn, nil
+}
+
+// pastNotBegun ends turn of task t (task directory dir, after turns), which
+// could not begin for err, before its ask: the files it wrote are removed
+// (sweepPast), an event says why, and answerer.json holds it ended, its
+// session parked (none started).
+func (e *Engine) pastNotBegun(ctx context.Context, t registry.Task, dir string, turns []pastTurn, turn pastTurn, err error) (pastTurn, error) {
+	turn.Ended, turn.Outcome, turn.Why, turn.Parked = turn.Started, pastFailed, askFailWhy(cmp.Or(turn.Role, config.FactoryAnswererRole), err), true
+	e.event(ctx, t.ID, "questions", registry.PhaseFail, "answers from your past answers: "+turn.Why)
+	e.sweepPast(t, dir) // a file written before the one that failed
+	return turn, writeJSON(filepath.Join(dir, pastFile), append(turns, turn))
 }
 
 // askPast asks the answerer for task t's turn off the loop, and says so:
@@ -525,7 +540,8 @@ func (e *Engine) formPastAnswers(ctx context.Context, tasks []registry.Task) {
 			e.log.Warn("read the answerer's turns", "task", t.ID, "err", err)
 			continue
 		}
-		if n := len(turns); n == 0 || (!turns[n-1].Ended.IsZero() && turns[n-1].Parked) {
+		if pastIdle(turns) { // no turn in flight: a file one left goes
+			e.sweepPast(t, dir)
 			continue
 		}
 		if err := e.settlePast(ctx, t, dir, turns); err != nil {
@@ -553,6 +569,8 @@ func (e *Engine) settlePast(ctx context.Context, t registry.Task, dir string, tu
 			if err := e.applyPast(ctx, t, turn, decisions); err != nil {
 				return err
 			}
+		case !running && !pastFilesWritten(dir) && !e.askedPast(ctx, t, *turn): // a restart between the turn's record and its files
+			turn.Outcome, turn.Why = pastFailed, turn.Role+" was never asked: the factory had not written its files"
 		case now.Before(turn.Started.Add(pastBound)):
 			return e.askPastIfDue(ctx, t, *turn, running)
 		default:
@@ -561,9 +579,7 @@ func (e *Engine) settlePast(ctx context.Context, t registry.Task, dir string, tu
 		turn.Ended = now
 		e.event(ctx, t.ID, "questions", registry.PhaseInfo, "answers from your past answers: "+turn.Why)
 	}
-	if err := dropPastFiles(dir); err != nil { // each pass until the session is parked: a decision written late goes too
-		e.log.Warn("remove the answerer's files", "task", t.ID, "err", err)
-	}
+	e.sweepPast(t, dir) // each pass until the session is parked: a decision written late goes too
 	if !running && turn.Role != "" {
 		switch err := e.d.Runtime.EndAsk(ctx, t, turn.Role); {
 		case errors.Is(err, agents.ErrHumanActive): // you are in its pane: parked once you left
@@ -598,6 +614,34 @@ func dropPastFiles(dir string) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// sweepPast removes task t's answerer's files from its directory dir
+// (dropPastFiles), saying a failure in the log: once a turn ended, and on
+// every pass while no turn is in flight (pastIdle), so a file a crash or a
+// failed write left with no turn to remove it goes too.
+func (e *Engine) sweepPast(t registry.Task, dir string) {
+	if err := dropPastFiles(dir); err != nil {
+		e.log.Warn("remove the answerer's files", "task", t.ID, "err", err)
+	}
+}
+
+// pastIdle reports whether no answerer's turn of turns is in flight: there
+// is none, or the newest ended and its session was parked.
+func pastIdle(turns []pastTurn) bool {
+	n := len(turns)
+	return n == 0 || (!turns[n-1].Ended.IsZero() && turns[n-1].Parked)
+}
+
+// pastFilesWritten reports whether both files the answerer reads are in
+// task directory dir.
+func pastFilesWritten(dir string) bool {
+	for _, name := range []string{pastInFile, pastCorpusFile} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 // readPastDecisions reads past-decisions.json in dir when it was written at
