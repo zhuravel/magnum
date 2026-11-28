@@ -1,11 +1,12 @@
 package factory
 
 // Staging QA, slice 1 (the operator's design of 2026-11-26 and its
-// decisions; DECISIONS "Staging QA, slice 1"): a published task's PR is
-// walked on each staging environment of its repository whose QA is on
-// (config.FactoryStaging.QAOn), in the config's order, an env with `after`
-// once QA on that env passed, was accepted or skipped at the head. The
-// factory deploys nothing here: it walks a head already live on the env
+// decisions; DECISIONS "Staging QA, slice 1" and its fix rounds): a
+// published task's PR is walked on each staging environment of its
+// repository whose QA is on (config.FactoryStaging.QAOn), in the config's
+// order, an env with `after` once QA on that env passed, was accepted or
+// skipped at the head (an env with QA off counts as skipped: afterOffNote).
+// The factory deploys nothing here: it walks a head already live on the env
 // (your E and y deploy it, or anyone's deploy), and it writes no staging
 // deploy request.
 //
@@ -19,41 +20,46 @@ package factory
 // walk per task. An env whose head is not live says why in plain words,
 // with how old the env's newest deployment is ("void has recorded no
 // deployment since Nov 20"), and 90 minutes after the push it raises a flag,
-// once per head, while the wait goes on.
+// once per head, while the wait goes on. A walk ends when its task leaves
+// published (endLeftWalks).
 //
 // The walk: the factory's own headless Chrome (Copies.StartBrowser, its
 // profile in the run's folder), signed in outside any pane by the env's
-// sign_in command (staging_qa_signin.go), then the staging walker
+// sign_in command (staging_qa_signin.go; its output goes as it exits 0,
+// before any walker is asked), then the staging walker
 // (config.FactoryStagingWalkerRole, factory-qa-staging.md) asked beside the
-// task's liaison (Runtime.AskIn), with the browser's DevTools address (in
-// its prompt and its pane's env, stagingWalkerEnv), the env's URL, the
-// acceptance checks, the PR's files and the task's last local QA run, its
-// denied tools widened by the env's sign_in command, its file and the
-// sign-in's output, and its own shims of security and secret-tool first on
-// its PATH. Its verdict (qa_verdict.go: rows, the env's
+// task's liaison (Runtime.AskIn; a live walker session parked first), with
+// the browser's DevTools address (in its prompt and its pane's env,
+// stagingWalkerEnv), the env's URL, the acceptance checks, the PR's files
+// and the task's last local QA run, its denied tools widened by the env's
+// sign_in command, its file and the sign-in's output, and its own shims of
+// security and secret-tool first on its PATH. Its verdict (qa_verdict.go:
+// rows, at least one page, a page for each PASS or FAIL row, the env's
 // host, the factory's probe) gets one nudge when the factory refuses it
 // (Runtime.AskAgain); the walk is capped at 50 minutes. The factory decides
 // (judgeWalk), from the rows and its own checks of the saved pages, never
 // the walker's summary: a FAIL row, a defect of a blocking class or of P1 or
-// P2, or a 5xx (server_error, P1) is a bug. A deployment of the env during
-// the walk (its newest successful deployment moved) disturbs the run: none
-// of its bugs is handed, and the env is walked once more after its next
-// settle; a second disturbed run waits on you. A walk blocked by its own
-// harness alone walks once more with its verdict as notes; then you. Bugs go
-// to the PR's fixer as a QA-only fix (fix_qa.go), at most stagingQAFixMax
-// per env per task; the fixer's push is a new head, which needs a new
-// deploy and a new walk. What needs you (bugs past the cap, a second
-// harness or disturbed run, a check the app blocked, a sign-in that failed,
-// a verdict refused after its nudge) raises one alert, and `magnum factory
-// retry <task> --staging <env>` walks again, with --accept-qa accepts the
-// bugs at the head (a new head blocks them again), with --skip ends the env
-// skipped.
+// P2, or a 5xx (server_error, P1, one bug a page) is a bug. A deployment of
+// the env during the walk (its newest successful deployment moved) disturbs
+// the run: none of its bugs is handed, and the env is walked once more after
+// its next settle; a pass stands while the head is still in the env's tip.
+// A walk blocked by its own harness alone walks once more with its verdict
+// as notes. At one head, one walk again of each cause, over all its runs;
+// then you. Bugs go to the PR's fixer as a QA-only fix (fix_qa.go), at most
+// stagingQAFixMax per env per task (one the fix lane dropped at its start
+// counts toward none); the fixer's push is a new head, which needs a new
+// deploy and a new walk. What needs you (bugs past the cap, a QA fix
+// dropped, a second harness or disturbed run, a check the app blocked, a
+// sign-in that failed, a verdict refused after its nudge, two cut walks)
+// raises one alert, and `magnum factory retry <task> --staging <env>` walks
+// again, with --accept-qa accepts the bugs at the head (a new head blocks
+// them again), with --skip ends the env skipped.
 //
 // Everything is in staging-qa.json in the task's folder, so a restart keeps
 // it: a walk the daemon's stop cut (stopStagingWalks) or a crash left is
-// interrupted, counts toward nothing, and starts afresh. The screen draws
-// each env's state on the PR's row (its staging cell) and one line per env on
-// the task's card.
+// interrupted, counts toward nothing, and starts afresh, stagingCutMax of
+// them at a head at most. The screen draws each env's state on the PR's row
+// (its staging cell) and one line per env on the task's card.
 
 import (
 	"bytes"
@@ -65,6 +71,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -73,6 +80,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/factory/registry"
@@ -96,6 +104,12 @@ const (
 	stagingLiveFlag  = 90 * time.Minute
 	stagingQAFixMax  = 2
 	stagingQAVersion = 1
+	// stagingCutMax is how many walks at one head a crash or the daemon's
+	// stop may cut, each uncounted, before the env needs you;
+	// stagingCutWait how long a cut waits for the walk's goroutine (its
+	// sign-in, its ask) to end before it parks the walker.
+	stagingCutMax  = 2
+	stagingCutWait = 10 * time.Second
 )
 
 // The states of an env's staging QA (stagingQAEnv.State).
@@ -137,8 +151,9 @@ type stagingQARecord struct {
 // is at, the state and why (the wait's words), since when it stood, its
 // runs, the QA fixes handed (each at its head), the head you accepted its
 // bugs at, whether you skipped it, when you asked a walk again, the head
-// whose 90-minute flag went up, and the words of its last alert (one per
-// cause).
+// whose 90-minute flag went up, the words of its last alert (one per
+// cause), and a note the card adds to its line (an env after one with QA
+// off says it goes on without it).
 type stagingQAEnv struct {
 	Env       string           `json:"env"`
 	Head      string           `json:"head,omitempty"`
@@ -153,14 +168,18 @@ type stagingQAEnv struct {
 	WalkAsked time.Time        `json:"walk_asked,omitzero"`
 	Flagged   string           `json:"flagged,omitempty"`
 	Alerted   string           `json:"alerted,omitempty"`
+	Note      string           `json:"note,omitempty"`
 }
 
 // stagingQAFixed is a QA fix staging QA handed the PR's fixer: the head and
-// the run whose bugs it fixes, and when.
+// the run whose bugs it fixes, and when; Dropped is why the fix lane
+// dropped it before its loop began ("" for none): a dropped fix counts
+// toward nothing, and the bugs are handed again.
 type stagingQAFixed struct {
-	Head string    `json:"head"`
-	Run  int       `json:"run"`
-	At   time.Time `json:"at"`
+	Head    string    `json:"head"`
+	Run     int       `json:"run"`
+	At      time.Time `json:"at"`
+	Dropped string    `json:"dropped,omitempty"`
 }
 
 // stagingQARun is one walk: its number, the head, its folder in the task's
@@ -217,17 +236,20 @@ type stagingBug struct {
 }
 
 // stagingWalk is a walk in flight in the daemon's memory: its task, env,
-// repository and run, its phase, and the result of the phase's goroutine
-// (written before done closes).
+// repository and run, its phase, the result of the phase's goroutine
+// (written before done closes), and the cancel of the context its
+// goroutines run on (a cut ends the goroutine before it parks the walker:
+// cutWalk).
 type stagingWalk struct {
-	task  int64
-	env   string
-	repo  string
-	n     int
-	phase string
-	done  chan struct{}
-	exit  int
-	err   error
+	task   int64
+	env    string
+	repo   string
+	n      int
+	phase  string
+	done   chan struct{}
+	exit   int
+	err    error
+	cancel context.CancelFunc
 }
 
 func (w *stagingWalk) finished() bool {
@@ -330,9 +352,42 @@ func (v *stagingQAEnv) lastAt(head string) (last, cut *stagingQARun) {
 	return nil, cut
 }
 
-// fixAt reports whether a QA fix was handed for run n at head.
+// fixAt reports whether a QA fix the fix lane did not drop was handed for
+// run n at head.
 func (v *stagingQAEnv) fixAt(head string, n int) bool {
-	return slices.ContainsFunc(v.Fixes, func(f stagingQAFixed) bool { return f.Head == head && f.Run == n })
+	return slices.ContainsFunc(v.Fixes, func(f stagingQAFixed) bool { return f.Head == head && f.Run == n && f.Dropped == "" })
+}
+
+// fixes are the QA fixes handed that the fix lane did not drop: the ones
+// that count toward stagingQAFixMax.
+func (v *stagingQAEnv) fixes() []stagingQAFixed {
+	return slices.DeleteFunc(slices.Clone(v.Fixes), func(f stagingQAFixed) bool { return f.Dropped != "" })
+}
+
+// rewalks counts the env's walks at head, started after since (your last
+// ask of a walk again), that walked again for again (harness, disturbed)
+// and ended uncut: one of each per head at most, over all its runs.
+func (v *stagingQAEnv) rewalks(head, again string, since time.Time) int {
+	n := 0
+	for _, r := range v.Runs {
+		if r.Head == head && r.Again == again && r.Started.After(since) && !r.Ended.IsZero() && r.Outcome != walkInterrupted {
+			n++
+		}
+	}
+	return n
+}
+
+// cutsSince counts the env's walks at head that a crash or the daemon's
+// stop cut, started after since (the last walk that ended uncut, or your
+// ask of a walk again).
+func (v *stagingQAEnv) cutsSince(head string, since time.Time) int {
+	n := 0
+	for _, r := range v.Runs {
+		if r.Head == head && r.Outcome == walkInterrupted && (r.Cut == qaCutCrash || r.Cut == qaCutDrain) && r.Started.After(since) {
+			n++
+		}
+	}
+	return n
 }
 
 // clears reports whether the env lets an env after it go on at head:
@@ -358,12 +413,13 @@ func stagingQAOn(repo config.FactoryRepo) []config.FactoryStaging {
 // (herdr answers). A task's record is written only when it changed.
 func (e *Engine) stagingQAPass(ctx context.Context, tasks []registry.Task, refs map[int64]PRRef, states map[PRRef]PRState,
 	stagings map[int64]taskStaging, mayStart bool) {
+	left := e.endLeftWalks(ctx, tasks)
 	if states == nil {
 		return
 	}
 	for _, t := range tasks {
 		ref, ok := refs[t.ID]
-		if !ok || t.State != registry.TaskPublished {
+		if !ok || t.State != registry.TaskPublished || left[t.ID] { // tasks was read before this tick's moves: a task that left is out
 			continue
 		}
 		repo, ok := e.cfg.FactoryRepo(t.Repo)
@@ -390,6 +446,92 @@ func (e *Engine) stagingQATask(ctx context.Context, t registry.Task, ref PRRef, 
 			e.log.Warn("staging QA: write its record", "task", t.ID, "err", err)
 		}
 	}
+	e.dropEndedSignIns() // the outputs of the walks this pass ended, once their records are written
+}
+
+// endLeftWalks ends each walk in flight whose task is no longer published
+// (its PR merged or closed, the task stopped, let go or failed), as the
+// task's state reads now, or whose env's QA is off now: interrupted, its
+// record written, uncounted (cutWalk). Its browser stops, its walker is
+// parked, its sign-in's output goes, and the env's walk is free at once for
+// another task. It returns the tasks whose walks it ended because they
+// left published.
+func (e *Engine) endLeftWalks(ctx context.Context, tasks []registry.Task) map[int64]bool {
+	e.walkMu.Lock()
+	walks := slices.Collect(maps.Values(e.walks))
+	e.walkMu.Unlock()
+	left := map[int64]bool{}
+	for _, w := range walks {
+		t, err := e.reg.TaskByID(ctx, w.task)
+		if err != nil {
+			i := slices.IndexFunc(tasks, func(t registry.Task) bool { return t.ID == w.task })
+			if i < 0 {
+				continue // not read now: the next pass tries again
+			}
+			t = tasks[i]
+		}
+		_, on := e.stagingEnv(t, w.env)
+		switch {
+		case t.State != registry.TaskPublished:
+			left[t.ID] = true
+			e.cutWalk(ctx, t, w, "the task is "+t.State+": its walk ends", qaCutTask)
+		case !on:
+			e.cutWalk(ctx, t, w, "QA on "+w.env+" is off now: its walk ends", qaCutTask)
+		}
+	}
+	return left
+}
+
+// cutWalk ends walk w of task t, in flight, interrupted by cut (the daemon's
+// stop, the task leaving published) for why: its goroutine (the sign-in, the
+// ask) ends first, within stagingCutWait, so no ask starts a walker after
+// its park; then the run ends (endRun: the walker parked, the browser
+// stopped), its record is written and its sign-in's output goes.
+func (e *Engine) cutWalk(ctx context.Context, t registry.Task, w *stagingWalk, why, cut string) {
+	if w.cancel != nil {
+		w.cancel()
+	}
+	select {
+	case <-w.done:
+	case <-time.After(stagingCutWait):
+		e.log.Warn("staging QA: a walk's sign-in or ask did not end within its cut's wait", "task", t.ID, "env", w.env)
+	}
+	dir := e.d.Layout.FactoryTaskDir(t.ID)
+	f := readStagingQA(dir)
+	rec := f.env(w.env)
+	env, ok := e.stagingEnv(t, w.env)
+	if !ok {
+		env = config.FactoryStaging{Name: w.env}
+	}
+	if run := rec.inFlight(); run != nil && run.N == w.n {
+		e.endRun(ctx, t, env, rec, run, walkInterrupted, why, cut)
+		rec.set(StagingQAWaiting, run.Head, why+": the next walk starts afresh", "", e.now())
+		if err := writeJSON(filepath.Join(dir, stagingQAFile), f); err != nil {
+			e.log.Warn("staging QA: record a walk its cut ended", "task", t.ID, "err", err)
+		}
+	} else { // no run of its in the record: the walk leaves the daemon's memory alone
+		e.walkMu.Lock()
+		delete(e.walks, walkKey(t.ID, w.env))
+		e.signInDrops = append(e.signInDrops, walkKey(t.ID, w.env))
+		e.walkMu.Unlock()
+	}
+	e.dropEndedSignIns()
+}
+
+// dropEndedSignIns removes the sign-in outputs of the walks that ended
+// since the last call.
+func (e *Engine) dropEndedSignIns() {
+	e.walkMu.Lock()
+	drops := e.signInDrops
+	e.signInDrops = nil
+	e.walkMu.Unlock()
+	for _, k := range drops {
+		id, env, _ := strings.Cut(k, "/")
+		n, err := strconv.ParseInt(id, 10, 64)
+		if err == nil {
+			e.dropSignIn(n, env)
+		}
+	}
 }
 
 // envStatusOf is env's status of ts, false when the tick read none.
@@ -407,6 +549,7 @@ func (e *Engine) stagingQAEnvStep(ctx context.Context, t registry.Task, ref PRRe
 	env config.FactoryStaging, f *stagingQARecord, mayStart bool) {
 	rec, now := f.env(env.Name), e.now()
 	head := st.Head
+	rec.Note = e.afterOffNote(t, env)
 	if run := rec.inFlight(); run != nil {
 		e.tendWalk(ctx, t, s, sok, env, rec, run)
 		return
@@ -424,8 +567,12 @@ func (e *Engine) stagingQAEnvStep(ctx context.Context, t registry.Task, ref PRRe
 	if cut != nil {
 		again = cut.Again // a walk the daemon cut walks again as it was, uncounted
 	}
-	asked := last != nil && rec.WalkAsked.After(last.Started) // your retry walks again, with a walk's allowances
+	// Your retry walks again with a walk's allowances: the re-walks and the
+	// cuts count from your word on, or from the last walk that ended uncut.
+	since := rec.WalkAsked
+	asked := last != nil && rec.WalkAsked.After(last.Started)
 	if last != nil && !asked {
+		since = last.Started
 		switch {
 		case last.Outcome == walkPassed:
 			rec.set(StagingQAPassed, head, passedWords(*last), "", now)
@@ -436,14 +583,20 @@ func (e *Engine) stagingQAEnvStep(ctx context.Context, t registry.Task, ref PRRe
 		case last.Outcome == walkBugs:
 			e.stagingQABugs(ctx, t, ref, env, rec, last)
 			return
-		case last.Outcome == walkHarness && last.Again != walkHarness:
-			again = walkHarness
-		case last.Outcome == walkDisturbed && last.Again != walkDisturbed:
-			again = walkDisturbed
+		case (last.Outcome == walkHarness || last.Outcome == walkDisturbed) && rec.rewalks(head, last.Outcome, rec.WalkAsked) == 0:
+			again = last.Outcome // one walk again per cause at a head, over all its runs
+		case last.Outcome == walkHarness || last.Outcome == walkDisturbed:
+			e.stagingQAYou(ctx, t, env, rec, head, last.Why+"; the one walk again after a "+last.Outcome+" run at "+textx.ShortSHA(head)+" is spent")
+			return
 		default:
 			e.stagingQAYou(ctx, t, env, rec, head, last.Why)
 			return
 		}
+	}
+	if n := rec.cutsSince(head, since); n >= stagingCutMax {
+		e.stagingQAYou(ctx, t, env, rec, head, fmt.Sprintf("%d walks at %s were cut before their verdict (a crash or the daemon's stop): no walk starts again by itself",
+			n, textx.ShortSHA(head)))
+		return
 	}
 	if why, move := e.stagingQAWait(ctx, t, st, s, sok, env, f); why != "" {
 		e.stagingQAWaits(rec, head, why, move, stale(rec, head))
@@ -454,6 +607,19 @@ func (e *Engine) stagingQAEnvStep(ctx context.Context, t registry.Task, ref PRRe
 		return
 	}
 	e.beginWalk(ctx, t, st, s, env, rec, again)
+}
+
+// afterOffNote is env's note when the env it is after has QA off ("void has
+// QA off: bastion goes on without it"), "" otherwise: that env counts as
+// skipped, as one without qa does (stagingQAWait).
+func (e *Engine) afterOffNote(t registry.Task, env config.FactoryStaging) string {
+	if env.After == "" {
+		return ""
+	}
+	if _, on := e.stagingEnv(t, env.After); on {
+		return ""
+	}
+	return env.After + " has QA off: " + env.Name + " goes on without it"
 }
 
 // stale is the words of env rec's newest verdict at another head than
@@ -513,13 +679,22 @@ func (e *Engine) stagingQAYou(ctx context.Context, t registry.Task, env config.F
 func (e *Engine) stagingQABugs(ctx context.Context, t registry.Task, ref PRRef, env config.FactoryStaging, rec *stagingQAEnv, last *stagingQARun) {
 	head, now := last.Head, e.now()
 	bugs := plural(last.Bugs, "bug")
+	fixes := rec.fixes() // a fix the fix lane dropped at its start counts toward nothing
 	switch {
 	case rec.fixAt(head, last.N):
-		k := slices.IndexFunc(rec.Fixes, func(f stagingQAFixed) bool { return f.Head == head && f.Run == last.N }) + 1
+		k := slices.IndexFunc(fixes, func(f stagingQAFixed) bool { return f.Head == head && f.Run == last.N }) + 1
 		rec.set(StagingQABugs, head, fmt.Sprintf("%s → fixer (%d of %d)", bugs, k, stagingQAFixMax), "", now)
 		return
-	case len(rec.Fixes) >= stagingQAFixMax:
+	case len(fixes) >= stagingQAFixMax:
 		e.stagingQAYou(ctx, t, env, rec, head, fmt.Sprintf("%s at %s after %d QA fixes on %s", bugs, textx.ShortSHA(head), stagingQAFixMax, env.Name))
+		return
+	}
+	// A hand the fix lane dropped at its start is not handed again by itself
+	// (the drop's cause may stand: a hand each tick would be dropped each
+	// tick): it counts toward none of the 2, and your retry walks again.
+	if i := slices.IndexFunc(rec.Fixes, func(f stagingQAFixed) bool { return f.Head == head && f.Run == last.N && f.Dropped != "" }); i >= 0 {
+		e.stagingQAYou(ctx, t, env, rec, head, fmt.Sprintf("%s at %s; their QA fix was dropped at its start (%s), counted toward none of the %d",
+			bugs, textx.ShortSHA(head), rec.Fixes[i].Dropped, stagingQAFixMax))
 		return
 	}
 	hand := e.stagingQAFix
@@ -537,9 +712,29 @@ func (e *Engine) stagingQABugs(ctx context.Context, t registry.Task, ref PRRef, 
 		return
 	}
 	rec.Fixes = append(rec.Fixes, stagingQAFixed{Head: head, Run: last.N, At: now.UTC()})
+	k := len(fixes) + 1
 	e.event(ctx, t.ID, "staging_qa", registry.PhaseOK, fmt.Sprintf("QA on %s, run %d at %s: %s handed to the PR's fixer (QA fix %d of %d)",
-		env.Name, last.N, textx.ShortSHA(head), bugs, len(rec.Fixes), stagingQAFixMax))
-	rec.set(StagingQABugs, head, fmt.Sprintf("%s → fixer (%d of %d)", bugs, len(rec.Fixes), stagingQAFixMax), "", now)
+		env.Name, last.N, textx.ShortSHA(head), bugs, k, stagingQAFixMax))
+	rec.set(StagingQABugs, head, fmt.Sprintf("%s → fixer (%d of %d)", bugs, k, stagingQAFixMax), "", now)
+}
+
+// markQAFixDropped marks staging QA's hand of QA fix a dropped by the fix
+// lane before its loop began, for why (qaFixDropped).
+func (e *Engine) markQAFixDropped(a qaFixAsk, why string) {
+	dir := e.d.Layout.FactoryTaskDir(a.Task)
+	f := readStagingQA(dir)
+	rec := f.find(a.Env)
+	if rec == nil {
+		return
+	}
+	i := slices.IndexFunc(rec.Fixes, func(x stagingQAFixed) bool { return x.Head == a.Head && x.Run == a.Run && x.Dropped == "" })
+	if i < 0 {
+		return
+	}
+	rec.Fixes[i].Dropped = cmp.Or(textx.Clip(textx.FirstLine(execx.Redact(why)), 200), "dropped")
+	if err := writeJSON(filepath.Join(dir, stagingQAFile), f); err != nil {
+		e.log.Warn("staging QA: record a QA fix the fix lane dropped", "task", a.Task, "err", err)
+	}
 }
 
 // stagingQAWait is why env's walk at st's head does not start now, ""
@@ -549,7 +744,7 @@ func (e *Engine) stagingQAWait(ctx context.Context, t registry.Task, st PRState,
 	f *stagingQARecord) (why, move string) {
 	head := st.Head
 	short := textx.ShortSHA(head)
-	if env.After != "" {
+	if _, on := e.stagingEnv(t, env.After); env.After != "" && on { // an env after one with QA off goes on: that one counts as skipped
 		if a := f.find(env.After); a == nil || !a.clears(head) {
 			w := "waits for QA on " + env.After
 			if a != nil && a.Why != "" && a.Head == head {
@@ -709,6 +904,9 @@ func (e *Engine) walkOf(id int64, env string) *stagingWalk {
 func (e *Engine) beginWalk(ctx context.Context, t registry.Task, st PRState, s staging.EnvStatus, env config.FactoryStaging, rec *stagingQAEnv,
 	again string) {
 	now, head := e.now(), st.Head
+	if cur, err := e.reg.TaskByID(ctx, t.ID); err != nil || cur.State != registry.TaskPublished { // the tick's tasks predate its moves
+		return
+	}
 	n := 1
 	if k := len(rec.Runs); k > 0 {
 		n = rec.Runs[k-1].N + 1
@@ -749,14 +947,16 @@ func (e *Engine) beginWalk(ctx context.Context, t registry.Task, st PRState, s s
 		return
 	}
 	r.CDP = cdp
-	w := &stagingWalk{task: t.ID, env: env.Name, repo: t.Repo, n: n, phase: phaseSignIn, done: make(chan struct{})}
+	wctx, cancel := context.WithCancel(e.bgCtx) // a cut ends the sign-in (cutWalk)
+	done := make(chan struct{})
+	w := &stagingWalk{task: t.ID, env: env.Name, repo: t.Repo, n: n, phase: phaseSignIn, done: done, cancel: cancel}
 	e.walkMu.Lock()
 	e.walks[walkKey(t.ID, env.Name)] = w
 	e.walkMu.Unlock()
 	out := e.signInOut(t.ID, env.Name)
 	e.bg.Go(func() {
-		defer close(w.done)
-		w.exit, w.err = e.signIn(e.bgCtx, env, cdp, out)
+		defer close(done)
+		w.exit, w.err = e.signIn(wctx, env, cdp, out)
 	})
 	rec.set(StagingQAWalking, head, fmt.Sprintf("signing in on %s since %s (run %d)", env.Name, clock(now), n), "", now)
 }
@@ -783,6 +983,10 @@ func (e *Engine) tendWalk(ctx context.Context, t registry.Task, s staging.EnvSta
 		e.endRun(ctx, t, env, rec, run, walkUnavailable, fmt.Sprintf("the sign-in command for %s exited with status %d", env.Name, w.exit), "")
 		return
 	case w.phase == phaseSignIn:
+		// The sign-in's output goes the moment it exits 0, before any walker is
+		// asked: it never lives while a walker runs. A failed one's stays,
+		// outside the walker's reach, until its walk's record is written.
+		e.dropSignIn(t.ID, env.Name)
 		e.askWalker(ctx, t, env, rec, run, w)
 		return
 	case w.phase == phaseAsk && w.err != nil:
@@ -826,11 +1030,27 @@ func (e *Engine) askWalker(ctx context.Context, t registry.Task, env config.Fact
 		e.endRun(ctx, t, env, rec, run, walkUnavailable, "the walker's shims cannot be written: "+textx.Clip(textx.FirstLine(err.Error()), 200), "")
 		return
 	}
-	w.phase, w.done, w.err = phaseAsk, make(chan struct{}), nil
-	done := w.done
+	// A live walker session (one a park refused, or an ask a drain outlived)
+	// would take this ask with its old pane env, the address of a stopped
+	// browser, and its old denied tools, and get no prompt: it is parked
+	// first, and one that cannot be parked ends the walk with why.
+	if err := e.d.Runtime.EndAsk(ctx, t, runAs.Name); err != nil {
+		why := "the walker's last session cannot be parked, and a walk never reuses it: " + textx.Clip(textx.FirstLine(execx.Redact(err.Error())), 200)
+		if errors.Is(err, agents.ErrHumanActive) {
+			why = "you are in the walker's pane: a walk never reuses a live walker; leave the pane"
+		}
+		e.endRun(ctx, t, env, rec, run, walkUnavailable, why, "")
+		return
+	}
+	if w.cancel != nil {
+		w.cancel() // the sign-in's, ended
+	}
+	actx, cancel := context.WithCancel(e.bgCtx) // a cut ends the ask before it parks the walker (cutWalk)
+	done := make(chan struct{})
+	w.phase, w.done, w.err, w.cancel = phaseAsk, done, nil, cancel
 	e.bg.Go(func() {
 		defer close(done)
-		_, err := e.d.Runtime.AskIn(e.bgCtx, t, role, prompt, paneEnv)
+		_, err := e.d.Runtime.AskIn(actx, t, role, prompt, paneEnv)
 		w.err = err
 	})
 }
@@ -980,7 +1200,7 @@ func (e *Engine) readStagingVerdict(dir string, env config.FactoryStaging, run s
 // comment. Bugs are written to qa-bugs.json in the run's folder.
 func (e *Engine) judgeWalk(dir string, env config.FactoryStaging, run *stagingQARun, v QAVerdict, s staging.EnvStatus) (string, string) {
 	runPath := filepath.Join(dir, filepath.FromSlash(run.Dir))
-	pages := map[string]QAPage{}
+	pages, serverErr := map[string]QAPage{}, map[string]bool{}
 	var found []QADefect
 	for _, pg := range v.Pages {
 		pages[pg.ID] = pg
@@ -993,13 +1213,17 @@ func (e *Engine) judgeWalk(dir string, env config.FactoryStaging, run *stagingQA
 			return walkUnavailable, "the walker's console " + qaFileWhy(pg.Console, err)
 		}
 		pg.Path = cmp.Or(qaProbePath(probe.URL), pg.Path)
-		found = append(found, detectQA(pg, probe, console)...)
-		found = append(found, detectServerError(pg, probe, console)...)
+		ds := detectQA(pg, probe, console)
+		if se := detectServerError(pg, probe, console); len(se) > 0 {
+			serverErr[pg.ID] = true // a 5xx is one bug: its server_error (P1) stays, the page's error_page goes
+			ds = append(slices.DeleteFunc(ds, func(d QADefect) bool { return d.Class == QAErrorPage }), se...)
+		}
+		found = append(found, ds...)
 	}
-	_, blocking, _ := qaOutcome(QAVerdict{Pages: v.Pages, Defects: v.Defects}, found)
-	if len(v.Pages) == 0 {
-		blocking = nil
-	}
+	walker := slices.DeleteFunc(slices.Clone(v.Defects), func(d QADefect) bool { // the walker's own word for that 5xx counts in it
+		return serverErr[d.Page] && (d.Class == QAErrorPage || d.Class == QAServerError)
+	})
+	_, blocking, _ := qaOutcome(QAVerdict{Pages: v.Pages, Defects: walker}, found)
 	var bugs []stagingBug
 	harness, app := 0, 0
 	run.Checks, run.Pass, run.Fail, run.Blocked = len(v.Rows), 0, 0, 0
@@ -1027,10 +1251,19 @@ func (e *Engine) judgeWalk(dir string, env config.FactoryStaging, run *stagingQA
 			Shot: shotPath(runPath, pg.Shot), Title: qaClip(d.Title)})
 	}
 	run.Bugs = len(bugs)
+	// A deployment during the walk (the env's newest successful one moved,
+	// its tip or its time) disturbs it. A pass stands while the head is still
+	// in the env's tip: what the walker saw is the head. One whose head left
+	// the tip walks again after the next settle, once the head is live there.
 	disturbed := s.DeployedTip != run.Tip || !s.DeployedAt.Equal(run.TipAt)
+	live := s.State == staging.StateLatest && s.InTip == run.Head
+	clean := len(bugs) == 0 && run.Blocked == 0 && run.Fail == 0
 	switch {
-	case len(bugs) == 0 && run.Blocked == 0 && run.Fail == 0:
+	case clean && (!disturbed || live):
 		return walkPassed, passedWords(*run)
+	case clean:
+		return walkDisturbed, fmt.Sprintf("%s had a deployment during the walk that no longer holds %s: its pass counts none", env.Name,
+			textx.ShortSHA(run.Head))
 	case disturbed:
 		return walkDisturbed, fmt.Sprintf("%s had a deployment during the walk: its %s and %s count none", env.Name, plural(len(bugs), "bug"),
 			plural(run.Blocked, "blocked check"))
@@ -1075,12 +1308,18 @@ func bugClasses(bugs []stagingBug) string {
 }
 
 // endRun ends env's run with outcome, for why (cut: what cut an interrupted
-// one): its walker parked and its browser stopped, its walk gone from the
-// daemon's memory, an event, and the env's state as the next tick decides
-// it (an end that needs you says so at once).
+// one): its walk gone from the daemon's memory (the context of its
+// goroutine cancelled), its walker parked and its browser stopped, its
+// sign-in's output marked to go once the caller wrote the record
+// (dropEndedSignIns), an event, and the env's state as the next tick decides it
+// (an end that needs you says so at once).
 func (e *Engine) endRun(ctx context.Context, t registry.Task, env config.FactoryStaging, rec *stagingQAEnv, run *stagingQARun, outcome, why, cut string) {
 	e.walkMu.Lock()
+	if w := e.walks[walkKey(t.ID, env.Name)]; w != nil && w.cancel != nil {
+		w.cancel()
+	}
 	delete(e.walks, walkKey(t.ID, env.Name))
+	e.signInDrops = append(e.signInDrops, walkKey(t.ID, env.Name))
 	e.walkMu.Unlock()
 	if e.d.Runtime != nil && run.CDP != "" { // a walker may have been asked: no session parks nothing
 		if err := e.d.Runtime.EndAsk(ctx, t, config.FactoryStagingWalkerRole); err != nil {
@@ -1092,7 +1331,6 @@ func (e *Engine) endRun(ctx context.Context, t registry.Task, env config.Factory
 			e.log.Warn("staging QA: stop the factory's browser", "task", t.ID, "env", env.Name, "err", err)
 		}
 	}
-	e.dropSignIn(t.ID, env.Name) // staging_qa_signin.go: its output goes with its walk, however it ended
 	run.Ended, run.Outcome, run.Why, run.Cut = e.now(), outcome, why, cut
 	phase := registry.PhaseOK
 	switch outcome {
@@ -1116,37 +1354,21 @@ func (e *Engine) endRun(ctx context.Context, t registry.Task, env config.Factory
 }
 
 // stopStagingWalks ends every walk in flight as the daemon stops
-// (RunLocked): each run interrupted by the drain, uncounted, its walker
-// parked and its browser stopped; the next daemon walks it afresh.
+// (RunLocked, before stopBackground): each run interrupted by the drain,
+// uncounted (cutWalk: its sign-in or its ask ended first, then its walker
+// parked and its browser stopped); the next daemon walks it afresh. An ask
+// that outlives its cut's wait may leave a live walker after the park: the
+// next walk's ask parks any live walker session first (askWalker).
 func (e *Engine) stopStagingWalks(ctx context.Context) {
 	e.walkMu.Lock()
-	walks := slices.Collect(func(yield func(*stagingWalk) bool) {
-		for _, w := range e.walks {
-			if !yield(w) {
-				return
-			}
-		}
-	})
+	walks := slices.Collect(maps.Values(e.walks))
 	e.walkMu.Unlock()
 	for _, w := range walks {
 		t, err := e.reg.TaskByID(ctx, w.task)
 		if err != nil {
 			continue
 		}
-		env, ok := e.stagingEnv(t, w.env)
-		if !ok {
-			continue
-		}
-		dir := e.d.Layout.FactoryTaskDir(t.ID)
-		f := readStagingQA(dir)
-		rec := f.env(w.env)
-		if run := rec.inFlight(); run != nil && run.N == w.n {
-			e.endRun(ctx, t, env, rec, run, walkInterrupted, "the daemon stopped", qaCutDrain)
-			rec.set(StagingQAWaiting, run.Head, "the daemon stopped the walk: the next daemon walks again", "", e.now())
-			if err := writeJSON(filepath.Join(dir, stagingQAFile), f); err != nil {
-				e.log.Warn("staging QA: record a walk the stop cut", "task", t.ID, "err", err)
-			}
-		}
+		e.cutWalk(ctx, t, w, "the daemon stopped", qaCutDrain)
 	}
 }
 
@@ -1294,7 +1516,8 @@ func withStagingQA(cells []tui.StagingCell, cfg *config.Config, t registry.Task,
 // stagingQALines are the task card's STAGING QA lines of task t (record
 // f): one per env whose QA is on (cfg), in the config's order, its name and
 // its state's words on one line ("void · passed at abc1234 · 9/9 checks",
-// "void · 2 bugs → fixer (1 of 2)", "bastion · waits for QA on void"); none
+// "void · 2 bugs → fixer (1 of 2)", "bastion · waits for QA on void"), with
+// its note after ("· void has QA off: bastion goes on without it"); none
 // before the factory's first pass of the task's QA.
 func stagingQALines(cfg *config.Config, t registry.Task, f stagingQARecord) []string {
 	repo, ok := cfg.FactoryRepo(t.Repo)
@@ -1314,7 +1537,11 @@ func stagingQALines(cfg *config.Config, t registry.Task, f stagingQARecord) []st
 		case rec.Move != "" && !strings.Contains(why, rec.Move):
 			why += " · " + rec.Move
 		}
-		out = append(out, env.Name+" · "+oneLine(cmp.Or(why, rec.State)))
+		why = cmp.Or(why, rec.State)
+		if rec.Note != "" {
+			why += " · " + rec.Note
+		}
+		out = append(out, env.Name+" · "+oneLine(why))
 	}
 	return out
 }

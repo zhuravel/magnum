@@ -373,3 +373,21 @@ func TestStaleCleanupDefaultsToPushAndTakesAskAndOff(t *testing.T) {
 	_, err = Load(layout, "")
 	wantError(t, err, `staging.stale_cleanup must be "push", "ask" or "off"`)
 }
+
+// The staging walker (fx-qa-staging) runs on Claude alone, as the answerer
+// does: its fences (--no-chrome, --disallowedTools) are Claude's flags, so a
+// role of another kind, or a codex_fallback entry for it, is refused.
+func TestTheStagingWalkerRunsOnClaudeAlone(t *testing.T) {
+	if r, ok := mustLoadDefaults(t).FactoryRole(FactoryStagingWalkerRole); !ok || r.AgentKind() != KindClaude {
+		t.Fatalf("the built-in staging walker %+v (found %v), want a Claude role", r, ok)
+	}
+	for name, c := range map[string]struct{ body, want string }{
+		"a Codex walker": {"[[factory.role]]\nname = \"fx-qa-staging\"\nkind = \"codex\"\n",
+			"factory role fx-qa-staging must be of the claude kind, not codex: its fences (--no-chrome, --disallowedTools) are Claude's flags"},
+		"a fallback for it": {"[factory]\ncodex_fallback = { fx-qa-staging = \"fx-judge\" }\n", "factory.codex_fallback names fx-qa-staging"},
+	} {
+		if _, _, err := loadUser(t, minimalConfig+c.body); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", name, err, c.want)
+		}
+	}
+}

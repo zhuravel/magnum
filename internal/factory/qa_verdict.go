@@ -586,8 +586,9 @@ func qaWord(s string) string {
 // page, a blocked step or a not_shown entry. The walker's defects come back
 // as the factory keeps them (walkerDefect). A staging walk's verdict
 // (want.Host set) is at the head the walk is for, its probes on the env's
-// host over https, and its rows cover each acceptance check (checkQARows) in
-// place of the pages' checks. A problem's file is <runRel>/verdict.json.
+// host over https, at least one page and one row, and its rows cover each
+// acceptance check (checkQARows) in place of the pages' checks. A
+// problem's file is <runRel>/verdict.json.
 func readQAVerdict(taskDir, runRel string, since time.Time, want qaWant) (QAVerdict, *endProblem) {
 	file := path.Join(filepath.ToSlash(runRel), qaVerdictFile)
 	bad := func(format string, a ...any) (QAVerdict, *endProblem) {
@@ -637,6 +638,12 @@ func readQAVerdict(taskDir, runRel string, since time.Time, want qaWant) (QAVerd
 		v.Defects[i] = walkerDefect(d, pages[d.Page])
 	}
 	if want.staging() {
+		switch { // a pass the factory never checked is none: its host, its 5xx and its pages' finds need a page
+		case len(v.Pages) == 0:
+			return bad("no page: save the pages that show each check (shot, probe, console) and list them in pages")
+		case len(v.Rows) == 0:
+			return bad("no row: give each acceptance check a row, PASS, FAIL or BLOCKED (with no acceptance checks, a row per change you walked)")
+		}
 		if why := checkQARows(v.Rows, pages, want.Checks); why != "" {
 			return bad("%s", why)
 		}
@@ -652,7 +659,9 @@ func readQAVerdict(taskDir, runRel string, since time.Time, want qaWant) (QAVerd
 // nothing): pages maps its page ids to their paths, checks are the
 // acceptance checks' ids. Each row names a known check once, a result of
 // PASS, FAIL or BLOCKED, a cause of harness or app for a BLOCKED one alone,
-// and a page of the verdict when it names one; each check has its row.
+// and a page of the verdict (a PASS or FAIL row always: the page that shows
+// it, which the factory checks; a BLOCKED one may name none); each check
+// has its row.
 func checkQARows(rows []QARow, pages map[string]string, checks []string) string {
 	seen := map[string]bool{}
 	for _, r := range rows {
@@ -668,6 +677,9 @@ func checkQARows(rows []QARow, pages map[string]string, checks []string) string 
 			return "row " + qaWord(r.Check) + ": a BLOCKED row's cause is harness or app, not " + qaWord(r.Cause)
 		case r.Result != QARowBlocked && r.Cause != "":
 			return "row " + qaWord(r.Check) + ": only a BLOCKED row has a cause"
+		case r.Result != QARowBlocked && !onPage:
+			return "row " + qaWord(r.Check) + ": a " + r.Result + " row names the page that shows it: page " + qaWord(r.Page) +
+				" is not the id of one of its pages"
 		case r.Page != "" && !onPage:
 			return "row " + qaWord(r.Check) + ": page " + qaWord(r.Page) + " is not the id of one of its pages"
 		}

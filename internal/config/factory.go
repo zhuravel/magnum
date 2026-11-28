@@ -1235,7 +1235,24 @@ func (c *Config) validateFactory() []error {
 	errs = append(errs, c.validateFactoryRepos()...)
 	errs = append(errs, c.validateFactoryFix()...)
 	errs = append(errs, c.validatePastAnswers()...)
+	errs = append(errs, c.validateStagingWalker()...)
 	return errs
+}
+
+// validateStagingWalker checks the staging walker (FactoryStagingWalkerRole):
+// a role of the claude kind, its fences being Claude's flags (--no-chrome,
+// --disallowedTools), with no codex_fallback entry, which would say it may
+// run elsewhere, unfenced.
+func (c *Config) validateStagingWalker() []error {
+	r, ok := c.FactoryRole(FactoryStagingWalkerRole)
+	switch {
+	case ok && r.AgentKind() != KindClaude:
+		return []error{fmt.Errorf("factory role %s must be of the %s kind, not %s: its fences (--no-chrome, --disallowedTools) are Claude's flags",
+			FactoryStagingWalkerRole, KindClaude, r.AgentKind())}
+	case c.Factory.CodexFallback[FactoryStagingWalkerRole] != "":
+		return []error{fmt.Errorf("factory.codex_fallback names %s: the staging walker runs on Claude alone and has no fallback", FactoryStagingWalkerRole)}
+	}
+	return nil
 }
 
 // validatePastAnswers checks [factory] past_answers: on, shadow or off;

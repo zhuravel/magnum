@@ -837,9 +837,12 @@ type Engine struct {
 	// env, behind walkMu: their preparation off the loop (the factory's
 	// browser and the sign-in) and the walker's ask. signInRun runs a
 	// sign-in command (nil: runSignIn), and stagingQAFix hands a run's bugs
-	// to the PR's fixer (nil: queueQAFix): seams of the tests.
+	// to the PR's fixer (nil: queueQAFix): seams of the tests. signInDrops
+	// are the walks (walkKey) whose sign-in outputs go once their records
+	// are written (dropEndedSignIns).
 	walkMu       sync.Mutex
 	walks        map[string]*stagingWalk
+	signInDrops  []string
 	signInRun    func(ctx context.Context, argv, extra, unset []string, out string) (int, error)
 	stagingQAFix func(ctx context.Context, id int64, ref PRRef, env, head string, run int, bugs string) (string, error)
 	// esc is the record of the escape checks that run off the loop

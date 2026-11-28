@@ -441,46 +441,48 @@ func TestTheStagingWalkersPaneCarriesItsBrowserAndTheShims(t *testing.T) {
 	}
 }
 
-// A sign-in's output goes when its walk ends, however it ended: passed, a
-// sign-in that failed, a deployment that disturbed it, the daemon's stop.
-// While the walk runs it is there.
-func TestTheSignInOutputGoesWhenItsWalkEnds(t *testing.T) {
-	for name, end := range map[string]func(r *stagingQARig, run stagingQARun){
-		"passed": func(r *stagingQARig, run stagingQARun) {
-			r.verdictOf(run, []QARow{passRow}, "", voidPage)
-			r.step()
-		},
-		"disturbed": func(r *stagingQARig, run stagingQARun) {
-			r.verdictOf(run, []QARow{failRow}, "", voidPage)
-			r.live("void", prHead, r.clock.Now())
-			r.step()
-		},
-		"cut by the stop": func(r *stagingQARig, _ stagingQARun) { r.e.stopStagingWalks(r.ctx) },
-	} {
-		r := newStagingQARig(t)
-		run := r.toWalk("void")
-		out := r.e.signInOut(r.task.ID, "void")
-		if _, err := os.Stat(out); err != nil {
-			t.Fatalf("%s: the sign-in's output while its walk runs: %v", name, err)
-		}
-		end(r, run)
-		if rec := r.env("void"); rec.inFlight() != nil {
-			t.Fatalf("%s: the walk still runs: %+v", name, rec)
-		}
-		if _, err := os.Stat(out); !os.IsNotExist(err) {
-			t.Errorf("%s: the sign-in's output stays after its walk: %v", name, err)
-		}
-	}
+// The sign-in's output goes the moment the sign-in exits 0, before the
+// walker is asked, so it never lives while a walker runs; the walk then
+// goes on as before. A failed sign-in's output stays, outside the walker's
+// reach (no walker is asked), until its walk's record is written, and then
+// goes.
+func TestTheSignInOutputIsGoneOnceTheWalkerIsAsked(t *testing.T) {
 	r := newStagingQARig(t)
-	r.exit = 1 // a sign-in that failed ends its walk
-	for range 3 {
-		r.step()
+	out := r.e.signInOut(r.task.ID, "void")
+	var atAsk []error
+	r.rt.onAsk = func(registry.Task, config.Role, string) {
+		_, err := os.Stat(out)
+		atAsk = append(atAsk, err)
 	}
-	if got := r.env("void"); got.State != StagingQAYou {
+	r.step() // the browser starts and the sign-in runs, off the loop
+	if _, err := os.Stat(out); err != nil {
+		t.Fatalf("the sign-in's output after it ran, before the loop read its exit: %v", err)
+	}
+	run := r.toWalk("void")
+	if len(atAsk) != 1 || !os.IsNotExist(atAsk[0]) {
+		t.Fatalf("the sign-in's output as the walker is asked: %v, want it gone", atAsk)
+	}
+	r.verdictOf(run, []QARow{passRow}, "", voidPage)
+	r.step()
+	if got := r.env("void"); got.State != StagingQAPassed {
+		t.Fatalf("the walk after its sign-in's output went: %s %q, want passed", got.State, got.Why)
+	}
+	f := newStagingQARig(t)
+	f.exit = 1
+	out = f.e.signInOut(f.task.ID, "void")
+	f.step()
+	if _, err := os.Stat(out); err != nil {
+		t.Fatalf("a failed sign-in's output before its walk's record: %v", err)
+	}
+	f.step()
+	if got := f.env("void"); got.State != StagingQAYou || len(got.Runs) != 1 || got.Runs[0].Outcome != walkUnavailable {
 		t.Fatalf("a failed sign-in: %+v", got)
 	}
-	if _, err := os.Stat(r.e.signInOut(r.task.ID, "void")); !os.IsNotExist(err) {
-		t.Errorf("a failed sign-in's output stays: %v", err)
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Errorf("a failed sign-in's output stays after its walk's record: %v", err)
+	}
+	if len(f.rt.askCalls()) != 0 {
+		t.Errorf("a failed sign-in asked the walker: %+v", f.rt.askCalls())
 	}
 }
 
@@ -540,23 +542,25 @@ func TestSignInRunsOutsideAPaneAndLogsNoOutput(t *testing.T) {
 		}
 		r := newStagingQARig(t)
 		r.cfg.Factory.Repos[0].Staging[0].SignIn = []string{script}
-		r.e.signInRun = nil // the real one
+		var wrote []byte // the output file as the real sign-in left it
+		var mode os.FileMode
+		r.e.signInRun = func(ctx context.Context, argv, extra, unset []string, out string) (int, error) {
+			n, err := runSignIn(ctx, argv, extra, unset, out)
+			wrote, _ = os.ReadFile(out)
+			if fi, err := os.Stat(out); err == nil {
+				mode = fi.Mode().Perm()
+			}
+			return n, err
+		}
 		for range 3 {
 			r.step()
 		}
 		out := r.e.signInOut(r.task.ID, "void")
-		if exit == "3" { // the walk ended at the failed sign-in: its output went with it
-			if _, err := os.Stat(out); !os.IsNotExist(err) {
-				t.Fatalf("exit 3: the output file of an ended walk stays: %v", err)
-			}
-		} else {
-			b, err := os.ReadFile(out)
-			if err != nil || !strings.Contains(string(b), secret) {
-				t.Fatalf("exit %s: the output file %q, %v; want the command's output", exit, b, err)
-			}
-			if fi, err := os.Stat(out); err != nil || fi.Mode().Perm() != 0o600 || strings.HasPrefix(out, r.layout.FactoryTasks()) {
-				t.Fatalf("exit %s: the output file %s: %v, %v; want 0600, outside the tasks' folders", exit, out, fi.Mode(), err)
-			}
+		if !strings.Contains(string(wrote), secret) || mode != 0o600 || strings.HasPrefix(out, r.layout.FactoryTasks()) {
+			t.Fatalf("exit %s: the output file %s held %q, mode %v; want the command's output, 0600, outside the tasks' folders", exit, out, wrote, mode)
+		}
+		if _, err := os.Stat(out); !os.IsNotExist(err) { // exit 3: its walk ended; exit 0: the walker is asked
+			t.Fatalf("exit %s: the output file stays: %v", exit, err)
 		}
 		evs, err := r.reg.Events(r.ctx, r.task.ID, 0)
 		if err != nil {
@@ -657,6 +661,7 @@ func TestStagingVerdictRefusesAPageOffTheEnvsHost(t *testing.T) {
 
 // A 5xx is a server_error, P1, and it blocks: as a page's status, or as a
 // response its console shows; a 4xx or a console line with no 5xx is none.
+// A 5xx page is one bug: its server_error stays, its error_page goes.
 func TestAServerErrorIsCritical(t *testing.T) {
 	page := QAPage{ID: "P1", Path: "/settings"}
 	for _, tc := range []struct {
@@ -685,8 +690,11 @@ func TestAServerErrorIsCritical(t *testing.T) {
 		t.Fatalf("hands %+v, want the 5xx handed", h)
 	}
 	bs := r.bugsOf(h[0])
-	if !slices.ContainsFunc(bs.Bugs, func(b stagingBug) bool { return b.Class == QAServerError && b.Severity == "P1" }) {
-		t.Fatalf("qa-bugs.json %+v, want a P1 server_error", bs)
+	if len(bs.Bugs) != 1 || bs.Bugs[0].Class != QAServerError || bs.Bugs[0].Severity != "P1" {
+		t.Fatalf("qa-bugs.json %+v, want the 5xx page as one bug, a P1 server_error (no error_page beside it)", bs)
+	}
+	if got := r.env("void"); !strings.Contains(got.Why, "1 bug") {
+		t.Fatalf("void after a 5xx page: %q, want one bug", got.Why)
 	}
 }
 

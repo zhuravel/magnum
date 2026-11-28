@@ -144,6 +144,21 @@ func (e *Engine) dropQAFix(w registry.PRWork) {
 	}
 }
 
+// qaFixDropped is dropQAFix of a QA fix the fix lane drops before its loop
+// began, for why (dropQueued, dropStart): staging QA's record of the task
+// marks that hand dropped (markQAFixDropped), so it counts toward none of
+// the env's stagingQAFixMax, and the env says why and waits on you. Your
+// stop of the loop, or its begin, is no drop: dropQAFix.
+func (e *Engine) qaFixDropped(w registry.PRWork, why string) {
+	if b, err := os.ReadFile(e.qaFixPath(w)); err == nil {
+		var a qaFixAsk
+		if json.Unmarshal(b, &a) == nil && a.Task > 0 && a.Env != "" {
+			e.markQAFixDropped(a, why)
+		}
+	}
+	e.dropQAFix(w)
+}
+
 // copyQABugs copies the loop's bugs file (its record's QABugs) into dir, the
 // fixer's run's folder, as QABugsFile: false when it cannot be read or
 // written, and the turn then gets no prompt.

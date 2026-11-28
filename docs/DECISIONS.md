@@ -36863,6 +36863,51 @@ skill versions); people add theirs to the sections before it, at the end of the 
   `TestTheSignInOutputGoesWhenItsWalkEnds` and `TestTheFactorysStartSweepsTheSignInOutputsACrashLeft` (mutant: no
   removal) and `TestTheFactoryLogsStagingQAOffOnceAtItsStart` in internal/factory; `TestAskInStartsTheRolesPaneWithItsEnv`
   in internal/factory/runtime (mutant: the env not added to the pane).
+- **Staging QA, fix round 2: walks end with their task, page-less passes, the caps over a head (stagingqa-fix2,
+  2026-11-28).** The review of fix round 1 found a walk orphaned when its task left published (its PR merged, the
+  task stopped or let go): it stayed in the daemon's memory, its Chrome ran on, and every other task's QA on that env
+  waited until a restart. So each pass first ends the walks whose task, read again from the registry (the tick's
+  task list predates its own moves), is no longer published, or whose env's QA is off now (`endLeftWalks`, `cutWalk`):
+  interrupted with cut `task`, counted toward nothing, the record written, the walker parked, the browser stopped, the
+  sign-in's output gone, and the env free in the same pass; the pass skips those tasks, and `beginWalk` reads the
+  task's state again before it starts a walk. The design says an env without `qa` counts as skipped, but an env
+  `after` one with QA off (today's `qa` alone) waited for good, and the skip was refused: now that env goes on, and its
+  record's `note` and card line say `void has QA off: bastion goes on without it`. A staging verdict needs at least one
+  page and one row, and a PASS or FAIL row names one of its pages (a BLOCKED row may name none): a page-less pass
+  skipped the host, 5xx and page checks, and local QA already calls zero pages unavailable; a task without
+  `acceptance.json` writes a row per change it walked (the prompt says so). A check with no row stays a refusal with
+  the nudge, never a FAIL handed to the fixer: the walker left it out, the app did not fail it. The walks again cap
+  over all of a head's runs, counted from your last retry: one after a harness run and one after a disturbed run,
+  then you (the previous run's `again` alone let them alternate for ever). Cut walks still count toward nothing, but
+  2 cut by a crash or a stop at one head need you (`stagingCutMax`), so a crash loop ends. The sign-in's output goes
+  the moment the sign-in exits 0, before the walker is asked (the deny rules stop the Read tool, not `cat`), and a
+  failed one's after its walk's record is written (`signInDrops`, `dropEndedSignIns`); README warns that a `set -x`
+  wrapper traces its secret into that file. A walk never reuses a live walker session (its pane env would name a
+  stopped browser, its deny rules another walk's, and it gets no prompt): the ask parks the role's live session first
+  (`EndAsk`), and one it cannot park ends the walk needing you (`you are in the walker's pane` for
+  `agents.ErrHumanActive`). The drain's order is made safe rather than moved: each walk's sign-in and ask run on a
+  context of their own, and `cutWalk` cancels it and waits for the goroutine (up to 10 seconds) before it parks the
+  walker, so `stopStagingWalks` can keep running before `stopBackground`; an ask that outlives that wait leaves at most
+  a live session, which the next walk's park ends. The config refuses an `fx-qa-staging` that is not a Claude role, or
+  a `codex_fallback` for it, as the answerer's check does: its fences are Claude's flags. From the review's notes: a
+  5xx page is one bug, its `server_error` (P1) kept and the page's `error_page` (the factory's or the walker's) folded
+  in, since the class that names the 5xx is the one the disturbed rule and the fixer read; a disturbed walk that
+  passed stands while its head is still in the env's tip and walks again otherwise (the design's walk again, kept for
+  the case where it matters: a redeploy that still holds the head shows the walker the head); and a QA fix the fix
+  lane drops before its loop begins (`dropQueued`, `dropStart`, through `qaFixDropped` and `markQAFixDropped`, not your
+  stop and not the loop's begin) counts toward none of the 2, and is not handed again by itself (the drop's cause may
+  stand: a hand each tick would be dropped each tick): the env needs you, naming the drop. Tests, each with its
+  mutant: `TestAWalkEndsWhenItsTaskLeavesPublished` (no end), `TestAnEnvAfterOneWithQAOffGoesOn` (slice 1's clears),
+  `TestAStagingVerdictWithNoPageIsNoPass` (the page rule cut), `TestTheWalksAgainHoldOverAllOfAHeadsRuns` (the
+  previous run's check), `TestTheSignInOutputIsGoneOnceTheWalkerIsAsked` (removal only at the walk's end),
+  `TestALatestEnvWhoseTipHoldsAnOlderHeadIsNotWalked`, `TestARedeployOfTheSameTipDuringTheWalkDisturbsIt`,
+  `TestAWalkWithNoVerdictEndsAtItsCap`, `TestAnAcceptanceCheckWithNoRowIsNeverAPass`, `TestOneWalkPerTaskAtATime`,
+  `TestMagnumsRowNeedingYouHoldsTheWalk` and `TestAWalkerOfAKindOffTheTaskIsRefused` (the review's M1, M2, M4 to M7 and
+  M10), `TestAWalkNeverReusesALiveWalkerSession` (today's reuse), `TestADrainEndsTheWalkersAskBeforeItParksIt` (the
+  cut's wait cut), `TestTwoCutWalksAtAHeadNeedYou` (no cap), `TestADisturbedPassStandsOnlyWhileItsHeadIsInTheTip`
+  (every disturbed pass stands), `TestAQAFixDroppedAtItsStartCountsTowardNone` (dropped fixes counted), the reworked
+  `TestAServerErrorIsCritical` (the error_page kept) and `TestAQAFixWhoseHeadMovedIsDropped` (the drop unmarked) in
+  internal/factory; `TestTheStagingWalkerRunsOnClaudeAlone` (no kind check) in internal/config.
 
 ## Learned rules
 

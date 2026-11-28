@@ -116,12 +116,22 @@ func TestACodexOffPRGetsNoCodexQAFix(t *testing.T) {
 
 // A QA-only fix queued at a head the PR moved off before it started is
 // dropped, as any first cycle is, and its ask with it: the new head gets a
-// staging walk of its own.
+// staging walk of its own. Staging QA's record of the task marks that hand
+// dropped, with why, so it counts toward none of the env's QA fixes.
 func TestAQAFixWhoseHeadMovedIsDropped(t *testing.T) {
 	r := newSettleRig(t)
 	r.fixes.handOver(shopPR)
 	r.tick()
-	if _, err := r.e.queueQAFix(r.ctx, 0, shopPR, "void", headA, 1, writeQABugs(t)); err != nil {
+	task := r.task("PR-12362", registry.TaskPublished, "publish")
+	dir := r.layout.FactoryTaskDir(task.ID)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeJSON(filepath.Join(dir, stagingQAFile), stagingQARecord{Version: stagingQAVersion, Envs: []stagingQAEnv{{Env: "void",
+		State: StagingQABugs, Head: headA, Fixes: []stagingQAFixed{{Head: headA, Run: 1, At: t0}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.e.queueQAFix(r.ctx, task.ID, shopPR, "void", headA, 1, writeQABugs(t)); err != nil {
 		t.Fatal(err)
 	}
 	r.fixes.setFixPR(shopPR, func(pr *FixPR) { pr.Head = headB })
@@ -138,5 +148,9 @@ func TestAQAFixWhoseHeadMovedIsDropped(t *testing.T) {
 	}
 	if evs := r.eventsWith("fix.dropped", "the head moved to "+headB[:7]); len(evs) != 1 {
 		t.Fatalf("fix.dropped %+v", r.events(0, "fix.dropped"))
+	}
+	rec := readStagingQA(dir).find("void")
+	if rec == nil || len(rec.Fixes) != 1 || !strings.Contains(rec.Fixes[0].Dropped, "the head moved to "+headB[:7]) || len(rec.fixes()) != 0 {
+		t.Fatalf("staging QA's record after the drop: %+v, want its hand dropped with why, counted toward none", rec)
 	}
 }

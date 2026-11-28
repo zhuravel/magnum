@@ -348,9 +348,9 @@ func (e *Engine) dropStart(ctx context.Context, w registry.PRWork, why string) {
 	e.liftStartTrouble(ctx, w, false) // fix_start_trouble.go
 	delete(e.fixRuns, w.ID)
 	delete(e.fixNotes, w.ID)
-	e.dropParent(w)       // fix_parent.go: a merge of the parent a retry of the start left
-	e.ciUnstarted(ctx, w) // fix_ci.go: a CI fix whose turn never went out does not count
-	e.dropQAFix(w)        // fix_qa.go
+	e.dropParent(w)        // fix_parent.go: a merge of the parent a retry of the start left
+	e.ciUnstarted(ctx, w)  // fix_ci.go: a CI fix whose turn never went out does not count
+	e.qaFixDropped(w, why) // fix_qa.go: counted toward none of its env's
 	e.event(ctx, w.TaskID, "fix.dropped", registry.PhaseInfo, workKey(w)+": "+why)
 	if !autofix {
 		e.alert(ctx, w.TaskID, workKey(w)+": fix dropped: "+why)
@@ -447,8 +447,8 @@ func (e *Engine) dropQueued(ctx context.Context, w registry.PRWork, why string) 
 	if err := e.reg.UpdatePRWork(ctx, w.ID, []string{registry.PRWorkQueued}, registry.PRWorkIdle, nil); err != nil {
 		e.log.Warn("fix lane: drop a queued fix", "work", w.ID, "err", err)
 	}
-	e.dropParent(w) // fix_parent.go: a merge asked goes with it
-	e.dropQAFix(w)  // fix_qa.go: so does a QA fix
+	e.dropParent(w)        // fix_parent.go: a merge asked goes with it
+	e.qaFixDropped(w, why) // fix_qa.go: so does a QA fix, counted toward none of its env's
 	e.fixRefused(ctx, w, why)
 }
 

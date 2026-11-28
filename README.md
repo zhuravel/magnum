@@ -7485,21 +7485,29 @@ or a factory update reaches the daemon only after `make build && bin/magnum fact
 
 After the publish, the factory walks a task's PR on each `[[factory.repo.staging]]` env whose QA is on (`qa`,
 `url` and `sign_in` all set: see the staging keys above), in the config's order: an env with `after` waits until
-QA on that env passed, was accepted or skipped at the head (`skip` lets it go on). It deploys nothing: it walks a
+QA on that env passed, was accepted or skipped at the head (`skip` lets it go on). An env `after` one whose QA is
+off (a `qa` alone, say) counts that one as skipped and goes on, and its card line says so (`void has QA off:
+bastion goes on without it`). It deploys nothing: it walks a
 head already live there (your `E` and `y` deploy it, or anyone's deploy). A walk starts only on a settled head, and
 until then the card's STAGING QA line says what it waits for: the PR open, no fix loop at work, CI green at the
 head, magnum's review of the head leaving nothing open, the head itself in the env's newest successful deployment
 (a head not on the env says `E deploys it`; one pushed but not deployed says how old the env's newest deployment
 is, `void has recorded no deployment since Nov 20 09:14`, and 90 minutes after its push raises one alert while the
 wait goes on), and the env's `settle` past that deployment (`QA on void starts at 14:05, once its deployment of
-a1b2c3d settles (15m)`); one walk per env at a time across the tasks, and one per task.
+a1b2c3d settles (15m)`); one walk per env at a time across the tasks, and one per task. A walk ends when its task
+leaves published (its PR merged or closed, the task stopped or let go): interrupted, counted toward nothing, its
+browser stopped and its walker parked, and the env is free at once for another task's walk.
 
 The walk: the factory starts its own headless Chrome (`[factory] browser`, on a Linux server the first Chrome or
 Chromium on the `PATH`) and runs the env's `sign_in` command outside any pane, with the browser's DevTools address,
 the env's URL and its name in `MAGNUM_STAGING_CDP`, `MAGNUM_STAGING_URL` and `MAGNUM_STAGING_ENV`, no shell, at
 most 3 minutes; its output goes to `<state dir>/factory-sign-in/<task>-<env>.out` (0600), which the factory never
-reads: only its exit status reaches a wait, an event or an alert, and the file goes when its walk ends, however it
-ends (a start sweeps the ones a crash left). The walker (`fx-qa-staging`, Claude, beside the task's liaison) then
+reads: only its exit status reaches a wait, an event or an alert. The file goes the moment the sign-in exits 0,
+before the walker is asked, so it never lives while a walker runs; a failed sign-in's file stays, with no walker
+asked, until its walk's record is written, and then goes (a start sweeps the ones a crash left). The file holds
+whatever the command prints: a wrapper script with `set -x` traces its secret into it, so keep tracing out of the
+command. The walker (`fx-qa-staging`, which must be a Claude role: its fences are Claude's flags, and the config
+refuses another kind or a `codex_fallback` for it; beside the task's liaison) then
 gets the signed-in browser, both in its prompt's flags and in its pane's env (`AGENT_BROWSER_CDP` and its own
 `AGENT_BROWSER_SESSION`, as the local walker), so a command without `--cdp` still reaches that browser; the env's URL
 and the PR's head, the acceptance checks, the PR's files and the task's last local QA run, never the sign-in command.
@@ -7514,21 +7522,34 @@ through the UI, in a QA site named after the
 task (`magnum-qa-pr-12345`), never in a console, and writes `verdict.json` under
 `<task>/staging-qa/<env>/<n>-<sha7>/`: its pages (each probed by the factory's script, on the env's own host over
 https alone) and one row per acceptance check, PASS, FAIL or BLOCKED with its cause, `harness` or `app`. A verdict
-the factory refuses gets one nudge in the walker's conversation, then needs you; a walk is capped at 50 minutes.
+needs at least one page and one row, and a PASS or FAIL row names the page that shows it (a BLOCKED row may name
+none): a pass the factory never checked is none, with or without `acceptance.json`. An acceptance check with no row
+is refused too, never a silent pass. A verdict the factory refuses gets one nudge in the walker's conversation, then
+needs you; a walk is capped at 50 minutes. Each walk's ask parks any live walker session of the task first, so a
+walker always starts fresh, with this walk's browser and denied tools; while you are in the walker's pane, the walk
+ends needing you (`you are in the walker's pane`).
 
 The factory decides from the rows and its own checks of the pages, never the walker's summary: a FAIL row, a defect
 of P1 or P2 or of a blocking class, and a 5xx (`server_error`, P1, from the page's status or its console) are bugs,
 written to `qa-bugs.json` beside the verdict and handed to the PR's fixer as a QA-only fix (it writes a failing spec
 first where one shows the bug, pushes with `magnum push`, and magnum re-reviews), at most 2 per env per task; the
-fixer's push is a new head, which needs a new deploy and a new walk. A deployment of the env during the walk
-disturbs it: nothing of it is handed, and the env is walked once more after its next settle; a second disturbed
-walk, a second walk blocked by its own harness alone (the first walks once more with its verdict as notes), a check
-the app blocked, a failed sign-in, a third time with bugs and a refused verdict need you, with one alert:
+fixer's push is a new head, which needs a new deploy and a new walk. A 5xx page is one bug: its `server_error`
+stays, and the page's `error_page` (the factory's or the walker's) counts in it. A QA fix the fix lane drops before
+its loop begins (no `[[watch]]`, the PR taken out of the fixes, a head that moved) counts toward none of the 2: the
+env needs you, naming the drop, and your retry walks again. A deployment of the env during the walk (its newest
+successful deployment moved, its tip or its time) disturbs it: nothing of it is handed, and the env is walked once
+more after its next settle. A disturbed walk that passed stands while the head is still in the env's tip (what the
+walker saw is the head); one whose head left the tip walks again once the head is live there. At one head, QA walks
+once again after a disturbed walk and once after a walk blocked by its own harness alone (that one with its
+verdict as notes), counted over all the head's walks until your retry; the next of either, a check the app blocked,
+a failed sign-in, a third time with bugs and a refused verdict need you, with one alert:
 `magnum factory retry <task> --staging <env>` walks again, `--accept-qa` accepts the bugs at the head (a new head
 blocks them again) and `--skip` skips the env. A new head makes an env's verdict stale. The row's staging cell shows
 the env's QA (`QA` walking, `QA ✓`, `QA ✗ 2` with its bugs, `QA …` waiting on a live head, `QA –` skipped, `QA !`
 yours) and the task card one STAGING QA line per env with why. Everything is in `<task>/staging-qa.json`, so a
-restart keeps it: a walk the daemon's stop or a crash cut is walked afresh and counts toward nothing.
+restart keeps it: a walk the daemon's stop or a crash cut is walked afresh and counts toward nothing, but after 2
+cut walks at one head the env needs you (`2 walks at a1b2c3d were cut before their verdict`). The daemon's stop
+ends a walk's sign-in or ask first, then parks its walker and stops its browser.
 
 ### Staging status
 
