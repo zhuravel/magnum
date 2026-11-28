@@ -6870,8 +6870,9 @@ two PRs, one on the other: the task card's `s` (or `magnum factory stack <B> --o
 so B's PR opens on A's branch and shows B's change alone. The y/N names both tasks and A's head, and says that B
 merges it and runs its checks again. It is refused, with the reason, for a task of another repository, an A
 dropped or merged, an A with no ready card and no PR (`<A> has no ready card yet: stack on it once its local
-review passed`), a published B (its PR's base and pushed branch are GitHub's: `gh pr edit <n> --base <branch>` by
-hand), a cycle, and a chain (a stack is one task deep). The stack lives in `stack.json` in B's folder. B's base is
+review passed`), a published B (its PR's base and pushed branch are GitHub's, so a task stacks only before its
+publish; a PR retargeted by hand onto A's branch would hold A's code with no link to A, so the words name no such
+path), a cycle, and a chain (a stack is one task deep). The stack lives in `stack.json` in B's folder. B's base is
 a commit, A's settled head: the head of A's newest ready card, or, once A is published, its PR's head on GitHub;
 never A's branch tip, where A's writer may commit after its card, nor a ref of B's copy. Everything that reads a
 base reads it: B's branch and `base.json`, the writer's prompts (`{{.BaseRef}}`), the proof's base run, the

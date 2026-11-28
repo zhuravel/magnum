@@ -344,9 +344,8 @@ func stackRefusalOf(b, a registry.Task, stacks map[int64]stackRecord, card bool)
 	case a.Repo != b.Repo:
 		return fmt.Errorf("%s is in %s and %s in %s: a PR stacks only on a branch of its own repository", kb, b.Repo, ka, a.Repo)
 	case b.State == registry.TaskPublished:
-		return fmt.Errorf("%s is published: its PR's base and its pushed branch are GitHub's, and the factory changes neither; by hand, "+
-			"`gh pr edit %d --base <%s's branch>` retargets it, and a merge of that branch into it is its fix loop's merge of the parent", kb,
-			b.PRNumber, ka)
+		return fmt.Errorf("%s is published: its PR's base and its pushed branch are GitHub's, and the factory changes neither, so it "+
+			"stacks only before its publish (#%d stays on its base)", kb, b.PRNumber)
 	case b.State == registry.TaskDone || b.State == registry.TaskStopped || b.State == registry.TaskFailed:
 		return fmt.Errorf("%s is %s: there is nothing to stack", kb, b.State)
 	case a.State == registry.TaskStopped || a.State == registry.TaskFailed:

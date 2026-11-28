@@ -514,6 +514,15 @@ func TestAStackIsRefusedWhereItCannotHold(t *testing.T) {
 	if err := stackRefusalOf(b, a, none, true); err != nil {
 		t.Fatalf("B on A with a card: %v, want it taken", err)
 	}
+	// A published B's refusal points at no hand path (the review of
+	// a5942dcb, P3-2): a PR retargeted onto A's branch by hand would hold
+	// A's code with no stack request and no link, so a mark of A would not
+	// reach it.
+	published := with(b, func(t *registry.Task) { t.State, t.PRNumber = registry.TaskPublished, 4600 })
+	if err := stackRefusalOf(published, a, none, true); err == nil || strings.Contains(err.Error(), "gh pr edit") ||
+		strings.Contains(err.Error(), "--base") || !strings.Contains(err.Error(), "stacks only before its publish") {
+		t.Fatalf("a published B: %v, want a refusal that names no hand retarget", err)
+	}
 	if err := stackRefusalOf(b, with(a, func(t *registry.Task) { t.State, t.PRNumber = registry.TaskPublished, 4600 }), none, false); err != nil {
 		t.Fatalf("B on a published A: %v, want it taken", err)
 	}
