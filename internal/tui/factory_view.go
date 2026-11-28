@@ -56,6 +56,7 @@ type factoryFrame struct {
 	Blocking, BlockingLong []string
 	RuleChip               string // "1 rule to approve (L)", yellow
 	Flash                  string // the status rule's message, green
+	FlashFailed            bool   // Flash is a refusal or a failure: red
 	Hints                  []hint // the key hints, most useful first; the last one is kept longest
 	Cursor                 int    // the selected row, an index of Rows; out of range = none
 	Spinner                int    // the frame of the working marks
@@ -808,6 +809,8 @@ func (p *factoryPainter) stageCell(c StagingCell, form factoryForm) cell {
 		}
 	case "deploying":
 		text = pick("deploying", "deploy")
+	case "unconfirmed": // magnum's deploy pushed and gave up waiting for a deployment of its merge
+		text, style = pick("pushed, unconfirmed", "pushed?"), p.st.Warn
 	case "qa":
 		text = "QA " + c.Count
 	case "qa-pass":
@@ -1890,7 +1893,11 @@ func (p *factoryPainter) render(height int) (string, map[int64]int) {
 		lines = append(lines, "")
 	}
 	msg := p.f.rule
-	if msg == "" && p.f.Flash != "" {
+	switch {
+	case msg != "" || p.f.Flash == "":
+	case p.f.FlashFailed: // a late refusal is news too
+		msg = p.st.Err.Render(p.g.fail + " " + p.f.Flash)
+	default:
 		msg = p.st.OK.Render(p.tick() + " " + p.f.Flash)
 	}
 	help := ""

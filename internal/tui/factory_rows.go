@@ -289,7 +289,9 @@ type WaitsOn struct {
 
 // StagingCell is one staging server's column on a row. State is one of
 // "none", "outdated", "merging", "conflict", "ci", "ci-fail" (the staging
-// branch's CI failed on the PR's own change), "deploying", "qa", "qa-pass",
+// branch's CI failed on the PR's own change), "deploying", "unconfirmed"
+// (magnum's deploy of the head pushed, and its confirm step gave up on a
+// deployment of it: pushed, unconfirmed), "qa", "qa-pass",
 // "qa-fail", "latest" or "unknown". Count is the progress of a "ci" or "qa"
 // cell ("12/41", "4/9"). Seen is when the factory's read first saw its
 // state: a wide screen and the task card show its age, how long the state

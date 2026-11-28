@@ -499,6 +499,9 @@ func (m factoryModel) daemonLines(width int) []string {
 			es = append(es, entry{d.At, text})
 		}
 	}
+	for _, e := range m.data.StalledEnvs {
+		es = append(es, entry{e.PushedAt, stalledWords(e, now)})
+	}
 	lines := []string{m.st.Title.Render("At the daemons (from their registries, newest first)")}
 	if len(es) == 0 {
 		return append(lines, m.st.Dim.Render(fmt.Sprintf("nothing queued, and nothing answered in the last %d minutes", int(rowNoteFor/time.Minute))))
@@ -514,6 +517,26 @@ func (m factoryModel) daemonLines(width int) []string {
 		}
 	}
 	return lines
+}
+
+// stalledLines are the blocker line's words of envs, staging envs nothing
+// deploys, at now: short ("void: no deploy since Nov 20") and, for a wide
+// screen, saying what it means for a deploy there.
+func stalledLines(envs []StalledEnv, now time.Time) (short, long []string) {
+	for _, e := range envs {
+		day := e.Since.In(now.Location()).Format("Jan 2")
+		env := cleanText(e.Env)
+		short = append(short, env+": no deploy since "+day)
+		long = append(long, env+": no deploy since "+day+", though pushed since (its deploys stay unconfirmed)")
+	}
+	return short, long
+}
+
+// stalledWords are stalled env e's line in !, at now.
+func stalledWords(e StalledEnv, now time.Time) string {
+	return fmt.Sprintf("%s (%s): no GitHub deployment since %s, though its branch took a push since, the last at %s: nothing deploys it, "+
+		"so a deploy there stays pushed, unconfirmed", cleanText(e.Env), cleanText(e.Repo), e.Since.In(now.Location()).Format("Jan 2 15:04"),
+		e.PushedAt.In(now.Location()).Format("Jan 2 15:04"))
 }
 
 // askLogWords are a's words in !: what it asks, its state, the daemon and

@@ -62,6 +62,14 @@ type fakeStaging struct {
 	tendErr    error
 	confirms   []staging.EffectID
 	confirmErr error
+	// envReads answers EnvReads by repository.
+	envReads map[string][]staging.EnvRead
+}
+
+func (f *fakeStaging) EnvReads(repo string, _ []staging.Env) []staging.EnvRead {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.envReads[repo])
 }
 
 func (f *fakeStaging) Tend(_ context.Context, repos []string) error {

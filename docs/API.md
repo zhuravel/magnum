@@ -9994,6 +9994,16 @@ const KVStagingDeploys = "staging.deploy.*"
     KVStagingDeploys matches every staging deploy's record (KVStagingDeploy) in
     one KVValues read.
 
+const KVStagingEnvs = "staging.envs"
+    KVStagingEnvs holds the staging envs as the review daemon's last Refresh
+    of each staging repository read them (a list of StagingEnvRead as JSON,
+    in the config's order): when each branch's tip was made and when its newest
+    deployment was, so the factory screen flags an env that takes pushes but
+    records no deployment (StagingEnvRead.Stalled), Jenkins stuck, with no read
+    of GitHub of its own. Written when it changes; a repository whose Refresh
+    has not returned in this daemon keeps the entries a restart left. The daemon
+    alone writes it.
+
 const KVStagingResolves = "staging.resolve.*"
     KVStagingResolves matches every staging resolver job's row
     (kvStagingResolve) in one KVValues read: StagingResolverSays reads them for
@@ -10061,6 +10071,10 @@ const StagingResolverWords = "the resolver merges it first (at most 2 tries)"
     StagingResolverWords say, in a few words, what becomes of a conflict
     at a deploy (the 2 tries are internal/staging's bound, maxResolveTry):
     the question and the plan name them.
+
+const StagingStallAfter = 24 * time.Hour
+    StagingStallAfter is how old an env's newest deployment may be while its
+    branch takes pushes before the env is stalled (StagingEnvRead.Stalled).
 
 const WhiteboardCommand = "whiteboard"
     WhiteboardCommand is the Whiteboard CLI magnum runs: `whiteboard` on PATH
@@ -13078,6 +13092,9 @@ type Staging interface {
 	// word for a cleanup that waits for it.
 	Tend(ctx context.Context, repos []string) error
 	ConfirmCleanup(ctx context.Context, id staging.EffectID) error
+	// EnvReads is each env as the last Refresh of a repository read it
+	// (its branch's last push, its newest deployment): a pure lookup.
+	EnvReads(repo string, envs []staging.Env) []staging.EnvRead
 	Close()
 }
     Staging is the read side of internal/staging the review daemon runs on:
@@ -13212,6 +13229,25 @@ func StagingShown(rec StagingRecord, ok bool, envs []staging.Env, head string, l
     head moved since; the daemon's next tick tells it), or the daemon's last
     tick (lastTick; zero: it never ran) is more than staging.StaleAfter before
     now, so the record no longer follows staging.
+
+type StagingEnvRead struct {
+	Repo       string    `json:"repo"`
+	Env        string    `json:"env"`
+	TipAt      time.Time `json:"tip_at,omitzero"`
+	DeployedAt time.Time `json:"deployed_at,omitzero"`
+}
+    StagingEnvRead is a staging env as KVStagingEnvs keeps it: its repository
+    and name, when its branch's tip was made (its last push, near enough)
+    and when its newest deployment was created, whatever its status (zero:
+    none listed).
+
+func ParseStagingEnvs(v string) []StagingEnvRead
+    ParseStagingEnvs reads a KVStagingEnvs value; nil when it cannot be read.
+
+func (r StagingEnvRead) Stalled(now time.Time) bool
+    Stalled reports whether r's env, at now, has recorded no deployment for more
+    than StagingStallAfter while its branch took a push since: a deploy there
+    stays pushed and unconfirmed, whatever magnum does.
 
 type StagingPlanEnv struct {
 	Env        string   `json:"env"`
@@ -15281,6 +15317,11 @@ const StageFixTurns = runtime.MaxStagePrompts - 1
     got no other prompt reaches both at once. Only fix turns count (fixTurn):
     the watchdog's nudge of a hung turn, the resume of a lost pane, the nudge
     for a file and the prompt of your answers spend none (fixBudgetOf).
+
+const WithdrawnResult = "no factory daemon answered, so nothing runs it"
+    WithdrawnResult is the answer the CLI fails a request of the factory's
+    with itself when no factory daemon answered its wake-up: nothing ran it,
+    and no daemon refused it.
 
 
 VARIABLES
@@ -19244,9 +19285,11 @@ func (r *Registry) JiraPlans(ctx context.Context) ([]JiraPlan, error)
     before published), each with what was seen after it. A result that does not
     decode is left zero.
 
-func (r *Registry) LastDone(ctx context.Context, since time.Time, kinds ...string) (Request, bool, error)
-    LastDone is the newest request of kinds the daemon answered done at or after
-    since (false for none): the status rule's news, read typed.
+func (r *Registry) LastEnded(ctx context.Context, since time.Time, kinds ...string) (Request, bool, error)
+    LastEnded is the newest request of kinds the daemon answered, done or
+    failed, at or after since (false for none): the status rule's news, read
+    typed. The requests stay few (PruneRequests), so the read without an index
+    on handled_at stays small.
 
 func (r *Registry) LedgerOf(ctx context.Context, taskID int64) ([]LedgerEntry, error)
     LedgerOf returns the task's entries in the order they were written:
@@ -37234,6 +37277,12 @@ func (c *Client) Effects(repo string) []Effect
     Effects lists repo's effects, the newest first, from their journals:
     those of every process that deploys from the same mirror_dir.
 
+func (c *Client) EnvReads(repo string, envs []Env) []EnvRead
+    EnvReads is each of envs, in their order, as the last Refresh of repo read
+    it (EnvRead), from that read alone: no git, no network. An env the read has
+    no branch of, or could not read, is left out; without a Refresh, with one
+    that failed, or with one older than StaleAfter, there are none.
+
 func (c *Client) Plan(ctx context.Context, pr PR, envs []Env) (DeployPlan, error)
     Plan reads, never writes a journal or pushes: for each env, the current tip,
     whether the PR's head merges cleanly into it (merge-tree in the mirror),
@@ -37498,6 +37547,18 @@ type EnvPlan struct {
     them, not made safe for a terminal. Stale names the env's stale resolutions
     (resolution.go) and whether magnum's cleanup runs first or they wait for the
     operator; "" for none.
+
+type EnvRead struct {
+	Env        Env
+	TipAt      time.Time
+	DeployedAt time.Time
+	Readable   bool
+}
+    EnvRead is an environment as the last Refresh of its repository read it:
+    when its branch's tip was made (its committer time: the branch's last push,
+    near enough; zero when the window holds no commit) and when its newest
+    deployment was created, whatever its status (zero: none listed), and whether
+    its deployments are readable at all.
 
 type EnvStatus struct {
 	Env         Env
@@ -42210,6 +42271,13 @@ type FactoryData struct {
 	// row or of none (a new task's start), the screen's own focus reports
 	// and previews left out: the chips say "N queued at the daemons".
 	Queued int
+	// FlashFailed says Flash is a request of yours the daemon refused or
+	// that failed: the rule draws it red, as a failure.
+	FlashFailed bool
+	// StalledEnvs are the staging envs that record no deployment while
+	// their branch takes pushes: home's blocker line flags each once, and
+	// ! says it.
+	StalledEnvs []StalledEnv
 }
     FactoryData is one read of the factory: home's rows and chips and every
     task's cards. Rows are drawn grouped by Group (factory_rows.go); Cards are
@@ -43880,12 +43948,13 @@ type StagingCell struct {
 	OnYou bool
 }
     StagingCell is one staging server's column on a row. State is one of "none",
-    "outdated", "merging", "conflict", "ci", "ci-fail" (the staging branch's
-    CI failed on the PR's own change), "deploying", "qa", "qa-pass", "qa-fail",
-    "latest" or "unknown". Count is the progress of a "ci" or "qa" cell
-    ("12/41", "4/9"). Seen is when the factory's read first saw its state:
-    a wide screen and the task card show its age, how long the state has stood
-    as the reads tell it.
+    "outdated", "merging", "conflict", "ci", "ci-fail" (the staging branch's CI
+    failed on the PR's own change), "deploying", "unconfirmed" (magnum's deploy
+    of the head pushed, and its confirm step gave up on a deployment of it:
+    pushed, unconfirmed), "qa", "qa-pass", "qa-fail", "latest" or "unknown".
+    Count is the progress of a "ci" or "qa" cell ("12/41", "4/9"). Seen is when
+    the factory's read first saw its state: a wide screen and the task card show
+    its age, how long the state has stood as the reads tell it.
 
 type StagingDeploy struct {
 	Effect, Env, Head, Step, Phase, State, Why, Text, RunURL string
@@ -43931,6 +44000,16 @@ type StagingSeen struct {
     StagingSeen is what a deploy's question named of one env's plan:
     the migrations Jenkins then runs, and whether the merge changes
     .github/workflows.
+
+type StalledEnv struct {
+	Repo, Env       string
+	Since, PushedAt time.Time
+}
+    StalledEnv is a staging env of a repository that has recorded no GitHub
+    deployment since Since, more than a day ago, while its branch took pushes
+    since, the last at PushedAt, as magnum's daemon last read it: nothing
+    deploys it (Jenkins stuck), so a deploy there stays pushed and unconfirmed,
+    whatever magnum does.
 
 type StatusData struct {
 	Daemon    DaemonInfo

@@ -129,23 +129,25 @@ func (r *Registry) RequestByID(ctx context.Context, id int64) (Request, error) {
 	return q, nil
 }
 
-// LastDone is the newest request of kinds the daemon answered done at or
-// after since (false for none): the status rule's news, read typed.
-func (r *Registry) LastDone(ctx context.Context, since time.Time, kinds ...string) (Request, bool, error) {
+// LastEnded is the newest request of kinds the daemon answered, done or
+// failed, at or after since (false for none): the status rule's news, read
+// typed. The requests stay few (PruneRequests), so the read without an
+// index on handled_at stays small.
+func (r *Registry) LastEnded(ctx context.Context, since time.Time, kinds ...string) (Request, bool, error) {
 	if len(kinds) == 0 {
 		return Request{}, false, nil
 	}
-	args := []any{RequestDone, store.FormatTime(since)}
+	args := []any{RequestPending, store.FormatTime(since)}
 	for _, k := range kinds {
 		args = append(args, k)
 	}
-	q, err := scanRequest(r.db.QueryRowContext(ctx, "SELECT "+requestColumns+" FROM requests WHERE state = ? AND handled_at >= ? AND kind IN ("+
+	q, err := scanRequest(r.db.QueryRowContext(ctx, "SELECT "+requestColumns+" FROM requests WHERE state <> ? AND handled_at >= ? AND kind IN ("+
 		placeholders(len(kinds))+") ORDER BY handled_at DESC, id DESC LIMIT 1", args...))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Request{}, false, nil
 	}
 	if err != nil {
-		return Request{}, false, fmt.Errorf("last done request: %w", err)
+		return Request{}, false, fmt.Errorf("last ended request: %w", err)
 	}
 	return q, true, nil
 }

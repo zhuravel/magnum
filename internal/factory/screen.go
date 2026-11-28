@@ -100,8 +100,10 @@ var holdWords = map[string]string{
 }
 
 // flashKinds are the requests whose answer is news for the status rule:
-// yours, not the screen's own focus reports and previews.
-var flashKinds = []string{ReqStart, ReqAnswer, ReqOverride, ReqDecide, ReqStop, ReqRetry, ReqLetGo, ReqRate, ReqFinishReview}
+// yours, the fix kinds among them (FixKinds), not the screen's own focus
+// reports and previews.
+var flashKinds = append([]string{ReqStart, ReqAnswer, ReqOverride, ReqDecide, ReqStop, ReqRetry, ReqLetGo, ReqRate, ReqFinishReview},
+	FixKinds...)
 
 // ScreenData is the factory screen's data at now for an operator last seen
 // on home at lastSeen (zero: never): see the file's comment. agents may be
@@ -202,7 +204,7 @@ func ScreenData(ctx context.Context, reg *registry.Registry, agents *store.Store
 		return d, err
 	}
 	d.Next = s.next(d.Rows)
-	if d.Flash, err = s.flash(); err != nil {
+	if d.Flash, d.FlashFailed, err = s.flash(); err != nil {
 		return d, err
 	}
 	if d.Alerts, err = s.alerts(); err != nil {
@@ -1645,18 +1647,41 @@ func (s *screen) next(rows []tui.FactoryRow) string {
 }
 
 // flash is the news of the status rule: the daemon's answer to the newest
-// request of yours (flashKinds) it carried out within flashFor, read typed
-// from the requests ("14:02 started PR-12345 as task 3: ...").
-func (s *screen) flash() (string, error) {
+// request of yours (flashKinds) it answered within flashFor, read typed
+// from the requests: one it carried out in its own words ("14:02 started
+// PR-12345 as task 3: ..."), one it refused, late or not, as such, failed
+// true ("14:05 retry refused: PR-12345 is active"); a request the CLI
+// withdrew itself, no daemon answering its wake-up, failed and was refused
+// by nobody.
+func (s *screen) flash() (text string, failed bool, err error) {
 	if s.reg == nil {
-		return "", nil
+		return "", false, nil
 	}
-	q, ok, err := s.reg.LastDone(s.ctx, s.now.Add(-flashFor), flashKinds...)
+	q, ok, err := s.reg.LastEnded(s.ctx, s.now.Add(-flashFor), flashKinds...)
 	if err != nil || !ok {
-		return "", err
+		return "", false, err
 	}
-	return clock(q.Handled) + " " + textx.FirstLine(q.Result), nil
+	if q.State != registry.RequestFailed {
+		return clock(q.Handled) + " " + textx.FirstLine(q.Result), false, nil
+	}
+	word := "refused"
+	if strings.TrimSpace(q.Result) == WithdrawnResult {
+		word = "failed"
+	}
+	return clock(q.Handled) + " " + cmp.Or(flashNouns[q.Kind], strings.ReplaceAll(q.Kind, "_", " ")) + " " + word + ": " +
+		textx.FirstLine(q.Result), true, nil
 }
+
+// WithdrawnResult is the answer the CLI fails a request of the factory's
+// with itself when no factory daemon answered its wake-up: nothing ran it,
+// and no daemon refused it.
+const WithdrawnResult = "no factory daemon answered, so nothing runs it"
+
+// flashNouns are the status rule's names of the requests it says were
+// refused, where the kind's own name reads poorly.
+var flashNouns = map[string]string{ReqStop: "drop", ReqLetGo: "let go", ReqRate: "rating", ReqFinishReview: "review end",
+	ReqAnswer: "answers", ReqDecide: "decision", ReqFixOff: "fix off", ReqFixOn: "fix on", ReqFixDone: "done mark",
+	ReqFixDecide: "replies", ReqFixCI: "CI fix", ReqMergeParent: "parent merge", ReqFixStop: "fix stop", ReqHandoff: "hand-off"}
 
 // alerts are the alert events and their delivery's (each toast, hold and
 // drop, alertKinds), newest first.

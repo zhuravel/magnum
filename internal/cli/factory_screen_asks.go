@@ -47,7 +47,7 @@ const (
 // nothing ran it, and no daemon refused it.
 const (
 	withdrawnWords        = "no daemon answered, so nothing runs it"
-	factoryWithdrawnWords = "no factory daemon answered, so nothing runs it"
+	factoryWithdrawnWords = factory.WithdrawnResult
 )
 
 // rowAsk is a request of a row as daemonAsks reads it: the ask, the PR it

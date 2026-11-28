@@ -120,9 +120,10 @@ func TestRecentRequestsKeepEveryPendingOne(t *testing.T) {
 }
 
 // The status rule's news is the newest request of the given kinds the
-// daemon answered done since a time: typed, never parsed from an event, and
-// never crowded out by newer requests of other kinds or by a failure.
-func TestLastDoneIsTheNewestAnsweredRequestOfItsKinds(t *testing.T) {
+// daemon answered since a time, done or failed (a late refusal is news
+// too): typed, never parsed from an event, never crowded out by newer
+// requests of other kinds, and never a pending one.
+func TestLastEndedIsTheNewestAnsweredRequestOfItsKinds(t *testing.T) {
 	t.Parallel()
 	r, clk := openAt(t)
 	ctx := t.Context()
@@ -143,13 +144,20 @@ func TestLastDoneIsTheNewestAnsweredRequestOfItsKinds(t *testing.T) {
 	for range 30 {
 		complete("focus", registry.RequestDone, "the screen has focus")
 	}
-	complete("retry", registry.RequestFailed, "PR-12345 is active")
-	q, ok, err := r.LastDone(ctx, t0, "start", "retry")
+	q, ok, err := r.LastEnded(ctx, t0, "start", "retry")
 	if err != nil || !ok || q.ID != start || q.Result != "started PR-12345 as task 2" {
-		t.Fatalf("LastDone = %+v %v %v, want the second start", q, ok, err)
+		t.Fatalf("LastEnded = %+v %v %v, want the second start", q, ok, err)
 	}
-	if _, ok, err := r.LastDone(ctx, clk.Now(), "start"); err != nil || ok {
-		t.Errorf("LastDone since now = %v %v, want none", ok, err)
+	retry := complete("retry", registry.RequestFailed, "PR-12345 is active")
+	if _, err := r.EnqueueRequest(ctx, "retry", nil); err != nil { // pending: no news yet
+		t.Fatal(err)
+	}
+	q, ok, err = r.LastEnded(ctx, t0, "start", "retry")
+	if err != nil || !ok || q.ID != retry || q.State != registry.RequestFailed || q.Result != "PR-12345 is active" {
+		t.Fatalf("LastEnded = %+v %v %v, want the refused retry", q, ok, err)
+	}
+	if _, ok, err := r.LastEnded(ctx, clk.Now(), "start", "retry"); err != nil || ok {
+		t.Errorf("LastEnded since now = %v %v, want none", ok, err)
 	}
 }
 

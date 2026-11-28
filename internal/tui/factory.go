@@ -103,6 +103,23 @@ type FactoryData struct {
 	// row or of none (a new task's start), the screen's own focus reports
 	// and previews left out: the chips say "N queued at the daemons".
 	Queued int
+	// FlashFailed says Flash is a request of yours the daemon refused or
+	// that failed: the rule draws it red, as a failure.
+	FlashFailed bool
+	// StalledEnvs are the staging envs that record no deployment while
+	// their branch takes pushes: home's blocker line flags each once, and
+	// ! says it.
+	StalledEnvs []StalledEnv
+}
+
+// StalledEnv is a staging env of a repository that has recorded no GitHub
+// deployment since Since, more than a day ago, while its branch took
+// pushes since, the last at PushedAt, as magnum's daemon last read it:
+// nothing deploys it (Jenkins stuck), so a deploy there stays pushed and
+// unconfirmed, whatever magnum does.
+type StalledEnv struct {
+	Repo, Env       string
+	Since, PushedAt time.Time
 }
 
 // FactoryAlert is one alert the factory raised: when, and what it said.
@@ -1424,8 +1441,14 @@ func (m factoryModel) homeFrame() factoryFrame {
 		rows = slices.DeleteFunc(slices.Clone(d.Rows), func(r FactoryRow) bool { return !m.shown(r) })
 	}
 	owners := m.owners()
-	f := factoryFrame{Repos: d.Repos, Rows: rows, Blocking: d.Blocking, BlockingLong: d.BlockingLong, RuleChip: d.RuleChip,
-		Flash: d.Flash, Decisions: d.Decisions, Next: d.Next, Digest: m.digest(), Spinner: m.anim, Cursor: -1,
+	short, long := stalledLines(d.StalledEnvs, m.now()) // a staging env nothing deploys: once, beside the machine's facts
+	wide := d.BlockingLong
+	if len(wide) == 0 && len(long) > 0 { // the wide form takes the place of the short facts: keep theirs
+		wide = d.Blocking
+	}
+	f := factoryFrame{Repos: d.Repos, Rows: rows, Blocking: append(slices.Clone(d.Blocking), short...),
+		BlockingLong: append(slices.Clone(wide), long...), RuleChip: d.RuleChip, Flash: d.Flash, FlashFailed: d.FlashFailed,
+		Decisions: d.Decisions, Next: d.Next, Digest: m.digest(), Spinner: m.anim, Cursor: -1,
 		repo: m.repo(), owner: m.owner, owners: len(owners) > 1}
 	if m.narrowed() {
 		f.all, f.filter, f.ownerNext = d.Rows, strings.TrimSpace(cleanInput(m.filter.Value())), ownerAfter(owners, m.owner)

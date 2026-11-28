@@ -174,7 +174,8 @@ func (m *factoryModel) stagingPlan(p planOf, envs []string) factoryAction {
 // them (the board's StagingInfo), their words cleaned: the env's name and
 // where the PR stands on it in the board's states, factory.stagingState
 // the other way round: latest is latest; CI, CI ✗ and deploying (the head
-// on the staging branch) are pushed; outdated and none are themselves;
+// on the staging branch) are pushed, and so is pushed, unconfirmed (not
+// confirmed); outdated and none are themselves;
 // any other state is unknown, since it claims nothing the cell does not.
 func stagingInfosOf(cells []StagingCell) []StagingInfo {
 	var out []StagingInfo
@@ -183,6 +184,8 @@ func stagingInfosOf(cells []StagingCell) []StagingInfo {
 		switch st := cleanText(c.State); st {
 		case "ci", "ci-fail", "deploying":
 			s.State = "pushed"
+		case "unconfirmed": // pushed, and no deployment of it came
+			s.State, s.Detail = "pushed", "not_confirmed"
 		case "latest", "outdated", "none":
 			s.State = st
 		}
