@@ -2,6 +2,8 @@ package factory
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -129,6 +131,21 @@ func (h *harness) pastTurns(id int64) []pastTurn {
 	return turns
 }
 
+// pastFilesLeft are the files of an answerer's turn still in task id's
+// folder: the batch, your past answers and its decisions.
+func (h *harness) pastFilesLeft(id int64) []string {
+	h.t.Helper()
+	var left []string
+	for _, name := range []string{pastInFile, pastCorpusFile, pastOutFile} {
+		if _, err := os.Stat(filepath.Join(h.layout.FactoryTaskDir(id), name)); err == nil {
+			left = append(left, name)
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			h.t.Fatal(err)
+		}
+	}
+	return left
+}
+
 // sendOverride sends p as the screen's o does and runs the tick that
 // answers it; it returns the request as the tick left it.
 func (h *harness) sendOverride(p OverridePayload) registry.Request {
@@ -233,6 +250,9 @@ func TestAQuestionYourAnswerDecidesIsAnsweredWithItsCitation(t *testing.T) {
 	if ends := h.rt.endAskCalls(); !slices.Contains(ends, strconv.FormatInt(task.ID, 10)+"/"+config.FactoryAnswererRole) {
 		t.Errorf("parks %q, want the answerer's session parked", ends)
 	}
+	if left := h.pastFilesLeft(task.ID); len(left) != 0 {
+		t.Errorf("the turn's files %q are still in the task's folder, want them gone once it ended", left)
+	}
 }
 
 // The gate holds the alert while the answerer's turn runs, at most its 5
@@ -261,6 +281,9 @@ func TestTheGateHoldsTheAlertWhileTheAnswererRuns(t *testing.T) {
 	turns := h.pastTurns(task.ID)
 	if len(turns) != 1 || turns[0].Outcome != pastNone || turns[0].Why != "fx-answerer gave none within 5 minutes" || !turns[0].Parked {
 		t.Fatalf("turns %+v, want one ended with none within its bound, parked", turns)
+	}
+	if left := h.pastFilesLeft(task.ID); len(left) != 0 {
+		t.Fatalf("the turn's files %q are still in the task's folder, want them gone once it ended", left)
 	}
 	h.tick()
 	if n := len(h.rt.askCalls()); n != 1 {
@@ -432,8 +455,9 @@ func TestCitedAnswersThatDisagreeAsk(t *testing.T) {
 // The corpus holds your newest answer to each question, redacted, within
 // 90 days, your override of an answer the answerer gave among them: never
 // the answerer's answer, a question you asked of someone, one you flagged
-// unclear, a voided one, one of the never-list, a cite you overrode, or
-// another task's product question.
+// unclear, a voided one, one of the never-list, a cite you overrode,
+// another task's product question, or another task's process answer when
+// that task is never for Codex (its words would reach this task's folder).
 func TestTheCorpusHoldsOnlyYourNewestAnswers(t *testing.T) {
 	h := pastHarness(t)
 	_, stale := h.yourAnswer("PR-12820", "Should the old export ship as one PR?", "one PR", "one PR", "two PRs")
@@ -441,6 +465,13 @@ func TestTheCorpusHoldsOnlyYourNewestAnswers(t *testing.T) {
 	_, product := h.yourAnswer("PR-12821", "Does the export skip paused plans?", "skip them", "skip them", "send it anyway")
 	_, barredID := h.yourAnswer("PR-12822", "Should the import ship as one PR?", "one PR", "one PR", "two PRs")
 	_, process := h.yourAnswer("PR-12823", otherPRs, "one PR, ghp_"+strings.Repeat("a", 36), "one PR", "several PRs")
+	refused, refusedID := h.yourAnswer("PR-12826", "Should the coupon export ship as one PR or two?", "one PR", "one PR", "two PRs")
+	if err := h.reg.TransitionTask(h.ctx, refused.ID, nil, "", func(u *registry.TaskUpdate) { // Codex refused it: never for Codex
+		u.Set("codex_never", true)
+		u.Because("a Codex refusal")
+	}); err != nil {
+		t.Fatal(err)
+	}
 	overridden, err := h.reg.CreateTask(h.ctx, registry.Task{JiraKey: "PR-12824", Kind: "feature", Repo: "example/shop", Title: "t",
 		State: registry.TaskDone})
 	if err != nil {
@@ -498,7 +529,8 @@ func TestTheCorpusHoldsOnlyYourNewestAnswers(t *testing.T) {
 	newest, override := h.questionID(task.ID, pausedFirst.Text), h.questionID(overridden.ID, prsAgain.Text)
 	if want := []int64{process, override, newest}; !slices.Equal(slices.Sorted(slices.Values(ids)), slices.Sorted(slices.Values(want))) {
 		t.Fatalf("the corpus holds %v, want only your newest answer here (%d), the other tasks' process answers (%d) and your "+
-			"override (%d); stale %d, product %d, barred %d out", ids, newest, process, override, stale, product, barredID)
+			"override (%d); stale %d, product %d, barred %d, never for Codex %d out", ids, newest, process, override, stale, product, barredID,
+			refusedID)
 	}
 	if !barred[barredID] {
 		t.Errorf("barred %v, want the cite you overrode", barred)
@@ -943,5 +975,170 @@ func TestWhatTheAnswererLeavesOpenGoesOnAsBefore(t *testing.T) {
 	}
 	if rec, ok := h.provisionals(task.ID)[QuestionKey(pausedAgain.Text)]; !ok || rec.Source != "" || rec.Label != "skip them" {
 		t.Fatalf("provisional.json %+v, want the lone pass's record", h.provisionals(task.ID))
+	}
+}
+
+// A process topic is a phrase of the question's own words, never a lone
+// word: a product question that only uses the words (a toggle, a ticket's
+// mockup, a PR page) is a product question, "", which only an answer of its
+// own task settles; so is one of two topics. The process questions the
+// factory's tasks repeat keep their topic.
+func TestThePastTopicIsAProcessPhraseNotALoneWord(t *testing.T) {
+	for text, want := range map[string]string{
+		// Process questions.
+		"How many PRs should the reminder ship as?":                          "pr-count",
+		"Should the export ship as one PR or several?":                       "pr-count",
+		"Should the old export ship as one PR?":                              "pr-count",
+		"Should the change be split into two PRs?":                           "pr-count",
+		"Should the export's spec go in a separate PR?":                      "pr-count",
+		"Should the change ship behind a feature flag first?":                "flag-first",
+		"Does the change need a feature flag?":                               "flag-first",
+		"Should the new page be flagged first?":                              "flag-first",
+		"Does the change need an ADR?":                                       "adr",
+		"Should the plan write an ADR for this?":                             "adr",
+		"Should the coupon fix go in a separate ticket?":                     "ticket-scope",
+		"Should the old export be fixed in this ticket, or a follow-up one?": "ticket-scope",
+		"Is the export in the scope of this ticket?":                         "ticket-scope",
+		// Product questions (the review's three first).
+		"Should the toggle on the settings page default to on?":        "",
+		"Does the new banner follow the ticket mockup or the old one?": "",
+		"Should the reminder link to one PR page for every merchant?":  "",
+		"Does the dashboard show how many PRs each merchant opened?":   "",
+		"Should the bot post one PR comment or two?":                   "",
+		"Does the feature flag page list archived flags?":              "",
+		"Should the banner hide behind a flag icon?":                   "",
+		"Should the new ticket form ask for an email?":                 "",
+		"Should the report show the ADR by month?":                     "",
+		"Should the export flag first-time buyers?":                    "",
+		"Should the summary go in a separate PR comment?":              "",
+		"Does the reminder skip merchants whose plan is paused?":       "",
+		// Two topics at once.
+		"Should the change ship behind a feature flag, in one PR or two?": "",
+	} {
+		if got := pastTopic(text); got != want {
+			t.Errorf("%q: topic %q, want %q", text, got, want)
+		}
+	}
+}
+
+// The never-list reads the question again after the turn: one you asked of
+// someone while the answerer read it stays with whom you asked, whatever
+// the answerer decided.
+func TestAnAskGivenDuringTheTurnKeepsItsQuestionFromTheAnswerer(t *testing.T) {
+	h := pastHarness(t)
+	task := h.pastGate("PR-12853")
+	h.tick()
+	h.e.waitBackground()
+	if got := h.reload(task.ID); !waitsOnAnswerer(got, 1) {
+		t.Fatalf("task %s waits %s: %q, want held on the answerer", got.State, got.WaitsWho, got.WaitsWhat)
+	}
+	h.clock.Add(time.Minute)
+	h.mustAnswer(AnswerPayload{TaskID: task.ID, Revision: 2, Answers: map[int]string{0: "ask:rev-ann"}})
+	h.decides(task, answerFor(pausedAgain, "skip them", h.questionID(task.ID, pausedFirst.Text), "skip them"))
+	h.tick()
+	if q := h.newestQuestions(task.ID)[0]; q.State != registry.QuestionOpen || q.FromPast() {
+		t.Fatalf("the question %+v, want open, asked of rev-ann, never answered from your past answers", q)
+	}
+	turns := h.pastTurns(task.ID)
+	if len(turns) != 1 || len(turns[0].Gave) != 0 || len(turns[0].Left) != 1 || turns[0].Left[0].Why != "asked of someone" {
+		t.Fatalf("turns %+v, want the question left to you: asked of someone", turns)
+	}
+	if got := h.reload(task.ID); got.State != registry.TaskWaiting || got.WaitsWho != "rev-ann" {
+		t.Fatalf("task %s waits %s: %q, want waiting on rev-ann", got.State, got.WaitsWho, got.WaitsWhat)
+	}
+}
+
+// An override at the gate has the judge amend the report again, even when
+// it takes the recommended option: the answerer's other option made the
+// first amend, whose new question then asked you, and the report says that
+// option until the judge amends it once more.
+func TestAnOverrideAtTheGateAmendsTheReportAgain(t *testing.T) {
+	h := pastHarness(t)
+	again := fileQuestion(pausedAgain.Text, 1, "skip them", "send it anyway") // "send it anyway" recommended
+	task := h.pastGate("PR-12854", again)
+	h.tick()
+	h.e.waitBackground()
+	h.decides(task, answerFor(again, "skip them", h.questionID(task.ID, pausedFirst.Text), "skip them"))
+	h.startStage(task)
+	if q := h.newestQuestions(task.ID)[0]; !q.FromPast() || q.TookRecommendation {
+		t.Fatalf("the question %+v, want answered from your past answers with the option not recommended", q)
+	}
+	if ps := h.rt.promptsTo("fx-judge"); len(ps) != 1 || !strings.Contains(ps[0].Text, "amend") {
+		t.Fatalf("the judge's prompts %+v, want one amend", ps)
+	}
+	h.clock.Add(time.Minute) // the amend asks a question of its own, one the answerer never reads (the never-list's)
+	h.taskFile(task.ID, reportFile, goodReport)
+	h.taskFile(task.ID, acceptanceFile, goodAcceptance)
+	h.taskFile(task.ID, questionsFile, questionsJSON(t, fileQuestion("Should the reminder add a column to credits?", 0, "yes", "no")))
+	h.ended(task, "fx-judge")
+	h.tick()
+	if got := h.reload(task.ID); got.State != registry.TaskNeedsYou || got.WaitsWhat != "1 question before coding" {
+		t.Fatalf("task %s waits %q, want on you for the amend's question", got.State, got.WaitsWhat)
+	}
+
+	h.clock.Add(time.Minute)
+	if q := h.sendOverride(OverridePayload{TaskID: task.ID, Revision: 2, Question: 0, Answer: "send it anyway"}); q.State != registry.RequestDone ||
+		!strings.Contains(q.Result, "the judge's amend of the report follows it before coding starts") {
+		t.Fatalf("the override: %s %q", q.State, q.Result)
+	}
+	h.clock.Add(time.Minute)
+	h.mustAnswer(AnswerPayload{TaskID: task.ID, Revision: 3, Answers: map[int]string{0: "yes"}}) // the recommended option: no change by itself
+	h.e.waitBackground()
+	h.tick()
+	if ps := h.rt.promptsTo("fx-judge"); len(ps) != 2 || !strings.Contains(ps[1].Text, "amend") {
+		t.Fatalf("the judge's prompts %+v, want a second amend after your override", ps)
+	}
+	if got := h.reload(task.ID); got.Stage != "questions" {
+		t.Fatalf("task %s at %s, want at questions until the report is amended again", got.State, got.Stage)
+	}
+}
+
+// The batch reaches the answerer redacted: a token in a question's context
+// and in what an option means is not in past-questions.json.
+func TestTheAnswerersQuestionsAreRedacted(t *testing.T) {
+	h := pastHarness(t)
+	token := "ghp_" + strings.Repeat("b", 36)
+	q := fileQuestion(pausedAgain.Text, 0, "skip them", "send it anyway")
+	q.Context = "the plans endpoint answers with " + token
+	q.Options[1].Means = "the job sends it with " + token
+	task := h.pastGate("PR-12855", q)
+	h.tick()
+	h.e.waitBackground()
+	var in []pastQuestion
+	if err := json.Unmarshal([]byte(h.readTaskFile(task.ID, pastInFile)), &in); err != nil {
+		t.Fatal(err)
+	}
+	if len(in) != 1 || len(in[0].Options) != 2 {
+		t.Fatalf("past-questions.json %+v, want the one question", in)
+	}
+	for _, s := range []string{in[0].Context, in[0].Options[1].Means} {
+		if strings.Contains(s, "ghp_") || !strings.Contains(s, "<redacted>") {
+			t.Errorf("past-questions.json carries %q, want the token redacted", s)
+		}
+	}
+}
+
+// An override is an option or your own words, never an ask of someone: the
+// factory refuses ask:<login>, which the CLI's --text can send, and the
+// answer from your past answers stands, asked of no one.
+func TestAnOverrideIsNeverAnAsk(t *testing.T) {
+	h := newHarness(t)
+	_, cite := h.yourAnswer("PR-12859", "Does the export skip paused plans?", "skip them", "skip them", "send it anyway")
+	task := h.kindTask("PR-12860", "feature", "coding")
+	if err := h.reg.ReplaceQuestions(h.ctx, task.ID, 1, []registry.Question{toQuestion(pausedAgain, "fx-critic")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.reg.AnswerFromPast(h.ctx, task.ID, 1, 0, "skip them", cite); err != nil {
+		t.Fatal(err)
+	}
+	q := h.sendOverride(OverridePayload{TaskID: task.ID, Revision: 1, Question: 0, Answer: "ask:rev-ann", Surface: "cli"})
+	if q.State != registry.RequestFailed || !strings.Contains(q.Result, "never ask:<login>") {
+		t.Fatalf("the override: %s %q, want it refused: never an ask", q.State, q.Result)
+	}
+	if got := h.newestQuestions(task.ID)[0]; !got.FromPast() || got.Answer != "skip them" {
+		t.Fatalf("the question %+v, want the answer from your past answers standing", got)
+	}
+	if asks, err := readAsksIn(h.layout.FactoryTaskDir(task.ID)); err != nil || len(asks) != 0 {
+		t.Fatalf("asks %+v (%v), want none", asks, err)
 	}
 }

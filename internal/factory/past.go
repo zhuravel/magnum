@@ -4,18 +4,24 @@ package factory
 // [factory] past_answers; DECISIONS "A factory question your past answers
 // decide is answered from them"). At the no_open_questions gate, before a
 // batch's questions reach you, one short turn of the answerer
-// (config.FactoryAnswererRole: a Claude role with Read and Write alone,
-// never a Codex fallback) runs through Runtime.Ask in the task's folder,
-// never the copy, and reads the two files the factory writes there: the
-// batch's questions it may answer (past-questions.json) and your past
-// answers it may cite (past-answers.json, 0600, under the state directory,
-// never in the repository). It writes past-decisions.json.
+// (config.FactoryAnswererRole: a Claude role, never a Codex fallback) runs
+// through Runtime.Ask in the task's folder, never the copy, and is given the
+// two files the factory writes there: the batch's questions it may answer
+// (past-questions.json) and your past answers it may cite
+// (past-answers.json, 0600, under the state directory, never in the
+// repository). It writes past-decisions.json. Once the turn ended, the
+// three files are removed from the folder (dropPastFiles). Its tools are
+// Read and Write alone (no shell, web or MCP tool), but they reach any path
+// (its session skips permission prompts, as every role's does): only its
+// prompt keeps it to those files, and what keeps a wrong answer out is the
+// bar in Go (pastBar), against the corpus read again from the registry.
 //
 // The corpus (pastCorpus) is every answer you gave in the factory, any
 // repository, the newest per question, answered at most pastWindow ago,
 // redacted (execx.Redact): never an answer the answerer gave, a question
 // you asked of someone, a voided one, one you flagged unclear, one of the
-// never-list, or one whose cite you overrode (barred). Another task's
+// never-list, one whose cite you overrode (barred), or one of another task
+// marked never for Codex. Another task's
 // answer is in it only for a process question, as pastTopic finds one in
 // the question's own words (how many PRs, a feature flag first, an ADR,
 // this ticket or a separate one): a product question is settled only by an
@@ -444,6 +450,9 @@ func (e *Engine) beginPast(ctx context.Context, t registry.Task, st config.Facto
 	if err != nil {
 		turn.Ended, turn.Outcome, turn.Why, turn.Parked = turn.Started, pastFailed, askFailWhy(cmp.Or(turn.Role, config.FactoryAnswererRole), err), true
 		e.event(ctx, t.ID, "questions", registry.PhaseFail, "answers from your past answers: "+turn.Why)
+		if err := dropPastFiles(dir); err != nil { // a file written before the one that failed
+			e.log.Warn("remove the answerer's files", "task", t.ID, "err", err)
+		}
 		return turn, writeJSON(filepath.Join(dir, pastFile), append(turns, turn))
 	}
 	if err := writeJSON(filepath.Join(dir, pastFile), append(turns, turn)); err != nil {
@@ -552,6 +561,9 @@ func (e *Engine) settlePast(ctx context.Context, t registry.Task, dir string, tu
 		turn.Ended = now
 		e.event(ctx, t.ID, "questions", registry.PhaseInfo, "answers from your past answers: "+turn.Why)
 	}
+	if err := dropPastFiles(dir); err != nil { // each pass until the session is parked: a decision written late goes too
+		e.log.Warn("remove the answerer's files", "task", t.ID, "err", err)
+	}
 	if !running && turn.Role != "" {
 		switch err := e.d.Runtime.EndAsk(ctx, t, turn.Role); {
 		case errors.Is(err, agents.ErrHumanActive): // you are in its pane: parked once you left
@@ -570,6 +582,22 @@ func (e *Engine) settlePast(ctx context.Context, t registry.Task, dir string, tu
 		return e.afterPast(ctx, t, *turn)
 	}
 	return nil
+}
+
+// dropPastFiles removes the files of an answerer's turn that ended from task
+// directory dir: the batch it got, your past answers it might cite (other
+// tasks' words among them) and its decisions (their quotes), which the
+// task's later agents, Codex roles among them, would read as the files the
+// other agents of the task wrote. answerer.json keeps what came of the turn,
+// and the registry the answers.
+func dropPastFiles(dir string) error {
+	var errs []error
+	for _, name := range []string{pastInFile, pastCorpusFile, pastOutFile} {
+		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // readPastDecisions reads past-decisions.json in dir when it was written at
@@ -746,7 +774,10 @@ func (e *Engine) recordPastAtGate(ctx context.Context, t registry.Task, st confi
 // since now less pastWindow, never an answer the answerer gave (a question
 // whose newest answer is its own is not in it), a question you asked of
 // someone, one you flagged unclear, one of the never-list, or a barred
-// one; another task's only with a process topic (pastTopic).
+// one; another task's only with a process topic (pastTopic), and never one
+// of a task marked never for Codex (Task.CodexNever: Codex refused it), whose
+// words the corpus file would bring into this task's folder, where its
+// Codex roles read what the other agents wrote.
 func (e *Engine) pastCorpus(ctx context.Context, t registry.Task, now time.Time) ([]pastEntry, map[int64]bool, error) {
 	outcomes, err := e.reg.PastOutcomes(ctx)
 	if err != nil {
@@ -776,6 +807,7 @@ func (e *Engine) pastCorpus(ctx context.Context, t registry.Task, now time.Time)
 		newest[k] = q
 	}
 	asked := map[int64]map[string]bool{}
+	codexNever := map[int64]bool{} // the other tasks', by id
 	var out []pastEntry
 	for _, k := range order {
 		q := newest[k]
@@ -783,6 +815,18 @@ func (e *Engine) pastCorpus(ctx context.Context, t registry.Task, now time.Time)
 		if q.AnsweredBy != registry.AnsweredByYou || q.Flag == registry.FlagUnclear || barred[q.ID] || (q.TaskID != t.ID && topic == "") ||
 			strings.HasPrefix(strings.TrimSpace(q.Answer), askPrefix) || pastNeverOwn(q) != "" || neverWords(pastWords(q)...) != "" {
 			continue
+		}
+		if q.TaskID != t.ID {
+			if _, ok := codexNever[q.TaskID]; !ok {
+				other, err := e.reg.TaskByID(ctx, q.TaskID)
+				if err != nil {
+					return nil, nil, err
+				}
+				codexNever[q.TaskID] = other.CodexNever
+			}
+			if codexNever[q.TaskID] {
+				continue
+			}
 		}
 		if _, ok := asked[q.TaskID]; !ok {
 			if asked[q.TaskID], err = e.askedOf(ctx, q.TaskID); err != nil {
@@ -944,32 +988,69 @@ func neverWords(texts ...string) string {
 	return ""
 }
 
-// pastTopics are the process topics another task's answer may settle,
-// each with the regexps a question's own words must all match.
+// pastEnd is where most process phrases must end: at the question's end or
+// a mark, or before a word that goes on with the same decision (or, and,
+// first, too, instead, before, after, needed, required, for it or this),
+// so that the words inside a longer noun ("one PR page", "a flag icon", "a
+// separate PR comment") are no phrase.
+const pastEnd = `(?:\s*[?.,;:!)]|\s*$|\s+(?:or|and|first|too|instead|before|after|needed|required|for (?:it|this|that|the change|the fix))\b)`
+
+// topicPhrase is a process phrase as pastTopics match it: core, case aside,
+// from a word's start; with end, it ends where the decision does (pastEnd).
+func topicPhrase(core string, end bool) *regexp.Regexp {
+	if end {
+		core += pastEnd
+	}
+	return regexp.MustCompile(`(?i)\b` + core)
+}
+
+// pastTopics are the process topics another task's answer may settle, each
+// with its phrases, any of which a question's own words must hold. They are
+// phrases, never lone words: a product question may name a PR, a toggle or
+// a ticket ("Should the toggle on the settings page default to on?", "Does
+// the new banner follow the ticket mockup?") without asking how the change
+// ships, and a product question is settled only by an answer of its own task.
+// A phrase missed leaves the question to you (or to an answer of this task).
 var pastTopics = []struct {
-	name string
-	all  []*regexp.Regexp
+	name    string
+	phrases []*regexp.Regexp
 }{
-	{"pr-count", []*regexp.Regexp{regexp.MustCompile(`(?i)\b(prs?|pull requests?)\b`),
-		regexp.MustCompile(`(?i)\b(how many|one|two|single|separate|split|stack(ed)?|several|multiple)\b`)}},
-	{"flag-first", []*regexp.Regexp{regexp.MustCompile(`(?i)\b(feature[ -]?flags?|behind a flag|flag(ged)? first|toggles?)\b`)}},
-	{"adr", []*regexp.Regexp{regexp.MustCompile(`(?i)\b(adrs?|architecture decision records?)\b`)}},
-	{"ticket-scope", []*regexp.Regexp{regexp.MustCompile(`(?i)\b(tickets?|jira issues?)\b`),
-		regexp.MustCompile(`(?i)\b(separate|follow[- ]?up|another|new|own|same|this one)\b`)}},
+	{"pr-count", []*regexp.Regexp{
+		topicPhrase(`how many (?:prs|pull requests)(?:\s*\?|\s+(?:should|does|do|will|would|must|can)\s+(?:\S+\s+){0,4}?(?:ship|split|go|land|take|need|be)\b)`, false),
+		topicPhrase(`(?:one|a single|single) (?:pr|pull request) or\b`, false),
+		topicPhrase(`(?:ship|ships|go|goes|land|lands|split|splits)\b(?:\s+\S+){0,3}?\s+(?:as|in|into|across) `+
+			`(?:one|a single|two|three|several|multiple|stacked|smaller) (?:prs?|pull requests?)`, true),
+		topicPhrase(`(?:a |its own )?separate (?:prs?|pull requests?)`, true),
+		topicPhrase(`its own (?:pr|pull request)`, true),
+		topicPhrase(`stacked (?:prs|pull requests)`, true),
+	}},
+	{"flag-first", []*regexp.Regexp{
+		topicPhrase(`(?:behind|under) (?:a|the|its own) (?:feature[ -]?)?(?:flag|toggle)`, true),
+		topicPhrase(`(?:a|its own) feature[ -]?(?:flag|toggle)`, true),
+		topicPhrase(`(?:feature[ -]?)?flag(?:ged)? first`, true),
+	}},
+	{"adr", []*regexp.Regexp{topicPhrase(`(?:an|the|its own|a new) (?:adr|architecture decision record)`, true)}},
+	{"ticket-scope", []*regexp.Regexp{
+		topicPhrase(`(?:a separate|another|a follow[- ]?up|a new|its own) (?:ticket|jira issue)`, true),
+		topicPhrase(`(?:in|within|part of) (?:this|the same) (?:ticket|jira issue)`, true),
+		topicPhrase(`(?:this|the) ticket'?s scope\b`, false),
+		topicPhrase(`scope of (?:this|the) (?:ticket|jira issue)\b`, false),
+	}},
 }
 
 // pastTopic is the process topic of a question's text (pr-count,
 // flag-first, adr, ticket-scope), "" for a product question: one that
-// matches none, or more than one.
+// holds no topic's phrase, or phrases of more than one.
 func pastTopic(text string) string {
 	topic := ""
 	for _, p := range pastTopics {
-		if !slices.ContainsFunc(p.all, func(re *regexp.Regexp) bool { return !re.MatchString(text) }) {
-			if topic != "" {
-				return ""
-			}
-			topic = p.name
+		if !slices.ContainsFunc(p.phrases, func(re *regexp.Regexp) bool { return re.MatchString(text) }) {
+			continue
 		}
+		if topic != "" {
+			return ""
+		}
+		topic = p.name
 	}
 	return topic
 }

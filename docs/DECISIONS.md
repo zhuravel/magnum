@@ -36656,6 +36656,82 @@ skill versions); people add theirs to the sections before it, at the end of the 
     package's test binary side by side (`-test.count=2` each, load 180 to 785) passed 20 of 20 before, and 20 of
     20 after the fix (load 170 to 550).
 
+- **Past answers after their review: the ready card's `o` keeps its card** (2026-11-28, the review of past answers'
+  slice 1, its eight P3s, and a bug another review found on master).
+  - *The ready card's `o`.* On a ready card that lists ANSWERED FOR YOU, `o` opened the card of those answers, which
+    closed at the screen's next refresh, about 3 seconds later, with `<task> no longer waits on that card`:
+    `cardGone` checked the task's question card, and a ready task has none. It now checks the card the view draws
+    (`questionSrc`: there, the ready card's answers from your past answers), so the card stays until the override's
+    answer or esc takes you back to the ready card, and it leaves once the factory lists none of them. Test, failing
+    first: `TestThePastCardOfAReadyCardStaysAcrossRefreshes` in internal/tui (mutant: today's check).
+  - *Other tasks' words leave the folder with the turn* (finding 1). `past-answers.json` holds other tasks' questions
+    and your answers to them, and `past-decisions.json` quotes them; both stayed in the task's folder after the turn,
+    where every later role is told to read "the files the other agents of this task wrote", Codex roles among them,
+    and the corpus took answers of tasks marked never for Codex too. Now the corpus leaves out every other task whose
+    `codex_never` is set (Codex refused it, and the account is at stake), and the turn's three files
+    (`past-questions.json`, `past-answers.json`, `past-decisions.json`) are removed once the turn ended
+    (`dropPastFiles`: when its answers are taken, its bound passed or its ask failed, and again at each pass until its
+    session is parked, so a decision written late goes too; a turn that could not begin removes what it wrote).
+    `answerer.json` keeps what came of the turn, and the registry its answers. No exposure today (no Codex role runs
+    after the questions gate in the default kinds, and no live answer has a process topic), so this closes the path
+    before a kind opens it. Tests: `TestTheCorpusHoldsOnlyYourNewestAnswers` now leaves out a never-for-Codex task's
+    process answer (mutant: the skip cut), `TestAQuestionYourAnswerDecidesIsAnsweredWithItsCitation` and
+    `TestTheGateHoldsTheAlertWhileTheAnswererRuns` want the files gone after a turn that answered and one whose bound
+    passed (mutant: no removal).
+  - *Rows for rules no test pinned* (findings 2 to 5; the code was right, and each mutant passed the whole package):
+    `TestAnAskGivenDuringTheTurnKeepsItsQuestionFromTheAnswerer` (an `ask:rev-ann` given while the answerer reads the
+    question leaves it to you, `asked of someone`, the task waiting on rev-ann; mutant: no never-list check in
+    `pastBar` after the turn), `TestAnOverrideAtTheGateAmendsTheReportAgain` (the answerer's option that is not the
+    recommended one has the judge amend the report, its new question asks you, you override the answer back to the
+    recommended option and take the new question's recommended one: the judge amends again; mutant: `amendDue`
+    without `q.Overridden()`), `TestTheAnswerersQuestionsAreRedacted` (a token in a question's context and in what an
+    option means reaches `past-questions.json` redacted; mutant: `beginPast` without `execx.Redact`) and
+    `TestAnOverrideIsNeverAnAsk` (`ask:rev-ann` as an override, which the CLI's `--text` can send, is refused, the
+    answer from your past answers stands and nobody is asked; mutant: the refusal cut in `overrideRequest`).
+  - *A process topic is a phrase* (finding 6). `pastTopic` matched lone words: a PR or pull request with one, two,
+    separate…; a ticket with new, same, own…; a bare toggle. So product questions read as process ones ("Should the
+    toggle on the settings page default to on?" as `flag-first`, "Does the new banner follow the ticket mockup…" as
+    `ticket-scope`, "…link to one PR page…" as `pr-count`), and both the Go check and the answerer's topic let
+    another task's answer settle them, against your decision 5; only the answerer's own judgement stood in the way.
+    Each topic is now a list of phrases, any one of which the question's text holds (`topicPhrase`): `pr-count` how
+    many PRs it ships, splits or goes as, one PR or…, ships, goes, lands or splits as or into one, two, several,
+    stacked… PRs, a separate PR, its own PR, stacked PRs; `flag-first` behind or under a flag or toggle, a feature
+    flag or toggle, a feature flag (or flagged) first; `adr` an, the or a new ADR; `ticket-scope` a separate, another,
+    a follow-up, a new or its own ticket, in or part of this or the same ticket, this ticket's scope, the scope of
+    this ticket. Most must end where the decision does (`pastEnd`: the question's end, a mark, or or, and, first,
+    too, instead, before, after, needed, required, for it or this), so the same words inside a longer noun (one PR
+    page, a flag icon, a separate PR comment, a new ticket form) are none; bare `toggle` is gone. A question with
+    phrases of two topics is still a product question. The rule errs toward asking you: a process question in other
+    words gets no topic, and only an answer of its own task can settle it. Rejected: a model's call on the topic (the
+    check in Go is the point, and the answerer already judges whether an answer decides the question). Test, failing
+    first: `TestThePastTopicIsAProcessPhraseNotALoneWord`, a table of process questions that keep their topic and
+    product questions that read as "" (the review's three among them; today's classifier failed 12 rows; mutants:
+    today's word lists, bare `toggle` back, and phrases without `pastEnd`).
+  - *A replay tells the answerer's answers from yours* (finding 7). The slice's entry said magnum's read of the
+    factory registry "selects its columns by name and needs nothing"; it selected neither `answered_by` nor
+    `cite_id`, so when `magnum eval add` rebuilt `answers.md` for a local round (`factoryread.LocalTask.AnswersAt`,
+    `registry.AnswersMarkdown`), an answer from your past answers read as your own word. `answeredQuestions` now
+    reads both, and `answerHistories` each history row's `answered_by`; `AnswersAt` takes who gave the answer that
+    stood at the round's start, so an answer you overrode after the round began reads as the answerer's, as the
+    round read it, and one you overrode before as yours. A replay names its source as `the operator's answer to
+    another question` (it reads no cited question's place; the factory's own `answers.md` names it). A factory
+    registry from before its migration 0012 (the factory daemon not yet reinstalled on this build) has neither
+    column: the read checks the tables' columns (`tableColumns`, now on the read's transaction too) and takes every
+    answer as yours, never an error. Tests, failing first: `TestLocalReviewTellsTheAnswerersAnswersFromTheOperators`
+    (mutant: today's columns) and `TestLocalReviewReadsARegistryThatKeepsNoAnswerer` (mutant: the columns selected
+    without the check) in internal/factoryread.
+  - *What confines the answerer, said plainly* (finding 8). The README, the role's comments, `FactoryAnswererRole`'s
+    doc and `past.go` said it "reads two files and no other"; nothing enforces that. Its tools are Read and Write
+    alone (`--tools Read,Write`: no shell, no web, no MCP tool), but its session skips permission prompts, as every
+    role's does, so they reach any path your account can. The words now say what confines it (the two tools, its
+    prompt's three files, the task's folder as its working directory, and the bar in Go, which takes no answer it
+    cannot match word for word to the question and to the corpus read again from the registry) and what does not
+    (nothing holds its Read and Write to those files; its folder is no sandbox). `factory-answer.md` tells it the
+    same: its tools reach any path, and only the prompt keeps it to its three files. Not new exposure: the other
+    roles have a shell. Rejected: Claude permission deny rules for the role (a second configuration of Claude per
+    role, for a reach the shell roles have anyway; the bar is what keeps a wrong answer out). Words only, besides the
+    prompt's sentence.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill
