@@ -1,25 +1,29 @@
 package factory
 
 // The code a task's branch holds of other tasks (the reviews of 6d20cee2
-// to bf7ba5ae): a task stacked on another takes its code (a merge of its
-// head, a branch started from it, a merge its writer or you make), and an
-// unstack, a new stack or the stack's end never takes that code out of the
-// branch. Five reviews found five ways for a link decided at the unstack,
-// from signs of what the task did, to be lost. So nothing decides it any
-// more: stacked once on a task, a task is linked to it for good. held.json
-// in the task's folder gets an entry for the head of the task below when
-// the stack request is taken (before any merge, turn or change of the
-// copy), and one for each new head the stack names after (stackMoved);
-// an entry is not sure until the branch's tip is seen holding its head,
-// then sure, and both kinds mark the task with the task below. Nothing
-// removes an entry: not an unstack, not a new stack, not a restart. A
-// held.json that cannot be read is never written over, and one that is
+// to a5942dcb): a task B stacked on A takes A's code (a merge of A's head,
+// a branch started from it, a merge its writer or you make), and A can
+// take B's (B's PR opens on A's branch, and its merge on GitHub puts B's
+// code into A's while A is open); an unstack, a new stack or the stack's
+// end never takes that code out of a branch. Five reviews found five ways
+// for a link decided at the unstack, from signs of what B did, to be lost,
+// and a sixth found the other way round. So nothing decides it: the moment
+// B is stacked on A, both hold a link to the other, and neither link is
+// ever removed. When the stack request is taken (before stack.json and
+// before any merge, turn or change of a copy), B's held.json gets a link
+// to A's head and A's a link to B's (Above: B was stacked on A); each new
+// head of A the stack names (stackMoved) is linked in B's file, and each
+// new head of B its pass sees in A's (stackPass), as is B's head when its
+// PR merges into A's branch (stackPRMerged). A link is not sure until the
+// branch's tip is seen holding its head, then sure; both kinds mark the
+// task. A held.json that cannot be read is never written over; one that is
 // gone or lacks a stack is read back from the factory registry's stack
-// requests (stackHistory): a task is then marked with every task it was
-// ever stacked on, and an alert says so. A link too many costs the task
-// its Codex roles, which run as their Claude fallback, and only once the
-// task below is marked never for Codex; a link lost would let Codex read
-// what it refused, on the operator's account. A Codex mark of a task
+// requests (stackHistory, both ways): a task is then marked with every
+// task it was ever stacked with, and an alert says so. A link too many
+// costs a task its Codex roles, which run as their Claude fallback, and
+// only once the other is marked never for Codex (a mark of B takes Codex
+// off A even if B's PR never merged into it); a link lost would let Codex
+// read what it refused, on the operator's account. A Codex mark of a task
 // reaches every task linked to it in the call that marks it (markHolders),
 // at each tick before the tasks are read (markStacked) and at the task's
 // own pass (heldMark), as a stack's does.
@@ -43,20 +47,27 @@ import (
 )
 
 // heldFile is held.json in a task's folder: the links to the tasks it was
-// stacked on (heldCode), never removed.
+// stacked with (heldCode), never removed.
 const heldFile = "held.json"
 
-// heldCode is a link to a head of a task the branch was stacked on: its id
-// and key, the head ("" for a link read back from the stack requests, its
-// head unknown), whether the branch's tip was seen holding it (Sure; both
-// kinds mark the task all the same), and when it was written.
+// heldCode is a link to a head of a task the branch was stacked with: its
+// id and key, the head ("" when it is unknown: a link read back from the
+// stack requests, or a task with no head yet), whether the branch's tip was
+// seen holding it (Sure; both kinds mark the task all the same), whether
+// the task was stacked on this one (Above; else this one was stacked on
+// it), and when it was written.
 type heldCode struct {
-	On   int64     `json:"on"`
-	Key  string    `json:"key"`
-	Head string    `json:"head"`
-	Sure bool      `json:"sure"`
-	At   time.Time `json:"at"`
+	On    int64     `json:"on"`
+	Key   string    `json:"key"`
+	Head  string    `json:"head"`
+	Sure  bool      `json:"sure"`
+	Above bool      `json:"above,omitempty"`
+	At    time.Time `json:"at"`
 }
+
+// linkHistory is every task each task was ever stacked with, by task, as
+// links of unknown head (stackHistory).
+type linkHistory map[int64][]heldCode
 
 // readHeld reads held.json in dir: none (no error) when there is none; an
 // error when it cannot be read or does not parse, which no caller turns
@@ -85,7 +96,7 @@ func (e *Engine) noteHeld(id int64, h heldCode) error {
 	if err != nil {
 		return fmt.Errorf("%s of task %d is left as it is: %w", heldFile, id, err)
 	}
-	if i := slices.IndexFunc(held, func(x heldCode) bool { return x.On == h.On && x.Head == h.Head }); i >= 0 {
+	if i := slices.IndexFunc(held, func(x heldCode) bool { return x.On == h.On && x.Head == h.Head && x.Above == h.Above }); i >= 0 {
 		if held[i].Sure || !h.Sure {
 			return nil
 		}
@@ -97,62 +108,69 @@ func (e *Engine) noteHeld(id int64, h heldCode) error {
 	return writeJSON(filepath.Join(dir, heldFile), held)
 }
 
-// stackHistory is every task each task was ever stacked on, by task, oldest
-// first, from the factory registry's stack requests the daemon took (kind
-// stack, done, not an unstack). It is the source a held.json that is gone
-// or cannot be read falls back on: every stack is such a request (the
-// screen's s and `magnum factory stack` both send one), the registry
-// prunes none of them (only the screen's focus and preview requests) and
-// forgets none of their payloads (only the words' kinds), and each names
-// both tasks by id; the stack events and your inputs name the tasks by key
-// alone, and an input that fails to record is only logged.
-func (e *Engine) stackHistory(ctx context.Context) (map[int64][]int64, error) {
+// stackHistory is every task each task was ever stacked with, by task,
+// oldest first, both ways (B's link to A, and A's to B, Above), from the
+// factory registry's stack requests the daemon took (kind stack, done, not
+// an unstack). It is the source a held.json that is gone or cannot be read
+// falls back on: every stack is such a request (the screen's s and
+// `magnum factory stack` both send one), the registry prunes none of them
+// (only the screen's focus and preview requests) and forgets none of their
+// payloads (only the words' kinds), and each names both tasks by id; the
+// stack events and your inputs name the tasks by key alone, and an input
+// that fails to record is only logged.
+func (e *Engine) stackHistory(ctx context.Context) (linkHistory, error) {
 	qs, err := e.reg.DoneRequests(ctx, ReqStack)
 	if err != nil {
 		return nil, err
 	}
-	hist := map[int64][]int64{}
+	hist := linkHistory{}
+	add := func(id int64, h heldCode) {
+		if !slices.Contains(hist[id], h) {
+			hist[id] = append(hist[id], h)
+		}
+	}
 	for _, q := range qs {
 		var p StackPayload
-		if json.Unmarshal(q.Payload, &p) != nil || p.Off || p.On <= 0 || slices.Contains(hist[p.TaskID], p.On) {
+		if json.Unmarshal(q.Payload, &p) != nil || p.Off || p.On <= 0 || p.TaskID <= 0 {
 			continue
 		}
-		hist[p.TaskID] = append(hist[p.TaskID], p.On)
+		add(p.TaskID, heldCode{On: p.On})
+		add(p.On, heldCode{On: p.TaskID, Above: true})
 	}
 	return hist, nil
 }
 
-// heldLinks are task t's links (held.json), and, for each task the stack
-// history hist says t was stacked on and held.json does not name (it is
-// gone, it lacks that stack, or it cannot be read), a link of unknown head
-// read back from it; bad says what is wrong with held.json then ("" when
-// nothing is), in words.
-func (e *Engine) heldLinks(t registry.Task, hist map[int64][]int64) (links []heldCode, bad string) {
+// heldLinks are task t's links (held.json), and, for each link the stack
+// history hist names and held.json does not (it is gone, it lacks that
+// stack, or it cannot be read), a link of unknown head read back from it;
+// bad says what is wrong with held.json then ("" when nothing is), in
+// words.
+func (e *Engine) heldLinks(t registry.Task, hist linkHistory) (links []heldCode, bad string) {
 	links, err := readHeld(e.d.Layout.FactoryTaskDir(t.ID))
 	if err != nil {
 		bad = "cannot be read (" + textx.Clip(err.Error(), 160) + "), and the factory leaves it as it is"
 	}
-	var lost []int64
-	for _, on := range hist[t.ID] {
-		if !slices.ContainsFunc(links, func(h heldCode) bool { return h.On == on }) {
-			lost = append(lost, on)
-			links = append(links, heldCode{On: on})
+	var lost int
+	for _, l := range hist[t.ID] {
+		if !slices.ContainsFunc(links, func(h heldCode) bool { return h.On == l.On && h.Above == l.Above }) {
+			lost++
+			links = append(links, l)
 		}
 	}
-	if len(lost) > 0 && bad == "" {
-		bad = "lacks its link to " + textx.Plural(len(lost), "a task", "tasks") + " it was stacked on"
+	if lost > 0 && bad == "" {
+		bad = "lacks its link to " + textx.Plural(lost, "a task", "tasks") + " it was stacked with"
 	}
 	return links, bad
 }
 
 // heldAlertWords are the words of the alert that a task's held.json cannot
 // be read or lacks a stack (sayHeldBad): the alert stands while that holds.
-const heldAlertWords = "the factory marks it with every task it was ever stacked on, as its stack requests name them"
+const heldAlertWords = "the factory marks it with every task it was ever stacked with, as its stack requests name them"
 
 // sayHeldBad raises, once for each new state, the alert that task t's
 // held.json is not what its stacks wrote (bad, heldLinks), naming the tasks
-// t was stacked on (hist).
-func (e *Engine) sayHeldBad(ctx context.Context, t registry.Task, bad string, hist map[int64][]int64) {
+// t was stacked with (hist).
+func (e *Engine) sayHeldBad(ctx context.Context, t registry.Task, bad string, hist linkHistory) {
 	if e.heldAlerts == nil {
 		e.heldAlerts = map[int64]string{}
 	}
@@ -165,12 +183,14 @@ func (e *Engine) sayHeldBad(ctx context.Context, t registry.Task, bad string, hi
 	}
 	e.heldAlerts[t.ID] = bad
 	var keys []string
-	for _, on := range hist[t.ID] {
-		key := fmt.Sprintf("task %d", on)
-		if a, err := e.reg.TaskByID(ctx, on); err == nil {
+	for _, l := range hist[t.ID] {
+		key := fmt.Sprintf("task %d", l.On)
+		if a, err := e.reg.TaskByID(ctx, l.On); err == nil {
 			key = TaskKey(a)
 		}
-		keys = append(keys, key)
+		if !slices.Contains(keys, key) {
+			keys = append(keys, key)
+		}
 	}
 	e.log.Warn("held.json of a stacked task", "task", t.ID, "bad", bad)
 	e.alert(ctx, t.ID, fmt.Sprintf("%s: its %s %s: %s (%s); a Codex mark of any of them marks %s", TaskKey(t), heldFile, bad,
@@ -201,14 +221,15 @@ func linkWords(b registry.Task, key string, heads []string) string {
 		textx.Plural(len(heads), "head", "heads"), andList(shorts), key, TaskKey(b))
 }
 
-// linkHeads are the known heads of the links that name task on, oldest
-// first and each once (heads), those of them the branch's tip was seen
-// holding (sure), and whether a link of unknown head, read back from the
-// stack requests, names it (unknown).
-func linkHeads(links []heldCode, on int64) (heads, sure []string, unknown bool) {
+// linkHeads are the known heads of the links that name task on as a task
+// this one was stacked on (above false) or as one stacked on this one
+// (above true), oldest first and each once (heads), those of them the
+// branch's tip was seen holding (sure), and whether a link of unknown head
+// names it (unknown).
+func linkHeads(links []heldCode, on int64, above bool) (heads, sure []string, unknown bool) {
 	for _, h := range links {
 		switch {
-		case h.On != on:
+		case h.On != on || h.Above != above:
 		case h.Head == "":
 			unknown = true
 		case !slices.Contains(heads, h.Head):
@@ -235,6 +256,13 @@ func keptWords(b registry.Task, key string, heads []string, bad string) string {
 			heldFile, bad, key, TaskKey(b))
 	}
 	return ""
+}
+
+// belowWords say the link the task below (key a) keeps to task b, stacked
+// on it, as b's stack goes: "PR-1 keeps its link to PR-2: if PR-2 is ever
+// marked never for Codex, PR-1 is marked too".
+func belowWords(a string, b registry.Task) string {
+	return fmt.Sprintf("%s keeps its link to %s: if %s is ever marked never for Codex, %s is marked too", a, TaskKey(b), TaskKey(b), a)
 }
 
 // branchHolds reports whether task t's branch holds commit sha: its tip in
@@ -267,21 +295,27 @@ func (e *Engine) branchHolds(ctx context.Context, t registry.Task, sha string) (
 // its link h.
 func codeHeldWhy(b, a registry.Task, h heldCode) string {
 	kb, ka := TaskKey(b), TaskKey(a)
+	stacked := fmt.Sprintf("%s was stacked on %s", kb, ka)
+	if h.Above {
+		stacked = fmt.Sprintf("%s was stacked on %s", ka, kb)
+	}
 	switch {
+	case h.Head == "" && h.Key == "":
+		return fmt.Sprintf("%s (its stack requests say so, its %s does not), and %s is marked never for Codex: %s is marked as if it "+
+			"held its code", stacked, heldFile, ka, kb)
 	case h.Head == "":
-		return fmt.Sprintf("%s was stacked on %s (its stack requests say so, its %s does not), and %s is marked never for Codex: %s is "+
-			"marked as if it held its code", kb, ka, heldFile, ka, kb)
+		return fmt.Sprintf("%s (its link to %s), and %s is marked never for Codex: %s is marked as if it held its code", stacked, ka, ka, kb)
 	case !h.Sure:
-		return fmt.Sprintf("%s was stacked on %s (its link to %s's head %s), and %s is marked never for Codex: %s is marked as if it held "+
-			"its code", kb, ka, ka, short(h.Head), ka, kb)
+		return fmt.Sprintf("%s (its link to %s's head %s), and %s is marked never for Codex: %s is marked as if it held its code", stacked,
+			ka, short(h.Head), ka, kb)
 	}
 	return fmt.Sprintf("%s's branch holds %s's head %s, and %s is marked never for Codex: %s holds its code", kb, ka, short(h.Head), ka, kb)
 }
 
 // holdsWhy is why task b holds the code of task a, which is marked never
 // for Codex: stacked on it (stack.json, ended or not), or linked to it
-// (heldLinks, by the stack history hist); "" for neither.
-func (e *Engine) holdsWhy(b, a registry.Task, hist map[int64][]int64) string {
+// either way (heldLinks, by the stack history hist); "" for neither.
+func (e *Engine) holdsWhy(b, a registry.Task, hist linkHistory) string {
 	if rec, ok := readStack(e.d.Layout.FactoryTaskDir(b.ID)); ok && rec.On == a.ID {
 		return stackedWhy(b, a)
 	}
@@ -290,6 +324,69 @@ func (e *Engine) holdsWhy(b, a registry.Task, hist map[int64][]int64) string {
 		return codeHeldWhy(b, a, links[i])
 	}
 	return ""
+}
+
+// linkBelow links the task below stack rec to stacked task t's head, at
+// t's pass while the stack sets t's base: each head of t's the task below
+// may come to hold (t's PR opens on its branch) is in its held.json, not
+// sure. A held.json that cannot be read is left as it is: its alert says
+// so, and the stack requests keep the two linked.
+func (e *Engine) linkBelow(t registry.Task, rec stackRecord) {
+	if rec.Ended != nil || t.HeadSHA == "" {
+		return
+	}
+	if err := e.noteHeld(rec.On, heldCode{On: t.ID, Key: TaskKey(t), Head: t.HeadSHA, Above: true}); err != nil {
+		e.log.Warn("link the task below to a stacked task's head", "task", t.ID, "below", rec.On, "err", err)
+	}
+}
+
+// stackPRMerged is the merge on GitHub of stacked task t's PR ref (at head)
+// while t's stack sets its base (stack.json not ended): the PR is on the
+// task below's branch, which now holds t's code. The task below's link to
+// t at head is made sure, and when t is marked never for Codex, or magnum
+// flagged its PR, the task below is marked at once (inheritMark, which asks
+// magnum to flag its PR too); a later mark of t reaches it by the link.
+func (e *Engine) stackPRMerged(ctx context.Context, t registry.Task, ref PRRef, head string) error {
+	rec, ok := readStack(e.d.Layout.FactoryTaskDir(t.ID))
+	if !ok || rec.Ended != nil {
+		return nil
+	}
+	if err := e.noteHeld(rec.On, heldCode{On: t.ID, Key: TaskKey(t), Head: head, Sure: head != "", Above: true}); err != nil {
+		e.log.Warn("make the task below's link to a stacked task's merged PR sure", "task", t.ID, "below", rec.On, "err", err)
+	}
+	a, err := e.reg.TaskByID(ctx, rec.On)
+	switch {
+	case errors.Is(err, registry.ErrNotFound):
+		return nil
+	case err != nil:
+		return err
+	}
+	kt, ka := TaskKey(t), TaskKey(a)
+	e.event(ctx, a.ID, "stack", registry.PhaseInfo, fmt.Sprintf("%s's PR %s merged into %s's branch, which holds its code now: %s keeps its "+
+		"link to %s's head %s", kt, prLabel(ref), ka, ka, kt, short(head)))
+	why := ""
+	if cur, err := e.reg.TaskByID(ctx, t.ID); err == nil && cur.CodexNever {
+		why = fmt.Sprintf("%s's PR %s merged into %s's branch, and %s is marked never for Codex: %s holds its code", kt, prLabel(ref), ka, kt, ka)
+	} else if e.d.Magnum != nil {
+		if flags, err := e.d.Magnum.CodexFlags(ctx, []PRRef{ref}); err == nil {
+			if f, ok := flagFor(flags, ref); ok {
+				why = fmt.Sprintf("%s's PR %s merged into %s's branch, and magnum flagged it (%s): %s holds its code", kt, prLabel(ref), ka,
+					f.Short(), ka)
+			}
+		}
+	}
+	if why == "" || a.CodexNever {
+		return nil
+	}
+	return e.inheritMark(ctx, a, why)
+}
+
+// belowWhy is why task a, which task b, marked never for Codex, is stacked
+// on, is marked too: b's PR opens on a's branch, so a may come to hold its
+// code, and the two are linked for good.
+func belowWhy(a, b registry.Task) string {
+	return fmt.Sprintf("%s is stacked on %s and is marked never for Codex: %s is marked too, as %s's PR opens on its branch", TaskKey(b),
+		TaskKey(a), TaskKey(a), TaskKey(b))
 }
 
 // stackedWhy is why task b, stacked on task a, which is marked never for

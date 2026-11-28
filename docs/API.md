@@ -15685,7 +15685,8 @@ func StackQuestion(b, a registry.Task, head string) string
     StackQuestion is the y/N of stacking task b on task a (its settled head
     head as the registry and a's card know it, "" for a's PR's head on GitHub),
     as the CLI and the screen's s ask it: both keys, the head, and that b merges
-    it and runs its checks again; a task a marked never for Codex marks b too.
+    it and runs its checks again; a task a marked never for Codex marks b too,
+    and a b marked marks a (stack_held.go: linked both ways for good).
 
 func StackRefusal(ctx context.Context, reg *registry.Registry, l paths.Layout, b, a registry.Task) error
     StackRefusal is why task b cannot be stacked on task a (nil when it can),

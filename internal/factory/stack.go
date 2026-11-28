@@ -381,7 +381,8 @@ func stackRefusalOf(b, a registry.Task, stacks map[int64]stackRecord, card bool)
 // head as the registry and a's card know it, "" for a's PR's head on
 // GitHub), as the CLI and the screen's s ask it: both keys, the head, and
 // that b merges it and runs its checks again; a task a marked never for
-// Codex marks b too.
+// Codex marks b too, and a b marked marks a (stack_held.go: linked both
+// ways for good).
 func StackQuestion(b, a registry.Task, head string) string {
 	kb, ka := TaskKey(b), TaskKey(a)
 	at := fmt.Sprintf("%s's reviewed head %s", ka, short(head))
@@ -390,8 +391,11 @@ func StackQuestion(b, a registry.Task, head string) string {
 	}
 	q := fmt.Sprintf("Stack %s on %s: %s's base becomes %s; %s merges it into its branch (a conflict goes to its writer) and runs its "+
 		"checks again, and its PR opens on %s's branch once %s is pushed", kb, ka, kb, at, kb, ka, ka)
-	if a.CodexNever && !b.CodexNever {
+	switch {
+	case a.CodexNever && !b.CodexNever:
 		q += fmt.Sprintf("; Codex never works on %s either: %s is marked never for Codex", kb, ka)
+	case b.CodexNever && !a.CodexNever:
+		q += fmt.Sprintf("; Codex never works on %s either: %s is marked never for Codex, and its PR opens on %s's branch", ka, kb, ka)
 	}
 	return q + "?"
 }
@@ -443,9 +447,14 @@ func UnstackPlan(l paths.Layout, b registry.Task) (string, error) {
 	if err != nil {
 		bad = "cannot be read, and the factory's stack requests name the stack"
 	}
-	heads, sure, _ := linkHeads(held, rec.On)
+	heads, sure, _ := linkHeads(held, rec.On, false)
 	if w := keptWords(b, rec.Key, heads, bad); w != "" {
 		q += "; " + w
+	}
+	if below, err := readHeld(l.FactoryTaskDir(rec.On)); err != nil || slices.ContainsFunc(below, func(h heldCode) bool {
+		return h.On == b.ID && h.Above
+	}) {
+		q += "; " + belowWords(rec.Key, b)
 	}
 	if rec.Merged != "" || len(sure) > 0 {
 		q += fmt.Sprintf("; %s's changes that its branch merged stay: its PR would carry both, and the factory reverts nothing", rec.Key)
@@ -484,13 +493,26 @@ func (e *Engine) stackRequest(ctx context.Context, p StackPayload) (string, erro
 	if _, err := e.stackMark(ctx, b, a); err != nil {
 		return "", err
 	}
-	// stack_held.go: the link, before stack.json and before any merge, turn
-	// or change of b's copy; a held.json that cannot be read refuses the
+	// stack_held.go: the links both ways, before stack.json and before any
+	// merge, turn or change of a copy (b's to a's head, a's to b's: b's PR
+	// opens on a's branch); a held.json that cannot be read refuses the
 	// stack, as it is never written over. The links of any stack before stay
 	// as they are.
-	if err := e.noteHeld(b.ID, heldCode{On: a.ID, Key: TaskKey(a), Head: head}); err != nil {
-		return "", fmt.Errorf("%s cannot be stacked: %w (move it aside to stack it: the factory then reads its stacks back from its "+
-			"stack requests)", TaskKey(b), err)
+	for _, l := range []struct {
+		of registry.Task
+		h  heldCode
+	}{{b, heldCode{On: a.ID, Key: TaskKey(a), Head: head}}, {a, heldCode{On: b.ID, Key: TaskKey(b), Head: b.HeadSHA, Above: true}}} {
+		if err := e.noteHeld(l.of.ID, l.h); err != nil {
+			return "", fmt.Errorf("%s cannot be stacked on %s: %w (move it aside to stack it: the factory then writes its links back "+
+				"from its stack requests)", TaskKey(b), TaskKey(a), err)
+		}
+	}
+	// A b marked never for Codex marks a now: linked for good, a would come
+	// to hold b's code once b's PR merges into its branch.
+	if b.CodexNever && !a.CodexNever {
+		if err := e.inheritMark(ctx, a, belowWhy(a, b)); err != nil {
+			return "", err
+		}
 	}
 	rec := stackRecord{On: a.ID, Key: TaskKey(a), Branch: a.Branch, Base: head, Stacked: e.now(), Bases: []string{head}}
 	if err := writeJSON(filepath.Join(e.d.Layout.FactoryTaskDir(b.ID), stackFile), rec); err != nil {
@@ -635,7 +657,7 @@ func (e *Engine) unstack(ctx context.Context, b registry.Task, surface string) (
 		e.log.Warn("an unstack: read the stack requests", "task", b.ID, "err", err)
 	}
 	links, bad := e.heldLinks(b, hist)
-	heads, sure, _ := linkHeads(links, rec.On)
+	heads, sure, _ := linkHeads(links, rec.On, false)
 	if _, herr := readHeld(dir); herr == nil {
 		for _, sha := range heads {
 			if slices.Contains(sure, sha) {
@@ -662,6 +684,9 @@ func (e *Engine) unstack(ctx context.Context, b registry.Task, surface string) (
 	}
 	if w := keptWords(b, rec.Key, heads, bad); w != "" {
 		answer += "; " + w
+	}
+	if below, _ := e.heldLinks(registry.Task{ID: rec.On}, hist); slices.ContainsFunc(below, func(h heldCode) bool { return h.On == b.ID && h.Above }) {
+		answer += "; " + belowWords(rec.Key, b)
 	}
 	if len(sure) > 0 {
 		if err := writeJSON(filepath.Join(dir, unstackedFile), unstackedRecord{On: rec.On, Key: rec.Key, Kept: sure[len(sure)-1],
@@ -703,6 +728,7 @@ func (e *Engine) stackPass(ctx context.Context, t registry.Task, st config.Facto
 	if !ok || (rec.Ended != nil && rec.Ended.Done) || t.State == registry.TaskPublished {
 		return false, nil
 	}
+	e.linkBelow(t, rec)
 	a, err := e.reg.TaskByID(ctx, rec.On)
 	switch {
 	case errors.Is(err, registry.ErrNotFound):

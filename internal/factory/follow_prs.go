@@ -89,6 +89,9 @@ func (e *Engine) followPR(ctx context.Context, t registry.Task, ref PRRef, st PR
 	switch {
 	case st.GHState == store.GHMerged:
 		why := fmt.Sprintf("PR #%d merged", n)
+		if err := e.stackPRMerged(ctx, t, ref, st.Head); err != nil { // stack_held.go: a stacked PR merged into the task below's branch
+			e.log.Warn("link the task below a stacked task whose PR merged", "task", t.ID, "pr", n, "err", err)
+		}
 		if err := e.closeTask(ctx, t, taskEnd{from: []string{registry.TaskPublished}, to: registry.TaskDone, because: why}); err != nil {
 			return err
 		}

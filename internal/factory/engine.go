@@ -756,7 +756,7 @@ type Engine struct {
 	// stackHistory), for the passes of that tick; heldAlerts is what the
 	// alert of a task's held.json said last (sayHeldBad), by task. The
 	// loop's own.
-	stackHist  map[int64][]int64
+	stackHist  linkHistory
 	heldAlerts map[int64]string
 
 	// run is Deps.Run behind the deny list (Guard). The factory's checks of
