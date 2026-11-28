@@ -138,10 +138,10 @@ func (e *Engine) writeHeld(w registry.PRWork, h fixwork.HeldMerge) error {
 // heldFindings reports whether the findings of PR work w's loop l wait for
 // the next fix after the push of a merge held for your y: a fix of findings
 // that did not start for the merge alone (neither a merge of the parent, a
-// CI fix's first cycle, nor a fix of a conflict alone, which merge the base
-// too: the engine's heldFindings).
+// CI fix's or a QA-only fix's first cycle, nor a fix of a conflict alone,
+// which merge the base too: the engine's heldFindings).
 func heldFindings(w registry.PRWork, l fixLoop) bool {
-	return l.Mode == "" && l.ForMerge == nil && (l.CIHead == "" || w.Cycle > 1)
+	return l.Mode == "" && l.ForMerge == nil && (l.CIHead == "" && l.QAHead == "" || w.Cycle > 1)
 }
 
 // holdMerge holds merge, the fixer's merge of b's tip into head that

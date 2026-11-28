@@ -105,7 +105,9 @@ func fixRowIn(ctx context.Context, st *store.Store, id int64) (store.PR, error) 
 // magnum's findings alone). CI, when set, is the name of the CI reader's
 // file that Record wrote beside the run's report (fixwork.CIFailuresFile,
 // a CI fix's), which the prompt names there (Input.CIFile) when Record wrote
-// it. Notes, when set, is the repository's notes
+// it; QA, likewise, the name of the bugs file of a QA-only fix (qa-bugs.json,
+// the factory's staging QA's), named there as Input.QAFile. Notes, when set,
+// is the repository's notes
 // file, of which the fixer reads a copy frozen beside the run's report as
 // its prompt is written, in parts (agents.FreezeNotes, Input.NotesParts),
 // as a round's roles read theirs: a rewrite of the live file while the
@@ -122,6 +124,7 @@ type FixerStart struct {
 	Record   func(ctx context.Context, run store.Run) error
 	External string
 	CI       string
+	QA       string
 	Notes    string
 }
 
@@ -297,6 +300,11 @@ func (r *Runtime) promptFixer(ctx context.Context, pr store.PR, f FixerStart) (F
 	if f.CI != "" && store.Deref(run.ReportPath) != "" {
 		if path := filepath.Join(filepath.Dir(store.Deref(run.ReportPath)), f.CI); fileExists(path) {
 			in.CIFile = path
+		}
+	}
+	if f.QA != "" && store.Deref(run.ReportPath) != "" {
+		if path := filepath.Join(filepath.Dir(store.Deref(run.ReportPath)), f.QA); fileExists(path) {
+			in.QAFile = path
 		}
 	}
 	if f.Notes != "" && store.Deref(run.ReportPath) != "" { // the repository's notes, frozen as the prompt is written

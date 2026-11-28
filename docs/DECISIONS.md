@@ -36773,6 +36773,183 @@ skill versions); people add theirs to the sections before it, at the end of the 
     waits on that card` (mutant: `cardGone` keeping the card while it is the past card, the review's M11, which
     survived the whole package). Test only.
 
+- **Staging QA's keys, and a Linux server's Chrome (stagingqa slice 1, 2026-11-28).** The operator's staging QA
+  design (void, then bastion, walked by the factory's own walker after the publish) runs on a Linux server soon, so
+  nothing of it may be macOS-only. `[[factory.repo.staging]]` gains `url`, `sign_in`, `settle` and `data` beside `qa`
+  and `after`, all off until set: QA runs on an env only with `qa`, `url` and `sign_in` (`FactoryStaging.QAOn`), and
+  `magnum config` refuses `qa` without the other two, a `url` that is not `https://` or is on this machine
+  (`LocalHost`: localhost, `*.localhost`, a loopback address; the operator's answer of 2026-11-27: the envs load from
+  the open internet, behind the app's own sign-in), a `url` with credentials, a query or a fragment, a `sign_in`
+  whose program is not absolute after `~` expands, a `settle` outside 0 to 2 hours (the default 15 minutes, for
+  Sidekiq) and `data` of more than one line. `sign_in` is an argv list run with no shell and no `PATH` search, so no
+  zsh is in the path and one line works on both machines; the command reads the QA account's secret itself (a
+  wrapper of Keychain's `security` on the Mac, of `secret-tool` or a 0600 file on Linux), so neither the secret nor
+  where it lives is in magnum's config, a pane, an event or argv. `[factory] browser` left empty now finds, after the
+  Mac's two Chromes, the first of `google-chrome`, `google-chrome-stable`, `chromium` and `chromium-browser` on the
+  daemon's `PATH` (`DefaultFactoryBrowserNames`, the copies' `lookPath` seam), by the path the lookup found, still
+  headless with its own profile. Note for the operator: his config sets `qa = "t:qa"` on void and bastion with no
+  `url` or `sign_in`; this build's `magnum config` refuses that until both are added (or `qa` removed), and both
+  daemons load the same file. Rejected: `sign_in` as one shell line (a shell in the path, quoting, and the
+  secret's path in argv); a hardcoded Keychain call; `url` and `sign_in` warnings instead of errors (the brief:
+  `sign_in` is required with `qa`). Tests, failing first: `TestStagingQAKeysAreValidated`,
+  `TestStagingQAIsOffUntilQAURLAndSignInAreSet` and `TestTheSignInCommandExpandsItsHome` in internal/config (no such
+  keys), `TestStartBrowserFindsALinuxChromeOnThePath` in internal/factory (no Chrome found off the Mac's paths).
+
+- **The QA-only fix (stagingqa slice 1, 2026-11-28).** After the publish the fixer is the PR's writer, so the bugs
+  staging QA finds go to the PR's fixer, as a fix loop whose first cycle fixes them alone, a mirror of the CI fix's
+  CI-only mode (`fix_qa.go`). `queueQAFix` refuses as every fix ask does (`fixWorkAskable`: a PR magnum fixes, a fixer
+  of a kind off the PR's work, which names the Codex flag, a loop at work), and when the fix lane is off or the daemon
+  drains; else it keeps the ask in `qa-fix.json` in the PR work's folder with the bugs file under `qa/<head>/`, and
+  queues the first cycle at the head QA walked. Its start needs no finding of magnum's (`fixStartable`'s `isQA`: the
+  head QA walked was likely reviewed clean), only that head: a head that moved drops it, as any first cycle. The
+  loop's record takes the ask (`QAHead`, `QAEnv`, `QABugs`) and drops it; the first turn gets `qa-bugs.json` beside
+  its report (a turn that cannot have it gets no prompt) and the fix prompt's QA-only mode (`prompts/fix.md`,
+  `agents.FixPromptInput.QAOnly`, `runtime.FixerStart.QA`): the bugs file as data, the env named, a failing spec first
+  where one can show the bug, a decline under Needs you with its reason and risk (which ends the loop held for you),
+  no reply, and the plain push line, so magnum's forced re-review follows; its local review runs as for any fix
+  cycle (a CI fix's skips it: its push answers a red check, this one changes code a reviewer reads). Rejected: a new
+  fixer role or agent for QA fixes (the PR's fixer has the checkout, the identity and the push); `--ci`'s push
+  (a QA fix may well change a workflow file's neighbours, and CI config is not its concern); handing magnum's review
+  findings in the same turn (one cause per first cycle, as the CI fix). Tests, failing first:
+  `TestTheQAOnlyFixPromptNamesTheBugsFile` in internal/agents (no QA-only mode), `TestAQAFixStartsInQAOnlyModeWithItsBugsFile`,
+  `TestACodexOffPRGetsNoCodexQAFix` and `TestAQAFixWhoseHeadMovedIsDropped` in internal/factory (no queueQAFix).
+
+- **Staging QA, slice 1 (stagingqa, 2026-11-28).** The operator's design (decisions of 2026-11-26: magnum's walker in a
+  staging mode, a settled head, a QA account per env signed in outside panes, data only through the UI) and its
+  answer of 2026-11-27 (open internet, app login only), slice 1: the factory walks a published task's PR on each env
+  whose QA is on (`staging_qa.go`), in the config's order, and deploys nothing: no staging deploy request is written
+  (the operator's `E` and `y`, or anyone's deploy, put the head there). Order: an env with `after` waits until QA on
+  that env passed, was accepted or skipped at the head, whatever its own state, so bastion waits for void even while
+  void records no deployment (the live fact of 2026-11-27); the wait says so in plain words (`waits for QA on void
+  (QA on void waits: void has recorded no deployment of a1b2c3d yet; void has recorded no deployment since Nov 20
+  09:14); skipping void lets it go on`), and `--skip` on void is the one key that lets bastion go on: the operator's
+  design reads "void, then bastion", and `after` is the config's own word for it, so the factory never decides by
+  itself to skip an env; going on without void after a bound would be a decision of his. The trigger (each
+  condition the env's wait): the PR open, no fix loop at work (magnum's row or the factory's PR work), CI green,
+  magnum's review of the head clean, its row not needing you, the head itself in the env's newest successful
+  deployment (none or outdated: the move `E deploys it`), the env's `settle` past that deployment, one walk per env
+  across tasks and one per task, and the launch holds. A head pushed but not deployed 90 minutes after its push
+  raises one alert per head while the wait goes on. The walk: the factory's own headless Chrome
+  (`Copies.StartBrowser`, a copy name of its own per task and env, its profile in the run's folder), the env's
+  `sign_in` run off the loop outside any pane (`staging_qa_signin.go`: argv, no shell, the browser's DevTools
+  address, the env's URL and name in `MAGNUM_STAGING_*`, its output in a 0600 file of the daemon's state outside
+  every task's folder, never read back; a wait, an event or an alert names its exit status alone, and an error
+  names no path), then the staging walker (`fx-qa-staging`, Claude, `factory-qa-staging.md`) asked beside the
+  task's liaison (`Runtime.Ask`, in the task's folder: no copy is claimed), its denied tools the role's (every MCP
+  tool, Claude in Chrome, `security` and `secret-tool` bare and by path) widened per walk by the env's `sign_in`
+  program by its path and its name, `Read` and `Edit` of its file, and `Read` of the sign-in's output folder. Its
+  verdict is the local walker's plus `rows` (one per acceptance check: PASS, FAIL or BLOCKED with `harness` or
+  `app`) and a `summary` the factory reads and never trusts; every probe must be the run's, on the env's host over
+  https (`qaWant.Host`); a refused verdict gets one nudge in the walker's conversation (`Runtime.AskAgain`), then
+  needs you; a walk is capped at 50 minutes. The factory decides (`judgeWalk`): a FAIL row, a defect of P1 or P2 or
+  of a blocking class, and `server_error` (new, P1, blocking: a page's status of 500 or more, or a console line of a
+  5xx response; staging only, as `detectServerError`) are bugs, in `qa-bugs.json` beside the verdict, handed to the
+  fixer as a QA-only fix (the part before), at most 2 per env and task, a third time needing you; a refused hand
+  (the fix lane off, a PR magnum fixes, a Codex flag) is said on the env with why, counts nothing, and is tried
+  again each tick. A deployment of the env during the walk (its newest successful deployment's tip or time moved)
+  disturbs the run: nothing of it is handed, the env walks once more after the new deployment settles, and a
+  second disturbed walk needs you; a disturbed walk with every row PASS and nothing that blocks still passes. A walk
+  blocked by its own harness alone walks once more with its verdict as notes (`.StagingNotes`), then needs you; an
+  app-blocked check needs you at once. `magnum factory retry <task> --staging <env>` walks again, `--accept-qa`
+  accepts at the head (a new head blocks again), `--skip` skips the env for the task (a new request field on the
+  retry: an older daemon refuses the unknown field). A new head makes the env's last verdict stale (`stale: passed
+  at a1b2c3d; …`). Everything is in `staging-qa.json` in the task's folder: a walk the daemon's stop cut
+  (`stopStagingWalks`, on the drain) or a crash left is interrupted, uncounted, and walked afresh, so a drain does
+  not wait for a 50-minute walk. The screen: the env's staging cell shows its QA (`QA`, `QA ✓`, `QA ✗ 2`, `QA …`,
+  `QA –`, `QA !`, `QA accepted`), the task card one STAGING QA line per env with why; rows stay one line.
+  Not built in slice 1, said so: the factory's own deploy (slice 2), a verdict carried across a head that changes
+  nothing user-facing, the diff as a file (the walker gets the PR's files), access headers (none are needed), a
+  QA site's cleanup, the repair budget of 4, the screen's `A`, `S`, `r` and `e` keys (the retry flags are the
+  words), and the home row's QA wait before "merge is yours". Rejected: the walker in a stage of the published
+  task (the stage machinery moves a task to NEEDS YOU and owns a copy; a published task has neither); the sign-in
+  on the loop (up to 3 minutes); the sign-in's secret read by magnum and typed by the factory into the page (a
+  login form is the app's to know, and the secret would pass through magnum); a walk registered as work a drain
+  waits for (50 minutes of drain). Tests, failing first (no staging QA on the base): in internal/factory
+  `TestStagingQAStartsOnlyOnALiveSettledHead`, `TestStagingQAWaitsForTheSettle`, `TestStagingQANeverWalksAnOutdatedHead`,
+  `TestTheFactoryWritesNoStagingDeployInSlice1`, `TestTheStagingWalkerCannotRunSecurity`,
+  `TestSignInRunsOutsideAPaneAndLogsNoOutput` (a real `/bin/sh` script printing a fake secret),
+  `TestStagingVerdictCountsRowsNotTheSummary`, `TestStagingVerdictRefusesAPageOffTheEnvsHost`, `TestAServerErrorIsCritical`,
+  `TestADeploymentDuringTheWalkDisturbsTheRun`, `TestHarnessOnlyBlocksWalkOnceMore`, `TestAppBugsGoToAQAOnlyFixCycle`,
+  `TestAcceptBindsToTheHead`, `TestSkipEndsTheEnv`, `TestANewHeadMakesTheVerdictStale`, `TestStagingQASurvivesARestart`,
+  `TestOneWalkPerEnvAtATime`, `TestNoQAWithoutTheEnvsQAKey` and `TestTheScreenShowsEachEnvsQAInOneLine`;
+  `TestAskAgainNudgesTheLiveAskedSessionAlone` in internal/factory/runtime; `TestStagingQAShowsInOneCellAndOneLinePerEnv`
+  in internal/tui; `TestFactoryRetryStagingSendsYourWordOnTheEnvsQA` in internal/cli.
+
+- **Staging QA, fix round 1: the config of today loads, and three fences (stagingqa-fix1, 2026-11-28).** The operator's
+  live config sets `qa` on two staging envs with neither `url` nor `sign_in` (the key predates slice 1), and slice 1
+  refused it, so neither daemon would have started on the install; nobody edits his config.toml for an install. So a
+  `qa` missing `url`, `sign_in` or both is no error: the config loads, QA is off on that env (`QAOn` already needed
+  all three), and `Config.StagingQAOff` gives one line per env naming what is missing (`staging QA is off on void:
+  set url and sign_in to turn it on`, `… set sign_in …`, `… set url …`), which `magnum config` and `magnum doctor`
+  print as warnings (`factoryWarnings`) and the factory daemon logs once at its start (`startup`). A value that is
+  set must be valid, now with or without `qa` (an http url, a local host, credentials, a query or a fragment, a
+  relative `sign_in` program, a `settle` out of bounds, `data` of two lines refuse): those are keys only he writes
+  when he turns QA on, and an install runs `magnum config` before any restart. This supersedes the slice 1 entry's
+  "`magnum config` refuses `qa` without the other two" and its note for the operator. The fences: the walker's pane
+  gets its browser in its env as the local walker's does (`AGENT_BROWSER_CDP`, its own `AGENT_BROWSER_SESSION`,
+  `BROWSER=true`: `Runtime.AskIn`, Ask with env added to the pane), so a command without `--cdp` reaches the
+  signed-in browser and no other; its PATH starts with shims of its own (`factory-shims/staging-walker`, kept apart
+  from the copies' servers' shims, put first again before each Bash command by its `CLAUDE_ENV_FILE`) whose
+  `security` and `secret-tool` exit 1 with one line of words and print nothing of the real tool's, beside the same
+  `open` and `osascript`; this is defence in depth, not a wall (a path the deny rules do not name, a copy of the tool,
+  an interpreter with a PATH of its own are past both, and the operator accepted that panes may read local secrets).
+  A sign-in's output goes when its walk ends, however it ends (`dropSignIn` in `endRun`: passed, failed, disturbed,
+  cut), and the factory's start sweeps the ones a crash left (`sweepSignIns`). `server_error` stays a blocking class
+  in local QA too, as slice 1 made it: a 5xx is a bug wherever a walker meets it. README says what `qa` means now: it
+  turns staging QA on (with `url` and `sign_in`) and names the skill the walker reads for page conventions and test
+  data only. Tests, failing first: `TestTheConfigOfTodayLoadsWithStagingQAOff` (the config.toml shape of today, loaded
+  from a file) and `TestAQAKeyWithoutURLOrSignInLoadsWithQAOff` (each missing key named; mutant: slice 1's refusal)
+  and the reworked `TestStagingQAKeysAreValidated` (a set http url refuses with or without `qa`) in internal/config;
+  `TestTheStagingWalkersPaneCarriesItsBrowserAndTheShims` (mutants: the env cut, the shims cut),
+  `TestTheSignInOutputGoesWhenItsWalkEnds` and `TestTheFactorysStartSweepsTheSignInOutputsACrashLeft` (mutant: no
+  removal) and `TestTheFactoryLogsStagingQAOffOnceAtItsStart` in internal/factory; `TestAskInStartsTheRolesPaneWithItsEnv`
+  in internal/factory/runtime (mutant: the env not added to the pane).
+- **Staging QA, fix round 2: walks end with their task, page-less passes, the caps over a head (stagingqa-fix2,
+  2026-11-28).** The review of fix round 1 found a walk orphaned when its task left published (its PR merged, the
+  task stopped or let go): it stayed in the daemon's memory, its Chrome ran on, and every other task's QA on that env
+  waited until a restart. So each pass first ends the walks whose task, read again from the registry (the tick's
+  task list predates its own moves), is no longer published, or whose env's QA is off now (`endLeftWalks`, `cutWalk`):
+  interrupted with cut `task`, counted toward nothing, the record written, the walker parked, the browser stopped, the
+  sign-in's output gone, and the env free in the same pass; the pass skips those tasks, and `beginWalk` reads the
+  task's state again before it starts a walk. The design says an env without `qa` counts as skipped, but an env
+  `after` one with QA off (today's `qa` alone) waited for good, and the skip was refused: now that env goes on, and its
+  record's `note` and card line say `void has QA off: bastion goes on without it`. A staging verdict needs at least one
+  page and one row, and a PASS or FAIL row names one of its pages (a BLOCKED row may name none): a page-less pass
+  skipped the host, 5xx and page checks, and local QA already calls zero pages unavailable; a task without
+  `acceptance.json` writes a row per change it walked (the prompt says so). A check with no row stays a refusal with
+  the nudge, never a FAIL handed to the fixer: the walker left it out, the app did not fail it. The walks again cap
+  over all of a head's runs, counted from your last retry: one after a harness run and one after a disturbed run,
+  then you (the previous run's `again` alone let them alternate for ever). Cut walks still count toward nothing, but
+  2 cut by a crash or a stop at one head need you (`stagingCutMax`), so a crash loop ends. The sign-in's output goes
+  the moment the sign-in exits 0, before the walker is asked (the deny rules stop the Read tool, not `cat`), and a
+  failed one's after its walk's record is written (`signInDrops`, `dropEndedSignIns`); README warns that a `set -x`
+  wrapper traces its secret into that file. A walk never reuses a live walker session (its pane env would name a
+  stopped browser, its deny rules another walk's, and it gets no prompt): the ask parks the role's live session first
+  (`EndAsk`), and one it cannot park ends the walk needing you (`you are in the walker's pane` for
+  `agents.ErrHumanActive`). The drain's order is made safe rather than moved: each walk's sign-in and ask run on a
+  context of their own, and `cutWalk` cancels it and waits for the goroutine (up to 10 seconds) before it parks the
+  walker, so `stopStagingWalks` can keep running before `stopBackground`; an ask that outlives that wait leaves at most
+  a live session, which the next walk's park ends. The config refuses an `fx-qa-staging` that is not a Claude role, or
+  a `codex_fallback` for it, as the answerer's check does: its fences are Claude's flags. From the review's notes: a
+  5xx page is one bug, its `server_error` (P1) kept and the page's `error_page` (the factory's or the walker's) folded
+  in, since the class that names the 5xx is the one the disturbed rule and the fixer read; a disturbed walk that
+  passed stands while its head is still in the env's tip and walks again otherwise (the design's walk again, kept for
+  the case where it matters: a redeploy that still holds the head shows the walker the head); and a QA fix the fix
+  lane drops before its loop begins (`dropQueued`, `dropStart`, through `qaFixDropped` and `markQAFixDropped`, not your
+  stop and not the loop's begin) counts toward none of the 2, and is not handed again by itself (the drop's cause may
+  stand: a hand each tick would be dropped each tick): the env needs you, naming the drop. Tests, each with its
+  mutant: `TestAWalkEndsWhenItsTaskLeavesPublished` (no end), `TestAnEnvAfterOneWithQAOffGoesOn` (slice 1's clears),
+  `TestAStagingVerdictWithNoPageIsNoPass` (the page rule cut), `TestTheWalksAgainHoldOverAllOfAHeadsRuns` (the
+  previous run's check), `TestTheSignInOutputIsGoneOnceTheWalkerIsAsked` (removal only at the walk's end),
+  `TestALatestEnvWhoseTipHoldsAnOlderHeadIsNotWalked`, `TestARedeployOfTheSameTipDuringTheWalkDisturbsIt`,
+  `TestAWalkWithNoVerdictEndsAtItsCap`, `TestAnAcceptanceCheckWithNoRowIsNeverAPass`, `TestOneWalkPerTaskAtATime`,
+  `TestMagnumsRowNeedingYouHoldsTheWalk` and `TestAWalkerOfAKindOffTheTaskIsRefused` (the review's M1, M2, M4 to M7 and
+  M10), `TestAWalkNeverReusesALiveWalkerSession` (today's reuse), `TestADrainEndsTheWalkersAskBeforeItParksIt` (the
+  cut's wait cut), `TestTwoCutWalksAtAHeadNeedYou` (no cap), `TestADisturbedPassStandsOnlyWhileItsHeadIsInTheTip`
+  (every disturbed pass stands), `TestAQAFixDroppedAtItsStartCountsTowardNone` (dropped fixes counted), the reworked
+  `TestAServerErrorIsCritical` (the error_page kept) and `TestAQAFixWhoseHeadMovedIsDropped` (the drop unmarked) in
+  internal/factory; `TestTheStagingWalkerRunsOnClaudeAlone` (no kind check) in internal/config.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

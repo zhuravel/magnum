@@ -102,6 +102,12 @@ type RetryPayload struct {
 	// at once with the states flagged, and the PR body names each as
 	// accepted by you.
 	AcceptQA bool
+	// Staging is a staging env of a published task's PR (staging_qa.go):
+	// the retry walks staging QA there again, with AcceptQA accepts the bugs
+	// its newest walk found at its head (a new head blocks them again), and
+	// with Skip ends it skipped. "" for a retry of the task's stage.
+	Staging string `json:",omitempty"`
+	Skip    bool   `json:",omitempty"`
 }
 
 // TalkPayload is a ReqTalk: you want to talk with the liaison of task
@@ -519,6 +525,12 @@ func (e *Engine) letGo(ctx context.Context, p LetGoPayload) (string, error) {
 // to write still lets the task go on, and the answer says so
 // (retryUnrecorded).
 func (e *Engine) retryTask(ctx context.Context, p RetryPayload) (string, error) {
+	if p.Staging != "" { // staging_qa.go: your word on a published task's staging QA
+		return e.stagingQAAction(ctx, p)
+	}
+	if p.Skip {
+		return "", errors.New("--skip skips a staging env's QA: name it with --staging")
+	}
 	t, err := e.reg.TaskByID(ctx, p.TaskID)
 	if err != nil {
 		return "", err

@@ -15,10 +15,11 @@ import (
 	"github.com/zhuravel/magnum/internal/fsx"
 )
 
-const factoryRetryUsage = "retry <task> [--accept-qa] [--surface cli|liaison]"
+const factoryRetryUsage = "retry <task> [--accept-qa] [--staging <env> [--accept-qa | --skip]] [--surface cli|liaison]"
 
 func newFactoryRetryCmd(c *Context) *cobra.Command {
-	var acceptQA bool
+	var acceptQA, skip bool
+	var stagingEnv string
 	var where whereFlags
 	cmd := newCommand("", factoryRetryUsage, "let a factory task that waits on you go on at its stage",
 		"Let a factory task that waits on you (NEEDS YOU) go on at its stage, as the screen's retry does: <task> is "+
@@ -48,19 +49,31 @@ func newFactoryRetryCmd(c *Context) *cobra.Command {
 			"ones QA could not check: the task goes on at once, no walk more, with them flagged on the card and in the PR body as "+
 			"accepted by you. A plain retry walks QA again: it hands a decline you did not accept to the writer once more, within "+
 			"its fix turns, and a second walk that misses only states of the acceptance checks the first missed goes on with them "+
-			"flagged, while one that misses a state of no acceptance check waits on you again. --surface liaison says the factory's "+
+			"flagged, while one that misses a state of no acceptance check waits on you again. --staging <env> is your word on "+
+			"the staging QA of a published task's PR on that env instead (an env with qa, url and sign_in set): it walks the env "+
+			"again once the PR's head is settled and live there, with --accept-qa accepts the bugs its newest walk found at its "+
+			"head (a new head blocks them again), and with --skip ends the env skipped, which lets an env after it go on. "+
+			"--surface liaison says the factory's "+
 			"liaison runs the retry for you, on your word in its chat (the default, cli, is you by hand); the factory "+
 			"records it so, as for answer and decide.",
-		func(pos []string) int { return runFactoryRetryCmd(c, acceptQA, where, pos) })
+		func(pos []string) int { return runFactoryRetryCmd(c, acceptQA, skip, stagingEnv, where, pos) })
 	cmd.Flags().BoolVar(&acceptQA, "accept-qa", false, "accept what QA left you at the task's head: the writer's declines, its fixes or declines QA did not walk again, or the states QA could not reach")
+	cmd.Flags().StringVar(&stagingEnv, "staging", "", "a staging env of the task's published PR: walk its staging QA again (with --accept-qa: accept its bugs at the head; with --skip: skip it)")
+	cmd.Flags().BoolVar(&skip, "skip", false, "with --staging: end the env's staging QA skipped")
 	cmd.Flags().StringVar(&where.surface, "surface", cliSurface, "where you give this word: "+cliSurface+" (by hand) or "+runtime.SurfaceLiaison+
 		" (the factory's liaison, which runs it for you)")
 	return cmd
 }
 
-func runFactoryRetryCmd(c *Context, acceptQA bool, where whereFlags, pos []string) int {
+func runFactoryRetryCmd(c *Context, acceptQA, skip bool, stagingEnv string, where whereFlags, pos []string) int {
 	if len(pos) != 1 {
 		return inspUsage(c, "factory retry", "which task? its id or its Jira key", factoryRetryUsage)
+	}
+	switch {
+	case skip && stagingEnv == "":
+		return inspUsage(c, "factory retry", "--skip skips a staging env's QA: name it with --staging", factoryRetryUsage)
+	case skip && acceptQA:
+		return inspUsage(c, "factory retry", "--staging takes --accept-qa or --skip, not both", factoryRetryUsage)
 	}
 	surface, _, err := where.resolve()
 	if err != nil {
@@ -84,6 +97,10 @@ func runFactoryRetryCmd(c *Context, acceptQA bool, where whereFlags, pos []strin
 		fmt.Fprintf(c.Stderr, "magnum factory retry: %v\n", err)
 		return 1
 	}
-	return sendFactoryRequest(ctx, c, reg, "factory retry", factory.ReqRetry, factory.RetryPayload{TaskID: t.ID, Surface: surface, AcceptQA: acceptQA},
-		"it lets the task go on")
+	then := "it lets the task go on"
+	if stagingEnv != "" {
+		then = "it takes your word on the env's staging QA"
+	}
+	return sendFactoryRequest(ctx, c, reg, "factory retry", factory.ReqRetry, factory.RetryPayload{TaskID: t.ID, Surface: surface, AcceptQA: acceptQA,
+		Staging: stagingEnv, Skip: skip}, then)
 }

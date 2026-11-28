@@ -864,6 +864,14 @@ func (r *Runtime) askMay(ctx context.Context, t registry.Task, role config.Role)
 // question asks the kind's planner so (recommend.go), and parks it after
 // (EndAsk).
 func (r *Runtime) Ask(ctx context.Context, t registry.Task, role config.Role, prompt string) (string, error) {
+	return r.AskIn(ctx, t, role, prompt, nil)
+}
+
+// AskIn is Ask with env added to the env of the role's pane when Ask starts
+// it (the liaison's, env's keys winning): the staging walker's pane gets
+// its browser's attachment and the factory's shims first on its PATH there
+// (staging_qa.go). A live session keeps the env its pane started with.
+func (r *Runtime) AskIn(ctx context.Context, t registry.Task, role config.Role, prompt string, env map[string]string) (string, error) {
 	r.talkMu.Lock()
 	defer r.talkMu.Unlock()
 	tl := r.talkLock(t.ID)
@@ -886,7 +894,9 @@ func (r *Runtime) Ask(ctx context.Context, t registry.Task, role config.Role, pr
 	}
 	if !live {
 		dir := r.d.Layout.FactoryTaskDir(t.ID)
-		ws, err := r.mgr.EnsureWorkspace(ctx, pr, dir, r.liaisonEnv(t), liaisonLabel(t), []config.Role{runAs})
+		paneEnv := r.liaisonEnv(t)
+		maps.Copy(paneEnv, env)
+		ws, err := r.mgr.EnsureWorkspace(ctx, pr, dir, paneEnv, liaisonLabel(t), []config.Role{runAs})
 		if err != nil {
 			return "", fmt.Errorf("ask %s of %s: %w", runAs.Name, taskKey(t), err)
 		}
@@ -906,6 +916,37 @@ func (r *Runtime) Ask(ctx context.Context, t registry.Task, role config.Role, pr
 		return pane, fmt.Errorf("ask %s of %s: its prompt: %w", runAs.Name, taskKey(t), err)
 	}
 	return pane, nil
+}
+
+// AskAgain sends text to the live session of role (as task t runs it)
+// that Ask started, as a nudge in its conversation (a staging walker's
+// verdict the factory refused: staging_qa.go): the engine's check
+// (GuardAsks) first, as Ask's; a role with no live session gets nothing and
+// the error says so. Asks and talks take turns (talkLock).
+func (r *Runtime) AskAgain(ctx context.Context, t registry.Task, role config.Role, text string) error {
+	r.talkMu.Lock()
+	defer r.talkMu.Unlock()
+	tl := r.talkLock(t.ID)
+	tl.Lock()
+	defer tl.Unlock()
+	runAs, err := r.RunsAs(t, role)
+	if err != nil {
+		return fmt.Errorf("ask %s of %s again: %w", role.Name, taskKey(t), err)
+	}
+	if err := r.askMay(ctx, t, runAs); err != nil {
+		return err
+	}
+	pr, err := liaisonRowIn(ctx, r.st, t.ID)
+	if err != nil {
+		return fmt.Errorf("ask %s of %s again: %w", runAs.Name, taskKey(t), err)
+	}
+	if _, live, err := r.liveLiaison(ctx, pr, runAs.Name); err != nil || !live {
+		return cmp.Or(err, fmt.Errorf("ask %s of %s again: it has no live session", runAs.Name, taskKey(t)))
+	}
+	if _, err := r.mgr.Prompt(ctx, pr, agents.Role(runAs.Name), store.RunNudge, text); err != nil {
+		return fmt.Errorf("ask %s of %s again: %w", runAs.Name, taskKey(t), err)
+	}
+	return nil
 }
 
 // EndAsk parks the session of role (as it runs) that Ask started for task

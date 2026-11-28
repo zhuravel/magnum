@@ -164,3 +164,60 @@ func TestACodexRefusalOfAnAskedTurnIsItsTasksRefusal(t *testing.T) {
 		t.Fatalf("the refused session %+v (%v), want it quit", s, err)
 	}
 }
+
+// AskIn starts the role's pane with the env it adds beside the liaison's
+// (the staging walker's browser and shims), its keys winning; Ask adds
+// none.
+func TestAskInStartsTheRolesPaneWithItsEnv(t *testing.T) {
+	g := newRig(t)
+	env := map[string]string{"AGENT_BROWSER_CDP": "http://127.0.0.1:9333", "PATH": "/state/factory-shims/staging-walker:/usr/bin"}
+	if _, err := g.r.AskIn(g.ctx, g.task, g.role("fx-cause"), askPrompt, env); err != nil {
+		t.Fatalf("AskIn: %v", err)
+	}
+	g.h.mu.Lock()
+	var envs []map[string]string
+	for _, c := range g.h.creates {
+		envs = append(envs, c.Env)
+	}
+	for _, s := range g.h.splits {
+		envs = append(envs, s.Env)
+	}
+	g.h.mu.Unlock()
+	if !slices.ContainsFunc(envs, func(e map[string]string) bool {
+		return e["AGENT_BROWSER_CDP"] == env["AGENT_BROWSER_CDP"] && e["PATH"] == env["PATH"] && e["MAGNUM_FACTORY_TASK"] != ""
+	}) {
+		t.Fatalf("the panes' envs %v, want the role's with the added env beside the liaison's", envs)
+	}
+}
+
+// AskAgain sends a nudge to the live session Ask started, in its
+// conversation (a staging walker's verdict the factory refused): the
+// engine's check first, and nothing for a role with no live session.
+func TestAskAgainNudgesTheLiveAskedSessionAlone(t *testing.T) {
+	g := newRig(t)
+	role := g.role("fx-cause")
+	const nudge = "The factory refused your verdict: page P1 is off the env's host. Write it again."
+	if err := g.r.AskAgain(g.ctx, g.task, role, nudge); err == nil {
+		t.Fatal("AskAgain with no session of the role went through")
+	}
+	if _, err := g.r.Ask(g.ctx, g.task, role, askPrompt); err != nil {
+		t.Fatalf("Ask: %v", err)
+	}
+	g.h.setSession(g.askAgent("fx-cause"), "sid-ask")
+	g.observe()
+	refused := errors.New("fx-cause is off for this task")
+	g.r.GuardAsks(func(context.Context, registry.Task, config.Role) error { return refused })
+	if err := g.r.AskAgain(g.ctx, g.task, role, nudge); !errors.Is(err, refused) {
+		t.Fatalf("AskAgain with the check refusing = %v, want the refusal", err)
+	}
+	g.r.GuardAsks(nil)
+	if err := g.r.AskAgain(g.ctx, g.task, role, nudge); err != nil {
+		t.Fatalf("AskAgain: %v", err)
+	}
+	if p := g.h.promptTexts(); len(p) != 2 || p[0] != askPrompt || p[1] != nudge {
+		t.Fatalf("prompts %q, want the ask's, then the nudge", p)
+	}
+	if s := g.h.startCalls(); len(s) != 1 {
+		t.Fatalf("agents started %+v, want the one Ask started", s)
+	}
+}

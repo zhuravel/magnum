@@ -105,6 +105,60 @@ func TestStartBrowserWithNoChromeNamesTheKey(t *testing.T) {
 	}
 }
 
+// On a Linux server, with no [factory] browser and no Mac's Chrome, the
+// factory starts the first Chrome or Chromium a distribution installs that
+// is on its PATH, in DefaultFactoryBrowserNames' order (google-chrome,
+// google-chrome-stable, chromium, chromium-browser), by the path the
+// lookup found, headless as on the Mac; a Mac's Chrome comes first.
+func TestStartBrowserFindsALinuxChromeOnThePath(t *testing.T) {
+	if want := []string{"google-chrome", "google-chrome-stable", "chromium", "chromium-browser"}; !slices.Equal(config.DefaultFactoryBrowserNames, want) {
+		t.Fatalf("the Linux candidates are %v, want %v", config.DefaultFactoryBrowserNames, want)
+	}
+	for _, tc := range []struct {
+		onPath map[string]string
+		want   string
+	}{
+		{map[string]string{"chromium": "/usr/bin/chromium", "chromium-browser": "/usr/bin/chromium-browser"}, "/usr/bin/chromium"},
+		{map[string]string{"chromium-browser": "/snap/bin/chromium-browser"}, "/snap/bin/chromium-browser"},
+		{map[string]string{"google-chrome-stable": "/opt/google/chrome/google-chrome-stable", "chromium": "/usr/bin/chromium"},
+			"/opt/google/chrome/google-chrome-stable"},
+		{map[string]string{"google-chrome": "/usr/bin/google-chrome", "chromium": "/usr/bin/chromium"}, "/usr/bin/google-chrome"},
+	} {
+		r := newCopiesRig(t, 1)
+		tk := r.task("PR-1")
+		c := r.claim(tk)
+		r.browserBins, r.onPath = map[string]bool{}, tc.onPath
+		for _, p := range tc.onPath {
+			r.browserBins[p] = true
+		}
+		if _, err := r.c.StartBrowser(r.ctx, c, r.runDir(tk.ID)); err != nil {
+			t.Fatalf("on the PATH %v: %v", tc.onPath, err)
+		}
+		if b := r.browsers[0]; b.Bin != tc.want || !slices.Contains(b.Args, "--headless=new") {
+			t.Errorf("on the PATH %v: started %q %v, want %s headless", tc.onPath, b.Bin, b.Args, tc.want)
+		}
+	}
+	r := newCopiesRig(t, 1) // the Mac's Chrome first
+	tk := r.task("PR-1")
+	c := r.claim(tk)
+	r.onPath = map[string]string{"chromium": "/usr/bin/chromium"}
+	r.browserBins["/usr/bin/chromium"] = true
+	if _, err := r.c.StartBrowser(r.ctx, c, r.runDir(tk.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if b := r.browsers[0]; b.Bin != config.DefaultFactoryBrowsers[0] {
+		t.Errorf("started %q, want the Mac's Chrome before the PATH's", b.Bin)
+	}
+	r = newCopiesRig(t, 1) // none: the error names both lists and the key
+	tk = r.task("PR-1")
+	c = r.claim(tk)
+	r.browserBins = nil
+	_, err := r.c.StartBrowser(r.ctx, c, r.runDir(tk.ID))
+	if err == nil || !strings.Contains(err.Error(), "chromium-browser is on the PATH") || !strings.Contains(err.Error(), "[factory] browser") {
+		t.Fatalf("StartBrowser with no Chrome anywhere = %v, want it to name the PATH's candidates and the key", err)
+	}
+}
+
 // [factory] browser, when set, is the browser started.
 func TestStartBrowserStartsTheConfiguredBrowser(t *testing.T) {
 	r := newCopiesRig(t, 1)

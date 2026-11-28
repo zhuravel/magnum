@@ -79,9 +79,13 @@ func TestFactoryDefaultsShipNoRepositoryAndNoStaging(t *testing.T) {
 	if d := Defaults().Staging.MirrorDir; d != "" {
 		t.Errorf("Defaults() sets [staging] mirror_dir %q: its default is the layout's state dir", d)
 	}
+	table := ""
 	for _, line := range uncommentedLines(t) {
-		if line == "[staging]" {
-			continue // the mirrors' table, no environment
+		if strings.HasPrefix(line, "[") {
+			table = line
+		}
+		if line == "[staging]" || table == "[[factory.role]]" {
+			continue // the mirrors' table, no environment; a role (the staging walker's) names none either
 		}
 		if strings.Contains(line, "/Volumes") {
 			t.Errorf("config.defaults.toml sets %q: a path on the operator's disks belongs in the user's config", line)
@@ -542,9 +546,10 @@ func TestAFixCopysNameAndPortAreCheckedAsACopys(t *testing.T) {
 
 func TestFactoryRejectsAStagingAfterAnUnknownName(t *testing.T) {
 	cfg := validFactoryConfig()
+	signIn := []string{"/usr/local/bin/qa-sign-in"}
 	cfg.Factory.Repos[0].Staging = []FactoryStaging{
-		{Name: "void", Branch: "staging-void", QA: "t:qa"},
-		{Name: "bastion", Branch: "staging-bastion", QA: "t:qa", After: "void"},
+		{Name: "void", Branch: "staging-void", QA: "t:qa", URL: "https://void.example.com", SignIn: signIn},
+		{Name: "bastion", Branch: "staging-bastion", QA: "t:qa", After: "void", URL: "https://bastion.example.com", SignIn: signIn},
 	}
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("an environment after a declared one is valid: %v", err)

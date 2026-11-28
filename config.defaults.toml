@@ -910,7 +910,9 @@ herdr_session = "factory"         # the herdr session of the factory's panes (`h
 # diff_pager = ""                 # the pager of the screen's d (GIT_PAGER): "" = git's own; "hunk pager" opens hunk on
                                   # the same diff, in the card's file order
 # browser = ""                    # the headless Chrome a qa stage starts for its walker: "" = the first of
-                                  # /Applications/Google Chrome.app and /Applications/Chromium.app that exists; else
+                                  # /Applications/Google Chrome.app and /Applications/Chromium.app that exists, else
+                                  # (a Linux server) the first of google-chrome, google-chrome-stable, chromium and
+                                  # chromium-browser on the PATH; else
                                   # the absolute path of its binary (~ expands). It runs with a profile of its own in
                                   # the QA run's folder, never yours, and never attaches to your running Chrome
 observe = "5s"                    # how often the factory reads its agents' panes: the turns in flight on every pass,
@@ -1171,6 +1173,21 @@ args = ["--no-chrome", "--disallowedTools=mcp__*,Bash(open:*),Bash(/usr/bin/open
                                   # kind ([kinds.claude] mcp_off)
 why = "look at the changed pages in a browser, in the states the ticket names"
 doing = "walking the pages"
+
+[[factory.role]]
+name = "fx-qa-staging"            # the staging walker: walks a published PR's head on a staging env with QA on,
+kind = "claude"                   # its acceptance checks row by row; no stage names it, staging QA starts it
+effort = "high"
+prompt = "factory-qa-staging.md"
+timeout = "50m"                   # a walk's cap
+args = ["--no-chrome", "--disallowedTools=mcp__*,Bash(open:*),Bash(/usr/bin/open:*),Bash(osascript:*),Bash(/usr/bin/osascript:*),Bash(security:*),Bash(/usr/bin/security:*),Bash(secret-tool:*),Bash(/usr/bin/secret-tool:*)"]
+                                  # the factory's Chrome alone, already signed in, and no keychain or secret store:
+                                  # each walk also denies the env's sign_in command and its file, and the sign-in's
+                                  # output, by their paths; its pane's PATH starts with shims whose security and
+                                  # secret-tool refuse (an absolute path the rules do not name, or an interpreter,
+                                  # is past both)
+why = "walk the change on a staging environment, each acceptance check a row"
+doing = "walking a staging"
 
 [[factory.role]]
 name = "fx-liaison"               # talks with you about one task; no stage names it, so no stage launches it
