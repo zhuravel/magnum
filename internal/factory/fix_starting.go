@@ -68,16 +68,20 @@ func (e *Engine) startWait(ctx context.Context, w registry.PRWork, why string) {
 // of those), a service of the machine its checkout needs is down
 // (services.go), or a hold of the factory's holds the claim (the drain, the
 // Mac's memory, a pause, a service of the machine whose answer is unknown:
-// no service is down that the words could name).
+// no service is down that the words could name). A claim the engine still
+// keeps (fixClaims) is the one err is the wait of (fixPreparing), whether
+// its goroutine runs or ended since (the next call takes its result), so it
+// is read alike: a retry's claim that answers at once, before this read,
+// still waits for what the claim before it waited on.
 func (e *Engine) claimWaitKind(w registry.PRWork, err error) string {
 	e.claimMu.Lock()
 	run, wait := e.fixClaims[w.ID], e.fixWaits[w.ID]
-	running := run != nil && !run.ended()
-	retry := running && run.waitWhat != ""
-	shellPATH := running && run.waitShellPATH || !running && wait != nil && wait.shellPATH && errors.Is(err, wait.err)
-	clone := running && (run.waitClone || run.cloning.Load() != nil)
+	claiming := run != nil
+	retry := claiming && run.waitWhat != ""
+	shellPATH := claiming && run.waitShellPATH || !claiming && wait != nil && wait.shellPATH && errors.Is(err, wait.err)
+	clone := claiming && (run.waitClone || run.cloning.Load() != nil)
 	e.claimMu.Unlock()
-	if nc, ok := errors.AsType[noCopy](err); ok && nc.clone != nil && !running {
+	if nc, ok := errors.AsType[noCopy](err); ok && nc.clone != nil && !claiming {
 		clone = true
 	}
 	h, ok := errors.AsType[heldError](err)
@@ -88,7 +92,7 @@ func (e *Engine) claimWaitKind(w registry.PRWork, err error) string {
 		return fixwork.StartWaitShellPATH
 	case clone:
 		return fixwork.StartWaitClone
-	case running && !retry:
+	case claiming && !retry:
 		return fixwork.StartWaitPreparing
 	case retry || errors.Is(err, ErrNoCopy) || ok && h.who == waitCopy:
 		return fixwork.StartWaitCheckout

@@ -36607,6 +36607,23 @@ skill versions); people add theirs to the sections before it, at the end of the 
   internal/cli;
   `TestFactoryEOnAHomeRowChoosesTheEnvsThenDeploysAfterThePlan` now wants `n`'s drop words, and
   `TestTheMenuListsFixCIAndAsksTheSameQuestion` the held plan asked again with no second plan after a click.
+- **The gate's flaky tests fail no more under load** (2026-11-28; with many builders' gates queued, at load 25 to
+  160, each failure cost a full gate's rerun, up to an hour of the lock's queue). Each one was reproduced first and
+  its cause fixed: never a skip, a retry count or an assertion looser than the behaviour.
+  - `TestALoopWaitsToStartWhileMagnumClonesItsRepository` (internal/factory) said the loop waits because "its
+    checkout is not free yet", where it waits for magnum's clone. A race in the code, not the rig's: a retry's claim
+    that answers at once (the fake's; in the daemon, one that meets magnum's clone lock again) can end between
+    `beginFixClaim` and the tick's `claimWaitKind`. That read a claim as the loop's only while its goroutine ran, so
+    a claim that had ended, its result not taken yet, fell through to the held error `fixPreparing` returned (a
+    copy's wait: `StartWaitCheckout`), and the hour's start trouble said the checkout once for good (it is said once
+    per head and cause). A first claim that ended so said the same in place of "being prepared". Now a claim the
+    engine still keeps (`fixClaims`) is the one the held error is the wait of, ended or not, and both readers,
+    `claimWaitKind` and `cloneWhat` (the words the trouble says), read it so. Test, failing first:
+    `TestAClaimThatEndedBeforeTheLoopReadsItIsStillTheLoopsWait` (the claim's goroutine ended before the read, as
+    under load, every time: a first claim, a first claim that clones, a retry after magnum's clone). Mutants:
+    `claimWaitKind` reading `run.ended()` again fails its three rows; `cloneWhat` reading it alone fails the clone's.
+    Stress, 12 runs of the test binary side by side (`-test.count=200` each): 10 of 1,200 runs failed on master's
+    code (100 each, load 11 to 25), none of 2,400 after the fix.
 
 ## Learned rules
 
