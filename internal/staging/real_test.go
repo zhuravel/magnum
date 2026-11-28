@@ -15,14 +15,26 @@ import (
 	"github.com/zhuravel/magnum/internal/execx"
 )
 
-// hermetic is an execx runner whose git reads no user or system config and
-// commits as a fixed identity.
+// hermetic is an execx runner whose git reads no user or system config,
+// commits as a fixed identity and runs no automatic maintenance: a
+// commit, a merge or a fetch of the rig's would start `git maintenance run
+// --auto --detach`, whose daemon holds the command's stdout and stderr
+// after git exits until it closes them, which a loaded machine can put off
+// past execx's WaitDelay ("exec: WaitDelay expired before I/O complete").
+// The global config that turns it off reaches the rig's own commands
+// alone: the code's set GIT_CONFIG_GLOBAL=/dev/null, and run any
+// maintenance in the foreground (gitOptions).
 func hermetic(t *testing.T) *execx.Real {
 	t.Helper()
+	home := t.TempDir()
+	global := filepath.Join(home, ".gitconfig")
+	if err := os.WriteFile(global, []byte("[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	return &execx.Real{BaseEnv: []string{
 		"PATH=" + os.Getenv("PATH"),
-		"HOME=" + t.TempDir(),
-		"GIT_CONFIG_GLOBAL=/dev/null",
+		"HOME=" + home,
+		"GIT_CONFIG_GLOBAL=" + global,
 		"GIT_CONFIG_SYSTEM=/dev/null",
 		"GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.com",
 		"GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.com",

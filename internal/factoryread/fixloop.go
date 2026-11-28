@@ -399,8 +399,14 @@ func readFixLoops(ctx context.Context, l paths.Layout, prs []PR) (*FixLoops, err
 	return out, nil
 }
 
+// querier is what tableColumns reads with: the registry, or a read's
+// transaction.
+type querier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
 // tableColumns are the columns of table in db (its PRAGMA table_info).
-func tableColumns(ctx context.Context, db *sql.DB, table string) (map[string]bool, error) {
+func tableColumns(ctx context.Context, db querier, table string) (map[string]bool, error) {
 	rows, err := db.QueryContext(ctx, "SELECT name FROM pragma_table_info(?)", table)
 	if err != nil {
 		return nil, err

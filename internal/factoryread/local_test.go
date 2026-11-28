@@ -7,8 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/zhuravel/magnum/internal/factory/registry"
 )
 
 func localTask(id string) string {
@@ -246,5 +249,72 @@ func TestTaskCodexReadsTheFactorysCodexMarkAndThePublishedPR(t *testing.T) {
 	}
 	if _, _, err := TaskCodex(ctx, filepath.Join(t.TempDir(), "factory.db"), 1); !errors.Is(err, ErrNoRegistry) {
 		t.Errorf("no registry: %v, want ErrNoRegistry", err)
+	}
+}
+
+// pastAnswered are task 1's answers from the operator's past answers, citing task 2's answer (question
+// 20): question 21, which the answerer answered "Up" at 08:20 and the operator overrode with "Down" at
+// 09:30, and question 22, which the answerer answered "Up" at 08:25 and nobody overrode.
+func pastAnswered() []string {
+	upDown := `[{"label":"Up","means":"round up"},{"label":"Down","means":"round down"}]`
+	return []string{localTask("1"), localTask("2"), startedCycle("1", "1", opened, "2026-11-05T09:00:00Z"),
+		`INSERT INTO questions (id, task_id, revision, idx, text, options_json, recommended, answer, state, raised_by, asked_at, answered_at,
+			took_recommendation) VALUES (20, 2, 1, 0, 'Round the points up?', '` + upDown + `', 0, 'Up', 'answered', 'fx-judge',
+			'2026-11-04T08:00:00Z', '2026-11-04T08:10:00Z', 1)`,
+		`INSERT INTO questions (id, task_id, revision, idx, text, options_json, recommended, answer, state, raised_by, asked_at, answered_at,
+			took_recommendation, answered_by, cite_id) VALUES (21, 1, 1, 0, 'Round the points down?', '` + upDown + `', 0, 'Down', 'answered',
+			'fx-judge', '2026-11-05T08:00:00Z', '2026-11-05T09:30:00Z', 0, '', 20)`,
+		`INSERT INTO question_answers (question_id, answer, answered_by, at) VALUES (21, 'Up', 'past', '2026-11-05T08:20:00Z')`,
+		`INSERT INTO question_answers (question_id, answer, answered_by, at) VALUES (21, 'Down', '', '2026-11-05T09:30:00Z')`,
+		`INSERT INTO questions (id, task_id, revision, idx, text, options_json, recommended, answer, state, raised_by, asked_at, answered_at,
+			took_recommendation, answered_by, cite_id) VALUES (22, 1, 1, 1, 'Round the bonus up?', '` + upDown + `', 0, 'Up', 'answered',
+			'fx-judge', '2026-11-05T08:00:00Z', '2026-11-05T08:25:00Z', 1, 'past', 20)`,
+		`INSERT INTO question_answers (question_id, answer, answered_by, at) VALUES (22, 'Up', 'past', '2026-11-05T08:25:00Z')`}
+}
+
+// An answer the factory's answerer gave from the operator's past answers reads as the answerer's, with
+// its cite, as it stood at a time: the answers a round read before the operator's override say the
+// factory answered it from his answer, never that it is his word, and after the override it is his.
+func TestLocalReviewTellsTheAnswerersAnswersFromTheOperators(t *testing.T) {
+	got, err := LocalReview(context.Background(), fixture(t, pastAnswered()...), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Questions) != 2 || got.Questions[0].CiteID != 20 || got.Questions[0].AnsweredBy != "" || got.Questions[1].AnsweredBy != "past" ||
+		got.Questions[1].CiteID != 20 || len(got.Questions[0].History) != 2 || got.Questions[0].History[0].By != "past" {
+		t.Fatalf("questions %+v, want both with their cite, the overridden one yours now with the answerer's answer in its history", got.Questions)
+	}
+	const fromPast = "The factory answered it from the operator's answer"
+	before, _ := got.AnswersAt(time.Date(2026, 11, 5, 9, 0, 0, 0, time.UTC))
+	if len(before) != 2 || !before[0].FromPast() || before[0].Answer != "Up" || !before[1].FromPast() {
+		t.Fatalf("answers at the round's start %+v, want both the answerer's", before)
+	}
+	if md := registry.AnswersMarkdown(before); strings.Count(md, fromPast) != 2 || strings.Contains(md, "The answer is the recommended option.") {
+		t.Errorf("answers.md at the round's start:\n%s\nwant both answers named the answerer's, neither the operator's", md)
+	}
+	after, _ := got.AnswersAt(time.Date(2026, 11, 5, 11, 0, 0, 0, time.UTC))
+	if len(after) != 2 || after[0].FromPast() || !after[0].Overridden() || after[0].Answer != "Down" || after[0].TookRecommendation || !after[1].FromPast() {
+		t.Fatalf("answers after the override %+v, want the first yours (overridden), the second still the answerer's", after)
+	}
+	md := registry.AnswersMarkdown(after)
+	if strings.Count(md, fromPast) != 1 || !strings.Contains(md, `The answer is another option than the recommended one, "Up".`) {
+		t.Errorf("answers.md after the override:\n%s\nwant the override yours and the other answer the answerer's", md)
+	}
+}
+
+// A factory registry from before the factory kept who gave an answer (migration 0012: no answered_by or
+// cite_id) still reads: every answer is the operator's, with no cite.
+func TestLocalReviewReadsARegistryThatKeepsNoAnswerer(t *testing.T) {
+	stmts := []string{localTask("1"), startedCycle("1", "1", opened, "2026-11-05T09:00:00Z"),
+		`ALTER TABLE questions DROP COLUMN answered_by`, `ALTER TABLE questions DROP COLUMN cite_id`,
+		`ALTER TABLE question_answers DROP COLUMN answered_by`}
+	stmts = append(stmts, answeredWith("11", "1", "1", "0", "Round the points down?", "[]", "-1", false, [2]string{"no", "2026-11-05T08:40:00Z"})...)
+	got, err := LocalReview(context.Background(), fixture(t, stmts...), 1)
+	if err != nil {
+		t.Fatalf("a registry before migration 0012: %v", err)
+	}
+	if len(got.Questions) != 1 || got.Questions[0].AnsweredBy != "" || got.Questions[0].CiteID != 0 || len(got.Questions[0].History) != 1 ||
+		got.Questions[0].History[0].By != "" {
+		t.Fatalf("questions %+v, want the one answer yours, with no cite", got.Questions)
 	}
 }
