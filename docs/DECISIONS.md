@@ -36607,6 +36607,14 @@ skill versions); people add theirs to the sections before it, at the end of the 
   internal/cli;
   `TestFactoryEOnAHomeRowChoosesTheEnvsThenDeploysAfterThePlan` now wants `n`'s drop words, and
   `TestTheMenuListsFixCIAndAsksTheSameQuestion` the held plan asked again with no second plan after a click.
+- **Past answers after their review: the ready card's `o` keeps its card** (2026-11-28, the review of past answers'
+  slice 1, its eight P3s, and a bug another review found on master).
+  - *The ready card's `o`.* On a ready card that lists ANSWERED FOR YOU, `o` opened the card of those answers, which
+    closed at the screen's next refresh, about 3 seconds later, with `<task> no longer waits on that card`:
+    `cardGone` checked the task's question card, and a ready task has none. It now checks the card the view draws
+    (`questionSrc`: there, the ready card's answers from your past answers), so the card stays until the override's
+    answer or esc takes you back to the ready card, and it leaves once the factory lists none of them. Test, failing
+    first: `TestThePastCardOfAReadyCardStaysAcrossRefreshes` in internal/tui (mutant: today's check).
 
 ## Learned rules
 
