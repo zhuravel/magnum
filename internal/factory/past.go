@@ -4,13 +4,17 @@ package factory
 // [factory] past_answers; DECISIONS "A factory question your past answers
 // decide is answered from them"). At the no_open_questions gate, before a
 // batch's questions reach you, one short turn of the answerer
-// (config.FactoryAnswererRole: a Claude role with Read and Write alone,
-// never a Codex fallback) runs through Runtime.Ask in the task's folder,
-// never the copy, and reads the two files the factory writes there: the
-// batch's questions it may answer (past-questions.json) and your past
-// answers it may cite (past-answers.json, 0600, under the state directory,
-// never in the repository). It writes past-decisions.json. Once the turn
-// ended, the three files are removed from the folder (dropPastFiles).
+// (config.FactoryAnswererRole: a Claude role, never a Codex fallback) runs
+// through Runtime.Ask in the task's folder, never the copy, and is given the
+// two files the factory writes there: the batch's questions it may answer
+// (past-questions.json) and your past answers it may cite
+// (past-answers.json, 0600, under the state directory, never in the
+// repository). It writes past-decisions.json. Once the turn ended, the
+// three files are removed from the folder (dropPastFiles). Its tools are
+// Read and Write alone (no shell, web or MCP tool), but they reach any path
+// (its session skips permission prompts, as every role's does): only its
+// prompt keeps it to those files, and what keeps a wrong answer out is the
+// bar in Go (pastBar), against the corpus read again from the registry.
 //
 // The corpus (pastCorpus) is every answer you gave in the factory, any
 // repository, the newest per question, answered at most pastWindow ago,

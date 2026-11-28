@@ -36671,6 +36671,17 @@ skill versions); people add theirs to the sections before it, at the end of the 
     answer as yours, never an error. Tests, failing first: `TestLocalReviewTellsTheAnswerersAnswersFromTheOperators`
     (mutant: today's columns) and `TestLocalReviewReadsARegistryThatKeepsNoAnswerer` (mutant: the columns selected
     without the check) in internal/factoryread.
+  - *What confines the answerer, said plainly* (finding 8). The README, the role's comments, `FactoryAnswererRole`'s
+    doc and `past.go` said it "reads two files and no other"; nothing enforces that. Its tools are Read and Write
+    alone (`--tools Read,Write`: no shell, no web, no MCP tool), but its session skips permission prompts, as every
+    role's does, so they reach any path your account can. The words now say what confines it (the two tools, its
+    prompt's three files, the task's folder as its working directory, and the bar in Go, which takes no answer it
+    cannot match word for word to the question and to the corpus read again from the registry) and what does not
+    (nothing holds its Read and Write to those files; its folder is no sandbox). `factory-answer.md` tells it the
+    same: its tools reach any path, and only the prompt keeps it to its three files. Not new exposure: the other
+    roles have a shell. Rejected: Claude permission deny rules for the role (a second configuration of Claude per
+    role, for a reach the shell roles have anyway; the bar is what keeps a wrong answer out). Words only, besides the
+    prompt's sentence.
 
 ## Learned rules
 

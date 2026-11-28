@@ -6411,10 +6411,14 @@ names the answer, so the review, QA, the body and the card run again on the new 
 
 Before a batch of the `no_open_questions` gate reaches you, the factory answers the questions your own past
 answers decide (`[factory] past_answers`, on by default). One short turn of the answerer (`fx-answerer`,
-`factory-answer.md`: a Claude role with Read and Write alone, never a Codex fallback, through the liaison's
-`Ask` in the task's folder, never the copy) reads two files the factory writes there and no other: the batch's
-questions (`past-questions.json`) and your past answers it may cite (`past-answers.json`, mode 0600, under the
-state directory, never in a repository). Those are every answer you gave in the factory, any repository, the
+`factory-answer.md`: a Claude role, never a Codex fallback, through the liaison's `Ask` in the task's folder,
+never the copy) gets two files the factory writes there: the batch's questions (`past-questions.json`) and your
+past answers it may cite (`past-answers.json`, mode 0600, under the state directory, never in a repository).
+What confines it: its tools are Read and Write alone (`--tools Read,Write`: no shell, no web, no MCP tool), its
+prompt names those two files and the one it writes, and none of its answers stands unless the factory's check
+below matches it word for word to the question and to an answer it was given, read again from the registry. What
+does not: nothing holds its Read and Write to those files (its session skips permission prompts, as every role's
+does), so it can read any file your account can and write one; its folder is no sandbox. Those are every answer you gave in the factory, any repository, the
 newest per question, at most 90 days old, redacted: never an answer the answerer gave, a question you asked of
 someone, a voided one, one you flagged unclear, one of the never-list below, one whose answer you overrode, or
 one of another task that is never for Codex (Codex refused it). Another task's answer is there only for a
