@@ -37292,6 +37292,17 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Rows for the review's surviving mutants (P3-3): a stack merge's sure link before any unstack, markHolders and
     heldMark reading the stack requests. stack.json keeps no list of bases (P3-4): held.json links each as it is
     named. No migration, no new key.
+  - A stopped task's flagged PR marks it, and a failed stack request keeps its link (2026-11-28, the review of
+    956779fc: P1 and P3-1). The tick read magnum's flags only for the PRs of tasks that hold work, so a published
+    task stopped with its PR open never took the mark of its flagged PR, and its stack's other task ran Codex on
+    flagged code; UnmarkedTaskPRs now lists the PR of every unmarked task, in any state, and markCodexNever reaches
+    the linked task in the same call. The read is not bounded: two indexed rows of magnum's registry per PR, and a
+    bound leaving out done tasks would have to put back every one a stack names. A stack request whose completion
+    failed, handled again, is now answered done for a pair already stacked, and linkStack records each pair in the
+    registry (an effect of kind stack_link, keyed by both ids) before stack.json, which the stack requests'
+    fallback reads beside the done requests; chosen over counting failed requests whose stack.json names the pair,
+    which an unstack would drop. Rows: the two probes and a stopped task alone, the lost and the never-ending
+    answer, and the four survivors' rows (M7b, M10, M11, M13). No migration, no new key.
 
 ## Learned rules
 
