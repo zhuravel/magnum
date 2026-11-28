@@ -9908,6 +9908,10 @@ const EventSharedFailure = "agents.shared_failure"
     within sharedFailureQuiet: the PRs, the roles and the line (data last_line,
     prs, roles); its subject is tool:<kind> when the roles share one agent kind.
 
+const ExpireMessage = "expired: queued while no daemon ran"
+    ExpireMessage is the result of a request expireRequests fails: nothing ran
+    it, and no daemon refused it (the screens say it expired).
+
 const FixModeCI = fixwork.FixModeCI
     FixModeCI is the mode of a fix request and loop that fixes the PR's failed
     required CI (FixPayload.Mode, FixState.Mode).
@@ -10077,6 +10081,14 @@ const StagingResolverWords = "the resolver merges it first (at most 2 tries)"
 const StagingStallAfter = 24 * time.Hour
     StagingStallAfter is how old an env's newest deployment may be while its
     branch takes pushes before the env is stalled (StagingEnvRead.Stalled).
+
+const StagingStallGrace = 2 * staging.ConfirmAfterCI
+    StagingStallGrace is how long after the first push since an env's newest
+    deployment the env may still record none before it is stalled: twice the
+    deploy's confirm bound (staging.ConfirmAfterCI, 50 minutes), since Jenkins
+    waits up to that long for ci.yml and the confirm step then waits as long
+    again for the deployment. A deploy on its normal path records its deployment
+    within it, so it never reads as stalled meanwhile.
 
 const WhiteboardCommand = "whiteboard"
     WhiteboardCommand is the Whiteboard CLI magnum runs: `whiteboard` on PATH
@@ -13233,23 +13245,26 @@ func StagingShown(rec StagingRecord, ok bool, envs []staging.Env, head string, l
     now, so the record no longer follows staging.
 
 type StagingEnvRead struct {
-	Repo       string    `json:"repo"`
-	Env        string    `json:"env"`
-	TipAt      time.Time `json:"tip_at,omitzero"`
-	DeployedAt time.Time `json:"deployed_at,omitzero"`
+	Repo        string    `json:"repo"`
+	Env         string    `json:"env"`
+	TipAt       time.Time `json:"tip_at,omitzero"`
+	DeployedAt  time.Time `json:"deployed_at,omitzero"`
+	FirstPushAt time.Time `json:"first_push_at,omitzero"`
 }
     StagingEnvRead is a staging env as KVStagingEnvs keeps it: its repository
-    and name, when its branch's tip was made (its last push, near enough)
-    and when its newest deployment was created, whatever its status (zero:
-    none listed).
+    and name, when its branch's tip was made (its last push, near enough), when
+    its newest deployment was created, whatever its status (zero: none listed),
+    and when the first push after that deployment was made (zero: none since).
 
 func ParseStagingEnvs(v string) []StagingEnvRead
     ParseStagingEnvs reads a KVStagingEnvs value; nil when it cannot be read.
 
 func (r StagingEnvRead) Stalled(now time.Time) bool
-    Stalled reports whether r's env, at now, has recorded no deployment for more
-    than StagingStallAfter while its branch took a push since: a deploy there
-    stays pushed and unconfirmed, whatever magnum does.
+    Stalled reports whether r's env, at now, has recorded no deployment for
+    more than StagingStallAfter and none since a push that is older than
+    StagingStallGrace: nothing deploys it, so a deploy there stays pushed and
+    unconfirmed, whatever magnum does. A deploy on its way (its push younger
+    than the grace) never stalls an env that was idle for long.
 
 type StagingPlanEnv struct {
 	Env        string   `json:"env"`
@@ -15473,6 +15488,11 @@ func DiffArgs(c ReadyCardFile, orderFile string) []string
 
 func DiffOrderPath(l paths.Layout, id int64) string
     DiffOrderPath is task id's DiffOrderFile in layout l.
+
+func Expired(result string) bool
+    Expired reports whether result is the answer of a request the daemon let
+    expire, older than its TTL when it came to it: nothing ran it, and no daemon
+    refused it.
 
 func Fingerprint(f evalrun.LocalFinding) string
     Fingerprint is how the factory follows a finding across rounds: its path,
@@ -19289,9 +19309,13 @@ func (r *Registry) JiraPlans(ctx context.Context) ([]JiraPlan, error)
 
 func (r *Registry) LastEnded(ctx context.Context, since time.Time, kinds ...string) (Request, bool, error)
     LastEnded is the newest request of kinds the daemon answered, done or
-    failed, at or after since (false for none): the status rule's news, read
-    typed. The requests stay few (PruneRequests), so the read without an index
-    on handled_at stays small.
+    failed, at or after since (false for none), a plan's answer left out (a dry
+    run's: a JSON line, then its words, which did nothing): the status rule's
+    news, read typed. The read scans the requests table (handled_at has no
+    index): PruneRequests drops only the screen's own focus reports and previews
+    after a day, and every other request stays for good, about one per action of
+    yours, so the scan grows with the factory's use, by hundreds of rows a year,
+    not by the screen's frames.
 
 func (r *Registry) LedgerOf(ctx context.Context, taskID int64) ([]LedgerEntry, error)
     LedgerOf returns the task's entries in the order they were written:
@@ -37555,16 +37579,19 @@ type EnvPlan struct {
     operator; "" for none.
 
 type EnvRead struct {
-	Env        Env
-	TipAt      time.Time
-	DeployedAt time.Time
-	Readable   bool
+	Env         Env
+	TipAt       time.Time
+	DeployedAt  time.Time
+	FirstPushAt time.Time
+	Readable    bool
 }
     EnvRead is an environment as the last Refresh of its repository read it:
     when its branch's tip was made (its committer time: the branch's last push,
-    near enough; zero when the window holds no commit) and when its newest
-    deployment was created, whatever its status (zero: none listed), and whether
-    its deployments are readable at all.
+    near enough; zero when the window holds no commit), when its newest
+    deployment was created, whatever its status (zero: none listed), when the
+    first push after that deployment was made (the oldest tip of the branch's
+    first-parent chain made after it; zero: none since, or no deployment),
+    and whether its deployments are readable at all.
 
 type EnvStatus struct {
 	Env         Env
@@ -42278,8 +42305,9 @@ type FactoryData struct {
 	// and previews left out: the chips say "N queued at the daemons".
 	Queued int
 	// FlashFailed says Flash is a request of yours the daemon refused or
-	// that failed: the rule draws it red, as a failure.
-	FlashFailed bool
+	// that failed: the rule draws it red, as a failure. FlashExpired says it
+	// is one the daemon let expire, which nobody refused: drawn dim.
+	FlashFailed, FlashExpired bool
 	// StalledEnvs are the staging envs that record no deployment while
 	// their branch takes pushes: home's blocker line flags each once, and
 	// ! says it.
@@ -44008,14 +44036,15 @@ type StagingSeen struct {
     .github/workflows.
 
 type StalledEnv struct {
-	Repo, Env       string
-	Since, PushedAt time.Time
+	Repo, Env                    string
+	Since, FirstPushAt, PushedAt time.Time
 }
     StalledEnv is a staging env of a repository that has recorded no GitHub
     deployment since Since, more than a day ago, while its branch took pushes
-    since, the last at PushedAt, as magnum's daemon last read it: nothing
-    deploys it (Jenkins stuck), so a deploy there stays pushed and unconfirmed,
-    whatever magnum does.
+    since, the first at FirstPushAt (longer ago than a deploy's own bound) and
+    the last at PushedAt, as magnum's daemon last read it: nothing deploys it
+    (Jenkins stuck), so a deploy there stays pushed and unconfirmed, whatever
+    magnum does.
 
 type StatusData struct {
 	Daemon    DaemonInfo

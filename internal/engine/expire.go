@@ -10,8 +10,9 @@ import (
 // a daemon starts: older ones fail instead of acting days late.
 const requestExpiry = time.Hour
 
-// expireMessage is the result of a request expireRequests fails.
-const expireMessage = "expired: queued while no daemon ran"
+// ExpireMessage is the result of a request expireRequests fails: nothing
+// ran it, and no daemon refused it (the screens say it expired).
+const ExpireMessage = "expired: queued while no daemon ran"
 
 // expireRequests fails, at startup, the pending requests older than
 // requestExpiry that no daemon ever saw: queued after the previous daemon's
@@ -27,7 +28,7 @@ func (e *Engine) expireRequests(ctx context.Context, lastTick time.Time) {
 	cutoff := e.now().Add(-requestExpiry)
 	for _, r := range reqs {
 		if r.CreatedAt.Before(cutoff) && (lastTick.IsZero() || r.CreatedAt.After(lastTick)) {
-			e.complete(ctx, r.ID, errors.New(expireMessage), "")
+			e.complete(ctx, r.ID, errors.New(ExpireMessage), "")
 		}
 	}
 }

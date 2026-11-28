@@ -66,7 +66,7 @@ func stalledEnvs(ctx context.Context, st *store.Store, cfg *config.Config, now t
 	var out []tui.StalledEnv
 	for _, r := range engine.ParseStagingEnvs(v) {
 		if r.Stalled(now) {
-			out = append(out, tui.StalledEnv{Repo: r.Repo, Env: r.Env, Since: r.DeployedAt, PushedAt: r.TipAt})
+			out = append(out, tui.StalledEnv{Repo: r.Repo, Env: r.Env, Since: r.DeployedAt, FirstPushAt: r.FirstPushAt, PushedAt: r.TipAt})
 		}
 	}
 	return out

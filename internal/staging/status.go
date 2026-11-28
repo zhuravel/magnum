@@ -170,14 +170,17 @@ func (c *Client) Status(pr PR, envs []Env) []EnvStatus {
 
 // EnvRead is an environment as the last Refresh of its repository read it:
 // when its branch's tip was made (its committer time: the branch's last
-// push, near enough; zero when the window holds no commit) and when its
+// push, near enough; zero when the window holds no commit), when its
 // newest deployment was created, whatever its status (zero: none listed),
-// and whether its deployments are readable at all.
+// when the first push after that deployment was made (the oldest tip of
+// the branch's first-parent chain made after it; zero: none since, or no
+// deployment), and whether its deployments are readable at all.
 type EnvRead struct {
-	Env        Env
-	TipAt      time.Time
-	DeployedAt time.Time
-	Readable   bool
+	Env         Env
+	TipAt       time.Time
+	DeployedAt  time.Time
+	FirstPushAt time.Time
+	Readable    bool
 }
 
 // EnvReads is each of envs, in their order, as the last Refresh of repo
@@ -206,6 +209,12 @@ func (c *Client) EnvReads(repo string, envs []Env) []EnvRead {
 			if dep.Readable && d.CreatedAt.After(r.DeployedAt) {
 				r.DeployedAt = d.CreatedAt
 			}
+		}
+		for _, tip := range e.Chain { // newest first: the last one made after the deployment is the first push since
+			if r.DeployedAt.IsZero() || !tip.At.After(r.DeployedAt) {
+				break
+			}
+			r.FirstPushAt = tip.At
 		}
 		out = append(out, r)
 	}

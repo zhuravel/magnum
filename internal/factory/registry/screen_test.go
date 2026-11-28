@@ -122,7 +122,8 @@ func TestRecentRequestsKeepEveryPendingOne(t *testing.T) {
 // The status rule's news is the newest request of the given kinds the
 // daemon answered since a time, done or failed (a late refusal is news
 // too): typed, never parsed from an event, never crowded out by newer
-// requests of other kinds, and never a pending one.
+// requests of other kinds, never a pending one, and never a plan's answer
+// (a dry run's JSON line), which did nothing.
 func TestLastEndedIsTheNewestAnsweredRequestOfItsKinds(t *testing.T) {
 	t.Parallel()
 	r, clk := openAt(t)
@@ -155,6 +156,10 @@ func TestLastEndedIsTheNewestAnsweredRequestOfItsKinds(t *testing.T) {
 	q, ok, err = r.LastEnded(ctx, t0, "start", "retry")
 	if err != nil || !ok || q.ID != retry || q.State != registry.RequestFailed || q.Result != "PR-12345 is active" {
 		t.Fatalf("LastEnded = %+v %v %v, want the refused retry", q, ok, err)
+	}
+	complete("retry", registry.RequestDone, `{"ref":"example/talkable#4602","kind":"merge_parent"}`+"\nwould merge master into the branch")
+	if q, ok, err := r.LastEnded(ctx, t0, "start", "retry"); err != nil || !ok || q.ID != retry {
+		t.Errorf("LastEnded = %+v %v %v, want the refused retry still: a plan's answer is no news", q, ok, err)
 	}
 	if _, ok, err := r.LastEnded(ctx, clk.Now(), "start", "retry"); err != nil || ok {
 		t.Errorf("LastEnded since now = %v %v, want none", ok, err)

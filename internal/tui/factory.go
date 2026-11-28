@@ -104,8 +104,9 @@ type FactoryData struct {
 	// and previews left out: the chips say "N queued at the daemons".
 	Queued int
 	// FlashFailed says Flash is a request of yours the daemon refused or
-	// that failed: the rule draws it red, as a failure.
-	FlashFailed bool
+	// that failed: the rule draws it red, as a failure. FlashExpired says it
+	// is one the daemon let expire, which nobody refused: drawn dim.
+	FlashFailed, FlashExpired bool
 	// StalledEnvs are the staging envs that record no deployment while
 	// their branch takes pushes: home's blocker line flags each once, and
 	// ! says it.
@@ -114,12 +115,13 @@ type FactoryData struct {
 
 // StalledEnv is a staging env of a repository that has recorded no GitHub
 // deployment since Since, more than a day ago, while its branch took
-// pushes since, the last at PushedAt, as magnum's daemon last read it:
+// pushes since, the first at FirstPushAt (longer ago than a deploy's own
+// bound) and the last at PushedAt, as magnum's daemon last read it:
 // nothing deploys it (Jenkins stuck), so a deploy there stays pushed and
 // unconfirmed, whatever magnum does.
 type StalledEnv struct {
-	Repo, Env       string
-	Since, PushedAt time.Time
+	Repo, Env                    string
+	Since, FirstPushAt, PushedAt time.Time
 }
 
 // FactoryAlert is one alert the factory raised: when, and what it said.
@@ -1449,7 +1451,7 @@ func (m factoryModel) homeFrame() factoryFrame {
 		wide = d.Blocking
 	}
 	f := factoryFrame{Repos: d.Repos, Rows: rows, Blocking: append(slices.Clone(d.Blocking), short...),
-		BlockingLong: append(slices.Clone(wide), long...), RuleChip: d.RuleChip, Flash: d.Flash, FlashFailed: d.FlashFailed,
+		BlockingLong: append(slices.Clone(wide), long...), RuleChip: d.RuleChip, Flash: d.Flash, FlashFailed: d.FlashFailed, FlashExpired: d.FlashExpired,
 		Decisions: d.Decisions, Next: d.Next, Digest: m.digest(), Spinner: m.anim, Cursor: -1,
 		repo: m.repo(), owner: m.owner, owners: len(owners) > 1}
 	if m.narrowed() {

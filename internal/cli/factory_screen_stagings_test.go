@@ -80,8 +80,9 @@ func TestTheFrameReadsAGaveUpDeployIntoItsRowsCell(t *testing.T) {
 	if err := st.SetKV(ctx, engine.KVStagingDeploy("e1"), rec); err != nil {
 		t.Fatal(err)
 	}
-	envs := fmt.Sprintf(`[{"repo":"example/widget","env":"void","tip_at":%q,"deployed_at":%q}]`,
-		time.Now().Add(-time.Hour).UTC().Format(time.RFC3339), time.Now().Add(-6*24*time.Hour).UTC().Format(time.RFC3339))
+	envs := fmt.Sprintf(`[{"repo":"example/widget","env":"void","tip_at":%q,"deployed_at":%q,"first_push_at":%q}]`,
+		time.Now().Add(-time.Hour).UTC().Format(time.RFC3339), time.Now().Add(-6*24*time.Hour).UTC().Format(time.RFC3339),
+		time.Now().Add(-3*time.Hour).UTC().Format(time.RFC3339))
 	if err := st.SetKV(ctx, engine.KVStagingEnvs, envs); err != nil {
 		t.Fatal(err)
 	}
@@ -115,8 +116,9 @@ func TestTheFrameReadsAGaveUpDeployIntoItsRowsCell(t *testing.T) {
 // The screen flags a staging env that has recorded no deployment for over
 // a day while its branch took pushes since, from the review daemon's
 // record of its once-a-minute staging read (engine.KVStagingEnvs), with no
-// read of GitHub of its own: an env deployed within the day, or pushed
-// before its last deployment, is not stalled.
+// read of GitHub of its own: an env deployed within the day, one pushed
+// before its last deployment, and one whose first push since is younger
+// than a deploy's own bound (a deploy on its way), are not stalled.
 func TestTheScreenFlagsAStagingEnvThatTakesPushesButNoDeployment(t *testing.T) {
 	now := time.Date(2026, 11, 26, 21, 0, 0, 0, time.UTC)
 	cfg := &config.Config{Watches: []config.Watch{{Owner: "example", Include: []string{"shop"}, Identity: "zhuravel"}},
@@ -127,16 +129,21 @@ func TestTheScreenFlagsAStagingEnvThatTakesPushesButNoDeployment(t *testing.T) {
 	if got := stalledEnvs(ctx, st, cfg, now); got != nil {
 		t.Fatalf("stalled envs %+v with no record, want none", got)
 	}
-	v := `[{"repo":"example/shop","env":"void","tip_at":"2026-11-26T20:00:00Z","deployed_at":"2026-11-20T09:00:00Z"},` +
-		`{"repo":"example/shop","env":"bart","tip_at":"2026-11-26T20:00:00Z","deployed_at":"2026-11-26T19:00:00Z"},` +
-		`{"repo":"example/shop","env":"bastion","tip_at":"2026-11-19T20:00:00Z","deployed_at":"2026-11-20T09:00:00Z"}]`
+	v := `[{"repo":"example/shop","env":"void","tip_at":"2026-11-26T20:00:00Z","deployed_at":"2026-11-20T09:00:00Z",` +
+		`"first_push_at":"2026-11-26T18:00:00Z"},` +
+		`{"repo":"example/shop","env":"bart","tip_at":"2026-11-26T20:00:00Z","deployed_at":"2026-11-26T19:00:00Z",` +
+		`"first_push_at":"2026-11-26T20:00:00Z"},` +
+		`{"repo":"example/shop","env":"bastion","tip_at":"2026-11-19T20:00:00Z","deployed_at":"2026-11-20T09:00:00Z"},` +
+		`{"repo":"example/shop","env":"nine","tip_at":"2026-11-26T20:55:00Z","deployed_at":"2026-11-20T09:00:00Z",` +
+		`"first_push_at":"2026-11-26T20:55:00Z"}]`
 	if err := st.SetKV(ctx, engine.KVStagingEnvs, v); err != nil {
 		t.Fatal(err)
 	}
 	got := stalledEnvs(ctx, st, cfg, now)
 	want := tui.StalledEnv{Repo: "example/shop", Env: "void", Since: time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC),
-		PushedAt: time.Date(2026, 11, 26, 20, 0, 0, 0, time.UTC)}
-	if len(got) != 1 || got[0].Repo != want.Repo || got[0].Env != want.Env || !got[0].Since.Equal(want.Since) || !got[0].PushedAt.Equal(want.PushedAt) {
+		FirstPushAt: time.Date(2026, 11, 26, 18, 0, 0, 0, time.UTC), PushedAt: time.Date(2026, 11, 26, 20, 0, 0, 0, time.UTC)}
+	if len(got) != 1 || got[0].Repo != want.Repo || got[0].Env != want.Env || !got[0].Since.Equal(want.Since) ||
+		!got[0].FirstPushAt.Equal(want.FirstPushAt) || !got[0].PushedAt.Equal(want.PushedAt) {
 		t.Fatalf("stalled envs %+v, want void alone: %+v", got, want)
 	}
 }

@@ -54,6 +54,19 @@ func TestALateRefusalIsRedOnTheStatusRule(t *testing.T) {
 	}
 }
 
+// The status rule says a request of yours the daemon let expire dim, with
+// no failure's mark and no tick: nothing ran it, and nobody refused it.
+func TestTheStatusRuleSaysAnExpiryDim(t *testing.T) {
+	h := testStaged(t, 200, 40)
+	h.src.change(func(d *FactoryData) { d.Flash, d.FlashExpired = "14:08 retry expired after 31m: nothing ran it", true })
+	h.press("ctrl+r")
+	rule := lineWith(t, h.m.View().Content, "retry expired")
+	if !strings.Contains(rule, h.m.st.Dim.Render("14:08 retry expired after 31m: nothing ran it")) || strings.Contains(rule, h.m.g.fail) ||
+		strings.Contains(rule, "✓") {
+		t.Errorf("the rule's expiry is not dim, or carries a failure's or a done's mark: %q", rule)
+	}
+}
+
 // A staging env that records no deployment while its branch takes pushes
 // is flagged once on home, on the title's blocker line, whatever the rows
 // (never on each row), with the day of its last deployment, and ! says what
@@ -61,8 +74,9 @@ func TestALateRefusalIsRedOnTheStatusRule(t *testing.T) {
 func TestAStalledStagingEnvIsFlaggedOnceOnHomeAndInTheLog(t *testing.T) {
 	h := testStaged(t, 200, 40)
 	since := time.Date(2026, 10, 28, 9, 0, 0, 0, time.UTC)
+	first := factoryNow.Add(-3 * time.Hour)
 	h.src.change(func(d *FactoryData) {
-		d.StalledEnvs = []StalledEnv{{Repo: "example/talkable", Env: "void", Since: since, PushedAt: factoryNow.Add(-time.Hour)}}
+		d.StalledEnvs = []StalledEnv{{Repo: "example/talkable", Env: "void", Since: since, FirstPushAt: first, PushedAt: factoryNow.Add(-time.Hour)}}
 	})
 	h.press("ctrl+r")
 	view := h.view()
@@ -72,7 +86,8 @@ func TestAStalledStagingEnvIsFlaggedOnceOnHomeAndInTheLog(t *testing.T) {
 	}
 	mustContain(t, strings.Split(view, "\n")[0], flag)
 	h.press("!")
-	mustContain(t, h.view(), "void (example/talkable): no GitHub deployment since", "nothing deploys it, so a deploy there stays pushed,")
+	mustContain(t, h.view(), "void (example/talkable): no GitHub deployment since", "the first at "+first.Format("Jan 2 15:04"),
+		"nothing deploys it")
 
 	n := testStaged(t, 100, 40)
 	n.src.change(func(d *FactoryData) {

@@ -57,6 +57,7 @@ type factoryFrame struct {
 	RuleChip               string // "1 rule to approve (L)", yellow
 	Flash                  string // the status rule's message, green
 	FlashFailed            bool   // Flash is a refusal or a failure: red
+	FlashExpired           bool   // Flash is a request that expired, refused by nobody: dim
 	Hints                  []hint // the key hints, most useful first; the last one is kept longest
 	Cursor                 int    // the selected row, an index of Rows; out of range = none
 	Spinner                int    // the frame of the working marks
@@ -1897,6 +1898,8 @@ func (p *factoryPainter) render(height int) (string, map[int64]int) {
 	case msg != "" || p.f.Flash == "":
 	case p.f.FlashFailed: // a late refusal is news too
 		msg = p.st.Err.Render(p.g.fail + " " + p.f.Flash)
+	case p.f.FlashExpired: // nothing ran it, and nobody refused it: no failure, no tick
+		msg = p.st.Dim.Render(p.f.Flash)
 	default:
 		msg = p.st.OK.Render(p.tick() + " " + p.f.Flash)
 	}

@@ -533,9 +533,10 @@ func stalledLines(envs []StalledEnv, now time.Time) (short, long []string) {
 
 // stalledWords are stalled env e's line in !, at now.
 func stalledWords(e StalledEnv, now time.Time) string {
-	return fmt.Sprintf("%s (%s): no GitHub deployment since %s, though its branch took a push since, the last at %s: nothing deploys it, "+
-		"so a deploy there stays pushed, unconfirmed", cleanText(e.Env), cleanText(e.Repo), e.Since.In(now.Location()).Format("Jan 2 15:04"),
-		e.PushedAt.In(now.Location()).Format("Jan 2 15:04"))
+	day := func(t time.Time) string { return t.In(now.Location()).Format("Jan 2 15:04") }
+	return fmt.Sprintf("%s (%s): no GitHub deployment since %s, though its branch took pushes since, the first at %s and the last at %s: "+
+		"nothing deploys it, so a deploy there stays pushed, unconfirmed", cleanText(e.Env), cleanText(e.Repo), day(e.Since),
+		day(cmp.Or(e.FirstPushAt, e.PushedAt)), day(e.PushedAt))
 }
 
 // askLogWords are a's words in !: what it asks, its state, the daemon and

@@ -204,7 +204,7 @@ func ScreenData(ctx context.Context, reg *registry.Registry, agents *store.Store
 		return d, err
 	}
 	d.Next = s.next(d.Rows)
-	if d.Flash, d.FlashFailed, err = s.flash(); err != nil {
+	if d.Flash, d.FlashFailed, d.FlashExpired, err = s.flash(); err != nil {
 		return d, err
 	}
 	if d.Alerts, err = s.alerts(); err != nil {
@@ -1652,24 +1652,30 @@ func (s *screen) next(rows []tui.FactoryRow) string {
 // PR-12345 as task 3: ..."), one it refused, late or not, as such, failed
 // true ("14:05 retry refused: PR-12345 is active"); a request the CLI
 // withdrew itself, no daemon answering its wake-up, failed and was refused
-// by nobody.
-func (s *screen) flash() (text string, failed bool, err error) {
+// by nobody; one the daemon let expire (Expired) expired, refused by nobody
+// either, expired true ("14:05 retry expired after 31m: nothing ran it"). A
+// plan's answer is no news (LastEnded leaves it out): it did nothing, and
+// its row says what became of the plan.
+func (s *screen) flash() (text string, failed, expired bool, err error) {
 	if s.reg == nil {
-		return "", false, nil
+		return "", false, false, nil
 	}
 	q, ok, err := s.reg.LastEnded(s.ctx, s.now.Add(-flashFor), flashKinds...)
 	if err != nil || !ok {
-		return "", false, err
+		return "", false, false, err
 	}
-	if q.State != registry.RequestFailed {
-		return clock(q.Handled) + " " + textx.FirstLine(q.Result), false, nil
+	noun := cmp.Or(flashNouns[q.Kind], strings.ReplaceAll(q.Kind, "_", " "))
+	switch {
+	case q.State != registry.RequestFailed:
+		return clock(q.Handled) + " " + textx.FirstLine(q.Result), false, false, nil
+	case Expired(q.Result):
+		return clock(q.Handled) + " " + noun + " " + textx.FirstLine(strings.TrimSpace(q.Result)) + ": nothing ran it", false, true, nil
 	}
 	word := "refused"
 	if strings.TrimSpace(q.Result) == WithdrawnResult {
 		word = "failed"
 	}
-	return clock(q.Handled) + " " + cmp.Or(flashNouns[q.Kind], strings.ReplaceAll(q.Kind, "_", " ")) + " " + word + ": " +
-		textx.FirstLine(q.Result), true, nil
+	return clock(q.Handled) + " " + noun + " " + word + ": " + textx.FirstLine(q.Result), true, false, nil
 }
 
 // WithdrawnResult is the answer the CLI fails a request of the factory's

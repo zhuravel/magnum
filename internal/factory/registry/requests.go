@@ -130,9 +130,13 @@ func (r *Registry) RequestByID(ctx context.Context, id int64) (Request, error) {
 }
 
 // LastEnded is the newest request of kinds the daemon answered, done or
-// failed, at or after since (false for none): the status rule's news, read
-// typed. The requests stay few (PruneRequests), so the read without an
-// index on handled_at stays small.
+// failed, at or after since (false for none), a plan's answer left out (a
+// dry run's: a JSON line, then its words, which did nothing): the status
+// rule's news, read typed. The read scans the requests table (handled_at
+// has no index): PruneRequests drops only the screen's own focus reports
+// and previews after a day, and every other request stays for good, about
+// one per action of yours, so the scan grows with the factory's use, by
+// hundreds of rows a year, not by the screen's frames.
 func (r *Registry) LastEnded(ctx context.Context, since time.Time, kinds ...string) (Request, bool, error) {
 	if len(kinds) == 0 {
 		return Request{}, false, nil
@@ -142,7 +146,7 @@ func (r *Registry) LastEnded(ctx context.Context, since time.Time, kinds ...stri
 		args = append(args, k)
 	}
 	q, err := scanRequest(r.db.QueryRowContext(ctx, "SELECT "+requestColumns+" FROM requests WHERE state <> ? AND handled_at >= ? AND kind IN ("+
-		placeholders(len(kinds))+") ORDER BY handled_at DESC, id DESC LIMIT 1", args...))
+		placeholders(len(kinds))+") AND substr(ltrim(result), 1, 1) <> '{' ORDER BY handled_at DESC, id DESC LIMIT 1", args...))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Request{}, false, nil
 	}
