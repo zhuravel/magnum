@@ -977,3 +977,125 @@ func TestWhatTheAnswererLeavesOpenGoesOnAsBefore(t *testing.T) {
 		t.Fatalf("provisional.json %+v, want the lone pass's record", h.provisionals(task.ID))
 	}
 }
+
+// The never-list reads the question again after the turn: one you asked of
+// someone while the answerer read it stays with whom you asked, whatever
+// the answerer decided.
+func TestAnAskGivenDuringTheTurnKeepsItsQuestionFromTheAnswerer(t *testing.T) {
+	h := pastHarness(t)
+	task := h.pastGate("PR-12853")
+	h.tick()
+	h.e.waitBackground()
+	if got := h.reload(task.ID); !waitsOnAnswerer(got, 1) {
+		t.Fatalf("task %s waits %s: %q, want held on the answerer", got.State, got.WaitsWho, got.WaitsWhat)
+	}
+	h.clock.Add(time.Minute)
+	h.mustAnswer(AnswerPayload{TaskID: task.ID, Revision: 2, Answers: map[int]string{0: "ask:rev-ann"}})
+	h.decides(task, answerFor(pausedAgain, "skip them", h.questionID(task.ID, pausedFirst.Text), "skip them"))
+	h.tick()
+	if q := h.newestQuestions(task.ID)[0]; q.State != registry.QuestionOpen || q.FromPast() {
+		t.Fatalf("the question %+v, want open, asked of rev-ann, never answered from your past answers", q)
+	}
+	turns := h.pastTurns(task.ID)
+	if len(turns) != 1 || len(turns[0].Gave) != 0 || len(turns[0].Left) != 1 || turns[0].Left[0].Why != "asked of someone" {
+		t.Fatalf("turns %+v, want the question left to you: asked of someone", turns)
+	}
+	if got := h.reload(task.ID); got.State != registry.TaskWaiting || got.WaitsWho != "rev-ann" {
+		t.Fatalf("task %s waits %s: %q, want waiting on rev-ann", got.State, got.WaitsWho, got.WaitsWhat)
+	}
+}
+
+// An override at the gate has the judge amend the report again, even when
+// it takes the recommended option: the answerer's other option made the
+// first amend, whose new question then asked you, and the report says that
+// option until the judge amends it once more.
+func TestAnOverrideAtTheGateAmendsTheReportAgain(t *testing.T) {
+	h := pastHarness(t)
+	again := fileQuestion(pausedAgain.Text, 1, "skip them", "send it anyway") // "send it anyway" recommended
+	task := h.pastGate("PR-12854", again)
+	h.tick()
+	h.e.waitBackground()
+	h.decides(task, answerFor(again, "skip them", h.questionID(task.ID, pausedFirst.Text), "skip them"))
+	h.startStage(task)
+	if q := h.newestQuestions(task.ID)[0]; !q.FromPast() || q.TookRecommendation {
+		t.Fatalf("the question %+v, want answered from your past answers with the option not recommended", q)
+	}
+	if ps := h.rt.promptsTo("fx-judge"); len(ps) != 1 || !strings.Contains(ps[0].Text, "amend") {
+		t.Fatalf("the judge's prompts %+v, want one amend", ps)
+	}
+	h.clock.Add(time.Minute) // the amend asks a question of its own, one the answerer never reads (the never-list's)
+	h.taskFile(task.ID, reportFile, goodReport)
+	h.taskFile(task.ID, acceptanceFile, goodAcceptance)
+	h.taskFile(task.ID, questionsFile, questionsJSON(t, fileQuestion("Should the reminder add a column to credits?", 0, "yes", "no")))
+	h.ended(task, "fx-judge")
+	h.tick()
+	if got := h.reload(task.ID); got.State != registry.TaskNeedsYou || got.WaitsWhat != "1 question before coding" {
+		t.Fatalf("task %s waits %q, want on you for the amend's question", got.State, got.WaitsWhat)
+	}
+
+	h.clock.Add(time.Minute)
+	if q := h.sendOverride(OverridePayload{TaskID: task.ID, Revision: 2, Question: 0, Answer: "send it anyway"}); q.State != registry.RequestDone ||
+		!strings.Contains(q.Result, "the judge's amend of the report follows it before coding starts") {
+		t.Fatalf("the override: %s %q", q.State, q.Result)
+	}
+	h.clock.Add(time.Minute)
+	h.mustAnswer(AnswerPayload{TaskID: task.ID, Revision: 3, Answers: map[int]string{0: "yes"}}) // the recommended option: no change by itself
+	h.e.waitBackground()
+	h.tick()
+	if ps := h.rt.promptsTo("fx-judge"); len(ps) != 2 || !strings.Contains(ps[1].Text, "amend") {
+		t.Fatalf("the judge's prompts %+v, want a second amend after your override", ps)
+	}
+	if got := h.reload(task.ID); got.Stage != "questions" {
+		t.Fatalf("task %s at %s, want at questions until the report is amended again", got.State, got.Stage)
+	}
+}
+
+// The batch reaches the answerer redacted: a token in a question's context
+// and in what an option means is not in past-questions.json.
+func TestTheAnswerersQuestionsAreRedacted(t *testing.T) {
+	h := pastHarness(t)
+	token := "ghp_" + strings.Repeat("b", 36)
+	q := fileQuestion(pausedAgain.Text, 0, "skip them", "send it anyway")
+	q.Context = "the plans endpoint answers with " + token
+	q.Options[1].Means = "the job sends it with " + token
+	task := h.pastGate("PR-12855", q)
+	h.tick()
+	h.e.waitBackground()
+	var in []pastQuestion
+	if err := json.Unmarshal([]byte(h.readTaskFile(task.ID, pastInFile)), &in); err != nil {
+		t.Fatal(err)
+	}
+	if len(in) != 1 || len(in[0].Options) != 2 {
+		t.Fatalf("past-questions.json %+v, want the one question", in)
+	}
+	for _, s := range []string{in[0].Context, in[0].Options[1].Means} {
+		if strings.Contains(s, "ghp_") || !strings.Contains(s, "<redacted>") {
+			t.Errorf("past-questions.json carries %q, want the token redacted", s)
+		}
+	}
+}
+
+// An override is an option or your own words, never an ask of someone: the
+// factory refuses ask:<login>, which the CLI's --text can send, and the
+// answer from your past answers stands, asked of no one.
+func TestAnOverrideIsNeverAnAsk(t *testing.T) {
+	h := newHarness(t)
+	_, cite := h.yourAnswer("PR-12859", "Does the export skip paused plans?", "skip them", "skip them", "send it anyway")
+	task := h.kindTask("PR-12860", "feature", "coding")
+	if err := h.reg.ReplaceQuestions(h.ctx, task.ID, 1, []registry.Question{toQuestion(pausedAgain, "fx-critic")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.reg.AnswerFromPast(h.ctx, task.ID, 1, 0, "skip them", cite); err != nil {
+		t.Fatal(err)
+	}
+	q := h.sendOverride(OverridePayload{TaskID: task.ID, Revision: 1, Question: 0, Answer: "ask:rev-ann", Surface: "cli"})
+	if q.State != registry.RequestFailed || !strings.Contains(q.Result, "never ask:<login>") {
+		t.Fatalf("the override: %s %q, want it refused: never an ask", q.State, q.Result)
+	}
+	if got := h.newestQuestions(task.ID)[0]; !got.FromPast() || got.Answer != "skip them" {
+		t.Fatalf("the question %+v, want the answer from your past answers standing", got)
+	}
+	if asks, err := readAsksIn(h.layout.FactoryTaskDir(task.ID)); err != nil || len(asks) != 0 {
+		t.Fatalf("asks %+v (%v), want none", asks, err)
+	}
+}

@@ -36629,6 +36629,16 @@ skill versions); people add theirs to the sections before it, at the end of the 
     process answer (mutant: the skip cut), `TestAQuestionYourAnswerDecidesIsAnsweredWithItsCitation` and
     `TestTheGateHoldsTheAlertWhileTheAnswererRuns` want the files gone after a turn that answered and one whose bound
     passed (mutant: no removal).
+  - *Rows for rules no test pinned* (findings 2 to 5; the code was right, and each mutant passed the whole package):
+    `TestAnAskGivenDuringTheTurnKeepsItsQuestionFromTheAnswerer` (an `ask:rev-ann` given while the answerer reads the
+    question leaves it to you, `asked of someone`, the task waiting on rev-ann; mutant: no never-list check in
+    `pastBar` after the turn), `TestAnOverrideAtTheGateAmendsTheReportAgain` (the answerer's option that is not the
+    recommended one has the judge amend the report, its new question asks you, you override the answer back to the
+    recommended option and take the new question's recommended one: the judge amends again; mutant: `amendDue`
+    without `q.Overridden()`), `TestTheAnswerersQuestionsAreRedacted` (a token in a question's context and in what an
+    option means reaches `past-questions.json` redacted; mutant: `beginPast` without `execx.Redact`) and
+    `TestAnOverrideIsNeverAnAsk` (`ask:rev-ann` as an override, which the CLI's `--text` can send, is refused, the
+    answer from your past answers stands and nobody is asked; mutant: the refusal cut in `overrideRequest`).
 
 ## Learned rules
 
