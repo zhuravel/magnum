@@ -264,29 +264,43 @@ func (e *Engine) stackHistory(ctx context.Context) (linkHistory, error) {
 	return hist, nil
 }
 
-// linkedTasks are the tasks task t is linked to by a stack, either way, by
-// id, each once: the one its stack.json names, and each its held.json and
-// the stack requests name (heldLinks over stackHistory, read now: taskRefs
-// is asked off the loop too, by the runtime's Ask and the local round).
+// linkedTasks are the tasks task t is linked to by stacks, by id, each
+// once, in the order the walk meets them: every task reachable from t
+// through the links, either way and however many links away, as a mark
+// reaches them (markCodexNever, markHolders and inheritMark go link by
+// link). Each task's links are the one its stack.json names, and each its
+// held.json and the stack requests name (heldLinks over stackHistory, read
+// once now: taskRefs is asked off the loop too, by the runtime's Ask and
+// the local round). A task met twice (a cycle, two paths) is walked once.
+// A source that cannot be read on the way (the stack requests, a
+// held.json) fails it all, never a shorter list: the Codex work the list
+// is asked for waits.
 func (e *Engine) linkedTasks(ctx context.Context, t registry.Task) ([]int64, error) {
-	var ids []int64
-	add := func(id int64) {
-		if id > 0 && id != t.ID && !slices.Contains(ids, id) {
-			ids = append(ids, id)
-		}
-	}
-	if rec, ok := readStack(e.d.Layout.FactoryTaskDir(t.ID)); ok {
-		add(rec.On)
-	}
 	hist, err := e.stackHistory(ctx)
 	if err != nil {
 		return nil, err
 	}
-	links, _, _ := e.heldLinks(t, hist)
-	for _, h := range links {
-		add(h.On)
+	walked, queue := []int64{t.ID}, []int64{t.ID} // every task met, and those whose links are still to read
+	add := func(id int64) {
+		if id > 0 && !slices.Contains(walked, id) {
+			walked, queue = append(walked, id), append(queue, id)
+		}
 	}
-	return ids, nil
+	for len(queue) > 0 {
+		id := queue[0]
+		queue = queue[1:]
+		if rec, ok := readStack(e.d.Layout.FactoryTaskDir(id)); ok {
+			add(rec.On)
+		}
+		links, _, err := e.heldLinks(registry.Task{ID: id}, hist)
+		if err != nil {
+			return nil, fmt.Errorf("the links of task %d: %w", id, err)
+		}
+		for _, h := range links {
+			add(h.On)
+		}
+	}
+	return walked[1:], nil
 }
 
 // heldLinks are task t's links (held.json), and, for each link the stack
