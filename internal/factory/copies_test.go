@@ -109,10 +109,12 @@ type copiesRig struct {
 	answers   map[string]bool
 	// browsers are the browsers spawned; devTools is what one writes to its
 	// profile's DevToolsActivePort ("" = it never listens); browserBins are
-	// the binaries that exist.
+	// the binaries that exist, and onPath the commands the PATH lookup
+	// finds, by name (a Linux server's Chrome), each at its path.
 	browsers    []browserCall
 	devTools    string
 	browserBins map[string]bool
+	onPath      map[string]string
 	// endAtOnce makes a spawned server end before the process table shows
 	// it; failTable fails that many reads of the process table.
 	endAtOnce bool
@@ -322,6 +324,7 @@ func (r *copiesRig) newCopies() *copySet {
 	c.dial = r.dial
 	c.spawnBrowser = r.spawnBrowser
 	c.exists = r.exists
+	c.lookPath = r.lookPath
 	c.sleep = func(context.Context, time.Duration) error { return nil }
 	c.now = r.clock.Now
 	return c
@@ -756,6 +759,16 @@ func (r *copiesRig) exists(path string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.browserBins[path]
+}
+
+// lookPath finds name on the rig's PATH (onPath), as exec.LookPath does.
+func (r *copiesRig) lookPath(name string) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if p, ok := r.onPath[name]; ok {
+		return p, nil
+	}
+	return "", exec.ErrNotFound
 }
 
 // spawn starts a fake server: a new pid in the table, started now, which

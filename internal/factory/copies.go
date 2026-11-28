@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -110,8 +111,9 @@ type copySet struct {
 	// Seams the tests replace: the process table, the signal to a server's
 	// process group and to one process, the start of a server, the TCP
 	// listeners (lsof) and a connection to an address (nil: something
-	// answers), the start of a browser and whether a file exists, the wait
-	// between a stop's looks and the clock.
+	// answers), the start of a browser, whether a file exists and the
+	// lookup of a command on the PATH (a Linux browser's), the wait between
+	// a stop's looks and the clock.
 	processes    func(ctx context.Context) ([]execx.Process, error)
 	kill         func(pgid int, sig syscall.Signal) error
 	signal       func(pid int, sig syscall.Signal) error
@@ -120,6 +122,7 @@ type copySet struct {
 	dial         func(ctx context.Context, addr string) error
 	spawnBrowser func(ctx context.Context, bin string, args []string, log string) (pid int, err error)
 	exists       func(path string) bool
+	lookPath     func(name string) (string, error)
 	sleep        func(ctx context.Context, d time.Duration) error
 	now          func() time.Time
 }
@@ -161,7 +164,7 @@ func NewCopies(cfg *config.Config, sm *slots.Manager, st *store.Store, git *gitx
 	c := &copySet{cfg: cfg, slots: sm, st: st, git: git, run: run, my: my, panes: panes, owner: owner, atWork: atWork,
 		adding: map[string]bool{}, repairs: map[string]*copyRepairs{}, locks: map[string]*sync.Mutex{},
 		kill:   func(pgid int, sig syscall.Signal) error { return syscall.Kill(-pgid, sig) },
-		signal: syscall.Kill, exists: isFile, dial: dialTCP,
+		signal: syscall.Kill, exists: isFile, lookPath: exec.LookPath, dial: dialTCP,
 		now: time.Now}
 	c.processes = func(ctx context.Context) ([]execx.Process, error) { return execx.ProcessTable(ctx, run) }
 	c.spawn = c.spawnServer

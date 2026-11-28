@@ -255,7 +255,9 @@ func (c *copySet) taskFolder(dir string) bool {
 }
 
 // browserBinary is the Chrome QA starts: [factory] browser, else the first
-// of config.DefaultFactoryBrowsers that exists.
+// of config.DefaultFactoryBrowsers that exists (a Mac's), else the first of
+// config.DefaultFactoryBrowserNames on the daemon's PATH (a Linux
+// server's), as the path the lookup found.
 func (c *copySet) browserBinary() (string, error) {
 	if b := c.cfg.Factory.Browser; b != "" {
 		if !c.exists(b) {
@@ -266,8 +268,13 @@ func (c *copySet) browserBinary() (string, error) {
 	if i := slices.IndexFunc(config.DefaultFactoryBrowsers, c.exists); i >= 0 {
 		return config.DefaultFactoryBrowsers[i], nil
 	}
-	return "", fmt.Errorf("no Chrome for QA: none of %s exists; set [factory] browser to a Chrome or Chromium binary",
-		strings.Join(config.DefaultFactoryBrowsers, ", "))
+	for _, name := range config.DefaultFactoryBrowserNames {
+		if p, err := c.lookPath(name); err == nil && filepath.IsAbs(p) && c.exists(p) {
+			return p, nil
+		}
+	}
+	return "", fmt.Errorf("no Chrome for QA: none of %s exists and none of %s is on the PATH; set [factory] browser to a Chrome or Chromium binary",
+		strings.Join(config.DefaultFactoryBrowsers, ", "), strings.Join(config.DefaultFactoryBrowserNames, ", "))
 }
 
 // spawnChrome starts the browser bin with args, with the daemon's

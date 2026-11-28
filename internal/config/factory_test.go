@@ -542,9 +542,10 @@ func TestAFixCopysNameAndPortAreCheckedAsACopys(t *testing.T) {
 
 func TestFactoryRejectsAStagingAfterAnUnknownName(t *testing.T) {
 	cfg := validFactoryConfig()
+	signIn := []string{"/usr/local/bin/qa-sign-in"}
 	cfg.Factory.Repos[0].Staging = []FactoryStaging{
-		{Name: "void", Branch: "staging-void", QA: "t:qa"},
-		{Name: "bastion", Branch: "staging-bastion", QA: "t:qa", After: "void"},
+		{Name: "void", Branch: "staging-void", QA: "t:qa", URL: "https://void.example.com", SignIn: signIn},
+		{Name: "bastion", Branch: "staging-bastion", QA: "t:qa", After: "void", URL: "https://bastion.example.com", SignIn: signIn},
 	}
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("an environment after a declared one is valid: %v", err)

@@ -5056,6 +5056,12 @@ const (
     the PR is published, the PR is merged (the comment only).
 
 const (
+	DefaultStagingSettle = 15 * time.Minute
+	MaxStagingSettle     = 2 * time.Hour
+)
+    The bounds of a staging env's settle: the default when unset, and its most.
+
+const (
 	FactoryProofRed   = "red"
 	FactoryProofGreen = "green"
 )
@@ -5641,12 +5647,18 @@ var (
 var BadgeColors = []string{"red", "green", "yellow", "blue", "magenta", "cyan", "gray", "grey"}
     BadgeColors are the colors a badge may ask for: the board's ANSI colors.
 
+var DefaultFactoryBrowserNames = []string{"google-chrome", "google-chrome-stable", "chromium", "chromium-browser"}
+    DefaultFactoryBrowserNames are the Chrome and Chromium commands a Linux
+    distribution installs: after DefaultFactoryBrowsers, the first of them found
+    on the daemon's PATH, in order.
+
 var DefaultFactoryBrowsers = []string{
 	"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
 	"/Applications/Chromium.app/Contents/MacOS/Chromium",
 }
     DefaultFactoryBrowsers are the browsers the factory starts for QA when
-    [factory] browser names none: the first that exists.
+    [factory] browser names none: the first that exists, by its path (a Mac's);
+    DefaultFactoryBrowserNames come after them.
 
 var ErrPromptNotFound = errors.New("prompt not found")
     ErrPromptNotFound: a prompt name exists neither in prompts_dir nor among the
@@ -6719,9 +6731,10 @@ type Factory struct {
 	// <name>`): a separate server with its own windows, apart from the
 	// panes of magnum's reviews.
 	HerdrSession string `toml:"herdr_session"`
-	// Browser is the headless Chrome the factory starts for a qa stage, an
-	// absolute path after ~ expands; "" = the first of
-	// DefaultFactoryBrowsers that exists.
+	// Browser is the headless Chrome the factory starts for a qa stage and
+	// for staging QA, an absolute path after ~ expands; "" = the first of
+	// DefaultFactoryBrowsers that exists, else the first of
+	// DefaultFactoryBrowserNames on the daemon's PATH (a Linux server's).
 	Browser string `toml:"browser"`
 	// DiffPager is the pager of the screen's d, the diff of a ready card
 	// (GIT_PAGER, which git prefers over core.pager), such as "hunk pager";
@@ -7183,18 +7196,46 @@ type FactoryStage struct {
     own.
 
 type FactoryStaging struct {
-	Name   string `toml:"name"`
-	Branch string `toml:"branch"`
-	QA     string `toml:"qa"`
-	After  string `toml:"after"`
+	Name   string   `toml:"name"`
+	Branch string   `toml:"branch"`
+	QA     string   `toml:"qa"`
+	After  string   `toml:"after"`
+	URL    string   `toml:"url"`
+	SignIn []string `toml:"sign_in"`
+	Settle Duration `toml:"settle"`
+	Data   string   `toml:"data"`
 }
     FactoryStaging is a `staging` entry of a repository: an environment with
     a branch the factory merges into after your approval. Name is also the
     GitHub deployment environment the deploys record; Branch is staging-<name>
     (StagingBranchPattern), never master, main, the base or production*.
-    QA names the skill that tests it ("" = no QA); After the environment whose
-    QA must pass first. Config.Stagings lists a repository's; internal/staging
-    reads which PRs are live on them.
+    QA turns the factory's staging QA of the environment on and names the skill
+    its walker reads for the repository's sign-in, data and page conventions
+    only ("" = no QA); After the environment whose QA must pass first.
+    URL is the environment's https:// address on the open internet (never this
+    machine's), the one host the walker's pages may be on; SignIn the command
+    (an absolute program, then its arguments, run with no shell) that signs
+    the factory's own browser in with the env's QA account, outside any pane:
+    it reads the account's secret itself (Keychain's security on a Mac,
+    a 0600 file or secret-tool on Linux), so neither the secret nor its path
+    is ever magnum's. Settle is how long after a deployment QA waits before it
+    walks (DefaultStagingSettle when unset, at most MaxStagingSettle): Sidekiq
+    and the caches catch up. Data is one line on the test data the walker makes,
+    through the UI alone. Staging QA runs on an env only with QA, URL and SignIn
+    set (QAOn), and Validate refuses QA without the other two. Config.Stagings
+    lists a repository's; internal/staging reads which PRs are live on them.
+
+func (s FactoryStaging) Host() string
+    Host is the host of s's URL, in lower case ("" for a URL that does not
+    parse).
+
+func (s FactoryStaging) QAOn() bool
+    QAOn reports whether the factory walks env s for QA: its qa, url and sign_in
+    are all set.
+
+func (s FactoryStaging) SettleFor() time.Duration
+    SettleFor is how long after a deployment of s QA waits before it walks:
+    its settle, else DefaultStagingSettle.
 
 type FooterData struct {
 	SHA    string // the reviewed commit

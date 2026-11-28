@@ -52,9 +52,10 @@ type Factory struct {
 	// <name>`): a separate server with its own windows, apart from the
 	// panes of magnum's reviews.
 	HerdrSession string `toml:"herdr_session"`
-	// Browser is the headless Chrome the factory starts for a qa stage, an
-	// absolute path after ~ expands; "" = the first of
-	// DefaultFactoryBrowsers that exists.
+	// Browser is the headless Chrome the factory starts for a qa stage and
+	// for staging QA, an absolute path after ~ expands; "" = the first of
+	// DefaultFactoryBrowsers that exists, else the first of
+	// DefaultFactoryBrowserNames on the daemon's PATH (a Linux server's).
 	Browser string `toml:"browser"`
 	// DiffPager is the pager of the screen's d, the diff of a ready card
 	// (GIT_PAGER, which git prefers over core.pager), such as "hunk pager";
@@ -492,14 +493,58 @@ type FactoryPrecheck struct {
 // a branch the factory merges into after your approval. Name is also the
 // GitHub deployment environment the deploys record; Branch is
 // staging-<name> (StagingBranchPattern), never master, main, the base or
-// production*. QA names the skill that tests it ("" = no QA); After the
-// environment whose QA must pass first. Config.Stagings lists a repository's;
-// internal/staging reads which PRs are live on them.
+// production*. QA turns the factory's staging QA of the environment on and
+// names the skill its walker reads for the repository's sign-in, data and
+// page conventions only ("" = no QA); After the environment whose QA must
+// pass first. URL is the environment's https:// address on the open
+// internet (never this machine's), the one host the walker's pages may be
+// on; SignIn the command (an absolute program, then its arguments, run with
+// no shell) that signs the factory's own browser in with the env's QA
+// account, outside any pane: it reads the account's secret itself
+// (Keychain's security on a Mac, a 0600 file or secret-tool on Linux), so
+// neither the secret nor its path is ever magnum's. Settle is how long
+// after a deployment QA waits before it walks (DefaultStagingSettle when
+// unset, at most MaxStagingSettle): Sidekiq and the caches catch up. Data
+// is one line on the test data the walker makes, through the UI alone.
+// Staging QA runs on an env only with QA, URL and SignIn set (QAOn), and
+// Validate refuses QA without the other two. Config.Stagings lists a
+// repository's; internal/staging reads which PRs are live on them.
 type FactoryStaging struct {
-	Name   string `toml:"name"`
-	Branch string `toml:"branch"`
-	QA     string `toml:"qa"`
-	After  string `toml:"after"`
+	Name   string   `toml:"name"`
+	Branch string   `toml:"branch"`
+	QA     string   `toml:"qa"`
+	After  string   `toml:"after"`
+	URL    string   `toml:"url"`
+	SignIn []string `toml:"sign_in"`
+	Settle Duration `toml:"settle"`
+	Data   string   `toml:"data"`
+}
+
+// The bounds of a staging env's settle: the default when unset, and its
+// most.
+const (
+	DefaultStagingSettle = 15 * time.Minute
+	MaxStagingSettle     = 2 * time.Hour
+)
+
+// QAOn reports whether the factory walks env s for QA: its qa, url and
+// sign_in are all set.
+func (s FactoryStaging) QAOn() bool { return s.QA != "" && s.URL != "" && len(s.SignIn) > 0 }
+
+// SettleFor is how long after a deployment of s QA waits before it walks:
+// its settle, else DefaultStagingSettle.
+func (s FactoryStaging) SettleFor() time.Duration {
+	return cmp.Or(s.Settle.Duration, DefaultStagingSettle)
+}
+
+// Host is the host of s's URL, in lower case ("" for a URL that does not
+// parse).
+func (s FactoryStaging) Host() string {
+	u, err := url.Parse(s.URL)
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(u.Hostname())
 }
 
 // FactoryKind is a kind of task: the stages it runs, in order, and what its
@@ -705,11 +750,17 @@ func (c *Config) FactoryFixerFor(w *Watch) (Role, bool) {
 }
 
 // DefaultFactoryBrowsers are the browsers the factory starts for QA when
-// [factory] browser names none: the first that exists.
+// [factory] browser names none: the first that exists, by its path (a
+// Mac's); DefaultFactoryBrowserNames come after them.
 var DefaultFactoryBrowsers = []string{
 	"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
 	"/Applications/Chromium.app/Contents/MacOS/Chromium",
 }
+
+// DefaultFactoryBrowserNames are the Chrome and Chromium commands a Linux
+// distribution installs: after DefaultFactoryBrowsers, the first of them
+// found on the daemon's PATH, in order.
+var DefaultFactoryBrowserNames = []string{"google-chrome", "google-chrome-stable", "chromium", "chromium-browser"}
 
 // DefaultFactory returns the built-in [factory] values, the ones
 // config.defaults.toml writes out (TestFactoryGoDefaultsEqualTheEmbeddedFile
@@ -1067,6 +1118,15 @@ func (c *Config) expandFactory() {
 			q.expand()
 			r.QA = &q
 		}
+		r.Staging = slices.Clone(r.Staging) // a layer's entries stay as they were decoded
+		for j := range r.Staging {
+			s := &r.Staging[j]
+			s.QA, s.URL, s.Data = strings.TrimSpace(s.QA), strings.TrimSpace(s.URL), strings.TrimSpace(s.Data)
+			if len(s.SignIn) > 0 {
+				s.SignIn = slices.Clone(s.SignIn)
+				s.SignIn[0] = paths.Expand(s.SignIn[0])
+			}
+		}
 	}
 }
 
@@ -1122,8 +1182,8 @@ func (c *Config) validateFactory() []error {
 		bad("factory.herdr_socket must be absolute after expansion (or empty for the session's own socket): %s", f.HerdrSocket)
 	}
 	if f.Browser != "" && !filepath.IsAbs(f.Browser) {
-		bad("factory.browser must be absolute after expansion (or empty for the first of %s that exists): %s",
-			strings.Join(DefaultFactoryBrowsers, ", "), f.Browser)
+		bad("factory.browser must be absolute after expansion (or empty for the first of %s that exists, else of %s on the PATH): %s",
+			strings.Join(DefaultFactoryBrowsers, ", "), strings.Join(DefaultFactoryBrowserNames, ", "), f.Browser)
 	}
 	if !herdrSessionRe.MatchString(f.HerdrSession) {
 		bad("factory.herdr_session %q must be a session name (letters, digits, . _ -)", f.HerdrSession)
@@ -1942,13 +2002,15 @@ func validatePrecheckCaps(where string, pc FactoryPrecheck) []error {
 // validateFactoryStaging checks a repository's staging environments: a
 // unique name, a branch that is staging-<name> (StagingBranchPattern) and
 // never master, main, the base or production* (the remote's default branch
-// is the deploy's to check: no config names it), and an `after` that names
-// another environment of the repository, with no cycle.
+// is the deploy's to check: no config names it), an `after` that names
+// another environment of the repository, with no cycle, and the keys of its
+// QA (validateStagingQA).
 func validateFactoryStaging(where string, r FactoryRepo) []error {
 	var errs []error
 	bad := func(format string, a ...any) { errs = append(errs, fmt.Errorf(where+": "+format, a...)) }
 	names := map[string]FactoryStaging{}
 	for _, s := range r.Staging {
+		errs = append(errs, validateStagingQA(where, s)...)
 		switch {
 		case strings.TrimSpace(s.Name) == "":
 			bad("staging needs a name")
@@ -2000,6 +2062,43 @@ func validateFactoryStaging(where string, r FactoryRepo) []error {
 		if _, ok := names[s.Name]; ok && !visit(s.Name, nil) {
 			break
 		}
+	}
+	return errs
+}
+
+// validateStagingQA checks the QA keys of staging env s: with qa set, an
+// https:// url on a host that is not this machine's (staging QA reaches the
+// environment over the open internet, never a local server), with no
+// credentials, query or fragment, and a sign_in whose program is an
+// absolute path after ~ expands (it runs with no shell and no PATH search,
+// on a Mac or a Linux server alike); a settle between 0 (the default) and
+// MaxStagingSettle, and data of one line, whether or not qa is set.
+func validateStagingQA(where string, s FactoryStaging) []error {
+	var errs []error
+	bad := func(format string, a ...any) {
+		errs = append(errs, fmt.Errorf(where+": staging %q: "+format, append([]any{s.Name}, a...)...))
+	}
+	if d := s.Settle.Duration; d < 0 || d > MaxStagingSettle {
+		bad("settle must be between 0 (the default, %s) and %s, got %s", DefaultStagingSettle, MaxStagingSettle, d)
+	}
+	if strings.ContainsFunc(s.Data, unicode.IsControl) {
+		bad("data must be one line")
+	}
+	if s.QA == "" {
+		return errs
+	}
+	if err := checkHTTPSURL(s.URL, "the environment's https:// URL (qa is set)", "the environment's address (https://void.example.com)"); err != nil {
+		bad("url %v", err)
+	} else if LocalHost(s.Host()) {
+		bad("url %q is on this machine: staging QA walks the environment itself, never a local server", s.URL)
+	}
+	switch {
+	case len(s.SignIn) == 0:
+		bad("qa needs sign_in, the command that signs the factory's browser in with the env's QA account (it reads its secret itself)")
+	case !filepath.IsAbs(s.SignIn[0]):
+		bad("sign_in's program must be an absolute path after ~ expands (it runs with no shell and no PATH search), got %q", s.SignIn[0])
+	case slices.ContainsFunc(s.SignIn, func(a string) bool { return strings.ContainsFunc(a, unicode.IsControl) }):
+		bad("sign_in holds a control character")
 	}
 	return errs
 }

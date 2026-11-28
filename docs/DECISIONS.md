@@ -36608,6 +36608,28 @@ skill versions); people add theirs to the sections before it, at the end of the 
   `TestFactoryEOnAHomeRowChoosesTheEnvsThenDeploysAfterThePlan` now wants `n`'s drop words, and
   `TestTheMenuListsFixCIAndAsksTheSameQuestion` the held plan asked again with no second plan after a click.
 
+- **Staging QA's keys, and a Linux server's Chrome (stagingqa slice 1, 2026-11-28).** The operator's staging QA
+  design (void, then bastion, walked by the factory's own walker after the publish) runs on a Linux server soon, so
+  nothing of it may be macOS-only. `[[factory.repo.staging]]` gains `url`, `sign_in`, `settle` and `data` beside `qa`
+  and `after`, all off until set: QA runs on an env only with `qa`, `url` and `sign_in` (`FactoryStaging.QAOn`), and
+  `magnum config` refuses `qa` without the other two, a `url` that is not `https://` or is on this machine
+  (`LocalHost`: localhost, `*.localhost`, a loopback address; the operator's answer of 2026-11-27: the envs load from
+  the open internet, behind the app's own sign-in), a `url` with credentials, a query or a fragment, a `sign_in`
+  whose program is not absolute after `~` expands, a `settle` outside 0 to 2 hours (the default 15 minutes, for
+  Sidekiq) and `data` of more than one line. `sign_in` is an argv list run with no shell and no `PATH` search, so no
+  zsh is in the path and one line works on both machines; the command reads the QA account's secret itself (a
+  wrapper of Keychain's `security` on the Mac, of `secret-tool` or a 0600 file on Linux), so neither the secret nor
+  where it lives is in magnum's config, a pane, an event or argv. `[factory] browser` left empty now finds, after the
+  Mac's two Chromes, the first of `google-chrome`, `google-chrome-stable`, `chromium` and `chromium-browser` on the
+  daemon's `PATH` (`DefaultFactoryBrowserNames`, the copies' `lookPath` seam), by the path the lookup found, still
+  headless with its own profile. Note for the operator: his config sets `qa = "t:qa"` on void and bastion with no
+  `url` or `sign_in`; this build's `magnum config` refuses that until both are added (or `qa` removed), and both
+  daemons load the same file. Rejected: `sign_in` as one shell line (a shell in the path, quoting, and the
+  secret's path in argv); a hardcoded Keychain call; `url` and `sign_in` warnings instead of errors (the brief:
+  `sign_in` is required with `qa`). Tests, failing first: `TestStagingQAKeysAreValidated`,
+  `TestStagingQAIsOffUntilQAURLAndSignInAreSet` and `TestTheSignInCommandExpandsItsHome` in internal/config (no such
+  keys), `TestStartBrowserFindsALinuxChromeOnThePath` in internal/factory (no Chrome found off the Mac's paths).
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill
