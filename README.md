@@ -665,14 +665,19 @@ marked in the same call, both ways: a task stacked on it, and the task below whe
 (see **Stacked tasks**). A flagged PR marks its task in any state: the tick reads magnum's flags for the PR of every
 task not marked yet, a stopped or done task's among them, since a stopped task's PR stays open and its mark reaches
 the task a stack links it to. The factory checks a task's Codex work against its own PRs and the PRs of every task
-the stacks' links reach, both ways and however many links away. So magnum's flag of such a PR refuses Codex to the
-task at once, before any tick marks it: its next Codex stage agent, its local round with a Codex role, its
-recommendation turn, and, for its published PR, its Codex fixer and its fix round with a Codex role do not start.
-While magnum's flags cannot be read, or a held.json on the way cannot be read, that Codex work waits (`codex flag` for
-a stage), naming the PR, as the linked task's own Codex work does. magnum's own review rounds of the task's PR go by
-magnum's flags alone: they learn of the linked task's flag when the factory's tick marks the task and asks magnum to
-flag its PR. That leaves them a window of at most one factory tick after the flag, plus the time the factory cannot read
-magnum's flags. A task marked already (read again from the registry) is left, so a mark writes one `codex_never` event. Once magnum took the request the factory never asks again, so a later `magnum codex-flag clear` stands on
+the stacks' links reach, both ways and however many links away, and against the mark never for Codex of every task
+those links reach, PR or not. So magnum's flag of such a PR, or such a task's mark, refuses Codex to the task at once,
+before any tick marks it: its next Codex stage agent, its local round with a Codex role, its recommendation turn, and,
+for its published PR, its Codex fixer and its fix round with a Codex role do not start. The runtime's own steps with a
+stage role on Codex ask the same check first: the watchdog's nudge, resume and fresh session of a hung turn, the
+recovery of a lost pane, and the recovery of a role a restart left without a turn. A refusal there marks the task, and a
+hold keeps the recovery due until the check lets it go. A Codex turn already in flight goes on until the mark quits its
+session. While magnum's flags cannot be read, or a held.json on the way cannot be read, that Codex work waits (`codex
+flag` for a stage). The wait names the PR, or for a held.json the task and its file, which moving aside lifts. magnum's
+own review rounds of the task's PR go by magnum's flags alone: they learn of the linked task's flag when the factory's
+tick marks the task and asks magnum to flag its PR. That leaves them a window of at most one factory tick after the
+flag, plus the time the factory cannot read magnum's flags, and magnum's round in flight then, or one it starts in that
+window, finishes with its Codex reviewers. A task marked already (read again from the registry) is left, so a mark writes one `codex_never` event. Once magnum took the request the factory never asks again, so a later `magnum codex-flag clear` stands on
 magnum's side, while the task's mark keeps Codex off the factory's own work on the PR. The factory screen's PR row and `magnum factory status` (`codex flag example/shop#7: Codex flagged ·
 judge claude-judge`, `codex_flags` in `--json`) name the flag in the board's words, `Codex flagged by the
 factory · judge claude-judge` for the factory's own mark; no flag word reaches GitHub. magnum's own fix
@@ -6955,7 +6960,10 @@ fails on either side still marks. One that is gone, or lacks a stack's link, get
 at the next tick, said once in an event. One that does not parse is never written over (a new stack is refused,
 with words): the task is marked with every task it was ever stacked with, and an alert says so (`…: the factory
 marks it with every task it was ever stacked with, as its stack requests name them (<A>); …`) until you move the
-file aside, after which the factory writes the links back and the alert ends. The cost: a task that took nothing
+file aside, after which the factory writes the links back and the alert ends. Until then the Codex work of that task
+and of every task the stacks' links reach through it waits, as the alert says: the walk of the links fails at the
+file, and a shorter walk could let Codex read refused code. For a stage that runs a Codex role the whole pass waits,
+its Claude roles too, and a local or fix round with a Codex role waits whole. The cost: a task that took nothing
 of the other's loses its Codex roles, which then run as their Claude fallbacks, if the other is ever marked never
 for Codex. A mark of B also takes Codex off A, even if B's PR never merged into A. The mark is the task's own, as a
 refusal's is, and it stays:

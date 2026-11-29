@@ -37478,6 +37478,36 @@ skill versions); people add theirs to the sections before it, at the end of the 
     past its time-to-live). Mutants: the walk cut to one link, the history cut (M6), a held.json read failure
     ignored, keepRebuilt cut, the wait's end cut, M4, M5, M11, the start alone and M11b, the fix lane on its own PR
     (and each of its three layers), and the time-to-live ignored (M8). No migration, no new key.
+  - The runtime's own steps with a stage role on Codex ask the stage's check (2026-11-29, the review of f3c5bee6: P2
+    and the P3s). The watchdog's climb of a hung turn (the nudge, the resume with "Continue the task where you
+    stopped", the fresh session from the files), the recovery of a lost pane and RecoverLost restarted or prompted a
+    Codex role with no pass of the stage, so between a flag of a PR the task's work is tied to (its own too) and the
+    tick's mark they put Codex to work in a copy that holds the flagged code, and for as long as magnum's flags could
+    not be read. The runtime now takes a stage guard, as it takes the fixers' and the asks' (GuardStages), and
+    mayRestart asks it for a role on Codex, so every one of those steps asks it first; the engine's guard is the
+    stage's own check (stageMay over taskOff). A refusal is errRefusedRole and marks the task, a hold is a
+    `*WaitError` and the recovery stays due until the check lets it go; a Claude role never asks it. A mark made by a
+    recovery while agentsRunOf rebuilds the run would be lost (markCodexNever drops the run before agentsRunOf keeps
+    it), so a run built before such a mark is not kept, and its pass ends (markedSince). A Codex turn already in flight
+    goes on until the mark quits its session: chosen over a quit at the guard, which would cut a turn on a flag that
+    the next pass reads anyway.
+  - The at-once check also reads the marks of the tasks the walk reaches, PR or not (taskRefs' marked): a task
+    marked with no PR, whose markHolders failed, was caught only by the next tick for a task two links away. taskOff
+    refuses Codex and so marks the task at the stage, the local round's wait and last check wait, and the fix lane
+    reads it through linkedRefs. The words of a walk that cannot be read name the task and its held.json and say
+    that moving the file aside lifts the hold, a registry failure keeps its source, and the held.json alert says
+    that the Codex work of every task the walk reaches through the file waits, a stage's whole pass and a round
+    whole. README says that magnum's round in flight in the window, or one started in it, finishes with its Codex
+    reviewers.
+  - Rows: runtime/stage_guard_test.go (a check that refuses or holds stops a lost pane's recovery, each of the
+    climb's three steps and RecoverLost, a held one runs once lifted, and a Claude role never asks it);
+    stage_guard_test.go (a linked PR flagged after the tick's codexPass and a task's own PR stop a lost Codex pane's
+    recovery and mark the task, an unread flag keeps it due and it runs once read, a recovery that marks the task in
+    a rebuilt run drops the run, the linked mark, the clear of its own wait alone, the words); fix_linked_test.go
+    (the fix lane's hold when the links cannot be read). Mutants: mayRestart without the guard, the guard not wired,
+    the guard's mark cut, markedSince cut, the watch's and recoverRole's checks cut (restart's and fromFiles' own
+    survive: every caller of the runtime's own checks first), the linked mark ignored, M8 and M9 (no hold when
+    linkedRefs fails, the fixer's and the round's), and the clear of any wait (M6). No migration, no new key.
 
 ## Learned rules
 
