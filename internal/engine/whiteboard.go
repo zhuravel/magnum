@@ -672,6 +672,12 @@ func (e *Engine) whiteboardStart(ctx context.Context, job *whiteboardJob) error 
 	if src == nil {
 		return fmt.Errorf("poll identity %q is not configured", poll)
 	}
+	// codex_flag.go: the last check before the writer's pane and agent,
+	// read again now: a flag that came since prepareWhiteboard lays out no
+	// pane and records no session of a writer of its kind.
+	if err := e.flaggedRole(ctx, job.label(), pr.ID, job.role); err != nil {
+		return err
+	}
 	if err := e.d.Agents.Preflight(ctx, job.role.AgentKind()); err != nil && isLogin(err) {
 		return err
 	}
@@ -689,10 +695,6 @@ func (e *Engine) whiteboardStart(ctx context.Context, job *whiteboardJob) error 
 		if ws, err = e.d.Agents.EnsurePane(ctx, pr, ws, job.slot.Path, env, job.role); err != nil {
 			return fmt.Errorf("%s pane: %w", job.role.Name, err)
 		}
-	}
-	// codex_flag.go: the last check before the writer starts, read again now.
-	if err := e.flaggedRole(ctx, job.label(), pr.ID, job.role); err != nil {
-		return err
 	}
 	if _, err := e.ensureAgent(ctx, pr, job.role, ws, false, effortFull); err != nil {
 		return fmt.Errorf("start %s: %w", job.role.Name, err)

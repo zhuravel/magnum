@@ -103,11 +103,25 @@ func OpenWouldRestore(all []store.Session, role string, restorable func(string) 
 // while a fix loop's fixer works (fix: the PR's loop, nil for none), else
 // the watch's judge; the parked role that stands in for it when its session
 // is gone (OpenRestoreRole over all, the PR's sessions, among the roles the
-// daemon's open restores, OpenRestorable).
-func OpenRole(cfg *config.Config, full string, fix *FixState, all []store.Session) string {
-	asked := ""
+// daemon's open restores, OpenRestorable, none of the kind of flag, the
+// PR's Codex flag, nil for none: OpenRestorableFor); and on a flagged PR
+// the role the daemon opens in its place (OpenFlaggedRole: the fallback
+// judge for a judge of the flag's kind), so no screen names a Codex role
+// the open never starts.
+func OpenRole(cfg *config.Config, full string, fix *FixState, flag *CodexFlag, all []store.Session) string {
+	_, opened := OpenRoles(cfg, full, fix, flag, all)
+	return opened
+}
+
+// OpenRoles are the role `magnum open` without --role asks the daemon for
+// (asked: the fixer's or the judge's, or the parked role that stands in,
+// none of the flag's kind) and the role it opens in its place (opened:
+// OpenFlaggedRole; asked itself on a PR with no flag). The CLI sends asked
+// and waits for opened; the screens ask y/N by them (OpenWouldRestoreAs).
+func OpenRoles(cfg *config.Config, full string, fix *FixState, flag *CodexFlag, all []store.Session) (asked, opened string) {
+	named := ""
 	if fix != nil && fix.Phase == FixPhaseFixing && fix.Role != "" {
-		asked = fix.Role
+		named = fix.Role
 	}
 	role := store.RoleJudge
 	if cfg != nil {
@@ -115,11 +129,53 @@ func OpenRole(cfg *config.Config, full string, fix *FixState, all []store.Sessio
 		if j := cfg.JudgeFor(w); j.Name != "" {
 			role = j.Name
 		}
-		if r, ok := cfg.RoleByNameOrAlias(w, asked); ok {
+		if r, ok := cfg.RoleByNameOrAlias(w, named); ok {
 			role = r.Name
-		} else if r, ok := cfg.FixRoleFor(w); ok && strings.TrimSpace(asked) != "" && r.Matches(asked) {
+		} else if r, ok := cfg.FixRoleFor(w); ok && strings.TrimSpace(named) != "" && r.Matches(named) {
 			role = r.Name // the fixer's pane while its loop works
 		}
 	}
-	return OpenRestoreRole(all, role, OpenRestorable(cfg, full))
+	asked = OpenRestoreRole(all, role, OpenRestorableFor(cfg, full, flag))
+	if cfg == nil || flag == nil {
+		return asked, asked
+	}
+	if r, ok := cfg.RoleByNameOrAlias(cfg.WatchFor(full), asked); ok {
+		return asked, OpenFlaggedRole(cfg, r, *flag, true).Name
+	}
+	return asked, asked
+}
+
+// OpenWouldRestoreAs is OpenWouldRestore of an open asked for role asked
+// that opens role opened in its place (OpenRoles: the fallback judge on a
+// flagged PR): opened's own sessions decide when one is parked or up; with
+// none, the open restores the PR through asked's, parked or up, and the
+// daemon starts opened.
+func OpenWouldRestoreAs(all []store.Session, asked, opened string, restorable func(string) bool) bool {
+	if asked == opened {
+		return OpenWouldRestore(all, opened, restorable)
+	}
+	parked, _, starting := OpenSessions(all, opened)
+	switch {
+	case starting:
+		return false
+	case parked != nil:
+		return true
+	}
+	parked, _, starting = OpenSessions(all, asked)
+	return parked != nil || starting
+}
+
+// OpenRestorableFor is OpenRestorable without the roles of the kind of
+// flag, the PR's Codex flag (nil: none): a parked session of that kind
+// never stands in for the judge, as the daemon's open would refuse it.
+func OpenRestorableFor(cfg *config.Config, full string, flag *CodexFlag) func(string) bool {
+	restorable := OpenRestorable(cfg, full)
+	if cfg == nil || flag == nil {
+		return restorable
+	}
+	w := cfg.WatchFor(full)
+	return func(name string) bool {
+		r, ok := cfg.RoleByNameOrAlias(w, name)
+		return restorable(name) && (!ok || r.AgentKind() != cmpKind(flag.Kind))
+	}
 }

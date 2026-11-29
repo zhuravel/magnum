@@ -10100,6 +10100,11 @@ const LeaseFromRegistry = "registry"
     registry could not read (a busy or damaged database): who fixes the PR is
     not known.
 
+const OpenFlagWords = "magnum opens no session of that kind on a flagged PR"
+    OpenFlagWords end the daemon's refusal of `magnum open` of a role of the
+    kind a PR's Codex flag names (openRole), by which the CLI prints no hint to
+    resume such a session by hand.
+
 const QueuedRebootDrain = "reboot_drain"
     QueuedRebootDrain is why a curation waits (CurateQueued.Why) while the
     daemon drains for a reboot alone.
@@ -10644,6 +10649,15 @@ func NotesRoot(l paths.Layout) string
     NotesRoot is the directory holding every repository's notes, "" when l names
     no place (paths.Layout.Valid).
 
+func OpenFlaggedRole(cfg *config.Config, role config.Role, f CodexFlag, flagged bool) config.Role
+    OpenFlaggedRole is the role `magnum open` opens when asked for role on
+    a PR whose Codex flag is f (flagged: it has one), as the daemon's open
+    does (openRole): the flag's fallback judge in place of a judge of the
+    flag's kind; role otherwise (a role of that kind the daemon then refuses).
+    The CLI's open waits for that role's session and focuses its pane,
+    and OpenRole names it. A flag that cannot be read is the daemon's alone:
+    the CLI reads only the PR's flag record.
+
 func OpenHolds(ctx context.Context, st *store.Store) (map[int64]OpenHold, error)
     OpenHolds reads every PR's hold record in one query, by PR id; a record it
     cannot read is left out. A record of a PR no longer pinned holds nothing
@@ -10661,6 +10675,11 @@ func OpenRestorable(cfg *config.Config, full string) func(string) bool
     the fixer's, the whiteboard writer's and a judge's in reserve too, and the
     daemon refuses those roles ("unknown role"). Without a config any role may.
 
+func OpenRestorableFor(cfg *config.Config, full string, flag *CodexFlag) func(string) bool
+    OpenRestorableFor is OpenRestorable without the roles of the kind of flag,
+    the PR's Codex flag (nil: none): a parked session of that kind never stands
+    in for the judge, as the daemon's open would refuse it.
+
 func OpenRestoreRole(all []store.Session, role string, restorable func(string) bool) string
     OpenRestoreRole is the role `magnum open` without --role restores the
     PR through when role, the one it would open, has nothing to open:
@@ -10671,13 +10690,23 @@ func OpenRestoreRole(all []store.Session, role string, restorable func(string) b
     OpenRestorable) then stands in for it; with none, role stays and the open
     refuses, as it did. A role named with --role is never replaced.
 
-func OpenRole(cfg *config.Config, full string, fix *FixState, all []store.Session) string
+func OpenRole(cfg *config.Config, full string, fix *FixState, flag *CodexFlag, all []store.Session) string
     OpenRole is the role `magnum open` of a PR of repository full opens without
     --role, as the CLI's open resolves it under cfg: the fixer's while a fix
     loop's fixer works (fix: the PR's loop, nil for none), else the watch's
     judge; the parked role that stands in for it when its session is gone
     (OpenRestoreRole over all, the PR's sessions, among the roles the daemon's
-    open restores, OpenRestorable).
+    open restores, OpenRestorable, none of the kind of flag, the PR's Codex
+    flag, nil for none: OpenRestorableFor); and on a flagged PR the role the
+    daemon opens in its place (OpenFlaggedRole: the fallback judge for a judge
+    of the flag's kind), so no screen names a Codex role the open never starts.
+
+func OpenRoles(cfg *config.Config, full string, fix *FixState, flag *CodexFlag, all []store.Session) (asked, opened string)
+    OpenRoles are the role `magnum open` without --role asks the daemon for
+    (asked: the fixer's or the judge's, or the parked role that stands in,
+    none of the flag's kind) and the role it opens in its place (opened:
+    OpenFlaggedRole; asked itself on a PR with no flag). The CLI sends asked and
+    waits for opened; the screens ask y/N by them (OpenWouldRestoreAs).
 
 func OpenSessions(all []store.Session, role string) (parked, latest *store.Session, starting bool)
     OpenSessions is what the PR's sessions of role say an open of it does:
@@ -10692,6 +10721,13 @@ func OpenWouldRestore(all []store.Session, role string, restorable func(string) 
     pane or an agent: the open focuses it), and one is parked, role's own or,
     when role's session is gone, a restorable role's (OpenRestoreRole).
     The screens' o asks first when it does.
+
+func OpenWouldRestoreAs(all []store.Session, asked, opened string, restorable func(string) bool) bool
+    OpenWouldRestoreAs is OpenWouldRestore of an open asked for role asked that
+    opens role opened in its place (OpenRoles: the fallback judge on a flagged
+    PR): opened's own sessions decide when one is parked or up; with none,
+    the open restores the PR through asked's, parked or up, and the daemon
+    starts opened.
 
 func OperatorApprovalRefusal(pr store.PR, sum *store.ReviewSummary, login string) string
     OperatorApprovalRefusal says why the operator's own approval of pr cannot

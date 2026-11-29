@@ -1016,7 +1016,17 @@ func (m *magnumRegistry) openFacts(ctx context.Context, st *store.Store, v *PRSt
 	if v.Fixing {
 		fix = &v.Fix
 	}
-	v.OpenRestores = engine.OpenWouldRestore(ss, engine.OpenRole(m.cfg, full, fix, ss), engine.OpenRestorable(m.cfg, full))
+	// The PR's Codex flag: an open of a flagged PR opens the fallback judge
+	// in the judge's place, as the daemon's does (engine.OpenRoles).
+	var flag *engine.CodexFlag
+	if raw, ok, err := st.GetKV(ctx, store.KVPRCodexFlag(v.ID)); err != nil {
+		return err
+	} else if ok {
+		f := engine.ParseCodexFlag(raw)
+		flag = &f
+	}
+	asked, opened := engine.OpenRoles(m.cfg, full, fix, flag, ss)
+	v.OpenRestores = engine.OpenWouldRestoreAs(ss, asked, opened, engine.OpenRestorableFor(m.cfg, full, flag))
 	if m.cfg != nil {
 		v.OpenHold = m.cfg.Daemon.OpenHold.Duration
 	}

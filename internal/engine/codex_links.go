@@ -410,7 +410,9 @@ func (e *Engine) stopLinkedRounds(ctx context.Context) {
 		e.mu.Lock()
 		h := e.rounds[r.id]
 		var cancel context.CancelFunc
-		if h != nil && !h.stop.ended && !h.stop.stopping && h.stop.flagged == nil {
+		// Asked again under the lock: a round whose pipeline returned while
+		// the flag was read (roundReturned: its kinds gone) is past its post.
+		if h != nil && !h.stop.ended && !h.stop.stopping && h.stop.flagged == nil && !h.returned && len(h.kinds) > 0 {
 			h.stop.flagged = &f
 			cancel = h.cancel
 		}

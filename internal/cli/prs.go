@@ -581,8 +581,9 @@ func prsSource(st *store.Store, cfg *config.Config, f store.BoardFilter, self []
 // the hold an open set on a pinned PR ends (HeldUntil; every hold in one
 // read), whether o restores the PR, so it asks first (OpenRestores: the role
 // open opens has no live pane and one of its sessions is parked, or, when its
-// own session is gone, another role's is and stands in for it,
-// engine.OpenWouldRestore), and for how long a restore holds it (OpenHold, [daemon]
+// own session is gone, another role's is and stands in for it, and on a
+// Codex-flagged PR the fallback judge's in the judge's place,
+// engine.OpenWouldRestoreAs), and for how long a restore holds it (OpenHold, [daemon]
 // open_hold). o of a PR the factory fixes (owners) shows the factory's
 // fixer and never restores (open_factory.go), so it asks nothing. A
 // registry that cannot say leaves them out rather than the board.
@@ -602,7 +603,9 @@ func prsOpenFacts(ctx context.Context, st *store.Store, cfg *config.Config, owne
 		}
 		if ss, err := st.SessionsByPR(ctx, r.PRID); err == nil {
 			full := r.Owner + "/" + r.Name
-			out[i].OpenRestores = engine.OpenWouldRestore(ss, openRoleOf(ctx, st, cfg, r.PRID, full, ss), engine.OpenRestorable(cfg, full))
+			flag := openFlagOf(ctx, st, r.PRID)
+			asked, opened := openRolesOf(ctx, st, cfg, r.PRID, full, flag, ss)
+			out[i].OpenRestores = engine.OpenWouldRestoreAs(ss, asked, opened, engine.OpenRestorableFor(cfg, full, flag))
 		}
 	}
 }

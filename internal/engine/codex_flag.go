@@ -546,15 +546,25 @@ func (e *Engine) requestCodexFlag(ctx context.Context, p CodexFlagPayload) (stri
 	kind := cmp.Or(p.Kind, config.KindCodex)
 	f := CodexFlag{Kind: kind, Role: p.Role, Run: p.Run, Head: cmp.Or(p.Head, pr.HeadSHA), Detail: reason, At: now.UTC(), By: by,
 		Fallback: e.refusalFallback(e.cfg.WatchFor(repo.FullName()), kind)}
-	if prev, ok := e.codexFlag(ctx, pr.ID); ok && !prev.unread {
+	prev, had := e.codexFlag(ctx, pr.ID)
+	// A flag set by hand takes the place of one the factory's stack links
+	// set (codex_links.go): a PR linked to this one passes over a link's
+	// flag on it (linkWhy), never over the PR's own, so the hand flag
+	// reaches those PRs, even after a clear of theirs.
+	over := had && !prev.unread && prev.By == linkFlagBy && by == cliFlagBy
+	if had && !prev.unread && !over {
 		// The first flag stands: this request changes nothing, and says so
 		// (the factory's request for a PR its links flagged already).
 		return fmt.Sprintf("%s is flagged already (%s, set by %s): the first flag stands", label, prev.Short(), cmp.Or(prev.By, "a round")), nil
-	} else if err := e.setCodexFlag(ctx, pr.ID, f); err != nil {
+	}
+	if err := e.setCodexFlag(ctx, pr.ID, f); err != nil {
 		return "", err
 	}
 	e.stackLinks.drop(pr.ID)
 	msg := "flagged " + label + " by hand"
+	if over {
+		msg += ", in place of the flag the factory's stack links set"
+	}
 	switch {
 	case p.Role != "": // the factory's: its agent on the PR's work was refused
 		msg = "flagged " + label + " as " + by + " asked (" + p.Role + " refused)"

@@ -40,13 +40,14 @@ func (e *Engine) requestOpen(ctx context.Context, id int64, p OpenPayload) {
 	label := fmt.Sprintf("%s#%d", repo.FullName(), pr.Number)
 	subject := prSubject(repo, pr.Number)
 	// codex_flag.go: on a PR flagged (its own flag, or the factory's stack
-	// links', read now) no role of the flag's kind starts or resumes.
+	// links', read now) no role of the flag's kind starts or resumes; openPR
+	// reads the flag again once the PR holds its slot.
+	asked := spec
 	f, flagged := e.codexFlagNow(ctx, pr.ID)
 	if spec, err = e.openRole(w, spec, f, flagged, label); err != nil {
 		e.complete(ctx, id, err, "")
 		return
 	}
-	roles := e.openRoles(w, f, flagged)
 	role := spec.Name
 	if s, err := e.st.LiveSessionByPRRole(ctx, pr.ID, role); err == nil && sessionUp(s, spec) {
 		e.complete(ctx, id, nil, fmt.Sprintf("%s %s is live in pane %s; nothing to restore", label, role, deref(s.HerdrPaneID)))
@@ -94,7 +95,7 @@ func (e *Engine) requestOpen(ctx context.Context, id int64, p OpenPayload) {
 			e.mu.Unlock()
 		}()
 		e.safely(rctx, "open", subject, func() {
-			res, err := e.openPR(rctx, repo, *w, pr, spec, roles)
+			res, err := e.openPR(rctx, repo, *w, pr, asked)
 			if rctx.Err() != nil && ctx.Err() != nil {
 				return // daemon shutdown: the request stays pending for the next start
 			}
@@ -122,9 +123,13 @@ func (e *Engine) requestOpen(ctx context.Context, id int64, p OpenPayload) {
 // the PR already, the pin is a hold that ends by itself (holdOpened,
 // open_hold.go). A failure after a fresh Reserve parks what started and
 // releases that slot again (a claimed slot is neither evictable nor
-// reclaimed otherwise). roles are the roles it may lay out and start
-// (openRoles: none of a Codex flag's kind).
-func (e *Engine) openPR(ctx context.Context, repo store.Repo, w config.Watch, pr store.PR, role config.Role, roles []config.Role) (res string, err error) {
+// reclaimed otherwise). asked is the role the request named; the PR's
+// Codex flag, read again once the PR holds its checkout (codexFlagNow, as a
+// round's setup reads it), decides what opens: the fallback judge in a
+// judge of the flag's kind's place, no role of that kind laid out or
+// started (openRole, openRoles), so a flag that came while the slot was
+// claimed keeps its kind off too.
+func (e *Engine) openPR(ctx context.Context, repo store.Repo, w config.Watch, pr store.PR, asked config.Role) (res string, err error) {
 	full := repo.FullName()
 	label := fmt.Sprintf("%s#%d", full, pr.Number)
 	subject := prSubject(repo, pr.Number)
@@ -168,7 +173,13 @@ func (e *Engine) openPR(ctx context.Context, repo store.Repo, w config.Watch, pr
 		}
 	}
 
-	// 2. Sessions.
+	// 2. Sessions, of the roles the PR's flag, read now, leaves open.
+	f, flagged := e.codexFlagNow(ctx, pr.ID)
+	role, err := e.openRole(&w, asked, f, flagged, label)
+	if err != nil {
+		return "", err
+	}
+	roles := e.openRoles(&w, f, flagged)
 	var layout, start []config.Role
 	for _, r := range roles {
 		if r.Judge || r.Runs == config.RunsAlways {
@@ -258,9 +269,31 @@ func (e *Engine) openRole(w *config.Watch, spec config.Role, f CodexFlag, flagge
 		return fb, nil
 	}
 	if f.unread {
-		return config.Role{}, fmt.Errorf("%s: %s runs on %s, and %s", label, spec.Name, f.Who(), f.SkipReason())
+		return config.Role{}, fmt.Errorf("%s: %s runs on %s, and %s; %s", label, spec.Name, f.Who(), f.SkipReason(), OpenFlagWords)
 	}
-	return config.Role{}, fmt.Errorf("%s: %s runs on %s: %s", label, spec.Name, f.Who(), f.Sentence(label))
+	return config.Role{}, fmt.Errorf("%s: %s runs on %s: %s; %s", label, spec.Name, f.Who(), f.Sentence(label), OpenFlagWords)
+}
+
+// OpenFlagWords end the daemon's refusal of `magnum open` of a role of the
+// kind a PR's Codex flag names (openRole), by which the CLI prints no hint
+// to resume such a session by hand.
+const OpenFlagWords = "magnum opens no session of that kind on a flagged PR"
+
+// OpenFlaggedRole is the role `magnum open` opens when asked for role on a
+// PR whose Codex flag is f (flagged: it has one), as the daemon's open does
+// (openRole): the flag's fallback judge in place of a judge of the flag's
+// kind; role otherwise (a role of that kind the daemon then refuses). The
+// CLI's open waits for that role's session and focuses its pane, and
+// OpenRole names it. A flag that cannot be read is the daemon's alone: the
+// CLI reads only the PR's flag record.
+func OpenFlaggedRole(cfg *config.Config, role config.Role, f CodexFlag, flagged bool) config.Role {
+	if !flagged || !role.Judge || role.AgentKind() != cmpKind(f.Kind) {
+		return role
+	}
+	if fb, ok := flagFallback(cfg, f); ok {
+		return fb
+	}
+	return role
 }
 
 // openRoles are the roles `magnum open` lays out and starts on a PR with

@@ -23,11 +23,15 @@ import (
 // a declared judge, an agent session, of another kind than the one that
 // refused. ok is false for a flag without a fallback, one whose role is
 // gone from the configuration, and one magnum could not read.
-func (e *Engine) fallbackRole(f CodexFlag) (config.Role, bool) {
-	if f.Fallback == "" || f.unread {
+func (e *Engine) fallbackRole(f CodexFlag) (config.Role, bool) { return flagFallback(e.cfg, f) }
+
+// flagFallback is fallbackRole under cfg, which the CLI's open shares
+// (OpenFlaggedRole).
+func flagFallback(cfg *config.Config, f CodexFlag) (config.Role, bool) {
+	if f.Fallback == "" || f.unread || cfg == nil {
 		return config.Role{}, false
 	}
-	for _, r := range e.cfg.Judges() {
+	for _, r := range cfg.Judges() {
 		if r.Name == f.Fallback && r.IsAgent() && r.AgentKind() != f.Kind {
 			return r, true
 		}
