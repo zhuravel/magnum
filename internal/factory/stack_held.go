@@ -294,13 +294,45 @@ func (e *Engine) linkedTasks(ctx context.Context, t registry.Task) ([]int64, err
 		}
 		links, _, err := e.heldLinks(registry.Task{ID: id}, hist)
 		if err != nil {
-			return nil, fmt.Errorf("the links of task %d: %w", id, err)
+			return nil, heldUnreadError{key: e.keyOf(ctx, t, id), err: err}
 		}
 		for _, h := range links {
 			add(h.On)
 		}
 	}
 	return walked[1:], nil
+}
+
+// heldUnreadError is the walk's failure at a held.json that cannot be read
+// (linkedTasks): the key of the task whose file it is, and why. Its words
+// name the file, which the Codex work waits on (refsUnread, linkedUnread).
+type heldUnreadError struct {
+	key string
+	err error
+}
+
+func (h heldUnreadError) Error() string {
+	return h.key + "'s " + heldFile + " cannot be read (" + h.err.Error() + ")"
+}
+
+func (h heldUnreadError) Unwrap() error { return h.err }
+
+// heldWaitWords say what the Codex work of a task waits for while a
+// held.json on the walk from it cannot be read (heldUnreadError), and what
+// lifts the hold.
+const heldWaitWords = "its Codex work waits until that file is right, or moved aside (the factory then writes its links back from its " +
+	"stack requests)"
+
+// keyOf is the key of task id, which the walk from task t met: t's own, the
+// registry's, else "task <id>" (a read that fails names it by its id).
+func (e *Engine) keyOf(ctx context.Context, t registry.Task, id int64) string {
+	if id == t.ID {
+		return TaskKey(t)
+	}
+	if lt, err := e.reg.TaskByID(ctx, id); err == nil {
+		return TaskKey(lt)
+	}
+	return fmt.Sprintf("task %d", id)
 }
 
 // heldLinks are task t's links (held.json), and, for each link the stack
@@ -322,7 +354,7 @@ func (e *Engine) heldLinks(t registry.Task, hist linkHistory) (links, lost []hel
 func heldBad(lost []heldCode, err error) string {
 	switch {
 	case err != nil:
-		return "cannot be read (" + textx.Clip(err.Error(), 160) + "), and the factory leaves it as it is"
+		return heldUnreadLead + " (" + textx.Clip(err.Error(), 160) + "), and the factory leaves it as it is"
 	case len(lost) > 0:
 		return "lacks its link to " + textx.Plural(len(lost), "a task", "tasks") + " it was stacked with"
 	}
@@ -350,6 +382,9 @@ func (e *Engine) healHeld(ctx context.Context, t registry.Task, lost []heldCode)
 		textx.Plural(len(lost), "it", "them")))
 	return nil
 }
+
+// heldUnreadLead leads heldBad's words of a held.json that cannot be read.
+const heldUnreadLead = "cannot be read"
 
 // heldAlertWords are the words of the alert that a task's held.json cannot
 // be read or lacks a stack (sayHeldBad): the alert stands while that holds.
@@ -381,8 +416,24 @@ func (e *Engine) sayHeldBad(ctx context.Context, t registry.Task, bad string, hi
 		}
 	}
 	e.log.Warn("held.json of a stacked task", "task", t.ID, "bad", bad)
-	e.alert(ctx, t.ID, fmt.Sprintf("%s: its %s %s: %s (%s); a Codex mark of any of them marks %s", TaskKey(t), heldFile, bad,
-		heldAlertWords, cmp.Or(andList(keys), "none"), TaskKey(t)))
+	text := fmt.Sprintf("%s: its %s %s: %s (%s); a Codex mark of any of them marks %s", TaskKey(t), heldFile, bad,
+		heldAlertWords, cmp.Or(andList(keys), "none"), TaskKey(t))
+	if strings.HasPrefix(bad, heldUnreadLead) { // linkedTasks fails at it: the walk's Codex checks hold (refsUnread)
+		text += "; " + heldBlockWords(TaskKey(t))
+	}
+	e.alert(ctx, t.ID, text)
+}
+
+// heldBlockWords say what a held.json of task key that cannot be read
+// holds, until it is right or moved aside: the walk of the stacks' links
+// fails at it (linkedTasks), so the Codex work of key and of every task
+// whose walk reaches key waits; the whole pass of a stage that runs a Codex
+// role waits, its Claude roles too, and a local or fix round with a Codex
+// role waits whole.
+func heldBlockWords(key string) string {
+	return "until the file is right or moved aside, the Codex work of " + key + " and of every task the stacks' links reach " +
+		"through it waits: the whole pass of a stage that runs a Codex role waits, its Claude roles too, and a local or fix round " +
+		"with a Codex role waits whole"
 }
 
 // heldAlert reports whether an alert's text is sayHeldBad's.

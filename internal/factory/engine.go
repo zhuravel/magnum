@@ -156,6 +156,10 @@ type Runtime interface {
 	// GuardAsks gives the runtime the engine's check that Ask asks before it
 	// starts a role (New: askMay).
 	GuardAsks(g runtime.AskGuard)
+	// GuardStages gives the runtime the engine's check that every restart,
+	// resume, recovery, compaction and nudge of its own of a stage role on
+	// Codex asks first (New: stageMay).
+	GuardStages(g runtime.StageGuard)
 	Wake(ctx context.Context, ev agenthooks.Event)
 	WaitWakes()
 	Ended() <-chan struct{}
@@ -1033,6 +1037,7 @@ func New(d Deps) *Engine {
 	if d.Runtime != nil {
 		d.Runtime.GuardFixers(e.fixerMay) // codex_off.go: no fixer of a kind off its PR's work starts, whoever asks
 		d.Runtime.GuardAsks(e.askMay)     // codex_off.go: no role Ask starts is of a kind off its task's work
+		d.Runtime.GuardStages(e.stageMay) // codex_off.go: no step of the runtime's own puts a stage role on Codex to work off it
 	}
 	return e
 }

@@ -36,11 +36,18 @@ type fakeRuntime struct {
 	mu         sync.Mutex
 	guard      runtime.FixerGuard // the engine's check of the fixers (GuardFixers)
 	askGuard   runtime.AskGuard   // and of the roles Ask starts (GuardAsks)
-	launches   []int64
-	parks      []int64
-	shifts     []time.Duration
-	events     []runtime.Event // what Observe reports
-	observeErr error
+	stageGuard runtime.StageGuard // and of the runtime's own steps with a stage role on Codex (GuardStages)
+	// lost are the panes the fake lost (losePane), which each observe pass
+	// recovers; paneRecovered the ones it recovered, paneWaits the words of
+	// the holds that kept one due.
+	lost          []lostPane
+	paneRecovered []string
+	paneWaits     []string
+	launches      []int64
+	parks         []int64
+	shifts        []time.Duration
+	events        []runtime.Event // what Observe reports
+	observeErr    error
 	// launchErr is what Launch answers; observePanic, when set, is what
 	// Observe panics with; watched counts the Watchdog calls.
 	launchErr    error
@@ -654,7 +661,8 @@ func (f *fakeRuntime) codexQuits() []int64 {
 // Observe reports the events, and moves their runs as the runtime does: an
 // ended run ends, a paused one is abandoned with its pause, a refused one
 // is abandoned.
-func (f *fakeRuntime) Observe(context.Context) ([]runtime.Event, error) {
+func (f *fakeRuntime) Observe(ctx context.Context) ([]runtime.Event, error) {
+	f.recoverPanes(ctx) // losePane: the runtime's recovery of a lost pane, its stage check first
 	f.mu.Lock()
 	on := f.onObserve
 	f.observes++
@@ -900,7 +908,15 @@ func (f *fakeRuntime) Watchdog(context.Context, time.Time) ([]runtime.Event, err
 }
 
 // RecoverLost records the role it recovers, "<task key>/<role>".
-func (f *fakeRuntime) RecoverLost(_ context.Context, t registry.Task, _ registry.Attempt, role config.Role) error {
+func (f *fakeRuntime) RecoverLost(ctx context.Context, t registry.Task, _ registry.Attempt, role config.Role) error {
+	f.mu.Lock()
+	g := f.stageGuard
+	f.mu.Unlock()
+	if g != nil && role.AgentKind() == config.KindCodex { // the runtime's mayRestart asks the stage check first
+		if err := g(ctx, t, role); err != nil {
+			return err
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.recovered = append(f.recovered, TaskKey(t)+"/"+role.Name)

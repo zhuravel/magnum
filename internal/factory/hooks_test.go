@@ -45,6 +45,79 @@ func (f *fakeRuntime) GuardAsks(g runtime.AskGuard) {
 	f.askGuard = g
 }
 
+// GuardStages keeps the engine's check of the runtime's own steps with a
+// stage role on Codex (New's), which the fake's lost-pane recovery asks
+// first (losePane), as the runtime's mayRestart does.
+func (f *fakeRuntime) GuardStages(g runtime.StageGuard) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.stageGuard = g
+}
+
+// lostPane is a pane of role (as task task runs it) the fake lost.
+type lostPane struct {
+	task int64
+	role string
+}
+
+// losePane makes the fake lose the pane of role of task id: its next
+// observe passes recover it as the runtime recovers a lost pane, asking
+// the stage check first for a role on Codex (GuardStages): a pass the check
+// lets go recovers it ("<task key>/<role>" in paneRecoveries), a hold keeps
+// it due for the next pass (its words in paneWaits), a refusal drops it.
+func (f *fakeRuntime) losePane(id int64, role string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lost = append(f.lost, lostPane{task: id, role: role})
+}
+
+// recoverPanes is the observe pass's recovery of the lost panes
+// (losePane), the stage check asked outside the fake's lock.
+func (f *fakeRuntime) recoverPanes(ctx context.Context) {
+	f.mu.Lock()
+	lost, g := f.lost, f.stageGuard
+	f.lost = nil
+	f.mu.Unlock()
+	var due []lostPane
+	for _, p := range lost {
+		t, err := f.reg.TaskByID(ctx, p.task)
+		if err != nil {
+			due = append(due, p)
+			continue
+		}
+		role, _ := f.cfg.FactoryRole(p.role)
+		if g != nil && role.AgentKind() == config.KindCodex {
+			err = g(ctx, t, role)
+		}
+		f.mu.Lock()
+		switch w, wait := errors.AsType[*runtime.WaitError](err); {
+		case wait:
+			f.paneWaits = append(f.paneWaits, w.What)
+			due = append(due, p)
+		case err == nil:
+			f.paneRecovered = append(f.paneRecovered, TaskKey(t)+"/"+p.role)
+		}
+		f.mu.Unlock()
+	}
+	f.mu.Lock()
+	f.lost = append(due, f.lost...)
+	f.mu.Unlock()
+}
+
+// paneRecoveries are the lost panes the fake recovered, "<task key>/<role>",
+// and paneWaitWords the words of the holds that kept one due.
+func (f *fakeRuntime) paneRecoveries() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.paneRecovered)
+}
+
+func (f *fakeRuntime) paneWaitWords() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.paneWaits)
+}
+
 // askGuardOf is the check of the asks New gave the runtime.
 func (f *fakeRuntime) askGuardOf() runtime.AskGuard {
 	f.mu.Lock()

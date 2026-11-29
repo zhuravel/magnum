@@ -212,10 +212,13 @@ type Runtime struct {
 	overrule *CodexOverrule
 	// fixerGuard is the engine's check every fixer start, resume,
 	// compaction and prompt asks first (GuardFixers), askGuard the one Ask
-	// asks before it starts a role (GuardAsks); nil checks nothing.
+	// asks before it starts a role (GuardAsks), stageGuard the one every
+	// restart, resume, recovery, compaction and nudge of a stage role on
+	// Codex asks (GuardStages, through mayRestart); nil checks nothing.
 	guardMu    sync.Mutex
 	fixerGuard FixerGuard
 	askGuard   AskGuard
+	stageGuard StageGuard
 
 	// launchMu makes the staggered launches take turns, talkMu the liaisons'
 	// starts (Talk). A Talk also holds its task's lock (talkLock) for its
@@ -533,16 +536,68 @@ func (r *Runtime) codexNever(t registry.Task) bool {
 // refused, or it runs on Codex on a task Codex never works on again.
 var errRefusedRole = errors.New("the role was refused on this task: it never runs again")
 
-// mayRestart says why role st of task t may not be restarted, resumed or
-// compacted now (nil when it may): it was refused, or runs on Codex on a
-// task Codex never works on again (errRefusedRole); its kind is paused (the
-// pause's *WaitError); the operator is in its pane (ErrOperatorInPane).
+// StageGuard is the engine's check before the runtime restarts, resumes,
+// recovers, compacts or nudges on its own a stage role of task t that runs
+// on Codex (role, as the task runs it; DECISIONS "The factory never runs
+// Codex on a PR magnum flagged"): nil when role may work for the task, a
+// *WaitError while that cannot be read (the step waits, and a recovery
+// stays due: waitToRecover), and any other error when Codex is off the
+// task's work (the step does not run: errRefusedRole; the engine marks the
+// task, so the role never runs on Codex there again). It is the stage's own
+// check (the engine's taskOff): the window between a flag of a PR the
+// task's work is tied to and the tick's mark of the task is closed here
+// too.
+type StageGuard func(ctx context.Context, t registry.Task, role config.Role) error
+
+// GuardStages sets the check mayRestart asks for a stage role that runs on
+// Codex (the engine sets it once it is built); nil checks nothing. A role
+// of another kind never asks it.
+func (r *Runtime) GuardStages(g StageGuard) {
+	r.guardMu.Lock()
+	defer r.guardMu.Unlock()
+	r.stageGuard = g
+}
+
+// stageMay asks the engine's check (GuardStages) whether role, a stage
+// role of task t on Codex, may be restarted, resumed, recovered, compacted
+// or nudged now: nil (and always for a role of another kind), the check's
+// *WaitError, or errRefusedRole with the check's words.
+func (r *Runtime) stageMay(ctx context.Context, t registry.Task, role config.Role) error {
+	if role.AgentKind() != agents.KindCodex {
+		return nil
+	}
+	r.guardMu.Lock()
+	g := r.stageGuard
+	r.guardMu.Unlock()
+	if g == nil {
+		return nil
+	}
+	err := g(ctx, t, role)
+	var wait *WaitError
+	if err == nil || errors.As(err, &wait) {
+		return err
+	}
+	return fmt.Errorf("%w (%s of %s: %w)", errRefusedRole, role.Name, taskKey(t), err)
+}
+
+// mayRestart says why role st of task t may not be restarted, resumed,
+// recovered, compacted or nudged now (nil when it may): it was refused, or
+// runs on Codex on a task Codex never works on again, or the engine's
+// stage check refuses it (errRefusedRole); that check cannot say yet (its
+// *WaitError); its kind is paused (the pause's *WaitError); the operator
+// is in its pane (ErrOperatorInPane). Every step the runtime takes on its
+// own with a stage role asks it first: the watchdog's climb (its nudge,
+// the resume, the fresh session), the recovery of a lost pane, RecoverLost
+// and a compaction.
 func (r *Runtime) mayRestart(ctx context.Context, t registry.Task, st *roleState) error {
 	r.mu.Lock()
 	refused := st.refused
 	r.mu.Unlock()
 	if refused || (st.role.AgentKind() == agents.KindCodex && r.codexNever(t)) {
 		return errRefusedRole
+	}
+	if err := r.stageMay(ctx, t, st.role); err != nil {
+		return err
 	}
 	if w := r.paused(st.role.AgentKind()); w != nil {
 		return w

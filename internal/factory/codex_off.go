@@ -26,9 +26,10 @@ package factory
 //     kind is off (fixerOff). The PR's work is also the work of the PRs it
 //     is tied to through its tasks: a task's own PRs, and those of every
 //     task the stacks' links reach, both ways, however many links away
-//     (taskRefs over linkedTasks, stack_held.go; a fix's: linkedRefs). So a
-//     flag of one of them refuses a kind at once, before the tick's mark of
-//     the task (codexPass), and a Codex role waits while one cannot be
+//     (taskRefs over linkedTasks, stack_held.go; a fix's: linkedRefs), and
+//     the marks of the tasks those links reach, PR or not. So a flag of one
+//     of them, or such a mark, refuses a kind at once, before the tick's
+//     mark of the task (codexPass), and a Codex role waits while one cannot be
 //     read: a task's stage agents (stageCodexOff), its local round's wait
 //     (taskRoundOff), its recommendation turn (recommend.go: taskOff,
 //     before it begins and while it runs, its card saying why), and, for a
@@ -45,8 +46,13 @@ package factory
 //     linkedRoundOff), a task's local round at its wait and right before it
 //     runs (roundOff over taskRefs: every source, not the task's own mark
 //     alone), the runtime's Ask of a recommendation
-//     turn (runtime.Runtime.GuardAsks: askMay), and the local round's
-//     runner (evalrun.LocalCase.PR: magnum's flag).
+//     turn (runtime.Runtime.GuardAsks: askMay), the runtime's every step of
+//     its own with a stage role on Codex: the watchdog's nudge, resume and
+//     fresh session, a lost pane's recovery, RecoverLost and a compaction
+//     (runtime.Runtime.GuardStages through mayRestart: stageMay, which marks
+//     the task on a refusal; a turn in flight goes on until the mark quits
+//     its session), and the local round's runner (evalrun.LocalCase.PR:
+//     magnum's flag).
 //   - A refusal of an agent of the PR's work (a fix cycle's local round, a
 //     fixer) writes the factory's mark first, then asks magnum to flag the
 //     PR (engine.ReqCodexFlag, by "the factory", with the refused kind,
@@ -402,7 +408,7 @@ func (e *Engine) localRoles(w *config.Watch, round int, off []string, second boo
 // ask it before anything is queued, claimed or sent.
 func (e *Engine) fixerOff(ctx context.Context, ref PRRef, role config.Role) (why, hold string) {
 	kind := role.AgentKind()
-	linked, err := e.linkedRefs(ctx, ref)
+	linked, marked, err := e.linkedRefs(ctx, ref)
 	for _, r := range append([]PRRef{ref}, linked...) {
 		switch o := e.prOffOf(ctx, r); {
 		case o.off(kind):
@@ -410,6 +416,9 @@ func (e *Engine) fixerOff(ctx context.Context, ref PRRef, role config.Role) (why
 		case o.held(kind) && hold == "":
 			hold = heldWords(o)
 		}
+	}
+	if kind == config.KindCodex && len(marked) > 0 {
+		return role.Name + " runs on Codex, and " + linkedMarked(prLabel(ref), marked[0]), ""
 	}
 	if hold == "" && err != nil && kind == config.KindCodex {
 		hold = linkedUnread(ref, err)
@@ -420,53 +429,91 @@ func (e *Engine) fixerOff(ctx context.Context, ref PRRef, role config.Role) (why
 // linkedRefs are the PRs the work on PR ref is tied to besides ref: the
 // PRs of each task tied to ref (registry.PRTasks: its pr_links row, its PR
 // work's task) and of every task a stack links such a task to (taskRefs),
-// each once. A published stacked task's PR holds the code of the tasks it
-// is linked to, so their flags keep Codex off its fixer and its fix rounds
-// at once, not only once the tick marks the task. A read that fails is
-// err, and the Codex work waits (linkedUnread).
-func (e *Engine) linkedRefs(ctx context.Context, ref PRRef) ([]PRRef, error) {
+// each once; marked are the keys of the tasks those links reach that are
+// marked never for Codex, PR or not. A published stacked task's PR holds
+// the code of the tasks it is linked to, so their flags and marks keep
+// Codex off its fixer and its fix rounds at once, not only once the tick
+// marks the task. A read that fails is err, and the Codex work waits
+// (linkedUnread).
+func (e *Engine) linkedRefs(ctx context.Context, ref PRRef) (out []PRRef, marked []string, err error) {
 	ts, err := e.reg.PRTasks(ctx, ref.Repo, ref.Number)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	same := func(a PRRef) func(PRRef) bool {
 		return func(b PRRef) bool { return a.Number == b.Number && strings.EqualFold(a.Repo, b.Repo) }
 	}
-	var out []PRRef
 	for _, t := range ts {
-		refs, err := e.taskRefs(ctx, t)
+		refs, keys, err := e.taskRefs(ctx, t)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, r := range refs {
 			if !same(ref)(r) && !slices.ContainsFunc(out, same(r)) {
 				out = append(out, r)
 			}
 		}
+		for _, k := range keys {
+			if !slices.Contains(marked, k) {
+				marked = append(marked, k)
+			}
+		}
 	}
-	return out, nil
+	return out, marked, nil
+}
+
+// linkedMarked is why Codex never works on of (a task's key, or a PR's
+// label) again: key, a task the stacks' links reach from it, is marked
+// never for Codex, so of holds code Codex refused or was kept off.
+func linkedMarked(of, key string) string {
+	return key + ", a task a stack links " + of + " to, is marked never for Codex: Codex never works on " + of + " again"
+}
+
+// markedRoundOff is why a local round with roles of the work of of may not
+// run now for a task the links reach that is marked never for Codex
+// (marked, taskRefs' or linkedRefs'): it runs a Codex role; "" when it does
+// not, or none is marked. The tick marks the task (markStacked), and the
+// round runs without Codex.
+func (e *Engine) markedRoundOff(of string, marked, roles []string) string {
+	if len(marked) == 0 || !e.runsCodex(roles) {
+		return ""
+	}
+	return "the round runs Codex, and " + linkedMarked(of, marked[0])
 }
 
 // linkedUnread is what Codex work on PR ref waits for while the PRs its
-// tasks are linked to cannot be read (linkedRefs failed with err).
+// tasks are linked to cannot be read (linkedRefs failed with err), in
+// refsUnreadWords' words.
 func linkedUnread(ref PRRef, err error) string {
-	return "whether Codex may work on the PRs linked to " + prLabel(ref) + " cannot be read (" +
-		textx.Clip(textx.FirstLine(scrub.Text(err.Error())), 200) + "): its Codex work waits until it can"
+	return "whether Codex may work on the PRs linked to " + prLabel(ref) + " cannot be read" + refsUnreadWords(err)
+}
+
+// refsUnreadWords say why the PRs a work is tied to cannot be read (err)
+// and what its Codex work waits for: a held.json on the stacks' links names
+// its task and file, and moving the file aside lifts the hold
+// (heldUnreadError); any other failure is the factory's registry's.
+func refsUnreadWords(err error) string {
+	clip := func(err error) string { return textx.Clip(textx.FirstLine(scrub.Text(err.Error())), 200) }
+	if h, ok := errors.AsType[heldUnreadError](err); ok {
+		return ": " + clip(h) + "; " + heldWaitWords
+	}
+	return " (the factory's registry: " + clip(err) + "): its Codex work waits until it can"
 }
 
 // linkedRoundOff is why a fix cycle's local round with roles on PR ref may
 // not run now for a PR the work is tied to through its tasks (refsOff over
-// linkedRefs; the PR's own is roundOff's), or of Codex while those cannot
-// be read (linkedUnread); "" when it may. refs and err are linkedRefs'
-// answer, read on the loop.
-func (e *Engine) linkedRoundOff(ctx context.Context, ref PRRef, refs []PRRef, err error, roles []string) string {
+// linkedRefs; the PR's own is roundOff's), or for a task those links reach
+// marked never for Codex (markedRoundOff), or of Codex while those cannot
+// be read (linkedUnread); "" when it may. refs, marked and err are
+// linkedRefs' answer, read on the loop.
+func (e *Engine) linkedRoundOff(ctx context.Context, ref PRRef, refs []PRRef, marked []string, err error, roles []string) string {
 	if err != nil {
 		if e.runsCodex(roles) {
 			return linkedUnread(ref, err)
 		}
 		return ""
 	}
-	return e.refsOff(ctx, refs, roles)
+	return cmp.Or(e.markedRoundOff(prLabel(ref), marked, roles), e.refsOff(ctx, refs, roles))
 }
 
 // fixerMay is the runtime's last check before the fixer of PR work work
@@ -502,12 +549,15 @@ func (e *Engine) taskOff(ctx context.Context, t registry.Task, role config.Role)
 	if kind == config.KindCodex && t.CodexNever {
 		return "it runs on Codex, which never works on " + TaskKey(t) + " again: the task's mark never for Codex stays for good", ""
 	}
-	refs, err := e.taskRefs(ctx, t)
+	refs, marked, err := e.taskRefs(ctx, t)
 	if err != nil {
 		if kind != config.KindCodex {
 			return "", "" // a flag that cannot be read is Codex's (prOff.held)
 		}
 		return "", refsUnread(t, err)
+	}
+	if kind == config.KindCodex && len(marked) > 0 {
+		return "it runs on Codex, and " + linkedMarked(TaskKey(t), marked[0]), ""
 	}
 	for _, ref := range refs {
 		switch o := e.prOffOf(ctx, ref); {
@@ -525,15 +575,17 @@ func (e *Engine) taskOff(ctx context.Context, t registry.Task, role config.Role)
 // however many links away (linkedTasks, stack_held.go: a flag of A's PR is
 // a flag of the code B holds, and B's PR opens on A's branch), so a linked
 // task's flagged PR refuses Codex to t at once, and holds it while that
-// cannot be read, as t's own PR does.
-func (e *Engine) taskRefs(ctx context.Context, t registry.Task) ([]PRRef, error) {
-	refs, err := e.ownRefs(ctx, t, nil)
-	if err != nil {
-		return nil, err
+// cannot be read, as t's own PR does. marked are the keys of the tasks the
+// links reach that are marked never for Codex, PR or not: their code is in
+// t's branch too, so Codex is refused to t at once, before the tick's mark
+// of it (markStacked marks it from a marked task one link away).
+func (e *Engine) taskRefs(ctx context.Context, t registry.Task) (refs []PRRef, marked []string, err error) {
+	if refs, err = e.ownRefs(ctx, t, nil); err != nil {
+		return nil, nil, err
 	}
 	ids, err := e.linkedTasks(ctx, t)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for _, id := range ids {
 		lt, err := e.reg.TaskByID(ctx, id)
@@ -541,13 +593,16 @@ func (e *Engine) taskRefs(ctx context.Context, t registry.Task) ([]PRRef, error)
 		case errors.Is(err, registry.ErrNotFound):
 			continue
 		case err != nil:
-			return nil, err
+			return nil, nil, err
+		}
+		if lt.CodexNever {
+			marked = append(marked, TaskKey(lt))
 		}
 		if refs, err = e.ownRefs(ctx, lt, refs); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
-	return refs, nil
+	return refs, marked, nil
 }
 
 // ownRefs adds to refs the PRs task t itself is tied to: its pr_links row
@@ -574,25 +629,25 @@ func (e *Engine) ownRefs(ctx context.Context, t registry.Task, refs []PRRef) ([]
 
 // taskRoundOff is why a local round with roles of task t may not run now:
 // one of its roles is off a PR its work is tied to, its own or a linked
-// task's (refsOff over taskRefs), or of Codex while those PRs cannot be
+// task's (refsOff over taskRefs), or of Codex while a task the links reach
+// is marked never for Codex (markedRoundOff) or while those PRs cannot be
 // read (refsUnread); "" when it may.
 func (e *Engine) taskRoundOff(ctx context.Context, t registry.Task, roles []string) string {
-	refs, err := e.taskRefs(ctx, t)
+	refs, marked, err := e.taskRefs(ctx, t)
 	if err != nil {
 		if e.runsCodex(roles) {
 			return refsUnread(t, err)
 		}
 		return ""
 	}
-	return e.refsOff(ctx, refs, roles)
+	return cmp.Or(e.markedRoundOff(TaskKey(t), marked, roles), e.refsOff(ctx, refs, roles))
 }
 
 // refsUnread is what Codex work of task t waits for while the PRs its work
 // is tied to cannot be read (taskRefs failed with err: the factory's
-// registry, or a held.json on the way).
+// registry, or a held.json on the way), in refsUnreadWords' words.
 func refsUnread(t registry.Task, err error) string {
-	return "whether Codex may work on the PRs of " + TaskKey(t) + " cannot be read (" +
-		textx.Clip(textx.FirstLine(scrub.Text(err.Error())), 200) + "): its Codex work waits until it can"
+	return "whether Codex may work on the PRs of " + TaskKey(t) + " cannot be read" + refsUnreadWords(err)
 }
 
 // refsOff is why a local round with roles of task t's work may not run now
@@ -642,6 +697,33 @@ func (e *Engine) stageCodexOff(ctx context.Context, tp *registry.Task, run *agen
 		tp.WaitsWho, tp.WaitsWhat = "", ""
 	}
 	return false, nil
+}
+
+// stageMay is the runtime's last check before it restarts, resumes,
+// recovers, compacts or nudges on its own a stage role of task t that runs
+// on Codex (role, as the task runs it; runtime.StageGuard, which New gives
+// the runtime, and which mayRestart asks): the watchdog's climb, a lost
+// pane's recovery and RecoverLost put Codex to work with no pass of the
+// stage, so they ask the stage's own check (taskOff, as stageCodexOff
+// does). A kind off the task's work marks the task (markCodexNever, which
+// drops the stage's run: its next pass runs the role as its fallback and
+// quits its Codex session) and refuses the step; while that cannot be read
+// the step waits, naming what it waits for, and a recovery stays due. A
+// Codex turn already in flight goes on until the mark quits its session.
+func (e *Engine) stageMay(ctx context.Context, t registry.Task, role config.Role) error {
+	if role.AgentKind() != config.KindCodex {
+		return nil
+	}
+	switch why, hold := e.taskOff(ctx, t, role); {
+	case why != "":
+		if err := e.markCodexNever(ctx, t, fmt.Sprintf("%s's %s %s", TaskKey(t), role.Name, strings.TrimPrefix(why, "it "))); err != nil {
+			e.log.Warn("codex flag: mark a task whose Codex role the runtime would restart; the tick marks it", "task", t.ID, "err", err)
+		}
+		return errors.New(why)
+	case hold != "":
+		return &runtime.WaitError{Who: waitCodexFlag, What: hold}
+	}
+	return nil
 }
 
 // offForTask is a role that does not work for a task, its kind off the

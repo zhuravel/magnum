@@ -779,6 +779,7 @@ func (e *Engine) agentsRunOf(ctx context.Context, t registry.Task, st config.Fac
 		run.roles = append(run.roles, &stageRole{role: role, runAs: asStageRuns(st, runAs), runs: map[string]bool{}})
 	}
 	var evs []runtime.Event
+	recovered := false
 	for _, r := range run.roles {
 		last, lastText := "", ""
 		var lastSent time.Time
@@ -834,13 +835,32 @@ func (e *Engine) agentsRunOf(ctx context.Context, t registry.Task, st config.Fac
 			evs = append(evs, *ev)
 		}
 		if r.recover {
-			r.recover = false
+			r.recover, recovered = false, true
 			e.recoverLost(ctx, t, a, r)
 		}
+	}
+	if recovered && e.markedSince(ctx, t) {
+		return nil, nil, heldError{who: "codex", what: TaskKey(t) + " was marked never for Codex while its stage's run was rebuilt: the next pass " +
+			"rebuilds it with the mark"}
 	}
 	e.goOnLadders(t, a, run)
 	e.agentRuns[t.ID] = run
 	return run, evs, nil
+}
+
+// markedSince reports whether task t, read before as not marked never for
+// Codex, is marked now: a recovery of a rebuilt run (RecoverLost) asks the
+// runtime's stage check, which marks the task when a PR its work is tied
+// to is off Codex (stageMay), and markCodexNever drops the stage's run
+// before agentsRunOf keeps it. Such a run, built with the task's Codex
+// roles, is not kept, and its pass ends: the next pass rebuilds it with the
+// mark (quitCodex, the fallbacks).
+func (e *Engine) markedSince(ctx context.Context, t registry.Task) bool {
+	if t.CodexNever {
+		return false
+	}
+	cur, err := e.reg.TaskByID(ctx, t.ID)
+	return err == nil && cur.CodexNever
 }
 
 // goOnLadders starts again, on a rebuilt run (a restart, your retry), the

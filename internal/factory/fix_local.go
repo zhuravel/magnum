@@ -709,8 +709,8 @@ func (e *Engine) startFixRound(ctx context.Context, w registry.PRWork, t fixerTu
 	// stacked task's linked tasks') off a role's kind holds the round until
 	// the tick marks the task, which takes that kind off the PR's own work.
 	ref := PRRef{Repo: w.Repo, Number: w.Number}
-	linked, linkErr := e.linkedRefs(ctx, ref)
-	if why := e.linkedRoundOff(ctx, ref, linked, linkErr, roles); why != "" {
+	linked, marked, linkErr := e.linkedRefs(ctx, ref)
+	if why := e.linkedRoundOff(ctx, ref, linked, marked, linkErr, roles); why != "" {
 		e.fixNote(ctx, w, "local wait: "+why, "the fix's local round waits: "+why)
 		return
 	}
@@ -832,7 +832,7 @@ func (e *Engine) launchFixRound(ctx context.Context, w registry.PRWork, p localP
 		"work, fix cycle %d) at %s: %s", key, round, fixLocalRounds, p.N, w.Cycle, short(p.Head), strings.Join(c.Roles, ", ")))
 	path := filepath.Join(e.workDir(w), reviewRoundFile(p.N))
 	ref := PRRef{Repo: w.Repo, Number: w.Number}
-	linked, linkErr := e.linkedRefs(ctx, ref) // codex_off.go: read on the loop; their flags are read again right before the panes start
+	linked, marked, linkErr := e.linkedRefs(ctx, ref) // codex_off.go: read on the loop; their flags are read again right before the panes start
 	e.bg.Go(func() {
 		defer close(r.done)
 		defer cancel()
@@ -843,7 +843,7 @@ func (e *Engine) launchFixRound(ctx context.Context, w registry.PRWork, p localP
 		// Codex roles, and it writes nothing and runs again
 		why := e.roundOff(rctx, w.Repo, w.Number, c.Roles)
 		if why == "" {
-			why = e.linkedRoundOff(rctx, ref, linked, linkErr, c.Roles)
+			why = e.linkedRoundOff(rctx, ref, linked, marked, linkErr, c.Roles)
 		}
 		if why != "" {
 			r.drained = true

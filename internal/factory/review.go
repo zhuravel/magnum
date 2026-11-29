@@ -979,22 +979,22 @@ func (e *Engine) launchRound(ctx context.Context, t registry.Task, cy registry.C
 	e.event(ctx, t.ID, "review", registry.PhaseBegin, fmt.Sprintf("round %d (cycle %d) at %s: %s%s%s", lc.Round, cy.N, short(lc.HeadSHA),
 		strings.Join(lc.Roles, ", "), judge.begin(), scope.begin))
 	path := filepath.Join(e.d.Layout.FactoryTaskDir(t.ID), reviewRoundFile(cy.N))
-	refs, refsErr := e.taskRefs(ctx, t) // codex_off.go: read on the loop; their flags are read again right before the panes start
+	refs, marked, refsErr := e.taskRefs(ctx, t) // codex_off.go: read on the loop; their flags are read again right before the panes start
 	e.bg.Go(func() {
 		defer endWork()
 		defer close(r.done)
 		defer cancel()
 		defer release()
 		// codex_off.go: the last check before its panes start, whatever chose its roles: a round of a real PR, or of a
-		// task linked to one, runs no role of a kind off the PR's work, nor of Codex while that cannot be read; it writes
-		// nothing and runs again
+		// task linked to one, runs no role of a kind off the PR's work, nor of Codex while that cannot be read or a
+		// linked task is marked never for Codex; it writes nothing and runs again
 		why := e.roundOff(rctx, lc.Repo, lc.PR, lc.Roles)
 		switch {
 		case why != "":
 		case refsErr != nil && e.runsCodex(lc.Roles):
 			why = refsUnread(t, refsErr)
 		default:
-			why = e.refsOff(rctx, refs, lc.Roles)
+			why = cmp.Or(e.markedRoundOff(TaskKey(t), marked, lc.Roles), e.refsOff(rctx, refs, lc.Roles))
 		}
 		if why != "" {
 			r.drained = true

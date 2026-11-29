@@ -18221,6 +18221,10 @@ type Runtime interface {
 	// GuardAsks gives the runtime the engine's check that Ask asks before it
 	// starts a role (New: askMay).
 	GuardAsks(g runtime.AskGuard)
+	// GuardStages gives the runtime the engine's check that every restart,
+	// resume, recovery, compaction and nudge of its own of a stage role on
+	// Codex asks first (New: stageMay).
+	GuardStages(g runtime.StageGuard)
 	Wake(ctx context.Context, ev agenthooks.Event)
 	WaitWakes()
 	Ended() <-chan struct{}
@@ -20831,6 +20835,11 @@ func (r *Runtime) GuardFixers(g FixerGuard)
     engine sets it once it is built), so a fixer of a kind off its PR's work
     never starts there, whichever step of the fix lane asks; nil checks nothing.
 
+func (r *Runtime) GuardStages(g StageGuard)
+    GuardStages sets the check mayRestart asks for a stage role that runs on
+    Codex (the engine sets it once it is built); nil checks nothing. A role of
+    another kind never asks it.
+
 func (r *Runtime) HerdrUp(ctx context.Context) error
     HerdrUp asks the factory's herdr session whether it answers (a snapshot):
     the engine's herdr hold.
@@ -21207,6 +21216,18 @@ func (r *Runtime) Watchdog(ctx context.Context, now time.Time) (evs []Event, err
 func (r *Runtime) Workspaces(ctx context.Context, t registry.Task) ([]string, error)
     Workspaces are the herdr workspaces of task t's live sessions, each once:
     where its sidebar token goes. None for a task that never launched.
+
+type StageGuard func(ctx context.Context, t registry.Task, role config.Role) error
+    StageGuard is the engine's check before the runtime restarts, resumes,
+    recovers, compacts or nudges on its own a stage role of task t that runs on
+    Codex (role, as the task runs it; DECISIONS "The factory never runs Codex
+    on a PR magnum flagged"): nil when role may work for the task, a *WaitError
+    while that cannot be read (the step waits, and a recovery stays due:
+    waitToRecover), and any other error when Codex is off the task's work (the
+    step does not run: errRefusedRole; the engine marks the task, so the role
+    never runs on Codex there again). It is the stage's own check (the engine's
+    taskOff): the window between a flag of a PR the task's work is tied to and
+    the tick's mark of the task is closed here too.
 
 type Turn struct {
 	At         time.Time
