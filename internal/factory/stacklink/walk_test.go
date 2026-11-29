@@ -107,6 +107,41 @@ func TestAWalkFailsAtASourceItCannotRead(t *testing.T) {
 	}
 }
 
+// The stack files are read inside the task's folder (the GO review of
+// 6085fd98, P3-3): a held.json that is a link out of it fails the walk
+// (HeldUnreadError, as one that does not parse), and a stack.json that is
+// one reads as no stack, though the files they point at would read.
+func TestTheStackFilesAreReadInsideTheTaskFolder(t *testing.T) {
+	s := fiveTasks(t)
+	outside := t.TempDir()
+	for name, text := range map[string]string{HeldFile: `[{"on": 5, "key": "PR-12905", "head": ""}]`, StackFile: `{"on": 5, "key": "PR-12905", "base": "e1"}`} {
+		if err := os.WriteFile(filepath.Join(outside, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	held := filepath.Join(s.Dir(3), HeldFile)
+	if err := os.Remove(held); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outside, HeldFile), held); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Walk(t.Context(), s, s.tasks[2])
+	if _, unread := errors.AsType[HeldUnreadError](err); !unread || !strings.Contains(err.Error(), "PR-12903's held.json") {
+		t.Fatalf("walk over a held.json linked out of its folder = %v, want PR-12903's held.json unread", err)
+	}
+	stack := filepath.Join(s.Dir(2), StackFile)
+	if err := os.Remove(stack); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outside, StackFile), stack); err != nil {
+		t.Fatal(err)
+	}
+	if rec, ok := ReadStack(s.Dir(2)); ok {
+		t.Fatalf("a stack.json linked out of its folder reads as %+v, want no stack", rec)
+	}
+}
+
 // A PR's links: its tasks, the PRs of every task the walk reaches (its own
 // left out), and the marked tasks among them, PR or not.
 func TestLinkedNamesThePRsAndMarksOfEveryLinkedTask(t *testing.T) {

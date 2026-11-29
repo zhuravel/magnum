@@ -23,7 +23,9 @@ import (
 // (C and B each link the other in held.json), a link the history alone
 // holds (D stacked on C by a done request, its files removed), and a link
 // the stack's record alone holds (E on D, an effect), E marked never for
-// Codex. A held.json that does not parse on the way fails both.
+// Codex, and a task tied to its PR by its PR work alone (F, example/shop#9:
+// pr_work.task_id, no pr_links row; the GO review of 6085fd98, P3-6),
+// linked to E. A held.json that does not parse on the way fails both.
 func TestTheFactoryAndMagnumWalkTheSameLinks(t *testing.T) {
 	h := newHarness(t, func(d *Deps) { d.Registry = registrytest.OpenFile(t, d.Layout.FactoryDB(), registry.Options{}) })
 	a := h.published(h.kindTask("PR-12900", "bug", "ready").ID, refA)
@@ -31,6 +33,16 @@ func TestTheFactoryAndMagnumWalkTheSameLinks(t *testing.T) {
 	c := h.kindTask("PR-12902", "bug", "investigate")
 	d := h.kindTask("PR-12903", "bug", "investigate")
 	e := h.kindTask("PR-12904", "bug", "investigate")
+	f := h.kindTask("PR-12905", "bug", "investigate")
+	w, err := h.reg.EnsurePRWork(h.ctx, refA9.Repo, refA9.Number)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.reg.UpdatePRWork(h.ctx, w.ID, nil, "", func(u *registry.PRWorkUpdate) { u.Task(f.ID) }); err != nil {
+		t.Fatal(err)
+	}
+	h.taskFile(f.ID, heldFile, fmt.Sprintf(`[{"on": %d, "key": "PR-12904", "head": ""}]`, e.ID))
+	h.taskFile(e.ID, heldFile, fmt.Sprintf(`[{"on": %d, "key": "PR-12905", "head": "", "above": true}]`, f.ID))
 	h.stackedByHand(b, a)
 	h.taskFile(b.ID, heldFile, fmt.Sprintf(`[{"on": %d, "key": "PR-12900", "head": "%s"}, {"on": %d, "key": "PR-12902", "head": ""}]`,
 		a.ID, headA, c.ID))
@@ -61,7 +73,7 @@ func TestTheFactoryAndMagnumWalkTheSameLinks(t *testing.T) {
 		return l
 	}
 	snap := read()
-	for _, task := range []registry.Task{a, b, c, d, e} {
+	for _, task := range []registry.Task{a, b, c, d, f} {
 		task = h.reload(task.ID)
 		mine, err := h.e.linkedTasks(h.ctx, task)
 		if err != nil {
@@ -72,7 +84,7 @@ func TestTheFactoryAndMagnumWalkTheSameLinks(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if want := []int64{a.ID, b.ID, c.ID, d.ID, e.ID}; !slices.Equal(sorted(append(mine, task.ID)), want) ||
+		if want := []int64{a.ID, b.ID, c.ID, d.ID, e.ID, f.ID}; !slices.Equal(sorted(append(mine, task.ID)), want) ||
 			!slices.Equal(sorted(mine), sorted(theirs)) {
 			t.Errorf("walks from %s: the factory's %v, magnum's %v, want every other task of %v", TaskKey(task), mine, theirs, want)
 		}
@@ -87,7 +99,7 @@ func TestTheFactoryAndMagnumWalkTheSameLinks(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(l.Tasks) != 1 || !slices.Equal(prs, prRefsOf(l.PRs)) || !slices.Equal(marked, taskKeys(l.Marked)) ||
-			!slices.Equal(marked, []string{"PR-12904"}) || l.MarkedAt[e.ID].IsZero() {
+			!slices.Equal(marked, []string{"PR-12904"}) || l.MarkedAt[e.ID].IsZero() || !slices.Contains(prs, refA9) {
 			t.Errorf("%s: the factory's %v %v, magnum's %+v", prLabel(ref), prs, marked, l)
 		}
 	}
