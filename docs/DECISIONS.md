@@ -21339,6 +21339,61 @@ skill versions); people add theirs to the sections before it, at the end of the 
     path the Details list, and one that fills every page the count needs, are refused (and read again), while
     one that ends with more files than the count is taken whole. Words only.
 
+- **magnum's rounds go by the factory's stack links at once** (2026-11-29, amends "A Codex safety warning ends the
+  round and flags the PR for good" and "A Codex flag fails closed"). A PR the factory published for a task stacked with
+  others holds the code of every task the stacks link it to, both ways and however many links away. magnum's rounds of
+  it went by its own flag alone, which came when the factory's next tick asked for it (a `codex-flag` request): for up
+  to a factory tick, plus the request's pickup, plus any time the factory could not read magnum's flags, a round could
+  start Codex reviewers on B's PR, which holds A's flagged code (the operator's rule: Codex never sees such code again).
+  - One walk. The factory's walk of the links (stack.json, held.json, its stack requests and stack records), with the
+    types of those files, moved into internal/factory/stacklink: a leaf on the standard library, under the factory as
+    it is the factory's data, which the factory and factoryread both import (the engine cannot import the factory,
+    which imports the engine). The factory walks its registry and folders (linkSource); factoryread.ReadLinks the same
+    registry opened read only, in one snapshot (tasks, pr_links and pr_work, the done stack requests, the stack
+    records, and each marked task's first codex_never event). Two copies would drift, and a drift here lets Codex read
+    refused code.
+  - Where: codexFlag asks the links when the PR has no flag of its own (codex_links.go: linkedFlag), so every reader
+    of a PR's flag follows: eligibility (classify), dispatch (flagHolds), rolesForPR and its fallback judge, the forced
+    review (codexFlagRefusal), magnum's fixer and the staging resolver (flaggedRole) and releaseFlagged. Chosen over a
+    check at each start, so a caller that forgets is covered; and the flag is written as the PR's own (By "the
+    factory's stack links", Codex's kind, the watch's fallback, the PR's head, words naming the linked PR or the task's
+    key, as the factory's request names the task), so the registry's lists (the learn corpus and gate, the status
+    comment, the park list) see a real flag. The factory's later request finds the first flag standing and changes
+    nothing: requestCodexFlag answers "flagged already … the first flag stands" and writes no event (a second request
+    wrote a second pr.codex_flagged before).
+  - Fresh: the links are read once a tick (one open of factory.db, five queries in one read transaction; each PR's
+    answer kept for the tick), and again at once wherever a Codex role starts: a round's setup and its fresh-judge
+    restart (setupRoles), the fix start and the staging resolver (flaggedRole), the forced review. On a registry of
+    about 200 PRs a tick costs one read of factory.db, and per PR asked its row and repository and an in-memory lookup of
+    its tasks; for a PR the factory published, the walk's two small files per task it meets and each linked PR's flag
+    row. With no factory.db, a stat per read and nothing else.
+  - Unread: links that cannot be read hold the PR's Codex work as a flag row that cannot be read does, the words naming
+    the source: `the factory's registry: …` for the PRs of the repositories the factory serves while it cannot be
+    opened at all (a PR of another repository has no links), or `<key>'s held.json cannot be read (…); moving that file
+    aside lifts the wait` for the PR whose walk failed. flagHolds holds the PR and notes that wait; classify moves
+    nothing (the poll would make the PR ineligible, and it would not come back once the links read); rolesForPR gives
+    no Codex role (the watch's fallback judge in the judge's place); a round's setup refuses to start (no attempt, a
+    minute later); flaggedRole refuses a Codex role; the forced review and a clear are refused. A setup now refuses on
+    any flag with no fallback judge too: it started every role then, and only dispatch had kept such a PR from a round.
+  - A clear stands: `magnum codex-flag clear` writes its time (kv pr.<id>.codex_flag_cleared) before it deletes the
+    flag; a linked flag (its At) or a mark (its task's first codex_never event) from before it is passed over, one after
+    it flags the PR again, and one with no time counts. The clear's answer and the CLI's question say so. No migration.
+  - In flight: at each tick a review round that runs a role of the kind its PR's flag now names, set by a link or the
+    factory's request, is stopped with its handle's cancel, as the PR's close on GitHub stops one (stopClosedRound), and
+    afterRound ends it as onRefused ends a refused round (stopFlagged): its agents interrupted, its runs abandoned,
+    nothing of it posts, the factory's re-review and magnum's fix loop the round was end as a stop ends them, and the PR
+    goes back in line for the fallback judge (with none, ineligible). A round with no such role goes on, and so does a
+    round under a flag set by hand ("the round in flight finishes", as before) or while the links cannot be read, as a
+    Codex turn goes on under the factory's hold.
+  - Rows (internal/engine/codex_links_test.go, failing first or new): a linked PR's flag (and its control), a link held
+    by held.json alone and by the history alone, a linked task's mark and the PR's own task's mark, the waits on a
+    factory.db that is no database and on a held.json that does not parse (and none for a repository the factory does
+    not serve), no factory.db, the setup's read again within the tick, the fixer, the resolver and the forced review
+    with and without a fallback, the clear that stands, the round in flight, the factory's request after the flag;
+    TestTheFactoryAndMagnumWalkTheSameLinks (internal/factory) and stacklink's own. Mutants, all killed: codexFlag
+    without the link read, the walk cut to stack.json, a read's error taken as no links, the clear ignored, the
+    in-flight end removed, the setup's read the tick's, the flag of another kind. No migration, no new key.
+
 ## The factory (2026-11-03)
 
 `magnum factory` and its first milestone (1a); the design is
@@ -37508,6 +37563,28 @@ skill versions); people add theirs to the sections before it, at the end of the 
     the guard's mark cut, markedSince cut, the watch's and recoverRole's checks cut (restart's and fromFiles' own
     survive: every caller of the runtime's own checks first), the linked mark ignored, M8 and M9 (no hold when
     linkedRefs fails, the fixer's and the round's), and the clear of any wait (M6). No migration, no new key.
+
+- **The stack's last P3s** (2026-11-29, the GO review of b4a918ce).
+  - P3-1: rows pin the marks the walk reaches outside the stage (codex_linked_mark_test.go), in the review's probe
+    shape: Z with no PR marked in the registry alone after the tick's markStacked, A holding Z's code, B linked to A.
+    B's local round waits at its wait and stops at its last check naming Z, and for a published B `magnum fix` and
+    fixerMay refuse naming Z, and its fix round waits at its wait and stops at its last check. Mutant E (fixerOff
+    ignores the linked marks) and F+G+H (markedRoundOff never refuses) are killed.
+  - P3-2: modelFallback sent a stage role's continuation on its fallback model with neither the stage guard nor the
+    codexNever check. It now asks mayRestart first (mayContinue): a refusal or a hold takes the path of a continuation
+    that never left, the role paused and its prompt to go on asking stageCodexOff. Its row and mutant: runtime's
+    TestTheStageCheckStopsAFallbackModelsContinuation, killed with the check removed.
+  - P3-3: a stage role's compaction is Send's loop-fresh step, the stage's own Send after stageCodexOff in the same
+    pass, which never asks mayRestart; the docs no longer say a compaction asks the guard. In the entry above,
+    "restart's and fromFiles' own survive: every caller of the runtime's own checks first" holds for restart; for
+    fromFiles it holds only for the runtime's own steps: on Send's loop-fresh step (deliver.go) fromFiles' own check is
+    the only check of the runtime's.
+  - P3-4: under a hold no mark comes, so a Codex turn in flight, a hung one whose climb the hold keeps among them, goes
+    on until it ends or the flags read; and a mark quits the session at the stage's next pass, not at once.
+  - The walk of the links and the types of stack.json and held.json are stacklink's now (above, "magnum's rounds go by
+    the factory's stack links at once"), and those files are read inside an os.Root of the task's folder: a link out
+    of it is no file of the task's, and a held.json that reads so fails the walk, as one that does not parse. No
+    migration, no new key.
 
 ## Learned rules
 
