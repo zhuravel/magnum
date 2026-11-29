@@ -73,7 +73,7 @@ func TestTheFactoryAndMagnumWalkTheSameLinks(t *testing.T) {
 		return l
 	}
 	snap := read()
-	for _, task := range []registry.Task{a, b, c, d, f} {
+	for _, task := range []registry.Task{a, b, c, d, e, f} {
 		task = h.reload(task.ID)
 		mine, err := h.e.linkedTasks(h.ctx, task)
 		if err != nil {
