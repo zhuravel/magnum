@@ -52,10 +52,12 @@ type HeldUnreadError struct {
 	Err error
 }
 
+// Error names the task's file and why it cannot be read.
 func (h HeldUnreadError) Error() string {
 	return h.Key + "'s " + HeldFile + " cannot be read (" + h.Err.Error() + ")"
 }
 
+// Unwrap is why the file cannot be read.
 func (h HeldUnreadError) Unwrap() error { return h.Err }
 
 // HeldWaitWords say what the Codex work of a task waits for while a

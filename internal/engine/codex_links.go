@@ -303,9 +303,8 @@ func (e *Engine) writeLinkFlag(ctx context.Context, pr store.PR, repo store.Repo
 // so the PR's Codex work waits until the read works (its words in the
 // wait, flagHolds).
 func linksUnread(words string) CodexFlag {
-	f := CodexFlag{Kind: config.KindCodex, Detail: "whether a PR or task the factory's stacks link it to is flagged cannot be read (" +
+	return CodexFlag{Kind: config.KindCodex, Detail: "whether a PR or task the factory's stacks link it to is flagged cannot be read (" +
 		words + ")", unread: true, links: words}
-	return f
 }
 
 // linkUnreadWords say why a PR's links cannot be read (err, the walk's): a
@@ -329,11 +328,10 @@ func (e *Engine) flagClearedAt(ctx context.Context, prID int64) (time.Time, erro
 	if err != nil || !ok {
 		return time.Time{}, err
 	}
-	t, err := store.ParseTime(v)
-	if err != nil {
-		return time.Time{}, nil // a time it cannot read clears nothing: the links flag the PR
+	if t, err := store.ParseTime(v); err == nil {
+		return t, nil
 	}
-	return t, nil
+	return time.Time{}, nil // a time it cannot read clears nothing: the links flag the PR
 }
 
 // stopLinkedRounds ends, at the tick, each review round in flight that runs

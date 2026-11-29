@@ -254,12 +254,15 @@ type linkSource struct{ e *Engine }
 // links is the engine's linkSource.
 func (e *Engine) links() linkSource { return linkSource{e: e} }
 
+// History is the stack history, read now (stackHistory).
 func (s linkSource) History(ctx context.Context) (stacklink.History, error) {
 	return s.e.stackHistory(ctx)
 }
 
+// Dir is task id's folder.
 func (s linkSource) Dir(id int64) string { return s.e.d.Layout.FactoryTaskDir(id) }
 
+// Task is task id from the registry; false when there is none.
 func (s linkSource) Task(ctx context.Context, id int64) (stacklink.Task, bool, error) {
 	t, err := s.e.reg.TaskByID(ctx, id)
 	switch {
@@ -271,6 +274,7 @@ func (s linkSource) Task(ctx context.Context, id int64) (stacklink.Task, bool, e
 	return linkTaskOf(t), true, nil
 }
 
+// TaskPRs are the PRs task id is tied to (registry.TaskPRs).
 func (s linkSource) TaskPRs(ctx context.Context, id int64) ([]stacklink.PR, error) {
 	prs, err := s.e.reg.TaskPRs(ctx, id)
 	if err != nil {
@@ -283,6 +287,7 @@ func (s linkSource) TaskPRs(ctx context.Context, id int64) ([]stacklink.PR, erro
 	return out, nil
 }
 
+// PRTasks are the tasks tied to pr (registry.PRTasks).
 func (s linkSource) PRTasks(ctx context.Context, pr stacklink.PR) ([]stacklink.Task, error) {
 	ts, err := s.e.reg.PRTasks(ctx, pr.Repo, pr.Number)
 	if err != nil {
