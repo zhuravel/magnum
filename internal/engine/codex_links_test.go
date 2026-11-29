@@ -510,10 +510,15 @@ func TestARoundInFlightEndsWhenItsLinkFlagsIt(t *testing.T) {
 	if err := h.e.Tick(h.ctx); err != nil {
 		t.Fatal(err)
 	}
-	h.settle()
-	if h.e.roundActive(pr.ID) {
-		t.Fatal("B's Codex round runs on after its link flagged B")
+	for deadline := time.Now().Add(10 * time.Second); h.e.roundActive(pr.ID); time.Sleep(2 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			h.rd.mu.Lock()
+			close(h.rd.gate) // the round ends, so the test does
+			h.rd.mu.Unlock()
+			t.Fatal("B's Codex round runs on after its link flagged B")
+		}
 	}
+	h.settle()
 	h.wantLinkFlag(2, "talkable/talkable#1")
 	cur := h.wantState(2, store.PRQueued)
 	if !strings.Contains(deref(cur.LastError), "its round ran Codex while the PR was flagged") {
