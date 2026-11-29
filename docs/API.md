@@ -52,7 +52,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [runtime](#runtime) | Package runtime is the factory's agent runtime: the owner rows of its tasks in the factory's own agents store, the launches it records before any workspace exists, the prompt ledger that never sends a prompt of unknown delivery twice, the pauses that are not failures, and a watchdog with its recovery steps (docs/superpowers/specs/2026-11-03-factory-design.md, sections 4.3, 10 and 10.1). |
 | [stacklink](#stacklink) | Package stacklink is the factory's stacks as the files and the registry rows that keep them, and the one walk of the links they hold (DECISIONS "magnum's rounds go by the factory's stack links at once"): stack.json in a stacked task's folder (Stack), held.json in each task's folder (Held: the links to the tasks it was stacked with, never removed), the stack requests the factory took and its stack records (History), and Walk, Refs and Linked over a Source. |
 | [stats](#stats) | Package stats measures how much the factory still asks of the operator: per task, the messages typed, the messages that only start a step, the answer batches, the card decisions, the operator's time on cards and the time a task waited on them, computed from the factory registry's evidence records alone (spans, inputs, questions, decisions and review rounds) and set against the baseline frozen before the first task (milestone 1's exit test); and, for a task with a published PR, the PR's quality: what the local review missed at magnum's first posted round (the escape checks) and the PR's CI failures after the publish (its CI checks). |
-| [factoryread](#factoryread) | Package factoryread is the review side's read of what the factory keeps: the local review round of a pull request the factory published, from its registry (factory.db), and the task's plan, ticket and answers, from the task's directory, for the review retro (DECISIONS "The review retro tags factory-origin misses and their stage"); and a task's local review rounds, their heads and roles and its answered questions with every answer they had, for the replay of a round as an eval case (LocalReview, `magnum eval add --local-task`), and a task's Codex mark and published PR before its replay (TaskCodex); and the factory's hold on the fixes of one of your PRs (LeaseOf), which magnum's review side reads, and the fix loops at work (FixJobs), which `magnum factory install --drain` waits for, and its CI records of such a PR (CIOf), which magnum's poll reads; and a round of the local review by its cycle's id, with the reports its folder holds (CycleOf, RoundFilesOf), which magnum's re-review of a factory fix builds on; and the fix loops of the PRs the factory fixes, with your opt-out, the loop's record and the merge it holds for your y (ReadFixLoops), which the board, `magnum status` and the factory screen show, and the events of such a loop's work after a cursor (LastEvent, FixEventsAfter), which `magnum fix --wait` follows. |
+| [factoryread](#factoryread) | Package factoryread is the review side's read of what the factory keeps: the local review round of a pull request the factory published, from its registry (factory.db), and the task's plan, ticket and answers, from the task's directory, for the review retro (DECISIONS "The review retro tags factory-origin misses and their stage"); and a task's local review rounds, their heads and roles and its answered questions with every answer they had, for the replay of a round as an eval case (LocalReview, `magnum eval add --local-task`), and a task's Codex mark and published PR before its replay (TaskCodex); and the factory's hold on the fixes of one of your PRs (LeaseOf), which magnum's review side reads, and the fix loops at work (FixJobs), which `magnum factory install --drain` waits for, and its CI records of such a PR (CIOf), which magnum's poll reads; and a round of the local review by its cycle's id, with the reports its folder holds (CycleOf, RoundFilesOf), which magnum's re-review of a factory fix builds on; and the fix loops of the PRs the factory fixes, with your opt-out, the loop's record and the merge it holds for your y (ReadFixLoops), which the board, `magnum status` and the factory screen show, and the events of such a loop's work after a cursor (LastEvent, FixEventsAfter), which `magnum fix --wait` follows; and the factory's stack links of a PR (ReadLinks, Links.Of: the factory's own walk, internal/factory/stacklink), by which magnum's rounds flag a stacked task's PR at once. |
 | [fixwork](#fixwork) | Package fixwork is the fix loop's code that both daemons need: magnum's engine, which runs the loop today, and the factory, which takes it over (DECISIONS "The fix loop moves into the factory"). |
 | [fsx](#fsx) | Package fsx holds the file helpers several packages share: an atomic file write, plain or confined to an os.Root, a replacement without disk syncs, a size-limited read of a regular file, plain or inside an os.Root, the check of a file holding a secret, an existence check and a canonical path. |
 | [github](#github) | Package github is magnum's GitHub access layer. |
@@ -22080,14 +22080,18 @@ re-review of a factory fix builds on; and the fix loops of the PRs the factory
 fixes, with your opt-out, the loop's record and the merge it holds for your y
 (ReadFixLoops), which the board, `magnum status` and the factory screen show,
 and the events of such a loop's work after a cursor (LastEvent, FixEventsAfter),
-which `magnum fix --wait` follows. It only reads: the registry is opened
-read only (mode=ro, never created, so nothing writes its file or its WAL),
-with a busy timeout, and closed after each read; a task's files are read inside
-an os.Root of its directory. It knows the factory's schema only as far as these
-reads need (pr_links, review_findings, review_cycles, tasks, events, questions,
-question_answers, pr_work, which a factory older than it lacks) and never
-migrates it: internal/factory/registry owns it, whose types (registry.Question)
-the questions are read into.
+which `magnum fix --wait` follows; and the factory's stack links of a PR
+(ReadLinks, Links.Of: the factory's own walk, internal/factory/stacklink),
+by which magnum's rounds flag a stacked task's PR at once. It only reads:
+the registry is opened read only (mode=ro, never created, so nothing writes
+its file or its WAL), with a busy timeout, and closed after each read; a task's
+files are read inside an os.Root of its directory. It knows the factory's schema
+only as far as these reads need (pr_links, review_findings, review_cycles,
+tasks, events, questions, question_answers, pr_work, which a factory older than
+it lacks, and requests and effects for the stack links) and never migrates it;
+the stack links' files (stack.json, held.json) are read inside an os.Root of the
+task's folder too (stacklink): internal/factory/registry owns it, whose types
+(registry.Question) the questions are read into.
 
 CONSTANTS
 

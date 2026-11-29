@@ -18,7 +18,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"time"
@@ -124,8 +123,20 @@ func (rec Stack) LacksNow() (string, bool) {
 // does not parse.
 func ReadStack(dir string) (Stack, bool) {
 	var rec Stack
-	b, err := os.ReadFile(filepath.Join(dir, StackFile))
+	b, err := readIn(dir, StackFile)
 	return rec, err == nil && json.Unmarshal(b, &rec) == nil && rec.On > 0
+}
+
+// readIn reads file name inside dir (an os.Root of it: a link out of the
+// task's folder is no file of the task's); a dir that does not exist holds
+// no file (fs.ErrNotExist).
+func readIn(dir, name string) ([]byte, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return root.ReadFile(name)
 }
 
 // Held is a link to a head of a task the branch was stacked with: its id
@@ -147,7 +158,7 @@ type Held struct {
 // error when it cannot be read or does not parse, which no caller turns
 // into an empty list a write would then put in its place.
 func ReadHeld(dir string) ([]Held, error) {
-	b, err := os.ReadFile(filepath.Join(dir, HeldFile))
+	b, err := readIn(dir, HeldFile)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return nil, nil

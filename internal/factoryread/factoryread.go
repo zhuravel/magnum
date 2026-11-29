@@ -16,14 +16,18 @@
 // the loop's record and the merge it holds for your y (ReadFixLoops), which
 // the board, `magnum status` and the factory screen show, and the events of
 // such a loop's work after a cursor (LastEvent, FixEventsAfter), which
-// `magnum fix --wait` follows. It only reads:
+// `magnum fix --wait` follows; and the factory's stack links of a PR
+// (ReadLinks, Links.Of: the factory's own walk, internal/factory/stacklink),
+// by which magnum's rounds flag a stacked task's PR at once. It only reads:
 // the registry is opened read only
 // (mode=ro, never created, so nothing writes its file or its WAL), with a
 // busy timeout, and closed after each read; a task's files are read inside
 // an os.Root of its directory. It knows the factory's schema only as far as
 // these reads need (pr_links, review_findings, review_cycles, tasks, events,
 // questions, question_answers, pr_work, which a factory older than it
-// lacks) and never migrates it:
+// lacks, and requests and effects for the stack links) and never migrates
+// it; the stack links' files (stack.json, held.json) are read inside an
+// os.Root of the task's folder too (stacklink):
 // internal/factory/registry owns it, whose types (registry.Question) the
 // questions are read into.
 package factoryread
