@@ -610,7 +610,8 @@ card read `Codex flagged · never reviewed again`, the card says when and where 
 Review it by hand. Only `magnum codex-flag clear <ref>` lifts the flag, after a y/N question on a
 terminal that names the account risk; a clear stands against the factory's stack links (below): a flag
 of a PR, or a mark of a task, they link the PR to from before the clear no longer flags it, and one after
-it does. `magnum codex-flag set <ref> [reason]` flags a PR by hand (one Codex warned about elsewhere). The flag fails closed: a flag record magnum cannot parse is a flag, a
+it does (a mark the factory makes after the clear, such as the PR's own task's at its later tick, flags it
+again, and a second clear lifts it). `magnum codex-flag set <ref> [reason]` flags a PR by hand (one Codex warned about elsewhere). The flag fails closed: a flag record magnum cannot parse is a flag, a
 registry read that fails holds the PR that tick, and a flag a refused round could not write holds the PR
 from memory and is written again every tick. A flagged PR gives back what it holds: the tick after the
 flag parks its idle agents and releases its pool slot (a `pr.codex_flag_released` event), unless
@@ -692,7 +693,9 @@ failed; the round starts once they read. With no factory registry nothing is rea
 flight that runs a Codex role when the links (or the factory's request) flag its PR ends at magnum's next tick: nothing
 of it posts, and the PR goes back in line for the fallback judge, as after a refusal; a round with no Codex role goes on.
 `magnum codex-flag clear` of such a PR stands: a linked flag or mark from before the clear no longer flags it, one after
-it does. A task marked already (read again from the registry) is left, so a mark writes one `codex_never` event. Once magnum took the request the factory never asks again, so a later `magnum codex-flag clear` stands on
+it does. That holds for a mark the factory makes after the clear for the same link too: for one, B's own task, which the
+factory's later tick marks from A, flags B's PR again when that mark comes after the clear, and a second clear lifts it.
+A task marked already (read again from the registry) is left, so a mark writes one `codex_never` event. Once magnum took the request the factory never asks again, so a later `magnum codex-flag clear` stands on
 magnum's side, while the task's mark keeps Codex off the factory's own work on the PR. The factory screen's PR row and `magnum factory status` (`codex flag example/shop#7: Codex flagged ·
 judge claude-judge`, `codex_flags` in `--json`) name the flag in the board's words, `Codex flagged by the
 factory · judge claude-judge` for the factory's own mark; no flag word reaches GitHub. magnum's own fix
