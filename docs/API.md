@@ -18238,7 +18238,7 @@ type Runtime interface {
 	// starts a role (New: askMay).
 	GuardAsks(g runtime.AskGuard)
 	// GuardStages gives the runtime the engine's check that every restart,
-	// resume, recovery, compaction and nudge of its own of a stage role on
+	// resume, recovery, nudge and continuation of its own of a stage role on
 	// Codex asks first (New: stageMay).
 	GuardStages(g runtime.StageGuard)
 	Wake(ctx context.Context, ev agenthooks.Event)
@@ -21232,7 +21232,7 @@ func (r *Runtime) Workspaces(ctx context.Context, t registry.Task) ([]string, er
 
 type StageGuard func(ctx context.Context, t registry.Task, role config.Role) error
     StageGuard is the engine's check before the runtime restarts, resumes,
-    recovers, compacts or nudges on its own a stage role of task t that runs on
+    recovers, nudges or continues on its own a stage role of task t that runs on
     Codex (role, as the task runs it; DECISIONS "The factory never runs Codex
     on a PR magnum flagged"): nil when role may work for the task, a *WaitError
     while that cannot be read (the step waits, and a recovery stays due:

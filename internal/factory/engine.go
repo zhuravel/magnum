@@ -158,7 +158,7 @@ type Runtime interface {
 	// starts a role (New: askMay).
 	GuardAsks(g runtime.AskGuard)
 	// GuardStages gives the runtime the engine's check that every restart,
-	// resume, recovery, compaction and nudge of its own of a stage role on
+	// resume, recovery, nudge and continuation of its own of a stage role on
 	// Codex asks first (New: stageMay).
 	GuardStages(g runtime.StageGuard)
 	Wake(ctx context.Context, ev agenthooks.Event)

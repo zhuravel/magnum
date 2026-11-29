@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/herdr"
 )
 
 // The rows of the engine's stage check (GuardStages; the review of
@@ -222,5 +224,51 @@ func TestTheStageCheckNeverStopsAClaudeRole(t *testing.T) {
 	}
 	if asked := c.askedFor(); len(asked) != 0 {
 		t.Fatalf("the check was asked for %v, want never for a Claude role", asked)
+	}
+}
+
+// The continuation on a fallback model is a step of the runtime's own (the
+// GO review of b4a918ce, P3-2): a turn of fx-cause on Codex, whose kind can
+// switch models, ends on its model's own limit while the stage check
+// refuses or holds. The session is switched, but no continuation goes: the
+// role pauses, as for a continuation that never left, and the stage's
+// prompt to go on asks the check.
+func TestTheStageCheckStopsAFallbackModelsContinuation(t *testing.T) {
+	for _, ans := range stageAnswers {
+		t.Run(ans.name, func(t *testing.T) {
+			g := newRig(t)
+			k := g.cfg.Kinds[config.KindCodex]
+			k.SwitchModel, k.FallbackModels = "/model {model}", []string{"sonnet"}
+			g.cfg.Kinds[config.KindCodex] = k
+			g.restart()
+			c := g.checked()
+			g.launch("fx-cause")
+			g.h.setSession(g.agent("fx-cause"), codexSID)
+			first := g.send("fx-cause", "work on the task")
+			g.observe()
+			g.h.onRun = func(f *fakeHerdr, pane, command string) {
+				if command == "/model sonnet" {
+					f.screens[pane] = "Switched.\nSonnet 5 | copy | 12% context\n"
+				}
+			}
+			c.answer(ans.err)
+			g.h.screen(g.agent("fx-cause"), "You've hit your Opus limit · resets 3:45pm\n")
+			g.h.setStatus(g.agent("fx-cause"), herdr.StatusIdle)
+			evs := g.observeN(2)
+			if runs := g.h.runCalls(); !slices.ContainsFunc(runs, func(c paneRunCall) bool { return c.Command == "/model sonnet" }) {
+				t.Fatalf("pane runs %+v, want the switch to sonnet", runs)
+			}
+			for _, p := range g.h.promptTexts() {
+				if strings.Contains(p, "switched this session to sonnet") {
+					t.Fatalf("the continuation %q went while the check %s", p, ans.name)
+				}
+			}
+			if len(evs) != 1 || evs[0].Kind != EventPaused || evs[0].RunID != first || evs[0].Role != "fx-cause" {
+				t.Fatalf("events %+v, want fx-cause's limited run paused", evs)
+			}
+			if !slices.Contains(c.askedFor(), "fx-cause") {
+				t.Fatalf("the check was asked for %v, want fx-cause", c.askedFor())
+			}
+		})
 	}
 }

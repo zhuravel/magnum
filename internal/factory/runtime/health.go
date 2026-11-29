@@ -610,7 +610,8 @@ func (r *Runtime) waitToRecover(attempt, role string) {
 // goes, so a stage rebuilt while that prompt's fate is unknown, or once it
 // is proven never to have arrived, sends the role its prompt to go on. A
 // continuation that never left (refused before it was sent, held by a drain
-// for a reboot, or no run for it) comes back as EventPaused for that pause, which the stage takes as
+// for a reboot, refused or held by the role's checks, mayRestart, or no run
+// for it) comes back as EventPaused for that pause, which the stage takes as
 // any pause: the role gets the prompt to go on once it may. One of unknown
 // delivery is the ledger's to settle (no event). false when the kind cannot
 // switch, no fallback is free, or the switch failed: the kind pauses as for
@@ -649,6 +650,12 @@ func (r *Runtime) modelFallback(ctx context.Context, t registry.Task, pr store.P
 	r.abandon(ctx, run.ID, PausedPrefix+w.Error())
 	id, err := "", r.mayPrompt() // drain.go: under a drain for a reboot the continuation never leaves; the stage's prompt to go on waits
 	if err == nil {
+		// A step of the runtime's own: the role's checks first (mayRestart),
+		// so a refusal or a hold of the stage's Codex check keeps the
+		// continuation, and the stage's prompt to go on asks that check.
+		err = r.mayContinue(ctx, t, run)
+	}
+	if err == nil {
 		id, err = r.send(ctx, t, a, role, pr, text, store.RunContinue)
 	}
 	if id == "" {
@@ -662,6 +669,17 @@ func (r *Runtime) modelFallback(ctx context.Context, t registry.Task, pr store.P
 		r.log.Warn("continue on the fallback model: its delivery is unknown", "role", role.Name, "model", model, "err", err)
 	}
 	return nil, true
+}
+
+// mayContinue says why run's continuation on its fallback model may not go
+// now (nil when it may): the checks of its role (stateFor, mayRestart),
+// which a step of the runtime's own with a stage role asks first.
+func (r *Runtime) mayContinue(ctx context.Context, t registry.Task, run store.Run) error {
+	st, err := r.stateFor(ctx, run.TargetSHA, run.Role)
+	if err != nil {
+		return err
+	}
+	return r.mayRestart(ctx, t, st)
 }
 
 // checkLogin, at most once every loginEvery: a login pause whose CLI's own

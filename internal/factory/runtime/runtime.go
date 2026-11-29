@@ -213,8 +213,9 @@ type Runtime struct {
 	// fixerGuard is the engine's check every fixer start, resume,
 	// compaction and prompt asks first (GuardFixers), askGuard the one Ask
 	// asks before it starts a role (GuardAsks), stageGuard the one every
-	// restart, resume, recovery, compaction and nudge of a stage role on
-	// Codex asks (GuardStages, through mayRestart); nil checks nothing.
+	// restart, resume, recovery, nudge and continuation of its own of a
+	// stage role on Codex asks (GuardStages, through mayRestart); nil checks
+	// nothing.
 	guardMu    sync.Mutex
 	fixerGuard FixerGuard
 	askGuard   AskGuard
@@ -537,7 +538,7 @@ func (r *Runtime) codexNever(t registry.Task) bool {
 var errRefusedRole = errors.New("the role was refused on this task: it never runs again")
 
 // StageGuard is the engine's check before the runtime restarts, resumes,
-// recovers, compacts or nudges on its own a stage role of task t that runs
+// recovers, nudges or continues on its own a stage role of task t that runs
 // on Codex (role, as the task runs it; DECISIONS "The factory never runs
 // Codex on a PR magnum flagged"): nil when role may work for the task, a
 // *WaitError while that cannot be read (the step waits, and a recovery
@@ -559,8 +560,8 @@ func (r *Runtime) GuardStages(g StageGuard) {
 }
 
 // stageMay asks the engine's check (GuardStages) whether role, a stage
-// role of task t on Codex, may be restarted, resumed, recovered, compacted
-// or nudged now: nil (and always for a role of another kind), the check's
+// role of task t on Codex, may be restarted, resumed, recovered, nudged or
+// continued now: nil (and always for a role of another kind), the check's
 // *WaitError, or errRefusedRole with the check's words.
 func (r *Runtime) stageMay(ctx context.Context, t registry.Task, role config.Role) error {
 	if role.AgentKind() != agents.KindCodex {
@@ -581,14 +582,17 @@ func (r *Runtime) stageMay(ctx context.Context, t registry.Task, role config.Rol
 }
 
 // mayRestart says why role st of task t may not be restarted, resumed,
-// recovered, compacted or nudged now (nil when it may): it was refused, or
+// recovered, nudged or continued now (nil when it may): it was refused, or
 // runs on Codex on a task Codex never works on again, or the engine's
 // stage check refuses it (errRefusedRole); that check cannot say yet (its
 // *WaitError); its kind is paused (the pause's *WaitError); the operator
 // is in its pane (ErrOperatorInPane). Every step the runtime takes on its
 // own with a stage role asks it first: the watchdog's climb (its nudge,
-// the resume, the fresh session), the recovery of a lost pane, RecoverLost
-// and a compaction.
+// the resume, the fresh session), the recovery of a lost pane, RecoverLost,
+// a fresh start of a session that took no prompt, and the continuation on
+// a fallback model (modelFallback: mayContinue). A stage role's compaction
+// is no step of its own: it is the stage's Send (its loop-fresh step),
+// after the stage's check in the same pass.
 func (r *Runtime) mayRestart(ctx context.Context, t registry.Task, st *roleState) error {
 	r.mu.Lock()
 	refused := st.refused

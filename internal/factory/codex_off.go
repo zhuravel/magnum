@@ -34,10 +34,11 @@ package factory
 //     (taskRoundOff), its recommendation turn (recommend.go: taskOff,
 //     before it begins and while it runs, its card saying why), and, for a
 //     published task's PR, its fixer (fixerOff) and its fix round's wait
-//     (linkedRoundOff). magnum's own review rounds of the task's PR go by
-//     magnum's flags alone: they learn of the flag of a linked task's PR
-//     once the tick marks the task and asks magnum to flag its PR (at most a
-//     tick later, and not while the factory cannot read magnum's flags).
+//     (linkedRoundOff). magnum's own review rounds of the task's PR walk the
+//     same links with the same code (internal/factory/stacklink, through
+//     internal/factoryread), and flag the PR at once on a linked PR's flag
+//     or a linked task's mark; the factory's later request finds the first
+//     flag standing.
 //   - The second layer: the last step before a pane of the off kind starts
 //     refuses it, so a call site that forgets the first fails closed: the
 //     runtime's every fixer start, resume, compaction and prompt
@@ -48,11 +49,15 @@ package factory
 //     alone), the runtime's Ask of a recommendation
 //     turn (runtime.Runtime.GuardAsks: askMay), the runtime's every step of
 //     its own with a stage role on Codex: the watchdog's nudge, resume and
-//     fresh session, a lost pane's recovery, RecoverLost and a compaction
+//     fresh session, a lost pane's recovery, RecoverLost, the fresh start of
+//     a session that took no prompt and the continuation on a fallback model
 //     (runtime.Runtime.GuardStages through mayRestart: stageMay, which marks
-//     the task on a refusal; a turn in flight goes on until the mark quits
-//     its session), and the local round's runner (evalrun.LocalCase.PR:
-//     magnum's flag).
+//     the task on a refusal; a stage role's compaction is the stage's own
+//     Send, after stageCodexOff in the same pass; a turn in flight goes on
+//     until the mark quits its session at the stage's next pass, and under a
+//     hold no mark comes, so it goes on, a hung one whose climb is held
+//     among them, until it ends or the flags read), and the local round's
+//     runner (evalrun.LocalCase.PR: magnum's flag).
 //   - A refusal of an agent of the PR's work (a fix cycle's local round, a
 //     fixer) writes the factory's mark first, then asks magnum to flag the
 //     PR (engine.ReqCodexFlag, by "the factory", with the refused kind,
@@ -662,16 +667,19 @@ func (e *Engine) stageCodexOff(ctx context.Context, tp *registry.Task, run *agen
 }
 
 // stageMay is the runtime's last check before it restarts, resumes,
-// recovers, compacts or nudges on its own a stage role of task t that runs
+// recovers, nudges or continues on its own a stage role of task t that runs
 // on Codex (role, as the task runs it; runtime.StageGuard, which New gives
 // the runtime, and which mayRestart asks): the watchdog's climb, a lost
-// pane's recovery and RecoverLost put Codex to work with no pass of the
-// stage, so they ask the stage's own check (taskOff, as stageCodexOff
-// does). A kind off the task's work marks the task (markCodexNever, which
-// drops the stage's run: its next pass runs the role as its fallback and
-// quits its Codex session) and refuses the step; while that cannot be read
-// the step waits, naming what it waits for, and a recovery stays due. A
-// Codex turn already in flight goes on until the mark quits its session.
+// pane's recovery, RecoverLost and the continuation on a fallback model put
+// Codex to work with no pass of the stage, so they ask the stage's own
+// check (taskOff, as stageCodexOff does). A kind off the task's work marks
+// the task (markCodexNever, which drops the stage's run: its next pass runs
+// the role as its fallback and quits its Codex session) and refuses the
+// step; while that cannot be read the step waits, naming what it waits for,
+// and a recovery stays due. A Codex turn already in flight goes on until
+// the mark quits its session at the stage's next pass, not at once; under a
+// hold no mark comes, so it goes on (a hung one whose climb is held among
+// them) until it ends or the flags read.
 func (e *Engine) stageMay(ctx context.Context, t registry.Task, role config.Role) error {
 	if role.AgentKind() != config.KindCodex {
 		return nil
