@@ -14,6 +14,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 
 	"github.com/zhuravel/magnum/internal/config"
 )
@@ -51,28 +52,65 @@ func (e *Engine) refusalFallback(w *config.Watch, kind string) string {
 // without the flagged kind's roles and with the fallback in the judge's
 // place; a PR without a flag runs them under the holds of their kinds
 // (heldRoles).
+//
+// A flag that cannot be read (its row, or the factory's stack links:
+// codex_links.go) drops the roles of the kind it would name too, with the
+// watch's fallback judge, when it has one, in the judge's place: no caller
+// gets a Codex role while it is unread (a round's setup refuses to start
+// then: setupRoles).
 func (e *Engine) rolesForPR(ctx context.Context, w *config.Watch, prID int64) []config.Role {
-	roles := e.cfg.RolesFor(w)
 	f, ok := e.codexFlag(ctx, prID)
-	if !ok {
+	return e.rolesFlagged(ctx, w, prID, f, ok)
+}
+
+// rolesFlagged is rolesForPR for the PR's flag f (flagged: it has one).
+func (e *Engine) rolesFlagged(ctx context.Context, w *config.Watch, prID int64, f CodexFlag, flagged bool) []config.Role {
+	roles := e.cfg.RolesFor(w)
+	if !flagged {
 		return e.heldRoles(ctx, w, prID, roles) // kind_hold.go: a shared launch failure's hold of a kind
 	}
 	fb, ok := e.fallbackRole(f)
+	if f.unread {
+		fb, ok = e.fallbackRole(CodexFlag{Kind: f.Kind, Fallback: e.refusalFallback(w, f.Kind)})
+		return withoutKind(roles, f.Kind, fb, ok)
+	}
 	if !ok {
 		return roles
 	}
+	return withoutKind(roles, f.Kind, fb, true)
+}
+
+// withoutKind is roles without those of kind, and with fb in the judge's
+// place when it has one (has), else without a judge of kind either.
+func withoutKind(roles []config.Role, kind string, fb config.Role, has bool) []config.Role {
 	out := make([]config.Role, 0, len(roles))
 	for _, r := range roles {
 		switch {
-		case r.Judge:
+		case r.Judge && has:
 			out = append(out, fb)
-		case r.AgentKind() == f.Kind:
+		case r.AgentKind() == kind:
 			// dropped: the kind that refused never sees the PR again
 		default:
 			out = append(out, r)
 		}
 	}
 	return out
+}
+
+// setupRoles is the roles a round's setup starts (rolesForPR, its flag and
+// the factory's stack links read now: codexFlagNow), or why the round may
+// not start now: a flag that cannot be read (the PR's Codex work waits, its
+// words naming what cannot be read), or one with no fallback judge to take
+// the round (dispatch then holds the PR, holdFlagged). Either way the
+// setup is no attempt of the PR's and is tried again a minute later.
+func (e *Engine) setupRoles(ctx context.Context, w *config.Watch, prID int64) ([]config.Role, *setupError) {
+	f, flagged := e.codexFlagNow(ctx, prID)
+	if flagged {
+		if _, ok := e.fallbackRole(f); !ok {
+			return nil, &setupError{err: errors.New(f.SkipReason()), noCharge: true, retryAt: e.now().Add(busyRetry)}
+		}
+	}
+	return e.rolesFlagged(ctx, w, prID, f, flagged), nil
 }
 
 // judgeForPR is the judge a round of the PR runs (rolesForPR); the zero

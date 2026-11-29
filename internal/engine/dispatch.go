@@ -184,6 +184,10 @@ type roundHandle struct {
 	// any more, so a close confirmed before the round lets go of the PR
 	// ends it (endFixRefAtClose, C1).
 	fixKept bool
+	// kinds are the agent kinds of the round's roles once its setup chose
+	// them (noteRoundKinds): a flag of one of them stops the round in
+	// flight (stopLinkedRounds, codex_links.go).
+	kinds []string
 }
 
 // activeRounds counts the round and open goroutines.

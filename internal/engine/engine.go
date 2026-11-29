@@ -501,6 +501,14 @@ type Deps struct {
 	// builds on, which its request names. nil = no reader: such a
 	// re-review runs as a plain forced one, as before it was read.
 	FactoryCycleOf func(ctx context.Context, id int64) (factoryread.ReviewCycle, error)
+	// FactoryLinks reads the factory's stack links from its registry,
+	// read only (factoryread.ReadLinks, which FromApp sets for the daemon;
+	// codex_links.go): a PR whose linked PR is flagged, or whose linked or
+	// own task is marked never for Codex, is flagged at once, and its Codex
+	// work waits while they cannot be read. factoryread.ErrNoRegistry: no
+	// factory, no links. nil = no reader: a PR's own flag alone counts, as
+	// before the links were read.
+	FactoryLinks func(ctx context.Context) (*factoryread.Links, error)
 
 	// Staging reads where each open PR of a repository with staging envs
 	// stands on them (internal/staging's read side, staging_status.go);
@@ -692,6 +700,9 @@ type Engine struct {
 	logged map[string]time.Time
 	// compares are this tick's GitHub comparisons (compare.go).
 	compares compareMemo
+	// links is this tick's read of the factory's stack links
+	// (codex_links.go).
+	stackLinks stackLinkCache
 	// ghMeter is the GitHub cost meter: what every identity's calls cost,
 	// and each identity's rate limit (its lowest live reading), which the
 	// floor reads (github_cost.go).
@@ -1131,6 +1142,10 @@ func FromApp(a *app.App, mods ...func(*Deps)) *Engine {
 		// local_check.go: the local round a re-review of the factory's
 		// push builds on, by its cycle's id, read only.
 		d.FactoryCycleOf = factoryCycleReader(a.Layout.FactoryDB())
+		// codex_links.go: the factory's stack links, which flag a stacked
+		// task's PR at once, read only.
+		layout := a.Layout
+		d.FactoryLinks = func(ctx context.Context) (*factoryread.Links, error) { return factoryread.ReadLinks(ctx, layout) }
 	}
 	if a.HookFailures != nil {
 		d.HookFailures = a.HookFailures // hooks.go
@@ -1445,7 +1460,8 @@ func (e *Engine) Tick(ctx context.Context) error {
 	e.servicesSince, e.tickStart = e.tickStart, now
 	defer func() { e.tickEnded = e.now().Round(0) }()
 	var errs []error
-	e.compares.reset() // a comparison serves the tick that made it
+	e.compares.reset()   // a comparison serves the tick that made it
+	e.stackLinks.reset() // codex_links.go: and so does a read of the factory's links
 	e.setKV(ctx, store.KVDaemonLastTick, store.FormatTime(now))
 	e.heartbeat()
 	// Requests come first: the GitHub poll takes seconds (about 12 with

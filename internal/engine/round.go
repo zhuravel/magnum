@@ -152,6 +152,7 @@ func (e *Engine) runRound(ctx context.Context, job *roundJob) pipeline.RoundResu
 		e.setupFailed(fctx, job, serr)
 		return pipeline.RoundResult{Outcome: pipeline.OutcomeError, Error: serr.Error()}
 	}
+	e.noteRoundKinds(job.pr.ID, in.Roles) // codex_links.go: a flag of one of their kinds ends the round in flight
 	res, err := e.d.Rounds(job.pr.Identity).RunRound(ctx, in)
 	e.finish(fctx, job, in, ws, res, err, ctx.Err() != nil)
 	e.tidyRound(fctx, job, cmp.Or(res.TargetSHA, in.TargetSHA), res.Outcome, ctx.Err() != nil) // scratch.go
@@ -217,7 +218,11 @@ func (e *Engine) prepare(ctx context.Context, job *roundJob) (pipeline.RoundInpu
 	// 2. The roles this round runs (the watch's, per their runs and this
 	// round's requests, then the ones triage keeps), then a preflight of
 	// their agent kinds before starting or prompting anything.
-	rs.roles = e.rolesForPR(ctx, &job.watch, pr.ID) // judge_fallback.go
+	roles, rerr := e.setupRoles(ctx, &job.watch, pr.ID) // judge_fallback.go: the flag and the factory's links read now
+	if rerr != nil {
+		return pipeline.RoundInput{}, ws, rerr
+	}
+	rs.roles = roles
 	rs.requested = e.requestedRoles(ctx, pr.ID)
 	if job.deltaCheck && job.kind == pipeline.KindRereview {
 		rs.delta = e.confirmDeltaCheck(ctx, job, rs.target) // nil: the round runs in full
@@ -568,7 +573,11 @@ func (e *Engine) startSessions(ctx context.Context, job *roundJob, rs *roundSetu
 	}
 	full := job.kind == kindContinue && rs.kind != kindContinue
 	if rs.judgeOnly() && rs.kind != pipeline.KindRereview && !e.checkFresh(ctx, job, rs, effort, cmp.Or(why, "the judge's session is gone")) {
-		rs.delta, rs.sameHead, rs.roles, full = nil, false, e.rolesForPR(ctx, &job.watch, pr.ID), true
+		roles, serr := e.setupRoles(ctx, &job.watch, pr.ID) // judge_fallback.go: the flag and the factory's links read now
+		if serr != nil {
+			return ws, serr
+		}
+		rs.delta, rs.sameHead, rs.roles, full = nil, false, roles, true
 		rs.dropLocalCheck("its judge starts in a fresh session, with no review of this PR's identities on record to build on")
 	}
 	if full {

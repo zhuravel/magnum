@@ -169,7 +169,10 @@ func (e *Engine) classify(ctx context.Context, w config.Watch, pr store.PR, now 
 		}
 		return dec
 	}
-	if f, ok := e.codexFlag(ctx, pr.ID); ok { // codex_flag.go
+	// codex_flag.go; the factory's stack links that cannot be read move
+	// nothing (codex_links.go): dispatch holds the PR while they do
+	// (flagHolds), and its round runs once they read.
+	if f, ok := e.codexFlag(ctx, pr.ID); ok && (!f.unread || f.links == "") {
 		if _, ok := e.fallbackRole(f); !ok { // a fallback judge keeps it eligible (judge_fallback.go)
 			return eligibility.Decision{Reason: f.SkipReason()}
 		}

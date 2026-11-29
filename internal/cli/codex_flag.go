@@ -22,7 +22,9 @@ func newCodexFlagCmd(c *Context) *cobra.Command {
 			"board's review keys refuse with the reason). The board reads \"Codex flagged · never reviewed again\".\n\n"+
 			"`set` flags a PR by hand, one Codex warned about elsewhere or before magnum could tell; the words after the ref "+
 			"are the reason the card shows. `clear` lifts the flag after a y/N question on a terminal that names the "+
-			"account risk; magnum then reviews the PR again as its watch says. The daemon applies both (queued until one runs).",
+			"account risk; magnum then reviews the PR again as its watch says. A PR the factory published is flagged at once "+
+			"when a PR its stacks link it to is flagged, or a task they link it to is marked never for Codex; a clear stands "+
+			"against those from before it, and one after it flags the PR again. The daemon applies both (queued until one runs).",
 		func(pos []string) int { return runCodexFlag(c, pos) })
 	cmd.ValidArgsFunction = func(_ *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
 		switch len(args) {
@@ -74,7 +76,7 @@ func codexFlagMain(ctx context.Context, c *Context, d *actDeps, clear bool, ref,
 			return cmdFail(c, "codex-flag", fmt.Errorf("clear asks y/N on a terminal: run `magnum codex-flag clear %s` there", label))
 		}
 		q := fmt.Sprintf("%s. Clear the flag of %s? %s may block the account it runs under when it flags this PR again, "+
-			"and magnum will review it again", strings.TrimSuffix(f.Sentence(label), "."), label, f.Who())
+			"and magnum will review it again; %s", strings.TrimSuffix(f.Sentence(label), "."), label, f.Who(), engine.ClearStandsWords)
 		if !d.confirm(ctx, c.Stdout, q) {
 			fmt.Fprintln(c.Stderr, "the flag stays")
 			if ctx.Err() != nil {

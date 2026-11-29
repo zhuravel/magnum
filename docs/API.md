@@ -9926,6 +9926,12 @@ const CLIChangeRecent = 24 * time.Hour
     status` says "(changed at 11:24)", and a launch failure of one of the kind's
     roles that parks a PR names it (attention.CLIChange).
 
+const ClearStandsWords = "a flag of a PR, or a mark of a task, the factory's stacks link it to from before this clear no longer flags it, " +
+	"and one after it does"
+    ClearStandsWords say what a `magnum codex-flag clear` does to the factory's
+    stack links (codex_links.go): the clear stands against what they named
+    before it, not after.
+
 const ControlsVersion = 1
     ControlsVersion is the version of the controls a daemon of this build knows:
     the drain for a reboot and its acknowledgement, and the factory's
@@ -11639,6 +11645,14 @@ type Deps struct {
 	// builds on, which its request names. nil = no reader: such a
 	// re-review runs as a plain forced one, as before it was read.
 	FactoryCycleOf func(ctx context.Context, id int64) (factoryread.ReviewCycle, error)
+	// FactoryLinks reads the factory's stack links from its registry,
+	// read only (factoryread.ReadLinks, which FromApp sets for the daemon;
+	// codex_links.go): a PR whose linked PR is flagged, or whose linked or
+	// own task is marked never for Codex, is flagged at once, and its Codex
+	// work waits while they cannot be read. factoryread.ErrNoRegistry: no
+	// factory, no links. nil = no reader: a PR's own flag alone counts, as
+	// before the links were read.
+	FactoryLinks func(ctx context.Context) (*factoryread.Links, error)
 
 	// Staging reads where each open PR of a repository with staging envs
 	// stands on them (internal/staging's read side, staging_status.go);

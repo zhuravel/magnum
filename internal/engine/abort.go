@@ -61,6 +61,11 @@ type roundStop struct {
 	// round ran (stopClosedRound); the round stops as for an abort, with no
 	// request to answer.
 	closed *closeStop
+	// flagged: the PR was flagged for a kind the round runs, through the
+	// factory's stack links or by the factory's request, while it ran
+	// (stopLinkedRounds, codex_links.go); the round stops as a refused one
+	// ends (stopFlagged), with no request to answer.
+	flagged *CodexFlag
 	// stopping: the reservation is requestAbort's own, a stop (or the take
 	// back of a queued review) without a round goroutine, which serves no
 	// later request: those are answered at once.
@@ -346,21 +351,28 @@ func (e *Engine) dropQueued(ctx context.Context, repo store.Repo, pr store.PR, b
 // reservation: when abort or ignore requests arrived meanwhile, the PR is
 // stopped (stopPR) and the requests are completed; a round the PR's close
 // on GitHub stopped (stopClosedRound), and no request did, is stopped the
-// same way, with its own event.
+// same way, with its own event; and a round its PR's flag stopped
+// (stopLinkedRounds), and nothing else did, ends as a refused round does
+// (stopFlagged).
 func (e *Engine) afterRound(ctx context.Context, prID int64) {
 	e.mu.Lock()
 	var orders []stopOrder
 	var closed *closeStop
+	var flagged *CodexFlag
 	if h := e.rounds[prID]; h != nil {
 		h.stop.ended = true
-		orders, closed = h.stop.reqs, h.stop.closed
+		orders, closed, flagged = h.stop.reqs, h.stop.closed, h.stop.flagged
 	}
 	e.mu.Unlock()
-	if len(orders) == 0 && closed == nil {
+	if len(orders) == 0 && closed == nil && flagged == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), abortTimeout)
 	defer cancel()
+	if len(orders) == 0 && closed == nil {
+		e.stopFlagged(ctx, prID, *flagged) // codex_links.go: its round.stopped event says what happened
+		return
+	}
 	if len(orders) == 0 {
 		_, _ = e.stopPR(ctx, prID, false, false, true, closed) // its round.stopped event says what happened
 		return
