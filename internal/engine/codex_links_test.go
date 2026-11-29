@@ -357,12 +357,13 @@ func (h *harness) getKV(key string) (string, bool) {
 	return v, ok
 }
 
-// Row (e): with no factory registry, every PR runs as before, and the
-// links cost one stat each time they are read: once per tick, and once at
-// the round's setup.
+// Row (e): with no factory registry, every PR runs as before, those of the
+// repositories the factory serves too (a missing registry is no factory,
+// never a read that fails), and the links cost one stat each time they are
+// read: once per tick, and once at the round's setup.
 func TestWithNoFactoryEveryPRRunsAsBefore(t *testing.T) {
 	var reads atomic.Int32
-	h := newHarness(t, func(h *harness) {
+	h := newHarness(t, factoryServes, func(h *harness) {
 		read := linksReader(h.layout)
 		h.d.FactoryLinks = func(ctx context.Context) (*factoryread.Links, error) {
 			reads.Add(1)

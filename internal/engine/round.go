@@ -154,6 +154,7 @@ func (e *Engine) runRound(ctx context.Context, job *roundJob) pipeline.RoundResu
 	}
 	e.noteRoundKinds(job.pr.ID, in.Roles) // codex_links.go: a flag of one of their kinds ends the round in flight
 	res, err := e.d.Rounds(job.pr.Identity).RunRound(ctx, in)
+	e.roundReturned(job.pr.ID) // codex_links.go: past its pipeline, its review posted or not, no flag or close stops it
 	e.finish(fctx, job, in, ws, res, err, ctx.Err() != nil)
 	e.tidyRound(fctx, job, cmp.Or(res.TargetSHA, in.TargetSHA), res.Outcome, ctx.Err() != nil) // scratch.go
 	if (res.Outcome == pipeline.OutcomePosted || res.Outcome == pipeline.OutcomeUnheard) && ctx.Err() == nil {

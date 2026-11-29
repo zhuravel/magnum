@@ -177,21 +177,11 @@ func (e *Engine) readLinkedFlag(ctx context.Context, prID int64, now bool) (f Co
 	if err != nil {
 		return linksUnread("magnum's registry: " + clipErr(err)), true, false
 	}
-	snap, err := e.linkSnapshot(ctx, now)
+	l, has, unread := e.linksFor(ctx, pr, repo, now)
 	switch {
-	case errors.Is(err, factoryread.ErrNoRegistry):
-		return CodexFlag{}, false, true
-	case err != nil:
-		if _, served := e.cfg.FactoryRepo(repo.FullName()); !served {
-			return CodexFlag{}, false, true // a PR of a repository the factory does not serve has no links
-		}
-		return linksUnread("the factory's registry: " + clipErr(err)), true, true
-	}
-	l, err := snap.Of(ctx, repo.FullName(), pr.Number)
-	if err != nil {
-		return linksUnread(linkUnreadWords(err)), true, true
-	}
-	if len(l.Tasks) == 0 {
+	case unread != "":
+		return linksUnread(unread), true, true
+	case !has:
 		return CodexFlag{}, false, true
 	}
 	cleared, err := e.flagClearedAt(ctx, prID)
@@ -209,11 +199,69 @@ func (e *Engine) readLinkedFlag(ctx context.Context, prID int64, now bool) (f Co
 	return f, ok, false
 }
 
+// linksFor are the links of pr, of repo, from the factory's registry read
+// now or the tick's read (now): has is false for none (no factory, a PR it
+// did not publish, a PR of a repository it does not serve while its
+// registry cannot be read); unread names what cannot be read.
+func (e *Engine) linksFor(ctx context.Context, pr store.PR, repo store.Repo, now bool) (l factoryread.PRLinks, has bool, unread string) {
+	snap, err := e.linkSnapshot(ctx, now)
+	switch {
+	case errors.Is(err, factoryread.ErrNoRegistry):
+		return l, false, ""
+	case err != nil:
+		if _, served := e.cfg.FactoryRepo(repo.FullName()); !served {
+			return l, false, "" // a PR of a repository the factory does not serve has no links
+		}
+		return l, false, "the factory's registry: " + clipErr(err)
+	}
+	if l, err = snap.Of(ctx, repo.FullName(), pr.Number); err != nil {
+		return factoryread.PRLinks{}, false, linkUnreadWords(err)
+	}
+	return l, len(l.Tasks) > 0, ""
+}
+
+// linkedNow names what the factory's stack links give the PR now, which a
+// clear passes over: the marks of its own tasks, the flags in this registry
+// of the PRs they link it to, and the marks of the tasks they reach; unread
+// names what cannot be read (the clear then waits for it).
+func (e *Engine) linkedNow(ctx context.Context, pr store.PR, repo store.Repo) (names []string, unread string) {
+	if e.d.FactoryLinks == nil {
+		return nil, ""
+	}
+	l, has, unread := e.linksFor(ctx, pr, repo, true)
+	if unread != "" || !has {
+		return nil, unread
+	}
+	for _, t := range l.Tasks {
+		if t.CodexNever {
+			names = append(names, "the mark of "+t.Key+", its own task")
+		}
+	}
+	for _, ref := range l.PRs {
+		switch f, ok, err := e.prOwnFlag(ctx, ref); {
+		case err != nil:
+			return nil, "the Codex flag of " + ref.String() + ", a PR the factory's stacks link it to: " + clipErr(err)
+		case ok && f.By != linkFlagBy: // one the links set names a mark or flag named here already (linkWhy)
+			names = append(names, "the flag of "+ref.String())
+		}
+	}
+	for _, t := range l.Marked {
+		names = append(names, "the mark of "+t.Key)
+	}
+	return names, ""
+}
+
 // linkWhy is why the links l flag the PR since its last clear (cleared):
 // its own task's mark, a linked PR's flag in this registry, a linked task's
 // mark, in the words the flag keeps (as the factory's request names the
 // task: askReason); "" for none. unread names a linked PR whose flag cannot
-// be read. A mark with no known time, and a flag with none, count.
+// be read. A mark with no known time, and a flag with none, count. A linked
+// PR's flag that the links set themselves (By linkFlagBy) is passed over:
+// the walk from this PR reaches every task the walk from that PR reaches
+// (it reaches that PR's task), so its cause is named here on its own, at
+// its own time; read as a flag, its write, as late as the first reader of
+// that PR's flag, would flag this PR again after a clear that passed over
+// its cause.
 func (e *Engine) linkWhy(ctx context.Context, l factoryread.PRLinks, cleared time.Time) (why, unread string) {
 	since := func(at time.Time) bool { return cleared.IsZero() || at.IsZero() || at.After(cleared) }
 	for _, t := range l.Tasks {
@@ -227,7 +275,7 @@ func (e *Engine) linkWhy(ctx context.Context, l factoryread.PRLinks, cleared tim
 		switch {
 		case err != nil:
 			return "", "the Codex flag of " + ref.String() + ", a PR the factory's stacks link it to: " + clipErr(err)
-		case ok && since(f.At):
+		case ok && f.By != linkFlagBy && since(f.At):
 			return fmt.Sprintf("%s, a PR the factory's stacks link it to, is flagged (%s): this PR may hold its code", ref, f.Short()), ""
 		}
 	}
@@ -385,6 +433,19 @@ func (e *Engine) noteRoundKinds(prID int64, roles []config.Role) {
 	defer e.mu.Unlock()
 	if h := e.rounds[prID]; h != nil {
 		h.kinds = agentKinds(roles)
+	}
+}
+
+// roundReturned marks the PR's round past its pipeline (RunRound returned):
+// its review posted or not, its kinds go (stopLinkedRounds passes over it)
+// and a close on GitHub stops it no more (stopClosedRound), so no stop says
+// "nothing of it posts" of a round that posted. Its end settles it, and the
+// next round goes by the flag.
+func (e *Engine) roundReturned(prID int64) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if h := e.rounds[prID]; h != nil {
+		h.kinds, h.returned = nil, true
 	}
 }
 

@@ -130,6 +130,8 @@ func (f CodexFlag) SkipReason() string {
 			"): no " + f.Who() + " role starts on it until it can be"
 	case f.unread:
 		return "its " + f.Who() + " flag could not be read: not reviewed until it can be"
+	case f.By == linkFlagBy: // codex_links.go: Codex flagged a PR or task its code may hold, not it
+		return "it is flagged for " + f.Who() + " through the factory's stack links: never reviewed again"
 	}
 	return f.Who() + " flagged it as a possible cybersecurity risk: never reviewed again"
 }
@@ -143,6 +145,9 @@ func (f CodexFlag) Sentence(ref string) string {
 			"): magnum starts no " + f.Who() + " role on it until it can"
 	}
 	s := f.Who() + " flagged this PR as a possible cybersecurity risk"
+	if f.By == linkFlagBy { // codex_links.go: its words (Detail) name the linked PR or task Codex flagged
+		s = "This PR is flagged for " + f.Who() + " through the factory's stack links"
+	}
 	if !f.At.IsZero() {
 		s += " on " + f.At.Local().Format("Jan 2 15:04")
 	}
@@ -156,7 +161,7 @@ func (f CodexFlag) Sentence(ref string) string {
 	if f.Head != "" {
 		where = append(where, "head "+textx.ShortSHA(f.Head))
 	}
-	if f.Role == "" && f.By != "" {
+	if f.Role == "" && f.By != "" && f.By != linkFlagBy {
 		where = append(where, "set by "+f.By)
 	}
 	if len(where) > 0 {
@@ -504,6 +509,12 @@ func (e *Engine) requestCodexFlag(ctx context.Context, p CodexFlagPayload) (stri
 		if f.unread && f.links != "" {
 			return "", fmt.Errorf("%s: %s; clear it once that reads", label, f.SkipReason())
 		}
+		// What the clear passes over (codex_links.go), read now, so the answer
+		// names it; while it cannot be read, nothing is cleared.
+		passed, unread := e.linkedNow(ctx, pr, repo)
+		if unread != "" {
+			return "", fmt.Errorf("%s: %s; clear it once that reads", label, linksUnread(unread).SkipReason())
+		}
 		// The clear's time first (codex_links.go): a linked flag or mark from
 		// before it no longer flags the PR, so the clear stands.
 		if err := e.st.SetKV(ctx, kvPRCodexFlagCleared(pr.ID), store.FormatTime(now)); err != nil {
@@ -523,6 +534,9 @@ func (e *Engine) requestCodexFlag(ctx context.Context, p CodexFlagPayload) (stri
 		}
 		cur, _ := e.st.PRByID(ctx, pr.ID)
 		res := fmt.Sprintf("cleared the Codex flag of %s: magnum reviews it again (now %s)", label, cmp.Or(cur.State, pr.State))
+		if len(passed) > 0 {
+			res += "; it passes over what the factory's stacks link it to now: " + andList(passed)
+		}
 		if e.d.FactoryLinks != nil {
 			res += "; " + ClearStandsWords
 		}

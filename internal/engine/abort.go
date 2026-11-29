@@ -117,7 +117,8 @@ func (c closeStop) stopped(round int) string {
 // (afterRound serves it) and returns the cancel that stops it, or nil when
 // there is nothing to stop: no round (an open's restore, a fix job and an
 // abort's own stop are none; a whiteboard job stops, its whiteboard of a
-// closed PR has no reader), a round past its end, and a round someone asked
+// closed PR has no reader), a round past its end or past its pipeline
+// (roundHandle.returned: its review posted or not), and a round someone asked
 // for (roundHandle.asked: forced, a review request's, a post-merge review),
 // which runs on as before. The caller cancels once it recorded the
 // close, so the events read in order.
@@ -125,7 +126,7 @@ func (e *Engine) stopClosedRound(prID int64, c closeStop) context.CancelFunc {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	h, held := e.rounds[prID]
-	if !held || h.open || h.fix || h.asked || h.stop.ended || h.stop.stopping {
+	if !held || h.open || h.fix || h.asked || h.stop.ended || h.stop.stopping || h.returned {
 		return nil
 	}
 	if h.stop.closed == nil {

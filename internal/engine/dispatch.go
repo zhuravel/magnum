@@ -186,8 +186,11 @@ type roundHandle struct {
 	fixKept bool
 	// kinds are the agent kinds of the round's roles once its setup chose
 	// them (noteRoundKinds): a flag of one of them stops the round in
-	// flight (stopLinkedRounds, codex_links.go).
-	kinds []string
+	// flight (stopLinkedRounds, codex_links.go). returned: the round's
+	// pipeline returned (roundReturned), so its kinds went, and neither a
+	// flag nor a close on GitHub stops it any more.
+	kinds    []string
+	returned bool
 }
 
 // activeRounds counts the round and open goroutines.

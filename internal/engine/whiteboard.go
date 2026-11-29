@@ -402,6 +402,11 @@ func (e *Engine) prepareWhiteboard(ctx context.Context, pr store.PR, by string) 
 	if why := e.kindPauseReason(ctx, []string{role.AgentKind()}); why != "" {
 		return nil, fmt.Errorf("%s: %s", label, why)
 	}
+	// codex_flag.go: a writer of the kind the PR's flag names (its own, or
+	// the factory's stack links', read now) never starts on it.
+	if err := e.flaggedRole(ctx, label, pr.ID, role); err != nil {
+		return nil, err
+	}
 	job := &whiteboardJob{repo: repo, watch: *w, pool: e.cfg.PoolFor(full), pr: pr, slot: slot, role: role, head: pr.HeadSHA,
 		review: sum, round: reviewRun.Round}
 	if recorded {
@@ -684,6 +689,10 @@ func (e *Engine) whiteboardStart(ctx context.Context, job *whiteboardJob) error 
 		if ws, err = e.d.Agents.EnsurePane(ctx, pr, ws, job.slot.Path, env, job.role); err != nil {
 			return fmt.Errorf("%s pane: %w", job.role.Name, err)
 		}
+	}
+	// codex_flag.go: the last check before the writer starts, read again now.
+	if err := e.flaggedRole(ctx, job.label(), pr.ID, job.role); err != nil {
+		return err
 	}
 	if _, err := e.ensureAgent(ctx, pr, job.role, ws, false, effortFull); err != nil {
 		return fmt.Errorf("start %s: %w", job.role.Name, err)
