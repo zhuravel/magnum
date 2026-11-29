@@ -21437,6 +21437,42 @@ skill versions); people add theirs to the sections before it, at the end of the 
     RunRound, stopClosedRound without the guard, the Sentence's old words, the clear naming nothing. No migration and
     no new config key.
 
+- **`magnum open` waits for the role the daemon opened, and the flag is read again where each start begins**
+  (2026-11-30, amends "`magnum open` and the whiteboard job ask the Codex flag, and a round past its pipeline is never
+  stopped"; the NOT GO review of e07619ed).
+  - The CLI asked the daemon for the judge and waited for that role's live session, while the daemon opened the
+    fallback judge in its place and marked the request done: `magnum open` of every flagged PR waited out its timeout
+    (5 minutes) and failed. Chosen of the review's two ways: the CLI reads the PR's flag record and opens, waits for and
+    focuses the role the daemon opens (engine.OpenFlaggedRole, the daemon's openRole's rule over the same
+    flagFallback), and reads the flag again once the request is done, since the daemon may have written a link's at
+    the open. The request still names the judge: the fallback judge is a judge in reserve, which the daemon's role
+    lookup of a watch does not name, so a request for it would be refused. Chosen over the daemon's answer naming the
+    role: the answer is words for a person, and the CLI would parse them. engine.OpenRole (now with the PR's flag)
+    names the fallback judge too, OpenRoles gives the role asked and the role opened, OpenWouldRestoreAs tells the
+    board and the factory screen whether `o` restores, and OpenRestorableFor keeps a parked session of the flag's
+    kind from standing in for a judge whose session is gone.
+  - No hint to resume by hand a session of the flagged kind on a flagged PR (openHintOf), with no daemon too, and none
+    after the daemon's refusal of such a role, whose words end with engine.OpenFlagWords. A Claude session's hint stays.
+  - The daemon's open read the flag before it claimed the slot, so a flag that came during the claim and the checkout
+    (the factory's request, a link's) started its kind: openPR reads it again once the PR holds its checkout and
+    chooses the role and the roles from that read, as a round's setup does.
+  - stopLinkedRounds' check under the lock asks `!h.returned && len(h.kinds) > 0` again: a round whose pipeline
+    returned while the flag was read is past its post. The whiteboard writer's last check moved before its Preflight,
+    so a flag that came after prepareWhiteboard lays out no pane and records no session of a writer of its kind.
+  - A flag set by hand on a PR whose flag the links set now takes its place (written over, By the CLI's): linkWhy
+    passes over a linked PR's link-set flag, never its own, so the hand flag reaches the PRs linked to it, a PR cleared
+    since among them. The factory's request still finds the first flag standing (codexlink's row (j)).
+  - Rows: TestOpenOfAFlaggedPRFocusesTheFallbackJudgeTheDaemonOpened (the review's probe; the flag before the open,
+    and with the restore), TestOpenOfAFlaggedPRPrintsNoCodexResumeHint, TestOpenRoleNamesTheFallbackJudgeOnAFlaggedPR,
+    TestAFlagThatComesWhileOpenClaimsTheSlotStartsNoCodexRole,
+    TestARoundWhosePipelineReturnsWhileItsFlagIsReadIsNotStopped,
+    TestAFlagAfterTheWhiteboardsPreparationLaysOutNoWritersPane,
+    TestAClearWaitsWhileTheLinksItPassesOverCannotBeRead (both refusals, each in its own shape),
+    TestAHandFlagOnAPRTheLinksFlaggedFlagsItsLinkedPRsAgain, and the one-walk test walking from all six tasks again.
+    Mutants, all killed: the CLI waiting for the role it asked, OpenRoles ignoring the flag, no second read at the
+    open's sessions, the second check of stopLinkedRounds as it was, the resume hint as it was (and the flagged-kind
+    guard alone), M5, M9 (and each refusal alone), the hand set a no-op. No migration and no new config key.
+
 ## The factory (2026-11-03)
 
 `magnum factory` and its first milestone (1a); the design is
