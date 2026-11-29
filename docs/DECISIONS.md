@@ -21392,7 +21392,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
     with and without a fallback, the clear that stands, the round in flight, the factory's request after the flag;
     TestTheFactoryAndMagnumWalkTheSameLinks (internal/factory) and stacklink's own. Mutants, all killed: codexFlag
     without the link read, the walk cut to stack.json, a read's error taken as no links, the clear ignored, the
-    in-flight end removed, the setup's read the tick's, the flag of another kind. No migration, no new key.
+    in-flight end removed, the setup's read the tick's, the flag of another kind. No migration and no new config key
+    (the clear's time is a kv row of magnum's registry).
 
 ## The factory (2026-11-03)
 
